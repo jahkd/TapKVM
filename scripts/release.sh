@@ -123,14 +123,14 @@ cmd_bump() {
   NEW="$new" perl -0pi -e 's/(\[workspace\.package\]\n(?:(?!\[)[^\n]*\n)*?version = )"[^"\n]*"/$1"$ENV{NEW}"/' Cargo.toml
   # Our own crates pin each other by version too (`{ version = "X", path = … }`),
   # and the keyboard-bridge firmware (outside the workspace) follows the release.
-  NEW="$new" perl -pi -e 's/\{ version = "[^"]+", path = "\.\.\//{ version = "$ENV{NEW}", path = "..\//' crates/*/Cargo.toml xtask/Cargo.toml
+  NEW="$new" perl -pi -e 's/\{ version = "[^"]+", path = "\.\.\//{ version = "$ENV{NEW}", path = "..\//' crates/*/Cargo.toml xtask/Cargo.toml android/Cargo.toml
   NEW="$new" perl -0pi -e 's/^version = ".*"$/version = "$ENV{NEW}"/m' firmware/tapkvm-hid-bridge/Cargo.toml
   NEW="$new" perl -0pi -e 's/(name = "tapkvm-hid-(?:bridge|proto)"\nversion = )"[^"]+"/$1"$ENV{NEW}"/g' firmware/tapkvm-hid-bridge/Cargo.lock
   # shellcheck disable=SC1091
   source scripts/rust-env.sh >/dev/null
   cargo update --workspace --offline -q 2>/dev/null || cargo update --workspace -q
   NEW="$new" DAY="$(date -u +%Y-%m-%d)" perl -pi -e 's/^## \[Unreleased\]$/## [Unreleased]\n\n## [$ENV{NEW}] - $ENV{DAY}/' CHANGELOG.md
-  git add deploy/update-keys Cargo.toml Cargo.lock CHANGELOG.md crates/*/Cargo.toml xtask/Cargo.toml firmware/tapkvm-hid-bridge/Cargo.toml firmware/tapkvm-hid-bridge/Cargo.lock
+  git add deploy/update-keys Cargo.toml Cargo.lock CHANGELOG.md crates/*/Cargo.toml xtask/Cargo.toml android/Cargo.toml firmware/tapkvm-hid-bridge/Cargo.toml firmware/tapkvm-hid-bridge/Cargo.lock
   git commit -q -m "Release $new"
   if [ "$notag" = 1 ]; then
     echo "committed Release $new, not tagged (nothing pushed). Next: scripts/release.sh build --snapshot, scripts/test-distros.sh, then scripts/release.sh tag"

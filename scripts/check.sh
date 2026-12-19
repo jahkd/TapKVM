@@ -167,6 +167,11 @@ st_rust() {
     # The Windows client shares most code with Linux (scripts/lib/check-windows.sh, D156).
     echo "== Windows build compiles"
     scripts/lib/check-windows.sh
+    # The Android app (D157) is compiled only for Android: lint it there.
+    echo "== Android build compiles, no warnings (scripts/build-android.sh --lint)"
+    local rc=0
+    scripts/build-android.sh --lint || rc=$?
+    [ "$rc" = 0 ] || [ "$rc" = 3 ] || return 1
     echo "== third-party notices are up to date"
     cargo xtask notices --check
     echo "ok"
@@ -238,7 +243,7 @@ add leftovers "no debugging leftovers (dbg!, todo!, unimplemented!) in Rust sour
 add versions "one version everywhere (scripts/lib/check-versions.sh)"
 add docs "docs: links, named files and scripts exist, no old dist/ paths (scripts/lib/check-docs.sh)"
 add dist "dist/ holds only dist/prod, dist/dev and dist/release, every binaries folder its binaries (scripts/lib/dist.sh)"
-add rust "Rust: format, lint, unit tests$([ "$COVERAGE" = 1 ] && echo ' with coverage'), no development switches$([ "$MODE" != quick ] && echo ', Windows build, third-party notices')"
+add rust "Rust: format, lint, unit tests$([ "$COVERAGE" = 1 ] && echo ' with coverage'), no development switches$([ "$MODE" != quick ] && echo ', Windows and Android builds, third-party notices')"
 if [ "$DENY" = require ] || { [ "$DENY" = auto ] && [ "$MODE" != quick ]; }; then
   add deny "supply chain (cargo deny check: licenses, advisories, bans, sources)"
 fi

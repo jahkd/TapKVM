@@ -67,6 +67,12 @@ sudo apt install pkg-config libasound2-dev libx11-dev libxkbcommon-dev libwaylan
 - The server needs no system libraries at build time: SQLite is bundled and TLS is pure Rust (rustls + ring).
 - **At run time** the server needs `gst-launch-1.0` (+ plugins) and `v4l2-ctl`; `setup-pi.sh` installs them.
 
+**The Android app** (D157, docs/ANDROID.md) is built only for Android, with its own script:
+```bash
+scripts/build-android.sh --setup     # once: Rust targets, cargo-ndk, Android SDK parts and NDK (you accept Google's licences)
+scripts/build-all.sh android         # -> dist/prod/bin/android/tapkvm-android.apk
+```
+
 ## Cross-compiling for the Pis, Linux and Windows
 
 ```bash

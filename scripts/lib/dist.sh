@@ -6,7 +6,8 @@
 #     bin/<platform>/           tapkvm-server (Linux), tapkvm-client (the client
 #                               where one is built: Linux x64, ARM64, ARMv7, with
 #                               tapkvm-client-compat for older systems, D153;
-#                               tapkvm-client.exe on Windows), SHA256SUMS, VARIANT
+#                               tapkvm-client.exe on Windows; tapkvm-android.apk
+#                               in bin/android, D157), SHA256SUMS, VARIANT
 #     packages/                 .deb, .rpm, zips (scripts/package.sh)
 #     PLATFORMS.md              which folder is for which device
 #     sbom.cdx.json             what every binary is made of
@@ -15,10 +16,11 @@
 #
 # <platform> uses the release's names: linux-armv6 (Pi Zero W, Pi 1),
 # linux-armv7, linux-aarch64, linux-riscv64, linux-x86_64, windows-x64,
-# windows-arm64, and on a Mac macos-apple-silicon (Apple Silicon only, D147).
+# windows-arm64, and on a Mac macos-apple-silicon (Apple Silicon only, D147);
+# android holds the Android app, one APK for every phone (scripts/build-android.sh).
 
 DIST_VARIANTS="prod dev"
-DIST_PLATFORMS="linux-armv6 linux-armv7 linux-aarch64 linux-riscv64 linux-x86_64 windows-x64 windows-arm64 macos-apple-silicon"
+DIST_PLATFORMS="linux-armv6 linux-armv7 linux-aarch64 linux-riscv64 linux-x86_64 windows-x64 windows-arm64 macos-apple-silicon android"
 
 # dist_platform TARGET: the platform folder name of a Rust target.
 dist_platform() {

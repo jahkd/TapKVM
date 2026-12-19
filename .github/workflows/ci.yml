@@ -21,6 +21,8 @@
 #               The job 'macos' is what the release waits for: it passes when that build
 #               did, or when the repository variable MACOS_BUILT_LOCALLY is 1 (the macOS
 #               files of that release are built on a Mac, docs/RELEASING.md)
+# - android:    the Android app (D157) with the script a developer runs: lint, then the
+#               APK (scripts/build-android.sh), kept as an artifact; signed with a test key
 # - coverage:   unit tests with coverage (scripts/check.sh --coverage), at least 93 % of
 #               lines (D142): HTML report as an artifact, the per-file table in the run's summary
 # Every job has a time limit; a newer push to the same branch or pull request cancels
@@ -408,6 +410,35 @@ jobs:
             target/${{ matrix.target }}/release/tapkvm-server
             target/${{ matrix.target }}/release/packages/*.zip
 
+  # D157: the Android app, with the same script a developer runs. The runner's
+  # Android SDK has Google's licences accepted already; --setup adds the pinned
+  # SDK parts and NDK, the Rust targets and cargo-ndk (a licence not yet accepted
+  # stops it at the prompt, so the job fails instead of accepting it).
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Check out (SHA-256)
+        shell: bash
+        run: |
+          # GitHub's checkout action makes a SHA-1 repository and cannot fetch these commits.
+          git init -q --object-format=sha256 .
+          git config core.autocrlf false
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          git fetch -q --no-tags --depth=1 origin "$GITHUB_SHA" || git fetch -q --no-tags --depth=1 origin "$GITHUB_REF"
+          git checkout -q --detach "$GITHUB_SHA" 2>/dev/null || git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA" || { echo "checked out $(git rev-parse HEAD), not $GITHUB_SHA"; exit 1; }
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: scripts/build-android.sh --setup < /dev/null
+      - run: scripts/build-android.sh --lint
+      - run: scripts/build-android.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android
+          path: |
+            dist/prod/bin/android/tapkvm-android.apk
+            dist/prod/bin/android/SHA256SUMS
+
   # The Apple Silicon set (D147), with the same script a developer runs on a
   # Mac, started and checked there. It is the only macOS job: GitHub's macOS
   # runners are the scarce ones.
@@ -522,7 +553,7 @@ jobs:
   # anything. abandoned: GitHub gave a job no runner (D151).
   release:
     if: always() && !cancelled() && startsWith(github.ref, 'refs/tags/v') && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && !contains(needs.*.result, 'skipped') && !contains(needs.*.result, 'abandoned')
-    needs: [test, distros, client-floor, attribution, coverage, e2e, supply-chain, fuzz, cross, cross-dev, desktop, macos]
+    needs: [test, distros, client-floor, attribution, coverage, e2e, supply-chain, fuzz, cross, cross-dev, desktop, android, macos]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     # contents: the release; id-token + attestations: build provenance (Sigstore).

@@ -19,7 +19,7 @@ V=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 [ -n "$V" ] || { echo "no workspace version in Cargo.toml" >&2; exit 1; }
 
 # Crates: their own version comes from the workspace; internal dependencies name it.
-for f in crates/*/Cargo.toml xtask/Cargo.toml; do
+for f in crates/*/Cargo.toml xtask/Cargo.toml android/Cargo.toml; do
   if grep -qE '^version = "' "$f"; then bad "$f sets its own version (use version.workspace = true)"; else ok; fi
   while IFS= read -r line; do
     dv=$(sed -n 's/.*version = "\([^"]*\)".*path = .*/\1/p' <<<"$line")

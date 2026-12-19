@@ -2,7 +2,7 @@
 
 **Read this first when taking over.** Keep it current: whoever changes the state, priorities or known issues updates it in the same commit.
 
-*Last updated: 2026-12-19 (D1–D156, release 1.0.17 published on 2026-12-16; main has CI fixes since, D151 to D153).*
+*Last updated: 2026-12-19 (D1–D157, release 1.0.17 published on 2026-12-16; main has CI fixes since, D151 to D153).*
 
 ## Now (state in one screen)
 
@@ -50,7 +50,7 @@
 5. **First CI run:** needs a git remote; then fix whatever `.github/workflows/ci.yml` finds (macOS/Windows builds have never run).
 6. **Other boards** on real hardware (Zero 2 W, Pi 4/5, Rockchip, x86 with a USB grabber).
 7. **Licence:** MIT (owner's decision, 2026-12-11). `LICENSE` is in the repo root; manifests and the firmware crate say MIT; `THIRD_PARTY_NOTICES.md` (generated, D117) ships in every package.
-8. **iOS / Android apps** against `docs/PROTOCOL.md` (G17), and RDP for phone apps.
+8. **The Android app (D157, docs/ANDROID.md):** a preview in `android/`, built by `scripts/build-android.sh` and CI (job `android`), not published. Next: the real client in it instead of sample boxes (saved boxes, the desktop's actions, sound, QR pairing, updates through Android's installer), the activity-restart hang, and the owner's choices of application id and release key. iOS: not planned; RDP for phone apps.
 
 ## Owner decisions before publishing
 
@@ -58,6 +58,7 @@ Open, and only the owner can make them:
 - **Where the repository is hosted**, which also picks the CI. `.github/workflows/` is ready for GitHub; Codeberg (Forgejo Actions) or GitLab would need it ported.
 - **The GitHub repository (D138).** Set `PROJECT_REPO="owner/name"` in `packaging/project.env` before the first public release: local builds compile it in as the default update source (CI uses its own repository through `TAPKVM_REPO`), and the package URL follows it.
 - **The project URL and the package maintainer address (D135).** Both live in `packaging/project.env`: the repository is `jahkd/TapKVM` (D138; the package URL follows it), the maintainer the project contact. Vulnerability reports go through GitHub's private reporting (`SECURITY.md`): turn it on, with secret scanning and push protection, under the repository's Settings → Code security when the repository is published.
+- **The Android app's application id and release key (D157):** `org.tapkvm.android` was picked by an agent; Android updates an installed app only under the same id and signing key, so both are settled before its first public release. The build signs with `TAPKVM_ANDROID_KEYSTORE` when set, else a local test key.
 - **The release signing key:** made 2026-12-12 (`260d2e28c178dc3c`, D118) on this PC at `~/.config/tapkvm/release-key.pk8`. **Back it up offline**; whoever holds it can push updates to every device. For CI, add it as the secret `TAPKVM_RELEASE_KEY_B64` (docs/RELEASING.md).
 - **Git history:** done on 2026-12-12 (D110): every commit uses the name TapKVM and the owner's chosen author identity; private details and tool attribution are gone. A verified zip of the folder was taken before the rename but is no longer kept, so the history from before the rewrite no longer exists anywhere.
 
@@ -104,7 +105,7 @@ What 1.0.14 could not finish without the owner or a device (D142):
 
 ## Feature gaps (reviewed 2026-12-02; all built except G17, see D39)
 G1 watchdog · G2 clock check · G3 recovery codes · G4 sessions view · G5 client volume/stats · G6 HDCP message · G7 A/V sync · G8 alerts · G9 scheduled backups · G10 own certificate · G11 packaging · G12 client self-update · G13 recording · G14 metrics · G15 supply-chain checks · G16 fuzzing · G18 remote syslog: **built with tests**.
-**G17 iOS / Android apps:** planned, not started (owner: later).
+**G17 iOS / Android apps:** Android started as a preview (D157, docs/ANDROID.md); iOS not planned.
 
 Not gaps, by design: per-client simulcast (one encoder on the Zero W, D7), web clients for viewers (D27), read-only root by default (D16).
 
@@ -120,7 +121,7 @@ scripts/pi-smoke.sh <user>@<host>             # health + a real viewer session o
 ```
 
 ## Where the knowledge is
-- Why: `docs/DECISIONS.md` (D1–D156).
+- Why: `docs/DECISIONS.md` (D1–D157).
 - Who may do what: `docs/ACCESS.md` (generated, checked by a test).
 - Using it: `docs/USER-GUIDE.md`; setting it up: `docs/SETUP.md`; boards: `docs/HARDWARE.md`.
 - What changed: `CHANGELOG.md`; session-by-session history: `docs/devlog/`.

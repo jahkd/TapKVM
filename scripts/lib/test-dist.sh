@@ -26,6 +26,7 @@ done
 [ "$(dist_bin prod aarch64-unknown-linux-musl)" = dist/prod/bin/linux-aarch64 ] || fail "dist_bin by target"
 [ "$(dist_bin dev windows-x64)" = dist/dev/bin/windows-x64 ] || fail "dist_bin by platform"
 [ "$(dist_packages dev)" = dist/dev/packages ] || fail "dist_packages"
+[ "$(dist_bin prod android)" = dist/prod/bin/android ] || fail "dist_bin of the Android app (D157)"
 ! dist_bin staging linux-x86_64 2>/dev/null || fail "only prod and dev"; ok
 
 # A good layout passes.
@@ -33,6 +34,7 @@ cd "$T"
 mk_bin() { mkdir -p "$1"; for b in "${@:2}"; do echo "$b" > "$1/$b"; done; (cd "$1" && sha256sum tapkvm-* > SHA256SUMS); }
 mk_bin dist/prod/bin/linux-x86_64 tapkvm-server tapkvm-client
 mk_bin dist/dev/bin/windows-x64 tapkvm-client.exe
+mk_bin dist/prod/bin/android tapkvm-android.apk
 mkdir -p dist/prod/packages dist/dev/packages dist/release/1.0.13
 echo x > dist/release/1.0.13/tapkvm-server_1.0.13_amd64.deb
 (cd dist/release/1.0.13 && sha256sum tapkvm-* > SHA256SUMS && echo sig > SHA256SUMS.sig)
@@ -75,11 +77,13 @@ old=$(git grep -nE 'dist/(packages|dev/[a-z0-9_]+-|macos|[a-z0-9_]+-(unknown|pc)
 $old"; ok
 
 # build-all.sh: the servers and clients each name builds (TAPKVM_BUILD_PLAN_ONLY: nothing built).
-plan() { TAPKVM_BUILD_PLAN_ONLY=1 scripts/build-all.sh "$@" | grep -E '^(target|client) ' | sort | tr '\n' ' '; }
+plan() { TAPKVM_BUILD_PLAN_ONLY=1 scripts/build-all.sh "$@" | grep -E '^(target|client|app) ' | sort | tr '\n' ' '; }
 got=$(plan linux-x86_64); [ "$got" = "client x86_64-unknown-linux-gnu target x86_64-unknown-linux-musl " ] || fail "linux-x86_64: the PC's server and client, got: $got"
 [ "$(plan pc)" = "$got" ] || fail "pc is linux-x86_64"; ok
 got=$(plan --no-gui linux-x86_64); [ "$got" = "target x86_64-unknown-linux-musl " ] || fail "--no-gui linux-x86_64: the server only, got: $got"; ok
 got=$(plan pi-3); [ "$got" = "client aarch64-unknown-linux-gnu client armv7-unknown-linux-gnueabihf target aarch64-unknown-linux-musl target armv7-unknown-linux-musleabihf " ] || fail "pi-3: the ARM servers and clients, got: $got"; ok
+got=$(plan android); [ "$got" = "app android " ] || fail "android: the Android app only (scripts/build-android.sh, D157), got: $got"; ok
+got=$(plan android linux-x86_64); [ "$got" = "app android client x86_64-unknown-linux-gnu target x86_64-unknown-linux-musl " ] || fail "android with a platform, got: $got"; ok
 got=$(plan x86_64-unknown-linux-musl); [ "$got" = "target x86_64-unknown-linux-musl " ] || fail "a target name: its server only, got: $got"; ok
 got=$(plan); [ "$(grep -o 'target ' <<<"$got" | wc -l)" = 7 ] && [ "$(grep -o 'client ' <<<"$got" | wc -l)" = 3 ] || fail "a whole build: 7 targets and 3 clients, got: $got"; ok
 # The gate's distribution tests build and package the commit under test (D146): without

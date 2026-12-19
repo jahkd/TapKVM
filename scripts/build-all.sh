@@ -54,6 +54,10 @@
 # (what scripts/test-distros.sh --pkgs build tests, D146).
 # TAPKVM_BUILD_PLAN_ONLY=1: print what would be built (lines "target T" and
 # "client T") and build nothing (scripts/lib/test-dist.sh checks the names).
+# The Android app (D157): the name `android` builds it with scripts/build-android.sh
+# (no container; it needs the Android SDK: scripts/build-android.sh --setup), in
+# dist/<variant>/bin/android/; with other names, after them. A whole build leaves it
+# out, so building needs no Android SDK. The plan prints "app android".
 # macOS (the client, optionally the server for trying things out) can only be built
 # on a Mac: scripts/build-macos.sh there; this script runs it at the end when
 # it is itself run on a Mac.
@@ -67,6 +71,22 @@ source scripts/paths.sh
 # Build folders only grow (Cargo never removes old output): sweep any over the
 # limit before building (scripts/clean-stale.sh; check.sh does the same).
 PLAN_ONLY=${TAPKVM_BUILD_PLAN_ONLY:-}
+# The Android app: take the name out; alone, it is all this run builds.
+ANDROID=0; ONLY_ANDROID=1; ARGS=(); takes_value=0
+for a in "$@"; do
+  if [ "$takes_value" = 1 ]; then ARGS+=("$a"); takes_value=0; continue; fi
+  case "$a" in
+    android) ANDROID=1 ;;
+    --variant|--jobs|--max-load) ARGS+=("$a"); takes_value=1 ;;
+    -*) ARGS+=("$a") ;;
+    *) ARGS+=("$a"); ONLY_ANDROID=0 ;;
+  esac
+done
+set -- ${ARGS[@]+"${ARGS[@]}"}
+if [ "$ANDROID" = 1 ] && [ "$ONLY_ANDROID" = 1 ]; then
+  if [ -n "$PLAN_ONLY" ]; then echo "app android"; exit 0; fi
+  exec scripts/build-android.sh "$@"
+fi
 [ -n "$PLAN_ONLY" ] || scripts/clean-stale.sh || true
 IMAGE=tapkvm-cross:1.100.1-5
 [ -n "$PLAN_ONLY" ] || docker image inspect "$IMAGE" >/dev/null 2>&1 || docker build -f docker/cross.Dockerfile -t "$IMAGE" .
@@ -179,6 +199,7 @@ fi
 if [ -n "$PLAN_ONLY" ]; then
   for T in "${TARGETS[@]}"; do echo "target $T"; done
   for GT in ${GUI_TARGETS[@]+"${GUI_TARGETS[@]}"}; do echo "client ${GT%%:*}"; done
+  [ "$ANDROID" = 0 ] || echo "app android"
   exit 0
 fi
 # reusable FOLDER NEEDS…: built from this clean commit with these features and complete.
@@ -344,6 +365,8 @@ docker run --rm -v "$PWD":/work "${DOCKER_CACHE[@]}" -e CARGO_TARGET_DIR=/cache/
   --user "$(id -u):$(id -g)" -e HOME=/tmp "$IMAGE" cargo xtask sbom -o "$DIST/sbom.cdx.json"
 # Which folder is for which device, next to the folders themselves.
 cp docs/PLATFORMS.md "$DIST/PLATFORMS.md"
+# The Android app, when asked for with other names.
+[ "$ANDROID" = 0 ] || scripts/build-android.sh --variant "$VARIANT"
 # Nothing anywhere in dist/ outside the layout (D142).
 dist_check || { echo "error: dist/ is not in its layout (scripts/lib/dist.sh); move or delete what is listed" >&2; exit 1; }
 echo "done: $DIST/ ($VARIANT); which folder is for which device: $DIST/PLATFORMS.md"

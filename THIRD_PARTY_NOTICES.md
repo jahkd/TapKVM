@@ -17,7 +17,7 @@ crates.io). Where a crate offers a choice of licences, TapKVM uses it under MIT.
 | Inter typeface | 4.x (variable) | OFL-1.1 | `crates/tapkvm-server/web/fonts/` (with Inter-LICENSE.txt) | the admin page's font (D96) |
 | Tailwind CSS | v4.3.5 | MIT | generated `crates/tapkvm-server/web/app.css` (the CLI is a build tool, not shipped) | the admin page's styles |
 
-## Rust crates (799)
+## Rust crates (802)
 
 ### (MIT OR Apache-2.0) AND OFL-1.1 AND Ubuntu-font-1.0 (1)
 
@@ -295,7 +295,7 @@ crates.io). Where a crate offers a choice of licences, TapKVM uses it under MIT.
 | `rustls-webpki` | 0.103.17 | crates.io |
 | `untrusted` | 0.9.0 | crates.io |
 
-### MIT (158)
+### MIT (157)
 
 | Crate | Version | From |
 |---|---|---|
@@ -318,7 +318,6 @@ crates.io). Where a crate offers a choice of licences, TapKVM uses it under MIT.
 | `calloop-wayland-source` | 0.3.0 | crates.io |
 | `calloop-wayland-source` | 0.4.1 | crates.io |
 | `cfg_aliases` | 0.2.2 | crates.io |
-| `combine` | 4.6.9 | crates.io |
 | `cow-utils` | 0.1.3 | crates.io |
 | `crunchy` | 0.2.4 | crates.io |
 | `dashmap` | 6.2.1 | crates.io |
@@ -464,7 +463,7 @@ crates.io). Where a crate offers a choice of licences, TapKVM uses it under MIT.
 |---|---|---|
 | `matchit` | 0.8.4 | crates.io |
 
-### MIT OR Apache-2.0 (394)
+### MIT OR Apache-2.0 (398)
 
 | Crate | Version | From |
 |---|---|---|
@@ -483,6 +482,8 @@ crates.io). Where a crate offers a choice of licences, TapKVM uses it under MIT.
 | `ahash` | 0.8.15 | crates.io |
 | `allocator-api2` | 0.2.22 | crates.io |
 | `android-activity` | 0.6.1 | crates.io |
+| `android_log-sys` | 0.3.2 | crates.io |
+| `android_logger` | 0.15.1 | crates.io |
 | `android_system_properties` | 0.1.6 | crates.io |
 | `anstream` | 1.0.0 | crates.io |
 | `anstyle` | 1.0.14 | crates.io |
@@ -571,6 +572,7 @@ crates.io). Where a crate offers a choice of licences, TapKVM uses it under MIT.
 | `emath` | 0.38.0 | crates.io |
 | `enumflags2` | 0.7.12 | crates.io |
 | `enumflags2_derive` | 0.7.12 | crates.io |
+| `env_filter` | 0.1.4 | crates.io |
 | `epaint` | 0.38.0 | crates.io |
 | `errno` | 0.3.15 | crates.io |
 | `euclid` | 0.22.14 | crates.io |
@@ -645,8 +647,8 @@ crates.io). Where a crate offers a choice of licences, TapKVM uses it under MIT.
 | `is_terminal_polyfill` | 1.70.2 | crates.io |
 | `itertools` | 0.15.0 | crates.io |
 | `itoa` | 1.0.19 | crates.io |
-| `jni` | 0.22.4 | crates.io |
-| `jni-macros` | 0.22.4 | crates.io |
+| `jni` | 0.22.5 | crates.io |
+| `jni-macros` | 0.22.5 | crates.io |
 | `jni-sys` | 0.3.1 | crates.io |
 | `jni-sys` | 0.4.1 | crates.io |
 | `jni-sys-macros` | 0.4.1 | crates.io |
@@ -837,6 +839,7 @@ crates.io). Where a crate offers a choice of licences, TapKVM uses it under MIT.
 | `windows-future` | 0.3.2 | crates.io |
 | `windows-implement` | 0.60.2 | crates.io |
 | `windows-interface` | 0.59.3 | crates.io |
+| `windows-link` | 0.100.0 | crates.io |
 | `windows-link` | 0.101.0 | crates.io |
 | `windows-link` | 0.2.1 | crates.io |
 | `windows-numerics` | 0.3.1 | crates.io |

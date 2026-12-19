@@ -7,7 +7,9 @@
 //! * desktop app packages: `packaging/icons/tapkvm.icns` (macOS: 16–1024 px)
 //!   and `packaging/icons/tapkvm.ico` (Windows: 16–256 px), both holding PNGs;
 //! * the server's own icon (D133): `packaging/icons/tapkvm-server.ico`, from
-//!   `packaging/icons/tapkvm-server.svg`, built into `tapkvm-server.exe`.
+//!   `packaging/icons/tapkvm-server.svg`, built into `tapkvm-server.exe`;
+//! * the Android app's launcher icon: `android/res/mipmap-*/ic_launcher.png`
+//!   (48–192 px, one per screen density).
 
 use std::path::Path;
 
@@ -16,6 +18,10 @@ const WEB: &[(&str, u32)] = &[("favicon-32.png", 32), ("apple-touch-icon.png", 1
 const ICNS: &[(&[u8; 4], u32)] =
     &[(b"icp4", 16), (b"icp5", 32), (b"icp6", 64), (b"ic07", 128), (b"ic08", 256), (b"ic09", 512), (b"ic10", 1024)];
 const ICO: &[u32] = &[16, 24, 32, 48, 64, 128, 256];
+/// The Android app's launcher icon, one per screen density (48 dp).
+const ANDROID: &[(&str, u32)] =
+    &[("mipmap-mdpi", 48), ("mipmap-hdpi", 72), ("mipmap-xhdpi", 96), ("mipmap-xxhdpi", 144), ("mipmap-xxxhdpi", 192)];
+const ANDROID_RES: &str = "android/res";
 
 fn render(tree: &resvg::usvg::Tree, px: u32) -> Result<Vec<u8>, String> {
     let mut map = resvg::tiny_skia::Pixmap::new(px, px).ok_or("pixmap")?;
@@ -80,6 +86,13 @@ pub fn cli(_args: &[String]) -> Result<(), String> {
     let f = ico(&win);
     std::fs::write(pkg.join("tapkvm.ico"), &f).map_err(|e| e.to_string())?;
     println!("wrote packaging/icons/tapkvm.ico ({} sizes, {} bytes)", win.len(), f.len());
+    for (dir, px) in ANDROID {
+        let d = root.join(ANDROID_RES).join(dir);
+        std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
+        let png = render(&tree, *px)?;
+        std::fs::write(d.join("ic_launcher.png"), &png).map_err(|e| format!("{dir}: {e}"))?;
+        println!("wrote {ANDROID_RES}/{dir}/ic_launcher.png ({px}×{px}, {} bytes)", png.len());
+    }
     let f = server_ico(&root)?;
     std::fs::write(pkg.join("tapkvm-server.ico"), &f).map_err(|e| e.to_string())?;
     println!("wrote packaging/icons/tapkvm-server.ico ({} bytes)", f.len());
@@ -141,5 +154,9 @@ mod tests {
             std::fs::read(root.join("packaging/icons/tapkvm-server.ico")).unwrap() == server_ico(&root).unwrap(),
             "tapkvm-server.ico is out of date"
         );
+        for (dir, px) in ANDROID {
+            let on_disk = std::fs::read(root.join(ANDROID_RES).join(dir).join("ic_launcher.png")).unwrap_or_default();
+            assert!(on_disk == render(&tree, *px).unwrap(), "{ANDROID_RES}/{dir}/ic_launcher.png is out of date: run cargo xtask icons");
+        }
     }
 }

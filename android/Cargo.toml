@@ -1,0 +1,34 @@
+[package]
+name = "tapkvm-android"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "TapKVM for Android: the touch app (a preview; docs/ANDROID.md)"
+publish = false
+
+# Built only for Android (scripts/build-android.sh): on any other system the
+# crate is empty, so the workspace's Linux, Windows and macOS builds stay as they are.
+[lib]
+crate-type = ["cdylib"]
+path = "src/lib.rs"
+
+[target.'cfg(target_os = "android")'.dependencies]
+android_logger = { version = "0.15.1", default-features = false }
+cpal = "0.18.2"
+eframe = { version = "0.38.0", default-features = false, features = ["glow", "default_fonts", "android-native-activity"] }
+egui-winit = { version = "0.38.0", default-features = false }
+futures-util = "0.3.34"
+hex = "0.4.3"
+jni = "0.22.5"
+log = "0.4.35"
+openh264 = "0.9.10"
+opus-decoder = "0.1.1"
+reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls-no-provider"] }
+rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+serde_json = "1.0.157"
+sha2 = "0.11.3"
+tapkvm-proto = { version = "1.0.17", path = "../crates/tapkvm-proto" }
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "net", "time", "sync", "macros", "io-util"] }
+tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["connect", "__rustls-tls"] }

@@ -1,0 +1,1315 @@
+//! A mock of the Android client's screens in the touch theme (android/DESIGN.md):
+//! the box list with a drawer, and a box's screen with the top bar, the
+//! control bar, the keyboard bar and the sheets that hold the desktop menus
+//! (File, View, Control, Sound, Help) with the same entries. Sample data, no
+//! network: the real app calls the desktop client's own `Action`s here.
+
+use crate::touch_theme::{self, Palette, Status, TOUCH};
+use eframe::egui::{self, Align2, Color32, CornerRadius, Id, Order, Pos2, Rect, RichText, Sense, Stroke, TextStyle, Vec2};
+use std::collections::BTreeSet;
+
+/// The keys a phone keyboard has no key for (desktop: `kvm_input::SPECIAL_KEYS`).
+#[path = "../../crates/tapkvm-client/src/kvm_input.rs"]
+#[allow(dead_code)]
+mod kvm_input;
+
+/// The desktop client's certificate code (first contact shows the fingerprint; later ones pin it).
+#[path = "../../crates/tapkvm-client/src/tls.rs"]
+#[allow(dead_code, deprecated)]
+mod tls;
+
+/// The desktop's first contact (`net::info`): the box's name and the
+/// certificate it presented, accepting any certificate this once.
+fn first_contact(address: &str) -> Result<(String, u32, String, String), String> {
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?;
+    rt.block_on(async {
+        let (cfg, seen) = tls::client_config(None);
+        let c = reqwest::Client::builder()
+            .tls_backend_preconfigured((*cfg).clone())
+            .timeout(std::time::Duration::from_secs(10))
+            .connect_timeout(std::time::Duration::from_secs(8))
+            .build()
+            .map_err(|e| e.to_string())?;
+        let host = if address.contains(':') && !address.starts_with('[') { address.to_string() } else { format!("{address}:443") };
+        let r = c.get(format!("https://{host}/api/info")).send().await.map_err(|e| format!("{e:#}"))?;
+        let v: serde_json::Value = r.json().await.map_err(|e| e.to_string())?;
+        let fp = seen.lock().unwrap().clone().unwrap_or_default();
+        Ok((
+            v["name"].as_str().unwrap_or("tapkvm").to_string(),
+            v["protocol"].as_u64().unwrap_or(0) as u32,
+            fp,
+            v["fingerprint"].as_str().unwrap_or("").to_string(),
+        ))
+    })
+}
+
+#[path = "live.rs"]
+mod live;
+
+/// The one real box of this preview: its address, pinned certificate and (in memory only) token.
+struct Real {
+    idx: usize,
+    addr: String,
+    fp: String,
+    user: String,
+    pass: String,
+    totp: String,
+    signing: Option<live::Slot<String>>,
+    token: Option<String>,
+    live: Option<live::Live>,
+    tex: Option<egui::TextureHandle>,
+    tex_seq: u64,
+}
+
+type Contact = std::sync::Arc<std::sync::Mutex<Option<Result<(String, u32, String, String), String>>>>;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Screen {
+    List,
+    Box(usize),
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Sheet {
+    More,
+    Keys,
+    Text,
+    Trust,
+    SignIn,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Icon {
+    Menu,
+    Back,
+    More,
+    Close,
+}
+
+pub struct Mock {
+    pub report: Vec<String>,
+    pub choice: Option<bool>,
+    screen: Screen,
+    drawer: bool,
+    sheet: Option<Sheet>,
+    last_sheet: Sheet,
+    sheet_h: f32,
+    address: String,
+    text: String,
+    boxes: Vec<(&'static str, &'static str, Status, Option<f64>)>,
+    started: Option<f64>,
+    control: bool,
+    keyboard: bool,
+    sticky: BTreeSet<&'static str>,
+    muted: bool,
+    volume: f32,
+    scaling: usize,
+    smooth: bool,
+    /// When the full-screen bar was last touched or shown.
+    bars_at: f64,
+    was_full: bool,
+    /// Turn the phone to landscape while a box's picture is open.
+    landscape: bool,
+    stats: bool,
+    quality: usize,
+    relative: bool,
+    recording: bool,
+    full: bool,
+    bars: bool,
+    toast: Option<(String, f64)>,
+    lay: touch_theme::Layout,
+    contact: Option<(String, Contact)>,
+    real: Option<Real>,
+}
+
+impl Mock {
+    pub fn new(report: Vec<String>) -> Self {
+        Self {
+            report,
+            choice: None,
+            screen: Screen::List,
+            drawer: false,
+            sheet: None,
+            last_sheet: Sheet::More,
+            sheet_h: 400.0,
+            address: String::new(),
+            text: String::new(),
+            boxes: vec![("Rack DVR", "dvr.lan", Status::Online, None), ("Office PC", "office-pc.lan:8443", Status::Offline, None)],
+            started: None,
+            control: false,
+            keyboard: false,
+            sticky: BTreeSet::new(),
+            muted: false,
+            volume: 0.8,
+            scaling: 0,
+            smooth: true,
+            bars_at: 0.0,
+            was_full: false,
+            landscape: true,
+            stats: false,
+            quality: 0,
+            relative: false,
+            recording: false,
+            full: false,
+            bars: true,
+            toast: None,
+            lay: touch_theme::layout(412.0, 915.0),
+            contact: None,
+            real: None,
+        }
+    }
+
+    fn say(&mut self, s: impl Into<String>, now: f64) {
+        self.toast = Some((s.into(), now));
+    }
+
+    /// One frame. `inner` is Android's content area (no status or navigation bar).
+    pub fn ui(&mut self, ui: &mut egui::Ui, p: &Palette, dark: bool, full: Rect, inner: Rect) {
+        let now = ui.input(|i| i.time);
+        self.started.get_or_insert(now);
+        for b in &mut self.boxes {
+            if let (Status::Connecting, Some(t)) = (b.2, b.3)
+                && now - t > 2.0
+            {
+                b.2 = Status::Online;
+                b.3 = None;
+            }
+        }
+        // Android's back gesture: close what is open, then go up one level.
+        if ui.input(|i| i.key_pressed(egui::Key::Escape) || i.key_pressed(egui::Key::BrowserBack)) {
+            // A text field has the keyboard: Back closes the keyboard first (Android's rule).
+            let focused = ui.ctx().memory(|m| m.focused());
+            match focused {
+                Some(id) => ui.ctx().memory_mut(|m| m.surrender_focus(id)),
+                None => self.back(),
+            }
+        }
+        self.lay = touch_theme::layout(inner.width(), inner.height());
+        let in_box = matches!(self.screen, Screen::Box(_));
+        let bg = if in_box && self.full { Color32::BLACK } else { p.background };
+        ui.painter().rect_filled(full, 0.0, bg);
+        let area = if in_box && self.full { full } else { inner };
+        ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| match self.screen {
+            Screen::List => self.list(ui, p, dark, now),
+            Screen::Box(i) => self.viewer(ui, p, i, now),
+        });
+        self.drawer_ui(ui.ctx(), p, full, inner, now);
+        self.sheet_ui(ui.ctx(), p, full, inner, now);
+        self.toast_ui(ui.ctx(), p, inner, now);
+    }
+
+    /// Take or give back the keyboard and mouse; on the real box this is `kvm_take` / `kvm_release`.
+    fn toggle_control(&mut self) {
+        self.control = !self.control;
+        log::info!("tapkvm-android: control {}", self.control);
+        if let (Screen::Box(i), Some(r)) = (self.screen, self.real.as_ref())
+            && r.idx == i
+            && let Some(lv) = &r.live
+        {
+            lv.control(if self.control { r#"{"type":"kvm_take"}"# } else { r#"{"type":"kvm_release"}"# });
+        }
+    }
+
+    /// A tap on the picture while in control: move there, press, release (left click).
+    fn tap_real(&self, i: usize, pic: Rect, at: Pos2) {
+        let Some(r) = self.real.as_ref().filter(|r| r.idx == i) else { return };
+        let (Some(lv), Some(t)) = (&r.live, &r.tex) else { return };
+        let [w, h] = t.resolution();
+        let pr = fit(pic, w as f32 / h.max(1) as f32, self.scaling);
+        let x = ((at.x - pr.left()) / pr.width()).clamp(0.0, 1.0);
+        let y = ((at.y - pr.top()) / pr.height()).clamp(0.0, 1.0);
+        for b in [0, 1, 0] {
+            lv.control(&format!(r#"{{"type":"kvm_pointer","x":{x},"y":{y},"buttons":{b}}}"#));
+        }
+    }
+
+    /// Whether the app should hold the screen in landscape now (a box's picture is open).
+    pub fn wants_landscape(&self) -> bool {
+        self.landscape && matches!(self.screen, Screen::Box(_))
+    }
+
+    fn back(&mut self) {
+        if self.sheet.is_some() {
+            self.sheet = None;
+        } else if self.drawer {
+            self.drawer = false;
+        } else if self.full {
+            self.full = false;
+        } else if self.control {
+            self.toggle_control();
+        } else {
+            self.screen = Screen::List;
+        }
+    }
+
+    // ------------------------------------------------------------ shared bits
+
+    /// A 48 dp round icon button drawn with lines (no icon font needed).
+    fn icon(ui: &mut egui::Ui, p: &Palette, icon: Icon, fg: Color32) -> egui::Response {
+        let (r, resp) = ui.allocate_exact_size(Vec2::splat(TOUCH), Sense::click());
+        let t = ui.ctx().animate_bool_with_time(resp.id, resp.is_pointer_button_down_on() || resp.hovered(), touch_theme::STATE_CHANGE);
+        if t > 0.0 {
+            ui.painter().circle_filled(r.center(), 22.0, p.accent_container.gamma_multiply(t));
+        }
+        let c = r.center();
+        let s = Stroke::new(2.0, fg);
+        let pt = ui.painter();
+        match icon {
+            Icon::Menu => {
+                for dy in [-6.0, 0.0, 6.0] {
+                    pt.line_segment([c + Vec2::new(-9.0, dy), c + Vec2::new(9.0, dy)], s);
+                }
+            }
+            Icon::Back => {
+                pt.line_segment([c + Vec2::new(-8.0, 0.0), c + Vec2::new(9.0, 0.0)], s);
+                pt.line_segment([c + Vec2::new(-8.0, 0.0), c + Vec2::new(-1.0, -7.0)], s);
+                pt.line_segment([c + Vec2::new(-8.0, 0.0), c + Vec2::new(-1.0, 7.0)], s);
+            }
+            Icon::More => {
+                for dy in [-6.0, 0.0, 6.0] {
+                    pt.circle_filled(c + Vec2::new(0.0, dy), 2.0, fg);
+                }
+            }
+            Icon::Close => {
+                pt.line_segment([c + Vec2::new(-7.0, -7.0), c + Vec2::new(7.0, 7.0)], s);
+                pt.line_segment([c + Vec2::new(-7.0, 7.0), c + Vec2::new(7.0, -7.0)], s);
+            }
+        }
+        resp
+    }
+
+    /// A top app bar: leading icon, title (and subtitle), trailing content.
+    fn top_bar(ui: &mut egui::Ui, p: &Palette, lead: Icon, title: &str, trail: impl FnOnce(&mut egui::Ui)) -> bool {
+        let mut clicked = false;
+        egui::Frame::new().fill(p.background).inner_margin(egui::Margin { left: 4, right: 8, top: 4, bottom: 4 }).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                clicked = Self::icon(ui, p, lead, p.on_surface).clicked();
+                ui.label(RichText::new(title).text_style(touch_theme::title()).color(p.on_surface));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), trail);
+            });
+        });
+        clicked
+    }
+
+    fn row(ui: &mut egui::Ui, p: &Palette, text: &str, detail: Option<&str>, on: Option<bool>) -> egui::Response {
+        let w = ui.available_width();
+        let (r, resp) = ui.allocate_exact_size(Vec2::new(w, TOUCH), Sense::click());
+        let t = ui.ctx().animate_bool_with_time(resp.id, resp.is_pointer_button_down_on(), touch_theme::STATE_CHANGE);
+        if t > 0.0 {
+            ui.painter().rect_filled(r, CornerRadius::same(12), p.surface_container.gamma_multiply(t));
+        }
+        let pt = ui.painter();
+        pt.text(r.left_center() + Vec2::new(16.0, 0.0), Align2::LEFT_CENTER, text, egui::FontId::proportional(16.0), p.on_surface);
+        if let Some(d) = detail {
+            pt.text(
+                r.right_center() - Vec2::new(16.0, 0.0),
+                Align2::RIGHT_CENTER,
+                d,
+                egui::FontId::proportional(14.0),
+                p.on_surface_variant,
+            );
+        }
+        if let Some(on) = on {
+            // A switch: track and thumb, sliding over STATE_CHANGE.
+            let k = ui.ctx().animate_bool_with_time(resp.id.with("sw"), on, touch_theme::STATE_CHANGE);
+            let tr = Rect::from_center_size(r.right_center() - Vec2::new(40.0, 0.0), Vec2::new(44.0, 26.0));
+            let track = lerp_color(p.surface_container, p.accent, k);
+            pt.rect(tr, CornerRadius::same(13), track, Stroke::new(1.0, lerp_color(p.outline, p.accent, k)), egui::StrokeKind::Inside);
+            let x = tr.left() + 13.0 + k * 18.0;
+            pt.circle_filled(Pos2::new(x, tr.center().y), 9.0, lerp_color(p.on_surface_variant, p.on_accent, k));
+        }
+        resp
+    }
+
+    fn section(ui: &mut egui::Ui, p: &Palette, name: &str) {
+        ui.add_space(6.0);
+        ui.label(RichText::new(name).text_style(TextStyle::Small).color(p.accent));
+    }
+
+    // ------------------------------------------------------------ the box list
+
+    fn list(&mut self, ui: &mut egui::Ui, p: &Palette, dark: bool, now: f64) {
+        if Self::top_bar(ui, p, Icon::Menu, "TapKVM", |_| {}) {
+            self.drawer = true;
+        }
+        let started = self.started.unwrap_or(now);
+        let ctx = ui.ctx().clone();
+        let enter = |ui: &mut egui::Ui, i: usize| {
+            let shown = now - started > 0.05 + i as f64 * 0.06;
+            let t = ctx.animate_bool_with_time_and_easing(Id::unique(("enter", i)), shown, 0.22, egui::emath::easing::cubic_out);
+            if !shown {
+                ctx.request_repaint();
+            }
+            ui.set_opacity(t);
+            ui.add_space((1.0 - t) * 8.0);
+        };
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            let m = self.lay.margin as i8;
+            let cols = self.lay.columns;
+            egui::Frame::new().inner_margin(egui::Margin { left: m, right: m, top: 4, bottom: 16 }).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.scope(|ui| {
+                    enter(ui, 0);
+                    ui.label(RichText::new("Your boxes").text_style(TextStyle::Heading).color(p.on_surface));
+                });
+                // Cards flow into `cols` columns (one on a phone held upright).
+                let mut cells: Vec<Vec<usize>> = vec![Vec::new(); cols];
+                for i in 0..self.boxes.len() {
+                    cells[i % cols].push(i);
+                }
+                let boxes = &mut self.boxes;
+                let screen = &mut self.screen;
+                let real_idx = self.real.as_ref().map(|r| r.idx);
+                let mut want_sign_in = false;
+                let want = &mut want_sign_in;
+                ui.columns(cols, |colui| {
+                    for (c, ids) in cells.iter().enumerate() {
+                        let ui = &mut colui[c];
+                        for &i in ids {
+                            let b = &mut boxes[i];
+                            ui.scope(|ui| {
+                                enter(ui, i + 1);
+                                touch_theme::card(p, dark).show(ui, |ui| {
+                                    ui.set_width(ui.available_width());
+                                    ui.horizontal(|ui| {
+                                        ui.vertical(|ui| {
+                                            ui.label(RichText::new(b.0).text_style(touch_theme::title()).color(p.on_surface));
+                                            ui.label(RichText::new(b.1).text_style(TextStyle::Small).color(p.on_surface_variant));
+                                        });
+                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                                            touch_theme::status_chip(ui, p, b.2)
+                                        });
+                                    });
+                                    ui.add_space(4.0);
+                                    ui.horizontal(|ui| {
+                                        let w = (ui.available_width() - ui.spacing().item_spacing.x) / 2.0;
+                                        let label = if b.2 == Status::Online { "Open" } else { "Connect" };
+                                        if ui.add_sized([w, TOUCH], touch_theme::primary(p, label)).clicked() {
+                                            match b.2 {
+                                                Status::Online => *screen = Screen::Box(i),
+                                                _ if Some(i) == real_idx => *want = true,
+                                                _ => {
+                                                    b.2 = Status::Connecting;
+                                                    b.3 = Some(now);
+                                                }
+                                            }
+                                        }
+                                        ui.add_sized([w, TOUCH], touch_theme::outlined(p, "Settings"));
+                                    });
+                                });
+                            });
+                        }
+                    }
+                });
+                let address = &mut self.address;
+                let mut add_req: Option<String> = None;
+                let add = &mut add_req;
+                let side = |ui: &mut egui::Ui, which: usize| {
+                    if which == 0 {
+                        ui.scope(|ui| {
+                            enter(ui, 3);
+                            ui.label(RichText::new("On this network").text_style(touch_theme::title()).color(p.on_surface));
+                            touch_theme::card(p, dark).show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                ui.horizontal(|ui| {
+                                    ui.vertical(|ui| {
+                                        ui.label(RichText::new("tapkvm-pi").text_style(touch_theme::title()).color(p.on_surface));
+                                        ui.label(
+                                            RichText::new("tapkvm-pi.lan · found just now")
+                                                .text_style(TextStyle::Small)
+                                                .color(p.on_surface_variant),
+                                        );
+                                    });
+                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                        ui.add(touch_theme::tonal(p, "Add"))
+                                    });
+                                });
+                            });
+                        });
+                    } else {
+                        ui.scope(|ui| {
+                            enter(ui, 4);
+                            ui.label(RichText::new("Add a box").text_style(touch_theme::title()).color(p.on_surface));
+                            ui.add(
+                                egui::TextEdit::singleline(address)
+                                    .hint_text("Address, e.g. tapkvm.lan or host:8443")
+                                    .desired_width(f32::INFINITY)
+                                    .min_size(Vec2::new(0.0, TOUCH))
+                                    .margin(egui::Margin::symmetric(14, 14)),
+                            );
+                            ui.horizontal(|ui| {
+                                let w = (ui.available_width() - ui.spacing().item_spacing.x) / 2.0;
+                                ui.add_sized([w, TOUCH], touch_theme::tonal(p, "Scan pairing code"));
+                                let ok = !address.trim().is_empty();
+                                if ui.add_enabled_ui(ok, |ui| ui.add_sized([w, TOUCH], touch_theme::outlined(p, "Add"))).inner.clicked() {
+                                    *add = Some(address.trim().to_string());
+                                }
+                            });
+                        });
+                    }
+                };
+                // Side by side when there is room, else one under the other.
+                let mut side = side;
+                if cols >= 2 {
+                    ui.columns(2, |c| {
+                        side(&mut c[0], 0);
+                        side(&mut c[1], 1);
+                    });
+                } else {
+                    side(ui, 0);
+                    side(ui, 1);
+                }
+                drop(side);
+                if want_sign_in {
+                    self.open(Sheet::SignIn);
+                }
+                if let Some(a) = add_req {
+                    let slot: Contact = Default::default();
+                    let s2 = slot.clone();
+                    let a2 = a.clone();
+                    std::thread::spawn(move || {
+                        let r = first_contact(&a2);
+                        log::info!("tapkvm-android: first contact {a2}: {r:?}");
+                        *s2.lock().unwrap() = Some(r);
+                    });
+                    self.contact = Some((a, slot));
+                    self.open(Sheet::Trust);
+                }
+            });
+        });
+    }
+
+    // ------------------------------------------------------------ a box's screen
+
+    fn viewer(&mut self, ui: &mut egui::Ui, p: &Palette, i: usize, now: f64) {
+        if self.full && !self.was_full {
+            self.bars = true;
+            self.bars_at = now;
+        }
+        self.was_full = self.full;
+        if self.lay.side_rail && !self.full {
+            return self.viewer_landscape(ui, p, i, now);
+        }
+        let name = self.boxes[i].0;
+        if !self.full {
+            let mut more = false;
+            let back = Self::top_bar(ui, p, Icon::Back, name, |ui| {
+                more = Self::icon(ui, p, Icon::More, p.on_surface).clicked();
+                let (txt, c) = if self.control { ("You control", p.accent) } else { ("Watching", p.on_surface_variant) };
+                egui::Frame::new().fill(p.surface_container).corner_radius(255).inner_margin(egui::Margin::symmetric(10, 4)).show(
+                    ui,
+                    |ui| {
+                        ui.label(RichText::new(txt).text_style(TextStyle::Small).color(c));
+                    },
+                );
+                if self.recording {
+                    let a = 0.6 + 0.4 * ((now * 3.0).sin() as f32).abs();
+                    ui.label(RichText::new("● REC").text_style(TextStyle::Small).color(p.error.gamma_multiply(a)));
+                    ui.ctx().request_repaint();
+                }
+            });
+            if back {
+                self.back();
+            }
+            if more {
+                self.open(Sheet::More);
+            }
+        }
+        // Space for the bars below the picture.
+        let below = if self.full { 0.0 } else { TOUCH + 24.0 + if self.control && self.keyboard { TOUCH + 12.0 } else { 0.0 } };
+        let avail = ui.available_rect_before_wrap();
+        let pic_area = Rect::from_min_max(avail.min, Pos2::new(avail.max.x, avail.max.y - below));
+        let resp = ui.allocate_rect(pic_area, Sense::click());
+        if !self.real_picture(ui, i, pic_area) {
+            self.picture(ui, p, pic_area, now);
+        }
+        if resp.clicked()
+            && self.control
+            && let Some(at) = resp.interact_pointer_pos()
+        {
+            self.tap_real(i, pic_area, at);
+        }
+        if resp.double_clicked() {
+            self.full = !self.full;
+        } else if resp.clicked() && self.full && !self.control {
+            self.bars = !self.bars;
+            self.bars_at = now;
+        } else if resp.clicked() && self.full && !self.bars {
+            // In control a tap is a click on the source; it also brings the bar back.
+            self.bars = true;
+            self.bars_at = now;
+        }
+        if !self.full {
+            if self.control && self.keyboard {
+                self.keyboard_bar(ui, p);
+            }
+            self.control_bar(ui, p, now);
+        } else {
+            let inner = ui.max_rect();
+            self.dock(&ui.ctx().clone(), p, inner, now);
+        }
+    }
+
+    /// A phone on its side: the picture takes the full height, the controls a rail on the right.
+    fn viewer_landscape(&mut self, ui: &mut egui::Ui, p: &Palette, i: usize, now: f64) {
+        let name = self.boxes[i].0;
+        let all = ui.available_rect_before_wrap();
+        let rail_w = 200.0;
+        let kb = if self.control && self.keyboard { TOUCH + 12.0 } else { 0.0 };
+        let pic_area = Rect::from_min_max(all.min, Pos2::new(all.max.x - rail_w, all.max.y - kb));
+        let resp = ui.allocate_rect(pic_area, Sense::click());
+        if !self.real_picture(ui, i, pic_area) {
+            self.picture(ui, p, pic_area, now);
+        }
+        if resp.double_clicked() {
+            self.full = true;
+            self.bars = true;
+        }
+        if kb > 0.0 {
+            let r = Rect::from_min_max(Pos2::new(all.min.x, all.max.y - kb), Pos2::new(all.max.x - rail_w, all.max.y));
+            ui.scope_builder(egui::UiBuilder::new().max_rect(r), |ui| {
+                ui.add_space(6.0);
+                self.keyboard_bar(ui, p);
+            });
+        }
+        let rail = Rect::from_min_max(Pos2::new(all.max.x - rail_w, all.min.y), all.max);
+        ui.scope_builder(egui::UiBuilder::new().max_rect(rail), |ui| {
+            egui::Frame::new().fill(p.surface).inner_margin(egui::Margin::symmetric(10, 6)).show(ui, |ui| {
+                ui.set_min_size(rail.size() - Vec2::new(20.0, 12.0));
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        if Self::icon(ui, p, Icon::Back, p.on_surface).clicked() {
+                            self.back();
+                        }
+                        ui.label(RichText::new(name).text_style(touch_theme::title()).color(p.on_surface));
+                    });
+                    let (txt, c) = if self.control { ("You control", p.accent) } else { ("Watching", p.on_surface_variant) };
+                    ui.label(RichText::new(txt).text_style(TextStyle::Small).color(c));
+                    let w = ui.available_width();
+                    let label = if self.control { "Release" } else { "Take control" };
+                    let b = if self.control { touch_theme::tonal(p, label) } else { touch_theme::primary(p, label) };
+                    if ui.add_sized([w, TOUCH], b).clicked() {
+                        self.toggle_control();
+                        self.say(if self.control { "You control the source. Back releases it." } else { "Control released" }, now);
+                    }
+                    ui.add_enabled_ui(self.control, |ui| {
+                        if ui.add_sized([w, TOUCH], touch_theme::outlined(p, "Keyboard")).clicked() {
+                            self.keyboard = !self.keyboard;
+                        }
+                        if ui.add_sized([w, TOUCH], touch_theme::outlined(p, "Keys")).clicked() {
+                            self.open(Sheet::Keys);
+                        }
+                    });
+                    if ui.add_sized([w, TOUCH], touch_theme::outlined(p, "Full screen")).clicked() {
+                        self.full = true;
+                        self.bars = true;
+                    }
+                    if ui.add_sized([w, TOUCH], touch_theme::tonal(p, "More")).clicked() {
+                        self.open(Sheet::More);
+                    }
+                });
+            });
+        });
+    }
+
+    /// The real box's picture (live.rs), when box `i` is the real one and signed in.
+    fn real_picture(&mut self, ui: &mut egui::Ui, i: usize, r: Rect) -> bool {
+        let Some(real) = self.real.as_mut() else { return false };
+        if real.idx != i {
+            return false;
+        }
+        let Some(token) = real.token.clone() else { return false };
+        if real.live.is_none() {
+            real.live = Some(live::start(&real.addr, &real.fp, token, ui.ctx().clone()));
+        }
+        let lv = real.live.as_ref().unwrap();
+        if let Some(f) = lv.frame.lock().unwrap().as_ref()
+            && f.seq != real.tex_seq
+        {
+            let img = egui::ColorImage::from_rgba_unmultiplied([f.w, f.h], &f.rgba);
+            match real.tex.as_mut() {
+                Some(t) => t.set(img, egui::TextureOptions::LINEAR),
+                None => real.tex = Some(ui.ctx().load_texture("box-picture", img, egui::TextureOptions::LINEAR)),
+            }
+            real.tex_seq = f.seq;
+        }
+        let pt = ui.painter();
+        pt.rect_filled(r, 0.0, Color32::BLACK);
+        let st = lv.stats.lock().unwrap().clone();
+        match real.tex.as_ref() {
+            Some(t) => {
+                let [w, h] = t.resolution();
+                let pic = fit(r, w as f32 / h.max(1) as f32, self.scaling);
+                pt.image(t.id(), pic, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
+            }
+            None => {
+                pt.text(r.center(), Align2::CENTER_CENTER, &st.state, egui::FontId::proportional(16.0), Color32::from_gray(210));
+            }
+        }
+        if self.stats || real.tex.is_none() {
+            let s = format!(
+                "{} · {}\n{} · input {}\nvideo frames {} in, {} shown ({:.1} fps) · errors {}\naudio packets {} · {:.1} MB · first picture {} ms",
+                st.server.trim(),
+                st.state,
+                st.video,
+                st.input,
+                st.frames_in,
+                st.frames_decoded,
+                st.fps,
+                st.decode_errors,
+                st.audio_packets,
+                st.bytes as f64 / 1e6,
+                st.first_frame_ms.map_or("–".into(), |v| v.to_string())
+            );
+            let g = pt.layout_no_wrap(s, egui::FontId::monospace(11.0), Color32::WHITE);
+            let br = Rect::from_min_size(r.min + Vec2::splat(8.0), g.size() + Vec2::splat(12.0));
+            pt.rect_filled(br, CornerRadius::same(8), Color32::from_black_alpha(170));
+            pt.galley(br.min + Vec2::splat(6.0), g, Color32::WHITE);
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
+        }
+        true
+    }
+
+    /// The box's picture: here a test pattern (the real app draws the decoded frame).
+    fn picture(&self, ui: &mut egui::Ui, p: &Palette, r: Rect, now: f64) {
+        let pt = ui.painter();
+        pt.rect_filled(r, 0.0, Color32::BLACK);
+        let pic = fit(r, 16.0 / 9.0, self.scaling);
+        let bars = [0xC0C0C0, 0xC0C000, 0x00C0C0, 0x00C000, 0xC000C0, 0xC00000, 0x0000C0];
+        let w = pic.width() / bars.len() as f32;
+        for (k, c) in bars.iter().enumerate() {
+            let x = pic.left() + k as f32 * w;
+            pt.rect_filled(Rect::from_min_size(Pos2::new(x, pic.top()), Vec2::new(w + 0.5, pic.height() * 0.75)), 0.0, rgb(*c));
+        }
+        pt.rect_filled(Rect::from_min_max(Pos2::new(pic.left(), pic.top() + pic.height() * 0.75), pic.max), 0.0, rgb(0x101010));
+        pt.text(
+            pic.center_bottom() - Vec2::new(0.0, pic.height() * 0.12),
+            Align2::CENTER_CENTER,
+            "Sample picture (mock)",
+            egui::FontId::proportional(14.0),
+            Color32::from_gray(200),
+        );
+        if self.stats {
+            let s = format!(
+                "H.264 1920×1080 · {} fps · 6.0 Mbit/s\ndecode errors 0 · skipped 0 · audio 120 ms\nEncrypted (TLS, certificate pinned)",
+                30 - (now as i32 % 2)
+            );
+            let g = pt.layout_no_wrap(s, egui::FontId::monospace(12.0), Color32::WHITE);
+            let br = Rect::from_min_size(pic.min + Vec2::splat(8.0), g.size() + Vec2::splat(12.0));
+            pt.rect_filled(br, CornerRadius::same(8), Color32::from_black_alpha(170));
+            pt.galley(br.min + Vec2::splat(6.0), g, Color32::WHITE);
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
+        }
+        if self.control {
+            pt.rect_stroke(pic, 0.0, Stroke::new(2.0, p.accent), egui::StrokeKind::Inside);
+        }
+    }
+
+    fn control_bar(&mut self, ui: &mut egui::Ui, p: &Palette, now: f64) {
+        ui.add_space(8.0);
+        egui::Frame::new().inner_margin(egui::Margin::symmetric(12, 4)).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                let label = if self.control { "Release" } else { "Take control" };
+                let b = if self.control { touch_theme::tonal(p, label) } else { touch_theme::primary(p, label) };
+                if ui.add(b).clicked() {
+                    self.toggle_control();
+                    self.say(if self.control { "You control the source. Back releases it." } else { "Control released" }, now);
+                }
+                ui.add_enabled_ui(self.control, |ui| {
+                    if ui.add(touch_theme::outlined(p, "Keyboard")).clicked() {
+                        self.keyboard = !self.keyboard;
+                    }
+                    if ui.add(touch_theme::outlined(p, "Keys")).clicked() {
+                        self.open(Sheet::Keys);
+                    }
+                });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if Self::icon(ui, p, Icon::More, p.on_surface).clicked() {
+                        self.open(Sheet::More);
+                    }
+                });
+            });
+        });
+    }
+
+    /// Keys a phone keyboard lacks, with sticky modifiers (as the web preview).
+    fn keyboard_bar(&mut self, ui: &mut egui::Ui, p: &Palette) {
+        egui::ScrollArea::horizontal().id_salt("kbbar").show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.add_space(12.0);
+                self.key_buttons(ui, p);
+            });
+        });
+    }
+
+    fn key_buttons(&mut self, ui: &mut egui::Ui, p: &Palette) {
+        for (label, code, sticky) in [
+            ("Esc", "Escape", false),
+            ("Tab", "Tab", false),
+            ("Ctrl", "ControlLeft", true),
+            ("Alt", "AltLeft", true),
+            ("Shift", "ShiftLeft", true),
+            ("Win", "MetaLeft", true),
+            ("Left", "ArrowLeft", false),
+            ("Up", "ArrowUp", false),
+            ("Down", "ArrowDown", false),
+            ("Right", "ArrowRight", false),
+            ("Del", "Delete", false),
+            ("F1", "F1", false),
+            ("F2", "F2", false),
+            ("F5", "F5", false),
+            ("F12", "F12", false),
+        ] {
+            let on = self.sticky.contains(code);
+            let b = if on { touch_theme::primary(p, label) } else { touch_theme::outlined(p, label) };
+            if ui.add(b).clicked() && sticky {
+                if !self.sticky.remove(code) {
+                    self.sticky.insert(code);
+                }
+            } else if ui.input(|i| i.pointer.any_released()) && !sticky {
+                self.sticky.clear();
+            }
+        }
+        if ui.add(touch_theme::tonal(p, "Type text…")).clicked() {
+            self.open(Sheet::Text);
+        }
+    }
+
+    /// Full screen: one floating bar with every control, scrolling sideways; it hides itself
+    /// after a few seconds without a touch and comes back with a tap on the picture.
+    fn dock(&mut self, ctx: &egui::Context, p: &Palette, inner: Rect, now: f64) {
+        if self.sheet.is_some() {
+            self.bars_at = now;
+        }
+        if self.bars && now - self.bars_at > 4.0 {
+            self.bars = false;
+        }
+        let t = ctx.animate_bool_with_time_and_easing(Id::unique("dock"), self.bars, 0.2, egui::emath::easing::cubic_out);
+        if t <= 0.0 {
+            return;
+        }
+        let w = (inner.width() - 24.0).max(200.0);
+        let pos = Pos2::new(inner.center().x, inner.bottom() - 12.0 + (1.0 - t) * 90.0);
+        let shown = egui::Area::new(Id::unique("dock"))
+            .order(Order::Foreground)
+            .constrain(false)
+            .pivot(Align2::CENTER_BOTTOM)
+            .fixed_pos(pos)
+            .show(ctx, |ui| {
+                ui.set_opacity(t);
+                ui.set_max_width(w);
+                egui::Frame::new()
+                    .fill(p.surface.gamma_multiply(0.94))
+                    .corner_radius(255)
+                    .stroke(egui::Stroke::new(1.0, p.outline))
+                    .inner_margin(6)
+                    .show(ui, |ui| {
+                        egui::ScrollArea::horizontal().id_salt("dock-scroll").max_width(w - 12.0).show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                let label = if self.control { "Release" } else { "Take control" };
+                                let b = if self.control { touch_theme::tonal(p, label) } else { touch_theme::primary(p, label) };
+                                if ui.add(b).clicked() {
+                                    self.toggle_control();
+                                    self.say(if self.control { "You control the source" } else { "Control released" }, now);
+                                }
+                                if self.control {
+                                    self.key_buttons(ui, p);
+                                    if ui.add(touch_theme::outlined(p, "Keys")).clicked() {
+                                        self.open(Sheet::Keys);
+                                    }
+                                }
+                                let b =
+                                    if self.stats { touch_theme::primary(p, "Statistics") } else { touch_theme::outlined(p, "Statistics") };
+                                if ui.add(b).clicked() {
+                                    self.stats = !self.stats;
+                                }
+                                if ui.add(touch_theme::outlined(p, "Exit full screen")).clicked() {
+                                    self.full = false;
+                                }
+                                if Self::icon(ui, p, Icon::More, p.on_surface).clicked() {
+                                    self.open(Sheet::More);
+                                }
+                            });
+                        });
+                    });
+            });
+        if shown.response.contains_pointer()
+            || ctx.input(|i| i.pointer.any_down())
+                && shown.response.rect.contains(ctx.input(|i| i.pointer.interact_pos().unwrap_or_default()))
+        {
+            self.bars_at = now;
+        }
+        ctx.request_repaint_after(std::time::Duration::from_millis(500));
+    }
+
+    // ------------------------------------------------------------ overlays
+
+    fn open(&mut self, s: Sheet) {
+        self.sheet = Some(s);
+        self.last_sheet = s;
+    }
+
+    fn drawer_ui(&mut self, ctx: &egui::Context, p: &Palette, full: Rect, inner: Rect, now: f64) {
+        let t = ctx.animate_bool_with_time_and_easing(Id::unique("drawer"), self.drawer, 0.22, egui::emath::easing::cubic_out);
+        if t <= 0.0 {
+            return;
+        }
+        let scrim = egui::Area::new(Id::unique("drawer-scrim")).order(Order::Middle).fixed_pos(full.min).show(ctx, |ui| {
+            let (r, resp) = ui.allocate_exact_size(full.size(), Sense::click());
+            ui.painter().rect_filled(r, 0.0, Color32::from_black_alpha((110.0 * t) as u8));
+            resp
+        });
+        if scrim.inner.clicked() {
+            self.drawer = false;
+        }
+        let w = (full.width() * 0.84).min(320.0);
+        let x = full.left() - w * (1.0 - t);
+        egui::Area::new(Id::unique("drawer")).order(Order::Foreground).fixed_pos(Pos2::new(x, full.top())).show(ctx, |ui| {
+            egui::Frame::new()
+                .fill(p.surface)
+                .corner_radius(CornerRadius { nw: 0, sw: 0, ne: 20, se: 20 })
+                .inner_margin(egui::Margin { left: 12, right: 12, top: (inner.top() - full.top() + 8.0) as i8, bottom: 12 })
+                .show(ui, |ui| {
+                    ui.set_width(w - 24.0);
+                    ui.set_min_height(full.height() - (inner.top() - full.top()) - 20.0);
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("TapKVM").text_style(TextStyle::Heading).color(p.on_surface));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if Self::icon(ui, p, Icon::Close, p.on_surface_variant).clicked() {
+                                self.drawer = false;
+                            }
+                        });
+                    });
+                    ui.label(RichText::new("Client 1.0.17 · Android").text_style(TextStyle::Small).color(p.on_surface_variant));
+                    Self::section(ui, p, "BOXES");
+                    for (i, b) in self.boxes.clone().iter().enumerate() {
+                        if Self::row(ui, p, b.0, Some(b.2.words()), None).clicked() {
+                            self.drawer = false;
+                            if b.2 == Status::Online {
+                                self.screen = Screen::Box(i);
+                            }
+                        }
+                    }
+                    for (label, msg) in [
+                        ("Add a box", "Add a box: type its address or scan the pairing code"),
+                        ("Scan pairing code", "The camera opens here in the real app"),
+                    ] {
+                        if Self::row(ui, p, label, None, None).clicked() {
+                            self.say(msg, now);
+                            self.drawer = false;
+                        }
+                    }
+                    Self::section(ui, p, "APP");
+                    ui.horizontal(|ui| {
+                        ui.add_space(16.0);
+                        ui.label(RichText::new("Theme").color(p.on_surface));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.spacing_mut().item_spacing.x = 2.0;
+                            for (c, l) in [(Some(true), "Dark"), (Some(false), "Light"), (None, "Auto")] {
+                                let b = if self.choice == c { touch_theme::primary(p, l) } else { touch_theme::outlined(p, l) };
+                                if ui.add(b.min_size(Vec2::new(56.0, TOUCH))).clicked() {
+                                    self.choice = c;
+                                }
+                            }
+                        });
+                    });
+                    for (label, msg) in [
+                        ("Preferences…", "Preferences: the desktop's own settings"),
+                        ("Check for a newer version", "Asking the box, then GitHub…"),
+                        ("Keyboard shortcuts", "Shortcuts work with a hardware keyboard"),
+                        ("About TapKVM client", "TapKVM client for Android (mock)"),
+                    ] {
+                        if Self::row(ui, p, label, None, None).clicked() {
+                            self.say(msg, now);
+                            self.drawer = false;
+                        }
+                    }
+                    egui::CollapsingHeader::new(RichText::new("Diagnostics").color(p.on_surface_variant)).show(ui, |ui| {
+                        for l in &self.report {
+                            ui.label(RichText::new(l).text_style(TextStyle::Small).color(p.on_surface_variant));
+                        }
+                    });
+                });
+        });
+    }
+
+    fn sheet_ui(&mut self, ctx: &egui::Context, p: &Palette, full: Rect, inner: Rect, now: f64) {
+        let t = ctx.animate_bool_with_time_and_easing(Id::unique("sheet"), self.sheet.is_some(), 0.22, egui::emath::easing::cubic_out);
+        if t <= 0.0 {
+            return;
+        }
+        let scrim = egui::Area::new(Id::unique("sheet-scrim")).order(Order::Middle).fixed_pos(full.min).show(ctx, |ui| {
+            let (r, resp) = ui.allocate_exact_size(full.size(), Sense::click());
+            ui.painter().rect_filled(r, 0.0, Color32::from_black_alpha((110.0 * t) as u8));
+            resp
+        });
+        if scrim.inner.clicked() {
+            self.sheet = None;
+        }
+        let max_h = (inner.height() * 0.75).max(200.0);
+        let sw = self.lay.sheet_width.min(full.width());
+        // Anchored by its bottom edge so it grows upward to fit; it slides in from below.
+        // Its bottom sits on the content edge: above the navigation bar, or above Android's
+        // keyboard while it is open (adjustResize shrinks the content rect).
+        let slide = (full.bottom() - inner.bottom() + self.sheet_h) * (1.0 - t);
+        let bottom = Pos2::new(full.center().x, inner.bottom() + slide);
+        let shown = egui::Area::new(Id::unique("sheet"))
+            .order(Order::Foreground)
+            .constrain(false)
+            .pivot(Align2::CENTER_BOTTOM)
+            .fixed_pos(bottom)
+            .default_size(Vec2::new(sw, max_h))
+            .show(ctx, |ui| {
+                // An area's room is last frame's size; give it the full allowed height so the
+                // sheet can grow when its content does (a result arrives, an error shows).
+                ui.set_max_height(max_h + 80.0);
+                ui.set_max_width(sw);
+                egui::Frame::new()
+                    .fill(p.surface)
+                    .corner_radius(CornerRadius { nw: 20, ne: 20, sw: 0, se: 0 })
+                    .inner_margin(egui::Margin { left: 12, right: 12, top: 8, bottom: 8 })
+                    .show(ui, |ui| {
+                        ui.set_width(sw - 24.0);
+                        // The handle.
+                        let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 12.0), Sense::hover());
+                        ui.painter().rect_filled(Rect::from_center_size(r.center(), Vec2::new(36.0, 4.0)), 2.0, p.outline);
+                        egui::ScrollArea::vertical().max_height(max_h).show(ui, |ui| match self.last_sheet {
+                            Sheet::More => self.more(ui, p, now),
+                            Sheet::Keys => self.keys(ui, p, now),
+                            Sheet::Text => self.type_text(ui, p, now),
+                            Sheet::Trust => self.trust(ui, p, now),
+                            Sheet::SignIn => self.sign_in(ui, p, now),
+                        });
+                    });
+            });
+        // The sheet's surface continues down behind the navigation bar or the keyboard.
+        let r = shown.response.rect;
+        ctx.layer_painter(shown.response.layer_id).rect_filled(
+            Rect::from_min_max(Pos2::new(r.left(), r.bottom() - 1.0), Pos2::new(r.right(), full.bottom() + slide)),
+            0.0,
+            p.surface,
+        );
+        let h = shown.response.rect.height();
+        // Its content changed size: place it again next frame (it was cut off).
+        let moved = (h - self.sheet_h).abs() > 0.5;
+        self.sheet_h = h;
+        if t < 1.0 || moved {
+            ctx.request_repaint();
+        }
+    }
+
+    /// The desktop menus (File, View, Control, Sound, Help) with the same entries.
+    fn more(&mut self, ui: &mut egui::Ui, p: &Palette, now: f64) {
+        Self::section(ui, p, "VIEW");
+        if Self::row(ui, p, "Full screen", None, Some(self.full)).clicked() {
+            self.full = !self.full;
+            self.bars = true;
+            self.sheet = None;
+        }
+        let sizes = ["Stretch to window", "Fit to window", "Fill window (crop)", "Actual size (1:1)"];
+        if Self::row(ui, p, "Picture size", Some(sizes[self.scaling]), None).clicked() {
+            self.scaling = (self.scaling + 1) % sizes.len();
+        }
+        if Self::row(ui, p, "Smooth when resized", None, Some(self.smooth)).clicked() {
+            self.smooth = !self.smooth;
+        }
+        if Self::row(ui, p, "Landscape when watching", None, Some(self.landscape)).clicked() {
+            self.landscape = !self.landscape;
+        }
+        if Self::row(ui, p, "Statistics", None, Some(self.stats)).clicked() {
+            self.stats = !self.stats;
+        }
+        let levels = ["Automatic", "1920×1080 at 30 fps, 6 Mbit/s", "1280×720 at 60 fps, 4 Mbit/s", "1280×720 at 30 fps, 2 Mbit/s"];
+        if Self::row(ui, p, "Stream quality", Some(levels[self.quality]), None).clicked() {
+            self.quality = (self.quality + 1) % levels.len();
+        }
+        if Self::row(ui, p, "Refresh the picture", None, None).clicked() {
+            self.say("Asked the box for a new keyframe", now);
+        }
+        Self::section(ui, p, "CONTROL");
+        let label = if self.control { "Release control" } else { "Take control" };
+        if Self::row(ui, p, label, None, None).clicked() {
+            self.toggle_control();
+            self.sheet = None;
+        }
+        if Self::row(ui, p, "Send keys", Some(&format!("{} combinations", kvm_input::SPECIAL_KEYS.len())), None).clicked() {
+            self.open(Sheet::Keys);
+        }
+        if Self::row(ui, p, "Type the clipboard", None, None).clicked() {
+            self.say("The box types the clipboard on the source", now);
+        }
+        if Self::row(ui, p, "Type text…", None, None).clicked() {
+            self.open(Sheet::Text);
+        }
+        if Self::row(ui, p, "Macros", Some("2 saved"), None).clicked() {
+            self.say("Macros: the box's saved ones", now);
+        }
+        if Self::row(ui, p, "Reset the pointer position", None, None).clicked() {
+            self.say("Pointer moved to the corner", now);
+        }
+        if Self::row(ui, p, "Mouse type", Some(if self.relative { "Relative" } else { "Absolute" }), None).clicked() {
+            self.relative = !self.relative;
+            self.say("The box asks first: the source sees the mouse unplugged and plugged in", now);
+        }
+        if Self::row(ui, p, "Wake over the network", None, None).clicked() {
+            self.say("Wake-on-LAN sent", now);
+        }
+        if Self::row(ui, p, "Press the power button…", None, None).clicked() {
+            self.say("Asks before pressing (Server settings)", now);
+        }
+        Self::section(ui, p, "SOUND");
+        if Self::row(ui, p, "Mute", None, Some(self.muted)).clicked() {
+            self.muted = !self.muted;
+        }
+        ui.horizontal(|ui| {
+            ui.add_space(16.0);
+            ui.label(RichText::new("Volume").color(p.on_surface));
+            ui.spacing_mut().slider_width = (ui.available_width() - 80.0).max(80.0);
+            ui.add_enabled(!self.muted, egui::Slider::new(&mut self.volume, 0.0..=1.0).show_value(false));
+            ui.label(RichText::new(format!("{:.0} %", self.volume * 100.0)).color(p.on_surface_variant));
+        });
+        Self::section(ui, p, "FILE");
+        if Self::row(ui, p, "Save snapshot", None, None).clicked() {
+            self.say("Saved to Pictures/TapKVM", now);
+        }
+        let rec = if self.recording { "Stop recording" } else { "Start recording" };
+        if Self::row(ui, p, rec, None, None).clicked() {
+            self.recording = !self.recording;
+            self.say(if self.recording { "Recording…" } else { "Saved to Movies/TapKVM" }, now);
+        }
+        for (l, m) in [
+            ("Connection details…", "Server, version, encryption, fingerprint"),
+            ("Server settings…", "Connection, Picture, Sound, Keyboard and mouse"),
+            ("Open the box's admin page", "Opens the browser"),
+        ] {
+            if Self::row(ui, p, l, None, None).clicked() {
+                self.say(m, now);
+            }
+        }
+        if Self::row(ui, p, "Servers (disconnect)", None, None).clicked() {
+            self.sheet = None;
+            self.control = false;
+            self.screen = Screen::List;
+        }
+    }
+
+    /// First contact, as the desktop: show the certificate's fingerprint; Accept pins it.
+    fn trust(&mut self, ui: &mut egui::Ui, p: &Palette, now: f64) {
+        let Some((addr, slot)) = self.contact.clone() else { return };
+        ui.label(RichText::new("Check the certificate").text_style(touch_theme::title()).color(p.on_surface));
+        let res = slot.lock().unwrap().clone();
+        match res {
+            None => {
+                ui.horizontal(|ui| {
+                    ui.add(egui::Spinner::new().color(p.accent));
+                    ui.label(RichText::new(format!("Contacting {addr}…")).color(p.on_surface_variant));
+                });
+                ui.ctx().request_repaint();
+            }
+            Some(Err(e)) => {
+                ui.label(RichText::new(format!("Could not reach {addr}: {e}")).color(p.error));
+                if ui.add(touch_theme::outlined(p, "Close")).clicked() {
+                    self.sheet = None;
+                }
+            }
+            Some(Ok((name, proto, fp, said))) => {
+                ui.label(RichText::new(format!("{name} · protocol {proto}")).color(p.on_surface));
+                ui.label(
+                    RichText::new("TapKVM boxes use their own certificate. Accept only if this matches the box's dashboard.")
+                        .text_style(TextStyle::Small)
+                        .color(p.on_surface_variant),
+                );
+                egui::Frame::new().fill(p.surface_container).corner_radius(12).inner_margin(12).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.label(RichText::new(tls::pretty(&fp)).monospace().color(p.on_surface));
+                });
+                if !said.is_empty() {
+                    let same = tls::normalize_fp(&said) == fp;
+                    let (t, c) = if same {
+                        ("The box reports the same fingerprint.", p.success)
+                    } else {
+                        ("The box reports a different fingerprint!", p.error)
+                    };
+                    ui.label(RichText::new(t).text_style(TextStyle::Small).color(c));
+                }
+                ui.horizontal(|ui| {
+                    if ui.add(touch_theme::primary(p, "Accept")).clicked() {
+                        let n: &'static str = Box::leak(name.clone().into_boxed_str());
+                        let a: &'static str = Box::leak(addr.clone().into_boxed_str());
+                        self.boxes.push((n, a, Status::Offline, None));
+                        self.real = Some(Real {
+                            idx: self.boxes.len() - 1,
+                            addr: addr.clone(),
+                            fp: fp.clone(),
+                            user: String::new(),
+                            pass: String::new(),
+                            totp: String::new(),
+                            signing: None,
+                            token: None,
+                            live: None,
+                            tex: None,
+                            tex_seq: 0,
+                        });
+                        self.address.clear();
+                        self.open(Sheet::SignIn);
+                        self.say(format!("{name} added and its certificate pinned. Sign in next."), now);
+                    }
+                    if ui.add(touch_theme::outlined(p, "Reject")).clicked() {
+                        self.sheet = None;
+                    }
+                });
+            }
+        }
+    }
+
+    /// Sign in as on the desktop: username, password, authenticator code if the account has one.
+    fn sign_in(&mut self, ui: &mut egui::Ui, p: &Palette, now: f64) {
+        let Some(r) = self.real.as_mut() else { return };
+        let name = self.boxes[r.idx].0;
+        ui.label(RichText::new(format!("Sign in to {name}")).text_style(touch_theme::title()).color(p.on_surface));
+        ui.label(
+            RichText::new("The password is not kept: the box gives this phone a device token.")
+                .text_style(TextStyle::Small)
+                .color(p.on_surface_variant),
+        );
+        let field = |ui: &mut egui::Ui, v: &mut String, hint: &str, secret: bool| {
+            ui.add(
+                egui::TextEdit::singleline(v)
+                    .password(secret)
+                    .hint_text(hint)
+                    .desired_width(f32::INFINITY)
+                    .min_size(Vec2::new(0.0, TOUCH))
+                    .margin(egui::Margin::symmetric(14, 14)),
+            )
+        };
+        field(ui, &mut r.user, "Username", false);
+        field(ui, &mut r.pass, "Password", true);
+        field(ui, &mut r.totp, "Authenticator code (if the account has one)", false);
+        let busy = r.signing.as_ref().is_some_and(|s| s.lock().unwrap().is_none());
+        if let Some(res) = r.signing.as_ref().and_then(|s| s.lock().unwrap().clone()) {
+            match res {
+                Ok(token) => {
+                    r.token = Some(token);
+                    r.pass.clear();
+                    r.signing = None;
+                    self.boxes[r.idx].2 = Status::Online;
+                    self.sheet = None;
+                    self.say(format!("Signed in to {name}"), now);
+                    return;
+                }
+                Err(e) => {
+                    ui.label(RichText::new(e).color(p.error));
+                }
+            }
+        }
+        ui.horizontal(|ui| {
+            let ok = !busy && !r.user.trim().is_empty() && !r.pass.is_empty();
+            if ui.add_enabled(ok, touch_theme::primary(p, if busy { "Signing in…" } else { "Sign in" })).clicked() {
+                let slot: live::Slot<String> = Default::default();
+                let (s2, a, f, u, pw, t) =
+                    (slot.clone(), r.addr.clone(), r.fp.clone(), r.user.trim().to_string(), r.pass.clone(), r.totp.clone());
+                std::thread::spawn(move || {
+                    let res = live::sign_in(&a, &f, &u, &pw, &t);
+                    *s2.lock().unwrap() = Some(res);
+                });
+                r.signing = Some(slot);
+            }
+            if busy {
+                ui.add(egui::Spinner::new().color(p.accent));
+                ui.ctx().request_repaint();
+            }
+            if ui.add(touch_theme::outlined(p, "Later")).clicked() {
+                self.sheet = None;
+            }
+        });
+    }
+
+    fn keys(&mut self, ui: &mut egui::Ui, p: &Palette, now: f64) {
+        ui.label(RichText::new("Send keys").text_style(touch_theme::title()).color(p.on_surface));
+        for (label, codes) in kvm_input::SPECIAL_KEYS {
+            if Self::row(ui, p, label, None, None).clicked() {
+                let n = kvm_input::combo(codes).len();
+                self.say(format!("Sent {label} ({n} key events)"), now);
+                self.sheet = None;
+            }
+        }
+    }
+
+    fn type_text(&mut self, ui: &mut egui::Ui, p: &Palette, now: f64) {
+        ui.label(RichText::new("Type text on the source").text_style(touch_theme::title()).color(p.on_surface));
+        ui.label(
+            RichText::new("The box types it key by key in the source's keyboard layout.")
+                .text_style(TextStyle::Small)
+                .color(p.on_surface_variant),
+        );
+        ui.add(
+            egui::TextEdit::singleline(&mut self.text)
+                .password(true)
+                .hint_text("Text or password")
+                .desired_width(f32::INFINITY)
+                .min_size(Vec2::new(0.0, TOUCH))
+                .margin(egui::Margin::symmetric(14, 14)),
+        );
+        ui.horizontal(|ui| {
+            if ui.add_enabled(!self.text.is_empty(), touch_theme::primary(p, "Send")).clicked() {
+                let n = self.text.chars().count();
+                self.text.clear();
+                self.sheet = None;
+                self.say(format!("Typed {n} characters"), now);
+            }
+            if ui.add(touch_theme::outlined(p, "Cancel")).clicked() {
+                self.sheet = None;
+            }
+        });
+    }
+
+    /// A short message at the bottom (a "snackbar"), fading out after 2.5 s.
+    fn toast_ui(&mut self, ctx: &egui::Context, p: &Palette, inner: Rect, now: f64) {
+        let Some((msg, at)) = self.toast.clone() else { return };
+        let age = (now - at) as f32;
+        if age > 2.8 {
+            self.toast = None;
+            return;
+        }
+        let a = (age / 0.15).min(1.0).min((2.8 - age) / 0.3).clamp(0.0, 1.0);
+        ctx.request_repaint();
+        let (bg, fg) = (p.on_surface, p.surface);
+        // Above the bottom bars; at the top while a sheet is open, so it covers no field.
+        let (pos, pivot) = if self.sheet.is_some() {
+            (Pos2::new(inner.center().x, inner.top() + 12.0 - (1.0 - a) * 12.0), Align2::CENTER_TOP)
+        } else {
+            (Pos2::new(inner.center().x, inner.bottom() - 2.0 * TOUCH - 96.0 + (1.0 - a) * 12.0), Align2::CENTER_BOTTOM)
+        };
+        egui::Area::new(Id::unique("toast")).order(Order::Tooltip).pivot(pivot).fixed_pos(pos).show(ctx, |ui| {
+            ui.set_opacity(a);
+            egui::Frame::new().fill(bg).corner_radius(12).inner_margin(egui::Margin::symmetric(16, 12)).show(ui, |ui| {
+                ui.label(RichText::new(msg).color(fg));
+            });
+        });
+    }
+}
+
+fn rgb(v: u32) -> Color32 {
+    Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8)
+}
+
+fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
+    let m = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
+    Color32::from_rgb(m(a.r(), b.r()), m(a.g(), b.g()), m(a.b(), b.b()))
+}
+
+/// The picture's rectangle for a picture-size mode (0 stretch, 1 fit, 2 fill, 3 actual).
+fn fit(r: Rect, aspect: f32, mode: usize) -> Rect {
+    match mode {
+        0 => r,
+        3 => Rect::from_center_size(r.center(), Vec2::new(r.width().min(640.0 / 2.625), r.width().min(640.0 / 2.625) / aspect)),
+        _ => {
+            let by_w = Vec2::new(r.width(), r.width() / aspect);
+            let by_h = Vec2::new(r.height() * aspect, r.height());
+            let fits = by_w.y <= r.height();
+            let size = if (mode == 1) == fits { by_w } else { by_h };
+            Rect::from_center_size(r.center(), size)
+        }
+    }
+}

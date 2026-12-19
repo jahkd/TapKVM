@@ -43,6 +43,9 @@ mod ogg;
 mod png;
 mod record;
 mod tls;
+// The Android client's look (android/DESIGN.md); tested here on the host.
+#[cfg(all(feature = "gui", any(test, target_os = "android")))]
+mod touch_theme;
 mod update;
 #[cfg(all(windows, feature = "gui"))]
 mod winconsole;

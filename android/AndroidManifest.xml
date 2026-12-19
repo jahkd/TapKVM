@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- TapKVM for Android (docs/ANDROID.md): the Rust library as a NativeActivity app,
+     Android 13 and newer. scripts/build-android.sh fills in the version from the
+     workspace's Cargo.toml (versionName 1.2.3, versionCode 10203). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.tapkvm.android">
+    <uses-sdk android:minSdkVersion="33" android:targetSdkVersion="36" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <application android:icon="@mipmap/ic_launcher" android:label="TapKVM" android:theme="@style/TapKVM" android:hasCode="false" android:allowBackup="false">
+        <!-- Rotation, size and theme changes are handled in the app (no restart);
+             adjustResize shrinks the content area above the on-screen keyboard. -->
+        <activity android:name="android.app.NativeActivity" android:exported="true"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|keyboard|navigation|density|uiMode|fontScale"
+            android:resizeableActivity="true"
+            android:windowSoftInputMode="adjustResize">
+            <meta-data android:name="android.app.lib_name" android:value="tapkvm_android" />
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

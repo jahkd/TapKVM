@@ -1,0 +1,123 @@
+//! TapKVM for Android, a preview (docs/ANDROID.md): the touch interface of
+//! android/DESIGN.md, with first contact, sign-in and the live picture from a
+//! real box (live.rs). The box list still holds sample boxes and several
+//! entries only say what they will do (mock.rs).
+//!
+//! Built only for Android (scripts/build-android.sh); everywhere else the crate is empty.
+#![cfg(target_os = "android")]
+
+#[path = "../../crates/tapkvm-client/src/touch_theme.rs"]
+mod touch_theme;
+
+mod mock;
+
+use eframe::egui;
+use egui_winit::winit::platform::android::activity::AndroidApp;
+
+#[unsafe(no_mangle)]
+fn android_main(app: AndroidApp) {
+    android_logger::init_once(android_logger::Config::default().with_max_level(log::LevelFilter::Info));
+    let opts = eframe::NativeOptions { android_app: Some(app.clone()), renderer: eframe::Renderer::Glow, ..Default::default() };
+    let _ = eframe::run_native(
+        "TapKVM",
+        opts,
+        Box::new(move |_cc| Ok(Box::new(App { landscape: None, ime: None, app, mock: mock::Mock::new(report()) }))),
+    );
+}
+
+/// Reads the phone's night mode and content area, then draws the screens (mock.rs).
+struct App {
+    landscape: Option<bool>,
+    ime: Option<(egui::Id, egui::output::IMEOutput)>,
+    app: AndroidApp,
+    mock: mock::Mock,
+}
+
+impl eframe::App for App {
+    fn ui(&mut self, ui: &mut egui::Ui, _f: &mut eframe::Frame) {
+        use egui_winit::winit::platform::android::activity::ndk::configuration::UiModeNight;
+        let system_dark = match self.app.config().ui_mode_night() {
+            UiModeNight::Yes => Some(true),
+            UiModeNight::No => Some(false),
+            _ => None,
+        };
+        let dark = touch_theme::resolve(self.mock.choice, system_dark);
+        let p = touch_theme::apply(ui, dark);
+        // Android's content area: the window minus status bar, navigation bar, cut-out and
+        // (adjustResize) the on-screen keyboard.
+        let ppp = ui.ctx().pixels_per_point();
+        let full = ui.max_rect();
+        let cr = self.app.content_rect();
+        let inner = egui::Rect::from_min_max(
+            egui::pos2(cr.left as f32 / ppp, cr.top as f32 / ppp),
+            egui::pos2(cr.right as f32 / ppp, cr.bottom as f32 / ppp),
+        )
+        .intersect(full);
+        let l = format!(
+            "screen {:.0}×{:.0} dp, content {:.0}×{:.0} dp at {:?}",
+            full.width(),
+            full.height(),
+            inner.width(),
+            inner.height(),
+            inner.min
+        );
+        if self.mock.report.last() != Some(&l) {
+            log::info!("tapkvm-android: {l}");
+            self.mock.report.retain(|x| !x.starts_with("screen "));
+            self.mock.report.push(l);
+        }
+        self.mock.ui(ui, &p, dark, full, inner);
+        let want = self.mock.wants_landscape();
+        if self.landscape != Some(want) {
+            self.landscape = Some(want);
+            // sensorLandscape (either way up) while watching; otherwise the person's choice.
+            set_orientation(&self.app, if want { 6 } else { -1 });
+        }
+        // egui drops its keyboard request on some frames while a text field keeps focus; winit
+        // then hides and re-shows Android's keyboard many times a second. Keep the request
+        // while the same widget has focus.
+        let foc = ui.ctx().memory(|m| m.focused());
+        match ui.ctx().output(|o| o.ime) {
+            Some(ime) => self.ime = foc.map(|f| (f, ime)),
+            None => match (foc, self.ime) {
+                (Some(f), Some((g, ime))) if f == g => ui.ctx().output_mut(|o| o.ime = Some(ime)),
+                _ => self.ime = None,
+            },
+        }
+    }
+}
+
+/// Diagnostics: one line per part of the stack, as it runs on this device.
+fn report() -> Vec<String> {
+    use cpal::traits::{DeviceTrait, HostTrait};
+    let mut v = vec![format!("TapKVM {} (protocol {})", env!("CARGO_PKG_VERSION"), tapkvm_proto::PROTOCOL_VERSION)];
+    let h264 = openh264::decoder::Decoder::new().is_ok();
+    v.push(format!("openh264 decoder: {}", if h264 { "ok" } else { "FAILED" }));
+    let _ = opus_decoder::OpusDecoder::new(48000, 2);
+    let host = cpal::default_host();
+    v.push(format!("sound: {:?}, {} output devices", host.id(), host.output_devices().map(|d| d.count()).unwrap_or(0)));
+    v.push(match host.default_output_device().map(|d| d.default_output_config()) {
+        Some(Ok(c)) => format!("default output: {} Hz, {} ch, {:?}", c.sample_rate(), c.channels(), c.sample_format()),
+        Some(Err(e)) => format!("default output: error {e}"),
+        None => "default output: none".into(),
+    });
+    for l in &v {
+        log::info!("tapkvm-android: {l}");
+    }
+    v
+}
+
+/// Activity.setRequestedOrientation through JNI (NativeActivity has no Rust API for it).
+fn set_orientation(app: &AndroidApp, orientation: i32) {
+    use jni::objects::{JObject, JValue};
+    // SAFETY: android-activity hands out the process's JavaVM and this activity's
+    // object; both outlive the app's main loop, which is where this runs.
+    let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()) };
+    let r: Result<(), jni::errors::Error> = vm.attach_current_thread(|env| {
+        // SAFETY: see above; the reference is used only inside this call.
+        let activity = unsafe { JObject::from_raw(env, app.activity_as_ptr().cast()) };
+        env.call_method(&activity, jni::jni_str!("setRequestedOrientation"), jni::jni_sig!("(I)V"), &[JValue::Int(orientation)])?;
+        Ok(())
+    });
+    log::info!("tapkvm-android: orientation {orientation}: {r:?}");
+}

@@ -17,6 +17,9 @@ targets = [
     "x86_64-pc-windows-msvc",
     "aarch64-pc-windows-msvc",
     "x86_64-pc-windows-gnu",
+    # The Android app (D157): one APK for these two.
+    "aarch64-linux-android",
+    "x86_64-linux-android",
 ]
 all-features = true
 

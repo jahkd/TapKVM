@@ -56,6 +56,8 @@
 #     tapkvm-client-compat beside the three tapkvm-client, the package job
 #     lists the compat packages, the client-floor job runs on older systems
 #     under qemu, and the release waits for it
+#  t) the Android app (D157): a job builds it with scripts/build-android.sh, lints it
+#     (--lint), keeps the APK as an artifact, and the release waits for it
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -235,6 +237,16 @@ if not any(o.startswith("windows") for o in oses) or not tests_client(dsk.get("s
 mac = jobs.get("macos-arm64", {})
 if not tests_client(mac.get("steps", [])):
     bad.append("s) the macOS job does not run the client's tests")
+apk = [n for n in jobs if any("scripts/build-android.sh" in r and "--setup" not in r and "--lint" not in r for r in runs(n))]
+if not apk:
+    bad.append("t) no job builds the Android app (scripts/build-android.sh)")
+for n in apk:
+    if not any("scripts/build-android.sh --lint" in r for r in runs(n)):
+        bad.append(f"t) job '{n}' builds the Android app but does not lint it (scripts/build-android.sh --lint)")
+    if not any("upload-artifact" in st.get("uses", "") and "tapkvm-android.apk" in json.dumps(st.get("with", {})) for st in jobs[n].get("steps", [])):
+        bad.append(f"t) job '{n}' does not keep tapkvm-android.apk as an artifact")
+    if n not in needs:
+        bad.append(f"t) the release does not wait for job '{n}'")
 print("\n".join(bad))
 EOF
 )

@@ -387,7 +387,7 @@ Real Pi hardware (C790, Wi-Fi hotspot, NetworkManager) can't be containerised an
 ---
 
 ## D39 — Feature-gap round (G1–G18, built 2026-12-02)
-**Selected by: user** (build all of it with tests, after the gap review in HANDOVER.md) **+ default** (each mechanism below). iOS/Android (G17) stays out of scope (user, D27/plan).
+**Selected by: user** (build all of it with tests, after the gap review in HANDOVER.md) **+ default** (each mechanism below). iOS/Android (G17) stays out of scope (user, D27/plan). *Later:* Android is in scope from D157; iOS still is not.
 
 | Gap | Options considered | Selected |
 |---|---|---|
@@ -2450,3 +2450,20 @@ Tests: `a_mac_gets_the_signed_disk_image_never_an_in_place_replace` (failed firs
 | Board profile to pipeline | fixtures detect the board (before); **and each capture module maps to the profile's backend** | `pipeline::backend::from_device_info` (pure) decides the backend from `v4l2-ctl --info`; `every_board_profile_maps_to_a_pipeline` checks each profile's capture modules against a table of V4L2 driver names and that the backend has golden pipelines | A profile naming a driver detection doesn't know would silently capture as UVC |
 
 Tests: `rpm/test-client.sh` against the 1.0.17 rpm (no D153 Conflicts), the systemd install on Debian 13 before the group fix, test-ci case s, the Windows test compile, and the board-to-pipeline test with a driver left out, each failed first (`_temp/failruns-20261219/`).
+
+## D157 — An Android app in this repository
+
+**Decided (2026-12-19). Selected by: user** (an Android client in its own folder of this repository, built and checked by the same scripts and CI; Android 13 and newer; light and dark themes and a modern touch interface; the desktop client's options, updates and features) **+ agent** (how, below). It reverses D27/G17's "no mobile app" for Android only.
+
+| Question | Options | Chosen | Why |
+|---|---|---|---|
+| Where it lives | a separate repository; a folder in this one | **`android/`, a workspace crate (`tapkvm-android`)** | One version, one lock file, and the same supply-chain, notices and version checks as the rest (`deny.toml` lists the Android targets) |
+| How it is built | Android Studio and Gradle; **cargo-ndk, aapt2, zipalign and apksigner from a script** | `scripts/build-android.sh` (`scripts/build-all.sh android`), output in `dist/<variant>/bin/android/` | No Gradle or Kotlin to keep up yet (the app has no Java code); the script runs the same locally and in CI |
+| The interface | a Kotlin/Compose app over a Rust library; **the client's egui, in a touch theme** | egui in a NativeActivity; the theme in `crates/tapkvm-client/src/touch_theme.rs` (tested on the host), its look in `android/DESIGN.md` | Most code is shared with the desktop client; a Kotlin shell can come later for what only Java offers (QR scanning, the key store, the package installer) |
+| Which phones | ARMv7 too; **arm64-v8a and x86_64**; arm64 only | arm64-v8a (phones, tablets) and x86_64 (emulators, Chromebooks); minimum Android 13 (user) | Android 13 phones are 64-bit; 32-bit Android TV boxes would need armeabi-v7a later |
+| Application id | `io.github.<owner>.tapkvm` (ties it to one GitHub owner, D138); **`org.tapkvm.android`** | `org.tapkvm.android` | Android updates an app only under the same id and key: settle it before the first public release |
+| Signing | **a release key from the environment, else a local test key**; always the test key | `TAPKVM_ANDROID_KEYSTORE` (+ `_PASS`, `_KEY_ALIAS`), else `$TAPKVM_CACHE/android/debug.keystore`; `VARIANT` says `signed=release` or `signed=test` | Who keeps the release key is the owner's decision; until then every build is a test build |
+| In the release | **not yet**; attached to every release now | CI builds, lints and keeps the APK as an artifact (job `android`, which the release waits for); the release does not publish it | The app is a preview: the box list still holds sample boxes and several menu entries only say what they will do |
+| Checks | none; **`check.sh` lints the Android build when the NDK is there** | `scripts/build-android.sh --lint` in `check.sh`'s Rust stage (skipped without the tools); `scripts/lib/test-dist.sh` and `scripts/lib/test-ci.sh` (rule t) guard the build name and the CI job | Android-only code compiles nowhere else |
+
+Tests: `scripts/lib/test-dist.sh` (the `android` folder and build name), `scripts/lib/test-ci.sh` rule t, `touch_theme` tests in the client, `committed_icons_match_the_logo` (the launcher icons) — each failed first. Found on a phone emulator and a real box: docs/ANDROID.md.
