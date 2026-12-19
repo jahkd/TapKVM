@@ -6,8 +6,7 @@ use crate::netctl::NetdResponse;
 use axum::http::StatusCode as S;
 use serde_json::json;
 
-/// A made-up token in Cloudflare's form (base64 of {"a","t","s"}), built here so no
-/// token-shaped literal sits in the source (gitleaks).
+/// A made-up token in Cloudflare's form (base64 of {"a","t","s"}).
 static TOKEN: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
     use base64::Engine;
     base64::engine::general_purpose::STANDARD
