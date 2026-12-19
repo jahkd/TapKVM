@@ -25,6 +25,10 @@ pub struct ServerEntry {
     /// Absent from files written before profiles existed: the defaults.
     #[serde(default, skip_serializing_if = "Profile::is_default")]
     pub profile: Profile,
+    /// The box's Cloudflare tunnel hostname (D159), learned from its `/api/info`;
+    /// used when the box does not answer on its own address.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tunnel: Option<String>,
 }
 
 /// How the picture is fitted into the window.
@@ -385,6 +389,17 @@ impl ClientConfig {
         }
         self.upsert(e.clone());
         e
+    }
+
+    /// Record what a box said about its tunnel; `true` when that changed something.
+    pub fn set_tunnel(&mut self, host_port: &str, tunnel: Option<String>) -> bool {
+        match self.servers.iter_mut().find(|s| s.host_port() == host_port) {
+            Some(s) if s.tunnel != tunnel => {
+                s.tunnel = tunnel;
+                true
+            }
+            _ => false,
+        }
     }
 
     pub fn remove(&mut self, which: &str) -> bool {

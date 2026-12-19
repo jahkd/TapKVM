@@ -183,6 +183,7 @@ fn with_real_box(m: &mut Mock) -> (Arc<Mutex<live::Stats>>, tokio::sync::mpsc::U
         live: Some(live::Live { frame, stats: stats.clone(), send }),
         tex: None,
         tex_seq: 0,
+        tunnel: None,
     });
     m.screen = Screen::Box(idx);
     (stats, rx)
@@ -708,7 +709,7 @@ fn pair_box() -> crate::fake_server::Server {
     use crate::fake_server::{Reply, Server};
     Server::start(|r| {
         if r.is("GET", "/api/info") {
-            Reply::json(200, serde_json::json!({"name": "Rack Pi", "protocol": 1}))
+            Reply::json(200, serde_json::json!({"name": "Rack Pi", "protocol": 1, "tunnel": "kvm.example.com"}))
         } else if r.is("POST", "/api/pair") && r.json()["code"] == "123456" {
             Reply::json(200, serde_json::json!({"token": "pair-token", "user": "tv", "role": "viewer"}))
         } else if r.is("POST", "/api/pair") {
@@ -918,4 +919,5 @@ fn pairing_another_box_leaves_the_open_one() {
     assert_eq!(sent(&mut rx), [Control::KvmRelease], "control given back to the open box");
     assert!(matches!(rx.try_recv(), Err(tokio::sync::mpsc::error::TryRecvError::Disconnected)), "its stream is closed");
     assert!(m.screen == Screen::List && m.real.as_ref().unwrap().addr == s.addr);
+    assert_eq!(m.real.as_ref().unwrap().tunnel.as_deref(), Some("kvm.example.com"), "its tunnel comes with the pairing (D159)");
 }

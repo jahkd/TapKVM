@@ -257,6 +257,16 @@ impl TapKvmApp {
             row(ui, "This device", self.cfg.device_name());
             row(ui, "State", if s.connected { "connected".to_string() } else { s.connection.clone() });
             row(ui, "Encryption", super::encryption_words(s.conn.encrypted));
+            if s.connected {
+                row(
+                    ui,
+                    "Route",
+                    if s.conn.tunnel { "over the internet, through the box's tunnel (encrypted end to end)" } else { "this network" },
+                );
+            }
+            if let Some(t) = &server.tunnel {
+                row(ui, "Tunnel", egui::RichText::new(t.as_str()).monospace());
+            }
             ui.label("Certificate");
             ui.horizontal(|ui| {
                 ui.monospace(tls::pretty(&server.fingerprint));

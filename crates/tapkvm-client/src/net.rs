@@ -11,6 +11,7 @@ use futures_util::{SinkExt, StreamExt};
 use std::time::{Duration, Instant};
 use tapkvm_proto::api::{DeviceInfo, LoginRequest, LoginResponse, PairRequest, Platform};
 use tapkvm_proto::{Control, FrameHeader, MediaKind};
+pub use tapkvm_reach::route::Way;
 use tokio::sync::{mpsc, watch};
 use tokio_tungstenite::tungstenite::Message;
 
@@ -20,6 +21,8 @@ pub struct ServerInfo {
     pub name: String,
     pub version: String,
     pub fingerprint: String,
+    /// The box's tunnel hostname, when remote access is on (D159).
+    pub tunnel: Option<String>,
 }
 
 fn http_client(fp: Option<&str>) -> anyhow::Result<(reqwest::Client, std::sync::Arc<std::sync::Mutex<Option<String>>>)> {
@@ -68,8 +71,23 @@ pub async fn info(address: &str, fp: Option<&str>) -> anyhow::Result<ServerInfo>
         // Servers since 0.1.0 no longer publish it before sign-in (empty then).
         version: v["version"].as_str().unwrap_or("").into(),
         fingerprint: seen_fp,
+        tunnel: v["tunnel"].as_str().filter(|t| tapkvm_reach::tunnel_url(t).is_some()).map(str::to_string),
     })
 }
+
+/// Where to reach `server` now (D159): its own address, or the local end of its
+/// tunnel when it has one and does not answer on its own address within 2 s. A box
+/// without a pinned certificate is never reached through a tunnel.
+pub async fn reach(server: &ServerEntry) -> (String, Way) {
+    let hp = server.host_port();
+    let (cfg, _) = tls::client_config(Some(&server.fingerprint));
+    let tunnel = server.tunnel.as_deref().filter(|_| !tls::normalize_fp(&server.fingerprint).is_empty());
+    tapkvm_reach::route::register(&hp, tunnel, cfg);
+    tapkvm_reach::route::address(&hp).await
+}
+
+/// The error a session ends with when its box answers on its own address again.
+const MOVED_BACK: &str = "the box answers on its own network again";
 
 pub fn device_info(name: &str) -> DeviceInfo {
     DeviceInfo { name: name.chars().take(64).collect(), platform: Platform::current() }
@@ -121,7 +139,11 @@ pub enum StreamEvent {
         /// `false` while this is the unencrypted local-network video link
         /// (D62): picture and sound only, no keyboard, mouse or power.
         encrypted: bool,
+        /// Through the box's tunnel, encrypted end to end (D159).
+        tunnel: bool,
     },
+    /// The box's tunnel hostname as it now says (D159): kept with the saved box.
+    Tunnel(Option<String>),
     Control(Control),
     Video {
         keyframe: bool,
@@ -158,6 +180,8 @@ pub async fn run_stream(
     mut stop: watch::Receiver<bool>,
 ) {
     let mut attempt = 0u32;
+    let mut server = server;
+    let mut learned = false;
     loop {
         if *stop.borrow() {
             return;
@@ -166,13 +190,22 @@ pub async fn run_stream(
         let _ = tx.send(StreamEvent::Connecting { attempt });
         let started = Instant::now();
         let presented = std::sync::Arc::new(std::sync::Mutex::new(None));
-        let reason = match session(&server, &tx, &mut outgoing, &mut stop, &presented).await {
+        let reason = match session(&mut server, &mut learned, &tx, &mut outgoing, &mut stop, &presented).await {
             Ok(None) => return, // stopped
             Ok(Some(fatal)) => {
                 let _ = tx.send(StreamEvent::Fatal(fatal));
                 return;
             }
-            Err(e) => format!("{e:#}"),
+            Err(e) if e.to_string() == MOVED_BACK => {
+                // Straight back on the box's own address, no wait.
+                attempt = 0;
+                continue;
+            }
+            Err(e) => {
+                // Look again next time: the private network, else the tunnel.
+                tapkvm_reach::route::forget(&server.host_port());
+                format!("{e:#}")
+            }
         };
         if reason.contains("certificate changed") {
             match presented.lock().unwrap().clone() {
@@ -228,7 +261,8 @@ async fn plain_offer(server: &ServerEntry) -> Option<(String, String)> {
 
 /// One connection. `Ok(None)` = stopped by us, `Ok(Some(msg))` = fatal, `Err` = retry.
 async fn session(
-    server: &ServerEntry,
+    server: &mut ServerEntry,
+    learned: &mut bool,
     tx: &mpsc::UnboundedSender<StreamEvent>,
     outgoing: &mut mpsc::UnboundedReceiver<Control>,
     stop: &mut watch::Receiver<bool>,
@@ -239,6 +273,18 @@ async fn session(
     let presented2 = presented.clone();
     let _keep = scopeguard_copy(move || *presented2.lock().unwrap() = seen2.lock().unwrap().clone());
     let ws_cfg = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default().max_message_size(Some(16 << 20));
+    let (addr, way) = reach(server).await;
+    let tunnel = way == Way::Tunnel;
+    // Once per run, on the box's own network: does it have a tunnel now? (D159)
+    if !*learned && !tunnel && !tls::normalize_fp(&server.fingerprint).is_empty() {
+        *learned = true;
+        if let Ok(Ok(i)) = tokio::time::timeout(Duration::from_secs(5), info(&addr, Some(&server.fingerprint))).await
+            && i.tunnel != server.tunnel
+        {
+            server.tunnel = i.tunnel.clone();
+            let _ = tx.send(StreamEvent::Tunnel(i.tunnel));
+        }
+    }
     // Unencrypted LAN video if the admin turned it on (D62), else TLS (and TLS
     // whenever the plain connection can't be made).
     let mut auth_token = server.token.clone();
@@ -248,7 +294,9 @@ async fn session(
     // what it says about remote control is not believed.
     let mut plain = false;
     // The profile can insist on TLS whatever the box offers.
+    // Never through the tunnel: that is the internet.
     if server.profile.allow_unencrypted_video
+        && !tunnel
         && let Some((url, tok)) = plain_offer(server).await
     {
         let fut = tokio_tungstenite::connect_async_with_config(url, Some(ws_cfg), true);
@@ -261,7 +309,7 @@ async fn session(
     let ws = match ws {
         Some(w) => w,
         None => {
-            let url = format!("wss://{}/api/stream", server.host_port());
+            let url = format!("wss://{addr}/api/stream");
             let fut =
                 tokio_tungstenite::connect_async_tls_with_config(url, Some(ws_cfg), true, Some(tokio_tungstenite::Connector::Rustls(cfg)));
             tokio::time::timeout(Duration::from_secs(10), fut).await.map_err(|_| anyhow::anyhow!("connect timed out"))??.0
@@ -272,8 +320,13 @@ async fn session(
     let mut server_version = String::new();
     let mut last_rx = Instant::now();
     let mut watchdog = tokio::time::interval(Duration::from_secs(5));
+    // On the tunnel: watch for the box's own address in the background (D159).
+    let hp = server.host_port();
+    let back = async { if tunnel { tapkvm_reach::route::wait_for_private(&hp).await } else { std::future::pending().await } };
+    tokio::pin!(back);
     loop {
         tokio::select! {
+            _ = &mut back => anyhow::bail!(MOVED_BACK),
             m = stream.next() => {
                 let Some(m) = m else { anyhow::bail!("connection closed") };
                 let m = m?;
@@ -301,6 +354,7 @@ async fn session(
                                     version: server_version.clone(),
                                     role: role.clone(),
                                     encrypted: !plain,
+                                    tunnel,
                                 });
                             }
                             Control::AuthError { reason } => return Ok(Some(format!("sign-in rejected: {reason} (sign in again)"))),
@@ -600,10 +654,10 @@ mod server_tests {
         let mut r = run(entry(&s));
         assert!(matches!(r.until("connecting", |_| true).await, StreamEvent::Connecting { attempt: 1 }));
         let c = r.until("connected", |e| matches!(e, StreamEvent::Connected { .. })).await;
-        let StreamEvent::Connected { server_name, user, version, role, encrypted } = c else { unreachable!() };
+        let StreamEvent::Connected { server_name, user, version, role, encrypted, tunnel } = c else { unreachable!() };
         assert_eq!(
-            (server_name.as_str(), user.as_str(), version.as_str(), role.as_str(), encrypted),
-            ("box", "viewer", "1.2.3", "operator", true)
+            (server_name.as_str(), user.as_str(), version.as_str(), role.as_str(), encrypted, tunnel),
+            ("box", "viewer", "1.2.3", "operator", true, false)
         );
         r.until("status", |e| matches!(e, StreamEvent::Control(Control::Status { .. }))).await;
         let v = r.until("video", |e| matches!(e, StreamEvent::Video { .. })).await;
@@ -860,7 +914,8 @@ mod server_tests {
         assert!(matches!(c, StreamEvent::Connected { encrypted: true, .. }));
         r.stop.send(true).unwrap();
         r.finished().await;
-        assert_eq!(s.log()[0], "POST /api/stream/plain-token", "asked first");
+        // Whether the box has a tunnel (D159), then the offer, then the TLS stream.
+        assert_eq!(s.log()[..2], ["GET /api/info", "POST /api/stream/plain-token"], "asked first");
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -882,5 +937,99 @@ mod server_tests {
         let Run { ev, task, .. } = r;
         drop(ev);
         tokio::time::timeout(Duration::from_secs(10), task).await.expect("ends once the player is gone").unwrap();
+    }
+
+    /// A WebSocket relay in Cloudflare's place (D159): each WebSocket is carried to
+    /// `to` as raw bytes, as the box's tunnel listener does. Returns its ws:// URL.
+    async fn relay_to(to: String) -> String {
+        use futures_util::{SinkExt, StreamExt};
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}{}", l.local_addr().unwrap(), tapkvm_reach::E2E_PATH);
+        tokio::spawn(async move {
+            while let Ok((tcp, _)) = l.accept().await {
+                let to = to.clone();
+                tokio::spawn(async move {
+                    let Ok(ws) = tokio_tungstenite::accept_async(tcp).await else { return };
+                    let Ok(mut boxc) = tokio::net::TcpStream::connect(&to).await else { return };
+                    let (sink, stream) = ws.split();
+                    let rx = stream.map(|m| match m {
+                        Ok(Message::Binary(b)) => Ok(Some(b.to_vec())),
+                        Ok(Message::Close(_)) | Err(_) => Err(()),
+                        Ok(_) => Ok(None),
+                    });
+                    let tx =
+                        sink.with(|b: Vec<u8>| async move { Ok::<_, tokio_tungstenite::tungstenite::Error>(Message::Binary(b.into())) });
+                    let mut far = tapkvm_reach::pipe::pipe(rx, Box::pin(tx));
+                    let _ = tokio::io::copy_bidirectional(&mut far, &mut boxc).await;
+                });
+            }
+        });
+        url
+    }
+
+    /// Carry TCP from `at` to `to` (the box answering on its own address again).
+    async fn forward_tcp(at: &str, to: String) {
+        let l = tokio::net::TcpListener::bind(at).await.unwrap();
+        tokio::spawn(async move {
+            while let Ok((mut a, _)) = l.accept().await {
+                let to = to.clone();
+                tokio::spawn(async move {
+                    if let Ok(mut b) = tokio::net::TcpStream::connect(&to).await {
+                        let _ = tokio::io::copy_bidirectional(&mut a, &mut b).await;
+                    }
+                });
+            }
+        });
+    }
+
+    /// The box does not answer on its own address: the stream goes through its tunnel,
+    /// pinned and signed in as usual, and says so. When the address answers again the
+    /// stream moves back by itself, without a "connection lost" in between (D159).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_stream_uses_the_tunnel_and_moves_back() {
+        let s = Server::start(|r| {
+            if r.is("GET", "/api/info") {
+                return Reply::json(200, serde_json::json!({ "name": "box" }));
+            }
+            if !r.is("GET", "/api/stream") {
+                return Reply::json(404, serde_json::json!({}));
+            }
+            Reply::ws(|ws| {
+                fake::send(ws, &Control::Hello { protocol: 1, server_name: "box".into(), server_version: "1.2.3".into() });
+                if let Some(Control::Auth { .. }) = fake::recv(ws) {
+                    fake::send(ws, &Control::AuthOk { user: "viewer".into(), role: "operator".into(), device_id: None });
+                }
+                fake::until_closed(ws);
+            })
+        });
+        let free = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let gone = free.local_addr().unwrap().to_string();
+        drop(free);
+        let mut e = entry(&s);
+        e.address = gone.clone();
+        e.profile.allow_unencrypted_video = true; // never used through the tunnel
+        let (pinned, _) = tls::client_config(Some(&s.fingerprint));
+        tapkvm_reach::route::register_local_tunnel(&gone, &relay_to(s.addr.clone()).await, pinned);
+        let mut r = run(e);
+        let c = r.until("connected", |e| matches!(e, StreamEvent::Connected { .. })).await;
+        assert!(matches!(c, StreamEvent::Connected { tunnel: true, encrypted: true, .. }), "{c:?}");
+        // The box's own address answers again.
+        forward_tcp(&gone, s.addr.clone()).await;
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+        loop {
+            let ev = tokio::time::timeout_at(deadline, r.ev.recv()).await.expect("moved back within 20 s").unwrap();
+            match ev {
+                StreamEvent::Connected { tunnel: false, encrypted, .. } => {
+                    assert!(encrypted);
+                    break;
+                }
+                StreamEvent::Disconnected { reason, .. } => panic!("moving back is not a lost connection: {reason}"),
+                StreamEvent::Fatal(f) => panic!("{f}"),
+                _ => {}
+            }
+        }
+        assert_eq!(tapkvm_reach::route::current(&gone), Some(tapkvm_reach::route::Way::Private));
+        r.stop.send(true).unwrap();
+        r.finished().await;
     }
 }

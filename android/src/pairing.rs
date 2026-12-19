@@ -23,6 +23,8 @@ pub struct Paired {
     pub name: String,
     pub token: String,
     pub role: String,
+    /// The box's tunnel hostname, when remote access is on (D159).
+    pub tunnel: Option<String>,
 }
 
 const NOT_A_CODE: &str = "This is not a TapKVM pairing code.";
@@ -111,7 +113,8 @@ pub fn pair(link: &PairLink, device: &str) -> Result<Paired, String> {
         }
         let token = v["token"].as_str().filter(|t| !t.is_empty()).ok_or("The box sent no token.")?.to_string();
         log::info!("tapkvm-android: paired with {name} (role {})", v["role"].as_str().unwrap_or("?"));
-        Ok(Paired { name, token, role: v["role"].as_str().unwrap_or("").to_string() })
+        let tunnel = info["tunnel"].as_str().filter(|t| tapkvm_reach::tunnel_url(t).is_some()).map(str::to_string);
+        Ok(Paired { name, token, role: v["role"].as_str().unwrap_or("").to_string(), tunnel })
     })
 }
 

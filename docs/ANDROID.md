@@ -24,6 +24,7 @@ Works, tested on the Android 13 emulator against a real Pi Zero W box:
 - **Control as on the desktop:** Take control asks the box, and the buttons
   follow its answer (`kvm_state`); an account the box refuses is told why.
   Leaving a box gives control back and ends its stream.
+- **Over the internet (D159):** pairing takes the box's tunnel hostname from its `/api/info`; the stream asks the box again on its own network. When the box does not answer on its own address, the stream goes through its tunnel (checked first: the box's pinned certificate must answer through it) and moves back in the background when the address answers again; the statistics overlay names the route. Tested on the PC with a stand-in for Cloudflare; not yet on a phone over a real tunnel.
 - **The live picture:** the stream WebSocket with H.264 decoded by openh264
   (1280×1024 at 30 fps over 40 s: 2 034 frames in, 2 020 shown), with a
   statistics overlay.

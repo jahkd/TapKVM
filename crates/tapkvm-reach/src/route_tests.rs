@@ -63,3 +63,28 @@ fn register_with_url(private: &str, url: &str, fp: &str) {
         m.insert(private.to_string(), Box_ { tunnel: Some(url.to_string()), pinned: pinned(fp), way: None, fwd: None });
     });
 }
+
+/// The tunnel is used only when it reaches the box: a tunnel that does not answer,
+/// or one that leads to another certificate, keeps the app on the private address
+/// (it retries there; nothing is kept), and a working one is taken.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_tunnel_is_checked_before_it_is_used() {
+    let (c, other) = (cert(), cert());
+    let dead = |l: tokio::net::TcpListener| l.local_addr().unwrap().to_string();
+    let gone = dead(tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap());
+    // A tunnel nothing listens on.
+    let nobody = dead(tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap());
+    register_with_url(&gone, &format!("ws://{nobody}{}", crate::E2E_PATH), &c.fp);
+    assert_eq!(address(&gone).await, (gone.clone(), Way::Private), "a dead tunnel is not used");
+    assert_eq!(current(&gone), None, "nothing chosen: the next connection looks again");
+    // A tunnel to another box (another certificate).
+    let (wrong, _) = tunnel_box(&other).await;
+    register_with_url(&gone, &wrong, &c.fp);
+    assert_eq!(address(&gone).await, (gone.clone(), Way::Private), "a tunnel to another certificate is not used");
+    // The box's own tunnel.
+    let (url, _) = tunnel_box(&c).await;
+    register_with_url(&gone, &url, &c.fp);
+    let (a, way) = address(&gone).await;
+    assert_eq!(way, Way::Tunnel);
+    assert_eq!(ask(&a, &c.fp, "checked").await.unwrap(), "box got: checked\n");
+}

@@ -79,8 +79,31 @@ fn the_router_puts_what_the_box_says_where_the_window_reads_it() {
         version: "1.0.14".into(),
         role: "admin".into(),
         encrypted: false,
+        tunnel: false,
     });
     r.wait("connected", |s| s.connected && s.connection == "Rack · ann" && s.conn.encrypted == Some(false) && s.conn.role == "admin");
+    assert!(!r.shared.lock().unwrap().conn.tunnel);
+    // Through the box's tunnel (D159): said in the status line and the details.
+    r.send(StreamEvent::Connected {
+        server_name: "Rack".into(),
+        user: "ann".into(),
+        version: "1.0.14".into(),
+        role: "admin".into(),
+        encrypted: true,
+        tunnel: true,
+    });
+    r.wait("over the tunnel", |s| s.connection == "Rack · ann · over the internet" && s.conn.tunnel);
+    r.send(StreamEvent::Tunnel(Some("kvm.example.com".into())));
+    r.wait("the tunnel learned", |s| s.tunnel_learned == Some(Some("kvm.example.com".into())));
+    r.send(StreamEvent::Connected {
+        server_name: "Rack".into(),
+        user: "ann".into(),
+        version: "1.0.14".into(),
+        role: "admin".into(),
+        encrypted: false,
+        tunnel: false,
+    });
+    r.wait("back on this network", |s| s.connection == "Rack · ann" && !s.conn.tunnel);
     r.control(Control::Status {
         input: InputState::Unstable,
         audio: AudioState::Paused,
@@ -335,7 +358,7 @@ fn background_results_reach_the_window() {
     send(&a, AsyncResult::Probe("x".into(), Err(anyhow::anyhow!("refused"))));
     a.poll_results();
     assert_eq!(a.error.as_deref(), Some("cannot reach server: refused"));
-    let info = net::ServerInfo { name: "box".into(), version: String::new(), fingerprint: "cd".repeat(32) };
+    let info = net::ServerInfo { name: "box".into(), version: String::new(), fingerprint: "cd".repeat(32), tunnel: None };
     send(&a, AsyncResult::Probe("10.0.0.9".into(), Ok(info)));
     a.poll_results();
     assert!(matches!(&a.screen, Screen::Trust { address, .. } if address == "10.0.0.9"));
@@ -498,4 +521,22 @@ fn words_for_the_link_and_the_mouse() {
     assert_eq!(mouse_words("relative"), "relative mouse");
     assert_eq!(mouse_words("absolute"), "absolute mouse");
     assert_eq!(mouse_words(""), "mouse type unknown");
+}
+
+/// A tunnel hostname the box reports while connected is saved with that box, and
+/// one it no longer reports is removed (D159).
+#[test]
+fn a_tunnel_the_box_reports_is_saved_with_it() {
+    isolated();
+    let (mut a, _rx) = fixtures::playing(true);
+    let hp = a.current.as_ref().unwrap().host_port();
+    a.shared.lock().unwrap().tunnel_learned = Some(Some("kvm.example.com".into()));
+    a.keep_learned_tunnel();
+    assert_eq!(a.current.as_ref().unwrap().tunnel.as_deref(), Some("kvm.example.com"));
+    let saved = ClientConfig::load().unwrap();
+    assert_eq!(saved.servers.iter().find(|s| s.host_port() == hp).unwrap().tunnel.as_deref(), Some("kvm.example.com"));
+    assert!(saved.servers.iter().filter(|s| s.host_port() != hp).all(|s| s.tunnel.is_none()), "only that box");
+    a.shared.lock().unwrap().tunnel_learned = Some(None);
+    a.keep_learned_tunnel();
+    assert!(ClientConfig::load().unwrap().servers.iter().all(|s| s.tunnel.is_none()));
 }

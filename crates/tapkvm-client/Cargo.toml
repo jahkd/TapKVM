@@ -30,6 +30,7 @@ toml = "1.2.3"
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"], optional = true }
 tapkvm-proto = { version = "1.0.17", path = "../tapkvm-proto" }
+tapkvm-reach = { version = "1.0.17", path = "../tapkvm-reach" }
 tapkvm-pkg = { version = "1.0.17", path = "../tapkvm-pkg", optional = true }
 
 [features]
@@ -59,3 +60,6 @@ required-features = ["test-tools"]
 # Its modules' own tests (config, net, ogg, record, tls) also run here, so the
 # static build of scripts/test-distros.sh runs them on every distribution.
 test = true
+
+[dev-dependencies]
+tapkvm-reach = { version = "1.0.17", path = "../tapkvm-reach", features = ["test-support"] }

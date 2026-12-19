@@ -528,7 +528,7 @@ fn forgetting_from_the_list_removes_the_server() {
 }
 
 fn info() -> net::ServerInfo {
-    net::ServerInfo { name: "New box".into(), version: "1.0.14".into(), fingerprint: "cd".repeat(32) }
+    net::ServerInfo { name: "New box".into(), version: "1.0.14".into(), fingerprint: "cd".repeat(32), tunnel: None }
 }
 
 #[test]

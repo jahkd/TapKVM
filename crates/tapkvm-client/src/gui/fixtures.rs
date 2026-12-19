@@ -51,7 +51,7 @@ pub fn playing(encrypted: bool) -> (TapKvmApp, mpsc::UnboundedReceiver<Control>)
         let mut s = a.shared.lock().unwrap();
         s.connected = true;
         s.connection = "Rack DVR · viewer".into();
-        s.conn = ConnInfo { version: env!("CARGO_PKG_VERSION").into(), role: "operator".into(), encrypted: Some(encrypted) };
+        s.conn = ConnInfo { version: env!("CARGO_PKG_VERSION").into(), role: "operator".into(), encrypted: Some(encrypted), tunnel: false };
         s.video = Some(VideoConfig { codec: "avc1.640028".into(), width: 1280, height: 720, fps: 60, bitrate_kbps: 4000, level: 0 });
         s.input = Some(tapkvm_proto::InputState::Locked);
         s.kvm = Some(KvmView { available: true, mode: "absolute".into(), macros: vec!["Login".into()], ..Default::default() });

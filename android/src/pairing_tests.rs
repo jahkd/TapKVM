@@ -91,7 +91,7 @@ fn pair_box() -> Server {
 fn pairing_gets_a_token_from_the_pinned_box() {
     let s = pair_box();
     let l = PairLink { host: s.addr.clone(), code: "123456".into(), fp: s.fingerprint.clone() };
-    assert_eq!(pair(&l, "Pixel 8"), Ok(Paired { name: "Rack Pi".into(), token: "pair-token".into(), role: "viewer".into() }));
+    assert_eq!(pair(&l, "Pixel 8"), Ok(Paired { name: "Rack Pi".into(), token: "pair-token".into(), role: "viewer".into(), tunnel: None }));
     let reqs = s.requests();
     let b = reqs.iter().find(|r| r.is("POST", "/api/pair")).unwrap().json();
     assert_eq!(b, serde_json::json!({"code": "123456", "device": {"name": "Pixel 8", "platform": "android"}}));
@@ -116,4 +116,20 @@ fn the_code_goes_only_to_the_box_in_the_qr_code() {
     let e = pair(&l, "Pixel 8").unwrap_err();
     assert!(e.contains("certificate"), "{e}");
     assert!(s.log().is_empty(), "nothing was sent: {:?}", s.log());
+}
+
+/// The box's tunnel hostname comes with the pairing when it has one, and only a
+/// plain hostname is taken (D159).
+#[test]
+fn pairing_keeps_the_boxs_tunnel() {
+    for (said, kept) in [(Some("kvm.example.com"), Some("kvm.example.com")), (Some("http://10.0.0.1:8080/x"), None), (None, None)] {
+        let s = Server::start(move |r| {
+            if r.is("GET", "/api/info") {
+                return Reply::json(200, serde_json::json!({"name": "Rack Pi", "tunnel": said}));
+            }
+            Reply::json(200, serde_json::json!({"token": "pair-token", "role": "viewer"}))
+        });
+        let l = PairLink { host: s.addr.clone(), code: "123456".into(), fp: s.fingerprint.clone() };
+        assert_eq!(pair(&l, "Pixel 8").unwrap().tunnel.as_deref(), kept, "{said:?}");
+    }
 }

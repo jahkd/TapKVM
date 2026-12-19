@@ -287,7 +287,7 @@ fn the_stream_plays_from_a_stand_in_box() {
             until_closed(ws);
         })
     });
-    let lv = start(&s.addr, &s.fingerprint, "tok-9".into(), eframe::egui::Context::default());
+    let lv = start(&s.addr, &s.fingerprint, None, "tok-9".into(), eframe::egui::Context::default());
     let next = || got.recv_timeout(Duration::from_secs(15)).expect("a message at the box");
     assert_eq!(next(), Control::Auth { token: "tok-9".into() });
     wait_for("the picture", || lv.frame.lock().unwrap().is_some());
@@ -313,11 +313,11 @@ fn the_stream_plays_from_a_stand_in_box() {
 #[test]
 fn the_stream_goes_only_to_the_pinned_box() {
     let s = Server::start(|_| Reply::json(404, serde_json::json!({})));
-    let lv = start(&s.addr, &"ab".repeat(32), "tok".into(), eframe::egui::Context::default());
+    let lv = start(&s.addr, &"ab".repeat(32), None, "tok".into(), eframe::egui::Context::default());
     wait_for("the refusal", || lv.stats.lock().unwrap().state != "Connecting…");
     assert!(s.log().is_empty(), "nothing was sent: {:?}", s.log());
     let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-    let lv = start(&format!("127.0.0.1:{port}"), &s.fingerprint, "tok".into(), eframe::egui::Context::default());
+    let lv = start(&format!("127.0.0.1:{port}"), &s.fingerprint, None, "tok".into(), eframe::egui::Context::default());
     wait_for("the error", || lv.stats.lock().unwrap().state != "Connecting…");
 }
 
@@ -350,9 +350,62 @@ fn a_broken_picture_asks_the_box_for_a_keyframe() {
             let _ = ws.flush();
         })
     });
-    let lv = start(&s.addr, &s.fingerprint, "tok".into(), eframe::egui::Context::default());
+    let lv = start(&s.addr, &s.fingerprint, None, "tok".into(), eframe::egui::Context::default());
     assert_eq!(got.recv_timeout(Duration::from_secs(15)), Ok(Control::RequestKeyframe));
     wait_for("the end", || lv.stats.lock().unwrap().state.contains("closed the stream"));
     let st = lv.stats.lock().unwrap().clone();
     assert!(st.decode_errors >= 1 && st.frames_decoded == 2, "{st:?}");
+}
+
+/// A WebSocket relay in Cloudflare's place: each WebSocket carried to `to` as bytes.
+async fn relay_to(to: String) -> String {
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("ws://{}{}", l.local_addr().unwrap(), tapkvm_reach::E2E_PATH);
+    tokio::spawn(async move {
+        while let Ok((tcp, _)) = l.accept().await {
+            let to = to.clone();
+            tokio::spawn(async move {
+                let Ok(ws) = tokio_tungstenite::accept_async(tcp).await else { return };
+                let Ok(mut boxc) = tokio::net::TcpStream::connect(&to).await else { return };
+                let (sink, stream) = ws.split();
+                let rx = stream.map(|m| match m {
+                    Ok(Message::Binary(b)) => Ok(Some(b.to_vec())),
+                    Ok(Message::Close(_)) | Err(_) => Err(()),
+                    Ok(_) => Ok(None),
+                });
+                let tx = sink.with(|b: Vec<u8>| async move { Ok::<_, tokio_tungstenite::tungstenite::Error>(Message::Binary(b.into())) });
+                let mut far = tapkvm_reach::pipe::pipe(rx, Box::pin(tx));
+                let _ = tokio::io::copy_bidirectional(&mut far, &mut boxc).await;
+            });
+        }
+    });
+    url
+}
+
+/// The box's own address does not answer: the stream goes through its tunnel,
+/// signed in over the pinned certificate inside it, and says which way (D159).
+#[test]
+fn the_stream_goes_through_the_tunnel_when_the_box_is_not_on_this_network() {
+    use crate::fake_server::{recv, send, until_closed};
+    let s = Server::start(|r| {
+        if !r.is("GET", "/api/stream") {
+            return Reply::json(404, serde_json::json!({}));
+        }
+        Reply::ws(|ws| {
+            send(ws, &Control::Hello { protocol: 1, server_name: "box".into(), server_version: "1.0.18".into() });
+            if let Some(Control::Auth { token }) = recv(ws) {
+                assert_eq!(token, "tok-t");
+                send(ws, &Control::AuthOk { user: "ann".into(), role: "viewer".into(), device_id: None });
+            }
+            until_closed(ws);
+        })
+    });
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let url = rt.block_on(relay_to(s.addr.clone()));
+    let gone = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().to_string();
+    let (pinned, _) = tls::client_config(Some(&s.fingerprint));
+    tapkvm_reach::route::register_local_tunnel(&gone, &url, pinned);
+    let lv = start(&gone, &s.fingerprint, None, "tok-t".into(), eframe::egui::Context::default());
+    wait_for("signed in through the tunnel", || lv.stats.lock().unwrap().state == "Connected");
+    assert_eq!(lv.stats.lock().unwrap().route, tapkvm_reach::route::Way::Tunnel.label());
 }

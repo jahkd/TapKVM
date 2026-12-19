@@ -6702,6 +6702,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "tapkvm-proto",
+ "tapkvm-reach",
  "tokio",
  "tokio-tungstenite 0.30.0",
 ]
@@ -6728,6 +6729,7 @@ dependencies = [
  "sha2",
  "tapkvm-pkg",
  "tapkvm-proto",
+ "tapkvm-reach",
  "tokio",
  "tokio-tungstenite 0.30.0",
  "toml",

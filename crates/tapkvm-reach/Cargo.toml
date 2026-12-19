@@ -12,6 +12,8 @@ description = "TapKVM over the internet: the end-to-end channel through a Cloudf
 [features]
 default = ["client"]
 client = ["dep:tokio-tungstenite", "dep:webpki-roots", "dep:tokio-rustls", "dep:log"]
+# Lets other crates' tests register a ws:// tunnel on this computer.
+test-support = ["client"]
 
 [dependencies]
 futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }

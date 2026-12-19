@@ -93,6 +93,8 @@ struct Real {
     live: Option<live::Live>,
     tex: Option<egui::TextureHandle>,
     tex_seq: u64,
+    /// Its tunnel hostname, from pairing (D159); the stream also asks the box.
+    tunnel: Option<String>,
 }
 
 type Contact = std::sync::Arc<std::sync::Mutex<Option<Result<(String, u32, String, String), String>>>>;
@@ -861,7 +863,7 @@ impl Mock {
         }
         let Some(token) = real.token.clone() else { return false };
         if real.live.is_none() {
-            real.live = Some(live::start(&real.addr, &real.fp, token, ui.ctx().clone()));
+            real.live = Some(live::start(&real.addr, &real.fp, real.tunnel.clone(), token, ui.ctx().clone()));
         }
         let lv = real.live.as_ref().unwrap();
         if let Some(f) = lv.frame.lock().unwrap().as_ref()
@@ -889,9 +891,10 @@ impl Mock {
         }
         if self.stats || real.tex.is_none() {
             let s = format!(
-                "{} · {}\n{} · input {}\nvideo frames {} in, {} shown ({:.1} fps) · errors {}\naudio packets {} · {:.1} MB · first picture {} ms",
+                "{} · {}{}\n{} · input {}\nvideo frames {} in, {} shown ({:.1} fps) · errors {}\naudio packets {} · {:.1} MB · first picture {} ms",
                 st.server.trim(),
                 st.state,
+                if st.route.is_empty() { String::new() } else { format!(" · {}", st.route) },
                 st.video,
                 st.input,
                 st.frames_in,
@@ -1407,6 +1410,7 @@ impl Mock {
                             live: None,
                             tex: None,
                             tex_seq: 0,
+                            tunnel: None,
                         });
                         self.address.clear();
                         self.open(Sheet::SignIn);
@@ -1622,6 +1626,7 @@ impl Mock {
             live: None,
             tex: None,
             tex_seq: 0,
+            tunnel: done.tunnel.clone(),
         });
         (self.sheet, self.pairing) = (None, None);
         self.say(format!("Paired with {}", done.name), now);

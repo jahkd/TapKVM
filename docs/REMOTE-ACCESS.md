@@ -2,9 +2,11 @@
 
 The apps (Windows, macOS, Linux, the Pi kiosk, Android) can reach the box from anywhere through a Cloudflare tunnel. The apps' connection is encrypted end to end: their TLS runs inside the tunnel and ends on the box, pinned to the box's certificate, so Cloudflare carries only ciphertext. The admin pages in a browser stay on the private network.
 
-The apps try the box's private address first and use the tunnel only when it does not answer within 2 seconds. While on the tunnel they check the private address again in the background and move back as soon as it answers.
+The apps try the box's private address first. When it does not answer within 2 seconds they check that the tunnel reaches the box (its own pinned certificate must answer through it, within 8 seconds) and only then use it; a tunnel that is down or leads elsewhere is not used. While on the tunnel they check the private address again in the background and move back as soon as it answers twice in a row.
 
-**Status:** the box side is in place: the tunnel listener, cloudflared and the admin page's *Remote access* section. The apps' use of the tunnel is being built; until then they connect on the private network only.
+An app learns the tunnel's hostname from the box itself, on the private network: add or pair the box at home once after turning remote access on (an app already paired learns it the next time it connects there).
+
+**Status:** in place on the box (the tunnel listener, cloudflared, the admin page's *Remote access* section) and in the apps (Windows, macOS, Linux, the Pi kiosk, Android). Tested end to end with a stand-in for Cloudflare; the first run over a real Cloudflare tunnel comes with the 1.0.18 release.
 
 ## Set up the tunnel in Cloudflare
 

@@ -245,11 +245,17 @@ fn base(server: &ServerEntry) -> anyhow::Result<String> {
     Ok(format!("https://{}", server.host_port()))
 }
 
+/// [`base`], through the box's tunnel when it does not answer on its own address (D159).
+async fn reach_base(server: &ServerEntry) -> anyhow::Result<String> {
+    base(server)?;
+    Ok(format!("https://{}", crate::net::reach(server).await.0))
+}
+
 /// Ask the server whether a newer client exists for this build.
 /// Returns `Ok(None)` when up to date.
 pub async fn check(server: &ServerEntry) -> anyhow::Result<Option<UpdateInfo>> {
     let key = platform_key().ok_or_else(no_builds)?;
-    let base = base(server)?;
+    let base = reach_base(server).await?;
     let c = crate::net::http_client_timeout(Some(&server.fingerprint), Duration::from_secs(20))?;
     let r = c
         .get(format!("{base}/api/client/update?platform={}&version={}", query_escape(&key), query_escape(CURRENT_VERSION)))
@@ -286,7 +292,7 @@ fn sibling(exe: &Path, suffix: &str) -> PathBuf {
 
 /// Download the announced binary to `<exe>.new`, verifying size and SHA-256.
 pub async fn download(server: &ServerEntry, info: &UpdateInfo, exe: &Path, progress: impl Fn(u64, u64)) -> anyhow::Result<PathBuf> {
-    let base = base(server)?;
+    let base = reach_base(server).await?;
     let new = sibling(exe, ".new");
     let c = crate::net::http_client_timeout(Some(&server.fingerprint), Duration::from_secs(30 * 60))?;
     let mut r = c.get(format!("{base}{}", info.url)).bearer_auth(&server.token).send().await?;

@@ -90,6 +90,8 @@ struct Shared {
     hint: Option<String>,
     /// (pinned, presented) when the server's certificate changed (D41).
     cert_change: Option<(String, String)>,
+    /// A tunnel hostname the box reported, to be saved with it (D159).
+    tunnel_learned: Option<Option<String>>,
     fps: f32,
     mbps: f32,
     decode_errors: u64,
@@ -143,6 +145,8 @@ struct ConnInfo {
     role: String,
     /// `Some(false)`: the unencrypted local-network video link (D62).
     encrypted: Option<bool>,
+    /// Through the box's tunnel (D159).
+    tunnel: bool,
 }
 
 #[derive(Clone, Default)]
@@ -487,10 +491,17 @@ fn route(
                 shared.lock().unwrap().connection =
                     if attempt == 1 { "connecting…".into() } else { format!("reconnecting (attempt {attempt})…") };
             }
-            StreamEvent::Connected { server_name, user, version, role, encrypted } => {
+            StreamEvent::Connected { server_name, user, version, role, encrypted, tunnel } => {
                 let mut s = shared.lock().unwrap();
-                s.conn = ConnInfo { version, role, encrypted: Some(encrypted) };
-                joined(&mut s, format!("{server_name} · {user}"));
+                s.conn = ConnInfo { version, role, encrypted: Some(encrypted), tunnel };
+                joined(
+                    &mut s,
+                    if tunnel { format!("{server_name} · {user} · over the internet") } else { format!("{server_name} · {user}") },
+                );
+            }
+            StreamEvent::Tunnel(t) => {
+                shared.lock().unwrap().tunnel_learned = Some(t);
+                ctx2.request_repaint();
             }
             StreamEvent::Disconnected { reason, retry_in } => {
                 let mut s = shared.lock().unwrap();
@@ -824,6 +835,7 @@ impl TapKvmApp {
                 token: l.token,
                 device_id: l.device_id,
                 profile: Default::default(),
+                tunnel: info.tunnel.clone(),
             });
             let _ = tx.send(AsyncResult::Login(r));
             ctx.request_repaint();
@@ -1289,6 +1301,7 @@ impl TapKvmApp {
                 self.stop_player();
             }
         }
+        self.keep_learned_tunnel();
         if matches!(self.screen, Screen::Player) {
             let change = self.shared.lock().unwrap().cert_change.take();
             if let (Some((_, presented)), Some(server)) = (change, self.current.clone()) {
@@ -1706,6 +1719,20 @@ impl TapKvmApp {
 }
 
 /// How the link to the box is protected, in words.
+impl TapKvmApp {
+    /// A tunnel hostname the box reported while connected is saved with the box (D159).
+    fn keep_learned_tunnel(&mut self) {
+        let learned = self.shared.lock().unwrap().tunnel_learned.take();
+        if let (Some(t), Some(cur)) = (learned, self.current.as_mut()) {
+            cur.tunnel = t.clone();
+            let hp = cur.host_port();
+            if self.cfg.set_tunnel(&hp, t) {
+                self.save_cfg();
+            }
+        }
+    }
+}
+
 fn encryption_words(encrypted: Option<bool>) -> &'static str {
     match encrypted {
         Some(true) => "Encrypted (TLS, certificate pinned)",

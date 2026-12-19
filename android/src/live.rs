@@ -96,6 +96,8 @@ pub struct Stats {
     pub kvm_available: bool,
     pub you: bool,
     pub kvm_note: Option<String>,
+    /// Which way the stream goes: this network, or the box's tunnel (D159).
+    pub route: String,
 }
 
 impl Stats {
@@ -229,7 +231,20 @@ impl Live {
     }
 }
 
-pub fn start(address: &str, fp: &str, token: String, repaint: eframe::egui::Context) -> Live {
+/// The error a connection ends with when the box answers on its own address again.
+const MOVED_BACK: &str = "the box answers on its own network again";
+
+/// The box's tunnel hostname, as its `/api/info` says (pinned), when it has one (D159).
+async fn tunnel_of(addr: &str, fp: &str) -> Option<String> {
+    let (c, _) = https(Some(fp)).ok()?;
+    let v: serde_json::Value = c.get(format!("https://{addr}/api/info")).send().await.ok()?.json().await.ok()?;
+    v["tunnel"].as_str().filter(|t| tapkvm_reach::tunnel_url(t).is_some()).map(str::to_string)
+}
+
+/// The stream to a box: on its own address, or through its tunnel when it does not
+/// answer there and the tunnel reaches it (D159); back to its own address in the
+/// background as soon as that answers again.
+pub fn start(address: &str, fp: &str, tunnel: Option<String>, token: String, repaint: eframe::egui::Context) -> Live {
     let frame = Arc::new(Mutex::new(None::<Frame>));
     let stats = Arc::new(Mutex::new(Stats { state: "Connecting…".into(), started: Some(Instant::now()), ..Default::default() }));
     let (send, mut recv) = tokio::sync::mpsc::unbounded_channel::<String>();
@@ -293,7 +308,8 @@ pub fn start(address: &str, fp: &str, token: String, repaint: eframe::egui::Cont
             }
         });
     }
-    let url = format!("wss://{}/api/stream", host_port(address));
+    let hp = host_port(address);
+    let mut tunnel = tunnel;
     let fp = fp.to_string();
     let st = stats.clone();
     std::thread::spawn(move || {
@@ -305,48 +321,89 @@ pub fn start(address: &str, fp: &str, token: String, repaint: eframe::egui::Cont
             }
         };
         let r: Result<(), String> = rt.block_on(async {
-            let (cfg, _) = tls::client_config(Some(&fp));
-            let fut = tokio_tungstenite::connect_async_tls_with_config(url, None, true, Some(tokio_tungstenite::Connector::Rustls(cfg)));
-            let (ws, _) = tokio::time::timeout(Duration::from_secs(10), fut)
-                .await
-                .map_err(|_| "connect timed out".to_string())?
-                .map_err(|e| e.to_string())?;
-            let (mut sink, mut stream) = ws.split();
-            let mut session = Session::new(token);
+            let mut learned = false;
             loop {
-                tokio::select! {
-                    m = stream.next() => {
-                        let Some(m) = m else { return Err("the box closed the stream".into()) };
-                        match m.map_err(|e| e.to_string())? {
-                            Message::Text(t) => {
-                                // The lock is let go before anything is sent (the decoder thread shares it).
-                                let reply = session.text(&mut st.lock().unwrap(), &t)?;
-                                if let Some(r) = reply {
-                                    sink.send(Message::Text(r.into())).await.map_err(|e| e.to_string())?;
+                let (pinned, _) = tls::client_config(Some(&fp));
+                tapkvm_reach::route::register(&hp, tunnel.as_deref(), pinned);
+                let (addr, way) = tapkvm_reach::route::address(&hp).await;
+                if !learned && way == tapkvm_reach::route::Way::Private {
+                    learned = true;
+                    let t = tunnel_of(&addr, &fp).await;
+                    if t != tunnel {
+                        tunnel = t;
+                        let (pinned, _) = tls::client_config(Some(&fp));
+                        tapkvm_reach::route::register(&hp, tunnel.as_deref(), pinned);
+                    }
+                }
+                st.lock().unwrap().route = way.label().to_string();
+                let one: Result<(), String> = async {
+                    let (cfg, _) = tls::client_config(Some(&fp));
+                    let url = format!("wss://{addr}/api/stream");
+                    let fut =
+                        tokio_tungstenite::connect_async_tls_with_config(url, None, true, Some(tokio_tungstenite::Connector::Rustls(cfg)));
+                    let (ws, _) = tokio::time::timeout(Duration::from_secs(10), fut)
+                        .await
+                        .map_err(|_| "connect timed out".to_string())?
+                        .map_err(|e| e.to_string())?;
+                    let (mut sink, mut stream) = ws.split();
+                    let mut session = Session::new(token.clone());
+                    let back = async {
+                        if way == tapkvm_reach::route::Way::Tunnel {
+                            tapkvm_reach::route::wait_for_private(&hp).await
+                        } else {
+                            std::future::pending().await
+                        }
+                    };
+                    tokio::pin!(back);
+                    loop {
+                        tokio::select! {
+                            _ = &mut back => return Err(MOVED_BACK.to_string()),
+                            m = stream.next() => {
+                                let Some(m) = m else { return Err("the box closed the stream".into()) };
+                                match m.map_err(|e| e.to_string())? {
+                                    Message::Text(t) => {
+                                        // The lock is let go before anything is sent (the decoder thread shares it).
+                                        let reply = session.text(&mut st.lock().unwrap(), &t)?;
+                                        if let Some(r) = reply {
+                                            sink.send(Message::Text(r.into())).await.map_err(|e| e.to_string())?;
+                                        }
+                                    }
+                                    Message::Binary(b) => {
+                                        if broken.swap(false, Ordering::Relaxed) {
+                                            session.lost();
+                                        }
+                                        let packet = session.binary(&mut st.lock().unwrap(), &b);
+                                        if let Some(pk) = packet
+                                            && vtx.try_send((pk.key, pk.reset, pk.data)).is_err()
+                                        {
+                                            session.lost();
+                                        }
+                                        if let Some(r) = session.keyframe_request(Instant::now()) {
+                                            sink.send(Message::Text(r.into())).await.map_err(|e| e.to_string())?;
+                                        }
+                                    }
+                                    Message::Close(_) => return Err("the box closed the stream".into()),
+                                    _ => {}
                                 }
                             }
-                            Message::Binary(b) => {
-                                if broken.swap(false, Ordering::Relaxed) {
-                                    session.lost();
-                                }
-                                let packet = session.binary(&mut st.lock().unwrap(), &b);
-                                if let Some(pk) = packet
-                                    && vtx.try_send((pk.key, pk.reset, pk.data)).is_err()
-                                {
-                                    session.lost();
-                                }
-                                if let Some(r) = session.keyframe_request(Instant::now()) {
-                                    sink.send(Message::Text(r.into())).await.map_err(|e| e.to_string())?;
-                                }
+                            out = recv.recv() => {
+                                let Some(out) = out else { return Ok(()) };
+                                sink.send(Message::Text(out.into())).await.map_err(|e| e.to_string())?;
                             }
-                            Message::Close(_) => return Err("the box closed the stream".into()),
-                            _ => {}
                         }
                     }
-                    out = recv.recv() => {
-                        let Some(out) = out else { return Ok(()) };
-                        sink.send(Message::Text(out.into())).await.map_err(|e| e.to_string())?;
+                }
+                .await;
+                match one {
+                    Err(e) if e == MOVED_BACK => {
+                        log::info!("tapkvm-android: back on the box's own network");
+                        st.lock().unwrap().state = "Connecting…".into();
                     }
+                    Err(e) => {
+                        tapkvm_reach::route::forget(&hp);
+                        return Err(e);
+                    }
+                    Ok(()) => return Ok(()),
                 }
             }
         });
