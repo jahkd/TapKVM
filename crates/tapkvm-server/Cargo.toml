@@ -35,6 +35,8 @@ base64 = "0.23.1"
 bytes = "1.12.2"
 clap = { version = "4.6.10", features = ["derive", "env"] }
 futures-util = "0.3.34"
+# The tunnel listener serves the API over its own connections (D159).
+hyper-util = { version = "0.1.21", features = ["server-auto", "http1", "http2", "tokio", "service"] }
 hex = "0.4.3"
 hmac = "0.13.0"
 ironrdp-dvc = { version = "0.8", optional = true }
@@ -60,6 +62,7 @@ sha2 = "0.11.3"
 tapkvm-pkg = { version = "1.0.17", path = "../tapkvm-pkg" }
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["full"] }
+tapkvm-reach = { version = "1.0.17", path = "../tapkvm-reach", default-features = false }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 tokio-util = { version = "0.7.20", features = ["io"] }
 toml = "1.2.3"

@@ -14,6 +14,9 @@ pub(crate) async fn info_h(State(app): St) -> Json<Value> {
         "name": app.server_name,
         "protocol": tapkvm_proto::PROTOCOL_VERSION,
         "fingerprint": app.tls_fingerprint,
+        // The tunnel's hostname while remote access is on (D159): the apps keep it and
+        // use it when the private network does not answer.
+        "tunnel": crate::tunnel::host(&app),
     }))
 }
 

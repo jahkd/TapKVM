@@ -1,0 +1,112 @@
+//! The app's end of the tunnel: a port on 127.0.0.1 (a random one) where each
+//! connection becomes one WebSocket to `wss://<tunnel host>/e2e`. The app talks
+//! HTTPS and its stream WebSocket to that port exactly as to the box on the
+//! private network, with the box's certificate pinned; Cloudflare carries the
+//! bytes and can't read them.
+
+use crate::pipe::pipe;
+use futures_util::{SinkExt, StreamExt};
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::net::TcpListener;
+use tokio_tungstenite::tungstenite::Message;
+
+/// Connections through one forwarder at once (an app uses two or three).
+pub const MAX_CONNECTIONS: usize = 16;
+
+/// A running forwarder; it stops when dropped.
+pub struct Forwarder {
+    addr: SocketAddr,
+    url: String,
+    task: tokio::task::AbortHandle,
+}
+
+impl Drop for Forwarder {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+pub use crate::tunnel_url;
+
+/// The outer TLS: Cloudflare's certificate checked against Mozilla's roots.
+fn outer_tls() -> Arc<rustls::ClientConfig> {
+    let roots = rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let mut cfg = rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .expect("ring supports TLS 1.2 and 1.3")
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    cfg.alpn_protocols = vec![b"http/1.1".to_vec()];
+    Arc::new(cfg)
+}
+
+impl Forwarder {
+    /// Start one for `url` (`wss://…`; `ws://` only to this computer, for tests).
+    pub async fn start(url: &str) -> std::io::Result<Forwarder> {
+        let plain_ok = url.strip_prefix("ws://").is_some_and(|r| r.starts_with("127.0.0.1:") || r.starts_with("[::1]:"));
+        if !url.starts_with("wss://") && !plain_ok {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, format!("not a tunnel address: {url}")));
+        }
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let addr = listener.local_addr()?;
+        let tls = outer_tls();
+        let limit = Arc::new(tokio::sync::Semaphore::new(MAX_CONNECTIONS));
+        let u = url.to_string();
+        let task = tokio::spawn(async move {
+            loop {
+                let Ok((tcp, _)) = listener.accept().await else { continue };
+                let Ok(permit) = limit.clone().try_acquire_owned() else {
+                    drop(tcp); // too many at once: refused, as a full server would
+                    continue;
+                };
+                let (u, tls) = (u.clone(), tls.clone());
+                tokio::spawn(async move {
+                    let _permit = permit;
+                    let _ = tcp.set_nodelay(true);
+                    if let Err(e) = carry(tcp, &u, tls).await {
+                        log::info!("tapkvm-reach: tunnel connection ended: {e}");
+                    }
+                });
+            }
+        })
+        .abort_handle();
+        Ok(Forwarder { addr, url: url.to_string(), task })
+    }
+
+    /// `127.0.0.1:port`: give this to the app's code in place of the box's address.
+    pub fn addr(&self) -> SocketAddr {
+        self.addr
+    }
+
+    pub fn url(&self) -> &str {
+        &self.url
+    }
+}
+
+/// One local connection through one WebSocket.
+async fn carry(mut tcp: tokio::net::TcpStream, url: &str, tls: Arc<rustls::ClientConfig>) -> Result<(), String> {
+    let connector = url.starts_with("wss://").then_some(tokio_tungstenite::Connector::Rustls(tls));
+    let fut = tokio_tungstenite::connect_async_tls_with_config(url, None, true, connector);
+    let (ws, _) = tokio::time::timeout(Duration::from_secs(10), fut)
+        .await
+        .map_err(|_| "the tunnel did not answer in 10 s".to_string())?
+        .map_err(|e| e.to_string())?;
+    let (sink, stream) = ws.split();
+    let rx = stream.map(|m| match m {
+        Ok(Message::Binary(b)) => Ok(Some(b.to_vec())),
+        Ok(Message::Close(_)) => Err(()),
+        Ok(_) => Ok(None),
+        Err(_) => Err(()),
+    });
+    let tx = sink.with(|b: Vec<u8>| async move { Ok::<_, tokio_tungstenite::tungstenite::Error>(Message::Binary(b.into())) });
+    let mut far = pipe(rx, Box::pin(tx));
+    tokio::io::copy_bidirectional(&mut tcp, &mut far).await.map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "forward_tests.rs"]
+mod tests;

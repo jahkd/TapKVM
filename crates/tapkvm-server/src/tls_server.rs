@@ -75,6 +75,11 @@ pub fn set_active(cfg: axum_server::tls_rustls::RustlsConfig, cert: &Path, key: 
     *ACTIVE.lock().unwrap() = Some((cfg, cert.to_path_buf(), key.to_path_buf()));
 }
 
+/// The running server's TLS settings (the tunnel serves the same, D159).
+pub fn active_config() -> Option<Arc<rustls::ServerConfig>> {
+    ACTIVE.lock().unwrap().as_ref().map(|(cfg, _, _)| cfg.get_inner())
+}
+
 /// Apply a new cipher order to new connections.
 pub fn reload(order: CipherOrder) -> Result<()> {
     let g = ACTIVE.lock().unwrap();

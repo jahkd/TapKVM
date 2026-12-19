@@ -147,6 +147,7 @@ mod tls;
 mod tls_server;
 mod totp;
 mod tune;
+mod tunnel;
 mod update;
 mod update_github;
 mod usb_storage;
@@ -1124,6 +1125,7 @@ async fn serve(cfg: Config, sim: Simulation, uplink_kbps: Option<u32>, dev_http_
     #[cfg(feature = "vnc")]
     vnc::start(app.clone());
     tokio::spawn(plain::run(app.clone()));
+    tokio::spawn(tunnel::run(app.clone()));
     tokio::spawn(syslog::run(app.clone()));
     if let Some(rx) = audit_forward::init() {
         tokio::spawn(audit_forward::run(app.clone(), rx));

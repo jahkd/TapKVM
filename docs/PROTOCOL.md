@@ -222,7 +222,7 @@ keyboard/mouse gadget on without a USB device controller).
 
 | Method & path | Auth | Purpose |
 |---|---|---|
-| `GET /api/info` | public | `{name, protocol, fingerprint}` — no software version before sign-in (admins: `/api/status`) |
+| `GET /api/info` | public | `{name, protocol, fingerprint, tunnel}` — no software version before sign-in (admins: `/api/status`); `tunnel`: the Cloudflare tunnel's hostname while remote access is on, else `null` (D159) |
 | `POST /api/login`, `POST /api/pair` | public | See §2. The web GUI also sends `client_time_ms` (its clock) for the clock/skew fix (D40). Without `device`, `/api/login` starts an **admin web session** (cookie `tapkvm_session`, returns `csrf`) |
 | `POST /api/logout` | any | End the session or token |
 | `GET /api/session` | any | `{user, role, csrf, totp_enabled, elevated_secs, recovery_codes_left, password_rules: {min, max}}` (`password_rules`: the web-account password length the dialogs show and limit) |

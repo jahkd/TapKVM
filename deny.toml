@@ -51,6 +51,7 @@ allow = [
     "BSD-2-Clause",
     "BSD-3-Clause",
     "BSL-1.0",
+    "CDLA-Permissive-2.0", # webpki-roots: Mozilla's CA list, to check Cloudflare's certificate on the tunnel (D159)
     "ISC",
     "MIT",
     "MPL-2.0",             # option-ext (file-level copyleft, unmodified use is fine)
