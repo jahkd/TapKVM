@@ -249,6 +249,9 @@ for n in apk:
         bad.append(f"t) job '{n}' does not keep tapkvm-android.apk as an artifact")
     if n not in needs:
         bad.append(f"t) the release does not wait for job '{n}'")
+# x) The Windows builds the release publishes are checked for their icon (D133).
+if not any("scripts/lib/pe-icon.py" in r and "tapkvm-client.exe" in r for r in runs("desktop")):
+    bad.append("x) the desktop job does not check the Windows program's icon (scripts/lib/pe-icon.py)")
 # u) A release publishes the Android app, signed with the release key (D160): on a
 # tag the job takes the key from the repository's secrets and fails without it, the
 # APK gets the release's name, and the release lists it in SHA256SUMS-desktop.

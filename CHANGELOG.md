@@ -31,6 +31,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ### Fixed
 
+- **The Windows client's icon in builds made by GitHub:** the release's Windows programs are linked by Microsoft's linker, where the icon step (which needed zig) left them without an icon. The Windows SDK's `rc.exe` now compiles it, and CI fails if the built `.exe` has no icon (`scripts/lib/pe-icon.py`).
 - **Checks that only CI ran now run on every PC:** the secret scan (gitleaks, the same pinned version as CI, installed by `scripts/bootstrap.sh` or `scripts/fetch-gitleaks.sh`) and the client's shortcut tests as a Mac shows them, so these failures show up in `scripts/check.sh` before a push.
 - **The client's tests on macOS:** three interface tests expected the Windows and Linux names of the shortcuts (Ctrl+Q) where a Mac shows Cmd+Q and Control+Option+R; they now expect the names this computer shows, from the same table the menus use.
 - **Plainer wording across the repository:** filler words and em dashes in running text are gone from the docs, code comments and script messages; `scripts/lib/check-docs.sh` (rule 7) now refuses them in the current docs, as `help_text.rs` already did for the admin page.

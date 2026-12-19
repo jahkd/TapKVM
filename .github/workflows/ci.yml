@@ -394,6 +394,10 @@ jobs:
       # The server is released for Linux only (D143); scripts/check.sh checks
       # that it compiles for Windows.
       - run: cargo build --release --locked --target ${{ matrix.target }} -p tapkvm-client ${{ runner.os == 'Linux' && '-p tapkvm-server' || '' }}
+      # D133: the release's Windows program carries its icon (rc.exe, build.rs).
+      - if: runner.os == 'Windows'
+        shell: bash
+        run: python scripts/lib/pe-icon.py target/${{ matrix.target }}/release/tapkvm-client.exe
       # The client's own tests where its Windows builds are made (D156); Linux
       # runs them in the test job. The server is not released for Windows (D143).
       - if: runner.os == 'Windows'
