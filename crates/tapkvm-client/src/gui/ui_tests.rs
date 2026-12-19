@@ -219,9 +219,10 @@ fn every_dialog_draws_and_says_what_it_is_for() {
     let (mut a, _rx) = playing(true);
     let ctx = egui::Context::default();
     let address = a.cfg.servers[0].address.clone();
+    let release_keys = super::actions::here("Ctrl+Alt+R");
     let cases: Vec<(Dialog, Vec<&str>)> = vec![
         (Dialog::About, vec!["TapKVM client", env!("CARGO_PKG_VERSION"), "Settings file", "MIT"]),
-        (Dialog::Shortcuts, vec!["Keyboard shortcuts", "Ctrl+Alt+R", "Full screen on or off"]),
+        (Dialog::Shortcuts, vec!["Keyboard shortcuts", &release_keys, "Full screen on or off"]),
         (
             Dialog::ConnectionDetails,
             vec![

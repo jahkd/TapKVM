@@ -64,7 +64,7 @@ scripts/dev-server.sh           # local server; scripts/check.sh before committi
 | Test a release, feature by feature | [docs/TEST-PLAN.md](docs/TEST-PLAN.md) |
 | Write an iOS/Android client | [docs/PROTOCOL.md](docs/PROTOCOL.md) |
 | See how it works inside | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
-| Know *why* it's built this way | [docs/DECISIONS.md](docs/DECISIONS.md) (D1–D159, every option and the choice) |
+| Know *why* it's built this way | [docs/DECISIONS.md](docs/DECISIONS.md) (D1–D160, every option and the choice) |
 | See the original plan | [docs/PLAN.md](docs/PLAN.md) |
 
 ## Quality
@@ -88,7 +88,8 @@ Measured on 2026-12-15 for 1.0.15 with `scripts/check.sh --e2e --deny --coverage
 | Server, admin page, CLI, client (window), RDP, VNC, Home Assistant | Implemented, version **1.0.17** |
 | Real device | A Pi Zero W with a C790 on Raspberry Pi OS Trixie (1.0.13 when 1.0.14 was tagged; each release is installed on it before it is called done) streams a DVR at 1280×1024@60 to a Pi 3B full-screen client and to browsers, with remote keyboard and mouse (relative mode for the DVR); web terminal, backups, restore and updates are checked on the device. Still open: 1080p, I2S sound (wires not connected), a full RDP session ([docs/HANDOVER.md](docs/HANDOVER.md)). |
 | Other boards | Profiles from documentation; see the board table above |
-| iOS / Android apps | Not started (protocol documented in [docs/PROTOCOL.md](docs/PROTOCOL.md)) |
+| Android app | A preview ([docs/ANDROID.md](docs/ANDROID.md)), published with each release from 1.0.18 as `tapkvm-android-<version>.apk` |
+| iOS app | Not started (protocol documented in [docs/PROTOCOL.md](docs/PROTOCOL.md)) |
 
 ## Repository layout
 

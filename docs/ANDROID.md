@@ -107,7 +107,11 @@ scripts/build-android.sh --lint      # clippy for Android (scripts/check.sh runs
   otherwise with a local test key (`VARIANT` says `signed=test`). Android
   updates an installed app only from an APK signed with the same key.
 - **CI:** the job `android` builds and lints the app and keeps the APK as an
-  artifact; the release waits for it but does not publish the APK yet.
+  artifact. On a release tag it signs the APK with the project's Android key
+  (the secrets `TAPKVM_ANDROID_KEYSTORE_B64` and `TAPKVM_ANDROID_KEYSTORE_PASS`;
+  without them the tag fails) and the release publishes it as
+  `tapkvm-android-<version>.apk`, listed in the signed `SHA256SUMS-desktop`
+  (D160).
 
 Install on a phone or emulator with `adb install -r dist/prod/bin/android/tapkvm-android.apk`.
 

@@ -431,13 +431,40 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: scripts/build-android.sh --setup < /dev/null
       - run: scripts/build-android.sh --lint
+      # A release's APK is signed with the project's Android key (D160), kept by the
+      # owner and given to CI as two secrets (docs/RELEASING.md). Without them a tag
+      # fails here: a test-signed app is never published. Other builds use a test key.
+      - name: The Android release key (tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          KS_B64: ${{ secrets.TAPKVM_ANDROID_KEYSTORE_B64 }}
+          KS_PASS: ${{ secrets.TAPKVM_ANDROID_KEYSTORE_PASS }}
+        run: |
+          if [ -z "$KS_B64" ] || [ -z "$KS_PASS" ]; then
+            echo "::error::a release needs the secrets TAPKVM_ANDROID_KEYSTORE_B64 and TAPKVM_ANDROID_KEYSTORE_PASS (docs/RELEASING.md)"; exit 1
+          fi
+          umask 077
+          echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/android-release.keystore"
+          echo "TAPKVM_ANDROID_KEYSTORE=$RUNNER_TEMP/android-release.keystore" >> "$GITHUB_ENV"
       - run: scripts/build-android.sh
+        env:
+          TAPKVM_ANDROID_KEYSTORE_PASS: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.TAPKVM_ANDROID_KEYSTORE_PASS || '' }}
+      - name: The release's APK (tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          rm -f "$RUNNER_TEMP/android-release.keystore"
+          grep -qx 'signed=release' dist/prod/bin/android/VARIANT || { echo "::error::the APK is not signed with the release key"; exit 1; }
+          v="${GITHUB_REF_NAME#v}"
+          grep -qx "version=$v" dist/prod/bin/android/VARIANT || { echo "::error::the APK is not version $v"; exit 1; }
+          cp dist/prod/bin/android/tapkvm-android.apk "dist/prod/bin/android/tapkvm-android-$v.apk"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: android
           path: |
             dist/prod/bin/android/tapkvm-android.apk
+            dist/prod/bin/android/tapkvm-android-*.apk
             dist/prod/bin/android/SHA256SUMS
+            dist/prod/bin/android/VARIANT
 
   # The Apple Silicon set (D147), with the same script a developer runs on a
   # Mac, started and checked there. It is the only macOS job: GitHub's macOS
@@ -585,9 +612,13 @@ jobs:
           if [ "$MACOS_BUILT_LOCALLY" != 1 ] && [ "${mac[*]}" != "TapKVM-${GITHUB_REF_NAME#v}-macos-apple-silicon.dmg" ]; then
             echo "expected the Apple Silicon disk image only, found: ${mac[*]}"; exit 1
           fi
+          # The Android app, signed with the release key (D160; the android job checked it).
+          cp android/tapkvm-android-*.apk .
+          apk=(tapkvm-android-*.apk)
+          [ "${apk[*]}" = "tapkvm-android-${GITHUB_REF_NAME#v}.apk" ] || { echo "expected tapkvm-android-${GITHUB_REF_NAME#v}.apk, found: ${apk[*]}"; exit 1; }
           # With MACOS_BUILT_LOCALLY=1 the macOS files are added later, and this list
           # signed again with them (docs/RELEASING.md).
-          sha256sum -- *.zip "${mac[@]}" > SHA256SUMS-desktop
+          sha256sum -- *.zip "${mac[@]}" "${apk[@]}" > SHA256SUMS-desktop
       - name: Sign SHA256SUMS-desktop with the release key (like SHA256SUMS)
         env:
           TAPKVM_RELEASE_KEY_B64: ${{ secrets.TAPKVM_RELEASE_KEY_B64 }}
@@ -608,8 +639,12 @@ jobs:
             *.tar.gz
             *.zip
             *.dmg
+            *.apk
       - uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
+          # D160: a draft. Its files are installed on the devices and checked, then
+          # the owner's step publishes it (docs/RELEASING.md); devices never see drafts.
+          draft: true
           body_path: RELEASE-NOTES.md
           # D134: a tag like v1.1.0-rc.1 is a pre-release, which GitHub's
           # "latest release" (what devices update from) never returns.
@@ -623,6 +658,7 @@ jobs:
             PLATFORMS.md
             *.zip
             *.dmg
+            tapkvm-android-*.apk
             *sbom.cdx.json
             RELEASE.json
             SHA256SUMS

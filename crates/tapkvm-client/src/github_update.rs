@@ -348,7 +348,7 @@ mod tests {
         let exe = d.join("tapkvm-client");
         std::fs::write(&exe, b"old").unwrap();
         let got = install_from(&offer, sums.as_bytes(), &sig, &deb, &exe, &d.join("Downloads"), &keys).unwrap();
-        let path = d.join("Downloads/tapkvm-client_1.0.15_arm64.deb");
+        let path = d.join("Downloads").join("tapkvm-client_1.0.15_arm64.deb");
         assert_eq!(got, Installed::Downloaded { path: path.clone(), command: format!("sudo apt install {}", path.display()) });
         assert_eq!(std::fs::read(&path).unwrap(), deb);
         // Changed on the way, or signed by another key: refused, nothing kept or replaced.

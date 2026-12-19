@@ -51,6 +51,17 @@ The gate runs on the PC, but GitHub's code scanning (CodeQL) and Dependabot see 
 4. Fix each one in code, with a test, in plain signed commits; push `main` again and check that the alerts closed after the next analysis. An alert that cannot be fixed in code is listed with the reason for the owner. Nothing is dismissed without the owner's OK.
 5. Only then run `scripts/release.sh bump` and tag (the steps above and below).
 
+## Publishing: GitHub builds, a draft first (D160)
+
+GitHub builds and signs every file of a release; nothing is built on the PC for it.
+
+1. `scripts/release.sh bump <version>` makes the release commit and the signed tag; push `main` and wait for CI to pass on that commit.
+2. Push the tag (`git push origin v<version>`). CI builds everything (Linux and Raspberry Pi packages, Windows, macOS, the Android APK signed with the Android key), signs the checksum lists with the release key, and creates a **draft** release. Devices updating from GitHub never see a draft.
+3. Download the draft's files (`gh release download v<version> -D <folder>`), check them (`scripts/release.sh verify <folder>`, `cargo xtask verify-sig` on `SHA256SUMS-desktop`), and install them on the devices (`docs/HANDOVER.md` names them).
+4. When the devices work, publish it: `gh release edit v<version> --draft=false --latest`. Then clean up older releases (below).
+
+A draft that shows a fault is deleted with its tag (with the owner's OK), the fault is fixed, and the next version is released.
+
 ## What a release folder holds
 
 | File | What |
@@ -81,6 +92,30 @@ All three package kinds carry the same files. The server packages install the co
 - Someone building TapKVM for themselves makes their own key the same way; their devices then trust only their builds.
 - **Made automatically when missing (D118):** `scripts/release.sh bump` and `build` run `cargo xtask release-key` if there is no key (never in CI), commit the new public key with the release, and refuse a key that doesn't match a committed public key. Back the new private key up at once.
 - **Current key:** `260d2e28c178dc3c` (made 2026-12-12 for 1.0.0). The key from before the rename (`ec760ce87d39cd4e`) is retired: no longer trusted by anything built since; its private half is kept at `~/.config/tapkvm/retired/` and can be deleted.
+
+## The Android key (D160)
+
+The APK in a release is signed with the project's Android key. Android installs an update of the app only when it is signed with the same key as the installed one, so this key is the app's identity for good: losing it means every phone has to uninstall the app before taking a new release.
+
+- The owner makes it once, on their own computer, and chooses its password (keytool asks for it twice):
+
+  ```bash
+  keytool -genkeypair -keystore ~/.config/tapkvm/android-release.keystore -storetype PKCS12 -alias tapkvm -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=TapKVM"
+  ```
+
+- Back up the keystore file and its password together, offline.
+- CI signs with it on a tag. The owner gives it to CI as two repository secrets (the second command asks for the password):
+
+  ```bash
+  base64 -w0 ~/.config/tapkvm/android-release.keystore | gh secret set TAPKVM_ANDROID_KEYSTORE_B64 -R jahkd/TapKVM
+  ```
+
+  ```bash
+  gh secret set TAPKVM_ANDROID_KEYSTORE_PASS -R jahkd/TapKVM
+  ```
+
+- Without the secrets a tag's `android` job fails and nothing is published; branches and pull requests keep using a test key.
+- Locally, `TAPKVM_ANDROID_KEYSTORE=~/.config/tapkvm/android-release.keystore` and `TAPKVM_ANDROID_KEYSTORE_PASS` make `scripts/build-android.sh` sign with it (`VARIANT` then says `signed=release`).
 
 ## Checks
 

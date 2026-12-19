@@ -249,6 +249,24 @@ for n in apk:
         bad.append(f"t) job '{n}' does not keep tapkvm-android.apk as an artifact")
     if n not in needs:
         bad.append(f"t) the release does not wait for job '{n}'")
+# u) A release publishes the Android app, signed with the release key (D160): on a
+# tag the job takes the key from the repository's secrets and fails without it, the
+# APK gets the release's name, and the release lists it in SHA256SUMS-desktop.
+an = "\n".join(runs("android"))
+an_steps = json.dumps(jobs.get("android", {}).get("steps", []))
+if "secrets.TAPKVM_ANDROID_KEYSTORE_B64" not in an_steps or "secrets.TAPKVM_ANDROID_KEYSTORE_PASS" not in an_steps:
+    bad.append("u) the android job does not take the release key from the secrets on a tag")
+if "signed=release" not in an or "tapkvm-android-" not in an:
+    bad.append("u) the android job does not check signed=release and name the APK tapkvm-android-<version>.apk")
+rel = "\n".join(runs("release"))
+rel_files = json.dumps(jobs.get("release", {}).get("steps", []))
+if "tapkvm-android-*.apk" not in rel or "tapkvm-android-*.apk" not in rel_files:
+    bad.append("u) the release does not publish tapkvm-android-<version>.apk and list it in SHA256SUMS-desktop")
+# v) The release is a draft (D160): installed on the devices and checked before
+# the owner's step makes it public (docs/RELEASING.md); devices never see drafts.
+gh_rel = [st for st in jobs.get("release", {}).get("steps", []) if "softprops/action-gh-release@" in str(st.get("uses", ""))]
+if not gh_rel or str(gh_rel[0].get("with", {}).get("draft")).lower() != "true":
+    bad.append("v) the release job does not publish a draft")
 print("\n".join(bad))
 EOF
 )

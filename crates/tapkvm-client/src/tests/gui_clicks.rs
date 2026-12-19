@@ -233,7 +233,7 @@ fn the_menus_away_from_the_picture() {
         "Open snapshots folder",
         "Preferences…",
         "Quit",
-        "Ctrl+Q",
+        &super::actions::here("Ctrl+Q"),
     ] {
         assert!(p.has(e), "{e:?} missing:\n{}", p.all());
     }
@@ -1004,13 +1004,14 @@ fn toolbar_tips_name_only_shortcuts_that_work() {
     let tips =
         |w: &mut Win, a: &mut TapKvmApp| [w.hover(a, "⏴ Servers").all(), w.hover(a, "Quit").all(), w.hover(a, "Exit full screen").all()];
     let [servers, quit, exit] = tips(&mut w, &mut a);
-    assert!(servers.contains("Disconnect and go back to the list (Ctrl+W)"), "{servers}");
-    assert!(quit.contains("Quit TapKVM (Ctrl+Q)"), "{quit}");
+    let (w_keys, q_keys) = (super::actions::here("Ctrl+W"), super::actions::here("Ctrl+Q"));
+    assert!(servers.contains(&format!("Disconnect and go back to the list ({w_keys})")), "{servers}");
+    assert!(quit.contains(&format!("Quit TapKVM ({q_keys})")), "{quit}");
     assert!(exit.contains("Esc, F, or double-click the picture"), "{exit}");
     kvm(&a, |k| k.you = true);
     let [servers, quit, exit] = tips(&mut w, &mut a);
-    assert!(servers.contains("Disconnect and go back to the list") && !servers.contains("Ctrl+W"), "{servers}");
-    assert!(quit.contains("Quit TapKVM") && !quit.contains("Ctrl+Q"), "{quit}");
+    assert!(servers.contains("Disconnect and go back to the list") && !servers.contains(&w_keys), "{servers}");
+    assert!(quit.contains("Quit TapKVM") && !quit.contains(&q_keys), "{quit}");
     assert!(exit.contains("Esc") && !exit.contains("double-click") && !exit.contains("F,"), "{exit}");
 }
 

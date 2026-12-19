@@ -137,6 +137,13 @@ impl Shortcut {
     }
 }
 
+/// For the tests: a shortcut written as on Windows and Linux ("Ctrl+Q") as this
+/// computer shows it ("Cmd+Q" on a Mac).
+#[cfg(test)]
+pub fn here(keys: &str) -> String {
+    shortcuts().into_iter().find(|s| s.keys == keys).map(|s| s.label()).unwrap_or_else(|| keys.to_string())
+}
+
 /// The keys of `a` for a tip or message ("" if it has none).
 pub fn keys(a: &Action) -> String {
     keys_for(a).unwrap_or_default()
