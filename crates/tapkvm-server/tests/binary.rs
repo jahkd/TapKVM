@@ -140,7 +140,9 @@ fn version_and_help() {
 
 /// `init` (D83, D141): the admin account and its credentials file (0600),
 /// the TLS certificate and a random hotspot password, once; again only with
-/// --reset-admin; the hotspot password is checked.
+/// --reset-admin; the hotspot password is checked. A generated hotspot
+/// password is never printed (code scanning alert 77): the output says where
+/// it is kept, and the installer shows it from that root-only file.
 #[test]
 fn init_creates_the_admin_and_the_hotspot_password_once() {
     let b = Sandbox::new("init");
@@ -148,7 +150,7 @@ fn init_creates_the_admin_and_the_hotspot_password_once() {
     let c = creds.to_str().unwrap();
     let out = b.ok(&["init", "--admin-user", "boss", "--credentials-file", c]);
     assert!(out.contains(&format!("admin credentials written to {c}")), "{out}");
-    assert!(out.contains("setup hotspot password (generated for this device): "), "{out}");
+    assert!(out.contains("setup hotspot password: generated for this device, stored in "), "{out}");
     assert!(out.contains(&format!(":{}", b.https)) && out.contains("TLS fingerprint: "), "{out}");
     assert_eq!(mode(&creds), 0o600);
     let text = std::fs::read_to_string(&creds).unwrap();
@@ -158,6 +160,7 @@ fn init_creates_the_admin_and_the_hotspot_password_once() {
     assert!(field(&text, "url").starts_with("https://") && field(&text, "tls_fingerprint").contains(':'));
     let psk = std::fs::read_to_string(b.dir.join("hotspot.psk")).unwrap();
     assert!((8..=63).contains(&psk.trim().len()) && mode(&b.dir.join("hotspot.psk")) == 0o600);
+    assert!(!out.contains(psk.trim()), "init printed the generated hotspot password:\n{out}");
     assert!(b.data().join("tapkvm.db").exists());
 
     // Again: the account is kept, and so is a usable hotspot password.
