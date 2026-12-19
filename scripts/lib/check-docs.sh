@@ -16,7 +16,13 @@
 #      nor are flags after `--`);
 #   5. "version **X.Y.Z**" in README.md and "release X.Y.Z" in docs/HANDOVER.md
 #      equal the workspace version in Cargo.toml; a line marked
-#      <!-- history --> is left alone.
+#      <!-- history --> is left alone;
+#   6. facts about the code, in the same files as 4 (D152): "edition YYYY"
+#      equals the edition in Cargo.toml, "Rust X.Y.Z" the channel pinned in
+#      rust-toolchain.toml, a "D1–Dn" range (or D1-Dn) ends at the newest
+#      "## Dn" in docs/DECISIONS.md, and the README's line
+#      "crates/tapkvm-server    server: a | b | …" lists exactly the commands
+#      of enum Cmd in crates/tapkvm-server/src/lib.rs (kebab-case).
 # History is left as it was written: CHANGELOG.md and docs/devlog/ get only the
 # link check, docs/DECISIONS.md (a record of what was decided, old paths
 # included) is spared check 3. The vendored third_party/ironrdp-* files are not
@@ -207,6 +213,48 @@ if os.path.isfile("Cargo.toml"):
             for v in re.findall(pat, line, re.I):
                 if v != version:
                     bad.append(f"{f}:{n}: says {v}, the workspace version is {version} (Cargo.toml; mark old text <!-- history -->)")
+
+# 6. facts about the code (D152)
+CURRENT = lambda f: f in ("README.md", "AGENTS.md") or (f.startswith("docs/") and "/" not in f[5:]
+                                                    and f not in ("docs/DECISIONS.md", "docs/EXTERNAL-AUDIT.md", "docs/PLAN.md"))
+ws = open("Cargo.toml").read() if os.path.isfile("Cargo.toml") else ""
+m = re.search(r"^\[workspace\.package\][^\[]*?^edition\s*=\s*\"(\d{4})\"", ws, re.M | re.S)
+edition = m.group(1) if m else None
+tc = open("rust-toolchain.toml").read() if os.path.isfile("rust-toolchain.toml") else ""
+m = re.search(r"^channel\s*=\s*\"(\d+\.\d+\.\d+)\"", tc, re.M)
+rust = m.group(1) if m else None
+dec = open("docs/DECISIONS.md", encoding="utf-8").read() if os.path.isfile("docs/DECISIONS.md") else ""
+newest = max((int(x) for x in re.findall(r"^## D(\d+)\b", dec, re.M)), default=None)
+for f in files:
+    if not CURRENT(f):
+        continue
+    for n, line in enumerate(open(f, encoding="utf-8").read().split("\n"), 1):
+        if "<!-- history -->" in line:
+            continue
+        for e in re.findall(r"\bedition (\d{4})\b", line, re.I):
+            if edition and e != edition:
+                bad.append(f"{f}:{n}: says edition {e}, Cargo.toml has {edition} (rustc --edition lists the editions there are)")
+        for v in re.findall(r"\bRust (\d+\.\d+\.\d+)\b", line):
+            if rust and v != rust:
+                bad.append(f"{f}:{n}: says Rust {v}, rust-toolchain.toml pins {rust}")
+        for sep, r in re.findall(r"\bD1\s*([–-])\s*D(\d+)\b", line):
+            if newest and int(r) != newest:
+                bad.append(f"{f}:{n}: says D1{sep}D{r}, docs/DECISIONS.md goes to D{newest}")
+cmd_src = "crates/tapkvm-server/src/lib.rs"
+if "README.md" in files and os.path.isfile(cmd_src):
+    m = re.search(r"^(?:pub )?enum Cmd \{\n(.*?)^\}", open(cmd_src, encoding="utf-8").read(), re.M | re.S)
+    have = [re.sub(r"(?<!^)(?=[A-Z])", "-", v).lower() for v in re.findall(r"^    ([A-Z]\w*)\b", m.group(1), re.M)] if m else []
+    for n, line in enumerate(open("README.md", encoding="utf-8").read().split("\n"), 1):
+        m = re.match(r"crates/tapkvm-server\s+server:\s*(.*)$", line)
+        if not m or not have:
+            continue
+        listed = [w.strip() for w in m.group(1).split("|") if w.strip()]
+        for c in have:
+            if c not in listed:
+                bad.append(f"README.md:{n}: the commands of the server: leaves out {c} ({cmd_src}, enum Cmd)")
+        for c in listed:
+            if c not in have:
+                bad.append(f"README.md:{n}: the commands of the server: names {c}, which tapkvm-server does not have")
 
 for b in bad:
     print(b)

@@ -44,8 +44,8 @@ running is tested on a Raspberry Pi with Raspberry Pi OS only.
 | Ubuntu 26.04 | `ubuntu:26.04` | `.deb` | unit tests, package, upgrade, installer |
 | Ubuntu 24.04 | `ubuntu:24.04` | `.deb` | unit tests, package, upgrade, installer |
 | Fedora 44 | `fedora:44` | `.rpm` | unit tests, package, upgrade, installer |
-| Rocky Linux 9 | `rockylinux:9` | `.rpm` | unit tests, package, upgrade, installer |
-| AlmaLinux 9 | `almalinux:9` | `.rpm` | unit tests, package, upgrade, installer |
+| Rocky Linux 9 | `rockylinux:9` | `.rpm` (server; the client needs glibc 2.35 and this has 2.34, so dnf refuses it) | unit tests, package, upgrade, installer, the client refused |
+| AlmaLinux 9 | `almalinux:9` | `.rpm` (server; the client needs glibc 2.35 and this has 2.34, so dnf refuses it) | unit tests, package, upgrade, installer, the client refused |
 | AlmaLinux 10 | `almalinux:10` | `.rpm` | unit tests, package, upgrade, installer |
 | Arch Linux | `archlinux:latest` | update package (`.tapkvmpkg`) and client tarball | unit tests, package (unpacked as on a device), installer |
 | Armbian, other Debian or Ubuntu derivatives | — | `.deb` | no (detected through `ID_LIKE`) |

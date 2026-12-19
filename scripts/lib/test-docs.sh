@@ -9,7 +9,12 @@
 # a --flag after a scripts/<name>.sh command must be parsed by the script (or a
 # script it sources, or the one a wrapper execs) and listed in its --help, and
 # a script given flags must have a --help; the version in README.md and
-# docs/HANDOVER.md prose must be the workspace version unless marked history.
+# docs/HANDOVER.md prose must be the workspace version unless marked history;
+# facts the README states about the code must match it (D152): "edition YYYY"
+# and "Rust X.Y.Z" in docs (not the records) equal Cargo.toml and
+# rust-toolchain.toml, a "D1–Dn" range ends at the newest decision in
+# docs/DECISIONS.md, and the README's list of the server's commands is the
+# commands of tapkvm-server (enum Cmd in crates/tapkvm-server/src/lib.rs).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 REPO=$PWD
@@ -33,7 +38,10 @@ printf '#!/usr/bin/env bash\n# Wrapper.\nexec "$(dirname "${BASH_SOURCE[0]}")/li
 printf '#!/usr/bin/env bash\n# real.sh [--real]\ncase "${1:-}" in --real) ;; -h|--help) sed -n 2p "$0" ;; esac\n' > scripts/lib/real.sh
 printf '#!/usr/bin/env bash\ncase "${1:-}" in --go) echo go ;; esac\n' > scripts/nohelp.sh
 printf '#!/usr/bin/env bash\nexec "$@"\n' > scripts/dev.sh
-printf '[workspace]\n\n[workspace.package]\nversion = "1.2.3"\n' > Cargo.toml
+printf '[workspace]\n\n[workspace.package]\nversion = "1.2.3"\nedition = "2024"\n' > Cargo.toml
+printf '[toolchain]\nchannel = "1.100.1"\n' > rust-toolchain.toml
+mkdir -p crates/tapkvm-server/src
+printf 'enum Cmd {\n    /// Run it.\n    Serve(ServeArgs),\n    WritablePaths {\n        install: bool,\n    },\n    Name,\n}\nenum Other {\n    Hidden,\n}\n' > crates/tapkvm-server/src/lib.rs
 cat > README.md <<'MD'
 # TapKVM
 
@@ -51,7 +59,11 @@ scripts/build.sh                       # or --any-text in a comment
 /usr/share/tapkvm/scripts/setup-pi.sh   # a path on the device, not in this repository
 ```
 `scripts/wrap.sh --real`, `scripts/dev.sh cargo test --workspace`, version **1.2.3**,
-version **1.0.0** <!-- history -->.
+version **1.0.0** <!-- history -->. Rust 1.100.1 (pinned, edition 2024); why: D1–D3.
+
+```
+crates/tapkvm-server    server: serve | writable-paths | name
+```
 MD
 cat > docs/GUIDE.md <<'MD'
 # Guide
@@ -62,7 +74,7 @@ printf '# Log\nOld text: dist/x86_64-unknown-linux-musl/ and `scripts/gone.sh` s
 printf '# Changelog\n- moved from dist/packages/; `scripts/gone.sh` removed\n' > CHANGELOG.md
 printf '# Agents\n' > AGENTS.md
 printf '# Handover\nRelease 1.2.3; `scripts/nohelp.sh` (no flags, no --help needed).\n' > docs/HANDOVER.md
-printf '# Decisions\nOnce: `scripts/build.sh --old-flag`.\n' > docs/DECISIONS.md
+printf '# Decisions\nOnce: `scripts/build.sh --old-flag`; edition 2021 then.\n\n## D2 — Two\n\n## D3 — Three\n' > docs/DECISIONS.md
 printf '# Vendored\n[broken](nowhere.md) `scripts/gone.sh`\n' > third_party/ironrdp-pdu/README.md
 git add -A
 out=$(bash "$REPO/scripts/lib/check-docs.sh" "$T" 2>&1) || fail "correct docs fail: $out"; ok
@@ -74,7 +86,7 @@ expect() { # expect FILE TEXT WHAT-TO-SAY: with TEXT appended to FILE, the check
   grep -qF "$3" <<<"$out" || fail "expected '$3' in: $out"
   printf '%s\n' "$before" > "$1"; git add -A; ok
 }
-expect README.md "See [notes](docs/NOTES.md)." "README.md:18: link to docs/NOTES.md: docs/NOTES.md does not exist"
+expect README.md "See [notes](docs/NOTES.md)." "README.md:22: link to docs/NOTES.md: docs/NOTES.md does not exist"
 expect README.md "See [notes](docs/GUIDE.md#last-steps)." "no heading #last-steps in docs/GUIDE.md"
 expect README.md "See [here](#nowhere)." "no heading #nowhere in README.md"
 expect docs/GUIDE.md "Images: ![logo](img/logo.png)" "link to img/logo.png"
@@ -90,8 +102,20 @@ expect docs/GUIDE.md 'Run `scripts/build.sh --hidden`.' "scripts/build.sh --hidd
 expect AGENTS.md $'```\nscripts/nohelp.sh --go\n```' "scripts/nohelp.sh --go: scripts/nohelp.sh has no --help"
 expect docs/GUIDE.md 'Run `scripts/wrap.sh --unreal`.' "scripts/wrap.sh --unreal: scripts/lib/real.sh does not accept --unreal"
 # The version in prose.
-expect README.md "Now at version **1.2.2**." "README.md:18: says 1.2.2, the workspace version is 1.2.3"
+expect README.md "Now at version **1.2.2**." "README.md:22: says 1.2.2, the workspace version is 1.2.3"
 expect docs/HANDOVER.md "*Updated (release 1.3.0).*" "docs/HANDOVER.md:3: says 1.3.0"
+# Facts about the code (D152).
+expect README.md "Built with edition 2026." "README.md:22: says edition 2026, Cargo.toml has 2024"
+expect docs/GUIDE.md "Needs Rust 1.99.0." "docs/GUIDE.md:4: says Rust 1.99.0, rust-toolchain.toml pins 1.100.1"
+expect docs/HANDOVER.md "Why: D1-D2." "docs/HANDOVER.md:3: says D1-D2, docs/DECISIONS.md goes to D3"
+expect AGENTS.md "Decisions (D1–D4)." "AGENTS.md:2: says D1–D4, docs/DECISIONS.md goes to D3"
+sed -i 's/server: serve | writable-paths | name/server: serve | name/' README.md; git add -A
+out=$(bash "$REPO/scripts/lib/check-docs.sh" "$T" 2>&1) && fail "a server command left out of the README's list passed"
+grep -qF "leaves out writable-paths" <<<"$out" || fail "expected 'leaves out writable-paths' in: $out"
+sed -i 's/server: serve | name/server: serve | name | old | writable-paths/' README.md; git add -A
+out=$(bash "$REPO/scripts/lib/check-docs.sh" "$T" 2>&1) && fail "a command the server does not have passed"
+grep -qF "names old" <<<"$out" || fail "expected 'names old' in: $out"
+sed -i 's/server: serve | name | old | writable-paths/server: serve | writable-paths | name/' README.md; git add -A; ok
 # History gets the link check all the same.
 expect CHANGELOG.md "See [old notes](docs/OLD.md)." "CHANGELOG.md:3: link to docs/OLD.md"
 expect docs/devlog/2026-01-01.md "[day before](2025-12-31.md)" "link to 2025-12-31.md"

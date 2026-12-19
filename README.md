@@ -1,6 +1,6 @@
 # TapKVM: HDMI over Wi-Fi
 
-TapKVM turns a **Raspberry Pi (or another supported board)** with an HDMI input into an HDMI streaming box with remote keyboard and mouse. On a Pi the picture comes from a C790 (TC358743) HDMI-to-CSI board; other boards use a USB HDMI grabber or their own HDMI input ([docs/HARDWARE.md](docs/HARDWARE.md)). The native **Rust client** for Windows, macOS (Apple Silicon and Intel), Linux and Raspberry Pi 3B and up watches it over the LAN, Wi-Fi or a VPN with low latency, and a browser can watch and control it from the admin page.
+TapKVM turns a **Raspberry Pi (or another supported board)** with an HDMI input into an HDMI streaming box with remote keyboard and mouse. On a Pi the picture comes from a C790 (TC358743) HDMI-to-CSI board; other boards use a USB HDMI grabber or their own HDMI input ([docs/HARDWARE.md](docs/HARDWARE.md)). The native **Rust client** for Windows, macOS (Apple Silicon), Linux and Raspberry Pi 3B and up watches it over the LAN, Wi-Fi or a VPN with low latency, and a browser can watch and control it from the admin page.
 
 Version **1.0.17**. MIT licensed. No cloud service, no account outside the box, no Node or CDN: everything runs on and is served from the device.
 
@@ -18,7 +18,7 @@ Version **1.0.17**. MIT licensed. No cloud service, no account outside the box, 
 - **Security:** pinned TLS, Argon2id passwords, TOTP with recovery codes, elevated mode for serious actions, permission groups with a generated access matrix ([docs/ACCESS.md](docs/ACCESS.md)), risky actions that ask first, an unprivileged web process with a separate root helper, and device secrets sealed in the TPM when there is one. Audit evidence mapped to SOC 2 criteria: [docs/SOC2-EVIDENCE.md](docs/SOC2-EVIDENCE.md) (evidence for an auditor, not a certification).
 - **Operations:** alerts (webhook, ntfy, e-mail), remote syslog, Prometheus `/metrics`, scheduled backups, recording to Matroska (on a USB drive or network share; on the system disk only after accepting the wear risk), a plain-language "no picture / probably HDCP" diagnosis, systemd watchdog, clock checks and correction, client self-update, scheduled restarts, `.deb`, `.rpm` and signed update packages.
 - **Gentle on the system disk:** the database lives in RAM and is written back with read-back hash checks; journald, `/tmp` and swap are in RAM.
-- **Built to last:** Rust 1.100.1 (pinned, edition 2026), latest stable crates, committed lockfile, vendoring script, pinned Docker build images.
+- **Built to last:** Rust 1.100.1 (pinned, edition 2024: the newest Rust edition), latest stable crates, committed lockfile, vendoring script, pinned Docker build images.
 
 ## Supported hardware and systems
 
@@ -27,7 +27,7 @@ Version **1.0.17**. MIT licensed. No cloud service, no account outside the box, 
 | Boards | 28 board profiles ([boards/README.md](boards/README.md)): Raspberry Pi Zero W to Pi 5 and Pi 400/500, Rockchip (Radxa, Orange Pi, NanoPi), Amlogic (ODROID, Khadas, Libre Computer), BeagleBoard, StarFive VisionFive 2, NVIDIA Jetson, generic x86-64 and generic Linux. Tested on a device: the **Pi Zero W** and **x86-64 PCs** (NVIDIA, AMD encoders) as servers, the **Pi 3B** as a client. The rest are written from vendor documentation, with unconfirmed values marked UNVERIFIED. |
 | CPUs | ARMv6, ARMv7, ARM64, x86-64, RISC-V 64 (static musl builds) |
 | Server systems | Raspberry Pi OS (tested on a device); Debian 13 and 12, Ubuntu 26.04 and 24.04, Fedora 44, Rocky Linux 9, AlmaLinux 9 and 10, Arch Linux (each tested in containers for every release). Armbian and other Debian or Ubuntu derivatives are detected but untested. Alpine, DietPi and openSUSE (from 1.0.15) are refused by the installer, which says why. Details: [docs/PLATFORMS.md](docs/PLATFORMS.md), [distros/README.md](distros/README.md). |
-| Client | A window program for Windows (x64, ARM64), macOS (Apple Silicon; no Intel Macs from 1.0.15, D147) and Linux (x86-64, ARM64, ARMv7; Debian 12 or newer), with full screen at login for a Pi 3B or newer on a TV. No client for ARMv6 or RISC-V (server only) ([docs/CLIENT.md](docs/CLIENT.md), [docs/PLATFORMS.md](docs/PLATFORMS.md)) |
+| Client | A window program for Windows (x64, ARM64), macOS (Apple Silicon; no Intel Macs from 1.0.15, D147) and Linux (x86-64, ARM64, ARMv7; glibc 2.35 or newer, such as Debian 12, Ubuntu 22.04 and Fedora 36 or newer; not Rocky Linux or AlmaLinux 9), with full screen at login for a Pi 3B or newer on a TV. No client for ARMv6 or RISC-V (server only) ([docs/CLIENT.md](docs/CLIENT.md), [docs/PLATFORMS.md](docs/PLATFORMS.md)) |
 
 ## Quick start
 
@@ -63,7 +63,7 @@ scripts/dev-server.sh           # local server; scripts/check.sh before committi
 | Test a release, feature by feature | [docs/TEST-PLAN.md](docs/TEST-PLAN.md) |
 | Write an iOS/Android client | [docs/PROTOCOL.md](docs/PROTOCOL.md) |
 | See how it works inside | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
-| Know *why* it's built this way | [docs/DECISIONS.md](docs/DECISIONS.md) (D1–D142, every option and the choice) |
+| Know *why* it's built this way | [docs/DECISIONS.md](docs/DECISIONS.md) (D1–D152, every option and the choice) |
 | See the original plan | [docs/PLAN.md](docs/PLAN.md) |
 
 ## Quality
@@ -92,7 +92,7 @@ Measured on 2026-12-15 for 1.0.15 with `scripts/check.sh --e2e --deny --coverage
 ## Repository layout
 
 ```
-crates/tapkvm-server    server: serve | netd | admin | init | pipeline | edid | fingerprint | board | os
+crates/tapkvm-server    server: serve | netd | init | admin | edid | pipeline | fingerprint | writable-paths | name | os | hardware | factory-reset | board
   └─ web/               admin page (index.html, ui.js, pure.js, app.js, preview.js, setup.*; src/app.css → app.css)
 crates/tapkvm-client    the client: window (egui), record, discover; tapkvm-test-client for tests
 crates/tapkvm-proto     wire protocol types (shared with future mobile apps)
