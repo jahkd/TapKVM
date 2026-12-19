@@ -71,7 +71,7 @@ st_attribution() {
   scripts/lib/check-attribution.sh
   scripts/lib/test-attribution.sh
 }
-st_gitleaks() { gitleaks git --redact --no-banner --exit-code 1 .; }
+st_gitleaks() { gitleaks git --redact --verbose --no-banner --exit-code 1 .; }
 st_shellcheck() {
   if command -v shellcheck >/dev/null; then
     local sh_files=() f v

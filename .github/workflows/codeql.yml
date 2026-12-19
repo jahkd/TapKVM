@@ -77,4 +77,4 @@ jobs:
           curl -fsSLO "$base/$f"
           echo "$GITLEAKS_SHA256  $f" | sha256sum -c -
           tar -xzf "$f" gitleaks
-          ./gitleaks git --redact --no-banner --exit-code 1 .
+          ./gitleaks git --redact --verbose --no-banner --exit-code 1 .   # --verbose: names each finding (secret hidden)
