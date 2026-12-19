@@ -203,7 +203,7 @@ Then: System → Storage & backup → *Backups* → *Schedule* (e.g. `/media/usb
 
 On a Pi Zero / Zero W / Zero 2 W, anyone with the *remote control* permission (`kvm.control`, D49) can click and type on the **Live preview** and the HDMI source (for example a DVR's on-screen menu) receives it as if a USB keyboard and mouse were plugged in. Boards without a USB device-mode port use an external adapter instead (CH9329, a Pico or an Arduino bridge; D72, docs/HARDWARE.md). Decision D44.
 
-**Wiring — choose one:**
+**Wiring: choose one:**
 
 *A. One cable (no power supply needed):* connect the Zero's micro-USB port labelled **USB** to a USB-A port on the DVR with a **micro-USB to USB-A data cable** (a plain phone cable; "charge-only" cables won't work), and leave **PWR IN** empty. The DVR's port powers the Pi and receives the keyboard/mouse. Then set *Settings → Remote control → Remote control (keyboard/mouse) → Power for the board → From this USB cable only* (asks the DVR for 500 mA). A Zero W with the C790 needs roughly 300–450 mA, which most DVR ports give; check that the dashboard shows no **undervoltage** (or run `scripts/pi-smoke.sh`). The Pi restarts whenever the DVR does; TapKVM is built for that (database saved and verified, clock corrected after boot).
 

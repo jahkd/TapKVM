@@ -588,7 +588,7 @@ fn what_the_picture_says_over_itself() {
     assert!(over(&mut a, &mut w, &|s| s.input = Some(InputState::Unstable)).has("Buffering…"));
     assert!(over(&mut a, &mut w, &|s| s.input = Some(InputState::Starting)).has("Starting stream…"));
     assert!(over(&mut a, &mut w, &|s| s.input = None).has("Starting stream…"));
-    assert!(over(&mut a, &mut w, &|s| s.input = Some(InputState::Lost)).has("No HDMI signal — waiting for the source"));
+    assert!(over(&mut a, &mut w, &|s| s.input = Some(InputState::Lost)).has("No HDMI signal: waiting for the source"));
     assert!(over(&mut a, &mut w, &|s| s.hint = Some("HDCP".into())).has("No picture\n\nHDCP"));
     // A picture with a note from the box (flat black, D95): a band over it.
     let p = over(&mut a, &mut w, &|s| {

@@ -36,7 +36,7 @@ pub(crate) const HOST_GONE_PAUSE: Duration = Duration::from_secs(2);
 pub(crate) const PROBE_WAIT: Duration = Duration::from_millis(400);
 
 /// Writer thread: owns the device files and writes every report **in order,
-/// none skipped** — a lost relative move would leave the pointer in the wrong
+/// none skipped**: a lost relative move would leave the pointer in the wrong
 /// place, and a drawn unlock pattern needs every point. Files are reopened
 /// after an error, so a re-created gadget (mode change, replug) or a
 /// re-plugged adapter is picked up.

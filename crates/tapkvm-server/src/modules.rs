@@ -4,7 +4,7 @@
 //!   and what TapKVM loads at boot (`/etc/modules-load.d/tapkvm-admin.conf`); load or
 //!   unload one through the root helper, optionally at every boot. Modules TapKVM
 //!   itself depends on can't be unloaded from the page (it would cut the HDMI
-//!   input, the remote keyboard/mouse or Wi-Fi — and with it the page).
+//!   input, the remote keyboard/mouse or Wi-Fi, and with it the page).
 //! * **Packages:** the helper lists available updates read-only (no list
 //!   refresh). Installing and upgrading run in the web terminal (D66), like
 //!   Proxmox, so the person sees the package manager's output and answers its

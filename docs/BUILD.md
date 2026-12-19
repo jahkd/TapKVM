@@ -145,7 +145,7 @@ scripts/package.sh windows --exe tapkvm-client.exe --arch x64 # zip with install
 | `tapkvm-client_<ver>_<arch>.deb` | `linux-x86_64/`, `linux-aarch64/`, `linux-armv7/` `tapkvm-client` (glibc) | the client for amd64, arm64 and armhf (ARMv7 and up); none for riscv64 |
 
 **`tapkvm-server` .deb:**
-- `/usr/bin/tapkvm-server`; units `tapkvm-server.service` / `tapkvm-netd.service` in `/usr/lib/systemd/system/` — the `deploy/` units with `ExecStart` rewritten from `/usr/local/bin` to `/usr/bin` at build time (`deploy/` is unchanged; it is the layout `setup-pi.sh` uses);
+- `/usr/bin/tapkvm-server`; units `tapkvm-server.service` / `tapkvm-netd.service` in `/usr/lib/systemd/system/`: the `deploy/` units with `ExecStart` rewritten from `/usr/local/bin` to `/usr/bin` at build time (`deploy/` is unchanged; it is the layout `setup-pi.sh` uses);
 - `/usr/share/tapkvm/`: the complete installer tree from `cargo xtask release-tree` (scripts with every installer step and preflight check, `deploy/` with the update keys, board and OS profiles, docs; the same files an update package carries), and the wrapper **`/usr/share/tapkvm/setup-pi.sh`**, which runs the installer with `--binary /usr/bin/tapkvm-server` and then makes `/usr/local/bin/tapkvm-server` a symlink to the packaged binary;
 - Depends: GStreamer tools + base/good plugins. Recommends: plugins-bad, v4l-utils, NetworkManager, avahi, … (the `setup-pi.sh` list). Static musl binary: no libc dependency;
 - **installing does not set anything up.** `postinst` only prints the next step (`sudo /usr/share/tapkvm/setup-pi.sh`); it creates no user, no config and enables nothing. Upgrades restart services that are running. Purge keeps `/etc/tapkvm` and `/var/lib/tapkvm` (database, audit chain).
@@ -174,7 +174,7 @@ CI (`.github/workflows/ci.yml`) builds all of these and attaches them to tagged 
 
 **cargo-deny** checks the whole `Cargo.lock` against `deny.toml` for every platform we ship:
 - **licenses:** allow-list of the permissive licenses actually in the tree (MIT, Apache-2.0, BSD, ISC, Zlib, Unicode-3.0, MPL-2.0, the GUI fonts' OFL/Ubuntu-font, …). A new license fails the check and is a policy decision;
-- **advisories:** RustSec database (fetched online) — vulnerable or yanked crates fail; unmaintained crates fail only for direct dependencies. Exceptions need an advisory ID, a reason and a review date in `deny.toml`, never a blanket ignore;
+- **advisories:** RustSec database (fetched online): vulnerable or yanked crates fail; unmaintained crates fail only for direct dependencies. Exceptions need an advisory ID, a reason and a review date in `deny.toml`, never a blanket ignore;
 - **bans:** `openssl`, `openssl-sys`, `native-tls` (D35); duplicate versions are warnings (they come from the GUI stack);
 - **sources:** crates.io only, no git dependencies.
 

@@ -1,8 +1,8 @@
 //! Background health monitors and schedules:
-//! * clock sanity (G2) — log when the wall clock is wrong / unsynchronised,
-//! * power and throttling (Pi firmware flags) — "power problem: …" warnings,
+//! * clock sanity (G2): log when the wall clock is wrong / unsynchronised,
+//! * power and throttling (Pi firmware flags): "power problem: …" warnings,
 //!   which are alert-worthy (G8),
-//! * scheduled backups (G9) — via netd into a directory (ideally USB storage).
+//! * scheduled backups (G9): via netd into a directory (ideally USB storage).
 
 use crate::app::App;
 use crate::netctl::NetdRequest;

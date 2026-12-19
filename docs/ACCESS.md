@@ -5,7 +5,7 @@ Regenerate: `TAPKVM_REGEN_ACCESS=1 cargo test -p tapkvm-server access_matrix`.
 
 *Permission*: what the caller needs (several = depending on what is changed). *Elevated*: the web
 session must also be elevated (password or authenticator again, D30). On top of this, nobody can
-grant a permission they don't hold or act on a more powerful account (D60).
+grant a permission they don't hold or act on an account with more permissions (D60).
 
 *Also checks*: permissions that change what the route shows or allows, without guarding it.
 

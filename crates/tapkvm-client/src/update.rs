@@ -6,7 +6,7 @@
 //! * `GET /api/client/download/<key>` → the raw binary.
 //!
 //! Both need the device token (Bearer) and go over the pinned TLS connection
-//! of the saved server (`tls.rs`, D4) — the download is trusted because it
+//! of the saved server (`tls.rs`, D4): the download is trusted because it
 //! comes from the pinned server, and is then checked against the announced
 //! size and SHA-256 before it replaces the running executable.
 //!

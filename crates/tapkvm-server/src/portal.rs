@@ -1,7 +1,7 @@
 //! Plain-HTTP listener (port 80).
 //!
 //! * Clients on the **setup hotspot** (10.42.0.0/24) get the Wi-Fi setup page
-//!   (`setup.html`) and its small API — no login needed: the hotspot itself is
+//!   (`setup.html`) and its small API, with no login: the hotspot itself is
 //!   WPA2-protected with the hotspot password. Any other path (captive-portal
 //!   probes like `/generate_204`, `/hotspot-detect.html`) redirects to the
 //!   setup page so phones open it automatically.

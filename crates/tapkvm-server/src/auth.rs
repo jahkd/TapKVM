@@ -9,7 +9,7 @@
 //! * **SD-card wear (DECISIONS.md D21):** only `device` tokens are written to
 //!   SQLite (once, at sign-in). `web`/`stream` sessions and pairing codes live
 //!   in RAM ([`Sessions`]) and use the monotonic clock, so they survive neither
-//!   a restart nor a wrong wall clock — which is fine for short-lived secrets.
+//!   a restart nor a wrong wall clock, which is fine for short-lived secrets.
 
 use crate::db::{Db, Session, unix_now};
 use argon2::password_hash::{PasswordHasher, PasswordVerifier};
@@ -363,7 +363,7 @@ struct RamSession {
     expires: Instant,
     /// Web sessions: last request (idle timeout, D33).
     last_active: Instant,
-    /// Elevated ("sudo") mode for very serious actions until this instant (D30).
+    /// Elevated ("sudo") mode for serious actions until this instant (D30).
     elevated_until: Option<Instant>,
     /// Stream tokens: the issuing web session's token hash.
     parent: Option<String>,
@@ -518,7 +518,7 @@ impl Sessions {
     }
 
     /// Was elevation taken away from this web session on purpose (the "Lock"
-    /// button), as opposed to simply running out? `hash` is the token hash.
+    /// button), rather than running out? `hash` is the token hash.
     /// Used by the web terminal (D66): Lock ends an open shell, the normal
     /// time-out does not (it would cut a package upgrade in half; the
     /// terminal's own idle limit covers a forgotten one).

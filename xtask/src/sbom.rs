@@ -1,8 +1,8 @@
 //! CycloneDX 1.5 SBOM (JSON) for the TapKVM workspace.
 //!
 //! Sources:
-//! * `Cargo.lock` — exact versions, sources and the registry SHA-256 checksums;
-//! * `cargo metadata --format-version 1 --locked` — licenses, descriptions,
+//! * `Cargo.lock`: exact versions, sources and the registry SHA-256 checksums;
+//! * `cargo metadata --format-version 1 --locked`: licenses, descriptions,
 //!   repositories and the dependency graph.
 //!
 //! Every crate in Cargo.lock is listed (all platforms and features, so the GUI

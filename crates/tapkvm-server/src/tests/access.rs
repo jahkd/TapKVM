@@ -203,7 +203,7 @@ fn render(rows: &[Row]) -> String {
          Regenerate: `TAPKVM_REGEN_ACCESS=1 cargo test -p tapkvm-server access_matrix`.\n\n\
          *Permission*: what the caller needs (several = depending on what is changed). *Elevated*: the web\n\
          session must also be elevated (password or authenticator again, D30). On top of this, nobody can\n\
-         grant a permission they don't hold or act on a more powerful account (D60).\n\n\
+         grant a permission they don't hold or act on an account with more permissions (D60).\n\n\
          *Also checks*: permissions that change what the route shows or allows, without guarding it.\n\n\
          | Method | Path | Permission | Elevated | Also checks | Handler |\n|---|---|---|---|---|---|\n",
     );

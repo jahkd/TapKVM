@@ -94,7 +94,7 @@ pub(crate) async fn check_password(app: &Arc<App>, username: &str, password: &st
     }
 }
 
-/// Verify a TOTP code — or a one-time recovery code (G3) — for `uid`, with
+/// Verify a TOTP code, or a one-time recovery code (G3), for `uid`, with
 /// replay protection. Returns Ok(()) if valid.
 /// What someone with an authenticator is told while the device key is locked (D140).
 pub(crate) const KEY_LOCKED_2FA: &str = "This device's key is locked (its TPM changed or can't be used), so authenticator codes can't be checked. Sign in with one of your recovery codes instead, then see Settings → Security → Hardware trust for the recovery steps: put the original TPM back, restore an encrypted backup (System → Storage & backup → Backups), or factory-reset the device from the root command line (docs/SECURITY.md, \"Locked device key\").";
@@ -109,7 +109,7 @@ pub(crate) fn check_totp_at(app: &App, uid: i64, code: &str, ip: &str, at: u64) 
 }
 
 /// `allow_last_step`: also accept the most recently used code (only for a
-/// confirmation inside an already elevated session — the user just typed it
+/// confirmation inside an already elevated session: the user just typed it
 /// to elevate and the authenticator has not shown a new one yet).
 pub(crate) fn check_totp_inner(app: &App, uid: i64, code: &str, ip: &str, at: u64, allow_last_step: bool) -> Result<(), ApiErr> {
     let (secret, enabled, seen) = match app.db.totp(uid) {
@@ -228,7 +228,7 @@ pub(crate) async fn login(State(app): St, ConnectInfo(addr): Ip, h: HeaderMap, J
                 let r = check_totp(&app, user.id, code, &ip);
                 totp_at_server = r.is_ok() && auth::normalize_recovery(code).is_none();
                 if let Err(e) = r {
-                    // Skew fix: our clock may be off — try the code at the browser's time.
+                    // Skew fix: our clock may be off, so try the code at the browser's time.
                     let skewed = browser_ms.filter(|b| (b - recv_ms).abs() > 30_000 && code.trim().len() == 6);
                     let ok = skewed.is_some_and(|b| check_totp_at(&app, user.id, code, &ip, (b / 1000) as u64).is_ok());
                     if !ok {

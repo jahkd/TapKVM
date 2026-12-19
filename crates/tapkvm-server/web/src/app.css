@@ -1,4 +1,4 @@
-/* TapKVM web GUI stylesheet — Tailwind CSS 4 source.
+/* TapKVM web GUI stylesheet: Tailwind CSS 4 source.
  *
  * Compiled by scripts/build-css.sh into ../app.css (committed, embedded in the
  * server binary). Do not edit app.css by hand.
@@ -7,7 +7,7 @@
  * below with Tailwind's @apply (card, btn, chip, field, table…), plus plain
  * Tailwind utilities for layout. Light/dark follows the OS setting.
  */
-/* source(none): only scan the GUI files listed below — not the whole repo
+/* source(none): only scan the GUI files listed below: not the whole repo
    (otherwise words in Rust code/docs change the CSS). */
 @import "tailwindcss" source(none);
 

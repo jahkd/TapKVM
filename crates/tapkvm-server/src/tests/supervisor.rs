@@ -1,12 +1,12 @@
 //! Input supervisor (`input.rs`) against a scripted fake `gst-launch-1.0`.
 //!
 //! The fake reads a `mode` file before every access unit:
-//! * `stream` — emits H.264 access units (~30 fps) built below,
-//! * `silent` — stays alive but sends nothing (a stalled capture),
-//! * `die`    — exits with status 3 (a crashed pipeline).
+//! * `stream`: emits H.264 access units (~30 fps) built below,
+//! * `silent`: stays alive but sends nothing (a stalled capture),
+//! * `die`: exits with status 3 (a crashed pipeline).
 //!
 //! This exercises the real watchdog (unstable → lost), the recovery ladder,
-//! quality-triggered restarts and admin-pinned levels — without GStreamer.
+//! quality-triggered restarts and admin-pinned levels: without GStreamer.
 
 use super::*;
 use crate::app::SupervisorCmd;

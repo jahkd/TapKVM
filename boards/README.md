@@ -33,7 +33,7 @@ reload when capture or Wi-Fi hangs.
    (PCs have no such file; they match by DMI instead).
 3. `[match] model` must be specific enough that your fixture picks *your*
    directory: the longest matching text wins. Run
-   `cargo test -p tapkvm-server board::` — it checks every manifest and fixture.
+   `cargo test -p tapkvm-server board::`: it checks every manifest and fixture.
 4. Kernel modules you list are protected from unloading on **every** board
    (the union is used, so a wrong detection can't remove protection). The test
    `golden_protected_modules` will show your additions; regenerate with

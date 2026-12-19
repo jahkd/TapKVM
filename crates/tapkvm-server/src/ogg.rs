@@ -177,7 +177,7 @@ mod tests {
 mod robustness_tests {
     use super::*;
 
-    /// xorshift64* — tiny, deterministic, no dependency.
+    /// xorshift64*: tiny, deterministic, no dependency.
     struct Rng(u64);
     impl Rng {
         fn next(&mut self) -> u64 {

@@ -112,7 +112,7 @@ How it works:
   2. Re-apply the EDID, which forces the source to re-handshake (a hotplug-style rescan).
   3. Reload the `tc358743` and `unicam` kernel modules through `tapkvm-netd`.
   4. Keep cycling 1–3 with a 30 s cap, and raise an error event in the GUI.
-- On recovery, the server sends a `Config` message and a keyframe. Clients resume seamlessly and an info event is logged.
+- On recovery, the server sends a `Config` message and a keyframe. Clients carry on without reconnecting, and an info event is logged.
 
 ### Audio (D1, D15)
 - The I2S audio-capture overlay is enabled by the setup script.

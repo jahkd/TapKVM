@@ -3,7 +3,7 @@
 //! * **Camera:** an RTSP endpoint (`rtsp.rs`) that Home Assistant adds as a
 //!   Generic Camera. It repackages the stream we already encode (no second
 //!   encode). Access needs a **Home Assistant login**: a stream-only credential
-//!   created by an admin — not an TapKVM user, no web/API access, revocable.
+//!   created by an admin, not a TapKVM user, no web/API access, revocable.
 //! * **Status card:** MQTT discovery (`ha_mqtt.rs`) publishes sensors and a
 //!   recording switch / HDMI-rescan button to the user's broker.
 //!

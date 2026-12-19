@@ -18,7 +18,7 @@
 //!
 //! Everything is read from the kernel's own tables (`/sys`, `/proc`): no root,
 //! no extra packages, the same on every board, CPU type and distribution; a
-//! table a system doesn't have is simply an empty list. Hardware addresses
+//! table a system doesn't have is an empty list. Hardware addresses
 //! and serial numbers identify the device, so they are returned only to
 //! people who manage the network or the system (as for the neighbours, D54).
 //!

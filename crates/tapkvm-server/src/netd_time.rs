@@ -4,12 +4,12 @@
 //!   source while NTP is not synchronised. Refused while the kernel reports
 //!   NTP sync (NTP always wins) and for implausible targets. After a
 //!   correction, `fake-hwclock save` (if installed) stores it so the next boot
-//!   starts close to the right time — one small write per correction.
+//!   starts close to the right time: one small write per correction.
 //! * **NTP servers from the local network.** Air-gapped and VPN-only sites
 //!   usually have a router that serves NTP and/or announces NTP servers via
 //!   DHCP (option 42). We add those (and the default gateway) to
 //!   systemd-timesyncd, before the public pool, in
-//!   `/etc/systemd/timesyncd.conf.d/50-tapkvm.conf` — rewritten only when the
+//!   `/etc/systemd/timesyncd.conf.d/50-tapkvm.conf`: rewritten only when the
 //!   list changes (rare SD writes).
 
 #[cfg(unix)]
@@ -156,7 +156,7 @@ fn conf(list: &[String], what: &str) -> String {
 #[cfg(unix)]
 /// The normal drop-in (internet first, then the local routers and network):
 /// the admin's servers, the public pool, then the local
-/// network — DHCP-announced servers and the router. timesyncd falls through
+/// network (DHCP-announced servers and the router). timesyncd falls through
 /// the list in order when a server doesn't answer.
 pub fn timesyncd_conf(dhcp: &[String], extra: &[String], gateway: Option<&str>) -> String {
     conf(&servers(dhcp, extra, gateway), "Order: admin-configured, public pool, then DHCP-announced servers, then the router.")

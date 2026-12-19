@@ -22,7 +22,7 @@ use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 const MAX_FRAME: usize = 16 * 1024;
 
 /// A Linux account a terminal may run as: exists, has a real shell, and is
-/// either root or a normal user (uid ≥ 1000) — never a system account.
+/// either root or a normal user (uid ≥ 1000): never a system account.
 #[derive(Debug, Clone)]
 pub struct Account {
     pub name: String,

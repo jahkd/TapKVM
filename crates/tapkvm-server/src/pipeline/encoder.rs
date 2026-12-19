@@ -78,7 +78,7 @@ impl Encoder {
         }
     }
     /// Encoders backed by dedicated hardware (cheap on the CPU, but specific to
-    /// a chip and its firmware — the first thing to rule out when they fail).
+    /// a chip and its firmware: the first thing to rule out when they fail).
     pub fn is_hardware(&self) -> bool {
         !matches!(self, Self::X264 | Self::OpenH264)
     }

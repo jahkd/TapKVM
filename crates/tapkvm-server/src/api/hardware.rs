@@ -55,7 +55,7 @@ async fn inventory(app: &App, s: &crate::db::Session) -> Result<Value, ApiErr> {
     // Reads a few hundred small files (and pci.ids): off the async threads.
     let mut v = tokio::task::spawn_blocking(move || crate::hwinfo::collect(show_ids)).await.map_err(|e| ApiErr::bad(format!("{e}")))?;
     // Memory modules and a PC's serial number are root-only; without the
-    // root helper the list simply lacks them.
+    // root helper the list lacks them.
     if app.netd.enabled()
         && let Ok(r) = app.netd.request(&NetdRequest::HardwareRoot).await
         && r.ok

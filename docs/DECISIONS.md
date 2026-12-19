@@ -3,8 +3,8 @@
 Every non-trivial choice is recorded here with the question, **all** options that
 were considered, and the selected answer.
 
-- **Selected by: user** — you chose it explicitly.
-- **Selected by: default** — chosen during planning; open to change. Tell the agent
+- **Selected by: user**: you chose it explicitly.
+- **Selected by: default**: chosen during planning; open to change. Tell the agent
   "change D7 to …" and it will be updated here and in the code.
 
 Status legend: ✅ selected · ◻️ not selected
@@ -18,7 +18,7 @@ ships without a header soldered.
 | | Option | Notes |
 |---|---|---|
 | ◻️ | Phase 2 | Video first, add audio later |
-| ✅ | **v1, seamless** | Audio works whenever the I2S wires are connected. Without them, clients show "No audio". When you attach them, audio starts by itself without a restart. Must work on every Pi from the Zero W gen 1 upward. |
+| ✅ | **v1, hot-plugged** | Audio works whenever the I2S wires are connected. Without them, clients show "No audio". When you attach them, audio starts by itself without a restart. Must work on every Pi from the Zero W gen 1 upward. |
 
 **Selected by: user.**
 
@@ -287,7 +287,7 @@ Also, selected by default:
 - **Forgot the device?** Reset only from the Pi's shell: `sudo tapkvm-server admin totp-reset <user>` (over SSH). It talks to the running server through a root-only local socket.
 - **Lost both the TOTP device and SSH access → locked out by design.** Recovery means re-flashing, or restoring a backup with a known admin.
 
-## D30 — Elevated ("sudo") mode for very serious actions
+## D30 — Elevated ("sudo") mode for serious actions
 **Selected by: user.**
 
 | Covered actions (all ✅) |
@@ -400,7 +400,7 @@ Real Pi hardware (C790, Wi-Fi hotspot, NetworkManager) can't be containerised an
 | G7 A/V sync | ◻️ keep "play on arrival" · ✅ **audio slaved to the shown video pts**, dead band +40/−80 ms, max 250 ms silence per correction, reset on discontinuity | ✅ |
 | G8 alerts | ◻️ add an HTTP/SMTP client stack to the server (size, TLS roots) · ✅ **`curl` subprocess** (HTTPS, proxies, SMTP(S)); secrets in a 0600 RAM config file, never argv; errors + hotspot/power/clock warnings; batch 10 s, same message ≤ 1/30 min, ≤ 20 batches/h, retried while offline | ✅ |
 | G9 scheduled backups | ✅ daily/weekly via netd into a directory (USB recommended), atomic `.part` + fsync + rename, keep newest N; reminder after 30 days without any backup | ✅ |
-| G10 own certificate | ✅ upload chain + key (validated, key must match), self-signed pair kept for one-click revert, restart to apply. Clients still **pin** (they must trust again) — a CA-validation mode in clients is a possible later step | ✅ |
+| G10 own certificate | ✅ upload chain + key (validated, key must match), self-signed pair kept for one-click revert, restart to apply. Clients still **pin** (they must trust again): a CA-validation mode in clients is a possible later step | ✅ |
 | G11 packaging | see the tooling entry in CHANGELOG/BUILD.md (.deb for server and headless client, macOS .app/.dmg script, Windows zip + install.ps1) | ✅ |
 | G12 client updates | ◻️ signed releases + key management · ✅ **server hosts builds** in `<data_dir>/clients/<platform>/`; client downloads only over its **pinned** TLS connection with its device token, verifies size + SHA-256 from the same server, swaps atomically, keeps `.old`. GUI only notifies | ✅ |
 | G13 recording | ◻️ raw `.h264` + `.ogg` (no sync) · ◻️ MPEG-TS · ✅ **Matroska writer** (copy, no re-encode, server timestamps); a folder on an SD card, eMMC or unknown system disk asks first (D142 accepted risk; it used to be refused), RAM folder capped at 100 MB unless a larger cap is accepted; snapshots are made by the viewer (browser canvas, client P key), not by the Pi | ✅ |
@@ -451,7 +451,7 @@ The device token is kept when a new certificate is accepted; if the server was r
 ## D42 — HDMI receiver control on media-controller kernels
 **Selected by: agent** (hardware bring-up on Raspberry Pi OS Trixie; the owner left the changes to the agent).
 
-Older Pi kernels expose the TC358743 through `/dev/video0` alone (EDID, DV timings and controls on the capture node). Media-controller ("MC-centric") kernels — the Pi 5's rp1-cfe always, newer Unicam kernels possibly — reject those calls on the video node: they go to the bridge's `/dev/v4l-subdevN`, and pad formats are set with `media-ctl`.
+Older Pi kernels expose the TC358743 through `/dev/video0` alone (EDID, DV timings and controls on the capture node). Media-controller ("MC-centric") kernels (the Pi 5's rp1-cfe always, newer Unicam kernels possibly) reject those calls on the video node: they go to the bridge's `/dev/v4l-subdevN`, and pad formats are set with `media-ctl`.
 
 | Question | Options | Selected |
 |---|---|---|
@@ -472,7 +472,7 @@ Detection is cached and forgotten after a driver reload (subdev numbers can chan
 | Who may read it | ◻️ TapKVM user accounts · ◻️ one built-in account seeded at install · ✅ **Home Assistant logins**: stream-only credentials an elevated admin creates, not TapKVM users (no web/API), revocable; none exist after install | ✅ |
 | How many | ✅ **one shared login** by default (owner's choice); more can be created, e.g. one per phone/VLC | ✅ |
 | RTSP auth | ◻️ Basic (password in clear on the LAN) · ✅ **Digest MD5** (only HA1 stored; stateless 5-min nonces; per-IP rate limit) · ◻️ RTSPS (go2rtc/ffmpeg support it poorly with self-signed certificates) | ✅ |
-| RTP transport | ✅ **TCP interleaved** (one port, no loss; recommended) **and UDP unicast** (added so phone players that try UDP first — VLC, ExoPlayer-based apps — work with default settings; packets only to the RTSP peer, never a `destination=`) · ◻️ multicast | ✅ |
+| RTP transport | ✅ **TCP interleaved** (one port, no loss; recommended) **and UDP unicast** (added so phone players that try UDP first (VLC, ExoPlayer-based apps) work with default settings; packets only to the RTSP peer, never a `destination=`) · ◻️ multicast | ✅ |
 | Phones | ✅ any RTSP player (VLC for iOS/Android recommended) or the Home Assistant app; the admin GUI shows a **QR code** with the full address (login included) when a login is created | ✅ |
 | Exposure | ✅ **off by default**, port 8554, home network/VPN addresses only unless explicitly allowed, max 4 connections, each counts as a viewer | ✅ |
 | Status card | ◻️ REST sensors polling our API (needs an TapKVM admin token in HA) · ✅ **MQTT discovery** (standard, push, no TapKVM credentials in HA) | ✅ |
@@ -491,7 +491,7 @@ Detection is cached and forgotten after a driver reload (subdev numbers can chan
 | How to control the source | ◻️ the DVR's own web UI / network protocol (proprietary, vendor-specific) · ◻️ CH9329 UART→USB HID module (works on any Pi, extra part) · ✅ **the Pi Zero's own USB data port as a USB gadget** (keyboard + mouse), plugged into the source's USB port | ✅ |
 | Boards | ✅ **Pi Zero / Zero W / Zero 2 W only** (the only Pis with a device-mode USB port). Other models: feature shows "not available" | ✅ |
 | Gadget setup | ✅ configfs/libcomposite by the root helper (tapkvm-netd), `dtoverlay=dwc2,dr_mode=peripheral` by setup-pi.sh; `/dev/hidg*` owned by group `tapkvm` | ✅ |
-| Mouse | ✅ **relative, default** (standard boot mouse in a composite keyboard + mouse device — the same shape as the receiver of a wireless keyboard/mouse set, which the owner's DVR already accepts; most compatible): parks top-left, then steps of 8 counts (below typical pointer acceleration), adjustable pixels-per-step, Re-home button · ✅ **absolute** (tablet-style, clicks land exactly where you point) as an option for hosts that support it. *Changed after the owner confirmed a wireless combo keyboard/mouse works on the DVR: absolute was the first default.* | ✅ both, relative default |
+| Mouse | ✅ **relative, default** (standard boot mouse in a composite keyboard + mouse device: the same shape as the receiver of a wireless keyboard/mouse set, which the owner's DVR already accepts; most compatible): parks top-left, then steps of 8 counts (below typical pointer acceleration), adjustable pixels-per-step, Re-home button · ✅ **absolute** (tablet-style, clicks land exactly where you point) as an option for hosts that support it. *Changed after the owner confirmed a wireless combo keyboard/mouse works on the DVR: absolute was the first default.* | ✅ both, relative default |
 | Who may control | ◻️ every viewer · ✅ **admins only** (it opens the source's own admin menus) | ✅ |
 | Concurrency | ✅ **one controller at a time**, another admin can take over; the other admins see who controls | ✅ |
 | Safety | ✅ all keys/buttons released on take, release, take-over, disconnect, window blur, and after 10 min idle · ✅ settings change needs elevation · ✅ take, release, take-over and admin "end session" are audited (single keystrokes are not logged) | ✅ |
@@ -505,7 +505,7 @@ Detection is cached and forgotten after a driver reload (subdev numbers can chan
 | Keys the browser/OS keep (owner: Ctrl+C, Ctrl+V and the like reach the source directly) | ✅ every key/combination pressed goes through already · ✅ *Send keys* list (Ctrl+Alt+Del, Alt+Tab, Win, Ctrl+Alt+F1…, F-keys) · ✅ sticky Ctrl/Alt/Shift/Win buttons (phones) · ✅ *Paste my clipboard* (typed, US layout) · ✅ fullscreen with Keyboard Lock (Chrome/Edge) · ◻️ copying text from the source (it's video; OCR not planned) | ✅ |
 | WebAssembly (owner: where performance needs it) | ◻️ input handling in WASM: the work per event is tiny, the cost is the network · ◻️ a WASM H.264 decoder for the preview: slower than the browser's hardware decoder (WebCodecs) and a large download; only useful for browsers without WebCodecs · ✅ **not used for now**: decoding already runs in the browser's native (hardware) decoder | ✅ |
 
-**Limits:** the USB data port can't take other USB devices while it is the keyboard/mouse (`--no-usb-gadget` keeps it a host port), so the Zero W has no USB Ethernet adapter in this setup: it uses Wi-Fi. The data port carries 5 V both ways: power the Zero from **PWR IN** and use a plain data cable to the DVR — if the DVR back-powers the Pi or the other way round, use a cable/adapter without the 5 V line. Some DVRs only accept a relative mouse; untested on the owner's DVR. Drawing speed is set by the USB host's polling: a full-speed host (most DVRs) reads about 100 reports a second, so a long relative drag (one report per 8 counts) takes a moment to catch up; it still arrives complete and in order.
+**Limits:** the USB data port can't take other USB devices while it is the keyboard/mouse (`--no-usb-gadget` keeps it a host port), so the Zero W has no USB Ethernet adapter in this setup: it uses Wi-Fi. The data port carries 5 V both ways: power the Zero from **PWR IN** and use a plain data cable to the DVR: if the DVR back-powers the Pi or the other way round, use a cable/adapter without the 5 V line. Some DVRs only accept a relative mouse; untested on the owner's DVR. Drawing speed is set by the USB host's polling: a full-speed host (most DVRs) reads about 100 reports a second, so a long relative drag (one report per 8 counts) takes a moment to catch up; it still arrives complete and in order.
 
 ---
 
@@ -514,13 +514,13 @@ Detection is cached and forgotten after a driver reload (subdev numbers can chan
 
 | Question | Options | Selected |
 |---|---|---|
-| Modes | ✅ **1080p 30/25/24 Hz** (24 Hz also covers 23.976 Hz, the same CEA mode) · ✅ **720p 60/50 Hz** · ◻️ 1080p 50/60 Hz: **not offered** — 148.5 MHz needs more than the Zero's 2-lane CSI link and its H.264 encoder (1080p30 max) can carry (D3 hard caps unchanged) · ◻️ 720p 24/25/30 Hz: their CEA timings can't be written as EDID detailed timings (front porch > 1023) and sources rarely offer them | ✅ |
+| Modes | ✅ **1080p 30/25/24 Hz** (24 Hz also covers 23.976 Hz, the same CEA mode) · ✅ **720p 60/50 Hz** · ◻️ 1080p 50/60 Hz: **not offered**, because 148.5 MHz needs more than the Zero's 2-lane CSI link and its H.264 encoder (1080p30 max) can carry (D3 hard caps unchanged) · ◻️ 720p 24/25/30 Hz: their CEA timings can't be written as EDID detailed timings (front porch > 1023) and sources rarely offer them | ✅ |
 | Profile shape | ✅ **preferred mode + compatible fallbacks** (e.g. 1080p24 also offers 720p60/50 and 640×480), so a source that can't do the preferred mode still shows a picture | ✅ |
 | Where | ✅ **Settings → HDMI input mode** (admin): stored as `video.edid_profile`, overrides `[video] edid_profile` in the config; `auto` keeps the D3 behaviour (1080p30, falls back to 1080p25) | ✅ |
 | Applying | ✅ **re-send the EDID immediately** (HDMI rescan: the source re-reads it, a few seconds without picture); a new choice clears the remembered D3 fallback | ✅ |
 | Validation | ✅ unit tests decode every profile back, **and `edid-decode -c` (the Linux reference checker) passes all five with no warnings** | ✅ |
 
-**Fixed while validating** (affected the existing profiles too): `edid-decode` reported conformity failures. The EDID now signals sRGB (its colour values already were sRGB), adds a Video Capability Data Block (source may choose and signal RGB/YCbCr full or limited range — avoids washed-out or crushed blacks; IT/CE content underscanned so DVR menus aren't cropped), marks the underscan bit in the CEA header and lists the preferred DTD as the single native mode.
+**Fixed while validating** (affected the existing profiles too): `edid-decode` reported conformity failures. The EDID now signals sRGB (its colour values already were sRGB), adds a Video Capability Data Block (source may choose and signal RGB/YCbCr full or limited range: avoids washed-out or crushed blacks; IT/CE content underscanned so DVR menus aren't cropped), marks the underscan bit in the CEA header and lists the preferred DTD as the single native mode.
 
 **Limits:** the source decides; some DVRs only output what their own menu is set to (set the resolution there too). Not yet tried with the owner's DVR.
 
@@ -563,8 +563,8 @@ Detection is cached and forgotten after a driver reload (subdev numbers can chan
 
 | Question | Options | Selected |
 |---|---|---|
-| NVIDIA | ✅ **NVENC** `nvh264enc` (GStreamer nvcodec, needs only the proprietary driver): `bitrate`, `gop-size`, `zerolatency=true` — verified · ◻️ preset/tune names (changed between GStreamer versions) | ✅ |
-| AMD / Intel | ✅ **VA-API** `vah264enc` (and `vah264lpenc`, the only one on some newer Intel chips): `bitrate`, `key-int-max`, `b-frames=0`, `rate-control=vbr` — verified on AMD · ✅ **Quick Sync** `qsvh264enc` after VA-API (bitrate, gop-size; untested) · ◻️ legacy `vaapih264enc` (gstreamer-vaapi, deprecated) | ✅ |
+| NVIDIA | ✅ **NVENC** `nvh264enc` (GStreamer nvcodec, needs only the proprietary driver): `bitrate`, `gop-size`, `zerolatency=true`: verified · ◻️ preset/tune names (changed between GStreamer versions) | ✅ |
+| AMD / Intel | ✅ **VA-API** `vah264enc` (and `vah264lpenc`, the only one on some newer Intel chips): `bitrate`, `key-int-max`, `b-frames=0`, `rate-control=vbr`: verified on AMD · ✅ **Quick Sync** `qsvh264enc` after VA-API (bitrate, gop-size; untested) · ◻️ legacy `vaapih264enc` (gstreamer-vaapi, deprecated) | ✅ |
 | Vulkan Video | ◻️ auto-select · ✅ **only when configured** (`encoder = "vulkan"`), marked experimental: in tests it ignored the bitrate and crashed at end of stream | ✅ |
 | ARM "GPUs" | Mali/Adreno/PowerVR don't encode video; the boards' **video engines** do: ✅ Rockchip MPP (D47), ✅ **NVIDIA Jetson** `nvv4l2h264enc` (via `nvvidconv` into NVMM memory), ✅ **NXP i.MX 8M Plus** `vpuenc_h264`, ✅ V4L2 stateful encoders (`v4l2h264enc`) · ◻️ vendor OpenMAX (`omxh264enc`, differs per vendor) | ✅ |
 | Order | ✅ SoC engines (only present on their boards) → NVENC → VA-API → Quick Sync → x264 → OpenH264 | ✅ |
@@ -757,7 +757,7 @@ Code: `tls_server.rs` (unit test and a real in-memory handshake test with a clie
 |---|---|---|
 | Default groups | 4 (Viewer, Operator, Auditor, Administrator) · ✅ **7**: adds **Security officer** (security checks and fixes, certificates, encryption, sign-in rules; reads audit and logs; no users, no system), **User manager** (watch-only users and devices; onboarding), **System administrator** (network, settings, updates, backups, files, SSH; no users, no audit trail) | ✅ |
 | Separation of duties | ✅ only Administrator both manages users and changes security/system settings; whoever runs the system doesn't also read the audit trail; the Auditor only reads. Pinned by tests | ✅ |
-| Privilege escalation (found in the sweep) | before: anyone with `users.manage` could put any permission in a group and join it · ✅ **nobody can grant a permission they don't hold** (groups, user access, admin accounts), and **nobody can act on a more powerful account** (access, password, disable, delete, pairing code, devices, sessions) | ✅ |
+| Privilege escalation (found in the sweep) | before: anyone with `users.manage` could put any permission in a group and join it · ✅ **nobody can grant a permission they don't hold** (groups, user access, admin accounts), and **nobody can act on an account with more permissions** (access, password, disable, delete, pairing code, devices, sessions) | ✅ |
 | Password changes (found in the sweep) | before: other sessions stayed signed in · ✅ changing your password ends your other admin-page sessions; an admin's reset ends all of that person's. App devices keep their own revocable credential | ✅ |
 | Audit gaps (found in the sweep) | ✅ device rename now audited, device delete names the device and owner, "Sync now" audited, browser clock corrections record the address, setup-hotspot Wi-Fi changes audited with the result | ✅ |
 | Keeping it current | ✅ tests fail when: a permission isn't placed in a non-admin built-in group (or listed as admin-only); a built-in group's contents change without updating the pinned list; a route has no permission check; a changing route writes no audit entry (or isn't listed as exempt with a reason); a permission guards nothing; `docs/ACCESS.md` (generated route → permission table) is out of date | ✅ |
@@ -914,7 +914,7 @@ Not done yet: boot configuration for non-Pi boards (`armbian-env`, `extlinux` ar
 | `iw` missing | block the hotspot · ✅ don't block: unknown is treated as possible | ✅ |
 
 ## D71 — Installer preflight: clock, package sources, its own tools; and how the work is staged
-**Selected by: user** (the installer checks for the utilities it needs and installs them with brew or apt, whichever is more robust; NTP sync comes first, since certificates and apt or yum keys may be old or expired; small preflight utilities; all development first, then testing, in two phases) **+ agent** (how).
+**Selected by: user** (the installer checks for the utilities it needs and installs them with brew or apt, whichever is more dependable; NTP sync comes first, since certificates and apt or yum keys may be old or expired; small preflight utilities; all development first, then testing, in two phases) **+ agent** (how).
 
 | Question | Options | Selected |
 |---|---|---|
@@ -1395,7 +1395,7 @@ Asking every owner to find the right rate by hand is poor.
   offered first at the next plug-in. A change of rate is recorded in the audit
   trail (`hdmi.rate`).
 - When all three have been tried without a picture, TapKVM goes back to the
-  normal rescans with their back-off (a source that is simply off). Unplugging
+  normal rescans with their back-off (a source that is off). Unplugging
   starts the search again from the top.
 - HDMI doesn't reliably say which device is sending, so TapKVM remembers one
   rate, the last that worked, not one per source.
@@ -2011,7 +2011,7 @@ The owner set up a Raspberry Pi 3B as a viewer and asked for a screen that only 
 | Where the full-screen launcher lives | inline in the deploy script; **one file, packaging/viewer/tapkvm-viewer-kiosk** (`packaging/client/tapkvm-client-kiosk` since D144), installed by the package and by the script | one file | Two copies drift. The script, the `.deb` and the `.rpm` now install the same launcher |
 | How it is turned on | the script writes a service and an autostart entry; **the launcher does it itself**: `tapkvm-viewer-kiosk enable [server]`, `disable`, `status` | the launcher | A package cannot know the user or the server; the person at the viewer can now turn it on without the script |
 | What keeps it running | an autostart entry alone; a system service; **a service of the login user, started by the desktop's autostart**, which hands over the display; restarts after 3 s, never gives up | user service | It needs the user's display, so it belongs to the user's session; systemd does the restarting |
-| Player | the viewer window full-screen (software decoding); **GStreamer with the board's decoder first** (`v4l2h264dec` on a Raspberry Pi), the software viewer after three short runs in a row | hardware first | A Pi 3B decodes 720p in hardware easily and in software barely. The fallback keeps a picture on boards without a usable decoder. Hardware is tried again after the desktop restarts 
+| Player | the viewer window full-screen (software decoding); **GStreamer with the board's decoder first** (`v4l2h264dec` on a Raspberry Pi), the software viewer after three short runs in a row | hardware first | A Pi 3B decodes 720p in hardware with room to spare and in software barely. The fallback keeps a picture on boards without a usable decoder. Hardware is tried again after the desktop restarts 
 | Player, 1.0.15 | hardware first (above); the viewer window decoding in hardware (GStreamer into the window, software if that fails); **the viewer window by default, the hardware player when chosen** (`TAPKVM_KIOSK_PLAYER=hardware`, selected by: user: kiosk mode still lacked the viewer's top bars from normal mode) | viewer window | Measured on a Pi 3B with the 1.0.14 viewer (OpenGL drawing): the window shows 26 of 30 frames a second of the box's 1280×1024 picture on about 1.6 of its 4 cores. Reading the hardware decoder's frames back into a program reached 22 frames a second at most before any colour conversion (the board's video buffers are slow for the processor to read), so decoding in hardware into the window would be slower than software there. The hardware player (about half a core) stays for boards too slow for the window |
 | Linux viewer packages | `.tar.gz` only; **`tapkvm-viewer` as `.deb` and `.rpm`** for x64, ARM64 and ARMv7 | packages | apt and dnf bring the sound library and recommend GStreamer; one command installs and removes it |
 | Program name in the package | `/usr/bin/tapkvm-client` (conflicts with the headless package); **`/usr/bin/tapkvm-viewer`** | `tapkvm-viewer` | Both packages can be installed on one machine. It is the same program as `tapkvm-client` built with the window |
@@ -2467,7 +2467,7 @@ Tests: `rpm/test-client.sh` against the 1.0.17 rpm (no D153 Conflicts), the syst
 | In the release | **not yet**; attached to every release now | CI builds, lints and keeps the APK as an artifact (job `android`, which the release waits for); the release does not publish it | The app is a preview: the box list still holds sample boxes and several menu entries only say what they will do |
 | Checks | none; lint the Android build only; **also build the app on the PC and test it there** | `scripts/build-android.sh --lint` in `check.sh`'s Rust stage (skipped without the tools); everything but the entry point, the phone's settings and JNI builds on the PC, so `cargo test --workspace` (check.sh, CI) runs its tests (`android/src/live_tests.rs`, `mock_tests.rs`, against the client's stand-in box); `scripts/lib/test-dist.sh` and `scripts/lib/test-ci.sh` (rule t) guard the build name and the CI job | A test that needs a phone runs nowhere; the screens and the stream need none (first: Android-only, tests added the same day) |
 
-Tests: `scripts/lib/test-dist.sh` (the `android` folder and build name), `scripts/lib/test-ci.sh` rule t, `touch_theme` tests in the client, `committed_icons_match_the_logo` (the launcher icons) — each failed first. Found on a phone emulator and a real box: docs/ANDROID.md.
+Tests: `scripts/lib/test-dist.sh` (the `android` folder and build name), `scripts/lib/test-ci.sh` rule t, `touch_theme` tests in the client, `committed_icons_match_the_logo` (the launcher icons): each failed first. Found on a phone emulator and a real box: docs/ANDROID.md.
 
 ## D158 — Pairing the Android app from the box's QR code
 

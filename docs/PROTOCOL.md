@@ -126,7 +126,7 @@ If auth fails, the server sends `{"type":"auth_error","reason":"…"}` and close
 |---|---|---|
 | `locked` | Frames are flowing | Video |
 | `unstable` | Short gap | **Keep showing the last frame** with a "Buffering…" indicator |
-| `lost` | No HDMI signal or recovering | Last frame + "No signal — waiting for the source" |
+| `lost` | No HDMI signal or recovering | Last frame + "No signal: waiting for the source" |
 | `starting` | Pipeline (re)starting | Last frame or a spinner |
 
 **status.audio:**
@@ -148,7 +148,7 @@ offset size field
  3     1    kind: 1 = video, 2 = audio
  4     1    flags: bit0 KEYFRAME, bit1 HAS_CONFIG (SPS/PPS inside), bit2 DISCONTINUITY
  5     1    reserved (0)
- 6     2    generation, u16 big-endian — increments on every encoder restart
+ 6     2    generation, u16 big-endian: increments on every encoder restart
  8     8    pts, u64 big-endian, microseconds on the server's monotonic clock (shared by audio and video)
 16     …    payload
 ```
@@ -222,7 +222,7 @@ keyboard/mouse gadget on without a USB device controller).
 
 | Method & path | Auth | Purpose |
 |---|---|---|
-| `GET /api/info` | public | `{name, protocol, fingerprint, tunnel}` — no software version before sign-in (admins: `/api/status`); `tunnel`: the Cloudflare tunnel's hostname while remote access is on, else `null` (D159) |
+| `GET /api/info` | public | `{name, protocol, fingerprint, tunnel}`: no software version before sign-in (admins: `/api/status`); `tunnel`: the Cloudflare tunnel's hostname while remote access is on, else `null` (D159) |
 | `POST /api/login`, `POST /api/pair` | public | See §2. The web GUI also sends `client_time_ms` (its clock) for the clock/skew fix (D40). Without `device`, `/api/login` starts an **admin web session** (cookie `tapkvm_session`, returns `csrf`) |
 | `POST /api/logout` | any | End the session or token |
 | `GET /api/session` | any | `{user, role, csrf, totp_enabled, elevated_secs, recovery_codes_left, password_rules: {min, max}}` (`password_rules`: the web-account password length the dialogs show and limit) |
@@ -241,7 +241,7 @@ keyboard/mouse gadget on without a USB device controller).
 | `GET /api/health` | dashboard.view | System health (D103), from the last run of the `health` job: `{checked, worst: ok\|unknown\|warn\|fail, items:[{id, title, status, detail}], raw, job}`. **Check now** runs the job (`POST /api/jobs/health/run`). Also `hardware` (live, as below); the hourly check adds items `tpm` and `rtc` when there is something to say. |
 | `GET /api/hardware-trust` | dashboard.view | D135: `{key: {mode: software\|tpm\|mismatch, tpm: {name, version_major, device}?, marker: {manufacturer, version_major, fingerprint, device, bound_at}?, problem?, note?}, rtc: {state: none\|unbound\|ok\|problem, rtc?: {device, name, since_epoch, hctosys}, drift_secs?, reason?}, crypto: {arch, aes, sha, pmull}, system: {systemd, network_manager, gnu_tar, mac, restorecon}, system_problems: [text]}` (D136: what the running system provides; the root helper refuses jobs whose tool is missing). `mismatch` = a TPM this device was bound to is gone, different, cleared or refuses: the secrets stay locked. `/api/status` carries `hardware: {key_problem, rtc_problem}` for banners. |
 | `GET /api/viewers`, `POST /api/viewers/{id}/kick` | admin | Live connections |
-| `GET/POST /api/users`, `POST/DELETE /api/users/{id}` | `users.view` / `users.manage` | Users (D49). `GET` adds `groups`, `direct_perms`, effective `perms`. `POST /api/users/{id}` also takes `groups` (ids) and `perms` (keys) — replaces them. Elevated when the change touches admin-page access or someone who has it. Refused if it would leave nobody with `users.manage`. A weak `password` on create or change asks `password.weak` (409, `risk_ack`), checked before anything changes. `{reset_password: true}` answers `{ok, password, ended_sessions}` (admin-page sessions signed out). Without `users.manage` the answer is 403 before the id is looked up |
+| `GET/POST /api/users`, `POST/DELETE /api/users/{id}` | `users.view` / `users.manage` | Users (D49). `GET` adds `groups`, `direct_perms`, effective `perms`. `POST /api/users/{id}` also takes `groups` (ids) and `perms` (keys): replaces them. Elevated when the change touches admin-page access or someone who has it. Refused if it would leave nobody with `users.manage`. A weak `password` on create or change asks `password.weak` (409, `risk_ack`), checked before anything changes. `{reset_password: true}` answers `{ok, password, ended_sessions}` (admin-page sessions signed out). Without `users.manage` the answer is 403 before the id is looked up |
 | `GET /api/connected` | `dashboard.view` | `{usb:[{port,vendor_id,product_id,manufacturer,product,speed,class}], usb_host_link:[{controller,state,speed,words}], hdmi:{source,device,backend,lost_since,hint}, network:[{ip,mac,interface}], viewers}`; `mac` only with `network.manage` (D54) |
 | `GET /api/compliance/lynis`, `POST /api/compliance/lynis` | `compliance.view` / `compliance.fix`, **elev** | Lynis results (D99). `GET` → `{installed, running, report:{meta, tests_executed, findings:[{kind: warning\|suggestion, id, text, details, solution}]}, raw, accepted:{ID:{note, by, at}}}`; `POST {id, accept, note}` accepts a finding as a known risk (note 5–300 chars) or withdraws that. Audited. |
 | `GET /api/lynis?report=<id>` | `compliance.view` | The Lynis page (D101): `{installed, official: version\|null, running, selected, history:[{id, hardening, version, warnings, suggestions}], report, raw, compare:{new, resolved}\|null, accepted, jobs:{lynis_update, lynis_scan}}`. `id` = scan time (unix seconds). `GET /api/compliance/lynis` returns the same.. `report.handled`: findings TapKVM's own setup already answers, each with `why` (they are not in `findings` and not counted; today: DEB-0880 "copy jail.conf to jail.local" while `/etc/fail2ban/jail.d/tapkvm.local` exists) |
@@ -375,14 +375,14 @@ keyboard/mouse gadget on without a USB device controller).
 
 Both parts are off by default and configured in Settings → Integrations → Home Assistant.
 
-**Camera — RTSP 1.0** on `rtsp://<box>:8554/stream` (port configurable, ≥ 1024):
+**Camera: RTSP 1.0** on `rtsp://<box>:8554/stream` (port configurable, ≥ 1024):
 - Methods: `OPTIONS` (no login), `DESCRIBE`, `SETUP`, `PLAY`, `GET_PARAMETER`/`SET_PARAMETER` (keep-alive), `TEARDOWN`.
 - Login: HTTP **Digest** (MD5, with or without `qop=auth`) against a Home Assistant login; realm `TapKVM`; stateless nonces valid 5 min (`stale=TRUE` after). No Basic auth. Wrong logins count against the per-IP limit (20 / 10 min, then `403`).
 - Transport: **TCP interleaved** (`RTP/AVP/TCP;interleaved=a-b`, recommended) or **UDP unicast** (`RTP/AVP;unicast;client_port=a-b`; RTP/RTCP go only to the RTSP peer's IP, `destination=` is ignored; a UDP client must send RTCP or RTSP keep-alives at least every 90 s). Multicast gets `461`. When a Transport header lists several options, the first supported one wins.
 - Tracks: `trackID=0` H.264 (PT 96, RFC 6184, packetization-mode 1, FU-A above 1400 bytes, SPS/PPS in the SDP and in-band); `trackID=1` Opus (PT 97, RFC 7587, `opus/48000/2`), present when audio is enabled. RTCP sender reports every 5 s for A/V sync.
 - Only home-network/VPN addresses (RFC 1918, 100.64/10, link-local, ULA, loopback) unless public addresses are allowed; at most 4 connections; each counts as a viewer.
 
-**Status card — MQTT 3.1.1** to the configured broker (plain TCP, user/password), Home Assistant discovery under `<prefix>` (default `homeassistant`):
+**Status card: MQTT 3.1.1** to the configured broker (plain TCP, user/password), Home Assistant discovery under `<prefix>` (default `homeassistant`):
 - Device `tapkvm_<10 hex>` (random, kept in the DB). Discovery: `<prefix>/<sensor|binary_sensor|switch|button>/<id>/<object>/config` (retained).
 - `tapkvm/<id>/availability`: `online` / `offline` (retained; last will `offline`).
 - `tapkvm/<id>/state` (retained, every 30 s and within 2 s of a change): `{signal, input, resolution, viewers, audio, temperature, power_problem, power_flags, wifi_dbm, recording}`.

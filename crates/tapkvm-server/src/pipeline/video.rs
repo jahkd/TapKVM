@@ -20,7 +20,7 @@ pub struct VideoParams {
     /// read from it at each start; `None` leaves it to negotiation.
     pub colorimetry: Option<&'static str>,
     /// Test backend: draw a running clock (needs GStreamer's pango plugin, which
-    /// minimal installs lack — detected at startup with `element_exists("timeoverlay")`).
+    /// minimal installs lack; detected at startup with `element_exists("timeoverlay")`).
     pub test_overlay: bool,
     /// The V4L2 encoder is the Raspberry Pi's (bcm2835-codec), which has the
     /// ISP scaler (`v4l2convert`) and the tuning below. Other SoCs' V4L2

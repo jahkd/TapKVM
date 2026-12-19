@@ -1,5 +1,5 @@
 //! TapKVM's update package (`.tapkvmpkg`, D89): one signed file with everything a new
-//! version needs on a device — the server binary and the installer with its
+//! version needs on a device: the server binary and the installer with its
 //! scripts, service files, and board and OS profiles.
 //!
 //! `cargo xtask bundle` writes it ([`write`]); the root helper on the device

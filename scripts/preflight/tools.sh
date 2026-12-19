@@ -5,7 +5,7 @@
 #   scripts/preflight/tools.sh          report what is missing and its package
 #   sudo scripts/preflight/tools.sh --fix
 # --fix installs the missing ones with the system's own package manager (apt,
-# dnf, pacman). That is the robust choice: signed, updated with the OS,
+# dnf, pacman). That is the dependable choice: signed, updated with the OS,
 # present on every architecture. Only for a tool it could not provide, and
 # only if allowed (TAPKVM_ALLOW_BREW=1), Homebrew is tried next (brew.sh: x86-64
 # and 64-bit ARM only, pinned release, minimum versions in brew.lock).

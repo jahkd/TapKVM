@@ -1,15 +1,15 @@
 //! Home Assistant status card over MQTT discovery (D43).
 //!
 //! Publishes one "TapKVM" device with sensors (HDMI input, resolution, viewers,
-//! temperature, power, Wi-Fi, audio, recording) and — only if the admin
-//! allows control — a recording switch and an "HDMI rescan" button.
+//! temperature, power, Wi-Fi, audio, recording) and, only if the admin
+//! allows control, a recording switch and an "HDMI rescan" button.
 //!
 //! Topics (`<id>` is a random node id kept in the DB, so Home Assistant keeps
 //! the same device across restarts and certificate changes):
-//! * `<prefix>/<component>/<id>/<object>/config` — discovery (retained)
-//! * `tapkvm/<id>/availability` — `online` / `offline` (retained, last will)
-//! * `tapkvm/<id>/state` — JSON state (retained), every 30 s and on changes
-//! * `tapkvm/<id>/recording/set` (`ON`/`OFF`), `tapkvm/<id>/rescan/press` — commands
+//! * `<prefix>/<component>/<id>/<object>/config`: discovery (retained)
+//! * `tapkvm/<id>/availability`: `online` / `offline` (retained, last will)
+//! * `tapkvm/<id>/state`: JSON state (retained), every 30 s and on changes
+//! * `tapkvm/<id>/recording/set` (`ON`/`OFF`), `tapkvm/<id>/rescan/press`: commands
 //!
 //! Commands are refused unless "Allow control from Home Assistant" is on, and
 //! every accepted command is written to the audit trail as `homeassistant`.

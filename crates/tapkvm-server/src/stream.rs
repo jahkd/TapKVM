@@ -1,4 +1,4 @@
-//! `GET /api/stream` — the viewer WebSocket (protocol in `docs/PROTOCOL.md`).
+//! `GET /api/stream`: the viewer WebSocket (protocol in `docs/PROTOCOL.md`).
 //!
 //! Per viewer:
 //! 1. Server sends `hello`; client must send `auth {token}` within 10 s.

@@ -3,12 +3,12 @@
 //!
 //! ## Lifecycle
 //! * [`Db::open`] creates an in-memory database and loads `<data_dir>/tapkvm.db`
-//!   into it — only after the file's SHA-256 matches its sidecar
+//!   into it: only after the file's SHA-256 matches its sidecar
 //!   `tapkvm.db.sha256` and SQLite's `quick_check` passes. Otherwise it tries the
 //!   previous generation `tapkvm.db.prev`, and failing that starts empty (bad files
 //!   are kept as `*.corrupt-<unix>`).
 //! * [`Db::flush`] serialises the RAM database while holding the DB lock (new
-//!   writes simply wait those few milliseconds — they are "buffered"), then,
+//!   writes wait those few milliseconds; they are "buffered"), then,
 //!   outside the lock: hash → write `tapkvm.db.tmp` → fsync → **read back and
 //!   verify the hash** → rotate `tapkvm.db` to `tapkvm.db.prev` → rename → write the
 //!   sidecar → fsync the directory. Unchanged databases are not rewritten.
@@ -18,7 +18,7 @@
 //!
 //! ## Tables
 //! `users` (argon2id hashes, optional TOTP), `devices`, `sessions` (device
-//! tokens only — web sessions are RAM-only), `events` (operational log, all
+//! tokens only: web sessions are RAM-only), `events` (operational log, all
 //! levels), `audit` (hash-chained trail), `settings`.
 
 use crate::events::Event;

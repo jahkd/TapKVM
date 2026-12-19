@@ -18,7 +18,7 @@ opt()  { printf '  --    %s  (optional) fix: %s\n' "$1" "$2" | tee -a "$OUT"; }
 req()  { FAILS=$((FAILS + 1)); printf '  FAIL  %s  fix: %s\n' "$1" "$2" | tee -a "$OUT"; }
 have() { command -v "$1" >/dev/null 2>&1; }
 
-line "TapKVM doctor — $(date -u +%FT%TZ) — $(uname -srm)"
+line "TapKVM doctor ($(date -u +%FT%TZ)) $(uname -srm)"
 line "repo $ROOT  commit $(git rev-parse --short HEAD 2>/dev/null || echo none)  branch $(git branch --show-current 2>/dev/null || echo -)"
 line ""
 line "Rust (pinned, in $TAPKVM_CACHE/rust via scripts/rust-env.sh)"
@@ -28,7 +28,7 @@ if [ -x "$CH/bin/rustup" ]; then
   RV=$(RUSTUP_HOME="$RH" CARGO_HOME="$CH" "$CH/bin/rustc" --version 2>/dev/null || echo "?")
   if [[ "$RV" == *"$WANT"* ]]; then ok "rustc" "$RV"; else req "rustc ($RV, want $WANT)" "source scripts/rust-env.sh"; fi
 else
-  if have rustup; then ok "rustup (global)" "$(rustup --version 2>/dev/null | head -1) — honours rust-toolchain.toml"
+  if have rustup; then ok "rustup (global)" "$(rustup --version 2>/dev/null | head -1): honours rust-toolchain.toml"
   else req "Rust toolchain" "scripts/bootstrap.sh (installs into $TAPKVM_CACHE/rust)"; fi
 fi
 line ""

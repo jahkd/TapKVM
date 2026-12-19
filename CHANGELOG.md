@@ -29,6 +29,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ### Fixed
 
+- **Plainer wording across the repository:** filler words and em dashes in running text are gone from the docs, code comments and script messages; `scripts/lib/check-docs.sh` (rule 7) now refuses them in the current docs, as `help_text.rs` already did for the admin page.
 - **Two tests that failed now and then:** encoder detection read its fake `gst-inspect-1.0` while another test thread still held it open for writing ("text file busy"); the update upload shared one database copy name with the GitHub update, so one could remove the other's copy. Each update's copy now has its own name. The terminal test now waits up to a minute for a login shell that reads its profile slowly on a loaded machine.
 - **Android pairing:** a pairing link for a box the app already knows, naming another certificate, is refused before the code is sent (a link from any app could otherwise re-pin the box); pairing with another box leaves the open one first, so control goes back and its stream ends.
 - **The Android app is tested on the PC (D157):** its screens and stream build there too, so `cargo test --workspace` runs 52 tests: the stream end to end against the client's stand-in box, and the screens drawn at phone and tablet sizes, tapped by their labels (docs/ANDROID.md). They found and fixed:

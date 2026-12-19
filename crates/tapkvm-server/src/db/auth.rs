@@ -237,7 +237,7 @@ impl Db {
 
     // --------------------------------------------------------------- sessions
     /// Live app (device) sign-ins for the sessions view (G4). `id` is a short
-    /// prefix of the token hash — never the token itself.
+    /// prefix of the token hash: never the token itself.
     pub fn list_device_sessions(&self) -> Result<Vec<DeviceSession>> {
         let c = self.c();
         let mut st = c.prepare(
@@ -355,7 +355,7 @@ impl Db {
 
     /// Retention (D32, D33). Audit pruning keeps an anchor hash so the chain stays verifiable.
     /// Delete old data. `clock_trusted = false` (clock unsynchronised / just
-    /// jumped): only the row-count cap applies — nothing is deleted by age,
+    /// jumped): only the row-count cap applies, and nothing is deleted by age,
     /// since a wrong clock would wipe sessions, logs and audit history.
     /// Delete old rows relative to `now`: pass [`prune_clock`], not the wall
     /// clock, so a clock moved far ahead can't delete a year of audit trail at

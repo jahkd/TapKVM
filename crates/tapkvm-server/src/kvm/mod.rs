@@ -393,7 +393,7 @@ impl Kvm {
         self.inner.lock().unwrap().controller.clone()
     }
 
-    /// Take control (admins only — checked by the caller). Returns the
+    /// Take control (admins only: checked by the caller). Returns the
     /// previous controller's user name on a take-over.
     pub fn take(&self, app: &App, viewer: u64, user: &str, ip: &str) -> Result<Option<String>, String> {
         let (ok, note) = self.availability(app);

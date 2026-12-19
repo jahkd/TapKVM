@@ -1,6 +1,6 @@
 //! Automatic clock correction (D40). The Pi has no battery-backed clock; NTP
 //! is often the only fix, and some networks block it or have no internet.
-//! Sources, most trusted first — a synchronised NTP clock is never overridden:
+//! Sources, most trusted first: a synchronised NTP clock is never overridden:
 //!
 //! 1. **NTP** (systemd-timesyncd). netd adds DHCP-announced servers and the
 //!    router (`netd_time.rs`) so LAN-only/VPN sites can sync too.
@@ -227,8 +227,8 @@ pub fn floor_secs(app: &App) -> i64 {
 }
 
 /// May an *automatic* correction (sign-in) move the clock to `target_ms`?
-/// Forward only, never below the last trusted time, and — unless a TOTP code
-/// verified at that time vouches for it — at most ~a year ahead. Larger or
+/// Forward only, never below the last trusted time, and, unless a TOTP code
+/// verified at that time vouches for it, at most ~a year ahead. Larger or
 /// backward moves need the elevated "Set clock from this browser" button.
 pub fn auto_target_ok(app: &App, target_ms: i64, totp_verified: bool) -> Result<(), String> {
     let now_ms = crate::events::now_ms();
@@ -343,7 +343,7 @@ pub enum NtpVia {
 
 /// Forced NTP sync (boot, hourly, after a local-only sync when the internet is
 /// back): refresh the server list, make timesyncd query now (internet first,
-/// then the local network — netd_time::refresh_ntp), log the outcome.
+/// then the local network; netd_time::refresh_ntp), log the outcome.
 /// Sync now (Jobs page "Run now"). Ok when a server answered.
 pub async fn sync_now(app: &App, why: &str) -> Result<String, String> {
     match ntp_sync(app, why).await {

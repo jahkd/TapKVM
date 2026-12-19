@@ -2,7 +2,7 @@
 //!
 //! Home Assistant (Generic Camera / go2rtc) and tools like ffmpeg or VLC read
 //! `rtsp://<box>:8554/stream`. We serve the H.264 we already encode and the
-//! Opus audio, repackaged as RTP (RFC 6184 / RFC 7587) — no second encode, so
+//! Opus audio, repackaged as RTP (RFC 6184 / RFC 7587): no second encode, so
 //! one RTSP reader costs about one extra viewer.
 //!
 //! * **Transport:** RTP interleaved over the RTSP TCP connection (recommended:

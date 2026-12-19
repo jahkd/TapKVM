@@ -32,7 +32,7 @@ first_of() { for _f in "$@"; do if [ -e "$_f" ]; then echo "$_f"; return 0; fi; 
 have() { command -v "$1" >/dev/null 2>&1; }
 head_() { p ""; p "$*"; }
 
-p "TapKVM Pi check — $(date -u +%FT%TZ)"
+p "TapKVM Pi check: $(date -u +%FT%TZ)"
 MODEL=$(tr -d '\0' 2>/dev/null < /proc/device-tree/model || echo unknown)
 p "model: $MODEL"
 p "os:    $(. /etc/os-release 2>/dev/null; echo "${PRETTY_NAME:-?}")   kernel $(uname -r) $(uname -m)"
@@ -106,7 +106,7 @@ else
   p "  /dev/video0: driver '$DRV', card '$CARD'"
   case "$DRV$CARD" in
     *unicam*|*rp1-cfe*|*rp1_cfe*|*tc358743*) ok "/dev/video0 is the CSI receiver" ;;
-    *) warn "/dev/video0 is '$DRV' — not the CSI receiver" "another camera/USB device took video0; set video.device in /etc/tapkvm/config.toml" ;;
+    *) warn "/dev/video0 is '$DRV': not the CSI receiver" "another camera/USB device took video0; set video.device in /etc/tapkvm/config.toml" ;;
   esac
   MC=0
   printf '%s\n' "$INFO" | awk '/Device Caps/{f=1} f' | grep -qx $'\t\tI/O MC' && MC=1
@@ -143,10 +143,10 @@ for v in /sys/class/video4linux/video*; do
   DEV="/dev/$(basename "$v")"
   DRV=$(v4l2-ctl -d "$DEV" --info 2>/dev/null | awk -F: '/Driver name/{gsub(/^[ \t]+/,"",$2); print $2; exit}')
   case "$DRV" in
-    *hdmirx*) ok "$DEV: built-in HDMI input ($DRV) — TapKVM backend 'hdmirx'"; FOUND=1
+    *hdmirx*) ok "$DEV: built-in HDMI input ($DRV): TapKVM backend 'hdmirx'"; FOUND=1
               TIM=$(v4l2-ctl -d "$DEV" --query-dv-timings 2>&1 | awk -F: '/Active width|Active height/{gsub(/ /,"",$2); printf "%s ", $2}')
               if [ -n "$TIM" ]; then p "        HDMI signal: ${TIM% }"; else p "        no HDMI signal"; fi ;;
-    uvcvideo) if v4l2-ctl -d "$DEV" --list-formats 2>/dev/null | grep -q MJPG; then ok "$DEV: USB capture (uvcvideo, MJPEG) — TapKVM backend 'uvc'"; FOUND=1; fi ;;
+    uvcvideo) if v4l2-ctl -d "$DEV" --list-formats 2>/dev/null | grep -q MJPG; then ok "$DEV: USB capture (uvcvideo, MJPEG): TapKVM backend 'uvc'"; FOUND=1; fi ;;
   esac
 done
 [ "$FOUND" = 1 ] || warn "no HDMI capture device found" "plug in a USB HDMI grabber (MJPEG), or use a board with an HDMI input (e.g. RK3588 hdmirx)"

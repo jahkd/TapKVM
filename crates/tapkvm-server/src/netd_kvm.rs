@@ -1,4 +1,4 @@
-//! USB keyboard/mouse gadget for remote control (D44) — root side, run by tapkvm-netd.
+//! USB keyboard/mouse gadget for remote control (D44): root side, run by tapkvm-netd.
 //!
 //! Any Linux board with a USB device-mode (OTG/peripheral) controller works:
 //! the gadget is plain configfs and binds to whatever `/sys/class/udc` lists.

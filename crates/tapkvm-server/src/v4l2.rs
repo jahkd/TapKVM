@@ -53,8 +53,8 @@ fn sys_v4l() -> std::path::PathBuf {
 //
 // Older Pi kernels expose the TC358743 "video-node centric": EDID, DV timings
 // and controls all work on /dev/video0 (the Unicam capture node). Media-
-// controller ("MC-centric") kernels — always on the Pi 5's rp1-cfe, and
-// possibly on newer Unicam kernels — reject those ioctls on the video node;
+// controller ("MC-centric") kernels (always on the Pi 5's rp1-cfe, and
+// possibly on newer Unicam kernels) reject those ioctls on the video node;
 // they go to the bridge's own /dev/v4l-subdevN, and pad formats are set with
 // `media-ctl`. We detect which one we have instead of assuming (D42).
 

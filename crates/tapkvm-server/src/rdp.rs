@@ -7,7 +7,7 @@
 //! * **Security: TLS mode.** The connection is TLS (same certificate and cipher
 //!   order as the admin page, D59). Sign-in is checked by TapKVM itself with the
 //!   same rules as the admin page: rate limits, the slow password check, and
-//!   — for accounts with an authenticator — the 6-digit code typed **after the
+//!   (for accounts with an authenticator) the 6-digit code typed **after the
 //!   password** in the RDP password box (`password123456`). Clients warn that
 //!   the server "doesn't support NLA"; that is expected (NLA is a
 //!   Windows-domain method).

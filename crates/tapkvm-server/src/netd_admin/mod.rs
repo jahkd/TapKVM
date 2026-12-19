@@ -329,7 +329,7 @@ mod tests {
     #[test]
     fn adding_and_removing_keys_preserves_every_other_line() {
         // A real-world authorized_keys: comment, options, a DSA key we don't parse, blank line.
-        let existing = "# managed by hand — keep me\ncommand=\"/usr/bin/backup\",no-pty ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl backup@nas\nssh-dss AAAAB3NzaC1kc3MAAACBAP legacy@old\n\n";
+        let existing = "# managed by hand: keep me\ncommand=\"/usr/bin/backup\",no-pty ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl backup@nas\nssh-dss AAAAB3NzaC1kc3MAAACBAP legacy@old\n\n";
         let new_key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEJ4bWxpZ0RlU2dVd1BDaUJ6bkpuYUhpZ0V2cHZtUlpq new@laptop";
         let (text, added) = add_keys_to_text(existing, new_key).unwrap();
         assert_eq!(added.len(), 1);

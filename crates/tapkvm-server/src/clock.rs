@@ -4,7 +4,7 @@
 //! time being right, so the dashboard warns while it is not synchronised.
 //!
 //! "Synchronised" is the kernel's NTP status (`adjtimex`, the same source
-//! `timedatectl` uses) — it is set by systemd-timesyncd, chrony or ntpd.
+//! `timedatectl` uses): it is set by systemd-timesyncd, chrony or ntpd.
 
 use serde::Serialize;
 use std::sync::Mutex;

@@ -150,7 +150,7 @@ Knowing these three paths covers most changes.
 **Admin page → server.** `web/app.js` calls `api("/api/…")` (adds the CSRF
 header; on `403 elevation_required` it asks for the authenticator code, calls
 `/api/elevate` and retries). `api/` routes it (`router()`), the handler first
-calls a guard — `admin()` for admin-only, `elevated()` for root-level actions —
+calls a guard (`admin()` for admin-only, `elevated()` for root-level actions),
 does the work through `App` (`app.rs`: database, hub, settings, netd client),
 and records `audit(app, actor, ip, action, target, result)`. Root work goes
 through `app.netd` (`netctl.rs`, a JSON line over a Unix socket) to the root
@@ -197,31 +197,31 @@ cited in code but not in DECISIONS.md.
 6. Docs: `docs/PROTOCOL.md` (API), the user guide section of that card
    (`docs/USER-GUIDE.md`), OPERATIONS.md if admins need to know.
 
-**A config-file option** — field with a `#[serde(default)]` in `config.rs`,
+**A config-file option**: field with a `#[serde(default)]` in `config.rs`,
 documented in `deploy/config.example.toml` (the consistency test checks it).
 
-**An API endpoint** — route in `router()` (`api/`, or `api/ops.rs` for
+**An API endpoint**: route in `router()` (`api/`, or `api/ops.rs` for
 operations), guard first, `audit` on changes, errors as `ApiErr` with a
 message a person can act on. Document it in `docs/PROTOCOL.md`. Test both the
 allowed and the refused cases (viewer, not elevated, bad input).
 
-**A root-level action** — a variant in `NetdRequest` (`netctl.rs`) and its
+**A root-level action**: a variant in `NetdRequest` (`netctl.rs`) and its
 handler in `netd_admin/` (validate paths/names again: netd trusts nothing),
 an `elevated()` endpoint calling it, an audit entry. Tests use `FakeNetd`
 (`src/tests/mod.rs`: `test_app_netd`); `netd_protocol_round_trips` keeps both
 sides in step.
 
-**A protocol message** — variant in `Control` (`crates/tapkvm-proto/src/lib.rs`)
+**A protocol message**: variant in `Control` (`crates/tapkvm-proto/src/lib.rs`)
 plus the round-trip test there; handle it in `stream.rs` (server) and `net.rs`
 (client); document it in `docs/PROTOCOL.md`. Old clients ignore unknown
 messages, so add, don't change.
 
-**A database column or table** — new tables in the schema string in `db/`
+**A database column or table**: new tables in the schema string in `db/`
 (`CREATE TABLE IF NOT EXISTS`); new columns of existing tables go in
 `MIGRATIONS` (applied once, idempotent). Never rename or drop: old backups must
 still restore. The e2e suite upgrades a first-release database.
 
-**A board, capture device or encoder** — `docs/HARDWARE.md` § Adding a board;
+**A board, capture device or encoder**: `docs/HARDWARE.md` § Adding a board;
 prove it with `scripts/encoder-test.sh` and `scripts/pi-check.sh` on the
 hardware.
 
@@ -237,7 +237,7 @@ bubble. Add a `data-empty="…"` message on every list or table the card fills (
 has no rows; `data-idle="…"` for lists that wait for a click; a test enforces it),
 run `scripts/build-css.sh`, and add a line in `docs/USER-GUIDE.md`.
 
-**Help text** — a label, one visible help line (`<p class="muted small">`, at
+**Help text**: a label, one visible help line (`<p class="muted small">`, at
 most 160 characters) and the detail behind a "?" (`data-hint` → a
 `hint-detail`, next to the control, never inside a button). Say what happens
 when the setting changes, with the default, the unit and what can go wrong;
@@ -246,11 +246,14 @@ places by tab, sub-page and card with the labels in `index.html` (*Settings →
 Network → Setup hotspot*), call the system disk "the system disk" (or use the
 detected kind), and keep out filler ("simply", "ensure", "robust"…), em dashes
 and decision numbers.
+The docs follow the same rule: `scripts/lib/check-docs.sh` (rule 7) refuses filler
+and em dashes in running text of every current Markdown file (history and
+`docs/plans/` excepted, CHANGELOG.md only under [Unreleased]).
 `src/tests/help_text.rs` checks every text a person reads: pages, scripts,
 server messages, settings' help and the docs' page references (allowlist:
 `src/tests/fixtures/page-refs-allow.txt`, for other products' menus).
 
-**An alert** — alerts are built from the log: a `tracing::warn!` or `error!`
+**An alert**: alerts are built from the log, from a `tracing::warn!` or `error!`
 event becomes an alert (`alerts::important` decides which, by level and the
 user's *Send* choice). Messages are de-duplicated by their text with numbers
 removed (`alerts::dedup_key`), so keep the wording stable. Mention new alerts in

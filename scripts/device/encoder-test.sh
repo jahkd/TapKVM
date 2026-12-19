@@ -73,7 +73,7 @@ for e in "${WANT[@]}"; do
   if [ "$RC" = 0 ] && [ "${N:-0}" = "$FRAMES" ] && [ "${W}x${H}" = "$SIZE" ]; then RES=PASS
   else RES=FAIL; FAILED=1; NOTE="exit $RC; $(grep -m1 -iE 'error|abort|double free' "$TMP/$e.err" | cut -c1-80)"; fi
   # Flag a bitrate far above the target (the test pattern is simple, so far below is normal).
-  [ "$RES" = PASS ] && [ "$KBPS" -gt $(( TARGET * 2 )) ] && NOTE="$NOTE — IGNORES BITRATE"
+  [ "$RES" = PASS ] && [ "$KBPS" -gt $(( TARGET * 2 )) ] && NOTE="$NOTE: IGNORES BITRATE"
   printf "%-9s %-6s %-12s %-10s %s\n" "$e" "$RES" "${N:-0}/$FRAMES" "$KBPS" "$NOTE"
 done
 exit $FAILED

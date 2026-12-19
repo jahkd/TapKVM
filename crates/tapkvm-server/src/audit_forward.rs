@@ -11,13 +11,13 @@
 //!   dropped, never waited for: requests and video can't stall on logging.
 //!   Dropped entries stay in the local audit trail.
 //! * **Targets** (setting `audit.forward.target`):
-//!   - `udp://host:port` — RFC 5424 over UDP (RFC 5426), one datagram each;
-//!   - `tcp://host:port` — RFC 5424 with octet counting (RFC 6587);
-//!   - `tls://host:port` — the same over TLS (RFC 5425); the certificate is
+//!   - `udp://host:port`: RFC 5424 over UDP (RFC 5426), one datagram each;
+//!   - `tcp://host:port`: RFC 5424 with octet counting (RFC 6587);
+//!   - `tls://host:port`: the same over TLS (RFC 5425); the certificate is
 //!     checked against the system's CA bundle, or pinned with
 //!     `audit.forward.tls_fingerprint` (SHA-256 of the certificate) for a
 //!     self-signed collector;
-//!   - `https://…` — a webhook: JSON batches (up to [`BATCH`] entries, at most
+//!   - `https://…`: a webhook, JSON batches (up to [`BATCH`] entries, at most
 //!     every two seconds) through `curl`, like the alerts (D39).
 //! * **Message:** `<PRI>1 TIME HOST tapkvm-server - audit [tapkvm-audit@32473
 //!   id="…" actor="…" ip="…" action="…" target="…" result="…" hash="…"]

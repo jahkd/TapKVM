@@ -22,7 +22,12 @@
 #      rust-toolchain.toml, a "D1–Dn" range (or D1-Dn) ends at the newest
 #      "## Dn" in docs/DECISIONS.md, and the README's line
 #      "crates/tapkvm-server    server: a | b | …" lists exactly the commands
-#      of enum Cmd in crates/tapkvm-server/src/lib.rs (kebab-case).
+#      of enum Cmd in crates/tapkvm-server/src/lib.rs (kebab-case);
+#   7. wording: outside history and docs/plans/ (CHANGELOG.md only under
+#      [Unreleased]), no filler ("seamless", "robust", "simply", "leverage", the
+#      list of src/tests/help_text.rs) and no em dash in running text. Headings,
+#      code, `quoted` and "quoted" words, a lone "—" table cell (none), quotes
+#      (> lines) and diagrams are left alone.
 # History is left as it was written: CHANGELOG.md and docs/devlog/ get only the
 # link check, docs/DECISIONS.md (a record of what was decided, old paths
 # included) is spared check 3. The vendored third_party/ironrdp-* files are not
@@ -255,6 +260,35 @@ if "README.md" in files and os.path.isfile(cmd_src):
         for c in listed:
             if c not in have:
                 bad.append(f"README.md:{n}: the commands of the server: names {c}, which tapkvm-server does not have")
+
+# 7. wording
+FILLER = ["seamlessly", "seamless", "robust", "ensure", "ensures", "leverage", "comprehensive", "effortlessly",
+          "powerful", "simply", "easily", "streamline", "empower", "please note", "note that", "in order to",
+          "utilize", "state-of-the-art", "cutting-edge", "very serious"]
+FILLER_RE = re.compile(r"(?<![\w-])(" + "|".join(re.escape(w) for w in FILLER) + r")(?![\w-])", re.I)
+for f in files:
+    if f.startswith("docs/devlog/") or f.startswith("docs/plans/"):
+        continue
+    text = open(f, encoding="utf-8").read().split("\n")
+    fence, unreleased = False, False
+    for n, line in enumerate(text, 1):
+        if line.lstrip().startswith("```"):
+            fence = not fence
+            continue
+        if f == "CHANGELOG.md":
+            if line.startswith("## "):
+                unreleased = line.startswith("## [Unreleased]")
+            if not unreleased:
+                continue
+        if fence or re.match(r"\s*#{1,6} ", line) or line.lstrip().startswith(">") or re.search(r"[│┃┌└├─]", line):
+            continue
+        prose = re.sub(r"`[^`]*`|\"[^\"]*\"|\u201c[^\u201d]*\u201d|<!--.*?-->", "", line)
+        prose = re.sub(r"\|\s*—\s*(?=\||;)", "|", prose)
+        m = FILLER_RE.search(prose)
+        if m:
+            bad.append(f"{f}:{n}: filler \"{m.group(1)}\": say what happens instead")
+        if "—" in prose:
+            bad.append(f"{f}:{n}: an em dash in running text: use a colon, a comma or brackets")
 
 for b in bad:
     print(b)

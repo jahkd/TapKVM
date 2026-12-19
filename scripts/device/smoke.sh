@@ -67,7 +67,7 @@ enc=$(jq -r '.encoder // "?"' <<<"$INPUT")
 fps=$(jq -r '.delivered_fps // 0' <<<"$INPUT")
 case "$state" in
   locked) ok "HDMI input locked ($mode, delivering $fps fps), encoder $enc, $(jq -r '.failures' <<<"$INPUT") pipeline failures ($(jq -r '[.restarts - 1, 0] | max' <<<"$INPUT") restarts)" ;;
-  *) warn "HDMI input: $state — $(jq -r '.hint // .last_error // ""' <<<"$INPUT" | cut -c1-140) (encoder $enc)" ;;
+  *) warn "HDMI input: $state: $(jq -r '.hint // .last_error // ""' <<<"$INPUT" | cut -c1-140) (encoder $enc)" ;;
 esac
 "${SSH[@]}" 'sudo -n dmesg 2>/dev/null | grep -c "Failed enabling i/p port"' 2>/dev/null | {
   read -r n; if [ "${n:-0}" = 0 ]; then ok "no hardware-encoder errors since boot"; else bad "$n hardware-encoder start errors since boot (dmesg)"; fi; }
@@ -104,7 +104,7 @@ if [ $STREAM = 1 ]; then
       if "${SSH[@]}" sudo -n tapkvm-server admin device revoke "$id" >/dev/null 2>&1; then
         ok "temporary device #$id revoked"
       else
-        bad "could not revoke temporary device #$id — revoke '$DEV' in the admin page"
+        bad "could not revoke temporary device #$id: revoke '$DEV' in the admin page"
       fi
     done
     rm -rf "$TMP"

@@ -1,5 +1,5 @@
 //! Embedded web GUI (DECISIONS.md D14): the files in `crates/tapkvm-server/web/`
-//! are compiled into the binary — no separate install step, no Node toolchain.
+//! are compiled into the binary: no separate install step, no Node toolchain.
 
 use axum::http::{StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};

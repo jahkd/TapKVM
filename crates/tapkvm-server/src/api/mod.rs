@@ -2,10 +2,10 @@
 //! Endpoint reference: `docs/PROTOCOL.md` § REST API.
 //!
 //! Auth: `Authorization: Bearer <token>` (apps) or the `tapkvm_session` cookie
-//! (browser, admins only — D27). Cookie-authenticated state-changing requests
+//! (browser, admins only: D27). Cookie-authenticated state-changing requests
 //! must send the `X-CSRF-Token` header from `/api/login` or `/api/session`.
 //!
-//! Very serious actions (D30) additionally need an **elevated** web session:
+//! Serious actions (D30) additionally need an **elevated** web session:
 //! `POST /api/elevate` with a TOTP code (or the password when the admin has no
 //! TOTP) unlocks them for 20 minutes. Every security-relevant action is written
 //! to the hash-chained audit trail (D33).

@@ -50,7 +50,7 @@ impl ServerCertVerifier for PinVerifier {
         *self.seen.lock().unwrap() = Some(fp.clone());
         match &self.expected {
             Some(e) if *e != fp => Err(rustls::Error::General(format!(
-                "server certificate changed! pinned {} but got {} — refusing to connect (if the server was reinstalled, remove and re-add it)",
+                "server certificate changed! pinned {} but got {}: refusing to connect (if the server was reinstalled, remove and re-add it)",
                 pretty(e),
                 pretty(&fp)
             ))),

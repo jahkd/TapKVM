@@ -38,7 +38,7 @@ fn built_in_repo() {
 /// D133: the program's icon inside the Windows .exe (Explorer, task bar,
 /// Start menu). The release builds link with zig (cargo zigbuild), which
 /// compiles a resource script given on the link line; without zig the .exe
-/// simply has no icon, so a plain local build never fails over it.
+/// has no icon, so a plain local build never fails over it.
 fn windows_icon(name: &str) {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") || std::env::var_os("TAPKVM_NO_EXE_ICON").is_some() {
         return;

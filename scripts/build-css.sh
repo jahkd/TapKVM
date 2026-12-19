@@ -53,7 +53,7 @@ fi
 SUM="$(sha256 "$BIN" | cut -d' ' -f1)"
 if grep -q " $(basename "$BIN")$" "$SUMS" 2>/dev/null; then
   grep " $(basename "$BIN")$" "$SUMS" | cut -d' ' -f1 | grep -qx "$SUM" \
-    || { echo "checksum mismatch for $BIN — refusing to run it" >&2; exit 1; }
+    || { echo "checksum mismatch for $BIN: refusing to run it" >&2; exit 1; }
 else
   echo "$SUM $(basename "$BIN")" >> "$SUMS"
   echo "recorded checksum in $SUMS (commit it)"

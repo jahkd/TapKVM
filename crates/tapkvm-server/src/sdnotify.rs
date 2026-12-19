@@ -1,7 +1,7 @@
 //! Minimal systemd notification protocol (`sd_notify(3)`) for G1.
 //!
 //! With `Type=notify` + `WatchdogSec=` in the unit, systemd restarts the
-//! service if `WATCHDOG=1` stops arriving — catching hangs, not just crashes.
+//! service if `WATCHDOG=1` stops arriving: catching hangs, not just crashes.
 //! We ping only after checking that the important locks and the database
 //! answer, so a deadlocked server stops pinging and gets restarted.
 //! No dependency: one datagram to `$NOTIFY_SOCKET` (path or `@abstract`).

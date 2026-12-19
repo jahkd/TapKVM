@@ -17,7 +17,7 @@ crates.io). Where a crate offers a choice of licences, TapKVM uses it under MIT.
 | Inter typeface | 4.x (variable) | OFL-1.1 | `crates/tapkvm-server/web/fonts/` (with Inter-LICENSE.txt) | the admin page's font (D96) |
 | Tailwind CSS | v4.3.5 | MIT | generated `crates/tapkvm-server/web/app.css` (the CLI is a build tool, not shipped) | the admin page's styles |
 
-## Rust crates (807)
+## Rust crates (808)
 
 ### (MIT OR Apache-2.0) AND ISC (1)
 
@@ -287,11 +287,12 @@ crates.io). Where a crate offers a choice of licences, TapKVM uses it under MIT.
 | `clipboard-win` | 5.4.3 | crates.io |
 | `error-code` | 3.4.0 | crates.io |
 
-### CDLA-Permissive-2.0 (1)
+### CDLA-Permissive-2.0 (2)
 
 | Crate | Version | From |
 |---|---|---|
 | `webpki-root-certs` | 1.0.12 | crates.io |
+| `webpki-roots` | 1.0.12 | crates.io |
 
 ### ISC (3)
 

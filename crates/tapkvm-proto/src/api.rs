@@ -81,7 +81,7 @@ pub struct LoginRequest {
     pub client_time_ms: Option<i64>,
 }
 
-/// `POST /api/pair` — exchange a 6-digit pairing code for a device token.
+/// `POST /api/pair`: exchange a 6-digit pairing code for a device token.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PairRequest {
     pub code: String,

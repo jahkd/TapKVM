@@ -1,8 +1,8 @@
 //! Operating-system profiles (ROADMAP 3.7a, DECISIONS.md D69).
 //!
 //! A device is a board plus an operating system. What differs between
-//! operating systems — package manager and package names, the network stack,
-//! who provides swap, automatic updates, the init system — is described in
+//! operating systems (package manager and package names, the network stack,
+//! who provides swap, automatic updates, the init system) is described in
 //! `distros/<id>/os.toml` (+ `packages`), embedded here, and matched against
 //! `/etc/os-release`. The installer asks `tapkvm-server os env` and stops with a
 //! clear message on an OS marked `supported = false` instead of half-installing.

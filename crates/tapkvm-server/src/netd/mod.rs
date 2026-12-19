@@ -1,4 +1,4 @@
-//! `tapkvm-server netd` — the small root helper (DECISIONS.md D9, D10, D11).
+//! `tapkvm-server netd`: the small root helper (DECISIONS.md D9, D10, D11).
 //!
 //! Responsibilities:
 //! 1. **Wi-Fi watchdog.** If `wlan0` is not connected:

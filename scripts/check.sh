@@ -184,7 +184,7 @@ st_deny() {
   elif [ "$DENY" = require ]; then
     echo "cargo-deny is not installed (--deny given): scripts/bootstrap.sh --with-deny"; return 1
   else
-    echo "SKIP: cargo-deny not installed — install: scripts/bootstrap.sh --with-deny"
+    echo "SKIP: cargo-deny not installed (install it with scripts/bootstrap.sh --with-deny)"
     echo "      (or: cargo install --locked cargo-deny@0.22.2); force with --deny, silence with --no-deny"
   fi
 }
@@ -333,7 +333,7 @@ for i in "${!STAGES[@]}"; do
 done
 rm -rf "$SLOGS"
 if [ ${#failed[@]} -gt 0 ]; then
-  printf '\n\033[1;31mcheck (%s) FAILED in %ss: %s\033[0m — log: %s\n' "$MODE" "$(( $(date +%s) - T0 ))" "${failed[*]}" "$LOG"
+  printf '\n\033[1;31mcheck (%s) FAILED in %ss: %s\033[0m, log: %s\n' "$MODE" "$(( $(date +%s) - T0 ))" "${failed[*]}" "$LOG"
   exit 1
 fi
-printf '\n\033[1;32mcheck (%s) passed in %ss\033[0m — log: %s\n' "$MODE" "$(( $(date +%s) - T0 ))" "$LOG"
+printf '\n\033[1;32mcheck (%s) passed in %ss\033[0m, log: %s\n' "$MODE" "$(( $(date +%s) - T0 ))" "$LOG"

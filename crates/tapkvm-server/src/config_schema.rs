@@ -4,7 +4,7 @@
 //! checked by tests so it can't drift from the code:
 //!
 //! * every `setting("…")` key read anywhere in `src/` must be listed here
-//!   (as editable or internal) — test `every_setting_key_is_in_the_schema`;
+//!   (as editable or internal): test `every_setting_key_is_in_the_schema`;
 //! * validation reuses the same rules the admin page uses (session, storage,
 //!   syslog, clock, alerts validators), so the two can't disagree.
 //!

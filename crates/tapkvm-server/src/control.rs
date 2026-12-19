@@ -1,8 +1,8 @@
 //! Local admin control channel for the `tapkvm-server admin …` CLI (DECISIONS.md D34).
 //!
 //! The running server listens on `<runtime_dir>/control.sock` (on the Pi:
-//! `/run/tapkvm-server/control.sock`). Only **root** — or the same OS user the
-//! server runs as — may connect (checked with SO_PEERCRED). This is the
+//! `/run/tapkvm-server/control.sock`). Only **root** (or the same OS user the
+//! server runs as) may connect (checked with SO_PEERCRED). This is the
 //! recovery path for a lost TOTP device: `sudo tapkvm-server admin totp reset <user>`
 //! over SSH.
 //!

@@ -116,6 +116,25 @@ sed -i 's/server: serve | name/server: serve | name | old | writable-paths/' REA
 out=$(bash "$REPO/scripts/lib/check-docs.sh" "$T" 2>&1) && fail "a command the server does not have passed"
 grep -qF "names old" <<<"$out" || fail "expected 'names old' in: $out"
 sed -i 's/server: serve | name | old | writable-paths/server: serve | writable-paths | name/' README.md; git add -A; ok
+# Wording (7): filler and em dashes in running text; quoted words, code, headings,
+# a lone "—" table cell and history are left alone.
+expect docs/GUIDE.md "It works seamlessly with every box." "docs/GUIDE.md:4: filler \"seamlessly\""
+expect README.md "Plug it in — it starts." "README.md:22: an em dash in running text"
+expect docs/HANDOVER.md "This simply restarts it." "filler \"simply\""
+allowed() { # allowed FILE TEXT: with TEXT appended to FILE, the check still passes
+  local before; before=$(cat "$1")
+  printf '%s\n' "$2" >> "$1"; git add -A
+  local out; out=$(bash "$REPO/scripts/lib/check-docs.sh" "$T" 2>&1) || fail "flagged although allowed: $2: $out"
+  printf '%s\n' "$before" > "$1"; git add -A; ok
+}
+allowed docs/GUIDE.md 'Filler words such as "simply" are refused.'
+allowed docs/GUIDE.md 'Run `make robust`.'
+allowed docs/GUIDE.md '| a | — |'
+allowed docs/GUIDE.md '## D9 — Nine'
+allowed docs/GUIDE.md '> They said it was seamless.'
+allowed docs/devlog/2026-01-01.md 'Old and seamless — fine.'
+allowed CHANGELOG.md '- Released long ago, seamlessly.'
+expect CHANGELOG.md $'## [Unreleased]\n- Works seamlessly now.' "CHANGELOG.md:4: filler \"seamlessly\""
 # History gets the link check all the same.
 expect CHANGELOG.md "See [old notes](docs/OLD.md)." "CHANGELOG.md:3: link to docs/OLD.md"
 expect docs/devlog/2026-01-01.md "[day before](2025-12-31.md)" "link to 2025-12-31.md"

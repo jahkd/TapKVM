@@ -280,7 +280,7 @@ pub fn reboot_due_at(every: &str, last: i64, now: i64, hour: u32, clock_trusted:
 
 /// When each job last started in this process (monotonic): see [`due_at`].
 static STARTED: Mutex<Option<std::collections::HashMap<&'static str, Instant>>> = Mutex::new(None);
-/// Note that job `id` starts now (scheduled or by hand).
+/// Record that job `id` starts now (scheduled or by hand).
 pub fn note_start(id: &'static str) {
     STARTED.lock().unwrap().get_or_insert_with(Default::default).insert(id, Instant::now());
 }

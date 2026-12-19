@@ -116,7 +116,7 @@ else
       if [ ${#MISSING[@]} -eq 0 ]; then info "all ${#PKGS[@]} packages present"
       elif ask "Install ${#MISSING[@]} apt packages (${MISSING[*]:0:6} …)?"; then
         $SUDO apt-get update -q && DEBIAN_FRONTEND=noninteractive $SUDO apt-get install -y -q --no-install-recommends "${MISSING[@]}"
-      else warn "skipped; builds/tests may fail — run scripts/doctor.sh"; fi ;;
+      else warn "skipped; builds/tests may fail: run scripts/doctor.sh"; fi ;;
     fedora)
       PKGS=(gcc gcc-c++ make pkgconf-pkg-config git curl jq python3-pyyaml file xz
             alsa-lib-devel libX11-devel libXcursor-devel libXrandr-devel libXi-devel libxkbcommon-devel
@@ -179,7 +179,7 @@ fi
 
 # --------------------------------------------------------------- 4. Tailwind
 say "4/7 Tailwind CSS standalone CLI (only needed to change GUI styles)"
-if scripts/build-css.sh --fetch; then info "ok"; else warn "Tailwind CLI unavailable (offline?) — only needed when editing GUI classes"; fi
+if scripts/build-css.sh --fetch; then info "ok"; else warn "Tailwind CLI unavailable (offline?): only needed when editing GUI classes"; fi
 
 # -------------------------------------------------------------- 5. git hooks
 say "5/7 Git hooks"

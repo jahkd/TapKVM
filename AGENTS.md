@@ -92,7 +92,7 @@ Every bug fix gets a regression test there.
 4. **Stability first:** never block the video path. Capture/encode stays in `gst-launch` subprocesses (D5). New I/O needs timeouts.
 5. **Security model:**
    - root work only in `netd`;
-   - very serious actions use `elevated()` in `api/` and write `audit(...)`;
+   - serious actions use `elevated()` in `api/` and write `audit(...)`;
    - escape all GUI text (`esc()`/`textContent`);
    - no inline JS (strict CSP).
 6. **SD-card writes:** nothing writes to disk directly. Use the RAM DB; `db.mark_critical()` for security data (flushed ≤10 s).

@@ -61,7 +61,7 @@ const CONTROLS: &[Control] = &[
     Control {
         id: "CC6.2, CC6.3",
         title: "Provisioning, role changes, least privilege, access review",
-        how: "Eight built-in permission groups and custom ones; nobody grants what they don't hold or acts on a more powerful account; disabling or demoting ends sessions; periodic access review page; SSH keys, Linux accounts and the web terminal behind their own permissions",
+        how: "Eight built-in permission groups and custom ones; nobody grants what they don't hold or acts on an account with more permissions; disabling or demoting ends sessions; periodic access review page; SSH keys, Linux accounts and the web terminal behind their own permissions",
         code: &["perm.rs", "api/users.rs", "api/access_review.rs", "netd_admin/users.rs", "netd_admin/ssh.rs", "terminal.rs"],
         tests: &["last_admin_and_self_protection", "access_matrix"],
         events: &["user", "group", "access", "ssh", "terminal", "init"],

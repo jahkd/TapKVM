@@ -332,7 +332,7 @@ profile (`generic/linux`). Code is needed only for a new capture path or encoder
 3. If it has a hardware encoder GStreamer exposes under another element name:
    add an `Encoder` variant (`element()`, `parse`, `as_str`, a branch in
    `video_args`, its place in `detect_encoder`; files in `pipeline/`), keeping the encoder options to
-   the essentials — properties differ between plugin versions and an unknown
+   the essentials: properties differ between plugin versions and an unknown
    one makes `gst-launch-1.0` fail.
 4. Test the exact pipeline by hand first. The command line is logged at debug
    level: set `[logging] filter = "info,tapkvm_server::input=debug"` in

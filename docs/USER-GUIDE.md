@@ -799,7 +799,7 @@ A shell on the device inside the admin page, like Proxmox's node shell
 - It closes when you sign out or your admin-page session times out, when you
   press **Lock**, after **15 minutes without typing**, at your session time
   limit, or when an administrator turns it off or removes your permission.
-  Elevated mode simply running out does not close it, so a long update can
+  Elevated mode running out does not close it, so a long update can
   finish.
 - At most **two terminals** can be open at the same time on one device.
 - Opening and closing (with duration) are in the audit trail. **What you type

@@ -561,7 +561,7 @@ impl Sup {
         // Last resort on boards nobody has tested: hardware encoders depend on
         // the chip, its firmware and the GStreamer plugin version (on the Zero W
         // the firmware refused CBR, for example). After two recovery rounds,
-        // switch to a software encoder once — slower, but a picture. Cleared on
+        // switch to a software encoder once: slower, but a picture. Cleared on
         // restart, so a fixed firmware/plugin is picked up again.
         if n == SW_FALLBACK_AFTER && self.encoder.is_hardware() && !self.sw_fallback {
             self.sw_fallback = true;
@@ -810,7 +810,7 @@ mod board_tests {
         // C790 on any Pi: the EDID profile decides (30, or 25 after the fallback).
         assert_eq!(fps_cap_1080(Backend::Tc358743, Encoder::V4l2, EdidProfile::P1080p30), 30);
         assert_eq!(fps_cap_1080(Backend::Tc358743, Encoder::X264, EdidProfile::P1080p25), 25);
-        // Rockchip MPP encodes 1080p60 easily.
+        // Rockchip MPP encodes 1080p60 with room to spare.
         assert_eq!(fps_cap_1080(Backend::HdmiRx, Encoder::Mpp, EdidProfile::P1080p30), 60);
         assert_eq!(fps_cap_1080(Backend::Uvc, Encoder::Mpp, EdidProfile::P1080p30), 60);
         // Everything else stays at a Pi-safe 30.
@@ -901,7 +901,7 @@ mod sup_tests {
 
     /// The recovery ladder (module docs): restarts, a forced HDMI rescan,
     /// zero-copy off, a driver reload, and after two rounds the software
-    /// encoder — every step recorded for the dashboard.
+    /// encoder: every step recorded for the dashboard.
     #[tokio::test]
     async fn the_recovery_ladder_ends_in_the_software_encoder() {
         let (app, tx, mut rx, dir) = rig("ladder", "exit 1");

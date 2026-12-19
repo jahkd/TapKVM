@@ -2,7 +2,7 @@
 //!
 //! Threads:
 //! * **tokio runtime** (background): networking (`net::run_stream`), sign-in, discovery.
-//! * **router** task: splits stream events — video → decoder thread, audio →
+//! * **router** task: splits stream events: video → decoder thread, audio →
 //!   audio player, control/status → shared UI state.
 //! * **video decoder** thread: openh264 → RGBA frame → `Shared::frame` → repaint.
 //! * **audio**: pure-Rust Opus decoder → ring buffer → cpal output callback
@@ -1645,7 +1645,7 @@ impl TapKvmApp {
                     Some(InputState::Unstable) => Some("Buffering…".into()),
                     Some(InputState::Lost) => Some(match &hint {
                         Some(h) => format!("No picture\n\n{h}"),
-                        None => "No HDMI signal — waiting for the source".into(),
+                        None => "No HDMI signal: waiting for the source".into(),
                     }),
                     Some(InputState::Starting) | None => Some("Starting stream…".into()),
                     Some(InputState::Locked) => None,

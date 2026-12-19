@@ -6,7 +6,7 @@
 //! admin page offers. Every fix here is narrow, validated and reversible:
 //!
 //! * passwordless sudo: only TapKVM's own file per user, or commenting out that
-//!   user's `NOPASSWD` lines in `/etc/sudoers.d/*` — always checked with
+//!   user's `NOPASSWD` lines in `/etc/sudoers.d/*`: always checked with
 //!   `visudo -c` before it takes effect, rolled back otherwise;
 //! * automatic security updates: the Debian `unattended-upgrades` package;
 //! * Lynis (CISOfy's open-source security auditor, GPL-3): installed from the

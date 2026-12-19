@@ -1,4 +1,4 @@
-//! # tapkvm-proto — the TapKVM wire protocol
+//! # tapkvm-proto: the TapKVM wire protocol
 //!
 //! Shared by `tapkvm-server`, `tapkvm-client`, the web GUI (re-implemented in JS) and
 //! the future iOS/Android apps. The full human-readable spec lives in
@@ -66,7 +66,7 @@ pub mod flags {
 ///  3     1    kind (1 = video, 2 = audio)
 ///  4     1    flags (see [`flags`])
 ///  5     1    reserved (0)
-///  6     2    generation (u16 BE) — increments on every pipeline restart
+///  6     2    generation (u16 BE): increments on every pipeline restart
 ///  8     8    pts in microseconds (u64 BE), server monotonic clock shared by audio+video
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -136,7 +136,7 @@ impl FrameHeader {
 pub enum InputState {
     /// Frames are flowing normally.
     Locked,
-    /// Short gap (< 3 s) — clients hold the last frame and show "buffering".
+    /// Short gap (< 3 s): clients hold the last frame and show "buffering".
     Unstable,
     /// No signal / cable unplugged / recovery in progress.
     Lost,
@@ -152,7 +152,7 @@ pub enum AudioState {
     Active,
     /// Source currently sends no audio, or audio is paused because video input is lost.
     Paused,
-    /// No audio hardware/clock (e.g. I2S wires not connected) — show "No audio".
+    /// No audio hardware/clock (e.g. I2S wires not connected): show "No audio".
     Unavailable,
     /// Disabled by the admin.
     Disabled,
@@ -213,7 +213,7 @@ pub enum Control {
     /// Give control back (keys and buttons are released first).
     KvmRelease,
     /// Pointer position as a fraction of the video frame (0.0–1.0 from the
-    /// top-left), pressed buttons (bit 0 left, 1 right, 2 middle — the same
+    /// top-left), pressed buttons (bit 0 left, 1 right, 2 middle: the same
     /// bits as the DOM `buttons` property) and wheel steps (+ = up).
     KvmPointer {
         x: f32,
@@ -504,7 +504,7 @@ mod tests {
 mod robustness_tests {
     use super::*;
 
-    /// xorshift64* — tiny, deterministic, no dependency.
+    /// xorshift64*: tiny, deterministic, no dependency.
     struct Rng(u64);
     impl Rng {
         fn next(&mut self) -> u64 {

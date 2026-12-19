@@ -59,10 +59,10 @@ pub fn audio_playing_pts(last_packet_pts: u64, packet_duration_us: u64, queued_f
 
 /// Decide how to correct audio so it follows the displayed video.
 ///
-/// * `audio_playing_pts` — from [`audio_playing_pts`];
-/// * `video_shown_pts` — pts of the last displayed frame;
-/// * `video_age_us` — wall-clock time since that frame was displayed;
-/// * `rate` — output sample rate (frames per second).
+/// * `audio_playing_pts`: from [`audio_playing_pts`];
+/// * `video_shown_pts`: pts of the last displayed frame;
+/// * `video_age_us`: wall-clock time since that frame was displayed;
+/// * `rate`: output sample rate (frames per second).
 pub fn sync_action(audio_playing_pts: u64, video_shown_pts: u64, video_age_us: u64, rate: u32) -> SyncAction {
     if video_age_us > MAX_VIDEO_AGE_US || rate == 0 {
         return SyncAction::Keep;

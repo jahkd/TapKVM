@@ -6,10 +6,10 @@ cd "$(git rev-parse --show-toplevel)"
 source scripts/paths.sh
 [ -x "$TAPKVM_CACHE/rust/cargo/bin/rustup" ] && source scripts/rust-env.sh >/dev/null
 if ! cargo fmt --all -- --check >/dev/null 2>&1; then
-  echo "pre-commit: code is not formatted — run: cargo fmt --all" >&2
+  echo "pre-commit: code is not formatted; run cargo fmt --all" >&2
   exit 1
 fi
 # Reminder (not a blocker): user-visible changes belong in CHANGELOG.md.
 if git diff --cached --name-only | grep -qE '^(crates|scripts|deploy|docker)/' && ! git diff --cached --name-only | grep -q '^CHANGELOG.md$'; then
-  echo "pre-commit: reminder — add a CHANGELOG.md entry under [Unreleased] if this change is user-visible" >&2
+  echo "pre-commit: reminder: add a CHANGELOG.md entry under [Unreleased] if this change is user-visible" >&2
 fi

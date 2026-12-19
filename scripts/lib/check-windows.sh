@@ -30,4 +30,4 @@ else
     --user "$(id -u):$(id -g)" -e HOME=/tmp "$img" \
     bash -c "cargo-zigbuild ${CHECK#cargo } && cargo zigbuild --locked --tests --target $T -p tapkvm-client -p tapkvm-proto -p tapkvm-pkg"
 fi
-echo "Windows: the server, the client and the release tool compile, and the client's tests build ($T; CI runs them on Windows, D156)"
+echo "Windows: the client and the release tool compile, and the client's tests build ($T; CI runs them on Windows, D156)"

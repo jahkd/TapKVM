@@ -1,4 +1,4 @@
-//! `tapkvm-server admin …` — management CLI for the device's shell (DECISIONS.md D34).
+//! `tapkvm-server admin …`: management CLI for the device's shell (DECISIONS.md D34).
 //!
 //! Talks to the running server over the root-only control socket; if the
 //! server is stopped it edits the database file directly (and flushes it with
