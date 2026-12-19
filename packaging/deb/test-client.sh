@@ -19,9 +19,12 @@ done
 grep -q " ./usr/bin/tapkvm-viewer -> tapkvm-client\$" <<<"$LIST" || fail "no tapkvm-viewer link to the client"
 grep -q " ./usr/bin/tapkvm-viewer-kiosk -> tapkvm-client-kiosk\$" <<<"$LIST" || fail "no tapkvm-viewer-kiosk link to the launcher"
 ! grep -q "tapkvm-client-tv" <<<"$LIST" || fail "the TV box service of 1.0.14 is still in the package"
-for k in Conflicts Replaces Provides; do
-  [ "$(dpkg-deb -f "$DEB" "$k")" = tapkvm-viewer ] || fail "$k: $(dpkg-deb -f "$DEB" "$k") (must take over tapkvm-viewer)"
+# It takes over 1.0.14's tapkvm-viewer, and it and tapkvm-client-compat (the
+# build for older systems, D153) replace each other.
+for k in Conflicts Replaces; do
+  [ "$(dpkg-deb -f "$DEB" "$k")" = "tapkvm-viewer, tapkvm-client-compat" ] || fail "$k: $(dpkg-deb -f "$DEB" "$k") (must take over tapkvm-viewer and replace tapkvm-client-compat)"
 done
+[ "$(dpkg-deb -f "$DEB" Provides)" = tapkvm-viewer ] || fail "Provides: $(dpkg-deb -f "$DEB" Provides) (must provide tapkvm-viewer)"
 # D134: the ARMv6 guard refuses ARMv6, and nothing else.
 dpkg-deb -I "$DEB" preinst >/tmp/preinst || fail "the client package has no ARMv6 guard (preinst)"
 mkdir -p /tmp/fake && printf '#!/bin/sh\necho armv6l\n' >/tmp/fake/uname && chmod +x /tmp/fake/uname
