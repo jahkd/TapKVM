@@ -1,6 +1,6 @@
-# TapKVM: HDMI over Wi-Fi
+# TapKVM: self-hosted IP KVM for Raspberry Pi and other single-board computers
 
-TapKVM turns a **Raspberry Pi (or another supported board)** with an HDMI input into an HDMI streaming box with remote keyboard and mouse. On a Pi the picture comes from a C790 (TC358743) HDMI-to-CSI board; other boards use a USB HDMI grabber or their own HDMI input ([docs/HARDWARE.md](docs/HARDWARE.md)). The native **Rust client** for Windows, macOS (Apple Silicon), Linux and Raspberry Pi 3B and up watches it over the LAN, Wi-Fi or a VPN with low latency, and a browser can watch and control it from the admin page.
+TapKVM is an open-source **IP KVM** (KVM over IP), HDMI over Wi-Fi: it turns a **Raspberry Pi (or another supported board)** with an HDMI input into an HDMI streaming box with remote keyboard and mouse. On a Pi the picture comes from a C790 (TC358743) HDMI-to-CSI board; other boards use a USB HDMI grabber or their own HDMI input ([docs/HARDWARE.md](docs/HARDWARE.md)). The native **Rust client** for Windows, macOS (Apple Silicon), Linux and Raspberry Pi 3B and up watches it over the LAN, Wi-Fi or a VPN with low latency, and a browser can watch and control it from the admin page.
 
 Version **1.0.17**. MIT licensed. No cloud service, no account outside the box, no Node or CDN: everything runs on and is served from the device.
 
