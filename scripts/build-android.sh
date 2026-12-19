@@ -2,7 +2,8 @@
 # Build TapKVM for Android (docs/ANDROID.md, D157): the android/ crate for
 # 64-bit ARM phones and tablets (arm64-v8a) and x86-64 (emulators,
 # Chromebooks), packed with its manifest and resources into one APK, without
-# Gradle: cargo-ndk, aapt2, zipalign, apksigner. Output (the dist/ layout,
+# Gradle: cargo-ndk, javac and d8 (the small Java activity:
+# android/java/), aapt2, zipalign, apksigner. Output (the dist/ layout,
 # scripts/lib/dist.sh):
 #
 #   dist/<variant>/bin/android/tapkvm-android.apk, SHA256SUMS, VARIANT
@@ -17,7 +18,9 @@
 #   * the Android SDK: $ANDROID_HOME, else $TAPKVM_CACHE/android/sdk, with
 #     build-tools and platforms;android-36;
 #   * the NDK: $ANDROID_NDK_HOME, else the newest $ANDROID_HOME/ndk/*;
-#   * cargo-ndk and the two Rust targets (in the project's toolchain).
+#   * cargo-ndk and the two Rust targets (in the project's toolchain);
+#   * a Java compiler (JDK 17 or newer): $JAVA_HOME, else javac on the PATH,
+#     else the one that comes with Android Studio.
 # --setup installs the Rust parts, and into $TAPKVM_CACHE/android/sdk Google's
 # command-line tools, the SDK parts and the NDK; Google's SDK licences are
 # shown and you accept them yourself (sdkmanager --licenses).
@@ -104,10 +107,26 @@ for t in "${RUST_TARGETS[@]}"; do
   rustup target list --installed | grep -qx "$t" || need "the Rust target $t is not installed"
 done
 
+# javac: $JAVA_HOME, the PATH, then Android Studio's own JDK.
+JAVAC=""
+for j in "${JAVA_HOME:+$JAVA_HOME/bin/javac}" "$(command -v javac || true)" "$HOME/.local/opt/android-studio/jbr/bin/javac" \
+  /opt/android-studio/jbr/bin/javac /snap/android-studio/current/jbr/bin/javac; do
+  if [ -n "$j" ] && [ -x "$j" ]; then JAVAC=$j; break; fi
+done
+[ -n "$JAVAC" ] || need "no Java compiler (a JDK 17 or newer: set JAVA_HOME, or install Android Studio)"
+ANDROID_JAR="$ANDROID_HOME/platforms/$PLATFORM/android.jar"
+mapfile -t JAVA_SRC < <(find android/java -name '*.java' | sort)
+# compile_java DIR: the activity's classes into DIR; warnings fail it.
+compile_java() {
+  mkdir -p "$1"
+  "$JAVAC" --release 17 -Xlint:all -Werror -encoding UTF-8 -classpath "$ANDROID_JAR" -d "$1" "${JAVA_SRC[@]}"
+}
+
 export CARGO_TARGET_DIR="$TAPKVM_CACHE/target-android"
 if [ "$LINT" = 1 ]; then
   # Our crate's lints only (cargo caps those of dependencies), as on Linux.
   cargo ndk -t arm64-v8a -P "$API" clippy --locked -p tapkvm-android -- -D warnings
+  W=$(mktemp -d); compile_java "$W"; rm -rf "$W"
   echo "ok"; exit 0
 fi
 
@@ -129,10 +148,15 @@ NDK_ARGS=(); for a in "${ABIS[@]}"; do NDK_ARGS+=(-t "$a"); done
 cargo ndk --link-libcxx-shared "${NDK_ARGS[@]}" -P "$API" -o "$W/lib" build --locked --release -p tapkvm-android
 for a in "${ABIS[@]}"; do [ -f "$W/lib/$a/libtapkvm_android.so" ] || { echo "error: no library for $a" >&2; exit 1; }; done
 
+# The Java activity, as Android's bytecode (classes.dex).
+compile_java "$W/classes"
+mapfile -t CLASSES < <(find "$W/classes" -name '*.class')
+"$BT/d8" --release --min-api "$API" --lib "$ANDROID_JAR" --output "$W" "${CLASSES[@]}"
+
 "$BT/aapt2" compile --dir android/res -o "$W/res.zip"
 "$BT/aapt2" link -o "$W/base.apk" --manifest android/AndroidManifest.xml -I "$ANDROID_HOME/platforms/$PLATFORM/android.jar" \
   --version-code "$CODE" --version-name "$VERSION" "$W/res.zip"
-(cd "$W" && zip -qr -X base.apk lib)
+(cd "$W" && zip -qr -X base.apk lib classes.dex)
 # -P 16: native libraries aligned to 16 KB pages (Android 15 and newer require it).
 "$BT/zipalign" -f -P 16 4 "$W/base.apk" "$W/aligned.apk"
 

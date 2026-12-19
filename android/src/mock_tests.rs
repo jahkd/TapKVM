@@ -651,7 +651,6 @@ fn the_drawer_sets_the_theme_and_opens_boxes() {
         ("Check for a newer version", "Asking the box, then GitHub…"),
         ("Keyboard shortcuts", "Shortcuts work with a hardware keyboard"),
         ("About TapKVM client", "TapKVM client for Android (mock)"),
-        ("Scan pairing code", "The camera opens here in the real app"),
     ] {
         m.drawer = true;
         ph.reach(&mut m, row, Pos2::new(100.0, 600.0), Vec2::new(0.0, -120.0));
@@ -694,4 +693,190 @@ fn connect_then_a_double_tap_for_full_screen() {
     ph.frame(&mut m, vec![button(false)]);
     ph.settle(&mut m);
     assert!(m.full, "double tap");
+}
+
+// ------------------------------------------------------------ pairing codes
+
+const FP: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+fn pair_link(host: &str, code: &str, fp: &str) -> String {
+    format!("tapkvm://pair?host={host}&code={code}&fp={fp}")
+}
+
+/// A stand-in box that pairs code 123456; what it was sent is kept.
+fn pair_box() -> crate::fake_server::Server {
+    use crate::fake_server::{Reply, Server};
+    Server::start(|r| {
+        if r.is("GET", "/api/info") {
+            Reply::json(200, serde_json::json!({"name": "Rack Pi", "protocol": 1}))
+        } else if r.is("POST", "/api/pair") && r.json()["code"] == "123456" {
+            Reply::json(200, serde_json::json!({"token": "pair-token", "user": "tv", "role": "viewer"}))
+        } else if r.is("POST", "/api/pair") {
+            Reply::json(401, serde_json::json!({"error": "invalid or expired pairing code"}))
+        } else {
+            Reply::json(404, serde_json::json!({}))
+        }
+    })
+}
+
+/// The pairing link pasted into Add a box: the pairing sheet shows the box,
+/// its code and the certificate pinned from it; Pair adds the box, signed in.
+#[test]
+fn a_pasted_pairing_link_pairs_with_the_box() {
+    let s = pair_box();
+    let mut m = Mock::new(vec![]);
+    let mut ph = Phone::new(412.0, 915.0);
+    ph.tap(&mut m, "Address, e.g. tapkvm.lan or host:8443");
+    ph.type_text(&mut m, &pair_link(&s.addr, "123456", &s.fingerprint));
+    let v = ph.tap(&mut m, "Add");
+    assert!(m.sheet == Some(Sheet::Pair) && m.contact.is_none(), "paired, not added by address");
+    assert!(m.address.is_empty(), "the field is emptied");
+    for want in ["Pair with this box", "123 456", &s.addr, &tls::pretty(&s.fingerprint)] {
+        assert!(shows(&v, want), "{want:?}: {:?}", texts(&v));
+    }
+    ph.tap(&mut m, "Pair");
+    ph.until(&mut m, "the box's answer", |m, _| m.sheet.is_none());
+    assert_eq!(toast(&m), "Paired with Rack Pi");
+    assert_eq!((m.boxes[2].0, m.boxes[2].1), ("Rack Pi", s.addr.as_str()));
+    assert!(m.boxes[2].2 == Status::Online);
+    let r = m.real.as_ref().unwrap();
+    assert_eq!((r.idx, r.fp.as_str(), r.token.as_deref()), (2, s.fingerprint.as_str(), Some("pair-token")));
+    let sent = s.requests().into_iter().find(|r| r.is("POST", "/api/pair")).unwrap().json();
+    assert_eq!(sent["device"], serde_json::json!({"name": DEVICE_NAME, "platform": "android"}));
+    // The box opens with its token: no password was asked for.
+    assert!(m.pairing.is_none() && m.address.is_empty());
+}
+
+/// A refused code says why; the sheet stays for another try, and Cancel closes it.
+#[test]
+fn a_refused_pairing_says_why() {
+    let s = pair_box();
+    let mut m = Mock::new(vec![]);
+    let mut ph = Phone::new(412.0, 915.0);
+    m.receive(Inbound::Link(pair_link(&s.addr, "999999", &s.fingerprint)), ph.t);
+    ph.tap(&mut m, "Pair");
+    ph.until(&mut m, "the refusal", |_, v| v.iter().any(|t| t.text.contains("wrong, used or expired")));
+    assert!(m.sheet == Some(Sheet::Pair) && m.real.is_none());
+    ph.tap(&mut m, "Cancel");
+    assert!(m.sheet.is_none() && m.pairing.is_none() && m.boxes.len() == 2);
+}
+
+/// A link opened from another app (the phone's camera app reads the QR code) starts pairing;
+/// a broken one says what is wrong and adds nothing.
+#[test]
+fn a_link_from_another_app_starts_pairing() {
+    let mut m = Mock::new(vec![]);
+    let mut ph = Phone::new(412.0, 915.0);
+    ph.settle(&mut m);
+    m.receive(Inbound::Link(pair_link("tapkvm.lan", "12", FP)), ph.t);
+    assert!(m.sheet.is_none() && toast(&m).contains("6 digits"), "{}", toast(&m));
+    m.receive(Inbound::Link(pair_link("tapkvm.lan", "123456", FP)), ph.t);
+    let v = ph.settle(&mut m);
+    assert!(m.sheet == Some(Sheet::Pair) && shows(&v, "tapkvm.lan:443"), "{:?}", texts(&v));
+    // Pasted, a broken link is reported too, never taken for an address.
+    m.sheet = None;
+    ph.settle(&mut m);
+    ph.tap(&mut m, "Address, e.g. tapkvm.lan or host:8443");
+    ph.type_text(&mut m, "tapkvm://pair?host=x");
+    ph.tap(&mut m, "Add");
+    assert!(m.contact.is_none() && m.sheet.is_none() && toast(&m).contains("6 digits"), "{}", toast(&m));
+}
+
+/// The camera runs only while the scanner is open; a code it reads opens pairing.
+#[test]
+fn the_scanner_reads_a_code_with_the_camera() {
+    let mut m = Mock::new(vec![]);
+    let mut ph = Phone::new(412.0, 915.0);
+    let v = ph.tap(&mut m, "Scan pairing code");
+    assert_eq!(std::mem::take(&mut m.requests), [Request::Camera(true)]);
+    assert!(shows(&v, "Starting the camera…"), "{:?}", texts(&v));
+    let view = scan::Gray { w: 48, h: 64, px: vec![90; 48 * 64] };
+    m.receive(Inbound::Frame(view.clone(), vec![]), ph.t);
+    let v = ph.settle(&mut m);
+    assert!(shows(&v, "Point the camera at the code.") && !shows(&v, "Starting the camera…"), "{:?}", texts(&v));
+    assert!(m.preview_tex.is_some(), "the camera's view is shown");
+    // Another QR code: said under the view, and scanning goes on.
+    m.receive(Inbound::Frame(view.clone(), vec!["https://example.com".into()]), ph.t);
+    let v = ph.settle(&mut m);
+    assert!(shows(&v, "This is not a TapKVM pairing code.") && m.sheet == Some(Sheet::Scan), "{:?}", texts(&v));
+    assert!(m.requests.is_empty(), "the camera stays on");
+    m.receive(Inbound::Frame(view.clone(), vec!["junk".into(), pair_link("tapkvm.lan", "123456", FP)]), ph.t);
+    ph.settle(&mut m);
+    assert!(m.sheet == Some(Sheet::Pair) && m.pairing.as_ref().unwrap().0.code == "123456");
+    assert_eq!(std::mem::take(&mut m.requests), [Request::Camera(false)], "the camera stops");
+    // A frame still on its way after that changes nothing.
+    m.receive(Inbound::Frame(view, vec![pair_link("other.lan", "654321", FP)]), ph.t);
+    assert_eq!(m.pairing.as_ref().unwrap().0.host, "tapkvm.lan:443");
+}
+
+/// Back, Cancel or the drawer's entry: the camera starts and stops with the scanner.
+#[test]
+fn the_camera_stops_with_the_scanner() {
+    let mut m = Mock::new(vec![]);
+    let mut ph = Phone::new(412.0, 915.0);
+    m.drawer = true;
+    ph.reach(&mut m, "Scan pairing code", Pos2::new(100.0, 600.0), Vec2::new(0.0, -120.0));
+    let row = ph.settle(&mut m).into_iter().rev().find(|t| t.text == "Scan pairing code" && t.visible()).unwrap().rect.center();
+    ph.tap_at(&mut m, row);
+    assert!(!m.drawer && m.sheet == Some(Sheet::Scan));
+    ph.back(&mut m);
+    ph.tap(&mut m, "Scan pairing code");
+    ph.tap(&mut m, "Cancel");
+    assert_eq!(
+        std::mem::take(&mut m.requests),
+        [Request::Camera(true), Request::Camera(false), Request::Camera(true), Request::Camera(false)]
+    );
+}
+
+/// No camera (access refused, or it failed): it says so, and a picture of the code works instead.
+#[test]
+fn without_the_camera_a_picture_of_the_code_works() {
+    let mut m = Mock::new(vec![]);
+    let mut ph = Phone::new(412.0, 915.0);
+    ph.tap(&mut m, "Scan pairing code");
+    m.receive(Inbound::CameraFailed("in use by another app".into()), ph.t);
+    let v = ph.settle(&mut m);
+    assert!(v.iter().any(|t| t.text.contains("could not start: in use by another app")), "{:?}", texts(&v));
+    m.receive(Inbound::CameraDenied, ph.t);
+    let v = ph.settle(&mut m);
+    assert!(v.iter().any(|t| t.text.starts_with("Camera access is off for TapKVM.")), "{:?}", texts(&v));
+    m.requests.clear();
+    ph.tap(&mut m, "Choose a picture");
+    assert_eq!(m.requests, [Request::PickPicture]);
+    m.receive(Inbound::Picture(vec![]), ph.t);
+    let v = ph.settle(&mut m);
+    assert!(shows(&v, "There is no QR code in that picture."), "{:?}", texts(&v));
+    m.receive(Inbound::Picture(vec![pair_link("tapkvm.lan", "123456", FP)]), ph.t);
+    ph.settle(&mut m);
+    assert!(m.sheet == Some(Sheet::Pair));
+    // A picture shared to TapKVM from another app, with no scanner open: a toast.
+    m.sheet = None;
+    ph.settle(&mut m);
+    m.receive(Inbound::Picture(vec![]), ph.t);
+    assert_eq!(toast(&m), "There is no QR code in that picture.");
+    // One that could not be opened says so, not that it has no code.
+    m.receive(Inbound::PictureUnreadable, ph.t);
+    assert_eq!(toast(&m), "That picture could not be opened.");
+}
+
+/// The scanner and pairing sheets fit every screen, light and dark.
+#[test]
+fn the_scanner_and_pairing_sheets_fit_every_screen() {
+    for (w, h) in SIZES {
+        for dark in [false, true] {
+            let mut m = Mock::new(vec![]);
+            let mut ph = Phone::new(w, h);
+            ph.dark = dark;
+            m.open(Sheet::Scan);
+            m.receive(Inbound::CameraDenied, ph.t);
+            let v = ph.settle(&mut m);
+            let mut bad = cut_off(&v, ph.size);
+            // Its buttons show without scrolling, the camera's view above them.
+            assert!(shows(&v, "Choose a picture") && shows(&v, "Cancel"), "{w}×{h}: {:?}", texts(&v));
+            m.receive(Inbound::Link(pair_link("[fe80::1]:8443", "123456", FP)), ph.t);
+            let v = ph.reach(&mut m, "Pair", Pos2::new(w / 2.0, h * 0.8), Vec2::new(0.0, -120.0));
+            bad.extend(cut_off(&v, ph.size));
+            assert!(bad.is_empty(), "{w}×{h} dark {dark}: cut off:\n{}", bad.join("\n"));
+        }
+    }
 }

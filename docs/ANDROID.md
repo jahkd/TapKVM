@@ -9,6 +9,13 @@ and x86-64 (emulators, Chromebooks).
 
 Works, tested on the Android 13 emulator against a real Pi Zero W box:
 
+- **Pairing by the box's QR code (D158):** the code on the box's admin page
+  (`tapkvm://pair?host=…&code=…&fp=…`) is read by the phone's camera app (it
+  opens TapKVM), by the scanner in the app, from a picture (the photo picker
+  or *Share to TapKVM*), or pasted into *Add a box*. The certificate is pinned
+  from the code before the code is sent; the box adds the phone as a device and
+  no password is asked for. The camera permission is asked for when the scanner
+  first opens; without it a picture of the code works.
 - **Adding a box by address:** first contact over TLS, the certificate's
   fingerprint shown and compared with what the box reports (`/api/info`), and
   pinned on Accept.
@@ -38,7 +45,7 @@ Not yet, which is why releases don't publish it:
 - the box list starts with sample boxes, and nothing is saved between runs;
 - several menu entries only say what they will do (they will call the desktop
   client's own actions);
-- no sound, recording, QR pairing, network discovery or updates yet;
+- no sound, recording, network discovery or updates yet;
 - in control a tap is a click on the source, but there are no gestures and the keys are not sent yet;
 - the bugs listed below that need a Kotlin shell or a fix in android-activity.
 
@@ -58,6 +65,12 @@ only the entry point, the phone's settings and JNI are Android's (lib.rs).
   `ui_tests.rs`): nothing cut off or out of reach, Back's order, landscape
   while watching, the full-screen bar, sticky keys, control following the box,
   adding a box against the stand-in box, every entry of More and the drawer.
+- `android/src/pairing_tests.rs`, `scan_tests.rs`: pairing links read or
+  refused with the reason, pairing against the stand-in box (the code goes only
+  to the pinned certificate), and QR codes read from screens, turned camera
+  frames with padded rows, colour pictures and large photos. The scanner and
+  pairing sheets are in `mock_tests.rs`: links pasted and opened, the camera on
+  only while the scanner is open, the permission refused, pictures.
 
 They found and fixed (2026-12-19): addresses with `https://`, a port in
 brackets or a bare IPv6 address were misread; pictures after a lost packet were
@@ -73,7 +86,7 @@ could be accepted; Escape on a hardware keyboard closed the sheet with the keybo
 ## Building
 
 ```bash
-scripts/build-android.sh --setup     # once: Rust targets, cargo-ndk, the SDK parts, the NDK
+scripts/build-android.sh --setup     # once: Rust targets, cargo-ndk, the SDK parts, the NDK (a JDK 17+ is yours to install)
 scripts/build-all.sh android         # or scripts/build-android.sh
 scripts/build-android.sh --lint      # clippy for Android (scripts/check.sh runs it)
 ```
@@ -82,6 +95,9 @@ scripts/build-android.sh --lint      # clippy for Android (scripts/check.sh runs
   Google's SDK licences for you to accept. An SDK you already have is used
   instead: `ANDROID_HOME` (and `ANDROID_NDK_HOME`). Android Studio can use
   the same SDK folder.
+- **Java:** the activity (`android/java/`) is compiled with `javac` from
+  `JAVA_HOME`, the PATH or Android Studio's own JDK, and turned into
+  `classes.dex` by `d8`; its warnings fail the build and `--lint`.
 - **Output:** `dist/prod/bin/android/tapkvm-android.apk`, with `SHA256SUMS`
   and `VARIANT`. Its version is the workspace's: versionName `1.0.17`,
   versionCode `10017`.
@@ -101,7 +117,10 @@ Install on a phone or emulator with `adb install -r dist/prod/bin/android/tapkvm
 | `android/Cargo.toml`, `android/src/lib.rs` | the crate; the entry point is Android's, the rest also builds on a PC for the tests |
 | `android/src/mock.rs` | the screens: list, drawer, box screen, bars, sheets |
 | `android/src/live.rs` | a real box: sign-in, stream, decoding |
-| `android/src/live_tests.rs`, `android/src/mock_tests.rs` | their tests (run on a PC) |
+| `android/src/pairing.rs`, `android/src/scan.rs` | pairing links and pairing; reading QR codes from camera frames and pictures |
+| `android/src/inbox.rs`, `android/src/jni_sys.rs` | what Android hands the screens; the JNI calls in and out (Android only) |
+| `android/java/org/tapkvm/android/TapKvmActivity.java` | the activity: links and shares, the camera permission, Camera2, the photo picker |
+| `android/src/*_tests.rs` | their tests (run on a PC) |
 | `android/AndroidManifest.xml`, `android/res/` | the manifest, day and night themes, launcher icons |
 | `android/DESIGN.md` | colours, type, spacing and motion (Google's DESIGN.md format) |
 | `crates/tapkvm-client/src/touch_theme.rs` | the theme and the layout rules, tested on the host |

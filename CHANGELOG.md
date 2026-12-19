@@ -11,6 +11,8 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 - **TapKVM for Android, a preview (D157):** the app lives in `android/`, a crate of the workspace, built by `scripts/build-android.sh` (or `scripts/build-all.sh android`) into `dist/prod/bin/android/tapkvm-android.apk` for Android 13 and newer. It adds a box by address with the certificate shown and pinned, signs in, and shows the live picture; light and dark themes, a drawer, the desktop's menus as sheets, a keyboard bar, landscape while watching, and one scrolling control bar in full screen. CI builds and lints it (job `android`); releases don't publish it yet (sample boxes, unfinished entries: docs/ANDROID.md). `scripts/check.sh` lints the Android build when the NDK is installed, `cargo deny` checks the Android dependencies, and `cargo xtask icons` also makes its launcher icons.
 
+- **The Android app pairs from the box's QR code (D158):** the phone's camera app opens the code's `tapkvm://pair` link in TapKVM; the app also has its own scanner (the camera permission is asked for when it first opens), reads the code from a picture (the photo picker or *Share to TapKVM*), and takes the link pasted into *Add a box*. The certificate is pinned from the code before the code is sent, and no password is needed. QR codes are read in Rust (`rqrr`), on the phone; the camera comes through a small Java activity (`android/java/`), compiled by `scripts/build-android.sh` with `javac` and `d8`.
+
 ### Changed
 
 - **The board choice is kept in config.toml** (audit C1, D154): `sudo tapkvm-server board set vendor/board` (or `auto`) writes `[board] id`, the installer saves a `TAPKVM_BOARD` override there, and `board show` says where the choice came from.

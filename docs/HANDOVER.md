@@ -2,7 +2,7 @@
 
 **Read this first when taking over.** Keep it current: whoever changes the state, priorities or known issues updates it in the same commit.
 
-*Last updated: 2026-12-19 (D1–D157, release 1.0.17 published on 2026-12-16; main has CI fixes since, D151 to D153).*
+*Last updated: 2026-12-20 (D1–D158, release 1.0.17 published on 2026-12-16; main has CI fixes since, D151 to D153).*
 
 ## Now (state in one screen)
 
@@ -50,7 +50,7 @@
 5. **First CI run:** needs a git remote; then fix whatever `.github/workflows/ci.yml` finds (macOS/Windows builds have never run).
 6. **Other boards** on real hardware (Zero 2 W, Pi 4/5, Rockchip, x86 with a USB grabber).
 7. **Licence:** MIT (owner's decision, 2026-12-11). `LICENSE` is in the repo root; manifests and the firmware crate say MIT; `THIRD_PARTY_NOTICES.md` (generated, D117) ships in every package.
-8. **The Android app (D157, docs/ANDROID.md):** a preview in `android/`, built by `scripts/build-android.sh` and CI (job `android`), not published; its screens and stream are tested on the PC with the workspace's tests (52, end to end against the client's stand-in box). Next: the real client in it instead of sample boxes (saved boxes, the desktop's actions, sound, QR pairing, updates through Android's installer), the activity-restart hang, and the owner's choices of application id and release key. iOS: not planned; RDP for phone apps.
+8. **The Android app (D157, docs/ANDROID.md):** a preview in `android/`, built by `scripts/build-android.sh` and CI (job `android`), not published; its screens and stream are tested on the PC with the workspace's tests (73, end to end against the client's stand-in box). It pairs from the box's QR code (D158: the phone's camera app, its own scanner, a picture, a pasted link); a code read by a real phone's camera is not yet tried. Next: the real client in it instead of sample boxes (saved boxes, the desktop's actions, sound, updates through Android's installer), the activity-restart hang, and the owner's choices of application id and release key. iOS: not planned; RDP for phone apps.
 
 ## Owner decisions before publishing
 
@@ -121,7 +121,7 @@ scripts/pi-smoke.sh <user>@<host>             # health + a real viewer session o
 ```
 
 ## Where the knowledge is
-- Why: `docs/DECISIONS.md` (D1–D157).
+- Why: `docs/DECISIONS.md` (D1–D158).
 - Who may do what: `docs/ACCESS.md` (generated, checked by a test).
 - Using it: `docs/USER-GUIDE.md`; setting it up: `docs/SETUP.md`; boards: `docs/HARDWARE.md`.
 - What changed: `CHANGELOG.md`; session-by-session history: `docs/devlog/`.

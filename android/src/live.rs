@@ -25,16 +25,30 @@ pub fn host_port(address: &str) -> String {
     tapkvm_proto::normalize_address(address)
 }
 
+/// The certificate a box presented, when it is not the pinned one.
+pub type Seen = Arc<Mutex<Option<String>>>;
+
+/// HTTPS to a box with its certificate pinned (`None`: any, to see which it presents).
+pub fn https(fp: Option<&str>) -> Result<(reqwest::Client, Seen), String> {
+    let (cfg, seen) = tls::client_config(fp);
+    let c = reqwest::Client::builder()
+        .tls_backend_preconfigured((*cfg).clone())
+        .timeout(Duration::from_secs(15))
+        .connect_timeout(Duration::from_secs(8))
+        .build()
+        .map_err(|e| e.to_string())?;
+    Ok((c, seen))
+}
+
+/// Run one request's worth of async work on this thread.
+pub fn block_on<T>(f: impl std::future::Future<Output = Result<T, String>>) -> Result<T, String> {
+    tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?.block_on(f)
+}
+
 /// Sign in as an app (a device on the box); returns the device token.
 pub fn sign_in(address: &str, fp: &str, user: &str, password: &str, totp: &str) -> Result<String, String> {
-    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?;
-    rt.block_on(async {
-        let (cfg, _) = tls::client_config(Some(fp));
-        let c = reqwest::Client::builder()
-            .tls_backend_preconfigured((*cfg).clone())
-            .timeout(Duration::from_secs(15))
-            .build()
-            .map_err(|e| e.to_string())?;
+    block_on(async {
+        let (c, _) = https(Some(fp))?;
         let mut body = serde_json::json!({
             "username": user,
             "password": password,

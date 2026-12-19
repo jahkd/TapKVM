@@ -17,7 +17,13 @@ crates.io). Where a crate offers a choice of licences, TapKVM uses it under MIT.
 | Inter typeface | 4.x (variable) | OFL-1.1 | `crates/tapkvm-server/web/fonts/` (with Inter-LICENSE.txt) | the admin page's font (D96) |
 | Tailwind CSS | v4.3.5 | MIT | generated `crates/tapkvm-server/web/app.css` (the CLI is a build tool, not shipped) | the admin page's styles |
 
-## Rust crates (802)
+## Rust crates (807)
+
+### (MIT OR Apache-2.0) AND ISC (1)
+
+| Crate | Version | From |
+|---|---|---|
+| `rqrr` | 0.11.0 | crates.io |
 
 ### (MIT OR Apache-2.0) AND OFL-1.1 AND Ubuntu-font-1.0 (1)
 
@@ -295,7 +301,7 @@ crates.io). Where a crate offers a choice of licences, TapKVM uses it under MIT.
 | `rustls-webpki` | 0.103.17 | crates.io |
 | `untrusted` | 0.9.0 | crates.io |
 
-### MIT (157)
+### MIT (158)
 
 | Crate | Version | From |
 |---|---|---|
@@ -342,6 +348,7 @@ crates.io). Where a crate offers a choice of licences, TapKVM uses it under MIT.
 | `libm` | 0.2.16 | crates.io |
 | `libredox` | 0.1.25 | crates.io |
 | `libsqlite3-sys` | 0.40.0 | crates.io |
+| `lru` | 0.18.5 | crates.io |
 | `matchers` | 0.2.0 | crates.io |
 | `memoffset` | 0.9.1 | crates.io |
 | `mime_guess` | 2.0.5 | crates.io |
@@ -463,7 +470,7 @@ crates.io). Where a crate offers a choice of licences, TapKVM uses it under MIT.
 |---|---|---|
 | `matchit` | 0.8.4 | crates.io |
 
-### MIT OR Apache-2.0 (398)
+### MIT OR Apache-2.0 (401)
 
 | Crate | Version | From |
 |---|---|---|
@@ -600,6 +607,9 @@ crates.io). Where a crate offers a choice of licences, TapKVM uses it under MIT.
 | `futures-sink` | 0.3.34 | crates.io |
 | `futures-task` | 0.3.34 | crates.io |
 | `futures-util` | 0.3.34 | crates.io |
+| `g2gen` | 1.2.2 | crates.io |
+| `g2p` | 1.2.2 | crates.io |
+| `g2poly` | 1.2.2 | crates.io |
 | `getrandom` | 0.2.17 | crates.io |
 | `getrandom` | 0.3.4 | crates.io |
 | `getrandom` | 0.4.3 | crates.io |

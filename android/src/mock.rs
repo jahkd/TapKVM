@@ -47,6 +47,12 @@ fn first_contact(address: &str) -> Result<(String, u32, String, String), String>
 #[path = "live.rs"]
 mod live;
 
+#[path = "pairing.rs"]
+pub mod pairing;
+
+#[path = "scan.rs"]
+pub mod scan;
+
 #[cfg(test)]
 #[path = "mock_tests.rs"]
 mod tests;
@@ -104,7 +110,44 @@ enum Sheet {
     Text,
     Trust,
     SignIn,
+    Scan,
+    Pair,
 }
+
+/// What the screens ask of Android; lib.rs carries it out (the camera, the photo picker).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Request {
+    Camera(bool),
+    PickPicture,
+}
+
+/// What Android hands the screens (from the Java activity, through lib.rs).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Inbound {
+    /// A `tapkvm://` link opened from another app (the phone's camera app reads the QR code).
+    Link(String),
+    /// The camera's view, upright and small, and the codes read in that frame.
+    Frame(scan::Gray, Vec<String>),
+    /// The codes in a picture chosen or shared to TapKVM.
+    Picture(Vec<String>),
+    /// A picture that could not be opened.
+    PictureUnreadable,
+    /// No camera: access refused, or it could not start.
+    CameraDenied,
+    CameraFailed(String),
+}
+
+/// How the scanner's camera is doing.
+#[derive(Debug, Clone, PartialEq)]
+enum Camera {
+    Starting,
+    Live,
+    Denied,
+    Failed(String),
+}
+
+/// The name this phone gets on the box.
+pub const DEVICE_NAME: &str = "Android (TapKVM preview)";
 
 #[derive(Clone, Copy, PartialEq)]
 enum Icon {
@@ -122,6 +165,8 @@ pub struct Mock {
     sheet: Option<Sheet>,
     last_sheet: Sheet,
     sheet_h: f32,
+    /// The height a sheet may take this frame (the scanner's view leaves room for its buttons).
+    sheet_room: f32,
     address: String,
     text: String,
     boxes: Vec<(&'static str, &'static str, Status, Option<f64>)>,
@@ -150,6 +195,16 @@ pub struct Mock {
     real: Option<Real>,
     /// The field that had the keyboard last frame (egui drops it on Escape before we look).
     focused_before: Option<Id>,
+    /// What the screens ask of Android, taken by lib.rs every frame.
+    pub requests: Vec<Request>,
+    camera_on: bool,
+    camera: Camera,
+    preview: Option<(scan::Gray, bool)>,
+    preview_tex: Option<egui::TextureHandle>,
+    /// Why the last code read is not a pairing code (under the camera's view).
+    scan_note: Option<String>,
+    /// The pairing code being used, and the box's answer once it came.
+    pairing: Option<(pairing::PairLink, Option<live::Slot<pairing::Paired>>)>,
 }
 
 impl Mock {
@@ -162,6 +217,7 @@ impl Mock {
             sheet: None,
             last_sheet: Sheet::More,
             sheet_h: 400.0,
+            sheet_room: 400.0,
             address: String::new(),
             text: String::new(),
             boxes: vec![("Rack DVR", "dvr.lan", Status::Online, None), ("Office PC", "office-pc.lan:8443", Status::Offline, None)],
@@ -187,6 +243,13 @@ impl Mock {
             contact: None,
             real: None,
             focused_before: None,
+            requests: Vec::new(),
+            camera_on: false,
+            camera: Camera::Starting,
+            preview: None,
+            preview_tex: None,
+            scan_note: None,
+            pairing: None,
         }
     }
 
@@ -240,7 +303,70 @@ impl Mock {
             r.pass.clear();
             r.totp.clear();
         }
+        // The camera runs only while the scanner is open.
+        let want = self.sheet == Some(Sheet::Scan);
+        if want != self.camera_on {
+            self.camera_on = want;
+            self.requests.push(Request::Camera(want));
+        }
         self.focused_before = ui.ctx().memory(|m| m.focused());
+    }
+
+    /// Something from Android: a link, a camera frame, a picture, the camera's state.
+    pub fn receive(&mut self, ev: Inbound, now: f64) {
+        match ev {
+            Inbound::Link(text) => self.code_seen(&text, now),
+            Inbound::Frame(g, codes) => {
+                if self.sheet != Some(Sheet::Scan) {
+                    return; // a frame that was on its way when the scanner closed
+                }
+                self.camera = Camera::Live;
+                self.preview = Some((g, true));
+                self.codes_seen(&codes, None, now);
+            }
+            Inbound::Picture(codes) => self.codes_seen(&codes, Some("There is no QR code in that picture."), now),
+            Inbound::PictureUnreadable => self.tell("That picture could not be opened.".into(), now),
+            Inbound::CameraDenied => self.camera = Camera::Denied,
+            Inbound::CameraFailed(e) => self.camera = Camera::Failed(e),
+        }
+    }
+
+    /// QR codes read: the first pairing code is used; `none` says so when there was no code at all.
+    fn codes_seen(&mut self, codes: &[String], none: Option<&str>, now: f64) {
+        if let Some(l) = codes.iter().find_map(|c| pairing::parse(c).ok()) {
+            return self.start_pairing(l);
+        }
+        let note = match codes.first() {
+            Some(c) => pairing::parse(c).unwrap_err(),
+            None => match none {
+                Some(n) => n.to_string(),
+                None => return,
+            },
+        };
+        self.tell(note, now);
+    }
+
+    /// A pairing link (opened, pasted or read): pair, or say what is wrong with it.
+    fn code_seen(&mut self, text: &str, now: f64) {
+        match pairing::parse(text) {
+            Ok(l) => self.start_pairing(l),
+            Err(e) => self.tell(e, now),
+        }
+    }
+
+    /// Under the camera's view while scanning, else a toast.
+    fn tell(&mut self, note: String, now: f64) {
+        if self.sheet == Some(Sheet::Scan) {
+            self.scan_note = Some(note);
+        } else {
+            self.say(note, now);
+        }
+    }
+
+    fn start_pairing(&mut self, l: pairing::PairLink) {
+        log::info!("tapkvm-android: pairing code for {}", l.host);
+        self.pairing = Some((l, None));
+        self.open(Sheet::Pair);
     }
 
     /// The stream of the box on the screen, when it is the real one.
@@ -481,6 +607,8 @@ impl Mock {
                 let address = &mut self.address;
                 let mut add_req: Option<String> = None;
                 let add = &mut add_req;
+                let mut scan_req = false;
+                let scan = &mut scan_req;
                 let side = |ui: &mut egui::Ui, which: usize| {
                     if which == 0 {
                         ui.scope(|ui| {
@@ -516,7 +644,9 @@ impl Mock {
                             );
                             ui.horizontal(|ui| {
                                 let w = (ui.available_width() - ui.spacing().item_spacing.x) / 2.0;
-                                ui.add_sized([w, TOUCH], touch_theme::tonal(p, "Scan pairing code"));
+                                if ui.add_sized([w, TOUCH], touch_theme::tonal(p, "Scan pairing code")).clicked() {
+                                    *scan = true;
+                                }
                                 let ok = !address.trim().is_empty();
                                 if ui.add_enabled_ui(ok, |ui| ui.add_sized([w, TOUCH], touch_theme::outlined(p, "Add"))).inner.clicked() {
                                     *add = Some(address.trim().to_string());
@@ -539,6 +669,16 @@ impl Mock {
                 drop(side);
                 if want_sign_in {
                     self.open(Sheet::SignIn);
+                }
+                if scan_req {
+                    self.open(Sheet::Scan);
+                }
+                // A pasted pairing link pairs; anything else is a box's address.
+                if let Some(a) = add_req.take_if(|a| pairing::is_link(a)) {
+                    self.code_seen(&a, now);
+                    if self.pairing.is_some() {
+                        self.address.clear();
+                    }
                 }
                 if let Some(a) = add_req {
                     let slot: Contact = Default::default();
@@ -927,6 +1067,9 @@ impl Mock {
     // ------------------------------------------------------------ overlays
 
     fn open(&mut self, s: Sheet) {
+        if s == Sheet::Scan && self.sheet != Some(Sheet::Scan) {
+            (self.camera, self.preview, self.scan_note) = (Camera::Starting, None, None);
+        }
         self.sheet = Some(s);
         self.last_sheet = s;
     }
@@ -980,14 +1123,13 @@ impl Mock {
                                 }
                             }
                         }
-                        for (label, msg) in [
-                            ("Add a box", "Add a box: type its address or scan the pairing code"),
-                            ("Scan pairing code", "The camera opens here in the real app"),
-                        ] {
-                            if Self::row(ui, p, label, None, None).clicked() {
-                                self.say(msg, now);
-                                self.drawer = false;
-                            }
+                        if Self::row(ui, p, "Add a box", None, None).clicked() {
+                            self.say("Add a box: type its address, paste its pairing link or scan its code", now);
+                            self.drawer = false;
+                        }
+                        if Self::row(ui, p, "Scan pairing code", None, None).clicked() {
+                            self.drawer = false;
+                            self.open(Sheet::Scan);
                         }
                         Self::section(ui, p, "APP");
                         ui.horizontal(|ui| {
@@ -1038,6 +1180,7 @@ impl Mock {
             self.sheet = None;
         }
         let max_h = (inner.height() * 0.75).max(200.0);
+        self.sheet_room = max_h;
         let sw = self.lay.sheet_width.min(full.width());
         // Anchored by its bottom edge so it grows upward to fit; it slides in from below.
         // Its bottom sits on the content edge: above the navigation bar, or above Android's
@@ -1070,6 +1213,8 @@ impl Mock {
                             Sheet::Text => self.type_text(ui, p, now),
                             Sheet::Trust => self.trust(ui, p, now),
                             Sheet::SignIn => self.sign_in(ui, p, now),
+                            Sheet::Scan => self.scanner(ui, p),
+                            Sheet::Pair => self.pair_ui(ui, p, now),
                         });
                     });
             });
@@ -1317,6 +1462,151 @@ impl Mock {
                 self.sheet = None;
             }
         });
+    }
+
+    /// The camera's view and what it read; a picture of the code instead.
+    fn scanner(&mut self, ui: &mut egui::Ui, p: &Palette) {
+        ui.label(RichText::new("Scan the pairing code").text_style(touch_theme::title()).color(p.on_surface));
+        ui.label(
+            RichText::new("The box's admin page shows it under Clients › Add client.")
+                .text_style(TextStyle::Small)
+                .color(p.on_surface_variant),
+        );
+        let w = ui.available_width();
+        // As large as fits, with room left for the text and buttons under it (a phone on its side).
+        let h = (w * 0.75).min(360.0).min(self.sheet_room - 150.0).max(96.0);
+        let (r, _) = ui.allocate_exact_size(Vec2::new(w, h), Sense::hover());
+        let pt = ui.painter().clone();
+        pt.rect_filled(r, CornerRadius::same(16), Color32::from_gray(12));
+        if let Some((g, fresh)) = self.preview.as_mut() {
+            let img = egui::ColorImage::from_gray([g.w, g.h], &g.px);
+            if std::mem::take(fresh) || self.preview_tex.is_none() {
+                match self.preview_tex.as_mut() {
+                    Some(t) => t.set(img, egui::TextureOptions::LINEAR),
+                    None => self.preview_tex = Some(ui.ctx().load_texture("scanner", img, egui::TextureOptions::LINEAR)),
+                }
+            }
+            if let Some(t) = &self.preview_tex {
+                let [tw, th] = t.resolution();
+                pt.image(
+                    t.id(),
+                    fit(r, tw as f32 / th.max(1) as f32, 1),
+                    Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                    Color32::WHITE,
+                );
+            }
+            // The viewfinder: four corners around the middle.
+            let v = Rect::from_center_size(r.center(), Vec2::splat(r.height() * 0.7));
+            let len = v.width() * 0.18;
+            let st = Stroke::new(4.0, p.accent);
+            for (c, dx, dy) in
+                [(v.left_top(), 1.0, 1.0), (v.right_top(), -1.0, 1.0), (v.left_bottom(), 1.0, -1.0), (v.right_bottom(), -1.0, -1.0)]
+            {
+                pt.line_segment([c, c + Vec2::new(dx * len, 0.0)], st);
+                pt.line_segment([c, c + Vec2::new(0.0, dy * len)], st);
+            }
+        } else {
+            let msg = match &self.camera {
+                Camera::Starting | Camera::Live => "Starting the camera…".to_string(),
+                Camera::Denied => {
+                    "Camera access is off for TapKVM. Allow it in Android's settings (Apps › TapKVM › Permissions), or choose a picture of the code.".to_string()
+                }
+                Camera::Failed(e) => format!("The camera could not start: {e}"),
+            };
+            let g = pt.layout(msg, egui::FontId::proportional(15.0), Color32::from_gray(225), r.width() - 32.0);
+            pt.galley(r.center() - g.size() / 2.0, g, Color32::from_gray(225));
+        }
+        if self.camera == Camera::Live {
+            ui.label(RichText::new("Point the camera at the code.").color(p.on_surface_variant));
+        }
+        if let Some(n) = &self.scan_note {
+            ui.label(RichText::new(n).color(p.error));
+        }
+        ui.horizontal(|ui| {
+            if ui.add(touch_theme::tonal(p, "Choose a picture")).clicked() {
+                self.requests.push(Request::PickPicture);
+            }
+            if ui.add(touch_theme::outlined(p, "Cancel")).clicked() {
+                self.sheet = None;
+            }
+        });
+    }
+
+    /// Pairing with the box the code names: its certificate is pinned from the code.
+    fn pair_ui(&mut self, ui: &mut egui::Ui, p: &Palette, now: f64) {
+        let Some((l, slot)) = self.pairing.clone() else { return };
+        ui.label(RichText::new("Pair with this box").text_style(touch_theme::title()).color(p.on_surface));
+        let row = |ui: &mut egui::Ui, k: &str, v: RichText| {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new(k).color(p.on_surface_variant));
+                ui.label(v);
+            })
+        };
+        row(ui, "Address", RichText::new(&l.host).color(p.on_surface));
+        row(ui, "Code", RichText::new(format!("{} {}", &l.code[..3], &l.code[3..])).monospace().color(p.on_surface));
+        egui::Frame::new().fill(p.surface_container).corner_radius(12).inner_margin(12).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(RichText::new(tls::pretty(&l.fp)).monospace().text_style(TextStyle::Small).color(p.on_surface));
+        });
+        ui.label(RichText::new("Certificate pinned from the code: nothing to compare.").text_style(TextStyle::Small).color(p.success));
+        ui.label(
+            RichText::new(format!("This phone is added to the box as \u{201c}{DEVICE_NAME}\u{201d}. No password is needed or kept."))
+                .text_style(TextStyle::Small)
+                .color(p.on_surface_variant),
+        );
+        let res = slot.as_ref().and_then(|s| s.lock().unwrap().clone());
+        let busy = slot.is_some() && res.is_none();
+        match res {
+            Some(Ok(done)) => return self.paired(&l, done, now),
+            Some(Err(e)) => {
+                ui.label(RichText::new(e).color(p.error));
+            }
+            None => {}
+        }
+        ui.horizontal(|ui| {
+            if ui.add_enabled(!busy, touch_theme::primary(p, if busy { "Pairing…" } else { "Pair" })).clicked() {
+                let s: live::Slot<pairing::Paired> = Default::default();
+                let (s2, l2) = (s.clone(), l.clone());
+                std::thread::spawn(move || *s2.lock().unwrap() = Some(pairing::pair(&l2, DEVICE_NAME)));
+                self.pairing = Some((l.clone(), Some(s)));
+            }
+            if busy {
+                ui.add(egui::Spinner::new().color(p.accent));
+                ui.ctx().request_repaint();
+            }
+            if ui.add(touch_theme::outlined(p, "Cancel")).clicked() {
+                (self.sheet, self.pairing) = (None, None);
+            }
+        });
+    }
+
+    /// The box said yes: it is added (or updated) with its certificate pinned and the token kept in memory.
+    fn paired(&mut self, l: &pairing::PairLink, done: pairing::Paired, now: f64) {
+        let idx = match self.real.as_ref().filter(|r| r.addr == l.host) {
+            Some(r) => r.idx,
+            None => {
+                let n: &'static str = Box::leak(done.name.clone().into_boxed_str());
+                let a: &'static str = Box::leak(l.host.clone().into_boxed_str());
+                self.boxes.push((n, a, Status::Online, None));
+                self.boxes.len() - 1
+            }
+        };
+        self.boxes[idx].2 = Status::Online;
+        self.real = Some(Real {
+            idx,
+            addr: l.host.clone(),
+            fp: l.fp.clone(),
+            user: String::new(),
+            pass: String::new(),
+            totp: String::new(),
+            signing: None,
+            token: Some(done.token),
+            live: None,
+            tex: None,
+            tex_seq: 0,
+        });
+        (self.sheet, self.pairing) = (None, None);
+        self.say(format!("Paired with {}", done.name), now);
     }
 
     fn keys(&mut self, ui: &mut egui::Ui, p: &Palette, now: f64) {

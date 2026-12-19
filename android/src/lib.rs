@@ -13,6 +13,13 @@ mod touch_theme;
 
 mod mock;
 
+/// What Android's threads hand the screens.
+mod inbox;
+
+/// JNI: the Java activity's calls in, and the app's calls out.
+#[cfg(target_os = "android")]
+mod jni_sys;
+
 /// The desktop client's stand-in box (HTTPS and the stream WebSocket, played from a script).
 #[cfg(test)]
 #[path = "../../crates/tapkvm-client/src/tests/fake_server.rs"]
@@ -78,12 +85,21 @@ impl eframe::App for App {
             self.mock.report.retain(|x| !x.starts_with("screen "));
             self.mock.report.push(l);
         }
+        // Links, camera frames and pictures from Android, before the screens draw.
+        inbox::wake(ui.ctx());
+        let now = ui.input(|i| i.time);
+        for ev in inbox::INBOX.take() {
+            self.mock.receive(ev, now);
+        }
         self.mock.ui(ui, &p, dark, full, inner);
+        for r in std::mem::take(&mut self.mock.requests) {
+            jni_sys::request(&self.app, &r);
+        }
         let want = self.mock.wants_landscape();
         if self.landscape != Some(want) {
             self.landscape = Some(want);
             // sensorLandscape (either way up) while watching; otherwise the person's choice.
-            set_orientation(&self.app, if want { 6 } else { -1 });
+            jni_sys::set_orientation(&self.app, if want { 6 } else { -1 });
         }
         // egui drops its keyboard request on some frames while a text field keeps focus; winit
         // then hides and re-shows Android's keyboard many times a second. Keep the request
@@ -117,20 +133,4 @@ fn report() -> Vec<String> {
         log::info!("tapkvm-android: {l}");
     }
     v
-}
-
-/// Activity.setRequestedOrientation through JNI (NativeActivity has no Rust API for it).
-#[cfg(target_os = "android")]
-fn set_orientation(app: &AndroidApp, orientation: i32) {
-    use jni::objects::{JObject, JValue};
-    // SAFETY: android-activity hands out the process's JavaVM and this activity's
-    // object; both outlive the app's main loop, which is where this runs.
-    let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()) };
-    let r: Result<(), jni::errors::Error> = vm.attach_current_thread(|env| {
-        // SAFETY: see above; the reference is used only inside this call.
-        let activity = unsafe { JObject::from_raw(env, app.activity_as_ptr().cast()) };
-        env.call_method(&activity, jni::jni_str!("setRequestedOrientation"), jni::jni_sig!("(I)V"), &[JValue::Int(orientation)])?;
-        Ok(())
-    });
-    log::info!("tapkvm-android: orientation {orientation}: {r:?}");
 }
