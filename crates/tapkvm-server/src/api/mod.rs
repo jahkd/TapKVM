@@ -51,6 +51,7 @@ pub(crate) mod settings;
 mod status;
 mod system;
 mod tools;
+mod tunnel;
 mod update;
 mod users;
 
@@ -490,6 +491,8 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/power/test-led", post(ops::power_test_led))
         .route("/api/firewall", get(firewall::firewall_get).post(firewall::firewall_set))
         .route("/api/firewall/confirm", post(firewall::firewall_confirm))
+        .route("/api/tunnel", get(tunnel::tunnel_get).post(tunnel::tunnel_set))
+        .route("/api/tunnel/update", post(tunnel::tunnel_update))
         .route("/api/kvm/media", get(ops::kvm_media_get))
         .route("/api/kvm/media/insert", post(ops::kvm_media_insert))
         .route("/api/kvm/media/eject", post(ops::kvm_media_eject))

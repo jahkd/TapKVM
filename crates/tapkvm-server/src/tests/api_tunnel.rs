@@ -1,0 +1,86 @@
+//! Remote access settings (D159, api/tunnel.rs) against a fake root helper.
+
+use super::perms::{elevated_admin, user_in, web};
+use super::*;
+use crate::netctl::NetdResponse;
+use axum::http::StatusCode as S;
+use serde_json::json;
+
+const TOKEN: &str = "eyJhIjoiMDEyMzQ1Njc4OWFiY2RlZiIsInQiOiI1YzFhMmIzYy0wMDAwLTQwMDAtODAwMC0xMjM0NTY3ODkwYWIiLCJzIjoiYzJWamNtVjAifQ==";
+
+fn helper(name: &str) -> FakeNetd {
+    FakeNetd::start(name, |r| match (r["cmd"].as_str(), r["action"].as_str()) {
+        (Some("tunnel"), Some("on")) if r["token"] == TOKEN => NetdResponse::ok(json!({ "connected": true })),
+        (Some("tunnel"), Some("on")) => NetdResponse::err("That is not a tunnel token"),
+        (Some("tunnel"), Some("status")) => NetdResponse::ok(json!({ "running": true, "connected": true, "version": "2026.12.2" })),
+        (Some("tunnel"), _) => NetdResponse::ok(json!({ "message": "done" })),
+        _ => NetdResponse::ok(json!({})),
+    })
+}
+
+fn audit_of(app: &App, action: &str) -> Vec<(String, String)> {
+    app.db.audit_list(0, None, action).unwrap().into_iter().filter(|r| r.action == action).map(|r| (r.target, r.result)).collect()
+}
+
+/// On: the hostname is checked, the token goes to the helper only (not stored by
+/// the server, not in the audit trail), and the state follows the helper's answer.
+/// Off: the helper stops it and the setting is cleared.
+#[tokio::test]
+async fn remote_access_is_turned_on_and_off_by_an_elevated_admin() {
+    let n = helper("tunnel-api");
+    let (app, _rx, dir) = test_app_netd("tunnel-api", &n);
+    let on = |host: &str, token: Option<&str>| json!({ "enabled": true, "host": host, "token": token });
+    let plain = web(&app, "admin", ADMIN_PW.as_str()).await;
+    assert_eq!(plain.post("/api/tunnel", on("kvm.example.com", Some(TOKEN))).await.json["code"], "elevation_required");
+    let a = elevated_admin(&app).await;
+    for bad in ["", "localhost", "http://10.0.0.5:8080", "kvm.example.com/e2e", "kvm.example.com:8443", "https://kvm.example.com/x"] {
+        assert_eq!(a.post("/api/tunnel", on(bad, Some(TOKEN))).await.status, S::BAD_REQUEST, "{bad:?}");
+    }
+    let r = a.post("/api/tunnel", on("kvm.example.com", None)).await;
+    assert!(r.json["error"].as_str().unwrap().contains("token"), "{}", r.json);
+    assert!(n.sent("tunnel").is_empty(), "nothing reaches the helper before both are right");
+    let r = a.post("/api/tunnel", on("kvm.example.com", Some("garbage"))).await;
+    assert_eq!(r.status, S::BAD_REQUEST);
+    assert!(!crate::tunnel::enabled(&app), "the helper refused: still off");
+    let r = a.post("/api/tunnel", on(" KVM.Example.com ", Some(TOKEN))).await;
+    assert_eq!(r.status, S::OK, "{}", r.json);
+    assert!(crate::tunnel::enabled(&app));
+    assert_eq!(crate::tunnel::host(&app).as_deref(), Some("kvm.example.com"));
+    let g = a.get("/api/tunnel").await;
+    assert_eq!(
+        (g.json["enabled"].clone(), g.json["host"].clone(), g.json["helper"]["connected"].clone()),
+        (json!(true), json!("kvm.example.com"), json!(true))
+    );
+    // The token: sent to the helper, and nowhere else.
+    assert!(n.sent("tunnel").iter().any(|r| r["token"] == TOKEN));
+    let settings = format!("{:?}", app.db.all_settings().unwrap());
+    assert!(!settings.contains(TOKEN), "the server does not keep the token");
+    assert!(
+        !format!("{:?}", app.db.audit_list(0, None, "").unwrap().iter().map(|r| (&r.target, &r.result)).collect::<Vec<_>>())
+            .contains(TOKEN)
+    );
+    assert!(!g.json.to_string().contains(TOKEN));
+    assert_eq!(audit_of(&app, "tunnel.on"), [("kvm.example.com".into(), "ok".into()), ("kvm.example.com".into(), "failed".into())]);
+    assert_eq!(a.post("/api/tunnel/update", json!({})).await.status, S::OK);
+    assert_eq!(a.post("/api/tunnel", json!({ "enabled": false })).await.status, S::OK);
+    assert!(!crate::tunnel::enabled(&app) && crate::tunnel::host(&app).is_none());
+    assert!(n.sent("tunnel").iter().any(|r| r["action"] == "off"));
+    assert_eq!(audit_of(&app, "tunnel.off"), [("".into(), "ok".into())]);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Only a security manager changes it: an elevated operator is refused, and nothing reaches the helper.
+#[tokio::test]
+async fn an_operator_cannot_change_remote_access() {
+    let n = helper("tunnel-operator");
+    let (app, _rx, dir) = test_app_netd("tunnel-operator", &n);
+    let a = elevated_admin(&app).await;
+    user_in(&app, &a, "op", &[crate::perm::OPERATOR.id]).await;
+    let op = web(&app, "op", "user-password-1").await;
+    assert_eq!(op.post("/api/elevate", json!({ "password": "user-password-1" })).await.status, S::OK);
+    assert_eq!(op.post("/api/tunnel", json!({ "enabled": true, "host": "kvm.example.com", "token": TOKEN })).await.status, S::FORBIDDEN);
+    assert_eq!(op.post("/api/tunnel", json!({ "enabled": false })).await.status, S::FORBIDDEN);
+    assert_eq!(op.post("/api/tunnel/update", json!({})).await.status, S::FORBIDDEN);
+    assert!(n.sent("tunnel").is_empty());
+    let _ = std::fs::remove_dir_all(dir);
+}

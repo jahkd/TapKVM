@@ -53,6 +53,7 @@ scripts/dev-server.sh           # local server; scripts/check.sh before committi
 | Work on it as a coding agent | [AGENTS.md](AGENTS.md) |
 | Contribute (workflow, gate, records) | [CONTRIBUTING.md](CONTRIBUTING.md) · [CHANGELOG.md](CHANGELOG.md) · [docs/devlog/](docs/devlog/) |
 | Use the client app | [docs/CLIENT.md](docs/CLIENT.md) |
+| Reach the box over the internet (Cloudflare tunnel) | [docs/REMOTE-ACCESS.md](docs/REMOTE-ACCESS.md) |
 | Use the admin page (step by step) | [docs/USER-GUIDE.md](docs/USER-GUIDE.md) |
 | Operate / troubleshoot / use the CLI | [docs/OPERATIONS.md](docs/OPERATIONS.md) |
 | Understand the security model | [docs/SECURITY.md](docs/SECURITY.md) · who may do what: [docs/ACCESS.md](docs/ACCESS.md) · the pre-release audit: [docs/EXTERNAL-AUDIT.md](docs/EXTERNAL-AUDIT.md) |

@@ -330,11 +330,16 @@ mod tests {
         send(&mut b, 1, &[0, 77, 0, 22]); // 77 x 22
         send(&mut b, 0, b"stty size; echo TAPKVM_OK_$((6*7))\r");
         let mut out = String::new();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        // A login shell reads the user's profile first; on a loaded machine (the full
+        // gate) that has taken more than 20 s. Read in short steps until the deadline.
+        b.set_read_timeout(Some(std::time::Duration::from_secs(1))).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
         while !(out.contains("TAPKVM_OK_42") && out.contains("22 77")) && std::time::Instant::now() < deadline {
             match b.read(&mut buf) {
-                Ok(0) | Err(_) => break,
+                Ok(0) => break,
                 Ok(n) => out.push_str(&String::from_utf8_lossy(&buf[..n])),
+                Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {}
+                Err(_) => break,
             }
         }
         assert!(out.contains("TAPKVM_OK_42"), "command output missing: {out:?}");

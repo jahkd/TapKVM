@@ -83,6 +83,8 @@ mod netd_term;
 mod netd_time;
 mod netd_tools;
 #[cfg(unix)]
+mod netd_tunnel;
+#[cfg(unix)]
 mod netd_usb;
 #[cfg(any(feature = "rdp", feature = "vnc"))]
 mod notice;

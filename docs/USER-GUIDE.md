@@ -96,7 +96,7 @@ signs out too; a hidden tab stops updating until you look at it again.
 | **Files** | The box's files (admins, elevated): browse, view, upload, download |
 | **Logs & audit** | What happened (events) and who did what (audit trail) |
 | **Security checks** | Sub-pages: *Checks* (the device's security settings, each with *Fix* or *Open*), *Lynis* (scans and findings), *Fail2ban* |
-| **Settings** | Sub-pages: *Security* (authenticator, sign-in rules and sessions, accepted risks, stream encryption), *Video & audio*, *Remote control*, *Network* (Wi-Fi, firewall, setup hotspot), *Integrations* (alerts, log forwarding, Home Assistant), *Device* (time, what stays in memory) |
+| **Settings** | Sub-pages: *Security* (authenticator, sign-in rules and sessions, accepted risks, stream encryption), *Video & audio*, *Remote control*, *Network* (Wi-Fi, firewall, remote access, setup hotspot), *Integrations* (alerts, log forwarding, Home Assistant), *Device* (time, what stays in memory) |
 
 Top right: *Lock* (appears only while elevated, see below), *Password*,
 *Sign out*.
@@ -151,7 +151,7 @@ you open one:
 
 | Section | Sub-pages |
 |---|---|
-| **Settings** | *Security* (authenticator, sign-in times, signed-in sessions, stream encryption) · *Video & audio* · *Remote control* (keyboard/mouse, virtual media, power, serial console, Remote Desktop, VNC) · *Network* (Wi-Fi, hotspot) · *Integrations* (Home Assistant, alerts, log forwarding) · *Device* (time, SD-card writes) |
+| **Settings** | *Security* (authenticator, sign-in times, signed-in sessions, stream encryption) · *Video & audio* · *Remote control* (keyboard/mouse, virtual media, power, serial console, Remote Desktop, VNC) · *Network* (Wi-Fi, firewall, remote access, hotspot) · *Integrations* (Home Assistant, alerts, log forwarding) · *Device* (time, SD-card writes) |
 | **System** | *Terminal & packages* (web terminal, packages, kernel modules) · *Linux users & SSH* · *Storage & backup* (network shares, backup, recordings) · *Maintenance* (TLS certificate, monitoring, updates, diagnostics) |
 
 Where this guide says *Settings → Remote control* and the like, look on the
@@ -715,6 +715,14 @@ default name (*TapKVM-Setup-* and the end of the Wi-Fi hardware address). A new
 password is typed twice; while the hotspot is running, changing it asks first,
 because devices on it must join again with the new password. A wired Ethernet connection with internet access counts as online, so the
 hotspot stays off then.
+
+### Remote access over the internet
+
+*Settings → Network → Remote access* lets the TapKVM apps reach this box from
+anywhere through your own Cloudflare tunnel. The apps' encryption ends on the box,
+so Cloudflare carries only data it cannot read; the admin page stays on the local
+network. Setting up the tunnel in Cloudflare and turning it on here:
+[REMOTE-ACCESS.md](REMOTE-ACCESS.md).
 
 ## 13. Time
 

@@ -14,6 +14,7 @@ mod api;
 mod api_more;
 mod api_settings;
 mod api_system;
+mod api_tunnel;
 pub(crate) mod background;
 mod consistency;
 mod golden;

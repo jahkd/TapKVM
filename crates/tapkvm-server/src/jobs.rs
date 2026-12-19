@@ -69,6 +69,15 @@ pub const JOBS: &[Job] = &[
         link: None,
     },
     Job {
+        id: "tunnel_update",
+        title: "Keep cloudflared up to date",
+        what: "Installs Cloudflare's newest cloudflared for remote access when both of GitHub's checksums for it agree; a version that does not connect within a minute is replaced by the previous one. Skipped while remote access is off.",
+        choices: &["off", "daily", "weekly"],
+        default: "daily",
+        run_perm: Perm::SecurityManage,
+        link: None,
+    },
+    Job {
         id: "lynis_scan",
         title: "Lynis security scan",
         what: "Runs a full Lynis audit at low priority; the report appears under Security checks → Lynis. Skipped while Lynis isn't installed.",
@@ -427,6 +436,7 @@ pub async fn run(app: &Arc<App>, id: &str, by: &str) -> Result<String, String> {
     let r = match j.id {
         "packages" => packages(app).await,
         "lynis_update" => netd_text(app, crate::netctl::NetdRequest::LynisUpdate).await,
+        "tunnel_update" => netd_text(app, crate::netctl::NetdRequest::Tunnel { action: "update".into(), token: None }).await,
         "hardening" => hardening(app).await,
         "restarts" => restarts(app).await,
         "hardware" => crate::hwinfo::watch(app).await,
@@ -579,6 +589,7 @@ pub fn can_run(id: &str) -> bool {
         id,
         "packages"
             | "lynis_update"
+            | "tunnel_update"
             | "lynis_scan"
             | "hardening"
             | "health"

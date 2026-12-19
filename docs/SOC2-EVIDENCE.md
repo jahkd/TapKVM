@@ -29,12 +29,12 @@ Eight built-in permission groups and custom ones; nobody grants what they don't 
 
 ## CC6.6 — Boundary protection: network exposure
 
-Firewall managed with a confirm-or-roll-back step; every optional way in (Remote Desktop, VNC, RTSP, MQTT, metrics, plain LAN video, shares, USB) off by default, enabled only by an elevated security manager and flagged by a security check; TLS everywhere else.
+Firewall managed with a confirm-or-roll-back step; every optional way in (Remote Desktop, VNC, RTSP, MQTT, metrics, plain LAN video, shares, USB, remote access through a Cloudflare tunnel) off by default, enabled only by an elevated security manager and flagged by a security check; TLS everywhere else.
 
-- **Code:** `firewall.rs`, `netd_firewall.rs`, `tls.rs`, `tls_server.rs`, `rdp.rs`, `vnc.rs`, `rtsp.rs`, `plain.rs`
-- **Tests:** `access_matrix`
+- **Code:** `firewall.rs`, `netd_firewall.rs`, `tls.rs`, `tls_server.rs`, `rdp.rs`, `vnc.rs`, `rtsp.rs`, `plain.rs`, `tunnel.rs`, `netd_tunnel.rs`
+- **Tests:** `access_matrix`, `the_tunnel_serves_the_apps_api_end_to_end`
 - **Security checks:** `firewall_other` (Other firewall lets TapKVM's ports in); `ha_control` (Home Assistant controls TapKVM only over a safe path); `rdp` (Remote Desktop is off); `rtsp_public` (Home Assistant camera only on the home network); `serial_console` (Serial console is off); `vnc` (VNC is off)
-- **Audit events:** `firewall.change`, `firewall.confirm`, `firewall.undone`, `ha.change`, `ha.login.create`, `ha.login.revoke`, `metrics.token.create`, `metrics.token.disable`, `rdp.end`, `rdp.login`, `rdp.settings`, `rdp.stills`, `share.remove`, `share.save`, `stream.plain_lan`, `tls.ciphers`, `tls.install`, `tls.self_signed`, `usb.add`, `usb.remove`, `vnc.end`, `vnc.login`, `vnc.settings`, `wifi.connect`
+- **Audit events:** `firewall.change`, `firewall.confirm`, `firewall.undone`, `ha.change`, `ha.login.create`, `ha.login.revoke`, `metrics.token.create`, `metrics.token.disable`, `rdp.end`, `rdp.login`, `rdp.settings`, `rdp.stills`, `share.remove`, `share.save`, `stream.plain_lan`, `tls.ciphers`, `tls.install`, `tls.self_signed`, `tunnel.off`, `tunnel.on`, `usb.add`, `usb.remove`, `vnc.end`, `vnc.login`, `vnc.settings`, `wifi.connect`
 
 ## CC6.7 — Data in transit and data leaving the device
 
@@ -83,7 +83,7 @@ AES-256-GCM encrypted backups (device key and recovery passphrase), scheduled wi
 
 ## Access matrix (CC6.1, CC6.3)
 
-204 routes in [ACCESS.md](ACCESS.md), each with the permission that guards it; 107 need an elevated session for every or some changes. Tests fail on a route without a permission check, a changing route without an audit entry, or a stale ACCESS.md (`access_matrix`, `every_change_is_audited`).
+207 routes in [ACCESS.md](ACCESS.md), each with the permission that guards it; 110 need an elevated session for every or some changes. Tests fail on a route without a permission check, a changing route without an audit entry, or a stale ACCESS.md (`access_matrix`, `every_change_is_audited`).
 
 ## Hardware trust lifecycle (CC6.1, C1.1)
 

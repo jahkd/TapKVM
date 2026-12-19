@@ -20,6 +20,18 @@ fn default_max_ma() -> u16 {
     100
 }
 
+/// A Cloudflare tunnel token on its way to the root helper (D159): never printed,
+/// logged or shown again.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Token(pub String);
+
+impl std::fmt::Debug for Token {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("[hidden]")
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
 pub enum NetdRequest {
@@ -114,6 +126,13 @@ pub enum NetdRequest {
     },
     /// Install or update the official Lynis, signature checked (D101).
     LynisUpdate,
+    /// Remote access through Cloudflare (D159, `netd_tunnel.rs`): `on` (with the
+    /// token), `off`, `status`, `update` (the daily job).
+    Tunnel {
+        action: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        token: Option<Token>,
+    },
     /// Delete a kept Lynis report (D101).
     LynisDelete {
         id: i64,
@@ -509,6 +528,8 @@ impl NetdClient {
             NetdRequest::HardeningReapply { .. } => Duration::from_secs(1800),
             // A package over a slow Wi-Fi link, then checking and unpacking it.
             NetdRequest::UpdateGithubInstall { .. } => Duration::from_secs(1900),
+            // cloudflared (about 40 MB) over a slow link, then a minute to connect and one to roll back (D159).
+            NetdRequest::Tunnel { .. } => Duration::from_secs(1200),
             _ => Duration::from_secs(90),
         }
     }

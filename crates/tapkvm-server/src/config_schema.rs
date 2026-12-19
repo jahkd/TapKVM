@@ -229,6 +229,7 @@ pub const SCHEMA: &[Key] = &[
     // scheduled jobs and automations (D100)
     sec("job.packages.every", en(&["off", "daily", "weekly"]), "daily", "check for package updates (refreshes the lists)"),
     sec("job.lynis_update.every", en(&["off", "daily", "weekly"]), "daily", "install the newest signed Lynis release"),
+    sec("job.tunnel_update.every", en(&["off", "daily", "weekly"]), "daily", "install Cloudflare's newest cloudflared for remote access"),
     sec("job.lynis_scan.every", en(&["off", "daily", "weekly", "monthly"]), "weekly", "run a Lynis security scan"),
     sec("job.health.every", en(&["off", "hourly", "daily"]), "hourly", "disk and system health check"),
     sec("job.restarts.every", en(&["off", "daily", "weekly"]), "daily", "list services still running replaced libraries (needrestart)"),

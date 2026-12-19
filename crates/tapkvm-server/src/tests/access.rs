@@ -18,6 +18,7 @@ const API_RS: &str = concat!(
     include_str!("../api/status.rs"),
     include_str!("../api/users.rs"),
     include_str!("../api/logs.rs"),
+    include_str!("../api/tunnel.rs"),
     include_str!("../api/settings.rs"),
     include_str!("../api/hardware.rs"),
     include_str!("../api/compliance.rs"),

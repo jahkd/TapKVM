@@ -126,7 +126,7 @@ pub(crate) async fn github_install(app: &App, who: &str, ip: &str, allow_package
         return Err("no GitHub repository is set (System → Maintenance → Update TapKVM)".into());
     }
     flush_events(app);
-    let snap = crate::app::runtime_dir().join("update.db");
+    let snap = crate::app::runtime_dir().join(format!("update-{:016x}.db", rand::random::<u64>()));
     app.db.snapshot_to(&snap).map_err(|e| e.to_string())?;
     let r = app
         .netd
@@ -261,7 +261,7 @@ pub(crate) async fn update_apply(State(app): St, h: HeaderMap, m: Method, Connec
     flush_events(&app);
     // A copy of the database as it is now, kept with the release we leave so a
     // failed update can put it back.
-    let snap = crate::app::runtime_dir().join("update.db");
+    let snap = crate::app::runtime_dir().join(format!("update-{:016x}.db", rand::random::<u64>()));
     app.db.snapshot_to(&snap)?;
     let req = NetdRequest::UpdateApply { size, db_snapshot: snap.to_string_lossy().into_owned(), allow_downgrade, allow_package_managed };
     let r = risk_or(netd_upload(&app, req, body).await);

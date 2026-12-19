@@ -1,0 +1,347 @@
+//! Root helper: cloudflared for remote access (D159).
+//!
+//! Turning remote access on writes, in this order: the service user
+//! `tapkvm-tunnel`, `/etc/tapkvm-tunnel/` (root:tapkvm-tunnel 0750) with the
+//! token (0640) and resolv.conf (Cloudflare's public resolvers), cloudflared in
+//! `/usr/lib/tapkvm/cloudflared` if it is not there, and the unit
+//! (`deploy/tapkvm-tunnel.service`, embedded here); then it starts the unit.
+//! Turning it off stops the unit and removes the token, resolv.conf and the unit;
+//! cloudflared itself stays for the next time, and is no longer updated.
+//!
+//! cloudflared comes from Cloudflare's GitHub releases, the file built for this
+//! CPU ([`asset_for`]: ARMv6 boards get `cloudflared-linux-arm`, built for ARMv5,
+//! because the `armhf` build needs ARMv7). A file is taken only when GitHub's
+//! digest for it and the checksum in Cloudflare's release notes are the same and
+//! the download matches them, from Cloudflare's own release URL, over HTTPS. The
+//! new binary must print its version before it replaces the old one; when the
+//! tunnel is running, it is restarted and must register a connection within a
+//! minute, or the previous binary is put back. The daily job `tunnel_update`
+//! calls [`update`] (cloudflared's own updater is off: `--no-autoupdate`).
+
+use crate::netd_admin::Res;
+use crate::netd_tools::host;
+use serde_json::{Value, json};
+use sha2::Digest;
+use std::time::Duration;
+
+pub const BIN: &str = "/usr/lib/tapkvm/cloudflared";
+pub const PREV: &str = "/usr/lib/tapkvm/cloudflared.prev";
+pub const DIR: &str = "/etc/tapkvm-tunnel";
+pub const TOKEN: &str = "/etc/tapkvm-tunnel/token";
+pub const RESOLV: &str = "/etc/tapkvm-tunnel/resolv.conf";
+pub const UNIT_FILE: &str = "/etc/systemd/system/tapkvm-tunnel.service";
+pub const UNIT: &str = "tapkvm-tunnel.service";
+pub const USER: &str = "tapkvm-tunnel";
+const UNIT_TEXT: &str = include_str!("../../../deploy/tapkvm-tunnel.service");
+const RESOLV_TEXT: &str = include_str!("../../../deploy/tunnel-resolv.conf");
+const LATEST: &str = "https://api.github.com/repos/cloudflare/cloudflared/releases/latest";
+const DOWNLOADS: &str = "https://github.com/cloudflare/cloudflared/releases/download/";
+/// cloudflared is about 40 MB.
+const MAX_BYTES: u64 = 120_000_000;
+
+#[cfg(not(test))]
+const CONNECT_WAIT: Duration = Duration::from_secs(60);
+#[cfg(test)]
+const CONNECT_WAIT: Duration = Duration::from_millis(300);
+
+pub use crate::netctl::Token;
+
+/// The release file for a build target (`TAPKVM_BUILD_TARGET`); `None` where
+/// Cloudflare builds none (RISC-V).
+pub fn asset_for(target: &str) -> Option<&'static str> {
+    let arch = target.split('-').next().unwrap_or("");
+    match arch {
+        "x86_64" => Some("cloudflared-linux-amd64"),
+        "aarch64" => Some("cloudflared-linux-arm64"),
+        "armv7" => Some("cloudflared-linux-armhf"),
+        // ARMv6 (Pi Zero W, Pi 1): the armhf build is for ARMv7; this one is ARMv5.
+        "arm" => Some("cloudflared-linux-arm"),
+        _ => None,
+    }
+}
+
+/// A cloudflared release file to install.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pick {
+    pub version: String,
+    pub url: String,
+    pub sha256: String,
+}
+
+fn is_sha256(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// The file `asset` of GitHub's answer for the latest release, checked: its URL is
+/// Cloudflare's own release download, and GitHub's digest and the release notes'
+/// checksum agree. The error says what did not.
+pub fn pick(release: &Value, asset: &str) -> Result<Pick, String> {
+    let tag = release["tag_name"].as_str().unwrap_or("");
+    let version_ok = !tag.is_empty() && tag.len() <= 20 && tag.bytes().all(|b| b.is_ascii_digit() || b == b'.');
+    if !version_ok {
+        return Err(format!("the release is not a cloudflared version: {tag:?}"));
+    }
+    let a = release["assets"]
+        .as_array()
+        .and_then(|v| v.iter().find(|a| a["name"] == asset))
+        .ok_or(format!("cloudflared {tag} has no {asset}"))?;
+    let url = a["browser_download_url"].as_str().unwrap_or("");
+    if url != format!("{DOWNLOADS}{tag}/{asset}") {
+        return Err(format!("{asset} is not downloaded from Cloudflare's release: {url}"));
+    }
+    let digest = a["digest"].as_str().and_then(|d| d.strip_prefix("sha256:")).unwrap_or("");
+    let notes = release["body"]
+        .as_str()
+        .unwrap_or("")
+        .lines()
+        .find_map(|l| l.trim().strip_prefix(&format!("{asset}:")))
+        .map(str::trim)
+        .unwrap_or("");
+    if !is_sha256(digest) || !is_sha256(notes) {
+        return Err(format!("cloudflared {tag}: no checksum for {asset} in GitHub's digest and the release notes"));
+    }
+    if !digest.eq_ignore_ascii_case(notes) {
+        return Err(format!("cloudflared {tag}: GitHub's digest and the release notes differ for {asset}: not installed"));
+    }
+    Ok(Pick { version: tag.to_string(), url: url.to_string(), sha256: digest.to_ascii_lowercase() })
+}
+
+/// A token as Cloudflare's dashboard gives it: base64 of `{"a":…,"t":…,"s":…}`.
+pub fn valid_token(t: &str) -> Result<(), String> {
+    use base64::Engine;
+    let bad = || "That is not a tunnel token: copy it from the tunnel's page in Cloudflare (the long text after --token).".to_string();
+    if t.len() < 40 || t.len() > 4096 || !t.bytes().all(|b| b.is_ascii_alphanumeric() || b"+/=_-".contains(&b)) {
+        return Err(bad());
+    }
+    let raw = [
+        base64::engine::general_purpose::STANDARD,
+        base64::engine::general_purpose::STANDARD_NO_PAD,
+        base64::engine::general_purpose::URL_SAFE,
+        base64::engine::general_purpose::URL_SAFE_NO_PAD,
+    ]
+    .iter()
+    .find_map(|e| e.decode(t).ok())
+    .ok_or_else(bad)?;
+    let v: Value = serde_json::from_slice(&raw).map_err(|_| bad())?;
+    let ok = ["a", "t", "s"].iter().all(|k| v[k].as_str().is_some_and(|s| !s.is_empty()));
+    if ok { Ok(()) } else { Err(bad()) }
+}
+
+/// "cloudflared version 2026.12.2 (built …)" -> "2026.12.2".
+pub fn version_of(out: &str) -> Option<String> {
+    let v = out.split_whitespace().skip_while(|w| *w != "version").nth(1)?;
+    (!v.is_empty() && v.bytes().all(|b| b.is_ascii_digit() || b == b'.')).then(|| v.to_string())
+}
+
+/// Whether cloudflared's log shows a connection to Cloudflare's edge.
+pub fn connected(log: &str) -> bool {
+    log.lines().any(|l| l.contains("Registered tunnel connection"))
+}
+
+async fn sh(prog: &str, args: &[&str], secs: u64) -> anyhow::Result<String> {
+    host::run(prog, args, secs).await
+}
+
+async fn installed_version() -> Option<String> {
+    let bin = host::path_str(BIN);
+    let o = host::output(&bin, &["--version"], Some(20)).await?;
+    if o.ok { version_of(&o.stdout) } else { None }
+}
+
+async fn active() -> bool {
+    sh("systemctl", &["is-active", "--quiet", UNIT], 20).await.is_ok()
+}
+
+async fn curl(url: &str, out: &std::path::Path, max: u64, secs: u32) -> anyhow::Result<()> {
+    let (o, max, secs) = (out.to_string_lossy().to_string(), max.to_string(), secs.to_string());
+    let st = host::output(
+        "curl",
+        &[
+            "-fsSL",
+            "--proto",
+            "=https",
+            "--proto-redir",
+            "=https",
+            "--tlsv1.2",
+            "--max-time",
+            &secs,
+            "--max-filesize",
+            &max,
+            "-H",
+            "Accept: application/vnd.github+json",
+            "-A",
+            concat!("tapkvm/", env!("CARGO_PKG_VERSION")),
+            "-o",
+            &o,
+            url,
+        ],
+        None,
+    )
+    .await
+    .ok_or_else(|| anyhow::anyhow!("curl is not installed"))?;
+    anyhow::ensure!(st.ok, "download failed ({url})");
+    Ok(())
+}
+
+/// The tunnel's log since `since` (a Unix time).
+async fn log_since(since: u64) -> String {
+    sh("journalctl", &["-u", UNIT, "--since", &format!("@{since}"), "-o", "cat", "--no-pager"], 20).await.unwrap_or_default()
+}
+
+/// Restart the tunnel and wait for a connection to Cloudflare.
+async fn restart_and_wait() -> bool {
+    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    if sh("systemctl", &["restart", UNIT], 60).await.is_err() {
+        return false;
+    }
+    let until = std::time::Instant::now() + CONNECT_WAIT;
+    loop {
+        if connected(&log_since(since).await) {
+            return true;
+        }
+        if std::time::Instant::now() >= until {
+            return false;
+        }
+        tokio::time::sleep(CONNECT_WAIT / 30).await;
+    }
+}
+
+/// Install or update cloudflared from Cloudflare's latest release (the daily job,
+/// and the first time remote access is turned on). `only_if_installed`: the job
+/// does nothing on a box that never turned remote access on.
+pub async fn update(only_if_installed: bool) -> Res {
+    let have = installed_version().await;
+    if only_if_installed && (have.is_none() || !host::path(TOKEN).exists()) {
+        return Ok(json!({ "message": "remote access is off: nothing to update" }));
+    }
+    let target = crate::update_github::this_target();
+    let asset = asset_for(target).ok_or_else(|| anyhow::anyhow!("Cloudflare builds no cloudflared for this CPU ({target})"))?;
+    let work = host::path("/usr/lib/tapkvm/.cloudflared-work");
+    let _ = std::fs::remove_dir_all(&work);
+    std::fs::create_dir_all(&work)?;
+    let r = update_in(&work, asset, have).await;
+    let _ = std::fs::remove_dir_all(&work);
+    r
+}
+
+async fn update_in(work: &std::path::Path, asset: &str, have: Option<String>) -> Res {
+    let meta = work.join("latest.json");
+    curl(LATEST, &meta, 2_000_000, 30).await?;
+    let release: Value = serde_json::from_slice(&std::fs::read(&meta)?).map_err(|_| anyhow::anyhow!("GitHub's answer was not JSON"))?;
+    let p = pick(&release, asset).map_err(anyhow::Error::msg)?;
+    if have.as_deref() == Some(p.version.as_str()) {
+        return Ok(json!({ "message": format!("cloudflared {} is the newest release", p.version), "version": p.version }));
+    }
+    let new = work.join("cloudflared");
+    curl(&p.url, &new, MAX_BYTES, 900).await?;
+    let got = hex(&sha2::Sha256::digest(std::fs::read(&new)?));
+    anyhow::ensure!(got == p.sha256, "the cloudflared {} download does not match its checksum: not installed", p.version);
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755))?;
+    let out = host::output(&new.to_string_lossy(), &["--version"], Some(30)).await;
+    let runs = out.as_ref().is_some_and(|o| o.ok && version_of(&o.stdout).as_deref() == Some(p.version.as_str()));
+    anyhow::ensure!(runs, "the new cloudflared {} does not run on this device: not installed", p.version);
+    let (bin, prev) = (host::path(BIN), host::path(PREV));
+    std::fs::create_dir_all(bin.parent().unwrap_or(std::path::Path::new("/")))?;
+    if bin.exists() {
+        std::fs::rename(&bin, &prev)?;
+    }
+    // Same filesystem as `bin` (work is beside it): the swap is a rename.
+    std::fs::rename(&new, &bin)?;
+    let was = have.clone().unwrap_or_else(|| "none".into());
+    if active().await && !restart_and_wait().await {
+        if prev.exists() {
+            std::fs::rename(&prev, &bin)?;
+            let _ = restart_and_wait().await;
+        }
+        anyhow::bail!("cloudflared {} did not connect to Cloudflare within a minute: {was} is back", p.version);
+    }
+    Ok(json!({ "message": format!("cloudflared {} installed (was {was})", p.version), "version": p.version, "updated": true }))
+}
+
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+async fn ensure_user() -> anyhow::Result<()> {
+    if sh("getent", &["passwd", USER], 20).await.is_ok() {
+        return Ok(());
+    }
+    let nologin = ["/usr/sbin/nologin", "/sbin/nologin"].into_iter().find(|p| host::path(p).exists()).unwrap_or("/bin/false");
+    sh("useradd", &["--system", "--no-create-home", "--home-dir", "/nonexistent", "--shell", nologin, "--user-group", USER], 60)
+        .await
+        .map(drop)
+}
+
+/// Write `text` to `path` (root:tapkvm-tunnel, `mode`), replacing it in one step.
+async fn write_for_tunnel(path: &str, text: &str, mode: u32) -> anyhow::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let p = host::path(path);
+    let tmp = p.with_extension("new");
+    std::fs::write(&tmp, text)?;
+    std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(mode))?;
+    sh("chown", &[&format!("root:{USER}"), &tmp.to_string_lossy()], 20).await?;
+    std::fs::rename(&tmp, &p)?;
+    Ok(())
+}
+
+/// Turn remote access on with `token`.
+pub async fn on(token: &Token) -> Res {
+    valid_token(&token.0).map_err(anyhow::Error::msg)?;
+    let target = crate::update_github::this_target();
+    anyhow::ensure!(
+        asset_for(target).is_some(),
+        "remote access needs cloudflared, which Cloudflare does not build for this CPU ({target})"
+    );
+    ensure_user().await?;
+    let dir = host::path(DIR);
+    std::fs::create_dir_all(&dir)?;
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o750))?;
+    }
+    sh("chown", &[&format!("root:{USER}"), &dir.to_string_lossy()], 20).await?;
+    write_for_tunnel(TOKEN, &format!("{}\n", token.0.trim()), 0o640).await?;
+    write_for_tunnel(RESOLV, RESOLV_TEXT, 0o644).await?;
+    let installed = if installed_version().await.is_none() { Some(update(false).await?) } else { None };
+    let unit = host::path(UNIT_FILE);
+    std::fs::create_dir_all(unit.parent().unwrap_or(std::path::Path::new("/")))?;
+    std::fs::write(&unit, UNIT_TEXT)?;
+    sh("systemctl", &["daemon-reload"], 60).await?;
+    sh("systemctl", &["enable", UNIT], 60).await?;
+    let up = restart_and_wait().await;
+    Ok(json!({
+        "connected": up,
+        "version": installed_version().await,
+        "installed": installed.and_then(|v| v["message"].as_str().map(str::to_string)),
+        "message": if up { "the tunnel is connected to Cloudflare" } else { "the tunnel did not connect within a minute: see its status" },
+    }))
+}
+
+/// Turn remote access off: the unit stops and is removed with the token.
+pub async fn off() -> Res {
+    let _ = sh("systemctl", &["disable", "--now", UNIT], 60).await;
+    for f in [UNIT_FILE, TOKEN, RESOLV] {
+        let _ = std::fs::remove_file(host::path(f));
+    }
+    let _ = sh("systemctl", &["daemon-reload"], 60).await;
+    Ok(json!({ "message": "remote access is off; the token is deleted" }))
+}
+
+/// What the admin page shows: running, connected, the version, the last log lines.
+pub async fn status() -> Res {
+    let log = sh("journalctl", &["-u", UNIT, "-n", "40", "-o", "cat", "--no-pager"], 20).await.unwrap_or_default();
+    let tail: Vec<&str> = log.lines().rev().take(8).collect::<Vec<_>>().into_iter().rev().collect();
+    Ok(json!({
+        "available": asset_for(crate::update_github::this_target()).is_some(),
+        "configured": host::path(TOKEN).exists(),
+        "running": active().await,
+        "connected": active().await && connected(&log),
+        "version": installed_version().await,
+        "log": tail,
+    }))
+}
+
+#[cfg(test)]
+#[path = "tests/netd_tunnel.rs"]
+mod tests;

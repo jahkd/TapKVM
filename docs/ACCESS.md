@@ -192,6 +192,9 @@ grant a permission they don't hold or act on a more powerful account (D60).
 | POST | `/api/tls/ciphers` | security.manage | yes |  | `tls_ciphers_set` |
 | GET | `/api/tools` | dashboard.view |  |  | `tools_get` |
 | POST | `/api/tools/remove` | security.manage, system.manage | yes |  | `tool_remove` |
+| GET | `/api/tunnel` | settings.view, security.manage | for some changes |  | `tunnel_get` |
+| POST | `/api/tunnel` | security.manage | yes |  | `tunnel_set` |
+| POST | `/api/tunnel/update` | security.manage | yes |  | `tunnel_update` |
 | GET | `/api/update` | settings.view, system.manage | for some changes |  | `update_status` |
 | POST | `/api/update` | system.manage | yes |  | `update_apply` |
 | GET | `/api/update/github` | settings.view, system.manage | for some changes |  | `update_github_check` |

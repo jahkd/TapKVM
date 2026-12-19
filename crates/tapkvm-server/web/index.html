@@ -66,7 +66,7 @@
       <a href="#compliance" data-tab="compliance"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 3v6c0 4.5-3.2 7.8-8 9-4.8-1.2-8-4.5-8-9V6z"/><path d="M9 12l2.2 2.200L15.2 10"/></svg><span>Security checks</span></a>
       <div class="subnav" data-for="compliance"><a href="#compliance/checks" data-sub="checks" data-desc="What is set up safely on this device, and one-click fixes for what isn't.">Checks</a><a href="#compliance/lynis" data-sub="lynis" data-desc="The Lynis security scanner: version, scans, reports and accepted risks.">Lynis</a><a href="#compliance/fail2ban" data-sub="fail2ban" data-desc="fail2ban: addresses banned after repeated failed SSH logins, and the limits.">Fail2ban</a></div>
       <a href="#settings" data-tab="settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg><span>Settings</span></a>
-      <div class="subnav" data-for="settings"><a href="#settings/security" data-sub="security" data-desc="Sign-in, the authenticator, session limits and stream encryption.">Security</a><a href="#settings/video" data-sub="video" data-desc="What the HDMI source is asked to send, picture quality and sound.">Video &amp; audio</a><a href="#settings/remote" data-sub="remote" data-desc="Control the HDMI source: keyboard and mouse, Remote Desktop, serial console, power and virtual media.">Remote control</a><a href="#settings/network" data-sub="network" data-desc="Wi-Fi, the setup hotspot and the firewall.">Network</a><a href="#settings/integrations" data-sub="integrations" data-desc="Alerts, log forwarding and Home Assistant.">Integrations</a><a href="#settings/device" data-sub="device" data-desc="The clock, and what is kept in memory or written to disk.">Device</a></div>
+      <div class="subnav" data-for="settings"><a href="#settings/security" data-sub="security" data-desc="Sign-in, the authenticator, session limits and stream encryption.">Security</a><a href="#settings/video" data-sub="video" data-desc="What the HDMI source is asked to send, picture quality and sound.">Video &amp; audio</a><a href="#settings/remote" data-sub="remote" data-desc="Control the HDMI source: keyboard and mouse, Remote Desktop, serial console, power and virtual media.">Remote control</a><a href="#settings/network" data-sub="network" data-desc="Wi-Fi, the setup hotspot, the firewall and remote access.">Network</a><a href="#settings/integrations" data-sub="integrations" data-desc="Alerts, log forwarding and Home Assistant.">Integrations</a><a href="#settings/device" data-sub="device" data-desc="The clock, and what is kept in memory or written to disk.">Device</a></div>
     </nav>
     <button class="sidebar-link" type="button" id="btn-theme" title="Light, dark, or the same as this device">Theme: automatic</button>
     <button class="sidebar-link sm:hidden" type="button" id="btn-pw2">Change password</button>
@@ -1015,6 +1015,17 @@
             <button class="btn btn-sm" type="submit">Open this port</button>
           </form>
           <div class="row mt-3"><button class="btn btn-primary hidden" type="button" id="fw-toggle"></button><span class="muted small" id="fw-hint"></span></div>
+        </div>
+        <div data-sub="network" class="card wide hidden" id="rt-card">
+          <div class="row"><h2 class="!m-0">Remote access</h2><span class="flex-1"></span><span class="small" id="rt-state"></span></div>
+          <p class="muted small mt-1">The TapKVM apps can reach this device from the internet through your Cloudflare tunnel, encrypted end to end. <button type="button" class="hint-btn" data-hint="hd-48" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-48">Cloudflare carries only data it can't read: the apps' encryption ends on this device. This admin page stays on the local network. cloudflared runs locked down and can reach nothing on your network. How to set up the tunnel in Cloudflare: REMOTE-ACCESS.md in the documentation.</div>
+          <form id="rt-form" class="row mt-3" novalidate>
+            <input class="field flex-1 min-w-40 font-mono" name="host" id="rt-host" placeholder="Hostname, e.g. kvm.example.com" aria-label="The tunnel's hostname" maxlength="253" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false">
+            <input class="field flex-1 min-w-40 font-mono" name="token" id="rt-token" type="password" placeholder="The tunnel's token from Cloudflare" aria-label="The tunnel's token" maxlength="4096" autocomplete="one-time-code">
+            <button class="btn btn-primary" type="submit" id="rt-on">Turn on</button>
+          </form>
+          <div class="row mt-3"><button class="btn hidden" type="button" id="rt-off">Turn remote access off</button><button class="btn hidden" type="button" id="rt-update">Update cloudflared now</button><span class="muted small" id="rt-hint"></span></div>
+          <pre class="small hidden mt-2" id="rt-log"></pre>
         </div>
         <div data-sub="network" class="card">
           <h2>Setup hotspot</h2>

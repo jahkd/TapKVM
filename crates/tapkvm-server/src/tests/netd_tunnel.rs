@@ -1,0 +1,249 @@
+//! cloudflared in the root helper (D159), against a scripted machine: GitHub's
+//! answers, the downloads, systemctl and the tunnel's log are the script's.
+
+use super::*;
+use crate::netd_tools::host::script::{Script, get, machine, put};
+use std::sync::Arc;
+
+const ASSET: &str = "cloudflared-linux-amd64";
+
+fn sha(b: &[u8]) -> String {
+    hex(&sha2::Sha256::digest(b))
+}
+
+/// GitHub's answer for a release whose `ASSET` is `bin`; `notes` overrides the release notes' checksum.
+fn release(version: &str, bin: &[u8], notes: Option<&str>) -> Value {
+    let s = sha(bin);
+    json!({
+        "tag_name": version,
+        "body": format!("SHA256 Checksums:\n```\ncloudflared-linux-arm64: {}\n{ASSET}: {}\n```\n", "ab".repeat(32), notes.unwrap_or(&s)),
+        "assets": [
+            { "name": "cloudflared-linux-arm64", "browser_download_url": format!("{DOWNLOADS}{version}/cloudflared-linux-arm64"), "digest": format!("sha256:{}", "ab".repeat(32)) },
+            { "name": ASSET, "browser_download_url": format!("{DOWNLOADS}{version}/{ASSET}"), "digest": format!("sha256:{s}") },
+        ]
+    })
+}
+
+/// A "binary" whose --version the script answers from its contents.
+fn bin(version: &str) -> Vec<u8> {
+    format!("cloudflared version {version} (built 2026-12-17)").into_bytes()
+}
+
+#[test]
+fn every_cpu_gets_its_own_build() {
+    assert_eq!(asset_for("x86_64-unknown-linux-musl"), Some("cloudflared-linux-amd64"));
+    assert_eq!(asset_for("aarch64-unknown-linux-musl"), Some("cloudflared-linux-arm64"));
+    assert_eq!(asset_for("armv7-unknown-linux-musleabihf"), Some("cloudflared-linux-armhf"));
+    // The Pi Zero W: the armhf build needs ARMv7 and would crash.
+    assert_eq!(asset_for("arm-unknown-linux-musleabihf"), Some("cloudflared-linux-arm"));
+    assert_eq!(asset_for("riscv64gc-unknown-linux-musl"), None);
+}
+
+/// Taken only from Cloudflare's release URL, with GitHub's digest and the notes' checksum the same.
+#[test]
+fn a_release_file_is_taken_only_when_its_checksums_agree() {
+    let b = bin("2026.12.2");
+    let p = pick(&release("2026.12.2", &b, None), ASSET).unwrap();
+    assert_eq!((p.version.as_str(), p.sha256.clone()), ("2026.12.2", sha(&b)));
+    assert_eq!(p.url, format!("{DOWNLOADS}2026.12.2/{ASSET}"));
+    let other = "cd".repeat(32);
+    assert!(pick(&release("2026.12.2", &b, Some(&other)), ASSET).unwrap_err().contains("differ"));
+    assert!(pick(&release("2026.12.2", &b, Some("")), ASSET).unwrap_err().contains("no checksum"));
+    let mut r = release("2026.12.2", &b, None);
+    r["assets"][1]["browser_download_url"] = json!("https://evil.example/cloudflared");
+    assert!(pick(&r, ASSET).unwrap_err().contains("not downloaded from Cloudflare"));
+    let mut r = release("2026.12.2", &b, None);
+    r["assets"][1]["digest"] = json!(null);
+    assert!(pick(&r, ASSET).unwrap_err().contains("no checksum"));
+    for tag in ["", "v2026.12.2", "2026.12.2; rm -rf /", "../x"] {
+        let mut r = release("2026.12.2", &b, None);
+        r["tag_name"] = json!(tag);
+        assert!(pick(&r, ASSET).unwrap_err().contains("not a cloudflared version"), "{tag:?}");
+    }
+    assert!(pick(&release("2026.12.2", &b, None), "cloudflared-linux-arm").unwrap_err().contains("has no"));
+}
+
+#[test]
+fn tokens_are_checked_and_never_printed() {
+    use base64::Engine;
+    let t = base64::engine::general_purpose::STANDARD
+        .encode(r#"{"a":"0123456789abcdef","t":"5c1a2b3c-0000-4000-8000-1234567890ab","s":"c2VjcmV0c2VjcmV0c2VjcmV0"}"#);
+    assert_eq!(valid_token(&t), Ok(()));
+    assert_eq!(valid_token(t.trim_end_matches('=')), Ok(()));
+    let missing =
+        base64::engine::general_purpose::STANDARD.encode(r#"{"a":"0123456789abcdef","t":"5c1a2b3c-0000-4000-8000-1234567890ab"}"#);
+    for bad in ["", "short", &missing, &format!("{t} --url http://192.168.1.1"), &"A".repeat(5000), "cloudflared service install eyJhIjoi"]
+    {
+        assert!(valid_token(bad).is_err(), "{bad:.40}");
+    }
+    assert_eq!(format!("{:?}", Token(t.clone())), "[hidden]");
+    assert!(!format!("{:?}", crate::netctl::NetdRequest::Tunnel { action: "on".into(), token: Some(Token(t.clone())) }).contains(&t));
+}
+
+#[test]
+fn versions_and_connections_are_read_from_cloudflared() {
+    assert_eq!(version_of("cloudflared version 2026.12.2 (built 2026-12-17-17:19 UTC)").as_deref(), Some("2026.12.2"));
+    assert_eq!(version_of("something else"), None);
+    assert_eq!(version_of("cloudflared version $(reboot)"), None);
+    assert!(connected("INF Starting tunnel\nINF Registered tunnel connection connIndex=0 location=fra08 protocol=quic\n"));
+    assert!(!connected("ERR Provided Tunnel token is not valid.\n"));
+}
+
+/// Answers `<root>/…/cloudflared --version` from the file's contents (a missing
+/// file fails, as a missing program would); everything else goes to the script.
+struct Machine {
+    root: std::path::PathBuf,
+    script: Arc<Script>,
+}
+
+impl crate::netd::nm::CommandRunner for Machine {
+    fn run<'a>(&'a self, prog: &'a str, args: &'a [&'a str], t: u64) -> futures_util::future::BoxFuture<'a, anyhow::Result<String>> {
+        if prog.starts_with(&*self.root.to_string_lossy()) && args == ["--version"] {
+            let r = std::fs::read_to_string(prog).map_err(|e| anyhow::anyhow!("{prog}: {e}"));
+            return Box::pin(async move { r });
+        }
+        self.script.run(prog, args, t)
+    }
+}
+
+/// A machine where GitHub serves `release` and the download is `served`; the tunnel
+/// is running when `running`, and its log shows a connection when `connects`.
+fn machine_for(
+    name: &str,
+    release: Value,
+    served: Vec<u8>,
+    running: bool,
+    connects: bool,
+) -> (crate::netd_tools::host::Fake, Arc<Script>, std::path::PathBuf) {
+    let rel = release.to_string();
+    let s = Script::new()
+        .on_fn("curl", move |a| {
+            let out = a.iter().position(|x| *x == "-o").map(|i| a[i + 1]).unwrap();
+            let url = *a.last().unwrap();
+            let body: Vec<u8> = if url == LATEST { rel.clone().into_bytes() } else { served.clone() };
+            std::fs::write(out, body).map(|_| String::new()).map_err(|e| e.to_string())
+        })
+        .on("systemctl is-active", if running { Ok("") } else { Err("inactive") })
+        .on("journalctl", if connects { Ok("INF Registered tunnel connection connIndex=0\n") } else { Ok("ERR failed to dial\n") })
+        .on("getent passwd", Err("no such user"))
+        .on("useradd", Ok(""))
+        .on("chown", Ok(""))
+        .on("systemctl", Ok(""));
+    let (mut f, s, root) = machine(name, s);
+    f.runner = Arc::new(Machine { root: root.clone(), script: s.clone() });
+    (f, s, root)
+}
+
+fn installed(root: &std::path::Path) -> String {
+    get(root, BIN)
+}
+
+/// First time: the newest release for this CPU is downloaded, checked and installed.
+#[tokio::test]
+async fn cloudflared_is_installed_from_the_latest_release() {
+    let new = bin("2026.12.2");
+    let (f, s, root) = machine_for("tunnel-install", release("2026.12.2", &new, None), new.clone(), false, true);
+    let r = crate::netd_tools::host::with(f, update(false)).await.unwrap();
+    assert_eq!(r["message"], "cloudflared 2026.12.2 installed (was none)");
+    assert_eq!(installed(&root).as_bytes(), new.as_slice());
+    assert!(s.ran("curl -fsSL --proto =https --proto-redir =https --tlsv1.2"));
+    assert!(!s.ran("systemctl restart"), "nothing to restart: the tunnel is off");
+}
+
+/// Up to date: nothing downloaded but GitHub's answer.
+#[tokio::test]
+async fn an_up_to_date_cloudflared_is_left_alone() {
+    let cur = bin("2026.12.2");
+    let (f, s, root) = machine_for("tunnel-current", release("2026.12.2", &cur, None), cur.clone(), true, true);
+    put(&root, BIN, &String::from_utf8(cur).unwrap());
+    put(&root, TOKEN, "t");
+    let r = crate::netd_tools::host::with(f, update(true)).await.unwrap();
+    assert!(r["message"].as_str().unwrap().contains("is the newest release"), "{r}");
+    assert_eq!(s.calls().iter().filter(|c| c.starts_with("curl")).count(), 1);
+}
+
+/// The daily job does nothing where remote access was never turned on.
+#[tokio::test]
+async fn the_job_skips_a_box_without_remote_access() {
+    let new = bin("2026.12.2");
+    let (f, s, _root) = machine_for("tunnel-off", release("2026.12.2", &new, None), new, false, true);
+    let r = crate::netd_tools::host::with(f, update(true)).await.unwrap();
+    assert!(r["message"].as_str().unwrap().contains("remote access is off"));
+    assert!(!s.ran("curl"));
+}
+
+/// A download that does not match its checksum is not installed; the old binary stays.
+#[tokio::test]
+async fn a_download_with_another_checksum_is_refused() {
+    let (old, new) = (bin("2026.11.1"), bin("2026.12.2"));
+    let (f, _s, root) = machine_for("tunnel-badsum", release("2026.12.2", &new, None), b"tampered".to_vec(), true, true);
+    put(&root, BIN, &String::from_utf8(old.clone()).unwrap());
+    put(&root, TOKEN, "t");
+    let e = crate::netd_tools::host::with(f, update(true)).await.unwrap_err().to_string();
+    assert!(e.contains("does not match its checksum"), "{e}");
+    assert_eq!(installed(&root).as_bytes(), old.as_slice());
+}
+
+/// The running tunnel gets the new binary; when it does not connect within the
+/// wait, the previous binary is put back and the error says so.
+#[tokio::test]
+async fn an_update_that_does_not_connect_is_rolled_back() {
+    let (old, new) = (bin("2026.11.1"), bin("2026.12.2"));
+    let (f, s, root) = machine_for("tunnel-rollback", release("2026.12.2", &new, None), new.clone(), true, false);
+    put(&root, BIN, &String::from_utf8(old.clone()).unwrap());
+    put(&root, TOKEN, "t");
+    let e = crate::netd_tools::host::with(f, update(true)).await.unwrap_err().to_string();
+    assert!(e.contains("did not connect") && e.contains("2026.11.1 is back"), "{e}");
+    assert_eq!(installed(&root).as_bytes(), old.as_slice());
+    assert_eq!(s.calls().iter().filter(|c| c.starts_with("systemctl restart tapkvm-tunnel")).count(), 2);
+    // And one that connects stays.
+    let (f, _s, root) = machine_for("tunnel-update-ok", release("2026.12.2", &new, None), new.clone(), true, true);
+    put(&root, BIN, &String::from_utf8(old).unwrap());
+    put(&root, TOKEN, "t");
+    let r = crate::netd_tools::host::with(f, update(true)).await.unwrap();
+    assert_eq!(r["message"], "cloudflared 2026.12.2 installed (was 2026.11.1)");
+    assert_eq!(installed(&root).as_bytes(), new.as_slice());
+}
+
+/// On: the user, the token (0640), resolv.conf, cloudflared, the unit, started; the
+/// token appears in no command line. Off: the unit, token and resolv.conf are gone.
+#[tokio::test]
+async fn on_and_off() {
+    use base64::Engine;
+    use std::os::unix::fs::PermissionsExt;
+    let t = base64::engine::general_purpose::STANDARD
+        .encode(r#"{"a":"0123456789abcdef","t":"5c1a2b3c-0000-4000-8000-1234567890ab","s":"c2VjcmV0c2VjcmV0c2VjcmV0"}"#);
+    let new = bin("2026.12.2");
+    let (f, s, root) = machine_for("tunnel-on", release("2026.12.2", &new, None), new.clone(), true, true);
+    let r = crate::netd_tools::host::with(f.clone(), on(&Token(t.clone()))).await.unwrap();
+    assert_eq!(r["connected"], true, "{r}");
+    assert_eq!(get(&root, TOKEN), format!("{t}\n"));
+    let mode = |p: &str| std::fs::metadata(root.join(p.trim_start_matches('/'))).unwrap().permissions().mode() & 0o777;
+    assert_eq!((mode(DIR), mode(TOKEN), mode(RESOLV)), (0o750, 0o640, 0o644));
+    assert!(get(&root, RESOLV).contains("nameserver 1.1.1.1"));
+    assert_eq!(get(&root, UNIT_FILE), UNIT_TEXT);
+    assert_eq!(installed(&root).as_bytes(), new.as_slice());
+    for want in [
+        "useradd --system",
+        "chown root:tapkvm-tunnel",
+        "systemctl daemon-reload",
+        "systemctl enable tapkvm-tunnel.service",
+        "systemctl restart tapkvm-tunnel.service",
+    ] {
+        assert!(s.ran(want), "{want}: {:?}", s.calls());
+    }
+    assert!(!s.calls().iter().any(|c| c.contains(&t)), "the token is never on a command line");
+    assert!(
+        crate::netd_tools::host::with(f.clone(), on(&Token("not a token".into())))
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("not a tunnel token")
+    );
+    crate::netd_tools::host::with(f, off()).await.unwrap();
+    for gone in [UNIT_FILE, TOKEN, RESOLV] {
+        assert!(!root.join(gone.trim_start_matches('/')).exists(), "{gone}");
+    }
+    assert!(s.ran("systemctl disable --now tapkvm-tunnel.service"));
+    assert_eq!(installed(&root).as_bytes(), new.as_slice(), "cloudflared stays for next time");
+}

@@ -17,7 +17,7 @@
 #                               # one), the installer's package step, the whole installer with systemd running
 #                               # (scripts/test-systemd-install.sh, D156); the Linux client on older systems,
 #                               # ARM under qemu (scripts/test-client-floor.sh, D153); the ARM packages under
-#                               # qemu (scripts/test-arm-packages.sh, D156). Needs Docker; run before tagging a release
+#                               # qemu (scripts/test-arm-packages.sh, D156); what cloudflared can reach (scripts/test-tunnel-unit.sh, D159). Needs Docker; run before tagging a release
 #                               # (docs/RELEASING.md).
 #   scripts/check.sh --jobs N   # how many stages and test binaries at once (default: automatic, about 90% of
 #                               # this machine, scripts/lib/load.sh); --jobs 1 runs everything one after another
@@ -231,6 +231,7 @@ st_e2e() {
 # This commit's packages, built by the stage (D146), not a release folder of the same version.
 st_client_floor() { scripts/test-client-floor.sh --pkgs build; }
 st_arm_pkgs() { scripts/test-arm-packages.sh --pkgs build; }
+st_tunnel_unit() { scripts/test-tunnel-unit.sh; }
 st_distros() { TAPKVM_CPU_LIMIT=$LOAD_SLOT_THREADS TAPKVM_LOAD_NESTED=1 scripts/test-distros.sh --pkgs build --jobs "$LOAD_JOBS" --max-load 1; }
 
 # Which stages this mode runs, in the order the summary lists them, and their titles.
@@ -272,6 +273,7 @@ if [ "$DISTROS" = 1 ]; then
   add distros "supported distributions in containers (scripts/test-distros.sh)"
   add client_floor "the Linux client on older systems, ARM under qemu (scripts/test-client-floor.sh, D153)"
   add arm_pkgs "the ARM server and client packages and the Raspberry Pi OS profile, under qemu (scripts/test-arm-packages.sh, D156)"
+  add tunnel_unit "what cloudflared can reach under its locked-down unit, in a systemd container (scripts/test-tunnel-unit.sh, D159)"
 fi
 
 # One heavy lane (cargo, Docker: rust, deny, e2e, uninstall, distros, one after

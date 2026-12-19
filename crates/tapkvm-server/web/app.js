@@ -875,11 +875,57 @@ async function fwApply(enabled, rules) {
   await post("/api/firewall", { enabled, rules });
   toast((await fwConfirm()) ? "Firewall updated" : "This page lost the device after the change; it is undone within a minute.");
   loadFirewall();
+  loadTunnel();
 }
 on("#fw-toggle", "click", guard(async () => {
   if (!fwState) return;
   if (fwState.enabled && !await confirmDialog("Turn the firewall off? Every listening port on this device becomes reachable on the network.", { title: "Turn off the firewall", action: "Turn off", danger: true, check: true })) return;
   await fwApply(!fwState.enabled, fwState.custom);
+}));
+// ================================================================ remote access (D159)
+let rtState = null;
+async function loadTunnel() {
+  let r;
+  try { r = await rawApi("/api/tunnel"); } catch (e) { if (!noPermission(e)) throw e; $("#rt-card").classList.add("hidden"); return; }
+  rtState = r;
+  $("#rt-card").classList.remove("hidden");
+  const h = r.helper || {};
+  $("#rt-state").innerHTML = !r.helper ? '<span class="chip">root helper not running</span>'
+    : h.available === false ? '<span class="chip">not available on this CPU</span>'
+    : !r.enabled ? '<span class="chip">off</span>'
+    : h.connected ? `<span class="chip ok">connected</span> <span class="muted">cloudflared ${esc(h.version || "")}</span>`
+    : h.running ? '<span class="chip warn">connecting</span>' : '<span class="chip warn">not running</span>';
+  if (r.host) $("#rt-host").value = r.host;
+  $("#rt-form").classList.toggle("hidden", !!r.enabled || h.available === false);
+  $("#rt-off").classList.toggle("hidden", !r.enabled);
+  $("#rt-update").classList.toggle("hidden", !r.enabled);
+  $("#rt-hint").textContent = r.enabled ? `The apps use ${r.host} when they can't reach this device on the local network.` : "";
+  const log = (h.log || []).join("\n");
+  $("#rt-log").textContent = log;
+  $("#rt-log").classList.toggle("hidden", !r.enabled || !log);
+}
+bindForm("#rt-form", async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  await ensureElevated();
+  const r = await post("/api/tunnel", { enabled: true, host: f.host.value.trim(), token: f.token.value.trim() });
+  f.token.value = "";
+  toast(r.connected ? "Remote access is on: the tunnel is connected" : "Remote access is on; the tunnel has not connected yet");
+  loadTunnel();
+});
+on("#rt-off", "click", guard(async () => {
+  if (!rtState) return;
+  if (!await confirmDialog("Turn remote access off? The apps can then reach this device only on the local network, and the tunnel's token is deleted from it.", { title: "Turn off remote access", action: "Turn off", danger: true })) return;
+  await ensureElevated();
+  await post("/api/tunnel", { enabled: false });
+  toast("Remote access is off");
+  loadTunnel();
+}));
+on("#rt-update", "click", guard(async () => {
+  await ensureElevated();
+  const r = await post("/api/tunnel/update", {});
+  toast(r.message || "Done");
+  loadTunnel();
 }));
 // The user name a client name becomes, as it is typed (item 16 F7; pure.js clientUsername).
 on("#ac-name", "input", () => {
@@ -2484,6 +2530,7 @@ async function loadKvm() {
   loadMedia();
   loadPower();
   loadFirewall();
+  loadTunnel();
   loadConsole().catch(() => {});
   $("#kvm-card-status").innerHTML = !r.enabled ? '<span class="muted">off</span>'
     : r.available ? `<span class="chip ok">ready</span>${r.note ? ` <span class="chip warn">${esc(r.note)}</span>` : ""}${r.controller ? ` · ${esc(r.controller.user)} is controlling (${esc(fmtDur(r.controller.since_s))})` : ""}`

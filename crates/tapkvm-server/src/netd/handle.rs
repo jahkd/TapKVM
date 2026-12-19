@@ -255,6 +255,13 @@ impl Netd {
                 NetdResponse::ok(json!({ "reapplied": crate::netd_hardening::reapply_drifted(&ids).await }))
             }
             NetdRequest::LynisUpdate => admin::respond(crate::netd_lynis::update(false).await.map(|m| json!({ "message": m }))),
+            NetdRequest::Tunnel { action, token } => admin::respond(match (action.as_str(), token) {
+                ("on", Some(t)) => crate::netd_tunnel::on(&t).await,
+                ("off", _) => crate::netd_tunnel::off().await,
+                ("status", _) => crate::netd_tunnel::status().await,
+                ("update", _) => crate::netd_tunnel::update(true).await,
+                _ => Err(anyhow::anyhow!("unknown tunnel action")),
+            }),
             NetdRequest::LynisDelete { id } => admin::respond(crate::netd_compliance::lynis_delete(id)),
             NetdRequest::UsbList => admin::respond(crate::netd_usb::list().await),
             NetdRequest::UsbAdd { uuid } => admin::respond(crate::netd_usb::add(&uuid).await),

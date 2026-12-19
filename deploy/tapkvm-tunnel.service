@@ -1,0 +1,70 @@
+# TapKVM remote access: Cloudflare's tunnel, end to end encrypted (docs/REMOTE-ACCESS.md, D159).
+# Written by the root helper (netd_tunnel.rs, which embeds this file) when the admin turns
+# remote access on, with the token and resolv.conf beside it in /etc/tapkvm-tunnel; removed
+# with them when it is turned off. Nothing of it is on a box that never used it.
+#
+# What cloudflared can reach: Cloudflare's edge on the internet, and the box's tunnel
+# socket (bound in read-only as /run/tapkvm-e2e). Every loopback and private address is
+# denied (IPAddressDeny), so neither the box's other ports nor any device on the network
+# is in reach, whatever the tunnel's routes at Cloudflare say. DNS goes to Cloudflare's
+# public resolvers (deploy/tunnel-resolv.conf), not to the router. scripts/test-tunnel-unit.sh
+# checks all of it in a systemd container.
+[Unit]
+Description=TapKVM remote access (Cloudflare tunnel, end to end encrypted)
+Documentation=file:///usr/local/share/doc/tapkvm/REMOTE-ACCESS.md
+After=network-online.target tapkvm-server.service
+Wants=network-online.target
+# The socket lives in the server's runtime folder: restart with it.
+PartOf=tapkvm-server.service
+ConditionPathExists=/etc/tapkvm-tunnel/token
+ConditionPathExists=/usr/lib/tapkvm/cloudflared
+
+[Service]
+# Its own system user (made by the root helper when remote access is turned on): only it
+# can read the token (/etc/tapkvm-tunnel: root:tapkvm-tunnel 0750, the token 0640), and
+# /etc/tapkvm is hidden from it.
+User=tapkvm-tunnel
+Group=tapkvm-tunnel
+# Updates come from the box's daily job, never from cloudflared itself (its binary is read-only).
+ExecStart=/usr/lib/tapkvm/cloudflared --no-autoupdate tunnel --edge-ip-version auto run --token-file /etc/tapkvm-tunnel/token
+Restart=on-failure
+RestartSec=10
+MemoryMax=160M
+TasksMax=64
+
+BindReadOnlyPaths=/run/tapkvm-server/e2e:/run/tapkvm-e2e
+BindReadOnlyPaths=/etc/tapkvm-tunnel/resolv.conf:/etc/resolv.conf
+InaccessiblePaths=-/etc/tapkvm -/var/lib/tapkvm -/run/tapkvm -/run/tapkvm-server -/run/dbus -/home -/root
+IPAddressDeny=localhost link-local multicast 0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 172.16.0.0/12 192.0.0.0/24 192.168.0.0/16 198.18.0.0/15 240.0.0.0/4 ::/128 fc00::/7 fec0::/10
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+
+CapabilityBoundingSet=
+AmbientCapabilities=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateIPC=yes
+ProtectHostname=yes
+ProtectClock=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
