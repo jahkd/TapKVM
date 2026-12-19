@@ -334,7 +334,7 @@ impl Mock {
     /// QR codes read: the first pairing code is used; `none` says so when there was no code at all.
     fn codes_seen(&mut self, codes: &[String], none: Option<&str>, now: f64) {
         if let Some(l) = codes.iter().find_map(|c| pairing::parse(c).ok()) {
-            return self.start_pairing(l);
+            return self.start_pairing(l, now);
         }
         let note = match codes.first() {
             Some(c) => pairing::parse(c).unwrap_err(),
@@ -349,7 +349,7 @@ impl Mock {
     /// A pairing link (opened, pasted or read): pair, or say what is wrong with it.
     fn code_seen(&mut self, text: &str, now: f64) {
         match pairing::parse(text) {
-            Ok(l) => self.start_pairing(l),
+            Ok(l) => self.start_pairing(l, now),
             Err(e) => self.tell(e, now),
         }
     }
@@ -363,10 +363,28 @@ impl Mock {
         }
     }
 
-    fn start_pairing(&mut self, l: pairing::PairLink) {
+    fn start_pairing(&mut self, l: pairing::PairLink, now: f64) {
+        // A link can come from any app or page: it never re-pins a box this phone already
+        // trusts (the desktop warns when a box's certificate changes).
+        if let Some(r) = self.real.as_ref().filter(|r| same_box(&r.addr, &l.host))
+            && r.fp != l.fp
+        {
+            log::warn!("tapkvm-android: pairing code for {} names another certificate; refused", l.host);
+            let msg = format!("The certificate in this pairing code is not the one this phone trusts for {}: nothing was sent.", l.host);
+            return self.tell(msg, now);
+        }
         log::info!("tapkvm-android: pairing code for {}", l.host);
         self.pairing = Some((l, None));
         self.open(Sheet::Pair);
+    }
+
+    /// Another box (or the same one, with a new token) becomes the real one: the one open
+    /// is left first, as Disconnect, so control goes back and its stream ends.
+    fn set_real(&mut self, r: Real) {
+        if self.real.is_some() {
+            self.leave_box();
+        }
+        self.real = Some(r);
     }
 
     /// The stream of the box on the screen, when it is the real one.
@@ -1377,7 +1395,7 @@ impl Mock {
                         let n: &'static str = Box::leak(name.clone().into_boxed_str());
                         let a: &'static str = Box::leak(addr.clone().into_boxed_str());
                         self.boxes.push((n, a, Status::Offline, None));
-                        self.real = Some(Real {
+                        self.set_real(Real {
                             idx: self.boxes.len() - 1,
                             addr: addr.clone(),
                             fp: fp.clone(),
@@ -1582,7 +1600,7 @@ impl Mock {
 
     /// The box said yes: it is added (or updated) with its certificate pinned and the token kept in memory.
     fn paired(&mut self, l: &pairing::PairLink, done: pairing::Paired, now: f64) {
-        let idx = match self.real.as_ref().filter(|r| r.addr == l.host) {
+        let idx = match self.real.as_ref().filter(|r| same_box(&r.addr, &l.host)) {
             Some(r) => r.idx,
             None => {
                 let n: &'static str = Box::leak(done.name.clone().into_boxed_str());
@@ -1592,7 +1610,7 @@ impl Mock {
             }
         };
         self.boxes[idx].2 = Status::Online;
-        self.real = Some(Real {
+        self.set_real(Real {
             idx,
             addr: l.host.clone(),
             fp: l.fp.clone(),
@@ -1696,4 +1714,9 @@ fn fit(r: Rect, aspect: f32, mode: usize) -> Rect {
             Rect::from_center_size(r.center(), size)
         }
     }
+}
+
+/// Whether two addresses name the same box (`host` and `host:443`, any case).
+fn same_box(a: &str, b: &str) -> bool {
+    live::host_port(a).eq_ignore_ascii_case(&live::host_port(b))
 }

@@ -25,6 +25,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ### Fixed
 
+- **Android pairing:** a pairing link for a box the app already knows, naming another certificate, is refused before the code is sent (a link from any app could otherwise re-pin the box); pairing with another box leaves the open one first, so control goes back and its stream ends.
 - **The Android app is tested on the PC (D157):** its screens and stream build there too, so `cargo test --workspace` runs 52 tests: the stream end to end against the client's stand-in box, and the screens drawn at phone and tablet sizes, tapped by their labels (docs/ANDROID.md). They found and fixed:
   - addresses with `https://`, a port after an IPv6 address in brackets, or a bare IPv6 address were misread; the app now reads them as the desktop does (`tapkvm_proto::normalize_address`, moved there from the client);
   - after a lost packet the pictures were decoded against a missing one (smeared) and no keyframe was asked for; the frame rate stayed at its last value when pictures stopped;

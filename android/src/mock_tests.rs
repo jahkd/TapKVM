@@ -880,3 +880,42 @@ fn the_scanner_and_pairing_sheets_fit_every_screen() {
         }
     }
 }
+
+/// A pairing link for a box this phone already trusts, naming another certificate, is
+/// refused before the code is sent: a link from any app must not re-pin a box (as the
+/// desktop warns when a box's certificate changes).
+#[test]
+fn a_pairing_link_never_re_pins_a_known_box() {
+    let mut m = Mock::new(vec![]);
+    let mut ph = Phone::new(412.0, 915.0);
+    let (_stats, _rx) = with_real_box(&mut m);
+    ph.settle(&mut m);
+    for host in ["pi.lan", "pi.lan:443", "PI.LAN"] {
+        m.receive(Inbound::Link(pair_link(host, "123456", FP)), ph.t);
+        ph.settle(&mut m);
+        assert!(m.sheet != Some(Sheet::Pair) && m.pairing.is_none(), "{host}: no pairing started");
+        assert!(toast(&m).contains("not the one this phone trusts"), "{host}: {}", toast(&m));
+        assert_eq!(m.real.as_ref().unwrap().fp, "ab".repeat(32), "{host}: the pin is kept");
+    }
+    // The same certificate pairs as before (a new token for the same box).
+    m.receive(Inbound::Link(pair_link("pi.lan", "123456", &"ab".repeat(32))), ph.t);
+    assert!(m.sheet == Some(Sheet::Pair));
+}
+
+/// Pairing with another box while one is open leaves the open one first, as Disconnect:
+/// control is given back and its stream ends, never just dropped.
+#[test]
+fn pairing_another_box_leaves_the_open_one() {
+    let s = pair_box();
+    let mut m = Mock::new(vec![]);
+    let mut ph = Phone::new(412.0, 915.0);
+    let (stats, mut rx) = with_real_box(&mut m);
+    kvm(&stats, true, true);
+    ph.settle(&mut m);
+    m.receive(Inbound::Link(pair_link(&s.addr, "123456", &s.fingerprint)), ph.t);
+    ph.tap(&mut m, "Pair");
+    ph.until(&mut m, "the box's answer", |m, _| m.sheet.is_none());
+    assert_eq!(sent(&mut rx), [Control::KvmRelease], "control given back to the open box");
+    assert!(matches!(rx.try_recv(), Err(tokio::sync::mpsc::error::TryRecvError::Disconnected)), "its stream is closed");
+    assert!(m.screen == Screen::List && m.real.as_ref().unwrap().addr == s.addr);
+}
