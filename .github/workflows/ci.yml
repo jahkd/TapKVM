@@ -135,7 +135,7 @@ jobs:
           TAPKVM_CACHE="$RUNNER_TEMP/cache" scripts/test-distros.sh --steps unit --build-only
           # The set test-distros.sh runs from: the test binaries and the programs they run.
           tar -cf "$GITHUB_WORKSPACE/musl-tests.tar" -C "$RUNNER_TEMP/cache" musl-tests
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: musl-tests, path: musl-tests.tar }
 
   # D153: the Linux client is linked for glibc 2.17; it must install and run on
@@ -156,7 +156,7 @@ jobs:
           git fetch -q --tags origin "$GITHUB_SHA" "+refs/heads/*:refs/remotes/origin/*" || git fetch -q --tags origin "$GITHUB_REF"
           git checkout -q --detach "$GITHUB_SHA" 2>/dev/null || git checkout -q --detach FETCH_HEAD
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA" || { echo "checked out $(git rev-parse HEAD), not $GITHUB_SHA"; exit 1; }
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: { name: linux-and-pi, path: dist }
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
         with: { platforms: arm64,arm }
@@ -181,9 +181,9 @@ jobs:
           git fetch -q --tags origin "$GITHUB_SHA" "+refs/heads/*:refs/remotes/origin/*" || git fetch -q --tags origin "$GITHUB_REF"
           git checkout -q --detach "$GITHUB_SHA" 2>/dev/null || git checkout -q --detach FETCH_HEAD
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA" || { echo "checked out $(git rev-parse HEAD), not $GITHUB_SHA"; exit 1; }
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: { name: musl-tests }
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: { name: linux-and-pi, path: dist }
       - name: Previous release's packages (upgrade test)
         env:
@@ -251,7 +251,7 @@ jobs:
       - run: cargo install --locked cargo-deny@0.22.2
       - run: cargo deny --locked check
       - run: cargo xtask sbom -o sbom.cdx.json && cargo xtask sbom --check sbom.cdx.json
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: sbom, path: sbom.cdx.json }
 
   fuzz:
@@ -278,7 +278,7 @@ jobs:
           found=$(find fuzz/artifacts -type f \( -name 'crash-*' -o -name 'leak-*' -o -name 'timeout-*' -o -name 'oom-*' \) 2>/dev/null || true)
           if [ -n "$found" ]; then echo "fuzzing found: $found"; exit 1; fi
       - if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: fuzz-artifacts, path: fuzz/artifacts/ }
 
   e2e:
@@ -328,7 +328,7 @@ jobs:
           echo "$TAPKVM_RELEASE_KEY_B64" | base64 -d > "$RUNNER_TEMP/release-key.pk8"
           TAPKVM_RELEASE_KEY="$RUNNER_TEMP/release-key.pk8" scripts/release.sh build --skip-build
           rm -f "$RUNNER_TEMP/release-key.pk8"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: linux-and-pi, path: dist/ }
 
   # The development builds (D142): 5 Linux servers, the 2 Windows clients,
@@ -395,7 +395,7 @@ jobs:
       - if: runner.os == 'Windows'
         shell: bash
         run: scripts/package.sh windows --exe target/${{ matrix.target }}/release/tapkvm-client.exe --arch ${{ matrix.winarch }} --out target/${{ matrix.target }}/release/packages
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.name }}
           path: |
@@ -432,7 +432,7 @@ jobs:
       - run: scripts/build-macos.sh   # also starts the set and verifies its signature and disk image
       - name: One folder, one name per file
         run: scripts/macos-release-files.sh macos
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: macos-arm64, path: macos/ }
 
   # What the release waits for on macOS: the build above, or, with
@@ -504,7 +504,7 @@ jobs:
         run: |
           { echo '### Test coverage (unit tests)'; echo; echo '```'; cat ~/.cache/tapkvm/logs/coverage/summary.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: coverage, path: ~/.cache/tapkvm/logs/coverage/ }
 
   # A tag publishes the release when every job it needs succeeded. always() is
@@ -533,7 +533,7 @@ jobs:
           git fetch -q --no-tags --depth=1 origin "$GITHUB_SHA" || git fetch -q --no-tags --depth=1 origin "$GITHUB_REF"
           git checkout -q --detach "$GITHUB_SHA" 2>/dev/null || git checkout -q --detach FETCH_HEAD
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA" || { echo "checked out $(git rev-parse HEAD), not $GITHUB_SHA"; exit 1; }
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
       - env:
           MACOS_BUILT_LOCALLY: ${{ vars.MACOS_BUILT_LOCALLY }}
         run: |
@@ -571,7 +571,7 @@ jobs:
             *.tar.gz
             *.zip
             *.dmg
-      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
+      - uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
           body_path: RELEASE-NOTES.md
           # D134: a tag like v1.1.0-rc.1 is a pre-release, which GitHub's
