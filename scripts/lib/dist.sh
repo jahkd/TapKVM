@@ -4,7 +4,8 @@
 #
 #   dist/prod/                  production builds (scripts/build-all.sh)
 #     bin/<platform>/           tapkvm-server (Linux), tapkvm-client (the client
-#                               where one is built: Linux x64, ARM64, ARMv7;
+#                               where one is built: Linux x64, ARM64, ARMv7, with
+#                               tapkvm-client-compat for older systems, D153;
 #                               tapkvm-client.exe on Windows), SHA256SUMS, VARIANT
 #     packages/                 .deb, .rpm, zips (scripts/package.sh)
 #     PLATFORMS.md              which folder is for which device
@@ -119,4 +120,24 @@ dist_check() {
     done
   done
   return "$bad"
+}
+
+# The Linux client's two builds (D153): tapkvm-client linked for glibc 2.36
+# (Debian 12, Ubuntu 22.04 and newer: it needs 2.35), and tapkvm-client-compat
+# linked for glibc 2.17 for older systems (Rocky Linux 8, Ubuntu 18.04, Amazon
+# Linux 2), shipped under its own name. The packages take the version the
+# binary names (client_glibc) as their dependency.
+# shellcheck disable=SC2034  # used by the scripts that source this file
+CLIENT_GLIBC=2.36
+# shellcheck disable=SC2034  # the same
+CLIENT_COMPAT_GLIBC=2.17
+# client_glibc BIN: the newest glibc version BIN names (what it needs).
+client_glibc() { LC_ALL=C grep -ao 'GLIBC_[0-9][0-9.]*' "$1" | sort -uV | tail -1 | cut -d_ -f2; }
+# client_glibc_check BIN LIMIT: BIN needs no glibc newer than LIMIT; else says so, returns 1.
+client_glibc_check() {
+  local g; g=$(client_glibc "$1")
+  [ -n "$g" ] || { echo "error: $1 names no glibc version" >&2; return 1; }
+  [ "$(printf '%s\n%s\n' "$g" "$2" | sort -V | tail -1)" = "$2" ] && return 0
+  echo "error: $1 needs glibc $g, newer than the $2 it is built for (D153)" >&2
+  return 1
 }

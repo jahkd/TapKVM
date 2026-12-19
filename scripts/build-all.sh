@@ -41,7 +41,9 @@
 #     bin/linux-armv7/: the Linux client for
 #     PCs and for 64-bit and 32-bit ARM (Raspberry Pi 2 to 5 with a desktop, ARM
 #     laptops), cross-built in the container against glibc 2.36 (Debian 12,
-#     Raspberry Pi OS bookworm, Ubuntu 22.04 and newer);
+#     Raspberry Pi OS bookworm, Ubuntu 22.04 and newer), and beside it
+#     tapkvm-client-compat, the same client linked for glibc 2.17 for older
+#     systems (Rocky Linux 8, Ubuntu 18.04, Debian 10; D153);
 #   * tapkvm-client.exe in the two Windows folders: the Windows client,
 #     cross-built in the container.
 # No client for ARMv6 (Pi Zero W, Pi 1) or RISC-V: too slow to decode the
@@ -192,7 +194,7 @@ reusable() {
 BUILD=(); REUSED=()
 for T in "${TARGETS[@]}"; do
   B=$(dist_bin "$VARIANT" "$T"); n=$(need_of "$T")
-  for GT in ${GUI_TARGETS[@]+"${GUI_TARGETS[@]}"}; do [ "$(dist_platform "${GT%%:*}")" = "$(dist_platform "$T")" ] && n="$n tapkvm-client"; done
+  for GT in ${GUI_TARGETS[@]+"${GUI_TARGETS[@]}"}; do [ "$(dist_platform "${GT%%:*}")" = "$(dist_platform "$T")" ] && n="$n tapkvm-client tapkvm-client-compat"; done
   # shellcheck disable=SC2086  # a list of file names
   if reusable "$B" $n; then REUSED+=("$T"); else BUILD+=("$T"); fi
 done
@@ -248,24 +250,42 @@ build_target() { # build_target TARGET: the server (Linux) or the client (Window
   fi
   file "$B"/tapkvm-* | sed 's/^/    /'
 }
-# The Linux clients, cross-built in the container against glibc 2.36
+# The Linux clients, cross-built in the container: tapkvm-client linked for
+# glibc $CLIENT_GLIBC, and tapkvm-client-compat for $CLIENT_COMPAT_GLIBC (older
+# systems, D153; scripts/lib/dist.sh)
 # (D126 for ARM; D131 for x64, which used to be built on this PC and then only
 # ran on distributions as new as this PC's). They link only the C library and
 # the sound library; windows and graphics are loaded when they start. The
 # client has no development-only features, so both variants get the same build.
-build_client() { # build_client TARGET:LIBARCH
+build_client() { # build_client TARGET:LIBARCH: tapkvm-client and tapkvm-client-compat
   local GT=$1 T LIBDIR ENVNAME G
   T="${GT%%:*}"; LIBDIR="/usr/lib/${GT##*:}"
   ENVNAME="CARGO_TARGET_$(echo "$T" | tr 'a-z-' 'A-Z_')_RUSTFLAGS"
+  G=$(dist_bin "$VARIANT" "$T"); mkdir -p "$G"   # next to the server of the same platform
+  # The main build, linked for glibc $CLIENT_GLIBC (it needs 2.35).
   docker run --rm --name "tapkvm-build-$T-client-$$" ${DOCKER_LIMITS[@]+"${DOCKER_LIMITS[@]}"} -v "$PWD":/work "${DOCKER_CACHE[@]}" \
     -e CARGO_TARGET_DIR="/cache/target-cross/by-target/$T" -e CARGO_BUILD_JOBS --user "$(id -u):$(id -g)" -e HOME=/tmp \
     -e PKG_CONFIG_ALLOW_CROSS=1 -e PKG_CONFIG_PATH="$LIBDIR/pkgconfig" -e "$ENVNAME=-L native=$LIBDIR" "$IMAGE" \
-    cargo zigbuild --release --locked --target "$T.2.36" -p tapkvm-client
-  # Next to the server of the same platform.
-  G=$(dist_bin "$VARIANT" "$T"); mkdir -p "$G"
+    cargo zigbuild --release --locked --target "$T.$CLIENT_GLIBC" -p tapkvm-client
   [ -f "$TDIR/by-target/$T/$T/release/tapkvm-client" ] || { echo "error: the client build for $T made no tapkvm-client" >&2; return 1; }
+  client_glibc_check "$TDIR/by-target/$T/$T/release/tapkvm-client" "$CLIENT_GLIBC" || return 1
   cp "$TDIR/by-target/$T/$T/release/tapkvm-client" "$G/tapkvm-client"
   file "$G/tapkvm-client" | sed 's/^/    /'
+  # D153: the compat build for older systems, linked for glibc $CLIENT_COMPAT_GLIBC, in
+  # its own build folder. It says what it is (TAPKVM_CLIENT_COMPAT=1), so it
+  # updates to compat builds. The sound library in the image (Debian 12's)
+  # needs glibc 2.34 itself; the system's own is used at run time, so the
+  # linker is not asked to check that copy (--allow-shlib-undefined), and
+  # client_glibc_check checks ours.
+  docker run --rm --name "tapkvm-build-$T-client-compat-$$" ${DOCKER_LIMITS[@]+"${DOCKER_LIMITS[@]}"} -v "$PWD":/work "${DOCKER_CACHE[@]}" \
+    -e CARGO_TARGET_DIR="/cache/target-cross/by-target/$T-compat" -e CARGO_BUILD_JOBS --user "$(id -u):$(id -g)" -e HOME=/tmp \
+    -e TAPKVM_CLIENT_COMPAT=1 -e PKG_CONFIG_ALLOW_CROSS=1 -e PKG_CONFIG_PATH="$LIBDIR/pkgconfig" \
+    -e "$ENVNAME=-L native=$LIBDIR -C link-arg=-Wl,--allow-shlib-undefined" "$IMAGE" \
+    cargo zigbuild --release --locked --target "$T.$CLIENT_COMPAT_GLIBC" -p tapkvm-client
+  [ -f "$TDIR/by-target/$T-compat/$T/release/tapkvm-client" ] || { echo "error: the compat client build for $T made no tapkvm-client" >&2; return 1; }
+  client_glibc_check "$TDIR/by-target/$T-compat/$T/release/tapkvm-client" "$CLIENT_COMPAT_GLIBC" || return 1
+  cp "$TDIR/by-target/$T-compat/$T/release/tapkvm-client" "$G/tapkvm-client-compat"
+  file "$G/tapkvm-client-compat" | sed 's/^/    /'
 }
 JOBS=(); for T in ${BUILD[@]+"${BUILD[@]}"}; do JOBS+=("$T"); done
 for GT in ${GUI_TARGETS[@]+"${GUI_TARGETS[@]}"}; do

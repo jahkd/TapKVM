@@ -2,7 +2,7 @@
 
 **Read this first when taking over.** Keep it current: whoever changes the state, priorities or known issues updates it in the same commit.
 
-*Last updated: 2026-12-19 (D1–D152, release 1.0.17 published on 2026-12-16; main has CI fixes since, D151 and D152).*
+*Last updated: 2026-12-19 (D1–D153, release 1.0.17 published on 2026-12-16; main has CI fixes since, D151 to D153).*
 
 ## Now (state in one screen)
 
@@ -120,7 +120,7 @@ scripts/pi-smoke.sh <user>@<host>             # health + a real viewer session o
 ```
 
 ## Where the knowledge is
-- Why: `docs/DECISIONS.md` (D1–D152).
+- Why: `docs/DECISIONS.md` (D1–D153).
 - Who may do what: `docs/ACCESS.md` (generated, checked by a test).
 - Using it: `docs/USER-GUIDE.md`; setting it up: `docs/SETUP.md`; boards: `docs/HARDWARE.md`.
 - What changed: `CHANGELOG.md`; session-by-session history: `docs/devlog/`.

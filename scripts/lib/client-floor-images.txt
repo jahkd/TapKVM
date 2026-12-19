@@ -1,0 +1,14 @@
+# Older systems the Linux client's compat build (tapkvm-client-compat, linked
+# for glibc 2.17) must install and run on, and where the main build (glibc
+# 2.35 or newer) must be refused (D153).
+# scripts/test-client-floor.sh runs every line; ARM lines run under qemu
+# (scripts/lib/qemu.sh). Each system's glibc must be older than 2.35 (the
+# client's floor before D153), or the line proves nothing.
+# image          platform       kind  glibc
+amazonlinux:2    linux/amd64    rpm   2.26
+ubuntu:18.04     linux/amd64    deb   2.27
+rockylinux:8     linux/amd64    rpm   2.28
+ubuntu:20.04     linux/amd64    deb   2.31
+debian:10        linux/arm64    deb   2.28
+debian:10        linux/arm/v7   deb   2.28
+rockylinux:8     linux/arm64    rpm   2.28

@@ -7,6 +7,11 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ## [Unreleased]
 
+### Changed
+
+- **The Linux client for older systems (D153):** the client needs glibc 2.35 (it is linked for 2.36), so Rocky Linux and AlmaLinux 9, Ubuntu 20.04 and older could not run it. Each Linux client (x86-64, ARM64, ARMv7) now also comes as `tapkvm-client-compat`, the same client linked for glibc 2.17: `tapkvm-client-compat_<v>_<arch>.deb`, `tapkvm-client-compat-<v>-1.<arch>.rpm` and `tapkvm-client-<v>-linux-<arch>-compat.tar.gz`. The two packages replace each other and keep the settings; each build updates to its own kind, from the box and from GitHub. The client `.rpm` files are xz-compressed so rpm before 4.14 (Amazon Linux 2, CentOS 7) can install them. `scripts/build-all.sh` refuses a build that needs a newer C library than it is linked for.
+- **The client on older systems is tested, ARM under qemu (D153):** `scripts/test-client-floor.sh` (in `scripts/check.sh --distros` and a CI job the release waits for) checks on Amazon Linux 2, Ubuntu 18.04 and 20.04, Rocky Linux 8 and Debian 10, ARM64 and ARMv7 included, that the main client package is refused and `tapkvm-client-compat` installs and runs. qemu is set up by `scripts/bootstrap.sh` and checked before every ARM container (`scripts/lib/qemu.sh`), with the fix named when it is missing.
+
 ### Fixed
 
 - **README matches the code (D152):** it said edition 2026 (Rust has editions up to 2024, which `Cargo.toml` uses and rustc 1.100.1 says is the newest), a client for Intel Macs (none since 1.0.15, D147), decisions up to D142, a Linux client for Debian 12 or newer without saying Rocky Linux and AlmaLinux 9 can't run it (glibc 2.34), and 9 of the server's 13 commands. HANDOVER's date and decision range were behind too. `scripts/lib/check-docs.sh` now checks these against the code: the edition and the pinned Rust version, every D1–Dn range against the newest decision, and the README's list of server commands against `tapkvm-server`.

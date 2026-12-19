@@ -27,6 +27,8 @@
 #   tapkvm-server_<v>_<arch>.deb, tapkvm-server-<v>-<rel>.<arch>.rpm
 # and per client platform (D144): tapkvm-client_<v>_<arch>.deb,
 #   tapkvm-client-<v>-<rel>.<arch>.rpm, tapkvm-client-<v>-linux-<arch>.tar.gz,
+#   and the same for older systems (D153, glibc 2.17): tapkvm-client-compat_<v>_<arch>.deb,
+#   tapkvm-client-compat-<v>-<rel>.<arch>.rpm, tapkvm-client-<v>-linux-<arch>-compat.tar.gz,
 #   tapkvm-client-<v>-windows-<arch>.zip, TapKVM-<v>-macos-<set>.dmg
 # and once: tapkvm-<v>-sbom.cdx.json, RELEASE-NOTES.md (from CHANGELOG.md),
 # RELEASE.json, SHA256SUMS and SHA256SUMS.sig (signed with the release key).
@@ -35,7 +37,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"; cd "$ROOT"
 RELEASE_FORMAT=1
 die() { printf '\033[31merror:\033[0m %s\n' "$*" >&2; exit 1; }
 say() { printf '\033[1;36m==> %s\033[0m\n' "$*"; }
-usage() { sed -n '2,32p' "$0"; exit "${1:-0}"; }
+usage() { sed -n '2,34p' "$0"; exit "${1:-0}"; }
 SEMVER='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'
 LINUX_TARGETS=(arm-unknown-linux-musleabihf armv7-unknown-linux-musleabihf aarch64-unknown-linux-musl riscv64gc-unknown-linux-musl x86_64-unknown-linux-musl)
 
@@ -244,7 +246,10 @@ cmd_build() {
   done
   [ "$whole" = 0 ] || [ -f "$P/windows-x64/tapkvm-client.exe" ] || die "the Windows client is missing from a whole release"
   if [ "$whole" = 1 ]; then
-    for need in "$P/windows-arm64/tapkvm-client.exe" "$P/linux-x86_64/tapkvm-client" "$P/linux-aarch64/tapkvm-client" "$P/linux-armv7/tapkvm-client"; do
+    # D153: each Linux client also as tapkvm-client-compat (glibc 2.17, older systems).
+    for need in "$P/windows-arm64/tapkvm-client.exe" \
+                "$P/linux-x86_64/tapkvm-client" "$P/linux-aarch64/tapkvm-client" "$P/linux-armv7/tapkvm-client" \
+                "$P/linux-x86_64/tapkvm-client-compat" "$P/linux-aarch64/tapkvm-client-compat" "$P/linux-armv7/tapkvm-client-compat"; do
       [ -f "$need" ] || die "$need is missing from a whole release (scripts/build-all.sh makes it)"
     done
   fi
@@ -268,9 +273,12 @@ cmd_build() {
     cp "$md/TapKVM-$v.dmg" "$OUT/TapKVM-$v-macos-$mn.dmg"
   done
   local g
-  for g in "$P"/linux-x86_64/tapkvm-client "$P"/linux-aarch64/tapkvm-client "$P"/linux-armv7/tapkvm-client; do
+  # D153: tapkvm-client-compat (linked for glibc 2.17, older systems) as
+  # tapkvm-client-<v>-linux-<arch>-compat.tar.gz, the program inside named tapkvm-client.
+  for g in "$P"/linux-{x86_64,aarch64,armv7}/tapkvm-client "$P"/linux-{x86_64,aarch64,armv7}/tapkvm-client-compat; do
     [ -x "$g" ] || continue
     local gd gname; gd=$(mktemp -d); gname="tapkvm-client-$v-$(basename "$(dirname "$g")")"
+    [ "$(basename "$g")" = tapkvm-client ] || gname="$gname-compat"
     mkdir "$gd/$gname"; cp "$g" "$gd/$gname/tapkvm-client"; cp LICENSE THIRD_PARTY_NOTICES.md "$gd/$gname/"
     tar --sort=name --mtime="@$SOURCE_DATE_EPOCH" --owner=0 --group=0 --numeric-owner -czf "$OUT/$gname.tar.gz" -C "$gd" "$gname"
     rm -rf "$gd"

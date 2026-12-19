@@ -1,4 +1,4 @@
-Package: tapkvm-client
+Package: @NAME@
 Version: @VERSION@
 Architecture: @ARCH@
 Maintainer: @MAINTAINER@
@@ -7,8 +7,8 @@ Section: video
 Priority: optional
 Depends: libc6 (>= @GLIBC@), libasound2t64 | libasound2
 Recommends: libwayland-client0, libxkbcommon0, libegl1, libgl1
-Conflicts: tapkvm-viewer
-Replaces: tapkvm-viewer
+Conflicts: tapkvm-viewer, @OTHER@
+Replaces: tapkvm-viewer, @OTHER@
 Provides: tapkvm-viewer
 Description: TapKVM client (a window, and a full-screen screen)
  The client for TapKVM HDMI streaming boxes: a window with the live picture,

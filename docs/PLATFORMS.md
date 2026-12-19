@@ -44,8 +44,8 @@ running is tested on a Raspberry Pi with Raspberry Pi OS only.
 | Ubuntu 26.04 | `ubuntu:26.04` | `.deb` | unit tests, package, upgrade, installer |
 | Ubuntu 24.04 | `ubuntu:24.04` | `.deb` | unit tests, package, upgrade, installer |
 | Fedora 44 | `fedora:44` | `.rpm` | unit tests, package, upgrade, installer |
-| Rocky Linux 9 | `rockylinux:9` | `.rpm` (server; the client needs glibc 2.35 and this has 2.34, so dnf refuses it) | unit tests, package, upgrade, installer, the client refused |
-| AlmaLinux 9 | `almalinux:9` | `.rpm` (server; the client needs glibc 2.35 and this has 2.34, so dnf refuses it) | unit tests, package, upgrade, installer, the client refused |
+| Rocky Linux 9 | `rockylinux:9` | `.rpm` | unit tests, package, upgrade, installer |
+| AlmaLinux 9 | `almalinux:9` | `.rpm` | unit tests, package, upgrade, installer |
 | AlmaLinux 10 | `almalinux:10` | `.rpm` | unit tests, package, upgrade, installer |
 | Arch Linux | `archlinux:latest` | update package (`.tapkvmpkg`) and client tarball | unit tests, package (unpacked as on a device), installer |
 | Armbian, other Debian or Ubuntu derivatives | — | `.deb` | no (detected through `ID_LIKE`) |
@@ -60,11 +60,12 @@ running is tested on a Raspberry Pi with Raspberry Pi OS only.
 | Linux PC | `linux-x86_64` (`tapkvm-client`) | `tapkvm-client_<v>_amd64.deb`, `tapkvm-client-<v>-1.x86_64.rpm`, `tapkvm-client-<v>-linux-x86_64.tar.gz` |
 | **Raspberry Pi 3B and up**, other ARM, 64-bit desktop | `linux-aarch64` (`tapkvm-client`) | `tapkvm-client_<v>_arm64.deb`, `tapkvm-client-<v>-1.aarch64.rpm`, `tapkvm-client-<v>-linux-aarch64.tar.gz` |
 | **Raspberry Pi 3B and up**, Pi 2, 32-bit desktop | `linux-armv7` (`tapkvm-client`) | `tapkvm-client_<v>_armhf.deb`, `tapkvm-client-<v>-1.armv7hl.rpm`, `tapkvm-client-<v>-linux-armv7.tar.gz` |
+| Older Linux (glibc 2.17 to 2.34: Rocky Linux and AlmaLinux 8 and 9, Ubuntu 18.04 and 20.04, Debian 10 and 11, Amazon Linux 2) | `linux-<arch>` (`tapkvm-client-compat`) | `tapkvm-client-compat_<v>_<arch>.deb`, `tapkvm-client-compat-<v>-1.<arch>.rpm`, `tapkvm-client-<v>-linux-<arch>-compat.tar.gz` (D153) |
 | Mac with Apple Silicon (M series) | `macos-apple-silicon`, built on a Mac with `scripts/build-macos.sh` | `TapKVM-<v>-macos-apple-silicon.dmg` |
 | Mac with an Intel processor | not supported from 1.0.15 (D147: macOS itself is dropping Intel Macs) | none |
 
 The Linux client needs Debian 12 (bookworm), Raspberry Pi OS bookworm or
-newer. There is no client for a Pi Zero W or Pi 1 (too slow to decode video
+newer; older systems take `tapkvm-client-compat` (D153). There is no client for a Pi Zero W or Pi 1 (too slow to decode video
 in software) or for RISC-V. 1.0.15 removed the command-line client and the TV
 box service that ran on those boards.
 

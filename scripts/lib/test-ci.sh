@@ -52,6 +52,10 @@
 #     (scripts/lib/prev-release.sh, D152): after 1.0.17 was published and the
 #     older releases deleted (D149), every push to main upgraded 1.0.17 to
 #     1.0.17 and 8 distribution jobs failed; with no older release it is skipped
+#  r) the Linux client's two builds (D153): the development build counts three
+#     tapkvm-client-compat beside the three tapkvm-client, the package job
+#     lists the compat packages, the client-floor job runs on older systems
+#     under qemu, and the release waits for it
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -201,6 +205,19 @@ else:
         got = bool(eval(py, {"__builtins__": {}}, {"ref": ref, "res": res}))
         if got != want:
             bad.append(f"o) the release's 'if' is {got} for {ref} with needs {sorted(set(res))}, want {want}")
+# r) The Linux client's two builds (D153).
+if not re.search(r"-path '\*/linux-\*' -name tapkvm-client-compat\b", dev) or 'test "$compat" = 3' not in dev:
+    bad.append("r) the development build does not count three Linux tapkvm-client-compat builds")
+cross = "\n".join(runs("cross"))
+if "tapkvm-client-compat_*_amd64.deb" not in cross or "tapkvm-client-compat-*.rpm" not in cross:
+    bad.append("r) the package job does not list the compat packages")
+cf = jobs.get("client-floor", {})
+if not any("scripts/test-client-floor.sh" in r for r in runs("client-floor")):
+    bad.append("r) no client-floor job runs scripts/test-client-floor.sh")
+if not any("docker/setup-qemu-action@" in str(st.get("uses", "")) for st in cf.get("steps", [])):
+    bad.append("r) the client-floor job does not set up qemu")
+if "client-floor" not in needs:
+    bad.append("r) the release does not wait for client-floor")
 print("\n".join(bad))
 EOF
 )

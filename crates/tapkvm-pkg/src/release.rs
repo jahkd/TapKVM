@@ -23,7 +23,10 @@ macro_rules! ensure {
 /// builds of 1.0.14 and before are not released any more, D144).
 pub fn viewer_asset(platform: &str, version: &str) -> Option<(String, String, &'static str)> {
     let (name, ext, exe) = match platform {
-        "linux-x86_64" | "linux-aarch64" | "linux-armv7" => (platform.to_string(), "tar.gz", "tapkvm-client"),
+        // D153: `-compat`, the same client linked for glibc 2.17, for older systems.
+        "linux-x86_64" | "linux-aarch64" | "linux-armv7" | "linux-x86_64-compat" | "linux-aarch64-compat" | "linux-armv7-compat" => {
+            (platform.to_string(), "tar.gz", "tapkvm-client")
+        }
         "windows-x86_64" => ("windows-x64".into(), "zip", "tapkvm-client.exe"),
         "windows-aarch64" => ("windows-arm64".into(), "zip", "tapkvm-client.exe"),
         _ => return None,
@@ -154,6 +157,23 @@ pub fn unzip_entry(z: &[u8], entry: &str) -> Result<Vec<u8>> {
 mod tests {
     use super::*;
     use std::io::Write;
+
+    #[test]
+    fn compat_clients_have_their_own_files() {
+        // D153: the Linux client for older systems (glibc 2.17) is its own file.
+        let a = |p: &str| viewer_asset(p, "1.0.18").map(|(a, e, x)| format!("{a} {e} {x}"));
+        assert_eq!(
+            a("linux-x86_64-compat").as_deref(),
+            Some("tapkvm-client-1.0.18-linux-x86_64-compat.tar.gz tapkvm-client-1.0.18-linux-x86_64-compat/tapkvm-client tapkvm-client")
+        );
+        assert_eq!(
+            a("linux-armv7-compat").as_deref(),
+            Some("tapkvm-client-1.0.18-linux-armv7-compat.tar.gz tapkvm-client-1.0.18-linux-armv7-compat/tapkvm-client tapkvm-client")
+        );
+        assert!(a("linux-aarch64-compat").is_some());
+        assert_eq!(a("windows-x86_64-compat"), None);
+        assert_eq!(a("linux-riscv64-compat"), None);
+    }
 
     /// 1.0.15: a download counts only from the repository's own release
     /// downloads; GitHub's names are case-insensitive ("jahkd/tapkvm" is the

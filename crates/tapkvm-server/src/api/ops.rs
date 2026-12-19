@@ -595,6 +595,8 @@ pub fn valid_platform(p: &str) -> bool {
     match parts.as_slice() {
         [os, arch] => ok_os(os) && ok_arch(arch),
         [os, arch, "headless"] => ok_os(os) && ok_arch(arch),
+        // D153: the Linux client linked for glibc 2.17, for older systems.
+        ["linux", arch, "compat"] => ["x86_64", "aarch64", "armv7"].contains(arch),
         _ => false,
     }
 }
@@ -1438,5 +1440,17 @@ mod port2_tests {
         }
         assert!(!valid_platform("linux-mips"));
         assert!(!valid_platform("macos-universal"), "no universal macOS build (D147)");
+    }
+
+    #[test]
+    fn compat_clients_have_their_own_platform() {
+        // D153: the Linux client's second build, linked for glibc 2.17, asks for its own kind.
+        for k in ["linux-x86_64-compat", "linux-aarch64-compat", "linux-armv7-compat"] {
+            assert!(valid_platform(k), "{k}");
+            assert!(arm_fallbacks(k).is_empty(), "{k}: a compat client is never offered another build");
+        }
+        for k in ["windows-x86_64-compat", "macos-aarch64-compat", "linux-x86_64-headless-compat", "linux-x86_64-compat-headless"] {
+            assert!(!valid_platform(k), "{k}");
+        }
     }
 }

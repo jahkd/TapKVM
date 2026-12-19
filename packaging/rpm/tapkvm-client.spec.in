@@ -5,8 +5,11 @@
 %global __os_install_post %{nil}
 %global __strip /bin/true
 %define _build_id_links none
+# xz, not the default zstd: the client runs on old systems (glibc 2.17, D153),
+# and rpm before 4.14 (Amazon Linux 2, CentOS 7) cannot read a zstd package.
+%define _binary_payload w9.xzdio
 
-Name:           tapkvm-client
+Name:           @NAME@
 Version:        @VERSION@
 Release:        @RELEASE@
 Summary:        TapKVM client (a window, and a full-screen screen)
@@ -17,6 +20,8 @@ Requires:       glibc >= @GLIBC@, alsa-lib
 # The desktop viewer of 1.0.14 and before is this package now (D144).
 Obsoletes:      tapkvm-viewer < 1.0.15
 Provides:       tapkvm-viewer = %{version}-%{release}
+# D153: tapkvm-client and tapkvm-client-compat (glibc 2.17) take each other's place.
+Conflicts:      @OTHER@
 AutoReqProv:    no
 
 %description

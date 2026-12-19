@@ -110,7 +110,8 @@ else
             libwayland-dev libgl1-mesa-dev libegl1-mesa-dev
             gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good
             gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav
-            v4l-utils openssh-client oathtool)
+            v4l-utils openssh-client oathtool
+            qemu-user-binfmt)   # ARM containers on this machine (scripts/lib/qemu.sh, D153)
       MISSING=(); for p in "${PKGS[@]}"; do dpkg -s "$p" >/dev/null 2>&1 || MISSING+=("$p"); done
       if [ ${#MISSING[@]} -eq 0 ]; then info "all ${#PKGS[@]} packages present"
       elif ask "Install ${#MISSING[@]} apt packages (${MISSING[*]:0:6} …)?"; then
@@ -121,12 +122,14 @@ else
             alsa-lib-devel libX11-devel libXcursor-devel libXrandr-devel libXi-devel libxkbcommon-devel
             wayland-devel mesa-libGL-devel mesa-libEGL-devel
             gstreamer1 gstreamer1-plugins-base gstreamer1-plugins-base-tools gstreamer1-plugins-good
-            gstreamer1-plugins-bad-free gstreamer1-plugin-openh264 v4l-utils openssh-clients oathtool)
+            gstreamer1-plugins-bad-free gstreamer1-plugin-openh264 v4l-utils openssh-clients oathtool
+            qemu-user-static)   # ARM containers on this machine (scripts/lib/qemu.sh, D153)
       if ask "Install/update dnf packages (${#PKGS[@]})?"; then $SUDO dnf install -y "${PKGS[@]}"; fi ;;
     arch)
       PKGS=(base-devel pkgconf git curl jq python-yaml file xz alsa-lib libx11 libxcursor libxrandr libxi
             libxkbcommon wayland mesa gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad
-            gst-plugins-ugly gst-libav v4l-utils openssh oath-toolkit)
+            gst-plugins-ugly gst-libav v4l-utils openssh oath-toolkit
+            qemu-user-static qemu-user-static-binfmt)   # ARM containers (scripts/lib/qemu.sh, D153)
       if ask "Install/update pacman packages (${#PKGS[@]})?"; then $SUDO pacman -S --needed --noconfirm "${PKGS[@]}"; fi ;;
     macos)
       xcode-select -p >/dev/null 2>&1 || { info "installing Xcode Command Line Tools (a dialog may appear)"; xcode-select --install || true; }

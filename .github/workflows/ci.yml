@@ -5,6 +5,7 @@
 #               container: unit tests (no systemd, NetworkManager or Wi-Fi), our .deb/.rpm/
 #               update package installed and removed, the upgrade from the previous release,
 #               the installer's package step (scripts/test-distros.sh, D142)
+# - client-floor: the Linux client on older systems, ARM under qemu (scripts/test-client-floor.sh, D153)
 # - attribution: no tool or assistant attribution in files or history (D139)
 # - e2e:        docker/compose.test.yml (server + netd + 3 clients, fault injection)
 # - supply-chain: cargo-deny (licenses, RustSec advisories, bans, sources; deny.toml) + SBOM
@@ -136,6 +137,30 @@ jobs:
           tar -cf "$GITHUB_WORKSPACE/musl-tests.tar" -C "$RUNNER_TEMP/cache" musl-tests
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with: { name: musl-tests, path: musl-tests.tar }
+
+  # D153: the Linux client is linked for glibc 2.17; it must install and run on
+  # systems older than the supported list (scripts/lib/client-floor-images.txt),
+  # ARM ones under qemu.
+  client-floor:
+    needs: [cross]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Check out (SHA-256)
+        shell: bash
+        run: |
+          # GitHub's checkout action makes a SHA-1 repository and cannot fetch these commits.
+          git init -q --object-format=sha256 .
+          git config core.autocrlf false
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          git fetch -q --tags origin "$GITHUB_SHA" "+refs/heads/*:refs/remotes/origin/*" || git fetch -q --tags origin "$GITHUB_REF"
+          git checkout -q --detach "$GITHUB_SHA" 2>/dev/null || git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA" || { echo "checked out $(git rev-parse HEAD), not $GITHUB_SHA"; exit 1; }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: { name: linux-and-pi, path: dist }
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with: { platforms: arm64,arm }
+      - run: scripts/test-client-floor.sh --pkgs dist/prod/packages
 
   distros:
     needs: [distro-list, distro-tests-build, cross]
@@ -290,6 +315,7 @@ jobs:
       - run: scripts/lib/check-macos.sh    # the code compiles for macOS (in the build image), with or without a macOS runner
       - run: scripts/package.sh all        # dist/prod/packages/*.deb and *.rpm: the server, and the client where one is built
       - run: ls dist/prod/packages/tapkvm-client_*_amd64.deb dist/prod/packages/tapkvm-client_*_arm64.deb dist/prod/packages/tapkvm-client_*_armhf.deb dist/prod/packages/tapkvm-client-*.rpm
+      - run: ls dist/prod/packages/tapkvm-client-compat_*_amd64.deb dist/prod/packages/tapkvm-client-compat_*_arm64.deb dist/prod/packages/tapkvm-client-compat_*_armhf.deb dist/prod/packages/tapkvm-client-compat-*.rpm   # D153
       - run: scripts/package.sh verify-deb amd64   # also installs and purges the client package
       - run: scripts/package.sh verify-rpm amd64
       - name: Signed release folder (tags only, D90)
@@ -329,8 +355,10 @@ jobs:
           servers=$(find dist/dev/bin -mindepth 2 -maxdepth 2 \( -name tapkvm-server -o -name tapkvm-server.exe \) | wc -l)
           windows=$(find dist/dev/bin -mindepth 2 -maxdepth 2 -name tapkvm-client.exe | wc -l)
           clients=$(find dist/dev/bin -mindepth 2 -maxdepth 2 -path '*/linux-*' -name tapkvm-client | wc -l)
-          echo "dev: $servers Linux servers (and no other), $windows Windows clients, $clients Linux clients"
-          test "$servers" = 5 && test "$windows" = 2 && test "$clients" = 3
+          # D153: each Linux client also as the build for older systems (glibc 2.17).
+          compat=$(find dist/dev/bin -mindepth 2 -maxdepth 2 -path '*/linux-*' -name tapkvm-client-compat | wc -l)
+          echo "dev: $servers Linux servers (and no other), $windows Windows clients, $clients Linux clients, $compat compat"
+          test "$servers" = 5 && test "$windows" = 2 && test "$clients" = 3 && test "$compat" = 3
           # No client for ARMv6 or RISC-V (D144).
           test ! -e dist/dev/bin/linux-armv6/tapkvm-client && test ! -e dist/dev/bin/linux-riscv64/tapkvm-client
           test -z "$(find dist/dev/bin -name tapkvm-server.exe)"
@@ -488,7 +516,7 @@ jobs:
   # anything. abandoned: GitHub gave a job no runner (D151).
   release:
     if: always() && !cancelled() && startsWith(github.ref, 'refs/tags/v') && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && !contains(needs.*.result, 'skipped') && !contains(needs.*.result, 'abandoned')
-    needs: [test, distros, attribution, coverage, e2e, supply-chain, fuzz, cross, cross-dev, desktop, macos]
+    needs: [test, distros, client-floor, attribution, coverage, e2e, supply-chain, fuzz, cross, cross-dev, desktop, macos]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     # contents: the release; id-token + attestations: build provenance (Sigstore).

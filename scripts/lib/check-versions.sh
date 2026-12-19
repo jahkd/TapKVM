@@ -45,7 +45,7 @@ if [ "${1:-}" = "--release" ]; then
   [ -d "$D" ] || { echo "$D: no such folder" >&2; exit 1; }
   # Binaries this machine can run.
   host=linux-$(uname -m)   # dist/prod/bin/<platform> (scripts/lib/dist.sh)
-  for b in tapkvm-server tapkvm-client; do
+  for b in tapkvm-server tapkvm-client tapkvm-client-compat; do   # D153: both Linux clients
     f="dist/prod/bin/$host/$b"
     if [ -x "$f" ]; then
       got=$("$f" --version 2>/dev/null | awk '{print $NF}')

@@ -4,7 +4,9 @@
 # folders from the old layout, a binaries folder without its binaries, a
 # package of another version, stray files). Also what scripts/build-all.sh
 # builds for each name it takes (nothing is built), and that the gate's
-# distribution tests test this commit's own packages (D146).
+# distribution tests test this commit's own packages (D146). The Linux client
+# has two builds (D153): the main one (glibc 2.36) and tapkvm-client-compat
+# (glibc 2.17) for older systems, each checked against what it is linked for.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 REPO=$PWD
@@ -90,4 +92,31 @@ sed -n '/^if \[ "\$PKGS" = build \]/,/^fi/p' scripts/test-distros.sh | grep -q '
 mac=$(git grep -nE 'x86_64-apple-darwin|macos-(intel|universal)|lipo( |$)|-(intel|universal)\.dmg' -- scripts packaging Makefile .github xtask crates deny.toml ':!scripts/lib/test-dist.sh' ':!scripts/lib/test-ci.sh' ':!scripts/lib/test-release.sh' ':!crates/tapkvm-server/src/tests/api.rs' | grep -v 'D147' || true)
 [ -z "$mac" ] || fail "an Intel or universal macOS build is back (D147):
 $mac"; ok
+# The Linux client's two builds (D153): the main one linked for glibc 2.36, and
+# tapkvm-client-compat linked for 2.17 for older systems. Each needs at most
+# what it is linked for; build-all.sh builds and checks both, package.sh and
+# release.sh ship both under their own names.
+[ "${CLIENT_GLIBC:-}" = 2.36 ] || fail "CLIENT_GLIBC (scripts/lib/dist.sh) is '${CLIENT_GLIBC:-}', not 2.36 (D153)"
+[ "${CLIENT_COMPAT_GLIBC:-}" = 2.17 ] || fail "CLIENT_COMPAT_GLIBC (scripts/lib/dist.sh) is '${CLIENT_COMPAT_GLIBC:-}', not 2.17 (D153)"
+G=$(mktemp -d); printf 'x GLIBC_2.2.5 y GLIBC_2.17 z GLIBC_2.14 ' > "$G/old"; printf 'x GLIBC_2.17 GLIBC_2.34 ' > "$G/new"
+[ "$(client_glibc "$G/old")" = 2.17 ] || fail "client_glibc: the newest version named, got $(client_glibc "$G/old")"
+out=$(client_glibc_check "$G/old" 2.17 2>&1) || fail "a client needing glibc 2.17 was refused for 2.17: $out"
+out=$(client_glibc_check "$G/new" 2.36 2>&1) || fail "a client needing glibc 2.34 was refused for 2.36: $out"
+out=$(client_glibc_check "$G/new" 2.17 2>&1) && fail "a client needing glibc 2.34 passed for 2.17"
+{ grep -q "2.34" <<<"$out" && grep -q "2.17" <<<"$out"; } || fail "the refusal names what it needs and the limit: $out"
+rm -rf "$G"
+# shellcheck disable=SC2016  # the patterns match a literal $ in the scripts
+{ grep -q '\$T\.\$CLIENT_GLIBC"' scripts/build-all.sh && grep -q '\$T\.\$CLIENT_COMPAT_GLIBC"' scripts/build-all.sh; } \
+  || fail "build-all.sh does not link the clients for \$CLIENT_GLIBC and \$CLIENT_COMPAT_GLIBC"
+grep -q 'TAPKVM_CLIENT_COMPAT=1' scripts/build-all.sh || fail "build-all.sh does not tell the compat build what it is (TAPKVM_CLIENT_COMPAT=1)"
+[ "$(grep -c 'client_glibc_check ' scripts/build-all.sh)" -ge 2 ] || fail "build-all.sh does not check both clients' C library"
+grep -q 'tapkvm-client-compat' scripts/build-all.sh || fail "build-all.sh does not write tapkvm-client-compat"
+! grep -q '^client_glibc()' scripts/package.sh || fail "package.sh has its own client_glibc: use scripts/lib/dist.sh's"
+grep -q 'tapkvm-client-compat' scripts/package.sh || fail "package.sh makes no tapkvm-client-compat package"
+grep -q 'tapkvm-client-compat' scripts/release.sh || fail "release.sh ships no compat tarball"
+# shellcheck disable=SC2016  # the pattern matches a literal $ in the script
+grep -q '"$P/linux-armv7/tapkvm-client-compat"; do' scripts/release.sh || fail "release.sh does not need the compat clients in a whole release"
+grep -q 'tapkvm-client tapkvm-client-compat' scripts/lib/check-versions.sh || fail "check-versions.sh does not check the compat client's version"
+got=$(plan pi-3); [ "$got" = "client aarch64-unknown-linux-gnu client armv7-unknown-linux-gnueabihf target aarch64-unknown-linux-musl target armv7-unknown-linux-musleabihf " ] \
+  || fail "pi-3: the plan is unchanged by the second build (it is part of each client job), got: $got"; ok
 echo "dist layout: $n checks passed"

@@ -27,7 +27,7 @@ Version **1.0.17**. MIT licensed. No cloud service, no account outside the box, 
 | Boards | 28 board profiles ([boards/README.md](boards/README.md)): Raspberry Pi Zero W to Pi 5 and Pi 400/500, Rockchip (Radxa, Orange Pi, NanoPi), Amlogic (ODROID, Khadas, Libre Computer), BeagleBoard, StarFive VisionFive 2, NVIDIA Jetson, generic x86-64 and generic Linux. Tested on a device: the **Pi Zero W** and **x86-64 PCs** (NVIDIA, AMD encoders) as servers, the **Pi 3B** as a client. The rest are written from vendor documentation, with unconfirmed values marked UNVERIFIED. |
 | CPUs | ARMv6, ARMv7, ARM64, x86-64, RISC-V 64 (static musl builds) |
 | Server systems | Raspberry Pi OS (tested on a device); Debian 13 and 12, Ubuntu 26.04 and 24.04, Fedora 44, Rocky Linux 9, AlmaLinux 9 and 10, Arch Linux (each tested in containers for every release). Armbian and other Debian or Ubuntu derivatives are detected but untested. Alpine, DietPi and openSUSE (from 1.0.15) are refused by the installer, which says why. Details: [docs/PLATFORMS.md](docs/PLATFORMS.md), [distros/README.md](distros/README.md). |
-| Client | A window program for Windows (x64, ARM64), macOS (Apple Silicon; no Intel Macs from 1.0.15, D147) and Linux (x86-64, ARM64, ARMv7; glibc 2.35 or newer, such as Debian 12, Ubuntu 22.04 and Fedora 36 or newer; not Rocky Linux or AlmaLinux 9), with full screen at login for a Pi 3B or newer on a TV. No client for ARMv6 or RISC-V (server only) ([docs/CLIENT.md](docs/CLIENT.md), [docs/PLATFORMS.md](docs/PLATFORMS.md)) |
+| Client | A window program for Windows (x64, ARM64), macOS (Apple Silicon; no Intel Macs from 1.0.15, D147) and Linux (x86-64, ARM64, ARMv7; glibc 2.35 or newer, and `tapkvm-client-compat` for older systems such as Rocky Linux 8 and Ubuntu 18.04), with full screen at login for a Pi 3B or newer on a TV. No client for ARMv6 or RISC-V (server only) ([docs/CLIENT.md](docs/CLIENT.md), [docs/PLATFORMS.md](docs/PLATFORMS.md)) |
 
 ## Quick start
 
@@ -63,7 +63,7 @@ scripts/dev-server.sh           # local server; scripts/check.sh before committi
 | Test a release, feature by feature | [docs/TEST-PLAN.md](docs/TEST-PLAN.md) |
 | Write an iOS/Android client | [docs/PROTOCOL.md](docs/PROTOCOL.md) |
 | See how it works inside | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
-| Know *why* it's built this way | [docs/DECISIONS.md](docs/DECISIONS.md) (D1–D152, every option and the choice) |
+| Know *why* it's built this way | [docs/DECISIONS.md](docs/DECISIONS.md) (D1–D153, every option and the choice) |
 | See the original plan | [docs/PLAN.md](docs/PLAN.md) |
 
 ## Quality

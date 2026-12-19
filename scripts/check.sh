@@ -14,7 +14,8 @@
 #   scripts/check.sh --distros  # also every supported distribution in containers (scripts/test-distros.sh, D142):
 #                               # unit tests on plain images, this commit's x86-64 build packaged (built by the
 #                               # stage, D146) and the upgrade from the previous release (when dist/release has
-#                               # one), the installer's package step. Needs Docker; run before tagging a release
+#                               # one), the installer's package step; and the Linux client on older systems,
+#                               # ARM under qemu (scripts/test-client-floor.sh, D153). Needs Docker; run before tagging a release
 #                               # (docs/RELEASING.md).
 #   scripts/check.sh --jobs N   # how many stages and test binaries at once (default: automatic, about 90% of
 #                               # this machine, scripts/lib/load.sh); --jobs 1 runs everything one after another
@@ -212,6 +213,7 @@ st_ci() { scripts/lib/test-ci.sh; echo "ok"; }
 st_brew() { scripts/lib/test-brew.sh; }
 st_release() { scripts/lib/test-release.sh; }
 st_dist_rules() { scripts/lib/test-dist.sh; }
+st_qemu() { scripts/lib/test-qemu.sh; }
 st_docs_check() { scripts/lib/test-docs.sh; echo "ok"; }
 st_load() { scripts/lib/test-load.sh; }
 st_css() {
@@ -231,6 +233,7 @@ st_e2e() {
   return $rc
 }
 # This commit's packages, built by the stage (D146), not a release folder of the same version.
+st_client_floor() { scripts/test-client-floor.sh --pkgs build; }
 st_distros() { TAPKVM_CPU_LIMIT=$LOAD_SLOT_THREADS TAPKVM_LOAD_NESTED=1 scripts/test-distros.sh --pkgs build --jobs "$LOAD_JOBS" --max-load 1; }
 
 # Which stages this mode runs, in the order the summary lists them, and their titles.
@@ -258,6 +261,7 @@ if [ "$MODE" != quick ]; then
   add brew "Homebrew's newest release is picked, local repository (scripts/lib/test-brew.sh)"
   add release "snapshot folder names of the release script (scripts/lib/test-release.sh)"
   add dist_rules "dist/ layout rules, what each build-all.sh name builds (scripts/lib/test-dist.sh)"
+  add qemu "ARM containers need qemu, checked first (scripts/lib/test-qemu.sh)"
   add docs_check "the docs check itself (scripts/lib/test-docs.sh)"
   add load "the load helper with fake hardware (scripts/lib/test-load.sh)"
   add css "compiled CSS is up to date"
@@ -267,13 +271,16 @@ if [ "$MODE" = e2e ]; then
   add macos "macOS compiles: server, client, release tool (scripts/lib/check-macos.sh)"
   add e2e "Docker end-to-end suite"
 fi
-if [ "$DISTROS" = 1 ]; then add distros "supported distributions in containers (scripts/test-distros.sh)"; fi
+if [ "$DISTROS" = 1 ]; then
+  add distros "supported distributions in containers (scripts/test-distros.sh)"
+  add client_floor "the Linux client on older systems, ARM under qemu (scripts/test-client-floor.sh, D153)"
+fi
 
 # One heavy lane (cargo, Docker: rust, deny, e2e, uninstall, distros, one after
 # another, as they compete for the same build folder, memory and disk) and light
 # lanes beside it for the one-thread checks. The lanes' threads add up to the
 # budget, about 90% of this machine; --jobs 1 runs everything in one lane.
-heavy() { case "$1" in rust|e2e|distros|uninstall|deny|macos) return 0 ;; *) return 1 ;; esac; }
+heavy() { case "$1" in rust|e2e|distros|client_floor|uninstall|deny|macos) return 0 ;; *) return 1 ;; esac; }
 HEAVY=(); LIGHT=()
 for s_ in "${STAGES[@]}"; do if heavy "$s_"; then HEAVY+=("$s_"); else LIGHT+=("$s_"); fi; done
 load_init

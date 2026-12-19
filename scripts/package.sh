@@ -88,6 +88,8 @@ fi
 # Variant (D104): where the binaries come from, where packages go, the server package's name.
 # shellcheck source=scripts/lib/dist.sh
 source scripts/lib/dist.sh
+# shellcheck source=scripts/lib/qemu.sh
+source scripts/lib/qemu.sh
 case "$VARIANT" in
   prod) SERVER_PKG=tapkvm-server ;;
   dev) SERVER_PKG=tapkvm-server-dev ;;
@@ -230,14 +232,14 @@ client_dir() { # client_dir <deb arch>: the build folder of the client
     *) echo /nonexistent ;;
   esac
 }
-# The C library the client was linked against decides where it can be installed.
-client_glibc() { LC_ALL=C grep -ao 'GLIBC_[0-9][0-9.]*' "$1" | sort -uV | tail -1 | cut -d_ -f2; }
-client_root() { # client_root <root dir> <client dir>
-  local R="$1" P=packaging/client
+# The C library the client was linked against decides where it can be installed
+# (client_glibc: scripts/lib/dist.sh, D153).
+client_root() { # client_root <root dir> <client dir> [binary]: the binary installed as tapkvm-client
+  local R="$1" P=packaging/client B="${3:-tapkvm-client}"
   [ "$(sed -n 's/^version=//p' "$2/VARIANT" 2>/dev/null)" = "$VERSION" ] \
     || die "$2 was built for version '$(sed -n 's/^version=//p' "$2/VARIANT" 2>/dev/null)', not $VERSION: scripts/build-all.sh"
   install -d -m 0755 "$R/usr/bin" "$R/usr/share/applications" "$R/usr/share/doc/tapkvm-client"
-  install -m 0755 "$2/tapkvm-client" "$R/usr/bin/tapkvm-client"
+  install -m 0755 "$2/$B" "$R/usr/bin/tapkvm-client"
   install -m 0755 "$P/tapkvm-client-kiosk" "$R/usr/bin/tapkvm-client-kiosk"
   ln -s tapkvm-client "$R/usr/bin/tapkvm-viewer"
   ln -s tapkvm-client-kiosk "$R/usr/bin/tapkvm-viewer-kiosk"
@@ -250,18 +252,27 @@ client_root() { # client_root <root dir> <client dir>
   if [ -f docs/CLIENT.md ]; then install -m 0644 docs/CLIENT.md "$R/usr/share/doc/tapkvm-client/CLIENT.md"; fi
   write_copyright "$R/usr/share/doc/tapkvm-client"
 }
-deb_client() { # deb_client <arch> <client dir>
-  local R="$WORK/tapkvm-client_$1" P=packaging/deb/tapkvm-client g s
-  client_root "$R" "$2"
-  g=$(client_glibc "$2/tapkvm-client"); [ -n "$g" ] || die "$2/tapkvm-client: cannot tell which C library it needs"
+# deb_client <arch> <client dir> [compat]: tapkvm-client, or with "compat"
+# tapkvm-client-compat (D153: the same client linked for glibc 2.17, for older
+# systems; the two packages replace each other).
+deb_client() {
+  local name=tapkvm-client B=tapkvm-client other=tapkvm-client-compat P=packaging/deb/tapkvm-client g s R
+  if [ "${3:-}" = compat ]; then name=tapkvm-client-compat B=tapkvm-client-compat other=tapkvm-client; fi
+  R="$WORK/${name}_$1"
+  client_root "$R" "$2" "$B"
+  g=$(client_glibc "$2/$B"); [ -n "$g" ] || die "$2/$B: cannot tell which C library it needs"
   install -d -m 0755 "$R/DEBIAN"
-  # preinst refuses ARMv6 (D134); the scripts also retire 1.0.14's TV box service (D144).
-  for s in preinst postinst postrm; do install -m 0755 "$P/$s" "$R/DEBIAN/$s"; done
+  # preinst refuses ARMv6 (D134); the scripts also retire 1.0.14's TV box service (D144),
+  # each for its own package.
+  for s in preinst postinst postrm; do sed "s/ 1\.0\.15~ tapkvm-client -- / 1.0.15~ $name -- /" "$P/$s" > "$R/DEBIAN/$s"; chmod 0755 "$R/DEBIAN/$s"; done
   write_control "$P/control.in" "$R" "$1"
-  G="$g" perl -pi -e 's/\@GLIBC\@/$ENV{G}/' "$R/DEBIAN/control"
+  G="$g" N="$name" O="$other" perl -pi -e 's/\@GLIBC\@/$ENV{G}/; s/\@NAME\@/$ENV{N}/; s/\@OTHER\@/$ENV{O}/' "$R/DEBIAN/control"
+  if [ "$name" = tapkvm-client-compat ]; then
+    sed -i 's/^Description: TapKVM client (a window, and a full-screen screen)$/Description: TapKVM client for older systems (glibc 2.17)/' "$R/DEBIAN/control"
+  fi
   clamp_times "$R"
-  dpkg_build "$R" "$OUT/tapkvm-client_${DEB_VERSION}_$1.deb"
-  echo "    $OUT/tapkvm-client_${DEB_VERSION}_$1.deb (needs glibc $g or newer)"
+  dpkg_build "$R" "$OUT/${name}_${DEB_VERSION}_$1.deb"
+  echo "    $OUT/${name}_${DEB_VERSION}_$1.deb (needs glibc $g or newer)"
 }
 
 # ---------------------------------------------------------------- rpm (D90)
@@ -272,7 +283,11 @@ rpm_build() {
   local name="$1" arch; arch=$(rpm_arch "$2")
   local top="$WORK/rpm-$name-$2"
   install -d "$top/SPECS" "$top/RPMS"
-  local rel=()
+  local rel=(-e "s|@NAME@|tapkvm-client|" -e "s|@OTHER@|tapkvm-client-compat|")
+  if [ "$name" = tapkvm-client-compat ]; then
+    rel=(-e "s|@NAME@|tapkvm-client-compat|" -e "s|@OTHER@|tapkvm-client|"
+         -e 's/^Summary: *TapKVM client (a window, and a full-screen screen)$/Summary:        TapKVM client for older systems (glibc 2.17)/')
+  fi
   if [ "$VARIANT" = dev ] && [ "$name" = tapkvm-server ]; then
     name=$SERVER_PKG
     rel=(-e "s/^Name: *tapkvm-server$/Name:           $SERVER_PKG\nConflicts:      tapkvm-server\nProvides:       tapkvm-server = $RPM_VERSION-$RPM_RELEASE/"
@@ -335,6 +350,11 @@ cmd_rpm() {
       clamp_times "$WORK/rpm-root-client-$a"
       RPM_GLIBC=$(client_glibc "$g/tapkvm-client") rpm_build tapkvm-client "$a" "$WORK/rpm-root-client-$a" packaging/rpm/tapkvm-client.spec.in
     fi
+    if [ -x "$g/tapkvm-client-compat" ]; then   # D153: for older systems
+      client_root "$WORK/rpm-root-client-compat-$a" "$g" tapkvm-client-compat
+      clamp_times "$WORK/rpm-root-client-compat-$a"
+      RPM_GLIBC=$(client_glibc "$g/tapkvm-client-compat") rpm_build tapkvm-client-compat "$a" "$WORK/rpm-root-client-compat-$a" packaging/rpm/tapkvm-client.spec.in
+    fi
     built=$((built + 1))
   done
   [ "$built" -gt 0 ] || die "no binaries in $DIST/: run scripts/build-all.sh --variant $VARIANT first"
@@ -345,6 +365,7 @@ cmd_verify_rpm() {
   local a="${ARCHES[0]:-amd64}" plat
   case "$a" in amd64) plat=linux/amd64 ;; arm64) plat=linux/arm64 ;; armhf) plat=linux/arm/v7 ;; riscv64) plat=linux/riscv64 ;; esac
   ls "$OUT"/tapkvm-server-*."$(rpm_arch "$a")".rpm >/dev/null 2>&1 || die "no $OUT/tapkvm-server-*.$(rpm_arch "$a").rpm: scripts/package.sh rpm $a"
+  qemu_check "$plat" || die "cannot run $plat containers here (scripts/lib/qemu.sh)"
   say "install test $a in $RPM_IMAGE ($plat)"
   docker run --rm --platform "$plat" -v "$OUT":/pkgs:ro -v "$ROOT/packaging/rpm/test-install.sh":/test-install.sh:ro \
     "$RPM_IMAGE" bash /test-install.sh "$(rpm_arch "$a")"
@@ -369,6 +390,7 @@ cmd_deb() {
     deb_server "$a" "$d"
     local g; g=$(client_dir "$a")
     if [ -x "$g/tapkvm-client" ]; then deb_client "$a" "$g"; else echo "    no tapkvm-client for $a (no client is built for it)"; fi
+    if [ -x "$g/tapkvm-client-compat" ]; then deb_client "$a" "$g" compat; fi
     built=$((built + 1))
   done
   [ "$built" -gt 0 ] || die "no binaries in $DIST/: run scripts/build-all.sh --variant $VARIANT first"
@@ -442,7 +464,8 @@ cmd_verify_deb() {
   local a="${ARCHES[0]:-amd64}" plat
   case "$a" in amd64) plat=linux/amd64 ;; arm64) plat=linux/arm64 ;; armhf) plat=linux/arm/v7 ;; riscv64) plat=linux/riscv64 ;; esac
   ls "$OUT"/tapkvm-server_*_"$a".deb >/dev/null 2>&1 || die "no $OUT/tapkvm-server_*_$a.deb: scripts/package.sh deb $a"
-  say "install test $a in debian:stable-slim ($plat; foreign arches need qemu binfmt)"
+  qemu_check "$plat" || die "cannot run $plat containers here (scripts/lib/qemu.sh)"
+  say "install test $a in debian:stable-slim ($plat)"
   # D137: TAPKVM_PREV_DEBS=<folder with the previous release's debs> adds an in-place upgrade test.
   local prev=()
   if [ -n "${TAPKVM_PREV_DEBS:-}" ]; then

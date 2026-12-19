@@ -87,8 +87,8 @@ scripts/build-all.sh --jobs 2                          # at most two builds at o
 | `x86_64-unknown-linux-musl` | Linux PCs |
 | `x86_64-pc-windows-gnu` | Windows x64: the client (`tapkvm-client.exe`); the server is released for Linux only (D143) |
 | `aarch64-pc-windows-gnullvm` | Windows on ARM (Snapdragon PCs): the client (D126) |
-| `x86_64-unknown-linux-gnu` (client, as `tapkvm-client` in `linux-x86_64/`) | The Linux client for PCs, cross-built in the container against glibc 2.36 like the ARM ones (D131): Debian 12, Ubuntu 22.04 and newer |
-| `aarch64-unknown-linux-gnu` (client, in `linux-aarch64/`) | The Linux client for 64-bit ARM (Raspberry Pi 3 to 5 with a desktop, ARM laptops), cross-built; needs glibc 2.36 or newer (Debian 12, Raspberry Pi OS bookworm, Ubuntu 24.04) and the system's sound library (D126) |
+| `x86_64-unknown-linux-gnu` (client, as `tapkvm-client` in `linux-x86_64/`) | The Linux client for PCs, cross-built in the container against glibc 2.36 like the ARM ones (D131): Debian 12, Ubuntu 22.04 and newer. Beside it `tapkvm-client-compat`, the same client linked for glibc 2.17 for older systems (D153: Rocky Linux 8, Ubuntu 18.04 and newer) |
+| `aarch64-unknown-linux-gnu` (client, in `linux-aarch64/`) | The Linux client for 64-bit ARM (Raspberry Pi 3 to 5 with a desktop, ARM laptops), cross-built; needs glibc 2.36 or newer (Debian 12, Raspberry Pi OS bookworm, Ubuntu 24.04) and the system's sound library (D126); `tapkvm-client-compat` beside it is linked for glibc 2.17 (D153: Debian 10, Raspberry Pi OS buster and newer) |
 | `armv7-unknown-linux-gnueabihf` (client, in `linux-armv7/`) | The same for 32-bit ARM (Raspberry Pi 2 to 4 on a 32-bit OS) |
 
 | Program | Linux x64 | Linux ARM64 | Linux ARMv7 | Linux ARMv6 | Linux RISC-V | Windows x64 | Windows ARM | macOS (Apple Silicon) |

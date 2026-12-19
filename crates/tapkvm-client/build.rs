@@ -4,6 +4,11 @@
 fn main() {
     let target = std::env::var("TARGET").unwrap_or_default();
     println!("cargo:rustc-env=TAPKVM_BUILD_TARGET={target}");
+    // D153: the build linked for glibc 2.17 (scripts/build-all.sh) says so, so
+    // its updates are compat builds too (update::with_compat).
+    println!("cargo:rerun-if-env-changed=TAPKVM_CLIENT_COMPAT");
+    let compat = std::env::var("TAPKVM_CLIENT_COMPAT").unwrap_or_default();
+    println!("cargo:rustc-env=TAPKVM_CLIENT_COMPAT={}", if compat == "1" { "1" } else { "" });
     println!("cargo:rerun-if-changed=build.rs");
     windows_icon("tapkvm.ico");
     release_source();

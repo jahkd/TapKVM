@@ -165,7 +165,26 @@ pub fn platform_key() -> Option<String> {
     } else {
         "other"
     };
-    platform_key_for(os, arch_of_target(env!("TAPKVM_BUILD_TARGET")), cfg!(feature = "gui"))
+    platform_key_for(os, arch_of_target(env!("TAPKVM_BUILD_TARGET")), cfg!(feature = "gui")).and_then(|k| with_compat(k, is_compat_build()))
+}
+
+/// "1" in the build for older systems (build.rs, D153), "" otherwise.
+const COMPAT_BUILD: &str = env!("TAPKVM_CLIENT_COMPAT");
+
+/// This is the Linux client linked for glibc 2.17, for older systems (D153:
+/// `TAPKVM_CLIENT_COMPAT=1` when built, by scripts/build-all.sh).
+pub fn is_compat_build() -> bool {
+    COMPAT_BUILD == "1"
+}
+
+/// `key` for a compat build: `<key>-compat`, so it updates to the same kind of
+/// build from the box and from GitHub (D153). Only Linux window builds have one.
+pub fn with_compat(key: String, compat: bool) -> Option<String> {
+    if !compat {
+        return Some(key);
+    }
+    let linux_window = key.starts_with("linux-") && !key.ends_with("-headless");
+    linux_window.then(|| format!("{key}-compat"))
 }
 
 /// The architecture part of the key, from the full build target (build.rs):
@@ -436,6 +455,17 @@ mod tests {
     }
 
     #[test]
+    fn compat_builds_keep_their_track() {
+        // D153: the build linked for glibc 2.17 updates to the same kind of build.
+        assert_eq!(with_compat("linux-x86_64".into(), true).as_deref(), Some("linux-x86_64-compat"));
+        assert_eq!(with_compat("linux-armv7".into(), true).as_deref(), Some("linux-armv7-compat"));
+        assert_eq!(with_compat("linux-x86_64".into(), false).as_deref(), Some("linux-x86_64"));
+        assert_eq!(with_compat("windows-x86_64".into(), true), None, "only Linux has a compat build");
+        assert_eq!(with_compat("linux-x86_64-headless".into(), true), None);
+        assert_eq!(platform_key().is_some_and(|k| k.ends_with("-compat")), is_compat_build());
+    }
+
+    #[test]
     fn platform_keys() {
         assert_eq!(platform_key_for("linux", "x86_64", true).as_deref(), Some("linux-x86_64"));
         assert_eq!(platform_key_for("linux", "arm", false).as_deref(), Some("linux-arm-headless"));
@@ -494,6 +524,11 @@ mod tests {
         for (g, plat) in gui.iter().zip(["linux-x86_64", "linux-aarch64", "linux-armv7"]) {
             assert!(dist.contains(&format!("{g}) echo {plat}")) || dist.contains(&format!("| {g}) echo {plat}")), "dist.sh: {g} -> {plat}");
             assert!(release.contains(&format!("\"$P/{plat}/tapkvm-client\"")), "release.sh does not require the {plat} client");
+            // D153: and the build for older systems beside it.
+            assert!(
+                release.contains(&format!("\"$P/{plat}/tapkvm-client-compat\"")),
+                "release.sh does not require the {plat} compat client"
+            );
         }
         assert!(release.contains("for wa in x64 arm64") && dist.contains("x86_64-pc-windows-gnu) echo windows-x64"));
         targets.extend(gui);
