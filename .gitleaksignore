@@ -11,3 +11,7 @@ d0534688bfd9e62cad335f079f00779e938c8df936654444f26a5246ea3241fa:crates/tapkvm-s
 05b52c405b711c9c0269818d44816705264a02f6f8a75160563a9f558914e78a:crates/tapkvm-server/web/lib/xterm/xterm.js:generic-api-key:1
 05b52c405b711c9c0269818d44816705264a02f6f8a75160563a9f558914e78a:crates/tapkvm-server/web/lib/xterm/xterm.js:generic-api-key:1
 05b52c405b711c9c0269818d44816705264a02f6f8a75160563a9f558914e78a:crates/tapkvm-server/web/lib/xterm/xterm.js:generic-api-key:1
+
+# The remote-access API test (D159): a made-up tunnel token in Cloudflare's form; the
+# test builds it at run time since the next commit.
+ca960401048e84ffd8a42e0b6d3f3b5109a08fc9ee71233dfe10a2c021e0727b:crates/tapkvm-server/src/tests/api_tunnel.rs:generic-api-key:9

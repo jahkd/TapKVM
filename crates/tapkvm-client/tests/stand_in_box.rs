@@ -8,11 +8,16 @@
 //!     input is closed: /api/info, /api/login, /api/client/update (FILE as
 //!     VERSION for any platform) and /api/client/download/<platform> (FILE).
 //!
-//! Run without arguments (as `cargo test` does), it checks itself with curl:
-//! it starts a copy of itself and downloads the file the way a client does.
+//! Run without arguments (as `cargo test` does), it checks itself: it starts a
+//! copy of itself and downloads the file the way a client does, over HTTPS
+//! pinned to the certificate the copy prints (the client's own TLS code, so the
+//! check is the same on Linux, Windows and macOS).
 
 #[path = "../src/tests/fake_server.rs"]
 mod fake_server;
+#[path = "../src/tls.rs"]
+#[allow(dead_code, unused_imports)]
+mod tls;
 
 use fake_server::{Reply, Server};
 use sha2::Digest;
@@ -63,14 +68,23 @@ fn self_check() {
         .unwrap();
     let mut line = String::new();
     std::io::BufReader::new(child.stdout.take().unwrap()).read_line(&mut line).unwrap();
-    let addr = line.split_whitespace().next().expect("the address").to_string();
-    let get = |path: &str| {
-        let out = Command::new("curl")
-            .args(["-sfk", "-H", "Authorization: Bearer stand-in-token", &format!("https://{addr}{path}")])
-            .output()
-            .expect("curl is needed for this check");
-        assert!(out.status.success(), "GET {path}: {}", String::from_utf8_lossy(&out.stderr));
-        out.stdout
+    let mut words = line.split_whitespace();
+    let addr = words.next().expect("the address").to_string();
+    let fp = words.next().expect("the fingerprint").to_string();
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let (cfg, _) = tls::client_config(Some(&fp));
+    let client = reqwest::Client::builder().tls_backend_preconfigured((*cfg).clone()).build().unwrap();
+    let get = |path: &str| -> Vec<u8> {
+        rt.block_on(async {
+            let r = client
+                .get(format!("https://{addr}{path}"))
+                .bearer_auth("stand-in-token")
+                .send()
+                .await
+                .unwrap_or_else(|e| panic!("GET {path}: {e:#}"));
+            assert!(r.status().is_success(), "GET {path}: {}", r.status());
+            r.bytes().await.unwrap().to_vec()
+        })
     };
     let offer: serde_json::Value = serde_json::from_slice(&get("/api/client/update?platform=linux-x86_64&version=1.0.0")).unwrap();
     assert_eq!(offer["version"], "9.9.9");
