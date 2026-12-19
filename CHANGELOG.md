@@ -9,6 +9,9 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ### Fixed
 
+- **CI: the upgrade test starts from a release older than the build (D152):** every push to main after 1.0.17 failed 8 distribution jobs, because the upgrade test took the newest tag, 1.0.17, as the previous release and upgraded 1.0.17 to 1.0.17. CI and `scripts/test-distros.sh` now pick the newest release lower than the build's version (`scripts/lib/prev-release.sh`); with none, the upgrade test is skipped with a note, as before 1.0.17.
+- **Client upgrade test from 1.0.15 and later (D152):** `packaging/test-client-upgrade.sh` only knew the 1.0.14 viewer, and 1.0.17 has no viewer packages. From a release with a `tapkvm-client` package it now installs that client as a Pi screen (a saved box, full screen at login), upgrades it with apt or dnf and checks that the version goes up, the settings and the start at login are kept byte for byte and still play the saved box, the old names run the new client, and removal keeps the settings.
+- **macOS disk image on CI (D152):** the macOS build ran on `macos-15`, whose `diskutil image create from` takes no `--volumeName`, so it failed after the whole build. It now runs on `macos-26`, and `scripts/build-macos.sh` tries the disk image command on a small folder before building (`scripts/lib/macos-dmg.sh`), so a Mac that can't make the image is told at the start.
 - **CI: a macOS build that GitHub gave no runner is named as such (D151):** when GitHub queued the macOS build and never assigned a runner, the job `macos` failed with "the macOS build ended: abandoned" (the v1.0.17 tag run). It still fails, so nothing is published without the Apple Silicon disk image, but now says that GitHub gave the build no runner and what can be done. The release job also does not run when a job it needs ended abandoned.
 
 ## [1.0.17] - 2026-12-16

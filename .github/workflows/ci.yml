@@ -165,9 +165,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           git fetch --tags --force
-          # On a release tag: the release before it; on a branch: the latest release.
-          from=HEAD; if git describe --exact-match --tags HEAD >/dev/null 2>&1; then from=HEAD^; fi
-          prev=$(git describe --tags --abbrev=0 --match 'v*' "$from" 2>/dev/null || true)
+          # The newest release older than this build (D152): on a release tag the one
+          # before it; on main after a release, none until the next version bump
+          # (D149 keeps only the newest release), so nothing to upgrade from.
+          v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          prev=$(git tag -l 'v*' | scripts/lib/prev-release.sh "$v")
+          prev=${prev:+v$prev}
           # The client upgrade (D144) starts from what the clients in use are: the
           # previous release's viewer packages and tarball (and its headless client).
           if [ -n "$prev" ] && gh release download "$prev" -D prev -p 'tapkvm-server_*_amd64.deb' -p 'tapkvm-client_*_amd64.deb' \
@@ -175,7 +178,7 @@ jobs:
                -p 'tapkvm-viewer_*_amd64.deb' -p 'tapkvm-viewer-*.x86_64.rpm' -p 'tapkvm-viewer-*-linux-x86_64.tar.gz'; then
             echo "PREV_ARGS=--prev prev" >> "$GITHUB_ENV"; echo "upgrade test from $prev"
           else
-            echo "::notice::no previous release with packages: upgrade test skipped"
+            echo "::notice::no release older than $v with packages: upgrade test skipped"
           fi
       - run: rustup show   # cargo xtask unpacks the update package for Arch
       - name: ${{ matrix.image }}
@@ -381,7 +384,7 @@ jobs:
   # the variable afterwards (docs/RELEASING.md).
   macos-arm64:
     if: vars.MACOS_BUILT_LOCALLY != '1'
-    runs-on: macos-15
+    runs-on: macos-26   # D152: macOS 15's diskutil takes no --volumeName for 'image create from'
     timeout-minutes: 90
     steps:
       - name: Check out (SHA-256)

@@ -14,6 +14,11 @@
 #     names each set's disk image as the release lists it, makes nothing else
 #     (no command-line tarball: the client is a window program, D144), and
 #     stops when a set has no image
+#  f) scripts/lib/macos-dmg.sh: a macOS whose 'diskutil image create from'
+#     takes no --volumeName (macos-15-arm64, CI run 49968669595: exit 64 after
+#     the whole build) is found before the build, a macOS that takes it is
+#     accepted, and the disk image is made with the volume name; a fake
+#     diskutil stands in for macOS's
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 REPO=$PWD
@@ -82,6 +87,40 @@ done
 rm "$d/TapKVM-9.8.7.dmg"
 out=$(bash scripts/macos-release-files.sh "$T/m/out2" 2>&1) && fail "e) a set without its disk image must stop"
 grep -q "macos-apple-silicon has no" <<<"$out" || fail "e) the set without an image is named: $out"
+ok
+
+# f) The disk image tool, with a fake diskutil (on Linux; the real one only on a Mac).
+mkdir -p "$T/f/bin" "$T/f/stage"; echo app > "$T/f/stage/TapKVM.app"
+fake() { # fake old|new: macOS 15's diskutil (no --volumeName for 'create from'), or a newer one
+  cat > "$T/f/bin/diskutil" <<FAKE
+#!/usr/bin/env bash
+[ "\$1 \$2 \$3" = "image create from" ] || exit 1
+shift 3
+[ "\${1:-}" = --help ] && { echo "Usage: diskutil image create from [--format <format>] <source> <destination>"; exit 0; }
+vol=""
+while [ \$# -gt 2 ]; do
+  case "\$1" in
+    --format) shift 2 ;;
+    --volumeName) [ "$1" = new ] || { echo "Error: Unknown option '--volumeName'" >&2; exit 64; }; vol=\$2; shift 2 ;;
+    *) echo "Error: Unknown option '\$1'" >&2; exit 64 ;;
+  esac
+done
+[ -d "\$1" ] || exit 1
+echo "volume=\$vol" > "\$2"
+FAKE
+  chmod +x "$T/f/bin/diskutil"
+}
+dmg() { PATH="$T/f/bin:$PATH" bash -c 'source "$1"; shift; "$@"' _ "$REPO/scripts/lib/macos-dmg.sh" "$@"; }
+[ -f "$REPO/scripts/lib/macos-dmg.sh" ] || fail "f) no scripts/lib/macos-dmg.sh"
+fake old
+out=$(dmg dmg_check 2>&1) && fail "f) a diskutil without --volumeName for 'create from' passed the check: $out"
+grep -q "volumeName" <<<"$out" || fail "f) the refusal does not name what is missing: $out"
+fake new
+out=$(dmg dmg_check 2>&1) || fail "f) a diskutil that takes --volumeName was refused: $out"
+dmg dmg_make "$T/f/stage" "$T/f/TapKVM-9.8.7.dmg" "TapKVM 9.8.7" >/dev/null 2>&1 || fail "f) dmg_make failed"
+[ "$(cat "$T/f/TapKVM-9.8.7.dmg")" = "volume=TapKVM 9.8.7" ] || fail "f) the disk image's volume is not named: $(cat "$T/f/TapKVM-9.8.7.dmg")"
+grep -q 'dmg_check' "$REPO/scripts/build-macos.sh" || fail "f) build-macos.sh does not check the disk image tool before building"
+grep -q 'dmg_make' "$REPO/scripts/package.sh" || fail "f) package.sh does not make the disk image with dmg_make"
 ok
 
 echo "release script tests: $n passed"

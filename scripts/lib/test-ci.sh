@@ -48,6 +48,10 @@
 #  p) a macOS build GitHub never gave a runner (abandoned, D151: v1.0.17) fails
 #     the job 'macos' with a message that says so, and the release job does not
 #     run when a job it needs ended abandoned
+#  q) the upgrade test starts from the newest release older than this build
+#     (scripts/lib/prev-release.sh, D152): after 1.0.17 was published and the
+#     older releases deleted (D149), every push to main upgraded 1.0.17 to
+#     1.0.17 and 8 distribution jobs failed; with no older release it is skipped
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -205,6 +209,26 @@ EOF
 grep -q '^    \*windows\*) echo tapkvm-client.exe ;;$' scripts/build-all.sh || fail "m) build-all.sh: a Windows target needs more than tapkvm-client.exe"
 grep -q '^    SERVER=""$' scripts/build-all.sh || fail "m) build-all.sh builds the server for Windows"
 n=14
+
+# q) The previous release: the newest lower version, from the same script as test-distros.sh.
+[ -f scripts/lib/prev-release.sh ] || fail "q) no scripts/lib/prev-release.sh"
+pr() { printf '%s\n' "${@:2}" | bash scripts/lib/prev-release.sh "$1"; }
+for c in "1.0.17||v1.0.17" "1.0.18|1.0.17|v1.0.17" "1.0.18|1.0.17|v1.0.17 v1.0.18" \
+         "1.0.10|1.0.9|v1.0.9 v1.0.10 v1.0.11" "1.1.0|1.0.17|v1.0.17 v1.0.9 v1.1.0-rc1" \
+         "1.0.18|1.0.17|1.0.17 v1.0.16" "1.0.1||" "2.0.0|1.10.0|v1.9.0 v1.10.0 v2.0.0"; do
+  IFS='|' read -r v want tags <<<"$c"
+  # shellcheck disable=SC2086  # the tags, one per word
+  got=$(pr "$v" $tags) || fail "q) prev-release.sh $v failed"
+  [ "$got" = "$want" ] || fail "q) previous release of $v among '$tags': got '$got', want '${want:-none}'"
+done
+step=$(python3 -c '
+import yaml
+for s in yaml.safe_load(open(".github/workflows/ci.yml"))["jobs"]["distros"]["steps"]:
+    if "gh release download" in s.get("run", ""): print(s["run"])')
+grep -q 'scripts/lib/prev-release.sh' <<<"$step" || fail "q) the upgrade test does not pick the previous release with scripts/lib/prev-release.sh"
+! grep -q 'git describe' <<<"$step" || fail "q) the upgrade test still takes the newest tag (git describe), even the build's own version"
+grep -q 'prev-release.sh' scripts/test-distros.sh || fail "q) test-distros.sh does not pick the previous release with scripts/lib/prev-release.sh"
+n=$((n + 1))
 
 # f) The ignore file of gitleaks: "commit:path:rule:line", each under a comment.
 if [ -f .gitleaksignore ]; then

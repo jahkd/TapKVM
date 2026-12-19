@@ -399,10 +399,10 @@ cmd_macos() {
     ln -s /Applications "$stage/Applications"
     rm -rf "$stage/TapKVM.app"; cp -R "$OUT/TapKVM.app" "$stage/TapKVM.app"
     # diskutil's image commands (hdiutil create is deprecated); compressed (UDZO).
-    diskutil image create from --help >/dev/null 2>&1 \
-      || die "this macOS has no 'diskutil image' to make the disk image with: update macOS on the build Mac"
-    rm -f "$OUT/TapKVM-$VERSION.dmg"
-    diskutil image create from --format UDZO --volumeName "TapKVM $VERSION" "$stage" "$OUT/TapKVM-$VERSION.dmg"
+    # shellcheck source=scripts/lib/macos-dmg.sh
+    source scripts/lib/macos-dmg.sh
+    dmg_check || die "no disk image made"
+    dmg_make "$stage" "$OUT/TapKVM-$VERSION.dmg" "TapKVM $VERSION"
     echo "    $OUT/TapKVM-$VERSION.dmg"
   else
     echo "    $OUT/TapKVM.app (not signed, no .dmg: codesign/diskutil need macOS)"

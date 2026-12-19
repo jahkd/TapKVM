@@ -83,8 +83,7 @@ if [ -z "$PKGS" ]; then
   if [ -n "$r" ]; then PKGS="dist/release/$r"; elif [ -d dist/prod/packages ]; then PKGS=dist/prod/packages; else PKGS=none; fi
 fi
 if [ -z "$PREV" ]; then
-  r=$(release_folders | { grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' || true; } \
-        | while read -r x; do if [ "$x" != "$V" ] && [ "$(printf '%s\n%s\n' "$x" "$V" | sort -V | head -1)" = "$x" ]; then echo "$x"; fi; done | sort -V | tail -1)
+  r=$(release_folders | scripts/lib/prev-release.sh "$V")   # the same rule as CI's (D152)
   [ -z "$r" ] || PREV="dist/release/$r"
 fi
 # --pkgs build: this commit's own build, packaged now (D146). The gate tests the

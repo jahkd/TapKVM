@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
-# Upgrade test of the client (D144), run INSIDE a clean container by
-# scripts/test-distros.sh: the previous release's desktop viewer, installed and
-# set up as on a Raspberry Pi screen, becomes this release's tapkvm-client.
+# Upgrade test of the client (D144, D152), run INSIDE a clean container by
+# scripts/test-distros.sh: the previous release's client, installed and set up
+# as on a Raspberry Pi screen, becomes this release's tapkvm-client.
 #   usage (in container): test-client-upgrade.sh deb|rpm ARCH
-#   /prev  the previous release's files (its tapkvm-viewer package and tarball)
+#   /prev  the previous release's files: its tapkvm-viewer package and tarball
+#          (1.0.14 and before), or its tapkvm-client package (1.0.15 and later)
 #   /pkgs  this build's packages
 #   /new-client  this build's x86-64 client program (what the box offers)
 #   /box   the stand-in box (crates/tapkvm-client/tests/stand_in_box.rs)
 #   TAPKVM_EXPECT_VERSION  this build's version
-# Steps:
+# From a release with a tapkvm-viewer package (1.0.14 and before), steps:
 #  1. the old viewer package installed; a trusted box added with it; its
 #     full-screen screen turned on at login (with the hardware player chosen)
 #  2. the old viewer's own updater finds the new version on the box and, as a
@@ -21,6 +22,13 @@
 #  5. the new package removed: its files go, the user's settings stay
 #  6. the previous release's headless tapkvm-client (the TV box service)
 #     upgraded to the new client: the service and its account are retired
+# From a release with a tapkvm-client package (1.0.15 and later, D152): its
+# client set up as a Pi screen (a saved, trusted box; full screen at login),
+# upgraded by the package manager: the version goes up, the settings and the
+# start at login are kept byte for byte and still play the saved box, the old
+# names still run the new client, and removing it keeps the settings. (Its
+# updater is in the window since 1.0.15, so there is no headless self-update
+# to test.) The previous release must be older than this build.
 # Where this system's C library is too old for the new client, the package
 # manager must refuse it (and the old viewer must not have been installable).
 set -euo pipefail
@@ -33,6 +41,8 @@ first() { [ -e "$1" ] && echo "$1" || true; }
 case "$KIND" in
   deb)
     OLD=$(first /prev/tapkvm-viewer_*_"$ARCH".deb)
+    OLDCLI=$(first /prev/tapkvm-client_*_"$ARCH".deb)
+    pkg_version() { dpkg-deb -f "$1" Version; }
     NEW=$(first /pkgs/tapkvm-client_*_"$ARCH".deb)
     pm_install() { apt-get install -y -qq --no-install-recommends "$@"; }
     pm_remove() { apt-get purge -y -qq "$@"; }
@@ -41,6 +51,8 @@ case "$KIND" in
     need_glibc() { dpkg-deb -f "$1" Depends | sed -n 's/.*libc6 (>= \([0-9.]*\)).*/\1/p'; } ;;
   rpm)
     OLD=$(first /prev/tapkvm-viewer-*."$ARCH".rpm)
+    OLDCLI=$(first /prev/tapkvm-client-[0-9]*."$ARCH".rpm)
+    pkg_version() { rpm -qp --qf '%{VERSION}' "$1" 2>/dev/null; }
     NEW=$(first /pkgs/tapkvm-client-[0-9]*."$ARCH".rpm)
     pm_install() { dnf -y install "$@"; }
     pm_remove() { dnf -q -y remove "$@"; }
@@ -49,11 +61,21 @@ case "$KIND" in
     need_glibc() { rpm -qp --requires "$1" 2>/dev/null | sed -n 's/^glibc >= \([0-9.]*\).*/\1/p' | sed -n 1p; } ;;
   *) fail "usage: test-client-upgrade.sh deb|rpm ARCH" ;;
 esac
-[ -n "$OLD" ] || fail "no previous tapkvm-viewer package in /prev"
 [ -n "$NEW" ] || fail "no tapkvm-client package in /pkgs"
-OLDTAR=$(first /prev/tapkvm-viewer-*-linux-x86_64.tar.gz)
-[ -n "$OLDTAR" ] || fail "no previous tapkvm-viewer-*-linux-x86_64.tar.gz in /prev"
-[ -x /new-client ] || fail "no new client program at /new-client"
+# Which client the previous release had: the viewer (1.0.14 and before), else tapkvm-client.
+if [ -n "$OLD" ]; then
+  MODE=viewer
+  OLDTAR=$(first /prev/tapkvm-viewer-*-linux-x86_64.tar.gz)
+  [ -n "$OLDTAR" ] || fail "no previous tapkvm-viewer-*-linux-x86_64.tar.gz in /prev"
+  [ -x /new-client ] || fail "no new client program at /new-client"
+elif [ -n "$OLDCLI" ]; then
+  MODE=client OLD=$OLDCLI
+  oldv=$(pkg_version "$OLD")
+  [ "$(printf '%s\n%s\n' "${oldv%%[-~]*}" "$V" | sort -V | sed -n 1p)" = "${oldv%%[-~]*}" ] && [ "${oldv%%[-~]*}" != "$V" ] \
+    || fail "the previous release's client ($oldv) is not older than $V: nothing to upgrade from (scripts/lib/prev-release.sh picks an older release)"
+else
+  fail "no previous tapkvm-viewer or tapkvm-client package in /prev"
+fi
 echo "-- $(basename "$OLD") -> $(basename "$NEW")"
 # A fresh container has no package lists: the libraries come from them.
 if [ "$KIND" = deb ]; then apt-get update -qq > /tmp/update.log 2>&1 || { tail -20 /tmp/update.log; fail "apt-get update"; }; fi
@@ -67,8 +89,52 @@ need=$(need_glibc "$NEW")
 [ -n "$need" ] || fail "$(basename "$NEW") names no C library version"
 if [ "$(printf '%s\n%s\n' "$need" "$have" | sort -V | sed -n 1p)" != "$need" ]; then
   ! pm_install "$NEW" > /tmp/new.log 2>&1 || fail "installed on glibc $have, which is older than the $need it needs"
-  ! pm_install "$OLD" > /tmp/old.log 2>&1 || fail "the old viewer installed on glibc $have"
+  ! pm_install "$OLD" > /tmp/old.log 2>&1 || fail "the previous release's client installed on glibc $have"
   echo "client upgrade test ($KIND): glibc $have is older than the $need the client needs: both packages refused, as they must be"
+  exit 0
+fi
+
+# From 1.0.15 on: the previous tapkvm-client, set up as on a Pi screen, upgraded.
+if [ "$MODE" = client ]; then
+  pm_install "$OLD" > /tmp/old.log 2>&1 || { tail -30 /tmp/old.log; fail "installing the previous client"; }
+  installed tapkvm-client || fail "the previous client is not installed"
+  export HOME=/home/screen XDG_CONFIG_HOME=/home/screen/.config XDG_RUNTIME_DIR=/tmp/run-screen
+  mkdir -p "$HOME" "$XDG_RUNTIME_DIR" /tmp/stub "$XDG_CONFIG_HOME/tapkvm"
+  printf '#!/bin/sh\necho "systemctl $*" >> /tmp/stub/calls\nexit 0\n' > /tmp/stub/systemctl
+  chmod +x /tmp/stub/systemctl
+  # A saved, trusted box, as the window saves it (crates/tapkvm-client/src/config.rs).
+  ADDR=box.test:8443
+  printf '%s\n' 'default = "screen"' '' '[[servers]]' 'name = "screen"' "address = \"$ADDR\"" \
+    "fingerprint = \"$(printf 'stand-in box' | sha256sum | cut -c1-64)\"" 'username = "screen"' 'token = "stand-in"' \
+    > "$XDG_CONFIG_HOME/tapkvm/client.toml"
+  PATH=/tmp/stub:$PATH tapkvm-client-kiosk enable "$ADDR" > /tmp/enable.log 2>&1 || { cat /tmp/enable.log; fail "turning on full screen at login with the previous client"; }
+  SETTINGS=("$XDG_CONFIG_HOME/tapkvm/client.toml" "$XDG_CONFIG_HOME/tapkvm/kiosk.env"
+            "$XDG_CONFIG_HOME/systemd/user/tapkvm-client.service" "$XDG_CONFIG_HOME/autostart/tapkvm.desktop")
+  for f in "${SETTINGS[@]}"; do [ -s "$f" ] || fail "the previous client did not write $f"; done
+  sha256sum "${SETTINGS[@]}" > /tmp/settings.sha256
+  EXEC=$(sed -n 's/^ExecStart=//p' "$XDG_CONFIG_HOME/systemd/user/tapkvm-client.service")
+  echo "   $oldv installed; box saved; full screen at login runs $EXEC"
+
+  pm_install "$NEW" > /tmp/new.log 2>&1 || { tail -30 /tmp/new.log; fail "upgrading tapkvm-client $oldv to $V"; }
+  installed tapkvm-client || fail "tapkvm-client is not installed after the upgrade"
+  got=$(tapkvm-client --version); [ "${got##* }" = "$V" ] || fail "after the upgrade, tapkvm-client --version: $got"
+  got=$(tapkvm-viewer --version 2>&1) && [ "${got##* }" = "$V" ] || fail "tapkvm-viewer (the old name) is not the new client: $got"
+  sha256sum -c --quiet /tmp/settings.sha256 || fail "the upgrade changed the user's settings"
+  [ -x "$EXEC" ] || fail "full screen at login runs $EXEC, which the upgrade removed"
+  st=$(PATH=/tmp/stub:$PATH "$EXEC" status 2>&1 | sed -n 1p)
+  [ "$st" = on ] || fail "full screen at login is not on after the upgrade: $st"
+  # Played once (no display here, so the window can't open): the saved box, in the new client.
+  out=$(timeout 20 env PATH="/tmp/stub:$PATH" TAPKVM_KIOSK_ONCE=1 "$EXEC" 2>&1) || true
+  grep -q "plays $ADDR in /usr/bin/tapkvm-client" <<<"$out" || fail "full screen at login does not play the saved box in the new client: $out"
+  echo "   $oldv -> $V by $PM: settings, saved box and full screen at login kept"
+
+  pm_remove tapkvm-client > /tmp/rm.log 2>&1 || { tail -20 /tmp/rm.log; fail "removing tapkvm-client"; }
+  for f in /usr/bin/tapkvm-client /usr/bin/tapkvm-client-kiosk /usr/bin/tapkvm-viewer /usr/bin/tapkvm-viewer-kiosk; do
+    [ ! -e "$f" ] && [ ! -L "$f" ] || fail "$f left after removal"
+  done
+  sha256sum -c --quiet /tmp/settings.sha256 || fail "removal touched the user's settings"
+  echo "   removed: its files gone, settings kept"
+  echo "client upgrade test ($KIND $ARCH, from $oldv): PASSED"
   exit 0
 fi
 
