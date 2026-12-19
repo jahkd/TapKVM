@@ -369,6 +369,12 @@ cmd_verify_rpm() {
   say "install test $a in $RPM_IMAGE ($plat)"
   docker run --rm --platform "$plat" -v "$OUT":/pkgs:ro -v "$ROOT/packaging/rpm/test-install.sh":/test-install.sh:ro \
     "$RPM_IMAGE" bash /test-install.sh "$(rpm_arch "$a")"
+  # The client's package, where one was built for this architecture.
+  if ls "$OUT"/tapkvm-client-[0-9]*."$(rpm_arch "$a")".rpm >/dev/null 2>&1; then
+    say "client package test $a"
+    docker run --rm --platform "$plat" -v "$OUT":/pkgs:ro -v "$ROOT/packaging/rpm/test-client.sh":/test-client.sh:ro \
+      "$RPM_IMAGE" bash /test-client.sh "$(rpm_arch "$a")"
+  fi
   exit 0
 }
 

@@ -40,11 +40,11 @@ Every bug fix gets a regression test there.
 ## Map (where things are)
 | Need | Go to |
 |---|---|
-| Why something is the way it is | `docs/DECISIONS.md` (D1–D155, every option + choice) |
+| Why something is the way it is | `docs/DECISIONS.md` (D1–D156, every option + choice) |
 | Wire protocol / REST API | `docs/PROTOCOL.md`, types in `crates/tapkvm-proto/src/` |
 | Module responsibilities | `docs/ARCHITECTURE.md` (module tables) |
 | Video stability logic | `crates/tapkvm-server/src/input.rs` (supervisor, recovery ladder, software fallback) |
-| **Adding a board** | `boards/README.md`: a directory `boards/<vendor>/<board>/` with `board.toml`, `fixtures/model`, `QUIRKS.md`. Code: `crates/tapkvm-server/src/board/`. Nothing board-specific goes in other code or scripts (D69) |
+| **Adding a board** | `boards/README.md`: a directory `boards/<vendor>/<board>/` with `board.toml` and `fixtures/model` (`QUIRKS.md` optional: what real hardware taught). A new capture module also needs its V4L2 driver name in `DRIVERS` (`crates/tapkvm-server/src/pipeline/backend.rs`), so the profile maps to a pipeline (D156). Code: `crates/tapkvm-server/src/board/`. Nothing board-specific goes in other code or scripts (D69) |
 | **Adding an operating system** | `distros/README.md`: a directory `distros/<id>/` with `os.toml`, `packages`, `fixtures/os-release`. Code: `crates/tapkvm-server/src/distro/`; package-manager commands in `scripts/install/20-packages.sh` |
 | Device scripts | `scripts/device/` (`check.sh` on the device; `smoke.sh`, `deploy.sh` from the PC; `encoder-test.sh`). The old names (`scripts/pi-check.sh`, `pi-smoke.sh`, `deploy-pi.sh`, `encoder-test.sh`) are wrappers and keep working. Architecture → build target: `scripts/lib/target.sh`, one place |
 | Preflight | `scripts/preflight.sh` and `scripts/preflight/{clock,tools,sources,wifi}.sh`: report or `--fix`; the installer's step 1b and step 5 call the same functions. They never disable signature or certificate checks (D71) |

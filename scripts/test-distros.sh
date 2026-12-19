@@ -8,7 +8,9 @@
 #   packages   our packages from this build: the .deb (Debian, Ubuntu), the
 #              .rpm (Fedora, Enterprise Linux), the update package
 #              and the client (Arch: its tarball, with the sound library it
-#              needs). Installed, --version checked, removed
+#              needs). Installed, --version checked, removed; the client's
+#              .deb and .rpm also by packaging/{deb,rpm}/test-client.sh, as
+#              CI's verify-deb and verify-rpm do
 #   upgrade    deb and rpm: the previous release installed, settings and data
 #              written, this build installed over it, both kept (with --prev);
 #              and the previous desktop viewer, set up as a Pi screen with a
@@ -18,6 +20,9 @@
 #              (packaging/test-client-upgrade.sh, D144)
 #   installer  the installer's OS detection and package step
 #              (scripts/test-installer.sh), so a renamed package fails here
+#   systemd    the whole installer with systemd running as PID 1: both
+#              services active, the admin page answering, firewalld's port
+#              open, and again after a second run (scripts/test-systemd-install.sh, D156)
 #
 #   scripts/test-distros.sh [--pkgs DIR|build] [--prev DIR] [--steps LIST] [image…]
 #     --pkgs DIR    packages of this build (default: the newest dist/release/<version>*,
@@ -27,7 +32,7 @@
 #                   in a temporary folder: what scripts/check.sh --distros tests (D146)
 #     --prev DIR    the previous release's packages (default: the newest older
 #                   dist/release/<version> folder, if any)
-#     --steps LIST  comma-separated subset of unit,packages,upgrade,installer
+#     --steps LIST  comma-separated subset of unit,packages,upgrade,installer,systemd
 #     --jobs N      images at a time (default: as many as this machine takes at
 #                   about 90% load, scripts/lib/load.sh; 1 = one after another)
 #     --max-load F  the load to aim for, as a fraction of the threads (0.9)
@@ -35,7 +40,7 @@
 #                   put them in $TAPKVM_CACHE/musl-tests, run no image (CI
 #                   builds them once for every image and ships that folder)
 # Needs Docker and the cross-build image (scripts/build-all.sh makes it); the
-# installer step needs dist/prod/bin/linux-x86_64/tapkvm-server (scripts/lib/dist.sh;
+# installer and systemd steps need dist/prod/bin/linux-x86_64/tapkvm-server (scripts/lib/dist.sh;
 # --pkgs build makes it from this commit).
 # TAPKVM_PREBUILT_TESTS=1 uses test binaries already in $TAPKVM_CACHE/musl-tests
 # (CI builds them once for every image).
@@ -54,14 +59,14 @@ source scripts/lib/load.sh
 # shellcheck source=scripts/lib/pkg-cache.sh
 source scripts/lib/pkg-cache.sh
 load_args "$@"; set -- ${LOAD_REST[@]+"${LOAD_REST[@]}"}
-PKGS=""; PREV=""; STEPS="unit,packages,upgrade,installer"; IMAGES=(); BUILD_ONLY=0
+PKGS=""; PREV=""; STEPS="unit,packages,upgrade,installer,systemd"; IMAGES=(); BUILD_ONLY=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --pkgs) PKGS="$2"; shift 2 ;;
     --prev) PREV="$2"; shift 2 ;;
     --steps) STEPS="$2"; shift 2 ;;
     --build-only) BUILD_ONLY=1; shift ;;   # only build the static test binaries (CI)
-    -h|--help) sed -n '3,36p' "$0"; exit 0 ;;
+    -h|--help) sed -n '3,40p' "$0"; exit 0 ;;
     *) IMAGES+=("$1"); shift ;;
   esac
 done
@@ -265,11 +270,17 @@ run_image() {
       deb)
         echo "--- .deb install${prevmount:+, upgrade from $(basename "${PREV:-}")}, purge"
         "${dock[@]}" --name "tapkvm-pkg-$slug-$RUN" -e TAPKVM_EXPECT_VERSION="$V" -v "$(cd "$PKGS" && pwd)":/pkgs:ro ${prevmount[@]+"${prevmount[@]}"} \
-          -v "$PWD/packaging/deb/test-install.sh":/test-install.sh:ro "$img" bash -c 'eval "$PKGCACHE_PRELUDE"; exec bash /test-install.sh amd64' || ok=0 ;;
+          -v "$PWD/packaging/deb/test-install.sh":/test-install.sh:ro "$img" bash -c 'eval "$PKGCACHE_PRELUDE"; exec bash /test-install.sh amd64' || ok=0
+        echo "--- client .deb: contents, Conflicts and Replaces, ARMv6 guard, install, purge"
+        "${dock[@]}" --name "tapkvm-pkg-$slug-$RUN" -v "$(cd "$PKGS" && pwd)":/pkgs:ro \
+          -v "$PWD/packaging/deb/test-client.sh":/test-client.sh:ro "$img" bash -c 'eval "$PKGCACHE_PRELUDE"; exec bash /test-client.sh amd64' || ok=0 ;;
       rpm)
         echo "--- .rpm install${prevmount:+, upgrade from $(basename "${PREV:-}")}, remove"
         "${dock[@]}" --name "tapkvm-pkg-$slug-$RUN" -e TAPKVM_EXPECT_VERSION="$V" -v "$(cd "$PKGS" && pwd)":/pkgs:ro ${prevmount[@]+"${prevmount[@]}"} \
-          -v "$PWD/packaging/rpm/test-install.sh":/test-install.sh:ro "$img" bash -c 'eval "$PKGCACHE_PRELUDE"; exec bash /test-install.sh x86_64' || ok=0 ;;
+          -v "$PWD/packaging/rpm/test-install.sh":/test-install.sh:ro "$img" bash -c 'eval "$PKGCACHE_PRELUDE"; exec bash /test-install.sh x86_64' || ok=0
+        echo "--- client .rpm: contents, Conflicts and Obsoletes, ARMv6 guard, install, remove"
+        "${dock[@]}" --name "tapkvm-pkg-$slug-$RUN" -v "$(cd "$PKGS" && pwd)":/pkgs:ro \
+          -v "$PWD/packaging/rpm/test-client.sh":/test-client.sh:ro "$img" bash -c 'eval "$PKGCACHE_PRELUDE"; exec bash /test-client.sh x86_64' || ok=0 ;;
     esac
     # D144: the previous desktop viewer becomes this build's tapkvm-client.
     if [ ${#prevmount[@]} -gt 0 ] && [ "$kind" != pkg ]; then
@@ -300,6 +311,11 @@ run_image() {
   if want installer; then
     echo "--- installer: OS detection and package step"
     TMPDIR="$tmp" TAPKVM_DOCKER_LIMITS="${DOCKER_LIMITS[*]-}" scripts/test-installer.sh "$img" || ok=0
+  fi
+  if want systemd; then
+    echo "--- the whole installer with systemd running: services, admin page, firewall, a second run"
+    TAPKVM_SYSTEMD_BINARY="$X86/tapkvm-server" TAPKVM_DOCKER_LIMITS="${DOCKER_LIMITS[*]-}" \
+      scripts/test-systemd-install.sh "$img" | sed -n '/^    /p' || ok=0
   fi
   python3 -c 'import shutil,sys; shutil.rmtree(sys.argv[1], ignore_errors=True)' "$tmp"
   [ "$ok" = 1 ]

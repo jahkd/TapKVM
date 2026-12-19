@@ -398,6 +398,9 @@ mod tests {
         for f in files() {
             let p = dir.join(&f.path);
             assert_eq!(fs::read(&p).unwrap(), f.data, "{}", f.path);
+            // Modes exist on Unix only; Windows keeps the bytes (the client
+            // reads release files there, D153).
+            #[cfg(unix)]
             assert_eq!(fs::metadata(&p).unwrap().permissions().mode() & 0o7777, f.mode, "{}", f.path);
         }
         fs::remove_dir_all(dir).unwrap();

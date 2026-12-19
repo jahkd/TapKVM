@@ -2434,3 +2434,18 @@ Tests: `the_board_choice_comes_from_the_environment_the_config_or_detection`; `b
 
 Tests: `a_mac_gets_the_signed_disk_image_never_an_in_place_replace` (failed first).
 
+
+## D156 — Test reach: the installer with systemd, ARM packages, Windows and macOS client tests, boards to pipelines
+
+**Decided (2026-12-19; audit A4, A5, A11, B2, C12, step 2 of the plan). Selected by: agent (the owner approved the plan).**
+
+| Question | Options | Chosen | Why |
+|---|---|---|---|
+| Where the whole installer runs before a release | its package step only (before); a VM per distribution; **a container with systemd as PID 1** | `scripts/test-systemd-install.sh`, the `systemd` step of `scripts/test-distros.sh`: `setup.sh --yes`, both services enabled and active, the admin page answering with the certificate `tapkvm-server fingerprint` names, firewalld's port open where it runs, and the same after a second run | The unit's user, groups and sandbox only fail when systemd starts it. The first run found one: a minimal Debian 13 has no `render` group, so systemd refused to start `tapkvm-server` (216/GROUP); the installer now creates `video`, `audio` and `render` when missing (A11) |
+| How that container runs | `--privileged`; **unprivileged: its own cgroup namespace made writable for systemd, `SYS_ADMIN` inside it** | unprivileged; `/proc/sys` must be read-only or the test refuses to run; the image masks `systemd-binfmt`, the binfmt mounts and `systemd-sysctl` | A privileged container shares the machine's kernel: its `systemd-binfmt` unregistered every binfmt handler when it stopped, which took qemu away from the host (found during this work, handlers restored) |
+| The ARM packages | built and installed on x86-64 only (before); **installed under qemu** | `scripts/test-arm-packages.sh` (in `scripts/check.sh --distros`): the server and client `.deb` on Debian 13 arm64 and armhf, the `.rpm` on Fedora 44 arm64, and Raspberry Pi OS as the installer sees it (armhf with `/etc/rpi-issue`, `os show` must say `raspios`) | The boxes are ARM; nothing installed an ARM package before a release |
+| The client packages in the distribution gate | CI only (`verify-deb`); **every deb and rpm image** | `packaging/deb/test-client.sh` and a new `packaging/rpm/test-client.sh` (contents, Conflicts/Replaces or Obsoletes, the ARMv6 guard, install, removal) run in the packages step and in `verify-rpm` | CI found a stale Conflicts check the local gate never ran (e5d9af9); the rpm had no such test at all |
+| The client on Windows and macOS | built only; **its tests run there** | CI runs `cargo test -p tapkvm-client -p tapkvm-proto -p tapkvm-pkg` on windows-2022, windows-11-arm and macos-26; the local gate compiles the server and client for Windows and macOS and builds or checks those tests (`scripts/lib/check-windows.sh`, `check-macos.sh`, the cross-build image when mingw is missing) instead of skipping | A `tapkvm-pkg` test read Unix file modes and did not compile for Windows; nothing had noticed |
+| Board profile to pipeline | fixtures detect the board (before); **and each capture module maps to the profile's backend** | `pipeline::backend::from_device_info` (pure) decides the backend from `v4l2-ctl --info`; `every_board_profile_maps_to_a_pipeline` checks each profile's capture modules against a table of V4L2 driver names and that the backend has golden pipelines | A profile naming a driver detection doesn't know would silently capture as UVC |
+
+Tests: `rpm/test-client.sh` against the 1.0.17 rpm (no D153 Conflicts), the systemd install on Debian 13 before the group fix, test-ci case s, the Windows test compile, and the board-to-pipeline test with a driver left out, each failed first (`_temp/failruns-20261219/`).

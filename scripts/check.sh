@@ -14,8 +14,10 @@
 #   scripts/check.sh --distros  # also every supported distribution in containers (scripts/test-distros.sh, D142):
 #                               # unit tests on plain images, this commit's x86-64 build packaged (built by the
 #                               # stage, D146) and the upgrade from the previous release (when dist/release has
-#                               # one), the installer's package step; and the Linux client on older systems,
-#                               # ARM under qemu (scripts/test-client-floor.sh, D153). Needs Docker; run before tagging a release
+#                               # one), the installer's package step, the whole installer with systemd running
+#                               # (scripts/test-systemd-install.sh, D156); the Linux client on older systems,
+#                               # ARM under qemu (scripts/test-client-floor.sh, D153); the ARM packages under
+#                               # qemu (scripts/test-arm-packages.sh, D156). Needs Docker; run before tagging a release
 #                               # (docs/RELEASING.md).
 #   scripts/check.sh --jobs N   # how many stages and test binaries at once (default: automatic, about 90% of
 #                               # this machine, scripts/lib/load.sh); --jobs 1 runs everything one after another
@@ -162,20 +164,9 @@ st_rust() {
   if [ -n "$dev_switches" ]; then echo "development switches in a production build: $dev_switches" >&2; return 1; fi
   echo "none listed"
   if [ "$MODE" != quick ]; then
-    # The Windows client shares most code with Linux; Unix-only calls
-    # outside `cfg(unix)` broke that build once without any Linux check noticing.
+    # The Windows client shares most code with Linux (scripts/lib/check-windows.sh, D156).
     echo "== Windows build compiles"
-    if rustup target list --installed 2>/dev/null | grep -qx x86_64-pc-windows-gnu && command -v x86_64-w64-mingw32-gcc >/dev/null; then
-      # Compiled only, nothing linked: no icon to put in (build.rs would warn
-      # without zig). Warnings fail it, as on Linux (our crates only: cargo
-      # caps the lints of dependencies). xtask: CI packages the Windows zips
-      # with it on Windows.
-      TAPKVM_NO_EXE_ICON=1 CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS="-D warnings" \
-        cargo check --locked --target x86_64-pc-windows-gnu -p tapkvm-server -p tapkvm-client -p xtask
-      echo "ok"
-    else
-      echo "skipped (needs: rustup target add x86_64-pc-windows-gnu, and mingw-w64); scripts/build-all.sh and CI build it"
-    fi
+    scripts/lib/check-windows.sh
     echo "== third-party notices are up to date"
     cargo xtask notices --check
     echo "ok"
@@ -234,6 +225,7 @@ st_e2e() {
 }
 # This commit's packages, built by the stage (D146), not a release folder of the same version.
 st_client_floor() { scripts/test-client-floor.sh --pkgs build; }
+st_arm_pkgs() { scripts/test-arm-packages.sh --pkgs build; }
 st_distros() { TAPKVM_CPU_LIMIT=$LOAD_SLOT_THREADS TAPKVM_LOAD_NESTED=1 scripts/test-distros.sh --pkgs build --jobs "$LOAD_JOBS" --max-load 1; }
 
 # Which stages this mode runs, in the order the summary lists them, and their titles.
@@ -274,13 +266,14 @@ fi
 if [ "$DISTROS" = 1 ]; then
   add distros "supported distributions in containers (scripts/test-distros.sh)"
   add client_floor "the Linux client on older systems, ARM under qemu (scripts/test-client-floor.sh, D153)"
+  add arm_pkgs "the ARM server and client packages and the Raspberry Pi OS profile, under qemu (scripts/test-arm-packages.sh, D156)"
 fi
 
 # One heavy lane (cargo, Docker: rust, deny, e2e, uninstall, distros, one after
 # another, as they compete for the same build folder, memory and disk) and light
 # lanes beside it for the one-thread checks. The lanes' threads add up to the
 # budget, about 90% of this machine; --jobs 1 runs everything in one lane.
-heavy() { case "$1" in rust|e2e|distros|client_floor|uninstall|deny|macos) return 0 ;; *) return 1 ;; esac; }
+heavy() { case "$1" in rust|e2e|distros|client_floor|arm_pkgs|uninstall|deny|macos) return 0 ;; *) return 1 ;; esac; }
 HEAVY=(); LIGHT=()
 for s_ in "${STAGES[@]}"; do if heavy "$s_"; then HEAVY+=("$s_"); else LIGHT+=("$s_"); fi; done
 load_init

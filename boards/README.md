@@ -38,10 +38,16 @@ reload when capture or Wi-Fi hangs.
    (the union is used, so a wrong detection can't remove protection). The test
    `golden_protected_modules` will show your additions; regenerate with
    `TAPKVM_REGEN_GOLDEN=1 cargo test -p tapkvm-server golden`.
-5. If the board needs a capture path or encoder TapKVM doesn't have yet, that is
+5. Each module in `[capture] modules` is a capture driver detection must
+   recognise as the profile's `backend` (the TC358743 bridge aside). The test
+   `every_board_profile_maps_to_a_pipeline` (`crates/tapkvm-server/src/pipeline/backend.rs`)
+   checks it, and that the backend has golden pipelines; a driver it doesn't
+   know yet goes in its `DRIVERS` table with the name `v4l2-ctl --info` reports
+   on the board (D156).
+6. If the board needs a capture path or encoder TapKVM doesn't have yet, that is
    code: `crates/tapkvm-server/src/pipeline/` (backend.rs, encoder.rs, video.rs)
    and the golden pipeline snapshot.
-6. Set `status = "untested"` until someone has run `scripts/pi-check.sh` and
+7. Set `status = "untested"` until someone has run `scripts/pi-check.sh` and
    `scripts/pi-smoke.sh` on the real board; then `tested`, and add what you
    learned to `QUIRKS.md` and the table in `docs/HARDWARE.md`.
 

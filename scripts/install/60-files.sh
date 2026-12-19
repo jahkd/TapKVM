@@ -18,8 +18,13 @@ if ! id "$TAPKVM_USER" >/dev/null 2>&1; then
 fi
 # No way in: no password (locked), no shell, no SSH keys of its own.
 usermod --lock --shell "$(nologin_shell)" "$TAPKVM_USER" 2>/dev/null || true
-usermod -aG video,audio "$TAPKVM_USER" 2>/dev/null || true
-getent group render >/dev/null && usermod -aG render "$TAPKVM_USER" || true
+# The unit's SupplementaryGroups (video audio render): systemd refuses to start
+# it when one is missing, and a minimal system without udev's rules may lack
+# render (Debian 13 in a container, D156). Made as udev makes them: system groups.
+for g in video audio render; do
+  getent group "$g" >/dev/null || { groupadd --system "$g" && info "group $g created (the service account needs it)"; }
+  usermod -aG "$g" "$TAPKVM_USER"
+done
 # D135/D140: the TPM device (/dev/tpmrm0) is made group tss's, and the account a member.
 sh "$REPO/scripts/lib/tpm-access.sh" "$REPO" "$TAPKVM_USER"
 install -d -m 0755 /etc/tapkvm

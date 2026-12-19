@@ -462,6 +462,11 @@ fn the_toolbar_and_status_bar() {
 
 #[test]
 fn the_server_list_buttons() {
+    // A box that takes the connection and never answers: the probe stays busy
+    // for as long as the test looks. Port 9 refused at once, and under load the
+    // probe could finish before `a.busy` was read (6 of 30 runs).
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let silent = listener.local_addr().unwrap().to_string();
     let mut a = listing();
     let mut w = Win::new();
     // "⋯" of the second server (not the default).
@@ -481,10 +486,10 @@ fn the_server_list_buttons() {
     // Boxes found on the network that are not saved yet.
     a.discovered = vec![
         crate::discover::Found { name: "Rack DVR".into(), address: "10.0.0.5:443".into(), fingerprint: String::new() },
-        crate::discover::Found { name: "New box".into(), address: "127.0.0.1:9".into(), fingerprint: String::new() },
+        crate::discover::Found { name: "New box".into(), address: silent.clone(), fingerprint: String::new() },
     ];
     let p = w.frames(&mut a, 2);
-    assert!(p.has("New box  ·  127.0.0.1:9") && !p.has("Rack DVR  ·"), "{}", p.all());
+    assert!(p.has(&format!("New box  ·  {silent}")) && !p.has("Rack DVR  ·"), "{}", p.all());
     w.click_nth(&mut a, "Add…", 0);
     assert!(a.busy, "probing the found box");
     a.busy = false;
@@ -493,8 +498,8 @@ fn the_server_list_buttons() {
     // Add by address: typed, then Enter.
     let field = w.frames(&mut a, 2).texts.iter().find(|(t, _)| t.starts_with("tapkvm.local, 192.168")).map(|(_, r)| r.center()).unwrap();
     w.press(&mut a, field);
-    w.type_text(&mut a, "127.0.0.1:9");
-    assert_eq!(a.address, "127.0.0.1:9");
+    w.type_text(&mut a, &silent);
+    assert_eq!(a.address, silent);
     w.key(&mut a, egui::Key::Enter, Default::default());
     assert!(a.busy, "probing the typed address");
     let p = w.frames(&mut a, 1);

@@ -392,6 +392,10 @@ jobs:
       # The server is released for Linux only (D143); scripts/check.sh checks
       # that it compiles for Windows.
       - run: cargo build --release --locked --target ${{ matrix.target }} -p tapkvm-client ${{ runner.os == 'Linux' && '-p tapkvm-server' || '' }}
+      # The client's own tests where its Windows builds are made (D156); Linux
+      # runs them in the test job. The server is not released for Windows (D143).
+      - if: runner.os == 'Windows'
+        run: cargo test --locked --target ${{ matrix.target }} -p tapkvm-client -p tapkvm-proto -p tapkvm-pkg
       - if: runner.os == 'Windows'
         shell: bash
         run: scripts/package.sh windows --exe target/${{ matrix.target }}/release/tapkvm-client.exe --arch ${{ matrix.winarch }} --out target/${{ matrix.target }}/release/packages
@@ -427,6 +431,8 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA" || { echo "checked out $(git rev-parse HEAD), not $GITHUB_SHA"; exit 1; }
       - run: rustup show
       - run: scripts/build-macos.sh --check
+      # The client's own tests on macOS (D156), before the release build.
+      - run: cargo test --locked -p tapkvm-client -p tapkvm-proto -p tapkvm-pkg
       # The client; no server on macOS (D143: not
       # released; scripts/lib/check-macos.sh still compiles it for macOS).
       - run: scripts/build-macos.sh   # also starts the set and verifies its signature and disk image

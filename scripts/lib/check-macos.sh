@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Does the code compile for macOS? `cargo check` of the server, the client
-# and the release tool for aarch64-apple-darwin, in the cross-build image
+# and the release tool, and of the client's tests (D156), for aarch64-apple-darwin, in the cross-build image
 # (docker/cross.Dockerfile: zig compiles the C and C++ parts). Nothing is
 # linked: that needs Apple's SDK, which only a Mac may use, so the macOS
 # builds themselves stay with scripts/build-macos.sh. 1.0.15: the server
@@ -19,5 +19,6 @@ docker run --rm -v "$PWD":/work:ro -w /work -v "$TAPKVM_CACHE":/cache -e CARGO_H
   -e CARGO_TARGET_DIR=/cache/target-macos-check -e CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}" \
   -e CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS="-D warnings" \
   --user "$(id -u):$(id -g)" -e HOME=/tmp "$img" \
-  cargo check --locked --target aarch64-apple-darwin -p tapkvm-server -p tapkvm-client -p xtask
-echo "macOS: the server, the client and the release tool compile (aarch64-apple-darwin)"
+  bash -c 'cargo check --locked --target aarch64-apple-darwin -p tapkvm-server -p tapkvm-client -p xtask &&
+           cargo check --locked --tests --target aarch64-apple-darwin -p tapkvm-client -p tapkvm-proto -p tapkvm-pkg'
+echo "macOS: the server, the client and the release tool compile, and the client's tests (aarch64-apple-darwin; CI runs them on a Mac, D156)"

@@ -218,6 +218,23 @@ if not any("docker/setup-qemu-action@" in str(st.get("uses", "")) for st in cf.g
     bad.append("r) the client-floor job does not set up qemu")
 if "client-floor" not in needs:
     bad.append("r) the release does not wait for client-floor")
+# s) The client's own tests run where its builds are made for Windows and
+# macOS, not only on Linux (D156): a Unix-only call in a test or in code the
+# Linux run never compiles fails there first.
+pkgs = ("-p tapkvm-client", "-p tapkvm-proto", "-p tapkvm-pkg")
+def tests_client(steps, cond=None):
+    for st in steps:
+        r = st.get("run", "")
+        if r.strip().startswith("cargo test") and all(p in r for p in pkgs) and (cond is None or cond in str(st.get("if", ""))):
+            return True
+    return False
+dsk = jobs.get("desktop", {})
+oses = [m.get("os", "") for m in dsk.get("strategy", {}).get("matrix", {}).get("include", [])]
+if not any(o.startswith("windows") for o in oses) or not tests_client(dsk.get("steps", []), "Windows"):
+    bad.append("s) the desktop job does not run the client's tests on its Windows runners")
+mac = jobs.get("macos-arm64", {})
+if not tests_client(mac.get("steps", [])):
+    bad.append("s) the macOS job does not run the client's tests")
 print("\n".join(bad))
 EOF
 )
