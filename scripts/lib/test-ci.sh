@@ -34,7 +34,9 @@
 #     compiled for macOS by k)
 #  m) the server is built for Linux only (D143): no Windows job builds or
 #     uploads it, and the development build fails if a tapkvm-server.exe
-#     turns up; scripts/build-all.sh builds only the client for Windows
+#     turns up; scripts/build-all.sh builds only the client for Windows, and
+#     the local Windows check (scripts/lib/check-windows.sh) compiles no server
+#     for any Windows CPU
 #  n) one client (D144): the development build counts three Linux clients
 #     named tapkvm-client and none for ARMv6 or RISC-V; nothing is built or
 #     published as tapkvm-viewer; the release takes the Apple Silicon disk
@@ -254,6 +256,7 @@ EOF
 # m) build-all.sh: the Windows targets need and build only the viewer.
 grep -q '^    \*windows\*) echo tapkvm-client.exe ;;$' scripts/build-all.sh || fail "m) build-all.sh: a Windows target needs more than tapkvm-client.exe"
 grep -q '^    SERVER=""$' scripts/build-all.sh || fail "m) build-all.sh builds the server for Windows"
+! grep -v '^\s*#' scripts/lib/check-windows.sh | grep -q 'tapkvm-server' || fail "m) check-windows.sh compiles the server for Windows"
 n=14
 
 # q) The previous release: the newest lower version, from the same script as test-distros.sh.

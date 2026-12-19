@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Does the code compile for Windows? The server, the client and the release
-# tool are checked, and the client's tests (with tapkvm-proto and tapkvm-pkg)
+# Does the code compile for Windows? The client and the release tool are
+# checked (never the server: it is for Linux only, D143), and the client's tests (with tapkvm-proto and tapkvm-pkg)
 # are built, for x86_64-pc-windows-gnu (D156). The client shares most code with
 # Linux; Unix-only calls outside `cfg(unix)` broke that build once, and a test
 # that read Unix file modes once, without any Linux check noticing. The tests
@@ -15,7 +15,7 @@ cd "$(dirname "$0")/../.."
 # shellcheck source=scripts/paths.sh
 source scripts/paths.sh
 T=x86_64-pc-windows-gnu
-CHECK="cargo check --locked --target $T -p tapkvm-server -p tapkvm-client -p xtask"
+CHECK="cargo check --locked --target $T -p tapkvm-client -p xtask"
 if rustup target list --installed 2>/dev/null | grep -qx "$T" && command -v x86_64-w64-mingw32-gcc >/dev/null; then
   TAPKVM_NO_EXE_ICON=1 CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS="-D warnings" $CHECK
   TAPKVM_NO_EXE_ICON=1 CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS="-D warnings" \

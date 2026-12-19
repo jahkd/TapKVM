@@ -15,6 +15,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ### Changed
 
+- **The server is not compiled for Windows any more**, on any CPU: the local Windows check (`scripts/lib/check-windows.sh`) checks the client and the release tool only; CI already built only the client there (D143). `scripts/lib/test-ci.sh` rule m guards it.
 - **Easier to find:** the README's heading and first line say what TapKVM is in the words people search for (self-hosted IP KVM, KVM over IP, Raspberry Pi and other single-board computers), and the GitHub repository now has a description and topics.
 - **The board choice is kept in config.toml** (audit C1, D154): `sudo tapkvm-server board set vendor/board` (or `auto`) writes `[board] id`, the installer saves a `TAPKVM_BOARD` override there, and `board show` says where the choice came from.
 - **Boot settings for Armbian and extlinux boards** (audit C2, D154): `tapkvm-server board boot-config [--apply]` writes a profile's overlays into `config.txt`, `armbianEnv.txt` or `extlinux.conf`; the installer uses it for every board instead of warning.
