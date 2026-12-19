@@ -71,6 +71,8 @@ left=""; for d in .rust target target-cross target-cross-dev .dev .cache logs; d
 if [ -z "$left" ]; then ok "project folder" "only project files (cache: $TAPKVM_CACHE)"; else opt "old folders in the project: $left" "scripts/cache-migrate.sh"; fi
 tw=no; for t in "$TAPKVM_TOOLS/tailwindcss-$(sed -n 's/^TAILWIND_VERSION="\(.*\)"/\1/p' scripts/build-css.sh)-"*; do if [ -x "$t" ]; then tw=yes; fi; done
 if [ "$tw" = yes ]; then ok "Tailwind CLI"; else opt "Tailwind CLI" "scripts/build-css.sh --fetch (only to change GUI styles)"; fi
+gl="$TAPKVM_TOOLS/gitleaks-$(sed -n 's/^GITLEAKS_VERSION="\(.*\)"/\1/p' scripts/fetch-gitleaks.sh)"
+if [ -x "$gl" ] || command -v gitleaks >/dev/null; then ok "gitleaks (secret scan in check.sh)"; else opt "gitleaks" "scripts/fetch-gitleaks.sh (the secret scan CI runs)"; fi
 if [ "$(git config core.hooksPath 2>/dev/null)" = ".githooks" ]; then ok "git hooks" ".githooks"; else opt "git hooks" "scripts/install-hooks.sh"; fi
 if [ -f crates/tapkvm-server/web/app.css ]; then ok "compiled GUI CSS"; else req "crates/tapkvm-server/web/app.css" "scripts/build-css.sh"; fi
 line ""

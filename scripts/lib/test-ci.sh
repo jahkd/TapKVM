@@ -271,6 +271,13 @@ print("\n".join(bad))
 EOF
 )
 [ -z "$out" ] || fail "$out"
+# w) The local secret scan is CI's: scripts/fetch-gitleaks.sh pins the version and
+# Linux x64 checksum that codeql.yml downloads.
+ql=$(cat .github/workflows/codeql.yml)
+for k in GITLEAKS_VERSION GITLEAKS_SHA256; do
+  v=$(printf '%s\n' "$ql" | sed -n "s/^ *$k: \"\{0,1\}\([0-9a-f.]*\)\"\{0,1\}.*/\1/p" | head -1)
+  if [ -z "$v" ] || ! grep -q "$v" scripts/fetch-gitleaks.sh; then fail "w) scripts/fetch-gitleaks.sh does not pin codeql.yml's $k ($v)"; fi
+done
 # m) build-all.sh: the Windows targets need and build only the viewer.
 grep -q '^    \*windows\*) echo tapkvm-client.exe ;;$' scripts/build-all.sh || fail "m) build-all.sh: a Windows target needs more than tapkvm-client.exe"
 grep -q '^    SERVER=""$' scripts/build-all.sh || fail "m) build-all.sh builds the server for Windows"

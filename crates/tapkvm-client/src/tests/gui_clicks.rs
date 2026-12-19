@@ -1177,3 +1177,18 @@ fn selected_text_stays_readable_in_both_themes() {
     }
     assert!(!include_str!("../gui/chrome.rs").contains(".selected("), "no selected fill on menu rows");
 }
+
+/// The window's tests that name shortcuts, run as a Mac shows them and as a PC
+/// does, on every system: 1.0.18's first macOS run of these tests found them
+/// expecting Ctrl+Q where a Mac shows Cmd+Q, which a Linux run never saw.
+#[test]
+fn the_shortcut_tests_hold_on_a_mac_and_on_a_pc() {
+    for on in [true, false] {
+        super::actions::as_mac(on, || {
+            assert_eq!(super::actions::here("Ctrl+Q"), if on { "Cmd+Q" } else { "Ctrl+Q" });
+            the_menus_away_from_the_picture();
+            toolbar_tips_name_only_shortcuts_that_work();
+            super::ui_tests::every_dialog_draws_and_says_what_it_is_for();
+        });
+    }
+}

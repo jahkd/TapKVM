@@ -215,7 +215,7 @@ fn the_server_list_has_a_menu_bar_a_status_bar_and_every_server() {
 }
 
 #[test]
-fn every_dialog_draws_and_says_what_it_is_for() {
+pub(super) fn every_dialog_draws_and_says_what_it_is_for() {
     let (mut a, _rx) = playing(true);
     let ctx = egui::Context::default();
     let address = a.cfg.servers[0].address.clone();

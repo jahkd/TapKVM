@@ -27,7 +27,8 @@
 #      v4l-utils, ALSA/X11/Wayland/GL headers (GUI client), oathtool (TOTP tests)
 #   3. Rust in the cache folder (like a Python venv) — exact toolchain from
 #      rust-toolchain.toml, plus rust-analyzer for editors/agents
-#   4. Tailwind CSS standalone CLI (cache folder, checksum-pinned in tools/)
+#   4. Tailwind CSS standalone CLI (cache folder, checksum-pinned in tools/) and
+#      gitleaks, the secret scanner CI runs (scripts/fetch-gitleaks.sh, pinned)
 #   5. git hooks (.githooks: pre-commit = fmt check, pre-push = check gate)
 #   6. verify: cargo build + cargo test (workspace)
 #   7. environment report (scripts/doctor.sh) → cache folder logs/
@@ -180,6 +181,8 @@ fi
 # --------------------------------------------------------------- 4. Tailwind
 say "4/7 Tailwind CSS standalone CLI (only needed to change GUI styles)"
 if scripts/build-css.sh --fetch; then info "ok"; else warn "Tailwind CLI unavailable (offline?): only needed when editing GUI classes"; fi
+# The secret scanner CI runs, so scripts/check.sh runs it before every commit too.
+if scripts/fetch-gitleaks.sh >/dev/null; then info "gitleaks ok"; else warn "gitleaks unavailable: the secret scan then runs only on GitHub"; fi
 
 # -------------------------------------------------------------- 5. git hooks
 say "5/7 Git hooks"

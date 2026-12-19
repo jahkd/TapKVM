@@ -71,7 +71,7 @@ st_attribution() {
   scripts/lib/check-attribution.sh
   scripts/lib/test-attribution.sh
 }
-st_gitleaks() { gitleaks git --redact --verbose --no-banner --exit-code 1 .; }
+st_gitleaks() { "$GITLEAKS" git --redact --verbose --no-banner --exit-code 1 .; }
 st_shellcheck() {
   if command -v shellcheck >/dev/null; then
     local sh_files=() f v
@@ -237,8 +237,12 @@ st_distros() { TAPKVM_CPU_LIMIT=$LOAD_SLOT_THREADS TAPKVM_LOAD_NESTED=1 scripts/
 # Which stages this mode runs, in the order the summary lists them, and their titles.
 STAGES=(attribution); TITLES=("no tool or assistant attribution in files or history (scripts/lib/check-attribution.sh)")
 add() { STAGES+=("$1"); TITLES+=("$2"); }
-# Secrets committed by mistake: the same scan as CI's (codeql.yml), when gitleaks is installed.
-if command -v gitleaks >/dev/null; then add gitleaks "no secrets in the history (gitleaks)"; fi
+# Secrets committed by mistake: the same scan as CI's (codeql.yml), with the copy
+# scripts/fetch-gitleaks.sh keeps (same version and checksum) or gitleaks on the PATH.
+GITLEAKS="$TAPKVM_TOOLS/gitleaks-$(sed -n 's/^GITLEAKS_VERSION="\(.*\)"/\1/p' scripts/fetch-gitleaks.sh)"
+[ -x "$GITLEAKS" ] || GITLEAKS=$(command -v gitleaks || true)
+if [ -n "$GITLEAKS" ]; then add gitleaks "no secrets in the history (gitleaks)"
+else echo "note: no gitleaks, so the secret scan runs only on GitHub; scripts/fetch-gitleaks.sh installs it" >&2; fi
 add shellcheck "shell scripts (shellcheck -x on every script under scripts/, .shellcheckrc)"
 add leftovers "no debugging leftovers (dbg!, todo!, unimplemented!) in Rust sources"
 add versions "one version everywhere (scripts/lib/check-versions.sh)"

@@ -13,7 +13,7 @@ For humans; agents read `AGENTS.md` first (same rules, compressed). For taking o
 **What bootstrap does:**
 1. installs system packages, asking before using `sudo` (`--yes` for unattended runs, `--skip-system` to leave the system alone);
 2. installs **Rust 1.100.1** pinned by `rust-toolchain.toml` into `~/.cache/tapkvm/rust` (like a Python venv, outside the project), plus rust-analyzer;
-3. installs the Tailwind CLI;
+3. installs the Tailwind CLI and gitleaks, the secret scanner CI runs (`scripts/fetch-gitleaks.sh`, same version and checksum as CI), so `scripts/check.sh` scans for committed secrets before every commit;
 4. activates the git hooks;
 5. **builds and tests** everything;
 6. prints an environment report.

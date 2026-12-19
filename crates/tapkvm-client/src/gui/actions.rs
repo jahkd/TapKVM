@@ -108,6 +108,35 @@ pub fn shortcuts() -> Vec<Shortcut> {
 /// This client runs on a Mac: its labels name the Mac's keys.
 const MAC: bool = cfg!(target_os = "macos");
 
+#[cfg(test)]
+thread_local! {
+    /// For the tests: show this thread's labels as on a Mac (true) or a PC (false),
+    /// so a Linux run checks what a Mac shows (as_mac).
+    static AS_MAC: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// Whether the labels name a Mac's keys: this computer's, or a test's choice.
+fn mac() -> bool {
+    #[cfg(test)]
+    if let Some(m) = AS_MAC.with(|c| c.get()) {
+        return m;
+    }
+    MAC
+}
+
+/// For the tests: runs `f` with this thread's labels as on a Mac or a PC.
+#[cfg(test)]
+pub fn as_mac(on: bool, f: impl FnOnce()) {
+    struct Reset(Option<bool>);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            AS_MAC.with(|c| c.set(self.0));
+        }
+    }
+    let _reset = Reset(AS_MAC.with(|c| c.replace(Some(on))));
+    f();
+}
+
 /// `keys` (written as on Windows and Linux) as this computer's keyboard names
 /// them: on a Mac, Ctrl+Alt is Control+Option and the Ctrl of the other
 /// shortcuts is Cmd (egui's `command`).
@@ -133,7 +162,7 @@ pub fn shown(keys: &str, mods: Modifiers, mac: bool) -> String {
 impl Shortcut {
     /// The keys as this computer names them.
     pub fn label(&self) -> String {
-        shown(self.keys, self.mods, MAC)
+        shown(self.keys, self.mods, mac())
     }
 }
 
@@ -172,7 +201,7 @@ mod tests {
         assert!(all.iter().any(|s| s.in_control && s.action == Action::ReleaseControl), "there is always a way out of control");
         assert_eq!(keys_for(&Action::Fullscreen).as_deref(), Some("F"), "the listed key, not its alias");
         assert_eq!(keys_for(&Action::About), None);
-        assert_eq!(keys_for(&Action::Quit), Some(shown("Ctrl+Q", Modifiers::COMMAND, MAC)));
+        assert_eq!(keys_for(&Action::Quit), Some(shown("Ctrl+Q", Modifiers::COMMAND, mac())));
     }
 
     /// On a Mac the labels name the Mac's keys (1.0.15: the shortcut list,
