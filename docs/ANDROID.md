@@ -14,6 +14,9 @@ Works, tested on the Android 13 emulator against a real Pi Zero W box:
   pinned on Accept.
 - **Sign-in** as an app (`POST /api/login`, `platform: "android"`). The
   password is not kept; the device token is held in memory only, never logged.
+- **Control as on the desktop:** Take control asks the box, and the buttons
+  follow its answer (`kvm_state`); an account the box refuses is told why.
+  Leaving a box gives control back and ends its stream.
 - **The live picture:** the stream WebSocket with H.264 decoded by openh264
   (1280×1024 at 30 fps over 40 s: 2 034 frames in, 2 020 shown), with a
   statistics overlay.
@@ -36,8 +39,36 @@ Not yet, which is why releases don't publish it:
 - several menu entries only say what they will do (they will call the desktop
   client's own actions);
 - no sound, recording, QR pairing, network discovery or updates yet;
-- taking control sends clicks to the source, but no gestures or keyboard input;
+- in control a tap is a click on the source, but there are no gestures and the keys are not sent yet;
 - the bugs listed below that need a Kotlin shell or a fix in android-activity.
+
+## Tests
+
+The app's screens and stream also build on a PC, so `cargo test -p tapkvm-android`
+(and with it `cargo test --workspace`, `scripts/check.sh` and CI) runs them;
+only the entry point, the phone's settings and JNI are Android's (lib.rs).
+
+- `android/src/live_tests.rs`: the stream's protocol without a network, and end
+  to end against the desktop client's stand-in box
+  (`crates/tapkvm-client/src/tests/fake_server.rs`): sign-in, the password sent
+  only over the pinned certificate, a real H.264 picture decoded, a broken one
+  answered with a keyframe request, the box's reason when it ends the stream.
+- `android/src/mock_tests.rs`: the screens drawn without a phone at 360×640 to
+  1280×800 dp, light and dark, tapped by their labels (as the desktop's
+  `ui_tests.rs`): nothing cut off or out of reach, Back's order, landscape
+  while watching, the full-screen bar, sticky keys, control following the box,
+  adding a box against the stand-in box, every entry of More and the drawer.
+
+They found and fixed (2026-12-19): addresses with `https://`, a port in
+brackets or a bare IPv6 address were misread; pictures after a lost packet were
+decoded against a missing one (smeared) and no keyframe was asked for; the frame
+rate stayed at its last value when pictures stopped; Ctrl, Alt, Shift and Win
+never stayed on; Take control showed "You control" for an account the box
+refuses, and Back could take control again on the way out; leaving a box kept
+control and its stream; a tap on the picture held sideways was no click;
+the drawer's lower entries were out of reach on a phone held sideways; the
+password stayed in memory after *Later*; a box reporting another fingerprint
+could be accepted; Escape on a hardware keyboard closed the sheet with the keyboard.
 
 ## Building
 
@@ -67,9 +98,10 @@ Install on a phone or emulator with `adb install -r dist/prod/bin/android/tapkvm
 
 | Path | What |
 |---|---|
-| `android/Cargo.toml`, `android/src/lib.rs` | the crate; built only for Android (empty elsewhere) |
+| `android/Cargo.toml`, `android/src/lib.rs` | the crate; the entry point is Android's, the rest also builds on a PC for the tests |
 | `android/src/mock.rs` | the screens: list, drawer, box screen, bars, sheets |
 | `android/src/live.rs` | a real box: sign-in, stream, decoding |
+| `android/src/live_tests.rs`, `android/src/mock_tests.rs` | their tests (run on a PC) |
 | `android/AndroidManifest.xml`, `android/res/` | the manifest, day and night themes, launcher icons |
 | `android/DESIGN.md` | colours, type, spacing and motion (Google's DESIGN.md format) |
 | `crates/tapkvm-client/src/touch_theme.rs` | the theme and the layout rules, tested on the host |

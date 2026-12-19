@@ -242,14 +242,9 @@ impl ServerEntry {
 }
 
 /// Add `:443` if no port is given (IPv6 literals must be bracketed: `[fe80::1]:443`).
+/// Shared with the Android app (`tapkvm_proto::normalize_address`).
 pub fn normalize_address(a: &str) -> String {
-    let a = a.trim().trim_start_matches("https://").trim_start_matches("wss://").trim_end_matches('/');
-    // A bare IPv6 literal (several ':' and no brackets) can't carry a port: bracket it.
-    if !a.starts_with('[') && a.parse::<std::net::Ipv6Addr>().is_ok() {
-        return format!("[{a}]:443");
-    }
-    let has_port = if a.starts_with('[') { a.contains("]:") } else { a.matches(':').count() == 1 };
-    if has_port { a.to_string() } else { format!("{a}:443") }
+    tapkvm_proto::normalize_address(a)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

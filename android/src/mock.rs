@@ -7,6 +7,7 @@
 use crate::touch_theme::{self, Palette, Status, TOUCH};
 use eframe::egui::{self, Align2, Color32, CornerRadius, Id, Order, Pos2, Rect, RichText, Sense, Stroke, TextStyle, Vec2};
 use std::collections::BTreeSet;
+use tapkvm_proto::Control;
 
 /// The keys a phone keyboard has no key for (desktop: `kvm_input::SPECIAL_KEYS`).
 #[path = "../../crates/tapkvm-client/src/kvm_input.rs"]
@@ -30,7 +31,7 @@ fn first_contact(address: &str) -> Result<(String, u32, String, String), String>
             .connect_timeout(std::time::Duration::from_secs(8))
             .build()
             .map_err(|e| e.to_string())?;
-        let host = if address.contains(':') && !address.starts_with('[') { address.to_string() } else { format!("{address}:443") };
+        let host = live::host_port(address);
         let r = c.get(format!("https://{host}/api/info")).send().await.map_err(|e| format!("{e:#}"))?;
         let v: serde_json::Value = r.json().await.map_err(|e| e.to_string())?;
         let fp = seen.lock().unwrap().clone().unwrap_or_default();
@@ -45,6 +46,33 @@ fn first_contact(address: &str) -> Result<(String, u32, String, String), String>
 
 #[path = "live.rs"]
 mod live;
+
+#[cfg(test)]
+#[path = "mock_tests.rs"]
+mod tests;
+
+/// What to ask of Android's keyboard this frame. egui drops its keyboard request
+/// on some frames while a field keeps focus, and Android then hides and shows the
+/// keyboard many times a second: the last request is kept while the same field has focus.
+pub fn steady_ime(
+    kept: &mut Option<(Id, egui::output::IMEOutput)>,
+    focused: Option<Id>,
+    now: Option<egui::output::IMEOutput>,
+) -> Option<egui::output::IMEOutput> {
+    match now {
+        Some(ime) => {
+            *kept = focused.map(|f| (f, ime));
+            Some(ime)
+        }
+        None => match (focused, *kept) {
+            (Some(f), Some((g, ime))) if f == g => Some(ime),
+            _ => {
+                *kept = None;
+                None
+            }
+        },
+    }
+}
 
 /// The one real box of this preview: its address, pinned certificate and (in memory only) token.
 struct Real {
@@ -120,6 +148,8 @@ pub struct Mock {
     lay: touch_theme::Layout,
     contact: Option<(String, Contact)>,
     real: Option<Real>,
+    /// The field that had the keyboard last frame (egui drops it on Escape before we look).
+    focused_before: Option<Id>,
 }
 
 impl Mock {
@@ -156,6 +186,7 @@ impl Mock {
             lay: touch_theme::layout(412.0, 915.0),
             contact: None,
             real: None,
+            focused_before: None,
         }
     }
 
@@ -175,13 +206,19 @@ impl Mock {
                 b.3 = None;
             }
         }
+        // On a real box the box says who controls it (`kvm_state`), as on the desktop;
+        // read first, so that Back acts on what is true now.
+        if let Some(you) = self.real_live().map(|lv| lv.stats.lock().unwrap().you) {
+            self.control = you;
+        }
         // Android's back gesture: close what is open, then go up one level.
         if ui.input(|i| i.key_pressed(egui::Key::Escape) || i.key_pressed(egui::Key::BrowserBack)) {
             // A text field has the keyboard: Back closes the keyboard first (Android's rule).
+            // egui itself drops the focus on Escape (a hardware keyboard): last frame's counts.
             let focused = ui.ctx().memory(|m| m.focused());
-            match focused {
+            match focused.or(self.focused_before) {
                 Some(id) => ui.ctx().memory_mut(|m| m.surrender_focus(id)),
-                None => self.back(),
+                None => self.back(now),
             }
         }
         self.lay = touch_theme::layout(inner.width(), inner.height());
@@ -196,18 +233,57 @@ impl Mock {
         self.drawer_ui(ui.ctx(), p, full, inner, now);
         self.sheet_ui(ui.ctx(), p, full, inner, now);
         self.toast_ui(ui.ctx(), p, inner, now);
+        // The password is not kept: gone once the sign-in sheet is closed, however it closed.
+        if self.sheet != Some(Sheet::SignIn)
+            && let Some(r) = self.real.as_mut()
+        {
+            r.pass.clear();
+            r.totp.clear();
+        }
+        self.focused_before = ui.ctx().memory(|m| m.focused());
     }
 
-    /// Take or give back the keyboard and mouse; on the real box this is `kvm_take` / `kvm_release`.
-    fn toggle_control(&mut self) {
-        self.control = !self.control;
-        log::info!("tapkvm-android: control {}", self.control);
-        if let (Screen::Box(i), Some(r)) = (self.screen, self.real.as_ref())
-            && r.idx == i
-            && let Some(lv) = &r.live
-        {
-            lv.control(if self.control { r#"{"type":"kvm_take"}"# } else { r#"{"type":"kvm_release"}"# });
+    /// The stream of the box on the screen, when it is the real one.
+    fn real_live(&self) -> Option<&live::Live> {
+        let Screen::Box(i) = self.screen else { return None };
+        self.real.as_ref().filter(|r| r.idx == i)?.live.as_ref()
+    }
+
+    /// Back to the list, as Disconnect on the desktop: control is given back and the stream ends.
+    fn leave_box(&mut self) {
+        if let Some(r) = self.real.as_mut() {
+            if let Some(lv) = r.live.take()
+                && lv.stats.lock().unwrap().you
+            {
+                lv.control(Control::KvmRelease);
+            }
+            (r.tex, r.tex_seq) = (None, 0);
         }
+        (self.control, self.full, self.keyboard) = (false, false, false);
+        self.sticky.clear();
+        self.screen = Screen::List;
+    }
+
+    /// Take or give back the keyboard and mouse. On a real box this asks the box
+    /// (`kvm_take` / `kvm_release`); the box's `kvm_state` then says who has it.
+    fn toggle_control(&mut self, now: f64) {
+        if let Some(lv) = self.real_live() {
+            let st = lv.stats.lock().unwrap().clone();
+            let msg = if st.you {
+                lv.control(Control::KvmRelease);
+                "Control released".to_string()
+            } else if st.kvm_available {
+                lv.control(Control::KvmTake);
+                "Asking the box for control…".to_string()
+            } else {
+                // As the desktop's Control menu says it.
+                st.kvm_note.unwrap_or_else(|| "Remote control is off on the box, or your account may not use it".into())
+            };
+            log::info!("tapkvm-android: control: {msg}");
+            return self.say(msg, now);
+        }
+        self.control = !self.control;
+        self.say(if self.control { "You control the source. Back releases it." } else { "Control released" }, now);
     }
 
     /// A tap on the picture while in control: move there, press, release (left click).
@@ -219,7 +295,7 @@ impl Mock {
         let x = ((at.x - pr.left()) / pr.width()).clamp(0.0, 1.0);
         let y = ((at.y - pr.top()) / pr.height()).clamp(0.0, 1.0);
         for b in [0, 1, 0] {
-            lv.control(&format!(r#"{{"type":"kvm_pointer","x":{x},"y":{y},"buttons":{b}}}"#));
+            lv.control(Control::KvmPointer { x, y, buttons: b, wheel: 0 });
         }
     }
 
@@ -228,7 +304,7 @@ impl Mock {
         self.landscape && matches!(self.screen, Screen::Box(_))
     }
 
-    fn back(&mut self) {
+    fn back(&mut self, now: f64) {
         if self.sheet.is_some() {
             self.sheet = None;
         } else if self.drawer {
@@ -236,9 +312,9 @@ impl Mock {
         } else if self.full {
             self.full = false;
         } else if self.control {
-            self.toggle_control();
+            self.toggle_control(now);
         } else {
-            self.screen = Screen::List;
+            self.leave_box();
         }
     }
 
@@ -510,7 +586,7 @@ impl Mock {
                 }
             });
             if back {
-                self.back();
+                self.back(now);
             }
             if more {
                 self.open(Sheet::More);
@@ -562,6 +638,13 @@ impl Mock {
         if !self.real_picture(ui, i, pic_area) {
             self.picture(ui, p, pic_area, now);
         }
+        // In control a tap is a click on the source, as upright.
+        if resp.clicked()
+            && self.control
+            && let Some(at) = resp.interact_pointer_pos()
+        {
+            self.tap_real(i, pic_area, at);
+        }
         if resp.double_clicked() {
             self.full = true;
             self.bars = true;
@@ -580,7 +663,7 @@ impl Mock {
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     ui.horizontal(|ui| {
                         if Self::icon(ui, p, Icon::Back, p.on_surface).clicked() {
-                            self.back();
+                            self.back(now);
                         }
                         ui.label(RichText::new(name).text_style(touch_theme::title()).color(p.on_surface));
                     });
@@ -590,8 +673,7 @@ impl Mock {
                     let label = if self.control { "Release" } else { "Take control" };
                     let b = if self.control { touch_theme::tonal(p, label) } else { touch_theme::primary(p, label) };
                     if ui.add_sized([w, TOUCH], b).clicked() {
-                        self.toggle_control();
-                        self.say(if self.control { "You control the source. Back releases it." } else { "Control released" }, now);
+                        self.toggle_control(now);
                     }
                     ui.add_enabled_ui(self.control, |ui| {
                         if ui.add_sized([w, TOUCH], touch_theme::outlined(p, "Keyboard")).clicked() {
@@ -656,7 +738,7 @@ impl Mock {
                 st.input,
                 st.frames_in,
                 st.frames_decoded,
-                st.fps,
+                st.fps_now(std::time::Instant::now()),
                 st.decode_errors,
                 st.audio_packets,
                 st.bytes as f64 / 1e6,
@@ -713,8 +795,7 @@ impl Mock {
                 let label = if self.control { "Release" } else { "Take control" };
                 let b = if self.control { touch_theme::tonal(p, label) } else { touch_theme::primary(p, label) };
                 if ui.add(b).clicked() {
-                    self.toggle_control();
-                    self.say(if self.control { "You control the source. Back releases it." } else { "Control released" }, now);
+                    self.toggle_control(now);
                 }
                 ui.add_enabled_ui(self.control, |ui| {
                     if ui.add(touch_theme::outlined(p, "Keyboard")).clicked() {
@@ -763,12 +844,13 @@ impl Mock {
         ] {
             let on = self.sticky.contains(code);
             let b = if on { touch_theme::primary(p, label) } else { touch_theme::outlined(p, label) };
-            if ui.add(b).clicked() && sticky {
-                if !self.sticky.remove(code) {
+            if ui.add(b).clicked() {
+                if !sticky {
+                    // The key is pressed with the modifiers that are on, which it uses up.
+                    self.sticky.clear();
+                } else if !self.sticky.remove(code) {
                     self.sticky.insert(code);
                 }
-            } else if ui.input(|i| i.pointer.any_released()) && !sticky {
-                self.sticky.clear();
             }
         }
         if ui.add(touch_theme::tonal(p, "Type text…")).clicked() {
@@ -810,8 +892,7 @@ impl Mock {
                                 let label = if self.control { "Release" } else { "Take control" };
                                 let b = if self.control { touch_theme::tonal(p, label) } else { touch_theme::primary(p, label) };
                                 if ui.add(b).clicked() {
-                                    self.toggle_control();
-                                    self.say(if self.control { "You control the source" } else { "Control released" }, now);
+                                    self.toggle_control(now);
                                 }
                                 if self.control {
                                     self.key_buttons(ui, p);
@@ -872,7 +953,10 @@ impl Mock {
                 .inner_margin(egui::Margin { left: 12, right: 12, top: (inner.top() - full.top() + 8.0) as i8, bottom: 12 })
                 .show(ui, |ui| {
                     ui.set_width(w - 24.0);
-                    ui.set_min_height(full.height() - (inner.top() - full.top()) - 20.0);
+                    // As tall as the screen and no taller: the entries scroll (a phone on its side).
+                    let h = full.height() - (inner.top() - full.top()) - 20.0;
+                    ui.set_min_height(h);
+                    ui.set_max_height(h);
                     ui.horizontal(|ui| {
                         ui.label(RichText::new("TapKVM").text_style(TextStyle::Heading).color(p.on_surface));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -881,54 +965,60 @@ impl Mock {
                             }
                         });
                     });
-                    ui.label(RichText::new("Client 1.0.17 · Android").text_style(TextStyle::Small).color(p.on_surface_variant));
-                    Self::section(ui, p, "BOXES");
-                    for (i, b) in self.boxes.clone().iter().enumerate() {
-                        if Self::row(ui, p, b.0, Some(b.2.words()), None).clicked() {
-                            self.drawer = false;
-                            if b.2 == Status::Online {
-                                self.screen = Screen::Box(i);
-                            }
-                        }
-                    }
-                    for (label, msg) in [
-                        ("Add a box", "Add a box: type its address or scan the pairing code"),
-                        ("Scan pairing code", "The camera opens here in the real app"),
-                    ] {
-                        if Self::row(ui, p, label, None, None).clicked() {
-                            self.say(msg, now);
-                            self.drawer = false;
-                        }
-                    }
-                    Self::section(ui, p, "APP");
-                    ui.horizontal(|ui| {
-                        ui.add_space(16.0);
-                        ui.label(RichText::new("Theme").color(p.on_surface));
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.spacing_mut().item_spacing.x = 2.0;
-                            for (c, l) in [(Some(true), "Dark"), (Some(false), "Light"), (None, "Auto")] {
-                                let b = if self.choice == c { touch_theme::primary(p, l) } else { touch_theme::outlined(p, l) };
-                                if ui.add(b.min_size(Vec2::new(56.0, TOUCH))).clicked() {
-                                    self.choice = c;
+                    ui.label(
+                        RichText::new(concat!("Client ", env!("CARGO_PKG_VERSION"), " · Android"))
+                            .text_style(TextStyle::Small)
+                            .color(p.on_surface_variant),
+                    );
+                    egui::ScrollArea::vertical().id_salt("drawer-scroll").show(ui, |ui| {
+                        Self::section(ui, p, "BOXES");
+                        for (i, b) in self.boxes.clone().iter().enumerate() {
+                            if Self::row(ui, p, b.0, Some(b.2.words()), None).clicked() {
+                                self.drawer = false;
+                                if b.2 == Status::Online {
+                                    self.screen = Screen::Box(i);
                                 }
                             }
+                        }
+                        for (label, msg) in [
+                            ("Add a box", "Add a box: type its address or scan the pairing code"),
+                            ("Scan pairing code", "The camera opens here in the real app"),
+                        ] {
+                            if Self::row(ui, p, label, None, None).clicked() {
+                                self.say(msg, now);
+                                self.drawer = false;
+                            }
+                        }
+                        Self::section(ui, p, "APP");
+                        ui.horizontal(|ui| {
+                            ui.add_space(16.0);
+                            ui.label(RichText::new("Theme").color(p.on_surface));
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                ui.spacing_mut().item_spacing.x = 2.0;
+                                for (c, l) in [(Some(true), "Dark"), (Some(false), "Light"), (None, "Auto")] {
+                                    let b = if self.choice == c { touch_theme::primary(p, l) } else { touch_theme::outlined(p, l) };
+                                    if ui.add(b.min_size(Vec2::new(56.0, TOUCH))).clicked() {
+                                        self.choice = c;
+                                    }
+                                }
+                            });
                         });
-                    });
-                    for (label, msg) in [
-                        ("Preferences…", "Preferences: the desktop's own settings"),
-                        ("Check for a newer version", "Asking the box, then GitHub…"),
-                        ("Keyboard shortcuts", "Shortcuts work with a hardware keyboard"),
-                        ("About TapKVM client", "TapKVM client for Android (mock)"),
-                    ] {
-                        if Self::row(ui, p, label, None, None).clicked() {
-                            self.say(msg, now);
-                            self.drawer = false;
+                        for (label, msg) in [
+                            ("Preferences…", "Preferences: the desktop's own settings"),
+                            ("Check for a newer version", "Asking the box, then GitHub…"),
+                            ("Keyboard shortcuts", "Shortcuts work with a hardware keyboard"),
+                            ("About TapKVM client", "TapKVM client for Android (mock)"),
+                        ] {
+                            if Self::row(ui, p, label, None, None).clicked() {
+                                self.say(msg, now);
+                                self.drawer = false;
+                            }
                         }
-                    }
-                    egui::CollapsingHeader::new(RichText::new("Diagnostics").color(p.on_surface_variant)).show(ui, |ui| {
-                        for l in &self.report {
-                            ui.label(RichText::new(l).text_style(TextStyle::Small).color(p.on_surface_variant));
-                        }
+                        egui::CollapsingHeader::new(RichText::new("Diagnostics").color(p.on_surface_variant)).show(ui, |ui| {
+                            for l in &self.report {
+                                ui.label(RichText::new(l).text_style(TextStyle::Small).color(p.on_surface_variant));
+                            }
+                        });
                     });
                 });
         });
@@ -1030,7 +1120,7 @@ impl Mock {
         Self::section(ui, p, "CONTROL");
         let label = if self.control { "Release control" } else { "Take control" };
         if Self::row(ui, p, label, None, None).clicked() {
-            self.toggle_control();
+            self.toggle_control(now);
             self.sheet = None;
         }
         if Self::row(ui, p, "Send keys", Some(&format!("{} combinations", kvm_input::SPECIAL_KEYS.len())), None).clicked() {
@@ -1089,8 +1179,7 @@ impl Mock {
         }
         if Self::row(ui, p, "Servers (disconnect)", None, None).clicked() {
             self.sheet = None;
-            self.control = false;
-            self.screen = Screen::List;
+            self.leave_box();
         }
     }
 
@@ -1124,17 +1213,22 @@ impl Mock {
                     ui.set_width(ui.available_width());
                     ui.label(RichText::new(tls::pretty(&fp)).monospace().color(p.on_surface));
                 });
+                // The box reports the certificate it has; another one here means something
+                // between this phone and the box answered for it.
+                let differs = !said.is_empty() && tls::normalize_fp(&said) != fp;
                 if !said.is_empty() {
-                    let same = tls::normalize_fp(&said) == fp;
-                    let (t, c) = if same {
-                        ("The box reports the same fingerprint.", p.success)
+                    let (t, c) = if differs {
+                        (
+                            "The box reports a different fingerprint: something between this phone and the box answered. Don't accept.",
+                            p.error,
+                        )
                     } else {
-                        ("The box reports a different fingerprint!", p.error)
+                        ("The box reports the same fingerprint.", p.success)
                     };
                     ui.label(RichText::new(t).text_style(TextStyle::Small).color(c));
                 }
                 ui.horizontal(|ui| {
-                    if ui.add(touch_theme::primary(p, "Accept")).clicked() {
+                    if ui.add_enabled(!differs, touch_theme::primary(p, "Accept")).clicked() {
                         let n: &'static str = Box::leak(name.clone().into_boxed_str());
                         let a: &'static str = Box::leak(addr.clone().into_boxed_str());
                         self.boxes.push((n, a, Status::Offline, None));

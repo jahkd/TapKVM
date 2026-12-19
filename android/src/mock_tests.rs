@@ -1,0 +1,697 @@
+//! The screens without a phone: drawn at phone and tablet sizes, tapped by
+//! their labels, read back from what was drawn (as the desktop's ui_tests.rs).
+
+use super::*;
+use std::sync::{Arc, Mutex};
+use tapkvm_proto::Control;
+
+/// Text drawn in the last frame: what it says, where, and the area it may show in.
+struct Txt {
+    text: String,
+    rect: Rect,
+    clip: Rect,
+}
+
+impl Txt {
+    fn visible(&self) -> bool {
+        self.clip.intersects(self.rect)
+    }
+}
+
+fn collect(shape: &egui::Shape, clip: Rect, out: &mut Vec<Txt>) {
+    match shape {
+        egui::Shape::Text(t) => out.push(Txt { text: t.galley.text().to_string(), rect: t.visual_bounding_rect(), clip }),
+        egui::Shape::Vec(v) => v.iter().for_each(|s| collect(s, clip, out)),
+        _ => {}
+    }
+}
+
+/// A phone (or tablet) of `w`×`h` dp, with its own clock.
+struct Phone {
+    ctx: egui::Context,
+    t: f64,
+    size: Vec2,
+    dark: bool,
+}
+
+impl Phone {
+    fn new(w: f32, h: f32) -> Self {
+        Self { ctx: egui::Context::default(), t: 1.0, size: Vec2::new(w, h), dark: false }
+    }
+
+    fn frame(&mut self, m: &mut Mock, events: Vec<egui::Event>) -> Vec<Txt> {
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)),
+            time: Some(self.t),
+            predicted_dt: 1.0 / 60.0,
+            focused: true,
+            events,
+            ..Default::default()
+        };
+        let dark = self.dark;
+        let mut out = self.ctx.run_ui(input, |ui| {
+            let p = touch_theme::apply(ui, dark);
+            let full = ui.max_rect();
+            m.ui(ui, &p, dark, full, full);
+        });
+        self.t += 1.0 / 60.0;
+        // Nothing paints these frames; the font textures are not needed.
+        out.textures_delta.clear();
+        let mut v = Vec::new();
+        out.shapes.iter().for_each(|c| collect(&c.shape, c.clip_rect, &mut v));
+        v
+    }
+
+    /// Frames until the animations are over (0.6 s).
+    fn settle(&mut self, m: &mut Mock) -> Vec<Txt> {
+        let mut v = Vec::new();
+        for _ in 0..36 {
+            v = self.frame(m, vec![]);
+        }
+        v
+    }
+
+    /// Nobody touches the phone for `secs`.
+    fn wait(&mut self, m: &mut Mock, secs: f64) -> Vec<Txt> {
+        self.t += secs;
+        self.settle(m)
+    }
+
+    /// Frames until `ok` holds, for work on other threads (a real box answering): at most 15 s.
+    fn until(&mut self, m: &mut Mock, what: &str, ok: impl Fn(&Mock, &[Txt]) -> bool) -> Vec<Txt> {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        loop {
+            let v = self.settle(m);
+            if ok(m, &v) {
+                return v;
+            }
+            assert!(std::time::Instant::now() < end, "timed out waiting for {what}: {:?}", texts(&v));
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+
+    /// Type on the phone's keyboard into the field that has it.
+    fn type_text(&mut self, m: &mut Mock, s: &str) -> Vec<Txt> {
+        self.frame(m, vec![egui::Event::Text(s.into())]);
+        self.settle(m)
+    }
+
+    fn tap_at(&mut self, m: &mut Mock, pos: Pos2) -> Vec<Txt> {
+        let button =
+            |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        self.frame(m, vec![egui::Event::PointerMoved(pos), button(true)]);
+        self.frame(m, vec![button(false)]);
+        self.frame(m, vec![egui::Event::PointerGone]);
+        self.settle(m)
+    }
+
+    /// Tap the topmost visible text that reads `label`.
+    fn tap(&mut self, m: &mut Mock, label: &str) -> Vec<Txt> {
+        let seen = self.settle(m);
+        let Some(t) = seen.iter().rev().find(|t| t.text == label && t.visible()) else {
+            panic!("no {label:?} on the screen: {:?}", texts(&seen));
+        };
+        let at = t.rect.intersect(t.clip).center();
+        self.tap_at(m, at)
+    }
+
+    /// Swipe at `at` (content moves by `delta`) until `label` shows; it must be reachable.
+    fn reach(&mut self, m: &mut Mock, label: &str, at: Pos2, delta: Vec2) -> Vec<Txt> {
+        for _ in 0..40 {
+            let v = self.settle(m);
+            if shows(&v, label) {
+                return v;
+            }
+            let wheel = egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta,
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
+                modifiers: Default::default(),
+            };
+            self.frame(m, vec![egui::Event::PointerMoved(at), wheel]);
+        }
+        panic!("{label:?} can't be reached by scrolling at {at:?}: {:?}", texts(&self.settle(m)));
+    }
+
+    /// Android's back gesture (winit gives it as BrowserBack).
+    fn back(&mut self, m: &mut Mock) -> Vec<Txt> {
+        self.key(m, egui::Key::BrowserBack)
+    }
+
+    fn key(&mut self, m: &mut Mock, key: egui::Key) -> Vec<Txt> {
+        let ev = |pressed| egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: Default::default() };
+        self.frame(m, vec![ev(true)]);
+        self.frame(m, vec![ev(false)]);
+        self.settle(m)
+    }
+}
+
+fn texts(v: &[Txt]) -> Vec<&str> {
+    v.iter().filter(|t| t.visible()).map(|t| t.text.as_str()).collect()
+}
+
+fn shows(v: &[Txt], s: &str) -> bool {
+    v.iter().any(|t| t.visible() && t.text == s)
+}
+
+/// Text that runs past the edge of the area it is drawn in (cut off), or past the screen.
+fn cut_off(v: &[Txt], screen: Vec2) -> Vec<String> {
+    v.iter()
+        .filter(|t| t.visible() && !t.text.trim().is_empty())
+        .filter(|t| t.rect.left() < t.clip.left() - 1.0 || t.rect.right() > t.clip.right() + 1.0 || t.rect.right() > screen.x + 1.0)
+        .map(|t| format!("{:?} at {:.0}–{:.0} (room {:.0}–{:.0})", t.text, t.rect.left(), t.rect.right(), t.clip.left(), t.clip.right()))
+        .collect()
+}
+
+/// A box that is real for the app, with the stream replaced by a channel the test reads.
+fn with_real_box(m: &mut Mock) -> (Arc<Mutex<live::Stats>>, tokio::sync::mpsc::UnboundedReceiver<String>) {
+    let (send, rx) = tokio::sync::mpsc::unbounded_channel();
+    let stats = Arc::new(Mutex::new(live::Stats { state: "Connected".into(), role: "admin".into(), ..Default::default() }));
+    let frame = Arc::new(Mutex::new(Some(live::Frame { w: 4, h: 2, rgba: vec![128; 4 * 2 * 4], seq: 1 })));
+    m.boxes.push(("Pi", "pi.lan", Status::Online, None));
+    let idx = m.boxes.len() - 1;
+    m.real = Some(Real {
+        idx,
+        addr: "pi.lan".into(),
+        fp: "ab".repeat(32),
+        user: String::new(),
+        pass: String::new(),
+        totp: String::new(),
+        signing: None,
+        token: Some("tok".into()),
+        live: Some(live::Live { frame, stats: stats.clone(), send }),
+        tex: None,
+        tex_seq: 0,
+    });
+    m.screen = Screen::Box(idx);
+    (stats, rx)
+}
+
+fn sent(rx: &mut tokio::sync::mpsc::UnboundedReceiver<String>) -> Vec<Control> {
+    let mut v = Vec::new();
+    while let Ok(s) = rx.try_recv() {
+        v.push(serde_json::from_str(&s).unwrap_or_else(|e| panic!("{s} is not a protocol message: {e}")));
+    }
+    v
+}
+
+fn kvm(stats: &Arc<Mutex<live::Stats>>, available: bool, you: bool) {
+    let mut s = stats.lock().unwrap();
+    s.kvm_available = available;
+    s.you = you;
+}
+
+const SIZES: [(f32, f32); 6] = [(360.0, 640.0), (412.0, 915.0), (915.0, 412.0), (600.0, 960.0), (800.0, 1280.0), (1280.0, 800.0)];
+
+/// Every screen, on small and large phones and tablets, upright and on their
+/// side, light and dark: nothing is cut off or runs off the screen.
+#[test]
+fn every_screen_fits_phones_and_tablets_in_both_themes() {
+    for (w, h) in SIZES {
+        for dark in [false, true] {
+            let at = format!("{w}×{h} {}", if dark { "dark" } else { "light" });
+            let mut m = Mock::new(vec![]);
+            let mut ph = Phone::new(w, h);
+            ph.dark = dark;
+            let v = ph.settle(&mut m);
+            for want in ["Your boxes", "Rack DVR", "Office PC", "Add a box"] {
+                assert!(shows(&v, want), "{at}: list without {want:?}: {:?}", texts(&v));
+            }
+            let mut bad = cut_off(&v, ph.size);
+            m.drawer = true;
+            // Every entry can be reached, by scrolling on a phone held sideways.
+            let v = ph.reach(&mut m, "About TapKVM client", Pos2::new(60.0, h / 2.0), Vec2::new(0.0, -120.0));
+            assert!(shows(&v, "Theme") || shows(&v, "Preferences…"), "{at}: drawer: {:?}", texts(&v));
+            bad.extend(cut_off(&v, ph.size).into_iter().map(|s| format!("drawer: {s}")));
+            m.drawer = false;
+            m.screen = Screen::Box(0);
+            let v = ph.settle(&mut m);
+            assert!(shows(&v, "Take control"), "{at}: box screen: {:?}", texts(&v));
+            bad.extend(cut_off(&v, ph.size).into_iter().map(|s| format!("box: {s}")));
+            m.open(Sheet::More);
+            let v = ph.settle(&mut m);
+            assert!(shows(&v, "VIEW") && shows(&v, "Full screen"), "{at}: More: {:?}", texts(&v));
+            bad.extend(cut_off(&v, ph.size).into_iter().map(|s| format!("More: {s}")));
+            assert!(bad.is_empty(), "{at}: cut off:\n{}", bad.join("\n"));
+        }
+    }
+}
+
+/// Back closes what is open, one thing at a time, then goes up to the list.
+#[test]
+fn back_closes_what_is_open_then_goes_up() {
+    let mut m = Mock::new(vec![]);
+    let mut ph = Phone::new(412.0, 915.0);
+    ph.tap(&mut m, "Open");
+    assert!(m.screen == Screen::Box(0));
+    ph.tap(&mut m, "Take control");
+    m.full = true;
+    m.open(Sheet::Text);
+    // The text field has the keyboard: Back closes the keyboard first.
+    ph.tap(&mut m, "Text or password");
+    assert!(ph.ctx.memory(|mem| mem.focused()).is_some(), "the field has the keyboard");
+    ph.back(&mut m);
+    assert!(ph.ctx.memory(|mem| mem.focused()).is_none() && m.sheet == Some(Sheet::Text), "keyboard closed, sheet still open");
+    // Escape on a hardware keyboard does the same (egui drops the focus on it before the app looks).
+    ph.tap(&mut m, "Text or password");
+    ph.key(&mut m, egui::Key::Escape);
+    assert!(ph.ctx.memory(|mem| mem.focused()).is_none() && m.sheet == Some(Sheet::Text), "Escape: keyboard closed, sheet still open");
+    ph.back(&mut m);
+    assert!(m.sheet.is_none(), "then the sheet");
+    ph.back(&mut m);
+    assert!(!m.full && m.control, "then full screen");
+    ph.back(&mut m);
+    assert!(!m.control && m.screen == Screen::Box(0), "then control");
+    ph.back(&mut m);
+    assert!(m.screen == Screen::List, "then up to the list");
+}
+
+/// The phone turns sideways while a box's picture is open, unless that is turned off.
+#[test]
+fn landscape_while_a_box_is_open_unless_turned_off() {
+    let mut m = Mock::new(vec![]);
+    let mut ph = Phone::new(412.0, 915.0);
+    assert!(!m.wants_landscape());
+    ph.tap(&mut m, "Open");
+    assert!(m.wants_landscape(), "watching a box");
+    ph.back(&mut m);
+    assert!(!m.wants_landscape(), "back on the list");
+    ph.tap(&mut m, "Open");
+    m.open(Sheet::More);
+    ph.tap(&mut m, "Landscape when watching");
+    assert!(!m.wants_landscape(), "turned off in More › View");
+}
+
+/// Ctrl, Alt, Shift and Win stay on until a key uses them (as the web preview):
+/// Ctrl, then Alt, then Del is Ctrl+Alt+Del.
+#[test]
+fn sticky_modifiers_stay_on_until_a_key_uses_them() {
+    let mut m = Mock::new(vec![]);
+    let mut ph = Phone::new(412.0, 915.0);
+    m.screen = Screen::Box(0);
+    m.control = true;
+    m.keyboard = true;
+    ph.tap(&mut m, "Ctrl");
+    assert!(m.sticky.contains("ControlLeft"), "Ctrl stays on: {:?}", m.sticky);
+    ph.tap(&mut m, "Alt");
+    assert_eq!(m.sticky.iter().copied().collect::<Vec<_>>(), ["AltLeft", "ControlLeft"]);
+    ph.tap(&mut m, "Ctrl");
+    assert_eq!(m.sticky.iter().copied().collect::<Vec<_>>(), ["AltLeft"], "a second tap turns it off");
+    // Del is further along the bar, which scrolls sideways.
+    let bar = ph.settle(&mut m).into_iter().find(|t| t.text == "Esc").unwrap().rect.center();
+    ph.reach(&mut m, "Del", Pos2::new(200.0, bar.y), Vec2::new(-120.0, 0.0));
+    assert_eq!(m.sticky.len(), 1, "scrolling the bar presses nothing");
+    ph.tap(&mut m, "Del");
+    assert!(m.sticky.is_empty(), "used by Del: {:?}", m.sticky);
+}
+
+/// In full screen the one bar hides after 4 s without a touch, and a tap on the picture brings it back.
+#[test]
+fn the_full_screen_bar_hides_and_a_tap_brings_it_back() {
+    let mut m = Mock::new(vec![]);
+    let mut ph = Phone::new(915.0, 412.0);
+    m.screen = Screen::Box(0);
+    m.open(Sheet::More);
+    let v = ph.tap(&mut m, "Full screen");
+    assert!(m.full && shows(&v, "Exit full screen"), "{:?}", texts(&v));
+    let v = ph.wait(&mut m, 5.0);
+    assert!(!shows(&v, "Exit full screen"), "hidden after 5 s: {:?}", texts(&v));
+    let v = ph.tap_at(&mut m, Pos2::new(457.0, 150.0));
+    assert!(shows(&v, "Exit full screen"), "back after a tap: {:?}", texts(&v));
+    ph.tap(&mut m, "Exit full screen");
+    assert!(!m.full);
+}
+
+/// On a real box the buttons follow the box (`kvm_state`), as on the desktop:
+/// an account that may not take control is told so and nothing is sent; when
+/// it may, Take control asks the box, and "You control" shows once the box agrees.
+#[test]
+fn control_of_a_real_box_follows_the_box() {
+    let mut m = Mock::new(vec![]);
+    let mut ph = Phone::new(412.0, 915.0);
+    let (stats, mut rx) = with_real_box(&mut m);
+    let v = ph.tap(&mut m, "Take control");
+    assert!(sent(&mut rx).is_empty(), "nothing asked of a box that refuses");
+    assert!(!m.control && shows(&v, "Watching"), "{:?}", texts(&v));
+    assert!(m.toast.as_ref().is_some_and(|t| t.0.contains("may not use it")), "says why: {:?}", m.toast);
+    kvm(&stats, true, false);
+    let v = ph.tap(&mut m, "Take control");
+    assert_eq!(sent(&mut rx), [Control::KvmTake]);
+    assert!(shows(&v, "Watching"), "not until the box agrees: {:?}", texts(&v));
+    kvm(&stats, true, true);
+    let v = ph.settle(&mut m);
+    assert!(m.control && shows(&v, "You control") && shows(&v, "Release"), "{:?}", texts(&v));
+    ph.tap(&mut m, "Release");
+    assert_eq!(sent(&mut rx), [Control::KvmRelease]);
+    // Another device took over: the phone is watching again.
+    kvm(&stats, true, false);
+    let v = ph.settle(&mut m);
+    assert!(!m.control && shows(&v, "Watching"), "{:?}", texts(&v));
+}
+
+/// Leaving a real box gives control back and ends its stream (as Disconnect on the desktop).
+#[test]
+fn leaving_a_real_box_gives_control_back_and_ends_the_stream() {
+    for how in ["Servers (disconnect)", "Back"] {
+        let mut m = Mock::new(vec![]);
+        let mut ph = Phone::new(412.0, 915.0);
+        let (stats, mut rx) = with_real_box(&mut m);
+        kvm(&stats, true, true);
+        ph.settle(&mut m);
+        assert!(m.control);
+        if how == "Back" {
+            ph.back(&mut m);
+            assert_eq!(sent(&mut rx), [Control::KvmRelease], "{how}: control given back first");
+            // The box agrees in the same frame as the next Back: that Back leaves, it takes nothing.
+            kvm(&stats, true, false);
+            ph.back(&mut m);
+            assert!(sent(&mut rx).is_empty(), "{how}: no kvm_take on the way out");
+        } else {
+            m.open(Sheet::More);
+            ph.reach(&mut m, how, Pos2::new(206.0, 700.0), Vec2::new(0.0, -120.0));
+            ph.tap(&mut m, how);
+            assert_eq!(sent(&mut rx), [Control::KvmRelease], "{how}");
+        }
+        assert!(m.screen == Screen::List, "{how}");
+        assert!(
+            matches!(rx.try_recv(), Err(tokio::sync::mpsc::error::TryRecvError::Disconnected)),
+            "{how}: the stream is closed, not left running"
+        );
+    }
+}
+
+/// A tap on the picture in control is a left click where it was tapped.
+#[test]
+fn a_tap_on_the_picture_is_a_click_there() {
+    let mut m = Mock::new(vec![]);
+    let mut ph = Phone::new(915.0, 412.0);
+    let (stats, mut rx) = with_real_box(&mut m);
+    m.landscape = false;
+    kvm(&stats, true, true);
+    let v = ph.settle(&mut m);
+    assert!(m.control, "{:?}", texts(&v));
+    sent(&mut rx);
+    // The picture is left of the 200 dp rail.
+    ph.tap_at(&mut m, Pos2::new((915.0 - 200.0) / 4.0, 412.0 * 0.75));
+    let got = sent(&mut rx);
+    let buttons: Vec<u8> = got
+        .iter()
+        .map(|c| match c {
+            Control::KvmPointer { x, y, buttons, .. } => {
+                assert!((x - 0.25).abs() < 0.02 && (y - 0.75).abs() < 0.02, "{c:?}");
+                *buttons
+            }
+            _ => panic!("{c:?}"),
+        })
+        .collect();
+    assert_eq!(buttons, [0, 1, 0], "move, press, release");
+}
+
+/// The password is not kept: closing the sign-in sheet forgets it, however it is closed.
+#[test]
+fn the_password_is_forgotten_when_the_sign_in_sheet_closes() {
+    for how in ["Later", "Back"] {
+        let mut m = Mock::new(vec![]);
+        let mut ph = Phone::new(412.0, 915.0);
+        with_real_box(&mut m);
+        m.screen = Screen::List;
+        let r = m.real.as_mut().unwrap();
+        r.token = None;
+        r.live = None;
+        r.pass = "secret".into();
+        m.open(Sheet::SignIn);
+        if how == "Back" {
+            ph.back(&mut m);
+        } else {
+            ph.tap(&mut m, how);
+        }
+        assert!(m.sheet.is_none(), "{how}");
+        assert_eq!(m.real.as_ref().unwrap().pass, "", "{how}: the password is gone");
+    }
+}
+
+/// At first contact, a box that reports another fingerprint than the one it
+/// presented can't be accepted: something in between answered for it.
+#[test]
+fn a_different_fingerprint_cannot_be_accepted() {
+    for (said, accepted) in [("cd".repeat(32), false), (tls::pretty(&"ab".repeat(32)), true), (String::new(), true)] {
+        let mut m = Mock::new(vec![]);
+        let mut ph = Phone::new(412.0, 915.0);
+        let slot: Contact = Arc::new(Mutex::new(Some(Ok(("Pi".into(), 1, "ab".repeat(32), said.clone())))));
+        m.contact = Some(("pi.lan".into(), slot));
+        m.open(Sheet::Trust);
+        let v = ph.settle(&mut m);
+        assert!(shows(&v, "Accept"), "{:?}", texts(&v));
+        ph.tap(&mut m, "Accept");
+        assert_eq!(m.real.is_some(), accepted, "reported {said:?}");
+        assert_eq!(m.boxes.len(), if accepted { 3 } else { 2 }, "reported {said:?}");
+    }
+}
+
+/// The keyboard request is kept while the same field has focus: egui drops it
+/// on some frames, and Android then hides and shows the keyboard many times a second.
+#[test]
+fn the_keyboard_request_stays_while_the_same_field_has_focus() {
+    let ime = egui::output::IMEOutput {
+        purpose: Default::default(),
+        rect: Rect::from_min_size(Pos2::ZERO, Vec2::splat(10.0)),
+        cursor_rect: Rect::NOTHING,
+        should_interrupt_composition: false,
+    };
+    let (a, b) = (Id::unique("a"), Id::unique("b"));
+    let mut kept = None;
+    assert_eq!(steady_ime(&mut kept, Some(a), Some(ime)), Some(ime));
+    assert_eq!(steady_ime(&mut kept, Some(a), None), Some(ime), "dropped for a frame: kept");
+    assert_eq!(steady_ime(&mut kept, Some(b), None), None, "another field without a request");
+    assert_eq!(steady_ime(&mut kept, Some(a), None), None, "forgotten");
+    assert_eq!(steady_ime(&mut kept, Some(a), Some(ime)), Some(ime));
+    assert_eq!(steady_ime(&mut kept, None, None), None, "focus gone: the keyboard closes");
+}
+
+/// The picture sizes: stretch fills the area, fit shows it all, fill covers the area; all keep the centre.
+#[test]
+fn picture_sizes_fit_fill_and_stretch() {
+    let r = Rect::from_min_size(Pos2::new(10.0, 20.0), Vec2::new(400.0, 300.0));
+    assert_eq!(fit(r, 16.0 / 9.0, 0), r);
+    let f = fit(r, 16.0 / 9.0, 1);
+    assert!(r.expand(0.01).contains_rect(f) && (f.width() - 400.0).abs() < 0.01, "fit: {f:?}");
+    let c = fit(r, 16.0 / 9.0, 2);
+    assert!(c.expand(0.01).contains_rect(r) && (c.height() - 300.0).abs() < 0.01, "fill: {c:?}");
+    for x in [f, c] {
+        assert!((x.width() / x.height() - 16.0 / 9.0).abs() < 0.01 && (x.center() - r.center()).length() < 0.01, "{x:?}");
+    }
+}
+
+fn toast(m: &Mock) -> String {
+    m.toast.as_ref().map(|t| t.0.clone()).unwrap_or_default()
+}
+
+/// Adding a box, as a person does it against a stand-in box: type its address,
+/// check the certificate (the box reports the same), accept, sign in, open it:
+/// the stream signs in with the token the box gave.
+#[test]
+fn adding_a_box_checks_its_certificate_signs_in_and_opens_it() {
+    use crate::fake_server::{Reply, Server, greet, until_closed};
+    let fp = Arc::new(Mutex::new(String::new()));
+    let f2 = fp.clone();
+    let s = Server::start(move |r| {
+        if r.is("GET", "/api/info") {
+            Reply::json(200, serde_json::json!({"name": "Pi", "protocol": 1, "fingerprint": f2.lock().unwrap().clone()}))
+        } else if r.is("POST", "/api/login") && r.json()["password"] == "pw" {
+            Reply::json(200, serde_json::json!({"token": "dev-token", "user": "ann", "role": "admin"}))
+        } else if r.is("POST", "/api/login") {
+            Reply::json(401, serde_json::json!({"error": "wrong username or password"}))
+        } else if r.is("GET", "/api/stream") {
+            Reply::ws(|ws| {
+                assert_eq!(greet(ws, "1.0.17"), "dev-token", "the stream signs in with the box's token");
+                until_closed(ws);
+            })
+        } else {
+            Reply::json(404, serde_json::json!({}))
+        }
+    });
+    *fp.lock().unwrap() = s.fingerprint.clone();
+    let mut m = Mock::new(vec![]);
+    let mut ph = Phone::new(412.0, 915.0);
+    ph.tap(&mut m, "Address, e.g. tapkvm.lan or host:8443");
+    ph.type_text(&mut m, &format!("https://{}/", s.addr));
+    ph.tap(&mut m, "Add");
+    let v = ph.until(&mut m, "the certificate", |_, v| shows(v, "The box reports the same fingerprint."));
+    assert!(shows(&v, "Pi · protocol 1") && shows(&v, &tls::pretty(&s.fingerprint)), "{:?}", texts(&v));
+    ph.tap(&mut m, "Accept");
+    assert_eq!(m.boxes.len(), 3);
+    assert!(m.address.is_empty(), "the field is emptied");
+    let v = ph.settle(&mut m);
+    assert!(shows(&v, "Sign in to Pi"), "{:?}", texts(&v));
+    ph.tap(&mut m, "Username");
+    ph.type_text(&mut m, "ann");
+    ph.tap(&mut m, "Password");
+    ph.type_text(&mut m, "wrong");
+    ph.tap(&mut m, "Sign in");
+    ph.until(&mut m, "the refusal", |_, v| v.iter().any(|t| t.text.contains("wrong username or password")));
+    // Retyped: the field still holds the wrong one; select all of it first.
+    m.real.as_mut().unwrap().pass = "pw".into();
+    ph.tap(&mut m, "Sign in");
+    ph.until(&mut m, "the token", |m, _| m.sheet.is_none());
+    let r = m.real.as_ref().unwrap();
+    assert_eq!((r.token.as_deref(), r.pass.as_str()), (Some("dev-token"), ""), "token kept in memory, password gone");
+    assert!(m.boxes[2].2 == Status::Online && toast(&m) == "Signed in to Pi", "{}", toast(&m));
+    m.screen = Screen::Box(2);
+    ph.until(&mut m, "the stream", |m, _| m.real_live().is_some_and(|lv| lv.stats.lock().unwrap().state == "Connected"));
+    let v = ph.settle(&mut m);
+    assert!(v.iter().any(|t| t.text.contains("box 1.0.17 · Connected")), "the overlay while no picture came: {:?}", texts(&v));
+    ph.back(&mut m);
+    assert!(m.real.as_ref().unwrap().live.is_none(), "left: the stream ends");
+}
+
+/// An address where no box answers says so, and the sheet closes.
+#[test]
+fn an_address_where_nobody_answers_says_so() {
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let mut m = Mock::new(vec![]);
+    let mut ph = Phone::new(412.0, 915.0);
+    ph.tap(&mut m, "Address, e.g. tapkvm.lan or host:8443");
+    ph.type_text(&mut m, &format!("127.0.0.1:{port}"));
+    ph.tap(&mut m, "Add");
+    ph.until(&mut m, "the error", |_, v| v.iter().any(|t| t.text.starts_with("Could not reach 127.0.0.1:")));
+    ph.tap(&mut m, "Close");
+    assert!(m.sheet.is_none() && m.real.is_none() && m.boxes.len() == 2);
+}
+
+/// Every entry of More does what it says (the desktop's View, Control, Sound and File menus).
+#[test]
+fn every_entry_of_more_does_what_it_says() {
+    let mut m = Mock::new(vec![]);
+    let mut ph = Phone::new(800.0, 1280.0);
+    m.screen = Screen::Box(0);
+    let more = |ph: &mut Phone, m: &mut Mock, label: &str| {
+        m.open(Sheet::More);
+        ph.reach(m, label, Pos2::new(400.0, 900.0), Vec2::new(0.0, -120.0));
+        ph.tap(m, label)
+    };
+    let v = more(&mut ph, &mut m, "Picture size");
+    assert!(m.scaling == 1 && shows(&v, "Fit to window"), "{:?}", texts(&v));
+    more(&mut ph, &mut m, "Smooth when resized");
+    assert!(!m.smooth);
+    more(&mut ph, &mut m, "Statistics");
+    let v = ph.settle(&mut m);
+    assert!(m.stats && v.iter().any(|t| t.text.starts_with("H.264 1920×1080")), "{:?}", texts(&v));
+    more(&mut ph, &mut m, "Stream quality");
+    assert_eq!(m.quality, 1);
+    for (row, says) in [
+        ("Refresh the picture", "Asked the box for a new keyframe"),
+        ("Type the clipboard", "The box types the clipboard on the source"),
+        ("Macros", "Macros: the box's saved ones"),
+        ("Reset the pointer position", "Pointer moved to the corner"),
+        ("Wake over the network", "Wake-on-LAN sent"),
+        ("Press the power button…", "Asks before pressing (Server settings)"),
+        ("Save snapshot", "Saved to Pictures/TapKVM"),
+        ("Connection details…", "Server, version, encryption, fingerprint"),
+        ("Server settings…", "Connection, Picture, Sound, Keyboard and mouse"),
+        ("Open the box's admin page", "Opens the browser"),
+    ] {
+        more(&mut ph, &mut m, row);
+        assert_eq!(toast(&m), says, "{row}");
+    }
+    more(&mut ph, &mut m, "Mouse type");
+    assert!(m.relative);
+    more(&mut ph, &mut m, "Mute");
+    assert!(m.muted);
+    more(&mut ph, &mut m, "Start recording");
+    m.sheet = None;
+    let v = ph.settle(&mut m);
+    assert!(m.recording && shows(&v, "● REC"), "{:?}", texts(&v));
+    more(&mut ph, &mut m, "Stop recording");
+    assert!(!m.recording && toast(&m) == "Saved to Movies/TapKVM");
+    // "Take control" is also on the bar under the sheet: scroll to the row after it first.
+    m.open(Sheet::More);
+    // The sheet is still scrolled down from the last entry: up.
+    ph.reach(&mut m, "Send keys", Pos2::new(400.0, 900.0), Vec2::new(0.0, 120.0));
+    ph.tap(&mut m, "Take control");
+    assert!(m.control && m.sheet.is_none());
+    more(&mut ph, &mut m, "Send keys");
+    assert!(m.sheet == Some(Sheet::Keys));
+    more(&mut ph, &mut m, "Type text…");
+    assert!(m.sheet == Some(Sheet::Text));
+}
+
+/// The Keys sheet sends a combination; the Text sheet types what was entered and forgets it.
+#[test]
+fn keys_and_text_sheets_send_and_close() {
+    let mut m = Mock::new(vec![]);
+    let mut ph = Phone::new(412.0, 915.0);
+    m.screen = Screen::Box(0);
+    m.control = true;
+    m.open(Sheet::Keys);
+    ph.tap(&mut m, "Ctrl+Alt+Del");
+    assert!(m.sheet.is_none() && toast(&m) == "Sent Ctrl+Alt+Del (6 key events)", "{}", toast(&m));
+    m.open(Sheet::Text);
+    ph.tap(&mut m, "Text or password");
+    ph.type_text(&mut m, "hello");
+    ph.tap(&mut m, "Send");
+    assert!(m.sheet.is_none() && m.text.is_empty() && toast(&m) == "Typed 5 characters", "{}", toast(&m));
+    m.open(Sheet::Text);
+    ph.tap(&mut m, "Cancel");
+    assert!(m.sheet.is_none());
+}
+
+/// The drawer: the theme, the app's entries, the boxes, the diagnostics.
+#[test]
+fn the_drawer_sets_the_theme_and_opens_boxes() {
+    let mut m = Mock::new(vec!["openh264 decoder: ok".into()]);
+    let mut ph = Phone::new(412.0, 915.0);
+    for (l, c) in [("Dark", Some(true)), ("Light", Some(false)), ("Auto", None)] {
+        m.drawer = true;
+        ph.tap(&mut m, l);
+        assert_eq!(m.choice, c, "{l}");
+    }
+    for (row, says) in [
+        ("Preferences…", "Preferences: the desktop's own settings"),
+        ("Check for a newer version", "Asking the box, then GitHub…"),
+        ("Keyboard shortcuts", "Shortcuts work with a hardware keyboard"),
+        ("About TapKVM client", "TapKVM client for Android (mock)"),
+        ("Scan pairing code", "The camera opens here in the real app"),
+    ] {
+        m.drawer = true;
+        ph.reach(&mut m, row, Pos2::new(100.0, 600.0), Vec2::new(0.0, -120.0));
+        ph.tap(&mut m, row);
+        assert!(!m.drawer && toast(&m) == says, "{row}: {}", toast(&m));
+    }
+    m.drawer = true;
+    ph.reach(&mut m, "Diagnostics", Pos2::new(100.0, 600.0), Vec2::new(0.0, -120.0));
+    ph.tap(&mut m, "Diagnostics");
+    let v = ph.reach(&mut m, "openh264 decoder: ok", Pos2::new(100.0, 600.0), Vec2::new(0.0, -120.0));
+    assert!(shows(&v, "openh264 decoder: ok"));
+    // The scrim closes it; a box in its list opens that box.
+    ph.tap_at(&mut m, Pos2::new(400.0, 400.0));
+    assert!(!m.drawer);
+    m.drawer = true;
+    ph.reach(&mut m, "Rack DVR", Pos2::new(100.0, 300.0), Vec2::new(0.0, 120.0));
+    let v = ph.settle(&mut m);
+    let row = v.iter().rev().find(|t| t.text == "Rack DVR" && t.visible() && t.rect.left() < 300.0).unwrap().rect.center();
+    ph.tap_at(&mut m, row);
+    assert!(!m.drawer && m.screen == Screen::Box(0));
+}
+
+/// A box that is off: Connect tries, and it comes online; a double tap on the picture is full screen.
+#[test]
+fn connect_then_a_double_tap_for_full_screen() {
+    let mut m = Mock::new(vec![]);
+    let mut ph = Phone::new(412.0, 915.0);
+    ph.tap(&mut m, "Connect");
+    assert!(m.boxes[1].2 == Status::Connecting);
+    ph.wait(&mut m, 3.0);
+    assert!(m.boxes[1].2 == Status::Online);
+    m.screen = Screen::Box(1);
+    ph.settle(&mut m);
+    let at = Pos2::new(206.0, 300.0);
+    let button =
+        |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+    ph.frame(&mut m, vec![egui::Event::PointerMoved(at), button(true)]);
+    ph.frame(&mut m, vec![button(false)]);
+    ph.frame(&mut m, vec![button(true)]);
+    ph.frame(&mut m, vec![button(false)]);
+    ph.settle(&mut m);
+    assert!(m.full, "double tap");
+}

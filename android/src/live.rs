@@ -7,16 +7,22 @@
 
 use super::tls;
 use futures_util::{SinkExt, StreamExt};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc as smpsc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tapkvm_proto::{FrameHeader, MediaKind, flags};
+use tapkvm_proto::{Control, FrameHeader, MediaKind, flags};
 use tokio_tungstenite::tungstenite::Message;
 
 pub type Slot<T> = Arc<Mutex<Option<Result<T, String>>>>;
 
-fn host_port(address: &str) -> String {
-    if address.contains(':') && !address.starts_with('[') { address.to_string() } else { format!("{address}:443") }
+#[cfg(test)]
+#[path = "live_tests.rs"]
+mod tests;
+
+/// `host:port` for an address as typed or pasted, read as the desktop reads it.
+pub fn host_port(address: &str) -> String {
+    tapkvm_proto::normalize_address(address)
 }
 
 /// Sign in as an app (a device on the box); returns the device token.
@@ -69,7 +75,124 @@ pub struct Stats {
     pub fps: f32,
     pub started: Option<Instant>,
     pub first_frame_ms: Option<u128>,
+    /// When the last picture was decoded.
+    pub last_frame: Option<Instant>,
     pub kvm: String,
+    /// The box's `kvm_state`: whether control can be taken, and whether this phone has it.
+    pub kvm_available: bool,
+    pub you: bool,
+    pub kvm_note: Option<String>,
+}
+
+impl Stats {
+    /// Pictures a second, as shown now: none when no picture came for 2 s.
+    pub fn fps_now(&self, now: Instant) -> f32 {
+        match self.last_frame {
+            Some(t) if now.saturating_duration_since(t) <= Duration::from_secs(2) => self.fps,
+            _ => 0.0,
+        }
+    }
+}
+
+/// One video packet for the decoder.
+pub struct Packet {
+    pub key: bool,
+    pub reset: bool,
+    pub data: Vec<u8>,
+}
+
+/// The stream's protocol (docs/PROTOCOL.md §3) without the network: what to
+/// answer each message with, and which video packets go to the decoder.
+pub struct Session {
+    token: String,
+    last_gen: Option<u16>,
+    /// A packet was lost: only a keyframe may go to the decoder.
+    need_key: bool,
+    /// When a keyframe was last asked for while waiting for one.
+    asked_at: Option<Instant>,
+}
+
+impl Session {
+    pub fn new(token: String) -> Self {
+        Self { token, last_gen: None, need_key: false, asked_at: None }
+    }
+
+    /// A text message: the answer to send, or why the stream ends. Read with the
+    /// box's own message types; one this app does not know is ignored (a newer box).
+    pub fn text(&mut self, s: &mut Stats, t: &str) -> Result<Option<String>, String> {
+        let Ok(c) = serde_json::from_str::<Control>(t) else { return Ok(None) };
+        let reply = match c {
+            Control::Hello { server_name, server_version, .. } => {
+                s.server = format!("{server_name} {server_version}");
+                s.state = "Signing in…".into();
+                Some(Control::Auth { token: self.token.clone() })
+            }
+            Control::AuthOk { role, .. } => {
+                s.role = role;
+                s.state = "Connected".into();
+                log::info!("tapkvm-android: stream auth_ok, role {}", s.role);
+                None
+            }
+            Control::AuthError { reason } => return Err(format!("sign-in refused: {reason}")),
+            Control::Kicked { reason } => return Err(format!("disconnected by the box: {reason}")),
+            Control::Ping { t } => Some(Control::Pong { t }),
+            Control::Status { input, .. } => {
+                s.input = serde_json::to_value(input).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+                None
+            }
+            Control::Config { video: Some(c), .. } => {
+                s.video = format!("{} {}×{} {} fps {} kbit/s", c.codec, c.width, c.height, c.fps, c.bitrate_kbps);
+                log::info!("tapkvm-android: config {}", s.video);
+                None
+            }
+            Control::KvmState { available, note, you, mode, .. } => {
+                s.kvm = format!("available {available} you {you} mode {mode}");
+                (s.kvm_available, s.you, s.kvm_note) = (available, you, note);
+                None
+            }
+            _ => None,
+        };
+        Ok(reply.map(|c| c.to_json()))
+    }
+
+    /// A binary message: the video packet for the decoder, if any.
+    pub fn binary(&mut self, s: &mut Stats, b: &[u8]) -> Option<Packet> {
+        let (h, payload) = FrameHeader::decode(b).ok()?;
+        s.bytes += b.len() as u64;
+        match h.kind {
+            MediaKind::Video => {
+                s.frames_in += 1;
+                let reset = h.flags & flags::DISCONTINUITY != 0 || self.last_gen.is_some_and(|g| g != h.generation);
+                self.last_gen = Some(h.generation);
+                if self.need_key && !h.is_keyframe() {
+                    // It refers to the lost picture: the decoder would only smear it.
+                    return None;
+                }
+                if h.is_keyframe() {
+                    (self.need_key, self.asked_at) = (false, None);
+                }
+                Some(Packet { key: h.is_keyframe(), reset, data: payload.to_vec() })
+            }
+            MediaKind::Audio => {
+                s.audio_packets += 1;
+                None
+            }
+        }
+    }
+
+    /// The decoder could not take a packet (it fell behind) or could not decode one.
+    pub fn lost(&mut self) {
+        self.need_key = true;
+    }
+
+    /// A keyframe request to send now: while waiting for a keyframe, at most once a second.
+    pub fn keyframe_request(&mut self, now: Instant) -> Option<String> {
+        if !self.need_key || self.asked_at.is_some_and(|t| now.saturating_duration_since(t) < Duration::from_secs(1)) {
+            return None;
+        }
+        self.asked_at = Some(now);
+        Some(Control::RequestKeyframe.to_json())
+    }
 }
 
 pub struct Frame {
@@ -86,9 +209,9 @@ pub struct Live {
 }
 
 impl Live {
-    /// Send a control message (JSON, e.g. `{"type":"kvm_take"}`).
-    pub fn control(&self, json: &str) {
-        let _ = self.send.send(json.to_string());
+    /// Send a control message to the box.
+    pub fn control(&self, c: Control) {
+        let _ = self.send.send(c.to_json());
     }
 }
 
@@ -98,8 +221,10 @@ pub fn start(address: &str, fp: &str, token: String, repaint: eframe::egui::Cont
     let (send, mut recv) = tokio::sync::mpsc::unbounded_channel::<String>();
     // Decoder thread: drops frames until the next keyframe when it falls behind.
     let (vtx, vrx) = smpsc::sync_channel::<(bool, bool, Vec<u8>)>(30);
+    // Set by the decoder when it could not decode a picture.
+    let broken = Arc::new(AtomicBool::new(false));
     {
-        let (frame, stats, repaint) = (frame.clone(), stats.clone(), repaint.clone());
+        let (frame, stats, repaint, broken) = (frame.clone(), stats.clone(), repaint.clone(), broken.clone());
         std::thread::spawn(move || {
             use openh264::formats::YUVSource;
             let mut dec = match openh264::decoder::Decoder::new() {
@@ -131,6 +256,7 @@ pub fn start(address: &str, fp: &str, token: String, repaint: eframe::egui::Cont
                         *frame.lock().unwrap() = Some(Frame { w, h, rgba: rgba.clone(), seq });
                         let mut s = stats.lock().unwrap();
                         s.frames_decoded += 1;
+                        s.last_frame = Some(Instant::now());
                         if s.first_frame_ms.is_none() {
                             s.first_frame_ms = s.started.map(|t| t.elapsed().as_millis());
                             log::info!("tapkvm-android: first picture {w}×{h} after {:?} ms", s.first_frame_ms);
@@ -147,6 +273,7 @@ pub fn start(address: &str, fp: &str, token: String, repaint: eframe::egui::Cont
                     Err(_) => {
                         stats.lock().unwrap().decode_errors += 1;
                         need_key = true;
+                        broken.store(true, Ordering::Relaxed);
                     }
                 }
             }
@@ -166,70 +293,36 @@ pub fn start(address: &str, fp: &str, token: String, repaint: eframe::egui::Cont
         let r: Result<(), String> = rt.block_on(async {
             let (cfg, _) = tls::client_config(Some(&fp));
             let fut = tokio_tungstenite::connect_async_tls_with_config(url, None, true, Some(tokio_tungstenite::Connector::Rustls(cfg)));
-            let (ws, _) = tokio::time::timeout(Duration::from_secs(10), fut).await.map_err(|_| "connect timed out".to_string())?.map_err(|e| e.to_string())?;
+            let (ws, _) = tokio::time::timeout(Duration::from_secs(10), fut)
+                .await
+                .map_err(|_| "connect timed out".to_string())?
+                .map_err(|e| e.to_string())?;
             let (mut sink, mut stream) = ws.split();
-            let mut last_gen = None;
+            let mut session = Session::new(token);
             loop {
                 tokio::select! {
                     m = stream.next() => {
                         let Some(m) = m else { return Err("the box closed the stream".into()) };
                         match m.map_err(|e| e.to_string())? {
                             Message::Text(t) => {
-                                let v: serde_json::Value = serde_json::from_str(&t).unwrap_or_default();
                                 // The lock is let go before anything is sent (the decoder thread shares it).
-                                let reply = {
-                                    let mut s = st.lock().unwrap();
-                                    match v["type"].as_str().unwrap_or("") {
-                                        "hello" => {
-                                            s.server = format!("{} {}", v["server_name"].as_str().unwrap_or(""), v["server_version"].as_str().unwrap_or(""));
-                                            s.state = "Signing in…".into();
-                                            Some(serde_json::json!({"type": "auth", "token": token}).to_string())
-                                        }
-                                        "auth_ok" => {
-                                            s.role = v["role"].as_str().unwrap_or("").into();
-                                            s.state = "Connected".into();
-                                            log::info!("tapkvm-android: stream auth_ok, role {}", s.role);
-                                            None
-                                        }
-                                        "auth_error" => return Err(format!("sign-in refused: {}", v["reason"].as_str().unwrap_or(""))),
-                                        "kicked" => return Err(format!("disconnected by the box: {}", v["reason"].as_str().unwrap_or(""))),
-                                        "ping" => Some(serde_json::json!({"type": "pong", "t": v["t"]}).to_string()),
-                                        "status" => {
-                                            s.input = v["input"].as_str().unwrap_or("").into();
-                                            None
-                                        }
-                                        "config" => {
-                                            let c = &v["video"];
-                                            if c.is_object() {
-                                                s.video = format!("{} {}×{} {} fps {} kbit/s", c["codec"].as_str().unwrap_or(""), c["width"], c["height"], c["fps"], c["bitrate_kbps"]);
-                                                log::info!("tapkvm-android: config {}", s.video);
-                                            }
-                                            None
-                                        }
-                                        "kvm_state" => {
-                                            s.kvm = format!("available {} you {} mode {}", v["available"], v["you"], v["mode"].as_str().unwrap_or(""));
-                                            None
-                                        }
-                                        _ => None,
-                                    }
-                                };
+                                let reply = session.text(&mut st.lock().unwrap(), &t)?;
                                 if let Some(r) = reply {
                                     sink.send(Message::Text(r.into())).await.map_err(|e| e.to_string())?;
                                 }
                             }
                             Message::Binary(b) => {
-                                let Ok((h, payload)) = FrameHeader::decode(&b) else { continue };
-                                let mut s = st.lock().unwrap();
-                                s.bytes += b.len() as u64;
-                                match h.kind {
-                                    MediaKind::Video => {
-                                        s.frames_in += 1;
-                                        drop(s);
-                                        let reset = h.flags & flags::DISCONTINUITY != 0 || last_gen.is_some_and(|g| g != h.generation);
-                                        last_gen = Some(h.generation);
-                                        let _ = vtx.try_send((h.is_keyframe(), reset, payload.to_vec()));
-                                    }
-                                    MediaKind::Audio => s.audio_packets += 1,
+                                if broken.swap(false, Ordering::Relaxed) {
+                                    session.lost();
+                                }
+                                let packet = session.binary(&mut st.lock().unwrap(), &b);
+                                if let Some(pk) = packet
+                                    && vtx.try_send((pk.key, pk.reset, pk.data)).is_err()
+                                {
+                                    session.lost();
+                                }
+                                if let Some(r) = session.keyframe_request(Instant::now()) {
+                                    sink.send(Message::Text(r.into())).await.map_err(|e| e.to_string())?;
                                 }
                             }
                             Message::Close(_) => return Err("the box closed the stream".into()),

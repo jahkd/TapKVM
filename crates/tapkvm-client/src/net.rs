@@ -497,6 +497,16 @@ mod server_tests {
         assert!(info(&s.addr, Some("")).await.is_err());
     }
 
+    /// The pin and the handshake signature are checked over TLS 1.2 too (tls.rs).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_tls12_box_is_pinned_the_same_way() {
+        let s = Server::start_tls12(|_| Reply::json(200, serde_json::json!({"name": "old box"})));
+        let i = info(&s.addr, Some(&s.fingerprint)).await.unwrap();
+        assert_eq!((i.name.as_str(), i.fingerprint.as_str()), ("old box", s.fingerprint.as_str()));
+        let e = info(&s.addr, Some(&"ab".repeat(32))).await.unwrap_err();
+        assert!(format!("{e:#}").contains("certificate changed"), "{e:#}");
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn api_errors_carry_the_servers_message_and_code() {
         let s = Server::start(|r| match r.path.as_str() {

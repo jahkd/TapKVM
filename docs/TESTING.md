@@ -72,7 +72,8 @@ A new file may join this list only if it is hardware or display I/O with no logi
 | `portal.rs` | Hotspot subnet, **redirect host parsing incl. IPv6 and injection refusal** |
 | `control.rs` | Offline CLI commands, last-admin protection, audit entries |
 | `edid.rs`, `v4l2.rs`, `pipeline.rs` | EDID checksums and refresh rates, timing parsing, pipelines per platform |
-| Client `config.rs`, `tls.rs`, `ogg.rs` | Address normalisation **incl. bare IPv6**, server store, fingerprint formats, Ogg CRC/pages |
+| Client `config.rs`, `tls.rs`, `ogg.rs` | Address normalisation **incl. bare IPv6** (`tapkvm_proto::normalize_address`, shared with the Android app), server store, fingerprint formats, Ogg CRC/pages |
+| Android app (D157): `android/src/live_tests.rs`, `android/src/mock_tests.rs` | Built for the PC as well, so `cargo test` runs it. The stream without a network (answers, what reaches the decoder after a lost packet, keyframe requests, the frame rate) and **end to end against the client's stand-in box** (sign-in, the password only to the pinned certificate, a real H.264 picture decoded, the box's reason). The screens drawn at phone and tablet sizes, light and dark, tapped by their labels: nothing cut off, every entry reachable, Back's order, landscape while watching, sticky keys, control following the box, leaving ends the stream, the password forgotten, a different fingerprint refused |
 | Robustness (`robustness_tests` modules) | Deterministic "poor man's fuzzing" on stable Rust, see §1a |
 
 ### 1a. Robustness tests and fuzzing

@@ -50,7 +50,7 @@
 5. **First CI run:** needs a git remote; then fix whatever `.github/workflows/ci.yml` finds (macOS/Windows builds have never run).
 6. **Other boards** on real hardware (Zero 2 W, Pi 4/5, Rockchip, x86 with a USB grabber).
 7. **Licence:** MIT (owner's decision, 2026-12-11). `LICENSE` is in the repo root; manifests and the firmware crate say MIT; `THIRD_PARTY_NOTICES.md` (generated, D117) ships in every package.
-8. **The Android app (D157, docs/ANDROID.md):** a preview in `android/`, built by `scripts/build-android.sh` and CI (job `android`), not published. Next: the real client in it instead of sample boxes (saved boxes, the desktop's actions, sound, QR pairing, updates through Android's installer), the activity-restart hang, and the owner's choices of application id and release key. iOS: not planned; RDP for phone apps.
+8. **The Android app (D157, docs/ANDROID.md):** a preview in `android/`, built by `scripts/build-android.sh` and CI (job `android`), not published; its screens and stream are tested on the PC with the workspace's tests (52, end to end against the client's stand-in box). Next: the real client in it instead of sample boxes (saved boxes, the desktop's actions, sound, QR pairing, updates through Android's installer), the activity-restart hang, and the owner's choices of application id and release key. iOS: not planned; RDP for phone apps.
 
 ## Owner decisions before publishing
 

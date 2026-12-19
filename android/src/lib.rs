@@ -3,17 +3,27 @@
 //! real box (live.rs). The box list still holds sample boxes and several
 //! entries only say what they will do (mock.rs).
 //!
-//! Built only for Android (scripts/build-android.sh); everywhere else the crate is empty.
-#![cfg(target_os = "android")]
+//! The APK: scripts/build-android.sh. The screens and the stream also build on
+//! a PC, where `cargo test -p tapkvm-android` tests them (tests.rs); only the
+//! entry point, the phone's settings and JNI below are Android's.
+#![cfg_attr(not(target_os = "android"), allow(dead_code))]
 
 #[path = "../../crates/tapkvm-client/src/touch_theme.rs"]
 mod touch_theme;
 
 mod mock;
 
+/// The desktop client's stand-in box (HTTPS and the stream WebSocket, played from a script).
+#[cfg(test)]
+#[path = "../../crates/tapkvm-client/src/tests/fake_server.rs"]
+mod fake_server;
+
+#[cfg(target_os = "android")]
 use eframe::egui;
+#[cfg(target_os = "android")]
 use egui_winit::winit::platform::android::activity::AndroidApp;
 
+#[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
 fn android_main(app: AndroidApp) {
     android_logger::init_once(android_logger::Config::default().with_max_level(log::LevelFilter::Info));
@@ -26,6 +36,7 @@ fn android_main(app: AndroidApp) {
 }
 
 /// Reads the phone's night mode and content area, then draws the screens (mock.rs).
+#[cfg(target_os = "android")]
 struct App {
     landscape: Option<bool>,
     ime: Option<(egui::Id, egui::output::IMEOutput)>,
@@ -33,6 +44,7 @@ struct App {
     mock: mock::Mock,
 }
 
+#[cfg(target_os = "android")]
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _f: &mut eframe::Frame) {
         use egui_winit::winit::platform::android::activity::ndk::configuration::UiModeNight;
@@ -77,17 +89,17 @@ impl eframe::App for App {
         // then hides and re-shows Android's keyboard many times a second. Keep the request
         // while the same widget has focus.
         let foc = ui.ctx().memory(|m| m.focused());
-        match ui.ctx().output(|o| o.ime) {
-            Some(ime) => self.ime = foc.map(|f| (f, ime)),
-            None => match (foc, self.ime) {
-                (Some(f), Some((g, ime))) if f == g => ui.ctx().output_mut(|o| o.ime = Some(ime)),
-                _ => self.ime = None,
-            },
+        let now = ui.ctx().output(|o| o.ime);
+        if let Some(ime) = mock::steady_ime(&mut self.ime, foc, now)
+            && now.is_none()
+        {
+            ui.ctx().output_mut(|o| o.ime = Some(ime));
         }
     }
 }
 
 /// Diagnostics: one line per part of the stack, as it runs on this device.
+#[cfg(target_os = "android")]
 fn report() -> Vec<String> {
     use cpal::traits::{DeviceTrait, HostTrait};
     let mut v = vec![format!("TapKVM {} (protocol {})", env!("CARGO_PKG_VERSION"), tapkvm_proto::PROTOCOL_VERSION)];
@@ -108,6 +120,7 @@ fn report() -> Vec<String> {
 }
 
 /// Activity.setRequestedOrientation through JNI (NativeActivity has no Rust API for it).
+#[cfg(target_os = "android")]
 fn set_orientation(app: &AndroidApp, orientation: i32) {
     use jni::objects::{JObject, JValue};
     // SAFETY: android-activity hands out the process's JavaVM and this activity's

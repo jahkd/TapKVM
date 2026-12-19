@@ -391,6 +391,19 @@ impl Control {
     }
 }
 
+/// A box's address as `host:port`, the way every client reads what a person
+/// types or pastes: no `https://` or `wss://`, no trailing `/`, port 443 when
+/// none is given, and an IPv6 address in brackets (`[fe80::1]:443`).
+pub fn normalize_address(a: &str) -> String {
+    let a = a.trim().trim_start_matches("https://").trim_start_matches("wss://").trim_end_matches('/');
+    // A bare IPv6 literal (several ':' and no brackets) can't carry a port: bracket it.
+    if !a.starts_with('[') && a.parse::<std::net::Ipv6Addr>().is_ok() {
+        return format!("[{a}]:443");
+    }
+    let has_port = if a.starts_with('[') { a.contains("]:") } else { a.matches(':').count() == 1 };
+    if has_port { a.to_string() } else { format!("{a}:443") }
+}
+
 /// Build a WebCodecs `avc1.PPCCLL` codec string from an SPS NAL (without start code).
 pub fn avc_codec_string(sps: &[u8]) -> Option<String> {
     // sps[0] = NAL header, [1] = profile_idc, [2] = constraint flags, [3] = level_idc

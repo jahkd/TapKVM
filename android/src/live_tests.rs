@@ -1,0 +1,358 @@
+//! The stream without a network (docs/PROTOCOL.md §3): addresses, answers,
+//! what reaches the decoder, and the numbers on the statistics overlay.
+
+use super::*;
+use std::time::{Duration, Instant};
+use tapkvm_proto::{Control, FrameHeader, MediaKind, flags};
+
+fn frame(kind: MediaKind, fl: u8, generation: u16) -> Vec<u8> {
+    FrameHeader { kind, flags: fl, generation, pts_us: 0 }.encode(&[0, 0, 0, 1, 0x65])
+}
+
+fn video(key: bool, generation: u16) -> Vec<u8> {
+    frame(MediaKind::Video, if key { flags::KEYFRAME } else { 0 }, generation)
+}
+
+fn parse(reply: Option<String>) -> Control {
+    let r = reply.expect("an answer");
+    serde_json::from_str(&r).unwrap_or_else(|e| panic!("{r} is not a protocol message: {e}"))
+}
+
+/// An address is read as the desktop client reads it (`tapkvm_proto::normalize_address`):
+/// a pasted `https://` link, a port, an IPv6 address with or without brackets.
+#[test]
+fn addresses_are_read_as_on_the_desktop() {
+    for (typed, want) in [
+        ("tapkvm.lan", "tapkvm.lan:443"),
+        ("10.0.0.5", "10.0.0.5:443"),
+        ("box.lan:8443", "box.lan:8443"),
+        ("https://box.lan/", "box.lan:443"),
+        ("https://box.lan:8443", "box.lan:8443"),
+        ("  box.lan  ", "box.lan:443"),
+        ("[::1]", "[::1]:443"),
+        ("[::1]:8443", "[::1]:8443"),
+        ("fe80::1", "[fe80::1]:443"),
+    ] {
+        assert_eq!(host_port(typed), want, "{typed:?}");
+        assert_eq!(host_port(typed), tapkvm_proto::normalize_address(typed), "{typed:?}: as the desktop");
+    }
+}
+
+/// hello is answered with the token, ping with the same pong; every answer is
+/// a message the box's own parser accepts.
+#[test]
+fn the_box_is_answered_as_the_protocol_says() {
+    let mut s = Session::new("tok-1".into());
+    let mut st = Stats::default();
+    let hello = Control::Hello { protocol: tapkvm_proto::PROTOCOL_VERSION, server_name: "rack".into(), server_version: "1.0.17".into() };
+    assert_eq!(parse(s.text(&mut st, &hello.to_json()).unwrap()), Control::Auth { token: "tok-1".into() });
+    assert_eq!(st.server, "rack 1.0.17");
+    assert_eq!(parse(s.text(&mut st, &Control::Ping { t: 42 }.to_json()).unwrap()), Control::Pong { t: 42 });
+    // Unknown messages are ignored (a newer box), and so is text that is no message.
+    for t in [r#"{"type":"something_new","x":1}"#, "not json", "", "{}", r#"{"type":5}"#] {
+        assert_eq!(s.text(&mut st, t), Ok(None), "{t:?}");
+    }
+}
+
+/// auth_error and kicked end the stream with the box's reason; nothing is answered.
+#[test]
+fn a_refusal_ends_the_stream_with_the_reason() {
+    let mut st = Stats::default();
+    let e = Session::new("t".into()).text(&mut st, &Control::AuthError { reason: "token revoked".into() }.to_json()).unwrap_err();
+    assert!(e.contains("token revoked"), "{e}");
+    let e = Session::new("t".into()).text(&mut st, &Control::Kicked { reason: "server full".into() }.to_json()).unwrap_err();
+    assert!(e.contains("server full"), "{e}");
+}
+
+/// The statistics overlay and the control buttons follow what the box says.
+#[test]
+fn stats_and_control_follow_the_box() {
+    let mut s = Session::new("t".into());
+    let mut st = Stats::default();
+    let ok = Control::AuthOk { user: "ann".into(), role: "viewer".into(), device_id: Some(3) };
+    s.text(&mut st, &ok.to_json()).unwrap();
+    assert_eq!((st.role.as_str(), st.state.as_str()), ("viewer", "Connected"));
+    let cfg = Control::Config {
+        video: Some(tapkvm_proto::VideoConfig { codec: "avc1".into(), width: 1280, height: 1024, fps: 30, bitrate_kbps: 2500, level: 0 }),
+        audio: None,
+    };
+    s.text(&mut st, &cfg.to_json()).unwrap();
+    assert_eq!(st.video, "avc1 1280×1024 30 fps 2500 kbit/s");
+    let status = Control::Status {
+        input: tapkvm_proto::InputState::Locked,
+        audio: tapkvm_proto::AudioState::Active,
+        viewers: 1,
+        level: 0,
+        auto_quality: true,
+        hint: None,
+    };
+    s.text(&mut st, &status.to_json()).unwrap();
+    assert_eq!(st.input, "locked");
+    let kvm = |available, you| Control::KvmState {
+        available,
+        note: (!available).then(|| "Remote control is off".to_string()),
+        controller: None,
+        you,
+        mode: "absolute".into(),
+        macros: vec![],
+    };
+    s.text(&mut st, &kvm(true, true).to_json()).unwrap();
+    assert!(st.kvm_available && st.you, "control taken: {st:?}");
+    s.text(&mut st, &kvm(false, false).to_json()).unwrap();
+    assert!(!st.kvm_available && !st.you, "control off on the box: {st:?}");
+    assert_eq!(st.kvm_note.as_deref(), Some("Remote control is off"));
+}
+
+/// A new generation (the pipeline restarted) or a discontinuity starts the decoder again.
+#[test]
+fn a_new_generation_or_a_discontinuity_restarts_the_decoder() {
+    let mut s = Session::new("t".into());
+    let mut st = Stats::default();
+    let p = s.binary(&mut st, &video(true, 1)).unwrap();
+    assert!(p.key && !p.reset && p.data == [0, 0, 0, 1, 0x65]);
+    assert!(!s.binary(&mut st, &video(false, 1)).unwrap().reset);
+    assert!(s.binary(&mut st, &video(true, 2)).unwrap().reset, "new generation");
+    assert!(s.binary(&mut st, &frame(MediaKind::Video, flags::KEYFRAME | flags::DISCONTINUITY, 2)).unwrap().reset);
+    assert!(s.binary(&mut st, &frame(MediaKind::Audio, 0, 2)).is_none(), "sound is not video");
+    assert_eq!((st.frames_in, st.audio_packets), (4, 1));
+    // Not a frame: ignored, nothing counted, no panic.
+    for b in [&b""[..], &b"short"[..], &[0u8; 64][..]] {
+        assert!(s.binary(&mut st, b).is_none());
+    }
+    assert_eq!(st.frames_in, 4);
+}
+
+/// A packet the decoder could not take leaves a hole: every packet after it
+/// refers to the lost one, so only the next keyframe may go to the decoder.
+#[test]
+fn after_a_lost_packet_only_a_keyframe_goes_to_the_decoder() {
+    let mut s = Session::new("t".into());
+    let mut st = Stats::default();
+    assert!(s.binary(&mut st, &video(true, 1)).is_some());
+    assert!(s.binary(&mut st, &video(false, 1)).is_some());
+    s.lost();
+    for _ in 0..3 {
+        assert!(s.binary(&mut st, &video(false, 1)).is_none(), "a picture that refers to the lost one");
+    }
+    assert!(s.binary(&mut st, &video(true, 1)).is_some(), "the next keyframe");
+    assert!(s.binary(&mut st, &video(false, 1)).is_some(), "and the pictures after it");
+    assert_eq!(st.frames_in, 7, "every packet still counts as received");
+}
+
+/// While it waits for a keyframe the app asks the box for one, at most once a
+/// second (the box may send its next one only every few seconds).
+#[test]
+fn a_lost_packet_asks_the_box_for_a_keyframe_at_most_once_a_second() {
+    let mut s = Session::new("t".into());
+    let mut st = Stats::default();
+    let t0 = Instant::now();
+    assert_eq!(s.keyframe_request(t0), None, "nothing lost, nothing to ask");
+    s.binary(&mut st, &video(true, 1));
+    s.lost();
+    assert_eq!(parse(s.keyframe_request(t0)), Control::RequestKeyframe);
+    assert_eq!(s.keyframe_request(t0 + Duration::from_millis(500)), None, "asked half a second ago");
+    assert_eq!(parse(s.keyframe_request(t0 + Duration::from_millis(1100))), Control::RequestKeyframe, "still waiting");
+    s.binary(&mut st, &video(true, 1));
+    assert_eq!(s.keyframe_request(t0 + Duration::from_secs(5)), None, "the keyframe came");
+}
+
+/// The overlay's frame rate falls to zero when pictures stop, instead of
+/// showing the last rate for ever.
+#[test]
+fn the_frame_rate_falls_to_zero_when_pictures_stop() {
+    let t0 = Instant::now();
+    let st = Stats { fps: 30.0, last_frame: Some(t0), ..Default::default() };
+    assert_eq!(st.fps_now(t0 + Duration::from_millis(500)), 30.0);
+    assert_eq!(st.fps_now(t0 + Duration::from_secs(3)), 0.0, "no picture for 3 s");
+    assert_eq!(Stats::default().fps_now(t0), 0.0, "none yet");
+}
+
+/// Whatever the box or the network sends, the stream code answers or ignores it; it never panics.
+#[test]
+fn any_bytes_are_answered_or_ignored() {
+    let mut s = Session::new("t".into());
+    let mut st = Stats::default();
+    let mut x = 0x2545_f491_4f6c_dd1du64;
+    for n in 0..2000usize {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        let mut b: Vec<u8> = (0..(n % 64)).map(|i| (x >> (i % 8 * 8)) as u8).collect();
+        if n % 3 == 0 {
+            b = frame(MediaKind::Video, (x & 7) as u8, (x >> 8) as u16);
+            b.truncate(n % (b.len() + 1));
+        }
+        let _ = s.binary(&mut st, &b);
+        let _ = s.text(&mut st, &String::from_utf8_lossy(&b));
+    }
+}
+
+// ------------------------------------------------------------ against a stand-in box
+
+use crate::fake_server::{Reply, Server};
+
+/// A picture encoded with OpenH264, as the box would send it (as the desktop's tests do).
+fn h264_keyframe(w: usize, h: usize) -> Vec<u8> {
+    use openh264::formats::{RgbaSliceU8, YUVBuffer};
+    let rgba: Vec<u8> = (0..w * h).flat_map(|i| [(i % 251) as u8, 90, 200, 255]).collect();
+    let yuv = YUVBuffer::from_rgb_source(RgbaSliceU8::new(&rgba, (w, h)));
+    openh264::encoder::Encoder::new().unwrap().encode(&yuv).unwrap().to_vec()
+}
+
+fn wait_for(what: &str, mut ok: impl FnMut() -> bool) {
+    let until = Instant::now() + Duration::from_secs(15);
+    while !ok() {
+        assert!(Instant::now() < until, "timed out waiting for {what}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn login_box() -> Server {
+    Server::start(|r| {
+        if !r.is("POST", "/api/login") {
+            return Reply::json(404, serde_json::json!({}));
+        }
+        match r.json()["username"].as_str().unwrap_or("") {
+            "ann" => Reply::json(200, serde_json::json!({"token": "dev-token", "user": "ann", "role": "viewer"})),
+            "otp" if r.json()["totp"] == "123456" => Reply::json(200, serde_json::json!({"token": "otp-token"})),
+            "otp" => Reply::json(401, serde_json::json!({"error": "authenticator code required", "code": "totp_required"})),
+            _ => Reply::json(401, serde_json::json!({"error": "wrong username or password"})),
+        }
+    })
+}
+
+/// Sign-in as an app: the device is an Android phone, the authenticator code
+/// goes only when there is one, and the box's answers come back as words.
+#[test]
+fn sign_in_as_an_app_over_the_pinned_certificate() {
+    let s = login_box();
+    assert_eq!(sign_in(&s.addr, &s.fingerprint, "ann", "pw", "  "), Ok("dev-token".into()));
+    let b = s.requests()[0].json();
+    assert_eq!(
+        (b["username"].as_str(), b["password"].as_str(), b["device"]["platform"].as_str()),
+        (Some("ann"), Some("pw"), Some("android"))
+    );
+    assert!(b.get("totp").is_none(), "no code typed, none sent: {b}");
+    assert_eq!(sign_in(&s.addr, &s.fingerprint, "otp", "pw", " 123456 "), Ok("otp-token".into()));
+    let e = sign_in(&s.addr, &s.fingerprint, "otp", "pw", "").unwrap_err();
+    assert!(e.contains("authenticator code"), "{e}");
+    let e = sign_in(&s.addr, &s.fingerprint, "bob", "pw", "").unwrap_err();
+    assert!(e.contains("wrong username or password") && e.contains("401"), "{e}");
+}
+
+/// The password never reaches a box that presents another certificate than the pinned one.
+#[test]
+fn the_password_goes_only_to_the_pinned_box() {
+    let s = login_box();
+    let e = sign_in(&s.addr, &"ab".repeat(32), "ann", "pw", "").unwrap_err();
+    assert!(!e.is_empty());
+    assert!(s.log().is_empty(), "nothing was sent: {:?}", s.log());
+    // Nobody listening: an error, not a hang or a panic.
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    assert!(sign_in(&format!("127.0.0.1:{port}"), &s.fingerprint, "ann", "pw", "").is_err());
+}
+
+/// The whole stream against a stand-in box: sign-in with the token, the box's
+/// settings, a real H.264 picture decoded and shown, sound counted, ping
+/// answered, control asked for, and the box's reason when it ends the stream.
+#[test]
+fn the_stream_plays_from_a_stand_in_box() {
+    use crate::fake_server::{frame, greet, recv, send, until_closed};
+    let (got_tx, got) = std::sync::mpsc::channel::<Control>();
+    let key = h264_keyframe(64, 48);
+    let s = Server::start(move |r| {
+        if !r.is("GET", "/api/stream") {
+            return Reply::json(404, serde_json::json!({}));
+        }
+        let (got_tx, key) = (got_tx.clone(), key.clone());
+        Reply::ws(move |ws| {
+            let token = greet(ws, "1.0.17");
+            got_tx.send(Control::Auth { token }).unwrap();
+            let video =
+                tapkvm_proto::VideoConfig { codec: "avc1.42c01e".into(), width: 64, height: 48, fps: 30, bitrate_kbps: 500, level: 0 };
+            send(ws, &Control::Config { video: Some(video), audio: None });
+            send(
+                ws,
+                &Control::KvmState { available: true, note: None, controller: None, you: false, mode: "absolute".into(), macros: vec![] },
+            );
+            send(ws, &Control::Ping { t: 7 });
+            frame(ws, MediaKind::Video, flags::KEYFRAME, 1, 0, &key);
+            frame(ws, MediaKind::Audio, 0, 1, 0, &[1, 2, 3]);
+            for _ in 0..2 {
+                if let Some(c) = recv(ws) {
+                    got_tx.send(c).unwrap();
+                }
+            }
+            send(ws, &Control::Kicked { reason: "server full".into() });
+            until_closed(ws);
+        })
+    });
+    let lv = start(&s.addr, &s.fingerprint, "tok-9".into(), eframe::egui::Context::default());
+    let next = || got.recv_timeout(Duration::from_secs(15)).expect("a message at the box");
+    assert_eq!(next(), Control::Auth { token: "tok-9".into() });
+    wait_for("the picture", || lv.frame.lock().unwrap().is_some());
+    {
+        let f = lv.frame.lock().unwrap();
+        let f = f.as_ref().unwrap();
+        assert_eq!((f.w, f.h, f.rgba.len(), f.seq), (64, 48, 64 * 48 * 4, 1));
+    }
+    assert_eq!(next(), Control::Pong { t: 7 });
+    lv.control(Control::KvmTake);
+    assert_eq!(next(), Control::KvmTake);
+    wait_for("the box's reason", || lv.stats.lock().unwrap().state.contains("server full"));
+    let st = lv.stats.lock().unwrap().clone();
+    assert_eq!((st.server.as_str(), st.role.as_str()), ("box 1.0.17", "operator"));
+    assert_eq!(st.video, "avc1.42c01e 64×48 30 fps 500 kbit/s");
+    assert!(st.kvm_available && !st.you, "{st:?}");
+    assert_eq!((st.frames_in, st.frames_decoded, st.audio_packets, st.decode_errors), (1, 1, 1, 0));
+    assert!(st.first_frame_ms.is_some() && st.last_frame.is_some(), "{st:?}");
+}
+
+/// A box that presents another certificate than the pinned one gets no token,
+/// and an address where nobody answers ends in an error on the screen.
+#[test]
+fn the_stream_goes_only_to_the_pinned_box() {
+    let s = Server::start(|_| Reply::json(404, serde_json::json!({})));
+    let lv = start(&s.addr, &"ab".repeat(32), "tok".into(), eframe::egui::Context::default());
+    wait_for("the refusal", || lv.stats.lock().unwrap().state != "Connecting…");
+    assert!(s.log().is_empty(), "nothing was sent: {:?}", s.log());
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let lv = start(&format!("127.0.0.1:{port}"), &s.fingerprint, "tok".into(), eframe::egui::Context::default());
+    wait_for("the error", || lv.stats.lock().unwrap().state != "Connecting…");
+}
+
+/// A picture the decoder can't decode makes the app ask the box for a keyframe;
+/// the box closing the stream is shown as such.
+#[test]
+fn a_broken_picture_asks_the_box_for_a_keyframe() {
+    use crate::fake_server::{frame, greet, recv};
+    let (got_tx, got) = std::sync::mpsc::channel::<Control>();
+    let key = h264_keyframe(64, 48);
+    let s = Server::start(move |r| {
+        if !r.is("GET", "/api/stream") {
+            return Reply::json(404, serde_json::json!({}));
+        }
+        let (got_tx, key) = (got_tx.clone(), key.clone());
+        Reply::ws(move |ws| {
+            greet(ws, "1.0.17");
+            // Before any keyframe: skipped. Then a picture, a restart, and a broken keyframe.
+            frame(ws, MediaKind::Video, 0, 1, 0, &key);
+            frame(ws, MediaKind::Video, flags::KEYFRAME, 1, 1, &key);
+            frame(ws, MediaKind::Video, flags::KEYFRAME | flags::DISCONTINUITY, 2, 2, &key);
+            frame(ws, MediaKind::Video, flags::KEYFRAME, 2, 3, &[0, 0, 0, 1, 0x65, 0xff, 0x00, 0xff, 0x12]);
+            // Give the decoder time, then the next picture carries the news to the stream.
+            std::thread::sleep(Duration::from_millis(500));
+            frame(ws, MediaKind::Video, 0, 2, 4, &[0, 0, 0, 1, 0x41, 0x9a]);
+            if let Some(c) = recv(ws) {
+                got_tx.send(c).unwrap();
+            }
+            let _ = ws.close(None);
+            let _ = ws.flush();
+        })
+    });
+    let lv = start(&s.addr, &s.fingerprint, "tok".into(), eframe::egui::Context::default());
+    assert_eq!(got.recv_timeout(Duration::from_secs(15)), Ok(Control::RequestKeyframe));
+    wait_for("the end", || lv.stats.lock().unwrap().state.contains("closed the stream"));
+    let st = lv.stats.lock().unwrap().clone();
+    assert!(st.decode_errors >= 1 && st.frames_decoded == 2, "{st:?}");
+}

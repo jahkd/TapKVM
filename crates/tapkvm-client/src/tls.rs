@@ -125,15 +125,4 @@ mod tests {
         assert_eq!(normalize_fp(&pretty(&fp)), fp);
         assert_eq!(normalize_fp("AB:cd 12"), "abcd12");
     }
-
-    /// The pin and the handshake signature are checked over TLS 1.2 too.
-    #[tokio::test(flavor = "multi_thread")]
-    async fn a_tls12_box_is_pinned_the_same_way() {
-        use crate::fake_server::{Reply, Server};
-        let s = Server::start_tls12(|_| Reply::json(200, serde_json::json!({"name": "old box"})));
-        let i = crate::net::info(&s.addr, Some(&s.fingerprint)).await.unwrap();
-        assert_eq!((i.name.as_str(), i.fingerprint.as_str()), ("old box", s.fingerprint.as_str()));
-        let e = crate::net::info(&s.addr, Some(&"ab".repeat(32))).await.unwrap_err();
-        assert!(format!("{e:#}").contains("certificate changed"), "{e:#}");
-    }
 }

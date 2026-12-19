@@ -22,6 +22,12 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ### Fixed
 
+- **The Android app is tested on the PC (D157):** its screens and stream build there too, so `cargo test --workspace` runs 52 tests: the stream end to end against the client's stand-in box, and the screens drawn at phone and tablet sizes, tapped by their labels (docs/ANDROID.md). They found and fixed:
+  - addresses with `https://`, a port after an IPv6 address in brackets, or a bare IPv6 address were misread; the app now reads them as the desktop does (`tapkvm_proto::normalize_address`, moved there from the client);
+  - after a lost packet the pictures were decoded against a missing one (smeared) and no keyframe was asked for; the frame rate stayed at its last value when pictures stopped;
+  - Take control showed "You control" for an account the box refuses, and Back could take control again on the way out; leaving a box kept control and its stream running; a tap on the picture held sideways was no click;
+  - Ctrl, Alt, Shift and Win never stayed on; the drawer's lower entries were out of reach on a phone held sideways; Escape on a hardware keyboard closed the sheet with the keyboard;
+  - the password stayed in memory after *Later*; a box reporting another fingerprint than the one it presented could be accepted.
 - **The server did not start on systems without a `render` group** (audit A11, D156): the service asks systemd for the `video`, `audio` and `render` groups, and a minimal Debian 13 has no `render`; systemd refused to start it. The installer now creates a missing one, as udev does.
 - **A client test did not compile for Windows** (D156): it read Unix file modes; it checks them on Unix only.
 - **A client window test failed now and then under load:** it probed a port that refuses at once, so the probe could finish before the test saw the window busy (6 of 30 runs beside other work). It now probes a local address that accepts and never answers.
