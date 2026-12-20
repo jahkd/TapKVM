@@ -7,6 +7,8 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ## [Unreleased]
 
+## [1.0.18] - 2026-12-20
+
 ### Added
 
 - **The Android app is published with the release (D160):** `tapkvm-android-<version>.apk`, a preview for Android 13 and newer, signed with the project's Android key (CI signs it on the release tag from two secrets the owner keeps; without them the tag fails) and listed in the signed `SHA256SUMS-desktop`.

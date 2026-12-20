@@ -2,7 +2,7 @@
 
 **Read this first when taking over.** Keep it current: whoever changes the state, priorities or known issues updates it in the same commit.
 
-*Last updated: 2026-12-20 (D1–D160, release 1.0.17 published on 2026-12-16; main has CI fixes since, D151 to D153).*
+*Last updated: 2026-12-20 (D1–D160, release 1.0.18 tagged and built by GitHub as a draft (D160); 1.0.17, published on 2026-12-16, stays until 1.0.18 is published).*
 
 ## Now (state in one screen)
 
