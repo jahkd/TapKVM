@@ -175,7 +175,7 @@ pub fn parse(script: &str, layout: &Layout) -> Result<Vec<Step>, String> {
             let mut codes = vec![];
             for tok in line.split('+').map(str::trim) {
                 let code = key_code(tok).ok_or(format!(
-                    "line {n}: unknown key \"{tok}\" (examples: Enter, F2, Ctrl+Alt+Delete, Win+R; text goes after \"type \")"
+                    "line {n}: unknown key \"{tok}\" (examples: Enter, F2, Ctrl+Alt+Delete, Win+R. Text goes after \"type \")"
                 ))?;
                 if codes.contains(&code) {
                     return Err(format!("line {n}: {tok} is there twice"));

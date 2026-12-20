@@ -545,7 +545,7 @@ impl TapKvmApp {
                         ui.add_enabled_ui(may, |ui| {
                             for (m, l) in [
                                 ("absolute", "Absolute (lands where you point)"),
-                                ("relative", "Relative (like a plugged-in mouse; DVRs need it)"),
+                                ("relative", "Relative (like a plugged-in mouse, for DVRs)"),
                             ] {
                                 if tick(ui, k.mode == m, l, &Action::MouseMode(m)) && k.mode != m {
                                     act = Some(Action::MouseMode(m));
@@ -554,7 +554,7 @@ impl TapKvmApp {
                         });
                         ui.separator();
                         ui.weak(match (may, k.you, v.tune.is_some()) {
-                            (true, ..) => "Changes the box for everyone; the source sees the mouse plugged in again.",
+                            (true, ..) => "Changes the box for everyone. The source sees the mouse unplugged and plugged in again.",
                             (_, false, _) => "Take control first to change it.",
                             (_, _, false) => "This box is older: change it in its admin page (Settings → Remote control).",
                             _ => "Your account may not change it.",
@@ -782,7 +782,7 @@ impl TapKvmApp {
             ui.label(egui::RichText::new("Your servers").strong());
             let servers = self.cfg.servers.clone();
             if servers.is_empty() {
-                ui.weak("None yet. A TapKVM box on this network appears below; over a VPN, add it by its address.");
+                ui.weak("None yet. A TapKVM box on this network appears below. If you use a VPN, add the box by its address.");
             }
             for s in servers {
                 let is_default = self.cfg.default.as_deref() == Some(s.name.as_str());

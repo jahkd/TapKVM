@@ -129,13 +129,13 @@ pub fn merge_after_restore(db: &crate::db::Db, replaced: &Path) -> anyhow::Resul
     let mut what = format!("backup made by TapKVM {backup_version}");
     if !m.carried.is_empty() {
         let keys: Vec<&str> = m.carried.iter().map(|(k, _)| k.as_str()).collect();
-        what += &format!("; kept settings newer than the backup: {}", keys.join(", "));
+        what += &format!(". Kept settings newer than the backup: {}", keys.join(", "));
     }
     if !m.defaulted.is_empty() {
-        what += &format!("; at their defaults (value no longer valid): {}", m.defaulted.join(", "));
+        what += &format!(". At their defaults (value no longer valid): {}", m.defaulted.join(", "));
     }
     if !m.unknown_era.is_empty() {
-        what += &format!("; the backup has no settings list, so these are as in the backup or default: {}", m.unknown_era.join(", "));
+        what += &format!(". The backup has no settings list, so these are as in the backup or default: {}", m.unknown_era.join(", "));
     }
     db.audit("system", "", "restore.merge", &what, "ok")?;
     Ok(m)
@@ -154,7 +154,7 @@ pub async fn sync_system(app: &crate::app::App) {
         Ok(r) if r.ok => {
             let gone: Vec<String> = serde_json::from_value(r.data["removed"].clone()).unwrap_or_default();
             if !gone.is_empty() {
-                notes.push(format!("removed shares the backup doesn't have: {}", gone.join(", ")));
+                notes.push(format!("removed shares the backup does not have: {}", gone.join(", ")));
             }
         }
         Ok(r) => notes.push(format!("shares: {}", r.error.unwrap_or_default())),
@@ -184,7 +184,7 @@ pub async fn sync_system(app: &crate::app::App) {
             Err(e) => notes.push(format!("hardening: {e}")),
         }
     }
-    let what = if notes.is_empty() { "system matches the restored settings".to_string() } else { notes.join("; ") };
+    let what = if notes.is_empty() { "system matches the restored settings".to_string() } else { notes.join(". ") };
     let _ = app.db.audit("system", "", "restore.sync", &what, "ok");
 }
 

@@ -70,7 +70,7 @@ pub(crate) async fn group_update(
 ) -> R {
     let a = need_elev(&app, &h, &m, Perm::UsersManage)?;
     if id < crate::perm::FIRST_CUSTOM_GROUP {
-        return Err(ApiErr::bad("built-in groups can't be changed; make your own group instead"));
+        return Err(ApiErr::bad("you cannot change built-in groups. Make your own group instead"));
     }
     if !app.db.group_exists(id)? {
         return Err(ApiErr::not_found());
@@ -93,12 +93,12 @@ pub(crate) async fn group_update(
 pub(crate) async fn group_delete(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Path(id): Path<i64>) -> R {
     let a = need_elev(&app, &h, &m, Perm::UsersManage)?;
     if id < crate::perm::FIRST_CUSTOM_GROUP {
-        return Err(ApiErr::bad("built-in groups can't be deleted"));
+        return Err(ApiErr::bad("you cannot delete built-in groups"));
     }
     let g = app.db.list_groups()?.into_iter().find(|g| g.id == id).ok_or_else(ApiErr::not_found)?;
     within(&a, &app.db.group_perms(id)?, "deleting this group")?;
     if g.members > 0 {
-        return Err(ApiErr::bad(format!("{} users are in this group; move them first", g.members)));
+        return Err(ApiErr::bad(format!("{} users are in this group. Move them to another group first", g.members)));
     }
     app.db.delete_group(id)?;
     audit(&app, &a.username, &ip_of(&addr), "group.delete", &g.name, "ok");
@@ -225,10 +225,10 @@ pub(crate) async fn update_user(
             after.extend(app.db.group_perms(*g)?);
         }
         if last_admin && !after.contains(&Perm::UsersManage) {
-            return Err(ApiErr::bad("this is the last user who can manage users; give that permission to someone else first"));
+            return Err(ApiErr::bad("this is the last user who can manage users. Give that permission to someone else first"));
         }
         if id == a.user_id && !after.contains(&Perm::UsersManage) {
-            return Err(ApiErr::bad("you can't remove your own permission to manage users"));
+            return Err(ApiErr::bad("you cannot remove your own permission to manage users"));
         }
         // Also stops anyone giving themselves more than they have (D60).
         within(&a, &after, "this access")?;

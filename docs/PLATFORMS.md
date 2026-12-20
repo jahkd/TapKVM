@@ -1,8 +1,8 @@
 # Which build is for which device
 
-Every release and every build (`dist/prod/bin/` for production, `dist/dev/bin/`
-for development builds; [BUILD.md](BUILD.md#the-dist-folder-d142)) has the same
-set. Pick by device and operating system.
+Every release and every build has the same set (`dist/prod/bin/` for
+production, `dist/dev/bin/` for development builds, see
+[BUILD.md](BUILD.md#the-dist-folder-d142)). Pick by device and operating system.
 
 ## The box (server)
 
@@ -18,23 +18,29 @@ set. Pick by device and operating system.
 The server is released for Linux only (D143). Pi Zero W, Pi 1 and RISC-V
 boards get the server only: there is no client for them (D144).
 
-**Raspberry Pi 3B and up in one download:** `tapkvm-<v>-raspberry-pi-3b-and-up.tar.gz`
-holds the server .deb, the update package, the client .deb and the client
-tarball for both the 64-bit and the 32-bit system, with a short README. To build just that set:
+**Raspberry Pi 3B and up in one download:** the file
+`tapkvm-<v>-raspberry-pi-3b-and-up.tar.gz` has a short README. It also has
+these files for each system (64-bit and 32-bit): the server .deb, the update
+package, the client .deb and the client tarball. To build just that set:
 `scripts/build-all.sh pi-3` (add `--variant dev` for a development build).
 
 `scripts/deploy-pi.sh <user>@<address>` picks the right build for the device by itself.
 
 ## Linux distributions for the box
 
-The installer supports these (`distros/`; the list the tests use is
-`scripts/lib/distro-images.txt`). On each, in a plain container, CI and
-`scripts/check.sh --distros` (`scripts/test-distros.sh`, D142) run: the unit
-tests (no systemd, NetworkManager or Wi-Fi), our package installed with its
-dependencies, `--version` checked and the package removed, the upgrade from the
-previous release with settings and data kept (.deb and .rpm), and the
-installer's OS detection and package step. A full install with services
-running is tested on a Raspberry Pi with Raspberry Pi OS only.
+The installer supports these distributions (`distros/`). The list that the
+tests use is `scripts/lib/distro-images.txt`. CI and `scripts/check.sh --distros`
+(`scripts/test-distros.sh`, D142) run these tests on each distribution, in a
+plain container:
+
+- the unit tests (no systemd, NetworkManager or Wi-Fi)
+- our package installed with its dependencies, `--version` checked and the
+  package removed
+- the upgrade from the previous release with settings and data kept (.deb and
+  .rpm)
+- the installer's OS detection and package step.
+
+A full install with services running is tested on a Raspberry Pi with Raspberry Pi OS only.
 
 | Distribution | Container image | Package | Tested in CI |
 |---|---|---|---|
@@ -63,10 +69,10 @@ running is tested on a Raspberry Pi with Raspberry Pi OS only.
 | Older Linux (glibc 2.17 to 2.34: Rocky Linux and AlmaLinux 8 and 9, Ubuntu 18.04 and 20.04, Debian 10 and 11, Amazon Linux 2) | `linux-<arch>` (`tapkvm-client-compat`) | `tapkvm-client-compat_<v>_<arch>.deb`, `tapkvm-client-compat-<v>-1.<arch>.rpm`, `tapkvm-client-<v>-linux-<arch>-compat.tar.gz` (D153) |
 | Mac with Apple Silicon (M series) | `macos-apple-silicon`, built on a Mac with `scripts/build-macos.sh` | `TapKVM-<v>-macos-apple-silicon.dmg` |
 | Mac with an Intel processor | not supported from 1.0.15 (D147: macOS itself is dropping Intel Macs) | none |
-| Android 13 and newer (phones, tablets; a preview) | `android` (`tapkvm-android.apk`), built with `scripts/build-android.sh` (D157, docs/ANDROID.md) | `tapkvm-android-<v>.apk`, signed with the project's Android key (D160) |
+| Android 13 and newer (phones and tablets, a preview) | `android` (`tapkvm-android.apk`), built with `scripts/build-android.sh` (D157, docs/ANDROID.md) | `tapkvm-android-<v>.apk`, signed with the project's Android key (D160) |
 
 The Linux client needs Debian 12 (bookworm), Raspberry Pi OS bookworm or
-newer; older systems take `tapkvm-client-compat` (D153). There is no client for a Pi Zero W or Pi 1 (too slow to decode video
+newer. Older systems use `tapkvm-client-compat` (D153). There is no client for a Pi Zero W or Pi 1 (too slow to decode video
 in software) or for RISC-V. 1.0.15 removed the command-line client and the TV
 box service that ran on those boards.
 
@@ -87,9 +93,9 @@ package also installs `tapkvm-viewer` (the name up to 1.0.14) as a link to it.
 ## What a Raspberry Pi 3B and up changes for the box
 
 - The HDMI capture board plugs into the camera connector, which has two lanes
-  on every Pi except the Compute Modules and the Pi 5. So what the board can
-  take in is the same as on a Pi Zero: up to 1920×1080 at 50 Hz, 1280×1024 or
-  smaller at 60 Hz, never 1080p at 60 Hz.
+  on every Pi except the Compute Modules and the Pi 5. Thus the board can take
+  in the same video as on a Pi Zero. This is up to 1920×1080 at 50 Hz, and
+  1280×1024 or smaller at 60 Hz, never 1080p at 60 Hz.
 - The faster processor mostly helps the admin page, Remote Desktop and VNC
   still pictures, and several people watching at once.
 - A Pi 3B and 3B+ cannot act as a USB keyboard and mouse: their USB ports

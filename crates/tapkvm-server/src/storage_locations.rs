@@ -109,7 +109,7 @@ pub fn root_of(path: &Path, data_dir: &Path) -> Result<PathBuf, String> {
         return Err("choose a storage location and a sub-folder".into());
     }
     if path.components().any(|c| matches!(c, Component::ParentDir | Component::CurDir)) {
-        return Err("a folder can't contain . or ..".into());
+        return Err("a folder cannot contain . or ..".into());
     }
     let fixed: [PathBuf; 2] = [internal_root(data_dir), ram_root()];
     for r in fixed {

@@ -282,7 +282,7 @@ async fn a_hotspot_this_adapter_cannot_run_is_refused_with_the_reason() {
     assert!(e.starts_with(NO_HOTSPOT), "{e}");
     let r = with(&s, n.clone().serve(NetdRequest::StartHotspot)).await;
     let why = r.error.unwrap();
-    assert!(why.starts_with("the Wi-Fi adapter (wlan0) can't act as an access point"), "the prefix is dropped: {why}");
+    assert!(why.starts_with("the Wi-Fi adapter (wlan0) cannot act as an access point"), "the prefix is dropped: {why}");
     assert!(s.calls().is_empty(), "nothing was tried: {:?}", s.calls());
     // Real failures are errors every time.
     n.hotspot_failed("start", anyhow::anyhow!("boom")).await;
@@ -385,7 +385,7 @@ async fn stopping_the_hotspot_joins_a_saved_network_or_brings_it_back() {
     s.set(DEV, Ok(DEV_DOWN));
     s.clear();
     let r = with(&s, n.clone().serve(NetdRequest::StopHotspot)).await;
-    assert_eq!(r.error.as_deref(), Some("no saved network reachable; hotspot restarted"));
+    assert_eq!(r.error.as_deref(), Some("no saved network is reachable, so the hotspot started again"));
     assert_eq!(s.count(HOTSPOT_UP), 1);
     assert_eq!(n.st.lock().await.mode, Mode::Hotspot);
 }

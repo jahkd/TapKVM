@@ -30,7 +30,7 @@ const CONTROLS: &[Control] = &[
     Control {
         id: "CC6.1",
         title: "Logical access: authentication, MFA, sessions, secrets at rest",
-        how: "Argon2id passwords with a length floor and a refused list; per-address and per-user rate limits; TOTP with replay protection and recovery codes, required for accounts that can make serious changes when `auth.require_totp` is on; elevation for serious actions; idle and absolute session limits; authenticator secrets encrypted with a device key, sealed in the TPM when there is one",
+        how: "Passwords use Argon2id, a minimum length and a list of refused passwords. Rate limits apply per address and per user. TOTP has replay protection and recovery codes. If `auth.require_totp` is on, accounts that can make serious changes must use TOTP. Serious actions need elevation, and sessions have idle and absolute limits. A device key encrypts the authenticator secrets, and the TPM seals this key if the device has a TPM",
         code: &["auth.rs", "api/public.rs", "api/sessions.rs", "api/mod.rs", "sessions_cfg.rs", "secretbox.rs", "hwtrust/", "totp.rs"],
         tests: &[
             "login_errors_and_rate_limit",
@@ -61,7 +61,7 @@ const CONTROLS: &[Control] = &[
     Control {
         id: "CC6.2, CC6.3",
         title: "Provisioning, role changes, least privilege, access review",
-        how: "Eight built-in permission groups and custom ones; nobody grants what they don't hold or acts on an account with more permissions; disabling or demoting ends sessions; periodic access review page; SSH keys, Linux accounts and the web terminal behind their own permissions",
+        how: "There are eight built-in permission groups, and admins can add custom groups. Nobody can grant a permission they do not hold or act on an account with more permissions. If an admin disables or demotes an account, its sessions end. An access review page supports periodic reviews. SSH keys, Linux accounts and the web terminal each have their own permission",
         code: &["perm.rs", "api/users.rs", "api/access_review.rs", "netd_admin/users.rs", "netd_admin/ssh.rs", "terminal.rs"],
         tests: &["last_admin_and_self_protection", "access_matrix"],
         events: &["user", "group", "access", "ssh", "terminal", "init"],
@@ -69,7 +69,7 @@ const CONTROLS: &[Control] = &[
     Control {
         id: "CC6.6",
         title: "Boundary protection: network exposure",
-        how: "Firewall managed with a confirm-or-roll-back step; every optional way in (Remote Desktop, VNC, RTSP, MQTT, metrics, plain LAN video, shares, USB, remote access through a Cloudflare tunnel) off by default, enabled only by an elevated security manager and flagged by a security check; TLS everywhere else",
+        how: "A firewall change needs a confirmation, or the firewall rolls it back. Every optional way in is off by default (Remote Desktop, VNC, RTSP, MQTT, metrics, plain LAN video, shares, USB, remote access through a Cloudflare tunnel). Only an elevated security manager can turn one on, and a security check flags it. All other connections use TLS",
         code: &[
             "firewall.rs",
             "netd_firewall.rs",
@@ -88,7 +88,7 @@ const CONTROLS: &[Control] = &[
     Control {
         id: "CC6.7",
         title: "Data in transit and data leaving the device",
-        how: "File downloads, diagnostics bundles, logs and recordings only for their permission, each audited; plain-text transports documented as accepted risks with compensating controls (docs/SECURITY.md)",
+        how: "File downloads, diagnostics bundles, logs and recordings each need their permission. Each download is audited. The plain-text transports are accepted risks with compensating controls (docs/SECURITY.md)",
         code: &["netd_admin/files.rs", "diagnose.rs", "recording.rs", "api/logs.rs"],
         tests: &["access_matrix"],
         events: &["file", "diagnostics", "logs", "recording"],
@@ -96,7 +96,7 @@ const CONTROLS: &[Control] = &[
     Control {
         id: "CC7.1",
         title: "Configuration and vulnerability management",
-        how: "Security checks page with one-click fixes, system hardening re-applied when it drifts, Lynis scans, settings validated against one schema, scheduled jobs, clock trust; risky actions (a weak password, recordings on a disk that wears, a downgrade) go ahead only after an admin accepts the stated risk, which is audited and can be reset",
+        how: "The Security checks page shows the checks and has one-click fixes. TapKVM applies the system hardening again when it drifts. Other controls are Lynis scans, one schema for all settings, scheduled jobs and clock trust. A risky action (a weak password, recordings on a disk that wears, a downgrade) starts only after an admin accepts the stated risk. The acceptance is audited, and an admin can reset it",
         code: &["compliance.rs", "netd_compliance.rs", "netd_hardening.rs", "config_schema.rs", "jobs.rs", "clock.rs", "risk.rs"],
         tests: &[
             "offered_fixes_and_accepted_fixes_are_the_same_list",
@@ -108,7 +108,7 @@ const CONTROLS: &[Control] = &[
     Control {
         id: "CC7.2",
         title: "Monitoring and anomaly detection",
-        how: "Hash-chained audit trail with verification and forwarding; alerts; hourly health check including the TPM and the hardware clock; control of the source (keyboard, power, console, input) audited, and so are the server stopping and the board restarting",
+        how: "The audit trail is hash-chained, with verification and forwarding. Alerts tell admins about problems. An hourly health check includes the TPM and the hardware clock. Control of the source (keyboard, power, console, input) is audited, and so are server stops and board restarts",
         code: &["db/logs.rs", "audit_forward.rs", "alerts.rs", "health.rs", "monitor.rs", "kvm/", "power.rs", "console.rs"],
         tests: &["every_change_is_audited", "reads_clocks_from_sysfs_boot_clock_first"],
         events: &["alerts", "audit", "hardware", "client", "viewer", "hdmi", "power", "console", "input", "kvm", "server"],
@@ -116,7 +116,7 @@ const CONTROLS: &[Control] = &[
     Control {
         id: "CC8.1",
         title: "Change management: software updates",
-        how: "Signed update packages checked for version, CPU and signature before anything is replaced; health check after the update and automatic roll-back; package-managed installs left to their package manager; security tools installed and updated from the admin page; update checks, the versions viewers report, their downloads and the viewer builds the box fetches audited",
+        how: "Update packages are signed. TapKVM checks the version, CPU and signature before it replaces anything. After the update, a health check runs, and if it fails, the update rolls back automatically. Package-managed installs are left to their package manager. Admins install and update the security tools from the admin page. Update checks, the versions that viewers report, viewer downloads and the viewer builds that the box gets are audited",
         code: &["update.rs", "update_github.rs", "api/update.rs", "viewer_builds.rs", "netd_tools.rs", "netd_lynis.rs"],
         tests: &["failed_releases_are_remembered_once", "a_bad_release_tag_is_an_error_not_a_panic", "viewer_updates_leave_an_audit_trail"],
         events: &["update", "tools", "lynis", "version"],
@@ -124,7 +124,7 @@ const CONTROLS: &[Control] = &[
     Control {
         id: "A1.2",
         title: "Backup and recovery",
-        how: "AES-256-GCM encrypted backups (device key and recovery passphrase), scheduled with rotation; staged restore that checks first, keeps the device identity and rolls back on failure; the TPM-sealed device key travels inside the encrypted backup",
+        how: "Backups use AES-256-GCM encryption with the device key and the recovery passphrase. Backups run on a schedule with rotation. A restore is staged: it checks first, keeps the device identity and rolls back on failure. The TPM-sealed device key travels inside the encrypted backup",
         code: &["backup_crypt.rs", "netd_admin/backup.rs", "netd_admin/restore.rs", "restore_sync.rs"],
         tests: &["a_restore_on_hardware_without_a_tpm_unbinds_openly"],
         events: &["backup", "restore"],
@@ -314,13 +314,14 @@ fn test_names() -> BTreeSet<String> {
 fn render(events: &BTreeSet<String>, checks: &[(String, String, String)]) -> String {
     let mut o = String::from(
         "# SOC 2 evidence map\n\n\
-         Generated from the source by `src/tests/soc2.rs` (DECISIONS.md D135); don't edit by hand.\n\
+         Generated from the source by `src/tests/soc2.rs` (DECISIONS.md D135). Do not edit it by hand.\n\
          Regenerate: `TAPKVM_REGEN_SOC2=1 cargo test -p tapkvm-server soc2_evidence`.\n\n\
-         For each Trust Services criterion TapKVM addresses: what it does, where (files under\n\
-         `crates/tapkvm-server/src/`), the tests that pin it, the security checks that watch it on a\n\
-         running device (Security checks → Checks, `compliance.rs`), and the audit events it leaves\n\
-         (Logs & audit → Audit trail, hash-chained). This maps controls to evidence; it is not an\n\
-         attestation, and a SOC 2 report covers an organisation, not a product.\n\n",
+         For each Trust Services criterion that TapKVM addresses, this map shows what TapKVM does and\n\
+         where (files under `crates/tapkvm-server/src/`). It also shows the tests that pin it and the\n\
+         audit events it leaves (Logs & audit → Audit trail, hash-chained). The security checks that\n\
+         watch it on a running device are on Security checks → Checks (`compliance.rs`). This map\n\
+         connects controls to evidence. It is not an attestation, and a SOC 2 report covers an\n\
+         organisation, not a product.\n\n",
     );
     for c in CONTROLS {
         o += &format!("## {} — {}\n\n{}.\n\n", c.id, c.title, c.how);
@@ -328,16 +329,26 @@ fn render(events: &BTreeSet<String>, checks: &[(String, String, String)]) -> Str
         o += &format!("- **Tests:** {}\n", c.tests.iter().map(|t| format!("`{t}`")).collect::<Vec<_>>().join(", "));
         let ids: Vec<&(String, String, String)> =
             checks.iter().filter(|(_, _, crit)| c.id.split(", ").any(|x| crit.split(", ").any(|y| y == x))).collect();
-        o += &format!(
-            "- **Security checks:** {}\n",
-            if ids.is_empty() {
-                "none".into()
-            } else {
-                ids.iter().map(|(id, t, _)| format!("`{id}` ({t})")).collect::<Vec<_>>().join("; ")
+        // One line for each check, and one line for each event prefix: a
+        // sentence has a maximum of 25 words (D165).
+        if ids.is_empty() {
+            o += "- **Security checks:** none\n";
+        } else {
+            o += "- **Security checks:**\n";
+            for (id, t, _) in &ids {
+                o += &format!("  - `{id}`: {t}\n");
             }
-        );
-        let ev: Vec<&String> = events.iter().filter(|e| c.events.contains(&e.split('.').next().unwrap())).collect();
-        o += &format!("- **Audit events:** {}\n\n", ev.iter().map(|e| format!("`{e}`")).collect::<Vec<_>>().join(", "));
+        }
+        o += "- **Audit events:**\n";
+        let mut prefixes = c.events.to_vec();
+        prefixes.sort_unstable();
+        for prefix in prefixes {
+            let ev: Vec<String> = events.iter().filter(|e| e.split('.').next() == Some(prefix)).map(|e| format!("`{e}`")).collect();
+            if !ev.is_empty() {
+                o += &format!("  - {}\n", ev.join(", "));
+            }
+        }
+        o += "\n";
     }
     // The access matrix in numbers.
     let rows: Vec<Vec<&str>> = ACCESS_MD
@@ -347,7 +358,7 @@ fn render(events: &BTreeSet<String>, checks: &[(String, String, String)]) -> Str
         .collect();
     let elevated = rows.iter().filter(|r| r.get(4).is_some_and(|e| !e.is_empty())).count();
     o += &format!(
-        "## Access matrix (CC6.1, CC6.3)\n\n{} routes in [ACCESS.md](ACCESS.md), each with the permission that guards it; {elevated} need an elevated session for every or some changes. Tests fail on a route without a permission check, a changing route without an audit entry, or a stale ACCESS.md (`access_matrix`, `every_change_is_audited`).\n\n",
+        "## Access matrix (CC6.1, CC6.3)\n\n[ACCESS.md](ACCESS.md) lists {} routes, each with the permission that guards it. {elevated} of them need an elevated session for all changes or for some changes. Tests fail on a route without a permission check, a changing route without an audit entry, or a stale ACCESS.md (`access_matrix`, `every_change_is_audited`).\n\n",
         rows.len()
     );
     o += "## Hardware trust lifecycle (CC6.1, C1.1)\n\nTPM sealing of the device key, fail-closed removal, anti-cloning and the factory reset, and the hardware clock's binding: docs/SECURITY.md \"Hardware trust\". Events: `security.tpm_bound`, `security.tpm_rebound`, `security.tpm_unbound`, `security.tpm_mismatch` (failed), `hardware.rtc_bound`, `hardware.rtc_problem`, and `system.factory_reset`, written, exported and forwarded before a reset deletes the database (D140).\n";

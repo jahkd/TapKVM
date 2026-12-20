@@ -32,11 +32,13 @@ struct Phone {
     t: f64,
     size: Vec2,
     dark: bool,
+    /// Text that the app put on the clipboard (Copy, Cut).
+    copied: Vec<String>,
 }
 
 impl Phone {
     fn new(w: f32, h: f32) -> Self {
-        Self { ctx: egui::Context::default(), t: 1.0, size: Vec2::new(w, h), dark: false }
+        Self { ctx: egui::Context::default(), t: 1.0, size: Vec2::new(w, h), dark: false, copied: Vec::new() }
     }
 
     fn frame(&mut self, m: &mut Mock, events: Vec<egui::Event>) -> Vec<Txt> {
@@ -55,6 +57,11 @@ impl Phone {
             m.ui(ui, &p, dark, full, full);
         });
         self.t += 1.0 / 60.0;
+        for c in &out.platform_output.commands {
+            if let egui::OutputCommand::CopyText(t) = c {
+                self.copied.push(t.clone());
+            }
+        }
         // Nothing paints these frames; the font textures are not needed.
         out.textures_delta.clear();
         let mut v = Vec::new();
@@ -99,6 +106,22 @@ impl Phone {
     fn tap_at(&mut self, m: &mut Mock, pos: Pos2) -> Vec<Txt> {
         let button =
             |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        self.frame(m, vec![egui::Event::PointerMoved(pos), button(true)]);
+        self.frame(m, vec![button(false)]);
+        self.frame(m, vec![egui::Event::PointerGone]);
+        self.settle(m)
+    }
+
+    /// Hold the topmost visible text that reads `label` (egui reads a long touch as a
+    /// right-click).
+    fn hold(&mut self, m: &mut Mock, label: &str) -> Vec<Txt> {
+        let seen = self.settle(m);
+        let Some(t) = seen.iter().rev().find(|t| t.text == label && t.visible()) else {
+            panic!("no {label:?} on the screen: {:?}", texts(&seen));
+        };
+        let pos = t.rect.intersect(t.clip).center();
+        let button =
+            |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Secondary, pressed, modifiers: Default::default() };
         self.frame(m, vec![egui::Event::PointerMoved(pos), button(true)]);
         self.frame(m, vec![button(false)]);
         self.frame(m, vec![egui::Event::PointerGone]);
@@ -467,8 +490,11 @@ fn the_keyboard_request_stays_while_the_same_field_has_focus() {
     let mut kept = None;
     assert_eq!(steady_ime(&mut kept, Some(a), Some(ime), 1.0), Some(ime));
     assert_eq!(steady_ime(&mut kept, Some(a), None, 1.1), Some(ime), "dropped for a frame: kept");
-    assert_eq!(steady_ime(&mut kept, Some(b), None, 1.2), None, "another field without a request");
-    assert_eq!(steady_ime(&mut kept, Some(a), None, 1.3), None, "forgotten");
+    assert_eq!(steady_ime(&mut kept, Some(b), None, 1.2), Some(ime), "moving to another field: kept");
+    assert_eq!(steady_ime(&mut kept, Some(b), Some(ime), 1.25), Some(ime), "the new field asks");
+    assert_eq!(steady_ime(&mut kept, Some(a), None, 1.3), Some(ime), "and back: still kept");
+    let c = Id::unique("c");
+    assert_eq!(steady_ime(&mut kept, Some(c), None, 1.31 + IME_GRACE), None, "a field that never asks: closes");
     assert_eq!(steady_ime(&mut kept, Some(a), Some(ime), 2.0), Some(ime));
     // A tap on a button beside the field: no focus while the finger is down, then back.
     assert_eq!(steady_ime(&mut kept, None, None, 2.1), Some(ime), "finger down on Show: kept");
@@ -1301,21 +1327,21 @@ fn the_keyboard_sends_what_is_typed_and_the_special_keys() {
     assert_eq!(typed_events("é", &ctrl), vec![Control::KvmText { text: "é".into() }]);
 }
 
-/// Paste: the button takes the focus away for a frame; the text goes into the
-/// field it was for once that has focus back, and is dropped if it never does.
+/// The hold menu's action: tapping the menu takes the focus away for a frame; the
+/// action goes to the field it was for once that has focus back, and is dropped if
+/// it never does.
 #[test]
-fn paste_goes_into_the_field_that_had_focus() {
+fn a_menu_action_goes_to_the_field_that_was_held() {
     let (a, b) = (egui::Id::NULL.with("a"), egui::Id::NULL.with("b"));
     let mut p = Paster::default();
     assert_eq!(p.frame(Some(a)), (None, None));
-    p.paste("secret".into()); // the button was tapped: focus is gone this frame
+    p.act(a, egui::Event::Paste("secret".into())); // the menu was tapped: focus is gone this frame
     assert_eq!(p.frame(None), (Some(a), None), "focus asked back for the field");
-    assert_eq!(p.frame(Some(a)), (None, Some("secret".into())));
-    assert_eq!(p.frame(Some(a)), (None, None), "pasted once");
-    p.frame(Some(b));
-    p.paste(String::new());
+    assert_eq!(p.frame(Some(a)), (None, Some(egui::Event::Paste("secret".into()))));
+    assert_eq!(p.frame(Some(a)), (None, None), "once");
+    p.act(b, egui::Event::Paste(String::new()));
     assert_eq!(p.frame(Some(b)), (None, None), "an empty clipboard pastes nothing");
-    p.paste("x".into());
+    p.act(b, egui::Event::Copy);
     for _ in 0..3 {
         assert_eq!(p.frame(None).0, Some(b));
     }
@@ -1501,8 +1527,101 @@ fn a_box_internet_address_can_be_set_by_hand() {
     // Edit again: the saved one is not shown, and Save with the field empty keeps it.
     ph.tap(&mut m, "Edit");
     let v = ph.tap(&mut m, "Show");
-    assert!(shows(&v, "Saved; type a new one to replace it") && !v.iter().any(|t| t.text.contains("kvm.example.com")), "{:?}", texts(&v));
+    assert!(shows(&v, "Saved. Type a new one to replace it.") && !v.iter().any(|t| t.text.contains("kvm.example.com")), "{:?}", texts(&v));
     ph.tap(&mut m, "Save");
     assert_eq!(crate::store::load(&path, &crate::store::TestSealer)[0].tunnel.as_deref(), Some("kvm.example.com"), "kept");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A box with no internet address, kept in a throwaway store; its Edit sheet is open.
+fn edit_sheet(tag: &str) -> (Mock, Phone, std::path::PathBuf) {
+    let dir = std::env::temp_dir().join(format!("tapkvm-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("boxes.json");
+    let b = crate::store::Saved {
+        name: "Pi".into(),
+        addr: "10.0.0.9:443".into(),
+        fp: "ab".repeat(32),
+        token: Some("tok".into()),
+        tunnel: None,
+    };
+    crate::store::save(&path, &[b], &crate::store::TestSealer).unwrap();
+    let mut m = Mock::real(vec![]).with_store(path.clone(), Box::new(crate::store::TestSealer));
+    let mut ph = Phone::new(412.0, 915.0);
+    ph.tap(&mut m, "Edit");
+    ph.tap(&mut m, "Show");
+    (m, ph, path)
+}
+
+/// Text that the keyboard sends in one piece (its clipboard key, a suggestion, voice
+/// typing) goes into the focused field. With no field focused, it is dropped.
+#[test]
+fn text_from_the_keyboard_goes_into_the_focused_field() {
+    let (mut m, mut ph, path) = edit_sheet("kbd-text");
+    m.receive(Inbound::Text("lost".into()), ph.t);
+    ph.settle(&mut m);
+    ph.tap(&mut m, "Optional, e.g. kvm.example.com");
+    m.receive(Inbound::Text("kvm.example.com".into()), ph.t);
+    let v = ph.settle(&mut m);
+    assert!(shows(&v, "kvm.example.com"), "in the field: {:?}", texts(&v));
+    assert!(!v.iter().any(|t| t.text.contains("lost")), "text with no field focused is dropped: {:?}", texts(&v));
+    ph.tap(&mut m, "Save");
+    assert_eq!(crate::store::load(&path, &crate::store::TestSealer)[0].tunnel.as_deref(), Some("kvm.example.com"));
+}
+
+/// Holding a field opens the hold menu, as in other Android apps: Select all, Paste
+/// while the clipboard has text, Cut and Copy while text is selected (not in a
+/// password). There is no Paste button otherwise, and a tap elsewhere closes it.
+#[test]
+fn holding_a_field_opens_the_text_menu() {
+    let (mut m, mut ph, path) = edit_sheet("hold-menu");
+    let v = ph.tap(&mut m, "Optional, e.g. kvm.example.com");
+    assert!(!shows(&v, "Paste"), "no Paste button on a focused field: {:?}", texts(&v));
+    let v = ph.hold(&mut m, "Optional, e.g. kvm.example.com");
+    assert!(shows(&v, "Select all") && !shows(&v, "Paste") && !shows(&v, "Copy"), "nothing to paste or copy: {:?}", texts(&v));
+    let v = ph.tap(&mut m, "Edit Pi");
+    assert!(!shows(&v, "Select all"), "a tap elsewhere closes it: {:?}", texts(&v));
+    m.clip = Some(Box::new(|| Some("kvm.example.com".into())));
+    ph.hold(&mut m, "Optional, e.g. kvm.example.com");
+    let v = ph.tap(&mut m, "Paste");
+    assert!(!shows(&v, "Paste"), "closed after Paste: {:?}", texts(&v));
+    assert!(shows(&v, "kvm.example.com"), "pasted into the field: {:?}", texts(&v));
+    ph.hold(&mut m, "kvm.example.com");
+    let v = ph.tap(&mut m, "Select all");
+    assert!(shows(&v, "Cut") && shows(&v, "Copy"), "the menu stays, with Cut and Copy: {:?}", texts(&v));
+    ph.tap(&mut m, "Copy");
+    assert_eq!(ph.copied, vec!["kvm.example.com".to_string()], "copied to the clipboard");
+    ph.tap(&mut m, "Save");
+    assert_eq!(crate::store::load(&path, &crate::store::TestSealer)[0].tunnel.as_deref(), Some("kvm.example.com"));
+}
+
+/// A hidden field (dots) never offers Cut or Copy, even with its text selected.
+#[test]
+fn hidden_text_is_never_copied() {
+    let dir = std::env::temp_dir().join(format!("tapkvm-hidden-copy-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("boxes.json");
+    let b = crate::store::Saved {
+        name: "Pi".into(),
+        addr: "10.0.0.9:443".into(),
+        fp: "ab".repeat(32),
+        token: Some("tok".into()),
+        tunnel: None,
+    };
+    crate::store::save(&path, &[b], &crate::store::TestSealer).unwrap();
+    let mut m = Mock::real(vec![]).with_store(path, Box::new(crate::store::TestSealer));
+    m.clip = Some(Box::new(|| Some("kvm.example.com".into())));
+    let mut ph = Phone::new(412.0, 915.0);
+    ph.tap(&mut m, "Edit");
+    ph.hold(&mut m, "Optional, e.g. kvm.example.com");
+    ph.tap(&mut m, "Paste");
+    let v = ph.settle(&mut m);
+    assert!(!shows(&v, "kvm.example.com"), "hidden: {:?}", texts(&v));
+    let at = v.iter().find(|t| t.text.starts_with('•')).map(|t| t.text.clone()).expect("dots");
+    ph.hold(&mut m, &at);
+    let v = ph.tap(&mut m, "Select all");
+    assert!(shows(&v, "Paste") && !shows(&v, "Copy") && !shows(&v, "Cut"), "no Copy or Cut: {:?}", texts(&v));
+    assert!(ph.copied.is_empty());
 }

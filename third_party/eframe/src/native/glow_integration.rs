@@ -735,7 +735,7 @@ impl GlowWinitRunning<'_> {
                         egui_winit.handle_platform_output_with_event_loop(
                             &window,
                             event_loop,
-                            platform_output,
+                            keep_keyboard_open(platform_output),
                         );
                     }
                 }
@@ -874,7 +874,7 @@ impl GlowWinitRunning<'_> {
         let gl_surface = viewport.gl_surface.as_ref().unwrap();
         let egui_winit = viewport.egui_winit.as_mut().unwrap();
 
-        egui_winit.handle_platform_output_with_event_loop(&window, event_loop, platform_output);
+        egui_winit.handle_platform_output_with_event_loop(&window, event_loop, keep_keyboard_open(platform_output));
 
         if is_visible {
             let clipped_primitives = integration.egui_ctx.tessellate(shapes, pixels_per_point);
@@ -1871,7 +1871,7 @@ fn render_immediate_viewport(
         }
     }
 
-    egui_winit.handle_platform_output(window, platform_output);
+    egui_winit.handle_platform_output(window, keep_keyboard_open(platform_output));
 
     event_loop_context::with_current_event_loop(|event_loop| {
         glutin.handle_viewport_output(event_loop, egui_ctx, &viewport_output);
@@ -2007,4 +2007,19 @@ mod tests {
         assert_eq!(result, Ok("compat"));
         assert_eq!(tried, ["core", "es", "compat"]);
     }
+}
+
+/// TapKVM patch (D166): on Android, egui-winit shows and hides the soft keyboard
+/// on NativeActivity's own view. It also turns the IME off and on again each time
+/// the focus moves to another text field, so the keyboard closed and opened again
+/// on each tap of a field. NativeActivity's view also has no input connection, so
+/// the keyboard dropped text sent in one piece (its clipboard, suggestions, voice).
+/// The TapKVM app shows the keyboard on a text view of its own instead, which has
+/// an input connection. So on Android this drops the IME request, and egui-winit
+/// leaves the keyboard alone.
+fn keep_keyboard_open(mut platform_output: egui::PlatformOutput) -> egui::PlatformOutput {
+    if cfg!(target_os = "android") {
+        platform_output.ime = None;
+    }
+    platform_output
 }

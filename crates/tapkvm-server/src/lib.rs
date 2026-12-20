@@ -355,7 +355,7 @@ fn load_config(cli: &Cli) -> anyhow::Result<Config> {
     // D134: the Wi-Fi interface this machine really has.
     let iface = config::resolve_wifi_iface(&cfg.network.wifi_iface, std::path::Path::new("/sys/class/net"));
     if iface != cfg.network.wifi_iface {
-        eprintln!("tapkvm: Wi-Fi interface {:?} not found; using {iface}", cfg.network.wifi_iface);
+        eprintln!("tapkvm: Wi-Fi interface {:?} not found, using {iface}", cfg.network.wifi_iface);
         cfg.network.wifi_iface = iface;
     }
     // D134: the capture node this machine really has ("auto", or a codec node).
@@ -496,10 +496,10 @@ async fn async_main(cli: Cli) -> anyhow::Result<()> {
         Cmd::FactoryReset { yes } => {
             anyhow::ensure!(
                 yes,
-                "this deletes every account, setting, authenticator and the TPM/clock bindings of this device; add --yes to go ahead"
+                "this deletes every account, setting, authenticator and the TPM/clock bindings of this device. Add --yes to continue"
             );
             let _lock = db::DataLock::try_acquire(&cfg.server.data_dir)?
-                .ok_or_else(|| anyhow::anyhow!("tapkvm-server is running; stop it first: sudo systemctl stop tapkvm-server"))?;
+                .ok_or_else(|| anyhow::anyhow!("tapkvm-server is running. Stop it first: sudo systemctl stop tapkvm-server"))?;
             // D140: recorded, exported and forwarded before anything goes.
             for line in hwtrust::record_factory_reset(&cfg.db_path(), &cfg.server.data_dir, db::unix_now()).await {
                 println!("{line}");
@@ -552,12 +552,12 @@ async fn async_main(cli: Cli) -> anyhow::Result<()> {
                     Err(e) => return Err(e).with_context(|| format!("cannot read {}", path.display())),
                 };
                 config::write_root_file(&path, &board::with_board_id(&text, &v)?)?;
-                println!("board: {v} saved in {} ([board] id); restart tapkvm and tapkvm-netd to use it", path.display());
+                println!("board: {v} saved in {} ([board] id). Restart tapkvm and tapkvm-netd to use it", path.display());
                 return Ok(());
             }
             let (b, how) = match &id {
                 Some(i) => (
-                    board::by_id(i).with_context(|| format!("no board profile {i}; see `tapkvm-server board list`"))?,
+                    board::by_id(i).with_context(|| format!("no board profile {i}. See `tapkvm-server board list`"))?,
                     board::Chosen::Environment,
                 ),
                 None => board::current_with_source(),
@@ -626,7 +626,7 @@ fn board_boot_config(b: &board::Board, apply: bool, file: Option<std::path::Path
         std::fs::rename(&tmp, &path).with_context(|| format!("cannot write {}", path.display()))?;
         println!("reboot: yes");
     } else {
-        println!("reboot: no (dry run; --apply writes it)");
+        println!("reboot: no (dry run, --apply writes it)");
     }
     Ok(())
 }
@@ -702,7 +702,7 @@ async fn init(
 ) -> anyhow::Result<()> {
     std::fs::create_dir_all(&cfg.server.data_dir)?;
     let _lock = db::DataLock::try_acquire(&cfg.server.data_dir)?.ok_or_else(|| {
-        anyhow::anyhow!("tapkvm-server is running; stop it first (systemctl stop tapkvm-server) or use `tapkvm-server admin`")
+        anyhow::anyhow!("tapkvm-server is running. Stop it first (systemctl stop tapkvm-server) or use `tapkvm-server admin`")
     })?;
     let db = db::Db::open(&cfg.db_path())?;
     let host = config::hostname();
@@ -783,12 +783,14 @@ async fn init(
         match ensure_hotspot_password(std::path::Path::new(&cfg.network.hotspot_password_file)) {
             Ok(true) => {
                 println!("setup hotspot password: generated for this device, stored in {} (root only)", cfg.network.hotspot_password_file);
-                println!("  read it with: sudo cat {}; change it in Settings → Network → Setup hotspot", cfg.network.hotspot_password_file);
+                println!("  read it with: sudo cat {}. Change it in Settings → Network → Setup hotspot", cfg.network.hotspot_password_file);
             }
             Ok(false) => {}
             // Not fatal (a development machine without /etc/tapkvm): the root helper makes one when it needs it.
             Err(e) => {
-                println!("setup hotspot password not stored ({e:#}); the root helper makes a random one when the hotspot first starts")
+                println!(
+                    "setup hotspot password not stored ({e:#}). The root helper makes a random one when the hotspot starts for the first time"
+                )
             }
         }
     }
@@ -893,13 +895,13 @@ async fn serve(cfg: Config, sim: Simulation, uplink_kbps: Option<u32>, dev_http_
         }
         // Always: nothing signed in before the restore stays signed in.
         match db.sign_everyone_out() {
-            Ok((s, d)) => tracing::warn!("restore: {s} session(s) ended and {d} paired app(s) revoked; they sign in or pair again"),
+            Ok((s, d)) => tracing::warn!("restore: {s} session(s) ended and {d} paired app(s) revoked. They must sign in or pair again"),
             Err(e) => error!("restore: could not end the old sessions: {e}"),
         }
         let _ = db.audit("system", "", "backup.restore_applied", &format!("identity: {identity}"), "ok");
         match db.carry_over_audit(&replaced) {
             Ok(n) => {
-                tracing::warn!("database restored from an older copy; {n} later audit entries carried over");
+                tracing::warn!("database restored from an older copy, {n} later audit entries carried over");
                 let _ = db.flush();
                 let _ = std::fs::remove_file(&replaced);
             }
@@ -907,7 +909,7 @@ async fn serve(cfg: Config, sim: Simulation, uplink_kbps: Option<u32>, dev_http_
                 // LOG-1: never repeat this at every start: set the file aside.
                 let aside = replaced.with_extension(format!("before-restore.failed-{}", db::unix_now()));
                 let _ = std::fs::rename(&replaced, &aside);
-                error!("could not carry audit entries over ({e}); the old database is kept as {}", aside.display());
+                error!("could not carry audit entries over ({e}). The old database is kept as {}", aside.display());
             }
         }
     }
@@ -1005,7 +1007,7 @@ async fn serve(cfg: Config, sim: Simulation, uplink_kbps: Option<u32>, dev_http_
                     if wall - now > 86_400 && !warned_jump {
                         warned_jump = true;
                         tracing::warn!(
-                            "clock is {} days ahead of the pruning clock; old logs and audit rows are pruned at the speed of real time, not all at once",
+                            "clock is {} days ahead of the pruning clock. Old logs and audit rows are pruned at the speed of real time, not all at once",
                             (wall - now) / 86_400
                         );
                     }
@@ -1245,7 +1247,7 @@ async fn systemd_ready_and_watchdog(app: Arc<App>) {
                     Err(_) => "timed out (deadlock?)".into(),
                     Ok(Ok(Ok(()))) => unreachable!("handled above"),
                 };
-                error!("health check failed ({misses}): {why}; systemd will restart the server if this persists");
+                error!("health check failed ({misses}): {why}. If this continues, systemd restarts the server");
             }
         }
     }

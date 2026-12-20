@@ -35,7 +35,7 @@ pub fn sshd_dropin_safe(text: &str, any_key: bool) -> Option<String> {
         text.lines()
             .map(|l| {
                 if off(l) {
-                    format!("# {l}  # not restored: no SSH key on this system yet (G6); add a key, then turn password login off again")
+                    format!("# {l}  # not restored: no SSH key on this system yet (G6). Add a key, then turn password login off again")
                 } else {
                     l.to_string()
                 }
@@ -198,7 +198,7 @@ fn backup_folder(dir: &str, data_dir: &Path) -> anyhow::Result<()> {
     let (d, r) = (std::fs::metadata(dir)?.dev(), std::fs::metadata("/")?.dev());
     anyhow::ensure!(
         !unmounted_target(dir, d, r),
-        "{dir} is on the system disk: the USB drive or network share meant to be there isn't mounted; backup not written"
+        "{dir} is on the system disk because its USB drive or network share is not mounted. The backup is not written."
     );
     Ok(())
 }
@@ -224,7 +224,7 @@ fn open_nofollow(p: &Path, name: &str) -> anyhow::Result<std::fs::File> {
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(p)
-        .map_err(|e| anyhow::anyhow!("{name} can't be opened ({e}; replaced by a link?)"))?;
+        .map_err(|e| anyhow::anyhow!("{name} cannot be opened ({e}). Was it replaced by a link?"))?;
     anyhow::ensure!(f.metadata()?.file_type().is_file(), "{name} is not a regular file");
     Ok(f)
 }
@@ -346,7 +346,7 @@ pub async fn create_backup(db_snapshot: &str, dir: &str, kind: &str, keep: usize
         Ok(None) => {}
         Err(e) => {
             warning = Some(format!(
-                "the device key couldn't be unsealed for the backup ({e:#}): authenticator secrets in it can't be read after a restore"
+                "the device key could not be unsealed for the backup ({e:#}): authenticator secrets in it cannot be read after a restore"
             ))
         }
     }
@@ -672,6 +672,7 @@ pub(crate) fn diagnostic_commands(b: &crate::board::Board, video_dev: &str) -> V
         format!("cat /proc/cmdline; for f in {}; do [ -f \"$f\" ] && {{ echo \"== $f\"; cat \"$f\"; }}; done; true", BOOT_FILES.join(" ")),
     ));
     v.extend([
+        // ste: code (a list of shell commands)
         ("network.txt", "ip addr; ip route; nmcli general; nmcli device; nmcli connection show; iw dev".to_string()),
         ("dmesg.txt", "dmesg | tail -n 500".to_string()),
         ("journal.txt", "journalctl -b --no-pager -u tapkvm-server -u tapkvm-netd | tail -n 3000".to_string()),
@@ -947,7 +948,7 @@ mod list_tests {
             assert!(h.error.unwrap().contains(want), "{n}");
         }
         // Opened without following links, only as a regular file.
-        assert!(open_nofollow(&out.join(link), link).unwrap_err().to_string().contains("replaced by a link?"));
+        assert!(open_nofollow(&out.join(link), link).unwrap_err().to_string().contains("Was it replaced by a link?"));
         assert!(open_nofollow(&out, "folder").unwrap_err().to_string().contains("not a regular file"));
         assert!(open_nofollow(&out.join(&name), &name).is_ok());
     }

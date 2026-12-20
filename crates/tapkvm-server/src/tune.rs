@@ -98,7 +98,7 @@ pub async fn set(
             app.kvm.broadcast(app);
             applied.map_err(|e| format!("saved, but the USB device could not be set up again: {e}"))?;
             done.push(format!(
-                "The box now presents {} mouse. The source sees it plugged in again; take control again.",
+                "The box now presents {} mouse. The source sees it plugged in again. Take control again.",
                 article(mode.as_str())
             ));
         }

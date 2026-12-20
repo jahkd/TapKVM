@@ -240,7 +240,7 @@ impl UpdateInfo {
 
 fn base(server: &ServerEntry) -> anyhow::Result<String> {
     // Never fall back to trust-on-first-use for updates: require the pin.
-    anyhow::ensure!(!server.fingerprint.is_empty(), "server '{}' has no pinned certificate; re-add it", server.name);
+    anyhow::ensure!(!server.fingerprint.is_empty(), "server '{}' has no pinned certificate. Remove it and add it again", server.name);
     anyhow::ensure!(!server.token.is_empty(), "not signed in to '{}'", server.name);
     Ok(format!("https://{}", server.host_port()))
 }

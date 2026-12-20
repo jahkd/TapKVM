@@ -41,7 +41,7 @@ fn netd(name: &str) -> FakeNetd {
         Some("needrestart_status") => NetdResponse::ok(json!({ "installed": true, "services": [], "kernel": { "reboot": false } })),
         // The real helper refuses TapKVM and the network stack (netd_tools::protected_service).
         Some("needrestart_restart") if r["service"].as_str().is_some_and(crate::netd_tools::protected_service) => {
-            NetdResponse::err("isn't restarted from here")
+            NetdResponse::err("is not restarted from here")
         }
         Some("needrestart_restart") => NetdResponse::ok(json!({ "restarted": r["service"] })),
         Some("needrestart_mode") => NetdResponse::ok(json!({ "mode": r["mode"] })),

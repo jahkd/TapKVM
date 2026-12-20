@@ -14,15 +14,16 @@ The wire types live in `crates/tapkvm-proto`.
 ## 1. Transport and trust
 
 - Everything uses **HTTPS / WSS on one port**, 443 by default (`server.https_port`).
-- The server certificate is **self-signed**. Clients do **not** validate it against CAs; they **pin its SHA-256 fingerprint** instead (DECISIONS.md D4):
-  1. **First contact:** connect while accepting any certificate, read `GET /api/info`, compute the SHA-256 of the DER certificate the server presented, and show it to the user as `AB:CD:…`.
+- The server certificate is **self-signed**. Clients do **not** validate it against CAs. They **pin its SHA-256 fingerprint** instead (DECISIONS.md D4):
+  1. **First contact:** connect and accept any certificate. Read `GET /api/info`.
+     Compute the SHA-256 of the DER certificate that the server presented. Show it to the user as `AB:CD:…`.
      - The user compares it with the dashboard, with `/root/tapkvm-admin-credentials.txt`, or with the `fp=` value in a pairing QR code.
      - Store it after the user confirms.
   2. **Every later connection:** reject any certificate whose fingerprint differs.
-  3. Still verify the TLS handshake signature, so the pinned certificate can't be replayed without its private key.
+  3. Still verify the TLS handshake signature, so the pinned certificate cannot be replayed without its private key.
 - **Discovery:** mDNS/DNS-SD service `_tapkvm._tcp.local.`, with TXT records:
   - `v`: protocol version
-  - `fp`: certificate fingerprint (a hint; still confirm it with the user)
+  - `fp`: certificate fingerprint (a hint: still confirm it with the user)
   - `name`: display name
 
   mDNS only works on the local network, so **always offer manual `host[:port]` entry** for VPN or routed setups (D26).
@@ -45,7 +46,7 @@ Apps are for **viewer** accounts (admins may use them too). The web GUI is admin
 ```
 - Errors are JSON `{"error": "…", "code": "…"}`:
   - `401` with `code: "totp_required"`: ask for the 6-digit code and retry with `totp`.
-  - `403` with `code: "totp_enrol_required"` (apps, and `POST /api/pair`; D137): the device requires an authenticator for this account (`auth.require_totp`) and it has none. No token is issued; tell the person to set one up in the admin page. Remote Desktop and VNC refuse such an account at sign-in the same way.
+  - `403` with `code: "totp_enrol_required"` (apps, and `POST /api/pair`, D137): the device needs an authenticator for this account (`auth.require_totp`) and it has none. No token is issued. Tell the person to set one up in the admin page. Remote Desktop and VNC refuse such an account at sign-in the same way.
   - `401` with `code: "totp_invalid"`: wrong or already-used code.
   - `401` without a code: wrong username or password.
   - `429`: too many failed attempts (wait 10 minutes).
@@ -64,7 +65,7 @@ An app that scans it can pin `fp` straight away, with no fingerprint confirmatio
 ### Token use
 - REST calls send `Authorization: Bearer <token>`.
 - The stream WebSocket sends the token in its first message (below), never in the URL.
-- Tokens last the *App sign-ins* setting (Settings → Security → Sign-in sessions, `session.app_token_days`, 1–365 days); its default is `server.device_token_days` from the config file (90). A change applies to new sign-ins (G25).
+- Tokens last the *App sign-ins* setting (Settings → Security → Sign-in sessions, `session.app_token_days`, 1–365 days). Its default is `server.device_token_days` from the config file (90). A change applies to new sign-ins (G25).
 - A token stops working when the admin revokes the device, disables or deletes the user, or the user's password is reset with sign-out.
 - Store the token in the platform keychain (iOS Keychain, Android Keystore).
 
@@ -79,41 +80,41 @@ server → {"type":"auth_ok","user":"…","role":"viewer","device_id":7}
 server → {"type":"config", …}   {"type":"status", …}
 server → binary frames (starting with the current keyframe group)
 ```
-If auth fails, the server sends `{"type":"auth_error","reason":"…"}` and closes the connection. Don't retry with the same token; ask the user to sign in again.
+If auth fails, the server sends `{"type":"auth_error","reason":"…"}` and closes the connection. Do not retry with the same token. Ask the user to sign in again.
 
 ### Text messages (JSON, tagged by `type`)
 
 | type | direction | fields | meaning |
 |---|---|---|---|
 | `hello` | S→C | `protocol, server_name, server_version` | First message |
-| `auth` | C→S | `token` | First client message. Don't send `client_stats` etc. until `auth_ok` (the server skips them, but they're wasted) |
+| `auth` | C→S | `token` | First client message. Do not send `client_stats` etc. until `auth_ok` (the server skips them, but they are wasted) |
 | `auth_ok` / `auth_error` | S→C | `user, role, device_id` / `reason` | |
 | `config` | S→C | `video: VideoConfig?, audio: AudioConfig?` | Sent after auth and whenever parameters change (quality switch, source change) |
-| `status` | S→C | `input, audio, viewers, level, auto_quality, hint?` | Sent whenever anything changes. `hint` (optional, added without a version bump; ignore if unknown) is a plain-language diagnosis while there is no picture: no signal, unsupported source mode, or probable HDCP protection. Show it with the "no signal" overlay |
+| `status` | S→C | `input, audio, viewers, level, auto_quality, hint?` | Sent whenever anything changes. `hint` (optional, added without a version bump, ignore if unknown) is a plain-language diagnosis while there is no picture: no signal, unsupported source mode, or probable HDCP protection. Show it with the "no signal" overlay |
 | `ping` / `pong` | both | `t` (opaque u64) | Answer every `ping` with a `pong` echoing `t`. The server pings right after `auth_ok` and then every 5 s, and drops clients silent for 30 s. |
-| `client_stats` | C→S | `fps, dropped, buffer_ms` | Optional, about once a second; shown to the admin |
-| `request_keyframe` | C→S | — | Optional; keyframes come every second anyway |
+| `client_stats` | C→S | `fps, dropped, buffer_ms` | Optional, about once a second. Shown to the admin |
+| `request_keyframe` | C→S | — | Optional. Keyframes come every second anyway |
 | `kicked` | S→C | `reason` | Admin disconnect, revoked device, or server full (`"server full"`: retry later) |
 | `kvm_take` / `kvm_release` | C→S | — | Remote keyboard/mouse (D44), **admins only**: take (or take over) / give back control. Answered by `kvm_state` |
-| `kvm_pointer` | C→S | `x, y` (0.0–1.0 of the picture from top-left), `buttons` (bit 0 left, 1 right, 2 middle), `wheel` (steps, + = up, optional) | Pointer state; ignored unless this connection controls |
+| `kvm_pointer` | C→S | `x, y` (0.0–1.0 of the picture from top-left), `buttons` (bit 0 left, 1 right, 2 middle), `wheel` (steps, + = up, optional) | Pointer state. Ignored unless this connection controls |
 | `kvm_key` | C→S | `code` (DOM `KeyboardEvent.code`, e.g. `KeyA`, `Enter`, `ShiftLeft`), `down` | Key press/release |
 | `kvm_keys_up` / `kvm_rehome` | C→S | — | Release every key and button (focus lost) / relative mouse: park the pointer in the corner again |
-| `kvm_move` | C→S | `{dx, dy, buttons, wheel}` | Direct movement in picture pixels, like a real mouse (pointer lock, Remote Desktop). Relative mode: passed on in ±127 steps (scale applied); absolute: moves the position |
+| `kvm_move` | C→S | `{dx, dy, buttons, wheel}` | Direct movement in picture pixels, like a real mouse (pointer lock, Remote Desktop). Relative mode: passed on in ±127 steps (scale applied). Absolute: moves the position |
 | `kvm_text` | C→S | `text` (≤ 4096 characters) | Type this on the source (D73): the server makes key presses in the layout the source is set to (`kvm.layout`). Controller only |
-| `kvm_macro` | C→S | `name` | Play a saved macro (D73). Controller only; audited as `kvm.macro_run` |
+| `kvm_macro` | C→S | `name` | Play a saved macro (D73). Controller only. Audited as `kvm.macro_run` |
 | `kvm_typed` | S→C | `typed`, `skipped?` (characters with no key in that layout), `error?` | Answer to `kvm_text` / `kvm_macro` |
-| `power` | C→S | `action`: `wake` or `press` | Power control (D75); needs `power.control`. Forced off and reset are admin-page only |
+| `power` | C→S | `action`: `wake` or `press` | Power control (D75). Needs `power.control`. Forced off and reset are admin-page only |
 | `power_result` | S→C | `ok`, `message` | Answer to `power` |
 | `tune` | C→S | `mouse_mode`: `absolute`/`relative` and/or `quality`: `auto` or a level (`0` = best) | Change the box for everyone, from a viewer (D125). Mouse type: only the connection holding remote control. Quality: needs `settings.manage`. Refused on the unencrypted link. Audited (`kvm.change`, `settings.change`) |
 | `tune_result` | S→C | `ok`, `message` | Answer to `tune` |
 | `tune_options` | S→C | `quality`, `mouse` (may this connection change them), `quality_auto`, `level`, `levels[]` (`width`, `height`, `fps`, `bitrate_kbps`), `mouse_mode` | Sent after sign-in (not on the unencrypted link), after every `tune`, and when remote control changes hands |
-| `kvm_state` | S→C | `available, note?, controller?, you, mode` (`absolute`/`relative`), `macros?` (names of saved keyboard macros, run with `kvm_macro`; G17) | Admin connections only: after `status` on connect and whenever control or availability changes. Ignore if unknown |
+| `kvm_state` | S→C | `available, note?, controller?, you, mode` (`absolute`/`relative`), `macros?` (names of saved keyboard macros, run with `kvm_macro`, G17) | Admin connections only: after `status` on connect and whenever control or availability changes. Ignore if unknown |
 
 **VideoConfig:**
 ```json
 { "codec": "avc1.640028", "width": 1920, "height": 1080, "fps": 30, "bitrate_kbps": 6000, "level": 0 }
 ```
-`codec` is a WebCodecs/RFC 6381 string; `level` is the quality-ladder index (0 = best).
+`codec` is a WebCodecs/RFC 6381 string. `level` is the quality-ladder index (0 = best).
 
 **AudioConfig:**
 ```json
@@ -134,8 +135,8 @@ If auth fails, the server sends `{"type":"auth_error","reason":"…"}` and close
 | Value | Meaning |
 |---|---|
 | `active` | Opus packets are flowing |
-| `paused` | Pause playback; resume when `active` again |
-| `unavailable` | Show "No audio" (e.g. the I2S wires aren't connected) |
+| `paused` | Pause playback. Resume when `active` again |
+| `unavailable` | Show "No audio" (e.g. the I2S wires are not connected) |
 | `disabled` | Turned off by the admin |
 
 ### Binary messages (media)
@@ -165,26 +166,26 @@ offset size field
 
 **Rules:**
 - Start decoding at a frame with `KEYFRAME`.
-- On `DISCONTINUITY`, or when `generation` changes, **reset the decoder and wait for the next keyframe**. Resolution may have changed; a `config` message is sent too.
+- On `DISCONTINUITY`, or when `generation` changes, **reset the decoder and wait for the next keyframe**. Resolution may have changed. A `config` message is sent too.
 - If decoding falls behind, drop frames until the next keyframe rather than adding latency.
 
 **Audio payload:**
 - One raw **Opus** packet: 48 kHz, stereo, usually 20 ms.
-- There is no Ogg/RTP framing; packets go directly into the platform Opus decoder.
+- There is no Ogg/RTP framing. Packets go directly into the platform Opus decoder.
 - Audio is only sent while the video input is `locked`.
 
-### Reconnecting
+### Reconnection
 - On any network error, reconnect with backoff (1, 2, 4 … 10 s).
 - Keep the last frame on screen and show "Reconnecting…".
 - Reset the backoff once a connection has lasted 30 s.
 - Do **not** reconnect after `auth_error` or `kicked` (except "server full").
-- Answer the server's `ping` with `pong`: a connection silent for 20 s counts as gone. When the same device connects again, the server closes its silent connections and gives their place to the new one (D132), so a reconnect after a network drop is never refused by its own dead connection.
+- Answer the server's `ping` with `pong`: a connection silent for 20 s counts as gone. When the same device connects again, the server closes its silent connections and gives their place to the new one (D132). Thus a dead connection never blocks the reconnect of its device after a network drop.
 
 ## 4. REST API reference
 
 **Auth column:**
 
-| Value | Requires |
+| Value | Needs |
 |---|---|
 | public | nothing |
 | any | any signed-in user |
@@ -193,173 +194,186 @@ offset size field
 
 All bodies are JSON unless stated otherwise.
 
-**Background requests.** A web-session request with the header `X-TapKVM-Background: 1` is
-checked like any other but is not activity: it doesn't restart the idle sign-out (D33). The admin
+**Background requests.** A web-session request with the header `X-TapKVM-Background: 1` gets
+the usual checks. It is not activity: it does not restart the idle sign-out (D33). The admin
 page sends it on the polls it makes on its own (`/api/status`, `/api/system/stats`, `/api/viewers`,
 `/api/connected`), so an open, unattended tab still signs out.
 
-**Accepted risks (D142).** An action that can do harm but that an admin may still want answers
-`409 {"code": "risk_required", "risk": "<code>", "reason": "…", "error": "…"}` and changes nothing.
-Sending the same request again with `"risk_ack": "<code>"` in the body (for a raw upload:
-`?risk_ack=<code>`) goes ahead; the acceptance is audited as `risk.accepted`. Codes:
-`recording.wear` (a recording folder on an SD card, eMMC or unknown system disk; kept per folder),
-`recording.ram_cap` (more than 100 MB of recordings in memory; kept), `reboot.unsaved` (reboot or
-restart when the save before it failed; every time), `update.downgrade` (an older package; every time),
-`update.package_managed` (updating a .deb/.rpm install from the admin page; kept), `password.weak`
-(a common password, one with the user name or a straight run; every time; the length limits stay a
-400), `video.board_limit` (video beyond the board profile's limits; kept), `forward.cleartext`
-(alerts, remote syslog or audit forwarding to an unencrypted destination; asked when the
-destination changes to one). Kept acceptances are the
-setting `risk.<code>[.<target>]`, listed by `GET /api/risk` and forgotten by `POST /api/risk/reset`.
+**Accepted risks (D142).** Some actions can do harm, but an admin may still want them. Such an
+action changes nothing and answers:
 
-**Missing hardware (D142).** What the machine can do is probed, not taken from the board profile:
-`GET /api/capabilities` answers `{usb, capture, encoder, audio, hotspot}`, each `{present, reason}`
-(what was found, or why it is missing). The file-system probes run again on every request, on kernel
-device events and every minute; the encoder (GStreamer) once after start-up. An action that needs a
-missing feature answers `400 {"code": "missing_hardware", "feature": "<key>", "reason": "…",
-"error": "Not available on this hardware: …"}` and changes nothing (today: turning the USB
-keyboard/mouse gadget on without a USB device controller).
+```
+409 {"code": "risk_required", "risk": "<code>", "reason": "…", "error": "…"}
+```
+
+Send the same request again with `"risk_ack": "<code>"` in the body (for a raw
+upload: `?risk_ack=<code>`), and the action goes ahead. The acceptance is audited as `risk.accepted`.
+The codes are:
+
+- `recording.wear`: a recording folder on an SD card, eMMC or unknown system disk (kept per folder)
+- `recording.ram_cap`: more than 100 MB of recordings in memory (kept)
+- `reboot.unsaved`: reboot or restart when the save before it failed (asked every time)
+- `update.downgrade`: an older package (asked every time)
+- `update.package_managed`: an update of a .deb/.rpm install from the admin page (kept)
+- `password.weak`: a common password, one with the user name or a straight run (asked every time).
+  The length limits stay a 400.
+- `video.board_limit`: video beyond the limits of the board profile (kept)
+- `forward.cleartext`: alerts, remote syslog or audit forwarding to an unencrypted destination
+  (asked when the destination changes to one).
+
+Kept acceptances are the setting `risk.<code>[.<target>]`. `GET /api/risk` lists them and
+`POST /api/risk/reset` forgets them.
+
+**Missing hardware (D142).** TapKVM probes what the machine can do. It does not take this from the
+board profile. `GET /api/capabilities` answers `{usb, capture, encoder, audio, hotspot}`, each
+`{present, reason}` (what was found, or why it is missing). The file-system probes run again on
+every request, on kernel device events and every minute. The encoder (GStreamer) is probed once
+after start-up.
+
+An action that needs a missing feature answers `400 {"code": "missing_hardware", "feature": "<key>", "reason": "…",
+"error": "Not available on this hardware: …"}` and changes nothing. Today this is only one action:
+turning the USB keyboard/mouse gadget on without a USB device controller.
 
 | Method & path | Auth | Purpose |
 |---|---|---|
-| `GET /api/info` | public | `{name, protocol, fingerprint, tunnel}`: no software version before sign-in (admins: `/api/status`); `tunnel`: the Cloudflare tunnel's hostname while remote access is on, else `null` (D159) |
+| `GET /api/info` | public | `{name, protocol, fingerprint, tunnel}`: no software version before sign-in (admins: `/api/status`). `tunnel`: the Cloudflare tunnel's hostname while remote access is on, else `null` (D159) |
 | `POST /api/login`, `POST /api/pair` | public | See §2. The web GUI also sends `client_time_ms` (its clock) for the clock/skew fix (D40). Without `device`, `/api/login` starts an **admin web session** (cookie `tapkvm_session`, returns `csrf`) |
 | `POST /api/logout` | any | End the session or token |
 | `GET /api/session` | any | `{user, role, csrf, totp_enabled, elevated_secs, recovery_codes_left, password_rules: {min, max}}` (`password_rules`: the web-account password length the dialogs show and limit) |
-| `GET /api/sessions` | admin | `{web: [{id, user_id, username, ip, agent, created, idle_secs, elevated, current}], apps: [{id, user_id, username, device, platform, last_seen, last_ip, created, expires}], me}`; `me` is the caller's user id (the page offers *Sign out* on the caller's own rows, and on others' with `devices.manage` or `users.manage`) |
-| `POST /api/sessions/revoke {id}` | admin / **elev** | Sign out one session; another admin's needs elevation (a viewer's does not, like revoking a device); a signed-out app is disconnected at once |
+| `GET /api/sessions` | admin | `{web: [{id, user_id, username, ip, agent, created, idle_secs, elevated, current}], apps: [{id, user_id, username, device, platform, last_seen, last_ip, created, expires}], me}`. `me` is the caller's user id (the page offers *Sign out* on the caller's own rows, and on others' with `devices.manage` or `users.manage`) |
+| `POST /api/sessions/revoke {id}` | admin / **elev** | Sign out one session. Another admin's needs elevation (a viewer's does not, like revoking a device). A signed-out app is disconnected at once |
 | `POST /api/sessions/revoke-others` | admin (web) | Sign out all of your other web sessions → `{revoked}` |
 | `POST /api/elevate` | admin (web) | `{code}` (TOTP **or a recovery code**) or `{password}` (no TOTP) → 20-minute elevation |
 | `POST /api/elevate/drop` | any | End elevation early |
 | `POST /api/session/stream-token` | admin | 60-second single-use token for the browser preview's WebSocket |
-| `POST /api/me/password` | any | `{old, new, risk_ack?}`; a weak new password asks `password.weak` (409) |
-| `POST /api/me/totp/setup` → `/enable {code}` | admin | Start and confirm TOTP enrolment (setup returns `secret`, `uri`, `qr_svg`; enable returns 10 one-time `recovery_codes`, shown once) |
+| `POST /api/me/password` | any | `{old, new, risk_ack?}`. A weak new password asks `password.weak` (409) |
+| `POST /api/me/totp/setup` → `/enable {code}` | admin | Start and confirm TOTP enrolment (setup returns `secret`, `uri`, `qr_svg`, enable returns 10 one-time `recovery_codes`, shown once) |
 | `POST /api/me/totp/recovery-codes` | **elev** | Replace the recovery codes (old ones stop working) |
 | `POST /api/me/totp/disable {code}` | **elev** | Turn TOTP off (also needs a valid code) |
-| `GET /api/status` | admin | Dashboard: stream, input (incl. `hint`), audio, quality ladder, system, Wi-Fi, storage, `disk_kind` (the system disk: `"SD card"`, `"eMMC"`, `"SSD"`, `"hard disk"`, or null when unknown), `clock {now, synced, implausible, warning}`, `backup {schedule, dir, keep, last, last_scheduled, last_download, last_error, reminder}` (`last`: any backup; `last_scheduled`: the last scheduled one, which the schedule counts from), `recording`, `server.custom_tls`, `metrics_token` |
+| `GET /api/status` | admin | Dashboard: stream, input (incl. `hint`), audio, quality ladder, system, Wi-Fi, storage, `disk_kind` (the system disk: `"SD card"`, `"eMMC"`, `"SSD"`, `"hard disk"`, or null when unknown), `clock {now, synced, implausible, warning}`, `backup {schedule, dir, keep, last, last_scheduled, last_download, last_error, reminder}` (`last`: any backup, `last_scheduled`: the last scheduled one, which the schedule counts from), `recording`, `server.custom_tls`, `metrics_token` |
 | `GET /api/system/stats` | dashboard.view | Dashboard statistics (D78): `{info: {model, board, os, kernel, arch, cpu_model, cores, hostname, version}, uptime_s, interval_s, history_max, samples: [{t, cpu, cores[], load[3], mem_used_mb, mem_total_mb, swap_used_mb, swap_total_mb, temp_c, net: [{iface, rx, tx}] (bytes/s), disks: [{name, total, free}], tapkvm_rss_mb, viewers}]}`. Sampled every 5 s only while this is being requested |
-| `GET /api/health` | dashboard.view | System health (D103), from the last run of the `health` job: `{checked, worst: ok\|unknown\|warn\|fail, items:[{id, title, status, detail}], raw, job}`. **Check now** runs the job (`POST /api/jobs/health/run`). Also `hardware` (live, as below); the hourly check adds items `tpm` and `rtc` when there is something to say. |
-| `GET /api/hardware-trust` | dashboard.view | D135: `{key: {mode: software\|tpm\|mismatch, tpm: {name, version_major, device}?, marker: {manufacturer, version_major, fingerprint, device, bound_at}?, problem?, note?}, rtc: {state: none\|unbound\|ok\|problem, rtc?: {device, name, since_epoch, hctosys}, drift_secs?, reason?}, crypto: {arch, aes, sha, pmull}, system: {systemd, network_manager, gnu_tar, mac, restorecon}, system_problems: [text]}` (D136: what the running system provides; the root helper refuses jobs whose tool is missing). `mismatch` = a TPM this device was bound to is gone, different, cleared or refuses: the secrets stay locked. `/api/status` carries `hardware: {key_problem, rtc_problem}` for banners. |
+| `GET /api/health` | dashboard.view | System health (D103), from the last run of the `health` job: `{checked, worst: ok\|unknown\|warn\|fail, items:[{id, title, status, detail}], raw, job}`. **Check now** runs the job (`POST /api/jobs/health/run`). Also `hardware` (live, as below). The hourly check adds items `tpm` and `rtc` when there is something to say. |
+| `GET /api/hardware-trust` | dashboard.view | D135: `{key: {mode: software\|tpm\|mismatch, tpm: {name, version_major, device}?, marker: {manufacturer, version_major, fingerprint, device, bound_at}?, problem?, note?}, rtc: {state: none\|unbound\|ok\|problem, rtc?: {device, name, since_epoch, hctosys}, drift_secs?, reason?}, crypto: {arch, aes, sha, pmull}, system: {systemd, network_manager, gnu_tar, mac, restorecon}, system_problems: [text]}` (D136: what the running system provides. The root helper refuses jobs whose tool is missing). `mismatch` = a TPM this device was bound to is gone, different, cleared or refuses: the secrets stay locked. `/api/status` carries `hardware: {key_problem, rtc_problem}` for banners. |
 | `GET /api/viewers`, `POST /api/viewers/{id}/kick` | admin | Live connections |
 | `GET/POST /api/users`, `POST/DELETE /api/users/{id}` | `users.view` / `users.manage` | Users (D49). `GET` adds `groups`, `direct_perms`, effective `perms`. `POST /api/users/{id}` also takes `groups` (ids) and `perms` (keys): replaces them. Elevated when the change touches admin-page access or someone who has it. Refused if it would leave nobody with `users.manage`. A weak `password` on create or change asks `password.weak` (409, `risk_ack`), checked before anything changes. `{reset_password: true}` answers `{ok, password, ended_sessions}` (admin-page sessions signed out). Without `users.manage` the answer is 403 before the id is looked up |
-| `GET /api/connected` | `dashboard.view` | `{usb:[{port,vendor_id,product_id,manufacturer,product,speed,class}], usb_host_link:[{controller,state,speed,words}], hdmi:{source,device,backend,lost_since,hint}, network:[{ip,mac,interface}], viewers}`; `mac` only with `network.manage` (D54) |
-| `GET /api/compliance/lynis`, `POST /api/compliance/lynis` | `compliance.view` / `compliance.fix`, **elev** | Lynis results (D99). `GET` → `{installed, running, report:{meta, tests_executed, findings:[{kind: warning\|suggestion, id, text, details, solution}]}, raw, accepted:{ID:{note, by, at}}}`; `POST {id, accept, note}` accepts a finding as a known risk (note 5–300 chars) or withdraws that. Audited. |
-| `GET /api/lynis?report=<id>` | `compliance.view` | The Lynis page (D101): `{installed, official: version\|null, running, selected, history:[{id, hardening, version, warnings, suggestions}], report, raw, compare:{new, resolved}\|null, accepted, jobs:{lynis_update, lynis_scan}}`. `id` = scan time (unix seconds). `GET /api/compliance/lynis` returns the same.. `report.handled`: findings TapKVM's own setup already answers, each with `why` (they are not in `findings` and not counted; today: DEB-0880 "copy jail.conf to jail.local" while `/etc/fail2ban/jail.d/tapkvm.local` exists) |
+| `GET /api/connected` | `dashboard.view` | `{usb:[{port,vendor_id,product_id,manufacturer,product,speed,class}], usb_host_link:[{controller,state,speed,words}], hdmi:{source,device,backend,lost_since,hint}, network:[{ip,mac,interface}], viewers}`. `mac` only with `network.manage` (D54) |
+| `GET /api/compliance/lynis`, `POST /api/compliance/lynis` | `compliance.view` / `compliance.fix`, **elev** | Lynis results (D99). `GET` → `{installed, running, report:{meta, tests_executed, findings:[{kind: warning\|suggestion, id, text, details, solution}]}, raw, accepted:{ID:{note, by, at}}}`. `POST {id, accept, note}` accepts a finding as a known risk (note 5–300 chars) or withdraws that. Audited. |
+| `GET /api/lynis?report=<id>` | `compliance.view` | The Lynis page (D101): `{installed, official: version\|null, running, selected, history:[{id, hardening, version, warnings, suggestions}], report, raw, compare:{new, resolved}\|null, accepted, jobs:{lynis_update, lynis_scan}}`. `id` = scan time (unix seconds). `GET /api/compliance/lynis` returns the same.. `report.handled`: findings TapKVM's own setup already answers, each with `why` (they are not in `findings` and not counted. Today: DEB-0880 "copy jail.conf to jail.local" while `/etc/fail2ban/jail.d/tapkvm.local` exists) |
 | `DELETE /api/lynis/reports/{id}` | `compliance.fix`, **elev** | Delete a kept Lynis report (audited `lynis.report_delete`). |
-| `GET /api/system/hardware` | `dashboard.view` | The hardware inventory (D122): `{system, memory_mb, cpu_clock:{now_mhz, min_mhz, max_mhz, governor}, firmware:{vendor, board, firmware, boot, serial}, interfaces:[{name, kind, state, mac, speed_mbps, mtu, driver, bus, addresses}], bluetooth:[{name, address, bus}], disks:[{name, kind, model, size_bytes, removable, connection, serial, mounts}], pci:[{slot, class, vendor_id, device_id, vendor, device, driver}], pci_named, usb, sensors:[{chip, label, kind, value, unit}], capture:[{name, label, driver}], sound:[{index, id, driver, name}], power:[{name, kind, status, percent, online}], memory_modules:[{slot, size_mb, kind, speed_mhz, maker, part, serial}], ids_shown}`. `memory_modules` and a PC's serial number come from the root helper (SMBIOS); empty without it. `mac`, Bluetooth `address` and every `serial` are null unless the caller has `network.manage` or `system.manage`. |
-| `GET /api/system/hardware/download` | `dashboard.view` | The same list as a JSON file (`<name>-hardware.json`); audited as `hardware.download` with whether identifiers were in it. |
+| `GET /api/system/hardware` | `dashboard.view` | The hardware inventory (D122): `{system, memory_mb, cpu_clock:{now_mhz, min_mhz, max_mhz, governor}, firmware:{vendor, board, firmware, boot, serial}, interfaces:[{name, kind, state, mac, speed_mbps, mtu, driver, bus, addresses}], bluetooth:[{name, address, bus}], disks:[{name, kind, model, size_bytes, removable, connection, serial, mounts}], pci:[{slot, class, vendor_id, device_id, vendor, device, driver}], pci_named, usb, sensors:[{chip, label, kind, value, unit}], capture:[{name, label, driver}], sound:[{index, id, driver, name}], power:[{name, kind, status, percent, online}], memory_modules:[{slot, size_mb, kind, speed_mhz, maker, part, serial}], ids_shown}`. `memory_modules` and a PC's serial number come from the root helper (SMBIOS). Empty without it. `mac`, Bluetooth `address` and every `serial` are null unless the caller has `network.manage` or `system.manage`. |
+| `GET /api/system/hardware/download` | `dashboard.view` | The same list as a JSON file (`<name>-hardware.json`). Audited as `hardware.download` with whether identifiers were in it. |
 | `GET /api/tools` | `dashboard.view` | fail2ban, needrestart, apt-listbugs, libpam-tmpdir (D119): `{pm, mem_mb, tools:{<name>:{supported, installed, package, hardening, active?, managed?, mode?}}, needrestart_last, applied}`. Installing = `POST /api/compliance/fix` with the tool's hardening id. |
-| `POST /api/tools/remove` | `security.manage` (fail2ban, libpam-tmpdir) or `system.manage`, **elev** | `{tool}`: remove the package and TapKVM's file for it; also drops its hardening id so the daily job doesn't reinstall it (audited `tools.remove`). |
+| `POST /api/tools/remove` | `security.manage` (fail2ban, libpam-tmpdir) or `system.manage`, **elev** | `{tool}`: remove the package and TapKVM's file for it. Also drops its hardening id so the daily job does not reinstall it (audited `tools.remove`). |
 | `GET /api/fail2ban` | `compliance.view` | `{installed, active, managed, jails:[{name, failed_now, failed_total, banned_now, banned_total, banned:[ip]}], limits:{maxretry, findtime_min, bantime_min, ignoreip}, your_ip}`. |
 | `POST /api/fail2ban/unban` | `security.manage`, **elev** | `{jail, ip}` (audited `fail2ban.unban`). |
-| `POST /api/fail2ban/settings` | `security.manage`, **elev** | `{maxretry 2–20, findtime_min 1–1440, bantime_min 1–10080, ignoreip:[IP or CIDR, ≤ 20]}`; rewrites the jail file and reloads fail2ban (audited `fail2ban.settings`). |
+| `POST /api/fail2ban/settings` | `security.manage`, **elev** | `{maxretry 2–20, findtime_min 1–1440, bantime_min 1–10080, ignoreip:[IP or CIDR, ≤ 20]}`. Rewrites the jail file and reloads fail2ban (audited `fail2ban.settings`). |
 | `GET /api/needrestart` | `dashboard.view` | A needrestart check (up to 2 min): `{installed, kernel:{running, expected, status, reboot}, microcode_reboot, services:[{name, protected}], sessions, mode, checked}`. One scan at a time: callers at the same moment share it, and within 60 s of the last scan (unless a restart or mode change since) the kept result answers. |
-| `POST /api/needrestart/restart` | `system.manage`, **elev** | `{service}`: restart one listed service; TapKVM and the network stack are refused (audited `needrestart.restart`). |
+| `POST /api/needrestart/restart` | `system.manage`, **elev** | `{service}`: restart one listed service. TapKVM and the network stack are refused (audited `needrestart.restart`). |
 | `POST /api/needrestart/mode` | `system.manage`, **elev** | `{mode: "l"\|"a"}`: list only, or restart automatically after upgrades (audited `needrestart.mode`). |
 | `GET /api/listbugs` | `settings.view` | The last apt-listbugs check: `{last:{at, packages, bugs:[{package, severity, id, title}]}\|null, running, outcome}`. |
 | `POST /api/listbugs` | `system.manage` | Start a check of the pending updates against Debian's bug tracker (audited `listbugs.check`). |
-| `GET /api/jobs` | `settings.view` | Scheduled jobs (D100): `{jobs:[{id, title, what, choices, schedule, link, last, ok, result, ms, next, running, can_run, reboot, set_perm, run_perm, history:[{t, ok, result, ms, by}]}], clock_trusted}`. `set_perm`: what changing the schedule needs (`security.manage` for a security setting, else `settings.manage`; null without a schedule); `run_perm`: what Run now needs besides `settings.view`; `reboot`: the job restarts the device (the page asks first); for those `next` is the next 03:00 to 05:00 local window the scheduler will use. |
+| `GET /api/jobs` | `settings.view` | Scheduled jobs (D100): `{jobs:[{id, title, what, choices, schedule, link, last, ok, result, ms, next, running, can_run, reboot, set_perm, run_perm, history:[{t, ok, result, ms, by}]}], clock_trusted}`. `set_perm`: what changing the schedule needs (`security.manage` for a security setting, else `settings.manage`, null without a schedule). `run_perm`: what Run now needs besides `settings.view`. `reboot`: the job restarts the device (the page asks first). For those jobs, `next` is the next 03:00 to 05:00 local window that the scheduler will use. |
 | `POST /api/jobs/{id}` | the job's `set_perm` (`security.manage` + elevation for a security setting) | `{every}`: change an owned job's schedule (audited `job.schedule`). |
-| `POST /api/jobs/{id}/run` | `settings.view` + the job's own permission | Run a job now, in the background (audited `job.run`); `{started:true, task}`: `task` is its bell item (D161). A restart job (`reboot_daily`, `reboot_weekly`) is first noted and saved to the system disk like `POST /api/system/reboot`; a failed save answers 409 `risk_required` (`reboot.unsaved`) unless the optional body `{risk_ack:"reboot.unsaved"}` accepts it. |
-| `GET /api/automations` | `settings.view` | Automations (D100): `{automations:[{id, title, what, on, state, switch, set_perm, link}]}`; `set_perm` as for jobs (null without a switch). |
+| `POST /api/jobs/{id}/run` | `settings.view` + the job's own permission | Run a job now, in the background (audited `job.run`). `{started:true, task}`: `task` is its bell item (D161). A restart job (`reboot_daily`, `reboot_weekly`) is first noted and saved to the system disk like `POST /api/system/reboot`. A failed save answers 409 `risk_required` (`reboot.unsaved`) unless the optional body `{risk_ack:"reboot.unsaved"}` accepts it. |
+| `GET /api/automations` | `settings.view` | Automations (D100): `{automations:[{id, title, what, on, state, switch, set_perm, link}]}`. `set_perm` as for jobs (null without a switch). |
 | `POST /api/automations/{id}` | the switch's `set_perm` | `{on}`: switch an automation that has a switch (audited `automation.set`). |
-| `GET /api/storage/locations` | `settings.view` or `recording.manage` | Where recordings and backups can go (D97): `{locations:[{id, kind: internal\|ram\|share\|usb\|media, label, path, available, free_bytes, wears}]}` (`wears`: on the system disk and it is an SD card, eMMC or unknown disk, so recording there asks first). A folder must be inside one of these paths. |
-| `GET /api/usb`, `POST /api/usb`, `DELETE /api/usb/{id}` | `settings.view` / `system.manage`, **elev** | USB drives (D97). `GET` → `{volumes:[{dev, uuid, fs, label, model, size_bytes, added, mounted_at, free_bytes}]}`; `POST {uuid}` mounts that filesystem for TapKVM (now and at every plug-in); `DELETE` unmounts and forgets it (refused while recordings or backups go there, or a recording is running there). |
-| `GET /api/shares`, `POST /api/shares`, `DELETE /api/shares/{name}` | `settings.view` / `system.manage`, **elev** | Network shares (D55). `POST {share:{name,kind:nfs\|smb,server,path,username,domain,version,read_only}, password}` (password: SMB only, `null` keeps the saved one). `GET` adds `mount_point` and `status:{mounted,free_bytes,total_bytes}`. `DELETE` is refused while recordings or scheduled backups go there or a recording is running there, and when the share doesn't unmount (busy) it is kept, unit and password file included. Audited |
+| `GET /api/storage/locations` | `settings.view` or `recording.manage` | Where recordings and backups can go (D97). `wears`: the path is on a system disk that is an SD card, eMMC or unknown, so recording there asks first. A folder must be inside one of these paths. Answer: `{locations:[{id, kind: internal\|ram\|share\|usb\|media, label, path, available, free_bytes, wears}]}` |
+| `GET /api/usb`, `POST /api/usb`, `DELETE /api/usb/{id}` | `settings.view` / `system.manage`, **elev** | USB drives (D97). `GET` → `{volumes:[{dev, uuid, fs, label, model, size_bytes, added, mounted_at, free_bytes}]}`. `POST {uuid}` mounts that filesystem for TapKVM (now and at every plug-in). `DELETE` unmounts and forgets it (refused while recordings or backups go there, or a recording is running there). |
+| `GET /api/shares`, `POST /api/shares`, `DELETE /api/shares/{name}` | `settings.view` / `system.manage`, **elev** | Network shares (D55). `GET` adds `mount_point` and `status:{mounted,free_bytes,total_bytes}`. `DELETE` is refused while recordings or scheduled backups go there, or while a recording is running there. If the share does not unmount (busy), it is kept, unit and password file included. Audited. The `password` is for SMB only, and `null` keeps the saved one. Body: `POST {share:{name,kind:nfs\|smb,server,path,username,domain,version,read_only}, password}` |
 | `GET /api/compliance` | `compliance.view` | `{summary:{pass,warn,fail,unknown}, checks:[{id,title,criteria,status,detail,advice,fix,link}], note}` (D53) |
-| `POST /api/compliance/fix` | `compliance.fix`, **elev** | `{id}` from `compliance::FIXES`; slow ones answer `{started:true}` and run in the background. Audited |
+| `POST /api/compliance/fix` | `compliance.fix`, **elev** | `{id}` from `compliance::FIXES`. Slow ones answer `{started:true}` and run in the background. Audited |
 | `POST /api/linux-users/sudo` | `ssh.manage`, **elev** | `{name, nopasswd}`: passwordless sudo on/off (one drop-in per account, `zz-tapkvm-<user>`, D111), validated with `visudo`, then confirmed by asking sudo as that user. Reply `{name, nopasswd, checked: "sudo"|"rules"}`. Audited |
 | `GET /api/stream/plain`, `POST /api/stream/plain` | `settings.view` / `security.manage`, **elev** | `{enabled, port}` (D62): unencrypted video for apps on the local network. `GET` adds `running`. Audited |
-| `GET /api/system/modules`, `POST /api/system/modules` | `settings.view` / `system.manage`, **elev** | `{loaded:[{name,size,used_by,protected}], boot:[names]}`; `POST {name, load, persist}` loads/unloads through the helper and edits the boot list (`/etc/modules-load.d/tapkvm-admin.conf`). Modules TapKVM needs can't be unloaded. Audited (`system.module`) (D67) |
+| `GET /api/system/modules`, `POST /api/system/modules` | `settings.view` / `system.manage`, **elev** | `{loaded:[{name,size,used_by,protected}], boot:[names]}`. `POST {name, load, persist}` loads/unloads through the helper and edits the boot list (`/etc/modules-load.d/tapkvm-admin.conf`). Modules TapKVM needs cannot be unloaded. Audited (`system.module`) (D67) |
 | `GET /api/system/packages` | `settings.view` | `{pm, updates:[{name,version}], upgrade_cmd, install_cmd, terminal}`: available updates (read-only, no list refresh). Installing and upgrading run in the web terminal (D67) |
-| `GET /api/terminal`, `POST /api/terminal` | `settings.view` / `security.manage`, **elev** | `{enabled, user, users, accounts, policy}` (D66, D120): web terminal on/off and the Linux accounts it may run as (`users`; `user` is the first, the default). `accounts`: what can be chosen. POST `{enabled, users:[…]}` (or the older `{enabled, user}`), at most 8. The terminal WebSocket's first message may name the account: `{token, resize, user}`; one that is not on is refused. Audited (`terminal.settings`). `GET` also returns `policy: {allowed, users}`, root's decision in the config file (D113); turning it on outside that policy is refused |
-| `GET /api/audit/forward`, `POST /api/audit/forward` | `settings.view` / `security.manage`, **elev** | `{target, tls_fingerprint}` (D114): copy every audit entry to `udp://`, `tcp://` or `tls://host:port` (RFC 5424) or an `https://` webhook (JSON batches); empty target = off; changing it to `udp://` or `tcp://` asks `forward.cleartext` (409, `risk_ack`). `GET` adds `status: {sent, dropped, queued, queue_size, last_sent, last_error}`. Audited (`audit.forward`, a webhook's path is not recorded) |
+| `GET /api/terminal`, `POST /api/terminal` | `settings.view` / `security.manage`, **elev** | `{enabled, user, users, accounts, policy}` (D66, D120): web terminal on/off and the Linux accounts it may run as (`users`, `user` is the first, the default). `accounts`: what can be chosen. POST `{enabled, users:[…]}` (or the older `{enabled, user}`), at most 8. The terminal WebSocket's first message may name the account: `{token, resize, user}`. One that is not on is refused. Audited (`terminal.settings`). `GET` also returns `policy: {allowed, users}`, root's decision in the config file (D113). Turning it on outside that policy is refused |
+| `GET /api/audit/forward`, `POST /api/audit/forward` | `settings.view` / `security.manage`, **elev** | `{target, tls_fingerprint}` (D114): copy every audit entry to `udp://`, `tcp://` or `tls://host:port` (RFC 5424) or an `https://` webhook (JSON batches). Empty target = off. Changing it to `udp://` or `tcp://` asks `forward.cleartext` (409, `risk_ack`). `GET` adds `status: {sent, dropped, queued, queue_size, last_sent, last_error}`. Audited (`audit.forward`, a webhook's path is not recorded) |
 | `GET /api/access-review[?format=csv]` | `audit.view` + `users.view`, **elev** | Access Review (D115): users (role, groups, effective permissions, authenticator, disabled), groups, admin-page sessions, app sign-ins with expiry, camera logins, Linux accounts with sudo rights. JSON, or CSV with one row per account or sign-in. Each export audited (`access.review`) |
 | `POST /api/terminal/token` | `terminal.use`, **elev** | `{token}`: single-use, 60 s, tied to this admin-page session. 400 while the terminal is off (D66) |
 | `GET /api/terminal/ws` | token in the first message | WebSocket. Browser → server: first `{"token", "resize":[cols,rows]}`, then binary keystrokes and `{"resize":[cols,rows]}`. Server → browser: binary terminal output, `{"closed":"reason"}` at the end. Audited (`terminal.open`, `terminal.close`) |
 | `GET /api/rdp`, `POST /api/rdp` | `settings.view` / `security.manage`, **elev** | `{enabled, port}` (D65): the Remote Desktop server. `GET` adds `available` (false in builds without it) and the certificate `fingerprint`. Audited (`rdp.settings`) |
 | `GET /api/vnc`, `POST /api/vnc` | `settings.view` / `security.manage`, **elev** | `{enabled, port}` (D128): the VNC server (RFB 3.8, VeNCrypt X509Plain only). `GET` adds `available` (false in builds without it) and the certificate `fingerprint`. Audited (`vnc.settings`) |
 | `POST /api/stream/plain-token` | `stream.view`, app (device) sign-in, local address | `{token, port}`: single-use 60 s token for `ws://<device>:<port>/api/stream` (view-only). 404 while off (D62) |
-| `GET /api/tls/ciphers`, `POST /api/tls/ciphers` | `settings.view` / `security.manage`, **elev** | `{order: auto\|chacha\|aes}` (D59): which cipher the HTTPS server prefers; every choice is encrypted. `GET` adds `active`, `aes_hardware`, `choices`. Applies to new connections at once. Audited |
-| `GET /api/sign-in-rules`, `POST /api/sign-in-rules` | `settings.view` / `security.manage`, **elev** | `POST {require_totp?: bool, password_min_length?: 8–64}` (D135). With `require_totp`, accounts holding a permission that needs elevation can still sign in and elevate by password, but that elevation only unlocks setting up their own authenticator: other serious actions answer `403 {code: "totp_enrol_required"}`, and turning the authenticator off is refused. Passwords: length floor, never a common or board-default password, never containing the user name (every place a password is set, the root CLI too). Audited as `auth.rules` |
-| `GET /api/session-times`, `POST /api/session-times` | `settings.view` / `security.manage`, **elev** | `POST {max_hours 1–24, idle_minutes 5–120, elevated_minutes 5–60, app_token_days 1–365}` (D56, D115; app sign-ins 90 days by default, and lowering it shortens sign-ins already issued); `GET` returns `{settings, defaults, limits}`. Audited |
+| `GET /api/tls/ciphers`, `POST /api/tls/ciphers` | `settings.view` / `security.manage`, **elev** | `{order: auto\|chacha\|aes}` (D59): which cipher the HTTPS server prefers. Every choice is encrypted. `GET` adds `active`, `aes_hardware`, `choices`. Applies to new connections at once. Audited |
+| `GET /api/sign-in-rules`, `POST /api/sign-in-rules` | `settings.view` / `security.manage`, **elev** | `POST {require_totp?: bool, password_min_length?: 8–64}` (D135). With `require_totp`, accounts with a permission that needs elevation can still sign in and elevate by password. But that elevation only unlocks the setup of their own authenticator. Other serious actions answer `403 {code: "totp_enrol_required"}`, and turning the authenticator off is refused. Passwords: length floor, never a common or board-default password, never containing the user name (every place a password is set, the root CLI too). Audited as `auth.rules` |
+| `GET /api/session-times`, `POST /api/session-times` | `settings.view` / `security.manage`, **elev** | `POST {max_hours 1–24, idle_minutes 5–120, elevated_minutes 5–60, app_token_days 1–365}` (D56, D115, app sign-ins 90 days by default, and lowering it shortens sign-ins already issued). `GET` returns `{settings, defaults, limits}`. Audited |
 | `GET /api/storage`, `POST /api/storage` | `settings.view` / `settings.manage` (moving the system log: `system.manage`, **elev**) | System-disk write intervals (D52): `{flush_minutes 5–60, security_flush_seconds 10–120, journal_on_sd, journal_sync_minutes 5–60, journal_max_mb 16–256}`. `GET` adds `limits`, `defaults`, `db_bytes`, `estimate`, `auto`, `recommended` and `manual` (the values set by hand, kept while `auto` is on) |
 | `GET /api/perms` | `users.view` | `{perms: [{key, category, label, elevation}], groups: [{id, name, description, builtin, perms, members}]}` |
-| `POST /api/groups`, `POST /api/groups/{id}`, `DELETE /api/groups/{id}` | `users.manage`, **elev** | Custom groups `{name, description, perms}`; built-ins (id < 100) are fixed; a group with members can't be deleted |
+| `POST /api/groups`, `POST /api/groups/{id}`, `DELETE /api/groups/{id}` | `users.manage`, **elev** | Custom groups `{name, description, perms}`. Built-ins (id < 100) are fixed. A group with members cannot be deleted |
 | `POST /api/login/code` | public (dev builds) | `{code}` from `sudo tapkvm-server admin login-code` (D50) → elevated web session like `/api/login`. 404 in production builds |
 | `POST /api/users/{id}/pairing` | `devices.manage` | New pairing code + QR. For someone else who can use the admin page: `users.manage`, elevated (impersonation) |
 | `POST /api/clients {name, note?, pairing?}` | admin | Viewer account + generated password (+ pairing code) |
 | `GET /api/devices`, `POST /api/devices/{id}/revoke\|rename`, `DELETE /api/devices/{id}` | admin | Devices |
-| `GET /api/events?level&q&limit&before`, `GET /api/events/live` (SSE), `GET /api/events/download` | admin | Operational log (all levels, D32). Each row is `{id, ts, level, source, message}`, newest first; for the next page send `before=<ts>:<id>` of the last row (rows sharing that timestamp are not skipped); a plain `before=<ts>` means everything older than it |
-| `GET /api/audit?q&limit&before`, `GET /api/audit/verify`, `GET /api/audit/download` | admin | Hash-chained audit trail (D33). In the CSV download a field starting with `=`, `+`, `-`, `@`, a tab or CR gets a leading `'`, so a spreadsheet doesn't run it as a formula; that `'` is not part of the hashed value |
-| `GET/POST /api/settings` | admin | `quality_auto, pinned_level, budget_kbps, audio_enabled, reset_edid_fallback, edid_profile` (`720p-auto` (default, D94), `auto`, `720p30`, `1080p30`, `1080p25`, `1080p24`, `720p60`, `720p50`, and the computer/DVR modes `1600x900p60`, `1440x900p60`, `1280x1024p60`, `1280x960p60`, `1280x800p60`, `1024x768p60`, `800x600p60` (D133); saving it re-sends the EDID so the source re-detects, D45). GET also returns `edid_active` and `edid_choices` `[{value, label, aspect?}]` (`aspect` like `5:4` for every fixed mode) and `board_limit {max_bitrate_kbps, max_fps, max_fps_1080, lifted}`. `beyond_board_limit: true` asks `video.board_limit` (409, kept; checked before anything is written), `false` goes back within the board's limits |
+| `GET /api/events?level&q&limit&before`, `GET /api/events/live` (SSE), `GET /api/events/download` | admin | Operational log (all levels, D32). Each row is `{id, ts, level, source, message}`, newest first. For the next page send `before=<ts>:<id>` of the last row (rows sharing that timestamp are not skipped). A plain `before=<ts>` means everything older than it |
+| `GET /api/audit?q&limit&before`, `GET /api/audit/verify`, `GET /api/audit/download` | admin | Hash-chained audit trail (D33). In the CSV download, a field that starts with `=`, `+`, `-`, `@`, a tab or CR gets a leading `'`. Thus a spreadsheet does not run it as a formula. That `'` is not part of the hashed value |
+| `GET/POST /api/settings` | admin | `quality_auto, pinned_level, budget_kbps, audio_enabled, reset_edid_fallback, edid_profile`. `edid_profile` is one of `720p-auto` (default, D94), `auto`, `720p30`, `1080p30`, `1080p25`, `1080p24`, `720p60`, `720p50`. The computer/DVR modes are `1600x900p60`, `1440x900p60`, `1280x1024p60`, `1280x960p60`, `1280x800p60`, `1024x768p60`, `800x600p60` (D133). Saving `edid_profile` re-sends the EDID so the source re-detects (D45). GET also returns `edid_active` and `edid_choices` `[{value, label, aspect?}]` (`aspect` like `5:4` for every fixed mode) and `board_limit {max_bitrate_kbps, max_fps, max_fps_1080, lifted}`. `beyond_board_limit: true` asks `video.board_limit` (409, kept, checked before anything is written), `false` goes back within the board's limits |
 | `POST /api/input/rescan`, `/api/input/restart` | admin | HDMI rescan / pipeline restart |
-| `GET /api/wifi`, `POST /api/wifi/scan\|connect\|forget`, `POST /api/hotspot[/start\|/stop]` | admin | Wi-Fi and setup hotspot. `GET /api/wifi` also reports `wifi_present`, `hotspot_available` and, when it isn't, `hotspot_unavailable` (the reason: no Wi-Fi interface, or no access-point mode; D70). `POST /api/hotspot/start` fails with that reason. `POST /api/wifi/connect {ssid, password?, hidden?}`: `hidden: true` joins a network that doesn't broadcast its name. `POST /api/hotspot {ssid?, password?, reset_ssid?}`: an empty `ssid` or `password` keeps the saved one; `reset_ssid: true` drops the saved name, so the default is used again |
+| `GET /api/wifi`, `POST /api/wifi/scan\|connect\|forget`, `POST /api/hotspot[/start\|/stop]` | admin | Wi-Fi and setup hotspot. `GET /api/wifi` also reports `wifi_present`, `hotspot_available` and, when it is not, `hotspot_unavailable` (the reason: no Wi-Fi interface, or no access-point mode, D70). `POST /api/hotspot/start` fails with that reason. `POST /api/wifi/connect {ssid, password?, hidden?}`: `hidden: true` joins a network that does not broadcast its name. `POST /api/hotspot {ssid?, password?, reset_ssid?}`: an empty `ssid` or `password` keeps the saved one. `reset_ssid: true` drops the saved name, so the default is used again |
 | `GET /api/ssh/users`, `GET /api/ssh/keys?user=` | admin | Linux users and keys (read) |
-| `POST /api/ssh/keys`, `/api/ssh/keys/delete`, `GET /api/ssh/keys/download`, `POST /api/ssh/keygen`, `POST /api/ssh/settings` | **elev** | SSH management. `keygen {user, key_type?: ed25519 (default) \| ecdsa-p256 \| ecdsa-p384 \| rsa-3072 \| rsa-4096, passphrase?, comment?, authorize}` → `{private_key, public_key, fingerprint, file_name, encrypted}`; generated in RAM, private key returned once; the passphrase is applied in-process (never on a command line), never stored or logged |
+| `POST /api/ssh/keys`, `/api/ssh/keys/delete`, `GET /api/ssh/keys/download`, `POST /api/ssh/keygen`, `POST /api/ssh/settings` | **elev** | SSH management. `keygen {user, key_type?: ed25519 (default) \| ecdsa-p256 \| ecdsa-p384 \| rsa-3072 \| rsa-4096, passphrase?, comment?, authorize}` → `{private_key, public_key, fingerprint, file_name, encrypted}`. Generated in RAM, private key returned once. The passphrase is applied in-process (never on a command line), never stored or logged |
 | `POST /api/linux-users`, `/delete`, `/password` | **elev** | Linux accounts |
 | `GET /api/files/list?path=` | admin | Directory listing |
-| `GET /api/files/download?path=`, `POST /api/files/upload?path=&overwrite=` (raw body + `Content-Length`), `POST /api/files/mkdir\|rename\|delete` | **elev** | File manager (whole filesystem, as root). `mkdir` takes `{path}` or `{path, name}`: `name` is one folder name (trimmed; no `/`, not `.` or `..`) joined to `path` |
-| `GET /api/files/view?path=` | **elev**, files.read | Show a file (item 9): the same path rules as a download (absolute, no `.`/`..`, TapKVM's own data sealed, a link resolved before it is checked), answered inline with byte ranges as for `/api/recording/view`; the type comes from the extension (text, png/jpeg/gif/webp, pdf, mkv/webm/mp4), web pages and SVG only ever as `text/plain`, other files as an attachment. Every answer has `X-Content-Type-Options: nosniff` and `Content-Security-Policy: sandbox; default-src 'none'; …; frame-ancestors 'self'`. Audited `file.view` |
+| `GET /api/files/download?path=`, `POST /api/files/upload?path=&overwrite=` (raw body + `Content-Length`), `POST /api/files/mkdir\|rename\|delete` | **elev** | File manager (whole filesystem, as root). `mkdir` takes `{path}` or `{path, name}`: `name` is one folder name (trimmed, no `/`, not `.` or `..`) joined to `path` |
+| `GET /api/files/view?path=` | **elev**, files.read | Show a file (item 9): the same path rules as a download (absolute, no `.`/`..`, TapKVM's own data sealed, a link resolved before it is checked), answered inline with byte ranges as for `/api/recording/view`. The type comes from the extension (text, png/jpeg/gif/webp, pdf, mkv/webm/mp4), web pages and SVG only ever as `text/plain`, other files as an attachment. Every answer has `X-Content-Type-Options: nosniff` and `Content-Security-Policy: sandbox; default-src 'none'; …; frame-ancestors 'self'`. Audited `file.view` |
 | `GET /api/backups` | settings.view | The backup list (D107): `{dir, backups: [{name, size, created, kind: manual\|scheduled, version, encrypted, recovery, this_device, damaged?}], running, recovery_set, cipher, aes_hw, max_age_days, schedule…}` |
-| `POST /api/backups` | **elev** | Make a backup by hand, in the background (`{started}`); listed when done, kept until deleted |
+| `POST /api/backups` | **elev** | Make a backup by hand, in the background (`{started}`). Listed when done, kept until deleted |
 | `GET /api/backups/download?name=`, `POST /api/backups/delete {name}` | **elev** | One backup from the list, by name only |
-| `POST /api/backups/restore {name, passphrase?}` | **elev** | **Prepare** a restore (D108): decrypted, unpacked and checked on the data disk, nothing changed → `{token, report: {version, created, kind, host, board, os, encrypted, entries, hostname, linux_accounts, wifi_profiles, kept_settings: [{key, backup, kept}], warnings}, fresh_install, default_identity}`. The passphrase is needed only for a backup made on another device |
-| `POST /api/backups/restore/apply {token, identity: keep\|backup}` | **elev** | Apply a prepared restore (within an hour). `keep`: this device's accounts, second factors, Linux accounts and hostname stay; `backup`: the backup's. Always: every session ends and every paired app is revoked. The service restarts; if it isn't answering within 90 s, everything is put back and `backup.restore_failed` is audited |
-| `POST /api/backups/upload` (raw `.tapkvmbak` body) | **elev** | Add a backup file to the list (D112): stored in the backup folder only if it is an encrypted TapKVM backup with a readable header, named from that header (`…-uploaded.tapkvmbak`, never pruned) → `{name, size, kind: "uploaded", created, version, host}`. The same backup twice, or anything else, is refused. Audited `backup.upload` |
-| `POST /api/backups/recovery {passphrase \| null}` | **elev**, security.manage | Set (12+ characters) or remove the recovery passphrase; Argon2id-derived key kept root-only, never the passphrase |
-| `POST /api/system/restore` (raw `.tapkvmbak` or older `.tar.gz`; header `X-Backup-Passphrase` when needed) | **elev** | Prepare a restore of an uploaded file; same answer as `/api/backups/restore`, then `/api/backups/restore/apply` |
-| `GET /api/update` | system.manage | `{running_version, channel, state, busy, log[], current, previous, keys[]}`: `channel` is how TapKVM was installed (`installer`, `deb`, `rpm`; package-managed installs refuse update packages, D134), installed and previous release, how the last update went, its installer log (lines mentioning a password hidden), trusted signing keys (D89) |
-| `POST /api/update[?risk_ack=]` (raw `.tapkvmpkg` + `Content-Length`) | **elev** | Check (signature, checksums, paths, CPU, version), unpack, keep a database copy and start the update job; `{release, state}`. TapKVM restarts; the job goes back by itself if TapKVM doesn't answer within 2 min. An older package asks `update.downgrade`, a package-managed install `update.package_managed` (409) |
+| `POST /api/backups/restore {name, passphrase?}` | **elev** | **Prepare** a restore (D108). The backup is decrypted, unpacked and checked on the data disk. Nothing is changed. It answers `{token, report: {version, created, kind, host, board, os, encrypted, entries, hostname, linux_accounts, wifi_profiles, kept_settings: [{key, backup, kept}], warnings}, fresh_install, default_identity}`. The passphrase is needed only for a backup made on another device |
+| `POST /api/backups/restore/apply {token, identity: keep\|backup}` | **elev** | Apply a prepared restore (within an hour). `keep`: this device's accounts, second factors, Linux accounts and hostname stay. `backup`: the backup's. Always: every session ends and every paired app is revoked. The service restarts. If it is not answering within 90 s, everything is put back and `backup.restore_failed` is audited |
+| `POST /api/backups/upload` (raw `.tapkvmbak` body) | **elev** | Add a backup file to the list (D112). It is stored in the backup folder only if it is an encrypted TapKVM backup with a readable header. Its name comes from that header (`…-uploaded.tapkvmbak`, never pruned) → `{name, size, kind: "uploaded", created, version, host}`. The same backup twice, or anything else, is refused. Audited `backup.upload` |
+| `POST /api/backups/recovery {passphrase \| null}` | **elev**, security.manage | Set (12+ characters) or remove the recovery passphrase. Argon2id-derived key kept root-only, never the passphrase |
+| `POST /api/system/restore` (raw `.tapkvmbak` or older `.tar.gz`, header `X-Backup-Passphrase` when needed) | **elev** | Prepare a restore of an uploaded file. Same answer as `/api/backups/restore`, then `/api/backups/restore/apply` |
+| `GET /api/update` | system.manage | `{running_version, channel, state, busy, log[], current, previous, keys[]}`: `channel` is how TapKVM was installed (`installer`, `deb`, `rpm`. Package-managed installs refuse update packages, D134), installed and previous release, how the last update went, its installer log (lines mentioning a password hidden), trusted signing keys (D89) |
+| `POST /api/update[?risk_ack=]` (raw `.tapkvmpkg` + `Content-Length`) | **elev** | Check (signature, checksums, paths, CPU, version), unpack, keep a database copy and start the update job. `{release, state}`. TapKVM restarts. The job goes back by itself if TapKVM does not answer within 2 min. An older package asks `update.downgrade`, a package-managed install `update.package_managed` (409) |
 | `POST /api/update/rollback` | **elev** | Go back to the previous release and its database copy (audit entries made since are carried over) |
-| `GET /api/update/github` | settings.view or system.manage | Ask the configured GitHub repository for its newest release (D133): `{repo, latest, running, newer, published, notes_url, package: {name, size}?, installable, reinstallable, checked}` (`reinstallable`: the newest release is the one running and has a package here, D163). 502 with a message when no repository is set or GitHub can't be reached. `GET /api/update` also carries `installs[]` (every version change: `{version, from, at, how}`) and `github: {repo, setting, built_in, auto, last}`: `repo` is the one in use, `setting` what the admin saved (empty = the build's, `off`), `built_in` the build's own (D138) |
-| `POST /api/update/github {risk_ack?, reinstall?}` | **elev** | Download the newest release's package for this device and install it like an upload (same checks; a package-managed install asks `update.package_managed`); `{release, package, state}`; audited `update.github`. With `reinstall: true` (D163) it installs the release that runs again, audited `update.github.reinstall`; refused when a newer release is out (update instead) and never an older one |
-| `POST /api/update/github/settings` `{repo, auto}` | **elev** | The repository (`owner/name`; empty = the one the build names, D138; `off` = none) and whether the update check job installs by itself; audited |
-| `GET /api/system/diagnostics` | admin | Diagnostics bundle (.tar.gz); includes `hardware.json`, the full hardware inventory (D122) |
+| `GET /api/update/github` | settings.view or system.manage | Ask the configured GitHub repository for its newest release (D133): `{repo, latest, running, newer, published, notes_url, package: {name, size}?, installable, reinstallable, checked}` (`reinstallable`: the newest release is the one running and has a package here, D163). 502 with a message when no repository is set or GitHub cannot be reached. `GET /api/update` also carries `installs[]` (every version change: `{version, from, at, how}`) and `github: {repo, setting, built_in, auto, last}`: `repo` is the one in use, `setting` what the admin saved (empty = the build's, `off`), `built_in` the build's own (D138) |
+| `POST /api/update/github {risk_ack?, reinstall?}` | **elev** | Download the newest release's package for this device and install it like an upload (same checks, a package-managed install asks `update.package_managed`). `{release, package, state}`. Audited `update.github`. With `reinstall: true` (D163) it installs the release that runs again, audited `update.github.reinstall`. Refused when a newer release is out (update instead) and never an older one |
+| `POST /api/update/github/settings` `{repo, auto}` | **elev** | The repository (`owner/name`, empty = the one the build names (D138), `off` = none) and whether the update check job installs by itself. Audited |
+| `GET /api/system/diagnostics` | admin | Diagnostics bundle (.tar.gz). Includes `hardware.json`, the full hardware inventory (D122) |
 | `POST /api/system/flush` | admin | Write the RAM DB to the system disk now (verified) |
-| `POST /api/system/reboot\|restart {risk_ack?}` | **elev** | Power actions. Everything only in memory is saved to the system disk first; if that save fails: 409 `reboot.unsaved` (asked every time) |
-| `POST /api/backup/schedule {schedule: off\|daily\|weekly, dir, keep}` | **elev** | Scheduled backups via netd into `dir` (USB recommended); returns the backup status. A folder on a network share or USB drive that isn't mounted is refused (400 "`<name>` is not mounted"), as is a share not in the share list |
+| `POST /api/system/reboot\|restart {risk_ack?}` | **elev** | Power actions. Everything only in memory is saved to the system disk first. If that save fails: 409 `reboot.unsaved` (asked every time) |
+| `POST /api/backup/schedule {schedule: off\|daily\|weekly, dir, keep}` | **elev** | Scheduled backups through netd into `dir` (USB recommended). Returns the backup status. A folder on a network share or USB drive that is not mounted is refused (400 "`<name>` is not mounted"), as is a share not in the share list |
 | `POST /api/backup/run` | admin | One scheduled backup now (waits for it) → `{name, path, size, kind, removed}` |
-| `GET /api/alerts`, `POST /api/alerts {…}` | admin / **elev** | Alert destinations (`webhook_url, ntfy_url, smtp_url, smtp_user, smtp_password, email_from, email_to, min_level`) and `syslog_target, syslog_min_level`. The SMTP password is never returned (`smtp_password_set`); an empty `smtp_password` keeps it, `clear_smtp_password: true` removes it. `email_to` is stored with each address once. A new `http://` webhook/ntfy URL or a new `syslog_target` asks `forward.cleartext` (409, `risk_ack`) |
+| `GET /api/alerts`, `POST /api/alerts {…}` | admin / **elev** | Alert destinations (`webhook_url, ntfy_url, smtp_url, smtp_user, smtp_password, email_from, email_to, min_level`) and `syslog_target, syslog_min_level`. The SMTP password is never returned (`smtp_password_set`). An empty `smtp_password` keeps it, `clear_smtp_password: true` removes it. `email_to` is stored with each address once. A new `http://` webhook/ntfy URL or a new `syslog_target` asks `forward.cleartext` (409, `risk_ack`) |
 | `POST /api/alerts/test` | admin | Send a test alert → `{results: [{channel, ok, error}]}` |
 | `GET /api/recording` | admin | `{status, dir, dir_ok, dir_error, ram_dir, files: [{name, size, modified}]}` |
-| `POST /api/recording/start {dir?, max_minutes?, segment_minutes?, ram_limit_mb?, risk_ack?}`, `POST /api/recording/stop` | admin (recording.manage) | Server-side recording to Matroska. A folder on a network share or USB drive that isn't mounted is refused first (400 "`<name>` is not mounted"; never the wear question), as is a share not in the share list. A folder on an SD card, eMMC or unknown system disk asks first (409 `recording.wear`, once per folder; nothing is created before the answer); `ram_limit_mb` above 100 (at most half the memory) asks `recording.ram_cap`. Both answer `{ok, active}`: the state after the request (start: `true`, stop: `false`) |
+| `POST /api/recording/start {dir?, max_minutes?, segment_minutes?, ram_limit_mb?, risk_ack?}`, `POST /api/recording/stop` | admin (recording.manage) | Server-side recording to Matroska. A folder on a network share or USB drive that is not mounted is refused first (400 "`<name>` is not mounted", never the wear question). A share that is not in the share list is also refused. A folder on an SD card, eMMC or unknown system disk asks first (409 `recording.wear`, once per folder. Nothing is created before the answer). `ram_limit_mb` above 100 (at most half the memory) asks `recording.ram_cap`. Both answer `{ok, active}`: the state after the request (start: `true`, stop: `false`) |
 | `GET /api/capabilities` | dashboard.view | The probed hardware: `{usb, capture, encoder, audio, hotspot}`, each `{present, reason}` (above) |
 | `GET /api/risk` | settings.view | The kept accepted risks: `{accepted: [{code, title, target, by, at, reason}]}` |
-| `POST /api/risk/reset {code, target?}` | **elev**, settings.manage | Forget one: the action asks again next time; audited `risk.reset` |
+| `POST /api/risk/reset {code, target?}` | **elev**, settings.manage | Forget one: the action asks again next time. Audited `risk.reset` |
 | `GET /api/recording/download?name=`, `POST /api/recording/delete {name}` | admin | Recorded files |
-| `GET /api/recording/view?name=` | recording.manage | A recording inline (`video/x-matroska`) for the browser's player, also while it is written: one `Range: bytes=…` → 206 with `Content-Range`, past the end → 416 `Content-Range: bytes */<size>`; open-ended ranges come in parts of at most 8 MiB. Audited `recording.view` |
+| `GET /api/recording/view?name=` | recording.manage | A recording inline (`video/x-matroska`) for the browser's player, also while it is written: one `Range: bytes=…` → 206 with `Content-Range`, past the end → 416 `Content-Range: bytes */<size>`. Open-ended ranges come in parts of at most 8 MiB. Audited `recording.view` |
 | `GET /metrics` | metrics token or admin | Prometheus text (format 0.0.4) |
 | `POST /api/metrics/token {disable?}` | **elev** | New scrape token (shown once) or disable token access |
-| `POST /api/system/tls {cert_pem, key_pem}`, `POST /api/system/tls/self-signed` | **elev** | Use your own certificate / go back to the self-signed one; the server restarts. Pinned clients must trust it again |
+| `POST /api/system/tls {cert_pem, key_pem}`, `POST /api/system/tls/self-signed` | **elev** | Use your own certificate / go back to the self-signed one. The server restarts. Pinned clients must trust it again |
 | `GET /api/clock` | admin | `{status: {now, now_ms, synced, trusted, implausible, last_fix, warning}, https_enabled, https_sources, ntp_servers, browser_fix, last_good}` |
 | `POST /api/clock/settings {https_enabled?, https_sources?, ntp_servers?, browser_fix?}` | **elev** | Time sources (D40) |
-| `POST /api/clock/set {client_time_ms}` | **elev** | Set the clock from the browser; refused while NTP-synchronised |
+| `POST /api/clock/set {client_time_ms}` | **elev** | Set the clock from the browser. Refused while NTP-synchronised |
 | `POST /api/clock/sync` | admin | Refresh NTP servers (DHCP/gateway/extra) and try HTTPS time once |
 | `GET /api/client/update?platform=&version=` | any | `{available, version?, size?, sha256?, url?}` for a newer published client build |
-| `GET /api/client/download/{platform}` | any | The build (octet-stream). Platforms: `<os>-<arch>`, os `linux\|macos\|windows`, arch `x86_64\|aarch64\|armv6\|armv7\|riscv64\|arm` (macOS builds are `macos-aarch64` only, D147; `universal` was accepted before 1.0.15); an ARMv7 client may get the ARMv6 build, a client that sends `arm` always gets ARMv6. Clients of 1.0.14 and older may add `-headless`: the box still accepts it and serves an uploaded build, but no release has one since 1.0.15 (D144), so the box fetches none for it |
+| `GET /api/client/download/{platform}` | any | The build (octet-stream). Builds for macOS are `macos-aarch64` only (D147). `universal` was accepted before 1.0.15. An ARMv7 client may get the ARMv6 build, and a client that sends `arm` always gets ARMv6. Clients of 1.0.14 and older may add `-headless`. The box still accepts it and serves an uploaded build. But no release has one since 1.0.15 (D144), so the box fetches none for it. Platforms: `<os>-<arch>`, os `linux\|macos\|windows`, arch `x86_64\|aarch64\|armv6\|armv7\|riscv64\|arm` |
 | `GET /api/client/builds` | admin | Published builds in `<data_dir>/clients/` |
 | `GET /api/ha` | admin | Home Assistant (D43): `{rtsp_enabled, rtsp_port, rtsp_allow_public, mqtt_enabled, mqtt_host, mqtt_port, mqtt_user, mqtt_password_set, mqtt_prefix, allow_control, rtsp_url, rtsp_status, mqtt_status, node_id, logins: [{id, label, username, created, last_used, last_ip, streaming}]}` |
-| `POST /api/ha {…}` | **elev** | Change any of the settings above (`mqtt_password` is write-only; empty keeps it, `clear_mqtt_password: true` removes it) |
-| `POST /api/ha/logins {label}` | **elev** | New stream-only login → `{id, username, password, rtsp_url, rtsp_url_with_login}`; the password is shown once |
-| `DELETE /api/ha/logins/{id}` | admin | Revoke a login; its live streams end → `{streams_ended}` |
+| `POST /api/ha {…}` | **elev** | Change any of the settings above (`mqtt_password` is write-only, empty keeps it, `clear_mqtt_password: true` removes it) |
+| `POST /api/ha/logins {label}` | **elev** | New stream-only login → `{id, username, password, rtsp_url, rtsp_url_with_login}`. The password is shown once |
+| `DELETE /api/ha/logins/{id}` | admin | Revoke a login. Its live streams end → `{streams_ended}` |
 | `GET /api/kvm` | admin | Remote keyboard/mouse (D44): `{enabled, mouse_mode, rel_step, rel_scale, usb_speed, usb_power, usb_ma, adapter, serial_port, serial_baud, adapters: [{id, label, serial, default_baud}], ports: [serial devices present], bauds, adapter_info: null \| {ok, description, usb_connected} \| {ok: false, error}, available, note, usb_state, controller}` |
-| `POST /api/kvm` | elevated | Change `enabled`, `mouse_mode` (`absolute`/`relative`), `rel_step` (1–127), `rel_scale` (0.1–10), `usb_speed` (`full`/`high`/`super`), `usb_power` (`self`/`bus`), `usb_ma` (2–900, capped at 500 below super speed; default 500 with `bus`, else 100); re-creates the USB gadget when on/off, the mouse type, speed, power or current changes. External adapter (D72): `jiggle_secs` (0–3600: keep-awake mouse movement while nobody controls, 0 = off, D77); `media` (true/false: add the virtual-media drive, D74); `layout` (`us`/`uk`/`de`/`fr`/`es`/`it`) and `type_delay_ms` (0–200) for typed text (D73; `GET` also lists `layouts: [{id, name, missing}]`); `adapter` (`gadget`/`ch9329`/`bridge`), `serial_port` (a tty under `/dev`, or empty), `serial_baud` (9600/19200/38400/57600/115200); a serial adapter removes the gadget and the root helper hands that port to the server. `null` for `rel_step`, `rel_scale`, `usb_ma`, `type_delay_ms` or `jiggle_secs` puts the default back (audited as `…=default`) → settings + `gadget` (or `gadget.error`) |
+| `POST /api/kvm` | elevated | Change `enabled`, `mouse_mode` (`absolute`/`relative`), `rel_step` (1–127), `rel_scale` (0.1–10), `usb_speed` (`full`/`high`/`super`), `usb_power` (`self`/`bus`), `usb_ma` (2–900, capped at 500 below super speed, default 500 with `bus`, else 100). Re-creates the USB gadget when on/off, the mouse type, speed, power or current changes. External adapter (D72): `jiggle_secs` (0–3600: keep-awake mouse movement while nobody controls, 0 = off, D77). `media` (true/false: add the virtual-media drive, D74). `layout` (`us`/`uk`/`de`/`fr`/`es`/`it`) and `type_delay_ms` (0–200) for typed text (D73, `GET` also lists `layouts: [{id, name, missing}]`). `adapter` (`gadget`/`ch9329`/`bridge`), `serial_port` (a tty under `/dev`, or empty), `serial_baud` (9600/19200/38400/57600/115200). A serial adapter removes the gadget and the root helper hands that port to the server. `null` for `rel_step`, `rel_scale`, `usb_ma`, `type_delay_ms` or `jiggle_secs` puts the default back (audited as `…=default`) → settings + `gadget` (or `gadget.error`) |
 | `GET /api/console` | settings.view | Serial console of the source (D76): `{enabled, port, baud, ready, note, in_use, ports, bauds}` |
 | `POST /api/console` | elevated (security.manage) | `{enabled, port, baud?}` |
 | `POST /api/console/token` | elevated (console.use) | `{token}`: single use, 60 s |
-| `GET /api/console/ws` | token | WebSocket. First message `{"token": …}`. Then binary = bytes both ways; browser text `{"break":true}` sends a serial BREAK; server text `{"closed": reason}` at the end |
+| `GET /api/console/ws` | token | WebSocket. First message `{"token": …}`. Then binary = bytes both ways. Browser text `{"break":true}` sends a serial BREAK. Server text `{"closed": reason}` at the end |
 | `GET /api/power` | power.control | Power control (D75): `{state: "on"\|"off"\|"unknown", actions: [{id, label, available, disruptive}], can_edit, wol_mac, wol_broadcast, gpio_chip, chips, button_chip, reset_chip, led_chip, led_bias, button_line, reset_line, led_line, button_active_low, led_active_low, press_ms, long_ms, board_defaults: {board, button, reset, led: {chip, line, pin}\|null, serial: {uart, pins, note}\|null}}`. Chips may be labels (D134) |
-| `POST /api/power` | elevated (security.manage) | Change those settings; `null` or `""` clears one. The three lines (chip and line) must differ |
+| `POST /api/power` | elevated (security.manage) | Change those settings. `null` or `""` clears one. The three lines (chip and line) must differ |
 | `GET /api/power/gpio` | security.manage | The board's GPIO chips and lines through the root helper (D134): `{chips: [{chip, label, count, lines: [{line, name, used, consumer}]}], board_defaults}` |
 | `POST /api/power/test-led` | security.manage | Read a power-LED line before saving it (D134): `{chip, line, active_low, bias}` → `{active}`. Drives nothing |
-| `GET /api/firewall` | security.manage | Firewall (D84): `{available, backend: "nftables"\|"iptables"\|null, active, enabled, auto: [rule], custom: [rule], ssh_port, pending_secs, confirm_secs, other: [name]}`; a rule is `{port, proto: "tcp"\|"udp", from, note}`; `note` is at most 48 letters, digits, spaces and `._-:/`, anything else is refused (400 `note: …`), never rewritten |
+| `GET /api/firewall` | security.manage | Firewall (D84): `{available, backend: "nftables"\|"iptables"\|null, active, enabled, auto: [rule], custom: [rule], ssh_port, pending_secs, confirm_secs, other: [name]}`. A rule is `{port, proto: "tcp"\|"udp", from, note}`. `note` is at most 48 letters, digits, spaces and `._-:/`, anything else is refused (400 `note: …`), never rewritten |
 | `POST /api/firewall` | elevated (security.manage) | `{enabled, rules: [rule]}`: applied at once, **undone after `confirm_secs`** unless confirmed |
 | `POST /api/firewall/confirm` | security.manage | Keep the waiting change (the caller proves it can still reach the device) → `{confirmed, enabled}` |
-| `GET /api/tunnel` | settings.view or security.manage | Remote access through Cloudflare (D159): `{enabled, host, helper: {available, configured, running, connected, version, log}}`; the token is never returned |
-| `POST /api/tunnel` | elevated (security.manage) | `{enabled: true, host, token}` turns it on (the root helper installs cloudflared if needed, writes the token, starts the tunnel): answered 202 `{task}` at once, the outcome is the bell item's and the audit entry's (D161); a second request while it runs gets the same task; `{enabled: false}` stops it and deletes the token. The hostname must be a plain hostname (`kvm.example.com`); the token is checked by the helper and never stored by the server or written to the audit trail |
-| `GET /api/notices` | any admin page sign-in | The bell (D161): `{items, unread}`; each item `{id, kind: task\|alert, actor, title, link, state: running\|ok\|failed\|warn\|error, step, progress, result, count, created, updated, finished, read}`, newest first. An item is listed to its starter and to whoever holds the permission it needs, as their permissions are now; dismissed ones are left out. `GET /api/status` carries `notices: {unread}` |
-| `POST /api/notices/read` `{ids \| all}` | any admin page sign-in | Mark items read for the caller; an item the caller may not see is 404 |
+| `GET /api/tunnel` | settings.view or security.manage | Remote access through Cloudflare (D159): `{enabled, host, helper: {available, configured, running, connected, version, log}}`. The token is never returned |
+| `POST /api/tunnel` | elevated (security.manage) | `{enabled: true, host, token}` turns it on (the root helper installs cloudflared if needed, writes the token, starts the tunnel): answered 202 `{task}` at once, the outcome is the bell item's and the audit entry's (D161). A second request while it runs gets the same task. `{enabled: false}` stops it and deletes the token. The hostname must be a plain hostname (`kvm.example.com`). The token is checked by the helper and never stored by the server or written to the audit trail |
+| `GET /api/notices` | any admin page sign-in | The bell (D161): `{items, unread}`. Each item `{id, kind: task\|alert, actor, title, link, state: running\|ok\|failed\|warn\|error, step, progress, result, count, created, updated, finished, read}`, newest first. An item is listed to its starter and to whoever holds the permission it needs, as their permissions are now. Dismissed ones are left out. `GET /api/status` carries `notices: {unread}` |
+| `POST /api/notices/read` `{ids \| all}` | any admin page sign-in | Mark items read for the caller. An item the caller may not see is 404 |
 | `POST /api/notices/dismiss` `{ids \| all}` | any admin page sign-in | Hide items for the caller only |
 | `POST /api/tunnel/update` | elevated (security.manage) | Update cloudflared now (as the daily job `tunnel_update`) |
 | `POST /api/power/action` | power.control | `{action: "wake"\|"press"\|"force_off"\|"reset"}` → `{ok, message}`. `force_off` and `reset` need elevation |
@@ -368,10 +382,10 @@ keyboard/mouse gadget on without a USB device controller).
 | `POST /api/kvm/media/eject` | kvm.media | Empty the drive |
 | `POST /api/kvm/media/upload?name=&overwrite=` | elevated | Body = the image file (`Content-Length` required). `.iso`/`.img` only → `{uploaded, bytes}` |
 | `DELETE /api/kvm/media/images/{name}` | elevated | Delete an image (not the one in the drive) |
-| `GET /api/kvm/macros` | kvm.control | `{macros: [{name, script?}], can_edit, layout}`; `script` only for those who may change them (`security.manage`) |
-| `POST /api/kvm/macros` | elevated | `{name, script}`: add or replace a macro (D73). Lines: a key or combination, `type <text>`, `wait <ms>`. 400 with the line number if it doesn't parse in the source's layout |
+| `GET /api/kvm/macros` | kvm.control | `{macros: [{name, script?}], can_edit, layout}`. `script` only for those who may change them (`security.manage`) |
+| `POST /api/kvm/macros` | elevated | `{name, script}`: add or replace a macro (D73). Lines: a key or combination, `type <text>`, `wait <ms>`. 400 with the line number if it does not parse in the source's layout |
 | `DELETE /api/kvm/macros/{name}` | elevated | Delete a macro |
-| `POST /api/kvm/test` | elevated | Ask the keyboard/mouse device whether it is there (sends the source no input). Serial adapter → `{ok, description, usb_connected, adapter, serial_port}` or `{ok: false, error, …}`; the board's own port → `{ok, usb_state, adapter: "gadget"}` |
+| `POST /api/kvm/test` | elevated | Ask the keyboard/mouse device whether it is there (sends the source no input). Serial adapter → `{ok, description, usb_connected, adapter, serial_port}` or `{ok: false, error, …}`. The board's own port → `{ok, usb_state, adapter: "gadget"}` |
 | `POST /api/kvm/release` | admin | End whoever is controlling → `{released}` |
 
 ## 5. Home Assistant (D43)
@@ -380,15 +394,15 @@ Both parts are off by default and configured in Settings → Integrations → Ho
 
 **Camera: RTSP 1.0** on `rtsp://<box>:8554/stream` (port configurable, ≥ 1024):
 - Methods: `OPTIONS` (no login), `DESCRIBE`, `SETUP`, `PLAY`, `GET_PARAMETER`/`SET_PARAMETER` (keep-alive), `TEARDOWN`.
-- Login: HTTP **Digest** (MD5, with or without `qop=auth`) against a Home Assistant login; realm `TapKVM`; stateless nonces valid 5 min (`stale=TRUE` after). No Basic auth. Wrong logins count against the per-IP limit (20 / 10 min, then `403`).
-- Transport: **TCP interleaved** (`RTP/AVP/TCP;interleaved=a-b`, recommended) or **UDP unicast** (`RTP/AVP;unicast;client_port=a-b`; RTP/RTCP go only to the RTSP peer's IP, `destination=` is ignored; a UDP client must send RTCP or RTSP keep-alives at least every 90 s). Multicast gets `461`. When a Transport header lists several options, the first supported one wins.
-- Tracks: `trackID=0` H.264 (PT 96, RFC 6184, packetization-mode 1, FU-A above 1400 bytes, SPS/PPS in the SDP and in-band); `trackID=1` Opus (PT 97, RFC 7587, `opus/48000/2`), present when audio is enabled. RTCP sender reports every 5 s for A/V sync.
-- Only home-network/VPN addresses (RFC 1918, 100.64/10, link-local, ULA, loopback) unless public addresses are allowed; at most 4 connections; each counts as a viewer.
+- Login: HTTP **Digest** (MD5, with or without `qop=auth`) against a Home Assistant login. Realm `TapKVM`. Stateless nonces valid 5 min (`stale=TRUE` after). No Basic auth. Wrong logins count against the per-IP limit (20 / 10 min, then `403`).
+- Transport: **TCP interleaved** (`RTP/AVP/TCP;interleaved=a-b`, recommended) or **UDP unicast** (`RTP/AVP;unicast;client_port=a-b`. RTP/RTCP go only to the RTSP peer's IP and `destination=` is ignored. A UDP client must send RTCP or RTSP keep-alives at least every 90 s). Multicast gets `461`. When a Transport header lists several options, the first supported one wins.
+- Tracks: `trackID=0` H.264 (PT 96, RFC 6184, packetization-mode 1, FU-A above 1400 bytes, SPS/PPS in the SDP and in-band). `trackID=1` Opus (PT 97, RFC 7587, `opus/48000/2`), present when audio is enabled. RTCP sender reports every 5 s for A/V sync.
+- Only home-network/VPN addresses (RFC 1918, 100.64/10, link-local, ULA, loopback) unless public addresses are allowed. At most 4 connections. Each counts as a viewer.
 
 **Status card: MQTT 3.1.1** to the configured broker (plain TCP, user/password), Home Assistant discovery under `<prefix>` (default `homeassistant`):
 - Device `tapkvm_<10 hex>` (random, kept in the DB). Discovery: `<prefix>/<sensor|binary_sensor|switch|button>/<id>/<object>/config` (retained).
-- `tapkvm/<id>/availability`: `online` / `offline` (retained; last will `offline`).
+- `tapkvm/<id>/availability`: `online` / `offline` (retained, last will `offline`).
 - `tapkvm/<id>/state` (retained, every 30 s and within 2 s of a change): `{signal, input, resolution, viewers, audio, temperature, power_problem, power_flags, wifi_dbm, recording}`.
-- Commands (only with "Allow control"): `tapkvm/<id>/recording/set` `ON`/`OFF`, `tapkvm/<id>/rescan/press` `PRESS`. Audited as actor `homeassistant`; refused commands are audited too.
+- Commands (only with "Allow control"): `tapkvm/<id>/recording/set` `ON`/`OFF`, `tapkvm/<id>/rescan/press` `PRESS`. Audited as actor `homeassistant`. Refused commands are audited too.
 
 The plain-HTTP port (80) only redirects to HTTPS. On the setup hotspot (10.42.0.0/24) it serves the Wi-Fi setup page: `GET /` (with `/app.css`, `/setup.js` and the shared `/ui.js` and `/pure.js`), `GET /api/setup/status`, `POST /api/setup/scan`, `POST /api/setup/connect {ssid,password}`. `GET /api/setup/status` answers only `{networks: [{ssid, signal, security}], last_error, connecting, mode, server_name}` (no saved networks, addresses or events: the page has no sign-in). After Connect the page asks for it every 5 s and shows `last_error` and the form again when the join failed.

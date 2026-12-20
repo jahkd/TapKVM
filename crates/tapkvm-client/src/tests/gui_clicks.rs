@@ -365,7 +365,7 @@ fn the_control_menu_while_watching_and_while_controlling() {
     // The mouse type: only with the permission, and asked first.
     assert!(w.peek(&mut a, "Control", &["Mouse type"]).has("Your account may not change it"));
     a.shared.lock().unwrap().tune.as_mut().unwrap().may_mouse = true;
-    w.menu(&mut a, "Control", &["Mouse type", "Relative (like a plugged-in mouse; DVRs need it)"]);
+    w.menu(&mut a, "Control", &["Mouse type", "Relative (like a plugged-in mouse, for DVRs)"]);
     assert!(matches!(&a.dialog, Some(Dialog::Confirm { then: Pending::Do(Action::MouseMode("relative")), .. })));
     a.dialog = None;
     kvm(&a, |k| k.mode = "relative".into());
@@ -1220,7 +1220,7 @@ fn a_servers_internet_address_is_set_by_hand() {
     a.open_server_settings(&address);
     w.click(&mut a, "Show");
     let p = w.frames(&mut a, 2);
-    assert!(!p.all().contains("kvm.example.com") && p.has("Saved; type a new one to replace it"), "{}", p.all());
+    assert!(!p.all().contains("kvm.example.com") && p.has("Saved. Type a new one to replace it."), "{}", p.all());
     w.click(&mut a, "Save");
     assert_eq!(a.cfg.servers[0].tunnel.as_deref(), Some("kvm.example.com"), "kept");
 }

@@ -354,7 +354,7 @@ pub async fn run(app: Arc<App>) {
                 });
             }
             Err(e) => {
-                warn!("Home Assistant MQTT ({broker}): {e}; retrying in {}s", backoff.as_secs());
+                warn!("Home Assistant MQTT ({broker}): {e}. Trying again in {}s", backoff.as_secs());
                 set_status(&app, |m| {
                     m.connected = false;
                     m.broker = Some(broker.clone());

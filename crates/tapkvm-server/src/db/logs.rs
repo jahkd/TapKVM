@@ -125,7 +125,7 @@ impl Db {
             "system",
             "",
             "db.restored",
-            &format!("the database was replaced by an older copy; {} later audit entries carried over", rows.len()),
+            &format!("the database was replaced by an older copy, {} later audit entries carried over", rows.len()),
             "ok",
         )?;
         Ok(rows.len())

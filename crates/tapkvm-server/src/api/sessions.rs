@@ -192,7 +192,7 @@ pub(crate) async fn totp_enable(State(app): St, h: HeaderMap, m: Method, Connect
     let (s, _) = own(&app, &h, &m, true)?;
     let key = format!("totp-enable:{}", s.user_id);
     if !app.login_user.allowed(&key) {
-        return Err(ApiErr(StatusCode::TOO_MANY_REQUESTS, "too many wrong codes; try again in 10 minutes".into(), None, None));
+        return Err(ApiErr(StatusCode::TOO_MANY_REQUESTS, "too many wrong codes. Try again in 10 minutes".into(), None, None));
     }
     let secret =
         app.sessions.totp_pending(s.user_id).ok_or_else(|| ApiErr::bad("start the TOTP setup first (it expires after 10 minutes)"))?;
@@ -232,7 +232,7 @@ pub(crate) async fn totp_disable(State(app): St, h: HeaderMap, m: Method, Connec
     let ip = ip_of(&addr);
     if app.setting_bool("auth.require_totp", false) && crate::perm::admin_capable(&s.perms) {
         audit(&app, &s.username, &ip, "totp.disable", &s.username, "refused: required for this account (auth.require_totp)");
-        return Err(ApiErr::forbidden("this device requires an authenticator for your account; it can't be turned off"));
+        return Err(ApiErr::forbidden("this device needs an authenticator for your account, so you cannot turn it off"));
     }
     if let Err(e) = check_totp_inner(&app, s.user_id, &b.code, &ip, unix_now() as u64, true) {
         audit(&app, &s.username, &ip, "totp.disable", &s.username, "failed: wrong code");

@@ -346,7 +346,7 @@ pub async fn off() -> Res {
         let _ = std::fs::remove_file(host::path(f));
     }
     let _ = sh("systemctl", &["daemon-reload"], 60).await;
-    Ok(json!({ "message": "remote access is off; the token is deleted" }))
+    Ok(json!({ "message": "remote access is off and the token is deleted" }))
 }
 
 /// What the admin page shows: running, connected, the version, the last log lines.

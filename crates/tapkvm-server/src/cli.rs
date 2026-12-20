@@ -220,7 +220,7 @@ fn save_staged(p: &std::path::Path, v: &[(String, Option<String>)]) -> anyhow::R
     #[cfg(unix)]
     o.mode(0o600);
     o.open(p)
-        .map_err(|e| anyhow::anyhow!("can't write {}: {e} (run with sudo)", p.display()))?
+        .map_err(|e| anyhow::anyhow!("cannot write {}: {e} (run with sudo)", p.display()))?
         .write_all(serde_json::to_string(v)?.as_bytes())?;
     Ok(())
 }
@@ -271,7 +271,7 @@ async fn config_cli(cfg: &Config, sock: std::path::PathBuf, offline: bool, json:
                 return commit(cfg, &sock, offline, json, &sp, staged).await;
             }
             save_staged(&sp, &staged)?;
-            println!("staged {} change(s); `tapkvm-server admin config commit` applies them", assignments.len());
+            println!("staged {} change(s). `tapkvm-server admin config commit` applies them", assignments.len());
         }
         ConfigCmd::Delete { key } => {
             crate::config_schema::find(&key).ok_or_else(|| anyhow::anyhow!("unknown or read-only setting {key}"))?;
@@ -317,7 +317,7 @@ async fn config_cli(cfg: &Config, sock: std::path::PathBuf, offline: bool, json:
                 n += 1;
             }
             save_staged(&sp, &staged)?;
-            println!("staged {n} change(s) from {file}; review with `config changes`, apply with `config commit`");
+            println!("staged {n} change(s) from {file}. Review them with `config changes` and apply them with `config commit`");
         }
     }
     Ok(())
@@ -668,7 +668,7 @@ async fn terminal_cli(cfg: &Config, sock: &std::path::Path, offline: bool, json:
     };
     let note = Ctl::AuditNote { action: "terminal.policy".into(), target: what, result: "ok".into() };
     if exec(cfg, sock, offline, true, note).await.is_err() {
-        eprintln!("(the server isn't running: the change is in {}, but not in the audit trail)", path.display());
+        eprintln!("(the server is not running: the change is in {}, but not in the audit trail)", path.display());
     }
     Ok(())
 }
@@ -847,7 +847,7 @@ async fn update_cli(cfg: &Config, sock: &std::path::Path, offline: bool, json: b
             let _ = exec(cfg, sock, offline, true, note("update.apply", target, result)).await;
             let st = r?;
             println!(
-                "update to {} started; TapKVM restarts in a moment.
+                "update to {} started. TapKVM restarts in a moment.
 Follow it with: sudo tapkvm-server admin update status   (log: {})",
                 st.to, st.log
             );
@@ -870,7 +870,7 @@ Type yes to continue:"
             };
             let _ = exec(cfg, sock, offline, true, note("update.rollback", target, result)).await;
             let st = r?;
-            println!("going back to {}; TapKVM restarts in a moment. Follow it with: sudo tapkvm-server admin update status", st.to);
+            println!("going back to {}. TapKVM restarts in a moment. Follow it with: sudo tapkvm-server admin update status", st.to);
         }
     }
     Ok(())
@@ -923,14 +923,14 @@ async fn exec(cfg: &Config, sock: &std::path::Path, offline: bool, json: bool, c
                 // The socket is root-only (0700 folder), so a normal user can't even see it.
                 #[cfg(unix)]
                 if unsafe { libc::geteuid() } != 0 {
-                    anyhow::bail!("can't reach the server: this command needs root, run it with sudo");
+                    anyhow::bail!("cannot reach the server: this command needs root, run it with sudo");
                 }
                 anyhow::bail!("the server is not running (no control socket at {})", sock.display());
             }
             let path = cfg.db_path();
             let _lock = crate::db::DataLock::try_acquire(&cfg.server.data_dir)?.ok_or_else(|| {
                 anyhow::anyhow!(
-                    "the server is running but its control socket {} is unreachable; refusing to edit the database underneath it (run as root, or set TAPKVM_RUNTIME_DIR / --socket to the server's runtime dir)",
+                    "the server is running but its control socket {} is unreachable. The command does not edit the database while the server runs (run as root, or set TAPKVM_RUNTIME_DIR / --socket to the server's runtime dir)",
                     sock.display()
                 )
             })?;
@@ -1071,7 +1071,7 @@ fn human(ctl: &Ctl, d: &Value, live: bool) -> String {
                 }
             }
             for o in d["other"].as_array().into_iter().flatten() {
-                p!("note: {} is also running; its rules apply as well", s(o));
+                p!("note: {} is also running, and its rules also apply", s(o));
             }
         }
         Ctl::Power { .. } => {
@@ -1131,7 +1131,7 @@ fn human(ctl: &Ctl, d: &Value, live: bool) -> String {
             let info = &d["adapter_info"];
             if info["ok"] == true {
                 p!(
-                    "adapter: {}; the source {} it",
+                    "adapter: {}. The source {} it",
                     s(&info["description"]),
                     if info["usb_connected"] == true { "has recognised" } else { "has not recognised" }
                 );
@@ -1205,7 +1205,7 @@ fn human(ctl: &Ctl, d: &Value, live: bool) -> String {
                 if on.is_empty() {
                     p!("nothing to install on this system");
                 } else {
-                    p!("scheduled: {} (installed in the background within a few minutes; see Security checks)", list(&d["enabled"]));
+                    p!("scheduled: {} (installed in the background within a few minutes, see Security checks)", list(&d["enabled"]));
                 }
                 if d["unsupported"].as_array().is_some_and(|u| !u.is_empty()) {
                     p!("not available on this system: {}", list(&d["unsupported"]));
@@ -1536,7 +1536,7 @@ mod tests {
         assert!(t.contains("22/tcp") && t.contains("SSH (always open)"), "{t}");
         assert!(t.contains("443/tcp") && t.contains("anyone") && t.contains("admin page (follows the feature)"), "{t}");
         assert!(t.contains("53/udp") && t.contains("192.168.1.0/24") && t.contains("dns (your rule)"), "{t}");
-        assert!(t.ends_with("note: ufw is also running; its rules apply as well\n"), "{t}");
+        assert!(t.ends_with("note: ufw is also running, and its rules also apply\n"), "{t}");
         for (enabled, active, want) in [
             (true, false, "on in the settings, but not in force yet"),
             (false, true, "off in the settings, still in force"),
@@ -1598,7 +1598,7 @@ mod tests {
             "port:    /dev/ttyUSB0 at 9600 baud\n",
             "mouse:   absolute\n",
             "ready:   no (no answer)\n",
-            "adapter: CH9329 v1.2; the source has not recognised it\n",
+            "adapter: CH9329 v1.2. The source has not recognised it\n",
             "serial ports here: /dev/ttyUSB0, /dev/ttyAMA0\n",
         ] {
             assert!(t.contains(want), "{want:?} missing in:\n{t}");
@@ -1619,7 +1619,7 @@ mod tests {
         assert!(!t.contains("USB:"), "the USB state only with `test`");
         let mut recognised = serial;
         recognised["adapter_info"]["usb_connected"] = json!(true);
-        assert!(human(&Ctl::Kvm { test: false }, &recognised, true).contains("the source has recognised it"));
+        assert!(human(&Ctl::Kvm { test: false }, &recognised, true).contains("The source has recognised it"));
     }
 
     #[test]

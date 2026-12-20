@@ -1,11 +1,11 @@
 # Access matrix
 
-Generated from the source by `src/tests/access.rs` (DECISIONS.md D60); don't edit by hand.
+Generated from the source by `src/tests/access.rs` (DECISIONS.md D60). Do not edit it by hand.
 Regenerate: `TAPKVM_REGEN_ACCESS=1 cargo test -p tapkvm-server access_matrix`.
 
 *Permission*: what the caller needs (several = depending on what is changed). *Elevated*: the web
 session must also be elevated (password or authenticator again, D30). On top of this, nobody can
-grant a permission they don't hold or act on an account with more permissions (D60).
+grant a permission they do not hold or act on an account with more permissions (D60).
 
 *Also checks*: permissions that change what the route shows or allows, without guarding it.
 
@@ -49,7 +49,7 @@ grant a permission they don't hold or act on an account with more permissions (D
 | GET | `/api/console` | settings.view |  |  | `console_get` |
 | POST | `/api/console` | security.manage | yes |  | `console_set` |
 | POST | `/api/console/token` | console.use | yes |  | `console_token` |
-| GET | `/api/console/ws` | public: serial console; the first message must be a single-use console token (issued only to elevated users with console.use), checked in console.rs |  |  | `console_ws` |
+| GET | `/api/console/ws` | public: serial console. The first message must be a single-use console token (issued only to elevated users with console.use), checked in console.rs |  |  | `console_ws` |
 | GET | `/api/devices` | users.view |  |  | `list_devices` |
 | DELETE | `/api/devices/{id}` | devices.manage |  |  | `delete_device` |
 | POST | `/api/devices/{id}/rename` | devices.manage |  |  | `rename_device` |
@@ -84,7 +84,7 @@ grant a permission they don't hold or act on an account with more permissions (D
 | POST | `/api/hotspot` | network.manage | yes |  | `hotspot_set` |
 | POST | `/api/hotspot/start` | network.manage | yes |  | `hotspot_start` |
 | POST | `/api/hotspot/stop` | network.manage | yes |  | `hotspot_stop` |
-| GET | `/api/info` | public: server name and protocol version for apps; no version number (A7) |  |  | `info_h` |
+| GET | `/api/info` | public: server name and protocol version for apps, but no version number (A7) |  |  | `info_h` |
 | POST | `/api/input/rescan` | input.control |  |  | `input_rescan` |
 | POST | `/api/input/restart` | input.control |  |  | `input_restart` |
 | GET | `/api/jobs` | settings.view |  |  | `jobs_get` |
@@ -108,7 +108,7 @@ grant a permission they don't hold or act on an account with more permissions (D
 | POST | `/api/linux-users/sudo` | ssh.manage | yes |  | `linux_user_sudo` |
 | GET | `/api/listbugs` | settings.view |  |  | `listbugs_get` |
 | POST | `/api/listbugs` | system.manage | yes |  | `listbugs_check` |
-| POST | `/api/login` | public: sign-in; rate-limited per address and username |  |  | `login` |
+| POST | `/api/login` | public: sign-in, rate-limited per address and username |  |  | `login` |
 | POST | `/api/login/code` | public: one-time code from `tapkvm-server admin login-code` (development builds only, D50) |  |  | `login_code` |
 | POST | `/api/logout` | any signed-in session |  |  | `logout` |
 | GET | `/api/lynis` | compliance.view |  |  | `lynis_page` |
@@ -125,7 +125,7 @@ grant a permission they don't hold or act on an account with more permissions (D
 | GET | `/api/notices` | your own account (admin-page sign-in) |  |  | `notices_get` |
 | POST | `/api/notices/dismiss` | your own account (admin-page sign-in) |  |  | `notices_dismiss` |
 | POST | `/api/notices/read` | your own account (admin-page sign-in) |  |  | `notices_read` |
-| POST | `/api/pair` | public: redeem a 10-minute pairing code; rate-limited |  |  | `pair` |
+| POST | `/api/pair` | public: redeem a 10-minute pairing code, rate-limited |  |  | `pair` |
 | GET | `/api/perms` | users.view |  |  | `perms_catalogue` |
 | GET | `/api/power` | power.control, settings.view |  | security.manage | `power_get` |
 | POST | `/api/power` | security.manage | yes |  | `power_set` |
@@ -170,7 +170,7 @@ grant a permission they don't hold or act on an account with more permissions (D
 | GET | `/api/storage` | settings.view |  |  | `storage_get` |
 | POST | `/api/storage` | settings.manage, system.manage | for some changes |  | `storage_set` |
 | GET | `/api/storage/locations` | settings.view, recording.manage |  |  | `storage_locations` |
-| GET | `/api/stream` | public: stream; the first message must be a valid token, checked in stream.rs |  |  | `ws_upgrade` |
+| GET | `/api/stream` | public: stream. The first message must be a valid token, checked in stream.rs |  |  | `ws_upgrade` |
 | GET | `/api/stream/plain` | settings.view |  |  | `plain_get` |
 | POST | `/api/stream/plain` | security.manage | yes |  | `plain_set` |
 | POST | `/api/stream/plain-token` | stream.view |  |  | `plain_token` |
@@ -190,7 +190,7 @@ grant a permission they don't hold or act on an account with more permissions (D
 | GET | `/api/terminal` | settings.view |  |  | `terminal_get` |
 | POST | `/api/terminal` | security.manage | yes |  | `terminal_set` |
 | POST | `/api/terminal/token` | terminal.use | yes |  | `terminal_token` |
-| GET | `/api/terminal/ws` | public: web terminal; the first message must be a single-use terminal token (issued only to elevated users with terminal.use), checked in terminal.rs |  |  | `terminal_ws` |
+| GET | `/api/terminal/ws` | public: web terminal. The first message must be a single-use terminal token (issued only to elevated users with terminal.use), checked in terminal.rs |  |  | `terminal_ws` |
 | GET | `/api/tls/ciphers` | settings.view |  |  | `tls_ciphers_get` |
 | POST | `/api/tls/ciphers` | security.manage | yes |  | `tls_ciphers_set` |
 | GET | `/api/tools` | dashboard.view |  |  | `tools_get` |

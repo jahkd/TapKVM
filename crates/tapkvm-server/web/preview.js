@@ -492,8 +492,8 @@
     $("#kvm-paste").addEventListener("click", async () => {
       let t;
       try { t = await navigator.clipboard.readText(); }
-      catch { $("#kvm-status").textContent = "The browser didn't allow reading the clipboard: paste into the text box instead."; return; }
-      if (t.length > PASTE_MAX) { $("#kvm-status").textContent = `Clipboard has ${t.length} characters; only up to ${PASTE_MAX} are typed.`; t = t.slice(0, PASTE_MAX); }
+      catch { $("#kvm-status").textContent = "The browser did not allow reading the clipboard. Paste into the text box instead."; return; }
+      if (t.length > PASTE_MAX) { $("#kvm-status").textContent = `Clipboard has ${t.length} characters. Only ${PASTE_MAX} are typed.`; t = t.slice(0, PASTE_MAX); }
       typeText(t);
     });
     $("#kvm-text-send").addEventListener("click", sendText);

@@ -18,7 +18,7 @@ async function call(path, body) {
 }
 /** The device's last join failed: say so in the page's own dialog, not a line above the form. */
 function joinFailed(msg) {
-  dialog(`<h2>Couldn't join the network</h2><p>${esc(msg)}</p><p class="muted">Check the name and password and try again.</p>`);
+  dialog(`<h2>Could not join the network</h2><p>${esc(msg)}</p><p class="muted">Check the name and password and try again.</p>`);
 }
 function bars(signal) {
   const n = signal > 75 ? 4 : signal > 50 ? 3 : signal > 25 ? 2 : 1;
@@ -50,7 +50,7 @@ async function load() {
 }
 $("#rescan").addEventListener("click", async () => {
   $("#rescan").disabled = true;
-  $("#nets").innerHTML = `<p class="muted">Scanning… (the hotspot is briefly off; rejoin it if your phone disconnects)</p>`;
+  $("#nets").innerHTML = `<p class="muted">Scanning… The hotspot is off for a short time. If your phone disconnects, join the hotspot again.</p>`;
   try { render((await call("/api/setup/scan", {})).networks || []); } catch (e) { toast(`${e.message}: rejoin the hotspot and reload this page.`, true); }
   $("#rescan").disabled = false;
 });

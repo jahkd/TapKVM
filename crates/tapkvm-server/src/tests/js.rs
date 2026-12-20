@@ -1020,7 +1020,7 @@ fn the_preview_ends_when_the_box_goes_quiet() {
     assert_eq!(js(&mut c, "previewSilent(19999, true)"), r#""""#);
     let r = js(&mut c, "previewSilent(20000, true)");
     assert!(r.contains("20 s") && r.contains("Start"), "{r}");
-    assert!(js(&mut c, "previewSilent(20000, false)").contains("Couldn't connect"), "still connecting");
+    assert!(js(&mut c, "previewSilent(20000, false)").contains("Could not connect"), "still connecting");
 }
 
 /// P-A3: Add user offers "admin" only to someone holding every permission
@@ -1482,7 +1482,7 @@ fn forms_are_checked_by_the_page_with_fixed_messages() {
         // lengths: characters (as the browser counts) and bytes
         (r#"{ type: "password", value: "1234567", minlength: "8" }"#, "At least 8 characters"),
         (r#"{ type: "text", value: "abcd", maxlength: "3" }"#, "At most 3 characters"),
-        (r#"{ type: "text", value: "éé", maxbytes: "3" }"#, "At most 3 bytes (this is 4; accented letters and emoji count 2–4)"),
+        (r#"{ type: "text", value: "éé", maxbytes: "3" }"#, "At most 3 bytes (this is 4, accented letters and emoji count 2–4)"),
         // patterns say the hint, never the expression
         (
             r#"{ type: "text", value: "a b", pattern: "[a-z0-9]{1,16}", hint: "Lowercase letters and digits, up to 16" }"#,
@@ -1576,7 +1576,7 @@ fn listening_ports_may_not_clash() {
     assert_eq!(js(&mut c, &format!("portsClash({base}, [443])")), "null");
     assert_eq!(
         js(&mut c, r#"portsClash({ "ha.rtsp_port": 8554, "rdp.port": 5900, "vnc.port": 5900 }, [443])"#),
-        r#"{"keys":["rdp.port","vnc.port"],"message":"The Remote Desktop and VNC can't both use port 5900"}"#
+        r#"{"keys":["rdp.port","vnc.port"],"message":"The Remote Desktop and VNC cannot both use port 5900"}"#
     );
     assert_eq!(js(&mut c, r#"portsClash({ "vnc.port": 8443 }, [8443]).keys"#), r#"["vnc.port"]"#);
     // The server says the same about the same values.

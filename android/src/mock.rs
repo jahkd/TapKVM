@@ -72,12 +72,28 @@ pub fn keyboard_bar_fit(room: f32) -> (f32, bool) {
     if room >= KEYBOARD_BAR + MIN_PICTURE { (KEYBOARD_BAR, false) } else { (KEYBOARD_ROW.min(room.max(0.0)), true) }
 }
 
-/// A text field for touch: a long press focuses it too (egui reads a long touch as
-/// a right-click), so holding a field opens the keyboard and the Paste button.
+/// The key in egui's memory where a held field asks for the hold menu.
+pub fn hold_key() -> Id {
+    Id::NULL.with("tapkvm-hold")
+}
+
+/// A held field: which, where it is, and whether its text is hidden (a password
+/// field while it shows dots: never cut or copied).
+pub type Held = (Id, Rect, bool);
+
+/// A text field for touch. A long press focuses it (egui reads a long touch as a
+/// right-click) and asks for the hold menu (Cut, Copy, Paste, Select all), as in
+/// other Android apps.
 pub fn touch_field(ui: &mut egui::Ui, field: egui::TextEdit<'_>) -> egui::Response {
+    hold_field(ui, field, false)
+}
+
+fn hold_field(ui: &mut egui::Ui, field: egui::TextEdit<'_>, secret: bool) -> egui::Response {
     let r = ui.add(field);
     if r.long_touched() || r.secondary_clicked() {
         r.request_focus();
+        let at: Held = (r.id, r.rect, secret);
+        ui.ctx().data_mut(|d| d.insert_temp(hold_key(), at));
     }
     r
 }
@@ -87,7 +103,7 @@ pub fn touch_field(ui: &mut egui::Ui, field: egui::TextEdit<'_>) -> egui::Respon
 pub fn secret_field(ui: &mut egui::Ui, p: &Palette, v: &mut String, hint: &str, shown: &mut bool) -> egui::Response {
     ui.horizontal(|ui| {
         let w = 96.0;
-        let r = touch_field(
+        let r = hold_field(
             ui,
             egui::TextEdit::singleline(v)
                 .password(!*shown)
@@ -95,6 +111,7 @@ pub fn secret_field(ui: &mut egui::Ui, p: &Palette, v: &mut String, hint: &str, 
                 .desired_width(ui.available_width() - w - ui.spacing().item_spacing.x)
                 .min_size(Vec2::new(0.0, TOUCH))
                 .margin(egui::Margin::symmetric(14, 14)),
+            !*shown,
         );
         // Always a password to Android's keyboard, shown or not: switching the kind makes
         // Android close and reopen the keyboard, and it must not learn the password either.
@@ -149,42 +166,42 @@ pub fn typed_events(text: &str, sticky: &BTreeSet<&'static str>) -> Vec<Control>
     vec![Control::KvmText { text: text.to_string() }]
 }
 
-/// Paste into a text field: Android's own text menu does not exist for egui's
-/// fields, so a Paste button shows while one has focus. Tapping it takes the focus
-/// away for a frame; the text is put into the field the button was for once that
-/// has focus again (asked for here), within a few frames or not at all.
+/// An action of the hold menu on a text field (Cut, Copy, Paste, Select all).
+/// Tapping the menu takes the focus away from the field for a frame; the action
+/// goes to the field once it has focus again (asked for here), within a few
+/// frames or not at all.
 #[derive(Default)]
 pub struct Paster {
-    last: Option<Id>,
-    pending: Option<(Id, String, u8)>,
+    pending: Option<(Id, egui::Event, u8)>,
 }
 
 impl Paster {
-    /// Each frame, before the screens draw, with the text field that has focus:
-    /// the field to give focus back to, and the text to paste into it now.
-    pub fn frame(&mut self, focused_text: Option<Id>) -> (Option<Id>, Option<String>) {
-        if let Some((id, text, tries)) = self.pending.take() {
-            if focused_text == Some(id) {
-                return (None, Some(text));
+    /// Each frame, before the screens draw, with the widget that has focus: the
+    /// field to give focus back to, and the event to give the field now.
+    pub fn frame(&mut self, focused: Option<Id>) -> (Option<Id>, Option<egui::Event>) {
+        if let Some((id, ev, tries)) = self.pending.take() {
+            if focused == Some(id) {
+                return (None, Some(ev));
             }
             if tries < 3 {
-                self.pending = Some((id, text, tries + 1));
+                self.pending = Some((id, ev, tries + 1));
                 return (Some(id), None);
             }
-            return (None, None);
-        }
-        if focused_text.is_some() {
-            self.last = focused_text;
         }
         (None, None)
     }
 
-    /// The Paste button was tapped and the clipboard held `text`.
-    pub fn paste(&mut self, text: String) {
-        if let (Some(id), false) = (self.last, text.is_empty()) {
-            self.pending = Some((id, text, 0));
+    /// Give `ev` to the field `id` (the hold menu was for it). An empty paste does nothing.
+    pub fn act(&mut self, id: Id, ev: egui::Event) {
+        if !matches!(&ev, egui::Event::Paste(t) if t.is_empty()) {
+            self.pending = Some((id, ev, 0));
         }
     }
+}
+
+/// Select all, as the key that egui's text fields read for it.
+pub fn select_all() -> egui::Event {
+    egui::Event::Key { key: egui::Key::A, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::COMMAND }
 }
 
 /// How long the keyboard request outlives the focus: a tap on a button beside a
@@ -203,7 +220,9 @@ pub struct ImeKept {
 /// What to ask of Android's keyboard this frame. egui drops its keyboard request
 /// on some frames while a field keeps focus, and Android then hides and shows the
 /// keyboard many times a second: the last request is kept while the same field has
-/// focus, and for [`IME_GRACE`] seconds while no field has it.
+/// focus. In a gap (no field has focus, or focus moved to a field that has not asked
+/// yet) it is kept for [`IME_GRACE`] seconds, so moving between fields does not close
+/// the keyboard.
 pub fn steady_ime(
     kept: &mut Option<ImeKept>,
     focused: Option<Id>,
@@ -223,7 +242,7 @@ pub fn steady_ime(
             *kept = Some(ImeKept { lost: None, ..k });
             Some(k.ime)
         }
-        (None, None, Some(k)) => {
+        (None, _, Some(k)) => {
             let since = k.lost.unwrap_or(t);
             if t - since < IME_GRACE {
                 *kept = Some(ImeKept { lost: Some(since), ..k });
@@ -294,6 +313,9 @@ pub enum Request {
     /// The theme on screen: the window behind the status and navigation bars, and
     /// their icons, follow it (the theme Android chose at start does not change).
     Dark(bool),
+    /// Show or hide the keyboard (a text field has focus or not), on the activity's
+    /// own text target: see `ImeTarget` in TapKvmActivity.java.
+    Ime(bool),
 }
 
 /// What Android hands the screens (from the Java activity, through lib.rs).
@@ -312,6 +334,9 @@ pub enum Inbound {
     CameraFailed(String),
     /// Android's Back (its back callback, while the app takes Back: `at_root`).
     Back,
+    /// Text that the keyboard sends in one piece: its clipboard key, a suggestion, voice
+    /// typing. It goes into the text field that has focus.
+    Text(String),
 }
 
 /// How the scanner's camera is doing.
@@ -335,6 +360,20 @@ enum Icon {
 }
 
 pub struct Mock {
+    /// The clipboard of the phone (JNI on Android, a stand-in in tests).
+    pub clip: Option<Box<dyn Fn() -> Option<String>>>,
+    /// Text from the keyboard, put into the focused field at the start of the next frame.
+    kbd_text: Vec<String>,
+    /// The action of the hold menu, given to its field.
+    paster: Paster,
+    /// The hold menu: the field it is for (see [`Held`]).
+    hold: Option<Held>,
+    /// Where the hold menu was drawn last frame.
+    hold_rect: Option<Rect>,
+    /// The selection in the held field while the menu shows: a tap on the menu
+    /// takes the focus away and egui drops the selection then, so Cut and Copy
+    /// put it back first.
+    hold_sel: Option<egui::text::CCursorRange>,
     pub report: Vec<String>,
     pub choice: Option<bool>,
     screen: Screen,
@@ -480,6 +519,12 @@ impl Mock {
     /// With sample boxes, for the dev build and the screens' tests.
     pub fn new(report: Vec<String>) -> Self {
         Self {
+            clip: None,
+            kbd_text: Vec::new(),
+            paster: Paster::default(),
+            hold: None,
+            hold_rect: None,
+            hold_sel: None,
             report,
             choice: None,
             screen: Screen::List,
@@ -565,7 +610,121 @@ impl Mock {
     }
 
     /// One frame. `inner` is Android's content area (no status or navigation bar).
+    /// One frame: the text from the keyboard and Paste go in first, the screens
+    /// draw, and the hold menu shows on top.
     pub fn ui(&mut self, ui: &mut egui::Ui, p: &Palette, dark: bool, full: Rect, inner: Rect) {
+        let ctx = ui.ctx().clone();
+        self.text_in(&ctx);
+        self.screens(ui, p, dark, full, inner);
+        self.hold_menu(&ctx, p);
+    }
+
+    /// Text into the focused field: Paste from the hold menu (focus back first,
+    /// see [`Paster`]) and text the keyboard sent in one piece.
+    fn text_in(&mut self, ctx: &egui::Context) {
+        // A press on the hold menu keeps the focus in its field: egui drops a field's
+        // selection as soon as it loses focus, and Copy needs the selection.
+        let focused = ctx.memory(|m| m.focused());
+        let (refocus, act) = self.paster.frame(focused);
+        if let (Some(egui::Event::Copy | egui::Event::Cut), Some(id)) = (&act, focused)
+            && let Some(sel) = self.hold_sel.take()
+            && let Some(mut st) = egui::TextEdit::load_state(ctx, id)
+        {
+            st.cursor.set_char_range(Some(sel));
+            st.store(ctx, id);
+        }
+        if let Some(id) = refocus {
+            ctx.memory_mut(|m| m.request_focus(id));
+        }
+        let mut events: Vec<egui::Event> = act.into_iter().collect();
+        if focused.is_some() {
+            events.extend(self.kbd_text.drain(..).map(egui::Event::Paste));
+        } else {
+            self.kbd_text.clear();
+        }
+        if !events.is_empty() {
+            if !events.contains(&select_all()) {
+                self.hold = None;
+            }
+            ctx.input_mut(|i| i.events.extend(events));
+        }
+    }
+
+    /// The hold menu: a field held down shows Cut and Copy (text selected, not a
+    /// password), Paste (the clipboard has text) and Select all above it. A tap
+    /// anywhere else, or another field taking focus, closes it.
+    pub(crate) fn hold_menu(&mut self, ctx: &egui::Context, p: &Palette) {
+        let asked = ctx.data_mut(|d| {
+            let v = d.get_temp::<Held>(hold_key());
+            d.remove::<Held>(hold_key());
+            v
+        });
+        if asked.is_some() {
+            self.hold = asked;
+            self.hold_sel = None;
+            return; // shown from the next frame: the press that opened it is still down
+        }
+        let Some((id, rect, secret)) = self.hold else { return };
+        if ctx.memory(|m| m.focused()).is_some_and(|f| f != id) {
+            self.hold = None;
+            return;
+        }
+        // A tap on the menu drops the selection in the field: keep the last one, so the
+        // menu does not change under the finger.
+        if let Some(sel) = egui::TextEdit::load_state(ctx, id).and_then(|st| st.cursor.char_range()).filter(|r| !r.is_empty()) {
+            self.hold_sel = Some(sel);
+        }
+        let selected = self.hold_sel.is_some();
+        let clip = self.clip.as_ref().and_then(|c| c()).filter(|t| !t.is_empty());
+        let mut items: Vec<(&str, egui::Event)> = Vec::new();
+        if selected && !secret {
+            items.push(("Cut", egui::Event::Cut));
+            items.push(("Copy", egui::Event::Copy));
+        }
+        if let Some(t) = clip {
+            items.push(("Paste", egui::Event::Paste(t)));
+        }
+        items.push(("Select all", select_all()));
+        let r = egui::Area::new(Id::NULL.with("tapkvm-hold-menu"))
+            .order(Order::Foreground)
+            .pivot(Align2::LEFT_BOTTOM)
+            .fixed_pos(Pos2::new(rect.left() + 16.0, rect.top() - 6.0))
+            .show(ctx, |ui| {
+                egui::Frame::new()
+                    .fill(p.surface_container)
+                    .corner_radius(CornerRadius::same(24))
+                    .shadow(egui::Shadow { offset: [0, 2], blur: 8, spread: 0, color: Color32::from_black_alpha(90) })
+                    .inner_margin(egui::Margin::symmetric(10, 0))
+                    .show(ui, |ui| {
+                        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                        ui.horizontal(|ui| {
+                            let mut chosen = None;
+                            for (label, ev) in items {
+                                let b = egui::Button::new(RichText::new(label).color(p.on_surface)).frame(false);
+                                if ui.add(b.min_size(Vec2::new(64.0, TOUCH))).clicked() {
+                                    chosen = Some(ev);
+                                }
+                            }
+                            chosen
+                        })
+                        .inner
+                    })
+                    .inner
+            });
+        self.hold_rect = Some(r.response.rect);
+        if let Some(ev) = r.inner {
+            // After Select all the menu stays, now with Cut and Copy, as on Android.
+            let keep = ev == select_all();
+            self.paster.act(id, ev);
+            if !keep {
+                self.hold = None;
+            }
+        } else if ctx.input(|i| i.pointer.any_pressed()) && !r.response.contains_pointer() {
+            self.hold = None;
+        }
+    }
+
+    fn screens(&mut self, ui: &mut egui::Ui, p: &Palette, dark: bool, full: Rect, inner: Rect) {
         let now = ui.input(|i| i.time);
         self.ppp = ui.ctx().pixels_per_point();
         self.started.get_or_insert(now);
@@ -652,6 +811,7 @@ impl Mock {
     pub fn receive(&mut self, ev: Inbound, now: f64) {
         match ev {
             Inbound::Back => self.back(now),
+            Inbound::Text(t) => self.kbd_text.push(t),
             Inbound::Link(text) => self.code_seen(&text, now),
             Inbound::Frame(g, codes) => {
                 if self.sheet != Some(Sheet::Scan) {
@@ -706,7 +866,7 @@ impl Mock {
         if let Some(r) = self.real.as_ref().filter(|r| same_box(&r.addr, &l.host))
             && r.fp != l.fp
         {
-            log::warn!("tapkvm-android: pairing code for {} names another certificate; refused", l.host);
+            log::warn!("tapkvm-android: refused the pairing code for {}: it names another certificate", l.host);
             let msg = format!("The certificate in this pairing code is not the one this phone trusts for {}: nothing was sent.", l.host);
             return self.tell(msg, now);
         }
@@ -1835,7 +1995,7 @@ impl Mock {
             .text_style(TextStyle::Small)
             .color(p.on_surface_variant),
         );
-        let hint = if self.tunnel_saved { "Saved; type a new one to replace it" } else { "Optional, e.g. kvm.example.com" };
+        let hint = if self.tunnel_saved { "Saved. Type a new one to replace it." } else { "Optional, e.g. kvm.example.com" };
         secret_field(ui, p, &mut self.tunnel_text, hint, &mut self.show_secret);
         if let Some(e) = self.tunnel_err {
             ui.label(RichText::new(e).color(p.error));
@@ -2071,7 +2231,7 @@ impl Mock {
                 if !said.is_empty() {
                     let (t, c) = if differs {
                         (
-                            "The box reports a different fingerprint: something between this phone and the box answered. Don't accept.",
+                            "The box reports a different fingerprint: something between this phone and the box answered. Do not accept.",
                             p.error,
                         )
                     } else {

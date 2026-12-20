@@ -179,7 +179,7 @@ pub async fn handle(sock: WebSocket, app: Arc<App>, addr: SocketAddr) {
     let token = v["token"].as_str().unwrap_or("").to_string();
     // A wrong or reused token counts against the address like a bad sign-in.
     if !app.login_ip.allowed(&ip) {
-        crate::ws_send::close(&mut tx, closed("too many attempts; try again later")).await;
+        crate::ws_send::close(&mut tx, closed("too many attempts. Try again later")).await;
         return;
     }
     let Some(s) = app.sessions.lookup(&token).filter(|s| s.kind == "console") else {

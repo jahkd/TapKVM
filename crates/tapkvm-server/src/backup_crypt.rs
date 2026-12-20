@@ -109,7 +109,7 @@ const _: () = assert!(KDF_MAX_M_KIB >= 3 * KDF_M_KIB && KDF_MAX_M_KIB <= 128 * 1
 pub fn kdf_params_ok(m_kib: u32, t: u32, p: u32) -> anyhow::Result<()> {
     ensure!(
         (1..=KDF_MAX_P).contains(&p) && (1..=KDF_MAX_T).contains(&t) && (8 * p..=KDF_MAX_M_KIB).contains(&m_kib),
-        "the backup's passphrase settings are out of range ({m_kib} KiB, {t} passes, {p} lanes; at most {KDF_MAX_M_KIB} KiB, {KDF_MAX_T}, {KDF_MAX_P}): the header is damaged or was changed"
+        "the backup's passphrase settings are out of range ({m_kib} KiB, {t} passes, {p} lanes, but the maximum is {KDF_MAX_M_KIB} KiB, {KDF_MAX_T}, {KDF_MAX_P}): the header is damaged or was changed"
     );
     Ok(())
 }

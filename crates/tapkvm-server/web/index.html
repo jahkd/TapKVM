@@ -89,7 +89,7 @@
   </header>
 
   <div id="dev-build" class="hidden border-b border-amber-300 bg-amber-50 px-5 py-1.5 text-[13px] text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100">
-    <b>Development build:</b> one-time sign-in codes (<code>tapkvm-server admin login-code</code>) are enabled. Don't use this build in production.
+    <b>Development build:</b> one-time sign-in codes (<code>tapkvm-server admin login-code</code>) are enabled. Do not use this build in production.
   </div>
   <main class="page">
     <!-- ------------------------------------------------------ Dashboard -->
@@ -293,9 +293,9 @@
             <span class="row hidden" id="kvm-macro-row"><select class="field" id="kvm-macro" aria-label="Macro"></select><button class="btn btn-sm" id="kvm-macro-run" title="Plays the saved key sequence on the source">Run macro</button></span>
             <button class="btn btn-sm" id="kvm-paste" title="Types the text on your computer's clipboard into the source">Paste my clipboard</button>
           </div>
-          <p class="muted small mt-1">Keyboard: every key and combination you press goes to the source (Ctrl+C, Ctrl+V…). <button type="button" class="hint-btn" data-hint="hd-1" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-1">Your browser and computer keep some keys for themselves (Ctrl+W, Ctrl+T, Alt+Tab, the Windows key, Ctrl+Alt+Del): send those with <b>Send keys</b>, or use <b>Full screen</b> in Chrome or Edge, which passes most of them on. Copying <i>from</i> the source isn't possible because the picture is only video; <b>Paste my clipboard</b> types your clipboard into the source.</div>
+          <p class="muted small mt-1">Keyboard: every key and combination you press goes to the source (Ctrl+C, Ctrl+V…). <button type="button" class="hint-btn" data-hint="hd-1" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-1">Your browser and computer keep some keys for themselves (Ctrl+W, Ctrl+T, Alt+Tab, the Windows key, Ctrl+Alt+Del): send those with <b>Send keys</b>, or use <b>Full screen</b> in Chrome or Edge, which passes most of them on. You cannot copy <i>from</i> the source because the picture is only video. <b>Paste my clipboard</b> types your clipboard into the source.</div>
           <p class="muted small mt-1">Touch: tap = click, touch and move = drag (draw an unlock pattern), hold still = right-click (menu). Mouse and keyboard work directly on the picture.</p>
-          <p class="muted small mt-1">Gamepad: left stick moves the pointer, A clicks, B right-clicks. Press a button once so the browser sees the pad. <span id="kvm-pad" class="chip hidden"></span> <button type="button" class="hint-btn" data-hint="hd-2" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-2">Hold RT for a slow pointer, hold A to drag; X or Start = Enter, Y or Back = Esc, D-pad = arrows, LB/RB or the right stick = scroll.</div>
+          <p class="muted small mt-1">Gamepad: left stick moves the pointer, A clicks, B right-clicks. Press a button once so the browser sees the pad. <span id="kvm-pad" class="chip hidden"></span> <button type="button" class="hint-btn" data-hint="hd-2" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-2">Hold RT for a slow pointer. Hold A to drag. X or Start = Enter, Y or Back = Esc, D-pad = arrows, LB/RB or the right stick = scroll.</div>
         </div>
         <p class="muted small mt-2">Uses WebCodecs (Chrome, Edge, Safari 16.4+). The preview counts as one viewer.</p>
       </div>
@@ -322,7 +322,7 @@
         </div>
         <div class="card wide">
           <div class="row"><h2 class="!m-0">Permission groups</h2><span class="flex-1"></span><button class="btn btn-sm" id="btn-add-group" data-perm="users.manage">New group…</button></div>
-          <p class="muted small">Give people a group (Viewer, Operator, Auditor, Administrator or your own) instead of ticking every permission. Built-in groups can't be changed.</p>
+          <p class="muted small">Give people a group (Viewer, Operator, Auditor, Administrator or your own) instead of ticking every permission. You cannot change the built-in groups.</p>
           <div class="overflow-x-auto"><table class="tbl" id="groups-table" data-empty="No permission groups yet."></table></div>
         </div>
         <div class="card wide">
@@ -340,7 +340,7 @@
       <div class="grid-forms">
         <div data-sub="shell" class="card wide">
           <div class="row"><h2 class="!m-0">Web terminal</h2><span class="flex-1"></span><span id="term-chip" class="chip">…</span></div>
-          <p class="muted small mt-1">A shell on the device, in this page. <button type="button" class="hint-btn" data-hint="hd-3" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-3">Runs as the Linux account below (an account with <code>sudo</code> can become root). Needs the terminal permission and your authenticator code; ends when you sign out, after 15 minutes without typing, or at your session limit. Opening and closing are audited; what you type is not recorded.</div>
+          <p class="muted small mt-1">A shell on the device, in this page. <button type="button" class="hint-btn" data-hint="hd-3" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-3">Runs as the Linux account below (an account with <code>sudo</code> can become root). Needs the terminal permission and your authenticator code. It ends when you sign out, after 15 minutes without typing, or at your session limit. Opening and closing are audited, but what you type is not recorded.</div>
           <p class="small mt-1" id="term-policy"></p>
           <div class="row mt-2 small flex-wrap" id="pt-row"><span id="pt-chip" class="chip">…</span><span class="muted flex-1" id="pt-note">Private temporary folder per login (libpam-tmpdir, Lynis DEB-0280).</span><button class="btn btn-sm" id="pt-toggle" data-perm="security.manage" hidden>Install</button></div>
           <form id="term-form" class="row mt-2 flex-wrap" novalidate>
@@ -359,14 +359,14 @@
           <p class="muted small mt-2" id="pkg-note"></p>
           <div class="mt-3 border-t border-neutral-200 pt-3 dark:border-neutral-800" id="lb-box">
             <div class="row flex-wrap"><h3 class="!m-0 text-sm font-semibold">Critical bugs in pending updates</h3><span id="lb-chip" class="chip">…</span><span class="flex-1"></span><button class="btn btn-sm" id="lb-check" data-perm="system.manage" hidden>Check bugs</button><button class="btn btn-sm" id="lb-toggle" data-perm="system.manage" hidden>Install</button></div>
-            <p class="muted small mt-1" id="lb-note">apt-listbugs warns about known serious bugs in the updates above before you install them. <button type="button" class="hint-btn" data-hint="hd-4" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-4">It asks Debian's bug tracker (Lynis DEB-0810); updates in the web terminal show its warnings too.</div>
+            <p class="muted small mt-1" id="lb-note">apt-listbugs warns about known serious bugs in the updates above before you install them. <button type="button" class="hint-btn" data-hint="hd-4" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-4">It asks Debian's bug tracker (Lynis DEB-0810). Updates in the web terminal show its warnings too.</div>
             <div id="lb-list" data-empty="No critical, grave or serious bugs reported for the pending updates." class="small mt-2 max-h-48 overflow-y-auto"></div>
           </div>
           <div class="row mt-2"><button class="btn btn-sm" id="pkg-refresh">Check again</button><button class="btn btn-sm btn-primary" id="pkg-upgrade" data-perm="terminal.use" disabled>Update all…</button><button class="btn btn-sm" id="pkg-install" data-perm="terminal.use" disabled>Install…</button></div>
         </div>
         <div data-sub="shell" class="card wide">
           <div class="row"><h2 class="!m-0">Kernel modules</h2><span class="muted small" id="mod-count"></span><span class="flex-1"></span><label class="small muted" for="mod-filter">Filter</label><input class="field w-40 py-1" id="mod-filter" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false"><button class="btn btn-sm" id="mod-load" data-perm="system.manage">Load…</button></div>
-          <p class="muted small mt-1">Modules HDMI capture, the encoder, the USB keyboard/mouse, Wi-Fi and audio need can't be unloaded from here. Changes need elevation and are audited.</p>
+          <p class="muted small mt-1">You cannot unload the modules that HDMI capture, the encoder, the USB keyboard/mouse, Wi-Fi and audio need from here. Changes need elevation and are audited.</p>
           <div class="overflow-x-auto mt-2 max-h-80 overflow-y-auto"><table class="tbl" id="mod-table" data-empty="No modules match."></table></div>
         </div>
         <div data-sub="access" class="card wide">
@@ -402,7 +402,7 @@
         </div>
         <div data-sub="storage" class="card">
           <div class="row"><h2 class="!m-0">USB drives</h2><span class="flex-1"></span><button class="btn btn-sm" id="usb-refresh">Refresh</button></div>
-          <p class="muted small">USB drives plugged into this device. <button type="button" class="hint-btn" data-hint="hd-5" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-5"><b>Use</b> mounts one for TapKVM at <code>/mnt/tapkvmusb/&lt;id&gt;</code>, now and whenever it is plugged in again; nothing on it can run as a program. FAT, exFAT, NTFS, ext4, Btrfs and XFS work.</div>
+          <p class="muted small">USB drives plugged into this device. <button type="button" class="hint-btn" data-hint="hd-5" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-5"><b>Use</b> mounts one for TapKVM at <code>/mnt/tapkvmusb/&lt;id&gt;</code>, now and whenever it is plugged in again. Nothing on it can run as a program. FAT, exFAT, NTFS, ext4, Btrfs and XFS work.</div>
           <div class="overflow-x-auto"><table class="tbl" id="usb-table" data-empty="No USB drive found. Plug one in and press Refresh."></table></div>
         </div>
         <div data-sub="storage" class="card">
@@ -412,7 +412,7 @@
         </div>
         <div data-sub="storage" class="card wide">
           <div class="row"><h2 class="!m-0">Backups</h2><span class="flex-1"></span><span id="bk-chip" class="chip">…</span></div>
-          <p class="muted small mt-1">Users, devices, settings, audit trail, TLS certificate, config, Wi-Fi profiles and SSH policy in one file, encrypted with AES-256-GCM <span id="bk-aes"></span>. <button type="button" class="hint-btn" data-hint="hd-7" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-7">Scheduled backups are deleted after <span id="bk-age">90</span> days; backups you make here stay until you delete them.</div>
+          <p class="muted small mt-1">Users, devices, settings, audit trail, TLS certificate, config, Wi-Fi profiles and SSH policy in one file, encrypted with AES-256-GCM <span id="bk-aes"></span>. <button type="button" class="hint-btn" data-hint="hd-7" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-7">Scheduled backups are deleted after <span id="bk-age">90</span> days. Backups you make here stay until you delete them.</div>
           <div class="row mt-2"><button class="btn btn-primary" id="bk-create" data-perm="system.manage">Back up now</button><span class="muted small" id="bk-running"></span></div>
           <p class="small muted mt-1" id="bk-where"></p>
           <div class="overflow-x-auto"><table class="tbl mt-2" id="bk-table" data-empty="No backups in this folder yet. Use Back up now, or set a schedule below."></table></div>
@@ -442,7 +442,7 @@
         </div>
         <div data-sub="storage" class="card wide">
           <div class="row"><h2 class="!m-0">Recordings</h2><span class="flex-1"></span><span id="rec-chip" class="chip">…</span></div>
-          <p class="muted small mt-1">The live stream is copied into <code>.mkv</code> files (H.264 + Opus, no re-encoding). <button type="button" class="hint-btn" data-hint="hd-10" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-10">Where the files go: a USB drive, a network share, this device, or memory (up to 100 MB, lost at restart). On an SD card or eMMC, or an unknown disk, starting asks you to confirm the wear risk first. <b>Stop after</b>: 0 or empty records until you press Stop; at most 1440 min (24 h).</div>
+          <p class="muted small mt-1">The live stream is copied into <code>.mkv</code> files (H.264 + Opus, no re-encoding). <button type="button" class="hint-btn" data-hint="hd-10" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-10">Where the files go: a USB drive, a network share, this device, or memory (up to 100 MB, lost at restart). On an SD card or eMMC, or an unknown disk, starting asks you to confirm the wear risk first. <b>Stop after</b>: 0 or empty records until you press Stop. The maximum is 1440 min (24 h).</div>
           <form id="rec-form" class="row mt-2" novalidate>
             <label class="small muted" for="rec-loc">Where</label>
             <select class="field flex-1" id="rec-loc" data-loc-for="rec"></select>
@@ -459,7 +459,7 @@
         </div>
         <div data-sub="restarts" class="card wide">
           <div class="row flex-wrap"><h2 class="!m-0">Services needing a restart</h2><span class="flex-1"></span><span id="nr-chip" class="chip">…</span><button class="btn btn-sm" id="nr-check">Check now</button><button class="btn btn-sm" id="nr-toggle" data-perm="system.manage" hidden>Install</button></div>
-          <p class="muted small mt-1">A running service keeps an old library until it restarts; needrestart (Lynis DEB-0831) lists those services. <button type="button" class="hint-btn" data-hint="hd-11" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-11">Until then the update's fix isn't in effect. TapKVM itself and the network (NetworkManager, wpa_supplicant…) are never restarted from here or automatically: restart the device for those.</div>
+          <p class="muted small mt-1">A running service keeps an old library until it restarts. needrestart (Lynis DEB-0831) lists those services. <button type="button" class="hint-btn" data-hint="hd-11" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-11">Until then the update's fix is not in effect. TapKVM itself and the network (NetworkManager, wpa_supplicant…) are never restarted from here or automatically: restart the device for those.</div>
           <dl class="kv mt-2" id="nr-kv"></dl>
           <div class="overflow-x-auto mt-2"><table class="tbl" id="nr-table" data-empty="No service needs a restart."></table></div>
           <form id="nr-mode-form" class="row mt-3 flex-wrap" hidden novalidate>
@@ -469,7 +469,7 @@
         </div>
         <div data-sub="health" class="card wide">
           <div class="row"><h2 class="!m-0">Health</h2><span class="flex-1"></span><span id="hl-chip" class="chip"></span><button class="btn btn-sm" id="hl-run">Check now</button></div>
-          <p class="muted small">Disks and file systems, checked <span id="hl-when">…</span>. <button type="button" class="hint-btn" data-hint="hd-12" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-12">SD cards don't report wear, so for them TapKVM watches the kernel's I/O errors and a root file system turned read-only. Problems are logged (and alerted, if set up) when they appear. The schedule is under <a href="#system/jobs">Jobs</a>.</div>
+          <p class="muted small">Disks and file systems, checked <span id="hl-when">…</span>. <button type="button" class="hint-btn" data-hint="hd-12" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-12">SD cards do not report wear, so for them TapKVM watches the kernel's I/O errors and a root file system turned read-only. Problems are logged (and alerted, if set up) when they appear. The schedule is under <a href="#system/jobs">Jobs</a>.</div>
           <div class="overflow-x-auto"><table class="tbl" id="hl-table" data-empty="No health check yet: press Check now."></table></div>
         </div>
         <div data-sub="hardware" class="card wide">
@@ -500,7 +500,7 @@
         </div>
         <div data-sub="hardware" class="card wide">
           <h2>Video and sound devices</h2>
-          <p class="muted small">Capture boards, HDMI bridge chips, cameras and hardware encoders; sound cards.</p>
+          <p class="muted small">Capture boards, HDMI bridge chips, cameras, hardware encoders and sound cards.</p>
           <div class="overflow-x-auto"><table class="tbl" id="hw-video" data-empty="No video devices found."></table></div>
           <div class="overflow-x-auto mt-2"><table class="tbl" id="hw-sound" data-empty="No sound cards found."></table></div>
         </div>
@@ -514,12 +514,12 @@
         </div>
         <div data-sub="jobs" class="card wide">
           <div class="row"><h2 class="!m-0">Jobs</h2><span class="flex-1"></span><span id="jb-clock" class="chip hidden"></span><button class="btn btn-sm" id="jb-refresh">Refresh</button></div>
-          <p class="muted small">Everything that runs on a timer. Change a schedule here; jobs with a link are timed on their own page. Nothing scheduled runs while the clock isn't trusted.</p>
+          <p class="muted small">Everything that runs on a timer. Change a schedule here. Jobs with a link are timed on their own page. Nothing scheduled runs while the clock is not trusted.</p>
           <div class="overflow-x-auto"><table class="tbl" id="jb-table" data-empty="No jobs."></table></div>
         </div>
         <div data-sub="automations" class="card wide">
           <div class="row"><h2 class="!m-0">Automations</h2><span class="flex-1"></span><button class="btn btn-sm" id="au2-refresh">Refresh</button></div>
-          <p class="muted small">What TapKVM does by itself when something happens. <button type="button" class="hint-btn" data-hint="hd-13" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-13">Switch the ones with a switch here; the rest are set up on their own page. A few protect the device and are always on.</div>
+          <p class="muted small">What TapKVM does by itself when something happens. <button type="button" class="hint-btn" data-hint="hd-13" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-13">Switch the ones with a switch here. The rest are set up on their own page. A few protect the device and are always on.</div>
           <div class="overflow-x-auto"><table class="tbl" id="au2-table" data-empty="No automations."></table></div>
         </div>
         <div data-sub="maintenance" class="card">
@@ -543,7 +543,7 @@
         </div>
         <div data-sub="maintenance" class="card" id="upd-card">
           <h2>Update TapKVM</h2>
-          <p class="muted small">Upload a signed update package (<code>.tapkvmpkg</code>) for this device. <button type="button" class="hint-btn" data-hint="hd-15" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-15">It is checked first (signature, every file, CPU type), then installed with its own installer. If TapKVM doesn't answer within two minutes, the previous version and its database come back by themselves.</div>
+          <p class="muted small">Upload a signed update package (<code>.tapkvmpkg</code>) for this device. <button type="button" class="hint-btn" data-hint="hd-15" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-15">It is checked first (signature, every file, CPU type), then installed with its own installer. If TapKVM does not answer within two minutes, the previous version and its database come back by themselves.</div>
           <dl class="kv mt-2" id="upd-kv"></dl>
           <div class="row mt-2"><input type="file" id="upd-file" accept=".tapkvmpkg" class="text-sm" aria-label="Update package (.tapkvmpkg)"><button class="btn btn-primary" id="upd-go">Check and install</button></div>
           <progress id="upd-progress" class="hidden mt-2 w-full" max="100" value="0"></progress>
@@ -584,7 +584,7 @@
           <button class="btn btn-sm" id="fm-mkdir">New folder…</button>
           <label class="btn btn-sm">Upload…<input type="file" id="fm-upload" class="hidden" multiple></label>
         </div>
-        <p class="muted small my-2">Whole filesystem, as root. Downloads and changes need elevation and are audited. Folders download as .tar.gz; View shows text, images, PDF and recordings.</p>
+        <p class="muted small my-2">Whole filesystem, as root. Downloads and changes need elevation and are audited. Folders download as .tar.gz. View shows text, images, PDF and recordings.</p>
         <div class="overflow-x-auto"><table class="tbl" id="fm-table" data-empty="This folder is empty."></table></div>
       </div>
     </section>
@@ -634,7 +634,7 @@
           <div class="tabs" id="ly-filter"><a class="active" data-ly="warning">Warnings</a><a data-ly="suggestion">Suggestions</a><a data-ly="new">New</a><a data-ly="resolved">Resolved</a><a data-ly="accepted">Accepted risks</a><a data-ly="handled">Handled by TapKVM</a></div>
         </div>
         <div class="overflow-x-auto mt-2"><table class="tbl" id="ly-table" data-empty="Nothing here. Run a scan to see findings."></table></div>
-        <p class="muted small mt-2">Each ID links to Lynis's own explanation of the test. <button type="button" class="hint-btn" data-hint="hd-18" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-18">Accepting a risk needs a reason and elevated mode; it is recorded in the audit trail and can be withdrawn. <i>New</i> and <i>Resolved</i> compare with the scan before this one.</div>
+        <p class="muted small mt-2">Each ID links to Lynis's own explanation of the test. <button type="button" class="hint-btn" data-hint="hd-18" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-18">Accepting a risk needs a reason and elevated mode. The audit trail records it, and you can withdraw it. <i>New</i> and <i>Resolved</i> compare with the scan before this one.</div>
       </div>
       </div>
       <div class="grid-forms" data-sub="fail2ban">
@@ -687,7 +687,7 @@
             <span class="flex-1"></span>
             <button class="btn btn-sm" id="au-more">Load older</button>
             <button class="btn btn-sm" id="au-export">Download audit (CSV)</button>
-            <button class="btn btn-sm" id="au-review" data-perm="users.view" title="Every account and sign-in with its rights, for a periodic access review. Needs elevation; the export is audited." aria-describedby="hd-45">Access review (CSV)</button><button type="button" class="hint-btn" data-hint="hd-45" aria-expanded="false" aria-label="More about this">?</button><div class="hint-detail hidden" id="hd-45">Every account and sign-in with its rights, for a periodic access review. Needs elevation; the export is audited.</div>
+            <button class="btn btn-sm" id="au-review" data-perm="users.view" title="Every account and sign-in with its rights, for a periodic access review. Needs elevation. The export is audited." aria-describedby="hd-45">Access review (CSV)</button><button type="button" class="hint-btn" data-hint="hd-45" aria-expanded="false" aria-label="More about this">?</button><div class="hint-detail hidden" id="hd-45">Every account and sign-in with its rights, for a periodic access review. Needs elevation. The export is audited.</div>
           </div>
           <div class="overflow-x-auto"><table class="tbl" id="au-table" data-empty="No audit entries match."></table></div>
         </div>
@@ -711,7 +711,7 @@
         <div data-sub="security" class="card">
           <h2>Accepted risks</h2>
           <div class="overflow-x-auto"><table class="tbl" id="risk-list" data-empty="No risk is accepted on this device."></table></div>
-          <p class="muted small mt-2">Actions that can do harm ask first. <button type="button" class="hint-btn" data-hint="hd-21" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-21">The ones accepted for good (a recording folder, updating a package-managed install, video beyond the board's limits) are listed here; Reset makes them ask again.</div>
+          <p class="muted small mt-2">Actions that can do harm ask first. <button type="button" class="hint-btn" data-hint="hd-21" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-21">The ones accepted for good (a recording folder, updating a package-managed install, video beyond the board's limits) are listed here. Reset makes them ask again.</div>
         </div>
         <div data-sub="security" class="card">
           <h2>Hardware trust</h2>
@@ -721,7 +721,7 @@
         <div data-sub="security" class="card">
           <h2>Sign-in rules</h2>
           <form id="sr-form" novalidate>
-            <label class="flex items-start gap-2"><input type="checkbox" id="sr-totp" class="mt-1"><span><b>Require an authenticator</b> for accounts that can make serious changes<br><span class="muted small">People without one can still sign in and set it up (Your account, above), but make no serious change until they have; nobody can turn theirs off while this is on.</span></span></label>
+            <label class="flex items-start gap-2"><input type="checkbox" id="sr-totp" class="mt-1"><span><b>Authenticator needed</b> for accounts that can make serious changes<br><span class="muted small">People without one can still sign in and set it up (Your account, above), but make no serious change until they have. Nobody can turn theirs off while this is on.</span></span></label>
             <div class="mt-3 max-w-xs"><label class="label" for="sr-min">Shortest password (characters)</label><input class="field w-full" id="sr-min" type="number" min="8" max="64" step="1" required data-key="auth.password_min_length" autocomplete="off" inputmode="numeric"></div>
             <p class="muted small mt-1">Common passwords, board defaults (raspberry, orangepi…), passwords containing the user name and runs like 12345678 are refused unless you confirm the risk. <button type="button" class="hint-btn" data-hint="hd-23" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-23">Length: the shortest password above up to 128 characters. Applies to new and changed passwords. Needs your password.</div>
             <p class="mt-3"><button class="btn btn-primary" type="submit" data-perm="security.manage">Save</button></p>
@@ -736,7 +736,7 @@
               <div><label class="label" for="ss-elev">Elevated for (minutes)</label><input class="field w-full" id="ss-elev" type="number" step="1" required data-limits="api" autocomplete="off" inputmode="numeric"></div>
               <div><label class="label" for="ss-app">App sign-ins last (days)</label><input class="field w-full" id="ss-app" type="number" step="1" required data-limits="api" autocomplete="off" inputmode="numeric"></div>
             </div>
-            <p class="muted small mt-1">Session length and app sign-ins (desktop and TV apps) apply to new sign-ins; idle sign-out and the elevated time apply at once. <button type="button" class="hint-btn" data-hint="hd-24" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-24">Defaults: 12 hours, 30 minutes, 20 minutes and 90 days. Shorter is safer; lowering the app sign-ins also shortens the ones already issued. Saving needs your password.</div>
+            <p class="muted small mt-1">Session length and app sign-ins (desktop and TV apps) apply to new sign-ins. Idle sign-out and the elevated time apply at once. <button type="button" class="hint-btn" data-hint="hd-24" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-24">Defaults: 12 hours, 30 minutes, 20 minutes and 90 days. Shorter is safer. Lowering the app sign-ins also shortens the ones already issued. Saving needs your password.</div>
             <p class="mt-3"><button class="btn btn-primary" type="submit" data-perm="security.manage">Save</button> <button class="btn" type="button" id="ss-defaults" data-perm="security.manage">Defaults</button></p>
           </form>
         </div>
@@ -750,14 +750,14 @@
               <option value="aes">AES-GCM first (fastest with AES hardware)</option>
             </select>
             <p class="muted small mt-1" id="enc-active"></p>
-            <label class="mt-3 flex items-start gap-2"><input type="checkbox" id="enc-plain" class="mt-1"><span><b>Unencrypted video on the local network</b><br><span class="muted small">Only for boards too slow to encrypt. Apps on your home network then get the picture without encryption on port <input class="field inline w-20 py-0" id="enc-port" type="number" min="1024" max="65535" data-key="stream.plain_port" autocomplete="off" inputmode="numeric">. Anyone on the network could watch it. Sign-in and remote control stay encrypted; the browser preview always is. Shows as a failed security check while on.</span></span></label>
+            <label class="mt-3 flex items-start gap-2"><input type="checkbox" id="enc-plain" class="mt-1"><span><b>Unencrypted video on the local network</b><br><span class="muted small">Only for boards too slow to encrypt. Apps on your home network then get the picture without encryption on port <input class="field inline w-20 py-0" id="enc-port" type="number" min="1024" max="65535" data-key="stream.plain_port" autocomplete="off" inputmode="numeric">. Anyone on the network could watch it. Sign-in and remote control stay encrypted, and the browser preview is always encrypted. Shows as a failed security check while on.</span></span></label>
             <p class="mt-3"><button class="btn btn-primary" type="submit" data-perm="security.manage">Save</button></p>
           </form>
         </div>
         <div data-sub="remote" class="card">
           <h2>Remote Desktop</h2>
           <form id="rdp-form" novalidate>
-            <label class="flex items-start gap-2"><input type="checkbox" id="rdp-on" class="mt-1"><span><b>Remote Desktop server</b><br><span class="muted small">Connect with Windows Remote Desktop, the Mac "Windows App", Remmina or FreeRDP to this device's address on port <input class="field inline w-20 py-0" id="rdp-port" type="number" min="1024" max="65535" data-key="rdp.port" autocomplete="off" inputmode="numeric">. Encrypted (TLS). Users need the "Remote Desktop" permission; controlling also needs remote control. Accounts with an authenticator type the 6-digit code right after the password. The app will warn that the server doesn't support NLA: that's expected.</span></span></label>
+            <label class="flex items-start gap-2"><input type="checkbox" id="rdp-on" class="mt-1"><span><b>Remote Desktop server</b><br><span class="muted small">Connect with Windows Remote Desktop, the Mac "Windows App", Remmina or FreeRDP to this device's address on port <input class="field inline w-20 py-0" id="rdp-port" type="number" min="1024" max="65535" data-key="rdp.port" autocomplete="off" inputmode="numeric">. Encrypted (TLS). Users need the "Remote Desktop" permission. Controlling also needs remote control. Accounts with an authenticator type the 6-digit code right after the password. The app warns that the server does not support NLA. This is expected.</span></span></label>
             <p class="muted small mt-1" id="rdp-note"></p>
             <p class="mt-3"><button class="btn btn-primary" type="submit" data-perm="security.manage">Save</button></p>
           </form>
@@ -765,7 +765,7 @@
         <div data-sub="remote" class="card">
           <h2>VNC</h2>
           <form id="vnc-form" novalidate>
-            <label class="flex items-start gap-2"><input type="checkbox" id="vnc-on" class="mt-1"><span><b>VNC server</b><br><span class="muted small">Connect with TigerVNC, Remmina or another VNC app that knows VeNCrypt to this device's address on port <input class="field inline w-20 py-0" id="vnc-port" type="number" min="1024" max="65535" data-key="vnc.port" autocomplete="off" inputmode="numeric">. Encrypted (TLS); sign in with your TapKVM username and password. Users need the "VNC" permission; controlling also needs remote control. Accounts with an authenticator type the 6-digit code right after the password. Apps that only know the classic VNC password can't connect: that sign-in is too weak and is not offered. An app without H.264 gets a still picture about once a second.</span></span></label>
+            <label class="flex items-start gap-2"><input type="checkbox" id="vnc-on" class="mt-1"><span><b>VNC server</b><br><span class="muted small">Connect with TigerVNC, Remmina or another VNC app that knows VeNCrypt to this device's address on port <input class="field inline w-20 py-0" id="vnc-port" type="number" min="1024" max="65535" data-key="vnc.port" autocomplete="off" inputmode="numeric">. Encrypted (TLS). Sign in with your TapKVM username and password. Users need the "VNC" permission. Controlling also needs remote control. Accounts with an authenticator type the 6-digit code right after the password. Apps that only know the classic VNC password cannot connect: that sign-in is too weak and is not offered. An app without H.264 gets a still picture about once a second.</span></span></label>
             <p class="muted small mt-1" id="vnc-note"></p>
             <p class="mt-3"><button class="btn btn-primary" type="submit" data-perm="security.manage">Save</button></p>
           </form>
@@ -791,7 +791,7 @@
         </div>
         <div data-sub="remote" class="card">
           <div class="row"><h2 class="!m-0">Serial console</h2><span class="flex-1"></span><span id="con-chip" class="chip">…</span></div>
-          <p class="muted small mt-1">The HDMI source's serial console (boot messages, login prompt) in this page; works when the screen shows nothing. <button type="button" class="hint-btn" data-hint="hd-26" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-26">For machines with a serial port: connect it to this board with a USB-serial cable or the board's UART pins (see the hardware guide). Needs the serial-console permission and your authenticator code; one person at a time; opening and closing are audited, what is typed is not recorded.</div>
+          <p class="muted small mt-1">The HDMI source's serial console (boot messages, login prompt) in this page. It works when the screen shows nothing. <button type="button" class="hint-btn" data-hint="hd-26" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-26">For machines with a serial port: connect it to this board with a USB-serial cable or the board's UART pins (see the hardware guide). Needs the serial-console permission and your authenticator code. One person at a time can use it. Opening and closing are audited, but what is typed is not recorded.</div>
           <form id="con-form" class="row mt-2 flex-wrap" novalidate>
             <label class="flex items-center gap-2"><input type="checkbox" id="con-on"> Enabled</label>
             <label class="flex items-center gap-2">Port <input class="field w-56 font-mono" id="con-port" list="con-ports" placeholder="/dev/ttyUSB0" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false"><datalist id="con-ports"></datalist></label>
@@ -804,7 +804,7 @@
         </div>
         <div data-sub="remote" class="card hidden" id="power-card">
           <div class="row"><h2 class="!m-0">Power</h2><span class="flex-1"></span><span class="small" id="power-state"></span></div>
-          <p class="muted small mt-1">Turn the HDMI source on and off from here. <button type="button" class="hint-btn" data-hint="hd-27" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-27"><b>Wake</b> sends a Wake-on-LAN packet over the network (no wiring; the source must support it and be on the same network). The <b>buttons</b> need a pin of this board wired across the source's power-switch header through an optocoupler or relay: see the hardware guide. <i>Force off</i> and <i>Reset</i> cut the source off without asking it.</div>
+          <p class="muted small mt-1">Turn the HDMI source on and off from here. <button type="button" class="hint-btn" data-hint="hd-27" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-27"><b>Wake</b> sends a Wake-on-LAN packet over the network (no wiring, but the source must support it and be on the same network). The <b>buttons</b> need a pin of this board wired across the source's power-switch header through an optocoupler or relay: see the hardware guide. <i>Force off</i> and <i>Reset</i> cut the source off without asking it.</div>
           <div class="row mt-2" id="power-actions"></div>
           <form id="power-form" class="grid grid-cols-1 md:grid-cols-2 gap-3 mt-3 hidden" novalidate>
             <div><label for="pw-wol_mac" class="label">Wake-on-LAN: the source's network card address (MAC)</label><input class="field w-full font-mono" name="wol_mac" placeholder="00:1a:2b:3c:4d:5e" maxlength="17" id="pw-wol_mac" data-check="mac" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false"></div>
@@ -830,7 +830,7 @@
         </div>
         <div data-sub="remote" class="card wide hidden" id="media-card">
           <div class="row"><h2 class="!m-0">Virtual media</h2><span class="flex-1"></span><span class="small" id="media-status"></span></div>
-          <p class="muted small mt-1">Shows a disk image or an ISO file to the HDMI source as a USB drive or CD-ROM, to boot, install or update it. <button type="button" class="hint-btn" data-hint="hd-28" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-28">Needs this board's own USB device port and <b>Remote control</b> turned on with <i>Virtual media</i> ticked. A CD-ROM is always read-only; a disk is read-only unless you choose <i>writable</i>, and then the source changes the image file.</div>
+          <p class="muted small mt-1">Shows a disk image or an ISO file to the HDMI source as a USB drive or CD-ROM, to boot, install or update it. <button type="button" class="hint-btn" data-hint="hd-28" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-28">Needs this board's own USB device port and <b>Remote control</b> turned on with <i>Virtual media</i> ticked. A CD-ROM is always read-only. A disk is read-only unless you choose <i>writable</i>, and then the source changes the image file.</div>
           <div class="row mt-2"><span class="small" id="media-inserted"></span><span class="flex-1"></span><button class="btn btn-sm" type="button" id="media-eject">Eject</button></div>
           <div class="overflow-x-auto mt-2"><table class="tbl" id="media-images" data-empty="No images yet. Upload an .iso or .img file below."></table></div>
           <div class="row mt-3"><input type="file" id="media-file" accept=".iso,.img" class="field flex-1 min-w-0" aria-label="Disk image (.iso or .img)"><button class="btn btn-sm" type="button" id="media-upload">Upload image</button></div>
@@ -840,7 +840,7 @@
         <div data-sub="remote" class="card wide" id="kvm-card">
           <div class="row"><h2 class="!m-0">Remote control (keyboard/mouse)</h2><span class="flex-1"></span><span class="small" id="kvm-card-status"></span></div>
           <p class="banner warn hidden" data-cap="usb"></p>
-          <p class="muted small mt-1">This board's USB <b>device</b> (OTG) port, where it has one, acts as a keyboard and mouse for the HDMI source (e.g. plugged into your DVR's USB port). <button type="button" class="hint-btn" data-hint="hd-29" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-29">Admins can then click and type on the <b>Live preview</b>. One person controls at a time; every control session is in the audit trail.</div>
+          <p class="muted small mt-1">This board's USB <b>device</b> (OTG) port, where it has one, acts as a keyboard and mouse for the HDMI source (e.g. plugged into your DVR's USB port). <button type="button" class="hint-btn" data-hint="hd-29" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-29">Admins can then click and type on the <b>Live preview</b>. One person controls at a time. Every control session is in the audit trail.</div>
           <form id="kvm-form" class="grid gap-x-4 md:grid-cols-2" novalidate>
             <label class="check md:col-span-2"><input type="checkbox" name="enabled"> Enable remote keyboard/mouse</label>
             <div class="md:col-span-2"><label for="kvm-adapter" class="label">What plays keyboard and mouse</label><select class="field w-full" name="adapter" id="kvm-adapter"></select><p class="muted small mt-1">Boards without a USB device port use an external adapter between the source's USB port and this board. <button type="button" class="hint-btn" data-hint="hd-30" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-30">Most single-board computers and PCs can only host USB devices. The adapter plugs into the source's USB port and into this board's serial pins or a USB port. Wiring: docs/HARDWARE.md.</div><p class="small mt-1 hidden" id="kvm-board-serial"></p></div>
@@ -850,18 +850,18 @@
             <div><label for="kvm-mouse_mode" class="label">Mouse type</label><select class="field w-full" name="mouse_mode" id="kvm-mouse_mode"><option value="absolute">Absolute: clicks land exactly where you point, fast (default)</option><option value="relative">Relative: a plain USB mouse, for devices that ignore absolute pointers, such as DVRs and firmware screens (slower, follows the device's acceleration)</option></select></div>
             <div><label for="kvm-rel_scale" class="label">Relative mouse: pixels per mouse step (empty = 1.0)</label><input class="field w-full" name="rel_scale" type="number" step="any" min="0.1" max="10" id="kvm-rel_scale" data-key="kvm.rel_scale" placeholder="1.0" autocomplete="off" inputmode="decimal"></div>
             <div><label for="kvm-layout" class="label">Keyboard layout of the source</label><select class="field w-full" name="layout" id="kvm-layout"></select><p class="muted small mt-1" id="kvm-layout-note">Used when TapKVM types for you (Send text, paste, macros). Keys you press yourself are passed on as they are.</p></div>
-            <div><label for="kvm-jiggle_secs" class="label">Keep the source awake: move the mouse a hair every (seconds, 0 or empty = off)</label><input class="field w-full" name="jiggle_secs" type="number" min="0" max="3600" step="1" id="kvm-jiggle_secs" data-key="kvm.jiggle_secs" placeholder="0" autocomplete="off" inputmode="numeric"><p class="muted small mt-1">Stops the source blanking its screen or locking. <button type="button" class="hint-btn" data-hint="hd-31" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-31">Only while nobody is controlling; the pointer ends where it was. Leave off if the source should lock itself when unattended.</div></div>
+            <div><label for="kvm-jiggle_secs" class="label">Keep the source awake: move the mouse a hair every (seconds, 0 or empty = off)</label><input class="field w-full" name="jiggle_secs" type="number" min="0" max="3600" step="1" id="kvm-jiggle_secs" data-key="kvm.jiggle_secs" placeholder="0" autocomplete="off" inputmode="numeric"><p class="muted small mt-1">Stops the source blanking its screen or locking. <button type="button" class="hint-btn" data-hint="hd-31" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-31">Only while nobody is controlling. The pointer ends where it was. Leave off if the source should lock itself when unattended.</div></div>
             <div><label for="kvm-type_delay_ms" class="label">Pause after each typed key (ms, empty = 10)</label><input class="field w-full" name="type_delay_ms" type="number" min="0" max="200" step="1" id="kvm-type_delay_ms" data-key="kvm.type_delay_ms" placeholder="10" autocomplete="off" inputmode="numeric"><p class="muted small mt-1">Raise it if the source drops characters from pasted text.</p></div>
             <label class="check md:col-span-2" data-kvm="gadget"><input type="checkbox" name="media"> <span>Virtual media: also be a USB drive for the source, so disk images can be inserted (see <b>Virtual media</b> below)</span></label>
             <div data-kvm="gadget"><label for="kvm-usb_speed" class="label">USB speed</label><select class="field w-full" name="usb_speed" id="kvm-usb_speed"><option value="full">Full speed (USB 1.1), like a real keyboard: works with ordinary cables (recommended)</option><option value="high">High speed (USB 2.0): only if a device needs it</option><option value="super">Super speed (USB 3): only on boards whose OTG port supports it</option></select></div>
             <div data-kvm="gadget"><label for="kvm-usb_power" class="label">Power for the board</label><select class="field w-full" name="usb_power" id="kvm-usb_power"><option value="self">Its own power supply (PWR IN port)</option><option value="bus">From this USB cable only (no separate supply)</option></select></div>
             <div data-kvm="gadget"><label for="kvm-usb_ma" class="label">Current to request from the device (mA)</label><input class="field w-full" name="usb_ma" type="number" min="2" max="900" step="1" placeholder="100 or 500" id="kvm-usb_ma" data-key="kvm.usb_ma" autocomplete="off" inputmode="numeric"><p class="muted small mt-1">Empty: 100, or 500 when powered from the cable. At most 500 mA at full or high speed, 900 mA at super speed.</p></div>
-            <p class="muted small md:col-span-2" data-kvm="gadget">If the device keeps losing the keyboard/mouse (it disconnects and reconnects), use full speed and a short data cable without adapters. <button type="button" class="hint-btn" data-hint="hd-32" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-32">Powering TapKVM from the cable saves a power supply if the source's USB port gives enough current (500 mA): watch the dashboard for undervoltage, and note TapKVM restarts whenever the source does.</div>
+            <p class="muted small md:col-span-2" data-kvm="gadget">If the device keeps losing the keyboard/mouse (it disconnects and reconnects), use full speed and a short data cable without adapters. <button type="button" class="hint-btn" data-hint="hd-32" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-32">Powering TapKVM from the cable saves a power supply if the source's USB port gives enough current (500 mA). Watch the dashboard for undervoltage. TapKVM restarts whenever the source does.</div>
             <div class="row mt-2 md:col-span-2"><button class="btn btn-primary" type="submit" id="kvm-save" data-perm="security.manage">Save</button><button class="btn" type="button" id="kvm-end" data-perm="kvm.control">End current control session</button></div>
           </form>
           <div id="kvm-macros" class="mt-4 hidden">
             <h3>Macros</h3>
-            <p class="muted small">Saved key sequences that anyone who may control can run from the Live preview. <button type="button" class="hint-btn" data-hint="hd-33" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-33">One step per line: a key or combination (<code>Enter</code>, <code>F2</code>, <code>Ctrl+Alt+Delete</code>, <code>Win+R</code>), <code>type some text</code>, or <code>wait 500</code> (milliseconds). Lines starting with <code>#</code> are comments. <b>Don't put passwords in a macro</b>: everyone who may change these settings can read it.</div>
+            <p class="muted small">Saved key sequences that anyone who may control can run from the Live preview. <button type="button" class="hint-btn" data-hint="hd-33" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-33">One step per line: a key or combination (<code>Enter</code>, <code>F2</code>, <code>Ctrl+Alt+Delete</code>, <code>Win+R</code>), <code>type some text</code>, or <code>wait 500</code> (milliseconds). Lines starting with <code>#</code> are comments. <b>Do not put passwords in a macro</b>: everyone who may change these settings can read it.</div>
             <div class="row"><select class="field flex-1 min-w-0" id="kvm-macro-pick" aria-label="Macro to edit"></select><button class="btn btn-sm" type="button" id="kvm-macro-new">New</button><button class="btn btn-sm" type="button" id="kvm-macro-del">Delete</button></div>
             <form id="kvm-macro-form" class="mt-2" novalidate>
               <label for="macro-name" class="label">Name</label><input class="field w-full" name="macro_name" maxlength="40" required id="macro-name" pattern="[\p{L}\p{N} _.+\-]{1,40}" data-rule="Up to 40 letters, digits, spaces and - _ . +" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false">
@@ -872,7 +872,7 @@
         </div>
         <div data-sub="integrations" class="card">
           <div class="row"><h2 class="!m-0">Alerts &amp; log forwarding</h2><span class="flex-1"></span><span class="muted small" id="al-channels"></span></div>
-          <p class="muted small mt-1">Errors and warnings are sent out in batches, at most once per 30 minutes per message. <button type="button" class="hint-btn" data-hint="hd-34" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-34">Errors: input lost for a minute, failed saves, audit problems; warnings: Wi-Fi fallback, power and clock. Retried when offline. Sent with <code>curl</code>.</div>
+          <p class="muted small mt-1">Errors and warnings are sent out in batches, at most once per 30 minutes per message. <button type="button" class="hint-btn" data-hint="hd-34" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-34">Errors: input lost for a minute, failed saves, audit problems. Warnings: Wi-Fi fallback, power and clock. Retried when offline. Sent with <code>curl</code>.</div>
           <form id="al-form" class="grid gap-x-4 md:grid-cols-2" novalidate>
             <div><label for="al-webhook_url" class="label">Webhook URL (JSON POST)</label><input class="field w-full" name="webhook_url" placeholder="https://…" id="al-webhook_url" inputmode="url" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false"></div>
             <div><label for="al-ntfy_url" class="label">ntfy topic URL</label><input class="field w-full" name="ntfy_url" placeholder="https://ntfy.sh/your-secret-topic" id="al-ntfy_url" inputmode="url" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false"></div>
@@ -892,7 +892,7 @@
           <p class="muted small mt-1">A copy of every audit entry on another machine (a syslog server or SIEM), so the record survives if this device is lost or tampered with. <button type="button" class="hint-btn" data-hint="hd-35" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-35">RFC 5424 with the entry's fields and its chain hash. Sending never slows anything down: if the receiver is away, up to 1,000 entries wait, and further ones are counted as dropped (they stay in this device's audit trail).</div>
           <form id="af-form" class="grid gap-x-4 md:grid-cols-2 mt-2" novalidate>
             <div class="md:col-span-2"><label for="af-target" class="label">Send to</label><input class="field w-full font-mono" name="target" placeholder="tls://siem.example.com:6514, tcp://logs.lan:601, udp://logs.lan:514 or https://…" autocomplete="off" id="af-target" inputmode="url" autocapitalize="none" autocorrect="off" spellcheck="false"></div>
-            <div class="md:col-span-2"><label for="af-tls_fingerprint" class="label">Pinned certificate (SHA-256, tls:// only; empty = the system's CA certificates)</label><input class="field w-full font-mono" name="tls_fingerprint" autocomplete="off" id="af-tls_fingerprint" autocapitalize="none" autocorrect="off" spellcheck="false"></div>
+            <div class="md:col-span-2"><label for="af-tls_fingerprint" class="label">Pinned certificate (SHA-256, tls:// only, empty = the system's CA certificates)</label><input class="field w-full font-mono" name="tls_fingerprint" autocomplete="off" id="af-tls_fingerprint" autocapitalize="none" autocorrect="off" spellcheck="false"></div>
             <div class="row mt-2 md:col-span-2"><button class="btn btn-primary" type="submit" data-perm="security.manage">Save</button><span class="muted small" id="af-status"></span></div>
           </form>
         </div>
@@ -918,13 +918,13 @@
             <div><label for="ha-mqtt_login" class="label">MQTT user</label><input class="field w-full" name="mqtt_login" autocomplete="off" data-api="mqtt_user" id="ha-mqtt_login" autocapitalize="none" autocorrect="off" spellcheck="false"></div>
             <div><label for="ha-mqtt_password" class="label">MQTT password <span class="muted" id="ha-pw-set"></span></label><input class="field w-full" name="mqtt_password" type="password" autocomplete="new-password" placeholder="empty keeps the saved one" data-lpignore="true" data-1p-ignore id="ha-mqtt_password"><label class="check mt-1"><input type="checkbox" data-show="ha-mqtt_password"> Show</label><label class="check mt-1 hidden" id="ha-pw-clear"><input type="checkbox" name="clear_mqtt_password"> Remove the saved password</label></div>
             <div><label for="ha-mqtt_prefix" class="label">Discovery prefix</label><input class="field w-full" name="mqtt_prefix" placeholder="homeassistant" id="ha-mqtt_prefix" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false"></div>
-            <label class="check md:col-span-2"><input type="checkbox" name="allow_control"> Allow control from Home Assistant <span class="muted small">(recording switch, HDMI rescan button; logged in the audit trail)</span></label>
+            <label class="check md:col-span-2"><input type="checkbox" name="allow_control"> Allow control from Home Assistant <span class="muted small">(recording switch, HDMI rescan button, logged in the audit trail)</span></label>
             <div class="row mt-2 md:col-span-2"><button class="btn btn-primary" type="submit">Save</button></div>
           </form>
         </div>
         <div data-sub="device" class="card">
           <h2>Storage: what stays in RAM, what goes to disk</h2>
-          <p class="muted small">TapKVM keeps its logs, audit trail and settings in RAM and saves them to the system disk with a check. <button type="button" class="hint-btn" data-hint="hd-37" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-37">Fewer saves spare flash storage (SD card, eMMC); the limits keep both the disk and the audit trail safe.</div>
+          <p class="muted small">TapKVM keeps its logs, audit trail and settings in RAM and saves them to the system disk with a check. <button type="button" class="hint-btn" data-hint="hd-37" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-37">Fewer saves spare flash storage (SD card, eMMC). The limits keep both the disk and the audit trail safe.</div>
           <form id="st-form" novalidate>
             <label class="check"><input type="checkbox" id="st-auto"> Automatic: recommended for this hardware</label>
             <p class="muted small" id="st-hw"></p>
@@ -951,12 +951,12 @@
           <p class="banner warn hidden" data-cap="capture"></p><p class="banner warn hidden" data-cap="encoder"></p>
           <form id="q-form" novalidate>
             <label class="check"><input type="checkbox" id="q-auto"> Automatic (recommended)</label>
-            <p class="muted small mt-1">Starts at the best quality, checked whenever a viewer joins or leaves. If the connection can't carry it, the bitrate drops first, then the picture goes to 720p.</p>
+            <p class="muted small mt-1">Starts at the best quality, checked whenever a viewer joins or leaves. If the connection is too slow, the bitrate drops first, then the picture goes to 720p.</p>
             <label class="label" for="q-level">Fixed level (when automatic is off)</label>
             <select class="field w-full" id="q-level"></select>
             <label class="label" for="q-budget">Uplink budget for all viewers (kbit/s)</label>
             <input class="field w-full" id="q-budget" type="number" min="1000" max="200000" step="1" data-key="quality.budget_kbps" aria-describedby="q-budget-help" autocomplete="off" inputmode="numeric">
-            <p class="muted small mt-1" id="q-budget-help">Upload speed shared by all viewers, 1000 to 200000 kbit/s (16000 unless the config file says otherwise). Lower it if the stream slows your network. <button type="button" class="hint-btn" data-hint="hd-47" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-47">Automatic quality keeps the stream under it, and lowers it by itself for a while when the connection can't carry it: Dashboard → Stream shows the value in use. A fixed level ignores it.</div>
+            <p class="muted small mt-1" id="q-budget-help">Upload speed shared by all viewers, 1000 to 200000 kbit/s (16000 unless the config file says otherwise). Lower it if the stream slows your network. <button type="button" class="hint-btn" data-hint="hd-47" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-47">Automatic quality keeps the stream under it, and lowers it by itself for a while when the connection cannot carry it: Dashboard → Stream shows the value in use. A fixed level ignores it.</div>
             <div id="q-beyond-row" class="hidden mt-3">
               <label class="check"><input type="checkbox" id="q-beyond"> Go beyond this board's recommended limits</label>
               <p class="muted small mt-1" id="q-beyond-note"></p>
@@ -975,8 +975,8 @@
               <option value="rgb">RGB only (try this if colours are wrong or the picture stays black)</option>
             </select>
             <label class="check mt-2"><input type="checkbox" id="edid-force"> Force this mode: offer only this one</label>
-            <p class="muted small mt-1">Normally the source may also pick other listed modes (720p, 1280×1024, 1600×900 and more), so it can always send something it supports. <button type="button" class="hint-btn" data-hint="hd-38" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-38">Forcing leaves only the mode above, like a dummy plug made for one resolution. If the picture then stays black, the source can't send that mode: untick it.</div>
-            <p class="muted small mt-1">The capture board tells the source (e.g. your DVR) which modes it accepts; the source then switches to this one. <button type="button" class="hint-btn" data-hint="hd-39" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-39">Pick 720p 60 Hz for the smoothest menus and mouse, 1080p for detail, 24 Hz for films. 1080p 50/60 Hz is not offered: small boards can't capture or encode it. Saving makes the source re-detect the input (a few seconds without picture). If the picture doesn't change, also set the output resolution in the source's own menu.</div>
+            <p class="muted small mt-1">Normally the source may also pick other listed modes (720p, 1280×1024, 1600×900 and more), so it can always send something it supports. <button type="button" class="hint-btn" data-hint="hd-38" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-38">Forcing leaves only the mode above, like a dummy plug made for one resolution. If the picture then stays black, the source cannot send that mode. Untick it.</div>
+            <p class="muted small mt-1">The capture board tells the source (e.g. your DVR) which modes it accepts. The source then switches to this one. <button type="button" class="hint-btn" data-hint="hd-39" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-39">Pick 720p 60 Hz for the smoothest menus and mouse, 1080p for detail, 24 Hz for films. 1080p 50/60 Hz is not offered: small boards cannot capture or encode it. Saving makes the source re-detect the input (a few seconds without picture). If the picture does not change, also set the output resolution in the source's own menu.</div>
             <dl class="kv my-2" id="edid-kv"></dl>
             <p class="mt-3"><button class="btn btn-primary" type="submit" id="edid-save" data-perm="settings.manage">Save and re-detect</button></p>
           </form>
@@ -985,7 +985,7 @@
           <h2>Audio</h2>
           <label class="check"><input type="checkbox" id="a-enabled"> Stream HDMI audio</label>
           <p class="banner warn hidden" data-cap="audio"></p>
-          <p class="muted small mt-1">On boards with an HDMI-to-CSI capture board (such as the C790), needs its I2S audio wires connected to the board. <button type="button" class="hint-btn" data-hint="hd-40" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-40">Without them viewers see "No audio"; connect them and audio starts by itself.</div>
+          <p class="muted small mt-1">On boards with an HDMI-to-CSI capture board (such as the C790), needs its I2S audio wires connected to the board. <button type="button" class="hint-btn" data-hint="hd-40" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-40">Without them viewers see "No audio". Connect them and audio starts by itself.</div>
           <p class="mt-3"><button class="btn" id="a-save" data-perm="settings.manage">Save</button></p>
         </div>
         <div data-sub="network" class="card wide">
@@ -998,14 +998,14 @@
             <label class="check"><input type="checkbox" data-show="w-pass"> Show</label>
             <label class="check"><input type="checkbox" id="w-hidden"> Hidden network</label>
             <button class="btn btn-primary" type="submit" id="w-connect" data-perm="network.manage">Connect</button>
-            <p class="muted small w-full" id="w-bytes">Name up to 32 bytes, password 8 to 63 bytes (plain letters count 1, accented letters and emoji 2 to 4); an empty password joins an open network.</p>
+            <p class="muted small w-full" id="w-bytes">Name up to 32 bytes, password 8 to 63 bytes (plain letters count 1, accented letters and emoji 2 to 4). An empty password joins an open network.</p>
           </form>
           <h3>Saved networks</h3>
           <div id="w-saved" data-empty="No saved networks."></div>
         </div>
         <div data-sub="network" class="card wide hidden" id="fw-card">
           <div class="row"><h2 class="!m-0">Firewall</h2><span class="flex-1"></span><span class="small" id="fw-state"></span></div>
-          <p class="muted small mt-1">While on, only the ports listed here are reachable from the network; everything else on this device is blocked. <button type="button" class="hint-btn" data-hint="hd-41" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-41">The ports of TapKVM's own features open and close by themselves when you turn the feature on or off. SSH and this admin page always stay open, so the firewall can't lock you out, and a change is undone after a minute unless this page can still reach the device.</div>
+          <p class="muted small mt-1">While on, only the ports listed here are reachable from the network. Everything else on this device is blocked. <button type="button" class="hint-btn" data-hint="hd-41" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-41">The ports of TapKVM's own features open and close by themselves when you turn the feature on or off. SSH and this admin page always stay open, so the firewall cannot lock you out. A change is undone after a minute unless this page can still reach the device.</div>
           <p class="banner warn hidden mt-2" id="fw-note"></p>
           <div class="tablewrap mt-2"><table class="tbl"><thead><tr><th>Port</th><th>From</th><th>For</th><th></th></tr></thead><tbody id="fw-rules" data-empty="No rules yet."></tbody></table></div>
           <form id="fw-add" class="row mt-3 hidden" novalidate>
@@ -1019,7 +1019,7 @@
         </div>
         <div data-sub="network" class="card wide hidden" id="rt-card">
           <div class="row"><h2 class="!m-0">Remote access</h2><span class="flex-1"></span><span class="small" id="rt-state"></span></div>
-          <p class="muted small mt-1">The TapKVM apps can reach this device from the internet through your Cloudflare tunnel, encrypted end to end. <button type="button" class="hint-btn" data-hint="hd-48" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-48">Cloudflare carries only data it can't read: the apps' encryption ends on this device. This admin page stays on the local network. cloudflared runs locked down and can reach nothing on your network. How to set up the tunnel in Cloudflare: REMOTE-ACCESS.md in the documentation.</div>
+          <p class="muted small mt-1">The TapKVM apps can reach this device from the internet through your Cloudflare tunnel, encrypted end to end. <button type="button" class="hint-btn" data-hint="hd-48" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-48">Cloudflare carries only data it cannot read: the apps' encryption ends on this device. This admin page stays on the local network. cloudflared runs locked down and can reach nothing on your network. How to set up the tunnel in Cloudflare: REMOTE-ACCESS.md in the documentation.</div>
           <form id="rt-form" class="row mt-3" novalidate>
             <input class="field flex-1 min-w-40 font-mono" name="host" id="rt-host" placeholder="Hostname, e.g. kvm.example.com" aria-label="The tunnel's hostname" maxlength="253" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false">
             <input class="field flex-1 min-w-40 font-mono" name="token" id="rt-token" type="password" placeholder="The tunnel's token from Cloudflare" aria-label="The tunnel's token" maxlength="4096" autocomplete="one-time-code">

@@ -109,6 +109,7 @@ st_leftovers() {
 }
 st_versions() { scripts/lib/check-versions.sh; }
 st_docs() { scripts/lib/check-docs.sh; }
+st_ste() { scripts/lib/check-ste.sh; }
 st_dist() { bash -c 'source scripts/lib/dist.sh && dist_check'; }
 # D142: in the full run no test may be skipped. Ignored tests run too (the one
 # today needs the internet), and a test that skips for missing hardware
@@ -215,6 +216,7 @@ st_release() { scripts/lib/test-release.sh; }
 st_dist_rules() { scripts/lib/test-dist.sh; }
 st_qemu() { scripts/lib/test-qemu.sh; }
 st_docs_check() { scripts/lib/test-docs.sh; echo "ok"; }
+st_ste_check() { scripts/lib/test-ste.sh; }
 st_load() { scripts/lib/test-load.sh; }
 st_css() {
   if ls "$TAPKVM_TOOLS"/tailwindcss-* >/dev/null 2>&1; then scripts/build-css.sh --check
@@ -254,6 +256,7 @@ add shellcheck "shell scripts (shellcheck -x on every script under scripts/, .sh
 add leftovers "no debugging leftovers (dbg!, todo!, unimplemented!) in Rust sources"
 add versions "one version everywhere (scripts/lib/check-versions.sh)"
 add docs "docs: links, named files and scripts exist, no old dist/ paths (scripts/lib/check-docs.sh)"
+add ste "the text people read follows ASD-STE100 writing rules (scripts/lib/check-ste.sh, D165)"
 add dist "dist/ holds only dist/prod, dist/dev and dist/release, every binaries folder its binaries (scripts/lib/dist.sh)"
 add rust "Rust: format, lint, unit tests$([ "$COVERAGE" = 1 ] && echo ' with coverage'), no development switches$([ "$MODE" != quick ] && echo ', Windows and Android builds, third-party notices')"
 if [ "$DENY" = require ] || { [ "$DENY" = auto ] && [ "$MODE" != quick ]; }; then
@@ -272,6 +275,7 @@ if [ "$MODE" != quick ]; then
   add dist_rules "dist/ layout rules, what each build-all.sh name builds (scripts/lib/test-dist.sh)"
   add qemu "ARM containers need qemu, checked first (scripts/lib/test-qemu.sh)"
   add docs_check "the docs check itself (scripts/lib/test-docs.sh)"
+  add ste_check "the STE check itself (scripts/lib/test-ste.sh)"
   add load "the load helper with fake hardware (scripts/lib/test-load.sh)"
   add css "compiled CSS is up to date"
 fi

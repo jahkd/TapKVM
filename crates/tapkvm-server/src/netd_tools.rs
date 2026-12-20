@@ -417,7 +417,7 @@ pub fn pam_tmpdir_active() -> bool {
 pub async fn remove(tool: &str) -> anyhow::Result<Value> {
     use host::run;
     anyhow::ensure!(TOOLS.contains(&tool), "unknown tool");
-    anyhow::ensure!(supported_here(tool), "{tool} isn't available on this system");
+    anyhow::ensure!(supported_here(tool), "{tool} is not available on this system");
     if tool == "fail2ban" {
         let _ = run("systemctl", &["disable", "--now", "fail2ban"], 300).await;
         let _ = std::fs::remove_file(host::path(crate::netd_hardening::FAIL2BAN_FILE));
@@ -469,7 +469,7 @@ pub async fn fail2ban_unban(jail: &str, ip: &str) -> anyhow::Result<Value> {
 /// New limits: rewrite our jail file and reload fail2ban.
 pub async fn fail2ban_settings(f: &F2b) -> anyhow::Result<Value> {
     f.validate()?;
-    anyhow::ensure!(installed("fail2ban").await, "fail2ban isn't installed");
+    anyhow::ensure!(installed("fail2ban").await, "fail2ban is not installed");
     let nft = host::run("nft", &["--version"], 5).await.is_ok();
     crate::netd_hardening::put_file(crate::netd_hardening::FAIL2BAN_FILE, &fail2ban_text(nft, f))?;
     host::run("fail2ban-client", &["reload"], 180).await?;
@@ -548,11 +548,11 @@ pub async fn needrestart_restart(service: &str) -> anyhow::Result<Value> {
     anyhow::ensure!(valid_unit(service), "not a service name");
     anyhow::ensure!(
         !protected_service(service),
-        "{service} isn't restarted from here: it is TapKVM itself or the network the page uses. Restart the device instead (System → Maintenance)."
+        "{service} is not restarted from here: it is TapKVM itself or the network the page uses. Restart the device instead (System → Maintenance)."
     );
     let now = needrestart_status().await?;
     let listed = now["services"].as_array().is_some_and(|a| a.iter().any(|s| s["name"] == json!(service)));
-    anyhow::ensure!(listed, "{service} doesn't need a restart");
+    anyhow::ensure!(listed, "{service} does not need a restart");
     host::run("systemctl", &["restart", service], 120).await?;
     needrestart_outdated();
     Ok(json!({ "restarted": service }))
@@ -577,14 +577,14 @@ pub async fn restart_all_listed() -> anyhow::Result<Value> {
     if !done.is_empty() {
         needrestart_outdated();
     }
-    anyhow::ensure!(failed.is_empty(), "restarted {}; failed: {}", done.len(), failed.join("; "));
+    anyhow::ensure!(failed.is_empty(), "restarted {}, failed: {}", done.len(), failed.join(", "));
     Ok(json!({ "restarted": done, "message": format!("restarted {} service(s)", done.len()) }))
 }
 
 #[cfg(unix)]
 pub async fn needrestart_mode(mode: &str) -> anyhow::Result<Value> {
     anyhow::ensure!(mode == "l" || mode == "a", "mode is 'l' (list only) or 'a' (automatic)");
-    anyhow::ensure!(installed("needrestart").await, "needrestart isn't installed");
+    anyhow::ensure!(installed("needrestart").await, "needrestart is not installed");
     crate::netd_hardening::put_file(NEEDRESTART_CONF, &needrestart_text(mode))?;
     needrestart_outdated();
     Ok(json!({ "mode": mode }))
@@ -596,7 +596,7 @@ pub async fn needrestart_mode(mode: &str) -> anyhow::Result<Value> {
 pub fn listbugs_check() -> anyhow::Result<Value> {
     crate::netd_compliance::in_background("listbugs", async {
         use host::run;
-        anyhow::ensure!(installed("apt-listbugs").await, "apt-listbugs isn't installed");
+        anyhow::ensure!(installed("apt-listbugs").await, "apt-listbugs is not installed");
         let up = run("apt", &["list", "--upgradable"], 60).await.unwrap_or_default();
         let pkgs = parse_upgradable(&up);
         let mut res = json!({ "at": crate::db::unix_now(), "packages": pkgs.len(), "bugs": [] });

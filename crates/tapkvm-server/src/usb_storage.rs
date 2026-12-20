@@ -127,7 +127,7 @@ pub fn mount_type(fs: &str) -> Option<&'static str> {
 pub fn unit_file(v: &UsbVolume, uid: u32, gid: u32) -> Result<String, String> {
     let id = id_for(&v.uuid)?;
     let ty =
-        mount_type(&v.fs).ok_or_else(|| format!("{} drives can't be used (supported: FAT, exFAT, NTFS, ext2/3/4, Btrfs, XFS)", v.fs))?;
+        mount_type(&v.fs).ok_or_else(|| format!("{} drives cannot be used (supported: FAT, exFAT, NTFS, ext2/3/4, Btrfs, XFS)", v.fs))?;
     let mut opts = vec!["rw".to_string(), "nosuid".into(), "nodev".into(), "noexec".into(), "noatime".into(), "nofail".into()];
     if ownerless(&v.fs) {
         opts.extend([format!("uid={uid}"), format!("gid={gid}"), "fmask=0117".into(), "dmask=0007".into()]);
@@ -135,7 +135,7 @@ pub fn unit_file(v: &UsbVolume, uid: u32, gid: u32) -> Result<String, String> {
     // Wait briefly for the drive at boot instead of the default 90 s.
     opts.push("x-systemd.device-timeout=10s".into());
     Ok(format!(
-        "# Written by TapKVM (System → Storage & backup → USB drives, DECISIONS.md D97). Don't edit: the admin page rewrites it.\n\
+        "# Written by TapKVM (System → Storage & backup → USB drives, DECISIONS.md D97). Do not edit: the admin page rewrites it.\n\
          [Unit]\nDescription=TapKVM USB drive {label}\n\n\
          [Mount]\nWhat=/dev/disk/by-uuid/{uuid}\nWhere={where_}\nType={ty}\nOptions={opts}\nTimeoutSec=30\n\n\
          [Install]\nWantedBy=multi-user.target\n",

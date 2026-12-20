@@ -99,7 +99,7 @@ async fn sudo_changes_are_refused_for_root_service_and_unknown_accounts() {
     let (fk, s, root) = machine("cmp-sudo-refuse", Script::new());
     sudo_system(&root);
     with(fk.clone(), async {
-        assert!(set_sudo_nopasswd("root", true).await.unwrap_err().to_string().contains("root doesn't use sudo"));
+        assert!(set_sudo_nopasswd("root", true).await.unwrap_err().to_string().contains("root does not use sudo"));
         assert!(set_sudo_nopasswd("svc", true).await.unwrap_err().to_string().contains("not a login account"));
         assert!(set_sudo_nopasswd("ghost", true).await.unwrap_err().to_string().contains("no such user 'ghost'"));
     })
@@ -108,7 +108,7 @@ async fn sudo_changes_are_refused_for_root_service_and_unknown_accounts() {
     // Without sudo installed nothing is granted.
     std::fs::remove_file(root.join("usr/sbin/visudo")).unwrap();
     let e = with(fk, crate::netd_compliance::grant_sudo("pi")).await.unwrap_err().to_string();
-    assert!(e.contains("sudo isn't installed"), "{e}");
+    assert!(e.contains("sudo is not installed"), "{e}");
 }
 
 #[tokio::test]
@@ -196,7 +196,7 @@ async fn accounts_with_default_passwords_are_found_and_locked_only_when_safe() {
     let (fk, _, root) = machine("cmp-default-pw-nopam", s);
     put(&root, "/etc/shadow", "guest::1::::::\n");
     let e = with(fk, c::lock_default_password_accounts()).await.unwrap_err().to_string();
-    assert!(e.contains("doesn't use PAM"), "{e}");
+    assert!(e.contains("does not use PAM"), "{e}");
     // No account with a default password.
     let (fk, _, root) = machine("cmp-default-pw-none", Script::new().on("perl", Ok("done\n")));
     put(&root, "/etc/shadow", "pi:$6$a$b:1::::::\n");
@@ -566,7 +566,7 @@ async fn the_official_lynis_is_installed_only_with_cisofys_signature() {
     assert!(with(fk, update(true)).await.unwrap_err().to_string().contains("unexpected layout"));
     // Not installed and not asked to: nothing is downloaded.
     let (fk, s, _) = machine("lynis-absent", Script::new().on("dpkg-query", Err("no")));
-    assert_eq!(with(fk, update(false)).await.unwrap(), "Lynis isn't installed: nothing to update");
+    assert_eq!(with(fk, update(false)).await.unwrap(), "Lynis is not installed: nothing to update");
     assert!(!s.ran("curl"));
 }
 
@@ -820,7 +820,7 @@ async fn ssh_hardening_is_undone_when_sshd_rejects_or_ignores_it() {
     // sshd doesn't read sshd_config.d: the file is removed again.
     let (fk, _, root) = machine("hard-ssh-ignored", Script::new().on("sshd -t", Ok("")).on("sshd -T", Ok("x11forwarding yes\n")));
     let e = with(fk, apply("ssh_harden")).await.unwrap_err().to_string();
-    assert!(e.contains("doesn't read /etc/ssh/sshd_config.d"), "{e}");
+    assert!(e.contains("does not read /etc/ssh/sshd_config.d"), "{e}");
     assert!(!root.join(SSH_FILE.trim_start_matches('/')).exists());
 }
 
@@ -883,7 +883,7 @@ async fn each_hardening_item_writes_its_own_file() {
     with(fk.clone(), async {
         assert!(apply("auditd_on").await.unwrap().starts_with("auditd on"));
         assert!(apply("umask_strict").await.is_err(), "no login.defs");
-        assert!(apply("listbugs_on").await.unwrap_err().to_string().contains("isn't available for this system (dnf)"));
+        assert!(apply("listbugs_on").await.unwrap_err().to_string().contains("is not available for this system (dnf)"));
     })
     .await;
     assert!(s.calls().iter().any(|c| c.ends_with("install audit")), "{:?}", s.calls());
@@ -979,7 +979,7 @@ async fn tools_are_removed_with_their_files_and_only_if_known_here() {
     }
     let (mut fk, _, _) = machine("tools-remove-arch", Script::new());
     fk.pm = "pacman";
-    assert!(with(fk, remove("needrestart")).await.unwrap_err().to_string().contains("isn't available on this system"));
+    assert!(with(fk, remove("needrestart")).await.unwrap_err().to_string().contains("is not available on this system"));
 }
 
 #[tokio::test]
@@ -1020,7 +1020,7 @@ async fn fail2ban_jails_bans_and_limits() {
     with(fk, async {
         let st = fail2ban_status().await.unwrap();
         assert_eq!((st["installed"].clone(), st["limits"]["maxretry"].clone()), (json!(false), json!(7)));
-        assert!(fail2ban_settings(&F2b::default()).await.unwrap_err().to_string().contains("isn't installed"));
+        assert!(fail2ban_settings(&F2b::default()).await.unwrap_err().to_string().contains("is not installed"));
     })
     .await;
     let (fk, _, _) =
@@ -1046,11 +1046,11 @@ async fn needrestart_lists_restarts_and_never_touches_protected_services() {
         assert_eq!((v["installed"].clone(), v["mode"].clone()), (json!(true), json!("l")));
         assert_eq!(needrestart_cached()["services"].as_array().unwrap().len(), 3, "kept for the security checks");
         assert_eq!(needrestart_restart("cron.service").await.unwrap(), json!({ "restarted": "cron.service" }));
-        assert!(needrestart_restart("tapkvm-server.service").await.unwrap_err().to_string().contains("isn't restarted from here"));
-        assert!(needrestart_restart("nginx.service").await.unwrap_err().to_string().contains("doesn't need a restart"));
+        assert!(needrestart_restart("tapkvm-server.service").await.unwrap_err().to_string().contains("is not restarted from here"));
+        assert!(needrestart_restart("nginx.service").await.unwrap_err().to_string().contains("does not need a restart"));
         assert!(needrestart_restart("x;reboot").await.unwrap_err().to_string().contains("not a service name"));
         let e = restart_all_listed().await.unwrap_err().to_string();
-        assert!(e.contains("restarted 1; failed: ssh.service: Job failed"), "{e}");
+        assert!(e.contains("restarted 1, failed: ssh.service: Job failed"), "{e}");
         assert_eq!(needrestart_mode("a").await.unwrap(), json!({ "mode": "a" }));
         assert!(needrestart_mode("x").await.is_err());
     })
@@ -1070,7 +1070,7 @@ async fn needrestart_lists_restarts_and_never_touches_protected_services() {
     let (fk, _, _) = machine("tools-nr-none", Script::new().on("dpkg-query", Err("no")));
     with(fk, async {
         assert_eq!(needrestart_status().await.unwrap(), json!({ "installed": false }));
-        assert!(needrestart_mode("l").await.unwrap_err().to_string().contains("isn't installed"));
+        assert!(needrestart_mode("l").await.unwrap_err().to_string().contains("is not installed"));
     })
     .await;
 }
@@ -1128,7 +1128,7 @@ async fn pending_updates_are_checked_against_debians_bug_tracker_in_the_backgrou
         listbugs_check().unwrap();
         until("the check", || root.join("run/tapkvm-netd/fix-results/listbugs").exists()).await;
         let r = listbugs_result().unwrap();
-        assert_eq!((r["last"].clone(), r["outcome"]["error"].clone()), (json!(null), json!("apt-listbugs isn't installed")));
+        assert_eq!((r["last"].clone(), r["outcome"]["error"].clone()), (json!(null), json!("apt-listbugs is not installed")));
     })
     .await;
 }

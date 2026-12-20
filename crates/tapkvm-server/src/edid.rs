@@ -96,16 +96,16 @@ impl EdidProfile {
     /// Plain-language label for the admin GUI.
     pub fn label(&self) -> &'static str {
         match self {
-            Self::P1080p30 => "1080p 30 Hz · 16:9 (best detail; falls back to 720p60)",
-            Self::P1080p25 => "1080p 25 Hz · 16:9 (PAL regions; falls back to 720p50)",
-            Self::P1080p24 => "1080p 24 Hz / 23.976 Hz · 16:9 (films; falls back to 720p60)",
+            Self::P1080p30 => "1080p 30 Hz · 16:9 (best detail, falls back to 720p60)",
+            Self::P1080p25 => "1080p 25 Hz · 16:9 (PAL regions, falls back to 720p50)",
+            Self::P1080p24 => "1080p 24 Hz / 23.976 Hz · 16:9 (films, falls back to 720p60)",
             Self::P720p60 => "720p 60 Hz · 16:9 (smoothest motion, menus, mouse)",
             Self::P720p50 => "720p 50 Hz · 16:9 (smooth, PAL regions)",
-            Self::P720p30 => "720p 30 Hz · 16:9 (default: lightest load; falls back to 720p60)",
-            Self::P1600x900p60 => "1600×900 60 Hz · 16:9 (computers; streamed at 30 fps)",
-            Self::P1440x900p60 => "1440×900 60 Hz · 16:10 (laptops, monitors; streamed at 30 fps)",
-            Self::P1280x1024p60 => "1280×1024 60 Hz · 5:4 (DVRs, older monitors; streamed at 30 fps)",
-            Self::P1280x960p60 => "1280×960 60 Hz · 4:3 (computers; streamed at 30 fps)",
+            Self::P720p30 => "720p 30 Hz · 16:9 (default: lightest load, falls back to 720p60)",
+            Self::P1600x900p60 => "1600×900 60 Hz · 16:9 (computers, streamed at 30 fps)",
+            Self::P1440x900p60 => "1440×900 60 Hz · 16:10 (laptops and monitors, streamed at 30 fps)",
+            Self::P1280x1024p60 => "1280×1024 60 Hz · 5:4 (DVRs and older monitors, streamed at 30 fps)",
+            Self::P1280x960p60 => "1280×960 60 Hz · 4:3 (computers, streamed at 30 fps)",
             Self::P1280x800p60 => "1280×800 60 Hz · 16:10 (laptops, monitors)",
             Self::P1024x768p60 => "1024×768 60 Hz · 4:3 (servers, BIOS, older PCs)",
             Self::P800x600p60 => "800×600 60 Hz · 4:3 (BIOS, very old PCs)",
@@ -199,7 +199,7 @@ fn standard_timing(w: u16, h: u16) -> [u8; 2] {
 
 fn dtd(t: &Timing) -> [u8; 18] {
     // The descriptor's bit fields: refuse a timing that would be silently cut.
-    assert!(t.hfp < 1024 && t.hsw < 1024 && t.vfp < 64 && t.vsw < 64, "timing doesn't fit an EDID descriptor");
+    assert!(t.hfp < 1024 && t.hsw < 1024 && t.vfp < 64 && t.vsw < 64, "timing does not fit an EDID descriptor");
     assert!(t.hblank < 4096 && t.vblank < 4096 && t.hfp + t.hsw < t.hblank && t.vfp + t.vsw < t.vblank);
     let (hmm, vmm) = (527u16, 296u16);
     let mut d = [0u8; 18];

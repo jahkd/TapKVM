@@ -86,16 +86,16 @@ pub fn evaluate(p: &Value) -> Vec<Item> {
                 good.push(format!("{t} °C"));
             }
             if d["kind"] == "SD card" {
-                good.push("no I/O errors (SD cards don't report wear)".into());
+                good.push("no I/O errors (SD cards do not report wear)".into());
             } else if s.is_null() && d["kind"] != "eMMC" {
                 st = Unknown;
                 good.push("smartmontools is not installed: no SMART data".into());
             } else if s["available"] == json!(false) {
-                good.push("no I/O errors; SMART not available through this adapter".into());
+                good.push("no I/O errors, SMART not available through this adapter".into());
             }
             why = if good.is_empty() { vec!["no problems seen".into()] } else { good };
         }
-        v.push(item(format!("disk:{name}"), title, st, why.join("; ")));
+        v.push(item(format!("disk:{name}"), title, st, why.join(". ")));
     }
     let ro: Vec<String> =
         p["readonly_mounts"].as_array().map(|a| a.iter().filter_map(|m| m.as_str().map(String::from)).collect()).unwrap_or_default();

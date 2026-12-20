@@ -77,12 +77,12 @@ pub fn assess(now_ms: i64, synced: Option<bool>, last_fix: Option<Fix>) -> Clock
     let trusted = synced == Some(true) || fix_trusted;
     let warning = if implausible {
         Some(
-            "The system clock is wrong (it is earlier than 2026). TapKVM corrects it automatically from NTP, HTTPS time              or an admin's browser; until then authenticator codes, certificates and log times are affected."
+            "The system clock is wrong (it is earlier than 2026). TapKVM corrects it automatically from NTP, HTTPS time or an admin's browser. Until then, authenticator codes, certificates and log times are affected."
                 .into(),
         )
     } else if synced == Some(false) && !fix_trusted {
         Some(
-            "The clock is not synchronised with a time server yet. TapKVM keeps trying (local/DHCP NTP servers, NTP pool,              HTTPS time) and corrects it from your browser when you sign in; until then authenticator codes may be rejected."
+            "The clock is not synchronised with a time server yet. TapKVM keeps trying (local/DHCP NTP servers, NTP pool, HTTPS time). It corrects the clock from your browser when you sign in. Until then, authenticator codes may be refused."
                 .into(),
         )
     } else {

@@ -39,7 +39,7 @@ pub(crate) async fn check_password(app: &Arc<App>, username: &str, password: &st
         if app.login_ip.first_refusal(ip) | app.login_user.first_refusal(&ukey) {
             audit(app, username, ip, "login", "", "throttled (further attempts in this window are not logged)");
         }
-        return Err(ApiErr(StatusCode::TOO_MANY_REQUESTS, "too many failed attempts; try again in 10 minutes".into(), None, None));
+        return Err(ApiErr(StatusCode::TOO_MANY_REQUESTS, "too many failed attempts. Try again in 10 minutes".into(), None, None));
     }
     let user = app.db.user_by_name(username)?;
     let pw = password.to_string();
@@ -51,7 +51,7 @@ pub(crate) async fn check_password(app: &Arc<App>, username: &str, password: &st
         _ => {
             return Err(ApiErr(
                 StatusCode::SERVICE_UNAVAILABLE,
-                "the box is busy checking other sign-ins; try again in a moment".into(),
+                "the box is busy with other sign-ins. Try again in a moment".into(),
                 None,
                 None,
             ));
@@ -66,7 +66,7 @@ pub(crate) async fn check_password(app: &Arc<App>, username: &str, password: &st
         if app.login_ip.first_refusal(ip) | app.login_user.first_refusal(&ukey) {
             audit(app, username, ip, "login", "", "throttled (further attempts in this window are not logged)");
         }
-        return Err(ApiErr(StatusCode::TOO_MANY_REQUESTS, "too many failed attempts; try again in 10 minutes".into(), None, None));
+        return Err(ApiErr(StatusCode::TOO_MANY_REQUESTS, "too many failed attempts. Try again in 10 minutes".into(), None, None));
     }
     let ok = match &user {
         Some(u) => {
@@ -97,7 +97,7 @@ pub(crate) async fn check_password(app: &Arc<App>, username: &str, password: &st
 /// Verify a TOTP code, or a one-time recovery code (G3), for `uid`, with
 /// replay protection. Returns Ok(()) if valid.
 /// What someone with an authenticator is told while the device key is locked (D140).
-pub(crate) const KEY_LOCKED_2FA: &str = "This device's key is locked (its TPM changed or can't be used), so authenticator codes can't be checked. Sign in with one of your recovery codes instead, then see Settings → Security → Hardware trust for the recovery steps: put the original TPM back, restore an encrypted backup (System → Storage & backup → Backups), or factory-reset the device from the root command line (docs/SECURITY.md, \"Locked device key\").";
+pub(crate) const KEY_LOCKED_2FA: &str = "The key of this device is locked (its TPM changed or cannot be used), so authenticator codes cannot be checked. Sign in with one of your recovery codes. Then see Settings → Security → Hardware trust for the recovery steps. The steps are: put the original TPM back, restore an encrypted backup (System → Storage & backup → Backups), or factory-reset the device from the root command line (docs/SECURITY.md, \"Locked device key\").";
 
 pub(crate) fn check_totp(app: &App, uid: i64, code: &str, ip: &str) -> Result<(), ApiErr> {
     check_totp_at(app, uid, code, ip, unix_now() as u64)
@@ -125,10 +125,10 @@ pub(crate) fn check_totp_inner(app: &App, uid: i64, code: &str, ip: &str, at: u6
             } else if crate::hwtrust::key_problem().is_some() {
                 return Err(ApiErr(StatusCode::SERVICE_UNAVAILABLE, KEY_LOCKED_2FA.into(), Some("device_key_locked"), None));
             } else {
-                warn!("the authenticator secret of user {uid} can't be opened: {e:#}");
+                warn!("the authenticator secret of user {uid} cannot be opened: {e:#}");
                 return Err(ApiErr(
                     StatusCode::SERVICE_UNAVAILABLE,
-                    "your authenticator secret can't be read on this device; sign in with one of your recovery codes".into(),
+                    "your authenticator secret cannot be read on this device. Sign in with one of your recovery codes".into(),
                     Some("totp_unreadable"),
                     None,
                 ));
@@ -145,7 +145,7 @@ pub(crate) fn check_totp_inner(app: &App, uid: i64, code: &str, ip: &str, at: u6
     if !app.totp_limit.allowed(&key) {
         return Err(ApiErr(
             StatusCode::TOO_MANY_REQUESTS,
-            "too many wrong authenticator codes; try again in 10 minutes".into(),
+            "too many wrong authenticator codes. Try again in 10 minutes".into(),
             Some("totp_throttled"),
             None,
         ));
@@ -177,7 +177,7 @@ pub(crate) fn verify_second_factor(
             let left = app.db.recovery_codes_left(uid)?;
             audit(app, &name, ip, "totp.recovery_code", &format!("{left} left"), "ok");
             if left <= 2 {
-                warn!("{name} has only {left} TOTP recovery codes left; generate new ones in Security");
+                warn!("{name} has only {left} TOTP recovery codes left. Make new ones in Security");
             }
             return Ok(());
         }
@@ -267,7 +267,7 @@ pub(crate) async fn login(State(app): St, ConnectInfo(addr): Ip, h: HeaderMap, J
             if !crate::perm::web_access(&app.db.user_perms(user.id)?) {
                 audit(&app, &user.username, &ip, "login.web", "", "refused: viewer accounts use the app");
                 return Err(ApiErr::forbidden(
-                    "this account can only watch with the TapKVM app; ask an administrator for admin-page access",
+                    "this account can only watch with the TapKVM app. Ask an administrator for admin-page access",
                 ));
             }
             let ttl = crate::sessions_cfg::SessionTimes::load(&app).ttl_secs();
@@ -292,7 +292,7 @@ pub(crate) async fn login(State(app): St, ConnectInfo(addr): Ip, h: HeaderMap, J
                         });
                     }
                     Err(why) => warn!(
-                        "clock not corrected automatically from {}'s browser: {why}; use Settings → Device → Time if the browser is right",
+                        "clock not corrected automatically from {}'s browser: {why}. If the browser is right, use Settings → Device → Time",
                         user.username
                     ),
                 }
@@ -317,7 +317,7 @@ pub(crate) async fn pair(State(app): St, ConnectInfo(addr): Ip, Json(req): Json<
         app.login_ip.fail(&ip);
         if app.sessions.pairing_failed() {
             warn!(
-                "pairing: {} wrong codes in 10 minutes from all addresses; all open pairing codes were cancelled",
+                "pairing: {} wrong codes in 10 minutes from all addresses. All open pairing codes are cancelled",
                 crate::auth::PAIR_FAIL_BUDGET
             );
             audit(&app, "system", &ip, "pair.codes_cancelled", "too many wrong codes", "ok");
@@ -339,7 +339,8 @@ pub(crate) async fn pair(State(app): St, ConnectInfo(addr): Ip, Json(req): Json<
 }
 
 /// D137: refused to accounts `auth.require_totp` blocks outside the admin page.
-const MFA_FIRST: &str = "this device requires an authenticator for your account: sign in to the admin page and set one up (Settings → Security), then try again";
+const MFA_FIRST: &str =
+    "this device needs an authenticator for your account. Sign in to the admin page and set one up (Settings → Security), then try again";
 
 /// Is the break-glass sign-in code compiled in (`--features login-code`)?
 /// Development builds only; shown as a warning in the admin page.
@@ -361,7 +362,7 @@ pub(crate) async fn login_code(State(app): St, ConnectInfo(addr): Ip, h: HeaderM
     }
     let ip = ip_of(&addr);
     if !app.login_ip.allowed(&ip) {
-        return Err(ApiErr(StatusCode::TOO_MANY_REQUESTS, "too many failed attempts; try again in 10 minutes".into(), None, None));
+        return Err(ApiErr(StatusCode::TOO_MANY_REQUESTS, "too many failed attempts. Try again in 10 minutes".into(), None, None));
     }
     let code: String = b.code.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').take(64).collect();
     let user = app.sessions.take_login_code(&code).and_then(|uid| app.db.user_by_id(uid).ok().flatten()).filter(|u| !u.disabled);

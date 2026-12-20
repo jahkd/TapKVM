@@ -217,7 +217,7 @@ fn probe(slot: &mut Option<(Output, std::fs::File)>, out: &Output, adapter: Adap
         return Err("not a serial adapter".into());
     };
     let Some(request) = adapter::probe_request(adapter) else {
-        return Err("this adapter can't be asked".into());
+        return Err("this adapter cannot be asked".into());
     };
     match serial_port(slot, out) {
         Ok(f) => drain(f),
@@ -243,7 +243,7 @@ fn probe(slot: &mut Option<(Output, std::fs::File)>, out: &Output, adapter: Adap
     }
     Err(if got.is_empty() {
         format!(
-            "no answer on {} at {baud} baud (check the wiring: adapter TX → board RX, RX → TX, GND → GND; and the speed)",
+            "no answer on {} at {baud} baud (check the wiring: adapter TX → board RX, RX → TX, GND → GND. Check the speed too)",
             port.display()
         )
     } else {

@@ -312,7 +312,7 @@ pub async fn nodes(video: &str) -> Nodes {
     let n = pick_nodes(video, &info, &list_subdevs(sys), media_device_for(sys, video));
     if n.mc {
         tracing::info!(
-            "capture is media-controller based: HDMI receiver control via {} ({}), media {}",
+            "capture is media-controller based: HDMI receiver control through {} ({}), media {}",
             n.control,
             n.bridge_entity.as_deref().unwrap_or("?"),
             n.media.as_deref().unwrap_or("?")
@@ -357,7 +357,7 @@ pub async fn configure_media(video: &str, w: u32, h: u32) {
             Ok((true, _, _)) => {}
             Ok((false, _, err)) => tracing::warn!("media-ctl {}: {}", args.join(" "), err.trim()),
             Err(e) if e.to_string().ends_with("timed out") => tracing::warn!("{e}"),
-            Err(e) => tracing::warn!("media-ctl not runnable ({e}); install v4l-utils"),
+            Err(e) => tracing::warn!("media-ctl not runnable ({e}). Install v4l-utils"),
         }
     }
 }

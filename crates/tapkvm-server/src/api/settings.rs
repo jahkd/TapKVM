@@ -29,7 +29,7 @@ pub(crate) async fn get_settings(State(app): St, h: HeaderMap, m: Method) -> R {
         },
         "edid_choices": ([
             json!({ "value": crate::input::RATE_AUTO, "label": "720p, automatic rate (30, 60 or 50 Hz, whichever the source sends)" }),
-            json!({ "value": "auto", "label": "Automatic: 1080p 30 Hz, drops to 25 Hz if the board can't keep up" }),
+            json!({ "value": "auto", "label": "Automatic: 1080p 30 Hz, drops to 25 Hz if the board cannot keep up" }),
         ]
         .into_iter()
             .chain(crate::edid::EdidProfile::ALL.iter().map(|p| json!({ "value": p.as_str(), "label": p.label(), "aspect": p.aspect() })))
@@ -319,11 +319,11 @@ pub(crate) async fn modules_set(State(app): St, h: HeaderMap, m: Method, Connect
     let blocked = false;
     if b.load && blocked {
         return Err(ApiErr::bad(format!(
-            "{name} is blocked by the security fix \"unused network protocols\" (Security checks → Checks); undo that fix first"
+            "{name} is blocked by the security fix \"unused network protocols\" (Security checks → Checks). Undo that fix first"
         )));
     }
     if !b.load && crate::modules::protected(&name) {
-        return Err(ApiErr::bad(format!("{name} is needed by TapKVM and can't be unloaded from here")));
+        return Err(ApiErr::bad(format!("{name} is needed by TapKVM and cannot be unloaded from here")));
     }
     let what = format!("{}{}", if b.load { "load" } else { "unload" }, if b.persist { ", at boot too" } else { "" });
     netd_audited(

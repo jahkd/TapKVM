@@ -89,7 +89,7 @@ pub fn check_at_start(cfg: &Config, db: &crate::db::Db) {
     for p in folders(cfg) {
         if writable(&p) == Some(false) {
             let what = format!(
-                "{} is not writable by TapKVM (systemd sandbox or permissions); as root run `tapkvm-server writable-paths --install` and restart",
+                "{} is not writable by TapKVM (systemd sandbox or permissions). As root, run `tapkvm-server writable-paths --install` and restart",
                 p.display()
             );
             tracing::error!("{what}");
@@ -110,7 +110,7 @@ pub fn command(cfg: &Config, install: bool) -> anyhow::Result<()> {
     anyhow::ensure!(crate::config::is_root(), "--install needs root");
     if extra.is_empty() {
         let _ = std::fs::remove_file(DROP_IN);
-        println!("all folders are inside the unit's defaults; no drop-in needed");
+        println!("all folders are inside the unit's defaults. No drop-in needed");
     } else {
         std::fs::create_dir_all(Path::new(DROP_IN).parent().unwrap_or(Path::new("/")))?;
         std::fs::write(DROP_IN, drop_in(&extra))?;

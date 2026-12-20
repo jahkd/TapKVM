@@ -1,7 +1,7 @@
 //! Bump every crates.io dependency in the workspace to its latest stable version.
 //!
 //! Run inside the pinned dev container so `cargo info` honours the pinned
-//! toolchain / `rust-version` (docs/BUILD.md § Updating dependencies):
+//! toolchain / `rust-version` (docs/BUILD.md § Dependency updates):
 //!
 //! ```text
 //! scripts/dev.sh cargo xtask upgrade-deps
@@ -94,7 +94,7 @@ fn latest(name: &str, tc: &Option<String>, cache: &mut HashMap<String, Option<St
     let text = String::from_utf8_lossy(&out.stdout);
     let v = version_from_info(&text);
     if v.is_none() && text.lines().any(|l| l.starts_with("version:")) {
-        eprintln!("  = {name}: newest is a pre-release; keeping the current stable line");
+        eprintln!("  = {name}: the newest version is a pre-release. The current stable line stays");
     }
     cache.insert(name.into(), v.clone());
     v

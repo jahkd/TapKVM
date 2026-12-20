@@ -125,7 +125,7 @@ pub fn finished(app: &crate::App, platform: &str, r: &Result<String>) {
     let changed = OUTCOMES.lock().unwrap().get_or_insert_with(HashMap::new).insert(key, now.clone()).as_deref() != Some(now.as_str());
     if !changed {
         if let Err(e) = r {
-            tracing::warn!("viewer build for {platform}: {e:#} (as before; tried again in an hour)");
+            tracing::warn!("viewer build for {platform}: {e:#} (as before, TapKVM tries again in an hour)");
         }
         return;
     }

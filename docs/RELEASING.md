@@ -1,4 +1,4 @@
-# Releasing TapKVM (D90)
+# Release process for TapKVM (D90)
 
 One command makes a release for every CPU type, from one version number.
 
@@ -6,17 +6,17 @@ One command makes a release for every CPU type, from one version number.
 
 - **SemVer** (`MAJOR.MINOR.PATCH`, pre-releases `1.2.0-rc.1`). The workspace version in `Cargo.toml` is the only place it is set. Every binary (`--version`), package, file name, git tag (`v1.2.0`) and `CHANGELOG.md` section follows it.
 - **What bumps what:**
-  - **MAJOR:** an app or device must change in step: an incompatible stream protocol (`tapkvm-proto`), a database change that can't be migrated automatically, or a removed API or setting.
+  - **MAJOR:** an app or device must change at the same time. Examples: an incompatible stream protocol (`tapkvm-proto`), a database change that cannot migrate automatically, or a removed API or setting.
   - **MINOR:** new features, new settings, new boards or distributions, new API routes.
   - **PATCH:** fixes only.
-- **Pre-releases** sort before their release everywhere: `.deb` uses `1.2.0~rc.1`, `.rpm` uses `Release: 0.rc.1`. A device accepts an update package of the same or a newer version; older ones only with `admin update apply --allow-downgrade`.
-- **The release itself is versioned too:**
-  - `RELEASE.json` says which layout it is (`"release_format": 1`, set in `scripts/release.sh`);
-  - each update package carries its own format number (`tapkvm-pkg`, `FORMAT`).
+- **Pre-releases** sort before their release everywhere: `.deb` uses `1.2.0~rc.1`, `.rpm` uses `Release: 0.rc.1`. A device accepts an update package of the same or a newer version. It accepts an older one only with `admin update apply --allow-downgrade`.
+- **The release itself has a version too:**
+  - `RELEASE.json` tells which layout it is (`"release_format": 1`, set in `scripts/release.sh`).
+  - Each update package has its own format number (`tapkvm-pkg`, `FORMAT`).
 
-  A tool that reads either refuses a format it doesn't know instead of guessing.
+  A tool that reads either one refuses a format that it does not know. It does not guess.
 
-## Making a release
+## Make a release
 
 ```bash
 scripts/release.sh status            # version, tag, changelog section, key
@@ -26,7 +26,7 @@ scripts/release.sh build             # all targets and the clients → dist/rele
 scripts/release.sh verify dist/release/0.2.0
 ```
 
-Before tagging, test the build on every supported distribution (D142):
+Before you tag, test the build on every supported distribution (D142):
 
 ```bash
 scripts/release.sh bump 0.2.0 --no-tag   # the release commit, not tagged yet
@@ -37,68 +37,68 @@ scripts/release.sh build --snapshot      # optional: every platform, dist/releas
 scripts/release.sh tag                   # then: build, verify as above
 ```
 
-- `bump` refuses a version that isn't newer, an empty `[Unreleased]` section, uncommitted changes, or an existing tag. It commits and tags locally; nothing is pushed.
-- `build` refuses unless the tree is clean and `HEAD` is tagged `v<version>`, so a release can always be rebuilt from its tag. File times come from the commit time (`SOURCE_DATE_EPOCH`).
-- `build --snapshot` builds anything into `dist/release/<version>-snapshot.<commit>/`, marked `"snapshot": true`. Use it for testing, never publish it.
-- `--skip-build` reuses the production binaries in `dist/prod/bin/<platform>/` (CI builds those first); naming targets builds only those. The release folder holds only the published files, each in its signed `SHA256SUMS`; `scripts/check.sh` fails on anything else there (D142).
+- `bump` refuses a version that is not newer, an empty `[Unreleased]` section, uncommitted changes, or an existing tag. It commits and tags locally. It pushes nothing.
+- `build` refuses unless the tree is clean and `HEAD` is tagged `v<version>`. Thus you can always build a release again from its tag. File times come from the commit time (`SOURCE_DATE_EPOCH`).
+- `build --snapshot` builds anything into `dist/release/<version>-snapshot.<commit>/`, marked `"snapshot": true`. Use it for tests. Never publish it.
+- `--skip-build` uses the production binaries in `dist/prod/bin/<platform>/` again (CI builds those first). If you name targets, it builds only those. The release folder holds only the published files, each in its signed `SHA256SUMS`. `scripts/check.sh` fails on all other files there (D142).
 
-### Before tagging: GitHub's analysis of the commit (D149)
+### Before you tag: the GitHub analysis of the commit (D149)
 
-The gate runs on the PC, but GitHub's code scanning (CodeQL) and Dependabot see the code differently, so a release is not tagged until they have looked at the commit it is made from:
+The gate runs on the PC. But the GitHub code scanning (CodeQL) and Dependabot see the code differently. Thus you tag a release only after they have examined its commit:
 
-1. Push `main` (a fast-forward) with everything for the release finished and committed, and no tag. Only `main` is pushed at this point.
-2. Wait for GitHub's CodeQL run on that commit to finish (`gh run list --workflow codeql`) and for Dependabot to refresh.
+1. Push `main` (a fast-forward) with all work for the release committed, and no tag. Push only `main` at this point.
+2. Wait until the GitHub CodeQL run on that commit is complete (`gh run list --workflow codeql`) and Dependabot has refreshed.
 3. List the open alerts: `gh api "repos/<owner>/<repo>/code-scanning/alerts?state=open&ref=refs/heads/main" --paginate` and `gh api "repos/<owner>/<repo>/dependabot/alerts?state=open" --paginate`.
-4. Fix each one in code, with a test, in plain signed commits; push `main` again and check that the alerts closed after the next analysis. An alert that cannot be fixed in code is listed with the reason for the owner. Nothing is dismissed without the owner's OK.
+4. Fix each alert in code, with a test, in plain signed commits. Push `main` again. Make sure that the alerts closed after the next analysis. If you cannot fix an alert in code, list it with the reason for the owner. Dismiss no alert without the OK of the owner.
 5. Only then run `scripts/release.sh bump` and tag (the steps above and below).
 
-## Publishing: GitHub builds, a draft first (D160)
+## Publication: GitHub builds, a draft first (D160)
 
-GitHub builds and signs every file of a release; nothing is built on the PC for it.
+GitHub builds and signs every file of a release. The PC builds nothing for it.
 
-1. `scripts/release.sh bump <version>` makes the release commit and the signed tag; push `main` and wait for CI to pass on that commit. It updates README's bold version marks itself; if any other doc line still names the old version (HANDOVER's state line, for example), it stops before the commit with the lines named and the changes kept: reword them, `git commit -am "Release <version>"`, then `scripts/release.sh tag`.
-2. Push the tag (`git push origin v<version>`). CI builds everything (Linux and Raspberry Pi packages, Windows, macOS, the Android APK signed with the Android key), signs the checksum lists with the release key, and creates a **draft** release. Devices updating from GitHub never see a draft.
-3. Download the draft's files (`gh release download v<version> -D <folder>`), check them (`scripts/release.sh verify <folder>`, `cargo xtask verify-sig` on `SHA256SUMS-desktop`), and install them on the devices (`docs/HANDOVER.md` names them).
-4. When the devices work, publish it: `gh release edit v<version> --draft=false --latest`. Then clean up older releases (below).
+1. `scripts/release.sh bump <version>` makes the release commit and the signed tag. Push `main` and wait until CI passes on that commit. The command updates the bold version marks in README itself. If another doc line still names the old version (for example the state line in HANDOVER), it stops before the commit. It names the lines and keeps the changes. Change these lines, run `git commit -am "Release <version>"`, then run `scripts/release.sh tag`.
+2. Push the tag (`git push origin v<version>`). CI builds everything (Linux and Raspberry Pi packages, Windows, macOS, the Android APK signed with the Android key). CI signs the checksum lists with the release key and creates a **draft** release. Devices that update from GitHub never see a draft.
+3. Download the files of the draft (`gh release download v<version> -D <folder>`). Check them (`scripts/release.sh verify <folder>`, `cargo xtask verify-sig` on `SHA256SUMS-desktop`). Install them on the devices (`docs/HANDOVER.md` names them).
+4. When the devices work, publish the release: `gh release edit v<version> --draft=false --latest`. Then delete the older releases (below).
 
-A draft that shows a fault is deleted with its tag (with the owner's OK), the fault is fixed, and the next version is released.
+If a draft shows a fault, delete it with its tag (with the OK of the owner). Then fix the fault and release the next version.
 
 ## What a release folder holds
 
 | File | What |
 |---|---|
-| `tapkvm-<v>-<target>.tapkvmpkg` | Signed update package per CPU type (*System → Maintenance → Update TapKVM*, `admin update apply`; D89) |
+| `tapkvm-<v>-<target>.tapkvmpkg` | Signed update package per CPU type (*System → Maintenance → Update TapKVM*, `admin update apply`, D89) |
 | `tapkvm-server_<v>_<arch>.deb` | The server for Debian, Ubuntu, Raspberry Pi OS: amd64, arm64, armhf (ARMv6 build, runs on every ARM board with a 32-bit OS), riscv64 |
 | `tapkvm-server-<v>-<rel>.<arch>.rpm` | The server for Fedora and Enterprise Linux: x86_64, aarch64, armv7hl, riscv64 |
-| `tapkvm-client_<v>_<arch>.deb`, `tapkvm-client-<v>-1.<arch>.rpm` | The client (a window program, D144) as a package, with the full-screen launcher `tapkvm-client-kiosk` (D131): deb amd64, arm64, armhf; rpm x86_64, aarch64, armv7hl. Needs glibc 2.36 or newer (Debian 12 bookworm or newer). `tapkvm-client-compat_<v>_<arch>.deb` and `tapkvm-client-compat-<v>-1.<arch>.rpm` are the same client linked for glibc 2.17, for older systems (D153: Rocky Linux 8, Ubuntu 18.04, Debian 10 and newer); the two replace each other. It replaces 1.0.14's `tapkvm-viewer` package and keeps its settings. No client for ARMv6 or RISC-V |
-| `tapkvm-client-<v>-linux-x86_64.tar.gz`, `…-linux-aarch64.tar.gz`, `…-linux-armv7.tar.gz` | The Linux client alone, no install (folder `tapkvm-client-<v>-linux-<arch>/`): x64 and ARM cross-built in the build container (glibc 2.36+); `…-linux-<arch>-compat.tar.gz` the same linked for glibc 2.17 (D153) |
-| `tapkvm-client-<v>-windows-x64.zip`, `…-windows-arm64.zip` | The Windows client: `tapkvm-client.exe`, `install.ps1`, icon, notices (D126; called `tapkvm-viewer-…` from 1.0.8 to 1.0.14) |
-| `tapkvm-<v>-raspberry-pi-3b-and-up.tar.gz` | Server .deb, update package, client .deb and client tarball for a Pi 3B, 3B+, 4, 5 and Zero 2 W, 64-bit and 32-bit, in one download (D130). The same files as elsewhere in the folder |
+| `tapkvm-client_<v>_<arch>.deb`, `tapkvm-client-<v>-1.<arch>.rpm` | The client (a window program, D144) as a package, with the full-screen launcher `tapkvm-client-kiosk` (D131). The deb is for amd64, arm64, armhf, the rpm for x86_64, aarch64, armv7hl. Needs glibc 2.36 or newer (Debian 12 bookworm or newer). `tapkvm-client-compat_<v>_<arch>.deb` and `tapkvm-client-compat-<v>-1.<arch>.rpm` are the same client linked for glibc 2.17, for older systems. These are Rocky Linux 8, Ubuntu 18.04, Debian 10 and newer (D153). Each of the two replaces the other. It replaces the `tapkvm-viewer` package of 1.0.14 and keeps its settings. No client for ARMv6 or RISC-V |
+| `tapkvm-client-<v>-linux-x86_64.tar.gz`, `…-linux-aarch64.tar.gz`, `…-linux-armv7.tar.gz` | The Linux client alone, no install (folder `tapkvm-client-<v>-linux-<arch>/`). x64 and ARM are cross-built in the build container (glibc 2.36+). `…-linux-<arch>-compat.tar.gz` is the same, linked for glibc 2.17 (D153) |
+| `tapkvm-client-<v>-windows-x64.zip`, `…-windows-arm64.zip` | The Windows client: `tapkvm-client.exe`, `install.ps1`, icon, notices (D126). From 1.0.8 to 1.0.14 the name was `tapkvm-viewer-…` |
+| `tapkvm-<v>-raspberry-pi-3b-and-up.tar.gz` | Server .deb, update package, client .deb and client tarball in one download (D130). For a Pi 3B, 3B+, 4, 5 and Zero 2 W, 64-bit and 32-bit. The same files as elsewhere in the folder |
 | `PLATFORMS.md` | Which file is for which device |
-| `TapKVM-<v>-macos-apple-silicon.dmg` | The macOS client app, Apple Silicon only (D147: no Intel or universal build; `release.sh` and `macos-release-files.sh` stop on such a folder). Only when `dist/prod/bin/macos-*/` hold this version, made on a Mac with `scripts/build-macos.sh` and copied to the release machine before `release.sh build` (or build the release on the Mac) |
+| `TapKVM-<v>-macos-apple-silicon.dmg` | The macOS client app, Apple Silicon only (D147: no Intel or universal build). `release.sh` and `macos-release-files.sh` stop on such a folder. Only when `dist/prod/bin/macos-*/` hold this version. A Mac makes them with `scripts/build-macos.sh`. Copy them to the release machine before `release.sh build` (or build the release on the Mac) |
 | `tapkvm-<v>-sbom.cdx.json` | CycloneDX list of every crate |
-| `RELEASE-NOTES.md` | The version's `CHANGELOG.md` section |
+| `RELEASE-NOTES.md` | The `CHANGELOG.md` section of the version |
 | `RELEASE.json` | Version, tag, commit, time, release format, and every file with kind, target, size and SHA-256 |
 | `SHA256SUMS`, `SHA256SUMS.sig` | Checksums, signed with the release key (`cargo xtask verify-sig`) |
 
-All three package kinds carry the same files. The server packages install the complete installer tree into `/usr/share/tapkvm/`: the scripts with their steps, `deploy/`, the board and OS profiles, the update keys and the docs (`cargo xtask release-tree`). So `sudo /usr/share/tapkvm/setup-pi.sh` works the same from a .deb, an .rpm or a checkout. The desktop apps (macOS, Windows, Linux GUI) are built natively by CI and attached next to the folder.
+All three package kinds have the same files. The server packages install the complete installer tree into `/usr/share/tapkvm/`. This tree has the scripts with their steps, `deploy/`, the board and OS profiles, the update keys and the docs (`cargo xtask release-tree`). So `sudo /usr/share/tapkvm/setup-pi.sh` works the same from a .deb, an .rpm or a checkout. CI builds the desktop apps (macOS, Windows, Linux GUI) natively and attaches them next to the folder.
 
 ## The signing key
 
-- `cargo xtask release-key` makes it once: the private key goes to `~/.config/tapkvm/release-key.pk8` (0600); the public key goes to `deploy/update-keys/tapkvm-release-<id>.pub`, which is committed and installed on every device.
+- `cargo xtask release-key` makes it once. The private key goes to `~/.config/tapkvm/release-key.pk8` (0600). The public key goes to `deploy/update-keys/tapkvm-release-<id>.pub`, which is committed and installed on every device.
 - The same key signs update packages and `SHA256SUMS`.
-- **Keep the private key offline and backed up.** Whoever has it can make updates every device installs.
+- **Keep the private key offline and make a backup.** A person who has it can make updates that every device installs.
 - CI reads it from the secret `TAPKVM_RELEASE_KEY_B64` (`base64 -w0 ~/.config/tapkvm/release-key.pk8`), or locally from `TAPKVM_RELEASE_KEY=/path`.
-- **Changing the key:** add the new `.pub`, make a release signed with the **old** key (so devices learn the new one), then remove the old `.pub` in a later release.
-- Someone building TapKVM for themselves makes their own key the same way; their devices then trust only their builds.
-- **Made automatically when missing (D118):** `scripts/release.sh bump` and `build` run `cargo xtask release-key` if there is no key (never in CI), commit the new public key with the release, and refuse a key that doesn't match a committed public key. Back the new private key up at once.
-- **Current key:** `260d2e28c178dc3c` (made 2026-12-12 for 1.0.0). The key from before the rename (`ec760ce87d39cd4e`) is retired: no longer trusted by anything built since; its private half is kept at `~/.config/tapkvm/retired/` and can be deleted.
+- **Key change:** add the new `.pub`, make a release signed with the **old** key (so devices learn the new one), then remove the old `.pub` in a later release.
+- A person who builds TapKVM for themselves makes their own key the same way. Their devices then trust only their builds.
+- **Made automatically when missing (D118):** if there is no key, `scripts/release.sh bump` and `build` run `cargo xtask release-key` (never in CI). They commit the new public key with the release. They refuse a key that does not match a committed public key. Make a backup of the new private key at once.
+- **Current key:** `260d2e28c178dc3c` (made 2026-12-12 for 1.0.0). The key from before the rename (`ec760ce87d39cd4e`) is retired. Nothing built since then trusts it. Its private half is in `~/.config/tapkvm/retired/`, and you can delete it.
 
 ## The Android key (D160)
 
-The APK in a release is signed with the project's Android key. Android installs an update of the app only when it is signed with the same key as the installed one, so this key is the app's identity for good: losing it means every phone has to uninstall the app before taking a new release.
+The project's Android key signs the APK in a release. Android installs an update of the app only when the same key signed the installed app. Thus this key is the permanent identity of the app. If the key is lost, every phone must uninstall the app before it can get a new release.
 
-- The owner makes it once, on their own computer, and chooses its password (keytool asks for it twice):
+- The owner makes it once, on their own computer, and chooses its password (keytool asks for it two times):
 
   ```bash
   keytool -genkeypair -keystore ~/.config/tapkvm/android-release.keystore -storetype PKCS12 -alias tapkvm -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=TapKVM"
@@ -115,42 +115,42 @@ The APK in a release is signed with the project's Android key. Android installs 
   gh secret set TAPKVM_ANDROID_KEYSTORE_PASS -R jahkd/TapKVM
   ```
 
-- Without the secrets a tag's `android` job fails and nothing is published; branches and pull requests keep using a test key.
+- Without the secrets, the `android` job of a tag fails and nothing is published. Branches and pull requests continue to use a test key.
 - Locally, `TAPKVM_ANDROID_KEYSTORE=~/.config/tapkvm/android-release.keystore` and `TAPKVM_ANDROID_KEYSTORE_PASS` make `scripts/build-android.sh` sign with it (`VARIANT` then says `signed=release`).
 
 ## Checks
 
 - `scripts/package.sh verify-deb amd64` and `verify-rpm amd64` install the packages in clean Debian and Rocky Linux containers, check the units, users and the complete installer tree, then remove them.
-- `scripts/test-distros.sh` does that on every supported distribution (`scripts/lib/distro-images.txt`): the unit tests on the plain image, the .deb, .rpm or update package, the upgrade from the previous release with settings and data kept, and the installer's package step. CI runs it as a matrix (`distros`), the release waits for it.
+- `scripts/test-distros.sh` does that on every supported distribution (`scripts/lib/distro-images.txt`). It runs the unit tests on the plain image and installs the .deb, .rpm or update package. It tests the upgrade from the previous release with settings and data kept, and the package step of the installer. CI runs it as a matrix (`distros`), and the release waits for it.
 - `scripts/release.sh verify DIR` also runs `scripts/lib/check-versions.sh --release DIR`: one version in every binary, package and manifest, and LICENSE and the notices in every package.
-- `scripts/release.sh verify DIR` re-checks every checksum, the signature and the release format.
-- CI does all of this on every push; on a tag it also builds the signed folder and publishes it (`.github/workflows/ci.yml`).
+- `scripts/release.sh verify DIR` checks every checksum, the signature and the release format again.
+- CI does all of this on every push. On a tag, it also builds the signed folder and publishes it (`.github/workflows/ci.yml`).
 
-## Publishing on GitHub (D133)
+## GitHub releases as an update source (D133)
 
-Devices can update from the project's GitHub releases (System → Maintenance → Update TapKVM → *From GitHub releases*). For that a release must be tagged `v<version>` and carry the `.tapkvmpkg` files from the release folder under their own names (`tapkvm-<version>-<target>.tapkvmpkg`); a device picks the one for its exact target. The packages are signed as usual: devices check the signature, not GitHub.
+Devices can update from the GitHub releases of the project (System → Maintenance → Update TapKVM → *From GitHub releases*). For that, a release must have the tag `v<version>`. It must also have the `.tapkvmpkg` files from the release folder under their own names (`tapkvm-<version>-<target>.tapkvmpkg`). A device picks the file for its exact target. The packages are signed as usual: devices check the signature, not GitHub.
 
-### Cleaning up older releases (temporary policy, D149)
+### Removal of older releases (temporary policy, D149)
 
-While the project stabilises, only the latest release is kept. After a release is published and verified (its file list, `cargo xtask verify-sig` on `SHA256SUMS` and `SHA256SUMS-desktop`, and the checksums of the downloaded files), delete every older GitHub release and every older tag, on GitHub and in the local clone:
+While the project becomes stable, only the latest release stays. Publish and verify a release first: its file list, `cargo xtask verify-sig` on `SHA256SUMS` and `SHA256SUMS-desktop`, and the checksums of the downloaded files. Then delete every older GitHub release and every older tag, on GitHub and in the local clone:
 
-- list them first (`gh release list`, `git ls-remote --tags origin`) and keep the list for the devlog;
-- `gh release delete <tag> --cleanup-tag --yes` for each release, `git push origin --delete <tag>` for a tag with no release, `git tag -d <tag>` locally;
-- never the newest tag, and never `main`.
+- List them first (`gh release list`, `git ls-remote --tags origin`), and keep the list for the devlog.
+- Run `gh release delete <tag> --cleanup-tag --yes` for each release, `git push origin --delete <tag>` for a tag with no release, and `git tag -d <tag>` locally.
+- Never delete the newest tag, and never `main`.
 
-This stays until the owner says otherwise; then this section changes.
+This policy stays until the owner changes it. Then this section changes.
 
 ### macOS files built on a Mac
 
-CI builds the macOS files on GitHub's macOS runners (job `macos-arm64`, the Apple Silicon set). When GitHub gives no macOS runner (as on a CI run before 1.0.15: "The job was not acquired by Runner of type hosted even after multiple attempts"), the owner may decide to build them on a Mac for that one release; the next release goes back to CI.
+CI builds the macOS files on the GitHub macOS runners (job `macos-arm64`, the Apple Silicon set). Sometimes GitHub gives no macOS runner, as on a CI run before 1.0.15 ("The job was not acquired by Runner of type hosted even after multiple attempts"). Then the owner can decide to build them on a Mac for that one release. The next release goes back to CI.
 
-Such a build ends as `abandoned` (GitHub shows it as cancelled), and the job `macos` fails and says that GitHub gave it no runner (D151). Re-running the failed jobs later works when a runner is given; setting the variable and re-running the same tag does not publish, because the release job does not run when a job it needs was skipped (D148).
+Such a build ends as `abandoned` (GitHub shows it as cancelled). The job `macos` fails and says that GitHub gave it no runner (D151). If a runner is available later, run the failed jobs again. If you set the variable and run the same tag again, nothing is published. The cause: the release job does not run when a job it needs was skipped (D148).
 
-1. Before pushing the tag, set the repository variable that skips the macOS build: `gh variable set MACOS_BUILT_LOCALLY --body 1`. The release then waits for everything but macOS (the job `macos` passes and says so). The release job runs although the macOS build was skipped (D148); it still stops when any job it needs failed, was cancelled, was skipped or ended abandoned (GitHub gave it no runner, D151), and the workflow test checks that condition.
-2. Push the tag. CI publishes the release without the macOS files; `SHA256SUMS-desktop` lists the Windows zips only.
+1. Before you push the tag, set the repository variable that skips the macOS build: `gh variable set MACOS_BUILT_LOCALLY --body 1`. The release then waits for everything but macOS (the job `macos` passes and says so). The release job runs although the macOS build was skipped (D148). It still stops if a job it needs failed, was cancelled, was skipped or ended abandoned. Abandoned means that GitHub gave it no runner (D151). The workflow test checks that condition.
+2. Push the tag. CI publishes the release without the macOS files. `SHA256SUMS-desktop` lists the Windows zips only.
 3. On the Mac, in a checkout of the tag (`git fetch --tags && git checkout v<version>`):
    - `scripts/build-macos.sh --check`
-   - `scripts/build-macos.sh` (builds the Apple Silicon set of the client (D147), starts it, checks the signature and disk image; no server on macOS, D143)
+   - `scripts/build-macos.sh` (builds the Apple Silicon set of the client (D147), starts it, checks the signature and disk image. No server on macOS, D143.)
    - `scripts/macos-release-files.sh <folder>`: the one disk image, `TapKVM-<version>-macos-apple-silicon.dmg` (D147), under the name the release lists, the same script CI runs.
 4. Copy the disk image to the machine with the release key (`~/.config/tapkvm/release-key.pk8`).
 5. There, in a folder with the disk image:
@@ -160,4 +160,4 @@ Such a build ends as `abandoned` (GitHub shows it as cancelled), and the job `ma
    - `gh release upload v<version> TapKVM-*-macos-*.dmg SHA256SUMS-desktop SHA256SUMS-desktop.sig --clobber`
 6. Delete the variable: `gh variable delete MACOS_BUILT_LOCALLY`, so the next release builds macOS on GitHub again.
 
-The build provenance (`gh attestation verify`) covers only the files CI built; the macOS files of such a release are covered by the signed `SHA256SUMS-desktop`.
+The build provenance (`gh attestation verify`) covers only the files that CI built. For the macOS files of such a release, the signed `SHA256SUMS-desktop` gives the proof.

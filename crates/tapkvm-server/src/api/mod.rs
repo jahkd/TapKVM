@@ -202,7 +202,7 @@ pub(crate) fn need(app: &App, h: &HeaderMap, method: &Method, p: Perm) -> Result
         return Err(ApiErr::forbidden("sign in to the admin page for this (app sign-ins can only watch)"));
     }
     if !s.perms.contains(&p) {
-        return Err(ApiErr::forbidden(&format!("you don't have the permission \"{}\" ({})", p.info().label, p.key())));
+        return Err(ApiErr::forbidden(&format!("you do not have the permission \"{}\" ({})", p.info().label, p.key())));
     }
     if p.needs_elevation() {
         if !s.elevated {
@@ -233,7 +233,7 @@ pub(crate) fn totp_required_but_missing(app: &App, user_id: i64) -> bool {
 pub(crate) fn totp_enrol_required() -> ApiErr {
     ApiErr(
         StatusCode::FORBIDDEN,
-        "this device requires an authenticator for serious changes: set one up under Settings → Security (your account), then try again"
+        "this device needs an authenticator for serious changes. Set one up under Settings → Security (your account), then try again"
             .into(),
         Some("totp_enrol_required"),
         None,
@@ -282,7 +282,7 @@ fn within(actor: &Session, grant: &crate::perm::PermSet, what: &str) -> Result<(
     if missing.is_empty() {
         Ok(())
     } else {
-        Err(ApiErr::forbidden(&format!("{what} needs permissions you don't have yourself: {}", missing.join(", "))))
+        Err(ApiErr::forbidden(&format!("{what} needs permissions that you do not have yourself: {}", missing.join(", "))))
     }
 }
 

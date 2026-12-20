@@ -234,7 +234,7 @@ fn the_small_commands() {
     let hw = b.ok(&["hardware"]);
     assert!(hw.contains("TPM: ") && hw.contains("crypto instructions") && hw.contains("recommended storage settings"), "{hw}");
     assert!(b.ok(&["hardware", "forget", "rtc"]).contains("no hardware clock was bound"));
-    assert!(b.fails(&["hardware", "forget", "tpm"]).contains("can't be forgotten alone"));
+    assert!(b.fails(&["hardware", "forget", "tpm"]).contains("cannot be forgotten alone"));
     assert!(b.fails(&["hardware", "forget"]).contains("forget what"));
 }
 
@@ -244,7 +244,7 @@ fn the_small_commands() {
 fn factory_reset_needs_yes_and_keeps_the_audit_trail() {
     let b = Sandbox::new("reset");
     b.ok(&["init", "--credentials-file", b.dir.join("c.txt").to_str().unwrap()]);
-    assert!(b.fails(&["factory-reset"]).contains("add --yes"));
+    assert!(b.fails(&["factory-reset"]).contains("Add --yes"));
     assert!(b.data().join("tapkvm.db").exists());
     let out = b.ok(&["factory-reset", "--yes"]);
     assert!(out.contains("audit trail (") && out.contains("removed from") && out.contains("tapkvm.db"), "{out}");
@@ -331,9 +331,9 @@ fn serve_starts_answers_and_saves_on_sigterm() {
     let fw: serde_json::Value = serde_json::from_str(&b.ok(&["admin", "--json", "firewall", "status"])).unwrap();
     assert_eq!(fw["available"], false, "no root helper: {fw}");
     // Its data is not edited underneath it, and only one server runs on it.
-    assert!(b.fails(&["admin", "--offline", "user", "list"]).contains("refusing to edit the database"));
+    assert!(b.fails(&["admin", "--offline", "user", "list"]).contains("does not edit the database"));
     assert!(b.fails(&["init", "--credentials-file", b.dir.join("c2.txt").to_str().unwrap()]).contains("is running"));
-    assert!(b.fails(&["factory-reset", "--yes"]).contains("stop it first"));
+    assert!(b.fails(&["factory-reset", "--yes"]).contains("Stop it first"));
     let second = b.run(&["serve", "--https-port", &free_port().to_string(), "--http-port", "0"]);
     assert!(!second.status.success());
     let e = String::from_utf8_lossy(&second.stderr);

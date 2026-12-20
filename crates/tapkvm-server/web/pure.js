@@ -154,7 +154,7 @@ function previewSilent(quietMs, heard) {
   if (quietMs < 20000) return "";
   return heard
     ? "Nothing from the box for 20 s: the connection was lost. Click Start to connect again."
-    : "Couldn't connect to the box within 20 s. Click Start to try again.";
+    : "Could not connect to the box within 20 s. Click Start to try again.";
 }
 
 /** The live preview with no connection (P-A4): nobody in control here, and
@@ -239,7 +239,7 @@ async function removeDevice(device, { ask, request }) {
 }
 async function deleteGroup(group, { ask, request }) {
   const msg = `Delete the group "${group.name}"? Its members lose the permissions it gives them. ` +
-    `A group that still has members can't be deleted: move them to another group first.`;
+    `You cannot delete a group that still has members. Move them to another group first.`;
   const ok = await ask(msg, { title: "Delete group", action: "Delete group", danger: true });
   if (!ok) return false;
   await request(`/api/groups/${group.id}`, { method: "DELETE" });
@@ -533,7 +533,7 @@ function permPicker(cat, groups, extra, groupsOnly) {
 function addUserRoles(perms, cat) {
   const roles = [{ value: "viewer", label: "viewer (apps only)" }];
   const all = (cat?.perms || []).map((p) => p.key);
-  if (all.length && all.every((k) => (perms || []).includes(k))) roles.push({ value: "admin", label: "admin (web GUI; needs elevation)" });
+  if (all.length && all.every((k) => (perms || []).includes(k))) roles.push({ value: "admin", label: "admin (web GUI, needs elevation)" });
   return roles;
 }
 
@@ -648,7 +648,7 @@ function lynisNote(raw) {
 const HOTSPOT_PASS = { min: 8, max: 63 };
 function samePassword(a, b) { return String(a ?? "") === String(b ?? ""); }
 function hotspotPassError(pass, again) {
-  if (!samePassword(pass, again)) return "The two passwords don't match.";
+  if (!samePassword(pass, again)) return "The two passwords do not match.";
   if (!pass) return "";
   const bytes = [...pass].reduce((n, c) => { const u = c.codePointAt(0); return n + (u < 0x80 ? 1 : u < 0x800 ? 2 : u < 0x10000 ? 3 : 4); }, 0);
   return bytes < HOTSPOT_PASS.min || bytes > HOTSPOT_PASS.max ? `The password needs ${HOTSPOT_PASS.min} to ${HOTSPOT_PASS.max} characters (an accented letter counts as two).` : "";
@@ -981,7 +981,7 @@ function fwNoteProblem(note) {
 function ssidProblem(s) {
   const n = utf8Len(s);
   if (n === 0) return "Required";
-  return n > 32 ? `At most 32 bytes (this is ${n}; accented letters and emoji count 2–4)` : "";
+  return n > 32 ? `At most 32 bytes (this is ${n}, accented letters and emoji count 2–4)` : "";
 }
 
 /** Why a WPA password is refused, or "": 8–63 bytes; empty is an open network where `optional`. */
@@ -989,7 +989,7 @@ function wifiPskProblem(p, optional) {
   const n = utf8Len(p);
   if (n === 0) return optional ? "" : "Required";
   if (n < 8) return "At least 8 characters";
-  return n > 63 ? `At most 63 bytes (this is ${n}; accented letters and emoji count 2–4)` : "";
+  return n > 63 ? `At most 63 bytes (this is ${n}, accented letters and emoji count 2–4)` : "";
 }
 
 /**
@@ -1030,7 +1030,7 @@ function portsClash(ports, adminPorts = []) {
     const [k, what, p] = list[i];
     if (adminPorts.includes(p)) return { keys: [k], message: `Port ${p} is the admin page's` };
     const o = list.slice(i + 1).find((x) => x[2] === p);
-    if (o) return { keys: [k, o[0]], message: `The ${what} and ${o[1]} can't both use port ${p}` };
+    if (o) return { keys: [k, o[0]], message: `The ${what} and ${o[1]} cannot both use port ${p}` };
   }
   return null;
 }
@@ -1127,7 +1127,7 @@ function fieldProblem(f) {
   }
   if (has(f.minlength) && v.length < Number(f.minlength)) return `At least ${f.minlength} characters`;
   if (has(f.maxlength) && v.length > Number(f.maxlength)) return `At most ${f.maxlength} characters`;
-  if (has(f.maxbytes) && utf8Len(v) > Number(f.maxbytes)) return `At most ${f.maxbytes} bytes (this is ${utf8Len(v)}; accented letters and emoji count 2–4)`;
+  if (has(f.maxbytes) && utf8Len(v) > Number(f.maxbytes)) return `At most ${f.maxbytes} bytes (this is ${utf8Len(v)}, accented letters and emoji count 2–4)`;
   if (has(f.pattern)) {
     let ok = true;
     try { ok = new RegExp(`^(?:${f.pattern})$`, "u").test(v); } catch { ok = true; }

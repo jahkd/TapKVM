@@ -512,7 +512,7 @@ fn the_setup_page_follows_the_join() {
     assert!(f.contains("catch"), "a failed request (away from the hotspot) is not an error");
     assert!(f.contains("last_error") && f.contains("#f\").classList.remove(\"hidden\")"), "the error and the form come back");
     assert!(f.contains("clearTimeout(followTimer)"), "one follow-up at a time");
-    assert!(SETUP_HTML.contains("this page will show the error"));
+    assert!(SETUP_HTML.contains("This page then shows the error"));
 }
 
 /// P-A8: the recording button is disabled while its request runs, takes its

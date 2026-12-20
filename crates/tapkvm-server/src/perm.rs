@@ -138,9 +138,9 @@ impl Perm {
                 ("kvm.media", "Control", "Virtual media: show disk images to the source as a USB drive (it can boot from them)", false)
             }
             Perm::RdpConnect => {
-                ("rdp.connect", "Control", "Connect with a Remote Desktop app (watch; control too with kvm.control)", false)
+                ("rdp.connect", "Control", "Connect with a Remote Desktop app (watch, and control too with kvm.control)", false)
             }
-            Perm::VncConnect => ("vnc.connect", "Control", "Connect with a VNC app (watch; control too with kvm.control)", false),
+            Perm::VncConnect => ("vnc.connect", "Control", "Connect with a VNC app (watch, and control too with kvm.control)", false),
             Perm::InputControl => ("input.control", "Control", "Rescan or restart the HDMI input", false),
             Perm::ConsoleUse => ("console.use", "Control", "Serial console of the source (its text console: boot messages, login)", true),
             Perm::PowerControl => ("power.control", "Control", "Power: wake the source and press its power and reset buttons", false),
@@ -151,7 +151,7 @@ impl Perm {
             // in api.rs (`need_users`).
             Perm::UsersManage => ("users.manage", "People & devices", "Add, change and remove users and groups", false),
             Perm::DevicesManage => {
-                ("devices.manage", "People & devices", "Pair, rename and revoke devices; end sessions; kick viewers", false)
+                ("devices.manage", "People & devices", "Pair, rename and revoke devices, end sessions, kick viewers", false)
             }
             Perm::SettingsView => ("settings.view", "Settings", "See settings", false),
             Perm::SettingsManage => ("settings.manage", "Settings", "Change quality, audio, HDMI mode, time, alerts, backups", false),
@@ -201,7 +201,7 @@ pub struct Builtin {
     pub description: &'static str,
 }
 
-pub const VIEWER: Builtin = Builtin { id: 1, name: "Viewer", description: "Watch the stream in the apps. Can't open the admin page." };
+pub const VIEWER: Builtin = Builtin { id: 1, name: "Viewer", description: "Watch the stream in the apps. Cannot open the admin page." };
 pub const OPERATOR: Builtin = Builtin {
     id: 2,
     name: "Operator",
@@ -216,7 +216,7 @@ pub const ADMINISTRATOR: Builtin = Builtin { id: 4, name: "Administrator", descr
 pub const SECURITY_OFFICER: Builtin = Builtin {
     id: 5,
     name: "Security officer",
-    description: "Security checks and fixes, certificates, encryption, sign-in rules; reads the audit trail and logs. Can't manage users or the system.",
+    description: "Security checks and fixes, certificates, encryption, sign-in rules. Reads the audit trail and logs. Cannot manage users or the system.",
 };
 pub const USER_MANAGER: Builtin = Builtin {
     id: 6,
@@ -226,12 +226,12 @@ pub const USER_MANAGER: Builtin = Builtin {
 pub const SYSTEM_ADMIN: Builtin = Builtin {
     id: 7,
     name: "System administrator",
-    description: "Network, settings, updates, backups, files and SSH. Can't manage users or read the audit trail. Files and SSH give root access to the device.",
+    description: "Network, settings, updates, backups, files and SSH. Cannot manage users or read the audit trail. Files and SSH give root access to the device.",
 };
 pub const RDP_USER: Builtin = Builtin {
     id: 8,
     name: "Remote desktop user",
-    description: "Watch and control the HDMI source from a Remote Desktop or VNC app only. Can't open the admin page.",
+    description: "Watch and control the HDMI source from a Remote Desktop or VNC app only. Cannot open the admin page.",
 };
 pub const BUILTINS: [Builtin; 8] = [VIEWER, OPERATOR, AUDITOR, ADMINISTRATOR, SECURITY_OFFICER, USER_MANAGER, SYSTEM_ADMIN, RDP_USER];
 

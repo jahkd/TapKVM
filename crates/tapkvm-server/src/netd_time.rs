@@ -42,7 +42,7 @@ const PUBLIC: &[&str] = &["0.debian.pool.ntp.org", "1.debian.pool.ntp.org", "tim
 /// Is `target_ms` acceptable as a new wall-clock time?
 pub fn validate_target(target_ms: i64, kernel_synced: Option<bool>) -> Result<(), String> {
     if kernel_synced == Some(true) {
-        return Err("the clock is synchronised by NTP; not overriding it".into());
+        return Err("NTP keeps the clock synchronised: TapKVM does not override it".into());
     }
     if target_ms / 1000 < crate::clock::EARLIEST_SANE {
         return Err("refusing an implausible time (before 2026)".into());
@@ -326,7 +326,7 @@ pub async fn refresh_ntp(iface: &str, extra: &[String], sync: bool) -> anyhow::R
             return Ok(with(with(base, "changed", json!(changed)), "sync", synced));
         }
         Client::Other(n) => {
-            let note = format!("{n} keeps the time here; TapKVM's NTP servers are not applied to it (set them in its own configuration)");
+            let note = format!("{n} keeps the time here. TapKVM does not apply its NTP servers to it (set them in its own configuration).");
             return Ok(with(with(base, "changed", json!(false)), "note", json!(note)));
         }
         Client::None => {
@@ -351,7 +351,7 @@ pub async fn refresh_ntp(iface: &str, extra: &[String], sync: bool) -> anyhow::R
         synced = json!({ "synced": ok, "waited_ms": ms, "via": if ok { "internet" } else { "" } });
         // Internet servers didn't answer: try only the local network.
         if !ok && let Some(local) = local_servers(&dhcp, extra, gw.as_deref()) {
-            tracing::warn!("NTP: no answer from the internet servers; trying the local network ({})", local.join(", "));
+            tracing::warn!("NTP: no answer from the internet servers, trying the local network ({})", local.join(", "));
             write_dropin(&self::conf(&local, "Temporary local-only list (internet NTP failed)."))?;
             let _ = out("systemctl", &["restart", "systemd-timesyncd"]).await;
             let (ok, ms2) = wait_synced(LOCAL_WAIT).await;

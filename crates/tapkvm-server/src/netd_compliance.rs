@@ -117,7 +117,7 @@ pub(crate) async fn grant_sudo(name: &str) -> anyhow::Result<()> {
 /// sudo rights need sudo itself (`visudo` checks every rule TapKVM writes).
 pub(crate) fn ensure_sudo_installed() -> anyhow::Result<()> {
     let found = ["/usr/sbin/visudo", "/usr/bin/visudo", "/sbin/visudo", "/bin/visudo"].iter().any(|p| host::path(p).exists());
-    anyhow::ensure!(found, "sudo isn't installed on this system (install the sudo package, or re-run the installer)");
+    anyhow::ensure!(found, "sudo is not installed on this system (install the sudo package, or run the installer again)");
     Ok(())
 }
 
@@ -252,7 +252,7 @@ fn groups_of(name: &str) -> Vec<String> {
 /// and rolled back if sudo would reject it, so sudo can never be broken.
 pub async fn set_sudo_nopasswd(name: &str, on: bool) -> Res {
     let u = user(name)?;
-    anyhow::ensure!(u.uid != 0, "root doesn't use sudo");
+    anyhow::ensure!(u.uid != 0, "root does not use sudo");
     anyhow::ensure!(is_login_user(&u), "'{name}' is not a login account");
     if on {
         grant_sudo(name).await?;
@@ -290,7 +290,7 @@ pub async fn set_sudo_nopasswd(name: &str, on: bool) -> Res {
     };
     anyhow::ensure!(
         still == on,
-        "passwordless sudo is still {} for {name} (another rule wins: one in /etc/sudoers, a group rule, or a file in /etc/sudoers.d that sorts after zz-tapkvm-{name}; change it by hand)",
+        "passwordless sudo is still {} for {name}. Another rule wins: one in /etc/sudoers, a group rule, or a file in /etc/sudoers.d that sorts after zz-tapkvm-{name}. Change it by hand.",
         if still { "on" } else { "off" }
     );
     Ok(json!({ "name": name, "nopasswd": on, "checked": checked }))
@@ -772,7 +772,7 @@ async fn default_passwords() -> Value {
 /// G18: may passwordless sudo be turned off for an account? Only when the
 /// account has a password: otherwise sudo would ask for one it can't give.
 pub fn sudo_off_refusal(has_password: bool) -> Option<&'static str> {
-    (!has_password).then_some("it has no password, so sudo would stop working; set a password first")
+    (!has_password).then_some("it has no password, so sudo would stop working (set a password first)")
 }
 
 /// G18: may an account with a default (or no) password be locked? Locking
@@ -780,9 +780,9 @@ pub fn sudo_off_refusal(has_password: bool) -> Option<&'static str> {
 /// the only way in or what its sudo asks for.
 pub fn lock_refusal(uid: u32, keys: usize, sudo: bool, nopasswd: bool) -> Option<&'static str> {
     if keys == 0 {
-        Some("it has no SSH key, so the password is its only way in; set a new password instead")
+        Some("it has no SSH key, so the password is its only way in (set a new password instead)")
     } else if uid != 0 && sudo && !nopasswd {
-        Some("its sudo asks for this password; set a new password instead")
+        Some("its sudo asks for this password (set a new password instead)")
     } else {
         None
     }
@@ -802,13 +802,13 @@ pub async fn sudo_nopasswd_off() -> Res {
             },
         }
     }
-    anyhow::ensure!(!changed.is_empty(), "nothing changed: {}", kept.join("; "));
+    anyhow::ensure!(!changed.is_empty(), "nothing changed: {}", kept.join(". "));
     let mut m = format!(
         "sudo now asks for the password: {}. Scripts that run `sudo -n` as these accounts need another way in.",
         changed.join(", ")
     );
     if !kept.is_empty() {
-        m.push_str(&format!(" Left as it was: {}.", kept.join("; ")));
+        m.push_str(&format!(" Left as it was: {}.", kept.join(". ")));
     }
     Ok(json!({ "message": m }))
 }
@@ -819,7 +819,7 @@ pub async fn lock_default_password_accounts() -> Res {
     if let Ok(t) = run("sshd", &["-T"], 10).await {
         anyhow::ensure!(
             !t.lines().any(|l| l.trim() == "usepam no"),
-            "sshd here doesn't use PAM, so a locked account couldn't sign in with its key either; set new passwords instead"
+            "sshd here does not use PAM, so a locked account cannot sign in with its key either. Set new passwords instead"
         );
     }
     let d = default_passwords().await;
@@ -843,10 +843,10 @@ pub async fn lock_default_password_accounts() -> Res {
             },
         }
     }
-    anyhow::ensure!(!locked.is_empty(), "nothing locked: {}", kept.join("; "));
+    anyhow::ensure!(!locked.is_empty(), "nothing locked: {}", kept.join(". "));
     let mut m = format!("Password sign-in locked for {} (SSH keys still work).", locked.join(", "));
     if !kept.is_empty() {
-        m.push_str(&format!(" Left as it was: {}.", kept.join("; ")));
+        m.push_str(&format!(" Left as it was: {}.", kept.join(". ")));
     }
     Ok(json!({ "message": m }))
 }
@@ -940,7 +940,11 @@ pub async fn enable_unattended_upgrades() -> Res {
     }
     std::fs::write(
         host::path(AUTO_UPGRADES),
-        "// Managed by TapKVM (compliance page).\nAPT::Periodic::Update-Package-Lists \"1\";\nAPT::Periodic::Unattended-Upgrade \"1\";\n",
+        concat!(
+            "// Managed by TapKVM (compliance page).\n",
+            "APT::Periodic::Update-Package-Lists \"1\";\n",
+            "APT::Periodic::Unattended-Upgrade \"1\";\n",
+        ),
     )?;
     let _ = run("systemctl", &["enable", "--now", "unattended-upgrades"], 60).await;
     // Images that save SD writes mask these; without them nothing ever runs.
@@ -958,7 +962,7 @@ pub async fn install_lynis() -> Res {
     match crate::netd_lynis::update(true).await {
         Ok(m) => Ok(json!({ "installed": true, "message": m })),
         Err(e) => {
-            tracing::warn!("official Lynis not installed ({e:#}); using the distribution's package");
+            tracing::warn!("official Lynis not installed ({e:#}). TapKVM uses the package of the distribution");
             if !installed("lynis").await {
                 install_packages(&["lynis"]).await?;
             }

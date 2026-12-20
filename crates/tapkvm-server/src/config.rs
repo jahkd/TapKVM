@@ -99,7 +99,7 @@ pub fn terminal_policy_from(p: &Path, owner: u32) -> TerminalCfg {
         use std::os::unix::fs::MetadataExt;
         let Ok(m) = std::fs::symlink_metadata(p) else { return TerminalCfg::default() };
         if !m.is_file() || m.uid() != owner || m.mode() & 0o022 != 0 {
-            tracing::warn!("{}: not a file owned by uid {owner} and writable only by it; the web terminal stays off", p.display());
+            tracing::warn!("{}: not a file owned by uid {owner} and writable only by it. The web terminal stays off", p.display());
             return TerminalCfg::default();
         }
     }

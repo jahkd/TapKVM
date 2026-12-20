@@ -109,7 +109,7 @@ pub fn probe(f: Feature, p: &Probe) -> Cap {
             match names.first() {
                 Some(n) => Cap::yes(format!("USB device controller {n}")),
                 None => Cap::no(
-                    "no USB device controller in /sys/class/udc: this port can't act as a keyboard and mouse; use an external adapter",
+                    "no USB device controller in /sys/class/udc: this port cannot act as a keyboard and mouse. Use an external adapter",
                 ),
             }
         }
@@ -270,7 +270,7 @@ pub async fn run(app: std::sync::Arc<crate::app::App>) {
                     a.caps.on_uevent(s);
                 }
             });
-            tracing::debug!("kernel device events not followed ({why}); probing every minute instead");
+            tracing::debug!("kernel device events not followed ({why}). Probing every minute instead");
         });
     }
     let a = app.clone();
@@ -334,7 +334,7 @@ mod tests {
         assert!(t[&Feature::Audio].reason.contains("tc358743"));
         // Wi-Fi that can't be an access point.
         let t = probe_in(&root, &["openh264enc", "v4l2h264enc"], Some("Wiphy phy0\n\tSupported interface modes:\n\t\t * managed\n"));
-        assert!(!t[&Feature::Hotspot].present && t[&Feature::Hotspot].reason.contains("can't act as an access point"));
+        assert!(!t[&Feature::Hotspot].present && t[&Feature::Hotspot].reason.contains("cannot act as an access point"));
         assert_eq!(t[&Feature::Encoder].reason, "GStreamer v4l2h264enc", "hardware first");
         let _ = std::fs::remove_dir_all(&root);
     }

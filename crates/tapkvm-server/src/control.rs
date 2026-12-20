@@ -324,7 +324,7 @@ pub async fn execute(db: &Db, app: Option<&App>, c: Ctl) -> anyhow::Result<Value
             // As on the page: never leave nobody able to manage users.
             anyhow::ensure!(
                 !(db.is_user_manager(u.id)? && db.count_admins()? <= 1 && !after.contains(&crate::perm::Perm::UsersManage)),
-                "this is the last user who can manage users; give that permission to someone else first"
+                "this is the last user who can manage users. Give that permission to someone else first"
             );
             db.set_user_access(u.id, &ids, &direct)?;
             let names: Vec<String> = all.iter().filter(|g| ids.contains(&g.id)).map(|g| g.name.clone()).collect();
@@ -503,7 +503,7 @@ pub async fn execute(db: &Db, app: Option<&App>, c: Ctl) -> anyhow::Result<Value
                     );
                 }
                 if once && offered {
-                    out["skipped"] = json!("offered before; what is installed is managed in the admin page");
+                    out["skipped"] = json!("offered before. Manage what is installed in the admin page");
                     return Ok(out);
                 }
                 let (on, unsupported) = plan_tools(&st, &names);
@@ -537,7 +537,7 @@ pub async fn execute(db: &Db, app: Option<&App>, c: Ctl) -> anyhow::Result<Value
         Ctl::LoginCode { name } => {
             anyhow::ensure!(
                 crate::api::LOGIN_CODE_BUILD,
-                "sign-in codes aren't in this build (production). Development builds: scripts/deploy-pi.sh … --dev-login-code"
+                "sign-in codes are not in this build (production). Development builds: scripts/deploy-pi.sh … --dev-login-code"
             );
             let a = app.ok_or_else(|| anyhow::anyhow!("sign-in codes need the running server"))?;
             // No name given: the admin account the installer created.
@@ -548,7 +548,7 @@ pub async fn execute(db: &Db, app: Option<&App>, c: Ctl) -> anyhow::Result<Value
             };
             let u = user(db, &name)?;
             anyhow::ensure!(!u.disabled, "user '{name}' is disabled");
-            anyhow::ensure!(crate::perm::web_access(&db.user_perms(u.id)?), "'{name}' can't use the admin page (watch-only account)");
+            anyhow::ensure!(crate::perm::web_access(&db.user_perms(u.id)?), "'{name}' cannot use the admin page (watch-only account)");
             let code = a.sessions.create_login_code(u.id, std::time::Duration::from_secs(600));
             let host = crate::localname::fqdn(&crate::config::hostname());
             audit("login_code.create", &name);
@@ -557,7 +557,7 @@ pub async fn execute(db: &Db, app: Option<&App>, c: Ctl) -> anyhow::Result<Value
                 "code": code,
                 "valid_secs": 600,
                 "url": format!("https://{host}/#login-code={code}"),
-                "note": "single use; signs in elevated; the fragment after # is never sent to the server's logs",
+                "note": "single use. It signs in elevated. The fragment after # is never sent to the server's logs",
             })
         }
         Ctl::AuditVerify => json!(db.audit_verify()?),
@@ -706,7 +706,7 @@ pub async fn serve_at(app: Arc<App>, path: &std::path::Path) {
         Ok(l) => l,
         Err(e) => {
             tracing::warn!(
-                "admin control socket unavailable at {}: {e} (Unix socket paths must be < 108 bytes; set TAPKVM_RUNTIME_DIR to a short directory)",
+                "admin control socket unavailable at {}: {e} (Unix socket paths must be < 108 bytes, so set TAPKVM_RUNTIME_DIR to a short directory)",
                 path.display()
             );
             return;

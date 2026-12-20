@@ -950,7 +950,7 @@ const REWRITTEN: &[(&str, &str, &str)] = &[
     ),
     ("web/index.html", "Keys your browser or computer keeps for itself", "Your browser and computer keep some keys for themselves"),
     // H12, H13: nosuid/nodev in plain words.
-    ("web/index.html", "without program or device files", "nothing on it can run as a program"),
+    ("web/index.html", "without program or device files", "Nothing on it can run as a program"),
     ("web/index.html", "Mounted without program", "Nothing on them can run as a program."),
     // H14, H16
     ("web/index.html", "on a new SD card or another device", "on a new system disk or another device"),
@@ -991,26 +991,26 @@ const REWRITTEN: &[(&str, &str, &str)] = &[
     ("src/config_schema.rs", "(empty = measured)", "16000 by default"),
     // H37, H38, H39
     ("web/index.html", "", "Defaults: 12 hours, 30 minutes, 20 minutes and 90 days."),
-    ("web/index.html", "", "0 or empty records until you press Stop; at most 1440 min (24 h)."),
+    ("web/index.html", "", "0 or empty records until you press Stop. The maximum is 1440 min (24 h)."),
     ("web/index.html", "drops to 720p only if Wi-Fi", "the bitrate drops first, then the picture goes to 720p"),
     // H43-H53: server messages name the sub-page.
     ("src/power.rs", "(Settings → Power)", "(Settings → Remote control → Power)"),
     ("src/console.rs", "(Settings → Serial console)", "(Settings → Remote control → Serial console)"),
     ("src/api/settings.rs", "(Settings → Web terminal)", "(System → Terminal & packages → Web terminal)"),
-    ("src/api/settings.rs", "(Security page)", "(Security checks → Checks); undo that fix first"),
+    ("src/api/settings.rs", "(Security page)", "(Security checks → Checks). Undo that fix first"),
     ("src/diagnose.rs", "(Settings → HDMI input mode", "(Settings → Video & audio → HDMI input mode"),
     ("web/pure.js", "on this box (Settings → Video & audio)", "off on this device (Settings → Video & audio → Audio)"),
     ("src/api/public.rs", "use Settings → Time", "use Settings → Device → Time"),
     ("src/api/public.rs", "see Status for", "see Settings → Security → Hardware trust for the recovery steps"),
     ("src/hwtrust/mod.rs", "(Settings → Backups", "(System → Storage & backup → Backups, or the root command line)"),
-    ("src/netd_admin/files.rs", "System → Backup ", "use System → Storage & backup → Backups to copy it"),
+    ("src/netd_admin/files.rs", "System → Backup ", "Use System → Storage & backup → Backups to copy it"),
     ("../../scripts/uninstall.sh", "(System → Backup)", "(System → Storage & backup → Backups)"),
     ("src/config_schema.rs", "(Remote control → Macros)", "(Settings → Remote control → Macros)"),
     ("src/config_schema.rs", "change on System → Network shares", "change on System → Storage & backup → Network shares"),
     ("src/ha_mqtt.rs", "(Settings → Home Assistant)", "(Settings → Integrations → Home Assistant)"),
     // H54, H57
     ("src/config_schema.rs", "an TapKVM", "or a TapKVM HID bridge"),
-    ("web/app.js", "Authenticator enabled —", "Authenticator enabled. You'll need a code at sign-in."),
+    ("web/app.js", "Authenticator enabled —", "Authenticator enabled. You need a code at sign-in."),
     // One wording for the full-screen button, as in the viewer and the docs.
     ("web/index.html", "Exit fullscreen", "<button class=\"btn btn-sm\" id=\"fs-exit\">Exit full screen</button>"),
     ("web/preview.js", "\"Exit fullscreen\"", "\"Exit full screen\" : \"Full screen\""),

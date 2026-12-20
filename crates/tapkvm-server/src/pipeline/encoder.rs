@@ -143,6 +143,6 @@ pub async fn detect_encoder(cfg: &Config) -> Encoder {
             return e;
         }
     }
-    tracing::error!("no H.264 encoder found (install gstreamer1.0-plugins-good/ugly/bad); trying x264enc anyway");
+    tracing::error!("no H.264 encoder found (install gstreamer1.0-plugins-good/ugly/bad). Trying x264enc anyway");
     Encoder::X264
 }

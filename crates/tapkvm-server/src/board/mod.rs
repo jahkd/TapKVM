@@ -307,7 +307,7 @@ pub fn choose(env: Option<&str>, configured: Option<&str>, facts: &Facts) -> (&'
         if let Some(id) = id.filter(|i| !i.is_empty()) {
             match by_id(id) {
                 Some(b) => return (b, how),
-                None => tracing::warn!("{from} = {id}: no such board profile; trying the next source"),
+                None => tracing::warn!("{from} = {id}: no such board profile. Trying the next source"),
             }
         }
     }
@@ -317,12 +317,13 @@ pub fn choose(env: Option<&str>, configured: Option<&str>, facts: &Facts) -> (&'
 /// config.toml text with `[board] id` set (`auto` = detect); every other line
 /// and comment is kept. Refuses an id with no profile.
 pub fn with_board_id(text: &str, id: &str) -> anyhow::Result<String> {
-    anyhow::ensure!(id == "auto" || by_id(id).is_some(), "no board profile {id}; see `tapkvm-server board list`");
+    anyhow::ensure!(id == "auto" || by_id(id).is_some(), "no board profile {id}. See `tapkvm-server board list`");
     let mut doc: toml_edit::DocumentMut = text.parse()?;
     if !doc.contains_table("board") {
         let mut t = toml_edit::Table::new();
-        t.decor_mut()
-            .set_prefix("\n# Board profile (boards/): \"auto\" detects it; set with `sudo tapkvm-server board set <vendor/board|auto>`.\n");
+        t.decor_mut().set_prefix(
+            "\n# Board profile (boards/): \"auto\" detects it. Set it with `sudo tapkvm-server board set <vendor/board|auto>`.\n",
+        );
         doc.insert("board", toml_edit::Item::Table(t));
     }
     doc["board"]["id"] = toml_edit::value(id);

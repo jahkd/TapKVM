@@ -62,7 +62,7 @@ pub const JOBS: &[Job] = &[
     Job {
         id: "lynis_update",
         title: "Keep Lynis up to date",
-        what: "Installs the newest Lynis release, only if CISOfy's signature on it checks out. Skipped while Lynis isn't installed.",
+        what: "Installs the newest Lynis release, only if CISOfy's signature on it checks out. Skipped while Lynis is not installed.",
         choices: &["off", "daily", "weekly"],
         default: "daily",
         run_perm: Perm::ComplianceFix,
@@ -71,7 +71,7 @@ pub const JOBS: &[Job] = &[
     Job {
         id: "tunnel_update",
         title: "Keep cloudflared up to date",
-        what: "Installs Cloudflare's newest cloudflared for remote access when both of GitHub's checksums for it agree; a version that does not connect within a minute is replaced by the previous one. Skipped while remote access is off.",
+        what: "Installs Cloudflare's newest cloudflared for remote access when both of GitHub's checksums for it agree. If a version does not connect within a minute, the job puts back the previous one. Skipped while remote access is off.",
         choices: &["off", "daily", "weekly"],
         default: "daily",
         run_perm: Perm::SecurityManage,
@@ -80,7 +80,7 @@ pub const JOBS: &[Job] = &[
     Job {
         id: "lynis_scan",
         title: "Lynis security scan",
-        what: "Runs a full Lynis audit at low priority; the report appears under Security checks → Lynis. Skipped while Lynis isn't installed.",
+        what: "Runs a full Lynis audit at low priority. The report appears under Security checks → Lynis. Skipped while Lynis is not installed.",
         choices: &["off", "daily", "weekly", "monthly"],
         default: "weekly",
         run_perm: Perm::ComplianceFix,
@@ -89,7 +89,7 @@ pub const JOBS: &[Job] = &[
     Job {
         id: "health",
         title: "Check system health",
-        what: "Reads disk health (SMART, eMMC wear, SD card errors), read-only file systems, file system errors and out-of-memory kills; warns (and alerts) when something gets worse.",
+        what: "Reads disk health (SMART, eMMC wear, SD card errors), read-only file systems, file system errors and out-of-memory kills. Warns (and alerts) when something gets worse.",
         choices: &["off", "hourly", "daily"],
         default: "hourly",
         run_perm: Perm::DashboardView,
@@ -107,7 +107,7 @@ pub const JOBS: &[Job] = &[
     Job {
         id: "hardware",
         title: "Watch for hardware changes",
-        what: "Compares the network interfaces, disks, PCI, video and sound devices with the last run; anything that appeared or went is written to the audit trail and logged as a warning (which reaches alerts). Virtual interfaces and plain USB devices are not watched.",
+        what: "Compares the network interfaces, disks, PCI, video and sound devices with the last run. Each device that appeared or went is written to the audit trail and logged as a warning (which reaches alerts). Virtual interfaces and plain USB devices are not watched.",
         choices: &["off", "hourly", "daily"],
         default: "hourly",
         run_perm: Perm::DashboardView,
@@ -125,7 +125,7 @@ pub const JOBS: &[Job] = &[
     Job {
         id: "update_check",
         title: "Look for updates on GitHub",
-        what: "Asks the project's GitHub releases (System → Maintenance → Update TapKVM) whether a newer signed release exists; installs it only if automatic installs are on there. Does nothing while no repository is set.",
+        what: "Asks the project's GitHub releases (System → Maintenance → Update TapKVM) whether a newer signed release exists. It installs the release only if automatic installs are on there. Does nothing while no repository is set.",
         choices: &["off", "daily", "weekly"],
         default: "daily",
         run_perm: Perm::SystemManage,
@@ -143,7 +143,7 @@ pub const JOBS: &[Job] = &[
     Job {
         id: "reboot_weekly",
         title: "Restart the device every week",
-        what: "Like the daily restart, once a week: between 03:00 and 05:00 local time, never within an hour of starting, the first a week after it is turned on.",
+        what: "Like the daily restart, but once a week. It restarts between 03:00 and 05:00 local time, never within an hour of starting. The first restart comes a week after the device is turned on.",
         choices: &["off", "weekly"],
         default: "off",
         run_perm: Perm::SystemManage,
@@ -388,7 +388,7 @@ async fn reboot(app: &Arc<App>, id: &str, by: &str) -> Result<String, String> {
             return Err("started less than an hour ago: not restarting".into());
         }
         record(app, id, true, what, 0, by);
-        crate::api::audit(app, "system", "-", "system.reboot", id, "requested; saving to the system disk first");
+        crate::api::audit(app, "system", "-", "system.reboot", id, "requested. Saving to the system disk first");
         if let Err(e) = crate::api::save_for_power(app) {
             let why = format!("not saved to the system disk ({e}): not restarting");
             crate::api::audit(app, "system", "-", "system.reboot", id, &why);
@@ -511,10 +511,10 @@ async fn restarts(app: &App) -> Result<String, String> {
     }
     let v = r.data;
     if v["installed"] != json!(true) {
-        return Ok("needrestart isn't installed: nothing to check".into());
+        return Ok("needrestart is not installed: nothing to check".into());
     }
     let n = v["services"].as_array().map_or(0, |a| a.len());
-    let k = if v["kernel"]["reboot"] == json!(true) { "; a newer kernel waits for a restart" } else { "" };
+    let k = if v["kernel"]["reboot"] == json!(true) { ". A newer kernel waits for a restart" } else { "" };
     Ok(format!("{n} service(s) need a restart{k}"))
 }
 

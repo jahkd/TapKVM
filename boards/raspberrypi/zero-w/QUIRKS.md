@@ -2,24 +2,27 @@
 
 The reference board (with a C790 / TC358743 HDMI-to-CSI bridge).
 
-- **One core, 512 MB.** 1080p30 capture works but leaves little headroom; the
-  default HDMI-in mode offered to the source is 720p30 (D45). Encryption in
-  software: ChaCha20 is preferred over AES, which this CPU has no instructions for.
-- **Encoder (`v4l2h264enc`, VideoCore):** tops out at 1080p30. Constant-bitrate
-  mode makes it refuse to start on Raspberry Pi OS Trixie; the pipeline pins the
-  level and leaves rate control at the default (see the golden snapshot).
+- **One core, 512 MB.** 1080p30 capture works but leaves little headroom. The
+  default HDMI-in mode that the box offers to the source is 720p30 (D45).
+  Encryption runs in software. This CPU has no AES instructions, so ChaCha20 is
+  the first choice.
+- **Encoder (`v4l2h264enc`, VideoCore):** the maximum is 1080p30. In
+  constant-bitrate mode, the encoder does not start on Raspberry Pi OS Trixie.
+  The pipeline sets the level and keeps the default rate control (see the golden
+  snapshot).
 - **Wi-Fi (`brcmfmac` over SDIO):** can hang while the rest of the board runs.
-  Power saving is turned off, and the self-repair reloads the driver, then
-  reboots as a last resort (D61).
-- **USB:** only the port marked `USB` is a data port; with the `dwc2` overlay in
-  peripheral mode it becomes device-only (remote keyboard/mouse, D44). Full
-  speed is more reliable than high speed with some hosts. `PWR IN` is power only.
-- **Power:** the two micro-USB ports share 5 V. Powering from a hub's data
-  port alone can brown out when Wi-Fi transmits; `vcgencmd get_throttled` shows it.
+  Power saving is off. The self-repair loads the driver again, and as a last
+  step it restarts the board (D61).
+- **USB:** only the port marked `USB` is a data port. With the `dwc2` overlay in
+  peripheral mode, it is device-only (remote keyboard/mouse, D44). With some
+  hosts, full speed is more reliable than high speed. `PWR IN` is power only.
+- **Power:** the two micro-USB ports share 5 V. If only the data port of a hub
+  supplies power, the voltage can drop when Wi-Fi transmits.
+  `vcgencmd get_throttled` shows these drops.
 - **CSI:** 2 lanes: 1080p30 or 720p60 at most from the TC358743.
-- **Swap/logs:** Raspberry Pi OS Trixie ships `rpi-swap` (zram); the installer
-  leaves it alone.
+- **Swap/logs:** Raspberry Pi OS Trixie includes `rpi-swap` (zram). The
+  installer does not change it.
 - **CPU load and heat (D133):** at 6 Mbit/s the board ran at about 75 % CPU and
-  64 °C, mostly encryption and the Wi-Fi driver, and the heat went with Wi-Fi
-  drops. Its profile caps the bitrate at 2.5 Mbit/s (`max_bitrate_kbps`); the
-  quality levels scale to it.
+  64 °C, mostly for encryption and the Wi-Fi driver. The Wi-Fi drops occurred
+  with the heat. The board profile sets the maximum bitrate to 2.5 Mbit/s
+  (`max_bitrate_kbps`), and the quality levels scale to it.

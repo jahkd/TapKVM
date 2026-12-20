@@ -65,7 +65,7 @@ pub fn judge(iface: &str, present: bool, iw: Option<&str>) -> WifiCap {
             present: false,
             ap_mode: None,
             hotspot_unavailable: Some(format!(
-                "this device has no Wi-Fi interface ({iface}); use Ethernet, or add a Wi-Fi adapter and set its name in the config"
+                "this device has no Wi-Fi interface ({iface}). Use Ethernet, or add a Wi-Fi adapter and set its name in the config"
             )),
         };
     }
@@ -74,7 +74,7 @@ pub fn judge(iface: &str, present: bool, iw: Option<&str>) -> WifiCap {
         present: true,
         ap_mode: ap,
         hotspot_unavailable: (ap == Some(false))
-            .then(|| format!("the Wi-Fi adapter ({iface}) can't act as an access point, so the setup hotspot is not available")),
+            .then(|| format!("the Wi-Fi adapter ({iface}) cannot act as an access point, so the setup hotspot is not available")),
     }
 }
 

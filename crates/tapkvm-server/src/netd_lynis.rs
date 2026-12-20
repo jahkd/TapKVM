@@ -106,7 +106,7 @@ pub async fn update(force: bool) -> anyhow::Result<String> {
     let _one = ONE_AT_A_TIME.lock().await;
     let have = installed_version();
     if have.is_none() && !force && !crate::netd_compliance::installed_pkg("lynis").await {
-        return Ok("Lynis isn't installed: nothing to update".into());
+        return Ok("Lynis is not installed: nothing to update".into());
     }
     let work = host::path(BASE).join(".work");
     let _ = std::fs::remove_dir_all(&work);

@@ -138,7 +138,7 @@ impl TapKvmApp {
                 }
                 Dialog::TypeText { mut text } => {
                     ui.heading("Type text on the source");
-                    ui.label("The box types this on the source key by key, in the keyboard layout the source is set to. Use it for passwords and commands; nothing is kept.");
+                    ui.label("The box types this text on the source key by key, in the keyboard layout of the source. Use it for passwords and commands. The text is not kept.");
                     ui.add(egui::TextEdit::multiline(&mut text).desired_rows(4).desired_width(f32::INFINITY).char_limit(4096));
                     ui.weak(format!("{} of 4096 characters", text.chars().count()));
                     match buttons(ui, "Type it", Some("Cancel")) {
@@ -150,7 +150,7 @@ impl TapKvmApp {
                 Dialog::Restart { version } => {
                     ui.heading("Update installed");
                     ui.add_space(4.0);
-                    ui.label(format!("Version {version} is installed. It runs from the next start; restarting closes this window and its connection."));
+                    ui.label(format!("Version {version} is installed. It runs from the next start. A restart closes this window and its connection."));
                     match buttons(ui, "Restart now", Some("Later")) {
                         (true, _) => Outcome::Restart,
                         (_, true) => Outcome::Close,
@@ -315,7 +315,7 @@ impl TapKvmApp {
             ui.ctx().copy_text(tls::pretty(&server.fingerprint));
         }
         ui.add_space(4.0);
-        ui.weak("The certificate's fingerprint must match the one on the box's dashboard. It was remembered the first time you connected; you are warned if it ever changes.");
+        ui.weak("The certificate fingerprint must match the fingerprint on the dashboard of the box. The client kept it when you first connected. If it changes, the client shows a warning.");
         if buttons(ui, "Close", None).0 { Outcome::Close } else { Outcome::Keep(Dialog::ConnectionDetails) }
     }
 
@@ -479,10 +479,10 @@ impl TapKvmApp {
                         ui.add(
                             egui::TextEdit::singleline(&mut tunnel)
                                 .password(!shown)
-                                .hint_text(if saved_tunnel { "Saved; type a new one to replace it" } else { "kvm.example.com (remote access, optional)" })
+                                .hint_text(if saved_tunnel { "Saved. Type a new one to replace it." } else { "kvm.example.com (remote access, optional)" })
                                 .desired_width(320.0),
                         )
-                        .on_hover_text("The host name of the box's Cloudflare tunnel, from its admin page (Settings → Network → Remote access). Used when the box does not answer on this network; learned by itself once connected at home.");
+                        .on_hover_text("The host name of the Cloudflare tunnel of the box, from its admin page (Settings → Network → Remote access). The client uses it when the box does not answer on this network. After one connection at home, the client knows it.");
                         if ui.checkbox(&mut shown, "Show").changed() {
                             ui.data_mut(|d| d.insert_temp(shown_id, shown));
                         }
@@ -571,7 +571,7 @@ impl TapKvmApp {
                 ui.checkbox(&mut draft.confirm_power, "Ask before a power action or Ctrl+Alt+Del");
                 ui.end_row();
             });
-            ui.weak("Whether the box presents an absolute or a relative mouse, the keyboard layout and who may control are set on the box, in its admin page (Settings → Remote control).");
+            ui.weak("The mouse type (absolute or relative), the keyboard layout and who may take control are set on the box. Change them in its admin page (Settings → Remote control).");
             }
             if tab == 0 && entry.is_some() {
                 ui.add_space(8.0);

@@ -55,8 +55,8 @@ pub const ALL: &[Risk] = &[
     Risk {
         code: RECORDING_RAM,
         title: "Recordings in memory above 100 MB",
-        reason: "Recordings in memory take RAM the video and the system need; when memory runs out the server can be \
-                 stopped by the system. They are lost at a restart.",
+        reason: "Recordings in memory take RAM the video and the system need. When memory runs out, the system can \
+                 stop the server. They are lost at a restart.",
         remember: Remember::Saved,
     },
     Risk {

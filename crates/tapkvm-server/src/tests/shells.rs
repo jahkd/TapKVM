@@ -213,7 +213,7 @@ async fn terminal_refusals() {
         app.login_ip.fail("127.0.0.1");
     }
     let mut w = open_terminal(addr, json!({ "token": "nope" })).await;
-    assert_eq!(closed(&mut w).await, "too many attempts; try again later");
+    assert_eq!(closed(&mut w).await, "too many attempts. Try again later");
 }
 
 async fn open_console(addr: SocketAddr, token: &str) -> String {
@@ -273,5 +273,5 @@ async fn console_refusals() {
     for _ in 0..30 {
         app.login_ip.fail("127.0.0.1");
     }
-    assert_eq!(open_console(addr, "nope").await, "too many attempts; try again later");
+    assert_eq!(open_console(addr, "nope").await, "too many attempts. Try again later");
 }

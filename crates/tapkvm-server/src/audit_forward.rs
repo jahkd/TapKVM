@@ -452,7 +452,7 @@ pub async fn run(app: Arc<App>, mut rx: mpsc::Receiver<Record>) {
                     set_error(None);
                 } else {
                     conn = None;
-                    set_error(Some("the connection to the collector was lost; reconnecting".into()));
+                    set_error(Some("the connection to the collector was lost. TapKVM connects again".into()));
                     pending = Some(r);
                 }
             }

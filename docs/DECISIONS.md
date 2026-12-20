@@ -2582,3 +2582,15 @@ Tests (each failed first): `update_github.rs` `the_running_release_can_be_reinst
 
 Tests: CI self-test rule z (the fetch script pins the action commit `codeql.yml` uses; failed with another commit). The first local run with an empty accepted list failed on 12 results, each one an alert already dismissed on GitHub; with the list it passes.
 
+
+## D165 — The text people read follows ASD-STE100
+
+**Decided (2026-12-21). Selected by: user** (all text in the apps, the admin page and the docs in ASD-STE100 Simplified Technical English, released as 1.1.1; the records stay as written) **and agent** (which rules a program checks).
+
+| Question | Options | Chosen | Why |
+|---|---|---|---|
+| Which text | everything; **what people read** | The docs, the unreleased part of the CHANGELOG, and the strings of the programs: the admin page, the desktop and Android clients, the server's messages and logs | These are what a user or an operator reads. Code comments are for the developers and keep the house style of check-docs.sh |
+| The records | rewrite; **leave as written** | `docs/DECISIONS.md`, `docs/EXTERNAL-AUDIT.md`, `docs/PLAN.md`, `docs/devlog/`, `docs/plans/` and the released CHANGELOG entries are not changed | They say what was decided and when; a rewrite could change what they say |
+| The dictionary | the official word list; **the writing rules** | `scripts/lib/check-ste.sh` checks the rules that a program can check: 25 words for a sentence, 20 for a numbered step, 6 sentences for a paragraph, no semicolons, no contractions, no -ing word at the start of a heading, and a short list of words with an STE word ("start", not "begin"). A person checks the other rules: one word for one meaning, the active voice, the condition before the instruction | The ASD-STE100 dictionary is copyright ASD and is given on request; the writing rules are public. The rules came from the asd-ste100 skill of the Writing Skills plugin |
+
+Tests: `scripts/lib/test-ste.sh` (13 cases in a throwaway repository: clean text passes, each rule is named, records, code blocks, quoted text, SQL, CSS and test files are not checked). The first run of the check on the repository found 2,346 problems (`_temp/failruns-20261219/ste-before-rewrite.txt`).

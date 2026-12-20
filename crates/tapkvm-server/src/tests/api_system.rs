@@ -146,7 +146,7 @@ async fn reboot_and_restart_are_saved_to_the_card_before_they_start() {
         assert_eq!(n.sent(req).len(), 1);
         let (audit, events) = on_card();
         assert!(
-            audit.contains(&(action.to_string(), "requested; saving to the system disk first".to_string())),
+            audit.contains(&(action.to_string(), "requested. Saving to the system disk first".to_string())),
             "{action} not on the card: {audit:?}"
         );
         assert!(events.contains(&format!("just before the {req}")), "the event log was not saved first: {events}");

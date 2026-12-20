@@ -342,7 +342,7 @@ fn report_once(app: &App) {
         tracing::info!("update finished: {} ({} -> {})", s.message, s.from, s.to);
     } else {
         note_failed_release(app, &s.to);
-        tracing::error!("update did not complete: {} ({} -> {}); see System → Maintenance → Update TapKVM", s.message, s.from, s.to);
+        tracing::error!("update did not complete: {} ({} -> {}). See System → Maintenance → Update TapKVM", s.message, s.from, s.to);
     }
     let _ = app.db.set_setting("update.reported", &key);
     let _ = app.db.flush();

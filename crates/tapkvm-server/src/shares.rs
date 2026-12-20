@@ -103,7 +103,7 @@ impl Share {
                     return Err("NFS path: starts with /, letters, digits, / . _ - only".into());
                 }
                 if !self.username.is_empty() {
-                    return Err("NFS shares don't use a user name".into());
+                    return Err("NFS shares do not use a user name".into());
                 }
             }
             Kind::Smb => {
@@ -127,7 +127,7 @@ impl Share {
             return Err(format!("version: one of {}", versions.join(", ")));
         }
         if self.encrypt && (self.kind == Kind::Nfs || self.version_or_default() == "2.1") {
-            return Err("encryption needs an SMB 3 share (NFS can't encrypt without Kerberos)".into());
+            return Err("encryption needs an SMB 3 share (NFS cannot encrypt without Kerberos)".into());
         }
         Ok(())
     }
@@ -180,7 +180,7 @@ impl Share {
     #[cfg(unix)]
     pub fn unit_file(&self, tapkvm_uid: u32, tapkvm_gid: u32) -> String {
         format!(
-            "# Written by TapKVM (System → Storage & backup → Network shares, DECISIONS.md D55). Don't edit: the admin page rewrites it.\n\
+            "# Written by TapKVM (System → Storage & backup → Network shares, DECISIONS.md D55). Do not edit: the admin page rewrites it.\n\
              [Unit]\nDescription=TapKVM network share {name}\nWants=network-online.target\nAfter=network-online.target\n\n\
              [Mount]\nWhat={what}\nWhere={where_}\nType={ty}\nOptions={opts}\nTimeoutSec=45\n\n\
              [Install]\nWantedBy=multi-user.target\n",

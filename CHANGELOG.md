@@ -7,9 +7,16 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ## [Unreleased]
 
+### Changed
+
+- **Simplified Technical English (D165):** the docs, the admin page, both clients and the messages of the server now follow the writing rules of ASD-STE100. Sentences are short, instructions start with a verb, and there are no semicolons or contractions. Button labels did not change, except two:
+  - "Require an authenticator" is now "Authenticator needed".
+  - In the desktop client, the mouse mode "Relative (like a plugged-in mouse; DVRs need it)" is now "Relative (like a plugged-in mouse, for DVRs)".
+- **The STE check:** `scripts/lib/check-ste.sh` is part of `scripts/check.sh`. It checks the rules that a program can check. The records (`docs/DECISIONS.md`, the devlog, the released entries of this file) stay as they were written.
+
 ### Fixed
 
-- **Remote access after an update:** the tunnel stopped with the server during an update and stayed off until the next boot (`PartOf` stops it with the server; nothing started it again). The unit is now also wanted by the server, and an update installs this version's unit and enables it again when remote access is on.
+- **Remote access after an update:** during an update, the tunnel stopped with the server and stayed off until the next boot. `PartOf` stopped the tunnel with the server, and nothing started it again. Now the server also wants the tunnel unit. If remote access is on, an update installs the unit of this version and enables it again.
 
 ## [1.1.0] - 2026-12-20
 

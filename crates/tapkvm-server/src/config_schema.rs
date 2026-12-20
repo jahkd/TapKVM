@@ -69,7 +69,12 @@ pub const EDID_CHOICES: &[&str] = &["auto", "720p-auto", "720p30", "1080p30", "1
 /// Editable settings, grouped by section (the part before the first dot).
 pub const SCHEMA: &[Key] = &[
     // video / quality
-    k("video.edid_profile", en(EDID_CHOICES), "720p-auto", "HDMI-in mode offered to the source; 720p-auto finds the rate the source sends"),
+    k(
+        "video.edid_profile",
+        en(EDID_CHOICES),
+        "720p-auto",
+        "HDMI-in mode offered to the source. 720p-auto finds the rate that the source sends",
+    ),
     k("video.edid_color", en(&["auto", "rgb"]), "auto", "colour formats offered to the HDMI source: auto (RGB and YCbCr) or rgb only"),
     k("video.edid_force", B, "0", "offer only the chosen mode to the HDMI source, like a one-mode dummy plug"),
     k("quality.auto", B, "1", "adapt quality to viewers and Wi-Fi"),
@@ -78,7 +83,7 @@ pub const SCHEMA: &[Key] = &[
         "quality.budget_kbps",
         int(1000, 200_000),
         "",
-        "upload budget for all viewers together, kbit/s (empty = the config file's, 16000 by default); automatic quality lowers it for a while when the network can't carry it",
+        "upload budget for all viewers together, kbit/s (empty = the config file's, 16000 by default). Automatic quality lowers it for a while when the network cannot carry it",
     ),
     k("audio.enabled", B, "1", "capture and stream HDMI audio"),
     // serial console of the source (D76)
@@ -118,7 +123,7 @@ pub const SCHEMA: &[Key] = &[
     k("kvm.rel_step", int(1, 127), "8", "relative mouse: largest step per report"),
     Key { kind: Kind::Float { min: 0.1, max: 10.0 }, ..k("kvm.rel_scale", B, "1.0", "relative mouse: speed factor") },
     k("kvm.usb_speed", en(&["full", "high", "super"]), "full", "USB speed of the gadget (full = USB 1.1, most tolerant)"),
-    k("kvm.usb_power", en(&["self", "bus"]), "self", "self = own power supply; bus = powered by the source's USB port"),
+    k("kvm.usb_power", en(&["self", "bus"]), "self", "self = own power supply, bus = powered by the source's USB port"),
     k("kvm.jiggle_secs", int(0, 3600), "0", "keep-awake: move the mouse a hair every N seconds while nobody controls (0 = off)"),
     k("kvm.usb_ma", int(2, 900), "", "current requested from the source's USB port (mA)"),
     sec("kvm.media", B, "0", "virtual media: add a USB drive to the keyboard/mouse gadget that disk images can be inserted into"),
@@ -132,7 +137,7 @@ pub const SCHEMA: &[Key] = &[
         "kvm.type_delay_ms",
         int(0, 200),
         "10",
-        "pause after each key while typing text or a macro (ms); raise it if the source drops characters",
+        "pause after each key while typing text or a macro (ms). Raise it if the source drops characters",
     ),
     sec(
         "kvm.adapter",
@@ -163,10 +168,10 @@ pub const SCHEMA: &[Key] = &[
         "session.app_token_days",
         int(1, 365),
         "90",
-        "desktop/TV app sign-ins last (days); lowering it also shortens sign-ins already issued",
+        "desktop/TV app sign-ins last (days). A lower value also shortens sign-ins already issued",
     ),
     // encryption (D59, D62)
-    sec("tls.cipher_order", en(&["auto", "chacha", "aes"]), "auto", "preferred TLS cipher; every choice is encrypted"),
+    sec("tls.cipher_order", en(&["auto", "chacha", "aes"]), "auto", "preferred TLS cipher. Every choice is encrypted"),
     sec("stream.plain_lan", B, "0", "UNENCRYPTED video for apps on the local network (fails a security check)"),
     sec("stream.plain_port", int(1024, 65535), "8090", "port of the unencrypted LAN stream"),
     // Remote Desktop (D65)
@@ -238,7 +243,7 @@ pub const SCHEMA: &[Key] = &[
         "update.github_repo",
         text("github_repo"),
         "",
-        "GitHub repository (owner/name) whose signed releases this device updates from; empty = the one this build names (if any), off = none",
+        "GitHub repository (owner/name) whose signed releases this device updates from. Empty = the one this build names (if any), off = none",
     ),
     sec("update.github_auto", B, "0", "install a newer GitHub release by itself when the update check finds one"),
     sec("job.update_check.every", en(&["off", "daily", "weekly"]), "daily", "look for a newer signed release on GitHub"),
@@ -277,7 +282,7 @@ pub const INTERNAL: &[(&str, &str)] = &[
     ("update.reported", "the last update outcome already written to the audit trail"),
     ("update.github_last", "what the last GitHub update check found"),
     ("update.check_reported", "the last update check finding already written to the audit trail"),
-    ("update.github_failed", "versions whose update failed here; never installed automatically again"),
+    ("update.github_failed", "versions whose update failed here. They are never installed automatically again"),
     ("version.running", "the version that ran last, to notice an install from outside the admin page"),
     ("version.history", "the last 10 version changes and what installed them"),
     ("job.health.data", "the last health check's result"),
@@ -306,7 +311,7 @@ pub fn find(key: &str) -> Option<&'static Key> {
 pub fn validate(key: &str, value: &str) -> Result<String, String> {
     let s = find(key).ok_or_else(|| {
         if INTERNAL.iter().any(|(k, _)| *k == key) || is_job_record(key) || is_risk_record(key) {
-            format!("{key} is kept by TapKVM itself and can't be set")
+            format!("{key} is kept by TapKVM itself and cannot be set")
         } else {
             format!("unknown setting {key} (see `tapkvm-server admin config show`)")
         }
@@ -459,7 +464,7 @@ pub fn validate_together(vals: &dyn Fn(&str) -> Option<String>, server_ports: &[
             return Err(format!("{k}: port {p} is the admin page's"));
         }
         if let Some((k2, what2, _)) = ports[i + 1..].iter().find(|(_, _, q)| q == p) {
-            return Err(format!("{k} and {k2}: {what} and {what2} can't both use port {p}"));
+            return Err(format!("{k} and {k2}: {what} and {what2} cannot both use port {p}"));
         }
     }
     // The serial console and a serial keyboard/mouse adapter can't share a port.
@@ -472,11 +477,13 @@ pub fn validate_together(vals: &dyn Fn(&str) -> Option<String>, server_ports: &[
         && !console.is_empty()
         && vals("kvm.serial_port").as_deref() == Some(console.as_str())
     {
-        return Err(format!("console.port and kvm.serial_port: {console} can't be both the serial console and the keyboard/mouse adapter"));
+        return Err(format!(
+            "console.port and kvm.serial_port: {console} cannot be both the serial console and the keyboard/mouse adapter"
+        ));
     }
     let n = |k: &str, d: i64| vals(k).and_then(|v| v.parse::<i64>().ok()).unwrap_or(d);
     if n("session.idle_minutes", 30) > n("session.max_hours", 12) * 60 {
-        return Err("session.idle_minutes can't be longer than session.max_hours".into());
+        return Err("session.idle_minutes cannot be longer than session.max_hours".into());
     }
     if vals("backup.schedule").is_some_and(|s| s != "off") && vals("backup.dir").unwrap_or_default().is_empty() {
         return Err("backup.schedule needs backup.dir".into());

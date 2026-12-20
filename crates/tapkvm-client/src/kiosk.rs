@@ -258,7 +258,7 @@ impl Kiosk<'_> {
                                 plist.display()
                             );
                         }
-                        println!("kiosk: on. The client plays full screen now and whenever you log in; it starts again if it stops.");
+                        println!("kiosk: on. The client plays full screen now and each time you log in. If it stops, it starts again.");
                         Ok(None)
                     }
                     "disable" => {
@@ -287,7 +287,7 @@ impl Kiosk<'_> {
                     let mut a = args(["kiosk", "run"]);
                     a.extend(server.map(String::from));
                     self.sys.run(How::Spawn, exe, &a).context("the start entry is saved, but the client could not be started now")?;
-                    println!("kiosk: on. The client plays full screen now and whenever you sign in; it starts again if it stops.");
+                    println!("kiosk: on. The client plays full screen now and each time you sign in. If it stops, it starts again.");
                     Ok(None)
                 }
                 "disable" => {
@@ -339,7 +339,7 @@ impl Kiosk<'_> {
                 return Ok(()); // Quit: until the next sign-in
             }
             let how = st.code.map_or("ended by a signal".to_string(), |c| format!("exit status: {c}"));
-            tracing::warn!("the client ended ({how}); starting it again in {} s", self.pause.as_secs());
+            tracing::warn!("the client ended ({how}). Starting it again in {} s", self.pause.as_secs());
             std::thread::sleep(self.pause);
         }
     }

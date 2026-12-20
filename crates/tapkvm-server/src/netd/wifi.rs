@@ -70,8 +70,11 @@ impl Netd {
             Err(e) => {
                 // Without the hotspot a headless device can't be set up at
                 // all, so fall back to nmcli's own hotspot command and say so.
-                self.event("warn", format!("NetworkManager did not take the hotspot profile as a file ({e}); starting it the old way"))
-                    .await;
+                self.event(
+                    "warn",
+                    format!("NetworkManager did not take the hotspot profile as a file ({e}): starting it with the nmcli hotspot command"),
+                )
+                .await;
                 nmcli(
                     &[
                         "device",
@@ -100,7 +103,7 @@ impl Netd {
             st.hotspot_since = Some(Instant::now());
             st.last_retry = Some(Instant::now());
         }
-        self.event("warn", format!("setup hotspot '{ssid}' started ({reason}); join it and open http://10.42.0.1")).await;
+        self.event("warn", format!("setup hotspot '{ssid}' started ({reason}). Join it and open http://10.42.0.1")).await;
         Ok(())
     }
 

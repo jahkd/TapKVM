@@ -230,7 +230,7 @@ impl Netd {
                 }
             }
             Action::Reboot => {
-                self.audited("error", "system.auto_reboot", format!("Wi-Fi still broken after {} min, driver reload didn't help: rebooting ({} of {MAX_REBOOTS_PER_DAY} allowed per day)", crate::netd_repair::REBOOT_AFTER.as_secs() / 60, recent.len() + 1)).await;
+                self.audited("error", "system.auto_reboot", format!("Wi-Fi still broken after {} min, driver reload did not help: rebooting ({} of {MAX_REBOOTS_PER_DAY} allowed per day)", crate::netd_repair::REBOOT_AFTER.as_secs() / 60, recent.len() + 1)).await;
                 let mut keep: Vec<String> = recent.iter().map(|t| t.to_string()).collect();
                 keep.push(now_s.to_string());
                 if let Some(d) = self.host.reboot_log.parent() {
@@ -244,7 +244,7 @@ impl Netd {
                 let _ = cmd("systemctl", &["reboot"], 30).await;
             }
             Action::RebootRefused => {
-                self.audited("error", "system.auto_reboot_refused", format!("Wi-Fi still broken but already rebooted {MAX_REBOOTS_PER_DAY} times in 24 h: not rebooting again; power-cycle the device")).await;
+                self.audited("error", "system.auto_reboot_refused", format!("Wi-Fi is still broken, but the device already rebooted {MAX_REBOOTS_PER_DAY} times in 24 h. It does not reboot again. Power-cycle the device.")).await;
             }
         }
     }
@@ -306,10 +306,10 @@ impl Netd {
         let p = crate::auth::generate_hotspot_password();
         match write_secret(path, &p) {
             Ok(()) => tracing::warn!(
-                "no setup hotspot password was stored: a random one was made ({path}; change it in Settings → Network → Setup hotspot)"
+                "no setup hotspot password was stored: a random one was made ({path}). Change it in Settings → Network → Setup hotspot."
             ),
             Err(e) => {
-                tracing::error!("no setup hotspot password was stored and {path} can't be written ({e:#}): this start uses a random one")
+                tracing::error!("no setup hotspot password was stored and {path} cannot be written ({e:#}): this start uses a random one")
             }
         }
         p

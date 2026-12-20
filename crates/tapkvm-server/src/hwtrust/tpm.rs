@@ -163,7 +163,7 @@ pub fn call_with_limit<F: Read + Write + Send + 'static>(mut dev: F, cmd: &[u8],
     })?;
     match rx.recv_timeout(limit) {
         Ok(r) => Ok(r?),
-        Err(_) => Err(anyhow!("the TPM didn't answer within {} s", limit.as_secs())),
+        Err(_) => Err(anyhow!("the TPM did not answer within {} s", limit.as_secs())),
     }
 }
 
@@ -171,7 +171,7 @@ impl Transport for DevTpm {
     fn call(&mut self, cmd: &[u8]) -> Result<Vec<u8>> {
         anyhow::ensure!(!self.stuck, "the TPM stopped answering earlier");
         let r = call_with_limit(self.file.try_clone()?, cmd, self.limit);
-        if r.as_ref().is_err_and(|e| e.to_string().contains("didn't answer")) {
+        if r.as_ref().is_err_and(|e| e.to_string().contains("did not answer")) {
             self.stuck = true;
         }
         r
@@ -371,7 +371,7 @@ impl<T: Transport> Sealer for Tpm<T> {
         let _more = rd.u8()?;
         let _cap = rd.u32()?;
         if rd.u32()? == 0 {
-            bail!("the TPM didn't say its manufacturer");
+            bail!("the TPM did not say its manufacturer");
         }
         let _prop = rd.u32()?;
         let v = rd.u32()?.to_be_bytes();
@@ -444,7 +444,7 @@ pub mod tests {
         }
         let t0 = std::time::Instant::now();
         let e = call_with_limit(Never, &[0x80, 1], std::time::Duration::from_millis(200)).unwrap_err();
-        assert!(e.to_string().contains("didn't answer"), "{e}");
+        assert!(e.to_string().contains("did not answer"), "{e}");
         assert!(t0.elapsed() < std::time::Duration::from_secs(2));
         let echo = std::io::Cursor::new(vec![1u8, 2, 3]);
         struct Rw(std::io::Cursor<Vec<u8>>);

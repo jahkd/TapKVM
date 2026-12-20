@@ -136,7 +136,7 @@ pub(crate) fn saved_or_accepted(
     what: &str,
     ack: Option<&str>,
 ) -> Result<(), ApiErr> {
-    audit(app, actor, ip, action, target, "requested; saving to the system disk first");
+    audit(app, actor, ip, action, target, "requested. Saving to the system disk first");
     if let Err(e) = save_for_power(app) {
         audit(app, actor, ip, action, target, &format!("not saved to the system disk: {e}"));
         let detail = format!(

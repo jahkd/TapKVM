@@ -46,7 +46,7 @@ async fn power_control_from_an_app() {
     let mut v = Http::new(&app);
     v.login_device("viewer", VIEWER_PW.as_str(), "phone").await;
     let mut ws = authed(addr, &v.bearer.unwrap()).await;
-    assert_eq!(power(&mut ws, "wake").await, (false, "you don't have the power-control permission".to_string()));
+    assert_eq!(power(&mut ws, "wake").await, (false, "you do not have the power-control permission".to_string()));
 }
 
 /// The browser preview's stream token is tied to the admin-page sign-in:

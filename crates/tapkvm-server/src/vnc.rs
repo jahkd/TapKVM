@@ -126,7 +126,7 @@ async fn run(app: Arc<App>) {
         let listener = match tokio::net::TcpListener::bind(SocketAddr::new(bind, port)).await {
             Ok(l) => l,
             Err(e) => {
-                warn!("VNC: can't listen on port {port}: {e}");
+                warn!("VNC: cannot listen on port {port}: {e}");
                 tokio::time::sleep(Duration::from_secs(30)).await;
                 continue;
             }
@@ -258,7 +258,7 @@ pub(crate) async fn handshake(
     // One security type: VeNCrypt. No "None", no classic VNC password.
     s.write_all(&[1, SEC_VENCRYPT]).await.map_err(io)?;
     if s.read_u8().await.map_err(io)? != SEC_VENCRYPT {
-        return Err("the app did not choose VeNCrypt (encrypted sign-in); it may only know classic VNC passwords".into());
+        return Err("the app did not choose VeNCrypt (encrypted sign-in). It may only know classic VNC passwords".into());
     }
     s.write_all(&[0, 2]).await.map_err(io)?;
     let mut v = [0u8; 2];
@@ -371,7 +371,7 @@ fn still_allowed(app: &App, who: &Who, started: Instant, max: Duration) -> Optio
     if !perms.contains(&Perm::VncConnect) {
         return Some("VNC permission removed".into());
     }
-    // D137: "Require an authenticator" turned on during the session ends it,
+    // D137: "Authenticator needed" turned on during the session ends it,
     // as it stops serious actions in an elevated admin-page session at once.
     if crate::api::mfa_blocked(app, who.user_id, &perms) {
         return Some("an authenticator is now required for this account".into());
@@ -885,7 +885,7 @@ pub(crate) async fn session<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
                 match ev {
                     FromApp::PixelFormat(p) => {
                         if !p.usable() {
-                            break format!("the app asked for a colour format TapKVM can't fill ({} bits, true colour {})", p.bpp, p.true_colour);
+                            break format!("the app asked for a colour format TapKVM cannot fill ({} bits, true colour {})", p.bpp, p.true_colour);
                         }
                         pf = p;
                         full = true;
@@ -939,7 +939,7 @@ pub(crate) async fn session<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
                 // The picture changed size: tell an app that can follow, else end (it reconnects at the new size).
                 if let Some(cfg) = app.hub.video_config().filter(|c| !is_notice && (c.width as u16, c.height as u16) != (w, h)) {
                     if !has(ENC_DESKTOP_SIZE) {
-                        break "the picture changed size; connect again".to_string();
+                        break "the picture changed size. Connect again".to_string();
                     }
                     (w, h) = (cfg.width as u16, cfg.height as u16);
                     if wr.write_all(&resize_update(w, h)).await.is_err() {

@@ -203,7 +203,7 @@ pub fn load_device_key(
                     Some(s) => match bind(s, &key, events, "security.tpm_rebound") {
                         Ok(m2) => (Some(key), status(KeyMode::Tpm, Some(m2), None)),
                         Err(e) => {
-                            return Ok(mismatch(detected, Some(m), format!("the restored key couldn't be sealed: {e:#}"), events));
+                            return Ok(mismatch(detected, Some(m), format!("the restored key could not be sealed: {e:#}"), events));
                         }
                     },
                     None => {
@@ -216,14 +216,14 @@ pub fn load_device_key(
             }
             let Some(s) = sealer else {
                 let why = match (&detected, open_error) {
-                    (Some(_), Some(e)) => format!("the TPM can't be opened ({e})"),
+                    (Some(_), Some(e)) => format!("the TPM cannot be opened ({e})"),
                     _ => format!("this device was bound to a TPM ({} {}) and none is present now", m.manufacturer, m.device),
                 };
                 return Ok(mismatch(detected, Some(m), why, events));
             };
             let fp = match s.fingerprint() {
                 Ok(f) => f,
-                Err(e) => return Ok(mismatch(detected, Some(m), format!("the TPM doesn't answer: {e:#}"), events)),
+                Err(e) => return Ok(mismatch(detected, Some(m), format!("the TPM does not answer: {e:#}"), events)),
             };
             if fp != m.fingerprint {
                 return Ok(mismatch(detected, Some(m), "a different or cleared TPM is present".into(), events));
@@ -258,14 +258,14 @@ pub fn load_device_key(
                     Err(e) => {
                         let _ = std::fs::remove_file(&blob_path);
                         let _ = std::fs::remove_file(&marker_path);
-                        (Some(key), status(KeyMode::Software, None, Some(format!("a TPM is present but couldn't seal the key: {e:#}"))))
+                        (Some(key), status(KeyMode::Software, None, Some(format!("a TPM is present but could not seal the key: {e:#}"))))
                     }
                 },
                 None if !may_bind => (Some(key), status(KeyMode::Software, None, None)),
                 None => {
                     let note = detected.is_some().then(|| {
                         format!(
-                            "a TPM is present but TapKVM can't use it ({}); the key stays a protected file",
+                            "a TPM is present but TapKVM cannot use it ({}). The key stays a protected file",
                             open_error.unwrap_or_else(|| "not opened".into())
                         )
                     });
@@ -501,14 +501,14 @@ pub fn forget(dir: &Path, what: &str) -> Result<String> {
         "rtc" => {
             let p = dir.join(rtc::MARKER_FILE);
             Ok(match std::fs::remove_file(&p) {
-                Ok(()) => "hardware clock binding cleared; a clock seen later binds again".into(),
+                Ok(()) => "hardware clock binding cleared. A clock seen later binds again".into(),
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => "no hardware clock was bound".into(),
                 Err(e) => return Err(e.into()),
             })
         }
         // The TPM binding protects the secrets: only a restore or a factory reset clears it.
         "tpm" => anyhow::bail!(
-            "the TPM binding can't be forgotten alone (the secrets are sealed by it): restore a backup or run `tapkvm-server factory-reset`"
+            "the TPM binding cannot be forgotten alone (the secrets are sealed by it): restore a backup or run `tapkvm-server factory-reset`"
         ),
         _ => anyhow::bail!("forget what? rtc"),
     }
@@ -531,7 +531,7 @@ pub async fn record_factory_reset(db_path: &Path, data_dir: &Path, now: i64) -> 
     let db = match crate::db::Db::open(db_path) {
         Ok(d) => d,
         Err(e) => {
-            done.push(format!("the database couldn't be opened, so the reset isn't in its audit trail: {e:#}"));
+            done.push(format!("the database could not be opened, so the reset is not in its audit trail: {e:#}"));
             return done;
         }
     };
@@ -542,7 +542,7 @@ pub async fn record_factory_reset(db_path: &Path, data_dir: &Path, now: i64) -> 
         "by root on the command line: accounts, settings, authenticators, hardware bindings",
         "ok",
     ) {
-        done.push(format!("the audit entry couldn't be written: {e:#}"));
+        done.push(format!("the audit entry could not be written: {e:#}"));
         return done;
     }
     let rows = db.audit_list(0, None, "").unwrap_or_default();
@@ -554,7 +554,7 @@ pub async fn record_factory_reset(db_path: &Path, data_dir: &Path, now: i64) -> 
     }
     match crate::secretbox::write_private_replace(&path, &out) {
         Ok(()) => done.push(format!("audit trail ({} entries) saved to {}", rows.len(), path.display())),
-        Err(e) => done.push(format!("the audit trail couldn't be saved: {e:#}")),
+        Err(e) => done.push(format!("the audit trail could not be saved: {e:#}")),
     }
     if let Some(last) = rows.first() {
         let rec = crate::audit_forward::Record {
@@ -570,7 +570,7 @@ pub async fn record_factory_reset(db_path: &Path, data_dir: &Path, now: i64) -> 
         match crate::audit_forward::send_now(&db, &rec, std::time::Duration::from_secs(15)).await {
             Ok(true) => done.push("the reset was sent to the audit collector".into()),
             Ok(false) => {}
-            Err(e) => done.push(format!("the audit collector didn't get the reset ({e}); the saved file has it")),
+            Err(e) => done.push(format!("the audit collector did not get the reset ({e}). The saved file has it")),
         }
     }
     done
@@ -659,7 +659,7 @@ mod tests {
         // A TPM that can't be opened (permissions) while bound: locked too.
         let mut ev = vec![];
         let (k, s) = load_device_key(&d, det(), None, Some("permission denied".into()), true, 1000, &mut ev).unwrap();
-        assert!(k.is_none() && s.problem.unwrap().contains("can't be opened"));
+        assert!(k.is_none() && s.problem.unwrap().contains("cannot be opened"));
 
         // Recovery 1: a restored key file is sealed to the TPM present now.
         std::fs::write(d.join(crate::secretbox::KEY_FILE), hex::encode(k0.unwrap())).unwrap();
@@ -882,7 +882,7 @@ mod tests {
             db.flush().unwrap();
         }
         let done = record_factory_reset(&db_path, &d, 1_800_000_000).await;
-        assert!(done.iter().any(|l| l.contains("didn't get the reset")), "{done:?}");
+        assert!(done.iter().any(|l| l.contains("did not get the reset")), "{done:?}");
         assert!(done.iter().any(|l| l.contains("saved to")));
         // No database at all: nothing to record, nothing fails.
         let _ = std::fs::remove_dir_all(&d);

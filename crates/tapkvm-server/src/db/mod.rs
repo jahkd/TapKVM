@@ -403,7 +403,7 @@ fn verify_file(p: &Path) -> Result<bool> {
         // way, so quick_check and the users table decide.
         None => {
             if recorded.is_some() {
-                tracing::warn!("{} is empty or unreadable; checking {} by its contents", sidecar(p).display(), p.display());
+                tracing::warn!("{} is empty or unreadable. Checking {} by its contents", sidecar(p).display(), p.display());
             }
             Ok(true)
         }
@@ -477,18 +477,22 @@ impl Db {
                 && conn.query_row("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='users'", [], |r| r.get::<_, i64>(0)).map(|n| n == 1).unwrap_or(false);
             if good {
                 if cand != path {
-                    tracing::error!("database {} failed verification; loaded previous generation {}", path.display(), cand.display());
+                    tracing::error!(
+                        "database {} failed verification, so TapKVM loaded the previous generation {}",
+                        path.display(),
+                        cand.display()
+                    );
                 }
                 loaded = true;
                 break;
             }
             let bad = with_suffix(&cand, &format!(".corrupt-{}", unix_now()));
-            tracing::error!("database file {} failed verification; kept as {}", cand.display(), bad.display());
+            tracing::error!("database file {} failed verification, kept as {}", cand.display(), bad.display());
             let _ = std::fs::rename(&cand, &bad);
             conn = Connection::open_in_memory()?;
         }
         if !loaded && (path.exists() || prev.exists()) {
-            tracing::error!("no valid database found; starting with an empty one");
+            tracing::error!("no valid database found. Starting with an empty one");
         }
         let db = Self::init(conn, Some(path.to_path_buf()))?;
         for e in crate::hwtrust::take_events() {

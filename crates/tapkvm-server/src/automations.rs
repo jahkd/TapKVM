@@ -72,7 +72,7 @@ pub const AUTOMATIONS: &[Automation] = &[
     Automation {
         id: "keep_awake",
         title: "Keep the source awake",
-        what: "Moves the mouse by one pixel and back now and then while nobody is controlling, so the source doesn't sleep.",
+        what: "Moves the mouse by one pixel and back now and then while nobody is controlling, so the source does not sleep.",
         ctl: Ctl::Linked(|app| {
             let n: u32 = s(app, "kvm.jiggle_secs").parse().unwrap_or(0);
             (n > 0, if n > 0 { format!("every {n} s") } else { "off".into() })
@@ -99,7 +99,7 @@ pub const AUTOMATIONS: &[Automation] = &[
     Automation {
         id: "clock_browser",
         title: "Correct the clock from an admin's browser",
-        what: "If the clock isn't synchronised (no NTP, no internet), an administrator's sign-in corrects it from the browser's time.",
+        what: "If the clock is not synchronised (no NTP, no internet), an administrator's sign-in corrects it from the browser's time.",
         ctl: Ctl::Toggle("clock.browser_fix", true),
         link: Some("#settings/network"),
     },
@@ -141,14 +141,14 @@ pub const AUTOMATIONS: &[Automation] = &[
     Automation {
         id: "wifi_watchdog",
         title: "Repair Wi-Fi",
-        what: "If the Wi-Fi chip stops answering, restarts its driver, and reboots the device if that doesn't help.",
+        what: "If the Wi-Fi chip stops answering, restarts its driver, and reboots the device if that does not help.",
         ctl: Ctl::Always,
         link: None,
     },
     Automation {
         id: "warnings",
         title: "Warn about power, heat and the clock",
-        what: "Logs a warning (and alerts, if set up) on undervoltage, overheating, or a clock that isn't synchronised.",
+        what: "Logs a warning (and alerts, if set up) on undervoltage, overheating, or a clock that is not synchronised.",
         ctl: Ctl::Always,
         link: None,
     },

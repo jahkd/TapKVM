@@ -68,7 +68,7 @@ impl SessionTimes {
         chk(self.elevated_minutes, ELEVATED_MINUTES_RANGE, "Elevated time", "minutes")?;
         chk(self.app_token_days, APP_TOKEN_DAYS_RANGE, "App sign-ins", "days")?;
         if self.idle_minutes > self.max_hours * 60 {
-            return Err("Idle sign-out can't be longer than the session".into());
+            return Err("Idle sign-out cannot be longer than the session".into());
         }
         Ok(())
     }

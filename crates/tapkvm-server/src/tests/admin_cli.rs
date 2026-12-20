@@ -138,7 +138,7 @@ async fn the_command_line_edits_the_database_file_when_the_server_is_stopped() {
     // A server holding the data folder: never edited underneath it.
     let lock = db::DataLock::try_acquire(&dir).unwrap().unwrap();
     let e = run(&["user", "list"]).await.unwrap_err().to_string();
-    assert!(e.contains("refusing to edit the database"), "{e}");
+    assert!(e.contains("does not edit the database"), "{e}");
     drop(lock);
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -407,7 +407,7 @@ async fn the_command_line_talks_to_the_running_server() {
 
     // Sign-in codes are not in this build (production feature set).
     if !crate::api::LOGIN_CODE_BUILD {
-        assert!(run(v(&["login-code", "admin"])).await.unwrap_err().to_string().contains("aren't in this build"));
+        assert!(run(v(&["login-code", "admin"])).await.unwrap_err().to_string().contains("are not in this build"));
     }
     // A device is revoked and its viewers dropped.
     let mut tv = Http::new(&app);

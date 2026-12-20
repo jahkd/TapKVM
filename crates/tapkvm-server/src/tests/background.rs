@@ -379,7 +379,7 @@ async fn jobs_run_through_the_root_helper_and_keep_their_history() {
     let n = jobs_netd("jobs-run");
     let (app, _rx, _) = test_app_netd("jobs-run", &n);
     assert_eq!(run(&app, "lynis_update", "admin").await.unwrap(), "Lynis 3.1.8 is the newest release");
-    assert_eq!(run(&app, "restarts", "admin").await.unwrap(), "1 service(s) need a restart; a newer kernel waits for a restart");
+    assert_eq!(run(&app, "restarts", "admin").await.unwrap(), "1 service(s) need a restart. A newer kernel waits for a restart");
     assert_eq!(run(&app, "lynis_scan", "admin").await.unwrap_err(), "Lynis is not installed");
     assert_eq!(run(&app, "time_sync", "admin").await.unwrap(), "synchronised from the internet");
     assert!(run(&app, "nope", "admin").await.unwrap_err().contains("unknown job nope"));
@@ -404,7 +404,7 @@ async fn jobs_run_through_the_root_helper_and_keep_their_history() {
         _ => NetdResponse::err("helper down"),
     });
     let (app, _rx, _) = test_app_netd("jobs-run2", &n);
-    assert_eq!(run(&app, "restarts", "admin").await.unwrap(), "needrestart isn't installed: nothing to check");
+    assert_eq!(run(&app, "restarts", "admin").await.unwrap(), "needrestart is not installed: nothing to check");
     assert_eq!(run(&app, "lynis_update", "admin").await.unwrap_err(), "helper down");
 }
 

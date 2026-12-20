@@ -105,7 +105,7 @@ pub fn assess(found: &[Rtc], marker: Option<&Marker>, now: i64) -> (State, Optio
                 Some(Marker { device: r.device.clone(), name: r.name.clone(), bound_at: now }),
             ),
             None => match found.first() {
-                Some(r) => (State::Unbound { rtc: r.clone(), reason: "its time isn't set yet".into() }, None),
+                Some(r) => (State::Unbound { rtc: r.clone(), reason: "its time is not set yet".into() }, None),
                 None => (State::None, None),
             },
         },
@@ -124,7 +124,7 @@ pub fn assess(found: &[Rtc], marker: Option<&Marker>, now: i64) -> (State, Optio
                 return (
                     State::Problem {
                         reason: format!(
-                            "the hardware clock {} can't be read: its oscillator stopped or the battery is flat; replace the battery, then the time is written back once NTP works",
+                            "the hardware clock {} cannot be read: its oscillator stopped or the battery is flat. Replace the battery. TapKVM writes the time back when NTP works",
                             r.device
                         ),
                         rtc: Some(r.clone()),

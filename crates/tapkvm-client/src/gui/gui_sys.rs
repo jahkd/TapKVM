@@ -34,7 +34,7 @@ pub(super) fn open_output(ctl: Arc<AudioControl>) -> Option<Output> {
     use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
     let host = cpal::default_host();
     let Some(dev) = host.default_output_device() else {
-        tracing::warn!("no audio output device; playing video only");
+        tracing::warn!("no audio output device, so the client plays video only");
         return None;
     };
     let sc = dev.default_output_config().ok()?;
@@ -53,7 +53,7 @@ pub(super) fn open_output(ctl: Arc<AudioControl>) -> Option<Output> {
             dev.build_output_stream::<i16, _, _>(cfg, move |out: &mut [i16], _| fill_i16(&j2, ctl.gain(), &mut tmp, out), err, None)
         }
         other => {
-            tracing::warn!("unsupported audio sample format {other:?}; playing video only");
+            tracing::warn!("unsupported audio sample format {other:?}, so the client plays video only");
             return None;
         }
     };

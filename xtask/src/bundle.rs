@@ -57,7 +57,7 @@ pub fn pub_name(id: &str) -> String {
 pub fn key_cli(args: &[String]) -> Result<(), String> {
     let path = arg(args, "--key").map(PathBuf::from).unwrap_or_else(default_key);
     if path.exists() {
-        return Err(format!("{} already exists; not overwriting a signing key", path.display()));
+        return Err(format!("{} already exists. The command does not overwrite a signing key", path.display()));
     }
     let pk8 = Key::generate().map_err(|e| e.to_string())?;
     let key = Key::from_pkcs8(&pk8).map_err(|e| e.to_string())?;
@@ -103,7 +103,7 @@ fn walk(dir: &Path, rel: &str, out: &mut Vec<(String, PathBuf)>) -> Result<(), S
         let rel = format!("{rel}/{name}");
         let ft = e.file_type().map_err(|e| e.to_string())?;
         if ft.is_symlink() {
-            return Err(format!("{rel}: symbolic links can't go into an update package"));
+            return Err(format!("{rel}: an update package cannot contain symbolic links"));
         } else if ft.is_dir() {
             walk(&path, &rel, out)?;
         } else if ft.is_file() {

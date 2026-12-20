@@ -67,11 +67,11 @@ impl Db {
                 ok = true;
                 break;
             }
-            tracing::error!("database flush verification failed (read-back hash mismatch); retrying");
+            tracing::error!("database flush verification failed (read-back hash mismatch). Trying again");
         }
         if !ok {
             let _ = std::fs::remove_file(&tmp);
-            anyhow::bail!("database flush verification failed twice; previous file kept");
+            anyhow::bail!("database flush verification failed twice. The previous file is kept");
         }
         crash_point(1)?;
         // 4. The new file's checksum, durable before anything is renamed (D142:

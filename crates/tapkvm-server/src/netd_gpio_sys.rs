@@ -30,7 +30,7 @@ mod linux {
             let e = std::io::Error::last_os_error();
             return Err(match e.raw_os_error() {
                 Some(libc::EBUSY) => format!("{chip} line {line} is in use by something else on this board"),
-                Some(libc::EINVAL) => format!("{chip} has no line {line} (or it can't be used this way)"),
+                Some(libc::EINVAL) => format!("{chip} has no line {line} (or it cannot be used this way)"),
                 _ => format!("{chip} line {line}: {e}"),
             });
         }

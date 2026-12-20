@@ -32,7 +32,7 @@ const SKIP_MSGS: usize = 240;
 async fn power_over_stream(app: &App, user: &str, ip: &str, plain: bool, allowed: bool, action: &str) -> Result<String, String> {
     use crate::power::Action;
     if plain || !allowed {
-        return Err("you don't have the power-control permission".into());
+        return Err("you do not have the power-control permission".into());
     }
     let a = match Action::parse(action) {
         Some(a) if !a.disruptive() => a,

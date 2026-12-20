@@ -44,7 +44,7 @@ impl Netd {
         })
         .await?;
         let (to, s) = res?;
-        self.event("warn", format!("update to {} started; TapKVM restarts in a moment", s.to)).await;
+        self.event("warn", format!("update to {} started: TapKVM restarts in a moment", s.to)).await;
         Ok(serde_json::json!({ "release": to.file_name().map(|n| n.to_string_lossy().into_owned()), "state": s }))
     }
 
@@ -72,7 +72,7 @@ impl Netd {
         .await?;
         let (to, s) = res?;
         let what = if reinstall { "reinstall of" } else { "update to" };
-        self.event("warn", format!("{what} {} from GitHub ({name}) started; TapKVM restarts in a moment", s.to)).await;
+        self.event("warn", format!("{what} {} from GitHub ({name}) started: TapKVM restarts in a moment", s.to)).await;
         Ok(serde_json::json!({ "release": to.file_name().map(|n| n.to_string_lossy().into_owned()), "package": name, "state": s }))
     }
 
@@ -160,7 +160,7 @@ impl Netd {
                     && let Err(e) = std::fs::remove_file(&self.host.ssid_file)
                     && e.kind() != std::io::ErrorKind::NotFound
                 {
-                    return NetdResponse::err(format!("can't remove {}: {e}", self.host.ssid_file.display()));
+                    return NetdResponse::err(format!("cannot remove {}: {e}", self.host.ssid_file.display()));
                 }
                 self.event("info", "hotspot settings changed".into()).await;
                 if self.st.lock().await.mode == Mode::Hotspot {
@@ -187,7 +187,7 @@ impl Netd {
                     NetdResponse::ok(json!({}))
                 } else {
                     let _ = self.hotspot_up("saved networks unreachable").await;
-                    NetdResponse::err("no saved network reachable; hotspot restarted")
+                    NetdResponse::err("no saved network is reachable, so the hotspot started again")
                 }
             }
             NetdRequest::ReloadCaptureModules => match self.reload_capture_modules(&crate::board::current().capture.modules).await {
@@ -374,7 +374,7 @@ impl Netd {
                     return NetdResponse::err("not a valid module name");
                 }
                 if !load && m::protected(&name) {
-                    return NetdResponse::err(format!("{name} is needed by TapKVM and can't be unloaded from here"));
+                    return NetdResponse::err(format!("{name} is needed by TapKVM and cannot be unloaded from here"));
                 }
                 let r = async {
                     if load {

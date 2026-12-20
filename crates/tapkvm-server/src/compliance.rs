@@ -157,7 +157,7 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
             } else {
                 format!("without an authenticator: {}", no_mfa.join(", "))
             },
-            "Each person sets it up under Settings → Security (their own account). It can't be turned on for someone else.",
+            "Each person sets it up under Settings → Security (their own account). Nobody can turn it on for another person.",
         )
         .link("settings"),
     );
@@ -169,11 +169,11 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
             "CC6.1",
             if f.require_totp { Pass } else { Warn },
             if f.require_totp {
-                "on: such accounts can't elevate without one, nor turn theirs off".to_string()
+                "on: such accounts cannot elevate without one or turn theirs off".to_string()
             } else {
                 "off: an administrator can work with the password alone".to_string()
             },
-            "Turn on \"Require an authenticator\" (Settings → Security → Sign-in rules). People without one can still sign in and set it up.",
+            "Turn on the authenticator rule for serious changes (Settings → Security → Sign-in rules). People without an authenticator can still sign in and set it up.",
         )
         .fix("require_totp_on")
         .link("settings"),
@@ -199,15 +199,15 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
             Some("mismatch") => (Fail, k["problem"].as_str().unwrap_or("TPM hardware mismatch").to_string(), crate::hwtrust::RECOVERY.to_string()),
             Some("tpm") => (
                 Pass,
-                format!("sealed by the TPM ({}); the secrets open only in this device", k["marker"]["manufacturer"].as_str().unwrap_or("")),
+                format!("sealed by the TPM ({}), and the secrets open only in this device", k["marker"]["manufacturer"].as_str().unwrap_or("")),
                 String::new(),
             ),
             Some(_) if !k["tpm"].is_null() => (
                 Warn,
                 k["note"].as_str().unwrap_or("a TPM is present but not used").to_string(),
-                "Add the tapkvm account to the group that owns the TPM device (usually tss: sudo usermod -aG tss tapkvm) and restart TapKVM; the key is then sealed by the TPM.".to_string(),
+                "Add the tapkvm account to the group that owns the TPM device (usually tss: sudo usermod -aG tss tapkvm). Then restart TapKVM, and the TPM seals the key.".to_string(),
             ),
-            Some(_) => (Pass, "no TPM: the key is a file only TapKVM can read; backups are encrypted".to_string(), String::new()),
+            Some(_) => (Pass, "no TPM: the key is a file that only TapKVM can read, and backups are encrypted".to_string(), String::new()),
             None => (Unknown, "not loaded".to_string(), String::new()),
         };
         v.push(c("device_key", "Device key for secrets at rest", "CC6.1", status, detail, advice));
@@ -219,7 +219,7 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
                 "The system provides what TapKVM uses",
                 "CC7.1",
                 Warn,
-                list.join("; "),
+                list.join(", "),
                 "Install what is named, or use a supported system (docs/SETUP.md).",
             ));
         }
@@ -258,7 +258,7 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
                 } else {
                     format!("control without an authenticator: {}", n.join(", "))
                 },
-                "Remote Desktop then asks for the code after the password. These accounts can't open the admin page, so give one Operator for a moment, let the person set up the authenticator (Settings → Security), then take it away; or remove control from accounts that don't need it.",
+                "Remote Desktop then asks for the code after the password. These accounts cannot open the admin page. Give one account the Operator group for a moment, let the person set up the authenticator (Settings → Security), then remove the group. Or remove control from accounts that do not need it.",
             )
             .link("clients"),
         );
@@ -273,7 +273,7 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
                 "CC6.1",
                 if on { Warn } else { Pass },
                 if on { "password login is on" } else { "password login is off" },
-                "Passwords can be guessed; keys can't. TapKVM refuses to turn passwords off until someone has a key.",
+                "Passwords can be guessed, but keys cannot. TapKVM refuses to turn passwords off until someone has a key.",
             )
             .fix("ssh_password_off"),
         ),
@@ -283,11 +283,11 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
         v.push(
             c(
                 "ssh_root",
-                "root can't sign in over SSH with a password",
+                "root cannot sign in over SSH with a password",
                 "CC6.1",
                 if r == "yes" { Fail } else { Pass },
                 format!("PermitRootLogin {r}"),
-                "Use your own account and sudo; root with a key only at most.",
+                "Use your own account and sudo. If root must sign in, let it use a key only.",
             )
             .fix("ssh_root_keys_only"),
         );
@@ -329,7 +329,7 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
             } else {
                 "all video uses TLS"
             },
-            "Turn off Settings → Security → Unencrypted video on the local network, unless this board can't keep up with encryption (try the ChaCha20 cipher setting first).",
+            "Turn off Settings → Security → Unencrypted video on the local network, unless this board cannot keep up with encryption (try the ChaCha20 cipher setting first).",
         )
         .fix("plain_off"),
     );
@@ -341,7 +341,7 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
                 "CC6.6",
                 if f.rtsp_public { Warn } else { Pass },
                 if f.rtsp_public { "the camera stream accepts any address" } else { "home network and VPN addresses only" },
-                "The camera stream is unencrypted; keep it inside your network.",
+                "The camera stream is unencrypted. Keep it inside your network.",
             )
             .fix("rtsp_local_only"),
         );
@@ -364,7 +364,7 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
             "A1.2",
             Warn,
             why.clone(),
-            "If the Wi-Fi password changes, this device can't be reached to fix it. Keep Ethernet available, or use a Wi-Fi adapter that supports access-point mode.",
+            "If the Wi-Fi password changes, nobody can connect to this device to fix it. Keep Ethernet available, or use a Wi-Fi adapter that supports access-point mode.",
         )),
         (Some(true), None) => v.push(c("setup_hotspot", HS, "A1.2", Pass, "available: starts by itself when Wi-Fi is down", "")),
         (None, _) => {}
@@ -377,7 +377,7 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
                 "CC6.1",
                 if d { Fail } else { Pass },
                 if d { "still the default password" } else { "changed from the default" },
-                "Anyone nearby who knows the default could join the hotspot while it's on. Fix sets a random password and shows it once; or choose one under Settings → Network → Setup hotspot.",
+                "Anyone nearby who knows the default can join the hotspot while it is on. Fix sets a random password and shows it once. Or choose one under Settings → Network → Setup hotspot.",
             )
             .link("settings")
             .fix("hotspot_password_new"),
@@ -395,10 +395,7 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
             let (status, detail) = if !found.is_empty() {
                 (Fail, found.join(", "))
             } else if known.is_none() {
-                (
-                    Unknown,
-                    "no account is without a password; well-known passwords couldn't be tried on this system (needs perl)".to_string(),
-                )
+                (Unknown, "no account is without a password, but this system cannot try the well-known passwords (needs perl)".to_string())
             } else {
                 (Pass, "no account without a password, none with a well-known one".to_string())
             };
@@ -436,7 +433,7 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
             "CC6.1, CC6.6",
             "no forwarding, 3 login tries, verbose log, idle clients dropped",
             "X11/agent/TCP forwarding allowed, or more than 3 login tries",
-            "Lynis SSH-7408. Fix adds sshd_config.d/11-tapkvm-hardening.conf; sshd checks it first and nothing changes if it refuses.",
+            "Lynis SSH-7408. Fix adds sshd_config.d/11-tapkvm-hardening.conf. sshd checks it first, and if sshd refuses it, nothing changes.",
         ),
         (
             "sysctl_harden",
@@ -450,7 +447,7 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
             "protocols_off",
             "Unused network protocols blocked",
             "CC6.6",
-            "dccp, sctp, rds, tipc and FireWire storage can't load",
+            "dccp, sctp, rds, tipc and FireWire storage cannot load",
             "rarely used protocols (dccp, sctp, rds, tipc) or FireWire storage can load",
             "Lynis NETW-3200, STRG-1846. USB storage stays available for USB drives.",
         ),
@@ -492,7 +489,7 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
             "CC7.1, CC8.1",
             "needrestart lists services still using old libraries after an update",
             "after an update, services may keep running old, vulnerable libraries unnoticed",
-            "Lynis DEB-0831. Fix installs needrestart in list-only mode; it never restarts TapKVM or the network. Manage it under System → Restarts.",
+            "Lynis DEB-0831. Fix installs needrestart in list-only mode. It never restarts TapKVM or the network. Manage it under System → Restarts.",
         ),
         (
             "listbugs_on",
@@ -500,7 +497,7 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
             "CC8.1",
             "apt-listbugs shows critical Debian bugs of an update before it is installed",
             "upgrades install without warning about known critical bugs",
-            "Lynis DEB-0810. Fix installs apt-listbugs; System → Terminal & packages checks pending updates against Debian's bug tracker. TapKVM's own unattended installs never stop for it.",
+            "Lynis DEB-0810. Fix installs apt-listbugs. System → Terminal & packages then checks pending updates against Debian's bug tracker. TapKVM's own unattended installs never stop for it.",
         ),
         (
             "pam_tmpdir_on",
@@ -508,7 +505,7 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
             "CC6.1",
             "each login session gets its own $TMPDIR",
             "login sessions share /tmp, where other users can see or pre-create files",
-            "Lynis DEB-0280. Fix installs libpam-tmpdir (terminal and SSH sessions; TapKVM's services are not affected).",
+            "Lynis DEB-0280. Fix installs libpam-tmpdir for terminal and SSH sessions (TapKVM's services are not affected).",
         ),
     ] {
         // D119: tools this system's package manager doesn't have aren't checked.
@@ -536,7 +533,7 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
                 "CC7.1",
                 Warn,
                 format!("{} service(s) still run old libraries: {}", names.len(), names.join(", ")),
-                "Lynis DEB-0831. An update replaced a library these services still have loaded, so its fix isn't in effect yet. Fix restarts them (TapKVM itself and the network are left for a device restart).",
+                "Lynis DEB-0831. An update replaced a library these services still have loaded, so the fix in that library is not in effect yet. Fix restarts them (TapKVM itself and the network are left for a device restart).",
             )
             .link("system/restarts");
             if only_protected { ch } else { ch.fix("needrestart_restart") }
@@ -574,7 +571,7 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
                 "CC6.6",
                 Warn,
                 format!("{mgr} blocks {} although the feature is switched on", blocked.join(", ")),
-                format!("Fix opens exactly these ports in {mgr}; or switch the feature off."),
+                format!("Fix opens exactly these ports in {mgr}. Or switch the feature off."),
             )
             .fix("other_firewall_open")
             .link("settings")
@@ -591,7 +588,7 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
             "A1.2",
             Fail,
             "a disk or file system is failing",
-            "See System → Health; back up now and replace the failing storage.",
+            "See System → Health. Back up now and replace the failing storage.",
         )
         .link("system"),
         Some(w) if w == "warn" => {
@@ -640,7 +637,7 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
             if f.custom_tls {
                 "your own certificate is installed"
             } else {
-                "self-signed certificate (encrypted; apps pin its fingerprint, browsers warn)"
+                "self-signed certificate (encrypted, apps pin its fingerprint, browsers warn)"
             },
             "Install a certificate from your own CA or `tailscale cert` under System → Maintenance → TLS certificate.",
         )
@@ -710,7 +707,7 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
             if f.journal_on_sd {
                 "kept on the system disk"
             } else {
-                "kept in RAM (lost at reboot); TapKVM's own log and audit trail are saved either way"
+                "kept in RAM (lost at reboot), but TapKVM saves its own log and audit trail in both cases"
             },
             "Settings → Device → Storage. Costs a few writes an hour to the system disk.",
         )
@@ -729,7 +726,7 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
                 _ => Warn,
             },
             match (installed, index) {
-                (false, _) => "Lynis isn't installed".to_string(),
+                (false, _) => "Lynis is not installed".to_string(),
                 (true, None) => "no scan yet".to_string(),
                 (true, Some(i)) => {
                     // Warnings accepted as known risks (Security checks → Lynis) are not open.
@@ -745,7 +742,7 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
                     )
                 }
             },
-            "Lynis (open source, by CISOfy) checks hundreds of system settings. Run it after changes; a scan takes several minutes on a small board.",
+            "Lynis (open source, by CISOfy) checks hundreds of system settings. Run it after changes. A scan takes several minutes on a small board.",
         );
         ch.fix = Some(if installed { "lynis_scan" } else { "lynis_install" });
         if l["running"].as_bool() == Some(true) {
@@ -771,7 +768,7 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
                     format!("{} off, so unattended-upgrades never runs", timers_off.join(" and "))
                 }
                 (false, _) if !fixable => {
-                    "this system has no automatic updates TapKVM can switch on; install them by hand, regularly".to_string()
+                    "this system has no automatic updates that TapKVM can switch on, so install updates by hand regularly".to_string()
                 }
                 (false, _) => "security updates are only installed by hand".to_string(),
             };
@@ -809,9 +806,9 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
                 (false, ..) => "no schedule".into(),
                 (true, Some(e), _) => format!("the last scheduled backup failed: {e}"),
                 (true, None, Some(age)) => {
-                    format!("{} backups; last good one {age} day(s) ago", f.backup_schedule.as_deref().unwrap_or(""))
+                    format!("{} backups, last good one {age} day(s) ago", f.backup_schedule.as_deref().unwrap_or(""))
                 }
-                (true, None, None) => format!("{} backups; none made yet", f.backup_schedule.as_deref().unwrap_or("")),
+                (true, None, None) => format!("{} backups, none made yet", f.backup_schedule.as_deref().unwrap_or("")),
             },
             "System → Storage & backup → Schedule, to a USB drive or network share.",
         )
@@ -825,7 +822,7 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
                 "A1.2, A1.3",
                 if set { Pass } else { Warn },
                 if set { "recovery passphrase set" } else { "no recovery passphrase: backups open only on this device" },
-                "Backups are encrypted (AES-256-GCM). Without a recovery passphrase, a backup can't be restored if this device or its system disk is lost. Set one under System → Storage & backup → Recovery passphrase and keep it safe.",
+                "Backups are encrypted (AES-256-GCM). Without a recovery passphrase, nobody can restore a backup if this device or its system disk is lost. Set one under System → Storage & backup → Recovery passphrase and keep it safe.",
             )
             .link("system"),
         );
@@ -838,9 +835,9 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
             "Wi-Fi radio not blocked",
             "A1.1",
             if blocked { Fail } else { Pass },
-            if blocked { "Wi-Fi is blocked (rfkill): the box can't join a network or start the setup hotspot" } else { "radio on" },
+            if blocked { "Wi-Fi is blocked (rfkill): the box cannot join a network or start the setup hotspot" } else { "radio on" },
             if hard {
-                "Blocked in hardware (a switch or the firmware): software can't undo that."
+                "Blocked in hardware (a switch or the firmware): software cannot remove this block."
             } else {
                 "Usually set by a fresh image without a Wi-Fi country."
             },
@@ -855,7 +852,7 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
             "A1.2, CC7.2",
             Fail,
             format!("the last save failed: {e}"),
-            "Until it works again, a power cut loses changes since the last good save. Fix tries to save now; if it fails again, check the system disk (Dashboard → Storage & integrity).",
+            "Until it works again, a power cut loses changes since the last good save. Fix tries to save now. If it fails again, check the system disk (Dashboard → Storage & integrity).",
         )
         .fix("db_save_now"));
     } else {
@@ -869,7 +866,7 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
             "Remote Desktop is off",
             "CC6.1, CC6.6",
             if f.rdp_enabled { Warn } else { Pass },
-            if f.rdp_enabled { "on: sign-in inside TLS without NLA; home network and VPN addresses only" } else { "off" },
+            if f.rdp_enabled { "on: sign-in inside TLS without NLA, home network and VPN addresses only" } else { "off" },
             "Leave it off unless you use it. While on, everyone with the Remote Desktop permission should have an authenticator.",
         )
         .fix("rdp_off")
@@ -881,7 +878,7 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
             "VNC is off",
             "CC6.1, CC6.6",
             if f.vnc_enabled { Warn } else { Pass },
-            if f.vnc_enabled { "on: username and password inside TLS; home network and VPN addresses only" } else { "off" },
+            if f.vnc_enabled { "on: username and password inside TLS, home network and VPN addresses only" } else { "off" },
             "Leave it off unless you use it. While on, everyone with the VNC permission should have an authenticator.",
         )
         .fix("vnc_off")
@@ -898,7 +895,7 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
                 (None, true) => "on, the drive is empty".to_string(),
                 (None, false) => "off".to_string(),
             },
-            "Leave it off unless you are installing or repairing the source, and eject the image when done: a machine can be booted from what is in the drive.",
+            "Leave it off unless you install or repair the source. Eject the image when you finish: a machine can boot from what is in the drive.",
         )
         .fix("media_off")
         .link("settings"),
@@ -1040,7 +1037,7 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
                 "CC6.2, CC6.3",
                 if n > 3 { Warn } else { Pass },
                 format!("{n}: {}", f.security_admins.join(", ")),
-                "Give day-to-day accounts the Operator or Viewer group; keep administrator rights for the people who need them.",
+                "Give day-to-day accounts the Operator or Viewer group. Keep administrator rights for the people who need them.",
             )
             .link("clients"),
         );
@@ -1062,7 +1059,7 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
         v.push(
             c(
                 "admin_names",
-                "Administrator names aren't the obvious ones",
+                "Administrator names are not the obvious ones",
                 "CC6.1",
                 if guessable.is_empty() { Pass } else { Warn },
                 if guessable.is_empty() { "none of them is admin, root or the like".to_string() } else { format!("easy to guess: {}", guessable.join(", ")) },
@@ -1176,7 +1173,10 @@ mod tests {
         let v = by(
             json!({ "key": { "mode": "tpm", "marker": { "manufacturer": "IFX" } }, "rtc": { "state": "ok", "rtc": { "device": "rtc0" } } }),
         );
-        assert_eq!(find(&v, "device_key").unwrap(), (Status::Pass, "sealed by the TPM (IFX); the secrets open only in this device".into()));
+        assert_eq!(
+            find(&v, "device_key").unwrap(),
+            (Status::Pass, "sealed by the TPM (IFX), and the secrets open only in this device".into())
+        );
         assert_eq!(find(&v, "rtc").unwrap().0, Status::Pass);
         let v = by(
             json!({ "key": { "mode": "mismatch", "problem": "TPM hardware mismatch, recovery required: gone" }, "rtc": { "state": "problem", "reason": "the hardware clock (x) is gone" } }),
@@ -1634,7 +1634,7 @@ mod more_checks {
         // D136: what the running system lacks.
         let hw = |v: Value| Facts { hardware: Some(v), ..Default::default() };
         let f = hw(json!({ "key": {}, "system_problems": ["no seccomp", "no systemd"] }));
-        assert_eq!(find(&f, "os_runtime").map(|c| (c.status, c.detail)), Some((Status::Warn, "no seccomp; no systemd".into())));
+        assert_eq!(find(&f, "os_runtime").map(|c| (c.status, c.detail)), Some((Status::Warn, "no seccomp, no systemd".into())));
         assert_eq!(st(&f, "device_key"), Status::Unknown, "the key wasn't loaded");
         assert!(find(&hw(json!({ "key": {}, "system_problems": [] })), "os_runtime").is_none());
     }

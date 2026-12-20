@@ -117,7 +117,7 @@ pub fn backup_header(data: &[u8]) {
     // No passphrase: the header's key-derivation settings come from the file,
     // and the decryption must refuse before spending memory on them.
     if crate::backup_crypt::decrypt(&mut Cursor::new(data), &mut out, Some(&keys), None).is_err() {
-        assert!(out.is_empty(), "nothing written from a backup that doesn't open");
+        assert!(out.is_empty(), "nothing written from a backup that does not open");
     }
 }
 

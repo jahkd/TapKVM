@@ -107,7 +107,7 @@ pub fn start(app: Arc<App>) {
         }
     });
     if let Err(e) = r {
-        warn!("Remote Desktop: can't start its thread: {e}");
+        warn!("Remote Desktop: cannot start its thread: {e}");
     }
 }
 
@@ -124,7 +124,7 @@ async fn run(app: Arc<App>) {
         let mut server = match build(&app, port, shared.clone()) {
             Ok(s) => s,
             Err(e) => {
-                warn!("Remote Desktop: can't start on port {port}: {e:#}");
+                warn!("Remote Desktop: cannot start on port {port}: {e:#}");
                 tokio::time::sleep(Duration::from_secs(30)).await;
                 continue;
             }
@@ -581,7 +581,7 @@ fn start_stills(
 ) -> Option<std::sync::mpsc::SyncSender<Arc<crate::hub::Media>>> {
     let out = shared.stills.lock().unwrap().clone()?;
     info!(
-        "Remote Desktop: {}'s app can't show the H.264 picture ({why}); sending a still picture per keyframe instead (about one a second)",
+        "Remote Desktop: {}'s app cannot show the H.264 picture ({why}). Sending a still picture per keyframe instead (about one a second)",
         who.username
     );
     let _ = app.db.audit(&who.username, &who.ip, "rdp.stills", why, "ok");
@@ -677,7 +677,7 @@ fn still_allowed(app: &App, who: &Who, started: Instant, max: Duration) -> Optio
     if !perms.contains(&Perm::RdpConnect) {
         return Some("Remote Desktop permission removed".into());
     }
-    // D137: "Require an authenticator" turned on during the session ends it,
+    // D137: "Authenticator needed" turned on during the session ends it,
     // as it stops serious actions in an elevated admin-page session at once.
     if crate::api::mfa_blocked(app, who.user_id, &perms) {
         return Some("an authenticator is now required for this account".into());

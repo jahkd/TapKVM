@@ -97,7 +97,7 @@ pub async fn add(uuid: &str) -> Res {
         .find(|v| v.uuid == uuid && !v.dev.is_empty())
         .ok_or_else(|| anyhow::anyhow!("no USB drive with that filesystem is plugged in"))?;
     if let Some(at) = v.mounted_at.as_deref().filter(|at| !at.starts_with(MOUNT_ROOT)) {
-        anyhow::bail!("this drive is already mounted at {at} by the system; unmount it there first");
+        anyhow::bail!("this drive is already mounted at {at} by the system. Unmount it there first.");
     }
     let tapkvm = user(crate::config::SERVICE_USER).ok();
     let (uid, gid) = tapkvm.map(|u| (u.uid, u.gid)).unwrap_or((0, 0));
@@ -195,12 +195,12 @@ fn make_dir_with(root: &Path, path: &Path, svc: Option<(u32, u32)>, fs: &str, ch
     }
     if fs.starts_with("nfs") {
         why.push_str(&format!(
-            "; the NFS server maps root to nobody (root_squash): export the folder with all_squash,anonuid={uid},anongid={gid}, or make it writable for uid {uid}"
+            ". The NFS server maps root to nobody (root_squash). Export the folder with all_squash,anonuid={uid},anongid={gid}, or make it writable for uid {uid}"
         ));
     } else if fs == "cifs" || fs == "smb3" {
-        why.push_str(&format!("; mount the share with uid={uid},gid={gid}"));
+        why.push_str(&format!(". Mount the share with uid={uid},gid={gid}."));
     } else {
-        why.push_str(&format!("; make it writable for uid {uid}, or choose another sub-folder"));
+        why.push_str(&format!(". Make it writable for uid {uid}, or choose another sub-folder."));
     }
     anyhow::bail!(why)
 }

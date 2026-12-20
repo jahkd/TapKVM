@@ -47,7 +47,7 @@ pub fn dir(name: &str) -> PathBuf {
 pub fn need_tool(tool: &str) -> PathBuf {
     find_tool(tool).unwrap_or_else(|| {
         panic!(
-            "this test runs `{tool}`, which is not installed: install it (the installer does: distros/*/packages; scripts/test-distros.sh)"
+            "this test runs `{tool}`, which is not installed: install it (the installer does: distros/*/packages, scripts/test-distros.sh)"
         )
     })
 }

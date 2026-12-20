@@ -168,7 +168,7 @@ pub fn seal(s: Sealed) {
     let _ = SEALED.set(s);
 }
 
-const SEALED_MSG: &str = "TapKVM's own data (accounts, keys, audit trail, configuration) can't be opened or changed in the file manager; use System → Storage & backup → Backups to copy it";
+const SEALED_MSG: &str = "TapKVM's own data (accounts, keys, audit trail, configuration) cannot be opened or changed in the file manager. Use System → Storage & backup → Backups to copy it.";
 
 /// Refuse a path inside a sealed folder.
 pub(crate) fn not_sealed(s: Option<&Sealed>, path: &Path) -> anyhow::Result<()> {
@@ -184,16 +184,16 @@ pub(crate) fn not_sealed_tree(s: Option<&Sealed>, path: &Path) -> anyhow::Result
     if s.is_some() && path.is_dir() {
         match backup_below(path) {
             BackupSearch::Found(b) => {
-                anyhow::bail!("{} holds a TapKVM backup ({}), which the file manager doesn't touch", path.display(), b.display())
+                anyhow::bail!("{} holds a TapKVM backup ({}), which the file manager does not touch", path.display(), b.display())
             }
-            BackupSearch::TooBig => anyhow::bail!("this folder is too large to check for TapKVM backups; remove it from SSH"),
+            BackupSearch::TooBig => anyhow::bail!("this folder is too large to check for TapKVM backups. Remove it through SSH."),
             BackupSearch::NotFound => {}
         }
     }
     if let Some(s) = s
         && let Some(inner) = s.below(path).first()
     {
-        anyhow::bail!("{} holds TapKVM's own data ({}), which the file manager doesn't touch", path.display(), inner.display());
+        anyhow::bail!("{} holds TapKVM's own data ({}), which the file manager does not touch", path.display(), inner.display());
     }
     Ok(())
 }
@@ -793,7 +793,7 @@ mod manager_tests {
         assert_eq!((get("Readme.txt")["size"].as_u64(), get("Readme.txt")["mode"].as_str().map(str::len)), (Some(7), Some(9)));
         assert!(get("a.txt")["owner"].as_str().is_some_and(|o| !o.is_empty()));
         assert_eq!(v["path"], p(&d, "pub"));
-        assert!(list_dir_with(Some(&s), &p(&d, "data")).unwrap_err().to_string().contains("can't be opened or changed"));
+        assert!(list_dir_with(Some(&s), &p(&d, "data")).unwrap_err().to_string().contains("cannot be opened or changed"));
         assert!(list_dir_with(None, "relative/path").is_err());
         assert!(list_dir_with(None, &p(&d, "missing")).is_err());
         assert_eq!(mode_string(0o754), "rwxr-xr--");
@@ -899,7 +899,7 @@ mod manager_tests {
         // Each refusal reads the upload to the end, so the sender isn't stuck.
         for (path, overwrite, want) in [
             ("relative", false, "absolute"),
-            (&*p(&d, "data/x"), false, "can't be opened"),
+            (&*p(&d, "data/x"), false, "cannot be opened"),
             (&*p(&d, "pub/new.txt"), false, "already exists"),
             (&*p(&d, "pub/sub"), true, "is a directory"),
         ] {

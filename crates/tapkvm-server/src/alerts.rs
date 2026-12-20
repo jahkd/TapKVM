@@ -388,7 +388,7 @@ pub async fn run(app: Arc<App>) {
                     }
                     if last_fail_logged.is_none_or(|t| now.duration_since(t) > Duration::from_secs(600)) {
                         last_fail_logged = Some(now);
-                        tracing::warn!(target: "alerts", "alert delivery failed ({}); will retry", failed.join("; "));
+                        tracing::warn!(target: "alerts", "alert delivery failed ({}). TapKVM tries again later", failed.join(", "));
                     }
                 }
             }

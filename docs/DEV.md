@@ -1,31 +1,31 @@
 # Developer guide
 
-For humans; agents read `AGENTS.md` first (same rules, compressed). For taking over the project, see `docs/HANDOVER.md`.
+For humans. Agents read `AGENTS.md` first (same rules, shorter). To take over the project, read `docs/HANDOVER.md`.
 
 ## 1. Set up your machine (once)
 
 | OS | Command |
 |---|---|
 | Linux (Debian/Ubuntu/Raspberry Pi OS, Fedora, Arch) | `scripts/bootstrap.sh` |
-| macOS (Apple Silicon to build the macOS release, D147; needs Homebrew) | `scripts/bootstrap.sh` |
+| macOS (Apple Silicon to build the macOS release, D147, needs Homebrew) | `scripts/bootstrap.sh` |
 | Windows 10/11 (x64 / ARM64) | `powershell -ExecutionPolicy Bypass -File scripts\bootstrap.ps1` |
 
 **What bootstrap does:**
-1. installs system packages, asking before using `sudo` (`--yes` for unattended runs, `--skip-system` to leave the system alone);
-2. installs **Rust 1.100.1** pinned by `rust-toolchain.toml` into `~/.cache/tapkvm/rust` (like a Python venv, outside the project), plus rust-analyzer;
-3. installs the Tailwind CLI and gitleaks, the secret scanner CI runs (`scripts/fetch-gitleaks.sh`, same version and checksum as CI), so `scripts/check.sh` scans for committed secrets before every commit. Code scanning is optional: `scripts/fetch-codeql.sh` installs the CodeQL CLI that CI's pinned action uses (about 530 MB, checksum-checked), and then the pre-push hook runs `scripts/check.sh --codeql` (CodeQL for Rust, JavaScript and the workflows, about 8 minutes; a result not listed with its reason in `.codeql-accepted` fails);
-4. activates the git hooks;
-5. **builds and tests** everything;
-6. prints an environment report.
+1. Installs system packages. It asks before it uses `sudo` (`--yes` for unattended runs, `--skip-system` to leave the system alone).
+2. Installs **Rust 1.100.1** pinned by `rust-toolchain.toml` into `~/.cache/tapkvm/rust` (like a Python venv, outside the project), plus rust-analyzer.
+3. Installs the Tailwind CLI and gitleaks, the secret scanner that CI runs (`scripts/fetch-gitleaks.sh`, same version and checksum as CI). Thus `scripts/check.sh` scans for committed secrets before every commit. Code scanning is optional. `scripts/fetch-codeql.sh` installs the CodeQL CLI that the pinned CI action uses (about 530 MB, checksum-checked). Then the pre-push hook runs `scripts/check.sh --codeql` (CodeQL for Rust, JavaScript and the workflows, about 8 minutes). A result that is not listed with its reason in `.codeql-accepted` fails.
+4. Activates the git hooks.
+5. **Builds and tests** everything.
+6. Prints an environment report.
 
-The full transcript goes to `~/.cache/tapkvm/logs/bootstrap-<host>-<time>.log`. It's safe to re-run at any time.
+The full transcript goes to `~/.cache/tapkvm/logs/bootstrap-<host>-<time>.log`. You can run it again at any time.
 
-**Verified from scratch** on clean Ubuntu 24.04 and Fedora 43 (about 5 minutes including the first build). Not yet run on macOS or Windows. On a Mac the same scripts are meant to work (`check.sh`, `build-all.sh`, `release.sh`, deploying to a device), and `scripts/build-macos.sh` makes the macOS apps (docs/BUILD.md); report what stops.
+**Verified from scratch** on clean Ubuntu 24.04 and Fedora 43 (about 5 minutes including the first build). Not yet run on macOS or Windows. On a Mac, the same scripts must work (`check.sh`, `build-all.sh`, `release.sh`, deploy to a device). `scripts/build-macos.sh` makes the macOS apps (docs/BUILD.md). Report what stops.
 
 **Check a machine later:** `scripts/doctor.sh` prints OK/FAIL per tool with the exact fix, and writes `~/.cache/tapkvm/logs/doctor-<host>.log`.
 
 **Docker only (nothing installed on the host):**
-- `scripts/dev.sh cargo test --workspace` (pinned dev image);
+- `scripts/dev.sh cargo test --workspace` (pinned dev image)
 - `docker compose -f docker/compose.test.yml up --build …` for e2e.
 
 ## 2. Every shell
@@ -36,7 +36,7 @@ source scripts/rust-env.sh       # activates the project Rust (prompt shows (tap
 Windows: `. scripts\rust-env.ps1`.
 
 **Editors:**
-- Point rust-analyzer at the project toolchain: open the folder *from a shell where the env is active*, or set `RUSTUP_HOME`/`CARGO_HOME`/`CARGO_TARGET_DIR` to `~/.cache/tapkvm/rust/rustup`, `~/.cache/tapkvm/rust/cargo` and `~/.cache/tapkvm/target` in the editor's environment.
+- Point rust-analyzer at the project toolchain. Open the folder *from a shell where the env is active*. Or, in the environment of the editor, set `RUSTUP_HOME`/`CARGO_HOME`/`CARGO_TARGET_DIR` to `~/.cache/tapkvm/rust/rustup`, `~/.cache/tapkvm/rust/cargo` and `~/.cache/tapkvm/target`.
 - VS Code: start it with `code .` from an activated shell.
 
 ## 3. Daily loop
@@ -52,7 +52,7 @@ scripts/check.sh --e2e --distros               # before a release: Docker end-to
 ```
 
 `check.sh` runs its stages in parallel by default (about 90% of this machine,
-`scripts/lib/load.sh`); `--jobs N` and `--max-load F` change that, `--jobs 1`
+`scripts/lib/load.sh`). `--jobs N` and `--max-load F` change that. `--jobs 1`
 runs everything one after another. It also runs `scripts/lib/check-docs.sh`
 (links, anchors, paths, script options named in the docs, versions in prose).
 
@@ -79,15 +79,15 @@ runs everything one after another. It also runs `scripts/lib/check-docs.sh`
 | `rust/rustup`, `rust/cargo` | pinned toolchain, crate download cache, cargo tools |
 | `target/`, `target-cross/`, `target-docker/`, `target-fuzz/` | build output (host, cross builds, dev container, fuzzing) |
 | `cargo-docker/` | the build containers' crate cache |
-| `tools/` | downloaded tools (Tailwind CLI; checksums stay in the repo's `tools/`) |
+| `tools/` | downloaded tools (Tailwind CLI). The checksums stay in `tools/` of the repository |
 | `dev/` | the local dev server's database and test sign-in |
 | `logs/` | bootstrap, doctor and check logs, coverage report |
 
-Deleting it is always safe. Folders older versions kept in the project are moved there by `scripts/cache-migrate.sh` (run by bootstrap, and by `rust-env.sh` when it finds them).
+You can always delete it safely. Older versions kept some folders in the project. `scripts/cache-migrate.sh` moves them to the cache folder (bootstrap runs it, and `rust-env.sh` runs it when it finds them).
 
-**Disk use.** Cargo never removes old build output by itself; a debug build folder reached 68 GB in ten days. `scripts/clean-stale.sh` keeps it bounded; `make clean` starts from zero.
+**Disk use.** Cargo never removes old build output by itself. A debug build folder became 68 GB in ten days. `scripts/clean-stale.sh` keeps it below a limit. `make clean` starts from zero.
 **Useful knobs:**
-- **Fault injection:** `scripts/dev-server.sh --simulate-input-drop 60:5 --simulate-audio-toggle 30 --simulate-uplink-kbps 8000`. These switches and `--dev-http-port` exist only with the `dev-tools` feature (`cargo build -p tapkvm-server --features dev-tools`; dev-server.sh and `build-all.sh --variant dev` turn it on). Production builds refuse them (D142).
+- **Fault injection:** `scripts/dev-server.sh --simulate-input-drop 60:5 --simulate-audio-toggle 30 --simulate-uplink-kbps 8000`. These switches and `--dev-http-port` exist only with the `dev-tools` feature (`cargo build -p tapkvm-server --features dev-tools`). dev-server.sh and `build-all.sh --variant dev` turn it on. Production builds refuse them (D142).
 - **Admin CLI against the dev server:**
   ```bash
   TAPKVM_DATA_DIR=$TAPKVM_DEV/data TAPKVM_RUNTIME_DIR=/tmp/tapkvm-dev-$USER $CARGO_TARGET_DIR/debug/tapkvm-server admin status   # after source scripts/rust-env.sh
@@ -129,29 +129,29 @@ Deleting it is always safe. Folders older versions kept in the project are moved
 
 - **`AGENTS.md`** is the agent entry point: compact map, commands, rules, gotchas.
 - Agents follow the same gate (`scripts/check.sh`) and record-keeping as humans.
-- `~/.cache/tapkvm/dev/` holds only local test credentials; it is outside the repository by design.
+- `~/.cache/tapkvm/dev/` holds only local test credentials. It is outside the repository by design.
 
-## 6. Troubleshooting the dev setup
+## 6. Problems with the dev setup
 
 | Problem | Fix |
 |---|---|
 | `rustc` is the system one | `source scripts/rust-env.sh` (prompt shows `(tapkvm-rust)`) |
 | Linker / `cc` not found | `scripts/bootstrap.sh` (installs build-essential / Xcode CLT / MSVC) |
 | GUI client fails to link (`-lasound`, X11) | Install the headers listed by `scripts/doctor.sh` |
-| `control socket unavailable … SUN_LEN` | `TAPKVM_RUNTIME_DIR` too long; use `/tmp/tapkvm-dev-$USER` |
-| `another tapkvm-server is already using …` | A dev server is running on that data dir (`~/.cache/tapkvm/dev/`); stop it |
+| `control socket unavailable … SUN_LEN` | `TAPKVM_RUNTIME_DIR` too long. Use `/tmp/tapkvm-dev-$USER` |
+| `another tapkvm-server is already using …` | A dev server is running on that data dir (`~/.cache/tapkvm/dev/`). Stop it |
 | Docker permission denied | Add your user to the `docker` group, or use Docker Desktop |
 | Cross build `Permission denied` in the cargo cache | Fixed: the containers' cache is `~/.cache/tapkvm/cargo-docker` (owned by you) |
 
 ## 7. How a request flows through the code
 
-Knowing these three paths covers most changes.
+Most changes need only these three paths.
 
-**Admin page → server.** `web/app.js` calls `api("/api/…")` (adds the CSRF
-header; on `403 elevation_required` it asks for the authenticator code, calls
-`/api/elevate` and retries). `api/` routes it (`router()`), the handler first
-calls a guard (`admin()` for admin-only, `elevated()` for root-level actions),
-does the work through `App` (`app.rs`: database, hub, settings, netd client),
+**Admin page → server.** `web/app.js` calls `api("/api/…")`. This adds the CSRF
+header. On `403 elevation_required`, it asks for the authenticator code, calls
+`/api/elevate` and tries again. `api/` routes the call (`router()`), and the handler first
+calls a guard (`admin()` for admin-only, `elevated()` for root-level actions).
+It does the work through `App` (`app.rs`: database, hub, settings, netd client)
 and records `audit(app, actor, ip, action, target, result)`. Root work goes
 through `app.netd` (`netctl.rs`, a JSON line over a Unix socket) to the root
 helper `netd/` / `netd_admin/`, which validates every request again.
@@ -170,26 +170,26 @@ certificate, sends `auth`, waits for `auth_ok`, then receives binary frames
 enum). Changing the protocol means changing `tapkvm-proto` (both sides compile
 against it) and `docs/PROTOCOL.md`.
 
-**Settings** live in the RAM database (`db.setting` / `set_setting`, read with
-`app.setting_bool` / `setting_u32`), overriding `config.toml` defaults. The
-database is flushed to the SD card in the background and verified (`db/`);
-`db.mark_critical()` flushes security-relevant changes within 10 s.
+**Settings** are in the RAM database (`db.setting` / `set_setting`, read with
+`app.setting_bool` / `setting_u32`). They override the `config.toml` defaults. In the
+background, the database is written to the SD card and verified (`db/`).
+`db.mark_critical()` writes security-relevant changes within 10 s.
 
 ## 8. Recipes for common changes
 
 Every recipe ends the same way: tests, `scripts/check.sh`, and the records in
 §4 (CHANGELOG, a DECISIONS entry if you chose between options, the devlog, the
-doc of what you touched). `src/tests/consistency.rs` fails the build when the
-docs drift: undocumented API routes, config keys missing from
-`deploy/config.example.toml`, GUI ids used in JS but missing in HTML, D-numbers
+doc of what you changed). `src/tests/consistency.rs` fails the build when the
+docs do not agree with the code. Examples: undocumented API routes, and config keys missing from
+`deploy/config.example.toml`. Also GUI ids used in JS but missing in HTML, and D-numbers
 cited in code but not in DECISIONS.md.
 
 **A runtime setting (admin page + CLI)**
-1. Read it where it's used: `app.setting_bool("area.key", default)`.
+1. Read it where it is used: `app.setting_bool("area.key", default)`.
 2. API: add the field to `get_settings` / `set_settings` in `api/` (validate,
    `set_setting`, `audit`), or a dedicated endpoint for a group of settings.
 3. GUI: a control in the right card of `web/index.html`, load/save in
-   `web/app.js`; then `scripts/build-css.sh` if you used new Tailwind classes.
+   `web/app.js`. If you used new Tailwind classes, run `scripts/build-css.sh`.
 4. CLI: add the key to `SETTING_KEYS` and `validate_setting` in `control.rs`
    (`tapkvm-server admin settings set area.key value`).
 5. Tests: an API test in `src/tests/api.rs` (`Http` helper: `login_web`, `get`,
@@ -207,53 +207,56 @@ allowed and the refused cases (viewer, not elevated, bad input).
 
 **A root-level action**: a variant in `NetdRequest` (`netctl.rs`) and its
 handler in `netd_admin/` (validate paths/names again: netd trusts nothing),
-an `elevated()` endpoint calling it, an audit entry. Tests use `FakeNetd`
-(`src/tests/mod.rs`: `test_app_netd`); `netd_protocol_round_trips` keeps both
-sides in step.
+an `elevated()` endpoint that calls it, an audit entry. Tests use `FakeNetd`
+(`src/tests/mod.rs`: `test_app_netd`). `netd_protocol_round_trips` keeps the two
+sides in agreement.
 
 **A protocol message**: variant in `Control` (`crates/tapkvm-proto/src/lib.rs`)
-plus the round-trip test there; handle it in `stream.rs` (server) and `net.rs`
-(client); document it in `docs/PROTOCOL.md`. Old clients ignore unknown
-messages, so add, don't change.
+plus the round-trip test there. Handle it in `stream.rs` (server) and `net.rs`
+(client). Document it in `docs/PROTOCOL.md`. Old clients ignore unknown
+messages, so add messages and do not change them.
 
-**A database column or table**: new tables in the schema string in `db/`
-(`CREATE TABLE IF NOT EXISTS`); new columns of existing tables go in
+**A database column or table**: new tables go in the schema string in `db/`
+(`CREATE TABLE IF NOT EXISTS`). New columns of existing tables go in
 `MIGRATIONS` (applied once, idempotent). Never rename or drop: old backups must
 still restore. The e2e suite upgrades a first-release database.
 
-**A board, capture device or encoder**: `docs/HARDWARE.md` § Adding a board;
-prove it with `scripts/encoder-test.sh` and `scripts/pi-check.sh` on the
+**A board, capture device or encoder**: see the section about a new board in `docs/HARDWARE.md`.
+Test it with `scripts/encoder-test.sh` and `scripts/pi-check.sh` on the
 hardware.
 
-**A GUI card:** markup in `web/index.html` (ids unique; strict CSP, so no
-inline `onclick`/`<script>`), behaviour in `web/app.js` (`guard()` around
-handlers, `esc()` or `textContent` for every value from the server),
-questions through `confirmDialog()` or `ask()`, never the browser's own
-`alert`/`confirm`/`prompt` (a test enforces it). Forms are `novalidate` and
-submit through `bindForm()` (`web/ui.js`): the page checks each field with the
-rules in `pure.js` (`validateForm`, `FORM_LIMITS`, the same limits the server
-uses) and shows the message under the field, never the browser's validation
-bubble. Add a `data-empty="…"` message on every list or table the card fills (shown when it
-has no rows; `data-idle="…"` for lists that wait for a click; a test enforces it),
-run `scripts/build-css.sh`, and add a line in `docs/USER-GUIDE.md`.
+**A GUI card:** markup in `web/index.html` (unique ids, and no
+inline `onclick`/`<script>` because of the strict CSP). Behaviour in `web/app.js` (`guard()` around
+handlers, `esc()` or `textContent` for every value from the server).
+Questions go through `confirmDialog()` or `ask()`, never through `alert`/`confirm`/`prompt`
+of the browser (a test enforces it). Forms are `novalidate` and
+submit through `bindForm()` (`web/ui.js`). The page checks each field with the
+rules in `pure.js` (`validateForm`, `FORM_LIMITS`, the same limits that the server
+uses). It shows the message under the field, never the validation
+bubble of the browser.
+
+Add a `data-empty="…"` message on every list or table that the card fills. The page shows it when the list
+has no rows. Use `data-idle="…"` for lists that wait for a click (a test enforces it).
+Run `scripts/build-css.sh`, and add a line in `docs/USER-GUIDE.md`.
 
 **Help text**: a label, one visible help line (`<p class="muted small">`, at
 most 160 characters) and the detail behind a "?" (`data-hint` → a
-`hint-detail`, next to the control, never inside a button). Say what happens
-when the setting changes, with the default, the unit and what can go wrong;
-check the numbers in the code (`config_schema.rs`, the API's limits). Name
+`hint-detail`, next to the control, never inside a button). Say what occurs
+when the setting changes, with the default, the unit and what can go wrong.
+Check the numbers in the code (`config_schema.rs`, the limits of the API). Name
 places by tab, sub-page and card with the labels in `index.html` (*Settings →
-Network → Setup hotspot*), call the system disk "the system disk" (or use the
-detected kind), and keep out filler ("simply", "ensure", "robust"…), em dashes
-and decision numbers.
-The docs follow the same rule: `scripts/lib/check-docs.sh` (rule 7) refuses filler
-and em dashes in running text of every current Markdown file (history and
-`docs/plans/` excepted, CHANGELOG.md only under [Unreleased]), and rule 8 does
-the same for comments and string literals in the Rust, JavaScript, Java, shell
-and HTML files of the server, the clients and the scripts.
-`src/tests/help_text.rs` checks every text a person reads: pages, scripts,
-server messages, settings' help and the docs' page references (allowlist:
-`src/tests/fixtures/page-refs-allow.txt`, for other products' menus).
+Network → Setup hotspot*). Call the system disk "the system disk" (or use the
+detected kind). Do not use filler ("simply", "ensure", "robust"…), em dashes
+or decision numbers.
+
+The docs follow the same rule. `scripts/lib/check-docs.sh` (rule 7) refuses filler
+and em dashes in running text of every current Markdown file. History and
+`docs/plans/` are not checked, and CHANGELOG.md only under [Unreleased]. Rule 8 does
+the same for comments and string literals in the files of the server, the clients
+and the scripts (Rust, JavaScript, Java, shell and HTML).
+`src/tests/help_text.rs` checks every text that a person reads: pages, scripts,
+server messages, the help of the settings and the page references in the docs (allowlist:
+`src/tests/fixtures/page-refs-allow.txt`, for the menus of other products).
 
 **An alert**: alerts are built from the log, from a `tracing::warn!` or `error!`
 event becomes an alert (`alerts::important` decides which, by level and the
@@ -261,7 +264,7 @@ user's *Send* choice). Messages are de-duplicated by their text with numbers
 removed (`alerts::dedup_key`), so keep the wording stable. Mention new alerts in
 USER-GUIDE.md §11.
 
-## 9. Working on real hardware
+## 9. Work on real hardware
 
 ```bash
 scripts/deploy-pi.sh <user>@<host> -- --yes    # build for the board's CPU, copy, install (keeps settings)
@@ -271,41 +274,41 @@ ssh <user>@<host> sudo journalctl -u tapkvm-server -f
 ```
 
 - **See the exact pipeline:** `tapkvm-server pipeline` prints what this machine
-  would run; *Dashboard* (or `admin status --json` → `.input.pipeline`) shows
-  the running one and `.input.last_error` the last failure.
+  would run. *Dashboard* (or `admin status --json` → `.input.pipeline`) shows
+  the running one, and `.input.last_error` shows the last failure.
 - **Debug a pipeline by hand:** stop the service (`sudo systemctl stop
-  tapkvm-server`), run the `gst-launch-1.0` line yourself, add or remove one
-  element/option at a time, watch `sudo dmesg -w` for driver errors. Start the
-  service again afterwards. Never `dmesg -C` (it erases evidence).
+  tapkvm-server`) and run the `gst-launch-1.0` line yourself. Add or remove one
+  element/option at a time, and watch `sudo dmesg -w` for driver errors. Then start the
+  service again. Never `dmesg -C` (it erases evidence).
 - **More logging:** `[logging] filter = "info,tapkvm_server::input=debug"` in
   `/etc/tapkvm/config.toml`, restart.
-- **Ask before touching someone else's device**, and leave it as you found it
-  (pi-smoke revokes its temporary device; hand tests restart the service).
+- **Ask before you use a device of another person**, and leave it as you found it
+  (pi-smoke revokes its temporary device, and hand tests restart the service).
 - Write what you found on hardware into `docs/devlog/` with a one-line
   reproducer, and into DECISIONS.md if it changed a design (D46 is an example).
 
-## 10. Debugging
+## 10. Fault finding
 
 | Symptom | Where to look |
 |---|---|
-| Server won't start | `journalctl -u tapkvm-server -b`: config errors name the file, key and line |
-| Admin page action fails | Browser devtools → Network: the JSON `error` message; *Logs & audit* |
-| Test hangs | A missing timeout on new I/O; run with `-- --nocapture` and `RUST_LOG=debug` |
+| Server does not start | `journalctl -u tapkvm-server -b`: config errors name the file, key and line |
+| Admin page action fails | Browser devtools → Network: the JSON `error` message. Also *Logs & audit* |
+| Test hangs | A missing timeout on new I/O. Run with `-- --nocapture` and `RUST_LOG=debug` |
 | Flaky e2e | Leftover state from a previous step, or a TOTP code reused within 30 s (see Gotchas in AGENTS.md) |
 | Video stalls only on the Pi | `delivered_fps` in status, `dmesg` for the encoder/receiver, `vcgencmd get_throttled` |
 
-## 11. Writing code others (and agents) can pick up
+## 11. Code that others (and agents) can pick up
 
-The project is meant to be open source; assume the next reader has never seen
-it and may be a coding agent with only the file in front of it.
+The project is open source. The next reader has possibly never seen
+it, and can be a coding agent with only the file in front of it.
 
 - **Every module starts with `//!`**: what it does, why it exists (D-number),
   what it must never do (e.g. "never blocks the video path").
 - **Comment the why, not the what.** Hardware quirks, protocol details, limits
-  and anything learned the hard way get a comment where the code depends on
-  them, with the evidence (kernel message, version, D-number). Example:
+  and lessons from failures get a comment where the code depends on
+  them. Give the evidence (kernel message, version, D-number). Example:
   `pipeline/video.rs` explains why the Pi encoder must not get CBR.
-- **Public items get `///` docs**; non-obvious constants say where the value
+- **Public items get `///` docs.** Constants that are not obvious tell where the value
   comes from.
 - **Errors are for people:** say what failed and what to do
   (`"refusing to demote the last admin"`, not `"invalid state"`).

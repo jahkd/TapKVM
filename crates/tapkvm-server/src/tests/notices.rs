@@ -173,7 +173,7 @@ async fn important_events_become_alerts_for_those_who_handle_them() {
     };
     crate::bell::start(app.clone());
     tokio::time::sleep(Duration::from_millis(100)).await;
-    app.events.push(ev("WARN", "monitor", "input unstable: no frame for 805 ms; clients hold the last frame"));
+    app.events.push(ev("WARN", "monitor", "input unstable: no frame for 805 ms. Clients hold the last frame"));
     app.events.push(ev("WARN", "tunnel", "remote access: the tunnel lost its connection to Cloudflare"));
     app.events.push(ev("WARN", "health", "health: Storage nearly full: 95% of / used"));
     app.events.push(ev("WARN", "health", "health: Storage nearly full: 96% of / used"));

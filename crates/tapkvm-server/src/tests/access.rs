@@ -36,18 +36,18 @@ const ACCESS_MD: &str = include_str!("../../../../docs/ACCESS.md");
 
 /// Handlers anyone may call, and why.
 const PUBLIC: &[(&str, &str)] = &[
-    ("info_h", "server name and protocol version for apps; no version number (A7)"),
-    ("login", "sign-in; rate-limited per address and username"),
+    ("info_h", "server name and protocol version for apps, but no version number (A7)"),
+    ("login", "sign-in, rate-limited per address and username"),
     ("login_code", "one-time code from `tapkvm-server admin login-code` (development builds only, D50)"),
-    ("pair", "redeem a 10-minute pairing code; rate-limited"),
-    ("ws_upgrade", "stream; the first message must be a valid token, checked in stream.rs"),
+    ("pair", "redeem a 10-minute pairing code, rate-limited"),
+    ("ws_upgrade", "stream. The first message must be a valid token, checked in stream.rs"),
     (
         "console_ws",
-        "serial console; the first message must be a single-use console token (issued only to elevated users with console.use), checked in console.rs",
+        "serial console. The first message must be a single-use console token (issued only to elevated users with console.use), checked in console.rs",
     ),
     (
         "terminal_ws",
-        "web terminal; the first message must be a single-use terminal token (issued only to elevated users with terminal.use), checked in terminal.rs",
+        "web terminal. The first message must be a single-use terminal token (issued only to elevated users with terminal.use), checked in terminal.rs",
     ),
 ];
 
@@ -200,11 +200,11 @@ fn rows() -> Vec<Row> {
 fn render(rows: &[Row]) -> String {
     let mut s = String::from(
         "# Access matrix\n\n\
-         Generated from the source by `src/tests/access.rs` (DECISIONS.md D60); don't edit by hand.\n\
+         Generated from the source by `src/tests/access.rs` (DECISIONS.md D60). Do not edit it by hand.\n\
          Regenerate: `TAPKVM_REGEN_ACCESS=1 cargo test -p tapkvm-server access_matrix`.\n\n\
          *Permission*: what the caller needs (several = depending on what is changed). *Elevated*: the web\n\
          session must also be elevated (password or authenticator again, D30). On top of this, nobody can\n\
-         grant a permission they don't hold or act on an account with more permissions (D60).\n\n\
+         grant a permission they do not hold or act on an account with more permissions (D60).\n\n\
          *Also checks*: permissions that change what the route shows or allows, without guarding it.\n\n\
          | Method | Path | Permission | Elevated | Also checks | Handler |\n|---|---|---|---|---|---|\n",
     );

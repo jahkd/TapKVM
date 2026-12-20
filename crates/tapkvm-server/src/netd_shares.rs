@@ -81,12 +81,12 @@ pub async fn remove(name: &str) -> Res {
     if let Err(e) = run("systemctl", &["disable", "--now", &unit_name], 60).await
         && unit.exists()
     {
-        anyhow::bail!("{name} could not be unmounted ({}); it is kept. Close what uses it and try again.", e.to_string().trim());
+        anyhow::bail!("{name} could not be unmounted ({}), so it stays. Close what uses it and try again.", e.to_string().trim());
     }
     let mountinfo = std::fs::read_to_string(host::path("/proc/self/mountinfo")).unwrap_or_default();
     anyhow::ensure!(
         !crate::usb_storage::mounts(&mountinfo).iter().any(|(_, at)| *at == mp),
-        "{name} is still mounted at {mp}; it is kept. Close what uses it and try again."
+        "{name} is still mounted at {mp}, so it stays. Close what uses it and try again."
     );
     let _ = std::fs::remove_file(&unit);
     let _ = std::fs::remove_file(host::path(&format!("{CRED_DIR}/{name}.cred")));

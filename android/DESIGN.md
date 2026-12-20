@@ -1,7 +1,7 @@
 ---
 version: alpha
 name: TapKVM Android
-description: The look of the TapKVM Android client. A calm, modern tool for watching and controlling a TapKVM box from a phone or tablet, in a light and a dark theme that follow the system.
+description: The look of the TapKVM Android client, a calm, modern tool to watch and control a TapKVM box from a phone or tablet. It has a light and a dark theme that follow the system.
 colors:
   primary: "#0B8BC4"
   light:
@@ -133,7 +133,7 @@ components:
 
 ## Overview
 
-TapKVM puts another computer's screen in your hand. The app is a **quiet frame around that picture**: the box's video is the loudest thing on screen, and the app's own surfaces step back. Think of a well-made system settings app or a remote-desktop client, not a media app: calm neutral surfaces, one accent colour, clear type, and generous touch targets.
+TapKVM puts the screen of another computer in your hand. The app is a **quiet frame around that picture**. The video of the box is the strongest thing on screen, and the app surfaces stay back. The model is a well-made system settings app or a remote-desktop client, not a media app. It has calm neutral surfaces, one accent colour, clear type, and large touch targets.
 
 The app follows the phone's **light or dark** setting by default (*As the system*). People can also choose *Light* or *Dark* in Preferences, as on the desktop client. Both themes are first-class: every colour role exists in both, and every text/background pair passes WCAG AA (4.5:1). The tests in `crates/tapkvm-client/src/touch_theme.rs` check that.
 
@@ -150,7 +150,7 @@ One family, Ubuntu (egui's built-in font, so nothing is downloaded), in five rol
 
 ## Layout
 
-- A single column on phones, with a 16 px margin; cards stack with 12 px between them. On tablets and in landscape, cards flow two to a row.
+- A single column on phones, with a 16 px margin. Cards stack with 12 px between them. On tablets and in landscape, cards flow two to a row.
 - **Every control is at least 48 × 48 px** (`spacing.touch`), the Android and WCAG target size.
 - Content stays clear of the status bar, the navigation bar and the display cut-out (Android's content area). Only the video is drawn edge to edge, in full screen.
 
@@ -160,11 +160,11 @@ Mostly flat. Cards are separated by the `surface` / `background` step and a 1 px
 
 ## Shapes
 
-Rounded but not bubbly: `lg` (20 px) for cards and sheets, `md` (12 px) for text fields, `full` (pill) for buttons and chips, `sm` (8 px) for small items such as menu rows.
+Rounded but not bubbly. The radii are `lg` (20 px) for cards and sheets, `md` (12 px) for text fields, `full` (pill) for buttons and chips. Small items such as menu rows use `sm` (8 px).
 
 ## Motion & Micro-interactions
 
-Motion explains a change; it never makes anyone wait.
+Motion explains a change. It never makes anyone wait.
 - **State change** (press, hover, focus, toggle): 120 ms ease-out. Buttons darken slightly and grow 1 px while pressed.
 - **Surface enter/exit** (sheets, dialogs, the keyboard bar): 220 ms in, 160 ms out, with Material's emphasized easing. Content fades and slides 8 px.
 - **Theme change:** the colours cross-fade over 250 ms instead of flashing.
@@ -186,6 +186,6 @@ Short, plain words: "Connect", "Add a box", "Scan pairing code". Say what happen
 
 - Do keep one primary button per screen.
 - Do test every screen in both themes and at 200 % text size.
-- Don't put text on the accent colour without checking its contrast.
-- Don't use colour alone for status.
-- Don't animate the video picture or delay it for an effect.
+- Do not put text on the accent colour before you check its contrast.
+- Do not use colour alone for status.
+- Do not animate the video picture or delay it for an effect.

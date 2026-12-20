@@ -1,52 +1,54 @@
-# Setting up an TapKVM box (Raspberry Pi)
+# Set up a TapKVM box (Raspberry Pi)
 
 **Supported boards:** Pi Zero W (gen 1), Zero 2 W, Pi 3, Pi 4 and Pi 5. Hardware notes:
-- The **C790** (TC358743) HDMI-to-CSI board is recommended.
-- A USB (UVC) capture dongle also works (`video.backend = "uvc"`), but the Zero W can't transcode with it.
+- We recommend the **C790** (TC358743) HDMI-to-CSI board.
+- A USB (UVC) capture dongle also works (`video.backend = "uvc"`), but the Zero W cannot transcode with it.
 
 ## 1. What you need
 
-This guide is for a Raspberry Pi with the C790 board. Other boards (Pi 5, Rockchip, RISC-V, x86) and USB HDMI grabbers: see [HARDWARE.md](HARDWARE.md); the same `deploy-pi.sh` and installer work there and skip the Pi-only steps.
+This guide is for a Raspberry Pi with the C790 board. For other boards (Pi 5, Rockchip, RISC-V, x86) and USB HDMI grabbers, see [HARDWARE.md](HARDWARE.md). The same `deploy-pi.sh` and installer work there, and they skip the steps for the Pi only.
 
 | Item | Notes |
 |---|---|
-| Raspberry Pi + microSD (8 GB+) | A good-quality card. Writes are minimised (D21/D31). |
+| Raspberry Pi + microSD (8 GB+) | A good-quality card. TapKVM writes to it as little as possible (D21/D31). |
 | C790 HDMI-to-CSI board | Ribbon cables: 15-pin for Pi 3/4, 15→22-pin for Zero / Zero 2 / Pi 5 |
-| Power supply | 5.1 V, 2.5 A for Pi 3; 5 V, 2 A for Zero W; 5 V, 5 A for Pi 5. **Check with `vcgencmd get_throttled` → `0x0`.** Undervoltage causes dropped frames. |
+| Power supply | 5.1 V, 2.5 A for Pi 3. 5 V, 2 A for Zero W. 5 V, 5 A for Pi 5. **Check with `vcgencmd get_throttled` → `0x0`.** Undervoltage causes dropped frames. |
 | Optional: I2S audio wires | C790 audio header → Pi GPIO (see §5). Without them, viewers see "No audio". |
 
-**Remote keyboard/mouse (Pi Zero):** on a Zero, the installer turns the micro-USB **USB** port (the data port, not PWR IN) into a keyboard and mouse for the HDMI source, e.g. your DVR (§10). That port then can't take a USB stick or a USB Ethernet adapter, so in that setup the Zero uses **Wi-Fi only** and the options below don't apply. Install with `--no-usb-gadget` if you'd rather keep the port for a USB device.
+**Remote keyboard/mouse (Pi Zero):** on a Zero, the installer turns the micro-USB **USB** port into a keyboard and mouse for the HDMI source (§10). This is the data port, not PWR IN. The HDMI source is, for example, your DVR. The port then cannot take a USB stick or a USB Ethernet adapter. Thus, in that setup the Zero uses **Wi-Fi only**, and the options below do not apply. If you want to keep the port for a USB device, install with `--no-usb-gadget`.
 
-**Ethernet on a Pi Zero W** (it has none built in; the Pi 3B+ does; not combinable with the remote keyboard/mouse above):
+**Ethernet on a Pi Zero W** (it has no built-in Ethernet, but the Pi 3B+ has. You cannot use it together with the remote keyboard/mouse above):
 
 | Option | Speed | Notes |
 |---|---|---|
-| **USB Ethernet adapter + micro-USB OTG adapter** (recommended) | 100 Mbit/s | Plug into the Zero's **USB** port (not PWR IN). Buy one with a **Realtek RTL8152/RTL8153** or **ASIX AX88772** chip: drivers are built into Raspberry Pi OS, no setup. Avoid cheap "SR9700/QF9700/RD9700" ones (often sold unlabeled). |
-| Waveshare **ETH/USB HUB HAT** for Zero | 100 Mbit/s | RJ45 + 3 USB ports, RTL8152B, spring pins under the Zero (no soldering). Same driver as above. Check that it still leaves the GPIO header free if you wire HDMI audio (§5). |
-| ENC28J60 SPI module (`dtoverlay=enc28j60`) | 10 Mbit/s | Cheapest, but slow and CPU-heavy on a Zero. Not recommended. |
+| **USB Ethernet adapter + micro-USB OTG adapter** (recommended) | 100 Mbit/s | Connect it to the **USB** port of the Zero (not PWR IN). Buy one with a **Realtek RTL8152/RTL8153** or **ASIX AX88772** chip. Raspberry Pi OS has the drivers, so no setup is necessary. Do not use cheap "SR9700/QF9700/RD9700" adapters (often sold without a label). |
+| Waveshare **ETH/USB HUB HAT** for Zero | 100 Mbit/s | RJ45 + 3 USB ports, RTL8152B, spring pins under the Zero (no soldering). Same driver as above. If you connect HDMI audio wires (§5), check that the HAT leaves the GPIO header free. |
+| ENC28J60 SPI module (`dtoverlay=enc28j60`) | 10 Mbit/s | Cheapest, but slow, and it uses much CPU on a Zero. Not recommended. |
 
-**Ethernet straight to a DVR/NVR** (no router on the cable): give both ends fixed addresses on a small private subnet, with **no gateway** on the Pi side, e.g. Pi `192.168.250.1/30`, DVR `192.168.250.2/30` (set the DVR's address in its own menu first). The Pi keeps using Wi-Fi for your home network. A cable without a gateway does not count as "online", so the Wi-Fi watchdog and setup hotspot keep working. The Pi does not route between the two: the DVR stays off your home network.
+**Ethernet directly to a DVR/NVR** (no router on the cable): give both ends fixed addresses on a small private subnet. Set **no gateway** on the Pi side. For example, Pi `192.168.250.1/30`, DVR `192.168.250.2/30`. Set the address of the DVR in its own menu first.
+
+The Pi continues to use Wi-Fi for your home network. A cable without a gateway does not count as "online", so the Wi-Fi watchdog and setup hotspot continue to work. The Pi does not route between the two networks, so the DVR stays off your home network.
 ```bash
 sudo nmcli con add type ethernet ifname eth0 con-name dvr-link ipv4.method manual ipv4.addresses 192.168.250.1/30 ipv4.never-default yes ipv6.method disabled
 ```
 
-**Wiring the C790:**
-- Connect the ribbon to the camera (CSI) connector. On the Zero, contacts face the board.
-- On a **Pi 5**, note which port you used, `CAM0` or `CAM1`; the installer's `--pi5-port` defaults to `cam1`.
+**Connect the C790:**
+- Connect the ribbon to the camera (CSI) connector. On the Zero, the contacts face the board.
+- On a **Pi 5**, write down the port that you used, `CAM0` or `CAM1`. The default of the `--pi5-port` installer option is `cam1`.
 
 ## 2. Flash the OS
 
-1. With **Raspberry Pi Imager**, choose **Raspberry Pi OS Lite**:
-   - **32-bit** for the Zero W (ARMv6);
-   - **64-bit** recommended for Pi 3/4/5.
-2. In Imager's settings:
-   - set a hostname (e.g. `tapkvm`), username and password;
-   - **enable SSH**;
-   - optionally preconfigure Wi-Fi. If you don't, the TapKVM setup hotspot handles it later.
-3. Boot the Pi and SSH in: `ssh <user>@tapkvm.local`.
-   - **Trixie (Raspberry Pi OS 13)** is supported and is the default image. Imager's settings are applied by cloud-init on the first boot. On a Zero W the first boot takes **5–10 minutes** (filesystem resize + cloud-init); the green LED flickers while it works. Wait before deciding it failed.
-   - If SSH never answers, the settings were probably not applied: re-flash and check that Imager's customisation step (hostname, user, Wi-Fi, SSH) was filled in. `/var/log/cloud-init-output.log` on the card shows what ran.
-   - Trixie already uses zram swap (`rpi-swap`); the installer keeps it and only adds its own zram config on older images.
+1. With **Raspberry Pi Imager**, select **Raspberry Pi OS Lite**:
+   - **32-bit** for the Zero W (ARMv6).
+   - **64-bit** (recommended) for Pi 3/4/5.
+2. In the settings of Imager:
+   - Set a hostname (e.g. `tapkvm`), username and password.
+   - **Enable SSH**.
+   - Optional: set up Wi-Fi. If you do not, the TapKVM setup hotspot does this later.
+3. Start the Pi and connect with SSH: `ssh <user>@tapkvm.local`.
+   - **Trixie (Raspberry Pi OS 13)** is supported, and it is the default image. cloud-init applies the Imager settings on the first boot. On a Zero W, the first boot takes **5–10 minutes** (filesystem resize + cloud-init). The green LED flickers during this time. Wait before you decide that it failed.
+   - If SSH never answers, the settings were probably not applied. Flash the card again. Make sure that you filled in the customisation step of Imager (hostname, user, Wi-Fi, SSH). `/var/log/cloud-init-output.log` on the card shows what ran.
+   - Trixie already uses zram swap (`rpi-swap`). The installer keeps it, and it adds its own zram configuration only on older images.
 
 ## 3. Get TapKVM onto the Pi
 
@@ -55,22 +57,23 @@ Build the binaries on a PC (docs/BUILD.md), or take them from a release:
 scripts/build-all.sh arm-unknown-linux-musleabihf        # Zero W
 scripts/build-all.sh aarch64-unknown-linux-musl          # Pi 3/4/5 on 64-bit OS
 ```
-**Not sure the board is ready?** `scripts/preflight.sh` (on the board, from the copied project folder) reports on the clock, the package sources, the tools the installer needs and whether the Wi-Fi can be a setup hotspot; `sudo scripts/preflight.sh --fix` repairs what it safely can. The installer does the same as its first step, so this is only for finding out why an install on an old image fails.
+**Not sure that the board is ready?** Run `scripts/preflight.sh` on the board, from the copied project folder. It reports on the clock, the package sources and the tools that the installer needs. It also tells whether the Wi-Fi can be a setup hotspot. `sudo scripts/preflight.sh --fix` repairs what it can repair safely. The installer does the same as its first step. Thus, you need this only to find out why an install on an old image fails.
 
-**Shells.** The installer makes zsh with Oh My Zsh the login shell for root and every person's account, updated to the newest Oh My Zsh and plugins on every install and update (D88); `--no-zsh` leaves shells alone. `scripts/preflight/shells.sh` shows what is in place.
+**Shells.** The installer makes zsh with Oh My Zsh the login shell for root and for the account of every person. Every install and update updates Oh My Zsh and its plugins to the newest versions (D88). `--no-zsh` does not change the shells. `scripts/preflight/shells.sh` shows what is installed.
 
-**A tool the distribution can't provide?** Add `--allow-brew` to the installer: on x86-64 and 64-bit ARM it may then take that one tool from Homebrew's newest release (its own no-login account `linuxbrew`; minimum versions in `scripts/preflight/brew.lock`). Not available on 32-bit ARM boards such as the Pi Zero W. Later, `sudo scripts/preflight/brew.sh --update` updates what came from it.
+**Does the distribution not supply a tool?** Add `--allow-brew` to the installer. On x86-64 and 64-bit ARM, it can then take that one tool from the newest Homebrew release. Homebrew uses its own no-login account, `linuxbrew`. The minimum versions are in `scripts/preflight/brew.lock`. This option is not available on 32-bit ARM boards such as the Pi Zero W. Later, `sudo scripts/preflight/brew.sh --update` updates the tools that came from Homebrew.
 
-**Network not run by NetworkManager** (systemd-networkd, ifupdown, connman): the installer leaves it alone. TapKVM then works over the network you have, without the Wi-Fi page's setup and the hotspot.
+**Network not managed by NetworkManager** (systemd-networkd, ifupdown, connman): the installer does not change it. TapKVM then works over the network that you have, without the setup on the Wi-Fi page and without the hotspot.
 
-**Easiest, from your PC** (builds, copies, runs the installer over SSH; set up key login once with `ssh-copy-id <user>@tapkvm.local`):
+**Fastest, from your PC:** the script builds, copies, and runs the installer over SSH. Set up key login one time with `ssh-copy-id <user>@tapkvm.local`.
 ```bash
 scripts/deploy-pi.sh <user>@tapkvm.local -- --reboot   # first install: asks the hotspot password (hidden)
 scripts/deploy-pi.sh <user>@tapkvm.local --check       # after the reboot: hardware check
 scripts/deploy-pi.sh <user>@tapkvm.local -- --yes      # later updates: no questions, keeps the hotspot password
 ```
-A password you choose is never shown on screen or put on a command line. Press Enter at the prompt instead and the device makes a random one of its own (there is no default password, D141): the installer's summary shows it once, and it stays in `/etc/tapkvm/hotspot.psk` (root only). Change it later in Settings → Network → Setup hotspot.
-Or by hand: copy the project folder, or at least `scripts/`, `deploy/`, `docs/`, `README.md` and `dist/prod/bin/<platform>/` (`linux-armv6` for a Zero W; [PLATFORMS.md](PLATFORMS.md)), to the Pi:
+A password that you choose never shows on the screen or on a command line. If you press Enter at the prompt instead, the device makes a random password (there is no default password, D141). The summary of the installer shows it one time, and it stays in `/etc/tapkvm/hotspot.psk` (root only). To change it later, use Settings → Network → Setup hotspot.
+
+You can also copy the files by hand. Copy the project folder to the Pi, or at least `scripts/`, `deploy/`, `docs/`, `README.md` and `dist/prod/bin/<platform>/` (`linux-armv6` for a Zero W, see [PLATFORMS.md](PLATFORMS.md)):
 ```bash
 rsync -a --exclude .git --exclude dist ./ <user>@tapkvm.local:tapkvm/
 rsync -a --mkpath dist/prod/bin/linux-armv6/ <user>@tapkvm.local:tapkvm/dist/prod/bin/linux-armv6/   # your platform's folder
@@ -84,13 +87,13 @@ sudo ./scripts/setup-pi.sh                                     # hotspot passwor
 sudo HOTSPOT_PASSWORD='choose-a-good-one' ./scripts/setup-pi.sh  # or choose it now
 ```
 
-**What it does** is printed step by step (also in the script header):
-1. installs packages;
-2. configures the C790 overlays and memory;
-3. turns on SD-card protection;
-4. configures Wi-Fi and the setup hotspot;
-5. installs TapKVM and its systemd services;
-6. creates the database, TLS certificate and **admin account**.
+**What it does:** the installer shows each step while it runs (the script header also lists them):
+1. It installs packages.
+2. It configures the C790 overlays and memory.
+3. It turns on SD-card protection.
+4. It configures Wi-Fi and the setup hotspot.
+5. It installs TapKVM and its systemd services.
+6. It creates the database, TLS certificate and **admin account**.
 
 **Options:**
 
@@ -99,65 +102,86 @@ sudo HOTSPOT_PASSWORD='choose-a-good-one' ./scripts/setup-pi.sh  # or choose it 
 | `--binary PATH` | Use a specific `tapkvm-server` binary |
 | `--yes` | Non-interactive |
 | `--skip-packages` | Offline re-run (old name `--skip-apt`) |
-| `--pi5-port cam0` | C790 on the Pi 5's CAM0 port |
-| `--reboot` | Reboot at the end without asking |
+| `--pi5-port cam0` | C790 on the CAM0 port of the Pi 5 |
+| `--reboot` | Reboot at the end without a question |
 | `--no-usb-gadget` / `--usb-gadget` | Pi Zero: keep the USB data port a host port / undo that |
-| `--no-zsh` | Leave login shells as they are |
-| `--no-security-tools` | Don't install fail2ban, needrestart, apt-listbugs and libpam-tmpdir (by default the ones this system supports are installed once, in the background, and then managed in the admin page; D121) |
-| `--allow-brew` | May take a tool the package manager can't provide from Homebrew's newest release (x86-64 and 64-bit ARM; D86) |
-| `--force-os` | Install on an operating system marked "not supported" in `distros/` (at your own risk; distros/README.md) |
-| `--reset` | Wipe TapKVM's data and settings, then install as new; asks you to type `RESET` (docs/OPERATIONS.md § Starting over on a device) |
+| `--no-zsh` | Do not change the login shells |
+| `--no-security-tools` | Do not install fail2ban, needrestart, apt-listbugs and libpam-tmpdir. By default, the installer installs the tools that this system supports one time, in the background. You then manage them on the admin page (D121) |
+| `--allow-brew` | Can take a tool from the newest Homebrew release if the package manager cannot supply it (x86-64 and 64-bit ARM, D86) |
+| `--force-os` | Install on an operating system marked "not supported" in `distros/` (at your own risk, see distros/README.md) |
+| `--reset` | Delete the data and settings of TapKVM, then install as new. It asks you to type `RESET` (docs/OPERATIONS.md § Reset a device) |
 
-`--no-usb-gadget`, `--pi5-port` and `--no-zsh`, and your answer to switching the network to NetworkManager, are kept in `/etc/tapkvm/install.env` and used again by every later run and update (D134). Delete a line there to be asked again.
+The installer keeps `--no-usb-gadget`, `--pi5-port` and `--no-zsh` in `/etc/tapkvm/install.env`. It also keeps your answer about the change to NetworkManager there. Every later run and update uses them again (D134). To get the question again, delete its line there.
 
-**Environment:** `HOTSPOT_PASSWORD` (setup hotspot, 8–63 bytes: plain letters count 1, accented letters 2), `WIFI_COUNTRY` (two letters, e.g. `PK`; some boards keep Wi-Fi blocked without one).
+**Environment:**
+- `HOTSPOT_PASSWORD`: the setup hotspot password, 8–63 bytes. Plain letters count 1 byte, accented letters 2.
+- `WIFI_COUNTRY`: two letters, e.g. `PK`. Some boards keep Wi-Fi blocked without it.
 
-**Other boards and PCs:** the same installer (also available as `scripts/setup.sh`) runs on Debian, Ubuntu, Armbian (apt), Fedora, Rocky Linux, AlmaLinux, RHEL, CentOS Stream (dnf, or yum on older ones) and Arch (pacman), on armv6l, armv7l, aarch64, riscv64 and x86_64. It installs the distribution's names for GStreamer and the other tools, plus board extras where the OS provides them: Rockchip MPP (Radxa, Orange Pi 5), NXP i.MX VPU plugins, VA-API drivers on x86. A package the distribution doesn't have is skipped with a note; the install stops only if the essentials (`gst-launch-1.0`, `v4l2-ctl`, `nmcli`, `iw`) are missing. Raspberry Pi steps (config.txt overlays, GPU memory) are skipped elsewhere. It also unblocks Wi-Fi at every boot and makes sure SSH is on. `scripts/test-distros.sh` checks the package step, the unit tests and the packages in a clean container of every supported distribution (the list: `scripts/lib/distro-images.txt`; docs/TESTING.md).
+**Other boards and PCs:** the same installer (also available as `scripts/setup.sh`) runs on these systems:
+- Debian, Ubuntu, Armbian (apt), Fedora, Rocky Linux, AlmaLinux, RHEL, CentOS Stream (dnf, or yum on older ones) and Arch (pacman).
+- On armv6l, armv7l, aarch64, riscv64 and x86_64.
 
-**On other systems (D134):** Fedora and Enterprise Linux run firewalld (Ubuntu may run ufw): the installer opens the admin page's port there so you can reach it. Arch gets a full upgrade with the packages (Arch doesn't support partial ones). openSUSE is refused (not supported from 1.0.15, D145). The SD-card protections (journal, `/tmp` and swap in RAM) are applied only when the system runs from an SD card or eMMC; on an SSD or NVMe disk they are left out. Boards with a hardware watchdog get it switched on from the next reboot when it is off (a hung board restarts after 60 s; one systemd already runs is left as it is; not on x86-64 PCs; remove `/etc/systemd/system.conf.d/tapkvm-watchdog.conf` to turn it off). The installer stops early when systemd isn't running (a chroot, a container, WSL1).
+It installs GStreamer and the other tools with the package names of the distribution. It also installs board extras where the OS supplies them: Rockchip MPP (Radxa, Orange Pi 5), NXP i.MX VPU plugins, VA-API drivers on x86.
 
-It's safe to run again: it only adds what's missing and backs up changed files as `*.tapkvm-bak`.
+If the distribution does not have a package, the installer skips it with a note. The install stops only if the essentials (`gst-launch-1.0`, `v4l2-ctl`, `nmcli`, `iw`) are missing. On other boards, the installer skips the Raspberry Pi steps (config.txt overlays, GPU memory). It also unblocks Wi-Fi at every boot and turns on SSH.
 
-**What this system provides (D136):** `tapkvm-server os runtime` prints whether systemd, NetworkManager, GNU tar and SELinux/AppArmor (with `restorecon`) are there, and names what is missing; the matching jobs (services and updates, Wi-Fi and the hotspot, backups) are refused with that sentence on systems without them.
+`scripts/test-distros.sh` checks the package step, the unit tests and the packages in a clean container of every supported distribution. The list is in `scripts/lib/distro-images.txt` (see also docs/TESTING.md).
 
-**Factory reset (D135):** `sudo systemctl stop tapkvm-server && sudo tapkvm-server factory-reset --yes && sudo tapkvm-server init` deletes the database, the keys and the TPM/clock bindings (backups stay) and makes a new admin account.
+**On other systems (D134):**
+- Fedora and Enterprise Linux run firewalld (Ubuntu can run ufw). The installer opens the port of the admin page there, so you can reach it.
+- Arch gets a full upgrade with the packages, because Arch does not support partial upgrades.
+- The installer refuses openSUSE (not supported from 1.0.15, D145).
+- The installer applies the SD-card protections (journal, `/tmp` and swap in RAM) only when the system runs from an SD card or eMMC. On an SSD or NVMe disk, it does not apply them.
+- On boards with a hardware watchdog that is off, the installer turns it on from the next reboot. A board that hangs then restarts after 60 s. If systemd already runs a watchdog, the installer does not change it. This does not apply to x86-64 PCs. To turn it off, remove `/etc/systemd/system.conf.d/tapkvm-watchdog.conf`.
+- The installer stops early when systemd is not running (a chroot, a container, WSL1).
 
-**Removing TapKVM:** `sudo ./scripts/uninstall.sh` removes the programs, services and system settings TapKVM added and keeps the data (database, audit trail, settings); `--purge` deletes those too. Installed from a `.deb`/`.rpm`: `sudo apt remove tapkvm-server` / `sudo dnf remove tapkvm-server`. Take a backup first if the audit trail may be needed.
+You can safely run the installer again. It adds only what is missing, and it backs up changed files as `*.tapkvm-bak`.
 
-**Reboot** when asked (boot overlays, zram and tmpfs take effect then).
+**What this system supplies (D136):** `tapkvm-server os runtime` shows whether systemd, NetworkManager, GNU tar and SELinux/AppArmor (with `restorecon`) are there. It names what is missing. On systems without these parts, TapKVM refuses the related jobs (services and updates, Wi-Fi and the hotspot, backups) with that sentence.
+
+**Factory reset (D135):** `sudo systemctl stop tapkvm-server && sudo tapkvm-server factory-reset --yes && sudo tapkvm-server init` deletes the database, the keys and the TPM/clock bindings (backups stay). It then makes a new admin account.
+
+**Remove TapKVM:** `sudo ./scripts/uninstall.sh` removes the programs, services and system settings that TapKVM added. It keeps the data (database, audit trail, settings). `--purge` deletes the data too. If you installed from a `.deb`/`.rpm`: `sudo apt remove tapkvm-server` / `sudo dnf remove tapkvm-server`. If you can need the audit trail later, make a backup first.
+
+**Reboot** when the installer asks. The boot overlays, zram and tmpfs start to work after the reboot.
 
 ## 5. First sign-in
 
 ```bash
 sudo cat /root/tapkvm-admin-credentials.txt     # url, username (random, six characters), random password, TLS fingerprint
 ```
-1. Open `https://tapkvm.<your router's domain>` (the installer prints the exact name, e.g. `https://tapkvm.lan`; `sudo tapkvm-server name` prints it again), `https://tapkvm.local`, or `https://<ip>`. TapKVM takes the domain from what your router hands out; `.local` is the fallback when it hands out none (D70).
-2. Accept the one-time browser warning (self-signed certificate). Check that the fingerprint matches.
-3. Recommended right away (docs/SECURITY.md):
+1. Open `https://tapkvm.<your router's domain>`, `https://tapkvm.local`, or `https://<ip>`. The installer shows the exact name, e.g. `https://tapkvm.lan`.
+   - `sudo tapkvm-server name` shows the name again.
+   - TapKVM takes the domain from your router. If the router gives no domain, TapKVM uses `.local` (D70).
+2. Accept the one-time browser warning (self-signed certificate). Make sure that the fingerprint is the same.
+3. Do these steps immediately (recommended, see docs/SECURITY.md):
    1. **Settings → Security → Set up authenticator** (TOTP).
-   2. **System → Linux users & SSH**: add your public key for your user, then turn password login off.
-   3. **Settings → Network → Setup hotspot**: if you let the installer make a random password, read it with `sudo cat /etc/tapkvm/hotspot.psk` or set your own here. Re-running the installer (an update) keeps it.
+   2. **System → Linux users & SSH**: add your public key for your user, then turn off password login.
+   3. **Settings → Network → Setup hotspot**: if the installer made a random password, set your own here. To read the random password, use `sudo cat /etc/tapkvm/hotspot.psk`. When you run the installer again (an update), it keeps the password.
    4. **Clients & users → Add a client** for each computer that will run the client.
-   5. **System → Storage & backup → Backups**: make one, download it and keep it off the device.
+   5. **System → Storage & backup → Backups**: make a backup, download it and keep it off the device.
 
 **Audio (optional):**
-- Connect the C790's I2S pins to the Pi's PCM pins: **BCK → GPIO18 (pin 12), LRCK/WFS → GPIO19 (pin 35), SD/DATA → GPIO20 (pin 38), GND → GND**.
+- Connect the I2S pins of the C790 to the PCM pins of the Pi: **BCK → GPIO18 (pin 12), LRCK/WFS → GPIO19 (pin 35), SD/DATA → GPIO20 (pin 38), GND → GND**.
 - The gen-1 Zero W needs a soldered header (or soldered wires).
-- No restart is needed; audio appears within ~5 s (D1).
-- Check your board's silkscreen labels, since revisions differ.
+- No restart is necessary. Audio starts within ~5 s (D1).
+- Check the silkscreen labels of your board, because revisions are different.
 
 ## 6. No Wi-Fi yet? Use the setup hotspot
 
-If the Pi has no saved Wi-Fi, or can't reach one for **2 minutes**:
-1. It opens the hotspot **`TapKVM-Setup-XXXX`**, with the password you chose at install, the random one the installer showed (`sudo cat /etc/tapkvm/hotspot.psk`), or the one set later in Settings.
-2. Join it from a phone. The setup page opens automatically, or browse to `http://10.42.0.1`.
-3. Pick your network, enter its password, then press **Connect**. The hotspot closes while the Pi joins.
-   - If joining fails (wrong password or out of range), the hotspot comes back within about a minute and shows the error.
-4. While the hotspot is up and nobody is using it, the Pi retries the saved networks every 5 minutes.
+The Pi starts the setup hotspot if it has no saved Wi-Fi, or if it cannot reach one for **2 minutes**:
+1. The Pi opens the hotspot **`TapKVM-Setup-XXXX`**. Its password is one of these:
+   - the password that you chose at install
+   - the random password that the installer showed (`sudo cat /etc/tapkvm/hotspot.psk`)
+   - the password set later in Settings.
+2. Connect a phone to the hotspot. The setup page opens automatically. If it does not, go to `http://10.42.0.1`.
+3. Select your network, enter its password, then push **Connect**. The hotspot closes while the Pi connects.
+   - If the connection fails (wrong password or out of range), the hotspot comes back within about a minute and shows the error.
+4. While the hotspot is on and nobody uses it, the Pi tries the saved networks again every 5 minutes.
 
 ## 7. Check that it works
 
-From your PC (health over SSH plus a real 10-second viewer session; details in TESTING.md §4):
+From your PC (health over SSH plus a real 10-second viewer session, details in TESTING.md §4):
 
 ```bash
 scripts/pi-smoke.sh <user>@tapkvm.local
@@ -172,62 +196,80 @@ sudo tapkvm-server admin status          # running, input locked, video 1920x108
 vcgencmd get_throttled                # must be throttled=0x0
 journalctl -u tapkvm-server -e           # service log (kept in RAM)
 ```
-- Dashboard → **HDMI input** should say *Signal locked*.
+- Dashboard → **HDMI input** must show *Signal locked*.
 - **Live preview** shows the picture.
-- If the input stays *No signal*, read the **Diagnosis** line (no signal / unsupported mode / probably HDCP) and see docs/OPERATIONS.md § Troubleshooting.
-- No yellow **clock** banner: the clock is synchronised (setup enables `systemd-timesyncd`; it needs UDP port 123 to the internet or a local NTP server).
-- Settings → Security → Security: set up the authenticator and **store the 10 recovery codes**.
+- If the input stays *No signal*, read the **Diagnosis** line (no signal / unsupported mode / probably HDCP). Then see docs/OPERATIONS.md § Fault isolation.
+- No yellow **clock** banner: the clock is synchronised. Setup turns on `systemd-timesyncd`. It needs UDP port 123 to the internet or to a local NTP server.
+- Settings → Security → Security: set up the authenticator and **keep the 10 recovery codes**.
 
 ## 8. Clients
 
-Install the client on each computer that should show the box ([CLIENT.md](CLIENT.md#install)): Windows, macOS, or Linux with a desktop (Debian 12 or newer, also a Raspberry Pi 3B and up). Then, in its window:
+Install the client on each computer that must show the box ([CLIENT.md](CLIENT.md#install)). It runs on Windows, macOS, or Linux with a desktop (Debian 12 or newer, also a Raspberry Pi 3B and up). Then, in its window:
 
-1. Pick the box under *On this network*, or type its address under *Add by address*, and press **Add…**.
-2. Compare the certificate's fingerprint with the one on the box's dashboard, then accept it.
-3. Sign in with a user name and password, or tick *Use a 6-digit pairing code from the admin* and enter the code from **Clients & users → Add a client** (valid 10 minutes).
+1. Select the box under *On this network*, or type its address under *Add by address*. Then push **Add…**.
+2. Compare the fingerprint of the certificate with the one on the dashboard of the box, then accept it.
+3. Sign in with a user name and password. Or tick *Use a 6-digit pairing code from the admin*. Then enter the code from **Clients & users → Add a client** (valid 10 minutes).
 
-For a screen that only shows the box (a TV on a Pi 3B or newer with a desktop), turn on **Preferences → Full screen at login** ([CLIENT.md](CLIENT.md#full-screen-at-login-kiosk)). A Pi Zero W or Pi 1 can't run the client; 1.0.15 removed the TV box service for boards without a desktop.
+For a screen that only shows the box (a TV on a Pi 3B or newer with a desktop), turn on **Preferences → Full screen at login** ([CLIENT.md](CLIENT.md#full-screen-at-login-kiosk)). A Pi Zero W or Pi 1 cannot run the client. 1.0.15 removed the TV box service for boards without a desktop.
 
 ## 9. Optional: a USB drive for backups and recordings
 
-Scheduled backups and recordings are best kept off the system disk. Recordings on a system disk that is an SD card, eMMC or of unknown kind are allowed only after an admin accepts the wear risk; the answer is remembered per folder and can be reset under Settings → Security → *Accepted risks*. (On a Pi Zero set up as remote keyboard/mouse, §10, the USB port is taken: use a network share or skip this.) Plug in a USB stick: System → Storage & backup → *USB drives* lists it, and *Use* mounts it for TapKVM (D97); recordings and backups then pick that location plus a sub-folder. Or mount it by hand so the `tapkvm` user can write:
+Keep scheduled backups and recordings off the system disk if possible. The system disk can be an SD card, eMMC or of an unknown kind. On such a disk, recordings are allowed only after an admin accepts the wear risk. TapKVM keeps the answer for each folder. You can reset it under Settings → Security → *Accepted risks*.
+
+On a Pi Zero set up as remote keyboard/mouse (§10), the USB port is in use. Use a network share there, or skip this step.
+
+Connect a USB stick. System → Storage & backup → *USB drives* shows it, and *Use* mounts it for TapKVM (D97). Recordings and backups then use that location plus a sub-folder. You can also mount it by hand, so that the `tapkvm` user can write to it:
 ```bash
 sudo mkdir -p /media/usb
 # FAT/exFAT stick:
 echo 'UUID=<uuid-from-blkid>  /media/usb  exfat  defaults,nofail,uid=tapkvm,gid=tapkvm,umask=007  0  0' | sudo tee -a /etc/fstab
 sudo mount /media/usb
 ```
-Then: System → Storage & backup → *Backups* → *Schedule* (e.g. `/media/usb/tapkvm-backups`, weekly, keep 8) and System → Storage & backup → *Recordings* (e.g. `/media/usb/recordings`). `nofail` lets the Pi boot without the stick; TapKVM reports a missing drive in the log and on the dashboard.
+Then set System → Storage & backup → *Backups* → *Schedule* (e.g. `/media/usb/tapkvm-backups`, weekly, keep 8). Also set System → Storage & backup → *Recordings* (e.g. `/media/usb/recordings`). With `nofail`, the Pi can start without the stick. TapKVM reports a missing drive in the log and on the dashboard.
 
 ## 10. Optional: control the HDMI source with keyboard and mouse (Pi Zero)
 
-On a Pi Zero / Zero W / Zero 2 W, anyone with the *remote control* permission (`kvm.control`, D49) can click and type on the **Live preview** and the HDMI source (for example a DVR's on-screen menu) receives it as if a USB keyboard and mouse were plugged in. Boards without a USB device-mode port use an external adapter instead (CH9329, a Pico or an Arduino bridge; D72, docs/HARDWARE.md). Decision D44.
+On a Pi Zero / Zero W / Zero 2 W, a person with the *remote control* permission (`kvm.control`, D49) can click and type on the **Live preview**. The HDMI source (for example the on-screen menu of a DVR) gets the input as if a USB keyboard and mouse were connected. Boards without a USB device-mode port use an external adapter instead (CH9329, a Pico or an Arduino bridge, D72, docs/HARDWARE.md). Decision D44.
 
-**Wiring: choose one:**
+**Connection: choose one:**
 
-*A. One cable (no power supply needed):* connect the Zero's micro-USB port labelled **USB** to a USB-A port on the DVR with a **micro-USB to USB-A data cable** (a plain phone cable; "charge-only" cables won't work), and leave **PWR IN** empty. The DVR's port powers the Pi and receives the keyboard/mouse. Then set *Settings → Remote control → Remote control (keyboard/mouse) → Power for the board → From this USB cable only* (asks the DVR for 500 mA). A Zero W with the C790 needs roughly 300–450 mA, which most DVR ports give; check that the dashboard shows no **undervoltage** (or run `scripts/pi-smoke.sh`). The Pi restarts whenever the DVR does; TapKVM is built for that (database saved and verified, clock corrected after boot).
+*A. One cable (no power supply necessary):*
+- Connect the micro-USB port of the Zero with the label **USB** to a USB-A port on the DVR. Use a **micro-USB to USB-A data cable** (a plain phone cable). "Charge-only" cables do not work.
+- Leave **PWR IN** empty. The port of the DVR supplies power to the Pi and gets the keyboard/mouse input.
+- Then set *Settings → Remote control → Remote control (keyboard/mouse) → Power for the board → From this USB cable only*. This asks the DVR for 500 mA.
+- A Zero W with the C790 needs about 300–450 mA, and most DVR ports supply this. Make sure that the dashboard shows no **undervoltage** (or run `scripts/pi-smoke.sh`).
+- The Pi restarts each time the DVR restarts. TapKVM is designed for this (it saves and verifies the database, and it corrects the clock after boot).
 
-*B. Separate power:* power the Zero from **PWR IN** as usual and connect the **USB** port to the DVR as above. Both micro-USB ports share the Pi's 5 V line, so the Pi's supply also feeds the DVR's port. If the Pi or the DVR behaves oddly (the Pi stays on with its own power off, or the DVR's USB port shuts down), use a "USB power blocker" / "data only" adapter, or tape over the 5 V pin.
+*B. Separate power:* supply power to the Zero through **PWR IN** as usual, and connect the **USB** port to the DVR as above. Both micro-USB ports share the 5 V line of the Pi, so the power supply of the Pi also supplies the DVR port. The Pi can stay on with its own power off, or the USB port of the DVR can shut down. If such problems occur, use a "USB power blocker" / "data only" adapter, or put tape over the 5 V pin.
 
-**Plugged into a computer or a USB hub (for example a MacBook through a USB-C hub) with PWR IN also connected:** cut the 5 V line on the data cable. Otherwise the Pi's charger and the hub feed each other, and every dip on the hub (the computer sleeping, re-plugging) wobbles the Pi's 5 V. The Wi-Fi chip is the first thing to hang: the Pi keeps running but drops off the network, often without an undervoltage warning. Use a "USB power blocker" adapter, or put a small piece of Kapton or electrical tape over the **VBUS** pin of the cable's USB-A plug: hold the plug with the contacts facing you and the plastic tongue below, VBUS is the pin on the far left. Data keeps working; the Pi's USB mode doesn't need that line.
+**Connected to a computer or a USB hub, with PWR IN also connected:** an example is a MacBook through a USB-C hub. In this case, cut the 5 V line on the data cable.
+- If you do not, the charger of the Pi and the hub supply power to each other. Each voltage drop on the hub (the computer sleeps, a device is connected again) changes the 5 V of the Pi.
+- The Wi-Fi chip hangs first. The Pi continues to run, but it goes off the network, often without an undervoltage warning.
+- Use a "USB power blocker" adapter. Or put a small piece of Kapton or electrical tape over the **VBUS** pin of the USB-A plug of the cable. Hold the plug with the contacts toward you and the plastic tongue below. VBUS is the pin on the far left.
+- Data continues to work. The USB mode of the Pi does not need that line.
 
-**Keyboard/mouse keeps disconnecting?** Keep *USB speed* at **Full speed** (default; USB 1.1 like a real keyboard, far more tolerant of cables than high speed), use a short cable without adapters or hubs, and check for undervoltage.
+**Does the keyboard/mouse disconnect frequently?** Keep *USB speed* at **Full speed** (the default). This is USB 1.1, as on a real keyboard, and it accepts bad cables much better than high speed. Use a short cable without adapters or hubs, and check for undervoltage.
 
-**Other boards:** the Pi 4 does this on its USB-C port (with a power/data splitter); other boards on their USB OTG port in peripheral mode. See [HARDWARE.md § Remote keyboard/mouse on any board](HARDWARE.md).
+**Other boards:** the Pi 4 does this on its USB-C port (with a power/data splitter). Other boards do it on their USB OTG port in peripheral mode. See [HARDWARE.md § Remote keyboard/mouse on any board](HARDWARE.md).
 
-**Turn it on:** Settings → Remote control → **Remote control (keyboard/mouse)** → *Enable remote keyboard/mouse* → Save (needs elevation). The card shows **ready** once the DVR has detected the keyboard/mouse; "USB cable to the HDMI source not connected" means it hasn't (check the cable, and that it's in the **USB** port, not PWR IN).
+**Turn it on:** Settings → Remote control → **Remote control (keyboard/mouse)** → *Enable remote keyboard/mouse* → Save (needs elevation). When the DVR has detected the keyboard/mouse, the card shows **ready**. "USB cable to the HDMI source not connected" means that the DVR has not detected it. Check the cable, and check that it is in the **USB** port, not PWR IN.
 
-**Use it:** Live preview → *Start preview* → **Take control**. Your mouse and keyboard on the picture now go to the DVR. Click **Release control** when done.
-- **Drag** works like a real mouse: hold the button and move (for example to draw the DVR's unlock pattern). The whole path is sent, even if you move fast.
-- **Phone or tablet:** tap = click, touch and move = drag (draw the pattern with your finger), hold still for about half a second = right-click (opens the DVR's menu). The page doesn't scroll while you're in control. Below the picture there's a box to **type text** into the DVR (for example a password; it uses US keyboard layout) and buttons for Enter, Esc, Backspace, Tab and the arrows.
-- **Desktop app:** click **🖱 Take control** in the player's toolbar; mouse, drag, wheel and keyboard on the picture go to the DVR (the app's own shortcuts like F and M are off meanwhile). **Ctrl+Alt+R** or **Release control** gives it back.
+**Use it:** Live preview → *Start preview* → **Take control**. Your mouse and keyboard on the picture now go to the DVR. When you are done, click **Release control**.
+- **Drag** works as on a real mouse: hold the button and move (for example, to draw the unlock pattern of the DVR). TapKVM sends the full path, also when you move fast.
+- **Phone or tablet:**
+  - Tap = click. Touch and move = drag (draw the pattern with your finger). Hold still for about half a second = right-click (opens the menu of the DVR).
+  - The page does not scroll while you are in control.
+  - Below the picture, there is a field to **type text** into the DVR (for example, a password). It uses the US keyboard layout. There are also buttons for Enter, Esc, Backspace, Tab and the arrows.
+- **Desktop app:** click **🖱 Take control** in the toolbar of the player. Mouse, drag, wheel and keyboard on the picture go to the DVR. During this time, the shortcuts of the app (such as F and M) are off. **Ctrl+Alt+R** or **Release control** gives back control.
 
-One admin controls at a time; another admin sees who controls and can take over. Control ends by itself after 10 minutes without input, and keys are released when you switch tabs or windows.
+One admin controls at a time. Another admin sees who controls, and can take control. Control stops automatically after 10 minutes without input. TapKVM releases the keys when you change tabs or windows.
 
-**Mouse type:** *Absolute* is the default (D98): the pointer lands exactly where you click. *Relative* acts like an ordinary USB mouse, the same kind as the receiver of a wireless keyboard/mouse set, so it works on nearly every DVR. When you take control, the pointer is first pushed into the top-left corner and then moved from there. If clicks land short of or past where you click, adjust *pixels per mouse step* (e.g. 2 if the pointer moves only halfway). If it drifts, for example after someone used the DVR's own mouse, click **Re-home pointer**. *Absolute* puts the pointer exactly where you click with no drift, but only if the DVR supports that kind of pointer: try it, and switch back if the pointer doesn't move.
+**Mouse type:** *Absolute* is the default (D98). The pointer goes to the exact point where you click, with no drift. But this works only if the DVR supports that kind of pointer. Try it, and change back if the pointer does not move.
+
+*Relative* acts as an ordinary USB mouse, the same kind as the receiver of a wireless keyboard/mouse set. Thus it works on almost every DVR. When you take control, TapKVM first pushes the pointer into the top-left corner and then moves it from there. If clicks go short of or past the point where you click, adjust *pixels per mouse step*. For example, set 2 if the pointer moves only halfway. If the pointer drifts, for example after someone used the own mouse of the DVR, click **Re-home pointer**.
 
 **Check on the Pi:**
 ```bash
 ls -l /dev/hidg0 /dev/hidg1; cat /sys/class/udc/*/state
 ```
-`configured` means the DVR has detected it; `not attached` means no cable or the DVR's USB port is off.
+`configured` means that the DVR has detected it. `not attached` means that there is no cable, or that the USB port of the DVR is off.

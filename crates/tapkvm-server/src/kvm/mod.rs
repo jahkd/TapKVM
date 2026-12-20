@@ -317,7 +317,7 @@ impl Kvm {
         let (tx, rx) = channel();
         let res = match self.sender(app) {
             Some(s) if s.send(Report::Probe(tx)).is_ok() => {
-                rx.recv_timeout(Duration::from_secs(3)).unwrap_or_else(|_| Err("the keyboard/mouse writer is busy; try again".into()))
+                rx.recv_timeout(Duration::from_secs(3)).unwrap_or_else(|_| Err("the keyboard/mouse writer is busy. Try again".into()))
             }
             _ => Err("the keyboard/mouse writer is not running".into()),
         };
@@ -358,16 +358,16 @@ impl Kvm {
             // A probe that got no answer is only a note: many adapters are
             // wired one way (board TX → adapter RX) and still work.
             let note = self.last_error.lock().unwrap().clone().or_else(|| match &*self.adapter_info.lock().unwrap() {
-                Some(Ok((_, false))) => {
-                    Some("the adapter answers, but the HDMI source hasn't recognised it (USB cable from the adapter to the source?)".into())
-                }
+                Some(Ok((_, false))) => Some(
+                    "the adapter answers, but the HDMI source has not recognised it (USB cable from the adapter to the source?)".into(),
+                ),
                 Some(Err(e)) => Some(e.clone()),
                 _ => None,
             });
             return (true, note);
         }
         if !std::path::Path::new(&app.cfg.kvm.keyboard_dev).exists() || !std::path::Path::new(&app.cfg.kvm.mouse_dev).exists() {
-            return (false, Some("USB keyboard/mouse gadget not set up (needs a USB device-mode port: a Pi Zero's data port or another board's OTG port. Without one, use an external adapter: Settings → Remote control; see docs/HARDWARE.md)".into()));
+            return (false, Some("USB keyboard/mouse gadget not set up. It needs a USB device-mode port (a Pi Zero's data port or another board's OTG port). Without one, use an external adapter (Settings → Remote control, docs/HARDWARE.md)".into()));
         }
         let note = match usb_state().as_deref() {
             Some("configured") | None => self.last_error.lock().unwrap().clone(),
@@ -578,7 +578,7 @@ pub async fn apply_gadget(app: &App) -> Result<serde_json::Value, String> {
         return if s.adapter.is_serial() {
             Ok(serde_json::Value::Null)
         } else {
-            Err("the system helper (tapkvm-netd) is not running, so the USB gadget can't be set up".into())
+            Err("the system helper (tapkvm-netd) is not running, so the USB gadget cannot be set up".into())
         };
     }
     let r = app
@@ -631,11 +631,11 @@ pub fn media_json(app: &App) -> serde_json::Value {
     let note = if !s.media {
         Some("virtual media is turned off (Settings → Remote control)")
     } else if s.adapter.is_serial() {
-        Some("virtual media needs this board's own USB device port; an external keyboard/mouse adapter can't do it")
+        Some("virtual media needs this board's own USB device port. An external keyboard/mouse adapter cannot do it")
     } else if !s.enabled {
         Some("remote keyboard/mouse is off: the virtual drive is part of the same USB device")
     } else if !drive {
-        Some("the USB device has no drive (no USB device port on this board, or the system helper isn't running)")
+        Some("the USB device has no drive (no USB device port on this board, or the system helper is not running)")
     } else {
         None
     };
@@ -695,7 +695,7 @@ pub fn handle(app: &Arc<App>, viewer: u64, user: &str, allowed: bool, ip: &str, 
     if !allowed {
         return matches!(msg, Control::KvmTake).then(|| Control::KvmState {
             available: false,
-            note: Some("you don't have the remote-control permission".into()),
+            note: Some("you do not have the remote-control permission".into()),
             controller: None,
             you: false,
             mode: KvmSettings::load(app).mode.as_str().into(),
@@ -751,7 +751,7 @@ pub fn usb_note(state: &str) -> String {
              If it is, unplug and replug it, or restart the source: some sources switch the port off after this device restarts"
                 .into()
         }
-        "suspended" => "the HDMI source has put its USB port to sleep; it wakes when the source does".into(),
+        "suspended" => "the HDMI source has put its USB port to sleep. The port wakes when the source does".into(),
         s => format!("the HDMI source is still setting up the USB keyboard/mouse ({s})"),
     }
 }

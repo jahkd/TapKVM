@@ -210,7 +210,7 @@ pub fn media_set(gadget_dir: &Path, image: Option<&Path>, cdrom: bool, read_only
     if std::fs::write(lun.join("file"), b"\n").is_err() {
         // The source locked the tray (it has the medium mounted): pull it anyway.
         std::fs::write(lun.join("forced_eject"), b"1\n")
-            .map_err(|e| anyhow::anyhow!("the source is using the medium and it can't be ejected: {e}"))?;
+            .map_err(|e| anyhow::anyhow!("the source is using the medium and it cannot be ejected: {e}"))?;
     }
     let Some(image) = image else { return Ok(()) };
     // A CD-ROM is read-only by nature.

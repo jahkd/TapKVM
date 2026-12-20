@@ -168,7 +168,7 @@ pub fn reasons(hw: &Hardware) -> Vec<String> {
     if hw.disk.wears() {
         r.push(format!("system on {}: the database is saved every 10 minutes to spare it", hw.disk.label()));
         if !hw.small_ram() {
-            r.push("enough memory: the system log stays in RAM (lost at reboot; TapKVM's own logs are saved either way)".into());
+            r.push("enough memory: the system log stays in RAM (lost at reboot, but TapKVM's own logs are saved either way)".into());
         }
     } else {
         r.push(format!("system on {}: saved every 5 minutes, system log on disk", hw.disk.label()));
@@ -196,7 +196,7 @@ pub fn check_at_start(db: &crate::db::Db) {
     let before = db.setting("hw.last").ok().flatten();
     if before.as_deref() != Some(now.as_str()) {
         let what = match &before {
-            Some(b) => format!("was: {b}; now: {now}"),
+            Some(b) => format!("was: {b}, now: {now}"),
             None => format!("first seen: {now}"),
         };
         let _ = db.audit("system", "", "hardware.detected", &what, "ok");

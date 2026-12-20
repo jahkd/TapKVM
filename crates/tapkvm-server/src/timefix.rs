@@ -250,7 +250,7 @@ pub fn auto_target_ok(app: &App, target_ms: i64, totp_verified: bool) -> Result<
 /// `ip`: the requesting address for the audit trail ("-" for automatic corrections).
 pub async fn apply(app: &App, target_ms: i64, source: &str, actor: &str, ip: &str, trusted: bool) -> Result<i64, String> {
     if app.clock.kernel_synced() == Some(true) {
-        return Err("the clock is synchronised by NTP; nothing to correct".into());
+        return Err("the clock is synchronised by NTP. Nothing to correct".into());
     }
     let r = app.netd.request(&NetdRequest::SetClock { unix_ms: target_ms, source: source.into() }).await.map_err(|e| e.to_string())?;
     if !r.ok {
@@ -320,7 +320,7 @@ pub async fn apply_floor(app: &App) -> Option<Result<i64, String>> {
     }
     let r = apply(app, floor * 1000, "last known time", "system", "-", false).await;
     match &r {
-        Ok(d) => warn!("clock was behind the last known good time; moved forward {:.0} s", *d as f64 / 1000.0),
+        Ok(d) => warn!("clock was behind the last known good time, moved forward {:.0} s", *d as f64 / 1000.0),
         Err(e) => warn!("could not move the clock to the last known time: {e}"),
     }
     Some(r)
@@ -374,7 +374,7 @@ async fn ntp_sync_inner(app: &App, why: &str) -> NtpVia {
             if local { NtpVia::Local } else { NtpVia::Internet }
         }
         Ok(_) => {
-            warn!("NTP sync ({why}): no NTP server answered, internet or local (UDP 123 blocked?); trying HTTPS time");
+            warn!("NTP sync ({why}): no NTP server answered, internet or local (UDP 123 blocked?). Trying HTTPS time");
             NtpVia::None
         }
         Err(e) => {

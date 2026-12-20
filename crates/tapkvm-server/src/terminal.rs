@@ -115,7 +115,7 @@ pub async fn handle(sock: WebSocket, app: Arc<App>, addr: SocketAddr) {
     // A wrong or reused token is a sign-in failure: counted by the same
     // per-address limiter as the admin page, and recorded.
     if !app.login_ip.allowed(&ip) {
-        crate::ws_send::close(&mut tx, closed("too many attempts; try again later")).await;
+        crate::ws_send::close(&mut tx, closed("too many attempts. Try again later")).await;
         return;
     }
     let Some(s) = app.sessions.lookup(&token).filter(|s| s.kind == "term") else {
@@ -140,7 +140,7 @@ pub async fn handle(sock: WebSocket, app: Arc<App>, addr: SocketAddr) {
     };
     let Some(_slot) = Slot::take() else {
         crate::api::audit(&app, &s.username, &ip, "terminal.open", &linux, &format!("failed: {MAX_OPEN} terminals already open"));
-        crate::ws_send::close(&mut tx, closed(&format!("{MAX_OPEN} terminals are already open; close one first"))).await;
+        crate::ws_send::close(&mut tx, closed(&format!("{MAX_OPEN} terminals are already open. Close one first"))).await;
         return;
     };
     let pty = match app.netd.terminal(&linux, cols, rows).await {

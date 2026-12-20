@@ -93,7 +93,7 @@ pub fn target_of(entry: &str, data_dir: &Path, identity_backup: bool) -> Option<
 /// layout of the restored file stay.
 pub fn merge_config(restored: &str, current: &str) -> anyhow::Result<String> {
     use toml_edit::{DocumentMut, Item, Table};
-    let mut out: DocumentMut = restored.parse().context("the backup's config.toml doesn't parse")?;
+    let mut out: DocumentMut = restored.parse().context("the backup's config.toml does not parse")?;
     let cur: DocumentMut = current.parse().unwrap_or_default();
     for (table, key) in HOST_KEYS {
         let mine = cur.get(table).and_then(|t| t.get(key)).cloned();
@@ -296,14 +296,14 @@ pub(crate) async fn prepare_in(
     let here = crate::board::current().id.clone();
     if let Some(h) = &header {
         if !h.board.is_empty() && h.board != here {
-            warnings.push(format!("made on a different board ({}); this one is {here}", h.board));
+            warnings.push(format!("made on a different board ({}). This board is {here}.", h.board));
         }
         if !h.os.is_empty() && crate::distro::current().is_some_and(|o| o.id != h.os) {
             warnings.push(format!("made on another operating system ({})", h.os));
         }
     }
     if !profiles.is_empty() && !wifi_iface.is_empty() {
-        warnings.push(format!("{} Wi-Fi profile(s) will attach to any Wi-Fi interface; the hotspot uses {wifi_iface}", profiles.len()));
+        warnings.push(format!("{} Wi-Fi profile(s) attach to any Wi-Fi interface. The hotspot uses {wifi_iface}.", profiles.len()));
     }
     let report = json!({
         "version": version, "created": header.as_ref().map(|h| h.created), "kind": header.as_ref().map(|h| h.kind.clone()),
@@ -359,8 +359,8 @@ pub async fn apply(token: &str, identity: &str, data_dir: &Path, https_port: u16
     let st = staging(data_dir);
     let staged: Staged =
         serde_json::from_slice(&std::fs::read(st.join("staged.json")).map_err(|_| anyhow::anyhow!("no restore is prepared"))?)?;
-    anyhow::ensure!(staged.token == token, "this restore was prepared again since; check it once more");
-    anyhow::ensure!(crate::db::unix_now() - staged.created < 3600, "this restore was prepared over an hour ago; prepare it again");
+    anyhow::ensure!(staged.token == token, "this restore was prepared again after this check. Check it once more.");
+    anyhow::ensure!(crate::db::unix_now() - staged.created < 3600, "this restore was prepared over an hour ago. Prepare it again.");
     let (d, id, w) = (data_dir.to_path_buf(), identity.to_string(), wifi_iface.to_string());
     crate::netd::nm::spawn(async move {
         tokio::time::sleep(Duration::from_secs(1)).await;
@@ -494,7 +494,7 @@ async fn apply_now(target: &Target, data_dir: &Path, identity: &str, https_port:
         }
         marker("applied", None);
         run("systemctl", &["start", "tapkvm-server"], 30).await?;
-        anyhow::ensure!(answering(https_port, target.wait_s).await, "the service didn't come back within {} s", target.wait_s);
+        anyhow::ensure!(answering(https_port, target.wait_s).await, "the service did not come back within {} s", target.wait_s);
         Ok(())
     }
     .await;
@@ -905,7 +905,7 @@ mod flow_tests {
         assert_eq!(r["kept_settings"], json!([{ "key": "video.device", "backup": "\"/dev/video0\"", "kept": "\"/dev/video2\"" }]), "{r}");
         let warnings: Vec<&str> = r["warnings"].as_array().unwrap().iter().map(|w| w.as_str().unwrap()).collect();
         assert!(warnings.iter().any(|w| w.starts_with("made on a different board (some-other-board)")), "{warnings:?}");
-        assert!(warnings.iter().any(|w| w.contains("1 Wi-Fi profile(s) will attach to any Wi-Fi interface; the hotspot uses wlp2s0")));
+        assert!(warnings.iter().any(|w| w.contains("1 Wi-Fi profile(s) attach to any Wi-Fi interface. The hotspot uses wlp2s0")));
         if crate::distro::current().is_some() {
             assert!(warnings.contains(&"made on another operating system (plan9)"), "{warnings:?}");
         }
@@ -976,7 +976,7 @@ mod flow_tests {
             std::fs::write(st.join("staged.json"), serde_json::to_vec(&s).unwrap()).unwrap();
         };
         write(crate::db::unix_now());
-        assert!(apply("other", "keep", &data, 1, "wlan0").await.unwrap_err().to_string().contains("prepared again since"));
+        assert!(apply("other", "keep", &data, 1, "wlan0").await.unwrap_err().to_string().contains("prepared again after this check"));
         assert!(apply("tok", "everything", &data, 1, "wlan0").await.unwrap_err().to_string().contains("identity must be"));
         write(crate::db::unix_now() - 4000);
         assert!(apply("tok", "keep", &data, 1, "wlan0").await.unwrap_err().to_string().contains("over an hour ago"));
@@ -1071,7 +1071,7 @@ mod flow_tests {
         let s = Script::new(&[("", Ok(""))]);
         let t = Target { root, wait_s: 0, accounts: Some(vec![]) };
         let e = crate::netd::nm::with_runner(s, apply_now(&t, &data, "keep", 1, "wlan0")).await.unwrap_err().to_string();
-        assert_eq!(e, "the service didn't come back within 0 s");
+        assert_eq!(e, "the service did not come back within 0 s");
         assert_eq!(std::fs::read(data.join("tapkvm.db")).unwrap(), b"OLD DB");
     }
 }

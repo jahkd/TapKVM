@@ -24,6 +24,12 @@ import android.os.HandlerThread;
 import android.provider.MediaStore;
 import android.util.Log;
 import android.util.Size;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.inputmethod.BaseInputConnection;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputConnection;
+import android.view.inputmethod.InputMethodManager;
 import java.nio.ByteBuffer;
 import java.util.Collections;
 
@@ -60,6 +66,8 @@ public class TapKvmActivity extends NativeActivity {
     static native void nativePicture(int[] argb, int width, int height);
     /** The camera can't be used: 1 access refused, 2 it failed (detail says why). */
     static native void nativeCamera(int state, String detail);
+    /** Text that the keyboard sent in one piece (its clipboard key, a suggestion, voice typing). */
+    static native void nativeText(String text);
 
     private HandlerThread cameraThread;
     private Handler cameraHandler;
@@ -72,9 +80,65 @@ public class TapKvmActivity extends NativeActivity {
     /** The scanner is open (it may be paused while the app is in the background). */
     private volatile boolean wantCamera;
 
+    /**
+     * The view the keyboard types into. NativeActivity's own view gives the keyboard
+     * no input connection. Without one, a keyboard drops text that it sends in one
+     * piece: a clip from its clipboard, a suggestion, voice typing. This view gives
+     * it a plain connection (TYPE_NULL, no editor). Single keys still come as key
+     * events through NativeActivity's input queue. Text in one piece comes to
+     * commitText, which gives it to the app. This works with any keyboard.
+     */
+    static final class ImeTarget extends View {
+        ImeTarget(android.content.Context c) {
+            super(c);
+            setFocusable(true);
+            setFocusableInTouchMode(true);
+        }
+
+        @Override
+        public boolean onCheckIsTextEditor() {
+            return true;
+        }
+
+        @Override
+        public InputConnection onCreateInputConnection(EditorInfo out) {
+            out.inputType = android.text.InputType.TYPE_NULL;
+            out.imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN | EditorInfo.IME_FLAG_NO_EXTRACT_UI;
+            return new BaseInputConnection(this, false) {
+                @Override
+                public boolean commitText(CharSequence text, int newCursorPosition) {
+                    if (text != null && text.length() > 0) {
+                        nativeText(text.toString());
+                    }
+                    return true;
+                }
+            };
+        }
+    }
+
+    private ImeTarget imeTarget;
+
+    /** Show or hide the keyboard (a text field in the app has focus or not). */
+    public void setIme(boolean show) {
+        runOnUiThread(() -> {
+            InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+            if (imm == null || imeTarget == null) {
+                return;
+            }
+            if (show) {
+                imeTarget.requestFocus();
+                imm.showSoftInput(imeTarget, 0);
+            } else {
+                imm.hideSoftInputFromWindow(imeTarget.getWindowToken(), 0);
+            }
+        });
+    }
+
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        imeTarget = new ImeTarget(this);
+        addContentView(imeTarget, new ViewGroup.LayoutParams(1, 1));
         // Android 15 draws apps targeting SDK 35+ edge to edge, and NativeActivity's
         // content rect then includes the status bar: pass the real insets on.
         getWindow().getDecorView().setOnApplyWindowInsetsListener((v, in) -> {
@@ -124,7 +188,15 @@ public class TapKvmActivity extends NativeActivity {
         return (javax.crypto.SecretKey) ks.getKey(TOKEN_KEY, null);
     }
 
-    /** The clipboard's text as UTF-8 (empty when it holds none), for the app's Paste button. */
+    /** Put text (UTF-8) on the clipboard: Copy and Cut in the hold menu of a text field. */
+    public void setClipText(byte[] utf8) {
+        android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+        if (cm != null) {
+            cm.setPrimaryClip(android.content.ClipData.newPlainText("TapKVM", new String(utf8, java.nio.charset.StandardCharsets.UTF_8)));
+        }
+    }
+
+    /** The clipboard's text as UTF-8 (empty when it holds none), for Paste in the hold menu. */
     public byte[] clipText() {
         android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
         if (cm == null || !cm.hasPrimaryClip()) {

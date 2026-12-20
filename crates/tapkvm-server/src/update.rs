@@ -218,7 +218,7 @@ pub fn stage(pkg: &Path, allow_downgrade: bool) -> Result<PathBuf> {
     let m = opened.manifest.clone();
     ensure!(
         package_fits(&m.target, std::env::consts::ARCH, &crate::board::machine()),
-        "this package is for {} ({}); this device is {} ({})",
+        "this package is for {} ({}), but this device is {} ({})",
         target_arch(&m.target),
         m.target,
         std::env::consts::ARCH,
@@ -333,7 +333,7 @@ fn start_job(mode: &str, new: &Path, old: &Path, db: &Path) -> Result<State> {
     let driver = if mode == "apply" { new } else { old };
     let script = driver.join("src/scripts/update-apply.sh");
     let script = if script.is_file() { script } else { new.join("src/scripts/update-apply.sh") };
-    ensure!(script.is_file(), "no update-apply.sh in {} (packages before D89 can't be applied this way)", driver.display());
+    ensure!(script.is_file(), "no update-apply.sh in {} (packages before D89 cannot be applied this way)", driver.display());
     let s_ = |p: &Path| p.to_string_lossy().into_owned();
     let (unit, script, new_s, old_s, log_s, db_s, st) =
         (format!("--unit=tapkvm-update-{t}"), s_(&script), s_(new), s_(old), s_(&log), s_(db), s_(&state_path()));
@@ -380,7 +380,7 @@ pub fn begin(to: &Path, db_copy: &Path, db: &Path) -> Result<State> {
 /// Go back to the previous release, with the database as it was when we left it.
 pub fn rollback(db: &Path) -> Result<State> {
     if let Some(s) = read_state() {
-        ensure!(!s.running(), "an update is running; wait for it to finish");
+        ensure!(!s.running(), "an update is running. Wait for it to finish");
     }
     let cur = link("current").context("no release is recorded as installed")?;
     let prev = link("previous").context("there is no previous release to go back to")?;

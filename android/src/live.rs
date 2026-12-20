@@ -441,7 +441,7 @@ pub fn start(address: &str, fp: &str, tunnel: Option<String>, token: String, rep
                         }
                         attempt += 1;
                         let wait = retry_in(attempt);
-                        log::info!("tapkvm-android: stream lost ({e}); trying again in {}s", wait.as_secs());
+                        log::info!("tapkvm-android: stream lost ({e}). Trying again in {}s", wait.as_secs());
                         {
                             let mut s = st.lock().unwrap();
                             s.state = format!("Connection lost ({e}): trying again in {} s", wait.as_secs());

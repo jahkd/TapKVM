@@ -13,10 +13,10 @@ Everything runs in containers for development, demos and tests (DECISIONS.md D36
 - `tapkvm:dev` (`docker/tapkvm.Dockerfile`): server + `tapkvm-test-client` (the tests' stream client, never released, D144) + GStreamer/SSH/tools for the server.
 - `tapkvm-client-gui:dev` (`docker/client-gui.Dockerfile`).
 - `tapkvm-dev:1.100.1` (build/test toolchain).
-- `tapkvm-cross:1.100.1-5` (cross builds; also checks that macOS compiles).
+- `tapkvm-cross:1.100.1-5` (cross builds, and a check that macOS compiles).
 - `tapkvm-rpm:el9` (`docker/rpm.Dockerfile`): Rocky Linux 9 with rpmbuild, for `scripts/package.sh rpm` (D91).
 
-All are pinned to Rust 1.100.1; the Debian-based ones to bookworm.
+All images are pinned to Rust 1.100.1. The Debian-based images are pinned to bookworm.
 
 ## Server
 
@@ -30,13 +30,13 @@ docker compose -f docker/compose.server.yml down          # add -v to delete dat
 ```
 - **Ports:** `TAPKVM_HTTPS_PORT` (default 8443) and `TAPKVM_HTTP_PORT` (8080).
 - **Config:** `docker/config.docker.toml`, with `video.backend = "test"` and `network.manage_wifi = false`.
-- **Fault injection:** add `--simulate-*` flags to the server `command`. They exist only in builds with the `dev-tools` feature (D142): the test image (`compose.test.yml`, tag `tapkvm:e2e`) has them, the server image (`compose.server.yml`) is a production build and refuses them.
+- **Fault injection:** add `--simulate-*` flags to the server `command`. These flags are only in builds with the `dev-tools` feature (D142). The test image (`compose.test.yml`, tag `tapkvm:e2e`) has them. The server image (`compose.server.yml`) is a production build and refuses them.
 
 **What differs from a Pi:**
 - No capture hardware: a moving test pattern and a test tone are used instead.
 - No Wi-Fi / NetworkManager, so the Wi-Fi pages report the helper as unmanaged.
 - Root-helper actions (SSH keys, Linux users, files, backup) act **inside the netd container**.
-- Server self-update and restore need systemd, so they can't be tested here; test them on a device (updates run as a systemd job, `scripts/update-apply.sh`).
+- Server self-update and restore need systemd, so you cannot test them here. Test them on a device (updates run as a systemd job, `scripts/update-apply.sh`).
 
 ## Test clients (load tests)
 
@@ -44,7 +44,7 @@ docker compose -f docker/compose.server.yml down          # add -v to delete dat
 TAPKVM_SERVER=host.docker.internal:8443 TAPKVM_USER=viewer1 TAPKVM_PASSWORD='…' \
   docker compose -f docker/compose.client-cli.yml up --build --scale client=3
 ```
-- Each container runs `tapkvm-test-client` (built with `cargo build -p tapkvm-client --features test-tools --bin tapkvm-test-client`; not the TapKVM app). It signs in (trusting on first use, or set `TAPKVM_FINGERPRINT`), records `TAPKVM_DURATION` seconds, and prints a JSON summary: frames, keyframes, input/audio state changes, disconnects.
+- Each container runs `tapkvm-test-client` (built with `cargo build -p tapkvm-client --features test-tools --bin tapkvm-test-client`, not the TapKVM app). It signs in (trusting on first use, or set `TAPKVM_FINGERPRINT`), records `TAPKVM_DURATION` seconds, and prints a JSON summary: frames, keyframes, input/audio state changes, disconnects.
 - You can use `TAPKVM_PAIR_CODE` instead of a user and password.
 
 ## GUI client

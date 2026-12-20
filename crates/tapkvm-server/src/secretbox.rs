@@ -133,7 +133,7 @@ pub fn open(uid: i64, stored: &str) -> Result<String> {
     let (nonce, ct) = b.split_at(12);
     let p = cipher()?
         .decrypt(Nonce::from_slice(nonce), Payload { msg: ct, aad: &uid.to_be_bytes() })
-        .map_err(|_| anyhow!("a stored secret can't be decrypted with this device's key (restored without its key?)"))?;
+        .map_err(|_| anyhow!("a stored secret cannot be decrypted with this device's key (restored without its key?)"))?;
     String::from_utf8(p).context("a stored secret is damaged")
 }
 

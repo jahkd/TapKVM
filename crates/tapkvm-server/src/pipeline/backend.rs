@@ -70,7 +70,7 @@ pub async fn detect_backend(cfg: &Config) -> Backend {
         let tc = || crate::v4l2::has_tc358743(std::path::Path::new("/sys/class/video4linux"));
         return from_device_info(&info, tc);
     }
-    tracing::warn!("no capture device at {}; using the test pattern backend", cfg.video.device);
+    tracing::warn!("no capture device at {}. Using the test pattern backend", cfg.video.device);
     Backend::Test
 }
 

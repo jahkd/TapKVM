@@ -50,14 +50,14 @@ function listsFailed(msg, tab) {
   if (!page) return;
   $$("[data-empty] .empty.loading", page).forEach((n) => {
     n.classList.replace("loading", "failed");
-    n.textContent = `Couldn't load this list: ${msg}`;
+    n.textContent = `Could not load this list: ${msg}`;
   });
 }
 /** A list the signed-in user's permissions don't cover. */
 function listDenied(el) {
   if (!el) return;
   el.textContent = "";
-  emptyNote(el, "denied", "Your account's permissions don't include this list. An admin can add them on the Clients & users page.");
+  emptyNote(el, "denied", "Your account's permissions do not include this list. An admin can add them on the Clients & users page.");
 }
 function loadingNotes() {
   $$("[data-empty]").forEach((el) => {
@@ -383,7 +383,7 @@ on("#btn-pw", "click", guard(async () => {
     <label class="label" for="dlg-old">Current password</label><input class="field w-full" id="dlg-old" name="old" type="password" autocomplete="current-password" required>
     <label class="label" for="dlg-new">New password (${esc(pr.label)})</label><input class="field w-full" id="dlg-new" name="new" type="password" autocomplete="new-password" minlength="${Number(pr.minlength)}" maxlength="${Number(pr.maxlength)}" required>
     <label class="label" for="dlg-new2">Repeat the new password</label><input class="field w-full" id="dlg-new2" name="new2" type="password" autocomplete="new-password" minlength="${Number(pr.minlength)}" maxlength="${Number(pr.maxlength)}" required data-no-value>
-    <label class="check mt-1"><input type="checkbox" data-show="dlg-old dlg-new dlg-new2"> Show the passwords</label>`, "Change", { check: (x) => (samePassword(x.new, $("#dlg-new2").value) ? null : { name: "new2", message: "The two passwords don't match" }) });
+    <label class="check mt-1"><input type="checkbox" data-show="dlg-old dlg-new dlg-new2"> Show the passwords</label>`, "Change", { check: (x) => (samePassword(x.new, $("#dlg-new2").value) ? null : { name: "new2", message: "The two passwords do not match" }) });
   await withRisk("/api/me/password", v, RISK);
   toast("Password changed");
 }));
@@ -692,7 +692,7 @@ async function refresh(fromTimer) {
     ["Bitrate", v ? `${(v.bitrate_kbps / 1000).toFixed(1)} Mbps` : "–"],
     ["Codec", v?.codec],
     ["Quality", `level ${q.level} of ${q.ladder.length - 1} · ${s.stream.auto_quality ? "automatic" : "fixed"}`],
-    ["Uplink budget", `${(q.effective_budget_kbps / 1000).toFixed(1)} Mbps` + (q.effective_budget_kbps < q.budget_kbps ? ` (learned; configured ${(q.budget_kbps / 1000).toFixed(1)})` : "")],
+    ["Uplink budget", `${(q.effective_budget_kbps / 1000).toFixed(1)} Mbps` + (q.effective_budget_kbps < q.budget_kbps ? ` (learned, configured ${(q.budget_kbps / 1000).toFixed(1)})` : "")],
     ["Viewers", `${s.viewers} / ${s.max_viewers}`],
     ["Recording", s.recording?.active ? `${s.recording.file || "starting…"} · ${fmtBytes(s.recording.bytes)}` : null],
   ]);
@@ -797,9 +797,9 @@ on("#btn-add-user", "click", guard(async () => {
   const v = await ask(`<h2>Add user</h2>
     <label class="label" for="dlg-new_username">Username</label><input class="field w-full" id="dlg-new_username" name="new_username" required pattern="[A-Za-z0-9._\\-]{2,32}" data-rule="2 to 32 letters, digits and . _ -" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false">
     <label class="label" for="dlg-role">Role</label><select class="field w-full" id="dlg-role" name="role">${addUserRoles(state.perms, state.permCat).map((r) => `<option value="${esc(r.value)}">${esc(r.label)}</option>`).join("")}</select>
-    <label class="label" for="dlg-password">Password (empty = generate; ${esc(pr.label)})</label><input class="field w-full" id="dlg-password" name="password" type="password" autocomplete="new-password" minlength="${Number(pr.minlength)}" maxlength="${Number(pr.maxlength)}">
+    <label class="label" for="dlg-password">Password (empty = generate, ${esc(pr.label)})</label><input class="field w-full" id="dlg-password" name="password" type="password" autocomplete="new-password" minlength="${Number(pr.minlength)}" maxlength="${Number(pr.maxlength)}">
     <label class="label" for="dlg-password2">Repeat the password</label><input class="field w-full" id="dlg-password2" name="password2" type="password" autocomplete="new-password" data-no-value>
-    <label class="check mt-1"><input type="checkbox" data-show="dlg-password dlg-password2"> Show the passwords</label>`, "Create", { check: (x) => (samePassword(x.password, $("#dlg-password2").value) ? null : { name: "password2", message: "The two passwords don't match" }) });
+    <label class="check mt-1"><input type="checkbox" data-show="dlg-password dlg-password2"> Show the passwords</label>`, "Create", { check: (x) => (samePassword(x.password, $("#dlg-password2").value) ? null : { name: "password2", message: "The two passwords do not match" }) });
   const r = await withRisk("/api/users", { username: v.new_username.trim(), role: v.role, password: v.password || null }, RISK);
   dialog(`<h2>User "${esc(r.username)}" created</h2><dl class="kv"><dt>Role</dt><dd>${esc(r.role)}</dd><dt>Password</dt><dd class="secret">${esc(r.password)}</dd></dl>`);
   loadClients();
@@ -824,7 +824,7 @@ async function loadClients() {
   $$("[data-access]", ut).forEach((b) => b.addEventListener("click", guard(async () => {
     const u = users.find((x) => x.id === Number(b.dataset.access));
     const v = await ask(`<h2>Access for ${esc(u.username)}</h2>
-      <p class="muted small">Pick groups; add single permissions only for exceptions. Changes apply at once, also to open sessions and streams.</p>
+      <p class="muted small">Pick groups. Add single permissions only for exceptions. Changes apply at once, also to open sessions and streams.</p>
       ${permPicker(cat, u.groups || [], u.direct_perms || [])}`, "Save");
     await post(`/api/users/${u.id}`, { groups: pickedGroups(v), perms: pickedPerms(v) });
     toast("Access saved"); loadClients();
@@ -832,7 +832,7 @@ async function loadClients() {
   applyPerms(state.perms || [], state.devBuild);
   $$("[data-toggle]", ut).forEach((b) => b.addEventListener("click", guard(async () => {
     const off = b.dataset.dis === "1", u = users.find((x) => x.id === Number(b.dataset.toggle));
-    if (off && !await confirmDialog(`Disable "${u?.username}"? They are signed out of the admin page and the apps now, and can't sign in until enabled again.`,
+    if (off && !await confirmDialog(`Disable "${u?.username}"? They are signed out of the admin page and the apps now. They cannot sign in until you enable them again.`,
       { title: "Disable user", action: "Disable", danger: true })) return;
     await post(`/api/users/${b.dataset.toggle}`, { disabled: off });
     loadClients();
@@ -895,14 +895,14 @@ async function loadCompliance() {
       const res = await post("/api/compliance/fix", { id: b.dataset.cpfix });
       if (res && res.secret) { dialog(`<h2>Setup hotspot password</h2><p class="muted">${esc(res.message || "")}</p><p class="secret mt-2">${esc(res.secret)}</p>`); return; }
       if (res && res.message) { toast(res.message); return; }
-      if (res && res.pending_secs) { toast((await fwConfirm()) ? "Firewall is on" : "This page lost the device; the firewall change is undone within a minute."); return; }
-      toast(res && res.started ? "Started; this can take a few minutes. Refresh to see the result." : "Done");
+      if (res && res.pending_secs) { toast((await fwConfirm()) ? "Firewall is on" : "This page lost the device. The firewall change is undone within a minute."); return; }
+      toast(res && res.started ? "Started. This can take a few minutes. Refresh to see the result." : "Done");
     } finally { loadCompliance(); }
   })));
 }
 const FIX_CONFIRM = {
   sudo_nopasswd_off: ["Turn passwordless sudo off?", "sudo will ask for the account's password. Scripts that use sudo -n as these accounts (deploy scripts, for example) stop working until you turn it back on per account. Accounts without a password are left as they are."],
-  default_passwords_lock: ["Lock password sign-in?", "Accounts with a default or empty password can no longer sign in with it; their SSH keys keep working. Accounts whose password is their only way in, or what their sudo asks for, are left as they are."],
+  default_passwords_lock: ["Lock password sign-in?", "Accounts with a default or empty password can no longer sign in with it. Their SSH keys keep working. Accounts whose password is their only way in, or what their sudo asks for, are left as they are."],
   hotspot_password_new: ["Set a new hotspot password?", "A random password replaces the current one and is shown once. Devices that join the setup hotspot need the new one."],
 };
 on("#cp-refresh", "click", guard(loadCompliance));
@@ -921,7 +921,7 @@ async function loadFirewall() {
   const notes = [];
   if (r.available && !r.backend) notes.push("This system has no firewall tool. Fix on the check \"Firewall filters incoming connections\" (Security checks → Checks) installs nftables.");
   for (const o of r.other || []) notes.push(`${o} is also running on this device: its rules apply as well as these.`);
-  if (r.enabled && r.available && r.backend && !r.active) notes.push("The firewall is on in the settings but not in force yet; it is applied within a few seconds.");
+  if (r.enabled && r.available && r.backend && !r.active) notes.push("The firewall is on in the settings but not in force yet. It is applied within a few seconds.");
   $("#fw-note").textContent = notes.join(" ");
   $("#fw-note").classList.toggle("hidden", !notes.length);
   $("#fw-rules").innerHTML = fwRows(r);
@@ -944,7 +944,7 @@ async function fwApply(enabled, rules) {
   // first, but only when not unlocked already (P-C17).
   await ensureElevated();
   await post("/api/firewall", { enabled, rules });
-  toast((await fwConfirm()) ? "Firewall updated" : "This page lost the device after the change; it is undone within a minute.");
+  toast((await fwConfirm()) ? "Firewall updated" : "This page lost the device after the change. The change is undone within a minute.");
   loadFirewall();
   loadTunnel();
 }
@@ -973,7 +973,7 @@ async function loadTunnel() {
   $("#rt-token").placeholder = tf.token;
   $("#rt-off").classList.toggle("hidden", !r.enabled);
   $("#rt-update").classList.toggle("hidden", !r.enabled);
-  $("#rt-hint").textContent = r.enabled ? `The apps use ${r.host} when they can't reach this device on the local network.` : "";
+  $("#rt-hint").textContent = r.enabled ? `The apps use ${r.host} when they cannot reach this device on the local network.` : "";
   const log = (h.log || []).join("\n");
   $("#rt-log").textContent = log;
   $("#rt-log").classList.toggle("hidden", !r.enabled || !log);
@@ -986,7 +986,7 @@ bindForm("#rt-form", async (e) => {
   const r = await post("/api/tunnel", { enabled: true, host: f.host.value.trim(), token: f.token.value.trim() });
   f.token.value = "";
   // D161: cloudflared may download for minutes; the button and the bell follow the task.
-  toast(`${replacing ? "Replacing the token" : "Turning remote access on"}; the bell shows each step`);
+  toast(`${replacing ? "Replacing the token" : "Turning remote access on"}. The bell shows each step.`);
   const n = await followTask(r.task, f.querySelector("button[type=submit]"), replacing ? "Replacing" : "Turning on");
   const what = replacing ? "The token could not be replaced" : "Remote access could not be turned on";
   toast(n.state === "ok" ? `Remote access: ${n.result}` : `${what}: ${n.result}`, n.state !== "ok");
@@ -1054,7 +1054,7 @@ async function loadShares() {
     : `<tr><td class="muted">No network shares.</td></tr>`;
   $$("[data-shedit]", t).forEach((b) => b.addEventListener("click", guard(() => editShare(state.shares.find((s) => s.name === b.dataset.shedit)))));
   $$("[data-shdel]", t).forEach((b) => b.addEventListener("click", guard(async () => {
-    await ask(`<h2>Remove share <span class="font-mono">${esc(b.dataset.shdel)}</span>?</h2><p class="muted small">It is unmounted; files on the server are not touched.</p>`, "Remove");
+    await ask(`<h2>Remove share <span class="font-mono">${esc(b.dataset.shdel)}</span>?</h2><p class="muted small">It is unmounted. Files on the server are not touched.</p>`, "Remove");
     await api(`/api/shares/${encodeURIComponent(b.dataset.shdel)}`, { method: "DELETE" });
     toast("Share removed"); loadShares();
   })));
@@ -1086,13 +1086,13 @@ async function editShare(s) {
     <label class="label" for="dsh-kind">Type</label><select class="field w-full" id="dsh-kind" name="kind"><option value="smb" ${s.kind === "smb" ? "selected" : ""}>SMB (Windows, most NAS)</option><option value="nfs" ${s.kind === "nfs" ? "selected" : ""}>NFS</option></select>
     <label class="label" for="dsh-server">Server (name or IP address)</label><input class="field w-full" id="dsh-server" name="server" value="${esc(s.server)}" required maxlength="253" pattern="[A-Za-z0-9.:\\[\\]][A-Za-z0-9.:\\[\\]\\-]*" data-rule="A host name or IP address (letters, digits and . - : [ ])" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false">
     <label class="label" for="dsh-path"><span data-share="smb">Share name, optionally /sub-folder (e.g. backups or media/tapkvm)</span><span data-share="nfs">Exported path (e.g. /export/tapkvm)</span></label><input class="field w-full" id="dsh-path" name="path" value="${esc(s.path)}" required maxlength="255" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false">
-    <div data-share="smb"><label class="label" for="dsh-login">SMB user (empty = guest; a DOMAIN\\user form is refused: put the domain below)</label><input class="field w-full" id="dsh-login" name="share_login" value="${esc(s.username)}" maxlength="64" pattern="[A-Za-z0-9._@\\-]*" data-rule="Letters, digits and . _ - @ (up to 64)" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false">
+    <div data-share="smb"><label class="label" for="dsh-login">SMB user (empty = guest). Put the domain in its own field below, not in a DOMAIN\\user form.</label><input class="field w-full" id="dsh-login" name="share_login" value="${esc(s.username)}" maxlength="64" pattern="[A-Za-z0-9._@\\-]*" data-rule="Letters, digits and . _ - @ (up to 64)" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false">
     <label class="label" for="dsh-password">SMB password ${isNew ? "" : "(empty = keep the saved one)"}</label><input class="field w-full" id="dsh-password" name="share_password" type="password" autocomplete="new-password" data-lpignore="true" data-1p-ignore>
     <label class="check mt-1"><input type="checkbox" data-show="dsh-password"> Show</label>
     <label class="label" for="dsh-domain">SMB domain (optional)</label><input class="field w-full" id="dsh-domain" name="domain" value="${esc(s.domain)}" maxlength="64" pattern="[A-Za-z0-9._\\-]*" data-rule="Letters, digits and . _ - (up to 64)" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false"></div>
     <label class="label" for="dsh-version">Protocol version</label><select class="field w-full" id="dsh-version" name="version" data-value="${esc(s.version)}"></select>
     <label class="check mt-2"><input type="checkbox" name="read_only" ${s.read_only ? "checked" : ""}> Read-only</label>
-    <label class="check mt-2"><input type="checkbox" id="dsh-encrypt" name="encrypt" ${s.encrypt ? "checked" : ""}> Encrypt (SMB 3 only; the server must support it)</label>`, isNew ? "Add and mount" : "Save and remount", { check: shareProblem });
+    <label class="check mt-2"><input type="checkbox" id="dsh-encrypt" name="encrypt" ${s.encrypt ? "checked" : ""}> Encrypt (SMB 3 only, the server must support it)</label>`, isNew ? "Add and mount" : "Save and remount", { check: shareProblem });
   shareDialogFollowsType();
   const v = await asked;
   const share = { name: v.share_name, kind: v.kind, server: v.server.trim(), path: v.path.trim(),
@@ -1135,7 +1135,7 @@ async function loadTerminal() {
   // D113: root's policy on the device, which the root helper enforces.
   const p = t.policy || { allowed: false, users: [] };
   $("#term-policy").textContent = !p.allowed
-    ? "Not allowed on this device: root decides. To allow it, run on the device: sudo tapkvm-server admin terminal allow (add --user NAME to allow only that account; root must be named)."
+    ? "Not allowed on this device: root decides. To allow it, run on the device: sudo tapkvm-server admin terminal allow (add --user NAME to allow only that account, which cannot be root)."
     : p.users.length ? `Allowed by root as: ${p.users.join(", ")}.` : "Allowed by root as any normal login account (not root).";
   $("#term-policy").className = `small mt-1 ${p.allowed ? "muted" : ""}`;
   $("#term-on").disabled = !p.allowed && !t.enabled;
@@ -1156,7 +1156,7 @@ function loadAsset(tag, attrs) {
     const el = Object.assign(document.createElement(tag), attrs);
     el.dataset.asset = attrs.src || attrs.href;
     el.onload = resolve;
-    el.onerror = () => reject(new Error(`can't load ${attrs.src || attrs.href}`));
+    el.onerror = () => reject(new Error(`cannot load ${attrs.src || attrs.href}`));
     document.head.appendChild(el);
   });
 }
@@ -1244,8 +1244,8 @@ on("#mod-filter", "input", guard(loadModules));
 on("#mod-table", "click", guard(async (e) => {
   const n = e.target.dataset?.modUnload;
   if (!n) return;
-  const v = await ask(`<h2>Unload ${esc(n)}?</h2><p class="muted">Whatever uses this module stops working until it's loaded again.</p>
-    <label class="mt-2 flex items-center gap-2"><input type="checkbox" name="persist"> Also don't load it at boot (only if it was added here)</label>`, "Unload");
+  const v = await ask(`<h2>Unload ${esc(n)}?</h2><p class="muted">Whatever uses this module stops working until the module is loaded again.</p>
+    <label class="mt-2 flex items-center gap-2"><input type="checkbox" name="persist"> Also do not load it at boot (only if it was added here)</label>`, "Unload");
   await post("/api/system/modules", { name: n, load: false, persist: v.persist });
   toast(`${n} unloaded`);
   await loadModules();
@@ -1268,7 +1268,7 @@ async function loadPackages() {
   const checked = r.checked ? `checked ${fmtTime(r.checked)}` : "not checked yet";
   chip($("#pkg-chip"), r.running ? "checking…" : !r.pm ? "no package manager" : r.checked ? `${r.pm}: ${n} update${n === 1 ? "" : "s"}` : "not checked yet",
     r.running || !r.checked ? "" : n ? "warn" : "ok");
-  $("#pkg-list").innerHTML = !r.checked ? `<span class="muted">No check yet. The daily job runs soon after start; or press Check again.</span>`
+  $("#pkg-list").innerHTML = !r.checked ? `<span class="muted">No check yet. The daily job runs soon after start, or you can press Check again.</span>`
     : n ? r.updates.slice(0, 200).map((u) => `<span class="font-mono">${esc(u.name)}</span> <span class="muted">${esc(u.version)}</span>`).join("<br>")
     : `Everything is up to date (${esc(checked)}).`;
   const ok = r.terminal && r.upgrade_cmd;
@@ -1286,7 +1286,7 @@ async function runJob(id, secs = 600) {
     const j = (await api("/api/jobs")).jobs.find((x) => x.id === id);
     if (j && !j.running && j.last !== before) return j;
   }
-  throw new Error("still running; see System → Jobs");
+  throw new Error("still running, see System → Jobs");
 }
 on("#pkg-refresh", "click", guard(async () => {
   chip($("#pkg-chip"), "checking…", "");
@@ -1302,7 +1302,7 @@ on("#pkg-install", "click", guard(async () => {
   const v = await ask(`<h2>Install packages</h2><p class="muted">Names separated by spaces, e.g. <code>htop tmux</code>.</p><input class="field w-full font-mono mt-2" name="package_names" required aria-label="Package names" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false">`, "Open terminal");
   const names = v.package_names.trim().split(/\s+/);
   const bad = names.find((n) => !PKG_RE.test(n));
-  if (bad) throw new Error(`"${bad}" isn't a package name`);
+  if (bad) throw new Error(`"${bad}" is not a package name`);
   await openTerminal(`${state.packages.install_cmd} ${names.join(" ")}`);
 }));
 
@@ -1335,7 +1335,7 @@ async function loadJobs() {
     b.disabled = true;
     // A restart saves to the system disk first; if that fails it asks to accept the risk (P-B4).
     const r = await withRisk(`/api/jobs/${encodeURIComponent(b.dataset.jbrun)}/run`, {}, RISK);
-    toast("Started; the bell shows when it ends");
+    toast("Started. The bell shows when it ends.");
     await loadJobs();
     if (r?.task) followTask(r.task, null, "").then(loadJobs).catch(() => {});
   })));
@@ -1429,7 +1429,7 @@ async function loadLinuxUsers() {
     const v = await ask(`<h2>Set Linux password for <span class="font-mono">${esc(b.dataset.lpw)}</span></h2>
       <label class="label" for="dlx-password">New password (8 to 256 characters, no colon)</label><input class="field w-full" id="dlx-password" name="linux_password" type="password" autocomplete="new-password" minlength="8" maxlength="256" pattern="[^:\\r\\n]*" data-rule="No colon or line break" data-maxbytes="256" required>
       <label class="label" for="dlx-password2">Repeat the password</label><input class="field w-full" id="dlx-password2" name="linux_password2" type="password" autocomplete="new-password" required data-no-value>
-      <label class="check mt-1"><input type="checkbox" data-show="dlx-password dlx-password2"> Show the passwords</label>`, "Set password", { check: (x) => (samePassword(x.linux_password, $("#dlx-password2").value) ? null : { name: "linux_password2", message: "The two passwords don't match" }) });
+      <label class="check mt-1"><input type="checkbox" data-show="dlx-password dlx-password2"> Show the passwords</label>`, "Set password", { check: (x) => (samePassword(x.linux_password, $("#dlx-password2").value) ? null : { name: "linux_password2", message: "The two passwords do not match" }) });
     await post("/api/linux-users/password", { name: b.dataset.lpw, password: v.linux_password });
     toast("Password set");
   })));
@@ -1497,7 +1497,7 @@ async function loadUsb() {
     await post("/api/usb", { uuid: b.dataset.usbadd }); toast("USB drive mounted for TapKVM"); loadUsb(); loadLocations();
   })));
   $$("[data-usbrm]", t).forEach((b) => b.addEventListener("click", guard(async () => {
-    await ask(`<h2>Stop using this drive?</h2><p class="muted small">It is unmounted and forgotten; the files on it stay. You can unplug it afterwards.</p>`, "Stop using");
+    await ask(`<h2>Stop using this drive?</h2><p class="muted small">It is unmounted and forgotten, but the files on it stay. You can then unplug it.</p>`, "Stop using");
     await api(`/api/usb/${encodeURIComponent(idOf(b.dataset.usbrm))}`, { method: "DELETE" });
     toast("Drive unmounted"); loadUsb(); loadLocations();
   })));
@@ -1547,7 +1547,7 @@ async function loadBackups() {
     await ensureElevated(); download(`/api/backups/download?name=${encodeURIComponent(b.dataset.bkget)}`);
   })));
   $$("[data-bkdel]", t).forEach((b) => b.addEventListener("click", guard(async () => {
-    if (!await confirmDialog(`Delete ${b.dataset.bkdel}? It can't be brought back.`, { title: "Delete backup", action: "Delete", danger: true })) return;
+    if (!await confirmDialog(`Delete ${b.dataset.bkdel}? You cannot get it back.`, { title: "Delete backup", action: "Delete", danger: true })) return;
     await post("/api/backups/delete", { name: b.dataset.bkdel }); toast("Backup deleted"); loadBackups();
   })));
   $$("[data-bkrestore]", t).forEach((b) => b.addEventListener("click", guard(async () => {
@@ -1591,25 +1591,25 @@ async function reviewRestore(p) {
     <table class="small mt-2">${facts.map(([k, v]) => `<tr><th class="text-left pr-3 align-top">${esc(k)}</th><td>${esc(v)}</td></tr>`).join("")}</table>
     ${warn.length ? `<p class="mt-3"><strong>Note</strong></p><ul class="small list-disc pl-5">${warn.map((w) => `<li>${esc(w)}</li>`).join("")}</ul>` : ""}
     ${kept.length ? `<p class="mt-3"><strong>Kept from this device</strong> (they describe its hardware)</p><ul class="small list-disc pl-5">${kept.map((k) => `<li><code>${esc(k.key)}</code>: kept as ${esc(k.kept ?? "default")} (backup: ${esc(k.backup ?? "-")})</li>`).join("")}</ul>` : ""}
+    <p class="muted small mt-3">Settings, Wi-Fi networks, the certificate and the audit trail come from the backup. Everyone is signed out and every paired app pairs again. If the service does not come back within 90 s, everything is put back.</p>
     <fieldset class="mt-3"><legend class="font-semibold">Accounts</legend>
       <label class="check"><input type="radio" name="identity" value="keep" ${keep ? "checked" : ""}> Keep this device's accounts, second factors and hostname (recommended)</label>
       <label class="check"><input type="radio" name="identity" value="backup" ${keep ? "" : "checked"}> Use the backup's accounts, hostname and Linux accounts${p.fresh_install ? " (this looks like a fresh install)" : ""}</label>
     </fieldset>
-    <p class="muted small mt-2">Settings, Wi-Fi networks, the certificate and the audit trail come from the backup. Everyone is signed out and every paired app pairs again. If the service doesn't come back within 90 s, everything is put back.</p>
     <label class="check mt-2"><input type="checkbox" name="sure" required> I understand the service restarts</label>`, "Restore");
   await post("/api/backups/restore/apply", { token: p.token, identity: v.identity === "backup" ? "backup" : "keep" });
-  toast("Restoring… the page reconnects in about a minute; sign in again");
+  toast("Restoring… The page reconnects in about a minute. Sign in again.");
 }
 
 on("#bk-create", "click", guard(async () => {
   await post("/api/backups"); toast("Backing up in the background…"); loadBackups();
 }));
 on("#bk-rec-set", "click", guard(async () => {
-  const v = await ask(`<h2>Recovery passphrase</h2><p class="muted">At least 12 characters. Keep it somewhere safe (a password manager): without it, backups can't be restored on another device, and it can't be shown again.</p>
+  const v = await ask(`<h2>Recovery passphrase</h2><p class="muted">At least 12 characters. Keep it somewhere safe (a password manager): without it, you cannot restore backups on another device. The page cannot show it again.</p>
     <label class="label" for="drc-1">Recovery passphrase</label><input class="field w-full" id="drc-1" name="recovery_passphrase" type="password" autocomplete="new-password" data-lpignore="true" data-1p-ignore minlength="12" required>
     <label class="label" for="drc-2">Repeat it</label><input class="field w-full" id="drc-2" name="recovery_passphrase2" type="password" autocomplete="new-password" data-lpignore="true" data-1p-ignore required data-no-value>
-    <label class="check mt-1"><input type="checkbox" data-show="drc-1 drc-2"> Show</label>`, "Set", { check: (x) => (samePassword(x.recovery_passphrase, $("#drc-2").value) ? null : { name: "recovery_passphrase2", message: "The two passphrases don't match" }) });
-  await post("/api/backups/recovery", { passphrase: v.recovery_passphrase }); toast("Recovery passphrase set; it applies to new backups"); loadBackups();
+    <label class="check mt-1"><input type="checkbox" data-show="drc-1 drc-2"> Show</label>`, "Set", { check: (x) => (samePassword(x.recovery_passphrase, $("#drc-2").value) ? null : { name: "recovery_passphrase2", message: "The two passphrases do not match" }) });
+  await post("/api/backups/recovery", { passphrase: v.recovery_passphrase }); toast("Recovery passphrase set. It applies to new backups."); loadBackups();
 }));
 on("#bk-rec-del", "click", guard(async () => {
   if (!await confirmDialog("Remove the recovery passphrase? New backups will open only on this device.", { title: "Remove passphrase", action: "Remove", danger: true })) return;
@@ -1646,7 +1646,7 @@ async function loadRecording() {
   const noLoc = !$("#rec-loc").options.length;
   $("#rec-start").disabled = noLoc;
   if (noLoc) msgs.push(`No storage location to record to${locErr ? `: ${locErr}` : ""}.`);
-  if (!r.dir_ok) msgs.push(`The saved folder ${r.dir} can't be used: ${r.dir_error}`);
+  if (!r.dir_ok) msgs.push(`The saved folder ${r.dir} cannot be used: ${r.dir_error}`);
   if (st.last_error && !st.active) msgs.push(`Last recording stopped: ${st.last_error}`);
   $("#rec-dir-msg").textContent = msgs.join(" · ");
   $("#rec-dir-msg").className = "small mt-1 text-red-600";
@@ -1657,7 +1657,7 @@ async function loadRecording() {
   $$("[data-rview]", t).forEach((b) => b.addEventListener("click", guard(() =>
     openViewer({ title: b.dataset.rview, url: `/api/recording/view?name=${encodeURIComponent(b.dataset.rview)}`, name: b.dataset.rview, size: +b.dataset.size }))));
   $$("[data-rdel]", t).forEach((b) => b.addEventListener("click", guard(async () => {
-    if (!await confirmDialog(`Delete the recording ${b.dataset.rdel}? It can't be brought back.`, { title: "Delete recording", action: "Delete", danger: true })) return;
+    if (!await confirmDialog(`Delete the recording ${b.dataset.rdel}? You cannot get it back.`, { title: "Delete recording", action: "Delete", danger: true })) return;
     await post("/api/recording/delete", { name: b.dataset.rdel }); toast("Deleted"); loadRecording();
   })));
   applyPerms(state.perms, state.devBuild);
@@ -1728,6 +1728,7 @@ on("#keys-download", "click", guard(async () => {
 on("#keys-gen", "click", guard(async () => {
   await ensureElevated();
   const v = await ask(`<h2>Generate a keypair for <span class="font-mono">${esc(state.keysUser)}</span></h2>
+    <p class="muted small">The device generates the key in RAM. The private key is shown once and then deleted. The passphrase is applied on the device and never stored or logged.</p>
     <label class="label" for="dkg-type">Key type</label>
     <select class="field w-full" id="dkg-type" name="key_type">
       <option value="ed25519" selected>Ed25519 (recommended)</option>
@@ -1737,11 +1738,10 @@ on("#keys-gen", "click", guard(async () => {
       <option value="rsa-4096">RSA 4096 (slow to generate on small boards)</option>
     </select>
     <label class="label" for="dkg-comment">Comment</label><input class="field w-full" id="dkg-comment" name="comment" placeholder="${esc(state.keysUser)}@tapkvm" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false">
-    <label class="label" for="dkg-pass">Passphrase (recommended; empty = none; 8 to 128 characters)</label><input class="field w-full" id="dkg-pass" name="key_passphrase" type="password" minlength="8" maxlength="128" autocomplete="new-password" data-lpignore="true" data-1p-ignore>
+    <label class="label" for="dkg-pass">Passphrase (recommended, empty = none, 8 to 128 characters)</label><input class="field w-full" id="dkg-pass" name="key_passphrase" type="password" minlength="8" maxlength="128" autocomplete="new-password" data-lpignore="true" data-1p-ignore>
     <label class="label" for="dkg-pass2">Passphrase again</label><input class="field w-full" id="dkg-pass2" name="key_passphrase2" type="password" autocomplete="new-password" data-lpignore="true" data-1p-ignore data-no-value>
     <label class="check mt-1"><input type="checkbox" data-show="dkg-pass dkg-pass2"> Show</label>
-    <label class="check mt-2"><input type="checkbox" name="authorize" checked> Add the public key to authorized_keys</label>
-    <p class="muted small mt-2">Generated in RAM on the device; the private key is shown once and then deleted. The passphrase is applied on the device and never stored or logged.</p>`, "Generate", { check: (x) => (samePassword(x.key_passphrase, $("#dkg-pass2").value) ? null : { name: "key_passphrase2", message: "The two passphrases don't match" }) });
+    <label class="check mt-2"><input type="checkbox" name="authorize" checked> Add the key to authorized_keys</label>`, "Generate", { check: (x) => (samePassword(x.key_passphrase, $("#dkg-pass2").value) ? null : { name: "key_passphrase2", message: "The two passphrases do not match" }) });
   const r = await post("/api/ssh/keygen", { user: state.keysUser, comment: v.comment, authorize: v.authorize, key_type: v.key_type, passphrase: v.key_passphrase || "" });
   const file = `${r.file_name || "id_key"}_${state.keysUser}`;
   const blob = URL.createObjectURL(new Blob([r.private_key], { type: "text/plain" }));
@@ -1755,10 +1755,10 @@ on("#keys-gen", "click", guard(async () => {
 on("#lx-add", "click", guard(async () => {
   const v = await ask(`<h2>Add Linux user</h2>
     <label class="label" for="dlx-name">Name (lowercase)</label><input class="field w-full" id="dlx-name" name="linux_name" required pattern="[a-z_][a-z0-9_\\-]{0,31}" data-rule="Starts with a lowercase letter or _, then up to 31 lowercase letters, digits, _ and -" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false">
-    <label class="label" for="dlx-password">Password (empty = key-only login; 8 to 256 characters, no colon)</label><input class="field w-full" id="dlx-password" name="linux_password" type="password" autocomplete="new-password" minlength="8" maxlength="256" pattern="[^:\\r\\n]*" data-rule="No colon or line break" data-maxbytes="256">
+    <label class="label" for="dlx-password">Password (empty = key-only login, 8 to 256 characters, no colon)</label><input class="field w-full" id="dlx-password" name="linux_password" type="password" autocomplete="new-password" minlength="8" maxlength="256" pattern="[^:\\r\\n]*" data-rule="No colon or line break" data-maxbytes="256">
     <label class="label" for="dlx-password2">Repeat the password</label><input class="field w-full" id="dlx-password2" name="linux_password2" type="password" autocomplete="new-password" data-no-value>
     <label class="check mt-1"><input type="checkbox" data-show="dlx-password dlx-password2"> Show the passwords</label>
-    <label class="check mt-2"><input type="checkbox" name="sudo"> Member of sudo</label>`, "Create", { check: (x) => (samePassword(x.linux_password, $("#dlx-password2").value) ? null : { name: "linux_password2", message: "The two passwords don't match" }) });
+    <label class="check mt-2"><input type="checkbox" name="sudo"> Member of sudo</label>`, "Create", { check: (x) => (samePassword(x.linux_password, $("#dlx-password2").value) ? null : { name: "linux_password2", message: "The two passwords do not match" }) });
   await post("/api/linux-users", { name: v.linux_name, password: v.linux_password || null, sudo: v.sudo });
   toast("User created"); guard(loadLinuxUsers)();
 }));
@@ -1824,7 +1824,7 @@ async function loadUpdate() {
     ["Previous release", rel(r.previous)],
     ["Last update", st ? `${updStatusText[st.status] || st.status}${st.message ? `: ${st.message}` : ""} (${fmtTime(st.started)})` : "none from this page"],
     ["Last version change", inst[0] ? instText(inst[0]) : "none recorded yet"],
-    ["Signing keys trusted", (r.keys || []).join(", ") || "none: updates can't be installed"],
+    ["Signing keys trusted", (r.keys || []).join(", ") || "none: updates cannot be installed"],
   ]);
   const hist = inst.length ? `Version changes on this device:\n${inst.map((i) => `  ${instText(i)}`).join("\n")}` : "";
   $("#upd-log").textContent = [(r.log || []).join("\n"), hist].filter(Boolean).join("\n\n") || "No update has run on this device yet.";
@@ -1858,12 +1858,12 @@ on("#upd-go", "click", guard(async () => {
   const f = $("#upd-file").files[0];
   if (!f) throw new Error("choose an .tapkvmpkg update package first");
   if (!/\.tapkvmpkg$/i.test(f.name)) throw new Error("that is not an update package (.tapkvmpkg)");
-  if (!await confirmDialog(`Install "${f.name}" (${fmtBytes(f.size)})? TapKVM restarts during the update; viewers reconnect by themselves. If the new version doesn't answer within two minutes, the previous one comes back.`, { title: "Update TapKVM", action: "Check and install" })) return;
+  if (!await confirmDialog(`Install "${f.name}" (${fmtBytes(f.size)})? TapKVM restarts during the update, and viewers connect again by themselves. If the new version does not answer within two minutes, the previous one comes back.`, { title: "Update TapKVM", action: "Check and install" })) return;
   if (Date.now() > state.elevatedUntil) await elevate(); // ask before the bytes go out
   const bar = $("#upd-progress"); bar.value = 0; bar.classList.remove("hidden");
   try {
     const r = await riskRetry((extra) => uploadWithProgress(`/api/update${extra.risk_ack ? `?risk_ack=${encodeURIComponent(extra.risk_ack)}` : ""}`, f, bar), RISK);
-    toast(`Package checked; installing ${r?.release || ""}`);
+    toast(`Package checked. Installing ${r?.release || ""}`);
     $("#upd-file").value = "";
   } finally { bar.classList.add("hidden"); }
   await loadUpdate().catch(() => {});
@@ -1901,11 +1901,11 @@ on("#upd-gh-check", "click", guard(async () => {
 }));
 on("#upd-gh-go", "click", guard(async () => {
   const l = (await api("/api/update")).github?.last;
-  if (!await confirmDialog(`Download and install TapKVM ${l?.latest || ""} from GitHub? TapKVM restarts during the update; viewers reconnect by themselves. If the new version doesn't answer within two minutes, the previous one comes back.`, { title: "Update TapKVM", action: "Download and install" })) return;
+  if (!await confirmDialog(`Download and install TapKVM ${l?.latest || ""} from GitHub? TapKVM restarts during the update, and viewers connect again by themselves. If the new version does not answer within two minutes, the previous one comes back.`, { title: "Update TapKVM", action: "Download and install" })) return;
   await ensureElevated();
   toast("Downloading and checking the package…");
   const r = await withRisk("/api/update/github", {}, RISK);
-  toast(`Package checked; installing ${r?.release || ""}`);
+  toast(`Package checked. Installing ${r?.release || ""}`);
   await loadUpdate().catch(() => {});
   followUpdate();
 }));
@@ -1913,18 +1913,18 @@ on("#upd-gh-go", "click", guard(async () => {
 // a changed file); the same checks as an update, and its own audit entry.
 on("#upd-gh-re", "click", guard(async () => {
   const l = (await api("/api/update")).github?.last;
-  if (!await confirmDialog(`Download TapKVM ${l?.latest || ""} from GitHub and install it again? This replaces the program files with the release's own and keeps your settings. TapKVM restarts; viewers reconnect by themselves. If it doesn't answer within two minutes, the copy running now comes back.`, { title: "Reinstall TapKVM", action: "Download and reinstall" })) return;
+  if (!await confirmDialog(`Download TapKVM ${l?.latest || ""} from GitHub and install it again? This replaces the program files with the release's own and keeps your settings. TapKVM restarts, and viewers connect again by themselves. If it does not answer within two minutes, the copy running now comes back.`, { title: "Reinstall TapKVM", action: "Download and reinstall" })) return;
   await ensureElevated();
   toast("Downloading and checking the package…");
   const r = await withRisk("/api/update/github", { reinstall: true }, RISK);
-  toast(`Package checked; reinstalling ${r?.release || ""}`);
+  toast(`Package checked. Reinstalling ${r?.release || ""}`);
   await loadUpdate().catch(() => {});
   followUpdate();
 }));
 on("#upd-back", "click", guard(async () => {
   if (!await confirmDialog("Go back to the previous version? The database goes back to how it was before the last update: users, settings and logs changed since then are lost.", { title: "Go back to the previous version", action: "Go back", danger: true, check: true })) return;
   await post("/api/update/rollback");
-  toast("Going back; TapKVM restarts in a moment");
+  toast("Going back. TapKVM restarts in a moment.");
   await loadUpdate().catch(() => {});
   followUpdate();
 }));
@@ -2550,7 +2550,7 @@ async function loadHa(since = Date.now()) {
   $$("[data-hadel]").forEach((b) => b.addEventListener("click", guard(async () => {
     if (!await confirmDialog(`Revoke "${b.dataset.halabel}"? Home Assistant loses the camera until you add a new login.`, { title: "Revoke Home Assistant login", action: "Revoke", danger: true })) return;
     const x = await api(`/api/ha/logins/${b.dataset.hadel}`, { method: "DELETE" });
-    toast(x.streams_ended ? "Revoked; its stream was ended" : "Revoked"); loadHa();
+    toast(x.streams_ended ? "Revoked. Its stream was ended." : "Revoked"); loadHa();
   })));
 }
 function haForm(sel) {
@@ -2571,7 +2571,7 @@ bindForm("#ha-mqtt-form", async (e) => {
   e.preventDefault(); await post("/api/ha", haForm("#ha-mqtt-form")); toast("Status card settings saved"); setTimeout(guard(() => loadHa()), 1500);
 });
 on("#ha-add", "click", guard(async () => {
-  const v = await ask(`<h2>Add a Home Assistant login</h2><p class="muted">A stream-only login. You'll see its password once.</p>
+  const v = await ask(`<h2>Add a Home Assistant login</h2><p class="muted">A stream-only login. You see its password only once.</p>
     <label class="label mt-2" for="dha-label">Name</label><input class="field w-full" id="dha-label" name="login_label" value="Home Assistant" maxlength="64" required autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false">`, "Create");
   const r = await post("/api/ha/logins", { label: v.login_label.trim() });
   dialog(`<h2>Login created</h2>
@@ -2932,7 +2932,7 @@ bindForm("#q-form", async (e) => {
 bindForm("#edid-form", async (e) => {
   e.preventDefault();
   await post("/api/settings", { edid_profile: $("#edid-profile").value, edid_color: $("#edid-color").value, edid_force: $("#edid-force").checked });
-  toast("HDMI mode saved; the source is re-detecting the input");
+  toast("HDMI mode saved. The source is detecting the input again.");
   setTimeout(guard(loadSettings), 6000);
 });
 on("#a-save", "click", guard(async () => { await post("/api/settings", { audio_enabled: $("#a-enabled").checked }); toast("Audio setting saved"); }));
@@ -2945,7 +2945,7 @@ on("#totp-setup", "click", guard(async () => {
     <label class="label" for="dtotp-code">6-digit code</label><input class="field w-full font-mono tracking-widest" id="dtotp-code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="8" required autocapitalize="none" autocorrect="off" spellcheck="false">`, "Turn on");
   const en = await post("/api/me/totp/enable", { code: v.code });
   state.totp = true;
-  toast("Authenticator enabled. You'll need a code at sign-in.");
+  toast("Authenticator enabled. You need a code at sign-in.");
   loadSettings();
   if (en.recovery_codes) showRecoveryCodes(en.recovery_codes);
 }));
@@ -3235,7 +3235,7 @@ for (const sel of ["#ly-every-scan", "#ly-every-update"]) on(sel, "change", guar
 on("#ly-run", "click", guard(async () => {
   const installed = ly.data?.installed;
   await post("/api/compliance/fix", { id: installed ? "lynis_scan" : "lynis_install" });
-  toast(installed ? "Scan started; it takes several minutes" : "Installing Lynis…");
+  toast(installed ? "Scan started. It takes several minutes." : "Installing Lynis…");
   // Show the new report when it is done, not one picked earlier with View (P-C19).
   ly.started = true;
   setTimeout(guard(() => loadLynis(null)), 3000);
@@ -3296,14 +3296,14 @@ async function toolToggle(name, after) {
   } else {
     const mem = state.tools?.mem_mb;
     if (name === "fail2ban" && mem && mem < 1024
-      && !(await confirmDialog(`fail2ban keeps about 30–40 MB of memory in use; this device has ${mem} MB in total.`, { title: "Install fail2ban?", action: "Install" }))) return;
+      && !(await confirmDialog(`fail2ban keeps about 30–40 MB of memory in use. This device has ${mem} MB in total.`, { title: "Install fail2ban?", action: "Install" }))) return;
     await post("/api/compliance/fix", { id: TOOL_HID[name] });
-    toast(`Installing ${name}; on a small board this can take 15 minutes or more. You can leave this page.`);
+    toast(`Installing ${name}. On a small board this can take 15 minutes or more. You can leave this page.`);
     await loadTools();
     await after();
     // Until the package run ends (the page keeps showing "installing…" meanwhile).
     for (let i = 0; i < 900 && state.tools?.busy; i++) { await new Promise((r) => setTimeout(r, 4000)); await loadTools(); }
-    toast(toolT(name).installed ? `${name} installed` : `${name} could not be installed; Security checks shows why`, !toolT(name).installed);
+    toast(toolT(name).installed ? `${name} installed` : `${name} could not be installed. Security checks shows why.`, !toolT(name).installed);
   }
   await loadTools();
   await after();
@@ -3367,7 +3367,7 @@ function renderNeedrestart(v) {
     : can("system.manage") ? `<button class="btn btn-sm" data-nrrestart="${esc(s.name)}">Restart</button>` : ""}</td></tr>`).join("") : "";
   $$("[data-nrrestart]").forEach((b) => b.addEventListener("click", guard(async () => {
     const svc = b.dataset.nrrestart;
-    if (!(await confirmDialog(`${svc} stops for a moment; anything connected to it is disconnected.`, { title: `Restart ${svc}?`, action: "Restart" }))) return;
+    if (!(await confirmDialog(`${svc} stops for a moment. Anything connected to it is disconnected.`, { title: `Restart ${svc}?`, action: "Restart" }))) return;
     b.disabled = true;
     await post("/api/needrestart/restart", { service: svc });
     toast(`${svc} restarted`);
@@ -3381,7 +3381,7 @@ function loadNeedrestart() {
   $("#nr-mode-form").hidden = !t.installed || !can("system.manage");
   if (!t.supported) {
     chip($("#nr-chip"), "not available here", "");
-    kv($("#nr-kv"), [["Why", `needrestart isn't packaged for this system (${state.tools?.pm || "no package manager"}); after updates, restart the device instead.`]]);
+    kv($("#nr-kv"), [["Why", `needrestart is not packaged for this system (${state.tools?.pm || "no package manager"}). After updates, restart the device instead.`]]);
     $("#nr-table").innerHTML = "";
     return;
   }
@@ -3420,7 +3420,7 @@ async function loadFail2ban() {
   toolButton($("#f2-toggle"), "fail2ban");
   const mem = state.tools?.mem_mb;
   $("#f2-mem").classList.toggle("hidden", !(mem && mem < 1024));
-  $("#f2-mem").textContent = mem ? `This device has ${mem} MB of memory; fail2ban keeps about 30–40 MB of it in use.` : "";
+  $("#f2-mem").textContent = mem ? `This device has ${mem} MB of memory. fail2ban keeps about 30–40 MB of it in use.` : "";
   if (!t.supported) { chip($("#f2-chip"), "not available here", ""); $("#f2-table").innerHTML = ""; $("#f2-limits-card").hidden = true; return; }
   const r = await api("/api/fail2ban");
   state.f2b = r;
@@ -3463,7 +3463,7 @@ bindForm("#f2-form", async (e) => {
   $("#f2-err").classList.toggle("hidden", !err);
   if (err) return;
   await post("/api/fail2ban/settings", v);
-  toast("Saved; fail2ban reloaded");
+  toast("Saved. fail2ban reloaded.");
   await loadFail2ban();
 });
 
@@ -3517,7 +3517,7 @@ function renderHardware(h) {
     <td class="font-mono">${esc(d.name)}</td><td>${esc(d.kind)}${d.removable ? " (removable)" : ""}</td><td>${esc(d.model || "–")}</td><td>${fmtDisk(d.size_bytes)}</td>
     <td>${esc(d.connection || "–")}</td><td class="font-mono">${esc(d.serial || "–")}</td><td class="font-mono">${(d.mounts || []).map(esc).join("<br>") || "–"}</td></tr>`));
   const pci = h.pci || [];
-  $("#hw-pci-note").textContent = pci.length && !h.pci_named ? "Names are missing because this system has no pci.ids list (package hwdata or pciutils); the numbers identify each device." : "";
+  $("#hw-pci-note").textContent = pci.length && !h.pci_named ? "Names are missing because this system has no pci.ids list (package hwdata or pciutils). The numbers identify each device." : "";
   hwTable($("#hw-pci"), ["Slot", "What", "Maker", "Device", "ID", "Driver"], pci.map((p) => `<tr>
     <td class="font-mono">${esc(p.slot)}</td><td>${esc(p.class)}</td><td>${esc(p.vendor || "–")}</td><td>${esc(p.device || "–")}</td>
     <td class="font-mono">${esc(p.vendor_id)}:${esc(p.device_id)}</td><td>${esc(p.driver || "–")}</td></tr>`));

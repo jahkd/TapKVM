@@ -514,7 +514,7 @@ mod vnc {
         let (_c, task) = session(&app, &[H264]).await;
         video(&app, 128);
         let frames = keyframes(&app);
-        assert_eq!(ended(task).await, "the picture changed size; connect again");
+        assert_eq!(ended(task).await, "the picture changed size. Connect again");
         frames.abort();
     }
 
@@ -528,7 +528,7 @@ mod vnc {
         let mut m = vec![0u8, 0, 0, 0, 8, 8, 0, 0];
         m.extend_from_slice(&[0; 12]);
         c.write_all(&m).await.unwrap();
-        assert_eq!(ended(task).await, "the app asked for a colour format TapKVM can't fill (8 bits, true colour false)");
+        assert_eq!(ended(task).await, "the app asked for a colour format TapKVM cannot fill (8 bits, true colour false)");
         assert!(app.hub.viewers_json().is_empty());
     }
 

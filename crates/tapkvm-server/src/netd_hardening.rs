@@ -37,10 +37,12 @@ pub const MODPROBE_FILE: &str = "/etc/modprobe.d/tapkvm-hardening.conf";
 pub const FAIL2BAN_FILE: &str = "/etc/fail2ban/jail.d/tapkvm.local";
 /// What Lynis DEB-0880 looks for; TapKVM writes a comment-only one if missing.
 pub const JAIL_LOCAL: &str = "/etc/fail2ban/jail.local";
-const JAIL_LOCAL_TEXT: &str = "# Written by TapKVM because Lynis (DEB-0880) looks for this file.\n\
-# TapKVM's SSH jail is in /etc/fail2ban/jail.d/tapkvm.local (read after this file).\n\
-# Put your own overrides here; package updates never change jail.local.\n\
-# It is not a copy of jail.conf on purpose: a copy would freeze today's defaults.\n";
+const JAIL_LOCAL_TEXT: &str = concat!(
+    "# Written by TapKVM because Lynis (DEB-0880) looks for this file.\n",
+    "# TapKVM's SSH jail is in /etc/fail2ban/jail.d/tapkvm.local (read after this file).\n",
+    "# Put your own overrides here. Package updates never change jail.local.\n",
+    "# It is not a copy of jail.conf on purpose: a copy would freeze today's defaults.\n",
+);
 pub const AUDIT_FILE: &str = "/etc/audit/rules.d/tapkvm.rules";
 const LOGIN_DEFS: &str = "/etc/login.defs";
 
@@ -280,7 +282,7 @@ pub async fn apply(id: &str) -> anyhow::Result<String> {
             if !sshd_has(&eff) {
                 let _ = std::fs::remove_file(host::path(SSH_FILE));
                 anyhow::bail!(
-                    "this system's sshd doesn't read /etc/ssh/sshd_config.d (no Include line), or another file overrides it: nothing changed"
+                    "this system's sshd does not read /etc/ssh/sshd_config.d (no Include line), or another file overrides it: nothing changed"
                 );
             }
             crate::netd_admin::reload_sshd().await?;
@@ -316,7 +318,7 @@ pub async fn apply(id: &str) -> anyhow::Result<String> {
                 _ => "libpam-tmpdir",
             };
             let pm = host::package_manager();
-            anyhow::ensure!(crate::netd_tools::supported_here(tool), "{tool} isn't available for this system ({pm})");
+            anyhow::ensure!(crate::netd_tools::supported_here(tool), "{tool} is not available for this system ({pm})");
             let pkg = crate::netd_tools::package(tool);
             if !crate::netd_compliance::installed_pkg(pkg).await {
                 crate::netd_compliance::install_packages(&[pkg]).await?;

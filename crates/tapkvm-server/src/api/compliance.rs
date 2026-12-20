@@ -103,7 +103,7 @@ pub(crate) async fn compliance_facts(app: &App) -> crate::compliance::Facts {
         mqtt_control_host: (ha.mqtt_enabled && ha.allow_control).then(|| ha.mqtt_host.clone()),
         os: Some(match crate::distro::current() {
             Some(o) => (o.id.clone(), o.supported, o.missing.clone()),
-            None => ("unknown".into(), false, "No OS profile in distros/ matches this system; see distros/README.md to add one.".into()),
+            None => ("unknown".into(), false, "No OS profile in distros/ matches this system. To add one, see distros/README.md.".into()),
         }),
         other_firewall: other_firewall(app).await,
         plain_shares: crate::api::shares_list(app).into_iter().filter(|s| !s.encrypted()).map(|s| s.name).collect(),
@@ -133,7 +133,7 @@ pub(crate) async fn compliance_get(State(app): St, h: HeaderMap, m: Method) -> R
     Ok(Json(json!({
         "summary": crate::compliance::summary(&checks),
         "checks": checks,
-        "note": "These checks support SOC 2 controls; they are evidence for an audit, not a certification.",
+        "note": "These checks support SOC 2 controls. They are evidence for an audit, not a certification.",
     })))
 }
 
@@ -227,7 +227,7 @@ pub(crate) async fn compliance_fix(State(app): St, h: HeaderMap, m: Method, Conn
             crate::api::logs::flush_events(&app);
             let r = app.db.flush();
             app.storage.lock().unwrap().record(r.as_ref().map_err(|e| e.to_string()));
-            r.map(|r| json!(r)).map_err(|e| ApiErr::bad(format!("still can't save: {e}")))
+            r.map(|r| json!(r)).map_err(|e| ApiErr::bad(format!("still cannot save: {e}")))
         }
         "first_run_file_remove" => {
             // Only once the password in that file is no longer the one in use.

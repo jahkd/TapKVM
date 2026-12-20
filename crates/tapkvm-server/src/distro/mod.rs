@@ -144,7 +144,7 @@ pub fn env(f: &Facts, os: Option<&Os>) -> String {
     let missing = match os {
         Some(o) => o.missing.clone(),
         None => format!(
-            "{} (ID={}) has no profile in distros/. TapKVM needs systemd, NetworkManager and GStreamer; see distros/README.md to add it.",
+            "{} (ID={}) has no profile in distros/. TapKVM needs systemd, NetworkManager and GStreamer. See distros/README.md to add it.",
             if f.pretty_name.is_empty() { "This operating system" } else { &f.pretty_name },
             f.id
         ),

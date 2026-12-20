@@ -124,7 +124,7 @@ pub const JOURNAL_DROPIN: &str = "/etc/systemd/journald.conf.d/tapkvm-zz-storage
 pub fn journal_dropin(on_sd: bool, sync_minutes: u32, max_mb: u32) -> String {
     if on_sd {
         format!(
-            "# Written by TapKVM (Settings → Device → Storage, DECISIONS.md D52). Don't edit: the admin page rewrites it.\n\
+            "# Written by TapKVM (Settings → Device → Storage, DECISIONS.md D52). Do not edit: the admin page rewrites it.\n\
              [Journal]\nStorage=persistent\nSyncIntervalSec={}m\nSystemMaxUse={}M\nRuntimeMaxUse=32M\n",
             sync_minutes.clamp(JOURNAL_SYNC_RANGE.0, JOURNAL_SYNC_RANGE.1),
             max_mb.clamp(JOURNAL_MAX_RANGE.0, JOURNAL_MAX_RANGE.1)

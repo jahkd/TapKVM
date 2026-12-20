@@ -97,7 +97,7 @@ fn find(accounts: &[Passwd], name: &str) -> anyhow::Result<Passwd> {
 
 /// [`create_linux_user`] next to the existing `accounts`.
 pub(crate) async fn create_linux_user_in(accounts: &[Passwd], name: &str, password: Option<&str>, sudo: bool) -> Res {
-    anyhow::ensure!(valid_linux_name(name), "invalid name (lowercase letters, digits, _ and -; start with a letter)");
+    anyhow::ensure!(valid_linux_name(name), "invalid name (use lowercase letters, digits, _ and -, and start with a letter)");
     anyhow::ensure!(find(accounts, name).is_err(), "user '{name}' already exists");
     if let Some(p) = password {
         valid_unix_password(p)?;

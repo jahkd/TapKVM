@@ -65,15 +65,15 @@ pub fn problems(r: &Runtime) -> Vec<String> {
     let mut v = vec![];
     if !r.systemd {
         v.push(
-            "systemd isn't the init system (OpenRC, runit…): TapKVM's services, updates and scheduled restarts need it; not supported yet"
+            "systemd is not the init system (OpenRC, runit…). TapKVM's services, updates and scheduled restarts need it. Not supported yet"
                 .into(),
         );
     }
     if !r.network_manager {
-        v.push("NetworkManager isn't installed: Wi-Fi setup and the setup hotspot are unavailable".into());
+        v.push("NetworkManager is not installed: Wi-Fi setup and the setup hotspot are unavailable".into());
     }
     if !r.gnu_tar {
-        v.push("tar isn't GNU tar: backups, restores and the diagnostics bundle are unavailable (install GNU tar)".into());
+        v.push("tar is not GNU tar: backups, restores and the diagnostics bundle are unavailable (install GNU tar)".into());
     }
     if r.mac.starts_with("selinux") && !r.restorecon {
         v.push(

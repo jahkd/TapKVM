@@ -36,6 +36,20 @@ pub extern "system" fn Java_org_tapkvm_android_TapKvmActivity_nativeNight<'l>(
     inbox::set_night(yes);
 }
 
+/// Text that the keyboard sent in one piece (its clipboard key, a suggestion, voice typing).
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_tapkvm_android_TapKvmActivity_nativeText<'l>(
+    mut env: EnvUnowned<'l>,
+    _class: JClass<'l>,
+    text: JString<'l>,
+) {
+    env.with_env(|env| -> jni::errors::Result<()> {
+        inbox::post(Inbound::Text(text.try_to_string(env)?));
+        Ok(())
+    })
+    .resolve::<Policy>()
+}
+
 /// Android's Back, while the app takes it (`takeBack`).
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_org_tapkvm_android_TapKvmActivity_nativeBack<'l>(_env: EnvUnowned<'l>, _class: JClass<'l>) {
@@ -144,6 +158,21 @@ pub fn clip_text(app: &AndroidApp) -> Option<String> {
     }
 }
 
+/// Put `text` on Android's clipboard (Copy and Cut in a text field).
+pub fn set_clip_text(app: &AndroidApp, text: &str) {
+    // SAFETY: as in on_activity: the process's JavaVM and this activity's object.
+    let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()) };
+    let r: jni::errors::Result<()> = vm.attach_current_thread(|env| {
+        let activity = unsafe { JObject::from_raw(env, app.activity_as_ptr().cast()) };
+        let bytes = env.byte_array_from_slice(text.as_bytes())?;
+        env.call_method(&activity, jni::jni_str!("setClipText"), jni::jni_sig!("([B)V"), &[JValue::Object(&bytes)])?;
+        Ok(())
+    });
+    if let Err(e) = r {
+        log::warn!("tapkvm-android: clipboard: {e}");
+    }
+}
+
 /// Carry out what the screens asked for.
 pub fn request(app: &AndroidApp, r: &Request) {
     match r {
@@ -158,6 +187,9 @@ pub fn request(app: &AndroidApp, r: &Request) {
         }
         Request::Dark(on) => on_activity(app, &format!("dark {on}"), |env, a| {
             env.call_method(a, jni::jni_str!("setDark"), jni::jni_sig!("(Z)V"), &[JValue::Bool(*on)]).map(drop)
+        }),
+        Request::Ime(on) => on_activity(app, &format!("keyboard {on}"), |env, a| {
+            env.call_method(a, jni::jni_str!("setIme"), jni::jni_sig!("(Z)V"), &[JValue::Bool(*on)]).map(drop)
         }),
         Request::LeaveApp => on_activity(app, "leave", |env, a| {
             env.call_method(a, jni::jni_str!("moveTaskToBack"), jni::jni_sig!("(Z)Z"), &[JValue::Bool(true)]).map(drop)

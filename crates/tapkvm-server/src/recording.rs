@@ -350,7 +350,7 @@ async fn run(app: &Arc<App>, dir: &Path, ram: bool, max: Option<Duration>, segme
             r = rx.recv() => match r {
                 Ok(m) => forward(Msg::Media(m), &mut gap),
                 Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => {
-                    warn!("recording fell behind ({n} frames dropped); resuming at the next keyframe");
+                    warn!("recording fell behind ({n} frames dropped). Continuing at the next keyframe");
                     gap = true;
                 }
                 Err(_) => break "server shutting down",
@@ -367,7 +367,7 @@ async fn run(app: &Arc<App>, dir: &Path, ram: bool, max: Option<Duration>, segme
     };
     match tokio::time::timeout(Duration::from_secs(30), finish).await {
         Ok(r) => r,
-        Err(_) => Err(format!("the recording drive in {} is not responding; the last file may be incomplete", dir.display())),
+        Err(_) => Err(format!("the recording drive in {} is not responding. The last file may be incomplete", dir.display())),
     }
 }
 

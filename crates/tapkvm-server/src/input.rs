@@ -134,7 +134,7 @@ impl Sup {
         let _ = v4l2::clear_edid(&dev).await;
         tokio::time::sleep(Duration::from_millis(500)).await;
         match v4l2::set_edid(&dev, &path).await {
-            Ok(()) => info!("EDID {} written to the HDMI receiver; waiting for the source to re-negotiate", self.profile.as_str()),
+            Ok(()) => info!("EDID {} written to the HDMI receiver. Waiting for the source to re-negotiate", self.profile.as_str()),
             Err(e) => warn!("could not write EDID: {e}"),
         }
         self.edid_applied = true;
@@ -174,7 +174,7 @@ impl Sup {
             && !self.lost_error_logged
         {
             self.lost_error_logged = true;
-            error!("HDMI input still unavailable after 60 s ({why}); check the cable, the source and the C790 ribbon");
+            error!("HDMI input still unavailable after 60 s ({why}). Check the cable, the source and the C790 ribbon");
         }
     }
 
@@ -263,7 +263,7 @@ impl Sup {
                 Reason::Pinned => "admin setting",
             };
             info!(
-                "quality level {} -> {}: {}x{}@{} {} kbps ({why}; {} viewers, {} lagging, {} kbps sent, budget {} kbps)",
+                "quality level {} -> {}: {}x{}@{} {} kbps ({why}, {} viewers, {} lagging, {} kbps sent, budget {} kbps)",
                 ch.from,
                 ch.to,
                 l.width,
@@ -428,7 +428,7 @@ impl Sup {
                                 self.set_input(InputState::Unstable);
                                 if !unstable_logged {
                                     unstable_logged = true;
-                                    warn!("input unstable: no frame for {} ms; clients hold the last frame", gap.as_millis());
+                                    warn!("input unstable: no frame for {} ms. Clients hold the last frame", gap.as_millis());
                                 }
                             }
                         }
@@ -556,7 +556,7 @@ impl Sup {
             _ => {}
         }
         if n == 5 {
-            error!("video input keeps failing after {n} attempts; still retrying (last error: {reason})");
+            error!("video input keeps failing after {n} attempts. Still trying (last error: {reason})");
         }
         // Last resort on boards nobody has tested: hardware encoders depend on
         // the chip, its firmware and the GStreamer plugin version (on the Zero W
@@ -568,7 +568,7 @@ impl Sup {
             for e in [Encoder::X264, Encoder::OpenH264] {
                 if pipeline::element_exists(&self.app.cfg, e.element()).await {
                     error!(
-                        "hardware encoder {} keeps failing; switching to software encoder {} until the next restart",
+                        "hardware encoder {} keeps failing. Using software encoder {} until the next restart",
                         self.encoder.as_str(),
                         e.as_str()
                     );

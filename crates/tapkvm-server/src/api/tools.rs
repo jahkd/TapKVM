@@ -70,7 +70,7 @@ pub(crate) async fn fail2ban_settings(
     let a = need_elev(&app, &h, &m, Perm::SecurityManage)?;
     // Checked here too, so a bad value is a clear 400 before the helper is asked.
     b.validate().map_err(|e| ApiErr::bad(e.to_string()))?;
-    let target = format!("{} tries in {} min → {} min ban; {} never banned", b.maxretry, b.findtime_min, b.bantime_min, b.ignoreip.len());
+    let target = format!("{} tries in {} min → {} min ban, {} never banned", b.maxretry, b.findtime_min, b.bantime_min, b.ignoreip.len());
     netd_audited(&app, &a.username, &ip_of(&addr), "fail2ban.settings", &target, NetdRequest::Fail2banSettings { limits: b }).await
 }
 
