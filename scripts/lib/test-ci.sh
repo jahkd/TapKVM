@@ -220,6 +220,16 @@ if not any("scripts/test-client-floor.sh" in r for r in runs("client-floor")):
     bad.append("r) no client-floor job runs scripts/test-client-floor.sh")
 if not any("docker/setup-qemu-action@" in str(st.get("uses", "")) for st in cf.get("steps", [])):
     bad.append("r) the client-floor job does not set up qemu")
+# Every CPU in scripts/lib/client-floor-images.txt needs its qemu handler:
+# in a YAML flow mapping "{ platforms: arm64,arm }" the comma ends the value,
+# so only arm64 got installed and the armv7 image failed on GitHub.
+qemu = [st for st in cf.get("steps", []) if "docker/setup-qemu-action@" in str(st.get("uses", ""))]
+plats = set()
+for st in qemu:
+    plats |= {x.strip() for x in str((st.get("with") or {}).get("platforms", "")).split(",") if x.strip()}
+for need in ("arm64", "arm"):
+    if need not in plats:
+        bad.append(f"r) the client-floor job's qemu step does not install {need} (got {sorted(plats)})")
 if "client-floor" not in needs:
     bad.append("r) the release does not wait for client-floor")
 # s) The client's own tests run where its builds are made for Windows and
