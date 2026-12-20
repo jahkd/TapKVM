@@ -302,7 +302,7 @@ async fn session_times_are_limited_elevated_and_apply_at_once() {
     assert!(app.db.audit_list(0, None, "").unwrap().iter().any(|e| e.action == "session.times" && e.target.contains("idle 30→15 min")));
 }
 
-/// D60: nobody can grant more than they hold, or act on someone more powerful.
+/// D60: nobody can grant more than they hold, or act on someone with more permissions.
 #[tokio::test]
 async fn no_privilege_escalation() {
     use crate::perm::{ADMINISTRATOR, SYSTEM_ADMIN, USER_MANAGER, VIEWER};
@@ -328,7 +328,7 @@ async fn no_privilege_escalation() {
     // Not on itself either.
     let me = app.db.user_by_name("onboarder").unwrap().unwrap().id;
     assert_eq!(um.post(&format!("/api/users/{me}"), json!({ "groups": [USER_MANAGER.id, ADMINISTRATOR.id] })).await.status, S::FORBIDDEN);
-    // Nothing on the more powerful administrator: password, disable, delete, pairing.
+    // Nothing on the administrator with more permissions: password, disable, delete, pairing.
     assert_eq!(um.post(&format!("/api/users/{admin_id}"), json!({ "reset_password": true })).await.status, S::FORBIDDEN);
     assert_eq!(um.post(&format!("/api/users/{admin_id}"), json!({ "disabled": true })).await.status, S::FORBIDDEN);
     assert_eq!(um.req("DELETE", &format!("/api/users/{admin_id}"), None).await.status, S::FORBIDDEN);

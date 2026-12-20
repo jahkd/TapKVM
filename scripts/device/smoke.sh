@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================================
-# TapKVM — smoke test a running device from this PC            docs/TESTING.md §4
+# TapKVM: smoke test a running device from this PC            docs/TESTING.md §4
 # =============================================================================
 #   scripts/pi-smoke.sh <user>@<host>              # health + 10 s viewer test
 #   scripts/pi-smoke.sh <user>@<host> --no-stream  # health only, changes nothing

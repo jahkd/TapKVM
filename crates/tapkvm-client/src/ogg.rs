@@ -153,7 +153,7 @@ mod tests {
     }
 }
 
-/// Deterministic robustness ("poor man's fuzz") tests on stable Rust: random Opus
+/// Deterministic random-input tests (a fuzz test without the fuzzer) on stable Rust: random Opus
 /// packets are written and read back with an independent page reader that checks
 /// CRCs, sequence numbers, granule positions and packet reassembly.
 #[cfg(test)]

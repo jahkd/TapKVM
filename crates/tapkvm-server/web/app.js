@@ -1803,7 +1803,9 @@ function ghShow(g, busy) {
     ["Package for this device", l ? (l.package ? `${l.package.name} (${fmtBytes(l.package.size)})` : "none in that release") : "–"],
     ["Last checked", l?.checked ? fmtTime(l.checked) : "never"],
   ]);
-  $("#upd-gh-go").classList.toggle("hidden", !(l?.installable) || busy);
+  const b = ghButtons(l, busy);
+  $("#upd-gh-go").classList.toggle("hidden", !b.install);
+  $("#upd-gh-re").classList.toggle("hidden", !b.reinstall);
 }
 on("#upd-gh-save", "click", guard(async () => {
   await ensureElevated();
@@ -1824,6 +1826,18 @@ on("#upd-gh-go", "click", guard(async () => {
   toast("Downloading and checking the package…");
   const r = await withRisk("/api/update/github", {}, RISK);
   toast(`Package checked; installing ${r?.release || ""}`);
+  await loadUpdate().catch(() => {});
+  followUpdate();
+}));
+// D163: the release that runs, downloaded and installed again (a damaged install,
+// a changed file); the same checks as an update, and its own audit entry.
+on("#upd-gh-re", "click", guard(async () => {
+  const l = (await api("/api/update")).github?.last;
+  if (!await confirmDialog(`Download TapKVM ${l?.latest || ""} from GitHub and install it again? This replaces the program files with the release's own and keeps your settings. TapKVM restarts; viewers reconnect by themselves. If it doesn't answer within two minutes, the copy running now comes back.`, { title: "Reinstall TapKVM", action: "Download and reinstall" })) return;
+  await ensureElevated();
+  toast("Downloading and checking the package…");
+  const r = await withRisk("/api/update/github", { reinstall: true }, RISK);
+  toast(`Package checked; reinstalling ${r?.release || ""}`);
   await loadUpdate().catch(() => {});
   followUpdate();
 }));

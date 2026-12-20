@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run a local TapKVM server for development — no hardware, no root, no netd.
+# Run a local TapKVM server for development: no hardware, no root, no netd.
 #   scripts/dev-server.sh                       # test pattern + tone, https://localhost:8443
 #   scripts/dev-server.sh --simulate-input-drop 60:5 --simulate-audio-toggle 30
 #   TAPKVM_DEV_RESET=1 scripts/dev-server.sh       # start from an empty database

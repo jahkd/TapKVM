@@ -275,6 +275,13 @@ rel = "\n".join(runs("release"))
 rel_files = json.dumps(jobs.get("release", {}).get("steps", []))
 if "tapkvm-android-*.apk" not in rel or "tapkvm-android-*.apk" not in rel_files:
     bad.append("u) the release does not publish tapkvm-android-<version>.apk and list it in SHA256SUMS-desktop")
+# y) Both Android builds (D162): the job builds the dev variant too, checks each
+# APK's app id, and the release publishes tapkvm-android-dev-<version>.apk beside
+# the normal app, in SHA256SUMS-desktop.
+if "--variant dev" not in an or "org.tapkvm.android.dev" not in an or "aapt2" not in an:
+    bad.append("y) the android job does not build the dev variant and check both app ids")
+if "tapkvm-android-dev-" not in rel:
+    bad.append("y) the release does not publish tapkvm-android-dev-<version>.apk")
 # v) The release is a draft (D160): installed on the devices and checked before
 # the owner's step makes it public (docs/RELEASING.md); devices never see drafts.
 gh_rel = [st for st in jobs.get("release", {}).get("steps", []) if "softprops/action-gh-release@" in str(st.get("uses", ""))]

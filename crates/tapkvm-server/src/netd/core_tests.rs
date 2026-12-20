@@ -1039,7 +1039,15 @@ async fn the_request_table_answers_checks_and_reads() {
             "no such user",
         ),
         (N::SshKeys { user: "no-such-user-x".into() }, "no such user"),
-        (N::UpdateGithubInstall { repo: "a/b".into(), db_snapshot: "/etc/passwd".into(), allow_package_managed: false }, ""),
+        (
+            N::UpdateGithubInstall {
+                repo: "a/b".into(),
+                db_snapshot: "/etc/passwd".into(),
+                allow_package_managed: false,
+                reinstall: false,
+            },
+            "",
+        ),
         (N::LynisDelete { id: -1 }, "no such report"),
         (
             N::BackupToDir {

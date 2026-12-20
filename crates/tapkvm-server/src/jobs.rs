@@ -420,7 +420,7 @@ async fn update_check(app: &Arc<App>, by: &str) -> Result<String, String> {
     }
     // A package-managed install is updated from here only by hand, after the admin accepted that risk.
     let allow_pm = by != "schedule" && crate::risk::accepted(app, crate::risk::UPDATE_PACKAGED, None);
-    crate::api::github_install(app, if by == "schedule" { "system" } else { by }, "-", allow_pm)
+    crate::api::github_install(app, if by == "schedule" { "system" } else { by }, "-", allow_pm, false)
         .await
         .map(|_| format!("installing TapKVM {latest}"))
 }

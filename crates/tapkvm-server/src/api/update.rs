@@ -112,7 +112,7 @@ pub(crate) async fn update_github_install(State(app): St, h: HeaderMap, m: Metho
     let ip = ip_of(&addr);
     let ack = ack_of(&b);
     let (_, allow_pm) = update_risks(&app, ack.risk_ack.as_deref(), (&a.username, &ip))?;
-    github_install(&app, &a.username, &ip, allow_pm)
+    github_install(&app, &a.username, &ip, allow_pm, ack.reinstall)
         .await
         .map(Json)
         .map_err(|e| crate::risk::from_helper(&e).unwrap_or(ApiErr(StatusCode::BAD_GATEWAY, e, None, None)))
@@ -120,7 +120,13 @@ pub(crate) async fn update_github_install(State(app): St, h: HeaderMap, m: Metho
 
 /// Download and install the newest release; `allow_package_managed`: the admin
 /// accepted updating a package-managed install from here (the automatic job never does).
-pub(crate) async fn github_install(app: &App, who: &str, ip: &str, allow_package_managed: bool) -> Result<serde_json::Value, String> {
+pub(crate) async fn github_install(
+    app: &App,
+    who: &str,
+    ip: &str,
+    allow_package_managed: bool,
+    reinstall: bool,
+) -> Result<serde_json::Value, String> {
     let repo = github_repo(app);
     if repo.is_empty() {
         return Err("no GitHub repository is set (System → Maintenance → Update TapKVM)".into());
@@ -134,6 +140,7 @@ pub(crate) async fn github_install(app: &App, who: &str, ip: &str, allow_package
             repo: repo.clone(),
             db_snapshot: snap.to_string_lossy().into_owned(),
             allow_package_managed,
+            reinstall,
         })
         .await;
     let _ = std::fs::remove_file(&snap);
@@ -147,7 +154,7 @@ pub(crate) async fn github_install(app: &App, who: &str, ip: &str, allow_package
         app,
         who,
         ip,
-        "update.github",
+        if reinstall { "update.github.reinstall" } else { "update.github" },
         &format!("{repo}: from {} to {to}", env!("CARGO_PKG_VERSION")),
         match &r {
             Ok(_) => "started",
@@ -228,6 +235,9 @@ pub(crate) fn note_version_as(app: &App, now_v: &str, job: Option<&crate::update
 #[derive(serde::Deserialize, Default)]
 pub(crate) struct UpdateAck {
     risk_ack: Option<String>,
+    /// Install the release that runs again (D163).
+    #[serde(default)]
+    reinstall: bool,
 }
 
 /// The optional body of a GitHub install: an accepted risk, if any. A body that

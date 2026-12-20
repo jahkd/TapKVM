@@ -48,6 +48,12 @@ public class TapKvmActivity extends NativeActivity {
 
     /** A {@code tapkvm://} link, or text shared to TapKVM. */
     static native void nativeLink(String link);
+    /** The phone's night mode (android-activity's copy of the configuration went stale). */
+    static native void nativeNight(boolean yes);
+    /** Back, while the app takes it (takeBack). */
+    static native void nativeBack();
+    /** The system bars, cut-out and keyboard, in pixels (android/src/safe_area.rs). */
+    static native void nativeInsets(int left, int top, int right, int bottom);
     /** A camera frame's luma plane, and how far to turn it to be upright. */
     static native void nativeFrame(byte[] luma, int width, int height, int stride, int rotation);
     /** A picture's pixels (0xAARRGGBB); empty when it could not be read. */
@@ -69,10 +75,107 @@ public class TapKvmActivity extends NativeActivity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        // Android 15 draws apps targeting SDK 35+ edge to edge, and NativeActivity's
+        // content rect then includes the status bar: pass the real insets on.
+        getWindow().getDecorView().setOnApplyWindowInsetsListener((v, in) -> {
+            android.graphics.Insets i = in.getInsets(android.view.WindowInsets.Type.systemBars()
+                    | android.view.WindowInsets.Type.displayCutout()
+                    | android.view.WindowInsets.Type.ime());
+            nativeInsets(i.left, i.top, i.right, i.bottom);
+            return v.onApplyWindowInsets(in);
+        });
+        reportNight(getResources().getConfiguration());
         cameraThread = new HandlerThread("tapkvm-camera");
         cameraThread.start();
         cameraHandler = new Handler(cameraThread.getLooper());
         handle(getIntent());
+    }
+
+    @Override
+    public void onConfigurationChanged(android.content.res.Configuration c) {
+        super.onConfigurationChanged(c);
+        reportNight(c);
+    }
+
+    private static void reportNight(android.content.res.Configuration c) {
+        int night = c.uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK;
+        nativeNight(night == android.content.res.Configuration.UI_MODE_NIGHT_YES);
+    }
+
+    // ------------------------------------------------------------ the kept token
+
+    /** The Keystore key that seals device tokens (android/src/store.rs); it never leaves the Keystore. */
+    private static final String TOKEN_KEY = "tapkvm-device-tokens";
+
+    private static javax.crypto.SecretKey tokenKey() throws java.security.GeneralSecurityException, java.io.IOException {
+        java.security.KeyStore ks = java.security.KeyStore.getInstance("AndroidKeyStore");
+        ks.load(null);
+        if (!ks.containsAlias(TOKEN_KEY)) {
+            javax.crypto.KeyGenerator g = javax.crypto.KeyGenerator.getInstance(
+                    android.security.keystore.KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
+            g.init(new android.security.keystore.KeyGenParameterSpec.Builder(TOKEN_KEY,
+                    android.security.keystore.KeyProperties.PURPOSE_ENCRYPT | android.security.keystore.KeyProperties.PURPOSE_DECRYPT)
+                    .setBlockModes(android.security.keystore.KeyProperties.BLOCK_MODE_GCM)
+                    .setEncryptionPaddings(android.security.keystore.KeyProperties.ENCRYPTION_PADDING_NONE)
+                    .setKeySize(256)
+                    .build());
+            g.generateKey();
+        }
+        return (javax.crypto.SecretKey) ks.getKey(TOKEN_KEY, null);
+    }
+
+    /** AES-GCM with the Keystore key: the 12-byte IV, then the ciphertext and tag; null on failure. */
+    public byte[] sealToken(byte[] plain) {
+        try {
+            javax.crypto.Cipher c = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding");
+            c.init(javax.crypto.Cipher.ENCRYPT_MODE, tokenKey());
+            byte[] iv = c.getIV();
+            byte[] ct = c.doFinal(plain);
+            byte[] out = new byte[iv.length + ct.length];
+            System.arraycopy(iv, 0, out, 0, iv.length);
+            System.arraycopy(ct, 0, out, iv.length, ct.length);
+            return out;
+        } catch (java.security.GeneralSecurityException | java.io.IOException e) {
+            android.util.Log.w("TapKVM", "sealing a token: " + e.getClass().getSimpleName());
+            return null;
+        }
+    }
+
+    /** The reverse of sealToken; null when it does not open (another key, or changed). */
+    public byte[] unsealToken(byte[] sealed) {
+        if (sealed == null || sealed.length < 13) {
+            return null;
+        }
+        try {
+            javax.crypto.Cipher c = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding");
+            c.init(javax.crypto.Cipher.DECRYPT_MODE, tokenKey(),
+                    new javax.crypto.spec.GCMParameterSpec(128, sealed, 0, 12));
+            return c.doFinal(sealed, 12, sealed.length - 12);
+        } catch (java.security.GeneralSecurityException | java.io.IOException e) {
+            android.util.Log.w("TapKVM", "opening a token: " + e.getClass().getSimpleName());
+            return null;
+        }
+    }
+
+    /** The app's palette backgrounds (crates/tapkvm-client/src/touch_theme.rs; a test keeps them equal). */
+    private static final int LIGHT_BACKGROUND = 0xFFF6F8FA;
+    private static final int DARK_BACKGROUND = 0xFF0B1015;
+
+    /**
+     * The theme on screen: the window behind the status and navigation bars and
+     * their icons follow it. The XML theme is fixed when the activity starts, so
+     * neither a night-mode change nor the app's own Light/Dark choice reached it.
+     */
+    public void setDark(boolean dark) {
+        runOnUiThread(() -> {
+            getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(dark ? DARK_BACKGROUND : LIGHT_BACKGROUND));
+            int light = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                    | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+            android.view.WindowInsetsController bars = getWindow().getInsetsController();
+            if (bars != null) {
+                bars.setSystemBarsAppearance(dark ? 0 : light, light);
+            }
+        });
     }
 
     @Override
@@ -82,9 +185,23 @@ public class TapKvmActivity extends NativeActivity {
         handle(intent);
     }
 
+    /** Wi-Fi drops multicast replies unless an app holds this (boxes on this network, mDNS). */
+    private android.net.wifi.WifiManager.MulticastLock multicast;
+
     @Override
     protected void onResume() {
         super.onResume();
+        if (multicast == null) {
+            android.net.wifi.WifiManager wifi =
+                    (android.net.wifi.WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE);
+            if (wifi != null) {
+                multicast = wifi.createMulticastLock("tapkvm-nearby");
+                multicast.setReferenceCounted(false);
+            }
+        }
+        if (multicast != null) {
+            multicast.acquire();
+        }
         if (wantCamera && hasCamera()) {
             cameraHandler.post(this::openCamera);
         }
@@ -94,6 +211,9 @@ public class TapKvmActivity extends NativeActivity {
     protected void onPause() {
         // Another app may need the camera; it comes back with onResume.
         cameraHandler.post(this::closeCamera);
+        if (multicast != null) {
+            multicast.release();
+        }
         super.onPause();
     }
 
@@ -122,7 +242,9 @@ public class TapKvmActivity extends NativeActivity {
             }
         }
         // Handled once: not again when Android recreates the activity.
-        setIntent(new Intent(Intent.ACTION_MAIN));
+        // Keep the component: NativeActivity's onCreate reads it when Android
+        // restarts the activity, and a bare intent made that restart crash.
+        setIntent(new Intent(Intent.ACTION_MAIN).setComponent(getComponentName()));
     }
 
     // ------------------------------------------------------------ called from Rust
@@ -142,6 +264,29 @@ public class TapKvmActivity extends NativeActivity {
     public void stopScanner() {
         wantCamera = false;
         cameraHandler.post(this::closeCamera);
+    }
+
+    /** Hands Back to the app (Android 13+; Android 16 sends apps no Back key). */
+    private final android.window.OnBackInvokedCallback back = TapKvmActivity::nativeBack;
+    private boolean backTaken;
+
+    /**
+     * Whether the app takes Back: true while something can close or go up; false
+     * on the list with nothing open, where Android's Back leaves the app.
+     */
+    public void takeBack(boolean on) {
+        runOnUiThread(() -> {
+            if (on == backTaken) {
+                return;
+            }
+            backTaken = on;
+            if (on) {
+                getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                        android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, back);
+            } else {
+                getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(back);
+            }
+        });
     }
 
     /** Android's photo picker: the person chooses one picture; no storage access is needed. */

@@ -454,6 +454,9 @@ pub enum NetdRequest {
         /// A package manager looks after this install (accepted risk, D142).
         #[serde(default)]
         allow_package_managed: bool,
+        /// Install the release that runs again (D163); never an older one.
+        #[serde(default)]
+        reinstall: bool,
     },
 }
 

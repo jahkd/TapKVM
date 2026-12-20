@@ -3,7 +3,7 @@
 # loop shellcheck can't follow): options and variables set here are read by the steps.
 # shellcheck disable=SC2034
 # =============================================================================
-# TapKVM — installer for Raspberry Pi and other boards  docs/SETUP.md (read first)
+# TapKVM: installer for Raspberry Pi and other boards  docs/SETUP.md (read first)
 # =============================================================================
 # Turns a fresh Linux install into an TapKVM HDMI streaming box: Raspberry Pi OS
 # Lite (Bookworm or newer), and on other boards and PCs (Radxa, Orange Pi,
@@ -44,7 +44,7 @@
 #                     distros/ (at your own risk; see distros/README.md)
 #   --no-usb-gadget   Pi Zero: keep the USB data port as a normal host port
 #                     (default on a Zero: it becomes the remote keyboard/mouse
-#                     for the HDMI source, D44 — then it can't take USB devices)
+#                     for the HDMI source, D44; then it can't take USB devices)
 #   --usb-gadget      undo an earlier --no-usb-gadget
 #   (--no-usb-gadget, --pi5-port and --no-zsh are remembered in
 #    /etc/tapkvm/install.env; later runs and updates keep them, D134)

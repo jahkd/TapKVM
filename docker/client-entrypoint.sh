@@ -3,7 +3,7 @@
 # tapkvm-test-client, the tests' client (never released, D144).
 # Env:
 #   TAPKVM_SERVER       host:port of the server (required)
-#   TAPKVM_USER / TAPKVM_PASSWORD   viewer account   — or —   TAPKVM_PAIR_CODE
+#   TAPKVM_USER / TAPKVM_PASSWORD   viewer account, or else   TAPKVM_PAIR_CODE
 #   TAPKVM_FINGERPRINT  expected certificate fingerprint (else trust on first use)
 #   TAPKVM_DURATION     seconds to watch (default 30)
 set -e

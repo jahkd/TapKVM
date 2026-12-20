@@ -328,7 +328,7 @@ pub(crate) async fn new_pairing(State(app): St, h: HeaderMap, m: Method, Connect
     if id != a.user_id && crate::perm::web_access(&app.db.user_perms(id)?) {
         need_elev(&app, &h, &m, Perm::UsersManage)?;
     }
-    // A pairing code signs in as that user: never for someone more powerful (D60).
+    // A pairing code signs in as that user: never for someone with more permissions (D60).
     not_above(&app, &a, id)?;
     audit(&app, &a.username, &ip_of(&addr), "pairing.create", &u.username, "ok");
     Ok(Json(pairing_payload(&app, &h, id)))
@@ -396,7 +396,7 @@ pub(crate) struct Rename {
     name: String,
 }
 
-/// Devices of an account more powerful than the caller are off limits (D60).
+/// Devices of an account with more permissions than the caller are off limits (D60).
 pub(crate) fn device_owner_not_above(app: &App, a: &Session, d: &crate::db::Device) -> Result<(), ApiErr> {
     match app.db.user_by_name(&d.username)? {
         Some(u) => not_above(app, a, u.id),

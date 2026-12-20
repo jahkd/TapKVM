@@ -9,9 +9,22 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ### Fixed
 
+- **Android: Back closed the app, and reopening could stick on the splash screen:** an activity restart (navigation mode, a system overlay) left the app "not responding"; reopening after Android had closed the screen never got past the splash. Both are fixed (two small patches to winit and eframe, `third_party/README.md`). Back now steps back one level on every Android version and, on the list, puts the app away.
+- **Android: the menu and title sat on the status bar** on Android 15 and newer, and dark mode never applied; the app now keeps clear of the system bars and follows the phone's theme, bars included.
+- **Android: a stream that ended while you had control** kept "You control", and Back could not leave the box.
+
 - **Turning remote access on twice at once:** pressing the button again while cloudflared was still downloading (the page showed no progress) started a second install in the same work folder; each deleted it under the other and both failed with "No such file or directory (os error 2)". Turning on, turning off and updating cloudflared now run one at a time, and a failure's reason is written to the audit trail instead of only "failed" (the token is never written there).
 - **"A newer kernel waits for a restart" on Raspberry Pi for good:** Raspberry Pi OS installs every flavour of one kernel (v6, v7, v8) and needrestart expects the highest, which a Pi Zero W does not even run. System → Restarts now counts only a new version number as a pending kernel update, and TapKVM's needrestart settings no longer switch back on the kernel hints Raspberry Pi OS turns off.
 - **The same fault in the Lynis installer:** the daily Lynis update and the Compliance page's Install button shared one work folder the same way; they now run one at a time too.
+
+### Added
+
+- **The wording check covers the code too:** comments and messages in the server, the clients, the admin page and the scripts are held to the same plain wording as the docs (no filler words, no em dashes).
+- **Reinstall this version** on System → Maintenance → Update TapKVM: when the newest GitHub release is the one running, it is downloaded and installed again with the update's checks and rollback, for an install with damaged or changed files. It needs the update permission and a fresh password, and is recorded as `update.github.reinstall`.
+
+### Changed
+
+- **Android: no sample boxes in the app.** The list starts empty and keeps the boxes you add or pair (the token sealed with a key in Android's Keystore); each box opens with its own sign-in, its chip says whether it answers, and *Remove* takes it off the phone. Boxes on your network are found as the desktop clients find them. The menu lists only what works: *Send keys*, *Type text…* and *Refresh the picture* now reach the box, and *Picture size* is a list that starts at Fit. Messages show in place instead of pop-ups. Releases also publish a dev build ("TapKVM dev") with the sample boxes, installed beside the app.
 
 ## [1.0.18] - 2026-12-20
 

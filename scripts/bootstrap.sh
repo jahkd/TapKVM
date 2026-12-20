@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================================
-# TapKVM developer bootstrap — Linux & macOS                 docs/DEV.md
+# TapKVM developer bootstrap: Linux & macOS                 docs/DEV.md
 # =============================================================================
 # One command from a fresh clone to a working, verified dev environment on
 # *this* machine. Safe to re-run (idempotent). Everything is logged to
@@ -25,7 +25,7 @@
 #      Homebrew is offered when missing on macOS):
 #      C toolchain, pkg-config, git, curl, jq, GStreamer (+plugins),
 #      v4l-utils, ALSA/X11/Wayland/GL headers (GUI client), oathtool (TOTP tests)
-#   3. Rust in the cache folder (like a Python venv) — exact toolchain from
+#   3. Rust in the cache folder (like a Python venv): exact toolchain from
 #      rust-toolchain.toml, plus rust-analyzer for editors/agents
 #   4. Tailwind CSS standalone CLI (cache folder, checksum-pinned in tools/) and
 #      gitleaks, the secret scanner CI runs (scripts/fetch-gitleaks.sh, pinned)

@@ -248,7 +248,9 @@ detected kind), and keep out filler ("simply", "ensure", "robust"…), em dashes
 and decision numbers.
 The docs follow the same rule: `scripts/lib/check-docs.sh` (rule 7) refuses filler
 and em dashes in running text of every current Markdown file (history and
-`docs/plans/` excepted, CHANGELOG.md only under [Unreleased]).
+`docs/plans/` excepted, CHANGELOG.md only under [Unreleased]), and rule 8 does
+the same for comments and string literals in the Rust, JavaScript, Java, shell
+and HTML files of the server, the clients and the scripts.
 `src/tests/help_text.rs` checks every text a person reads: pages, scripts,
 server messages, settings' help and the docs' page references (allowlist:
 `src/tests/fixtures/page-refs-allow.txt`, for other products' menus).

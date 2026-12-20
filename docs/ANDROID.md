@@ -1,4 +1,4 @@
-# TapKVM for Android (a preview, D157)
+# TapKVM for Android (a preview, D157, D162)
 
 The Android app lives in `android/`: a Rust crate (`tapkvm-android`) that runs
 the client's egui interface in a touch theme, packed into an APK by
@@ -20,10 +20,25 @@ Works, tested on the Android 13 emulator against a real Pi Zero W box:
   fingerprint shown and compared with what the box reports (`/api/info`), and
   pinned on Accept.
 - **Sign-in** as an app (`POST /api/login`, `platform: "android"`). The
-  password is not kept; the device token is held in memory only, never logged.
+  password is not kept; the device token is never logged.
+- **Boxes are kept (D162):** name, address, pinned certificate, device token
+  and tunnel hostname, the fields the desktop keeps in `client.toml`, in
+  `boxes.json` in the app's private storage (owner-only, written to a
+  temporary file and renamed; Android backup is off). Each box opens with its
+  own; pairing a box again updates it.
+- **Boxes on this network:** found with mDNS like the desktop clients
+  (`_tapkvm._tcp.local.`, 3 s every 15 s while the list shows; the activity
+  holds Android's multicast lock meanwhile). *Add* checks the certificate as
+  for a typed address.
 - **Control as on the desktop:** Take control asks the box, and the buttons
   follow its answer (`kvm_state`); an account the box refuses is told why.
-  Leaving a box gives control back and ends its stream.
+  Leaving a box gives control back and ends its stream; a stream that ends by
+  itself gives control up too, so Back leaves the box. *Send keys*, *Type
+  text…* and *Refresh the picture* go to the box.
+- **Back (D162):** Android 13 and newer hand Back to the app through its back
+  callback while something can close or go up (Android 16 sends apps no Back
+  key); on the list with nothing open Back puts the app away. A hardware
+  keyboard's Escape goes to the source while you control it.
 - **Over the internet (D159):** pairing takes the box's tunnel hostname from its `/api/info`; the stream asks the box again on its own network. When the box does not answer on its own address, the stream goes through its tunnel (checked first: the box's pinned certificate must answer through it) and moves back in the background when the address answers again; the statistics overlay names the route. Tested on the PC with a stand-in for Cloudflare; not yet on a phone over a real tunnel.
 - **The live picture:** the stream WebSocket with H.264 decoded by openh264
   (1280×1024 at 30 fps over 40 s: 2 034 frames in, 2 020 shown), with a
@@ -33,6 +48,10 @@ Works, tested on the Android 13 emulator against a real Pi Zero W box:
   screen with a top bar, a control bar and a keyboard bar for the keys a phone
   lacks (Esc, Tab, sticky Ctrl/Alt/Shift/Win, arrows, F-keys); the desktop's
   View, Control, Sound and File menus as a bottom sheet.
+- **Messages in place:** a message shows under *Add a box* on the list, or in
+  the status chip of a box's screen; there are no pop-ups.
+- **Picture size:** a list of the four sizes (Stretch, Fit, Fill, Actual
+  size), Fit by default; Actual size is the picture's own size.
 - **Landscape while watching:** opening a box turns the screen sideways;
   ⋮ › View › *Landscape when watching* turns that off.
 - **Full screen:** one floating bar holds every control and scrolls sideways;
@@ -41,48 +60,19 @@ Works, tested on the Android 13 emulator against a real Pi Zero W box:
   under 600 dp, medium under 840 dp, expanded), a side rail when the screen
   is short and wide, sheets at most 640 dp wide. Rotation is handled live.
 
-Not yet, which is why releases don't publish it:
+Not yet:
 
-- the box list starts with sample boxes, and nothing is saved between runs;
-- several menu entries only say what they will do (they will call the desktop
-  client's own actions);
-- no sound, recording, network discovery or updates yet;
-- in control a tap is a click on the source, but there are no gestures and the keys are not sent yet;
-- the bugs listed below that need a Kotlin shell or a fix in android-activity.
+- sound, recording, snapshots, the clipboard, macros, power and Wake-on-LAN,
+  the box's settings and updates from the app: the released app does not list
+  them (the dev build shows them with sample answers);
+- in control a tap is a click on the source; there are no gestures yet;
+- a box's status chip on the list is not checked against the box yet.
 
-## Tests
-
-The app's screens and stream also build on a PC, so `cargo test -p tapkvm-android`
-(and with it `cargo test --workspace`, `scripts/check.sh` and CI) runs them;
-only the entry point, the phone's settings and JNI are Android's (lib.rs).
-
-- `android/src/live_tests.rs`: the stream's protocol without a network, and end
-  to end against the desktop client's stand-in box
-  (`crates/tapkvm-client/src/tests/fake_server.rs`): sign-in, the password sent
-  only over the pinned certificate, a real H.264 picture decoded, a broken one
-  answered with a keyframe request, the box's reason when it ends the stream.
-- `android/src/mock_tests.rs`: the screens drawn without a phone at 360×640 to
-  1280×800 dp, light and dark, tapped by their labels (as the desktop's
-  `ui_tests.rs`): nothing cut off or out of reach, Back's order, landscape
-  while watching, the full-screen bar, sticky keys, control following the box,
-  adding a box against the stand-in box, every entry of More and the drawer.
-- `android/src/pairing_tests.rs`, `scan_tests.rs`: pairing links read or
-  refused with the reason, pairing against the stand-in box (the code goes only
-  to the pinned certificate), and QR codes read from screens, turned camera
-  frames with padded rows, colour pictures and large photos. The scanner and
-  pairing sheets are in `mock_tests.rs`: links pasted and opened, the camera on
-  only while the scanner is open, the permission refused, pictures.
-
-They found and fixed (2026-12-19): addresses with `https://`, a port in
-brackets or a bare IPv6 address were misread; pictures after a lost packet were
-decoded against a missing one (smeared) and no keyframe was asked for; the frame
-rate stayed at its last value when pictures stopped; Ctrl, Alt, Shift and Win
-never stayed on; Take control showed "You control" for an account the box
-refuses, and Back could take control again on the way out; leaving a box kept
-control and its stream; a tap on the picture held sideways was no click;
-the drawer's lower entries were out of reach on a phone held sideways; the
-password stayed in memory after *Later*; a box reporting another fingerprint
-could be accepted; Escape on a hardware keyboard closed the sheet with the keyboard.
+**Two builds (D162):** the app (`org.tapkvm.android`, "TapKVM") starts with an
+empty list. The dev build (`--variant dev`: the `samples` feature,
+`org.tapkvm.android.dev`, "TapKVM dev") adds sample boxes and the menu
+entries that are not wired yet, with sample answers, for trying the screens;
+it installs beside the app. Releases publish both.
 
 ## Building
 
@@ -99,9 +89,10 @@ scripts/build-android.sh --lint      # clippy for Android (scripts/check.sh runs
 - **Java:** the activity (`android/java/`) is compiled with `javac` from
   `JAVA_HOME`, the PATH or Android Studio's own JDK, and turned into
   `classes.dex` by `d8`; its warnings fail the build and `--lint`.
-- **Output:** `dist/prod/bin/android/tapkvm-android.apk`, with `SHA256SUMS`
-  and `VARIANT`. Its version is the workspace's: versionName `1.0.17`,
-  versionCode `10017`.
+- **Output:** `dist/prod/bin/android/tapkvm-android.apk` (the dev build:
+  `dist/dev/...`), with `SHA256SUMS` and `VARIANT` (`features=samples` for the
+  dev build). Its version is the workspace's: versionName `1.2.3` becomes
+  versionCode `10203`.
 - **Signing:** with `TAPKVM_ANDROID_KEYSTORE`, `TAPKVM_ANDROID_KEYSTORE_PASS`
   and `TAPKVM_ANDROID_KEY_ALIAS` the APK is signed with that release key;
   otherwise with a local test key (`VARIANT` says `signed=test`). Android
@@ -109,9 +100,10 @@ scripts/build-android.sh --lint      # clippy for Android (scripts/check.sh runs
 - **CI:** the job `android` builds and lints the app and keeps the APK as an
   artifact. On a release tag it signs the APK with the project's Android key
   (the secrets `TAPKVM_ANDROID_KEYSTORE_B64` and `TAPKVM_ANDROID_KEYSTORE_PASS`;
-  without them the tag fails) and the release publishes it as
-  `tapkvm-android-<version>.apk`, listed in the signed `SHA256SUMS-desktop`
-  (D160).
+  without them the tag fails). It checks both APKs' app id and name, and the
+  release publishes them as `tapkvm-android-<version>.apk` and
+  `tapkvm-android-dev-<version>.apk`, listed in the signed
+  `SHA256SUMS-desktop` (D160, D162).
 
 Install on a phone or emulator with `adb install -r dist/prod/bin/android/tapkvm-android.apk`.
 
@@ -123,7 +115,8 @@ Install on a phone or emulator with `adb install -r dist/prod/bin/android/tapkvm
 | `android/src/mock.rs` | the screens: list, drawer, box screen, bars, sheets |
 | `android/src/live.rs` | a real box: sign-in, stream, decoding |
 | `android/src/pairing.rs`, `android/src/scan.rs` | pairing links and pairing; reading QR codes from camera frames and pictures |
-| `android/src/inbox.rs`, `android/src/jni_sys.rs` | what Android hands the screens; the JNI calls in and out (Android only) |
+| `android/src/inbox.rs`, `android/src/jni_sys.rs` | what Android hands the screens (links, frames, Back, night mode); the JNI calls in and out (Android only) |
+| `android/src/store.rs`, `android/src/nearby.rs`, `android/src/safe_area.rs` | the kept boxes; boxes on this network (mDNS); where the screens may draw |
 | `android/java/org/tapkvm/android/TapKvmActivity.java` | the activity: links and shares, the camera permission, Camera2, the photo picker |
 | `android/src/*_tests.rs` | their tests (run on a PC) |
 | `android/AndroidManifest.xml`, `android/res/` | the manifest, day and night themes, launcher icons |
@@ -145,15 +138,22 @@ The launcher icons are rendered from `crates/tapkvm-server/web/logo.svg` by
    their full height, or they never grow.
 5. **Missing glyphs:** the built-in font has no arrows or sun and moon; the app
    uses words or drawn icons.
-6. **Activity restart hang (must fix):** after some configuration changes
-   Android restarts the activity, android-activity waits for the Rust thread
-   in `onDestroy`, eframe's loop never returns, and Android reports the app as
-   not responding. Fix with a Kotlin shell that handles every change itself,
-   or a loop that ends on Destroy.
-7. **Status-bar icons** follow the theme only through the day and night
-   `themes.xml`; a theme chosen in the app needs
-   `WindowInsetsController.setSystemBarsAppearance`, on the UI thread (the
-   Kotlin shell).
+6. **Activity restart hang (fixed, D162):** after some changes (navigation
+   mode, a system overlay) Android restarts the activity, and its
+   `onDestroy` waits for the Rust thread; winit's loop ignored Destroy, so
+   Android reported the app as not responding and Back seemed to close it.
+   Reopening after Android had destroyed the activity stuck on the splash
+   screen, as winit refused a second loop in the same process. The vendored
+   `winit` ends the loop on Destroy and allows a new one; the vendored
+   `eframe` no longer looks for the window gone by then
+   (`third_party/README.md`). The activity keeps its component when it
+   replaces its intent, or the restart crashed.
+7. **Status bar, night mode and the content area (fixed, D162):** the activity
+   reports night mode (android-activity's copy of the configuration went
+   stale) and the system insets (Android 15 draws edge to edge, and the
+   content rect then covered the status bar); `setDark` gives the window
+   behind the bars and their icons the theme on screen, including one chosen
+   in the app.
 8. **Launcher icon:** Android puts the plain icon on a white square; an
    adaptive icon (foreground from the same SVG, background colour from
    `DESIGN.md`) fixes that.

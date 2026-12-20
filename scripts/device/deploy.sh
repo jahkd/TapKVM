@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================================
-# TapKVM — install or update a Pi from this PC over SSH          docs/SETUP.md §3
+# TapKVM: install or update a Pi from this PC over SSH          docs/SETUP.md §3
 # =============================================================================
 #   scripts/deploy-pi.sh <user>@tapkvm.local                # build, copy, install
 #   scripts/deploy-pi.sh <user>@tapkvm.local --check        # copy + hardware check only

@@ -1158,3 +1158,10 @@ function pointOnPicture(box, w, h, clientX, clientY, mode = "fit") {
   const clamp = (n) => (n > 0 ? Math.min(1, n) : 0);
   return { x: clamp((clientX - p.left) / p.width), y: clamp((clientY - p.top) / p.height) };
 }
+
+// D163: which GitHub button the update card shows for the last check: an update
+// when a newer release has a package here, else a reinstall of the release that
+// runs; neither while an update is under way.
+function ghButtons(last, busy) {
+  return { install: !busy && !!last?.installable, reinstall: !busy && !last?.installable && !!last?.reinstallable };
+}

@@ -11,7 +11,7 @@
 # - No Node.js / npm: the official standalone binary is downloaded once into
 #   the cache folder ($TAPKVM_TOOLS, scripts/paths.sh) and verified against the SHA-256 recorded in
 #   tools/tailwind.sha256 on first download (trust on first use; commit that file).
-# - Output: crates/tapkvm-server/web/app.css — COMMITTED, so `cargo build` never
+# - Output: crates/tapkvm-server/web/app.css, COMMITTED, so `cargo build` never
 #   needs this script, the network, or the binary. Only run it when you change
 #   classes in the HTML/JS.
 # - Alpine.js is NOT used (DECISIONS.md D25); `--fetch-alpine` exists only in

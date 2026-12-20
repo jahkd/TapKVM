@@ -142,10 +142,20 @@ COMMIT=$(git rev-parse --short=12 HEAD 2>/dev/null || echo none)
 echo "==> TapKVM for Android $VERSION (versionCode $CODE), $VARIANT, commit $COMMIT"
 echo "    SDK $ANDROID_HOME, build-tools ${BT##*/}, NDK ${ANDROID_NDK_HOME##*/}"
 
+# The dev build (D162): sample boxes for trying the screens, under its own app id
+# and name so it installs beside the released app.
+FEATURES=() FEATURE_LIST="" MANIFEST=android/AndroidManifest.xml PKG_ARGS=()
 W="$CARGO_TARGET_DIR/apk"; rm -rf "$W"; mkdir -p "$W/lib"
+if [ "$VARIANT" = dev ]; then
+  FEATURES=(--features samples) FEATURE_LIST=samples
+  MANIFEST="$W/AndroidManifest.xml"
+  sed 's/android:label="TapKVM"/android:label="TapKVM dev"/' android/AndroidManifest.xml > "$MANIFEST"
+  grep -q 'android:label="TapKVM dev"' "$MANIFEST" || { echo "error: the manifest has no android:label=\"TapKVM\" to rename" >&2; exit 1; }
+  PKG_ARGS=(--rename-manifest-package org.tapkvm.android.dev)
+fi
 NDK_ARGS=(); for a in "${ABIS[@]}"; do NDK_ARGS+=(-t "$a"); done
 # --link-libcxx-shared: openh264 is C++ and needs libc++_shared.so beside the app's library.
-cargo ndk --link-libcxx-shared "${NDK_ARGS[@]}" -P "$API" -o "$W/lib" build --locked --release -p tapkvm-android
+cargo ndk --link-libcxx-shared "${NDK_ARGS[@]}" -P "$API" -o "$W/lib" build --locked --release -p tapkvm-android "${FEATURES[@]}"
 for a in "${ABIS[@]}"; do [ -f "$W/lib/$a/libtapkvm_android.so" ] || { echo "error: no library for $a" >&2; exit 1; }; done
 
 # The Java activity, as Android's bytecode (classes.dex).
@@ -154,8 +164,8 @@ mapfile -t CLASSES < <(find "$W/classes" -name '*.class')
 "$BT/d8" --release --min-api "$API" --lib "$ANDROID_JAR" --output "$W" "${CLASSES[@]}"
 
 "$BT/aapt2" compile --dir android/res -o "$W/res.zip"
-"$BT/aapt2" link -o "$W/base.apk" --manifest android/AndroidManifest.xml -I "$ANDROID_HOME/platforms/$PLATFORM/android.jar" \
-  --version-code "$CODE" --version-name "$VERSION" "$W/res.zip"
+"$BT/aapt2" link -o "$W/base.apk" --manifest "$MANIFEST" -I "$ANDROID_HOME/platforms/$PLATFORM/android.jar" \
+  --version-code "$CODE" --version-name "$VERSION" "${PKG_ARGS[@]}" "$W/res.zip"
 (cd "$W" && zip -qr -X base.apk lib classes.dex)
 # -P 16: native libraries aligned to 16 KB pages (Android 15 and newer require it).
 "$BT/zipalign" -f -P 16 4 "$W/base.apk" "$W/aligned.apk"
@@ -180,6 +190,6 @@ fi
 OUT=$(dist_bin "$VARIANT" android)
 rm -rf "$OUT"; mkdir -p "$OUT"
 cp "$W/tapkvm-android.apk" "$OUT/"
-printf '%s\nfeatures=\nversion=%s\ncommit=%s\nsigned=%s\n' "$VARIANT" "$VERSION" "$COMMIT" "$SIGNED" > "$OUT/VARIANT"
+printf '%s\nfeatures=%s\nversion=%s\ncommit=%s\nsigned=%s\n' "$VARIANT" "$FEATURE_LIST" "$VERSION" "$COMMIT" "$SIGNED" > "$OUT/VARIANT"
 (cd "$OUT" && sha256sum tapkvm-android.apk > SHA256SUMS)
 echo "done: $OUT/tapkvm-android.apk ($(du -h "$OUT/tapkvm-android.apk" | cut -f1), signed with the $SIGNED key)"

@@ -6,6 +6,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.tapkvm.android">
     <uses-sdk android:minSdkVersion="33" android:targetSdkVersion="36" />
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Boxes on this network (mDNS): Wi-Fi passes multicast replies only with this lock. -->
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <!-- Asked for when the scanner first opens; without it a picture of the code works. -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
@@ -13,8 +15,8 @@
         <!-- Rotation, size and theme changes are handled in the app (no restart);
              adjustResize shrinks the content area above the on-screen keyboard. -->
         <!-- singleTask: a link opened from another app reaches the running app (onNewIntent). -->
-        <activity android:name="org.tapkvm.android.TapKvmActivity" android:exported="true" android:launchMode="singleTask"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|keyboard|navigation|density|uiMode|fontScale"
+        <activity android:name="org.tapkvm.android.TapKvmActivity" android:enableOnBackInvokedCallback="true" android:exported="true" android:launchMode="singleTask"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|keyboard|navigation|density|uiMode|fontScale|locale|layoutDirection|touchscreen|mcc|mnc|colorMode|fontWeightAdjustment|grammaticalGender"
             android:resizeableActivity="true"
             android:windowSoftInputMode="adjustResize">
             <meta-data android:name="android.app.lib_name" android:value="tapkvm_android" />

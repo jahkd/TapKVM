@@ -450,17 +450,33 @@ jobs:
           umask 077
           echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/android-release.keystore"
           echo "TAPKVM_ANDROID_KEYSTORE=$RUNNER_TEMP/android-release.keystore" >> "$GITHUB_ENV"
-      - run: scripts/build-android.sh
+      # Both builds (D162): the app, and the dev build with sample boxes under its own id.
+      - run: scripts/build-android.sh && scripts/build-android.sh --variant dev
         env:
           TAPKVM_ANDROID_KEYSTORE_PASS: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.TAPKVM_ANDROID_KEYSTORE_PASS || '' }}
-      - name: The release's APK (tags only)
+      - name: Each APK's app id and name
+        run: |
+          bt=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          check() {
+            b=$("$bt/aapt2" dump badging "$1/bin/android/tapkvm-android.apk")
+            grep -q "^package: name='$2'" <<<"$b" || { echo "::error::$1: app id is not $2"; exit 1; }
+            grep -q "^application-label:'$3'" <<<"$b" || { echo "::error::$1: name is not $3"; exit 1; }
+          }
+          check dist/prod org.tapkvm.android TapKVM
+          check dist/dev org.tapkvm.android.dev "TapKVM dev"
+          grep -qx 'features=samples' dist/dev/bin/android/VARIANT || { echo "::error::the dev build has no samples"; exit 1; }
+          grep -qx 'features=' dist/prod/bin/android/VARIANT || { echo "::error::the app was built with features"; exit 1; }
+      - name: The release's APKs (tags only)
         if: startsWith(github.ref, 'refs/tags/v')
         run: |
           rm -f "$RUNNER_TEMP/android-release.keystore"
-          grep -qx 'signed=release' dist/prod/bin/android/VARIANT || { echo "::error::the APK is not signed with the release key"; exit 1; }
           v="${GITHUB_REF_NAME#v}"
-          grep -qx "version=$v" dist/prod/bin/android/VARIANT || { echo "::error::the APK is not version $v"; exit 1; }
+          for d in dist/prod dist/dev; do
+            grep -qx 'signed=release' "$d/bin/android/VARIANT" || { echo "::error::the $d APK is not signed with the release key"; exit 1; }
+            grep -qx "version=$v" "$d/bin/android/VARIANT" || { echo "::error::the $d APK is not version $v"; exit 1; }
+          done
           cp dist/prod/bin/android/tapkvm-android.apk "dist/prod/bin/android/tapkvm-android-$v.apk"
+          cp dist/dev/bin/android/tapkvm-android.apk "dist/prod/bin/android/tapkvm-android-dev-$v.apk"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: android
@@ -619,7 +635,8 @@ jobs:
           # The Android app, signed with the release key (D160; the android job checked it).
           cp android/tapkvm-android-*.apk .
           apk=(tapkvm-android-*.apk)
-          [ "${apk[*]}" = "tapkvm-android-${GITHUB_REF_NAME#v}.apk" ] || { echo "expected tapkvm-android-${GITHUB_REF_NAME#v}.apk, found: ${apk[*]}"; exit 1; }
+          want="tapkvm-android-${GITHUB_REF_NAME#v}.apk tapkvm-android-dev-${GITHUB_REF_NAME#v}.apk"
+          [ "${apk[*]}" = "$want" ] || { echo "expected $want, found: ${apk[*]}"; exit 1; }
           # With MACOS_BUILT_LOCALLY=1 the macOS files are added later, and this list
           # signed again with them (docs/RELEASING.md).
           sha256sum -- *.zip "${mac[@]}" "${apk[@]}" > SHA256SUMS-desktop

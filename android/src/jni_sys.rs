@@ -26,6 +26,35 @@ pub extern "system" fn Java_org_tapkvm_android_TapKvmActivity_nativeLink<'l>(
     .resolve::<Policy>()
 }
 
+/// The phone's night mode: when the activity starts and whenever it changes.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_tapkvm_android_TapKvmActivity_nativeNight<'l>(
+    _env: EnvUnowned<'l>,
+    _class: JClass<'l>,
+    yes: jni::sys::jboolean,
+) {
+    inbox::set_night(yes);
+}
+
+/// Android's Back, while the app takes it (`takeBack`).
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_tapkvm_android_TapKvmActivity_nativeBack<'l>(_env: EnvUnowned<'l>, _class: JClass<'l>) {
+    inbox::post(Inbound::Back);
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_tapkvm_android_TapKvmActivity_nativeInsets<'l>(
+    _env: EnvUnowned<'l>,
+    _class: JClass<'l>,
+    left: jint,
+    top: jint,
+    right: jint,
+    bottom: jint,
+) {
+    crate::safe_area::set_insets([left, top, right, bottom]);
+    inbox::repaint();
+}
+
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_org_tapkvm_android_TapKvmActivity_nativeFrame<'l>(
     mut env: EnvUnowned<'l>,
@@ -107,6 +136,15 @@ pub fn request(app: &AndroidApp, r: &Request) {
         Request::PickPicture => {
             on_activity(app, "photo picker", |env, a| env.call_method(a, jni::jni_str!("pickPicture"), jni::jni_sig!("()V"), &[]).map(drop))
         }
+        Request::Dark(on) => on_activity(app, &format!("dark {on}"), |env, a| {
+            env.call_method(a, jni::jni_str!("setDark"), jni::jni_sig!("(Z)V"), &[JValue::Bool(*on)]).map(drop)
+        }),
+        Request::LeaveApp => on_activity(app, "leave", |env, a| {
+            env.call_method(a, jni::jni_str!("moveTaskToBack"), jni::jni_sig!("(Z)Z"), &[JValue::Bool(true)]).map(drop)
+        }),
+        Request::TakeBack(on) => on_activity(app, &format!("take back {on}"), |env, a| {
+            env.call_method(a, jni::jni_str!("takeBack"), jni::jni_sig!("(Z)V"), &[JValue::Bool(*on)]).map(drop)
+        }),
     }
 }
 
@@ -115,4 +153,42 @@ pub fn set_orientation(app: &AndroidApp, orientation: i32) {
     on_activity(app, &format!("orientation {orientation}"), |env, a| {
         env.call_method(a, jni::jni_str!("setRequestedOrientation"), jni::jni_sig!("(I)V"), &[JValue::Int(orientation)]).map(drop)
     });
+}
+
+/// The device tokens kept on the phone, sealed with a key in Android's Keystore
+/// (`TapKvmActivity.sealToken` / `unsealToken`, AES-GCM; store.rs).
+pub struct KeystoreSealer(pub AndroidApp);
+
+impl KeystoreSealer {
+    fn call(&self, method: &'static str, data: &[u8]) -> Option<Vec<u8>> {
+        // SAFETY: as in on_activity: the process's JavaVM and this activity's object.
+        let vm = unsafe { jni::JavaVM::from_raw(self.0.vm_as_ptr().cast()) };
+        let r: jni::errors::Result<Option<Vec<u8>>> = vm.attach_current_thread(|env| {
+            let activity = unsafe { JObject::from_raw(env, self.0.activity_as_ptr().cast()) };
+            let arg = env.byte_array_from_slice(data)?;
+            let name = if method == "sealToken" { jni::jni_str!("sealToken") } else { jni::jni_str!("unsealToken") };
+            let out = env.call_method(&activity, name, jni::jni_sig!("([B)[B"), &[JValue::Object(&arg)])?.l()?;
+            if out.is_null() {
+                return Ok(None);
+            }
+            let arr = env.cast_local::<JByteArray>(out)?;
+            Ok(Some(env.convert_byte_array(&arr)?))
+        });
+        match r {
+            Ok(v) => v,
+            Err(e) => {
+                log::warn!("tapkvm-android: {method}: {e}");
+                None
+            }
+        }
+    }
+}
+
+impl crate::store::Sealer for KeystoreSealer {
+    fn seal(&self, plain: &[u8]) -> Option<Vec<u8>> {
+        self.call("sealToken", plain)
+    }
+    fn unseal(&self, sealed: &[u8]) -> Option<Vec<u8>> {
+        self.call("unsealToken", sealed)
+    }
 }

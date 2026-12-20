@@ -169,7 +169,7 @@ fn with_real_box(m: &mut Mock) -> (Arc<Mutex<live::Stats>>, tokio::sync::mpsc::U
     let (send, rx) = tokio::sync::mpsc::unbounded_channel();
     let stats = Arc::new(Mutex::new(live::Stats { state: "Connected".into(), role: "admin".into(), ..Default::default() }));
     let frame = Arc::new(Mutex::new(Some(live::Frame { w: 4, h: 2, rgba: vec![128; 4 * 2 * 4], seq: 1 })));
-    m.boxes.push(("Pi", "pi.lan", Status::Online, None));
+    m.boxes.push(("Pi".into(), "pi.lan".into(), Status::Online, None));
     let idx = m.boxes.len() - 1;
     m.real = Some(Real {
         idx,
@@ -334,12 +334,13 @@ fn control_of_a_real_box_follows_the_box() {
     let (stats, mut rx) = with_real_box(&mut m);
     let v = ph.tap(&mut m, "Take control");
     assert!(sent(&mut rx).is_empty(), "nothing asked of a box that refuses");
-    assert!(!m.control && shows(&v, "Watching"), "{:?}", texts(&v));
-    assert!(m.toast.as_ref().is_some_and(|t| t.0.contains("may not use it")), "says why: {:?}", m.toast);
+    assert!(!m.control && v.iter().any(|t| t.text.contains("may not use it")), "says why, in the chip: {:?}", texts(&v));
+    let v = ph.wait(&mut m, 5.0);
+    assert!(shows(&v, "Watching"), "then the chip says who controls: {:?}", texts(&v));
     kvm(&stats, true, false);
     let v = ph.tap(&mut m, "Take control");
     assert_eq!(sent(&mut rx), [Control::KvmTake]);
-    assert!(shows(&v, "Watching"), "not until the box agrees: {:?}", texts(&v));
+    assert!(!m.control && shows(&v, "Asking the box for control…"), "not until the box agrees: {:?}", texts(&v));
     kvm(&stats, true, true);
     let v = ph.settle(&mut m);
     assert!(m.control && shows(&v, "You control") && shows(&v, "Release"), "{:?}", texts(&v));
@@ -389,6 +390,8 @@ fn a_tap_on_the_picture_is_a_click_there() {
     let mut ph = Phone::new(915.0, 412.0);
     let (stats, mut rx) = with_real_box(&mut m);
     m.landscape = false;
+    // Stretch: the picture fills the area, so a quarter across is x 0.25.
+    m.scaling = 0;
     kvm(&stats, true, true);
     let v = ph.settle(&mut m);
     assert!(m.control, "{:?}", texts(&v));
@@ -474,14 +477,39 @@ fn the_keyboard_request_stays_while_the_same_field_has_focus() {
 #[test]
 fn picture_sizes_fit_fill_and_stretch() {
     let r = Rect::from_min_size(Pos2::new(10.0, 20.0), Vec2::new(400.0, 300.0));
-    assert_eq!(fit(r, 16.0 / 9.0, 0), r);
-    let f = fit(r, 16.0 / 9.0, 1);
+    let pic = Vec2::new(160.0, 90.0);
+    assert_eq!(fit(r, pic, 0), r);
+    let f = fit(r, pic, 1);
     assert!(r.expand(0.01).contains_rect(f) && (f.width() - 400.0).abs() < 0.01, "fit: {f:?}");
-    let c = fit(r, 16.0 / 9.0, 2);
+    let c = fit(r, pic, 2);
     assert!(c.expand(0.01).contains_rect(r) && (c.height() - 300.0).abs() < 0.01, "fill: {c:?}");
     for x in [f, c] {
         assert!((x.width() / x.height() - 16.0 / 9.0).abs() < 0.01 && (x.center() - r.center()).length() < 0.01, "{x:?}");
     }
+    // Actual size: the picture's own size, one source pixel per screen pixel (1.0.18: a fixed 244 dp box).
+    let a = fit(r, pic, 3);
+    assert_eq!((a.size(), a.center()), (pic, r.center()));
+}
+
+/// Picture size opens the four choices with the current one marked (1.0.18
+/// changed it on each tap, so reaching one meant cycling through the others);
+/// the released app starts at Fit, which keeps the picture's shape.
+#[test]
+fn picture_size_is_a_choice_that_starts_at_fit() {
+    let mut m = Mock::real(vec![]);
+    let (_stats, _rx) = with_real_box(&mut m);
+    assert_eq!(m.scaling, 1, "Fit to window");
+    let mut ph = Phone::new(412.0, 915.0);
+    m.open(Sheet::More);
+    ph.tap(&mut m, "Picture size");
+    assert_eq!(m.sheet, Some(Sheet::PictureSize), "a list, not a cycle");
+    let v = ph.settle(&mut m);
+    for o in ["Stretch to window", "Fit to window", "Fill window (crop)", "Actual size (1:1)"] {
+        assert!(shows(&v, o), "{o}: {:?}", texts(&v));
+    }
+    assert!(shows(&v, "✔ Fit to window") || v.iter().any(|t| t.text.contains("✔")), "the current one is marked: {:?}", texts(&v));
+    ph.tap(&mut m, "Fill window (crop)");
+    assert_eq!((m.scaling, m.sheet), (2, None), "chosen, and the sheet closed");
 }
 
 fn toast(m: &Mock) -> String {
@@ -738,7 +766,7 @@ fn a_pasted_pairing_link_pairs_with_the_box() {
     ph.tap(&mut m, "Pair");
     ph.until(&mut m, "the box's answer", |m, _| m.sheet.is_none());
     assert_eq!(toast(&m), "Paired with Rack Pi");
-    assert_eq!((m.boxes[2].0, m.boxes[2].1), ("Rack Pi", s.addr.as_str()));
+    assert_eq!((m.boxes[2].0.as_str(), m.boxes[2].1.as_str()), ("Rack Pi", s.addr.as_str()));
     assert!(m.boxes[2].2 == Status::Online);
     let r = m.real.as_ref().unwrap();
     assert_eq!((r.idx, r.fp.as_str(), r.token.as_deref()), (2, s.fingerprint.as_str(), Some("pair-token")));
@@ -920,4 +948,327 @@ fn pairing_another_box_leaves_the_open_one() {
     assert!(matches!(rx.try_recv(), Err(tokio::sync::mpsc::error::TryRecvError::Disconnected)), "its stream is closed");
     assert!(m.screen == Screen::List && m.real.as_ref().unwrap().addr == s.addr);
     assert_eq!(m.real.as_ref().unwrap().tunnel.as_deref(), Some("kvm.example.com"), "its tunnel comes with the pairing (D159)");
+}
+
+/// The released app starts with an empty list: no sample boxes, and nothing
+/// "on this network" that the network did not report (1.0.18 showed "Rack DVR",
+/// "Office PC" and "tapkvm-pi" to everyone). The dev build keeps the samples.
+#[test]
+fn the_released_app_shows_only_real_boxes() {
+    let mut m = Mock::real(vec![]);
+    let mut ph = Phone::new(411.0, 914.0);
+    let v = ph.settle(&mut m);
+    for fake in ["Rack DVR", "Office PC", "tapkvm-pi", "found just now"] {
+        assert!(!shows(&v, fake), "{fake} on a fresh install: {:?}", texts(&v));
+    }
+    assert!(shows(&v, "Add a box"), "{:?}", texts(&v));
+    assert!(v.iter().any(|t| t.text.starts_with("No boxes yet")), "an empty list says what to do: {:?}", texts(&v));
+    assert!(!shows(&v, "On this network"), "no heading while nothing was found: {:?}", texts(&v));
+    let samples = Mock::new(vec![]);
+    assert!(samples.boxes.iter().any(|b| b.0 == "Rack DVR"), "the dev build's samples are kept");
+}
+
+/// Boxes the network reports (mDNS, as the desktop clients find them) are listed
+/// with their address; one already in "Your boxes" is not offered again, and
+/// "Add" checks its certificate like a typed address.
+#[test]
+fn boxes_found_on_the_network_can_be_added() {
+    let mut m = Mock::real(vec![]);
+    let mut ph = Phone::new(411.0, 914.0);
+    m.nearby.put(vec![
+        crate::nearby::Found { name: "lab-kvm".into(), address: "127.0.0.1:9".into(), fingerprint: "ab".repeat(32) },
+        crate::nearby::Found { name: "lab-box".into(), address: "192.0.2.10:443".into(), fingerprint: String::new() },
+    ]);
+    m.boxes.push(("lab-box".into(), "192.0.2.10:443".into(), Status::Online, None));
+    let v = ph.settle(&mut m);
+    assert!(shows(&v, "On this network") && shows(&v, "lab-kvm"), "{:?}", texts(&v));
+    assert!(shows(&v, "127.0.0.1:9"), "{:?}", texts(&v));
+    assert_eq!(v.iter().filter(|t| t.text == "lab-box").count(), 1, "a known box is not offered again: {:?}", texts(&v));
+    // The card's "Add" comes first; the last is the "Add a box" button.
+    let at = v.iter().find(|t| t.text == "Add" && t.visible()).map(|t| t.rect.center()).expect("the card's Add");
+    ph.tap_at(&mut m, at);
+    assert!(matches!(m.sheet, Some(Sheet::Trust)), "Add asks to trust the box's certificate");
+    assert_eq!(m.contact.as_ref().map(|c| c.0.as_str()), Some("127.0.0.1:9"));
+}
+
+/// The released app's box menu offers only what works: what the box cannot do
+/// from a phone yet is not listed (1.0.18 answered those with a message that
+/// pretended it was done, "Wake-on-LAN sent", "Saved to Pictures/TapKVM").
+#[test]
+fn the_released_menu_offers_only_what_works() {
+    let mut m = Mock::real(vec![]);
+    let (_stats, _rx) = with_real_box(&mut m);
+    let mut ph = Phone::new(412.0, 915.0);
+    m.open(Sheet::More);
+    let v = ph.reach(&mut m, "Servers (disconnect)", Pos2::new(200.0, 700.0), Vec2::new(0.0, -120.0));
+    let mut seen: Vec<String> = texts(&v).into_iter().map(String::from).collect();
+    let v = ph.settle(&mut m);
+    seen.extend(texts(&v).into_iter().map(String::from));
+    for gone in [
+        "Type the clipboard",
+        "Macros",
+        "Reset the pointer position",
+        "Mouse type",
+        "Wake over the network",
+        "Press the power button…",
+        "Save snapshot",
+        "Start recording",
+        "Connection details…",
+        "Server settings…",
+        "Open the box's admin page",
+        "Stream quality",
+        "Mute",
+    ] {
+        assert!(!seen.iter().any(|t| t == gone), "{gone} offered: {seen:?}");
+    }
+    m.sheet = None;
+    m.drawer = true;
+    let v = ph.reach(&mut m, "Theme", Pos2::new(60.0, 400.0), Vec2::new(0.0, -120.0));
+    for gone in ["Preferences…", "Check for a newer version", "Keyboard shortcuts"] {
+        assert!(!shows(&v, gone), "{gone} in the drawer: {:?}", texts(&v));
+    }
+}
+
+/// Keys and text reach the box (1.0.18 only said they were sent), and the
+/// smooth-scaling switch changes how the picture is drawn.
+#[test]
+fn keys_text_refresh_and_smooth_do_what_they_say() {
+    let mut m = Mock::real(vec![]);
+    let (stats, mut rx) = with_real_box(&mut m);
+    kvm(&stats, true, true);
+    let mut ph = Phone::new(412.0, 915.0);
+    ph.settle(&mut m);
+    sent(&mut rx);
+    m.open(Sheet::Keys);
+    ph.tap(&mut m, kvm_input::SPECIAL_KEYS[0].0);
+    let keys: Vec<Control> = sent(&mut rx).into_iter().filter(|c| matches!(c, Control::KvmKey { .. })).collect();
+    assert_eq!(keys, kvm_input::combo(kvm_input::SPECIAL_KEYS[0].1), "the combination reached the box");
+    m.open(Sheet::Text);
+    ph.settle(&mut m);
+    m.text = "hello".into();
+    ph.tap(&mut m, "Send");
+    assert!(sent(&mut rx).contains(&Control::KvmText { text: "hello".into() }), "the text reached the box");
+    m.open(Sheet::More);
+    ph.tap(&mut m, "Refresh the picture");
+    assert!(sent(&mut rx).contains(&Control::RequestKeyframe), "a new keyframe was asked for");
+    assert!(m.smooth);
+    assert_eq!(m.texture_options(), egui::TextureOptions::LINEAR);
+    m.smooth = false;
+    assert_eq!(m.texture_options(), egui::TextureOptions::NEAREST);
+}
+
+/// Messages show where they belong, not as a pop-up: a bad pairing link under
+/// "Add a box", and a box's answers in its status chip.
+#[test]
+fn messages_show_in_place() {
+    let mut m = Mock::real(vec![]);
+    let mut ph = Phone::new(412.0, 915.0);
+    m.address = "tapkvm://pair?host=x".into();
+    ph.settle(&mut m);
+    ph.tap(&mut m, "Add");
+    let v = ph.settle(&mut m);
+    let field = v.iter().find(|t| t.text == "Scan pairing code").expect("the add section").rect;
+    let note = v.iter().find(|t| t.text == "The pairing code must be 6 digits.").unwrap_or_else(|| panic!("no note: {:?}", texts(&v)));
+    assert!(
+        note.rect.top() > field.bottom() && note.rect.top() - field.bottom() < 40.0,
+        "the note is right under the add buttons: {:?} vs {:?}",
+        note.rect,
+        field
+    );
+    let (stats, _rx) = with_real_box(&mut m);
+    kvm(&stats, true, false);
+    m.toggle_control(ph.t);
+    let v = ph.settle(&mut m);
+    let chip = v.iter().find(|t| t.text == "Asking the box for control…").unwrap_or_else(|| panic!("{:?}", texts(&v)));
+    assert!(chip.rect.bottom() < 80.0, "in the top bar's status chip, not a pop-up: {:?}", chip.rect);
+}
+
+/// Android 13+ hands Back to the app through its back callback (Android 16
+/// sends no Back key to apps targeting it: 1.0.18 then closed from any
+/// screen). The app takes Back while something can close or go up, and lets
+/// Android have it on the list with nothing open, so Back leaves the app there.
+#[test]
+fn back_comes_from_android_and_the_list_lets_it_go() {
+    let mut m = Mock::real(vec![]);
+    let mut ph = Phone::new(412.0, 915.0);
+    ph.settle(&mut m);
+    assert!(m.at_root(), "the list with nothing open: Android's Back leaves the app");
+    m.drawer = true;
+    assert!(!m.at_root());
+    m.receive(Inbound::Back, ph.t);
+    ph.settle(&mut m);
+    assert!(!m.drawer && m.at_root(), "Back closed the drawer");
+    assert!(!m.requests.contains(&Request::LeaveApp), "closing the drawer is not leaving");
+    // Android 13 to 15 still send Back as a key, which the app's loop receives: on
+    // the list with nothing open it asks Android to put the app away (1.0.18 did nothing).
+    m.receive(Inbound::Back, ph.t);
+    assert!(m.requests.contains(&Request::LeaveApp), "Back on the list leaves the app");
+    m.requests.clear();
+    let (_stats, _rx) = with_real_box(&mut m);
+    m.full = true;
+    assert!(!m.at_root());
+    m.receive(Inbound::Back, ph.t);
+    ph.settle(&mut m);
+    assert!(!m.full && matches!(m.screen, Screen::Box(_)), "Back left full screen, not the app");
+}
+
+/// A hardware keyboard's Escape goes to the source while you control it; it is
+/// not Back there.
+#[test]
+fn escape_reaches_the_source_in_control() {
+    let mut m = Mock::real(vec![]);
+    let (stats, _rx) = with_real_box(&mut m);
+    kvm(&stats, true, true);
+    let mut ph = Phone::new(412.0, 915.0);
+    ph.settle(&mut m);
+    ph.frame(
+        &mut m,
+        vec![egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }],
+    );
+    ph.settle(&mut m);
+    assert!(m.control && matches!(m.screen, Screen::Box(_)), "still in control of the box");
+}
+
+/// A stream that ends while you control the source (Wi-Fi gone, the box
+/// restarted) gives control back, so Back leaves the box (1.0.18 kept "You
+/// control" and Back only toggled it).
+#[test]
+fn a_stream_that_ends_lets_you_leave() {
+    let mut m = Mock::real(vec![]);
+    let (stats, _rx) = with_real_box(&mut m);
+    kvm(&stats, true, true);
+    let mut ph = Phone::new(412.0, 915.0);
+    ph.settle(&mut m);
+    assert!(m.control);
+    live::ended(&mut stats.lock().unwrap(), "connection reset".into());
+    ph.settle(&mut m);
+    assert!(!m.control, "control is gone with the stream");
+    m.receive(Inbound::Back, ph.t);
+    ph.settle(&mut m);
+    assert!(matches!(m.screen, Screen::List), "one Back leaves the box");
+}
+
+fn store_dir(tag: &str) -> std::path::PathBuf {
+    let d = std::env::temp_dir().join(format!("tapkvm-android-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+fn pair_with(m: &mut Mock, host: &str, fp: &str, name: &str, token: &str) {
+    let l = pairing::PairLink { host: host.into(), code: "123456".into(), fp: fp.into() };
+    let done = pairing::Paired { name: name.into(), token: token.into(), role: "admin".into(), tunnel: Some("kvm.example.com".into()) };
+    m.paired(&l, done, 1.0);
+}
+
+/// Paired boxes survive the app being closed: name, address, pinned certificate,
+/// token and tunnel are saved (1.0.18 kept them in memory only, so Android
+/// recreating the screen lost them), in a file only the owner may read.
+#[test]
+fn boxes_and_their_sign_in_are_kept() {
+    let d = store_dir("kept");
+    let path = d.join("boxes.json");
+    let mut m = Mock::real(vec![]).with_store(path.clone(), Box::new(crate::store::TestSealer));
+    pair_with(&mut m, "10.0.0.5:443", &"ab".repeat(32), "Lab", "tok-lab");
+    let text = std::fs::read_to_string(&path).expect("saved");
+    for want in ["10.0.0.5:443", &"ab".repeat(32), "kvm.example.com", "Lab", "token_sealed"] {
+        assert!(text.contains(want), "{want} not saved: {text}");
+    }
+    assert!(!text.contains("tok-lab"), "the token is kept sealed (Android Keystore), never in clear: {text}");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600, "owner only");
+    }
+    let mut again = Mock::real(vec![]).with_store(path.clone(), Box::new(crate::store::TestSealer));
+    assert_eq!(again.boxes.len(), 1, "the box is back: {:?}", again.boxes);
+    assert_eq!((again.boxes[0].0.as_str(), again.boxes[0].1.as_str()), ("Lab", "10.0.0.5:443"));
+    let mut ph = Phone::new(412.0, 915.0);
+    ph.settle(&mut again);
+    ph.tap(&mut again, "Open");
+    let r = again.real.as_ref().expect("opened with what was saved");
+    assert_eq!(
+        (r.token.as_deref(), r.fp.as_str(), r.tunnel.as_deref()),
+        (Some("tok-lab"), "ab".repeat(32).as_str(), Some("kvm.example.com"))
+    );
+    assert_ne!(again.sheet, Some(Sheet::SignIn), "no sign-in needed");
+    again.leave_box();
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// Each saved box opens its own stream (1.0.18 knew one real box at a time: a
+/// second one opened the sample picture). Pairing a box again updates it.
+#[test]
+fn each_box_opens_its_own_and_pairing_again_updates() {
+    let d = store_dir("each");
+    let mut m = Mock::real(vec![]).with_store(d.join("boxes.json"), Box::new(crate::store::TestSealer));
+    pair_with(&mut m, "10.0.0.5:443", &"ab".repeat(32), "Lab", "tok-lab");
+    pair_with(&mut m, "10.0.0.6:443", &"cd".repeat(32), "Rack", "tok-rack");
+    m.leave_box();
+    assert_eq!(m.boxes.len(), 2);
+    m.screen = Screen::Box(0);
+    m.open_saved(0);
+    assert_eq!(m.real.as_ref().map(|r| (r.addr.as_str(), r.token.as_deref())), Some(("10.0.0.5:443", Some("tok-lab"))));
+    m.leave_box();
+    m.screen = Screen::Box(1);
+    m.open_saved(1);
+    assert_eq!(m.real.as_ref().map(|r| (r.addr.as_str(), r.token.as_deref())), Some(("10.0.0.6:443", Some("tok-rack"))));
+    m.leave_box();
+    pair_with(&mut m, "10.0.0.5", &"ab".repeat(32), "Lab", "tok-lab-2");
+    assert_eq!(m.boxes.len(), 2, "the same box (host and host:443) is updated, not added: {:?}", m.boxes);
+    let again = Mock::real(vec![]).with_store(d.join("boxes.json"), Box::new(crate::store::TestSealer));
+    let r = again.saved.iter().find(|b| b.addr == "10.0.0.5:443").and_then(|b| b.token.clone());
+    assert_eq!(r.as_deref(), Some("tok-lab-2"), "the newer token was kept");
+    assert_eq!(again.boxes.len(), 2);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// A kept box's chip says what the check found: "Connecting" until the first
+/// answer, then Online or Offline (1.0.18 showed a guess).
+#[test]
+fn a_kept_box_shows_whether_it_answers() {
+    let d = store_dir("chip");
+    let mut m = Mock::real(vec![]).with_store(d.join("boxes.json"), Box::new(crate::store::TestSealer));
+    pair_with(&mut m, "10.0.0.5:443", &"ab".repeat(32), "Lab", "tok-lab");
+    m.leave_box();
+    let mut ph = Phone::new(412.0, 915.0);
+    let v = ph.settle(&mut m);
+    assert!(shows(&v, "Connecting"), "being checked: {:?}", texts(&v));
+    m.checker.put("10.0.0.5:443", Status::Offline);
+    let v = ph.settle(&mut m);
+    assert!(shows(&v, "Offline"), "{:?}", texts(&v));
+    m.checker.put("10.0.0.5:443", Status::Online);
+    let v = ph.settle(&mut m);
+    assert!(shows(&v, "Online"), "{:?}", texts(&v));
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// A kept box can be removed, after a confirmation in the desktop's words: its
+/// address, certificate and sealed token leave the phone (1.0.18's card had a
+/// "Settings" button that did nothing).
+#[test]
+fn a_box_can_be_removed() {
+    let d = store_dir("remove");
+    let path = d.join("boxes.json");
+    let mut m = Mock::real(vec![]).with_store(path.clone(), Box::new(crate::store::TestSealer));
+    pair_with(&mut m, "10.0.0.5:443", &"ab".repeat(32), "Lab", "tok-lab");
+    m.leave_box();
+    let mut ph = Phone::new(412.0, 915.0);
+    let v = ph.settle(&mut m);
+    assert!(!shows(&v, "Settings"), "no button that does nothing: {:?}", texts(&v));
+    ph.tap(&mut m, "Remove");
+    assert_eq!(m.sheet, Some(Sheet::Remove), "asks first");
+    let v = ph.settle(&mut m);
+    assert!(v.iter().any(|t| t.text.contains("stays listed on the box")), "{:?}", texts(&v));
+    ph.tap(&mut m, "Cancel");
+    assert_eq!(m.boxes.len(), 1, "Cancel keeps it");
+    ph.tap(&mut m, "Remove");
+    let v = ph.settle(&mut m);
+    // The sheet's button is the last "Remove" drawn.
+    let at = v.iter().rev().find(|t| t.text == "Remove" && t.visible()).map(|t| t.rect.center()).unwrap();
+    ph.tap_at(&mut m, at);
+    assert!(m.boxes.is_empty() && m.saved.is_empty(), "{:?}", m.boxes);
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(!text.contains("10.0.0.5") && !text.contains("token_sealed"), "gone from the file: {text}");
+    let _ = std::fs::remove_dir_all(&d);
 }

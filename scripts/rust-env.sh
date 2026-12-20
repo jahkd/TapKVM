@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# Project-pinned Rust toolchain — the Rust equivalent of a Python venv.
+# Project-pinned Rust toolchain: the Rust equivalent of a Python venv.
 #
 #   source scripts/rust-env.sh        # first run installs, later runs just activate
 #   cargo build --workspace           # uses the toolchain pinned in rust-toolchain.toml

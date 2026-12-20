@@ -866,3 +866,30 @@ async fn form_limits_hold_at_the_edges_of_each_route() {
         }
     }
 }
+
+/// Reinstalling the release that runs (D163): a body with `reinstall` reaches the
+/// root helper as a flag, the trail names it a reinstall, and the permission and
+/// fresh password are the update's own.
+#[tokio::test]
+async fn reinstall_the_running_release_from_github() {
+    let n = update_helper("upd-re");
+    let (app, _rx, dir) = test_app_netd("upd-re", &n);
+    app.db.set_setting("update.github_repo", "acme/kvm").unwrap();
+    let a = web(&app, "admin", ADMIN_PW.as_str()).await;
+    assert_eq!(a.post("/api/update/github", json!({ "reinstall": true })).await.json["code"], "elevation_required");
+    let aud = auditor(&app).await;
+    assert_eq!(aud.post("/api/update/github", json!({ "reinstall": true })).await.status, S::FORBIDDEN);
+    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW.as_str() })).await.status, S::OK);
+    let i = a.post("/api/update/github", json!({ "reinstall": true })).await;
+    assert_eq!(i.status, S::OK, "{}", i.json);
+    let sent = n.sent("update_github_install");
+    assert_eq!(sent.last().unwrap()["reinstall"], true, "{sent:?}");
+    let rows = audit_of(&app, "update.github.reinstall");
+    assert_eq!(rows.len(), 1, "a reinstall is its own entry: {rows:?}");
+    assert_eq!(rows[0].1, "started");
+    assert!(audit_of(&app, "update.github").is_empty(), "not recorded as an update");
+    // An ordinary install says reinstall false.
+    a.post("/api/update/github", json!({})).await;
+    assert_eq!(n.sent("update_github_install").last().unwrap()["reinstall"], false);
+    let _ = std::fs::remove_dir_all(dir);
+}

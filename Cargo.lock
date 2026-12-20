@@ -1935,8 +1935,6 @@ dependencies = [
 [[package]]
 name = "eframe"
 version = "0.38.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3b97e2e4b2c3b6322927d71869d13046eccaf0e7c8dd6f41da503a4d5aca5278"
 dependencies = [
  "ahash",
  "bytemuck",
@@ -6686,6 +6684,7 @@ name = "tapkvm-android"
 version = "1.0.18"
 dependencies = [
  "android_logger",
+ "anyhow",
  "cpal",
  "eframe",
  "egui-winit",
@@ -6693,6 +6692,7 @@ dependencies = [
  "hex",
  "jni",
  "log",
+ "mdns-sd",
  "openh264",
  "opus-decoder",
  "qrcode",
@@ -8306,8 +8306,6 @@ checksum = "589f6da84c646204747d1270a2a5661ea66ed1cced2631d546fdfb155959f9ec"
 [[package]]
 name = "winit"
 version = "0.30.13"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a6755fa58a9f8350bd1e472d4c3fcc25f824ec358933bba33306d0b63df5978d"
 dependencies = [
  "ahash",
  "android-activity",

@@ -343,7 +343,7 @@ async fn keyboard_test_image_library_and_power_pins() {
 }
 
 /// Devices (D60): renamed, revoked and deleted with an audit line each;
-/// nobody touches the devices of a more powerful account; pairing codes for
+/// nobody touches the devices of an account with more permissions; pairing codes for
 /// someone who can use the admin page need elevation.
 #[tokio::test]
 async fn devices_and_pairing_codes_are_guarded() {

@@ -376,7 +376,7 @@ impl Control {
         serde_json::to_string(self).expect("control serializes")
     }
     /// Parse a message. Numbers too large for a 32-bit float (`1e39`) would
-    /// become infinity; such messages are refused (found by the robustness test).
+    /// become infinity; such messages are refused (found by the random-input test).
     pub fn from_json(s: &str) -> Result<Self, serde_json::Error> {
         let c: Self = serde_json::from_str(s)?;
         let finite = match &c {
@@ -497,7 +497,7 @@ mod tests {
     }
 }
 
-/// Deterministic robustness ("poor man's fuzz") tests on stable Rust: thousands of
+/// Deterministic random-input tests (a fuzz test without the fuzzer) on stable Rust: thousands of
 /// random and mutated-valid inputs, asserting no panic plus round-trip invariants.
 /// Coverage-guided fuzzing of the same entry points lives in `fuzz/` (docs/TESTING.md).
 #[cfg(test)]

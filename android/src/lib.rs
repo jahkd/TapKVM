@@ -16,6 +16,18 @@ mod mock;
 /// What Android's threads hand the screens.
 mod inbox;
 
+/// Boxes on this network (mDNS).
+mod nearby;
+
+/// The boxes this phone knows, kept between runs.
+mod store;
+
+/// Whether each kept box answers (its chip on the list).
+mod status;
+
+/// Where the screens may draw (system bars, cut-out, keyboard).
+mod safe_area;
+
 /// JNI: the Java activity's calls in, and the app's calls out.
 #[cfg(target_os = "android")]
 mod jni_sys;
@@ -38,7 +50,20 @@ fn android_main(app: AndroidApp) {
     let _ = eframe::run_native(
         "TapKVM",
         opts,
-        Box::new(move |_cc| Ok(Box::new(App { landscape: None, ime: None, app, mock: mock::Mock::new(report()) }))),
+        Box::new(move |cc| {
+            inbox::start(&cc.egui_ctx);
+            let mock = if cfg!(feature = "samples") {
+                mock::Mock::new(report())
+            } else {
+                // The kept boxes: the app's private storage, the tokens sealed in the Keystore.
+                let m = mock::Mock::real(report());
+                match app.internal_data_path() {
+                    Some(d) => m.with_store(d.join("boxes.json"), Box::new(jni_sys::KeystoreSealer(app.clone()))),
+                    None => m,
+                }
+            };
+            Ok(Box::new(App { landscape: None, take_back: None, night: None, dark: None, ime: None, app, mock }))
+        }),
     );
 }
 
@@ -46,6 +71,12 @@ fn android_main(app: AndroidApp) {
 #[cfg(target_os = "android")]
 struct App {
     landscape: Option<bool>,
+    /// Whether the activity hands Back to the app (last told).
+    take_back: Option<bool>,
+    /// The phone's night mode, as last seen (logged when it changes).
+    night: Option<Option<bool>>,
+    /// The theme last told to the activity.
+    dark: Option<bool>,
     ime: Option<(egui::Id, egui::output::IMEOutput)>,
     app: AndroidApp,
     mock: mock::Mock,
@@ -55,23 +86,32 @@ struct App {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _f: &mut eframe::Frame) {
         use egui_winit::winit::platform::android::activity::ndk::configuration::UiModeNight;
-        let system_dark = match self.app.config().ui_mode_night() {
+        // The activity's report first: android-activity's configuration went stale.
+        let system_dark = inbox::night().or(match self.app.config().ui_mode_night() {
             UiModeNight::Yes => Some(true),
             UiModeNight::No => Some(false),
             _ => None,
-        };
+        });
+        if self.night != Some(system_dark) {
+            self.night = Some(system_dark);
+            log::info!("tapkvm-android: system night mode {system_dark:?}, theme choice {:?}", self.mock.choice);
+        }
         let dark = touch_theme::resolve(self.mock.choice, system_dark);
+        if self.dark != Some(dark) {
+            self.dark = Some(dark);
+            self.mock.requests.push(mock::Request::Dark(dark));
+        }
         let p = touch_theme::apply(ui, dark);
-        // Android's content area: the window minus status bar, navigation bar, cut-out and
-        // (adjustResize) the on-screen keyboard.
+        // Where the screens may draw: the window minus status bar, navigation bar,
+        // cut-out and on-screen keyboard (safe_area.rs).
         let ppp = ui.ctx().pixels_per_point();
         let full = ui.max_rect();
         let cr = self.app.content_rect();
-        let inner = egui::Rect::from_min_max(
-            egui::pos2(cr.left as f32 / ppp, cr.top as f32 / ppp),
-            egui::pos2(cr.right as f32 / ppp, cr.bottom as f32 / ppp),
-        )
-        .intersect(full);
+        let (w, h) = ((full.max.x * ppp).round() as i32, (full.max.y * ppp).round() as i32);
+        let a = safe_area::area(w, h, [cr.left, cr.top, cr.right, cr.bottom], safe_area::insets());
+        let inner =
+            egui::Rect::from_min_max(egui::pos2(a[0] as f32 / ppp, a[1] as f32 / ppp), egui::pos2(a[2] as f32 / ppp, a[3] as f32 / ppp))
+                .intersect(full);
         let l = format!(
             "screen {:.0}×{:.0} dp, content {:.0}×{:.0} dp at {:?}",
             full.width(),
@@ -86,12 +126,17 @@ impl eframe::App for App {
             self.mock.report.push(l);
         }
         // Links, camera frames and pictures from Android, before the screens draw.
-        inbox::wake(ui.ctx());
+
         let now = ui.input(|i| i.time);
         for ev in inbox::INBOX.take() {
             self.mock.receive(ev, now);
         }
         self.mock.ui(ui, &p, dark, full, inner);
+        let take = !self.mock.at_root();
+        if self.take_back != Some(take) {
+            self.take_back = Some(take);
+            self.mock.requests.push(mock::Request::TakeBack(take));
+        }
         for r in std::mem::take(&mut self.mock.requests) {
             jni_sys::request(&self.app, &r);
         }

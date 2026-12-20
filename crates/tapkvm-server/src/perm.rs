@@ -397,9 +397,8 @@ mod tests {
         for b in BUILTINS.iter().filter(|b| b.id != ADMINISTRATOR.id) {
             let p = builtin_perms(b.id);
             let users = p.contains(&UsersManage);
-            let powerful =
-                [SecurityManage, SystemManage, NetworkManage, FilesWrite, SshManage, ComplianceFix].iter().any(|x| p.contains(x));
-            assert!(!(users && powerful), "{}: manages users and security/system", b.name);
+            let wide = [SecurityManage, SystemManage, NetworkManage, FilesWrite, SshManage, ComplianceFix].iter().any(|x| p.contains(x));
+            assert!(!(users && wide), "{}: manages users and security/system", b.name);
             // Whoever runs the system doesn't also read (and so can't quietly review) the audit trail.
             assert!(!(p.contains(&SystemManage) && p.contains(&AuditView)), "{}: system + audit", b.name);
             // Auditors read only.

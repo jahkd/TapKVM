@@ -169,7 +169,7 @@ mod tests {
     }
 }
 
-/// Deterministic robustness ("poor man's fuzz") tests on stable Rust: random and
+/// Deterministic random-input tests (a fuzz test without the fuzzer) on stable Rust: random and
 /// mutated-valid Ogg streams in random chunk sizes. Asserts no panic, bounded
 /// buffering, chunking independence and packet round-trips (incl. page spanning).
 /// Coverage-guided fuzzing: `fuzz/fuzz_targets/ogg.rs` (docs/TESTING.md).

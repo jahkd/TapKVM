@@ -205,7 +205,7 @@ Then deploy a **development** build to the device:
 - [ ] Backup: download; restore on a freshly installed card; users, settings and the audit trail are back, and the chain verifies.
 - [ ] Scheduled backup to a share runs and old ones are pruned.
 - [ ] Server update from a file: a wrong or unsigned file is refused; a good one installs and the service comes back.
-- [ ] Update from GitHub releases (D133), once the repository is public: *Check now* shows the newest release and the package for this device; *Download and install* installs it; a release without a package for the device says so.
+- [ ] Update from GitHub releases (D133), once the repository is public: *Check now* shows the newest release and the package for this device; *Download and install* installs it; a release without a package for the device says so. When the newest release runs, *Reinstall this version* installs it again and the audit trail shows `update.github.reinstall`.
 - [ ] After an install over SSH or from a `.deb`, the Update card shows the version change and how it was installed.
 - [ ] A plain `.tar.gz` backup is refused with a clear message (D133).
 - [ ] The daily and weekly restart jobs: off by default; when on, the device restarts between 03:00 and 05:00 and not again the same night.

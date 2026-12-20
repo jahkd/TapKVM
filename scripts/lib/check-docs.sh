@@ -28,6 +28,9 @@
 #      list of src/tests/help_text.rs) and no em dash in running text. Headings,
 #      code, `quoted` and "quoted" words, a lone "—" table cell (none), quotes
 #      (> lines) and diagrams are left alone.
+#   8. the same wording in the code people read: comments and string literals
+#      in Rust, JavaScript, Java, shell and HTML (the admin page, the clients,
+#      the messages of the scripts); code itself is left alone.
 # History is left as it was written: CHANGELOG.md and docs/devlog/ get only the
 # link check, docs/DECISIONS.md (a record of what was decided, old paths
 # included) is spared check 3. The vendored third_party/ironrdp-* files are not
@@ -289,6 +292,50 @@ for f in files:
             bad.append(f"{f}:{n}: filler \"{m.group(1)}\": say what happens instead")
         if "—" in prose:
             bad.append(f"{f}:{n}: an em dash in running text: use a colon, a comma or brackets")
+
+# 8. the same wording in the code people read: comments and string literals in
+#    Rust, JavaScript, Java, shell and the HTML pages (the admin page, the
+#    clients, the messages of the scripts). Code itself (ensure! of anyhow, names) is
+#    left alone, as are `quoted` words and this check and its tests.
+import subprocess
+SRC_SKIP = ("third_party/", "fuzz/corpus", "scripts/lib/check-docs.sh", "scripts/lib/test-docs.sh",
+            "crates/tapkvm-server/src/tests/help_text.rs")
+srcs = [f for f in subprocess.run(["git", "ls-files", "-z", "*.rs", "*.js", "*.java", "*.sh", "*.html"],
+                                  capture_output=True, text=True).stdout.split("\0")
+        if f and not f.startswith(SRC_SKIP) and not f.endswith(".min.js") and "/lib/" not in f.replace("scripts/lib/", "")]
+STR_RE = re.compile(r"\"((?:[^\"\\]|\\.)*)\"")
+def prose_of(f, line):
+    if f.endswith(".html"):
+        t = re.sub(r"<script.*?</script>|<style.*?</style>", "", line)
+        return re.sub(r"<[^>]*>", " ", t)
+    out = []
+    if f.endswith(".sh"):
+        m = re.search(r"(?:^|\s)#(?!!)(.*)$", line)
+        if m:
+            out.append(m.group(1))
+    else:
+        m = re.search(r"//(.*)$", line)
+        if m:
+            out.append(m.group(1))
+        m = re.match(r"\s*\*\s?(.*)$", line)
+        if m:
+            out.append(m.group(1))
+    out += STR_RE.findall(line)
+    return " ".join(out)
+for f in srcs:
+    try:
+        text = open(f, encoding="utf-8").read().split("\n")
+    except (UnicodeDecodeError, FileNotFoundError):
+        continue
+    for n, line in enumerate(text, 1):
+        prose = re.sub(r"`[^`]*`", "", prose_of(f, line))
+        # A lone "\u2014" table cell (none), and a decision heading made by code.
+        prose = re.sub(r"\|\s*\u2014\s*(?=\|)|##[^\n]*", "", prose)
+        m = FILLER_RE.search(prose)
+        if m:
+            bad.append(f"{f}:{n}: filler \"{m.group(1)}\": say what happens instead")
+        if "\u2014" in prose and not re.fullmatch(r"\s*\u2014\s*", prose):
+            bad.append(f"{f}:{n}: an em dash in a comment or message: use a colon, a comma or brackets")
 
 for b in bad:
     print(b)

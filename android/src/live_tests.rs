@@ -303,7 +303,9 @@ fn the_stream_plays_from_a_stand_in_box() {
     let st = lv.stats.lock().unwrap().clone();
     assert_eq!((st.server.as_str(), st.role.as_str()), ("box 1.0.17", "operator"));
     assert_eq!(st.video, "avc1.42c01e 64×48 30 fps 500 kbit/s");
-    assert!(st.kvm_available && !st.you, "{st:?}");
+    // The box said control was free; the stream has ended since, and with it control.
+    assert!(st.kvm.contains("available true you false"), "{st:?}");
+    assert!(st.ended && !st.kvm_available && !st.you, "{st:?}");
     assert_eq!((st.frames_in, st.frames_decoded, st.audio_packets, st.decode_errors), (1, 1, 1, 0));
     assert!(st.first_frame_ms.is_some() && st.last_frame.is_some(), "{st:?}");
 }

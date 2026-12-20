@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================================
-# TapKVM — Raspberry Pi hardware check (read-only)            docs/SETUP.md §7
+# TapKVM: Raspberry Pi hardware check (read-only)            docs/SETUP.md §7
 # =============================================================================
 # Reports whether the Pi, the C790 (TC358743) HDMI-to-CSI board, the hardware
 # H.264 encoder, power and time are in order. Changes nothing on the system.
@@ -12,7 +12,7 @@
 #                                      # stopped tapkvm-server: sudo systemctl stop tapkvm-server)
 #
 # Each line is ok / WARN / FAIL with a hint. Exit code 1 if anything FAILs.
-# A copy is written to a new /tmp/tapkvm-pi-check.XXXXXX file — attach it when asking for help.
+# A copy is written to a new /tmp/tapkvm-pi-check.XXXXXX file; attach it when asking for help.
 # =============================================================================
 set -uo pipefail
 

@@ -93,7 +93,25 @@ pub fn offer(release: &Value, repo: &str, running: &str, target: &str) -> Value 
         "notes_url": release["html_url"],
         "package": asset.as_ref().map(|a| json!({ "name": a.0, "size": a.2 })),
         "installable": newer && asset.is_some(),
+        // D163: the release that runs, installed again from its own package.
+        "reinstallable": !latest.is_empty() && latest == running && asset.is_some(),
     })
+}
+
+/// May `download` fetch what `offer` found: a newer release, or with
+/// `reinstall` the very release that runs (never an older one).
+pub fn may_download(o: &Value, reinstall: bool) -> Result<()> {
+    let latest = o["latest"].as_str().unwrap_or("?");
+    let running = o["running"].as_str().unwrap_or("?");
+    match (reinstall, o["newer"].as_bool().unwrap_or(false)) {
+        (false, true) => Ok(()),
+        (false, false) => bail!("already up to date (newest release {latest}, running {running})"),
+        (true, true) => bail!("a newer release ({latest}) is out: update to it instead of reinstalling {running}"),
+        (true, false) => {
+            ensure!(o["reinstallable"].as_bool().unwrap_or(false), "release {latest} cannot be reinstalled here (running {running})");
+            Ok(())
+        }
+    }
 }
 
 pub(crate) async fn curl(url: &str, out: &Path, max: u64, secs: u32) -> Result<()> {
@@ -126,7 +144,7 @@ pub async fn latest(repo: &str, work: &Path) -> Result<Value> {
 #[cfg(unix)]
 /// Download the newest release's package for this device into `dir` (root
 /// helper). Returns its path; the caller stages it (signature etc.).
-pub async fn download(repo: &str, dir: &Path) -> Result<(std::path::PathBuf, String)> {
+pub async fn download(repo: &str, dir: &Path, reinstall: bool) -> Result<(std::path::PathBuf, String)> {
     ensure!(valid_repo(repo), "the GitHub repository must look like owner/name");
     std::fs::create_dir_all(dir)?;
     let f = dir.join(format!(".github-latest-{:016x}.json", rand::random::<u64>()));
@@ -136,9 +154,7 @@ pub async fn download(repo: &str, dir: &Path) -> Result<(std::path::PathBuf, Str
     r?;
     let v: Value = serde_json::from_slice(&body?)?;
     let o = offer(&v, repo, env!("CARGO_PKG_VERSION"), this_target());
-    if !o["newer"].as_bool().unwrap_or(false) {
-        bail!("already up to date (newest release {}, running {})", o["latest"].as_str().unwrap_or("?"), env!("CARGO_PKG_VERSION"));
-    }
+    may_download(&o, reinstall)?;
     let Some((name, url, _)) = pick_asset(&v, repo, this_target()) else {
         bail!("release {} has no package for this device ({})", o["latest"].as_str().unwrap_or("?"), this_target());
     };
@@ -240,6 +256,25 @@ mod tests {
             let r = json!({ "tag_name": tag, "assets": [] });
             assert_eq!(offer(&r, "o/tapkvm", "1.0.11", "x86_64-unknown-linux-musl")["newer"], false, "{tag}");
         }
+    }
+
+    /// D163: the release that runs can be installed again (same version and a
+    /// package for this device); never an older one, and not when a newer is out.
+    #[test]
+    fn the_running_release_can_be_reinstalled() {
+        let t = "x86_64-unknown-linux-musl";
+        let o = offer(&release(), "o/tapkvm", "1.0.12", t);
+        assert_eq!((o["newer"].as_bool(), o["reinstallable"].as_bool()), (Some(false), Some(true)));
+        assert!(may_download(&o, true).is_ok());
+        assert!(may_download(&o, false).unwrap_err().to_string().contains("already up to date"));
+        let newer = offer(&release(), "o/tapkvm", "1.0.11", t);
+        assert_eq!(newer["reinstallable"], false);
+        assert!(may_download(&newer, true).unwrap_err().to_string().contains("newer release"), "update instead");
+        let older = offer(&release(), "o/tapkvm", "1.0.13", t);
+        assert_eq!(older["reinstallable"], false);
+        assert!(may_download(&older, true).is_err(), "never an older one");
+        let none = offer(&release(), "o/tapkvm", "1.0.12", "riscv64gc-unknown-linux-musl");
+        assert_eq!(none["reinstallable"], false, "no package for this device");
     }
 
     #[test]

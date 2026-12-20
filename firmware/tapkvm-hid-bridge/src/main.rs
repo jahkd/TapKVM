@@ -8,7 +8,7 @@
 //!   TapKVM board                      Pico
 //!   TX  (Pi: GPIO14, pin 8)   →    GP1  (UART0 RX, pin 2)
 //!   RX  (Pi: GPIO15, pin 10)  ←    GP0  (UART0 TX, pin 1)
-//!   GND (Pi: pin 6)           —    GND  (pin 3)
+//!   GND (Pi: pin 6)           to   GND  (pin 3)
 //! ```
 //!
 //! Arduino Nano RP2040 Connect (`--features nano-rp2040-connect`): the same

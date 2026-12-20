@@ -65,7 +65,7 @@ crates.io). Where a crate offers a choice of licences, TapKVM uses it under MIT.
 | `spirv` | 0.4.0+sdk-1.4.341.0 | crates.io |
 | `sync_wrapper` | 1.0.2 | crates.io |
 | `unicode-general-category` | 1.1.0 | crates.io |
-| `winit` | 0.30.13 | crates.io |
+| `winit` | 0.30.13 | patched copy in `third_party/` (see its README) |
 
 ### Apache-2.0 AND ISC (1)
 
@@ -570,7 +570,7 @@ crates.io). Where a crate offers a choice of licences, TapKVM uses it under MIT.
 | `dynify` | 0.1.2 | crates.io |
 | `dynify-macros` | 0.1.2 | crates.io |
 | `ecolor` | 0.38.0 | crates.io |
-| `eframe` | 0.38.0 | crates.io |
+| `eframe` | 0.38.0 | patched copy in `third_party/` (see its README) |
 | `egui` | 0.38.0 | crates.io |
 | `egui-wgpu` | 0.38.0 | crates.io |
 | `egui-winit` | 0.38.0 | crates.io |

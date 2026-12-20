@@ -1712,3 +1712,30 @@ fn share_fields_are_checked_like_the_server() {
         assert_eq!(s.validate().is_ok(), *ok, "server: {v} -> {:?}", s.validate());
     }
 }
+
+/// D163: the update card offers either an update or, when the release that runs
+/// is the newest and has a package here, a reinstall; neither while busy. The
+/// reinstall button needs system.manage and asks before it starts.
+#[test]
+fn the_update_card_offers_an_update_or_a_reinstall() {
+    let mut c = page();
+    assert_eq!(
+        js(&mut c, "JSON.stringify(ghButtons({ installable: true, reinstallable: false }, false))"),
+        r#""{\"install\":true,\"reinstall\":false}""#
+    );
+    assert_eq!(
+        js(&mut c, "JSON.stringify(ghButtons({ installable: false, reinstallable: true }, false))"),
+        r#""{\"install\":false,\"reinstall\":true}""#
+    );
+    assert_eq!(
+        js(&mut c, "JSON.stringify(ghButtons({ installable: false, reinstallable: true }, true))"),
+        r#""{\"install\":false,\"reinstall\":false}""#
+    );
+    assert_eq!(js(&mut c, "JSON.stringify(ghButtons(undefined, false))"), r#""{\"install\":false,\"reinstall\":false}""#);
+    let html = include_str!("../../web/index.html");
+    assert!(html.contains(r#"id="upd-gh-re" data-perm="system.manage""#), "the button and its permission");
+    let app = include_str!("../../web/app.js");
+    let at = app.find("on(\"#upd-gh-re\"").expect("a handler");
+    let body = &app[at..at + 900];
+    assert!(body.find("confirmDialog").unwrap() < body.find("withRisk(\"/api/update/github\", { reinstall: true }").unwrap(), "asks first");
+}

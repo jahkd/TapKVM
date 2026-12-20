@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# /usr/share/tapkvm/setup-pi.sh — installed by the tapkvm-server .deb (packaging/).
+# /usr/share/tapkvm/setup-pi.sh: installed by the tapkvm-server .deb (packaging/).
 # Runs the regular installer (scripts/setup-pi.sh, shipped next to
 # this file with the deploy/ files it needs) against the packaged binary.
 #   sudo /usr/share/tapkvm/setup-pi.sh [--yes] [--skip-packages] [--pi5-port cam0] …

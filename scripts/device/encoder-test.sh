@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================================
-# TapKVM — test H.264 encoders with TapKVM's own pipeline        docs/HARDWARE.md
+# TapKVM: test H.264 encoders with TapKVM's own pipeline        docs/HARDWARE.md
 # =============================================================================
 #   scripts/encoder-test.sh                    # every encoder GStreamer has here
 #   scripts/encoder-test.sh nvenc va x264      # only these (names as in

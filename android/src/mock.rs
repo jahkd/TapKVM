@@ -17,7 +17,7 @@ mod kvm_input;
 /// The desktop client's certificate code (first contact shows the fingerprint; later ones pin it).
 #[path = "../../crates/tapkvm-client/src/tls.rs"]
 #[allow(dead_code, deprecated)]
-mod tls;
+pub(crate) mod tls;
 
 /// The desktop's first contact (`net::info`): the box's name and the
 /// certificate it presented, accepting any certificate this once.
@@ -105,9 +105,13 @@ enum Screen {
     Box(usize),
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 enum Sheet {
     More,
+    /// The four picture sizes (from More).
+    PictureSize,
+    /// Remove a kept box (asks first).
+    Remove,
     Keys,
     Text,
     Trust,
@@ -121,6 +125,13 @@ enum Sheet {
 pub enum Request {
     Camera(bool),
     PickPicture,
+    /// Whether the app takes Back (false on the list with nothing open: Android's Back leaves the app).
+    TakeBack(bool),
+    /// Back on the list with nothing open, when it came as a key: put the app away.
+    LeaveApp,
+    /// The theme on screen: the window behind the status and navigation bars, and
+    /// their icons, follow it (the theme Android chose at start does not change).
+    Dark(bool),
 }
 
 /// What Android hands the screens (from the Java activity, through lib.rs).
@@ -137,6 +148,8 @@ pub enum Inbound {
     /// No camera: access refused, or it could not start.
     CameraDenied,
     CameraFailed(String),
+    /// Android's Back (its back callback, while the app takes Back: `at_root`).
+    Back,
 }
 
 /// How the scanner's camera is doing.
@@ -171,7 +184,7 @@ pub struct Mock {
     sheet_room: f32,
     address: String,
     text: String,
-    boxes: Vec<(&'static str, &'static str, Status, Option<f64>)>,
+    boxes: Vec<(String, String, Status, Option<f64>)>,
     started: Option<f64>,
     control: bool,
     keyboard: bool,
@@ -207,9 +220,84 @@ pub struct Mock {
     scan_note: Option<String>,
     /// The pairing code being used, and the box's answer once it came.
     pairing: Option<(pairing::PairLink, Option<live::Slot<pairing::Paired>>)>,
+    /// The dev build: sample boxes and a sample "on this network" entry.
+    samples: bool,
+    /// Boxes on this network (mDNS).
+    pub nearby: crate::nearby::Nearby,
+    /// Screen pixels per point, last frame (taps on the picture use it).
+    ppp: f32,
+    /// Where the boxes are kept between runs (the app's private storage), and what is kept.
+    store: Option<(std::path::PathBuf, Box<dyn crate::store::Sealer>)>,
+    /// Whether each kept box answers (its chip on the list).
+    pub checker: crate::status::Checker,
+    /// The box the Remove sheet is about.
+    removing: Option<usize>,
+    saved: Vec<crate::store::Saved>,
 }
 
 impl Mock {
+    /// The released app: only boxes the user added or the network reports.
+    pub fn real(report: Vec<String>) -> Self {
+        let mut m = Self::new(report);
+        m.boxes.clear();
+        m.samples = false;
+        m
+    }
+
+    /// Keep the boxes in `path`, and list the ones kept there.
+    pub fn with_store(mut self, path: std::path::PathBuf, sealer: Box<dyn crate::store::Sealer>) -> Self {
+        self.saved = crate::store::load(&path, sealer.as_ref());
+        for b in &self.saved {
+            if !self.boxes.iter().any(|x| same_box(&x.1, &b.addr)) {
+                self.boxes.push((b.name.clone(), b.addr.clone(), Status::Offline, None));
+            }
+        }
+        self.store = Some((path, sealer));
+        self
+    }
+
+    /// Remember a box (added, signed in or paired): one entry per box.
+    fn keep(&mut self, b: crate::store::Saved) {
+        match self.saved.iter_mut().find(|x| same_box(&x.addr, &b.addr)) {
+            Some(x) => *x = b,
+            None => self.saved.push(b),
+        }
+        self.persist();
+    }
+
+    /// Write the kept boxes to the file.
+    fn persist(&self) {
+        if let Some((path, sealer)) = &self.store
+            && let Err(e) = crate::store::save(path, &self.saved, sealer.as_ref())
+        {
+            log::warn!("tapkvm-android: keeping the boxes in {}: {e}", path.display());
+        }
+    }
+
+    /// Open box `i` with what was kept for it (its own address, certificate and token).
+    pub fn open_saved(&mut self, i: usize) {
+        if self.real.as_ref().is_some_and(|r| r.idx == i) {
+            return;
+        }
+        let Some(b) = self.saved.iter().find(|x| same_box(&x.addr, &self.boxes[i].1)).cloned() else { return };
+        self.set_real(Real {
+            idx: i,
+            addr: b.addr,
+            fp: b.fp,
+            user: String::new(),
+            pass: String::new(),
+            totp: String::new(),
+            signing: None,
+            token: b.token,
+            live: None,
+            tex: None,
+            tex_seq: 0,
+            tunnel: b.tunnel,
+        });
+        self.screen = Screen::Box(i);
+    }
+
+    /// With sample boxes, for the dev build and the screens' tests.
     pub fn new(report: Vec<String>) -> Self {
         Self {
             report,
@@ -222,14 +310,18 @@ impl Mock {
             sheet_room: 400.0,
             address: String::new(),
             text: String::new(),
-            boxes: vec![("Rack DVR", "dvr.lan", Status::Online, None), ("Office PC", "office-pc.lan:8443", Status::Offline, None)],
+            boxes: vec![
+                ("Rack DVR".into(), "dvr.lan".into(), Status::Online, None),
+                ("Office PC".into(), "office-pc.lan:8443".into(), Status::Offline, None),
+            ],
             started: None,
             control: false,
             keyboard: false,
             sticky: BTreeSet::new(),
             muted: false,
             volume: 0.8,
-            scaling: 0,
+            // Fit: the whole picture, its shape kept.
+            scaling: 1,
             smooth: true,
             bars_at: 0.0,
             was_full: false,
@@ -251,18 +343,55 @@ impl Mock {
             preview: None,
             preview_tex: None,
             scan_note: None,
+            samples: true,
+            nearby: Default::default(),
+            ppp: 1.0,
+            store: None,
+            checker: Default::default(),
+            removing: None,
+            saved: Vec::new(),
             pairing: None,
         }
     }
 
+    /// A message, shown where it belongs: under "Add a box" on the list, in the
+    /// status chip of a box's screen. Never a pop-up.
     fn say(&mut self, s: impl Into<String>, now: f64) {
         self.toast = Some((s.into(), now));
+    }
+
+    /// The last message, while it is recent.
+    fn note(&self, now: f64, secs: f64) -> Option<String> {
+        self.toast.as_ref().filter(|t| now - t.1 < secs).map(|t| t.0.clone())
+    }
+
+    /// The status chip of a box's screen: a recent message, else who controls the source.
+    fn chip(&self, p: &Palette, now: f64) -> (String, Color32) {
+        if let Some(n) = self.note(now, 4.0) {
+            return (n, p.on_surface);
+        }
+        if self.control { ("You control".into(), p.accent) } else { ("Watching".into(), p.on_surface_variant) }
     }
 
     /// One frame. `inner` is Android's content area (no status or navigation bar).
     pub fn ui(&mut self, ui: &mut egui::Ui, p: &Palette, dark: bool, full: Rect, inner: Rect) {
         let now = ui.input(|i| i.time);
+        self.ppp = ui.ctx().pixels_per_point();
         self.started.get_or_insert(now);
+        // Look for boxes on this network while the list shows (the dev build has samples),
+        // and check that the kept ones answer.
+        let on_list = !self.samples && matches!(self.screen, Screen::List);
+        self.nearby.watch(on_list);
+        let targets =
+            self.saved.iter().map(|b| crate::status::Target { addr: b.addr.clone(), fp: b.fp.clone(), tunnel: b.tunnel.clone() }).collect();
+        self.checker.watch(on_list, targets, ui.ctx());
+        if !self.samples {
+            for b in &mut self.boxes {
+                if let Some(s) = self.saved.iter().find(|x| same_box(&x.addr, &b.1)) {
+                    b.2 = self.checker.get(&s.addr).unwrap_or(Status::Connecting);
+                }
+            }
+        }
         for b in &mut self.boxes {
             if let (Status::Connecting, Some(t)) = (b.2, b.3)
                 && now - t > 2.0
@@ -274,10 +403,16 @@ impl Mock {
         // On a real box the box says who controls it (`kvm_state`), as on the desktop;
         // read first, so that Back acts on what is true now.
         if let Some(you) = self.real_live().map(|lv| lv.stats.lock().unwrap().you) {
+            if you != self.control {
+                // The chip shows the new state at once, not an older message.
+                self.toast = None;
+            }
             self.control = you;
         }
         // Android's back gesture: close what is open, then go up one level.
-        if ui.input(|i| i.key_pressed(egui::Key::Escape) || i.key_pressed(egui::Key::BrowserBack)) {
+        // A hardware keyboard's Escape is the source's while you control it.
+        let escape = !self.control && ui.input(|i| i.key_pressed(egui::Key::Escape));
+        if escape || ui.input(|i| i.key_pressed(egui::Key::BrowserBack)) {
             // A text field has the keyboard: Back closes the keyboard first (Android's rule).
             // egui itself drops the focus on Escape (a hardware keyboard): last frame's counts.
             let focused = ui.ctx().memory(|m| m.focused());
@@ -297,7 +432,9 @@ impl Mock {
         });
         self.drawer_ui(ui.ctx(), p, full, inner, now);
         self.sheet_ui(ui.ctx(), p, full, inner, now);
-        self.toast_ui(ui.ctx(), p, inner, now);
+        if self.toast.as_ref().is_some_and(|t| now - t.1 >= 10.0) {
+            self.toast = None;
+        }
         // The password is not kept: gone once the sign-in sheet is closed, however it closed.
         if self.sheet != Some(Sheet::SignIn)
             && let Some(r) = self.real.as_mut()
@@ -315,8 +452,14 @@ impl Mock {
     }
 
     /// Something from Android: a link, a camera frame, a picture, the camera's state.
+    /// The list with nothing open: Back belongs to Android there (it leaves the app).
+    pub fn at_root(&self) -> bool {
+        matches!(self.screen, Screen::List) && self.sheet.is_none() && !self.drawer
+    }
+
     pub fn receive(&mut self, ev: Inbound, now: f64) {
         match ev {
+            Inbound::Back => self.back(now),
             Inbound::Link(text) => self.code_seen(&text, now),
             Inbound::Frame(g, codes) => {
                 if self.sheet != Some(Sheet::Scan) {
@@ -437,7 +580,7 @@ impl Mock {
         let Some(r) = self.real.as_ref().filter(|r| r.idx == i) else { return };
         let (Some(lv), Some(t)) = (&r.live, &r.tex) else { return };
         let [w, h] = t.resolution();
-        let pr = fit(pic, w as f32 / h.max(1) as f32, self.scaling);
+        let pr = fit(pic, Vec2::new(w as f32, h as f32) / self.ppp, self.scaling);
         let x = ((at.x - pr.left()) / pr.width()).clamp(0.0, 1.0);
         let y = ((at.y - pr.top()) / pr.height()).clamp(0.0, 1.0);
         for b in [0, 1, 0] {
@@ -451,7 +594,9 @@ impl Mock {
     }
 
     fn back(&mut self, now: f64) {
-        if self.sheet.is_some() {
+        if self.at_root() {
+            self.requests.push(Request::LeaveApp);
+        } else if self.sheet.is_some() {
             self.sheet = None;
         } else if self.drawer {
             self.drawer = false;
@@ -574,6 +719,15 @@ impl Mock {
                 ui.scope(|ui| {
                     enter(ui, 0);
                     ui.label(RichText::new("Your boxes").text_style(TextStyle::Heading).color(p.on_surface));
+                    if self.boxes.is_empty() {
+                        ui.label(
+                            RichText::new(
+                                "No boxes yet. Type a box's address below, or scan the pairing code from its admin page \
+                                 (Clients, then Add a client).",
+                            )
+                            .color(p.on_surface_variant),
+                        );
+                    }
                 });
                 // Cards flow into `cols` columns (one on a phone held upright).
                 let mut cells: Vec<Vec<usize>> = vec![Vec::new(); cols];
@@ -585,6 +739,11 @@ impl Mock {
                 let real_idx = self.real.as_ref().map(|r| r.idx);
                 let mut want_sign_in = false;
                 let want = &mut want_sign_in;
+                let samples = self.samples;
+                let mut open_req: Option<usize> = None;
+                let open = &mut open_req;
+                let mut remove_req: Option<usize> = None;
+                let remove = &mut remove_req;
                 ui.columns(cols, |colui| {
                     for (c, ids) in cells.iter().enumerate() {
                         let ui = &mut colui[c];
@@ -596,8 +755,8 @@ impl Mock {
                                     ui.set_width(ui.available_width());
                                     ui.horizontal(|ui| {
                                         ui.vertical(|ui| {
-                                            ui.label(RichText::new(b.0).text_style(touch_theme::title()).color(p.on_surface));
-                                            ui.label(RichText::new(b.1).text_style(TextStyle::Small).color(p.on_surface_variant));
+                                            ui.label(RichText::new(&b.0).text_style(touch_theme::title()).color(p.on_surface));
+                                            ui.label(RichText::new(&b.1).text_style(TextStyle::Small).color(p.on_surface_variant));
                                         });
                                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
                                             touch_theme::status_chip(ui, p, b.2)
@@ -606,9 +765,10 @@ impl Mock {
                                     ui.add_space(4.0);
                                     ui.horizontal(|ui| {
                                         let w = (ui.available_width() - ui.spacing().item_spacing.x) / 2.0;
-                                        let label = if b.2 == Status::Online { "Open" } else { "Connect" };
+                                        let label = if b.2 == Status::Online || !samples { "Open" } else { "Connect" };
                                         if ui.add_sized([w, TOUCH], touch_theme::primary(p, label)).clicked() {
                                             match b.2 {
+                                                _ if !samples => *open = Some(i),
                                                 Status::Online => *screen = Screen::Box(i),
                                                 _ if Some(i) == real_idx => *want = true,
                                                 _ => {
@@ -617,20 +777,52 @@ impl Mock {
                                                 }
                                             }
                                         }
-                                        ui.add_sized([w, TOUCH], touch_theme::outlined(p, "Settings"));
+                                        if samples {
+                                            ui.add_sized([w, TOUCH], touch_theme::outlined(p, "Settings"));
+                                        } else if ui.add_sized([w, TOUCH], touch_theme::outlined(p, "Remove")).clicked() {
+                                            *remove = Some(i);
+                                        }
                                     });
                                 });
                             });
                         }
                     }
                 });
+                let note = self.note(now, 10.0);
                 let address = &mut self.address;
                 let mut add_req: Option<String> = None;
                 let add = &mut add_req;
                 let mut scan_req = false;
                 let scan = &mut scan_req;
+                let samples = self.samples;
+                let found: Vec<crate::nearby::Found> =
+                    self.nearby.get().into_iter().filter(|f| !self.boxes.iter().any(|b| b.1.eq_ignore_ascii_case(&f.address))).collect();
                 let side = |ui: &mut egui::Ui, which: usize| {
-                    if which == 0 {
+                    if which == 0 && !samples {
+                        if found.is_empty() {
+                            return;
+                        }
+                        ui.scope(|ui| {
+                            enter(ui, 3);
+                            ui.label(RichText::new("On this network").text_style(touch_theme::title()).color(p.on_surface));
+                            for f in &found {
+                                touch_theme::card(p, dark).show(ui, |ui| {
+                                    ui.set_width(ui.available_width());
+                                    ui.horizontal(|ui| {
+                                        ui.vertical(|ui| {
+                                            ui.label(RichText::new(&f.name).text_style(touch_theme::title()).color(p.on_surface));
+                                            ui.label(RichText::new(&f.address).text_style(TextStyle::Small).color(p.on_surface_variant));
+                                        });
+                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                            if ui.add(touch_theme::tonal(p, "Add")).clicked() {
+                                                *add = Some(f.address.clone());
+                                            }
+                                        });
+                                    });
+                                });
+                            }
+                        });
+                    } else if which == 0 {
                         ui.scope(|ui| {
                             enter(ui, 3);
                             ui.label(RichText::new("On this network").text_style(touch_theme::title()).color(p.on_surface));
@@ -672,6 +864,9 @@ impl Mock {
                                     *add = Some(address.trim().to_string());
                                 }
                             });
+                            if let Some(n) = &note {
+                                ui.label(RichText::new(n).text_style(TextStyle::Small).color(p.on_surface_variant));
+                            }
                         });
                     }
                 };
@@ -687,6 +882,14 @@ impl Mock {
                     side(ui, 1);
                 }
                 drop(side);
+                if let Some(i) = remove_req {
+                    self.removing = Some(i);
+                    self.open(Sheet::Remove);
+                }
+                if let Some(i) = open_req {
+                    self.open_saved(i);
+                    self.screen = Screen::Box(i);
+                }
                 if want_sign_in {
                     self.open(Sheet::SignIn);
                 }
@@ -727,12 +930,12 @@ impl Mock {
         if self.lay.side_rail && !self.full {
             return self.viewer_landscape(ui, p, i, now);
         }
-        let name = self.boxes[i].0;
+        let name = self.boxes[i].0.clone();
         if !self.full {
             let mut more = false;
-            let back = Self::top_bar(ui, p, Icon::Back, name, |ui| {
+            let back = Self::top_bar(ui, p, Icon::Back, &name, |ui| {
                 more = Self::icon(ui, p, Icon::More, p.on_surface).clicked();
-                let (txt, c) = if self.control { ("You control", p.accent) } else { ("Watching", p.on_surface_variant) };
+                let (txt, c) = self.chip(p, now);
                 egui::Frame::new().fill(p.surface_container).corner_radius(255).inner_margin(egui::Margin::symmetric(10, 4)).show(
                     ui,
                     |ui| {
@@ -789,7 +992,7 @@ impl Mock {
 
     /// A phone on its side: the picture takes the full height, the controls a rail on the right.
     fn viewer_landscape(&mut self, ui: &mut egui::Ui, p: &Palette, i: usize, now: f64) {
-        let name = self.boxes[i].0;
+        let name = self.boxes[i].0.clone();
         let all = ui.available_rect_before_wrap();
         let rail_w = 200.0;
         let kb = if self.control && self.keyboard { TOUCH + 12.0 } else { 0.0 };
@@ -827,7 +1030,7 @@ impl Mock {
                         }
                         ui.label(RichText::new(name).text_style(touch_theme::title()).color(p.on_surface));
                     });
-                    let (txt, c) = if self.control { ("You control", p.accent) } else { ("Watching", p.on_surface_variant) };
+                    let (txt, c) = self.chip(p, now);
                     ui.label(RichText::new(txt).text_style(TextStyle::Small).color(c));
                     let w = ui.available_width();
                     let label = if self.control { "Release" } else { "Take control" };
@@ -856,7 +1059,13 @@ impl Mock {
     }
 
     /// The real box's picture (live.rs), when box `i` is the real one and signed in.
+    /// How the picture is scaled: smooth, or sharp pixels ("Smooth when resized" off).
+    pub fn texture_options(&self) -> egui::TextureOptions {
+        if self.smooth { egui::TextureOptions::LINEAR } else { egui::TextureOptions::NEAREST }
+    }
+
     fn real_picture(&mut self, ui: &mut egui::Ui, i: usize, r: Rect) -> bool {
+        let opts = self.texture_options();
         let Some(real) = self.real.as_mut() else { return false };
         if real.idx != i {
             return false;
@@ -871,8 +1080,8 @@ impl Mock {
         {
             let img = egui::ColorImage::from_rgba_unmultiplied([f.w, f.h], &f.rgba);
             match real.tex.as_mut() {
-                Some(t) => t.set(img, egui::TextureOptions::LINEAR),
-                None => real.tex = Some(ui.ctx().load_texture("box-picture", img, egui::TextureOptions::LINEAR)),
+                Some(t) => t.set(img, opts),
+                None => real.tex = Some(ui.ctx().load_texture("box-picture", img, opts)),
             }
             real.tex_seq = f.seq;
         }
@@ -882,7 +1091,7 @@ impl Mock {
         match real.tex.as_ref() {
             Some(t) => {
                 let [w, h] = t.resolution();
-                let pic = fit(r, w as f32 / h.max(1) as f32, self.scaling);
+                let pic = fit(r, Vec2::new(w as f32, h as f32) / ui.ctx().pixels_per_point(), self.scaling);
                 pt.image(t.id(), pic, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
             }
             None => {
@@ -918,7 +1127,7 @@ impl Mock {
     fn picture(&self, ui: &mut egui::Ui, p: &Palette, r: Rect, now: f64) {
         let pt = ui.painter();
         pt.rect_filled(r, 0.0, Color32::BLACK);
-        let pic = fit(r, 16.0 / 9.0, self.scaling);
+        let pic = fit(r, Vec2::new(1280.0, 720.0) / ui.ctx().pixels_per_point(), self.scaling);
         let bars = [0xC0C0C0, 0xC0C000, 0x00C0C0, 0x00C000, 0xC000C0, 0xC00000, 0x0000C0];
         let w = pic.width() / bars.len() as f32;
         for (k, c) in bars.iter().enumerate() {
@@ -1137,7 +1346,7 @@ impl Mock {
                     egui::ScrollArea::vertical().id_salt("drawer-scroll").show(ui, |ui| {
                         Self::section(ui, p, "BOXES");
                         for (i, b) in self.boxes.clone().iter().enumerate() {
-                            if Self::row(ui, p, b.0, Some(b.2.words()), None).clicked() {
+                            if Self::row(ui, p, &b.0, Some(b.2.words()), None).clicked() {
                                 self.drawer = false;
                                 if b.2 == Status::Online {
                                     self.screen = Screen::Box(i);
@@ -1145,8 +1354,8 @@ impl Mock {
                             }
                         }
                         if Self::row(ui, p, "Add a box", None, None).clicked() {
-                            self.say("Add a box: type its address, paste its pairing link or scan its code", now);
                             self.drawer = false;
+                            self.screen = Screen::List;
                         }
                         if Self::row(ui, p, "Scan pairing code", None, None).clicked() {
                             self.drawer = false;
@@ -1166,12 +1375,18 @@ impl Mock {
                                 }
                             });
                         });
+                        if !self.samples {
+                            Self::row(ui, p, "About TapKVM client", Some(env!("CARGO_PKG_VERSION")), None);
+                        }
                         for (label, msg) in [
                             ("Preferences…", "Preferences: the desktop's own settings"),
                             ("Check for a newer version", "Asking the box, then GitHub…"),
                             ("Keyboard shortcuts", "Shortcuts work with a hardware keyboard"),
                             ("About TapKVM client", "TapKVM client for Android (mock)"),
-                        ] {
+                        ]
+                        .into_iter()
+                        .take(if self.samples { 4 } else { 0 })
+                        {
                             if Self::row(ui, p, label, None, None).clicked() {
                                 self.say(msg, now);
                                 self.drawer = false;
@@ -1230,12 +1445,14 @@ impl Mock {
                         ui.painter().rect_filled(Rect::from_center_size(r.center(), Vec2::new(36.0, 4.0)), 2.0, p.outline);
                         egui::ScrollArea::vertical().max_height(max_h).show(ui, |ui| match self.last_sheet {
                             Sheet::More => self.more(ui, p, now),
+                            Sheet::PictureSize => self.picture_size(ui, p),
                             Sheet::Keys => self.keys(ui, p, now),
                             Sheet::Text => self.type_text(ui, p, now),
                             Sheet::Trust => self.trust(ui, p, now),
                             Sheet::SignIn => self.sign_in(ui, p, now),
                             Sheet::Scan => self.scanner(ui, p),
                             Sheet::Pair => self.pair_ui(ui, p, now),
+                            Sheet::Remove => self.remove_ui(ui, p),
                         });
                     });
             });
@@ -1255,6 +1472,59 @@ impl Mock {
         }
     }
 
+    /// Remove a kept box: as the desktop's Forget, after asking.
+    fn remove_ui(&mut self, ui: &mut egui::Ui, p: &Palette) {
+        let Some(i) = self.removing.filter(|&i| i < self.boxes.len()) else {
+            self.sheet = None;
+            return;
+        };
+        let name = self.boxes[i].0.clone();
+        ui.label(RichText::new(format!("Remove {name}?")).text_style(touch_theme::title()).color(p.on_surface));
+        ui.label(
+            RichText::new(
+                "Its address, certificate and sign-in are removed from this phone. To connect again you add it and sign in again. \
+                 The device stays listed on the box until an admin removes it there.",
+            )
+            .color(p.on_surface_variant),
+        );
+        ui.horizontal(|ui| {
+            if ui.add(touch_theme::primary(p, "Remove")).clicked() {
+                self.forget(i);
+                self.sheet = None;
+            }
+            if ui.add(touch_theme::outlined(p, "Cancel")).clicked() {
+                self.sheet = None;
+            }
+        });
+    }
+
+    /// Box `i` leaves the list and the kept file (its sealed token with it).
+    fn forget(&mut self, i: usize) {
+        if self.real.as_ref().is_some_and(|r| r.idx == i) {
+            self.leave_box();
+            self.real = None;
+        }
+        let addr = self.boxes.remove(i).1;
+        if let Some(r) = self.real.as_mut().filter(|r| r.idx > i) {
+            r.idx -= 1;
+        }
+        self.saved.retain(|b| !same_box(&b.addr, &addr));
+        self.persist();
+        self.removing = None;
+    }
+
+    /// Picture size: the four choices, the current one marked.
+    fn picture_size(&mut self, ui: &mut egui::Ui, p: &Palette) {
+        ui.label(RichText::new("Picture size").text_style(touch_theme::title()).color(p.on_surface));
+        for (i, l) in SIZES.iter().enumerate() {
+            let mark = if i == self.scaling { Some("✔") } else { None };
+            if Self::row(ui, p, l, mark, None).clicked() {
+                self.scaling = i;
+                self.sheet = None;
+            }
+        }
+    }
+
     /// The desktop menus (File, View, Control, Sound, Help) with the same entries.
     fn more(&mut self, ui: &mut egui::Ui, p: &Palette, now: f64) {
         Self::section(ui, p, "VIEW");
@@ -1263,10 +1533,10 @@ impl Mock {
             self.bars = true;
             self.sheet = None;
         }
-        let sizes = ["Stretch to window", "Fit to window", "Fill window (crop)", "Actual size (1:1)"];
-        if Self::row(ui, p, "Picture size", Some(sizes[self.scaling]), None).clicked() {
-            self.scaling = (self.scaling + 1) % sizes.len();
+        if Self::row(ui, p, "Picture size", Some(SIZES[self.scaling]), None).clicked() {
+            self.open(Sheet::PictureSize);
         }
+        let samples = self.samples;
         if Self::row(ui, p, "Smooth when resized", None, Some(self.smooth)).clicked() {
             self.smooth = !self.smooth;
         }
@@ -1277,11 +1547,15 @@ impl Mock {
             self.stats = !self.stats;
         }
         let levels = ["Automatic", "1920×1080 at 30 fps, 6 Mbit/s", "1280×720 at 60 fps, 4 Mbit/s", "1280×720 at 30 fps, 2 Mbit/s"];
-        if Self::row(ui, p, "Stream quality", Some(levels[self.quality]), None).clicked() {
+        if samples && Self::row(ui, p, "Stream quality", Some(levels[self.quality]), None).clicked() {
             self.quality = (self.quality + 1) % levels.len();
         }
         if Self::row(ui, p, "Refresh the picture", None, None).clicked() {
-            self.say("Asked the box for a new keyframe", now);
+            match self.real_live() {
+                Some(lv) => lv.control(Control::RequestKeyframe),
+                None => self.say("Asked the box for a new keyframe", now),
+            }
+            self.sheet = None;
         }
         Self::section(ui, p, "CONTROL");
         let label = if self.control { "Release control" } else { "Take control" };
@@ -1292,11 +1566,19 @@ impl Mock {
         if Self::row(ui, p, "Send keys", Some(&format!("{} combinations", kvm_input::SPECIAL_KEYS.len())), None).clicked() {
             self.open(Sheet::Keys);
         }
-        if Self::row(ui, p, "Type the clipboard", None, None).clicked() {
-            self.say("The box types the clipboard on the source", now);
-        }
         if Self::row(ui, p, "Type text…", None, None).clicked() {
             self.open(Sheet::Text);
+        }
+        // What the box cannot do from a phone yet: only in the dev build, with its sample answers.
+        if !samples {
+            if Self::row(ui, p, "Servers (disconnect)", None, None).clicked() {
+                self.sheet = None;
+                self.leave_box();
+            }
+            return;
+        }
+        if Self::row(ui, p, "Type the clipboard", None, None).clicked() {
+            self.say("The box types the clipboard on the source", now);
         }
         if Self::row(ui, p, "Macros", Some("2 saved"), None).clicked() {
             self.say("Macros: the box's saved ones", now);
@@ -1395,9 +1677,7 @@ impl Mock {
                 }
                 ui.horizontal(|ui| {
                     if ui.add_enabled(!differs, touch_theme::primary(p, "Accept")).clicked() {
-                        let n: &'static str = Box::leak(name.clone().into_boxed_str());
-                        let a: &'static str = Box::leak(addr.clone().into_boxed_str());
-                        self.boxes.push((n, a, Status::Offline, None));
+                        self.boxes.push((name.clone(), addr.clone(), Status::Offline, None));
                         self.set_real(Real {
                             idx: self.boxes.len() - 1,
                             addr: addr.clone(),
@@ -1410,6 +1690,13 @@ impl Mock {
                             live: None,
                             tex: None,
                             tex_seq: 0,
+                            tunnel: None,
+                        });
+                        self.keep(crate::store::Saved {
+                            name: name.clone(),
+                            addr: addr.clone(),
+                            fp: fp.clone(),
+                            token: None,
                             tunnel: None,
                         });
                         self.address.clear();
@@ -1427,7 +1714,7 @@ impl Mock {
     /// Sign in as on the desktop: username, password, authenticator code if the account has one.
     fn sign_in(&mut self, ui: &mut egui::Ui, p: &Palette, now: f64) {
         let Some(r) = self.real.as_mut() else { return };
-        let name = self.boxes[r.idx].0;
+        let name = self.boxes[r.idx].0.clone();
         ui.label(RichText::new(format!("Sign in to {name}")).text_style(touch_theme::title()).color(p.on_surface));
         ui.label(
             RichText::new("The password is not kept: the box gives this phone a device token.")
@@ -1451,11 +1738,13 @@ impl Mock {
         if let Some(res) = r.signing.as_ref().and_then(|s| s.lock().unwrap().clone()) {
             match res {
                 Ok(token) => {
-                    r.token = Some(token);
+                    r.token = Some(token.clone());
                     r.pass.clear();
                     r.signing = None;
-                    self.boxes[r.idx].2 = Status::Online;
+                    let (idx, addr, fp, tunnel) = (r.idx, r.addr.clone(), r.fp.clone(), r.tunnel.clone());
+                    self.boxes[idx].2 = Status::Online;
                     self.sheet = None;
+                    self.keep(crate::store::Saved { name: self.boxes[idx].0.clone(), addr, fp, token: Some(token), tunnel });
                     self.say(format!("Signed in to {name}"), now);
                     return;
                 }
@@ -1512,7 +1801,7 @@ impl Mock {
                 let [tw, th] = t.resolution();
                 pt.image(
                     t.id(),
-                    fit(r, tw as f32 / th.max(1) as f32, 1),
+                    fit(r, Vec2::new(tw as f32, th as f32), 1),
                     Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
                     Color32::WHITE,
                 );
@@ -1604,15 +1893,20 @@ impl Mock {
 
     /// The box said yes: it is added (or updated) with its certificate pinned and the token kept in memory.
     fn paired(&mut self, l: &pairing::PairLink, done: pairing::Paired, now: f64) {
-        let idx = match self.real.as_ref().filter(|r| same_box(&r.addr, &l.host)) {
-            Some(r) => r.idx,
+        let idx = match self.boxes.iter().position(|b| same_box(&b.1, &l.host)) {
+            Some(i) => i,
             None => {
-                let n: &'static str = Box::leak(done.name.clone().into_boxed_str());
-                let a: &'static str = Box::leak(l.host.clone().into_boxed_str());
-                self.boxes.push((n, a, Status::Online, None));
+                self.boxes.push((done.name.clone(), l.host.clone(), Status::Online, None));
                 self.boxes.len() - 1
             }
         };
+        self.keep(crate::store::Saved {
+            name: self.boxes[idx].0.clone(),
+            addr: self.boxes[idx].1.clone(),
+            fp: l.fp.clone(),
+            token: Some(done.token.clone()),
+            tunnel: done.tunnel.clone(),
+        });
         self.boxes[idx].2 = Status::Online;
         self.set_real(Real {
             idx,
@@ -1636,8 +1930,12 @@ impl Mock {
         ui.label(RichText::new("Send keys").text_style(touch_theme::title()).color(p.on_surface));
         for (label, codes) in kvm_input::SPECIAL_KEYS {
             if Self::row(ui, p, label, None, None).clicked() {
-                let n = kvm_input::combo(codes).len();
-                self.say(format!("Sent {label} ({n} key events)"), now);
+                let events = kvm_input::combo(codes);
+                match self.real_live() {
+                    Some(lv) if self.control => events.into_iter().for_each(|c| lv.control(c)),
+                    Some(_) => self.say("Take control first", now),
+                    None => self.say(format!("Sent {label} ({} key events)", events.len()), now),
+                }
                 self.sheet = None;
             }
         }
@@ -1660,39 +1958,17 @@ impl Mock {
         );
         ui.horizontal(|ui| {
             if ui.add_enabled(!self.text.is_empty(), touch_theme::primary(p, "Send")).clicked() {
-                let n = self.text.chars().count();
-                self.text.clear();
+                let text = std::mem::take(&mut self.text);
                 self.sheet = None;
-                self.say(format!("Typed {n} characters"), now);
+                match self.real_live() {
+                    Some(lv) if self.control => lv.control(Control::KvmText { text }),
+                    Some(_) => self.say("Take control first", now),
+                    None => self.say(format!("Typed {} characters", text.chars().count()), now),
+                }
             }
             if ui.add(touch_theme::outlined(p, "Cancel")).clicked() {
                 self.sheet = None;
             }
-        });
-    }
-
-    /// A short message at the bottom (a "snackbar"), fading out after 2.5 s.
-    fn toast_ui(&mut self, ctx: &egui::Context, p: &Palette, inner: Rect, now: f64) {
-        let Some((msg, at)) = self.toast.clone() else { return };
-        let age = (now - at) as f32;
-        if age > 2.8 {
-            self.toast = None;
-            return;
-        }
-        let a = (age / 0.15).min(1.0).min((2.8 - age) / 0.3).clamp(0.0, 1.0);
-        ctx.request_repaint();
-        let (bg, fg) = (p.on_surface, p.surface);
-        // Above the bottom bars; at the top while a sheet is open, so it covers no field.
-        let (pos, pivot) = if self.sheet.is_some() {
-            (Pos2::new(inner.center().x, inner.top() + 12.0 - (1.0 - a) * 12.0), Align2::CENTER_TOP)
-        } else {
-            (Pos2::new(inner.center().x, inner.bottom() - 2.0 * TOUCH - 96.0 + (1.0 - a) * 12.0), Align2::CENTER_BOTTOM)
-        };
-        egui::Area::new(Id::unique("toast")).order(Order::Tooltip).pivot(pivot).fixed_pos(pos).show(ctx, |ui| {
-            ui.set_opacity(a);
-            egui::Frame::new().fill(bg).corner_radius(12).inner_margin(egui::Margin::symmetric(16, 12)).show(ui, |ui| {
-                ui.label(RichText::new(msg).color(fg));
-            });
         });
     }
 }
@@ -1706,17 +1982,22 @@ fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
     Color32::from_rgb(m(a.r(), b.r()), m(a.g(), b.g()), m(a.b(), b.b()))
 }
 
-/// The picture's rectangle for a picture-size mode (0 stretch, 1 fit, 2 fill, 3 actual).
-fn fit(r: Rect, aspect: f32, mode: usize) -> Rect {
+/// The picture sizes, as the desktop's View menu names them.
+const SIZES: [&str; 4] = ["Stretch to window", "Fit to window", "Fill window (crop)", "Actual size (1:1)"];
+
+/// The picture's rectangle in `r` for a picture of `size` points: 0 stretch,
+/// 1 fit, 2 fill, 3 actual size (one source pixel per screen pixel).
+fn fit(r: Rect, size: Vec2, mode: usize) -> Rect {
+    let aspect = size.x / size.y.max(1e-3);
     match mode {
         0 => r,
-        3 => Rect::from_center_size(r.center(), Vec2::new(r.width().min(640.0 / 2.625), r.width().min(640.0 / 2.625) / aspect)),
+        3 => Rect::from_center_size(r.center(), size),
         _ => {
             let by_w = Vec2::new(r.width(), r.width() / aspect);
             let by_h = Vec2::new(r.height() * aspect, r.height());
             let fits = by_w.y <= r.height();
-            let size = if (mode == 1) == fits { by_w } else { by_h };
-            Rect::from_center_size(r.center(), size)
+            let s = if (mode == 1) == fits { by_w } else { by_h };
+            Rect::from_center_size(r.center(), s)
         }
     }
 }

@@ -17,7 +17,10 @@ path = "src/lib.rs"
 
 [dependencies]
 futures-util = "0.3.34"
+anyhow = "1.0.102"
 hex = "0.4.3"
+# Boxes on this network, as the desktop clients find them (nearby.rs).
+mdns-sd = "0.22.0"
 log = "0.4.35"
 openh264 = "0.9.10"
 # QR codes from the camera or a picture (pure Rust; the image crate left out: Android decodes pictures).
@@ -42,6 +45,10 @@ eframe = { version = "0.38.0", default-features = false, features = ["glow", "de
 egui-winit = { version = "0.38.0", default-features = false }
 jni = "0.22.5"
 opus-decoder = "0.1.1"
+
+[features]
+# The dev build: sample boxes and answers for trying the screens (D162).
+samples = []
 
 [dev-dependencies]
 tapkvm-reach = { version = "1.0.18", path = "../crates/tapkvm-reach", features = ["test-support"] }

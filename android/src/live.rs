@@ -73,6 +73,15 @@ pub fn sign_in(address: &str, fp: &str, user: &str, password: &str, totp: &str) 
     })
 }
 
+/// The stream is over: say why, and nobody controls the source through it any more
+/// (else "You control" stayed and Back could only toggle it).
+pub fn ended(st: &mut Stats, why: String) {
+    st.state = why;
+    st.ended = true;
+    st.you = false;
+    st.kvm_available = false;
+}
+
 /// What the stream has shown so far.
 #[derive(Default, Clone, Debug)]
 pub struct Stats {
@@ -96,6 +105,8 @@ pub struct Stats {
     pub kvm_available: bool,
     pub you: bool,
     pub kvm_note: Option<String>,
+    /// The stream's thread has ended (`ended`).
+    pub ended: bool,
     /// Which way the stream goes: this network, or the box's tunnel (D159).
     pub route: String,
 }
@@ -407,10 +418,12 @@ pub fn start(address: &str, fp: &str, tunnel: Option<String>, token: String, rep
                 }
             }
         });
-        if let Err(e) = r {
-            log::info!("tapkvm-android: stream ended: {e}");
-            st.lock().unwrap().state = e;
-        }
+        let why = match r {
+            Err(e) => e,
+            Ok(()) => "The box ended the stream".into(),
+        };
+        log::info!("tapkvm-android: stream ended: {why}");
+        ended(&mut st.lock().unwrap_or_else(|e| e.into_inner()), why);
     });
     Live { frame, stats, send }
 }

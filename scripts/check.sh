@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2329  # the st_* stages run as scripts/lib/load.sh jobs
-# The verification gate — run before every commit/push; CI runs the same steps.
+# The verification gate: run before every commit/push; CI runs the same steps.
 #   scripts/check.sh            # fmt + clippy (-D warnings) + unit tests + shell syntax + CSS freshness
 #   scripts/check.sh --quick    # fmt + unit tests only
 #   scripts/check.sh --e2e      # everything + Docker end-to-end suite (needs Docker, ~5–15 min)
