@@ -287,10 +287,16 @@ fn the_stream_plays_from_a_stand_in_box() {
             until_closed(ws);
         })
     });
-    let lv = start(&s.addr, &s.fingerprint, None, "tok-9".into(), eframe::egui::Context::default());
+    let drawn = Arc::new(Mutex::new(Vec::new()));
+    let sink: Sink = {
+        let d = drawn.clone();
+        Arc::new(move |f: &Frame| d.lock().unwrap().push((f.w, f.h, f.seq)))
+    };
+    let lv = start(&s.addr, &s.fingerprint, None, "tok-9".into(), sink);
     let next = || got.recv_timeout(Duration::from_secs(15)).expect("a message at the box");
     assert_eq!(next(), Control::Auth { token: "tok-9".into() });
     wait_for("the picture", || lv.frame.lock().unwrap().is_some());
+    assert_eq!(*drawn.lock().unwrap(), [(64, 48, 1)], "each picture goes to the screen's sink");
     {
         let f = lv.frame.lock().unwrap();
         let f = f.as_ref().unwrap();
@@ -315,11 +321,11 @@ fn the_stream_plays_from_a_stand_in_box() {
 #[test]
 fn the_stream_goes_only_to_the_pinned_box() {
     let s = Server::start(|_| Reply::json(404, serde_json::json!({})));
-    let lv = start(&s.addr, &"ab".repeat(32), None, "tok".into(), eframe::egui::Context::default());
+    let lv = start(&s.addr, &"ab".repeat(32), None, "tok".into(), crate::engine::no_sink());
     wait_for("the refusal", || lv.stats.lock().unwrap().state != "Connecting…");
     assert!(s.log().is_empty(), "nothing was sent: {:?}", s.log());
     let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-    let lv = start(&format!("127.0.0.1:{port}"), &s.fingerprint, None, "tok".into(), eframe::egui::Context::default());
+    let lv = start(&format!("127.0.0.1:{port}"), &s.fingerprint, None, "tok".into(), crate::engine::no_sink());
     wait_for("the error", || lv.stats.lock().unwrap().state != "Connecting…");
 }
 
@@ -352,7 +358,7 @@ fn a_broken_picture_asks_the_box_for_a_keyframe() {
             let _ = ws.flush();
         })
     });
-    let lv = start(&s.addr, &s.fingerprint, None, "tok".into(), eframe::egui::Context::default());
+    let lv = start(&s.addr, &s.fingerprint, None, "tok".into(), crate::engine::no_sink());
     assert_eq!(got.recv_timeout(Duration::from_secs(15)), Ok(Control::RequestKeyframe));
     wait_for("the end", || lv.stats.lock().unwrap().state.contains("closed the stream"));
     let st = lv.stats.lock().unwrap().clone();
@@ -407,7 +413,7 @@ fn the_stream_goes_through_the_tunnel_when_the_box_is_not_on_this_network() {
     let gone = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().to_string();
     let (pinned, _) = tls::client_config(Some(&s.fingerprint));
     tapkvm_reach::route::register_local_tunnel(&gone, &url, pinned);
-    let lv = start(&gone, &s.fingerprint, None, "tok-t".into(), eframe::egui::Context::default());
+    let lv = start(&gone, &s.fingerprint, None, "tok-t".into(), crate::engine::no_sink());
     wait_for("signed in through the tunnel", || lv.stats.lock().unwrap().state == "Connected");
     assert_eq!(lv.stats.lock().unwrap().route, tapkvm_reach::route::Way::Tunnel.label());
 }
@@ -435,7 +441,7 @@ fn a_lost_stream_is_tried_again() {
             until_closed(ws);
         })
     });
-    let lv = start(&s.addr, &s.fingerprint, None, "tok-r".into(), eframe::egui::Context::default());
+    let lv = start(&s.addr, &s.fingerprint, None, "tok-r".into(), crate::engine::no_sink());
     let next = || got.recv_timeout(Duration::from_secs(15)).expect("a sign-in at the box");
     assert_eq!(next(), "tok-r");
     assert_eq!(next(), "tok-r", "a second connection, with the same token");
@@ -452,7 +458,7 @@ fn a_lost_stream_is_tried_again() {
             until_closed(ws);
         })
     });
-    let lv = start(&refused.addr, &refused.fingerprint, None, "old".into(), eframe::egui::Context::default());
+    let lv = start(&refused.addr, &refused.fingerprint, None, "old".into(), crate::engine::no_sink());
     wait_for("the refusal", || lv.stats.lock().unwrap().ended);
     std::thread::sleep(Duration::from_secs(3));
     assert_eq!(refused.log().iter().filter(|l| l.contains("/api/stream")).count(), 1, "not tried again: {:?}", refused.log());
@@ -478,7 +484,7 @@ fn the_stream_reports_the_tunnel_it_learns_at_home() {
             until_closed(ws);
         })
     });
-    let lv = start(&s.addr, &s.fingerprint, None, "tok".into(), eframe::egui::Context::default());
+    let lv = start(&s.addr, &s.fingerprint, None, "tok".into(), crate::engine::no_sink());
     wait_for("the tunnel learned", || lv.stats.lock().unwrap().tunnel_learned.is_some());
     assert_eq!(lv.stats.lock().unwrap().tunnel_learned, Some(Some("kvm.example.com".to_string())));
 }

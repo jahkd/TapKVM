@@ -299,8 +299,9 @@ for f in files:
 #    left alone, as are `quoted` words and this check and its tests.
 import subprocess
 SRC_SKIP = ("third_party/", "fuzz/corpus", "scripts/lib/check-docs.sh", "scripts/lib/test-docs.sh",
+            "scripts/lib/check-ste.sh", "scripts/lib/test-ste.sh",  # their word lists name the words
             "crates/tapkvm-server/src/tests/help_text.rs")
-srcs = [f for f in subprocess.run(["git", "ls-files", "-z", "*.rs", "*.js", "*.java", "*.sh", "*.html"],
+srcs = [f for f in subprocess.run(["git", "ls-files", "-z", "*.rs", "*.js", "*.kt", "*.kts", "*.sh", "*.html"],
                                   capture_output=True, text=True).stdout.split("\0")
         if f and not f.startswith(SRC_SKIP) and not f.endswith(".min.js") and "/lib/" not in f.replace("scripts/lib/", "")]
 STR_RE = re.compile(r"\"((?:[^\"\\]|\\.)*)\"")

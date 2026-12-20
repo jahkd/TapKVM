@@ -1,0 +1,364 @@
+package org.tapkvm.android
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.material.icons.outlined.AspectRatio
+import androidx.compose.material.icons.outlined.Dns
+import androidx.compose.material.icons.outlined.Fullscreen
+import androidx.compose.material.icons.outlined.KeyboardCommandKey
+import androidx.compose.material.icons.outlined.LockOpen
+import androidx.compose.material.icons.outlined.QrCodeScanner
+import androidx.compose.material.icons.outlined.QueryStats
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.TextFields
+import androidx.compose.material.icons.outlined.TouchApp
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.autofill.ContentType
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentType
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.TextObfuscationMode
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.material3.OutlinedSecureTextField
+import androidx.compose.ui.unit.dp
+
+/** The open sheet, drawn over the screen. Swiping it down or Back closes it. */
+// The non-deprecated state needs a newer Material 3 than the BOM gives.
+@Suppress("DEPRECATION")
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SheetHost(m: AppModel, scanner: @Composable () -> Unit) {
+    val s = m.sheet ?: return
+    ModalBottomSheet(onDismissRequest = m::closeSheet, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(
+            Modifier.fillMaxWidth().imePadding().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            when (s) {
+                is Sheet.Trust -> Trust(m, s)
+                is Sheet.SignIn -> SignIn(m, s)
+                is Sheet.Pair -> Pair(m, s)
+                is Sheet.Edit -> Edit(m, s)
+                is Sheet.Remove -> Remove(m, s)
+                Sheet.Add -> Add(m)
+                Sheet.Scan -> scanner()
+                Sheet.More -> More(m)
+                Sheet.Keys -> Keys(m)
+                Sheet.TypeText -> TypeText(m)
+                Sheet.PictureSize -> PictureSize(m)
+            }
+        }
+    }
+}
+
+@Composable
+fun Title(t: String) = Text(t, style = MaterialTheme.typography.titleLarge)
+
+@Composable
+fun Small(t: String, error: Boolean = false) = Text(
+    t,
+    style = MaterialTheme.typography.bodyMedium,
+    color = if (error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+)
+
+@Composable
+private fun Buttons(content: @Composable () -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) { content() }
+}
+
+@Composable
+private fun Fingerprint(fp: String) {
+    Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth()) {
+        Text(pretty(fp), fontFamily = FontFamily.Monospace, modifier = Modifier.padding(12.dp))
+    }
+}
+
+@Composable
+private fun Trust(m: AppModel, s: Sheet.Trust) {
+    Title("Check the certificate")
+    val r = s.contact
+    when {
+        r == null -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            CircularProgressIndicator(Modifier.size(24.dp))
+            Small("Contacting ${s.address}…")
+        }
+        r.isFailure -> {
+            Small("Could not reach ${s.address}: ${r.exceptionOrNull()?.message}", error = true)
+            OutlinedButton(onClick = m::closeSheet) { Text("Close") }
+        }
+        else -> {
+            val c = r.getOrThrow()
+            Text("${c.name} · protocol ${c.protocol}")
+            Small("TapKVM boxes use their own certificate. Accept it only if it is the same as the one on the box's dashboard.")
+            Fingerprint(c.fingerprint)
+            if (c.reported.isNotEmpty()) {
+                if (c.differs) {
+                    Small("The box reports a different fingerprint. Something between this phone and the box answered. Do not accept.", error = true)
+                } else {
+                    Text("The box reports the same fingerprint.", color = if (MaterialTheme.colorScheme.background == Palette.dark.background) Palette.successDark else Palette.successLight)
+                }
+            }
+            Buttons {
+                Button(onClick = m::accept, enabled = !c.differs) { Text("Accept") }
+                OutlinedButton(onClick = m::closeSheet) { Text("Reject") }
+            }
+        }
+    }
+}
+
+/** A text field whose text shows only after a tap on the eye. Android's own secure
+ * field: the keyboard learns nothing from it, and its text cannot be copied out. */
+@Composable
+fun SecretField(state: TextFieldState, label: String, password: Boolean, tag: String) {
+    var shown by rememberSaveable { mutableStateOf(false) }
+    OutlinedSecureTextField(
+        state = state,
+        label = { Text(label) },
+        textObfuscationMode = if (shown) TextObfuscationMode.Visible else TextObfuscationMode.RevealLastTyped,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
+        trailingIcon = {
+            IconButton(onClick = { shown = !shown }, modifier = Modifier.testTag("$tag-eye")) {
+                Icon(if (shown) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility, if (shown) "Hide" else "Show")
+            }
+        },
+        modifier = Modifier.fillMaxWidth().testTag(tag).semantics {
+            if (password) contentType = ContentType.Password
+            // TalkBack says whether the text shows.
+            stateDescription = if (shown) "Text shown" else "Text hidden"
+        },
+    )
+}
+
+@Composable
+private fun SignIn(m: AppModel, s: Sheet.SignIn) {
+    var user by rememberSaveable(s.address) { mutableStateOf("") }
+    val password = rememberTextFieldState()
+    var code by remember(s.address) { mutableStateOf("") }
+    Title("Sign in to ${s.name}")
+    Small("This phone does not keep the password. The box gives it a device token.")
+    OutlinedTextField(
+        value = user,
+        onValueChange = { user = it },
+        label = { Text("Username") },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
+        modifier = Modifier.fillMaxWidth().testTag("user").semantics { contentType = ContentType.Username },
+    )
+    SecretField(password, "Password", true, "password")
+    OutlinedTextField(
+        value = code,
+        onValueChange = { code = it.filter(Char::isDigit).take(8) },
+        label = { Text("Authenticator code (if the account has one)") },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+        modifier = Modifier.fillMaxWidth().semantics { contentType = ContentType.SmsOtpCode },
+    )
+    s.error?.let { Small(it, error = true) }
+    Buttons {
+        Button(onClick = { m.signIn(user, password.text.toString(), code) }, enabled = !s.busy && user.isNotBlank() && password.text.isNotEmpty()) {
+            Text(if (s.busy) "Signing in…" else "Sign in")
+        }
+        OutlinedButton(onClick = m::closeSheet) { Text("Later") }
+        if (s.busy) CircularProgressIndicator(Modifier.size(24.dp))
+    }
+}
+
+@Composable
+private fun Pair(m: AppModel, s: Sheet.Pair) {
+    Title("Pair with this box")
+    Text("Address: ${s.link.host}")
+    Text("Code: ${s.link.code.take(3)} ${s.link.code.drop(3)}", fontFamily = FontFamily.Monospace)
+    Fingerprint(s.link.fingerprint)
+    Small("The code gives the certificate, so there is nothing to compare.")
+    Small("The box adds this phone as \u201c$DEVICE_NAME\u201d. No password is necessary, and the phone keeps none.")
+    s.error?.let { Small(it, error = true) }
+    Buttons {
+        Button(onClick = m::pair, enabled = !s.busy) { Text(if (s.busy) "Pairing…" else "Pair") }
+        OutlinedButton(onClick = m::closeSheet) { Text("Cancel") }
+        if (s.busy) CircularProgressIndicator(Modifier.size(24.dp))
+    }
+}
+
+@Composable
+private fun Edit(m: AppModel, s: Sheet.Edit) {
+    var name by rememberSaveable(s.address) { mutableStateOf(s.name) }
+    val tunnel = rememberTextFieldState()
+    Title("Edit ${s.name}")
+    OutlinedTextField(value = name, onValueChange = { name = it.take(64) }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+    Small(
+        "Internet address: only to use the box away from its network, through its Cloudflare tunnel. " +
+            "Use the host name from its admin page (Settings, Network, Remote access). " +
+            "The app tries the local network first, and uses the tunnel only when the box does not answer there.",
+    )
+    SecretField(
+        tunnel,
+        if (s.tunnel) "Saved. Type a new one to replace it." else "Internet address (optional)",
+        false,
+        "tunnel",
+    )
+    s.error?.let { Small(it, error = true) }
+    Buttons {
+        Button(onClick = { m.saveEdit(name, tunnel.text.toString()) }) { Text("Save") }
+        OutlinedButton(onClick = m::closeSheet) { Text("Cancel") }
+    }
+    TextButton(onClick = m::askRemove) { Text("Remove this box", color = MaterialTheme.colorScheme.error) }
+}
+
+@Composable
+private fun Remove(m: AppModel, s: Sheet.Remove) {
+    Title("Remove ${s.name}?")
+    Small(
+        "This removes its address, certificate and sign-in from this phone. To connect again, add it and sign in again. " +
+            "The box keeps this phone on its list until an admin removes it there.",
+    )
+    Buttons {
+        Button(onClick = m::remove) { Text("Remove") }
+        OutlinedButton(onClick = m::closeSheet) { Text("Cancel") }
+    }
+}
+
+@Composable
+private fun Toggle(icon: ImageVector, label: String, on: Boolean, change: () -> Unit) {
+    ListItem(
+        leadingContent = { Icon(icon, null) },
+        trailingContent = { Switch(checked = on, onCheckedChange = null) },
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+        modifier = Modifier.toggleable(value = on, role = Role.Switch, onValueChange = { change() }),
+    ) { Text(label) }
+}
+
+@Composable
+private fun MenuRow(icon: ImageVector?, label: String, detail: String? = null, click: () -> Unit) {
+    ListItem(
+        supportingContent = detail?.let { { Text(it) } },
+        leadingContent = icon?.let { { Icon(it, null) } },
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+        modifier = Modifier.clickable(onClick = click),
+    ) { Text(label) }
+}
+
+@Composable
+private fun More(m: AppModel) {
+    Title("More")
+    MenuRow(if (m.stream.control) Icons.Outlined.LockOpen else Icons.Outlined.TouchApp, if (m.stream.control) "Release control" else "Take control") { m.toggleControl() }
+    MenuRow(Icons.Outlined.KeyboardCommandKey, "Send keys", "Ctrl+Alt+Del and other combinations") { m.open(Sheet.Keys) }
+    MenuRow(Icons.Outlined.TextFields, "Type text", "The box types it on the source") { m.open(Sheet.TypeText) }
+    MenuRow(Icons.Outlined.AspectRatio, "Picture size", m.fit.label) { m.open(Sheet.PictureSize) }
+    MenuRow(Icons.Outlined.Refresh, "Refresh the picture") { m.newPicture() }
+    Toggle(Icons.Outlined.Fullscreen, "Full screen", m.fullScreen) { m.toggleFullScreen() }
+    Toggle(Icons.Outlined.QueryStats, "Statistics", m.statistics) { m.toggleStatistics() }
+}
+
+@Composable
+private fun PictureSize(m: AppModel) {
+    Title("Picture size")
+    Column(Modifier.selectableGroup()) {
+        Fit.entries.forEach { f ->
+            ListItem(
+                leadingContent = { RadioButton(selected = m.fit == f, onClick = null) },
+                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                modifier = Modifier.selectable(selected = m.fit == f, role = Role.RadioButton, onClick = { m.chooseFit(f) }),
+            ) { Text(f.label) }
+        }
+    }
+}
+
+@Composable
+private fun Keys(m: AppModel) {
+    Title("Send keys")
+    m.specialKeys().forEachIndexed { i, label -> MenuRow(null, label) { m.sendSpecial(i) } }
+}
+
+@Composable
+private fun Add(m: AppModel) {
+    var address by rememberSaveable { mutableStateOf("") }
+    val focus = remember { FocusRequester() }
+    Title("Add a box")
+    Small("Type the box's address on this network. You check its certificate next.")
+    OutlinedTextField(
+        value = address,
+        onValueChange = { address = it },
+        label = { Text("Address") },
+        placeholder = { Text("tapkvm.lan or 192.0.2.10") },
+        leadingIcon = { Icon(Icons.Outlined.Dns, null) },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go, autoCorrectEnabled = false),
+        keyboardActions = KeyboardActions(onGo = { m.add(address) }),
+        modifier = Modifier.fillMaxWidth().focusRequester(focus).testTag("address"),
+    )
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    Buttons {
+        Button(onClick = { m.add(address) }, enabled = address.isNotBlank()) { Text("Next") }
+        TextButton(onClick = m::scan) {
+            Icon(Icons.Outlined.QrCodeScanner, null, Modifier.size(18.dp))
+            Spacer(Modifier.size(8.dp))
+            Text("Scan code instead")
+        }
+    }
+}
+
+@Composable
+private fun TypeText(m: AppModel) {
+    val t = rememberTextFieldState()
+    Title("Type text on the source")
+    Small("The box types it key by key, in the source's keyboard layout.")
+    SecretField(t, "Text or password", false, "typetext")
+    Buttons {
+        Button(onClick = { m.sendText(t.text.toString()); t.clearText() }, enabled = t.text.isNotEmpty()) { Text("Send") }
+        OutlinedButton(onClick = m::closeSheet) { Text("Cancel") }
+    }
+}

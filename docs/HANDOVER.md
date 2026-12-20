@@ -2,7 +2,7 @@
 
 **Read this first when you take over.** Keep it current. A person who changes the state, priorities or known issues updates this file in the same commit.
 
-*Last updated: 2026-12-20 (D1–D165, release 1.1.0 tagged, built by GitHub as a draft (D160). When 1.1.0 is published, the 1.0.18 release and tag are deleted).*
+*Last updated: 2026-12-20 (D1–D166, release 1.1.0 tagged, built by GitHub as a draft (D160). When 1.1.0 is published, the 1.0.18 release and tag are deleted).*
 
 ## Now (state in one screen)
 
@@ -92,11 +92,11 @@ Before the reinstall, the 1.0.0 development build passed 21 feature checks on th
 5. **First CI run:** needs a git remote. Then fix the problems that `.github/workflows/ci.yml` finds (the macOS/Windows builds have never run).
 6. **Other boards** on real hardware (Zero 2 W, Pi 4/5, Rockchip, x86 with a USB grabber).
 7. **Licence:** MIT (decision of the owner, 2026-12-11). `LICENSE` is in the repo root. The manifests and the firmware crate say MIT. `THIRD_PARTY_NOTICES.md` (generated, D117) is in every package.
-8. **The Android app (D157, docs/ANDROID.md):** a preview in `android/`, not published. `scripts/build-android.sh` and CI (job `android`) build it.
+8. **The Android app (D157, D162, D166, docs/ANDROID.md):** published with each release since 1.0.18, as the app and a dev build. Since 1.1.1 the screens are Kotlin and Jetpack Compose over the Rust engine in `android/src`. `scripts/build-android.sh` and CI (job `android`) build it with Gradle.
 
-   The tests of the workspace test its screens and stream on the PC (73, end to end against the stand-in box of the client). It pairs from the QR code of the box (D158). The code can come from the camera app of the phone, its own scanner, a picture or a pasted link. A code read by the camera of a real phone is not yet tried.
+   The engine's tests run with the workspace tests. The app's JVM tests run in `--lint`, its screen tests on an emulator (`--ui-tests`). It pairs from the QR code of the box (D158). It keeps its tokens sealed with the Android Keystore. Away from home it uses the tunnel of the box (D159).
 
-   Next: the real client in it in place of sample boxes (saved boxes, the desktop actions, sound, updates through the Android installer). Also the activity-restart hang, and the choices of the owner for the application id and release key. iOS: not planned. RDP for phone apps.
+   Next: sound, the other desktop actions, and a test with the camera of a real phone. iOS: not planned. RDP for phone apps.
 
 ## Owner decisions before publication
 
@@ -171,7 +171,7 @@ scripts/pi-smoke.sh <user>@<host>             # health + a real viewer session o
 ```
 
 ## Where the knowledge is
-- Why: `docs/DECISIONS.md` (D1–D165).
+- Why: `docs/DECISIONS.md` (D1–D166).
 - Who can do what: `docs/ACCESS.md` (generated, checked by a test).
 - Use: `docs/USER-GUIDE.md`. Setup: `docs/SETUP.md`. Boards: `docs/HARDWARE.md`.
 - What changed: `CHANGELOG.md`. History per session: `docs/devlog/`.

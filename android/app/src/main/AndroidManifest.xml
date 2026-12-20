@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- TapKVM for Android (docs/ANDROID.md, D166): Kotlin and Jetpack Compose screens
+     over the Rust engine (libtapkvm_android.so), Android 13 and newer. The version,
+     the SDK levels and the application id come from app/build.gradle.kts. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Boxes on this network (mDNS): Wi-Fi passes multicast replies only with this lock. -->
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+    <!-- Asked for when the scanner first opens; without it a picture of the code works. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera.any" android:required="false" />
+    <application android:icon="@mipmap/ic_launcher" android:label="@string/app_name" android:theme="@style/TapKVM" android:allowBackup="false" android:dataExtractionRules="@xml/no_backup">
+        <!-- Rotation, size and theme changes are handled in the app (no restart), so the
+             stream keeps running. The screens move above the keyboard by its insets. -->
+        <!-- singleTask: a link opened from another app reaches the running app (onNewIntent). -->
+        <activity android:name=".TapKvmActivity" android:enableOnBackInvokedCallback="true" android:exported="true" android:launchMode="singleTask"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|keyboard|navigation|density|uiMode|fontScale|locale|layoutDirection|touchscreen|mcc|mnc|colorMode|fontWeightAdjustment|grammaticalGender"
+            android:resizeableActivity="true"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- The box's pairing code as a link: the phone's camera app opens it here. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="tapkvm" android:host="pair" />
+            </intent-filter>
+            <!-- A picture of the code, or the link as text, shared to TapKVM. -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

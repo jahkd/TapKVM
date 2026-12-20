@@ -37,6 +37,8 @@ mod gui;
 mod kiosk;
 #[cfg(feature = "gui")]
 mod kvm_input;
+/// Key combinations with no window system (shared with the Android engine).
+mod kvm_keys;
 mod net;
 mod ogg;
 #[cfg(feature = "gui")]

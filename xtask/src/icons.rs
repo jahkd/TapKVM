@@ -8,7 +8,7 @@
 //!   and `packaging/icons/tapkvm.ico` (Windows: 16–256 px), both holding PNGs;
 //! * the server's own icon (D133): `packaging/icons/tapkvm-server.ico`, from
 //!   `packaging/icons/tapkvm-server.svg`, built into `tapkvm-server.exe`;
-//! * the Android app's launcher icon: `android/res/mipmap-*/ic_launcher.png`
+//! * the Android app's launcher icon: `android/app/src/main/res/mipmap-*/ic_launcher.png`
 //!   (48–192 px, one per screen density).
 
 use std::path::Path;
@@ -21,7 +21,7 @@ const ICO: &[u32] = &[16, 24, 32, 48, 64, 128, 256];
 /// The Android app's launcher icon, one per screen density (48 dp).
 const ANDROID: &[(&str, u32)] =
     &[("mipmap-mdpi", 48), ("mipmap-hdpi", 72), ("mipmap-xhdpi", 96), ("mipmap-xxhdpi", 144), ("mipmap-xxxhdpi", 192)];
-const ANDROID_RES: &str = "android/res";
+const ANDROID_RES: &str = "android/app/src/main/res";
 
 fn render(tree: &resvg::usvg::Tree, px: u32) -> Result<Vec<u8>, String> {
     let mut map = resvg::tiny_skia::Pixmap::new(px, px).ok_or("pixmap")?;

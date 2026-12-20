@@ -64,6 +64,14 @@ RS
 printf 'const T: &str = "a test file; it is not checked";\n' > crates/app/src/tests/t.rs
 printf 'const m = "Save the file and restart.";\nconst css = "color: red; display: none";\n' > crates/app/web/app.js
 printf '<p>Open the page. Push <b>Save</b>.</p>\n<style>p { color: red; }</style>\n' > crates/app/web/index.html
+mkdir -p android/app/src/main/kotlin android/app/src/test/kotlin
+cat > android/app/src/main/kotlin/Screen.kt <<'KT'
+// A comment; not text for people.
+val title = "Add a box. Type its ${name.trim()} address."
+val raw = """Scan the code. Then sign in."""
+val mark = '\u200B'
+KT
+printf 'val t = "a test string; it is not checked"\n' > android/app/src/test/kotlin/T.kt
 git add -A
 "$CHECK" "$T" >/dev/null 2>&1 || { "$CHECK" "$T" || true; fail "the clean files were refused"; }
 ok
@@ -99,6 +107,10 @@ sed -i 's/Save the file and restart./Don'"'"'t save the file./' crates/app/web/a
 expect contr crates/app/web/app.js; restore
 sed -i 's/Open the page. Push/Open the page; push/' crates/app/web/index.html
 expect semi crates/app/web/index.html; restore
+sed -i 's/Add a box. Type/Add a box; type/' android/app/src/main/kotlin/Screen.kt
+expect semi android/app/src/main/kotlin/Screen.kt; restore
+sed -i 's/Scan the code. Then sign in./Don'"'"'t scan the code./' android/app/src/main/kotlin/Screen.kt
+expect contr android/app/src/main/kotlin/Screen.kt; restore
 
 # Generated code in a string is not text. Each line of a usage text is
 # checked on its own, but a sentence that wraps in an HTML page is one sentence.

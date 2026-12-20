@@ -5,8 +5,9 @@
 //!   features, so it is a superset of any one binary), grouped by licence,
 //!   with version and source. The workspace's own crates are left out; the
 //!   two patched IronRDP crates in `third_party/` are marked.
-//! * Not crates: xterm.js, the Inter font and Tailwind CSS (its generated
-//!   stylesheet is embedded in the admin page), listed by hand in [`OTHER`].
+//! * Not crates: xterm.js, the Inter font, Tailwind CSS (its generated
+//!   stylesheet is embedded in the admin page) and the Android app's Kotlin
+//!   libraries, listed by hand in [`OTHER`].
 //!
 //! `--check` fails if the committed file differs from what would be written
 //! (run by `scripts/check.sh`), so a dependency change can't leave it stale.
@@ -34,6 +35,20 @@ const OTHER: &[(&str, &str, &str, &str, &str)] = &[
         "MIT",
         "generated `crates/tapkvm-server/web/app.css` (the CLI is a build tool, not shipped)",
         "the admin page's styles",
+    ),
+    (
+        "Jetpack Compose, Material 3 and its icons, AndroidX Activity, Lifecycle and Core (Google)",
+        "Compose BOM 2026.12.00 (android/gradle/libs.versions.toml)",
+        "Apache-2.0",
+        "the Android app's APK",
+        "the Android app's screens (D166)",
+    ),
+    (
+        "Kotlin standard library and kotlinx.coroutines (JetBrains)",
+        "Kotlin 2.5.0",
+        "Apache-2.0",
+        "the Android app's APK",
+        "the Android app's code (D166)",
     ),
 ];
 

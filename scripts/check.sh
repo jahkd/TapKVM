@@ -172,10 +172,15 @@ st_rust() {
     # The Windows client shares most code with Linux (scripts/lib/check-windows.sh, D156).
     echo "== Windows build compiles"
     scripts/lib/check-windows.sh
-    # The Android app (D157) is compiled only for Android: lint it there.
-    echo "== Android build compiles, no warnings (scripts/build-android.sh --lint)"
+    # The Android app (D157, D166): the engine compiled for Android, the Kotlin app's
+    # JVM tests, and its screen tests when an emulator or phone is on adb.
+    echo "== Android engine and app: no warnings, JVM tests (scripts/build-android.sh --lint)"
     local rc=0
     scripts/build-android.sh --lint || rc=$?
+    [ "$rc" = 0 ] || [ "$rc" = 3 ] || return 1
+    echo "== Android screen tests on an emulator or phone (scripts/build-android.sh --ui-tests)"
+    rc=0
+    scripts/build-android.sh --ui-tests || rc=$?
     [ "$rc" = 0 ] || [ "$rc" = 3 ] || return 1
     echo "== third-party notices are up to date"
     cargo xtask notices --check

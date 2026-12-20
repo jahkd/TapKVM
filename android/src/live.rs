@@ -1,7 +1,7 @@
-//! A real box, from the Android build: sign in (`POST /api/login`, the
-//! certificate pinned), then the stream WebSocket (docs/PROTOCOL.md §3), with
-//! H.264 decoded by openh264 into RGBA for the picture. A preview: the real app
-//! uses the desktop's `net::run_stream` and decoder thread instead.
+//! A box from the Android app: sign in (`POST /api/login`, the certificate
+//! pinned), then the stream WebSocket (docs/PROTOCOL.md §3), with H.264
+//! decoded by openh264 into RGBA. Each new picture goes to a [`Sink`] (the
+//! screen's surface, engine.rs and window.rs).
 //!
 //! The device token lives in memory only; it is never logged or saved.
 
@@ -14,7 +14,11 @@ use std::time::{Duration, Instant};
 use tapkvm_proto::{Control, FrameHeader, MediaKind, flags};
 use tokio_tungstenite::tungstenite::Message;
 
-pub type Slot<T> = Arc<Mutex<Option<Result<T, String>>>>;
+/// Where each new picture goes: the screen's surface on a phone, nothing in tests.
+pub type Sink = Arc<dyn Fn(&Frame) + Send + Sync>;
+
+/// The name a box lists this phone under.
+pub const DEVICE_NAME: &str = "Android (TapKVM)";
 
 #[cfg(test)]
 #[path = "live_tests.rs"]
@@ -52,7 +56,7 @@ pub fn sign_in(address: &str, fp: &str, user: &str, password: &str, totp: &str) 
         let mut body = serde_json::json!({
             "username": user,
             "password": password,
-            "device": { "name": "Android (TapKVM preview)", "platform": "android" },
+            "device": { "name": DEVICE_NAME, "platform": "android" },
         });
         if !totp.trim().is_empty() {
             body["totp"] = totp.trim().into();
@@ -269,7 +273,7 @@ async fn tunnel_of(addr: &str, fp: &str) -> Option<String> {
 /// The stream to a box: on its own address, or through its tunnel when it does not
 /// answer there and the tunnel reaches it (D159); back to its own address in the
 /// background as soon as that answers again.
-pub fn start(address: &str, fp: &str, tunnel: Option<String>, token: String, repaint: eframe::egui::Context) -> Live {
+pub fn start(address: &str, fp: &str, tunnel: Option<String>, token: String, sink: Sink) -> Live {
     let frame = Arc::new(Mutex::new(None::<Frame>));
     let stats = Arc::new(Mutex::new(Stats { state: "Connecting…".into(), started: Some(Instant::now()), ..Default::default() }));
     let (send, mut recv) = tokio::sync::mpsc::unbounded_channel::<String>();
@@ -278,7 +282,7 @@ pub fn start(address: &str, fp: &str, tunnel: Option<String>, token: String, rep
     // Set by the decoder when it could not decode a picture.
     let broken = Arc::new(AtomicBool::new(false));
     {
-        let (frame, stats, repaint, broken) = (frame.clone(), stats.clone(), repaint.clone(), broken.clone());
+        let (frame, stats, broken) = (frame.clone(), stats.clone(), broken.clone());
         std::thread::spawn(move || {
             use openh264::formats::YUVSource;
             let mut dec = match openh264::decoder::Decoder::new() {
@@ -307,7 +311,9 @@ pub fn start(address: &str, fp: &str, tunnel: Option<String>, token: String, rep
                         rgba.resize(w * h * 4, 0);
                         yuv.write_rgba8(&mut rgba);
                         seq += 1;
-                        *frame.lock().unwrap() = Some(Frame { w, h, rgba: rgba.clone(), seq });
+                        let f = Frame { w, h, rgba: rgba.clone(), seq };
+                        sink(&f);
+                        *frame.lock().unwrap() = Some(f);
                         let mut s = stats.lock().unwrap();
                         s.frames_decoded += 1;
                         s.last_frame = Some(Instant::now());
@@ -321,7 +327,6 @@ pub fn start(address: &str, fp: &str, tunnel: Option<String>, token: String, rep
                             window = (Instant::now(), 0);
                         }
                         drop(s);
-                        repaint.request_repaint();
                     }
                     Ok(None) => {}
                     Err(_) => {
@@ -337,7 +342,6 @@ pub fn start(address: &str, fp: &str, tunnel: Option<String>, token: String, rep
     let mut tunnel = tunnel;
     let fp = fp.to_string();
     let st = stats.clone();
-    let rp = repaint.clone();
     std::thread::spawn(move || {
         let rt = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
             Ok(r) => r,
@@ -448,7 +452,6 @@ pub fn start(address: &str, fp: &str, tunnel: Option<String>, token: String, rep
                             s.kvm_available = false;
                             s.you = false;
                         }
-                        rp.request_repaint();
                         let sleep = tokio::time::sleep(wait);
                         tokio::pin!(sleep);
                         loop {

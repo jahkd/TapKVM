@@ -5,12 +5,13 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
-description = "TapKVM for Android: the touch app (a preview; docs/ANDROID.md)"
+description = "TapKVM for Android: the Rust engine behind the native app (docs/ANDROID.md)"
 publish = false
 
-# The app's code builds on every system so its tests run with the workspace's
-# (`cargo test -p tapkvm-android`); only the Android entry point, logger, JNI and
-# sound are Android-only. The APK: scripts/build-android.sh.
+# The engine builds on every system so its tests run with the workspace's
+# (`cargo test -p tapkvm-android`); only the logger, JNI and the window drawing
+# are Android-only. The app around it: android/app (Kotlin). The APK:
+# scripts/build-android.sh.
 [lib]
 crate-type = ["cdylib"]
 path = "src/lib.rs"
@@ -34,17 +35,11 @@ tapkvm-reach = { version = "1.1.0", path = "../crates/tapkvm-reach" }
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "net", "time", "sync", "macros", "io-util"] }
 tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["connect", "__rustls-tls"] }
 
-# On a PC, for the tests: the same window systems the desktop client builds with.
-[target.'cfg(not(target_os = "android"))'.dependencies]
-eframe = { version = "0.38.0", default-features = false, features = ["glow", "default_fonts", "x11", "wayland"] }
-
 [target.'cfg(target_os = "android")'.dependencies]
 android_logger = { version = "0.15.1", default-features = false }
-cpal = "0.18.2"
-eframe = { version = "0.38.0", default-features = false, features = ["glow", "default_fonts", "android-native-activity"] }
-egui-winit = { version = "0.38.0", default-features = false }
 jni = "0.22.5"
-opus-decoder = "0.1.1"
+# The picture into the screen's surface (window.rs).
+ndk = { version = "0.9.0", default-features = false, features = ["nativewindow", "jni"] }
 
 [features]
 # The dev build: sample boxes and answers for trying the screens (D162).

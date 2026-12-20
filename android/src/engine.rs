@@ -1,0 +1,375 @@
+//! The engine behind the native Android app (D166). The Kotlin screens
+//! (android/app) call it through jni_sys.rs, and it answers in JSON. It holds
+//! the saved boxes, checks them, finds boxes on this network, pairs, signs in
+//! and runs the stream. Everything here builds and is tested on a PC.
+
+use crate::live::{self, Frame, Sink};
+use crate::status::{Checker, Status, Target};
+use crate::store::{Saved, Sealer};
+use crate::{keys, nearby::Nearby, pairing, store, tls};
+use serde_json::{Value, json};
+use std::path::PathBuf;
+use tapkvm_proto::Control;
+
+const NOT_LISTED: &str = "This box is not on the list.";
+
+/// The name a box lists this phone under (sign-in and pairing).
+pub const DEVICE_NAME: &str = live::DEVICE_NAME;
+
+pub struct Engine {
+    path: Option<PathBuf>,
+    sealer: Box<dyn Sealer>,
+    saved: Vec<Saved>,
+    checker: Checker,
+    nearby: Nearby,
+    watching: bool,
+    /// The open stream: the box's address and the stream.
+    live: Option<(String, live::Live)>,
+    sink: Sink,
+    /// The dev build's sample boxes (D162).
+    samples: bool,
+}
+
+/// The dev build's sample boxes: on the list to try the screens, with no stream.
+const SAMPLES: [(&str, &str, Status); 2] =
+    [("Rack DVR", "rack-dvr.example:443", Status::Online), ("Office DVR", "office-dvr.example:443", Status::Offline)];
+
+/// Whether two addresses name the same box (`host` and `host:443`, any case).
+pub fn same_box(a: &str, b: &str) -> bool {
+    live::host_port(a).eq_ignore_ascii_case(&live::host_port(b))
+}
+
+fn error(e: impl std::fmt::Display) -> String {
+    json!({ "error": e.to_string() }).to_string()
+}
+
+impl Engine {
+    /// The engine with the boxes kept in `path` (none in tests), and `sink` for each new picture.
+    pub fn new(path: Option<PathBuf>, sealer: Box<dyn Sealer>, sink: Sink) -> Self {
+        let saved = path.as_deref().map(|p| store::load(p, sealer.as_ref())).unwrap_or_default();
+        Engine {
+            path,
+            sealer,
+            saved,
+            checker: Checker::default(),
+            nearby: Nearby::default(),
+            watching: false,
+            live: None,
+            sink,
+            samples: cfg!(feature = "samples"),
+        }
+    }
+
+    fn persist(&mut self) {
+        if let Some(p) = &self.path
+            && let Err(e) = store::save(p, &self.saved, self.sealer.as_ref())
+        {
+            log::warn!("tapkvm-android: keeping the boxes in {}: {e}", p.display());
+        }
+        self.retarget();
+    }
+
+    fn retarget(&mut self) {
+        let targets = self.saved.iter().map(|b| Target { addr: b.addr.clone(), fp: b.fp.clone(), tunnel: b.tunnel.clone() }).collect();
+        self.checker.watch(self.watching, targets);
+    }
+
+    /// Keep a box: one entry for each box.
+    fn keep(&mut self, b: Saved) {
+        match self.saved.iter_mut().find(|x| same_box(&x.addr, &b.addr)) {
+            Some(x) => *x = b,
+            None => self.saved.push(b),
+        }
+        self.persist();
+    }
+
+    fn find(&self, addr: &str) -> Option<&Saved> {
+        self.saved.iter().find(|b| same_box(&b.addr, addr))
+    }
+
+    /// The saved boxes and how each answers. The internet address is never given out.
+    pub fn boxes(&self) -> String {
+        let mut v: Vec<Value> = self
+            .saved
+            .iter()
+            .map(|b| {
+                let status = match self.checker.get(&b.addr) {
+                    Some(Status::Online) => "online",
+                    Some(Status::Offline) => "offline",
+                    None => "unknown",
+                };
+                json!({ "name": b.name, "address": b.addr, "signedIn": b.token.is_some(), "tunnel": b.tunnel.is_some(), "status": status })
+            })
+            .collect();
+        if self.samples {
+            for (name, addr, s) in SAMPLES {
+                let status = if s == Status::Online { "online" } else { "offline" };
+                v.push(json!({ "name": name, "address": addr, "signedIn": true, "tunnel": false, "status": status }));
+            }
+        }
+        Value::Array(v).to_string()
+    }
+
+    /// Boxes on this network.
+    pub fn nearby(&self) -> String {
+        Value::Array(self.nearby.get().into_iter().map(|f| json!({ "name": f.name, "address": f.address })).collect()).to_string()
+    }
+
+    /// Check the saved boxes and look for others while the list shows.
+    pub fn watch(&mut self, on: bool) {
+        self.watching = on;
+        self.nearby.watch(on);
+        self.retarget();
+    }
+
+    pub fn refresh(&mut self) {
+        self.checker.refresh();
+        self.nearby.refresh();
+    }
+
+    /// First contact (network): the box's name and the certificate it presents.
+    pub fn contact(address: &str) -> String {
+        match first_contact(address) {
+            Ok((name, protocol, fp, reported)) => {
+                json!({ "name": name, "protocol": protocol, "fingerprint": fp, "reported": reported }).to_string()
+            }
+            Err(e) => error(e),
+        }
+    }
+
+    /// Save a box with the certificate the person accepted.
+    pub fn trust(&mut self, address: &str, name: &str, fp: &str) {
+        let tunnel = self.find(address).and_then(|b| b.tunnel.clone());
+        self.keep(Saved { name: name.to_string(), addr: address.trim().to_string(), fp: tls::normalize_fp(fp), token: None, tunnel });
+    }
+
+    /// A saved box, as kept (for the network steps that run without the engine's lock).
+    pub fn saved(&self, address: &str) -> Option<Saved> {
+        self.find(address).cloned()
+    }
+
+    /// Sign in (network): "" when done, else the reason. The password is not kept.
+    pub fn sign_in(&mut self, address: &str, user: &str, password: &str, code: &str) -> String {
+        let Some(b) = self.saved(address) else { return NOT_LISTED.into() };
+        match live::sign_in(&b.addr, &b.fp, user, password, code) {
+            Ok(token) => {
+                self.signed_in(b, token);
+                String::new()
+            }
+            Err(e) => e,
+        }
+    }
+
+    /// Keep the token a sign-in gave.
+    pub fn signed_in(&mut self, b: Saved, token: String) {
+        let b = self.saved(&b.addr).unwrap_or(b);
+        self.keep(Saved { token: Some(token), ..b });
+    }
+
+    /// A pairing link, read.
+    pub fn pair_link(&self, text: &str) -> String {
+        match pairing::parse(text) {
+            Ok(l) => json!({ "host": l.host, "code": l.code, "fingerprint": l.fp }).to_string(),
+            Err(e) => error(e),
+        }
+    }
+
+    /// Pair (network): the box adds this phone and gives it a token.
+    pub fn pair(&mut self, text: &str, device: &str) -> String {
+        let l = match pairing::parse(text) {
+            Ok(l) => l,
+            Err(e) => return error(e),
+        };
+        match pairing::pair(&l, device) {
+            Ok(done) => self.paired(&l, done),
+            Err(e) => error(e),
+        }
+    }
+
+    /// Keep a box that paired: `{name}`.
+    pub fn paired(&mut self, l: &pairing::PairLink, done: pairing::Paired) -> String {
+        let name = self.find(&l.host).map(|b| b.name.clone()).unwrap_or(done.name.clone());
+        self.keep(Saved { name: name.clone(), addr: l.host.clone(), fp: l.fp.clone(), token: Some(done.token), tunnel: done.tunnel });
+        json!({ "name": name }).to_string()
+    }
+
+    /// Rename a box, and set its internet address (empty text keeps it): "" or the reason.
+    pub fn edit(&mut self, address: &str, name: &str, tunnel: &str) -> String {
+        let name = name.trim();
+        if name.is_empty() {
+            return "Give the box a name.".into();
+        }
+        let t = match tapkvm_reach::tunnel_host(tunnel) {
+            Ok(t) => t,
+            Err(e) => return e.to_string(),
+        };
+        let Some(b) = self.saved.iter_mut().find(|b| same_box(&b.addr, address)) else { return NOT_LISTED.into() };
+        b.name = name.to_string();
+        if t.is_some() {
+            b.tunnel = t;
+        }
+        self.persist();
+        self.checker.refresh();
+        String::new()
+    }
+
+    /// Remove a box and its token from this phone.
+    pub fn remove(&mut self, address: &str) {
+        if self.live.as_ref().is_some_and(|(a, _)| same_box(a, address)) {
+            self.close();
+        }
+        self.saved.retain(|b| !same_box(&b.addr, address));
+        self.persist();
+    }
+
+    /// Start the stream to a box: "" or the reason.
+    pub fn open(&mut self, address: &str) -> String {
+        if self.samples && SAMPLES.iter().any(|(_, a, _)| same_box(a, address)) {
+            return "A sample box: the dev build has no stream for it.".into();
+        }
+        let Some(b) = self.find(address).cloned() else { return NOT_LISTED.into() };
+        let Some(token) = b.token else { return "Sign in to this box first.".into() };
+        self.close();
+        self.live = Some((b.addr.clone(), live::start(&b.addr, &b.fp, b.tunnel.clone(), token, self.sink.clone())));
+        String::new()
+    }
+
+    /// Stop the stream. Control goes back to the box first.
+    pub fn close(&mut self) {
+        self.keep_learned_tunnel();
+        if let Some((_, lv)) = self.live.take()
+            && lv.stats.lock().unwrap_or_else(|e| e.into_inner()).you
+        {
+            lv.control(Control::KvmRelease);
+        }
+    }
+
+    /// Save the tunnel that the stream learned on the box's own network (D159).
+    fn keep_learned_tunnel(&mut self) {
+        let Some((addr, lv)) = &self.live else { return };
+        let Some(t) = lv.stats.lock().unwrap_or_else(|e| e.into_inner()).tunnel_learned.take() else { return };
+        let addr = addr.clone();
+        if let Some(b) = self.saved.iter_mut().find(|b| same_box(&b.addr, &addr))
+            && b.tunnel != t
+        {
+            b.tunnel = t;
+            self.persist();
+        }
+    }
+
+    /// The stream, for the viewer.
+    pub fn stream(&mut self) -> String {
+        self.keep_learned_tunnel();
+        let Some((_, lv)) = &self.live else { return json!({ "state": "Not connected", "ended": "Not connected" }).to_string() };
+        let st = lv.stats.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let (w, h) = lv.frame.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map_or((0, 0), |f| (f.w, f.h));
+        let details = format!(
+            "{} · {}{}\n{} · input {}\nvideo frames {} in, {} shown ({:.1} fps) · errors {}\n{:.1} MB · first picture {} ms",
+            st.server.trim(),
+            st.state,
+            if st.route.is_empty() { String::new() } else { format!(" · {}", st.route) },
+            st.video,
+            st.input,
+            st.frames_in,
+            st.frames_decoded,
+            st.fps_now(std::time::Instant::now()),
+            st.decode_errors,
+            st.bytes as f64 / 1e6,
+            st.first_frame_ms.map_or("–".into(), |v| v.to_string())
+        );
+        json!({
+            "state": st.state,
+            "route": st.route,
+            "control": st.you,
+            "keyboard": st.kvm_available,
+            "note": st.kvm_note,
+            "width": w,
+            "height": h,
+            "fps": st.fps_now(std::time::Instant::now()),
+            "details": details,
+            "ended": if st.ended { Some(st.state.clone()) } else { None },
+        })
+        .to_string()
+    }
+
+    fn send(&self, c: Vec<Control>) {
+        if let Some((_, lv)) = &self.live {
+            c.into_iter().for_each(|c| lv.control(c));
+        }
+    }
+
+    /// The pointer on the picture: x and y from 0 to 1.
+    pub fn pointer(&self, x: f32, y: f32, buttons: u8, wheel: i8) {
+        self.send(vec![Control::KvmPointer { x: x.clamp(0.0, 1.0), y: y.clamp(0.0, 1.0), buttons, wheel }]);
+    }
+
+    pub fn control(&self, take: bool) {
+        self.send(vec![if take { Control::KvmTake } else { Control::KvmRelease }]);
+    }
+
+    pub fn special_keys(&self) -> String {
+        json!(keys::special_labels()).to_string()
+    }
+
+    pub fn send_special(&self, i: usize) {
+        self.send(keys::special(i));
+    }
+
+    pub fn key(&self, code: &str, sticky: &[String]) {
+        self.send(keys::key_press(sticky, code));
+    }
+
+    pub fn typed(&self, text: &str, sticky: &[String]) {
+        self.send(keys::typed_events(text, sticky));
+    }
+
+    pub fn text(&self, text: &str) {
+        if !text.is_empty() {
+            self.send(vec![Control::KvmText { text: text.to_string() }]);
+        }
+    }
+
+    pub fn keyframe(&self) {
+        self.send(vec![Control::RequestKeyframe]);
+    }
+
+    /// What runs on this phone, for a fault report. No addresses, names or tokens.
+    pub fn diagnostics(&self) -> String {
+        [
+            format!("TapKVM {} (protocol {})", env!("CARGO_PKG_VERSION"), tapkvm_proto::PROTOCOL_VERSION),
+            format!("openh264 decoder: {}", if openh264::decoder::Decoder::new().is_ok() { "ok" } else { "failed" }),
+            format!("{} / {}", std::env::consts::OS, std::env::consts::ARCH),
+            format!("saved boxes: {}, signed in: {}", self.saved.len(), self.saved.iter().filter(|b| b.token.is_some()).count()),
+            format!("boxes on this network: {}", self.nearby.get().len()),
+            format!("stream: {}", if self.live.is_some() { "open" } else { "closed" }),
+        ]
+        .join("\n")
+    }
+}
+
+/// First contact, as the desktop's `net::info`: the box's name, its protocol and
+/// the certificate it presented (any certificate is accepted this once).
+fn first_contact(address: &str) -> Result<(String, u32, String, String), String> {
+    live::block_on(async {
+        let (c, seen) = live::https(None)?;
+        let host = live::host_port(address);
+        let r = c.get(format!("https://{host}/api/info")).send().await.map_err(|e| format!("{e:#}"))?;
+        let v: Value = r.json().await.map_err(|e| e.to_string())?;
+        let fp = seen.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_default();
+        Ok((
+            v["name"].as_str().unwrap_or("tapkvm").to_string(),
+            v["protocol"].as_u64().unwrap_or(0) as u32,
+            fp,
+            v["fingerprint"].as_str().unwrap_or("").to_string(),
+        ))
+    })
+}
+
+/// A sink that drops pictures (tests, and before the screen gives a surface).
+pub fn no_sink() -> Sink {
+    std::sync::Arc::new(|_: &Frame| {})
+}
+
+#[cfg(test)]
+#[path = "engine_tests.rs"]
+mod tests;

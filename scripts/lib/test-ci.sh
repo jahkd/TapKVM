@@ -60,6 +60,8 @@
 #     under qemu, and the release waits for it
 #  t) the Android app (D157): a job builds it with scripts/build-android.sh, lints it
 #     (--lint), keeps the APK as an artifact, and the release waits for it
+#  z) the Android app's Gradle build (D166): that job checks the Gradle wrapper jar
+#     (gradle/actions/wrapper-validation) before it runs Gradle
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -282,6 +284,12 @@ if "--variant dev" not in an or "org.tapkvm.android.dev" not in an or "aapt2" no
     bad.append("y) the android job does not build the dev variant and check both app ids")
 if "tapkvm-android-dev-" not in rel:
     bad.append("y) the release does not publish tapkvm-android-dev-<version>.apk")
+# z) The Gradle wrapper jar runs code from the repository: it is checked first.
+for n in apk:
+    uses = [st.get("uses", "") for st in jobs[n].get("steps", [])]
+    first = next((i for i, st in enumerate(jobs[n].get("steps", [])) if "scripts/build-android.sh" in st.get("run", "")), len(uses))
+    if not any(u.startswith("gradle/actions/wrapper-validation@") for u in uses[:first]):
+        bad.append(f"z) job '{n}' runs Gradle without checking its wrapper first (gradle/actions/wrapper-validation)")
 # v) The release is a draft (D160): installed on the devices and checked before
 # the owner's step makes it public (docs/RELEASING.md); devices never see drafts.
 gh_rel = [st for st in jobs.get("release", {}).get("steps", []) if "softprops/action-gh-release@" in str(st.get("uses", ""))]

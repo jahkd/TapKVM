@@ -21,8 +21,9 @@
 #               The job 'macos' is what the release waits for: it passes when that build
 #               did, or when the repository variable MACOS_BUILT_LOCALLY is 1 (the macOS
 #               files of that release are built on a Mac, docs/RELEASING.md)
-# - android:    the Android app (D157) with the script a developer runs: lint, then the
-#               APK (scripts/build-android.sh), kept as an artifact; signed with a test key
+# - android:    the Android app (D157, D166) with the script a developer runs: clippy and
+#               the Kotlin app's JVM tests, then both APKs (scripts/build-android.sh),
+#               kept as an artifact; signed with a test key
 # - coverage:   unit tests with coverage (scripts/check.sh --coverage), at least 93 % of
 #               lines (D142): HTML report as an artifact, the per-file table in the run's summary
 # Every job has a time limit; a newer push to the same branch or pull request cancels
@@ -433,6 +434,13 @@ jobs:
           git checkout -q --detach "$GITHUB_SHA" 2>/dev/null || git checkout -q --detach FETCH_HEAD
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA" || { echo "checked out $(git rev-parse HEAD), not $GITHUB_SHA"; exit 1; }
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # The Gradle wrapper jar is the one Gradle published for that version.
+      - uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+      # Gradle's files, keyed on the checksums the build accepts (android/gradle/verification-metadata.xml).
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/tapkvm/gradle/caches
+          key: gradle-${{ hashFiles('android/gradle/verification-metadata.xml', 'android/gradle/wrapper/gradle-wrapper.properties') }}
       - run: scripts/build-android.sh --setup < /dev/null
       - run: scripts/build-android.sh --lint
       # A release's APK is signed with the project's Android key (D160), kept by the

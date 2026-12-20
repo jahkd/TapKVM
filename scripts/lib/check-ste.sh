@@ -8,7 +8,7 @@
 #   - the Markdown files, but not these records: docs/devlog/, docs/plans/,
 #     docs/DECISIONS.md, docs/EXTERNAL-AUDIT.md, docs/PLAN.md, the CHANGELOG.md
 #     entries of released versions, and the vendored third_party/ folders;
-#   - the strings of the programs (Rust, JavaScript, Java and HTML in crates/,
+#   - the strings of the programs (Rust, JavaScript, Kotlin and HTML in crates/,
 #     android/ and xtask/): the admin page, the clients, the messages and the
 #     logs. Tests, vendored libraries (web/lib/) and strings that are code
 #     (SQL, CSS, shell) are not checked.
@@ -224,6 +224,39 @@ def js_strings(t):
         i += 1
     return out
 
+def kotlin_strings(t):
+    out, i, n, line = [], 0, len(t), 1
+    while i < n:
+        c = t[i]
+        if c == "\n":
+            line += 1; i += 1; continue
+        if t.startswith("//", i):
+            j = t.find("\n", i); i = n if j < 0 else j; continue
+        if t.startswith("/*", i):
+            j = t.find("*/", i + 2); line += t[i:j].count("\n"); i = n if j < 0 else j + 2; continue
+        if c == "'":
+            j = t.find("'", i + 2 if t[i + 1:i + 2] == "\\" else i + 1); i = n if j < 0 else j + 1; continue
+        if c == '"':
+            raw = t.startswith('"""', i)
+            end, j, buf = ('"""' if raw else '"'), i + (3 if raw else 1), []
+            while j < n and not t.startswith(end, j):
+                if not raw and t[j] == "\\":
+                    buf.append(t[j:j + 2]); j += 2; continue
+                if t.startswith("${", j):
+                    d, j = 1, j + 2
+                    while j < n and d:
+                        d += {"{": 1, "}": -1}.get(t[j], 0); j += 1
+                    buf.append(" X "); continue
+                if t[j] == "$" and j + 1 < n and (t[j + 1].isalpha() or t[j + 1] == "_"):
+                    j += 1
+                    while j < n and (t[j].isalnum() or t[j] == "_"):
+                        j += 1
+                    buf.append("X"); continue
+                buf.append(t[j]); j += 1
+            out.append((line, "".join(buf))); line += t[i:j].count("\n"); i = j + len(end); continue
+        i += 1
+    return out
+
 def html_text(t):
     out, line = [], 1
     for part in re.split(r"(<script.*?</script>|<style.*?</style>|<[^>]*>)", t, flags=re.S):
@@ -244,8 +277,9 @@ CODE_RE = re.compile(r"^\s*(SELECT|INSERT|UPDATE|DELETE|CREATE|PRAGMA|ALTER|WITH
 # the line before it) marks a string as code where no sign shows it.
 SIGNS_RE = re.compile(r";.*(=|\$|(^|\s)'[^'\s]+'|\s--?[A-Za-z]|>|;;|\b[a-z]+_[a-z_]+\b)|(=|\$|(^|\s)'[^'\s]+'|\s--?[A-Za-z]|>|\b[a-z]+_[a-z_]+\b).*;")
 srcs = [f for f in subprocess.run(["git", "ls-files", "crates/*.rs", "android/*.rs", "xtask/*.rs", "crates/*.js",
-                                    "crates/*.html", "android/*.java"], capture_output=True, text=True).stdout.split()
+                                    "crates/*.html", "android/*.kt"], capture_output=True, text=True).stdout.split()
         if wanted(f) and "/tests/" not in f and "/web/lib/" not in f and "/fuzz/" not in f
+        and "/src/test/" not in f and "/src/androidTest/" not in f and "/src/sharedTest/" not in f
         and not f.endswith(("_tests.rs", "/tests.rs", ".min.js"))]
 for f in srcs:
     t = open(f, encoding="utf-8").read()
@@ -254,6 +288,8 @@ for f in srcs:
         found = html_text(t)
     elif f.endswith(".js"):
         found = js_strings(t)
+    elif f.endswith(".kt"):
+        found = kotlin_strings(t)
     else:
         # In Rust, the test modules at the end of a file are not checked.
         m = re.search(r"^#\[cfg\(test\)\]\s*\n(?:\s*#\[[^\n]*\]\s*\n)*\s*(?:pub(?:\([^)]*\))? )?mod \w+ \{", t, re.M)

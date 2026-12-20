@@ -1,0 +1,132 @@
+package org.tapkvm.android
+
+import android.view.Surface
+
+/**
+ * The Rust engine (android/src/engine.rs): connections, pinned certificates, the
+ * tunnel, the saved boxes, pairing, QR codes and the picture. The calls marked
+ * "network" wait for the box: call them off the main thread. The others return
+ * at once. Results come as JSON text; [Model] reads them.
+ */
+interface EngineApi {
+    /** The saved boxes: `[{name, address, signedIn, tunnel, status}]`. */
+    fun boxes(): String
+
+    /** Boxes on this network that are not saved: `[{name, address}]`. */
+    fun nearby(): String
+
+    /** Look for boxes and check the saved ones (while the list shows). */
+    fun watch(on: Boolean)
+
+    /** Look again now (pull to refresh). */
+    fun refresh()
+
+    /** Network. First contact: `{name, protocol, fingerprint, reported}` or `{error}`. */
+    fun contact(address: String): String
+
+    /** Save a box with the certificate the person accepted. */
+    fun trust(address: String, name: String, fingerprint: String)
+
+    /** Network. Sign in: "" when done, else the reason. */
+    fun signIn(address: String, user: String, password: String, code: String): String
+
+    /** Read a pairing link: `{host, code, fingerprint}` or `{error}`. */
+    fun pairLink(text: String): String
+
+    /** Network. Pair with the link's box: `{name}` or `{error}`. */
+    fun pair(text: String, device: String): String
+
+    /** Rename a box and set its internet address (empty: keep it): "" or the reason. */
+    fun edit(address: String, name: String, tunnel: String): String
+
+    /** Remove a saved box and its token from this phone. */
+    fun remove(address: String)
+
+    /** Start the stream to a box: "" or the reason (for example, not signed in). */
+    fun open(address: String): String
+
+    /** Stop the stream. */
+    fun close()
+
+    /** The stream: `{state, route, control, keyboard, width, height, fps, details, ended}`. */
+    fun stream(): String
+
+    /** The pointer on the picture: x and y from 0 to 1, the buttons held, the wheel. */
+    fun pointer(x: Float, y: Float, buttons: Int, wheel: Int)
+
+    /** Take (true) or release (false) the keyboard and mouse. */
+    fun control(take: Boolean)
+
+    /** The key combinations a phone has no keys for: `[label]`. */
+    fun specialKeys(): String
+
+    /** Send combination `index` of [specialKeys]. */
+    fun sendSpecial(index: Int)
+
+    /** Press and release one key (a USB key code name), with the sticky modifiers held. */
+    fun key(code: String, sticky: List<String>)
+
+    /** Text typed on the phone's keyboard, with the sticky modifiers held. */
+    fun typed(text: String, sticky: List<String>)
+
+    /** Text the box types on the source in its keyboard layout. */
+    fun text(text: String)
+
+    /** Ask the box for a new full picture. */
+    fun keyframe()
+
+    /** What runs on this phone (diagnostics), one line each. */
+    fun diagnostics(): String
+}
+
+/** The engine in libtapkvm_android.so. */
+object Engine : EngineApi {
+    init {
+        System.loadLibrary("tapkvm_android")
+    }
+
+    /** Once at start: where the saved boxes live, and what seals their tokens. */
+    external fun start(dir: String, sealer: Sealer)
+
+    /** The surface the picture goes to, or null when it is gone. */
+    external fun surface(surface: Surface?)
+
+    /** A camera frame's luma plane: the code text read, or null. */
+    external fun scanFrame(luma: ByteArray, width: Int, height: Int, stride: Int, rotation: Int): String?
+
+    /** A picture's pixels (ARGB): the code text read, or null. */
+    external fun scanPicture(argb: IntArray, width: Int, height: Int): String?
+
+    external override fun boxes(): String
+    external override fun nearby(): String
+    external override fun watch(on: Boolean)
+    external override fun refresh()
+    external override fun contact(address: String): String
+    external override fun trust(address: String, name: String, fingerprint: String)
+    external override fun signIn(address: String, user: String, password: String, code: String): String
+    external override fun pairLink(text: String): String
+    external override fun pair(text: String, device: String): String
+    external override fun edit(address: String, name: String, tunnel: String): String
+    external override fun remove(address: String)
+    external override fun open(address: String): String
+    external override fun close()
+    external override fun stream(): String
+    external override fun pointer(x: Float, y: Float, buttons: Int, wheel: Int)
+    external override fun control(take: Boolean)
+    external override fun specialKeys(): String
+    external override fun sendSpecial(index: Int)
+    override fun key(code: String, sticky: List<String>) = keyJoined(code, sticky.joinToString(","))
+    override fun typed(text: String, sticky: List<String>) = typedJoined(text, sticky.joinToString(","))
+    external override fun text(text: String)
+    external override fun keyframe()
+    external override fun diagnostics(): String
+
+    private external fun keyJoined(code: String, sticky: String)
+    private external fun typedJoined(text: String, sticky: String)
+}
+
+/** Seals the device tokens with a key that stays in the Android Keystore (store.rs). */
+interface Sealer {
+    fun seal(plain: ByteArray): ByteArray?
+    fun unseal(sealed: ByteArray): ByteArray?
+}

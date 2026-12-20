@@ -1,0 +1,109 @@
+package org.tapkvm.android
+
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** How a saved box answers. */
+enum class Status { Online, Offline, Unknown }
+
+/** A saved box. Its address shows on the list; its internet address never shows. */
+data class SavedBox(val name: String, val address: String, val signedIn: Boolean, val tunnel: Boolean, val status: Status)
+
+/** A box on this network that is not saved. */
+data class Found(val name: String, val address: String)
+
+/** What a box shows at first contact. */
+data class Contact(val name: String, val protocol: Int, val fingerprint: String, val reported: String) {
+    /** The box reports another certificate than the one that answered: something is between them. */
+    val differs: Boolean get() = reported.isNotEmpty() && normal(reported) != normal(fingerprint)
+}
+
+/** A pairing link, read. */
+data class PairLink(val host: String, val code: String, val fingerprint: String)
+
+/** The stream as the engine sees it. */
+data class StreamInfo(
+    val state: String = "Connecting…",
+    val route: String = "",
+    val control: Boolean = false,
+    val keyboard: Boolean = false,
+    val width: Int = 0,
+    val height: Int = 0,
+    val fps: Float = 0f,
+    val details: String = "",
+    val ended: String? = null,
+    /** Why control is not available, when the box says so. */
+    val note: String = "",
+)
+
+/** Reads the engine's JSON. A result with "error" becomes a failure with that text. */
+object Json {
+    fun boxes(s: String): List<SavedBox> = list(s) {
+        SavedBox(
+            it.getString("name"),
+            it.getString("address"),
+            it.optBoolean("signedIn"),
+            it.optBoolean("tunnel"),
+            when (it.optString("status")) {
+                "online" -> Status.Online
+                "offline" -> Status.Offline
+                else -> Status.Unknown
+            },
+        )
+    }
+
+    fun found(s: String): List<Found> = list(s) { Found(it.getString("name"), it.getString("address")) }
+
+    fun contact(s: String): Result<Contact> = obj(s) {
+        Contact(it.getString("name"), it.optInt("protocol"), it.getString("fingerprint"), it.optString("reported"))
+    }
+
+    fun pairLink(s: String): Result<PairLink> = obj(s) {
+        PairLink(it.getString("host"), it.getString("code"), it.getString("fingerprint"))
+    }
+
+    fun paired(s: String): Result<String> = obj(s) { it.getString("name") }
+
+    fun stream(s: String): StreamInfo {
+        val o = JSONObject(s)
+        return StreamInfo(
+            state = o.text("state"),
+            route = o.text("route"),
+            control = o.optBoolean("control"),
+            keyboard = o.optBoolean("keyboard"),
+            width = o.optInt("width"),
+            height = o.optInt("height"),
+            fps = o.optDouble("fps", 0.0).toFloat(),
+            details = o.text("details"),
+            ended = if (o.isNull("ended")) null else o.optString("ended"),
+            note = o.text("note"),
+        )
+    }
+
+    /** A string value, empty when the engine left it out. Android's org.json reads null as "null". */
+    private fun JSONObject.text(key: String): String = if (isNull(key)) "" else optString(key)
+
+    fun strings(s: String): List<String> {
+        val a = JSONArray(s)
+        return (0 until a.length()).map { a.getString(it) }
+    }
+
+    private fun <T> list(s: String, f: (JSONObject) -> T): List<T> {
+        val a = JSONArray(s)
+        return (0 until a.length()).map { f(a.getJSONObject(it)) }
+    }
+
+    private fun <T> obj(s: String, f: (JSONObject) -> T): Result<T> {
+        val o = JSONObject(s)
+        return if (o.has("error")) Result.failure(Failure(o.getString("error"))) else Result.success(f(o))
+    }
+}
+
+/** A failure the engine reported, in words for people. */
+class Failure(message: String) : Exception(message)
+
+/** A fingerprint without separators, in lower case. */
+fun normal(fp: String): String = fp.filter { it.isLetterOrDigit() }.lowercase()
+
+/** A fingerprint in pairs: `AB:CD:…`. */
+fun pretty(fp: String): String = normal(fp).uppercase().chunked(2).joinToString(":")

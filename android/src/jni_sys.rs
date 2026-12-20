@@ -1,246 +1,267 @@
-//! Android's side of the screens, through JNI: the Java activity
-//! (android/java/org/tapkvm/android/TapKvmActivity.java) calls in with links,
-//! camera frames, pictures and the camera's state; the app calls out for the
-//! camera, the photo picker and the screen's orientation. Kept free of logic:
-//! what it hands over is read by scan.rs and the screens (mock.rs), tested on the PC.
+//! JNI: the Kotlin `Engine` object (android/app/src/main/kotlin/org/tapkvm/android/Engine.kt)
+//! calls these. No logic here: each call hands its arguments to engine.rs,
+//! scan.rs or the window and gives the answer back. Calls that wait on the
+//! network run their network part without the engine's lock, so the screen's
+//! quick calls never wait for them.
 
-use crate::inbox;
-use crate::mock::{Inbound, Request, scan};
-use egui_winit::winit::platform::android::activity::AndroidApp;
-use jni::EnvUnowned;
-use jni::objects::{JByteArray, JClass, JIntArray, JObject, JString, JValue};
-use jni::sys::jint;
+use crate::engine::Engine;
+use crate::store::Sealer;
+use crate::{live, pairing, scan, window::Window};
+use jni::objects::{Global, JByteArray, JIntArray, JObject, JString, JValue};
+use jni::sys::{jboolean, jfloat, jint};
+use jni::{EnvUnowned, JavaVM};
+use std::sync::{Mutex, OnceLock};
 
 type Policy = jni::errors::ThrowRuntimeExAndDefault;
 
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_org_tapkvm_android_TapKvmActivity_nativeLink<'l>(
-    mut env: EnvUnowned<'l>,
-    _class: JClass<'l>,
-    link: JString<'l>,
-) {
-    env.with_env(|env| -> jni::errors::Result<()> {
-        inbox::post(Inbound::Link(link.try_to_string(env)?));
-        Ok(())
-    })
-    .resolve::<Policy>()
+static ENGINE: OnceLock<Mutex<Engine>> = OnceLock::new();
+static WINDOW: OnceLock<Window> = OnceLock::new();
+
+fn window() -> &'static Window {
+    WINDOW.get_or_init(Window::default)
 }
 
-/// The phone's night mode: when the activity starts and whenever it changes.
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_org_tapkvm_android_TapKvmActivity_nativeNight<'l>(
-    _env: EnvUnowned<'l>,
-    _class: JClass<'l>,
-    yes: jni::sys::jboolean,
-) {
-    inbox::set_night(yes);
-}
-
-/// Text that the keyboard sent in one piece (its clipboard key, a suggestion, voice typing).
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_org_tapkvm_android_TapKvmActivity_nativeText<'l>(
-    mut env: EnvUnowned<'l>,
-    _class: JClass<'l>,
-    text: JString<'l>,
-) {
-    env.with_env(|env| -> jni::errors::Result<()> {
-        inbox::post(Inbound::Text(text.try_to_string(env)?));
-        Ok(())
-    })
-    .resolve::<Policy>()
-}
-
-/// Android's Back, while the app takes it (`takeBack`).
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_org_tapkvm_android_TapKvmActivity_nativeBack<'l>(_env: EnvUnowned<'l>, _class: JClass<'l>) {
-    inbox::post(Inbound::Back);
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_org_tapkvm_android_TapKvmActivity_nativeInsets<'l>(
-    _env: EnvUnowned<'l>,
-    _class: JClass<'l>,
-    left: jint,
-    top: jint,
-    right: jint,
-    bottom: jint,
-) {
-    crate::safe_area::set_insets([left, top, right, bottom]);
-    inbox::repaint();
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_org_tapkvm_android_TapKvmActivity_nativeFrame<'l>(
-    mut env: EnvUnowned<'l>,
-    _class: JClass<'l>,
-    luma: JByteArray<'l>,
-    w: jint,
-    h: jint,
-    stride: jint,
-    rotation: jint,
-) {
-    env.with_env(|env| -> jni::errors::Result<()> {
-        let y = env.convert_byte_array(&luma)?;
-        if let Some((view, codes)) = scan::camera_frame(&y, w.max(0) as usize, h.max(0) as usize, stride.max(0) as usize, rotation) {
-            inbox::post(Inbound::Frame(view, codes));
-        }
-        Ok(())
-    })
-    .resolve::<Policy>()
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_org_tapkvm_android_TapKvmActivity_nativePicture<'l>(
-    mut env: EnvUnowned<'l>,
-    _class: JClass<'l>,
-    argb: JIntArray<'l>,
-    w: jint,
-    h: jint,
-) {
-    env.with_env(|env| -> jni::errors::Result<()> {
-        // The activity sends no pixels when it could not open the picture.
-        if w <= 0 || h <= 0 {
-            inbox::post(Inbound::PictureUnreadable);
-            return Ok(());
-        }
-        let mut px = vec![0i32; argb.len(env)?];
-        argb.get_region(env, 0, &mut px)?;
-        inbox::post(Inbound::Picture(scan::picture(&px, w as usize, h as usize)));
-        Ok(())
-    })
-    .resolve::<Policy>()
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_org_tapkvm_android_TapKvmActivity_nativeCamera<'l>(
-    mut env: EnvUnowned<'l>,
-    _class: JClass<'l>,
-    state: jint,
-    detail: JString<'l>,
-) {
-    env.with_env(|env| -> jni::errors::Result<()> {
-        inbox::post(if state == 1 { Inbound::CameraDenied } else { Inbound::CameraFailed(detail.try_to_string(env)?) });
-        Ok(())
-    })
-    .resolve::<Policy>()
-}
-
-/// Call the activity (TapKvmActivity) from the app's thread.
-fn on_activity(app: &AndroidApp, what: &str, f: impl FnOnce(&mut jni::Env, &JObject) -> jni::errors::Result<()>) {
-    // SAFETY: android-activity hands out the process's JavaVM and this activity's
-    // object; both outlive the app's main loop, which is where this runs.
-    let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()) };
-    let r: Result<(), jni::errors::Error> = vm.attach_current_thread(|env| {
-        // SAFETY: see above; the reference is used only inside this call.
-        let activity = unsafe { JObject::from_raw(env, app.activity_as_ptr().cast()) };
-        f(env, &activity)
-    });
-    log::info!("tapkvm-android: {what}: {r:?}");
-}
-
-/// The clipboard's text (for Paste), or None when it holds none.
-pub fn clip_text(app: &AndroidApp) -> Option<String> {
-    // SAFETY: as in on_activity: the process's JavaVM and this activity's object.
-    let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()) };
-    let r: jni::errors::Result<Vec<u8>> = vm.attach_current_thread(|env| {
-        let activity = unsafe { JObject::from_raw(env, app.activity_as_ptr().cast()) };
-        let out = env.call_method(&activity, jni::jni_str!("clipText"), jni::jni_sig!("()[B"), &[])?.l()?;
-        let arr = env.cast_local::<JByteArray>(out)?;
-        env.convert_byte_array(&arr)
-    });
-    match r.map(String::from_utf8) {
-        Ok(Ok(t)) if !t.is_empty() => Some(t),
-        Ok(_) => None,
-        Err(e) => {
-            log::warn!("tapkvm-android: clipboard: {e}");
-            None
-        }
+/// Run `f` on the engine. Before `start`, the calls do nothing and give the default answer.
+fn with<T: Default>(f: impl FnOnce(&mut Engine) -> T) -> T {
+    match ENGINE.get() {
+        Some(e) => f(&mut e.lock().unwrap_or_else(|e| e.into_inner())),
+        None => T::default(),
     }
 }
 
-/// Put `text` on Android's clipboard (Copy and Cut in a text field).
-pub fn set_clip_text(app: &AndroidApp, text: &str) {
-    // SAFETY: as in on_activity: the process's JavaVM and this activity's object.
-    let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()) };
-    let r: jni::errors::Result<()> = vm.attach_current_thread(|env| {
-        let activity = unsafe { JObject::from_raw(env, app.activity_as_ptr().cast()) };
-        let bytes = env.byte_array_from_slice(text.as_bytes())?;
-        env.call_method(&activity, jni::jni_str!("setClipText"), jni::jni_sig!("([B)V"), &[JValue::Object(&bytes)])?;
-        Ok(())
-    });
-    if let Err(e) = r {
-        log::warn!("tapkvm-android: clipboard: {e}");
-    }
+/// The Kotlin sealer (KeystoreSealer), called from any thread.
+struct JniSealer {
+    vm: JavaVM,
+    obj: Global<JObject<'static>>,
 }
 
-/// Carry out what the screens asked for.
-pub fn request(app: &AndroidApp, r: &Request) {
-    match r {
-        Request::Camera(true) => {
-            on_activity(app, "camera on", |env, a| env.call_method(a, jni::jni_str!("startScanner"), jni::jni_sig!("()V"), &[]).map(drop))
-        }
-        Request::Camera(false) => {
-            on_activity(app, "camera off", |env, a| env.call_method(a, jni::jni_str!("stopScanner"), jni::jni_sig!("()V"), &[]).map(drop))
-        }
-        Request::PickPicture => {
-            on_activity(app, "photo picker", |env, a| env.call_method(a, jni::jni_str!("pickPicture"), jni::jni_sig!("()V"), &[]).map(drop))
-        }
-        Request::Dark(on) => on_activity(app, &format!("dark {on}"), |env, a| {
-            env.call_method(a, jni::jni_str!("setDark"), jni::jni_sig!("(Z)V"), &[JValue::Bool(*on)]).map(drop)
-        }),
-        Request::Ime(on) => on_activity(app, &format!("keyboard {on}"), |env, a| {
-            env.call_method(a, jni::jni_str!("setIme"), jni::jni_sig!("(Z)V"), &[JValue::Bool(*on)]).map(drop)
-        }),
-        Request::LeaveApp => on_activity(app, "leave", |env, a| {
-            env.call_method(a, jni::jni_str!("moveTaskToBack"), jni::jni_sig!("(Z)Z"), &[JValue::Bool(true)]).map(drop)
-        }),
-        Request::TakeBack(on) => on_activity(app, &format!("take back {on}"), |env, a| {
-            env.call_method(a, jni::jni_str!("takeBack"), jni::jni_sig!("(Z)V"), &[JValue::Bool(*on)]).map(drop)
-        }),
-    }
-}
-
-/// Activity.setRequestedOrientation (NativeActivity has no Rust API for it).
-pub fn set_orientation(app: &AndroidApp, orientation: i32) {
-    on_activity(app, &format!("orientation {orientation}"), |env, a| {
-        env.call_method(a, jni::jni_str!("setRequestedOrientation"), jni::jni_sig!("(I)V"), &[JValue::Int(orientation)]).map(drop)
-    });
-}
-
-/// The device tokens kept on the phone, sealed with a key in Android's Keystore
-/// (`TapKvmActivity.sealToken` / `unsealToken`, AES-GCM; store.rs).
-pub struct KeystoreSealer(pub AndroidApp);
-
-impl KeystoreSealer {
-    fn call(&self, method: &'static str, data: &[u8]) -> Option<Vec<u8>> {
-        // SAFETY: as in on_activity: the process's JavaVM and this activity's object.
-        let vm = unsafe { jni::JavaVM::from_raw(self.0.vm_as_ptr().cast()) };
-        let r: jni::errors::Result<Option<Vec<u8>>> = vm.attach_current_thread(|env| {
-            let activity = unsafe { JObject::from_raw(env, self.0.activity_as_ptr().cast()) };
+impl JniSealer {
+    fn call(&self, seal: bool, data: &[u8]) -> Option<Vec<u8>> {
+        let r: jni::errors::Result<Option<Vec<u8>>> = self.vm.attach_current_thread(|env| {
             let arg = env.byte_array_from_slice(data)?;
-            let name = if method == "sealToken" { jni::jni_str!("sealToken") } else { jni::jni_str!("unsealToken") };
-            let out = env.call_method(&activity, name, jni::jni_sig!("([B)[B"), &[JValue::Object(&arg)])?.l()?;
+            let name = if seal { jni::jni_str!("seal") } else { jni::jni_str!("unseal") };
+            let out = env.call_method(&self.obj, name, jni::jni_sig!("([B)[B"), &[JValue::Object(&arg)])?.l()?;
             if out.is_null() {
                 return Ok(None);
             }
             let arr = env.cast_local::<JByteArray>(out)?;
             Ok(Some(env.convert_byte_array(&arr)?))
         });
-        match r {
-            Ok(v) => v,
-            Err(e) => {
-                log::warn!("tapkvm-android: {method}: {e}");
-                None
-            }
-        }
+        r.unwrap_or_else(|e| {
+            log::warn!("tapkvm-android: sealer: {e}");
+            None
+        })
     }
 }
 
-impl crate::store::Sealer for KeystoreSealer {
+impl Sealer for JniSealer {
     fn seal(&self, plain: &[u8]) -> Option<Vec<u8>> {
-        self.call("sealToken", plain)
+        self.call(true, plain)
     }
     fn unseal(&self, sealed: &[u8]) -> Option<Vec<u8>> {
-        self.call("unsealToken", sealed)
+        self.call(false, sealed)
     }
 }
+
+macro_rules! export {
+    ($name:ident, |$env:ident $(, $arg:ident : $ty:ty)*| -> $ret:ty $body:block) => {
+        #[unsafe(no_mangle)]
+        pub extern "system" fn $name<'l>(mut env: EnvUnowned<'l>, _this: JObject<'l> $(, $arg: $ty)*) -> $ret {
+            env.with_env(|$env| -> jni::errors::Result<$ret> { $body }).resolve::<Policy>()
+        }
+    };
+}
+
+/// A Rust string for Kotlin.
+fn out<'l>(env: &mut jni::Env<'l>, s: String) -> jni::errors::Result<JString<'l>> {
+    env.new_string(s)
+}
+
+fn text(env: &mut jni::Env, s: &JString) -> jni::errors::Result<String> {
+    s.try_to_string(env)
+}
+
+export!(Java_org_tapkvm_android_Engine_start, |env, dir: JString<'l>, sealer: JObject<'l>| -> () {
+    android_logger::init_once(android_logger::Config::default().with_max_level(log::LevelFilter::Info));
+    let dir = text(env, &dir)?;
+    let sealer = JniSealer { vm: env.get_java_vm()?, obj: env.new_global_ref(sealer)? };
+    let sink: live::Sink = std::sync::Arc::new(|f: &live::Frame| window().draw(f));
+    ENGINE.get_or_init(|| Mutex::new(Engine::new(Some(std::path::Path::new(&dir).join("boxes.json")), Box::new(sealer), sink)));
+    Ok(())
+});
+
+export!(Java_org_tapkvm_android_Engine_surface, |env, surface: JObject<'l>| -> () {
+    let w = if surface.is_null() {
+        None
+    } else {
+        // SAFETY: a live android.view.Surface from the SurfaceView's callback; the
+        // window takes its own reference to it.
+        unsafe { ndk::native_window::NativeWindow::from_surface(env.get_raw().cast(), surface.as_raw().cast()) }
+    };
+    window().set(w);
+    Ok(())
+});
+
+export!(Java_org_tapkvm_android_Engine_scanFrame, |env, luma: JByteArray<'l>, w: jint, h: jint, stride: jint, rot: jint| -> JString<'l> {
+    let y = env.convert_byte_array(&luma)?;
+    let code = scan::camera_frame(&y, w.max(0) as usize, h.max(0) as usize, stride.max(0) as usize, rot)
+        .and_then(|(_, codes)| codes.into_iter().find(|c| pairing::is_link(c)));
+    match code {
+        Some(c) => out(env, c),
+        None => Ok(JString::null()),
+    }
+});
+
+export!(Java_org_tapkvm_android_Engine_scanPicture, |env, argb: JIntArray<'l>, w: jint, h: jint| -> JString<'l> {
+    if w <= 0 || h <= 0 {
+        return Ok(JString::null());
+    }
+    let mut px = vec![0i32; argb.len(env)?];
+    argb.get_region(env, 0, &mut px)?;
+    match scan::picture(&px, w as usize, h as usize).into_iter().find(|c| pairing::is_link(c)) {
+        Some(c) => out(env, c),
+        None => Ok(JString::null()),
+    }
+});
+
+export!(Java_org_tapkvm_android_Engine_boxes, |env| -> JString<'l> {
+    let s = with(|e| e.boxes());
+    out(env, s)
+});
+export!(Java_org_tapkvm_android_Engine_nearby, |env| -> JString<'l> {
+    let s = with(|e| e.nearby());
+    out(env, s)
+});
+export!(Java_org_tapkvm_android_Engine_watch, |_env, on: jboolean| -> () {
+    with(|e| e.watch(on));
+    Ok(())
+});
+export!(Java_org_tapkvm_android_Engine_refresh, |_env| -> () {
+    with(|e| e.refresh());
+    Ok(())
+});
+
+export!(Java_org_tapkvm_android_Engine_contact, |env, address: JString<'l>| -> JString<'l> {
+    let a = text(env, &address)?;
+    out(env, Engine::contact(&a))
+});
+
+export!(Java_org_tapkvm_android_Engine_trust, |env, address: JString<'l>, name: JString<'l>, fp: JString<'l>| -> () {
+    let (a, n, f) = (text(env, &address)?, text(env, &name)?, text(env, &fp)?);
+    with(|e| e.trust(&a, &n, &f));
+    Ok(())
+});
+
+export!(Java_org_tapkvm_android_Engine_signIn, |env,
+                                                address: JString<'l>,
+                                                user: JString<'l>,
+                                                password: JString<'l>,
+                                                code: JString<'l>|
+ -> JString<'l> {
+    let (a, u, p, c) = (text(env, &address)?, text(env, &user)?, text(env, &password)?, text(env, &code)?);
+    let r = match with(|e| e.saved(&a)) {
+        None => "This box is not on the list.".to_string(),
+        Some(b) => match live::sign_in(&b.addr, &b.fp, &u, &p, &c) {
+            Ok(token) => {
+                with(|e| e.signed_in(b, token));
+                String::new()
+            }
+            Err(e) => e,
+        },
+    };
+    out(env, r)
+});
+
+export!(Java_org_tapkvm_android_Engine_pairLink, |env, t: JString<'l>| -> JString<'l> {
+    let t = text(env, &t)?;
+    let s = with(|e| e.pair_link(&t));
+    out(env, s)
+});
+
+export!(Java_org_tapkvm_android_Engine_pair, |env, t: JString<'l>, device: JString<'l>| -> JString<'l> {
+    let (t, d) = (text(env, &t)?, text(env, &device)?);
+    let r = match pairing::parse(&t) {
+        Err(e) => serde_json::json!({ "error": e.to_string() }).to_string(),
+        Ok(l) => match pairing::pair(&l, &d) {
+            Ok(done) => with(|e| e.paired(&l, done)),
+            Err(e) => serde_json::json!({ "error": e.to_string() }).to_string(),
+        },
+    };
+    out(env, r)
+});
+
+export!(Java_org_tapkvm_android_Engine_edit, |env, address: JString<'l>, name: JString<'l>, tunnel: JString<'l>| -> JString<'l> {
+    let (a, n, t) = (text(env, &address)?, text(env, &name)?, text(env, &tunnel)?);
+    let r = with(|e| e.edit(&a, &n, &t));
+    out(env, r)
+});
+
+export!(Java_org_tapkvm_android_Engine_remove, |env, address: JString<'l>| -> () {
+    let a = text(env, &address)?;
+    with(|e| e.remove(&a));
+    Ok(())
+});
+
+export!(Java_org_tapkvm_android_Engine_open, |env, address: JString<'l>| -> JString<'l> {
+    let a = text(env, &address)?;
+    let r = with(|e| e.open(&a));
+    out(env, r)
+});
+
+export!(Java_org_tapkvm_android_Engine_close, |_env| -> () {
+    with(|e| e.close());
+    Ok(())
+});
+export!(Java_org_tapkvm_android_Engine_stream, |env| -> JString<'l> {
+    let s = with(|e| e.stream());
+    out(env, s)
+});
+
+export!(Java_org_tapkvm_android_Engine_pointer, |_env, x: jfloat, y: jfloat, buttons: jint, wheel: jint| -> () {
+    with(|e| e.pointer(x, y, buttons.clamp(0, 255) as u8, wheel.clamp(-127, 127) as i8));
+    Ok(())
+});
+
+export!(Java_org_tapkvm_android_Engine_control, |_env, take: jboolean| -> () {
+    with(|e| e.control(take));
+    Ok(())
+});
+export!(Java_org_tapkvm_android_Engine_specialKeys, |env| -> JString<'l> {
+    let s = with(|e| e.special_keys());
+    out(env, s)
+});
+export!(Java_org_tapkvm_android_Engine_sendSpecial, |_env, i: jint| -> () {
+    with(|e| e.send_special(i.max(0) as usize));
+    Ok(())
+});
+
+fn sticky(s: &str) -> Vec<String> {
+    s.split(',').filter(|c| !c.is_empty()).map(str::to_string).collect()
+}
+
+export!(Java_org_tapkvm_android_Engine_keyJoined, |env, code: JString<'l>, held: JString<'l>| -> () {
+    let (c, h) = (text(env, &code)?, text(env, &held)?);
+    with(|e| e.key(&c, &sticky(&h)));
+    Ok(())
+});
+
+export!(Java_org_tapkvm_android_Engine_typedJoined, |env, t: JString<'l>, held: JString<'l>| -> () {
+    let (t, h) = (text(env, &t)?, text(env, &held)?);
+    with(|e| e.typed(&t, &sticky(&h)));
+    Ok(())
+});
+
+export!(Java_org_tapkvm_android_Engine_text, |env, t: JString<'l>| -> () {
+    let t = text(env, &t)?;
+    with(|e| e.text(&t));
+    Ok(())
+});
+
+export!(Java_org_tapkvm_android_Engine_keyframe, |_env| -> () {
+    with(|e| e.keyframe());
+    Ok(())
+});
+export!(Java_org_tapkvm_android_Engine_diagnostics, |env| -> JString<'l> {
+    let s = with(|e| e.diagnostics());
+    out(env, s)
+});

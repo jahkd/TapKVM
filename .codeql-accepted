@@ -15,7 +15,3 @@ rust/weak-cryptographic-algorithm third_party/ironrdp-pdu/src/rdp/server_license
 rust/weak-sensitive-data-hashing crates/tapkvm-server/src/ha.rs
 # The length-checked JSON helper (D150): input is bounded before parsing (alert 80).
 rust/unsafe-deserialization crates/tapkvm-server/src/bounded_json.rs
-# Vendored winit (D162): upstream code unchanged; only its Android loop is
-# patched. These are its Linux X11 input-method and keymap lines, as published.
-rust/access-invalid-pointer third_party/winit/src/platform_impl/linux/x11/ime/input_method.rs
-rust/access-invalid-pointer third_party/winit/src/platform_impl/linux/common/xkb/keymap.rs

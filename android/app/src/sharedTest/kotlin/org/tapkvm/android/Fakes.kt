@@ -1,0 +1,53 @@
+package org.tapkvm.android
+
+/** The engine as the screens see it, with what each call did written down. */
+class FakeEngine : EngineApi {
+    val calls = mutableListOf<String>()
+    var boxes = "[]"
+    var nearby = "[]"
+    var contact = """{"name":"rack","protocol":5,"fingerprint":"${"ab".repeat(32)}","reported":"${"ab".repeat(32)}"}"""
+    var signIn = ""
+    var open = ""
+    var stream = """{"state":"Live","route":"local","control":false,"keyboard":true,"width":1280,"height":720}"""
+    var watching = false
+
+    override fun boxes() = boxes
+    override fun nearby() = nearby
+    override fun watch(on: Boolean) { watching = on; calls += "watch $on" }
+    override fun refresh() { calls += "refresh" }
+    override fun contact(address: String) = contact.also { calls += "contact $address" }
+    override fun trust(address: String, name: String, fingerprint: String) {
+        calls += "trust $address $name"
+        boxes = """[{"name":"$name","address":"$address","signedIn":false,"tunnel":false,"status":"unknown"}]"""
+    }
+    override fun signIn(address: String, user: String, password: String, code: String) = signIn.also { calls += "signIn $address $user" }
+    override fun pairLink(text: String) =
+        if (text.startsWith("tapkvm://")) """{"host":"192.0.2.5:443","code":"123456","fingerprint":"${"cd".repeat(32)}"}""" else """{"error":"Not a pairing code."}"""
+    override fun pair(text: String, device: String) = """{"name":"rack"}""".also { calls += "pair $device" }
+    override fun edit(address: String, name: String, tunnel: String) = "".also { calls += "edit $address $name $tunnel" }
+    override fun remove(address: String) { calls += "remove $address" }
+    override fun open(address: String) = open.also { calls += "open $address" }
+    override fun close() { calls += "close" }
+    override fun stream() = stream
+    override fun pointer(x: Float, y: Float, buttons: Int, wheel: Int) { calls += "pointer $x $y $buttons" }
+    override fun control(take: Boolean) { calls += "control $take" }
+    override fun specialKeys() = """["Ctrl+Alt+Del","Alt+Tab"]"""
+    override fun sendSpecial(index: Int) { calls += "special $index" }
+    override fun key(code: String, sticky: List<String>) { calls += "key $code $sticky" }
+    override fun typed(text: String, sticky: List<String>) { calls += "typed $text $sticky" }
+    override fun text(text: String) { calls += "text $text" }
+    override fun keyframe() { calls += "keyframe" }
+    override fun diagnostics() = "TapKVM test"
+}
+
+/** Runs the work at once, as if the network answered straight away. */
+object AtOnce : Runner {
+    override fun <T> run(work: () -> T, done: (T) -> Unit) = done(work())
+}
+
+class MapPrefs : Prefs {
+    val map = mutableMapOf<String, String>()
+    override fun get(key: String, default: String) = map[key] ?: default
+    override fun put(key: String, value: String) { map[key] = value }
+}
+

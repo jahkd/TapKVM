@@ -3,14 +3,19 @@
 //! checks, D159), else through its tunnel when it has one (the tunnel must
 //! reach that same box). Checked every 20 s while the list shows.
 
-use crate::mock::tls;
-use crate::touch_theme::Status;
-use eframe::egui::Context;
+use crate::tls;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// A box to check: `host:port`, the pinned fingerprint, its tunnel hostname.
+/// How a saved box answers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Status {
+    Online,
+    Offline,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Target {
     pub addr: String,
@@ -66,14 +71,14 @@ impl Checker {
     }
 
     /// Check `targets` while `on` (the list shows). Tests never start the thread.
-    pub fn watch(&mut self, on: bool, targets: Vec<Target>, repaint: &Context) {
+    pub fn watch(&mut self, on: bool, targets: Vec<Target>) {
         self.wanted.store(on, Ordering::Relaxed);
         *self.targets.lock().unwrap_or_else(|e| e.into_inner()) = targets;
         if cfg!(test) || !on || self.started {
             return;
         }
         self.started = true;
-        let (seen, targets, wanted, ctx) = (self.seen.clone(), self.targets.clone(), self.wanted.clone(), repaint.clone());
+        let (seen, targets, wanted) = (self.seen.clone(), self.targets.clone(), self.wanted.clone());
         let kick = self.kick.clone();
         std::thread::spawn(move || {
             let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() else { return };
@@ -83,7 +88,6 @@ impl Checker {
                     for t in list {
                         let s = rt.block_on(check(&t));
                         seen.lock().unwrap_or_else(|e| e.into_inner()).insert(t.addr.clone(), s);
-                        ctx.request_repaint();
                     }
                     crate::nearby::rest(20, &kick);
                 } else {

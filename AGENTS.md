@@ -40,7 +40,7 @@ Every bug fix gets a regression test there.
 ## Map (where things are)
 | Need | Go to |
 |---|---|
-| Why something is the way it is | `docs/DECISIONS.md` (D1–D165, every option + choice) |
+| Why something is the way it is | `docs/DECISIONS.md` (D1–D166, every option + choice) |
 | Wire protocol / REST API | `docs/PROTOCOL.md`, types in `crates/tapkvm-proto/src/` |
 | Module responsibilities | `docs/ARCHITECTURE.md` (module tables) |
 | Video stability logic | `crates/tapkvm-server/src/input.rs` (supervisor, recovery ladder, software fallback) |
@@ -77,7 +77,7 @@ Every bug fix gets a regression test there.
 | Ops features (G-list, D39) | `alerts.rs`, `syslog.rs`, `monitor.rs` (clock/power/backups), `recording.rs`+`mkv.rs`, `api/ops.rs` (recording, `/metrics`, TLS upload, client updates), `diagnose.rs` (HDCP hint), `sdnotify.rs`, `timefix.rs`+`netd_time.rs` (clock, D40) |
 | Home Assistant (D43) | `ha.rs` (settings, logins, LAN check), `rtsp.rs` (RTSP/RTP server, Digest), `mqtt.rs` (minimal MQTT client), `ha_mqtt.rs` (discovery, state, commands). Tests in `src/tests/ha.rs`, e2e §4c |
 | Client | `crates/tapkvm-client/src/` (`net.rs`, `gui.rs` + `gui/` (actions, menu and bars, dialogs, UI tests without a screen, D124), `config.rs` (servers, profiles, preferences), `kvm_input.rs`, `record.rs`, `kiosk.rs` (full screen at login), `avsync.rs`, `update.rs` + `github_update.rs`, `png.rs`). `bin/` holds `tapkvm-test-client`. Code that needs a real screen, device or ioctl goes in a `*_sys.rs` file, with no logic (not in coverage, listed in docs/TESTING.md, D142). A new command = one `Action` + menu entry. A new per-server setting = a `Profile` field with a default. To see the screens, run `TAPKVM_UI_SHOTS=<folder> cargo run -p tapkvm-client`. `TAPKVM_RENDERER` (`glow` or `wgpu`) forces the drawing back end (default: wgpu with a real graphics chip, else OpenGL) |
-| Android app (a preview, D157) | `android/`: crate `tapkvm-android`, built only for Android. `src/lib.rs` entry, `mock.rs` screens, `live.rs` sign-in and stream, `pairing.rs` and `scan.rs` QR pairing. `jni_sys.rs` and `java/` are the activity (camera, photo picker, links). Their tests `*_tests.rs` run on the PC with the workspace tests, against the stand-in box of the client. Also `AndroidManifest.xml`, `res/`, `DESIGN.md`. The touch theme and layout rules are in `crates/tapkvm-client/src/touch_theme.rs` (host tests). Build: `scripts/build-android.sh` (`--setup` once, `--lint` in check.sh), docs/ANDROID.md |
+| Android app (D157, D162, D166) | `android/`: the Rust engine, crate `tapkvm-android` (`src/engine.rs` what the screens call, `jni_sys.rs` the JNI calls, `live.rs` sign-in and stream, `status.rs`, `nearby.rs`, `store.rs`, `pairing.rs`, `scan.rs`, `keys.rs`, `window.rs`). Its tests run on the PC with the workspace tests. The app: `android/app`, Kotlin and Jetpack Compose (`src/main/kotlin`), JVM tests in `src/test` with the fake engine of `src/sharedTest`, screen tests in `src/androidTest`. Gradle files in `android/` (versions in `gradle/libs.versions.toml`, checksums in `gradle/verification-metadata.xml`). Build: `scripts/build-android.sh` (`--setup` once, `--lint` and `--ui-tests` in check.sh), docs/ANDROID.md, android/DESIGN.md |
 | Pi install | `scripts/setup-pi.sh`, `deploy/` |
 | Docker / e2e | `docker/`, `tests/e2e/e2e.sh` |
 | Current state, open work | `docs/HANDOVER.md` |

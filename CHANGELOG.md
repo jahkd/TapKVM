@@ -9,13 +9,25 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ### Changed
 
+- **Android: a native app (D166).** The screens are now Kotlin and Jetpack Compose (Material 3). The Rust engine stays behind them: the connections, the pinned certificates, the tunnel, the decoder and the saved boxes.
+  - Text fields are Android's own. They work with any keyboard, Gboard included: its clipboard, suggestions and voice typing. A long press shows Android's Cut, Copy and Paste menu. The keyboard stays open when you move between fields.
+  - A new design. The list becomes a grid on tablets and in landscape. It has an *Add box* button, a menu on each box, and pull to refresh. Settings replaces the side menu. In landscape the stream uses the whole screen. Full screen hides the system bars.
+  - Passwords and the internet address use Android's secure field with an eye icon.
+  - The boxes saved by 1.1.0 stay. The app updates in place.
+- **Android build:** Gradle builds the app (`scripts/build-android.sh` runs it). Each file that Gradle downloads is checked against `android/gradle/verification-metadata.xml`. CI checks the Gradle wrapper first.
+
 - **Simplified Technical English (D165):** the docs, the admin page, both clients and the messages of the server now follow the writing rules of ASD-STE100. Sentences are short, instructions start with a verb, and there are no semicolons or contractions. Button labels did not change, except two:
   - "Require an authenticator" is now "Authenticator needed".
   - In the desktop client, the mouse mode "Relative (like a plugged-in mouse; DVRs need it)" is now "Relative (like a plugged-in mouse, for DVRs)".
 - **The STE check:** `scripts/lib/check-ste.sh` is part of `scripts/check.sh`. It checks the rules that a program can check. The records (`docs/DECISIONS.md`, the devlog, the released entries of this file) stay as they were written.
 
+### Removed
+
+- **Vendored eframe and winit:** their patches were for the old Android screens. The desktop client uses the published crates again.
+
 ### Fixed
 
+- **Android: no backup of the saved boxes.** Android's backup and transfer to a new phone now leave out the app's files. The device tokens open only on the phone that sealed them.
 - **Remote access after an update:** during an update, the tunnel stopped with the server and stayed off until the next boot. `PartOf` stopped the tunnel with the server, and nothing started it again. Now the server also wants the tunnel unit. If remote access is on, an update installs the unit of this version and enables it again.
 
 ## [1.1.0] - 2026-12-20
