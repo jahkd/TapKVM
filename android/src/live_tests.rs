@@ -457,3 +457,28 @@ fn a_lost_stream_is_tried_again() {
     std::thread::sleep(Duration::from_secs(3));
     assert_eq!(refused.log().iter().filter(|l| l.contains("/api/stream")).count(), 1, "not tried again: {:?}", refused.log());
 }
+
+/// On the box's own network the stream asks the box for its tunnel and reports
+/// it, so the app can keep it for when the phone is away from home (D159).
+#[test]
+fn the_stream_reports_the_tunnel_it_learns_at_home() {
+    use crate::fake_server::{recv, send, until_closed};
+    let s = Server::start(|r| {
+        if r.is("GET", "/api/info") {
+            return Reply::json(200, serde_json::json!({"name": "box", "protocol": 1, "tunnel": "kvm.example.com"}));
+        }
+        if !r.is("GET", "/api/stream") {
+            return Reply::json(404, serde_json::json!({}));
+        }
+        Reply::ws(|ws| {
+            send(ws, &Control::Hello { protocol: 1, server_name: "box".into(), server_version: "1.1.0".into() });
+            if let Some(Control::Auth { .. }) = recv(ws) {
+                send(ws, &Control::AuthOk { user: "ann".into(), role: "viewer".into(), device_id: None });
+            }
+            until_closed(ws);
+        })
+    });
+    let lv = start(&s.addr, &s.fingerprint, None, "tok".into(), eframe::egui::Context::default());
+    wait_for("the tunnel learned", || lv.stats.lock().unwrap().tunnel_learned.is_some());
+    assert_eq!(lv.stats.lock().unwrap().tunnel_learned, Some(Some("kvm.example.com".to_string())));
+}

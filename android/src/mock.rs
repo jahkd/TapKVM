@@ -57,26 +57,186 @@ pub mod scan;
 #[path = "mock_tests.rs"]
 mod tests;
 
+/// The keyboard bar's height: the typing field's row and the keys' row.
+const KEYBOARD_BAR: f32 = 2.0 * TOUCH + 20.0;
+/// One row (field and keys side by side), when the phone's keyboard leaves little room.
+const KEYBOARD_ROW: f32 = TOUCH + 12.0;
+/// How far to pull the list down before letting go refreshes it.
+pub const PULL_REFRESH: f32 = 110.0;
+/// The least picture height worth keeping two rows for.
+const MIN_PICTURE: f32 = 120.0;
+
+/// The keyboard bar for `room` points of height (the picture and the bar together):
+/// its height, and whether the field and keys share one row. Never more than `room`.
+pub fn keyboard_bar_fit(room: f32) -> (f32, bool) {
+    if room >= KEYBOARD_BAR + MIN_PICTURE { (KEYBOARD_BAR, false) } else { (KEYBOARD_ROW.min(room.max(0.0)), true) }
+}
+
+/// A text field for touch: a long press focuses it too (egui reads a long touch as
+/// a right-click), so holding a field opens the keyboard and the Paste button.
+pub fn touch_field(ui: &mut egui::Ui, field: egui::TextEdit<'_>) -> egui::Response {
+    let r = ui.add(field);
+    if r.long_touched() || r.secondary_clicked() {
+        r.request_focus();
+    }
+    r
+}
+
+/// A password field with a Show/Hide button beside it; the field keeps focus (and the
+/// phone's keyboard stays up) when the button is tapped.
+pub fn secret_field(ui: &mut egui::Ui, p: &Palette, v: &mut String, hint: &str, shown: &mut bool) -> egui::Response {
+    ui.horizontal(|ui| {
+        let w = 96.0;
+        let r = touch_field(
+            ui,
+            egui::TextEdit::singleline(v)
+                .password(!*shown)
+                .hint_text(hint)
+                .desired_width(ui.available_width() - w - ui.spacing().item_spacing.x)
+                .min_size(Vec2::new(0.0, TOUCH))
+                .margin(egui::Margin::symmetric(14, 14)),
+        );
+        // Always a password to Android's keyboard, shown or not: switching the kind makes
+        // Android close and reopen the keyboard, and it must not learn the password either.
+        if r.has_focus() {
+            ui.ctx().output_mut(|o| {
+                if let Some(ime) = o.ime.as_mut() {
+                    ime.purpose = egui::IMEPurpose::Password;
+                }
+            });
+        }
+        // Pressing the button takes focus from the field before the click lands, so
+        // remember when the field last had it and give it back.
+        let now = ui.input(|i| i.time);
+        let key = r.id.with("focused-at");
+        if r.has_focus() {
+            ui.data_mut(|d| d.insert_temp(key, now));
+        }
+        if ui.add_sized([w, TOUCH], touch_theme::outlined(p, if *shown { "Hide" } else { "Show" })).clicked() {
+            *shown = !*shown;
+            if ui.data(|d| d.get_temp::<f64>(key)).is_some_and(|t| now - t < 2.0) {
+                r.request_focus();
+            }
+        }
+        r
+    })
+    .inner
+}
+
+/// A key from the keyboard bar: pressed with the modifiers that are on.
+pub fn key_press(sticky: &BTreeSet<&'static str>, code: &str) -> Vec<Control> {
+    let codes: Vec<&str> = sticky.iter().copied().chain([code]).collect();
+    kvm_input::combo(&codes)
+}
+
+/// What the phone's keyboard typed, for the box: text as it is, or with a
+/// modifier on, one letter or digit as that key combination (Ctrl then "c" is Ctrl+C).
+pub fn typed_events(text: &str, sticky: &BTreeSet<&'static str>) -> Vec<Control> {
+    if text.is_empty() {
+        return vec![];
+    }
+    let mut chars = text.chars();
+    if let (Some(c), None, false) = (chars.next(), chars.next(), sticky.is_empty()) {
+        let code = match c.to_ascii_lowercase() {
+            l @ 'a'..='z' => Some(format!("Key{}", l.to_ascii_uppercase())),
+            d @ '0'..='9' => Some(format!("Digit{d}")),
+            _ => None,
+        };
+        if let Some(code) = code {
+            return key_press(sticky, &code);
+        }
+    }
+    vec![Control::KvmText { text: text.to_string() }]
+}
+
+/// Paste into a text field: Android's own text menu does not exist for egui's
+/// fields, so a Paste button shows while one has focus. Tapping it takes the focus
+/// away for a frame; the text is put into the field the button was for once that
+/// has focus again (asked for here), within a few frames or not at all.
+#[derive(Default)]
+pub struct Paster {
+    last: Option<Id>,
+    pending: Option<(Id, String, u8)>,
+}
+
+impl Paster {
+    /// Each frame, before the screens draw, with the text field that has focus:
+    /// the field to give focus back to, and the text to paste into it now.
+    pub fn frame(&mut self, focused_text: Option<Id>) -> (Option<Id>, Option<String>) {
+        if let Some((id, text, tries)) = self.pending.take() {
+            if focused_text == Some(id) {
+                return (None, Some(text));
+            }
+            if tries < 3 {
+                self.pending = Some((id, text, tries + 1));
+                return (Some(id), None);
+            }
+            return (None, None);
+        }
+        if focused_text.is_some() {
+            self.last = focused_text;
+        }
+        (None, None)
+    }
+
+    /// The Paste button was tapped and the clipboard held `text`.
+    pub fn paste(&mut self, text: String) {
+        if let (Some(id), false) = (self.last, text.is_empty()) {
+            self.pending = Some((id, text, 0));
+        }
+    }
+}
+
+/// How long the keyboard request outlives the focus: a tap on a button beside a
+/// field (Show, Paste) takes the focus while the finger is down and gives it back
+/// after, and the keyboard must not close and reopen for that.
+pub const IME_GRACE: f64 = 0.4;
+
+/// The keyboard request [`steady_ime`] keeps: for which field, and since when no field had focus.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ImeKept {
+    id: Id,
+    ime: egui::output::IMEOutput,
+    lost: Option<f64>,
+}
+
 /// What to ask of Android's keyboard this frame. egui drops its keyboard request
 /// on some frames while a field keeps focus, and Android then hides and shows the
-/// keyboard many times a second: the last request is kept while the same field has focus.
+/// keyboard many times a second: the last request is kept while the same field has
+/// focus, and for [`IME_GRACE`] seconds while no field has it.
 pub fn steady_ime(
-    kept: &mut Option<(Id, egui::output::IMEOutput)>,
+    kept: &mut Option<ImeKept>,
     focused: Option<Id>,
     now: Option<egui::output::IMEOutput>,
+    t: f64,
 ) -> Option<egui::output::IMEOutput> {
-    match now {
-        Some(ime) => {
-            *kept = focused.map(|f| (f, ime));
+    match (now, focused, *kept) {
+        (Some(ime), Some(f), _) => {
+            *kept = Some(ImeKept { id: f, ime, lost: None });
             Some(ime)
         }
-        None => match (focused, *kept) {
-            (Some(f), Some((g, ime))) if f == g => Some(ime),
-            _ => {
+        (Some(ime), None, _) => {
+            *kept = None;
+            Some(ime)
+        }
+        (None, Some(f), Some(k)) if f == k.id => {
+            *kept = Some(ImeKept { lost: None, ..k });
+            Some(k.ime)
+        }
+        (None, None, Some(k)) => {
+            let since = k.lost.unwrap_or(t);
+            if t - since < IME_GRACE {
+                *kept = Some(ImeKept { lost: Some(since), ..k });
+                Some(k.ime)
+            } else {
                 *kept = None;
                 None
             }
-        },
+        }
+        _ => {
+            *kept = None;
+            None
+        }
     }
 }
 
@@ -188,6 +348,17 @@ pub struct Mock {
     started: Option<f64>,
     control: bool,
     keyboard: bool,
+    /// The keyboard bar shares one row (little room: the phone's keyboard is up).
+    kb_one_row: bool,
+    /// How far the list is pulled down from its top (pull to refresh), and when it last refreshed.
+    pull: f32,
+    refreshed: Option<f64>,
+    /// The open sheet's password shown in clear (Show/Hide); hidden again on every sheet.
+    show_secret: bool,
+    /// What the phone's keyboard typed this frame, sent as it comes (the keyboard bar's field).
+    typed: String,
+    /// Give the typing field focus (and so open the phone's keyboard) on the next frame.
+    kb_focus: bool,
     sticky: BTreeSet<&'static str>,
     muted: bool,
     volume: f32,
@@ -317,6 +488,12 @@ impl Mock {
             started: None,
             control: false,
             keyboard: false,
+            kb_one_row: false,
+            pull: 0.0,
+            refreshed: None,
+            show_secret: false,
+            typed: String::new(),
+            kb_focus: false,
             sticky: BTreeSet::new(),
             muted: false,
             volume: 0.8,
@@ -378,6 +555,7 @@ impl Mock {
         let now = ui.input(|i| i.time);
         self.ppp = ui.ctx().pixels_per_point();
         self.started.get_or_insert(now);
+        self.keep_learned_tunnel();
         // Look for boxes on this network while the list shows (the dev build has samples),
         // and check that the kept ones answer.
         let on_list = !self.samples && matches!(self.screen, Screen::List);
@@ -533,6 +711,67 @@ impl Mock {
     }
 
     /// The stream of the box on the screen, when it is the real one.
+    /// Save the tunnel the stream learned on the box's own network with the box, so the
+    /// app can still reach it from elsewhere after a restart (D159).
+    fn keep_learned_tunnel(&mut self) {
+        let Some(r) = self.real.as_mut() else { return };
+        let Some(t) = r.live.as_ref().and_then(|lv| lv.stats.lock().unwrap().tunnel_learned.take()) else { return };
+        r.tunnel = t.clone();
+        let addr = r.addr.clone();
+        if let Some(b) = self.saved.iter_mut().find(|b| same_box(&b.addr, &addr))
+            && b.tunnel != t
+        {
+            b.tunnel = t;
+            self.persist();
+        }
+    }
+
+    /// Pull to refresh: a drag down that starts on the list while it is at its top.
+    /// Past [`PULL_REFRESH`] points, letting go looks for boxes and re-checks them now.
+    fn pull_to_refresh(&mut self, ui: &egui::Ui, p: &Palette, list: Rect, at_top: bool, now: f64) {
+        let (down, origin, at) = ui.input(|i| (i.pointer.primary_down(), i.pointer.press_origin(), i.pointer.interact_pos()));
+        let free = self.sheet.is_none() && !self.drawer;
+        if down {
+            self.pull = match (origin, at) {
+                (Some(o), Some(a)) if free && at_top && list.contains(o) => (a.y - o.y).max(0.0),
+                _ => 0.0,
+            };
+        } else {
+            if self.pull >= PULL_REFRESH {
+                self.checker.refresh();
+                self.nearby.refresh();
+                self.refreshed = Some(now);
+            }
+            self.pull = 0.0;
+        }
+        let label = if self.pull >= PULL_REFRESH {
+            Some("Release to refresh")
+        } else if self.pull > 12.0 {
+            Some("Pull to refresh")
+        } else if self.refreshed.is_some_and(|t| now - t < 1.5) {
+            Some("Looking for boxes")
+        } else {
+            None
+        };
+        if let Some(l) = label {
+            let y = list.top() + 8.0 + self.pull.min(PULL_REFRESH) * 0.3;
+            egui::Area::new(egui::Id::NULL.with("tapkvm-pull"))
+                .order(egui::Order::Foreground)
+                .pivot(egui::Align2::CENTER_TOP)
+                .fixed_pos(Pos2::new(list.center().x, y))
+                .show(ui.ctx(), |ui| {
+                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                    egui::Frame::new().fill(p.accent_container).corner_radius(18).inner_margin(egui::Margin::symmetric(16, 8)).show(
+                        ui,
+                        |ui| {
+                            ui.label(RichText::new(l).color(p.on_accent_container));
+                        },
+                    );
+                });
+            ui.ctx().request_repaint();
+        }
+    }
+
     fn real_live(&self) -> Option<&live::Live> {
         let Screen::Box(i) = self.screen else { return None };
         self.real.as_ref().filter(|r| r.idx == i)?.live.as_ref()
@@ -711,7 +950,7 @@ impl Mock {
             ui.set_opacity(t);
             ui.add_space((1.0 - t) * 8.0);
         };
-        egui::ScrollArea::vertical().show(ui, |ui| {
+        let list = egui::ScrollArea::vertical().show(ui, |ui| {
             let m = self.lay.margin as i8;
             let cols = self.lay.columns;
             egui::Frame::new().inner_margin(egui::Margin { left: m, right: m, top: 4, bottom: 16 }).show(ui, |ui| {
@@ -847,7 +1086,8 @@ impl Mock {
                         ui.scope(|ui| {
                             enter(ui, 4);
                             ui.label(RichText::new("Add a box").text_style(touch_theme::title()).color(p.on_surface));
-                            ui.add(
+                            touch_field(
+                                ui,
                                 egui::TextEdit::singleline(address)
                                     .hint_text("Address, e.g. tapkvm.lan or host:8443")
                                     .desired_width(f32::INFINITY)
@@ -917,6 +1157,9 @@ impl Mock {
                 }
             });
         });
+        if !self.samples {
+            self.pull_to_refresh(ui, p, list.inner_rect, list.state.clamped_offset().y <= 0.5, now);
+        }
     }
 
     // ------------------------------------------------------------ a box's screen
@@ -956,8 +1199,15 @@ impl Mock {
             }
         }
         // Space for the bars below the picture.
-        let below = if self.full { 0.0 } else { TOUCH + 24.0 + if self.control && self.keyboard { TOUCH + 12.0 } else { 0.0 } };
         let avail = ui.available_rect_before_wrap();
+        let kb = if !self.full && self.control && self.keyboard {
+            let (h, one) = keyboard_bar_fit(avail.height() - (TOUCH + 24.0));
+            self.kb_one_row = one;
+            h
+        } else {
+            0.0
+        };
+        let below = if self.full { 0.0 } else { TOUCH + 24.0 + kb };
         let pic_area = Rect::from_min_max(avail.min, Pos2::new(avail.max.x, avail.max.y - below));
         let resp = ui.allocate_rect(pic_area, Sense::click());
         if !self.real_picture(ui, i, pic_area) {
@@ -995,7 +1245,13 @@ impl Mock {
         let name = self.boxes[i].0.clone();
         let all = ui.available_rect_before_wrap();
         let rail_w = 200.0;
-        let kb = if self.control && self.keyboard { TOUCH + 12.0 } else { 0.0 };
+        let kb = if self.control && self.keyboard {
+            let (h, one) = keyboard_bar_fit(all.height());
+            self.kb_one_row = one;
+            h
+        } else {
+            0.0
+        };
         let pic_area = Rect::from_min_max(all.min, Pos2::new(all.max.x - rail_w, all.max.y - kb));
         let resp = ui.allocate_rect(pic_area, Sense::click());
         if !self.real_picture(ui, i, pic_area) {
@@ -1041,6 +1297,7 @@ impl Mock {
                     ui.add_enabled_ui(self.control, |ui| {
                         if ui.add_sized([w, TOUCH], touch_theme::outlined(p, "Keyboard")).clicked() {
                             self.keyboard = !self.keyboard;
+                            self.kb_focus = self.keyboard;
                         }
                         if ui.add_sized([w, TOUCH], touch_theme::outlined(p, "Keys")).clicked() {
                             self.open(Sheet::Keys);
@@ -1170,6 +1427,7 @@ impl Mock {
                 ui.add_enabled_ui(self.control, |ui| {
                     if ui.add(touch_theme::outlined(p, "Keyboard")).clicked() {
                         self.keyboard = !self.keyboard;
+                        self.kb_focus = self.keyboard;
                     }
                     if ui.add(touch_theme::outlined(p, "Keys")).clicked() {
                         self.open(Sheet::Keys);
@@ -1185,13 +1443,67 @@ impl Mock {
     }
 
     /// Keys a phone keyboard lacks, with sticky modifiers (as the web preview).
+    /// The keyboard bar: the field the phone's keyboard types into, then the keys it has none of.
     fn keyboard_bar(&mut self, ui: &mut egui::Ui, p: &Palette) {
+        if !self.kb_one_row {
+            ui.horizontal(|ui| {
+                ui.add_space(12.0);
+                self.typing_field(ui, f32::INFINITY);
+            });
+        }
         egui::ScrollArea::horizontal().id_salt("kbbar").show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.add_space(12.0);
+                if self.kb_one_row {
+                    self.typing_field(ui, 220.0);
+                }
                 self.key_buttons(ui, p);
             });
         });
+    }
+
+    /// The field the phone's keyboard types into: each frame's text goes to the box
+    /// and the field empties again; Enter, and Backspace on the empty field, go as keys.
+    fn typing_field(&mut self, ui: &mut egui::Ui, width: f32) {
+        let now = ui.input(|i| i.time);
+        let (enter, back) = ui.input(|i| (i.key_pressed(egui::Key::Enter), i.key_pressed(egui::Key::Backspace)));
+        let was_empty = self.typed.is_empty();
+        let r = touch_field(
+            ui,
+            egui::TextEdit::singleline(&mut self.typed)
+                // One id wherever the bar puts the field (one row or two), so it keeps focus
+                // and the phone's keyboard stays up when the layout changes under it.
+                .id(egui::Id::NULL.with("tapkvm-typing"))
+                .hint_text("Type here")
+                .desired_width(width.min(ui.available_width() - 12.0))
+                .min_size(Vec2::new(0.0, TOUCH))
+                .margin(egui::Margin::symmetric(14, 14)),
+        );
+        if std::mem::take(&mut self.kb_focus) {
+            r.request_focus();
+        }
+        let mut events = typed_events(&std::mem::take(&mut self.typed), &self.sticky);
+        if !events.is_empty() {
+            self.sticky.clear();
+        }
+        if r.lost_focus() && enter {
+            events.extend(key_press(&std::mem::take(&mut self.sticky), "Enter"));
+            r.request_focus(); // stay ready for the next line
+        } else if r.has_focus() && back && was_empty {
+            events.extend(key_press(&std::mem::take(&mut self.sticky), "Backspace"));
+        }
+        self.send_keys(events, now);
+    }
+
+    fn send_keys(&mut self, events: Vec<Control>, now: f64) {
+        if events.is_empty() {
+            return;
+        }
+        match self.real_live() {
+            Some(lv) if self.control => events.into_iter().for_each(|c| lv.control(c)),
+            Some(_) => self.say("Take control first", now),
+            None => {}
+        }
     }
 
     fn key_buttons(&mut self, ui: &mut egui::Ui, p: &Palette) {
@@ -1217,7 +1529,9 @@ impl Mock {
             if ui.add(b).clicked() {
                 if !sticky {
                     // The key is pressed with the modifiers that are on, which it uses up.
-                    self.sticky.clear();
+                    let events = key_press(&std::mem::take(&mut self.sticky), code);
+                    let now = ui.input(|i| i.time);
+                    self.send_keys(events, now);
                 } else if !self.sticky.remove(code) {
                     self.sticky.insert(code);
                 }
@@ -1302,6 +1616,7 @@ impl Mock {
         }
         self.sheet = Some(s);
         self.last_sheet = s;
+        self.show_secret = false;
     }
 
     fn drawer_ui(&mut self, ctx: &egui::Context, p: &Palette, full: Rect, inner: Rect, now: f64) {
@@ -1517,7 +1832,7 @@ impl Mock {
     fn picture_size(&mut self, ui: &mut egui::Ui, p: &Palette) {
         ui.label(RichText::new("Picture size").text_style(touch_theme::title()).color(p.on_surface));
         for (i, l) in SIZES.iter().enumerate() {
-            let mark = if i == self.scaling { Some("✔") } else { None };
+            let mark = if i == self.scaling { Some("Selected") } else { None };
             if Self::row(ui, p, l, mark, None).clicked() {
                 self.scaling = i;
                 self.sheet = None;
@@ -1722,7 +2037,8 @@ impl Mock {
                 .color(p.on_surface_variant),
         );
         let field = |ui: &mut egui::Ui, v: &mut String, hint: &str, secret: bool| {
-            ui.add(
+            touch_field(
+                ui,
                 egui::TextEdit::singleline(v)
                     .password(secret)
                     .hint_text(hint)
@@ -1732,7 +2048,7 @@ impl Mock {
             )
         };
         field(ui, &mut r.user, "Username", false);
-        field(ui, &mut r.pass, "Password", true);
+        secret_field(ui, p, &mut r.pass, "Password", &mut self.show_secret);
         field(ui, &mut r.totp, "Authenticator code (if the account has one)", false);
         let busy = r.signing.as_ref().is_some_and(|s| s.lock().unwrap().is_none());
         if let Some(res) = r.signing.as_ref().and_then(|s| s.lock().unwrap().clone()) {
@@ -1948,14 +2264,7 @@ impl Mock {
                 .text_style(TextStyle::Small)
                 .color(p.on_surface_variant),
         );
-        ui.add(
-            egui::TextEdit::singleline(&mut self.text)
-                .password(true)
-                .hint_text("Text or password")
-                .desired_width(f32::INFINITY)
-                .min_size(Vec2::new(0.0, TOUCH))
-                .margin(egui::Margin::symmetric(14, 14)),
-        );
+        secret_field(ui, p, &mut self.text, "Text or password", &mut self.show_secret);
         ui.horizontal(|ui| {
             if ui.add_enabled(!self.text.is_empty(), touch_theme::primary(p, "Send")).clicked() {
                 let text = std::mem::take(&mut self.text);

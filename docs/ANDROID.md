@@ -29,7 +29,21 @@ Works, tested on the Android 13 emulator against a real Pi Zero W box:
 - **Boxes on this network:** found with mDNS like the desktop clients
   (`_tapkvm._tcp.local.`, 3 s every 15 s while the list shows; the activity
   holds Android's multicast lock meanwhile). *Add* checks the certificate as
-  for a typed address.
+  for a typed address. Pulling the list down from its top looks again and
+  re-checks the saved boxes at once.
+- **Remote access (D159):** on the box's own network the stream asks the box
+  for its tunnel and saves it with the box, so the app reaches the box from
+  elsewhere after that; open each box once at home after turning remote
+  access on.
+- **Typing (D162):** *Keyboard* opens a typing field above the keys; what is
+  typed goes to the source as it is typed, with Enter and Backspace, and the
+  special keys (Esc, Tab, arrows, with Ctrl/Alt/Shift/Win held for the next
+  key) are sent. With the phone's keyboard up the bar folds to one row. A long
+  press focuses a field; a *Paste* button sits inside the focused field and
+  reads Android's clipboard (Android shows its own "pasted" notice). Password
+  fields have *Show* and *Hide*; the keyboard is told they are passwords either
+  way. After *Show* or *Hide* the phone's keyboard closes (Android restarts its
+  input then); a tap on the field brings it back.
 - **Control as on the desktop:** Take control asks the box, and the buttons
   follow its answer (`kvm_state`); an account the box refuses is told why.
   Leaving a box gives control back and ends its stream; a stream that ends by
@@ -136,8 +150,9 @@ The launcher icons are rendered from `crates/tapkvm-server/web/logo.svg` by
    content area, and sheets sit on that edge.
 4. **Floating areas** get last frame's size as their room; sheets are given
    their full height, or they never grow.
-5. **Missing glyphs:** the built-in font has no arrows or sun and moon; the app
-   uses words or drawn icons.
+5. **Missing glyphs:** the built-in font has no arrows, sun and moon or tick;
+   the app uses words or drawn icons, and a test checks every character the
+   screens show has a glyph.
 6. **Activity restart hang (fixed, D162):** after some changes (navigation
    mode, a system overlay) Android restarts the activity, and its
    `onDestroy` waits for the Rust thread; winit's loop ignored Destroy, so

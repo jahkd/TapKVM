@@ -62,7 +62,16 @@ fn android_main(app: AndroidApp) {
                     None => m,
                 }
             };
-            Ok(Box::new(App { landscape: None, take_back: None, night: None, dark: None, ime: None, app, mock }))
+            Ok(Box::new(App {
+                landscape: None,
+                take_back: None,
+                night: None,
+                dark: None,
+                ime: None,
+                paster: mock::Paster::default(),
+                app,
+                mock,
+            }))
         }),
     );
 }
@@ -77,7 +86,8 @@ struct App {
     night: Option<Option<bool>>,
     /// The theme last told to the activity.
     dark: Option<bool>,
-    ime: Option<(egui::Id, egui::output::IMEOutput)>,
+    ime: Option<mock::ImeKept>,
+    paster: mock::Paster,
     app: AndroidApp,
     mock: mock::Mock,
 }
@@ -131,7 +141,32 @@ impl eframe::App for App {
         for ev in inbox::INBOX.take() {
             self.mock.receive(ev, now);
         }
+        // Paste (mock::Paster): focus back to the field, then the text into it.
+        let ctx = ui.ctx().clone();
+        let text_focus = if ctx.egui_wants_keyboard_input() { ctx.memory(|m| m.focused()) } else { None };
+        let (refocus, paste) = self.paster.frame(text_focus);
+        if let Some(id) = refocus {
+            ctx.memory_mut(|m| m.request_focus(id));
+        }
+        if let Some(t) = paste {
+            ctx.input_mut(|i| i.events.push(egui::Event::Paste(t)));
+        }
         self.mock.ui(ui, &p, dark, full, inner);
+        // Inside the right end of the focused field, where it covers nothing else.
+        if let Some(field) = text_focus.and_then(|id| ctx.read_response(id)) {
+            egui::Area::new(egui::Id::NULL.with("tapkvm-paste"))
+                .order(egui::Order::Foreground)
+                .pivot(egui::Align2::RIGHT_CENTER)
+                .fixed_pos(egui::pos2(field.rect.right() - 6.0, field.rect.center().y))
+                .show(&ctx, |ui| {
+                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                    if ui.add(touch_theme::tonal(&p, "Paste")).clicked()
+                        && let Some(t) = jni_sys::clip_text(&self.app)
+                    {
+                        self.paster.paste(t);
+                    }
+                });
+        }
         let take = !self.mock.at_root();
         if self.take_back != Some(take) {
             self.take_back = Some(take);
@@ -151,7 +186,8 @@ impl eframe::App for App {
         // while the same widget has focus.
         let foc = ui.ctx().memory(|m| m.focused());
         let now = ui.ctx().output(|o| o.ime);
-        if let Some(ime) = mock::steady_ime(&mut self.ime, foc, now)
+        let t = ui.input(|i| i.time);
+        if let Some(ime) = mock::steady_ime(&mut self.ime, foc, now, t)
             && now.is_none()
         {
             ui.ctx().output_mut(|o| o.ime = Some(ime));

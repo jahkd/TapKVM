@@ -1,9 +1,6 @@
 # Changelog
 
 All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [SemVer](https://semver.org/).
-- **Android, remote access:** a stream that drops is tried again with the desktop client's backoff (1 to 10 s) instead of freezing on the last picture; it takes the tunnel when the box's own address is gone and moves back when that answers again. A refusal, a kick or a certificate change still ends it.
-- **Tunnel relay in the apps:** the local relay to the tunnel now runs on its own thread for the app's life. Started by the phone's list check, it stopped with that check's short-lived loop, and the stream then timed out connecting.
-- **Remote access card:** while remote access is on, its form replaces the token (the button says *Replace token*, not *Turn on*), and the tunnel's log wraps and scrolls inside the card instead of widening the page.
 - Add entries under **[Unreleased]** in the same change that makes them.
 - Sections: Added / Changed / Fixed / Security / Removed.
 - Design rationale lives in `docs/DECISIONS.md` (D-numbers); session detail lives in `docs/devlog/`.
@@ -14,6 +11,12 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ### Fixed
 
+- **Android: away from home the app could not reach the box:** the stream learned the box's tunnel on its own network but kept it only until the app closed; a box added by address, or paired before remote access was on, had no tunnel saved, so the app never tried it elsewhere. The tunnel it learns is now saved with the box, as the desktop clients do.
+- **Android: the phone's keyboard would not open, flashed on a long press, and nothing could be pasted:** in the stream, *Keyboard* opens a typing field whose text goes to the source as you type (Enter and Backspace too), and the bar's special keys are sent (they sent nothing before); with the phone's keyboard up the bar folds to one row. A long press focuses a field, and a *Paste* button sits inside any focused field (sign-in, address, typing).
+- **Android: the tick by the current picture size** showed as an empty box (the font has no tick); the row now says *Selected*.
+- **Android, remote access:** a stream that drops is tried again with the desktop client's backoff (1 to 10 s) instead of freezing on the last picture; it takes the tunnel when the box's own address is gone and moves back when that answers again. A refusal, a kick or a certificate change still ends it.
+- **Tunnel relay in the apps:** the local relay to the tunnel now runs on its own thread for the app's life. Started by the phone's list check, it stopped with that check's short-lived loop, and the stream then timed out connecting.
+- **Remote access card:** while remote access is on, its form replaces the token (the button says *Replace token*, not *Turn on*), and the tunnel's log wraps and scrolls inside the card instead of widening the page.
 - **Android: Back closed the app, and reopening could stick on the splash screen:** an activity restart (navigation mode, a system overlay) left the app "not responding"; reopening after Android had closed the screen never got past the splash. Both are fixed (two small patches to winit and eframe, `third_party/README.md`). Back now steps back one level on every Android version and, on the list, puts the app away.
 - **Android: the menu and title sat on the status bar** on Android 15 and newer, and dark mode never applied; the app now keeps clear of the system bars and follows the phone's theme, bars included.
 - **Android: a stream that ended while you had control** kept "You control", and Back could not leave the box.
@@ -24,6 +27,8 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ### Added
 
+- **Android: pull down to refresh** the list of boxes: it looks for boxes on the network and checks the saved ones again at once.
+- **Android: Show and Hide** beside password fields (sign-in, Type text). The keyboard is told it is a password either way, so it does not learn it.
 - **Code scanning before a push:** `scripts/fetch-codeql.sh` installs the CodeQL CLI that CI uses, and `scripts/check.sh --codeql` (run by the pre-push hook once it is installed) runs the same Rust, JavaScript and workflow queries; results accepted on GitHub are listed with their reasons in `.codeql-accepted`.
 - **The wording check covers the code too:** comments and messages in the server, the clients, the admin page and the scripts are held to the same plain wording as the docs (no filler words, no em dashes).
 - **The bell:** the admin page's header has a bell with tasks and alerts. Long actions (turning remote access on, updating cloudflared, a job run by hand) answer at once and show their step and progress in the bell and on the button that started them; important warnings and errors (remote access, security, storage, failed scheduled jobs) are alerts. Each item is shown to whoever started it and to the accounts holding the permission it needs; read and dismissed are per person; items stay 30 days.

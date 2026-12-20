@@ -465,12 +465,18 @@ fn the_keyboard_request_stays_while_the_same_field_has_focus() {
     };
     let (a, b) = (Id::unique("a"), Id::unique("b"));
     let mut kept = None;
-    assert_eq!(steady_ime(&mut kept, Some(a), Some(ime)), Some(ime));
-    assert_eq!(steady_ime(&mut kept, Some(a), None), Some(ime), "dropped for a frame: kept");
-    assert_eq!(steady_ime(&mut kept, Some(b), None), None, "another field without a request");
-    assert_eq!(steady_ime(&mut kept, Some(a), None), None, "forgotten");
-    assert_eq!(steady_ime(&mut kept, Some(a), Some(ime)), Some(ime));
-    assert_eq!(steady_ime(&mut kept, None, None), None, "focus gone: the keyboard closes");
+    assert_eq!(steady_ime(&mut kept, Some(a), Some(ime), 1.0), Some(ime));
+    assert_eq!(steady_ime(&mut kept, Some(a), None, 1.1), Some(ime), "dropped for a frame: kept");
+    assert_eq!(steady_ime(&mut kept, Some(b), None, 1.2), None, "another field without a request");
+    assert_eq!(steady_ime(&mut kept, Some(a), None, 1.3), None, "forgotten");
+    assert_eq!(steady_ime(&mut kept, Some(a), Some(ime), 2.0), Some(ime));
+    // A tap on a button beside the field: no focus while the finger is down, then back.
+    assert_eq!(steady_ime(&mut kept, None, None, 2.1), Some(ime), "finger down on Show: kept");
+    assert_eq!(steady_ime(&mut kept, None, None, 2.2), Some(ime));
+    assert_eq!(steady_ime(&mut kept, Some(a), None, 2.3), Some(ime), "focus back: the keyboard never closed");
+    assert_eq!(steady_ime(&mut kept, None, None, 3.0), Some(ime), "focus gone: a moment's grace");
+    assert_eq!(steady_ime(&mut kept, None, None, 3.01 + IME_GRACE), None, "then the keyboard closes");
+    assert_eq!(steady_ime(&mut kept, Some(a), None, 3.5), None, "and stays closed");
 }
 
 /// The picture sizes: stretch fills the area, fit shows it all, fill covers the area; all keep the centre.
@@ -507,7 +513,7 @@ fn picture_size_is_a_choice_that_starts_at_fit() {
     for o in ["Stretch to window", "Fit to window", "Fill window (crop)", "Actual size (1:1)"] {
         assert!(shows(&v, o), "{o}: {:?}", texts(&v));
     }
-    assert!(shows(&v, "✔ Fit to window") || v.iter().any(|t| t.text.contains("✔")), "the current one is marked: {:?}", texts(&v));
+    assert!(shows(&v, "Selected"), "the current one is marked: {:?}", texts(&v));
     ph.tap(&mut m, "Fill window (crop)");
     assert_eq!((m.scaling, m.sheet), (2, None), "chosen, and the sheet closed");
 }
@@ -1271,4 +1277,188 @@ fn a_box_can_be_removed() {
     let text = std::fs::read_to_string(&path).unwrap();
     assert!(!text.contains("10.0.0.5") && !text.contains("token_sealed"), "gone from the file: {text}");
     let _ = std::fs::remove_dir_all(&d);
+}
+
+/// The keyboard bar: a special key goes to the box with the modifiers that are
+/// on (and uses them up); what the phone's keyboard types goes as text, or as a
+/// combination when a modifier is on (Ctrl then "c" is Ctrl+C).
+#[test]
+fn the_keyboard_sends_what_is_typed_and_the_special_keys() {
+    use std::collections::BTreeSet;
+    use tapkvm_proto::Control;
+    let key = |code: &str, down: bool| Control::KvmKey { code: code.into(), down };
+    let none = BTreeSet::new();
+    assert_eq!(key_press(&none, "Escape"), vec![key("Escape", true), key("Escape", false)]);
+    let ctrl: BTreeSet<&'static str> = ["ControlLeft"].into();
+    assert_eq!(
+        key_press(&ctrl, "Delete"),
+        vec![key("ControlLeft", true), key("Delete", true), key("Delete", false), key("ControlLeft", false)]
+    );
+    assert_eq!(typed_events("", &none), vec![]);
+    assert_eq!(typed_events("héllo 1!", &none), vec![Control::KvmText { text: "héllo 1!".into() }]);
+    assert_eq!(typed_events("c", &ctrl), vec![key("ControlLeft", true), key("KeyC", true), key("KeyC", false), key("ControlLeft", false)]);
+    assert_eq!(typed_events("7", &ctrl)[1], key("Digit7", true));
+    // A character with no key of its own goes as text even with a modifier on.
+    assert_eq!(typed_events("é", &ctrl), vec![Control::KvmText { text: "é".into() }]);
+}
+
+/// Paste: the button takes the focus away for a frame; the text goes into the
+/// field it was for once that has focus back, and is dropped if it never does.
+#[test]
+fn paste_goes_into_the_field_that_had_focus() {
+    let (a, b) = (egui::Id::NULL.with("a"), egui::Id::NULL.with("b"));
+    let mut p = Paster::default();
+    assert_eq!(p.frame(Some(a)), (None, None));
+    p.paste("secret".into()); // the button was tapped: focus is gone this frame
+    assert_eq!(p.frame(None), (Some(a), None), "focus asked back for the field");
+    assert_eq!(p.frame(Some(a)), (None, Some("secret".into())));
+    assert_eq!(p.frame(Some(a)), (None, None), "pasted once");
+    p.frame(Some(b));
+    p.paste(String::new());
+    assert_eq!(p.frame(Some(b)), (None, None), "an empty clipboard pastes nothing");
+    p.paste("x".into());
+    for _ in 0..3 {
+        assert_eq!(p.frame(None).0, Some(b));
+    }
+    assert_eq!(p.frame(None), (None, None), "given up when the field never comes back");
+    assert_eq!(p.frame(Some(b)), (None, None));
+}
+
+/// With the phone's keyboard up there is little height: the keyboard bar shrinks
+/// to one row instead of pushing the picture away or drawing outside the screen.
+#[test]
+fn the_keyboard_bar_fits_the_room_left() {
+    assert_eq!(keyboard_bar_fit(600.0), (KEYBOARD_BAR, false), "room for two rows and a picture");
+    assert_eq!(keyboard_bar_fit(KEYBOARD_BAR + MIN_PICTURE - 1.0), (KEYBOARD_ROW, true));
+    assert_eq!(keyboard_bar_fit(40.0), (40.0, true), "never taller than the room");
+    assert_eq!(keyboard_bar_fit(-5.0), (0.0, true));
+}
+
+/// Each sheet opens with its password hidden, whatever the last one showed.
+#[test]
+fn a_password_is_hidden_on_every_sheet() {
+    let mut m = Mock::new(vec![]);
+    m.show_secret = true;
+    m.open(Sheet::Text);
+    assert!(!m.show_secret);
+}
+
+/// Every text the screens show has glyphs in the app's font: no empty boxes.
+/// Walks the main screens and sheets of a real box in light and dark.
+#[test]
+fn every_shown_character_has_a_glyph() {
+    let mut m = Mock::real(vec![]);
+    let (_stats, _rx) = with_real_box(&mut m);
+    let mut ph = Phone::new(412.0, 915.0);
+    let mut missing = std::collections::BTreeSet::new();
+    let mut check = |ph: &mut Phone, v: &[Txt]| {
+        for t in v {
+            for c in t.text.chars().filter(|c| !c.is_whitespace()) {
+                let ok = ph.ctx.fonts_mut(|f| f.has_glyph(&egui::FontId::proportional(16.0), c));
+                if !ok {
+                    missing.insert((c, t.text.clone()));
+                }
+            }
+        }
+    };
+    let v = ph.settle(&mut m);
+    check(&mut ph, &v);
+    for s in [Sheet::More, Sheet::PictureSize, Sheet::Text, Sheet::SignIn, Sheet::Keys] {
+        m.open(s);
+        let v = ph.settle(&mut m);
+        check(&mut ph, &v);
+    }
+    assert!(missing.is_empty(), "no glyph for: {missing:?}");
+}
+
+/// Show and Hide reveal the password without taking the keyboard away from it.
+#[test]
+fn show_reveals_the_password_and_keeps_the_keyboard() {
+    let mut m = Mock::new(vec![]);
+    let mut ph = Phone::new(412.0, 915.0);
+    ph.tap(&mut m, "Open");
+    ph.tap(&mut m, "Take control");
+    m.open(Sheet::Text);
+    ph.tap(&mut m, "Text or password");
+    let field = ph.ctx.memory(|mem| mem.focused());
+    assert!(field.is_some(), "the field has the keyboard");
+    ph.frame(&mut m, vec![egui::Event::Text("abc".into())]);
+    let v = ph.settle(&mut m);
+    assert!(!shows(&v, "abc"), "hidden while typing: {:?}", texts(&v));
+    let v = ph.tap(&mut m, "Show");
+    assert!(shows(&v, "abc") && shows(&v, "Hide"), "shown: {:?}", texts(&v));
+    assert_eq!(ph.ctx.memory(|mem| mem.focused()), field, "the field keeps the keyboard");
+    ph.tap(&mut m, "Hide");
+    assert_eq!(ph.ctx.memory(|mem| mem.focused()), field, "and again on Hide");
+}
+
+/// A password shown in clear is still a password to Android's keyboard: changing the
+/// kind closes and reopens the keyboard, and the keyboard must not learn it.
+#[test]
+fn a_shown_password_stays_a_password_to_the_keyboard() {
+    let ctx = egui::Context::default();
+    let mut text = String::from("abc");
+    for shown in [false, true] {
+        let mut shown = shown;
+        let mut purpose = None;
+        for _ in 0..3 {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let p = touch_theme::apply(ui, false);
+                let r = secret_field(ui, &p, &mut text, "Password", &mut shown);
+                r.request_focus();
+            });
+            out.textures_delta.clear();
+            purpose = out.platform_output.ime.map(|i| i.purpose);
+        }
+        assert_eq!(purpose, Some(egui::IMEPurpose::Password), "shown = {shown}");
+    }
+}
+
+/// A tunnel the stream learns at home is saved with the box, so the app still
+/// knows it after a restart away from home (D159).
+#[test]
+fn a_learned_tunnel_is_saved_with_the_box() {
+    let dir = std::env::temp_dir().join(format!("tapkvm-tunnel-save-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("boxes.json");
+    let mut m = Mock::real(vec![]).with_store(path.clone(), Box::new(crate::store::TestSealer));
+    let (stats, _rx) = with_real_box(&mut m);
+    m.keep(crate::store::Saved { name: "Pi".into(), addr: "pi.lan".into(), fp: "ab".repeat(32), token: Some("tok".into()), tunnel: None });
+    stats.lock().unwrap().tunnel_learned = Some(Some("kvm.example.com".into()));
+    let mut ph = Phone::new(412.0, 915.0);
+    ph.settle(&mut m);
+    let kept = crate::store::load(&path, &crate::store::TestSealer);
+    assert_eq!(kept.iter().map(|b| b.tunnel.clone()).collect::<Vec<_>>(), vec![Some("kvm.example.com".to_string())]);
+    assert!(stats.lock().unwrap().tunnel_learned.is_none(), "taken once");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Pulling the list down from its top looks for boxes again and re-checks the
+/// saved ones at once; a short pull, or one that does not start on the list, does not.
+#[test]
+fn pulling_the_list_down_refreshes_it() {
+    let mut m = Mock::real(vec![]);
+    let mut ph = Phone::new(412.0, 915.0);
+    ph.settle(&mut m);
+    let drag = |ph: &mut Phone, m: &mut Mock, from: Pos2, dy: f32| {
+        let button =
+            |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        ph.frame(m, vec![egui::Event::PointerMoved(from), button(from, true)]);
+        let mut seen = Vec::new();
+        for k in 1..=10 {
+            let at = from + Vec2::new(0.0, dy * k as f32 / 10.0);
+            seen = ph.frame(m, vec![egui::Event::PointerMoved(at)]);
+        }
+        let to = from + Vec2::new(0.0, dy);
+        ph.frame(m, vec![button(to, false)]);
+        ph.frame(m, vec![egui::Event::PointerGone]);
+        seen
+    };
+    let seen = drag(&mut ph, &mut m, Pos2::new(200.0, 300.0), 40.0);
+    assert!(shows(&seen, "Pull to refresh"), "a short pull says what it does: {:?}", texts(&seen));
+    assert!(!m.checker.kicked() && !m.nearby.kicked(), "a short pull does nothing");
+    let seen = drag(&mut ph, &mut m, Pos2::new(200.0, 300.0), 200.0);
+    assert!(shows(&seen, "Release to refresh"), "{:?}", texts(&seen));
+    assert!(m.checker.kicked() && m.nearby.kicked(), "a long pull refreshes both");
 }

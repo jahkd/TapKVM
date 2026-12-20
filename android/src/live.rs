@@ -109,6 +109,9 @@ pub struct Stats {
     pub ended: bool,
     /// Which way the stream goes: this network, or the box's tunnel (D159).
     pub route: String,
+    /// The tunnel the box named on its own network, when that differs from what the
+    /// app had: the app saves it for when the phone is away from home (taken once).
+    pub tunnel_learned: Option<Option<String>>,
 }
 
 impl Stats {
@@ -355,6 +358,7 @@ pub fn start(address: &str, fp: &str, tunnel: Option<String>, token: String, rep
                     learned = true;
                     let t = tunnel_of(&addr, &fp).await;
                     if t != tunnel {
+                        st.lock().unwrap().tunnel_learned = Some(t.clone());
                         tunnel = t;
                         let (pinned, _) = tls::client_config(Some(&fp));
                         tapkvm_reach::route::register(&hp, tunnel.as_deref(), pinned);

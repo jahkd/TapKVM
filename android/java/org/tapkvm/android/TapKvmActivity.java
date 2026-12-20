@@ -124,6 +124,20 @@ public class TapKvmActivity extends NativeActivity {
         return (javax.crypto.SecretKey) ks.getKey(TOKEN_KEY, null);
     }
 
+    /** The clipboard's text as UTF-8 (empty when it holds none), for the app's Paste button. */
+    public byte[] clipText() {
+        android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+        if (cm == null || !cm.hasPrimaryClip()) {
+            return new byte[0];
+        }
+        android.content.ClipData c = cm.getPrimaryClip();
+        if (c == null || c.getItemCount() == 0) {
+            return new byte[0];
+        }
+        CharSequence t = c.getItemAt(0).coerceToText(this);
+        return t == null ? new byte[0] : t.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+    }
+
     /** AES-GCM with the Keystore key: the 12-byte IV, then the ciphertext and tag; null on failure. */
     public byte[] sealToken(byte[] plain) {
         try {

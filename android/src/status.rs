@@ -23,6 +23,8 @@ pub struct Checker {
     seen: Arc<Mutex<HashMap<String, Status>>>,
     targets: Arc<Mutex<Vec<Target>>>,
     wanted: Arc<AtomicBool>,
+    /// Check again now (pull to refresh), without waiting for the next round.
+    kick: Arc<AtomicBool>,
     started: bool,
 }
 
@@ -52,6 +54,17 @@ impl Checker {
         self.seen.lock().unwrap_or_else(|e| e.into_inner()).insert(addr.to_string(), s);
     }
 
+    /// Check every box again now, showing them as checking meanwhile (pull to refresh).
+    pub fn refresh(&self) {
+        self.seen.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        self.kick.store(true, Ordering::Relaxed);
+    }
+
+    #[cfg(test)]
+    pub fn kicked(&self) -> bool {
+        self.kick.load(Ordering::Relaxed)
+    }
+
     /// Check `targets` while `on` (the list shows). Tests never start the thread.
     pub fn watch(&mut self, on: bool, targets: Vec<Target>, repaint: &Context) {
         self.wanted.store(on, Ordering::Relaxed);
@@ -61,6 +74,7 @@ impl Checker {
         }
         self.started = true;
         let (seen, targets, wanted, ctx) = (self.seen.clone(), self.targets.clone(), self.wanted.clone(), repaint.clone());
+        let kick = self.kick.clone();
         std::thread::spawn(move || {
             let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() else { return };
             loop {
@@ -71,7 +85,7 @@ impl Checker {
                         seen.lock().unwrap_or_else(|e| e.into_inner()).insert(t.addr.clone(), s);
                         ctx.request_repaint();
                     }
-                    std::thread::sleep(std::time::Duration::from_secs(20));
+                    crate::nearby::rest(20, &kick);
                 } else {
                     std::thread::sleep(std::time::Duration::from_secs(1));
                 }

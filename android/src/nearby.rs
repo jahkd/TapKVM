@@ -15,7 +15,19 @@ use std::sync::{Arc, Mutex};
 pub struct Nearby {
     found: Arc<Mutex<Vec<Found>>>,
     wanted: Arc<AtomicBool>,
+    /// Look again now (pull to refresh), without waiting for the next round.
+    kick: Arc<AtomicBool>,
     started: bool,
+}
+
+/// Wait up to `secs` seconds between rounds, or until `kick` asks for a round now.
+pub fn rest(secs: u32, kick: &AtomicBool) {
+    for _ in 0..secs * 4 {
+        if kick.swap(false, Ordering::Relaxed) {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
 }
 
 impl Nearby {
@@ -30,6 +42,16 @@ impl Nearby {
         *self.found.lock().unwrap_or_else(|e| e.into_inner()) = v;
     }
 
+    /// Look again now (pull to refresh).
+    pub fn refresh(&self) {
+        self.kick.store(true, Ordering::Relaxed);
+    }
+
+    #[cfg(test)]
+    pub fn kicked(&self) -> bool {
+        self.kick.load(Ordering::Relaxed)
+    }
+
     /// Search while `on` (the list of boxes shows). Tests never search: unit
     /// tests do not touch the network.
     pub fn watch(&mut self, on: bool) {
@@ -38,7 +60,7 @@ impl Nearby {
             return;
         }
         self.started = true;
-        let (found, wanted) = (self.found.clone(), self.wanted.clone());
+        let (found, wanted, kick) = (self.found.clone(), self.wanted.clone(), self.kick.clone());
         std::thread::spawn(move || {
             loop {
                 if wanted.load(Ordering::Relaxed) {
@@ -46,7 +68,7 @@ impl Nearby {
                         Ok(v) => *found.lock().unwrap_or_else(|e| e.into_inner()) = v,
                         Err(e) => log::warn!("tapkvm-android: looking for boxes: {e:#}"),
                     }
-                    std::thread::sleep(std::time::Duration::from_secs(12));
+                    rest(12, &kick);
                 } else {
                     std::thread::sleep(std::time::Duration::from_secs(1));
                 }

@@ -124,6 +124,26 @@ fn on_activity(app: &AndroidApp, what: &str, f: impl FnOnce(&mut jni::Env, &JObj
     log::info!("tapkvm-android: {what}: {r:?}");
 }
 
+/// The clipboard's text (for Paste), or None when it holds none.
+pub fn clip_text(app: &AndroidApp) -> Option<String> {
+    // SAFETY: as in on_activity: the process's JavaVM and this activity's object.
+    let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()) };
+    let r: jni::errors::Result<Vec<u8>> = vm.attach_current_thread(|env| {
+        let activity = unsafe { JObject::from_raw(env, app.activity_as_ptr().cast()) };
+        let out = env.call_method(&activity, jni::jni_str!("clipText"), jni::jni_sig!("()[B"), &[])?.l()?;
+        let arr = env.cast_local::<JByteArray>(out)?;
+        env.convert_byte_array(&arr)
+    });
+    match r.map(String::from_utf8) {
+        Ok(Ok(t)) if !t.is_empty() => Some(t),
+        Ok(_) => None,
+        Err(e) => {
+            log::warn!("tapkvm-android: clipboard: {e}");
+            None
+        }
+    }
+}
+
 /// Carry out what the screens asked for.
 pub fn request(app: &AndroidApp, r: &Request) {
     match r {
