@@ -7,6 +7,10 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ## [Unreleased]
 
+### Fixed
+
+- **Remote access after an update:** the tunnel stopped with the server during an update and stayed off until the next boot (`PartOf` stops it with the server; nothing started it again). The unit is now also wanted by the server, and an update installs this version's unit and enables it again when remote access is on.
+
 ## [1.1.0] - 2026-12-20
 
 ### Fixed

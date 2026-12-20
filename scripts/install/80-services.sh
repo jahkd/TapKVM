@@ -18,6 +18,13 @@ if [ -e /sys/fs/selinux/enforce ]; then
   fi
 fi
 systemctl enable tapkvm-netd tapkvm-server >/dev/null
+# Remote access on (D159): this version's tunnel unit, enabled again so it is also
+# wanted by the server (an older unit stayed off after an update until the next boot).
+if systemctl is-enabled --quiet tapkvm-tunnel 2>/dev/null; then
+  install_file "$REPO/deploy/tapkvm-tunnel.service" /etc/systemd/system/tapkvm-tunnel.service 0644 || true
+  systemctl daemon-reload
+  systemctl reenable tapkvm-tunnel >/dev/null 2>&1 || warn "could not enable tapkvm-tunnel again"
+fi
 systemctl restart tapkvm-netd
 systemctl restart tapkvm-server
 sleep 2

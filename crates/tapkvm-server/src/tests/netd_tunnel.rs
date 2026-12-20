@@ -287,3 +287,16 @@ async fn two_installs_at_once_do_not_break_each_other() {
     assert!(msgs.iter().any(|m| m.contains("installed (was none)")), "{msgs:?}");
     assert!(msgs.iter().any(|m| m.contains("is the newest release")), "the second waits and finds it current: {msgs:?}");
 }
+
+/// `PartOf=tapkvm-server` stops the tunnel with the server, but a server that is
+/// stopped and then started (an update or a reinstall does that) does not start it
+/// again: the unit must also be wanted by the server, or remote access stays off
+/// after every update until the next boot.
+#[test]
+fn the_tunnel_starts_again_with_the_server() {
+    let install = UNIT_TEXT.split("[Install]").nth(1).expect("an [Install] section");
+    let wanted: Vec<&str> = install.lines().filter_map(|l| l.trim().strip_prefix("WantedBy=")).flat_map(|v| v.split_whitespace()).collect();
+    assert!(UNIT_TEXT.contains("PartOf=tapkvm-server.service"));
+    assert!(wanted.contains(&"tapkvm-server.service"), "wanted by: {wanted:?}");
+    assert!(wanted.contains(&"multi-user.target"), "still started at boot: {wanted:?}");
+}
