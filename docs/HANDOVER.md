@@ -2,7 +2,7 @@
 
 **Read this first when you take over.** Keep it current. A person who changes the state, priorities or known issues updates this file in the same commit.
 
-*Last updated: 2026-12-20 (D1–D166, release 1.1.0 tagged, built by GitHub as a draft (D160). When 1.1.0 is published, the 1.0.18 release and tag are deleted).*
+*Last updated: 2026-12-21 (D1–D166, release 1.1.1: the text in ASD-STE100 (D165) and the native Android app (D166). When 1.1.1 is published, the 1.1.0 release and tag are deleted).*
 
 ## Now (state in one screen)
 

@@ -7,6 +7,8 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-12-20
+
 ### Changed
 
 - **Android: a native app (D166).** The screens are now Kotlin and Jetpack Compose (Material 3). The Rust engine stays behind them: the connections, the pinned certificates, the tunnel, the decoder and the saved boxes.
