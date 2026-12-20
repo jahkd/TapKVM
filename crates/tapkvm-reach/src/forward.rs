@@ -43,6 +43,23 @@ fn outer_tls() -> Arc<rustls::ClientConfig> {
     Arc::new(cfg)
 }
 
+/// The runtime every forwarder runs on: one thread for the program's life.
+fn runtime() -> &'static tokio::runtime::Handle {
+    static RT: std::sync::OnceLock<tokio::runtime::Handle> = std::sync::OnceLock::new();
+    RT.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::Builder::new()
+            .name("tapkvm-reach-forward".into())
+            .spawn(move || {
+                let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a tokio runtime");
+                let _ = tx.send(rt.handle().clone());
+                rt.block_on(std::future::pending::<()>());
+            })
+            .expect("the forwarders' thread");
+        rx.recv().expect("the forwarders' runtime")
+    })
+}
+
 impl Forwarder {
     /// Start one for `url` (`wss://…`; `ws://` only to this computer, for tests).
     pub async fn start(url: &str) -> std::io::Result<Forwarder> {
@@ -50,29 +67,34 @@ impl Forwarder {
         if !url.starts_with("wss://") && !plain_ok {
             return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, format!("not a tunnel address: {url}")));
         }
-        let listener = TcpListener::bind("127.0.0.1:0").await?;
-        let addr = listener.local_addr()?;
+        let std_listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+        std_listener.set_nonblocking(true)?;
+        let addr = std_listener.local_addr()?;
         let tls = outer_tls();
         let limit = Arc::new(tokio::sync::Semaphore::new(MAX_CONNECTIONS));
         let u = url.to_string();
-        let task = tokio::spawn(async move {
-            loop {
-                let Ok((tcp, _)) = listener.accept().await else { continue };
-                let Ok(permit) = limit.clone().try_acquire_owned() else {
-                    drop(tcp); // too many at once: refused, as a full server would
-                    continue;
-                };
-                let (u, tls) = (u.clone(), tls.clone());
-                tokio::spawn(async move {
-                    let _permit = permit;
-                    let _ = tcp.set_nodelay(true);
-                    if let Err(e) = carry(tcp, &u, tls).await {
-                        log::info!("tapkvm-reach: tunnel connection ended: {e}");
-                    }
-                });
-            }
-        })
-        .abort_handle();
+        // On the forwarders' own runtime, not the caller's: a caller's runtime may be
+        // short-lived (the phone's list check) while the stream uses the forwarder later.
+        let task = runtime()
+            .spawn(async move {
+                let Ok(listener) = TcpListener::from_std(std_listener) else { return };
+                loop {
+                    let Ok((tcp, _)) = listener.accept().await else { continue };
+                    let Ok(permit) = limit.clone().try_acquire_owned() else {
+                        drop(tcp); // too many at once: refused, as a full server would
+                        continue;
+                    };
+                    let (u, tls) = (u.clone(), tls.clone());
+                    tokio::spawn(async move {
+                        let _permit = permit;
+                        let _ = tcp.set_nodelay(true);
+                        if let Err(e) = carry(tcp, &u, tls).await {
+                            log::info!("tapkvm-reach: tunnel connection ended: {e}");
+                        }
+                    });
+                }
+            })
+            .abort_handle();
         Ok(Forwarder { addr, url: url.to_string(), task })
     }
 

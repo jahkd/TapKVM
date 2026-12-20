@@ -68,3 +68,26 @@ async fn connections_are_limited() {
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
     assert_eq!(ask(&f.addr().to_string(), &c.fp, "again").await.unwrap(), "box got: again\n");
 }
+
+/// A forwarder outlives the runtime that started it: the phone's list check starts
+/// one from a short-lived runtime and the stream, on another, uses it afterwards
+/// (it hung with "connect timed out" when the forwarder's tasks lived on the
+/// caller's runtime).
+#[tokio::test]
+async fn a_forwarder_outlives_the_runtime_that_started_it() {
+    let c = cert();
+    let (url, _) = tunnel_box(&c).await;
+    let f = std::thread::spawn(move || {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let f = rt.block_on(Forwarder::start(&url)).unwrap();
+        drop(rt);
+        f
+    })
+    .join()
+    .unwrap();
+    let got = tokio::time::timeout(std::time::Duration::from_secs(10), ask(&f.addr().to_string(), &c.fp, "after"))
+        .await
+        .expect("the forwarder still answers")
+        .unwrap();
+    assert_eq!(got, "box got: after\n");
+}

@@ -411,3 +411,49 @@ fn the_stream_goes_through_the_tunnel_when_the_box_is_not_on_this_network() {
     wait_for("signed in through the tunnel", || lv.stats.lock().unwrap().state == "Connected");
     assert_eq!(lv.stats.lock().unwrap().route, tapkvm_reach::route::Way::Tunnel.label());
 }
+
+/// A lost connection is tried again, as on the desktop: the stand-in box drops
+/// the first stream right after the sign-in and the app comes back by itself,
+/// with the same token, saying what happened meanwhile. A refusal is not retried.
+#[test]
+fn a_lost_stream_is_tried_again() {
+    use crate::fake_server::{greet, send, until_closed};
+    let (got_tx, got) = std::sync::mpsc::channel::<String>();
+    let n = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let s = Server::start(move |r| {
+        if !r.is("GET", "/api/stream") {
+            return Reply::json(404, serde_json::json!({}));
+        }
+        let (got_tx, n) = (got_tx.clone(), n.clone());
+        Reply::ws(move |ws| {
+            let token = greet(ws, "1.0.17");
+            got_tx.send(token).unwrap();
+            if n.fetch_add(1, Ordering::SeqCst) == 0 {
+                return; // dropped, as when the network goes away
+            }
+            send(ws, &Control::Ping { t: 1 });
+            until_closed(ws);
+        })
+    });
+    let lv = start(&s.addr, &s.fingerprint, None, "tok-r".into(), eframe::egui::Context::default());
+    let next = || got.recv_timeout(Duration::from_secs(15)).expect("a sign-in at the box");
+    assert_eq!(next(), "tok-r");
+    assert_eq!(next(), "tok-r", "a second connection, with the same token");
+    let st = lv.stats.lock().unwrap().clone();
+    assert!(!st.ended, "still going: {st:?}");
+
+    let refused = Server::start(|r| {
+        if !r.is("GET", "/api/stream") {
+            return Reply::json(404, serde_json::json!({}));
+        }
+        Reply::ws(|ws| {
+            let _ = greet(ws, "1.0.17");
+            send(ws, &Control::AuthError { reason: "token revoked".into() });
+            until_closed(ws);
+        })
+    });
+    let lv = start(&refused.addr, &refused.fingerprint, None, "old".into(), eframe::egui::Context::default());
+    wait_for("the refusal", || lv.stats.lock().unwrap().ended);
+    std::thread::sleep(Duration::from_secs(3));
+    assert_eq!(refused.log().iter().filter(|l| l.contains("/api/stream")).count(), 1, "not tried again: {:?}", refused.log());
+}

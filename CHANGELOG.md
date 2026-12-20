@@ -1,6 +1,8 @@
 # Changelog
 
 All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [SemVer](https://semver.org/).
+- **Android, remote access:** a stream that drops is tried again with the desktop client's backoff (1 to 10 s) instead of freezing on the last picture; it takes the tunnel when the box's own address is gone and moves back when that answers again. A refusal, a kick or a certificate change still ends it.
+- **Tunnel relay in the apps:** the local relay to the tunnel now runs on its own thread for the app's life. Started by the phone's list check, it stopped with that check's short-lived loop, and the stream then timed out connecting.
 - **Remote access card:** while remote access is on, its form replaces the token (the button says *Replace token*, not *Turn on*), and the tunnel's log wraps and scrolls inside the card instead of widening the page.
 - Add entries under **[Unreleased]** in the same change that makes them.
 - Sections: Added / Changed / Fixed / Security / Removed.

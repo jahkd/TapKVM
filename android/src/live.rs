@@ -245,6 +245,17 @@ impl Live {
 /// The error a connection ends with when the box answers on its own address again.
 const MOVED_BACK: &str = "the box answers on its own network again";
 
+/// Ends the stream for good instead of trying again: the box refused the
+/// token, sent this phone away, or showed another certificate.
+fn gives_up(e: &str) -> bool {
+    e.starts_with("sign-in refused") || e.starts_with("disconnected by the box") || e.contains("certificate")
+}
+
+/// How long to wait before attempt `n` (1, 1, 2, 4, 8 then 10 s), as the desktop client.
+fn retry_in(n: u32) -> Duration {
+    Duration::from_secs((1u64 << n.min(4).saturating_sub(1)).min(10))
+}
+
 /// The box's tunnel hostname, as its `/api/info` says (pinned), when it has one (D159).
 async fn tunnel_of(addr: &str, fp: &str) -> Option<String> {
     let (c, _) = https(Some(fp)).ok()?;
@@ -323,6 +334,7 @@ pub fn start(address: &str, fp: &str, tunnel: Option<String>, token: String, rep
     let mut tunnel = tunnel;
     let fp = fp.to_string();
     let st = stats.clone();
+    let rp = repaint.clone();
     std::thread::spawn(move || {
         let rt = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
             Ok(r) => r,
@@ -333,7 +345,9 @@ pub fn start(address: &str, fp: &str, tunnel: Option<String>, token: String, rep
         };
         let r: Result<(), String> = rt.block_on(async {
             let mut learned = false;
+            let mut attempt: u32 = 0;
             loop {
+                let started = Instant::now();
                 let (pinned, _) = tls::client_config(Some(&fp));
                 tapkvm_reach::route::register(&hp, tunnel.as_deref(), pinned);
                 let (addr, way) = tapkvm_reach::route::address(&hp).await;
@@ -410,9 +424,36 @@ pub fn start(address: &str, fp: &str, tunnel: Option<String>, token: String, rep
                         log::info!("tapkvm-android: back on the box's own network");
                         st.lock().unwrap().state = "Connecting…".into();
                     }
-                    Err(e) => {
+                    Err(e) if gives_up(&e) => {
                         tapkvm_reach::route::forget(&hp);
                         return Err(e);
+                    }
+                    Err(e) => {
+                        // As the desktop client does: look again (the private network,
+                        // else the tunnel) and try again with backoff until the user leaves.
+                        tapkvm_reach::route::forget(&hp);
+                        if started.elapsed() > Duration::from_secs(30) {
+                            attempt = 0;
+                        }
+                        attempt += 1;
+                        let wait = retry_in(attempt);
+                        log::info!("tapkvm-android: stream lost ({e}); trying again in {}s", wait.as_secs());
+                        {
+                            let mut s = st.lock().unwrap();
+                            s.state = format!("Connection lost ({e}): trying again in {} s", wait.as_secs());
+                            s.kvm_available = false;
+                            s.you = false;
+                        }
+                        rp.request_repaint();
+                        let sleep = tokio::time::sleep(wait);
+                        tokio::pin!(sleep);
+                        loop {
+                            tokio::select! {
+                                _ = &mut sleep => break,
+                                out = recv.recv() => if out.is_none() { return Ok(()) },
+                            }
+                        }
+                        st.lock().unwrap().state = "Connecting…".into();
                     }
                     Ok(()) => return Ok(()),
                 }
