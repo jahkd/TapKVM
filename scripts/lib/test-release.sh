@@ -164,4 +164,33 @@ out=$(bump tag) || fail "g) tag after the fix failed: $out"
 git rev-parse -q --verify refs/tags/v9.8.8 >/dev/null || fail "g) no tag after the fix: $out"
 ok
 
+# h) `verify` checks the versions of the release's own programs (D160: GitHub
+#    builds them), not this PC's dist/prod builds. 1.0.18's draft verified
+#    fine and then failed on dist/prod/bin saying 1.0.17. A release folder with
+#    a client tarball and a server .deb whose programs say V passes; one whose
+#    client says another version is named.
+cd "$REPO"
+V=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+H=$(uname -m); case "$H" in x86_64) DA=amd64 ;; aarch64) DA=arm64 ;; *) DA=$H ;; esac
+mkrel() {   # mkrel DIR CLIENT_VERSION
+  local d=$1 cv=$2 w="$T/h-work"
+  rm -rf "$d" "$w"; mkdir -p "$d" "$w/tapkvm-client-$V-linux-$H" "$w/deb/DEBIAN" "$w/deb/usr/bin" "$w/deb/usr/share/doc/tapkvm-server"
+  printf '#!/bin/sh\necho "tapkvm-client %s"\n' "$cv" > "$w/tapkvm-client-$V-linux-$H/tapkvm-client"
+  printf '#!/bin/sh\necho "tapkvm-server %s"\n' "$V" > "$w/deb/usr/bin/tapkvm-server"
+  chmod 755 "$w/tapkvm-client-$V-linux-$H/tapkvm-client" "$w/deb/usr/bin/tapkvm-server"
+  for x in LICENSE THIRD_PARTY_NOTICES.md; do echo x > "$w/tapkvm-client-$V-linux-$H/$x"; echo x > "$w/deb/usr/share/doc/tapkvm-server/$x"; done
+  tar -czf "$d/tapkvm-client-$V-linux-$H.tar.gz" -C "$w" "tapkvm-client-$V-linux-$H"
+  printf 'Package: tapkvm-server\nVersion: %s\nArchitecture: %s\nMaintainer: t <t@example.invalid>\nDescription: t\n' "$V" "$DA" > "$w/deb/DEBIAN/control"
+  dpkg-deb --root-owner-group -b "$w/deb" "$d/tapkvm-server_${V}_$DA.deb" >/dev/null
+  printf '{"version":"%s"}\n' "$V" > "$d/RELEASE.json"
+}
+if command -v dpkg-deb >/dev/null; then
+  mkrel "$T/h-good" "$V"
+  out=$(scripts/lib/check-versions.sh --release "$T/h-good" 2>&1) || fail "h) a release whose programs say $V failed: $out"
+  mkrel "$T/h-bad" 0.0.1
+  out=$(scripts/lib/check-versions.sh --release "$T/h-bad" 2>&1) && fail "h) a client that says 0.0.1 passed: $out"
+  grep -q "tapkvm-client-$V-linux-$H.tar.gz.*says 0.0.1" <<<"$out" || fail "h) the release's own client is not what was checked: $out"
+  ok
+fi
+
 echo "release script tests: $n passed"

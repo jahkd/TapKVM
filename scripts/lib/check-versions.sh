@@ -43,15 +43,26 @@ fi
 if [ "${1:-}" = "--release" ]; then
   D="${2:?usage: --release DIR}"
   [ -d "$D" ] || { echo "$D: no such folder" >&2; exit 1; }
-  # Binaries this machine can run.
-  host=linux-$(uname -m)   # dist/prod/bin/<platform> (scripts/lib/dist.sh)
-  for b in tapkvm-server tapkvm-client tapkvm-client-compat; do   # D153: both Linux clients
-    f="dist/prod/bin/$host/$b"
-    if [ -x "$f" ]; then
-      got=$("$f" --version 2>/dev/null | awk '{print $NF}')
-      if [ "$got" = "$V" ]; then ok; else bad "$f --version says $got"; fi
-    fi
+  # The release's own programs this machine can run (D160: GitHub builds the
+  # release, so this PC's dist/prod builds are not what ships): both Linux
+  # clients (D153) from their tarballs, the server from its .deb.
+  H=$(uname -m); case "$H" in x86_64) DA=amd64 ;; aarch64) DA=arm64 ;; *) DA=$H ;; esac
+  W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+  runs() {   # runs ARCHIVE PROGRAM
+    local got; got=$("$2" --version 2>/dev/null | awk '{print $NF}')
+    if [ "$got" = "$V" ]; then ok; else bad "$(basename "$1"): ${2##*/} --version says ${got:-nothing}"; fi
+  }
+  for t in "$D/tapkvm-client-$V-linux-$H.tar.gz" "$D/tapkvm-client-$V-linux-$H-compat.tar.gz"; do
+    [ -e "$t" ] || continue
+    rm -rf "$W/x"; mkdir -p "$W/x"; tar -xzf "$t" -C "$W/x"
+    f=$(find "$W/x" -type f -name 'tapkvm-client*' -perm -u+x | head -1)
+    if [ -n "$f" ]; then runs "$t" "$f"; else bad "$(basename "$t"): no tapkvm-client in it"; fi
   done
+  t="$D/tapkvm-server_${V}_$DA.deb"
+  if [ -e "$t" ] && command -v dpkg-deb >/dev/null; then
+    rm -rf "$W/x"; dpkg-deb -x "$t" "$W/x"
+    if [ -x "$W/x/usr/bin/tapkvm-server" ]; then runs "$t" "$W/x/usr/bin/tapkvm-server"; else bad "$(basename "$t"): no usr/bin/tapkvm-server"; fi
+  fi
   for f in "$D"/*.deb; do
     [ -e "$f" ] || continue
     if command -v dpkg-deb >/dev/null; then

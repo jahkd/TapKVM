@@ -109,16 +109,23 @@ dist_check() {
     fi
   done
   # A release folder holds only what it publishes: every file in its signed
-  # SHA256SUMS, and the list and its signature.
+  # SHA256SUMS, and the list and its signature. A release GitHub built (D160)
+  # also has SHA256SUMS-desktop (Windows, macOS, Android), signed the same way.
   for r in dist/release/*/; do
     [ -d "$r" ] || continue
     r=${r%/}
     if [ ! -f "$r/SHA256SUMS" ] || [ ! -f "$r/SHA256SUMS.sig" ]; then echo "dist: $r has no signed SHA256SUMS"; bad=1; continue; fi
+    local lists="$r/SHA256SUMS"
+    if [ -f "$r/SHA256SUMS-desktop" ]; then
+      [ -f "$r/SHA256SUMS-desktop.sig" ] || { echo "dist: $r/SHA256SUMS-desktop has no signature"; bad=1; }
+      lists="$lists $r/SHA256SUMS-desktop"
+    fi
     for f in "$r"/* "$r"/.[!.]*; do
       [ -e "$f" ] || continue
       name=${f##*/}
-      case "$name" in SHA256SUMS | SHA256SUMS.sig) continue ;; esac
-      awk '{sub(/^\*/, "", $2); print $2}' "$r/SHA256SUMS" | grep -qxF "$name" || { echo "dist: $f is not in $r/SHA256SUMS (not part of the release)"; bad=1; }
+      case "$name" in SHA256SUMS | SHA256SUMS.sig | SHA256SUMS-desktop | SHA256SUMS-desktop.sig) continue ;; esac
+      # shellcheck disable=SC2086 # lists: one or two file names, no spaces
+      awk '{sub(/^\*/, "", $2); print $2}' $lists | grep -qxF "$name" || { echo "dist: $f is not in $r/SHA256SUMS (not part of the release)"; bad=1; }
     done
   done
   return "$bad"

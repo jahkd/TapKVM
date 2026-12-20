@@ -66,6 +66,15 @@ expect "lists tapkvm-client, which is missing"; rm -r dist/prod/bin/linux-riscv6
 # A release folder: only its signed, listed files.
 : > dist/release/1.0.13/notes.txt; expect "dist/release/1.0.13/notes.txt is not in dist/release/1.0.13/SHA256SUMS"; rm dist/release/1.0.13/notes.txt; ok
 mkdir dist/release/1.0.12; : > dist/release/1.0.12/x.deb; expect "dist/release/1.0.12 has no signed SHA256SUMS"; rm -r dist/release/1.0.12; ok
+# A release GitHub built (D160) has a second signed list, SHA256SUMS-desktop,
+# for the Windows, macOS and Android files (the 1.0.18 draft, downloaded,
+# failed this check). Files on it belong; one on neither list still does not.
+r=dist/release/1.0.13
+echo apk > "$r/tapkvm-android-1.0.13.apk"; (cd "$r" && sha256sum tapkvm-android-1.0.13.apk > SHA256SUMS-desktop && echo sig > SHA256SUMS-desktop.sig)
+out=$(dist_check 1.0.14) || fail "a release with SHA256SUMS-desktop fails: $out"; ok
+: > "$r/stray.apk"; expect "$r/stray.apk is not in $r/SHA256SUMS"; rm "$r/stray.apk"
+rm "$r/SHA256SUMS-desktop.sig"; expect "$r/SHA256SUMS-desktop has no signature"
+rm "$r/tapkvm-android-1.0.13.apk" "$r/SHA256SUMS-desktop"; ok
 out=$(dist_check 1.0.14) || fail "clean again: $out"
 
 # The real project's scripts use the layout: no script writes or reads the old folders
@@ -120,7 +129,7 @@ grep -q 'tapkvm-client-compat' scripts/package.sh || fail "package.sh makes no t
 grep -q 'tapkvm-client-compat' scripts/release.sh || fail "release.sh ships no compat tarball"
 # shellcheck disable=SC2016  # the pattern matches a literal $ in the script
 grep -q '"$P/linux-armv7/tapkvm-client-compat"; do' scripts/release.sh || fail "release.sh does not need the compat clients in a whole release"
-grep -q 'tapkvm-client tapkvm-client-compat' scripts/lib/check-versions.sh || fail "check-versions.sh does not check the compat client's version"
+grep -qF -- "-linux-\$H-compat.tar.gz" scripts/lib/check-versions.sh || fail "check-versions.sh does not check the compat client's version"
 got=$(plan pi-3); [ "$got" = "client aarch64-unknown-linux-gnu client armv7-unknown-linux-gnueabihf target aarch64-unknown-linux-musl target armv7-unknown-linux-musleabihf " ] \
   || fail "pi-3: the plan is unchanged by the second build (it is part of each client job), got: $got"; ok
 echo "dist layout: $n checks passed"
