@@ -272,6 +272,8 @@ enum Sheet {
     PictureSize,
     /// Remove a kept box (asks first).
     Remove,
+    /// Edit a kept box: its name, its internet address (its tunnel), or remove it.
+    Tunnel,
     Keys,
     Text,
     Trust,
@@ -403,6 +405,13 @@ pub struct Mock {
     pub checker: crate::status::Checker,
     /// The box the Remove sheet is about.
     removing: Option<usize>,
+    /// The box whose internet address is being set, what is typed, and why it was refused.
+    tunnel_for: Option<usize>,
+    tunnel_text: String,
+    tunnel_err: Option<&'static str>,
+    /// The name being edited, and whether the box has an internet address saved (never shown).
+    edit_name: String,
+    tunnel_saved: bool,
     saved: Vec<crate::store::Saved>,
 }
 
@@ -526,6 +535,11 @@ impl Mock {
             store: None,
             checker: Default::default(),
             removing: None,
+            tunnel_for: None,
+            tunnel_text: String::new(),
+            tunnel_err: None,
+            edit_name: String::new(),
+            tunnel_saved: false,
             saved: Vec::new(),
             pairing: None,
         }
@@ -973,6 +987,8 @@ impl Mock {
                 for i in 0..self.boxes.len() {
                     cells[i % cols].push(i);
                 }
+                let tunnels: Vec<Option<String>> =
+                    self.boxes.iter().map(|b| self.saved.iter().find(|x| same_box(&x.addr, &b.1)).and_then(|x| x.tunnel.clone())).collect();
                 let boxes = &mut self.boxes;
                 let screen = &mut self.screen;
                 let real_idx = self.real.as_ref().map(|r| r.idx);
@@ -981,8 +997,8 @@ impl Mock {
                 let samples = self.samples;
                 let mut open_req: Option<usize> = None;
                 let open = &mut open_req;
-                let mut remove_req: Option<usize> = None;
-                let remove = &mut remove_req;
+                let mut tunnel_req: Option<usize> = None;
+                let tunnel_tap = &mut tunnel_req;
                 ui.columns(cols, |colui| {
                     for (c, ids) in cells.iter().enumerate() {
                         let ui = &mut colui[c];
@@ -1018,8 +1034,8 @@ impl Mock {
                                         }
                                         if samples {
                                             ui.add_sized([w, TOUCH], touch_theme::outlined(p, "Settings"));
-                                        } else if ui.add_sized([w, TOUCH], touch_theme::outlined(p, "Remove")).clicked() {
-                                            *remove = Some(i);
+                                        } else if ui.add_sized([w, TOUCH], touch_theme::outlined(p, "Edit")).clicked() {
+                                            *tunnel_tap = Some(i);
                                         }
                                     });
                                 });
@@ -1122,9 +1138,13 @@ impl Mock {
                     side(ui, 1);
                 }
                 drop(side);
-                if let Some(i) = remove_req {
-                    self.removing = Some(i);
-                    self.open(Sheet::Remove);
+                if let Some(i) = tunnel_req {
+                    self.tunnel_for = Some(i);
+                    self.tunnel_text.clear();
+                    self.tunnel_err = None;
+                    self.edit_name = self.boxes[i].0.clone();
+                    self.tunnel_saved = tunnels.get(i).cloned().flatten().is_some();
+                    self.open(Sheet::Tunnel);
                 }
                 if let Some(i) = open_req {
                     self.open_saved(i);
@@ -1768,6 +1788,7 @@ impl Mock {
                             Sheet::Scan => self.scanner(ui, p),
                             Sheet::Pair => self.pair_ui(ui, p, now),
                             Sheet::Remove => self.remove_ui(ui, p),
+                            Sheet::Tunnel => self.tunnel_ui(ui, p, now),
                         });
                     });
             });
@@ -1784,6 +1805,74 @@ impl Mock {
         self.sheet_h = h;
         if t < 1.0 || moved {
             ctx.request_repaint();
+        }
+    }
+
+    /// Edit a kept box, as the desktop's Server settings: its name, its internet address
+    /// (the tunnel's host name, D159, for when the box does not answer on this network;
+    /// private, so never shown: empty keeps the saved one), and Remove.
+    fn tunnel_ui(&mut self, ui: &mut egui::Ui, p: &Palette, now: f64) {
+        let Some(i) = self.tunnel_for.filter(|&i| i < self.boxes.len()) else {
+            self.sheet = None;
+            return;
+        };
+        ui.label(RichText::new(format!("Edit {}", self.boxes[i].0)).text_style(touch_theme::title()).color(p.on_surface));
+        ui.label(RichText::new("Name").color(p.on_surface_variant));
+        touch_field(
+            ui,
+            egui::TextEdit::singleline(&mut self.edit_name)
+                .char_limit(64)
+                .desired_width(f32::INFINITY)
+                .min_size(Vec2::new(0.0, TOUCH))
+                .margin(egui::Margin::symmetric(14, 14)),
+        );
+        ui.label(RichText::new("Internet address").color(p.on_surface_variant));
+        ui.label(
+            RichText::new(
+                "Only for using the box away from home through its Cloudflare tunnel: the host name from its admin page \
+                 (Settings, Network, Remote access). The app tries this network first and uses it only when the box does not answer.",
+            )
+            .text_style(TextStyle::Small)
+            .color(p.on_surface_variant),
+        );
+        let hint = if self.tunnel_saved { "Saved; type a new one to replace it" } else { "Optional, e.g. kvm.example.com" };
+        secret_field(ui, p, &mut self.tunnel_text, hint, &mut self.show_secret);
+        if let Some(e) = self.tunnel_err {
+            ui.label(RichText::new(e).color(p.error));
+        }
+        ui.horizontal(|ui| {
+            if ui.add(touch_theme::primary(p, "Save")).clicked() {
+                let name = self.edit_name.trim().to_string();
+                match tapkvm_reach::tunnel_host(&self.tunnel_text) {
+                    _ if name.is_empty() => self.tunnel_err = Some("Give the box a name."),
+                    Err(e) => self.tunnel_err = Some(e),
+                    Ok(t) => {
+                        let addr = self.boxes[i].1.clone();
+                        self.boxes[i].0 = name.clone();
+                        if let Some(b) = self.saved.iter_mut().find(|b| same_box(&b.addr, &addr)) {
+                            b.name = name.clone();
+                            if t.is_some() {
+                                b.tunnel = t.clone();
+                            }
+                        }
+                        self.persist();
+                        if let (Some(r), Some(_)) = (self.real.as_mut().filter(|r| r.idx == i), &t) {
+                            r.tunnel = t;
+                        }
+                        self.checker.refresh();
+                        self.sheet = None;
+                        self.say(format!("Saved {name}"), now);
+                    }
+                }
+            }
+            if ui.add(touch_theme::outlined(p, "Cancel")).clicked() {
+                self.sheet = None;
+            }
+        });
+        ui.add_space(12.0);
+        if ui.add(touch_theme::outlined(p, "Remove this box")).clicked() {
+            self.removing = Some(i);
+            self.open(Sheet::Remove);
         }
     }
 

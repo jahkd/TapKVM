@@ -40,5 +40,36 @@ pub fn tunnel_url(host: &str) -> Option<String> {
     ok.then(|| format!("wss://{h}{}", E2E_PATH))
 }
 
+/// A tunnel hostname as a person types it into a client (the box's *Internet
+/// address*): empty is none, a plain hostname (with or without `https://` and a path)
+/// is kept in lower case, anything else is refused with a reason to show.
+pub fn tunnel_host(typed: &str) -> Result<Option<String>, &'static str> {
+    let t = typed.trim();
+    if t.is_empty() {
+        return Ok(None);
+    }
+    match tunnel_url(t) {
+        Some(url) => Ok(Some(url.trim_start_matches("wss://").trim_end_matches(E2E_PATH).to_string())),
+        None => Err("The internet address is the tunnel's host name, like kvm.example.com."),
+    }
+}
+
+#[cfg(test)]
+mod host_tests {
+    use super::*;
+
+    /// What a person might paste from the box's Remote access card, and what is kept.
+    #[test]
+    fn a_typed_tunnel_host_is_kept_plain_or_refused() {
+        assert_eq!(tunnel_host(""), Ok(None));
+        assert_eq!(tunnel_host("   "), Ok(None));
+        assert_eq!(tunnel_host("kvm.example.com"), Ok(Some("kvm.example.com".into())));
+        assert_eq!(tunnel_host(" https://KVM.Example.com/e2e "), Ok(Some("kvm.example.com".into())));
+        for bad in ["kvm", "kvm.example.com:8443", "10.0.0.1:443", "user@kvm.example.com", "-x.example.com"] {
+            assert!(tunnel_host(bad).is_err(), "{bad:?}");
+        }
+    }
+}
+
 #[cfg(all(test, feature = "client"))]
 mod testkit;

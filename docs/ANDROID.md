@@ -33,8 +33,9 @@ Works, tested on the Android 13 emulator against a real Pi Zero W box:
   re-checks the saved boxes at once.
 - **Remote access (D159):** on the box's own network the stream asks the box
   for its tunnel and saves it with the box, so the app reaches the box from
-  elsewhere after that; open each box once at home after turning remote
-  access on.
+  elsewhere after that. It can also be typed in under *Edit* on the box's card
+  (with the name and *Remove this box*); it is never shown again once saved.
+  Optional: a box without one works on this network as before.
 - **Typing (D162):** *Keyboard* opens a typing field above the keys; what is
   typed goes to the source as it is typed, with Enter and Backspace, and the
   special keys (Esc, Tab, arrows, with Ctrl/Alt/Shift/Win held for the next

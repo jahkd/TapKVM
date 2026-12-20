@@ -1262,17 +1262,16 @@ fn a_box_can_be_removed() {
     let mut ph = Phone::new(412.0, 915.0);
     let v = ph.settle(&mut m);
     assert!(!shows(&v, "Settings"), "no button that does nothing: {:?}", texts(&v));
-    ph.tap(&mut m, "Remove");
+    ph.tap(&mut m, "Edit");
+    ph.tap(&mut m, "Remove this box");
     assert_eq!(m.sheet, Some(Sheet::Remove), "asks first");
     let v = ph.settle(&mut m);
     assert!(v.iter().any(|t| t.text.contains("stays listed on the box")), "{:?}", texts(&v));
     ph.tap(&mut m, "Cancel");
     assert_eq!(m.boxes.len(), 1, "Cancel keeps it");
+    ph.tap(&mut m, "Edit");
+    ph.tap(&mut m, "Remove this box");
     ph.tap(&mut m, "Remove");
-    let v = ph.settle(&mut m);
-    // The sheet's button is the last "Remove" drawn.
-    let at = v.iter().rev().find(|t| t.text == "Remove" && t.visible()).map(|t| t.rect.center()).unwrap();
-    ph.tap_at(&mut m, at);
     assert!(m.boxes.is_empty() && m.saved.is_empty(), "{:?}", m.boxes);
     let text = std::fs::read_to_string(&path).unwrap();
     assert!(!text.contains("10.0.0.5") && !text.contains("token_sealed"), "gone from the file: {text}");
@@ -1461,4 +1460,49 @@ fn pulling_the_list_down_refreshes_it() {
     let seen = drag(&mut ph, &mut m, Pos2::new(200.0, 300.0), 200.0);
     assert!(shows(&seen, "Release to refresh"), "{:?}", texts(&seen));
     assert!(m.checker.kicked() && m.nearby.kicked(), "a long pull refreshes both");
+}
+
+/// Edit a box: the internet address (for away from home) is typed in there; a name that
+/// is not a host name is refused, and the host name is never shown again.
+#[test]
+fn a_box_internet_address_can_be_set_by_hand() {
+    let dir = std::env::temp_dir().join(format!("tapkvm-tunnel-hand-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("boxes.json");
+    let b = crate::store::Saved {
+        name: "Pi".into(),
+        addr: "10.0.0.9:443".into(),
+        fp: "ab".repeat(32),
+        token: Some("tok".into()),
+        tunnel: None,
+    };
+    crate::store::save(&path, &[b], &crate::store::TestSealer).unwrap();
+    let mut m = Mock::real(vec![]).with_store(path.clone(), Box::new(crate::store::TestSealer));
+    let mut ph = Phone::new(412.0, 915.0);
+    let v = ph.settle(&mut m);
+    assert!(!v.iter().any(|t| t.text.to_lowercase().contains("internet")), "the list says nothing of it: {:?}", texts(&v));
+    ph.tap(&mut m, "Edit");
+    assert_eq!(m.sheet, Some(Sheet::Tunnel));
+    ph.tap(&mut m, "Show");
+    ph.tap(&mut m, "Optional, e.g. kvm.example.com");
+    ph.frame(&mut m, vec![egui::Event::Text("kvm".into())]);
+    let v = ph.tap(&mut m, "Save");
+    assert!(v.iter().any(|t| t.text.contains("host name")), "refused: {:?}", texts(&v));
+    assert_eq!(crate::store::load(&path, &crate::store::TestSealer)[0].tunnel, None);
+    ph.tap(&mut m, "kvm");
+    ph.key(&mut m, egui::Key::End);
+    ph.frame(&mut m, vec![egui::Event::Text(".example.com".into())]);
+    ph.tap(&mut m, "Save");
+    assert_eq!(m.sheet, None, "saved and closed");
+    assert_eq!(crate::store::load(&path, &crate::store::TestSealer)[0].tunnel.as_deref(), Some("kvm.example.com"));
+    let v = ph.settle(&mut m);
+    assert!(!v.iter().any(|t| t.text.contains("example.com")), "no host name on the list: {:?}", texts(&v));
+    // Edit again: the saved one is not shown, and Save with the field empty keeps it.
+    ph.tap(&mut m, "Edit");
+    let v = ph.tap(&mut m, "Show");
+    assert!(shows(&v, "Saved; type a new one to replace it") && !v.iter().any(|t| t.text.contains("kvm.example.com")), "{:?}", texts(&v));
+    ph.tap(&mut m, "Save");
+    assert_eq!(crate::store::load(&path, &crate::store::TestSealer)[0].tunnel.as_deref(), Some("kvm.example.com"), "kept");
+    let _ = std::fs::remove_dir_all(&dir);
 }

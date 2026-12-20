@@ -1192,3 +1192,35 @@ fn the_shortcut_tests_hold_on_a_mac_and_on_a_pc() {
         });
     }
 }
+
+/// A box's internet address (its tunnel, D159) is set by hand in Server settings, for a
+/// box this computer never reached at home: saved with the box; not a host name is refused.
+#[test]
+fn a_servers_internet_address_is_set_by_hand() {
+    let mut a = listing();
+    let mut w = Win::new();
+    let address = a.cfg.servers[0].address.clone();
+    a.cfg.servers[0].tunnel = None;
+    a.open_server_settings(&address);
+    w.click(&mut a, "Show");
+    let p = w.click(&mut a, "kvm.example.com (remote access, optional)");
+    assert!(p.has("Internet address"), "{}", p.all());
+    w.type_text(&mut a, "kvm");
+    w.click(&mut a, "Save");
+    assert!(matches!(&a.dialog, Some(Dialog::Server { error: Some(e), .. }) if e.contains("host name")), "refused");
+    assert_eq!(a.cfg.servers[0].tunnel, None);
+    w.click(&mut a, "kvm"); // what was typed is still there
+    w.key(&mut a, egui::Key::End, egui::Modifiers::NONE);
+    w.type_text(&mut a, ".example.com");
+    w.click(&mut a, "Save");
+    assert!(a.dialog.is_none(), "saved");
+    assert_eq!(a.cfg.servers[0].tunnel.as_deref(), Some("kvm.example.com"));
+    assert_eq!(ClientConfig::load().unwrap().servers[0].tunnel.as_deref(), Some("kvm.example.com"), "on disk");
+    // Private: never shown again, and an empty field keeps it.
+    a.open_server_settings(&address);
+    w.click(&mut a, "Show");
+    let p = w.frames(&mut a, 2);
+    assert!(!p.all().contains("kvm.example.com") && p.has("Saved; type a new one to replace it"), "{}", p.all());
+    w.click(&mut a, "Save");
+    assert_eq!(a.cfg.servers[0].tunnel.as_deref(), Some("kvm.example.com"), "kept");
+}

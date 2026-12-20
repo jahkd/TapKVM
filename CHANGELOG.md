@@ -27,6 +27,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ### Added
 
+- **A box's internet address by hand (all apps):** Android (*Edit* on the box's card, which also renames and removes it) and the Windows, macOS and Linux client (Server settings) take the tunnel's host name typed in, for a box the app has not reached at home since remote access was turned on. Optional: a box without one works on the private network as before. The host name is private and never shown once saved (an empty field keeps it); connection details no longer print it. The pinned certificate still decides; a name that is not a host name is refused.
 - **Android: pull down to refresh** the list of boxes: it looks for boxes on the network and checks the saved ones again at once.
 - **Android: Show and Hide** beside password fields (sign-in, Type text). The keyboard is told it is a password either way, so it does not learn it.
 - **Code scanning before a push:** `scripts/fetch-codeql.sh` installs the CodeQL CLI that CI uses, and `scripts/check.sh --codeql` (run by the pre-push hook once it is installed) runs the same Rust, JavaScript and workflow queries; results accepted on GitHub are listed with their reasons in `.codeql-accepted`.

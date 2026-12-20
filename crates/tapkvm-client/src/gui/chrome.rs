@@ -139,6 +139,23 @@ impl TapKvmApp {
         }
     }
 
+    /// Save a box's internet address as typed (D159); `false` when it is not a host name.
+    /// Empty keeps the saved one (it is never shown, so it cannot be edited in place).
+    pub(super) fn save_tunnel(&mut self, address: &str, typed: &str) -> bool {
+        let Ok(t) = tapkvm_reach::tunnel_host(typed) else { return false };
+        if t.is_none() {
+            return true;
+        }
+        let hp = crate::config::normalize_address(address);
+        if let Some(cur) = self.current.as_mut().filter(|c| c.host_port() == hp) {
+            cur.tunnel = t.clone();
+        }
+        if self.cfg.set_tunnel(&hp, t) {
+            self.save_cfg();
+        }
+        true
+    }
+
     /// Open a server's settings.
     pub(super) fn open_server_settings(&mut self, address: &str) {
         let hp = crate::config::normalize_address(address);

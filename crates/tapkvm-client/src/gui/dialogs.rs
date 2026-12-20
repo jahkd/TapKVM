@@ -64,6 +64,8 @@ enum Outcome {
         address: String,
         name: String,
         profile: Profile,
+        /// The internet address as typed (D159); checked when saved.
+        tunnel: String,
     },
     Type(String),
     Open(Dialog),
@@ -186,7 +188,14 @@ impl TapKvmApp {
                 self.save_cfg();
                 super::apply_prefs(ctx, &self.cfg.app);
             }
-            Outcome::SaveServer { address, name, profile } => self.save_server(&address, &name, profile),
+            Outcome::SaveServer { address, name, profile, tunnel } => {
+                if self.save_tunnel(&address, &tunnel) {
+                    self.save_server(&address, &name, profile);
+                } else {
+                    let error = tapkvm_reach::tunnel_host(&tunnel).err().map(str::to_string);
+                    self.dialog = Some(Dialog::Server { address, name, draft: profile, error, tab: 0 });
+                }
+            }
             Outcome::Restart => self.restart(ctx),
             Outcome::Kiosk(on, server, d) => {
                 self.dialog = Some(d);
@@ -263,9 +272,6 @@ impl TapKvmApp {
                     "Route",
                     if s.conn.tunnel { "over the internet, through the box's tunnel (encrypted end to end)" } else { "this network" },
                 );
-            }
-            if let Some(t) = &server.tunnel {
-                row(ui, "Tunnel", egui::RichText::new(t.as_str()).monospace());
             }
             ui.label("Certificate");
             ui.horizontal(|ui| {
@@ -439,6 +445,11 @@ impl TapKvmApp {
     ) -> Outcome {
         ui.heading("Server settings");
         let entry = self.cfg.servers.iter().find(|s| s.host_port() == crate::config::normalize_address(&address)).cloned();
+        // What is typed for the internet address lives with the dialog's window until saved.
+        let tunnel_id = egui::Id::NULL.with(("tapkvm-server-tunnel", address.clone()));
+        let mut tunnel: String = ui.data(|d| d.get_temp::<String>(tunnel_id)).unwrap_or_default();
+        // The saved one is private and never shown; empty keeps it.
+        let saved_tunnel = entry.as_ref().is_some_and(|e| e.tunnel.is_some());
         let mut next = None;
         if let Some(e) = &error {
             ui.colored_label(egui::Color32::LIGHT_RED, e);
@@ -459,6 +470,25 @@ impl TapKvmApp {
                 ui.add(egui::TextEdit::singleline(&mut name).char_limit(64));
                 ui.end_row();
                 row(ui, "Address", egui::RichText::new(&address).monospace());
+                if entry.is_some() {
+                    ui.label("Internet address");
+                    // Private: hidden like a password until Show is ticked.
+                    let shown_id = tunnel_id.with("shown");
+                    let mut shown = ui.data(|d| d.get_temp::<bool>(shown_id)).unwrap_or(false);
+                    ui.horizontal(|ui| {
+                        ui.add(
+                            egui::TextEdit::singleline(&mut tunnel)
+                                .password(!shown)
+                                .hint_text(if saved_tunnel { "Saved; type a new one to replace it" } else { "kvm.example.com (remote access, optional)" })
+                                .desired_width(320.0),
+                        )
+                        .on_hover_text("The host name of the box's Cloudflare tunnel, from its admin page (Settings → Network → Remote access). Used when the box does not answer on this network; learned by itself once connected at home.");
+                        if ui.checkbox(&mut shown, "Show").changed() {
+                            ui.data_mut(|d| d.insert_temp(shown_id, shown));
+                        }
+                    });
+                    ui.end_row();
+                }
                 if let Some(e) = &entry {
                     row(ui, "Signed in as", e.username.as_str());
                     row(ui, "Certificate", egui::RichText::new(tls::pretty(&e.fingerprint)).monospace().small());
@@ -563,10 +593,19 @@ impl TapKvmApp {
         if let Some(d) = next {
             return Outcome::Open(d);
         }
-        match buttons(ui, "Save", Some("Cancel")) {
-            (true, _) => Outcome::SaveServer { address, name, profile: draft },
+        let out = match buttons(ui, "Save", Some("Cancel")) {
+            (true, _) => Outcome::SaveServer { address, name, profile: draft, tunnel: tunnel.clone() },
             (_, true) => Outcome::Close,
             _ => Outcome::Keep(Dialog::Server { address, name, draft, error, tab }),
+        };
+        // Kept while the dialog stays open (or comes back with a reason); dropped otherwise.
+        match &out {
+            Outcome::SaveServer { .. } if tapkvm_reach::tunnel_host(&tunnel).is_ok() => ui.data_mut(|d| d.remove::<String>(tunnel_id)),
+            Outcome::Keep(_) | Outcome::SaveServer { .. } => ui.data_mut(|d| {
+                d.insert_temp(tunnel_id, tunnel);
+            }),
+            _ => ui.data_mut(|d| d.remove::<String>(tunnel_id)),
         }
+        out
     }
 }

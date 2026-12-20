@@ -4,7 +4,7 @@ The apps (Windows, macOS, Linux, the Pi kiosk, Android) can reach the box from a
 
 The apps try the box's private address first. When it does not answer within 2 seconds they check that the tunnel reaches the box (its own pinned certificate must answer through it, within 8 seconds) and only then use it; a tunnel that is down or leads elsewhere is not used. While on the tunnel they check the private address again in the background and move back as soon as it answers twice in a row.
 
-An app learns the tunnel's hostname from the box itself, on the private network: add or pair the box at home once after turning remote access on (an app already paired learns it the next time it connects there).
+An app learns the tunnel's hostname from the box itself, on the private network: add or pair the box at home once after turning remote access on (an app already paired learns it the next time it connects there). Away from home, type it in instead: the box's *Internet address* (Android: *Edit* on the box's card; Windows, macOS and Linux: File → Server settings, the Server page). It is optional: a box without one works on the private network as before. The apps treat it as private and never show it again once saved; an empty field keeps it. A wrong name is harmless: the app only accepts the box's own pinned certificate through it.
 
 **Status:** in place on the box (the tunnel listener, cloudflared, the admin page's *Remote access* section) and in the apps (Windows, macOS, Linux, the Pi kiosk, Android). Tested end to end with a stand-in for Cloudflare; the first run over a real Cloudflare tunnel comes with the 1.0.18 release.
 
