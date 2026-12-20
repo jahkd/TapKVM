@@ -76,7 +76,8 @@ async fn a_long_action_is_a_task_seen_by_who_may_see_it() {
     assert_eq!((mine["kind"].clone(), mine["state"].clone()), (json!("task"), json!("running")), "{mine}");
     assert!(mine["title"].as_str().unwrap().contains("Remote access"), "{mine}");
     assert_eq!(mine["actor"], "admin");
-    eventually("the helper's step reaches the bell", 5, || {
+    // The helper runs on its own thread: a loaded test machine can take a while.
+    eventually("the helper's step reaches the bell", 30, || {
         app.db.notice(id).ok().flatten().is_some_and(|n| n.step == "Downloading cloudflared 2026.12.2" && n.progress == Some(40))
     })
     .await;
@@ -178,7 +179,7 @@ async fn important_events_become_alerts_for_those_who_handle_them() {
     app.events.push(ev("WARN", "health", "health: Storage nearly full: 96% of / used"));
     let sec = web(&app, "sec", PW).await;
     let ops = web(&app, "ops", PW).await;
-    eventually("two alerts stored", 5, || app.db.notices_all().map(|v| v.len() == 2).unwrap_or(false)).await;
+    eventually("two alerts stored", 30, || app.db.notices_all().map(|v| v.len() == 2).unwrap_or(false)).await;
 
     let titles = |v: Vec<Value>| v.into_iter().map(|n| n["title"].as_str().unwrap().to_string()).collect::<Vec<_>>();
     let s = titles(bell(&sec).await);

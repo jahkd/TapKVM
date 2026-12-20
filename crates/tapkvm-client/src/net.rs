@@ -967,11 +967,19 @@ mod server_tests {
         url
     }
 
-    /// Carry TCP from `at` to `to` (the box answering on its own address again).
-    async fn forward_tcp(at: &str, to: String) {
-        let l = tokio::net::TcpListener::bind(at).await.unwrap();
+    /// A private address held for the whole test (freeing a port and binding it again
+    /// later lets another test take it): connections are dropped, as from a box that is
+    /// not there, until the flag is set; then they are carried to `to`.
+    async fn gated_tcp(to: String) -> (String, Arc<std::sync::atomic::AtomicBool>) {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = l.local_addr().unwrap().to_string();
+        let open = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let is_open = open.clone();
         tokio::spawn(async move {
             while let Ok((mut a, _)) = l.accept().await {
+                if !is_open.load(std::sync::atomic::Ordering::SeqCst) {
+                    continue;
+                }
                 let to = to.clone();
                 tokio::spawn(async move {
                     if let Ok(mut b) = tokio::net::TcpStream::connect(&to).await {
@@ -980,6 +988,7 @@ mod server_tests {
                 });
             }
         });
+        (at, open)
     }
 
     /// The box does not answer on its own address: the stream goes through its tunnel,
@@ -1002,9 +1011,7 @@ mod server_tests {
                 fake::until_closed(ws);
             })
         });
-        let free = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let gone = free.local_addr().unwrap().to_string();
-        drop(free);
+        let (gone, back) = gated_tcp(s.addr.clone()).await;
         let mut e = entry(&s);
         e.address = gone.clone();
         e.profile.allow_unencrypted_video = true; // never used through the tunnel
@@ -1014,7 +1021,7 @@ mod server_tests {
         let c = r.until("connected", |e| matches!(e, StreamEvent::Connected { .. })).await;
         assert!(matches!(c, StreamEvent::Connected { tunnel: true, encrypted: true, .. }), "{c:?}");
         // The box's own address answers again.
-        forward_tcp(&gone, s.addr.clone()).await;
+        back.store(true, std::sync::atomic::Ordering::SeqCst);
         let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
         loop {
             let ev = tokio::time::timeout_at(deadline, r.ev.recv()).await.expect("moved back within 20 s").unwrap();

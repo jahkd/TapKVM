@@ -21,9 +21,20 @@ async fn private_first_tunnel_then_back() {
     register_with_url(&lan, &url, &c.fp);
     assert_eq!(address(&lan).await, (lan.clone(), Way::Private));
     // A private address that does not answer: the tunnel, and the box answers through it.
-    let free = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let gone = free.local_addr().unwrap().to_string();
-    drop(free);
+    // The port stays held the whole test (freeing it and binding it again later lets
+    // another test take it): connections are dropped until the box "comes back".
+    let held = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let gone = held.local_addr().unwrap().to_string();
+    let open = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let acc = acceptor(&c);
+    let is_open = open.clone();
+    tokio::spawn(async move {
+        while let Ok((s, _)) = held.accept().await {
+            if is_open.load(std::sync::atomic::Ordering::SeqCst) {
+                tokio::spawn(answer(acc.clone(), s));
+            }
+        }
+    });
     register_with_url(&gone, &url, &c.fp);
     let (a, way) = address(&gone).await;
     assert_eq!(way, Way::Tunnel);
@@ -31,13 +42,7 @@ async fn private_first_tunnel_then_back() {
     assert_eq!(ask(&a, &c.fp, "via tunnel").await.unwrap(), "box got: via tunnel\n");
     assert_eq!(address(&gone).await, (a.clone(), Way::Tunnel), "the same forwarder while on the tunnel");
     // The box comes back on its private address: wait_for_private returns, private again.
-    let back = tokio::net::TcpListener::bind(&gone).await.unwrap();
-    let acc = acceptor(&c);
-    tokio::spawn(async move {
-        while let Ok((s, _)) = back.accept().await {
-            tokio::spawn(answer(acc.clone(), s));
-        }
-    });
+    open.store(true, std::sync::atomic::Ordering::SeqCst);
     tokio::time::timeout(std::time::Duration::from_secs(10), wait_for_private(&gone)).await.expect("moved back within 10 s");
     assert_eq!(current(&gone), Some(Way::Private));
     assert_eq!(address(&gone).await, (gone.clone(), Way::Private));
