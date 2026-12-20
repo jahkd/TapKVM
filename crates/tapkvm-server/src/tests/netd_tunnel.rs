@@ -247,3 +247,43 @@ async fn on_and_off() {
     assert!(s.ran("systemctl disable --now tapkvm-tunnel.service"));
     assert_eq!(installed(&root).as_bytes(), new.as_slice(), "cloudflared stays for next time");
 }
+
+/// Two requests at once (the admin page's button clicked again while the first
+/// download ran, 1.0.18 on the Pi Zero W): both used one work folder, each
+/// deleted it under the other, and both failed with "No such file or directory
+/// (os error 2)". They now run one after the other: the first installs, the
+/// second finds it current.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn two_installs_at_once_do_not_break_each_other() {
+    let new = bin("2026.12.2");
+    let rel = release("2026.12.2", &new, None).to_string();
+    let served = new.clone();
+    let s = Script::new()
+        .on_fn("curl", move |a| {
+            let out = a.iter().position(|x| *x == "-o").map(|i| a[i + 1]).unwrap();
+            let url = *a.last().unwrap();
+            let body: Vec<u8> = if url == LATEST {
+                rel.clone().into_bytes()
+            } else {
+                // A download that takes a while, as on the Pi's Wi-Fi.
+                std::thread::sleep(std::time::Duration::from_millis(400));
+                served.clone()
+            };
+            std::fs::write(out, body).map(|_| String::new()).map_err(|e| e.to_string())
+        })
+        .on("systemctl is-active", Err("inactive"))
+        .on("journalctl", Ok(""))
+        .on("systemctl", Ok(""));
+    let (mut f, s, root) = machine("tunnel-twice", s);
+    f.runner = Arc::new(Machine { root: root.clone(), script: s.clone() });
+    let a = tokio::spawn(crate::netd_tools::host::with(f.clone(), update(false)));
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    let b = tokio::spawn(crate::netd_tools::host::with(f, update(false)));
+    let (a, b) = (a.await.unwrap(), b.await.unwrap());
+    assert!(a.is_ok(), "first: {a:?}");
+    assert!(b.is_ok(), "second: {b:?}");
+    assert_eq!(installed(&root).as_bytes(), new.as_slice());
+    let msgs = [a.unwrap()["message"].as_str().unwrap().to_string(), b.unwrap()["message"].as_str().unwrap().to_string()];
+    assert!(msgs.iter().any(|m| m.contains("installed (was none)")), "{msgs:?}");
+    assert!(msgs.iter().any(|m| m.contains("is the newest release")), "the second waits and finds it current: {msgs:?}");
+}

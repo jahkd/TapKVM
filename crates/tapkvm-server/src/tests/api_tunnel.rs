@@ -65,7 +65,12 @@ async fn remote_access_is_turned_on_and_off_by_an_elevated_admin() {
             .contains(TOKEN.as_str())
     );
     assert!(!g.json.to_string().contains(TOKEN.as_str()));
-    assert_eq!(audit_of(&app, "tunnel.on"), [("kvm.example.com".into(), "ok".into()), ("kvm.example.com".into(), "failed".into())]);
+    // A failure says why in the audit trail (1.0.18 said only "failed", so the
+    // Pi Zero W's "os error 2" could not be traced from it).
+    assert_eq!(
+        audit_of(&app, "tunnel.on"),
+        [("kvm.example.com".into(), "ok".into()), ("kvm.example.com".into(), "That is not a tunnel token".into())]
+    );
     assert_eq!(a.post("/api/tunnel/update", json!({})).await.status, S::OK);
     assert_eq!(a.post("/api/tunnel", json!({ "enabled": false })).await.status, S::OK);
     assert!(!crate::tunnel::enabled(&app) && crate::tunnel::host(&app).is_none());

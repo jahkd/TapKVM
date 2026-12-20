@@ -206,10 +206,21 @@ async fn restart_and_wait() -> bool {
     }
 }
 
+/// One tunnel change at a time. The admin page's button pressed again while
+/// cloudflared was downloading (1.0.18 on a Pi Zero W) started a second install
+/// in the same work folder; each deleted it under the other and both failed with
+/// "No such file or directory". A second request now waits for the first.
+static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// Install or update cloudflared from Cloudflare's latest release (the daily job,
 /// and the first time remote access is turned on). `only_if_installed`: the job
 /// does nothing on a box that never turned remote access on.
 pub async fn update(only_if_installed: bool) -> Res {
+    let _one = ONE_AT_A_TIME.lock().await;
+    update_unlocked(only_if_installed).await
+}
+
+async fn update_unlocked(only_if_installed: bool) -> Res {
     let have = installed_version().await;
     if only_if_installed && (have.is_none() || !host::path(TOKEN).exists()) {
         return Ok(json!({ "message": "remote access is off: nothing to update" }));
@@ -288,6 +299,7 @@ async fn write_for_tunnel(path: &str, text: &str, mode: u32) -> anyhow::Result<(
 /// Turn remote access on with `token`.
 pub async fn on(token: &Token) -> Res {
     valid_token(&token.0).map_err(anyhow::Error::msg)?;
+    let _one = ONE_AT_A_TIME.lock().await;
     let target = crate::update_github::this_target();
     anyhow::ensure!(
         asset_for(target).is_some(),
@@ -303,7 +315,7 @@ pub async fn on(token: &Token) -> Res {
     sh("chown", &[&format!("root:{USER}"), &dir.to_string_lossy()], 20).await?;
     write_for_tunnel(TOKEN, &format!("{}\n", token.0.trim()), 0o640).await?;
     write_for_tunnel(RESOLV, RESOLV_TEXT, 0o644).await?;
-    let installed = if installed_version().await.is_none() { Some(update(false).await?) } else { None };
+    let installed = if installed_version().await.is_none() { Some(update_unlocked(false).await?) } else { None };
     let unit = host::path(UNIT_FILE);
     std::fs::create_dir_all(unit.parent().unwrap_or(std::path::Path::new("/")))?;
     std::fs::write(&unit, UNIT_TEXT)?;
@@ -320,6 +332,7 @@ pub async fn on(token: &Token) -> Res {
 
 /// Turn remote access off: the unit stops and is removed with the token.
 pub async fn off() -> Res {
+    let _one = ONE_AT_A_TIME.lock().await;
     let _ = sh("systemctl", &["disable", "--now", UNIT], 60).await;
     for f in [UNIT_FILE, TOKEN, RESOLV] {
         let _ = std::fs::remove_file(host::path(f));

@@ -100,6 +100,10 @@ async fn newest_release(work: &Path) -> anyhow::Result<String> {
 /// isn't there yet (the Install button); the daily job passes `false`.
 /// Returns a short result for the Jobs page.
 pub async fn update(force: bool) -> anyhow::Result<String> {
+    // One at a time: the daily job and the Install button share the work
+    // folder below, and each run deletes it first (D161).
+    static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _one = ONE_AT_A_TIME.lock().await;
     let have = installed_version();
     if have.is_none() && !force && !crate::netd_compliance::installed_pkg("lynis").await {
         return Ok("Lynis isn't installed: nothing to update".into());
@@ -206,6 +210,30 @@ pub fn report_path(id: i64) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The daily job and the Install button at once: both used one work folder
+    /// and each deleted it under the other (the cloudflared install's fault on
+    /// 1.0.18). They now run one after the other.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn two_updates_at_once_do_not_break_each_other() {
+        use crate::netd_tools::host::script::{Script, machine};
+        let s = Script::new().on_fn("curl", |a| {
+            let out = a.iter().position(|x| *x == "-o").map(|i| a[i + 1]).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            std::fs::write(out, r#"[{"name":"3.1.7"}]"#).map(|_| String::new()).map_err(|e| e.to_string())
+        });
+        let (f, _s, root) = machine("lynis-twice", s);
+        let v = root.join(BASE.trim_start_matches('/'));
+        std::fs::create_dir_all(v.join("3.1.7/lynis")).unwrap();
+        std::fs::write(v.join("3.1.7/lynis/lynis"), "#!/bin/sh\n").unwrap();
+        std::os::unix::fs::symlink("3.1.7", v.join("current")).unwrap();
+        let a = tokio::spawn(crate::netd_tools::host::with(f.clone(), update(false)));
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        let b = tokio::spawn(crate::netd_tools::host::with(f, update(false)));
+        let (a, b) = (a.await.unwrap(), b.await.unwrap());
+        assert!(a.as_ref().is_ok_and(|m| m.contains("newest release")), "first: {a:?}");
+        assert!(b.as_ref().is_ok_and(|m| m.contains("newest release")), "second: {b:?}");
+    }
 
     #[test]
     fn a_bad_release_tag_is_an_error_not_a_panic() {

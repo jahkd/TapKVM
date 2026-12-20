@@ -114,7 +114,10 @@ pub fn protected_service(svc: &str) -> bool {
 pub fn needrestart_text(mode: &str) -> String {
     let mut t = String::from("# Managed by TapKVM (System → Restarts, DECISIONS.md D119). Delete this file to undo.\n");
     t += &format!("$nrconf{{restart}} = '{}';\n", if mode == "a" { "a" } else { "l" });
-    t += "$nrconf{kernelhints} = -1;\n$nrconf{ucodehints} = 0;\n";
+    // -1: hints in the output, never a pop-up (the web terminal). Unless a
+    // distribution file turned them off: Raspberry Pi OS's rpi-kernel.conf (read
+    // before ours) sets 0 because needrestart misreads its kernel flavours.
+    t += "$nrconf{kernelhints} = -1 if ($nrconf{kernelhints} // 1) != 0;\n$nrconf{ucodehints} = 0;\n";
     for p in NEVER_RESTART {
         let re = p.replace('@', "\\@");
         t += &format!("$nrconf{{override_rc}}->{{qr(^{re})}} = 0;\n");
@@ -147,6 +150,12 @@ pub fn parse_needrestart(out: &str) -> Value {
             _ => {}
         }
     }
+    // Raspberry Pi OS installs every flavour of one kernel (rpi-v6, -v7, -v8,
+    // -2712) and needrestart "expects" the highest, which this board may not
+    // even run. The same version number in another flavour is not an update.
+    if ksta >= 2 && !kcur.is_empty() && kcur != kexp && kernel_version(&kcur) == kernel_version(&kexp) {
+        ksta = 1;
+    }
     json!({
         "kernel": { "running": kcur, "expected": kexp,
             // 0 unknown, 1 current, 2 ABI-compatible upgrade, 3 newer version installed
@@ -155,6 +164,21 @@ pub fn parse_needrestart(out: &str) -> Value {
         "services": services,
         "sessions": sessions,
     })
+}
+
+#[cfg(unix)]
+/// A kernel release's version number: "6.18.65" of "6.18.65+rpt-rpi-v6",
+/// "6.8.0" of "6.8.0-45-generic" (with the ABI number, which changes on every
+/// Ubuntu update: "6.8.0-45").
+fn kernel_version(release: &str) -> &str {
+    let end = release.find(|c: char| !(c.is_ascii_digit() || c == '.')).unwrap_or(release.len());
+    let rest = &release[end..];
+    // Ubuntu and Fedora put the package's own number after a '-': keep it.
+    let more = rest.strip_prefix('-').map_or(0, |r| match r.find(|c: char| !(c.is_ascii_digit() || c == '.')).unwrap_or(r.len()) {
+        0 => 0,
+        n => 1 + n,
+    });
+    &release[..end + more]
 }
 
 #[cfg(unix)]
@@ -625,7 +649,9 @@ mod tests {
             let t = needrestart_text(m);
             assert!(t.contains("$nrconf{override_rc}->{qr(^tapkvm-)} = 0;"), "{t}");
             assert!(t.contains("qr(^NetworkManager)") && t.contains("qr(^wpa_supplicant)"));
-            assert!(t.contains("$nrconf{kernelhints} = -1;"), "no pop-ups in the web terminal");
+            // No pop-ups in the web terminal, and a distribution's own "off"
+            // (Raspberry Pi OS's rpi-kernel.conf, loaded before ours) stays off.
+            assert!(t.contains("$nrconf{kernelhints} = -1 if ($nrconf{kernelhints} // 1) != 0;"), "{t}");
             assert_eq!(needrestart_mode_of(&t), m);
         }
         assert!(needrestart_text("x").contains("'l'"), "anything else = list only");
@@ -644,6 +670,28 @@ mod tests {
         assert_eq!(v["services"].as_array().unwrap().len(), 2);
         assert_eq!(v["services"][1]["protected"], json!(true), "the page shows it but can't restart it");
         assert_eq!(v["sessions"][0], json!("rpi @ session #3"));
+        // Raspberry Pi OS installs every flavour of one kernel (v6, v7, v8) and
+        // needrestart "expects" the highest: a Pi Zero W on v6 is not waiting
+        // for a restart (1.0.18 on the Pi; forum thread 384034: 6.6.74-v8+ vs
+        // 6.6.74+rpt-rpi-v8). Only a new version number is a pending update.
+        for (cur, exp) in [
+            ("6.18.65+rpt-rpi-v6", "6.18.65+rpt-rpi-v8"),
+            ("6.6.74-v8+", "6.6.74+rpt-rpi-v8"),
+            ("6.6.74+rpt-rpi-v7", "6.6.74+rpt-rpi-2712"),
+        ] {
+            let v = parse_needrestart(&format!("NEEDRESTART-KCUR: {cur}\nNEEDRESTART-KEXP: {exp}\nNEEDRESTART-KSTA: 3\n"));
+            assert_eq!(v["kernel"]["reboot"], json!(false), "{cur} vs {exp}");
+            assert_eq!(v["kernel"]["status"], json!(1), "shown as the newest installed: {cur} vs {exp}");
+        }
+        for (cur, exp) in [
+            ("6.18.65+rpt-rpi-v6", "6.18.70+rpt-rpi-v8"),
+            ("6.12.48+deb13-amd64", "6.12.57+deb13-amd64"),
+            ("6.8.0-45-generic", "6.8.0-47-generic"),
+            ("6.11.4-301.fc41.x86_64", "6.11.6-300.fc41.x86_64"),
+        ] {
+            let v = parse_needrestart(&format!("NEEDRESTART-KCUR: {cur}\nNEEDRESTART-KEXP: {exp}\nNEEDRESTART-KSTA: 3\n"));
+            assert_eq!(v["kernel"]["reboot"], json!(true), "a real update: {cur} -> {exp}");
+        }
         let clean = parse_needrestart("NEEDRESTART-KSTA: 1\n");
         assert_eq!(clean["kernel"]["reboot"], json!(false));
         assert!(clean["services"].as_array().unwrap().is_empty());

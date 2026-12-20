@@ -36,7 +36,17 @@ pub(crate) async fn tunnel_set(State(app): St, h: HeaderMap, m: Method, ConnectI
     if !b.enabled {
         let r = netd(&app, NetdRequest::Tunnel { action: "off".into(), token: None }).await;
         app.db.set_setting(KEY_ENABLED, "0")?;
-        audit(&app, &a.username, &ip, "tunnel.off", "", if r.is_ok() { "ok" } else { "failed" });
+        audit(
+            &app,
+            &a.username,
+            &ip,
+            "tunnel.off",
+            "",
+            match &r {
+                Ok(_) => "ok",
+                Err(e) => &e.1,
+            },
+        );
         return r;
     }
     let host = b.host.trim().to_ascii_lowercase();
@@ -47,12 +57,18 @@ pub(crate) async fn tunnel_set(State(app): St, h: HeaderMap, m: Method, ConnectI
     let Some(token) = token else {
         return Err(ApiErr::bad("paste the tunnel's token from Cloudflare to turn remote access on"));
     };
-    let r = netd(&app, NetdRequest::Tunnel { action: "on".into(), token: Some(Token(token)) }).await;
+    let r = netd(&app, NetdRequest::Tunnel { action: "on".into(), token: Some(Token(token.clone())) }).await;
     if r.is_ok() {
         app.db.set_setting(KEY_HOST, &host)?;
         app.db.set_setting(KEY_ENABLED, "1")?;
     }
-    audit(&app, &a.username, &ip, "tunnel.on", &host, if r.is_ok() { "ok" } else { "failed" });
+    // A failure records why; the token never reaches the trail, even if a
+    // message were to quote it.
+    let why = match &r {
+        Ok(_) => "ok".to_string(),
+        Err(e) => e.1.replace(token.as_str(), "[token]"),
+    };
+    audit(&app, &a.username, &ip, "tunnel.on", &host, &why);
     r
 }
 

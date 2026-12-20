@@ -7,6 +7,12 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ## [Unreleased]
 
+### Fixed
+
+- **Turning remote access on twice at once:** pressing the button again while cloudflared was still downloading (the page showed no progress) started a second install in the same work folder; each deleted it under the other and both failed with "No such file or directory (os error 2)". Turning on, turning off and updating cloudflared now run one at a time, and a failure's reason is written to the audit trail instead of only "failed" (the token is never written there).
+- **"A newer kernel waits for a restart" on Raspberry Pi for good:** Raspberry Pi OS installs every flavour of one kernel (v6, v7, v8) and needrestart expects the highest, which a Pi Zero W does not even run. System → Restarts now counts only a new version number as a pending kernel update, and TapKVM's needrestart settings no longer switch back on the kernel hints Raspberry Pi OS turns off.
+- **The same fault in the Lynis installer:** the daily Lynis update and the Compliance page's Install button shared one work folder the same way; they now run one at a time too.
+
 ## [1.0.18] - 2026-12-20
 
 ### Added

@@ -2522,3 +2522,16 @@ Tests (each failed first or checked by breaking the rule they guard, runs in `_t
 | Preview | hold it back until the app is finished; **publish it as a preview** | the release notes and docs/ANDROID.md say what is not done yet | The owner asked for it in this release |
 
 Tests: `scripts/lib/test-ci.sh` rule u (the key from the secrets, the name, the list) and rule v (a draft), each of which failed first (`_temp/failruns-20261219/ci-release-apk.txt`, `ci-draft.txt`).
+
+## D161 — The bell: tasks and alerts by permission; long helper actions one at a time
+
+**Decided (2026-12-20). Selected by: user** (a bell with tasks and alerts like a cloud console's; who sees an item: its starter and anyone holding the permission it needs; 30 days or 200 items, read and dismissed per user; the next release is 1.1.0) **+ agent** (how, below).
+
+| Question | Options | Chosen | Why |
+|---|---|---|---|
+| Two presses of one action | refuse the second; **run one at a time and hand back the running task** | the helper's cloudflared and Lynis installers each hold a lock; the page's second press gets the running task | 1.0.18's remote-access switch on a Pi Zero W: the button showed no progress, was pressed again during the 37 MB download, and both runs deleted the shared work folder under each other ("os error 2") |
+| A failure's reason | "failed"; **the helper's message, the token replaced** | the audit result of `tunnel.on` / `tunnel.off` is the error text, as `netd_audited` already does elsewhere | The trail alone could not explain the Pi's failure |
+| What the bell shows | tasks only; **tasks and alerts** | long actions as tasks with a step and progress; important warnings and errors, and failed scheduled jobs, as alerts | The owner asked for both |
+| Who sees an item | own only; admins see all; **its starter, and anyone holding the permission it needs** | each item stores the permission key; every read filters by the caller's current permissions; marking an item one may not see is a 404 | Two admins see each other's work, nobody sees what they could not do, and a lost permission hides the items at once |
+| needrestart's kernel on Raspberry Pi | leave it; turn kernel checks off on Pi; **count only a new version number** | `parse_needrestart` treats the same version in another flavour (`6.18.65+rpt-rpi-v6` running, `…-rpi-v8` expected) as current; our drop-in sets `kernelhints = -1` only where no distribution file set 0 | Raspberry Pi OS installs v6, v7 and v8 kernels on every board and needrestart expects the highest; the Pi Zero W showed a restart pending forever, and our drop-in (read after `rpi-kernel.conf`) undid Raspberry Pi OS's own fix. A version comparison works on every distribution: Debian, Ubuntu and Fedora updates always change it |
+| Retention | 7 days; until dismissed; **30 days or the newest 200** | pruned hourly with the logs; running tasks are kept; read and dismissed are per user | The audit trail keeps its own longer record |
