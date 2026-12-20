@@ -35,6 +35,8 @@ use std::time::{Duration, Instant};
 // `impl Db { … }` block and starts with `use super::*;`.
 mod auth;
 mod logs;
+mod notices;
+pub use notices::Notice;
 mod persistence;
 mod settings;
 mod users;
@@ -109,6 +111,31 @@ CREATE TABLE IF NOT EXISTS audit (
     hash      TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS audit_ts ON audit(ts);
+CREATE TABLE IF NOT EXISTS notices (
+    id       INTEGER PRIMARY KEY,
+    kind     TEXT NOT NULL,
+    actor    TEXT NOT NULL,
+    perm     TEXT NOT NULL,
+    key      TEXT NOT NULL,
+    title    TEXT NOT NULL,
+    link     TEXT NOT NULL,
+    state    TEXT NOT NULL,
+    step     TEXT NOT NULL DEFAULT '',
+    progress INTEGER,
+    result   TEXT NOT NULL DEFAULT '',
+    count    INTEGER NOT NULL DEFAULT 1,
+    created  INTEGER NOT NULL,
+    updated  INTEGER NOT NULL,
+    finished INTEGER
+);
+CREATE INDEX IF NOT EXISTS notices_updated ON notices(updated);
+CREATE TABLE IF NOT EXISTS notice_marks (
+    notice_id INTEGER NOT NULL,
+    user_id   INTEGER NOT NULL,
+    read      INTEGER NOT NULL DEFAULT 0,
+    dismissed INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (notice_id, user_id)
+);
 CREATE TABLE IF NOT EXISTS settings (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL

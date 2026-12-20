@@ -247,6 +247,76 @@ function applySession(s) {
   state.elevatedUntil = s.elevated_secs ? Date.now() + s.elevated_secs * 1000 : 0;
 }
 
+// D161: the bell. Tasks (long actions) and alerts this account may see, newest
+// first. Checked every 15 s, every 2 s while the list is open or a followed task
+// runs; opening it marks what it shows as read.
+let bellItems = [], bellTimer = null, bellFast = 0;
+async function loadBell() {
+  let r;
+  try { r = await api("/api/notices"); } catch { return; }
+  bellItems = r.items || [];
+  const c = $("#bell-count"), n = bellCount(r.unread);
+  c.textContent = n; c.classList.toggle("hidden", !n);
+  $("#btn-bell").setAttribute("aria-label", n ? `Tasks and alerts, ${r.unread} unread` : "Tasks and alerts");
+  if ($("#bell-dlg").open) renderBell();
+}
+function renderBell() {
+  const now = Date.now();
+  $("#bell-list").innerHTML = bellItems.length ? bellItems.map((n) => {
+    const v = noticeView(n, now);
+    const tone = { good: "ok", bad: "err", warn: "warn" }[v.tone] || "";
+    return `<div class="card mt-2" data-notice="${Number(n.id)}">
+      <div class="row"><b class="flex-1">${n.read ? "" : `<span class="chip warn">New</span> `}${esc(n.title)}</b><span class="chip ${esc(tone)}">${esc(v.state)}</span></div>
+      ${v.detail ? `<div class="small mt-1">${esc(v.detail)}</div>` : ""}
+      ${v.progress !== null ? `<progress class="w-full mt-1" max="100" value="${Number(v.progress)}"></progress>` : n.state === "running" ? `<progress class="w-full mt-1"></progress>` : ""}
+      <div class="row mt-1"><span class="muted small flex-1">${esc(v.meta)}</span>${n.link ? `<a class="small" href="${esc(n.link)}" data-bell-go>Open</a>` : ""}<button class="btn btn-sm" type="button" data-bell-dismiss="${Number(n.id)}">Dismiss</button></div>
+    </div>`;
+  }).join("") : `<p class="muted">Nothing here.</p>`;
+}
+function bellSchedule() {
+  clearTimeout(bellTimer);
+  const fast = $("#bell-dlg").open || bellFast > 0 || bellItems.some((n) => n.state === "running" && n.actor === state.user);
+  bellTimer = setTimeout(async () => { await loadBell(); bellSchedule(); }, fast ? 2000 : 15000);
+}
+on("#btn-bell", "click", guard(async () => {
+  await loadBell();
+  renderBell();
+  $("#bell-dlg").showModal();
+  const unread = bellItems.filter((n) => !n.read).map((n) => n.id);
+  if (unread.length) { await post("/api/notices/read", { ids: unread }); loadBell(); }
+  bellSchedule();
+}));
+on("#bell-read-all", "click", guard(async () => { await post("/api/notices/read", { all: true }); await loadBell(); }));
+on("#bell-clear", "click", guard(async () => {
+  const ids = bellItems.filter((n) => n.state !== "running").map((n) => n.id);
+  if (ids.length) await post("/api/notices/dismiss", { ids });
+  await loadBell();
+}));
+on("#bell-list", "click", guard(async (e) => {
+  const d = e.target.closest("[data-bell-dismiss]");
+  if (d) { await post("/api/notices/dismiss", { ids: [+d.dataset.bellDismiss] }); await loadBell(); return; }
+  if (e.target.closest("[data-bell-go]")) $("#bell-dlg").close();
+}));
+/** Follow task `id` on `btn`: the button shows its step until it ends; returns the finished item. */
+async function followTask(id, btn, label) {
+  bellFast++; bellSchedule();
+  const old = btn?.textContent;
+  if (btn) btn.disabled = true;
+  try {
+    for (;;) {
+      await new Promise((r) => setTimeout(r, 1500));
+      await loadBell();
+      const n = bellItems.find((x) => x.id === id);
+      if (!n) continue;
+      if (n.state !== "running") return n;
+      if (btn) btn.textContent = taskButton(n, label);
+    }
+  } finally {
+    bellFast--;
+    if (btn) { btn.disabled = false; btn.textContent = old; }
+  }
+}
+
 function showApp() {
   $("#login-view").classList.add("hidden");
   $("#app-view").classList.remove("hidden");
@@ -255,6 +325,7 @@ function showApp() {
   route();
   clearInterval(state.timer);
   state.timer = setInterval(() => { refresh(true); renderElevation(); }, 2000);
+  loadBell().then(bellSchedule);
 }
 
 function renderElevation() {
@@ -910,7 +981,10 @@ bindForm("#rt-form", async (e) => {
   await ensureElevated();
   const r = await post("/api/tunnel", { enabled: true, host: f.host.value.trim(), token: f.token.value.trim() });
   f.token.value = "";
-  toast(r.connected ? "Remote access is on: the tunnel is connected" : "Remote access is on; the tunnel has not connected yet");
+  // D161: cloudflared may download for minutes; the button and the bell follow the task.
+  toast("Turning remote access on; the bell shows each step");
+  const n = await followTask(r.task, f.querySelector("button[type=submit]"), "Turning on");
+  toast(n.state === "ok" ? `Remote access: ${n.result}` : `Remote access could not be turned on: ${n.result}`, n.state !== "ok");
   loadTunnel();
 });
 on("#rt-off", "click", guard(async () => {
@@ -1255,9 +1329,10 @@ async function loadJobs() {
       { title: "Restart the device", action: "Restart", danger: true, check: true })) return;
     b.disabled = true;
     // A restart saves to the system disk first; if that fails it asks to accept the risk (P-B4).
-    await withRisk(`/api/jobs/${encodeURIComponent(b.dataset.jbrun)}/run`, {}, RISK);
-    toast("Started");
+    const r = await withRisk(`/api/jobs/${encodeURIComponent(b.dataset.jbrun)}/run`, {}, RISK);
+    toast("Started; the bell shows when it ends");
     await loadJobs();
+    if (r?.task) followTask(r.task, null, "").then(loadJobs).catch(() => {});
   })));
   applyPerms(state.perms, state.devBuild);
   clearTimeout(jbPoll);

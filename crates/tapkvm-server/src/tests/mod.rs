@@ -26,6 +26,8 @@ pub(crate) mod js;
 mod kvm;
 mod lifecycle;
 mod netd_extra;
+/// The bell: tasks and alerts by permission (D161).
+mod notices;
 mod ops;
 mod perms;
 mod plain;

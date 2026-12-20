@@ -2535,6 +2535,10 @@ Tests: `scripts/lib/test-ci.sh` rule u (the key from the secrets, the name, the 
 | Who sees an item | own only; admins see all; **its starter, and anyone holding the permission it needs** | each item stores the permission key; every read filters by the caller's current permissions; marking an item one may not see is a 404 | Two admins see each other's work, nobody sees what they could not do, and a lost permission hides the items at once |
 | needrestart's kernel on Raspberry Pi | leave it; turn kernel checks off on Pi; **count only a new version number** | `parse_needrestart` treats the same version in another flavour (`6.18.65+rpt-rpi-v6` running, `…-rpi-v8` expected) as current; our drop-in sets `kernelhints = -1` only where no distribution file set 0 | Raspberry Pi OS installs v6, v7 and v8 kernels on every board and needrestart expects the highest; the Pi Zero W showed a restart pending forever, and our drop-in (read after `rpi-kernel.conf`) undid Raspberry Pi OS's own fix. A version comparison works on every distribution: Debian, Ubuntu and Fedora updates always change it |
 | Retention | 7 days; until dismissed; **30 days or the newest 200** | pruned hourly with the logs; running tasks are kept; read and dismissed are per user | The audit trail keeps its own longer record |
+| Progress | a spinner; **the helper's own step** | the installers set a step and a rough percentage (`progress.rs`); while a task runs the server asks the helper (`NetdRequest::Progress`) every second; the button that started it shows the step | A Pi Zero W downloads cloudflared for minutes; the owner saw no progress and pressed again |
+| Which events alert | every warning; **those the people with a permission act on** | `bell::alert_for`: remote access and security sources to security.manage, health (storage, temperature) to dashboard.view, updates, backups and jobs to system.manage, other errors to system.manage; an unstable input or a viewer leaving stays in the event log; the same problem with other numbers counts up | The bell stays a list of things to act on |
+
+Tests (each failed first or was checked by breaking the code it guards): `tests/notices.rs` (a task seen by who may see it, the helper's step, the token in neither the bell nor the trail; a second press hands back the task; read and dismiss per user and a 404 for what one may not see; alerts by permission and counted; failed scheduled jobs; retention and restarts), `bell.rs` (which events alert), `progress.rs`, `tests/js.rs` `the_bell_shows_tasks_and_alerts`, and `tests/api_tunnel.rs` following the task. Breaking the permission filter or the hand-back fails five of the six.
 
 ## D162 — The Android app: two builds, kept boxes, Android's own Back and restarts
 
@@ -2565,4 +2569,16 @@ Tests (each failed first or was checked by breaking the code it guards): `androi
 | Who and record | any admin; **system.manage with a fresh password**, its own audit action | `update.github.reinstall`, with the risk prompts of an update (a package-managed install asks first) | Reinstalling replaces the program files: the same control as an update, and the trail tells the two apart |
 
 Tests (each failed first): `update_github.rs` `the_running_release_can_be_reinstalled`; `tests/api_settings.rs` `reinstall_the_running_release_from_github` (the flag reaches the helper, the audit action, an auditor refused, elevation required); `tests/js.rs` `the_update_card_offers_an_update_or_a_reinstall` (`ghButtons` in `pure.js`, the button's permission, the confirmation before the request).
+
+## D164 — Code scanning on this machine before a push
+
+**Decided (2026-12-20). Selected by: user** (run CI checks locally where possible, CodeQL included; download approved) **and agent** (how).
+
+| Question | Options | Chosen | Why |
+|---|---|---|---|
+| Where code scanning runs | GitHub only; **here too, before a push** | `scripts/fetch-codeql.sh` installs the CodeQL bundle that the codeql-action commit pinned in `codeql.yml` ships (2.27.7, SHA-256 pinned); `scripts/lib/codeql-local.sh` runs the same default code-scanning suites for Rust, JavaScript and the workflows, without a build | An alert found on GitHub costs a push and a CI run; GitHub Actions minutes are free for this public repository, but each run takes an hour and the cache is near its 10 GB limit |
+| Accepted results | dismiss on GitHub only; **a reviewed file in the repository** | `.codeql-accepted`: one rule and file per line under a comment with the reason, the same as the alerts dismissed on GitHub (tests, vendored IronRDP, RTSP Digest, the bounded JSON helper); any other result fails | A dismissal kept on GitHub is invisible to a local run; the file is reviewed in commits like `.gitleaksignore` |
+| When | every commit; **every push** (and before a release) | `scripts/check.sh --codeql`; the pre-push hook adds it when the CLI is installed | About 8 minutes; once per push catches what GitHub would |
+
+Tests: CI self-test rule z (the fetch script pins the action commit `codeql.yml` uses; failed with another commit). The first local run with an empty accepted list failed on 12 results, each one an alert already dismissed on GitHub; with the list it passes.
 

@@ -1071,6 +1071,7 @@ async fn the_request_table_answers_checks_and_reads() {
     }
     let fine = [
         N::UpdateStatus,
+        N::Progress,
         N::HardwareRoot,
         N::HardeningReapply { ids: vec![] },
         N::BackupList { dir: String::new() },

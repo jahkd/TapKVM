@@ -217,6 +217,7 @@ static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(())
 /// does nothing on a box that never turned remote access on.
 pub async fn update(only_if_installed: bool) -> Res {
     let _one = ONE_AT_A_TIME.lock().await;
+    let _step = crate::progress::Scope::start("Checking cloudflared", Some(5));
     update_unlocked(only_if_installed).await
 }
 
@@ -237,6 +238,7 @@ async fn update_unlocked(only_if_installed: bool) -> Res {
 
 async fn update_in(work: &std::path::Path, asset: &str, have: Option<String>) -> Res {
     let meta = work.join("latest.json");
+    crate::progress::set("Asking GitHub for the newest cloudflared", Some(10));
     curl(LATEST, &meta, 2_000_000, 30).await?;
     let release: Value = serde_json::from_slice(&std::fs::read(&meta)?).map_err(|_| anyhow::anyhow!("GitHub's answer was not JSON"))?;
     let p = pick(&release, asset).map_err(anyhow::Error::msg)?;
@@ -244,7 +246,9 @@ async fn update_in(work: &std::path::Path, asset: &str, have: Option<String>) ->
         return Ok(json!({ "message": format!("cloudflared {} is the newest release", p.version), "version": p.version }));
     }
     let new = work.join("cloudflared");
+    crate::progress::set(format!("Downloading cloudflared {}", p.version), Some(25));
     curl(&p.url, &new, MAX_BYTES, 900).await?;
+    crate::progress::set(format!("Checking cloudflared {}", p.version), Some(60));
     let got = hex(&sha2::Sha256::digest(std::fs::read(&new)?));
     anyhow::ensure!(got == p.sha256, "the cloudflared {} download does not match its checksum: not installed", p.version);
     use std::os::unix::fs::PermissionsExt;
@@ -252,6 +256,7 @@ async fn update_in(work: &std::path::Path, asset: &str, have: Option<String>) ->
     let out = host::output(&new.to_string_lossy(), &["--version"], Some(30)).await;
     let runs = out.as_ref().is_some_and(|o| o.ok && version_of(&o.stdout).as_deref() == Some(p.version.as_str()));
     anyhow::ensure!(runs, "the new cloudflared {} does not run on this device: not installed", p.version);
+    crate::progress::set(format!("Installing cloudflared {}", p.version), Some(70));
     let (bin, prev) = (host::path(BIN), host::path(PREV));
     std::fs::create_dir_all(bin.parent().unwrap_or(std::path::Path::new("/")))?;
     if bin.exists() {
@@ -300,6 +305,7 @@ async fn write_for_tunnel(path: &str, text: &str, mode: u32) -> anyhow::Result<(
 pub async fn on(token: &Token) -> Res {
     valid_token(&token.0).map_err(anyhow::Error::msg)?;
     let _one = ONE_AT_A_TIME.lock().await;
+    let _step = crate::progress::Scope::start("Preparing remote access", Some(5));
     let target = crate::update_github::this_target();
     anyhow::ensure!(
         asset_for(target).is_some(),
@@ -319,8 +325,10 @@ pub async fn on(token: &Token) -> Res {
     let unit = host::path(UNIT_FILE);
     std::fs::create_dir_all(unit.parent().unwrap_or(std::path::Path::new("/")))?;
     std::fs::write(&unit, UNIT_TEXT)?;
+    crate::progress::set("Starting the tunnel", Some(85));
     sh("systemctl", &["daemon-reload"], 60).await?;
     sh("systemctl", &["enable", UNIT], 60).await?;
+    crate::progress::set("Waiting for the tunnel to connect to Cloudflare", Some(90));
     let up = restart_and_wait().await;
     Ok(json!({
         "connected": up,

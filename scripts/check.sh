@@ -19,6 +19,8 @@
 #                               # ARM under qemu (scripts/test-client-floor.sh, D153); the ARM packages under
 #                               # qemu (scripts/test-arm-packages.sh, D156); what cloudflared can reach (scripts/test-tunnel-unit.sh, D159). Needs Docker; run before tagging a release
 #                               # (docs/RELEASING.md).
+#   scripts/check.sh --codeql   # also code scanning as CI runs it (scripts/lib/codeql-local.sh, about 8 minutes;
+#                               # scripts/fetch-codeql.sh installs the CLI); results not in .codeql-accepted fail
 #   scripts/check.sh --jobs N   # how many stages and test binaries at once (default: automatic, about 90% of
 #                               # this machine, scripts/lib/load.sh); --jobs 1 runs everything one after another
 #   scripts/check.sh --max-load F  # the load to aim for, as a fraction of the threads (default 0.9)
@@ -27,7 +29,7 @@
 # Output is also written to $TAPKVM_LOGS/check-<time>.log (~/.cache/tapkvm/logs, scripts/paths.sh). Exit 0 = good to commit.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"; cd "$ROOT"
-MODE=full; DENY=auto; COVERAGE=0; DISTROS=0
+MODE=full; DENY=auto; COVERAGE=0; DISTROS=0; CODEQL=0
 # --jobs N / --max-load F: how much runs side by side (scripts/lib/load.sh; default automatic, about
 # 90% of this machine; --jobs 1: every stage and every test binary one after another, as before).
 # shellcheck source=scripts/lib/load.sh
@@ -41,7 +43,8 @@ for a in "$@"; do
     --no-deny) DENY=off ;;
     --coverage) COVERAGE=1 ;;
     --distros) DISTROS=1 ;;
-    -h|--help) sed -n '2,23p' "$0"; exit 0 ;;
+    --codeql) CODEQL=1 ;;
+    -h|--help) sed -n '2,25p' "$0"; exit 0 ;;
     *) echo "unknown option $a (see --help)" >&2; exit 2 ;;
   esac
 done
@@ -72,6 +75,7 @@ st_attribution() {
   scripts/lib/test-attribution.sh
 }
 st_gitleaks() { "$GITLEAKS" git --redact --verbose --no-banner --exit-code 1 .; }
+st_codeql() { scripts/lib/codeql-local.sh; }
 st_shellcheck() {
   if command -v shellcheck >/dev/null; then
     local sh_files=() f v
@@ -243,6 +247,9 @@ GITLEAKS="$TAPKVM_TOOLS/gitleaks-$(sed -n 's/^GITLEAKS_VERSION="\(.*\)"/\1/p' sc
 [ -x "$GITLEAKS" ] || GITLEAKS=$(command -v gitleaks || true)
 if [ -n "$GITLEAKS" ]; then add gitleaks "no secrets in the history (gitleaks)"
 else echo "note: no gitleaks, so the secret scan runs only on GitHub; scripts/fetch-gitleaks.sh installs it" >&2; fi
+# --codeql: code scanning as CI runs it (scripts/fetch-codeql.sh, about 8 minutes);
+# the pre-push hook adds it when the CLI is installed.
+[ "$CODEQL" = 1 ] && add codeql "code scanning: CodeQL for Rust, JavaScript, workflows (.codeql-accepted)"
 add shellcheck "shell scripts (shellcheck -x on every script under scripts/, .shellcheckrc)"
 add leftovers "no debugging leftovers (dbg!, todo!, unimplemented!) in Rust sources"
 add versions "one version everywhere (scripts/lib/check-versions.sh)"
@@ -284,7 +291,7 @@ fi
 # another, as they compete for the same build folder, memory and disk) and light
 # lanes beside it for the one-thread checks. The lanes' threads add up to the
 # budget, about 90% of this machine; --jobs 1 runs everything in one lane.
-heavy() { case "$1" in rust|e2e|distros|client_floor|arm_pkgs|uninstall|deny|macos) return 0 ;; *) return 1 ;; esac; }
+heavy() { case "$1" in rust|e2e|distros|client_floor|arm_pkgs|uninstall|deny|macos|codeql) return 0 ;; *) return 1 ;; esac; }
 HEAVY=(); LIGHT=()
 for s_ in "${STAGES[@]}"; do if heavy "$s_"; then HEAVY+=("$s_"); else LIGHT+=("$s_"); fi; done
 load_init

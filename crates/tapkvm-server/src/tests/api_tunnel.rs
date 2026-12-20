@@ -27,6 +27,19 @@ fn audit_of(app: &App, action: &str) -> Vec<(String, String)> {
     app.db.audit_list(0, None, action).unwrap().into_iter().filter(|r| r.action == action).map(|r| (r.target, r.result)).collect()
 }
 
+/// The task `id` once it has finished.
+async fn ended(app: &App, id: i64) -> crate::db::Notice {
+    for _ in 0..200 {
+        if let Some(n) = app.db.notice(id).unwrap()
+            && n.state != "running"
+        {
+            return n;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    panic!("task {id} did not finish");
+}
+
 /// On: the hostname is checked, the token goes to the helper only (not stored by
 /// the server, not in the audit trail), and the state follows the helper's answer.
 /// Off: the helper stops it and the setting is cleared.
@@ -44,11 +57,15 @@ async fn remote_access_is_turned_on_and_off_by_an_elevated_admin() {
     let r = a.post("/api/tunnel", on("kvm.example.com", None)).await;
     assert!(r.json["error"].as_str().unwrap().contains("token"), "{}", r.json);
     assert!(n.sent("tunnel").is_empty(), "nothing reaches the helper before both are right");
+    // D161: the helper's work is a task; its outcome is the task's.
     let r = a.post("/api/tunnel", on("kvm.example.com", Some("garbage"))).await;
-    assert_eq!(r.status, S::BAD_REQUEST);
+    assert_eq!(r.status, S::ACCEPTED, "{}", r.json);
+    let t = ended(&app, r.json["task"].as_i64().unwrap()).await;
+    assert_eq!((t.state.as_str(), t.result.as_str()), ("failed", "That is not a tunnel token"));
     assert!(!crate::tunnel::enabled(&app), "the helper refused: still off");
     let r = a.post("/api/tunnel", on(" KVM.Example.com ", Some(TOKEN.as_str()))).await;
-    assert_eq!(r.status, S::OK, "{}", r.json);
+    assert_eq!(r.status, S::ACCEPTED, "{}", r.json);
+    assert_eq!(ended(&app, r.json["task"].as_i64().unwrap()).await.state, "ok");
     assert!(crate::tunnel::enabled(&app));
     assert_eq!(crate::tunnel::host(&app).as_deref(), Some("kvm.example.com"));
     let g = a.get("/api/tunnel").await;

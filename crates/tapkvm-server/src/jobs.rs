@@ -250,6 +250,14 @@ pub fn record(app: &App, id: &str, ok: bool, result: &str, ms: u64, by: &str) {
     h.insert(0, json!({ "t": now, "ok": ok, "result": result, "ms": ms, "by": by }));
     h.truncate(HISTORY);
     set("history", &Value::Array(h).to_string());
+    // D161: a scheduled run that failed is an alert for whoever may run the job
+    // (a run started by hand is its starter's task instead).
+    if !ok
+        && by == "schedule"
+        && let Some(j) = find(id)
+    {
+        let _ = app.db.notice_alert(j.run_perm.key(), "error", &format!("{} failed: {result}", j.title), &format!("job:{id}"));
+    }
 }
 
 /// Is an owned job due? Never with an untrusted clock, never twice at once.

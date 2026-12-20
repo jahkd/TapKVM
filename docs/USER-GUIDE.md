@@ -98,6 +98,17 @@ signs out too; a hidden tab stops updating until you look at it again.
 | **Security checks** | Sub-pages: *Checks* (the device's security settings, each with *Fix* or *Open*), *Lynis* (scans and findings), *Fail2ban* |
 | **Settings** | Sub-pages: *Security* (authenticator, sign-in rules and sessions, accepted risks, stream encryption), *Video & audio*, *Remote control*, *Network* (Wi-Fi, firewall, remote access, setup hotspot), *Integrations* (alerts, log forwarding, Home Assistant), *Device* (time, what stays in memory) |
 
+**The bell** (top right) lists tasks and alerts. A task is a long action someone
+started, such as turning remote access on or running a job by hand: it shows its
+current step and progress while it runs, then its result, and the button that
+started it shows the same step. An alert is a warning or error to act on (remote
+access lost, storage nearly full, a scheduled job that failed); the same problem
+again counts up instead of adding a line. You see what you started and what
+needs a permission you hold: a security officer sees remote-access work, an
+operator sees storage warnings but not security tasks. The number on the bell is
+what you have not read; *Dismiss* hides an item for you only. Items are kept for
+30 days (at most 200); the audit trail keeps its own longer record.
+
 Top right: *Lock* (appears only while elevated, see below), *Password*,
 *Sign out*.
 
@@ -722,7 +733,9 @@ hotspot stays off then.
 anywhere through your own Cloudflare tunnel. The apps' encryption ends on the box,
 so Cloudflare carries only data it cannot read; the admin page stays on the local
 network. Setting up the tunnel in Cloudflare and turning it on here:
-[REMOTE-ACCESS.md](REMOTE-ACCESS.md).
+[REMOTE-ACCESS.md](REMOTE-ACCESS.md). Turning it on can take minutes on a Pi Zero W
+(cloudflared is downloaded and checked first); the button and the bell show each
+step, and pressing again while it runs follows the same task.
 
 ## 13. Time
 

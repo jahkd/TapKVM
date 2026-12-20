@@ -22,6 +22,8 @@ mod audio;
 mod auth;
 mod automations;
 mod backup_crypt;
+/// Tasks and alerts for the admin page's bell (D161).
+pub mod bell;
 mod board;
 mod bounded_json;
 mod capabilities;
@@ -94,6 +96,8 @@ mod pipeline;
 mod plain;
 mod portal;
 mod power;
+/// What the root helper is doing in a long action, for the bell (D161).
+mod progress;
 mod quality;
 #[cfg(feature = "rdp")]
 mod rdp;
@@ -1082,6 +1086,7 @@ async fn serve(cfg: Config, sim: Simulation, uplink_kbps: Option<u32>, dev_http_
     tokio::spawn(monitor::power(app.clone()));
     tokio::spawn(monitor::backups(app.clone()));
     tokio::spawn(alerts::run(app.clone()));
+    bell::start(app.clone());
     tokio::spawn(rtsp::run(app.clone()));
     tokio::spawn(ha_mqtt::run(app.clone()));
     tokio::spawn(kvm::run(app.clone()));

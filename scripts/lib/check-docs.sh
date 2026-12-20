@@ -33,7 +33,7 @@
 #      the messages of the scripts); code itself is left alone.
 # History is left as it was written: CHANGELOG.md and docs/devlog/ get only the
 # link check, docs/DECISIONS.md (a record of what was decided, old paths
-# included) is spared check 3. The vendored third_party/ironrdp-* files are not
+# included) is spared check 3. The vendored crates under third_party/ (their folders) are not
 # ours to edit and are skipped.
 #   scripts/lib/check-docs.sh [ROOT]      ROOT: a git checkout (default: this one)
 set -euo pipefail
@@ -42,7 +42,7 @@ cd "$ROOT"
 git ls-files -z '*.md' | python3 -I -c '
 import os, re, subprocess, sys, unicodedata
 
-files = [f for f in sys.stdin.read().split("\0") if f and not re.match(r"third_party/ironrdp-", f)]
+files = [f for f in sys.stdin.read().split("\0") if f and not re.match(r"third_party/[^/]+/", f)]
 HISTORY = lambda f: f == "CHANGELOG.md" or f.startswith("docs/devlog/")
 REPO_DIRS = r"(?:scripts|docs|crates|packaging|deploy|boards|distros|xtask|docker|firmware|fuzz|third_party|\.github)"
 PATH = re.compile(r"(?<![\w./~-])(" + REPO_DIRS + r"/[A-Za-z0-9_.@+/-]*[A-Za-z0-9_/])")

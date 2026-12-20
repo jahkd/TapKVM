@@ -298,6 +298,11 @@ for k in GITLEAKS_VERSION GITLEAKS_SHA256; do
   v=$(printf '%s\n' "$ql" | sed -n "s/^ *$k: \"\{0,1\}\([0-9a-f.]*\)\"\{0,1\}.*/\1/p" | head -1)
   if [ -z "$v" ] || ! grep -q "$v" scripts/fetch-gitleaks.sh; then fail "w) scripts/fetch-gitleaks.sh does not pin codeql.yml's $k ($v)"; fi
 done
+# z) Local code scanning is CI's: scripts/fetch-codeql.sh pins the codeql-action
+# commit that codeql.yml uses (its bundle is that action's), and nothing else.
+pin=$(sed -n 's/^CODEQL_ACTION="\([0-9a-f]*\)"/\1/p' scripts/fetch-codeql.sh)
+used=$(grep -oE 'github/codeql-action/[a-z]+@[0-9a-f]+' .github/workflows/codeql.yml | sed 's/.*@//' | sort -u)
+[ -n "$pin" ] && [ "$used" = "$pin" ] || fail "z) scripts/fetch-codeql.sh pins codeql-action $pin, codeql.yml uses: $used"
 # m) build-all.sh: the Windows targets need and build only the viewer.
 grep -q '^    \*windows\*) echo tapkvm-client.exe ;;$' scripts/build-all.sh || fail "m) build-all.sh: a Windows target needs more than tapkvm-client.exe"
 grep -q '^    SERVER=""$' scripts/build-all.sh || fail "m) build-all.sh builds the server for Windows"

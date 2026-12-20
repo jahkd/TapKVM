@@ -45,6 +45,7 @@ mod firewall;
 pub(crate) mod hardware;
 mod jobs;
 mod logs;
+mod notices;
 mod public;
 mod sessions;
 pub(crate) mod settings;
@@ -492,6 +493,9 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/firewall", get(firewall::firewall_get).post(firewall::firewall_set))
         .route("/api/firewall/confirm", post(firewall::firewall_confirm))
         .route("/api/tunnel", get(tunnel::tunnel_get).post(tunnel::tunnel_set))
+        .route("/api/notices", get(notices::notices_get))
+        .route("/api/notices/read", post(notices::notices_read))
+        .route("/api/notices/dismiss", post(notices::notices_dismiss))
         .route("/api/tunnel/update", post(tunnel::tunnel_update))
         .route("/api/kvm/media", get(ops::kvm_media_get))
         .route("/api/kvm/media/insert", post(ops::kvm_media_insert))

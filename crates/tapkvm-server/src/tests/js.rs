@@ -1739,3 +1739,36 @@ fn the_update_card_offers_an_update_or_a_reinstall() {
     let body = &app[at..at + 900];
     assert!(body.find("confirmDialog").unwrap() < body.find("withRisk(\"/api/update/github\", { reinstall: true }").unwrap(), "asks first");
 }
+
+/// D161: the bell's count, and how a task or alert reads: a running task shows
+/// its step and progress, a finished one its result; an alert seen several times
+/// says so. A followed button shows the task's step while it runs.
+#[test]
+fn the_bell_shows_tasks_and_alerts() {
+    let mut c = page();
+    assert_eq!(js(&mut c, r#"[bellCount(0), bellCount(3), bellCount(120)].join("|")"#), r#""|3|99+""#);
+    let run = r#"{ kind: "task", state: "running", title: "Remote access: turning on", step: "Downloading cloudflared 2026.12.2", progress: 25, result: "", count: 1, actor: "admin", updated: 1000, created: 1000 }"#;
+    assert_eq!(
+        js(&mut c, &format!("JSON.stringify(noticeView({run}, 61000))")),
+        r#""{\"state\":\"Running\",\"tone\":\"busy\",\"detail\":\"Downloading cloudflared 2026.12.2\",\"progress\":25,\"meta\":\"admin · 1 min ago\"}""#
+    );
+    let done = r#"{ kind: "task", state: "failed", title: "x", step: "", progress: null, result: "That is not a tunnel token", count: 1, actor: "admin", updated: 1000, created: 1000 }"#;
+    assert_eq!(js(&mut c, &format!("noticeView({done}, 5000).detail")), r#""That is not a tunnel token""#);
+    assert_eq!(js(&mut c, &format!("noticeView({done}, 5000).tone")), r#""bad""#);
+    let alert = r#"{ kind: "alert", state: "warn", title: "Storage nearly full", step: "", progress: null, result: "", count: 3, actor: "", updated: 0, created: 0 }"#;
+    assert_eq!(
+        js(&mut c, &format!("JSON.stringify(noticeView({alert}, 7200000))")),
+        r#""{\"state\":\"Warning\",\"tone\":\"warn\",\"detail\":\"\",\"progress\":null,\"meta\":\"3 times · 2 h ago\"}""#
+    );
+    assert_eq!(js(&mut c, &format!("taskButton({run}, \"Turn on\")")), r#""Downloading cloudflared 2026.12.2 (25%)""#);
+    assert_eq!(js(&mut c, r#"taskButton({ state: "running", step: "", progress: null }, "Turn on")"#), r#""Turn on: working…""#);
+    let html = include_str!("../../web/index.html");
+    for id in
+        [r#"id="btn-bell""#, r#"id="bell-count""#, r#"id="bell-dlg""#, r#"id="bell-list""#, r#"id="bell-read-all""#, r#"id="bell-clear""#]
+    {
+        assert!(html.contains(id), "{id}");
+    }
+    let app = include_str!("../../web/app.js");
+    assert!(app.contains("followTask("), "the remote-access button follows its task");
+    assert!(app.contains("\"/api/notices\""));
+}

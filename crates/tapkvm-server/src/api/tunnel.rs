@@ -30,7 +30,13 @@ pub(crate) struct TunnelSet {
     token: Option<String>,
 }
 
-pub(crate) async fn tunnel_set(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<TunnelSet>) -> R {
+pub(crate) async fn tunnel_set(
+    State(app): St,
+    h: HeaderMap,
+    m: Method,
+    ConnectInfo(addr): Ip,
+    Json(b): Json<TunnelSet>,
+) -> R<(StatusCode, Json<Value>)> {
     let a = need_elev(&app, &h, &m, Perm::SecurityManage)?;
     let ip = ip_of(&addr);
     if !b.enabled {
@@ -47,7 +53,7 @@ pub(crate) async fn tunnel_set(State(app): St, h: HeaderMap, m: Method, ConnectI
                 Err(e) => &e.1,
             },
         );
-        return r;
+        return r.map(|j| (StatusCode::OK, j));
     }
     let host = b.host.trim().to_ascii_lowercase();
     if tapkvm_reach::tunnel_url(&host).is_none() || host.contains("//") || host.contains('/') {
@@ -57,19 +63,27 @@ pub(crate) async fn tunnel_set(State(app): St, h: HeaderMap, m: Method, ConnectI
     let Some(token) = token else {
         return Err(ApiErr::bad("paste the tunnel's token from Cloudflare to turn remote access on"));
     };
-    let r = netd(&app, NetdRequest::Tunnel { action: "on".into(), token: Some(Token(token.clone())) }).await;
-    if r.is_ok() {
-        app.db.set_setting(KEY_HOST, &host)?;
-        app.db.set_setting(KEY_ENABLED, "1")?;
-    }
-    // A failure records why; the token never reaches the trail, even if a
-    // message were to quote it.
-    let why = match &r {
-        Ok(_) => "ok".to_string(),
-        Err(e) => e.1.replace(token.as_str(), "[token]"),
+    // D161: cloudflared may download for minutes on a Pi Zero W, so this answers
+    // at once with a task the bell follows; pressing again while it runs hands
+    // back the same task.
+    let (app2, who) = (app.clone(), a.username.clone());
+    let work = async move {
+        let r = netd(&app2, NetdRequest::Tunnel { action: "on".into(), token: Some(Token(token.clone())) }).await;
+        if r.is_ok() {
+            let _ = app2.db.set_setting(KEY_HOST, &host);
+            let _ = app2.db.set_setting(KEY_ENABLED, "1");
+        }
+        // A failure records why; the token never reaches the trail or the
+        // bell, even if a message were to quote it.
+        let r = r
+            .map(|j| j["message"].as_str().unwrap_or("remote access is on").to_string())
+            .map_err(|e| e.1.replace(token.as_str(), "[token]"));
+        audit(&app2, &who, &ip, "tunnel.on", &host, r.as_ref().map(|_| "ok").unwrap_or_else(|e| e));
+        r
     };
-    audit(&app, &a.username, &ip, "tunnel.on", &host, &why);
-    r
+    let (id, _) =
+        crate::bell::task(&app, &a.username, Perm::SecurityManage, "tunnel", "Remote access: turning on", "#settings/network", work)?;
+    Ok((StatusCode::ACCEPTED, Json(json!({ "task": id }))))
 }
 
 /// Update cloudflared now (the same as the daily job).

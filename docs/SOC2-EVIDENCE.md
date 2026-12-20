@@ -83,7 +83,7 @@ AES-256-GCM encrypted backups (device key and recovery passphrase), scheduled wi
 
 ## Access matrix (CC6.1, CC6.3)
 
-207 routes in [ACCESS.md](ACCESS.md), each with the permission that guards it; 110 need an elevated session for every or some changes. Tests fail on a route without a permission check, a changing route without an audit entry, or a stale ACCESS.md (`access_matrix`, `every_change_is_audited`).
+210 routes in [ACCESS.md](ACCESS.md), each with the permission that guards it; 110 need an elevated session for every or some changes. Tests fail on a route without a permission check, a changing route without an audit entry, or a stale ACCESS.md (`access_matrix`, `every_change_is_audited`).
 
 ## Hardware trust lifecycle (CC6.1, C1.1)
 

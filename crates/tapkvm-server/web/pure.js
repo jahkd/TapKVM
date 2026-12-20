@@ -1165,3 +1165,39 @@ function pointOnPicture(box, w, h, clientX, clientY, mode = "fit") {
 function ghButtons(last, busy) {
   return { install: !busy && !!last?.installable, reinstall: !busy && !last?.installable && !!last?.reinstallable };
 }
+
+// D161: the bell. The count on the button: empty at none, "99+" past 99.
+function bellCount(n) {
+  return n > 0 ? (n > 99 ? "99+" : String(n)) : "";
+}
+
+// How long ago `ms` was, at `now` (both in ms).
+function agoText(ms, now) {
+  const s = Math.max(0, Math.round((now - ms) / 1000));
+  if (s < 45) return "just now";
+  if (s < 3600) return `${Math.max(1, Math.round(s / 60))} min ago`;
+  if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+  return `${Math.round(s / 86400)} d ago`;
+}
+
+// One bell item: its state word and tone, the line under the title (the step
+// while a task runs, its result after), its progress (or null) and who and when.
+function noticeView(n, now) {
+  const states = { running: ["Running", "busy"], ok: ["Done", "good"], failed: ["Failed", "bad"], warn: ["Warning", "warn"], error: ["Error", "bad"] };
+  const [state, tone] = states[n.state] || [n.state, "info"];
+  const detail = n.state === "running" ? (n.step || "") : (n.result || "");
+  const who = n.kind === "task" ? n.actor : n.count > 1 ? `${n.count} times` : "";
+  return {
+    state,
+    tone,
+    detail,
+    progress: n.state === "running" && typeof n.progress === "number" ? n.progress : null,
+    meta: [who, agoText(n.updated, now)].filter(Boolean).join(" · "),
+  };
+}
+
+// A button that started a task shows the task's step while it runs.
+function taskButton(n, label) {
+  if (!n.step) return `${label}: working…`;
+  return typeof n.progress === "number" ? `${n.step} (${n.progress}%)` : n.step;
+}

@@ -498,6 +498,10 @@ impl Netd {
             NetdRequest::UpdateGithubInstall { repo, db_snapshot, allow_package_managed, reinstall } => {
                 admin::respond(self.update_github(&repo, &db_snapshot, allow_package_managed, reinstall).await)
             }
+            NetdRequest::Progress => NetdResponse::ok(match crate::progress::get() {
+                Some((step, progress)) => serde_json::json!({ "step": step, "progress": progress }),
+                None => serde_json::json!({}),
+            }),
             NetdRequest::UpdateStatus => NetdResponse::ok(tokio::task::spawn_blocking(crate::update::status).await.unwrap_or_default()),
             NetdRequest::UpdateRollback => {
                 let db = self.cfg.db_path();

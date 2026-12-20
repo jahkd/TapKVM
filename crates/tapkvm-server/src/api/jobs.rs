@@ -75,11 +75,12 @@ pub(crate) async fn job_run(
             return Err(e);
         }
     }
+    // D161: followed in the bell as the starter's task.
     let (app2, user, jid) = (app.clone(), a.username.clone(), j.id);
-    tokio::spawn(async move {
-        let _ = crate::jobs::run(&app2, jid, &user).await;
-    });
-    Ok(Json(json!({ "started": true })))
+    let work = async move { crate::jobs::run(&app2, jid, &user).await };
+    let (task, _) =
+        crate::bell::task(&app, &a.username, j.run_perm, &format!("job:{}", j.id), &format!("Run now: {}", j.title), "#system/jobs", work)?;
+    Ok(Json(json!({ "started": true, "task": task })))
 }
 
 /// Every automation: what it does, whether it is on, where to configure it.

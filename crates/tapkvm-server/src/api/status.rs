@@ -11,7 +11,9 @@ pub(crate) async fn status(State(app): St, h: HeaderMap, m: Method) -> R {
     let me = json!({ "user": s.username, "role": s.role, "elevated_secs": app.sessions.elevation_left(&tok), "perms": crate::perm::keys(&s.perms), "build": { "login_code": LOGIN_CODE_BUILD } });
     if !s.perms.contains(&Perm::DashboardView) {
         // Signed in, but no dashboard permission: only who they are.
-        return Ok(Json(json!({ "server": { "name": app.server_name }, "me": me })));
+        return Ok(Json(
+            json!({ "server": { "name": app.server_name }, "me": me, "notices": { "unread": super::notices::unread(&app, &s) } }),
+        ));
     }
     let st = app.hub.status();
     let sys = crate::sysinfo::collect(&app.cfg.network.wifi_iface).await;
@@ -33,6 +35,7 @@ pub(crate) async fn status(State(app): St, h: HeaderMap, m: Method) -> R {
     }
     Ok(Json(json!({
         "server": { "name": app.server_name, "version": env!("CARGO_PKG_VERSION"), "uptime_s": app.started.elapsed().as_secs(), "fingerprint": crate::tls::pretty(&app.tls_fingerprint), "custom_tls": crate::tls::is_custom(&app.cfg.server.data_dir) },
+        "notices": { "unread": super::notices::unread(&app, &s) },
         "recording": *app.recorder.status.lock().unwrap(),
         "metrics_token": app.db.setting("metrics.token_hash")?.is_some_and(|t| !t.is_empty()),
         "stream": st,

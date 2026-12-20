@@ -1250,8 +1250,8 @@ fn forms_use_the_page_own_ui() {
         }
     }
     for t in all.iter().filter(|t| t.tag == "dialog") {
-        if !matches!(t.attr("id"), Some("dlg" | "confirm" | "term-dlg" | "view-dlg")) {
-            bad.push(format!("{}: a <dialog> that is not the page's #dlg, #confirm, #term-dlg or #view-dlg", t.at()));
+        if !matches!(t.attr("id"), Some("dlg" | "confirm" | "term-dlg" | "view-dlg" | "bell-dlg")) {
+            bad.push(format!("{}: a <dialog> that is not the page's #dlg, #confirm, #term-dlg, #view-dlg or #bell-dlg (D161)", t.at()));
         }
     }
     for (name, src) in FILES.iter().chain([("index.html", INDEX_HTML), ("setup.html", SETUP_HTML)].iter()) {

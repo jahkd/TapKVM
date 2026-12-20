@@ -19,7 +19,9 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ### Added
 
+- **Code scanning before a push:** `scripts/fetch-codeql.sh` installs the CodeQL CLI that CI uses, and `scripts/check.sh --codeql` (run by the pre-push hook once it is installed) runs the same Rust, JavaScript and workflow queries; results accepted on GitHub are listed with their reasons in `.codeql-accepted`.
 - **The wording check covers the code too:** comments and messages in the server, the clients, the admin page and the scripts are held to the same plain wording as the docs (no filler words, no em dashes).
+- **The bell:** the admin page's header has a bell with tasks and alerts. Long actions (turning remote access on, updating cloudflared, a job run by hand) answer at once and show their step and progress in the bell and on the button that started them; important warnings and errors (remote access, security, storage, failed scheduled jobs) are alerts. Each item is shown to whoever started it and to the accounts holding the permission it needs; read and dismissed are per person; items stay 30 days.
 - **Reinstall this version** on System → Maintenance → Update TapKVM: when the newest GitHub release is the one running, it is downloaded and installed again with the update's checks and rollback, for an install with damaged or changed files. It needs the update permission and a fresh password, and is recorded as `update.github.reinstall`.
 
 ### Changed

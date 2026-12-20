@@ -440,6 +440,8 @@ pub enum NetdRequest {
     },
     /// What the last update did, the installed and previous release, the log.
     UpdateStatus,
+    /// The step of the long action the helper is in, if any (the bell, D161).
+    Progress,
     /// Go back to the previous release (and its database copy).
     UpdateRollback,
     /// What the newest GitHub release of `repo` offers this device (D133).

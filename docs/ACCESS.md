@@ -122,6 +122,9 @@ grant a permission they don't hold or act on an account with more permissions (D
 | GET | `/api/needrestart` | dashboard.view |  |  | `needrestart_get` |
 | POST | `/api/needrestart/mode` | system.manage | yes |  | `needrestart_mode` |
 | POST | `/api/needrestart/restart` | system.manage | yes |  | `needrestart_restart` |
+| GET | `/api/notices` | your own account (admin-page sign-in) |  |  | `notices_get` |
+| POST | `/api/notices/dismiss` | your own account (admin-page sign-in) |  |  | `notices_dismiss` |
+| POST | `/api/notices/read` | your own account (admin-page sign-in) |  |  | `notices_read` |
 | POST | `/api/pair` | public: redeem a 10-minute pairing code; rate-limited |  |  | `pair` |
 | GET | `/api/perms` | users.view |  |  | `perms_catalogue` |
 | GET | `/api/power` | power.control, settings.view |  | security.manage | `power_get` |
