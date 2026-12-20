@@ -10,6 +10,8 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-20
+
 ### Fixed
 
 - **Android: Back closed the app, and reopening could stick on the splash screen:** an activity restart (navigation mode, a system overlay) left the app "not responding"; reopening after Android had closed the screen never got past the splash. Both are fixed (two small patches to winit and eframe, `third_party/README.md`). Back now steps back one level on every Android version and, on the list, puts the app away.

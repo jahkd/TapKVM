@@ -29,8 +29,8 @@ reqwest = { version = "0.13.5", default-features = false, features = ["json", "r
 rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 serde_json = "1.0.157"
 sha2 = "0.11.3"
-tapkvm-proto = { version = "1.0.18", path = "../crates/tapkvm-proto" }
-tapkvm-reach = { version = "1.0.18", path = "../crates/tapkvm-reach" }
+tapkvm-proto = { version = "1.1.0", path = "../crates/tapkvm-proto" }
+tapkvm-reach = { version = "1.1.0", path = "../crates/tapkvm-reach" }
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "net", "time", "sync", "macros", "io-util"] }
 tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["connect", "__rustls-tls"] }
 
@@ -51,6 +51,6 @@ opus-decoder = "0.1.1"
 samples = []
 
 [dev-dependencies]
-tapkvm-reach = { version = "1.0.18", path = "../crates/tapkvm-reach", features = ["test-support"] }
+tapkvm-reach = { version = "1.1.0", path = "../crates/tapkvm-reach", features = ["test-support"] }
 # Pairing codes for the scanner's tests.
 qrcode = { version = "0.15.0", default-features = false }

@@ -2,7 +2,7 @@
 
 TapKVM is an open-source **IP KVM** (KVM over IP), HDMI over Wi-Fi: it turns a **Raspberry Pi (or another supported board)** with an HDMI input into an HDMI streaming box with remote keyboard and mouse. On a Pi the picture comes from a C790 (TC358743) HDMI-to-CSI board; other boards use a USB HDMI grabber or their own HDMI input ([docs/HARDWARE.md](docs/HARDWARE.md)). The native **Rust client** for Windows, macOS (Apple Silicon), Linux and Raspberry Pi 3B and up watches it over the LAN, Wi-Fi or a VPN with low latency, and a browser can watch and control it from the admin page.
 
-Version **1.0.18**. MIT licensed. No cloud service or account needed, no Node or CDN: everything runs on and is served from the device. Internet access is optional, through your own Cloudflare tunnel, encrypted end to end ([docs/REMOTE-ACCESS.md](docs/REMOTE-ACCESS.md)).
+Version **1.1.0**. MIT licensed. No cloud service or account needed, no Node or CDN: everything runs on and is served from the device. Internet access is optional, through your own Cloudflare tunnel, encrypted end to end ([docs/REMOTE-ACCESS.md](docs/REMOTE-ACCESS.md)).
 
 ## Features
 
@@ -85,7 +85,7 @@ Measured on 2026-12-15 for 1.0.15 with `scripts/check.sh --e2e --deny --coverage
 
 | Part | State |
 |---|---|
-| Server, admin page, CLI, client (window), RDP, VNC, Home Assistant | Implemented, version **1.0.18** |
+| Server, admin page, CLI, client (window), RDP, VNC, Home Assistant | Implemented, version **1.1.0** |
 | Real device | A Pi Zero W with a C790 on Raspberry Pi OS Trixie (1.0.13 when 1.0.14 was tagged; each release is installed on it before it is called done) streams a DVR at 1280×1024@60 to a Pi 3B full-screen client and to browsers, with remote keyboard and mouse (relative mode for the DVR); web terminal, backups, restore and updates are checked on the device. Still open: 1080p, I2S sound (wires not connected), a full RDP session ([docs/HANDOVER.md](docs/HANDOVER.md)). |
 | Other boards | Profiles from documentation; see the board table above |
 | Android app | A preview ([docs/ANDROID.md](docs/ANDROID.md)), published with each release from 1.0.18 as `tapkvm-android-<version>.apk` |
