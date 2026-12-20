@@ -123,4 +123,45 @@ grep -q 'dmg_check' "$REPO/scripts/build-macos.sh" || fail "f) build-macos.sh do
 grep -q 'dmg_make' "$REPO/scripts/package.sh" || fail "f) package.sh does not make the disk image with dmg_make"
 ok
 
+# g) bump and the docs (1.0.18's release commit still said 1.0.17 in README.md
+#    and HANDOVER.md; only the pre-push gate saw it, after commit and tag).
+#    README's bold "**X**" marks follow the bump; any other stale line stops it
+#    before the commit, changes kept, with the way on named. The docs check is a
+#    stub: it reports a line while HANDOVER.md still says 9.8.7.
+mkdir -p "$T/b" && cd "$T/b"
+mkdir -p scripts/lib bin deploy/update-keys crates/a xtask android firmware/tapkvm-hid-bridge docs
+cp "$REPO/scripts/release.sh" scripts/; cp "$REPO/scripts/lib/dist.sh" scripts/lib/
+: > scripts/rust-env.sh
+printf '#!/bin/sh\nexit 0\n' > bin/cargo; chmod +x bin/cargo
+cat > scripts/lib/check-docs.sh <<'STUB'
+#!/bin/sh
+v=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml)
+bad=$(grep -n "9\.8\.7" README.md docs/HANDOVER.md 2>/dev/null)
+[ "$v" = 9.8.7 ] || [ -z "$bad" ] || { echo "$bad" | sed 's/$/ (says 9.8.7)/'; exit 1; }
+STUB
+printf '[workspace.package]\nversion = "9.8.7"\n' > Cargo.toml
+: > Cargo.lock; echo k > deploy/update-keys/k.pub
+for f in crates/a/Cargo.toml xtask/Cargo.toml android/Cargo.toml firmware/tapkvm-hid-bridge/Cargo.toml; do printf '[package]\nversion = "9.8.7"\n' > "$f"; done
+: > firmware/tapkvm-hid-bridge/Cargo.lock
+printf '# Changelog\n\n## [Unreleased]\n\n- a change\n\n## [9.8.7] - 2026-01-01\n' > CHANGELOG.md
+printf 'Version **9.8.7**.\n| Server | version **9.8.7** |\n' > README.md
+printf 'release 9.8.7 is out\n' > docs/HANDOVER.md
+g init -q . && echo bin/ > .git/info/exclude && g add -A && g commit -qm init
+before=$(git rev-parse HEAD)
+bump() { GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid \
+  GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=commit.gpgsign GIT_CONFIG_VALUE_0=false GIT_CONFIG_KEY_1=tag.gpgsign GIT_CONFIG_VALUE_1=false \
+  PATH="$PWD/bin:$PATH" TAPKVM_RELEASE_KEY="$T/key" bash scripts/release.sh "$@" 2>&1; }
+out=$(bump bump 9.8.8) && fail "g) bump committed while HANDOVER.md names the old version: $out"
+grep -q "docs/HANDOVER.md:1" <<<"$out" || fail "g) the stale line is not named: $out"
+grep -q "README.md" <<<"$out" && fail "g) README's bold version marks were not updated: $out"
+grep -q 'release.sh tag' <<<"$out" || fail "g) the way on is not named: $out"
+[ "$(git rev-parse HEAD)" = "$before" ] || fail "g) a commit was made"
+git rev-parse -q --verify refs/tags/v9.8.8 >/dev/null && fail "g) a tag was made"
+grep -q '"9.8.8"' Cargo.toml || fail "g) the bump's changes were not kept"
+printf 'release 9.8.8 is out\n' > docs/HANDOVER.md
+GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=commit.gpgsign GIT_CONFIG_VALUE_0=false g commit -qam "Release 9.8.8"
+out=$(bump tag) || fail "g) tag after the fix failed: $out"
+git rev-parse -q --verify refs/tags/v9.8.8 >/dev/null || fail "g) no tag after the fix: $out"
+ok
+
 echo "release script tests: $n passed"

@@ -55,7 +55,7 @@ The gate runs on the PC, but GitHub's code scanning (CodeQL) and Dependabot see 
 
 GitHub builds and signs every file of a release; nothing is built on the PC for it.
 
-1. `scripts/release.sh bump <version>` makes the release commit and the signed tag; push `main` and wait for CI to pass on that commit.
+1. `scripts/release.sh bump <version>` makes the release commit and the signed tag; push `main` and wait for CI to pass on that commit. It updates README's bold version marks itself; if any other doc line still names the old version (HANDOVER's state line, for example), it stops before the commit with the lines named and the changes kept: reword them, `git commit -am "Release <version>"`, then `scripts/release.sh tag`.
 2. Push the tag (`git push origin v<version>`). CI builds everything (Linux and Raspberry Pi packages, Windows, macOS, the Android APK signed with the Android key), signs the checksum lists with the release key, and creates a **draft** release. Devices updating from GitHub never see a draft.
 3. Download the draft's files (`gh release download v<version> -D <folder>`), check them (`scripts/release.sh verify <folder>`, `cargo xtask verify-sig` on `SHA256SUMS-desktop`), and install them on the devices (`docs/HANDOVER.md` names them).
 4. When the devices work, publish it: `gh release edit v<version> --draft=false --latest`. Then clean up older releases (below).

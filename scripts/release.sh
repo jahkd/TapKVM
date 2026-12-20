@@ -130,14 +130,26 @@ cmd_bump() {
   source scripts/rust-env.sh >/dev/null
   cargo update --workspace --offline -q 2>/dev/null || cargo update --workspace -q
   NEW="$new" DAY="$(date -u +%Y-%m-%d)" perl -pi -e 's/^## \[Unreleased\]$/## [Unreleased]\n\n## [$ENV{NEW}] - $ENV{DAY}/' CHANGELOG.md
-  git add deploy/update-keys Cargo.toml Cargo.lock CHANGELOG.md crates/*/Cargo.toml xtask/Cargo.toml android/Cargo.toml firmware/tapkvm-hid-bridge/Cargo.toml firmware/tapkvm-hid-bridge/Cargo.lock
+  # The docs must name the new version before the commit (README's version line,
+  # HANDOVER's state line): 1.0.18's first release commit still said 1.0.17 and
+  # only the pre-push gate saw it. On a problem, put the tree back and stop.
+  # README's bold version marks ("Version **X**") follow by themselves; any other
+  # line is prose for a person to reword, so the bump stops before its commit
+  # and keeps its changes.
+  CUR="$cur" NEW="$new" perl -pi -e 's/\*\*\Q$ENV{CUR}\E\*\*/**$ENV{NEW}**/g' README.md
+  local docs
+  if ! docs=$(bash scripts/lib/check-docs.sh 2>&1); then
+    printf '%s\n' "$docs" | grep -v '^docs: ' >&2
+    die "the lines above still name $cur. Reword them (or mark old text <!-- history -->), then: git commit -am \"Release $new\" && scripts/release.sh tag"
+  fi
+  git add README.md deploy/update-keys Cargo.toml Cargo.lock CHANGELOG.md crates/*/Cargo.toml xtask/Cargo.toml android/Cargo.toml firmware/tapkvm-hid-bridge/Cargo.toml firmware/tapkvm-hid-bridge/Cargo.lock
   git commit -q -m "Release $new"
   if [ "$notag" = 1 ]; then
     echo "committed Release $new, not tagged (nothing pushed). Next: scripts/release.sh build --snapshot, scripts/test-distros.sh, then scripts/release.sh tag"
     return
   fi
   git tag -a "v$new" -m "TapKVM $new"
-  echo "committed and tagged v$new (nothing pushed). Next: scripts/release.sh build"
+  echo "committed and tagged v$new (nothing pushed). Next: push main, wait for CI, then push the tag; GitHub builds the draft release (docs/RELEASING.md, D160)"
 }
 
 # Tag the release commit made by `bump --no-tag`.
