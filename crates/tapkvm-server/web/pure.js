@@ -1166,6 +1166,16 @@ function ghButtons(last, busy) {
   return { install: !busy && !!last?.installable, reinstall: !busy && !last?.installable && !!last?.reinstallable };
 }
 
+// D159: the remote access form. Off, it turns remote access on; on, it replaces
+// the token. No form without the helper or where cloudflared can't run.
+function tunnelForm(r) {
+  const h = r?.helper;
+  if (!h || h.available === false) return { show: false, button: "", token: "" };
+  return r.enabled
+    ? { show: true, button: "Replace token", token: "A new token from Cloudflare, to replace the current one" }
+    : { show: true, button: "Turn on", token: "The tunnel's token from Cloudflare" };
+}
+
 // D161: the bell. The count on the button: empty at none, "99+" past 99.
 function bellCount(n) {
   return n > 0 ? (n > 99 ? "99+" : String(n)) : "";

@@ -1740,6 +1740,32 @@ fn the_update_card_offers_an_update_or_a_reinstall() {
     assert!(body.find("confirmDialog").unwrap() < body.find("withRisk(\"/api/update/github\", { reinstall: true }").unwrap(), "asks first");
 }
 
+/// D159: the remote access form. Off, it turns remote access on; on, the same
+/// form replaces the token (a refreshed one from Cloudflare), so its button never
+/// says "Turn on" while remote access is on. Without the helper, or on a CPU
+/// cloudflared doesn't support, there is no form. The tunnel's log wraps inside
+/// the card instead of widening the page.
+#[test]
+fn the_remote_access_form_follows_its_state() {
+    let mut c = page();
+    let form = |c: &mut _, r: &str| js(c, &format!("JSON.stringify(tunnelForm({r}))"));
+    assert_eq!(
+        form(&mut c, "{ enabled: false, helper: { available: true } }"),
+        r#""{\"show\":true,\"button\":\"Turn on\",\"token\":\"The tunnel's token from Cloudflare\"}""#
+    );
+    assert_eq!(
+        form(&mut c, "{ enabled: true, helper: { available: true, connected: true } }"),
+        r#""{\"show\":true,\"button\":\"Replace token\",\"token\":\"A new token from Cloudflare, to replace the current one\"}""#
+    );
+    assert!(form(&mut c, "{ enabled: false, helper: { available: false } }").contains(r#"\"show\":false"#));
+    assert!(form(&mut c, "{ enabled: true, helper: null }").contains(r#"\"show\":false"#));
+    let app = include_str!("../../web/app.js");
+    let at = app.find("async function loadTunnel").expect("loadTunnel");
+    assert!(app[at..at + 2000].contains("tunnelForm(r)"), "the page uses tunnelForm");
+    let html = include_str!("../../web/index.html");
+    assert!(html.contains(r#"<pre class="upd-log hidden" id="rt-log">"#), "the log scrolls and wraps in its box");
+}
+
 /// D161: the bell's count, and how a task or alert reads: a running task shows
 /// its step and progress, a finished one its result; an alert seen several times
 /// says so. A followed button shows the task's step while it runs.

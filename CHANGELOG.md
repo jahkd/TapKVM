@@ -1,6 +1,7 @@
 # Changelog
 
 All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [SemVer](https://semver.org/).
+- **Remote access card:** while remote access is on, its form replaces the token (the button says *Replace token*, not *Turn on*), and the tunnel's log wraps and scrolls inside the card instead of widening the page.
 - Add entries under **[Unreleased]** in the same change that makes them.
 - Sections: Added / Changed / Fixed / Security / Removed.
 - Design rationale lives in `docs/DECISIONS.md` (D-numbers); session detail lives in `docs/devlog/`.

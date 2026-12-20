@@ -967,7 +967,10 @@ async function loadTunnel() {
     : h.connected ? `<span class="chip ok">connected</span> <span class="muted">cloudflared ${esc(h.version || "")}</span>`
     : h.running ? '<span class="chip warn">connecting</span>' : '<span class="chip warn">not running</span>';
   if (r.host) $("#rt-host").value = r.host;
-  $("#rt-form").classList.toggle("hidden", !!r.enabled || h.available === false);
+  const tf = tunnelForm(r);
+  $("#rt-form").classList.toggle("hidden", !tf.show);
+  $("#rt-on").textContent = tf.button;
+  $("#rt-token").placeholder = tf.token;
   $("#rt-off").classList.toggle("hidden", !r.enabled);
   $("#rt-update").classList.toggle("hidden", !r.enabled);
   $("#rt-hint").textContent = r.enabled ? `The apps use ${r.host} when they can't reach this device on the local network.` : "";
@@ -979,12 +982,14 @@ bindForm("#rt-form", async (e) => {
   e.preventDefault();
   const f = e.target;
   await ensureElevated();
+  const replacing = !!rtState?.enabled;
   const r = await post("/api/tunnel", { enabled: true, host: f.host.value.trim(), token: f.token.value.trim() });
   f.token.value = "";
   // D161: cloudflared may download for minutes; the button and the bell follow the task.
-  toast("Turning remote access on; the bell shows each step");
-  const n = await followTask(r.task, f.querySelector("button[type=submit]"), "Turning on");
-  toast(n.state === "ok" ? `Remote access: ${n.result}` : `Remote access could not be turned on: ${n.result}`, n.state !== "ok");
+  toast(`${replacing ? "Replacing the token" : "Turning remote access on"}; the bell shows each step`);
+  const n = await followTask(r.task, f.querySelector("button[type=submit]"), replacing ? "Replacing" : "Turning on");
+  const what = replacing ? "The token could not be replaced" : "Remote access could not be turned on";
+  toast(n.state === "ok" ? `Remote access: ${n.result}` : `${what}: ${n.result}`, n.state !== "ok");
   loadTunnel();
 });
 on("#rt-off", "click", guard(async () => {
