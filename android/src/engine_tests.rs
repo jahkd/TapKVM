@@ -143,3 +143,148 @@ fn the_release_build_has_no_sample_boxes() {
     let e = engine(&d);
     assert_eq!(boxes(&e).len(), if cfg!(feature = "samples") { 2 } else { 0 });
 }
+
+// ------------------------------------------------------------ against a stand-in box
+
+use crate::fake_server::{Reply, Server, frame, greet, recv, send};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+use tapkvm_proto::{MediaKind, flags};
+
+fn h264_keyframe(w: usize, h: usize) -> Vec<u8> {
+    use openh264::formats::{RgbaSliceU8, YUVBuffer};
+    let rgba: Vec<u8> = (0..w * h).flat_map(|i| [(i % 251) as u8, 90, 200, 255]).collect();
+    let yuv = YUVBuffer::from_rgb_source(RgbaSliceU8::new(&rgba, (w, h)));
+    openh264::encoder::Encoder::new().unwrap().encode(&yuv).unwrap().to_vec()
+}
+
+fn stream_json(e: &mut Engine) -> Value {
+    serde_json::from_str(&e.stream()).unwrap()
+}
+
+fn wait_for(what: &str, mut ok: impl FnMut() -> bool) {
+    let until = Instant::now() + Duration::from_secs(15);
+    while !ok() {
+        assert!(Instant::now() < until, "timed out waiting for {what}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// A box that answers first contact and sign-in, streams one picture, gives
+/// control when asked, and reports every input it gets.
+fn stand_in_box(input: mpsc::Sender<Control>) -> Server {
+    let key = h264_keyframe(64, 48);
+    Server::start(move |r| {
+        if r.is("GET", "/api/info") {
+            return Reply::json(200, json!({"name": "Rack", "protocol": 1, "fingerprint": "reported-fp"}));
+        }
+        if r.is("POST", "/api/login") {
+            return Reply::json(200, json!({"token": "engine-token"}));
+        }
+        if !r.is("GET", "/api/stream") {
+            return Reply::json(404, json!({}));
+        }
+        let (input, key) = (input.clone(), key.clone());
+        Reply::ws(move |ws| {
+            assert_eq!(greet(ws, "1.1.1"), "engine-token", "the stream uses the token from sign-in");
+            let video =
+                tapkvm_proto::VideoConfig { codec: "avc1.42c01e".into(), width: 64, height: 48, fps: 30, bitrate_kbps: 500, level: 0 };
+            send(ws, &Control::Config { video: Some(video), audio: None });
+            let state =
+                |you| Control::KvmState { available: true, note: None, controller: None, you, mode: "absolute".into(), macros: vec![] };
+            send(ws, &state(false));
+            frame(ws, MediaKind::Video, flags::KEYFRAME, 1, 0, &key);
+            while let Some(c) = recv(ws) {
+                if c == Control::KvmTake {
+                    send(ws, &state(true));
+                }
+                if matches!(
+                    c,
+                    Control::KvmTake
+                        | Control::KvmRelease
+                        | Control::KvmPointer { .. }
+                        | Control::KvmKey { .. }
+                        | Control::KvmText { .. }
+                        | Control::RequestKeyframe
+                ) {
+                    let _ = input.send(c);
+                }
+            }
+        })
+    })
+}
+
+/// The path the screens take: first contact shows the certificate, trust saves
+/// it, sign-in keeps the token, the stream plays, and the person's input
+/// reaches the box. Closing gives control back.
+#[test]
+fn the_engine_takes_a_box_from_first_contact_to_input() {
+    let (tx, input) = mpsc::channel();
+    let s = stand_in_box(tx);
+    let d = dir("stream");
+    let mut e = engine(&d);
+
+    let c: Value = serde_json::from_str(&Engine::contact(&s.addr)).unwrap();
+    assert_eq!(c["name"], "Rack");
+    assert_eq!(c["protocol"], 1);
+    assert_eq!(c["fingerprint"].as_str(), Some(s.fingerprint.as_str()), "the certificate seen, not the one the box reports");
+    assert_eq!(c["reported"], "reported-fp");
+
+    // A password made at run time: a test value, not a secret in the code.
+    let pw = format!("test-{}", std::process::id());
+    assert_eq!(e.open(&s.addr), NOT_LISTED);
+    assert_eq!(e.sign_in(&s.addr, "ann", &pw, ""), NOT_LISTED);
+    e.trust(&s.addr, "Rack", c["fingerprint"].as_str().unwrap());
+    assert_eq!(e.open(&s.addr), "Sign in to this box first.");
+    assert_eq!(e.sign_in(&s.addr, "ann", &pw, ""), "");
+    assert_eq!(boxes(&e)[0]["signedIn"], true);
+
+    assert_eq!(stream_json(&mut e)["ended"], "Not connected", "no stream before open");
+    assert_eq!(e.open(&s.addr), "");
+    wait_for("the picture", || stream_json(&mut e)["width"] == 64);
+    let st = stream_json(&mut e);
+    assert_eq!((st["height"].as_u64(), st["keyboard"].as_bool(), st["control"].as_bool()), (Some(48), Some(true), Some(false)));
+    assert!(st["ended"].is_null(), "{st}");
+    assert!(st["details"].as_str().unwrap().contains("video frames"), "{st}");
+
+    e.control(true);
+    wait_for("control", || stream_json(&mut e)["control"] == true);
+    e.pointer(2.0, -1.0, 1, 0);
+    e.key("Enter", &[]);
+    e.typed("c", &["ControlLeft".into()]);
+    e.text("hi");
+    e.text("");
+    e.send_special(0);
+    e.keyframe();
+    e.close();
+    assert_eq!(stream_json(&mut e)["ended"], "Not connected");
+
+    let mut got = Vec::new();
+    while let Ok(c) = input.recv_timeout(Duration::from_secs(15)) {
+        got.push(c);
+        if got.last() == Some(&Control::KvmRelease) {
+            break;
+        }
+    }
+    let keys = |codes: &[&str]| -> Vec<Control> {
+        let mut v: Vec<Control> = codes.iter().map(|c| Control::KvmKey { code: c.to_string(), down: true }).collect();
+        v.extend(codes.iter().rev().map(|c| Control::KvmKey { code: c.to_string(), down: false }));
+        v
+    };
+    let mut want = vec![Control::KvmTake, Control::KvmPointer { x: 1.0, y: 0.0, buttons: 1, wheel: 0 }];
+    want.extend(keys(&["Enter"]));
+    want.extend(keys(&["ControlLeft", "KeyC"]));
+    want.push(Control::KvmText { text: "hi".into() });
+    want.extend(keys::special(0));
+    want.extend([Control::RequestKeyframe, Control::KvmRelease]);
+    let tail = &got[got.len().saturating_sub(want.len())..];
+    assert_eq!(tail, &want[..], "the input, in order, clamped to the picture; empty text sends nothing");
+}
+
+/// A box nobody answers: first contact gives the reason, not a hang.
+#[test]
+fn first_contact_with_no_box_gives_the_reason() {
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let c: Value = serde_json::from_str(&Engine::contact(&format!("127.0.0.1:{port}"))).unwrap();
+    assert!(c["error"].as_str().is_some_and(|e| !e.is_empty()), "{c}");
+}

@@ -7,7 +7,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ## [Unreleased]
 
-## [1.1.1] - 2026-12-20
+## [1.1.1] - 2026-12-21
 
 ### Changed
 

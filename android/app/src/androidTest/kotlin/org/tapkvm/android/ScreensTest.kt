@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
@@ -48,9 +49,12 @@ class ScreensTest {
         val shown = SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Text shown")
         rule.onNodeWithTag("password").performTextInput("secret12")
         rule.onNodeWithTag("password").assert(hidden)
-        rule.onNodeWithTag("password-eye").performClick()
+        // The keyboard opens and the sheet moves up with it. A tap by position can
+        // land before the move ends, so the eye is pressed by its click action (as
+        // TalkBack does), which needs no position.
+        rule.onNodeWithTag("password-eye").performSemanticsAction(SemanticsActions.OnClick)
         rule.onNodeWithTag("password").assert(shown)
-        rule.onNodeWithTag("password-eye").performClick()
+        rule.onNodeWithTag("password-eye").performSemanticsAction(SemanticsActions.OnClick)
         rule.onNodeWithTag("password").assert(hidden)
     }
 
