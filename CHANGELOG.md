@@ -7,7 +7,12 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ## [Unreleased]
 
-## [1.1.1] - 2026-12-21
+### Fixed
+
+- **This release replaces 1.1.1.** 1.1.1 was withdrawn. 1.1.2 has all the changes of 1.1.1 (below): the native Android app (D166) and the text in Simplified Technical English (D165). Devices and apps on 1.1.0 or 1.1.1 update to it as usual.
+- **Server test:** the recording test waits for the recording to stop. It does not use a fixed pause. A slow build machine failed the test before. There is no change for users.
+
+## [1.1.1] - 2026-12-21 [YANKED]
 
 ### Changed
 
