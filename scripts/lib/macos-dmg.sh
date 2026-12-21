@@ -16,7 +16,7 @@ dmg_check() {
   rm -rf "$d"
   [ "$rc" = 0 ] && return 0
   echo "this macOS ($(sw_vers -productVersion 2>/dev/null || echo unknown)) cannot make the disk image: 'diskutil image create from --volumeName' failed (exit $rc): $(printf '%s' "$out" | sed -n 1p)" >&2
-  echo "  update macOS (macOS 15 lacks --volumeName there; CI builds on macos-26)" >&2
+  echo "  update macOS (macOS 15 lacks --volumeName there; CI builds on macOS 27)" >&2
   return 1
 }
 

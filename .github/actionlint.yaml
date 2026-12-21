@@ -1,0 +1,4 @@
+# Runner labels GitHub has that this actionlint does not know yet.
+self-hosted-runner:
+  labels:
+    - xcode-27 # macOS 27 on Apple Silicon (ci.yml, job macos-arm64)

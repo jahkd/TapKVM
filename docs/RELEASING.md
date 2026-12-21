@@ -132,7 +132,7 @@ Devices can update from the GitHub releases of the project (System → Maintenan
 
 ### Older releases stay
 
-From 1.1.3, older GitHub releases and their tags stay. Do not delete them when a new release is published. The temporary removal policy of D149 (only the latest release stays) applied up to 1.1.2.
+From 1.1.4, older GitHub releases and their tags stay. Do not delete them when a new release is published. The temporary removal policy of D149 (only the latest release stays) applied up to 1.1.2.
 
 This policy stays until the owner changes it. Then this section changes.
 

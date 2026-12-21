@@ -2,7 +2,7 @@
 
 **Read this first when you take over.** Keep it current. A person who changes the state, priorities or known issues updates this file in the same commit.
 
-*Last updated: 2026-12-21 (D1–D167, release 1.1.3: Android 17 local network permission, the Wi-Fi route, the scanner fixes and a faster remote access card (D167). Before: the text in ASD-STE100 (D165) and the native Android app (D166)).*
+*Last updated: 2026-12-21 (D1–D167, release 1.1.4: Nearby devices on Android 17, the Wi-Fi route, the scanner and the remote access card (D167). It replaces 1.1.3, which got no macOS runner. Before: the text in ASD-STE100 (D165) and the native Android app (D166)).*
 
 ## Now (state in one screen)
 

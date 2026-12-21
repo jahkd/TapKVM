@@ -101,7 +101,7 @@ Every bug fix gets a regression test there.
 9. **No tool or assistant attribution** in files, commit messages, trailers, authors or tags. No co-author lines for tools, no "generated with" lines. No tool or model names as credit. `scripts/lib/check-attribution.sh` enforces it in `check.sh`, CI and the `commit-msg` hook (D139).
 10. **Do not quote the messages of the owner** in files or commit messages (decisions, devlogs, comments, changelog). Say in plain words what was asked or decided, without quotation marks.
 11. **Before you tag a release, GitHub must analyse the commit** (D149). Push `main` without the tag, and wait for CodeQL and Dependabot. Fix the open alerts in code, then tag. Dismiss no alert without the OK of the owner. Steps: `docs/RELEASING.md`, "Before you tag".
-12. **Keep the older tags and GitHub releases** when a new release is published. The removal policy of D149 ended with 1.1.3: `docs/RELEASING.md`, "Older releases stay".
+12. **Keep the older tags and GitHub releases** when a new release is published. The removal policy of D149 ended with 1.1.4: `docs/RELEASING.md`, "Older releases stay".
 
 ## Work notes
 - At the start of each session, read `docs/HANDOVER.md` § "Now". At the end, update the devlog, `CHANGELOG.md` and `docs/HANDOVER.md` (rule 3).
