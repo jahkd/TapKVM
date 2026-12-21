@@ -662,7 +662,7 @@ fn docs_name_real_places() {
     let mut seen = 0;
     for p in files {
         let name = p.file_name().unwrap().to_string_lossy().to_string();
-        if !name.ends_with(".md") || ["DECISIONS.md", "EXTERNAL-AUDIT.md", "PLAN.md", "CHANGELOG.md"].contains(&name.as_str()) {
+        if !name.ends_with(".md") || ["DECISIONS.md", "EXTERNAL-AUDIT.md", "CHANGELOG.md"].contains(&name.as_str()) {
             continue;
         }
         seen += 1;

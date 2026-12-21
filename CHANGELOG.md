@@ -7,6 +7,10 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ## [Unreleased]
 
+### Removed
+
+- **The old plans:** `docs/PLAN.md` (the first plan of the project) and `docs/plans/1.0.11.md`. `docs/DECISIONS.md` and the devlog keep what was decided. The docs check lets a line marked `<!-- history -->` name a file that was removed.
+
 ## [1.1.2] - 2026-12-21
 
 ### Fixed

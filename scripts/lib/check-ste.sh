@@ -5,8 +5,8 @@
 # voice, the condition before the instruction).
 #
 # The text that this script checks:
-#   - the Markdown files, but not these records: docs/devlog/, docs/plans/,
-#     docs/DECISIONS.md, docs/EXTERNAL-AUDIT.md, docs/PLAN.md, the CHANGELOG.md
+#   - the Markdown files, but not these records: docs/devlog/,
+#     docs/DECISIONS.md, docs/EXTERNAL-AUDIT.md, the CHANGELOG.md
 #     entries of released versions, and the vendored third_party/ folders;
 #   - the strings of the programs (Rust, JavaScript, Kotlin and HTML in crates/,
 #     android/ and xtask/): the admin page, the clients, the messages and the
@@ -43,7 +43,7 @@ WORDS = {"begin": "start", "begins": "starts", "began": "started", "beginning": 
 WORD_RE = re.compile(r"(?<![\w-])(" + "|".join(re.escape(w) for w in sorted(WORDS, key=len, reverse=True)) + r")(?![\w-])", re.I)
 CONTR_RE = re.compile(r"\b[A-Za-z]+(?:n't|'ll|'re|'ve|'d)\b|\b(?:it's|that's|there's|here's|what's|let's|I'm)\b", re.I)
 ING_OK = {"string", "strings", "thing", "things", "ring", "spring", "warning", "warnings", "setting", "settings", "ping", "during"}
-RECORDS = ("docs/devlog/", "docs/plans/", "docs/DECISIONS.md", "docs/EXTERNAL-AUDIT.md", "docs/PLAN.md", "third_party/")
+RECORDS = ("docs/devlog/", "docs/DECISIONS.md", "docs/EXTERNAL-AUDIT.md", "third_party/")
 bad = []
 
 def wanted(f):

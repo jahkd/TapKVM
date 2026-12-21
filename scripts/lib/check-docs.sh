@@ -3,7 +3,8 @@
 # The docs say only what is there (D142). Over every tracked Markdown file:
 #   1. relative links point at files that exist, and #anchors at headings in them;
 #   2. repository paths named in code (`scripts/x.sh`, `docs/X.md`, a command's
-#      first word in a code block) exist;
+#      first word in a code block) exist; a line marked <!-- history --> may
+#      name a file that was removed later;
 #   3. no build path from before the dist/ layout of scripts/lib/dist.sh
 #      (dist/<target>/, dist/packages/, dist/macos/, a -gui folder);
 #   4. in docs/*.md (not the records DECISIONS, EXTERNAL-AUDIT, PLAN),
@@ -23,7 +24,7 @@
 #      "## Dn" in docs/DECISIONS.md, and the README's line
 #      "crates/tapkvm-server    server: a | b | …" lists exactly the commands
 #      of enum Cmd in crates/tapkvm-server/src/lib.rs (kebab-case);
-#   7. wording: outside history and docs/plans/ (CHANGELOG.md only under
+#   7. wording: outside history (CHANGELOG.md only under
 #      [Unreleased]), no filler ("seamless", "robust", "simply", "leverage", the
 #      list of src/tests/help_text.rs) and no em dash in running text. Headings,
 #      code, `quoted` and "quoted" words, a lone "—" table cell (none), quotes
@@ -112,7 +113,7 @@ for f in files:
                 bad.append(f"{where}: link to {target}: {dest} does not exist"); continue
             if frag and dest.endswith(".md") and os.path.isfile(dest) and frag not in anchors(dest):
                 bad.append(f"{where}: link to {target}: no heading #{frag} in {dest}")
-        if HISTORY(f):
+        if HISTORY(f) or "<!-- history -->" in line:
             continue
         # 2. paths named in code
         for c in code:
@@ -128,7 +129,7 @@ for f in files:
                 bad.append(f"{where}: old build path {m.group(0)} (now dist/prod|dev/bin/<platform>/, scripts/lib/dist.sh)")
 
 # 4. flags after a scripts/<name>.sh command
-RECORD = ("docs/DECISIONS.md", "docs/EXTERNAL-AUDIT.md", "docs/PLAN.md")   # what was decided or planned then
+RECORD = ("docs/DECISIONS.md", "docs/EXTERNAL-AUDIT.md")   # what was decided then
 FLAG_DOC = lambda f: f in ("README.md", "AGENTS.md") or (re.fullmatch(r"docs/[^/]+\.md", f) and f not in RECORD)
 # dev.sh runs the command it is given; dev-server.sh passes extra arguments to `tapkvm-server serve`.
 RUNS_A_COMMAND = {"scripts/dev.sh", "scripts/dev-server.sh"}
@@ -224,7 +225,7 @@ if os.path.isfile("Cargo.toml"):
 
 # 6. facts about the code (D152)
 CURRENT = lambda f: f in ("README.md", "AGENTS.md") or (f.startswith("docs/") and "/" not in f[5:]
-                                                    and f not in ("docs/DECISIONS.md", "docs/EXTERNAL-AUDIT.md", "docs/PLAN.md"))
+                                                    and f not in ("docs/DECISIONS.md", "docs/EXTERNAL-AUDIT.md"))
 ws = open("Cargo.toml").read() if os.path.isfile("Cargo.toml") else ""
 m = re.search(r"^\[workspace\.package\][^\[]*?^edition\s*=\s*\"(\d{4})\"", ws, re.M | re.S)
 edition = m.group(1) if m else None
@@ -270,7 +271,7 @@ FILLER = ["seamlessly", "seamless", "robust", "ensure", "ensures", "leverage", "
           "utilize", "state-of-the-art", "cutting-edge", "very serious"]
 FILLER_RE = re.compile(r"(?<![\w-])(" + "|".join(re.escape(w) for w in FILLER) + r")(?![\w-])", re.I)
 for f in files:
-    if f.startswith("docs/devlog/") or f.startswith("docs/plans/"):
+    if f.startswith("docs/devlog/"):
         continue
     text = open(f, encoding="utf-8").read().split("\n")
     fence, unreleased = False, False

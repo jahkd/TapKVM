@@ -74,7 +74,7 @@ printf '# Log\nOld text: dist/x86_64-unknown-linux-musl/ and `scripts/gone.sh` s
 printf '# Changelog\n- moved from dist/packages/; `scripts/gone.sh` removed\n' > CHANGELOG.md
 printf '# Agents\n' > AGENTS.md
 printf '# Handover\nRelease 1.2.3; `scripts/nohelp.sh` (no flags, no --help needed).\n' > docs/HANDOVER.md
-printf '# Decisions\nOnce: `scripts/build.sh --old-flag`; edition 2021 then.\n\n## D2 — Two\n\n## D3 — Three\n' > docs/DECISIONS.md
+printf '# Decisions\nOnce: `scripts/build.sh --old-flag`; edition 2021 then.\nA file since removed: `scripts/old-plan.sh`. <!-- history -->\n\n## D2 — Two\n\n## D3 — Three\n' > docs/DECISIONS.md
 printf '# Vendored\n[broken](nowhere.md) `scripts/gone.sh`\n' > third_party/ironrdp-pdu/README.md
 git add -A
 out=$(bash "$REPO/scripts/lib/check-docs.sh" "$T" 2>&1) || fail "correct docs fail: $out"; ok
@@ -91,6 +91,7 @@ expect README.md "See [notes](docs/GUIDE.md#last-steps)." "no heading #last-step
 expect README.md "See [here](#nowhere)." "no heading #nowhere in README.md"
 expect docs/GUIDE.md "Images: ![logo](img/logo.png)" "link to img/logo.png"
 expect README.md 'Then run `scripts/gone.sh --all`.' "names scripts/gone.sh, which does not exist"
+expect docs/DECISIONS.md 'Then: `scripts/old-plan.sh`.' "names scripts/old-plan.sh, which does not exist"
 expect README.md $'```\nscripts/missing-tool.sh x\n```' "names scripts/missing-tool.sh"
 expect README.md 'The binaries are in `dist/x86_64-unknown-linux-musl/`.' "old build path dist/x86_64-unknown-linux-musl"
 expect README.md "Packages: dist/packages/ and dist/<target>/." "old build path dist/packages"
