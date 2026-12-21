@@ -2627,3 +2627,15 @@ Tests (each failed first or was checked by breaking the code it guards): Rust `e
 | Panics in the engine | abort; **unwind** | `profile.release-android` (as release, `panic = "unwind"`) for the Android library only. The JNI layer turns a panic into a Java exception; the background runner shows it | With `panic = "abort"`, one panic ended the app. The server and desktop builds keep abort |
 
 Tests (each failed first or was checked by breaking the code it guards): `WifiRouteTest` (Wi-Fi only when mobile data is main, never around a VPN), `LocalNetworkTest` (only API 37 and newer, the quick no, the manifest, the hint only for local addresses, the address list, diagnostics, a search again when allowed), `PreviewFitTest` (portrait, landscape, 180°, front and tablet cameras, the 4:3 size), `AppModelTest` (a failed background task), `ScreensTest` (the card and *Allow*), and a Rust test that the Android build unwinds.
+
+## D168 — The macOS build falls over from macOS 27 to macOS 26
+
+**Decided (2026-12-22). Selected by: user** (when the macOS 27 build fails, build on macOS 26, and release that as 1.1.6) **and agent** (how).
+
+| Question | Options | Chosen | Why |
+|---|---|---|---|
+| A macOS build with no runner | wait and run it again; build on a Mac (D148); **a second runner** | The job `macos-arm64-fallback` runs the steps of `macos-arm64` (one YAML anchor) on `macos-26`. It runs only when the `xcode-27` build did not succeed: no runner (abandoned) or a failure. It is skipped when that build succeeded, and both are skipped with `MACOS_BUILT_LOCALLY=1` | 1.1.4 and 1.1.5 got no `xcode-27` runner in any try over about 11 hours. 1.1.3 got no `macos-26` runner three times. Two labels make a release less likely to wait. macOS 15 stays out (D152) |
+| In order or at the same time | both at the same time; **in order** | The fallback needs `macos-arm64` | At the same time, each release takes two macOS runners and makes two disk images. In order, the fallback starts only after GitHub gives up on the first (about 15 minutes) |
+| What the release waits for | **the job `macos`, as before** | `macos` needs both builds. `MACOS_BUILD` is `success` when one of them succeeded, else how the fallback ended. The script of `macos` and the release condition do not change. The artifact name has the job name, so the release takes the one disk image that was built | The checks of D148 and D151 stay as they are |
+
+Tests: `scripts/lib/test-ci.sh` check aa): the two labels, the fallback's `needs` and condition, the same steps in both jobs, `macos` waits for both, and the `MACOS_BUILD` expression for seven pairs of outcomes. It failed first (saved in `_temp/failruns-20261221/ci-macos-fallback.txt`).

@@ -138,9 +138,9 @@ This policy stays until the owner changes it. Then this section changes.
 
 ### macOS files built on a Mac
 
-CI builds the macOS files on the GitHub macOS runners (job `macos-arm64`, the Apple Silicon set). Sometimes GitHub gives no macOS runner. This occurred on a CI run before 1.0.15 ("The job was not acquired by Runner of type hosted even after multiple attempts"). Then the owner can decide to build them on a Mac for that one release. The next release goes back to CI.
+CI builds the macOS files on the GitHub macOS runners (job `macos-arm64`, the Apple Silicon set, on macOS 27). When that build does not succeed, the job `macos-arm64-fallback` runs the same steps on macOS 26 (D168). Sometimes GitHub gives no macOS runner to either of them. This occurred on a CI run before 1.0.15 ("The job was not acquired by Runner of type hosted even after multiple attempts"). Then the owner can decide to build them on a Mac for that one release. The next release goes back to CI.
 
-Such a build ends as `abandoned` (GitHub shows it as cancelled). The job `macos` fails and says that GitHub gave it no runner (D151). If a runner is available later, run the failed jobs again. If you set the variable and run the same tag again, nothing is published. The cause: the release job does not run when a job it needs was skipped (D148).
+Such a build ends as `abandoned` (GitHub shows it as cancelled). When both builds end so, the job `macos` fails and says that GitHub gave it no runner (D151). If a runner is available later, run the failed jobs again. If you set the variable and run the same tag again, nothing is published. The cause: the release job does not run when a job it needs was skipped (D148).
 
 1. Before you push the tag, set the repository variable that skips the macOS build: `gh variable set MACOS_BUILT_LOCALLY --body 1`. The release then waits for everything but macOS (the job `macos` passes and says so). The release job runs although the macOS build was skipped (D148). It still stops if a job it needs failed, was cancelled, was skipped or ended abandoned. Abandoned means that GitHub gave it no runner (D151). The workflow test checks that condition.
 2. Push the tag. CI publishes the release without the macOS files. `SHA256SUMS-desktop` lists the Windows zips only.

@@ -62,6 +62,9 @@
 #     (--lint), keeps the APK as an artifact, and the release waits for it
 #  z) the Android app's Gradle build (D166): that job checks the Gradle wrapper jar
 #     (gradle/actions/wrapper-validation) before it runs Gradle
+#  aa) the macOS build falls over (D168): when the xcode-27 build does not
+#     succeed (no runner, or it failed), the same steps run on macos-26. The job
+#     'macos' waits for both and passes when one of them built the disk image
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -157,7 +160,7 @@ for n in mac:
     if "intel" in str(jobs[n].get("runs-on", "")) or "x86_64-apple" in json.dumps(jobs[n]):
         bad.append(f"l) job '{n}' builds for Intel Macs")
 for n in mac:
-    if jobs[n].get("if") != "vars.MACOS_BUILT_LOCALLY != '1'":
+    if "vars.MACOS_BUILT_LOCALLY != '1'" not in str(jobs[n].get("if", "")):
         bad.append(f"j) job '{n}' runs on macOS but is not skipped by MACOS_BUILT_LOCALLY")
 if not any("scripts/lib/check-macos.sh" in r for name, j in jobs.items() if "ubuntu" in str(j.get("runs-on", "")) for r in runs(name)):
     bad.append("k) no Linux job runs scripts/lib/check-macos.sh")
@@ -188,7 +191,7 @@ for l in text.splitlines():
 rel = "\n".join(runs("release"))
 if "macos-*.tar.gz" in rel or "-macos-apple-silicon.dmg" not in rel:
     bad.append("n) the release does not take exactly the Apple Silicon disk image")
-if [n for n in mac if n != "macos-arm64"] or any(w in text for w in ["x86_64-apple-darwin", "macos-universal", "macos-intel", "lipo"]):
+if [n for n in mac if n not in ("macos-arm64", "macos-arm64-fallback")] or any(w in text for w in ["x86_64-apple-darwin", "macos-universal", "macos-intel", "lipo"]):
     bad.append("n) a macOS job or file other than Apple Silicon's (D147)")
 up = "\n".join(r for name in jobs for r in runs(name) if "gh release download" in r)
 for pat in ["'tapkvm-viewer_*_amd64.deb'", "'tapkvm-viewer-*.x86_64.rpm'", "'tapkvm-viewer-*-linux-x86_64.tar.gz'"]:
@@ -302,6 +305,38 @@ for n in apk:
 gh_rel = [st for st in jobs.get("release", {}).get("steps", []) if "softprops/action-gh-release@" in str(st.get("uses", ""))]
 if not gh_rel or str(gh_rel[0].get("with", {}).get("draft")).lower() != "true":
     bad.append("v) the release job does not publish a draft")
+# aa) The macOS build falls over to macos-26 (D168).
+fb = jobs.get("macos-arm64-fallback", {})
+def listed(v):
+    return [v] if isinstance(v, str) else list(v or [])
+if str(jobs.get("macos-arm64", {}).get("runs-on")) != "xcode-27" or str(fb.get("runs-on")) != "macos-26":
+    bad.append("aa) the macOS build is not xcode-27 with a macos-26 fallback (job macos-arm64-fallback)")
+fif = str(fb.get("if", ""))
+if listed(fb.get("needs")) != ["macos-arm64"] or "needs.macos-arm64.result != 'success'" not in fif or "!cancelled()" not in fif:
+    bad.append("aa) the fallback does not wait for macos-arm64, or does not run only when that build did not succeed")
+def body(j):
+    return [st.get("run") or st.get("uses") for st in j.get("steps", [])]
+if not fb or body(fb) != body(jobs.get("macos-arm64", {})):
+    bad.append("aa) the fallback's steps are not the same as the steps of macos-arm64")
+if set(listed(gate.get("needs"))) != {"macos-arm64", "macos-arm64-fallback"}:
+    bad.append("aa) job 'macos' does not wait for both macOS builds")
+expr = next((str(st.get("env", {}).get("MACOS_BUILD", "")) for st in gate.get("steps", []) if "MACOS_BUILD" in st.get("env", {})), "")
+m = re.fullmatch(r"\$\{\{(.*)\}\}", expr.strip())
+for first, second, want in [("success", "skipped", "success"), ("abandoned", "success", "success"),
+                            ("failure", "success", "success"), ("abandoned", "abandoned", "abandoned"),
+                            ("failure", "failure", "failure"), ("skipped", "skipped", "skipped"),
+                            ("cancelled", "cancelled", "cancelled")]:
+    got = None
+    if m:
+        py = (m.group(1).replace("needs.macos-arm64-fallback.result", repr(second))
+              .replace("needs.macos-arm64.result", repr(first)).replace("&&", " and ").replace("||", " or "))
+        try:
+            got = eval(py, {"__builtins__": {}})
+        except Exception:
+            got = None
+    if got != want:
+        bad.append(f"aa) job 'macos' sees the builds xcode-27={first} macos-26={second} as {got!r}, want {want!r}")
+        break
 print("\n".join(bad))
 EOF
 )
