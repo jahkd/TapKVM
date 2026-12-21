@@ -4,7 +4,7 @@ TapKVM is an open-source, self-hosted **IP KVM** (KVM over IP) and HDMI over Wi-
 
 A browser can also show and control the box from the admin page. An Android app is available as a preview ([docs/ANDROID.md](docs/ANDROID.md)).
 
-Version **1.1.5**. MIT licensed. No cloud service or account needed, no Node or CDN: everything runs on and is served from the device. Internet access is optional, through your own Cloudflare tunnel, encrypted end to end ([docs/REMOTE-ACCESS.md](docs/REMOTE-ACCESS.md)).
+Version **1.1.6**. MIT licensed. No cloud service or account needed, no Node or CDN: everything runs on and is served from the device. Internet access is optional, through your own Cloudflare tunnel, encrypted end to end ([docs/REMOTE-ACCESS.md](docs/REMOTE-ACCESS.md)).
 
 ## Features
 
@@ -66,7 +66,7 @@ scripts/dev-server.sh           # local server; scripts/check.sh before committi
 | Test a release, feature by feature | [docs/TEST-PLAN.md](docs/TEST-PLAN.md) |
 | Write an iOS/Android client | [docs/PROTOCOL.md](docs/PROTOCOL.md) |
 | See how it works inside | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
-| Know *why* it is built this way | [docs/DECISIONS.md](docs/DECISIONS.md) (D1–D167, every option and the choice) |
+| Know *why* it is built this way | [docs/DECISIONS.md](docs/DECISIONS.md) (D1–D168, every option and the choice) |
 
 ## Quality
 
@@ -86,7 +86,7 @@ Measured on 2026-12-15 for 1.0.15 with `scripts/check.sh --e2e --deny --coverage
 
 | Part | State |
 |---|---|
-| Server, admin page, CLI, client (window), RDP, VNC, Home Assistant | Implemented, version **1.1.5** |
+| Server, admin page, CLI, client (window), RDP, VNC, Home Assistant | Implemented, version **1.1.6** |
 | Real device | The device is a Pi Zero W with a C790 on Raspberry Pi OS Trixie. It streams a DVR at 1280×1024@60 to a full-screen client on a Pi 3B and to browsers. It ran 1.0.13 when 1.0.14 was tagged. Each release is installed on it before it is called done. Remote keyboard and mouse work (relative mode for the DVR). Web terminal, backups, restore and updates are checked on the device. Still open: 1080p, I2S sound (wires not connected), a full RDP session ([docs/HANDOVER.md](docs/HANDOVER.md)). |
 | Other boards | Profiles from documentation. See the board table above. |
 | Android app | A preview ([docs/ANDROID.md](docs/ANDROID.md)), published with each release from 1.0.18 as `tapkvm-android-<version>.apk` |

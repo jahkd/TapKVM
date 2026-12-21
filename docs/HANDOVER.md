@@ -2,7 +2,7 @@
 
 **Read this first when you take over.** Keep it current. A person who changes the state, priorities or known issues updates this file in the same commit.
 
-*Last updated: 2026-12-21 (D1–D167, release 1.1.5: Nearby devices on Android 17, the Wi-Fi route, the scanner and the remote access card (D167), and shorter sentences in the docs. It replaces 1.1.4 and 1.1.3, which got no macOS runner. Before: the text in ASD-STE100 (D165) and the native Android app (D166)).*
+*Last updated: 2026-12-22 (D1–D168, release 1.1.6: the macOS build falls over to macOS 26 (D168). It also has Nearby devices on Android 17, the Wi-Fi route, the scanner and the remote access card (D167), and shorter sentences in the docs. It replaces 1.1.5, 1.1.4 and 1.1.3, which got no macOS runner.)*
 
 ## Now (state in one screen)
 
@@ -171,7 +171,7 @@ scripts/pi-smoke.sh <user>@<host>             # health + a real viewer session o
 ```
 
 ## Where the knowledge is
-- Why: `docs/DECISIONS.md` (D1–D167).
+- Why: `docs/DECISIONS.md` (D1–D168).
 - Who can do what: `docs/ACCESS.md` (generated, checked by a test).
 - Use: `docs/USER-GUIDE.md`. Setup: `docs/SETUP.md`. Boards: `docs/HARDWARE.md`.
 - What changed: `CHANGELOG.md`. History per session: `docs/devlog/`.

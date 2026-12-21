@@ -7,12 +7,13 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ## [Unreleased]
 
-## [1.1.5] - 2026-12-21
+## [1.1.6] - 2026-12-22
 
-1.1.5 replaces 1.1.4 and 1.1.3. The v1.1.3 and v1.1.4 tags were made, but GitHub gave their macOS builds no runner, so they were not released.
+1.1.6 replaces 1.1.5, 1.1.4 and 1.1.3. The v1.1.3, v1.1.4 and v1.1.5 tags were made, but GitHub gave their macOS builds no runner, so they were not released.
 
 ### Changed
 
+- **CI: the macOS build falls over to macOS 26 (D168).** When the build on the macOS 27 runner (`xcode-27`) gets no runner or fails, the same build runs on the macOS 26 runner. The release takes the disk image from the build that succeeded.
 - **Docs: shorter sentences (D165).** A second check of the Markdown docs against ASD-STE100 split the sentences longer than 25 words, removed the compound tenses where the simple tense says the same, and made long sequences into lists. The test table in `docs/TESTING.md` shows all its rows again.
 
 ### Fixed
