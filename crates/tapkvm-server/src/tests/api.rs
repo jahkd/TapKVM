@@ -764,8 +764,16 @@ async fn recording_writes_a_matroska_file() {
     assert_eq!((v.status, v.body.as_slice()), (S::PARTIAL_CONTENT, &[0x1a, 0x45, 0xdf, 0xa3][..]), "while recording");
     assert_eq!(a.post("/api/recording/delete", json!({ "name": name })).await.status, S::BAD_REQUEST, "busy");
     assert_eq!(a.post("/api/recording/stop", json!({})).await.status, S::OK);
-    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-    let st = a.get("/api/recording").await.json;
+    // The writer closes the file on its own task: wait for it (a slow CI runner
+    // can take more than a fixed pause).
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let st = loop {
+        let st = a.get("/api/recording").await.json;
+        if st["status"]["active"] == false || std::time::Instant::now() > deadline {
+            break st;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    };
     assert_eq!(st["status"]["active"], false, "{st}");
     assert!(st["files"].as_array().unwrap().iter().any(|f| f["name"] == name.as_str()));
     let dl = a.get(&format!("/api/recording/download?name={name}")).await;
