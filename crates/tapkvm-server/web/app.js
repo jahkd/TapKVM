@@ -956,6 +956,11 @@ on("#fw-toggle", "click", guard(async () => {
 // ================================================================ remote access (D159)
 let rtState = null;
 async function loadTunnel() {
+  // Show the card at once: the helper's answer can take seconds on a Pi Zero W.
+  if (!rtState && (can("settings.view") || can("security.manage"))) {
+    $("#rt-card").classList.remove("hidden");
+    $("#rt-state").innerHTML = '<span class="chip">checking</span>';
+  }
   let r;
   try { r = await rawApi("/api/tunnel"); } catch (e) { if (!noPermission(e)) throw e; $("#rt-card").classList.add("hidden"); return; }
   rtState = r;

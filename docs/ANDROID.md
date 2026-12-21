@@ -18,7 +18,9 @@ Pi Zero W box:
   certificate from the code before it sends the code. The box adds the phone
   as a device and does not ask for a password. The app asks for the camera
   permission when the scanner opens the first time. Without the permission, a
-  picture of the code works.
+  picture of the code works, and *Open settings* opens the settings page of
+  the app. The camera picture keeps its shape and is upright in each
+  orientation. The camera closes when the app goes to the background.
 - **Add a box by address:** the first contact is over TLS. The app shows the
   fingerprint of the certificate, compares it with what the box reports
   (`/api/info`), and pins it on Accept. If the two are different, Accept is
@@ -33,6 +35,18 @@ Pi Zero W box:
   which never leaves it. Boxes saved by the 1.1.0 app stay and still open.
 - **No backup (D166):** `allowBackup` is off, and data extraction rules
   exclude every file. A token sealed on one phone cannot open on another.
+- **Nearby devices on Android 17 (D167):** Android 17 blocks the local
+  network for apps that target it until the user allows *Nearby devices*.
+  The app asks at the first start. While the permission is off, the list
+  shows a card with *Allow*, and an error for a box on this network says why.
+  If Android shows no question, *Allow* opens the settings page of the app.
+  Boxes reached through the internet work without it. Android 16 and older
+  give the access without a question.
+- **Wi-Fi with mobile data as the main network (D167):** Samsung's *Switch
+  to mobile data* can make mobile data the main network while Wi-Fi stays
+  connected. Then the connections of the app do not reach the boxes on the
+  Wi-Fi. While this is so, the app uses the Wi-Fi. It does not go around a
+  VPN. *Settings, Diagnostics* shows which network the app uses.
 - **Boxes on this network:** the app finds them with mDNS, as the desktop
   clients do (`_tapkvm._tcp.local.`). During this time, the activity holds the
   multicast lock of Android. *Add* checks the certificate as for a typed
@@ -203,6 +217,10 @@ D162). The native app (D166) resolves the items about text fields.
 5. **Edge to edge:** Android 15 and newer draw edge to edge. Each screen keeps
    its content clear of the status bar, the navigation bar and the display
    cut-out. Only the picture goes under them, in landscape and in full screen.
-6. **Launcher icon:** Android puts the plain icon on a white square. An
+6. **Local network on Android 17 (D167):** a phone with Android 17 found no
+   boxes, and its connections timed out. A phone with an older Android
+   worked. Android 17 enforces the local network permission
+   (`ACCESS_LOCAL_NETWORK`, in *Nearby devices*) for apps that target it.
+7. **Launcher icon:** Android puts the plain icon on a white square. An
    adaptive icon fixes that (foreground from the same SVG, background colour
    from `DESIGN.md`).

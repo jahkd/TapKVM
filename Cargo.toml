@@ -18,6 +18,12 @@ codegen-units = 4
 strip = true
 panic = "abort"
 
+# The Android library (scripts/build-android.sh): a panic becomes a Java exception at
+# the JNI boundary (android/src/jni_sys.rs) instead of ending the app.
+[profile.release-android]
+inherits = "release"
+panic = "unwind"
+
 # Small, fast-ish builds for the Pi Zero W
 [profile.release-small]
 inherits = "release"

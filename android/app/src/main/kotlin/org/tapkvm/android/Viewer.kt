@@ -10,6 +10,10 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -104,6 +108,7 @@ fun ViewerScreen(m: AppModel, v: Screen.Viewer, surface: (Surface?) -> Unit, sna
     BoxWithConstraints(Modifier.fillMaxSize()) {
         // Landscape and wide windows: the picture takes the whole height, the bars float over it.
         val wide = maxWidth > maxHeight
+        val sides = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)
         val bars = !m.fullScreen
         Scaffold(
             topBar = {
@@ -117,14 +122,17 @@ fun ViewerScreen(m: AppModel, v: Screen.Viewer, surface: (Surface?) -> Unit, sna
                     Picture(m, surface, Modifier.fillMaxSize())
                     if (bars && wide) {
                         Surface(color = Color.Black.copy(alpha = 0.55f), contentColor = OnPicture, modifier = Modifier.fillMaxWidth().statusBarsPadding()) {
-                            ViewerBar(m, v, keyboard, overlay = true) { keyboard = !keyboard }
+                            // The navigation bar and the camera cutout are at the sides in landscape.
+                            Box(Modifier.windowInsetsPadding(sides)) { ViewerBar(m, v, keyboard, overlay = true) { keyboard = !keyboard } }
                         }
                     }
                     if (m.stream.ended != null) Ended(m, Modifier.align(Alignment.Center))
                 }
                 if (bars) {
-                    ControlDock(m)
-                    if (keyboard) KeyboardBar(m)
+                    Column(if (wide) Modifier.windowInsetsPadding(sides) else Modifier) {
+                        ControlDock(m)
+                        if (keyboard) KeyboardBar(m)
+                    }
                 }
                 Box(Modifier.navigationBarsPadding())
             }

@@ -52,3 +52,20 @@ mod jni_sys;
 #[cfg(test)]
 #[path = "../../crates/tapkvm-client/src/tests/fake_server.rs"]
 mod fake_server;
+
+/// The build of this library: a panic must reach Kotlin as an exception (jni_sys.rs
+/// catches it), not end the app, so the Android profile unwinds while the others abort.
+#[cfg(test)]
+mod build_tests {
+    #[test]
+    fn the_android_library_unwinds_panics() {
+        let cargo = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../Cargo.toml")).unwrap();
+        let profile = cargo.split("[profile.release-android]").nth(1).expect("a [profile.release-android] in Cargo.toml");
+        let profile = profile.split("\n[").next().unwrap();
+        assert!(profile.contains("inherits = \"release\""), "{profile}");
+        assert!(profile.contains("panic = \"unwind\""), "{profile}");
+        let script = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../scripts/build-android.sh")).unwrap();
+        let build = script.lines().find(|l| l.starts_with("cargo ndk --link-libcxx-shared")).expect("the build line");
+        assert!(build.contains("--profile release-android") && !build.contains("--release"), "{build}");
+    }
+}

@@ -42,6 +42,20 @@ class ScreensTest {
     }
 
     @Test
+    fun withoutNearbyDevicesTheListSaysSoAndAsks() {
+        var asked = 0
+        m.askLocalNetwork = { asked++ }
+        show { BoxesScreen(m) {} }
+        rule.onNodeWithTag("local-network-off").assertDoesNotExist()
+        rule.runOnIdle { m.localNetwork(LocalNetwork.Off) }
+        rule.onNodeWithTag("local-network-off").assertIsDisplayed()
+        rule.onNodeWithText("Allow").performClick()
+        rule.runOnIdle { assertEquals(1, asked) }
+        rule.runOnIdle { m.localNetwork(LocalNetwork.Allowed) }
+        rule.onNodeWithTag("local-network-off").assertDoesNotExist()
+    }
+
+    @Test
     fun theEyeShowsAndHidesThePassword() {
         show { BoxesScreen(m) {} }
         rule.runOnIdle { m.signInLater("192.0.2.5", "rack") }

@@ -7,6 +7,18 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ## [Unreleased]
 
+### Fixed
+
+- **Android 17: boxes on the local network (D167).** Android 17 blocks the local network for apps that target it until the user allows *Nearby devices*. On such a phone the app could not find boxes or connect to them, and `.local` names did not work. The app now asks for the permission at the first start. While it is off, the list shows a card with *Allow*, and an error for a box on this network says why. If Android shows no question (the user said no twice), *Allow* opens the settings page of the app. Boxes reached through the internet (Cloudflare tunnel) do not need it. Android 16 and older are not changed.
+- **Android: Wi-Fi with mobile data as the main network (D167).** Samsung's *Switch to mobile data* can make mobile data the main network while Wi-Fi stays connected. Android can do the same. The connections of the app then went over mobile data and did not reach the boxes on the Wi-Fi. While this is so, the app now uses the Wi-Fi. A VPN as the main network is not gone around. This applies to Android 13 to 17 (One UI 5 to 9).
+- **Admin page: the remote access card shows at once.** On a Pi Zero W, `cloudflared --version` takes about 10 s. The card waited for it on each visit, so for some seconds it looked as if it was not there. The root helper now reads the version when it starts and keeps it until cloudflared changes. The card shows *checking* until the state comes.
+- **Android: the scanner picture is not stretched.** The camera picture is upright and keeps its shape in portrait and landscape. A turn of 180° is also correct. The camera uses a 4:3 size (the full sensor).
+- **Android: the scanner camera.** The camera closes when the app goes to the background and opens again when it comes back. A late camera start after Cancel is closed at once, so the camera is not left on. A camera that another app takes, or that stops, gives a message and does not stop the app. Codes are read on a separate thread. A code that is not a pairing code does not stop the scanner. Without camera access, *Open settings* goes to the settings page of the app, and the scanner sees a permission given there.
+- **Android: errors do not stop the app.** A panic in the Rust engine becomes an error message (the Android library unwinds, `profile.release-android`). A task that fails in the background ends the wait of its sheet and shows the reason.
+- **Android: landscape.** The bars of the viewer stay clear of the navigation bar and the camera cut-out at the sides (3-button navigation).
+- **Android: links and shares.** A pairing link or a shared picture is used once. A restart of the app or the recent apps do not use it again. Only shared files (`content://`) are read.
+- **Android: diagnostics** show the Android version, the phone and the state of *Nearby devices*.
+
 ### Removed
 
 - **The old plans:** `docs/PLAN.md` (the first plan of the project) and `docs/plans/1.0.11.md`. `docs/DECISIONS.md` and the devlog keep what was decided. The docs check lets a line marked `<!-- history -->` name a file that was removed.

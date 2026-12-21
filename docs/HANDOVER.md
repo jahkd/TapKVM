@@ -2,7 +2,7 @@
 
 **Read this first when you take over.** Keep it current. A person who changes the state, priorities or known issues updates this file in the same commit.
 
-*Last updated: 2026-12-21 (D1–D166, release 1.1.2: the text in ASD-STE100 (D165) and the native Android app (D166). 1.1.2 replaces the withdrawn 1.1.1. When 1.1.2 is published, no older release stays on GitHub).*
+*Last updated: 2026-12-21 (D1–D167, release 1.1.2: the text in ASD-STE100 (D165) and the native Android app (D166). 1.1.2 replaces the withdrawn 1.1.1. Next: the Android 17 local network permission and the scanner fixes (D167)).*
 
 ## Now (state in one screen)
 
@@ -171,7 +171,7 @@ scripts/pi-smoke.sh <user>@<host>             # health + a real viewer session o
 ```
 
 ## Where the knowledge is
-- Why: `docs/DECISIONS.md` (D1–D166).
+- Why: `docs/DECISIONS.md` (D1–D167).
 - Who can do what: `docs/ACCESS.md` (generated, checked by a test).
 - Use: `docs/USER-GUIDE.md`. Setup: `docs/SETUP.md`. Boards: `docs/HARDWARE.md`.
 - What changed: `CHANGELOG.md`. History per session: `docs/devlog/`.

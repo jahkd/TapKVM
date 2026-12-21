@@ -80,6 +80,13 @@ class AppModel(private val engine: EngineApi, private val runner: Runner, privat
     var fullScreen: Boolean by mutableStateOf(false)
         private set
 
+    /** Nearby devices (Android 17): without it the boxes on this network cannot be reached. */
+    var localNetwork: LocalNetwork by mutableStateOf(LocalNetwork.Allowed)
+        private set
+
+    /** Shows Android's question, or its settings, for Nearby devices (set by the activity). */
+    var askLocalNetwork: () -> Unit = {}
+
     /** Modifier keys held for the next key (Ctrl, Alt, Shift, Win). */
     var sticky: Set<String> by mutableStateOf(emptySet())
         private set
@@ -95,6 +102,19 @@ class AppModel(private val engine: EngineApi, private val runner: Runner, privat
     }
 
     fun showing(on: Boolean) = engine.watch(on && screen == Screen.Boxes)
+
+    /** The permission as Android has it now. Once allowed, the search for boxes starts again. */
+    fun localNetwork(now: LocalNetwork) {
+        val was = localNetwork
+        localNetwork = now
+        if (now == LocalNetwork.Allowed && was != LocalNetwork.Allowed) engine.refresh()
+    }
+
+    /** An error, with the reason added while Android blocks the local network and the box is on it. */
+    private fun why(address: String, err: String): String =
+        if (localNetwork == LocalNetwork.Allowed || !isLocalAddress(address)) err
+        else if (err.trimEnd().endsWith(".") || err.trimEnd().endsWith("!") || err.trimEnd().endsWith("?")) "${err.trimEnd()} $LOCAL_NETWORK_OFF"
+        else "${err.trimEnd()}. $LOCAL_NETWORK_OFF"
 
     fun refresh() {
         refreshing = true
@@ -115,7 +135,8 @@ class AppModel(private val engine: EngineApi, private val runner: Runner, privat
         }
         sheet = Sheet.Trust(a, null)
         runner.run({ Json.contact(engine.contact(a)) }) { r ->
-            if ((sheet as? Sheet.Trust)?.address == a) sheet = Sheet.Trust(a, r)
+            val shown = r.recoverCatching { throw IllegalStateException(why(a, it.message ?: "The box did not answer.")) }
+            if ((sheet as? Sheet.Trust)?.address == a) sheet = Sheet.Trust(a, shown)
         }
     }
 
@@ -144,7 +165,7 @@ class AppModel(private val engine: EngineApi, private val runner: Runner, privat
                 note = "Signed in to ${s.name}."
                 poll()
             } else {
-                sheet = s.copy(busy = false, error = err)
+                sheet = s.copy(busy = false, error = why(s.address, err))
             }
         }
     }
@@ -175,7 +196,7 @@ class AppModel(private val engine: EngineApi, private val runner: Runner, privat
                     note = "Paired with $it."
                     poll()
                 },
-                onFailure = { sheet = p.copy(busy = false, error = it.message) },
+                onFailure = { sheet = p.copy(busy = false, error = why(p.link.host, it.message ?: "Pairing failed.")) },
             )
         }
     }
@@ -228,7 +249,7 @@ class AppModel(private val engine: EngineApi, private val runner: Runner, privat
         }
         val err = engine.open(b.address)
         if (err.isNotEmpty()) {
-            note = err
+            note = why(b.address, err)
             return
         }
         engine.watch(false)
@@ -338,10 +359,35 @@ class AppModel(private val engine: EngineApi, private val runner: Runner, privat
         prefs.put("theme", t.name)
     }
 
-    fun diagnostics(): String = engine.diagnostics()
+    /** The phone, for a fault report: its Android version and maker (set by the activity). */
+    var phone: String = ""
+
+    /** Which network the app uses (set by the activity's network watch). */
+    var network: String = ""
+
+    fun diagnostics(): String {
+        val local = when (localNetwork) {
+            LocalNetwork.Allowed -> "allowed or not needed"
+            LocalNetwork.Off -> "off"
+        }
+        return listOf(engine.diagnostics(), phone, "Nearby devices (local network): $local", network).filter { it.isNotEmpty() }.joinToString("\n")
+    }
 
     fun open(s: Sheet) {
         sheet = s
+    }
+
+    /** A task on the background thread failed: the sheet that waits for it shows why. */
+    fun failed(reason: String) {
+        sheet = when (val s = sheet) {
+            is Sheet.SignIn -> s.copy(busy = false, error = reason)
+            is Sheet.Pair -> s.copy(busy = false, error = reason)
+            is Sheet.Trust -> if (s.contact == null) s.copy(contact = Result.failure(IllegalStateException(reason))) else s
+            else -> {
+                note = reason
+                s
+            }
+        }
     }
 
     fun closeSheet() {

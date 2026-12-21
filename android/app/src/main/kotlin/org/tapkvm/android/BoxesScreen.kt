@@ -28,6 +28,9 @@ import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Wifi
+import androidx.compose.material.icons.outlined.WifiOff
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ElevatedCard
@@ -98,6 +101,9 @@ fun BoxesScreen(m: AppModel, snack: @Composable () -> Unit) {
                 modifier = Modifier.fillMaxSize().testTag("box-list"),
             ) {
                 val full: (androidx.compose.foundation.lazy.grid.LazyGridItemSpanScope.() -> GridItemSpan) = { GridItemSpan(maxLineSpan) }
+                if (m.localNetwork != LocalNetwork.Allowed) {
+                    item(span = full) { LocalNetworkOff(m) }
+                }
                 if (m.boxes.isEmpty() && m.nearby.isEmpty()) {
                     item(span = full) { Empty(m) }
                 }
@@ -109,6 +115,29 @@ fun BoxesScreen(m: AppModel, snack: @Composable () -> Unit) {
                     item(span = full) { Heading("On this network") }
                     items(m.nearby, key = { "near-" + it.address }) { f -> NearbyCard(f) { m.add(f.address) } }
                 }
+            }
+        }
+    }
+}
+
+/** Android 17 blocks this network until Nearby devices is allowed: say so, with the way to allow it. */
+@Composable
+private fun LocalNetworkOff(m: AppModel) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer, contentColor = MaterialTheme.colorScheme.onErrorContainer),
+        modifier = Modifier.fillMaxWidth().testTag("local-network-off"),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Icon(Icons.Outlined.WifiOff, null)
+                Text("Nearby devices is off", style = MaterialTheme.typography.titleMedium)
+            }
+            Text(
+                "Android blocks the boxes on this network until you allow Nearby devices for TapKVM. If Android shows no question, allow it in the settings page that opens. Boxes with internet access still work.",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            FilledTonalButton(onClick = { m.askLocalNetwork() }, modifier = Modifier.align(Alignment.End)) {
+                Text("Allow")
             }
         }
     }

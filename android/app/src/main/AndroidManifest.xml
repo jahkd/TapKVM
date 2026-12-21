@@ -4,6 +4,12 @@
      the SDK levels and the application id come from app/build.gradle.kts. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Which network is the main one: with Wi-Fi connected but mobile data main
+         (Samsung's "Switch to mobile data"), the app uses the Wi-Fi for boxes (D167). -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Android 17 and newer (Nearby devices): without it the boxes on this network
+         cannot be reached or found. Asked for at the first start (docs/ANDROID.md, D167). -->
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
     <!-- Boxes on this network (mDNS): Wi-Fi passes multicast replies only with this lock. -->
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <!-- Asked for when the scanner first opens; without it a picture of the code works. -->

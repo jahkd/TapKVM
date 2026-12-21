@@ -94,11 +94,14 @@ fn versions_and_connections_are_read_from_cloudflared() {
 struct Machine {
     root: std::path::PathBuf,
     script: Arc<Script>,
+    /// How often the program was started for its version (slow on a Pi Zero W: about 10 s).
+    versions: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl crate::netd::nm::CommandRunner for Machine {
     fn run<'a>(&'a self, prog: &'a str, args: &'a [&'a str], t: u64) -> futures_util::future::BoxFuture<'a, anyhow::Result<String>> {
         if prog.starts_with(&*self.root.to_string_lossy()) && args == ["--version"] {
+            self.versions.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             let r = std::fs::read_to_string(prog).map_err(|e| anyhow::anyhow!("{prog}: {e}"));
             return Box::pin(async move { r });
         }
@@ -130,8 +133,32 @@ fn machine_for(
         .on("chown", Ok(""))
         .on("systemctl", Ok(""));
     let (mut f, s, root) = machine(name, s);
-    f.runner = Arc::new(Machine { root: root.clone(), script: s.clone() });
+    f.runner = Arc::new(Machine { root: root.clone(), script: s.clone(), versions: Arc::default() });
     (f, s, root)
+}
+
+/// The status of the admin page asks for the version each time it shows. cloudflared
+/// takes about 10 s to answer on a Pi Zero W, so the helper keeps the answer until the
+/// program file changes (an install or an update).
+#[tokio::test]
+async fn the_status_reads_the_version_once_per_program() {
+    let cur = bin("2026.12.2");
+    let (mut f, _s, root) = machine_for("tunnel-status-version", release("2026.12.2", &cur, None), cur.clone(), true, true);
+    let versions: Arc<std::sync::atomic::AtomicUsize> = Arc::default();
+    let script = machine_for("tunnel-status-version-2", release("2026.12.2", &cur, None), cur.clone(), true, true).1;
+    f.runner = Arc::new(Machine { root: root.clone(), script, versions: versions.clone() });
+    put(&root, BIN, &String::from_utf8(cur).unwrap());
+    let read = || versions.load(std::sync::atomic::Ordering::SeqCst);
+    let a = crate::netd_tools::host::with(f.clone(), status()).await.unwrap();
+    let b = crate::netd_tools::host::with(f.clone(), status()).await.unwrap();
+    assert_eq!((a["version"].as_str(), b["version"].as_str()), (Some("2026.12.2"), Some("2026.12.2")));
+    assert_eq!(read(), 1, "the second status uses the kept version");
+    assert_eq!(b["connected"], true);
+    // An update replaces the program: its version is read again.
+    put(&root, BIN, &String::from_utf8(bin("2026.12.10")).unwrap());
+    let c = crate::netd_tools::host::with(f, status()).await.unwrap();
+    assert_eq!(c["version"].as_str(), Some("2026.12.10"));
+    assert_eq!(read(), 2);
 }
 
 fn installed(root: &std::path::Path) -> String {
@@ -275,7 +302,7 @@ async fn two_installs_at_once_do_not_break_each_other() {
         .on("journalctl", Ok(""))
         .on("systemctl", Ok(""));
     let (mut f, s, root) = machine("tunnel-twice", s);
-    f.runner = Arc::new(Machine { root: root.clone(), script: s.clone() });
+    f.runner = Arc::new(Machine { root: root.clone(), script: s.clone(), versions: Arc::default() });
     let a = tokio::spawn(crate::netd_tools::host::with(f.clone(), update(false)));
     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     let b = tokio::spawn(crate::netd_tools::host::with(f, update(false)));

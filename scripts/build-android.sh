@@ -174,7 +174,8 @@ TASK="assemble${FLAVOUR^}Release"
 JNI="$CARGO_TARGET_DIR/jni/$VARIANT"; rm -rf "$JNI"; mkdir -p "$JNI"
 NDK_ARGS=(); for a in "${ABIS[@]}"; do NDK_ARGS+=(-t "$a"); done
 # --link-libcxx-shared: openh264 is C++ and needs libc++_shared.so beside the engine.
-cargo ndk --link-libcxx-shared "${NDK_ARGS[@]}" -P "$API" -o "$JNI" build --locked --release -p tapkvm-android "${FEATURES[@]}"
+# --profile release-android: as release, but a panic unwinds (Cargo.toml).
+cargo ndk --link-libcxx-shared "${NDK_ARGS[@]}" -P "$API" -o "$JNI" build --locked --profile release-android -p tapkvm-android "${FEATURES[@]}"
 for a in "${ABIS[@]}"; do [ -f "$JNI/$a/libtapkvm_android.so" ] || { echo "error: no library for $a" >&2; exit 1; }; done
 
 "${GRADLE[@]}" -q ":app:$TASK" -Ptapkvm.version="$VERSION" -Ptapkvm.code="$CODE" "-Ptapkvm.jni.$VARIANT=$JNI"

@@ -153,4 +153,23 @@ class AppModelTest {
         m.saveEdit("Rack 2", "kvm.example.com")
         assertTrue(e.calls.contains("edit 192.0.2.5:443 Rack 2 kvm.example.com"))
     }
+
+    @Test
+    fun aFailedTaskEndsTheWaitWithTheReason() {
+        m.signInLater("10.0.0.5", "rack")
+        e.signIn = ""
+        val busy = (m.sheet as Sheet.SignIn).copy(busy = true)
+        m.open(busy)
+        m.failed("The engine stopped.")
+        assertEquals(Sheet.SignIn("10.0.0.5", "rack", busy = false, error = "The engine stopped."), m.sheet)
+
+        m.add("10.0.0.6")
+        m.open(Sheet.Trust("10.0.0.6", null))
+        m.failed("The engine stopped.")
+        assertEquals("The engine stopped.", (m.sheet as Sheet.Trust).contact!!.exceptionOrNull()!!.message)
+
+        m.closeSheet()
+        m.failed("The engine stopped.")
+        assertEquals("The engine stopped.", m.note)
+    }
 }

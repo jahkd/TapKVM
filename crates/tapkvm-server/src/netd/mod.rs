@@ -450,6 +450,9 @@ pub async fn run(cfg: Config) -> anyhow::Result<()> {
     admin::seal(admin::Sealed::for_config(&cfg));
     // A fix or Lynis scan cut short by a helper restart must not block the page.
     crate::netd_compliance::clear_stale_markers();
+    // cloudflared answers --version slowly on a Pi Zero W: read it now, not on the first
+    // visit of the admin page's remote access card.
+    tokio::spawn(crate::netd_tunnel::warm());
     // Wi-Fi is managed through NetworkManager. Where it isn't installed or
     // isn't the one running the network (systemd-networkd, ifupdown, connman
     // on some images), leave the network alone instead of fighting it: no

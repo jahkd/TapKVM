@@ -142,10 +142,23 @@ async fn sh(prog: &str, args: &[&str], secs: u64) -> anyhow::Result<String> {
     host::run(prog, args, secs).await
 }
 
+/// The version of the installed program, kept until its file changes: `cloudflared
+/// --version` takes about 10 s on a Pi Zero W, and the admin page asks on each visit.
 async fn installed_version() -> Option<String> {
+    type Kept = Option<((String, u64, Option<std::time::SystemTime>), Option<String>)>;
+    static KEPT: std::sync::Mutex<Kept> = std::sync::Mutex::new(None);
     let bin = host::path_str(BIN);
+    let meta = std::fs::metadata(&bin).ok()?;
+    let key = (bin.clone(), meta.len(), meta.modified().ok());
+    if let Some((k, v)) = KEPT.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
+        && *k == key
+    {
+        return v.clone();
+    }
     let o = host::output(&bin, &["--version"], Some(20)).await?;
-    if o.ok { version_of(&o.stdout) } else { None }
+    let v = if o.ok { version_of(&o.stdout) } else { None };
+    *KEPT.lock().unwrap_or_else(|e| e.into_inner()) = Some((key, v.clone()));
+    v
 }
 
 async fn active() -> bool {
@@ -350,14 +363,20 @@ pub async fn off() -> Res {
 }
 
 /// What the admin page shows: running, connected, the version, the last log lines.
+/// Reads the installed version once, so the first status does not wait for it.
+pub async fn warm() {
+    let _ = installed_version().await;
+}
+
 pub async fn status() -> Res {
     let log = sh("journalctl", &["-u", UNIT, "-n", "40", "-o", "cat", "--no-pager"], 20).await.unwrap_or_default();
     let tail: Vec<&str> = log.lines().rev().take(8).collect::<Vec<_>>().into_iter().rev().collect();
+    let running = active().await;
     Ok(json!({
         "available": asset_for(crate::update_github::this_target()).is_some(),
         "configured": host::path(TOKEN).exists(),
-        "running": active().await,
-        "connected": active().await && connected(&log),
+        "running": running,
+        "connected": running && connected(&log),
         "version": installed_version().await,
         "log": tail,
     }))
