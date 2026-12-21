@@ -31,6 +31,7 @@ packages update with the system's package manager.
 
 ## How TapKVM is secured
 
-docs/SECURITY.md (threat model, accounts, audit trail, encryption, known
-limitations and accepted risks), docs/ACCESS.md (who may do what) and
-docs/SOC2-EVIDENCE.md (each control, its code, tests and audit events).
+- docs/SECURITY.md: threat model, accounts, audit trail, encryption, known
+  limitations and accepted risks.
+- docs/ACCESS.md: who may do what.
+- docs/SOC2-EVIDENCE.md: each control, its code, tests and audit events.

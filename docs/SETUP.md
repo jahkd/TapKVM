@@ -57,7 +57,7 @@ Build the binaries on a PC (docs/BUILD.md), or take them from a release:
 scripts/build-all.sh arm-unknown-linux-musleabihf        # Zero W
 scripts/build-all.sh aarch64-unknown-linux-musl          # Pi 3/4/5 on 64-bit OS
 ```
-**Not sure that the board is ready?** Run `scripts/preflight.sh` on the board, from the copied project folder. It reports on the clock, the package sources and the tools that the installer needs. It also tells whether the Wi-Fi can be a setup hotspot. `sudo scripts/preflight.sh --fix` repairs what it can repair safely. The installer does the same as its first step. Thus, you need this only to find out why an install on an old image fails.
+**Not sure that the board is ready?** Run `scripts/preflight.sh` on the board, from the copied project folder. It reports on the clock, the package sources and the tools that the installer needs. It also tells whether the Wi-Fi can be a setup hotspot. `sudo scripts/preflight.sh --fix` fixes what it can fix safely. The installer does the same as its first step. Thus, you need this only to find out why an install on an old image fails.
 
 **Shells.** The installer makes zsh with Oh My Zsh the login shell for root and for the account of every person. Every install and update updates Oh My Zsh and its plugins to the newest versions (D88). `--no-zsh` does not change the shells. `scripts/preflight/shells.sh` shows what is installed.
 
@@ -162,7 +162,11 @@ sudo cat /root/tapkvm-admin-credentials.txt     # url, username (random, six cha
    5. **System → Storage & backup → Backups**: make a backup, download it and keep it off the device.
 
 **Audio (optional):**
-- Connect the I2S pins of the C790 to the PCM pins of the Pi: **BCK → GPIO18 (pin 12), LRCK/WFS → GPIO19 (pin 35), SD/DATA → GPIO20 (pin 38), GND → GND**.
+- Connect the I2S pins of the C790 to the PCM pins of the Pi:
+  - **BCK → GPIO18 (pin 12)**
+  - **LRCK/WFS → GPIO19 (pin 35)**
+  - **SD/DATA → GPIO20 (pin 38)**
+  - **GND → GND**.
 - The gen-1 Zero W needs a soldered header (or soldered wires).
 - No restart is necessary. Audio starts within ~5 s (D1).
 - Check the silkscreen labels of your board, because revisions are different.
@@ -210,7 +214,7 @@ Install the client on each computer that must show the box ([CLIENT.md](CLIENT.m
 2. Compare the fingerprint of the certificate with the one on the dashboard of the box, then accept it.
 3. Sign in with a user name and password. Or tick *Use a 6-digit pairing code from the admin*. Then enter the code from **Clients & users → Add a client** (valid 10 minutes).
 
-For a screen that only shows the box (a TV on a Pi 3B or newer with a desktop), turn on **Preferences → Full screen at login** ([CLIENT.md](CLIENT.md#full-screen-at-login-kiosk)). A Pi Zero W or Pi 1 cannot run the client. 1.0.15 removed the TV box service for boards without a desktop.
+A screen that only shows the box can be a TV on a Pi 3B or newer with a desktop. For such a screen, turn on **Preferences → Full screen at login** ([CLIENT.md](CLIENT.md#full-screen-at-login-kiosk)). A Pi Zero W or Pi 1 cannot run the client. 1.0.15 removed the TV box service for boards without a desktop.
 
 ## 9. Optional: a USB drive for backups and recordings
 
@@ -252,7 +256,7 @@ On a Pi Zero / Zero W / Zero 2 W, a person with the *remote control* permission 
 
 **Other boards:** the Pi 4 does this on its USB-C port (with a power/data splitter). Other boards do it on their USB OTG port in peripheral mode. See [HARDWARE.md § Remote keyboard/mouse on any board](HARDWARE.md).
 
-**Turn it on:** Settings → Remote control → **Remote control (keyboard/mouse)** → *Enable remote keyboard/mouse* → Save (needs elevation). When the DVR has detected the keyboard/mouse, the card shows **ready**. "USB cable to the HDMI source not connected" means that the DVR has not detected it. Check the cable, and check that it is in the **USB** port, not PWR IN.
+**Turn it on:** Settings → Remote control → **Remote control (keyboard/mouse)** → *Enable remote keyboard/mouse* → Save (needs elevation). When the DVR detects the keyboard/mouse, the card shows **ready**. "USB cable to the HDMI source not connected" means that the DVR did not detect it. Check the cable, and check that it is in the **USB** port, not PWR IN.
 
 **Use it:** Live preview → *Start preview* → **Take control**. Your mouse and keyboard on the picture now go to the DVR. When you are done, click **Release control**.
 - **Drag** works as on a real mouse: hold the button and move (for example, to draw the unlock pattern of the DVR). TapKVM sends the full path, also when you move fast.
@@ -272,4 +276,4 @@ One admin controls at a time. Another admin sees who controls, and can take cont
 ```bash
 ls -l /dev/hidg0 /dev/hidg1; cat /sys/class/udc/*/state
 ```
-`configured` means that the DVR has detected it. `not attached` means that there is no cable, or that the USB port of the DVR is off.
+`configured` means that the DVR detected it. `not attached` means that there is no cable, or that the USB port of the DVR is off.

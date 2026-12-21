@@ -35,7 +35,7 @@ copy a UF2 file onto that drive, made with `elf2uf2-rs`
 (`cargo install elf2uf2-rs`, then `elf2uf2-rs <the ELF> bridge.uf2`),
 or run `picotool load -x <the ELF>`.
 
-The LED is on while the source has recognised the Pico as a keyboard/mouse.
+The LED is on while the source recognises the Pico as a keyboard/mouse.
 
 Arduino Nano RP2040 Connect: the same firmware, built with
 `cargo build --release --features nano-rp2040-connect` (its pins marked RX and
@@ -60,10 +60,15 @@ USB-to-serial chip, so the board cannot show as a keyboard. The full table is in
 ### Which TapKVM boards they work with (D134)
 
 Any TapKVM board with a free 3.3 V serial port on its header, or a USB port for a
-USB-serial cable. The board profiles suggest the header port (*Settings → Remote
-control* shows it): `/dev/serial0` on a Pi, `/dev/ttyS6` on an Orange Pi 5 Plus,
-`/dev/ttyS5` on an Orange Pi Zero 3, `/dev/ttyTHS1` on a Jetson Orin Nano. The
-Rust firmware does not support the RP2350 (Pico 2) yet. The Arduino sketch can
+USB-serial cable. The board profiles suggest the header port, and *Settings → Remote
+control* shows it:
+
+- `/dev/serial0` on a Pi
+- `/dev/ttyS6` on an Orange Pi 5 Plus
+- `/dev/ttyS5` on an Orange Pi Zero 3
+- `/dev/ttyTHS1` on a Jetson Orin Nano
+
+The Rust firmware does not support the RP2350 (Pico 2) yet. The Arduino sketch can
 possibly work there with the Earle Philhower core (not tested). A board that is a USB device
 itself (Pi Zero, Orange Pi Zero 3, BeagleBone Black, Khadas VIM3) needs no adapter.
 

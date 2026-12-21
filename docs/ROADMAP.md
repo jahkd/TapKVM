@@ -4,7 +4,7 @@
 
 ## How the work is organised: two stages (owner, 2026-12-11)
 
-**Stage A: Development.** All parts are *written* in this stage: code, design, unit tests, end-to-end test scripts, docs. Each change must compile, pass lint and pass the fast unit tests (`cargo fmt`, `cargo clippy`, `cargo test`: about a minute), because no work can continue on code that does not build. These are **not** done for each change: the Docker end-to-end suite, the installer container matrix, coverage runs, browser walk-throughs, work on a device. The tests for them are written now and run in Stage B (◐ = written, not yet verified).
+**Stage A: Development.** All parts are *written* in this stage: code, design, unit tests, end-to-end test scripts, docs. Each change must compile, pass lint and pass the fast unit tests (`cargo fmt`, `cargo clippy`, `cargo test`: about a minute). The reason: no work can continue on code that does not build. These are **not** done for each change: the Docker end-to-end suite, the installer container matrix, coverage runs, browser walk-throughs, work on a device. The tests for them are written now and run in Stage B (◐ = written, not yet verified).
 
 **Stage B: Test and fix loop.** After Stage A is complete, go through the product function by function, feature by feature (the list at the end of this file). Run what was written, and do manual tests where a person is necessary. Fix what breaks, and run the tests again. One feature is complete before the next starts. Stage B adds only fixes and the tests that pin them.
 
@@ -158,7 +158,16 @@ The tests that come with these fixes each catch a realistic regression. Media to
 
 ## Stage B — Test and fix, feature by feature
 
-Run after Stage A. For each feature: (1) its unit tests, (2) its end-to-end section in the Docker suite, (3) the hands-on check on a device or in a browser. Then (4) fix, (5) run 1–3 again, (6) tick. "Device" means the Pi Zero W unless another board is named.
+Run after Stage A. For each feature, in this order:
+
+1. Its unit tests.
+2. Its end-to-end section in the Docker suite.
+3. The hands-on check on a device or in a browser.
+4. Fix.
+5. Run 1–3 again.
+6. Tick.
+
+"Device" means the Pi Zero W unless another board is named.
 
 | # | Feature | Automated (written in Stage A) | Hands-on |
 |---|---|---|---|

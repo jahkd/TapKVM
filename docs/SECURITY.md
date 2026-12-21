@@ -28,7 +28,14 @@ everything here. The setting names are those of `tapkvm-server admin config`.
 
 Security checks offers fixes for the Lynis findings that suit an appliance. DECISIONS.md D102 gives the list, what each fix writes, and what is left alone on purpose (USB storage, IP forwarding, password ageing). TapKVM checks applied items again daily and puts them back if they change. Every re-apply is in the audit trail.
 
-Four of those come with their own page (D119): fail2ban (Security checks → Fail2ban: bans, unban, limits), needrestart (System → Restarts), apt-listbugs (on the Packages card) and libpam-tmpdir (on the Web terminal card). The code handles the conflicts between them:
+Four of those come with their own page (D119):
+
+- fail2ban: Security checks → Fail2ban (bans, unban, limits)
+- needrestart: System → Restarts
+- apt-listbugs: on the Packages card
+- libpam-tmpdir: on the Web terminal card.
+
+The code handles the conflicts between them:
 
 - needrestart never restarts TapKVM or the network stack.
 - Package runs that TapKVM starts never stop for needrestart or apt-listbugs questions.
@@ -47,7 +54,7 @@ Four of those come with their own page (D119): fail2ban (Security checks → Fai
   - choose the quality level (`settings.manage`).
 
   None of these actions is possible on the unencrypted video link. All of them are audited.
-- All traffic is TLS with a self-signed certificate that clients **pin** (D4). An attacker on the network cannot read or alter streams or passwords. After a client has pinned the certificate, the attacker also cannot impersonate the server. TLS 1.3 and 1.2 only (rustls with `ring`). On CPUs without AES hardware, the server prefers ChaCha20-Poly1305, which is equally strong and 15× faster there (D59).
+- All traffic is TLS with a self-signed certificate that clients **pin** (D4). An attacker on the network cannot read or change streams or passwords. After a client pins the certificate, the attacker also cannot impersonate the server. TLS 1.3 and 1.2 only (rustls with `ring`). On CPUs without AES hardware, the server prefers ChaCha20-Poly1305, which is equally strong and 15× faster there (D59).
 - **Certificate warnings (D41):** first contact and any later change show a warning with the fingerprint(s) and **Accept** / **Reject**. Nothing is accepted silently. A changed certificate stops the stream until the user decides (non-interactive runs refuse, and `--fingerprint` accepts only an exact match).
 - The first contact (trust on first use) is the moment to compare fingerprints.
 
@@ -81,7 +88,7 @@ Four of those come with their own page (D119): fail2ban (Security checks → Fai
   - Only netd (root) sets the clock, and never while NTP is synchronised.
   - HTTPS time needs ≥ 2 agreeing sources (unverified TLS only forward).
   - An admin's browser time is used only after a correct password, only for admin web sign-ins, and only while the server clock is untrusted.
-  - Automatic corrections only move the clock **forward**, never below the last trusted time. They move it by at most ~a year, unless a TOTP code verified at the browser's time vouches for the time.
+  - Automatic corrections only move the clock **forward**, never below the last trusted time. They move it by at most ~a year, unless a TOTP code checked at the browser's time vouches for the time.
   - A TOTP code valid at the server's own time proves the server clock, and then the browser is ignored.
   - Backward or larger moves need the elevated button.
   - While the clock is untrusted, nothing is pruned by age (sessions, logs, audit).
@@ -108,10 +115,10 @@ Four of those come with their own page (D119): fail2ban (Security checks → Fai
   - `ProtectSystem=strict`, `NoNewPrivileges`
   - only `CAP_NET_BIND_SERVICE`.
 - Root actions go through `tapkvm-netd` on a socket that only group `tapkvm` can open. It has a fixed request vocabulary: each request is one named operation with checked arguments, never a command line.
-  - **Limits of the split:** it keeps bugs in the web process from running as root by accident, and keeps root code small. It is not a wall against a web process that an attacker fully controls. Three requests are root-equivalent by design: the file manager (whole filesystem, D24), Linux users and SSH keys, and the web terminal (a shell as the configured account, D66). The helper trusts the server for *when* to run them. The permission, elevation and audit rules of the server are what guard them.
+  - **Limits of the split:** it keeps bugs in the web process from running as root by accident, and keeps root code small. It is not a wall against a web process that an attacker fully controls. Three requests are root-equivalent by design. These are the file manager (whole filesystem, D24), Linux users and SSH keys, and the web terminal (a shell as the configured account, D66). The helper trusts the server for *when* to run them. The permission, elevation and audit rules of the server are what guard them.
   - The helper keeps its own audit line for every shell it starts (`terminal.shell`, actor `system`). Thus a shell that the server did not record still shows.
 - The admin CLI socket accepts only **root** (or the server's own user), checked with SO_PEERCRED.
-- **SSH changes are validated:**
+- **SSH changes are checked:**
   - `sshd -t` runs before reloading, and a rejected config is reverted
   - password login cannot be turned off until at least one account has a key
   - existing SSH sessions survive reloads.
@@ -121,7 +128,7 @@ Four of those come with their own page (D119): fail2ban (Security checks → Fai
   - uploads are atomic (temp file, then rename)
   - TapKVM's own data is out of reach (D81). This is the data folder (accounts, authenticator secrets, audit trail, TLS keys), `/etc/tapkvm`, the hotspot password and the first-run credentials file. They cannot be listed, read, changed, moved or deleted, also not through a symlink. Folders that hold them are archived without them. The root helper enforces this.
 - **Restore archives** may only contain the known backup paths.
-- **Remote keyboard/mouse (D44):** off by default. Turning it on or changing it needs elevation. Only admin connections may control, one at a time. Every take, take-over and release is audited (single keystrokes are not logged, so typed passwords for the source do not end up in the audit trail). The server writes HID reports only to the two gadget devices. With an external adapter (D72), it writes them to the serial port chosen for it, which the root helper grants. The gadget is created by netd from a fixed configfs layout (no paths from the request). Keys are released on release, disconnect, focus loss and after 10 min idle. Thus a dropped connection cannot leave a key held down on the source.
+- **Remote keyboard/mouse (D44):** off by default. Turning it on or changing it needs elevation. Only admin connections may control, one at a time. Every take, take-over and release is audited (not single keystrokes, so typed passwords for the source are not in the audit trail). The server writes HID reports only to the two gadget devices. With an external adapter (D72), it writes them to the serial port chosen for it, which the root helper grants. The gadget is created by netd from a fixed configfs layout (no paths from the request). Keys are released on release, disconnect, focus loss and after 10 min idle. Thus a dropped connection cannot leave a key held down on the source.
 
 ## Integrity and availability
 
@@ -177,7 +184,7 @@ Home Assistant itself has no per-camera permissions: every HA account sees the c
 
 ## Secrets at rest, required authenticators, password rules (D135)
 
-- **Authenticator (TOTP) secrets** are stored encrypted (AES-256-GCM, a fresh nonce each time, the account id as associated data so a value cannot be moved to another account). The key is `secrets.key` in the data folder (0600, the `tapkvm` account), or sealed in the TPM (below). Databases from before 1.0.12 are encrypted at the first start (`security.secrets_encrypted` in the audit trail). A database file on its own (a stray copy, a snapshot) no longer reveals them. The encrypted backup carries the key, so a restore keeps working.
+- **Authenticator (TOTP) secrets** are stored encrypted with AES-256-GCM and a fresh nonce each time. The account id is the associated data, so a value cannot be moved to another account. The key is `secrets.key` in the data folder (0600, the `tapkvm` account), or sealed in the TPM (below). Databases from before 1.0.12 are encrypted at the first start (`security.secrets_encrypted` in the audit trail). A database file on its own (a stray copy, a snapshot) no longer reveals them. The encrypted backup carries the key, so a restore keeps working.
 - **Required authenticator** (`auth.require_totp`, Settings → Security → Sign-in rules, security.manage + elevation, audited as `auth.rules`):
   - Accounts that hold any permission that needs elevation can still sign in and elevate with the password. But that elevation only unlocks the setup of their own authenticator.
   - Every serious action answers `totp_enrol_required`, also for a session elevated before the rule was turned on. Turning an authenticator off is refused.
@@ -191,7 +198,7 @@ Home Assistant itself has no per-camera permissions: every HA account sees the c
     - accounts that can only watch (they hold no permission that needs elevation)
     - the root console (`tapkvm-server admin …` is root on the device)
     - the camera stream for Home Assistant (RTSP and the snapshot URL). It signs in with its own watch-only machine login, not the account of a person. That login is listed as an accepted risk under "Plain-text transports".
-- **Passwords** (`auth.password_min_length`, 8–64, 8 by default, a security check asks for 12): a password is never a common or board-default password and never contains the user name. It is never one repeated character or a straight run. The same rules apply to the admin page, the API and the root command line. Refusals are audited (without the password).
+- **Passwords** (`auth.password_min_length`, 8–64, 8 by default, a security check asks for 12): a password is never a common or board-default password. It never contains the user name. It is never one repeated character or a straight run. The same rules apply to the admin page, the API and the root command line. Refusals are audited (without the password).
 
 ## Hardware trust: TPM and hardware clock (D135)
 
@@ -209,7 +216,7 @@ TapKVM finds these at every start, on any board, OS or CPU. Nothing is configure
 
 **Only the service binds (D140).** The key is sealed, re-sealed or unbound only by `tapkvm-server serve`. A command run as root (`admin …`, `init`, `backup`) can open a TPM that the service account cannot open. Such a command uses a key that is already sealed, but never seals one. Thus the service is never locked out of a TPM that it cannot open. Each TPM command is given up after 20 s, so a TPM that stops answering cannot hang the start.
 
-**Anti-cloning:** a copy of the SD card or disk (database, sealed key and marker) is useless on other hardware, and on this one after the TPM was cleared.
+**Anti-cloning:** a copy of the SD card or disk (database, sealed key and marker) is useless on other hardware. It is also useless on this hardware after the TPM was cleared.
 
 **Recovery** is one of these:
 
@@ -233,7 +240,7 @@ With "Authenticator needed" on and the device key locked, administrators cannot 
 
 Without recovery codes, only (1) and (3) remain: keep recovery codes somewhere safe. A secret that is damaged rather than locked gets `503 totp_unreadable` and the same recovery-code way in.
 
-**Battery-backed hardware clock** (`/sys/class/rtc/rtc*`: Pi 5, PCs, I2C modules such as DS3231/PCF8523 after their overlay is loaded): TapKVM binds the first clock seen with a sane time (`rtc-bound.json`, audit `hardware.rtc_bound`). While the clock is healthy and NTP cannot be reached, the time counts as trusted (TOTP codes, certificate dates, audit timestamps, D40). With NTP, the root helper writes the time back to the clock when it drifts 2 s or more (`RTC_SET_TIME`).
+**Battery-backed hardware clock** (`/sys/class/rtc/rtc*`): examples are the Pi 5, PCs, and I2C modules such as DS3231/PCF8523 after their overlay is loaded. TapKVM binds the first clock seen with a sane time (`rtc-bound.json`, audit `hardware.rtc_bound`). While the clock is healthy and NTP cannot be reached, the time counts as trusted (TOTP codes, certificate dates, audit timestamps, D40). With NTP, the root helper writes the time back to the clock when it drifts 2 s or more (`RTC_SET_TIME`).
 
 A bound clock can disappear, fail to be read (oscillator stopped) or lose its time (flat battery). TapKVM then shows a problem on the dashboard, in health (`rtc`), in the security checks and in the audit trail (`hardware.rtc_problem`). It checks every 15 minutes and never crashes. Fix: reconnect or replace the clock (or its battery). If it was removed on purpose, run `sudo tapkvm-server hardware forget rtc` or do a factory reset. Not yet run on a board with such a clock (none of the test devices has one).
 
@@ -293,7 +300,7 @@ Clients warn "no NLA": NLA would need Windows-style CredSSP. TLS mode with TapKV
 
 ## VNC (D128)
 
-Off by default. Turning it on needs `security.manage` and elevation and is audited (`vnc.settings`). The only security type offered is **VeNCrypt X509Plain**: TLS first (same certificate and cipher order as the admin page), then a TapKVM username and password inside it.
+Off by default. Turning it on needs `security.manage` and elevation and is audited (`vnc.settings`). The only security type offered is **VeNCrypt X509Plain**. It uses TLS first, with the same certificate and cipher order as the admin page. Then it uses a TapKVM username and password inside it.
 
 **The classic VNC password and unencrypted sessions are not offered at all**. One shared password of at most 8 characters under a broken cipher is not a sign-in that TapKVM accepts. Apps that only know it cannot connect.
 
@@ -346,7 +353,7 @@ Every response carries `X-Robots-Tag: noindex, nofollow, noarchive, nosnippet, n
 
 Rule text is built only from typed or filtered values and reaches the tool on standard input. Changes need elevation and are audited. The root helper undoes them unless they are confirmed within 60 s.
 
-**Installer and the distribution's firewall (D134):** when firewalld or ufw runs, the installer opens only the port of the admin page (and the plain-HTTP redirect, and mDNS). Everything else stays with the *Fix* of the Security checks page (G10). Install choices are kept in `/etc/tapkvm/install.env`, which is read as data and never executed. Boards get the hardware watchdog (availability).
+**Installer and the distribution's firewall (D134):** this applies when firewalld or ufw runs. The installer then opens only the port of the admin page (and the plain-HTTP redirect, and mDNS). Everything else stays with the *Fix* of the Security checks page (G10). Install choices are kept in `/etc/tapkvm/install.env`, which is read as data and never executed. Boards get the hardware watchdog (availability).
 
 The default-password check knows the images of every board with a profile (DietPi, FriendlyElec, BeagleBoard, Pine64, StarFive, Milk-V, NVIDIA). Updates are refused on package-managed installs, must match the CPU exactly, run one at a time, and a failed GitHub release is never retried automatically. Reading the GPIO lines for the wiring form and the LED test needs the security permission. Saving the wiring stays elevated and audited.
 

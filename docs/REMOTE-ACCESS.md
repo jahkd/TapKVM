@@ -6,11 +6,16 @@ The apps try the private address of the box first. If the box does not answer wi
 
 An app learns the hostname of the tunnel from the box itself, on the private network. After you turn on remote access, add or pair the box at home one time. An app that is already paired learns the hostname the next time it connects at home.
 
-Away from home, type the hostname instead: it is the *Internet address* of the box (on Android: *Edit* on the card of the box, on Windows, macOS and Linux: File → Server settings, the Server page). The field is optional, and a box without an internet address works on the private network as before.
+Away from home, type the hostname instead. It goes in the *Internet address* field of the box:
+
+- On Android: *Edit* on the card of the box.
+- On Windows, macOS and Linux: File → Server settings, the Server page.
+
+The field is optional, and a box without an internet address works on the private network as before.
 
 The apps keep the internet address private and do not show it again after you save it. An empty field keeps the saved value. A wrong name does no harm, because the app accepts only the pinned certificate of the box through it.
 
-**Status:** done on the box (the tunnel listener, cloudflared, the *Remote access* section of the admin page) and in the apps (Windows, macOS, Linux, the Pi kiosk, Android). It is tested end to end with a stand-in for Cloudflare. The first run over a real Cloudflare tunnel comes with the 1.0.18 release.
+**Status:** done on the box: the tunnel listener, cloudflared and the *Remote access* section of the admin page. Done in the apps too: Windows, macOS, Linux, the Pi kiosk and Android. It is tested end to end with a stand-in for Cloudflare. The first run over a real Cloudflare tunnel comes with the 1.0.18 release.
 
 ## Set up the tunnel in Cloudflare
 

@@ -97,7 +97,7 @@ you look at it again.
 | **Files** | The files of the box (admins, elevated): browse, view, upload, download |
 | **Logs & audit** | What happened (events) and who did what (audit trail) |
 | **Security checks** | Sub-pages: *Checks* (the security settings of the device, each with *Fix* or *Open*), *Lynis* (scans and findings), *Fail2ban* |
-| **Settings** | Sub-pages: *Security* (authenticator, sign-in rules and sessions, accepted risks, stream encryption), *Video & audio*, *Remote control*, *Network* (Wi-Fi, firewall, remote access, setup hotspot), *Integrations* (alerts, log forwarding, Home Assistant), *Device* (time, what stays in memory) |
+| **Settings** | Sub-pages: *Security* (authenticator, sign-in rules and sessions, accepted risks, stream encryption), *Video & audio* and *Remote control*. Also *Network* (Wi-Fi, firewall, remote access, setup hotspot), *Integrations* (alerts, log forwarding, Home Assistant) and *Device* (time, what stays in memory) |
 
 **The bell** (top right) shows tasks and alerts.
 - A task is a long action that someone started, for example to turn on remote access or to run a job by hand. While it runs, the task shows its current step and progress. Then it shows its result. The button that started it shows the same step.
@@ -168,7 +168,7 @@ you open one:
 
 | Section | Sub-pages |
 |---|---|
-| **Settings** | *Security* (authenticator, sign-in times, signed-in sessions, stream encryption) · *Video & audio* · *Remote control* (keyboard/mouse, virtual media, power, serial console, Remote Desktop, VNC) · *Network* (Wi-Fi, firewall, remote access, hotspot) · *Integrations* (Home Assistant, alerts, log forwarding) · *Device* (time, SD-card writes) |
+| **Settings** | *Security* (authenticator, sign-in times, signed-in sessions, stream encryption) · *Video & audio* · *Remote control* (keyboard/mouse, virtual media, power, serial console, Remote Desktop, VNC). Also *Network* (Wi-Fi, firewall, remote access, hotspot) · *Integrations* (Home Assistant, alerts, log forwarding) · *Device* (time, SD-card writes) |
 | **System** | *Terminal & packages* (web terminal, packages, kernel modules) · *Linux users & SSH* · *Storage & backup* (network shares, backup, recordings) · *Maintenance* (TLS certificate, monitoring, updates, diagnostics) |
 
 Where this guide says *Settings → Remote control* and the like, look on the
@@ -186,10 +186,10 @@ remembered in that browser.
 | **Network** | Wi-Fi network and signal, addresses, hotspot state | |
 | **Storage & integrity** | When settings were last saved to the system disk, audit chain status | *Save to … now* (names the detected disk, for example *Save to SD card now*) |
 | **Connected viewers** | Who is watching, from where, with which app | |
-| **Connected devices** | USB devices on the box, whether the HDMI source has accepted the USB keyboard/mouse, and the HDMI mode. Also the devices on the network that the box talked to recently (hardware addresses only for people who manage the network) | |
+| **Connected devices** | USB devices on the box, whether the HDMI source accepts the USB keyboard/mouse, and the HDMI mode. Also the devices on the network that the box talked to recently (hardware addresses only for people who manage the network) | |
 
 Settings, users and logs live in memory and are saved to the system disk regularly
-(and verified after each save) to spare it. *Save to … now* is
+(and checked after each save) to spare it. *Save to … now* is
 useful right before you unplug the box.
 
 ## 5. Watch the picture
@@ -329,9 +329,9 @@ and the device reacts as if you sat in front of it. Typical uses are the menus
 of a DVR, its password or its unlock pattern.
 
 **Connection (Pi Zero W / Zero 2 W. Other boards: [HARDWARE.md](HARDWARE.md)):**
-use a USB **data** cable (not a charge-only cable). Connect it from the port of
-the Zero with the label **USB** (the middle port, not *PWR IN*) to a free USB
-port on the device. Your wireless mouse/keyboard can stay connected, and both
+use a USB **data** cable (not a charge-only cable). Connect it to a free USB
+port on the device. On the Zero, use the port with the label **USB** (the
+middle port, not *PWR IN*). Your wireless mouse/keyboard can stay connected, and both
 work.
 - **One cable:** the USB port of the device can also supply power to the Zero.
   Leave *PWR IN* empty. Set *Settings → Remote control → Power for the board*
@@ -342,7 +342,7 @@ work.
 Details: [SETUP.md §10](SETUP.md).
 
 **Turn it on:** *Settings → Remote control → Enable remote keyboard/mouse* →
-*Save* (asks for elevation). When the device has accepted the box as a
+*Save* (asks for elevation). When the device accepts the box as a
 keyboard and mouse, the card shows *ready*.
 - If this machine has no USB device controller, the card says "Not available
   on this hardware" with the reason. TapKVM refuses the switch. Use an
@@ -428,8 +428,8 @@ from here.
   time. The device must support Wake-on-LAN, have it on in its own settings,
   and be on the same network. No wires are necessary.
 - **Power button / Force off / Reset button:** these need a pin of the TapKVM
-  board connected to the power-switch header of the device (see the hardware
-  guide).
+  board connected to the power-switch header of the device. See the hardware
+  guide.
   - *Power button* is a normal press. It turns the device on, or asks it to shut down.
   - *Force off* holds the button until the device is off. *Reset* restarts the device immediately.
   - Both lose unsaved work, and both ask again for your password or code.
@@ -534,7 +534,7 @@ Windows Remote Desktop, the Windows App on a Mac, and Remmina from Flathub get
 the full picture.
 
 **No picture from the source:** a Remote Desktop or VNC app then shows "NO
-HDMI SIGNAL". This occurs when the source has sent nothing for a few seconds
+HDMI SIGNAL". This occurs when the source sends nothing for a few seconds
 (off, asleep or disconnected). The picture comes back automatically.
 
 ### With a VNC app
@@ -592,7 +592,7 @@ together. Each board has a recommended top bitrate:
 
 | Mode | Best for |
 |---|---|
-| **720p, automatic rate** (default) | 720p at the rate that your source sends. If a connected source shows no picture, the box tries 30 Hz first (lightest for a Pi Zero), then 60 and 50 Hz, 15 s each. Next time, it tries the rate that worked first |
+| **720p, automatic rate** (default) | 720p at the rate that your source sends. If a connected source shows no picture, the box tries other rates for 15 s each. It tries 30 Hz first (lightest for a Pi Zero), then 60 and 50 Hz. Next time, it tries the rate that worked first |
 | 720p 30 Hz | Lightest load on a Pi Zero: menus, camera grids, a desktop |
 | *Automatic* | 1080p 30 Hz. If the source cannot send it, 25 Hz |
 | 1080p 30 / 25 Hz | Detail (camera grids, text) |
@@ -840,7 +840,7 @@ All of these need elevation.
   automatically.
 - *Go back to the previous version* does that by hand. Changes after the
   update are lost, but not the audit trail.
-- *Last version change* and the log show every version that this box has run,
+- *Last version change* and the log show every version that this box ran,
   and how it was installed (installer over SSH, `.deb`/`.rpm`, update package).
 - **From GitHub releases**: enter the repository of the project
   (`owner/name`).

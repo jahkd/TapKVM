@@ -44,10 +44,10 @@ scripts/release.sh tag                   # then: build, verify as above
 
 ### Before you tag: the GitHub analysis of the commit (D149)
 
-The gate runs on the PC. But the GitHub code scanning (CodeQL) and Dependabot see the code differently. Thus you tag a release only after they have examined its commit:
+The gate runs on the PC. But the GitHub code scanning (CodeQL) and Dependabot see the code differently. Thus you tag a release only after they examine its commit:
 
 1. Push `main` (a fast-forward) with all work for the release committed, and no tag. Push only `main` at this point.
-2. Wait until the GitHub CodeQL run on that commit is complete (`gh run list --workflow codeql`) and Dependabot has refreshed.
+2. Wait until the GitHub CodeQL run on that commit is complete (`gh run list --workflow codeql`) and the Dependabot refresh is complete.
 3. List the open alerts: `gh api "repos/<owner>/<repo>/code-scanning/alerts?state=open&ref=refs/heads/main" --paginate` and `gh api "repos/<owner>/<repo>/dependabot/alerts?state=open" --paginate`.
 4. Fix each alert in code, with a test, in plain signed commits. Push `main` again. Make sure that the alerts closed after the next analysis. If you cannot fix an alert in code, list it with the reason for the owner. Dismiss no alert without the OK of the owner.
 5. Only then run `scripts/release.sh bump` and tag (the steps above and below).
@@ -89,7 +89,7 @@ All three package kinds have the same files. The server packages install the com
 - The same key signs update packages and `SHA256SUMS`.
 - **Keep the private key offline and make a backup.** A person who has it can make updates that every device installs.
 - CI reads it from the secret `TAPKVM_RELEASE_KEY_B64` (`base64 -w0 ~/.config/tapkvm/release-key.pk8`), or locally from `TAPKVM_RELEASE_KEY=/path`.
-- **Key change:** add the new `.pub`, make a release signed with the **old** key (so devices learn the new one), then remove the old `.pub` in a later release.
+- **Key change:** add the new `.pub`. Make a release signed with the **old** key, so devices learn the new one. Then remove the old `.pub` in a later release.
 - A person who builds TapKVM for themselves makes their own key the same way. Their devices then trust only their builds.
 - **Made automatically when missing (D118):** if there is no key, `scripts/release.sh bump` and `build` run `cargo xtask release-key` (never in CI). They commit the new public key with the release. They refuse a key that does not match a committed public key. Make a backup of the new private key at once.
 - **Current key:** `260d2e28c178dc3c` (made 2026-12-12 for 1.0.0). The key from before the rename (`ec760ce87d39cd4e`) is retired. Nothing built since then trusts it. Its private half is in `~/.config/tapkvm/retired/`, and you can delete it.
@@ -138,7 +138,7 @@ This policy stays until the owner changes it. Then this section changes.
 
 ### macOS files built on a Mac
 
-CI builds the macOS files on the GitHub macOS runners (job `macos-arm64`, the Apple Silicon set). Sometimes GitHub gives no macOS runner, as on a CI run before 1.0.15 ("The job was not acquired by Runner of type hosted even after multiple attempts"). Then the owner can decide to build them on a Mac for that one release. The next release goes back to CI.
+CI builds the macOS files on the GitHub macOS runners (job `macos-arm64`, the Apple Silicon set). Sometimes GitHub gives no macOS runner. This occurred on a CI run before 1.0.15 ("The job was not acquired by Runner of type hosted even after multiple attempts"). Then the owner can decide to build them on a Mac for that one release. The next release goes back to CI.
 
 Such a build ends as `abandoned` (GitHub shows it as cancelled). The job `macos` fails and says that GitHub gave it no runner (D151). If a runner is available later, run the failed jobs again. If you set the variable and run the same tag again, nothing is published. The cause: the release job does not run when a job it needs was skipped (D148).
 

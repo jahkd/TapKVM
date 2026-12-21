@@ -165,10 +165,11 @@ How we found the causes (you can use the same method for other boards):
 
 ## GPU encoder test (D48)
 
-Run on one PC (Ryzen 5 7600 with Raphael graphics + GeForce RTX 4070 SUPER,
-Ubuntu 26.04, GStreamer 1.28.2, Mesa 26.2), using **TapKVM's own pipeline**
-(`tapkvm-server pipeline` with `[video] encoder` set), 1080p30 test source,
-300 frames to a file, each output decoded with `ffprobe -count_frames`:
+Run on one PC: Ryzen 5 7600 with Raphael graphics + GeForce RTX 4070 SUPER,
+Ubuntu 26.04, GStreamer 1.28.2, Mesa 26.2. The test used **TapKVM's own
+pipeline** (`tapkvm-server pipeline` with `[video] encoder` set) and a 1080p30
+test source. It wrote 300 frames to a file and decoded each output with
+`ffprobe -count_frames`:
 
 | Encoder | Result |
 |---|---|
@@ -220,9 +221,9 @@ or peripheral) controller. TapKVM binds to the controller that
     output of the optocoupler across the two **PWR_SW** pins of the source (in
     parallel with its own button). Do the same again on **RESET_SW** for
     reset.
-  - *Power LED (input):* connect the **PWR_LED+ / −** of the source through a
-    second optocoupler (LED side, with the existing series resistor of the
-    board or 1 kΩ). Connect the output side between a board GPIO and GND,
+  - *Power LED (input):* connect the **PWR_LED+ / −** of the source to the
+    LED side of a second optocoupler. Use the existing series resistor of the
+    board or 1 kΩ. Connect the output side between a board GPIO and GND,
     with the pull-up of that GPIO on. Then tick *LED pin is low when the
     source is on*.
   - Select free pins. On a Raspberry Pi with the C790, GPIO 17, 27 and 22 are
@@ -240,13 +241,13 @@ or peripheral) controller. TapKVM binds to the controller that
   and use a short cable.
 - **USB speed** (*Settings → Remote control → Remote control
   (keyboard/mouse)*): the default is *full speed* (USB 1.1, 12 Mbit/s), as on
-  a real keyboard. In the first real test at high speed (Zero W to a
-  different Linux machine through an ordinary cable), the link reset every
-  few seconds to every minute. At full speed, it did not reset. *High speed*
+  a real keyboard. The first real test at high speed was from a Zero W to a
+  different Linux machine through an ordinary cable. In it, the link reset
+  every few seconds to every minute. At full speed, it did not reset. *High speed*
   (USB 2.0) and *super speed* (USB 3, only OTG ports that support it, e.g.
   some RK3588 USB-C) are available.
-- **Power from the USB port of the source** (*Settings → Remote control →
-  Power for the board*: *From this USB cable only*): the gadget says
+- **Power from the USB port of the source**: set *Settings → Remote control →
+  Power for the board* to *From this USB cable only*. Then the gadget says
   "bus-powered" and asks for *Current to request*. The default is 500 mA. The
   maximum is 500 mA at full/high speed, and 900 mA at super speed.
   - A Zero W with the C790, encoding and Wi-Fi needs about 300–450 mA. This
@@ -259,11 +260,15 @@ or peripheral) controller. TapKVM binds to the controller that
 
 *Settings → Remote control → Power*. Each of the three lines (power button,
 reset button, power LED) has its own GPIO chip and line.
-- TapKVM selects chips by **label** if the board has one (`pinctrl-bcm2835`
-  on a Pi Zero/3, `pinctrl-bcm2711` on a Pi 4, `pinctrl-rp1` on a Pi 5,
-  `gpio1` on Rockchip, `300b000.pinctrl` on Allwinner H616/H618,
-  `periphs-banks` on Amlogic, `tegra234-gpio` on Jetson). Labels stay the
-  same across reboots and kernels, but chip numbers do not.
+- TapKVM selects chips by **label** if the board has one. Labels stay the
+  same across reboots and kernels, but chip numbers do not. The labels:
+  - Pi Zero/3: `pinctrl-bcm2835`
+  - Pi 4: `pinctrl-bcm2711`
+  - Pi 5: `pinctrl-rp1`
+  - Rockchip: `gpio1`
+  - Allwinner H616/H618: `300b000.pinctrl`
+  - Amlogic: `periphs-banks`
+  - Jetson: `tegra234-gpio`
 - The form shows the name of each line. It gives a warning when a driver or
   a different program already uses the line.
 - **Use board defaults** fills in the pins that the board profile suggests
@@ -342,7 +347,7 @@ power to the adapter.
   that are there.
 - For basic operation, only TapKVM's TX → adapter's RX and GND are
   necessary. With the RX wire, TapKVM can ask the adapter whether it is there
-  and whether the source has recognised it. Without the RX wire, the page
+  and whether the source recognises it. Without the RX wire, the page
   shows "no answer" as a note.
 - The mouse type still applies. *Relative* works with all sources.
   *Absolute* (CH9329: 4096 × 4096 steps) goes to the exact point where you

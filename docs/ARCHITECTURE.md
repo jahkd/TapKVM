@@ -142,7 +142,7 @@ HDMI source ──► │ C790 (TC358743) ─CSI─► /dev/video0              
 | `tls.rs` | Pinning verifier (TOFU) |
 | `config.rs` | Saved servers (`~/.config/tapkvm/client.toml`, 0600) |
 | `gui.rs` | egui app, openh264 decode thread, Opus (pure Rust) → cpal, the picture screen and its overlays that keep the last frame |
-| `gui/actions.rs`, `gui/chrome.rs`, `gui/dialogs.rs` | The window around the picture (D124). It has the one list of actions and shortcuts, the menu bar, toolbar, status bar and server list, and the dialog boxes (preferences, a server's settings, connection details, questions) |
+| `gui/actions.rs`, `gui/chrome.rs`, `gui/dialogs.rs` | The window around the picture (D124). It has the one list of actions and shortcuts, the menu bar, toolbar, status bar and server list. It also has the dialog boxes (preferences, a server's settings, connection details, questions) |
 | `gui/ui_tests.rs`, `gui/fixtures.rs`, `gui/shots.rs` | Tests draw every screen without a display and read its text back. Fixtures put the app in known states. Debug builds save a PNG of every screen (`TAPKVM_UI_SHOTS`) |
 | `gui/gui_sys.rs`, `gui/shots_sys.rs` | The only parts that need a real screen or sound device: the native window, the audio stream, the screenshot window (not counted in coverage, D142) |
 | `config.rs` | `client.toml`: saved servers with their profile, app preferences. `kvm_input.rs`: egui input → `kvm_*` messages (absolute positions, relative movement, key combinations) |
@@ -153,7 +153,11 @@ HDMI source ──► │ C790 (TC358743) ─CSI─► /dev/video0              
 | `update.rs`, `github_update.rs` | Help → Check for a newer version and Help → Install update: from the box over the pinned connection, or from GitHub releases (signed `SHA256SUMS`). Then verify and swap (G12) |
 | `ogg.rs` | Ogg/Opus writer |
 | `audio_out.rs` | Smooth sound over a jittery link: an adaptive buffer between the network and the sound device (D134) |
-| `kiosk.rs` | Preferences → Full screen at login: a screen that only shows the box, on Windows (a "Run" entry), macOS (a LaunchAgent) and Linux (handing over to `tapkvm-client-kiosk`, a user service) (D131, D144) |
+| `kiosk.rs` | Preferences → Full screen at login: a screen that only shows the box (D131, D144). It works on Windows (a "Run" entry), macOS (a LaunchAgent) and Linux (it hands over to `tapkvm-client-kiosk`, a user service) |
 | `winconsole.rs` | Windows: the client is a window program, yet borrows the terminal it was started from for its messages (D130) |
 
-**Other crates:** `tapkvm-proto` (frame header and JSON control messages shared by server and clients, future mobile apps included), `tapkvm-pkg` (the signed update package format: manifest, signing, checks, unpacking, used by the server and `cargo xtask bundle`), `tapkvm-hid-proto` (`no_std`: the keyboard/mouse bridge protocol and HID descriptors, shared with `firmware/tapkvm-hid-bridge`).
+**Other crates:**
+
+- `tapkvm-proto`: frame header and JSON control messages shared by server and clients, future mobile apps included.
+- `tapkvm-pkg`: the signed update package format (manifest, signing, checks, unpacking). The server and `cargo xtask bundle` use it.
+- `tapkvm-hid-proto` (`no_std`): the keyboard/mouse bridge protocol and HID descriptors, shared with `firmware/tapkvm-hid-bridge`.

@@ -19,8 +19,8 @@ this machine matches, `tapkvm-server board env` the values the installer uses.
 ## What works without a profile
 
 An unlisted board gets `generic/linux`: a USB HDMI grabber (or the V4L2 device
-that you configure), the encoder that GStreamer finds, no boot-config changes and
-no remote keyboard/mouse. Thus a board needs a profile only for the data that
+that you configure) and the encoder that GStreamer finds. It makes no boot-config
+changes and has no remote keyboard/mouse. Thus a board needs a profile only for the data that
 TapKVM cannot probe. Examples are device-tree overlays, the USB port that can act
 as a device, and the modules to load again when capture or Wi-Fi hangs.
 
@@ -55,7 +55,7 @@ as a device, and the modules to load again when capture or Wi-Fi hangs.
 ## Board verification (from `untested` to `tested`, D136)
 
 A profile written from documentation says `status = "untested"`. Values
-that nobody has seen on the board have `UNVERIFIED` in their comment. The page
+that nobody saw on the board have `UNVERIFIED` in their comment. The page
 shows this (Dashboard → System, "Board profile"). A test refuses a profile
 marked `tested` that still has an `UNVERIFIED` value. To verify a profile:
 
@@ -69,9 +69,12 @@ marked `tested` that still has an `UNVERIFIED` value. To verify a profile:
 3. From the PC, run `scripts/pi-check.sh user@board` (capture, encoder, sound,
    temperature, power) and `scripts/pi-smoke.sh user@board` (a viewer receives
    and decodes video). Both must pass. Write down the frame rate and bitrate.
-4. Check each `UNVERIFIED` value on the board (a GPIO line with a meter or
-   an LED, the UART with a serial adapter, `max_fps_1080` with step 3 at
-   1080p). Then correct the value and remove the mark. If you cannot check a value,
+4. Check each `UNVERIFIED` value on the board:
+   - a GPIO line with a meter or an LED
+   - the UART with a serial adapter
+   - `max_fps_1080` with step 3 at 1080p
+
+   Then correct the value and remove the mark. If you cannot check a value,
    it keeps the mark and the profile stays `untested`.
 5. Set `status = "tested"`, add what you learned to `QUIRKS.md`, update the
    row of the board in `docs/HARDWARE.md`, and run `cargo test -p tapkvm-server board::`.

@@ -4,17 +4,17 @@ TapKVM is an open-source, self-hosted **IP KVM** (KVM over IP) and HDMI over Wi-
 
 A browser can also show and control the box from the admin page. An Android app is available as a preview ([docs/ANDROID.md](docs/ANDROID.md)).
 
-Version **1.1.4**. MIT licensed. No cloud service or account needed, no Node or CDN: everything runs on and is served from the device. Internet access is optional, through your own Cloudflare tunnel, encrypted end to end ([docs/REMOTE-ACCESS.md](docs/REMOTE-ACCESS.md)).
+Version **1.1.5**. MIT licensed. No cloud service or account needed, no Node or CDN: everything runs on and is served from the device. Internet access is optional, through your own Cloudflare tunnel, encrypted end to end ([docs/REMOTE-ACCESS.md](docs/REMOTE-ACCESS.md)).
 
 ## Features
 
-- **Stable video first:** one hardware H.264 encode shared by all viewers (1080p30 / 720p60 on a Pi, up to 1080p60 with an NVIDIA, AMD or Intel GPU or a Rockchip board).
+- **Stable video first:** one hardware H.264 encode shared by all viewers. A Pi gives 1080p30 / 720p60. An NVIDIA, AMD or Intel GPU or a Rockchip board gives up to 1080p60.
   - Quality adapts when viewers join or leave, within each board's recommended bitrate (the Pi Zero W stays cool).
   - HDMI-in modes for TVs, computers and DVRs (16:9, 16:10, 5:4, 4:3). Pictures fill the screen by default.
   - Clients keep the last frame with a message on input or network trouble, never a black flash.
   - Capture repairs itself: pipeline restart, then HDMI rescan, then driver reload.
 - **Remote control of the HDMI source (KVM):** a board USB port that can act as a USB device becomes a keyboard and mouse. Boards without one use a small adapter (CH9329 or a Pico bridge). Other controls: mouse, touch, gamepad, typed text in six keyboard layouts, macros, virtual media, power buttons over GPIO or Wake-on-LAN, and the source's serial console.
-- **Other ways to watch:** RTSP and MQTT for Home Assistant and phone video players, a Remote Desktop (RDP) server and a VNC server (TLS, TapKVM sign-in). All off by default.
+- **Other ways to watch:** RTSP and MQTT for Home Assistant and phone video players. Also a Remote Desktop (RDP) server and a VNC server (TLS, TapKVM sign-in). All off by default.
 - **Sound** from the C790's I2S pins, started by itself when the wires are connected.
 - **Admin page** (plain JavaScript, Tailwind CSS 4, works offline): dashboard and live preview, client pairing with codes or QR, logs and a hash-chained audit trail. It also has Wi-Fi with a setup hotspot, SSH keys and a key generator, Linux accounts and sudoers, and a file manager. Other pages show network shares, a web terminal, kernel modules and packages, and a hardware inventory read from the kernel. Security checks with fixes, Lynis scans, backup and restore, and signed updates that roll back by themselves are also there.
 - **Security:** pinned TLS, Argon2id passwords, TOTP with recovery codes, elevated mode for serious actions, and permission groups with a generated access matrix ([docs/ACCESS.md](docs/ACCESS.md)). Risky actions ask first. An unprivileged web process works with a separate root helper. If the device has a TPM, the device secrets are sealed in it. Audit evidence mapped to SOC 2 criteria: [docs/SOC2-EVIDENCE.md](docs/SOC2-EVIDENCE.md) (evidence for an auditor, not a certification).
@@ -26,9 +26,9 @@ Version **1.1.4**. MIT licensed. No cloud service or account needed, no Node or 
 
 | | Details |
 |---|---|
-| Boards | 28 board profiles ([boards/README.md](boards/README.md)): Raspberry Pi Zero W to Pi 5 and Pi 400/500, Rockchip (Radxa, Orange Pi, NanoPi), Amlogic (ODROID, Khadas, Libre Computer), BeagleBoard, StarFive VisionFive 2, NVIDIA Jetson, generic x86-64 and generic Linux. Tested on a device: the **Pi Zero W** and **x86-64 PCs** (NVIDIA, AMD encoders) as servers, the **Pi 3B** as a client. The rest are written from vendor documentation, with unconfirmed values marked UNVERIFIED. |
+| Boards | 28 board profiles ([boards/README.md](boards/README.md)). Raspberry Pi: Zero W to Pi 5, and Pi 400/500. Also Rockchip (Radxa, Orange Pi, NanoPi), Amlogic (ODROID, Khadas, Libre Computer), BeagleBoard, StarFive VisionFive 2, NVIDIA Jetson, generic x86-64 and generic Linux. Tested on a device: the **Pi Zero W** and **x86-64 PCs** (NVIDIA, AMD encoders) as servers, the **Pi 3B** as a client. The rest are written from vendor documentation, with unconfirmed values marked UNVERIFIED. |
 | CPUs | ARMv6, ARMv7, ARM64, x86-64, RISC-V 64 (static musl builds) |
-| Server systems | Raspberry Pi OS (tested on a device). Debian 13 and 12, Ubuntu 26.04 and 24.04, Fedora 44, Rocky Linux 9, AlmaLinux 9 and 10, Arch Linux (each tested in containers for every release). Armbian and other Debian or Ubuntu derivatives are detected but untested. Alpine, DietPi and openSUSE (from 1.0.15) are refused by the installer, which says why. Details: [docs/PLATFORMS.md](docs/PLATFORMS.md), [distros/README.md](distros/README.md). |
+| Server systems | Raspberry Pi OS (tested on a device). Debian 13 and 12, Ubuntu 26.04 and 24.04, Fedora 44, Rocky Linux 9, AlmaLinux 9 and 10, Arch Linux. Each of these is tested in containers for every release. Armbian and other Debian or Ubuntu derivatives are detected but untested. Alpine, DietPi and openSUSE (from 1.0.15) are refused by the installer, which says why. Details: [docs/PLATFORMS.md](docs/PLATFORMS.md), [distros/README.md](distros/README.md). |
 | Client | A window program for Windows (x64, ARM64), macOS (Apple Silicon, no Intel Macs from 1.0.15, D147) and Linux (x86-64, ARM64, ARMv7). Linux needs glibc 2.35 or newer. `tapkvm-client-compat` is for older systems such as Rocky Linux 8 and Ubuntu 18.04. A Pi 3B or newer on a TV can show the client full screen at login. No client for ARMv6 or RISC-V (server only) ([docs/CLIENT.md](docs/CLIENT.md), [docs/PLATFORMS.md](docs/PLATFORMS.md)) |
 
 ## Quick start
@@ -77,7 +77,7 @@ Measured on 2026-12-15 for 1.0.15 with `scripts/check.sh --e2e --deny --coverage
 | Rust tests | **1445 passed, 0 skipped**: server 1240, client 164, update packages 15, tooling 14, protocol 8, keyboard-bridge protocol 4. Unit tests, in-process API, WebSocket, supervisor and permission suites, property and robustness tests, upgrade fixtures from older releases. |
 | Line coverage | **93.4 %** (50 156 lines, 3 289 missed). The gate fails below 93 %. Per crate: server 93.3 %, client 94.4 %, update packages 96.6 %, keyboard-bridge protocol 97.8 %, protocol 91.1 %. Only the thin hardware and display layers (`*_sys.rs`, 0.7 % of the code) are left out. |
 | End-to-end | **411 checks** against a real server in Docker: sign-in, TOTP, elevation, permissions, streams, Home Assistant, RDP, VNC, backups, uploads, the file manager, the setup page |
-| Distributions | **9 container images** (Debian 13 and 12, Ubuntu 26.04 and 24.04, Fedora 44, Rocky Linux 9, AlmaLinux 9 and 10, Arch), each with the unit tests (1299 per image, none skipped), the package install, the upgrade from the previous release and the installer's package step |
+| Distributions | **9 container images** (Debian 13 and 12, Ubuntu 26.04 and 24.04, Fedora 44, Rocky Linux 9, AlmaLinux 9 and 10, Arch). Each image has the unit tests (1299, none skipped), the package install, the upgrade from the previous release and the installer's package step |
 | Static checks | clippy `-D warnings`, rustfmt, cargo-deny (licenses, advisories, bans, sources), shellcheck on every script, a Windows build |
 | Guards | Every API route has a permission check and an audit entry. Generated docs are current and help text names real pages. Forms validate in the page. No tool attribution, one version everywhere. Docs name files and options that exist. |
 | Fuzzing | 12 cargo-fuzz targets for the parsers that read network or file input (`fuzz/`, run by hand) |
@@ -86,7 +86,7 @@ Measured on 2026-12-15 for 1.0.15 with `scripts/check.sh --e2e --deny --coverage
 
 | Part | State |
 |---|---|
-| Server, admin page, CLI, client (window), RDP, VNC, Home Assistant | Implemented, version **1.1.4** |
+| Server, admin page, CLI, client (window), RDP, VNC, Home Assistant | Implemented, version **1.1.5** |
 | Real device | The device is a Pi Zero W with a C790 on Raspberry Pi OS Trixie. It streams a DVR at 1280×1024@60 to a full-screen client on a Pi 3B and to browsers. It ran 1.0.13 when 1.0.14 was tagged. Each release is installed on it before it is called done. Remote keyboard and mouse work (relative mode for the DVR). Web terminal, backups, restore and updates are checked on the device. Still open: 1080p, I2S sound (wires not connected), a full RDP session ([docs/HANDOVER.md](docs/HANDOVER.md)). |
 | Other boards | Profiles from documentation. See the board table above. |
 | Android app | A preview ([docs/ANDROID.md](docs/ANDROID.md)), published with each release from 1.0.18 as `tapkvm-android-<version>.apk` |

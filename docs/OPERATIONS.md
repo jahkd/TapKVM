@@ -47,7 +47,7 @@ sudo tapkvm-server admin audit verify | audit list --limit 50
 sudo tapkvm-server admin logs --level warn --limit 100 --grep hdmi
 sudo tapkvm-server admin flush                              # write the RAM database to disk now (verified)
 ```
-The group names and what each allows are on the admin page under Clients & users → Permission groups (built in: Viewer, Operator, Auditor, Administrator, Security officer, User manager, System administrator, Remote desktop user).
+The group names and what each allows are on the admin page under Clients & users → Permission groups. The built-in groups are Viewer, Operator, Auditor, Administrator, Security officer, User manager, System administrator and Remote desktop user.
 
 **Settings, OpenWrt-`uci` style (D64).** Every runtime setting the admin page has, with the same rules:
 ```bash
@@ -92,7 +92,7 @@ tapkvm-server fingerprint           # TLS certificate fingerprint
 | Many viewers / weak Wi-Fi | Bitrate, then 720p, then 720p30. Quality steps back up when viewers leave or Wi-Fi recovers | `info quality level a -> b (reason …)` |
 | Audio wires disconnected | "No audio" on viewers. TapKVM probes again every 5 s | `info audio unavailable …` / `info audio started` |
 | Wi-Fi drop | Reconnect after 30 s, radio restart after 60 s, setup hotspot after 2 min | `netd: Wi-Fi disconnected …` |
-| Wi-Fi chip hung (says connected, nothing gets through) (D61) | TapKVM pings the router every 30 s (only after the router has answered in this boot). After 90 s without an answer, or when the chip stops answering, TapKVM reloads the Wi-Fi driver. If it is still broken after 5 min, the device reboots (at most 3 times a day). The audit trail shows all of it as actor `system` | `netd: Wi-Fi chip not answering …`, audit `wifi.driver_reload`, `system.auto_reboot` |
+| Wi-Fi chip hung (says connected, nothing gets through) (D61) | TapKVM pings the router every 30 s (only after the router answered in this boot). After 90 s without an answer, or when the chip stops answering, TapKVM reloads the Wi-Fi driver. If it is still broken after 5 min, the device reboots (at most 3 times a day). The audit trail shows all of it as actor `system` | `netd: Wi-Fi chip not answering …`, audit `wifi.driver_reload`, `system.auto_reboot` |
 | Signal locked but no picture | After 2 "no frames" failures the dashboard and viewers show **"probably HDCP-protected"** (G6). Unsupported modes (e.g. 1080p60, 4K) and "no signal" get their own text | `warn input diagnosis: …` |
 | Server hangs (deadlock, stuck I/O) | systemd watchdog (G1): no health ping for 60 s → service restarted | `journalctl -u tapkvm-server` shows `Watchdog timeout` |
 | Under-voltage / throttling | Logged and alerted (G8) | `warn power problem: under-voltage now …` |
@@ -116,7 +116,7 @@ tapkvm-server fingerprint           # TLS certificate fingerprint
 
 ## Time
 
-The Pi has no battery-backed clock. TapKVM corrects the clock automatically (D40). It never overrides a clock that NTP has synchronised:
+The Pi has no battery-backed clock. TapKVM corrects the clock automatically (D40). It never overrides a clock that NTP synchronised:
 1. **NTP** through the client that runs:
    - systemd-timesyncd (drop-in `/etc/systemd/timesyncd.conf.d/50-tapkvm.conf`)
    - chrony (`/etc/chrony/sources.d/tapkvm.sources`, reloaded with `chronyc reload sources`).
@@ -200,7 +200,7 @@ Backups are **encrypted** files (`.tapkvmbak`, AES-256-GCM, D107). They contain 
    - *Back up now* makes one in the background. The backup appears in the list when it is done and stays until you delete it.
    - The **schedule** (daily or weekly, keep the newest N) writes into the same folder. TapKVM deletes scheduled backups older than 90 days, but always keeps the newest.
    - All backups go to the folder chosen under *Schedule* (a USB drive or network share is best). Until you choose one, they go to the own storage of this device.
-   - The dashboard reminds you when there has been no backup for 30 days.
+   - The dashboard reminds you when there was no backup in the last 30 days.
 3. **Take one off the box:** *Download* in the list (elevated). The file stays encrypted.
 4. **On the new card:** run the installer and sign in with the new admin.
    Then open System → Storage & backup → *Backups* → *Restore from a file* and give the recovery passphrase.
@@ -232,7 +232,7 @@ TapKVM no longer restores older plain `.tar.gz` backups (D133), only `.tapkvmbak
 
 ## Reset a device
 
-`sudo ./scripts/setup-pi.sh --reset` (or from the PC: `scripts/device/deploy.sh USER@DEVICE -- --reset`) removes every TapKVM account, setting, paired app, the audit trail, the TLS certificate and the hotspot password, then installs TapKVM as new. It asks you to type `RESET`. The operating system, its packages, Linux accounts and saved Wi-Fi networks are kept. Take a backup first if you want any of the data (D82).
+`sudo ./scripts/setup-pi.sh --reset` (or from the PC: `scripts/device/deploy.sh USER@DEVICE -- --reset`) removes every TapKVM account, setting and paired app. It also removes the audit trail, the TLS certificate and the hotspot password, then installs TapKVM as new. It asks you to type `RESET`. The operating system, its packages, Linux accounts and saved Wi-Fi networks are kept. Take a backup first if you want any of the data (D82).
 
 ## Updates
 
@@ -244,7 +244,7 @@ Updates come as one signed file per CPU type, `tapkvm-<version>-<target>.tapkvmp
 - **Safety (D134):**
   - A package must match the CPU exactly (no ARMv7 package on a Pi Zero W).
   - Only one update job runs at a time.
-  - If the install of a GitHub release failed and rolled back, the job does not install that release by itself again (*Download and install* still can).
+  - If the install of a GitHub release failed and rolled back, the job does not install that release by itself again. *Download and install* can still install it.
   - Pre-releases (`1.1.0-rc.1`) sort before their release.
 - **Installs that bypass the page** (the installer over SSH, a `.deb` or `.rpm`) are recorded at the next start (audit `version.installed`). The Update card lists every version change with how it was installed.
 - **Command line (root):**
@@ -269,11 +269,11 @@ Updates come as one signed file per CPU type, `tapkvm-<version>-<target>.tapkvmp
 
 ## Scheduled restarts
 
-The jobs *Restart the device every day* and *every week* (System → Jobs, both off by default, D133) restart the whole device between 03:00 and 05:00 local time. They never restart a device that started less than an hour ago, and never with an untrusted clock. The first restart comes a full day or week after you turn the job on. Each restart is in the audit trail (`system.reboot`).
+The jobs *Restart the device every day* and *every week* are in System → Jobs (D133). Both are off by default. They restart the whole device between 03:00 and 05:00 local time. They never restart a device that started less than an hour ago, and never with an untrusted clock. The first restart comes a full day or week after you turn the job on. Each restart is in the audit trail (`system.reboot`).
 
 Like *Reboot device*, a restart job first notes the run and saves the database and event log to the system disk. If the save fails, a scheduled restart does not restart (the run shows as failed with the reason). *Run now* asks you to accept the risk of a restart without a save.
 
-Clock jumps do not double or skip scheduled work. After the server has run a job (or made a scheduled backup) itself, the next run waits for a full period of real time. The server measures this time on a separate clock. Changes to the wall clock do not move that clock. Thus a clock set an hour or a day forward or back does not run the job again early or hold it back. This is also true for a clock set a year ahead and then corrected.
+Clock jumps do not double or skip scheduled work. After the server runs a job (or makes a scheduled backup) itself, the next run waits for a full period of real time. The server measures this time on a separate clock. Changes to the wall clock do not move that clock. Thus a clock set an hour or a day forward or back does not run the job again early or hold it back. This is also true for a clock set a year ahead and then corrected.
 
 Nothing runs on a schedule while the clock is untrusted, scheduled backups included.
 

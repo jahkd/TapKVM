@@ -157,7 +157,9 @@ scripts/package.sh windows --exe tapkvm-client.exe --arch x64 # zip with install
 
 **`tapkvm-client` .deb and .rpm** (D131, D144): `/usr/bin/tapkvm-client` (the client, `dist/<variant>/bin/linux-*/tapkvm-client`), the full-screen launcher `/usr/bin/tapkvm-client-kiosk`, the menu entry and icons, from `packaging/client/`. Links keep the names of 1.0.14 working: `/usr/bin/tapkvm-viewer` → `tapkvm-client` and `/usr/bin/tapkvm-viewer-kiosk` → `tapkvm-client-kiosk`.
 
-The package replaces the `tapkvm-viewer` package of 1.0.14 (deb: Conflicts, Replaces, Provides, rpm: Obsoletes) and keeps the settings of the user, the trusted servers and the full screen at login. An upgrade from the headless `tapkvm-client` of 1.0.14 removes its TV box service (`tapkvm-client-tv`) and the `tapkvm-tv` account. `Depends` names the C library version read from the program. The .deb refuses to install on ARMv6, and the installation starts nothing.
+The package replaces the `tapkvm-viewer` package of 1.0.14 (deb: Conflicts, Replaces, Provides, rpm: Obsoletes). It keeps the settings of the user, the trusted servers and the full screen at login. An upgrade from the headless `tapkvm-client` of 1.0.14 removes its TV box service (`tapkvm-client-tv`) and the `tapkvm-tv` account.
+
+`Depends` names the C library version read from the program. The .deb refuses to install on ARMv6, and the installation starts nothing.
 
 **Builds and checks:**
 - `dpkg-deb --root-owner-group -Zxz` (xz so every Debian/Pi OS dpkg can read it). Without `dpkg-deb` on the host (or with `TAPKVM_DEB_DOCKER=1`) it runs in `debian:bookworm-slim`. The two ways give byte-identical packages.

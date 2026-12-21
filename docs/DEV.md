@@ -83,7 +83,7 @@ runs everything one after another. It also runs `scripts/lib/check-docs.sh`
 | `dev/` | the local dev server's database and test sign-in |
 | `logs/` | bootstrap, doctor and check logs, coverage report |
 
-You can always delete it safely. Older versions kept some folders in the project. `scripts/cache-migrate.sh` moves them to the cache folder (bootstrap runs it, and `rust-env.sh` runs it when it finds them).
+You can always remove it safely. Older versions kept some folders in the project. `scripts/cache-migrate.sh` moves them to the cache folder (bootstrap runs it, and `rust-env.sh` runs it when it finds them).
 
 **Disk use.** Cargo never removes old build output by itself. A debug build folder became 68 GB in ten days. `scripts/clean-stale.sh` keeps it below a limit. `make clean` starts from zero.
 **Useful knobs:**
@@ -178,8 +178,8 @@ background, the database is written to the SD card and verified (`db/`).
 ## 8. Recipes for common changes
 
 Every recipe ends the same way: tests, `scripts/check.sh`, and the records in
-§4 (CHANGELOG, a DECISIONS entry if you chose between options, the devlog, the
-doc of what you changed). `src/tests/consistency.rs` fails the build when the
+§4. These records are the CHANGELOG, a DECISIONS entry if you chose between
+options, the devlog and the doc of what you changed. `src/tests/consistency.rs` fails the build when the
 docs do not agree with the code. Examples: undocumented API routes, and config keys missing from
 `deploy/config.example.toml`. Also GUI ids used in JS but missing in HTML, and D-numbers
 cited in code but not in DECISIONS.md.
@@ -250,11 +250,13 @@ detected kind). Do not use filler ("simply", "ensure", "robust"…), em dashes
 or decision numbers.
 
 The docs follow the same rule. `scripts/lib/check-docs.sh` (rule 7) refuses filler
-and em dashes in running text of every current Markdown file. History is not checked, and CHANGELOG.md only under [Unreleased]. Rule 8 does
-the same for comments and string literals in the files of the server, the clients
-and the scripts (Rust, JavaScript, Java, shell and HTML).
-`src/tests/help_text.rs` checks every text that a person reads: pages, scripts,
-server messages, the help of the settings and the page references in the docs (allowlist:
+and em dashes in running text of every current Markdown file. History is not
+checked. In CHANGELOG.md, only [Unreleased] is checked. Rule 8 does the same for
+comments and string literals in the files of the server, the clients and the
+scripts. These are Rust, JavaScript, Java, shell and HTML files.
+
+`src/tests/help_text.rs` checks every text that a person reads. This includes
+pages, scripts, server messages, the help of the settings and the page references in the docs (allowlist:
 `src/tests/fixtures/page-refs-allow.txt`, for the menus of other products).
 
 **An alert**: alerts are built from the log, from a `tracing::warn!` or `error!`
@@ -281,8 +283,8 @@ ssh <user>@<host> sudo journalctl -u tapkvm-server -f
   service again. Never `dmesg -C` (it erases evidence).
 - **More logging:** `[logging] filter = "info,tapkvm_server::input=debug"` in
   `/etc/tapkvm/config.toml`, restart.
-- **Ask before you use a device of another person**, and leave it as you found it
-  (pi-smoke revokes its temporary device, and hand tests restart the service).
+- **Ask before you use a device of another person**, and leave it as you found it.
+  For example, pi-smoke revokes its temporary device, and hand tests restart the service.
 - Write what you found on hardware into `docs/devlog/` with a one-line
   reproducer, and into DECISIONS.md if it changed a design (D46 is an example).
 
@@ -311,9 +313,9 @@ it, and can be a coding agent with only the file in front of it.
   comes from.
 - **Errors are for people:** say what failed and what to do
   (`"refusing to demote the last admin"`, not `"invalid state"`).
-- **Keep functions testable:** pure logic (parsing, quality ladder, EDID, HID
-  reports) separate from I/O, with unit tests using real captured output
-  (e.g. `PI_FMT` in `v4l2.rs` is real `v4l2-ctl` output from a Pi).
-- **One source of truth:** if two places must agree (server and netd, JS and
-  HTML, config and docs), add a consistency test rather than a comment asking
-  people to remember.
+- **Keep functions testable:** keep pure logic (parsing, quality ladder, EDID,
+  HID reports) separate from I/O. Write its unit tests with real captured
+  output (e.g. `PI_FMT` in `v4l2.rs` is real `v4l2-ctl` output from a Pi).
+- **One source of truth:** if two places must agree, add a consistency test,
+  not a comment that asks people to remember. Examples: server and netd, JS and
+  HTML, config and docs.

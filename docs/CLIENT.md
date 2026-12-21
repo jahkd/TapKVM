@@ -76,7 +76,7 @@ The server list then has *Connect*, *Settings…* and a menu (*Make it the defau
 | **S** | Statistics overlay: stream format, received fps/bitrate, decode errors and skipped frames, audio queue, A/V offset, and how the link is protected |
 | **R** | Start or stop recording (File → Start recording, see [Record](#record)) |
 | **P** | Save a PNG snapshot of the picture (`tapkvm-YYYY-MM-DD_HH-MM-SS-mmm.png`, UTC) to the snapshots folder. This is Pictures, unless Preferences name a different folder |
-| **Ctrl+I** | Connection details: server, version, the account you are signed in as, encryption, and the route (this network, or over the internet through the tunnel of the box). Also the hostname of the tunnel, the fingerprint of the certificate (with *Copy*), picture, quality level, mouse type, and who controls |
+| **Ctrl+I** | Connection details: server, version, the account you are signed in as, and encryption. The route: this network, or over the internet through the tunnel of the box. Also the hostname of the tunnel, the fingerprint of the certificate (with *Copy*), picture, quality level, mouse type, and who controls |
 | **Ctrl+,** | Preferences |
 | **Ctrl+W** / **Ctrl+Q** | Back to the server list / quit. While you control the source, Quit (and closing the window) first asks for confirmation (*Quit while controlling the source?*). To stop this question, turn off Preferences → *ask before closing while controlling a source* (on by default) |
 | **F1** | The list of shortcuts |
@@ -89,7 +89,7 @@ While the window controls the source, every key goes to the source. Only Ctrl+Al
 You need the *remote control* permission, and remote control must be on (D44, D49):
 
 - Click *Take control* on the toolbar or in the Control menu. Mouse, drag, scroll wheel and keyboard on the picture then go to the source.
-- **Control → Send keys** sends keys that your own system would keep: Ctrl+Alt+Del, Alt+Tab, Alt+F4, the Windows key, Print Screen, Ctrl+Alt+F1… **Type the clipboard** and **Type text…** make the box type text key by key (passwords, commands). **Macros** shows the saved macros of the box. **Power** wakes the source or pushes its power button.
+- **Control → Send keys** sends keys that your own system would keep, for example Ctrl+Alt+Del, Alt+Tab, Alt+F4, the Windows key, Print Screen and Ctrl+Alt+F1. **Type the clipboard** and **Type text…** make the box type text key by key (passwords, commands). **Macros** shows the saved macros of the box. **Power** wakes the source or pushes its power button.
 - **Mouse type:** the box presents an *absolute* mouse or a *relative* mouse. The absolute mouse is the default: the pointer goes to the exact point. The relative mouse is for sources that ignore absolute pointers. The mouse type is a setting of the box, and the status bar shows it.
   - While you hold remote control, you can change it in **Control → Mouse type** (D125). The client asks first, because the source sees the keyboard and mouse disconnected and connected again. The change also applies to everyone on the box. After the change, take control again.
   - You can also set it on the admin page (Settings → Remote control → Remote control (keyboard/mouse)).
@@ -128,7 +128,7 @@ File → Preferences has the settings of the app on this computer:
 - the snapshots folder (when you set it, recordings go there too)
 - updates (see [Updates](#updates)).
 
-The client watches and controls. You manage the users, video settings, mouse type and updates of the box on the admin page of the box (Help → Open the box's admin page).
+The client watches and controls. You manage the users, video settings, mouse type and updates of the box on its admin page. To open it, use Help → Open the box's admin page.
 
 ### Behaviour that you see (D8)
 
@@ -149,7 +149,7 @@ The box itself can also record to Matroska on a USB drive or network share (docs
 
 ## Updates
 
-**Check:** after it connects, the client asks the box one time for a newer version (Preferences → Updates: *After connecting, ask the box for a newer version of this app*, on by default). Help → Check for a newer version asks immediately. If there is a newer version, Help → Install update shows.
+**Check:** after it connects, the client asks the box one time for a newer version. The setting is Preferences → Updates: *After connecting, ask the box for a newer version of this app* (on by default). Help → Check for a newer version asks immediately. If there is a newer version, Help → Install update shows.
 
 **Install:** Help → Install update downloads the update, checks it and replaces the program. Start the client again to use it.
 - **From the box:** an admin can upload builds (System → Maintenance → *Monitoring & client updates*). A client that is older than the box can check when the box has nothing newer for it. The box then downloads the client of its own version from its release, and offers it on the next check. The release is in the GitHub repository that the box updates from, and the box does not download while that is turned off. During the download, *Check for a newer version* says that the box is getting it.
