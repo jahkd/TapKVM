@@ -956,6 +956,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "tapkvm-hid-bridge"
+version = "1.1.5"
+dependencies = [
+ "cortex-m-rt",
+ "embedded-hal 1.0.0",
+ "panic-halt",
+ "rp2040-boot2",
+ "rp2040-hal",
+ "tapkvm-hid-proto",
+ "usb-device",
+ "usbd-hid",
+]
+
+[[package]]
+name = "tapkvm-hid-proto"
+version = "1.1.5"
+
+[[package]]
 name = "term"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1101,21 +1119,3 @@ checksum = "ae137229bcbd6cdf0f7b80a31df61766145077ddf49416a728b02cb3921ff3fc"
 dependencies = [
  "windows-link",
 ]
-
-[[package]]
-name = "tapkvm-hid-bridge"
-version = "1.1.4"
-dependencies = [
- "cortex-m-rt",
- "embedded-hal 1.0.0",
- "panic-halt",
- "rp2040-boot2",
- "rp2040-hal",
- "usb-device",
- "usbd-hid",
- "tapkvm-hid-proto",
-]
-
-[[package]]
-name = "tapkvm-hid-proto"
-version = "1.1.4"

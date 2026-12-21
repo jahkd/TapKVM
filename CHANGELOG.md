@@ -3,13 +3,17 @@
 All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [SemVer](https://semver.org/).
 - Add entries under **[Unreleased]** in the same change that makes them.
 - Sections: Added / Changed / Fixed / Security / Removed.
-- Design rationale lives in `docs/DECISIONS.md` (D-numbers); session detail lives in `docs/devlog/`.
+- Design rationale lives in `docs/DECISIONS.md` (D-numbers). Session detail lives in `docs/devlog/`.
 
 ## [Unreleased]
 
-## [1.1.4] - 2026-12-21
+## [1.1.5] - 2026-12-21
 
-1.1.4 replaces 1.1.3. The v1.1.3 tag was made, but GitHub gave its macOS build no runner, so 1.1.3 was not released.
+1.1.5 replaces 1.1.4 and 1.1.3. The v1.1.3 and v1.1.4 tags were made, but GitHub gave their macOS builds no runner, so they were not released.
+
+### Changed
+
+- **Docs: shorter sentences (D165).** A second check of the Markdown docs against ASD-STE100 split the sentences longer than 25 words, removed the compound tenses where the simple tense says the same, and made long sequences into lists. The test table in `docs/TESTING.md` shows all its rows again.
 
 ### Fixed
 

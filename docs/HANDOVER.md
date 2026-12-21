@@ -2,7 +2,7 @@
 
 **Read this first when you take over.** Keep it current. A person who changes the state, priorities or known issues updates this file in the same commit.
 
-*Last updated: 2026-12-21 (D1–D167, release 1.1.4: Nearby devices on Android 17, the Wi-Fi route, the scanner and the remote access card (D167). It replaces 1.1.3, which got no macOS runner. Before: the text in ASD-STE100 (D165) and the native Android app (D166)).*
+*Last updated: 2026-12-21 (D1–D167, release 1.1.5: Nearby devices on Android 17, the Wi-Fi route, the scanner and the remote access card (D167), and shorter sentences in the docs. It replaces 1.1.4 and 1.1.3, which got no macOS runner. Before: the text in ASD-STE100 (D165) and the native Android app (D166)).*
 
 ## Now (state in one screen)
 
@@ -10,7 +10,7 @@
 - **Server:** capture supervisor with recovery ladder and software fallback, quality ladder, HDMI-in mode picker (default 720p at the rate of the source, D45, D94). Also audio, RAM database with verified flush, hash-chained audit trail, root helper `netd`.
 - **Accounts and security:** argon2id passwords, TOTP with downloadable recovery codes, elevation, granular permissions with seeded groups and no privilege escalation (D49, D60). One-time sign-in codes in development builds only (feature `login-code`). Security checks page with Lynis (D53), crawler and AI-agent blocking (D63), stream cipher choice (D59), optional unencrypted LAN video (D62).
 - **Admin web page** (Tailwind 4, offline): dashboard, live preview with remote keyboard/mouse/touch/gamepad, users and groups, Wi-Fi and hotspot, SSH keys and key generator. Also Linux users and sudoers, file manager, network shares (D55), connected devices (D54), session times (D56), web terminal (D66). Also kernel modules and packages (D67), backup/restore, self-update.
-- **Other ways in:** native Rust client (a window program, D144 removed the headless client and its TV box service), RTSP and MQTT for Home Assistant (D43). Also a Remote Desktop server, TLS only (D65, D127), a VNC server, VeNCrypt only (D128), and a uci-style settings command line (D64).
+- **Other ways in:** native Rust client, a window program (D144 removed the headless client and its TV box service). RTSP and MQTT for Home Assistant (D43). Also a Remote Desktop server, TLS only (D65, D127), a VNC server, VeNCrypt only (D128), and a uci-style settings command line (D64).
 - **Remote keyboard and mouse** through the USB gadget (D44): relative or absolute mouse, mouse capture, USB speed and current options.
 - **Boards and GPUs:** Pi Zero W/Zero 2 W/3/4/5, Rockchip, Jetson, i.MX, RISC-V, x86 with NVENC/VA-API (D47, D48). One installer for apt, dnf/yum and pacman (D91, openSUSE dropped in 1.0.15, D145).
 - **Operations (D39–D41):** systemd and hardware watchdogs, clock correction with NTP from the internet or the local network (D40), alerts, scheduled backups, recording, metrics, remote syslog. Also Wi-Fi self-repair (D61), `.deb`/`.rpm` (production and development) and desktop packaging, SBOM (D90, D104).
@@ -122,7 +122,7 @@ What 1.0.14 could not finish without the owner or a device (D142):
 ## Known issues / risks
 | Area | Note |
 |---|---|
-| Docker e2e: one lost response | Two times on 2026-12-12, one request (a different one each time) got an empty reply after the server had handled it. Three later runs were clean. The e2e helper `c()` now prints the exit code of curl. If the fault occurs again, examine the HTTPS accept path under load |
+| Docker e2e: one lost response | Two times on 2026-12-12, one request (a different one each time) got an empty reply after the server handled it. Three later runs were clean. The e2e helper `c()` now prints the exit code of curl. If the fault occurs again, examine the HTTPS accept path under load |
 | Pi Wi-Fi reachability | Long drops seen many times (Priority 1). Power save is off (`iw` and the NetworkManager drop-in). Not a crash: watchdogs do not fire and the Pi continues to talk to the router |
 | Earlier freeze with a MacBook source | One time, the Pi stopped answering for 5 minutes, immediately after audio from a new source started. The kernel log was lost (RAM journal). While this issue is open, the system log goes to the SD card |
 | RDP (D65) | TLS mode only: clients warn "no NLA". The Microsoft phone apps do not accept H.264 from a server, so phones would need a slow fallback (not built). No sound yet |
