@@ -7,6 +7,8 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ## [Unreleased]
 
+## [1.1.3] - 2026-12-21
+
 ### Fixed
 
 - **Android 17: boxes on the local network (D167).** Android 17 blocks the local network for apps that target it until the user allows *Nearby devices*. On such a phone the app could not find boxes or connect to them, and `.local` names did not work. The app now asks for the permission at the first start. While it is off, the list shows a card with *Allow*, and an error for a box on this network says why. If Android shows no question (the user said no twice), *Allow* opens the settings page of the app. Boxes reached through the internet (Cloudflare tunnel) do not need it. Android 16 and older are not changed.
