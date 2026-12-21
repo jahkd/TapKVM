@@ -130,13 +130,9 @@ The project's Android key signs the APK in a release. Android installs an update
 
 Devices can update from the GitHub releases of the project (System → Maintenance → Update TapKVM → *From GitHub releases*). For that, a release must have the tag `v<version>`. It must also have the `.tapkvmpkg` files from the release folder under their own names (`tapkvm-<version>-<target>.tapkvmpkg`). A device picks the file for its exact target. The packages are signed as usual: devices check the signature, not GitHub.
 
-### Removal of older releases (temporary policy, D149)
+### Older releases stay
 
-While the project becomes stable, only the latest release stays. Publish and verify a release first: its file list, `cargo xtask verify-sig` on `SHA256SUMS` and `SHA256SUMS-desktop`, and the checksums of the downloaded files. Then delete every older GitHub release and every older tag, on GitHub and in the local clone:
-
-- List them first (`gh release list`, `git ls-remote --tags origin`), and keep the list for the devlog.
-- Run `gh release delete <tag> --cleanup-tag --yes` for each release, `git push origin --delete <tag>` for a tag with no release, and `git tag -d <tag>` locally.
-- Never delete the newest tag, and never `main`.
+From 1.1.3, older GitHub releases and their tags stay. Do not delete them when a new release is published. The temporary removal policy of D149 (only the latest release stays) applied up to 1.1.2.
 
 This policy stays until the owner changes it. Then this section changes.
 
