@@ -7,6 +7,8 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ## [Unreleased]
 
+## [1.1.4] - 2026-12-21
+
 1.1.4 replaces 1.1.3. The v1.1.3 tag was made, but GitHub gave its macOS build no runner, so 1.1.3 was not released.
 
 ### Fixed

@@ -148,7 +148,14 @@ else:
         # p) an abandoned build says that GitHub gave it no runner (D151).
         if built == "abandoned" and "no runner" not in r.stdout + r.stderr:
             bad.append(f"p) job 'macos' with MACOS_BUILT_LOCALLY='{local}' and the build abandoned does not say that GitHub gave it no runner")
-mac = [n for n, j in jobs.items() if "macos" in str(j.get("runs-on", "")) or "macos" in json.dumps(j.get("strategy", {}))]
+# A macOS runner: a macos-* label, or xcode-* (GitHub's label for macOS 27).
+def on_mac(j):
+    return any(k in str(j.get("runs-on", "")) + json.dumps(j.get("strategy", {})) for k in ("macos", "xcode-"))
+mac = [n for n, j in jobs.items() if on_mac(j)]
+# Apple Silicon only: no Intel Mac runner, and no x86_64 Apple target (the owner's choice).
+for n in mac:
+    if "intel" in str(jobs[n].get("runs-on", "")) or "x86_64-apple" in json.dumps(jobs[n]):
+        bad.append(f"l) job '{n}' builds for Intel Macs")
 for n in mac:
     if jobs[n].get("if") != "vars.MACOS_BUILT_LOCALLY != '1'":
         bad.append(f"j) job '{n}' runs on macOS but is not skipped by MACOS_BUILT_LOCALLY")
@@ -333,6 +340,10 @@ import yaml
 for s in yaml.safe_load(open(".github/workflows/ci.yml"))["jobs"]["distros"]["steps"]:
     if "gh release download" in s.get("run", ""): print(s["run"])')
 grep -q 'scripts/lib/prev-release.sh' <<<"$step" || fail "q) the upgrade test does not pick the previous release with scripts/lib/prev-release.sh"
+# A tag with no release (1.1.3: no macOS runner, so not released) is not a
+# previous release: pick from the published releases, not from the tags.
+grep -q 'gh release list' <<<"$step" || fail "q) the upgrade test picks the previous release from the tags, not the published releases"
+grep -q "git tag -l 'v\*' | scripts/lib/prev-release.sh" <<<"$step" && fail "q) the upgrade test reads the tags (a tag can have no release)"
 ! grep -q 'git describe' <<<"$step" || fail "q) the upgrade test still takes the newest tag (git describe), even the build's own version"
 grep -q 'prev-release.sh' scripts/test-distros.sh || fail "q) test-distros.sh does not pick the previous release with scripts/lib/prev-release.sh"
 n=$((n + 1))

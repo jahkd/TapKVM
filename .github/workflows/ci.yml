@@ -193,11 +193,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           git fetch --tags --force
-          # The newest release older than this build (D152): on a release tag the one
-          # before it; on main after a release, none until the next version bump
-          # (D149 keeps only the newest release), so nothing to upgrade from.
+          # The newest published release older than this build (D152): on a release
+          # tag the one before it. A tag with no release (1.1.3) does not count.
           v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-          prev=$(git tag -l 'v*' | scripts/lib/prev-release.sh "$v")
+          prev=$(gh release list --exclude-drafts --limit 100 --json tagName --jq '.[].tagName' | scripts/lib/prev-release.sh "$v")
           prev=${prev:+v$prev}
           # The client upgrade (D144) starts from what the clients in use are: the
           # previous release's viewer packages and tarball (and its headless client).
