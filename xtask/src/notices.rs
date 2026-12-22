@@ -4,7 +4,7 @@
 //! * Rust crates: every package in `cargo metadata` (all platforms and
 //!   features, so it is a superset of any one binary), grouped by licence,
 //!   with version and source. The workspace's own crates are left out; the
-//!   two patched IronRDP crates in `third_party/` are marked.
+//!   patched copies in the repository, if any, are marked.
 //! * Not crates: xterm.js, the Inter font, Tailwind CSS (its generated
 //!   stylesheet is embedded in the admin page) and the Android app's Kotlin
 //!   libraries, listed by hand in [`OTHER`].
@@ -76,7 +76,7 @@ pub fn render(meta: &Value) -> String {
         } else if source.starts_with("git+") {
             source.split('#').next().unwrap_or(source).trim_start_matches("git+").to_string()
         } else {
-            "patched copy in `third_party/` (see its README)".to_string()
+            "patched copy in the repository".to_string()
         };
         let licence = p["license"]
             .as_str()
@@ -140,14 +140,14 @@ mod tests {
                 { "id": "path+file:///w/crates/tapkvm-server#0.9.0", "name": "tapkvm-server", "version": "0.9.0", "source": null, "license": "MIT" },
                 { "id": "a", "name": "serde", "version": "1.0.0", "source": "registry+https://github.com/rust-lang/crates.io-index", "license": "MIT OR Apache-2.0" },
                 { "id": "b", "name": "ring", "version": "0.17.0", "source": "registry+https://github.com/rust-lang/crates.io-index", "license": "Apache-2.0 AND ISC" },
-                { "id": "c", "name": "ironrdp-server", "version": "0.13.0", "source": null, "license": "MIT/Apache-2.0" },
+                { "id": "c", "name": "patched", "version": "0.13.0", "source": null, "license": "MIT/Apache-2.0" },
             ],
         });
         let t = render(&meta);
         assert!(!t.contains("`tapkvm-server`"), "our own crates aren't third-party");
         assert!(t.contains("## Rust crates (3)"));
         assert!(t.contains("### MIT OR Apache-2.0 (2)"), "old slash syntax normalised: {t}");
-        assert!(t.contains("| `ironrdp-server` | 0.13.0 | patched copy in `third_party/`"));
+        assert!(t.contains("| `patched` | 0.13.0 | patched copy in the repository |"));
         assert!(t.contains("| `ring` | 0.17.0 | crates.io |"));
         assert!(t.contains("| xterm.js (`@xterm/xterm`) | 6.0.0 | MIT |"));
         assert_eq!(t, render(&meta), "deterministic");

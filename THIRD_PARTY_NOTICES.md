@@ -20,7 +20,7 @@ crates.io). If a crate gives a choice of licences, TapKVM uses it under MIT.
 | Jetpack Compose, Material 3 and its icons, AndroidX Activity, Lifecycle and Core (Google) | Compose BOM 2026.12.00 (android/gradle/libs.versions.toml) | Apache-2.0 | the Android app's APK | the Android app's screens (D166) |
 | Kotlin standard library and kotlinx.coroutines (JetBrains) | Kotlin 2.5.0 | Apache-2.0 | the Android app's APK | the Android app's code (D166) |
 
-## Rust crates (820)
+## Rust crates (734)
 
 ### (MIT OR Apache-2.0) AND ISC (1)
 
@@ -47,7 +47,7 @@ crates.io). If a crate gives a choice of licences, TapKVM uses it under MIT.
 |---|---|---|
 | `adler2` | 2.0.1 | crates.io |
 
-### Apache-2.0 (18)
+### Apache-2.0 (17)
 
 | Crate | Version | From |
 |---|---|---|
@@ -56,7 +56,6 @@ crates.io). If a crate gives a choice of licences, TapKVM uses it under MIT.
 | `accesskit_winit` | 0.34.2 | crates.io |
 | `codespan-reporting` | 0.13.1 | crates.io |
 | `cpal` | 0.18.2 | crates.io |
-| `flagset` | 0.4.7 | crates.io |
 | `gethostname` | 1.1.0 | crates.io |
 | `gl_generator` | 0.14.0 | crates.io |
 | `glutin` | 0.32.3 | crates.io |
@@ -103,7 +102,7 @@ crates.io). If a crate gives a choice of licences, TapKVM uses it under MIT.
 | `rustls` | 0.23.46 | crates.io |
 | `rustls-native-certs` | 0.8.5 | crates.io |
 
-### Apache-2.0 OR MIT (115)
+### Apache-2.0 OR MIT (91)
 
 | Crate | Version | From |
 |---|---|---|
@@ -132,16 +131,8 @@ crates.io). If a crate gives a choice of licences, TapKVM uses it under MIT.
 | `color` | 0.3.3 | crates.io |
 | `concurrent-queue` | 2.5.0 | crates.io |
 | `const-oid` | 0.10.3 | crates.io |
-| `const-oid` | 0.9.6 | crates.io |
-| `crypto-bigint` | 0.7.12 | crates.io |
-| `crypto-primes` | 0.7.2 | crates.io |
 | `ctutils` | 0.4.8 | crates.io |
-| `der` | 0.7.10 | crates.io |
 | `der` | 0.8.3 | crates.io |
-| `der_derive` | 0.7.3 | crates.io |
-| `ecdsa` | 0.17.1 | crates.io |
-| `ed25519` | 3.0.0 | crates.io |
-| `elliptic-curve` | 0.14.3 | crates.io |
 | `equivalent` | 1.0.3 | crates.io |
 | `event-listener` | 5.4.2 | crates.io |
 | `event-listener-strategy` | 0.5.4 | crates.io |
@@ -168,9 +159,6 @@ crates.io). If a crate gives a choice of licences, TapKVM uses it under MIT.
 | `ml-dsa` | 0.1.3 | crates.io |
 | `module-lattice` | 0.2.7 | crates.io |
 | `nohash-hasher` | 0.2.0 | crates.io |
-| `p256` | 0.14.0 | crates.io |
-| `p384` | 0.14.0 | crates.io |
-| `p521` | 0.14.1 | crates.io |
 | `parking` | 2.2.1 | crates.io |
 | `parlance` | 0.1.1 | crates.io |
 | `pem-rfc7468` | 1.0.0 | crates.io |
@@ -179,8 +167,6 @@ crates.io). If a crate gives a choice of licences, TapKVM uses it under MIT.
 | `pin-project` | 1.2.0 | crates.io |
 | `pin-project-internal` | 1.2.0 | crates.io |
 | `pin-project-lite` | 0.2.19 | crates.io |
-| `pkcs1` | 0.7.5 | crates.io |
-| `pkcs1` | 0.8.0 | crates.io |
 | `pkcs8` | 0.11.0 | crates.io |
 | `polling` | 3.11.0 | crates.io |
 | `poly1305` | 0.9.1 | crates.io |
@@ -188,27 +174,19 @@ crates.io). If a crate gives a choice of licences, TapKVM uses it under MIT.
 | `polyval` | 0.7.3 | crates.io |
 | `portable-atomic` | 1.15.0 | crates.io |
 | `portable-atomic-util` | 0.2.8 | crates.io |
-| `primefield` | 0.14.0 | crates.io |
-| `primeorder` | 0.14.0 | crates.io |
 | `resvg` | 0.51.0 | crates.io |
-| `rfc6979` | 0.6.0 | crates.io |
 | `rustc-hash` | 1.1.0 | crates.io |
 | `rustc-hash` | 2.1.3 | crates.io |
 | `sec1` | 0.8.1 | crates.io |
-| `secrecy` | 0.10.3 | crates.io |
-| `serdect` | 0.4.3 | crates.io |
 | `signature` | 3.0.0 | crates.io |
 | `simd_cesu8` | 1.2.0 | crates.io |
 | `simplecss` | 0.2.2 | crates.io |
-| `spki` | 0.7.3 | crates.io |
 | `spki` | 0.8.1 | crates.io |
 | `ssh-cipher` | 0.4.0 | crates.io |
 | `ssh-derive` | 0.4.1 | crates.io |
 | `ssh-encoding` | 0.4.1 | crates.io |
 | `ssh-key` | 0.7.0 | crates.io |
 | `svgtypes` | 0.16.2 | crates.io |
-| `tls_codec` | 0.4.2 | crates.io |
-| `tls_codec_derive` | 0.4.2 | crates.io |
 | `usvg` | 0.51.0 | crates.io |
 | `utf16_iter` | 1.1.0 | crates.io |
 | `utf8_iter` | 1.1.0 | crates.io |
@@ -217,11 +195,8 @@ crates.io). If a crate gives a choice of licences, TapKVM uses it under MIT.
 | `uuid` | 1.29.3 | crates.io |
 | `vello_common` | 0.4.0 | crates.io |
 | `vello_cpu` | 0.4.0 | crates.io |
-| `wnaf` | 0.14.1 | crates.io |
 | `write16` | 1.0.0 | crates.io |
-| `x509-cert` | 0.2.5 | crates.io |
 | `zeroize` | 1.9.2 | crates.io |
-| `zeroize_derive` | 1.5.0 | crates.io |
 
 ### Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT (7)
 
@@ -256,26 +231,22 @@ crates.io). If a crate gives a choice of licences, TapKVM uses it under MIT.
 |---|---|---|
 | `mach2` | 0.6.0 | crates.io |
 
-### BSD-3-Clause (8)
+### BSD-3-Clause (5)
 
 | Crate | Version | From |
 |---|---|---|
-| `curve25519-dalek` | 5.1.0 | crates.io |
-| `ed25519-dalek` | 3.0.0 | crates.io |
 | `subtle` | 2.6.1 | crates.io |
 | `tiny-skia` | 0.11.4 | crates.io |
 | `tiny-skia` | 0.12.0 | crates.io |
 | `tiny-skia-path` | 0.11.4 | crates.io |
 | `tiny-skia-path` | 0.12.0 | crates.io |
-| `x25519-dalek` | 3.0.0 | crates.io |
 
-### BSD-3-Clause OR Apache-2.0 (3)
+### BSD-3-Clause OR Apache-2.0 (2)
 
 | Crate | Version | From |
 |---|---|---|
 | `moxcms` | 0.8.1 | crates.io |
 | `pxfm` | 0.1.30 | crates.io |
-| `yuv` | 0.8.21 | crates.io |
 
 ### BSD-3-Clause OR MIT OR Apache-2.0 (2)
 
@@ -306,21 +277,19 @@ crates.io). If a crate gives a choice of licences, TapKVM uses it under MIT.
 | `rustls-webpki` | 0.103.17 | crates.io |
 | `untrusted` | 0.9.0 | crates.io |
 
-### MIT (159)
+### MIT (154)
 
 | Crate | Version | From |
 |---|---|---|
 | `aligned-vec` | 0.6.4 | crates.io |
 | `alsa-sys` | 0.4.0 | crates.io |
 | `android-properties` | 0.2.2 | crates.io |
-| `async-dnssd` | 0.5.1 | crates.io |
 | `async-stream` | 0.3.6 | crates.io |
 | `async-stream-impl` | 0.3.6 | crates.io |
 | `axum` | 0.8.9 | crates.io |
 | `axum-core` | 0.5.6 | crates.io |
 | `axum-macros` | 0.5.1 | crates.io |
 | `axum-server` | 0.9.2 | crates.io |
-| `bitvec` | 1.1.1 | crates.io |
 | `block2` | 0.5.1 | crates.io |
 | `block2` | 0.6.2 | crates.io |
 | `bytes` | 1.12.2 | crates.io |
@@ -341,7 +310,6 @@ crates.io). If a crate gives a choice of licences, TapKVM uses it under MIT.
 | `equator-macro` | 0.4.2 | crates.io |
 | `fax` | 0.2.7 | crates.io |
 | `float-cmp` | 0.9.0 | crates.io |
-| `funty` | 2.0.0 | crates.io |
 | `generic-array` | 0.14.7 | crates.io |
 | `glutin-winit` | 0.5.0 | crates.io |
 | `h2` | 0.4.21 | crates.io |
@@ -391,7 +359,6 @@ crates.io). If a crate gives a choice of licences, TapKVM uses it under MIT.
 | `phf_shared` | 0.14.0 | crates.io |
 | `pico-args` | 0.5.0 | crates.io |
 | `quick-xml` | 0.41.0 | crates.io |
-| `radium` | 0.7.0 | crates.io |
 | `redox_syscall` | 0.4.1 | crates.io |
 | `redox_syscall` | 0.5.18 | crates.io |
 | `redox_syscall` | 0.9.5 | crates.io |
@@ -452,7 +419,6 @@ crates.io). If a crate gives a choice of licences, TapKVM uses it under MIT.
 | `wayland-scanner` | 0.31.11 | crates.io |
 | `wayland-sys` | 0.31.11 | crates.io |
 | `winnow` | 1.0.5 | crates.io |
-| `wyz` | 0.5.1 | crates.io |
 | `x11-dl` | 2.21.0 | crates.io |
 | `xcursor` | 0.3.11 | crates.io |
 | `xkbcommon-dl` | 0.4.2 | crates.io |
@@ -476,7 +442,7 @@ crates.io). If a crate gives a choice of licences, TapKVM uses it under MIT.
 |---|---|---|
 | `matchit` | 0.8.4 | crates.io |
 
-### MIT OR Apache-2.0 (411)
+### MIT OR Apache-2.0 (360)
 
 | Crate | Version | From |
 |---|---|---|
@@ -491,7 +457,6 @@ crates.io). If a crate gives a choice of licences, TapKVM uses it under MIT.
 | `aead` | 0.6.1 | crates.io |
 | `aes` | 0.8.4 | crates.io |
 | `aes` | 0.9.4 | crates.io |
-| `aes-kw` | 0.3.1 | crates.io |
 | `ahash` | 0.8.15 | crates.io |
 | `allocator-api2` | 0.2.22 | crates.io |
 | `android-activity` | 0.6.1 | crates.io |
@@ -520,17 +485,14 @@ crates.io). If a crate gives a choice of licences, TapKVM uses it under MIT.
 | `base64` | 0.22.1 | crates.io |
 | `base64` | 0.23.1 | crates.io |
 | `bcrypt-pbkdf` | 0.11.0 | crates.io |
-| `bit_field` | 0.10.4 | crates.io |
 | `bitflags` | 1.3.2 | crates.io |
 | `bitflags` | 2.13.2 | crates.io |
 | `blake2` | 0.11.0 | crates.io |
 | `block-buffer` | 0.10.4 | crates.io |
 | `block-buffer` | 0.12.1 | crates.io |
-| `block-padding` | 0.4.2 | crates.io |
 | `blowfish` | 0.10.0 | crates.io |
 | `bstr` | 1.14.0 | crates.io |
 | `bumpalo` | 3.20.4 | crates.io |
-| `cbc` | 0.2.1 | crates.io |
 | `cc` | 1.12.0 | crates.io |
 | `cfg-if` | 1.0.5 | crates.io |
 | `cgl` | 0.3.2 | crates.io |
@@ -555,10 +517,8 @@ crates.io). If a crate gives a choice of licences, TapKVM uses it under MIT.
 | `crossbeam-utils` | 0.8.23 | crates.io |
 | `crypto-common` | 0.1.7 | crates.io |
 | `crypto-common` | 0.2.2 | crates.io |
-| `crypto-mac` | 0.11.0 | crates.io |
 | `ctr` | 0.10.1 | crates.io |
 | `ctr` | 0.9.2 | crates.io |
-| `curve25519-dalek-derive` | 0.1.1 | crates.io |
 | `dasp_sample` | 0.11.0 | crates.io |
 | `data-url` | 0.3.2 | crates.io |
 | `der-parser` | 10.0.0 | crates.io |
@@ -593,7 +553,6 @@ crates.io). If a crate gives a choice of licences, TapKVM uses it under MIT.
 | `fallible-streaming-iterator` | 0.1.9 | crates.io |
 | `fast-float2` | 0.2.4 | crates.io |
 | `fdeflate` | 0.3.7 | crates.io |
-| `ff` | 0.14.0 | crates.io |
 | `find-msvc-tools` | 0.1.16 | crates.io |
 | `fixedbitset` | 0.5.9 | crates.io |
 | `flate2` | 1.1.11 | crates.io |
@@ -603,11 +562,9 @@ crates.io). If a crate gives a choice of licences, TapKVM uses it under MIT.
 | `foreign-types-shared` | 0.3.1 | crates.io |
 | `form_urlencoded` | 1.2.3 | crates.io |
 | `fs-err` | 3.3.2 | crates.io |
-| `futures` | 0.3.34 | crates.io |
 | `futures-channel` | 0.3.34 | crates.io |
 | `futures-concurrency` | 7.7.1 | crates.io |
 | `futures-core` | 0.3.34 | crates.io |
-| `futures-executor` | 0.3.34 | crates.io |
 | `futures-io` | 0.3.34 | crates.io |
 | `futures-macro` | 0.3.34 | crates.io |
 | `futures-sink` | 0.3.34 | crates.io |
@@ -620,7 +577,6 @@ crates.io). If a crate gives a choice of licences, TapKVM uses it under MIT.
 | `getrandom` | 0.3.4 | crates.io |
 | `getrandom` | 0.4.3 | crates.io |
 | `gpu-allocator` | 0.28.0 | crates.io |
-| `group` | 0.14.0 | crates.io |
 | `guillotiere` | 0.7.0 | crates.io |
 | `half` | 2.7.1 | crates.io |
 | `hashbrown` | 0.14.5 | crates.io |
@@ -631,7 +587,6 @@ crates.io). If a crate gives a choice of licences, TapKVM uses it under MIT.
 | `heck` | 0.5.0 | crates.io |
 | `hermit-abi` | 0.5.3 | crates.io |
 | `hex` | 0.4.3 | crates.io |
-| `hkdf` | 0.13.0 | crates.io |
 | `hmac` | 0.13.0 | crates.io |
 | `http` | 1.5.0 | crates.io |
 | `httparse` | 1.10.1 | crates.io |
@@ -643,23 +598,6 @@ crates.io). If a crate gives a choice of licences, TapKVM uses it under MIT.
 | `inout` | 0.2.6 | crates.io |
 | `intrusive-collections` | 0.10.3 | crates.io |
 | `ipnet` | 2.12.3 | crates.io |
-| `ironrdp-acceptor` | 0.10.0 | patched copy in `third_party/` (see its README) |
-| `ironrdp-ainput` | 0.8.0 | crates.io |
-| `ironrdp-async` | 0.10.0 | crates.io |
-| `ironrdp-cliprdr` | 0.7.0 | crates.io |
-| `ironrdp-connector` | 0.10.0 | patched copy in `third_party/` (see its README) |
-| `ironrdp-core` | 0.2.1 | crates.io |
-| `ironrdp-displaycontrol` | 0.8.0 | crates.io |
-| `ironrdp-dvc` | 0.8.0 | crates.io |
-| `ironrdp-echo` | 0.4.0 | crates.io |
-| `ironrdp-egfx` | 0.3.0 | crates.io |
-| `ironrdp-error` | 0.2.1 | crates.io |
-| `ironrdp-graphics` | 0.9.0 | crates.io |
-| `ironrdp-pdu` | 0.9.0 | patched copy in `third_party/` (see its README) |
-| `ironrdp-rdpsnd` | 0.9.0 | crates.io |
-| `ironrdp-server` | 0.13.0 | patched copy in `third_party/` (see its README) |
-| `ironrdp-svc` | 0.8.0 | crates.io |
-| `ironrdp-tokio` | 0.10.0 | crates.io |
 | `is_terminal_polyfill` | 1.70.2 | crates.io |
 | `itertools` | 0.15.0 | crates.io |
 | `itoa` | 1.0.19 | crates.io |
@@ -677,9 +615,7 @@ crates.io). If a crate gives a choice of licences, TapKVM uses it under MIT.
 | `litrs` | 1.1.0 | crates.io |
 | `lock_api` | 0.4.14 | crates.io |
 | `log` | 0.4.35 | crates.io |
-| `md-5` | 0.10.6 | crates.io |
 | `md-5` | 0.11.0 | crates.io |
-| `md4` | 0.11.0 | crates.io |
 | `memmap2` | 0.9.12 | crates.io |
 | `mime` | 0.3.18 | crates.io |
 | `minimal-lexical` | 0.2.1 | crates.io |
@@ -693,11 +629,9 @@ crates.io). If a crate gives a choice of licences, TapKVM uses it under MIT.
 | `num-bigint` | 0.5.1 | crates.io |
 | `num-conv` | 0.2.2 | crates.io |
 | `num-derive` | 0.4.2 | crates.io |
-| `num-derive` | 0.5.1 | crates.io |
 | `num-integer` | 0.1.47 | crates.io |
 | `num-traits` | 0.2.19 | crates.io |
 | `num_threads` | 0.1.8 | crates.io |
-| `oid` | 0.2.1 | crates.io |
 | `oid-registry` | 0.8.1 | crates.io |
 | `once_cell` | 1.21.4 | crates.io |
 | `once_cell_polyfill` | 1.70.2 | crates.io |
@@ -713,12 +647,6 @@ crates.io). If a crate gives a choice of licences, TapKVM uses it under MIT.
 | `pbkdf2` | 0.13.0 | crates.io |
 | `percent-encoding` | 2.3.2 | crates.io |
 | `petgraph` | 0.8.3 | crates.io |
-| `picky` | 7.0.0-rc.31 | crates.io |
-| `picky-asn1` | 0.10.2 | crates.io |
-| `picky-asn1-der` | 0.5.9 | crates.io |
-| `picky-asn1-x509` | 0.16.0 | crates.io |
-| `picky-krb` | 0.13.3 | crates.io |
-| `pin-utils` | 0.1.1 | crates.io |
 | `piper` | 0.2.5 | crates.io |
 | `pkg-config` | 0.3.34 | crates.io |
 | `plain` | 0.2.3 | crates.io |
@@ -743,17 +671,14 @@ crates.io). If a crate gives a choice of licences, TapKVM uses it under MIT.
 | `rand_core` | 0.9.5 | crates.io |
 | `range-alloc` | 0.1.5 | crates.io |
 | `raw-window-metal` | 1.1.0 | crates.io |
-| `rc2` | 0.9.0 | crates.io |
 | `rcgen` | 0.14.10 | crates.io |
 | `read-fonts` | 0.46.0 | crates.io |
 | `regex-automata` | 0.4.19 | crates.io |
 | `regex-syntax` | 0.8.12 | crates.io |
 | `regress` | 0.12.0 | crates.io |
 | `renderdoc-sys` | 1.1.0 | crates.io |
-| `reqwest` | 0.12.28 | crates.io |
 | `reqwest` | 0.13.5 | crates.io |
 | `roxmltree` | 0.21.2 | crates.io |
-| `rsa` | 0.10.0 | crates.io |
 | `rustc_version` | 0.4.1 | crates.io |
 | `rusticata-macros` | 4.1.0 | crates.io |
 | `rustls-pki-types` | 1.16.0 | crates.io |
@@ -767,7 +692,6 @@ crates.io). If a crate gives a choice of licences, TapKVM uses it under MIT.
 | `semver` | 1.0.28 | crates.io |
 | `send_wrapper` | 0.6.0 | crates.io |
 | `serde` | 1.0.230 | crates.io |
-| `serde_bytes` | 0.11.19 | crates.io |
 | `serde_core` | 1.0.230 | crates.io |
 | `serde_derive` | 1.0.230 | crates.io |
 | `serde_json` | 1.0.157 | crates.io |
@@ -778,7 +702,6 @@ crates.io). If a crate gives a choice of licences, TapKVM uses it under MIT.
 | `sha1` | 0.10.7 | crates.io |
 | `sha1` | 0.11.0 | crates.io |
 | `sha2` | 0.11.3 | crates.io |
-| `sha3` | 0.12.0 | crates.io |
 | `shake` | 0.1.0 | crates.io |
 | `shellexpand` | 3.1.2 | crates.io |
 | `shlex` | 2.0.1 | crates.io |
@@ -790,14 +713,11 @@ crates.io). If a crate gives a choice of licences, TapKVM uses it under MIT.
 | `smol_str` | 0.2.2 | crates.io |
 | `socket2` | 0.6.5 | crates.io |
 | `sponge-cursor` | 0.1.0 | crates.io |
-| `sspi` | 0.24.0 | crates.io |
 | `stable_deref_trait` | 1.2.1 | crates.io |
 | `static_assertions` | 1.1.0 | crates.io |
 | `syn` | 2.0.119 | crates.io |
 | `syn` | 3.0.10 | crates.io |
 | `sys-locale` | 0.3.2 | crates.io |
-| `system-configuration` | 0.7.0 | crates.io |
-| `system-configuration-sys` | 0.6.0 | crates.io |
 | `tempfile` | 3.27.0 | crates.io |
 | `thin-vec` | 0.2.21 | crates.io |
 | `thiserror` | 1.0.69 | crates.io |
@@ -846,10 +766,6 @@ crates.io). If a crate gives a choice of licences, TapKVM uses it under MIT.
 | `wgpu-hal` | 30.0.2 | crates.io |
 | `wgpu-naga-bridge` | 30.0.2 | crates.io |
 | `wgpu-types` | 30.0.2 | crates.io |
-| `widestring` | 1.2.1 | crates.io |
-| `winapi` | 0.3.9 | crates.io |
-| `winapi-i686-pc-windows-gnu` | 0.4.0 | crates.io |
-| `winapi-x86_64-pc-windows-gnu` | 0.4.0 | crates.io |
 | `windows` | 0.62.2 | crates.io |
 | `windows-collections` | 0.3.2 | crates.io |
 | `windows-core` | 0.62.2 | crates.io |
@@ -860,7 +776,6 @@ crates.io). If a crate gives a choice of licences, TapKVM uses it under MIT.
 | `windows-link` | 0.101.0 | crates.io |
 | `windows-link` | 0.2.1 | crates.io |
 | `windows-numerics` | 0.3.1 | crates.io |
-| `windows-registry` | 0.6.1 | crates.io |
 | `windows-result` | 0.4.1 | crates.io |
 | `windows-strings` | 0.5.1 | crates.io |
 | `windows-sys` | 0.101.0 | crates.io |
@@ -891,12 +806,6 @@ crates.io). If a crate gives a choice of licences, TapKVM uses it under MIT.
 | `x11rb-protocol` | 0.13.2 | crates.io |
 | `x509-parser` | 0.18.1 | crates.io |
 | `yasna` | 0.6.0 | crates.io |
-
-### MIT OR Apache-2.0 OR BSD-1-Clause (1)
-
-| Crate | Version | From |
-|---|---|---|
-| `fiat-crypto` | 0.3.0 | crates.io |
 
 ### MIT OR Apache-2.0 OR LGPL-2.1-or-later (2)
 

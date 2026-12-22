@@ -1575,20 +1575,20 @@ fn new_folder_names_are_one_name() {
 #[test]
 fn listening_ports_may_not_clash() {
     let mut c = page();
-    let base = r#"{ "ha.rtsp_port": 8554, "rdp.port": 3389, "vnc.port": 5900, "stream.plain_port": 8090 }"#;
+    let base = r#"{ "ha.rtsp_port": 8554, "stream.plain_port": 8090 }"#;
     assert_eq!(js(&mut c, &format!("portsClash({base}, [443])")), "null");
     assert_eq!(
-        js(&mut c, r#"portsClash({ "ha.rtsp_port": 8554, "rdp.port": 5900, "vnc.port": 5900 }, [443])"#),
-        r#"{"keys":["rdp.port","vnc.port"],"message":"The Remote Desktop and VNC cannot both use port 5900"}"#
+        js(&mut c, r#"portsClash({ "ha.rtsp_port": 8554, "stream.plain_port": 8554 }, [443])"#),
+        r#"{"keys":["ha.rtsp_port","stream.plain_port"],"message":"The camera stream and unencrypted video cannot both use port 8554"}"#
     );
-    assert_eq!(js(&mut c, r#"portsClash({ "vnc.port": 8443 }, [8443]).keys"#), r#"["vnc.port"]"#);
+    assert_eq!(js(&mut c, r#"portsClash({ "stream.plain_port": 8443 }, [8443]).keys"#), r#"["stream.plain_port"]"#);
     // The server says the same about the same values.
     let vals = |k: &str| match k {
-        "rdp.port" | "vnc.port" => Some("5900".to_string()),
+        "ha.rtsp_port" | "stream.plain_port" => Some("8554".to_string()),
         _ => None,
     };
     let e = crate::config_schema::validate_together(&vals, &[443]).unwrap_err();
-    assert!(e.starts_with("rdp.port and vnc.port:"), "{e}");
+    assert!(e.starts_with("ha.rtsp_port and stream.plain_port:"), "{e}");
 }
 
 /// Item 16 F14: the rules a field states (its pattern or named check) are the

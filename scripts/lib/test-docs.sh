@@ -5,7 +5,7 @@
 # target, a missing #anchor, a missing script named in prose code or as a
 # command, an old dist/ path); placeholders, web links and code that only
 # looks like a link are left alone; history (CHANGELOG.md, docs/devlog/) gets
-# only the link check; the vendored third_party/ironrdp-* files are skipped;
+# only the link check; the vendored third_party/some-* files are skipped;
 # a --flag after a scripts/<name>.sh command must be parsed by the script (or a
 # script it sources, or the one a wrapper execs) and listed in its --help, and
 # a script given flags must have a --help; the version in README.md and
@@ -23,7 +23,7 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 n=0; ok() { n=$((n + 1)); }
 cd "$T"
 git init -q .
-mkdir -p docs/devlog scripts/lib third_party/ironrdp-pdu
+mkdir -p docs/devlog scripts/lib third_party/some-crate
 : > scripts/lib/dist.sh
 cat > scripts/build.sh <<'SH'
 #!/usr/bin/env bash
@@ -50,7 +50,7 @@ cat > README.md <<'MD'
 See [the guide](docs/GUIDE.md), [its setup part](docs/GUIDE.md#first-steps-on-a-pi), [below](#getting-started)
 and [the project site](https://example.invalid/x). Run `scripts/build.sh`, then look in
 `dist/prod/bin/linux-x86_64/`. Placeholders: `docs/devlog/YYYY-MM-DD.md`, `scripts/install/NN-step.sh`,
-`deploy/keys/tapkvm-<id>.pub`, `third_party/ironrdp-*`. In code a link is text: `[x](nowhere.md)`.
+`deploy/keys/tapkvm-<id>.pub`, `third_party/some-*`. In code a link is text: `[x](nowhere.md)`.
 
 ```bash
 scripts/build.sh --variant dev
@@ -75,7 +75,7 @@ printf '# Changelog\n- moved from dist/packages/; `scripts/gone.sh` removed\n' >
 printf '# Agents\n' > AGENTS.md
 printf '# Handover\nRelease 1.2.3; `scripts/nohelp.sh` (no flags, no --help needed).\n' > docs/HANDOVER.md
 printf '# Decisions\nOnce: `scripts/build.sh --old-flag`; edition 2021 then.\nA file since removed: `scripts/old-plan.sh`. <!-- history -->\n\n## D2 — Two\n\n## D3 — Three\n' > docs/DECISIONS.md
-printf '# Vendored\n[broken](nowhere.md) `scripts/gone.sh`\n' > third_party/ironrdp-pdu/README.md
+printf '# Vendored\n[broken](nowhere.md) `scripts/gone.sh`\n' > third_party/some-crate/README.md
 git add -A
 out=$(bash "$REPO/scripts/lib/check-docs.sh" "$T" 2>&1) || fail "correct docs fail: $out"; ok
 

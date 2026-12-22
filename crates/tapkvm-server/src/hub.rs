@@ -58,7 +58,7 @@ pub struct ViewerInfo {
     #[serde(skip)]
     pub kick: Arc<Notify>,
     /// When the viewer was last heard from (ms since the Unix epoch). 0 = this
-    /// kind of connection has no heartbeat (RTSP, VNC, Remote Desktop).
+    /// kind of connection has no heartbeat (RTSP).
     #[serde(skip)]
     pub last_heard: Arc<AtomicU64>,
     /// Set when the box ends the connection because a newer one replaced it.

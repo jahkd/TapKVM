@@ -359,35 +359,3 @@ async fn a_stopped_playback_leaves_the_keys_of_the_new_one_alone() {
         "Shift up, then Ctrl+A without a break"
     );
 }
-
-// -------------------------------------------------------------------- VNC
-
-/// An app that stops reading in the middle of a picture is disconnected, so
-/// that its place and remote control are free again.
-#[cfg(feature = "vnc")]
-#[tokio::test]
-async fn a_vnc_app_that_stops_reading_is_disconnected() {
-    let (app, _dir) = kvm_app("vnc");
-    app.db.set_setting("vnc.enabled", "1").unwrap();
-    let who = crate::vnc::sign_in(&app, "10.0.0.9", "admin", ADMIN_PW.as_str()).await.unwrap();
-    let (mut ours, theirs) = tokio::io::duplex(4096);
-    let mut task = {
-        let app = app.clone();
-        tokio::spawn(async move { crate::vnc::session(&app, theirs, &who).await })
-    };
-    ours.write_all(&[1]).await.unwrap();
-    // SetEncodings with H.264 (50), then a request for the whole picture.
-    ours.write_all(&[2, 0, 0, 1, 0, 0, 0, 50]).await.unwrap();
-    ours.write_all(&[3, 0, 0, 0, 0, 0, 5, 0, 2, 0xd0]).await.unwrap();
-    eventually("the app controls", 5, || app.kvm.controller().is_some()).await;
-    let start = Instant::now();
-    let end = loop {
-        app.hub.publish_video(&[1; 100_000], true, true, 1, false);
-        match tokio::time::timeout(Duration::from_millis(100), &mut task).await {
-            Ok(end) => break end.unwrap(),
-            Err(_) => assert!(start.elapsed() < Duration::from_secs(20), "the stalled app keeps its place"),
-        }
-    };
-    assert_eq!(end, "the app stopped taking the picture");
-    assert!(app.hub.viewers_json().is_empty() && app.kvm.controller().is_none());
-}

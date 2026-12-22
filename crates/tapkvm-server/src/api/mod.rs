@@ -225,7 +225,7 @@ pub(crate) fn need(app: &App, h: &HeaderMap, method: &Method, p: Perm) -> Result
 
 /// D137: `auth.require_totp` blocks this account outside the admin page: it
 /// can make serious changes (holds a permission that needs elevation) and has
-/// no authenticator. Remote Desktop, VNC, app sign-ins, pairing and taking
+/// no authenticator. App sign-ins, pairing and taking
 /// control refuse it; the admin page lets it in only to set one up.
 pub(crate) fn mfa_blocked(app: &App, user_id: i64, perms: &crate::perm::PermSet) -> bool {
     crate::perm::admin_capable(perms) && totp_required_but_missing(app, user_id)
@@ -348,7 +348,6 @@ pub(crate) fn fuzz_bodies(v: &serde_json::Value) {
         settings::SetSettings,
         settings::TlsCiphers,
         settings::PlainSet,
-        settings::RdpSet,
         settings::ModuleSet,
         settings::TerminalSet,
         settings::SignInRules,
@@ -381,26 +380,6 @@ pub(crate) fn password_allowed(app: &App, p: &str, username: &str, ack: Option<&
 }
 
 /// Append to the audit trail (and the operational log).
-/// A connection refused before sign-in (VNC, Remote Desktop; D142). Logged
-/// once per address, event and window of the address limiter, with how many
-/// were left out before: a scan or a reconnect loop used to write one audit
-/// row per attempt. Refusals of addresses outside the home network and VPN
-/// also count as failed attempts, so such an address is soon dropped
-/// silently by the limiter.
-#[cfg(any(feature = "rdp", feature = "vnc"))] // only the RDP and VNC sign-ins refuse this way
-pub fn audit_refusal(app: &App, ip: &str, action: &str, reason: &str) {
-    if ip.parse().is_ok_and(|a| !crate::ha::is_local(a)) {
-        app.login_ip.fail(&auth::limit_key(ip));
-    }
-    let Some(quiet) = app.login_ip.refusal(&format!("{action}|{ip}")) else { return };
-    let mins = app.login_ip.window().as_secs() / 60;
-    let note = match quiet {
-        0 => format!("{reason} (repeats from this address are logged once per {mins} minutes)"),
-        n => format!("{reason} ({n} more from this address in the previous {mins} minutes were not logged)"),
-    };
-    audit(app, "-", ip, action, "", &note);
-}
-
 pub fn audit(app: &App, actor: &str, ip: &str, action: &str, target: &str, result: &str) {
     // Bounded fields: unauthenticated input (usernames) ends up here, and the
     // audit table is kept for a year (security review A1).
@@ -431,8 +410,6 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/session-times", get(session_times_get).post(session_times_set))
         .route("/api/sign-in-rules", get(sign_in_rules_get).post(sign_in_rules_set))
         .route("/api/stream/plain", get(plain_get).post(plain_set))
-        .route("/api/rdp", get(rdp_get).post(rdp_set))
-        .route("/api/vnc", get(vnc_get).post(vnc_set))
         .route("/api/terminal", get(terminal_get).post(terminal_set))
         .route("/api/system/modules", get(modules_get).post(modules_set))
         .route("/api/system/packages", get(packages_get))

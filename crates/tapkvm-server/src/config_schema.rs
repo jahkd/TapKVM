@@ -174,7 +174,6 @@ pub const SCHEMA: &[Key] = &[
     sec("tls.cipher_order", en(&["auto", "chacha", "aes"]), "auto", "preferred TLS cipher. Every choice is encrypted"),
     sec("stream.plain_lan", B, "0", "UNENCRYPTED video for apps on the local network (fails a security check)"),
     sec("stream.plain_port", int(1024, 65535), "8090", "port of the unencrypted LAN stream"),
-    // Remote Desktop (D65)
     // Home Assistant (D43), checked by ha::validate (G13).
     k("ha.rtsp_enabled", B, "0", "camera stream (RTSP) for Home Assistant and other players"),
     k("ha.rtsp_port", int(1024, 65535), "8554", "camera stream port"),
@@ -193,10 +192,6 @@ pub const SCHEMA: &[Key] = &[
         "your own firewall rules, JSON [{port, proto, from, note}] (Settings → Network → Firewall)",
     ),
     k("kvm.macros", text("kvm_macros"), "", "keyboard macros, JSON [{name, script}] (Settings → Remote control → Macros)"),
-    sec("rdp.enabled", B, "0", "Remote Desktop server (TLS) for apps like Windows Remote Desktop"),
-    sec("rdp.port", int(1024, 65535), "3389", "Remote Desktop port"),
-    sec("vnc.enabled", B, "0", "VNC server (TLS, VeNCrypt) for apps like TigerVNC and Remmina"),
-    sec("vnc.port", int(1024, 65535), "5900", "VNC port"),
     // Web terminal (D66)
     sec("terminal.enabled", B, "0", "web terminal in the admin page (a shell on the device)"),
     sec("terminal.user", text("linux_users"), "", "Linux account(s) the web terminal may run as, separated by spaces"),
@@ -448,6 +443,9 @@ pub fn validate(key: &str, value: &str) -> Result<String, String> {
     }
 }
 
+/// Settings of earlier versions that are gone (Remote Desktop and VNC, D186).
+pub const RETIRED: [&str; 4] = ["rdp.enabled", "rdp.port", "vnc.enabled", "vnc.port"];
+
 /// Settings that span several keys and have their own combined rules.
 /// Rules that span several settings, for every way of changing them: the
 /// command line (`admin config`) and the pages (through [`check_change`]).
@@ -457,8 +455,6 @@ pub fn validate_together(vals: &dyn Fn(&str) -> Option<String>, server_ports: &[
     let port = |k: &str, d: u16| vals(k).and_then(|v| v.parse::<u16>().ok()).unwrap_or(d);
     let ports = [
         ("ha.rtsp_port", "camera stream", port("ha.rtsp_port", crate::ha::DEFAULT_RTSP_PORT)),
-        ("rdp.port", "Remote Desktop", port("rdp.port", 3389)),
-        ("vnc.port", "VNC", port("vnc.port", 5900)),
         (crate::plain::KEY_PORT, "unencrypted video", port(crate::plain::KEY_PORT, crate::plain::DEFAULT_PORT)),
     ];
     for (i, (k, what, p)) in ports.iter().enumerate() {
@@ -512,8 +508,9 @@ mod tests {
         let set =
             |pairs: &'static [(&'static str, &'static str)]| move |k: &str| pairs.iter().find(|(a, _)| *a == k).map(|(_, v)| v.to_string());
         assert!(validate_together(&set(&[]), &[443, 80]).is_ok(), "defaults don't clash");
-        assert!(validate_together(&set(&[("rdp.port", "8554")]), &[443]).unwrap_err().contains("camera stream and Remote Desktop"));
-        assert!(validate_together(&set(&[("vnc.port", "3389")]), &[443]).unwrap_err().contains("Remote Desktop and VNC"));
+        assert!(
+            validate_together(&set(&[("stream.plain_port", "8554")]), &[443]).unwrap_err().contains("camera stream and unencrypted video")
+        );
         assert!(validate_together(&set(&[("stream.plain_port", "8443")]), &[8443]).unwrap_err().contains("admin page"));
         static SERIAL: [(&str, &str); 5] = [
             ("console.enabled", "1"),

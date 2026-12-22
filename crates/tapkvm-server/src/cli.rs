@@ -245,6 +245,29 @@ fn parse_assignment(a: &str) -> anyhow::Result<(String, String)> {
     Ok((k.to_string(), v))
 }
 
+/// `key=value` changes, checked.
+type Changes = Vec<(String, String)>;
+
+/// The lines of an exported settings file: the changes, and the settings an older
+/// version had and this one does not (D186).
+fn parse_export(text: &str) -> anyhow::Result<(Changes, Vec<String>)> {
+    let (mut changes, mut skipped) = (vec![], vec![]);
+    for (i, l) in text.lines().enumerate() {
+        let l = l.trim();
+        if l.is_empty() || l.starts_with('#') {
+            continue;
+        }
+        if let Some((k, _)) = l.split_once('=')
+            && crate::config_schema::RETIRED.contains(&k.trim())
+        {
+            skipped.push(k.trim().to_string());
+            continue;
+        }
+        changes.push(parse_assignment(l).map_err(|e| anyhow::anyhow!("line {}: {e}", i + 1))?);
+    }
+    Ok((changes, skipped))
+}
+
 async fn config_cli(cfg: &Config, sock: std::path::PathBuf, offline: bool, json: bool, cmd: Option<ConfigCmd>) -> anyhow::Result<()> {
     let sp = staged_path(&sock);
     let mut staged = load_staged(&sp);
@@ -312,15 +335,13 @@ async fn config_cli(cfg: &Config, sock: std::path::PathBuf, offline: bool, json:
         }
         ConfigCmd::Import { file } => {
             let text = if file == "-" { std::io::read_to_string(std::io::stdin())? } else { std::fs::read_to_string(&file)? };
-            let mut n = 0;
-            for (i, l) in text.lines().enumerate() {
-                let l = l.trim();
-                if l.is_empty() || l.starts_with('#') {
-                    continue;
-                }
-                let (k, v) = parse_assignment(l).map_err(|e| anyhow::anyhow!("line {}: {e}", i + 1))?;
+            let (changes, skipped) = parse_export(&text)?;
+            let n = changes.len();
+            for (k, v) in changes {
                 stage(&mut staged, &k, Some(v));
-                n += 1;
+            }
+            if !skipped.is_empty() {
+                println!("left out, this version does not have them: {}", skipped.join(", "));
             }
             save_staged(&sp, &staged)?;
             println!("staged {n} change(s) from {file}. Review them with `config changes` and apply them with `config commit`");
@@ -462,7 +483,7 @@ enum UserCmd {
     },
     /// Set the user's permission groups: comma-separated names (case does not matter) or ids, as listed
     /// on the admin page under Clients & users → Permission groups (built in: Viewer, Operator, Auditor,
-    /// Administrator, Security officer, User manager, System administrator, Remote desktop user).
+    /// Administrator, Security officer, User manager, System administrator, App operator).
     /// Extra permissions given one by one on the page are kept.
     Groups {
         username: String,
@@ -1279,6 +1300,15 @@ mod tests {
         assert!(parse_assignment("session.idle_minutes=9999").is_err(), "out of range");
         assert!(parse_assignment("session.idle_minutes=soon").is_err(), "not a number");
         assert!(parse_assignment("no.such.key=1").is_err(), "unknown key");
+    }
+
+    /// A file exported by 1.2.0 still imports: only the settings that are gone are left out.
+    #[test]
+    fn an_older_export_imports_without_the_retired_settings() {
+        let (c, skipped) = parse_export("# TapKVM\nrdp.enabled=1\nrdp.port=3389\nsession.idle_minutes=45\n\nvnc.port=5900\n").unwrap();
+        assert_eq!(c, [("session.idle_minutes".to_string(), "45".to_string())]);
+        assert_eq!(skipped, ["rdp.enabled", "rdp.port", "vnc.port"]);
+        assert!(parse_export("a=1\n").unwrap_err().to_string().starts_with("line 1:"), "a real mistake still stops it");
     }
 
     #[test]

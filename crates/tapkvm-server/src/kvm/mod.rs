@@ -918,7 +918,7 @@ mod tests {
     }
     const SCREEN: (f64, f64) = (1920.0, 1080.0);
 
-    /// Direct movement (pointer lock, RDP): passed on as-is in relative mode,
+    /// Direct movement (pointer lock): passed on as-is in relative mode,
     /// split into ±127 steps; moves the position in absolute mode.
     #[test]
     fn direct_moves() {

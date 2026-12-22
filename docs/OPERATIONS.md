@@ -51,7 +51,7 @@ sudo tapkvm-server admin audit verify | audit list --limit 50
 sudo tapkvm-server admin logs --level warn --limit 100 --grep hdmi
 sudo tapkvm-server admin flush                              # write the RAM database to disk now (verified)
 ```
-The group names and what each allows are on the admin page under Clients & users → Permission groups. The built-in groups are Viewer, Operator, Auditor, Administrator, Security officer, User manager, System administrator and Remote desktop user.
+The group names and what each allows are on the admin page under Clients & users → Permission groups. The built-in groups are Viewer, Operator, Auditor, Administrator, Security officer, User manager, System administrator and App operator.
 
 **Settings, OpenWrt-`uci` style (D64).** Every runtime setting the admin page has, with the same rules:
 ```bash

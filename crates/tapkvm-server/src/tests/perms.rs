@@ -462,7 +462,7 @@ async fn every_group_is_refused_exactly_the_actions_it_lacks() {
         user_in(&app, &admin, &name, &[g.id]).await;
         let mut h = Http::new(&app);
         if h.login_web(&name, "user-password-1", None).await.status != S::OK {
-            continue; // no admin page for this group (Viewer, Remote Desktop user)
+            continue; // no admin page for this group (Viewer, App operator)
         }
         // Elevated, so a refusal can only be the permission.
         let _ = h.post("/api/elevate", json!({ "password": "user-password-1" })).await;
@@ -784,4 +784,38 @@ async fn an_operator_reads_the_power_state() {
     assert_eq!((r.status, &r.json["can_edit"]), (S::OK, &json!(false)), "{}", r.json);
     assert!(r.json["actions"].is_array(), "{}", r.json);
     assert_eq!(h.post("/api/power", json!({})).await.status, S::FORBIDDEN);
+}
+
+/// D186: an older box's Remote Desktop and VNC settings and permissions go at the
+/// first start. Nobody gains a right, and the group for the apps keeps its members.
+#[test]
+fn what_remote_desktop_and_vnc_stored_is_removed() {
+    let dir = crate::testtmp::dir("no-rdp");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let conn = rusqlite::Connection::open(dir.join("old.db")).unwrap();
+    let db = crate::db::Db::init(conn, None).unwrap();
+    let user = db.create_user("remote", "x", "viewer", "").unwrap();
+    drop(db);
+    let c = rusqlite::Connection::open(dir.join("old.db")).unwrap();
+    c.execute_batch(&format!(
+        "INSERT INTO settings(key, value) VALUES ('rdp.enabled','1'), ('rdp.port','3389'), ('vnc.enabled','1'), ('vnc.port','5900');
+         DELETE FROM user_groups WHERE user_id={user}; INSERT INTO user_groups(user_id, group_id) VALUES ({user}, 8);
+         INSERT INTO perm_groups(id, name, description, perms, created) VALUES (100, 'Desk', '', 'rdp.connect,vnc.connect,logs.view', 0);
+         INSERT INTO user_perms(user_id, perm) VALUES ({user}, 'rdp.connect'), ({user}, 'vnc.connect');"
+    ))
+    .unwrap();
+    let db = crate::db::Db::init(c, None).unwrap();
+    for k in ["rdp.enabled", "rdp.port", "vnc.enabled", "vnc.port"] {
+        assert_eq!(db.setting(k).unwrap(), None, "{k}");
+    }
+    assert_eq!(crate::perm::to_list(&db.user_perms(user).unwrap()), "stream.view,kvm.control");
+    let left: (String, i64) = db
+        .c()
+        .query_row("SELECT (SELECT perms FROM perm_groups WHERE id=100), (SELECT COUNT(*) FROM user_perms)", [], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .unwrap();
+    assert_eq!(left, ("logs.view".to_string(), 0));
+    let _ = std::fs::remove_dir_all(dir);
 }

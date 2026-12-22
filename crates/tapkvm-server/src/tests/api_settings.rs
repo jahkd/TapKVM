@@ -1,6 +1,6 @@
 //! Settings pages and updates through the real router (api/settings.rs,
-//! api/update.rs): TLS cipher order, video settings, Remote Desktop and VNC
-//! ports, audit forwarding, alert tests, scheduled backups, the input
+//! api/update.rs): TLS cipher order, video settings,
+//! audit forwarding, alert tests, scheduled backups, the input
 //! buttons, and the update card's GitHub source, install, upload and
 //! going back against a fake root helper.
 
@@ -73,21 +73,9 @@ async fn video_settings_colour_and_fallback() {
 }
 
 #[tokio::test]
-async fn remote_desktop_and_vnc_ports_and_sign_in_rules() {
+async fn sign_in_rules() {
     let (app, _rx) = test_app();
     let a = elevated_admin(&app).await;
-    let g = a.get("/api/rdp").await;
-    assert_eq!((g.json["port"].as_u64(), g.json["enabled"].as_bool()), (Some(3389), Some(false)));
-    assert_eq!(g.json["available"], cfg!(feature = "rdp"));
-    assert_eq!(g.json["fingerprint"].as_str(), Some(app.tls_fingerprint.as_str()));
-    for p in ["/api/rdp", "/api/vnc"] {
-        let r = a.post(p, json!({ "enabled": false, "port": 80 })).await;
-        assert_eq!(r.status, S::BAD_REQUEST, "{p}: a privileged port");
-        assert!(r.json["error"].as_str().unwrap().contains("1024"));
-    }
-    assert_eq!(a.post("/api/rdp", json!({ "enabled": false, "port": 3390 })).await.status, S::OK);
-    assert_eq!(a.get("/api/rdp").await.json["port"], 3390);
-    assert_eq!(audit_of(&app, "rdp.settings")[0].0, "off");
     let s = a.get("/api/sign-in-rules").await.json;
     assert_eq!((s["require_totp"].as_bool(), s["limits"]["password_min_length"].clone()), (Some(false), json!([8, 64])));
     assert!(s["password_min_length"].as_u64().unwrap() >= 8);
@@ -731,8 +719,6 @@ async fn settings_survive_a_restart() {
             ],
         ),
         ("/api/sign-in-rules", json!({ "password_min_length": 12 }), vec![("/password_min_length", json!(12))]),
-        ("/api/rdp", json!({ "enabled": false, "port": 3390 }), vec![("/port", json!(3390))]),
-        ("/api/vnc", json!({ "enabled": false, "port": 5901 }), vec![("/port", json!(5901))]),
         ("/api/stream/plain", json!({ "enabled": false, "port": 8555 }), vec![("/port", json!(8555))]),
         (
             "/api/console",
@@ -882,8 +868,6 @@ async fn form_limits_hold_at_the_edges_of_each_route() {
         ("power.button_line", "needs a GPIO chip from the root helper: kvm.rs power tests"),
         ("power.reset_line", "needs a GPIO chip from the root helper: kvm.rs power tests"),
         ("power.led_line", "needs a GPIO chip from the root helper: kvm.rs power tests"),
-        ("rdp.port", "starts a listener: interactions.rs port tests"),
-        ("vnc.port", "starts a listener: interactions.rs port tests"),
         ("stream.plain_port", "starts a listener: interactions.rs port tests"),
         ("recording.max_minutes", "longer is cut to REC_MAX_MINUTES, not refused (0 = no limit)"),
     ];

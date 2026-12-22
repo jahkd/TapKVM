@@ -200,11 +200,11 @@ mod tests {
 
     #[test]
     fn an_older_backup_keeps_newer_features_and_goes_back_on_the_rest() {
-        // The backup's version knew rdp.* and kvm.*, not firewall.* or shares.
-        let known: BTreeSet<String> = ["rdp.enabled", "rdp.port", "kvm.enabled"].iter().map(|s| s.to_string()).collect();
-        let restored = kv(&[("rdp.enabled", "0"), ("meta.version", "0.1.0")]);
+        // The backup's version knew terminal.* and kvm.*, not firewall.* or shares.
+        let known: BTreeSet<String> = ["terminal.enabled", "terminal.user", "kvm.enabled"].iter().map(|s| s.to_string()).collect();
+        let restored = kv(&[("terminal.enabled", "0"), ("meta.version", "0.1.0")]);
         let before = kv(&[
-            ("rdp.enabled", "1"),           // known then: the backup's value wins
+            ("terminal.enabled", "1"),      // known then: the backup's value wins
             ("kvm.enabled", "1"),           // known then, unset = default: stays unset
             ("firewall.enabled", "1"),      // new feature: carried
             ("shares.list", "[{\"n\":1}]"), // new, outside the schema: carried as is
@@ -216,7 +216,7 @@ mod tests {
         let validate = |k: &str, v: &str| match k {
             "firewall.enabled" => Some(Ok(v.to_string())),
             "power.wol_mac" => Some(Err("bad".to_string())),
-            "rdp.enabled" | "kvm.enabled" => Some(Ok(v.to_string())),
+            "terminal.enabled" | "kvm.enabled" => Some(Ok(v.to_string())),
             _ => None,
         };
         let m = plan(Some(&known), &restored, &before, &validate);
@@ -227,8 +227,8 @@ mod tests {
 
     #[test]
     fn a_backup_without_a_list_carries_nothing_and_says_what_differs() {
-        let restored = kv(&[("rdp.enabled", "0")]);
-        let before = kv(&[("rdp.enabled", "0"), ("firewall.enabled", "1"), ("meta.version", "0.2.0")]);
+        let restored = kv(&[("terminal.enabled", "0")]);
+        let before = kv(&[("terminal.enabled", "0"), ("firewall.enabled", "1"), ("meta.version", "0.2.0")]);
         let m = plan(None, &restored, &before, &|_, v| Some(Ok(v.to_string())));
         assert!(m.carried.is_empty());
         assert_eq!(m.unknown_era, vec!["firewall.enabled".to_string()]);

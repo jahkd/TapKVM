@@ -14,7 +14,7 @@ Version **1.2.0**. MIT licensed. No cloud service or account needed, no Node or 
   - Clients keep the last frame with a message on input or network trouble, never a black flash.
   - Capture repairs itself: pipeline restart, then HDMI rescan, then driver reload.
 - **Remote control of the HDMI source (KVM):** a board USB port that can act as a USB device becomes a keyboard and mouse. Boards without one use a small adapter (CH9329 or a Pico bridge). Other controls: mouse, touch, gamepad, typed text in six keyboard layouts, macros, virtual media, power buttons over GPIO or Wake-on-LAN, and the source's serial console.
-- **Other ways to watch:** RTSP and MQTT for Home Assistant and phone video players. Also a Remote Desktop (RDP) server and a VNC server (TLS, TapKVM sign-in). All off by default.
+- **Other ways to watch:** RTSP and MQTT for Home Assistant and phone video players. Both are off by default.
 - **Sound** from the C790's I2S pins, started by itself when the wires are connected.
 - **Admin page** (plain JavaScript, Tailwind CSS 4, works offline): dashboard and live preview, client pairing with codes or QR, logs and a hash-chained audit trail. It also has Wi-Fi with a setup hotspot, SSH keys and a key generator, Linux accounts and sudoers, and a file manager. Other pages show network shares, a web terminal, kernel modules and packages, and a hardware inventory read from the kernel. Security checks with fixes, Lynis scans, backup and restore, and signed updates that roll back by themselves are also there.
 - **Security:** pinned TLS, Argon2id passwords, TOTP with recovery codes, elevated mode for serious actions, and permission groups with a generated access matrix ([docs/ACCESS.md](docs/ACCESS.md)). Risky actions ask first. An unprivileged web process works with a separate root helper. If the device has a TPM, the device secrets are sealed in it. Audit evidence mapped to SOC 2 criteria: [docs/SOC2-EVIDENCE.md](docs/SOC2-EVIDENCE.md) (evidence for an auditor, not a certification).
@@ -66,7 +66,7 @@ scripts/dev-server.sh           # local server; scripts/check.sh before committi
 | Test a release, feature by feature | [docs/TEST-PLAN.md](docs/TEST-PLAN.md) |
 | Write an iOS/Android client | [docs/PROTOCOL.md](docs/PROTOCOL.md) |
 | See how it works inside | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
-| Know *why* it is built this way | [docs/DECISIONS.md](docs/DECISIONS.md) (D1–D184, every option and the choice) |
+| Know *why* it is built this way | [docs/DECISIONS.md](docs/DECISIONS.md) (D1–D186, every option and the choice) |
 
 ## Quality
 
@@ -76,7 +76,7 @@ Measured on 2026-12-22 for 1.2.0 with `scripts/check.sh --e2e --deny --coverage 
 |---|---|
 | Rust tests | **1789 passed, 0 skipped**: server 1415, client 233, Android engine 79, remote access 19, update packages 16, tooling 15, protocol 8, keyboard-bridge protocol 4. Unit tests, in-process API, WebSocket, supervisor and permission suites, property and robustness tests, upgrade fixtures from older releases. |
 | Line coverage | **93.4 %** (57 648 lines, 3 812 missed). The gate fails below 93 %. Per crate: server 93.4 %, client 94.3 %, Android engine 83.4 %, remote access 93.8 %, update packages 96.7 %, keyboard-bridge protocol 97.8 %, protocol 91.3 %. Only the thin hardware and display layers (`*_sys.rs`, 0.7 % of the code) are left out. |
-| End-to-end | **411 checks** against a real server in Docker: sign-in, TOTP, elevation, permissions, streams, Home Assistant, RDP, VNC, backups, uploads, the file manager, the setup page |
+| End-to-end | **411 checks** against a real server in Docker: sign-in, TOTP, elevation, permissions, streams, Home Assistant, backups, uploads, the file manager, the setup page |
 | Distributions | **9 container images** (Debian 13 and 12, Ubuntu 26.04 and 24.04, Fedora 44, Rocky Linux 9, AlmaLinux 9 and 10, Arch). Each image has the unit tests (1487, none skipped), the package install, the upgrade from the previous release and the installer's package step |
 | Static checks | clippy `-D warnings`, rustfmt, cargo-deny (licenses, advisories, bans, sources), shellcheck on every script, a Windows build |
 | Guards | Every API route has a permission check and an audit entry. Generated docs are current and help text names real pages. Forms validate in the page. No tool attribution, one version everywhere. Docs name files and options that exist. |
@@ -86,8 +86,8 @@ Measured on 2026-12-22 for 1.2.0 with `scripts/check.sh --e2e --deny --coverage 
 
 | Part | State |
 |---|---|
-| Server, admin page, CLI, client (window), RDP, VNC, Home Assistant | Implemented, version **1.2.0** |
-| Real device | The device is a Pi Zero W with a C790 on Raspberry Pi OS Trixie. It streams a DVR at 1280×1024@60 to a full-screen client on a Pi 3B and to browsers. The owner installs the releases on it through the update page. Remote keyboard and mouse work (relative mode for the DVR). Web terminal, backups, restore and updates are checked on the device. Still open: 1080p, I2S sound (wires not connected), a full RDP session ([docs/HANDOVER.md](docs/HANDOVER.md)). |
+| Server, admin page, CLI, client (window), Home Assistant | Implemented, version **1.2.0** |
+| Real device | The device is a Pi Zero W with a C790 on Raspberry Pi OS Trixie. It streams a DVR at 1280×1024@60 to a full-screen client on a Pi 3B and to browsers. The owner installs the releases on it through the update page. Remote keyboard and mouse work (relative mode for the DVR). Web terminal, backups, restore and updates are checked on the device. Still open: 1080p, I2S sound (wires not connected) ([docs/HANDOVER.md](docs/HANDOVER.md)). |
 | Other boards | Profiles from documentation. See the board table above. |
 | Android app | A preview ([docs/ANDROID.md](docs/ANDROID.md)), published with each release from 1.0.18 as `tapkvm-android-<version>.apk` |
 | iOS app | Not started (protocol documented in [docs/PROTOCOL.md](docs/PROTOCOL.md)) |
@@ -109,7 +109,6 @@ xtask/                  project tooling in Rust: `cargo xtask sbom`, `upgrade-de
 firmware/               keyboard/mouse bridge firmware (Pico, Arduino) for boards without a USB device port
 packaging/              .deb/.rpm/macOS/Windows packaging, icons, the project's name and contact (project.env)
 fuzz/                   fuzz targets (cargo-fuzz, run by hand; docs/TESTING.md)
-third_party/            vendored, patched crates (third_party/README.md)
 scripts/                bootstrap, rust-env, doctor, check, dev-server, setup-pi (+ install/ steps), build-all,
                         test-distros, release, package, build-css, vendor, dev, install-hooks; lib/ holds shared
                         helpers and the checks (docs, versions, attribution)

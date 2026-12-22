@@ -8,12 +8,6 @@ rust-version.workspace = true
 description = "TapKVM: HDMI capture to Wi-Fi streaming and IP-KVM, with a web admin page"
 
 [features]
-# Remote Desktop server (D65): IronRDP, TLS mode, H.264 over EGFX. On by
-# default; `--no-default-features` builds without it (smaller binary).
-rdp = ["dep:ironrdp-server", "dep:ironrdp-egfx", "dep:ironrdp-svc", "dep:ironrdp-dvc", "dep:ironrdp-pdu", "dep:openh264", "dep:async-trait"]
-# VNC server (D128): RFB spoken directly; openh264 for still pictures.
-vnc = ["dep:openh264"]
-default = ["rdp", "vnc"]
 # Break-glass one-time sign-in codes (`tapkvm-server admin login-code`, D50).
 # Development/testing only: never enable in production builds.
 login-code = []
@@ -27,7 +21,6 @@ anyhow = "1.0.105"
 aes-gcm = "0.10.3"
 argon2 = "0.6.0"
 async-stream = "0.3.6"
-async-trait = { version = "0.1", optional = true }
 axum = { version = "0.8.9", features = ["ws", "macros"] }
 axum-server = { version = "0.9.2", features = ["tls-rustls-no-provider"] }
 base32 = "0.5.1"
@@ -39,13 +32,7 @@ futures-util = "0.3.34"
 hyper-util = { version = "0.1.21", features = ["server-auto", "http1", "http2", "tokio", "service"] }
 hex = "0.4.3"
 hmac = "0.13.0"
-ironrdp-dvc = { version = "0.8", optional = true }
-ironrdp-egfx = { version = "0.3", optional = true }
-flate2 = "1.1.11" # VNC ZRLE, and viewer builds from the release (viewer_builds.rs)
-openh264 = { version = "0.9.10", optional = true }   # still pictures for Remote Desktop apps without H.264 (D127)
-ironrdp-pdu = { version = "0.9", optional = true }   # the monitor in "reset graphics" (D127)
-ironrdp-server = { version = "0.13", default-features = false, features = ["egfx"], optional = true }
-ironrdp-svc = { version = "0.8", optional = true }
+flate2 = "1.1.11" # viewer builds from the release (viewer_builds.rs)
 libc = "0.2.191"
 md-5 = "0.11.0"
 mdns-sd = "0.22.0"
@@ -81,7 +68,6 @@ tokio-tungstenite = { version = "0.30.0", default-features = false, features = [
 tower = { version = "0.5.3", features = ["util"] }
 # Runs web/pure.js in the tests (src/tests/js.rs): JavaScript tests without Node.
 boa_engine = { version = "0.22.0", default-features = false }
-ironrdp-core = "0.2"   # encodes graphics messages in the Remote Desktop test
 
 [lints.rust]
 # cargo-fuzz builds with --cfg fuzzing (src/fuzz.rs, fuzz/).

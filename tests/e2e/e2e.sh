@@ -9,7 +9,7 @@
 #   4. root helper via the API: Linux users, SSH keys, keygen, files, backup, diagnostics
 #   4c. Home Assistant: RTSP camera read by ffmpeg, status card via Mosquitto
 #   4d. newer features (D53–D67): cipher order, groups and least privilege,
-#      unencrypted video, crawler blocking, the settings CLI, Remote Desktop,
+#      unencrypted video, crawler blocking, the settings CLI,
 #      the web terminal (a real shell), kernel modules, security checks, shares
 #   5. admin CLI over the control socket (status, users, TOTP reset, audit verify, flush)
 #   6. 3 concurrent native clients for 40 s with simulated HDMI loss, audio
@@ -395,7 +395,7 @@ check "MQTT off: the connection ends (availability goes offline)" sh -c "[ \"\$(
 check "MQTT off: status says disconnected" sh -c "curl -sk -b $CJ $B/api/ha | jq -e '.mqtt_status.connected | not'"
 
 # ----------------------------------------------------------------------------
-step "4d. newer features: ciphers, groups, plain video, crawlers, settings CLI, RDP, terminal, modules, checks"
+step "4d. newer features: ciphers, groups, plain video, crawlers, settings CLI, terminal, modules, checks"
 # Still elevated from 4b when the suite runs in order; elevate again only if that ran out.
 [ "$(get /api/ssh/users | jq -r .code)" = elevation_required ] && elevate_totp >/dev/null
 check "elevated for the settings below" sh -c "curl -sk -b $CJ $B/api/ssh/users | jq -e '.users | length > 0'"
@@ -452,41 +452,8 @@ check "config export lists keys" sh -c "tapkvm-server admin config export | grep
 # D56: session times are bounded
 expect_eq "idle limit can't be turned off" "$(code -H "$J" -H "x-csrf-token: $CSRF" -d '{"max_hours":12,"idle_minutes":0,"elevated_minutes":20}' "$B/api/session-times")" 400
 
-# D65: Remote Desktop
-expect_eq "RDP off by default" "$(get /api/rdp | jq -r .enabled)" false
-check "nothing listens on 3389 while off" sh -c "! timeout 3 bash -c 'exec 3<>/dev/tcp/$HOST/3389'"
-post /api/rdp '{"enabled":true,"port":3389}' >/dev/null
-rdp_hello() { # X.224 Connection Request asking for NLA; prints the reply as hex
-  exec 3<>"/dev/tcp/$HOST/3389" || return 1
-  printf '\x03\x00\x00\x13\x0e\xe0\x00\x00\x00\x00\x00\x01\x00\x08\x00\x03\x00\x00\x00' >&3
-  timeout 5 head -c 19 <&3 | od -An -tx1 | tr -d ' \n'; exec 3>&-
-}
-R=""; for _ in 1 2 3 4 5 6 7 8; do sleep 1; R=$(rdp_hello 2>/dev/null) && [ -n "$R" ] && break; done
-# Byte 12 = 0x02 (negotiation response), bytes 16-19 = selected protocol 1 (TLS), never 2/3 (NLA).
-expect_eq "RDP answers and picks TLS, not NLA" "${R:22:2}${R:30:8}" "0201000000"
-expect_eq "RDP port can't be taken by plain video" "$(code -H "$J" -H "x-csrf-token: $CSRF" -d '{"enabled":false,"port":3389}' "$B/api/stream/plain")" 400
-expect_eq "check warns while RDP is on" "$(get /api/compliance | jq -r '.checks[] | select(.id=="rdp") | .status')" warn
-post /api/rdp '{"enabled":false}' >/dev/null
-# The server checks the switch every 3 s; allow up to 10 s for the listener to close.
-for _ in $(seq 1 10); do timeout 2 bash -c "exec 3<>/dev/tcp/$HOST/3389" 2>/dev/null || break; sleep 1; done
-# D128: VNC
-expect_eq "VNC off by default" "$(get /api/vnc | jq -r .enabled)" false
-check "nothing listens on 5900 while off" sh -c "! timeout 3 bash -c 'exec 3<>/dev/tcp/$HOST/5900'"
-post /api/vnc '{"enabled":true,"port":5900}' >/dev/null
-vnc_hello() { # RFB version exchange; prints the server's version and its security types as hex
-  exec 3<>"/dev/tcp/$HOST/5900" || return 1
-  timeout 5 head -c 12 <&3 | od -An -tx1 | tr -d ' \n'; printf 'RFB 003.008\n' >&3
-  timeout 5 head -c 2 <&3 | od -An -tx1 | tr -d ' \n'; exec 3>&-
-}
-R=""; for _ in 1 2 3 4 5 6 7 8; do sleep 1; R=$(vnc_hello 2>/dev/null) && [ -n "$R" ] && break; done
-# "RFB 003.008\n", then one security type: 19 (VeNCrypt). Never 1 (none) or 2 (classic password).
-expect_eq "VNC answers and offers only VeNCrypt" "$R" "524642203030332e3030380a0113"
-expect_eq "VNC can't take Remote Desktop's port" "$(code -H "$J" -H "x-csrf-token: $CSRF" -d '{"enabled":true,"port":3389}' "$B/api/vnc")" 400
-expect_eq "check warns while VNC is on" "$(get /api/compliance | jq -r '.checks[] | select(.id=="vnc") | .status')" warn
-post /api/vnc '{"enabled":false}' >/dev/null
-for _ in $(seq 1 10); do timeout 2 bash -c "exec 3<>/dev/tcp/$HOST/5900" 2>/dev/null || break; sleep 1; done
-check "VNC off: port 5900 closed again" sh -c "! timeout 3 bash -c 'exec 3<>/dev/tcp/$HOST/5900' 2>/dev/null"
-check "RDP off: port 3389 closed again" sh -c "! timeout 3 bash -c 'exec 3<>/dev/tcp/$HOST/3389' 2>/dev/null"
+# D186: Remote Desktop and VNC are gone
+for r in rdp vnc; do expect_eq "/api/$r is gone" "$(code "$B/api/$r")" 404; done
 
 # D66: web terminal (a real shell through the root helper)
 expect_eq "terminal off by default" "$(get /api/terminal | jq -r .enabled)" false
@@ -675,7 +642,7 @@ check "files: an archive of /etc leaves the configuration out" sh -c "curl -sk -
 step "4g. settings persist"
 [ "$(get /api/ssh/users | jq -r .code)" = elevation_required ] && elevate_totp >/dev/null
 P=$TMP/persist; mkdir -p "$P/old"
-for r in settings storage session-times sign-in-rules rdp vnc stream/plain console kvm; do get "/api/$r" > "$P/old/${r//\//_}.json"; done
+for r in settings storage session-times sign-in-rules stream/plain console kvm; do get "/api/$r" > "$P/old/${r//\//_}.json"; done
 persist() { # persist <route> <body> <jq check on the GET answer>
   local r=$1 body=$2 want=$3
   expect_eq "persist: POST /api/$r" "$(code -H "$J" -H "x-csrf-token: $CSRF" -d "$body" "$B/api/$r")" 200
@@ -685,8 +652,6 @@ persist settings '{"quality_auto":false,"pinned_level":2,"budget_kbps":7000,"edi
 persist storage '{"auto":false,"flush_minutes":41,"security_flush_seconds":37,"journal_on_sd":false,"journal_sync_minutes":25,"journal_max_mb":96}' '.settings.flush_minutes == 41 and .manual.security_flush_seconds == 37'
 persist session-times '{"max_hours":6,"idle_minutes":20,"elevated_minutes":10,"app_token_days":30}' '.settings.max_hours == 6 and .settings.idle_minutes == 20'
 persist sign-in-rules '{"password_min_length":12}' '.password_min_length == 12'
-persist rdp '{"enabled":false,"port":3390}' '.port == 3390'
-persist vnc '{"enabled":false,"port":5901}' '.port == 5901'
 persist stream/plain '{"enabled":false,"port":8555}' '.port == 8555'
 persist console '{"enabled":false,"port":"/dev/ttyUSB1","baud":9600}' '.port == "/dev/ttyUSB1" and .baud == 9600'
 persist kvm '{"jiggle_secs":120,"type_delay_ms":20}' '.jiggle_secs == 120 and .type_delay_ms == 20'
@@ -694,8 +659,8 @@ check "persist: saved to disk" sh -c "tapkvm-server admin flush | grep -qE 'flus
 cp -r /var/lib/tapkvm "$P/data"
 tapkvm-server --data-dir "$P/data" admin --offline config show > "$P/show.txt" 2>"$P/show.err"
 for kv in quality.auto=0 quality.pinned_level=2 quality.budget_kbps=7000 video.edid_color=rgb storage.auto=0 storage.flush_minutes=41 \
-  storage.security_flush_seconds=37 session.max_hours=6 session.idle_minutes=20 auth.password_min_length=12 rdp.port=3390 \
-  vnc.port=5901 stream.plain_port=8555 console.port=/dev/ttyUSB1 console.baud=9600 kvm.jiggle_secs=120 kvm.type_delay_ms=20; do
+  storage.security_flush_seconds=37 session.max_hours=6 session.idle_minutes=20 auth.password_min_length=12 \
+  stream.plain_port=8555 console.port=/dev/ttyUSB1 console.baud=9600 kvm.jiggle_secs=120 kvm.type_delay_ms=20; do
   check "persist: the saved database holds ${kv%%=*}" grep -q "^${kv%%=*}='${kv#*=}'" "$P/show.txt"
 done
 # Back to how the suite found them.
@@ -704,8 +669,6 @@ post /api/settings "$(o '{quality_auto, pinned_level, budget_kbps, edid_color}' 
 post /api/storage "$(o '.settings + {auto}' storage)" >/dev/null
 post /api/session-times "$(o '.settings' session-times)" >/dev/null
 post /api/sign-in-rules "$(o '{password_min_length}' sign-in-rules)" >/dev/null
-post /api/rdp "$(o '{enabled, port}' rdp)" >/dev/null
-post /api/vnc "$(o '{enabled, port}' vnc)" >/dev/null
 post /api/stream/plain "$(o '{enabled, port}' stream_plain)" >/dev/null
 post /api/console "$(o '{enabled, port, baud}' console)" >/dev/null
 post /api/kvm "$(o '{jiggle_secs, type_delay_ms}' kvm)" >/dev/null
@@ -760,7 +723,7 @@ check "hash chain verified" sh -c "echo '$R' | jq -e .ok"
 code -H "$J" -d '{"username":"=cmd|calc","password":"wrong-password"}' "$B/api/login" >/dev/null
 csv_has() { c "$B/api/audit/download" | grep -qF -- "$1"; }
 check "audit CSV: a name starting with = is not a formula" csv_has "\"'=cmd|calc\""
-for a in login.web elevate tls.ciphers stream.plain_lan rdp.settings vnc.settings terminal.settings terminal.open terminal.close terminal.shell settings.change totp.enable totp.recovery_code ssh.key.add file.upload backup.download backup.upload backup.schedule backup.run recording.start metrics.token.create linux.user.create totp.reset ha.change ha.login.create ha.login.revoke; do
+for a in login.web elevate tls.ciphers stream.plain_lan terminal.settings terminal.open terminal.close terminal.shell settings.change totp.enable totp.recovery_code ssh.key.add file.upload backup.download backup.upload backup.schedule backup.run recording.start metrics.token.create linux.user.create totp.reset ha.change ha.login.create ha.login.revoke; do
   check "audited: $a" sh -c "curl -sk -b $CJ '$B/api/audit?limit=1000' | jq -e 'map(.action) | index(\"$a\") != null'"
 done
 

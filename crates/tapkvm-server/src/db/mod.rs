@@ -536,6 +536,14 @@ impl Db {
                 params![g.id, g.name, g.description, unix_now()],
             )?;
         }
+        // Remote Desktop and VNC are gone (D186): their settings and permissions too, so
+        // that nothing comes back on with a later version.
+        conn.execute_batch(
+            "DELETE FROM settings WHERE key IN ('rdp.enabled', 'rdp.port', 'vnc.enabled', 'vnc.port');
+             DELETE FROM user_perms WHERE perm IN ('rdp.connect', 'vnc.connect');
+             UPDATE perm_groups SET perms = trim(replace(replace(',' || perms || ',', ',rdp.connect,', ','), ',vnc.connect,', ','), ',')
+               WHERE perms LIKE '%rdp.connect%' OR perms LIKE '%vnc.connect%';",
+        )?;
         let migrated: Option<String> =
             conn.query_row("SELECT value FROM settings WHERE key='perm.migrated'", [], |r| r.get(0)).optional()?;
         if migrated.is_none() {

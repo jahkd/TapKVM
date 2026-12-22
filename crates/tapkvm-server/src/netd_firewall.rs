@@ -232,8 +232,6 @@ fn firewalld_service(port: u16) -> Option<&'static str> {
         80 => Some("http"),
         443 => Some("https"),
         554 => Some("rtsp"),
-        3389 => Some("rdp"),
-        5900 => Some("vnc-server"),
         _ => None,
     }
 }
@@ -391,8 +389,8 @@ mod others_tests {
         assert!(!ufw_allows(st, 22, "udp"));
         assert!(ufw_allows(st, 443, "tcp"), "no protocol = both");
         assert!(ufw_allows(st, 5001, "tcp"));
-        assert!(!ufw_allows(st, 3389, "tcp"));
-        assert!(ufw_allows("Status: inactive\n", 3389, "tcp"));
-        assert!(ufw_allows("Status: active\nDefault: allow (incoming), allow (outgoing)\n", 3389, "tcp"));
+        assert!(!ufw_allows(st, 8554, "tcp"));
+        assert!(ufw_allows("Status: inactive\n", 8554, "tcp"));
+        assert!(ufw_allows("Status: active\nDefault: allow (incoming), allow (outgoing)\n", 8554, "tcp"));
     }
 }

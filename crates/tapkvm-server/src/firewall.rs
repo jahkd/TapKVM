@@ -2,7 +2,7 @@
 //!
 //! One nftables table of our own (`inet tapkvm`) with an input chain that drops
 //! by default. The ports in it follow what is switched on: the admin page
-//! always, Remote Desktop, the camera (RTSP) and unencrypted video only while
+//! always, the camera (RTSP) and unencrypted video only while
 //! they are enabled, SSH on whatever port sshd uses, plus the owner's own
 //! rules. Because the table is ours alone, nothing here depends on the
 //! distribution's firewall tooling (ufw, firewalld): the ruleset is the same
@@ -389,12 +389,6 @@ pub fn auto_rules(app: &App) -> Vec<Rule> {
     if app.cfg.server.http_port != 0 {
         v.push(tcp(app.cfg.server.http_port, "Redirect to HTTPS"));
     }
-    if crate::rdp::enabled(app) {
-        v.push(tcp(crate::rdp::port(app), "Remote Desktop"));
-    }
-    if crate::vnc::enabled(app) {
-        v.push(tcp(crate::vnc::port(app), "VNC"));
-    }
     let ha = crate::ha::HaSettings::load(app);
     if ha.rtsp_enabled {
         v.push(tcp(ha.rtsp_port, "Camera stream RTSP"));
@@ -753,12 +747,11 @@ mod reconcile_tests {
         let (app, _rx) = crate::tests::test_app();
         let ports = |app: &App| auto_rules(app).into_iter().map(|r| r.port).collect::<Vec<_>>();
         let base = ports(&app);
-        for (k, v) in [("rdp.enabled", "1"), ("vnc.enabled", "1"), ("ha.rtsp_enabled", "1"), (crate::plain::KEY_ENABLED, "1")] {
+        for (k, v) in [("ha.rtsp_enabled", "1"), (crate::plain::KEY_ENABLED, "1")] {
             app.db.set_setting(k, v).unwrap();
         }
         let all = ports(&app);
-        assert_eq!(all.len(), base.len() + 4, "{all:?}");
-        assert!(all.contains(&crate::rdp::port(&app)) && all.contains(&crate::vnc::port(&app)));
+        assert_eq!(all.len(), base.len() + 2, "{all:?}");
         assert_eq!(desired(&app).auto.len(), all.len());
         // Item 13: the camera's port follows its setting, and goes with it.
         app.db.set_setting("ha.rtsp_port", "9554").unwrap();

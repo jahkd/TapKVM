@@ -19,6 +19,7 @@ mod annexb;
 mod api;
 mod app;
 mod audio;
+mod audit_forward;
 mod auth;
 mod automations;
 mod backup_crypt;
@@ -43,6 +44,8 @@ mod edid;
 mod events;
 mod firewall;
 mod fsprobe;
+#[cfg(any(fuzzing, test))]
+pub mod fuzz;
 mod ha;
 mod ha_mqtt;
 mod health;
@@ -50,6 +53,7 @@ mod httprange;
 mod hub;
 mod hwinfo;
 mod hwprofile;
+mod hwtrust;
 mod input;
 mod jobs;
 mod kvm;
@@ -88,8 +92,6 @@ mod netd_tools;
 mod netd_tunnel;
 #[cfg(unix)]
 mod netd_usb;
-#[cfg(any(feature = "rdp", feature = "vnc"))]
-mod notice;
 mod ogg;
 mod perm;
 mod pipeline;
@@ -99,44 +101,13 @@ mod power;
 /// What the root helper is doing in a long action, for the bell (D161).
 mod progress;
 mod quality;
-#[cfg(feature = "rdp")]
-mod rdp;
-mod selinux;
-#[cfg(feature = "vnc")]
-mod vnc;
-/// Builds without VNC: the settings the rest of the server reads, always "off".
-#[cfg(not(feature = "vnc"))]
-mod vnc {
-    pub const DEFAULT_PORT: u16 = 5900;
-    pub fn enabled(_app: &crate::app::App) -> bool {
-        false
-    }
-    pub fn port(app: &crate::app::App) -> u16 {
-        app.db.setting("vnc.port").ok().flatten().and_then(|v| v.parse().ok()).unwrap_or(DEFAULT_PORT)
-    }
-}
-/// Builds without Remote Desktop (`--no-default-features`): the settings the
-/// rest of the server reads, always "off".
-#[cfg(not(feature = "rdp"))]
-mod rdp {
-    pub const DEFAULT_PORT: u16 = 3389;
-    pub fn enabled(_app: &crate::app::App) -> bool {
-        false
-    }
-    pub fn port(app: &crate::app::App) -> u16 {
-        app.db.setting("rdp.port").ok().flatten().and_then(|v| v.parse().ok()).unwrap_or(DEFAULT_PORT)
-    }
-}
-mod audit_forward;
-#[cfg(any(fuzzing, test))]
-pub mod fuzz;
-mod hwtrust;
 mod recording;
 mod restore_sync;
 mod risk;
 mod rtsp;
 mod sdnotify;
 mod secretbox;
+mod selinux;
 mod sessions_cfg;
 mod settings_apply;
 mod shares;
@@ -1131,10 +1102,6 @@ async fn serve(cfg: Config, sim: Simulation, uplink_kbps: Option<u32>, dev_http_
     // How an update that restarted us ended (D89), and any version change (D133).
     api::report_finished(&app);
     api::note_version(&app);
-    #[cfg(feature = "rdp")]
-    rdp::start(app.clone());
-    #[cfg(feature = "vnc")]
-    vnc::start(app.clone());
     tokio::spawn(plain::run(app.clone()));
     tokio::spawn(tunnel::run(app.clone()));
     tokio::spawn(syslog::run(app.clone()));

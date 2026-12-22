@@ -137,8 +137,6 @@ async fn security_checks_facts_and_fixes() {
     };
     for (id, key, want) in [
         ("plain_off", crate::plain::KEY_ENABLED, "0"),
-        ("rdp_off", "rdp.enabled", "0"),
-        ("vnc_off", "vnc.enabled", "0"),
         ("ha_control_off", "ha.allow_control", "0"),
         ("terminal_off", "terminal.enabled", "0"),
         ("console_off", "console.enabled", "0"),
@@ -175,7 +173,7 @@ async fn security_checks_facts_and_fixes() {
     assert_eq!(n.sent("compliance_fix")[0]["id"], "first_run_file_remove");
     let rows = audit_of(&app, "compliance.fix");
     assert!(rows.iter().any(|(t, r)| t == "first_run_file_remove" && r == "failed"));
-    assert!(rows.iter().filter(|(_, r)| r == "ok").count() >= 15, "{rows:?}");
+    assert!(rows.iter().filter(|(_, r)| r == "ok").count() >= 14, "{rows:?}");
     let _ = std::fs::remove_dir_all(dir);
 }
 

@@ -2388,7 +2388,7 @@ async function loadEncryption() {
  *  field of `form` before anything is sent (item 16 F14 f; pure.js portsClash). */
 function portClash(form) {
   const val = (sel) => (/^\d+$/.test($(sel).value.trim()) ? Number($(sel).value) : undefined);
-  const c = portsClash({ "ha.rtsp_port": val("#ha-rtsp_port"), "rdp.port": val("#rdp-port"), "vnc.port": val("#vnc-port"), "stream.plain_port": val("#enc-port") },
+  const c = portsClash({ "ha.rtsp_port": val("#ha-rtsp_port"), "stream.plain_port": val("#enc-port") },
     [Number(location.port) || (location.protocol === "https:" ? 443 : 80)]);
   const el = c && [...form.querySelectorAll("[data-key]")].find((x) => c.keys.includes(x.dataset.key));
   return el ? fieldError(form, el.name || el.id, c.message) : false;
@@ -2402,46 +2402,6 @@ bindForm("#enc-form", async (e, form) => {
   if (plain !== was.plain || port !== was.port) await post("/api/stream/plain", { enabled: plain, port });
   toast("Encryption settings saved");
   await loadEncryption();
-});
-
-// ---- Remote Desktop server (D65).
-async function loadRdp() {
-  const r = await api("/api/rdp");
-  state.rdp = r;
-  $("#rdp-on").checked = r.enabled;
-  $("#rdp-on").disabled = !r.available;
-  $("#rdp-port").value = r.port;
-  $("#rdp-note").textContent = r.available
-    ? `Certificate fingerprint (check it when the app asks): ${r.fingerprint}`
-    : "This build has no Remote Desktop server.";
-}
-bindForm("#rdp-form", async (e, form) => {
-  if ($("#rdp-on").checked && portClash(form)) return;
-  const enabled = $("#rdp-on").checked, port = +$("#rdp-port").value;
-  if (enabled && !state.rdp?.enabled && !await confirmDialog(`Open Remote Desktop on port ${port}? Anyone who can reach this port can try to sign in.`, { title: "Open Remote Desktop", action: "Open port" })) return;
-  await post("/api/rdp", { enabled, port });
-  toast("Remote Desktop settings saved");
-  await loadRdp();
-});
-
-// ---- VNC server (D128).
-async function loadVnc() {
-  const r = await api("/api/vnc");
-  state.vnc = r;
-  $("#vnc-on").checked = r.enabled;
-  $("#vnc-on").disabled = !r.available;
-  $("#vnc-port").value = r.port;
-  $("#vnc-note").textContent = r.available
-    ? `Certificate fingerprint (check it when the app asks): ${r.fingerprint}`
-    : "This build has no VNC server.";
-}
-bindForm("#vnc-form", async (e, form) => {
-  if ($("#vnc-on").checked && portClash(form)) return;
-  const enabled = $("#vnc-on").checked, port = +$("#vnc-port").value;
-  if (enabled && !state.vnc?.enabled && !await confirmDialog(`Open VNC on port ${port}? Anyone who can reach this port can try to sign in.`, { title: "Open VNC", action: "Open port" })) return;
-  await post("/api/vnc", { enabled, port });
-  toast("VNC settings saved");
-  await loadVnc();
 });
 
 /** D142: the risks accepted on this device and kept, each with a Reset button. */
@@ -2493,8 +2453,6 @@ async function loadSettings() {
   if (!can("settings.view")) return; // the other cards are hidden
   if (can("dashboard.view")) guard(loadCaps)();
   guard(loadStorage)();
-  guard(loadRdp)();
-  guard(loadVnc)();
   guard(loadSessionTimes)();
   guard(loadEncryption)();
   guard(loadRisks)();

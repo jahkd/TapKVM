@@ -729,10 +729,8 @@ const FORM_LIMITS = {
     "power.press_ms": [100, 2000],
     "power.reset_line": [0, 511],
     "quality.budget_kbps": [1000, 200000],
-    "rdp.port": [1024, 65535],
     "recording.max_minutes": [0, 1440],
     "stream.plain_port": [1024, 65535],
-    "vnc.port": [1024, 65535],
   },
 };
 
@@ -1089,7 +1087,7 @@ function cleanUsername(s) { return cleanField("login_username", s); }
  * the admin page's own. Returns {keys, message} (either key's field may
  * show it) or null.
  */
-const PORT_KEYS = [["ha.rtsp_port", "camera stream"], ["rdp.port", "Remote Desktop"], ["vnc.port", "VNC"], ["stream.plain_port", "unencrypted video"]];
+const PORT_KEYS = [["ha.rtsp_port", "camera stream"], ["stream.plain_port", "unencrypted video"]];
 function portsClash(ports, adminPorts = []) {
   const list = PORT_KEYS.filter(([k]) => Number.isInteger(ports?.[k])).map(([k, what]) => [k, what, ports[k]]);
   for (let i = 0; i < list.length; i++) {

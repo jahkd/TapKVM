@@ -155,26 +155,6 @@ Then deploy a **development** build to the device:
 - [ ] Power button, force off and reset through an optocoupler. The power LED reads on and off. A line that is already in use is refused with a clear message.
 - [ ] Serial console over a USB-serial cable: boot messages, typing, *Send break*. The console closes on sign-out and after the idle time. A second viewer is refused.
 
-## B9 — Remote Desktop
-
-**Automated:** `cargo test -p tapkvm-server --features rdp -- rdp`. Also the negotiation check in the Docker suite.
-
-**Hands-on:**
-- [ ] Windows Remote Desktop, the Windows App on the Mac and Remmina each: sign in with a TapKVM account and see the picture. Control with keyboard and mouse.
-- [ ] An account with an authenticator must give its code. A Remote-Desktop-only account cannot open the admin page. A watch-only account cannot control.
-- [ ] The certificate fingerprint that the client shows matches *Settings → Remote control → Remote Desktop*.
-- [ ] Sign-ins and failures are in the audit trail. The security check shows that Remote Desktop is on.
-- [ ] An app without H.264 (the Remmina of Ubuntu) shows a still picture within a few seconds, about one each second. `rdp.stills` is in the audit trail.
-
-## B9b — VNC
-
-**Automated:** `cargo test -p tapkvm-server -- vnc` (sign-in over real TLS, both kinds of picture through a session, settings, firewall, security check). Also the banner and security-type checks in the Docker suite.
-
-**Hands-on:**
-- [ ] TigerVNC and Remmina each: sign in with a TapKVM account, see the picture, control with keyboard and mouse.
-- [ ] An app set to the classic VNC password cannot connect.
-- [ ] The certificate fingerprint that the app shows matches the VNC card.
-
 ## B10 — Home Assistant and RTSP
 
 **Automated:** `cargo test -p tapkvm-server -- tests::ha rtsp`. Also the ffmpeg and mosquitto sections of the Docker suite.
@@ -293,7 +273,7 @@ These are the tests that were possible without hardware, added before 1.0.12. Ea
 
 | Group | Added | Bugs found and fixed |
 |---|---|---|
-| 0 Panic safety, fuzzing | 12 fuzz targets in `fuzz/`, with their seeds as unit tests. The targets: VNC, RTSP, RDP, backups, update packages, CH9329, Ogg, API JSON, control-socket JSON. Also the Ogg writer of the client → the reader of the server, H.264 Annex B, stream frame headers. Update apply/roll-back with a mocked systemctl (21). Uninstall in a container (18) | RDP fast-path length underflow (vendored fix). Uninstall without systemd stopped half-way |
+| 0 Panic safety, fuzzing | 12 fuzz targets in `fuzz/` (10 since D186), with their seeds as unit tests. The targets: VNC, RTSP, RDP, backups, update packages, CH9329, Ogg, API JSON, control-socket JSON. Also the Ogg writer of the client → the reader of the server, H.264 Annex B, stream frame headers. Update apply/roll-back with a mocked systemctl (21). Uninstall in a container (18) | RDP fast-path length underflow (vendored fix). Uninstall without systemd stopped half-way |
 | 1 Security | Malformed tokens, cookies and CSRF. Idle sessions and elevation through the router. Parallel guesses. One code sent many times at once. Moved, damaged and half-migrated secrets. Root helper arguments refused first. Restore path components | The required authenticator outside the admin page. Parallel wrong passwords passed the limit. TOTP replay race. Open RDP/VNC sessions kept after the rule changed. Backup symlink and FIFO race. Encrypted backups in the file manager |
 | 2 Data, backups, migrations | 1.0.0 and 1.0.10 database fixtures. Damaged files. A kill at every flush step. Every byte of a backup flipped and cut. An interrupted restore tried again. The audit chain across prune/restore/roll-back and concurrent appends | An empty database file won over a good previous one |
 | 3 Updates, lifecycle | Restart schedule over two weeks with a mocked clock. Exact GitHub download URLs. verify-deb upgrade from 1.0.10 | Restarts stopped after the clock was ahead. GitHub URLs could go outside the repository. A save of the update source always failed |
@@ -317,7 +297,7 @@ Not done in this round: an e2e "combinations" section (the in-process interactio
 1. Build **without** the sign-in-code feature (a plain `scripts/device/deploy.sh USER@DEVICE`).
 2. Install on a freshly flashed card. The owner types the hotspot password themself.
 3. Turn off what was on only for tests. This is the web terminal and passwordless sudo for the login account.
-   Also turn off Remote Desktop and unencrypted video, unless they are necessary.
+   Also turn off unencrypted video, unless it is necessary.
 4. Set up the authenticator and download the recovery codes. Fix the items on the security checks page until no check fails.
 5. Make a backup and keep it off the device.
 6. Let the device run for 24–48 hours with a source connected, and open a viewer from time to time.

@@ -94,8 +94,6 @@ HDMI source ──► │ C790 (TC358743) ─CSI─► /dev/video0              
 | `compliance.rs`, `netd_compliance.rs`, `netd_hardening.rs`, `netd_lynis.rs` | Security checks page (D53): `evaluate(Facts)` is pure and unit-tested. The root side probes sshd, sudoers, firewall, updates, Lynis and applies the allow-listed fixes |
 | `config_schema.rs`, `sessions_cfg.rs`, `storage.rs` | One schema for every setting, used by the uci-style `admin config` (D64). Session, idle and elevation times (D56). SD-card write intervals (D52) |
 | `hwprofile.rs`, `settings_apply.rs` | Settings recommended for the hardware (D93). What a running server does after a setting changes |
-| `rdp.rs` | Remote Desktop server (D65, cargo feature `rdp`): IronRDP on its own thread, TLS only, TapKVM's own sign-in, H.264 passed through as EGFX, input to `kvm/` |
-| `vnc.rs`, `notice.rs` | VNC server (D128, cargo feature `vnc`), VeNCrypt X509Plain only. The "No HDMI signal" picture for Remote Desktop and VNC (D129) |
 | `hwinfo.rs` | Hardware inventory (D122): network interfaces, Bluetooth, disks, PCI, sensors, CPU clock and firmware, read from `/sys` and `/proc` by pure functions (paths are parameters). The API handler is `api/hardware.rs::hardware_get` |
 | `netd_tools.rs`, `api/tools.rs` | fail2ban, needrestart, apt-listbugs, libpam-tmpdir (D119): status, limits, bans, restarts, bug checks, removal. Installs go through the hardening items in `netd_hardening.rs` |
 | `terminal.rs`, `netd_term.rs` | Web terminal (D66): WebSocket bridge with the session rules. The root helper opens the pseudo-terminal and starts the login shell |
@@ -107,7 +105,7 @@ HDMI source ──► │ C790 (TC358743) ─CSI─► /dev/video0              
 | `netd_repair.rs` | Wi-Fi self-repair (D61): gateway ping, driver reload, rate-limited reboot, all audited as `system` |
 | `api/ops.rs`, `viewer_builds.rs` | Recording, `/metrics` (G14), TLS upload, client-update downloads (G12). The client builds that the box gets from its release |
 | `fuzz.rs`, `testtmp.rs` | Entry points of the fuzz targets (`fuzz/`). Temporary folders for tests |
-| `tests/` (test-only) | In-process integration suites: `api`, `stream`, `supervisor`, `perms`, `ops`, `ha`, `kvm`, `plain`, `terminal`, `tunnel`, `vnc`, `jobs`, `notices`, `upgrade` and others, plus the drift tests `access` and `consistency` (docs/TESTING.md) |
+| `tests/` (test-only) | In-process integration suites: `api`, `stream`, `supervisor`, `perms`, `ops`, `ha`, `kvm`, `plain`, `terminal`, `tunnel`, `jobs`, `notices`, `upgrade` and others, plus the drift tests `access` and `consistency` (docs/TESTING.md) |
 
 ## Video path and stability
 

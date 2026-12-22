@@ -23,13 +23,6 @@ tapkvm-server = { path = "../crates/tapkvm-server" }
 [workspace]
 members = ["."]
 
-# The same patched IronRDP crates as the main workspace (third_party/README.md).
-[patch.crates-io]
-ironrdp-server = { path = "../third_party/ironrdp-server" }
-ironrdp-acceptor = { path = "../third_party/ironrdp-acceptor" }
-ironrdp-connector = { path = "../third_party/ironrdp-connector" }
-ironrdp-pdu = { path = "../third_party/ironrdp-pdu" }
-
 [profile.release]
 debug = 1
 
@@ -62,22 +55,8 @@ doc = false
 bench = false
 
 [[bin]]
-name = "vnc_client_messages"
-path = "fuzz_targets/vnc_client_messages.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
 name = "rtsp_request_and_interleaved"
 path = "fuzz_targets/rtsp_request_and_interleaved.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "rdp_input"
-path = "fuzz_targets/rdp_input.rs"
 test = false
 doc = false
 bench = false

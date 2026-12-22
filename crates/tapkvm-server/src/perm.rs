@@ -41,10 +41,6 @@ pub enum Perm {
     KvmControl,
     /// Virtual media (D74): insert, eject, upload and delete disk images.
     KvmMedia,
-    /// Connect with a Remote Desktop app (D65).
-    RdpConnect,
-    /// Connect with a VNC app (D128).
-    VncConnect,
     InputControl,
     /// Power control (D75): wake the source, press its power and reset buttons.
     PowerControl,
@@ -84,14 +80,12 @@ pub struct PermInfo {
 }
 
 impl Perm {
-    pub const ALL: [Perm; 27] = [
+    pub const ALL: [Perm; 25] = [
         Perm::StreamView,
         Perm::PreviewView,
         Perm::DashboardView,
         Perm::KvmControl,
         Perm::KvmMedia,
-        Perm::RdpConnect,
-        Perm::VncConnect,
         Perm::InputControl,
         Perm::PowerControl,
         Perm::ConsoleUse,
@@ -137,10 +131,6 @@ impl Perm {
             Perm::KvmMedia => {
                 ("kvm.media", "Control", "Virtual media: show disk images to the source as a USB drive (it can boot from them)", false)
             }
-            Perm::RdpConnect => {
-                ("rdp.connect", "Control", "Connect with a Remote Desktop app (watch, and control too with kvm.control)", false)
-            }
-            Perm::VncConnect => ("vnc.connect", "Control", "Connect with a VNC app (watch, and control too with kvm.control)", false),
             Perm::InputControl => ("input.control", "Control", "Rescan or restart the HDMI input", false),
             Perm::ConsoleUse => ("console.use", "Control", "Serial console of the source (its text console: boot messages, login)", true),
             Perm::PowerControl => ("power.control", "Control", "Power: wake the source and press its power and reset buttons", false),
@@ -159,7 +149,7 @@ impl Perm {
             Perm::SecurityManage => (
                 "security.manage",
                 "Settings",
-                "Certificates and encryption, remote control, Remote Desktop, web terminal on/off, Home Assistant logins, metrics token",
+                "Certificates and encryption, remote control, web terminal on/off, Home Assistant logins, metrics token",
                 true,
             ),
             Perm::SystemManage => ("system.manage", "System", "Reboot, restart, update, backup and restore", true),
@@ -205,7 +195,7 @@ pub const VIEWER: Builtin = Builtin { id: 1, name: "Viewer", description: "Watch
 pub const OPERATOR: Builtin = Builtin {
     id: 2,
     name: "Operator",
-    description: "Watch, use the live preview, take remote control (also over Remote Desktop), power the source on and off, manage recordings and the HDMI input, read the log.",
+    description: "Watch, use the live preview, take remote control, power the source on and off, manage recordings and the HDMI input, read the log.",
 };
 pub const AUDITOR: Builtin = Builtin {
     id: 3,
@@ -228,12 +218,13 @@ pub const SYSTEM_ADMIN: Builtin = Builtin {
     name: "System administrator",
     description: "Network, settings, updates, backups, files and SSH. Cannot manage users or read the audit trail. Files and SSH give root access to the device.",
 };
-pub const RDP_USER: Builtin = Builtin {
+/// The group for Remote Desktop and VNC until 1.2.0 (D186): the same rights in the apps.
+pub const APP_OPERATOR: Builtin = Builtin {
     id: 8,
-    name: "Remote desktop user",
-    description: "Watch and control the HDMI source from a Remote Desktop or VNC app only. Cannot open the admin page.",
+    name: "App operator",
+    description: "Watch and control the HDMI source from the apps only. Cannot open the admin page.",
 };
-pub const BUILTINS: [Builtin; 8] = [VIEWER, OPERATOR, AUDITOR, ADMINISTRATOR, SECURITY_OFFICER, USER_MANAGER, SYSTEM_ADMIN, RDP_USER];
+pub const BUILTINS: [Builtin; 8] = [VIEWER, OPERATOR, AUDITOR, ADMINISTRATOR, SECURITY_OFFICER, USER_MANAGER, SYSTEM_ADMIN, APP_OPERATOR];
 
 /// Permissions deliberately held only by Administrator (and custom groups an
 /// administrator makes). Every other permission must be in at least one other
@@ -247,19 +238,7 @@ pub fn builtin_perms(id: i64) -> PermSet {
     use Perm::*;
     match id {
         1 => [StreamView].into(),
-        2 => [
-            StreamView,
-            PreviewView,
-            DashboardView,
-            KvmControl,
-            RdpConnect,
-            VncConnect,
-            InputControl,
-            PowerControl,
-            RecordingManage,
-            LogsView,
-        ]
-        .into(),
+        2 => [StreamView, PreviewView, DashboardView, KvmControl, InputControl, PowerControl, RecordingManage, LogsView].into(),
         3 => [DashboardView, UsersView, SettingsView, LogsView, AuditView, ComplianceView].into(),
         4 => Perm::ALL.into(),
         5 => [DashboardView, UsersView, SettingsView, SecurityManage, LogsView, AuditView, ComplianceView, ComplianceFix].into(),
@@ -281,16 +260,15 @@ pub fn builtin_perms(id: i64) -> PermSet {
             LogsView,
         ]
         .into(),
-        8 => [StreamView, KvmControl, RdpConnect, VncConnect].into(),
+        8 => [StreamView, KvmControl].into(),
         _ => PermSet::new(),
     }
 }
 
 /// May this user sign in to the admin web page? Any permission beyond watching
-/// in the apps and Remote Desktop (D65: RDP-only accounts get no admin page;
-/// remote control alone is only usable there or in the apps).
+/// and controlling in the apps.
 pub fn web_access(p: &PermSet) -> bool {
-    p.iter().any(|x| !matches!(x, Perm::StreamView | Perm::RdpConnect | Perm::VncConnect | Perm::KvmControl))
+    p.iter().any(|x| !matches!(x, Perm::StreamView | Perm::KvmControl))
 }
 
 /// Can this account make serious changes, i.e. does it hold a permission
@@ -357,11 +335,11 @@ mod tests {
         assert_eq!(k(VIEWER.id), "stream.view");
         assert_eq!(
             k(OPERATOR.id),
-            "stream.view,preview.view,dashboard.view,kvm.control,rdp.connect,vnc.connect,input.control,power.control,recording.manage,logs.view"
+            "stream.view,preview.view,dashboard.view,kvm.control,input.control,power.control,recording.manage,logs.view"
         );
-        assert_eq!(k(RDP_USER.id), "stream.view,kvm.control,rdp.connect,vnc.connect");
-        // D65: an RDP-only account gets no admin page.
-        assert!(!web_access(&builtin_perms(RDP_USER.id)));
+        assert_eq!(k(APP_OPERATOR.id), "stream.view,kvm.control");
+        // An account for the apps only gets no admin page.
+        assert!(!web_access(&builtin_perms(APP_OPERATOR.id)));
         assert_eq!(k(AUDITOR.id), "dashboard.view,users.view,settings.view,logs.view,audit.view,compliance.view");
         assert_eq!(
             k(SECURITY_OFFICER.id),

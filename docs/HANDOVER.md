@@ -2,7 +2,7 @@
 
 **Read this first when you take over.** Keep it current. A person who changes the state, priorities or known issues updates this file in the same commit.
 
-*Last updated: 2026-12-23 (D1–D184, release 1.3.0: each program finds the releases of its own part (D179). The admin page fits phones and tablets (D180), and GitHub builds production only (D181). The desktop client has a new look (D182), and the Android app fits more screens (D183). 1.3.0 is the last release with the server and the clients together.)*
+*Last updated: 2026-12-23 (D1–D186, release 1.3.0: each program finds the releases of its own part (D179). The admin page fits phones and tablets (D180), and GitHub builds production only (D181). The desktop client has a new look (D182), and the Android app fits more screens (D183). 1.3.0 is the last release with the server and the clients together.)*
 
 ## Now (state in one screen)
 
@@ -10,7 +10,7 @@
 - **Server:** capture supervisor with recovery ladder and software fallback, quality ladder, HDMI-in mode picker (default 720p at the rate of the source, D45, D94). Also audio, RAM database with verified flush, hash-chained audit trail, root helper `netd`.
 - **Accounts and security:** argon2id passwords, TOTP with downloadable recovery codes, elevation, granular permissions with seeded groups and no privilege escalation (D49, D60). One-time sign-in codes in development builds only (feature `login-code`). Security checks page with Lynis (D53), crawler and AI-agent blocking (D63), stream cipher choice (D59), optional unencrypted LAN video (D62).
 - **Admin web page** (Tailwind 4, offline): dashboard, live preview with remote keyboard/mouse/touch/gamepad, users and groups, Wi-Fi and hotspot, SSH keys and key generator. Also Linux users and sudoers, file manager, network shares (D55), connected devices (D54), session times (D56), web terminal (D66). Also kernel modules and packages (D67), backup/restore, self-update.
-- **Other ways in:** native Rust client, a window program (D144 removed the headless client and its TV box service). RTSP and MQTT for Home Assistant (D43). Also a Remote Desktop server, TLS only (D65, D127), a VNC server, VeNCrypt only (D128), and a uci-style settings command line (D64).
+- **Other ways in:** native Rust client, a window program (D144 removed the headless client and its TV box service). RTSP and MQTT for Home Assistant (D43). Also a uci-style settings command line (D64).
 - **Remote keyboard and mouse** through the USB gadget (D44): relative or absolute mouse, mouse capture, USB speed and current options.
 - **Boards and GPUs:** Pi Zero W/Zero 2 W/3/4/5, Rockchip, Jetson, i.MX, RISC-V, x86 with NVENC/VA-API (D47, D48). One installer for apt, dnf/yum and pacman (D91, openSUSE dropped in 1.0.15, D145).
 - **Operations (D39–D41):** systemd and hardware watchdogs, clock correction with NTP from the internet or the local network (D40), alerts, scheduled backups, recording, metrics, remote syslog. Also Wi-Fi self-repair (D61), `.deb`/`.rpm` (production and development) and desktop packaging, SBOM (D90, D104).
@@ -84,9 +84,9 @@ During the 1.0.12 update, the board reset by itself while services restarted. Th
 Before the reinstall, the 1.0.0 development build passed 21 feature checks on the device. These were one-time sign-in, terminal policy, audit forwarding that refuses plain HTTP, and access review JSON/CSV. Also every admin API page, encrypted backup → download → upload → restore applied, and audit chain verified. The production install passed `smoke.sh --no-stream`. Video on 1.0.0 was not checked, because no HDMI source sent a signal. Earlier builds:
 - `scripts/pi-smoke.sh` passes: 720p30 capture → hardware H.264 → a real viewer session decoded with ffprobe. No power, heat or encoder problems.
 - Remote keyboard/mouse worked against a MacBook as the HDMI source (absolute mode, full-speed USB fixed the disconnects).
-- Checked on the device: web terminal (real shell through `netd`), kernel modules and packages, the settings command line, audit entries for all of them. RDP answers on port 3389 and picks TLS even when the client asks for NLA.
+- Checked on the device: web terminal (real shell through `netd`), kernel modules and packages, the settings command line, audit entries for all of them.
 - **Since 1.0.10:** a DVR is the source (1280×1024@60, relative mouse). A Pi 3B with a desktop is a full-screen screen (`tapkvm-viewer-kiosk` up to 1.0.14, `tapkvm-client-kiosk` from 1.0.15).
-- **Not yet on the device:** a full RDP session, mouse capture, 1080p sources, sound end to end over I2S, Home Assistant, real alert destinations.
+- **Not yet on the device:** mouse capture, 1080p sources, sound end to end over I2S, Home Assistant, real alert destinations.
 
 ## Priorities (in order)
 0. **Try 1.3.0 on the devices**, as a draft, before it is published. Install the files of the draft by hand, because no device sees a draft. 1.2.0 was published before a test on a device. Do these checks:
@@ -95,7 +95,7 @@ Before the reinstall, the 1.0.0 development build passed 21 feature checks on th
    - On a phone: landscape with the rotation lock on, and pairing over the internet. Also the scanner.
    - After the publication: the update that installs by itself, on the Pi 3B screen and on the phone (both from 1.2.0).
 1. **Watch the Wi-Fi drops of the Pi.** The Pi often disappears from the LAN for long periods. On 2026-12-11 its log showed that it was *not* frozen (it renewed DHCP and synced NTP the whole time). Thus the cause is possibly the router/access point (ARP, client isolation, band steering) or power through the USB hub. Self-repair (D61) and the SD-card system log are now on. After the next drop, examine `journalctl -b -1`.
-2. **Hand checks on the Pi:** a full RDP session (Remmina or Windows App), mouse capture, the new admin page on phone and PC.
+2. **Hand checks on the Pi:** mouse capture, the new admin page on phone and PC.
 3. **The DVR as the source:** which HDMI modes it sends, relative vs absolute mouse and its scale, the pattern-lock drag.
 4. **Visual check of the desktop GUI client** on Linux/macOS/Windows (`cargo run -p tapkvm-client`), including the certificate warning screens.
 5. **Other boards** on real hardware (Zero 2 W, Pi 4/5, Rockchip, x86 with a USB grabber).
@@ -103,7 +103,7 @@ Before the reinstall, the 1.0.0 development build passed 21 feature checks on th
 
    The engine's tests run with the workspace tests. The app's JVM tests run in `--lint`, its screen tests on an emulator (`--ui-tests`). It pairs from the QR code of the box (D158). It keeps its tokens sealed with the Android Keystore. Away from home it uses the tunnel of the box (D159). It installs its updates from GitHub (D171).
 
-   Next: sound, the other desktop actions, and a test with the camera of a real phone. iOS: not planned. RDP for phone apps.
+   Next: sound, the other desktop actions, and a test with the camera of a real phone. iOS: not planned.
 
 ## Publication: what is decided
 
@@ -129,7 +129,6 @@ Before the reinstall, the 1.0.0 development build passed 21 feature checks on th
 | Docker e2e: one lost response | Two times on 2026-12-12, one request (a different one each time) got an empty reply after the server handled it. Three later runs were clean. The e2e helper `c()` now prints the exit code of curl. If the fault occurs again, examine the HTTPS accept path under load |
 | Pi Wi-Fi reachability | Long drops seen many times (Priority 1). Power save is off (`iw` and the NetworkManager drop-in). Not a crash: watchdogs do not fire and the Pi continues to talk to the router |
 | Earlier freeze with a MacBook source | One time, the Pi stopped answering for 5 minutes, immediately after audio from a new source started. The kernel log was lost (RAM journal). While this issue is open, the system log goes to the SD card |
-| RDP (D65) | TLS mode only: clients warn "no NLA". The Microsoft phone apps do not accept H.264 from a server, so phones would need a slow fallback (not built). No sound yet |
 | Web terminal (D66) | Runs as the chosen Linux account. With an account that has passwordless sudo, it is effectively root. Off by default, needs elevation, audited (not keystrokes) |
 | Pi 5 | No hardware H.264 encoder: x264 software encode. The C790 port/overlay param (`cam0/cam1`) is unverified |
 | 1080p30 on 2-lane CSI | D3 auto-fallback to 25 fps is implemented but not measured |
@@ -175,7 +174,7 @@ scripts/pi-smoke.sh <user>@<host>             # health + a real viewer session o
 ```
 
 ## Where the knowledge is
-- Why: `docs/DECISIONS.md` (D1–D184).
+- Why: `docs/DECISIONS.md` (D1–D186).
 - Who can do what: `docs/ACCESS.md` (generated, checked by a test).
 - Use: `docs/USER-GUIDE.md`. Setup: `docs/SETUP.md`. Boards: `docs/HARDWARE.md`.
 - What changed: `CHANGELOG.md`. History per session: `docs/devlog/`.

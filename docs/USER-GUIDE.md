@@ -176,7 +176,7 @@ the sidebar when you open one:
 
 | Section | Sub-pages |
 |---|---|
-| **Settings** | *Security* (authenticator, sign-in times, signed-in sessions, stream encryption) · *Video & audio* · *Remote control* (keyboard/mouse, virtual media, power, serial console, Remote Desktop, VNC). Also *Network* (Wi-Fi, firewall, remote access, hotspot) · *Integrations* (Home Assistant, alerts, log forwarding) · *Device* (time, SD-card writes). Each account with the admin page has *Security* with its own authenticator and signed-in sessions. The other cards need the permission to see settings. |
+| **Settings** | *Security* (authenticator, sign-in times, signed-in sessions, stream encryption) · *Video & audio* · *Remote control* (keyboard/mouse, virtual media, power, serial console). Also *Network* (Wi-Fi, firewall, remote access, hotspot) · *Integrations* (Home Assistant, alerts, log forwarding) · *Device* (time, SD-card writes). Each account with the admin page has *Security* with its own authenticator and signed-in sessions. The other cards need the permission to see settings. |
 | **System** | *Terminal & packages* (web terminal, packages, kernel modules) · *Linux users & SSH* · *Storage & backup* (USB drives, network shares, backup, recordings) · *Maintenance* (TLS certificate, monitoring, updates, diagnostics) · *Restarts* · *Health* · *Hardware* · *Jobs* · *Automations* |
 | **Security checks** | *Checks* · *Lynis* · *Fail2ban* |
 
@@ -311,8 +311,8 @@ you turn it off.
 
 **Who can do what: groups:** *Access…* opens a list of groups to tick:
 - **Viewer:** watches in the apps. Cannot open the admin page.
-- **Operator:** live preview, remote control (also over Remote Desktop and VNC), power (wake, power button), recordings, HDMI input, event log.
-- **Remote desktop user:** watches and controls the source only from a Remote Desktop or VNC app. Cannot open the admin page.
+- **Operator:** live preview, remote control, power (wake, power button), recordings, HDMI input, event log.
+- **App operator:** watches and controls the source from the apps only. Cannot open the admin page.
 - **Auditor:** read-only: dashboard, users, settings, event log, audit trail, security checks.
 - **Security officer:** security checks and fixes, certificates, encryption and sign-in rules. Reads the audit trail and log. Cannot manage users or the system.
 - **User manager:** adds and removes watch-only users and their devices (for example new TVs or staff phones).
@@ -528,73 +528,6 @@ The same works from the **desktop app**: *🖱 Take control* in the toolbar.
 **Ctrl+Alt+R** releases control. While you control the device, the shortcuts
 of the app (F, M, S, P) are off, so the keys go to the device.
 
-### With a Remote Desktop app
-
-All Remote Desktop apps can show the picture. If you can control, they also
-send your keyboard and mouse input. Examples are **Windows Remote Desktop**
-(`mstsc`), the **Windows App** on a Mac, and **Remmina** or **FreeRDP** on
-Linux.
-
-1. An admin turns it on: **Settings → Remote control → Remote Desktop** (port 3389 by default).
-2. The account needs the **Remote Desktop** permission.
-   The built-in group *Remote desktop user* gives exactly that (watch and control, no admin page).
-   *Operator* and *Administrator* also have it.
-3. In the app, connect to the address of the device (e.g. `tapkvm.local` or its IP).
-   Use your TapKVM username and password.
-   **If your account has an authenticator, type the 6-digit code immediately after your password** in the password field: `MyPassword123456`.
-4. The app gives a warning that the certificate is not trusted, and that the server does not support **NLA**.
-   This is normal. Compare the fingerprint with the one on the Remote Desktop card, then continue.
-   The connection is encrypted (TLS).
-
-You get control immediately if you have the remote-control permission and
-remote control is on. If not, the picture is view-only. Only one Remote
-Desktop connection is possible at a time. Remote Desktop answers only devices
-on your home network or VPN. If a connection does not sign in within 30
-seconds, TapKVM drops it.
-
-The connection stops when your session time ends (*Session times*). It also
-stops when an admin turns off Remote Desktop, disables your account or removes
-the permission, or clicks *Disconnect* in *Dashboard → Connected viewers*.
-
-**Apps without H.264:** some builds of Remmina and FreeRDP (for example the
-Ubuntu packages) cannot show H.264. TapKVM detects this within a few seconds.
-It then sends them a **still picture about one time a second**. This is enough
-for a BIOS or a DVR menu, but not for video. Keyboard and mouse work the same.
-Windows Remote Desktop, the Windows App on a Mac, and Remmina from Flathub get
-the full picture.
-
-**No picture from the source:** a Remote Desktop or VNC app then shows "NO
-HDMI SIGNAL". This occurs when the source sends nothing for a few seconds
-(off, asleep or disconnected). The picture comes back automatically.
-
-### With a VNC app
-
-This is for apps that use VNC: **TigerVNC**, **Remmina**, and others that
-know *VeNCrypt* (encrypted sign-in with a username).
-
-1. An admin turns it on: **Settings → Remote control → VNC** (port 5900 by default).
-2. The account needs the **VNC** permission (*Remote desktop user*, *Operator* and *Administrator* have it).
-3. Connect to the address and port of the device. Sign in with your TapKVM username and password.
-   With an authenticator, type the 6-digit code immediately after the password.
-4. The app shows the certificate. Compare the fingerprint with the one on the VNC card.
-   - **TigerVNC** asks one time whether to trust it.
-   - **Remmina** asks for "certificate authentication files" instead. Save the certificate of the box:
-     `openssl s_client -connect <address>:443 </dev/null | openssl x509 > tapkvm-cert.pem`
-   - In Remmina, select this file as *CA Certificate File*, and keep the other three empty.
-     Connect by the name of the box (`<name>.local`), not its IP address. Remmina also checks the name in the certificate.
-
-Apps that offer only the old single "VNC password" (no username) cannot
-connect. That sign-in is too weak, and TapKVM does not offer it. Most VNC apps
-have no H.264, and they get a still picture about one time a second. Apps with
-"Open H.264" get the full picture. Up to three VNC connections are possible,
-and one controls at a time. The same limits as for Remote Desktop apply (home
-network or VPN only, session time, *Disconnect*).
-
-**Limits:** TapKVM sends the Remote Desktop picture as H.264, which the
-desktop apps support. The Microsoft phone and tablet apps do not accept H.264
-from a server, so they show no picture yet. On these devices, use the TapKVM
-app or the browser. There is no sound over Remote Desktop yet.
-
 ### Where recordings and backups go
 
 In *System → Storage & backup*, recordings and scheduled backups each have a **Where** list and a sub-folder:
@@ -748,7 +681,7 @@ you to accept that risk. `https://` and `tls://` do not ask.
 reach only the ports in its list. It blocks all other ports on the device.
 
 - **SSH and the admin page** are always open, so the firewall cannot lock you out.
-- **The TapKVM features** (Remote Desktop, the camera stream for Home
+- **The TapKVM features** (the camera stream for Home
   Assistant, unencrypted video) open their port when you turn them on. They
   close it when you turn them off. You do not have to do anything by hand.
 - **Your own rules:** a port, tcp or udp, optionally only *from* one address or
@@ -1026,7 +959,7 @@ and the audit trail records them.
 The **Security checks** tab shows the items that an auditor would ask about:
 - authenticators, SSH, sudo, certificates, the audit trail, alerts, the clock
 - updates and backups (including whether the last scheduled backup worked)
-- the optional ways in: Remote Desktop, the web terminal, unencrypted links
+- the optional ways in: the web terminal, unencrypted links
   such as MQTT and log forwarding. The web terminal shows as failed while it
   runs as root or as an account with passwordless sudo.
 - how long sign-ins last, and how many accounts can change security

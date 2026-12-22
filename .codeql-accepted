@@ -3,13 +3,6 @@
 
 # Published test vectors (alerts 20, 21).
 rust/hard-coded-cryptographic-value crates/tapkvm-server/src/totp.rs  # RFC 6238 test vectors
-# Vendored IronRDP (D65): test data and the RDP client licence exchange, which
-# the server never runs; RC4 is what the protocol defines (alerts 52, 54 to 60).
-rust/hard-coded-cryptographic-value third_party/ironrdp-pdu/src/rdp/server_license/client_new_license_request/tests.rs
-rust/weak-cryptographic-algorithm third_party/ironrdp-pdu/src/rdp/server_license/client_license_info.rs
-rust/weak-cryptographic-algorithm third_party/ironrdp-pdu/src/rdp/server_license/client_platform_challenge_response/mod.rs
-rust/weak-cryptographic-algorithm third_party/ironrdp-pdu/src/rdp/server_license/client_platform_challenge_response/test.rs
-rust/weak-cryptographic-algorithm third_party/ironrdp-pdu/src/rdp/server_license/server_upgrade_license/mod.rs
 # RTSP Digest (MD5) over a long random secret, which Home Assistant and VLC require (alert 53).
 rust/weak-sensitive-data-hashing crates/tapkvm-server/src/ha.rs
 # The length-checked JSON helper (D150): input is bounded before parsing (alert 80).

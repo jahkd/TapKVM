@@ -23,6 +23,10 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 - **GitHub builds a release once (D184).** A push to `main` starts only the code scan.
 - **GitHub builds the production version only (D181).** The Android dev build is no longer in a release. An installed dev app gets no more updates: use the TapKVM app.
 
+### Removed
+
+- **Remote Desktop (RDP) and VNC (D186).** The two servers, their settings and their permissions are gone. Use the TapKVM apps or the browser. After the update, the box removes the stored settings and permissions, and it closes the two ports in its firewall. The group *Remote desktop user* is now *App operator*, with the same rights in the apps. `admin config import` leaves the old settings in a file out.
+
 ### Fixed
 
 - **Boxes on this network: a saved box is not listed again (D183).** All clients compare the certificate that the box announces. Before, a box saved by its name, or one with two addresses, was in the list as a new one. A box whose saved address is no longer its own stays in the list, so that you can add it again.

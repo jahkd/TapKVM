@@ -233,7 +233,7 @@ pub enum Control {
     /// Move the pointer to a known corner again (relative mouse mode).
     KvmRehome,
     /// Direct mouse movement, like a real mouse (pointer lock in the browser,
-    /// RDP relative moves): `dx`/`dy` in screen pixels of the HDMI picture,
+    /// relative moves): `dx`/`dy` in screen pixels of the HDMI picture,
     /// pressed buttons and wheel steps as in `kvm_pointer`. The host's own
     /// pointer acceleration applies, so it feels like a plugged-in mouse.
     KvmMove {

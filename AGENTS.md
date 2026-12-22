@@ -41,7 +41,7 @@ Every bug fix gets a regression test there.
 ## Map (where things are)
 | Need | Go to |
 |---|---|
-| Why something is the way it is | `docs/DECISIONS.md` (D1–D184, every option + choice) |
+| Why something is the way it is | `docs/DECISIONS.md` (D1–D186, every option + choice) |
 | Wire protocol / REST API | `docs/PROTOCOL.md`, types in `crates/tapkvm-proto/src/` |
 | Module responsibilities | `docs/ARCHITECTURE.md` (module tables) |
 | Video stability logic | `crates/tapkvm-server/src/input.rs` (supervisor, recovery ladder, software fallback) |
@@ -71,7 +71,7 @@ Every bug fix gets a regression test there.
 | Typed text, layouts, macros (D73) | `kvm/layout.rs` (one table per layout: 4 strings over 48 keys + dead keys), `kvm/typing.rs` (text → steps, macro parser, storage in setting `kvm.macros`, playback task), stream messages `kvm_text`/`kvm_macro`/`kvm_typed`, `api/ops.rs::kvm_macro*`. Add a layout: one `Layout` entry + its line in the tests + `kvm.layout` in `config_schema.rs` |
 | External keyboard/mouse adapters (D72) | `kvm/adapter.rs` (CH9329 and bridge wire formats, port-name rule), `kvm/devices.rs` (writer thread, serial port, probe), `crates/tapkvm-hid-proto` (bridge protocol + HID descriptors, `no_std`), `firmware/tapkvm-hid-bridge` (Pico firmware, outside the workspace), `netd/mod.rs::serial_grant` |
 | Remote keyboard/mouse | `kvm/` (HID reports, controller lock), `netd_kvm.rs` (gadget), `web/preview.js` (pointer, touch, gamepad) |
-| RDP, web terminal, modules | `rdp.rs` (D65, feature `rdp`), `terminal.rs` + `netd_term.rs` (D66), `modules.rs` (D67) |
+| Web terminal, modules | `terminal.rs` + `netd_term.rs` (D66), `modules.rs` (D67) |
 | Storage, shares, devices, security checks | `storage.rs`, `shares.rs`, `devices.rs`, `compliance.rs` |
 | Web GUI | `crates/tapkvm-server/web/`, plain JS. `pure.js`: helpers and field checks. `ui.js`: toasts, dialogs and the form submit path shared with the setup page. `preview.js`: player and remote control. `app.js`: pages. Tailwind source `web/src/app.css` → `web/app.css` |
 | What is planned | `docs/ROADMAP.md` (phases to open-source: security, tests, boards and OSes in their own directories, dashboard, publishing) |

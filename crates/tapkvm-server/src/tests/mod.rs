@@ -44,7 +44,6 @@ mod terminal;
 mod tools;
 mod upgrade;
 mod viewer;
-mod vnc;
 mod web_guards;
 
 use crate::app::{App, Simulation, SupervisorCmd};
@@ -60,10 +59,8 @@ use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 use tower::ServiceExt;
 
-/// A password made fresh for each test run. It ends in a letter: Remote
-/// Desktop and VNC read the last 6 characters of a sign-in as the
-/// authenticator code when they are all digits (D65), so a password ending
-/// in 6 digits, sent alone, would look like a password and a wrong code.
+/// A password made fresh for each test run. It ends in a letter,
+/// so that no test password looks like one with a 6-digit code after it.
 fn random_password(role: &str) -> String {
     format!("{role}-{}x", hex::encode(rand::random::<[u8; 12]>()))
 }

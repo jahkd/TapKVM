@@ -136,8 +136,6 @@ st_rust() {
     cargo clippy --workspace --all-targets --locked -- -D warnings
     echo "== lint: the client's test tools without the window (tapkvm-test-client, the stand-in box; D144)"
     cargo clippy -p tapkvm-client --no-default-features --features test-tools --all-targets --locked -- -D warnings
-    # The server without Remote Desktop and VNC (D65, D128) must still build.
-    cargo check -p tapkvm-server --no-default-features --locked
   fi
   if [ "$COVERAGE" = 1 ]; then
     echo "== unit tests with coverage (cargo llvm-cov)"

@@ -103,7 +103,7 @@ package also installs `tapkvm-viewer` (the name up to 1.0.14) as a link to it.
   in the same video as on a Pi Zero. This is up to 1920×1080 at 50 Hz, and
   1600×900 or smaller at 60 Hz, never 1080p at 60 Hz. At 1080p, the box asks
   the source for at most 30 Hz. The fastest mode tested is 1280×1024 at 60 Hz.
-- The faster processor mostly helps the admin page, Remote Desktop and VNC
+- The faster processor mostly helps the admin page
   still pictures, and several people watching at once.
 - A Pi 3B and 3B+ cannot act as a USB keyboard and mouse: their USB ports
   only work as hosts. Remote control there needs a serial adapter

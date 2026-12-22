@@ -46,7 +46,7 @@ Apps are for **viewer** accounts (admins may use them too). The web GUI is admin
 ```
 - Errors are JSON `{"error": "…", "code": "…"}`:
   - `401` with `code: "totp_required"`: ask for the 6-digit code and retry with `totp`.
-  - `403` with `code: "totp_enrol_required"` (apps, and `POST /api/pair`, D137): the device needs an authenticator for this account (`auth.require_totp`) and it has none. No token is issued. Tell the person to set one up in the admin page. Remote Desktop and VNC refuse such an account at sign-in the same way.
+  - `403` with `code: "totp_enrol_required"` (apps, and `POST /api/pair`, D137): the device needs an authenticator for this account (`auth.require_totp`) and it has none. No token is issued. Tell the person to set one up in the admin page.
   - `401` with `code: "totp_invalid"`: wrong or already-used code.
   - `401` without a code: wrong username or password. On `/api/pair`: invalid or expired pairing code.
   - `403` without a code: a sign-in without `device`, for an account that can only watch or through the tunnel.
@@ -104,7 +104,7 @@ If auth fails, the server sends `{"type":"auth_error","reason":"…"}` and close
 | `kvm_pointer` | C→S | `x, y` (0.0–1.0 of the picture from top-left), `buttons` (bit 0 left, 1 right, 2 middle), `wheel` (steps, + = up, optional) | Pointer state. Ignored unless this connection controls |
 | `kvm_key` | C→S | `code` (DOM `KeyboardEvent.code`, e.g. `KeyA`, `Enter`, `ShiftLeft`), `down` | Key press/release |
 | `kvm_keys_up` / `kvm_rehome` | C→S | — | Release every key and button (focus lost) / relative mouse: park the pointer in the corner again |
-| `kvm_move` | C→S | `{dx, dy, buttons, wheel}` | Direct movement in picture pixels, like a real mouse (pointer lock, Remote Desktop). Relative mode: passed on in ±127 steps (scale applied). Absolute: moves the position |
+| `kvm_move` | C→S | `{dx, dy, buttons, wheel}` | Direct movement in picture pixels, like a real mouse (pointer lock). Relative mode: passed on in ±127 steps (scale applied). Absolute: moves the position |
 | `kvm_text` | C→S | `text` (≤ 4096 characters) | Type this on the source (D73): the server makes key presses in the layout the source is set to (`kvm.layout`). Controller only |
 | `kvm_macro` | C→S | `name` | Play a saved macro (D73). Controller only. Audited as `kvm.macro_run` |
 | `kvm_typed` | S→C | `typed`, `skipped?` (characters with no key in that layout), `error?` | Answer to `kvm_text` / `kvm_macro` |
@@ -297,8 +297,6 @@ turning the USB keyboard/mouse gadget on without a USB device controller.
 | `GET /api/access-review[?format=csv]` | `audit.view` + `users.view`, **elev** | Access Review (D115): users (role, groups, effective permissions, authenticator, disabled), groups, admin-page sessions, app sign-ins with expiry, camera logins, Linux accounts with sudo rights. JSON, or CSV with one row per account or sign-in. Each export audited (`access.review`) |
 | `POST /api/terminal/token` | `terminal.use`, **elev** | `{token}`: single-use, 60 s, tied to this admin-page session. 400 while the terminal is off (D66) or the policy of root does not allow it (D113) |
 | `GET /api/terminal/ws` | token in the first message | WebSocket. Browser → server: first `{"token", "resize":[cols,rows]}`, then binary keystrokes and `{"resize":[cols,rows]}`. Server → browser: binary terminal output, `{"closed":"reason"}` at the end. Audited (`terminal.open`, `terminal.close`) |
-| `GET /api/rdp`, `POST /api/rdp` | `settings.view` / `security.manage`, **elev** | `{enabled, port}` (D65): the Remote Desktop server. `GET` adds `available` (false in builds without it) and the certificate `fingerprint`. Audited (`rdp.settings`) |
-| `GET /api/vnc`, `POST /api/vnc` | `settings.view` / `security.manage`, **elev** | `{enabled, port}` (D128): the VNC server (RFB 3.8, VeNCrypt X509Plain only). `GET` adds `available` (false in builds without it) and the certificate `fingerprint`. Audited (`vnc.settings`) |
 | `POST /api/stream/plain-token` | `stream.view`, app (device) sign-in, local address | `{token, port}`: single-use 60 s token for `ws://<device>:<port>/api/stream` (view-only). 404 while off (D62) |
 | `GET /api/tls/ciphers`, `POST /api/tls/ciphers` | `settings.view` / `security.manage`, **elev** | `{order: auto\|chacha\|aes}` (D59): which cipher the HTTPS server prefers. Every choice is encrypted. `GET` adds `active`, `aes_hardware`, `choices`. Applies to new connections at once. Audited |
 | `GET /api/sign-in-rules`, `POST /api/sign-in-rules` | `settings.view` / `security.manage`, **elev** | `POST {require_totp?: bool, password_min_length?: 8–64}` (D135). With `require_totp`, accounts with a permission that needs elevation can still sign in and elevate by password. But that elevation only unlocks the setup of their own authenticator. Other serious actions answer `403 {code: "totp_enrol_required"}`, and turning the authenticator off is refused. Passwords: length floor everywhere. A common or board-default password, or one with the user name, asks `password.weak`. The root CLI refuses it. Audited as `auth.rules` |
@@ -429,7 +427,7 @@ The tunnel's listener (`tunnel.rs`) serves only the routes the apps use. Every o
 | `GET` | `/api/client/update` |
 | `GET` | `/api/client/download/{platform}` |
 
-A tunnelled request carries no cookie: the server removes the `Cookie` header, so a sign-in of the admin page opens nothing through the tunnel. Each audit entry made through the tunnel ends in ` (through the tunnel)` (D175). Wrong sign-ins and wrong pairing codes through the tunnel also count toward limits for all tunnelled clients together: 100 sign-ins and 30 pairing codes in 10 minutes (D175). The per-address limits key an IPv6 address by its /64 network. This includes refused RDP and VNC addresses and the camera (RTSP) sign-ins.
+A tunnelled request carries no cookie: the server removes the `Cookie` header, so a sign-in of the admin page opens nothing through the tunnel. Each audit entry made through the tunnel ends in ` (through the tunnel)` (D175). Wrong sign-ins and wrong pairing codes through the tunnel also count toward limits for all tunnelled clients together: 100 sign-ins and 30 pairing codes in 10 minutes (D175). The per-address limits key an IPv6 address by its /64 network. This includes the camera (RTSP) sign-ins.
 
 The limits for one account (10 wrong sign-ins, 5 wrong authenticator codes) are separate for the tunnel and the private network. Thus wrong sign-ins from the internet do not lock the account at home. Wrong pairing codes through the tunnel do not cancel the open codes. The tunnel carries at most 32 connections at once, and answers 503 to one more.
 

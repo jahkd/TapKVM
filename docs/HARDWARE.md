@@ -290,8 +290,8 @@ Electrical rules for all boards:
 A Pi 3, a Pi 5 and most PCs cannot be a USB keyboard themselves. Put a small
 adapter between TapKVM and the source instead. Select *Settings → Remote
 control → What plays keyboard and mouse*, then the serial port, then **Test
-the adapter**. All other functions (who can control, the audit trail, apps,
-Remote Desktop) are the same as with a Pi Zero.
+the adapter**. All other functions (who can control, the audit trail, the
+apps) are the same as with a Pi Zero.
 
 **Not tried on hardware yet.** Both paths are written, but we tested them
 only against simulated adapters.

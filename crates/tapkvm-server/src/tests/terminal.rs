@@ -92,17 +92,6 @@ async fn kernel_module_rules() {
     assert_eq!(op.post("/api/system/modules", json!({ "name": "i2c_dev", "load": true })).await.status, S::FORBIDDEN);
 }
 
-/// Ports can't collide: the unencrypted-video port may not be the RDP port
-/// (the RDP setting already refuses the other way round).
-#[tokio::test]
-async fn plain_video_port_cannot_be_the_rdp_port() {
-    let (app, _rx) = test_app();
-    let a = elevated_admin(&app).await;
-    let rdp = crate::rdp::port(&app);
-    let r = a.post("/api/stream/plain", json!({ "enabled": false, "port": rdp })).await;
-    assert_eq!(r.status, S::BAD_REQUEST, "{:?}", r.json);
-}
-
 /// D113: the admin page can't turn on a terminal root didn't allow, and a
 /// token is refused once root withdraws it.
 #[tokio::test]

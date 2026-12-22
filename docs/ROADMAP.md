@@ -179,7 +179,6 @@ Run after Stage A. For each feature, in this order:
 | B6 | Apps: pairing, self-signed certificate warning, streaming | stream suite, client tests | desktop app against the device |
 | B7 | Remote control: built-in USB, external adapters, macros, layouts | kvm suite, adapter protocol tests with fake serial devices | DVR and a PC as the source. Mouse capture. Each adapter that you have |
 | B8 | Virtual media, power control, serial console | unit tests with fake gadget/GPIO/serial | on hardware, with the wiring in the docs |
-| B9 | Remote Desktop | unit, e2e negotiation, a scripted client session | Windows/Mac/Remmina session by hand |
 | B10 | Home Assistant and RTSP | ha suite, e2e with ffmpeg and mosquitto | A Home Assistant instance. An RTSP app on a phone |
 | B11 | Wi-Fi, hotspot, name from the router, clock | helper tests, e2e | Hotspot fallback and return. A router with and without a domain. Wi-Fi self-repair |
 | B12 | Web terminal, modules, packages, file manager, SSH keys | terminal and ops suites, e2e | browser on the device |
@@ -235,4 +234,4 @@ Owner decisions (2026-12-12):
 - What needs the owner or hardware: docs/HANDOVER.md § Open items.
 
 ## Not in this roadmap
-Hardware checks that need the hands of the owner are in `docs/HANDOVER.md` → Priorities (Wi-Fi drops, a full RDP session, the DVR, other boards). The Android app is published ([ANDROID.md](ANDROID.md)). An iOS app is not planned. RDP for phones stays "later".
+Hardware checks that need the hands of the owner are in `docs/HANDOVER.md` → Priorities (Wi-Fi drops, the DVR, other boards). The Android app is published ([ANDROID.md](ANDROID.md)). An iOS app is not planned. Remote Desktop and VNC were removed in 1.3.0 (D186).

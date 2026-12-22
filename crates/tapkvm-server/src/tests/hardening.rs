@@ -782,14 +782,3 @@ async fn an_upload_stops_when_the_client_goes_away() {
     eventually("the file upload is audited", 5, || failed("file.upload")).await;
     let _ = std::fs::remove_dir_all(dir);
 }
-
-/// A refused address on the internet counts for its /64, as the check does: another
-/// address of the same network does not start again (D175).
-#[test]
-fn refusals_count_for_the_network_of_an_ipv6_address() {
-    let (app, _rx) = test_app();
-    for i in 0..30 {
-        crate::api::audit_refusal(&app, &format!("2001:db8::{i:x}"), "vnc.login", "failed: not a local or VPN address");
-    }
-    assert!(!app.login_ip.allowed(&crate::auth::limit_key("2001:db8::ffff")));
-}

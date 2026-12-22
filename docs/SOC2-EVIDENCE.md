@@ -27,7 +27,6 @@ Passwords use Argon2id, a minimum length and a list of refused passwords. Rate l
   - `mfa_control`: Authenticator for everyone who can control the source
   - `mfa_required`: Authenticator required for accounts that can make serious changes
   - `password_length`: Passwords of 12 characters or more
-  - `rdp`: Remote Desktop is off
   - `serial_console`: Serial console is off
   - `session_limits`: Sign-ins end in reasonable time
   - `ssh_password`: SSH accepts keys only (no passwords)
@@ -35,7 +34,6 @@ Passwords use Argon2id, a minimum length and a list of refused passwords. Rate l
   - `sudo_nopasswd`: sudo asks for a password
   - `terminal`: Web terminal is off
   - `virtual_media`: Virtual media is off
-  - `vnc`: VNC is off
 - **Audit events:**
   - `admin_page.open`
   - `auth.rules`
@@ -72,28 +70,24 @@ There are eight built-in permission groups, and admins can add custom groups. No
 
 ## CC6.6 — Boundary protection: network exposure
 
-A firewall change needs a confirmation, or the firewall rolls it back. Every optional way in is off by default (Remote Desktop, VNC, RTSP, MQTT, metrics, plain LAN video, shares, USB, remote access through a Cloudflare tunnel). Only an elevated security manager can turn one on, and a security check flags it. All other connections use TLS.
+A firewall change needs a confirmation, or the firewall rolls it back. Every optional way in is off by default (RTSP, MQTT, metrics, plain LAN video, shares, USB, remote access through a Cloudflare tunnel). Only an elevated security manager can turn one on, and a security check flags it. All other connections use TLS.
 
-- **Code:** `firewall.rs`, `netd_firewall.rs`, `tls.rs`, `tls_server.rs`, `rdp.rs`, `vnc.rs`, `rtsp.rs`, `plain.rs`, `tunnel.rs`, `netd_tunnel.rs`
+- **Code:** `firewall.rs`, `netd_firewall.rs`, `tls.rs`, `tls_server.rs`, `rtsp.rs`, `plain.rs`, `tunnel.rs`, `netd_tunnel.rs`
 - **Tests:** `access_matrix`, `the_tunnel_serves_the_apps_api_end_to_end`
 - **Security checks:**
   - `firewall_other`: Other firewall lets TapKVM's ports in
   - `ha_control`: Home Assistant controls TapKVM only over a safe path
-  - `rdp`: Remote Desktop is off
   - `rtsp_public`: Home Assistant camera only on the home network
   - `serial_console`: Serial console is off
-  - `vnc`: VNC is off
 - **Audit events:**
   - `firewall.change`, `firewall.confirm`, `firewall.undone`
   - `ha.change`, `ha.login.create`, `ha.login.revoke`
   - `metrics.token.create`, `metrics.token.disable`
-  - `rdp.end`, `rdp.login`, `rdp.settings`, `rdp.stills`
   - `share.remove`, `share.save`
   - `stream.plain_lan`
   - `tls.ciphers`, `tls.install`, `tls.self_signed`
   - `tunnel.off`, `tunnel.on`
   - `usb.add`, `usb.remove`
-  - `vnc.end`, `vnc.login`, `vnc.settings`
   - `wifi.connect`
 
 ## CC6.7 — Data in transit and data leaving the device
@@ -195,7 +189,7 @@ Backups use AES-256-GCM encryption with the device key and the recovery passphra
 
 ## Access matrix (CC6.1, CC6.3)
 
-[ACCESS.md](ACCESS.md) lists 213 routes, each with the permission that guards it. 111 of them need an elevated session for all changes or for some changes. Tests fail on a route without a permission check, a changing route without an audit entry, or a stale ACCESS.md (`access_matrix`, `every_change_is_audited`).
+[ACCESS.md](ACCESS.md) lists 209 routes, each with the permission that guards it. 109 of them need an elevated session for all changes or for some changes. Tests fail on a route without a permission check, a changing route without an audit entry, or a stale ACCESS.md (`access_matrix`, `every_change_is_audited`).
 
 ## Hardware trust lifecycle (CC6.1, C1.1)
 

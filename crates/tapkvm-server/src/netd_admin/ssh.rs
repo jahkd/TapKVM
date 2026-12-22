@@ -222,8 +222,8 @@ pub fn encrypt_private_key(pem: &str, passphrase: &str) -> anyhow::Result<String
 /// ed25519 is the default and the best choice; the others are for old clients
 /// or policies that require them. RSA below 3072 bits isn't offered. ECDSA P-521
 /// isn't offered: about 1 in 12 P-521 keys (a private value starting with a
-/// zero byte) can't be passphrase-encrypted by ssh-key 0.6, the version
-/// IronRDP's dependencies allow (test `key_types_and_passphrase` found it).
+/// zero byte) can't be passphrase-encrypted by the ssh-key
+/// crate (test `key_types_and_passphrase` found it).
 /// Existing P-521 public keys are still accepted.
 pub const GEN_KEY_TYPES: &[(&str, &str, &str, &str)] = &[
     ("ed25519", "ed25519", "", "id_ed25519"),

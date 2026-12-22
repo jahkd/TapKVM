@@ -59,9 +59,6 @@ pub struct Facts {
     pub wifi_present: Option<bool>,
     /// Why the setup hotspot can't work on this hardware, if it can't.
     pub hotspot_unavailable: Option<String>,
-    /// Remote Desktop is on (D65).
-    pub rdp_enabled: bool,
-    pub vnc_enabled: bool,
     /// Virtual media is on (D74), and the image in the drive, if any.
     pub media_enabled: bool,
     pub media_inserted: Option<String>,
@@ -103,7 +100,7 @@ pub struct Facts {
     /// Enabled accounts that may control the source (keyboard/mouse, Remote
     /// Desktop) but can't open the admin page, without an authenticator.
     pub control_no_mfa: Vec<String>,
-    /// Remote control or Remote Desktop is on.
+    /// Remote control is on.
     pub control_on: bool,
     /// The account `init` created and whether it still has the generated
     /// password. `None`: nothing recorded.
@@ -243,7 +240,7 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
             ));
         }
     }
-    // Gap G4: control without the admin page (Remote desktop user group, app
+    // Gap G4: control without the admin page (App operator group, app
     // sign-ins that may control) isn't covered by the check above.
     if f.control_on {
         let n = &f.control_no_mfa;
@@ -258,7 +255,7 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
                 } else {
                     format!("control without an authenticator: {}", n.join(", "))
                 },
-                "Remote Desktop then asks for the code after the password. These accounts cannot open the admin page. Give one account the Operator group for a moment, let the person set up the authenticator (Settings → Security), then remove the group. Or remove control from accounts that do not need it.",
+                "The apps then ask for the code after the password. These accounts cannot open the admin page. Give one account the Operator group for a moment, let the person set up the authenticator (Settings → Security), then remove the group. Or remove control from accounts that do not need it.",
             )
             .link("clients"),
         );
@@ -599,7 +596,7 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
 
     // D84: TapKVM's own firewall, or another input filter the owner runs.
     const FW: &str = "Firewall filters incoming connections";
-    const FW_ADVICE: &str = "TapKVM's firewall opens only what is switched on (the admin page, SSH, and Remote Desktop, the camera stream or unencrypted video while they are enabled) plus your own rules. Settings → Network → Firewall.";
+    const FW_ADVICE: &str = "TapKVM's firewall opens only what is switched on (the admin page, SSH, and the camera stream or unencrypted video while they are enabled) plus your own rules. Settings → Network → Firewall.";
     let ours = fw.and_then(|f| f["tapkvm"].as_bool()).unwrap_or(false);
     let nft = fw.and_then(|f| f["nft"].as_bool());
     match (ours, fw.and_then(|f| f["has_input_filter"].as_bool()), nft) {
@@ -862,30 +859,6 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
     // ---- CC6: optional ways in, and how long a sign-in lasts
     v.push(
         c(
-            "rdp",
-            "Remote Desktop is off",
-            "CC6.1, CC6.6",
-            if f.rdp_enabled { Warn } else { Pass },
-            if f.rdp_enabled { "on: sign-in inside TLS without NLA, home network and VPN addresses only" } else { "off" },
-            "Leave it off unless you use it. While on, everyone with the Remote Desktop permission should have an authenticator.",
-        )
-        .fix("rdp_off")
-        .link("settings"),
-    );
-    v.push(
-        c(
-            "vnc",
-            "VNC is off",
-            "CC6.1, CC6.6",
-            if f.vnc_enabled { Warn } else { Pass },
-            if f.vnc_enabled { "on: username and password inside TLS, home network and VPN addresses only" } else { "off" },
-            "Leave it off unless you use it. While on, everyone with the VNC permission should have an authenticator.",
-        )
-        .fix("vnc_off")
-        .link("settings"),
-    );
-    v.push(
-        c(
             "virtual_media",
             "Virtual media is off",
             "CC6.1, CC6.8",
@@ -1139,8 +1112,6 @@ pub const FIXES: &[&str] = &[
     "wifi_unblock",
     "firewall_on",
     "firewall_install",
-    "rdp_off",
-    "vnc_off",
     "media_off",
     "console_off",
     "terminal_off",
@@ -1206,7 +1177,7 @@ mod tests {
         };
         let v = evaluate(&f);
         assert_eq!(by(&v, "mfa").status, Status::Fail);
-        assert!(v.iter().all(|c| c.id != "mfa_control"), "no control check while remote control and Remote Desktop are off");
+        assert!(v.iter().all(|c| c.id != "mfa_control"), "no control check while remote control is off");
         let g = evaluate(&Facts { control_on: true, control_no_mfa: vec!["desk".into()], ..Default::default() });
         assert_eq!((by(&g, "mfa_control").status, by(&g, "mfa_control").detail.contains("desk")), (Status::Warn, true));
         let g = evaluate(&Facts { control_on: true, ..Default::default() });
@@ -1264,7 +1235,7 @@ mod tests {
     fn optional_ways_in_and_limits() {
         let base = Facts { session: Some((12, 30, 20)), security_admins: vec!["admin".into()], ..Default::default() };
         let v = evaluate(&base);
-        for id in ["rdp", "vnc", "virtual_media", "serial_console", "terminal", "plain_links", "session_limits", "admins", "db_flush"] {
+        for id in ["virtual_media", "serial_console", "terminal", "plain_links", "session_limits", "admins", "db_flush"] {
             assert_eq!(by(&v, id).status, Status::Pass, "{id}");
         }
         // D83: the obvious administrator name, and the installer's password.
@@ -1291,8 +1262,6 @@ mod tests {
         assert!(on("alice root").detail.contains("as root"));
         assert!(on("pi").detail.contains("without a password"));
         let v = evaluate(&Facts {
-            rdp_enabled: true,
-            vnc_enabled: true,
             mqtt_enabled: true,
             syslog_remote: true,
             session: Some((24, 120, 20)),
@@ -1300,7 +1269,6 @@ mod tests {
             flush_error: Some("No space left on device".into()),
             ..Default::default()
         });
-        assert_eq!(by(&v, "rdp").status, Status::Warn);
         let m = evaluate(&Facts { media_enabled: true, media_inserted: Some("rescue.iso".into()), ..Default::default() });
         assert_eq!(by(&m, "virtual_media").status, Status::Warn);
         assert!(by(&m, "virtual_media").detail.contains("rescue.iso"));
@@ -1308,7 +1276,7 @@ mod tests {
         let sh = evaluate(&Facts { plain_shares: vec!["nas".into()], ..Default::default() });
         assert_eq!(by(&sh, "plain_links").status, Status::Warn);
         assert!(by(&sh, "plain_links").detail.contains("network share nas"), "G8: unencrypted shares are named");
-        let ofw = evaluate(&Facts { other_firewall: Some(("ufw".into(), vec!["3389/tcp".into()])), ..Default::default() });
+        let ofw = evaluate(&Facts { other_firewall: Some(("ufw".into(), vec!["8554/tcp".into()])), ..Default::default() });
         assert_eq!(by(&ofw, "firewall_other").fix, Some("other_firewall_open"), "G10: ufw blocking a served port");
         let ok = evaluate(&Facts { other_firewall: Some(("firewalld".into(), vec![])), ..Default::default() });
         assert_eq!(by(&ok, "firewall_other").status, Status::Pass);
@@ -1540,8 +1508,6 @@ mod fix_button_tests {
     #[test]
     fn things_that_are_on_can_be_turned_off_from_the_page() {
         let f = Facts {
-            rdp_enabled: true,
-            vnc_enabled: true,
             media_enabled: true,
             console_enabled: true,
             terminal_user: Some("alice".into()),
@@ -1550,8 +1516,6 @@ mod fix_button_tests {
         };
         let v = evaluate(&f);
         for (id, fix) in [
-            ("rdp", "rdp_off"),
-            ("vnc", "vnc_off"),
             ("virtual_media", "media_off"),
             ("serial_console", "console_off"),
             ("terminal", "terminal_off"),
@@ -1561,7 +1525,7 @@ mod fix_button_tests {
         }
         // Nothing to fix when they are off.
         let v = evaluate(&Facts { session: Some((12, 30, 20)), ..Default::default() });
-        for id in ["rdp", "vnc", "virtual_media", "serial_console", "terminal", "session_limits"] {
+        for id in ["virtual_media", "serial_console", "terminal", "session_limits"] {
             assert_eq!(by(&v, id).fix, None, "{id}");
         }
     }

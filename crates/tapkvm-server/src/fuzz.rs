@@ -9,31 +9,6 @@
 
 use std::io::Cursor;
 
-/// VNC: client messages after sign-in (D128), then what the server does with
-/// them: a pixel format it accepts must be fillable, key and pointer events map.
-pub fn vnc_client_messages(data: &[u8]) {
-    #[cfg(feature = "vnc")]
-    {
-        use crate::vnc::FromApp;
-        let rt = tokio::runtime::Builder::new_current_thread().build().expect("runtime");
-        rt.block_on(async {
-            let mut r = data;
-            for _ in 0..256 {
-                match crate::vnc::read_message(&mut r).await {
-                    Ok(Some(FromApp::PixelFormat(pf))) => crate::vnc::fuzz_pixel_format(&pf),
-                    Ok(Some(FromApp::Key { keysym, .. })) => {
-                        let _ = crate::vnc::keysym_to_code(keysym);
-                    }
-                    Ok(Some(_)) => {}
-                    Ok(None) | Err(_) => break,
-                }
-            }
-        });
-    }
-    #[cfg(not(feature = "vnc"))]
-    let _ = data;
-}
-
 /// RTSP (D43): requests and interleaved packets as a client sends them, split
 /// anywhere; then the headers TapKVM reads from them.
 pub fn rtsp_request_and_interleaved(data: &[u8]) {
@@ -81,30 +56,6 @@ pub fn rtsp_request_and_interleaved(data: &[u8]) {
     if ok_split && ok_whole {
         assert_eq!(seen_split, seen_whole, "split at {step}");
     }
-}
-
-/// Remote Desktop (D65): fast-path input as the app sends it, decoded by
-/// IronRDP, then TapKVM's mapping of keys and pointer positions.
-pub fn rdp_input(data: &[u8]) {
-    #[cfg(feature = "rdp")]
-    {
-        use ironrdp_pdu::input::fast_path::{FastPathInput, FastPathInputEvent, KeyboardFlags};
-        let Ok(input) = ironrdp_pdu::decode::<FastPathInput>(data) else { return };
-        for e in input.input_events() {
-            match e {
-                FastPathInputEvent::KeyboardEvent(f, code) => {
-                    let _ = crate::rdp::scancode_to_code(*code, f.contains(KeyboardFlags::EXTENDED));
-                }
-                FastPathInputEvent::MouseEvent(m) => {
-                    let (x, y) = crate::rdp::normalise(m.x_position, m.y_position, 1280, 1024);
-                    assert!((0.0..=1.0).contains(&x) && (0.0..=1.0).contains(&y), "{x} {y}");
-                }
-                _ => {}
-            }
-        }
-    }
-    #[cfg(not(feature = "rdp"))]
-    let _ = data;
 }
 
 /// Encrypted backups (D107): the header, and decryption with keys that don't
@@ -196,28 +147,10 @@ mod tests {
     }
 
     #[test]
-    fn vnc_messages_never_panic() {
-        let pf = [0u8, 0, 0, 0, 32, 24, 0, 1, 0, 255, 0, 255, 0, 255, 16, 8, 0, 0, 0, 0];
-        let enc = [2u8, 0, 0, 2, 0, 0, 0, 16, 0, 0, 0, 0];
-        let ptr = [5u8, 1, 0, 10, 0, 20];
-        let cut = [6u8, 0, 0, 0, 0xff, 0xff, 0xff, 0xff];
-        let zero_max = [0u8, 0, 0, 0, 32, 24, 0, 1, 0, 0, 0, 0, 0, 0, 40, 8, 0, 0, 0, 0];
-        run(&[&pf, &enc, &ptr, &cut, &zero_max], 4000, vnc_client_messages);
-    }
-
-    #[test]
     fn rtsp_input_never_panics_and_ignores_splits() {
         let req: &[u8] = b"\x05OPTIONS rtsp://h/stream RTSP/1.0\r\nCSeq: 1\r\n\r\n$\x01\x00\x04abcdSETUP rtsp://h/stream/trackID=0 RTSP/1.0\r\nCSeq: 2\r\nTransport: RTP/AVP/TCP;unicast;interleaved=0-1\r\nAuthorization: Digest username=\"a\", nonce=\"ffffffffffffffffffffffffffffffffffff\", response=\"x\"\r\nContent-Length: 3\r\n\r\nxyz";
         let big_len: &[u8] = b"\x00DESCRIBE x RTSP/1.0\r\nContent-Length: 99999999999999999999\r\n\r\n";
         run(&[req, big_len, b"\x02$\xff\xff\xff"], 4000, rtsp_request_and_interleaved);
-    }
-
-    #[test]
-    fn rdp_input_never_panics() {
-        // Fast-path input: header (1 event), then a scancode and a mouse move.
-        let key: &[u8] = &[0x04, 0x06, 0x00, 0x1e, 0x00];
-        let mouse: &[u8] = &[0x04, 0x09, 0x20, 0x00, 0x08, 0xff, 0xff, 0xff, 0xff];
-        run(&[key, mouse], 4000, rdp_input);
     }
 
     #[test]

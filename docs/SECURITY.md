@@ -16,8 +16,8 @@ everything here. The setting names are those of `tapkvm-server admin config`.
 | Sessions | 12 hours at most, signed out after 30 minutes idle, elevated mode 20 minutes (`session.*`). Every serious change needs elevation |
 | Second factor | Available to every account that can open the admin page. `auth.require_totp` makes it a must for accounts that can elevate (off by default so the first sign-in works) |
 | Secrets at rest | A device key encrypts authenticator secrets and other credentials in the database (bound to a TPM when one is present, D135). Backups are encrypted (D107) |
-| Off until turned on | Remote keyboard/mouse (`kvm.enabled`), serial console, web terminal, Remote Desktop, VNC, Home Assistant camera and MQTT, remote access through the tunnel (`tunnel.enabled`), unencrypted LAN video (`stream.plain_lan`, which also fails a security check) |
-| Network reach | Remote Desktop, VNC and the RTSP camera answer only home-network and VPN addresses (D43). Refusals are logged once per address and window (D142). A refused RDP or VNC address on the internet also counts toward the sign-in limit of its address (IPv6: of its /64) |
+| Off until turned on | Remote keyboard/mouse (`kvm.enabled`), serial console, web terminal, Home Assistant camera and MQTT, remote access through the tunnel (`tunnel.enabled`), unencrypted LAN video (`stream.plain_lan`, which also fails a security check) |
+| Network reach | The RTSP camera answers only home-network and VPN addresses (D43) |
 | Outgoing connections | Time servers (D40), the package sources of the system (a daily check) and the update check of a build that names its repository (D138). Alerts, log forwarding, Home Assistant and remote access connect only when set up |
 | Updates | Only packages signed with a trusted key. On .deb/.rpm installs, the admin page refuses its own updates (D134) |
 | Audit trail | On for everything serious, hash-chained, kept a year (D33) |
@@ -80,7 +80,7 @@ The code handles the conflicts between them:
   - app device tokens: 90 days by default (adjustable 1–365 days, Settings → Security → Sign-in sessions → *App sign-ins last*, D115). They are revocable per device.
   - web sessions live only in RAM.
 - **Pairing codes:** 6 digits, 10 minutes, single use, in RAM only. After 50 wrong codes in 10 minutes from all addresses together, every open code is cancelled. Wrong codes through the tunnel do not count here (they have their own limit). The open codes of an account end when its password or access changes (D175). A code for someone else who can use the admin page needs `users.manage` and elevation.
-- **Permissions (D49):** 27 permissions in 8 built-in groups (Viewer, Operator, Auditor, Security officer, User manager, System administrator, Remote desktop user, Administrator) plus custom ones. TapKVM reads them on every request, so changes apply at once. **App tokens can only watch** (and use remote control with `kvm.control`). The admin API needs a signed-in web session. Live video, the browser preview, remote control and the live log check the sign-in again every 5–10 s. They end when the sign-in ends or the permission is removed.
+- **Permissions (D49):** 25 permissions in 8 built-in groups (Viewer, Operator, Auditor, Security officer, User manager, System administrator, App operator, Administrator) plus custom ones. TapKVM reads them on every request, so changes apply at once. **App tokens can only watch** (and use remote control with `kvm.control`). The admin API needs a signed-in web session. Live video, the browser preview, remote control and the live log check the sign-in again every 5–10 s. They end when the sign-in ends or the permission is removed.
 - **Break-glass sign-in codes (D50):** development builds only (`--features login-code`), root-only, single use, 10 minutes, audited. Production builds do not contain the endpoint.
 - **Session review (G4):** Settings → Security → *Signed-in sessions* lists web sessions (IP, browser, idle time) and app sign-ins. You can sign out any one, or "everywhere else". To sign out another user who can manage users, you need elevation. A signed-out app is disconnected immediately. Session IDs shown are hash prefixes, and tokens are never exposed.
 - **Clock (G2):** TOTP, certificate validity and audit times need a correct clock. The dashboard warns while the kernel says NTP is not synchronised or the time is implausible. TOTP errors mention it.
@@ -214,10 +214,8 @@ The desktop client can also get a build from the box that it already pins, with 
   - Every serious action answers `totp_enrol_required`, also for a session elevated before the rule was turned on. Turning an authenticator off is refused.
   - Nobody is locked out: setting one up stays possible, recovery codes work, and root can reset (`admin totp reset`).
   - **Every other way in follows the same rule (D137):**
-    - Remote Desktop and VNC refuse such an account at sign-in (`rdp.login`/`vnc.login` "refused: authenticator required").
     - The sign-in and pairing of the app refuse to issue it a device token (`totp_enrol_required`, audited as `login.device`/`pair`).
     - A viewer connection already open loses remote control within 5 s after the rule is turned on (it can still watch).
-    - An open Remote Desktop or VNC session ends at its next check.
   - Not affected:
     - accounts that can only watch (they hold no permission that needs elevation)
     - the root console (`tapkvm-server admin …` is root on the device)
@@ -312,30 +310,6 @@ Off by default. When an admin turns it on, apps on the local network receive vid
 
 Anyone on the network can forge a message on this link. Thus the app does not believe a refusal or a disconnect there and connects again over TLS. When an admin disconnects such a viewer, the server repeats the disconnect once over TLS (within 10 s).
 
-## Remote Desktop (D65)
-
-Off by default. Turning it on needs `security.manage` and elevation and is audited. TLS only (same certificate and cipher order as the admin page).
-
-Sign-in uses the rules of the admin page: per-address and per-user rate limits, the same password check, and the authenticator code. The code is typed after the password, for accounts that have one, so RDP is not a way around MFA. Access needs the `rdp.connect` permission, and control also needs `kvm.control`. TapKVM checks again every 5 s, and the session also ends at `session.max_hours`. Every sign-in, refusal and end is audited (`rdp.login`, `rdp.end`).
-
-It listens on `server.bind` and answers **home-network and VPN addresses only** (same rule as RTSP). Thus a mistaken port forward does not expose it. A connection that has not signed in within 30 s is dropped and counted as a failed attempt. There is one RDP slot, and nobody can hold it without signing in. Every rejected sign-in takes the same slow password check, so timing does not show which accounts have an authenticator. RDP-only accounts cannot open the admin page.
-
-Clients warn "no NLA": NLA would need Windows-style CredSSP. TLS mode with TapKVM's own checks was chosen instead.
-
-**Apps without H.264 (D127):** a Remote Desktop app may never turn on H.264 graphics, or stop acknowledging the H.264 picture for 3 s. Then that connection gets still pictures instead. The box decodes each keyframe and sends it through the classic bitmap path. The switch is logged and audited (`rdp.stills`). Sign-in, permissions and limits are unchanged.
-
-## VNC (D128)
-
-Off by default. Turning it on needs `security.manage` and elevation and is audited (`vnc.settings`). The only security type offered is **VeNCrypt X509Plain**. It uses TLS first, with the same certificate and cipher order as the admin page. Then it uses a TapKVM username and password inside it.
-
-**The classic VNC password and unencrypted sessions are not offered at all**. One shared password of at most 8 characters under a broken cipher is not a sign-in that TapKVM accepts. Apps that only know it cannot connect.
-
-Sign-in uses the rules of the admin page, exactly as Remote Desktop does. These are per-address and per-user rate limits, the slow password check on every rejection, and the authenticator code typed after the password. Access needs `vnc.connect`, and control also needs `kvm.control`. TapKVM checks again every 5 s, and the session ends at `session.max_hours`. Sign-ins, refusals and ends are audited (`vnc.login`, `vnc.end`).
-
-Home-network and VPN addresses only, and at most 3 connections (2 for each address). A connection that has not signed in within 30 s is dropped and counted as a failed attempt. Clipboard text from the app is read and discarded. An app that lists the Open H.264 encoding gets the stream of the encoder unchanged. Any other app gets still pictures (keyframes decoded on the box, changed tiles only).
-
-**No signal (D129):** while the source sends nothing, Remote Desktop and VNC sessions are shown a fixed notice picture made on the box. It carries no data from the device.
-
 ## Web terminal (D66)
 
 Off by default. First, root must allow it on the device: `sudo tapkvm-server admin terminal allow` (D113). Then turning it on needs `security.manage` and elevation and is audited. On the CLI, `terminal.enabled` is root-only.
@@ -405,7 +379,6 @@ Every check is mapped to SOC 2 Trust Services Criteria and says what was found a
 - scheduled backups and whether the last one worked
 - database saves
 - Wi-Fi radio
-- **Remote Desktop or VNC on**
 - **web terminal on, and as whom**
 - **unencrypted links (MQTT, syslog, network shares)**
 - **session, idle and elevation limits at their maximum**
@@ -434,17 +407,16 @@ unless it is listed in `deny.toml` with a reason and a review date. Accepting
 one is a decision made by the owner, recorded here and in the commit that
 adds it.
 
-**Current exceptions: none.** The two accepted on 2026-12-11 were removed in 1.0.15. They were RUSTSEC-2023-0071 (the Marvin timing attack in `rsa` 0.10.0-rc) and RUSTSEC-2026-0620 (the AVX-512 backend of `curve25519-dalek` 5.0.0-rc), both only through the RDP server's ironrdp → picky. Now `sspi` 0.24 and picky 7.0.0-rc.31 use `rsa` 0.10.0 and `curve25519-dalek` 5.1.0, the fixed releases. The vendored `ironrdp-connector` and `ironrdp-acceptor` were adapted (third_party/README.md), and `ssh-key` 0.7 no longer locks `rsa` 0.9. `cargo deny` passes with no exception.
+**Current exceptions: none.** The two accepted on 2026-12-11 were removed in 1.0.15. They were RUSTSEC-2023-0071 (the Marvin timing attack in `rsa` 0.10.0-rc) and RUSTSEC-2026-0620 (the AVX-512 backend of `curve25519-dalek` 5.0.0-rc). Both came only through the Remote Desktop server, which was removed in 1.3.0 (D186). `cargo deny` passes with no exception.
 
 ## Known limitations
 - **Update signing key:** whoever holds the private key (`~/.config/tapkvm/release-key.pk8` on the machine that makes releases) can make packages every device accepts. Keep it offline and backed up. Changing it means shipping the new public key in a package signed with the old one.
 - **The root helper's sandbox is thin (D87, D135):** `tapkvm-netd` runs as root with only the systemd restrictions that none of its jobs needs. These are personality, realtime, cgroups, socket families, obsolete system calls and a few unused capabilities (`systemd-analyze security` 9.6 → 9.0 on the Pi Zero W). Its jobs write `/etc`, `/boot` and `/usr`, reload drivers, set the clock and mount disks. The root shell of the web terminal is its child and inherits every restriction. Thus the stronger switches stay off, and the unit file lists each one and why.
 - **Backups (D107, D133):** every backup is a `.tapkvmbak` file encrypted with AES-256-GCM (1 MiB authenticated chunks). Its data key is wrapped by the key of this device and, after it is set, by the recovery passphrase. Restore accepts only these files. Without a recovery passphrase, a backup opens only on the device that made it (a security check says so). Keep the passphrase somewhere safe, apart from the backups.
 - **Old images, `preflight --fix` only (D87):** package lists past their validity date are accepted (signatures still checked). A clock that is years off is first set from a plain-HTTP time. Someone on the network path during that install could serve old but genuinely signed lists.
-- **Holding sign-in slots (D87):** one address can occupy Remote Desktop's single pre-sign-in slot, and a few addresses the camera stream's. Both are off by default and local-network only.
+- **Holding sign-in slots (D87):** a few addresses can occupy the slots of the camera stream. It is off by default and local-network only.
 - **Test client command line (D87, D144):** the client people use has no command line since 1.0.15: the password is typed in its window only. The never-released `tapkvm-test-client add --password` (tests only) is visible to other accounts on that computer while it runs.
 - **Hotspot password in the process list:** the same as the next item, when the setup hotspot is created or its password is changed.
-- **RDP without NLA (D65):** TapKVM checks the password itself inside TLS, and clients show a warning. Local and VPN addresses only.
 - **Plain-text integrations on the LAN:** RTSP (Digest sign-in, unencrypted video), MQTT, remote syslog, and the optional unencrypted video port (D62). Each is off by default.
 - **File manager and the audit data (D81):** the file manager cannot reach TapKVM's own data. Thus file management does not give access to password hashes, authenticator secrets or the audit database. Not covered: the web terminal, which is a real shell with its own permission and its own failed security check while it can become root.
 - **File manager and links swapped in a race (D137):** the file manager checks a path (links followed) against TapKVM's own data. Then it acts on the path by name. Someone with a shell on the device could replace a file with a link to TapKVM's data. The file must be in a folder that they can write to (such as `/tmp`). The swap must occur between the check and an admin's download or move. This needs local shell access, exact timing and an admin who acts on that file at that moment. An admin can make a backup of the data anyway. Backups in the backup list are opened without following links (D137).
