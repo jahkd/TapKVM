@@ -18,6 +18,7 @@ use anyhow::{Context, Result, anyhow, bail, ensure};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+use tapkvm_pkg::release::Part;
 
 include!(concat!(env!("OUT_DIR"), "/release_keys.rs"));
 
@@ -120,7 +121,7 @@ fn package_asset(manager: &str, arch: &str, version: &str) -> Option<String> {
 /// release's own download URLs count (as on the box, `update_github.rs`).
 pub fn pick(release: &Value, repo: &str, running: &str, platform: &str, arch: &str, manager: Option<&'static str>) -> Option<Offer> {
     let tag = release["tag_name"].as_str()?;
-    let version = tag.strip_prefix('v').unwrap_or(tag);
+    let version = tapkvm_pkg::release::tag_version(tag, Part::Client)?;
     if crate::update::Version::parse(version).is_none() || !crate::update::is_newer(version, running) {
         return None;
     }
@@ -228,27 +229,48 @@ fn client() -> Result<reqwest::Client> {
         .build()?)
 }
 
+/// Is the file there? 404 is "no" (a draft, or a tag without a release); any
+/// other status that is not success is a failed request.
+fn found(url: &str, status: u16) -> Result<bool, String> {
+    match status {
+        200..=299 => Ok(true),
+        404 => Ok(false),
+        403 | 429 => Err(format!("GitHub refuses the request ({status}), possibly its limit of requests per hour: try again later")),
+        _ => Err(format!("{url}: {status}")),
+    }
+}
+
 async fn get(c: &reqwest::Client, url: &str, max: u64) -> Result<Vec<u8>> {
+    get_if_there(c, url, max).await?.ok_or_else(|| anyhow!("{url}: not found (404)"))
+}
+
+/// `None` for 404.
+async fn get_if_there(c: &reqwest::Client, url: &str, max: u64) -> Result<Option<Vec<u8>>> {
     let mut r = c.get(url).send().await?;
-    ensure!(r.status().is_success(), "{url}: {}", r.status());
+    if !found(url, r.status().as_u16()).map_err(|e| anyhow!(e))? {
+        return Ok(None);
+    }
     let mut out = Vec::new();
     while let Some(chunk) = r.chunk().await? {
         out.extend_from_slice(&chunk);
         ensure!(out.len() as u64 <= max, "{url} is larger than {max} bytes");
     }
-    Ok(out)
+    Ok(Some(out))
 }
 
-/// Ask GitHub what its newest release offers this copy.
+/// Ask GitHub what its newest client release offers this copy (D179: a tag
+/// `client-v…`, or a joint release `v…`).
 pub async fn check(repo: &str, exe: &Path) -> Result<Option<Offer>> {
     ensure!(valid_repo(repo), "the GitHub repository must look like owner/name");
     let platform = crate::update::platform_key().ok_or_else(crate::update::no_builds)?;
     let arch = crate::update::arch_of_target(env!("TAPKVM_BUILD_TARGET"));
     let c = client()?;
-    let body = get(&c, &format!("https://api.github.com/repos/{repo}/releases/latest"), 4 << 20)
-        .await
-        .map_err(|e| anyhow!("{e:#}: is the repository public, and does it have a release?"))?;
-    let release: Value = serde_json::from_slice(&body).context("GitHub's answer was not JSON")?;
+    let get = |url: String| {
+        let c = &c;
+        async move { get_if_there(c, &url, 4 << 20).await.map_err(|e| format!("{e:#}")) }
+    };
+    let release =
+        tapkvm_pkg::release::newest_release(repo, Part::Client, crate::update::CURRENT_VERSION, get).await.map_err(|e| anyhow!(e))?;
     let manager = crate::update::package_manager_of(exe, Path::new("/"));
     Ok(pick(&release, repo, crate::update::CURRENT_VERSION, &platform, arch, manager))
 }
@@ -323,6 +345,32 @@ mod tests {
             assert!(!valid_repo(bad), "{bad}");
         }
         assert!(!trusted().is_empty(), "the release key is built in (deploy/update-keys)");
+    }
+
+    /// D179: the clients' own releases have the tag `client-v<version>`; a
+    /// server release is nothing for a client, a joint one still is.
+    #[test]
+    fn a_client_release_is_offered_and_a_server_release_is_not() {
+        let names = |v: &str| [format!("tapkvm-client-{v}-linux-aarch64.tar.gz"), "SHA256SUMS".into(), "SHA256SUMS.sig".into()];
+        let of = |tag: &str, v: &str| {
+            let n = names(v);
+            pick(&release(tag, &n.each_ref().map(String::as_str)), "o/tapkvm", "1.2.0", "linux-aarch64", "aarch64", None)
+        };
+        let o = of("client-v1.4.0", "1.4.0").expect("an offer");
+        assert_eq!((o.version.as_str(), o.tag.as_str()), ("1.4.0", "client-v1.4.0"));
+        assert_eq!(o.url(), "https://github.com/o/tapkvm/releases/download/client-v1.4.0/tapkvm-client-1.4.0-linux-aarch64.tar.gz");
+        assert_eq!(of("server-v1.9.0", "1.9.0"), None);
+        assert_eq!(of("v1.3.0", "1.3.0").expect("a joint release").version, "1.3.0");
+    }
+
+    /// GitHub's request limit is a failed check, never "nothing newer".
+    #[test]
+    fn a_missing_release_is_not_a_failed_request() {
+        assert_eq!(found("u", 200), Ok(true));
+        assert_eq!(found("u", 404), Ok(false));
+        for bad in [403, 429, 500] {
+            assert!(found("u", bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

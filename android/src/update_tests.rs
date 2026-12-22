@@ -41,6 +41,29 @@ fn nothing_is_offered_that_is_not_newer_signed_and_from_this_repository() {
     assert!(pick(&json!({"message": "Not Found"}), REPO, "1.1.7", false).is_none());
 }
 
+/// D179: the clients' own releases have the tag `client-v<version>`; a server
+/// release is nothing for the app, a joint one still is.
+#[test]
+fn a_client_release_is_offered_and_a_server_release_is_not() {
+    let of =
+        |tag: &str, v: &str| pick(&release(tag, &[&format!("tapkvm-android-{v}.apk"), LISTS[0], LISTS[1]], REPO), REPO, "1.2.0", false);
+    let o = of("client-v1.4.0", "1.4.0").expect("an offer");
+    assert_eq!((o.version.as_str(), o.tag.as_str()), ("1.4.0", "client-v1.4.0"));
+    assert_eq!(o.url(), "https://github.com/jahkd/TapKVM/releases/download/client-v1.4.0/tapkvm-android-1.4.0.apk");
+    assert_eq!(of("server-v1.9.0", "1.9.0"), None);
+    assert_eq!(of("v1.3.0", "1.3.0").expect("a joint release").version, "1.3.0");
+}
+
+/// GitHub's request limit is a failed check, never "up to date".
+#[test]
+fn a_missing_release_is_not_a_failed_request() {
+    assert_eq!(found(200), Ok(true));
+    assert_eq!(found(404), Ok(false));
+    for bad in [403, 429, 500] {
+        assert!(found(bad).is_err(), "{bad}");
+    }
+}
+
 #[test]
 fn versions_compare_as_numbers() {
     assert!(newer("1.1.10", "1.1.9"));

@@ -8,6 +8,7 @@
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+use tapkvm_pkg::release::Part;
 
 include!(concat!(env!("OUT_DIR"), "/release_keys.rs"));
 
@@ -68,7 +69,7 @@ pub fn newer(candidate: &str, current: &str) -> bool {
 /// Only this release's own download URLs count.
 pub fn pick(release: &Value, repo: &str, running: &str, dev: bool) -> Option<Offer> {
     let tag = release["tag_name"].as_str()?;
-    let version = tag.strip_prefix('v').unwrap_or(tag);
+    let version = tapkvm_pkg::release::tag_version(tag, Part::Client)?;
     if !newer(version, running) {
         return None;
     }
@@ -112,10 +113,26 @@ fn github() -> Result<reqwest::Client, String> {
         .map_err(|e| e.to_string())
 }
 
+/// Is the file there? 404 is "no" (a draft, or a tag without a release); any
+/// other status that is not success is a failed request.
+fn found(status: u16) -> Result<bool, String> {
+    match status {
+        200..=299 => Ok(true),
+        404 => Ok(false),
+        403 | 429 => Err(format!("GitHub refuses the request ({status}). Try again later.")),
+        _ => Err(format!("GitHub answers {status}.")),
+    }
+}
+
 async fn get(c: &reqwest::Client, url: &str, max: usize) -> Result<Vec<u8>, String> {
+    get_if_there(c, url, max).await?.ok_or_else(|| "GitHub answers 404.".to_string())
+}
+
+/// `None` for 404.
+async fn get_if_there(c: &reqwest::Client, url: &str, max: usize) -> Result<Option<Vec<u8>>, String> {
     let mut r = c.get(url).send().await.map_err(|e| format!("GitHub does not answer: {e}"))?;
-    if !r.status().is_success() {
-        return Err(format!("GitHub answers {}.", r.status().as_u16()));
+    if !found(r.status().as_u16())? {
+        return Ok(None);
     }
     if r.content_length().is_some_and(|n| n > max as u64) {
         return Err("The file is too large.".into());
@@ -127,15 +144,18 @@ async fn get(c: &reqwest::Client, url: &str, max: usize) -> Result<Vec<u8>, Stri
         }
         out.extend_from_slice(&chunk);
     }
-    Ok(out)
+    Ok(Some(out))
 }
 
-/// Ask GitHub for the newest release (network): an offer, or `None` when this app is current.
+/// Ask GitHub for the newest client release (network; D179: a tag `client-v…`, or a joint release `v…`): an offer, or `None` when this app is current.
 pub fn find(repo: &str, running: &str, dev: bool) -> Result<Option<Offer>, String> {
     crate::live::block_on(async {
         let c = github()?;
-        let body = get(&c, &format!("https://api.github.com/repos/{repo}/releases/latest"), MAX_LIST).await?;
-        let v: Value = serde_json::from_slice(&body).map_err(|_| "GitHub's answer is not readable.".to_string())?;
+        let get = |url: String| {
+            let c = &c;
+            async move { get_if_there(c, &url, MAX_LIST).await }
+        };
+        let v = tapkvm_pkg::release::newest_release(repo, Part::Client, running, get).await?;
         Ok(pick(&v, repo, running, dev))
     })
 }
