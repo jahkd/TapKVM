@@ -51,6 +51,120 @@ pub fn release_download_name<'a>(url: &'a str, repo: &str, tag: &str) -> Option<
     (!name.is_empty() && !name.contains(['/', '?', '#', '%'])).then_some(name)
 }
 
+/// The server and the clients (desktop and Android) have their own releases
+/// (D179): tags `server-v1.4.0` and `client-v1.4.0`. A tag up to `v1.3.0` is a
+/// joint release of both.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Part {
+    Server,
+    Client,
+}
+
+impl Part {
+    pub fn prefix(self) -> &'static str {
+        match self {
+            Part::Server => "server-v",
+            Part::Client => "client-v",
+        }
+    }
+}
+
+/// `x.y.z`, digits only.
+fn numbers(v: &str) -> Option<[u64; 3]> {
+    let mut it = v.split('.').map(|p| p.bytes().all(|b| b.is_ascii_digit()).then(|| p.parse().ok()).flatten());
+    let n = [it.next()??, it.next()??, it.next()??];
+    it.next().is_none().then_some(n)
+}
+
+/// The version in a release tag of `part`: its own (`server-v1.4.0`) or a joint
+/// one (`v1.3.0`). `None`: the other part's tag, a pre-release, or no version.
+pub fn tag_version(tag: &str, part: Part) -> Option<&str> {
+    tag.strip_prefix(part.prefix()).or_else(|| tag.strip_prefix('v')).filter(|v| numbers(v).is_some())
+}
+
+/// How many tags are looked at: the newest can be a draft's, or have no release.
+const CANDIDATES: usize = 5;
+
+/// The highest release tags of `part` in GitHub's answer for
+/// `git/matching-refs/tags/<prefix>`, highest first.
+pub fn candidates(refs: &serde_json::Value, part: Part) -> Vec<String> {
+    let mut found: Vec<([u64; 3], &str)> = refs
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|r| {
+            let tag = r["ref"].as_str()?.strip_prefix("refs/tags/")?;
+            Some((numbers(tag.strip_prefix(part.prefix())?)?, tag))
+        })
+        .collect();
+    found.sort_by_key(|(n, _)| std::cmp::Reverse(*n));
+    found.into_iter().take(CANDIDATES).map(|(_, t)| t.to_string()).collect()
+}
+
+/// Is release version `n` newer than the `running` program?
+fn newer_than(n: Option<[u64; 3]>, running: &str) -> bool {
+    let core = running.split(['-', '+']).next().and_then(numbers);
+    // A pre-release (1.4.0-rc.1) is older than its release.
+    n.is_some() && (n > core || (n == core && running.contains('-')))
+}
+
+/// GitHub's JSON for the newest release of `part` in `repo`, for a program that
+/// runs `running`. `get` fetches a URL: `Ok(None)` for 404, `Err` for every
+/// other failure.
+///
+/// The tags of the part come first: their list is short, also for a Pi Zero.
+/// A list of the releases has every file of each (77 kB a release). "Latest",
+/// which stays on the last joint release, is asked when the part has nothing
+/// newer or cannot be read. A later joint release thus still reaches every
+/// program.
+pub async fn newest_release<F>(repo: &str, part: Part, running: &str, get: impl Fn(String) -> F) -> Result<serde_json::Value>
+where
+    F: Future<Output = Result<Option<Vec<u8>>>>,
+{
+    let api = format!("https://api.github.com/repos/{repo}");
+    let version = |r: &serde_json::Value| r["tag_name"].as_str().and_then(|t| tag_version(t, part)).and_then(numbers);
+    let own = newest_of_part(&api, part, &get).await;
+    if let Ok(Some(r)) = &own
+        && newer_than(version(r), running)
+    {
+        return own.map(Option::unwrap_or_default);
+    }
+    let latest = match get(format!("{api}/releases/latest")).await {
+        Ok(b) => b.map(|b| json_of(&b)).transpose(),
+        Err(e) => Err(e),
+    };
+    match (own, latest) {
+        // The part's own failure is the one to tell, unless "Latest" is an update.
+        (Err(_), Ok(Some(l))) if newer_than(version(&l), running) => Ok(l),
+        (Err(e), _) | (_, Err(e)) => Err(e),
+        (Ok(Some(o)), Ok(l)) => Ok(l.filter(|l| version(l) > version(&o)).unwrap_or(o)),
+        (Ok(None), Ok(Some(l))) => Ok(l),
+        (Ok(None), Ok(None)) => Err(format!("{repo} has no release, or it is not public")),
+    }
+}
+
+fn json_of(body: &[u8]) -> Result<serde_json::Value> {
+    serde_json::from_slice(body).map_err(|_| "GitHub's answer was not JSON".to_string())
+}
+
+/// The newest published release with a tag of `part`'s own, if there is one.
+async fn newest_of_part<F>(api: &str, part: Part, get: &impl Fn(String) -> F) -> Result<Option<serde_json::Value>>
+where
+    F: Future<Output = Result<Option<Vec<u8>>>>,
+{
+    let Some(refs) = get(format!("{api}/git/matching-refs/tags/{}", part.prefix())).await? else { return Ok(None) };
+    for tag in candidates(&json_of(&refs)?, part) {
+        // 404: a draft, or a tag whose build was given up.
+        let Some(body) = get(format!("{api}/releases/tags/{tag}")).await? else { continue };
+        let r = json_of(&body)?;
+        ensure!(r["tag_name"].as_str() == Some(tag.as_str()), "GitHub's answer for {tag} is of another release");
+        if r["prerelease"].as_bool() != Some(true) && r["draft"].as_bool() != Some(true) {
+            return Ok(Some(r));
+        }
+    }
+    Ok(None)
+}
+
 /// `SHA256SUMS` lines (`<hex>  <name>`) by file name.
 pub fn parse_sums(text: &str) -> HashMap<String, String> {
     text.lines()
@@ -315,3 +429,7 @@ mod tests {
         assert_eq!(m.len(), 2);
     }
 }
+
+#[cfg(test)]
+#[path = "release_lookup_tests.rs"]
+mod lookup_tests;
