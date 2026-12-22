@@ -29,6 +29,7 @@
 
 use crate::app::App;
 use crate::perm::Perm;
+use crate::ws_send::SEND_LIMIT;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -809,6 +810,22 @@ fn spawn_decoder(latest: tokio::sync::watch::Sender<Option<Arc<Picture>>>) -> st
     tx
 }
 
+/// Why a session ends when the app takes nothing more.
+const STALLED: &str = "the app stopped taking the picture";
+
+/// Send a message to the app. The limit is for each part of it, so a large
+/// picture may take its time on a slow link, but an app that takes nothing ends.
+async fn send<W: AsyncWrite + Unpin>(wr: &mut W, msg: &[u8], limit: Duration) -> Result<(), &'static str> {
+    for part in msg.chunks(16 * 1024) {
+        match tokio::time::timeout(limit, wr.write_all(part)).await {
+            Ok(Ok(())) => {}
+            Ok(Err(_)) => return Err("closed"),
+            Err(_) => return Err(STALLED),
+        }
+    }
+    Ok(())
+}
+
 /// After sign-in: the picture out, keyboard and mouse in. Returns why it ended.
 pub(crate) async fn session<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(app: &Arc<App>, stream: S, who: &Who) -> String {
     let (mut rd, mut wr) = tokio::io::split(stream);
@@ -942,8 +959,8 @@ pub(crate) async fn session<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
                         break "the picture changed size. Connect again".to_string();
                     }
                     (w, h) = (cfg.width as u16, cfg.height as u16);
-                    if wr.write_all(&resize_update(w, h)).await.is_err() {
-                        break "closed".to_string();
+                    if let Err(why) = send(&mut wr, &resize_update(w, h), SEND_LIMIT).await {
+                        break why.to_string();
                     }
                     (full, need_key, reset, shown) = (true, true, true, None);
                 }
@@ -961,8 +978,8 @@ pub(crate) async fn session<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
                 }
                 let Ok((_, data)) = tapkvm_proto::FrameHeader::decode(&m.msg) else { continue };
                 let msg = h264_update(w, h, data, reset);
-                if wr.write_all(&msg).await.is_err() {
-                    break "closed".to_string();
+                if let Err(why) = send(&mut wr, &msg, SEND_LIMIT).await {
+                    break why.to_string();
                 }
                 viewer.bytes_sent.fetch_add(msg.len() as u64, Ordering::Relaxed);
                 (wanted, need_key, reset, full) = (false, false, false, false);
@@ -1005,8 +1022,8 @@ pub(crate) async fn session<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
                 continue;
             }
             let msg = stills.update(&pic, &rects, &pf, has(ENC_ZRLE));
-            if wr.write_all(&msg).await.is_err() {
-                break "closed".to_string();
+            if let Err(why) = send(&mut wr, &msg, SEND_LIMIT).await {
+                break why.to_string();
             }
             viewer.bytes_sent.fetch_add(msg.len() as u64, Ordering::Relaxed);
             shown = Some(pic);
@@ -1016,13 +1033,37 @@ pub(crate) async fn session<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     reader.abort();
     app.kvm.release(app, Some(viewer.id), "VNC session ended");
     app.hub.unregister(viewer.id);
-    let _ = wr.shutdown().await;
+    let _ = tokio::time::timeout(Duration::from_secs(2), wr.shutdown()).await;
     end
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A slow app gets the whole picture, however long it takes. One that takes
+    /// nothing for the limit does not hold the session.
+    #[tokio::test]
+    async fn a_slow_app_is_not_a_stalled_one() {
+        let limit = Duration::from_millis(500);
+        let (mut app, mut ours) = tokio::io::duplex(1024);
+        let msg = vec![7u8; 128 * 1024];
+        let read = async {
+            let mut part = vec![0u8; 16 * 1024];
+            for _ in 0..8 {
+                tokio::time::sleep(limit / 5).await;
+                app.read_exact(&mut part).await.unwrap();
+            }
+            app
+        };
+        let started = Instant::now();
+        let (sent, app) = tokio::join!(send(&mut ours, &msg, limit), read);
+        assert_eq!(sent, Ok(()));
+        assert!(started.elapsed() > limit, "longer than the limit in total");
+        assert_eq!(send(&mut ours, &msg, limit).await, Err(STALLED));
+        drop(app);
+        assert_eq!(send(&mut ours, &msg, limit).await, Err("closed"));
+    }
 
     #[test]
     fn keys_from_a_vnc_app() {

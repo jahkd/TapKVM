@@ -24,7 +24,8 @@ Pi Zero W box:
 - **Add a box by address:** the first contact is over TLS. The app shows the
   fingerprint of the certificate, compares it with what the box reports
   (`/api/info`), and pins it on Accept. If the two are different, Accept is
-  off.
+  off. The first contact goes only to private addresses, as on the desktop
+  ([CLIENT.md](CLIENT.md#first-contact-private-addresses-only)).
 - **Sign-in** as an app (`POST /api/login`, `platform: "android"`). The app
   does not keep the password, and it never logs the device token.
 - **Boxes are kept (D162):** the app keeps the same fields that the desktop
@@ -54,10 +55,14 @@ Pi Zero W box:
   again immediately.
 - **Status on the list:** the engine checks each saved box every 20 s while
   the list shows. It tries the address with the pinned certificate, then the
-  tunnel. A coloured dot and a word show the result.
+  tunnel. Each check makes a new connection through the tunnel. A coloured dot
+  and a word show the result.
+- **Sign in again:** if a box refuses the saved sign-in, open the menu of its
+  card and select *Sign in again*. The certificate and the name stay.
 - **Remote access (D159):** on the network of the box, the stream asks the box
   for its tunnel and saves it with the box. After that, the app can reach the
-  box from other places. You can also type the tunnel in under *Edit* on the
+  box from other places. If the box says that it has no tunnel, the app
+  removes the saved one. You can also type the tunnel in under *Edit* on the
   menu of the box card. The app does not show it again after you save it. The
   tunnel is optional: a box without one works on this network as before.
 - **Over the internet (D159):** pairing takes the tunnel hostname of the box
@@ -85,8 +90,8 @@ Pi Zero W box:
   button. When you leave a box, the app gives back control and stops the
   stream. When a stream stops by itself, the app also gives back control.
 - **Typing (D162, D166, D177):** the keyboard button opens a bar with special
-  keys (Esc, Tab, arrows, Del) and sticky Ctrl, Alt, Shift and Win, and the
-  phone keyboard. Under the keys is a typing field. When the phone keyboard
+  keys (Esc, Tab, arrows, Del, F1, F2, F5, F12) and sticky Ctrl, Alt, Shift
+  and Win, and the phone keyboard. Above the keys is a typing field. When the phone keyboard
   leaves little room, the field and the keys are in one row. The text goes to
   the source while you type, with Enter and Backspace. The phone keyboard
   learns nothing from this field. Without control, the app says "Take control
@@ -109,25 +114,40 @@ Pi Zero W box:
   Actual size). Fit is the default. The app keeps the choice.
 - **Full screen (D177):** a double tap on the picture, or the full screen
   button, hides the bars of the app and the system bars. A tap shows a
-  floating bar with *Take control* or *Release control*, the keys,
-  *Statistics*, *Exit full screen* and *More*. It hides after 4 seconds. A
+  floating bar with *Take control* or *Release*, *Statistics*, *Exit full
+  screen* and *More*. In control, it also has the keys. It hides after 4 seconds. A
   swipe from the edge shows the system bars for a short time. A double tap or
   Back leaves full screen.
+- **Screen on:** while a stream is open, the screen of the phone stays on. It
+  can go off again when the stream stops or you leave the viewer.
+- **Lost connection:** if no data comes from the box for 20 s, the app connects
+  again. It also tries again when the box is at its viewer limit. While there
+  is no live picture, the state shows over the picture, also in full screen.
+  If the source gives no signal, the state is *No HDMI signal*.
 - **In the background (D177):** when the app goes to the background, it gives
   back control and stops the stream. It opens the stream again when you come
   back. Recents shows no picture of the viewer or the sign-in.
-- **Updates (D171):** the app checks GitHub once a day for a new release. It
-  downloads the APK, checks it against the signed checksum list of the
-  release, and gives it to the installer of Android. Android closes the app
-  while it installs, then a notification opens the new version. The first
-  time, Android asks you to allow installs from TapKVM and to confirm the
-  update. Settings, *Updates* has *Check for updates* and the switch
-  *Install updates automatically* (on by default). With the switch off, the
-  app only tells you about a new version. While the viewer shows, the install
-  waits until you go back to the list.
+- **Updates (D171):** the app checks GitHub for a new release when you open
+  it, at most once a day. If the check fails, the app tries again when you
+  open it one hour later or more. Settings, *Updates* has
+  *Check for updates* and the switch *Install updates automatically* (on by
+  default).
+  - The app downloads the APK, checks it against the signed checksum list of
+    the release, and gives it to the installer of Android. The install waits
+    while a box or a form is open.
+  - Android closes the app while it installs, then a notification opens the
+    new version. The first time, Android asks you to allow installs from
+    TapKVM and to confirm the update.
+  - The daily check runs also with the switch off. The app then only tells you
+    about a new version. It does the same while Android does not allow
+    installs from TapKVM. *Check for updates* installs the version.
+  - The app asks one time for the notification permission. It asks when you
+    select *Check for updates*, or before it installs an update. If Android must ask you to
+    confirm while the app is in the background, a notification opens the
+    question.
 - **Any screen size:** the list is one column on a phone held upright. It
   becomes a grid on wider windows (cards at least 320 dp wide). In landscape,
-  the picture takes the full height. The viewer is always landscape, also
+  the top bar of the viewer floats over the picture. The viewer is always landscape, also
   with the rotation lock on (D169). The list and Settings turn with the phone.
 - **Diagnostics:** Settings, *Diagnostics* shows what runs on the phone, for
   a fault report, with no addresses. *Copy* puts it on the clipboard.
@@ -195,12 +215,13 @@ Install on a phone or emulator with `adb install -r dist/prod/bin/android/tapkvm
 ## Tests
 
 - **Rust** (on a PC, `cargo test -p tapkvm-android`): `engine_tests.rs`,
-  `live_tests.rs`, `pairing_tests.rs`, `scan_tests.rs`, and the tests in
-  `keys.rs` and `window.rs`.
-- **Kotlin on the JVM** (`--lint`): `AppModelTest` and `PictureSizeTest` in
-  `android/app/src/test`. They use a fake engine from
-  `android/app/src/sharedTest`.
-- **Compose screens** (`--ui-tests`): `ScreensTest` in
+  `live_tests.rs`, `pairing_tests.rs`, `scan_tests.rs`, `update_tests.rs`,
+  and the tests in `keys.rs`, `lib.rs`, `status.rs`, `store.rs` and
+  `window.rs`.
+- **Kotlin on the JVM** (`--lint`): the tests in `android/app/src/test`, for
+  example `AppModelTest`, `UpdateModelTest` and `ViewerModelTest`. The fake
+  engine is in `android/app/src/sharedTest`.
+- **Compose screens** (`--ui-tests`): `ScreensTest` and `JsonOnAndroidTest` in
   `android/app/src/androidTest`. They need a running emulator or phone.
 
 ## Layout
@@ -208,7 +229,7 @@ Install on a phone or emulator with `adb install -r dist/prod/bin/android/tapkvm
 | Path | What |
 |---|---|
 | `android/settings.gradle.kts`, `android/app/build.gradle.kts` | the Gradle project. The versions are in `android/gradle/libs.versions.toml`. |
-| `android/app/src/main/kotlin/org/tapkvm/android/` | the app. `TapKvmActivity.kt` (the activity: links, shares, Back, full screen), `AppModel.kt` (the state of the screens), `BoxesScreen.kt`, `Viewer.kt`, `Sheets.kt`, `SettingsScreen.kt`, `Scanner.kt` (Camera2 and the photo picker), `Theme.kt`. |
+| `android/app/src/main/kotlin/org/tapkvm/android/` | the app. `TapKvmActivity.kt` (the activity: links, shares, Back, full screen), `AppModel.kt` (the state of the screens), `BoxesScreen.kt`, `Viewer.kt`, `Sheets.kt`, `SettingsScreen.kt`, `Scanner.kt` (Camera2 and the photo picker), `Preview.kt` (the shape of the camera picture), `LocalNetwork.kt` (*Nearby devices*), `WifiRoute.kt` (Wi-Fi beside mobile data), `Updater.kt` (the installer of Android and the notifications), `Theme.kt`. |
 | `android/app/src/main/kotlin/org/tapkvm/android/Engine.kt`, `Model.kt` | the calls to the Rust engine and the data that comes back (JSON) |
 | `android/app/src/main/kotlin/org/tapkvm/android/KeystoreSealer.kt` | seals the device tokens with a key in the Android Keystore |
 | `android/app/src/main/AndroidManifest.xml`, `android/app/src/main/res/` | the manifest, the themes, the launcher icons, the backup rules |
@@ -218,6 +239,7 @@ Install on a phone or emulator with `adb install -r dist/prod/bin/android/tapkvm
 | `android/src/live.rs`, `android/src/window.rs` | a real box: sign-in, stream, decoding. The picture into the surface of the viewer. |
 | `android/src/pairing.rs`, `android/src/scan.rs` | pairing links and pairing. Reading QR codes from camera frames and pictures. |
 | `android/src/store.rs`, `android/src/nearby.rs`, `android/src/status.rs`, `android/src/keys.rs` | the kept boxes, the boxes on this network (mDNS), whether each box answers, keys and text for the box |
+| `android/src/update.rs` | finds, downloads and checks a new release (D171) |
 | `android/src/*_tests.rs` | their tests (run on a PC) |
 | `android/DESIGN.md` | colours, type, spacing and motion (Google's DESIGN.md format) |
 | `crates/tapkvm-client/src/touch_theme.rs` | the colours, tested for contrast on the host. `Theme.kt` uses the same values. |

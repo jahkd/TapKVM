@@ -44,7 +44,7 @@ for a in "$@"; do
     --coverage) COVERAGE=1 ;;
     --distros) DISTROS=1 ;;
     --codeql) CODEQL=1 ;;
-    -h|--help) sed -n '2,25p' "$0"; exit 0 ;;
+    -h|--help) sed -n '/^#   scripts\/check.sh/,/^# Supply chain/{/^# Supply chain/!p}' "$0"; exit 0 ;;
     *) echo "unknown option $a (see --help)" >&2; exit 2 ;;
   esac
 done

@@ -16,7 +16,7 @@ Everything runs in containers for development, demos and tests (DECISIONS.md D36
 - `tapkvm-cross:1.100.1-5` (cross builds, and a check that macOS compiles).
 - `tapkvm-rpm:el9` (`docker/rpm.Dockerfile`): Rocky Linux 9 with rpmbuild, for `scripts/package.sh rpm` (D91).
 
-All images are pinned to Rust 1.100.1. The Debian-based images are pinned to bookworm.
+The images with Rust are pinned to Rust 1.100.1. The Debian-based images are pinned to bookworm.
 
 ## Server
 

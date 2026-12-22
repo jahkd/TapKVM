@@ -33,6 +33,11 @@ android {
         }
     }
     buildTypes {
+        debug {
+            // The screen tests install and remove an app of their own, never the dev app
+            // that somebody uses, with its saved boxes.
+            applicationIdSuffix = ".uitest"
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true

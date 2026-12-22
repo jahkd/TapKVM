@@ -241,6 +241,7 @@ where
     let max = Duration::from_secs(crate::sessions_cfg::SessionTimes::load(app).max_hours as u64 * 3600);
     let mut buf = vec![0u8; 4096];
     let mut last_input = Instant::now();
+    let mut activity = crate::stream::Activity::default();
     let (mut bytes_in, mut bytes_out) = (0u64, 0u64);
     let mut check = tokio::time::interval(Duration::from_secs(5));
     let why: String = loop {
@@ -259,6 +260,9 @@ where
             m = rx.next() => match m {
                 Some(Ok(Message::Binary(b))) => {
                     last_input = Instant::now();
+                    if crate::terminal::typed(&b) {
+                        activity.input(app, &parent);
+                    }
                     bytes_in += b.len() as u64;
                     // A stuck line (flow control, nothing listening) must not hang the session.
                     match tokio::time::timeout(Duration::from_secs(5), port.write_all(&b)).await {
@@ -273,6 +277,7 @@ where
                 Some(Ok(Message::Text(t))) => {
                     if wants_break(&t) {
                         last_input = Instant::now();
+                        activity.input(app, &parent);
                         port.send_break();
                     }
                 }
@@ -521,6 +526,43 @@ mod tests {
         master.write_all(b"boot\r\n").unwrap();
         tokio::time::timeout(Duration::from_secs(5), session(&app, &s, "192.168.1.9", &cfg, port, &mut tx, &mut rx)).await.unwrap();
         assert!(last_close(&app).ends_with("browser closed"));
+    }
+
+    /// Typing and BREAK keep the admin-page sign-in active. Output from the
+    /// port and other messages do not.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn typing_in_the_console_is_activity() {
+        use std::io::Write;
+        let (app, s, _web) = app_and_session();
+        let idle = Duration::from_secs(300);
+        app.sessions.freeze_clock();
+        app.sessions.set_timings(idle, idle);
+        let parent = s.parent.clone().unwrap();
+        let cfg = Cfg::load(&app);
+        let (mut master, _slave, path) = pty();
+        let port = Port::open(std::path::Path::new(&path), 115_200).unwrap();
+        let (input, mut rx, mut tx, _out) = browser();
+        let run = session(&app, &s, "192.168.1.9", &cfg, port, &mut tx, &mut rx);
+        let drive = async {
+            for m in
+                [Message::Binary(b"l".to_vec().into()), Message::Text(r#"{"break":true}"#.into()), Message::Binary(b"s".to_vec().into())]
+            {
+                app.sessions.advance_clock(idle / 2);
+                input.send(Ok(m)).unwrap();
+                tokio::time::sleep(Duration::from_millis(1100)).await;
+                assert!(app.sessions.web_alive(&parent), "the person who types was signed out as idle");
+            }
+            for _ in 0..2 {
+                app.sessions.advance_clock(idle / 2);
+                master.write_all(b"boot\r\n").unwrap();
+                input.send(Ok(Message::Text(r#"{"resize":[80,24]}"#.into()))).unwrap();
+                tokio::time::sleep(Duration::from_millis(1100)).await;
+            }
+            assert!(!app.sessions.web_alive(&parent), "output counted as activity");
+        };
+        tokio::join!(run, drive);
+        assert!(last_close(&app).ends_with("your admin page session ended"));
     }
 
     /// Every reason a console session ends on its own.

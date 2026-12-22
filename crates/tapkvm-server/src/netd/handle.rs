@@ -192,7 +192,7 @@ impl Netd {
             }
             NetdRequest::ReloadCaptureModules => match self.reload_capture_modules(&crate::board::current().capture.modules).await {
                 Ok(list) => {
-                    self.event("warn", format!("reloaded capture kernel modules: {list}")).await;
+                    self.event("info", format!("reloaded capture kernel modules: {list}")).await;
                     NetdResponse::ok(json!({ "modules": list }))
                 }
                 Err(e) => {
@@ -438,7 +438,7 @@ impl Netd {
                 // The name is checked here, as root, whatever the server checked.
                 let r = match &image {
                     None => crate::netd_kvm::media_set(&gadget, None, false, true),
-                    Some(name) => match crate::kvm::media::check_image(&dir, name, cdrom) {
+                    Some(name) => match crate::kvm::media::check_image(&dir, name, cdrom, read_only) {
                         Ok(file) => crate::netd_kvm::media_set(&gadget, Some((&file, name)), cdrom, read_only),
                         Err(e) => Err(anyhow::anyhow!(e)),
                     },
@@ -502,10 +502,17 @@ impl Netd {
                 Some((step, progress)) => serde_json::json!({ "step": step, "progress": progress }),
                 None => serde_json::json!({}),
             }),
-            NetdRequest::UpdateStatus => NetdResponse::ok(tokio::task::spawn_blocking(crate::update::status).await.unwrap_or_default()),
+            NetdRequest::UpdateStatus => {
+                {
+                    let mut v = crate::netd_tools::host::spawn_blocking(crate::update::status).await.unwrap_or_default();
+                    // For the scheduled restart: work that a restart would cut off.
+                    v["work"] = serde_json::json!(crate::netd_compliance::work_now());
+                    NetdResponse::ok(v)
+                }
+            }
             NetdRequest::UpdateRollback => {
                 let db = self.cfg.db_path();
-                let r = tokio::task::spawn_blocking(move || crate::update::rollback(&db)).await;
+                let r = crate::netd_tools::host::spawn_blocking(move || crate::update::rollback_for_server(&db)).await;
                 match r {
                     Ok(Ok(s)) => {
                         self.event("warn", format!("going back to the previous release {}", s.to)).await;

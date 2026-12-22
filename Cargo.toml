@@ -31,8 +31,7 @@ opt-level = "s"
 lto = "fat"
 codegen-units = 1
 
-# Patched copies of two IronRDP crates (DECISIONS.md D65): only their
-# dependency features differ from crates.io (no aws-lc, no smart-card C code).
+# Patched copies of the IronRDP crates (DECISIONS.md D65).
 # third_party/README.md says how to update them.
 [patch.crates-io]
 ironrdp-server = { path = "third_party/ironrdp-server" }

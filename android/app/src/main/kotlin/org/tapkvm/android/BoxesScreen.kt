@@ -202,9 +202,7 @@ private fun BoxCard(m: AppModel, b: SavedBox) {
             Box {
                 IconButton(onClick = { menu = true }, modifier = Modifier.testTag("menu-" + b.name)) { Icon(Icons.Outlined.MoreVert, "Options for ${b.name}") }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    if (!b.signedIn) {
-                        DropdownMenuItem(text = { Text("Sign in") }, leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Login, null) }, onClick = { menu = false; m.open(b) })
-                    }
+                    DropdownMenuItem(text = { Text(signInLabel(b)) }, leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Login, null) }, onClick = { menu = false; m.signInLater(b.address, b.name) })
                     DropdownMenuItem(text = { Text("Edit") }, leadingIcon = { Icon(Icons.Outlined.Edit, null) }, onClick = { menu = false; m.edit(b) })
                     DropdownMenuItem(text = { Text("Remove") }, leadingIcon = { Icon(Icons.Outlined.Delete, null) }, onClick = { menu = false; m.askRemove(b) })
                 }

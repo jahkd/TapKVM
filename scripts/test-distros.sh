@@ -162,8 +162,7 @@ fi
 # installer change) by running the installer's checks and package step
 # (setup.sh, stopping after the packages) and adding what only the tests use
 # (iptables: the firewall's fallback; util-linux: unshare). Nothing is skipped
-# for a missing tool (D142). (The one ignored test needs the internet, which
-# these containers don't have; scripts/check.sh's full run runs it.)
+# for a missing tool (D142).
 TEST_EXTRAS_apt="iptables util-linux"
 TEST_EXTRAS_dnf="iptables util-linux"
 TEST_EXTRAS_pacman="iptables util-linux"

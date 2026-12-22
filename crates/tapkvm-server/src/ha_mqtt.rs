@@ -210,6 +210,11 @@ pub fn discovery(prefix: &str, id: &str, server_name: &str, version: &str, web_u
     out
 }
 
+/// "Power problem" in Home Assistant, from the decoded power flags.
+fn power_problem(flags: &[String]) -> bool {
+    !crate::monitor::current_power_flags(flags).is_empty()
+}
+
 /// The JSON document behind every sensor.
 pub async fn state(app: &App) -> Value {
     let st = app.hub.status();
@@ -236,7 +241,7 @@ pub async fn state(app: &App) -> Value {
         "viewers": app.hub.viewer_count(),
         "audio": audio,
         "temperature": sys.temp_c.map(|t| (t * 10.0).round() / 10.0),
-        "power_problem": !sys.throttled_flags.is_empty(),
+        "power_problem": power_problem(&sys.throttled_flags),
         "power_flags": sys.throttled_flags,
         "wifi_dbm": sys.wifi_signal_dbm,
         "recording": app.recorder.status.lock().unwrap().active,
@@ -410,13 +415,14 @@ async fn session(app: &Arc<App>, s: &HaSettings) -> Result<String, String> {
 
     let mut tick = tokio::time::interval(STATE_EVERY);
     tick.tick().await;
+    // The first tick is at once: it finds a change made during the sign-in.
     let mut ping = tokio::time::interval(Duration::from_secs(KEEPALIVE_S as u64 / 2));
-    ping.tick().await;
     let mut ctl = app.hub.subscribe_control();
     let mut last_heard = std::time::Instant::now();
     let mut dirty = false;
     let mut debounce = tokio::time::interval(Duration::from_secs(2));
     loop {
+        let mut settings_due = false;
         tokio::select! {
             p = prx.recv() => {
                 let (first, body) = p.ok_or("reader stopped")??;
@@ -452,15 +458,15 @@ async fn session(app: &Arc<App>, s: &HaSettings) -> Result<String, String> {
                     return Err("broker stopped answering".into());
                 }
                 send(&mut wr, mqtt::PINGREQ.to_vec()).await?;
+                // `changed` wakes only a task that waits for it at that moment.
+                settings_due = true;
             }
-            _ = app.ha.changed.notified() => {
-                let now = HaSettings::load(app);
-                if now != *s {
-                    let _ = send(&mut wr, mqtt::publish(&t.availability, b"offline", true)).await;
-                    let _ = send(&mut wr, mqtt::DISCONNECT.to_vec()).await;
-                    return Ok("settings changed: reconnecting".into());
-                }
-            }
+            _ = app.ha.changed.notified() => settings_due = true,
+        }
+        if settings_due && HaSettings::load(app) != *s {
+            let _ = send(&mut wr, mqtt::publish(&t.availability, b"offline", true)).await;
+            let _ = send(&mut wr, mqtt::DISCONNECT.to_vec()).await;
+            return Ok("settings changed: reconnecting".into());
         }
     }
 }
@@ -503,6 +509,15 @@ mod tests {
         for (_, p) in d.iter().filter(|(_, p)| !p.is_empty()) {
             serde_json::from_str::<Value>(p).unwrap();
         }
+    }
+
+    /// The firmware also reports what happened since the start: not a problem now.
+    #[test]
+    fn a_past_power_dip_is_not_a_power_problem() {
+        let f = crate::sysinfo::decode_throttled;
+        assert!(power_problem(&f(0x50005)), "under-voltage now");
+        assert!(!power_problem(&f(0x50000)), "{:?}", f(0x50000));
+        assert!(!power_problem(&f(0)));
     }
 
     #[test]

@@ -106,14 +106,19 @@ pub const AUTOMATIONS: &[Automation] = &[
     Automation {
         id: "alerts",
         title: "Send alerts",
-        what: "Sends warnings and errors to your webhook or e-mail as they happen (rate-limited).",
+        what: "Sends warnings and errors to your webhook, ntfy or e-mail as they happen (rate-limited).",
         ctl: Ctl::Linked(|app| {
-            let to: Vec<&str> = [("webhook", "alerts.webhook_url"), ("e-mail", "alerts.email_to")]
+            use crate::alerts::{AlertCfg, Channel};
+            let to: Vec<&str> = AlertCfg::load(app)
+                .channels()
                 .into_iter()
-                .filter(|(_, k)| !s(app, k).is_empty())
-                .map(|(n, _)| n)
+                .map(|c| match c {
+                    Channel::Webhook => "webhook",
+                    Channel::Ntfy => "ntfy",
+                    Channel::Email => "e-mail",
+                })
                 .collect();
-            (!to.is_empty(), if to.is_empty() { "no destination set".into() } else { format!("to {}", to.join(" and ")) })
+            (!to.is_empty(), if to.is_empty() { "no destination set".into() } else { format!("to {}", to.join(", ")) })
         }),
         link: Some("#settings/integrations"),
     },
@@ -189,6 +194,26 @@ mod tests {
             }
             assert!(!a.what.is_empty() && a.link.is_none_or(|l| l.starts_with('#')), "{}", a.id);
         }
+    }
+
+    /// The list names every way that alerts really go out.
+    #[test]
+    fn alerts_name_their_destinations() {
+        let (app, _rx) = crate::tests::test_app();
+        let alerts = || {
+            let v = view(&app, find("alerts").unwrap());
+            (v["on"].as_bool().unwrap(), v.to_string())
+        };
+        assert!(!alerts().0);
+        let set = |k: &str, v: &str| app.db.set_setting(&format!("alerts.{k}"), v).unwrap();
+        set("ntfy_url", "https://ntfy.example/topic");
+        let (on, text) = alerts();
+        assert!(on && text.contains("to ntfy"), "{text}");
+        set("webhook_url", "https://hook.example/");
+        set("email_to", "me@example.com");
+        assert!(alerts().1.contains("to webhook, ntfy\""), "no mail server, no e-mail: {}", alerts().1);
+        set("smtp_url", "smtps://mail.example");
+        assert!(alerts().1.contains("to webhook, ntfy, e-mail\""), "{}", alerts().1);
     }
 
     #[test]

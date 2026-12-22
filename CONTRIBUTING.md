@@ -6,7 +6,7 @@
    - Keep the video path non-blocking.
    - Keep root work in `netd`.
    - No part writes to the SD card directly.
-4. **Gate:** `scripts/check.sh` must pass. The pre-push hook and CI run it. For larger changes, run `scripts/check.sh --e2e`. For installer, packaging or distribution changes, also run `scripts/check.sh --distros` (every supported distribution in containers).
+4. **Gate:** `scripts/check.sh` must pass. The pre-push hook and CI run it. If the CodeQL CLI is installed (`scripts/fetch-codeql.sh`), the hook also runs `scripts/check.sh --codeql`. For larger changes, run `scripts/check.sh --e2e`. For installer, packaging or distribution changes, also run `scripts/check.sh --distros` (every supported distribution in containers).
 5. **Records in the same change:**
    - `CHANGELOG.md` `[Unreleased]` for all changes that users can see.
    - `docs/DECISIONS.md` for each design choice (all options + the one chosen).

@@ -2,7 +2,7 @@
 
 **Read this first when you take over.** Keep it current. A person who changes the state, priorities or known issues updates this file in the same commit.
 
-*Last updated: 2026-12-22 (D1–D177, release 1.1.7: the Android viewer is landscape (D169) and its full-screen controls are back (D177). The desktop client and the Android app install updates by themselves (D170, D171). A box is added over the internet only with its pairing code (D176), and the tunnel serves only the apps' API (D174). It also has the fixes from a full audit of the root helper, the server, the admin page, the command line and the clients (D172, D173, D175, D177).)*
+*Last updated: 2026-12-22 (D1–D178, release 1.1.7: the Android viewer is landscape (D169) and its full-screen controls are back (D177). The desktop client and the Android app install updates by themselves (D170, D171). A box is added over the internet only with its pairing code (D176), and the tunnel serves only the apps' API (D174). It also has the fixes from a full audit of the root helper, the server, the admin page, the command line and the clients (D172, D173, D175, D177).)*
 
 ## Now (state in one screen)
 
@@ -15,7 +15,7 @@
 - **Boards and GPUs:** Pi Zero W/Zero 2 W/3/4/5, Rockchip, Jetson, i.MX, RISC-V, x86 with NVENC/VA-API (D47, D48). One installer for apt, dnf/yum and pacman (D91, openSUSE dropped in 1.0.15, D145).
 - **Operations (D39–D41):** systemd and hardware watchdogs, clock correction with NTP from the internet or the local network (D40), alerts, scheduled backups, recording, metrics, remote syslog. Also Wi-Fi self-repair (D61), `.deb`/`.rpm` (production and development) and desktop packaging, SBOM (D90, D104).
 - **Audit and access hygiene (1.0.0):** the web terminal needs the permission of root, which the root helper checks (D113). Every audit entry can go off the device over syslog UDP/TCP/TLS or an HTTPS webhook (D114). Access Review export and 90-day app sign-ins (D115). Desktop app icons (D116). Third-party notices (D117).
-- **Platforms (1.0.5, D126):** `build-all.sh` also makes the ARM Linux clients and Windows on ARM. `scripts/build-macos.sh` makes the Apple Silicon set on a Mac (D147: no Intel or universal set from 1.0.15). The cross image is `tapkvm-cross:1.100.1-2`.
+- **Platforms (1.0.5, D126):** `build-all.sh` also makes the ARM Linux clients and Windows on ARM. `scripts/build-macos.sh` makes the Apple Silicon set on a Mac (D147: no Intel or universal set from 1.0.15). The cross image is `tapkvm-cross:1.100.1-5`.
 - **Client window (1.0.5, D124):** menu bar, toolbar, status bar, dialogs. A profile per saved server, and app preferences in `client.toml`. Encryption and mouse type always shown, relative-mouse pointer capture, Send keys. From the client, over the stream, a user can change the mouse type (while in control) and the stream quality (with `settings.manage`) (`tune`, D125). Apart from this, the client only watches and controls. The box is managed in its admin page. Not yet tried by hand against a real box on Windows or macOS.
 - **Hardware inventory (1.0.3, D122):** System → Hardware (board, processor, interfaces, Bluetooth, disks, PCI, USB, sensors, Download as JSON). Dashboard cards for interfaces and disks, from the kernel tables only. Memory modules from the root helper (SMBIOS). Audited download, job *Watch for hardware changes*, and `hardware.json` in the diagnostics bundle.
 - **Security tools (1.0.1, D119):** fail2ban (Security checks → Fail2ban, dashboard widget), needrestart (System → Restarts, dashboard widget, daily job), apt-listbugs (Packages card), libpam-tmpdir (Web terminal card). A Security checks Fix installs each tool, and its page manages it. The code handles the conflicts.
@@ -64,15 +64,18 @@
   - The bell with tasks and alerts by permission (D161).
   - The Android app keeps its boxes with the token sealed in the Android Keystore. It shows their status, tries a lost stream again and has a dev build with samples (D162).
   - Installation of the running release again from GitHub (D163). CodeQL on the PC (D164).
+- **1.1.2 (D165, D166):** the screens of the Android app are Kotlin and Jetpack Compose over the Rust engine. The docs and the app text follow ASD-STE100, and `scripts/lib/check-ste.sh` checks them.
+- **1.1.6 (D167, D168):** the Android app works with the *Nearby devices* permission of Android 17 and stays on Wi-Fi. CI builds the disk image on macOS 26 if macOS 27 gives no runner. GitHub gave no macOS runner for this release, so its disk image was built on a MacBook.
+- **Published on GitHub:** 1.1.2 and 1.1.6 (the latest). 1.1.7 is next.
 
 **Verification so far:**
-- **1445 Rust tests** on 2026-12-15 (1240 server, 164 client, 8 protocol, 4 keyboard-bridge protocol, 15 update packages, 14 tooling, none skipped). These are unit tests plus in-process API, WebSocket, supervisor, permission, terminal and feature-interaction suites. Also property tests, upgrade fixtures of 1.0.0 and 1.0.10, and robustness tests. 12 fuzz targets (`fuzz/`, run by hand). Shell tests: update apply/roll-back, uninstall, attribution check. clippy `-D warnings` and cargo-deny pass with no advisory exceptions.
+- **1789 Rust tests** in the gate run of 2026-12-22 (1415 server, 233 client, 19 remote access, 79 Android engine, 8 protocol, 4 keyboard-bridge protocol, 16 update packages, 15 tooling). These are unit tests plus in-process API, WebSocket, supervisor, permission, terminal and feature-interaction suites. Also property tests, upgrade fixtures of 1.0.0 and 1.0.10, and robustness tests. 12 fuzz targets (`fuzz/`, 30 s each in CI). Shell tests: update apply/roll-back, uninstall, attribution check. clippy `-D warnings` and cargo-deny pass with no advisory exceptions.
 - **Drift tests** keep the docs correct. Every route has a guard and is in `docs/PROTOCOL.md` and `docs/ACCESS.md`. Every changing route is audited. Every decision cited in code exists.
 - **Docker e2e suite 411/411** (full gate on 2026-12-15 for 1.0.15). It includes encrypted backups and restore preparation (D107, D108) and the newer features. It also includes a real shell through the web terminal under the policy of root (D113), and audit entries at a TCP syslog collector (D114). Also the access review (D115) and the RTSP, MQTT and RDP off-switches.
-- **Every supported distribution** in clean containers, 9 images (`scripts/test-distros.sh`, list in `scripts/lib/distro-images.txt`). This covers unit tests, our packages, the upgrade from the previous release and the package step of the installer.
+- **Every supported distribution** in clean containers, 9 images (`scripts/test-distros.sh`, list in `scripts/lib/distro-images.txt`). This covers unit tests, our packages, the upgrade from the previous release, the package step of the installer and the whole installer with systemd (D156).
 - **GPU encoders** on a PC: NVENC and AMD VA-API, 300/300 frames.
 
-**On the Pi Zero W (Raspberry Pi OS Trixie, C790): production builds, updated in place from 1.0.0 to 1.0.13.** `pi-smoke.sh` ran after each update. The board was wiped and installed with 1.0.0 on 2026-12-12 (ROADMAP C13) and updated to 1.0.13 on 2026-12-13.
+**On the Pi Zero W (Raspberry Pi OS Trixie, C790): production builds, updated in place from 1.0.0 to 1.0.13.** `pi-smoke.sh` ran after each update. The board was wiped and installed with 1.0.0 on 2026-12-12 (ROADMAP C13) and updated to 1.0.13 on 2026-12-13. 1.0.18 and 1.1.0 were installed there later.
 
 During the 1.0.12 update, the board reset by itself while services restarted. The journal shows no shutdown. The most likely cause is the 1-minute hardware watchdog, while `systemctl daemon-reload` took 14 s at a time on 363 MB. The board came back by itself. The database written during the reset failed verification, and the previous generation replaced it as designed (D31).
 
@@ -84,35 +87,30 @@ Before the reinstall, the 1.0.0 development build passed 21 feature checks on th
 - **Not yet on the device:** a full RDP session, mouse capture, 1080p sources, sound end to end over I2S, Home Assistant, real alert destinations.
 
 ## Priorities (in order)
-0. **Publish and deploy 1.0.16** (with the OK of the owner) to the test Pi Zero W and the Pi 3B screen. Restart them, and run `scripts/pi-smoke.sh` (with streaming) against the production install. 1.0.15 was tagged, but its release job was skipped (D148). Its changes are in 1.0.16.
+0. **Release 1.1.7** (with the OK of the owner, docs/RELEASING.md). Push the tag, and GitHub builds a signed draft (D160). Install the draft on the test Pi Zero W and the Pi 3B screen, and run `scripts/pi-smoke.sh` (with streaming). Then publish it.
 1. **Watch the Wi-Fi drops of the Pi.** The Pi often disappears from the LAN for long periods. On 2026-12-11 its log showed that it was *not* frozen (it renewed DHCP and synced NTP the whole time). Thus the cause is possibly the router/access point (ARP, client isolation, band steering) or power through the USB hub. Self-repair (D61) and the SD-card system log are now on. After the next drop, examine `journalctl -b -1`.
 2. **Hand checks on the Pi:** a full RDP session (Remmina or Windows App), mouse capture, the new admin page on phone and PC.
 3. **The DVR as the source:** which HDMI modes it sends, relative vs absolute mouse and its scale, the pattern-lock drag.
 4. **Visual check of the desktop GUI client** on Linux/macOS/Windows (`cargo run -p tapkvm-client`), including the certificate warning screens.
-5. **First CI run:** needs a git remote. Then fix the problems that `.github/workflows/ci.yml` finds (the macOS/Windows builds have never run).
-6. **Other boards** on real hardware (Zero 2 W, Pi 4/5, Rockchip, x86 with a USB grabber).
-7. **Licence:** MIT (decision of the owner, 2026-12-11). `LICENSE` is in the repo root. The manifests and the firmware crate say MIT. `THIRD_PARTY_NOTICES.md` (generated, D117) is in every package.
-8. **The Android app (D157, D162, D166, docs/ANDROID.md):** published with each release since 1.0.18, as the app and a dev build. Since 1.1.1 the screens are Kotlin and Jetpack Compose over the Rust engine in `android/src`. `scripts/build-android.sh` and CI (job `android`) build it with Gradle.
+5. **Other boards** on real hardware (Zero 2 W, Pi 4/5, Rockchip, x86 with a USB grabber).
+6. **The Android app (D157, D162, D166, docs/ANDROID.md):** part of each release, as the app and a dev build. The screens are Kotlin and Jetpack Compose over the Rust engine in `android/src`. `scripts/build-android.sh` and CI (job `android`) build it with Gradle.
 
-   The engine's tests run with the workspace tests. The app's JVM tests run in `--lint`, its screen tests on an emulator (`--ui-tests`). It pairs from the QR code of the box (D158). It keeps its tokens sealed with the Android Keystore. Away from home it uses the tunnel of the box (D159).
+   The engine's tests run with the workspace tests. The app's JVM tests run in `--lint`, its screen tests on an emulator (`--ui-tests`). It pairs from the QR code of the box (D158). It keeps its tokens sealed with the Android Keystore. Away from home it uses the tunnel of the box (D159). It installs its updates from GitHub (D171).
 
    Next: sound, the other desktop actions, and a test with the camera of a real phone. iOS: not planned. RDP for phone apps.
 
-## Owner decisions before publication
+## Publication: what is decided
 
-Open, and only the owner can make them:
-- **Where the repository is hosted**, which also selects the CI. `.github/workflows/` is ready for GitHub. Codeberg (Forgejo Actions) or GitLab would need a port.
-- **The GitHub repository (D138).** Before the first public release, set `PROJECT_REPO="owner/name"` in `packaging/project.env`. Local builds compile it in as the default update source (CI uses its own repository through `TAPKVM_REPO`). The package URL follows it.
-- **The project URL and the package maintainer address (D135).** Both are in `packaging/project.env`. The repository is `jahkd/TapKVM` (D138), and the package URL follows it. The maintainer is the project contact. Vulnerability reports go through the private reporting of GitHub (`SECURITY.md`). When the repository is published, turn it on, with secret scanning and push protection, under Settings → Code security of the repository.
-- **The application id and release key of the Android app (D157):** an agent picked `org.tapkvm.android`. Android updates an installed app only under the same id and signing key. Thus both must be final before its first public release. If `TAPKVM_ANDROID_KEYSTORE` is set, the build signs with it. If not, it signs with a local test key.
-- **The release signing key:** made 2026-12-12 (`260d2e28c178dc3c`, D118) on this PC at `~/.config/tapkvm/release-key.pk8`. **Make an offline backup.** A person who has it can push updates to every device. For CI, add it as the secret `TAPKVM_RELEASE_KEY_B64` (docs/RELEASING.md).
+- **The GitHub repository (D138):** `jahkd/TapKVM`, public. `PROJECT_REPO` in `packaging/project.env` names it. Local builds compile it in as the default update source (CI uses its own repository through `TAPKVM_REPO`). The package URL follows it.
+- **The package maintainer address (D135)** is in `packaging/project.env`. The maintainer is the project contact. Vulnerability reports go through the private reporting of GitHub (`SECURITY.md`). It is on, with secret scanning and push protection.
+- **The application id and release key of the Android app (D157):** `org.tapkvm.android`. Android updates an installed app only under the same id and signing key. The app is published, so both are final. If `TAPKVM_ANDROID_KEYSTORE` is set, the build signs with it. If not, it signs with a local test key.
+- **The release signing key:** made 2026-12-12 (`260d2e28c178dc3c`, D118) on this PC at `~/.config/tapkvm/release-key.pk8`. **Make an offline backup.** A person who has it can push updates to every device. CI reads it from the secret `TAPKVM_RELEASE_KEY_B64` (docs/RELEASING.md).
 - **Git history:** done on 2026-12-12 (D110). Every commit uses the name TapKVM and the author identity that the owner chose. Private details and tool attribution are gone. A verified zip of the folder was made before the rename, but it is no longer kept. Thus the history from before the rewrite no longer exists.
 
 ## Open items (need the owner or hardware)
 
-What 1.0.14 could not finish without the owner or a device (D142):
-- **Publication on GitHub:** push the repository and turn on branch protection (CI checks required). Turn on private vulnerability reporting, secret scanning and push protection. Add the release key as the secret `TAPKVM_RELEASE_KEY_B64`. CI has never run on a remote. It was checked locally (YAML, shellcheck of every step and script, actionlint and act were not installed).
-- **macOS:** `scripts/build-macos.sh` has never run. Signing and notarization need an Apple Developer account.
+- **GitHub:** the ruleset of `main` accepts only signed commits and a linear history. It has no rule for the CI checks yet.
+- **macOS:** the app is signed ad hoc only, and nothing is notarized (needs an Apple Developer account).
 - **Windows:** the `.exe` files are not Authenticode-signed (needs a code-signing certificate).
 - **Real hardware not yet tried:** TPM 2.0 sealing and a real hardware clock (D135). Also boards other than the Pi Zero W and Pi 3B, and sound end to end over the I2S of the C790.
 - **The DVR as the source:** keyboard and mouse (relative mode and its scale, the pattern-lock drag) not yet checked by hand.
@@ -141,21 +139,21 @@ What 1.0.14 could not finish without the owner or a device (D142):
 | Client A/V sync | pts-based (G7), unit-tested. Never listened to on real speakers |
 | HDCP hint (G6) | Heuristic. Unverified on a real HDCP source |
 | Own certificate (G10) | Clients pin: after a new certificate, every app shows a "certificate changed" warning (D41). A CA-validation mode would remove that step |
-| Installs from .deb or .rpm (D89, D134) | On these installs, the admin page refuses signed-package and GitHub updates (`update::refuse_if_package_managed`). It tells the user to update with apt or dnf, so the two channels no longer mix. For a device moved between channels by hand, run `/usr/share/tapkvm/setup-pi.sh` one time |
-| Packaging | amd64/armhf debs verified in containers. arm64 deb, macOS `.dmg`/codesign and Windows `install.ps1` never run on their platforms |
+| Installs from .deb or .rpm (D89, D134) | On these installs, the admin page tells the user to update with apt or dnf. It installs a signed package or a GitHub release only after the user accepts that risk (`update::refuse_if_package_managed`, D142). For a device moved between channels by hand, run `/usr/share/tapkvm/setup-pi.sh` one time |
+| Packaging | amd64/armhf debs verified in containers. The arm64 deb is verified under qemu (`scripts/test-arm-packages.sh`). Windows `install.ps1` never run on Windows. The macOS app in the `.dmg` is signed ad hoc only |
 | Recording (G13) | Files have no Cues index (seeking scans clusters) |
 | Home Assistant (D43) | RTSP and MQTT verified in Docker e2e. **Not yet tried with a real Home Assistant**. RTSP/MQTT are plain on the LAN |
 | Clock correction (D40) | NTP sync on boot and every hour runs on the Pi. `clock_settime` itself is untested there (Docker has no CAP_SYS_TIME) |
 | Alerts (G8) | Delivery verified to a local webhook only. ntfy/SMTP not sent to real services |
 | Agent allowlist | not created (owner decision) |
 
-## Feature gaps (reviewed 2026-12-02, all built except G17, see D39)
+## Feature gaps (reviewed 2026-12-02, all built except iOS, see D39)
 **Built with tests:**
 - G1 watchdog · G2 clock check · G3 recovery codes · G4 sessions view · G5 client volume/stats · G6 HDCP message
 - G7 A/V sync · G8 alerts · G9 scheduled backups · G10 own certificate · G11 packaging · G12 client self-update
 - G13 recording · G14 metrics · G15 supply-chain checks · G16 fuzzing · G18 remote syslog
 
-**G17 iOS / Android apps:** Android started as a preview (D157, docs/ANDROID.md). iOS not planned.
+**G17 iOS / Android apps:** the Android app is published (D157, docs/ANDROID.md). iOS not planned.
 
 Not gaps, by design: per-client simulcast (one encoder on the Zero W, D7), web clients for viewers (D27), read-only root by default (D16).
 
@@ -163,15 +161,15 @@ Not gaps, by design: per-client simulcast (one encoder on the Zero W, D7), web c
 ```bash
 scripts/bootstrap.sh --yes      # new machine
 scripts/check.sh --e2e          # full gate incl. Docker end-to-end
-scripts/check.sh --distros      # every supported distribution in containers (before a release)
+scripts/check.sh --distros --codeql   # every supported distribution in containers, code scanning (before a release)
 scripts/check.sh --coverage     # coverage report; CI's gate is in docs/TESTING.md
-scripts/release.sh bump X.Y.Z --no-tag   # a release: then build --snapshot, test-distros, tag, build (docs/RELEASING.md)
+scripts/release.sh bump X.Y.Z --no-tag   # a release: then build --snapshot, test-distros, tag, push the tag (docs/RELEASING.md)
 scripts/deploy-pi.sh <user>@<host> -- --yes   # update a Pi (add --dev-login-code only for test devices)
 scripts/pi-smoke.sh <user>@<host>             # health + a real viewer session on the device
 ```
 
 ## Where the knowledge is
-- Why: `docs/DECISIONS.md` (D1–D177).
+- Why: `docs/DECISIONS.md` (D1–D178).
 - Who can do what: `docs/ACCESS.md` (generated, checked by a test).
 - Use: `docs/USER-GUIDE.md`. Setup: `docs/SETUP.md`. Boards: `docs/HARDWARE.md`.
 - What changed: `CHANGELOG.md`. History per session: `docs/devlog/`.
@@ -179,5 +177,5 @@ scripts/pi-smoke.sh <user>@<host>             # health + a real viewer session o
 - Agent map: `AGENTS.md`. Everything else: the docs table in README.
 
 ## Ownership / access
-- Repository: local git at `~/projects/tapkvm`, branch `main`. No remote configured yet, nothing pushed.
+- Repository: local git at `~/projects/tapkvm`, branch `main`. The remote `origin` is `https://github.com/jahkd/TapKVM`.
 - The repo contains no secrets. Each machine generates its test credentials into `~/.cache/tapkvm/dev/`, outside the repository.

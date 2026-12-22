@@ -11,8 +11,13 @@
 //!   An external keyboard/mouse adapter (D72) can't do it.
 //! * Images live in one directory (`[kvm] media_dir`, default
 //!   `<data dir>/media`), owned by the server. The root helper refuses any
-//!   file outside it, a symlink, or anything that isn't a regular file: the
-//!   source must never be handed the SD card or a system file.
+//!   file outside it, a symlink, a file with a second name (hard link), or
+//!   anything that isn't a regular file: the source must never be handed the
+//!   SD card or a system file.
+//! * The server could point the folder in its data folder at a folder of the
+//!   system. So the helper opens an image with the rights of the service
+//!   account, and shows only a file that the server could supply itself: see
+//!   [`may_show`].
 //! * A CD-ROM is always read-only. A disk can be writable: the source then
 //!   changes the image file itself.
 //!
@@ -83,42 +88,138 @@ pub fn list(dir: &Path) -> Vec<Image> {
     v
 }
 
+/// What the root helper knows about an image it opened.
+#[cfg(unix)]
+struct Opened {
+    /// The file belongs to the service account.
+    own_file: bool,
+    /// The folder that was opened belongs to the service account.
+    own_folder: bool,
+    /// The file is on a disk or a share of its own, not on a system disk.
+    mounted: bool,
+    /// No folder on the way to the media folder belongs to the service
+    /// account: only root can say where it leads (`[kvm] media_dir`).
+    roots_choice: bool,
+}
+
+/// May the helper show this file to the source? The file was opened with the
+/// rights of the service account, so the server can read it (and write it,
+/// for a writable disk). That alone lets in world-readable system files, so
+/// one of these must hold too:
+/// * the service account owns the file (an upload);
+/// * it owns the folder (a file that someone put there by hand);
+/// * the file is on a mounted disk or share. vfat, exFAT and NFS report other
+///   owners there, so the owner says nothing;
+/// * root chose the folder in `config.toml`, outside the data folder.
+#[cfg(unix)]
+fn may_show(o: &Opened) -> bool {
+    o.own_file || o.own_folder || o.mounted || o.roots_choice
+}
+
+/// Folders whose disks belong to the system, also when they are mounts.
+#[cfg(unix)]
+const SYSTEM_DISKS: &[&str] = &[
+    "/",
+    "/boot",
+    "/boot/firmware",
+    "/boot/efi",
+    "/efi",
+    "/usr",
+    "/var",
+    "/var/log",
+    "/var/tmp",
+    "/etc",
+    "/opt",
+    "/home",
+    "/root",
+    "/run",
+    "/tmp",
+    "/dev",
+    "/dev/shm",
+    "/proc",
+    "/sys",
+];
+
+/// Does account `uid` own a folder above `dir` (as given, or with its links
+/// followed)?
+#[cfg(unix)]
+fn owned_above(dir: &Path, uid: u32) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let real = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+    [dir, &real].iter().any(|d| d.ancestors().skip(1).any(|p| std::fs::metadata(p).is_ok_and(|m| m.uid() == uid)))
+}
+
+/// Run `f` with the file rights of the service account when this is root, and
+/// as this process otherwise. `f` gets the account's user id. The change is
+/// for one thread only, which ends after `f`: the kernel keeps file system ids
+/// and groups per thread, and drops root's right to open any file with them.
+#[cfg(unix)]
+fn as_service<T: Send>(f: impl FnOnce(u32) -> Result<T, String> + Send) -> Result<T, String> {
+    // SAFETY: geteuid(2) cannot fail.
+    let me = unsafe { libc::geteuid() };
+    if me != 0 {
+        return f(me);
+    }
+    let name = crate::config::SERVICE_USER;
+    // Tests run as root in containers that have no such account.
+    #[cfg(test)]
+    if crate::netd_admin::user(name).is_err() {
+        return f(me);
+    }
+    let acc = crate::netd_admin::user(name).map_err(|e| format!("{name}: {e}"))?;
+    let groups = crate::netd_term::groups_of(name, acc.gid as _).map_err(|e| e.to_string())?;
+    std::thread::scope(|s| {
+        s.spawn(move || {
+            #[cfg(any(target_arch = "arm", target_arch = "x86"))]
+            const SETGROUPS: libc::c_long = libc::SYS_setgroups32;
+            #[cfg(not(any(target_arch = "arm", target_arch = "x86")))]
+            const SETGROUPS: libc::c_long = libc::SYS_setgroups;
+            // SAFETY: the raw system calls change this thread only (libc's
+            // setgroups changes all of them); `groups` outlives the call. An
+            // invalid id (-1) changes nothing and returns the id in use.
+            let ok = unsafe {
+                libc::syscall(SETGROUPS, groups.len(), groups.as_ptr()) == 0 && {
+                    libc::setfsgid(acc.gid as _);
+                    libc::setfsuid(acc.uid as _);
+                    libc::setfsgid(u32::MAX as _) as u32 == acc.gid && libc::setfsuid(u32::MAX as _) as u32 == acc.uid
+                }
+            };
+            if ok { f(acc.uid) } else { Err(format!("the helper cannot use the rights of {name}")) }
+        })
+        .join()
+        .unwrap_or_else(|_| Err("the check of the image stopped".into()))
+    })
+}
+
 #[cfg(unix)]
 /// The checks the **root helper** makes before it shows a file to the source.
 /// Returns the image, open: the helper gives the drive this open file, never
 /// the name again (1.1.7 audit), so the server, which owns the media folder,
-/// can't swap the name for a link to a root file after the check.
-pub fn check_image(media_dir: &Path, name: &str, cdrom: bool) -> Result<std::fs::File, String> {
-    use std::os::fd::{AsRawFd, FromRawFd};
-    use std::os::unix::fs::OpenOptionsExt;
+/// can't swap the name for a link to a root file after the check. The file is
+/// opened with the rights of the service account (`read_only`: to read), and
+/// [`may_show`] decides on the open file (1.1.7 re-audit).
+pub fn check_image(media_dir: &Path, name: &str, cdrom: bool, read_only: bool) -> Result<std::fs::File, String> {
+    use std::os::unix::fs::MetadataExt;
     if !valid_name(name) {
         return Err("not an image name (letters, digits, spaces and . _ - + ( ), ending in .iso or .img)".into());
     }
-    // The directory itself may be a link (to a mounted disk); the file is
-    // opened inside it and may not be a link (no `/` in a valid name).
-    let dir = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_DIRECTORY)
-        .open(media_dir)
-        .map_err(|e| format!("{}: {e}", media_dir.display()))?;
-    let cname = std::ffi::CString::new(name).map_err(|_| "not an image name".to_string())?;
-    // SAFETY: `dir` is an open directory and `cname` a valid C string; the
-    // descriptor returned is new and owned by the File below.
-    let fd =
-        unsafe { libc::openat(dir.as_raw_fd(), cname.as_ptr(), libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC) };
-    if fd < 0 {
-        let e = std::io::Error::last_os_error();
-        return Err(match e.raw_os_error() {
-            Some(libc::ENOENT) => format!("no image called \"{name}\""),
-            Some(libc::ELOOP) => format!("\"{name}\" is not a regular file"),
-            _ => format!("{name}: {e}"),
-        });
-    }
-    // SAFETY: `fd` is a new descriptor that nothing else owns.
-    let f = unsafe { std::fs::File::from_raw_fd(fd) };
+    let (f, folder, uid) = as_service(|uid| open_image(media_dir, name, cdrom || read_only).map(|(f, d)| (f, d, uid)))?;
     let meta = f.metadata().map_err(|e| format!("{name}: {e}"))?;
     if !meta.is_file() {
         return Err(format!("\"{name}\" is not a regular file"));
+    }
+    if meta.nlink() > 1 {
+        return Err(format!("\"{name}\" has a second name (a hard link): copy the file into the folder instead"));
+    }
+    let on_system_disk = || SYSTEM_DISKS.iter().any(|p| std::fs::metadata(p).is_ok_and(|m| m.dev() == meta.dev()));
+    let known = Opened {
+        own_file: meta.uid() == uid,
+        own_folder: folder.uid() == uid,
+        mounted: !on_system_disk(),
+        roots_choice: !owned_above(media_dir, uid),
+    };
+    if !may_show(&known) {
+        return Err(format!("\"{name}\" is in a folder of the system: put the file in the media folder of TapKVM instead"));
     }
     if meta.len() == 0 {
         return Err(format!("\"{name}\" is empty"));
@@ -127,6 +228,42 @@ pub fn check_image(media_dir: &Path, name: &str, cdrom: bool) -> Result<std::fs:
         return Err(format!("\"{name}\" is too big for a CD-ROM (limit {} MB): insert it as a disk instead", CDROM_MAX / 1_000_000));
     }
     Ok(f)
+}
+
+/// Open image `name` inside `media_dir`; also what the folder is.
+#[cfg(unix)]
+fn open_image(media_dir: &Path, name: &str, read_only: bool) -> Result<(std::fs::File, std::fs::Metadata), String> {
+    use std::os::fd::{AsRawFd, FromRawFd};
+    use std::os::unix::fs::OpenOptionsExt;
+    // The directory itself may be a link (to a mounted disk); the file is
+    // opened inside it and may not be a link (no `/` in a valid name).
+    let dir = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY)
+        .open(media_dir)
+        .map_err(|e| format!("{}: {e}", media_dir.display()))?;
+    let folder = dir.metadata().map_err(|e| format!("{}: {e}", media_dir.display()))?;
+    let cname = std::ffi::CString::new(name).map_err(|_| "not an image name".to_string())?;
+    let access = if read_only { libc::O_RDONLY } else { libc::O_RDWR };
+    // SAFETY: `dir` is an open directory and `cname` a valid C string; the
+    // descriptor returned is new and owned by the File below.
+    let fd = unsafe { libc::openat(dir.as_raw_fd(), cname.as_ptr(), access | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC) };
+    if fd < 0 {
+        let e = std::io::Error::last_os_error();
+        return Err(match e.raw_os_error() {
+            Some(libc::ENOENT) => format!("no image called \"{name}\""),
+            Some(libc::ELOOP | libc::EISDIR) => format!("\"{name}\" is not a regular file"),
+            Some(libc::EACCES | libc::EPERM | libc::EROFS) if !read_only => {
+                format!("TapKVM cannot write \"{name}\": insert it read-only, or let the account {} write it", crate::config::SERVICE_USER)
+            }
+            Some(libc::EACCES | libc::EPERM) => {
+                format!("TapKVM cannot read \"{name}\": let the account {} read it", crate::config::SERVICE_USER)
+            }
+            _ => format!("{name}: {e}"),
+        });
+    }
+    // SAFETY: `fd` is a new descriptor that nothing else owns.
+    Ok((unsafe { std::fs::File::from_raw_fd(fd) }, folder))
 }
 
 /// What is in the drive now.
@@ -320,7 +457,7 @@ mod tests {
         std::os::unix::fs::symlink(outside.join("secret.img"), d.join("secret.img")).unwrap();
 
         let mut ok = String::new();
-        std::io::Read::read_to_string(&mut check_image(&d, "ok.iso", true).unwrap(), &mut ok).unwrap();
+        std::io::Read::read_to_string(&mut check_image(&d, "ok.iso", true, true).unwrap(), &mut ok).unwrap();
         assert_eq!(ok, "data");
         for (name, why) in [
             ("../etc/passwd", "not an image name"),
@@ -331,22 +468,78 @@ mod tests {
             ("passwd.img", "not a regular file"),
             ("secret.img", "not a regular file"),
         ] {
-            let e = check_image(&d, name, false).unwrap_err();
+            let e = check_image(&d, name, false, true).unwrap_err();
             assert!(e.contains(why), "{name}: {e}");
         }
         // The folder itself may be a link (a mounted disk), the files may not.
         let link = crate::testtmp::dir("media-dirlink");
         let _ = std::fs::remove_file(&link);
         std::os::unix::fs::symlink(&d, &link).unwrap();
-        assert!(check_image(&link, "ok.iso", false).is_ok());
+        assert!(check_image(&link, "ok.iso", false, true).is_ok());
         let _ = std::fs::remove_file(&link);
         // CD-ROM size limit (a sparse file, no disk space used).
         let big = std::fs::File::create(d.join("big.iso")).unwrap();
         big.set_len(CDROM_MAX).unwrap();
-        assert!(check_image(&d, "big.iso", true).unwrap_err().contains("too big for a CD-ROM"));
-        assert!(check_image(&d, "big.iso", false).is_ok(), "fine as a disk");
+        assert!(check_image(&d, "big.iso", true, true).unwrap_err().contains("too big for a CD-ROM"));
+        assert!(check_image(&d, "big.iso", false, true).is_ok(), "fine as a disk");
         let _ = std::fs::remove_dir_all(&d);
         let _ = std::fs::remove_dir_all(&outside);
+    }
+
+    /// Re-audit: a second name for a file (a hard link to a root file) is
+    /// refused, whatever the folder.
+    #[cfg(unix)]
+    #[test]
+    fn a_hard_link_is_never_shown_to_the_source() {
+        let d = tmp("hardlink");
+        std::fs::write(d.join("other.bin"), b"root's file").unwrap();
+        std::fs::hard_link(d.join("other.bin"), d.join("a.img")).unwrap();
+        let r = check_image(&d, "a.img", false, true);
+        assert!(r.as_ref().is_err_and(|e| e.contains("hard link")), "{r:?}");
+        std::fs::remove_file(d.join("other.bin")).unwrap();
+        assert!(check_image(&d, "a.img", false, true).is_ok(), "one name");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Re-audit: a link from the server's data folder to a folder of the system
+    /// shows nothing. Files that people put there, disks and shares, and a
+    /// folder that root chose continue to work.
+    #[cfg(unix)]
+    #[test]
+    fn only_files_the_server_could_supply_are_shown() {
+        let o = |own_file, own_folder, mounted, roots_choice| may_show(&Opened { own_file, own_folder, mounted, roots_choice });
+        assert!(!o(false, false, false, false), "a link to a folder of the system");
+        assert!(o(true, false, false, false), "an upload");
+        assert!(o(false, true, false, false), "a file put in the media folder by hand");
+        assert!(o(false, false, true, false), "a USB disk or a share");
+        assert!(o(false, false, false, true), "media_dir outside the data folder");
+        // SAFETY: geteuid(2) cannot fail.
+        let me = unsafe { libc::geteuid() };
+        let d = tmp("above");
+        assert!(owned_above(&d.join("media"), me), "below a folder of the account");
+        assert!(!owned_above(Path::new("/usr/share"), 4_000_000), "a folder of root");
+        std::os::unix::fs::symlink("/usr/share", d.join("media")).unwrap();
+        assert!(owned_above(&d.join("media"), me), "a link in a folder of the account");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Re-audit: a writable disk needs a file that the service account can write.
+    #[cfg(unix)]
+    #[test]
+    fn a_writable_disk_needs_a_file_the_account_can_write() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tmp("writable");
+        std::fs::write(d.join("a.img"), b"x").unwrap();
+        std::fs::set_permissions(d.join("a.img"), std::fs::Permissions::from_mode(0o444)).unwrap();
+        assert!(check_image(&d, "a.img", false, true).is_ok(), "read-only");
+        // SAFETY: geteuid(2) cannot fail.
+        if unsafe { libc::geteuid() } != 0 {
+            let e = check_image(&d, "a.img", false, false).unwrap_err();
+            assert!(e.contains("cannot write") && e.contains("read-only"), "{e}");
+            std::fs::set_permissions(d.join("a.img"), std::fs::Permissions::from_mode(0o644)).unwrap();
+            assert!(check_image(&d, "a.img", false, false).is_ok());
+        }
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

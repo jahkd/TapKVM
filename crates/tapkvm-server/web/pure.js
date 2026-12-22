@@ -10,6 +10,11 @@
 // Anything added here needs a case in tests/js.rs.
 "use strict";
 
+/** Did the server answer that the session ended? A 401 without a code. A wrong password
+ *  or authenticator code in an open session is a 401 with one (`wrong_password`,
+ *  `totp_invalid`…): its message is shown and the page stays. */
+const signedOut = (e) => e?.status === 401 && !e.code;
+
 /** Text → safe inside HTML text and quoted attributes. Every piece of data put
  *  into the page with innerHTML goes through this (strict CSP is the second line). */
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -163,9 +168,10 @@ function previewIdle() {
   return { kvm: { you: false, mode: "absolute", available: false, controller: null }, disabled: { start: false, stop: true, snap: true } };
 }
 /** Does a key event go to the source? Only while this page controls it, the
- *  preview is the page shown, and the key isn't typed into a field (`tag`). */
-function shouldForwardKey(kvm, pageHidden, tag) {
-  return Boolean(kvm && kvm.you && !pageHidden && !/^(INPUT|TEXTAREA|SELECT)$/.test(tag || ""));
+ *  preview is the page shown, no dialog asks something over it, and the key
+ *  isn't typed into a field (`tag`). */
+function shouldForwardKey(kvm, pageHidden, tag, dialogOpen) {
+  return Boolean(kvm && kvm.you && !pageHidden && !dialogOpen && !/^(INPUT|TEXTAREA|SELECT)$/.test(tag || ""));
 }
 
 /** How the picture fills its element: "stretch" (the default, D133: the
@@ -381,6 +387,19 @@ const ACTION_PERMS = [
   { sel: "#keys-gen", route: "POST /api/ssh/keygen", perm: "ssh.manage", body: { user: "Bad Name", key_type: "ed25519" } },
   { sel: "#keys-download", route: "GET /api/ssh/keys/download?user=Bad%20Name", perm: "ssh.manage" },
   { sel: "#sshd-form", route: "POST /api/ssh/settings", perm: "ssh.manage", body: { password_auth: true, root_login: "bogus" } },
+  { sel: "#pkg-refresh", route: "POST /api/jobs/packages/run", perm: "settings.manage" },
+  { sel: "#bk-save", route: "POST /api/backup/schedule", perm: "settings.manage", body: { schedule: "matrix" } },
+  { sel: "#tls-form", route: "POST /api/system/tls", perm: "security.manage", body: { cert_pem: "none", key_pem: "none" } },
+  { sel: "#tls-revert", route: "POST /api/system/tls/self-signed", perm: "security.manage" },
+  { sel: "#mon-token", route: "POST /api/metrics/token", perm: "security.manage", body: { disable: true } },
+  { sel: "#mon-off", route: "POST /api/metrics/token", perm: "security.manage", body: { disable: true } },
+  { sel: "#upd-go", route: "POST /api/update", perm: "system.manage" },
+  { sel: "#upd-back", route: "POST /api/update/rollback", perm: "system.manage" },
+  { sel: "#upd-gh-save", route: "POST /api/update/github/settings", perm: "system.manage", body: { repo: "bad name!", auto: false } },
+  { sel: "#upd-gh-go", route: "POST /api/update/github", perm: "system.manage" },
+  { sel: "#upd-gh-re", route: "POST /api/update/github", perm: "system.manage", body: { reinstall: true } },
+  { sel: "#s-restart", route: "POST /api/system/restart", perm: "system.manage" },
+  { sel: "#s-reboot", route: "POST /api/system/reboot", perm: "system.manage" },
 
   // Part C: Files, Security checks, Logs & audit, Settings.
   { sel: "#w-scan", route: "POST /api/wifi/scan", perm: "network.manage" },
@@ -400,6 +419,21 @@ const ACTION_PERMS = [
   { sel: "#kvm-end", route: "POST /api/kvm/release", perm: "kvm.control" },
   { sel: "#ly-every-scan", route: "POST /api/jobs/lynis_scan", perm: "security.manage", body: { every: "weekly" } },
   { sel: "#ly-every-update", route: "POST /api/jobs/lynis_update", perm: "security.manage", body: { every: "weekly" } },
+  { sel: "#fm-mkdir", route: "POST /api/files/mkdir", perm: "files.write", body: { path: "/", name: ".." } },
+  { sel: "#fm-upload-btn", route: "POST /api/files/upload?path=relative&overwrite=false", perm: "files.write" },
+  { sel: "[data-mv]", route: "POST /api/files/rename", perm: "files.write" },
+  { sel: "[data-rm]", route: "POST /api/files/delete", perm: "files.write" },
+  { sel: "#fw-toggle", route: "POST /api/firewall", perm: "security.manage", body: { enabled: false, rules: [{ port: 0, proto: "tcp", from: "", note: "" }] } },
+  { sel: "#fw-add", route: "POST /api/firewall", perm: "security.manage", body: { enabled: false, rules: [{ port: 0, proto: "tcp", from: "", note: "" }] } },
+  { sel: "[data-fwdel]", route: "POST /api/firewall", perm: "security.manage", body: { enabled: false, rules: [{ port: 0, proto: "tcp", from: "", note: "" }] } },
+  { sel: "#al-save", route: "POST /api/alerts", perm: "settings.manage", body: { matrix: "" } },
+  { sel: "#al-test", route: "POST /api/alerts/test", perm: "settings.manage" },
+  { sel: "#ha-rtsp-save", route: "POST /api/ha", perm: "security.manage", body: { matrix: "" } },
+  { sel: "#ha-mqtt-save", route: "POST /api/ha", perm: "security.manage", body: { matrix: "" } },
+  { sel: "#ha-add", route: "POST /api/ha/logins", perm: "security.manage", body: { label: "" } },
+  { sel: "#tm-save", route: "POST /api/clock/settings", perm: "settings.manage", body: { ntp_servers: ["bad name!"] } },
+  { sel: "#tm-sync", route: "POST /api/clock/sync", perm: "settings.manage" },
+  { sel: "#tm-browser", route: "POST /api/clock/set", perm: "settings.manage", body: { client_time_ms: 0 } },
   { sel: "#lg-tab-ev", route: "GET /api/events", perm: "logs.view" },
   { sel: "#lg-tab-au", route: "GET /api/audit", perm: "audit.view" },
 ];
@@ -550,12 +584,12 @@ function fileRows(r) {
   const join = (n) => (r.path === "/" ? "" : r.path) + "/" + n;
   return `<tr><th>Name</th><th>Size</th><th>Modified</th><th>Mode</th><th>Owner</th><th></th></tr>` + r.entries.map((e) => `
     <tr class="${e.kind === "dir" ? "clickable" : ""}" ${e.kind === "dir" ? `data-open="${esc(join(e.name))}"` : ""}>
-      <td class="font-mono">${e.kind === "dir" ? "📁 " : ""}${esc(e.name)}${e.link ? ` <span class="muted">→ ${esc(e.link)}</span>` : ""}</td>
+      <td class="font-mono">${e.kind === "dir" ? `📁 <a href="#files">${esc(e.name)}</a>` : esc(e.name)}${e.link ? ` <span class="muted">→ ${esc(e.link)}</span>` : ""}</td>
       <td>${e.kind === "file" ? esc(fmtBytes(e.size)) : ""}</td><td>${esc(fmtTime(e.mtime))}</td>
       <td class="font-mono small">${esc(e.mode)}</td><td>${esc(e.owner)}</td>
       <td class="actions">${e.kind === "file" && viewerKind(e.name, e.size).kind !== "none" ? `<button class="btn btn-sm" data-view="${esc(join(e.name))}" data-size="${Number(e.size)}">View</button>` : ""}<button class="btn btn-sm" data-dl="${esc(join(e.name))}">Download</button>
-        <button class="btn btn-sm" data-mv="${esc(join(e.name))}">Rename</button>
-        <button class="btn btn-sm btn-danger" data-rm="${esc(join(e.name))}" data-dir="${e.kind === "dir" ? 1 : 0}">Delete</button></td></tr>`).join("");
+        <button class="btn btn-sm" data-mv="${esc(join(e.name))}" data-perm="files.write">Rename</button>
+        <button class="btn btn-sm btn-danger" data-rm="${esc(join(e.name))}" data-dir="${e.kind === "dir" ? 1 : 0}" data-perm="files.write">Delete</button></td></tr>`).join("");
 }
 
 /** Logs & audit → Audit trail: rows of the table; `head` adds the heading row. */
@@ -569,7 +603,7 @@ function auditRows(rows, head = false) {
 /** Settings → Network → Firewall: SSH, the ports features open, then your
  *  rules (with Close) from `/api/firewall`. */
 function fwRows(r) {
-  const row = (port, from, note, kind, i) => `<tr><td class="font-mono">${esc(port)}</td><td class="font-mono">${esc(from || "anyone")}</td><td>${esc(note)} <span class="muted small">${esc(kind)}</span></td><td class="text-right">${i === null ? "" : `<button class="btn btn-sm" type="button" data-fwdel="${Number(i)}">Close</button>`}</td></tr>`;
+  const row = (port, from, note, kind, i) => `<tr><td class="font-mono">${esc(port)}</td><td class="font-mono">${esc(from || "anyone")}</td><td>${esc(note)} <span class="muted small">${esc(kind)}</span></td><td class="text-right">${i === null ? "" : `<button class="btn btn-sm" type="button" data-fwdel="${Number(i)}" data-perm="security.manage">Close</button>`}</td></tr>`;
   const port = (x) => x.port + "/" + x.proto;
   return (r.ssh_port ? row(r.ssh_port + "/tcp", "", "SSH", "always open", null) : "") +
     (r.auto || []).map((x) => row(port(x), x.from, x.note, "follows the feature", null)).join("") +
@@ -753,6 +787,11 @@ function liveLogNote(readyState) {
 /** An API error that means "this account may not read it" (hide the card);
  *  anything else (a timeout, a busy box) is shown as an error instead. */
 function noPermission(e) { return e?.status === 403; }
+/** Has the box stopped answering? Only after a status request without an answer
+ *  (`failed`), and more than 10 s after the last answer of any kind. */
+function boxSilent(failed, lastAnswer, now) { return !!failed && now - (lastAnswer || 0) > 10000; }
+/** Is the server's version (`now`) another one than the page first saw? */
+function versionChanged(first, now) { return !!first && !!now && first !== now; }
 /** Top bar: with `left` seconds of elevation, the badge text and which of
  *  Lock / Elevate is shown (exactly one of them). */
 function elevationView(left) {
@@ -858,6 +897,24 @@ function recordingRow(f, time) {
 /** Does `perms` allow `spec` ("a" or "a|b": any of them)? */
 function permAllows(perms, spec) {
   return String(spec || "").split("|").some((p) => p && (perms || []).includes(p));
+}
+
+// Which permission (D49) each tab needs; any one of the list is enough. An
+// empty list: every admin-page account (Settings holds your own authenticator
+// and sessions). The first allowed one opens when the asked one is not allowed.
+const TAB_PERMS = {
+  dashboard: ["dashboard.view"],
+  preview: ["preview.view"],
+  clients: ["users.view"],
+  system: ["system.manage", "ssh.manage", "logs.view"],
+  files: ["files.read"],
+  logs: ["logs.view", "audit.view"],
+  compliance: ["compliance.view"],
+  settings: [],
+};
+function tabShown(tab, perms) {
+  const need = Object.hasOwn(TAB_PERMS, tab) ? TAB_PERMS[tab] : null;
+  return !!need && (!need.length || permAllows(perms, need.join("|")));
 }
 
 /**

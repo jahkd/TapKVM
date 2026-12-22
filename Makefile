@@ -28,7 +28,7 @@ cross:           ## static release builds for all Pi/Linux targets -> dist/prod/
 	scripts/build-all.sh
 pi-zero:         ## static build for the Pi Zero W only
 	scripts/build-all.sh arm-unknown-linux-musleabihf
-package:         ## .deb and .rpm packages (server, headless client, viewer) from dist/prod/bin/ -> dist/prod/packages/
+package:         ## .deb and .rpm packages (server and client) from dist/prod/bin/ -> dist/prod/packages/
 	scripts/package.sh all
 sbom:            ## CycloneDX SBOM of all crates -> dist/prod/sbom.cdx.json
 	bash -c 'source scripts/rust-env.sh >/dev/null && cargo xtask sbom -o dist/prod/sbom.cdx.json'

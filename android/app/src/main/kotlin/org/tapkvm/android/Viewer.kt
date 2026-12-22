@@ -145,7 +145,7 @@ fun ViewerScreen(m: AppModel, v: Screen.Viewer, surface: (Surface?) -> Unit, sna
         val density = LocalDensity.current
         val ime = with(density) { WindowInsets.ime.getBottom(density).toDp() }
         val oneRow = keyboardBarOneRow((maxHeight - ime).value)
-        LaunchedEffect(m.dock, m.sheet, m.stream.control, m.statistics) {
+        LaunchedEffect(m.dock, m.dockTouches, m.sheet, m.stream.control, m.statistics) {
             if (m.dock) {
                 delay(DOCK_SHOWN_MS)
                 m.hideDock()
@@ -318,12 +318,14 @@ private fun Picture(m: AppModel, surface: (Surface?) -> Unit, modifier: Modifier
                     }
                 },
                 modifier = Modifier.fillMaxSize(),
+                // Watching needs no touch: without this the phone locks, and the stream stops.
+                update = { it.keepScreenOn = keepScreenOn(m.stream) },
             )
         }
-        if (m.stream.width == 0 || m.statistics) {
+        textOverPicture(m.stream, m.statistics)?.let { text ->
             Surface(color = Color.Black.copy(alpha = 0.66f), shape = MaterialTheme.shapes.small, modifier = Modifier.align(Alignment.TopStart).offset(8.dp, 8.dp)) {
                 Text(
-                    if (m.statistics) m.stream.details else m.stream.state,
+                    text,
                     color = OnPicture,
                     fontFamily = if (m.statistics) FontFamily.Monospace else FontFamily.Default,
                     style = MaterialTheme.typography.bodySmall,
@@ -429,6 +431,8 @@ const val DOCK_SHOWN_MS = 4000L
 /** Full screen: one floating bar with every control, scrolling sideways (D177). */
 @Composable
 private fun FullScreenDock(m: AppModel, keyboard: Boolean, toggleKeyboard: () -> Unit) {
+    val scroll = rememberScrollState()
+    LaunchedEffect(scroll.isScrollInProgress) { m.touchDock() }
     Surface(
         shape = MaterialTheme.shapes.extraLarge,
         color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f),
@@ -436,7 +440,7 @@ private fun FullScreenDock(m: AppModel, keyboard: Boolean, toggleKeyboard: () ->
         modifier = Modifier.testTag("dock"),
     ) {
         Row(
-            Modifier.horizontalScroll(rememberScrollState()).padding(6.dp),
+            Modifier.horizontalScroll(scroll).padding(6.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -446,7 +450,10 @@ private fun FullScreenDock(m: AppModel, keyboard: Boolean, toggleKeyboard: () ->
                 Button(onClick = m::toggleControl, enabled = m.stream.keyboard, modifier = Modifier.testTag("dock-control")) { Text("Take control") }
             }
             if (m.stream.control) {
-                IconToggleButton(checked = keyboard, onCheckedChange = { toggleKeyboard() }) {
+                IconToggleButton(checked = keyboard, onCheckedChange = {
+                    m.touchDock()
+                    toggleKeyboard()
+                }) {
                     Icon(if (keyboard) Icons.Filled.Keyboard else Icons.Outlined.Keyboard, if (keyboard) "Hide keys" else "Show keys")
                 }
                 AssistChip(onClick = { m.open(Sheet.Keys) }, label = { Text("Keys") })

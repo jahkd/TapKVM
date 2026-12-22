@@ -1614,3 +1614,19 @@ async fn fail2ban_gets_a_jail_local_and_keeps_the_admins() {
     with(fk.clone(), async { apply("fail2ban_on").await.unwrap() }).await;
     assert_eq!(with(fk.clone(), probe()).await["fail2ban_on"], true);
 }
+
+/// Re-audit: the helper's update status names the work that a restart would
+/// cut off, for the scheduled restart: a Lynis scan and a running fix.
+#[tokio::test]
+async fn the_helper_names_the_work_a_restart_would_cut_off() {
+    use crate::netd_compliance::{clear_stale_markers, work_now};
+    let (fk, _, root) = machine("work-now", Script::new());
+    with(fk, async {
+        assert!(work_now().is_empty());
+        put(&root, "/run/tapkvm-netd/lynis.running", "1");
+        assert_eq!(work_now(), ["lynis_scan"]);
+        clear_stale_markers();
+        assert!(work_now().is_empty());
+    })
+    .await;
+}

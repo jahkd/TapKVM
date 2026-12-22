@@ -152,8 +152,8 @@ The theme is *Auto* by default, which follows the dark theme setting of the phon
 ## Colors
 
 - **One accent**, TapKVM's cyan-blue (`primary`, the admin page's accent, D96). The light theme uses a deeper shade (`light.accent`) so white text on it passes contrast. The dark theme uses a lighter shade (`dark.accent`) with dark text on it. In Compose, the accent is Material's `primary` role.
-- **Surfaces in steps:** `background` (the screen), `surface` (cards), `surface-container` (sheets, fields, the keyboard bar) and `surface-container-highest` (the stream-ended panel). In the dark theme, surfaces get *lighter* as they come forward, instead of using shadows.
-- **Status colours** (`success`, `warning`, `error`) appear only in small dots, icons and short lines of text, never as large fills.
+- **Surfaces in steps:** `background` (the screen), `surface` (cards) and `surface-container` (sheets, fingerprints, the control dock, the keyboard bar, the stream-ended panel). In the dark theme, surfaces get *lighter* as they come forward, instead of using shadows.
+- **Status colours** (`success`, `warning`, `error`) appear only in small dots, icons and short lines of text, never as large fills. One exception is the card that says *Nearby devices* is off, which uses the error container colour.
 - The video picture is never tinted or framed with colour. Letterbox bars are pure black in both themes. A 2 px accent border around the picture shows that you control the source.
 - Text and icons over the picture use `on-picture` on a black layer at 55 % to 66 %, whatever the theme.
 - `Theme.kt` holds the colours. `crates/tapkvm-client/src/touch_theme.rs` holds the same values and tests their contrast.
@@ -169,8 +169,8 @@ The Material 3 type scale with the system font (Roboto on most phones), so nothi
 - **The empty list** shows an icon, *No boxes yet*, a short text, and two buttons: *Scan code* and *Type address*.
 - **Settings** is a screen of its own with a back arrow. It holds *Appearance* (Auto, Light, Dark), *Updates* (the switch *Install updates automatically*, the button *Check for updates* and one line for the state), *About* (the version) and *Diagnostics*. On wide windows the content stays in the middle, at most 640 dp wide (`spacing.readable-width`).
 - **The viewer upright:** a top bar, the picture, the control dock under it, then the keyboard bar when it is open.
-- **The viewer in landscape** (or any window wider than it is high): the picture takes the full height. On a phone the viewer is always landscape, also with the rotation lock on (D169). The top bar floats over the picture on a black layer.
-- **Full screen** hides the bars of the app and the system bars. A swipe from the edge shows the system bars for a short time. A double tap on the picture goes in and out of full screen. A tap shows a floating bar at the bottom (the dock) with *Take control* or *Release control*, the keys, *Statistics*, *Exit full screen* and *More*. It scrolls sideways on a narrow screen and hides after 4 seconds, but not while a sheet is open.
+- **The viewer in landscape** (or any window wider than it is high): the picture area takes the full width, with the control dock under it. On a phone the viewer is always landscape, also with the rotation lock on (D169). The top bar floats over the picture on a black layer.
+- **Full screen** hides the bars of the app and the system bars. A swipe from the edge shows the system bars for a short time. A double tap on the picture goes in and out of full screen. A tap shows a floating bar at the bottom (the dock) with *Take control* or *Release*, *Statistics*, *Exit full screen* and *More*. In control, it also has the keys. It scrolls sideways on a narrow screen and hides after 4 seconds, but not while a sheet is open.
 - **Every control is at least 48 × 48 dp** (`spacing.touch`), the Android and WCAG target size.
 - Content stays clear of the status bar, the navigation bar, the display cut-out and the on-screen keyboard. The app draws edge to edge, and only the picture goes under the bars.
 
@@ -198,7 +198,7 @@ Short, plain words: "Add box", "Take control", "Release", "Scan pairing code". S
 
 ## Components
 
-- **Box card:** a round icon badge, the box name (`title`), a status line, and a menu button (⋮). A tap on the card opens the box. The menu has *Sign in* (when the box has no sign-in), *Edit* and *Remove*.
+- **Box card:** a round icon badge, the box name (`title`), a status line, and a menu button (⋮). A tap on the card opens the box. The menu has *Sign in* (*Sign in again* when the box has a sign-in), *Edit* and *Remove*.
 - **Status line:** an 8 dp coloured dot, then words: *Online*, *Offline* or *Checking*, with *Not signed in* when that applies. A globe icon shows that the box has an internet address. Colour is never the only signal.
 - **Nearby card:** an outlined card with a Wi-Fi badge, the name, the address and a tonal *Add* button.
 - **Add box:** an extended floating button at the bottom of the list. It opens the *Add a box* sheet.
@@ -207,7 +207,7 @@ Short, plain words: "Add box", "Take control", "Release", "Scan pairing code". S
 - **Text fields:** Material 3 outlined fields, Android's own. Any keyboard works, and a long press shows Android's Cut, Copy and Paste menu. The app has no paste buttons of its own.
 - **Secret fields:** passwords, *Type text* and the internet address use Android's secure field (`OutlinedSecureTextField`) with an eye button. TalkBack says whether the text shows.
 - **Control dock:** under the picture. *Take control* (filled) or *Release* (tonal), with a line that says who controls the source.
-- **Keyboard bar:** a row of chips that scrolls sideways (Esc, Tab, Ctrl, Alt, Shift, Win, arrows, Del, *More keys*). Ctrl, Alt, Shift and Win are filter chips that stay selected until the next key. Under the chips is the field *Type to the box*.
+- **Keyboard bar:** a row of chips that scrolls sideways (Esc, Tab, Ctrl, Alt, Shift, Win, arrows, Del, F1, F2, F5, F12, *More keys*). Ctrl, Alt, Shift and Win are filter chips that stay selected until the next key. Above the chips is the field *Type to the box*. In little height, the field and the chips are in one row.
 - **More sheet:** rows with an icon for *Take control* or *Release control*, *Send keys*, *Type text*, *Picture size* and *Refresh the picture*. Switches for *Full screen* and *Statistics*.
 - **Snackbar:** short messages at the bottom of the screen. The app shows no pop-up dialogs.
 

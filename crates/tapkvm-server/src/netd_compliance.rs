@@ -190,24 +190,63 @@ pub struct NopasswdRule {
     pub line: String,
 }
 
-/// Sudoers lines with continuations (`\` at the end) joined, trimmed.
+/// Sudoers text as logical lines, without comments, read as sudo reads it
+/// (1.1.7 re-audit): a `\` at the end of a line continues it, but not at the
+/// end of a comment. A `#` before a digit is a user or group id (`#1000`), and
+/// `\#` or a `#` in quotes is a plain character. `#include`, `#includedir` and
+/// their `@` forms name a file for one line; the caller reads the folder itself.
 fn sudoers_lines(text: &str) -> Vec<String> {
     let mut out = vec![];
     let mut cur = String::new();
     for l in text.lines() {
-        let t = l.trim();
-        if let Some(head) = t.strip_suffix('\\') {
-            cur.push_str(head);
+        if cur.trim().is_empty() && l.trim_start().starts_with("@include") {
+            cur.clear();
+            continue;
+        }
+        let (body, continues) = sudoers_line(l);
+        cur.push_str(body.trim());
+        if continues {
             cur.push(' ');
             continue;
         }
-        cur.push_str(t);
         out.push(std::mem::take(&mut cur).trim().to_string());
     }
     if !cur.trim().is_empty() {
         out.push(cur.trim().to_string());
     }
     out
+}
+
+/// One physical line: its text without a comment, and whether it continues.
+fn sudoers_line(l: &str) -> (&str, bool) {
+    let b = l.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'\\' if l[i + 1..].trim().is_empty() => return (&l[..i], true),
+            b'\\' => i += 1,
+            // A quote without its end on this line is a plain character.
+            b'"' => i += l[i + 1..].find('"').map_or(0, |n| n + 1),
+            b'#' => {
+                let id = b.get(i + 1) == Some(&b'-');
+                if !b.get(i + 1 + usize::from(id)).is_some_and(u8::is_ascii_digit) {
+                    return (&l[..i], false);
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    (l, false)
+}
+
+/// Is this logical line a rule, not a `Defaults` or an alias definition? Only
+/// the start of the line decides: a rule may name an alias.
+fn is_rule(l: &str) -> bool {
+    let first = l.split_whitespace().next().unwrap_or("");
+    let alias = ["User_Alias", "Runas_Alias", "Host_Alias", "Cmnd_Alias", "Cmd_Alias"].contains(&first);
+    let defaults = first.strip_prefix("Defaults").is_some_and(|r| r.is_empty() || r.starts_with([':', '@', '>', '!']));
+    !first.is_empty() && !alias && !defaults
 }
 
 /// `User_Alias` definitions: `User_Alias A = x, %g : B = y` gives A and B.
@@ -255,7 +294,7 @@ pub fn nopasswd_rules(text: &str, file: &str) -> Vec<NopasswdRule> {
 fn rules_with(text: &str, file: &str, aliases: &std::collections::HashMap<String, Vec<String>>) -> Vec<NopasswdRule> {
     sudoers_lines(text)
         .into_iter()
-        .filter(|l| !l.is_empty() && !l.starts_with('#') && !l.starts_with("Defaults") && !l.contains("_Alias") && l.contains("NOPASSWD"))
+        .filter(|l| is_rule(l) && l.contains("NOPASSWD"))
         .filter_map(|l| {
             // The user list ends at the first space (a list has no spaces
             // after commas in most files; `a, b` is joined here).
@@ -299,7 +338,28 @@ pub fn all_nopasswd_rules() -> Vec<NopasswdRule> {
     }
     let texts: Vec<(String, String)> =
         files.iter().filter_map(|p| std::fs::read_to_string(p).ok().map(|t| (p.to_string_lossy().into_owned(), t))).collect();
-    nopasswd_rules_in(&texts)
+    let mut rules = nopasswd_rules_in(&texts);
+    let read = |p: &str| std::fs::read_to_string(host::path(p)).unwrap_or_default();
+    let (users, groups) = (read("/etc/passwd"), read("/etc/group"));
+    rules.iter_mut().flat_map(|r| &mut r.members).for_each(|m| *m = name_of_id(m, &users, &groups));
+    rules
+}
+
+/// `#1000` and `%#27` as the account's or the group's name, when it has one.
+fn name_of_id(member: &str, users: &str, groups: &str) -> String {
+    let by_id = |db: &str, id: &str| {
+        db.lines().find_map(|l| {
+            let mut f = l.split(':');
+            let name = f.next()?;
+            (f.nth(1) == Some(id)).then(|| name.to_string())
+        })
+    };
+    let found = match (member.strip_prefix('#'), member.strip_prefix("%#")) {
+        (Some(id), _) => by_id(users, id),
+        (_, Some(id)) => by_id(groups, id).map(|g| format!("%{g}")),
+        _ => None,
+    };
+    found.unwrap_or_else(|| member.to_string())
 }
 
 /// Does `user` get passwordless sudo, directly, through a group, a list or a
@@ -999,6 +1059,15 @@ fn busy() -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// What the helper does in the background now: fixes, and a Lynis scan.
+pub fn work_now() -> Vec<String> {
+    let mut v = busy();
+    if host::path(LYNIS_RUNNING).exists() && !v.iter().any(|x| x == "lynis_scan") {
+        v.push("lynis_scan".into());
+    }
+    v
+}
+
 /// apt's timers that run unattended-upgrades (G19).
 const APT_TIMERS: [&str; 2] = ["apt-daily.timer", "apt-daily-upgrade.timer"];
 
@@ -1263,6 +1332,29 @@ mod default_password_tests {
         // The single-file form sees aliases in its own text.
         let one = nopasswd_rules(&format!("{main}{d}"), "f");
         assert!(has_nopasswd(&one, "alice", &[]) && has_nopasswd(&one, "carol", &[]));
+    }
+
+    /// Re-audit: a backslash at the end of a comment continues nothing (sudo
+    /// reads the next line as a rule), a trailing comment that names an alias
+    /// hides no rule, and `#1000` is a user id, not a comment.
+    #[test]
+    fn sudoers_comments_hide_no_rule() {
+        let who = |t: &str| nopasswd_rules(t, "f").into_iter().map(|r| r.who).collect::<Vec<_>>();
+        assert_eq!(who("# old rules \\\nalice ALL=(ALL) NOPASSWD: ALL\n"), ["alice"], "a comment line does not continue");
+        assert_eq!(who("Defaults lecture # see \\\nalice ALL=(ALL) NOPASSWD: ALL\n"), ["alice"], "nor a comment after a setting");
+        assert_eq!(who("bob ALL=(ALL) NOPASSWD: ALL # was in User_Alias ADMINS\n"), ["bob"], "an alias named in a comment");
+        assert_eq!(who("User_Alias A = x\nCmnd_Alias C = /bin/a, \\\n /bin/b\nA ALL=NOPASSWD: C\n"), ["A"], "alias lines are no rules");
+        assert_eq!(who("#1000 ALL=(ALL) NOPASSWD: ALL\n"), ["#1000"], "a user id");
+        assert_eq!(who("%#27 ALL=(ALL) NOPASSWD: ALL\n"), ["%#27"], "a group id");
+        assert_eq!(who("#includedir /etc/NOPASSWD.d \\\ncarol ALL=(ALL) NOPASSWD: ALL\n"), ["carol"], "an include ends with its line");
+        assert_eq!(who("#include /etc/NOPASSWD\n@includedir /etc/NOPASSWD.d\n"), Vec::<String>::new());
+        assert_eq!(who("dave ALL=(ALL) ALL # NOPASSWD: later\n"), Vec::<String>::new(), "only a comment says NOPASSWD");
+        assert_eq!(who("erin ALL=(ALL) \\  \n NOPASSWD: ALL\n"), ["erin"], "blanks after the backslash");
+        assert_eq!(who("frank ALL=(ALL) NOPASSWD: /bin/x \\#1 \\\n , /bin/y\ngina ALL=NOPASSWD: ALL\n"), ["frank", "gina"], "an escaped #");
+        let (users, groups) = ("root:x:0:0::/:/bin/sh\nivy:x:1000:1000::/:/bin/sh\n", "root:x:0:\nops:x:27:\n");
+        assert_eq!(["#1000", "%#27", "#9", "joe"].map(|m| name_of_id(m, users, groups)), ["ivy", "%ops", "#9", "joe"]);
+        let r = nopasswd_rules("User_Alias OPS = hana # and \\\nOPS ALL=NOPASSWD: ALL\n", "f");
+        assert!(has_nopasswd(&r, "hana", &[]), "the alias has no comment in it");
     }
 
     #[test]

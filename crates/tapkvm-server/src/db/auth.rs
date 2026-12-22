@@ -371,22 +371,49 @@ impl Db {
         c.execute("DELETE FROM events WHERE ts < ?1", [cutoff_ms])?;
         c.execute("DELETE FROM events WHERE id <= (SELECT id FROM events ORDER BY id DESC LIMIT 1 OFFSET ?1)", [max_rows as i64])?;
         let audit_cut = (now - audit_days as i64 * 86_400) * 1000;
-        // Only a run of old entries at the start of the chain goes (D175): the chain
-        // is in id order, the times need not be (a clock that was wrong for a
-        // while). Deleting an old entry after a newer one would break the chain.
+        // Only entries from the start of the chain go (D175): the chain is in id
+        // order, the times need not be (a clock that was wrong for a while).
+        // Deleting an entry in the middle would break the chain.
+        //
+        // The first entry inside the retention time ends the part that can go. A time
+        // more than a day ahead is wrong and ends nothing, or one such entry would
+        // stop the pruning until that date.
+        let ahead = (now + 86_400) * 1000;
         let keep_from: Option<i64> =
-            c.query_row("SELECT MIN(id) FROM audit WHERE ts >= ?1", [audit_cut], |r| r.get::<_, Option<i64>>(0))?;
-        let last_old: Option<(i64, String)> = c
-            .query_row("SELECT id, hash FROM audit WHERE id < ?1 ORDER BY id DESC LIMIT 1", [keep_from.unwrap_or(i64::MAX)], |r| {
-                Ok((r.get(0)?, r.get(1)?))
-            })
-            .optional()?;
+            c.query_row("SELECT MIN(id) FROM audit WHERE ts >= ?1 AND ts <= ?2", [audit_cut, ahead], |r| r.get(0))?;
+        // In front of it, everything up to the last old entry is old, also an entry
+        // with a future time: it was written before that one. After the last old entry
+        // its true time is not known, so it stays until a later entry is old. An entry
+        // with a time before the ones in front of it (a clock that fell back) proves
+        // nothing either; `audit.anchor_ts` is the time of the newest deleted entry.
+        let mut newest: i64 = c
+            .query_row("SELECT value FROM settings WHERE key='audit.anchor_ts'", [], |r| r.get::<_, String>(0))
+            .optional()?
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(i64::MIN);
+        let mut last_old: Option<(i64, String)> = None;
+        {
+            let mut st = c.prepare("SELECT id, ts, hash FROM audit WHERE id < ?1 AND ts < ?2 ORDER BY id")?;
+            let mut rows = st.query([keep_from.unwrap_or(i64::MAX), audit_cut])?;
+            while let Some(r) = rows.next()? {
+                let ts: i64 = r.get(1)?;
+                if ts >= newest {
+                    newest = ts;
+                    last_old = Some((r.get(0)?, r.get(2)?));
+                }
+            }
+        }
         if let Some((last, anchor)) = last_old {
-            c.execute(
-                "INSERT INTO settings(key, value) VALUES ('audit.anchor', ?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-                [anchor],
-            )?;
-            c.execute("DELETE FROM audit WHERE id <= ?1", [last])?;
+            // One step: an anchor without its deletion would look like tampering.
+            let tx = c.unchecked_transaction()?;
+            for (key, value) in [("audit.anchor", anchor), ("audit.anchor_ts", newest.to_string())] {
+                tx.execute(
+                    "INSERT INTO settings(key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                    [key, &value],
+                )?;
+            }
+            tx.execute("DELETE FROM audit WHERE id <= ?1", [last])?;
+            tx.commit()?;
         }
         Ok(())
     }
@@ -400,6 +427,7 @@ impl Db {
             let prev: String = c
                 .query_row("SELECT hash FROM audit ORDER BY id DESC LIMIT 1", [], |r| r.get(0))
                 .optional()?
+                .or(c.query_row("SELECT value FROM settings WHERE key='audit.anchor'", [], |r| r.get(0)).optional()?)
                 .unwrap_or_else(|| GENESIS.into());
             let h = Self::audit_hash(&prev, *t, "a", "ip", "x", "", "ok");
             c.execute(

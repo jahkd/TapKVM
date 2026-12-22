@@ -55,6 +55,24 @@ pub(super) enum Mode {
     Hotspot,
 }
 
+/// How long `status` answers from what it read before. The server asks every
+/// 5 s for the events, and each nmcli run costs a small board much processor time.
+const STATUS_FOR: Duration = Duration::from_secs(30);
+
+/// The part of the status that nmcli gives.
+#[derive(Clone)]
+pub(super) struct Seen {
+    at: Instant,
+    /// The last event before the reading: every change of network is an event,
+    /// so a newer one means that this is old.
+    seq: u64,
+    dev: DevState,
+    ssid: Option<String>,
+    signal: Option<u8>,
+    ip: Option<String>,
+    saved: Vec<String>,
+}
+
 pub(super) struct State {
     mode: Mode,
     offline_since: Option<Instant>,
@@ -67,6 +85,8 @@ pub(super) struct State {
     networks: Vec<WifiNetwork>,
     events: VecDeque<serde_json::Value>,
     seq: u64,
+    /// What `status` last read with nmcli.
+    seen: Option<Seen>,
     first_check: bool,
     /// Wi-Fi capability (present, AP mode), re-probed every few minutes.
     cap: Option<(Instant, crate::wifi_cap::WifiCap)>,
@@ -144,6 +164,7 @@ impl Netd {
                 events: VecDeque::new(),
                 repair: Default::default(),
                 seq: 0,
+                seen: None,
                 first_check: true,
                 cap: None,
                 cap_noted: false,
@@ -450,6 +471,7 @@ pub async fn run(cfg: Config) -> anyhow::Result<()> {
     admin::seal(admin::Sealed::for_config(&cfg));
     // A fix or Lynis scan cut short by a helper restart must not block the page.
     crate::netd_compliance::clear_stale_markers();
+    admin::restore::clear_leftovers(&cfg.server.data_dir);
     // cloudflared answers --version slowly on a Pi Zero W: read it now, not on the first
     // visit of the admin page's remote access card.
     tokio::spawn(crate::netd_tunnel::warm());

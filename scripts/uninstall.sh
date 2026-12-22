@@ -88,8 +88,8 @@ fi
 
 if [ "$PURGE" = 1 ]; then
   say "Deleting TapKVM's data (--purge)"
-  if [ "$YES" = 1 ] || ask "Delete /etc/tapkvm, /var/lib/tapkvm, /opt/tapkvm and /var/log/tapkvm-update for good?"; then
-    for d in /etc/tapkvm /var/lib/tapkvm /opt/tapkvm /var/log/tapkvm-update /root/tapkvm-admin-credentials.txt; do
+  if [ "$YES" = 1 ] || ask "Delete /etc/tapkvm, /var/lib/tapkvm, /var/lib/tapkvm-restore, /opt/tapkvm and /var/log/tapkvm-update for good?"; then
+    for d in /etc/tapkvm /var/lib/tapkvm /var/lib/tapkvm-restore /opt/tapkvm /var/log/tapkvm-update /root/tapkvm-admin-credentials.txt; do
       [ -e "$d" ] || continue
       rm -rf "$d"; info "deleted $d"
     done

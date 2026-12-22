@@ -1,9 +1,13 @@
 //! Embedded web GUI (DECISIONS.md D14): the files in `crates/tapkvm-server/web/`
 //! are compiled into the binary: no separate install step, no Node toolchain.
 
-use axum::http::{StatusCode, Uri, header};
+use axum::body::Bytes;
+use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use rust_embed::RustEmbed;
+use std::collections::BTreeMap;
+use std::io::Write;
+use std::sync::Mutex;
 
 #[derive(RustEmbed)]
 #[folder = "web/"]
@@ -133,12 +137,55 @@ pub async fn no_crawlers(req: axum::extract::Request, next: axum::middleware::Ne
     let ua = req.headers().get(header::USER_AGENT).and_then(|v| v.to_str().ok()).unwrap_or("");
     let mut res = if blocked_agent(ua) { (StatusCode::FORBIDDEN, "forbidden").into_response() } else { next.run(req).await };
     let h = res.headers_mut();
-    h.insert("x-robots-tag", axum::http::HeaderValue::from_static(ROBOTS_TAG));
-    h.insert("tdm-reservation", axum::http::HeaderValue::from_static("1"));
+    h.insert("x-robots-tag", HeaderValue::from_static(ROBOTS_TAG));
+    h.insert("tdm-reservation", HeaderValue::from_static("1"));
     res
 }
 
-pub async fn static_handler(uri: Uri) -> Response {
+/// Does the client take gzip (`Accept-Encoding`)?
+fn takes_gzip(h: &HeaderMap) -> bool {
+    h.get_all(header::ACCEPT_ENCODING).iter().filter_map(|v| v.to_str().ok()).flat_map(|v| v.split(',')).any(|e| {
+        let mut p = e.split(';').map(str::trim);
+        p.next().is_some_and(|n| n.eq_ignore_ascii_case("gzip"))
+            && !p.any(|q| q.strip_prefix("q=").and_then(|q| q.parse::<f32>().ok()) == Some(0.0))
+    })
+}
+
+/// A page file compressed, made once and kept.
+async fn gzipped(path: &str) -> Option<Bytes> {
+    static MADE: Mutex<BTreeMap<String, Bytes>> = Mutex::new(BTreeMap::new());
+    if let Some(b) = MADE.lock().unwrap().get(path) {
+        return Some(b.clone());
+    }
+    let raw = Assets::get(path)?.data;
+    // Some tenths of a second on a small board: not on a thread that the stream uses.
+    let made = tokio::task::spawn_blocking(move || {
+        let mut z = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        z.write_all(&raw).and_then(|()| z.finish())
+    });
+    let b = Bytes::from(made.await.ok()?.ok()?);
+    MADE.lock().unwrap().insert(path.to_string(), b.clone());
+    Some(b)
+}
+
+/// [`serve`], with the text files compressed for a browser that takes it: the
+/// page crosses the same radio as the video.
+async fn serve_page(path: &str, h: &HeaderMap) -> Response {
+    let mut r = serve(path);
+    if !matches!(path.rsplit('.').next(), Some("html" | "js" | "css")) {
+        return r;
+    }
+    r.headers_mut().insert(header::VARY, HeaderValue::from_static("Accept-Encoding"));
+    if takes_gzip(h)
+        && let Some(b) = gzipped(path).await
+    {
+        r.headers_mut().insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+        *r.body_mut() = b.into();
+    }
+    r
+}
+
+pub async fn static_handler(uri: Uri, h: HeaderMap) -> Response {
     let path = uri.path().trim_start_matches('/');
     if path.starts_with("api/") {
         return (StatusCode::NOT_FOUND, axum::Json(serde_json::json!({"error": "not found"}))).into_response();
@@ -147,7 +194,49 @@ pub async fn static_handler(uri: Uri) -> Response {
         return serve("favicon-32.png");
     }
     if path.is_empty() || path == "setup.html" || Assets::get(path).is_none() {
-        return serve("index.html");
+        return serve_page("index.html", &h).await;
     }
-    serve(path)
+    serve_page(path, &h).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tests::{Http, test_app};
+
+    fn unzip(b: &[u8]) -> Vec<u8> {
+        use std::io::Read;
+        let mut v = vec![];
+        flate2::read::GzDecoder::new(b).read_to_end(&mut v).unwrap();
+        v
+    }
+
+    /// The page crosses the same radio as the video: text goes compressed to a
+    /// browser that takes it, and as it is to any other client.
+    #[tokio::test]
+    async fn page_text_is_compressed_when_the_browser_takes_it() {
+        let (app, _rx) = test_app();
+        let h = Http::new(&app);
+        for (path, file) in [("/", "index.html"), ("/app.js", "app.js"), ("/app.css", "app.css")] {
+            let raw = Assets::get(file).unwrap().data;
+            let plain = h.get(path).await;
+            assert_eq!((plain.header("content-encoding"), plain.header("vary")), ("", "Accept-Encoding"), "{path}");
+            assert!(plain.body == *raw, "{path}");
+            for _ in 0..2 {
+                let r = h.get_with(path, &[("accept-encoding", "br;q=1.0, gzip, deflate")]).await;
+                assert_eq!((r.header("content-encoding"), r.header("vary")), ("gzip", "Accept-Encoding"), "{path}");
+                assert_eq!(r.header("content-type"), plain.header("content-type"));
+                assert_eq!(r.header("content-security-policy"), CSP);
+                assert!(r.body.len() < raw.len() / 2, "{path}: {} of {}", r.body.len(), raw.len());
+                assert!(unzip(&r.body) == *raw, "{path}");
+            }
+            let refused = h.get_with(path, &[("accept-encoding", "gzip;q=0, identity")]).await;
+            assert_eq!(refused.header("content-encoding"), "", "{path}");
+        }
+        // Pictures and API answers stay as they are.
+        for path in ["/favicon-32.png", "/api/info", "/api/none"] {
+            let r = h.get_with(path, &[("accept-encoding", "gzip")]).await;
+            assert_eq!((r.header("content-encoding"), r.header("vary")), ("", ""), "{path}");
+        }
+    }
 }

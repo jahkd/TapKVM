@@ -193,7 +193,7 @@ pub struct AudioConfig {
 pub enum Control {
     // ---- client -> server ----
     /// Must be the first message a client sends. `token` comes from
-    /// `/api/login`, `/api/pair` or the web session (`/api/session/token`).
+    /// `/api/login`, `/api/pair` or the web session (`/api/session/stream-token`).
     Auth {
         token: String,
     },

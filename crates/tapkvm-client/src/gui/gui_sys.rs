@@ -6,6 +6,7 @@
 use super::{AudioControl, TapKvmApp, fill_f32, fill_i16, window_icon};
 use crate::config::ServerEntry;
 use eframe::egui;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 impl eframe::App for TapKvmApp {
@@ -15,26 +16,31 @@ impl eframe::App for TapKvmApp {
 }
 
 impl TapKvmApp {
-    pub fn new(cc: &eframe::CreationContext<'_>, autoconnect: Option<ServerEntry>) -> Self {
-        Self::start(&cc.egui_ctx, autoconnect)
+    pub fn new(cc: &eframe::CreationContext<'_>, autoconnect: Option<ServerEntry>, said: Option<String>) -> Self {
+        Self::start(&cc.egui_ctx, autoconnect, said)
     }
 }
 
 /// An open sound output: the stream, its rate and channels, and the jitter
 /// buffer it plays from.
 pub(super) struct Output {
-    pub stream: cpal::Stream,
+    /// `None` only in the tests.
+    pub stream: Option<cpal::Stream>,
     pub rate: u32,
     pub channels: usize,
     pub jit: Arc<Mutex<crate::audio_out::Jitter>>,
+    /// The device is gone or its stream is no longer valid: open it again.
+    pub lost: Arc<AtomicBool>,
 }
 
 /// Open the default sound device (`None`: no device, or none that works).
-pub(super) fn open_output(ctl: Arc<AudioControl>) -> Option<Output> {
+/// `again`: a repeated try, which must not fill the log.
+pub(super) fn open_output(ctl: Arc<AudioControl>, again: bool) -> Option<Output> {
     use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+    let failed = |m: String| if again { tracing::debug!("{m}") } else { tracing::warn!("{m}") };
     let host = cpal::default_host();
     let Some(dev) = host.default_output_device() else {
-        tracing::warn!("no audio output device, so the client plays video only");
+        failed("no audio output device, so the client plays video only".into());
         return None;
     };
     let sc = dev.default_output_config().ok()?;
@@ -43,7 +49,15 @@ pub(super) fn open_output(ctl: Arc<AudioControl>) -> Option<Output> {
     let (rate, channels) = (cfg.sample_rate, cfg.channels as usize);
     let jit = Arc::new(Mutex::new(crate::audio_out::Jitter::new(rate, channels)));
     let j2 = jit.clone();
-    let err = |e| tracing::warn!("audio output error: {e}");
+    let lost = Arc::new(AtomicBool::new(false));
+    let l2 = lost.clone();
+    let err = move |e: cpal::Error| {
+        tracing::warn!("audio output error: {e}");
+        // The other kinds (such as a buffer underrun) recover by themselves.
+        if matches!(e.kind(), cpal::ErrorKind::DeviceNotAvailable | cpal::ErrorKind::StreamInvalidated) {
+            l2.store(true, Ordering::Relaxed);
+        }
+    };
     let stream = match fmt {
         cpal::SampleFormat::F32 => {
             dev.build_output_stream::<f32, _, _>(cfg, move |out: &mut [f32], _| fill_f32(&j2, ctl.gain(), out), err, None)
@@ -53,24 +67,25 @@ pub(super) fn open_output(ctl: Arc<AudioControl>) -> Option<Output> {
             dev.build_output_stream::<i16, _, _>(cfg, move |out: &mut [i16], _| fill_i16(&j2, ctl.gain(), &mut tmp, out), err, None)
         }
         other => {
-            tracing::warn!("unsupported audio sample format {other:?}, so the client plays video only");
+            failed(format!("unsupported audio sample format {other:?}, so the client plays video only"));
             return None;
         }
     };
     match stream {
         Ok(s) => {
             let _ = s.play();
-            Some(Output { stream: s, rate, channels, jit })
+            Some(Output { stream: Some(s), rate, channels, jit, lost })
         }
         Err(e) => {
-            tracing::warn!("cannot open audio output: {e}");
+            failed(format!("cannot open audio output: {e}"));
             None
         }
     }
 }
 
-/// Start the GUI. `autoconnect` jumps straight to playback.
-pub fn run(autoconnect: Option<ServerEntry>, fullscreen: bool) -> anyhow::Result<()> {
+/// Start the GUI. `autoconnect` jumps straight to playback. `said`: a message to
+/// show (the settings file could not be read).
+pub fn run(autoconnect: Option<ServerEntry>, fullscreen: bool, said: Option<String>) -> anyhow::Result<()> {
     // Debug builds: `TAPKVM_UI_SHOTS=<folder>` saves a picture of every screen instead (gui/shots.rs).
     #[cfg(debug_assertions)]
     if let Some(dir) = std::env::var_os("TAPKVM_UI_SHOTS") {
@@ -98,7 +113,7 @@ pub fn run(autoconnect: Option<ServerEntry>, fullscreen: bool) -> anyhow::Result
         "TapKVM",
         opts,
         Box::new(move |cc| {
-            let mut app = TapKvmApp::new(cc, autoconnect);
+            let mut app = TapKvmApp::new(cc, autoconnect, said);
             // Started in fullscreen (`play --fullscreen`, the full-screen screen):
             // the window knows it, so the bar works and is shown first (D133).
             if fullscreen {

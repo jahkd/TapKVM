@@ -78,6 +78,7 @@ pub fn dom_code(k: Key) -> Option<&'static str> {
         OpenBracket | OpenCurlyBracket => "BracketLeft",
         CloseBracket | CloseCurlyBracket => "BracketRight",
         Backslash | Pipe => "Backslash",
+        IntlBackslash => "IntlBackslash",
         Semicolon | Colon => "Semicolon",
         Quote => "Quote",
         Backtick => "Backquote",
@@ -112,6 +113,10 @@ pub struct KvmInput {
     /// The next paste is typed out as text by the server (`kvm_text`, D73)
     /// instead of being forwarded as Ctrl+V. Set by the "Type clipboard" button.
     pub type_next_paste: bool,
+    /// Frames that `type_next_paste` has waited for its text.
+    waited: u8,
+    /// The clipboard had no text for `type_next_paste`: the window says so.
+    pub no_text: bool,
     /// How input is sent for this server (its profile, and the box's mouse type).
     pub opts: InputOptions,
     /// Relative mouse: movement not yet sent, in source pixels.
@@ -139,6 +144,10 @@ impl Default for InputOptions {
 }
 
 pub use crate::kvm_keys::{SPECIAL_KEYS, combo};
+
+/// The window gets the clipboard's text one frame after it asks. An empty
+/// clipboard gives no event, so after this many frames there is no text.
+const PASTE_FRAMES: u8 = 4;
 
 type ModFlag = fn(&Modifiers) -> bool;
 const MODS: [(&str, ModFlag); 4] =
@@ -272,8 +281,12 @@ impl KvmInput {
                     // The server takes at most 4096 characters.
                     out.push(Control::KvmText { text: text.chars().take(4096).collect() });
                 }
-                // egui swallows the key press of Ctrl+C/X/V; send it again.
-                Event::Copy | Event::Cut | Event::Paste(_) => {
+                Event::PasteImage(_) if self.type_next_paste => {
+                    self.type_next_paste = false;
+                    self.no_text = true;
+                }
+                Event::Copy | Event::Cut | Event::Paste(_) | Event::PasteImage(_) => {
+                    // egui swallows the key press of Ctrl+C/X/V; send it again.
                     let code = match ev {
                         Event::Copy => "KeyC",
                         Event::Cut => "KeyX",
@@ -285,6 +298,12 @@ impl KvmInput {
                 Event::WindowFocused(false) => out.extend(self.all_up()),
                 _ => {}
             }
+        }
+        self.waited = if self.type_next_paste { self.waited + 1 } else { 0 };
+        if self.waited >= PASTE_FRAMES {
+            self.type_next_paste = false;
+            self.waited = 0;
+            self.no_text = true;
         }
         if let Some(at) = self.hover.take() {
             self.ptr(&mut out, at, 0);
@@ -410,6 +429,45 @@ mod tests {
         // Focus lost: everything released.
         let v = k.frame(&[Event::WindowFocused(false)], pic(), true);
         assert!(v.iter().any(|c| matches!(c, Control::KvmKeysUp)));
+    }
+
+    #[test]
+    fn the_extra_key_of_iso_keyboards_is_sent() {
+        let mut k = KvmInput::default();
+        let v = k.frame(&[key(Key::IntlBackslash, true, Modifiers::NONE), key(Key::IntlBackslash, false, Modifiers::NONE)], pic(), true);
+        assert_eq!(keys(&v), vec![("IntlBackslash".into(), true), ("IntlBackslash".into(), false)]);
+    }
+
+    fn paste_image() -> Event {
+        Event::PasteImage(std::sync::Arc::new(egui::ColorImage::filled([1, 1], egui::Color32::RED)))
+    }
+
+    #[test]
+    fn ctrl_v_with_an_image_on_the_clipboard_reaches_the_source() {
+        let mut k = KvmInput::default();
+        let ctrl = Modifiers { ctrl: true, command: true, ..Modifiers::NONE };
+        let v = k.frame(&[Event::ModifiersChanged(ctrl), paste_image(), key(Key::V, false, ctrl)], pic(), true);
+        assert_eq!(keys(&v), vec![("ControlLeft".into(), true), ("KeyV".into(), true), ("KeyV".into(), false)]);
+    }
+
+    #[test]
+    fn type_the_clipboard_without_text_does_not_type_a_later_paste() {
+        // An empty clipboard gives no event at all.
+        let mut k = KvmInput { type_next_paste: true, ..Default::default() };
+        for _ in 0..5 {
+            assert!(k.frame(&[], pic(), true).is_empty());
+        }
+        let v = k.frame(&[Event::Paste("secret".into())], pic(), true);
+        assert_eq!(keys(&v), vec![("KeyV".into(), true), ("KeyV".into(), false)], "{v:?}");
+        // An image ends it at once, and is not a Ctrl+V of the person.
+        let mut k = KvmInput { type_next_paste: true, ..Default::default() };
+        assert!(k.frame(&[paste_image()], pic(), true).is_empty());
+        let v = k.frame(&[Event::Paste("secret".into())], pic(), true);
+        assert_eq!(keys(&v), vec![("KeyV".into(), true), ("KeyV".into(), false)], "{v:?}");
+        // The text arrives one frame after the request: typed.
+        let mut k = KvmInput { type_next_paste: true, ..Default::default() };
+        k.frame(&[], pic(), true);
+        assert!(matches!(&k.frame(&[Event::Paste("x".into())], pic(), true)[..], [Control::KvmText { .. }]));
     }
 
     fn moves(v: &[Control]) -> Vec<(i16, i16, u8, i8)> {
@@ -556,7 +614,7 @@ mod tests {
         }
         assert_eq!(
             mapped,
-            26 + 10 + 12 + 5 + 17 + 6 + 4,
+            26 + 10 + 12 + 5 + 18 + 6 + 4,
             "letters, digits, F1–F12, Enter/Esc/Backspace/Tab/Space, punctuation, editing, arrows"
         );
         // Shifted symbols are the same physical key as their plain one.

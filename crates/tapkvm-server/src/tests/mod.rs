@@ -37,6 +37,8 @@ mod protocols;
 mod shells;
 mod soc2;
 mod stream;
+/// Slow links, activity and permission changes during live connections.
+mod streams;
 mod supervisor;
 mod terminal;
 mod tools;

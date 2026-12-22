@@ -250,7 +250,7 @@ pub(super) fn every_dialog_draws_and_says_what_it_is_for() {
                 "Turn on",
                 "Turn off",
                 // 1.0.15: the client's own update source, as on the box.
-                "If the box has none, ask GitHub",
+                "Ask GitHub for a newer version",
                 "GitHub repository",
                 // D170: on by default, and turned off here.
                 "Install updates automatically",
@@ -725,7 +725,7 @@ fn the_box_fetching_a_build_is_said_so() {
     let (mut a, _rx) = playing(true);
     a.update_asked = true;
     let info: crate::update::UpdateInfo = serde_json::from_value(serde_json::json!({"available": false, "fetching": true})).unwrap();
-    a.results_tx.send(super::AsyncResult::Update(Ok(Some(info)))).unwrap();
+    a.results_tx.send(super::AsyncResult::Update(rack(), Ok(Some(info)))).unwrap();
     a.poll_results();
     match &a.dialog {
         Some(Dialog::Message { title, text }) => {
@@ -737,7 +737,7 @@ fn the_box_fetching_a_build_is_said_so() {
     assert!(a.update_notice.is_none(), "not an update to install yet");
 }
 
-/// D144: an update the box offers is installed from the window (no command
+/// D144: an update found is installed from the window (no command
 /// line): Help → Install update, then Restart; a package install is told the
 /// package manager's command.
 #[test]
@@ -746,19 +746,17 @@ fn an_update_is_installed_from_the_window_and_restarts_it() {
     let (mut a, _rx) = playing(true);
     // Install updates automatically off: as before 1.1.7, a notice and Help → Install update.
     a.cfg.app.install_updates = false;
-    let info: crate::update::UpdateInfo = serde_json::from_value(serde_json::json!({
-        "available": true, "version": "99.0.0", "size": 10, "sha256": "00".repeat(32), "url": "/api/client/download/x"}))
-    .unwrap();
-    a.results_tx.send(super::AsyncResult::Update(Ok(Some(info)))).unwrap();
+    a.install_kind = Some(crate::auto_update::InstallKind::InPlace);
+    a.results_tx.send(super::AsyncResult::Github(Ok(Some(github_offer("99.0.0"))))).unwrap();
     a.poll_results();
-    assert_eq!(a.update_notice.as_deref(), Some("Update 99.0.0 available: Help → Install update"));
+    assert_eq!(a.update_notice.as_deref(), Some("Update 99.0.0 available on GitHub (o/tapkvm): Help → Install update"));
     assert!(a.update_offer.is_some(), "the offer is kept for Install update");
     let ctx = egui::Context::default();
     a.dialog = None;
     a.perform_now(Action::InstallUpdate, &ctx);
     assert!(a.installing, "installing");
     a.perform_now(Action::InstallUpdate, &ctx); // a second click while installing starts nothing more
-    // The stand-in offer has a bad checksum: the install ends with why, and nothing changes.
+    // The tests never reach GitHub: the install ends with why, and nothing changes.
     let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
     while a.installing && std::time::Instant::now() < until {
         std::thread::sleep(std::time::Duration::from_millis(20));
@@ -859,6 +857,108 @@ fn a_newer_release_on_github_is_announced() {
     assert_eq!(a.update_notice.as_deref(), Some("Update 1.0.15 available on GitHub (o/tapkvm): Help → Install update"));
 }
 
+/// The box that offers an update in these tests: nothing listens there.
+fn rack() -> Box<crate::config::ServerEntry> {
+    Box::new(fixtures::server("Rack DVR", "127.0.0.1:9"))
+}
+
+/// The answer of a box that offers `version` of the program.
+fn box_offer(version: &str) -> super::AsyncResult {
+    let info = serde_json::json!({
+        "available": true, "version": version, "size": 10, "sha256": "00".repeat(32), "url": "/api/client/download/x"});
+    super::AsyncResult::Update(rack(), Ok(Some(serde_json::from_value(info).unwrap())))
+}
+
+const BOX_NOTICE: &str = "\"Rack DVR\" offers version 99.0.0 (signature not checked): Help → Install update";
+
+/// A box offer is a notice, also with automatic installs on and also after Help →
+/// Check for a newer version. Help → Install update asks: the question names the
+/// box and says that the signature is not checked. Cancel installs nothing.
+#[test]
+fn a_box_offer_is_a_notice_and_the_question_names_the_box() {
+    use crate::auto_update::InstallKind;
+    let ctx = egui::Context::default();
+    for asked in [false, true] {
+        let (mut a, _rx) = playing(true);
+        a.install_kind = Some(InstallKind::InPlace);
+        a.update_asked = asked;
+        a.results_tx.send(box_offer("99.0.0")).unwrap();
+        a.poll_results();
+        assert_eq!(a.install_wanted, None, "asked {asked}");
+        draw(&mut a, &ctx, 1);
+        assert!(!a.installing, "asked {asked}: installed by itself");
+        assert_eq!(a.update_notice.as_deref(), Some(BOX_NOTICE));
+        a.perform_now(Action::InstallUpdate, &ctx);
+        assert!(!a.installing, "a question first");
+        let (text, _) = draw(&mut a, &ctx, 2);
+        for want in [
+            "Install the program from \"Rack DVR\"?",
+            "127.0.0.1:9",
+            "does not check the release signature",
+            "Install from \"Rack DVR\"",
+            "Cancel",
+        ] {
+            assert!(text.contains(want), "{want:?} in:\n{text}");
+        }
+    }
+    // A copy from a package takes no program from a box: how to update it, no question.
+    let (mut a, _rx) = playing(true);
+    a.install_kind = Some(InstallKind::Package("apt"));
+    a.results_tx.send(box_offer("99.0.0")).unwrap();
+    a.poll_results();
+    a.perform_now(Action::InstallUpdate, &ctx);
+    assert!(!a.installing);
+    assert!(matches!(&a.dialog, Some(Dialog::Message { title, .. }) if title == "Update with the package manager"));
+}
+
+/// A signed release found (or installed and waiting for a restart) stays: a box
+/// that offers another version does not take its place.
+#[test]
+fn a_box_offer_never_replaces_the_signed_release() {
+    use crate::auto_update::InstallKind;
+    use crate::update::Outcome;
+    let ctx = egui::Context::default();
+    let (mut a, _rx) = playing(true);
+    a.cfg.app.install_updates = false;
+    a.install_kind = Some(InstallKind::InPlace);
+    a.results_tx.send(super::AsyncResult::Github(Ok(Some(github_offer("1.9.0"))))).unwrap();
+    a.results_tx.send(box_offer("99.0.0")).unwrap();
+    a.poll_results();
+    assert!(matches!(&a.update_offer, Some(super::UpdateOffer::Github(o)) if o.version == "1.9.0"), "the signed release is kept");
+    assert!(a.update_notice.as_deref().is_some_and(|n| n.contains("1.9.0")), "{:?}", a.update_notice);
+    // Found by an automatic check: the release is the one installed.
+    let (mut a, _rx) = playing(true);
+    a.install_kind = Some(InstallKind::InPlace);
+    a.results_tx.send(super::AsyncResult::Github(Ok(Some(github_offer("1.9.0"))))).unwrap();
+    a.results_tx.send(box_offer("99.0.0")).unwrap();
+    a.poll_results();
+    assert_eq!(a.install_wanted, Some(false));
+    assert!(matches!(&a.update_offer, Some(super::UpdateOffer::Github(_))), "not the program of the box");
+    // Installed, waiting for Restart now: the notice stays with its button.
+    let (mut a, _rx) = playing(true);
+    a.install_kind = Some(InstallKind::InPlace);
+    a.results_tx.send(super::AsyncResult::Installed(Ok(Outcome::Restart { version: "1.9.0".into() }))).unwrap();
+    a.results_tx.send(box_offer("99.0.0")).unwrap();
+    a.poll_results();
+    let (text, _) = draw(&mut a, &ctx, 2);
+    assert!(text.contains("Version 1.9.0 is installed") && text.contains("Restart now") && !text.contains("99.0.0"), "{text}");
+}
+
+/// The message that the settings file could not be read (or another error in the
+/// window) is not lost to a restart by itself: the notice offers Restart now.
+#[test]
+fn a_restart_by_itself_waits_while_the_window_shows_an_error() {
+    use crate::update::Outcome;
+    let mut a = app();
+    let ctx = egui::Context::default();
+    a.error = Some("The settings file could not be read".into());
+    a.results_tx.send(super::AsyncResult::Installed(Ok(Outcome::Restart { version: "99.0.0".into() }))).unwrap();
+    a.poll_results();
+    let (text, _) = draw(&mut a, &ctx, 2);
+    assert!(!a.relaunched, "the message was lost to a restart");
+    assert!(text.contains("The settings file could not be read") && text.contains("Restart now"), "{text}");
+}
+
 fn github_offer(version: &str) -> crate::github_update::Offer {
     crate::github_update::Offer {
         version: version.into(),
@@ -897,13 +997,10 @@ fn an_update_found_is_installed_by_itself() {
     // A copy from a package gets no program from the box: said only.
     let (mut a, _rx) = playing(true);
     a.install_kind = Some(InstallKind::Package("apt"));
-    let info: crate::update::UpdateInfo = serde_json::from_value(serde_json::json!({
-        "available": true, "version": "99.0.0", "size": 10, "sha256": "00".repeat(32), "url": "/api/client/download/x"}))
-    .unwrap();
-    a.results_tx.send(super::AsyncResult::Update(Ok(Some(info)))).unwrap();
+    a.results_tx.send(box_offer("99.0.0")).unwrap();
     a.poll_results();
     assert_eq!(a.install_wanted, None);
-    assert_eq!(a.update_notice.as_deref(), Some("Update 99.0.0 available: Help → Install update"));
+    assert_eq!(a.update_notice.as_deref(), Some(BOX_NOTICE));
 }
 
 /// D170: a background install never closes a stream: the notice offers

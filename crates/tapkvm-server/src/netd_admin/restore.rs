@@ -4,9 +4,9 @@
 //! Two steps, so nothing changes until the admin has seen what a backup holds:
 //!
 //! 1. **Prepare** ([`prepare`]): the backup (an encrypted `.tapkvmbak`; the
-//!    older plain `.tar.gz` is no longer accepted, D133) is decrypted and unpacked into a staging folder on the
-//!    data disk (`<data_dir>/.restore`, never RAM: PORT-5), every entry and
-//!    type is checked, the database is opened and checked, and a report comes
+//!    older plain `.tar.gz` is no longer accepted, D133) is decrypted and unpacked into a staging folder on
+//!    disk ([`STAGING`], never RAM: PORT-5) that only root can enter, every
+//!    entry and type is checked, the database is opened and checked, and a report comes
 //!    back: what the backup is, where it was made, which settings differ
 //!    because they describe the hardware, and which Linux accounts it holds.
 //! 2. **Apply** ([`apply`]): the service is stopped, everything about to be
@@ -28,15 +28,61 @@
 //! Either way every session and every paired app is signed out at the next
 //! start (BKP-3), so a token stolen before the backup never works again.
 
+use super::safe;
 use super::*;
 use anyhow::Context;
 use std::collections::BTreeMap;
 
 /// The result file the server reads once at start (LOG-1).
 pub const MARKER: &str = "restore-result.json";
-/// Where a restore is prepared: the data disk, root only.
+/// Where a restore is prepared: on disk, below a folder of root. Not in the
+/// data folder: the server owns that one, so it could put its own files in
+/// place of the checked ones (1.1.7 re-audit).
+pub const STAGING: &str = "/var/lib/tapkvm-restore";
+
+/// [`STAGING`]; for tests, a folder beside their data folder.
 pub fn staging(data_dir: &Path) -> PathBuf {
-    data_dir.join(".restore")
+    if cfg!(test) { data_dir.with_extension("restore-staging") } else { PathBuf::from(STAGING) }
+}
+
+/// The staging folders in use now.
+static IN_USE: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(vec![]);
+
+/// Holds the staging folder for one task: a second preparation cannot change
+/// the files that the first one checked, or that a restore installs.
+pub struct Claim(PathBuf);
+
+impl Drop for Claim {
+    fn drop(&mut self) {
+        IN_USE.lock().unwrap_or_else(|e| e.into_inner()).retain(|p| p != &self.0);
+    }
+}
+
+pub fn claim(data_dir: &Path) -> anyhow::Result<Claim> {
+    let st = staging(data_dir);
+    let mut v = IN_USE.lock().unwrap_or_else(|e| e.into_inner());
+    anyhow::ensure!(!v.contains(&st), "another restore is in progress. Wait until it ends.");
+    v.push(st.clone());
+    Ok(Claim(st))
+}
+
+/// At the start of the helper: remove the staging folder that releases up to
+/// 1.1.7 left in the data folder, and a restore prepared over an hour ago. The
+/// copies of an interrupted restore (`rollback`) stay for root.
+pub fn clear_leftovers(data_dir: &Path) {
+    let _ = safe::remove_any(&data_dir.join(".restore"));
+    let st = staging(data_dir);
+    if st.join("rollback").exists() {
+        tracing::warn!("restore: a restore was interrupted. The files it replaced are in {}/rollback", st.display());
+        return;
+    }
+    let fresh = std::fs::read(st.join("staged.json"))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Staged>(&b).ok())
+        .is_some_and(|s| crate::db::unix_now() - s.created < 3600);
+    if !fresh && let Err(e) = safe::remove_any(&st) {
+        tracing::warn!("restore: {}: {e}", st.display());
+    }
 }
 
 /// `config.toml` keys that describe this device's hardware and installation,
@@ -101,8 +147,23 @@ pub const ROOT_TABLES: &[&str] = &["terminal"];
 /// the backup. Comments and layout of the restored file stay.
 pub fn merge_config(restored: &str, current: &str) -> anyhow::Result<String> {
     use toml_edit::{DocumentMut, Item, Table};
+    // An inline table (`kvm = { … }`) becomes a normal one, so that the rules
+    // below see its keys (1.1.7 re-audit). Anything else at that name goes.
+    fn normal_tables(doc: &mut DocumentMut) {
+        let mut names: Vec<&str> = HOST_KEYS.iter().map(|(t, _)| *t).collect();
+        names.dedup();
+        for name in names {
+            if doc.get(name).is_some_and(|i| !i.is_table())
+                && let Some(Ok(t)) = doc.remove(name).map(Item::into_table)
+            {
+                doc.insert(name, Item::Table(t));
+            }
+        }
+    }
     let mut out: DocumentMut = restored.parse().context("the backup's config.toml does not parse")?;
-    let cur: DocumentMut = current.parse().unwrap_or_default();
+    let mut cur: DocumentMut = current.parse().unwrap_or_default();
+    normal_tables(&mut out);
+    normal_tables(&mut cur);
     for table in ROOT_TABLES {
         out.remove(table);
         if let Some(mine) = cur.get(table) {
@@ -126,7 +187,33 @@ pub fn merge_config(restored: &str, current: &str) -> anyhow::Result<String> {
             }
         }
     }
-    Ok(out.to_string())
+    let text = out.to_string();
+    // Whatever form the file has, read it as the server does and compare.
+    let value = |t: &str| t.parse::<toml::Table>().context("the merged config.toml does not parse");
+    let (new, mine) = (value(&text)?, value(&cur.to_string())?);
+    for (table, key) in HOST_KEYS {
+        let get = |v: &toml::Table| v.get(*table).and_then(|t| t.get(*key)).cloned();
+        anyhow::ensure!(get(&new) == get(&mine), "the backup's config.toml changes {table}.{key}, which belongs to this device");
+    }
+    for table in ROOT_TABLES {
+        anyhow::ensure!(new.get(*table) == mine.get(*table), "the backup's config.toml changes [{table}], which belongs to this device");
+    }
+    Ok(text)
+}
+
+/// Two archive entries that end up as one file, if any: only one of them is
+/// what [`prepare`] checked (1.1.7 re-audit).
+fn duplicate_entry(list: &str) -> Option<String> {
+    let mut seen = std::collections::HashSet::new();
+    for e in list.lines().filter(|e| !e.ends_with('/')) {
+        let parts: PathBuf = Path::new(e).components().filter(|c| matches!(c, Component::Normal(_))).collect();
+        let name = parts.to_string_lossy();
+        let key = target_of(&name, Path::new("/data"), true).unwrap_or_else(|| parts.clone());
+        if !seen.insert(key) {
+            return Some(name.into_owned());
+        }
+    }
+    None
 }
 
 /// A restored NetworkManager profile made for this device (PORT-1): client
@@ -247,6 +334,9 @@ pub(crate) async fn prepare_in(
     if let Some(bad) = list.lines().find(|e| !restore_entry_allowed(e)) {
         return Err(fail(anyhow::anyhow!("backup contains an unexpected path: {bad}")));
     }
+    if let Some(twice) = duplicate_entry(&list) {
+        return Err(fail(anyhow::anyhow!("the backup has two entries for one file: {twice}")));
+    }
     let types = run("tar", &["-tvzf", &a], 120).await.map_err(|e| fail(anyhow::anyhow!("could not list the backup: {e}")))?;
     restore_types_ok(&types).map_err(|e| fail(anyhow::anyhow!(e)))?;
     std::fs::create_dir_all(&x)?;
@@ -330,9 +420,11 @@ pub(crate) async fn prepare_in(
     let staged = Staged { token: token.clone(), created: crate::db::unix_now(), report: report.clone() };
     std::fs::write(st.join("staged.json"), serde_json::to_vec(&staged)?)?;
     // Never applied: remove the decrypted files once the hour is up.
-    let (st2, t2) = (st.clone(), token.clone());
+    let (st2, t2, d2) = (st.clone(), token.clone(), data_dir.to_path_buf());
     tokio::spawn(async move {
         tokio::time::sleep(Duration::from_secs(3600)).await;
+        // In use: a restore removes the folder itself, a new preparation starts over.
+        let Ok(_one) = claim(&d2) else { return };
         let same = std::fs::read(st2.join("staged.json"))
             .ok()
             .and_then(|b| serde_json::from_slice::<Staged>(&b).ok())
@@ -346,17 +438,16 @@ pub(crate) async fn prepare_in(
 
 /// Make a staging folder with room for a restore of `size` bytes (PORT-5).
 pub fn make_staging(data_dir: &Path, size: u64) -> anyhow::Result<PathBuf> {
-    use std::os::unix::fs::PermissionsExt;
     let st = staging(data_dir);
+    // Up to 1.1.7 the staging folder was in the data folder.
+    let _ = safe::remove_any(&data_dir.join(".restore"));
     // A restore prepared earlier and never applied: start over.
-    let _ = std::fs::remove_dir_all(&st);
-    std::fs::create_dir_all(&st)?;
-    std::fs::set_permissions(&st, std::fs::Permissions::from_mode(0o700))?;
+    safe::private_dir(&st)?;
     let (free, _) = crate::storage_locations::space(&st.to_string_lossy());
     if let Some(free) = free {
         anyhow::ensure!(
             free >= space_needed(size),
-            "not enough free space on the data disk to prepare this restore ({} MB free, {} MB needed)",
+            "not enough free space in /var/lib to prepare this restore ({} MB free, {} MB needed)",
             free / 1_048_576,
             space_needed(size) / 1_048_576
         );
@@ -370,43 +461,36 @@ pub fn make_staging(data_dir: &Path, size: u64) -> anyhow::Result<PathBuf> {
 /// server is stopped and started), and its result is in [`MARKER`].
 pub async fn apply(token: &str, identity: &str, data_dir: &Path, https_port: u16, wifi_iface: &str) -> Res {
     anyhow::ensure!(["keep", "backup"].contains(&identity), "identity must be keep or backup");
+    let one = claim(data_dir)?;
     let st = staging(data_dir);
+    anyhow::ensure!(safe::is_private_dir(&st), "no restore is prepared");
     let staged: Staged =
         serde_json::from_slice(&std::fs::read(st.join("staged.json")).map_err(|_| anyhow::anyhow!("no restore is prepared"))?)?;
     anyhow::ensure!(staged.token == token, "this restore was prepared again after this check. Check it once more.");
     anyhow::ensure!(crate::db::unix_now() - staged.created < 3600, "this restore was prepared over an hour ago. Prepare it again.");
     let (d, id, w) = (data_dir.to_path_buf(), identity.to_string(), wifi_iface.to_string());
     crate::netd::nm::spawn(async move {
+        let _one = one;
         tokio::time::sleep(Duration::from_secs(1)).await;
         let r = apply_now(&Target::system(), &d, &id, https_port, &w).await;
         match &r {
             Ok(()) => tracing::warn!("restore applied (identity: {id})"),
             Err(e) => tracing::error!("restore failed and was rolled back: {e:#}"),
         }
-        let _ = std::fs::remove_dir_all(staging(&d));
+        let _ = safe::remove_any(&staging(&d));
     });
     Ok(json!({ "applying": true, "identity": identity }))
 }
 
-/// Write a restored file: an existing file keeps its own owner and mode (the
+/// Write a restored file: an existing file keeps its permission bits (the
 /// service reads `config.toml` as its own account); a new one gets
-/// [`mode_for`], owned by root. Never what the archive says (BKP-9).
+/// [`mode_for`]. The owner comes from [`safe::access_for`]. Never what the
+/// archive says (BKP-9), and never through a link.
 fn write_mode(path: &Path, bytes: &[u8], mode: u32) -> std::io::Result<()> {
-    use std::os::unix::fs::{MetadataExt, PermissionsExt};
     if let Some(p) = path.parent() {
         std::fs::create_dir_all(p)?;
     }
-    let old = std::fs::metadata(path).ok();
-    let tmp = path.with_extension("restore-tmp");
-    std::fs::write(&tmp, bytes)?;
-    match &old {
-        Some(m) => {
-            std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(m.mode() & 0o7777))?;
-            let _ = std::os::unix::fs::chown(&tmp, Some(m.uid()), Some(m.gid()));
-        }
-        None => std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(mode))?,
-    }
-    std::fs::rename(&tmp, path)
+    safe::replace(path, &mut &bytes[..], safe::access_for(path, mode)?)
 }
 
 /// The mode a new restored file gets.
@@ -452,37 +536,39 @@ async fn apply_now(target: &Target, data_dir: &Path, identity: &str, https_port:
     for e in walk(&x) {
         let rel = e.strip_prefix(&x).unwrap_or(&e).to_string_lossy().into_owned();
         if let Some(t) = target_of(&rel, data_dir, backup_identity) {
-            plan.insert(target.place(&t, data_dir), e);
+            let twice = plan.insert(target.place(&t, data_dir), e);
+            anyhow::ensure!(twice.is_none(), "the backup has two entries for one file: {rel}");
         }
     }
     let marker = |state: &str, err: Option<String>| {
         let m = json!({ "state": state, "identity": identity, "at": crate::db::unix_now(), "error": err });
-        let _ = std::fs::write(data_dir.join(MARKER), m.to_string());
+        if let Err(e) = write_mode(&data_dir.join(MARKER), m.to_string().as_bytes(), 0o644) {
+            tracing::warn!("restore: {MARKER}: {e}");
+        }
     };
     let _ = run("systemctl", &["stop", "tapkvm-server"], 30).await;
-    let created = save_for_rollback(&plan, &rollback)?;
     let db = data_dir.join("tapkvm.db");
     // The database being replaced, for the audit entries and (identity keep)
     // the accounts the server carries over at start.
     let before = db.with_extension("db.before-restore");
-    if db.exists() {
-        std::fs::copy(&db, &before)?;
-    }
+    let saved = save_for_rollback(&plan, &rollback).and_then(|created| keep_database(&db, &before).map(|()| created));
+    let created = match saved {
+        Ok(c) => c,
+        Err(e) => {
+            // Nothing is replaced yet: the service continues as it was.
+            marker("rolled_back", Some(format!("the current files could not be copied: {e}")));
+            let _ = run("systemctl", &["start", "tapkvm-server"], 30).await;
+            return Err(e.into());
+        }
+    };
     let result: anyhow::Result<()> = async {
-        write_plan(&plan, &rollback, &target.place(Path::new("/etc/tapkvm/config.toml"), data_dir), wifi_iface)?;
+        write_plan(&plan, &target.place(Path::new("/etc/tapkvm/config.toml"), data_dir), wifi_iface)?;
         if db.exists() {
             crate::db::forget_generations(&db);
         }
         // D109: default SELinux labels for everything installed.
         let written: Vec<&Path> = plan.keys().map(PathBuf::as_path).collect();
         crate::selinux::relabel(&written, false);
-        // Restored data files belong to whoever owns the data folder (the
-        // service account, whatever its name).
-        if let Ok(m) = std::fs::metadata(data_dir) {
-            use std::os::unix::fs::MetadataExt;
-            let owner = format!("{}:{}", m.uid(), m.gid());
-            let _ = run("chown", &["-R", &owner, &data_dir.to_string_lossy()], 30).await;
-        }
         let _ = run("nmcli", &["connection", "reload"], 30).await;
         // G6: never lock SSH out with a restored "password login off".
         let dropin = target.place(Path::new(SSHD_DROPIN), data_dir);
@@ -516,6 +602,7 @@ async fn apply_now(target: &Target, data_dir: &Path, identity: &str, https_port:
         // Put everything back as it was (BKP-8).
         let _ = run("systemctl", &["stop", "tapkvm-server"], 30).await;
         put_back(&plan, &rollback, &created);
+        crate::selinux::relabel(&plan.keys().map(PathBuf::as_path).collect::<Vec<_>>(), false);
         let _ = std::fs::remove_file(&before);
         if db.exists() {
             crate::db::forget_generations(&db);
@@ -527,17 +614,48 @@ async fn apply_now(target: &Target, data_dir: &Path, identity: &str, https_port:
     result
 }
 
+/// Keep the database `db` as `before`. Only a database of the data folder's
+/// own: a link, or a second name of another file, is not copied, because the
+/// copy belongs to the service account and would show it that file.
+fn keep_database(db: &Path, before: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    safe::remove_any(before)?;
+    match std::fs::symlink_metadata(db) {
+        Err(_) => return Ok(()),
+        Ok(m) if !m.is_file() => {
+            tracing::warn!("restore: {} is not a regular file: no copy of it is kept", db.display());
+            return Ok(());
+        }
+        Ok(_) => {}
+    }
+    let mut f = safe::open_regular(db)?;
+    let m = f.metadata()?;
+    let a = safe::access_for(before, m.mode() & 0o777)?;
+    if m.nlink() != 1 || m.uid() != a.uid {
+        tracing::warn!("restore: {} is not a file of the data folder's owner: no copy of it is kept", db.display());
+        return Ok(());
+    }
+    safe::replace(before, &mut f, a)
+}
+
 /// Copy every file the restore will replace into `rollback` (by its index in
-/// the plan) and return the targets that don't exist yet, so a failed restore
-/// can put back exactly what was there (BKP-8).
+/// the plan, with its owner and mode; a link as the link) and return the
+/// targets that don't exist yet, so a failed restore can put back exactly what
+/// was there (BKP-8).
 fn save_for_rollback(plan: &BTreeMap<PathBuf, PathBuf>, rollback: &Path) -> std::io::Result<Vec<PathBuf>> {
-    std::fs::create_dir_all(rollback)?;
+    safe::private_dir(rollback)?;
     let mut created = vec![];
     for (i, t) in plan.keys().enumerate() {
-        if t.exists() {
-            std::fs::copy(t, rollback.join(i.to_string()))?;
-        } else {
-            created.push(t.clone());
+        let to = rollback.join(i.to_string());
+        match std::fs::symlink_metadata(t) {
+            Ok(m) if m.is_symlink() => std::os::unix::fs::symlink(std::fs::read_link(t)?, &to)?,
+            Ok(_) => {
+                let mut f = safe::open_regular(t)?;
+                let a = safe::Access::of(&f.metadata()?);
+                safe::replace(&to, &mut f, a)?;
+            }
+            Err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) => created.push(t.clone()),
+            Err(e) => return Err(e),
         }
     }
     Ok(created)
@@ -546,11 +664,15 @@ fn save_for_rollback(plan: &BTreeMap<PathBuf, PathBuf>, rollback: &Path) -> std:
 /// Write every planned file: the config file merged with the current one
 /// (`config` is its path), Wi-Fi profiles fitted to this device, everything
 /// else as it is in the backup. Stops at the first failure.
-fn write_plan(plan: &BTreeMap<PathBuf, PathBuf>, rollback: &Path, config: &Path, wifi_iface: &str) -> anyhow::Result<()> {
+fn write_plan(plan: &BTreeMap<PathBuf, PathBuf>, config: &Path, wifi_iface: &str) -> anyhow::Result<()> {
     for (t, from) in plan {
         let bytes = std::fs::read(from)?;
         let bytes = if t == config {
-            let current = std::fs::read_to_string(rollback_of(plan, rollback, t)).unwrap_or_default();
+            let current = match std::fs::read_to_string(t) {
+                Ok(c) => c,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+                Err(e) => anyhow::bail!("{}: {e}", t.display()),
+            };
             merge_config(&String::from_utf8_lossy(&bytes), &current)?.into_bytes()
         } else if t.to_string_lossy().contains("/system-connections/") {
             fit_profile(&String::from_utf8_lossy(&bytes), wifi_iface).into_bytes()
@@ -591,25 +713,27 @@ pub fn sshd_dropin_known(text: &str) -> String {
     out
 }
 
-/// Undo [`write_plan`]: saved files back, files the restore created removed,
-/// and no temporary files left behind.
+/// Undo [`write_plan`]: saved files back with their owner and mode, saved
+/// links back as links, files the restore created removed.
 fn put_back(plan: &BTreeMap<PathBuf, PathBuf>, rollback: &Path, created: &[PathBuf]) {
-    for (i, t) in plan.keys().enumerate() {
-        let saved = rollback.join(i.to_string());
-        if saved.exists() {
-            let _ = std::fs::copy(&saved, t);
+    let one = |saved: &Path, t: &Path| -> std::io::Result<()> {
+        match std::fs::symlink_metadata(saved) {
+            Err(_) => Ok(()),
+            Ok(m) if m.is_symlink() => {
+                safe::remove_any(t)?;
+                std::os::unix::fs::symlink(std::fs::read_link(saved)?, t)
+            }
+            Ok(m) => safe::replace(t, &mut safe::open_regular(saved)?, safe::Access::of(&m)),
         }
-        let _ = std::fs::remove_file(t.with_extension("restore-tmp"));
+    };
+    for (i, t) in plan.keys().enumerate() {
+        if let Err(e) = one(&rollback.join(i.to_string()), t) {
+            tracing::error!("restore: could not put back {}: {e}", t.display());
+        }
     }
     for t in created {
         let _ = std::fs::remove_file(t);
     }
-}
-
-/// The copy of `target` taken before the restore (its index in the plan).
-fn rollback_of(plan: &BTreeMap<PathBuf, PathBuf>, rollback: &Path, target: &Path) -> PathBuf {
-    let i = plan.keys().position(|k| k == target).unwrap_or(usize::MAX);
-    rollback.join(i.to_string())
 }
 
 /// Every regular file under `dir`.
@@ -704,7 +828,7 @@ mod tests {
                 .into();
         let created = save_for_rollback(&plan, &rb).unwrap();
         assert_eq!(created, vec![blocked.clone(), new.clone()], "in plan order");
-        let err = write_plan(&plan, &rb, &cfg, "wlan0").unwrap_err().to_string();
+        let err = write_plan(&plan, &cfg, "wlan0").unwrap_err().to_string();
         assert!(err.contains("inside"), "says which file failed: {err}");
         assert_eq!(std::fs::read_to_string(&key).unwrap(), "NEW KEY", "the failure came after some writes");
         put_back(&plan, &rb, &created);
@@ -720,7 +844,7 @@ mod tests {
         plan2.remove(&blocked);
         let created2 = save_for_rollback(&plan2, &rb).unwrap();
         assert_eq!(created2, vec![new.clone()]);
-        write_plan(&plan2, &rb, &cfg, "wlan0").unwrap();
+        write_plan(&plan2, &cfg, "wlan0").unwrap();
         assert_eq!(std::fs::read_to_string(&key).unwrap(), "NEW KEY");
         assert_eq!(std::fs::read_to_string(&new).unwrap(), "hello");
         assert!(std::fs::read_to_string(&cfg).unwrap().contains("name = \"backup\""));
@@ -751,7 +875,7 @@ mod tests {
         let key = live.join("tls/server-key.pem");
         let plan: BTreeMap<PathBuf, PathBuf> = [(cfg.clone(), x.join("cfg")), (key.clone(), x.join("key"))].into();
         let created = save_for_rollback(&plan, &rb).unwrap();
-        write_plan(&plan, &rb, &cfg, "wlan0").unwrap();
+        write_plan(&plan, &cfg, "wlan0").unwrap();
         let merged = std::fs::read_to_string(&cfg).unwrap();
         assert_eq!(merged, merge_config("[server]\nname = \"backup\"\n", "[server]\nname = \"here\"\n").unwrap(), "merged, not copied");
         assert_eq!(std::fs::metadata(&cfg).unwrap().permissions().mode() & 0o777, 0o640, "existing file keeps its mode");
@@ -794,6 +918,43 @@ mod tests {
         // A key this device leaves at its default isn't taken from the backup.
         let m = merge_config(backup, "").unwrap();
         assert!(!m.contains("wifi_iface") && !m.contains("/dev/video0"), "{m}");
+    }
+
+    /// Re-audit: an inline table or dotted keys in the backup's file do not
+    /// get past the list of hardware keys, set on this device or not.
+    #[test]
+    fn hardware_keys_stay_in_every_toml_form() {
+        let here =
+            "[server]\ndata_dir = \"/var/lib/tapkvm\" # ours\n[kvm]\nmedia_dir = \"/srv/images\" # ours\n[terminal]\nallowed = false\n";
+        for (what, backup) in [
+            (
+                "inline",
+                "kvm = { media_dir = \"/boot/firmware\", mouse_dev = \"/dev/x\" }\nserver = { https_port = 8443, data_dir = \"/root\" }\nterminal = { allowed = true }\n",
+            ),
+            (
+                "dotted",
+                "kvm.media_dir = \"/boot/firmware\"\nkvm.mouse_dev = \"/dev/x\"\nserver.https_port = 8443\nserver.data_dir = \"/root\"\nterminal.allowed = true\n",
+            ),
+            (
+                "quoted",
+                "[\"kvm\"]\n\"media_dir\" = \"/boot/firmware\"\n'mouse_dev' = \"/dev/x\"\n[server]\nhttps_port = 8443\n\"data_dir\" = \"/root\"\n[\"terminal\"]\nallowed = true\n",
+            ),
+        ] {
+            for (mine, media) in [(here, Some("/srv/images")), ("", None)] {
+                let m = merge_config(backup, mine).unwrap();
+                let v: toml::Value = toml::from_str(&m).unwrap_or_else(|e| panic!("{what}: {e}: {m}"));
+                let get = |t: &str, k: &str| v.get(t).and_then(|t| t.get(k)).cloned();
+                assert_eq!(get("kvm", "media_dir").as_ref().and_then(|x| x.as_str()), media, "{what}: {m}");
+                assert_eq!(get("kvm", "mouse_dev"), None, "{what}: {m}");
+                assert_eq!(get("server", "data_dir").is_some(), media.is_some(), "{what}: {m}");
+                assert!(!m.contains("/root") && !m.contains("/boot/firmware"), "{what}: {m}");
+                assert_eq!(get("server", "https_port").and_then(|x| x.as_integer()), Some(8443), "{what}: the rest stays: {m}");
+                assert_ne!(get("terminal", "allowed").and_then(|x| x.as_bool()), Some(true), "{what}: {m}");
+            }
+        }
+        // This device's own file in another form counts too.
+        let m = merge_config("[kvm]\nmedia_dir = \"/boot/firmware\"\n", "kvm = { media_dir = \"/srv/images\" }\n").unwrap();
+        assert!(m.contains("/srv/images") && !m.contains("/boot/firmware"), "{m}");
     }
 
     #[test]
@@ -882,7 +1043,7 @@ mod tests {
         .unwrap();
         let plan: BTreeMap<PathBuf, PathBuf> = [(dropin.clone(), x.join("dropin"))].into();
         save_for_rollback(&plan, &rb).unwrap();
-        write_plan(&plan, &rb, &live.join("config.toml"), "wlan0").unwrap();
+        write_plan(&plan, &live.join("config.toml"), "wlan0").unwrap();
         let t = std::fs::read_to_string(&dropin).unwrap();
         assert!(t.contains("PasswordAuthentication no\n") && t.contains("PermitRootLogin prohibit-password\n"), "{t}");
         for bad in ["AuthorizedKeysCommand", "Match", "ForceCommand", "PermitRootLogin yes"] {
@@ -1060,6 +1221,95 @@ mod flow_tests {
         assert!(nothing_staged(&data));
     }
 
+    /// Re-audit: two entries for one target (the newer and the older name of
+    /// the data folder) are refused: only one of them is the checked database.
+    #[tokio::test]
+    async fn two_entries_for_one_file_are_refused() {
+        let d = fresh("dup");
+        let (src, data) = (d.join("src"), d.join("data"));
+        db_file(&src.join("tapkvm-data/tapkvm.db"), Some("0.0.1"));
+        put(&src, "var/lib/tapkvm/tapkvm.db", b"never checked");
+        let upload = seal_backup(&src, &data, "", "");
+        let r = prepare_in(upload, None, &data, "", &d.join("none.toml")).await;
+        let e = r.err().map(|e| e.to_string()).unwrap_or_default();
+        assert!(e.contains("two entries for one file") && e.contains("tapkvm.db"), "{e:?}");
+        assert!(nothing_staged(&data));
+    }
+
+    /// Re-audit: what the server puts in its own data folder is never taken
+    /// for a prepared restore.
+    #[tokio::test]
+    async fn a_restore_planted_in_the_data_folder_is_not_applied() {
+        let d = fresh("planted-staging");
+        let data = d.join("data");
+        let s = Staged { token: "tok".into(), created: crate::db::unix_now(), report: json!({}) };
+        put(&data, ".restore/staged.json", &serde_json::to_vec(&s).unwrap());
+        put(&data, ".restore/x/etc/tapkvm/config.toml", b"[server]\n");
+        let s = Script::new(&[("", Ok(""))]);
+        let r = crate::netd::nm::with_runner(s, apply("tok", "keep", &data, 1, "wlan0")).await;
+        assert_eq!(r.map_err(|e| e.to_string()).unwrap_err(), "no restore is prepared");
+    }
+
+    /// Re-audit: links that the server plants in its data folder, at every
+    /// name that root writes there, change and show no other file.
+    #[tokio::test]
+    async fn root_never_writes_or_reads_through_a_planted_link() {
+        use std::os::unix::fs::{MetadataExt, symlink};
+        for (tag, wait_s, start) in [("ok", 2, Ok("")), ("back", 0, Err("no start"))] {
+            let d = fresh(&format!("planted-{tag}"));
+            let (data, root) = staged_restore(&d);
+            let victims = d.join("victims");
+            std::fs::create_dir_all(&victims).unwrap();
+            for v in ["marker", "before", "tmp", "cert"] {
+                std::fs::write(victims.join(v), format!("ROOT {v}")).unwrap();
+            }
+            symlink(victims.join("marker"), data.join(MARKER)).unwrap();
+            symlink(victims.join("before"), data.join("tapkvm.db.before-restore")).unwrap();
+            symlink(victims.join("tmp"), data.join("tapkvm.restore-tmp")).unwrap();
+            symlink(victims.join("cert"), data.join("cert.pem")).unwrap();
+            put(&staging(&data).join("x"), "tapkvm-data/cert.pem", b"NEW CERT");
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let s = Script::new(&[("", Ok(""))]);
+            s.set("systemctl start", start);
+            let t = Target { root, wait_s, accounts: Some(vec![]) };
+            let r = crate::netd::nm::with_runner(s, apply_now(&t, &data, "keep", port, "wlan0")).await;
+            assert_eq!(r.is_ok(), tag == "ok", "{r:?}");
+            for v in ["marker", "before", "tmp", "cert"] {
+                assert_eq!(std::fs::read_to_string(victims.join(v)).unwrap(), format!("ROOT {v}"), "{tag}: root wrote through a link");
+            }
+            let m = std::fs::symlink_metadata(data.join(MARKER)).unwrap();
+            assert!(
+                m.is_file() && m.uid() == std::fs::metadata(&data).unwrap().uid(),
+                "{tag}: the result is a file of the service account"
+            );
+            let db = std::fs::read(data.join("tapkvm.db")).unwrap();
+            if tag == "ok" {
+                assert_eq!(db, b"NEW DB");
+                assert!(std::fs::symlink_metadata(data.join("tapkvm.db.before-restore")).unwrap().is_file());
+                assert_eq!(std::fs::read(data.join("tapkvm.db.before-restore")).unwrap(), b"OLD DB");
+                assert!(std::fs::symlink_metadata(data.join("cert.pem")).unwrap().is_file());
+            } else {
+                assert_eq!(db, b"OLD DB");
+                let back = std::fs::symlink_metadata(data.join("cert.pem")).unwrap();
+                assert!(back.is_symlink(), "a link comes back as the link, never as a copy of what it names");
+            }
+        }
+        // A database that is itself a link: its target never becomes a file of the server.
+        let d = fresh("planted-db");
+        let (data, root) = staged_restore(&d);
+        std::fs::write(d.join("shadow"), "SECRET").unwrap();
+        std::fs::remove_file(data.join("tapkvm.db")).unwrap();
+        symlink(d.join("shadow"), data.join("tapkvm.db")).unwrap();
+        let s = Script::new(&[("", Ok(""))]);
+        let t = Target { root, wait_s: 0, accounts: Some(vec![]) };
+        let _ = crate::netd::nm::with_runner(s, apply_now(&t, &data, "keep", 1, "wlan0")).await;
+        for e in std::fs::read_dir(&data).unwrap().flatten().filter(|e| e.file_type().unwrap().is_file()) {
+            assert_ne!(std::fs::read(e.path()).unwrap(), b"SECRET", "{:?} shows a root file", e.file_name());
+        }
+        assert_eq!(std::fs::read_to_string(d.join("shadow")).unwrap(), "SECRET");
+    }
+
     #[tokio::test]
     async fn applying_needs_the_token_of_a_recent_preparation() {
         let d = fresh("apply-checks");
@@ -1138,8 +1388,53 @@ mod flow_tests {
         }
         assert!(calls.iter().any(|c| c.starts_with("useradd -m -s ") && c.ends_with(" zz-restore-test")), "{calls:?}");
         assert!(!calls.iter().any(|c| c.contains("Not Valid")), "invalid names are skipped");
-        assert!(calls.iter().any(|c| c.starts_with("chown -R ")));
+        // Each file has its owner before it takes its name, and only the
+        // restored files change owner (1.1.7 re-audit).
+        assert!(!calls.iter().any(|c| c.starts_with("chown")), "{calls:?}");
+        use std::os::unix::fs::MetadataExt;
+        let owner = std::fs::metadata(&data).map(|m| (m.uid(), m.gid())).unwrap();
+        for f in ["tapkvm.db", "tapkvm.db.before-restore", MARKER] {
+            let m = std::fs::symlink_metadata(data.join(f)).unwrap();
+            assert_eq!((m.is_file(), (m.uid(), m.gid())), (true, owner), "{f}");
+        }
         drop(listener);
+    }
+
+    /// Re-audit: one preparation or restore at a time, a staging folder that
+    /// others can enter is not applied, and the old one in the data folder goes.
+    #[tokio::test]
+    async fn the_staging_folder_is_private_and_has_one_user() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = fresh("staging");
+        let data = d.join("data");
+        std::fs::create_dir_all(d.join("elsewhere")).unwrap();
+        std::fs::write(d.join("elsewhere/keep"), "x").unwrap();
+        std::fs::create_dir_all(&data).unwrap();
+        std::os::unix::fs::symlink(d.join("elsewhere"), data.join(".restore")).unwrap();
+        let st = make_staging(&data, 0).unwrap();
+        assert!(!st.starts_with(&data) && safe::is_private_dir(&st));
+        assert!(std::fs::symlink_metadata(data.join(".restore")).is_err() && d.join("elsewhere/keep").exists());
+        let s = Staged { token: "tok".into(), created: crate::db::unix_now(), report: json!({}) };
+        std::fs::write(st.join("staged.json"), serde_json::to_vec(&s).unwrap()).unwrap();
+        {
+            let _held = claim(&data).unwrap();
+            assert!(apply("tok", "keep", &data, 1, "wlan0").await.unwrap_err().to_string().contains("another restore is in progress"));
+        }
+        std::fs::set_permissions(&st, std::fs::Permissions::from_mode(0o777)).unwrap();
+        assert_eq!(apply("tok", "keep", &data, 1, "wlan0").await.unwrap_err().to_string(), "no restore is prepared");
+        // The start of the helper: a recent preparation stays, an old one goes,
+        // the copies of an interrupted restore stay.
+        std::fs::create_dir_all(data.join(".restore/x")).unwrap();
+        clear_leftovers(&data);
+        assert!(st.exists() && !data.join(".restore").exists());
+        let old = Staged { created: crate::db::unix_now() - 4000, ..s };
+        std::fs::write(st.join("staged.json"), serde_json::to_vec(&old).unwrap()).unwrap();
+        std::fs::create_dir_all(st.join("rollback")).unwrap();
+        clear_leftovers(&data);
+        assert!(st.exists());
+        std::fs::remove_dir(st.join("rollback")).unwrap();
+        clear_leftovers(&data);
+        assert!(!st.exists());
     }
 
     #[tokio::test]

@@ -84,6 +84,12 @@ pub(crate) async fn group_update(
     if !app.db.update_group_keeping_a_manager(id, &name, &desc, &p)? {
         return Err(ApiErr::bad(NO_MANAGER_LEFT));
     }
+    // An open code gives the rights that its account has when it is used (D175).
+    for u in app.db.list_users()? {
+        if app.db.user_group_ids(u.id)?.contains(&id) {
+            app.sessions.end_codes(u.id);
+        }
+    }
     audit(&app, &a.username, &ip_of(&addr), "group.update", &format!("{name}: [{}]", crate::perm::to_list(&p)), "ok");
     Ok(Json(json!({ "ok": true })))
 }
@@ -223,7 +229,8 @@ pub(crate) async fn update_user(
     }
     let mut out = json!({"ok": true});
     // "admin" here means: can manage users (D49). Never leave nobody able to.
-    let last_admin = app.db.is_user_manager(id)? && app.db.count_admins()? <= 1;
+    // A disabled one does not count, so it is never the last.
+    let last_admin = !u.disabled && app.db.is_user_manager(id)? && app.db.count_admins()? <= 1;
     if b.groups.is_some() || b.perms.is_some() {
         let groups = match &b.groups {
             Some(g) => {
@@ -261,6 +268,7 @@ pub(crate) async fn update_user(
         if !app.db.set_user_access_keeping_a_manager(id, &groups, &direct)? {
             return Err(ApiErr::bad(NO_MANAGER_LEFT));
         }
+        app.sessions.end_codes(id);
         let names: Vec<String> = app.db.list_groups()?.into_iter().filter(|g| groups.contains(&g.id)).map(|g| g.name).collect();
         audit(
             &app,
@@ -281,6 +289,7 @@ pub(crate) async fn update_user(
         if !app.db.set_role_keeping_a_manager(id, r)? {
             return Err(ApiErr::bad(NO_MANAGER_LEFT));
         }
+        app.sessions.end_codes(id);
         audit(&app, &a.username, &ip, "user.role", &format!("{} -> {r}", u.username), "ok");
     }
     if let Some(d) = b.disabled {
@@ -310,6 +319,8 @@ pub(crate) async fn update_user(
         }
         // Their admin-page sessions end (D60); your own current one stays.
         let ended = app.sessions.revoke_other_web(id, if id == a.user_id { tok_of(&app, &h, &m) } else { String::new() }.as_str());
+        // After the sessions, so that none of them makes a new code.
+        app.sessions.end_codes(id);
         out["ended_sessions"] = ended.into();
         // D175: on request, its apps too (a leaked password may have signed one in).
         let apps = if b.sign_out_apps {
@@ -333,8 +344,8 @@ pub(crate) async fn delete_user(State(app): St, h: HeaderMap, m: Method, Connect
     let u = app.db.user_by_id(id)?.ok_or_else(ApiErr::not_found)?;
     let a = need_users(&app, &h, &m, has_web_access(&app, id)?)?;
     not_above(&app, &a, id)?;
-    if id == a.user_id || (app.db.is_user_manager(id)? && app.db.count_admins()? <= 1) {
-        return Err(ApiErr::bad("cannot delete yourself or the last user who can manage users"));
+    if id == a.user_id {
+        return Err(ApiErr::bad("you cannot delete yourself"));
     }
     if !app.db.delete_user_keeping_a_manager(id)? {
         return Err(ApiErr::bad(NO_MANAGER_LEFT));

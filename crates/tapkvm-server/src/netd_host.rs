@@ -200,6 +200,21 @@ where
 
 /// A scripted runner for [`Fake`]: answers by the first rule whose prefix
 /// starts the command line (`prog arg1 arg2 …`) and records every line.
+/// Run blocking work off the async threads (`tokio::task::spawn_blocking`),
+/// on the same machine as the caller.
+pub async fn spawn_blocking<T, F>(f: F) -> Result<T, tokio::task::JoinError>
+where
+    T: Send + 'static,
+    F: FnOnce() -> T + Send + 'static,
+{
+    let fk = fake();
+    tokio::task::spawn_blocking(move || match fk {
+        Some(fk) => FAKE.sync_scope(fk, f),
+        None => f(),
+    })
+    .await
+}
+
 #[cfg(test)]
 pub mod script {
     use super::*;

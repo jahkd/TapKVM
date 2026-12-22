@@ -127,8 +127,9 @@ async fn status_reads_the_device_the_network_and_the_hotspot_name() {
     std::fs::write(d.join("hotspot.ssid"), "\n").unwrap();
     assert_eq!(n.hotspot_ssid(), "TapKVM-ABCD");
 
-    // Hotspot mode: phones on it are counted; not connected: no SSID or signal.
+    // Hotspot mode (its start is an event): phones on it are counted; not connected: no SSID or signal.
     n.st.lock().await.mode = Mode::Hotspot;
+    n.event("warn", "setup hotspot started".into()).await;
     s.set(DEV, Ok(DEV_DOWN));
     s.set(STATIONS, Ok("Station aa:bb:cc:dd:ee:01 (on wlan0)\n\tinactive time: 10 ms\nStation aa:bb:cc:dd:ee:02 (on wlan0)\n"));
     let st = with(&s, n.status()).await;
@@ -141,9 +142,39 @@ async fn status_reads_the_device_the_network_and_the_hotspot_name() {
     assert_eq!(with(&s, n.status()).await["hotspot_clients"], 1);
     // nmcli not answering at all: nothing connected, nothing saved.
     let quiet = Script::new(&[]);
+    n.event("info", "something changed".into()).await;
     let st = with(&quiet, n.status()).await;
     assert_eq!((st["connected"].as_bool(), st["saved"].clone()), (Some(false), json!([])));
     assert!(st["ip"].is_null());
+}
+
+/// The server asks every 5 s, day and night: NetworkManager is asked again
+/// only after an event (every change of network is one) or 30 s.
+#[tokio::test]
+async fn repeated_status_requests_do_not_run_nmcli_again() {
+    let (n, _d) = setup("status-poll", true);
+    let s = base();
+    s.set(DEV, Ok(DEV_UP));
+    s.set("nmcli -t -f ACTIVE,SSID,SIGNAL", Ok("yes:Home:67\n"));
+    s.set("nmcli -g IP4.ADDRESS device show wlan0", Ok("192.168.1.50/24\n"));
+    s.set(PROFILES, Ok("u-1:Home:802-11-wireless\n"));
+    let first = with(&s, n.status()).await;
+    let runs = s.count("nmcli");
+    assert_eq!(with(&s, n.status()).await, first);
+    assert_eq!(s.count("nmcli"), runs, "{:?}", s.calls());
+    // Without an event it is read again after 30 s.
+    n.st.lock().await.seen.as_mut().unwrap().at = ago(31);
+    with(&s, n.status()).await;
+    assert_eq!(s.count("nmcli"), 2 * runs);
+    let runs = 2 * runs;
+    // What does not come from nmcli is live.
+    n.st.lock().await.connecting = Some("Cafe".into());
+    assert_eq!(with(&s, n.status()).await["connecting"], "Cafe");
+    assert_eq!(s.count("nmcli"), runs);
+    // A forgotten network is gone from the next answer.
+    s.set(SAVED, Ok(""));
+    assert!(with(&s, n.clone().serve(NetdRequest::Forget { ssid: "Home".into() })).await.ok);
+    assert_eq!(with(&s, n.status()).await["saved"], json!([]));
 }
 
 // ------------------------------------------------------------------ scan
@@ -496,7 +527,9 @@ async fn an_open_join_that_never_connects_forgets_that_network() {
     let (n, _d) = setup("join-none", true);
     let s = base();
     s.set("nmcli -w 45 device wifi connect Cafe ifname wlan0", Ok(""));
-    s.set(PROFILES, Ok("c-1:Cafe:802-11-wireless\n"));
+    // The join itself makes the profile.
+    s.once(PROFILES, Ok("h-1:Home:802-11-wireless\n"));
+    s.set(PROFILES, Ok("h-1:Home:802-11-wireless\nc-1:Cafe:802-11-wireless\n"));
     s.set(HOTSPOT_UP, Err("no AP"));
     with(&s, n.clone().connect("Cafe".into(), None, false)).await;
     assert!(s.calls().contains(&"nmcli connection delete uuid c-1".to_string()), "{:?}", s.calls());
@@ -510,6 +543,30 @@ async fn an_open_join_that_never_connects_forgets_that_network() {
     with(&s, n.clone().connect("Cafe".into(), None, false)).await;
     assert_eq!(s.count("nmcli -w 40 device connect"), 0);
     assert_eq!(s.count(HOTSPOT_UP), 0);
+}
+
+/// A saved network joined again without a password (it is out of range now)
+/// stays saved: only a profile that this join made is removed.
+#[tokio::test]
+async fn a_failed_join_keeps_a_network_that_was_saved_before() {
+    let (n, _d) = setup("join-saved", true);
+    let s = base();
+    s.set("nmcli -w 45 device wifi connect Cafe ifname wlan0", Err("No network with SSID 'Cafe' found."));
+    s.set(PROFILES, Ok("c-1:Cafe:802-11-wireless\n"));
+    with(&s, n.clone().connect("Cafe".into(), None, false)).await;
+    assert!(n.st.lock().await.last_error.is_some());
+    assert_eq!(s.count("nmcli connection delete uuid c-1"), 0, "{:?}", s.calls());
+    // A second profile that the join made goes, the older one stays.
+    s.clear();
+    s.once(PROFILES, Ok("c-1:Cafe:802-11-wireless\n"));
+    s.set(PROFILES, Ok("c-1:Cafe:802-11-wireless\nc-2:Cafe:802-11-wireless\n"));
+    with(&s, n.clone().connect("Cafe".into(), None, false)).await;
+    assert_eq!((s.count("nmcli connection delete uuid c-1"), s.count("nmcli connection delete uuid c-2")), (0, 1), "{:?}", s.calls());
+    // Nobody can tell which profiles are older: nothing is removed.
+    s.clear();
+    s.once(PROFILES, Err("timed out"));
+    with(&s, n.clone().connect("Cafe".into(), None, false)).await;
+    assert_eq!(s.count("nmcli connection delete uuid"), 0, "{:?}", s.calls());
 }
 
 #[tokio::test]
@@ -1226,4 +1283,50 @@ async fn a_reboot_saves_the_journal_once() {
         assert_eq!(s.count("journalctl"), 1);
     }
     assert_eq!(logs(), super::shutdown::KEEP);
+}
+
+/// Re-audit: *Go back* asked for by the server stops at the downgrade floor,
+/// like a downgrade from a package. The version is the one in the root-owned
+/// manifest of the previous release; an unreadable one is refused. Root's own
+/// command (`update::rollback`) still goes back, and the refusal names it.
+#[tokio::test]
+async fn the_server_cannot_go_back_below_the_downgrade_floor() {
+    use crate::netd_tools::host::script::{Script as HostScript, machine, put};
+    let (fk, s, root) = machine("rollback-floor", HostScript::new().on("systemd-run", Ok("")).on("systemctl list-units", Ok("")));
+    let release = |name: &str, manifest: &str| {
+        put(&root, &format!("/opt/tapkvm/releases/{name}/manifest.json"), manifest);
+        put(&root, &format!("/opt/tapkvm/releases/{name}/src/scripts/update-apply.sh"), "#!/bin/bash\n");
+        root.join("opt/tapkvm/releases").join(name)
+    };
+    let previous = |dir: &Path| {
+        let _ = std::fs::remove_file(root.join("opt/tapkvm/previous"));
+        std::os::unix::fs::symlink(dir, root.join("opt/tapkvm/previous")).unwrap();
+        let _ = std::fs::remove_file(root.join("opt/tapkvm/update-state.json"));
+    };
+    let cur = release("current-1", r#"{"version":"99.0.0"}"#);
+    std::os::unix::fs::symlink(&cur, root.join("opt/tapkvm/current")).unwrap();
+    let (n, _d) = setup("rollback-floor", false);
+    crate::netd_tools::host::with(fk, async {
+        for (name, manifest, why) in [
+            ("old-1", r#"{"version":"1.1.6"}"#, "1.1.6"),
+            ("old-2", r#"{"version":"1.1.7-rc.1"}"#, "1.1.7-rc.1"),
+            ("bad-1", "not json", "cannot be read"),
+            ("bad-2", r#"{"commit":"x"}"#, "cannot be read"),
+        ] {
+            previous(&release(name, manifest));
+            let r = n.clone().serve(NetdRequest::UpdateRollback).await;
+            assert!(!r.ok, "{name}: the helper went back");
+            let e = r.error.unwrap();
+            assert!(e.contains(why) && e.contains("sudo tapkvm-server admin update rollback"), "{name}: {e}");
+            assert!(!s.ran("systemd-run"), "{name}: no job starts");
+        }
+        // A release at the floor or newer: as before.
+        previous(&release("new-1", r#"{"version":"1.1.7"}"#));
+        let r = n.clone().serve(NetdRequest::UpdateRollback).await;
+        assert!(r.ok && s.ran("systemd-run"), "{:?}", r.error);
+        // Root on the command line has no floor.
+        previous(&release("old-3", r#"{"version":"1.1.6"}"#));
+        assert!(crate::update::rollback(Path::new("/db")).is_ok());
+    })
+    .await;
 }

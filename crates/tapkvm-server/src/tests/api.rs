@@ -603,6 +603,10 @@ async fn custom_tls_certificate_upload_and_revert() {
     let body = json!({ "cert_pem": c.pem(), "key_pem": kp.serialize_pem() });
     assert_eq!(a.post("/api/system/tls", body.clone()).await.json["code"], "elevation_required");
     elevate_pw(&a).await;
+    // Nothing to go back to: the certificate that the apps trust stays.
+    let own = std::fs::read(dir.join("cert.pem")).unwrap();
+    assert_eq!(a.post("/api/system/tls/self-signed", json!({})).await.status, S::BAD_REQUEST);
+    assert_eq!(std::fs::read(dir.join("cert.pem")).unwrap(), own);
     assert_eq!(a.post("/api/system/tls", json!({ "cert_pem": c.pem(), "key_pem": "nope" })).await.status, S::BAD_REQUEST);
     let r = a.post("/api/system/tls", body).await;
     assert_eq!(r.status, S::OK, "{:?}", r.json);
@@ -751,6 +755,14 @@ async fn recording_writes_a_matroska_file() {
     assert_eq!(r.status, S::OK, "{:?}", r.json);
     assert_eq!(r.json["active"], true, "{:?}", r.json);
     assert_eq!(a.post("/api/recording/start", json!({})).await.status, S::BAD_REQUEST, "already recording");
+    // A refused start leaves the folder of the running recording as it is.
+    let other = crate::storage_locations::ram_root().join("tapkvm-test-refused-rec");
+    let r = a.post("/api/recording/start", json!({ "dir": other.to_string_lossy() })).await;
+    let saved = app.db.setting("recording.dir").unwrap();
+    let made = other.exists();
+    let _ = std::fs::remove_dir_all(&other);
+    assert_eq!((r.status, r.json["error"].as_str()), (S::BAD_REQUEST, Some("already recording")));
+    assert_eq!((saved, made), (None, false), "the refused start changed the folder");
     for i in 0..20 {
         app.hub.publish_video(if i % 10 == 0 { &key[..] } else { &p[..] }, i % 10 == 0, i % 10 == 0, 1, false);
         tokio::time::sleep(std::time::Duration::from_millis(5)).await;

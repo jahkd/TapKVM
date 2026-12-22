@@ -20,6 +20,11 @@ pub(crate) async fn info_h(State(app): St) -> Json<Value> {
     }))
 }
 
+/// The key of the lock of a user name: one for the private network, one for the tunnel.
+fn user_key(username: &str) -> String {
+    auth::place_key(&format!("u:{}", username.trim().to_lowercase()))
+}
+
 pub(crate) async fn check_password(app: &Arc<App>, username: &str, password: &str, ip: &str) -> Result<crate::db::User, ApiErr> {
     // Item 16 F5: a space a phone keyboard or a paste adds is not part of the
     // name (lookup and lock-out key alike); the password is never trimmed.
@@ -29,14 +34,16 @@ pub(crate) async fn check_password(app: &Arc<App>, username: &str, password: &st
     if username.chars().count() > 64 || password.len() > 1024 {
         return Err(ApiErr::bad("username or password too long"));
     }
-    let ukey = format!("u:{}", username.to_lowercase());
+    let ukey = user_key(username);
     // IPv6: one limit per /64 network (D175). The audit trail keeps the real address.
     let lk = auth::limit_key(ip);
     let lk = lk.as_str();
     // The per-username lock doesn't apply from an address this user signed in
     // from successfully before (review A6: otherwise anyone could keep an admin
     // locked out); the per-address limit still does.
-    let known = app.login_known.contains(&format!("{ukey}|{lk}"));
+    // The exact address counts, not its /64: a neighbour there is another host.
+    let known_key = format!("{ukey}|{}", auth::exact_address(ip));
+    let known = app.login_known.contains(&known_key);
     if !app.login_ip.allowed(lk) || (!known && !app.login_user.allowed(&ukey)) {
         // Audit the first refusal per key and window only (review A1).
         if app.login_ip.first_refusal(lk) | app.login_user.first_refusal(&ukey) {
@@ -85,7 +92,7 @@ pub(crate) async fn check_password(app: &Arc<App>, username: &str, password: &st
         Some(u) if ok && !u.disabled => {
             app.login_ip.success(lk);
             app.login_user.success(&ukey);
-            app.login_known.insert(&format!("{ukey}|{lk}"));
+            app.login_known.insert(&known_key);
             Ok(u)
         }
         _ => {
@@ -144,7 +151,7 @@ pub(crate) fn check_totp_inner(app: &App, uid: i64, code: &str, ip: &str, at: u6
         return Err(ApiErr(StatusCode::UNAUTHORIZED, "enter the code from your authenticator app".into(), Some("totp_required"), None));
     }
     let secret = secret.filter(|_| enabled).ok_or_else(|| ApiErr::bad("TOTP is not enabled"))?;
-    let key = format!("totp:{uid}");
+    let key = auth::place_key(&format!("totp:{uid}"));
     if !app.totp_limit.allowed(&key) {
         return Err(ApiErr(
             StatusCode::TOO_MANY_REQUESTS,
@@ -273,7 +280,7 @@ pub(crate) async fn login(State(app): St, ConnectInfo(addr): Ip, h: HeaderMap, J
                         if tunnel {
                             app.sessions.tunnel.login_failed();
                         }
-                        app.login_user.fail(&format!("u:{}", req.username.to_lowercase()));
+                        app.login_user.fail(&user_key(&req.username));
                         audit(&app, &user.username, &ip, "login", "", "failed: wrong TOTP code");
                         return Err(e);
                     }

@@ -24,14 +24,14 @@
 #               files of that release are built on a Mac, docs/RELEASING.md)
 # - android:    the Android app (D157, D166) with the script a developer runs: clippy and
 #               the Kotlin app's JVM tests, then both APKs (scripts/build-android.sh),
-#               kept as an artifact; signed with a test key
+#               kept as an artifact; signed with a test key, or a tag's with the release key
 # - coverage:   unit tests with coverage (scripts/check.sh --coverage), at least 93 % of
 #               lines (D142): HTML report as an artifact, the per-file table in the run's summary
 # Every job has a time limit; a newer push to the same branch or pull request cancels
 # the older run (never a tag's).
 # Artifacts are attached to the run. A tag push (v<version>, made by scripts/release.sh bump)
 # also builds the signed, versioned release folder (scripts/release.sh build, D90) and
-# publishes it as a GitHub release. The signing key comes from the TAPKVM_RELEASE_KEY_B64
+# puts it on a draft release at GitHub (D160). The signing key comes from the TAPKVM_RELEASE_KEY_B64
 # secret (base64 of ~/.config/tapkvm/release-key.pk8); docs/RELEASING.md.
 name: ci
 
@@ -392,8 +392,7 @@ jobs:
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev
       - run: rustup target add ${{ matrix.target }}
-      # The server is released for Linux only (D143); scripts/check.sh checks
-      # that it compiles for Windows.
+      # The server is released for Linux only (D143).
       - run: cargo build --release --locked --target ${{ matrix.target }} -p tapkvm-client ${{ runner.os == 'Linux' && '-p tapkvm-server' || '' }}
       # D133: the release's Windows program carries its icon (rc.exe, build.rs).
       - if: runner.os == 'Windows'

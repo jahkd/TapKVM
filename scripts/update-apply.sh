@@ -65,23 +65,49 @@ install_release() {
   fi
 }
 
+# Run a command on the database folder with the rights of the folder's owner.
+# The server owns that folder and can plant a link at any name in it. The
+# command can reach no more than the server can (1.1.7 re-audit).
+as_db_owner() {
+  local dir uid gid
+  dir=$(dirname "$DB")
+  uid=$(stat -L -c %u "$dir") && gid=$(stat -L -c %g "$dir") || return 1
+  if [ "$(id -u)" = 0 ] && [ "$uid" != 0 ]; then
+    setpriv --reuid "$uid" --regid "$gid" --clear-groups -- "$@"
+  else
+    "$@"
+  fi
+}
+
 # Put back the database copy kept in a release folder.
 restore_db() {
-  local copy="$1/db-before-update.db" owner
+  local copy="$1/db-before-update.db"
   if [ ! -f "$copy" ]; then
     echo "== no database copy in $(basename "$1"); keeping the current database"
     return 0
   fi
-  owner=$(stat -c %U:%G "$DB" 2>/dev/null || echo root:root)
   systemctl stop tapkvm-server
-  # Keep the database being replaced: TapKVM carries its later audit entries over
-  # at start, so going back loses no audit history.
-  [ -f "$DB" ] && cp -p "$DB" "$DB.before-restore"
-  install -m 600 -o "${owner%%:*}" -g "${owner##*:}" "$copy" "$DB.restore" && mv "$DB.restore" "$DB"
-  # Its checksum and previous generation describe the replaced database: drop
-  # them, or TapKVM would reject the copy as damaged (db::forget_generations).
-  rm -f "$DB.sha256" "$DB.prev" "$DB.prev.sha256"
-  echo "== database put back as it was before the update"
+  # Root opens the copy, the owner writes it: a new file that takes the name,
+  # never through a link. Keep the database being replaced: TapKVM carries its
+  # later audit entries over at start, so going back loses no audit history. Its
+  # checksum and previous generation describe the replaced database: drop them,
+  # or TapKVM would reject the copy as damaged (db::forget_generations).
+  # shellcheck disable=SC2016 # the inner shell expands these
+  if as_db_owner bash -c '
+    set -e; umask 077; set -C
+    db=$1
+    rm -rf -- "$db.restore" "$db.before-restore"
+    cat > "$db.restore"
+    if [ -f "$db" ] && [ ! -L "$db" ]; then
+      ln -T -- "$db" "$db.before-restore" 2>/dev/null || mv -T -- "$db" "$db.before-restore"
+    fi
+    mv -fT -- "$db.restore" "$db"
+    rm -f -- "$db.sha256" "$db.prev" "$db.prev.sha256"
+  ' restore-db "$DB" < "$copy"; then
+    echo "== database put back as it was before the update"
+  else
+    echo "== the database could not be put back; keeping the current database"
+  fi
 }
 
 mark() { # mark CURRENT PREVIOUS

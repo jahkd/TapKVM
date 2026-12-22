@@ -212,7 +212,7 @@ pub struct VideoCfg {
     pub device: String,
     /// `auto`, `v4l2` (Raspberry Pi ≤ 4 hardware), `x264`, `openh264`, `vtenc` (macOS), `mf` (Windows).
     pub encoder: String,
-    /// EDID profile (HDMI-in mode) written to the TC358743: `720p30` (default, D58), `auto` (1080p30, falls back to 25), `1080p30`, `1080p25`,
+    /// EDID profile (HDMI-in mode) written to the TC358743: `720p30`, `auto` (1080p30, falls back to 25), `1080p30`, `1080p25`,
     /// `1080p24`, `720p60`, `720p50`. The admin GUI's `video.edid_profile` setting overrides it (D45).
     pub edid_profile: String,
     /// Mode used by backends that cannot report the source timing (uvc/test/avf/mf).

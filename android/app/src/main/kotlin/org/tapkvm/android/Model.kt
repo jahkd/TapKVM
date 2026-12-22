@@ -36,6 +36,19 @@ data class StreamInfo(
     val note: String = "",
 )
 
+/** Whether the phone's screen stays on: while a stream is open, not after its end. */
+fun keepScreenOn(s: StreamInfo): Boolean = s.ended == null
+
+/** The text over the picture: the statistics, or the state while no live picture shows. */
+fun textOverPicture(s: StreamInfo, statistics: Boolean): String? = when {
+    statistics -> s.details
+    s.width == 0 || (s.ended == null && s.state != "Connected") -> s.state
+    else -> null
+}
+
+/** The menu item of a box that opens the sign-in. */
+fun signInLabel(b: SavedBox): String = if (b.signedIn) "Sign in again" else "Sign in"
+
 /** Reads the engine's JSON. A result with "error" becomes a failure with that text. */
 object Json {
     fun boxes(s: String): List<SavedBox> = list(s) {

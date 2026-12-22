@@ -216,7 +216,7 @@ pub fn run(user: &str, cols: u16, rows: u16, mut sock: std::os::unix::net::UnixS
 /// fork: these lookups take locks and allocate, so they are not safe between
 /// fork and exec (1.1.7 audit). The child only calls `setgroups`.
 #[cfg(unix)]
-fn groups_of(name: &str, gid: libc::gid_t) -> anyhow::Result<Vec<libc::gid_t>> {
+pub(crate) fn groups_of(name: &str, gid: libc::gid_t) -> anyhow::Result<Vec<libc::gid_t>> {
     let cname = std::ffi::CString::new(name)?;
     let mut n: libc::c_int = 32;
     loop {

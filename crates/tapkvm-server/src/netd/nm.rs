@@ -248,6 +248,7 @@ pub fn split_terse(line: &str) -> Vec<String> {
     out
 }
 
+#[derive(Clone)]
 pub(super) struct DevState {
     pub(super) wifi_connected: bool,
     pub(super) wifi_connection: Option<String>,

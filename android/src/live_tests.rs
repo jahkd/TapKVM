@@ -283,7 +283,7 @@ fn the_stream_plays_from_a_stand_in_box() {
                     got_tx.send(c).unwrap();
                 }
             }
-            send(ws, &Control::Kicked { reason: "server full".into() });
+            send(ws, &Control::Kicked { reason: "signed out or access removed".into() });
             until_closed(ws);
         })
     });
@@ -305,7 +305,7 @@ fn the_stream_plays_from_a_stand_in_box() {
     assert_eq!(next(), Control::Pong { t: 7 });
     lv.control(Control::KvmTake);
     assert_eq!(next(), Control::KvmTake);
-    wait_for("the box's reason", || lv.stats.lock().unwrap().state.contains("server full"));
+    wait_for("the box's reason", || lv.stats.lock().unwrap().state.contains("signed out"));
     let st = lv.stats.lock().unwrap().clone();
     assert_eq!((st.server.as_str(), st.role.as_str()), ("box 1.0.17", "operator"));
     assert_eq!(st.video, "avc1.42c01e 64×48 30 fps 500 kbit/s");
@@ -489,6 +489,35 @@ fn the_stream_reports_the_tunnel_it_learns_at_home() {
     assert_eq!(lv.stats.lock().unwrap().tunnel_learned, Some(Some("kvm.example.com".to_string())));
 }
 
+/// Only an answer of the box changes the saved tunnel: with an error in place of its
+/// `/api/info`, or no answer, the tunnel stays, else remote access is lost away from home.
+#[test]
+fn a_failed_question_never_deletes_the_saved_tunnel() {
+    use crate::fake_server::{recv, send, until_closed};
+    for (status, body, learned) in
+        [(500, serde_json::json!({"error": "busy"}), None), (200, serde_json::json!({"name": "box", "protocol": 1}), Some(None))]
+    {
+        let s = Server::start(move |r| {
+            if r.is("GET", "/api/info") {
+                return Reply::json(status, body.clone());
+            }
+            if !r.is("GET", "/api/stream") {
+                return Reply::json(404, serde_json::json!({}));
+            }
+            Reply::ws(|ws| {
+                send(ws, &Control::Hello { protocol: 1, server_name: "box".into(), server_version: "1.1.0".into() });
+                if let Some(Control::Auth { .. }) = recv(ws) {
+                    send(ws, &Control::AuthOk { user: "ann".into(), role: "viewer".into(), device_id: None });
+                }
+                until_closed(ws);
+            })
+        });
+        let lv = start(&s.addr, &s.fingerprint, Some("kvm.example.com".into()), "tok".into(), crate::engine::no_sink());
+        wait_for("the sign-in", || lv.stats.lock().unwrap().state == "Connected");
+        assert_eq!(lv.stats.lock().unwrap().tunnel_learned, learned, "answer {status}");
+    }
+}
+
 /// What the engine writes to the log while the tests run (logcat on a phone).
 pub(crate) fn logs() -> Arc<Mutex<Vec<String>>> {
     struct Capture(Arc<Mutex<Vec<String>>>);
@@ -566,4 +595,138 @@ fn nothing_goes_to_the_box_before_auth_ok() {
     wait_for("the stream", || lv.stats.lock().unwrap().state == "Connected");
     assert_eq!(next(), Some(Control::Pong { t: 5 }), "the input from before auth_ok is not sent");
     assert!(!lv.stats.lock().unwrap().ended);
+}
+
+/// The box loses power: no close arrives and nothing more comes. The app says so and
+/// tries again. Input that the person gives does not count as a sign of life.
+#[test]
+fn a_silent_box_is_a_lost_connection() {
+    use crate::fake_server::{greet, until_closed};
+    let s = Server::start(|r| {
+        if !r.is("GET", "/api/stream") {
+            return Reply::json(404, serde_json::json!({}));
+        }
+        Reply::ws(|ws| {
+            greet(ws, "1.1.7");
+            until_closed(ws);
+        })
+    });
+    let lv = start_with(&s.addr, &s.fingerprint, None, "tok".into(), crate::engine::no_sink(), Duration::from_secs(1));
+    wait_for("the lost connection", || {
+        lv.control(Control::RequestKeyframe);
+        lv.stats.lock().unwrap().state.starts_with("Connection lost (no data from the box")
+    });
+    assert!(!lv.stats.lock().unwrap().ended, "it is tried again");
+    wait_for("a second connection", || s.log().iter().filter(|l| l.contains("/api/stream")).count() >= 2);
+}
+
+/// The person moves the pointer on the frozen picture until the phone cannot send more:
+/// the app still says that the connection is lost.
+#[test]
+fn input_that_cannot_be_sent_does_not_hide_a_lost_connection() {
+    let s = Server::start(|r| {
+        if !r.is("GET", "/api/stream") {
+            return Reply::json(404, serde_json::json!({}));
+        }
+        Reply::ws(|ws| {
+            crate::fake_server::greet(ws, "1.1.7");
+            // Nothing is read: the buffers of the connection fill up.
+            std::thread::sleep(Duration::from_secs(20));
+        })
+    });
+    let lv = start_with(&s.addr, &s.fingerprint, None, "tok".into(), crate::engine::no_sink(), Duration::from_secs(1));
+    wait_for("the stream", || lv.stats.lock().unwrap().state == "Connected");
+    for _ in 0..32 {
+        lv.control(Control::KvmText { text: "x".repeat(1 << 20) });
+    }
+    wait_for("the lost connection", || lv.stats.lock().unwrap().state.starts_with("Connection lost (no data from the box"));
+}
+
+/// A box with nothing to show still sends its pings: the stream stays open.
+#[test]
+fn an_idle_box_that_pings_stays_connected() {
+    use crate::fake_server::{greet, send};
+    let (done_tx, done) = std::sync::mpsc::channel();
+    let s = Server::start(move |r| {
+        if !r.is("GET", "/api/stream") {
+            return Reply::json(404, serde_json::json!({}));
+        }
+        let done_tx = done_tx.clone();
+        Reply::ws(move |ws| {
+            greet(ws, "1.1.7");
+            for t in 0..20 {
+                send(ws, &Control::Ping { t });
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            let _ = done_tx.send(());
+        })
+    });
+    let _lv = start_with(&s.addr, &s.fingerprint, None, "tok".into(), crate::engine::no_sink(), Duration::from_secs(2));
+    done.recv_timeout(Duration::from_secs(15)).expect("the pings of one connection");
+    assert_eq!(s.log().iter().filter(|l| l.contains("/api/stream")).count(), 1, "{:?}", s.log());
+}
+
+/// At its viewer limit the box still counts the connection that this phone lost: a
+/// "server full" is tried again, as on the desktop. Other reasons end the stream.
+#[test]
+fn a_full_box_is_tried_again() {
+    use crate::fake_server::{greet, recv, send, until_closed};
+    let n = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let s = Server::start(move |r| {
+        if !r.is("GET", "/api/stream") {
+            return Reply::json(404, serde_json::json!({}));
+        }
+        let n = n.clone();
+        Reply::ws(move |ws| {
+            if n.fetch_add(1, Ordering::SeqCst) == 0 {
+                send(ws, &Control::Hello { protocol: 1, server_name: "box".into(), server_version: "1.1.7".into() });
+                recv(ws);
+                send(ws, &Control::Kicked { reason: "server full (6 viewers)".into() });
+            } else {
+                greet(ws, "1.1.7");
+            }
+            until_closed(ws);
+        })
+    });
+    let lv = start(&s.addr, &s.fingerprint, None, "tok".into(), crate::engine::no_sink());
+    wait_for("the reason", || lv.stats.lock().unwrap().state.contains("server full (6 viewers)"));
+    assert!(!lv.stats.lock().unwrap().ended, "it is tried again");
+    wait_for("the next connection", || lv.stats.lock().unwrap().state == "Connected");
+}
+
+/// Pictures of different sizes, one after the other: each has its own size and all its pixels.
+#[test]
+fn each_picture_has_its_own_size_and_pixels() {
+    use crate::fake_server::{frame, greet, until_closed};
+    const SIZES: [(usize, usize); 4] = [(64, 48), (128, 96), (32, 32), (64, 48)];
+    let s = Server::start(|r| {
+        if !r.is("GET", "/api/stream") {
+            return Reply::json(404, serde_json::json!({}));
+        }
+        Reply::ws(|ws| {
+            greet(ws, "1.1.7");
+            for (i, (w, h)) in SIZES.into_iter().enumerate() {
+                frame(ws, MediaKind::Video, flags::KEYFRAME, i as u16, 0, &h264_keyframe(w, h));
+            }
+            until_closed(ws);
+        })
+    });
+    let drawn = Arc::new(Mutex::new(Vec::new()));
+    let sink: Sink = {
+        let d = drawn.clone();
+        Arc::new(move |f: &Frame| d.lock().unwrap().push((f.w, f.h, f.rgba.clone())))
+    };
+    let lv = start(&s.addr, &s.fingerprint, None, "tok".into(), sink);
+    wait_for("the last picture", || lv.frame.lock().unwrap().as_ref().is_some_and(|f| f.seq == 4));
+    let drawn = drawn.lock().unwrap();
+    assert_eq!(drawn.iter().map(|d| (d.0, d.1)).collect::<Vec<_>>(), SIZES);
+    for (w, h, rgba) in drawn.iter() {
+        let mut dec = openh264::decoder::Decoder::new().unwrap();
+        let data = h264_keyframe(*w, *h);
+        let yuv = dec.decode(&data).unwrap().expect("a picture");
+        let mut want = vec![0; w * h * 4];
+        yuv.write_rgba8(&mut want);
+        assert!(*rgba == want, "the pixels of the {w}×{h} picture");
+    }
+    assert!(lv.frame.lock().unwrap().as_ref().unwrap().rgba == drawn[3].2, "the kept picture is the one drawn last");
 }

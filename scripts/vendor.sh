@@ -2,7 +2,7 @@
 # Vendor every crate source into vendor/ so the project builds with no network
 # and no crates.io, today or in 20 years (docs/DECISIONS.md D35, docs/BUILD.md).
 #
-#   scripts/vendor.sh            # writes vendor/ and .cargo/config.toml
+#   scripts/vendor.sh            # writes vendor/ and adds a section to .cargo/config.toml
 #   cargo build --offline        # now works without internet
 #   scripts/vendor.sh --archive  # also packs tapkvm-src-vendored-<version>.tar.gz
 #

@@ -16,7 +16,14 @@ function toast(msg, err = false) {
   t.className = "toast" + (err ? " err" : "");
   t.setAttribute("role", err ? "alert" : "status");
   t.textContent = msg;
-  document.body.appendChild(t);
+  // One fixed box holds them, so a later note does not cover an earlier one.
+  let box = $("#toasts");
+  if (!box) {
+    box = document.createElement("div");
+    box.id = "toasts";
+    document.body.appendChild(box);
+  }
+  box.appendChild(t);
   setTimeout(() => t.remove(), err ? 7000 : 3500);
 }
 
@@ -42,22 +49,23 @@ document.addEventListener("change", (e) => {
  * used). `danger` makes the action red and puts the focus on Cancel; `check`
  * keeps the action disabled until "I understand" is ticked, for the steps that
  * are hard to undo. Resolves true only when the action button was pressed.
+ * `option` offers one box that may stay empty; the answer is then `{option: ticked}`.
  */
-function confirmDialog(message, { title = "Are you sure?", action = "Continue", danger = false, check = false, checkLabel = "I understand" } = {}) {
+function confirmDialog(message, { title = "Are you sure?", action = "Continue", danger = false, check = false, checkLabel = "I understand", option = "" } = {}) {
   const d = $("#confirm"), ok = $("#confirm-ok"), box = $("#confirm-check");
   $("#confirm-title").textContent = title;
   $("#confirm-msg").textContent = message;
   ok.textContent = action;
   ok.className = `btn ${danger ? "btn-destructive" : "btn-primary"}`;
-  $("#confirm-check-row").classList.toggle("hidden", !check);
-  $("#confirm-check-text").textContent = checkLabel;
+  $("#confirm-check-row").classList.toggle("hidden", !check && !option);
+  $("#confirm-check-text").textContent = option || checkLabel;
   box.checked = false;
   ok.disabled = check && !riskConfirmEnabled(false);
   box.onchange = () => { ok.disabled = check && !riskConfirmEnabled(box.checked); };
   d.returnValue = "";
   d.showModal();
   (danger ? $("#confirm-cancel") : ok).focus();
-  return new Promise((resolve) => d.addEventListener("close", () => resolve(d.returnValue === "ok"), { once: true }));
+  return new Promise((resolve) => d.addEventListener("close", () => resolve(d.returnValue === "ok" && (option ? { option: box.checked } : true)), { once: true }));
 }
 
 /** Form controls as plain records for pure.js formValues, firstFocusable and validateForm. */
@@ -169,7 +177,7 @@ function bindForm(sel, handler) {
     try {
       await handler(e, form);
     } catch (err) {
-      if (err.status === 401 || err.message === "cancelled") return;
+      if (signedOut(err) || err.message === "cancelled") return;
       if (!formError(form, err)) toast(err.message, true);
     }
   });

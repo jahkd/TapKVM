@@ -159,7 +159,7 @@ cmd_tag() {
   [ "$(git log -1 --format=%s)" = "Release $v" ] || die "HEAD is not the \"Release $v\" commit"
   ! git rev-parse -q --verify "refs/tags/v$v" >/dev/null || die "tag v$v exists already"
   git tag -a "v$v" -m "TapKVM $v"
-  echo "tagged v$v (nothing pushed). Next: scripts/release.sh build"
+  echo "tagged v$v (nothing pushed). Next: push the tag; GitHub builds the draft release (docs/RELEASING.md, D160)"
 }
 
 cmd_build() {

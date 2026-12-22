@@ -54,6 +54,10 @@ pub async fn risk_reset(
     };
     let target = Some(b.target.as_str()).filter(|t| !t.is_empty());
     let was = crate::risk::reset(&app, r.code, target);
+    if was && r.code == crate::risk::VIDEO_BOARD_LIMIT {
+        // The pipeline reads the limit when it starts.
+        let _ = app.sup_tx.send(crate::app::SupervisorCmd::Restart).await;
+    }
     let what = match target {
         Some(t) => format!("{} {t}", r.code),
         None => r.code.to_string(),
@@ -120,6 +124,10 @@ pub async fn recording_start(
     let a = need(&app, &h, &m, Perm::RecordingManage)?;
     let ip = ip_of(&addr);
     let ack = b.risk_ack.as_deref();
+    // Before anything is asked or saved for a start that cannot be.
+    if app.recorder.status.lock().unwrap().active {
+        return Err(ApiErr::bad("already recording"));
+    }
     if app.hub.video_config().is_none() {
         return Err(ApiErr::bad("no video yet: recording starts once the input is streaming"));
     }
@@ -167,9 +175,6 @@ pub async fn recording_start(
         let p = PathBuf::from(d);
         crate::fsprobe::run(&p.clone(), move || crate::recording::check_dir(&p)).await.map_err(ApiErr::bad)?.map_err(ApiErr::bad)?;
         app.db.set_setting("recording.dir", d)?;
-    }
-    if app.recorder.status.lock().unwrap().active {
-        return Err(ApiErr::bad("already recording"));
     }
     app.recorder.set_ram_limit(ram_limit);
     let max = b.max_minutes.filter(|m| *m > 0).map(|m| m.min(REC_MAX_MINUTES));
@@ -411,6 +416,10 @@ pub async fn tls_upload(
 
 pub async fn tls_self_signed(axum::extract::State(app): St, h: HeaderMap, m: Method, axum::extract::ConnectInfo(addr): Ip) -> R {
     let a = need(&app, &h, &m, Perm::SecurityManage)?;
+    // A new self-signed certificate would break the pin of every app for nothing.
+    if !crate::tls::is_custom(&app.cfg.server.data_dir) {
+        return Err(ApiErr::bad("this box already uses its self-signed certificate"));
+    }
     let fp =
         crate::tls::revert_self_signed(&app.cfg.server.data_dir, &crate::config::hostname()).map_err(|e| ApiErr::bad(format!("{e:#}")))?;
     audit(&app, &a.username, &ip_of(&addr), "tls.self_signed", &crate::tls::pretty(&fp), "ok");
@@ -727,7 +736,9 @@ fn note_viewer_version(app: &App, user: &str, ip: &str, platform: &str, version:
         let rows = app.db.audit_list(0, None, "update.viewer_version").ok()?;
         rows.into_iter()
             .find(|r| r.action == "update.viewer_version" && r.actor == user && r.target.starts_with(&prefix))
-            .map(|r| r.target[prefix.len()..].to_string())
+            // Only the version: the audit trail can add the tunnel's mark, and a restore
+            // its note, after it.
+            .and_then(|r| r.target[prefix.len()..].split(' ').next().map(String::from))
     });
     if known.as_deref() == Some(version) {
         seen.insert(key, version.to_string());

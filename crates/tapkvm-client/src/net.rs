@@ -11,6 +11,7 @@ use futures_util::{SinkExt, StreamExt};
 use std::time::{Duration, Instant};
 use tapkvm_proto::api::{DeviceInfo, LoginRequest, LoginResponse, PairRequest, Platform};
 use tapkvm_proto::{Control, FrameHeader, MediaKind};
+use tapkvm_reach::first_contact::{self, Checked};
 pub use tapkvm_reach::route::Way;
 use tokio::sync::{mpsc, watch};
 use tokio_tungstenite::tungstenite::Message;
@@ -26,25 +27,28 @@ pub struct ServerInfo {
 }
 
 fn http_client(fp: Option<&str>) -> anyhow::Result<(reqwest::Client, std::sync::Arc<std::sync::Mutex<Option<String>>>)> {
-    build_client(fp, Duration::from_secs(20))
+    build_client(fp, Duration::from_secs(20), None)
 }
 
 fn build_client(
     fp: Option<&str>,
     timeout: Duration,
+    at: Option<&Checked>,
 ) -> anyhow::Result<(reqwest::Client, std::sync::Arc<std::sync::Mutex<Option<String>>>)> {
     let (cfg, seen) = tls::client_config(fp);
-    let c = reqwest::Client::builder()
-        .tls_backend_preconfigured((*cfg).clone())
-        .timeout(timeout)
-        .connect_timeout(Duration::from_secs(8))
-        .build()?;
-    Ok((c, seen))
+    let mut b =
+        reqwest::Client::builder().tls_backend_preconfigured((*cfg).clone()).timeout(timeout).connect_timeout(Duration::from_secs(8));
+    if let Some(at) = at {
+        // To the checked addresses only: no second lookup, no proxy that makes
+        // its own, and no redirect to another place.
+        b = b.resolve_to_addrs(at.host(), at.addrs()).no_proxy().redirect(reqwest::redirect::Policy::none());
+    }
+    Ok((b.build()?, seen))
 }
 
 /// HTTPS client pinned to `fp` with a custom total timeout (large downloads).
 pub fn http_client_timeout(fp: Option<&str>, timeout: Duration) -> anyhow::Result<reqwest::Client> {
-    Ok(build_client(fp, timeout)?.0)
+    Ok(build_client(fp, timeout, None)?.0)
 }
 
 pub async fn api_error(r: reqwest::Response) -> anyhow::Error {
@@ -57,10 +61,31 @@ pub async fn api_error(r: reqwest::Response) -> anyhow::Error {
     }
 }
 
-/// Fetch `/api/info`. With `fp = None` this is the trust-on-first-use probe.
+/// Fetch `/api/info`. With `fp = None`, any certificate is accepted this once:
+/// only for a box saved with its certificate, which the caller compares. The
+/// first contact with any other box is [`first_info`].
 pub async fn info(address: &str, fp: Option<&str>) -> anyhow::Result<ServerInfo> {
-    let (c, seen) = http_client(fp)?;
-    let r = c.get(format!("https://{}/api/info", crate::config::normalize_address(address))).send().await?;
+    ask_info(http_client(fp)?, &crate::config::normalize_address(address)).await
+}
+
+/// The first contact with a box at a typed address (trust on first use): only at
+/// a private address, and the connection goes to the address that was checked.
+/// The error is a [`tapkvm_reach::first_contact::Refused`] when nothing was sent.
+#[allow(dead_code)] // the window only; not the test client
+pub async fn first_info(address: &str) -> anyhow::Result<ServerInfo> {
+    first_info_at(&first_contact::check(&crate::config::normalize_address(address)).await?).await
+}
+
+#[allow(dead_code)] // as `first_info`
+async fn first_info_at(at: &Checked) -> anyhow::Result<ServerInfo> {
+    ask_info(build_client(None, Duration::from_secs(20), Some(at))?, &at.host_port()).await
+}
+
+async fn ask_info(
+    (c, seen): (reqwest::Client, std::sync::Arc<std::sync::Mutex<Option<String>>>),
+    host_port: &str,
+) -> anyhow::Result<ServerInfo> {
+    let r = c.get(format!("https://{host_port}/api/info")).send().await?;
     if !r.status().is_success() {
         return Err(api_error(r).await);
     }
@@ -400,7 +425,7 @@ async fn session(
                         match &c {
                             Control::Hello { server_version: v, .. } => {
                                 server_version = v.clone();
-                                sink.send(Message::Text(Control::Auth { token: auth_token.clone() }.to_json().into())).await?;
+                                send_text(&mut sink, &Control::Auth { token: auth_token.clone() }, last_rx + SILENT).await?;
                             }
                             Control::AuthOk { user, role, .. } => {
                                 authed = true;
@@ -426,7 +451,7 @@ async fn session(
                             Control::Kicked { reason } if reason.contains("full") => anyhow::bail!("{reason}"),
                             Control::Kicked { reason } => return Ok(Some(format!("disconnected by server: {reason}"))),
                             Control::Ping { t } => {
-                                sink.send(Message::Text(Control::Pong { t: *t }.to_json().into())).await?;
+                                send_text(&mut sink, &Control::Pong { t: *t }, last_rx + SILENT).await?;
                                 continue;
                             }
                             _ => {}
@@ -462,16 +487,16 @@ async fn session(
                     if plain && control_only_over_tls(&c) {
                         continue;
                     }
-                    sink.send(Message::Text(c.to_json().into())).await?;
+                    send_text(&mut sink, &c, last_rx + SILENT).await?;
                 }
             }
             _ = watchdog.tick() => {
-                if last_rx.elapsed() > Duration::from_secs(20) {
-                    anyhow::bail!("no data from server for 20 s");
+                if last_rx.elapsed() > SILENT {
+                    anyhow::bail!(NO_DATA);
                 }
             }
             _ = stop.changed() => {
-                let _ = sink.send(Message::Close(None)).await;
+                let _ = tokio::time::timeout(Duration::from_secs(2), sink.send(Message::Close(None))).await;
                 return Ok(None);
             }
         }
@@ -490,6 +515,20 @@ fn scopeguard_copy<F: FnOnce()>(f: F) -> impl Drop {
         }
     }
     G(Some(f))
+}
+
+/// No data for this long: the link is dead.
+const SILENT: Duration = Duration::from_secs(20);
+const NO_DATA: &str = "no data from server for 20 s";
+
+/// Send one message to the box. On a dead link this waits for many minutes when the
+/// buffers are full, and nothing else runs while it waits: `until` ends the wait.
+async fn send_text<S>(sink: &mut S, c: &Control, until: Instant) -> anyhow::Result<()>
+where
+    S: futures_util::Sink<Message, Error = tokio_tungstenite::tungstenite::Error> + Unpin,
+{
+    let sent = tokio::time::timeout_at(until.into(), sink.send(Message::Text(c.to_json().into()))).await;
+    Ok(sent.map_err(|_| anyhow::anyhow!(NO_DATA))??)
 }
 
 #[cfg(test)]
@@ -616,6 +655,33 @@ mod server_tests {
         assert!(info(&s.addr, Some("")).await.is_err());
     }
 
+    /// The first contact goes to private addresses only: a name with only public
+    /// addresses is refused before a request is sent, and with both kinds, the public
+    /// ones are never used. An allowed name is not resolved
+    /// again: the connection goes to the address that was checked ("box.invalid" is
+    /// in no DNS), and a redirect is not followed.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_first_contact_goes_only_to_the_checked_private_address() {
+        use tapkvm_reach::first_contact::{Refused, check_with};
+        let s = Server::start(|_| Reply::json(200, serde_json::json!({"name": "Rack DVR"})));
+        let first =
+            |ips: &'static [&'static str]| {
+                let at = format!("box.invalid:{}", s.port);
+                async move {
+                    let at = check_with(&at, |_, p| async move {
+                        Ok(ips.iter().map(|i| (i.parse::<std::net::IpAddr>().unwrap(), p).into()).collect())
+                    });
+                    first_info_at(&at.await?).await
+                }
+            };
+        let e = first(&["203.0.113.5", "2001:db8::20"]).await.map(|i| i.name).unwrap_err();
+        assert_eq!(e.downcast_ref(), Some(&Refused::Public("box.invalid".into())), "{e:#}");
+        assert!(s.log().is_empty(), "nothing was sent: {:?}", s.log());
+        let i = first(&["203.0.113.5", "127.0.0.1"]).await.unwrap();
+        assert_eq!((i.name.as_str(), i.fingerprint.as_str()), ("Rack DVR", s.fingerprint.as_str()));
+        assert_eq!(first_info(&s.addr).await.unwrap().name, "Rack DVR", "a private IP address");
+    }
+
     /// The pin and the handshake signature are checked over TLS 1.2 too (tls.rs).
     #[tokio::test(flavor = "multi_thread")]
     async fn a_tls12_box_is_pinned_the_same_way() {
@@ -624,6 +690,30 @@ mod server_tests {
         assert_eq!((i.name.as_str(), i.fingerprint.as_str()), ("old box", s.fingerprint.as_str()));
         let e = info(&s.addr, Some(&"ab".repeat(32))).await.unwrap_err();
         assert!(format!("{e:#}").contains("certificate changed"), "{e:#}");
+    }
+
+    /// A send on a dead link must not hold up the loop that notices the dead link.
+    #[tokio::test]
+    async fn a_send_that_the_box_never_takes_ends() {
+        struct Full;
+        impl futures_util::Sink<Message> for Full {
+            type Error = tokio_tungstenite::tungstenite::Error;
+            fn poll_ready(self: std::pin::Pin<&mut Self>, _: &mut std::task::Context<'_>) -> std::task::Poll<Result<(), Self::Error>> {
+                std::task::Poll::Pending
+            }
+            fn start_send(self: std::pin::Pin<&mut Self>, _: Message) -> Result<(), Self::Error> {
+                Ok(())
+            }
+            fn poll_flush(self: std::pin::Pin<&mut Self>, _: &mut std::task::Context<'_>) -> std::task::Poll<Result<(), Self::Error>> {
+                std::task::Poll::Pending
+            }
+            fn poll_close(self: std::pin::Pin<&mut Self>, _: &mut std::task::Context<'_>) -> std::task::Poll<Result<(), Self::Error>> {
+                std::task::Poll::Pending
+            }
+        }
+        let until = Instant::now() + Duration::from_millis(50);
+        let sent = tokio::time::timeout(Duration::from_secs(5), send_text(&mut Full, &Control::Pong { t: 1 }, until)).await;
+        assert!(sent.expect("the wait ends").unwrap_err().to_string().contains("no data from server"));
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -1146,6 +1236,41 @@ mod server_tests {
             r.stop.send(true).unwrap();
             r.finished().await;
         }
+    }
+
+    /// The box says a disconnect again over TLS: that one is final. The unencrypted
+    /// link alone cannot end the stream (the test above).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_disconnect_that_the_box_repeats_over_tls_is_final() {
+        let kick = || Control::Kicked { reason: "disconnected by admin".into() };
+        let plain = Server::start_plain(move |_| {
+            Reply::ws(move |ws| {
+                fake::greet(ws, "1");
+                fake::send(ws, &kick());
+                fake::until_closed(ws);
+            })
+        });
+        let port = plain.port;
+        let s = Server::start(move |r| {
+            if r.is("POST", "/api/stream/plain-token") {
+                Reply::json(200, serde_json::json!({"token": "one-time", "port": port}))
+            } else if r.is("GET", "/api/stream") {
+                Reply::ws(move |ws| {
+                    fake::greet(ws, "1");
+                    fake::send(ws, &kick());
+                    fake::until_closed(ws);
+                })
+            } else {
+                Reply::json(404, serde_json::json!({}))
+            }
+        });
+        let mut e = entry(&s);
+        e.profile.allow_unencrypted_video = true;
+        let mut r = run(e);
+        r.until("the unencrypted link", |e| matches!(e, StreamEvent::Connected { encrypted: false, .. })).await;
+        r.until("the end", |e| matches!(e, StreamEvent::Fatal(m) if m == "disconnected by server: disconnected by admin")).await;
+        r.finished().await;
+        assert_eq!(s.log().iter().filter(|l| *l == "GET /api/stream").count(), 1, "one connection over TLS");
     }
 
     /// 1.1.7 audit: a tunnel that leads to another certificate was taken as "no

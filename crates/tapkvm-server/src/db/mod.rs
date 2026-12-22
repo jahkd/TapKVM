@@ -818,6 +818,36 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// The start after a restore writes entries of its own before it looks for the later
+    /// ones, and an entry can have a time that is far ahead: neither may hide them.
+    #[test]
+    fn later_audit_entries_come_back_whatever_the_clock_says() {
+        let dir = tmpdir("carry-clock");
+        let (path, copy) = (dir.join("tapkvm.db"), dir.join("copy.db"));
+        {
+            let db = Db::open(&path).unwrap();
+            db.audit_rows_at_for_test(&[1_000, 4_000_000_000_000]).unwrap();
+            db.flush().unwrap();
+            std::fs::copy(&path, &copy).unwrap();
+            db.audit("alice", "10.0.0.2", "user.delete", "bob", "ok").unwrap();
+            db.audit("root", "", "update.apply", "", "started").unwrap();
+            db.flush().unwrap();
+        }
+        let replaced = path.with_extension("db.before-restore");
+        std::fs::copy(&path, &replaced).unwrap();
+        std::fs::copy(&copy, &path).unwrap();
+        forget_generations(&path);
+        let db = Db::open(&path).unwrap();
+        std::thread::sleep(Duration::from_millis(5));
+        db.audit("system", "", "backup.restore_applied", "identity: keep", "ok").unwrap();
+        assert_eq!(db.carry_over_audit(&replaced).unwrap(), 2, "both later entries");
+        let rows = db.audit_list(0, None, "").unwrap();
+        let actions: Vec<&str> = rows.iter().rev().map(|r| r.action.as_str()).collect();
+        assert_eq!(actions, ["x", "x", "backup.restore_applied", "user.delete", "update.apply", "db.restored"]);
+        assert!(db.audit_verify().unwrap().ok);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn data_lock_is_exclusive() {
         let dir = tmpdir("lock");

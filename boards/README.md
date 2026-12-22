@@ -66,9 +66,9 @@ marked `tested` that still has an `UNVERIFIED` value. To verify a profile:
 2. Copy the real files into `fixtures/`: `model` (as in step 2 above), and the
    outputs the profile relies on (`lsmod`, `aplay -l`, `v4l2-ctl --list-devices`,
    `gpioinfo` for `[gpio]`). Then the tests continue to match what the board reports.
-3. From the PC, run `scripts/pi-check.sh user@board` (capture, encoder, sound,
-   temperature, power) and `scripts/pi-smoke.sh user@board` (a viewer receives
-   and decodes video). Both must pass. Write down the frame rate and bitrate.
+3. On the board, run `sudo scripts/pi-check.sh` (capture, encoder, sound,
+   temperature, power). From the PC, run `scripts/pi-smoke.sh user@board` (a
+   viewer receives and decodes video). Both must pass. Write down the frame rate and bitrate.
 4. Check each `UNVERIFIED` value on the board:
    - a GPIO line with a meter or an LED
    - the UART with a serial adapter

@@ -180,6 +180,26 @@ async fn backup_now_and_schedule_through_the_helper() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// Off must not depend on the thing that is broken: a share that is gone.
+#[tokio::test]
+async fn the_backup_schedule_can_be_turned_off_without_its_share() {
+    let n = FakeNetd::start("set-backup-off", |_| NetdResponse::ok(json!({})));
+    let (app, _rx, dir) = test_app_netd("set-backup-off", &n);
+    let share = json!([{ "name": "gone-nas", "kind": "nfs", "server": "nas.example", "path": "/export" }]);
+    app.db.set_setting("shares.list", &share.to_string()).unwrap();
+    let on_share = "/mnt/tapkvm/gone-nas/backups";
+    app.db.set_setting("backup.schedule", "daily").unwrap();
+    app.db.set_setting("backup.dir", on_share).unwrap();
+    let a = elevated_admin(&app).await;
+    let r = a.post("/api/backup/schedule", json!({ "schedule": "weekly", "dir": on_share })).await;
+    assert_eq!(r.status, S::BAD_REQUEST, "a schedule needs its folder: {}", r.json);
+    assert_eq!(app.db.setting("backup.schedule").unwrap().as_deref(), Some("daily"));
+    let r = a.post("/api/backup/schedule", json!({ "schedule": "off", "dir": on_share })).await;
+    assert_eq!((r.status, r.json["schedule"].as_str()), (S::OK, Some("off")), "{}", r.json);
+    assert_eq!(app.db.setting("backup.schedule").unwrap().as_deref(), Some("off"));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 fn update_helper(name: &str) -> FakeNetd {
     FakeNetd::start(name, |r| match r["cmd"].as_str() {
         Some("update_status") => NetdResponse::ok(json!({ "running_version": "1.0.14" })),
@@ -308,24 +328,43 @@ async fn update_risks_ask_first_and_reach_the_helper_as_flags() {
 async fn video_beyond_the_board_limit_asks_first_and_is_kept() {
     crate::api::settings::TEST_BOARD_VIDEO
         .with(|t| *t.borrow_mut() = Some(crate::board::Video { max_fps_1080: 0, max_bitrate_kbps: 2500, max_fps: 0 }));
-    let (app, _rx) = test_app();
+    let (app, mut rx) = test_app();
+    // The limit is read when the pipeline starts, so a change restarts it.
+    let mut restarts = move || {
+        let mut n = 0;
+        while let Ok(c) = rx.try_recv() {
+            n += usize::from(matches!(c, SupervisorCmd::Restart));
+        }
+        n
+    };
     let a = elevated_admin(&app).await;
     let r = a.post("/api/settings", json!({ "beyond_board_limit": true, "audio_enabled": false })).await;
     assert_eq!((r.status, r.json["risk"].as_str()), (S::CONFLICT, Some("video.board_limit")), "{:?}", r.json);
     assert!(r.json["reason"].as_str().unwrap().contains("2500 kbit/s"), "{:?}", r.json);
     assert!(app.db.setting("audio.enabled").unwrap().is_none(), "nothing written on the question");
+    assert_eq!(restarts(), 0);
     let r = a.post("/api/settings", json!({ "beyond_board_limit": true, "risk_ack": "video.board_limit" })).await;
     assert_eq!(r.status, S::OK, "{:?}", r.json);
     assert!(crate::quality::board_limit_lifted(&app.db));
+    assert_eq!(restarts(), 1, "lifted now");
     let g = a.get("/api/settings").await.json;
     assert_eq!((g["board_limit"]["max_bitrate_kbps"].as_u64(), g["board_limit"]["lifted"].as_bool()), (Some(2500), Some(true)));
     // Kept: asked once.
     assert_eq!(a.post("/api/settings", json!({ "beyond_board_limit": true })).await.status, S::OK);
+    assert_eq!(restarts(), 0, "nothing changed");
     // Turned off: the record goes, audited; the next time asks again.
     assert_eq!(a.post("/api/settings", json!({ "beyond_board_limit": false })).await.status, S::OK);
+    assert_eq!(restarts(), 1, "back within the limit now");
     assert!(!crate::quality::board_limit_lifted(&app.db));
     assert_eq!(audit_of(&app, "risk.reset").len(), 1);
     assert_eq!(a.post("/api/settings", json!({ "beyond_board_limit": true })).await.status, S::CONFLICT);
+    // The accepted risk reset on its own page does the same, once.
+    a.post("/api/settings", json!({ "beyond_board_limit": true, "risk_ack": "video.board_limit" })).await;
+    restarts();
+    for n in [1, 0] {
+        assert_eq!(a.post("/api/risk/reset", json!({ "code": "video.board_limit" })).await.status, S::OK);
+        assert_eq!(restarts(), n);
+    }
     // A board without limits has nothing to ask.
     crate::api::settings::TEST_BOARD_VIDEO.with(|t| *t.borrow_mut() = Some(crate::board::Video::default()));
     assert_eq!(a.post("/api/settings", json!({ "beyond_board_limit": true })).await.status, S::OK);

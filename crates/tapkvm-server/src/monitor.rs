@@ -144,10 +144,11 @@ pub async fn backup_now(app: &App, kind: &str) -> Result<Value, String> {
         }
         *r = Some((kind.to_string(), crate::db::unix_now()));
     }
-    if kind == "scheduled" {
+    let res = backup_once(app, kind).await;
+    // Only a backup that was made starts a new period.
+    if kind == "scheduled" && res.is_ok() {
         crate::jobs::note_start("backup");
     }
-    let res = backup_once(app, kind).await;
     if let Ok(mut r) = RUNNING.lock() {
         *r = None;
     }
@@ -183,8 +184,14 @@ async fn backup_once(app: &App, kind: &str) -> Result<Value, String> {
     }
     .await
     .inspect_err(|e| {
+        let before = app.db.setting("backup.last_error").ok().flatten();
         let _ = app.db.set_setting("backup.last_error", e);
-        error!("{kind} backup failed: {e}");
+        // Tried again about every hour: the same failure sends one alert (an error does).
+        if before.as_deref() == Some(e.as_str()) {
+            warn!("{kind} backup failed: {e}");
+        } else {
+            error!("{kind} backup failed: {e}");
+        }
     })
 }
 
@@ -213,6 +220,11 @@ pub async fn backups(app: Arc<App>) {
         let failed_recently = app.db.setting("backup.last_error").ok().flatten().is_some_and(|e| !e.is_empty());
         let now = crate::db::unix_now();
         if backup_due_at(&s, last, now, app.clock.trusted(now), crate::jobs::since_start("backup")) && app.netd.enabled() {
+            // The device is about to restart: a backup now would be cut off.
+            if ["reboot_daily", "reboot_weekly"].iter().any(|j| crate::jobs::is_running(j)) {
+                tokio::time::sleep(Duration::from_secs(60)).await;
+                continue;
+            }
             let t = std::time::Instant::now();
             let r = backup_now(&app, "scheduled").await;
             let ms = t.elapsed().as_millis() as u64;

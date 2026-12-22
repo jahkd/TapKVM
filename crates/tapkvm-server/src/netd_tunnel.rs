@@ -179,19 +179,21 @@ async fn installed_version() -> Option<String> {
     use std::os::unix::fs::MetadataExt;
     // The inode and the change time too: an install swaps the file by rename (a new
     // inode), and two files of one size can have the same coarse modification time.
-    type Key = (String, u64, u64, i64, i64, Option<std::time::SystemTime>);
-    static KEPT: std::sync::Mutex<Option<(Key, Option<String>)>> = std::sync::Mutex::new(None);
+    type Key = (u64, u64, i64, i64, Option<std::time::SystemTime>);
+    // By path: tests run side by side, each with a program of its own.
+    static KEPT: std::sync::Mutex<std::collections::BTreeMap<String, (Key, Option<String>)>> =
+        std::sync::Mutex::new(std::collections::BTreeMap::new());
     let bin = host::path_str(BIN);
     let meta = std::fs::metadata(&bin).ok()?;
-    let key = (bin.clone(), meta.ino(), meta.len(), meta.ctime(), meta.ctime_nsec(), meta.modified().ok());
-    if let Some((k, v)) = KEPT.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
+    let key = (meta.ino(), meta.len(), meta.ctime(), meta.ctime_nsec(), meta.modified().ok());
+    if let Some((k, v)) = KEPT.lock().unwrap_or_else(|e| e.into_inner()).get(&bin)
         && *k == key
     {
         return v.clone();
     }
     let o = version_as_tunnel_user(&bin, 20).await?;
     let v = if o.ok { version_of(&o.stdout) } else { None };
-    *KEPT.lock().unwrap_or_else(|e| e.into_inner()) = Some((key, v.clone()));
+    KEPT.lock().unwrap_or_else(|e| e.into_inner()).insert(bin, (key, v.clone()));
     v
 }
 

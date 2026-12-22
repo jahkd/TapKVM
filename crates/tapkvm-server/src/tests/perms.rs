@@ -439,7 +439,14 @@ async fn recording_operators_see_the_locations_and_record_to_memory() {
 /// controls from the same table, so hidden == refused.
 #[tokio::test]
 async fn every_group_is_refused_exactly_the_actions_it_lacks() {
-    let (app, mut rx) = test_app();
+    // Its own data folder: the certificate actions write there.
+    let dir = std::env::temp_dir().join(format!("tapkvm-matrix-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut cfg = Config::default();
+    cfg.network.netd_socket.clear();
+    cfg.server.data_dir = dir.clone();
+    let (app, mut rx) = test_app_with(cfg);
+    assert!(!app.netd.enabled(), "no root helper: the restart and update actions do nothing");
     // Settings changes queue supervisor commands; nobody else reads them here.
     tokio::spawn(async move { while rx.recv().await.is_some() {} });
     let admin = elevated_admin(&app).await;
@@ -476,6 +483,7 @@ async fn every_group_is_refused_exactly_the_actions_it_lacks() {
         }
     }
     assert!(checked >= table.len() * 4, "only {checked} checks");
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 /// Item 16 F7: the client's user name follows the shared case table, and a
@@ -502,17 +510,18 @@ async fn background_polls_do_not_keep_a_session_alive() {
     const BG: &[(&str, &str)] = &[("x-tapkvm-background", "1")];
     let (app, _rx) = test_app();
     app.sessions.set_timings(Duration::from_millis(1000), Duration::from_secs(60));
+    // The test moves the clock, so a slow request on a busy machine changes nothing.
+    app.sessions.freeze_clock();
     let polled = web(&app, "admin", ADMIN_PW.as_str()).await;
     let active = web(&app, "admin", ADMIN_PW.as_str()).await;
-    let start = std::time::Instant::now();
-    while start.elapsed() < Duration::from_millis(1600) {
+    for step in 0..16 {
         for path in ["/api/status", "/api/system/stats", "/api/viewers", "/api/connected"] {
-            let young = start.elapsed() < Duration::from_millis(500);
+            let young = step < 5;
             let r = polled.get_with(path, BG).await;
             assert!(!young || r.status != S::UNAUTHORIZED, "{path} while the session is still young");
         }
         assert_eq!(active.get("/api/status").await.status, S::OK);
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        app.sessions.advance_clock(Duration::from_millis(100));
     }
     assert_eq!(polled.get("/api/session").await.status, S::UNAUTHORIZED, "only background polls: idle sign-out");
     assert_eq!(active.get("/api/session").await.status, S::OK, "real requests keep the session");
@@ -522,13 +531,13 @@ async fn background_polls_do_not_keep_a_session_alive() {
     let e = elevated_admin(&app).await;
     for _ in 0..5 {
         let _ = e.get_with("/api/status", BG).await;
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        app.sessions.advance_clock(Duration::from_millis(100));
     }
     let st = e.get_with("/api/status", BG).await;
     assert_eq!(st.json["me"]["elevated_secs"].as_u64().unwrap_or(0), 0, "{:?}", st.json["me"]);
     // The idle time a background poll sees keeps growing.
     let first = e.get_with("/api/sessions", BG).await;
-    tokio::time::sleep(Duration::from_millis(1100)).await;
+    app.sessions.advance_clock(Duration::from_millis(1100));
     let _ = e.get_with("/api/status", BG).await;
     let second = e.get_with("/api/sessions", BG).await;
     let idle =
@@ -700,8 +709,8 @@ async fn the_system_page_reads_are_allowed_exactly_by_their_permission() {
     let mut c = super::js::page();
     let loads: Vec<serde_json::Value> = serde_json::from_str(&super::js::js(&mut c, "SYSTEM_LOADS")).unwrap();
     let tab: Vec<String> = ["system.manage", "ssh.manage", "logs.view"].map(String::from).to_vec();
-    let app_js = include_str!("../../web/app.js");
-    assert!(app_js.contains(r#"system: ["system.manage", "ssh.manage", "logs.view"]"#), "TAB_PERMS.system changed: update this test");
+    let pure = include_str!("../../web/pure.js");
+    assert!(pure.contains(r#"system: ["system.manage", "ssh.manage", "logs.view"]"#), "TAB_PERMS.system changed: update this test");
     let mut checked = 0;
     for g in crate::perm::BUILTINS {
         let has = crate::perm::builtin_perms(g.id);
@@ -737,4 +746,42 @@ async fn the_system_page_reads_are_allowed_exactly_by_their_permission() {
     }
     assert!(checked >= loads.len() * 8, "only {checked}");
     let _ = std::fs::remove_dir_all(dir);
+}
+
+/// An account without `settings.view` still reaches its own account: the
+/// authenticator setup and the list with its own sign-ins.
+#[tokio::test]
+async fn an_operator_and_a_user_manager_reach_their_own_account() {
+    let (app, _rx) = test_app();
+    let admin = elevated_admin(&app).await;
+    for (name, group) in [("own-op", crate::perm::OPERATOR.id), ("own-um", 6)] {
+        assert!(!crate::perm::builtin_perms(group).contains(&crate::perm::Perm::SettingsView), "{name}: a case without settings.view");
+        let id = user_in(&app, &admin, name, &[group]).await;
+        let h = web(&app, name, "user-password-1").await;
+        assert_eq!(h.get("/api/session").await.json["totp_enabled"], false);
+        assert_eq!(h.get("/api/settings").await.status, S::FORBIDDEN, "{name}: the page does not ask for it");
+        let list = h.get("/api/sessions").await;
+        assert_eq!(list.status, S::OK, "{name}: {}", list.json);
+        let web_rows = list.json["web"].as_array().unwrap();
+        assert!(web_rows.iter().any(|x| x["user_id"] == id && x["current"] == true), "{name}: {}", list.json);
+        // Only users.view shows the sign-ins of others.
+        let others = crate::perm::builtin_perms(group).contains(&crate::perm::Perm::UsersView);
+        assert_eq!(web_rows.iter().any(|x| x["user_id"] != id), others, "{name}: {}", list.json);
+        assert_eq!(h.post("/api/elevate", json!({ "password": "user-password-1" })).await.status, S::OK);
+        let r = h.post("/api/me/totp/setup", json!({})).await;
+        assert_eq!(r.status, S::OK, "{name}: {}", r.json);
+    }
+}
+
+/// An Operator reads the power state and may not change the wiring.
+#[tokio::test]
+async fn an_operator_reads_the_power_state() {
+    let (app, _rx) = test_app();
+    let admin = elevated_admin(&app).await;
+    user_in(&app, &admin, "pw-op", &[crate::perm::OPERATOR.id]).await;
+    let h = web(&app, "pw-op", "user-password-1").await;
+    let r = h.get("/api/power").await;
+    assert_eq!((r.status, &r.json["can_edit"]), (S::OK, &json!(false)), "{}", r.json);
+    assert!(r.json["actions"].is_array(), "{}", r.json);
+    assert_eq!(h.post("/api/power", json!({})).await.status, S::FORBIDDEN);
 }

@@ -3,10 +3,11 @@
 //! Per viewer:
 //! 1. Server sends `hello`; client must send `auth {token}` within 10 s.
 //! 2. Server sends `auth_ok`, `config`, `status`, then the cached GOP, then live media.
-//! 3. **Lag control.** If the viewer's backlog grows past ~0.75 s it is marked
-//!    *lagging* (the quality controller sees this). Past ~3 s, or if the broadcast
-//!    channel overflows, video is skipped until the next keyframe, so a slow
-//!    viewer never stalls anyone else and never builds unbounded latency.
+//! 3. **Lag control.** If the next message for a viewer is older than 0.75 s, the
+//!    viewer is marked *lagging* (the quality controller sees this). Past 3 s, or if
+//!    the broadcast channel overflows, the stream is skipped until a keyframe younger
+//!    than 0.75 s, so a slow viewer never stalls anyone else, never builds unbounded
+//!    latency, and continues at the live picture.
 //! 4. Server pings every 5 s (RTT shown in the admin GUI); a viewer silent for
 //!    30 s is dropped.
 
@@ -22,10 +23,14 @@ use tapkvm_proto::{Control, MediaKind, PROTOCOL_VERSION};
 use tokio::sync::broadcast::error::RecvError;
 use tracing::{debug, info};
 
-/// Backlog (messages) above which a viewer counts as lagging (~0.75 s of video+audio).
-const LAG_MSGS: usize = 60;
-/// Backlog above which we skip to the next keyframe (~3 s).
-const SKIP_MSGS: usize = 240;
+/// Age of the next message (µs) above which a viewer counts as lagging. Time, not
+/// a number of messages: without sound there are far fewer of them each second.
+const LAG_US: u64 = 750_000;
+/// Age above which we skip to a keyframe that is not lagging.
+const SKIP_US: u64 = 3_000_000;
+
+/// What a viewer is told when an admin disconnects it.
+const KICKED: &str = "disconnected by admin";
 
 /// Power control from an app (D75): only the two gentle actions, only with
 /// the permission, never on an unencrypted link. Audited like the admin page.
@@ -84,6 +89,36 @@ pub fn token_fits(kind: &str, link: Link) -> bool {
         Link::Tunnel => kind == "device",
         Link::Plain => kind == "plain",
     }
+}
+
+/// Input from a person on a connection of the admin page (remote control, the
+/// web terminal, the serial console) keeps the page's sign-in active, like a
+/// click on the page. Watching and automatic messages do not.
+#[derive(Default)]
+pub(crate) struct Activity(Option<Instant>);
+
+impl Activity {
+    /// `parent`: the token hash of the admin-page sign-in. Renewed at most once
+    /// a second. The absolute limit of the sign-in does not change.
+    pub fn input(&mut self, app: &App, parent: &str) {
+        if self.0.is_none_or(|t| t.elapsed() >= Duration::from_secs(1)) {
+            self.0 = Some(Instant::now());
+            app.sessions.lookup_hash(parent);
+        }
+    }
+}
+
+/// Does this message come from a person who uses the keyboard or mouse? The apps
+/// send the others by themselves too (keys up when the window loses focus).
+fn is_input(m: &Control) -> bool {
+    matches!(
+        m,
+        Control::KvmPointer { .. }
+            | Control::KvmMove { .. }
+            | Control::KvmKey { down: true, .. }
+            | Control::KvmText { .. }
+            | Control::KvmMacro { .. }
+    )
 }
 
 /// Is this address on the local network (private, link-local, loopback)?
@@ -193,6 +228,14 @@ pub async fn handle_link(socket: WebSocket, app: Arc<App>, addr: SocketAddr, lin
         debug!("stream auth failed from {ip}");
         return;
     };
+    // Disconnected on the unencrypted link a moment ago: the client asks here whether
+    // that was true, because anyone on the network can forge it there (D62).
+    if !plain && app.hub.take_kick(&crate::auth::token_hash(&token), Instant::now()) {
+        let _ = send_ctl(&mut tx, &Control::Kicked { reason: KICKED.into() }).await;
+        send_close(&mut tx).await;
+        info!("viewer {} from {ip}: the disconnect on the unencrypted link repeated over TLS", session.username);
+        return;
+    }
     app.hub.drop_silent(session.device_id, &session.username, &ip, app.cfg.server.max_viewers);
     if app.hub.viewer_count() >= app.cfg.server.max_viewers {
         let _ = send_ctl(&mut tx, &Control::Kicked { reason: format!("server full ({} viewers)", app.cfg.server.max_viewers) }).await;
@@ -247,6 +290,7 @@ pub async fn handle_link(socket: WebSocket, app: Arc<App>, addr: SocketAddr, lin
     let mut ping = tokio::time::interval(Duration::from_secs(5));
     let mut last_heard = Instant::now();
     let mut calm_since: Option<Instant> = None;
+    let mut activity = Activity::default();
     let started = Instant::now();
     let mut reason = "disconnected";
 
@@ -266,25 +310,29 @@ pub async fn handle_link(socket: WebSocket, app: Arc<App>, addr: SocketAddr, lin
                     }
                     Err(RecvError::Closed) => break,
                 };
-                let backlog = media_rx.len();
-                if backlog > LAG_MSGS {
+                let age = app.hub.pts_us().saturating_sub(m.pts_us);
+                if age > LAG_US {
                     h.lagging.store(true, Ordering::Relaxed);
                     calm_since = None;
-                } else if backlog < 10 {
+                } else if media_rx.len() < 10 {
                     let c = *calm_since.get_or_insert(Instant::now());
                     if c.elapsed() > Duration::from_secs(2) {
                         h.lagging.store(false, Ordering::Relaxed);
                     }
                 }
-                if backlog > SKIP_MSGS {
+                if age > SKIP_US {
                     skip_to_key = true;
                 }
-                if m.kind == MediaKind::Video {
-                    if skip_to_key && !m.keyframe {
+                if skip_to_key {
+                    // Old sound goes too: on a very slow link it alone would keep
+                    // the queue old, and no keyframe would be young enough.
+                    if age > LAG_US || (m.kind == MediaKind::Video && !m.keyframe) {
                         h.skipped.fetch_add(1, Ordering::Relaxed);
                         continue;
                     }
-                    skip_to_key = false;
+                    if m.kind == MediaKind::Video {
+                        skip_to_key = false;
+                    }
                 }
                 let n = m.msg.len() as u64;
                 if let Some(tb) = &app.hub.throttle {
@@ -331,6 +379,13 @@ pub async fn handle_link(socket: WebSocket, app: Arc<App>, addr: SocketAddr, lin
                                 | Control::KvmText { .. }
                                 | Control::KvmMacro { .. }),
                             ) => {
+                                if session.kind == "stream"
+                                    && is_input(&m)
+                                    && app.kvm.controller().is_some_and(|c| c.viewer == h.id)
+                                    && let Some(parent) = &session.parent
+                                {
+                                    activity.input(&app, parent);
+                                }
                                 if let Some(r) = crate::kvm::handle(&app, h.id, &session.username, is_admin, &ip, &m)
                                     && !send_ctl(&mut tx, &r).await
                                 {
@@ -384,7 +439,17 @@ pub async fn handle_link(socket: WebSocket, app: Arc<App>, addr: SocketAddr, lin
                         if is_admin && !kvm_now {
                             app.kvm.release(&app, Some(h.id), "permission removed");
                         }
-                        is_admin = kvm_now;
+                        if is_admin != kvm_now {
+                            is_admin = kvm_now;
+                            // What changed while this connection had no part in it is in the state below.
+                            kvm_rx = app.hub.subscribe_kvm();
+                            let state = if kvm_now { app.kvm.state_for(&app, h.id) } else { crate::kvm::not_allowed(&app) };
+                            if !send_ctl(&mut tx, &state).await
+                                || !send_ctl(&mut tx, &crate::tune::options(&app, &session.perms, plain, h.id)).await
+                            {
+                                break;
+                            }
+                        }
                     }
                     None => {
                         let _ = send_ctl(&mut tx, &Control::Kicked { reason: "signed out or access removed".into() }).await;
@@ -408,7 +473,11 @@ pub async fn handle_link(socket: WebSocket, app: Arc<App>, addr: SocketAddr, lin
                 if h.replaced.load(Ordering::Relaxed) {
                     reason = "silent, replaced by a new connection";
                 } else {
-                    let _ = send_ctl(&mut tx, &Control::Kicked { reason: "disconnected by admin".into() }).await;
+                    // Before the message, so that the client's next stream finds it.
+                    if plain && let Some(sign_in) = &session.parent {
+                        app.hub.remember_kick(sign_in, Instant::now());
+                    }
+                    let _ = send_ctl(&mut tx, &Control::Kicked { reason: KICKED.into() }).await;
                     reason = "kicked by admin";
                 }
                 break;

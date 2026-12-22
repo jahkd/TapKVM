@@ -119,10 +119,30 @@ impl Db {
     /// is lost. Returns how many were carried over.
     pub fn carry_over_audit(&self, replaced: &Path) -> Result<usize> {
         let old = rusqlite::Connection::open_with_flags(replaced, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        // The last entry that both have: the ones after it in the replaced database are
+        // the later ones. The times do not tell: this start has already written entries,
+        // and a clock can have been wrong.
+        let common: Option<i64> = {
+            // Read once: a search for each entry is slow on a small board.
+            let mut st = old.prepare("SELECT hash, id FROM audit")?;
+            let theirs: std::collections::HashMap<String, i64> =
+                st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
+            let c = self.c();
+            let mut mine = c.prepare("SELECT hash FROM audit ORDER BY id DESC")?;
+            let mut hashes = mine.query([])?;
+            loop {
+                let Some(r) = hashes.next()? else { break None };
+                if let Some(id) = theirs.get(&r.get::<_, String>(0)?) {
+                    break Some(*id);
+                }
+            }
+        };
+        // None in common (the backup is from another device): by time.
         let newest: i64 = self.c().query_row("SELECT COALESCE(MAX(ts), 0) FROM audit", [], |r| r.get(0))?;
+        let (which, from) = common.map_or(("ts", newest), |id| ("id", id));
         let rows: Vec<(i64, String, String, String, String, String)> = {
-            let mut st = old.prepare("SELECT ts, actor, ip, action, target, result FROM audit WHERE ts > ?1 ORDER BY id")?;
-            st.query_map([newest], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))?
+            let mut st = old.prepare(&format!("SELECT ts, actor, ip, action, target, result FROM audit WHERE {which} > ?1 ORDER BY id"))?;
+            st.query_map([from], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))?
                 .collect::<rusqlite::Result<_>>()?
         };
         for (ts, actor, ip, action, target, result) in &rows {

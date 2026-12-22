@@ -12,17 +12,17 @@ everything here. The setting names are those of `tapkvm-server admin config`.
 | Admin page | HTTPS only on port 443. Port 80 only redirects (and serves the setup page to hotspot clients). The device makes its own self-signed certificate, and apps pin its fingerprint (D41) |
 | First account | `init` makes the admin with a random password. It prints the password once and saves it root-only. There is no default password anywhere |
 | Setup hotspot | A random 16-character password per device unless one is chosen at install (D141) |
-| Sign-in | In 10 minutes, 20 failures per address lock that address, and 10 failures per account lock that account. Sign-ins from an address that the account used before are exempt from the account lock. Passwords have at least 8 characters and are checked against common ones (`auth.password_min_length`, D135) |
+| Sign-in | In 10 minutes, 20 failures per address lock that address, and 10 failures per account lock that account. Sign-ins from an address that the account used before (the exact address) are exempt from the account lock. Passwords have at least 8 characters and are checked against common ones (`auth.password_min_length`, D135) |
 | Sessions | 12 hours at most, signed out after 30 minutes idle, elevated mode 20 minutes (`session.*`). Every serious change needs elevation |
-| Second factor | Available to every account. `auth.require_totp` makes it a must for accounts that can elevate (off by default so the first sign-in works) |
+| Second factor | Available to every account that can open the admin page. `auth.require_totp` makes it a must for accounts that can elevate (off by default so the first sign-in works) |
 | Secrets at rest | A device key encrypts authenticator secrets and other credentials in the database (bound to a TPM when one is present, D135). Backups are encrypted (D107) |
-| Off until turned on | Remote keyboard/mouse (`kvm.enabled`), serial console, web terminal, Remote Desktop, VNC, Home Assistant camera and MQTT, unencrypted LAN video (`stream.plain_lan`, which also fails a security check) |
-| Network reach | Remote Desktop, VNC and the RTSP camera answer only home-network and VPN addresses (D43). Refusals are logged once per address and window (D142) |
-| Outgoing connections | None except the update check of a build that names its repository (D138). Alerts, log forwarding and Home Assistant connect only when set up |
+| Off until turned on | Remote keyboard/mouse (`kvm.enabled`), serial console, web terminal, Remote Desktop, VNC, Home Assistant camera and MQTT, remote access through the tunnel (`tunnel.enabled`), unencrypted LAN video (`stream.plain_lan`, which also fails a security check) |
+| Network reach | Remote Desktop, VNC and the RTSP camera answer only home-network and VPN addresses (D43). Refusals are logged once per address and window (D142). A refused RDP or VNC address on the internet also counts toward the sign-in limit of its address (IPv6: of its /64) |
+| Outgoing connections | Time servers (D40), the package sources of the system (a daily check) and the update check of a build that names its repository (D138). Alerts, log forwarding, Home Assistant and remote access connect only when set up |
 | Updates | Only packages signed with a trusted key. On .deb/.rpm installs, the admin page refuses its own updates (D134) |
 | Audit trail | On for everything serious, hash-chained, kept a year (D33) |
 | Root work | Only in the root helper, reachable by root and the service account (D85) |
-| Production builds | No login codes (D49) and no fault-injection or plain-HTTP switches (`dev-tools`, D142). Capture helpers cannot write core dumps (D136) |
+| Production builds | No login codes (D50) and no fault-injection or plain-HTTP switches (`dev-tools`, D142). Capture helpers cannot write core dumps (D136) |
 
 ## System hardening (D102)
 
@@ -44,7 +44,7 @@ The code handles the conflicts between them:
 
 ## Threat model in one paragraph
 
-- TapKVM runs on a LAN, or behind a router-level VPN such as Tailscale (D26).
+- TapKVM runs on a LAN, or behind a router-level VPN such as Tailscale (D26). The apps can also reach it through the optional Cloudflare tunnel (D159).
 - An **admin login is root on the Pi** (D23/D24): the GUI manages SSH keys, Linux users, files and updates. Protect admin accounts accordingly.
 - Viewers can only watch, and only through the native apps (D27).
 - An app sign-in cannot call the admin API. Over its stream connection, it may do these actions with the matching permission (D125):
@@ -61,7 +61,7 @@ The code handles the conflicts between them:
 ## Accounts and sign-in
 
 - **Passwords:** argon2id (8 MiB, t=2, tuned for the Pi Zero W), checked in constant time. Unknown usernames take the same time as wrong passwords.
-- **Rate limiting:** 20 failures per IP and 10 per username within 10 minutes → `429`. A separate limit is **5 wrong authenticator/recovery codes per user per 10 minutes** (sign-in, elevation, turning TOTP off). A correct password does not reset this limit. Every failure is audited.
+- **Rate limiting:** 20 failures per IP and 10 per username within 10 minutes → `429`. A separate limit is **5 wrong authenticator/recovery codes per user per 10 minutes** (sign-in, elevation, turning TOTP off). A correct password does not reset this limit. The per-username and authenticator limits are separate for the tunnel and the private network (D175). Every failure is audited, except the repeats after a lock.
 - **TOTP (D29):**
   - optional for each admin
   - RFC 6238 (SHA-1, 30 s, 6 digits, ±1 step)
@@ -70,19 +70,19 @@ The code handles the conflicts between them:
   - turning it off needs an elevated session *and* a valid code.
 - **Recovery codes (G3):** enabling TOTP issues 10 one-time codes (`xxxxx-xxxxx`, ~49 bits each). Only SHA-256 hashes are stored. A code works anywhere a TOTP code does (sign-in, elevation, turning TOTP off) and is audited (`totp.recovery_code`). A warning is logged when ≤ 2 are left. A new set needs elevation. The codes are deleted with TOTP.
 - **Lost authenticator:** use a recovery code, or over SSH run `sudo tapkvm-server admin totp reset <user>`. **Lost TOTP and lost SSH access = locked out** (by design). Recovery is re-flashing, or restoring a backup that has a known admin.
-- **Elevation (D30):** serious actions need a fresh TOTP code, or the password for admins without TOTP. That unlocks a **20-minute** elevated session (adjustable 5–60 min, D56). "Lock" ends it early. Setting up the authenticator needs it too (otherwise an unlocked browser could enrol the attacker's phone). Covered actions:
+- **Elevation (D30):** serious actions need a fresh TOTP code, or the password for admins without TOTP. That unlocks a **20-minute** elevated session (adjustable 5–60 min, D56). Each elevated change starts that time again, and reading does not. "Lock" ends it early. Setting up the authenticator needs it too (otherwise an unlocked browser could enrol the attacker's phone). Covered actions:
   - SSH and Linux users
   - files and backups
   - restore, update, reboot
   - admin-account changes and turning TOTP off.
 - **Sessions:**
-  - web: 12 h maximum and a **30 min idle timeout** (both adjustable within 1–24 h and 5–120 min, D56). The cookie is `HttpOnly; Secure; SameSite=Strict`, and every state-changing request also carries a CSRF token.
+  - web: 12 h maximum and a **30 min idle timeout** (both adjustable within 1–24 h and 5–120 min, D56). Input on the preview (from the connection that has control), in the web terminal and in the serial console is activity. Watching, output and automatic messages are not. The maximum stays. The cookie is `HttpOnly; Secure; SameSite=Strict`, and every state-changing request also carries a CSRF token.
   - app device tokens: 90 days by default (adjustable 1–365 days, Settings → Security → Sign-in sessions → *App sign-ins last*, D115). They are revocable per device.
   - web sessions live only in RAM.
-- **Pairing codes:** 6 digits, 10 minutes, single use, in RAM only. After 50 wrong codes in 10 minutes from all addresses together, every open code is cancelled. A code for someone else who can use the admin page needs `users.manage` and elevation.
+- **Pairing codes:** 6 digits, 10 minutes, single use, in RAM only. After 50 wrong codes in 10 minutes from all addresses together, every open code is cancelled. Wrong codes through the tunnel do not count here (they have their own limit). The open codes of an account end when its password or access changes (D175). A code for someone else who can use the admin page needs `users.manage` and elevation.
 - **Permissions (D49):** 27 permissions in 8 built-in groups (Viewer, Operator, Auditor, Security officer, User manager, System administrator, Remote desktop user, Administrator) plus custom ones. TapKVM reads them on every request, so changes apply at once. **App tokens can only watch** (and use remote control with `kvm.control`). The admin API needs a signed-in web session. Live video, the browser preview, remote control and the live log check the sign-in again every 5–10 s. They end when the sign-in ends or the permission is removed.
 - **Break-glass sign-in codes (D50):** development builds only (`--features login-code`), root-only, single use, 10 minutes, audited. Production builds do not contain the endpoint.
-- **Session review (G4):** Settings → Security → *Signed-in sessions* lists web sessions (IP, browser, idle time) and app sign-ins. You can sign out any one, or "everywhere else". To sign out the session of another *admin*, you need elevation. A signed-out app is disconnected immediately. Session IDs shown are hash prefixes, and tokens are never exposed.
+- **Session review (G4):** Settings → Security → *Signed-in sessions* lists web sessions (IP, browser, idle time) and app sign-ins. You can sign out any one, or "everywhere else". To sign out another user who can manage users, you need elevation. A signed-out app is disconnected immediately. Session IDs shown are hash prefixes, and tokens are never exposed.
 - **Clock (G2):** TOTP, certificate validity and audit times need a correct clock. The dashboard warns while the kernel says NTP is not synchronised or the time is implausible. TOTP errors mention it.
 - **Clock correction (D40):**
   - Only netd (root) sets the clock, and never while NTP is synchronised.
@@ -100,7 +100,8 @@ The code handles the conflicts between them:
 - **Only the apps' API.** Through the Cloudflare tunnel the box serves only `GET /api/info`, `POST /api/login` (an app sign-in with `device`), `POST /api/pair`, `GET /api/stream` (app tokens only), `GET /api/client/update` and `GET /api/client/download/{platform}`. All other paths answer 404. The box removes cookies from requests through the tunnel, so a sign-in of the admin page cannot be used or made there.
 - **Cloudflare sees no secrets.** The apps put the box's own TLS inside the tunnel's WebSocket, with the box's certificate pinned. Cloudflare sees only encrypted bytes. It can stop the tunnel, but it cannot read a password, a token or a pairing code, or take the place of the box.
 - **New boxes only with a pairing code.** Over the internet an app adds a box only from its pairing code (D176). The code holds the certificate fingerprint from the box's own screen. The apps never take a first certificate through the tunnel.
-- **Limits.** The tunnel has one budget for all addresses together: 100 wrong sign-ins and 30 wrong pairing codes in 10 minutes. After that, sign-ins or pairing through the tunnel wait. The private network is not affected. The limits for one address count an IPv6 address by its /64.
+- **Limits.** The tunnel has one budget for all addresses together: 100 wrong sign-ins and 30 wrong pairing codes in 10 minutes. After that, sign-ins or pairing through the tunnel wait. The locks of one account are also separate: 10 wrong sign-ins or 5 wrong authenticator codes through the tunnel lock it only there. The private network is not affected. The limits for one address count an IPv6 address by its /64.
+- **Turn it off from the shell.** `sudo tapkvm-server admin tunnel off` stops the tunnel and deletes its token (root only, audited). `admin tunnel status` shows its state.
 - **Audit.** Each audit entry made through the tunnel has the real address (from `CF-Connecting-IP`), and its target ends in "(through the tunnel)".
 
 ## Audit trail (D33)
@@ -114,7 +115,8 @@ The code handles the conflicts between them:
 - **Tamper-evident:** every row stores the SHA-256 of the previous row's hash plus its own fields.
   - `GET /api/audit/verify`, the GUI chip and `tapkvm-server admin audit verify` recompute the chain.
   - Startup verifies it and logs an error if it is broken.
-- **Retention:** one year. Pruning stores an anchor hash, so the remaining chain still verifies.
+- **Retention:** one year. Pruning deletes only from the start of the chain and stores an anchor hash, so the remaining chain still verifies.
+- **After a restore:** the restored database is older. At the next start, the server adds each later entry of the replaced database again, marked `[from before the restore, <time>]`. The entry `db.restored` gives their number.
 - **Exports:** CSV from the GUI (with the chain status in the header). Backups include the audit table.
 
 ## Least privilege
@@ -130,9 +132,9 @@ The code handles the conflicts between them:
     - The update keys in `/etc/tapkvm/update-keys/` are never restored. Only the installer writes them.
     - The SSH drop-in (`10-tapkvm.conf`) keeps only `PasswordAuthentication`, `KbdInteractiveAuthentication` and `PermitRootLogin` with their known values. The helper removes all other lines.
   - **Files the server gives the helper** (database snapshots, the event log for diagnostics) are opened once, without following a link. The helper refuses a file with more than one name (a hard link). It reads the open file, never the path again. Thus the server cannot change the path between the check and the read.
-  - **Virtual media:** the helper opens the image inside the media folder without following a link. It gives the drive the open file (`/proc/self/fd/N`), not the name. The kernel keeps its own reference to that file.
+  - **Virtual media:** the helper opens the image inside the media folder without following a link, with the rights of the service account. It refuses a file with a second name and a file in a folder of the system. It gives the drive the open file (`/proc/self/fd/N`), not the name. The kernel keeps its own reference to that file.
   - **cloudflared never runs as root.** The helper starts it as `tapkvm-tunnel`, also to read its version. It has no other groups, no new privileges and no capabilities (`setpriv`). The helper never replaces cloudflared with an older version.
-  - **Downgrades from the admin page stop at a floor** (`DOWNGRADE_FLOOR` in the helper binary, now 1.1.7). The server can ask for a downgrade, but the helper refuses a version below the floor. Only root can go lower: `sudo tapkvm-server update apply --allow-downgrade`.
+  - **Downgrades from the admin page stop at a floor** (`DOWNGRADE_FLOOR` in the helper binary, now 1.1.7). The server can ask for a downgrade, but the helper refuses a version below the floor. Only root can go lower: `sudo tapkvm-server admin update apply --allow-downgrade`. *Go back* has the same floor, and root uses `sudo tapkvm-server admin update rollback`.
   - **Terminal groups:** the helper finds the groups of the account before it starts the shell. Between fork and exec, the child only calls `setgroups`, `setgid` and `setuid`.
 - The admin CLI socket accepts only **root** (or the server's own user), checked with SO_PEERCRED.
 - **SSH changes are checked:**
@@ -145,7 +147,7 @@ The code handles the conflicts between them:
   - uploads are atomic (temp file, then rename)
   - TapKVM's own data is out of reach (D81). This is the data folder (accounts, authenticator secrets, audit trail, TLS keys), `/etc/tapkvm`, the Cloudflare tunnel token (`/etc/tapkvm-tunnel`), the hotspot password and the first-run credentials file. They cannot be listed, read, changed, moved or deleted, also not through a symlink. Folders that hold them are archived without them. The root helper enforces this.
 - **Restore archives** may only contain the known backup paths. Some of these paths are not installed: see "Restore is root-equivalent too" above.
-- **Remote keyboard/mouse (D44):** off by default. Turning it on or changing it needs elevation. Only admin connections may control, one at a time. Every take, take-over and release is audited (not single keystrokes, so typed passwords for the source are not in the audit trail). The server writes HID reports only to the two gadget devices. With an external adapter (D72), it writes them to the serial port chosen for it, which the root helper grants. The gadget is created by netd from a fixed configfs layout (no paths from the request). Keys are released on release, disconnect, focus loss and after 10 min idle. Thus a dropped connection cannot leave a key held down on the source.
+- **Remote keyboard/mouse (D44):** off by default. Turning it on or changing it needs elevation. Only connections with `kvm.control` may control, one at a time. Every take, take-over and release is audited (not single keystrokes, so typed passwords for the source are not in the audit trail). The server writes HID reports only to the two gadget devices. With an external adapter (D72), it writes them to the serial port chosen for it, which the root helper grants. The gadget is created by netd from a fixed configfs layout (no paths from the request). Keys are released on release, disconnect, focus loss and after 10 min idle. Thus a dropped connection cannot leave a key held down on the source.
 
 ## Integrity and availability
 
@@ -168,14 +170,17 @@ The code handles the conflicts between them:
 - **Save before a restart (D142):** *Reboot device*, *Restart service* and the restart jobs first write the request to the audit trail. Then they save the database and event log. When that save fails, they refuse and say why. From the page, an admin may accept a restart without a save (asked each time). If systemd stops the server for any other reason, the server records `server.stop` and saves again.
 - Supervisors restart capture, audio and Wi-Fi on failure, and log every recovery step.
 
-## Data that leaves the device (all optional, off by default except the update check of a build that names its repository, D138)
+## Data that leaves the device (all optional, off by default except the time sync and the update check)
 
 | Feature | Where it goes | Protection |
 |---|---|---|
 | Alerts (G8) | Webhook / ntfy / SMTP chosen by an **elevated** admin | Sent with `curl`. Secrets are in a 0600 config file in RAM (never on the command line). SMTP over `smtp://` needs STARTTLS (`ssl-reqd`). The SMTP password is never returned by the API or written to the audit log |
 | Syslog (G18) | UDP to a host chosen by an elevated admin | Plain UDP: use it only on a trusted LAN/VPN |
+| Audit copy (D114) | A syslog server (`udp://`, `tcp://`, `tls://`) or an `https://` webhook set by an elevated admin with `security.manage` | TLS with `tls://` and `https://`. An unencrypted destination asks first (`forward.cleartext`) |
+| Remote access (D159) | Cloudflare, for apps away from the network | Cloudflare carries only encrypted bytes. See "Remote access through the tunnel" above |
+| Time sync (D40) | NTP servers, and HTTPS time sources while NTP does not work | Only time requests. *HTTPS time* can be turned off |
 | Metrics (G14) | Pulled by your Prometheus | Bearer token (hash stored, shown once) or an admin session |
-| Scheduled backups (G9) | A directory on the Pi (USB recommended) | Archives contain secrets (password hashes, TLS key, Wi-Fi PSKs). They are written as root with mode 0600 |
+| Scheduled backups (G9) | A directory on the Pi (USB recommended) | Backups contain secrets (password hashes, TLS key, Wi-Fi PSKs). They are encrypted (D107) and written as root with mode 0600 |
 | Recordings (G13) | USB drive or RAM folder | Admin-only download/delete. They contain whatever the HDMI source shows |
 | Update check (D133, D138) | `api.github.com` and GitHub's release downloads: daily when the build names its repository (`PROJECT_REPO` / `TAPKVM_REPO`, D138) or an admin set one. Installing by itself stays off. Turn it off with the repository `off` or the job "Look for updates on GitHub" | HTTPS only. Nothing about the device is sent beyond the request itself (user agent `tapkvm/<version>`) |
 
@@ -183,14 +188,16 @@ The code handles the conflicts between them:
 
 | Part | Exposure | Protection |
 |---|---|---|
-| RTSP camera (port 8554) | Home network / VPN addresses only unless an elevated admin allows public ones. Max 4 connections | **Home Assistant logins** (stream-only, not TapKVM users, created by an elevated admin, password shown once, only the Digest hash stored). Digest MD5 (password never sent). Stateless 5-min nonces. Per-IP lockout after 20 wrong logins / 10 min. Revoking ends live streams. RTP itself is **unencrypted**: anyone on the LAN path can watch a running stream. UDP mode sends only to the address of the signed-in RTSP connection (`destination=` ignored). Thus it cannot be used to aim traffic at a third party. The QR code shown at login creation contains the password: treat it like one |
-| MQTT status card | Outgoing to the broker an elevated admin sets | Broker user/password (write-only in the API, `***` in the audit log). Plain TCP: use it on the home network. Commands (recording, HDMI rescan) only with "Allow control". They are audited as `homeassistant`, refusals too. Anyone who can publish to the broker can use the controls: limit the broker's users |
+| RTSP camera (port 8554) | Home network / VPN addresses only unless an elevated admin allows public ones. Max 4 signed-in connections | **Home Assistant logins** (stream-only, not TapKVM users, created by an elevated admin, password shown once, only the Digest hash stored). Digest MD5 (password never sent). Stateless 5-min nonces. Per-IP lockout after 20 wrong logins / 10 min (an IPv6 address counts by its /64). Revoking ends live streams. RTP itself is **unencrypted**: anyone on the LAN path can watch a running stream. UDP mode sends only to the address of the signed-in RTSP connection (`destination=` ignored). Thus it cannot be used to aim traffic at a third party. The QR code shown at login creation contains the password: treat it like one |
+| MQTT status card | Outgoing to the broker an elevated admin sets | Broker user/password (write-only in the API, `***` in the audit log). Plain TCP: use it on the home network. Commands (recording, HDMI rescan, wake, the power button) only with "Allow control". They are audited as `homeassistant`, and refusals once in 10 minutes. Anyone who can publish to the broker can use the controls: limit the broker's users |
 
 Home Assistant itself has no per-camera permissions: every HA account sees the camera.
 
 **Own TLS certificate (G10):** an elevated admin can install a certificate + key (validated, and the key must match). The self-signed pair is kept for one-click revert. Apps pin fingerprints, so they must trust the server again after a change.
 
-**Client updates (G12):** clients download new builds only from the server that they already pin, with their device token. Before they swap the binary, they verify size + SHA-256 announced by that same server. Trust therefore equals trust in the server's admin (who publishes the builds). There is no separate code-signing key.
+**Client updates (G12, D170, D171):** the apps get releases from GitHub. They check each file against the checksum list of the release, which a release key built into the app must have signed. The desktop client installs such a release by itself by default. The Android app gives it to the installer of Android.
+
+The desktop client can also get a build from the box that it already pins, with its device token. It checks the size and SHA-256 that this same box gives. Such a build has no signature that the client can check, so the trust is in the admin of the box. Thus the client installs it only after a click and a confirmation.
 
 ## Permissions, separation of duties and the access matrix (D49, D60)
 
@@ -215,7 +222,7 @@ Home Assistant itself has no per-camera permissions: every HA account sees the c
     - accounts that can only watch (they hold no permission that needs elevation)
     - the root console (`tapkvm-server admin …` is root on the device)
     - the camera stream for Home Assistant (RTSP and the snapshot URL). It signs in with its own watch-only machine login, not the account of a person. That login is listed as an accepted risk under "Plain-text transports".
-- **Passwords** (`auth.password_min_length`, 8–64, 8 by default, a security check asks for 12): a password is never a common or board-default password. It never contains the user name. It is never one repeated character or a straight run. The same rules apply to the admin page, the API and the root command line. Refusals are audited (without the password).
+- **Passwords** (`auth.password_min_length`, 8–64, 8 by default, a security check asks for 12): the length limits always apply. A weak password is a common or board-default one, one with the user name, one repeated character or a straight run. The admin page and the API ask before they take a weak password (`password.weak`, D142). The root command line refuses it.
 
 ## Hardware trust: TPM and hardware clock (D135)
 
@@ -282,7 +289,7 @@ Remembered answers are listed under Settings → Security → *Accepted risks*. 
 - the last admin and system accounts
 - protected kernel modules
 - plain video outside the local network
-- the web terminal as root
+- the web terminal without the permission of root, or as root when root did not list it by name (D113)
 - TapKVM's sealed paths
 - the virtual-media free-space guard
 - a restore from a newer version
@@ -290,18 +297,20 @@ Remembered answers are listed under Settings → Security → *Accepted risks*. 
 
 ## Plain-text transports: accepted risks (D135)
 
-Every one is **off by default**, turned on only by an elevated admin with `security.manage`, audited, and shown by the security checks while on. Nothing that signs in or controls the device ever crosses them in plain text unless listed.
+Every one is **off by default**, turned on only by an elevated admin with `security.manage` (syslog: `settings.manage`), audited, and shown by the security checks while on. Nothing that signs in or controls the device ever crosses them in plain text unless listed.
 
 | Transport | What crosses in plain text | Why accepted | Compensating controls |
 |---|---|---|---|
 | Unencrypted LAN video (D62, `stream.plain_lan`) | The picture and sound | Boards too slow to encrypt video | Local-network addresses only. View-only. Single-use tokens fetched over HTTPS. Sign-in, tokens, REST and remote control stay on TLS. Failed security check while on |
-| RTSP camera for Home Assistant (D43, `ha.rtsp_enabled`) | The picture and sound (RTSP/RTP has no TLS in Home Assistant) | Home Assistant's camera integration | Digest sign-in with stream-only Home Assistant logins (not TapKVM accounts, password shown once, hash stored). Home network / VPN addresses only unless `ha.rtsp_allow_public`. At most 4 connections. Per-address limits |
+| RTSP camera for Home Assistant (D43, `ha.rtsp_enabled`) | The picture and sound (RTSP/RTP has no TLS in Home Assistant) | Home Assistant's camera integration | Digest sign-in with stream-only Home Assistant logins (not TapKVM accounts, password shown once, hash stored). Home network / VPN addresses only unless `ha.rtsp_allow_public`. At most 4 signed-in connections. Per-address limits |
 | MQTT status card (D43) | Status values, and commands when "Allow control" is on. Broker user and password | Most home brokers have no TLS | Outgoing only, to the broker the admin sets. Commands only with "Allow control" (a security check warns): recording, HDMI rescan and, when power control is wired, wake and the power button. Every command audited |
 | Syslog forwarding (G18, `syslog.target`) | Log lines (no passwords, tokens or secrets are logged) | Standard UDP syslog | Elevated admin only. The security check names it. Use a trusted LAN or VPN |
 
 ## Optional unencrypted LAN video (D62)
 
 Off by default. When an admin turns it on, apps on the local network receive video and audio without encryption on a separate port. Sign-in, tokens, REST and remote control stay on TLS. Plain connections are view-only and use single-use tokens that HTTPS refuses. The Security checks page shows a failed check while it is on. When someone takes control in the app while on the plain link, the app first reconnects over TLS for that session (D133).
+
+Anyone on the network can forge a message on this link. Thus the app does not believe a refusal or a disconnect there and connects again over TLS. When an admin disconnects such a viewer, the server repeats the disconnect once over TLS (within 10 s).
 
 ## Remote Desktop (D65)
 
@@ -323,15 +332,17 @@ Off by default. Turning it on needs `security.manage` and elevation and is audit
 
 Sign-in uses the rules of the admin page, exactly as Remote Desktop does. These are per-address and per-user rate limits, the slow password check on every rejection, and the authenticator code typed after the password. Access needs `vnc.connect`, and control also needs `kvm.control`. TapKVM checks again every 5 s, and the session ends at `session.max_hours`. Sign-ins, refusals and ends are audited (`vnc.login`, `vnc.end`).
 
-Home-network and VPN addresses only, and at most 3 connections. A connection that has not signed in within 30 s is dropped and counted as a failed attempt. Clipboard text from the app is read and discarded. An app that lists the Open H.264 encoding gets the stream of the encoder unchanged. Any other app gets still pictures (keyframes decoded on the box, changed tiles only).
+Home-network and VPN addresses only, and at most 3 connections (2 for each address). A connection that has not signed in within 30 s is dropped and counted as a failed attempt. Clipboard text from the app is read and discarded. An app that lists the Open H.264 encoding gets the stream of the encoder unchanged. Any other app gets still pictures (keyframes decoded on the box, changed tiles only).
 
 **No signal (D129):** while the source sends nothing, Remote Desktop and VNC sessions are shown a fixed notice picture made on the box. It carries no data from the device.
 
 ## Web terminal (D66)
 
-Off by default. Turning it on needs `security.manage` and elevation and is audited. On the CLI, `terminal.enabled` is root-only. The root helper starts the shell as the configured Linux account. The server itself never gains root.
+Off by default. First, root must allow it on the device: `sudo tapkvm-server admin terminal allow` (D113). Then turning it on needs `security.manage` and elevation and is audited. On the CLI, `terminal.enabled` is root-only.
 
-These accounts are refused: system accounts, accounts without a login shell, accounts that do not exist and expired accounts. The first three are refused already when the setting is saved. `root` is allowed if the owner chooses it. An account with passwordless sudo is root in practice.
+The root helper starts the shell as the configured Linux account. The server itself never gains root.
+
+These accounts are refused: system accounts, accounts without a login shell, accounts that do not exist and expired accounts. The first three are refused already when the setting is saved. `root` is allowed only when root lists it by name (`admin terminal allow --user root`). An account with passwordless sudo is root in practice.
 
 Opening needs `terminal.use` (Administrator, System administrator) and an elevated session. The WebSocket takes a single-use 60 s token that is tied to the admin-page session. The video stream refuses that token. The terminal ends with that session, when you press **Lock**, after 15 minutes idle, at `session.max_hours`, or when the permission or the switch goes.
 
@@ -357,7 +368,7 @@ The job *Watch for hardware changes* audits each part that appears or goes (`har
 
 Every response carries `X-Robots-Tag: noindex, nofollow, noarchive, nosnippet, noimageindex, notranslate, noai, noimageai` and `tdm-reservation: 1`. `robots.txt` and `ai.txt` disallow everything. Known AI crawlers, Common Crawl, web archives, search engines and self-identifying scanners get 403 on every listener. This only stops software that identifies itself: Shodan and similar scanners use generic agents.
 
-**Do not expose TapKVM to the internet.** Use it on your LAN or over a VPN.
+**Do not expose TapKVM to the internet.** Use it on your LAN or over a VPN. For the apps, you can also use the tunnel ([REMOTE-ACCESS.md](REMOTE-ACCESS.md)).
 
 ## What the Security checks page covers (D53)
 
@@ -394,9 +405,9 @@ Every check is mapped to SOC 2 Trust Services Criteria and says what was found a
 - scheduled backups and whether the last one worked
 - database saves
 - Wi-Fi radio
-- **Remote Desktop on**
+- **Remote Desktop or VNC on**
 - **web terminal on, and as whom**
-- **unencrypted links (MQTT, syslog)**
+- **unencrypted links (MQTT, syslog, network shares)**
 - **session, idle and elevation limits at their maximum**
 - **number of accounts that can change security or users**.
 
@@ -407,7 +418,8 @@ Added since:
 - a second firewall manager
 - an OS without a profile
 - disk health
-- whether a restore was ever tested
+- whether a new device can restore the backups (recovery passphrase)
+- the required authenticator, the shortest password, the device key and the hardware clock (D135)
 - a restart waiting for a new kernel
 - services still running replaced libraries (needrestart)
 - fail2ban, apt-listbugs and libpam-tmpdir (D119)
@@ -426,7 +438,7 @@ adds it.
 
 ## Known limitations
 - **Update signing key:** whoever holds the private key (`~/.config/tapkvm/release-key.pk8` on the machine that makes releases) can make packages every device accepts. Keep it offline and backed up. Changing it means shipping the new public key in a package signed with the old one.
-- **The root helper's sandbox is thin (D87, D135):** `tapkvm-netd` runs as root with only the systemd restrictions that none of its jobs needs. These are personality, realtime, cgroups, socket families, obsolete system calls and a few unused capabilities (`systemd-analyze security` 9.6 → 9.0 on the Pi Zero W). Its jobs write `/etc`, `/boot` and `/usr`, reload drivers, set the clock and mount disks. The root shell of the web terminal is its child and inherits every restriction. Thus the stronger switches stay off, and the unit file lists each one and why. Earlier text: Its request set is fixed and validated, but systemd hardening directives are still to be added and tested on a device.
+- **The root helper's sandbox is thin (D87, D135):** `tapkvm-netd` runs as root with only the systemd restrictions that none of its jobs needs. These are personality, realtime, cgroups, socket families, obsolete system calls and a few unused capabilities (`systemd-analyze security` 9.6 → 9.0 on the Pi Zero W). Its jobs write `/etc`, `/boot` and `/usr`, reload drivers, set the clock and mount disks. The root shell of the web terminal is its child and inherits every restriction. Thus the stronger switches stay off, and the unit file lists each one and why.
 - **Backups (D107, D133):** every backup is a `.tapkvmbak` file encrypted with AES-256-GCM (1 MiB authenticated chunks). Its data key is wrapped by the key of this device and, after it is set, by the recovery passphrase. Restore accepts only these files. Without a recovery passphrase, a backup opens only on the device that made it (a security check says so). Keep the passphrase somewhere safe, apart from the backups.
 - **Old images, `preflight --fix` only (D87):** package lists past their validity date are accepted (signatures still checked). A clock that is years off is first set from a plain-HTTP time. Someone on the network path during that install could serve old but genuinely signed lists.
 - **Holding sign-in slots (D87):** one address can occupy Remote Desktop's single pre-sign-in slot, and a few addresses the camera stream's. Both are off by default and local-network only.
@@ -461,3 +473,4 @@ adds it.
 6. Note the 10 TOTP **recovery codes** somewhere safe.
 7. Optional: set an alert destination (Settings → Integrations → Alerts & log forwarding) and send a test alert.
 8. Expose TapKVM only on the LAN or a VPN. Never port-forward it to the internet.
+   For apps away from home, you can use the tunnel ([REMOTE-ACCESS.md](REMOTE-ACCESS.md)).

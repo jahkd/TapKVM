@@ -25,8 +25,9 @@ other people worse.
 
 ## Supported versions
 
-Only the newest release gets security fixes. Devices update themselves
-from a signed package (docs/OPERATIONS.md). Installs from `.deb`/`.rpm`
+Only the newest release gets security fixes. Devices update from a signed
+package (docs/OPERATIONS.md). They do it automatically only if an admin turns
+that on. The apps install signed updates automatically by default. Installs from `.deb`/`.rpm`
 packages update with the system's package manager.
 
 ## How TapKVM is secured

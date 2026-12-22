@@ -86,7 +86,7 @@ At every start, the video supervisor (`input.rs`) asks `pipeline/` (`backend.rs`
      **`hdmirx`**: DV timings as for the C790. But TapKVM keeps the own EDID
      of the board, and reads the pixel format from the device
      (`NV12`/`NV16`/`NV24`/`BGR`…).
-   - all other devices → **`uvc`** (USB grabber, MJPEG).
+   - all other devices → **`uvc`** (USB grabber, MJPEG or raw).
    - no device → `test` pattern.
 
    To force one backend, use `[video] backend = "tc358743" | "hdmirx" | "uvc" | "test"`.
@@ -184,7 +184,7 @@ The USB keyboard/mouse of TapKVM is a standard Linux USB gadget (configfs
 `libcomposite`). Thus it works on every board with a USB **device-mode** (OTG
 or peripheral) controller. TapKVM binds to the controller that
 `/sys/class/udc` lists.
-- **Pi Zero / Zero W / Zero 2 W:** the micro-USB port with the label *USB*.
+- **Pi Zero W / Zero 2 W:** the micro-USB port with the label *USB*.
   The installer adds `dtoverlay=dwc2,dr_mode=peripheral`.
 - **Pi 4:** the USB-C port (the installer adds the same overlay). It is also
   the power input. Thus, use a USB-C splitter that takes power from a supply
@@ -265,7 +265,7 @@ reset button, power LED) has its own GPIO chip and line.
   - Pi Zero/3: `pinctrl-bcm2835`
   - Pi 4: `pinctrl-bcm2711`
   - Pi 5: `pinctrl-rp1`
-  - Rockchip: `gpio1`
+  - Rockchip: `gpio1`, `gpio2` or `gpio3`
   - Allwinner H616/H618: `300b000.pinctrl`
   - Amlogic: `periphs-banks`
   - Jetson: `tegra234-gpio`
@@ -372,7 +372,7 @@ capture path or encoder:
 1. Run `scripts/pi-check.sh` on the board. Make sure that it finds the
    capture device and an encoder.
 2. If TapKVM does not recognise the capture device, add its driver name to
-   `detect_backend` (`pipeline/backend.rs`). Get the name from `v4l2-ctl --info`.
+   `from_device_info` (`pipeline/backend.rs`). Get the name from `v4l2-ctl --info`.
    Add a unit test that uses the real output. HDMI receivers with DV timings
    go in `Backend::HdmiRx`.
 3. If GStreamer gives its hardware encoder a different element name, add an

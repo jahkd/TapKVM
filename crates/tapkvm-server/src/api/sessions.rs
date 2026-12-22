@@ -107,7 +107,7 @@ pub(crate) async fn elevate(State(app): St, h: HeaderMap, m: Method, ConnectInfo
     let res = if u.totp_enabled {
         check_totp(&app, u.id, &b.code.clone().unwrap_or_default(), &ip)
     } else {
-        check_password(&app, &u.username, &b.password.clone().unwrap_or_default(), &ip).await.map(|_| ())
+        check_password(&app, &u.username, &b.password.clone().unwrap_or_default(), &ip).await.map(|_| ()).map_err(ApiErr::wrong_password)
     };
     if let Err(e) = res {
         audit(&app, &s.username, &ip, "elevate", "", "failed");
@@ -148,7 +148,7 @@ pub(crate) struct PwChange {
 pub(crate) async fn change_own_password(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<PwChange>) -> R {
     let (s, tok) = caller(&app, &h, &m)?;
     let ip = ip_of(&addr);
-    check_password(&app, &s.username, &b.old, &ip).await?;
+    check_password(&app, &s.username, &b.old, &ip).await.map_err(ApiErr::wrong_password)?;
     if let Some(why) = auth::password_length_problem(&b.new, auth::password_min(&app.db)) {
         audit(&app, &s.username, &ip, "password.change", &s.username, &format!("refused: {why}"));
         return Err(ApiErr::bad(why));
@@ -160,6 +160,8 @@ pub(crate) async fn change_own_password(State(app): St, h: HeaderMap, m: Method,
     // D60): if it leaked, whoever used it is signed out now. App devices keep
     // their own revocable credential (Devices), unless asked to sign out too (D175).
     let ended = app.sessions.revoke_other_web(s.user_id, &tok);
+    // After the sessions, so that none of them makes a new code.
+    app.sessions.end_codes(s.user_id);
     let apps = if b.sign_out_apps {
         format!(", signed out its apps ({} live)", sign_out_apps(&app, s.user_id, &s.username)?)
     } else {

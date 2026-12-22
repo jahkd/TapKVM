@@ -51,6 +51,17 @@ class AppModelTest {
     }
 
     @Test
+    fun aSignedInBoxCanBeSignedInToAgain() {
+        // The box can refuse the saved sign-in: an administrator removed this phone, or it expired.
+        val b = signedIn()
+        assertEquals("Sign in again", signInLabel(b))
+        assertEquals("Sign in", signInLabel(b.copy(signedIn = false)))
+        m.signInLater(b.address, b.name)
+        m.signIn("admin", "pw", "")
+        assertTrue(e.calls.contains("signIn 192.0.2.5:443 admin"))
+    }
+
+    @Test
     fun theSameBoxIsNotAddedTwice() {
         signedIn()
         m.add("192.0.2.5:443")

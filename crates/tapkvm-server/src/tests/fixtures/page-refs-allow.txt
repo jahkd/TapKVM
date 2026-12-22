@@ -26,7 +26,6 @@ docs/HARDWARE.md	TapKVM's TX → adapter's RX	wiring of a serial adapter
 docs/HARDWARE.md	armbian-config → System	Armbian's configuration tool
 docs/HARDWARE.md	raspi-config → Interface	Raspberry Pi OS's configuration tool
 docs/SETUP.md	BCK → GPIO18	wiring of the I2S sound pins
-docs/HANDOVER.md	Settings → Code security	GitHub's repository settings
 docs/PROTOCOL.md	Browser → server	the direction of a WebSocket message, not a page
 docs/PROTOCOL.md	Server → browser	the direction of a WebSocket message, not a page
 docs/PROTOCOL.md	GET → {installed	an API answer, not a page
@@ -40,6 +39,9 @@ docs/BUILD.md	SOURCE_DATE_EPOCH → same file	cause and effect, not a page
 *	File → Stop recording	the client app's menu
 *	Help → Check for a newer version	the client app's menu
 *	Help → Install update	the client app's menu
+*	Control → Power	the client app's menu
+*	Preferences → Install updates automatically	the client app's preferences
+*	Settings → Updates	the Android app's settings
 *	Preferences → Full screen at login	the client app's preferences
 *	Preferences → Updates	the client app's preferences
 *	RX → TX	wiring of a serial adapter

@@ -197,7 +197,7 @@ pub struct AppPrefs {
     pub snapshot_dir: String,
     /// Look for a newer version of this app on the box after connecting.
     pub check_updates: bool,
-    /// When the box has none, ask GitHub too (1.0.15).
+    /// Ask GitHub, before the box (1.0.15).
     pub update_from_github: bool,
     /// The GitHub repository (owner/name) to ask; empty = the one built in.
     #[serde(skip_serializing_if = "String::is_empty")]

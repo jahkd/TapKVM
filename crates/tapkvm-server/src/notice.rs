@@ -113,7 +113,7 @@ fn encode(w: u16, h: u16) -> Option<Arc<Media>> {
         generation: 0,
         pts_us: 0,
     };
-    Some(Arc::new(Media { kind: tapkvm_proto::MediaKind::Video, keyframe: true, msg: hdr.encode(&h264).into() }))
+    Some(Arc::new(Media { kind: tapkvm_proto::MediaKind::Video, keyframe: true, pts_us: 0, msg: hdr.encode(&h264).into() }))
 }
 
 /// [`frame`] off the async threads (the first call for a size encodes).

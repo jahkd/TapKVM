@@ -1,4 +1,5 @@
-//! Client self-update from the TapKVM server (`tapkvm-client update`, GUI notice).
+//! Client self-update from the TapKVM server: a notice, then Help → Install update
+//! and a question that names the box. Nothing here runs by itself.
 //!
 //! The server hosts client builds per platform (docs/PROTOCOL.md):
 //! * `GET /api/client/update?platform=<key>&version=<semver>` →
@@ -6,9 +7,10 @@
 //! * `GET /api/client/download/<key>` → the raw binary.
 //!
 //! Both need the device token (Bearer) and go over the pinned TLS connection
-//! of the saved server (`tls.rs`, D4): the download is trusted because it
-//! comes from the pinned server, and is then checked against the announced
-//! size and SHA-256 before it replaces the running executable.
+//! of the saved server (`tls.rs`, D4). The download is checked against the size
+//! and SHA-256 that the same server announced: that finds a broken download, not
+//! a bad server. There is no release signature here, so only a person starts it;
+//! what installs by itself is GitHub's signed release (`github_update.rs`).
 //!
 //! Replacement (works on Unix and on Windows, where a running exe may be
 //! renamed but not overwritten): write `<exe>.new`, make it executable,
@@ -428,7 +430,8 @@ pub enum Outcome {
     Package { path: PathBuf, command: String, version: String },
 }
 
-/// Install what the box offers over the program at `exe` (on the system under
+/// Only after the user confirmed the question that names the box
+/// (`gui::question_for_box`): install what the box offers over the program at `exe` (on the system under
 /// `root`): replaced in place, unless a package manager installed it.
 pub async fn install_from_box(server: &ServerEntry, info: &UpdateInfo, exe: &Path, root: &Path) -> anyhow::Result<Outcome> {
     if let Some(manager) = package_manager_of(exe, root) {

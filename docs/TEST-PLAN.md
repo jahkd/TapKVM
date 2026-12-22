@@ -35,6 +35,7 @@ Rules for all features:
 |---|---|---|
 | Everything fast | `scripts/check.sh` | format, lint (both build variants), all unit tests, dependency audit |
 | End to end | `scripts/check.sh --e2e` | every check of the Docker suite |
+| Code scanning | `scripts/check.sh --codeql` | no result outside `.codeql-accepted` (D164) |
 | Coverage report | `scripts/check.sh --coverage` | report in `~/.cache/tapkvm/logs/coverage/`. Write down the percentage |
 | Distribution matrix | `scripts/test-distros.sh` (or `scripts/check.sh --distros`) | Unit tests, packages, upgrade and the package step of the installer pass on every image in `scripts/lib/distro-images.txt`. The images: Debian 13 and 12, Ubuntu 26.04 and 24.04, Fedora 44, Rocky Linux 9, AlmaLinux 9 and 10, Arch (D91, D142) |
 | Cross-builds | `scripts/build-all.sh` | a binary for every target |
@@ -102,7 +103,7 @@ Then deploy a **development** build to the device:
 
 ## B6 — Apps
 
-**Automated:** `cargo test -p tapkvm-client -p tapkvm-proto`. Also `cargo test -p tapkvm-server -- tests::stream tests::plain`.
+**Automated:** `cargo test -p tapkvm-client -p tapkvm-proto -p tapkvm-reach -p tapkvm-android`, and `scripts/build-android.sh --lint`. Also `cargo test -p tapkvm-server -- tests::stream tests::plain`.
 
 **Hands-on:**
 - [ ] Desktop app, first connection: the warning for the self-signed certificate shows the fingerprint. *Reject* connects nothing. *Accept* remembers it. A changed certificate gives the warning again.
@@ -118,6 +119,14 @@ Then deploy a **development** build to the device:
   A screen set up by 1.0.14 (`tapkvm-viewer.service`) still starts after the upgrade. `tapkvm-client-kiosk enable` moves it to `tapkvm-client.service`.
 - [ ] If you take control while on the unencrypted link, the app first connects again over TLS.
 - [ ] On a Pi 3B with a desktop, the client window draws with OpenGL (`journalctl --user -u tapkvm-client` or the terminal says "drawing with OpenGL"). The processor stays mostly idle.
+- [ ] Android app: pair with the QR code of the box, watch, take control and type. The viewer is landscape (D169).
+  A double tap turns full screen on and off, and the dock comes back with a tap (D177).
+- [ ] Android 17: without *Nearby devices*, the box list says so and asks for it (D167).
+- [ ] Remote access on (Settings → Network): with the phone on mobile data, a paired box plays through the tunnel (D159).
+  On another network, the pairing link adds the box to the desktop client. The address alone does not (D176).
+- [ ] Updates (D170, D171): a desktop client and an Android app built from this code with a lower version find the newer release and install it.
+  A client from a .deb, an .rpm or the Mac disk image puts the checked file in Downloads and shows the last step.
+  With *Install updates automatically* off, they only tell.
 
 ## B7 — Remote control
 

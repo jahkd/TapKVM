@@ -66,10 +66,11 @@
       <a href="#compliance" data-tab="compliance"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 3v6c0 4.5-3.2 7.8-8 9-4.8-1.2-8-4.5-8-9V6z"/><path d="M9 12l2.2 2.200L15.2 10"/></svg><span>Security checks</span></a>
       <div class="subnav" data-for="compliance"><a href="#compliance/checks" data-sub="checks" data-desc="What is set up safely on this device, and one-click fixes for what isn't.">Checks</a><a href="#compliance/lynis" data-sub="lynis" data-desc="The Lynis security scanner: version, scans, reports and accepted risks.">Lynis</a><a href="#compliance/fail2ban" data-sub="fail2ban" data-desc="fail2ban: addresses banned after repeated failed SSH logins, and the limits.">Fail2ban</a></div>
       <a href="#settings" data-tab="settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg><span>Settings</span></a>
-      <div class="subnav" data-for="settings"><a href="#settings/security" data-sub="security" data-desc="Sign-in, the authenticator, session limits and stream encryption.">Security</a><a href="#settings/video" data-sub="video" data-desc="What the HDMI source is asked to send, picture quality and sound.">Video &amp; audio</a><a href="#settings/remote" data-sub="remote" data-desc="Control the HDMI source: keyboard and mouse, Remote Desktop, serial console, power and virtual media.">Remote control</a><a href="#settings/network" data-sub="network" data-desc="Wi-Fi, the setup hotspot, the firewall and remote access.">Network</a><a href="#settings/integrations" data-sub="integrations" data-desc="Alerts, log forwarding and Home Assistant.">Integrations</a><a href="#settings/device" data-sub="device" data-desc="The clock, and what is kept in memory or written to disk.">Device</a></div>
+      <div class="subnav" data-for="settings"><a href="#settings/security" data-sub="security" data-desc="Sign-in, the authenticator, session limits and stream encryption.">Security</a><a href="#settings/video" data-sub="video" data-perm="settings.view" data-desc="What the HDMI source is asked to send, picture quality and sound.">Video &amp; audio</a><a href="#settings/remote" data-sub="remote" data-perm="settings.view" data-desc="Control the HDMI source: keyboard and mouse, Remote Desktop, serial console, power and virtual media.">Remote control</a><a href="#settings/network" data-sub="network" data-perm="settings.view" data-desc="Wi-Fi, the setup hotspot, the firewall and remote access.">Network</a><a href="#settings/integrations" data-sub="integrations" data-perm="settings.view" data-desc="Alerts, log forwarding and Home Assistant.">Integrations</a><a href="#settings/device" data-sub="device" data-perm="settings.view" data-desc="The clock, and what is kept in memory or written to disk.">Device</a></div>
     </nav>
     <button class="sidebar-link" type="button" id="btn-theme" title="Light, dark, or the same as this device">Theme: automatic</button>
     <button class="sidebar-link sm:hidden" type="button" id="btn-pw2">Change password</button>
+    <button class="sidebar-link sm:hidden" type="button" id="btn-logout2">Sign out</button>
     <div class="sidebar-foot" id="srv-name"></div>
   </aside>
   <div class="scrim" id="nav-scrim"></div>
@@ -79,15 +80,16 @@
     <h1 class="page-title" id="page-title">Dashboard</h1>
     <div class="topbar-actions">
       <button class="btn btn-sm relative" id="btn-bell" type="button" aria-label="Tasks and alerts" aria-haspopup="dialog" title="Tasks and alerts"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" width="16" height="16"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg><span id="bell-count" class="badge-elev hidden" aria-live="polite"></span></button>
-      <span id="elev-badge" class="badge-elev hidden" title="Elevated: serious actions are unlocked for now"></span>
+      <span id="elev-badge" class="badge-elev hidden" title="Elevated: serious actions are unlocked for now"><span class="max-sm:hidden">elevated </span><span id="elev-left"></span></span>
       <button class="btn btn-sm hidden" id="btn-elev-drop" title="Lock serious actions again now">Lock</button>
       <button class="btn btn-sm hidden" id="btn-elev" title="Unlock serious actions for a few minutes">Elevate</button>
-      <span class="muted text-[13px] max-sm:hidden" id="who"></span>
+      <span class="muted max-w-40 truncate text-[13px] max-sm:hidden" id="who"></span>
       <button class="btn btn-sm max-sm:hidden" id="btn-pw">Password</button>
-      <button class="btn btn-sm" id="btn-logout">Sign out</button>
+      <button class="btn btn-sm max-sm:hidden" id="btn-logout">Sign out</button>
     </div>
   </header>
 
+  <div id="offline" class="banner err m-3 hidden" role="alert">The box does not answer. Trying again…</div>
   <div id="dev-build" class="hidden border-b border-amber-300 bg-amber-50 px-5 py-1.5 text-[13px] text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100">
     <b>Development build:</b> one-time sign-in codes (<code>tapkvm-server admin login-code</code>) are enabled. Do not use this build in production.
   </div>
@@ -222,6 +224,7 @@
           </div>
         </div>
         <div class="pv-note hidden" id="pv-hint" role="status"></div>
+        <div class="row mt-3" id="pv-power" data-perm="power.control"><span class="small muted">Power</span><span class="small" id="pv-power-state"></span><span class="row" id="pv-power-actions"></span></div>
         <div class="row mt-3 hidden" id="kvm-bar">
           <button class="btn btn-sm btn-primary" id="kvm-take">Take control</button>
           <button class="btn btn-sm hidden" id="kvm-release">Release control</button>
@@ -362,7 +365,7 @@
             <p class="muted small mt-1" id="lb-note">apt-listbugs warns about known serious bugs in the updates above before you install them. <button type="button" class="hint-btn" data-hint="hd-4" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-4">It asks Debian's bug tracker (Lynis DEB-0810). Updates in the web terminal show its warnings too.</div>
             <div id="lb-list" data-empty="No critical, grave or serious bugs reported for the pending updates." class="small mt-2 max-h-48 overflow-y-auto"></div>
           </div>
-          <div class="row mt-2"><button class="btn btn-sm" id="pkg-refresh">Check again</button><button class="btn btn-sm btn-primary" id="pkg-upgrade" data-perm="terminal.use" disabled>Update all…</button><button class="btn btn-sm" id="pkg-install" data-perm="terminal.use" disabled>Install…</button></div>
+          <div class="row mt-2"><button class="btn btn-sm" id="pkg-refresh" data-perm="settings.manage">Check again</button><button class="btn btn-sm btn-primary" id="pkg-upgrade" data-perm="terminal.use" disabled>Update all…</button><button class="btn btn-sm" id="pkg-install" data-perm="terminal.use" disabled>Install…</button></div>
         </div>
         <div data-sub="shell" class="card wide">
           <div class="row"><h2 class="!m-0">Kernel modules</h2><span class="muted small" id="mod-count"></span><span class="flex-1"></span><label class="small muted" for="mod-filter">Filter</label><input class="field w-40 py-1" id="mod-filter" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false"><button class="btn btn-sm" id="mod-load" data-perm="system.manage">Load…</button></div>
@@ -424,7 +427,7 @@
           <div class="row"><span id="bk-rec" class="chip">…</span><button class="btn" id="bk-rec-set" data-perm="security.manage">Set passphrase</button><button class="btn btn-danger" id="bk-rec-del" data-perm="security.manage">Remove</button></div>
           <h3>Restore from a file</h3>
           <p class="muted small">A <code>.tapkvmbak</code> backup. The service restarts.</p>
-          <div class="row"><input type="file" id="bk-file" accept=".tapkvmbak" class="text-sm" aria-label="Backup file to restore"><button class="btn btn-danger" id="bk-restore" data-perm="system.manage">Restore</button></div>
+          <div class="row"><input type="file" id="bk-file" accept=".tapkvmbak" class="text-sm" aria-label="Backup file to restore"><button class="btn btn-danger" id="bk-restore" data-perm="system.manage">Restore</button><progress id="bk-restore-progress" class="hidden" max="100" value="0" aria-label="Upload progress"></progress></div>
           <h3>Schedule</h3>
           <dl class="kv" id="bk-kv"></dl>
           <form id="bk-sched" class="mt-2" novalidate>
@@ -437,7 +440,7 @@
             <div class="row"><select class="field flex-1" id="bk-loc" data-loc-for="bk"></select><label class="small muted" for="bk-sub">Sub-folder</label><input class="field w-40" id="bk-sub" value="tapkvm/backups" maxlength="200" pattern="(?!.*\.\.).*" data-rule="A folder path without &quot;..&quot;" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false"></div>
             <p class="small muted mt-1" id="bk-path"></p>
             <p class="muted small mt-1">A USB drive or network share is best: a backup on this device is lost with it. All backups (made here or on the schedule) go to this folder.</p>
-            <div class="row mt-2"><button class="btn btn-primary" type="submit">Save schedule</button></div>
+            <div class="row mt-2"><button class="btn btn-primary" type="submit" id="bk-save" data-perm="settings.manage">Save schedule</button></div>
           </form>
         </div>
         <div data-sub="storage" class="card wide">
@@ -526,16 +529,16 @@
           <h2>TLS certificate</h2>
           <dl class="kv" id="tls-kv"></dl>
           <p class="muted small mt-1">Optional: use a certificate from your own CA or <code>tailscale cert</code>. Apps that pinned the old fingerprint must trust the server again afterwards.</p>
-          <form id="tls-form" novalidate>
+          <form id="tls-form" data-perm="security.manage" novalidate>
             <label class="label" for="tls-cert">Certificate chain (PEM)</label><textarea class="field w-full font-mono text-xs" id="tls-cert" rows="3" placeholder="-----BEGIN CERTIFICATE-----" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false"></textarea>
             <label class="label" for="tls-key">Private key (PEM)</label><textarea class="field w-full font-mono text-xs" id="tls-key" rows="3" placeholder="-----BEGIN PRIVATE KEY-----" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false"></textarea>
-            <div class="row mt-2"><button class="btn btn-danger" type="submit">Install &amp; restart</button><button class="btn" type="button" id="tls-revert">Back to self-signed</button></div>
+            <div class="row mt-2"><button class="btn btn-danger" type="submit">Install &amp; restart</button><button class="btn hidden" type="button" id="tls-revert" data-perm="security.manage" data-state-hidden="1">Back to self-signed</button></div>
           </form>
         </div>
         <div data-sub="maintenance" class="card">
           <h2>Monitoring &amp; client updates</h2>
           <dl class="kv" id="mon-kv"></dl>
-          <div class="row mt-2"><button class="btn" id="mon-token">New metrics token…</button><button class="btn" id="mon-off">Disable token</button></div>
+          <div class="row mt-2"><button class="btn" id="mon-token" data-perm="security.manage">New metrics token…</button><button class="btn" id="mon-off" data-perm="security.manage">Disable token</button></div>
           <p class="muted small mt-1">Prometheus: <code>GET /metrics</code> with <code>Authorization: Bearer &lt;token&gt;</code>.</p>
           <h3>Published client builds</h3>
           <div id="cb-list" data-empty="No app downloads published." class="small"></div>
@@ -545,9 +548,9 @@
           <h2>Update TapKVM</h2>
           <p class="muted small">Upload a signed update package (<code>.tapkvmpkg</code>) for this device. <button type="button" class="hint-btn" data-hint="hd-15" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-15">It is checked first (signature, every file, CPU type), then installed with its own installer. If TapKVM does not answer within two minutes, the previous version and its database come back by themselves.</div>
           <dl class="kv mt-2" id="upd-kv"></dl>
-          <div class="row mt-2"><input type="file" id="upd-file" accept=".tapkvmpkg" class="text-sm" aria-label="Update package (.tapkvmpkg)"><button class="btn btn-primary" id="upd-go">Check and install</button></div>
+          <div class="row mt-2" data-perm="system.manage"><input type="file" id="upd-file" accept=".tapkvmpkg" class="text-sm" aria-label="Update package (.tapkvmpkg)"><button class="btn btn-primary" id="upd-go" data-perm="system.manage">Check and install</button></div>
           <progress id="upd-progress" class="hidden mt-2 w-full" max="100" value="0"></progress>
-          <div class="row mt-2"><button class="btn btn-sm btn-danger hidden" id="upd-back">Go back to the previous version…</button></div>
+          <div class="row mt-2"><button class="btn btn-sm btn-danger hidden" id="upd-back" data-perm="system.manage" data-state-hidden="1">Go back to the previous version…</button></div>
           <h3 class="mt-3">From GitHub releases</h3>
           <p class="muted small">Look for a newer release in the project's GitHub repository and install its package for this device. <button type="button" class="hint-btn" data-hint="hd-16" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-16">GitHub is only where the file comes from: the same signature and file checks apply as to an upload. The job "Look for updates on GitHub" (System → Jobs) checks on its schedule, daily by default. Leave the repository empty to use the one this build names, or type <code>off</code>.</div>
           <div class="row mt-2">
@@ -556,7 +559,7 @@
             <button class="btn" id="upd-gh-save" data-perm="system.manage">Save</button>
           </div>
           <dl class="kv mt-2" id="upd-gh-kv"></dl>
-          <div class="row mt-2"><button class="btn" id="upd-gh-check">Check now</button><button class="btn btn-primary hidden" id="upd-gh-go">Download and install</button><button class="btn hidden" id="upd-gh-re" data-perm="system.manage">Reinstall this version</button></div>
+          <div class="row mt-2"><button class="btn" id="upd-gh-check">Check now</button><button class="btn btn-primary hidden" id="upd-gh-go" data-perm="system.manage" data-state-hidden="1">Download and install</button><button class="btn hidden" id="upd-gh-re" data-perm="system.manage" data-state-hidden="1">Reinstall this version</button></div>
           <details class="mt-3"><summary class="small">Installer log of the last update</summary>
             <div id="upd-log" class="upd-log" data-empty="No update has run on this device yet."></div>
           </details>
@@ -567,8 +570,8 @@
             <button class="btn" id="diag-download">Download diagnostics</button>
           </div>
           <div class="row mt-3">
-            <button class="btn" id="s-restart">Restart service</button>
-            <button class="btn btn-danger" id="s-reboot">Reboot device</button>
+            <button class="btn" id="s-restart" data-perm="system.manage">Restart service</button>
+            <button class="btn btn-danger" id="s-reboot" data-perm="system.manage">Reboot device</button>
           </div>
         </div>
       </div>
@@ -581,8 +584,9 @@
           <nav class="crumbs flex-1" id="fm-crumbs"></nav>
           <button class="btn btn-sm" id="fm-up">Up</button>
           <button class="btn btn-sm" id="fm-refresh">Refresh</button>
-          <button class="btn btn-sm" id="fm-mkdir">New folder…</button>
-          <label class="btn btn-sm">Upload…<input type="file" id="fm-upload" class="hidden" multiple></label>
+          <button class="btn btn-sm" id="fm-mkdir" data-perm="files.write">New folder…</button>
+          <label class="btn btn-sm relative focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-brand-500 has-disabled:opacity-50" id="fm-upload-btn" data-perm="files.write">Upload…<input type="file" id="fm-upload" class="sr-only" multiple></label>
+          <progress id="fm-progress" class="hidden" max="100" value="0" aria-label="Upload progress"></progress>
         </div>
         <p class="muted small my-2">Whole filesystem, as root. Downloads and changes need elevation and are audited. Folders download as .tar.gz. View shows text, images, PDF and recordings.</p>
         <div class="overflow-x-auto"><table class="tbl" id="fm-table" data-empty="This folder is empty."></table></div>
@@ -631,7 +635,7 @@
         <div class="row">
           <button class="btn btn-sm" id="ly-dl">Download report</button>
           <span class="flex-1"></span>
-          <div class="tabs" id="ly-filter"><a class="active" data-ly="warning">Warnings</a><a data-ly="suggestion">Suggestions</a><a data-ly="new">New</a><a data-ly="resolved">Resolved</a><a data-ly="accepted">Accepted risks</a><a data-ly="handled">Handled by TapKVM</a></div>
+          <div class="tabs" id="ly-filter"><a href="#compliance/lynis" class="active" data-ly="warning">Warnings</a><a href="#compliance/lynis" data-ly="suggestion">Suggestions</a><a href="#compliance/lynis" data-ly="new">New</a><a href="#compliance/lynis" data-ly="resolved">Resolved</a><a href="#compliance/lynis" data-ly="accepted">Accepted risks</a><a href="#compliance/lynis" data-ly="handled">Handled by TapKVM</a></div>
         </div>
         <div class="overflow-x-auto mt-2"><table class="tbl" id="ly-table" data-empty="Nothing here. Run a scan to see findings."></table></div>
         <p class="muted small mt-2">Each ID links to Lynis's own explanation of the test. <button type="button" class="hint-btn" data-hint="hd-18" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-18">Accepting a risk needs a reason and elevated mode. The audit trail records it, and you can withdraw it. <i>New</i> and <i>Resolved</i> compare with the scan before this one.</div>
@@ -708,17 +712,17 @@
           </div>
           <p class="muted small mt-2">With an authenticator app (TOTP), sign-in and serious actions need a 6-digit code. <button type="button" class="hint-btn" data-hint="hd-20" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-20">If you lose it: <code>sudo tapkvm-server admin totp reset &lt;user&gt;</code> on the device. One-time <b>recovery codes</b> (shown when you turn the authenticator on) work in place of a code.</div>
         </div>
-        <div data-sub="security" class="card">
+        <div data-sub="security" data-perm="settings.view" class="card">
           <h2>Accepted risks</h2>
           <div class="overflow-x-auto"><table class="tbl" id="risk-list" data-empty="No risk is accepted on this device."></table></div>
           <p class="muted small mt-2">Actions that can do harm ask first. <button type="button" class="hint-btn" data-hint="hd-21" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-21">The ones accepted for good (a recording folder, updating a package-managed install, video beyond the board's limits) are listed here. Reset makes them ask again.</div>
         </div>
-        <div data-sub="security" class="card">
+        <div data-sub="security" data-perm="settings.view" class="card">
           <h2>Hardware trust</h2>
           <dl class="kv" id="hw-kv"></dl>
           <p class="muted small mt-2">With a TPM 2.0 the key that encrypts authenticator secrets is sealed in it: the database and its key are useless on other hardware. <button type="button" class="hint-btn" data-hint="hd-22" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-22">If that TPM is later removed, swapped or cleared, the secrets stay locked (never unprotected): put it back, restore an encrypted backup, or factory-reset (<code>sudo tapkvm-server factory-reset --yes</code>). A battery-backed clock keeps the time trusted while offline and gets the network time written back.</div>
         </div>
-        <div data-sub="security" class="card">
+        <div data-sub="security" data-perm="settings.view" class="card">
           <h2>Sign-in rules</h2>
           <form id="sr-form" novalidate>
             <label class="flex items-start gap-2"><input type="checkbox" id="sr-totp" class="mt-1"><span><b>Authenticator needed</b> for accounts that can make serious changes<br><span class="muted small">People without one can still sign in and set it up (Your account, above), but make no serious change until they have. Nobody can turn theirs off while this is on.</span></span></label>
@@ -727,7 +731,7 @@
             <p class="mt-3"><button class="btn btn-primary" type="submit" data-perm="security.manage">Save</button></p>
           </form>
         </div>
-        <div data-sub="security" class="card">
+        <div data-sub="security" data-perm="settings.view" class="card">
           <h2>Sign-in sessions</h2>
           <form id="ss-form" novalidate>
             <div class="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
@@ -740,7 +744,7 @@
             <p class="mt-3"><button class="btn btn-primary" type="submit" data-perm="security.manage">Save</button> <button class="btn" type="button" id="ss-defaults" data-perm="security.manage">Defaults</button></p>
           </form>
         </div>
-        <div data-sub="security" class="card">
+        <div data-sub="security" data-perm="settings.view" class="card">
           <h2>Stream encryption</h2>
           <form id="enc-form" novalidate>
             <label class="label" for="enc-order">Preferred cipher</label>
@@ -774,13 +778,13 @@
           <div class="row"><h2 class="!m-0">Time</h2><span class="flex-1"></span><span id="tm-chip" class="chip">…</span></div>
           <dl class="kv mt-2" id="tm-kv"></dl>
           <p class="muted small mt-1">Many boards have no battery-backed clock. <button type="button" class="hint-btn" data-hint="hd-25" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-25">TapKVM corrects it automatically: NTP (incl. servers your router announces), then HTTPS time from the sources below, never backwards after a power cut, and from an admin's browser at sign-in. A synchronised NTP clock is never overridden.</div>
-          <div class="row mt-2"><button class="btn btn-sm" id="tm-sync">Sync now</button><button class="btn btn-sm" id="tm-browser">Set clock from this browser</button></div>
+          <div class="row mt-2"><button class="btn btn-sm" id="tm-sync" data-perm="settings.manage">Sync now</button><button class="btn btn-sm" id="tm-browser" data-perm="settings.manage">Set clock from this browser</button></div>
           <form id="tm-form" class="grid gap-x-4 md:grid-cols-2 mt-2" novalidate>
             <div><label class="label" for="tm-ntp">Extra NTP servers (your own, space-separated)</label><input class="field w-full" id="tm-ntp" placeholder="ntp.lan 192.168.1.1" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false"></div>
             <div><label class="label" for="tm-src">HTTPS time sources</label><input class="field w-full" id="tm-src" inputmode="url" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false"></div>
             <label class="check"><input type="checkbox" id="tm-https"> Use HTTPS time when NTP is unreachable</label>
             <label class="check"><input type="checkbox" id="tm-browserfix"> Correct the clock from an admin's browser at sign-in</label>
-            <div class="row mt-2 md:col-span-2"><button class="btn btn-primary" type="submit">Save</button></div>
+            <div class="row mt-2 md:col-span-2"><button class="btn btn-primary" type="submit" id="tm-save" data-perm="settings.manage">Save</button></div>
           </form>
         </div>
         <div data-sub="security" class="card wide">
@@ -884,7 +888,7 @@
             <div><label for="al-min_level" class="label">Send</label><select class="field w-full" name="min_level" id="al-min_level"><option value="error">errors + important warnings</option><option value="warn">all warnings and errors</option></select></div>
             <div><label for="al-syslog_target" class="label">Remote syslog (host[:port], UDP)</label><input class="field w-full" name="syslog_target" placeholder="logs.lan:514" id="al-syslog_target" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false"></div>
             <div><label for="al-syslog_min_level" class="label">Syslog level</label><select class="field w-full" name="syslog_min_level" id="al-syslog_min_level"><option value="info">info and above</option><option value="warn">warnings and errors</option><option value="error">errors only</option></select></div>
-            <div class="row mt-3 md:col-span-2"><button class="btn btn-primary" type="submit">Save</button><button class="btn" type="button" id="al-test">Send test alert</button></div>
+            <div class="row mt-3 md:col-span-2"><button class="btn btn-primary" type="submit" id="al-save" data-perm="settings.manage">Save</button><button class="btn" type="button" id="al-test" data-perm="settings.manage">Send test alert</button></div>
           </form>
         </div>
         <div data-sub="integrations" class="card">
@@ -905,9 +909,9 @@
             <div><label for="ha-rtsp_port" class="label">Port</label><input class="field w-full" name="rtsp_port" type="number" min="1024" max="65535" id="ha-rtsp_port" data-key="ha.rtsp_port" autocomplete="off" inputmode="numeric"></div>
             <label class="check md:col-span-2"><input type="checkbox" name="rtsp_allow_public"> Also allow public internet addresses <span class="muted small">(off: home network and VPN only, recommended)</span></label>
             <div class="md:col-span-2"><label for="ha-url" class="label">Stream address</label><input class="field w-full font-mono" id="ha-url" readonly autocomplete="off"></div>
-            <div class="row mt-2 md:col-span-2"><button class="btn btn-primary" type="submit">Save</button></div>
+            <div class="row mt-2 md:col-span-2"><button class="btn btn-primary" type="submit" id="ha-rtsp-save" data-perm="security.manage">Save</button></div>
           </form>
-          <div class="row mt-3"><h3 class="!m-0">Home Assistant logins</h3><span class="flex-1"></span><button class="btn btn-sm" id="ha-add">Add Home Assistant login</button></div>
+          <div class="row mt-3"><h3 class="!m-0">Home Assistant logins</h3><span class="flex-1"></span><button class="btn btn-sm" id="ha-add" data-perm="security.manage">Add Home Assistant login</button></div>
           <p class="muted small">Stream-only: a login can watch the camera and nothing else (no admin page, no settings). Revoking ends its stream at once.</p>
           <div class="overflow-x-auto"><table class="tbl" id="ha-logins" data-empty="No Home Assistant logins yet."></table></div>
           <h3>Status card (MQTT)</h3>
@@ -918,8 +922,8 @@
             <div><label for="ha-mqtt_login" class="label">MQTT user</label><input class="field w-full" name="mqtt_login" autocomplete="off" data-api="mqtt_user" id="ha-mqtt_login" autocapitalize="none" autocorrect="off" spellcheck="false"></div>
             <div><label for="ha-mqtt_password" class="label">MQTT password <span class="muted" id="ha-pw-set"></span></label><input class="field w-full" name="mqtt_password" type="password" autocomplete="new-password" placeholder="empty keeps the saved one" data-lpignore="true" data-1p-ignore id="ha-mqtt_password"><label class="check mt-1"><input type="checkbox" data-show="ha-mqtt_password"> Show</label><label class="check mt-1 hidden" id="ha-pw-clear"><input type="checkbox" name="clear_mqtt_password"> Remove the saved password</label></div>
             <div><label for="ha-mqtt_prefix" class="label">Discovery prefix</label><input class="field w-full" name="mqtt_prefix" placeholder="homeassistant" id="ha-mqtt_prefix" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false"></div>
-            <label class="check md:col-span-2"><input type="checkbox" name="allow_control"> Allow control from Home Assistant <span class="muted small">(recording switch, HDMI rescan button, logged in the audit trail)</span></label>
-            <div class="row mt-2 md:col-span-2"><button class="btn btn-primary" type="submit">Save</button></div>
+            <label class="check md:col-span-2"><input type="checkbox" name="allow_control"> Allow control from Home Assistant <span class="muted small">(recording, HDMI rescan, wake and power button, logged in the audit trail)</span></label>
+            <div class="row mt-2 md:col-span-2"><button class="btn btn-primary" type="submit" id="ha-mqtt-save" data-perm="security.manage">Save</button></div>
           </form>
         </div>
         <div data-sub="device" class="card">
@@ -1008,14 +1012,14 @@
           <p class="muted small mt-1">While on, only the ports listed here are reachable from the network. Everything else on this device is blocked. <button type="button" class="hint-btn" data-hint="hd-41" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-41">The ports of TapKVM's own features open and close by themselves when you turn the feature on or off. SSH and this admin page always stay open, so the firewall cannot lock you out. A change is undone after a minute unless this page can still reach the device.</div>
           <p class="banner warn hidden mt-2" id="fw-note"></p>
           <div class="tablewrap mt-2"><table class="tbl"><thead><tr><th>Port</th><th>From</th><th>For</th><th></th></tr></thead><tbody id="fw-rules" data-empty="No rules yet."></tbody></table></div>
-          <form id="fw-add" class="row mt-3 hidden" novalidate>
+          <form id="fw-add" class="row mt-3 hidden" data-perm="security.manage" data-state-hidden="1" novalidate>
             <input class="field w-24" name="port" type="number" min="1" max="65535" placeholder="Port" required id="fw-port" aria-label="Port" data-key="firewall.port" autocomplete="off" inputmode="numeric">
             <select class="field" name="proto" id="fw-proto" aria-label="Protocol"><option>tcp</option><option>udp</option></select>
             <input class="field flex-1 min-w-40 font-mono" name="from" placeholder="From (empty = anyone), e.g. 192.168.1.0/24" maxlength="49" id="fw-from" aria-label="Allowed from (empty = anyone)" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false">
             <input class="field flex-1 min-w-40" name="note" placeholder="What it is for" maxlength="48" id="fw-note-text" aria-label="What it is for" data-check="fwnote" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false">
             <button class="btn btn-sm" type="submit">Open this port</button>
           </form>
-          <div class="row mt-3"><button class="btn btn-primary hidden" type="button" id="fw-toggle"></button><span class="muted small" id="fw-hint"></span></div>
+          <div class="row mt-3"><button class="btn btn-primary hidden" type="button" id="fw-toggle" data-perm="security.manage" data-state-hidden="1"></button><span class="muted small" id="fw-hint"></span></div>
         </div>
         <div data-sub="network" class="card wide hidden" id="rt-card">
           <div class="row"><h2 class="!m-0">Remote access</h2><span class="flex-1"></span><span class="small" id="rt-state"></span></div>
@@ -1052,7 +1056,7 @@
   </div>
 </section>
 
-<dialog id="bell-dlg" class="view-dlg" aria-labelledby="bell-title"><div class="row mb-2"><h2 class="!m-0" id="bell-title">Tasks and alerts</h2><span class="flex-1"></span><button class="btn btn-sm" type="button" id="bell-read-all">Mark all read</button><button class="btn btn-sm" type="button" id="bell-clear">Clear finished</button><form method="dialog"><button class="btn btn-sm" type="submit">Close</button></form></div><p class="muted small">Long actions you or others with the same permissions started, and warnings for what you look after. Kept for 30 days.</p><div id="bell-list" class="view-body" aria-live="polite"></div></dialog>
+<dialog id="bell-dlg" class="view-dlg" aria-labelledby="bell-title"><div class="row mb-2"><h2 class="!m-0" id="bell-title">Tasks and alerts</h2><span class="flex-1"></span><button class="btn btn-sm" type="button" id="bell-read-all">Mark all read</button><button class="btn btn-sm" type="button" id="bell-clear">Clear finished</button><form method="dialog"><button class="btn btn-sm" type="submit">Close</button></form></div><p class="muted small">Long actions you or others with the same permissions started, and warnings for what you look after. Kept for 30 days.</p><div id="bell-list" class="view-body"></div></dialog>
 <dialog id="dlg"><div id="dlg-body"></div><div class="row mt-4 justify-end"><button class="btn" id="dlg-close">Close</button></div></dialog>
 <dialog id="confirm" class="confirm" aria-labelledby="confirm-title" aria-describedby="confirm-msg">
   <form method="dialog">

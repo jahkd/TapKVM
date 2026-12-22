@@ -6,7 +6,7 @@ The client is a window program. It shows the picture and sound of a TapKVM box, 
 - macOS (Apple Silicon). From 1.0.15, Macs with an Intel processor are not supported (D147).
 - Linux (x86-64, ARM64 and ARMv7 with a desktop, including a Raspberry Pi 3B and up).
 
-[PLATFORMS.md](PLATFORMS.md) tells which file is for which computer. These are native apps, not web pages (D27). iOS and Android apps will use the same protocol (docs/PROTOCOL.md).
+[PLATFORMS.md](PLATFORMS.md) tells which file is for which computer. These are native apps, not web pages (D27). The Android app ([ANDROID.md](ANDROID.md)) uses the same protocol (docs/PROTOCOL.md).
 
 From 1.0.15 (D144), there is one client, and it has no command-line commands. Adding servers, recording, updates and the full-screen screen are all in the window. There is no client for a Pi Zero W, Pi 1 or RISC-V board. These boards are too slow to decode the picture in software, or the client is not built for them. They run only the server.
 
@@ -40,13 +40,27 @@ The script needs key-based SSH and sudo on that computer. It does not sign in to
 
 ## Add a server
 
-1. Start the client. Boxes on the local network show under *On this network*. Click *Add…*. Over a VPN, type `host[:port]` under *Add by address* and click *Add…*. IPv6 works bare or as `[fe80::1]:8443`.
+1. Start the client. Boxes on the local network show under *On this network*. Click *Add…*. Over a VPN, type `host[:port]` under *Add by address* and click *Add…*. IPv6 works bare or as `[fe80::1]:8443`. The address must be private (see *First contact* below).
 2. **Certificate check:** TapKVM boxes use their own certificate. The client shows its fingerprint with **Accept** and **Reject**. Accept only if it is the same as on the dashboard of the box or in `/root/tapkvm-admin-credentials.txt`. The client keeps the certificate (pinned, D4).
    - **If it changes later** (reinstall, a backup with a new certificate, the own certificate of the admin), the client stops. It shows a second warning with the old and new fingerprints. **Accept new certificate** pins the new one and connects again. **Reject** goes back to the server list (D41).
    - *Sign in again…*, *Add by address* and *Add* for a box that is already saved compare the certificate with the saved one. If it is different, the client shows the same red warning, never the first question. If you accept, the sign-in screen comes next. If it is the same, the sign-in screen comes immediately. Signing in never changes a saved certificate. Only *Accept new certificate* changes it (D173).
-3. **Sign in** with username and password, and the authenticator code if the account has one. Or tick *Use a 6-digit pairing code from the admin* and enter a code. An admin makes the code on the admin page of the box: Clients & users → Add a client. The client does not keep the password. It clears the password and the codes when you sign in, click *Back* or *Reject*, or start a new probe. The box gives this computer a device token.
+3. **Sign in** with username and password, and the authenticator code if the account has one. Or tick *Use a 6-digit pairing code from the admin* and enter a code. Click *Sign in* or press Enter. An admin makes the code on the admin page of the box: Clients & users → Add a client. The client does not keep the password. It clears the password and the codes when you sign in, click *Back* or *Reject*, or start a new probe. The box gives this computer a device token.
 
 The server list then has *Connect*, *Settings…* and a menu (*Make it the default*, *Sign in again…*, *Forget…*). *Forget…* removes the address, certificate and sign-in from this computer. The device stays in the list on the box until an admin removes it there (Clients & users, Devices).
+
+### First contact: private addresses only
+
+When you add a box by its address, the client has no certificate to compare with. On the internet, another computer can answer as the box and then receive the password. Thus the client makes the first contact only at these addresses:
+
+- private addresses (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, IPv6 `fc00::/7`)
+- loopback and link-local addresses
+- shared addresses (`100.64.0.0/10`), which many VPNs use
+- names that have at least one such address.
+
+The client refuses a public IP address, and a name that has only public addresses. It sends nothing to the box, and the message tells you to use the pairing link. The client looks up the name one time and connects only to its private addresses. It uses no proxy for this connection.
+
+- A name can have a private address and also a public IPv6 address, for example at home. The client then uses only the private address.
+- Pairing links and saved boxes do not have this limit, because their certificate is pinned.
 
 ### Add a box over the internet (D176)
 
@@ -61,7 +75,7 @@ Use the pairing link of the box. Its address alone does not add a box over the i
 Rules:
 
 - A link with a tunnel that is not a plain hostname pairs on the own network of the box only. The client does not use that tunnel.
-- If you type the internet address of a saved box, the client does not try it. It tells you to use the pairing link. If a typed hostname does not answer as a box, the message also tells you to use the pairing link.
+- If you type the internet address of a box, the client does not try it. It tells you to use the pairing link (see *First contact*). If a typed hostname does not answer as a box, the message also tells you to use the pairing link.
 - A pairing link never changes the certificate of a saved box. If the box is saved with another certificate, the client does not send the code. Use *Sign in again…* to see the certificate (D173).
 
 ## Watch and control
@@ -78,7 +92,7 @@ Rules:
   You can hide the toolbar and the status bar (View).
 - **Full screen:** one bar stays at the top. It has the menu, the toolbar with *Take control* / *Release control*, *Exit full screen* in place of *Full screen*, and *Quit*. The toolbar shows here even if it is hidden in View. The status line comes after it (D142). The status bar at the bottom goes away, so nothing shows two times. A full-screen screen starts in watch-only mode. When you leave full screen, the client gives back the control that you took in full screen (D133). Control that you took in the window stays (D142).
 - **Menu ticks:** some entries show a check mark when they are on or in use. These are View → Full screen, Picture size, Smooth when resized, Statistics, Stream quality, Toolbar, Status bar, Control → Mouse type and Sound → Mute. The check mark is in its own column, which is empty when the entry is off, so the labels align. A selected row has a darker shade of the accent with white text. It is easy to read in the light and the dark theme (D142).
-- **Over the internet (D159):** a box with remote access on tells the client the hostname of its tunnel. Remote access is on the admin page of the box, in Settings → Network → *Remote access* ([REMOTE-ACCESS.md](REMOTE-ACCESS.md)). The client saves the hostname with the box. If this computer has not reached the box at home, type the hostname as the *Internet address* of the box in Server settings. To add a new box over the internet, use its pairing link (see *Add a box over the internet*).
+- **Over the internet (D159):** a box with remote access on tells the client the hostname of its tunnel. Remote access is on the admin page of the box, in Settings → Network → *Remote access* ([REMOTE-ACCESS.md](REMOTE-ACCESS.md)). The client saves the hostname with the box. If this computer has not reached the box at home, type the hostname as the *Internet address* of the box in Server settings. If the box says on its own network that it has no tunnel, the client removes the saved hostname. To add a new box over the internet, use its pairing link (see *Add a box over the internet*).
   - If the box does not answer on its own address within 2 seconds, the client checks that the tunnel reaches the box. It uses the pinned certificate of the box for this check, then connects through the tunnel. The status line then ends in *over the internet*.
   - While the client uses the tunnel, it checks the own address of the box in the background. When the address answers two times in a row, the client goes back to it, without a lost-connection message.
   - The client never uses the unencrypted local-network video (D62) through the tunnel. The Pi kiosk does the same (it runs this client).
@@ -109,7 +123,7 @@ While the window controls the source, every key goes to the source. Only Ctrl+Al
 You need the *remote control* permission, and remote control must be on (D44, D49):
 
 - Click *Take control* on the toolbar or in the Control menu. Mouse, drag, scroll wheel and keyboard on the picture then go to the source.
-- **Control → Send keys** sends keys that your own system would keep, for example Ctrl+Alt+Del, Alt+Tab, Alt+F4, the Windows key, Print Screen and Ctrl+Alt+F1. **Type the clipboard** and **Type text…** make the box type text key by key (passwords, commands). **Macros** shows the saved macros of the box. **Power** wakes the source or pushes its power button.
+- **Control → Send keys** sends keys that your own system would keep, for example Ctrl+Alt+Del, Alt+Tab, Alt+F4, the Windows key, Print Screen and Ctrl+Alt+F1. **Type the clipboard** and **Type text…** make the box type text key by key (passwords, commands). If the clipboard has no text, the client says so and types nothing. **Macros** shows the saved macros of the box. **Power** wakes the source or pushes its power button.
 - **Mouse type:** the box presents an *absolute* mouse or a *relative* mouse. The absolute mouse is the default: the pointer goes to the exact point. The relative mouse is for sources that ignore absolute pointers. The mouse type is a setting of the box, and the status bar shows it.
   - While you hold remote control, you can change it in **Control → Mouse type** (D125). The client asks first, because the source sees the keyboard and mouse disconnected and connected again. The change also applies to everyone on the box. After the change, take control again.
   - You can also set it on the admin page (Settings → Remote control → Remote control (keyboard/mouse)).
@@ -153,14 +167,17 @@ The client watches and controls. You manage the users, video settings, mouse typ
 ### Behaviour that you see (D8)
 
 - On *Buffering*, *No HDMI signal* or *Reconnecting…*, the **last picture stays on screen** with a message. Audio pauses.
-- **"No audio"** shows when the box has no audio connected.
-- The client connects again automatically (1 → 10 s backoff).
+- When the box sends no audio, the status bar shows *no sound from the box*. If you hide the status bar, **"No audio"** shows over the picture.
+- If the sound device of your computer goes away or is not ready, the client tries to open the default device again. The first try after a failure is after 10 seconds. The wait then increases to at most 5 minutes.
+- The client connects again automatically (1 → 8 s backoff). If no data comes from the box for 20 s, the link is dead and the client connects again. This is also true while the client sends.
 - If the device is revoked or the account is deleted, the client stops with a message. Sign in again.
 - On the unencrypted local-network video link (D62), any device on the network can send a "sign-in refused" or "disconnected" message. On that link, the client does not stop for these messages. It connects again with TLS, and only the answer on the TLS link is final.
+  - If the device was revoked or signed out, the box refuses the TLS connection, and the client stops.
+  - If an admin only clicked *Disconnect*, the box accepts the TLS connection. The client then shows the picture again. A second *Disconnect* is final, because it comes on the TLS link.
 - **A/V sync:** the client shows the picture immediately after it decodes it. Audio follows the picture through the frame timestamps (both use the clock of the server).
   - If audio is more than 40 ms ahead of the picture, the client adds a little silence. If audio is more than 80 ms behind, the client cuts some audio. Between these limits, nothing changes.
   - Sync starts again after a break in the stream, an encoder restart or a pause. While the picture is frozen, audio plays when it arrives.
-  - The audio queue has a maximum of 500 ms.
+  - The client cuts the audio queue when it is more than 300 ms above its target. The target starts at 60 ms and grows after a dropout.
 
 ## Record
 
@@ -171,28 +188,36 @@ The box itself can also record to Matroska on a USB drive or network share (docs
 ## Updates
 
 **Check (D170):** the client checks for a newer version at these times. It does only one check at a time.
-- **At start:** it asks GitHub (when *If the box has none, ask GitHub* is on).
-- **After the first connection:** it asks the box one time, then GitHub. The setting is Preferences → Updates: *After connecting, ask the box for a newer version of this app* (on by default).
+- **At start:** it asks GitHub (when *Ask GitHub for a newer version* is on).
+- **After the first connection:** it asks one time. The setting is Preferences → Updates: *After connecting, ask the box for a newer version of this app* (on by default).
 - **Every 24 hours** while the client runs: it asks GitHub, and the box when it is connected.
-- **Help → Check for a newer version** asks immediately. If there is a newer version, the client downloads it, installs it and starts again. Before it starts again, it closes the stream and gives back keyboard and mouse control, as Quit does.
+- **Help → Check for a newer version** asks immediately. If GitHub has a newer version, the client downloads it, installs it and starts again. Before it starts again, it closes the stream and gives back keyboard and mouse control, as Quit does.
 
-**Install by itself:** Preferences → Updates → *Install updates automatically* is on by default. Settings files from before 1.1.7 load with it on. When it is on and a check finds a newer version:
-- **A copy that can replace itself** installs the update in the background. Examples: Windows (the folder from the zip), Linux from the tarball, or any copy in a folder that you can write to. The client does not start again while a stream is open. It shows a notice with *Restart now*. When the window is not in use (no stream, no dialog, no text typed), the client starts again immediately.
+The client always asks GitHub first. It asks the box only when GitHub has nothing newer, does not answer or is turned off. So a box cannot hide a release.
+
+**Signed releases only.** The client never installs the program of a box by itself, also not after *Check for a newer version*. The box gives the program and also its checksum. Thus a bad box could run any program on each computer that connects.
+
+**Install by itself:** Preferences → Updates → *Install updates automatically* is on by default. Settings files from before 1.1.7 load with it on. When it is on and a check finds a newer version on GitHub:
+- **A copy that can replace itself** installs the update in the background. Examples: Windows (the folder from the zip), Linux from the tarball, or any copy in a folder that you can write to. The client does not start again while a stream is open. It shows a notice with *Restart now*. When the window is not in use (no stream, no dialog, no message, no text typed), the client starts again immediately.
 - **A .deb, .rpm or Mac copy:** the client downloads the file from GitHub and checks it. It keeps the file in Downloads. The notice tells you that one step is left. *Last step* (or Help → Install update) shows the `apt`, `dnf` or `open` command. The client never uses `sudo`. If the checked file is already in Downloads, the client does not download it again.
 - **A copy in a folder that you cannot write to** (for example `/usr/local/bin` as a normal user, or `C:\Program Files`): the client shows the notice only.
 - The client does not install the same version two times in one run. If an update fails, the notice shows the reason. Help → Install update tries again.
 
 When *Install updates automatically* is off, the client shows a notice, and Help → Install update installs the update.
 
+**When a box offers a version:** the client shows a notice with the name of the box. Help → Install update then asks a question. The question names the box and says that the client does not check the release signature. *Install from "<name of the box>"* installs the program, and *Cancel* does nothing. Install it only if you trust the box.
+
+A .deb, .rpm or Mac copy does not install the program of a box. There, Help → Install update shows how to update with the package manager or the disk image. If the client already has a signed release from GitHub, it ignores the offer of the box.
+
 - **From the box:** an admin can upload builds (System → Maintenance → *Monitoring & client updates*). A client that is older than the box can check when the box has nothing newer for it. The box then downloads the client of its own version from its release, and offers it on the next check. The release is in the GitHub repository that the box updates from, and the box does not download while that is turned off. During the download, *Check for a newer version* says that the box is getting it.
-- **From GitHub:** when the box has nothing newer, the client can ask GitHub itself.
-  - Preferences → Updates has *If the box has none, ask GitHub* (on by default) and *GitHub repository*. If the repository field is empty, the client uses the repository built into it, which is the same as for the box. You can also enter the `owner/name` of a different repository.
+- **From GitHub:**
+  - Preferences → Updates has *Ask GitHub for a newer version* (on by default) and *GitHub repository*. If the repository field is empty, the client uses the repository built into it, which is the same as for the box. You can also enter the `owner/name` of a different repository.
   - `TAPKVM_UPDATE_FROM_GITHUB=0` turns it off, whatever Preferences say.
-  - The client uses a download only when two conditions are true. A TapKVM release key built into the client signed the `SHA256SUMS` of the release, and this file lists the download exactly.
-  - If the client cannot reach GitHub, the "up to date" answer of the box stays. The client shows the reason as a note.
+  - The client uses a download only when two conditions are true. A TapKVM release key built into the client signed the checksum list of the release, and this list names the download exactly. The list is `SHA256SUMS` for Windows and Linux, and `SHA256SUMS-desktop` for the Mac disk image.
+  - If the client cannot reach GitHub, it asks the box. If the box has nothing newer, *Check for a newer version* shows the reason why GitHub did not answer.
 - **A Mac** (D155) updates from its signed disk image. The client downloads `TapKVM-<v>-macos-apple-silicon.dmg`, checks it and keeps it in Downloads. Open it and drag TapKVM to Applications. The client never replaces the program inside TapKVM.app, because that would break the signature of the app.
 - **A package install** (.deb or .rpm) is updated by its package manager. The client downloads the checked package to the Downloads folder and shows the command. For example: `sudo apt install ./tapkvm-client_<v>_<arch>.deb` or `sudo dnf install …`.
-- **Safety:** the client updates only over the pinned certificate of the box (never trust-on-first-use). Before the client replaces anything, these conditions must be true:
+- **Checks on the program of a box:** the client gets it only over the pinned certificate of the box (never trust-on-first-use), after you confirm the question. These checks find a broken download, not a bad box. Before the client replaces anything, these conditions must be true:
   - The version is newer.
   - The download comes from `/api/client/download/<key>` of that box.
   - The file has the announced size and SHA-256.
@@ -207,7 +232,7 @@ When *Install updates automatically* is off, the client shows a notice, and Help
 
 This is a screen that only shows the box. The client plays the default server full screen while you are logged in (thus at boot, with automatic login). If the client stops, it starts again within 3 seconds.
 
-**Turn it on:** first, add the box in the window and sign in to it. Then select Preferences → Full screen at login → *Turn on*. It plays the default server, or the only saved server if there is one. *Turn off* stops it.
+**Turn it on:** first, add the box in the window and sign in to it. Then select Preferences → Full screen at login → *Turn on*. It plays the default server, or the only saved server if there is one. It keeps the address of the server, so you can rename the server later. For a server with an IPv6 address it keeps the name: after a rename, select *Turn on* again. *Turn off* stops it.
 - **Windows** keeps it running with a start entry for your user. **macOS** uses a LaunchAgent. **Linux** uses the launcher below.
 - The window fills the screen with one bar at the top: *Take control*, *Exit full screen* and *Quit*, then the status line. It starts in watch-only mode (D133).
 - **Quit** (on the toolbar) stops the screen until the next login. On Linux, `systemctl --user restart tapkvm-client` also starts it. After a crash, the screen starts again.
@@ -238,7 +263,7 @@ tapkvm-client-kiosk disable
   
   The file has mode 0600 on Unix. `TAPKVM_CLIENT_CONFIG` names a different file.
   
-  The client writes the file to a temporary file, flushes it to the disk, then renames it. If the file cannot be read at start (damaged, or edited by hand with an error), the client moves it to `client.toml.bad-<time>` and shows a message. It then starts with no saved servers. The client never writes over a settings file that it cannot read.
+  The client writes the file to a temporary file, flushes it to the disk, then renames it. If the file cannot be read at start (damaged, or edited by hand with an error), the client moves it to `client.toml.bad-<time>` and shows a message. It then starts with no saved servers, also when you start it with a server name. While this message shows, the client does not start again by itself after an update. The client never writes over a settings file that it cannot read.
 - **Full screen at login on Linux:** `~/.config/tapkvm/kiosk.env` and the user service `~/.config/systemd/user/tapkvm-client.service`.
 - **macOS LaunchAgent:** `~/Library/LaunchAgents/org.tapkvm.viewer-kiosk.plist`. This is the name of 1.0.14, kept so the client finds a Mac that was set up then.
 - **Windows start entry:** `TapKVMKiosk` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`.

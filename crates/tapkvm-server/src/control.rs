@@ -311,6 +311,9 @@ pub async fn execute(db: &Db, app: Option<&App>, c: Ctl) -> anyhow::Result<Value
             let u = user(db, &name)?;
             anyhow::ensure!(role == "admin" || role == "viewer", "role must be admin or viewer");
             anyhow::ensure!(db.set_role_keeping_a_manager(u.id, &role)?, "{LAST_MANAGER}");
+            if let Some(a) = app {
+                a.sessions.end_codes(u.id);
+            }
             audit("user.role", &format!("{name} -> {role}"));
             json!({ "username": name, "role": role })
         }

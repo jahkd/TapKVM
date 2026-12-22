@@ -328,17 +328,16 @@ pub async fn create_backup(db_snapshot: &str, dir: &str, kind: &str, keep: usize
     let tmp = Path::new(dir).join(format!(".{name}.part"));
     let fin = Path::new(dir).join(&name);
     // D108: the Linux accounts (names, sudo, public keys; never a password hash).
-    // Next to the database snapshot: a private run folder (tests: their own).
-    let mdir = Path::new(db_snapshot).parent().unwrap_or(Path::new(RUN_DIR)).join(format!("manifest-{:016x}", rand::random::<u64>()));
+    // In a folder only root can enter, never beside the snapshot: that is the
+    // server's run folder (1.1.7 re-audit).
+    let work = super::safe::WorkDir::new("backup")?;
+    let mdir = work.path();
     std::fs::create_dir_all(mdir.join("tapkvm-manifest"))?;
     std::fs::write(mdir.join("tapkvm-manifest/accounts.json"), serde_json::to_vec_pretty(&super::restore::accounts_now().await)?)?;
     // tar reads the copy made from the open file (1.1.7 audit), not the path the server named.
     let snap = mdir.join("snapshot.db");
-    if let Err(e) = copy_handed_over(snap_file, &snap) {
-        let _ = std::fs::remove_dir_all(&mdir);
-        return Err(e.into());
-    }
-    let mut args = backup_args(&snap.to_string_lossy(), "-", data_dir, Some(&mdir));
+    copy_handed_over(snap_file, &snap)?;
+    let mut args = backup_args(&snap.to_string_lossy(), "-", data_dir, Some(mdir));
     // D135: a TPM-sealed device key goes into the (encrypted) backup as a key
     // file, so a restore works on new hardware and seals it to that TPM.
     let mut warning = None;
@@ -371,7 +370,7 @@ pub async fn create_backup(db_snapshot: &str, dir: &str, kind: &str, keep: usize
         })
     })
     .await?;
-    let _ = std::fs::remove_dir_all(&mdir);
+    drop(work);
     if let Err(e) = res {
         let _ = std::fs::remove_file(&tmp);
         return Err(e);
@@ -467,6 +466,7 @@ pub async fn restore_from_list(dir: &str, name: &str, passphrase: Option<String>
     let mut f = open_nofollow(&p, name)?;
     let size = f.metadata()?.len();
     anyhow::ensure!(size <= MAX_RESTORE, "backup too large");
+    let _one = super::restore::claim(data_dir)?;
     let st = super::restore::make_staging(data_dir, size)?;
     let upload = st.join("upload");
     // From the handle opened above, never the path again; at most the size checked.
@@ -598,11 +598,8 @@ pub async fn upload_backup<R: AsyncBufRead + Unpin>(r: &mut R, size: u64, dir: &
     receive(r, size, &part).await?;
     let placed = (|| -> anyhow::Result<Value> {
         let mut f = std::io::BufReader::new(std::fs::File::open(&part)?);
-        let (h, _) = crate::backup_crypt::read_header(&mut f)?.ok_or_else(|| {
-            anyhow::anyhow!(
-                "not an encrypted TapKVM backup: only .tapkvmbak files can be added to the list (an older .tar.gz can still be restored with Restore from a file)"
-            )
-        })?;
+        let (h, _) = crate::backup_crypt::read_header(&mut f)?
+            .ok_or_else(|| anyhow::anyhow!("not an encrypted TapKVM backup: only .tapkvmbak files can be added to the list"))?;
         let name = uploaded_name(&h);
         anyhow::ensure!(parse_backup_name(&name).is_some(), "could not name this backup");
         let fin = Path::new(dir).join(&name);
@@ -623,8 +620,9 @@ pub async fn restore<R: AsyncBufRead + Unpin>(r: &mut R, size: u64, passphrase: 
         drain(r, size).await;
         anyhow::bail!("backup too large");
     }
-    let st = match super::restore::make_staging(data_dir, size) {
-        Ok(st) => st,
+    let made = super::restore::claim(data_dir).and_then(|c| Ok((c, super::restore::make_staging(data_dir, size)?)));
+    let (_one, st) = match made {
+        Ok(v) => v,
         Err(e) => {
             drain(r, size).await;
             return Err(e);
@@ -638,8 +636,8 @@ pub async fn restore<R: AsyncBufRead + Unpin>(r: &mut R, size: u64, passphrase: 
 // ============================================================== diagnostics
 
 pub async fn diagnostics<W: AsyncWrite + Unpin>(extra: Option<&str>, video_dev: &str, w: &mut W) -> std::io::Result<()> {
-    let dir = Path::new(RUN_DIR).join(format!("diag-{}", crate::db::unix_now()));
-    let _ = std::fs::create_dir_all(&dir);
+    let work = super::safe::WorkDir::new("diag")?;
+    let dir = work.path();
     for (f, c) in diagnostic_commands(crate::board::current(), video_dev) {
         let out = Command::new("sh").args(["-c", &format!("({c}) 2>&1")]).output().await;
         let _ = std::fs::write(dir.join(f), out.map(|o| o.stdout).unwrap_or_default());
@@ -655,9 +653,7 @@ pub async fn diagnostics<W: AsyncWrite + Unpin>(extra: Option<&str>, video_dev: 
     }
     let name = format!("tapkvm-diagnostics-{}-{}.tar.gz", crate::config::hostname(), crate::db::unix_now());
     let d = dir.to_string_lossy().into_owned();
-    let r = stream_cmd(w, json!({ "name": name, "size": null }), "tar", &["-C", &d, "-czf", "-", "."]).await;
-    let _ = std::fs::remove_dir_all(&dir);
-    r
+    stream_cmd(w, json!({ "name": name, "size": null }), "tar", &["-C", &d, "-czf", "-", "."]).await
 }
 
 /// A path that may appear in a shell line: absolute and plain characters only.
@@ -1019,6 +1015,32 @@ mod list_tests {
         assert!(open_nofollow(&out.join(link), link).unwrap_err().to_string().contains("Was it replaced by a link?"));
         assert!(open_nofollow(&out, "folder").unwrap_err().to_string().contains("not a regular file"));
         assert!(open_nofollow(&out.join(&name), &name).is_ok());
+    }
+
+    /// Re-audit: root's work files for a backup are never in the server's run
+    /// folder, where the server can rename or replace them while tar reads.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_backup_never_puts_root_files_in_the_server_run_folder() {
+        use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+        let stop = std::sync::Arc::new(AtomicBool::new(false));
+        let s2 = stop.clone();
+        let watch = std::thread::spawn(move || {
+            let mut seen = vec![];
+            while !s2.load(Relaxed) && seen.is_empty() {
+                for e in std::fs::read_dir(crate::app::runtime_dir()).into_iter().flatten().flatten() {
+                    let n = e.file_name().to_string_lossy().into_owned();
+                    if n.starts_with("manifest-") {
+                        seen.push(n);
+                    }
+                }
+            }
+            seen
+        });
+        for i in 0..3 {
+            one_backup(&format!("work-{i}")).await;
+        }
+        stop.store(true, Relaxed);
+        assert_eq!(watch.join().unwrap(), Vec::<String>::new(), "root's work folder was in the server's run folder");
     }
 
     #[tokio::test]

@@ -48,6 +48,8 @@ pub enum Pending {
     Do(Action),
     /// Forget the server at this address.
     Forget(String),
+    /// Install the program that this box offers (its release signature is not checked).
+    InstallFromBox(Box<(crate::config::ServerEntry, crate::update::UpdateInfo)>),
 }
 
 /// What a dialog asks the app to do when it closes.
@@ -165,6 +167,7 @@ impl TapKvmApp {
                 self.cfg.remove(&address);
                 self.save_cfg();
             }
+            Outcome::Run(Pending::InstallFromBox(o)) => self.start_install(super::UpdateOffer::Box(o.0, o.1), true, ctx),
             Outcome::Type(text) => self.kvm_send(tapkvm_proto::Control::KvmText { text }),
             Outcome::SavePreferences(prefs, device, default) => {
                 self.cfg.app = prefs.sanitized();
@@ -308,6 +311,9 @@ impl TapKvmApp {
         ui.heading("Preferences");
         ui.weak("For this app on this computer. Each server has its own settings too (File → Server settings).");
         let mut kiosk: Option<bool> = None;
+        // Large text in a small window: the settings scroll, the buttons stay.
+        let room = (ui.ctx().content_rect().height() - 130.0).max(120.0);
+        egui::ScrollArea::vertical().max_height(room).min_scrolled_height(room).show(ui, |ui| {
         heading(ui, "Appearance");
         egui::Grid::new("pref-look").num_columns(2).spacing([16.0, 6.0]).show(ui, |ui| {
             ui.label("Theme");
@@ -383,11 +389,11 @@ impl TapKvmApp {
             ui.checkbox(&mut draft.check_updates, "After connecting, ask the box for a newer version of this app");
             ui.end_row();
             ui.label("");
-            ui.checkbox(&mut draft.update_from_github, "If the box has none, ask GitHub (the release's signature is checked)");
+            ui.checkbox(&mut draft.update_from_github, "Ask GitHub for a newer version (the client checks the signature of the release)");
             ui.end_row();
             ui.label("");
             ui.checkbox(&mut draft.install_updates, "Install updates automatically")
-                .on_hover_text("A new version is installed when the client finds one. A package or a Mac disk image is downloaded and checked, and the client shows the last step.");
+                .on_hover_text("The client installs a new version when it finds one on GitHub. It never installs the program of a box by itself. A package or a Mac disk image is downloaded and checked, and the client shows the last step.");
             ui.end_row();
             ui.label("GitHub repository");
             ui.vertical(|ui| {
@@ -412,8 +418,15 @@ impl TapKvmApp {
             });
             ui.end_row();
         });
+        });
         if let Some(on) = kiosk {
-            let server = default.clone().or_else(|| (self.cfg.servers.len() == 1).then(|| self.cfg.servers[0].name.clone()));
+            // The address: a name can have a space, and a rename does not change the address.
+            let server = match &default {
+                Some(d) => self.cfg.servers.iter().find(|s| &s.name == d),
+                None => self.cfg.servers.first().filter(|_| self.cfg.servers.len() == 1),
+            };
+            // The launcher takes no IPv6 address: then the name.
+            let server = server.map(|s| Some(s.host_port()).filter(|a| crate::kiosk::valid_server(a)).unwrap_or(s.name.clone()));
             return Outcome::Kiosk(on, server, Dialog::Preferences { draft, device, default });
         }
         match buttons(ui, "Save", Some("Cancel")) {
@@ -536,7 +549,7 @@ impl TapKvmApp {
                 let mut off = false;
                 ui.add_enabled(false, egui::Checkbox::new(&mut off, "Play this server's sound"))
                     .on_disabled_hover_text("The box sends no sound: HDMI sound is off on it, or not connected");
-                ui.weak("The box sends no sound right now (Settings → Audio on the box, or the HDMI sound wires).");
+                ui.weak("The box sends no sound right now (Settings → Video & audio on the box, or the HDMI sound wires).");
             } else {
                 ui.checkbox(&mut draft.audio, "Play this server's sound");
             }
@@ -618,5 +631,113 @@ impl TapKvmApp {
             _ => ui.data_mut(|d| d.remove::<bool>(remove_id)),
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{fixtures, ui_tests};
+    use super::*;
+
+    fn collect(shape: &egui::Shape, out: &mut Vec<(String, egui::Rect)>) {
+        match shape {
+            egui::Shape::Text(t) => out.push((t.galley.text().to_string(), t.galley.rect.translate(t.pos.to_vec2()))),
+            egui::Shape::Vec(v) => v.iter().for_each(|s| collect(s, out)),
+            _ => {}
+        }
+    }
+
+    /// Draw one frame of `size`: each painted text and where it is.
+    fn frame(
+        ctx: &egui::Context,
+        size: egui::Vec2,
+        events: Vec<egui::Event>,
+        draw: impl FnMut(&mut egui::Ui),
+    ) -> Vec<(String, egui::Rect)> {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+            focused: true,
+            events,
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, draw);
+        out.textures_delta.clear();
+        let mut texts = vec![];
+        out.shapes.iter().for_each(|c| collect(&c.shape, &mut texts));
+        texts
+    }
+
+    fn place(texts: &[(String, egui::Rect)], label: &str) -> egui::Rect {
+        texts.iter().find(|(t, _)| t == label).unwrap_or_else(|| panic!("{label:?} is not painted: {texts:?}")).1
+    }
+
+    /// Full screen at login gets the address: a name can hold a space, and can change.
+    /// (The answer is read here, because the window would change this computer.)
+    #[test]
+    fn full_screen_at_login_gets_the_address_of_the_box() {
+        ui_tests::lock_settings();
+        let mut a = fixtures::listing();
+        let size = egui::vec2(1280.0, 760.0);
+        let ask = |a: &TapKvmApp, label: &str, default: Option<&str>| {
+            let ctx = egui::Context::default();
+            let mut got = None;
+            let mut at = egui::Pos2::ZERO;
+            for i in 0..5 {
+                let click = |pressed| egui::Event::PointerButton {
+                    pos: at,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: Default::default(),
+                };
+                let events = match i {
+                    3 => vec![egui::Event::PointerMoved(at), click(true)],
+                    4 => vec![click(false)],
+                    _ => vec![],
+                };
+                let texts = frame(&ctx, size, events, |ui| {
+                    if let Outcome::Kiosk(on, server, _) =
+                        a.preferences_ui(ui, a.cfg.app.clone(), String::new(), default.map(str::to_string))
+                    {
+                        got = Some((on, server));
+                    }
+                });
+                at = place(&texts, label).center();
+            }
+            got.unwrap_or_else(|| panic!("{label} gave no answer"))
+        };
+        for (label, on) in [("Turn on", true), ("Turn off", false)] {
+            let (o, server) = ask(&a, label, Some("Rack DVR"));
+            assert_eq!((o, server.as_deref()), (on, Some("10.0.0.5:443")));
+            assert!(crate::kiosk::valid_server(&server.unwrap()));
+        }
+        assert_eq!(ask(&a, "Turn off", None), (false, None), "two boxes and no default");
+        a.cfg.servers.truncate(1);
+        assert_eq!(ask(&a, "Turn on", None), (true, Some("10.0.0.5:443".into())), "the only box");
+        // An address that the launcher refuses: the name, if that one is good.
+        a.cfg.servers[0].name = "rack".into();
+        a.cfg.servers[0].address = "[fd00::5]:443".into();
+        assert_eq!(ask(&a, "Turn on", None), (true, Some("rack".into())), "an IPv6 address");
+        a.cfg.servers[0].address = "https://10.0.0.5".into();
+        assert_eq!(ask(&a, "Turn on", None), (true, Some("10.0.0.5:443".into())), "typed as a link");
+    }
+
+    /// The window as it opens (1280×760) at 150 % text size, and a 1080p screen at 200 %.
+    #[test]
+    fn preferences_fit_the_window_with_large_text() {
+        ui_tests::lock_settings();
+        for size in [egui::vec2(1280.0, 760.0) / 1.5, egui::vec2(1920.0, 1010.0) / 2.0, egui::vec2(1280.0, 760.0)] {
+            let mut a = fixtures::listing();
+            a.dialog = Some(Dialog::Preferences { draft: a.cfg.app.clone(), device: "desk".into(), default: None });
+            let ctx = egui::Context::default();
+            let mut texts = vec![];
+            for _ in 0..4 {
+                texts = frame(&ctx, size, vec![], |ui| a.dialogs_ui(ui.ctx()));
+            }
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+            for label in ["Preferences", "Save", "Cancel"] {
+                let r = place(&texts, label);
+                assert!(screen.contains_rect(r), "{label} at {r:?} in {size:?}");
+            }
+        }
     }
 }

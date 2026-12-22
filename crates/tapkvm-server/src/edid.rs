@@ -34,7 +34,7 @@ pub enum EdidProfile {
     P1080p24,
     P720p60,
     P720p50,
-    /// The default since D58: least work for a Pi Zero (under half the pixels of 1080p30).
+    /// Least work for a Pi Zero (under half the pixels of 1080p30).
     P720p30,
     // D133: computer and DVR modes as the preferred one, at 60 Hz (VESA DMT /
     // CVT reduced-blanking timings), each within what the TC358743 captures.
@@ -101,7 +101,7 @@ impl EdidProfile {
             Self::P1080p24 => "1080p 24 Hz / 23.976 Hz · 16:9 (films, falls back to 720p60)",
             Self::P720p60 => "720p 60 Hz · 16:9 (smoothest motion, menus, mouse)",
             Self::P720p50 => "720p 50 Hz · 16:9 (smooth, PAL regions)",
-            Self::P720p30 => "720p 30 Hz · 16:9 (default: lightest load, falls back to 720p60)",
+            Self::P720p30 => "720p 30 Hz · 16:9 (lightest load, falls back to 720p60)",
             Self::P1600x900p60 => "1600×900 60 Hz · 16:9 (computers, streamed at 30 fps)",
             Self::P1440x900p60 => "1440×900 60 Hz · 16:10 (laptops and monitors, streamed at 30 fps)",
             Self::P1280x1024p60 => "1280×1024 60 Hz · 5:4 (DVRs and older monitors, streamed at 30 fps)",

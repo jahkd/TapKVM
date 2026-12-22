@@ -7,8 +7,7 @@
 # Reads one name per line: X.Y.Z or vX.Y.Z; anything else (a snapshot, a
 # release candidate) is not a release and is left out. Prints the version
 # without the v, or nothing when no release is older: then there is nothing
-# to upgrade from (main between a release and the next version bump, D149
-# keeps only the newest release).
+# to upgrade from (main between a release and the next version bump).
 set -euo pipefail
 V=${1:?usage: prev-release.sh VERSION < versions}
 sed -n 's/^v\{0,1\}\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)$/\1/p' \

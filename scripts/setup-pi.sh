@@ -5,9 +5,9 @@
 # =============================================================================
 # TapKVM: installer for Raspberry Pi and other boards  docs/SETUP.md (read first)
 # =============================================================================
-# Turns a fresh Linux install into an TapKVM HDMI streaming box: Raspberry Pi OS
+# Turns a fresh Linux install into a TapKVM HDMI streaming box: Raspberry Pi OS
 # Lite (Bookworm or newer), and on other boards and PCs (Radxa, Orange Pi,
-# Rockchip, Jetson, i.MX, RISC-V, x86-64) Debian, Ubuntu, Armbian, DietPi,
+# Rockchip, Jetson, i.MX, RISC-V, x86-64) Debian, Ubuntu, Armbian,
 # Fedora, Rocky Linux, AlmaLinux or Arch (distros/). Architectures: armv6l, armv7l, aarch64, riscv64, x86_64.
 # Must run as root. Safe to run again (idempotent): it only adds what is
 # missing and backs up every system file it changes. `scripts/setup.sh` is the
@@ -69,7 +69,7 @@
 set -euo pipefail
 
 # Setup hotspot password (D11, D141): from the environment or a file; else a
-# random one per device. Change it later in the web GUI (Settings → Setup hotspot).
+# random one per device. Change it later in the web GUI (Settings → Network → Setup hotspot).
 HOTSPOT_PASSWORD="${HOTSPOT_PASSWORD:-}"
 if [ -n "${HOTSPOT_PASSWORD_FILE:-}" ]; then
   [ -r "$HOTSPOT_PASSWORD_FILE" ] || { echo "HOTSPOT_PASSWORD_FILE $HOTSPOT_PASSWORD_FILE is not readable" >&2; exit 1; }

@@ -360,7 +360,9 @@
   const { codeOf } = tapkvmKeys;
   function keys(e) {
     const hidden = document.querySelector('[data-page="preview"]').classList.contains("hidden");
-    if (!shouldForwardKey(kvm, hidden, e.target?.tagName)) return;
+    // A key that was down before the dialog opened still goes up on the source.
+    const dialog = document.querySelector("dialog[open]") && !held.has(codeOf(e));
+    if (!shouldForwardKey(kvm, hidden, e.target?.tagName, dialog)) return;
     e.preventDefault();
     if (e.type === "keydown" && e.repeat) return;
     const down = e.type === "keydown";

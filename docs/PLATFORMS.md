@@ -15,6 +15,9 @@ production, `dist/dev/bin/` for development builds, see
 | RISC-V boards | any Linux | `linux-riscv64` | `tapkvm-server_<v>_riscv64.deb`, `…-riscv64gc-unknown-linux-musl.tapkvmpkg` |
 | PC or server | Linux x86-64 | `linux-x86_64` | `tapkvm-server_<v>_amd64.deb`, `…-x86_64-unknown-linux-musl.tapkvmpkg` |
 
+For Fedora and Enterprise Linux, the release also has the server as
+`tapkvm-server-<v>-1.<arch>.rpm` (`x86_64`, `aarch64`, `armv7hl`, `riscv64`).
+
 The server is released for Linux only (D143). Pi Zero W, Pi 1 and RISC-V
 boards get the server only: there is no client for them (D144).
 
@@ -38,24 +41,27 @@ plain container:
   package removed
 - the upgrade from the previous release with settings and data kept (.deb and
   .rpm)
-- the installer's OS detection and package step.
+- the installer's OS detection and package step
+- the whole installer with systemd running: both services active, the admin page
+  answers, and an update package installs
+  (`scripts/test-systemd-install.sh`).
 
-A full install with services running is tested on a Raspberry Pi with Raspberry Pi OS only.
+Wi-Fi, video capture and the USB keyboard/mouse are tested on real hardware only.
 
 | Distribution | Container image | Package | Tested in CI |
 |---|---|---|---|
-| Raspberry Pi OS (32- and 64-bit) | — | `.deb`, update package | no: on a real Pi Zero W and Pi 3B before each release |
-| Debian 13 | `debian:13` | `.deb` | unit tests, package, upgrade, installer |
-| Debian 12 | `debian:12` | `.deb` | unit tests, package, upgrade, installer |
-| Ubuntu 26.04 | `ubuntu:26.04` | `.deb` | unit tests, package, upgrade, installer |
-| Ubuntu 24.04 | `ubuntu:24.04` | `.deb` | unit tests, package, upgrade, installer |
-| Fedora 44 | `fedora:44` | `.rpm` | unit tests, package, upgrade, installer |
-| Rocky Linux 9 | `rockylinux:9` | `.rpm` | unit tests, package, upgrade, installer |
-| AlmaLinux 9 | `almalinux:9` | `.rpm` | unit tests, package, upgrade, installer |
-| AlmaLinux 10 | `almalinux:10` | `.rpm` | unit tests, package, upgrade, installer |
-| Arch Linux | `archlinux:latest` | update package (`.tapkvmpkg`) and client tarball | unit tests, package (unpacked as on a device), installer |
+| Raspberry Pi OS (32- and 64-bit) | — | `.deb`, update package | no: on a real Pi Zero W (32-bit) before each release |
+| Debian 13 | `debian:13` | `.deb` | unit tests, package, upgrade, installer, services |
+| Debian 12 | `debian:12` | `.deb` | unit tests, package, upgrade, installer, services |
+| Ubuntu 26.04 | `ubuntu:26.04` | `.deb` | unit tests, package, upgrade, installer, services |
+| Ubuntu 24.04 | `ubuntu:24.04` | `.deb` | unit tests, package, upgrade, installer, services |
+| Fedora 44 | `fedora:44` | `.rpm` | unit tests, package, upgrade, installer, services |
+| Rocky Linux 9 | `rockylinux:9` | `.rpm` | unit tests, package, upgrade, installer, services |
+| AlmaLinux 9 | `almalinux:9` | `.rpm` | unit tests, package, upgrade, installer, services |
+| AlmaLinux 10 | `almalinux:10` | `.rpm` | unit tests, package, upgrade, installer, services |
+| Arch Linux | `archlinux:latest` | update package (`.tapkvmpkg`) and client tarball | unit tests, package (unpacked as on a device), installer, services |
 | Armbian, other Debian or Ubuntu derivatives | — | `.deb` | no (detected through `ID_LIKE`) |
-| Alpine, DietPi | `alpine:3.21` | — | refused by the installer, which says why (checked in CI) |
+| Alpine, DietPi, openSUSE | `alpine:3.21` | — | no: refused by the installer, which says why (`scripts/test-installer.sh` without arguments checks Alpine) |
 
 ## The client (a window)
 
@@ -95,10 +101,11 @@ package also installs `tapkvm-viewer` (the name up to 1.0.14) as a link to it.
 - The HDMI capture board plugs into the camera connector, which has two lanes
   on every Pi except the Compute Modules and the Pi 5. Thus the board can take
   in the same video as on a Pi Zero. This is up to 1920×1080 at 50 Hz, and
-  1280×1024 or smaller at 60 Hz, never 1080p at 60 Hz.
+  1600×900 or smaller at 60 Hz, never 1080p at 60 Hz. At 1080p, the box asks
+  the source for at most 30 Hz. The fastest mode tested is 1280×1024 at 60 Hz.
 - The faster processor mostly helps the admin page, Remote Desktop and VNC
   still pictures, and several people watching at once.
 - A Pi 3B and 3B+ cannot act as a USB keyboard and mouse: their USB ports
   only work as hosts. Remote control there needs a serial adapter
-  (Settings → Remote control). The Zero, Zero 2 W, and the Pi 4 and 5 through
-  their USB-C port, can do it themselves.
+  (Settings → Remote control). A Pi 5 also needs the adapter. The Zero W, the
+  Zero 2 W, and the Pi 4 through its USB-C port, can do it themselves.

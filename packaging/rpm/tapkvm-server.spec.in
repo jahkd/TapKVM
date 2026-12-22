@@ -40,11 +40,13 @@ if [ "$1" -eq 1 ] && [ ! -f /etc/tapkvm/config.toml ]; then
   echo "      sudo /usr/share/tapkvm/setup-pi.sh"
   echo
 else
-  # Upgrade of a configured box (D134): new signing keys, refreshed unit copies.
-  if [ -d /etc/tapkvm/update-keys ]; then
-    for k in /usr/share/tapkvm/deploy/update-keys/*.pub; do
-      if [ -f "$k" ]; then install -m 0644 "$k" "/etc/tapkvm/update-keys/$(basename "$k")"; fi
-    done
+  # Upgrade of a configured box (D134): exactly the shipped signing keys (as
+  # with the installer), refreshed unit copies.
+  if [ -d /etc/tapkvm/update-keys ] && [ -f /usr/share/tapkvm/scripts/install/update-keys.sh ]; then
+    info() { echo "tapkvm-server: $*"; }
+    warn() { echo "tapkvm-server: warning: $*" >&2; }
+    . /usr/share/tapkvm/scripts/install/update-keys.sh
+    install_update_keys /usr/share/tapkvm/deploy/update-keys /etc/tapkvm/update-keys
   fi
   # D140: the service can open the TPM.
   if [ -f /usr/share/tapkvm/scripts/lib/tpm-access.sh ]; then sh /usr/share/tapkvm/scripts/lib/tpm-access.sh /usr/share/tapkvm || :; fi

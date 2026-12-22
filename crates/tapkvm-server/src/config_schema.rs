@@ -184,7 +184,7 @@ pub const SCHEMA: &[Key] = &[
     k("ha.mqtt_user", text("ha"), "", "MQTT user name"),
     Key { secret: true, ..k("ha.mqtt_password", text("ha"), "", "MQTT password") },
     k("ha.mqtt_prefix", text("ha"), "homeassistant", "Home Assistant discovery prefix"),
-    sec("ha.allow_control", B, "0", "let Home Assistant switch recording and rescan the input"),
+    sec("ha.allow_control", B, "0", "let Home Assistant switch recording, rescan the input, wake the source and press its power button"),
     // Lists kept as JSON (G13): reachable with `admin config`, part of `config export`.
     sec(
         "firewall.rules",
@@ -261,6 +261,8 @@ pub const SCHEMA: &[Key] = &[
 
 /// Settings kept by TapKVM itself: shown read-only, never set from the CLI.
 pub const INTERNAL: &[(&str, &str)] = &[
+    ("audit.anchor", "where the audit chain starts after old entries were deleted"),
+    ("audit.anchor_ts", "time of the newest audit entry deleted by age"),
     ("lynis.accepted", "Lynis findings accepted as known risks, with the reason"),
     ("video.edid_learned", "720p rate the last HDMI source locked on"),
     ("video.edid_fallback", "automatic 1080p25 fallback memory (reset: set video.edid_profile)"),

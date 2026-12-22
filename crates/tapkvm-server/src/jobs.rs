@@ -452,7 +452,10 @@ pub async fn run(app: &Arc<App>, id: &str, by: &str) -> Result<String, String> {
         return Err("already running".into());
     }
     let claimed = Claimed(j.id);
-    note_start(j.id);
+    // A backup notes its own start, and only when it succeeds: a failed one is tried again.
+    if j.id != "backup" {
+        note_start(j.id);
+    }
     let t = Instant::now();
     let r = match j.id {
         "packages" => packages(app).await,
@@ -643,6 +646,29 @@ pub async fn scheduler(app: Arc<App>) {
     }
 }
 
+/// What a restart of the device would cut off now (1.1.7 re-audit). The job
+/// that starts an update or a Lynis scan ends at once, and the scheduled
+/// backup is not a job of this list, so [`any_running`] does not see them. The
+/// root helper knows the first two. Only the scheduled restart asks: a person
+/// who restarts the device decides for themselves.
+pub(crate) async fn restart_waits_for(app: &App) -> Option<String> {
+    if let Some((kind, _)) = crate::monitor::backup_running() {
+        return Some(format!("a {kind} backup is being made"));
+    }
+    if !app.netd.enabled() {
+        return None;
+    }
+    let v = match app.netd.request(&crate::netctl::NetdRequest::UpdateStatus).await {
+        Ok(r) if r.ok => r.data,
+        Ok(r) => return Some(format!("the system helper did not answer ({})", r.error.unwrap_or_default())),
+        Err(e) => return Some(format!("the system helper did not answer ({e})")),
+    };
+    if v["busy"] == true {
+        return Some("an update is running".into());
+    }
+    v["work"].as_array().and_then(|w| w.first()).map(|w| format!("the system helper is busy ({})", w.as_str().unwrap_or("a fix")))
+}
+
 /// One look of the scheduler at `now`: each due job starts in its own task
 /// (1.1.7 audit), so a long job (a package check, an update) never delays
 /// another due job. The claim in [`run`] stops a second copy of a job that
@@ -672,7 +698,11 @@ where
                 continue;
             }
             if reboot_due_at(&e, last, now, local_hour(now), trusted, since_start(j.id)) && started.is_empty() && !any_running() {
-                started.push(tokio::spawn(start(j.id)));
+                match restart_waits_for(app).await {
+                    // Not a failed run: the next minute looks again.
+                    Some(what) => tracing::info!("{} waits: {what}", j.id),
+                    None => started.push(tokio::spawn(start(j.id))),
+                }
             }
             continue;
         }
@@ -972,6 +1002,81 @@ mod clock_jumps {
                 }
             }
         }
+    }
+
+    /// A time in the quiet hours here, at least a day after `T0`.
+    fn quiet_now() -> i64 {
+        (0..48).map(|h| T0 + 2 * DAY + h * HOUR).find(|t| quiet_hour(crate::jobs::local_hour(*t))).unwrap()
+    }
+
+    /// Re-audit: a scheduled restart waits while the root helper still installs
+    /// an update or runs a Lynis scan, long after the job that started it ended.
+    #[tokio::test]
+    async fn a_scheduled_restart_waits_for_the_work_of_the_helper() {
+        use crate::jobs::tick;
+        use std::sync::{Arc, Mutex};
+        for busy in [serde_json::json!({ "busy": true }), serde_json::json!({ "busy": false, "work": ["lynis_scan"] })] {
+            let answer = busy.clone();
+            let n = crate::tests::FakeNetd::start("reboot-wait", move |r| {
+                crate::netctl::NetdResponse::ok(if r["cmd"] == "update_status" { answer.clone() } else { serde_json::json!({}) })
+            });
+            let (app, _rx, _d) = crate::tests::test_app_netd("reboot-wait", &n);
+            let now = quiet_now();
+            app.db.set_setting("job.reboot_daily.every", "daily").unwrap();
+            // Only the restart is due.
+            for j in crate::jobs::JOBS {
+                let last = if j.id == "reboot_daily" { now - DAY } else { now };
+                app.db.set_setting(&format!("job.{}.last", j.id), &last.to_string()).unwrap();
+            }
+            // Other tests' jobs share the list of running jobs: look a few times.
+            for _ in 0..20 {
+                let started: Arc<Mutex<Vec<&'static str>>> = Arc::default();
+                let s = started.clone();
+                for h in tick(&app, now, true, move |id| {
+                    let s = s.clone();
+                    async move { s.lock().unwrap().push(id) }
+                })
+                .await
+                {
+                    h.await.unwrap();
+                }
+                assert!(!started.lock().unwrap().contains(&"reboot_daily"), "restarted during {busy}");
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+            assert!(crate::jobs::restart_waits_for(&app).await.is_some());
+            assert_eq!(
+                app.db.setting(&format!("job.{}.last", "reboot_daily")).unwrap().unwrap(),
+                (now - DAY).to_string(),
+                "waiting is no run"
+            );
+        }
+        // Idle: the restart starts (other tests' backups and jobs may delay it).
+        let n = crate::tests::FakeNetd::start("reboot-idle", |_| {
+            crate::netctl::NetdResponse::ok(serde_json::json!({ "busy": false, "work": [] }))
+        });
+        let (app, _rx, _d) = crate::tests::test_app_netd("reboot-idle", &n);
+        let now = quiet_now();
+        app.db.set_setting("job.reboot_daily.every", "daily").unwrap();
+        for j in crate::jobs::JOBS {
+            let last = if j.id == "reboot_daily" { now - DAY } else { now };
+            app.db.set_setting(&format!("job.{}.last", j.id), &last.to_string()).unwrap();
+        }
+        let mut ran = false;
+        for _ in 0..2000 {
+            for h in tick(&app, now, true, |_| async {}).await {
+                h.await.unwrap();
+                ran = true;
+            }
+            if ran {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        assert!(ran, "nothing runs: the restart starts");
+        // A helper that refuses to answer: wait, it may be at work.
+        let n = crate::tests::FakeNetd::start("reboot-mute", |_| crate::netctl::NetdResponse::err("no"));
+        let (app, _rx, _d) = crate::tests::test_app_netd("reboot-mute", &n);
+        assert!(crate::jobs::restart_waits_for(&app).await.is_some());
     }
 
     /// 1.1.7 audit: a slow job (a package check on a Pi Zero W) does not

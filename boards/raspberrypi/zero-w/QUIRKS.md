@@ -19,7 +19,9 @@ The reference board (with a C790 / TC358743 HDMI-to-CSI bridge).
 - **Power:** the two micro-USB ports share 5 V. If only the data port of a hub
   supplies power, the voltage can drop when Wi-Fi transmits.
   `vcgencmd get_throttled` shows these drops.
-- **CSI:** 2 lanes: 1080p30 or 720p60 at most from the TC358743.
+- **CSI:** 2 lanes: 1080p60 does not fit. The box asks the source for 1080p at
+  30 Hz at most, or for 60 Hz up to 1600×900. The fastest mode tested is
+  1280×1024 at 60 Hz.
 - **Swap/logs:** Raspberry Pi OS Trixie includes `rpi-swap` (zram). The
   installer does not change it.
 - **CPU load and heat (D133):** at 6 Mbit/s the board ran at about 75 % CPU and

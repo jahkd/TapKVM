@@ -23,6 +23,8 @@ use tokio::sync::{Notify, broadcast};
 pub struct Media {
     pub kind: MediaKind,
     pub keyframe: bool,
+    /// When it was published ([`Hub::pts_us`]).
+    pub pts_us: u64,
     pub msg: Bytes,
 }
 
@@ -99,6 +101,11 @@ struct Inner {
     status: StreamStatus,
 }
 
+/// How long a disconnect on the unencrypted link waits for the app's next TLS stream.
+const KICK_REPEAT: Duration = Duration::from_secs(10);
+/// At most this many of them at once.
+const KICKS_KEPT: usize = 64;
+
 pub struct Hub {
     tx: broadcast::Sender<Arc<Media>>,
     ctl: broadcast::Sender<Control>,
@@ -113,6 +120,9 @@ pub struct Hub {
     /// Optional simulated uplink limit (testing congestion handling).
     pub throttle: Option<Arc<TokenBucket>>,
     last_sample: Mutex<(Instant, u64)>,
+    /// App sign-ins (token hash) disconnected on the unencrypted link, and when
+    /// ([`Hub::remember_kick`]). In RAM only.
+    kicked_plain: Mutex<HashMap<String, Instant>>,
     total_sent: AtomicU64,
     /// Video frames published (for fps measurement by the input supervisor).
     pub frames: AtomicU64,
@@ -150,6 +160,7 @@ impl Hub {
             membership: Notify::new(),
             throttle: throttle_kbps.map(|k| Arc::new(TokenBucket::new(k as u64 * 1000 / 8))),
             last_sample: Mutex::new((Instant::now(), 0)),
+            kicked_plain: Default::default(),
             total_sent: AtomicU64::new(0),
             frames: AtomicU64::new(0),
             video_bytes: AtomicU64::new(0),
@@ -173,7 +184,7 @@ impl Hub {
             f |= flags::DISCONTINUITY;
         }
         let h = FrameHeader { kind: MediaKind::Video, flags: f, generation, pts_us: self.pts_us() };
-        let m = Arc::new(Media { kind: MediaKind::Video, keyframe, msg: Bytes::from(h.encode(data)) });
+        let m = Arc::new(Media { kind: MediaKind::Video, keyframe, pts_us: h.pts_us, msg: Bytes::from(h.encode(data)) });
         self.frames.fetch_add(1, Ordering::Relaxed);
         let mut inner = self.inner.lock().unwrap();
         if keyframe {
@@ -188,7 +199,7 @@ impl Hub {
 
     pub fn publish_audio(&self, packet: &[u8], generation: u16) {
         let h = FrameHeader { kind: MediaKind::Audio, flags: 0, generation, pts_us: self.pts_us() };
-        let m = Arc::new(Media { kind: MediaKind::Audio, keyframe: false, msg: Bytes::from(h.encode(packet)) });
+        let m = Arc::new(Media { kind: MediaKind::Audio, keyframe: false, pts_us: h.pts_us, msg: Bytes::from(h.encode(packet)) });
         let _g = self.inner.lock().unwrap();
         let _ = self.tx.send(m);
     }
@@ -422,6 +433,25 @@ impl Hub {
             }
             None => false,
         }
+    }
+
+    /// An app was disconnected on the unencrypted link (D62). Anyone on the network can
+    /// forge that message, so the client asks again over TLS, and that stream repeats it
+    /// ([`Hub::take_kick`]). `sign_in`: the token hash of the app's device sign-in.
+    pub fn remember_kick(&self, sign_in: &str, now: Instant) {
+        let mut m = self.kicked_plain.lock().unwrap();
+        m.retain(|_, t| now.saturating_duration_since(*t) < KICK_REPEAT);
+        if m.len() >= KICKS_KEPT
+            && let Some(oldest) = m.iter().min_by_key(|(_, t)| **t).map(|(k, _)| k.clone())
+        {
+            m.remove(&oldest);
+        }
+        m.insert(sign_in.to_string(), now);
+    }
+
+    /// Was this sign-in disconnected on the unencrypted link a moment ago? True once.
+    pub fn take_kick(&self, sign_in: &str, now: Instant) -> bool {
+        self.kicked_plain.lock().unwrap().remove(sign_in).is_some_and(|t| now.saturating_duration_since(t) < KICK_REPEAT)
     }
 
     /// Kick every viewer of a device / user (after revoke or disable).
@@ -665,6 +695,25 @@ mod more_tests {
         tb.acquire(100).await;
         assert!(t.elapsed() >= Duration::from_millis(80), "{:?}", t.elapsed());
         assert!(Hub::new(None).throttle.is_none());
+    }
+
+    /// A kick on the unencrypted link is kept for one answer, for 10 s, and not without
+    /// a limit on their number.
+    #[test]
+    fn a_kick_to_repeat_is_used_once_ends_and_is_bounded() {
+        let hub = Hub::new(None);
+        let t = Instant::now();
+        hub.remember_kick("tv", t);
+        assert!(!hub.take_kick("pc", t));
+        assert!(hub.take_kick("tv", t + Duration::from_secs(9)));
+        assert!(!hub.take_kick("tv", t + Duration::from_secs(9)), "once");
+        hub.remember_kick("tv", t);
+        assert!(!hub.take_kick("tv", t + KICK_REPEAT), "too late");
+        for i in 0..KICKS_KEPT as u64 + 5 {
+            hub.remember_kick(&format!("d{i}"), t + Duration::from_millis(i));
+        }
+        assert_eq!(hub.kicked_plain.lock().unwrap().len(), KICKS_KEPT);
+        assert!(!hub.take_kick("d0", t) && hub.take_kick(&format!("d{}", KICKS_KEPT + 4), t + Duration::from_secs(1)), "the newest stay");
     }
 
     /// Kicks by predicate, and the sound format in the config message.

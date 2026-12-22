@@ -311,8 +311,10 @@ impl Engine {
             st.bytes as f64 / 1e6,
             st.first_frame_ms.map_or("–".into(), |v| v.to_string())
         );
+        // Only while connected: after a lost connection the input is an old answer.
+        let state = if st.state == "Connected" && st.input == "lost" { "No HDMI signal" } else { &st.state };
         json!({
-            "state": st.state,
+            "state": state,
             "route": st.route,
             "control": st.you,
             "keyboard": st.kvm_available,
@@ -385,8 +387,24 @@ impl Engine {
 /// the certificate it presented (any certificate is accepted this once).
 fn first_contact(address: &str) -> Result<(String, u32, String, String), String> {
     live::block_on(async {
-        let (c, seen) = live::https(None)?;
-        let host = live::host_port(address);
+        use tapkvm_reach::first_contact::{Refused, check};
+        // Only private addresses, and only the ones checked here: on the internet, another
+        // computer can answer with its own certificate and then get the password (D176).
+        let at = check(&live::host_port(address)).await.map_err(|e| match e {
+            Refused::Public(h) => format!(
+                "\"{h}\" is an address on the internet. The app does not make the first contact there. \
+                 To add a box over the internet, scan its pairing code from the box's admin page."
+            ),
+            e => e.to_string(),
+        })?;
+        let (b, seen) = live::https_builder(None);
+        let c = b
+            .resolve_to_addrs(at.host(), at.addrs())
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .map_err(|e| e.to_string())?;
+        let host = at.host_port();
         let r = c.get(format!("https://{host}/api/info")).send().await.map_err(|e| format!("{e:#}"))?;
         let v: Value = r.json().await.map_err(|e| e.to_string())?;
         let fp = seen.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_default();

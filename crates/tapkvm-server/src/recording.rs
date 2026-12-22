@@ -8,8 +8,8 @@
 //! * Costs no encoder time: frames are copied from the hub (see `mkv.rs`).
 //! * A new file starts on every pipeline restart (resolution/quality change),
 //!   after `segment_minutes`, or when the source comes back after a loss.
-//! * Stops on its own when the drive is nearly full (< 200 MB free) or the
-//!   optional time limit is reached.
+//! * Stops on its own when the drive is nearly full (< 200 MB free, < 20 MB
+//!   in memory) or the optional time limit is reached.
 
 use crate::app::App;
 use crate::mkv::{self, MkvWriter};
@@ -25,6 +25,8 @@ use tracing::{error, info, warn};
 /// Maximum total size of recordings in the RAM runtime directory.
 pub const RAM_LIMIT: u64 = 100 * 1024 * 1024;
 const MIN_FREE: u64 = 200 * 1024 * 1024;
+/// The same for memory: `/run` is only about 86 MB on a board with 512 MB.
+const RAM_MIN_FREE: u64 = 20 * 1024 * 1024;
 
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct RecStatus {
@@ -371,6 +373,13 @@ async fn run(app: &Arc<App>, dir: &Path, ram: bool, max: Option<Duration>, segme
     }
 }
 
+/// Is there still room to record: `free` bytes on the drive, `used` by the
+/// recordings in memory, which can use `limit`.
+fn has_room(ram: bool, free: Option<u64>, used: u64, limit: u64) -> bool {
+    let min_free = if ram { RAM_MIN_FREE } else { MIN_FREE };
+    free.is_none_or(|f| f >= min_free) && used <= limit
+}
+
 /// Writer thread: owns the file, does all disk I/O.
 fn writer(
     app: &App,
@@ -394,7 +403,7 @@ fn writer(
                 return Ok("time limit reached");
             }
             let used = if ram { dir_usage(dir) } else { 0 };
-            if free_bytes(dir).is_some_and(|f| f < MIN_FREE) || used > app.recorder.ram_limit() {
+            if !has_room(ram, free_bytes(dir), used, app.recorder.ram_limit()) {
                 finish(app, cur.take());
                 return Err(format!("not enough space in {}", dir.display()));
             }
@@ -497,6 +506,19 @@ mod tests {
         assert_eq!(audio_ts(&mut n, 1_000_000, 20_000), 1_040_000);
         assert_eq!(audio_ts(&mut n, 1_150_000, 20_000), 1_060_000, "small jitter keeps the chain");
         assert_eq!(audio_ts(&mut n, 5_000_000, 20_000), 5_000_000, "gap: resync to arrival");
+    }
+
+    /// `/run` is a fifth of the memory: about 86 MB with 512 MB. A recording
+    /// in memory needs less free space than one on a drive.
+    #[test]
+    fn a_small_board_can_record_to_memory() {
+        const MB: u64 = 1024 * 1024;
+        assert!(has_room(true, Some(80 * MB), 5 * MB, RAM_LIMIT), "a board with 512 MB");
+        assert!(!has_room(true, Some(10 * MB), 5 * MB, RAM_LIMIT), "/run is shared with the system");
+        assert!(!has_room(true, Some(500 * MB), RAM_LIMIT + 1, RAM_LIMIT), "the cap");
+        assert!(!has_room(false, Some(150 * MB), 0, RAM_LIMIT), "a drive keeps 200 MB");
+        assert!(has_room(false, Some(250 * MB), 0, RAM_LIMIT));
+        assert!(has_room(false, None, 0, RAM_LIMIT), "not known: go on");
     }
 
     #[test]

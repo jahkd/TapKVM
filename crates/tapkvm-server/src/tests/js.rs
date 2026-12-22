@@ -1055,6 +1055,9 @@ fn a_closed_preview_is_idle_and_lets_keys_go() {
         assert_eq!(t(&mut c, &format!(r#"shouldForwardKey({{ you: true }}, false, "{tag}")"#)), "false", "{tag}");
     }
     assert_eq!(t(&mut c, r#"shouldForwardKey(null, false, "BODY")"#), "false");
+    // A question over the picture, such as the one of a power button.
+    assert_eq!(t(&mut c, r#"shouldForwardKey({ you: true }, false, "BUTTON", true)"#), "false", "a dialog is open");
+    assert!(include_str!("../../web/preview.js").contains(r#"document.querySelector("dialog[open]")"#));
 }
 
 /// P-A5: a status reply older than the one already shown is dropped (a slow
@@ -1824,4 +1827,392 @@ fn the_pairing_link_is_shown_escaped_with_a_copy_button() {
     assert!(h.contains("Add by address"), "{h}");
     assert!(!js(&mut c, r#"pairingLinkHtml("<img src=x onerror=a()>")"#).contains("<img"));
     assert_eq!(js(&mut c, "pairingLinkHtml(undefined)"), r#""""#);
+}
+
+/// The part of app.js that signs in and out, asks the server and runs the bell, with a
+/// page, timers and a server that the test controls: `timers` (id → {f, ms}), `sent`
+/// (open requests, answered with `answer(i, status, body)`), `toasts`.
+fn session_page() -> Context {
+    let mut c = page();
+    let app = include_str!("../../web/app.js");
+    let from = app.find("const state = {").unwrap();
+    let to = app.find("function renderElevation()").unwrap();
+    let stubs = r##"
+        globalThis.els = {};
+        const el = () => { const s = new Set(); return { open: false, value: "", textContent: "", innerHTML: "", dataset: {}, focused: 0,
+            classList: { add: (x) => s.add(x), remove: (x) => s.delete(x), contains: (x) => s.has(x),
+                toggle: (x, on = !s.has(x)) => (on ? s.add(x) : s.delete(x)) },
+            focus() { this.focused++; }, close() { this.open = false; }, showModal() { this.open = true; }, setAttribute() {} }; };
+        const $ = (q) => (els[q] ??= el());
+        const $$ = () => [];
+        let nextTimer = 0;
+        globalThis.timers = new Map();
+        globalThis.setTimeout = (f, ms) => { timers.set(++nextTimer, { f, ms }); return nextTimer; };
+        globalThis.clearTimeout = (id) => { timers.delete(id); };
+        globalThis.setInterval = () => ++nextTimer;
+        globalThis.clearInterval = () => {};
+        globalThis.fire = () => { const all = [...timers.values()]; timers.clear(); all.forEach((t) => t.f()); return all.length; };
+        globalThis.sent = [];
+        globalThis.fetch = (path, o) => new Promise((resolve) => { sent.push({ path, method: o.method, headers: o.headers, resolve }); });
+        globalThis.answer = (status, body) => { const all = sent.splice(0);
+            all.forEach((r) => r.resolve({ ok: status < 400, status, statusText: "", json: () => Promise.resolve(body) })); return all.length; };
+        globalThis.toasts = [];
+        const toast = (m) => { toasts.push(m); };
+        const handlers = {};
+        const on = (q, ev, f) => { handlers[q] = f; };
+        const window = {};
+        const [route, refresh, renderElevation, stopLogLive, loadingNotes, listsFailed] = Array(6).fill(() => {});
+        const emptyWatch = { takeRecords() {} }, lyPoll = { cancel() {} };
+        let jbPoll = null, lbPoll = null, bkPoll = null, toolsTimer = null;
+        const ask = () => Promise.resolve({ password: "x" });
+        $("#login-view").classList.add("hidden");
+        globalThis.loginShown = () => !$("#login-view").classList.contains("hidden");
+        globalThis.signIn = () => { applySession({ user: "ann", csrf: "c", elevated_minutes: 20 }); showApp(); return 0; };
+    "##;
+    for src in [stubs, &app[from..to]] {
+        c.eval(Source::from_bytes(src)).unwrap_or_else(|e| panic!("{e}"));
+    }
+    c
+}
+
+/// Run `expr`, then everything that waits for it; its JSON.
+fn step(c: &mut Context, expr: &str) -> String {
+    let r = js(c, expr);
+    c.run_jobs().unwrap();
+    r
+}
+
+const NOTICES: &str =
+    r#"{ unread: 1, items: [{ id: 5, kind: "task", state: "running", title: "t", actor: "ann", read: false, updated: 0, created: 0 }] }"#;
+
+/// The bell's poll stops at the sign-out, also when its answer comes later, and starts
+/// again after the sign-in. The next user does not see the items of the previous one.
+#[test]
+fn the_bell_stops_at_the_sign_out_and_starts_at_the_sign_in() {
+    let mut c = session_page();
+    step(&mut c, "signIn()");
+    assert_eq!(step(&mut c, &format!("answer(200, {NOTICES})")), "1", "asked at the sign-in");
+    assert_eq!(step(&mut c, "timers.size"), "1", "asks again later");
+    step(&mut c, "(showLogin(), 0)");
+    assert_eq!(step(&mut c, "timers.size"), "0", "the sign-out stops the poll");
+    assert_eq!(js(&mut c, "[bellItems.length, $('#bell-count').classList.contains('hidden')]"), "[0,true]");
+
+    // A poll on its way at the sign-out: its answer changes nothing.
+    for (status, body) in [("401", r#"{ error: "login required" }"#), ("200", NOTICES)] {
+        step(&mut c, "signIn()");
+        step(&mut c, &format!("answer(200, {NOTICES})"));
+        assert_eq!(step(&mut c, "fire()"), "1", "polls again after the sign-in");
+        step(&mut c, "($('#bell-dlg').open = true, showLogin(), 0)");
+        assert_eq!(js(&mut c, "$('#bell-dlg').open"), "false", "the list does not cover the sign-in form");
+        let focused = js(&mut c, "$('#lu').focused");
+        assert_eq!(step(&mut c, &format!("answer({status}, {body})")), "1");
+        assert_eq!(js(&mut c, "$('#lu').focused"), focused, "{status}: the focus stays where the person types");
+        assert_eq!(js(&mut c, "[timers.size, bellItems.length]"), "[0,0]", "{status}: no new poll");
+    }
+}
+
+/// Each request that finds no session while the sign-in form is open (a follow-up poll,
+/// a request on its way at the sign-out) leaves the form alone. One of an earlier
+/// session does not end the new one.
+#[test]
+fn a_late_401_does_not_touch_the_sign_in_form() {
+    let mut c = session_page();
+    step(&mut c, "signIn()");
+    step(&mut c, "answer(200, { items: [] })");
+    step(&mut c, "(guard(() => api('/api/backups'))(), guard(() => post('/api/firewall/confirm'))(), 0)");
+    step(&mut c, "(showLogin(), $('#dlg').open = true, 0)");
+    let focused = js(&mut c, "$('#lu').focused");
+    assert_eq!(step(&mut c, "answer(401, { error: 'login required' })"), "2");
+    step(&mut c, "(guard(() => api('/api/update'))(), 0)");
+    assert_eq!(step(&mut c, "answer(401, { error: 'login required' })"), "1");
+    assert_eq!(js(&mut c, "[$('#lu').focused, $('#dlg').open, toasts.length]"), format!("[{focused},true,0]"));
+    // The answer to a request of the earlier session comes after the new sign-in.
+    step(&mut c, "(guard(() => api('/api/update'))(), signIn())");
+    assert_eq!(step(&mut c, "answer(401, { error: 'login required' })"), "2");
+    // Of the two, the bell's request belongs to the new session.
+    assert_eq!(js(&mut c, "loginShown()"), "true");
+    step(&mut c, "(guard(() => api('/api/update'))(), 0)");
+    step(&mut c, "(globalThis.late = sent.splice(0), signIn())");
+    step(&mut c, "answer(200, { items: [] })");
+    step(&mut c, "(sent.push(...late), answer(401, { error: 'login required' }))");
+    assert_eq!(js(&mut c, "loginShown()"), "false", "the new session stays");
+}
+
+/// A button that follows a task stops at the sign-out: it does not ask on and on.
+#[test]
+fn following_a_task_ends_at_the_sign_out() {
+    let mut c = session_page();
+    step(&mut c, "signIn()");
+    step(&mut c, &format!("answer(200, {NOTICES})"));
+    step(&mut c, "(timers.clear(), followTask(5, null, '').then(() => 0, (e) => { globalThis.ended = e.message; }), 0)");
+    step(&mut c, "(showLogin(), 0)");
+    for _ in 0..3 {
+        step(&mut c, "fire()");
+        step(&mut c, "answer(401, { error: 'login required' })");
+    }
+    assert_eq!(js(&mut c, "[globalThis.ended, timers.size, sent.length]"), r#"["cancelled",0,0]"#);
+}
+
+/// A wrong password or code answers 401 with a code: the page shows the error and stays.
+/// A 401 without a code is a session that ended: the sign-in, without an error.
+#[test]
+fn a_wrong_password_shows_its_error_and_keeps_the_page() {
+    let mut c = session_page();
+    step(&mut c, "signIn()");
+    step(&mut c, "answer(200, { items: [] })");
+    for (call, code) in [
+        ("post('/api/me/password', { old: 'x', new: 'y' })", "wrong_password"),
+        ("post('/api/me/totp/enable', { code: '1' })", "totp_invalid"),
+        ("elevate()", "wrong_password"),
+    ] {
+        step(&mut c, &format!("(toasts.length = 0, guard(() => {call})(), 0)"));
+        assert_eq!(step(&mut c, &format!("answer(401, {{ error: 'that is wrong', code: '{code}' }})")), "1");
+        assert_eq!(js(&mut c, "[toasts, loginShown()]"), r#"[["that is wrong"],false]"#, "{call}");
+    }
+    for call in ["post('/api/me/password', {})", "api('/api/users')", "elevate()"] {
+        step(&mut c, &format!("(signIn(), sent.length = 0, toasts.length = 0, guard(() => {call})(), 0)"));
+        step(&mut c, "answer(401, { error: 'login required' })");
+        assert_eq!(js(&mut c, "[toasts, loginShown()]"), "[[],true]", "{call}");
+    }
+    // One rule for each place of the page (pure.js signedOut).
+    for (name, src) in [("app.js", include_str!("../../web/app.js")), ("ui.js", include_str!("../../web/ui.js"))] {
+        assert!(!src.contains("status === 401") && !src.contains("status !== 401"), "{name}: a 401 is read with signedOut()");
+    }
+    assert_eq!(
+        js(&mut c, "[signedOut({ status: 401 }), signedOut({ status: 401, code: 'totp_invalid' }), signedOut({ status: 403 })]"),
+        "[true,false,false]"
+    );
+}
+
+const APP_JS: &str = include_str!("../../web/app.js");
+const INDEX_HTML: &str = include_str!("../../web/index.html");
+
+/// The bell asks on its own, so an open tab still signs out after the idle limit.
+#[test]
+fn the_bell_poll_is_a_background_request() {
+    let mut c = session_page();
+    step(&mut c, "signIn()");
+    assert_eq!(js(&mut c, "sent.map((r) => [r.path, r.headers['X-TapKVM-Background']])"), r#"[["/api/notices","1"]]"#);
+}
+
+/// The same bell list again is not written: the keyboard focus stays on its button.
+/// After a sign-out the next list is written again.
+#[test]
+fn the_same_bell_list_is_not_written_again() {
+    let mut c = session_page();
+    js(
+        &mut c,
+        "(globalThis.writes = 0, Object.defineProperty($('#bell-list'), 'innerHTML', { set() { writes++; }, get() { return ''; } }), 0)",
+    );
+    step(&mut c, "signIn()");
+    js(&mut c, "($('#bell-dlg').open = true, 0)");
+    step(&mut c, &format!("answer(200, {NOTICES})"));
+    assert_eq!(js(&mut c, "writes"), "1");
+    js(&mut c, "(renderBell(), renderBell(), 0)");
+    assert_eq!(js(&mut c, "writes"), "1", "nothing changed");
+    step(&mut c, "(showLogin(), signIn())");
+    js(&mut c, "($('#bell-dlg').open = true, 0)");
+    step(&mut c, &format!("answer(200, {NOTICES})"));
+    assert_eq!(js(&mut c, "writes"), "2", "a new sign-in");
+}
+
+/// A card with the same labels gets only its changed values, so a poll does not
+/// end a selection in the others.
+#[test]
+fn a_card_writes_only_the_values_that_changed() {
+    let mut c = session_page();
+    js(
+        &mut c,
+        r#"(globalThis.card = { html: 0, children: [], set innerHTML(h) { this.html++;
+            this.children = [...h.matchAll(/<d[td]>(.*?)<\/d[td]>/g)].map((m) => ({ t: m[1], n: 0, get textContent() { return this.t; }, set textContent(v) { this.t = String(v); this.n++; } })); } }, 0)"#,
+    );
+    js(&mut c, r#"(kv(card, [["Uptime", 1], ["Fingerprint", "AB"], ["Gone", null]]), 0)"#);
+    js(&mut c, r#"(kv(card, [["Uptime", 2], ["Fingerprint", "AB"]]), 0)"#);
+    assert_eq!(js(&mut c, "[card.html, card.children.map((x) => [x.t, x.n])]"), r#"[1,[["Uptime",0],["2",1],["Fingerprint",0],["AB",0]]]"#);
+    js(&mut c, r#"(kv(card, [["Uptime", 2], ["Version", "1"]]), 0)"#);
+    assert_eq!(js(&mut c, "[card.html, card.children.length]"), "[2,4]", "other labels: written new");
+}
+
+/// The page says that the box does not answer after more than 10 s of silence and a
+/// failed status request, not after an answer with an error.
+#[test]
+fn a_silent_box_is_said() {
+    let mut c = page();
+    assert_eq!(
+        js(
+            &mut c,
+            "[boxSilent(true, 1000, 12000), boxSilent(true, 1000, 11000), boxSilent(false, 1000, 99000), boxSilent(undefined, 0, 99000)]"
+        ),
+        "[true,false,false,false]"
+    );
+}
+
+/// After an update the page loads again, once, and only for another version.
+#[test]
+fn another_server_version_loads_the_page_again() {
+    let mut c = page();
+    assert_eq!(
+        js(
+            &mut c,
+            r#"[versionChanged(undefined, "1.1.4"), versionChanged("1.1.4", "1.1.4"), versionChanged("1.1.4", "1.1.5"), versionChanged("1.1.4", undefined)]"#
+        ),
+        "[false,false,true,false]"
+    );
+}
+
+/// Settings holds your own authenticator and sign-ins, so each account with the admin
+/// page has the tab. The other tabs follow the permissions.
+#[test]
+fn every_account_has_the_settings_tab() {
+    let mut c = page();
+    for (group, want) in
+        [(crate::perm::OPERATOR.id, r#"["dashboard","preview","system","logs","settings"]"#), (6, r#"["dashboard","clients","settings"]"#)]
+    {
+        let perms: Vec<&str> = crate::perm::builtin_perms(group).iter().map(|p| p.key()).collect();
+        let perms = serde_json::to_string(&perms).unwrap();
+        assert_eq!(js(&mut c, &format!("Object.keys(TAB_PERMS).filter((t) => tabShown(t, {perms}))")), want, "group {group}");
+    }
+    assert_eq!(js(&mut c, r#"[tabShown("toString", []), tabShown("none", [])]"#), "[false,false]");
+    // Without settings.view only these two cards are left.
+    let from = INDEX_HTML.find(r#"<section data-page="settings""#).unwrap();
+    let own: Vec<&str> = INDEX_HTML[from..]
+        .split("\n        <div ")
+        .skip(1)
+        .filter(|x| x.starts_with("data-sub=\"security\"") && !x.split('>').next().unwrap().contains("data-perm="))
+        .map(|x| x.split("<h2").nth(1).unwrap().split(['>', '<']).nth(1).unwrap())
+        .collect();
+    assert_eq!(own, ["Security", "Signed-in sessions"]);
+}
+
+/// A control with a permission is shown and hidden with `showIf`: a plain class change
+/// is undone by the next permission mark, or shows what the server refuses.
+#[test]
+fn a_control_with_a_permission_is_not_toggled_by_class() {
+    let mut bad = vec![];
+    for a in super::web_guards::action_perms() {
+        for q in [format!(r#"$("{}").classList.toggle("hidden""#, a.sel), format!(r#"$("{}").className"#, a.sel)] {
+            if APP_JS.contains(&q) {
+                bad.push(q);
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{bad:#?}");
+    let table: Vec<String> = super::web_guards::action_perms().into_iter().map(|a| a.sel).collect();
+    for sel in [
+        "#tls-form",
+        "#tls-revert",
+        "#mon-token",
+        "#mon-off",
+        "#upd-go",
+        "#upd-back",
+        "#upd-gh-go",
+        "#s-restart",
+        "#s-reboot",
+        "#al-save",
+        "#al-test",
+        "#ha-add",
+        "#ha-rtsp-save",
+        "#ha-mqtt-save",
+        "#tm-save",
+        "#tm-sync",
+        "#tm-browser",
+        "#pkg-refresh",
+        "#bk-save",
+        "#fw-toggle",
+        "#fw-add",
+        "[data-fwdel]",
+        "#fm-mkdir",
+        "#fm-upload-btn",
+        "[data-mv]",
+        "[data-rm]",
+    ] {
+        assert!(table.iter().any(|t| t == sel), "{sel} is not in ACTION_PERMS");
+    }
+}
+
+/// The self-signed certificate returns only after a question.
+#[test]
+fn the_custom_certificate_is_removed_after_a_question() {
+    let from = APP_JS.find(r##"on("#tls-revert", "click""##).unwrap();
+    let body = &APP_JS[from..from + APP_JS[from..].find("\n}));").unwrap()];
+    assert!(body.find("confirmDialog(").is_some_and(|q| q < body.find("post(").unwrap()), "{body}");
+    assert!(APP_JS.contains(r##"showIf("#tls-revert", s.server.custom_tls)"##));
+}
+
+/// One question resets a password: Cancel sends nothing, a box signs out the apps too.
+#[test]
+fn a_password_reset_asks_once() {
+    let from = APP_JS.find("reset_password: true").unwrap();
+    let start = APP_JS[..from].rfind("Number(b.dataset.reset)").unwrap();
+    let body = &APP_JS[start..from];
+    assert_eq!(body.matches("confirmDialog(").count(), 1, "{body}");
+    assert!(body.contains("option:") && body.contains("if (!yes) return;"), "{body}");
+}
+
+/// A follow-up poll of the status leaves the fields, where a person may type.
+#[test]
+fn a_status_poll_leaves_the_form_fields() {
+    for f in ["loadHa", "loadAuditForward"] {
+        let body = super::consistency::js_fn_body(APP_JS, f);
+        assert!(body.contains(&format!("{f}(since, true)")) && body.contains("poll"), "{f}");
+    }
+    let from = APP_JS.find(r##"bindForm("#edid-form""##).unwrap();
+    let body = &APP_JS[from..from + APP_JS[from..].find("\n});").unwrap()];
+    assert!(!body.contains("setTimeout(guard(loadSettings)"), "the other forms keep what is typed: {body}");
+}
+
+/// Each large file goes out with a progress bar.
+#[test]
+fn uploads_show_their_progress() {
+    assert!(!APP_JS.contains("{ raw: "), "an upload without progress");
+    for id in ["fm-progress", "bk-restore-progress"] {
+        assert!(INDEX_HTML.contains(&format!(r#"<progress id="{id}""#)), "{id}");
+    }
+}
+
+/// The keyboard reaches each link: a link without an address takes no focus.
+#[test]
+fn every_link_takes_the_keyboard_focus() {
+    let mut bad = vec![];
+    for (name, src) in [("index.html", INDEX_HTML), ("app.js", APP_JS), ("pure.js", PURE_JS)] {
+        for part in src.split("<a ").skip(1) {
+            let tag = part.split('>').next().unwrap();
+            if !tag.contains("href=") {
+                bad.push(format!("{name}: <a {tag}>"));
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{bad:#?}");
+    assert!(!INDEX_HTML.contains(r#"id="fm-upload" class="hidden""#), "a hidden file field takes no focus");
+    let mut c = page();
+    js(&mut c, "(globalThis.fmtTime = String, 0)");
+    let rows = js(&mut c, r#"fileRows({ path: "/", entries: [{ name: "<d>", kind: "dir" }, { name: "f", kind: "file" }] })"#);
+    assert_eq!(rows.matches("<a href").count(), 1, "the folder is a link: {rows}");
+    assert!(rows.contains("&lt;d&gt;</a>") && !rows.contains("<d>"), "{rows}");
+}
+
+/// A browser that shows no PDF in a closed frame: the viewer says what to do.
+#[test]
+fn a_pdf_has_a_download_note() {
+    let body = super::consistency::js_fn_body(APP_JS, "openViewer");
+    assert!(body.contains("do not show a PDF here. Download it instead."));
+}
+
+/// Live preview has the power buttons, for accounts without the Settings card.
+#[test]
+fn the_preview_has_the_power_buttons() {
+    let from = INDEX_HTML.find(r#"<section data-page="preview""#).unwrap();
+    let page = &INDEX_HTML[from..from + INDEX_HTML[from..].find("</section>").unwrap()];
+    assert!(page.contains(r#"id="pv-power" data-perm="power.control""#));
+    assert!(APP_JS.contains("preview: loadPvPower"));
+}
+
+/// Messages stack in one place; a phone has Sign out in the menu.
+#[test]
+fn messages_stack_and_a_phone_can_sign_out() {
+    assert!(super::consistency::js_fn_body(include_str!("../../web/ui.js"), "toast").contains(r#"box.id = "toasts""#));
+    let css = include_str!("../../web/src/app.css");
+    let line = |sel: &str| css.lines().find(|l| l.trim_start().starts_with(sel)).unwrap_or_else(|| panic!("{sel}"));
+    assert!(line("#toasts {").contains("fixed") && !line(".toast {").contains("fixed"));
+    assert!(INDEX_HTML.contains(r#"<button class="sidebar-link sm:hidden" type="button" id="btn-logout2">Sign out</button>"#));
 }

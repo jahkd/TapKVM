@@ -68,11 +68,16 @@ sealed interface UpdateState {
     data object Current : UpdateState
     data class Found(val version: String) : UpdateState
     data class Downloading(val version: String) : UpdateState
+    /** Downloaded and checked: the install waits until no viewer and no sheet is open. */
+    data class Ready(val version: String) : UpdateState
     data class Installing(val version: String) : UpdateState
     data class Failed(val reason: String) : UpdateState
 }
 
 const val DAY_MS = 24L * 60 * 60 * 1000
+
+/** After an automatic check that failed (no network), the next one waits this long. */
+const val RETRY_MS = 60L * 60 * 1000
 
 /**
  * Whether Android may keep a picture of the app for Recents: not of the remote screen
@@ -132,6 +137,7 @@ class AppModel(private val engine: EngineApi, private val runner: Runner, privat
         if (screen is Screen.Viewer) {
             stream = Json.stream(engine.stream())
         }
+        installReady()
     }
 
     fun showing(on: Boolean) = engine.watch(on && screen == Screen.Boxes)
@@ -170,8 +176,9 @@ class AppModel(private val engine: EngineApi, private val runner: Runner, privat
         runner.run({ Json.contact(engine.contact(a)) }) { r ->
             val shown = r.recoverCatching {
                 val err = why(a, it.message ?: "The box did not answer.")
-                // An internet name: Cloudflare must never be the one to give the certificate (D176).
-                throw IllegalStateException(if (isLocalAddress(a)) err else "${err.trimEnd().trimEnd('.')}. $USE_PAIRING_CODE")
+                // The engine refuses an address on the internet and says so. Another failure of a
+                // name that is not local gets the hint too (D176).
+                throw IllegalStateException(if (isLocalAddress(a) || "pairing code" in err) err else "${err.trimEnd().trimEnd('.')}. $USE_PAIRING_CODE")
             }
             if ((sheet as? Sheet.Trust)?.address == a) sheet = Sheet.Trust(a, shown)
         }
@@ -235,32 +242,45 @@ class AppModel(private val engine: EngineApi, private val runner: Runner, privat
     /** Asks for the notification permission, for the notice after an update (set by the activity). */
     var askNotifications: () -> Unit = {}
 
+    /** Whether Android lets the app install updates now (set by the activity). */
+    var mayInstall: () -> Boolean = { true }
+
     /** Hands the checked APK to Android's installer (set by the activity). */
     var installApk: (String) -> Unit = {}
 
-    /** A background install found while the viewer shows: done when the viewer closes. */
-    private var installLater = false
+    /** The checked APK and its version, until [installReady] hands it over. */
+    private var ready: Pair<String, String>? = null
 
     fun chooseAutoUpdate(on: Boolean) {
         autoUpdate = on
         prefs.put("auto-update", on.toString())
     }
 
-    /** At the start and when the app comes back: one automatic check a day. */
+    /**
+     * At the start and when the app comes back: one automatic check a day. A check that
+     * failed is tried again after [RETRY_MS]. With automatic installs off, it only tells.
+     */
     fun dailyCheck(nowMs: Long) {
-        if (!autoUpdate) return
-        val last = prefs.get("update-checked", "0").toLongOrNull() ?: 0L
-        if (last != 0L && nowMs >= last && nowMs - last < DAY_MS) return
-        prefs.put("update-checked", nowMs.toString())
-        checkForUpdate(asked = false)
+        fun recent(key: String, span: Long): Boolean {
+            val at = prefs.get(key, "0").toLongOrNull() ?: 0L
+            return at != 0L && nowMs >= at && nowMs - at < span
+        }
+        if (recent("update-checked", DAY_MS) || recent("update-tried", RETRY_MS)) return
+        prefs.put("update-tried", nowMs.toString())
+        check(asked = false) { prefs.put("update-checked", nowMs.toString()) }
     }
 
     /** Ask GitHub for a newer release; [asked]: the button (download and install at once). */
-    fun checkForUpdate(asked: Boolean) {
+    fun checkForUpdate(asked: Boolean) = check(asked) {}
+
+    private fun check(asked: Boolean, answered: () -> Unit) {
         if (update == UpdateState.Checking || update is UpdateState.Downloading) return
+        // An update that waits for the viewer or a sheet to close needs no second download.
+        if (ready != null) return installReady()
         if (asked) askNotifications()
         update = UpdateState.Checking
-        runner.run({ Json.updateFound(engine.updateFind()) }) { r ->
+        // A failure of the engine call itself must not leave the state at Checking.
+        runner.run({ runCatching { Json.updateFound(engine.updateFind()).getOrThrow() } }) { r ->
             r.fold(
                 onFailure = {
                     val why = it.message ?: "The check failed."
@@ -268,16 +288,16 @@ class AppModel(private val engine: EngineApi, private val runner: Runner, privat
                     if (asked) note = why
                 },
                 onSuccess = { version ->
+                    answered()
                     when {
                         version.isEmpty() -> {
                             update = UpdateState.Current
                             if (asked) note = "TapKVM is up to date."
                         }
-                        !asked && !autoUpdate -> update = UpdateState.Found(version)
-                        // Android closes the app while it installs: never in the middle of a stream.
-                        !asked && screen is Screen.Viewer -> {
+                        // Android's own settings page opens only after the button.
+                        !asked && (!autoUpdate || !mayInstall()) -> {
                             update = UpdateState.Found(version)
-                            installLater = true
+                            note = "TapKVM $version is available. To install it, open Settings and select Check for updates."
                         }
                         else -> download(version)
                     }
@@ -286,20 +306,14 @@ class AppModel(private val engine: EngineApi, private val runner: Runner, privat
         }
     }
 
-    /** Download and check the update found, then hand it to Android's installer. */
-    fun installUpdate() {
-        val found = update as? UpdateState.Found ?: return
-        download(found.version)
-    }
-
     private fun download(version: String) {
-        installLater = false
         update = UpdateState.Downloading(version)
-        runner.run({ Json.updatePath(engine.updateDownload(updateDir)) }) { r ->
+        runner.run({ runCatching { Json.updatePath(engine.updateDownload(updateDir)).getOrThrow() } }) { r ->
             r.fold(
                 onSuccess = {
-                    update = UpdateState.Installing(version)
-                    installApk(it)
+                    ready = it to version
+                    update = UpdateState.Ready(version)
+                    installReady()
                 },
                 onFailure = {
                     val why = it.message ?: "The download failed."
@@ -308,6 +322,20 @@ class AppModel(private val engine: EngineApi, private val runner: Runner, privat
                 },
             )
         }
+    }
+
+    /**
+     * Hand the checked APK to Android's installer. Android closes the app while it installs:
+     * never in the middle of a stream or of a form. [poll] calls this until it is done.
+     */
+    private fun installReady() {
+        val (path, version) = ready ?: return
+        if (screen is Screen.Viewer || sheet != null) return
+        // The notice after the install needs the permission; the activity asks once.
+        askNotifications()
+        ready = null
+        update = UpdateState.Installing(version)
+        installApk(path)
     }
 
     /** The installer did not finish (set by the activity with Android's reason). */
@@ -442,6 +470,7 @@ class AppModel(private val engine: EngineApi, private val runner: Runner, privat
         if (fullScreen && !stream.control) {
             // While watching in full screen, a tap shows or hides the controls.
             dock = !dock
+            touchDock()
             return
         }
         if (!stream.control) {
@@ -449,7 +478,10 @@ class AppModel(private val engine: EngineApi, private val runner: Runner, privat
             return
         }
         // In full screen, a click also brings the controls back.
-        if (fullScreen) dock = true
+        if (fullScreen) {
+            dock = true
+            touchDock()
+        }
         engine.pointer(x, y, 1, 0)
         engine.pointer(x, y, 0, 0)
     }
@@ -528,6 +560,14 @@ class AppModel(private val engine: EngineApi, private val runner: Runner, privat
     }
 
     /** Full screen: the floating bar with the controls (D177). It hides after a few seconds. */
+    /** Counts the touches in full screen: the dock's timer starts again with each one. */
+    var dockTouches: Int by mutableStateOf(0)
+        private set
+
+    fun touchDock() {
+        dockTouches++
+    }
+
     var dock: Boolean by mutableStateOf(false)
         private set
 
@@ -609,7 +649,6 @@ class AppModel(private val engine: EngineApi, private val runner: Runner, privat
                 screen = Screen.Boxes
                 engine.watch(true)
                 poll()
-                if (installLater) download((update as? UpdateState.Found)?.version ?: return true)
             }
             screen == Screen.Settings -> {
                 screen = Screen.Boxes

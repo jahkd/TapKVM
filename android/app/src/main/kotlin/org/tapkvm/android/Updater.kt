@@ -12,6 +12,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.IntentCompat
 import java.io.File
@@ -30,6 +31,10 @@ object ApkInstaller {
     @Volatile
     var failed: (String) -> Unit = {}
 
+    /** Whether the app is on the screen: Android lets only then a receiver open a question. */
+    @Volatile
+    var visible = false
+
     /** Hand [apk] to Android's installer. */
     fun install(ctx: Context, apk: String) {
         val pm = ctx.packageManager
@@ -40,13 +45,14 @@ object ApkInstaller {
             failed("Allow TapKVM to install updates, then select Check for updates again.")
             return
         }
+        val installer = pm.packageInstaller
+        var id = -1
         try {
-            val installer = pm.packageInstaller
             val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
                 setAppPackageName(ctx.packageName)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
             }
-            val id = installer.createSession(params)
+            id = installer.createSession(params)
             installer.openSession(id).use { s ->
                 val file = File(apk)
                 s.openWrite("tapkvm.apk", 0, file.length()).use { out ->
@@ -59,6 +65,14 @@ object ApkInstaller {
                 s.commit(pi.intentSender)
             }
         } catch (e: Exception) {
+            // An open session keeps its copy of the APK on the phone.
+            if (id != -1) {
+                try {
+                    installer.abandonSession(id)
+                } catch (gone: RuntimeException) {
+                    Log.w("TapKVM", "update session: ${gone.javaClass.simpleName}")
+                }
+            }
             failed("The update did not start: ${e.message ?: e.javaClass.simpleName}")
         }
     }
@@ -69,8 +83,16 @@ class InstallStatus : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
         when (val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
-                IntentCompat.getParcelableExtra(intent, Intent.EXTRA_INTENT, Intent::class.java)?.let {
-                    ctx.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                val ask = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_INTENT, Intent::class.java) ?: return
+                ask.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                if (ApkInstaller.visible) {
+                    ctx.startActivity(ask)
+                } else {
+                    // In the background Android blocks the question: a notification opens it.
+                    val open = PendingIntent.getActivity(ctx, 1, ask, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+                    if (!notice(ctx, "An update of TapKVM is ready", "Tap to install it.", open)) {
+                        ApkInstaller.failed("The update waits for your answer. Select Check for updates again.")
+                    }
                 }
             }
             PackageInstaller.STATUS_SUCCESS -> {}
@@ -86,28 +108,29 @@ class InstallStatus : BroadcastReceiver() {
 class Updated : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
         if (intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
-        if (ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
         val version = ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: ""
-        val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
-        nm.createNotificationChannel(NotificationChannel(CHANNEL, "Updates", NotificationManager.IMPORTANCE_DEFAULT))
         val open = PendingIntent.getActivity(
             ctx,
             0,
             Intent(ctx, TapKvmActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             PendingIntent.FLAG_IMMUTABLE,
         )
-        val n = NotificationCompat.Builder(ctx, CHANNEL)
-            .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("TapKVM $version is installed")
-            .setContentText("Tap to open TapKVM.")
-            .setContentIntent(open)
-            .setAutoCancel(true)
-            .build()
-        nm.notify(NOTICE, n)
+        notice(ctx, "TapKVM $version is installed", "Tap to open TapKVM.", open)
     }
+}
 
-    private companion object {
-        const val CHANNEL = "updates"
-        const val NOTICE = 1
-    }
+/** A notification about the app's update; false when Android does not allow one. */
+private fun notice(ctx: Context, title: String, text: String, open: PendingIntent): Boolean {
+    if (ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return false
+    val nm = ctx.getSystemService(NotificationManager::class.java) ?: return false
+    nm.createNotificationChannel(NotificationChannel("updates", "Updates", NotificationManager.IMPORTANCE_DEFAULT))
+    val n = NotificationCompat.Builder(ctx, "updates")
+        .setSmallIcon(R.mipmap.ic_launcher)
+        .setContentTitle(title)
+        .setContentText(text)
+        .setContentIntent(open)
+        .setAutoCancel(true)
+        .build()
+    nm.notify(1, n)
+    return true
 }

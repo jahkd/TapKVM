@@ -149,8 +149,12 @@ if [ "$UI" = 1 ]; then
   ADB="$ANDROID_HOME/platform-tools/adb"
   if [ ! -x "$ADB" ] || ! "$ADB" get-state >/dev/null 2>&1; then echo "skipped: no emulator or phone on adb"; exit 3; fi
   # The screen tests use the fake engine (no native library); the dev flavour installs beside the released app.
+  # Gradle also reports success when it could not install the app: count the tests that ran.
+  RESULTS="$APP_OUT/outputs/androidTest-results/connected"; rm -rf "$RESULTS"
   "${GRADLE[@]}" -q :app:connectedDevDebugAndroidTest
-  echo "ok"; exit 0
+  ran=$(find "$RESULTS" -name 'TEST-*.xml' -exec grep -h '<testcase' {} + 2>/dev/null | wc -l)
+  if [ "$ran" -lt 1 ]; then echo "error: no screen test ran (see the lines above)" >&2; exit 1; fi
+  echo "ok: $ran screen tests"; exit 0
 fi
 
 # The version: the workspace's (versionName), and as a number Android compares

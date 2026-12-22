@@ -24,7 +24,8 @@
 //! 3→5 with backoff capped at 30 s, logging an error.
 //!
 //! **No signal** (cable unplugged / source off) is not a failure: we poll every
-//! second, rescan every 30 s and reload drivers every 5 minutes.
+//! second, rescan after 30 s, then less often (up to 10 minutes apart), and
+//! reload the drivers once after 5 minutes.
 
 use crate::app::{App, SupervisorCmd};
 use crate::edid::{self, EdidProfile};
@@ -614,9 +615,8 @@ impl Sup {
                 info!("no HDMI signal: rescanning input (attempt {}, next in {} s)", self.rescans, rescan_after(self.rescans).as_secs());
                 self.write_edid().await;
             }
-            if self.last_reload.elapsed() > Duration::from_secs(300)
-                && self.lost_since.is_some_and(|t| t.elapsed() > Duration::from_secs(300))
-            {
+            // Once per loss: each reload writes the EDID again.
+            if self.lost_since.is_some_and(|t| t.elapsed() > Duration::from_secs(300) && self.last_reload < t) {
                 self.reload_modules().await;
             }
         }
@@ -779,7 +779,12 @@ pub async fn run(app: Arc<App>, mut cmds: mpsc::Receiver<SupervisorCmd>) {
         };
         match follow {
             Some(Outcome::Shutdown) => return,
-            Some(Outcome::Rescan) => s.edid_applied = false,
+            Some(Outcome::Rescan) => {
+                (s.profile, s.auto_edid) = chosen_profile(&app);
+                s.rate_search = rate_search(&app);
+                s.rates_tried.clear();
+                s.edid_applied = false;
+            }
             _ => {}
         }
     }
@@ -1009,18 +1014,58 @@ mod sup_tests {
         assert!(dir.join("data/edid.txt").exists());
         // Rescanned just now: not again; lost for more than five minutes: reload.
         s.lost_since = Some(ago(400));
-        s.last_reload = ago(400);
+        s.last_reload = ago(500);
         let reloaded = s.last_reload;
         tx.send(SupervisorCmd::Restart).await.unwrap();
         s.on_no_signal("no HDMI signal", &mut rx).await;
         assert_eq!(s.rescans, 1);
         assert!(s.last_reload > reloaded, "a driver reload was tried");
+        // Once per loss: a source that is off all night is no driver problem.
+        s.lost_since = Some(ago(800));
+        s.last_reload = ago(400);
+        let reloaded = s.last_reload;
+        tx.send(SupervisorCmd::Restart).await.unwrap();
+        s.on_no_signal("no HDMI signal", &mut rx).await;
+        assert_eq!(s.last_reload, reloaded, "reloaded again in the same loss");
+        // The next loss can have one more.
+        s.lost_since = Some(ago(301));
+        tx.send(SupervisorCmd::Restart).await.unwrap();
+        s.on_no_signal("no HDMI signal", &mut rx).await;
+        assert!(s.last_reload > reloaded, "a new loss");
         // Other receivers keep their own EDID and are only watched.
         let mut s = sup(&app, Backend::HdmiRx, Encoder::Mpp);
         s.last_rescan = ago(3600);
         tx.send(SupervisorCmd::Restart).await.unwrap();
         s.on_no_signal("no HDMI signal", &mut rx).await;
         assert_eq!(s.rescans, 0);
+    }
+
+    /// An HDMI mode saved while the picture fails is the one that the source
+    /// gets next (the save asks for a rescan, which ends the wait).
+    #[tokio::test]
+    async fn a_mode_saved_between_attempts_is_used() {
+        use crate::netd::nm::script::Script;
+        let (app, _tx, _rx, dir) = rig("mode-wait", "exit 1");
+        let mut cfg = app.cfg.clone();
+        cfg.video.backend = "tc358743".into();
+        let dev = cfg.video.device.clone();
+        let (app, _old) = crate::tests::test_app_with(cfg);
+        let (tx, rx) = mpsc::channel(16);
+        let s = Script::new(&[
+            (
+                format!("v4l2-ctl -d {dev} --query-dv-timings").as_str(),
+                Ok("Active width: 1280\nActive height: 720\nPixelclock: 74250000 Hz (60.00 frames per second)\n"),
+            ),
+            ("v4l2-ctl", Ok("")),
+        ]);
+        let fake = crate::netd_tools::host::Fake { root: dir.join("root"), runner: s, pm: "", os: "" };
+        let task = tokio::spawn(crate::netd_tools::host::with(fake, run(app.clone(), rx)));
+        crate::tests::eventually("two failures", 20, || app.input.lock().unwrap().failures == 2).await;
+        assert_eq!(app.input.lock().unwrap().edid_profile, "720p30");
+        app.db.set_setting("video.edid_profile", "720p50").unwrap();
+        tx.send(SupervisorCmd::Rescan).await.unwrap();
+        crate::tests::eventually("the saved mode is written", 10, || app.input.lock().unwrap().edid_profile == "720p50").await;
+        task.abort();
     }
 
     /// Lost for a minute: logged once as an error; recovered: the rate the

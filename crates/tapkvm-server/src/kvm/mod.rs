@@ -228,13 +228,18 @@ pub struct KvmSettings {
     pub media: bool,
 }
 
+/// `kvm.mouse_mode` alone: read for each movement of the mouse.
+fn mouse_mode(app: &App) -> MouseMode {
+    app.db.setting("kvm.mouse_mode").ok().flatten().as_deref().and_then(MouseMode::parse).unwrap_or(MouseMode::Absolute)
+}
+
 impl KvmSettings {
     pub fn load(app: &App) -> Self {
         let bus_powered = app.db.setting("kvm.usb_power").ok().flatten().as_deref() == Some("bus");
         let adapter = app.db.setting("kvm.adapter").ok().flatten().as_deref().and_then(Adapter::parse).unwrap_or_default();
         Self {
             enabled: app.setting_bool("kvm.enabled", false),
-            mode: app.db.setting("kvm.mouse_mode").ok().flatten().as_deref().and_then(MouseMode::parse).unwrap_or(MouseMode::Absolute),
+            mode: mouse_mode(app),
             rel_step: app.setting_u32("kvm.rel_step", 8).clamp(1, 127) as i8,
             rel_scale: app
                 .db
@@ -472,7 +477,7 @@ impl Kvm {
             g.abs_pos
         };
         self.send(app, Report::Keyboard([0; 8]));
-        let m = match KvmSettings::load(app).mode {
+        let m = match mouse_mode(app) {
             MouseMode::Absolute => abs_report(pos.0, pos.1, 0, 0).to_vec(),
             MouseMode::Relative => rel_report(0, 0, 0, 0).to_vec(),
         };
@@ -489,11 +494,34 @@ impl Kvm {
         }
     }
 
+    /// A key step of text/macro playback `playback`. `false` = it may not run any
+    /// more. Checked under the same lock as the keys, so that a playback that was
+    /// just stopped cannot leave a key down.
+    pub fn play_key(&self, app: &App, viewer: u64, playback: u64, code: &str, down: bool) -> bool {
+        let mut g = self.inner.lock().unwrap();
+        if self.playback() != playback || !g.controller.as_ref().is_some_and(|c| c.viewer == viewer) {
+            return false;
+        }
+        g.last_input = Instant::now();
+        if let Some(r) = g.keyboard.key(code, down) {
+            self.send(app, Report::Keyboard(r));
+        }
+        true
+    }
+
+    /// Release the keys that are down, if there are any.
+    pub fn held_keys_up(&self, app: &App, viewer: u64) {
+        let held = self.inner.lock().unwrap().keyboard.any_down();
+        if held {
+            self.keys_up(app, viewer);
+        }
+    }
+
     pub fn pointer(&self, app: &App, viewer: u64, x: f32, y: f32, buttons: u8, wheel: i8) {
         if !self.is_controller(viewer) || !x.is_finite() || !y.is_finite() {
             return;
         }
-        let mode = KvmSettings::load(app).mode;
+        let mode = mouse_mode(app);
         let screen = app.hub.video_config().map(|v| (v.width as f64, v.height as f64)).unwrap_or((1920.0, 1080.0));
         let reports = self.inner.lock().unwrap().pointer_reports(mode, screen, x, y, buttons, wheel);
         for r in reports {
@@ -506,7 +534,7 @@ impl Kvm {
         if !self.is_controller(viewer) {
             return;
         }
-        let mode = KvmSettings::load(app).mode;
+        let mode = mouse_mode(app);
         let screen = app.hub.video_config().map(|v| (v.width as f64, v.height as f64)).unwrap_or((1920.0, 1080.0));
         let reports = self.inner.lock().unwrap().move_reports(mode, screen, dx, dy, buttons, wheel);
         for r in reports {
@@ -538,7 +566,7 @@ impl Kvm {
             }
             g.abs_pos
         };
-        let (there, back) = match KvmSettings::load(app).mode {
+        let (there, back) = match mouse_mode(app) {
             // One count right, one count left: the pointer ends where it was.
             MouseMode::Relative => (rel_report(0, 1, 0, 0).to_vec(), rel_report(0, -1, 0, 0).to_vec()),
             // A thousandth of the screen width and back to the last known position.
@@ -686,6 +714,18 @@ pub async fn run(app: Arc<App>) {
     }
 }
 
+/// The state for a connection without the remote-control permission.
+pub fn not_allowed(app: &App) -> Control {
+    Control::KvmState {
+        available: false,
+        note: Some("you do not have the remote-control permission".into()),
+        controller: None,
+        you: false,
+        mode: mouse_mode(app).as_str().into(),
+        macros: vec![],
+    }
+}
+
 /// Handle one `kvm_*` message from a stream connection. Returns a reply for
 /// this connection (state or refusal), if any.
 /// `allowed`: the connection's user holds `kvm.control` (D49), re-checked by
@@ -693,14 +733,7 @@ pub async fn run(app: Arc<App>) {
 pub fn handle(app: &Arc<App>, viewer: u64, user: &str, allowed: bool, ip: &str, msg: &Control) -> Option<Control> {
     let kvm = &app.kvm;
     if !allowed {
-        return matches!(msg, Control::KvmTake).then(|| Control::KvmState {
-            available: false,
-            note: Some("you do not have the remote-control permission".into()),
-            controller: None,
-            you: false,
-            mode: KvmSettings::load(app).mode.as_str().into(),
-            macros: vec![],
-        });
+        return matches!(msg, Control::KvmTake).then(|| not_allowed(app));
     }
     match msg {
         // On success every admin connection (this one included) gets the new

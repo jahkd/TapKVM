@@ -539,3 +539,25 @@ async fn rtsp_slots_need_a_login_and_signatures_are_bound() {
     let (code, _, _) = c.req("DESCRIBE", &base, &[("Authorization", digest("homeassistant", &right, "DESCRIBE", &base, &www))]).await;
     assert_eq!(code, 200);
 }
+
+/// A broker setting saved while the box connects (nothing waits for the
+/// change then) still ends the session with the old settings.
+#[tokio::test]
+async fn a_change_during_the_mqtt_sign_in_is_not_missed() {
+    let (app, _rx) = test_app();
+    let (broker, port) = Broker::new().await;
+    for (k, v) in [("mqtt_enabled", "1"), ("mqtt_host", "127.0.0.1"), ("mqtt_port", port.to_string().as_str())] {
+        app.db.set_setting(&format!("ha.{k}"), v).unwrap();
+    }
+    let task = tokio::spawn(crate::ha_mqtt::run(app.clone()));
+    let (s, _) = tokio::time::timeout(Duration::from_secs(20), broker.l.accept()).await.unwrap().unwrap();
+    let mut c = BrokerConn { s };
+    assert_eq!(c.read().await.0, 0x10, "CONNECT first");
+    app.db.set_setting("ha.mqtt_enabled", "0").unwrap();
+    app.ha.notify_changed();
+    c.s.write_all(&[0x20, 2, 0, 0]).await.unwrap();
+    let avail = format!("tapkvm/{}/availability", crate::ha_mqtt::node_id(&app));
+    c.publishes_until(|g| g.iter().any(|(t, p, _)| *t == avail && p == b"offline")).await;
+    eventually("off", 5, || !app.ha.mqtt.lock().unwrap().connected).await;
+    task.abort();
+}

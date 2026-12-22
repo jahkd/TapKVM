@@ -48,7 +48,7 @@ cargo run -p tapkvm-client                        # the client window (Add by ad
 scripts/check.sh --quick                       # while iterating
 scripts/check.sh                               # before every commit (pre-push hook runs it too)
 scripts/check.sh --coverage                    # unit tests with coverage; fails below the gate in check.sh
-scripts/check.sh --e2e --distros               # before a release: Docker end-to-end and every distribution
+scripts/check.sh --e2e --distros --codeql      # before a release: Docker end-to-end, every distribution, code scanning
 ```
 
 `check.sh` runs its stages in parallel by default (about 90% of this machine,
@@ -79,7 +79,8 @@ runs everything one after another. It also runs `scripts/lib/check-docs.sh`
 | `rust/rustup`, `rust/cargo` | pinned toolchain, crate download cache, cargo tools |
 | `target/`, `target-cross/`, `target-docker/`, `target-fuzz/` | build output (host, cross builds, dev container, fuzzing) |
 | `cargo-docker/` | the build containers' crate cache |
-| `tools/` | downloaded tools (Tailwind CLI). The checksums stay in `tools/` of the repository |
+| `tools/` | downloaded tools (Tailwind CLI, gitleaks, CodeQL). The checksum of Tailwind is in `tools/` of the repository, the others in their `scripts/fetch-*.sh` |
+| `android/`, `gradle/`, `target-android/` | the Android SDK and test key, the files of Gradle, and the build of the Rust engine (`scripts/build-android.sh`) |
 | `dev/` | the local dev server's database and test sign-in |
 | `logs/` | bootstrap, doctor and check logs, coverage report |
 
@@ -100,7 +101,7 @@ You can always remove it safely. Older versions kept some folders in the project
 
 **Branches:** short-lived feature branches off the default branch (`main`). One topic per branch.
 
-**Before you push:** `scripts/check.sh` (the pre-push hook enforces it). CI runs the same gate plus e2e, cross builds and desktop builds.
+**Before you push:** `scripts/check.sh` (the pre-push hook enforces it). CI runs the same gate plus e2e, the distributions, fuzzing, and the cross, desktop, macOS and Android builds.
 
 **Record keeping** (this is how anyone can take over):
 
@@ -122,8 +123,9 @@ You can always remove it safely. Older versions kept some folders in the project
 2. `scripts/release.sh build --snapshot` and `scripts/test-distros.sh`: the
    packages, the upgrade from the previous release and the installer on every
    supported distribution.
-3. `scripts/release.sh tag`, then `scripts/release.sh build`: the signed
-   release folder in `dist/release/<version>/` (layout: docs/BUILD.md).
+3. Push `main` and wait for CI and code scanning. Then run
+   `scripts/release.sh tag` and push the tag. GitHub builds and signs a draft
+   release (D160). Check it on the devices, then publish it.
 
 ## 5. Coding agents
 
@@ -150,7 +152,7 @@ Most changes need only these three paths.
 **Admin page → server.** `web/app.js` calls `api("/api/…")`. This adds the CSRF
 header. On `403 elevation_required`, it asks for the authenticator code, calls
 `/api/elevate` and tries again. `api/` routes the call (`router()`), and the handler first
-calls a guard (`admin()` for admin-only, `elevated()` for root-level actions).
+calls a guard (`need()` for a permission, `need_elev()` for root-level actions).
 It does the work through `App` (`app.rs`: database, hub, settings, netd client)
 and records `audit(app, actor, ip, action, target, result)`. Root work goes
 through `app.netd` (`netctl.rs`, a JSON line over a Unix socket) to the root
@@ -190,10 +192,10 @@ cited in code but not in DECISIONS.md.
    `set_setting`, `audit`), or a dedicated endpoint for a group of settings.
 3. GUI: a control in the right card of `web/index.html`, load/save in
    `web/app.js`. If you used new Tailwind classes, run `scripts/build-css.sh`.
-4. CLI: add the key to `SETTING_KEYS` and `validate_setting` in `control.rs`
-   (`tapkvm-server admin settings set area.key value`).
+4. CLI: add the key to `SCHEMA` in `config_schema.rs`, with its type, limits,
+   default and help (`tapkvm-server admin config set area.key=value`).
 5. Tests: an API test in `src/tests/api.rs` (`Http` helper: `login_web`, `get`,
-   `post`), and the CLI validation test in `control.rs`.
+   `post`). The tests in `config_schema.rs` fail if a key is not in the schema.
 6. Docs: `docs/PROTOCOL.md` (API), the user guide section of that card
    (`docs/USER-GUIDE.md`), OPERATIONS.md if admins need to know.
 
@@ -207,7 +209,7 @@ allowed and the refused cases (viewer, not elevated, bad input).
 
 **A root-level action**: a variant in `NetdRequest` (`netctl.rs`) and its
 handler in `netd_admin/` (validate paths/names again: netd trusts nothing),
-an `elevated()` endpoint that calls it, an audit entry. Tests use `FakeNetd`
+a `need_elev()` endpoint that calls it, an audit entry. Tests use `FakeNetd`
 (`src/tests/mod.rs`: `test_app_netd`). `netd_protocol_round_trips` keeps the two
 sides in agreement.
 
@@ -219,7 +221,7 @@ messages, so add messages and do not change them.
 **A database column or table**: new tables go in the schema string in `db/`
 (`CREATE TABLE IF NOT EXISTS`). New columns of existing tables go in
 `MIGRATIONS` (applied once, idempotent). Never rename or drop: old backups must
-still restore. The e2e suite upgrades a first-release database.
+still restore. `src/tests/upgrade.rs` opens the databases of 1.0.0 and 1.0.10.
 
 **A board, capture device or encoder**: see the section about a new board in `docs/HARDWARE.md`.
 Test it with `scripts/encoder-test.sh` and `scripts/pi-check.sh` on the
@@ -253,7 +255,7 @@ The docs follow the same rule. `scripts/lib/check-docs.sh` (rule 7) refuses fill
 and em dashes in running text of every current Markdown file. History is not
 checked. In CHANGELOG.md, only [Unreleased] is checked. Rule 8 does the same for
 comments and string literals in the files of the server, the clients and the
-scripts. These are Rust, JavaScript, Java, shell and HTML files.
+scripts. These are Rust, JavaScript, Kotlin, shell and HTML files.
 
 `src/tests/help_text.rs` checks every text that a person reads. This includes
 pages, scripts, server messages, the help of the settings and the page references in the docs (allowlist:
@@ -263,7 +265,8 @@ pages, scripts, server messages, the help of the settings and the page reference
 event becomes an alert (`alerts::important` decides which, by level and the
 user's *Send* choice). Messages are de-duplicated by their text with numbers
 removed (`alerts::dedup_key`), so keep the wording stable. Mention new alerts in
-USER-GUIDE.md §11.
+USER-GUIDE.md §11. The bell of the admin page has its own rule:
+`bell::alert_for` decides which events it shows, and to whom (D161).
 
 ## 9. Work on real hardware
 

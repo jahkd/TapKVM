@@ -419,6 +419,19 @@ pub fn limit_key(ip: &str) -> String {
     }
 }
 
+/// The exact address of a client as [`KnownGood`] keeps it: an IPv4-mapped IPv6
+/// address is its IPv4 address. Not [`limit_key`]: another host of the same /64
+/// network is not a known address.
+pub fn exact_address(ip: &str) -> String {
+    ip.parse::<std::net::IpAddr>().map(|a| a.to_canonical().to_string()).unwrap_or_else(|_| ip.to_string())
+}
+
+/// `key` of a limit for one account, separate for a request that came through the
+/// tunnel: wrong sign-ins from the internet do not lock the account at home (D175).
+pub fn place_key(key: &str) -> String {
+    if crate::tunnel::tunnelled() { format!("tunnel|{key}") } else { key.to_string() }
+}
+
 /// Limits for all tunnelled clients together (D175): Cloudflare gives each client
 /// its own address, so the per-address limits alone do not stop many addresses.
 pub struct TunnelLimits {
@@ -665,9 +678,6 @@ impl Sessions {
             .is_some_and(|s| s.kind == "web" && s.expires > now && now.duration_since(s.last_active) < self.idle())
     }
 
-    /// Single-use 60 s token for an unencrypted LAN stream (D62), tied to the
-    /// app's device sign-in (`parent` = its token hash) so revoking the device
-    /// ends the stream. The real device token never travels unencrypted.
     /// Single-use 60 s token for the web terminal's WebSocket (D66), tied to
     /// the admin-page session that asked for it.
     pub fn issue_terminal(&self, user_id: i64, parent_token: &str) -> anyhow::Result<String> {
@@ -688,6 +698,9 @@ impl Sessions {
         Ok(token)
     }
 
+    /// Single-use 60 s token for an unencrypted LAN stream (D62), tied to the
+    /// app's device sign-in (`parent` = its token hash) so revoking the device
+    /// ends the stream. The real device token never travels unencrypted.
     pub fn issue_plain(&self, user_id: i64, device_id: Option<i64>, parent_token: &str) -> anyhow::Result<String> {
         let (token, _, _) = self.issue(user_id, device_id, "plain", 60)?;
         if let Some(s) = self.ram.lock().unwrap().get_mut(&token_hash(&token)) {
@@ -840,9 +853,16 @@ impl Sessions {
     pub fn delete_user(&self, user_id: i64) {
         self.ram.lock().unwrap().retain(|_, s| s.user_id != user_id);
         let _ = self.db.delete_user_sessions(user_id);
+        self.end_codes(user_id);
+        self.clear_totp_pending(user_id);
+    }
+
+    /// The open pairing codes and sign-in codes of `user_id` end; its sessions and app
+    /// sign-ins stay. After each password or access change (D175): a person with a
+    /// leaked password can have made a code before it.
+    pub fn end_codes(&self, user_id: i64) {
         self.pairing.lock().unwrap().retain(|_, v| v.0 != user_id);
         self.login_codes.lock().unwrap().retain(|_, v| v.0 != user_id);
-        self.clear_totp_pending(user_id);
     }
 
     /// The user name of `user_id` now ("" when there is no such account).

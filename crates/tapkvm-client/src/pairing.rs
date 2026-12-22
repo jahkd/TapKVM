@@ -189,7 +189,8 @@ mod tests {
 
     /// The internet address of a saved box, typed with no pairing link, is never
     /// probed (that would be a first contact through the tunnel): the message
-    /// points to the pairing link. Other addresses are probed as before.
+    /// points to the pairing link. The other names go to the check of the first
+    /// contact (`tapkvm_reach::first_contact`), which refuses public addresses.
     #[test]
     fn an_internet_address_typed_alone_points_to_the_pairing_link() {
         let saved = [ServerEntry { address: "10.0.0.5".into(), tunnel: Some("kvm.example.com".into()), ..Default::default() }];

@@ -8,6 +8,8 @@
 //! passes Cloudflare.
 //!
 //! - [`pipe`]: a WebSocket as a byte stream (both ends).
+//! - `first_contact` (feature `client`): may the app make the first contact at a typed
+//!   address (private addresses only)?
 //! - `forward` (feature `client`): a loopback port in the app; each connection to it
 //!   is one WebSocket to the tunnel, so the app's HTTPS and stream code runs
 //!   unchanged, pinned as always.
@@ -18,6 +20,8 @@
 pub mod pipe;
 pub mod schedule;
 
+#[cfg(feature = "client")]
+pub mod first_contact;
 #[cfg(feature = "client")]
 pub mod forward;
 #[cfg(feature = "client")]

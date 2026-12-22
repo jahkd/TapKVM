@@ -316,18 +316,20 @@ pub fn run_macro(app: &Arc<App>, viewer: u64, user: &str, ip: &str, name: &str) 
 }
 
 /// Play steps in the background. A newer playback, releasing control or a
-/// take-over stops it; whatever it held is released.
+/// take-over stops it, and releases whatever it held.
 pub fn play(app: Arc<App>, viewer: u64, steps: Vec<Step>, delay: Duration) {
     let my = app.kvm.next_playback();
+    app.kvm.held_keys_up(&app, viewer);
     tokio::spawn(async move {
         for s in steps {
             if app.kvm.playback() != my || !app.kvm.controls(viewer) {
-                app.kvm.keys_up(&app, viewer);
                 return;
             }
             match s {
                 Step::Key { code, down } => {
-                    app.kvm.key(&app, viewer, &code, down);
+                    if !app.kvm.play_key(&app, viewer, my, &code, down) {
+                        return;
+                    }
                     tokio::time::sleep(delay).await;
                 }
                 Step::Wait(ms) => tokio::time::sleep(Duration::from_millis(ms)).await,

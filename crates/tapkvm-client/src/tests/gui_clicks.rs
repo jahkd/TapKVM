@@ -553,7 +553,14 @@ fn the_certificate_and_sign_in_screens() {
     w.click(&mut a, "Sign in");
     assert!(a.busy, "signing in");
     w.frames(&mut a, 2); // the spinner
-    a.busy = false;
+    // Nothing listens there. The answer adds a line above the buttons: wait for it, so
+    // that "Back" does not move between the frame that finds it and the click.
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while a.error.is_none() && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        w.frames(&mut a, 1);
+    }
+    assert!(a.error.is_some() && !a.busy, "the sign-in ended");
     w.click(&mut a, "Back");
     assert!(matches!(a.screen, Screen::Servers));
 }
@@ -1303,4 +1310,43 @@ fn a_saved_internet_address_can_be_removed() {
     assert!(a.dialog.is_none(), "saved");
     assert_eq!(a.cfg.servers[0].tunnel, None);
     assert_eq!(ClientConfig::load().unwrap().servers[0].tunnel, None, "on disk");
+}
+
+/// Type the clipboard with no text on it says so, and is over.
+#[test]
+fn type_the_clipboard_without_text_says_so() {
+    let (mut a, mut rx) = playing(true);
+    let mut w = Win::new();
+    kvm(&a, |k| k.you = true);
+    w.frames(&mut a, 2);
+    w.menu(&mut a, "Control", &["Type the clipboard"]);
+    let p = w.frames(&mut a, 5);
+    assert!(p.has("The clipboard has no text"), "{}", p.all());
+    sent(&mut rx);
+    w.frame(&mut a, vec![egui::Event::Paste("secret".into())]);
+    let v = sent(&mut rx);
+    assert!(!v.is_empty() && !v.iter().any(|c| matches!(c, Control::KvmText { .. })), "{v:?}");
+}
+
+/// Enter in the last fields of the sign-in form signs in.
+#[test]
+fn enter_signs_in() {
+    let info = || net::ServerInfo { name: "New box".into(), version: String::new(), fingerprint: "cd".repeat(32), tunnel: None };
+    for (label, pairing) in [("Password", false), ("Authenticator code", false), ("Pairing code", true)] {
+        let mut a = listing();
+        let mut w = Win::new();
+        a.screen = Screen::Login { address: "127.0.0.1:9".into(), info: info(), fingerprint: "cd".repeat(32) };
+        a.use_pairing = pairing;
+        let p = w.frames(&mut a, 2);
+        let at = p.texts.iter().find(|(t, _)| t == label).map(|(_, r)| r.center()).unwrap();
+        let field = p.texts.iter().find(|(t, _)| t == "Authenticator code" || t == "Pairing code").map(|(_, r)| r.right()).unwrap() + 30.0;
+        w.press(&mut a, egui::pos2(field, at.y));
+        w.type_text(&mut a, "123456");
+        let typed = [&a.password, &a.totp, &a.pair_code].iter().filter(|s| s.as_str() == "123456").count();
+        assert_eq!(typed, 1, "typed into {label}");
+        assert!(!a.busy);
+        w.key(&mut a, egui::Key::Enter, Default::default());
+        assert!(a.busy, "Enter in {label} signs in");
+        assert!(matches!(a.screen, Screen::Login { .. }));
+    }
 }

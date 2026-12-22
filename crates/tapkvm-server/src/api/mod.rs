@@ -121,6 +121,11 @@ impl ApiErr {
             Some(json!({ "feature": feature, "reason": reason })),
         )
     }
+    /// A wrong password inside an open session: 401 with a code, because a 401 without
+    /// one tells the page that the session ended. Other answers stay as they are.
+    fn wrong_password(self) -> Self {
+        if self.0 == StatusCode::UNAUTHORIZED { Self(self.0, "wrong password".into(), Some("wrong_password"), None) } else { self }
+    }
     fn unavailable(m: impl ToString) -> Self {
         Self(StatusCode::SERVICE_UNAVAILABLE, m.to_string(), None, None)
     }
@@ -382,7 +387,7 @@ pub(crate) fn password_allowed(app: &App, p: &str, username: &str, ack: Option<&
 #[cfg(any(feature = "rdp", feature = "vnc"))] // only the RDP and VNC sign-ins refuse this way
 pub fn audit_refusal(app: &App, ip: &str, action: &str, reason: &str) {
     if ip.parse().is_ok_and(|a| !crate::ha::is_local(a)) {
-        app.login_ip.fail(ip);
+        app.login_ip.fail(&auth::limit_key(ip));
     }
     let Some(quiet) = app.login_ip.refusal(&format!("{action}|{ip}")) else { return };
     let mins = app.login_ip.window().as_secs() / 60;
@@ -596,8 +601,22 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/files/rename", post(files_rename))
         .route("/api/files/delete", post(files_delete))
         .fallback(crate::web::static_handler)
+        .layer(axum::middleware::from_fn(finish_actions))
         .layer(axum::middleware::from_fn(crate::web::no_crawlers))
         .with_state(app)
+}
+
+/// Middleware: a request that changes something runs to its end, also when the
+/// client goes away. The root helper finishes its work in any case, so the
+/// audit entry that follows must be written. An upload still ends: its body does.
+async fn finish_actions(req: axum::extract::Request, next: axum::middleware::Next) -> Response {
+    if matches!(*req.method(), Method::GET | Method::HEAD) {
+        return next.run(req).await;
+    }
+    // The mark of a tunnelled request does not follow into a new task.
+    let run =
+        if crate::tunnel::tunnelled() { tokio::spawn(crate::tunnel::as_tunnelled(next.run(req))) } else { tokio::spawn(next.run(req)) };
+    run.await.unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
 
 // ------------------------------------------------------------- netd helpers

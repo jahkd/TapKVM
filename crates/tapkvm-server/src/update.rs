@@ -88,8 +88,12 @@ pub struct State {
 }
 
 impl State {
+    /// The job did not write its result yet.
+    fn unfinished(&self) -> bool {
+        matches!(self.status.as_str(), "applying" | "rolling-back")
+    }
     pub fn running(&self) -> bool {
-        matches!(self.status.as_str(), "applying" | "rolling-back") && now().saturating_sub(self.started) < STALE_SECS
+        self.unfinished() && now().saturating_sub(self.started) < STALE_SECS
     }
 }
 
@@ -220,7 +224,7 @@ pub fn stage(pkg: &Path, allow_downgrade: bool) -> Result<PathBuf> {
 /// question); the root helper decides, with this floor built into its own
 /// root-owned binary. A release older than the floor has the root helper
 /// faults that 1.1.7 removes. Root can still go lower on the command line
-/// (`sudo tapkvm-server update apply --allow-downgrade`). Raise it with a
+/// (`sudo tapkvm-server admin update apply --allow-downgrade`). Raise it with a
 /// release that removes a security fault in the root helper.
 pub const DOWNGRADE_FLOOR: &str = "1.1.7";
 
@@ -258,7 +262,7 @@ fn stage_with(pkg: &Path, allow_downgrade: bool, floor: Option<&str>) -> Result<
     if let Some(f) = floor {
         ensure!(
             may_go_back(&m.version, running, f),
-            "this package is TapKVM {}: the admin page cannot go back further than {f}. Root can: sudo tapkvm-server update apply --allow-downgrade",
+            "this package is TapKVM {}: the admin page cannot go back further than {f}. Root can: sudo tapkvm-server admin update apply --allow-downgrade",
             m.version
         );
     }
@@ -429,6 +433,24 @@ pub fn rollback(db: &Path) -> Result<State> {
     start_job("rollback", &prev, &cur, db)
 }
 
+/// [`rollback`] for a request from the server (the root helper): it stops at
+/// [`DOWNGRADE_FLOOR`] too (1.1.7 re-audit). The version is the one in the
+/// manifest root saved with the release; without a readable one the answer is
+/// no. Root's own command and the way back from a failed update have no floor.
+pub fn rollback_for_server(db: &Path) -> Result<State> {
+    let prev = link("previous").context("there is no previous release to go back to")?;
+    let name = prev.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    const ROOT: &str = "Root can go back: sudo tapkvm-server admin update rollback";
+    let info = release_info(&prev);
+    let version = info["version"].as_str().filter(|v| v.starts_with(|c: char| c.is_ascii_digit()));
+    let Some(v) = version else { bail!("the version of the previous release ({name}) cannot be read. {ROOT}") };
+    ensure!(
+        may_go_back(v, env!("CARGO_PKG_VERSION"), DOWNGRADE_FLOOR),
+        "the previous release is TapKVM {v}: the admin page cannot go back further than {DOWNGRADE_FLOOR}. {ROOT}"
+    );
+    rollback(db)
+}
+
 /// Last `n` lines of a log, without lines that could carry a password.
 fn tail(path: &str, n: usize) -> Vec<String> {
     let text = fs::read_to_string(path).unwrap_or_default();
@@ -484,7 +506,7 @@ pub fn status() -> Value {
         "running_version": env!("CARGO_PKG_VERSION"),
         "channel": channel(),
         "state": st,
-        "busy": st.as_ref().is_some_and(State::running),
+        "busy": st.as_ref().is_some_and(|s| s.running() || (s.unfinished() && update_job_active())),
         "log": st.as_ref().map(|s| tail(&s.log, 200)).unwrap_or_default(),
         "current": link("current").map(|d| release_info(&d)),
         "previous": link("previous").map(|d| release_info(&d)),
@@ -555,6 +577,57 @@ mod tests {
         let t = tail(p.to_str().unwrap(), 10);
         assert_eq!(t, vec!["step 1", "(line hidden: mentions a password)", "step 2"]);
         let _ = fs::remove_file(p);
+    }
+
+    /// Re-audit: an upgrade of the .deb or the .rpm keeps the same rule for
+    /// the update keys as the installer: exactly the shipped keys, and nothing
+    /// removed when the package ships none. The scriptlets run under `sh`, with
+    /// their paths moved into a test folder.
+    #[cfg(unix)]
+    #[test]
+    fn a_package_upgrade_keeps_only_the_shipped_update_keys() {
+        let repo = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."));
+        let read = |p: &str| fs::read_to_string(repo.join(p)).unwrap();
+        let spec = read("packaging/rpm/tapkvm-server.spec.in");
+        let post = spec.split("\n%post\n").nth(1).unwrap().split("\n%preun\n").next().unwrap().to_string();
+        for (what, script, args) in
+            [("deb", read("packaging/deb/tapkvm-server/postinst"), &["configure", "1.1.6"][..]), ("rpm", post, &["2"][..])]
+        {
+            let d = crate::testtmp::dir(&format!("update-keys-{what}"));
+            let _ = fs::remove_dir_all(&d);
+            let (share, keys) = (d.join("usr/share/tapkvm"), d.join("etc/tapkvm/update-keys"));
+            fs::create_dir_all(share.join("deploy/update-keys")).unwrap();
+            fs::create_dir_all(share.join("scripts/install")).unwrap();
+            fs::create_dir_all(&keys).unwrap();
+            for e in fs::read_dir(repo.join("scripts/install")).unwrap().flatten() {
+                fs::copy(e.path(), share.join("scripts/install").join(e.file_name())).unwrap();
+            }
+            fs::write(d.join("etc/tapkvm/config.toml"), "").unwrap();
+            for (k, v) in [("new.pub", "aa\n"), ("kept.pub", "bb\n")] {
+                fs::write(share.join("deploy/update-keys").join(k), v).unwrap();
+            }
+            fs::write(keys.join("kept.pub"), "old\n").unwrap();
+            fs::write(keys.join("retired.pub"), "cc\n").unwrap();
+            let root = d.to_string_lossy();
+            let moved = script
+                .replace("/etc/", &format!("{root}/etc/"))
+                .replace("/usr/share/", &format!("{root}/usr/share/"))
+                .replace("/run/systemd/", &format!("{root}/run/systemd/"));
+            fs::write(d.join("script"), moved).unwrap();
+            let run = || {
+                let o = std::process::Command::new("sh").arg(d.join("script")).args(args).output().unwrap();
+                assert!(o.status.success(), "{what}: {}", String::from_utf8_lossy(&o.stderr));
+                let mut n: Vec<String> =
+                    fs::read_dir(&keys).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+                n.sort();
+                n
+            };
+            assert_eq!(run(), ["kept.pub", "new.pub"], "{what}");
+            assert_eq!(fs::read_to_string(keys.join("kept.pub")).unwrap(), "bb\n", "{what}");
+            fs::remove_dir_all(share.join("deploy/update-keys")).unwrap();
+            assert_eq!(run(), ["kept.pub", "new.pub"], "{what}: no key shipped, nothing removed");
+            let _ = fs::remove_dir_all(&d);
+        }
     }
 
     /// 1.1.7 audit: the installer leaves exactly the update keys the release

@@ -8,7 +8,7 @@ class FakeEngine : EngineApi {
     var contact = """{"name":"rack","protocol":5,"fingerprint":"${"ab".repeat(32)}","reported":"${"ab".repeat(32)}"}"""
     var signIn = ""
     var open = ""
-    var stream = """{"state":"Live","route":"local","control":false,"keyboard":true,"width":1280,"height":720}"""
+    var stream = """{"state":"Connected","route":"local","control":false,"keyboard":true,"width":1280,"height":720}"""
     var watching = false
 
     override fun boxes() = boxes
@@ -42,8 +42,24 @@ class FakeEngine : EngineApi {
     override fun diagnostics() = "TapKVM test"
     var updateFind = "{}"
     var updateDownload = """{"path":"/cache/updates/update.apk","version":"1.1.8"}"""
-    override fun updateFind() = updateFind.also { calls += "updateFind" }
+    /** The engine call itself fails (a JNI exception), as when the library panics. */
+    var updateThrows = false
+    override fun updateFind(): String {
+        calls += "updateFind"
+        if (updateThrows) throw IllegalStateException("panic")
+        return updateFind
+    }
     override fun updateDownload(dir: String) = updateDownload.also { calls += "updateDownload $dir" }
+}
+
+/** Keeps the work until [next], so that a test can act while the network is slow. A failure
+ *  goes to [failed], as in the activity. */
+class Later(private val failed: (String) -> Unit = {}) : Runner {
+    private val waiting = ArrayDeque<() -> Unit>()
+    override fun <T> run(work: () -> T, done: (T) -> Unit) {
+        waiting += { runCatching(work).fold(done) { failed("Something went wrong: ${it.message}") } }
+    }
+    fun next() = waiting.removeFirst()()
 }
 
 /** Runs the work at once, as if the network answered straight away. */

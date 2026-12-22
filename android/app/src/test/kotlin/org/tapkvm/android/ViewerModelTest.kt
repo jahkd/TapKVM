@@ -121,4 +121,40 @@ class ViewerModelTest {
         val local = (m.sheet as Sheet.Trust).contact?.exceptionOrNull()?.message.orEmpty()
         assertTrue(local, local.isNotEmpty() && !local.contains("pairing code"))
     }
+
+    @Test
+    fun eachTouchKeepsTheDockLonger() {
+        // The timer of the dock starts again when this number changes.
+        e.boxes = """[{"name":"rack","address":"192.0.2.5:443","signedIn":true,"tunnel":false,"status":"online"}]"""
+        e.stream = e.stream.replace("\"control\":false", "\"control\":true")
+        m.poll()
+        m.open(m.boxes.single())
+        m.poll()
+        m.toggleFullScreen()
+        val first = m.dockTouches
+        m.tap(0.5f, 0.5f)
+        val second = m.dockTouches
+        m.tap(0.5f, 0.5f)
+        assertTrue("$first, $second, ${m.dockTouches}", first < second && second < m.dockTouches)
+    }
+
+    @Test
+    fun theScreenStaysOnUntilTheStreamEnds() {
+        watching()
+        assertTrue(keepScreenOn(m.stream))
+        assertTrue("while it connects again", keepScreenOn(StreamInfo(state = "Connection lost (x): trying again in 1 s", width = 1280)))
+        assertFalse(keepScreenOn(StreamInfo(state = "x", ended = "x")))
+    }
+
+    @Test
+    fun aPictureThatIsNotLiveSaysWhy() {
+        val live = StreamInfo(state = "Connected", width = 1280, height = 720, details = "numbers")
+        assertNull(textOverPicture(live, false))
+        assertEquals("numbers", textOverPicture(live, true))
+        for (state in listOf("No HDMI signal", "Connection lost (x): trying again in 1 s", "Connecting…")) {
+            assertEquals(state, textOverPicture(live.copy(state = state), false))
+        }
+        assertEquals("before the first picture", "Connected", textOverPicture(live.copy(width = 0), false))
+        assertNull("the panel in the middle says why it stopped", textOverPicture(live.copy(state = "x", ended = "x"), false))
+    }
 }

@@ -208,13 +208,13 @@ journalctl -u tapkvm-server -e           # service log (kept in RAM)
 
 ## 8. Clients
 
-Install the client on each computer that must show the box ([CLIENT.md](CLIENT.md#install)). It runs on Windows, macOS, or Linux with a desktop (Debian 12 or newer, also a Raspberry Pi 3B and up). Then, in its window:
+Install the client on each computer that must show the box ([CLIENT.md](CLIENT.md#install)). It runs on Windows, macOS, or Linux with a desktop (Debian 12 or newer, also a Raspberry Pi 3B and up). Older systems use `tapkvm-client-compat`. For a phone, see [ANDROID.md](ANDROID.md). Then, in its window:
 
 1. Select the box under *On this network*, or type its address under *Add by address*. Then push **Add…**.
 2. Compare the fingerprint of the certificate with the one on the dashboard of the box, then accept it.
 3. Sign in with a user name and password. Or tick *Use a 6-digit pairing code from the admin*. Then enter the code from **Clients & users → Add a client** (valid 10 minutes).
 
-A screen that only shows the box can be a TV on a Pi 3B or newer with a desktop. For such a screen, turn on **Preferences → Full screen at login** ([CLIENT.md](CLIENT.md#full-screen-at-login-kiosk)). A Pi Zero W or Pi 1 cannot run the client. 1.0.15 removed the TV box service for boards without a desktop.
+A screen that only shows the box can be a TV on a Pi 3B or newer with a desktop. For such a screen, turn on **Preferences → Full screen at login** ([CLIENT.md](CLIENT.md#full-screen-at-login-kiosk)). A Pi Zero W or Pi 1 cannot run the client.
 
 ## 9. Optional: a USB drive for backups and recordings
 
@@ -263,12 +263,12 @@ On a Pi Zero / Zero W / Zero 2 W, a person with the *remote control* permission 
 - **Phone or tablet:**
   - Tap = click. Touch and move = drag (draw the pattern with your finger). Hold still for about half a second = right-click (opens the menu of the DVR).
   - The page does not scroll while you are in control.
-  - Below the picture, there is a field to **type text** into the DVR (for example, a password). It uses the US keyboard layout. There are also buttons for Enter, Esc, Backspace, Tab and the arrows.
+  - Below the picture, there is a field to **type text** into the DVR (for example, a password). It uses the layout that you set in *Keyboard layout of the source* (US by default). There are also buttons for Enter, Esc, Backspace, Tab and the arrows.
 - **Desktop app:** click **🖱 Take control** in the toolbar of the player. Mouse, drag, wheel and keyboard on the picture go to the DVR. During this time, the shortcuts of the app (such as F and M) are off. **Ctrl+Alt+R** or **Release control** gives back control.
 
-One admin controls at a time. Another admin sees who controls, and can take control. Control stops automatically after 10 minutes without input. TapKVM releases the keys when you change tabs or windows.
+One person controls at a time. Another person with the permission sees who controls, and can take control. Control stops automatically after 10 minutes without input. TapKVM releases the keys when you change tabs or windows.
 
-**Mouse type:** *Absolute* is the default (D98). The pointer goes to the exact point where you click, with no drift. But this works only if the DVR supports that kind of pointer. Try it, and change back if the pointer does not move.
+**Mouse type:** *Absolute* is the default (D98). The pointer goes to the exact point where you click, with no drift. But this works only if the DVR supports that kind of pointer. If the pointer does not move, select *Relative*.
 
 *Relative* acts as an ordinary USB mouse, the same kind as the receiver of a wireless keyboard/mouse set. Thus it works on almost every DVR. When you take control, TapKVM first pushes the pointer into the top-left corner and then moves it from there. If clicks go short of or past the point where you click, adjust *pixels per mouse step*. For example, set 2 if the pointer moves only halfway. If the pointer drifts, for example after someone used the own mouse of the DVR, click **Re-home pointer**.
 

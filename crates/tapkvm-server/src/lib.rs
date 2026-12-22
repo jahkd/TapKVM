@@ -870,6 +870,8 @@ async fn serve(cfg: Config, sim: Simulation, uplink_kbps: Option<u32>, dev_http_
             env!("CARGO_PKG_VERSION")
         );
     }
+    // First, before this start writes entries of its own.
+    let carried = restored.then(|| db.carry_over_audit(&replaced));
     // D108: what the root helper's restore says happened (read once: LOG-1).
     let outcome = restore_sync::take_outcome(&cfg.server.data_dir);
     if let Some(o) = &outcome
@@ -879,7 +881,7 @@ async fn serve(cfg: Config, sim: Simulation, uplink_kbps: Option<u32>, dev_http_
         error!("the restore failed and everything was put back: {why}");
         let _ = db.audit("system", "", "backup.restore_failed", &why, "rolled back");
     }
-    if restored {
+    if let Some(carried) = carried {
         // D92: settings of features newer than the backup keep their values.
         if let Err(e) = restore_sync::merge_after_restore(&db, &replaced) {
             error!("could not carry newer settings over after the restore: {e}");
@@ -899,7 +901,7 @@ async fn serve(cfg: Config, sim: Simulation, uplink_kbps: Option<u32>, dev_http_
             Err(e) => error!("restore: could not end the old sessions: {e}"),
         }
         let _ = db.audit("system", "", "backup.restore_applied", &format!("identity: {identity}"), "ok");
-        match db.carry_over_audit(&replaced) {
+        match carried {
             Ok(n) => {
                 tracing::warn!("database restored from an older copy, {n} later audit entries carried over");
                 let _ = db.flush();

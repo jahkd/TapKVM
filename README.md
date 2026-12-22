@@ -54,7 +54,7 @@ scripts/dev-server.sh           # local server; scripts/check.sh before committi
 | **Take over / start developing** | **[docs/HANDOVER.md](docs/HANDOVER.md)** then **[docs/DEV.md](docs/DEV.md)** |
 | Work on it as a coding agent | [AGENTS.md](AGENTS.md) |
 | Contribute (workflow, gate, records) | [CONTRIBUTING.md](CONTRIBUTING.md) · [CHANGELOG.md](CHANGELOG.md) · [docs/devlog/](docs/devlog/) |
-| Use the client app | [docs/CLIENT.md](docs/CLIENT.md) |
+| Use the client app | [docs/CLIENT.md](docs/CLIENT.md) · Android: [docs/ANDROID.md](docs/ANDROID.md) |
 | Reach the box over the internet (Cloudflare tunnel) | [docs/REMOTE-ACCESS.md](docs/REMOTE-ACCESS.md) |
 | Use the admin page (step by step) | [docs/USER-GUIDE.md](docs/USER-GUIDE.md) |
 | Operate / troubleshoot / use the CLI | [docs/OPERATIONS.md](docs/OPERATIONS.md) |
@@ -66,7 +66,7 @@ scripts/dev-server.sh           # local server; scripts/check.sh before committi
 | Test a release, feature by feature | [docs/TEST-PLAN.md](docs/TEST-PLAN.md) |
 | Write an iOS/Android client | [docs/PROTOCOL.md](docs/PROTOCOL.md) |
 | See how it works inside | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
-| Know *why* it is built this way | [docs/DECISIONS.md](docs/DECISIONS.md) (D1–D177, every option and the choice) |
+| Know *why* it is built this way | [docs/DECISIONS.md](docs/DECISIONS.md) (D1–D178, every option and the choice) |
 
 ## Quality
 
@@ -74,8 +74,8 @@ Measured on 2026-12-15 for 1.0.15 with `scripts/check.sh --e2e --deny --coverage
 
 | Check | Result |
 |---|---|
-| Rust tests | **1445 passed, 0 skipped**: server 1240, client 164, update packages 15, tooling 14, protocol 8, keyboard-bridge protocol 4. Unit tests, in-process API, WebSocket, supervisor and permission suites, property and robustness tests, upgrade fixtures from older releases. |
-| Line coverage | **93.4 %** (50 156 lines, 3 289 missed). The gate fails below 93 %. Per crate: server 93.3 %, client 94.4 %, update packages 96.6 %, keyboard-bridge protocol 97.8 %, protocol 91.1 %. Only the thin hardware and display layers (`*_sys.rs`, 0.7 % of the code) are left out. |
+| Rust tests | **1789 passed, 0 skipped**: server 1415, client 233, Android engine 79, remote access 19, update packages 16, tooling 15, protocol 8, keyboard-bridge protocol 4. Unit tests, in-process API, WebSocket, supervisor and permission suites, property and robustness tests, upgrade fixtures from older releases. |
+| Line coverage | **93.4 %** (57 648 lines, 3 812 missed). The gate fails below 93 %. Per crate: server 93.4 %, client 94.3 %, Android engine 83.4 %, remote access 93.8 %, update packages 96.7 %, keyboard-bridge protocol 97.8 %, protocol 91.3 %. Only the thin hardware and display layers (`*_sys.rs`, 0.7 % of the code) are left out. |
 | End-to-end | **411 checks** against a real server in Docker: sign-in, TOTP, elevation, permissions, streams, Home Assistant, RDP, VNC, backups, uploads, the file manager, the setup page |
 | Distributions | **9 container images** (Debian 13 and 12, Ubuntu 26.04 and 24.04, Fedora 44, Rocky Linux 9, AlmaLinux 9 and 10, Arch). Each image has the unit tests (1299, none skipped), the package install, the upgrade from the previous release and the installer's package step |
 | Static checks | clippy `-D warnings`, rustfmt, cargo-deny (licenses, advisories, bans, sources), shellcheck on every script, a Windows build |
@@ -87,7 +87,7 @@ Measured on 2026-12-15 for 1.0.15 with `scripts/check.sh --e2e --deny --coverage
 | Part | State |
 |---|---|
 | Server, admin page, CLI, client (window), RDP, VNC, Home Assistant | Implemented, version **1.1.6** |
-| Real device | The device is a Pi Zero W with a C790 on Raspberry Pi OS Trixie. It streams a DVR at 1280×1024@60 to a full-screen client on a Pi 3B and to browsers. It ran 1.0.13 when 1.0.14 was tagged. Each release is installed on it before it is called done. Remote keyboard and mouse work (relative mode for the DVR). Web terminal, backups, restore and updates are checked on the device. Still open: 1080p, I2S sound (wires not connected), a full RDP session ([docs/HANDOVER.md](docs/HANDOVER.md)). |
+| Real device | The device is a Pi Zero W with a C790 on Raspberry Pi OS Trixie. It streams a DVR at 1280×1024@60 to a full-screen client on a Pi 3B and to browsers. Each release is installed on it before it is called done. Remote keyboard and mouse work (relative mode for the DVR). Web terminal, backups, restore and updates are checked on the device. Still open: 1080p, I2S sound (wires not connected), a full RDP session ([docs/HANDOVER.md](docs/HANDOVER.md)). |
 | Other boards | Profiles from documentation. See the board table above. |
 | Android app | A preview ([docs/ANDROID.md](docs/ANDROID.md)), published with each release from 1.0.18 as `tapkvm-android-<version>.apk` |
 | iOS app | Not started (protocol documented in [docs/PROTOCOL.md](docs/PROTOCOL.md)) |
@@ -98,9 +98,11 @@ Measured on 2026-12-15 for 1.0.15 with `scripts/check.sh --e2e --deny --coverage
 crates/tapkvm-server    server: serve | netd | init | admin | edid | pipeline | fingerprint | writable-paths | name | os | hardware | factory-reset | board
   └─ web/               admin page (index.html, ui.js, pure.js, app.js, preview.js, setup.*; src/app.css → app.css)
 crates/tapkvm-client    the client: window (egui), record, discover; tapkvm-test-client for tests
-crates/tapkvm-proto     wire protocol types (shared with future mobile apps)
+crates/tapkvm-proto     wire protocol types (shared by the server and all the apps)
 crates/tapkvm-hid-proto keyboard/mouse bridge protocol and HID descriptors (no_std, shared with the firmware)
+crates/tapkvm-reach     how the apps reach a box: its own address or the tunnel
 crates/tapkvm-pkg       signed update packages (.tapkvmpkg): format, signing, checks
+android/                the Android app (Kotlin screens, Rust engine; docs/ANDROID.md)
 boards/                 one directory per board: board.toml, notes, fixtures (boards/README.md)
 distros/                one directory per operating system: os.toml, package list (distros/README.md)
 xtask/                  project tooling in Rust: `cargo xtask sbom`, `upgrade-deps`, `bundle`, `zip`, …

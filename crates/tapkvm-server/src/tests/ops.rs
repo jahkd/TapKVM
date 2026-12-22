@@ -163,7 +163,10 @@ async fn scheduled_backup_through_netd_records_status() {
     let bdir = crate::storage_locations::internal_root(&app.cfg.server.data_dir).join("tapkvm").to_string_lossy().into_owned();
     app.db.set_setting("backup.dir", &bdir).unwrap();
     app.db.set_setting("backup.keep", "3").unwrap();
-    let r = crate::monitor::backup_now(&app, "scheduled").await.unwrap();
+    // Re-audit: a scheduled restart waits while the backup is made.
+    let (r, waits) = tokio::join!(crate::monitor::backup_now(&app, "scheduled"), crate::jobs::restart_waits_for(&app));
+    assert!(waits.as_deref().is_some_and(|w| w.ends_with("backup is being made")), "{waits:?}");
+    let r = r.unwrap();
     assert_eq!(r["size"], 1234);
     let req = &n.sent("backup_to_dir")[0];
     assert_eq!(req["kind"], "scheduled");
@@ -220,6 +223,35 @@ async fn failing_backup_is_reported_and_kept_in_status() {
     let e = crate::monitor::backup_now(&app, "scheduled").await.unwrap_err();
     assert!(e.contains("USB drive"), "{e}");
     assert!(crate::monitor::backup_status(&app)["last_error"].as_str().unwrap().contains("USB"));
+    // A failure does not count as the backup of this period: the next look at
+    // the schedule tries again. (Tests that run beside this one can make a
+    // backup in the same second, so it looks more than once.)
+    let mut kept = false;
+    for _ in 0..5 {
+        crate::jobs::note_start("backup");
+        tokio::time::sleep(Duration::from_millis(1100)).await;
+        let e = crate::monitor::backup_now(&app, "scheduled").await.unwrap_err();
+        kept |= e.contains("USB drive") && crate::jobs::since_start("backup").is_some_and(|s| s >= 1);
+        if kept {
+            break;
+        }
+    }
+    assert!(kept, "a failed backup started a new period");
+    // It is tried again about every hour: the same failure is one alert, not one an hour.
+    use tracing_subscriber::prelude::*;
+    let log = crate::events::EventLog::new();
+    let _sub = tracing::subscriber::set_default(tracing_subscriber::registry().with(crate::events::EventLayer { log: log.clone() }));
+    let mut levels: Vec<String> = vec![];
+    app.db.set_setting("backup.last_error", "").unwrap();
+    for _ in 0..200 {
+        let _ = crate::monitor::backup_now(&app, "scheduled").await;
+        levels.extend(log.take_pending().into_iter().filter(|e| e.message.starts_with("scheduled backup failed")).map(|e| e.level));
+        if levels.len() == 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(levels, ["error", "warn"]);
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -726,7 +758,10 @@ fn failed_flush_keeps_the_security_flush_pending() {
     let db = crate::db::Db::open(&dir.join("tapkvm.db")).unwrap();
     db.create_user("x", "h", "viewer", "").unwrap(); // marks critical
     std::fs::remove_dir_all(&dir).unwrap(); // the SD card "disappears"
+    std::thread::sleep(Duration::from_millis(1500));
+    assert!(db.critical_due(Duration::from_secs(1)));
     assert!(db.flush().is_err());
+    assert!(!db.critical_due(Duration::from_secs(1)), "the wait starts again: no attempt every second");
     assert!(db.critical_due(Duration::ZERO), "still pending, so the 10 s retry happens");
 }
 

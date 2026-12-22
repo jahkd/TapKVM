@@ -41,6 +41,8 @@ pub async fn check(t: &Target) -> Status {
     }
     let Some(tunnel) = &t.tunnel else { return Status::Offline };
     tapkvm_reach::route::register(&t.addr, Some(tunnel), pinned);
+    // Without this, a tunnel that answered once counts as an answer now.
+    tapkvm_reach::route::forget(&t.addr);
     let way = tokio::time::timeout(std::time::Duration::from_secs(12), tapkvm_reach::route::address(&t.addr)).await;
     match way {
         Ok((_, tapkvm_reach::route::Way::Tunnel)) => Status::Online,
@@ -113,5 +115,23 @@ mod tests {
         assert_eq!(rt.block_on(check(&t(&s.fingerprint, &s.addr))), Status::Online);
         assert_eq!(rt.block_on(check(&t(&"00".repeat(32), &s.addr))), Status::Offline, "another certificate answered");
         assert_eq!(rt.block_on(check(&t(&s.fingerprint, "127.0.0.1:9"))), Status::Offline, "nobody there");
+    }
+
+    /// Away from home: a box that answered through its tunnel and then lost its power is
+    /// Offline at the next check.
+    #[test]
+    fn a_box_that_stops_behind_its_tunnel_goes_offline() {
+        let s = Server::start(|_| Reply::json(200, serde_json::json!({})));
+        let relay = tokio::runtime::Runtime::new().unwrap();
+        let url = relay.block_on(crate::live::tests::relay_to(s.addr.clone()));
+        let gone = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().to_string();
+        let (pinned, _) = tls::client_config(Some(&s.fingerprint));
+        tapkvm_reach::route::register_local_tunnel(&gone, &url, pinned);
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let t = Target { addr: gone, fp: s.fingerprint.clone(), tunnel: Some("kvm.example.com".into()) };
+        assert_eq!(rt.block_on(check(&t)), Status::Online, "through the tunnel");
+        assert_eq!(rt.block_on(check(&t)), Status::Online, "and again");
+        drop(relay);
+        assert_eq!(rt.block_on(check(&t)), Status::Offline, "nothing answers behind the tunnel");
     }
 }

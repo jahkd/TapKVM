@@ -31,18 +31,14 @@ impl Db {
         let (bytes, changes, was_critical) = {
             let mut c = self.c();
             let d = c.serialize(MAIN_DB)?;
-            let was = self.critical_since.lock().unwrap().take();
+            let was = self.critical_since.lock().unwrap().take().is_some();
             (d.to_vec(), c.total_changes(), was)
         };
         let r = self.write_snapshot(&path, bytes, changes);
-        if r.is_err()
-            && let Some(t) = was_critical
-        {
-            // Failed: keep the pending flag so the 10 s retry happens.
-            let mut cs = self.critical_since.lock().unwrap();
-            if cs.is_none() {
-                *cs = Some(t);
-            }
+        if r.is_err() && was_critical {
+            // Failed: keep it pending, with the wait from now, so the next
+            // attempt is in 10 s and not at once.
+            self.critical_since.lock().unwrap().get_or_insert_with(Instant::now);
         }
         r
     }

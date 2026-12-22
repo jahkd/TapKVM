@@ -22,7 +22,8 @@ scripts/package.sh all --variant dev    # tapkvm-server-dev packages -> dist/dev
 dist/
   prod/                      production builds
     bin/<platform>/          tapkvm-server and, where one is built, tapkvm-client
-                             (or tapkvm-client.exe on Windows); SHA256SUMS, VARIANT
+                             and tapkvm-client-compat (or tapkvm-client.exe on
+                             Windows, tapkvm-android.apk); SHA256SUMS, VARIANT
     packages/                .deb and .rpm of this version only
     PLATFORMS.md             which folder is for which device
     sbom.cdx.json            what every binary is made of
@@ -30,7 +31,7 @@ dist/
   release/<version>/         signed, publishable releases: only the files in their SHA256SUMS
 ```
 
-`<platform>` is the name that the release uses for it: `linux-armv6` (Pi Zero W, Pi 1), `linux-armv7`, `linux-aarch64`, `linux-riscv64`, `linux-x86_64`, `windows-x64`, `windows-arm64`, and on a Mac `macos-apple-silicon` (Apple Silicon only, D147). `scripts/lib/dist.sh` is the one place that knows the layout.
+`<platform>` is the name that the release uses for it: `linux-armv6` (Pi Zero W, Pi 1), `linux-armv7`, `linux-aarch64`, `linux-riscv64`, `linux-x86_64`, `windows-x64`, `windows-arm64`, `android`, and on a Mac `macos-apple-silicon` (Apple Silicon only, D147). `scripts/lib/dist.sh` is the one place that knows the layout.
 
 A build first clears its own output (all of `dist/<variant>/bin/`, or the folders of the named targets). It fails if a target does not make all of its binaries, and it checks the layout at the end. `scripts/package.sh all` starts from an empty packages folder. `scripts/check.sh` fails on all files in `dist/` outside this layout. This includes a build folder from before 1.0.14: delete it, and the build makes it again in its new place.
 
@@ -97,7 +98,7 @@ scripts/build-all.sh --jobs 2                          # at most two builds at o
 | `x86_64-pc-windows-gnu` | Windows x64: the client (`tapkvm-client.exe`). The server is released for Linux only (D143) |
 | `aarch64-pc-windows-gnullvm` | Windows on ARM (Snapdragon PCs): the client (D126) |
 | `x86_64-unknown-linux-gnu` (client, as `tapkvm-client` in `linux-x86_64/`) | The Linux client for PCs, cross-built in the container against glibc 2.36 like the ARM ones (D131): Debian 12, Ubuntu 22.04 and newer. Beside it `tapkvm-client-compat`, the same client linked for glibc 2.17 for older systems (D153: Rocky Linux 8, Ubuntu 18.04 and newer) |
-| `aarch64-unknown-linux-gnu` (client, in `linux-aarch64/`) | The Linux client for 64-bit ARM (Raspberry Pi 3 to 5 with a desktop, ARM laptops), cross-built. It needs glibc 2.36 or newer (Debian 12, Raspberry Pi OS bookworm, Ubuntu 24.04) and the sound library of the system (D126). `tapkvm-client-compat` beside it is linked for glibc 2.17 (D153: Debian 10, Raspberry Pi OS buster and newer) |
+| `aarch64-unknown-linux-gnu` (client, in `linux-aarch64/`) | The Linux client for 64-bit ARM (Raspberry Pi 3 to 5 with a desktop, ARM laptops), cross-built. It needs glibc 2.35 or newer (Debian 12, Raspberry Pi OS bookworm, Ubuntu 22.04) and the sound library of the system (D126). `tapkvm-client-compat` beside it is linked for glibc 2.17 (D153: Debian 10, Raspberry Pi OS buster and newer) |
 | `armv7-unknown-linux-gnueabihf` (client, in `linux-armv7/`) | The same for 32-bit ARM (Raspberry Pi 2 to 4 on a 32-bit OS) |
 
 | Program | Linux x64 | Linux ARM64 | Linux ARMv7 | Linux ARMv6 | Linux RISC-V | Windows x64 | Windows ARM | macOS (Apple Silicon) |
@@ -105,7 +106,7 @@ scripts/build-all.sh --jobs 2                          # at most two builds at o
 | Server | yes | yes | yes | yes | yes | not released ¹ | not released ¹ | not released ¹ |
 | Client (window) | yes | yes | yes | no ² | no ² | yes | yes | on a Mac |
 
-¹ D143: the server is released for Linux only. Capture, the USB keyboard/mouse, the installer and updates are Linux-only. Its code still compiles for Windows and macOS (`scripts/check.sh`, `scripts/lib/check-macos.sh`). For tests, `scripts/build-macos.sh --with-server` builds it on a Mac. ² D144: too slow for software decoding (ARMv6: Pi Zero W, Pi 1) or not built (RISC-V). 1.0.15 removed the command-line client and the TV box service that ran there.
+¹ D143: the server is released for Linux only. Capture, the USB keyboard/mouse, the installer and updates are Linux-only. Its code still compiles for macOS (`scripts/lib/check-macos.sh`), but no check compiles it for Windows. For tests, `scripts/build-macos.sh --with-server` builds it on a Mac. ² D144: too slow for software decoding (ARMv6: Pi Zero W, Pi 1) or not built (RISC-V). 1.0.15 removed the command-line client and the TV box service that ran there.
 
 **macOS** is built on a Mac with `scripts/build-macos.sh`. The client links the Apple frameworks, which come with the macOS SDK. Their licence permits their use only on Apple hardware.
 
@@ -124,7 +125,7 @@ Locally on a Linux PC, `scripts/build-all.sh` makes all of them except macOS. On
 
 ## Releases (D90)
 
-A release is one command from a tagged version: `scripts/release.sh bump X.Y.Z`, then `scripts/release.sh build`. The result in `dist/release/<version>/` holds signed update packages, .deb and .rpm for every CPU type, notes, a manifest and signed checksums. Versioning rules, the signing key and the checks: [RELEASING.md](RELEASING.md).
+`scripts/release.sh bump X.Y.Z` makes the release commit and its tag. GitHub builds the published release from the tag (D160). On the PC, `scripts/release.sh build` makes the release folder `dist/release/<version>/`. It holds signed update packages, .deb and .rpm for every CPU type, notes, a manifest and signed checksums. Versioning rules, the signing key and the checks: [RELEASING.md](RELEASING.md).
 
 ## Packages (.deb, .rpm, macOS app, Windows zip)
 
@@ -148,6 +149,7 @@ scripts/package.sh windows --exe tapkvm-client.exe --arch x64 # zip with install
 | `tapkvm-server_<ver>_amd64.deb` | `x86_64-unknown-linux-musl` | Linux PCs |
 | `tapkvm-server_<ver>_riscv64.deb` | `riscv64gc-unknown-linux-musl` | RISC-V boards (VisionFive 2, Milk-V, …) |
 | `tapkvm-client_<ver>_<arch>.deb` | `linux-x86_64/`, `linux-aarch64/`, `linux-armv7/` `tapkvm-client` (glibc) | the client for amd64, arm64 and armhf (ARMv7 and up), none for riscv64 |
+| `tapkvm-client-compat_<ver>_<arch>.deb` | the same folders, `tapkvm-client-compat` (glibc 2.17) | the same client for older systems (D153). It and `tapkvm-client` replace each other |
 
 **`tapkvm-server` .deb:**
 - `/usr/bin/tapkvm-server`, and the units `tapkvm-server.service` / `tapkvm-netd.service` in `/usr/lib/systemd/system/`. These are the `deploy/` units, with `ExecStart` changed from `/usr/local/bin` to `/usr/bin` at build time. `deploy/` does not change, because `setup-pi.sh` uses that layout.
@@ -172,7 +174,7 @@ The package replaces the `tapkvm-viewer` package of 1.0.14 (deb: Conflicts, Repl
 
 **`.rpm`:** the same files as the `.deb` (one shared file tree in `package.sh`). `%post`/`%preun`/`%postun` do what the Debian maintainer scripts do. `rpmbuild` builds it from the prebuilt root (no stripping, no debug package). Without `rpmbuild` on the host, it runs in the `tapkvm-rpm:el9` image (Rocky Linux 9, `docker/rpm.Dockerfile`, built once). Arches for the server: x86_64, aarch64, armv7hl (the ARMv6 build), riscv64. Arches for the client: x86_64, aarch64, armv7hl.
 
-CI (`.github/workflows/ci.yml`) builds all of these and attaches them to tagged releases.
+CI (`.github/workflows/ci.yml`) builds all of these. On a tag, it attaches them to a draft release (D160, [RELEASING.md](RELEASING.md)).
 
 
 **On a Mac:** `scripts/build-macos.sh --check` first (it builds nothing and says what is missing), then `scripts/build-macos.sh`.
@@ -215,7 +217,7 @@ It lists all crates of all platforms and features, so it is a superset of any si
 scripts/build-css.sh            # or --watch while editing
 ```
 - Only the files listed with `@source` in `web/src/app.css` are scanned (`source(none)`). Add new GUI files there.
-- It downloads the official **standalone** Tailwind CLI (v4.3.5) once into `tools/`.
+- It downloads the official **standalone** Tailwind CLI (v4.3.5) once.
   - The binary's SHA-256 is recorded in `tools/tailwind.sha256` on first use, and later runs refuse a changed binary.
   - Commit `tools/tailwind.sha256`. The binary itself is in `~/.cache/tapkvm/tools/`.
 
@@ -243,5 +245,5 @@ docker load < tapkvm-dev-1.100.1.tar.gz
 tar xzf tapkvm-src-vendored-<ver>.tar.gz && cd tapkvm
 scripts/dev.sh cargo build --release --offline -p tapkvm-server
 ```
-- `.cargo/config.toml` (created by `vendor.sh`, git-ignored) points Cargo at `vendor/`.
-- Delete it to go back to crates.io.
+- `vendor.sh` adds a section to `.cargo/config.toml` that points Cargo at `vendor/`. The rest of that file is in git.
+- To go back to crates.io, run `git checkout .cargo/config.toml`.

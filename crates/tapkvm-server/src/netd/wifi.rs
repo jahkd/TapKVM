@@ -209,12 +209,30 @@ impl Netd {
         }
     }
 
+    /// What nmcli says for the status, read again after an event or [`STATUS_FOR`].
+    async fn seen(&self, iface: &str) -> Seen {
+        let seq = {
+            let st = self.st.lock().await;
+            if let Some(s) = &st.seen
+                && s.seq == st.seq
+                && s.at.elapsed() < STATUS_FOR
+            {
+                return s.clone();
+            }
+            st.seq
+        };
+        let dev = device_state(iface).await;
+        let (ssid, signal, ip) = active_wifi_info(iface).await;
+        let saved = saved_wifi().await;
+        let s = Seen { at: Instant::now(), seq, dev, ssid, signal, ip, saved };
+        self.st.lock().await.seen = Some(s.clone());
+        s
+    }
+
     pub(super) async fn status(&self) -> serde_json::Value {
         let iface = self.iface().to_string();
         self.wifi_cap().await;
-        let dev = device_state(&iface).await;
-        let (ssid, signal, ip) = active_wifi_info(&iface).await;
-        let saved = saved_wifi().await;
+        let Seen { dev, ssid, signal, ip, saved, .. } = self.seen(&iface).await;
         let st = self.st.lock().await;
         let clients = if st.mode == Mode::Hotspot { Some(hotspot_clients(&iface).await) } else { None };
         let cap = st.cap.as_ref().map(|(_, c)| c.clone());
@@ -255,6 +273,13 @@ impl Netd {
         // only that one is removed, never an older working profile of the
         // same name.
         let mut ours: Option<String> = None;
+        // The profiles of that name from before: nmcli's own join uses one of
+        // them, or makes a new one.
+        let profiles = async || {
+            let l = nmcli(&["-t", "-f", "UUID,NAME,TYPE", "connection", "show"], 10).await;
+            l.map(|l| wifi_profile_uuids(&l, &ssid))
+        };
+        let before = profiles().await;
         let res = match password.as_deref().filter(|p| !p.is_empty()) {
             None => nmcli(&join_argv(&ssid, &iface, None, hidden), 60).await,
             Some(p) => {
@@ -300,7 +325,11 @@ impl Netd {
                 match &ours {
                     Some(uuid) => delete_profile_uuid(&self.host.profile_dir, uuid).await,
                     None => {
-                        let _ = delete_wifi_profile(&ssid).await;
+                        if let (Ok(before), Ok(now)) = (&before, profiles().await) {
+                            for new in now.iter().filter(|u| !before.contains(u)) {
+                                let _ = nmcli(&["connection", "delete", "uuid", new], 15).await;
+                            }
+                        }
                     }
                 }
                 self.st.lock().await.last_error = Some(format!("could not join '{ssid}': {err}"));

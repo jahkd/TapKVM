@@ -1,11 +1,12 @@
 //! The client's own update from GitHub (1.0.15).
 //!
-//! The client first asks the box it is signed in to (`update.rs`). When the
-//! box has nothing newer, it may ask the GitHub repository in Preferences →
-//! Updates (the one built in, as on the box, unless changed or turned off).
-//! A download is used only when the release's `SHA256SUMS` is signed by a
-//! release key built into this program and lists the file exactly; GitHub's
-//! TLS alone is not trusted with what runs here.
+//! The client asks the GitHub repository in Preferences → Updates first (the one
+//! built in, as on the box, unless changed or turned off), then the box it is
+//! signed in to (`update.rs`). A download is used only when a checksum list of the
+//! release (`SHA256SUMS`, or `SHA256SUMS-desktop` for the Mac disk image) is signed
+//! by a release key built into this program and lists the file exactly; GitHub's
+//! TLS alone is not trusted with what runs here. Only these files are installed
+//! without a question.
 //!
 //! * A copy installed by hand replaces itself (the program from the
 //!   release's archive for this platform), as with an update from the box.
@@ -75,6 +76,16 @@ impl Offer {
     }
 }
 
+/// The signed checksum list of a release that names `kind`'s files. The release
+/// has two: `SHA256SUMS` (the files built on Linux) and `SHA256SUMS-desktop` (the
+/// Windows zips, the Mac disk image and the APK). The disk image is only in the second.
+fn sums_name(kind: &Kind) -> &'static str {
+    match kind {
+        Kind::Package { manager: "disk-image" } => "SHA256SUMS-desktop",
+        _ => "SHA256SUMS",
+    }
+}
+
 /// The package of this program for `manager` and CPU `arch` (`update::arch_of_target`).
 fn package_asset(manager: &str, arch: &str, version: &str) -> Option<String> {
     let name = "tapkvm-client";
@@ -133,7 +144,8 @@ pub fn pick(release: &Value, repo: &str, running: &str, platform: &str, arch: &s
             })
         })
     };
-    (listed(&asset) && listed("SHA256SUMS") && listed("SHA256SUMS.sig")).then(|| Offer {
+    let sums = sums_name(&kind);
+    (listed(&asset) && listed(sums) && listed(&format!("{sums}.sig"))).then(|| Offer {
         version: version.to_string(),
         repo: repo.to_string(),
         tag: tag.to_string(),
@@ -244,16 +256,31 @@ pub async fn check(repo: &str, exe: &Path) -> Result<Option<Offer>> {
 /// Download and check the offer, then install it (see [`install_from`]).
 pub async fn install(offer: &Offer, exe: &Path) -> Result<Installed> {
     let c = client()?;
-    let base = format!("https://github.com/{}/releases/download/{}", offer.repo, offer.tag);
-    let sums = get(&c, &format!("{base}/SHA256SUMS"), 1 << 20).await?;
-    let sig = get(&c, &format!("{base}/SHA256SUMS.sig"), 4096).await?;
     let downloads = dirs::download_dir().or_else(dirs::home_dir).ok_or_else(|| anyhow!("no folder to put the package in"))?;
+    install_with(offer, exe, &downloads, &trusted(), move |url, max| {
+        let c = c.clone();
+        async move { get(&c, &url, max).await }
+    })
+    .await
+}
+
+/// [`install`] with `get` for the downloads (URL, largest size).
+async fn install_with<F: Future<Output = Result<Vec<u8>>>>(
+    offer: &Offer,
+    exe: &Path,
+    downloads: &Path,
+    keys: &[Vec<u8>],
+    get: impl Fn(String, u64) -> F,
+) -> Result<Installed> {
+    let list = format!("https://github.com/{}/releases/download/{}/{}", offer.repo, offer.tag, sums_name(&offer.kind));
+    let sums = get(list.clone(), 1 << 20).await?;
+    let sig = get(format!("{list}.sig"), 4096).await?;
     let sig = String::from_utf8_lossy(&sig).into_owned();
-    if let (Some(path), Kind::Package { manager }) = (checked_in_downloads(offer, &sums, &sig, &downloads, &trusted()), &offer.kind) {
+    if let (Some(path), Kind::Package { manager }) = (checked_in_downloads(offer, &sums, &sig, downloads, keys), &offer.kind) {
         return Ok(Installed::Downloaded { command: install_command(manager, &path), path });
     }
-    let file = get(&c, &offer.url(), MAX_DOWNLOAD).await?;
-    let r = install_from(offer, &sums, &sig, &file, exe, &downloads, &trusted());
+    let file = get(offer.url(), MAX_DOWNLOAD).await?;
+    let r = install_from(offer, &sums, &sig, &file, exe, downloads, keys);
     if let Err(e) = &r {
         bail!("update from GitHub not installed: {e:#}");
     }
@@ -418,43 +445,85 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    /// The names in the two signed lists of a published release (1.1.6), at `v`.
+    fn lists(v: &str) -> [(&'static str, Vec<String>); 2] {
+        let n = |names: &[&str]| names.iter().map(|n| n.replace("{v}", v)).collect();
+        [
+            (
+                "SHA256SUMS",
+                n(&[
+                    "tapkvm-client-{v}-linux-x86_64.tar.gz",
+                    "tapkvm-client_{v}_amd64.deb",
+                    "tapkvm-client-{v}-1.x86_64.rpm",
+                    "tapkvm-client-{v}-windows-x64.zip",
+                ]),
+            ),
+            (
+                "SHA256SUMS-desktop",
+                n(&["tapkvm-client-{v}-windows-x64.zip", "TapKVM-{v}-macos-apple-silicon.dmg", "tapkvm-android-{v}.apk"]),
+            ),
+        ]
+    }
+
     /// Audit B3: a Mac was never offered an update from GitHub (no file for
     /// macos-aarch64), and writing a new program into TapKVM.app would break
     /// the bundle's signature. A copy inside an .app bundle is updated like a
     /// package: the signed disk image is downloaded, checked against the
     /// signed list and kept, and the window says to open it.
-    #[test]
-    fn a_mac_gets_the_signed_disk_image_never_an_in_place_replace() {
+    ///
+    /// The release lists the disk image only in `SHA256SUMS-desktop`; the client
+    /// looked in `SHA256SUMS`, so each update on a Mac failed.
+    #[tokio::test]
+    async fn a_mac_gets_the_signed_disk_image_never_an_in_place_replace() {
+        use sha2::{Digest, Sha256};
         let exe = Path::new("/Applications/TapKVM.app/Contents/MacOS/tapkvm-client");
         assert_eq!(crate::update::package_manager_of(exe, Path::new("/")), Some("disk-image"));
         assert_eq!(crate::update::package_manager_of(Path::new("/opt/tapkvm/tapkvm-client"), Path::new("/")), None);
-        let r = release("v1.0.18", &["SHA256SUMS", "SHA256SUMS.sig", "TapKVM-1.0.18-macos-apple-silicon.dmg"]);
-        let p = pick(&r, "o/tapkvm", "1.0.17", "macos-aarch64", "aarch64", Some("disk-image")).unwrap();
+        // A release as published: every file, and the two lists, each signed.
+        let key = tapkvm_pkg::Key::from_pkcs8(&tapkvm_pkg::Key::generate().unwrap()).unwrap();
+        let mut files = std::collections::BTreeMap::<String, Vec<u8>>::new();
+        for (list, names) in lists("1.0.18") {
+            let mut sums = String::new();
+            for n in names {
+                let body = format!("the file {n}").into_bytes();
+                sums += &format!("{}  {n}\n", hex::encode(Sha256::digest(&body)));
+                files.insert(n, body);
+            }
+            files.insert(format!("{list}.sig"), hex::encode(key.sign(sums.as_bytes())).into_bytes());
+            files.insert(list.into(), sums.into_bytes());
+        }
+        let release_of = |leave_out: &str| {
+            let names: Vec<&str> = files.keys().map(String::as_str).filter(|n| *n != leave_out).collect();
+            release("v1.0.18", &names)
+        };
+        let mac = |r: &Value| pick(r, "o/tapkvm", "1.0.17", "macos-aarch64", "aarch64", Some("disk-image"));
+        let p = mac(&release_of("")).unwrap();
         assert_eq!(p.asset, "TapKVM-1.0.18-macos-apple-silicon.dmg");
         assert_eq!(p.kind, Kind::Package { manager: "disk-image" });
         // No disk image in the release: nothing offered (never a bare program).
-        assert!(
-            pick(
-                &release("v1.0.18", &["SHA256SUMS", "SHA256SUMS.sig"]),
-                "o/tapkvm",
-                "1.0.17",
-                "macos-aarch64",
-                "aarch64",
-                Some("disk-image")
-            )
-            .is_none()
-        );
-        let key = tapkvm_pkg::Key::from_pkcs8(&tapkvm_pkg::Key::generate().unwrap()).unwrap();
+        assert!(mac(&release_of("TapKVM-1.0.18-macos-apple-silicon.dmg")).is_none());
         let d = std::env::temp_dir().join(format!("tapkvm-gh-dmg-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
-        use sha2::{Digest, Sha256};
-        let dmg = b"a disk image".to_vec();
-        let sums = format!("{}  TapKVM-1.0.18-macos-apple-silicon.dmg\n", hex::encode(Sha256::digest(&dmg)));
-        let sig = hex::encode(key.sign(sums.as_bytes()));
-        let got = install_from(&p, sums.as_bytes(), &sig, &dmg, exe, &d, &[key.public().to_vec()]).unwrap();
+        let keys = [key.public().to_vec()];
+        let get = |url: String, _max: u64| {
+            let name = tapkvm_pkg::release::release_download_name(&url, "o/tapkvm", "v1.0.18").expect("a file of this release");
+            std::future::ready(files.get(name).cloned().ok_or_else(|| anyhow!("404 {name}")))
+        };
+        let got = install_with(&p, exe, &d, &keys, get).await.unwrap();
         let path = d.join("TapKVM-1.0.18-macos-apple-silicon.dmg");
         assert_eq!(got, Installed::Downloaded { path: path.clone(), command: format!("open \"{}\"", path.display()) });
-        assert_eq!(std::fs::read(&path).unwrap(), dmg);
+        assert_eq!(std::fs::read(&path).unwrap(), files["TapKVM-1.0.18-macos-apple-silicon.dmg"]);
+        // The list of the disk image, or its signature, is missing: not offered.
+        assert!(mac(&release_of("SHA256SUMS-desktop")).is_none());
+        assert!(mac(&release_of("SHA256SUMS-desktop.sig")).is_none());
+        // Windows and Linux files stay with SHA256SUMS.
+        let r = release_of("SHA256SUMS-desktop");
+        for (platform, manager) in
+            [("windows-x86_64", None), ("linux-x86_64", None), ("linux-x86_64", Some("apt")), ("linux-x86_64", Some("dnf"))]
+        {
+            let p = pick(&r, "o/tapkvm", "1.0.17", platform, "x86_64", manager).unwrap_or_else(|| panic!("{platform} {manager:?}"));
+            assert_eq!(sums_name(&p.kind), "SHA256SUMS", "{platform}");
+        }
         let _ = std::fs::remove_dir_all(&d);
     }
 }

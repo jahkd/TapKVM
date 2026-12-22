@@ -185,7 +185,7 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
                 "Passwords of 12 characters or more",
                 "CC6.1",
                 if f.password_min >= 12 { Pass } else { Warn },
-                format!("shortest allowed: {} characters (common and board-default passwords are always refused)", f.password_min),
+                format!("shortest allowed: {} characters (a common or board-default password needs an accepted risk)", f.password_min),
                 "Raise the shortest password to 12 (Settings → Security → Sign-in rules). Existing passwords keep working until they are changed.",
             )
             .fix("password_min_raise")

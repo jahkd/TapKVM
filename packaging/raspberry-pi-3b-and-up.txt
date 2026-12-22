@@ -19,7 +19,7 @@ What is in each
                              `sudo apt install ./tapkvm-server_*.deb`, then run
                              `sudo /usr/share/tapkvm/setup-pi.sh`.
   tapkvm-*.tapkvmpkg         the same server as a signed update package, for
-                             Settings -> System -> Update on a box that already runs TapKVM.
+                             System -> Maintenance on a box that already runs TapKVM.
   tapkvm-client_*.deb        the client: a window that shows the box, and the
                              full-screen screen (Preferences, Full screen at login).
                              `sudo apt install ./tapkvm-client_*.deb`; it replaces

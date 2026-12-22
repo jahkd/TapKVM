@@ -123,6 +123,7 @@ fun updateText(u: UpdateState): String? = when (u) {
     UpdateState.Current -> "TapKVM is up to date."
     is UpdateState.Found -> "Version ${u.version} is available. Select Check for updates to install it."
     is UpdateState.Downloading -> "Downloading version ${u.version}…"
+    is UpdateState.Ready -> "Version ${u.version} is downloaded. It installs when no box and no form is open."
     is UpdateState.Installing -> "Installing version ${u.version}. TapKVM closes and a notification opens the new version."
     is UpdateState.Failed -> u.reason
 }

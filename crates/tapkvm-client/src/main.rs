@@ -108,6 +108,18 @@ fn start_of(cli: Cli) -> Start {
     }
 }
 
+/// The saved server called `name` in the settings file `p`, and what to say about
+/// that file (one that does not read is moved aside, never written over).
+fn named_server(p: &std::path::Path, name: &str) -> anyhow::Result<(Option<ServerEntry>, Option<String>)> {
+    let (cfg, said) = ClientConfig::load_or_recover(p);
+    match cfg.find(Some(name)).cloned() {
+        Some(s) => Ok((Some(s), said)),
+        // The saved servers did not read: the server list, with the message.
+        None if said.is_some() => Ok((None, said)),
+        None => Err(anyhow::anyhow!("no saved server '{name}': add it in the window (Add server)")),
+    }
+}
+
 fn main() {
     // Before anything can update the program file (audit B1).
     let _ = update::program_path();
@@ -129,14 +141,10 @@ fn run() -> anyhow::Result<()> {
     update::cleanup_old();
     match start {
         Start::Kiosk { action, server } => kiosk::run(&action, server.as_deref()),
-        Start::Window { server: None, fullscreen } => gui::run(None, fullscreen),
+        Start::Window { server: None, fullscreen } => gui::run(None, fullscreen, None),
         Start::Window { server: Some(name), fullscreen } => {
-            let cfg = ClientConfig::load()?;
-            let s: ServerEntry = cfg
-                .find(Some(&name))
-                .cloned()
-                .ok_or_else(|| anyhow::anyhow!("no saved server '{name}': add it in the window (Add server)"))?;
-            gui::run(Some(s), fullscreen)
+            let (server, said) = named_server(&config::path(), &name)?;
+            gui::run(server, fullscreen, said)
         }
     }
 }
@@ -175,6 +183,31 @@ mod tests {
             Start::Window { server: Some("box.local".into()), fullscreen: true }
         );
         assert_eq!(start(&["kiosk", "run", "box.local"]).unwrap(), Start::Kiosk { action: "run".into(), server: Some("box.local".into()) });
+    }
+
+    /// Started with a server name (a shortcut, the full-screen screen) and a settings
+    /// file that does not read: the window opens and says so, as with no name. It
+    /// ended with one line on the error output, which a window program does not show.
+    #[test]
+    fn a_settings_file_that_does_not_read_opens_the_window_also_for_a_named_server() {
+        let d = fake_server::tmp("named-server");
+        let p = d.join("client.toml");
+        let broken = "[[servers]]\nname = \"pi\"\naddress = 12\n";
+        std::fs::write(&p, broken).unwrap();
+        let (server, said) = named_server(&p, "pi").expect("the window opens");
+        assert_eq!(server, None, "the server list");
+        assert!(said.as_deref().is_some_and(|m| m.contains("could not be read") && m.contains("client.toml.bad-")), "{said:?}");
+        let kept: Vec<_> = std::fs::read_dir(&d).unwrap().flatten().map(|e| e.path()).collect();
+        assert_eq!(kept.len(), 1, "moved aside: {kept:?}");
+        assert_eq!(std::fs::read_to_string(&kept[0]).unwrap(), broken, "as it was");
+        // A file that reads: the server, or that it is not saved.
+        let mut cfg = ClientConfig::default();
+        cfg.upsert(ServerEntry { name: "pi".into(), address: "10.0.0.5".into(), ..Default::default() });
+        cfg.save_to(&p).unwrap();
+        let (server, said) = named_server(&p, "pi").unwrap();
+        assert_eq!((server.map(|s| s.address), said), (Some("10.0.0.5".into()), None));
+        assert!(named_server(&p, "other").unwrap_err().to_string().contains("no saved server 'other'"));
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

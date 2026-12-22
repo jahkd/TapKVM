@@ -98,4 +98,25 @@ run rollback "$PREV" "$CUR"
 [ "$(cat "$T/db")" = "live database" ] || fail "database changed without a copy"; ok
 grep -q "https://\[::1\]:443/api/info" "$T/calls" || fail "IPv6 loopback"; ok
 
+# 6. The server owns the database folder, so it can plant links there. Root
+#    follows none of them: not for the copy it keeps, not for the one it writes.
+reset
+mkdir -p "$T/victims"; for v in before restore; do echo "root file" > "$T/victims/$v"; done
+ln -s "$T/victims/before" "$T/db.before-restore"; ln -s "$T/victims/restore" "$T/db.restore"
+PREV=$(release 1.0.10 1.0.10 "db of 1.0.10"); CUR=$(release 1.0.11 1.0.11)
+run rollback "$PREV" "$CUR"
+for v in before restore; do [ "$(cat "$T/victims/$v")" = "root file" ] || fail "root wrote through the planted link ($v)"; ok; done
+[ "$(cat "$T/db")" = "db of 1.0.10" ] && [ ! -L "$T/db" ] || fail "database not put back past the links"; ok
+[ "$(cat "$T/db.before-restore")" = "live database" ] && [ ! -L "$T/db.before-restore" ] || fail "replaced database not kept past the link"; ok
+[ ! -e "$T/db.restore" ] || fail "work file left behind"; ok
+
+# 7. A database that is itself a link: its target is not copied into the folder.
+reset
+rm "$T/db"; echo "root secret" > "$T/victims/secret"; ln -s "$T/victims/secret" "$T/db"
+PREV=$(release 1.0.10 1.0.10 "db of 1.0.10"); CUR=$(release 1.0.11 1.0.11)
+run rollback "$PREV" "$CUR"
+[ "$(cat "$T/victims/secret")" = "root secret" ] || fail "root wrote through the database link"; ok
+[ "$(cat "$T/db")" = "db of 1.0.10" ] && [ ! -L "$T/db" ] || fail "database link not replaced"; ok
+[ ! -f "$T/db.before-restore" ] || [ -L "$T/db.before-restore" ] || fail "the target of the link was copied"; ok
+
 echo "update-apply test: $n checks passed"

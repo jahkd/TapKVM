@@ -2,6 +2,10 @@ package org.tapkvm.android
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.view.SurfaceView
+import android.view.View
+import android.view.ViewGroup
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.SemanticsActions
@@ -20,10 +24,13 @@ import androidx.compose.ui.text.TextRange
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+
+private const val SIGNED_IN = """[{"name":"rack","address":"192.0.2.5:443","signedIn":true,"tunnel":false,"status":"online"}]"""
 
 /** The real screens on a phone or emulator, with the fake engine. */
 @RunWith(AndroidJUnit4::class)
@@ -97,6 +104,42 @@ class ScreensTest {
         assertTrue(e.calls.contains("signIn 192.0.2.5 admin"))
         assertEquals(null, m.sheet)
     }
+
+    @Test
+    fun theMenuOfASignedInBoxSignsInAgain() {
+        e.boxes = SIGNED_IN
+        m.poll()
+        show { BoxesScreen(m) {} }
+        rule.onNodeWithTag("menu-rack").performClick()
+        rule.onNodeWithText("Sign in again").performClick()
+        rule.runOnIdle { assertEquals(Sheet.SignIn("192.0.2.5:443", "rack"), m.sheet) }
+    }
+
+    @Test
+    fun theViewerKeepsTheScreenOnAndSaysWhyThePictureIsNotLive() {
+        e.boxes = SIGNED_IN
+        m.poll()
+        m.open(m.boxes.single())
+        m.poll()
+        lateinit var root: View
+        show {
+            root = LocalView.current
+            ViewerScreen(m, m.screen as Screen.Viewer, {}) {}
+        }
+        rule.runOnIdle { m.toggleFullScreen() }
+        rule.onNodeWithText("Connected").assertDoesNotExist()
+        rule.runOnIdle { assertTrue(surfaceView(root)!!.keepScreenOn) }
+        val lost = "Connection lost (x): trying again in 1 s"
+        e.stream = e.stream.replace("Connected", lost)
+        rule.runOnIdle { m.poll() }
+        rule.onNodeWithText(lost).assertIsDisplayed()
+        e.stream = """{"state":"x","width":1280,"height":720,"ended":"x"}"""
+        rule.runOnIdle { m.poll() }
+        rule.runOnIdle { assertFalse(surfaceView(root)!!.keepScreenOn) }
+    }
+
+    private fun surfaceView(v: View): SurfaceView? =
+        v as? SurfaceView ?: (v as? ViewGroup)?.let { g -> (0 until g.childCount).firstNotNullOfOrNull { surfaceView(g.getChildAt(it)) } }
 
     @Test
     fun theEmptyListOffersBothWaysToAddABox() {

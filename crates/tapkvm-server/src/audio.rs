@@ -3,8 +3,9 @@
 //! Audio is best-effort and never disturbs video:
 //! * **No capture device** (I2S overlay/card missing) → `Unavailable` ("No audio").
 //! * **Card present but no clock** (the I2S wires from the C790 are not
-//!   connected, so ALSA never delivers data) → `Unavailable`; re-probed every
-//!   5 s, so audio starts by itself as soon as the wires are attached.
+//!   connected, so ALSA never delivers data) → `Unavailable`; tried again
+//!   after 5 s, then less often, up to once a minute, so audio starts by
+//!   itself after the wires are attached.
 //! * **Source sends no audio** (TC358743 `audio_present` = 0) → `Paused`.
 //! * **Video input not locked** → packets are dropped and state is `Paused`
 //!   (clients show "buffering" and pause audio with the frozen frame).
@@ -67,6 +68,28 @@ fn resolve_source(app: &App, backend: Backend) -> Option<AudioSource> {
     None
 }
 
+/// How long to wait after a run that ended, with `silent` runs in a row that
+/// gave no data at all.
+fn retry_after(silent: u32) -> Duration {
+    Duration::from_secs((5 << silent.saturating_sub(1).min(4)).min(60))
+}
+
+/// Wait before the next start, at most [`retry_after`]. It ends early when sound
+/// is turned off, and (true) when the picture comes back: a receiver gives no
+/// sound without a source either. `lost`: there was no picture before the wait.
+async fn wait_retry(app: &App, silent: u32, mut lost: bool) -> bool {
+    let ended = Instant::now();
+    while app.audio_enabled() && ended.elapsed() < retry_after(silent) {
+        let now = app.hub.status().input == InputState::Lost;
+        if lost && !now {
+            return true;
+        }
+        lost = now;
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+    false
+}
+
 pub async fn run(app: Arc<App>) {
     // Wait for the video supervisor to settle the backend.
     tokio::time::sleep(Duration::from_secs(1)).await;
@@ -79,9 +102,12 @@ pub async fn run(app: Arc<App>) {
     };
     let mut t = Tracker { app: app.clone(), last: None };
     let mut generation: u16 = 0;
+    // Runs in a row without any data (no I2S wires).
+    let mut silent = 0u32;
 
     loop {
         if !app.audio_enabled() {
+            silent = 0;
             t.set(AudioState::Disabled, None);
             tokio::time::sleep(Duration::from_secs(2)).await;
             continue;
@@ -104,6 +130,7 @@ pub async fn run(app: Arc<App>) {
         if backend == Backend::Tc358743
             && let Some(0) = crate::v4l2::get_ctrl(&app.cfg.video.device, "audio_present").await
         {
+            silent = 0;
             t.set(AudioState::Paused, Some("HDMI source is not sending audio"));
             tokio::time::sleep(Duration::from_secs(2)).await;
             continue;
@@ -134,6 +161,7 @@ pub async fn run(app: Arc<App>) {
         let mut buf = vec![0u8; 16 * 1024];
         let started = Instant::now();
         let mut last_data: Option<Instant> = None;
+        let no_picture = app.hub.status().input == InputState::Lost;
         let mut check = tokio::time::interval(Duration::from_secs(2));
 
         let reason: Option<&str> = loop {
@@ -185,7 +213,10 @@ pub async fn run(app: Arc<App>) {
         let _ = child.kill().await;
         if let Some(r) = reason {
             t.set(AudioState::Unavailable, Some(r));
-            tokio::time::sleep(Duration::from_secs(5)).await;
+            silent = if last_data.is_some() { 0 } else { silent.saturating_add(1) };
+            if wait_retry(&app, silent, no_picture).await {
+                silent = 0;
+            }
         }
     }
 }
@@ -322,6 +353,46 @@ mod tests {
         app.db.set_setting("audio.enabled", "0").unwrap();
         until("turned off", 10, || app.hub.status().audio == AudioState::Disabled).await;
         task.abort();
+    }
+
+    /// Without the I2S wires no start can work: the starts get rarer, up to
+    /// one a minute.
+    #[test]
+    fn silent_runs_back_off_to_a_minute() {
+        let s: Vec<u64> = (0..8).map(|n| retry_after(n).as_secs()).collect();
+        assert_eq!(s, [5, 5, 10, 20, 40, 60, 60, 60], "no silent run, then one, two, ...");
+        assert_eq!(retry_after(u32::MAX).as_secs(), 60);
+    }
+
+    /// The long wait is for missing wires only: it ends when the source is back
+    /// and when sound is turned off.
+    #[tokio::test]
+    async fn the_long_wait_ends_when_the_picture_returns_or_sound_is_off() {
+        let (app, _rx) = test_app();
+        let set = |i| app.hub.update_status(|s| s.input = i);
+        let soon = Duration::from_secs(8);
+        set(InputState::Lost);
+        let back = async {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            set(InputState::Locked);
+        };
+        let (r, ()) = tokio::join!(tokio::time::timeout(soon, wait_retry(&app, 9, false)), back);
+        assert_eq!(r, Ok(true), "the source is back");
+        assert_eq!(tokio::time::timeout(soon, wait_retry(&app, 9, true)).await, Ok(true), "back during the run before");
+        // A steady picture without wires waits, also through short gaps.
+        set(InputState::Unstable);
+        let locked = async {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            set(InputState::Locked);
+        };
+        let (r, ()) = tokio::join!(tokio::time::timeout(Duration::from_millis(2500), wait_retry(&app, 9, false)), locked);
+        assert!(r.is_err(), "still waiting");
+        let off = async {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            app.db.set_setting("audio.enabled", "0").unwrap();
+        };
+        let (r, ()) = tokio::join!(tokio::time::timeout(soon, wait_retry(&app, 9, false)), off);
+        assert_eq!(r, Ok(false), "turned off");
     }
 
     /// A card that never delivers data has no clock (the I2S wires).

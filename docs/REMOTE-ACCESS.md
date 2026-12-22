@@ -4,18 +4,25 @@ The apps (Windows, macOS, Linux, the Pi kiosk, Android) can reach the box from a
 
 The apps try the private address of the box first. If the box does not answer within 2 seconds, the apps check that the tunnel reaches the box. For this, the pinned certificate of the box must answer through the tunnel within 8 seconds. The apps do not use a tunnel that is down or that fails this check. While the apps use the tunnel, they check the private address again in the background. When it answers two times in a row, they go back to it.
 
-An app learns the hostname of the tunnel from the box itself, on the private network. After you turn on remote access, add or pair the box at home one time. An app that is already paired learns the hostname the next time it connects at home.
+An app learns the hostname of the tunnel from the box itself, on the private network. An app that is already paired learns the hostname the next time it connects at home.
 
-Away from home, type the hostname instead. It goes in the *Internet address* field of the box:
+To add a box that is not on your network, use its pairing code. While remote access is on, the pairing link has the hostname, a code for one use and the certificate fingerprint. On the admin page, open *Clients & users*, then *Add a client* (or *Pairing code* of a user):
+
+- On Android: scan the QR code.
+- On Windows, macOS and Linux: click *Copy* at the pairing link, then paste the link under *Add by address*.
+
+The code is valid for 10 minutes. The hostname alone does not add a box, because the app cannot check the certificate then.
+
+For a box that the app already has, you can also type the hostname. It goes in the *Internet address* field of the box:
 
 - On Android: *Edit* on the card of the box.
-- On Windows, macOS and Linux: File → Server settings, the Server page.
+- On Windows, macOS and Linux: *Settings…* of the box in the server list, the Server page. While you watch, use File → Server settings.
 
 The field is optional, and a box without an internet address works on the private network as before.
 
-The apps keep the internet address private and do not show it again after you save it. An empty field keeps the saved value. A wrong name does no harm, because the app accepts only the pinned certificate of the box through it.
+The apps keep the internet address private and do not show it again after you save it. An empty field keeps the saved value. On Windows, macOS and Linux, *Remove* deletes it when you save. A wrong name does no harm, because the app accepts only the pinned certificate of the box through it.
 
-**Status:** done on the box: the tunnel listener, cloudflared and the *Remote access* section of the admin page. Done in the apps too: Windows, macOS, Linux, the Pi kiosk and Android. It is tested end to end with a stand-in for Cloudflare. The first run over a real Cloudflare tunnel comes with the 1.0.18 release.
+**Status:** done on the box: the tunnel listener, cloudflared and the *Remote access* section of the admin page. Done in the apps too: Windows, macOS, Linux, the Pi kiosk and Android. It is tested end to end with a stand-in for Cloudflare, and on a Pi Zero W over a real Cloudflare tunnel.
 
 ## Set up the tunnel in Cloudflare
 
@@ -35,9 +42,9 @@ cloudflared runs as its own service user. Its unit cannot use any loopback or pr
 
 ## Turn it on
 
-On the admin page, open Settings, then Network, then *Remote access*. Enter the hostname from step 3, paste the token, then click *Turn on*. The box asks for your password again. The box downloads the cloudflared program from Cloudflare for its CPU, checks it, and starts the tunnel. The section shows whether the tunnel is connected, and the last log lines of cloudflared.
+On the admin page, open Settings, then Network, then *Remote access*. Enter the hostname from step 3, paste the token, then click *Turn on*. The box asks for your authenticator code, or for your password if the authenticator is off. The box downloads the cloudflared program from Cloudflare for its CPU, checks it, and starts the tunnel. The section shows whether the tunnel is connected, and the last log lines of cloudflared.
 
-- The token is kept only in `/etc/tapkvm-tunnel/token`, which root and the cloudflared user can read. It is not in the TapKVM settings, backups or audit trail, and the page does not show it again. To change the token, turn remote access off and on again.
-- *Turn remote access off* stops cloudflared and deletes the token.
+- The token is kept only in `/etc/tapkvm-tunnel/token`, which root and the cloudflared user can read. It is not in the TapKVM settings, backups or audit trail, and the page does not show it again. To change the token, paste the new one and click *Replace token*.
+- *Turn remote access off* stops cloudflared and deletes the token. On the box, `sudo tapkvm-server admin tunnel off` does the same, and `sudo tapkvm-server admin tunnel status` shows the state.
 - The daily job *Keep cloudflared up to date* (System → Jobs) keeps cloudflared current. *Update cloudflared now* does the same immediately. If a new version does not connect within a minute, the box puts the previous version back.
 - Cloudflare does not supply cloudflared for RISC-V boards. On these boards, the section says that remote access is not available.

@@ -130,7 +130,6 @@ impl Keyboard {
         self.keys.clear();
     }
 
-    #[cfg(test)]
     pub fn any_down(&self) -> bool {
         self.mods != 0 || !self.keys.is_empty()
     }

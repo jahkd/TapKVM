@@ -18,7 +18,7 @@ system matches, `tapkvm-server os env` the values the installer uses.
 | OS | State |
 |---|---|
 | Raspberry Pi OS | tested on a device |
-| Debian 13 and 12, Ubuntu 26.04 and 24.04, Fedora 44, Arch (and Arch Linux ARM, Manjaro) | tested in containers (`scripts/test-distros.sh`: unit tests, our packages, the upgrade from the previous release, the installer's package step) |
+| Debian 13 and 12, Ubuntu 26.04 and 24.04, Fedora 44, Arch (and Arch Linux ARM, Manjaro) | tested in containers (`scripts/test-distros.sh`: unit tests, our packages, the upgrade from the previous release, the installer's package step, the whole installer with systemd running) |
 | Enterprise Linux: Rocky Linux 9, AlmaLinux 9 and 10 (also RHEL, CentOS Stream, Oracle Linux) | profile `el`, dnf (yum on version 7) with EPEL and CRB enabled from the repositories of the distribution. Tested in containers like the row above (status `packages-tested`: not yet installed on a device) |
 | openSUSE (Leap, Tumbleweed, MicroOS) | **not supported** from 1.0.15 (D145): the installer stops and names the systems to use |
 | Armbian | untested (Debian package names, its own zram) |

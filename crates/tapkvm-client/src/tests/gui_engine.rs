@@ -321,6 +321,7 @@ fn background_results_reach_the_window() {
     // Install updates automatically off: the update is announced only (D170).
     a.cfg.app.install_updates = false;
     let send = |a: &TapKvmApp, r: AsyncResult| a.results_tx.send(r).unwrap();
+    let server = || Box::new(fixtures::server("Rack DVR", "10.0.0.5:443"));
     send(&a, AsyncResult::Snapshot(Ok("/tmp/x.png".into())));
     a.poll_results();
     assert!(a.toast.as_ref().is_some_and(|(t, _)| t == "Snapshot saved: /tmp/x.png"));
@@ -335,20 +336,20 @@ fn background_results_reach_the_window() {
         url: String::new(),
         fetching: false,
     };
-    send(&a, AsyncResult::Update(Ok(Some(info))));
+    send(&a, AsyncResult::Update(server(), Ok(Some(info))));
     a.poll_results();
-    assert_eq!(a.update_notice.as_deref(), Some("Update 9.9.9 available: Help → Install update"));
+    assert_eq!(a.update_notice.as_deref(), Some("\"Rack DVR\" offers version 9.9.9 (signature not checked): Help → Install update"));
     // No newer version, and a failed check: said only when asked for.
-    send(&a, AsyncResult::Update(Ok(None)));
-    send(&a, AsyncResult::Update(Err(anyhow::anyhow!("offline"))));
+    send(&a, AsyncResult::Update(server(), Ok(None)));
+    send(&a, AsyncResult::Update(server(), Err(anyhow::anyhow!("offline"))));
     a.poll_results();
     assert!(a.dialog.is_none(), "the check after connecting stays quiet");
     a.update_asked = true;
-    send(&a, AsyncResult::Update(Ok(None)));
+    send(&a, AsyncResult::Update(server(), Ok(None)));
     a.poll_results();
     assert!(matches!(&a.dialog, Some(dialogs::Dialog::Message { title, .. }) if title == "No newer version"));
     a.update_asked = true;
-    send(&a, AsyncResult::Update(Err(anyhow::anyhow!("offline"))));
+    send(&a, AsyncResult::Update(server(), Err(anyhow::anyhow!("offline"))));
     a.poll_results();
     assert!(matches!(&a.dialog, Some(dialogs::Dialog::Message { title, text }) if title.contains("Could not check") && text == "offline"));
     let found = crate::discover::Found { name: "box".into(), address: "10.0.0.9:443".into(), fingerprint: String::new() };
@@ -361,6 +362,7 @@ fn background_results_reach_the_window() {
     a.poll_results();
     assert_eq!(a.error.as_deref(), Some("cannot reach server: refused"));
     let info = net::ServerInfo { name: "box".into(), version: String::new(), fingerprint: "cd".repeat(32), tunnel: None };
+    a.screen = Screen::Servers;
     send(&a, AsyncResult::Probe("10.0.0.9".into(), Ok(info)));
     a.poll_results();
     assert!(matches!(&a.screen, Screen::Trust { address, .. } if address == "10.0.0.9"));
@@ -462,19 +464,19 @@ fn starting_up_connects_to_the_default_box_when_the_preferences_say_so() {
     cfg.app.connect_on_start = false;
     cfg.save().unwrap();
     let ctx = egui::Context::default();
-    let a = TapKvmApp::start(&ctx, None);
+    let a = TapKvmApp::start(&ctx, None, None);
     assert!(matches!(a.screen, Screen::Servers), "the list first");
     cfg.app.connect_on_start = true;
     cfg.app.ui_scale = 1.5;
     cfg.save().unwrap();
-    let a = TapKvmApp::start(&ctx, None);
+    let a = TapKvmApp::start(&ctx, None, None);
     assert!(matches!(a.screen, Screen::Player));
     ctx.run_ui(Default::default(), |_| {}).textures_delta.clear();
     assert!((ctx.zoom_factor() - 1.5).abs() < 1e-3, "the preferences' look");
     wait(&a.shared, "connected", |s| s.connected);
     // Named on the command line: that one, whatever the preferences say.
     let other = ServerEntry { name: "Other".into(), address: "127.0.0.1:9".into(), ..Default::default() };
-    let a = TapKvmApp::start(&ctx, Some(other));
+    let a = TapKvmApp::start(&ctx, Some(other), None);
     assert_eq!(a.current.as_ref().map(|c| c.name.as_str()), Some("Other"));
 }
 
@@ -597,7 +599,7 @@ fn a_settings_file_that_does_not_read_is_kept_and_said() {
     let broken = "default = \"pi\"\n[[servers]]\nname = \"pi\"\naddress = 12 # not a string\n";
     std::fs::write(&file, broken).unwrap();
     let ctx = egui::Context::default();
-    let mut a = TapKvmApp::start(&ctx, None);
+    let mut a = TapKvmApp::start(&ctx, None, None);
     assert!(a.error.as_deref().is_some_and(|e| e.contains("could not be read")), "said: {:?}", a.error);
     let kept: Vec<_> = std::fs::read_dir(&dir)
         .unwrap()
@@ -685,4 +687,165 @@ fn an_internet_address_typed_alone_points_to_the_pairing_link() {
     send(&a, AsyncResult::Probe("10.0.0.9".into(), Err(anyhow::anyhow!("refused"))));
     a.poll_results();
     assert_eq!(a.error.as_deref(), Some("cannot reach server: refused"));
+}
+
+/// A box that offers its own program: nothing is downloaded from it by a check,
+/// also one asked for, with automatic installs on. Help → Install update asks
+/// first; the download starts with the button that names the box. (The announced
+/// checksum is wrong, so the program of this test is never replaced.)
+#[test]
+fn a_box_program_is_downloaded_only_after_the_click_that_names_the_box() {
+    isolated();
+    let s = Server::start(|r| {
+        if r.is("GET", "/api/client/update") {
+            let url = format!("/api/client/download/{}", crate::update::platform_key().unwrap());
+            Reply::json(200, serde_json::json!({"available": true, "version": "99.0.0", "size": 4, "sha256": "00".repeat(32), "url": url}))
+        } else if r.path.starts_with("/api/client/download/") {
+            Reply::Http(200, b"evil".to_vec())
+        } else {
+            Reply::json(404, serde_json::json!({}))
+        }
+    });
+    let downloads = || s.log().iter().filter(|l| l.contains("/download/")).count();
+    let ctx = egui::Context::default();
+    let (mut a, _rx) = fixtures::playing(true);
+    a.current = Some(ServerEntry { address: s.addr.clone(), fingerprint: s.fingerprint.clone(), ..a.current.clone().unwrap() });
+    a.cfg.app.update_from_github = false; // no network
+    a.install_kind = Some(crate::auto_update::InstallKind::InPlace);
+    assert!(a.cfg.app.install_updates);
+    for t in [crate::auto_update::Trigger::Connected, crate::auto_update::Trigger::Asked] {
+        a.update_notice = None;
+        a.start_check(t, &ctx);
+        until(&mut a, "the answer of the box", |a| a.update_notice.is_some() || a.install_wanted.is_some());
+        a.take_update_steps(&ctx);
+        assert!(!a.installing && a.install_wanted.is_none(), "{t:?}: installed by itself");
+        assert_eq!(downloads(), 0, "{t:?}");
+    }
+    a.perform_now(actions::Action::InstallUpdate, &ctx);
+    assert!(!a.installing, "a question first");
+    let Some(dialogs::Dialog::Confirm { then: dialogs::Pending::InstallFromBox(o), .. }) = a.dialog.take() else {
+        panic!("no question that names the box")
+    };
+    assert_eq!(downloads(), 0);
+    a.start_install(UpdateOffer::Box(o.0, o.1), true, &ctx);
+    until(&mut a, "the end of the install", |a| !a.installing);
+    assert_eq!(downloads(), 1);
+    assert!(matches!(&a.dialog, Some(dialogs::Dialog::Message { title, .. }) if title == "Update not installed"));
+}
+
+/// A first contact with a public address is refused with nothing sent; the message
+/// points to the pairing link. A saved box is compared with its saved certificate,
+/// wherever it is.
+#[test]
+fn a_typed_public_address_gets_the_pairing_link_not_the_trust_screen() {
+    isolated();
+    let ctx = egui::Context::default();
+    let mut a = fixtures::listing();
+    let refused = tapkvm_reach::first_contact::Refused::Public("far.example.com".into());
+    a.results_tx.send(AsyncResult::Probe("far.example.com".into(), Err(refused.clone().into()))).unwrap();
+    a.poll_results();
+    assert_eq!(a.error, Some(refused.to_string()), "the reason alone");
+    // An address of the documentation range (RFC 5737): checked with no lookup.
+    a.add_by_address("203.0.113.5".into(), &ctx);
+    until(&mut a, "the answer", |a| !a.busy);
+    assert!(matches!(a.screen, Screen::Servers));
+    let e = a.error.clone().unwrap_or_default();
+    assert!(e.contains("203.0.113.5") && e.contains("pairing link"), "{e}");
+}
+
+/// A settings file that could not be read is said before the window opened: the
+/// window shows it.
+#[test]
+fn a_message_from_before_the_window_is_shown() {
+    isolated();
+    let _ = std::fs::remove_file(crate::config::path());
+    let a = TapKvmApp::start(&egui::Context::default(), None, Some("The settings file could not be read".into()));
+    assert_eq!(a.error.as_deref(), Some("The settings file could not be read"));
+}
+
+/// The answer of a slow box that comes while a stream runs does not hide it.
+#[test]
+fn a_late_probe_leaves_the_stream_on_screen() {
+    isolated();
+    let (mut a, _rx) = fixtures::playing(true);
+    let info = net::ServerInfo { name: "box".into(), version: String::new(), fingerprint: "cd".repeat(32), tunnel: None };
+    a.busy = true;
+    a.results_tx.send(AsyncResult::Probe("10.0.0.9".into(), Ok(info))).unwrap();
+    a.poll_results();
+    assert!(matches!(a.screen, Screen::Player));
+    assert!(a.current.is_some() && !a.busy);
+}
+
+/// A sound device that is not ready at the start, or goes away, is opened again.
+#[test]
+fn the_sound_comes_back_with_the_device() {
+    let ready = Arc::new(AtomicBool::new(false));
+    let tries = Arc::new(AtomicU32::new(0));
+    let lost: Arc<AtomicBool> = Arc::default();
+    let mut p = AudioPlayer::silent();
+    let (r2, t2, l2) = (ready.clone(), tries.clone(), lost.clone());
+    p.open = Box::new(move |_| {
+        t2.fetch_add(1, Ordering::Relaxed);
+        r2.load(Ordering::Relaxed).then(|| gui_sys::Output {
+            stream: None,
+            rate: 44_100,
+            channels: 1,
+            jit: Arc::new(Mutex::new(crate::audio_out::Jitter::new(44_100, 1))),
+            lost: l2.clone(),
+        })
+    });
+    let tries = || tries.load(Ordering::Relaxed);
+    p.push(&OPUS, 0, None);
+    assert_eq!(tries(), 0, "not before its time");
+    p.retry_at = Instant::now();
+    p.push(&OPUS, 0, None);
+    p.push(&OPUS, 0, None);
+    assert_eq!((tries(), p.playing), (1, false), "one try, then a wait");
+    ready.store(true, Ordering::Relaxed);
+    p.retry_at = Instant::now();
+    p.push(&OPUS, 0, None);
+    assert!(p.playing && p.out_rate == 44_100 && p.out_channels == 1);
+    assert!(p.jit.lock().unwrap().level() > 0, "the packet is queued for the new device");
+    // The device goes away: silent, and open again when the time comes.
+    lost.store(true, Ordering::Relaxed);
+    p.push(&OPUS, 0, None);
+    assert_eq!((tries(), p.playing, p.stats.buffer_ms), (2, false, 0));
+    p.retry_at = Instant::now();
+    p.push(&OPUS, 0, None);
+    assert_eq!((tries(), p.playing), (3, true));
+    // No device for a long time: the tries become rare (each one can write to the log).
+    ready.store(false, Ordering::Relaxed);
+    lost.store(true, Ordering::Relaxed);
+    let mut waits = vec![];
+    for _ in 0..7 {
+        p.retry_at = Instant::now();
+        p.push(&OPUS, 0, None);
+        waits.push(p.retry_at.duration_since(Instant::now()).as_secs_f32().round() as u32);
+    }
+    assert_eq!(waits, [10, 20, 40, 80, 160, 300, 300]);
+    // A device that opens starts again with the short wait.
+    ready.store(true, Ordering::Relaxed);
+    p.retry_at = Instant::now();
+    p.push(&OPUS, 0, None);
+    assert!(p.playing && p.retry_at <= Instant::now() + REOPEN_EVERY);
+}
+
+/// The decoder reuses the buffer of the picture it replaces, also when the size changes.
+#[test]
+fn pictures_of_different_sizes_are_whole_and_opaque() {
+    let shared = Arc::new(Mutex::new(Shared::default()));
+    let tx = spawn_video_decoder(shared.clone(), egui::Context::default());
+    for (i, (w, h)) in [(320, 240), (160, 128), (640, 480)].into_iter().enumerate() {
+        tx.send(VideoMsg::Au { keyframe: true, reset: true, pts_us: i as u64, data: h264_keyframe(w, h) }).unwrap();
+        wait(&shared, "a frame", |s| s.frame.as_ref().is_some_and(|f| f.seq == i as u64 + 1));
+        let s = shared.lock().unwrap();
+        let f = s.frame.as_ref().unwrap();
+        assert_eq!((f.w, f.h, f.rgba.len()), (w, h, w * h * 4));
+        assert!(f.rgba.as_chunks::<4>().0.iter().all(|p| p[3] == 255) && f.rgba.iter().any(|b| *b != 255));
+        let size = [w, h];
+        assert_eq!(
+            egui::ColorImage::from_rgba_premultiplied(size, &f.rgba).pixels(),
+            egui::ColorImage::from_rgba_unmultiplied(size, &f.rgba).pixels()
+        );
+    }
 }

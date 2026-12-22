@@ -566,7 +566,7 @@ mod media_tests {
         let media = g.join("media");
         std::fs::create_dir_all(&media).unwrap();
         std::fs::write(media.join("a.iso"), b"IMAGE").unwrap();
-        let img = crate::kvm::media::check_image(&media, "a.iso", true).unwrap();
+        let img = crate::kvm::media::check_image(&media, "a.iso", true, true).unwrap();
         // The server (owner of the media folder) swaps the name.
         std::fs::remove_file(media.join("a.iso")).unwrap();
         std::os::unix::fs::symlink("/etc/shadow", media.join("a.iso")).unwrap();

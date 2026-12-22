@@ -13,7 +13,8 @@ source scripts/rust-env.sh          # every new shell: pinned Rust 1.100.1 (in ~
 scripts/check.sh                    # THE gate before any commit: fmt, clippy -D warnings, tests, scripts, CSS
 scripts/check.sh --quick            # fmt + tests (fast inner loop)
 scripts/check.sh --e2e              # + Docker end-to-end suite (~10 min)
-scripts/check.sh --distros          # + every supported distribution in containers (scripts/test-distros.sh)
+scripts/check.sh --distros          # + every supported distribution in containers (scripts/test-distros.sh), ARM packages under qemu
+scripts/check.sh --codeql           # + code scanning as CI runs it (~8 min; scripts/fetch-codeql.sh installs it once)
 scripts/check.sh --coverage         # unit tests with coverage (slow; needs bootstrap.sh --with-coverage)
 scripts/check.sh --jobs 2           # cap the parallel work (default: about 90% of the machine)
 scripts/dev-server.sh               # local server: https://localhost:8443, http://127.0.0.1:8081 (dev), creds in ~/.cache/tapkvm/dev/
@@ -27,7 +28,7 @@ scripts/doctor.sh                   # what's missing on this machine
   - `api.rs`: router + `Http` helper
   - `stream.rs`: real WebSocket
   - `supervisor.rs`: fake `gst-launch-1.0`
-  - `perms.rs`, `terminal.rs`, `kvm.rs`, `ha.rs`, `plain.rs`, `ops.rs`: feature suites
+  - `perms.rs`, `terminal.rs`, `kvm.rs`, `ha.rs`, `plain.rs`, `ops.rs`: feature suites (the full list: `docs/TESTING.md` §1)
   - `access.rs`: every route has a guard and is audited. To make `docs/ACCESS.md` again, run `TAPKVM_REGEN_ACCESS=1 cargo test -p tapkvm-server access_matrix`.
   - `consistency.rs`: every route is in `docs/PROTOCOL.md`, every cited decision exists.
 
@@ -40,7 +41,7 @@ Every bug fix gets a regression test there.
 ## Map (where things are)
 | Need | Go to |
 |---|---|
-| Why something is the way it is | `docs/DECISIONS.md` (D1–D177, every option + choice) |
+| Why something is the way it is | `docs/DECISIONS.md` (D1–D178, every option + choice) |
 | Wire protocol / REST API | `docs/PROTOCOL.md`, types in `crates/tapkvm-proto/src/` |
 | Module responsibilities | `docs/ARCHITECTURE.md` (module tables) |
 | Video stability logic | `crates/tapkvm-server/src/input.rs` (supervisor, recovery ladder, software fallback) |
@@ -49,7 +50,7 @@ Every bug fix gets a regression test there.
 | Device scripts | `scripts/device/` (`check.sh` on the device, `smoke.sh` and `deploy.sh` from the PC, `encoder-test.sh`). The old names (`scripts/pi-check.sh`, `pi-smoke.sh`, `deploy-pi.sh`, `encoder-test.sh`) are wrappers and continue to work. Architecture → build target: `scripts/lib/target.sh`, one place |
 | Preflight | `scripts/preflight.sh` and `scripts/preflight/{clock,tools,sources,wifi}.sh`: report or `--fix`. Step 1b and step 5 of the installer call the same functions. They never disable signature or certificate checks (D71) |
 | How work is staged | `docs/ROADMAP.md`: Stage A writes everything (compile + fast unit tests only), Stage B tests and fixes feature by feature. Mark unverified work ◐ and say so in commits |
-| Installer | `scripts/setup-pi.sh` (options) sources `scripts/install/NN-*.sh` (one step each). It asks the binary (`board env`, `os env`) and never matches on model names. Container tests: `scripts/test-installer.sh` (one image), `scripts/test-distros.sh` (every image in `scripts/lib/distro-images.txt`: unit tests, packages, upgrade, installer) |
+| Installer | `scripts/setup-pi.sh` (options) sources `scripts/install/NN-*.sh` (one step each). It asks the binary (`board env`, `os env`) and never matches on model names. Container tests: `scripts/test-installer.sh` (one image), `scripts/test-distros.sh` (every image in `scripts/lib/distro-images.txt`: unit tests, packages, upgrade, installer, the installer with systemd) |
 | Capture devices, encoders | `docs/HARDWARE.md`, `crates/tapkvm-server/src/pipeline/` (`backend.rs`, `encoder.rs`, `video.rs`, `audio.rs`). `src/tests/golden/` pins the exact command per combination (to make it again: `TAPKVM_REGEN_GOLDEN=1 cargo test -p tapkvm-server golden`). Test any encoder with `scripts/encoder-test.sh` |
 | Is the deployed device OK? | `scripts/pi-smoke.sh <user>@<host>` (health + a real stream session with `tapkvm-test-client`), `scripts/pi-check.sh` on the device (hardware) |
 | Quality ladder | `crates/tapkvm-server/src/quality.rs` (pure, unit-tested) |
@@ -76,8 +77,10 @@ Every bug fix gets a regression test there.
 | What is planned | `docs/ROADMAP.md` (phases to open-source: security, tests, boards and OSes in their own directories, dashboard, publishing) |
 | Ops features (G-list, D39) | `alerts.rs`, `syslog.rs`, `monitor.rs` (clock/power/backups), `recording.rs`+`mkv.rs`, `api/ops.rs` (recording, `/metrics`, TLS upload, client updates), `diagnose.rs` (HDCP hint), `sdnotify.rs`, `timefix.rs`+`netd_time.rs` (clock, D40) |
 | Home Assistant (D43) | `ha.rs` (settings, logins, LAN check), `rtsp.rs` (RTSP/RTP server, Digest), `mqtt.rs` (minimal MQTT client), `ha_mqtt.rs` (discovery, state, commands). Tests in `src/tests/ha.rs`, e2e §4c |
-| Client | `crates/tapkvm-client/src/` (`net.rs`, `gui.rs` + `gui/` (actions, menu and bars, dialogs, UI tests without a screen, D124), `config.rs` (servers, profiles, preferences), `kvm_input.rs`, `record.rs`, `kiosk.rs` (full screen at login), `avsync.rs`, `update.rs` + `github_update.rs`, `png.rs`). `bin/` holds `tapkvm-test-client`. Code that needs a real screen, device or ioctl goes in a `*_sys.rs` file, with no logic (not in coverage, listed in docs/TESTING.md, D142). A new command = one `Action` + menu entry. A new per-server setting = a `Profile` field with a default. To see the screens, run `TAPKVM_UI_SHOTS=<folder> cargo run -p tapkvm-client`. `TAPKVM_RENDERER` (`glow` or `wgpu`) forces the drawing back end (default: wgpu with a real graphics chip, else OpenGL) |
-| Android app (D157, D162, D166) | `android/`: the Rust engine, crate `tapkvm-android` (`src/engine.rs` what the screens call, `jni_sys.rs` the JNI calls, `live.rs` sign-in and stream, `status.rs`, `nearby.rs`, `store.rs`, `pairing.rs`, `scan.rs`, `keys.rs`, `window.rs`). Its tests run on the PC with the workspace tests. The app: `android/app`, Kotlin and Jetpack Compose (`src/main/kotlin`), JVM tests in `src/test` with the fake engine of `src/sharedTest`, screen tests in `src/androidTest`. Gradle files in `android/` (versions in `gradle/libs.versions.toml`, checksums in `gradle/verification-metadata.xml`). Build: `scripts/build-android.sh` (`--setup` once, `--lint` and `--ui-tests` in check.sh), docs/ANDROID.md, android/DESIGN.md |
+| Remote access (D159, D174, D176) | `crates/tapkvm-reach/` (used by the apps and the box: the WebSocket as a byte stream, the route, the first contact), `tunnel.rs` (the listener and the routes that it serves), `netd_tunnel.rs` (cloudflared in the root helper), `api/tunnel.rs`, `deploy/tapkvm-tunnel.service`, docs/REMOTE-ACCESS.md. Tests: `scripts/test-tunnel-unit.sh` |
+| The bell: tasks and alerts (D161) | `bell.rs`, `db/notices.rs`, `api/notices.rs`, `progress.rs` (the steps of a long action in the root helper) |
+| Client | `crates/tapkvm-client/src/` (`net.rs`, `gui.rs` + `gui/` (actions, menu and bars, dialogs, UI tests without a screen, D124), `config.rs` (servers, profiles, preferences), `kvm_input.rs`, `record.rs`, `kiosk.rs` (full screen at login), `avsync.rs`, `update.rs` + `github_update.rs` + `auto_update.rs` (when it checks and installs, D170), `pairing.rs` (pairing links, D176), `png.rs`). `bin/` holds `tapkvm-test-client`. Code that needs a real screen, device or ioctl goes in a `*_sys.rs` file, with no logic (not in coverage, listed in docs/TESTING.md, D142). A new command = one `Action` + menu entry. A new per-server setting = a `Profile` field with a default. To see the screens, run `TAPKVM_UI_SHOTS=<folder> cargo run -p tapkvm-client`. `TAPKVM_RENDERER` (`glow` or `wgpu`) forces the drawing back end (default: wgpu with a real graphics chip, else OpenGL) |
+| Android app (D157, D162, D166) | `android/`: the Rust engine, crate `tapkvm-android` (`src/engine.rs` what the screens call, `jni_sys.rs` the JNI calls, `live.rs` sign-in and stream, `status.rs`, `nearby.rs`, `store.rs`, `pairing.rs`, `scan.rs`, `update.rs`, `keys.rs`, `window.rs`). Its tests run on the PC with the workspace tests. The app: `android/app`, Kotlin and Jetpack Compose (`src/main/kotlin`), JVM tests in `src/test` with the fake engine of `src/sharedTest`, screen tests in `src/androidTest`. Gradle files in `android/` (versions in `gradle/libs.versions.toml`, checksums in `gradle/verification-metadata.xml`). Build: `scripts/build-android.sh` (`--setup` once, `--lint` and `--ui-tests` in check.sh), docs/ANDROID.md, android/DESIGN.md |
 | Pi install | `scripts/setup-pi.sh`, `deploy/` |
 | Docker / e2e | `docker/`, `tests/e2e/e2e.sh` |
 | Current state, open work | `docs/HANDOVER.md` |
@@ -92,7 +95,7 @@ Every bug fix gets a regression test there.
 4. **Stability first:** never block the video path. Capture/encode stays in `gst-launch` subprocesses (D5). New I/O needs timeouts.
 5. **Security model:**
    - Root work only in `netd`.
-   - Serious actions use `elevated()` in `api/` and write `audit(...)`.
+   - Serious actions use `need_elev()` in `api/` and write `audit(...)`.
    - Escape all GUI text (`esc()`/`textContent`).
    - No inline JS (strict CSP).
 6. **SD-card writes:** nothing writes to disk directly. Use the RAM DB. Use `db.mark_critical()` for security data (flushed ≤10 s).
@@ -111,7 +114,7 @@ Every bug fix gets a regression test there.
 
 ## Gotchas (lessons from failures)
 - **Unix socket paths must be < 108 bytes.** Keep `TAPKVM_RUNTIME_DIR` short (`/tmp/tapkvm-dev-$USER`).
-- **A moved project folder:** cargo keeps the builds of our crates, and these builds contain the folder path (e.g. `root()` of `xtask`). After a move, run `cargo clean -p xtask -p tapkvm-server -p tapkvm-client -p tapkvm-proto -p tapkvm-hid-proto -p tapkvm-pkg` once.
+- **A moved project folder:** cargo keeps the builds of our crates, and these builds contain the folder path (e.g. `root()` of `xtask`). After a move, run `cargo clean -p xtask -p tapkvm-server -p tapkvm-client -p tapkvm-proto -p tapkvm-hid-proto -p tapkvm-pkg -p tapkvm-android` once.
 - **Process kills:** `pkill -f "tapkvm-server serve"` also matches the command line of *your own shell*. Find PIDs with `ps` in one step, then `kill` in a separate step.
 - **DB file vs running server:**
   - A running server owns the DB (lock `tapkvm.lock`), and it refuses offline `admin --offline`/`init`.
@@ -129,6 +132,6 @@ Every bug fix gets a regression test there.
   - The in-app browser refuses it, so use the dev HTTP port 8081.
   - Clients pin fingerprints (`tapkvm-test-client add … --trust` only for tests).
 - **TOTP replay protection:** each 30 s step is usable once. Tests that need two codes wait for the next step (see `elevate_totp` in `tests/e2e/e2e.sh`).
-- **Containers:** no systemd/NetworkManager, so update/restore/Wi-Fi are tested on a Pi only (docs/TESTING.md §4).
+- **Containers:** no NetworkManager or Wi-Fi, so restore and Wi-Fi are tested on a Pi only (docs/TESTING.md §4). `scripts/test-systemd-install.sh` runs the installer, an update and a rollback with systemd (D156).
 - **Real hardware:** the Pi Zero W + C790 runs the latest build (capture, encode, streaming to clients, gadget, terminal). Other boards, the DVR, I2S sound and the hotspot are still unverified. Read docs/HANDOVER.md before you trust those paths.
 - **Tests on the Pi:** `scripts/deploy-pi.sh` then `scripts/pi-smoke.sh`. For API checks, deploy a development build (`--dev`, D104) and sign in with `sudo tapkvm-server admin login-code <user>`. Never put a real password in a script. Production builds have no login codes.

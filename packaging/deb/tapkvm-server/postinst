@@ -20,12 +20,17 @@ if [ "$1" = configure ]; then
 MSG
   else
     # Upgrade of a configured box (D134): bring the copies setup made in /etc
-    # up to date. New signing keys are added (old ones stay until a release
-    # removes them deliberately), and the units setup copied are refreshed.
-    if [ -d /etc/tapkvm/update-keys ]; then
-      for k in /usr/share/tapkvm/deploy/update-keys/*.pub; do
-        if [ -f "$k" ]; then install -m 0644 "$k" "/etc/tapkvm/update-keys/$(basename "$k")"; fi
-      done
+    # up to date. The signing keys become exactly the shipped ones, as with the
+    # installer (a retired key goes; nothing goes when the package ships none),
+    # and the units setup copied are refreshed.
+    if [ -d /etc/tapkvm/update-keys ] && [ -f /usr/share/tapkvm/scripts/install/update-keys.sh ]; then
+      # shellcheck disable=SC2329 # update-keys.sh calls info and warn
+      info() { echo "tapkvm-server: $*"; }
+      # shellcheck disable=SC2329
+      warn() { echo "tapkvm-server: warning: $*" >&2; }
+      # shellcheck source=/dev/null
+      . /usr/share/tapkvm/scripts/install/update-keys.sh
+      install_update_keys /usr/share/tapkvm/deploy/update-keys /etc/tapkvm/update-keys
     fi
     # D140: the service can open the TPM.
     if [ -f /usr/share/tapkvm/scripts/lib/tpm-access.sh ]; then sh /usr/share/tapkvm/scripts/lib/tpm-access.sh /usr/share/tapkvm || true; fi

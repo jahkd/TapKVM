@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Intent
 import android.content.res.Configuration
 import android.content.pm.PackageManager
+import android.database.ContentObserver
 import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import java.io.File
@@ -25,8 +26,12 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.content.IntentCompat
 import androidx.core.view.WindowCompat
@@ -40,6 +45,10 @@ class TapKvmActivity : ComponentActivity() {
     private var multicast: WifiManager.MulticastLock? = null
     private lateinit var prefs: SharedPrefs
     private var route: WifiRoute? = null
+
+    /** Android's question for notifications. Only an answer counts as asked: an install can
+     *  close the app while the question shows. */
+    private val askNotify = registerForActivityResult(ActivityResultContracts.RequestPermission()) { prefs.put(ASKED_NOTIFY, "yes") }
 
     /** Android's question for Nearby devices (ACCESS_LOCAL_NETWORK, Android 17 and newer). */
     private val askLocal = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -56,6 +65,7 @@ class TapKvmActivity : ComponentActivity() {
         model.askLocalNetwork = ::askLocalNetwork
         // The app's own update (D171): the APK goes to the cache, then to Android's installer.
         model.updateDir = File(cacheDir, "updates").absolutePath
+        model.mayInstall = { packageManager.canRequestPackageInstalls() }
         model.installApk = { apk -> ApkInstaller.install(this, apk) }
         ApkInstaller.failed = { why -> runOnUiThread { model.installFailed(why) } }
         model.askNotifications = ::askNotifications
@@ -112,12 +122,14 @@ class TapKvmActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        ApkInstaller.visible = true
         model.started()
         model.dailyCheck(System.currentTimeMillis())
     }
 
     override fun onStop() {
         // In the background: give back control and stop the stream (Android audit, D177).
+        ApkInstaller.visible = false
         model.stopped()
         super.onStop()
     }
@@ -126,8 +138,7 @@ class TapKvmActivity : ComponentActivity() {
     private fun askNotifications() {
         if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return
         if (prefs.get(ASKED_NOTIFY, "") == "yes") return
-        prefs.put(ASKED_NOTIFY, "yes")
-        requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 2)
+        askNotify.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
 
     override fun onPause() {
@@ -200,7 +211,7 @@ class TapKvmActivity : ComponentActivity() {
             portraitBefore[0] = resources.configuration.orientation != Configuration.ORIENTATION_LANDSCAPE
         }
         lastScreen[0] = m.screen
-        val locked = Settings.System.getInt(contentResolver, Settings.System.ACCELEROMETER_ROTATION, 1) == 0
+        val locked = rotationLocked()
         requestedOrientation = orientationFor(m.screen, locked, portraitBefore[0])
         // No picture of the remote screen or the sign-in in Recents (Android audit, D177).
         setRecentsScreenshotEnabled(recentsPictureAllowed(m.screen, m.sheet))
@@ -210,6 +221,24 @@ class TapKvmActivity : ComponentActivity() {
             Screen.Settings -> SettingsScreen(m, version)
         }
         SheetHost(m) { ScannerSheet(m) }
+    }
+
+    /** Whether the rotation lock is on, followed while the app shows (the quick settings tile). */
+    @Composable
+    private fun rotationLocked(): Boolean {
+        fun now() = Settings.System.getInt(contentResolver, Settings.System.ACCELEROMETER_ROTATION, 1) == 0
+        var locked by remember { mutableStateOf(now()) }
+        DisposableEffect(Unit) {
+            val watch = object : ContentObserver(main) {
+                override fun onChange(self: Boolean) {
+                    locked = now()
+                }
+            }
+            contentResolver.registerContentObserver(Settings.System.getUriFor(Settings.System.ACCELEROMETER_ROTATION), false, watch)
+            locked = now()
+            onDispose { contentResolver.unregisterContentObserver(watch) }
+        }
+        return locked
     }
 
     private companion object {

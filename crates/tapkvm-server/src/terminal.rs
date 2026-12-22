@@ -87,6 +87,17 @@ pub fn pick(enabled: &[String], want: Option<&str>) -> Result<String, String> {
     }
 }
 
+/// Did a person type these bytes? The terminal in the browser also answers
+/// questions of programs by itself (its type, the cursor position, a colour) and
+/// reports when its window gets or loses focus.
+pub(crate) fn typed(b: &[u8]) -> bool {
+    match b {
+        [0x1b, b'[', .., end] => !matches!(end, b'c' | b'n' | b'R' | b'I' | b'O' | b'y'),
+        [0x1b, b']' | b'P', _, ..] => false,
+        _ => true,
+    }
+}
+
 fn frame(kind: u8, p: &[u8]) -> Vec<u8> {
     let mut v = Vec::with_capacity(p.len() + 3);
     v.push(kind);
@@ -158,6 +169,7 @@ pub async fn handle(sock: WebSocket, app: Arc<App>, addr: SocketAddr) {
     let (mut pr, mut pw) = pty.into_split();
     let mut buf = vec![0u8; 16 * 1024];
     let mut last_input = Instant::now();
+    let mut activity = crate::stream::Activity::default();
     let (mut bytes_in, mut bytes_out) = (0u64, 0u64);
     let mut check = tokio::time::interval(Duration::from_secs(5));
     let why: String = loop {
@@ -172,6 +184,9 @@ pub async fn handle(sock: WebSocket, app: Arc<App>, addr: SocketAddr) {
             m = rx.next() => match m {
                 Some(Ok(Message::Binary(b))) => {
                     last_input = Instant::now();
+                    if typed(&b) {
+                        activity.input(&app, &parent);
+                    }
                     bytes_in += b.len() as u64;
                     let mut ok = true;
                     for c in b.chunks(8192) {
@@ -235,6 +250,18 @@ fn still_allowed(app: &App, s: &crate::db::Session, parent: &str, started: Insta
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn answers_of_the_terminal_are_not_typing() {
+        for b in ["l", "\r", "\x1b", "\x1b[", "\x1b[A", "\x1bOP", "\x1b[3~", "\x1b[<35;4;5M", "\x1b[200~ls\x1b[201~", "\x1b]"] {
+            assert!(typed(b.as_bytes()), "{b:?}");
+        }
+        for b in
+            ["\x1b[?1;2c", "\x1b[0n", "\x1b[12;40R", "\x1b[?2026;2$y", "\x1b[I", "\x1b[O", "\x1b]11;rgb:0/0/0\x1b\\", "\x1bP1$r0m\x1b\\"]
+        {
+            assert!(!typed(b.as_bytes()), "{b:?}");
+        }
+    }
 
     #[test]
     fn frames_and_resize() {

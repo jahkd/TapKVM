@@ -96,6 +96,7 @@ async fn run_stdin(prog: &str, args: &[&str], input: &str) -> anyhow::Result<()>
 mod backup;
 mod files;
 pub(crate) mod restore;
+pub(crate) mod safe;
 mod ssh;
 mod users;
 

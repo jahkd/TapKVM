@@ -93,6 +93,7 @@ pub(crate) async fn set_settings(State(app): St, h: HeaderMap, m: Method, Connec
     if b.edid_color.as_deref().is_some_and(|v| v != "auto" && v != "rgb") {
         return Err(ApiErr::bad("edid_color must be auto or rgb"));
     }
+    let mut limit_changed = false;
     // Asked before anything is written: the question changes nothing.
     match b.beyond_board_limit {
         Some(true) if crate::quality::board_limits(&board_video()) && !crate::quality::board_limit_lifted(&app.db) => {
@@ -104,10 +105,12 @@ pub(crate) async fn set_settings(State(app): St, h: HeaderMap, m: Method, Connec
             );
             crate::risk::check(&app, crate::risk::VIDEO_BOARD_LIMIT, None, b.risk_ack.as_deref(), &detail, (&a.username, &ip))?;
             changed.push("video beyond the board's limits".to_string());
+            limit_changed = true;
         }
         Some(false) if crate::risk::reset(&app, crate::risk::VIDEO_BOARD_LIMIT, None) => {
             audit(&app, &a.username, &ip, "risk.reset", crate::risk::VIDEO_BOARD_LIMIT, "ok");
             changed.push("video within the board's limits".to_string());
+            limit_changed = true;
         }
         _ => {}
     }
@@ -153,6 +156,9 @@ pub(crate) async fn set_settings(State(app): St, h: HeaderMap, m: Method, Connec
     if rescan {
         // Re-send the EDID: the source re-reads it and switches mode (a few seconds without picture).
         let _ = app.sup_tx.send(SupervisorCmd::Rescan).await;
+    } else if limit_changed {
+        // The pipeline reads the limit when it starts (a rescan starts it too).
+        let _ = app.sup_tx.send(SupervisorCmd::Restart).await;
     }
     audit(&app, &a.username, &ip, "settings.change", &changed.join(", "), "ok");
     Ok(Json(json!({"ok": true})))
@@ -784,8 +790,13 @@ pub(crate) async fn backup_schedule(State(app): St, h: HeaderMap, m: Method, Con
     }
     // Only once everything else is valid (external audit BKP-2).
     if !dir.is_empty() {
-        // D97: inside a storage location; created for TapKVM if missing.
-        crate::api::hardware::prepare_storage_dir(&app, &dir).await?;
+        // D97: inside a storage location; created for TapKVM if missing. Off
+        // must work without the folder (a share that is gone), and each later
+        // use of the folder checks it again.
+        let ready = crate::api::hardware::prepare_storage_dir(&app, &dir).await;
+        if b.schedule != "off" {
+            ready?;
+        }
     }
     app.db.set_setting("backup.schedule", &b.schedule)?;
     app.db.set_setting("backup.dir", &dir)?;

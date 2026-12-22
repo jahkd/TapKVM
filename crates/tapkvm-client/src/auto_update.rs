@@ -2,13 +2,18 @@
 //! one by itself (D170). Pure decisions only: `gui.rs` asks these functions,
 //! and runs the checks and installs of `update.rs` and `github_update.rs`.
 //!
-//! * Checks: at start (GitHub only), once after the first connection (the box
-//!   first, then GitHub), every 24 hours, and when Help → Check for a newer
-//!   version is chosen. Never two at a time.
-//! * Found: with Preferences → Updates → Install updates automatically on, a
-//!   copy that can replace itself does so; a copy from a .deb, an .rpm or a
-//!   Mac disk image gets the checked package in Downloads and the one step left.
+//! * Checks: at start (GitHub only), once after the first connection, every 24
+//!   hours, and when Help → Check for a newer version is chosen: GitHub first,
+//!   then the box when GitHub has nothing newer. Never two at a time.
+//! * Found on GitHub (signed): with Preferences → Updates → Install updates
+//!   automatically on, a copy that can replace itself does so; a copy from a
+//!   .deb, an .rpm or a Mac disk image gets the checked package in Downloads and
+//!   the one step left.
+//! * Offered by a box: a notice only. The box gives the program and its checksum,
+//!   so a box that somebody else controls could run anything on each computer that
+//!   connects. It is installed only after a click on a button that names the box.
 
+use std::future::Future;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -139,11 +144,6 @@ impl InstallKind {
             None => Self::ReadOnly,
         }
     }
-
-    /// A package or a disk image: the box's program does not fit it.
-    pub fn packaged(self) -> bool {
-        matches!(self, Self::Package(_) | Self::DiskImage)
-    }
 }
 
 /// Can this user make a file in `dir`? (A file is made and removed.)
@@ -165,11 +165,36 @@ pub fn install_kind_of(exe: &Path, root: &Path) -> InstallKind {
     InstallKind::of(manager, writable)
 }
 
-/// After the box answered: ask GitHub too? When the box has nothing newer
-/// (as before), and when the box has one but this copy is from a package or
-/// a disk image, which only the GitHub release has.
-pub fn ask_github_after_box(box_offers: bool, kind: InstallKind, github: bool) -> bool {
-    github && (!box_offers || kind.packaged())
+/// The answer of a check, and who gave it.
+#[derive(Debug)]
+pub enum Answer<G, B> {
+    Github(anyhow::Result<Option<G>>),
+    OnBox(anyhow::Result<Option<B>>),
+}
+
+/// Run the checks (`None`: not asked): GitHub's signed release first. The box is
+/// asked only when GitHub has nothing newer or does not answer, so what a box
+/// says never hides a release.
+pub async fn look<G, B>(
+    github: Option<impl Future<Output = anyhow::Result<Option<G>>>>,
+    on_box: Option<impl Future<Output = anyhow::Result<Option<B>>>>,
+) -> Answer<G, B> {
+    let github = match github {
+        Some(g) => Some(g.await),
+        None => None,
+    };
+    let Some(on_box) = on_box.filter(|_| !matches!(github, Some(Ok(Some(_))))) else {
+        return Answer::Github(github.unwrap_or(Ok(None)));
+    };
+    match (github, on_box.await) {
+        (Some(g), Ok(None)) => Answer::Github(g),
+        (g, b) => {
+            if let Some(Err(e)) = g {
+                tracing::info!("no answer from GitHub about a newer version: {e:#}");
+            }
+            Answer::OnBox(b)
+        }
+    }
 }
 
 /// What to do with an update found.
@@ -185,16 +210,22 @@ pub enum OnOffer {
 
 /// The decision for an update to `version` found by a check. `asked`: Help →
 /// Check for a newer version; `auto`: Install updates automatically;
-/// `from_box`: the box offers it (a program, never a package); `done`: the
-/// version installed or downloaded in this run.
+/// `from_box`: the box offers it, with no release signature to check, so it is
+/// never installed by itself; `done`: the version installed or downloaded in
+/// this run.
 pub fn on_offer(asked: bool, auto: bool, kind: InstallKind, from_box: bool, version: &str, done: Option<&str>) -> OnOffer {
     if done == Some(version) {
         return OnOffer::AlreadyDone;
     }
+    // Only the box vouches for its program: a person decides, in a question that
+    // names the box (`gui::question_for_box`).
+    if from_box {
+        return OnOffer::Notify;
+    }
     if asked {
         return OnOffer::Install;
     }
-    if !auto || kind == InstallKind::ReadOnly || (from_box && kind.packaged()) {
+    if !auto || kind == InstallKind::ReadOnly {
         return OnOffer::Notify;
     }
     OnOffer::Install
@@ -296,32 +327,63 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    /// The signed release of GitHub comes first. A box that offers a newer version
+    /// (true or not) does not stop the client from finding it.
+    #[tokio::test]
+    async fn github_is_asked_first_and_a_box_never_hides_its_release() {
+        use std::future::ready;
+        type R = anyhow::Result<Option<&'static str>>;
+        async fn ask(github: Option<R>, on_box: Option<R>) -> String {
+            match look(github.map(ready), on_box.map(ready)).await {
+                Answer::Github(r) => format!("github {:?}", r.map_err(|e| e.to_string())),
+                Answer::OnBox(r) => format!("box {:?}", r.map_err(|e| e.to_string())),
+            }
+        }
+        let err = |t: &'static str| Some(Err(anyhow::anyhow!(t)));
+        assert_eq!(ask(Some(Ok(Some("1.1.8"))), Some(Ok(Some("99.0.0")))).await, r#"github Ok(Some("1.1.8"))"#);
+        assert_eq!(ask(Some(Ok(Some("1.1.8"))), err("box down")).await, r#"github Ok(Some("1.1.8"))"#);
+        // GitHub has nothing newer, is not reached or is off: the box is asked.
+        assert_eq!(ask(Some(Ok(None)), Some(Ok(Some("99.0.0")))).await, r#"box Ok(Some("99.0.0"))"#);
+        assert_eq!(ask(err("offline"), Some(Ok(Some("99.0.0")))).await, r#"box Ok(Some("99.0.0"))"#);
+        assert_eq!(ask(None, Some(Ok(Some("99.0.0")))).await, r#"box Ok(Some("99.0.0"))"#);
+        assert_eq!(ask(None, Some(Ok(None))).await, "box Ok(None)");
+        // Nothing newer anywhere; a failure is said.
+        assert_eq!(ask(Some(Ok(None)), Some(Ok(None))).await, "github Ok(None)");
+        assert_eq!(ask(err("offline"), Some(Ok(None))).await, r#"github Err("offline")"#);
+        assert_eq!(ask(Some(Ok(None)), err("box down")).await, r#"box Err("box down")"#);
+        assert_eq!(ask(err("offline"), None).await, r#"github Err("offline")"#);
+        // The box is not asked when GitHub has a release.
+        let r: Answer<_, &str> = look(Some(ready(Ok(Some("1.1.8")))), Some(async { panic!("the box was asked") })).await;
+        assert!(matches!(r, Answer::Github(Ok(Some("1.1.8")))));
+    }
+
+    /// Only the box vouches for its program: its size and SHA-256 come from the
+    /// same box. It is never installed by itself, whoever started the check.
     #[test]
-    fn a_packaged_copy_asks_github_for_its_package_after_the_box() {
-        assert!(ask_github_after_box(false, InstallKind::InPlace, true), "nothing on the box: GitHub");
-        assert!(!ask_github_after_box(true, InstallKind::InPlace, true), "the box's program does");
-        assert!(ask_github_after_box(true, InstallKind::Package("apt"), true), "a .deb comes from the release");
-        assert!(ask_github_after_box(true, InstallKind::DiskImage, true));
-        assert!(!ask_github_after_box(false, InstallKind::Package("dnf"), false), "GitHub turned off");
+    fn a_program_from_a_box_is_never_installed_by_itself() {
+        use InstallKind::*;
+        for kind in [InPlace, Package("apt"), DiskImage, ReadOnly] {
+            for (asked, auto) in [(false, false), (false, true), (true, false), (true, true)] {
+                assert_eq!(on_offer(asked, auto, kind, true, "9.0.0", None), OnOffer::Notify, "asked {asked}, auto {auto}, {kind:?}");
+            }
+        }
     }
 
     #[test]
     fn an_update_found_is_installed_by_itself_where_the_client_can() {
         use InstallKind::*;
-        // On by default: a copy that can replace itself does, from the box or GitHub.
-        assert_eq!(on_offer(false, true, InPlace, true, "9.0.0", None), OnOffer::Install);
+        // On by default: a copy that can replace itself does, from GitHub's signed release.
         assert_eq!(on_offer(false, true, InPlace, false, "9.0.0", None), OnOffer::Install);
-        // Packages and disk images: GitHub's file is downloaded; the box has none.
+        // Packages and disk images: GitHub's file is downloaded.
         assert_eq!(on_offer(false, true, Package("apt"), false, "9.0.0", None), OnOffer::Install);
         assert_eq!(on_offer(false, true, DiskImage, false, "9.0.0", None), OnOffer::Install);
-        assert_eq!(on_offer(false, true, Package("dnf"), true, "9.0.0", None), OnOffer::Notify);
         // An admin install: said only; Help → Install update says why it cannot.
         assert_eq!(on_offer(false, true, ReadOnly, false, "9.0.0", None), OnOffer::Notify);
         // Turned off: as before 1.1.7.
         assert_eq!(on_offer(false, false, InPlace, false, "9.0.0", None), OnOffer::Notify);
         // The button installs whatever the preference says.
-        assert_eq!(on_offer(true, false, InPlace, true, "9.0.0", None), OnOffer::Install);
-        assert_eq!(on_offer(true, false, ReadOnly, true, "9.0.0", None), OnOffer::Install);
+        assert_eq!(on_offer(true, false, InPlace, false, "9.0.0", None), OnOffer::Install);
+        assert_eq!(on_offer(true, false, ReadOnly, false, "9.0.0", None), OnOffer::Install);
         // Never the same version twice in one run.
         assert_eq!(on_offer(false, true, InPlace, false, "9.0.0", Some("9.0.0")), OnOffer::AlreadyDone);
         assert_eq!(on_offer(true, true, Package("apt"), false, "9.0.0", Some("9.0.0")), OnOffer::AlreadyDone);

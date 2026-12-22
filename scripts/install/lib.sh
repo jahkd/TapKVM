@@ -63,26 +63,9 @@ install_file() { # install_file src dest mode
   fi
   return 1
 }
-# install_update_keys SRC DEST: after this, DEST holds exactly the *.pub keys
-# that SRC holds (D89, 1.1.7 audit). The installer removes a key that this
-# release does not ship (a retired or leaked key), and every other file in
-# DEST. When SRC holds no key (a damaged copy), the installer removes nothing,
-# so that updates continue to work.
-install_update_keys() {
-  local src=$1 dest=$2 k n=0
-  install -d -m 0755 "$dest"
-  for k in "$src"/*.pub; do
-    [ -f "$k" ] || continue
-    n=$((n + 1))
-    install -m 0644 "$k" "$dest/$(basename "$k")"
-  done
-  if [ "$n" = 0 ]; then warn "no update keys in $src: the keys in $dest stay"; return 0; fi
-  for k in "$dest"/* "$dest"/.[!.]*; do
-    [ -e "$k" ] || [ -L "$k" ] || continue
-    case "$k" in *.pub) [ -f "$src/$(basename "$k")" ] && [ ! -L "$k" ] && continue ;; esac
-    rm -rf -- "$k"; info "removed $k (this release does not ship it)"
-  done
-}
+# install_update_keys SRC DEST: shared with the .deb and .rpm scriptlets.
+# shellcheck source=update-keys.sh
+. "$(dirname "${BASH_SOURCE[0]}")/update-keys.sh"
 
 # The small checks and repairs the first steps use live in scripts/preflight/
 # (each one also runs on its own; scripts/preflight.sh runs them all):

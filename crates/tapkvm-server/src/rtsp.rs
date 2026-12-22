@@ -704,7 +704,7 @@ async fn session(app: &Arc<App>, sock: TcpStream, peer: SocketAddr, authed: Arc<
     };
     let (rd, wr) = sock.into_split();
     let mut c = Conn { rd, wr, buf: Vec::with_capacity(4096) };
-    let limit_key = format!("rtsp:{ip}");
+    let limit_key = format!("rtsp:{}", crate::auth::limit_key(&ip.to_string()));
     let session_id: u64 = rand::random::<u64>() >> 1;
     let sid = format!("{session_id:X}");
     let mut login: Option<HaLogin> = None;
@@ -861,6 +861,7 @@ async fn session(app: &Arc<App>, sock: TcpStream, peer: SocketAddr, authed: Arc<
     let started = Instant::now();
     let (gop, mut rx) = app.hub.subscribe();
     let mut skip_to_key = true;
+    let mut calm_since: Option<Instant> = None;
     let mut sr = tokio::time::interval(Duration::from_secs(5));
     let mut reason = "disconnected";
     let mut out = Vec::with_capacity(64 * 1024);
@@ -877,12 +878,16 @@ async fn session(app: &Arc<App>, sock: TcpStream, peer: SocketAddr, authed: Arc<
                         if rx.len() > SKIP_MSGS {
                             skip_to_key = true;
                             h.lagging.store(true, Ordering::Relaxed);
+                            calm_since = None;
+                        } else if rx.len() < 10 && calm_since.get_or_insert_with(Instant::now).elapsed() > Duration::from_secs(2) {
+                            h.lagging.store(false, Ordering::Relaxed);
                         }
                         m
                     }
                     Err(RecvError::Lagged(n)) => {
                         h.skipped.fetch_add(n, Ordering::Relaxed);
                         h.lagging.store(true, Ordering::Relaxed);
+                        calm_since = None;
                         skip_to_key = true;
                         continue;
                     }
@@ -935,9 +940,6 @@ async fn session(app: &Arc<App>, sock: TcpStream, peer: SocketAddr, authed: Arc<
                         continue;
                     }
                     skip_to_key = false;
-                    if rx.len() < 10 {
-                        h.lagging.store(false, Ordering::Relaxed);
-                    }
                 }
                 let ts = t.rtp_ts(fh.pts_us);
                 let nals: Vec<&[u8]> = split_nals(payload).into_iter().filter(|n| n[0] & 0x1f != 9).collect();

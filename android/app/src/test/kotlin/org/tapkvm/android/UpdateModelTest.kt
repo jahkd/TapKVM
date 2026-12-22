@@ -82,9 +82,117 @@ class UpdateModelTest {
         assertEquals(1, e.calls.count { it == "updateFind" })
         m.dailyCheck(nowMs = 1_000_000L + DAY_MS)
         assertEquals(2, e.calls.count { it == "updateFind" })
+    }
+
+    @Test
+    fun withTheSwitchOffTheDailyCheckTellsAndInstallsNothing() {
         m.chooseAutoUpdate(false)
-        m.dailyCheck(nowMs = 1_000_000L + 3 * DAY_MS)
-        assertEquals("off: no automatic check", 2, e.calls.count { it == "updateFind" })
+        e.updateFind = """{"version":"1.1.8"}"""
+        m.dailyCheck(nowMs = 1_000_000L)
+        assertEquals(UpdateState.Found("1.1.8"), m.update)
+        assertTrue("the person is told: ${m.note}", m.note.orEmpty().contains("1.1.8"))
+        assertTrue(installed.isEmpty())
+    }
+
+    @Test
+    fun aFailedDailyCheckIsTriedAgainTheSameDayButNotAtOnce() {
+        e.updateFind = """{"error":"GitHub does not answer."}"""
+        m.dailyCheck(nowMs = 1_000_000L)
+        m.dailyCheck(nowMs = 1_000_000L + 60_000L)
+        assertEquals("not at once", 1, e.calls.count { it == "updateFind" })
+        m.dailyCheck(nowMs = 1_000_000L + 2 * 60 * 60_000L)
+        assertEquals("the same day", 2, e.calls.count { it == "updateFind" })
+    }
+
+    @Test
+    fun aBoxOpenedDuringTheDownloadHoldsTheInstall() {
+        val slow = Later()
+        val m = AppModel(e, slow, MapPrefs())
+        m.updateDir = "/cache/updates"
+        m.installApk = { installed += it }
+        e.boxes = """[{"name":"rack","address":"192.0.2.5:443","signedIn":true,"tunnel":false,"status":"online"}]"""
+        e.updateFind = """{"version":"1.1.8"}"""
+        m.poll()
+        m.checkForUpdate(asked = false)
+        slow.next() // the check ends on the list, and the download starts
+        m.open(m.boxes.single())
+        slow.next() // the download ends while the viewer shows
+        m.poll()
+        assertTrue("no install while the viewer shows", installed.isEmpty())
+        m.back()
+        assertEquals(listOf("/cache/updates/update.apk"), installed)
+        m.poll()
+        assertEquals("installed once", 1, installed.size)
+    }
+
+    @Test
+    fun anInstallWaitsWhileASheetIsOpen() {
+        val slow = Later()
+        val m = AppModel(e, slow, MapPrefs())
+        m.installApk = { installed += it }
+        e.updateFind = """{"version":"1.1.8"}"""
+        m.checkForUpdate(asked = false)
+        slow.next()
+        m.signInLater("192.0.2.5:443", "rack")
+        slow.next()
+        assertTrue("a password can be half typed", installed.isEmpty())
+        m.closeSheet()
+        m.poll()
+        assertEquals(1, installed.size)
+    }
+
+    @Test
+    fun anEngineFailureDoesNotBlockTheNextCheck() {
+        lateinit var model: AppModel
+        val slow = Later { model.failed(it) }
+        model = AppModel(e, slow, MapPrefs())
+        e.updateThrows = true
+        model.checkForUpdate(asked = true)
+        slow.next()
+        assertTrue("${model.update}", model.update is UpdateState.Failed)
+        e.updateThrows = false
+        model.checkForUpdate(asked = true)
+        slow.next()
+        assertEquals(UpdateState.Current, model.update)
+    }
+
+    @Test
+    fun withoutPermissionToInstallABackgroundCheckOpensNothing() {
+        // Android's settings page opens only after the person selects the button.
+        m.mayInstall = { false }
+        e.updateFind = """{"version":"1.1.8"}"""
+        m.checkForUpdate(asked = false)
+        assertTrue(installed.isEmpty())
+        assertEquals(UpdateState.Found("1.1.8"), m.update)
+        assertTrue(m.note.orEmpty().contains("1.1.8"))
+        m.checkForUpdate(asked = true)
+        assertEquals("the button goes on to Android's question", 1, installed.size)
+    }
+
+    @Test
+    fun anUpdateFoundByItselfAsksForNotificationsToo() {
+        // Else a person who never selects the button gets no notice after an update.
+        var asked = 0
+        m.askNotifications = { asked++ }
+        m.checkForUpdate(asked = false)
+        assertEquals("nothing found: no question", 0, asked)
+        e.boxes = """[{"name":"rack","address":"192.0.2.5:443","signedIn":true,"tunnel":false,"status":"online"}]"""
+        m.poll()
+        m.open(m.boxes.single())
+        e.updateFind = """{"version":"1.1.8"}"""
+        m.checkForUpdate(asked = false)
+        assertEquals("no question over the picture", 0, asked)
+        m.back()
+        assertEquals("asked when the update is about to install", 1, asked)
+    }
+
+    @Test
+    fun theManifestAsksForUpdatesWithoutAQuestion() {
+        // Without this permission Android asks before each update, whatever the session says.
+        val manifest = java.io.File("src/main/AndroidManifest.xml").readText()
+        for (p in listOf("REQUEST_INSTALL_PACKAGES", "UPDATE_PACKAGES_WITHOUT_USER_ACTION")) {
+            assertTrue(p, manifest.contains("android.permission.$p"))
+        }
     }
 }
 

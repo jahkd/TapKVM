@@ -333,3 +333,36 @@ fn first_contact_with_no_box_gives_the_reason() {
     let c: Value = serde_json::from_str(&Engine::contact(&format!("127.0.0.1:{port}"))).unwrap();
     assert!(c["error"].as_str().is_some_and(|e| !e.is_empty()), "{c}");
 }
+
+/// An address on the internet gets no first contact: another computer, such as a proxy,
+/// can answer there with its own certificate (D176). Refused before anything is sent.
+#[test]
+fn a_public_address_gets_no_first_contact() {
+    let c: Value = serde_json::from_str(&Engine::contact("[2001:db8::1]:443")).unwrap();
+    let e = c["error"].as_str().unwrap_or_default();
+    assert!(e.contains("pairing code") && e.contains("internet"), "{c}");
+}
+
+/// The source sleeps or its cable is out: the state says so in place of "Connected".
+/// A short gap does not, and a lost connection keeps its own text.
+#[test]
+fn no_signal_shows_as_the_state() {
+    use tapkvm_proto::{AudioState, InputState};
+    let mut e = engine(&dir("nosignal"));
+    let stats = std::sync::Arc::new(std::sync::Mutex::new(live::Stats::default()));
+    let (send, _recv) = tokio::sync::mpsc::unbounded_channel();
+    e.live = Some(("192.0.2.20".into(), live::Live { frame: Default::default(), stats: stats.clone(), send }));
+    let mut says = |state: &str, input| {
+        let status = Control::Status { input, audio: AudioState::Active, viewers: 1, level: 0, auto_quality: true, hint: None };
+        let mut st = stats.lock().unwrap();
+        live::Session::new("t".into()).text(&mut st, &status.to_json()).unwrap();
+        st.state = state.into();
+        drop(st);
+        stream_json(&mut e)["state"].as_str().unwrap().to_string()
+    };
+    assert_eq!(says("Connected", InputState::Lost), "No HDMI signal");
+    for i in [InputState::Locked, InputState::Unstable, InputState::Starting] {
+        assert_eq!(says("Connected", i), "Connected", "{i:?}");
+    }
+    assert_eq!(says("Connection lost (x): trying again in 1 s", InputState::Lost), "Connection lost (x): trying again in 1 s");
+}

@@ -108,6 +108,7 @@ const state = {
   tab: "dashboard", status: null, timer: null,
   logOldest: null, logSse: null, auditOldest: null,
   fmPath: "/", fmSeq: 0, keysUser: null,
+  signedIn: false, era: 0, // era: a new number at each sign-in and sign-out (sessionEnded)
   recAfter: 0, // status answers asked for up to here predate the last recording click (P-A8)
 };
 
@@ -122,28 +123,37 @@ class ApiError extends Error {
 /** Requests that may ask about a risk first (pure.js withRisk / riskRetry). */
 const RISK = { ask: (msg, o) => confirmDialog(msg, o), request: (p, o) => api(p, o) };
 
+/** A request sent in `era` found no session: show the sign-in, once. A follow-up poll
+ *  or a late answer must not take the focus or close a dialog while a person types
+ *  there, and one of an earlier session does not end the new one. */
+function sessionEnded(era) {
+  if (state.signedIn && era === state.era) showLogin();
+}
+
 async function rawApi(path, opts = {}) {
-  const o = { method: opts.method || (opts.body !== undefined || opts.raw ? "POST" : "GET"), headers: {}, credentials: "same-origin" };
+  const era = state.era;
+  const o = { method: opts.method || (opts.body !== undefined ? "POST" : "GET"), headers: {}, credentials: "same-origin" };
+  if (opts.signal) o.signal = opts.signal;
   if (o.method !== "GET") o.headers["X-CSRF-Token"] = state.csrf;
   Object.assign(o.headers, opts.headers || {});
-  if (opts.raw !== undefined) { o.body = opts.raw; o.headers["Content-Type"] = "application/octet-stream"; }
-  else if (opts.body !== undefined) { o.headers["Content-Type"] = "application/json"; o.body = JSON.stringify(opts.body); }
+  if (opts.body !== undefined) { o.headers["Content-Type"] = "application/json"; o.body = JSON.stringify(opts.body); }
   const r = await fetch(path, o);
+  state.answeredAt = Date.now(); // any status code: the box is there
   let data = null;
   try { data = await r.json(); } catch { /* empty / non-JSON */ }
   // A page load that finds the session ended shows the sign-in (the callers
-  // drop a 401 silently). Sign-in, elevation and the first session check
-  // handle their own 401.
-  if (r.status === 401 && o.method === "GET" && path !== "/api/session") showLogin();
+  // drop that 401 silently). Sign-in and the first session check handle their own.
+  if (signedOut({ status: r.status, code: data?.code }) && o.method === "GET" && path !== "/api/session") sessionEnded(era);
   if (!r.ok) throw new ApiError((data && data.error) || `${r.status} ${r.statusText}`, r.status, data && data.code, data);
   return data;
 }
 
 async function api(path, opts = {}) {
+  const era = state.era;
   try {
     return await rawApi(path, opts);
   } catch (e) {
-    if (e.status === 401 && path !== "/api/login") { showLogin(); throw new ApiError("login required", 401); }
+    if (signedOut(e) && path !== "/api/login") { sessionEnded(era); throw new ApiError("login required", 401); }
     if (e.code === "elevation_required" && !opts._retried) {
       await elevate();
       return api(path, { ...opts, _retried: true });
@@ -161,7 +171,7 @@ const BACKGROUND = { headers: { "X-TapKVM-Background": "1" } };
 function guard(fn) {
   return async (...a) => {
     const tab = state.tab;
-    try { await fn(...a); } catch (e) { if (e.status !== 401 && e.message !== "cancelled") { toast(e.message, true); listsFailed(e.message, tab); } }
+    try { await fn(...a); } catch (e) { if (!signedOut(e) && e.message !== "cancelled") { toast(e.message, true); listsFailed(e.message, tab); } }
   };
 }
 
@@ -176,7 +186,7 @@ async function elevate() {
         <br><span class="small">Tip: set up an authenticator app in Settings → Security.</span></p>
         <input type="text" name="username" autocomplete="username" value="${esc(state.user)}" hidden readonly data-no-value>
         <input class="field w-full mt-2" name="password" type="password" autocomplete="current-password" required aria-label="Your password">`, "Unlock");
-  const r = await rawApi("/api/elevate", { method: "POST", body: v });
+  const r = await post("/api/elevate", v);
   state.elevatedUntil = Date.now() + r.elevated_secs * 1000;
   renderElevation();
 }
@@ -203,8 +213,15 @@ function download(url) {
 
 const fmtTime = (unix) => unix ? new Date(unix * 1000).toLocaleString() : "–";
 const fmtMs = (ms) => new Date(ms).toLocaleString();
+/** The rows of a card. The same labels again: only changed values are written,
+ *  so a poll does not end a selection in the others. */
 function kv(el, pairs) {
-  el.innerHTML = pairs.filter(([, v]) => v !== undefined && v !== null && v !== "").map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("");
+  const rows = pairs.filter(([, v]) => v !== undefined && v !== null && v !== ""), cells = el.children;
+  if (rows.length && cells.length === rows.length * 2 && rows.every(([k], i) => cells[2 * i].textContent === String(k))) {
+    rows.forEach(([, v], i) => { const dd = cells[2 * i + 1]; if (dd.textContent !== String(v)) dd.textContent = v; });
+    return;
+  }
+  el.innerHTML = rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("");
 }
 function chip(el, text, cls) { el.textContent = text; el.className = "chip " + (cls || ""); }
 
@@ -220,7 +237,10 @@ function resetPages() {
 }
 
 function showLogin() {
+  state.signedIn = false;
+  state.era++;
   clearInterval(state.timer);
+  clearTimeout(bellTimer);
   clearTimeout(jbPoll); clearTimeout(lbPoll); // System follow-ups (P-B10)
   // Other follow-up polls: one firing after sign-out got a 401 and showed
   // the sign-in again, closing dialogs and moving focus while someone typed.
@@ -229,6 +249,9 @@ function showLogin() {
   // The last user's SSH keys card.
   state.keysUser = null;
   $("#keys-card").classList.add("hidden");
+  state.macrosShown = false;
+  state.statusFailed = false;
+  $("#offline").classList.add("hidden");
   window.tapkvmPreview?.stop();
   stopLogLive();
   // The next sign-in starts from nothing: pages load again (route()).
@@ -238,7 +261,11 @@ function showLogin() {
   state.connectedAt = 0;
   state.statsAt = 0;
   state.fmPath = "/";
-  for (const d of ["#dlg", "#confirm"]) if ($(d).open) $(d).close();
+  bellItems = [];
+  bellHtml = "";
+  $("#bell-list").textContent = "";
+  $("#bell-count").classList.add("hidden");
+  for (const d of ["#dlg", "#confirm", "#bell-dlg"]) if ($(d).open) $(d).close();
   resetPages();
   lyPoll.cancel(clearTimeout);
   $("#app-view").classList.add("hidden");
@@ -254,10 +281,12 @@ function applySession(s) {
 // D161: the bell. Tasks (long actions) and alerts this account may see, newest
 // first. Checked every 15 s, every 2 s while the list is open or a followed task
 // runs; opening it marks what it shows as read.
-let bellItems = [], bellTimer = null, bellFast = 0;
+let bellItems = [], bellTimer = null, bellFast = 0, bellHtml = "";
 async function loadBell() {
+  const era = state.era;
   let r;
-  try { r = await api("/api/notices"); } catch { return; }
+  try { r = await api("/api/notices", BACKGROUND); } catch { return; }
+  if (era !== state.era) return; // signed out meanwhile: not for the next user
   bellItems = r.items || [];
   const c = $("#bell-count"), n = bellCount(r.unread);
   c.textContent = n; c.classList.toggle("hidden", !n);
@@ -266,7 +295,7 @@ async function loadBell() {
 }
 function renderBell() {
   const now = Date.now();
-  $("#bell-list").innerHTML = bellItems.length ? bellItems.map((n) => {
+  const html = bellItems.length ? bellItems.map((n) => {
     const v = noticeView(n, now);
     const tone = { good: "ok", bad: "err", warn: "warn" }[v.tone] || "";
     return `<div class="card mt-2" data-notice="${Number(n.id)}">
@@ -276,14 +305,20 @@ function renderBell() {
       <div class="row mt-1"><span class="muted small flex-1">${esc(v.meta)}</span>${n.link ? `<a class="small" href="${esc(n.link)}" data-bell-go>Open</a>` : ""}<button class="btn btn-sm" type="button" data-bell-dismiss="${Number(n.id)}">Dismiss</button></div>
     </div>`;
   }).join("") : `<p class="muted">Nothing here.</p>`;
+  // The same list again is not written, so the keyboard focus stays on its button.
+  if (html === bellHtml) return;
+  bellHtml = html;
+  $("#bell-list").innerHTML = html;
 }
 function bellSchedule() {
   clearTimeout(bellTimer);
+  if (!state.signedIn) return; // the last poll's answer came after the sign-out
   const fast = $("#bell-dlg").open || bellFast > 0 || bellItems.some((n) => n.state === "running" && n.actor === state.user);
   bellTimer = setTimeout(async () => { await loadBell(); bellSchedule(); }, fast ? 2000 : 15000);
 }
 on("#btn-bell", "click", guard(async () => {
   await loadBell();
+  if (!state.signedIn) return;
   renderBell();
   $("#bell-dlg").showModal();
   const unread = bellItems.filter((n) => !n.read).map((n) => n.id);
@@ -301,14 +336,17 @@ on("#bell-list", "click", guard(async (e) => {
   if (d) { await post("/api/notices/dismiss", { ids: [+d.dataset.bellDismiss] }); await loadBell(); return; }
   if (e.target.closest("[data-bell-go]")) $("#bell-dlg").close();
 }));
-/** Follow task `id` on `btn`: the button shows its step until it ends; returns the finished item. */
+/** Follow task `id` on `btn`: the button shows its step until it ends; returns the finished item.
+ *  A sign-out ends it ("cancelled"). */
 async function followTask(id, btn, label) {
+  const era = state.era;
   bellFast++; bellSchedule();
   const old = btn?.textContent;
   if (btn) btn.disabled = true;
   try {
     for (;;) {
       await new Promise((r) => setTimeout(r, 1500));
+      if (era !== state.era) throw new Error("cancelled");
       await loadBell();
       const n = bellItems.find((x) => x.id === id);
       if (!n) continue;
@@ -322,13 +360,15 @@ async function followTask(id, btn, label) {
 }
 
 function showApp() {
+  state.signedIn = true;
+  state.era++;
   $("#login-view").classList.add("hidden");
   $("#app-view").classList.remove("hidden");
   $("#who").textContent = state.user;
   renderElevation();
   route();
   clearInterval(state.timer);
-  state.timer = setInterval(() => { refresh(true); renderElevation(); }, 2000);
+  state.timer = setInterval(() => { refresh(true); renderElevation(); renderOffline(); }, 2000);
   loadBell().then(bellSchedule);
 }
 
@@ -336,9 +376,12 @@ function renderElevation() {
   const v = elevationView((state.elevatedUntil - Date.now()) / 1000);
   const b = $("#elev-badge");
   b.classList.toggle("hidden", !v.badge);
-  b.textContent = v.badge;
+  $("#elev-left").textContent = v.badge.replace("elevated ", ""); // the word is in index.html, hidden on phones
   $("#btn-elev-drop").classList.toggle("hidden", !v.lock);
   $("#btn-elev").classList.toggle("hidden", !v.elevate);
+}
+function renderOffline() {
+  $("#offline").classList.toggle("hidden", !boxSilent(state.statusFailed, state.answeredAt, Date.now()));
 }
 on("#btn-elev-drop", "click", guard(async () => { await post("/api/elevate/drop"); state.elevatedUntil = 0; renderElevation(); }));
 on("#btn-elev", "click", guard(elevate));
@@ -394,18 +437,8 @@ on("#btn-pw", "click", guard(async () => {
 }));
 
 // ============================================================ permissions
-// Which permission (D49) each tab needs; any one of the list is enough.
+// Which tab needs which permission: pure.js TAB_PERMS.
 // The server enforces every action; this only hides what would be refused.
-const TAB_PERMS = {
-  dashboard: ["dashboard.view"],
-  preview: ["preview.view"],
-  clients: ["users.view"],
-  system: ["system.manage", "ssh.manage", "logs.view"],
-  files: ["files.read"],
-  logs: ["logs.view", "audit.view"],
-  compliance: ["compliance.view"],
-  settings: ["settings.view"],
-};
 const can = (p) => permAllows(state.perms, p);
 /** Hide the controls in `root` the signed-in user may not use (data-perm). */
 // A control can be hidden for two reasons: the permission (data-perm), and the
@@ -423,14 +456,14 @@ function showIf(el, shown) {
 function applyPerms(perms, devBuild) {
   state.perms = perms;
   state.devBuild = devBuild;
-  for (const a of $$("#tabs a[data-tab]")) a.classList.toggle("hidden", !(TAB_PERMS[a.dataset.tab] || []).some(can));
+  for (const a of $$("#tabs a[data-tab]")) a.classList.toggle("hidden", !tabShown(a.dataset.tab, perms));
   // Buttons and forms that need a permission: data-perm="users.manage"
   // (or "a|b"); the controls in index.html are marked from pure.js ACTION_PERMS.
   for (const a of ACTION_PERMS) if (a.sel.startsWith("#")) for (const el of $$(a.sel)) el.dataset.perm = a.perm;
   markPerms();
   $("#dev-build").classList.toggle("hidden", !devBuild);
-  if (!(TAB_PERMS[state.tab] || []).some(can)) {
-    const first = Object.keys(TAB_PERMS).find((t) => TAB_PERMS[t].some(can));
+  if (!tabShown(state.tab, perms)) {
+    const first = Object.keys(TAB_PERMS).find((t) => tabShown(t, perms));
     if (first && first !== state.tab) { location.hash = "#" + first; return; }
   }
   // The open page was loaded before these permissions were known (a slow
@@ -457,6 +490,9 @@ function balanceGrids() {
   // Dashboard-style grids (1–3 columns by width): a row that ends early, at
   // the end or before a full-width card, has its last card widened to fill it.
   for (const g of $$(".grid-cards")) {
+    // A page that is not shown has no columns to count, and an old span adds some.
+    if (!g.getClientRects().length) continue;
+    for (const c of g.children) if (c.style.gridColumn) c.style.gridColumn = "";
     const cols = getComputedStyle(g).gridTemplateColumns.split(" ").filter(Boolean).length || 1;
     const vis = [...g.children].filter((c) => !c.classList.contains("hidden") && !c.classList.contains("sub-off"));
     const span = new Map(); // card → columns it should take
@@ -489,16 +525,17 @@ new MutationObserver((list) => {
 // Sections with sub-pages (D80): #settings/remote shows only the cards marked
 // data-sub="remote". A bare #settings is its first sub-page.
 function showSub(tab, want) {
-  const links = $$(`#tabs .subnav[data-for="${CSS.escape(tab)}"] a`);
+  // Without the permission of a sub-page, the first allowed one opens.
+  const links = $$(`#tabs .subnav[data-for="${CSS.escape(tab)}"] a`).filter((a) => visible(a.dataset.perm, true, state.perms));
+  if (!links.some((a) => a.dataset.sub === want)) want = links[0]?.dataset.sub;
   for (const n of $$("#tabs .subnav")) subOpen(n.dataset.for, n.dataset.for === tab);
   // Every section's links, so no mark is left in another section (subMarks).
   const all = $$("#tabs .subnav a");
   const marks = subMarks(all.map((a) => [a.closest(".subnav").dataset.for, a.dataset.sub]), tab, want);
   all.forEach((a, i) => a.classList.toggle("active", marks[i]));
   if (!links.length) return "";
-  const sub = links.some((a) => a.dataset.sub === want) ? want : links[0].dataset.sub;
-  for (const c of $$(`[data-page="${CSS.escape(tab)}"] [data-sub]`)) c.classList.toggle("sub-off", c.dataset.sub !== sub);
-  const link = links.find((a) => a.dataset.sub === sub);
+  for (const c of $$(`[data-page="${CSS.escape(tab)}"] [data-sub]`)) c.classList.toggle("sub-off", c.dataset.sub !== want);
+  const link = links.find((a) => a.dataset.sub === want);
   // D96: a header above the cards says what this group of settings is for.
   const head = $(`[data-page="${CSS.escape(tab)}"] .section-head`);
   if (head) {
@@ -526,7 +563,7 @@ function route() {
   if (tab !== "system") { clearTimeout(jbPoll); clearTimeout(lbPoll); } // System follow-ups (P-B10)
   if (tab !== "compliance") lyPoll.cancel(clearTimeout);
   const loaders = {
-    clients: loadClients, system: loadSystem, files: () => loadDir(state.fmPath), settings: loadSettings, compliance: loadCompliance,
+    preview: loadPvPower, clients: loadClients, system: loadSystem, files: () => loadDir(state.fmPath), settings: loadSettings, compliance: loadCompliance,
     // The tab the user may read: events with logs.view, else the audit trail.
     // Both loads are awaited, so guard() reports a failure (P-C6).
     logs: async () => {
@@ -551,6 +588,8 @@ on("#btn-theme", "click", () => { window.tapkvmTheme.next(); themeLabel(); });
 themeLabel();
 window.addEventListener("hashchange", route);
 // A hidden tab doesn't poll; coming back shows the current state at once.
+// The silence of the hidden time is not the box's.
+document.addEventListener("visibilitychange", () => { state.answeredAt = Date.now(); });
 document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
 // A section with sub-pages opens and closes its list when tapped; only a
 // sub-page opens a page (D133: before, a tap jumped to the first sub-page and,
@@ -577,6 +616,7 @@ function navOpen(open) {
 on("#nav-toggle", "click", () => navOpen(!$("#app-view").classList.contains("nav-open")));
 on("#nav-scrim", "click", () => navOpen(false));
 on("#btn-pw2", "click", () => { navOpen(false); $("#btn-pw").click(); });
+on("#btn-logout2", "click", () => { navOpen(false); $("#btn-logout").click(); });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") navOpen(false); });
 
 // ============================================================== dashboard
@@ -649,6 +689,7 @@ const AUDIO_TXT = { active: ["Audio streaming", "ok"], paused: ["Paused", "warn"
 
 // P-A5: requests out, the newest asked for, the newest shown.
 const statusPoll = { inFlight: 0, seq: 0, shown: 0 };
+let pageVersion; // the server version this page came from; a sign-out keeps it
 /** `fromTimer`: the 2-second poll, which waits while an answer is still out
  *  (a slow board can take that long); a page change or an action asks at once. */
 /** What the timer fetches now (pure.js pollsFor). */
@@ -662,9 +703,16 @@ async function refresh(fromTimer) {
   const seq = ++statusPoll.seq;
   statusPoll.inFlight++;
   let s;
-  try { s = await api("/api/status", BACKGROUND); } catch { return; } finally { statusPoll.inFlight--; }
+  // With a time limit: one request on a dead connection must not stop the poll.
+  try {
+    s = await api("/api/status", Object.assign({ signal: AbortSignal.timeout?.(15000) }, BACKGROUND));
+    state.statusFailed = false;
+  } catch (e) { state.statusFailed = !(e instanceof ApiError); return; } finally { statusPoll.inFlight--; }
   if (!acceptReply(statusPoll.shown, seq)) return;
   statusPoll.shown = seq;
+  // After an update this page is the old version's: load the new one.
+  if (versionChanged(pageVersion, s.server.version)) { location.reload(); return; }
+  pageVersion ||= s.server.version;
   state.status = s;
   document.dispatchEvent(new Event("tapkvm-status")); // live preview badges, Settings → Video & audio
   if (s.me) state.elevatedUntil = s.me.elevated_secs ? Date.now() + s.me.elevated_secs * 1000 : 0;
@@ -843,12 +891,11 @@ async function loadClients() {
   $$("[data-pair]", ut).forEach((b) => b.addEventListener("click", guard(async () => dialog(pairingHtml(await post(`/api/users/${b.dataset.pair}/pairing`))))));
   $$("[data-reset]", ut).forEach((b) => b.addEventListener("click", guard(async () => {
     const u = users.find((x) => x.id === Number(b.dataset.reset));
-    if (!await confirmDialog(`Give "${u?.username}" a new password? The old one stops working and their admin-page sessions end now.`,
-      { title: "Reset password", action: "Reset password", danger: true })) return;
     // D175: the apps keep their own sign-in unless the admin also signs them out.
-    const apps = await confirmDialog(`Also sign out the apps of "${u?.username}"? Each app must then sign in again with the new password.`,
-      { title: "Sign out their apps?", action: "Sign out apps" });
-    const r = await post(`/api/users/${b.dataset.reset}`, { reset_password: true, sign_out_apps: apps });
+    const yes = await confirmDialog(`Give "${u?.username}" a new password? The old one stops working and their admin-page sessions end now.`,
+      { title: "Reset password", action: "Reset password", danger: true, option: "Also sign out their apps (they must sign in again)" });
+    if (!yes) return;
+    const r = await post(`/api/users/${b.dataset.reset}`, { reset_password: true, sign_out_apps: yes.option });
     const n = Number(r.ended_sessions) || 0;
     const appsNote = r.apps_signed_out ? "Their apps were signed out." : "App sign-ins keep working: revoke their devices to make the apps sign in again.";
     dialog(`<h2>New password</h2><p class="secret">${esc(r.password)}</p><p class="muted small mt-2">${n === 1 ? "1 admin-page session was" : `${Number(n)} admin-page sessions were`} signed out. ${esc(appsNote)}</p>`);
@@ -957,10 +1004,12 @@ async function loadFirewall() {
   $("#fw-note").textContent = notes.join(" ");
   $("#fw-note").classList.toggle("hidden", !notes.length);
   $("#fw-rules").innerHTML = fwRows(r);
-  $("#fw-add").classList.toggle("hidden", !usable);
+  markPerms($("#fw-rules"));
+  showIf("#fw-add", usable);
   const t = $("#fw-toggle");
   t.textContent = r.enabled ? "Turn the firewall off" : "Turn the firewall on";
-  t.className = (r.enabled ? "btn" : "btn btn-primary") + (usable ? "" : " hidden");
+  t.classList.toggle("btn-primary", !r.enabled);
+  showIf(t, usable);
   $("#fw-hint").textContent = r.enabled ? "" : "Off: every listening port on this device is reachable on the network.";
 }
 // Apply, then prove the device is still reachable through the new rules.
@@ -1149,7 +1198,7 @@ function edidNow() {
   if (!$("#edid-kv") || state.edidActive === undefined) return;
   const src = state.status?.input?.source;
   kv($("#edid-kv"), [["Offered now", state.edidActive ? `${state.edidActive}${state.edidForce ? " (only this mode)" : " (and other modes the source may pick)"}` : null],
-    ["Source is sending", src ? `${src[0]}×${src[1]} @ ${src[2]} Hz` : "no signal"]]);
+    ["Source is sending", src ? `${src[0]}×${src[1]} @ ${src[2]} Hz` : "no signal"], ["EDID fallback", state.edidFallback]]);
 }
 document.addEventListener("tapkvm-status", edidNow);
 
@@ -1551,6 +1600,7 @@ async function loadOps() {
     ["Last scheduled backup", b.last_scheduled ? fmtTime(b.last_scheduled) : "never"], ["Last downloaded", b.last_download ? fmtTime(b.last_download) : "never"], ["Last error", b.last_error]]);
   $("#bk-every").value = b.schedule; splitDir(b.dir, "bk"); showPath("bk"); $("#bk-keep").value = b.keep || 7;
   loadBackups().catch(() => {});
+  showIf("#tls-revert", s.server.custom_tls);
   kv($("#tls-kv"), [["Certificate", s.server.custom_tls ? "custom (uploaded)" : "self-signed"], ["Fingerprint", s.server.fingerprint]]);
   kv($("#mon-kv"), [["Metrics token", s.metrics_token ? "set" : "none (admin session only)"]]);
   const cb = await api("/api/client/builds");
@@ -1660,6 +1710,7 @@ bindForm("#tls-form", async (e) => {
     <p class="muted mt-2">${r.restarting ? "The server restarts now; reload this page in a few seconds." : "Restart the service to use it."} Apps must trust the server again.</p>`);
 });
 on("#tls-revert", "click", guard(async () => {
+  if (!await confirmDialog("TapKVM removes your certificate and restarts with its own. Each app must then trust this device again.", { title: "Back to the self-signed certificate", action: "Remove certificate", danger: true })) return;
   const r = await post("/api/system/tls/self-signed");
   dialog(`<h2>Back to the self-signed certificate</h2><p class="secret small">${esc(r.fingerprint)}</p><p class="muted mt-2">${r.restarting ? "Restarting…" : "Restart the service to use it."}</p>`);
 }));
@@ -1827,15 +1878,20 @@ on("#bk-restore", "click", guard(async () => {
   if (!f) throw new Error("choose a backup file first");
   await ensureElevated();
   toast("Uploading and checking the backup…");
+  const btn = $("#bk-restore"), bar = $("#bk-restore-progress");
+  const send = (headers) => { bar.value = 0; bar.classList.remove("hidden"); return uploadWithProgress("/api/system/restore", f, bar, headers); };
   let p;
+  btn.disabled = true;
   try {
-    p = await api("/api/system/restore", { raw: f });
+    p = await send();
   } catch (e) {
     // Made elsewhere: ask for its recovery passphrase and try once more.
     if (!/recovery passphrase/.test(e.message)) throw e;
+    bar.classList.add("hidden");
     const pass = await restorePassphrase(true);
-    p = await api("/api/system/restore", { raw: f, headers: { "X-Backup-Passphrase": pass } });
-  }
+    await ensureElevated();
+    p = await send({ "X-Backup-Passphrase": pass });
+  } finally { btn.disabled = false; bar.classList.add("hidden"); }
   await reviewRestore(p);
 }));
 
@@ -1865,7 +1921,7 @@ async function loadUpdate() {
   ]);
   const hist = inst.length ? `Version changes on this device:\n${inst.map((i) => `  ${instText(i)}`).join("\n")}` : "";
   $("#upd-log").textContent = [(r.log || []).join("\n"), hist].filter(Boolean).join("\n\n") || "No update has run on this device yet.";
-  $("#upd-back").classList.toggle("hidden", !r.previous || r.busy);
+  showIf("#upd-back", r.previous && !r.busy);
   ghShow(r.github || {}, r.busy);
   // A package-managed install: the button stays, and asks about that risk first (D142).
   $("#upd-go").disabled = !!r.busy;
@@ -1921,7 +1977,7 @@ function ghShow(g, busy) {
     ["Last checked", l?.checked ? fmtTime(l.checked) : "never"],
   ]);
   const b = ghButtons(l, busy);
-  $("#upd-gh-go").classList.toggle("hidden", !b.install);
+  showIf("#upd-gh-go", b.install);
   showIf("#upd-gh-re", b.reinstall);
 }
 on("#upd-gh-save", "click", guard(async () => {
@@ -2030,6 +2086,8 @@ async function openViewer({ title, url, name, size }) {
     frame.title = name;
     frame.src = url;
     body.append(frame);
+    note.textContent = "Some browsers, such as Chrome and Edge, do not show a PDF here. Download it instead.";
+    note.classList.remove("hidden");
   } else if (kind === "video") {
     const v = document.createElement("video");
     v.controls = true;
@@ -2049,10 +2107,11 @@ async function loadDir(path) {
   state.fmPath = r.path;
   state.fmEntries = r.entries;
   const parts = r.path.split("/").filter(Boolean);
-  $("#fm-crumbs").innerHTML = `<a data-go="/">/</a>` + parts.map((p, i) => `<a data-go="/${esc(parts.slice(0, i + 1).join("/"))}">${esc(p)}</a>`).join("<span class=\"muted\">/</span>");
+  $("#fm-crumbs").innerHTML = `<a href="#files" data-go="/">/</a>` + parts.map((p, i) => `<a href="#files" data-go="/${esc(parts.slice(0, i + 1).join("/"))}">${esc(p)}</a>`).join("<span class=\"muted\">/</span>");
   $$("[data-go]", $("#fm-crumbs")).forEach((a) => a.addEventListener("click", guard(() => loadDir(a.dataset.go))));
   const t = $("#fm-table");
   t.innerHTML = fileRows(r);
+  markPerms(t);
   $$("[data-open]", t).forEach((row) => row.addEventListener("click", (ev) => { if (!ev.target.closest("button")) guard(() => loadDir(row.dataset.open))(); }));
   $$("[data-dl]", t).forEach((b) => b.addEventListener("click", guard(async () => { await ensureElevated(); download(`/api/files/download?path=${encodeURIComponent(b.dataset.dl)}`); })));
   $$("[data-view]", t).forEach((b) => b.addEventListener("click", guard(async () => {
@@ -2081,7 +2140,8 @@ on("#fm-mkdir", "click", guard(async () => {
 // Each file on its own: one that fails is shown and the next one goes on; the
 // picker is cleared and the folder listed again whatever happens (P-C13).
 on("#fm-upload", "change", guard(async (e) => {
-  const input = e.target, files = [...input.files];
+  const input = e.target, files = [...input.files], bar = $("#fm-progress");
+  input.disabled = true;
   try {
     const plan = uploadPlan(state.fmEntries, files, state.fmPath);
     const replace = (dest) => confirmDialog(`${dest} exists. Overwrite?`, { title: "File already exists", action: "Overwrite", danger: true });
@@ -2091,7 +2151,11 @@ on("#fm-upload", "change", guard(async (e) => {
         if (dir) throw new Error(`${dest} is a folder`);
         // Asked before sending, so the file goes over the network once (P-C14).
         if (exists && !await replace(dest)) continue;
-        const send = (overwrite) => api(`/api/files/upload?path=${encodeURIComponent(dest)}&overwrite=${overwrite}`, { raw: f });
+        const send = async (overwrite) => {
+          await ensureElevated(); // before the bytes go out: an upload cannot ask for the code
+          bar.value = 0; bar.classList.remove("hidden");
+          await uploadWithProgress(`/api/files/upload?path=${encodeURIComponent(dest)}&overwrite=${overwrite}`, f, bar);
+        };
         try {
           await send(exists);
         } catch (err) {
@@ -2102,12 +2166,14 @@ on("#fm-upload", "change", guard(async (e) => {
         }
         toast(`Uploaded ${f.name}`);
       } catch (err) {
-        if (err.status === 401 || err.message === "cancelled") throw err; // signed out, or the code question closed
+        if (signedOut(err) || err.message === "cancelled") throw err; // signed out, or the code question closed
         toast(`${f.name}: ${err.message}`, true);
       }
     }
   } finally {
     input.value = "";
+    input.disabled = false;
+    bar.classList.add("hidden");
     loadDir(state.fmPath).catch(() => {});
   }
 }));
@@ -2396,7 +2462,27 @@ async function loadCaps() {
   });
 }
 
+/** Your own account: for every admin-page account, also without settings.view. */
+async function loadAccount() {
+  guard(loadSessions)();
+  const sess = await api("/api/session");
+  state.totp = !!sess.totp_enabled;
+  kv($("#sec-kv"), [["Signed in as", state.user], ["Authenticator (TOTP)", state.totp ? "on" : "off"],
+    ["Recovery codes left", state.totp ? sess.recovery_codes_left : null]]);
+  $("#totp-setup").classList.toggle("hidden", state.totp);
+  $("#totp-off").classList.toggle("hidden", !state.totp);
+  $("#totp-codes").classList.toggle("hidden", !state.totp);
+}
+/** The lines of the HDMI mode card that follow the box. */
+function showEdid(s) {
+  state.edidForce = !!s.edid_force;
+  state.edidActive = s.edid_active || null;
+  state.edidFallback = s.edid_fallback || "none";
+  edidNow();
+}
 async function loadSettings() {
+  await loadAccount();
+  if (!can("settings.view")) return; // the other cards are hidden
   if (can("dashboard.view")) guard(loadCaps)();
   guard(loadStorage)();
   guard(loadRdp)();
@@ -2428,18 +2514,8 @@ async function loadSettings() {
   $("#edid-profile").value = s.edid_profile;
   $("#edid-color").value = s.edid_color || "auto";
   $("#edid-force").checked = !!s.edid_force;
-  state.edidForce = !!s.edid_force;
-  state.edidActive = s.edid_active || null;
-  edidNow();
-  const sess = await api("/api/session");
-  state.totp = !!sess.totp_enabled;
-  kv($("#sec-kv"), [["Signed in as", state.user], ["Authenticator (TOTP)", state.totp ? "on" : "off"],
-    ["Recovery codes left", state.totp ? sess.recovery_codes_left : null], ["EDID fallback", s.edid_fallback || "none"]]);
-  $("#totp-setup").classList.toggle("hidden", state.totp);
-  $("#totp-off").classList.toggle("hidden", !state.totp);
-  $("#totp-codes").classList.toggle("hidden", !state.totp);
+  showEdid(s);
   guard(loadWifi)();
-  guard(loadSessions)();
   guard(loadAlerts)();
   guard(loadAuditForward)();
   guard(loadHa)();
@@ -2465,7 +2541,7 @@ async function loadClock() {
     ["Last correction", c.last_fix ? `${c.last_fix.source}: ${(c.last_fix.delta_ms / 1000).toFixed(1)} s at ${fmtTime(c.last_fix.at)}` : null],
     ["Last trusted time saved", r.last_good ? fmtTime(r.last_good) : null],
   ]);
-  $("#tm-browser").classList.toggle("hidden", !!c.synced);
+  showIf("#tm-browser", !c.synced);
   $("#tm-ntp").value = uniqueList(r.ntp_servers).join(" ");
   $("#tm-src").value = uniqueList(r.https_sources).join(" ");
   $("#tm-https").checked = r.https_enabled;
@@ -2506,13 +2582,16 @@ on("#ss-others", "click", guard(async () => {
 }));
 
 // ------------------------------------------------- audit forwarding (D114)
-async function loadAuditForward(since = Date.now()) {
+/** `poll`: a follow-up of the status; it leaves the fields, where a person may type. */
+async function loadAuditForward(since = Date.now(), poll = false) {
   clearTimeout(state.afPoll);
   const r = await api("/api/audit/forward");
   // Still settling (item 13): look again shortly, for a bounded time.
-  if (afPollNeeded(r, Date.now() - since)) state.afPoll = setTimeout(guard(() => loadAuditForward(since)), POLL_EVERY_MS);
-  $("#af-form [name=target]").value = r.target;
-  $("#af-form [name=tls_fingerprint]").value = r.tls_fingerprint;
+  if (afPollNeeded(r, Date.now() - since)) state.afPoll = setTimeout(guard(() => loadAuditForward(since, true)), POLL_EVERY_MS);
+  if (!poll) {
+    $("#af-form [name=target]").value = r.target;
+    $("#af-form [name=tls_fingerprint]").value = r.tls_fingerprint;
+  }
   const s = r.status;
   $("#af-chip").textContent = !r.target ? "off" : s.last_error ? "problem" : "on";
   $("#af-chip").className = `chip ${!r.target ? "" : s.last_error ? "err" : "ok"}`;
@@ -2558,12 +2637,13 @@ on("#al-test", "click", guard(async () => {
 }));
 
 // ------------------------------------------------------- Home Assistant (D43)
-async function loadHa(since = Date.now()) {
+/** `poll`: as in loadAuditForward. */
+async function loadHa(since = Date.now(), poll = false) {
   clearTimeout(state.haPoll);
   const r = await api("/api/ha");
   // Camera starting or MQTT connecting (item 13): look again shortly, for a bounded time.
-  if (haPollNeeded(r, Date.now() - since)) state.haPoll = setTimeout(guard(() => loadHa(since)), POLL_EVERY_MS);
-  for (const f of ["#ha-rtsp-form", "#ha-mqtt-form"]) {
+  if (haPollNeeded(r, Date.now() - since)) state.haPoll = setTimeout(guard(() => loadHa(since, true)), POLL_EVERY_MS);
+  for (const f of poll ? [] : ["#ha-rtsp-form", "#ha-mqtt-form"]) {
     for (const el of $$(`${f} [name]`)) {
       const k = el.dataset.api || el.name;
       if (k === "mqtt_password") { el.value = ""; continue; }
@@ -2657,7 +2737,8 @@ async function loadKvm() {
   f.jiggle_secs.value = r.jiggle_secs;
   kvmShowLayout();
   // The macro editor shows only when the server says so; a failure keeps it hidden.
-  await loadKvmMacros().catch(() => $("#kvm-macros").classList.add("hidden"));
+  // Loaded once: a second load would empty a macro that is being written.
+  if (!state.macrosShown) await loadKvmMacros().catch(() => $("#kvm-macros").classList.add("hidden"));
   f.media.checked = !!r.media;
   loadMedia();
   loadPower();
@@ -2669,14 +2750,22 @@ async function loadKvm() {
     : `<span class="chip err">${esc(r.note || "not available")}</span>`;
   $("#kvm-end").disabled = !r.controller;
 }
+/** The state and the buttons, in Settings and on Live preview. */
+function showPower(r) {
+  for (const el of $$("#power-state, #pv-power-state")) el.innerHTML = r.state === "on" ? '<span class="chip ok">source is on</span>' : r.state === "off" ? '<span class="chip">source is off</span>' : '<span class="chip">no power LED wired</span>';
+  for (const el of $$("#power-actions, #pv-power-actions")) el.innerHTML = r.actions.map((a) =>
+    `<button class="btn btn-sm" type="button" data-power="${esc(a.id)}" data-label="${esc(a.label)}" ${a.disruptive ? 'data-confirm="1"' : ""} ${a.available ? "" : 'disabled title="Not set up yet"'}>${esc(a.label)}</button>`).join("");
+}
+/** Live preview, for power.control. Not polled: reading the LED asks the root helper. */
+async function loadPvPower() {
+  if (can("power.control")) showPower(await api("/api/power"));
+}
 // Power control (D75): is the source on, wake it, press its buttons, wiring.
 async function loadPower() {
   let r;
   try { r = await rawApi("/api/power"); } catch (e) { if (!noPermission(e)) throw e; $("#power-card").classList.add("hidden"); return; } // only "no permission" hides it
   $("#power-card").classList.remove("hidden");
-  $("#power-state").innerHTML = r.state === "on" ? '<span class="chip ok">source is on</span>' : r.state === "off" ? '<span class="chip">source is off</span>' : '<span class="chip">no power LED wired</span>';
-  $("#power-actions").innerHTML = r.actions.map((a) =>
-    `<button class="btn btn-sm" type="button" data-power="${esc(a.id)}" data-label="${esc(a.label)}" ${a.disruptive ? 'data-confirm="1"' : ""} ${a.available ? "" : 'disabled title="Not set up yet"'}>${esc(a.label)}</button>`).join("");
+  showPower(r);
   const f = $("#power-form");
   f.classList.toggle("hidden", !r.can_edit);
   powerDefaults = r.board_defaults || null;
@@ -2737,12 +2826,12 @@ on("#pw-test-led", "click", guard(async () => {
     out.innerHTML = r.active ? '<span class="chip ok">reads ON</span>' : '<span class="chip">reads OFF</span>';
   } catch (e) { out.innerHTML = `<span class="chip err">${esc(e.message || String(e))}</span>`; }
 }));
-on("#power-actions", "click", guard(async (e) => {
+for (const [box, load] of [["#power-actions", loadPower], ["#pv-power-actions", loadPvPower]]) on(box, "click", guard(async (e) => {
   const b = e.target.closest("button[data-power]"); if (!b) return;
   if (b.dataset.confirm && !await confirmDialog(`${b.dataset.label}: the source is cut off without being asked, and unsaved work on it is lost. Continue?`, { title: b.dataset.label, action: b.dataset.label, danger: true })) return;
   const r = await post("/api/power/action", { action: b.dataset.power });
   toast(r.message || "Done");
-  setTimeout(loadPower, 1500); // the LED follows a moment later
+  setTimeout(guard(load), 1500); // the LED follows a moment later
 }));
 bindForm("#power-form", async (e) => {
   e.preventDefault();
@@ -2797,12 +2886,13 @@ on("#media-eject", "click", guard(async () => { await post("/api/kvm/media/eject
 function mediaSend(file, overwrite) {
   return uploadWithProgress(`/api/kvm/media/upload?name=${encodeURIComponent(file.name)}${overwrite ? "&overwrite=true" : ""}`, file, $("#media-progress"));
 }
-function uploadWithProgress(url, file, bar) {
+function uploadWithProgress(url, file, bar, headers = {}) {
   return new Promise((resolve, reject) => {
     const x = new XMLHttpRequest();
     x.open("POST", url);
     x.setRequestHeader("X-CSRF-Token", state.csrf);
     x.setRequestHeader("Content-Type", "application/octet-stream");
+    for (const [k, v] of Object.entries(headers)) x.setRequestHeader(k, v);
     x.upload.onprogress = (e) => { if (e.lengthComputable) bar.value = (e.loaded / e.total) * 100; };
     x.onload = () => {
       let d = null; try { d = JSON.parse(x.responseText); } catch { /* not JSON */ }
@@ -2844,6 +2934,7 @@ async function loadKvmMacros(select) {
   pick.innerHTML = '<option value="">New macro…</option>' + kvmMacros.map((m) => `<option>${esc(m.name)}</option>`).join("");
   pick.value = select && kvmMacros.some((m) => m.name === select) ? select : "";
   kvmShowMacro();
+  state.macrosShown = true;
   if (window.tapkvmLoadMacros) window.tapkvmLoadMacros();
 }
 function kvmShowMacro() {
@@ -2972,7 +3063,8 @@ bindForm("#edid-form", async (e) => {
   e.preventDefault();
   await post("/api/settings", { edid_profile: $("#edid-profile").value, edid_color: $("#edid-color").value, edid_force: $("#edid-force").checked });
   toast("HDMI mode saved. The source is detecting the input again.");
-  setTimeout(guard(loadSettings), 6000);
+  // Only the lines: the forms may hold something typed since.
+  setTimeout(guard(async () => showEdid(await api("/api/settings"))), 6000);
 });
 on("#a-save", "click", guard(async () => { await post("/api/settings", { audio_enabled: $("#a-enabled").checked }); toast("Audio setting saved"); }));
 
@@ -3251,7 +3343,8 @@ function showLynis() {
   })));
   applyPerms(state.perms, state.devBuild);
 }
-$$("#ly-filter a").forEach((a) => a.addEventListener("click", () => {
+$$("#ly-filter a").forEach((a) => a.addEventListener("click", (e) => {
+  e.preventDefault();
   ly.filter = a.dataset.ly;
   $$("#ly-filter a").forEach((x) => x.classList.toggle("active", x === a));
   showLynis();

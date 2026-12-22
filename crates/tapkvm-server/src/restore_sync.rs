@@ -34,6 +34,8 @@ fn internal(k: &str) -> bool {
         || matches!(
             k,
             "video.edid_fallback"
+                | "audit.anchor"
+                | "audit.anchor_ts"
                 | "backup.last"
                 | "backup.last_scheduled"
                 | "backup.last_download"
@@ -208,6 +210,8 @@ mod tests {
             ("shares.list", "[{\"n\":1}]"), // new, outside the schema: carried as is
             ("power.wol_mac", "not-a-mac"), // new, no longer valid: default
             ("meta.version", "0.2.0"),      // internal: never
+            ("audit.anchor", "ab12"),       // belongs to the replaced chain: never
+            ("audit.anchor_ts", "1000"),    // the same
         ]);
         let validate = |k: &str, v: &str| match k {
             "firewall.enabled" => Some(Ok(v.to_string())),

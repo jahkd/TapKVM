@@ -34,14 +34,18 @@ pub type Seen = Arc<Mutex<Option<String>>>;
 
 /// HTTPS to a box with its certificate pinned (`None`: any, to see which it presents).
 pub fn https(fp: Option<&str>) -> Result<(reqwest::Client, Seen), String> {
+    let (b, seen) = https_builder(fp);
+    Ok((b.build().map_err(|e| e.to_string())?, seen))
+}
+
+/// [`https`] before it is built, for the first contact, which fixes the addresses too.
+pub fn https_builder(fp: Option<&str>) -> (reqwest::ClientBuilder, Seen) {
     let (cfg, seen) = tls::client_config(fp);
-    let c = reqwest::Client::builder()
+    let b = reqwest::Client::builder()
         .tls_backend_preconfigured((*cfg).clone())
         .timeout(Duration::from_secs(15))
-        .connect_timeout(Duration::from_secs(8))
-        .build()
-        .map_err(|e| e.to_string())?;
-    Ok((c, seen))
+        .connect_timeout(Duration::from_secs(8));
+    (b, seen)
 }
 
 /// Run one request's worth of async work on this thread.
@@ -177,6 +181,8 @@ impl Session {
                 None
             }
             Control::AuthError { reason } => return Err(format!("sign-in refused: {reason}")),
+            // Tried again: the box can still count the connection that this phone lost.
+            Control::Kicked { reason } if reason.contains("full") => return Err(reason),
             Control::Kicked { reason } => return Err(format!("disconnected by the box: {reason}")),
             Control::Ping { t } => Some(Control::Pong { t }),
             Control::Status { input, .. } => {
@@ -258,6 +264,24 @@ impl Live {
     }
 }
 
+/// The box sends a ping every 5 s: after this long without a message the link is
+/// dead, also when TCP reports nothing (as the desktop client).
+const SILENT: Duration = Duration::from_secs(20);
+
+fn no_data(silent: Duration) -> String {
+    format!("no data from the box for {} s", silent.as_secs())
+}
+
+/// Send one message to the box. On a dead link this can wait for many minutes when the
+/// buffers are full, and nothing is received while it waits: `until` ends the wait.
+async fn send_text<S>(sink: &mut S, text: String, until: Instant, silent: Duration) -> Result<(), String>
+where
+    S: futures_util::Sink<Message, Error = tokio_tungstenite::tungstenite::Error> + Unpin,
+{
+    let sent = tokio::time::timeout_at(until.into(), sink.send(Message::Text(text.into()))).await;
+    sent.map_err(|_| no_data(silent))?.map_err(|e| e.to_string())
+}
+
 /// The error a connection ends with when the box answers on its own address again.
 const MOVED_BACK: &str = "the box answers on its own network again";
 
@@ -272,17 +296,26 @@ fn retry_in(n: u32) -> Duration {
     Duration::from_secs((1u64 << n.min(4).saturating_sub(1)).min(10))
 }
 
-/// The box's tunnel hostname, as its `/api/info` says (pinned), when it has one (D159).
-async fn tunnel_of(addr: &str, fp: &str) -> Option<String> {
+/// The box's tunnel hostname, as its `/api/info` says (pinned; D159): `Some(None)` when
+/// the box says that it has none, `None` when the box gave no good answer. Only an
+/// answer may change the saved tunnel.
+async fn tunnel_of(addr: &str, fp: &str) -> Option<Option<String>> {
     let (c, _) = https(Some(fp)).ok()?;
-    let v: serde_json::Value = c.get(format!("https://{addr}/api/info")).send().await.ok()?.json().await.ok()?;
-    v["tunnel"].as_str().filter(|t| tapkvm_reach::tunnel_url(t).is_some()).map(str::to_string)
+    let r = c.get(format!("https://{addr}/api/info")).send().await.ok()?.error_for_status().ok()?;
+    let v: serde_json::Value = r.json().await.ok()?;
+    v.get("protocol")?;
+    Some(v["tunnel"].as_str().filter(|t| tapkvm_reach::tunnel_url(t).is_some()).map(str::to_string))
 }
 
 /// The stream to a box: on its own address, or through its tunnel when it does not
 /// answer there and the tunnel reaches it (D159); back to its own address in the
 /// background as soon as that answers again.
 pub fn start(address: &str, fp: &str, tunnel: Option<String>, token: String, sink: Sink) -> Live {
+    start_with(address, fp, tunnel, token, sink, SILENT)
+}
+
+/// [`start`] with the longest silence of the box to accept (shorter in tests).
+fn start_with(address: &str, fp: &str, tunnel: Option<String>, token: String, sink: Sink, silent: Duration) -> Live {
     let frame = Arc::new(Mutex::new(None::<Frame>));
     let stats = Arc::new(Mutex::new(Stats { state: "Connecting…".into(), started: Some(Instant::now()), ..Default::default() }));
     let (send, mut recv) = tokio::sync::mpsc::unbounded_channel::<String>();
@@ -320,9 +353,10 @@ pub fn start(address: &str, fp: &str, tunnel: Option<String>, token: String, sin
                         rgba.resize(w * h * 4, 0);
                         yuv.write_rgba8(&mut rgba);
                         seq += 1;
-                        let f = Frame { w, h, rgba: rgba.clone(), seq };
+                        let f = Frame { w, h, rgba, seq };
                         sink(&f);
-                        *frame.lock().unwrap() = Some(f);
+                        // The buffer of the picture before this one takes the next picture.
+                        rgba = frame.lock().unwrap().replace(f).map_or_else(Vec::new, |old| old.rgba);
                         let mut s = stats.lock().unwrap();
                         s.frames_decoded += 1;
                         s.last_frame = Some(Instant::now());
@@ -367,9 +401,12 @@ pub fn start(address: &str, fp: &str, tunnel: Option<String>, token: String, sin
                 let (pinned, _) = tls::client_config(Some(&fp));
                 tapkvm_reach::route::register(&hp, tunnel.as_deref(), pinned);
                 let (addr, way) = tapkvm_reach::route::address(&hp).await;
-                if !learned && way == tapkvm_reach::route::Way::Private {
+                // `Private` is also the answer when neither way reaches the box.
+                if !learned
+                    && way == tapkvm_reach::route::Way::Private
+                    && let Some(t) = tunnel_of(&addr, &fp).await
+                {
                     learned = true;
-                    let t = tunnel_of(&addr, &fp).await;
                     if t != tunnel {
                         st.lock().unwrap().tunnel_learned = Some(t.clone());
                         tunnel = t;
@@ -397,17 +434,22 @@ pub fn start(address: &str, fp: &str, tunnel: Option<String>, token: String, sin
                         }
                     };
                     tokio::pin!(back);
+                    let mut last_rx = Instant::now();
                     loop {
                         tokio::select! {
+                            _ = tokio::time::sleep_until((last_rx + silent).into()) => {
+                                return Err(no_data(silent));
+                            }
                             _ = &mut back => return Err(MOVED_BACK.to_string()),
                             m = stream.next() => {
                                 let Some(m) = m else { return Err("the box closed the stream".into()) };
+                                last_rx = Instant::now();
                                 match m.map_err(|e| e.to_string())? {
                                     Message::Text(t) => {
                                         // The lock is let go before anything is sent (the decoder thread shares it).
                                         let reply = session.text(&mut st.lock().unwrap(), &t)?;
                                         if let Some(r) = reply {
-                                            sink.send(Message::Text(r.into())).await.map_err(|e| e.to_string())?;
+                                            send_text(&mut sink, r, last_rx + silent, silent).await?;
                                         }
                                     }
                                     Message::Binary(b) => {
@@ -421,7 +463,7 @@ pub fn start(address: &str, fp: &str, tunnel: Option<String>, token: String, sin
                                             session.lost();
                                         }
                                         if let Some(r) = session.keyframe_request(Instant::now()) {
-                                            sink.send(Message::Text(r.into())).await.map_err(|e| e.to_string())?;
+                                            send_text(&mut sink, r, last_rx + silent, silent).await?;
                                         }
                                     }
                                     Message::Close(_) => return Err("the box closed the stream".into()),
@@ -435,7 +477,7 @@ pub fn start(address: &str, fp: &str, tunnel: Option<String>, token: String, sin
                                 if !session.authed() {
                                     continue;
                                 }
-                                sink.send(Message::Text(out.into())).await.map_err(|e| e.to_string())?;
+                                send_text(&mut sink, out, last_rx + silent, silent).await?;
                             }
                         }
                     }
