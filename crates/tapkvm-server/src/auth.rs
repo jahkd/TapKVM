@@ -365,8 +365,11 @@ struct RamSession {
     last_active: Instant,
     /// Elevated ("sudo") mode for serious actions until this instant (D30).
     elevated_until: Option<Instant>,
-    /// Stream tokens: the issuing web session's token hash.
+    /// Stream tokens: the issuing web session's token hash. A page opened from an
+    /// app: the hash of the app's sign-in, which it ends with (D185).
     parent: Option<String>,
+    /// A page opened through the tunnel, after its check (D185).
+    remote: bool,
     /// Shown in the sessions view (G4).
     created_unix: i64,
     ip: String,
@@ -648,6 +651,7 @@ impl Sessions {
                     last_active: now,
                     elevated_until: None,
                     parent: None,
+                    remote: false,
                     created_unix: unix_now(),
                     ip: String::new(),
                     agent: String::new(),
@@ -671,11 +675,39 @@ impl Sessions {
     /// not idle)? Doesn't count as activity.
     pub fn web_alive(&self, hash: &str) -> bool {
         let now = self.now();
-        self.ram
-            .lock()
-            .unwrap()
-            .get(hash)
-            .is_some_and(|s| s.kind == "web" && s.expires > now && now.duration_since(s.last_active) < self.idle())
+        let parent = match self.ram.lock().unwrap().get(hash) {
+            Some(s) if s.kind == "web" && s.expires > now && now.duration_since(s.last_active) < self.idle() => s.parent.clone(),
+            _ => return false,
+        };
+        self.app_signed_in(parent.as_deref())
+    }
+
+    /// Is the app that opened a page still signed in (D185)? True for a page that no
+    /// app opened. A removed device, a sign-out and a disabled account all end it.
+    fn app_signed_in(&self, parent: Option<&str>) -> bool {
+        parent.is_none_or(|p| self.db.session(p).is_ok_and(|s| s.is_some()))
+    }
+
+    /// An admin-page session for the app signed in with `app_token` (D185).
+    pub fn issue_page(&self, user_id: i64, app_token: &str, remote: bool, ttl_secs: i64) -> anyhow::Result<String> {
+        let (token, _, _) = self.issue(user_id, None, "web", ttl_secs)?;
+        if let Some(s) = self.ram.lock().unwrap().get_mut(&token_hash(&token)) {
+            s.parent = Some(token_hash(app_token));
+            s.remote = remote;
+        }
+        Ok(token)
+    }
+
+    /// Is `token` a live page that was opened through the tunnel? Not activity.
+    pub fn remote_page(&self, token: &str) -> bool {
+        let h = token_hash(token);
+        let remote = self.ram.lock().unwrap().get(&h).is_some_and(|s| s.remote);
+        remote && self.web_alive(&h)
+    }
+
+    /// End every page opened through the tunnel (the switch went off).
+    pub fn end_remote_pages(&self) {
+        self.ram.lock().unwrap().retain(|_, s| !s.remote);
     }
 
     /// Single-use 60 s token for the web terminal's WebSocket (D66), tied to
@@ -747,6 +779,10 @@ impl Sessions {
             }
         };
         if let Some((uid, device_id, kind, csrf, exp, elevated, parent)) = ram {
+            if kind == "web" && !self.app_signed_in(parent.as_deref()) {
+                self.ram.lock().unwrap().remove(&h);
+                return None;
+            }
             let u = self.db.user_by_id(uid).ok().flatten().filter(|u| !u.disabled)?;
             let left = exp.saturating_duration_since(self.now()).as_secs() as i64;
             return Some(Session {

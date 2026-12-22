@@ -47,6 +47,7 @@ const CONTROLS: &[Control] = &[
             "login_code",
             "logout",
             "elevate",
+            "admin_page",
             "totp",
             "password",
             "auth",

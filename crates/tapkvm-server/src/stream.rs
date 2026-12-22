@@ -74,6 +74,8 @@ pub enum Link {
     Https,
     /// Through the Cloudflare tunnel (D159).
     Tunnel,
+    /// The preview of an admin page opened through the tunnel (D185).
+    TunnelPage,
     /// The unencrypted listener of the local network (D62).
     Plain,
 }
@@ -87,6 +89,7 @@ pub fn token_fits(kind: &str, link: Link) -> bool {
     match link {
         Link::Https => matches!(kind, "device" | "stream"),
         Link::Tunnel => kind == "device",
+        Link::TunnelPage => kind == "stream",
         Link::Plain => kind == "plain",
     }
 }

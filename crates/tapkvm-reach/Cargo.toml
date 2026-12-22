@@ -11,7 +11,7 @@ description = "TapKVM over the internet: the end-to-end channel through a Cloudf
 # `default-features = false`: `pipe` is all it needs.
 [features]
 default = ["client"]
-client = ["dep:tokio-tungstenite", "dep:webpki-roots", "dep:tokio-rustls", "dep:log"]
+client = ["dep:tokio-tungstenite", "dep:webpki-roots", "dep:tokio-rustls", "dep:log", "dep:hyper", "dep:hyper-util", "dep:http-body-util"]
 # Lets other crates' tests register a ws:// tunnel on this computer.
 test-support = ["client"]
 
@@ -26,6 +26,11 @@ tokio-tungstenite = { version = "0.30.0", default-features = false, features = [
 # system, Android included (the inner channel is pinned to the box; this one only hides
 # which box is reached from the network the app is on).
 webpki-roots = { version = "1.0.12", optional = true }
+
+# The local proxy of the admin page (`page`, D185).
+hyper = { version = "1.13.0", features = ["client", "server", "http1"], optional = true }
+hyper-util = { version = "0.1.21", default-features = false, features = ["tokio"], optional = true }
+http-body-util = { version = "0.1.5", optional = true }
 
 [dev-dependencies]
 rcgen = "0.14.10"

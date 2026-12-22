@@ -6803,6 +6803,9 @@ version = "1.2.0"
 dependencies = [
  "futures-channel",
  "futures-util",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
  "log",
  "rcgen",
  "rustls",

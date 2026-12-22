@@ -431,3 +431,171 @@ async fn tunnelled_sign_ins_share_one_failure_budget() {
     let mut lan = crate::tests::Http::new(&app);
     assert_eq!(lan.login_device("viewer", crate::tests::VIEWER_PW.as_str(), "TV").await.status, axum::http::StatusCode::OK);
 }
+
+// ------------------------------------------- the admin page through the tunnel (D185)
+
+/// An app sign-in of `user` made on the private network: its token.
+async fn app_token(app: &Arc<App>, user: &str, pw: &str, device: &str) -> String {
+    let mut c = crate::tests::Http::new(app);
+    assert_eq!(c.login_device(user, pw, device).await.status, StatusCode::OK);
+    c.bearer.unwrap()
+}
+
+fn bearer_line(token: &str) -> String {
+    format!("Authorization: Bearer {token}\r\n")
+}
+
+fn get_as(path: &str, cookie: &str) -> String {
+    format!("GET {path} HTTP/1.1\r\nHost: kvm.example.com\r\nCookie: tapkvm_session={cookie}\r\nConnection: close\r\n\r\n")
+}
+
+const AWAY: Option<&str> = Some("203.0.113.7");
+
+/// A box with remote access and the admin page over the internet on, its listener,
+/// and an administrator's app.
+async fn remote_page() -> (String, Arc<App>, SocketAddr, String) {
+    let fp = active_tls();
+    let (app, _rx) = test_app();
+    app.db.set_setting(KEY_ENABLED, "1").unwrap();
+    app.db.set_setting(KEY_ADMIN_PAGE, "1").unwrap();
+    let addr = listener(app.clone()).await;
+    let token = app_token(&app, "admin", crate::tests::ADMIN_PW.as_str(), "Phone").await;
+    (fp, app, addr, token)
+}
+
+/// Open the admin page from away with the administrator's password: its session.
+async fn open_away(fp: &str, addr: SocketAddr, token: &str) -> String {
+    let body = format!(r#"{{"password":"{}"}}"#, crate::tests::ADMIN_PW.as_str());
+    let (st, b) = through(addr, AWAY, fp, &post_json("/api/admin-page/open", &body, &bearer_line(token))).await.unwrap();
+    assert_eq!(st, 200, "{b}");
+    serde_json::from_str::<serde_json::Value>(&b).unwrap()["session"].as_str().unwrap().to_string()
+}
+
+/// The switch is off by default: the right password opens nothing from away.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_admin_page_is_closed_through_the_tunnel_until_it_is_turned_on() {
+    let (fp, app, addr, token) = remote_page().await;
+    app.db.set_setting(KEY_ADMIN_PAGE, "0").unwrap();
+    let body = format!(r#"{{"password":"{}"}}"#, crate::tests::ADMIN_PW.as_str());
+    let (st, b) = through(addr, AWAY, &fp, &post_json("/api/admin-page/open", &body, &bearer_line(&token))).await.unwrap();
+    assert_eq!(st, 403, "{b}");
+    assert!(!b.contains("session\":"), "{b}");
+}
+
+/// From away the app's sign-in is not enough: the check is the one of Elevate.
+#[tokio::test(flavor = "multi_thread")]
+async fn opening_the_admin_page_from_away_asks_for_the_code_or_password() {
+    let (fp, app, addr, token) = remote_page().await;
+    let open = |body: &str| post_json("/api/admin-page/open", body, &bearer_line(&token));
+    let (st, b) = through(addr, AWAY, &fp, &open("{}")).await.unwrap();
+    assert_eq!(st, 401, "{b}");
+    assert!(b.contains("confirm_required"), "{b}");
+    let (st, b) = through(addr, AWAY, &fp, &open(r#"{"password":"not-the-password"}"#)).await.unwrap();
+    assert_eq!(st, 401, "{b}");
+    let page = open_away(&fp, addr, &token).await;
+    let (st, b) = through(addr, AWAY, &fp, &get_as("/api/users", &page)).await.unwrap();
+    assert_eq!(st, 200, "the admin API answers this session: {b}");
+    assert_eq!(through(addr, AWAY, &fp, &get_as("/", &page)).await.unwrap().0, 200, "and the page itself");
+    let rows = app.db.audit_list(20, None, "").unwrap();
+    assert!(rows.iter().any(|r| r.action == "admin_page.open" && r.result == "ok" && r.target.ends_with(crate::tunnel::AUDIT_MARK)));
+    assert!(rows.iter().any(|r| r.action == "admin_page.open" && r.result != "ok"), "the wrong password is in the trail");
+}
+
+/// On the private network the app's sign-in opens it, and that session does not
+/// work from away: it was made without the check.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_opened_at_home_needs_no_code_and_does_not_work_from_away() {
+    let (fp, app, addr, token) = remote_page().await;
+    let mut lan = crate::tests::Http::new(&app);
+    lan.bearer = Some(token);
+    let r = lan.post("/api/admin-page/open", serde_json::json!({})).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.json);
+    let page = r.json["session"].as_str().unwrap().to_string();
+    lan.bearer = None;
+    lan.cookie = Some(page.clone());
+    assert_eq!(lan.get("/api/users").await.status, StatusCode::OK);
+    assert_eq!(through(addr, AWAY, &fp, &get_as("/api/users", &page)).await.unwrap().0, 404);
+}
+
+/// An account that can only watch gets no admin page, at home or away.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_viewer_cannot_open_the_admin_page_from_the_app() {
+    let (fp, app, addr, _) = remote_page().await;
+    let pw = crate::tests::VIEWER_PW.as_str();
+    let token = app_token(&app, "viewer", pw, "Tablet").await;
+    let mut lan = crate::tests::Http::new(&app);
+    lan.bearer = Some(token.clone());
+    assert_eq!(lan.post("/api/admin-page/open", serde_json::json!({ "password": pw })).await.status, StatusCode::FORBIDDEN);
+    let set = serde_json::json!({ "on": false, "password": pw });
+    assert_eq!(lan.post("/api/admin-page/remote", set).await.status, StatusCode::FORBIDDEN);
+    let body = format!(r#"{{"password":"{pw}"}}"#);
+    let (st, b) = through(addr, AWAY, &fp, &post_json("/api/admin-page/open", &body, &bearer_line(&token))).await.unwrap();
+    assert_eq!(st, 403, "{b}");
+}
+
+/// The switch, the device and the password each end an open page at once.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_open_page_ends_with_the_switch_the_device_and_the_password() {
+    let (fp, app, addr, token) = remote_page().await;
+    let alive = |page: String| {
+        let fp = fp.clone();
+        async move { through(addr, AWAY, &fp, &get_as("/api/users", &page)).await.unwrap().0 == 200 }
+    };
+    let mut lan = crate::tests::Http::new(&app);
+    lan.bearer = Some(token.clone());
+
+    let page = open_away(&fp, addr, &token).await;
+    assert!(alive(page.clone()).await);
+    let set = |on: bool| serde_json::json!({ "on": on, "password": crate::tests::ADMIN_PW.as_str() });
+    assert_eq!(lan.post("/api/admin-page/remote", set(false)).await.status, StatusCode::OK);
+    assert!(!alive(page.clone()).await);
+    assert_eq!(lan.post("/api/admin-page/remote", set(true)).await.status, StatusCode::OK);
+    assert!(!alive(page).await, "on again does not bring an ended page back");
+
+    let page = open_away(&fp, addr, &token).await;
+    let id = app.sessions.lookup(&token).unwrap().device_id.unwrap();
+    app.db.revoke_device(id).unwrap();
+    assert!(!alive(page.clone()).await, "a removed device");
+    assert!(!app.sessions.web_alive(&crate::auth::token_hash(&page)), "its live terminal and preview end too");
+
+    let token = app_token(&app, "admin", crate::tests::ADMIN_PW.as_str(), "New phone").await;
+    let page = open_away(&fp, addr, &token).await;
+    app.sessions.revoke_other_web(app.db.user_by_name("admin").unwrap().unwrap().id, "");
+    assert!(!alive(page).await, "a changed password");
+}
+
+/// Changing the switch from an app needs the code or password, each time.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_switch_needs_the_code_or_password() {
+    let (_fp, app, _addr, token) = remote_page().await;
+    app.db.set_setting(KEY_ADMIN_PAGE, "0").unwrap();
+    let mut lan = crate::tests::Http::new(&app);
+    lan.bearer = Some(token);
+    assert_eq!(lan.post("/api/admin-page/remote", serde_json::json!({ "on": true })).await.status, StatusCode::UNAUTHORIZED);
+    assert!(!admin_page(&app));
+    let set = serde_json::json!({ "on": true, "password": crate::tests::ADMIN_PW.as_str() });
+    assert_eq!(lan.post("/api/admin-page/remote", set).await.status, StatusCode::OK);
+    assert!(admin_page(&app));
+    let g = lan.get("/api/admin-page").await;
+    assert_eq!((g.json["remote"].as_bool(), g.json["can_change"].as_bool()), (Some(true), Some(true)), "{}", g.json);
+}
+
+/// The app's own token stays what it was: it opens no route of the admin API.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_app_token_itself_opens_no_admin_route_from_away() {
+    let (fp, _app, addr, token) = remote_page().await;
+    let req = format!("GET /api/users HTTP/1.1\r\nHost: kvm.example.com\r\n{}Connection: close\r\n\r\n", bearer_line(&token));
+    assert_eq!(through(addr, AWAY, &fp, &req).await.unwrap().0, 404);
+}
+
+/// Wrong passwords here use up the tunnel's shared budget, as sign-ins do.
+#[tokio::test(flavor = "multi_thread")]
+async fn guessing_at_the_admin_page_uses_the_tunnels_budget() {
+    let (fp, app, addr, token) = remote_page().await;
+    for _ in 0..crate::auth::TUNNEL_LOGIN_BUDGET {
+        app.sessions.tunnel.login_failed();
+    }
+    let body = format!(r#"{{"password":"{}"}}"#, crate::tests::ADMIN_PW.as_str());
+    let (st, _) = through(addr, AWAY, &fp, &post_json("/api/admin-page/open", &body, &bearer_line(&token))).await.unwrap();
+    assert_eq!(st, 429);
+}

@@ -421,7 +421,12 @@ pub(crate) async fn terminal_token(State(app): St, h: HeaderMap, m: Method) -> R
 }
 
 pub(crate) async fn terminal_ws(State(app): St, ConnectInfo(addr): Ip, ws: WebSocketUpgrade) -> Response {
-    ws.max_message_size(64 * 1024).on_upgrade(move |sock| crate::terminal::handle(sock, app, addr))
+    let ws = ws.max_message_size(64 * 1024);
+    // The audit entries of a page opened through the tunnel say so (D185).
+    if crate::tunnel::tunnelled() {
+        return ws.on_upgrade(move |sock| crate::tunnel::as_tunnelled(crate::terminal::handle(sock, app, addr)));
+    }
+    ws.on_upgrade(move |sock| crate::terminal::handle(sock, app, addr))
 }
 
 /// A single-use token for the unencrypted LAN stream, for apps (device

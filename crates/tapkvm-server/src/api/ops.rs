@@ -1413,7 +1413,12 @@ pub async fn console_ws(
     axum::extract::ConnectInfo(addr): Ip,
     ws: axum::extract::WebSocketUpgrade,
 ) -> axum::response::Response {
-    ws.max_message_size(64 * 1024).on_upgrade(move |sock| crate::console::handle(sock, app, addr))
+    let ws = ws.max_message_size(64 * 1024);
+    // The audit entries of a page opened through the tunnel say so (D185).
+    if crate::tunnel::tunnelled() {
+        return ws.on_upgrade(move |sock| crate::tunnel::as_tunnelled(crate::console::handle(sock, app, addr)));
+    }
+    ws.on_upgrade(move |sock| crate::console::handle(sock, app, addr))
 }
 
 /// 32-bit ARM (external audit PORT-2): ARMv6 code runs on ARMv7, never the

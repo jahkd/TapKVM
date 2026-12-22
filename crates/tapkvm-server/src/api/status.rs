@@ -70,10 +70,12 @@ pub(crate) async fn system_stats(State(app): St, h: HeaderMap, m: Method) -> R {
     Ok(Json(crate::stats::snapshot(&app)))
 }
 
-pub(crate) async fn ws_upgrade(State(app): St, ConnectInfo(addr): Ip, ws: WebSocketUpgrade) -> Response {
+pub(crate) async fn ws_upgrade(State(app): St, h: HeaderMap, ConnectInfo(addr): Ip, ws: WebSocketUpgrade) -> Response {
     // Through the tunnel (D174): only app sign-ins, and the audit entries say so.
     if crate::tunnel::tunnelled() {
-        let link = crate::stream::Link::Tunnel;
+        // The tunnel lets a cookie through only for a page opened there (D185).
+        let page = cookie_token(&h).is_some();
+        let link = if page { crate::stream::Link::TunnelPage } else { crate::stream::Link::Tunnel };
         return ws
             .max_message_size(64 * 1024)
             .on_upgrade(move |sock| crate::tunnel::as_tunnelled(crate::stream::handle_link(sock, app, addr, link)));

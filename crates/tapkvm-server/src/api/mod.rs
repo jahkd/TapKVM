@@ -29,6 +29,7 @@ use std::sync::Arc;
 use tapkvm_proto::api::{LoginRequest, LoginResponse, PairRequest};
 use tracing::{info, warn};
 
+mod admin_page;
 pub(crate) mod ops;
 
 type St = State<Arc<App>>;
@@ -159,7 +160,7 @@ type R<T = Json<Value>> = Result<T, ApiErr>;
 
 const COOKIE: &str = "tapkvm_session";
 
-fn cookie_token(h: &HeaderMap) -> Option<String> {
+pub(crate) fn cookie_token(h: &HeaderMap) -> Option<String> {
     h.get_all(header::COOKIE).iter().filter_map(|v| v.to_str().ok()).flat_map(|v| v.split(';')).find_map(|kv| {
         let (k, v) = kv.trim().split_once('=')?;
         (k == COOKIE).then(|| v.to_string())
@@ -340,6 +341,8 @@ pub(crate) fn fuzz_bodies(v: &serde_json::Value) {
         public::LoginCode,
         sessions::SessId,
         sessions::Elevate,
+        admin_page::Confirm,
+        admin_page::RemoteSet,
         sessions::PwChange,
         sessions::Code,
         settings::SetSettings,
@@ -446,6 +449,9 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/sessions", get(sessions_list))
         .route("/api/sessions/revoke", post(sessions_revoke))
         .route("/api/sessions/revoke-others", post(sessions_revoke_others))
+        .route("/api/admin-page", get(admin_page::admin_page_get))
+        .route("/api/admin-page/open", post(admin_page::admin_page_open))
+        .route("/api/admin-page/remote", post(admin_page::admin_page_set))
         .route("/api/elevate", post(elevate))
         .route("/api/elevate/drop", post(elevate_drop))
         .route("/api/me/password", post(change_own_password))

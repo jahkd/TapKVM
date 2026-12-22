@@ -47,7 +47,7 @@ fn outer_tls() -> Arc<rustls::ClientConfig> {
 }
 
 /// The runtime every forwarder runs on: one thread for the program's life.
-fn runtime() -> &'static tokio::runtime::Handle {
+pub(crate) fn runtime() -> &'static tokio::runtime::Handle {
     static RT: std::sync::OnceLock<tokio::runtime::Handle> = std::sync::OnceLock::new();
     RT.get_or_init(|| {
         let (tx, rx) = std::sync::mpsc::channel();

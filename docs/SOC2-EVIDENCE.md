@@ -37,6 +37,7 @@ Passwords use Argon2id, a minimum length and a list of refused passwords. Rate l
   - `virtual_media`: Virtual media is off
   - `vnc`: VNC is off
 - **Audit events:**
+  - `admin_page.open`
   - `auth.rules`
   - `device.delete`, `device.rename`, `device.revoke`
   - `elevate`, `elevate.drop`
@@ -194,7 +195,7 @@ Backups use AES-256-GCM encryption with the device key and the recovery passphra
 
 ## Access matrix (CC6.1, CC6.3)
 
-[ACCESS.md](ACCESS.md) lists 210 routes, each with the permission that guards it. 110 of them need an elevated session for all changes or for some changes. Tests fail on a route without a permission check, a changing route without an audit entry, or a stale ACCESS.md (`access_matrix`, `every_change_is_audited`).
+[ACCESS.md](ACCESS.md) lists 213 routes, each with the permission that guards it. 111 of them need an elevated session for all changes or for some changes. Tests fail on a route without a permission check, a changing route without an audit entry, or a stale ACCESS.md (`access_matrix`, `every_change_is_audited`).
 
 ## Hardware trust lifecycle (CC6.1, C1.1)
 

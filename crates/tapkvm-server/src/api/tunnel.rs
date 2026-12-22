@@ -45,6 +45,7 @@ pub(crate) async fn tunnel_set(
         // runs, and the page must keep showing it as on.
         if r.is_ok() {
             app.db.set_setting(KEY_ENABLED, "0")?;
+            app.sessions.end_remote_pages();
         }
         audit(
             &app,

@@ -103,6 +103,9 @@ pub(crate) async fn elevate(State(app): St, h: HeaderMap, m: Method, ConnectInfo
     if s.kind != "web" || !crate::perm::web_access(&s.perms) {
         return Err(ApiErr::forbidden("only admin-page sessions can be elevated"));
     }
+    if crate::tunnel::tunnelled() && !app.sessions.tunnel.login_allowed() {
+        return Err(tunnel_busy());
+    }
     let u = app.db.user_by_id(s.user_id)?.ok_or_else(ApiErr::unauth)?;
     let res = if u.totp_enabled {
         check_totp(&app, u.id, &b.code.clone().unwrap_or_default(), &ip)
@@ -110,6 +113,9 @@ pub(crate) async fn elevate(State(app): St, h: HeaderMap, m: Method, ConnectInfo
         check_password(&app, &u.username, &b.password.clone().unwrap_or_default(), &ip).await.map(|_| ()).map_err(ApiErr::wrong_password)
     };
     if let Err(e) = res {
+        if crate::tunnel::tunnelled() && e.0 == StatusCode::UNAUTHORIZED {
+            app.sessions.tunnel.login_failed();
+        }
         audit(&app, &s.username, &ip, "elevate", "", "failed");
         return Err(e);
     }

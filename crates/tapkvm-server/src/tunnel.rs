@@ -37,6 +37,8 @@ use tracing::{info, warn};
 pub const KEY_ENABLED: &str = "tunnel.enabled";
 /// The tunnel's public hostname, as set in Cloudflare (e.g. kvm.example.com).
 pub const KEY_HOST: &str = "tunnel.host";
+/// Setting: the admin page through the tunnel, for administrators' apps (D185). Off by default.
+pub const KEY_ADMIN_PAGE: &str = "tunnel.admin_page";
 /// Tunnelled connections at once (each app uses two or three).
 pub const MAX_CONNECTIONS: usize = 32;
 /// Added to the target of each audit entry made through the tunnel (D175).
@@ -55,6 +57,11 @@ pub fn host(app: &App) -> Option<String> {
     }
     let h = app.db.setting(KEY_HOST).ok().flatten()?;
     tapkvm_reach::tunnel_url(&h).map(|_| h.trim().to_ascii_lowercase())
+}
+
+/// May administrators' apps open the admin page through the tunnel (D185)?
+pub fn admin_page(app: &App) -> bool {
+    enabled(app) && app.setting_bool(KEY_ADMIN_PAGE, false)
 }
 
 /// A pairing link (QR code) for the apps. While remote access is on it also names the
@@ -106,7 +113,7 @@ pub async fn serve_in(app: Arc<App>, dir: PathBuf) {
 
 /// The listener's routes: `/e2e` and nothing else.
 pub fn relay(app: Arc<App>) -> Router {
-    let inner = apps_only(crate::api::router(app.clone()));
+    let inner = apps_only(app.clone(), crate::api::router(app.clone()));
     Router::new().route(E2E_PATH, get(upgrade)).with_state((app, inner))
 }
 
@@ -133,22 +140,30 @@ pub async fn as_tunnelled<F: std::future::Future>(f: F) -> F::Output {
 /// sign-in and pairing, the stream, and the viewer's update check and download.
 pub fn app_route(method: &Method, path: &str) -> bool {
     match (method.as_str(), path) {
-        ("GET", "/api/info" | "/api/stream" | "/api/client/update") | ("POST", "/api/login" | "/api/pair") => true,
+        ("GET", "/api/info" | "/api/stream" | "/api/client/update" | "/api/admin-page")
+        | ("POST", "/api/login" | "/api/pair" | "/api/admin-page/open" | "/api/admin-page/remote") => true,
         ("GET", p) => p.strip_prefix("/api/client/download/").is_some_and(|k| !k.is_empty() && !k.contains('/')),
         _ => false,
     }
 }
 
-/// Only the apps' routes: everything else answers 404, as an unknown path would.
+/// Only the apps' routes: everything else answers 404, as an unknown path would. The
+/// one exception (D185): a request with the session of a page that was opened through
+/// the tunnel, while the switch is on, reaches the admin page and its API.
 /// A request without the tunnel's mark is refused the same way (fail closed).
-fn apps_only(r: Router) -> Router {
-    r.layer(axum::middleware::from_fn(|mut req: axum::extract::Request, next: axum::middleware::Next| async move {
-        if req.extensions().get::<Tunnelled>().is_none() || !app_route(req.method(), req.uri().path()) {
-            return StatusCode::NOT_FOUND.into_response();
+fn apps_only(app: Arc<App>, r: Router) -> Router {
+    r.layer(axum::middleware::from_fn(move |mut req: axum::extract::Request, next: axum::middleware::Next| {
+        let page = admin_page(&app) && crate::api::cookie_token(req.headers()).is_some_and(|t| app.sessions.remote_page(&t));
+        async move {
+            if req.extensions().get::<Tunnelled>().is_none() || !(page || app_route(req.method(), req.uri().path())) {
+                return StatusCode::NOT_FOUND.into_response();
+            }
+            // A sign-in made on the private network never comes through the tunnel.
+            if !page {
+                req.headers_mut().remove(header::COOKIE);
+            }
+            TUNNELLED.scope((), next.run(req)).await
         }
-        // The admin page's sign-in never comes through the tunnel.
-        req.headers_mut().remove(header::COOKIE);
-        TUNNELLED.scope((), next.run(req)).await
     }))
 }
 

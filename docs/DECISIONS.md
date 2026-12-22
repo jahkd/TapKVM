@@ -2898,3 +2898,17 @@ The announced fingerprint only hides a box in a list. Nothing is trusted because
 | The checks that only CI had | find a fault on GitHub; **run them before the tag** | The list is in docs/RELEASING.md, "Before you tag" | A tag that fails costs a full build |
 
 Test: `scripts/lib/test-ci.sh` (e2).
+
+## D185 — The admin page over the internet, from the apps
+
+**Decided (2026-12-23). Selected by: user** (a switch for the whole box, the page in the Android app, a one-time link, the check of Elevate when away, all functions) **and agent** (how). It changes D174: the tunnel serves the admin page to this one kind of session.
+
+| Question | Options | Chosen | Why |
+|---|---|---|---|
+| How the page gets out | the page on the Cloudflare address; **the encrypted channel of the apps** | A proxy on 127.0.0.1 in the app, with the certificate of the box pinned | Cloudflare could read a page on its own address, with the password in it |
+| Who may open it | each web sign-in; **an app where an administrator is signed in** | `POST /api/admin-page/open` with the sign-in of the app | A leaked password alone opens nothing from the internet: a signed-in app is necessary too |
+| The check when away | none; an authenticator only; **the check of Elevate** | The authenticator code, or the password of an account without an authenticator | One rule for both. `auth.require_totp` makes the authenticator necessary |
+| What the browser holds | the session of the box; **a cookie for the local port** | The session of the box stays in the proxy | Another program on the device cannot take it |
+| When it ends | with its own time limit; **with the app too** | The switch, a removed device, a sign-out of the app, a new password and the idle limit all end it | An administrator can stop a lost phone from one place |
+
+A page that was opened at home does not work through the tunnel: it was opened without the check. The switch is off by default. Tests: `tests/tunnel.rs` (D185), `page_tests.rs`.

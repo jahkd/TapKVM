@@ -213,7 +213,7 @@ pub(crate) fn verify_second_factor(
 const TUNNEL_WEB: &str = "the admin page is only on the box's own network. Through remote access, only the TapKVM apps sign in";
 
 /// D175: wrong sign-ins through the tunnel, from all addresses together, are used up.
-fn tunnel_busy() -> ApiErr {
+pub(crate) fn tunnel_busy() -> ApiErr {
     ApiErr(
         StatusCode::TOO_MANY_REQUESTS,
         "too many failed attempts through remote access. Try again in 10 minutes, or on the box's own network".into(),
