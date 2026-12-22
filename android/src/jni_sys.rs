@@ -6,7 +6,7 @@
 
 use crate::engine::Engine;
 use crate::store::Sealer;
-use crate::{live, pairing, scan, window::Window};
+use crate::{admin_page, live, pairing, scan, window::Window};
 use jni::objects::{Global, JByteArray, JIntArray, JObject, JString, JValue};
 use jni::sys::{jboolean, jfloat, jint};
 use jni::{EnvUnowned, JavaVM};
@@ -268,6 +268,33 @@ export!(Java_org_tapkvm_android_Engine_keyframe, |_env| -> () {
 export!(Java_org_tapkvm_android_Engine_diagnostics, |env| -> JString<'l> {
     let s = with(|e| e.diagnostics());
     out(env, s)
+});
+
+// The box's admin page (D185). Network, but for close: call them off the main thread.
+
+export!(Java_org_tapkvm_android_Engine_adminPage, |env, address: JString<'l>| -> JString<'l> {
+    let a = text(env, &address)?;
+    out(env, admin_page::status(with(|e| e.saved(&a))))
+});
+
+export!(Java_org_tapkvm_android_Engine_adminPageRemote, |env,
+                                                         address: JString<'l>,
+                                                         on: jboolean,
+                                                         kind: JString<'l>,
+                                                         answer: JString<'l>|
+ -> JString<'l> {
+    let (a, k, t) = (text(env, &address)?, text(env, &kind)?, text(env, &answer)?);
+    out(env, admin_page::set_remote(with(|e| e.saved(&a)), on, &k, &t))
+});
+
+export!(Java_org_tapkvm_android_Engine_adminPageOpen, |env, address: JString<'l>, kind: JString<'l>, answer: JString<'l>| -> JString<'l> {
+    let (a, k, t) = (text(env, &address)?, text(env, &kind)?, text(env, &answer)?);
+    out(env, admin_page::open(with(|e| e.saved(&a)), &k, &t))
+});
+
+export!(Java_org_tapkvm_android_Engine_adminPageClose, |_env| -> () {
+    admin_page::close();
+    Ok(())
 });
 
 // The app's own update (D171). Network: call them off the main thread.

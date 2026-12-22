@@ -13,8 +13,8 @@ grant a permission they do not hold or act on an account with more permissions (
 |---|---|---|---|---|---|
 | GET | `/api/access-review` | audit.view | yes | users.view | `access_review` |
 | GET | `/api/admin-page` | any signed-in session |  | security.manage | `admin_page_get` |
+| POST | `/api/admin-page` | security.manage | yes |  | `admin_page_set` |
 | POST | `/api/admin-page/open` | any signed-in session |  |  | `admin_page_open` |
-| POST | `/api/admin-page/remote` | security.manage | yes |  | `admin_page_set` |
 | GET | `/api/alerts` | settings.view |  |  | `alerts_get` |
 | POST | `/api/alerts` | settings.manage | yes |  | `alerts_set` |
 | POST | `/api/alerts/test` | settings.manage |  |  | `alerts_test` |

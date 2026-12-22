@@ -21,7 +21,7 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- An update of TapKVM by TapKVM itself, without Android's question each time. -->
     <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
-    <application android:icon="@mipmap/ic_launcher" android:label="@string/app_name" android:theme="@style/TapKVM" android:allowBackup="false" android:dataExtractionRules="@xml/no_backup">
+    <application android:icon="@mipmap/ic_launcher" android:label="@string/app_name" android:theme="@style/TapKVM" android:allowBackup="false" android:dataExtractionRules="@xml/no_backup" android:networkSecurityConfig="@xml/network">
         <!-- Rotation, size and theme changes are handled in the app (no restart), so the
              stream keeps running. The screens move above the keyboard by its insets. -->
         <!-- singleTask: a link opened from another app reaches the running app (onNewIntent). -->

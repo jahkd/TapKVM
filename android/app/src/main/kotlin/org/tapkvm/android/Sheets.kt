@@ -95,6 +95,7 @@ fun SheetHost(m: AppModel, scanner: @Composable () -> Unit) {
                 is Sheet.Edit -> Edit(m, s)
                 is Sheet.Remove -> Remove(m, s)
                 Sheet.Add -> Add(m)
+                is Sheet.PageConfirm -> PageConfirm(m, s)
                 Sheet.Scan -> scanner()
                 Sheet.More -> More(m)
                 Sheet.Keys -> Keys(m)
@@ -213,6 +214,37 @@ private fun SignIn(m: AppModel, s: Sheet.SignIn) {
             Text(if (s.busy) "Signing in…" else "Sign in")
         }
         OutlinedButton(onClick = m::closeSheet) { Text("Later") }
+        if (s.busy) CircularProgressIndicator(Modifier.size(24.dp))
+    }
+}
+
+/** The box's check before its admin page opens from the internet, or the switch changes (D185). */
+@Composable
+private fun PageConfirm(m: AppModel, s: Sheet.PageConfirm) {
+    val answer = rememberTextFieldState()
+    Title(
+        when (s.ask) {
+            PageAsk.Open -> "Open the admin page of ${s.name}"
+            PageAsk.TurnOn -> "Turn on the admin page over the internet"
+            PageAsk.TurnOff -> "Turn off the admin page over the internet"
+        },
+    )
+    if (s.ask == PageAsk.TurnOn) {
+        Small("Administrators can then open the full admin page from the internet with their signed-in TapKVM apps, also the terminal and the files. Use an authenticator on each administrator account.")
+    }
+    Small(if (s.code) "Enter the 6-digit code from your authenticator app." else "Enter your TapKVM password for this box.")
+    SecretField(answer, if (s.code) "Authenticator code" else "Password", !s.code, "page-answer")
+    s.error?.let { Small(it, error = true) }
+    Buttons {
+        Button(
+            onClick = {
+                m.confirmPage(answer.text.toString())
+                answer.clearText()
+            },
+            enabled = !s.busy && answer.text.isNotBlank(),
+            modifier = Modifier.testTag("page-continue"),
+        ) { Text("Continue") }
+        OutlinedButton(onClick = m::closeSheet) { Text("Cancel") }
         if (s.busy) CircularProgressIndicator(Modifier.size(24.dp))
     }
 }

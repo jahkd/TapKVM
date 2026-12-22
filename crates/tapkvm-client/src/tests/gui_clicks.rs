@@ -52,11 +52,13 @@ struct Win {
     ctx: egui::Context,
     t: f64,
     close: bool,
+    /// What every frame asked for so far.
+    log: String,
 }
 
 impl Win {
     fn new() -> Self {
-        Win { ctx: egui::Context::default(), t: 0.0, close: false }
+        Win { ctx: egui::Context::default(), t: 0.0, close: false, log: String::new() }
     }
 
     /// With the app's own colours in `theme` (as the window gets them).
@@ -90,6 +92,7 @@ impl Win {
             out.platform_output.commands
         );
         out.textures_delta.clear();
+        self.log += &asked;
         Painted { texts, asked, fills, marks }
     }
 
@@ -391,8 +394,6 @@ fn the_sound_and_help_menus_on_the_picture() {
     a.shared.lock().unwrap().audio = Some(AudioState::Active);
     a.current.as_mut().unwrap().profile.audio = false;
     assert!(w.peek(&mut a, "Sound", &[]).has("Sound is off for this server (Server settings)"));
-    let p = w.menu(&mut a, "Help", &["Open the box's admin page"]);
-    assert!(p.asked.contains("https://10.0.0.5:443/"), "{}", p.asked);
     w.menu(&mut a, "Help", &["Check for a newer version"]);
     assert!(a.update_asked, "the answer of the check is shown");
 }
@@ -1285,19 +1286,131 @@ fn accepting_a_changed_certificate_before_signing_in_again_goes_to_the_sign_in()
     assert_eq!(ClientConfig::load().unwrap().servers[0].fingerprint, "ef".repeat(32), "saved");
 }
 
-/// 1.2.0 audit: through the tunnel the admin page (on the box's own network) can't
-/// be opened; the menu says so instead of opening a page that never loads.
-#[test]
-fn the_admin_page_is_not_offered_through_the_tunnel() {
+/// The app connected to a stand-in box that answers the admin page's calls (D185).
+fn at_a_box(
+    h: impl Fn(&crate::fake_server::Req) -> crate::fake_server::Reply + Send + Sync + 'static,
+) -> (TapKvmApp, crate::fake_server::Server) {
+    let s = crate::fake_server::Server::start(h);
     let (mut a, _rx) = playing(true);
+    let c = a.current.as_mut().unwrap();
+    c.address = s.addr.clone();
+    c.fingerprint = crate::fake_server::Cert::shared().fingerprint();
+    (a, s)
+}
+
+/// Draw until `cond`, for answers that come from the box.
+#[track_caller]
+fn until(w: &mut Win, a: &mut TapKvmApp, what: &str, cond: impl Fn(&TapKvmApp, &Painted) -> bool) -> Painted {
+    let end = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < end {
+        let p = w.frame(a, vec![]);
+        if cond(a, &p) {
+            return p;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    panic!("timed out waiting for {what}:\n{}", w.frame(a, vec![]).all())
+}
+
+/// D185: the admin page opens in the browser through this program, not at the box's
+/// address. From away the box wants the check first; a wrong code is said and asked again.
+#[test]
+fn the_admin_page_opens_through_this_program_after_the_check() {
+    use crate::fake_server::Reply;
+    let (mut a, s) = at_a_box(|r| {
+        assert!(r.is("POST", "/api/admin-page/open"), "{}", r.path);
+        assert_eq!(r.header("authorization"), Some("Bearer t"));
+        match r.json()["code"].as_str() {
+            None => Reply::json(401, serde_json::json!({ "error": "code", "code": "confirm_required", "totp": true })),
+            Some("123456") => Reply::json(200, serde_json::json!({ "session": "s", "ttl": 60 })),
+            Some(_) => Reply::json(401, serde_json::json!({ "error": "That code is wrong." })),
+        }
+    });
     let mut w = Win::new();
+    w.menu(&mut a, "Help", &["Open the box's admin page"]);
+    until(&mut w, &mut a, "the question", |_, p| p.has("6-digit code"));
+    w.frames(&mut a, 2);
+    w.type_text(&mut a, "111111");
+    w.click(&mut a, "Continue");
+    until(&mut w, &mut a, "the refusal", |_, p| p.has("That code is wrong."));
+    w.frames(&mut a, 2);
+    w.type_text(&mut a, "123456");
+    w.click(&mut a, "Continue");
+    until(&mut w, &mut a, "the page", |a, _| a.admin_page.is_some());
+    w.frame(&mut a, vec![]);
+    assert!(w.log.contains("http://127.0.0.1:") && !w.log.contains(&s.addr), "{}", w.log);
+    assert!(a.dialog.is_none());
+}
+
+/// Cancel in the check: an answer that comes later opens nothing.
+#[test]
+fn a_cancelled_check_opens_no_page() {
+    let (mut a, _rx) = playing(true);
+    let host = a.current.as_ref().unwrap().host_port();
+    let failed = || Err(tapkvm_reach::page::PageError::Wrong { totp: true, why: "late".into() });
+    a.admin_page_answer(host.clone(), admin_page::PageAsk::Open, true, failed());
+    assert!(a.dialog.is_none() && a.admin_page.is_none());
+    // An answer of another box is not for this one.
+    let ask = Err(tapkvm_reach::page::PageError::Confirm { totp: true });
+    a.admin_page_answer("192.0.2.9:443".into(), admin_page::PageAsk::Open, false, ask);
+    assert!(a.dialog.is_none());
+}
+
+/// D185: the switch shows what the box says, and an administrator changes it.
+#[test]
+fn the_switch_for_the_admin_page_over_the_internet() {
+    use crate::fake_server::Reply;
+    let (mut a, s) = at_a_box(|r| {
+        if r.is("GET", "/api/admin-page") {
+            return Reply::json(200, serde_json::json!({ "remote": false, "tunnel": true, "can_open": true, "can_change": true }));
+        }
+        assert!(r.is("POST", "/api/admin-page") && r.json()["on"] == true);
+        match r.json()["password"].as_str() {
+            Some("secret 1") => Reply::json(200, serde_json::json!({ "remote": true })),
+            _ => Reply::json(401, serde_json::json!({ "error": "password", "code": "confirm_required", "totp": false })),
+        }
+    });
+    let mut w = Win::new();
+    w.menu(&mut a, "Help", &["Admin page over the internet…"]);
+    until(&mut w, &mut a, "the state", |_, p| p.has("Turn on"));
+    w.click(&mut a, "Turn on");
+    until(&mut w, &mut a, "the question", |_, p| p.has("Enter your TapKVM password."));
+    w.frames(&mut a, 2);
+    let p = w.type_text(&mut a, "secret 1");
+    assert!(!p.has("secret 1"), "the password does not show");
+    w.click(&mut a, "Continue");
+    until(&mut w, &mut a, "the change", |a, _| a.toast.as_ref().is_some_and(|(t, _)| t.contains("is on")));
+    assert_eq!(s.requests().len(), 3);
+}
+
+/// Who cannot change the switch sees why, and gets no button.
+#[test]
+fn the_switch_has_a_button_only_for_an_administrator() {
+    use tapkvm_reach::page::PageStatus;
+    let words = |tunnel, remote, can_change| admin_page::remote_words(&PageStatus { tunnel, remote, can_change, can_open: true });
+    assert_eq!(words(true, true, true).1, Some(("Turn off", false)));
+    assert_eq!(words(true, false, true).1, Some(("Turn on", true)));
+    assert!(words(true, true, false).1.is_none() && words(true, false, false).0.contains("Only an administrator"));
+    assert!(words(false, false, true).1.is_none() && words(false, false, true).0.contains("Remote access"));
+}
+
+/// A box before 1.3.0 does not know the call: at home its own page opens, as before.
+#[test]
+fn an_older_boxs_admin_page_opens_at_its_address() {
+    let (mut a, s) = at_a_box(|_| crate::fake_server::Reply::json(404, serde_json::json!({})));
+    let mut w = Win::new();
+    w.menu(&mut a, "Help", &["Open the box's admin page"]);
+    let want = format!("https://{}/", s.addr);
+    let end = Instant::now() + Duration::from_secs(10);
+    while !w.log.contains(&want) {
+        assert!(Instant::now() < end, "the page did not open: {}", w.log);
+        w.frame(&mut a, vec![]);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    // Through the tunnel that address does not answer: said instead.
     a.shared.lock().unwrap().conn.tunnel = true;
-    assert!(w.peek(&mut a, "Help", &[]).has("The admin page opens on the box's own network only."));
-    let p = w.menu(&mut a, "Help", &["Open the box's admin page"]);
-    assert!(!p.asked.contains("https://"), "nothing opened: {}", p.asked);
-    // A shortcut or the toolbar: said, nothing opened.
-    a.perform_now(Action::AdminPage, &egui::Context::default());
-    assert!(a.toast.as_ref().is_some_and(|(t, _)| t == "The admin page opens on the box's own network only."));
+    w.menu(&mut a, "Help", &["Open the box's admin page"]);
+    until(&mut w, &mut a, "the reason", |a, _| a.toast.as_ref().is_some_and(|(t, _)| t.contains("too old")));
 }
 
 /// 1.2.0 audit: a saved internet address could not be removed (an empty field

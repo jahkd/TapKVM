@@ -1240,6 +1240,24 @@ function tunnelForm(r) {
     : { show: true, button: "Turn on", token: "The tunnel's token from Cloudflare" };
 }
 
+// D185: the switch for the admin page over the internet. No switch while remote
+// access is off: the page has no way in from the internet then.
+function pageSwitch(r, tunnelOn, mayChange) {
+  if (!tunnelOn || !r) return { show: false, button: "", text: "" };
+  return {
+    show: true,
+    button: mayChange ? (r.remote ? "Turn off" : "Turn on") : "",
+    text: r.remote
+      ? "On. Administrators can open this admin page from the internet with their signed-in TapKVM apps."
+      : "Off. This admin page opens only on the local network.",
+  };
+}
+
+// D185: this page came through a TapKVM app, which holds the sign-in.
+function fromApp(cookies) {
+  return /(?:^|;\s*)tapkvm_from_app=1(?:;|$)/.test(cookies || "");
+}
+
 // D161: the bell. The count on the button: empty at none, "99+" past 99.
 function bellCount(n) {
   return n > 0 ? (n > 99 ? "99+" : String(n)) : "";

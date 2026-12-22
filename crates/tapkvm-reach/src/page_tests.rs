@@ -227,3 +227,77 @@ async fn an_open_websocket_ends_with_the_page() {
     let end = tokio::time::timeout(Duration::from_secs(3), s.read(&mut b)).await;
     assert!(matches!(end, Ok(Ok(0) | Err(_))), "still open: {end:?}");
 }
+
+/// A box that answers each request with the next of `answers` (status, JSON).
+async fn a_box_that_says(c: &testkit::Cert, answers: Vec<(u16, &'static str)>) -> (PageApi, Seen) {
+    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let at = l.local_addr().unwrap().to_string();
+    let (acc, seen) = (testkit::acceptor(c), Seen::default());
+    let s2 = seen.clone();
+    tokio::spawn(async move {
+        for (st, body) in answers {
+            let (s, _) = l.accept().await.unwrap();
+            let mut t = acc.accept(s).await.unwrap();
+            let mut b = vec![0u8; 4096];
+            let mut got = Vec::new();
+            loop {
+                let n = t.read(&mut b).await.unwrap();
+                got.extend_from_slice(&b[..n]);
+                let s = String::from_utf8_lossy(&got).to_string();
+                let Some((head, rest)) = s.split_once("\r\n\r\n") else { continue };
+                let want =
+                    head.to_lowercase().split("content-length: ").nth(1).and_then(|x| x.lines().next()?.parse().ok()).unwrap_or(0usize);
+                if rest.len() >= want {
+                    break;
+                }
+            }
+            s2.lock().unwrap().push(String::from_utf8(got).unwrap());
+            let _ = t.write_all(format!("HTTP/1.1 {st} X\r\nContent-Length: {}\r\n\r\n{body}", body.len()).as_bytes()).await;
+        }
+    });
+    crate::route::register(&at, None, testkit::pinned(&c.fp));
+    (PageApi { target: at, pinned: testkit::pinned(&c.fp), token: "app-token".into() }, seen)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_app_asks_changes_the_switch_and_opens() {
+    let c = testkit::cert();
+    let (api, seen) = a_box_that_says(
+        &c,
+        vec![
+            (200, r#"{"remote":false,"tunnel":true,"can_open":true,"can_change":true,"totp_enabled":true}"#),
+            (401, r#"{"error":"enter the code","code":"confirm_required","totp":true}"#),
+            (401, r#"{"error":"wrong code"}"#),
+            (200, r#"{"remote":true}"#),
+            (200, r#"{"session":"s1","ttl":60}"#),
+        ],
+    )
+    .await;
+    assert_eq!(api.status().await.unwrap(), PageStatus { remote: false, tunnel: true, can_open: true, can_change: true });
+    assert_eq!(api.set_remote(true, &Confirm::default()).await, Err(PageError::Confirm { totp: true }));
+    let wrong = api.set_remote(true, &Confirm::typed(true, "111111")).await;
+    assert_eq!(wrong, Err(PageError::Wrong { totp: true, why: "wrong code".into() }));
+    assert_eq!(api.set_remote(true, &Confirm::typed(true, "123456")).await, Ok(true));
+    let p = api.open(&Confirm::default()).await.unwrap();
+    assert!(p.link().starts_with("http://127.0.0.1:"));
+    let seen = seen.lock().unwrap();
+    assert!(seen.iter().all(|r| r.to_lowercase().contains("authorization: bearer app-token")));
+    assert!(seen[3].contains(r#""code":"123456""#) && seen[3].contains(r#""on":true"#), "{}", seen[3]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_calls_fail_with_a_reason() {
+    let c = testkit::cert();
+    let (api, _) =
+        a_box_that_says(&c, vec![(404, "{}"), (403, r#"{"error":"the switch is off"}"#), (401, r#"{"error":"signed out"}"#)]).await;
+    assert!(api.status().await == Err(PageError::TooOld));
+    assert!(matches!(api.open(&Confirm::default()).await, Err(PageError::Failed(w)) if w == "the switch is off"));
+    // Nothing was typed: this is the app's own sign-in, not a wrong code.
+    assert!(matches!(api.open(&Confirm::default()).await, Err(PageError::Failed(w)) if w == "signed out"));
+    // Another certificate: nothing is sent, the token neither.
+    let other = testkit::cert();
+    let (mut api, seen) = a_box_that_says(&other, vec![(200, "{}")]).await;
+    api.pinned = testkit::pinned(&c.fp);
+    assert!(api.status().await.is_err());
+    assert!(seen.lock().unwrap().is_empty());
+}

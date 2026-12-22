@@ -218,7 +218,8 @@ class TapKvmActivity : ComponentActivity() {
         when (val s = m.screen) {
             Screen.Boxes -> BoxesScreen(m, snack)
             is Screen.Viewer -> ViewerScreen(m, s, Engine::surface, snack)
-            Screen.Settings -> SettingsScreen(m, version)
+            Screen.Settings -> SettingsScreen(m, version, snack)
+            is Screen.AdminPage -> AdminPageScreen(m, s, snack)
         }
         SheetHost(m) { ScannerSheet(m) }
     }

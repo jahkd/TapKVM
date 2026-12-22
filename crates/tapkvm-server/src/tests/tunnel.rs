@@ -527,7 +527,7 @@ async fn a_viewer_cannot_open_the_admin_page_from_the_app() {
     lan.bearer = Some(token.clone());
     assert_eq!(lan.post("/api/admin-page/open", serde_json::json!({ "password": pw })).await.status, StatusCode::FORBIDDEN);
     let set = serde_json::json!({ "on": false, "password": pw });
-    assert_eq!(lan.post("/api/admin-page/remote", set).await.status, StatusCode::FORBIDDEN);
+    assert_eq!(lan.post("/api/admin-page", set).await.status, StatusCode::FORBIDDEN);
     let body = format!(r#"{{"password":"{pw}"}}"#);
     let (st, b) = through(addr, AWAY, &fp, &post_json("/api/admin-page/open", &body, &bearer_line(&token))).await.unwrap();
     assert_eq!(st, 403, "{b}");
@@ -547,9 +547,9 @@ async fn an_open_page_ends_with_the_switch_the_device_and_the_password() {
     let page = open_away(&fp, addr, &token).await;
     assert!(alive(page.clone()).await);
     let set = |on: bool| serde_json::json!({ "on": on, "password": crate::tests::ADMIN_PW.as_str() });
-    assert_eq!(lan.post("/api/admin-page/remote", set(false)).await.status, StatusCode::OK);
+    assert_eq!(lan.post("/api/admin-page", set(false)).await.status, StatusCode::OK);
     assert!(!alive(page.clone()).await);
-    assert_eq!(lan.post("/api/admin-page/remote", set(true)).await.status, StatusCode::OK);
+    assert_eq!(lan.post("/api/admin-page", set(true)).await.status, StatusCode::OK);
     assert!(!alive(page).await, "on again does not bring an ended page back");
 
     let page = open_away(&fp, addr, &token).await;
@@ -571,10 +571,10 @@ async fn the_switch_needs_the_code_or_password() {
     app.db.set_setting(KEY_ADMIN_PAGE, "0").unwrap();
     let mut lan = crate::tests::Http::new(&app);
     lan.bearer = Some(token);
-    assert_eq!(lan.post("/api/admin-page/remote", serde_json::json!({ "on": true })).await.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(lan.post("/api/admin-page", serde_json::json!({ "on": true })).await.status, StatusCode::UNAUTHORIZED);
     assert!(!admin_page(&app));
     let set = serde_json::json!({ "on": true, "password": crate::tests::ADMIN_PW.as_str() });
-    assert_eq!(lan.post("/api/admin-page/remote", set).await.status, StatusCode::OK);
+    assert_eq!(lan.post("/api/admin-page", set).await.status, StatusCode::OK);
     assert!(admin_page(&app));
     let g = lan.get("/api/admin-page").await;
     assert_eq!((g.json["remote"].as_bool(), g.json["can_change"].as_bool()), (Some(true), Some(true)), "{}", g.json);
@@ -598,4 +598,117 @@ async fn guessing_at_the_admin_page_uses_the_tunnels_budget() {
     let body = format!(r#"{{"password":"{}"}}"#, crate::tests::ADMIN_PW.as_str());
     let (st, _) = through(addr, AWAY, &fp, &post_json("/api/admin-page/open", &body, &bearer_line(&token))).await.unwrap();
     assert_eq!(st, 429);
+}
+
+/// One request to the page's port on the app's device, as the browser sends it: the
+/// status, the head and the body.
+async fn browser(at: SocketAddr, method: &str, path: &str, extra: &str, body: &[u8]) -> (u16, String, String) {
+    let mut s = tokio::net::TcpStream::connect(at).await.unwrap();
+    let head = format!(
+        "{method} {path} HTTP/1.1\r\nHost: {at}\r\nOrigin: http://{at}\r\nContent-Length: {}\r\n{extra}Connection: close\r\n\r\n",
+        body.len()
+    );
+    s.write_all(head.as_bytes()).await.unwrap();
+    // The server can answer before it has read everything.
+    let _ = s.write_all(body).await;
+    let mut out = Vec::new();
+    let _ = s.read_to_end(&mut out).await;
+    let out = String::from_utf8_lossy(&out).to_string();
+    let (head, body) = out.split_once("\r\n\r\n").unwrap_or((&out, ""));
+    (head.split(' ').nth(1).and_then(|c| c.parse().ok()).unwrap_or(0), head.to_string(), body.to_string())
+}
+
+/// The whole way of D185: the app's calls and its local proxy, the tunnel, this server.
+/// The link opens the page once; after Elevate a setting changes, a large request arrives whole
+/// and the preview's WebSocket works; the switch ends all of it.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_admin_page_works_from_the_app_through_the_tunnel() {
+    use tapkvm_reach::{page, route};
+    let fp = active_tls();
+    let (app, _rx) = test_app();
+    app.db.set_setting(KEY_ENABLED, "1").unwrap();
+    let token = app_token(&app, "admin", crate::tests::ADMIN_PW.as_str(), "Phone").await;
+    // cloudflared's part: it adds the client's address.
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let edge = format!("ws://{}{E2E_PATH}", l.local_addr().unwrap());
+    let r = relay(app.clone()).layer(axum::middleware::map_request(|mut r: axum::extract::Request| async move {
+        r.headers_mut().insert("cf-connecting-ip", "203.0.113.7".parse().unwrap());
+        r
+    }));
+    tokio::spawn(async move { axum::serve(l, r).await });
+    // The private address does not answer: the app is away.
+    let gone = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().to_string();
+    let cfg = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(Pin(fp)))
+        .with_no_client_auth();
+    let pinned = Arc::new(cfg);
+    route::register_local_tunnel(&gone, &edge, pinned.clone());
+    let api = page::PageApi { target: gone, pinned, token };
+    let pw = page::Confirm::typed(false, crate::tests::ADMIN_PW.as_str());
+    let none = page::Confirm::default();
+
+    let s = api.status().await.unwrap();
+    assert!(!s.remote && s.tunnel && s.can_open && s.can_change);
+    assert!(matches!(api.open(&pw).await, Err(page::PageError::Failed(w)) if w.contains("is off")));
+    assert_eq!(api.set_remote(true, &none).await, Err(page::PageError::Confirm { totp: false }));
+    assert_eq!(api.set_remote(true, &pw).await, Ok(true));
+    assert!(matches!(api.open(&none).await, Err(page::PageError::Confirm { totp: false })));
+    assert!(matches!(api.open(&page::Confirm::typed(false, "wrong")).await, Err(page::PageError::Wrong { totp: false, .. })));
+    let p = api.open(&pw).await.map_err(|e| format!("{e:?}")).unwrap();
+    let at = p.addr();
+    let path = p.link().split_once(&at.to_string()).unwrap().1.to_string();
+
+    let (st, head, _) = browser(at, "GET", &path, "", b"").await;
+    assert_eq!(st, 303, "{head}");
+    assert!(!head.contains("tapkvm_session"), "the browser never sees the box's session");
+    let cookie = head.lines().find_map(|l| l.strip_prefix("set-cookie: tapkvm_page_")).unwrap().split(';').next().unwrap();
+    let me = format!("Cookie: tapkvm_page_{cookie}\r\n");
+    assert_eq!(browser(at, "GET", &path, "", b"").await.0, 403, "the link works once");
+    let (st, _, html) = browser(at, "GET", "/", &me, b"").await;
+    assert!(st == 200 && html.contains("rt-page-set"), "the page");
+    let (st, _, b) = browser(at, "GET", "/api/session", &me, b"").await;
+    assert_eq!(st, 200, "{b}");
+    let csrf = serde_json::from_str::<serde_json::Value>(&b).unwrap()["csrf"].as_str().unwrap().to_string();
+    let json = format!("{me}Content-Type: application/json\r\nX-CSRF-Token: {csrf}\r\n");
+
+    // A serious change needs Elevate here too, then it works.
+    let set = br#"{"on":true}"#;
+    assert_ne!(browser(at, "POST", "/api/admin-page", &json, set).await.0, 200, "not without Elevate");
+    let up = format!(r#"{{"password":"{}"}}"#, crate::tests::ADMIN_PW.as_str());
+    let (st, _, b) = browser(at, "POST", "/api/elevate", &json, up.as_bytes()).await;
+    assert_eq!(st, 200, "{b}");
+    let (st, _, b) = browser(at, "POST", "/api/admin-page", &json, set).await;
+    assert_eq!(st, 200, "{b}");
+
+    // A large request arrives whole: its last field is the one that counts.
+    let big = format!(r#"{{"pad":"{}","code":"","password":"{}"}}"#, "x".repeat(1_500_000), crate::tests::ADMIN_PW.as_str());
+    let (st, _, b) = browser(at, "POST", "/api/elevate", &json, big.as_bytes()).await;
+    assert_eq!(st, 200, "{b}");
+
+    // The preview's stream: a WebSocket through the proxy and the tunnel.
+    let mut r = format!("ws://{at}/api/stream").into_client_request().unwrap();
+    r.headers_mut().insert("origin", format!("http://{at}").parse().unwrap());
+    r.headers_mut().insert("cookie", format!("tapkvm_page_{cookie}").parse().unwrap());
+    let (mut ws, _) = tokio_tungstenite::connect_async(r).await.unwrap();
+    let first = ws.next().await.unwrap().unwrap();
+    assert!(first.to_text().unwrap().contains("server_version"), "{first:?}");
+
+    // Each action through the tunnel says so in the audit log.
+    let rows = app.db.audit_list(30, None, "").unwrap();
+    for a in ["admin_page.open", "admin_page.remote_on", "elevate"] {
+        assert!(rows.iter().any(|r| r.action == a && r.target.ends_with(crate::tunnel::AUDIT_MARK)), "{a}");
+    }
+    assert_eq!(api.set_remote(false, &pw).await, Ok(false));
+    assert_ne!(browser(at, "GET", "/api/session", &me, b"").await.0, 200, "the switch ends the page");
+    let ended = async {
+        while let Some(Ok(m)) = ws.next().await {
+            if m.is_close() {
+                break;
+            }
+        }
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(10), ended).await.expect("and its stream");
 }

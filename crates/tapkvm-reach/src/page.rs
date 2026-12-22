@@ -29,14 +29,170 @@ pub const LINK_TTL: Duration = Duration::from_secs(60);
 const MAX_CONNECTIONS: usize = 24;
 /// Idle connections to the box that are kept for the next request.
 const KEEP: usize = 4;
+/// How long one call of [`PageApi`] may take, and its largest answer.
+const CALL_TIMEOUT: Duration = Duration::from_secs(30);
+const MAX_ANSWER: usize = 64 * 1024;
 /// How long the box may take to accept a connection.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 
 const REOPEN: &str = "This page was opened from the TapKVM app. Open it again from the app.";
 const MOVED: &str = "The box is now reached over the internet. Open the admin page again from the TapKVM app.";
 
+/// The answer to the check of Elevate: the authenticator code, or the password of an
+/// account without an authenticator. The box says which one it wants.
+#[derive(Clone, Default)]
+pub struct Confirm {
+    pub code: Option<String>,
+    pub password: Option<String>,
+}
+
+impl Confirm {
+    /// What the person typed, as the box asked for it.
+    pub fn typed(totp: bool, text: &str) -> Confirm {
+        let t = Some(text.to_string());
+        if totp { Confirm { code: t, password: None } } else { Confirm { code: None, password: t } }
+    }
+}
+
+/// What the app shows for a box.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PageStatus {
+    /// The switch: the admin page over the internet.
+    pub remote: bool,
+    /// The box has remote access through the tunnel.
+    pub tunnel: bool,
+    pub can_open: bool,
+    pub can_change: bool,
+}
+
+/// Why a call did not work.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PageError {
+    /// The box wants the check: a code (`totp`) or the password.
+    Confirm {
+        totp: bool,
+    },
+    /// The answer to the check was wrong: ask again and say why.
+    Wrong {
+        totp: bool,
+        why: String,
+    },
+    /// The box does not know these calls (before 1.3.0).
+    TooOld,
+    Failed(String),
+}
+
+/// The calls of an app to its box for the admin page (`target` as in [`PageProxy::start`],
+/// `token` is the app's sign-in).
+pub struct PageApi {
+    pub target: String,
+    pub pinned: Arc<rustls::ClientConfig>,
+    pub token: String,
+}
+
+impl PageApi {
+    pub async fn status(&self) -> Result<PageStatus, PageError> {
+        let (v, _) = self.call(Method::GET, "/api/admin-page", None).await?;
+        let b = |k: &str| v[k].as_bool().unwrap_or(false);
+        Ok(PageStatus { remote: b("remote"), tunnel: b("tunnel"), can_open: b("can_open"), can_change: b("can_change") })
+    }
+
+    /// Change the switch. Returns what it is now.
+    pub async fn set_remote(&self, on: bool, c: &Confirm) -> Result<bool, PageError> {
+        let body = serde_json::json!({ "on": on, "code": c.code, "password": c.password });
+        let (v, _) = self.call(Method::POST, "/api/admin-page", Some((body, c))).await?;
+        Ok(v["remote"].as_bool().unwrap_or(on))
+    }
+
+    /// Open the page: a proxy with a one-time link.
+    pub async fn open(&self, c: &Confirm) -> Result<PageProxy, PageError> {
+        let body = serde_json::json!({ "code": c.code, "password": c.password });
+        let (v, way) = self.call(Method::POST, "/api/admin-page/open", Some((body, c))).await?;
+        let session =
+            v["session"].as_str().filter(|s| !s.is_empty()).ok_or_else(|| PageError::Failed("The box gave no session.".into()))?;
+        let p = PageProxy::start(&self.target, self.pinned.clone(), session.to_string(), way).await;
+        p.map_err(|e| PageError::Failed(format!("The page could not start on this device: {e}")))
+    }
+
+    /// One call, on the way [`route`] picks. The way comes back too: a page session is
+    /// good for the way it was made on.
+    async fn call(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<(serde_json::Value, &Confirm)>,
+    ) -> Result<(serde_json::Value, Way), PageError> {
+        let (at, way) = route::address(&self.target).await;
+        let fail = |e: String| {
+            route::forget(&self.target);
+            PageError::Failed(format!("The box does not answer: {e}"))
+        };
+        let work = async {
+            let mut conn = dial(&at, &self.pinned).await.map_err(fail)?;
+            let (json, confirm) = body.map_or((None, None), |(v, c)| (Some(v), Some(c)));
+            let mut r = Request::builder()
+                .method(method)
+                .uri(path)
+                .header(header::HOST, &self.target)
+                .header(header::AUTHORIZATION, format!("Bearer {}", self.token));
+            if json.is_some() {
+                r = r.header(header::CONTENT_TYPE, "application/json");
+            }
+            let bytes = json.map_or_else(Bytes::new, |v| Bytes::from(v.to_string()));
+            let r = r.body(Full::new(bytes)).map_err(|e| PageError::Failed(e.to_string()))?;
+            let a = conn.send_request(r).await.map_err(|e| fail(e.to_string()))?;
+            let st = a.status();
+            let limited = http_body_util::Limited::new(a.into_body(), MAX_ANSWER);
+            let b = limited.collect().await.map_err(|e| fail(e.to_string()))?.to_bytes();
+            let v: serde_json::Value = serde_json::from_slice(&b).unwrap_or_default();
+            if st.is_success() { Ok((v, way)) } else { Err(refusal(st, &v, confirm)) }
+        };
+        tokio::time::timeout(CALL_TIMEOUT, work).await.map_err(|_| fail("no answer in time".into()))?
+    }
+}
+
+/// A refusal of the box as the app needs it.
+fn refusal(st: StatusCode, v: &serde_json::Value, sent: Option<&Confirm>) -> PageError {
+    let said = v["error"].as_str().map(str::to_string);
+    if v["code"] == "confirm_required" {
+        return PageError::Confirm { totp: v["totp"].as_bool().unwrap_or(true) };
+    }
+    if st == StatusCode::NOT_FOUND {
+        return PageError::TooOld;
+    }
+    let why = said.unwrap_or_else(|| format!("The box answered {}.", st.as_u16()));
+    match sent {
+        // The app's sign-in is good (a status call or a first call worked): the answer was wrong.
+        Some(c) if st == StatusCode::UNAUTHORIZED && (c.code.is_some() || c.password.is_some()) => {
+            PageError::Wrong { totp: c.code.is_some(), why }
+        }
+        _ => PageError::Failed(why),
+    }
+}
+
 type Body = BoxBody<Bytes, hyper::Error>;
 type Conn = SendRequest<Incoming>;
+
+/// A new connection to the box at `at`, with the pin checked.
+async fn dial<B>(at: &str, pinned: &Arc<rustls::ClientConfig>) -> Result<SendRequest<B>, String>
+where
+    B: hyper::body::Body + Send + 'static,
+    B::Data: Send,
+    B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
+{
+    let connect = async {
+        let s = tokio::net::TcpStream::connect(at).await.map_err(|e| e.to_string())?;
+        let _ = s.set_nodelay(true);
+        let name = rustls::pki_types::ServerName::try_from("tapkvm.local").map_err(|e| e.to_string())?;
+        let t = tokio_rustls::TlsConnector::from(pinned.clone()).connect(name, s).await.map_err(|e| e.to_string())?;
+        let (tx, c) = hyper::client::conn::http1::handshake(TokioIo::new(t)).await.map_err(|e| e.to_string())?;
+        tokio::spawn(async move {
+            let _ = c.with_upgrades().await;
+        });
+        Ok(tx)
+    };
+    tokio::time::timeout(CONNECT_TIMEOUT, connect).await.map_err(|_| "no answer in time".to_string())?
+}
 
 /// The one-time link's key.
 #[derive(Clone)]
@@ -182,7 +338,7 @@ impl Inner {
     }
 
     /// Does the request come from this page itself?
-    fn from_page(&self, r: &Request<Incoming>) -> bool {
+    fn is_from_page(&self, r: &Request<Incoming>) -> bool {
         let h = r.headers();
         let own = format!("http://{}", self.at);
         let origin = get(h, "origin");
@@ -201,7 +357,7 @@ impl Inner {
         if r.uri().path() == "/open" {
             return self.enter(&r).unwrap_or_else(refused);
         }
-        if !self.has_cookie(r.headers()) || !self.from_page(&r) || r.uri().path() == "/api/login" {
+        if !self.has_cookie(r.headers()) || !self.is_from_page(&r) || r.uri().path() == "/api/login" {
             return refused();
         }
         self.forward(r).await
@@ -220,6 +376,8 @@ impl Inner {
         a.headers_mut().insert(header::LOCATION, HeaderValue::from_static("/"));
         a.headers_mut().insert(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
         a.headers_mut().insert(header::SET_COOKIE, HeaderValue::from_str(&cookie).ok()?);
+        // For the page: with no session left it says "open it again from the app", not "sign in".
+        a.headers_mut().append(header::SET_COOKIE, HeaderValue::from_static("tapkvm_from_app=1; SameSite=Strict; Path=/"));
         Some(a)
     }
 
@@ -295,18 +453,7 @@ impl Inner {
                 return Ok(idle.swap_remove(i).1);
             }
         }
-        let connect = async {
-            let s = tokio::net::TcpStream::connect(at).await.map_err(|e| e.to_string())?;
-            let _ = s.set_nodelay(true);
-            let name = rustls::pki_types::ServerName::try_from("tapkvm.local").map_err(|e| e.to_string())?;
-            let t = tokio_rustls::TlsConnector::from(self.pinned.clone()).connect(name, s).await.map_err(|e| e.to_string())?;
-            let (tx, c) = hyper::client::conn::http1::handshake(TokioIo::new(t)).await.map_err(|e| e.to_string())?;
-            tokio::spawn(async move {
-                let _ = c.with_upgrades().await;
-            });
-            Ok(tx)
-        };
-        tokio::time::timeout(CONNECT_TIMEOUT, connect).await.map_err(|_| "no answer in time".to_string())?
+        dial(at, &self.pinned).await
     }
 }
 

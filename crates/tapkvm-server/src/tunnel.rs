@@ -9,10 +9,11 @@
 //! Cloudflare, which ends the outer HTTPS at its edge, carries only ciphertext; the
 //! apps pin the certificate as on the private network (`tapkvm-reach`).
 //!
-//! Inside, only the routes the apps use are served ([`app_route`], D174); the admin
-//! page and its API are for the private network. A tunnelled request carries no
-//! cookie (the admin page's sign-in), cannot make one (`/api/login` needs `device`)
-//! and is marked ([`Tunnelled`], [`tunnelled`]): the stream takes only app sign-ins
+//! Inside, only the routes the apps use are served ([`app_route`], D174). The admin
+//! page and its API are for the private network, with one exception (D185): while
+//! [`KEY_ADMIN_PAGE`] is on, the session of a page that an administrator's app opened
+//! through the tunnel. Each other cookie is removed, none can be made here
+//! (`/api/login` needs `device`), and a tunnelled request is marked ([`Tunnelled`], [`tunnelled`]): the stream takes only app sign-ins
 //! from it, and its audit entries say so ([`AUDIT_MARK`]). A tunnelled client never
 //! counts as local: its address is the one Cloudflare reports (`CF-Connecting-IP`,
 //! required, never a private one), so the unencrypted stream (D62) is refused and
@@ -141,7 +142,7 @@ pub async fn as_tunnelled<F: std::future::Future>(f: F) -> F::Output {
 pub fn app_route(method: &Method, path: &str) -> bool {
     match (method.as_str(), path) {
         ("GET", "/api/info" | "/api/stream" | "/api/client/update" | "/api/admin-page")
-        | ("POST", "/api/login" | "/api/pair" | "/api/admin-page/open" | "/api/admin-page/remote") => true,
+        | ("POST", "/api/login" | "/api/pair" | "/api/admin-page" | "/api/admin-page/open") => true,
         ("GET", p) => p.strip_prefix("/api/client/download/").is_some_and(|k| !k.is_empty() && !k.contains('/')),
         _ => false,
     }

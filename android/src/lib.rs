@@ -17,6 +17,9 @@ pub(crate) mod tls;
 #[path = "../../crates/tapkvm-client/src/kvm_keys.rs"]
 mod kvm_keys;
 
+/// The box's admin page in the app (D185).
+pub mod admin_page;
+
 /// What the Kotlin screens call.
 pub mod engine;
 

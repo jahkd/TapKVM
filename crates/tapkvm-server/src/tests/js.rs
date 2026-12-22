@@ -1747,6 +1747,41 @@ fn the_update_card_offers_an_update_or_a_reinstall() {
     assert!(app[at..at + 400].contains("b.disabled = true") && app[at..at + 400].contains("finally"));
 }
 
+/// D185: the switch for the admin page over the internet: only with remote access on,
+/// a button only for who may change it.
+#[test]
+fn the_admin_page_switch_follows_its_state() {
+    let mut c = page();
+    let sw = |c: &mut _, a: &str| js(c, &format!("pageSwitch({a})"));
+    assert!(sw(&mut c, "{ remote: true }, false, true").contains(r#""show":false"#));
+    assert!(sw(&mut c, "null, true, true").contains(r#""show":false"#));
+    let on = sw(&mut c, "{ remote: true }, true, true");
+    assert!(on.contains(r#""show":true,"button":"Turn off""#) && on.contains("On. Administrators"), "{on}");
+    let off = sw(&mut c, "{ remote: false }, true, true");
+    assert!(off.contains(r#""button":"Turn on""#) && off.contains("only on the local network"), "{off}");
+    assert!(sw(&mut c, "{ remote: true }, true, false").contains(r#""show":true,"button":"""#));
+}
+
+/// D185: a page that came through an app has no sign-in form of its own.
+#[test]
+fn a_page_from_the_app_asks_for_the_app_again() {
+    let mut c = page();
+    for (cookies, want) in [
+        (r#""tapkvm_from_app=1""#, "true"),
+        (r#""a=b; tapkvm_from_app=1; c=d""#, "true"),
+        (r#""x_tapkvm_from_app=1""#, "false"),
+        (r#""tapkvm_from_app=11""#, "false"),
+        (r#""""#, "false"),
+    ] {
+        assert_eq!(js(&mut c, &format!("fromApp({cookies})")), want, "{cookies}");
+    }
+    let app = include_str!("../../web/app.js");
+    let login = &app[app.find("function showLogin").unwrap()..];
+    let login = &login[..login.find("\n}\n").unwrap()];
+    let (closed, form) = (login.find("fromApp(document.cookie)"), login.find(r##"$("#login-view").classList.remove"##));
+    assert!(closed.is_some() && closed < form, "the closed page comes before the form");
+}
+
 /// D159: the remote access form. Off, it turns remote access on; on, the same
 /// form replaces the token (a refreshed one from Cloudflare), so its button never
 /// says "Turn on" while remote access is on. Without the helper, or on a CPU
@@ -1843,6 +1878,7 @@ fn session_page() -> Context {
     let to = app.find("function renderElevation()").unwrap();
     let stubs = r##"
         globalThis.els = {};
+        globalThis.document = { cookie: "" };
         const el = () => { const s = new Set(); return { open: false, value: "", textContent: "", innerHTML: "", dataset: {}, focused: 0,
             classList: { add: (x) => s.add(x), remove: (x) => s.delete(x), contains: (x) => s.has(x),
                 toggle: (x, on = !s.has(x)) => (on ? s.add(x) : s.delete(x)) },

@@ -126,6 +126,6 @@ Please report vulnerabilities privately, as described in [SECURITY.md](SECURITY.
 
 ## License
 
-TapKVM is released under the [MIT License](LICENSE). It includes third-party crates under their own licenses, listed with their texts in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) (generated and checked by `scripts/check.sh`). The vendored, patched crates in [third_party/](third_party/README.md) keep their original licenses. Each release ships a CycloneDX software bill of materials (`sbom.cdx.json`, made by `cargo xtask sbom`). `cargo deny` checks every dependency's license on each build.
+TapKVM is released under the [MIT License](LICENSE). It includes third-party crates under their own licenses, listed with their texts in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) (generated and checked by `scripts/check.sh`). Each release ships a CycloneDX software bill of materials (`sbom.cdx.json`, made by `cargo xtask sbom`). `cargo deny` checks every dependency's license on each build.
 
 The maintainer's contact address is in [packaging/project.env](packaging/project.env).

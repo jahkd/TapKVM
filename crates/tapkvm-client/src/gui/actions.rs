@@ -51,6 +51,8 @@ pub enum Action {
     Shortcuts,
     About,
     AdminPage,
+    /// The switch: the admin page over the internet (D185).
+    AdminPageRemote,
     CheckUpdate,
     /// Install the update found by Check for a newer version (D144).
     InstallUpdate,

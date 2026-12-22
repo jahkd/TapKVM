@@ -202,6 +202,25 @@ async function ensureElevated() {
   await elevate();
 }
 
+/** The address of a file that this page made. The Android app cannot read such an
+ *  address: it asks for the file with tapkvmFile (D185). */
+const pageFiles = new Map();
+function fileUrl(blob, name) {
+  const url = URL.createObjectURL(blob);
+  if (window.tapkvmFiles) pageFiles.set(url, { blob, name });
+  return url;
+}
+function dropFile(url) {
+  pageFiles.delete(url);
+  URL.revokeObjectURL(url);
+}
+window.tapkvmFile = (url) => {
+  const f = pageFiles.get(url);
+  if (!f) return;
+  const r = new FileReader();
+  r.onload = () => window.tapkvmFiles.save(f.name, String(r.result).split(",")[1] || "");
+  r.readAsDataURL(f.blob);
+};
 function download(url) {
   const a = document.createElement("a");
   a.href = url;
@@ -269,6 +288,8 @@ function showLogin() {
   resetPages();
   lyPoll.cancel(clearTimeout);
   $("#app-view").classList.add("hidden");
+  // Through a TapKVM app (D185), only the app can open the page again.
+  if (fromApp(document.cookie)) { $("#closed-view").classList.remove("hidden"); return; }
   $("#login-view").classList.remove("hidden");
   $("#lu").focus();
 }
@@ -1065,7 +1086,28 @@ async function loadTunnel() {
   const log = (h.log || []).join("\n");
   $("#rt-log").textContent = log;
   $("#rt-log").classList.toggle("hidden", !r.enabled || !log);
+  await loadPageSwitch(r.enabled);
 }
+// D185: the admin page over the internet.
+let rtPage = null;
+async function loadPageSwitch(tunnelOn) {
+  rtPage = tunnelOn ? await rawApi("/api/admin-page") : null;
+  const v = pageSwitch(rtPage, tunnelOn, can("security.manage"));
+  $("#rt-page").classList.toggle("hidden", !v.show);
+  $("#rt-page-text").textContent = v.text;
+  $("#rt-page-set").textContent = v.button;
+  showIf("#rt-page-set", !!v.button);
+}
+on("#rt-page-set", "click", guard(async () => {
+  if (!rtPage) return;
+  const turnOn = !rtPage.remote;
+  if (turnOn && !await confirmDialog("Administrators can then open the full admin page from the internet with their signed-in TapKVM apps, also the terminal and the files. The app asks for the authenticator code, or for the password of an account without an authenticator. Use an authenticator on each administrator account.", { title: "Admin page over the internet", action: "Turn on", danger: true })) return;
+  if (!turnOn && !await confirmDialog("Each admin page that is open over the internet closes now.", { title: "Admin page over the internet", action: "Turn off" })) return;
+  await ensureElevated();
+  await post("/api/admin-page", { on: turnOn });
+  toast(turnOn ? "The admin page over the internet is on" : "The admin page over the internet is off");
+  loadTunnel();
+}));
 bindForm("#rt-form", async (e) => {
   e.preventDefault();
   const f = e.target;
@@ -1834,7 +1876,7 @@ on("#keys-gen", "click", guard(async () => {
     <label class="check mt-2"><input type="checkbox" name="authorize" checked> Add the key to authorized_keys</label>`, "Generate", { check: (x) => (samePassword(x.key_passphrase, $("#dkg-pass2").value) ? null : { name: "key_passphrase2", message: "The two passphrases do not match" }) });
   const r = await post("/api/ssh/keygen", { user: state.keysUser, comment: v.comment, authorize: v.authorize, key_type: v.key_type, passphrase: v.key_passphrase || "" });
   const file = `${r.file_name || "id_key"}_${state.keysUser}`;
-  const blob = URL.createObjectURL(new Blob([r.private_key], { type: "text/plain" }));
+  const blob = fileUrl(new Blob([r.private_key], { type: "text/plain" }), file);
   dialog(`<h2>New keypair</h2><p class="muted">Save the private key now: it will not be shown again.${r.encrypted ? " It is protected by your passphrase." : " It has <b>no passphrase</b>: keep it somewhere safe."}</p>
     <p class="mt-2"><a class="btn btn-primary" href="${esc(blob)}" download="${esc(file)}">Download private key</a></p>
     <p class="label">Public key</p><div class="secret small">${esc(r.public_key)}</div>
@@ -3001,7 +3043,7 @@ function recoveryCodesText(codes) {
 }
 function showRecoveryCodes(codes) {
   const text = recoveryCodesText(codes);
-  const url = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
+  const url = fileUrl(new Blob([text], { type: "text/plain" }), file);
   const file = `tapkvm-recovery-codes-${(state.user || "user").replace(/[^A-Za-z0-9._-]/g, "_")}-${location.hostname.replace(/[^A-Za-z0-9.-]/g, "_")}.txt`;
   dialog(`<h2>Recovery codes</h2><p class="muted">Each code works once instead of an authenticator code. Store them somewhere safe (password manager, printed). They are not shown again.</p>
     <pre class="secret mt-2">${codes.map((c) => esc(c)).join("\n")}</pre>
@@ -3012,7 +3054,7 @@ function showRecoveryCodes(codes) {
     catch { $("#rc-note").textContent = "Copy is blocked here: use Download, or select the codes."; }
   });
   // Free the file once the dialog closes (the download has started by then).
-  $("#dlg").addEventListener("close", () => URL.revokeObjectURL(url), { once: true });
+  $("#dlg").addEventListener("close", () => dropFile(url), { once: true });
 }
 on("#totp-codes", "click", guard(async () => {
   if (!await confirmDialog("Your current recovery codes stop working as soon as the new ones are made. Store the new ones before closing the dialog that shows them.",
@@ -3168,10 +3210,10 @@ on("#pv-snap", "click", () => {
   $("#pv-canvas").toBlob((b) => {
     if (!b) return toast("No picture yet", true);
     const a = document.createElement("a");
-    a.href = URL.createObjectURL(b);
     a.download = `tapkvm-snapshot-${new Date().toISOString().replace(/[:.]/g, "-")}.png`;
+    a.href = fileUrl(b, a.download);
     document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    setTimeout(() => dropFile(a.href), 5000);
   }, "image/png");
 });
 
@@ -3342,9 +3384,9 @@ on("#ly-run", "click", guard(async () => {
 on("#ly-dl", "click", () => {
   if (!ly.data?.raw) return;
   const a = document.createElement("a");
-  a.href = URL.createObjectURL(new Blob([ly.data.raw], { type: "text/plain" }));
   a.download = `lynis-report-${(ly.data.report?.meta?.report_datetime_end || "").replace(/[^0-9]/g, "").slice(0, 12)}.dat`;
-  a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  a.href = fileUrl(new Blob([ly.data.raw], { type: "text/plain" }), a.download);
+  a.click(); setTimeout(() => dropFile(a.href), 5000);
 });
 
 // ----------------------------------------- security and maintenance tools (D119)

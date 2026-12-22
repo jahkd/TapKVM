@@ -21,6 +21,21 @@ data class Contact(val name: String, val protocol: Int, val fingerprint: String,
 /** A pairing link, read. */
 data class PairLink(val host: String, val code: String, val fingerprint: String)
 
+/** What a box says about its admin page (D185). */
+data class PageStatus(val remote: Boolean, val tunnel: Boolean, val canOpen: Boolean, val canChange: Boolean)
+
+/** The box's answer when the app opens the admin page or changes the switch. */
+sealed interface PageReply {
+    data class Link(val url: String) : PageReply {
+        // The link is a secret while it works: it stays out of every text.
+        override fun toString() = "Link"
+    }
+    data class Remote(val on: Boolean) : PageReply
+
+    /** The box wants the authenticator code, or the password; [why]: the last answer was wrong. */
+    data class Confirm(val code: Boolean, val why: String?) : PageReply
+}
+
 /** The stream as the engine sees it. */
 data class StreamInfo(
     val state: String = "Connecting…",
@@ -82,6 +97,18 @@ object Json {
 
     /** The update downloaded and checked: the APK's path, or the error. */
     fun updatePath(s: String): Result<String> = obj(s) { it.getString("path") }
+
+    fun pageStatus(s: String): Result<PageStatus> = obj(s) {
+        PageStatus(it.optBoolean("remote"), it.optBoolean("tunnel"), it.optBoolean("canOpen"), it.optBoolean("canChange"))
+    }
+
+    fun page(s: String): Result<PageReply> = obj(s) {
+        when {
+            it.has("confirm") -> PageReply.Confirm(it.getString("confirm") == "code", if (it.has("why")) it.getString("why") else null)
+            it.has("link") -> PageReply.Link(it.getString("link"))
+            else -> PageReply.Remote(it.getBoolean("remote"))
+        }
+    }
 
     fun stream(s: String): StreamInfo {
         val o = JSONObject(s)

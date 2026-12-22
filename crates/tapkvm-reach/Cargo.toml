@@ -11,7 +11,7 @@ description = "TapKVM over the internet: the end-to-end channel through a Cloudf
 # `default-features = false`: `pipe` is all it needs.
 [features]
 default = ["client"]
-client = ["dep:tokio-tungstenite", "dep:webpki-roots", "dep:tokio-rustls", "dep:log", "dep:hyper", "dep:hyper-util", "dep:http-body-util"]
+client = ["dep:tokio-tungstenite", "dep:webpki-roots", "dep:tokio-rustls", "dep:log", "dep:hyper", "dep:hyper-util", "dep:http-body-util", "dep:serde_json"]
 # Lets other crates' tests register a ws:// tunnel on this computer.
 test-support = ["client"]
 
@@ -31,6 +31,7 @@ webpki-roots = { version = "1.0.12", optional = true }
 hyper = { version = "1.13.0", features = ["client", "server", "http1"], optional = true }
 hyper-util = { version = "0.1.21", default-features = false, features = ["tokio"], optional = true }
 http-body-util = { version = "0.1.5", optional = true }
+serde_json = { version = "1", optional = true }
 
 [dev-dependencies]
 rcgen = "0.14.10"

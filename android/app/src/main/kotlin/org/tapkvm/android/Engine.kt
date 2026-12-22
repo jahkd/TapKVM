@@ -78,6 +78,21 @@ interface EngineApi {
     /** What runs on this phone (diagnostics), one line each. */
     fun diagnostics(): String
 
+    /** Network. The box's admin page (D185): `{remote, tunnel, canOpen, canChange}` or `{error}`. */
+    fun adminPage(address: String): String
+
+    /**
+     * Network. The switch for the admin page over the internet: `{remote}`, `{error}`, or
+     * `{confirm, why}` when the box wants the "code" or the "password" ([kind], [answer]).
+     */
+    fun adminPageRemote(address: String, on: Boolean, kind: String, answer: String): String
+
+    /** Network. Open the admin page: `{link}` (works once), `{error}` or `{confirm, why}`. */
+    fun adminPageOpen(address: String, kind: String, answer: String): String
+
+    /** Close the admin page: its port on this phone ends. */
+    fun adminPageClose()
+
     /** Network. The newest release on GitHub (D171): `{version}`, `{}` when this app is current, or `{error}`. */
     fun updateFind(): String
 
@@ -126,6 +141,10 @@ object Engine : EngineApi {
     external override fun text(text: String)
     external override fun keyframe()
     external override fun diagnostics(): String
+    external override fun adminPage(address: String): String
+    external override fun adminPageRemote(address: String, on: Boolean, kind: String, answer: String): String
+    external override fun adminPageOpen(address: String, kind: String, answer: String): String
+    external override fun adminPageClose()
     external override fun updateFind(): String
     external override fun updateDownload(dir: String): String
 

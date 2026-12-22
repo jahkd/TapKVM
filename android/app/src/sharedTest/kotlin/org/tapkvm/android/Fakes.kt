@@ -40,6 +40,19 @@ class FakeEngine : EngineApi {
     override fun text(text: String) { calls += "text $text" }
     override fun keyframe() { calls += "keyframe" }
     override fun diagnostics() = "TapKVM test"
+    var page = """{"remote":false,"tunnel":true,"canOpen":true,"canChange":true}"""
+    /** The answers to the next calls that open the page or change the switch. */
+    val pageReplies = ArrayDeque<String>()
+    override fun adminPage(address: String) = page.also { calls += "adminPage $address" }
+    override fun adminPageRemote(address: String, on: Boolean, kind: String, answer: String): String {
+        calls += "adminPageRemote $address $on $kind $answer".trim()
+        return pageReplies.removeFirst()
+    }
+    override fun adminPageOpen(address: String, kind: String, answer: String): String {
+        calls += "adminPageOpen $address $kind $answer".trim()
+        return pageReplies.removeFirst()
+    }
+    override fun adminPageClose() { calls += "adminPageClose" }
     var updateFind = "{}"
     var updateDownload = """{"path":"/cache/updates/update.apk","version":"1.1.8"}"""
     /** The engine call itself fails (a JNI exception), as when the library panics. */

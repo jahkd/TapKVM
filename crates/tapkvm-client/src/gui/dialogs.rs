@@ -3,6 +3,7 @@
 
 use super::TapKvmApp;
 use super::actions::{Action, shortcuts};
+use super::admin_page::{PageAsk, remote_words};
 use crate::config::{AppPrefs, LocalCursor, Profile, Scaling, Theme};
 use crate::tls;
 use eframe::egui;
@@ -40,6 +41,18 @@ pub enum Dialog {
         title: String,
         text: String,
     },
+    /// The admin page over the internet: the switch (D185). `None`: the box is asked.
+    PageRemote {
+        status: Option<Result<tapkvm_reach::page::PageStatus, String>>,
+    },
+    /// The check before the admin page opens from away, or the switch changes.
+    PageConfirm {
+        ask: PageAsk,
+        totp: bool,
+        text: String,
+        error: Option<String>,
+        busy: bool,
+    },
 }
 
 /// What a confirmed question does.
@@ -68,6 +81,8 @@ enum Outcome {
         remove_tunnel: bool,
     },
     Type(String),
+    /// Ask the box about its admin page; the dialog waits for the answer.
+    Page(PageAsk, Option<tapkvm_reach::page::Confirm>, Dialog),
     Open(Dialog),
     /// Full screen at login on or off for a server; the dialog stays open.
     Kiosk(bool, Option<String>, Dialog),
@@ -92,6 +107,64 @@ fn buttons(ui: &mut egui::Ui, ok: &str, cancel: Option<&str>) -> (bool, bool) {
 fn scrolling(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
     let room = (ui.ctx().content_rect().height() - 210.0).max(120.0);
     egui::ScrollArea::vertical().max_height(room).min_scrolled_height(room).show(ui, add);
+}
+
+/// The switch for the admin page over the internet (D185).
+fn page_remote_ui(ui: &mut egui::Ui, status: Option<Result<tapkvm_reach::page::PageStatus, String>>) -> Outcome {
+    ui.heading("Admin page over the internet");
+    ui.add_space(4.0);
+    let mut button = None;
+    match &status {
+        None => {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label("Asking the box…");
+            });
+        }
+        Some(Err(e)) => {
+            ui.colored_label(ui.visuals().error_fg_color, e);
+        }
+        Some(Ok(s)) => {
+            let (text, b) = remote_words(s);
+            ui.label(text);
+            ui.add_space(4.0);
+            ui.weak("Cloudflare cannot read the page: it goes through the encrypted connection of this app. From the internet, the page has all its functions, also the terminal and the files. Use an authenticator on each administrator account.");
+            button = b;
+        }
+    }
+    match (button, buttons(ui, button.map_or("Close", |b| b.0), button.map(|_| "Close"))) {
+        (Some((_, on)), (true, _)) => Outcome::Page(PageAsk::Remote(on), None, Dialog::PageRemote { status }),
+        (None, (true, _)) | (_, (_, true)) => Outcome::Close,
+        _ => Outcome::Keep(Dialog::PageRemote { status }),
+    }
+}
+
+/// The check of Elevate: the authenticator code, or the password.
+fn page_confirm_ui(ui: &mut egui::Ui, ask: PageAsk, totp: bool, mut text: String, error: Option<String>, busy: bool) -> Outcome {
+    ui.heading(if ask == PageAsk::Open { "Open the admin page" } else { "Admin page over the internet" });
+    ui.add_space(4.0);
+    ui.label(if totp { "Enter the 6-digit code from your authenticator app." } else { "Enter your TapKVM password." });
+    let field = egui::TextEdit::singleline(&mut text).password(!totp).desired_width(240.0).char_limit(256);
+    let r = ui.add_enabled(!busy, field);
+    if !busy && ui.memory(|m| m.focused().is_none()) && !r.lost_focus() {
+        r.request_focus();
+    }
+    let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+    if let Some(e) = &error {
+        ui.colored_label(ui.visuals().error_fg_color, e);
+    }
+    if busy {
+        ui.spinner();
+    }
+    let (yes, no) = buttons(ui, "Continue", Some("Cancel"));
+    if no {
+        return Outcome::Close;
+    }
+    if (yes || enter) && !busy && !text.trim().is_empty() {
+        let c = tapkvm_reach::page::Confirm::typed(totp, if totp { text.trim() } else { &text });
+        return Outcome::Page(ask, Some(c), Dialog::PageConfirm { ask, totp, text: String::new(), error: None, busy: true });
+    }
+    Outcome::Keep(Dialog::PageConfirm { ask, totp, text, error, busy })
 }
 
 fn heading(ui: &mut egui::Ui, text: &str) {
@@ -120,6 +193,8 @@ impl TapKvmApp {
             Dialog::Confirm { .. } => "tapkvm-confirm",
             Dialog::TypeText { .. } => "tapkvm-type",
             Dialog::Message { .. } => "tapkvm-message",
+            Dialog::PageRemote { .. } => "tapkvm-page-remote",
+            Dialog::PageConfirm { .. } => "tapkvm-page-confirm",
         });
         let mut out = None;
         let frame = egui::Frame::window(&ctx.global_style()).inner_margin(egui::Margin::same(20));
@@ -152,6 +227,8 @@ impl TapKvmApp {
                         _ => Outcome::Keep(Dialog::TypeText { text }),
                     }
                 }
+                Dialog::PageRemote { status } => page_remote_ui(ui, status),
+                Dialog::PageConfirm { ask, totp, text, error, busy } => page_confirm_ui(ui, ask, totp, text, error, busy),
                 Dialog::Message { title, text } => {
                     ui.heading(&title);
                     ui.add_space(4.0);
@@ -175,6 +252,10 @@ impl TapKvmApp {
                 self.save_cfg();
             }
             Outcome::Run(Pending::InstallFromBox(o)) => self.start_install(super::UpdateOffer::Box(o.0, o.1), true, ctx),
+            Outcome::Page(ask, confirm, d) => {
+                self.dialog = Some(d);
+                self.admin_page_ask(ask, confirm, ctx);
+            }
             Outcome::Type(text) => self.kvm_send(tapkvm_proto::Control::KvmText { text }),
             Outcome::SavePreferences(prefs, device, default) => {
                 self.cfg.app = prefs.sanitized();

@@ -66,6 +66,8 @@ ssh-key = { version = "0.7", default-features = false, features = ["std", "alloc
 [dev-dependencies]
 tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["connect"] }
 tower = { version = "0.5.3", features = ["util"] }
+# The apps' side of the tunnel and of the admin page, against the real server (tests/tunnel.rs).
+tapkvm-reach = { version = "1.2.0", path = "../tapkvm-reach", features = ["test-support"] }
 # Runs web/pure.js in the tests (src/tests/js.rs): JavaScript tests without Node.
 boa_engine = { version = "0.22.0", default-features = false }
 

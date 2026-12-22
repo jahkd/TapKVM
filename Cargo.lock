@@ -5820,6 +5820,7 @@ dependencies = [
  "log",
  "rcgen",
  "rustls",
+ "serde_json",
  "sha2",
  "tokio",
  "tokio-rustls",

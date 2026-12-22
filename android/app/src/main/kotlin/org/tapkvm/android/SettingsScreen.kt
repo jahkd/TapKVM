@@ -49,7 +49,7 @@ import androidx.compose.ui.unit.dp
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(m: AppModel, version: String) {
+fun SettingsScreen(m: AppModel, version: String, snack: @Composable () -> Unit = {}) {
     var details by rememberSaveable { mutableStateOf(false) }
     Scaffold(
         topBar = {
@@ -58,6 +58,7 @@ fun SettingsScreen(m: AppModel, version: String) {
                 navigationIcon = { IconButton(onClick = { m.back() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Boxes") } },
             )
         },
+        snackbarHost = snack,
     ) { pad ->
         // On a wide window the settings keep a readable width in the middle.
         androidx.compose.foundation.layout.Box(Modifier.padding(pad).fillMaxSize(), contentAlignment = androidx.compose.ui.Alignment.TopCenter) { Column(
@@ -80,6 +81,7 @@ fun SettingsScreen(m: AppModel, version: String) {
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            AdminPages(m)
             Heading("Updates")
             ListItem(
                 supportingContent = { Text("Download and install new versions from GitHub. The release signature is checked.") },
@@ -113,6 +115,44 @@ fun SettingsScreen(m: AppModel, version: String) {
                 OutlinedButton(onClick = { scope.launch { clip.setClipEntry(ClipEntry(ClipData.newPlainText("TapKVM diagnostics", text))) } }) { Text("Copy") }
             }
         } }
+    }
+}
+
+/** The admin page of each box this phone is signed in to (D185): open it, and the switch. */
+@Composable
+private fun AdminPages(m: AppModel) {
+    val signedIn = m.boxes.filter { it.signedIn }
+    if (signedIn.isEmpty()) return
+    Heading("Admin page")
+    signedIn.forEach { b ->
+        val r = m.pages[b.address]
+        val s = r?.getOrNull()
+        Text(b.name, style = MaterialTheme.typography.titleMedium)
+        if (s != null && s.tunnel && s.canOpen) {
+            ListItem(
+                supportingContent = { Text(if (s.canChange) "Open the full admin page away from home, through the box's tunnel." else "Only an administrator can change this.") },
+                trailingContent = {
+                    Switch(checked = s.remote, onCheckedChange = { m.setPageRemote(b, it) }, enabled = s.canChange && m.pageBusy == null, modifier = Modifier.testTag("page-remote-" + b.name))
+                },
+            ) { Text("Admin page over the internet") }
+        }
+        pageText(r)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        if (s?.canOpen == true) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedButton(onClick = { m.openPage(b) }, enabled = m.pageBusy == null, modifier = Modifier.testTag("page-open-" + b.name)) { Text("Open admin page") }
+                if (m.pageBusy == b.address) CircularProgressIndicator(Modifier.size(24.dp))
+            }
+        }
+    }
+}
+
+/** What to say about a box's admin page, or null when the switch says it all. */
+fun pageText(r: Result<PageStatus>?): String? {
+    val s = r?.getOrElse { return it.message ?: "The box did not answer." } ?: return "Asking the box…"
+    return when {
+        !s.canOpen -> "Your account on this box cannot open the admin page."
+        !s.tunnel -> "The box has no remote access: its admin page opens only on its own network."
+        else -> null
     }
 }
 

@@ -30,7 +30,15 @@ sealed interface Screen {
     data object Boxes : Screen
     data class Viewer(val address: String, val name: String) : Screen
     data object Settings : Screen
+
+    /** The admin page of a box; [from]: the screen it was opened on. */
+    data class AdminPage(val address: String, val name: String, val link: String, val from: Screen) : Screen {
+        override fun toString() = "AdminPage($name)"
+    }
 }
+
+/** What the app asks a box about its admin page (D185). */
+enum class PageAsk { Open, TurnOn, TurnOff }
 
 /**
  * The orientation the activity asks for on [screen] (an `ActivityInfo.SCREEN_ORIENTATION_*` value, D169).
@@ -54,6 +62,9 @@ sealed interface Sheet {
     data class Remove(val address: String, val name: String) : Sheet
     /** Add a box by its address. */
     data object Add : Sheet
+
+    /** The check of the box before [ask]: the authenticator [code], or the password. */
+    data class PageConfirm(val address: String, val name: String, val ask: PageAsk, val code: Boolean, val busy: Boolean = false, val error: String? = null) : Sheet
     data object Scan : Sheet
     data object More : Sheet
     data object Keys : Sheet
@@ -81,9 +92,10 @@ const val RETRY_MS = 60L * 60 * 1000
 
 /**
  * Whether Android may keep a picture of the app for Recents: not of the remote screen
- * and not of the sign-in sheet (Android audit, D177).
+ * or an admin page, and not of the sheets with a password (Android audit, D177).
  */
-fun recentsPictureAllowed(screen: Screen, sheet: Sheet?): Boolean = screen !is Screen.Viewer && sheet !is Sheet.SignIn
+fun recentsPictureAllowed(screen: Screen, sheet: Sheet?): Boolean = 
+    screen !is Screen.Viewer && screen !is Screen.AdminPage && sheet !is Sheet.SignIn && sheet !is Sheet.PageConfirm
 
 /** The name the box lists this phone under when it pairs. */
 const val DEVICE_NAME = "Android (TapKVM)"
@@ -330,7 +342,7 @@ class AppModel(private val engine: EngineApi, private val runner: Runner, privat
      */
     private fun installReady() {
         val (path, version) = ready ?: return
-        if (screen is Screen.Viewer || sheet != null) return
+        if (screen is Screen.Viewer || screen is Screen.AdminPage || sheet != null) return
         // The notice after the install needs the permission; the activity asks once.
         askNotifications()
         ready = null
@@ -585,11 +597,93 @@ class AppModel(private val engine: EngineApi, private val runner: Runner, privat
         sheet = null
     }
 
+    // ------------------------------------------------------------ the admin page (D185)
+
+    /** What each signed-in box says about its admin page. A box that is missing is being asked. */
+    var pages: Map<String, Result<PageStatus>> by mutableStateOf(emptyMap())
+        private set
+
+    /** The box that is asked to open its page or to change the switch. */
+    var pageBusy: String? by mutableStateOf(null)
+        private set
+
+    private fun loadPages() {
+        pages = emptyMap()
+        boxes.filter { it.signedIn }.forEach { loadPage(it.address) }
+    }
+
+    private fun loadPage(address: String) =
+        runner.run({ runCatching { Json.pageStatus(engine.adminPage(address)).getOrThrow() } }) { pages = pages + (address to it) }
+
+    fun openPage(b: SavedBox) = askPage(b.address, b.name, PageAsk.Open, "", "")
+
+    /** The switch: the admin page over the internet. The box asks for the code or the password. */
+    fun setPageRemote(b: SavedBox, on: Boolean) = askPage(b.address, b.name, if (on) PageAsk.TurnOn else PageAsk.TurnOff, "", "")
+
+    fun confirmPage(answer: String) {
+        val s = sheet as? Sheet.PageConfirm ?: return
+        if (answer.isBlank() || pageBusy != null) return
+        sheet = s.copy(busy = true, error = null)
+        askPage(s.address, s.name, s.ask, if (s.code) "code" else "password", answer)
+    }
+
+    private fun askPage(address: String, name: String, ask: PageAsk, kind: String, answer: String) {
+        if (pageBusy != null) return
+        pageBusy = address
+        val from = screen
+        val confirming = kind.isNotEmpty()
+        runner.run({
+            runCatching {
+                Json.page(if (ask == PageAsk.Open) engine.adminPageOpen(address, kind, answer) else engine.adminPageRemote(address, ask == PageAsk.TurnOn, kind, answer)).getOrThrow()
+            }
+        }) { r ->
+            pageBusy = null
+            val s = sheet as? Sheet.PageConfirm
+            // The person went on to something else, or closed the sheet: nothing opens now.
+            val waits = screen == from && if (confirming) s?.address == address && s.ask == ask else sheet == null
+            r.fold(
+                onFailure = {
+                    val err = why(address, it.message ?: "The box did not answer.")
+                    if (waits && s != null) sheet = s.copy(busy = false, error = err) else note = err
+                },
+                onSuccess = { a ->
+                    when (a) {
+                        is PageReply.Link -> if (waits) {
+                            sheet = null
+                            engine.watch(false)
+                            screen = Screen.AdminPage(address, name, a.url, from)
+                        } else {
+                            engine.adminPageClose()
+                        }
+                        is PageReply.Remote -> {
+                            if (waits) sheet = null
+                            note = "The admin page over the internet is ${if (a.on) "on" else "off"}."
+                            loadPage(address)
+                        }
+                        is PageReply.Confirm -> if (waits) sheet = Sheet.PageConfirm(address, name, ask, a.code, error = a.why)
+                    }
+                },
+            )
+        }
+    }
+
+    fun closePage() {
+        val p = screen as? Screen.AdminPage ?: return
+        engine.adminPageClose()
+        screen = p.from
+        engine.watch(p.from == Screen.Boxes)
+    }
+
+    fun say(text: String) {
+        note = text
+    }
+
     // ------------------------------------------------------------ the rest
 
     fun settings() {
         screen = Screen.Settings
         engine.watch(false)
+        loadPages()
     }
 
     fun chooseTheme(t: Theme) {
@@ -620,6 +714,7 @@ class AppModel(private val engine: EngineApi, private val runner: Runner, privat
         sheet = when (val s = sheet) {
             is Sheet.SignIn -> s.copy(busy = false, error = reason)
             is Sheet.Pair -> s.copy(busy = false, error = reason)
+            is Sheet.PageConfirm -> s.copy(busy = false, error = reason)
             is Sheet.Trust -> if (s.contact == null) s.copy(contact = Result.failure(IllegalStateException(reason))) else s
             else -> {
                 note = reason
@@ -650,6 +745,7 @@ class AppModel(private val engine: EngineApi, private val runner: Runner, privat
                 engine.watch(true)
                 poll()
             }
+            screen is Screen.AdminPage -> closePage()
             screen == Screen.Settings -> {
                 screen = Screen.Boxes
                 engine.watch(true)

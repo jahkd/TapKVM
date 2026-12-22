@@ -16,6 +16,7 @@
 //! the last decoded frame stays on screen with an overlay; audio pauses.
 
 mod actions;
+mod admin_page;
 mod chrome;
 #[cfg(test)]
 #[path = "tests/gui_clicks.rs"]
@@ -698,6 +699,8 @@ enum AsyncResult {
     Installed(anyhow::Result<crate::update::Outcome>),
     /// Preferences → Full screen at login done, in words.
     Kiosk(anyhow::Result<String>),
+    /// The admin page (D185): the box asked, the question, whether a confirmation was typed.
+    AdminPage(String, admin_page::PageAsk, bool, Result<admin_page::PageAnswer, tapkvm_reach::page::PageError>),
 }
 
 /// An update found, kept for Help → Install update.
@@ -712,6 +715,10 @@ pub struct TapKvmApp {
     cfg: ClientConfig,
     screen: Screen,
     shared: Arc<Mutex<Shared>>,
+    /// The admin page that is open in the browser, served from here (D185).
+    admin_page: Option<tapkvm_reach::page::PageProxy>,
+    /// A link for the browser, opened in the next frame.
+    open_link: Option<String>,
     results_tx: smpsc::Sender<AsyncResult>,
     results_rx: smpsc::Receiver<AsyncResult>,
     // inputs
@@ -825,6 +832,8 @@ impl TapKvmApp {
             cfg,
             screen: Screen::Servers,
             shared: Arc::new(Mutex::new(Shared::default())),
+            admin_page: None,
+            open_link: None,
             results_tx,
             results_rx,
             address: String::new(),
@@ -1067,6 +1076,7 @@ impl TapKvmApp {
                 self.busy = false;
             }
             match r {
+                AsyncResult::AdminPage(host, ask, typed, r) => self.admin_page_answer(host, ask, typed, r),
                 AsyncResult::Snapshot(Ok(path)) => self.notify(format!("Snapshot saved: {}", path.display())),
                 AsyncResult::Snapshot(Err(e)) => self.notify(format!("Snapshot failed: {e:#}")),
                 AsyncResult::Github(Ok(Some(o))) => {
@@ -1684,6 +1694,9 @@ impl TapKvmApp {
         }
         let ctx = ui.ctx().clone();
         self.poll_results();
+        if let Some(link) = self.open_link.take() {
+            ctx.open_url(egui::OpenUrl::new_tab(link));
+        }
         self.take_pending(&ctx);
         self.auto_check(&ctx);
         self.take_update_steps(&ctx);

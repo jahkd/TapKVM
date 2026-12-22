@@ -17,8 +17,6 @@ pub(super) struct View {
     pub connection: String,
     pub kvm: KvmView,
     pub encrypted: Option<bool>,
-    /// Through the box's tunnel (D159).
-    pub tunnel: bool,
     pub video: Option<VideoConfig>,
     pub audio: Option<AudioState>,
     pub fps: f32,
@@ -28,9 +26,6 @@ pub(super) struct View {
     pub level: Option<u8>,
     pub auto_quality: bool,
 }
-
-/// Why the admin page is not offered while connected through the tunnel.
-pub(super) const ADMIN_PAGE_LOCAL_ONLY: &str = "The admin page opens on the box's own network only.";
 
 /// A menu entry with its shortcut beside it; `true` when chosen.
 /// Asked before quitting while controlling the source (Preferences: "Ask
@@ -86,7 +81,6 @@ impl TapKvmApp {
             connection: s.connection.clone(),
             kvm: s.kvm.clone().unwrap_or_default(),
             encrypted: s.conn.encrypted,
-            tunnel: s.conn.tunnel,
             video: s.video.clone(),
             audio: s.audio,
             fps: s.fps,
@@ -321,13 +315,12 @@ impl TapKvmApp {
             Action::Shortcuts => self.dialog = Some(Dialog::Shortcuts),
             Action::About => self.dialog = Some(Dialog::About),
             Action::AdminPage => {
-                // Through the tunnel the box's own address does not answer: the
-                // page would never load (1.2.0 audit).
-                if self.shared.lock().unwrap().conn.tunnel {
-                    self.notify(ADMIN_PAGE_LOCAL_ONLY.into());
-                } else if let Some(c) = &self.current {
-                    ctx.open_url(egui::OpenUrl::new_tab(format!("https://{}/", c.host_port())));
-                }
+                self.notify("Opening the admin page…".into());
+                self.admin_page_ask(super::admin_page::PageAsk::Open, None, ctx);
+            }
+            Action::AdminPageRemote => {
+                self.dialog = Some(Dialog::PageRemote { status: None });
+                self.admin_page_ask(super::admin_page::PageAsk::Status, None, ctx);
             }
             Action::CheckUpdate => self.start_check(crate::auto_update::Trigger::Asked, ctx),
             Action::InstallUpdate => self.install_update(ctx),
@@ -604,11 +597,11 @@ impl TapKvmApp {
                 if item(ui, true, "Keyboard shortcuts", &Action::Shortcuts) {
                     act = Some(Action::Shortcuts);
                 }
-                if item(ui, v.on_player && !v.tunnel, "Open the box's admin page", &Action::AdminPage) {
+                if item(ui, v.on_player, "Open the box's admin page", &Action::AdminPage) {
                     act = Some(Action::AdminPage);
                 }
-                if v.on_player && v.tunnel {
-                    ui.weak(ADMIN_PAGE_LOCAL_ONLY);
+                if item(ui, v.on_player, "Admin page over the internet…", &Action::AdminPageRemote) {
+                    act = Some(Action::AdminPageRemote);
                 }
                 let can_check = v.connected || crate::github_update::repo_for(&self.cfg.app).is_some();
                 if item(ui, can_check && !self.installing, "Check for a newer version", &Action::CheckUpdate) {
