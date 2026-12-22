@@ -545,7 +545,7 @@ fn a_tunnel_the_box_reports_is_saved_with_it() {
     assert!(ClientConfig::load().unwrap().servers.iter().all(|s| s.tunnel.is_none()));
 }
 
-/// 1.1.7 audit: Sign in again, Add by address and the Add of a found box probe a
+/// 1.2.0 audit: Sign in again, Add by address and the Add of a found box probe a
 /// box without its pin. A box saved here that now presents another certificate
 /// goes to the red warning (D41), never to the first-contact question; with the
 /// same certificate, the question is not asked again.
@@ -584,7 +584,7 @@ fn a_saved_box_with_another_certificate_is_never_trusted_silently() {
     assert!(matches!(&a.screen, Screen::Login { fingerprint, .. } if *fingerprint == s.fingerprint), "the saved certificate is accepted");
 }
 
-/// 1.1.7 audit: a settings file that does not read was taken as empty, and the
+/// 1.2.0 audit: a settings file that does not read was taken as empty, and the
 /// next save erased every saved box. It is now kept aside, and the window says so.
 #[test]
 fn a_settings_file_that_does_not_read_is_kept_and_said() {

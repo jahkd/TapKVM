@@ -44,7 +44,7 @@ The Docker suite gets the wear question from `serve --simulate-disk-wear` (devel
 | `tests::protocols` (8), `tests::shells` (3), `tests::viewer` (5) | Real TCP listeners | RTSP in every session state, VNC through TLS. Web terminal and serial console sessions. Power control, preview sign-in and the end of control over the viewer WebSocket |
 | `tests::web_guards` (18) | The source of the page | Admin page guards for each class of problem (1.0.14). Inserted text is escaped. Timers are named and cleared. Destructive actions ask first. Elevated downloads unlock first. Every control carries the permission that its route needs. Handlers on static elements are added once |
 | `tests::notices` (6) | Router + fake root helper | The bell (D161). A long action is a task that only permitted users see. Read and dismiss are for each user. Important events and jobs become alerts |
-| `tests::hardening` (32) | Router, control socket, stream | The audit fixes of 1.1.7 (D175). Open codes end with the account, the password or the access. One user manager always stays. Rate limits for each IPv6 /64 network and for the tunnel. The command line for remote access. An action or an upload stays in the audit trail when the browser disconnects |
+| `tests::hardening` (32) | Router, control socket, stream | The audit fixes of 1.2.0 (D175). Open codes end with the account, the password or the access. One user manager always stays. Rate limits for each IPv6 /64 network and for the tunnel. The command line for remote access. An action or an upload stays in the audit trail when the browser disconnects |
 | `tunnel::tests` (13), `netd_tunnel::tests` (15), `tests::api_tunnel` (2) | The tunnel listener, the root helper with fake downloads, the router | Remote access (D159, D174). Only the routes of the apps answer. The settings page and its refusals |
 | `tests::help_text` (11) | The source of the page and the command line as text | The rules for the text that a user reads (D165) |
 
@@ -66,7 +66,7 @@ xdg-open ~/.cache/tapkvm/logs/coverage/html/index.html    # per-line report; tab
 ```
 The report measures the unit and in-process suites only. **The gate (D142): at least 93 % of lines**. `check.sh --coverage` and the `coverage` job of CI fail below the gate.
 
-2026-12-22, 1.1.7: **93.4 % of lines** (57 648 lines, 3 812 missed), 91.9 % of functions. For each crate: server 93.4 %, client 94.3 %, Android engine 83.4 %, reach 93.8 %, pkg 96.7 %, hid-proto 97.8 %, proto 91.3 %. Earlier numbers: 93.4 % in 1.0.15, 93.8 % in 1.0.14, 74 % in 1.0.13, 73 % in 1.0.12, 68 % on 2026-12-11.
+2026-12-22, 1.2.0: **93.4 % of lines** (57 648 lines, 3 812 missed), 91.9 % of functions. For each crate: server 93.4 %, client 94.3 %, Android engine 83.4 %, reach 93.8 %, pkg 96.7 %, hid-proto 97.8 %, proto 91.3 %. Earlier numbers: 93.4 % in 1.0.15, 93.8 % in 1.0.14, 74 % in 1.0.13, 73 % in 1.0.12, 68 % on 2026-12-11.
 
 The increase came from tests through seams, not from exclusions. The root helper runs its commands through a scripted runner. The command line and `serve` run in-process. The client talks to an in-process fake server.
 

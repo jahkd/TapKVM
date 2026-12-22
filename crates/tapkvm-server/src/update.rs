@@ -219,14 +219,14 @@ pub fn stage(pkg: &Path, allow_downgrade: bool) -> Result<PathBuf> {
     stage_with(pkg, allow_downgrade, None)
 }
 
-/// The oldest release the admin page can go back to (1.1.7 audit). The
+/// The oldest release the admin page can go back to (1.2.0 audit). The
 /// server only asks (`allow_downgrade` after the `update.downgrade` risk
 /// question); the root helper decides, with this floor built into its own
 /// root-owned binary. A release older than the floor has the root helper
-/// faults that 1.1.7 removes. Root can still go lower on the command line
+/// faults that 1.2.0 removes. Root can still go lower on the command line
 /// (`sudo tapkvm-server admin update apply --allow-downgrade`). Raise it with a
 /// release that removes a security fault in the root helper.
-pub const DOWNGRADE_FLOOR: &str = "1.1.7";
+pub const DOWNGRADE_FLOOR: &str = "1.2.0";
 
 /// May a package of version `pkg` replace `running` when the request comes
 /// from the server? An update always may; a downgrade only to `floor` or newer.
@@ -402,7 +402,7 @@ pub fn begin(to: &Path, db_copy: &Path, db: &Path) -> Result<State> {
 }
 
 /// [`begin`] with the database copy from a file already open: the root helper
-/// passes the file it checked (`handed_over`), never the path again (1.1.7
+/// passes the file it checked (`handed_over`), never the path again (1.2.0
 /// audit). `open` runs only after the checks pass.
 pub fn begin_from(to: &Path, open: impl FnOnce() -> std::io::Result<fs::File>, db: &Path) -> Result<State> {
     if let Some(s) = read_state() {
@@ -434,7 +434,7 @@ pub fn rollback(db: &Path) -> Result<State> {
 }
 
 /// [`rollback`] for a request from the server (the root helper): it stops at
-/// [`DOWNGRADE_FLOOR`] too (1.1.7 re-audit). The version is the one in the
+/// [`DOWNGRADE_FLOOR`] too (1.2.0 re-audit). The version is the one in the
 /// manifest root saved with the release; without a readable one the answer is
 /// no. Root's own command and the way back from a failed update have no floor.
 pub fn rollback_for_server(db: &Path) -> Result<State> {
@@ -630,7 +630,7 @@ mod tests {
         }
     }
 
-    /// 1.1.7 audit: the installer leaves exactly the update keys the release
+    /// 1.2.0 audit: the installer leaves exactly the update keys the release
     /// ships. A key a release no longer ships (a retired or leaked key) is
     /// removed; a release folder without keys removes nothing.
     #[cfg(unix)]

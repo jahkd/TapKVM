@@ -1,4 +1,4 @@
-//! Fixes from the 1.1.7 audit of the server API, the admin page's API and the
+//! Fixes from the 1.2.0 audit of the server API, the admin page's API and the
 //! admin command line (D175). Each test failed before its fix.
 
 use super::perms::{elevated_admin, user_in, web};
@@ -578,7 +578,7 @@ async fn a_viewer_version_from_the_tunnel_is_read_back_without_the_mark() {
         v.get("/api/client/update?platform=linux-x86_64&version=1.1.6").await;
         let rows = app.db.audit_list(0, None, "update.viewer_version").unwrap();
         assert_eq!(rows.len(), 1, "no change: {:?}", rows.iter().map(|r| (&r.target, &r.result)).collect::<Vec<_>>());
-        v.get("/api/client/update?platform=linux-x86_64&version=1.1.7").await;
+        v.get("/api/client/update?platform=linux-x86_64&version=1.2.0").await;
         assert_eq!(app.db.audit_list(0, None, "update.viewer_version").unwrap()[0].result, "updated from 1.1.6");
     }
 }

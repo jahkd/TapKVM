@@ -37,7 +37,7 @@ use std::collections::BTreeMap;
 pub const MARKER: &str = "restore-result.json";
 /// Where a restore is prepared: on disk, below a folder of root. Not in the
 /// data folder: the server owns that one, so it could put its own files in
-/// place of the checked ones (1.1.7 re-audit).
+/// place of the checked ones (1.2.0 re-audit).
 pub const STAGING: &str = "/var/lib/tapkvm-restore";
 
 /// [`STAGING`]; for tests, a folder beside their data folder.
@@ -67,7 +67,7 @@ pub fn claim(data_dir: &Path) -> anyhow::Result<Claim> {
 }
 
 /// At the start of the helper: remove the staging folder that releases up to
-/// 1.1.7 left in the data folder, and a restore prepared over an hour ago. The
+/// 1.1.6 left in the data folder, and a restore prepared over an hour ago. The
 /// copies of an interrupted restore (`rollback`) stay for root.
 pub fn clear_leftovers(data_dir: &Path) {
     let _ = safe::remove_any(&data_dir.join(".restore"));
@@ -129,7 +129,7 @@ pub fn target_of(entry: &str, data_dir: &Path, identity_backup: bool) -> Option<
         "etc/ssh/sshd_config.d/10-tapkvm.conf" | "etc/modules-load.d/tapkvm-admin.conf" => plain(e),
         "etc/hostname" if identity_backup => plain(e),
         // The keys that sign updates come from this device's installer only
-        // (1.1.7 audit): a backup can't add a key that root then trusts.
+        // (1.2.0 audit): a backup can't add a key that root then trusts.
         _ if e.starts_with("etc/tapkvm/update-keys/") => None,
         _ if e.starts_with("etc/tapkvm/") && !e.ends_with('/') && !e.contains("/../") => plain(e),
         _ if e.starts_with("etc/NetworkManager/system-connections/") && e.ends_with(".nmconnection") && !e[38..].contains('/') => plain(e),
@@ -138,7 +138,7 @@ pub fn target_of(entry: &str, data_dir: &Path, identity_backup: bool) -> Option<
 }
 
 /// `config.toml` tables that hold root's own policy, kept whole from this
-/// device (1.1.7 audit). `[terminal]` decides who gets a shell (D113): a
+/// device (1.2.0 audit). `[terminal]` decides who gets a shell (D113): a
 /// backup must not change that.
 pub const ROOT_TABLES: &[&str] = &["terminal"];
 
@@ -148,7 +148,7 @@ pub const ROOT_TABLES: &[&str] = &["terminal"];
 pub fn merge_config(restored: &str, current: &str) -> anyhow::Result<String> {
     use toml_edit::{DocumentMut, Item, Table};
     // An inline table (`kvm = { … }`) becomes a normal one, so that the rules
-    // below see its keys (1.1.7 re-audit). Anything else at that name goes.
+    // below see its keys (1.2.0 re-audit). Anything else at that name goes.
     fn normal_tables(doc: &mut DocumentMut) {
         let mut names: Vec<&str> = HOST_KEYS.iter().map(|(t, _)| *t).collect();
         names.dedup();
@@ -202,7 +202,7 @@ pub fn merge_config(restored: &str, current: &str) -> anyhow::Result<String> {
 }
 
 /// Two archive entries that end up as one file, if any: only one of them is
-/// what [`prepare`] checked (1.1.7 re-audit).
+/// what [`prepare`] checked (1.2.0 re-audit).
 fn duplicate_entry(list: &str) -> Option<String> {
     let mut seen = std::collections::HashSet::new();
     for e in list.lines().filter(|e| !e.ends_with('/')) {
@@ -439,7 +439,7 @@ pub(crate) async fn prepare_in(
 /// Make a staging folder with room for a restore of `size` bytes (PORT-5).
 pub fn make_staging(data_dir: &Path, size: u64) -> anyhow::Result<PathBuf> {
     let st = staging(data_dir);
-    // Up to 1.1.7 the staging folder was in the data folder.
+    // Up to 1.1.6 the staging folder was in the data folder.
     let _ = safe::remove_any(&data_dir.join(".restore"));
     // A restore prepared earlier and never applied: start over.
     safe::private_dir(&st)?;
@@ -690,7 +690,7 @@ fn write_plan(plan: &BTreeMap<PathBuf, PathBuf>, config: &Path, wifi_iface: &str
 /// (`set_ssh_settings`), each with a value it can write, the first one of
 /// each wins (as in sshd). Every other line (comments too) is dropped: an
 /// unknown directive such as `AuthorizedKeysCommand` or a `Match` block would
-/// make a backup root-equivalent (1.1.7 audit). A drop-in this device wrote
+/// make a backup root-equivalent (1.2.0 audit). A drop-in this device wrote
 /// passes unchanged.
 pub fn sshd_dropin_known(text: &str) -> String {
     const KNOWN: &[(&str, &[&str])] = &[
@@ -999,7 +999,7 @@ mod tests {
         );
     }
 
-    /// 1.1.7 audit: the web terminal policy is root's decision on this device
+    /// 1.2.0 audit: the web terminal policy is root's decision on this device
     /// (D113). A backup can't turn it on or add root.
     #[test]
     fn a_restore_keeps_the_device_terminal_policy() {
@@ -1015,7 +1015,7 @@ mod tests {
         assert_eq!(c.terminal, crate::config::TerminalCfg::default(), "{m}");
     }
 
-    /// 1.1.7 audit: the keys that sign updates are what this device's
+    /// 1.2.0 audit: the keys that sign updates are what this device's
     /// installer put there, never what a backup holds.
     #[test]
     fn update_keys_are_never_restored() {
@@ -1026,7 +1026,7 @@ mod tests {
         assert!(target_of("etc/tapkvm/config.toml", d, true).is_some());
     }
 
-    /// 1.1.7 audit: the restored SSH drop-in keeps only the settings TapKVM
+    /// 1.2.0 audit: the restored SSH drop-in keeps only the settings TapKVM
     /// writes itself. Any other sshd directive (a command run as root, a
     /// `Match` block) is dropped.
     #[test]
@@ -1389,7 +1389,7 @@ mod flow_tests {
         assert!(calls.iter().any(|c| c.starts_with("useradd -m -s ") && c.ends_with(" zz-restore-test")), "{calls:?}");
         assert!(!calls.iter().any(|c| c.contains("Not Valid")), "invalid names are skipped");
         // Each file has its owner before it takes its name, and only the
-        // restored files change owner (1.1.7 re-audit).
+        // restored files change owner (1.2.0 re-audit).
         assert!(!calls.iter().any(|c| c.starts_with("chown")), "{calls:?}");
         use std::os::unix::fs::MetadataExt;
         let owner = std::fs::metadata(&data).map(|m| (m.uid(), m.gid())).unwrap();

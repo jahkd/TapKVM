@@ -112,7 +112,7 @@ pub async fn reach(server: &ServerEntry) -> (String, Way) {
     let (addr, way) = tapkvm_reach::route::address(&hp).await;
     // The tunnel leads to the box's address but another certificate: connect
     // there, so the pin refuses it and the warning of D41 shows what it
-    // presented (1.1.7 audit; before, the private address was tried for ever).
+    // presented (1.2.0 audit; before, the private address was tried for ever).
     if way == Way::Private
         && let Some(at) = tapkvm_reach::route::tunnel_mismatch(&hp)
     {
@@ -442,7 +442,7 @@ async fn session(
                                 });
                             }
                             // On the unencrypted link (D62) anyone on the network can
-                            // send these: never fatal there (1.1.7 audit).
+                            // send these: never fatal there (1.2.0 audit).
                             Control::AuthError { .. } | Control::Kicked { .. } if plain => {
                                 *no_plain = true;
                                 anyhow::bail!(PLAIN_REFUSED);
@@ -1195,7 +1195,7 @@ mod server_tests {
         r.finished().await;
     }
 
-    /// 1.1.7 audit: on the unencrypted link (D62) anyone on the network can pose
+    /// 1.2.0 audit: on the unencrypted link (D62) anyone on the network can pose
     /// as the box, so its refusal or kick is not believed: the stream tries again
     /// over TLS, where the box's own answer counts.
     #[tokio::test(flavor = "multi_thread")]
@@ -1273,7 +1273,7 @@ mod server_tests {
         assert_eq!(s.log().iter().filter(|l| *l == "GET /api/stream").count(), 1, "one connection over TLS");
     }
 
-    /// 1.1.7 audit: a tunnel that leads to another certificate was taken as "no
+    /// 1.2.0 audit: a tunnel that leads to another certificate was taken as "no
     /// answer", and the stream tried the private address for ever. It is now the
     /// changed-certificate warning (D41), with the certificate presented.
     #[tokio::test(flavor = "multi_thread")]

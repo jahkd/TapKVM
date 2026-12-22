@@ -150,11 +150,11 @@ fn staging_signed_packages_and_the_update_status() {
     // The command line may go back a version on purpose.
     let old = package(&d, &key, "0.0.1", &[("bin/tapkvm-server", 0o755, works.clone())]);
     assert!(crate::update::stage(&old, true).is_ok());
-    // 1.1.7 audit: through the server (the admin page), the root helper never
+    // 1.2.0 audit: through the server (the admin page), the root helper never
     // goes below its own floor, whatever the request says.
     let n = releases();
     let e = crate::update::stage_for_server(&old, true).unwrap_err().to_string();
-    assert!(e.contains("cannot go back further than 1.1.7") && !e.starts_with('['), "{e}");
+    assert!(e.contains("cannot go back further than 1.2.0") && !e.starts_with('['), "{e}");
     assert_eq!(releases(), n, "nothing left behind");
     let newer = package(&d, &key, "99.0.5", &[("bin/tapkvm-server", 0o755, works.clone())]);
     let staged = crate::update::stage_for_server(&newer, false);

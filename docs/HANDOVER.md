@@ -2,7 +2,7 @@
 
 **Read this first when you take over.** Keep it current. A person who changes the state, priorities or known issues updates this file in the same commit.
 
-*Last updated: 2026-12-22 (D1–D178, release 1.1.7: the Android viewer is landscape (D169) and its full-screen controls are back (D177). The desktop client and the Android app install updates by themselves (D170, D171). A box is added over the internet only with its pairing code (D176), and the tunnel serves only the apps' API (D174). It also has the fixes from a full audit of the root helper, the server, the admin page, the command line and the clients (D172, D173, D175, D177).)*
+*Last updated: 2026-12-22 (D1–D178, release 1.2.0: the Android viewer is landscape (D169) and its full-screen controls are back (D177). The desktop client and the Android app install updates by themselves (D170, D171). A box is added over the internet only with its pairing code (D176), and the tunnel serves only the apps' API (D174). It also has the fixes from a full audit of the root helper, the server, the admin page, the command line and the clients (D172, D173, D175, D177).)*
 
 ## Now (state in one screen)
 
@@ -66,12 +66,12 @@
   - Installation of the running release again from GitHub (D163). CodeQL on the PC (D164).
 - **1.1.2 (D165, D166):** the screens of the Android app are Kotlin and Jetpack Compose over the Rust engine. The docs and the app text follow ASD-STE100, and `scripts/lib/check-ste.sh` checks them.
 - **1.1.6 (D167, D168):** the Android app works with the *Nearby devices* permission of Android 17 and stays on Wi-Fi. CI builds the disk image on macOS 26 if macOS 27 gives no runner. GitHub gave no macOS runner for this release, so its disk image was built on a MacBook.
-- **Published on GitHub:** 1.1.2 and 1.1.6 (the latest). 1.1.7 is next.
+- **Published on GitHub:** 1.1.2 and 1.1.6 (the latest). 1.2.0 is next.
 
 **Verification so far:**
 - **1789 Rust tests** in the gate run of 2026-12-22 (1415 server, 233 client, 19 remote access, 79 Android engine, 8 protocol, 4 keyboard-bridge protocol, 16 update packages, 15 tooling). These are unit tests plus in-process API, WebSocket, supervisor, permission, terminal and feature-interaction suites. Also property tests, upgrade fixtures of 1.0.0 and 1.0.10, and robustness tests. 12 fuzz targets (`fuzz/`, 30 s each in CI). Shell tests: update apply/roll-back, uninstall, attribution check. clippy `-D warnings` and cargo-deny pass with no advisory exceptions.
 - **Drift tests** keep the docs correct. Every route has a guard and is in `docs/PROTOCOL.md` and `docs/ACCESS.md`. Every changing route is audited. Every decision cited in code exists.
-- **Docker e2e suite 411/411** (2026-12-22 for 1.1.7). It includes encrypted backups and restore preparation (D107, D108) and the newer features. It also includes a real shell through the web terminal under the policy of root (D113), and audit entries at a TCP syslog collector (D114). Also the access review (D115) and the RTSP, MQTT and RDP off-switches.
+- **Docker e2e suite 411/411** (2026-12-22 for 1.2.0). It includes encrypted backups and restore preparation (D107, D108) and the newer features. It also includes a real shell through the web terminal under the policy of root (D113), and audit entries at a TCP syslog collector (D114). Also the access review (D115) and the RTSP, MQTT and RDP off-switches.
 - **Every supported distribution** in clean containers, 9 images (`scripts/test-distros.sh`, list in `scripts/lib/distro-images.txt`). This covers unit tests, our packages, the upgrade from the previous release, the package step of the installer and the whole installer with systemd (D156).
 - **GPU encoders** on a PC: NVENC and AMD VA-API, 300/300 frames.
 
@@ -87,7 +87,7 @@ Before the reinstall, the 1.0.0 development build passed 21 feature checks on th
 - **Not yet on the device:** a full RDP session, mouse capture, 1080p sources, sound end to end over I2S, Home Assistant, real alert destinations.
 
 ## Priorities (in order)
-0. **Release 1.1.7** (with the OK of the owner, docs/RELEASING.md). Push the tag, and GitHub builds a signed draft (D160). Install the draft on the test Pi Zero W and the Pi 3B screen, and run `scripts/pi-smoke.sh` (with streaming). Then publish it.
+0. **Release 1.2.0** (with the OK of the owner, docs/RELEASING.md). Push the tag, and GitHub builds a signed draft (D160). Install the draft on the test Pi Zero W and the Pi 3B screen, and run `scripts/pi-smoke.sh` (with streaming). Then publish it.
 1. **Watch the Wi-Fi drops of the Pi.** The Pi often disappears from the LAN for long periods. On 2026-12-11 its log showed that it was *not* frozen (it renewed DHCP and synced NTP the whole time). Thus the cause is possibly the router/access point (ARP, client isolation, band steering) or power through the USB hub. Self-repair (D61) and the SD-card system log are now on. After the next drop, examine `journalctl -b -1`.
 2. **Hand checks on the Pi:** a full RDP session (Remmina or Windows App), mouse capture, the new admin page on phone and PC.
 3. **The DVR as the source:** which HDMI modes it sends, relative vs absolute mouse and its scale, the pattern-lock drag.

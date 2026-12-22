@@ -2691,7 +2691,7 @@ Tests: `android/src/update_tests.rs` (the release, the checksum list and the sig
 
 ## D172 — The root helper: fixes from the audit
 
-**Decided (2026-12-22). Selected by: user** (a full audit, with the fixes in 1.1.7) **and agent** (the options and how each fix works).
+**Decided (2026-12-22). Selected by: user** (a full audit, with the fixes in 1.2.0) **and agent** (the options and how each fix works).
 
 | Question | Options | Chosen | Why |
 |---|---|---|---|
@@ -2703,7 +2703,7 @@ Tests: `android/src/update_tests.rs` (the release, the checksum list and the sig
 | Where a restore is prepared | `<data_dir>/.restore` (D108); **a folder of root** | `/var/lib/tapkvm-restore`, 0700, for one restore at a time. A backup with two entries for one file is refused | The server owns the data folder and could replace the checked files |
 | Root's files in the server's folders | write in place; **a new file that then takes the name** | `netd_admin/safe.rs`: made exclusively, with its owner set while it is open. The work folder of a backup is in `/run/tapkvm` | A link that the server puts there leads root nowhere |
 | `cloudflared --version` | as root; **as `tapkvm-tunnel` with no privileges** | `setpriv` with no other groups, no new privileges and no capabilities. An older cloudflared never replaces a newer one | A downloaded program never runs as root |
-| A downgrade that the server asks for | trust the server; command line only; **a floor in the helper** | The helper refuses a server request for a version older than 1.1.7, for a package and for *Go back*. Root has no floor (`--allow-downgrade`, `admin update rollback`), and the way back after a failed update has none | The admin page cannot put back a version with these faults |
+| A downgrade that the server asks for | trust the server; command line only; **a floor in the helper** | The helper refuses a server request for a version older than 1.2.0, for a package and for *Go back*. Root has no floor (`--allow-downgrade`, `admin update rollback`), and the way back after a failed update has none | The admin page cannot put back a version with these faults |
 | Update keys at install | add only; **exactly the keys that the release ships** | The installer, the .deb and the .rpm (`scripts/install/update-keys.sh`) remove a key that the release does not ship. If the release ships no keys, they remove nothing | A retired key stops being trusted |
 | The scheduler | one job after another; **one task for each job that is due** | A restart job starts only when no other job, update, backup, Lynis scan or fix runs. A guard frees a job's claim if it panics | A long job does not stop the others, and a restart never cuts a job off |
 | The security check | **also DES hashes and `User_Alias` rules** | DES password hashes, sudo rules through `User_Alias` (also nested and in other sudoers files), user lists and joined lines | They gave a passwordless sudo rule or a weak hash that the check did not see |
@@ -2713,7 +2713,7 @@ Tests: `a_restore_keeps_the_device_terminal_policy`, `update_keys_are_never_rest
 
 ## D173 — Desktop client: fixes from the audit
 
-**Decided (2026-12-22). Selected by: user** (a full audit, with the fixes in 1.1.7) **and agent** (the options and how each fix works).
+**Decided (2026-12-22). Selected by: user** (a full audit, with the fixes in 1.2.0) **and agent** (the options and how each fix works).
 
 | Question | Options | Chosen | Why |
 |---|---|---|---|
@@ -2732,7 +2732,7 @@ Tests: `a_saved_box_with_another_certificate_is_never_trusted_silently`, `signin
 
 ## D174 — The tunnel serves only the apps' API
 
-**Decided (2026-12-22). Selected by: user** (a full audit, with the fixes in 1.1.7) **and agent** (how).
+**Decided (2026-12-22). Selected by: user** (a full audit, with the fixes in 1.2.0) **and agent** (how).
 
 | Question | Options | Chosen | Why |
 |---|---|---|---|
@@ -2745,7 +2745,7 @@ Tests in `tests/tunnel.rs`: `the_tunnel_serves_only_the_routes_the_apps_use`, `a
 
 ## D175 — Server, admin page and command line: fixes from the audit
 
-**Decided (2026-12-22). Selected by: user** (a full audit with the fixes in 1.1.7, and security first: user permissions and groups) **and agent** (the options and how each fix works).
+**Decided (2026-12-22). Selected by: user** (a full audit with the fixes in 1.2.0, and security first: user permissions and groups) **and agent** (the options and how each fix works).
 
 | Question | Options | Chosen | Why |
 |---|---|---|---|
@@ -2786,7 +2786,7 @@ Tests: Android `pairing_tests.rs` (`a_pairing_link_reads_the_tunnel`, `pairing_g
 
 ## D177 — Android: the viewer's controls come back, and fixes from the audit
 
-**Decided (2026-12-22). Selected by: user** (look for other things lost like the landscape fix, and a full security audit with fixes in 1.1.7) **and agent** (each fix).
+**Decided (2026-12-22). Selected by: user** (look for other things lost like the landscape fix, and a full security audit with fixes in 1.2.0) **and agent** (each fix).
 
 The rewrite in Compose (D166) lost some of the viewer's controls. A sweep against 1.1.0 found them, and an audit of the app found the other items.
 

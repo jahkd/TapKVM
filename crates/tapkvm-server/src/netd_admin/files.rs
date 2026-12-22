@@ -700,7 +700,7 @@ mod sealed_tests {
         assert!(!s.inside(Path::new("/etc/hostname")));
     }
 
-    /// 1.1.7 audit: the Cloudflare tunnel token is a secret TapKVM keeps.
+    /// 1.2.0 audit: the Cloudflare tunnel token is a secret TapKVM keeps.
     #[test]
     fn the_tunnel_token_is_sealed() {
         let s = Sealed::for_config(&crate::config::Config::default());

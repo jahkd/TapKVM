@@ -582,7 +582,7 @@ fn nothing_goes_to_the_box_before_auth_ok() {
         Reply::ws(move |ws| {
             // The input is in the queue before the box says hello.
             std::thread::sleep(Duration::from_millis(300));
-            send(ws, &Control::Hello { protocol: 1, server_name: "box".into(), server_version: "1.1.7".into() });
+            send(ws, &Control::Hello { protocol: 1, server_name: "box".into(), server_version: "1.2.0".into() });
             let first = recv(ws);
             let _ = got_tx.send(first.clone());
             if !matches!(first, Some(Control::Auth { .. })) {
@@ -616,7 +616,7 @@ fn a_silent_box_is_a_lost_connection() {
             return Reply::json(404, serde_json::json!({}));
         }
         Reply::ws(|ws| {
-            greet(ws, "1.1.7");
+            greet(ws, "1.2.0");
             until_closed(ws);
         })
     });
@@ -638,7 +638,7 @@ fn input_that_cannot_be_sent_does_not_hide_a_lost_connection() {
             return Reply::json(404, serde_json::json!({}));
         }
         Reply::ws(|ws| {
-            crate::fake_server::greet(ws, "1.1.7");
+            crate::fake_server::greet(ws, "1.2.0");
             // Nothing is read: the buffers of the connection fill up.
             std::thread::sleep(Duration::from_secs(20));
         })
@@ -662,7 +662,7 @@ fn an_idle_box_that_pings_stays_connected() {
         }
         let done_tx = done_tx.clone();
         Reply::ws(move |ws| {
-            greet(ws, "1.1.7");
+            greet(ws, "1.2.0");
             for t in 0..20 {
                 send(ws, &Control::Ping { t });
                 std::thread::sleep(Duration::from_millis(200));
@@ -688,11 +688,11 @@ fn a_full_box_is_tried_again() {
         let n = n.clone();
         Reply::ws(move |ws| {
             if n.fetch_add(1, Ordering::SeqCst) == 0 {
-                send(ws, &Control::Hello { protocol: 1, server_name: "box".into(), server_version: "1.1.7".into() });
+                send(ws, &Control::Hello { protocol: 1, server_name: "box".into(), server_version: "1.2.0".into() });
                 recv(ws);
                 send(ws, &Control::Kicked { reason: "server full (6 viewers)".into() });
             } else {
-                greet(ws, "1.1.7");
+                greet(ws, "1.2.0");
             }
             until_closed(ws);
         })
@@ -713,7 +713,7 @@ fn each_picture_has_its_own_size_and_pixels() {
             return Reply::json(404, serde_json::json!({}));
         }
         Reply::ws(|ws| {
-            greet(ws, "1.1.7");
+            greet(ws, "1.2.0");
             for (i, (w, h)) in SIZES.into_iter().enumerate() {
                 frame(ws, MediaKind::Video, flags::KEYFRAME, i as u16, 0, &h264_keyframe(w, h));
             }

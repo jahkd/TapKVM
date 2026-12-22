@@ -1232,7 +1232,7 @@ fn a_servers_internet_address_is_set_by_hand() {
     assert_eq!(a.cfg.servers[0].tunnel.as_deref(), Some("kvm.example.com"), "kept");
 }
 
-/// 1.1.7 audit: a typed password, authenticator code or pairing code stayed in
+/// 1.2.0 audit: a typed password, authenticator code or pairing code stayed in
 /// memory after Back, Reject or a new probe; they are dropped there now.
 #[test]
 fn typed_secrets_go_on_back_reject_and_a_new_probe() {
@@ -1264,7 +1264,7 @@ fn typed_secrets_go_on_back_reject_and_a_new_probe() {
     assert!(gone(&a), "a new probe");
 }
 
-/// 1.1.7 audit: a saved box that presents another certificate when signing in
+/// 1.2.0 audit: a saved box that presents another certificate when signing in
 /// again: accepting the new one on the warning pins it, then goes to the sign-in.
 #[test]
 fn accepting_a_changed_certificate_before_signing_in_again_goes_to_the_sign_in() {
@@ -1280,7 +1280,7 @@ fn accepting_a_changed_certificate_before_signing_in_again_goes_to_the_sign_in()
     assert_eq!(ClientConfig::load().unwrap().servers[0].fingerprint, "ef".repeat(32), "saved");
 }
 
-/// 1.1.7 audit: through the tunnel the admin page (on the box's own network) can't
+/// 1.2.0 audit: through the tunnel the admin page (on the box's own network) can't
 /// be opened; the menu says so instead of opening a page that never loads.
 #[test]
 fn the_admin_page_is_not_offered_through_the_tunnel() {
@@ -1295,7 +1295,7 @@ fn the_admin_page_is_not_offered_through_the_tunnel() {
     assert!(a.toast.as_ref().is_some_and(|(t, _)| t == "The admin page opens on the box's own network only."));
 }
 
-/// 1.1.7 audit: a saved internet address could not be removed (an empty field
+/// 1.2.0 audit: a saved internet address could not be removed (an empty field
 /// keeps it). Remove takes it away when the settings are saved.
 #[test]
 fn a_saved_internet_address_can_be_removed() {

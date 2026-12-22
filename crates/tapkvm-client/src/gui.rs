@@ -788,7 +788,7 @@ impl TapKvmApp {
     /// the network, and the server to play straight away, if any.
     /// `said`: a message about the settings file from before the window.
     fn start(ctx: &egui::Context, autoconnect: Option<ServerEntry>, said: Option<String>) -> Self {
-        // A file that does not read is moved aside and said, never written over (1.1.7 audit).
+        // A file that does not read is moved aside and said, never written over (1.2.0 audit).
         let (cfg, unread) = ClientConfig::load_or_recover(&crate::config::path());
         let mut app = Self::build(cfg);
         app.error = unread.or(said);
@@ -941,7 +941,7 @@ impl TapKvmApp {
     }
 
     /// Typed password, authenticator code and pairing code: kept only while the
-    /// sign-in screen needs them (1.1.7 audit).
+    /// sign-in screen needs them (1.2.0 audit).
     fn forget_secrets(&mut self) {
         self.password.clear();
         self.totp.clear();

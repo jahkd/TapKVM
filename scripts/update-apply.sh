@@ -67,7 +67,7 @@ install_release() {
 
 # Run a command on the database folder with the rights of the folder's owner.
 # The server owns that folder and can plant a link at any name in it. The
-# command can reach no more than the server can (1.1.7 re-audit).
+# command can reach no more than the server can (1.2.0 re-audit).
 as_db_owner() {
   local dir uid gid
   dir=$(dirname "$DB")

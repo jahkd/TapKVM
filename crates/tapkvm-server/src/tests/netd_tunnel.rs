@@ -92,7 +92,7 @@ fn versions_and_connections_are_read_from_cloudflared() {
 /// Answers `<root>/…/cloudflared --version` from the file's contents (a missing
 /// file fails, as a missing program would); everything else goes to the script.
 /// The program must be started through `setpriv` as the tunnel's user with no
-/// privileges (1.1.7 audit): a start as root fails and is counted.
+/// privileges (1.2.0 audit): a start as root fails and is counted.
 struct Machine {
     root: std::path::PathBuf,
     script: Arc<Script>,
@@ -125,7 +125,7 @@ impl crate::netd::nm::CommandRunner for Machine {
     }
 }
 
-/// 1.1.7 audit: the helper never starts a downloaded cloudflared as root, not
+/// 1.2.0 audit: the helper never starts a downloaded cloudflared as root, not
 /// even to read its version: it runs as `tapkvm-tunnel` with no privileges.
 #[tokio::test]
 async fn cloudflared_never_runs_as_root() {
@@ -144,7 +144,7 @@ async fn cloudflared_never_runs_as_root() {
     }
 }
 
-/// 1.1.7 audit: an older release (GitHub's answer can be wrong or replayed)
+/// 1.2.0 audit: an older release (GitHub's answer can be wrong or replayed)
 /// never replaces a newer cloudflared.
 #[tokio::test]
 async fn an_older_cloudflared_is_never_installed() {

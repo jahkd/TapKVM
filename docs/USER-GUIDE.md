@@ -872,7 +872,7 @@ All of these need elevation.
   automatically.
 - *Go back to the previous version* does that by hand. Changes after the
   update are lost, but not the audit trail. It does not go further than
-  1.1.7. For an older version, use the command line (OPERATIONS.md).
+  1.2.0. For an older version, use the command line (OPERATIONS.md).
 - *Last version change* and the log show every version that this box ran,
   and how it was installed (installer over SSH, `.deb`/`.rpm`, update package).
 - **From GitHub releases**: the box looks in the repository of the project. To

@@ -379,7 +379,7 @@ mod tests {
         assert_eq!(on_offer(false, true, DiskImage, false, "9.0.0", None), OnOffer::Install);
         // An admin install: said only; Help → Install update says why it cannot.
         assert_eq!(on_offer(false, true, ReadOnly, false, "9.0.0", None), OnOffer::Notify);
-        // Turned off: as before 1.1.7.
+        // Turned off: as before 1.2.0.
         assert_eq!(on_offer(false, false, InPlace, false, "9.0.0", None), OnOffer::Notify);
         // The button installs whatever the preference says.
         assert_eq!(on_offer(true, false, InPlace, false, "9.0.0", None), OnOffer::Install);

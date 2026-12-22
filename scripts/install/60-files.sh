@@ -41,7 +41,7 @@ if [ "${TAPKVM_BOARD_CHOSEN:-}" = environment ]; then
   info "board $TAPKVM_BOARD_ID saved in /etc/tapkvm/config.toml ([board] id)"
 fi
 # Updates (D89): the keys update packages must be signed with, exactly as
-# this release ships them (a key it no longer ships is removed, 1.1.7 audit).
+# this release ships them (a key it no longer ships is removed, 1.2.0 audit).
 install_update_keys "$REPO/deploy/update-keys" /etc/tapkvm/update-keys
 rm -f /usr/local/lib/tapkvm/update-check.sh
 # Installed from somewhere other than a release folder (a copied project, the

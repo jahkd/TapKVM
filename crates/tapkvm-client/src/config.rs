@@ -203,7 +203,7 @@ pub struct AppPrefs {
     #[serde(skip_serializing_if = "String::is_empty")]
     pub update_repo: String,
     /// Install an update found by itself where it can, else get the package
-    /// (D170, 1.1.7). On for files from before it (`serde(default)`).
+    /// (D170, 1.2.0). On for files from before it (`serde(default)`).
     pub install_updates: bool,
     /// Connect to the default server when the app starts.
     pub connect_on_start: bool,
@@ -308,7 +308,7 @@ impl ClientConfig {
     }
 
     /// The settings for the window. A file that does not read is never taken as
-    /// empty settings that the next save writes over (1.1.7 audit): it is moved
+    /// empty settings that the next save writes over (1.2.0 audit): it is moved
     /// to `client.toml.bad-<seconds>`, and the second value says so in words.
     #[cfg_attr(not(feature = "gui"), allow(dead_code))] // used by the window only
     pub fn load_or_recover(p: &std::path::Path) -> (Self, Option<String>) {
@@ -535,7 +535,7 @@ token = "t"
         assert_eq!(back.servers, c.servers);
     }
 
-    /// D170: a settings file from before 1.1.7 has no install_updates: it
+    /// D170: a settings file from before 1.2.0 has no install_updates: it
     /// loads with it on, as a new one. Turned off, it is written and read back.
     #[test]
     fn old_files_install_updates_automatically() {
@@ -645,7 +645,7 @@ token = "t"
         assert!(!c.remove("lab"));
     }
 
-    /// 1.1.7 audit: signing in again never changes the certificate saved for a
+    /// 1.2.0 audit: signing in again never changes the certificate saved for a
     /// box. Only accepting the change on the warning (D41) does.
     #[test]
     fn signing_in_again_never_changes_a_saved_certificate() {
@@ -664,7 +664,7 @@ token = "t"
         assert_eq!(c.servers[0].fingerprint, "bb".repeat(32), "accepted on the warning");
     }
 
-    /// 1.1.7 audit: a file that does not read is moved aside (never taken as
+    /// 1.2.0 audit: a file that does not read is moved aside (never taken as
     /// empty), and a save never replaces a file that does not read.
     #[test]
     fn a_settings_file_that_does_not_read_is_moved_aside_never_overwritten() {

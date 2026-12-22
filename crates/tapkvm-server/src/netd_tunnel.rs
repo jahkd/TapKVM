@@ -16,7 +16,7 @@
 //! new binary must print its version before it replaces the old one, and it
 //! never replaces a newer one. The helper never runs cloudflared as root: it
 //! reads the version as `tapkvm-tunnel` with no privileges ([`UNPRIVILEGED`],
-//! 1.1.7 audit). When the
+//! 1.2.0 audit). When the
 //! tunnel is running, it is restarted and must register a connection within a
 //! minute, or the previous binary is put back. The daily job `tunnel_update`
 //! calls [`update`] (cloudflared's own updater is off: `--no-autoupdate`).
@@ -149,7 +149,7 @@ pub fn newer(a: &str, b: &str) -> bool {
 }
 
 /// The `setpriv` options that drop root before a downloaded cloudflared starts
-/// (1.1.7 audit): the tunnel's user and group, no other groups, no new
+/// (1.2.0 audit): the tunnel's user and group, no other groups, no new
 /// privileges, no capabilities. The helper never runs the program as root.
 pub const UNPRIVILEGED: [&str; 7] = [
     "--reuid=tapkvm-tunnel",
@@ -294,7 +294,7 @@ async fn update_in(work: &std::path::Path, asset: &str, have: Option<String>) ->
     if have.as_deref() == Some(p.version.as_str()) {
         return Ok(json!({ "message": format!("cloudflared {} is the newest release", p.version), "version": p.version }));
     }
-    // Never back to an older program (1.1.7 audit).
+    // Never back to an older program (1.2.0 audit).
     if let Some(h) = have.as_deref().filter(|h| newer(h, &p.version)) {
         return Ok(
             json!({ "message": format!("cloudflared {h} is newer than the release on GitHub ({}): not changed", p.version), "version": h }),

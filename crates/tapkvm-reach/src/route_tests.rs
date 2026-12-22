@@ -94,7 +94,7 @@ async fn the_tunnel_is_checked_before_it_is_used() {
     assert_eq!(ask(&a, &c.fp, "checked").await.unwrap(), "box got: checked\n");
 }
 
-/// 1.1.7 audit: a tunnel that answers with another certificate is not used, and
+/// 1.2.0 audit: a tunnel that answers with another certificate is not used, and
 /// it is told apart from a tunnel that does not answer: the app can then warn
 /// about a changed certificate (D41) in place of trying the private address for ever.
 #[tokio::test(flavor = "multi_thread")]

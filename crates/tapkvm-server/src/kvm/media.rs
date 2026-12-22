@@ -206,10 +206,10 @@ fn as_account<T: Send>(name: &str, _f: impl FnOnce(u32) -> Result<T, String> + S
 #[cfg(unix)]
 /// The checks the **root helper** makes before it shows a file to the source.
 /// Returns the image, open: the helper gives the drive this open file, never
-/// the name again (1.1.7 audit), so the server, which owns the media folder,
+/// the name again (1.2.0 audit), so the server, which owns the media folder,
 /// can't swap the name for a link to a root file after the check. The file is
 /// opened with the rights of the service account (`read_only`: to read), and
-/// [`may_show`] decides on the open file (1.1.7 re-audit).
+/// [`may_show`] decides on the open file (1.2.0 re-audit).
 pub fn check_image(media_dir: &Path, name: &str, cdrom: bool, read_only: bool) -> Result<std::fs::File, String> {
     use std::os::unix::fs::MetadataExt;
     if !valid_name(name) {

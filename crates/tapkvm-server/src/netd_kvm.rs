@@ -203,7 +203,7 @@ pub fn plan_with(mode: MouseMode, serial: &str, usb: UsbOpts, media: bool) -> Ve
 /// The CD-ROM and read-only switches can only change while the drive is
 /// empty, so this always ejects first.
 ///
-/// The drive gets `/proc/self/fd/N`, the open file, never the name (1.1.7
+/// The drive gets `/proc/self/fd/N`, the open file, never the name (1.2.0
 /// audit). The kernel opens the path in the context of this process, so the
 /// magic link gives the same file that was checked. The kernel then keeps its
 /// own reference to that file, so the caller can close its descriptor after
@@ -552,7 +552,7 @@ mod media_tests {
         let _ = std::fs::remove_dir_all(&g);
     }
 
-    /// 1.1.7 audit: the drive gets the file the helper checked, by its open
+    /// 1.2.0 audit: the drive gets the file the helper checked, by its open
     /// descriptor. A swap of the name for a link to a root file after the
     /// check changes nothing.
     #[test]

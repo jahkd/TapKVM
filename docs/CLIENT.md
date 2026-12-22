@@ -197,7 +197,7 @@ The client always asks GitHub first. It asks the box only when GitHub has nothin
 
 **Signed releases only.** The client never installs the program of a box by itself, also not after *Check for a newer version*. The box gives the program and also its checksum. Thus a bad box could run any program on each computer that connects.
 
-**Install by itself:** Preferences → Updates → *Install updates automatically* is on by default. Settings files from before 1.1.7 load with it on. When it is on and a check finds a newer version on GitHub:
+**Install by itself:** Preferences → Updates → *Install updates automatically* is on by default. Settings files from before 1.2.0 load with it on. When it is on and a check finds a newer version on GitHub:
 - **A copy that can replace itself** installs the update in the background. Examples: Windows (the folder from the zip), Linux from the tarball, or any copy in a folder that you can write to. The client does not start again while a stream is open. It shows a notice with *Restart now*. When the window is not in use (no stream, no dialog, no message, no text typed), the client starts again immediately.
 - **A .deb, .rpm or Mac copy:** the client downloads the file from GitHub and checks it. It keeps the file in Downloads. The notice tells you that one step is left. *Last step* (or Help → Install update) shows the `apt`, `dnf` or `open` command. The client never uses `sudo`. If the checked file is already in Downloads, the client does not download it again.
 - **A copy in a folder that you cannot write to** (for example `/usr/local/bin` as a normal user, or `C:\Program Files`): the client shows the notice only.

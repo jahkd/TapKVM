@@ -1309,7 +1309,7 @@ async fn the_server_cannot_go_back_below_the_downgrade_floor() {
     crate::netd_tools::host::with(fk, async {
         for (name, manifest, why) in [
             ("old-1", r#"{"version":"1.1.6"}"#, "1.1.6"),
-            ("old-2", r#"{"version":"1.1.7-rc.1"}"#, "1.1.7-rc.1"),
+            ("old-2", r#"{"version":"1.2.0-rc.1"}"#, "1.2.0-rc.1"),
             ("bad-1", "not json", "cannot be read"),
             ("bad-2", r#"{"commit":"x"}"#, "cannot be read"),
         ] {
@@ -1321,7 +1321,7 @@ async fn the_server_cannot_go_back_below_the_downgrade_floor() {
             assert!(!s.ran("systemd-run"), "{name}: no job starts");
         }
         // A release at the floor or newer: as before.
-        previous(&release("new-1", r#"{"version":"1.1.7"}"#));
+        previous(&release("new-1", r#"{"version":"1.2.0"}"#));
         let r = n.clone().serve(NetdRequest::UpdateRollback).await;
         assert!(r.ok && s.ran("systemd-run"), "{:?}", r.error);
         // Root on the command line has no floor.

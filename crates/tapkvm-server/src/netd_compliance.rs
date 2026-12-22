@@ -184,14 +184,14 @@ pub struct NopasswdRule {
     /// The user list as written: a user, `%group`, a `User_Alias` or a list.
     pub who: String,
     /// The users and `%groups` the rule is for, with each `User_Alias`
-    /// replaced by its members and each list split (1.1.7 audit).
+    /// replaced by its members and each list split (1.2.0 audit).
     pub members: Vec<String>,
     pub file: String,
     pub line: String,
 }
 
 /// Sudoers text as logical lines, without comments, read as sudo reads it
-/// (1.1.7 re-audit): a `\` at the end of a line continues it, but not at the
+/// (1.2.0 re-audit): a `\` at the end of a line continues it, but not at the
 /// end of a comment. A `#` before a digit is a user or group id (`#1000`), and
 /// `\#` or a `#` in quotes is a plain character. `#include`, `#includedir` and
 /// their `@` forms name a file for one line; the caller reads the folder itself.
@@ -869,7 +869,7 @@ pub fn shadow_accounts(shadow: &str) -> (Vec<String>, Vec<(String, String)>) {
         if hash.is_empty() {
             empty.push(name.to_string());
         } else if !hash.starts_with('!') && !hash.starts_with('*') {
-            // Every hash crypt knows, the old DES kind (no `$`) too (1.1.7 audit).
+            // Every hash crypt knows, the old DES kind (no `$`) too (1.2.0 audit).
             with.push((name.to_string(), hash.to_string()));
         }
     }
@@ -1308,7 +1308,7 @@ mod tests {
 mod default_password_tests {
     use super::*;
 
-    /// 1.1.7 audit: an old DES hash (13 characters, no `$`) is checked too;
+    /// 1.2.0 audit: an old DES hash (13 characters, no `$`) is checked too;
     /// it is the weakest kind, not one to skip.
     #[test]
     fn des_hashes_are_checked_too() {
@@ -1316,7 +1316,7 @@ mod default_password_tests {
         assert_eq!(with, [("old".to_string(), "abJnggxhB/yWI".to_string())]);
     }
 
-    /// 1.1.7 audit: a `NOPASSWD` rule for a `User_Alias` or a list of users
+    /// 1.2.0 audit: a `NOPASSWD` rule for a `User_Alias` or a list of users
     /// counts for each user it names, also when the alias is in another file.
     #[test]
     fn nopasswd_through_user_aliases_and_lists() {

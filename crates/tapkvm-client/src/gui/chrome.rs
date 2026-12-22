@@ -322,7 +322,7 @@ impl TapKvmApp {
             Action::About => self.dialog = Some(Dialog::About),
             Action::AdminPage => {
                 // Through the tunnel the box's own address does not answer: the
-                // page would never load (1.1.7 audit).
+                // page would never load (1.2.0 audit).
                 if self.shared.lock().unwrap().conn.tunnel {
                     self.notify(ADMIN_PAGE_LOCAL_ONLY.into());
                 } else if let Some(c) = &self.current {

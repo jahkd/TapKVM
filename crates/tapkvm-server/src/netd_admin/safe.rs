@@ -1,5 +1,5 @@
 //! Work folders and file writes of the root helper that the server cannot
-//! redirect (1.1.7 re-audit).
+//! redirect (1.2.0 re-audit).
 //!
 //! The server owns its data folder and its run folder. In both it can replace
 //! a name with a link at any moment. So root keeps its own work files in a

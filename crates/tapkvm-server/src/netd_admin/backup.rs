@@ -329,12 +329,12 @@ pub async fn create_backup(db_snapshot: &str, dir: &str, kind: &str, keep: usize
     let fin = Path::new(dir).join(&name);
     // D108: the Linux accounts (names, sudo, public keys; never a password hash).
     // In a folder only root can enter, never beside the snapshot: that is the
-    // server's run folder (1.1.7 re-audit).
+    // server's run folder (1.2.0 re-audit).
     let work = super::safe::WorkDir::new("backup")?;
     let mdir = work.path();
     std::fs::create_dir_all(mdir.join("tapkvm-manifest"))?;
     std::fs::write(mdir.join("tapkvm-manifest/accounts.json"), serde_json::to_vec_pretty(&super::restore::accounts_now().await)?)?;
-    // tar reads the copy made from the open file (1.1.7 audit), not the path the server named.
+    // tar reads the copy made from the open file (1.2.0 audit), not the path the server named.
     let snap = mdir.join("snapshot.db");
     copy_handed_over(snap_file, &snap)?;
     let mut args = backup_args(&snap.to_string_lossy(), "-", data_dir, Some(mdir));
@@ -491,7 +491,7 @@ pub async fn backup_recovery(passphrase: Option<String>) -> Res {
 /// have root pack it into a download.
 ///
 /// The file is opened once, without following a link (`O_NOFOLLOW`), and the
-/// checks are made on the open file (1.1.7 audit). Callers read from the
+/// checks are made on the open file (1.2.0 audit). Callers read from the
 /// returned file, never from the path again, so the server can't swap the
 /// path between the check and the read. A file with more than one name (a
 /// hard link, which could be a root file) is refused, and a FIFO does not
@@ -919,7 +919,7 @@ mod handed_over_tests {
         let _ = std::fs::remove_file(&good);
     }
 
-    /// 1.1.7 audit: the helper reads the file it checked, not a path the
+    /// 1.2.0 audit: the helper reads the file it checked, not a path the
     /// server can change between the check and the copy. A second name for
     /// the file (a hard link, which can point at a root file) is refused, and
     /// a FIFO does not block the helper.

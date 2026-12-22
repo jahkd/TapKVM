@@ -744,7 +744,7 @@ fn the_box_fetching_a_build_is_said_so() {
 fn an_update_is_installed_from_the_window_and_restarts_it() {
     use crate::update::Outcome;
     let (mut a, _rx) = playing(true);
-    // Install updates automatically off: as before 1.1.7, a notice and Help → Install update.
+    // Install updates automatically off: as before 1.2.0, a notice and Help → Install update.
     a.cfg.app.install_updates = false;
     a.install_kind = Some(crate::auto_update::InstallKind::InPlace);
     a.results_tx.send(super::AsyncResult::Github(Ok(Some(github_offer("99.0.0"))))).unwrap();

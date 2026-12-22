@@ -1,6 +1,6 @@
 # shellcheck shell=sh
 # install_update_keys SRC DEST: after this, DEST holds exactly the *.pub keys
-# that SRC holds (D89, 1.1.7 audit). It removes a key that this release does
+# that SRC holds (D89, 1.2.0 audit). It removes a key that this release does
 # not ship (a retired or leaked key), and every other file in DEST. When SRC
 # holds no key (a damaged copy), it removes nothing, so that updates continue
 # to work.

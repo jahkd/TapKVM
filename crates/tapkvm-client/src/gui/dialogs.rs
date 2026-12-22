@@ -451,7 +451,7 @@ impl TapKvmApp {
         let tunnel_id = egui::Id::NULL.with(("tapkvm-server-tunnel", address.clone()));
         let mut tunnel: String = ui.data(|d| d.get_temp::<String>(tunnel_id)).unwrap_or_default();
         // The saved one is private and never shown; empty keeps it, unless
-        // Remove was clicked (1.1.7 audit: there was no way to remove it).
+        // Remove was clicked (1.2.0 audit: there was no way to remove it).
         let remove_id = tunnel_id.with("remove");
         let mut remove_tunnel = ui.data(|d| d.get_temp::<bool>(remove_id)).unwrap_or(false);
         let saved_tunnel = entry.as_ref().is_some_and(|e| e.tunnel.is_some());

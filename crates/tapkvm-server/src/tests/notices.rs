@@ -25,6 +25,23 @@ fn slow_tunnel(name: &str) -> FakeNetd {
     })
 }
 
+/// As [`slow_tunnel`], but the switch ends when the test says so (or after a
+/// minute), so a slow machine cannot end the task before its step is seen.
+fn held_tunnel(name: &str) -> (FakeNetd, std::sync::mpsc::Sender<()>) {
+    let (end, ended) = std::sync::mpsc::channel::<()>();
+    let ended = std::sync::Mutex::new(ended);
+    let n = FakeNetd::start(name, move |r| match (r["cmd"].as_str(), r["action"].as_str()) {
+        (Some("tunnel"), Some("on")) => {
+            let _ = ended.lock().unwrap().recv_timeout(Duration::from_secs(60));
+            NetdResponse::ok(json!({ "connected": true, "message": "the tunnel is connected to Cloudflare" }))
+        }
+        (Some("progress"), _) => NetdResponse::ok(json!({ "step": "Downloading cloudflared 2026.12.2", "progress": 40 })),
+        (Some("tunnel"), _) => NetdResponse::ok(json!({ "running": true, "connected": true })),
+        _ => NetdResponse::ok(json!({})),
+    });
+    (n, end)
+}
+
 fn on() -> Value {
     json!({ "enabled": true, "host": "kvm.example.com", "token": "made-up-token-for-the-bell-test" })
 }
@@ -59,7 +76,7 @@ async fn finished(h: &Http, id: i64) -> Value {
 /// outcome as before.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_long_action_is_a_task_seen_by_who_may_see_it() {
-    let n = slow_tunnel("bell-task");
+    let (n, end) = held_tunnel("bell-task");
     let (app, _rx, dir) = test_app_netd("bell-task", &n);
     let a = elevated_admin(&app).await;
     user_in(&app, &a, "sec", &[SECURITY_OFFICER.id]).await;
@@ -89,6 +106,7 @@ async fn a_long_action_is_a_task_seen_by_who_may_see_it() {
     let sys = web(&app, "sys", PW).await;
     assert!(item(&sys, id).await.is_none(), "a system admin without SecurityManage does not see it");
 
+    end.send(()).unwrap();
     let done = finished(&a, id).await;
     assert_eq!(done["state"], "ok", "{done}");
     assert!(done["result"].as_str().unwrap().contains("connected"), "{done}");

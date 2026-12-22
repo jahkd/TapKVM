@@ -70,7 +70,7 @@ scripts/dev-server.sh           # local server; scripts/check.sh before committi
 
 ## Quality
 
-Measured on 2026-12-22 for 1.1.7 with `scripts/check.sh --e2e --deny --coverage --distros`, the gate every release passes ([docs/TESTING.md](docs/TESTING.md)):
+Measured on 2026-12-22 for 1.2.0 with `scripts/check.sh --e2e --deny --coverage --distros`, the gate every release passes ([docs/TESTING.md](docs/TESTING.md)):
 
 | Check | Result |
 |---|---|

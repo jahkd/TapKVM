@@ -424,13 +424,13 @@ mod tests {
         std::fs::create_dir_all(&d).unwrap();
         let deb = b"a client package".to_vec();
         let offer = Offer {
-            version: "1.1.7".into(),
+            version: "1.2.0".into(),
             repo: "o/tapkvm".into(),
-            tag: "v1.1.7".into(),
-            asset: "tapkvm-client_1.1.7_amd64.deb".into(),
+            tag: "v1.2.0".into(),
+            asset: "tapkvm-client_1.2.0_amd64.deb".into(),
             kind: Kind::Package { manager: "apt" },
         };
-        let sums = format!("{}  tapkvm-client_1.1.7_amd64.deb\n", hex::encode(Sha256::digest(&deb)));
+        let sums = format!("{}  tapkvm-client_1.2.0_amd64.deb\n", hex::encode(Sha256::digest(&deb)));
         let sig = hex::encode(key.sign(sums.as_bytes()));
         let path = d.join(&offer.asset);
         assert_eq!(checked_in_downloads(&offer, sums.as_bytes(), &sig, &d, &keys), None, "not there yet");

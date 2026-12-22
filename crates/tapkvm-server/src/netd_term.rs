@@ -214,7 +214,7 @@ pub fn run(user: &str, cols: u16, rows: u16, mut sock: std::os::unix::net::UnixS
 /// The groups of account `name` (primary group `gid` included), from the
 /// system's account database (NSS: files, LDAP and so on). Found before the
 /// fork: these lookups take locks and allocate, so they are not safe between
-/// fork and exec (1.1.7 audit). The child only calls `setgroups`.
+/// fork and exec (1.2.0 audit). The child only calls `setgroups`.
 #[cfg(unix)]
 pub(crate) fn groups_of(name: &str, gid: libc::gid_t) -> anyhow::Result<Vec<libc::gid_t>> {
     let cname = std::ffi::CString::new(name)?;
@@ -295,7 +295,7 @@ mod tests {
         set_test_terminal_policy(None);
     }
 
-    /// 1.1.7 audit: the account's groups are found before the fork (NSS
+    /// 1.2.0 audit: the account's groups are found before the fork (NSS
     /// lookups are not safe between fork and exec); the child only calls
     /// `setgroups`. The list is the same as `id -G` gives.
     #[cfg(unix)]

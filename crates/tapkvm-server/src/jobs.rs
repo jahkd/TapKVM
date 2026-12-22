@@ -646,7 +646,7 @@ pub async fn scheduler(app: Arc<App>) {
     }
 }
 
-/// What a restart of the device would cut off now (1.1.7 re-audit). The job
+/// What a restart of the device would cut off now (1.2.0 re-audit). The job
 /// that starts an update or a Lynis scan ends at once, and the scheduled
 /// backup is not a job of this list, so [`any_running`] does not see them. The
 /// root helper knows the first two. Only the scheduled restart asks: a person
@@ -670,7 +670,7 @@ pub(crate) async fn restart_waits_for(app: &App) -> Option<String> {
 }
 
 /// One look of the scheduler at `now`: each due job starts in its own task
-/// (1.1.7 audit), so a long job (a package check, an update) never delays
+/// (1.2.0 audit), so a long job (a package check, an update) never delays
 /// another due job. The claim in [`run`] stops a second copy of a job that
 /// still runs. A restart job starts only when no other job runs, so that a
 /// restart never cuts a job off. Returns the started tasks.
@@ -1079,7 +1079,7 @@ mod clock_jumps {
         assert!(crate::jobs::restart_waits_for(&app).await.is_some());
     }
 
-    /// 1.1.7 audit: a slow job (a package check on a Pi Zero W) does not
+    /// 1.2.0 audit: a slow job (a package check on a Pi Zero W) does not
     /// delay another job that is due at the same time: each runs in its own
     /// task. Here the first job waits until the test lets it go, which is
     /// only after every other due job has started.
