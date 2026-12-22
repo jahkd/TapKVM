@@ -98,7 +98,7 @@ Rules:
   - The client never uses the unencrypted local-network video (D62) through the tunnel. The Pi kiosk does the same (it runs this client).
   - If the tunnel answers with a different certificate, the client does not use it. It shows the red certificate warning (D41) with the fingerprint that the tunnel presented. It does not try the own address of the box again and again.
   - To remove a saved internet address, click *Remove* beside the field in Server settings, then *Save*. An empty field keeps the saved address.
-  - Help → Open the box's admin page is not available through the tunnel. The admin page opens only on the own network of the box.
+  - Help → Open the box's admin page works at home and away (D185). The page opens in your browser through this program, with no certificate warning. Close the program, and the page stops. Away from home, an administrator must first turn on *Admin page over the internet…* in the Help menu. The box then asks for the authenticator code or the password ([REMOTE-ACCESS.md](REMOTE-ACCESS.md#the-admin-page-over-the-internet-d185)). A box before 1.3.0 opens its page at its own address, at home only.
 - **Server list:** every saved server with *Connect*, *Settings…* and a menu (make it the default, sign in again, forget). Below are the boxes on the network that you do not have yet, then *Add by address*.
 
 | Key / action | Effect |

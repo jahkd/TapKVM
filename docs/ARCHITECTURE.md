@@ -182,6 +182,6 @@ HDMI source ──► │ C790 (TC358743) ─CSI─► /dev/video0              
 
 - `tapkvm-proto`: frame header and JSON control messages shared by server and clients, the Android app included.
 - `tapkvm-pkg`: the signed update package format (manifest, signing, checks, unpacking). It also has the check of the signed checksum list of a release (`release.rs`). The server, the client, the Android app and `cargo xtask bundle` use it.
-- `tapkvm-reach`: the way to a box (D159). It has the private network first, then the Cloudflare tunnel (`route.rs`, `schedule.rs`). It also has the end of the tunnel in the app (`forward.rs`, `pipe.rs`) and the rules for a first contact (`first_contact.rs`). The server, the client and the Android app use it.
+- `tapkvm-reach`: the way to a box (D159). It has the private network first, then the Cloudflare tunnel (`route.rs`, `schedule.rs`). It also has the end of the tunnel in the app (`forward.rs`, `pipe.rs`) and the rules for a first contact (`first_contact.rs`). `page.rs` is the admin page in the apps: the calls to the box and the proxy on `127.0.0.1` (D185). The server, the client and the Android app use it.
 - `tapkvm-android` (`android/`): the Android app (D166). The screens are Kotlin and Jetpack Compose (`android/app/`). The Rust engine (`android/src/`) has connections, pairing, decoding and updates (docs/ANDROID.md).
 - `tapkvm-hid-proto` (`no_std`): the keyboard/mouse bridge protocol and HID descriptors, shared with `firmware/tapkvm-hid-bridge`.

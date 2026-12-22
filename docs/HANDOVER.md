@@ -2,7 +2,7 @@
 
 **Read this first when you take over.** Keep it current. A person who changes the state, priorities or known issues updates this file in the same commit.
 
-*Last updated: 2026-12-23 (D1–D186, release 1.3.0: each program finds the releases of its own part (D179). The admin page fits phones and tablets (D180), and GitHub builds production only (D181). The desktop client has a new look (D182), and the Android app fits more screens (D183). 1.3.0 is the last release with the server and the clients together.)*
+*Last updated: 2026-12-23 (D1–D186, release 1.3.0: each program finds the releases of its own part (D179). The admin page (D180) and the Android app (D183) fit more screens, and the desktop client has a new look (D182). GitHub builds production only (D181). The admin page opens over the internet from the apps (D185), and Remote Desktop and VNC are gone (D186). 1.3.0 is the last release with the server and the clients together.)*
 
 ## Now (state in one screen)
 
@@ -93,6 +93,7 @@ Before the reinstall, the 1.0.0 development build passed 21 feature checks on th
    - On the Pi Zero W: the update, *Go back* and a restore. Also virtual media from a USB disk and from a network share, and the processor load of the idle box.
    - On the Pi 3B screen: the new look, and the picture in full screen.
    - On a phone: landscape with the rotation lock on, and pairing over the internet. Also the scanner.
+   - The admin page over the internet (D185), through the real Cloudflare tunnel. Try the switch, then the page on the phone and on a computer. In the page, try the terminal, an upload and a download.
    - After the publication: the update that installs by itself, on the Pi 3B screen and on the phone (both from 1.2.0).
 1. **Watch the Wi-Fi drops of the Pi.** The Pi often disappears from the LAN for long periods. On 2026-12-11 its log showed that it was *not* frozen (it renewed DHCP and synced NTP the whole time). Thus the cause is possibly the router/access point (ARP, client isolation, band steering) or power through the USB hub. Self-repair (D61) and the SD-card system log are now on. After the next drop, examine `journalctl -b -1`.
 2. **Hand checks on the Pi:** mouse capture, the new admin page on phone and PC.

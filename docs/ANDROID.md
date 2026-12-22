@@ -65,6 +65,12 @@ Pi Zero W box:
   removes the saved one. You can also type the tunnel in under *Edit* on the
   menu of the box card. The app does not show it again after you save it. The
   tunnel is optional: a box without one works on this network as before.
+- **The admin page (D185):** *Admin page* in the menu of a box opens its admin
+  page in the app. The account must have the right to use it. *Settings* has the same
+  button and the switch *Admin page over the internet* for each box. Away from
+  home, the box asks for the authenticator code or the password. Android asks
+  where to save a file that you download from the page. The app shows only the
+  page of the box there, and keeps nothing of it.
 - **Over the internet (D159):** pairing takes the tunnel hostname of the box
   from its `/api/info`. If the box does not answer on its own address, the
   stream uses its tunnel. The stream checks the tunnel first: the pinned
@@ -127,7 +133,7 @@ Pi Zero W box:
   If the source gives no signal, the state is *No HDMI signal*.
 - **In the background (D177):** when the app goes to the background, it gives
   back control and stops the stream. It opens the stream again when you come
-  back. Recents shows no picture of the viewer or the sign-in.
+  back. Recents shows no picture of the viewer, the sign-in or the admin page.
 - **Updates (D171):** the app checks GitHub for a new release when you open
   it, at most once a day. If the check fails, the app tries again when you
   open it one hour later or more. Settings, *Updates* has
@@ -156,8 +162,8 @@ Pi Zero W box:
 These items do not work yet:
 
 - Sound, recording, snapshots, the clipboard of the box, macros, power and
-  Wake-on-LAN, the settings of the box and updates of the box from the app. No build
-  lists them.
+  Wake-on-LAN. No build lists them. The admin page of the box has its settings
+  and its updates.
 - Gestures other than a tap and a drag (for example, a right click or a
   scroll).
 
@@ -215,12 +221,12 @@ Install on a phone or emulator with `adb install -r dist/prod/bin/android/tapkvm
 
 ## Tests
 
-- **Rust** (on a PC, `cargo test -p tapkvm-android`): `engine_tests.rs`,
+- **Rust** (on a PC, `cargo test -p tapkvm-android`): `admin_page_tests.rs`, `engine_tests.rs`,
   `live_tests.rs`, `pairing_tests.rs`, `scan_tests.rs`, `update_tests.rs`,
   and the tests in `keys.rs`, `lib.rs`, `status.rs`, `store.rs` and
   `window.rs`.
 - **Kotlin on the JVM** (`--lint`): the tests in `android/app/src/test`, for
-  example `AppModelTest`, `UpdateModelTest` and `ViewerModelTest`. The fake
+  example `AdminPageTest`, `AppModelTest`, `UpdateModelTest` and `ViewerModelTest`. The fake
   engine is in `android/app/src/sharedTest`.
 - **Compose screens** (`--ui-tests`): `ScreensTest` and `JsonOnAndroidTest` in
   `android/app/src/androidTest`. They need a running emulator or phone.
@@ -230,12 +236,13 @@ Install on a phone or emulator with `adb install -r dist/prod/bin/android/tapkvm
 | Path | What |
 |---|---|
 | `android/settings.gradle.kts`, `android/app/build.gradle.kts` | the Gradle project. The versions are in `android/gradle/libs.versions.toml`. |
-| `android/app/src/main/kotlin/org/tapkvm/android/` | the app. `TapKvmActivity.kt` (the activity: links, shares, Back, full screen), `AppModel.kt` (the state of the screens), `BoxesScreen.kt`, `Viewer.kt`, `Sheets.kt`, `SettingsScreen.kt`, `Scanner.kt` (Camera2 and the photo picker), `Preview.kt` (the shape of the camera picture), `LocalNetwork.kt` (*Nearby devices*), `WifiRoute.kt` (Wi-Fi beside mobile data), `Updater.kt` (the installer of Android and the notifications), `Theme.kt`. |
+| `android/app/src/main/kotlin/org/tapkvm/android/` | the app. `TapKvmActivity.kt` (the activity: links, shares, Back, full screen), `AppModel.kt` (the state of the screens), `BoxesScreen.kt`, `Viewer.kt`, `Sheets.kt`, `SettingsScreen.kt`, `AdminPage.kt` (the admin page of a box in a web view), `Scanner.kt` (Camera2 and the photo picker), `Preview.kt` (the shape of the camera picture), `LocalNetwork.kt` (*Nearby devices*), `WifiRoute.kt` (Wi-Fi beside mobile data), `Updater.kt` (the installer of Android and the notifications), `Theme.kt`. |
 | `android/app/src/main/kotlin/org/tapkvm/android/Engine.kt`, `Model.kt` | the calls to the Rust engine and the data that comes back (JSON) |
 | `android/app/src/main/kotlin/org/tapkvm/android/KeystoreSealer.kt` | seals the device tokens with a key in the Android Keystore |
-| `android/app/src/main/AndroidManifest.xml`, `android/app/src/main/res/` | the manifest, the themes, the launcher icons, the backup rules |
+| `android/app/src/main/AndroidManifest.xml`, `android/app/src/main/res/` | the manifest, the themes, the launcher icons, the backup rules, the network rules (plain HTTP to this phone only) |
 | `android/Cargo.toml`, `android/src/lib.rs` | the engine crate. All but the JNI layer and the window drawing also builds on a PC for the tests. |
 | `android/src/engine.rs` | what the screens call: saved boxes, first contact, sign-in, pairing, the stream, the keys |
+| `android/src/admin_page.rs` | the calls for the admin page, and its port on the phone |
 | `android/src/jni_sys.rs` | the JNI calls (Android only). The only JNI code. |
 | `android/src/live.rs`, `android/src/window.rs` | a real box: sign-in, stream, decoding. The picture into the surface of the viewer. |
 | `android/src/pairing.rs`, `android/src/scan.rs` | pairing links and pairing. Reading QR codes from camera frames and pictures. |

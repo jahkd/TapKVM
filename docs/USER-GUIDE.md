@@ -734,7 +734,9 @@ stop it by hand.
 *Settings → Network → Remote access* lets the TapKVM apps reach this box from
 anywhere through your own Cloudflare tunnel. The encryption of the apps ends on
 the box, so Cloudflare carries only data that it cannot read. The admin page
-stays on the local network. [REMOTE-ACCESS.md](REMOTE-ACCESS.md) tells how to
+stays on the local network, unless you turn on *Admin page over the internet* in
+the same section. Then an administrator can open it from a TapKVM app that is
+signed in, on each network. [REMOTE-ACCESS.md](REMOTE-ACCESS.md) tells how to
 set up the tunnel in Cloudflare and how to turn it on here. To add an app that
 is away from home, use the pairing link or the QR code (§6).
 

@@ -12,6 +12,8 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 ### Added
 
 - **Each program finds its own updates (D179).** The server, the desktop client and the Android app look for the newest release of their own kind. They also find the joint releases up to 1.3.0. A box offers its desktop clients the newest client release, not the one with its own version number.
+- **The admin page over the internet (D185).** An administrator can open the full admin page away from home, from a signed-in TapKVM app. On Android it opens in the app. On Windows, macOS and Linux it opens in the browser through a link that works one time. It goes through the encrypted connection of the app, so Cloudflare cannot read it. It is off by default: turn it on in the app, or in Settings → Network → *Remote access*. The box asks for the authenticator code or the password.
+- **The apps open the admin page at home with one tap (D185)**, with no sign-in and no certificate warning.
 
 ### Changed
 

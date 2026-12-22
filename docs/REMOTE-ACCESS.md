@@ -1,6 +1,6 @@
 # Remote access over the internet (D159)
 
-The apps (Windows, macOS, Linux, the Pi kiosk, Android) can reach the box from anywhere through a Cloudflare tunnel. The connection of the apps is encrypted end to end. Their TLS runs inside the tunnel and ends on the box, pinned to the certificate of the box. Cloudflare carries only ciphertext. The admin pages in a browser stay on the private network.
+The apps (Windows, macOS, Linux, the Pi kiosk, Android) can reach the box from anywhere through a Cloudflare tunnel. The connection of the apps is encrypted end to end. Their TLS runs inside the tunnel and ends on the box, pinned to the certificate of the box. Cloudflare carries only ciphertext. The admin page stays on the private network, unless you turn on [the admin page over the internet](#the-admin-page-over-the-internet-d185).
 
 The apps try the private address of the box first. If the box does not answer within 2 seconds, the apps check that the tunnel reaches the box. For this, the pinned certificate of the box must answer through the tunnel within 8 seconds. The apps do not use a tunnel that is down or that fails this check. While the apps use the tunnel, they check the private address again in the background. When it answers two times in a row, they go back to it.
 
@@ -35,6 +35,31 @@ You need a domain on Cloudflare. In the Cloudflare dashboard, open Zero Trust, t
    - **Path:** `e2e`.
    - **Service URL:** `unix:/run/tapkvm-e2e/e2e.sock`.
 4. Leave WebSockets on. Add **no Cloudflare Access policy** to this route. The apps cannot sign in to Access, and the pinned encryption and accounts of the box protect it.
+
+## The admin page over the internet (D185)
+
+An administrator can open the full admin page of the box away from home, from a TapKVM app that is signed in. The hostname of the tunnel in a browser shows no admin page.
+
+**Turn it on.** This is off by default, and it is for the whole box. Remote access must be on. Only an account with the right to manage security can change it:
+
+- On the admin page: Settings → Network → *Remote access* → *Admin page over the internet*.
+- On Android: *Settings* → *Admin page over the internet* under the name of the box.
+- On Windows, macOS and Linux: connect to the box, then Help → *Admin page over the internet…*
+
+The box asks for the authenticator code of the account, or for the password if the account has no authenticator.
+
+**Open the page.**
+
+- On Android: *Admin page* in the menu of the box, or *Open admin page* in *Settings*. The page opens in the app.
+- On Windows, macOS and Linux: Help → *Open the box's admin page*. The page opens in your browser. It works while the TapKVM program runs.
+
+On the network of the box, the page opens immediately. Away from it, the box first asks for the code or the password. After that, the page has all its functions, also the terminal and the files. Use an authenticator on each administrator account.
+
+If you leave home while the page is open, it stops. Open it again from the app.
+
+**How it works.** The app opens a port on its own device (`127.0.0.1`), and the page comes from there. The app sends each request to the box through its encrypted connection, with the certificate of the box pinned. Thus Cloudflare cannot read the page or your password. The link to the page works one time, for one minute.
+
+**What ends an open page:** the switch and *Turn remote access off*. Also the removal of the app on *Clients & users*, a new password, and the idle limit of a sign-in.
 
 ## What cloudflared on the box can reach
 

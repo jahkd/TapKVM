@@ -426,8 +426,12 @@ The tunnel's listener (`tunnel.rs`) serves only the routes the apps use. Every o
 | `GET` | `/api/stream` (app sign-ins only: `device` tokens) |
 | `GET` | `/api/client/update` |
 | `GET` | `/api/client/download/{platform}` |
+| `GET`, `POST` | `/api/admin-page` |
+| `POST` | `/api/admin-page/open` |
 
-A tunnelled request carries no cookie: the server removes the `Cookie` header, so a sign-in of the admin page opens nothing through the tunnel. Each audit entry made through the tunnel ends in ` (through the tunnel)` (D175). Wrong sign-ins and wrong pairing codes through the tunnel also count toward limits for all tunnelled clients together: 100 sign-ins and 30 pairing codes in 10 minutes (D175). The per-address limits key an IPv6 address by its /64 network. This includes the camera (RTSP) sign-ins.
+A tunnelled request carries no cookie: the server removes the `Cookie` header, so a sign-in of the admin page opens nothing through the tunnel. The one exception is a session from `POST /api/admin-page/open` that was made through the tunnel, while the switch is on (D185). With it, all the other paths answer too.
+
+Each audit entry made through the tunnel ends in ` (through the tunnel)` (D175). Wrong sign-ins and wrong pairing codes through the tunnel also count toward limits for all tunnelled clients together: 100 sign-ins and 30 pairing codes in 10 minutes (D175). The per-address limits key an IPv6 address by its /64 network. This includes the camera (RTSP) sign-ins.
 
 The limits for one account (10 wrong sign-ins, 5 wrong authenticator codes) are separate for the tunnel and the private network. Thus wrong sign-ins from the internet do not lock the account at home. Wrong pairing codes through the tunnel do not cancel the open codes. The tunnel carries at most 32 connections at once, and answers 503 to one more.
 
