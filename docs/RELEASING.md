@@ -142,9 +142,13 @@ This policy stays until the owner changes it. Then this section changes.
 
 ### macOS files built on a Mac
 
-CI builds the macOS files on the GitHub macOS runners (job `macos-arm64`, the Apple Silicon set, on macOS 27). When that build does not succeed, the job `macos-arm64-fallback` runs the same steps on macOS 26 (D168). Sometimes GitHub gives no macOS runner to either of them. This occurred on a CI run before 1.0.15 ("The job was not acquired by Runner of type hosted even after multiple attempts"). Then the owner can decide to build them on a Mac for that one release. The next release goes back to CI.
+CI builds the macOS files on the GitHub macOS runners (job `macos-arm64`, the Apple Silicon set, on macOS 27). When that build does not succeed, the job `macos-arm64-fallback` runs the same steps on macOS 26 (D168). Sometimes GitHub gives no macOS runner to either of them. This occurred before 1.0.15 and for each tag from 1.1.3 to 1.2.0 ("The job was not acquired by Runner of type hosted even after multiple attempts"). Then the owner can decide to build them on a Mac for that one release. The next release goes back to CI.
 
 Such a build ends as `abandoned` (GitHub shows it as cancelled). When both builds end so, the job `macos` fails and says that GitHub gave it no runner (D151). If a runner is available later, run the failed jobs again. If you set the variable and run the same tag again, nothing is published. The cause: the release job does not run when a job it needs was skipped (D148).
+
+There are two ways: decide before the tag, or finish a release whose tag is already on GitHub.
+
+**Before the tag:**
 
 1. Before you push the tag, set the repository variable that skips the macOS build: `gh variable set MACOS_BUILT_LOCALLY --body 1`. The release then waits for everything but macOS (the job `macos` passes and says so). The release job runs although the macOS build was skipped (D148). It still stops if a job it needs failed, was cancelled, was skipped or ended abandoned. Abandoned means that GitHub gave it no runner (D151). The workflow test checks that condition.
 2. Push the tag. CI makes the draft release without the macOS files. `SHA256SUMS-desktop` lists the Windows zips and the Android APKs only.
@@ -161,3 +165,20 @@ Such a build ends as `abandoned` (GitHub shows it as cancelled). When both build
 6. Check the draft and publish it ("Publication" above). Then delete the variable: `gh variable delete MACOS_BUILT_LOCALLY`, so the next release builds macOS on GitHub again.
 
 The build provenance (`gh attestation verify`) covers only the files that CI built. For the macOS files of such a release, the signed `SHA256SUMS-desktop` gives the proof.
+
+**After the tag** (1.1.6 and 1.2.0 were made this way). All jobs passed but macOS, thus CI made no draft:
+
+1. Make sure that only the three macOS jobs did not pass: `gh run view <run>`. If another job failed, find the cause first.
+2. Build the disk image on the Mac from the tag (step 3 above). Copy it to the machine with the release key. Keep it out of `dist/`: the gate refuses a release folder that has no signed list.
+3. Download the files that CI built, each artifact in its own folder: `gh run download <run> -n <artifact> -D <folder>/<artifact>`. The artifacts are `linux-and-pi`, `android`, `windows-x64` and `windows-arm64`.
+4. Put the files in one new folder, as the job `release` in `.github/workflows/ci.yml` does:
+   - all files of `linux-and-pi/release/<version>/`
+   - the two APKs
+   - the Windows zips that are not there yet
+   - the disk image.
+5. In that folder, make the second list: `sha256sum -- *.zip *.dmg tapkvm-android-*.apk > SHA256SUMS-desktop`. Then sign it with `cargo xtask sign` and check it with `cargo xtask verify-sig` (as above).
+6. Check the folder: `scripts/release.sh verify <folder>`.
+7. Make the draft: `gh release create v<version> --draft --verify-tag --title v<version> --notes-file RELEASE-NOTES.md <files>`. Give it the files that the job `release` lists.
+8. Download the draft into a new folder and add `RELEASE-NOTES.md`. The signed list names it, but on GitHub it is the text of the release. Check the folder again as in step 6, then publish ("Publication" above).
+
+Such a release has no build provenance for any file, because only the job `release` makes it. The two signed lists give the proof.
