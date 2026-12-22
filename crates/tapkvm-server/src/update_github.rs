@@ -1,7 +1,8 @@
 //! Updates from the project's GitHub releases (D133).
 //!
-//! The device asks `api.github.com` for the newest release of the configured
-//! repository (`update.github_repo`, "owner/name"; empty = off), finds the
+//! The device asks `api.github.com` for the newest server release of the configured
+//! repository (`update.github_repo`, "owner/name"; empty = off; D179: tags
+//! `server-v…`, or a joint release `v…`), finds the
 //! signed package built for its own CPU (`tapkvm-<version>-<target>.tapkvmpkg`)
 //! and, when asked (or when automatic installs are on), downloads it and
 //! installs it exactly like an uploaded package (D89): the signature against
@@ -17,9 +18,11 @@
 #[cfg(unix)]
 use anyhow::bail;
 use anyhow::{Context, Result, ensure};
+use serde_json::Value;
 #[cfg(unix)]
-use serde_json::{Value, json};
+use serde_json::json;
 use std::path::Path;
+use tapkvm_pkg::release::Part;
 
 /// "owner/name", GitHub's own character set. Anything else is refused, so the
 /// value can't steer the request anywhere else.
@@ -41,9 +44,10 @@ pub fn this_target() -> &'static str {
 }
 
 #[cfg(unix)]
-/// "v1.0.11" -> "1.0.11".
-pub fn tag_version(tag: &str) -> &str {
-    tag.strip_prefix('v').unwrap_or(tag)
+/// The version of a server release's tag: "server-v1.4.0" -> "1.4.0", and of a
+/// joint one: "v1.3.0" -> "1.3.0". Empty for a client release's tag.
+fn server_version(tag: &str) -> &str {
+    tapkvm_pkg::release::tag_version(tag, Part::Server).or_else(|| tag.strip_prefix('v')).unwrap_or("")
 }
 
 #[cfg(unix)]
@@ -53,7 +57,7 @@ pub fn tag_version(tag: &str) -> &str {
 /// (`tapkvm_pkg::release::release_download_name`; the repository in any case).
 pub fn pick_asset(release: &Value, repo: &str, target: &str) -> Option<(String, String, u64)> {
     let tag = release["tag_name"].as_str()?;
-    let version = tag_version(tag);
+    let version = server_version(tag);
     let assets: Vec<(String, String, u64)> = release["assets"]
         .as_array()?
         .iter()
@@ -81,7 +85,7 @@ pub fn pick_asset(release: &Value, repo: &str, target: &str) -> Option<(String, 
 /// What the newest release offers this device.
 pub fn offer(release: &Value, repo: &str, running: &str, target: &str) -> Value {
     let tag = release["tag_name"].as_str().unwrap_or("");
-    let latest = tag_version(tag);
+    let latest = server_version(tag);
     let newer = !latest.is_empty() && crate::update::version_key(latest) > crate::update::version_key(running);
     let asset = pick_asset(release, repo, target);
     json!({
@@ -114,46 +118,72 @@ pub fn may_download(o: &Value, reinstall: bool) -> Result<()> {
     }
 }
 
+/// Download `url` to `out`; an answer other than success is an error.
 pub(crate) async fn curl(url: &str, out: &Path, max: u64, secs: u32) -> Result<()> {
-    let o = out.to_string_lossy();
-    let (max, secs) = (max.to_string(), secs.to_string());
-    let st = tokio::process::Command::new("curl")
-        .args(["-fsSL", "--proto", "=https", "--proto-redir", "=https", "--tlsv1.2", "--max-time", &secs, "--max-filesize", &max])
-        .args(["-H", "Accept: application/vnd.github+json", "-A", concat!("tapkvm/", env!("CARGO_PKG_VERSION")), "-o", &o, url])
-        .status()
-        .await
-        .context("curl is not installed")?;
-    ensure!(st.success(), "download failed ({url})");
+    let status = curl_status(url, out, max, secs).await?;
+    ensure!((200..300).contains(&status), "download failed ({url}: {status})");
     Ok(())
 }
 
-#[cfg(unix)]
-/// Ask GitHub for the newest release (root helper).
-pub async fn latest(repo: &str, work: &Path) -> Result<Value> {
+/// [`curl`] that gives the HTTP status; `out` then holds the answer's body.
+async fn curl_status(url: &str, out: &Path, max: u64, secs: u32) -> Result<u16> {
+    let o = out.to_string_lossy();
+    let (max, secs) = (max.to_string(), secs.to_string());
+    let r = tokio::process::Command::new("curl")
+        .args(["-sSL", "--proto", "=https", "--proto-redir", "=https", "--tlsv1.2", "--max-time", &secs, "--max-filesize", &max])
+        .args(["-H", "Accept: application/vnd.github+json", "-A", concat!("tapkvm/", env!("CARGO_PKG_VERSION")), "-o", &o])
+        .args(["-w", "%{http_code}", url])
+        .stderr(std::process::Stdio::inherit())
+        .output()
+        .await
+        .context("curl is not installed")?;
+    ensure!(r.status.success(), "download failed ({url})");
+    String::from_utf8_lossy(&r.stdout).trim().parse().context("curl gave no HTTP status")
+}
+
+/// What GitHub's answer means for the lookup: a body, nothing there (404: a
+/// draft, or a tag without a release), or a failure.
+fn answer(url: &str, status: u16, body: Vec<u8>) -> Result<Option<Vec<u8>>, String> {
+    match status {
+        200..=299 => Ok(Some(body)),
+        404 => Ok(None),
+        403 | 429 => Err(format!("GitHub refuses the request ({status}), possibly its limit of requests per hour: try again later")),
+        _ => Err(format!("GitHub answers {status} ({url})")),
+    }
+}
+
+/// Largest answer of GitHub's API.
+const MAX_ANSWER: u64 = 2_000_000;
+
+/// GitHub's JSON for the newest release of `part` (D179), for a program that
+/// runs `running`. The answers go through short-lived files in `work`.
+pub(crate) async fn newest(repo: &str, part: Part, running: &str, work: &Path) -> Result<Value> {
     ensure!(valid_repo(repo), "the GitHub repository must look like owner/name");
     std::fs::create_dir_all(work)?;
-    let f = work.join(format!(".github-latest-{:016x}.json", rand::random::<u64>()));
-    let r = curl(&format!("https://api.github.com/repos/{repo}/releases/latest"), &f, 2_000_000, 30).await;
-    let body = std::fs::read(&f);
-    let _ = std::fs::remove_file(&f);
-    r.map_err(|e| anyhow::anyhow!("{e}: is the repository public and does it have a release?"))?;
-    let v: Value = serde_json::from_slice(&body?).context("GitHub's answer was not JSON")?;
-    Ok(offer(&v, repo, env!("CARGO_PKG_VERSION"), this_target()))
+    let get = |url: String| async move {
+        let f = work.join(format!(".github-answer-{:016x}.json", rand::random::<u64>()));
+        let status = curl_status(&url, &f, MAX_ANSWER, 30).await;
+        let body = std::fs::read(&f);
+        let _ = std::fs::remove_file(&f);
+        answer(&url, status.map_err(|e| format!("{e:#}"))?, body.unwrap_or_default())
+    };
+    tapkvm_pkg::release::newest_release(repo, part, running, get).await.map_err(|e| anyhow::anyhow!(e))
+}
+
+#[cfg(unix)]
+/// Ask GitHub for the newest server release (root helper).
+pub async fn latest(repo: &str, work: &Path) -> Result<Value> {
+    let running = env!("CARGO_PKG_VERSION");
+    Ok(offer(&newest(repo, Part::Server, running, work).await?, repo, running, this_target()))
 }
 
 #[cfg(unix)]
 /// Download the newest release's package for this device into `dir` (root
 /// helper). Returns its path; the caller stages it (signature etc.).
 pub async fn download(repo: &str, dir: &Path, reinstall: bool) -> Result<(std::path::PathBuf, String)> {
-    ensure!(valid_repo(repo), "the GitHub repository must look like owner/name");
-    std::fs::create_dir_all(dir)?;
-    let f = dir.join(format!(".github-latest-{:016x}.json", rand::random::<u64>()));
-    let r = curl(&format!("https://api.github.com/repos/{repo}/releases/latest"), &f, 2_000_000, 30).await;
-    let body = std::fs::read(&f);
-    let _ = std::fs::remove_file(&f);
-    r?;
-    let v: Value = serde_json::from_slice(&body?)?;
-    let o = offer(&v, repo, env!("CARGO_PKG_VERSION"), this_target());
+    let running = env!("CARGO_PKG_VERSION");
+    let v = newest(repo, Part::Server, running, dir).await?;
+    let o = offer(&v, repo, running, this_target());
     may_download(&o, reinstall)?;
     let Some((name, url, _)) = pick_asset(&v, repo, this_target()) else {
         bail!("release {} has no package for this device ({})", o["latest"].as_str().unwrap_or("?"), this_target());
@@ -275,6 +305,45 @@ mod tests {
         assert!(may_download(&older, true).is_err(), "never an older one");
         let none = offer(&release(), "o/tapkvm", "1.0.12", "riscv64gc-unknown-linux-musl");
         assert_eq!(none["reinstallable"], false, "no package for this device");
+    }
+
+    /// D179: the server's own releases have the tag `server-v<version>`.
+    #[test]
+    fn offer_reads_a_server_tag() {
+        let t = "x86_64-unknown-linux-musl";
+        let pkg = format!("tapkvm-1.4.0-{t}.tapkvmpkg");
+        let r = |tag: &str| {
+            json!({ "tag_name": tag, "assets": [{ "name": pkg, "size": 7,
+                "browser_download_url": format!("https://github.com/o/tapkvm/releases/download/{tag}/{pkg}") }] })
+        };
+        let o = offer(&r("server-v1.4.0"), "o/tapkvm", "1.3.0", t);
+        assert_eq!(
+            (o["latest"].as_str(), o["newer"].as_bool(), o["installable"].as_bool()),
+            (Some("1.4.0"), Some(true), Some(true)),
+            "{o}"
+        );
+        assert_eq!(offer(&r("server-v1.4.0"), "o/tapkvm", "1.4.0", t)["reinstallable"], true);
+        assert!(pick_asset(&r("server-v1.4.0"), "o/tapkvm", t).unwrap().1.contains("/download/server-v1.4.0/"));
+    }
+
+    #[test]
+    fn a_client_release_is_never_offered() {
+        let r = json!({ "tag_name": "client-v1.9.0", "assets": [] });
+        let o = offer(&r, "o/tapkvm", "1.3.0", "x86_64-unknown-linux-musl");
+        assert_eq!((o["latest"].as_str(), o["newer"].as_bool(), o["installable"].as_bool()), (Some(""), Some(false), Some(false)), "{o}");
+    }
+
+    /// A tag without a release is a 404. GitHub's request limit (403, 429) is a
+    /// failed check, never "up to date".
+    #[test]
+    fn http_404_is_not_found_and_403_is_an_error() {
+        let b = || b"{}".to_vec();
+        assert_eq!(answer("u", 200, b()), Ok(Some(b())));
+        assert_eq!(answer("u", 404, b()), Ok(None));
+        for bad in [0, 301, 403, 429, 500, 503] {
+            assert!(answer("u", bad, b()).is_err(), "{bad}");
+        }
+        assert!(answer("u", 403, b()).unwrap_err().contains("limit"));
     }
 
     #[test]
