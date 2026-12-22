@@ -2,9 +2,11 @@ package org.tapkvm.android
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -46,6 +48,7 @@ import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
@@ -63,24 +66,35 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
-/** The narrowest a card gets: one column on a phone held upright, more on wider windows. */
-private val CARD_MIN = 320.dp
+/** The narrowest a card gets: one column on a phone held upright, two on a small tablet, more on wider windows. */
+private val CARD_MIN = 270.dp
+
+/** A window lower than this is a phone held wide. */
+val LOW_WINDOW = 480.dp
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun BoxesScreen(m: AppModel, snack: @Composable () -> Unit) {
-    val bar = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+fun BoxesScreen(m: AppModel, snack: @Composable () -> Unit) = BoxWithConstraints {
+    // A phone held wide is low: the title stays small there, and the list gets the room.
+    Boxes(m, maxHeight < LOW_WINDOW, snack)
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun Boxes(m: AppModel, low: Boolean, snack: @Composable () -> Unit) {
+    val bar = if (low) TopAppBarDefaults.pinnedScrollBehavior() else TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     Scaffold(
         modifier = Modifier.nestedScroll(bar.nestedScrollConnection),
         topBar = {
-            LargeTopAppBar(
-                title = { Text("TapKVM") },
-                actions = {
-                    IconButton(onClick = m::scan) { Icon(Icons.Outlined.QrCodeScanner, "Scan pairing code") }
-                    IconButton(onClick = m::settings) { Icon(Icons.Outlined.Settings, "Settings") }
-                },
-                scrollBehavior = bar,
-            )
+            val actions: @Composable RowScope.() -> Unit = {
+                IconButton(onClick = m::scan) { Icon(Icons.Outlined.QrCodeScanner, "Scan pairing code") }
+                IconButton(onClick = m::settings) { Icon(Icons.Outlined.Settings, "Settings") }
+            }
+            if (low) {
+                TopAppBar(title = { Text("TapKVM") }, actions = actions, scrollBehavior = bar)
+            } else {
+                LargeTopAppBar(title = { Text("TapKVM") }, actions = actions, scrollBehavior = bar)
+            }
         },
         floatingActionButton = {
             ExtendedFloatingActionButton(

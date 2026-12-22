@@ -35,7 +35,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
@@ -55,6 +55,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
@@ -93,7 +94,13 @@ fun ScannerSheet(m: AppModel) {
     }
     Title("Scan the pairing code")
     Small("The box's admin page shows it under Clients, Add a client.")
-    Surface(color = Color.Black, shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth().aspectRatio(4f / 3f).clip(MaterialTheme.shapes.large)) {
+    // At most half as high as the window: on a phone held wide the buttons stay in view.
+    val room = LocalWindowInfo.current.containerDpSize.height / 2
+    Surface(
+        color = Color.Black,
+        shape = MaterialTheme.shapes.large,
+        modifier = Modifier.heightIn(max = maxOf(room, 160.dp)).aspectRatio(4f / 3f).clip(MaterialTheme.shapes.large),
+    ) {
         Box(contentAlignment = Alignment.Center) {
             if (allowed) {
                 CameraView(onCode = { m.code(it) }, onProblem = { problem = it }, onFresh = { problem = null }, failed = problem != null)
