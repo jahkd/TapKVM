@@ -7,7 +7,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ## [Unreleased]
 
-## [1.1.7] - 2026-12-22
+## [1.2.0] - 2026-12-22
 
 1.2.0 replaces 1.1.7. The v1.1.7 tag was made, but no release was published.
 
