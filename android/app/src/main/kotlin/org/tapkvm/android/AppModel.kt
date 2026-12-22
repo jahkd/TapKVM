@@ -111,7 +111,7 @@ class AppModel(private val engine: EngineApi, private val runner: Runner, privat
         private set
     var theme: Theme by mutableStateOf(Theme.valueOf(prefs.get("theme", Theme.Auto.name)))
         private set
-    var fit: Fit by mutableStateOf(Fit.valueOf(prefs.get("fit", Fit.Whole.name)))
+    var fit: Fit by mutableStateOf(Fit.valueOf(prefs.get("fit", Fit.Stretch.name)))
         private set
     var statistics: Boolean by mutableStateOf(false)
         private set

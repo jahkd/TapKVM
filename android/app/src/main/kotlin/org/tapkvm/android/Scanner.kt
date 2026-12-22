@@ -30,6 +30,7 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.aspectRatio
@@ -45,7 +46,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -70,10 +70,13 @@ import kotlin.concurrent.thread
 fun ScannerSheet(m: AppModel) {
     val ctx = LocalContext.current
     var problem by remember { mutableStateOf<String?>(null) }
-    var allowed by remember { mutableStateOf(ctx.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) }
-    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
-        allowed = ok
-        if (!ok) problem = "Camera access is off for TapKVM. Allow it in Android's settings (Apps, TapKVM, Permissions), or choose a picture of the code."
+    var refused by remember { mutableStateOf(false) }
+    fun granted() = ctx.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+    var allowed by remember { mutableStateOf(granted()) }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        // Android's own state counts: a question that was cut short answers no, also when the camera is allowed.
+        allowed = granted()
+        refused = !allowed
     }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) readPicture(ctx, uri) { code -> if (code != null) m.code(code) else problem = "No pairing code in that picture." }
@@ -83,10 +86,7 @@ fun ScannerSheet(m: AppModel) {
     val life = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(life) {
         val watch = LifecycleEventObserver { _, e ->
-            if (e == Lifecycle.Event.ON_RESUME && !allowed && ctx.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
-                allowed = true
-                problem = null
-            }
+            if (e == Lifecycle.Event.ON_RESUME) allowed = granted()
         }
         life.addObserver(watch)
         onDispose { life.removeObserver(watch) }
@@ -96,15 +96,15 @@ fun ScannerSheet(m: AppModel) {
     Surface(color = Color.Black, shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth().aspectRatio(4f / 3f).clip(MaterialTheme.shapes.large)) {
         Box(contentAlignment = Alignment.Center) {
             if (allowed) {
-                CameraView(onCode = { m.code(it) }, onProblem = { problem = it }, onFresh = { problem = null })
+                CameraView(onCode = { m.code(it) }, onProblem = { problem = it }, onFresh = { problem = null }, failed = problem != null)
             }
-            problem?.let { Text(it, color = OnPicture, modifier = Modifier.padding(16.dp)) }
+            cameraText(allowed, refused, problem)?.let { Text(it, color = OnPicture, modifier = Modifier.padding(16.dp)) }
         }
     }
     if (allowed && problem == null) Small("Point the camera at the code.")
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         FilledTonalButton(onClick = { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) { Text("Choose a picture") }
-        if (!allowed && problem != null) {
+        if (!allowed && refused) {
             OutlinedButton(onClick = {
                 ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", ctx.packageName, null)))
             }) { Text("Open settings") }
@@ -118,26 +118,21 @@ fun ScannerSheet(m: AppModel) {
  * app shows: it closes when the app goes to the background and opens again when it comes back.
  */
 @Composable
-private fun CameraView(onCode: (String) -> Unit, onProblem: (String) -> Unit, onFresh: () -> Unit) {
+private fun BoxScope.CameraView(onCode: (String) -> Unit, onProblem: (String) -> Unit, onFresh: () -> Unit, failed: Boolean) {
     val life = LocalLifecycleOwner.current.lifecycle
-    // Each start of the app is a new camera session (a new view and a new camera thread).
-    var session by remember { mutableIntStateOf(0) }
-    var shown by remember { mutableStateOf(life.currentState.isAtLeast(Lifecycle.State.STARTED)) }
+    var run by remember { mutableStateOf(CameraRun.at(life.currentState.isAtLeast(Lifecycle.State.RESUMED))) }
     DisposableEffect(life) {
-        val watch = LifecycleEventObserver { _, e ->
-            when (e) {
-                Lifecycle.Event.ON_START -> { session++; shown = true }
-                Lifecycle.Event.ON_STOP -> shown = false
-                else -> {}
-            }
-        }
+        val watch = LifecycleEventObserver { _, e -> run = run.on(e) }
         life.addObserver(watch)
         onDispose { life.removeObserver(watch) }
     }
-    if (shown) {
+    if (run.shown) {
         // A message from an earlier session does not cover the new one.
-        LaunchedEffect(session) { onFresh() }
-        key(session) { CameraSession(onCode, onProblem) }
+        LaunchedEffect(run.session) { onFresh() }
+        key(run.session) { CameraSession(onCode, onProblem) }
+        if (failed) {
+            FilledTonalButton(onClick = { run = run.again() }, modifier = Modifier.align(Alignment.BottomCenter).padding(12.dp)) { Text("Try again") }
+        }
     }
 }
 
@@ -230,21 +225,25 @@ private class CameraScan(
     private var closed = false
     private var opening = false
 
-    /** The preview's texture, for one more try when the camera fails while it starts. */
+    /** The preview's texture, for the next tries when the camera fails. */
     private var texture: SurfaceTexture? = null
-    private var running = false
-    private var tries = 0
+    private val retry = CameraRetry()
 
-    /** A camera that fails before its first picture is opened once more (some start slowly). */
+    /** Which opening of the camera counts: a late answer of an earlier one changes nothing. */
+    private var attempt = 0
+
+    /**
+     * The camera failed: open it again a few times before the user hears of it. The camera of an
+     * earlier scanner may still be closing, another app may let it go, and some start slowly.
+     */
     private fun failed(message: String) {
         if (closed) return
-        if (!running && tries == 0 && texture != null) {
-            tries++
-            release()
-            handler.postDelayed({ if (!closed) texture?.let(::open) }, 500)
-            return
-        }
-        problem(message)
+        release()
+        val wait = retry.next()
+        val t = texture
+        if (wait == null || t == null) return problem(message)
+        val mine = ++attempt
+        handler.postDelayed({ if (!closed && mine == attempt) open(t) }, wait)
     }
 
     fun start(texture: SurfaceTexture) {
@@ -308,7 +307,7 @@ private class CameraScan(
                     opening = false
                     d.close()
                     camera = null
-                    if (closed) thread.quitSafely() else failed("The camera stopped (another app may use it). Close the scanner and open it again.")
+                    if (closed) thread.quitSafely() else failed("The camera stopped (another app may use it). Select Try again.")
                 }
                 override fun onError(d: CameraDevice, error: Int) {
                     opening = false
@@ -323,11 +322,11 @@ private class CameraScan(
             }, handler)
         } catch (e: SecurityException) {
             opening = false
-            problem("Camera access is off for TapKVM.")
+            failed("Camera access is off for TapKVM.")
         } catch (e: Exception) {
             opening = false
             Log.w("TapKVM", "camera: $e")
-            problem("The camera could not start.")
+            failed("The camera could not start.")
         }
     }
 
@@ -352,7 +351,7 @@ private class CameraScan(
                     } catch (e: Exception) {
                         // The camera closed or was taken between the steps.
                         Log.w("TapKVM", "camera request: $e")
-                        failed("The camera stopped. Close the scanner and open it again.")
+                        failed("The camera stopped. Select Try again.")
                     }
                 }
                 override fun onConfigureFailed(s: CameraCaptureSession) {
@@ -369,7 +368,7 @@ private class CameraScan(
     private fun frame(r: ImageReader) {
         val img = r.acquireLatestImage() ?: return
         img.use {
-            running = true
+            retry.picture()
             if (closed || !busy.compareAndSet(false, true)) return
             val y = it.planes[0]
             val buf = y.buffer

@@ -138,6 +138,12 @@ class AppModelTest {
         assertEquals("Paired with rack.", m.note)
     }
 
+    /** As on the desktop and in the admin page (D133). */
+    @Test
+    fun thePictureIsStretchedUntilAnotherSizeIsChosen() {
+        assertEquals(Fit.Stretch, m.fit)
+    }
+
     @Test
     fun theThemeAndThePictureSizeAreKept() {
         m.chooseTheme(Theme.Dark)
