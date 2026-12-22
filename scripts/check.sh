@@ -193,7 +193,7 @@ st_deny() {
     echo "cargo-deny is not installed (--deny given): scripts/bootstrap.sh --with-deny"; return 1
   else
     echo "SKIP: cargo-deny not installed (install it with scripts/bootstrap.sh --with-deny)"
-    echo "      (or: cargo install --locked cargo-deny@0.22.2); force with --deny, silence with --no-deny"
+    echo "      (or: cargo install --locked cargo-deny@0.22.3); force with --deny, silence with --no-deny"
   fi
 }
 st_parse() {

@@ -30,6 +30,7 @@ pub mod forward;
 pub mod page;
 #[cfg(feature = "client")]
 pub mod route;
+pub mod tls;
 
 /// The path on the box's tunnel listener; anything else is refused.
 pub const E2E_PATH: &str = "/e2e";

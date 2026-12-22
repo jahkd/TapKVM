@@ -29,7 +29,7 @@ fn hex(b: &[u8]) -> String {
 }
 
 fn provider() -> Arc<rustls::crypto::CryptoProvider> {
-    Arc::new(rustls::crypto::ring::default_provider())
+    Arc::new(crate::tls::provider())
 }
 
 pub fn acceptor(c: &Cert) -> tokio_rustls::TlsAcceptor {

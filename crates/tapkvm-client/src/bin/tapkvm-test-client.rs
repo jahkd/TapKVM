@@ -96,7 +96,7 @@ struct Summary {
 
 #[tokio::main(flavor = "multi_thread", worker_threads = 2)]
 async fn main() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = tapkvm_reach::tls::provider().install_default();
     if let Err(e) = run(Cli::parse().cmd).await {
         eprintln!("Error: {e:#}");
         std::process::exit(1);

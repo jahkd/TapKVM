@@ -219,7 +219,7 @@ fn same(a: &str, b: &str) -> bool {
 /// 256 random bits as hex.
 fn secret() -> std::io::Result<String> {
     let mut b = [0u8; 32];
-    let p = rustls::crypto::ring::default_provider();
+    let p = crate::tls::provider();
     p.secure_random.fill(&mut b).map_err(|_| std::io::Error::other("no random numbers"))?;
     Ok(b.iter().map(|x| format!("{x:02x}")).collect())
 }

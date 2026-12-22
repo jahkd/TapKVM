@@ -88,7 +88,7 @@ fn seq(parts: &[&[u8]]) -> Vec<u8> {
 impl Cert {
     /// A new self-signed X.509 v3 certificate, as a TapKVM box makes its own.
     pub fn new() -> Self {
-        let provider = rustls::crypto::ring::default_provider();
+        let provider = tapkvm_reach::tls::provider();
         let mut seed = [0u8; 32];
         provider.secure_random.fill(&mut seed).unwrap();
         // PKCS#8 v1 wrapping of an Ed25519 seed (RFC 8410).
@@ -120,7 +120,7 @@ impl Cert {
     }
 
     fn server_config(&self, versions: &[&'static rustls::SupportedProtocolVersion]) -> Arc<rustls::ServerConfig> {
-        let cfg = rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+        let cfg = rustls::ServerConfig::builder_with_provider(Arc::new(tapkvm_reach::tls::provider()))
             .with_protocol_versions(versions)
             .unwrap()
             .with_no_client_auth()

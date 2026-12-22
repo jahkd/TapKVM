@@ -30,7 +30,7 @@ impl rustls::client::danger::ServerCertVerifier for Pin {
         c: &CertificateDer<'_>,
         d: &rustls::DigitallySignedStruct,
     ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
-        rustls::crypto::verify_tls12_signature(m, c, d, &rustls::crypto::ring::default_provider().signature_verification_algorithms)
+        rustls::crypto::verify_tls12_signature(m, c, d, &tapkvm_reach::tls::provider().signature_verification_algorithms)
     }
     fn verify_tls13_signature(
         &self,
@@ -38,10 +38,10 @@ impl rustls::client::danger::ServerCertVerifier for Pin {
         c: &CertificateDer<'_>,
         d: &rustls::DigitallySignedStruct,
     ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
-        rustls::crypto::verify_tls13_signature(m, c, d, &rustls::crypto::ring::default_provider().signature_verification_algorithms)
+        rustls::crypto::verify_tls13_signature(m, c, d, &tapkvm_reach::tls::provider().signature_verification_algorithms)
     }
     fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
-        rustls::crypto::ring::default_provider().signature_verification_algorithms.supported_schemes()
+        tapkvm_reach::tls::provider().signature_verification_algorithms.supported_schemes()
     }
 }
 
@@ -84,7 +84,7 @@ async fn through(addr: SocketAddr, cf_ip: Option<&str>, fp: &str, req: &str) -> 
     });
     let tx = sink.with(|b: Vec<u8>| async move { Ok::<_, tokio_tungstenite::tungstenite::Error>(WsMsg::Binary(b.into())) });
     let bytes = tapkvm_reach::pipe::pipe(rx, Box::pin(tx));
-    let cfg = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+    let cfg = rustls::ClientConfig::builder_with_provider(Arc::new(tapkvm_reach::tls::provider()))
         .with_safe_default_protocol_versions()
         .unwrap()
         .dangerous()
@@ -221,7 +221,7 @@ async fn the_listener_is_a_unix_socket_cloudflared_can_open() {
         Ok(_) => Ok(None),
     });
     let tx = sink.with(|b: Vec<u8>| async move { Ok::<_, tokio_tungstenite::tungstenite::Error>(WsMsg::Binary(b.into())) });
-    let cfg = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+    let cfg = rustls::ClientConfig::builder_with_provider(Arc::new(tapkvm_reach::tls::provider()))
         .with_safe_default_protocol_versions()
         .unwrap()
         .dangerous()
@@ -638,7 +638,7 @@ async fn the_admin_page_works_from_the_app_through_the_tunnel() {
     tokio::spawn(async move { axum::serve(l, r).await });
     // The private address does not answer: the app is away.
     let gone = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().to_string();
-    let cfg = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+    let cfg = rustls::ClientConfig::builder_with_provider(Arc::new(tapkvm_reach::tls::provider()))
         .with_safe_default_protocol_versions()
         .unwrap()
         .dangerous()

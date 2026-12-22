@@ -221,7 +221,7 @@ pub fn checked_in_downloads(offer: &Offer, sums: &[u8], sig: &str, downloads: &P
 
 fn client() -> Result<reqwest::Client> {
     ensure!(!cfg!(test), "tests never reach GitHub");
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = tapkvm_reach::tls::provider().install_default();
     Ok(reqwest::Client::builder()
         .user_agent(concat!("tapkvm-client/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(Duration::from_secs(15))

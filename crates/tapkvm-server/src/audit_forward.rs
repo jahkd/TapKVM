@@ -274,7 +274,7 @@ async fn connect(t: &Target, pin: Option<[u8; 32]>) -> Result<Conn, String> {
         .map_err(|e| format!("{addr}: {e}"))?;
     let _ = tcp.set_nodelay(true);
     let Target::Tls { host, .. } = t else { return Ok(Conn::Tcp(tcp)) };
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(tapkvm_reach::tls::provider());
     let builder =
         rustls::ClientConfig::builder_with_provider(provider.clone()).with_safe_default_protocol_versions().map_err(|e| e.to_string())?;
     let cfg = match pin {

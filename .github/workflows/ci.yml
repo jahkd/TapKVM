@@ -254,7 +254,7 @@ jobs:
       - run: rustup show
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       # Pinned version, built from crates.io with its own Cargo.lock (same as scripts/bootstrap.sh --with-deny).
-      - run: cargo install --locked cargo-deny@0.22.2
+      - run: cargo install --locked cargo-deny@0.22.3
       - run: cargo deny --locked check
       - run: cargo xtask sbom -o sbom.cdx.json && cargo xtask sbom --check sbom.cdx.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

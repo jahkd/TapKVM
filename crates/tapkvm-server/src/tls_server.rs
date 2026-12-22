@@ -114,11 +114,11 @@ fn is_chacha(s: CipherSuite) -> bool {
     )
 }
 
-/// The `ring` provider, with ChaCha20 suites moved to the front when
+/// The box's provider (D187), with ChaCha20 suites moved to the front when
 /// `prefer_chacha`, or behind AES otherwise (stable sorts: the rest keep
 /// their default order).
 pub fn provider(prefer_chacha: bool) -> CryptoProvider {
-    let mut p = rustls::crypto::ring::default_provider();
+    let mut p = tapkvm_reach::tls::server_provider();
     if prefer_chacha {
         p.cipher_suites.sort_by_key(|s| !is_chacha(s.suite()));
     } else {
@@ -169,12 +169,32 @@ mod tests {
     /// the server still picks ChaCha20 when it prefers it, and the client's
     /// choice otherwise.
     fn negotiate(chacha_first: bool, tls12_only: bool) -> CipherSuite {
-        let dir = crate::testtmp::dir(&format!("tls-{chacha_first}-{tls12_only}"));
+        handshake(chacha_first, tls12_only, tapkvm_reach::tls::provider().kx_groups).0
+    }
+
+    /// D187: P-384 costs a Pi Zero W 13 times as much. The box takes X25519, also from a
+    /// client that lists P-384 first.
+    #[test]
+    fn the_key_exchange_is_the_fast_one() {
+        use rustls::crypto::ring::kx_group::{SECP256R1, SECP384R1, X25519};
+        for tls12 in [false, true] {
+            assert_eq!(handshake(false, tls12, vec![SECP384R1, X25519, SECP256R1]).1, rustls::NamedGroup::X25519, "tls12: {tls12}");
+            assert_eq!(handshake(true, tls12, vec![SECP384R1, SECP256R1]).1, rustls::NamedGroup::secp256r1, "tls12: {tls12}");
+        }
+    }
+
+    fn handshake(
+        chacha_first: bool,
+        tls12_only: bool,
+        groups: Vec<&'static dyn rustls::crypto::SupportedKxGroup>,
+    ) -> (CipherSuite, rustls::NamedGroup) {
+        let dir = crate::testtmp::dir(&format!("tls-{chacha_first}-{tls12_only}-{}", groups.len()));
         std::fs::create_dir_all(&dir).unwrap();
         let files = crate::tls::ensure(&dir, "test").unwrap();
         let server = Arc::new(server_config_with(&files.cert, &files.key, chacha_first, chacha_first).unwrap());
-        let mut cp = rustls::crypto::ring::default_provider();
+        let mut cp = tapkvm_reach::tls::provider();
         cp.cipher_suites.sort_by_key(|s| is_chacha(s.suite())); // AES first
+        cp.kx_groups = groups;
         let versions: &[&rustls::SupportedProtocolVersion] = if tls12_only { &[&rustls::version::TLS12] } else { rustls::DEFAULT_VERSIONS };
         #[derive(Debug)]
         struct AnyCert;
@@ -206,7 +226,7 @@ mod tests {
                 Ok(rustls::client::danger::HandshakeSignatureValid::assertion())
             }
             fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
-                rustls::crypto::ring::default_provider().signature_verification_algorithms.supported_schemes()
+                tapkvm_reach::tls::provider().signature_verification_algorithms.supported_schemes()
             }
         }
         let client = rustls::ClientConfig::builder_with_provider(Arc::new(cp))
@@ -230,7 +250,7 @@ mod tests {
                 break;
             }
         }
-        s.negotiated_cipher_suite().unwrap().suite()
+        (s.negotiated_cipher_suite().unwrap().suite(), s.negotiated_key_exchange_group().unwrap().name())
     }
 
     #[test]

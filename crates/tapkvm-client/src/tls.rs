@@ -90,7 +90,7 @@ fn pin_of(expected: Option<&str>) -> Option<String> {
 }
 
 pub fn client_config(expected: Option<&str>) -> (Arc<rustls::ClientConfig>, Arc<Mutex<Option<String>>>) {
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(tapkvm_reach::tls::provider());
     let seen = Arc::new(Mutex::new(None));
     let verifier =
         // `Some("")` (an empty saved fingerprint) must not mean "accept any

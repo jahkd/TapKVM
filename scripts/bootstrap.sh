@@ -42,7 +42,7 @@ SKIP_SYSTEM=0
 VERIFY=1
 WITH_DENY=0
 # Pinned supply-chain tool (deny.toml); keep in sync with .github/workflows/ci.yml.
-CARGO_DENY_VERSION=0.22.2
+CARGO_DENY_VERSION=0.22.3
 # Pinned coverage tool (scripts/check.sh --coverage).
 WITH_COVERAGE=0
 CARGO_LLVM_COV_VERSION=0.9.4

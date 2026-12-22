@@ -132,7 +132,7 @@ fn main() {
 fn run() -> anyhow::Result<()> {
     #[cfg(all(windows, feature = "gui"))]
     winconsole::attach();
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = tapkvm_reach::tls::provider().install_default();
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "warn".into()))
         .with_writer(std::io::stderr)

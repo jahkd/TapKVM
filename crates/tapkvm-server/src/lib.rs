@@ -346,7 +346,7 @@ fn load_config(cli: &Cli) -> anyhow::Result<Config> {
 pub fn main_entry() -> anyhow::Result<()> {
     let cli = Cli::parse();
     config::set_config_path(&cli.config);
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = tapkvm_reach::tls::provider().install_default();
     // Two workers are plenty, and keep memory low on a 512 MB Pi Zero W.
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
     rt.block_on(async_main(cli))

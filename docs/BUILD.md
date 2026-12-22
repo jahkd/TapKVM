@@ -195,7 +195,7 @@ A target name builds that server only. `TAPKVM_BUILD_PLAN_ONLY=1` prints what a 
 - **sources:** crates.io only, no git dependencies.
 
 ```bash
-scripts/bootstrap.sh --with-deny     # installs cargo-deny 0.22.2 into ~/.cache/tapkvm/rust/cargo/bin (once)
+scripts/bootstrap.sh --with-deny     # installs cargo-deny 0.22.3 into ~/.cache/tapkvm/rust/cargo/bin (once)
 scripts/check.sh                     # runs `cargo deny check` when installed, else prints SKIP
 scripts/check.sh --deny              # require it (fails if cargo-deny is missing)
 scripts/check.sh --no-deny           # skip it (offline: advisories need the network)

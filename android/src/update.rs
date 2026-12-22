@@ -101,7 +101,7 @@ pub fn check(sums: &[u8], sig: &str, asset: &str, bytes: &[u8], trusted: &[Vec<u
 /// A client for github.com, with Mozilla's roots (as the tunnel's, tapkvm-reach).
 fn github() -> Result<reqwest::Client, String> {
     let roots = rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
-    let cfg = rustls::ClientConfig::builder_with_provider(std::sync::Arc::new(rustls::crypto::ring::default_provider()))
+    let cfg = rustls::ClientConfig::builder_with_provider(std::sync::Arc::new(tapkvm_reach::tls::provider()))
         .with_safe_default_protocol_versions()
         .map_err(|e| e.to_string())?
         .with_root_certificates(roots)
