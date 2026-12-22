@@ -6750,6 +6750,7 @@ dependencies = [
  "cpal",
  "dirs 7.0.0",
  "eframe",
+ "egui",
  "futures-util",
  "hex",
  "mdns-sd",

@@ -24,6 +24,7 @@ pub fn run(dir: PathBuf) -> anyhow::Result<()> {
         "TapKVM",
         opts,
         Box::new(move |cc| {
+            super::bundled_fonts(&cc.egui_ctx);
             super::apply_prefs(&cc.egui_ctx, &Default::default());
             Ok(Box::new(Shots::new(dir)))
         }),

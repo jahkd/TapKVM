@@ -1073,3 +1073,29 @@ fn a_package_downloaded_by_itself_shows_the_last_step() {
     }
     assert!(!a.relaunched, "a package is never restarted by the client");
 }
+
+/// Every symbol in the client's own texts is in the fonts that egui brings along. Windows, macOS
+/// and Linux then draw the same symbols (1.3.0: egui 0.38 took them from the computer's own fonts,
+/// and Windows showed some as another sign or an empty box).
+#[test]
+fn every_symbol_in_the_texts_has_a_glyph() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut files = vec![dir.join("gui.rs"), dir.join("update.rs"), dir.join("net.rs"), dir.join("config.rs")];
+    files.extend(std::fs::read_dir(dir.join("gui")).unwrap().map(|e| e.unwrap().path()).filter(|p| !p.ends_with("ui_tests.rs")));
+    let ctx = egui::Context::default();
+    super::bundled_fonts(&ctx);
+    ctx.run_ui(egui::RawInput::default(), |_| {}).textures_delta.clear();
+    let mut missing = std::collections::BTreeMap::new();
+    for f in &files {
+        for (i, line) in std::fs::read_to_string(f).unwrap().lines().enumerate() {
+            let code = line.split("//").next().unwrap_or("");
+            for c in code.chars().filter(|c| !c.is_ascii()) {
+                let known = ctx.fonts_mut(|x| x.has_glyph(&egui::FontId::proportional(14.0), c));
+                if !known {
+                    missing.entry(c).or_insert_with(Vec::new).push(format!("{}:{}", f.file_name().unwrap().to_string_lossy(), i + 1));
+                }
+            }
+        }
+    }
+    assert!(missing.is_empty(), "no glyph for {missing:?}");
+}

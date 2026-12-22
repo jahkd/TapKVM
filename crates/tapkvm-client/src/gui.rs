@@ -802,6 +802,7 @@ impl TapKvmApp {
             tracing::warn!("the update to {v} started version {}: it is not installed again in this run", crate::update::CURRENT_VERSION);
             app.update_done = Some(v);
         }
+        bundled_fonts(ctx);
         apply_prefs(ctx, &app.cfg.app);
         app.discover(ctx);
         // A server named on the command line, else the default one if the
@@ -1728,7 +1729,7 @@ impl TapKvmApp {
             if let Some(e) = self.error.clone() {
                 ui.horizontal(|ui| {
                     ui.colored_label(egui::Color32::LIGHT_RED, e);
-                    if ui.small_button("✕").on_hover_text("Dismiss").clicked() {
+                    if ui.small_button("×").on_hover_text("Dismiss").clicked() {
                         self.error = None;
                     }
                 });
@@ -2304,6 +2305,14 @@ mod screenshot_tests {
         assert_eq!(buf, rgba);
         assert!(encode_png(3, 2, &rgba[..5]).is_err() && encode_png(0, 2, &[]).is_err());
     }
+}
+
+/// The fonts the client brings along, for text and for symbols, so every computer draws the same
+/// signs. Hack is the last one: it has → and ⋯, which the others lack.
+fn bundled_fonts(ctx: &egui::Context) {
+    let mut f = egui::FontDefinitions::default();
+    f.families.entry(egui::FontFamily::Proportional).or_default().push("Hack".into());
+    ctx.set_fonts(f);
 }
 
 /// The app's look (D96), matching the admin page: the same cyan-blue accent,

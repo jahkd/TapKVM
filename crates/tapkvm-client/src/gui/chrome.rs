@@ -792,7 +792,7 @@ impl TapKvmApp {
     pub(super) fn update_notice_ui(&mut self, ui: &mut egui::Ui) -> Option<Action> {
         let n = self.update_notice.clone()?;
         let mut act = None;
-        if ui.small_button("✕").on_hover_text("Dismiss").clicked() {
+        if ui.small_button("×").on_hover_text("Dismiss").clicked() {
             self.update_notice = None;
         }
         let label = match &self.update_ready {
