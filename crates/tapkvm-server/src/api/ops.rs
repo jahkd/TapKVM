@@ -674,15 +674,11 @@ pub async fn client_update(
     if valid_platform(&q.platform) {
         note_viewer_version(&app, &s.username, &addr.ip().to_string(), &q.platform, &q.version);
     }
-    // Nothing newer kept for it: a viewer older than the box makes the box
-    // fetch its own version's viewer from the release (offered next time).
+    // Nothing newer kept for it: a viewer older than the newest client release
+    // makes the box fetch that one from GitHub (offered next time, D179).
     let fetching = |local: Option<&str>| {
         let root = app.cfg.server.data_dir.join("clients");
-        if valid_platform(&q.platform) && crate::viewer_builds::wants_fetch(local, env!("CARGO_PKG_VERSION"), &q.version) {
-            crate::viewer_builds::fetch_later(&app, &root, &q.platform)
-        } else {
-            false
-        }
+        valid_platform(&q.platform) && crate::viewer_builds::fetch_later(&app, &root, &q.platform, local, &q.version)
     };
     let Some((path, ver)) = find_build(&app, &q.platform) else {
         return Ok(Json(if fetching(None) { json!({ "available": false, "fetching": true }) } else { json!({ "available": false }) }));

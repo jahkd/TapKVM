@@ -673,6 +673,35 @@ async fn client_update_check_and_download() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// D179: a client is offered the newest client release, whatever version the box has.
+#[tokio::test]
+async fn the_box_gets_the_newest_client_release_for_its_clients() {
+    let (app, _rx, dir) = app_in_tmp("upd-newest");
+    app.db.set_setting("update.github_repo", "o/tapkvm").unwrap();
+    let own = env!("CARGO_PKG_VERSION");
+    // A platform no other test asks for: the running fetches are kept for the process.
+    let ask = |v: &str| format!("/api/client/update?platform=linux-armv7-compat&version={v}");
+    let mut v = Http::new(&app);
+    v.login_device("viewer", VIEWER_PW.as_str(), "tv").await;
+    assert_eq!(v.get(&ask(own)).await.json["fetching"], serde_json::Value::Null, "nothing newer is known");
+    crate::viewer_builds::remember(&app, "9.4.0", "client-v9.4.0");
+    assert_eq!(crate::viewer_builds::newest_known(&app), "9.4.0");
+    assert_eq!(v.get(&ask("9.4.0")).await.json["fetching"], serde_json::Value::Null, "it has the newest one");
+    // The newest one is kept already: offered, not fetched again.
+    let d = dir.join("clients/linux-armv7-compat");
+    std::fs::create_dir_all(&d).unwrap();
+    std::fs::write(d.join("tapkvm-client"), b"new").unwrap();
+    std::fs::write(d.join("VERSION"), "9.4.0\n").unwrap();
+    let r = v.get(&ask(own)).await.json;
+    assert_eq!((r["available"].as_bool(), r["version"].as_str(), r.get("fetching")), (Some(true), Some("9.4.0"), None), "{r}");
+    std::fs::remove_dir_all(&d).unwrap();
+    app.db.set_setting("update.github_repo", "off").unwrap();
+    assert_eq!(v.get(&ask(own)).await.json["fetching"], serde_json::Value::Null, "GitHub is off");
+    app.db.set_setting("update.github_repo", "o/tapkvm").unwrap();
+    assert_eq!(v.get(&ask(own)).await.json["fetching"], true, "a client of the box's own version");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// 1.0.15: viewer updates leave an audit trail: the version each viewer
 /// reports (once per change), each download of a build, and each build the
 /// box fetched from the release for its viewers.
