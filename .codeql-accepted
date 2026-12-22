@@ -1,9 +1,8 @@
 # Code scanning results accepted with a reason, as dismissed on GitHub
 # (scripts/lib/codeql-local.sh fails on any other). One "rule path" per line.
 
-# Test passwords and keys, sent only to stand-in boxes in tests (alerts 20, 21, 81 to 86).
+# Published test vectors (alerts 20, 21).
 rust/hard-coded-cryptographic-value crates/tapkvm-server/src/totp.rs  # RFC 6238 test vectors
-rust/hard-coded-cryptographic-value android/src/live_tests.rs
 # Vendored IronRDP (D65): test data and the RDP client licence exchange, which
 # the server never runs; RC4 is what the protocol defines (alerts 52, 54 to 60).
 rust/hard-coded-cryptographic-value third_party/ironrdp-pdu/src/rdp/server_license/client_new_license_request/tests.rs

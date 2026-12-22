@@ -221,35 +221,43 @@ fn login_box() -> Server {
     })
 }
 
+/// A password for a stand-in box, new for each call: code scanning flags a fixed one.
+fn new_password() -> String {
+    use std::hash::{BuildHasher, Hasher};
+    format!("{:016x}", std::collections::hash_map::RandomState::new().build_hasher().finish())
+}
+
 /// Sign-in as an app: the device is an Android phone, the authenticator code
 /// goes only when there is one, and the box's answers come back as words.
 #[test]
 fn sign_in_as_an_app_over_the_pinned_certificate() {
+    let pw = new_password();
     let s = login_box();
-    assert_eq!(sign_in(&s.addr, &s.fingerprint, "ann", "pw", "  "), Ok("dev-token".into()));
+    assert_eq!(sign_in(&s.addr, &s.fingerprint, "ann", &pw, "  "), Ok("dev-token".into()));
     let b = s.requests()[0].json();
     assert_eq!(
         (b["username"].as_str(), b["password"].as_str(), b["device"]["platform"].as_str()),
-        (Some("ann"), Some("pw"), Some("android"))
+        (Some("ann"), Some(pw.as_str()), Some("android"))
     );
     assert!(b.get("totp").is_none(), "no code typed, none sent: {b}");
-    assert_eq!(sign_in(&s.addr, &s.fingerprint, "otp", "pw", " 123456 "), Ok("otp-token".into()));
-    let e = sign_in(&s.addr, &s.fingerprint, "otp", "pw", "").unwrap_err();
+    assert_eq!(sign_in(&s.addr, &s.fingerprint, "otp", &pw, " 123456 "), Ok("otp-token".into()));
+    let e = sign_in(&s.addr, &s.fingerprint, "otp", &pw, "").unwrap_err();
     assert!(e.contains("authenticator code"), "{e}");
-    let e = sign_in(&s.addr, &s.fingerprint, "bob", "pw", "").unwrap_err();
+    let e = sign_in(&s.addr, &s.fingerprint, "bob", &pw, "").unwrap_err();
     assert!(e.contains("wrong username or password") && e.contains("401"), "{e}");
 }
 
 /// The password never reaches a box that presents another certificate than the pinned one.
 #[test]
 fn the_password_goes_only_to_the_pinned_box() {
+    let pw = new_password();
     let s = login_box();
-    let e = sign_in(&s.addr, &"ab".repeat(32), "ann", "pw", "").unwrap_err();
+    let e = sign_in(&s.addr, &"ab".repeat(32), "ann", &pw, "").unwrap_err();
     assert!(!e.is_empty());
     assert!(s.log().is_empty(), "nothing was sent: {:?}", s.log());
     // Nobody listening: an error, not a hang or a panic.
     let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-    assert!(sign_in(&format!("127.0.0.1:{port}"), &s.fingerprint, "ann", "pw", "").is_err());
+    assert!(sign_in(&format!("127.0.0.1:{port}"), &s.fingerprint, "ann", &pw, "").is_err());
 }
 
 /// The whole stream against a stand-in box: sign-in with the token, the box's
@@ -544,9 +552,10 @@ pub(crate) fn logs() -> Arc<Mutex<Vec<String>>> {
         .clone()
 }
 
-/// The log has no account name: logcat can be read by other tools on the phone.
+/// The log has no account name and no password: logcat can be read by other tools on the phone.
 #[test]
 fn the_log_names_no_account() {
+    let pw = new_password();
     let lines = logs();
     let s = Server::start(|r| {
         if r.is("POST", "/api/login") {
@@ -554,9 +563,9 @@ fn the_log_names_no_account() {
         }
         Reply::json(404, serde_json::json!({}))
     });
-    assert_eq!(sign_in(&s.addr, &s.fingerprint, "log-user-q7", "pw", ""), Ok("log-token".into()));
+    assert_eq!(sign_in(&s.addr, &s.fingerprint, "log-user-q7", &pw, ""), Ok("log-token".into()));
     let lines = lines.lock().unwrap().clone();
-    assert!(!lines.iter().any(|l| l.contains("log-user-q7")), "{lines:?}");
+    assert!(!lines.iter().any(|l| l.contains("log-user-q7") || l.contains(&pw)), "an account name or a password is in the log");
 }
 
 /// Input that the person gave while the stream connects is not sent before the box
