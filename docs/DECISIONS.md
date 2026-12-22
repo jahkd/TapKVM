@@ -2834,3 +2834,55 @@ Four readers went through the features, and a second reader tried to refute each
 Not built: a box that gets another address is still a new box in the clients (a match needs its own design). Remote Desktop and VNC viewers do not count for automatic quality. A search in a full log can still hold up the video for a moment. On Windows, Shift+Insert and the like still send V, X and C.
 
 The other fixes are in the CHANGELOG. Tests: each fix has a test that failed first, apart from the two that only make work faster and from places that only a real device shows. The runs are in `_temp/failruns-20261222/improve-*.txt`. Not measured on a Pi: the processor time of the idle box.
+
+## D179 — The server and the clients get their own releases
+
+**Decided (2026-12-23). Selected by: user** (separate versions, one repository) **and agent** (the lookup and the order).
+
+| Question | Options | Chosen | Why |
+|---|---|---|---|
+| Repositories | two; **one** | `jahkd/TapKVM` for both | They share the protocol and the signature checks, and one commit can change and test both sides |
+| Parts | server, desktop and Android each; **server and client** | The desktop client and the Android app have one version | They change together, and two release lines are less work than three |
+| Tags | one tag for all; **a tag for each part** | `server-vX.Y.Z` and `client-vX.Y.Z` after the last joint tag `v1.3.0` | A server fix does not wait for the macOS or Android build |
+| How a program finds its release | GitHub's "Latest"; a list of all releases; **the tags of its part, then that release** | `git/matching-refs/tags/<part>-v`, the 5 highest versions, then `releases/tags/<tag>`. A tag with no published release is passed over | A list of 100 releases is about 7.7 MB, too much for a Pi Zero W. The tags are less than 1 kB, one release is 77 kB |
+| Programs from before 1.3.0 | a second update server; **"Latest" stays on v1.3.0** | They look only at "Latest". Thus they update to 1.3.0 first, and then find the releases of their part | No installed copy is left behind |
+| A fault in the new lookup | nothing; **"Latest" is asked too** | When the part has nothing newer, or its lookup fails, a newer joint release counts | One more joint release can reach every copy |
+| The client that a box offers | the version of the box; **the newest client release** | Looked up at most each 6 hours, when a client asks | After the split, no client has the version number of the box |
+
+A program never takes a release of the other part. The signature checks did not change. Tests: `release_lookup_tests.rs`, and `tests/e2e/split-updates.sh` with a stand-in for GitHub: the published 1.2.0 server is offered 1.3.0, and this server and its box find the newest release of each part. Not tested against real split releases: there are none yet.
+
+## D180 — The admin page follows the width of its cards
+
+**Decided (2026-12-23). Selected by: user** (all pages must work on phones and tablets, the bell at the far right, the desktop stays as it is) **and agent** (how).
+
+| Question | Options | Chosen | Why |
+|---|---|---|---|
+| What the layout follows | the width of the window; **the width of the card** | Container queries on `.card` and `dialog` | Beside the sidebar, a card on a tablet is 300 px narrower than the window. The table of users was cut off there |
+| Tables with many columns or buttons | scroll sideways; **a list of small cards** | `tbl-mid` and `tbl-wide` do this below 38 rem and 54 rem. `tbl-small` stays a table except on a phone | Every button is in view |
+| Buttons | 26 px; **32 px, and 40 px or more on a touch screen** | In line, and sharing the row on a phone | A finger needs the room |
+| The account buttons | in the top bar from 640 px; **from 1024 px** | Below that they are in the menu | The title of the page was cut off |
+
+Compared with 1.2.0 at 1440 px on 19 pages: the same columns and the same rows of fields. Test: `the_width_classes_of_the_page_exist_and_follow_the_card`.
+
+## D181 — GitHub builds production only
+
+**Decided (2026-12-23). Selected by: user.** Development builds of the server, the clients and the Android app are for local tests. CI has no job for them, and no release has them. The check that a build is complete moved from the development job to the production job. Test: `scripts/lib/test-ci.sh` (e).
+
+## D182 — The look of the desktop client
+
+**Decided (2026-12-23). Selected by: user** (modernize the clients, not Android) **and agent** (how).
+
+`gui/look.rs` has the look: the colours of the Android app, cards, one main button for each screen or dialog, and a page of at most 880 points in the middle of a large window. The labels, the menus and the shortcuts did not change. The client brings its symbol fonts along (egui 0.38 took them from the computer, and Windows has other ones). Tests: the contrast of each text in both themes, a page in windows of 420 to 3840 points, and `every_symbol_in_the_texts_has_a_glyph`.
+
+## D183 — Android on more screens, and boxes already saved
+
+**Decided (2026-12-23). Selected by: user** (stretch by default, small phones and tablets, the scanner, no saved boxes in the list of the network) **and agent** (how).
+
+| Question | Options | Chosen | Why |
+|---|---|---|---|
+| The same box in the list of the network | the same address; **the same certificate** | The fingerprint that the box announces, in one function for all clients | A box has a name, a Wi-Fi address and a cable address |
+| A saved local address that the box no longer has | hide the box; **show it** | It can be added again | The saved entry cannot reach it (the router gave the box another address) |
+| When the scanner opens the camera | when the sheet opens; **when the app is in front** | One opening for each scan, then up to five more tries in 6 seconds | Android repeats its start events to a new observer, so the camera opened two times at once |
+| Screen sizes | by hand; **a test** | `ScreenSizesTest`: five screens at nine sizes, from 320 dp with large text to 1280 dp | A button that is cut off or covered fails the test |
+
+The announced fingerprint only hides a box in a list. Nothing is trusted because of it: the certificate is still checked on each connection.

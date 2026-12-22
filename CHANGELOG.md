@@ -7,6 +7,29 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ## [Unreleased]
 
+1.3.0 is the last release that has the server and the clients together. After it, each has its own releases and version numbers.
+
+### Added
+
+- **Each program finds its own updates (D179).** The server, the desktop client and the Android app look for the newest release of their own kind. They also find the joint releases up to 1.3.0. A box offers its desktop clients the newest client release, not the one with its own version number.
+
+### Changed
+
+- **Desktop client: a modern look (D182).** It has cards, a clear main button on each screen, and more room in the dialogs. The colours are those of the Android app and the admin page, in light and dark.
+- **Admin page: made for phones and tablets (D180).** Each card arranges its content by its own width. Buttons are larger and in line, tables with many buttons become lists where they do not fit, and a label stays with its field. The bell is at the far right. On a computer the pages stay as they were.
+- **Android: tablets and phones held wide (D183).** The list shows two or more boxes in a row on a tablet. On a phone held wide, the title is small and the first boxes are in view.
+- **Android: the picture fills the screen by default (D183)**, as in the other clients. *More → Picture size* changes it.
+- **A short message when USB is not connected.** All clients show "USB not connected to the source". What to do is on the admin page (Settings → Remote control) and in `admin kvm`.
+- **GitHub builds the production version only (D181).** The Android dev build is no longer in a release.
+
+### Fixed
+
+- **Boxes on this network: a saved box is not listed again (D183).** All clients compare the certificate that the box announces. Before, a box saved by its name, or one with two addresses, was in the list as a new one. A box whose saved address is no longer its own stays in the list, so that you can add it again.
+- **Android: the scanner opens the camera once.** Before, it opened it twice at the same time, and sometimes the camera did not start. It now also tries again for some seconds, has *Try again*, and removes the message about the permission when you allow the camera.
+- **Desktop client: the symbols are the same on each system.** On Windows, some were wrong or empty, such as the arrow on *Servers*.
+- **Admin page: the GitHub update buttons are off while the box downloads.**
+- **Admin page: the same error shows once**, not one time for each part of the page.
+
 ## [1.2.0] - 2026-12-22
 
 1.2.0 replaces 1.1.7. The v1.1.7 tag was made, but no release was published.

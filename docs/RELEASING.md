@@ -134,6 +134,12 @@ Devices can update from the GitHub releases of the project (System → Maintenan
 
 The desktop client and the Android app also install their updates from these releases (D170, D171). They need the client files and the APK under the names in the table and the text above. They also need the two checksum lists with their signatures.
 
+### After 1.3.0: a release for each part (D179)
+
+1.3.0 is the last joint release. After it, the server has tags `server-v<version>`, and the clients have tags `client-v<version>`. The scripts and CI do not make such releases yet. Make no release after 1.3.0 before they do.
+
+**Keep `v1.3.0` as "Latest" on GitHub.** Programs from before 1.3.0 look only there. Publish each later release with `--latest=false`.
+
 ### Older releases stay
 
 From 1.1.4, older GitHub releases and their tags stay. Do not delete them when a new release is published. The temporary removal policy of D149 (only the latest release stays) applied up to 1.1.2.

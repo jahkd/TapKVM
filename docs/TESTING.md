@@ -191,6 +191,8 @@ docker compose -f docker/compose.test.yml down -v   # start from empty volumes
 docker compose -f docker/compose.test.yml up --build --abort-on-container-exit --exit-code-from tester
 ```
 
+`tests/e2e/split-updates.sh <tapkvm-server_1.2.0_amd64.deb>` checks the updates from GitHub with a stand-in (D179). The published 1.2.0 server, this server and this box each find the correct release. It uses the image of this suite, so run it after the suite.
+
 The suite runs a real `tapkvm-server serve` (test pattern) and `tapkvm-server netd` (root), plus a tester container with `tests/e2e/e2e.sh`. Faults are injected all the time: HDMI loss every 30 s, audio toggle every 12 s, uplink capped at 10 Mbit/s.
 
 **The checks** (the end of a run prints the count):
