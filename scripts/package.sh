@@ -305,11 +305,13 @@ rpm_build() {
     # Directories this package owns (not shared ones like /usr/share/doc).
     (cd "$3" && for d in ./usr/share/tapkvm ./usr/share/doc/tapkvm-*; do [ ! -d "$d" ] || find "$d" -type d; done | sort | sed 's|^\.|%dir |')
   } > "$top/SPECS/$name.spec"
-  local args=(-bb --target "$arch" --define "_topdir /work/top" --define "_rootdir /work/root"
+  # Format 4: rpm 6 makes format 6 by default, which rpm before 4.12 (Amazon
+  # Linux 2) refuses. Older rpmbuilds know only format 4 and ignore this.
+  local args=(-bb --define "_rpmformat 4" --target "$arch" --define "_topdir /work/top" --define "_rootdir /work/root"
               --define "_buildhost tapkvm-release" --define "use_source_date_epoch_as_buildtime 1"
               --define "clamp_mtime_to_source_date_epoch 1" "/work/top/SPECS/$name.spec")
   if [ -z "${TAPKVM_RPM_DOCKER:-}" ] && command -v rpmbuild >/dev/null; then
-    rpmbuild -bb --target "$arch" --define "_topdir $top" --define "_rootdir $3" --define "_buildhost tapkvm-release" \
+    rpmbuild -bb --define "_rpmformat 4" --target "$arch" --define "_topdir $top" --define "_rootdir $3" --define "_buildhost tapkvm-release" \
       --define "use_source_date_epoch_as_buildtime 1" --define "clamp_mtime_to_source_date_epoch 1" "$top/SPECS/$name.spec" >/dev/null \
       || die "rpmbuild failed for $name ($arch)"
   else

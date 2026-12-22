@@ -166,6 +166,12 @@ fn as_service<T: Send>(f: impl FnOnce(u32) -> Result<T, String> + Send) -> Resul
     if crate::netd_admin::user(name).is_err() {
         return f(me);
     }
+    as_account(name, f)
+}
+
+/// [`as_service`] on Linux, the only system with file rights for each thread.
+#[cfg(target_os = "linux")]
+fn as_account<T: Send>(name: &str, f: impl FnOnce(u32) -> Result<T, String> + Send) -> Result<T, String> {
     let acc = crate::netd_admin::user(name).map_err(|e| format!("{name}: {e}"))?;
     let groups = crate::netd_term::groups_of(name, acc.gid as _).map_err(|e| e.to_string())?;
     std::thread::scope(|s| {
@@ -189,6 +195,12 @@ fn as_service<T: Send>(f: impl FnOnce(u32) -> Result<T, String> + Send) -> Resul
         .join()
         .unwrap_or_else(|_| Err("the check of the image stopped".into()))
     })
+}
+
+/// The root helper runs on Linux only: elsewhere root opens no image.
+#[cfg(all(unix, not(target_os = "linux")))]
+fn as_account<T: Send>(name: &str, _f: impl FnOnce(u32) -> Result<T, String> + Send) -> Result<T, String> {
+    Err(format!("the helper cannot use the rights of {name} on this system"))
 }
 
 #[cfg(unix)]

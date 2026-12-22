@@ -284,9 +284,12 @@ if [ "$MODE" != quick ]; then
   add load "the load helper with fake hardware (scripts/lib/test-load.sh)"
   add css "compiled CSS is up to date"
 fi
+# Seconds with the cross-build image at hand; without it only --e2e, which makes the image.
+if [ "$MODE" = e2e ] || { [ "$MODE" != quick ] && docker image inspect "$(sed -n 's/^IMAGE=//p' scripts/build-all.sh)" >/dev/null 2>&1; }; then
+  add macos "macOS compiles: server, client, release tool (scripts/lib/check-macos.sh)"
+fi
 if [ "$MODE" = e2e ]; then
   add uninstall "uninstaller in a clean container (scripts/lib/test-uninstall.sh)"
-  add macos "macOS compiles: server, client, release tool (scripts/lib/check-macos.sh)"
   add e2e "Docker end-to-end suite"
 fi
 if [ "$DISTROS" = 1 ]; then

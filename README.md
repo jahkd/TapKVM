@@ -70,14 +70,14 @@ scripts/dev-server.sh           # local server; scripts/check.sh before committi
 
 ## Quality
 
-Measured on 2026-12-15 for 1.0.15 with `scripts/check.sh --e2e --deny --coverage --distros`, the gate every release passes ([docs/TESTING.md](docs/TESTING.md)):
+Measured on 2026-12-22 for 1.1.7 with `scripts/check.sh --e2e --deny --coverage --distros`, the gate every release passes ([docs/TESTING.md](docs/TESTING.md)):
 
 | Check | Result |
 |---|---|
 | Rust tests | **1789 passed, 0 skipped**: server 1415, client 233, Android engine 79, remote access 19, update packages 16, tooling 15, protocol 8, keyboard-bridge protocol 4. Unit tests, in-process API, WebSocket, supervisor and permission suites, property and robustness tests, upgrade fixtures from older releases. |
 | Line coverage | **93.4 %** (57 648 lines, 3 812 missed). The gate fails below 93 %. Per crate: server 93.4 %, client 94.3 %, Android engine 83.4 %, remote access 93.8 %, update packages 96.7 %, keyboard-bridge protocol 97.8 %, protocol 91.3 %. Only the thin hardware and display layers (`*_sys.rs`, 0.7 % of the code) are left out. |
 | End-to-end | **411 checks** against a real server in Docker: sign-in, TOTP, elevation, permissions, streams, Home Assistant, RDP, VNC, backups, uploads, the file manager, the setup page |
-| Distributions | **9 container images** (Debian 13 and 12, Ubuntu 26.04 and 24.04, Fedora 44, Rocky Linux 9, AlmaLinux 9 and 10, Arch). Each image has the unit tests (1299, none skipped), the package install, the upgrade from the previous release and the installer's package step |
+| Distributions | **9 container images** (Debian 13 and 12, Ubuntu 26.04 and 24.04, Fedora 44, Rocky Linux 9, AlmaLinux 9 and 10, Arch). Each image has the unit tests (1487, none skipped), the package install, the upgrade from the previous release and the installer's package step |
 | Static checks | clippy `-D warnings`, rustfmt, cargo-deny (licenses, advisories, bans, sources), shellcheck on every script, a Windows build |
 | Guards | Every API route has a permission check and an audit entry. Generated docs are current and help text names real pages. Forms validate in the page. No tool attribution, one version everywhere. Docs name files and options that exist. |
 | Fuzzing | 12 cargo-fuzz targets for the parsers that read network or file input (`fuzz/`, run by hand) |
@@ -87,7 +87,7 @@ Measured on 2026-12-15 for 1.0.15 with `scripts/check.sh --e2e --deny --coverage
 | Part | State |
 |---|---|
 | Server, admin page, CLI, client (window), RDP, VNC, Home Assistant | Implemented, version **1.1.6** |
-| Real device | The device is a Pi Zero W with a C790 on Raspberry Pi OS Trixie. It streams a DVR at 1280×1024@60 to a full-screen client on a Pi 3B and to browsers. Each release is installed on it before it is called done. Remote keyboard and mouse work (relative mode for the DVR). Web terminal, backups, restore and updates are checked on the device. Still open: 1080p, I2S sound (wires not connected), a full RDP session ([docs/HANDOVER.md](docs/HANDOVER.md)). |
+| Real device | The device is a Pi Zero W with a C790 on Raspberry Pi OS Trixie. It streams a DVR at 1280×1024@60 to a full-screen client on a Pi 3B and to browsers. The owner installs the releases on it through the update page. Remote keyboard and mouse work (relative mode for the DVR). Web terminal, backups, restore and updates are checked on the device. Still open: 1080p, I2S sound (wires not connected), a full RDP session ([docs/HANDOVER.md](docs/HANDOVER.md)). |
 | Other boards | Profiles from documentation. See the board table above. |
 | Android app | A preview ([docs/ANDROID.md](docs/ANDROID.md)), published with each release from 1.0.18 as `tapkvm-android-<version>.apk` |
 | iOS app | Not started (protocol documented in [docs/PROTOCOL.md](docs/PROTOCOL.md)) |
