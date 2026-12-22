@@ -265,8 +265,10 @@
      scrolls sideways. The first cell (what the row is) leads, without a label.
      `tbl-mid` and `tbl-wide` mark tables with more columns or buttons: they do
      this in a wider card already. `tbl-scroll` keeps the sideways-scrolling table where a
-     grid reads better. */
-  .tbl:not(.tbl-scroll) { @variant narrow { @apply tbl-stack; } }
+     grid reads better, and `tbl-small` (few short columns, in the narrow cards
+     of the dashboard) stays a table except on a phone. */
+  .tbl:not(.tbl-scroll, .tbl-small) { @variant narrow { @apply tbl-stack; } }
+  @media (width < 40rem) { .tbl.tbl-small { @apply tbl-stack; } }
   .tbl.tbl-mid { @variant mid { @apply tbl-stack; } }
   .tbl.tbl-wide { @variant wide { @apply tbl-stack; } }
   .tbl.tbl-scroll { @variant narrow { @apply block overflow-x-auto whitespace-nowrap; } }

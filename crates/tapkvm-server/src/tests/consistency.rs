@@ -1429,3 +1429,30 @@ fn opensuse_is_gone_except_its_refusal() {
     assert!(bad.is_empty(), "openSUSE left in:\n{}", bad.join("\n"));
     assert!(!root.join("distros/opensuse-microos").exists() && !root.join("distros/opensuse/packages").exists());
 }
+
+/// 1.3.0: every class that depends on a width is in the built stylesheet (a wrong name does
+/// nothing, and a form then has one column on every screen), and the forms of a page follow the
+/// width of their card, not the window's: the sidebar takes a part of the window.
+#[test]
+fn the_width_classes_of_the_page_exist_and_follow_the_card() {
+    let css = include_str!("../../web/app.css");
+    let main = &INDEX_HTML[INDEX_HTML.find("<main").unwrap()..];
+    let mut seen = 0;
+    for list in INDEX_HTML.split("class=\"").skip(1).map(|s| s.split('"').next().unwrap()) {
+        for class in list.split_whitespace().filter(|c| c.contains(':') && !c.starts_with("dark:")) {
+            let escaped: String = class
+                .chars()
+                .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c.to_string() } else { format!("\\{c}") })
+                .collect();
+            assert!(css.contains(&format!(".{escaped}")), "{class} is not in app.css");
+            seen += usize::from(class.starts_with('@'));
+        }
+    }
+    assert!(seen > 20, "{seen}");
+    for class in main.split("class=\"").skip(1).flat_map(|s| s.split('"').next().unwrap().split_whitespace()) {
+        assert!(!class.contains(":grid-cols") || class.starts_with('@'), "columns by the width of the window: {class}");
+    }
+    // Tables that stay readable in the narrow cards of the dashboard, and the bell at the far right.
+    assert!(css.contains("tbl-small") && INDEX_HTML.contains(r#"class="tbl tbl-small" id="dw-if-table""#));
+    assert!(INDEX_HTML.find(r#"id="btn-logout""#).unwrap() < INDEX_HTML.find(r#"id="btn-bell""#).unwrap());
+}
