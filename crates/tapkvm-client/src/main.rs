@@ -48,8 +48,8 @@ mod pairing;
 mod png;
 mod record;
 mod tls;
-// The Android client's look (android/DESIGN.md); tested here on the host.
-#[cfg(all(feature = "gui", any(test, target_os = "android")))]
+// The colours of the clients (android/DESIGN.md), tested here on the host.
+#[cfg(feature = "gui")]
 mod touch_theme;
 mod update;
 // When the window client checks for updates and installs them by itself (D170).

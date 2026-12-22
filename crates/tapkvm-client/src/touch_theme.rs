@@ -3,8 +3,8 @@
 //! short, eased transitions. Pure egui: no Android calls here, so it is
 //! tested on the host like the rest of the client (D142).
 
-// On the desktop only the tests use it, until the Android app does (plan §2).
-#![cfg_attr(not(target_os = "android"), allow(dead_code))]
+// The desktop client uses the colours (gui/look.rs); the touch layouts are only tested here.
+#![allow(dead_code)]
 
 use eframe::egui::{self, Color32, CornerRadius, FontFamily, FontId, Shadow, Stroke, TextStyle, Vec2};
 

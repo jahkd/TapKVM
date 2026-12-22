@@ -27,6 +27,7 @@ mod engine_tests;
 #[cfg(any(test, debug_assertions))]
 mod fixtures;
 mod gui_sys;
+mod look;
 #[cfg(debug_assertions)]
 mod shots;
 #[cfg(debug_assertions)]
@@ -1097,8 +1098,7 @@ impl TapKvmApp {
                     if std::mem::take(&mut self.update_asked) {
                         self.dialog = Some(dialogs::Dialog::Message {
                             title: "Getting the newer version".into(),
-                            text: "The box is getting this client's build of the version it runs from its release. \
-                                   Check again in a minute: Help → Check for a newer version."
+                            text: "The box is getting a newer client from its release. Check again in a minute: Help → Check for a newer version."
                                 .into(),
                         });
                     }
@@ -1728,7 +1728,7 @@ impl TapKvmApp {
             ui.add_space(4.0);
             if let Some(e) = self.error.clone() {
                 ui.horizontal(|ui| {
-                    ui.colored_label(egui::Color32::LIGHT_RED, e);
+                    ui.colored_label(ui.visuals().error_fg_color, e);
                     if ui.small_button("×").on_hover_text("Dismiss").clicked() {
                         self.error = None;
                     }
@@ -1737,10 +1737,27 @@ impl TapKvmApp {
             }
             match std::mem::replace(&mut self.screen, Screen::Servers) {
                 Screen::Servers => self.servers_ui(ui, &ctx),
-                Screen::Trust { address, info } => self.trust_ui(ui, address, info),
-                Screen::Login { address, info, fingerprint } => self.login_ui(ui, &ctx, address, info, fingerprint),
-                Screen::CertChanged { server, presented, sign_in } => self.cert_changed_ui(ui, &ctx, server, presented, sign_in),
                 Screen::Player => {}
+                // A question or a sign-in: one card in the middle.
+                screen => {
+                    egui::ScrollArea::vertical().show(ui, |ui| {
+                        ui.add_space(24.0);
+                        look::page(ui, look::FORM, |ui| {
+                            look::card(ui, |ui| {
+                                ui.add_space(4.0);
+                                match screen {
+                                    Screen::Trust { address, info } => self.trust_ui(ui, address, info),
+                                    Screen::Login { address, info, fingerprint } => self.login_ui(ui, &ctx, address, info, fingerprint),
+                                    Screen::CertChanged { server, presented, sign_in } => {
+                                        self.cert_changed_ui(ui, &ctx, server, presented, sign_in)
+                                    }
+                                    Screen::Servers | Screen::Player => {}
+                                }
+                                ui.add_space(4.0);
+                            });
+                        });
+                    });
+                }
             }
         });
         self.dialogs_ui(&ctx);
@@ -1755,7 +1772,7 @@ impl TapKvmApp {
     }
 
     fn trust_ui(&mut self, ui: &mut egui::Ui, address: String, info: net::ServerInfo) {
-        ui.label(egui::RichText::new("⚠ Self-signed certificate").strong().color(egui::Color32::from_rgb(230, 170, 40)));
+        ui.label(egui::RichText::new("⚠ Self-signed certificate").heading().color(ui.visuals().warn_fg_color));
         let v = if info.version.is_empty() { String::new() } else { format!(" (v{})", info.version) };
         ui.label(format!("Server \"{}\"{v} at {address}", info.name));
         ui.add_space(4.0);
@@ -1765,7 +1782,7 @@ impl TapKvmApp {
         let mut next = Screen::Trust { address: address.clone(), info: info.clone() };
         ui.add_space(6.0);
         ui.horizontal(|ui| {
-            if ui.button("Accept").clicked() {
+            if ui.add(look::primary(ui, "Accept")).clicked() {
                 next = Screen::Login { address: address.clone(), info: info.clone(), fingerprint: info.fingerprint.clone() };
             }
             if ui.button("Reject").clicked() {
@@ -1785,7 +1802,7 @@ impl TapKvmApp {
         presented: String,
         sign_in: Option<net::ServerInfo>,
     ) {
-        ui.label(egui::RichText::new("⚠ The server's certificate has changed").strong().color(egui::Color32::LIGHT_RED));
+        ui.label(egui::RichText::new("⚠ The server's certificate has changed").heading().color(ui.visuals().error_fg_color));
         ui.label(format!("Server \"{}\" at {}", server.name, server.address));
         egui::Grid::new("certchg").num_columns(2).show(ui, |ui| {
             ui.label("Accepted before:");
@@ -1826,11 +1843,12 @@ impl TapKvmApp {
     }
 
     fn login_ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, address: String, info: net::ServerInfo, fingerprint: String) {
-        ui.label(format!("Sign in to \"{}\"", info.name));
+        ui.heading(format!("Sign in to \"{}\"", info.name));
+        ui.weak(&address);
         ui.checkbox(&mut self.use_pairing, "Use a 6-digit pairing code from the admin");
         let mut enter = false;
         let entered = |ui: &egui::Ui, r: egui::Response| r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-        egui::Grid::new("login").num_columns(2).show(ui, |ui| {
+        egui::Grid::new("login").num_columns(2).spacing([16.0, 10.0]).show(ui, |ui| {
             if self.use_pairing {
                 ui.label("Pairing code");
                 let r = ui.text_edit_singleline(&mut self.pair_code);
@@ -1858,7 +1876,7 @@ impl TapKvmApp {
         });
         let mut next = Screen::Login { address: address.clone(), info: info.clone(), fingerprint: fingerprint.clone() };
         ui.horizontal(|ui| {
-            let clicked = ui.add_enabled(!self.busy, egui::Button::new("Sign in")).clicked();
+            let clicked = ui.add_enabled(!self.busy, look::primary(ui, "Sign in")).clicked();
             if clicked || (enter && !self.busy) {
                 self.sign_in(address.clone(), info.clone(), fingerprint.clone(), ctx);
             }
@@ -2315,11 +2333,9 @@ fn bundled_fonts(ctx: &egui::Context) {
     ctx.set_fonts(f);
 }
 
-/// The app's look (D96), matching the admin page: the same cyan-blue accent,
-/// small corner radii; light or dark and the size of its text and buttons
-/// follow the preferences (D124).
+/// The app's look (`look.rs`): light or dark and the size of its text and
+/// buttons follow the preferences (D124).
 fn apply_prefs(ctx: &egui::Context, prefs: &AppPrefs) {
-    let accent = egui::Color32::from_rgb(0x0b, 0x8b, 0xc4);
     ctx.set_theme(match prefs.theme {
         crate::config::Theme::System => egui::ThemePreference::System,
         crate::config::Theme::Dark => egui::ThemePreference::Dark,
@@ -2327,22 +2343,6 @@ fn apply_prefs(ctx: &egui::Context, prefs: &AppPrefs) {
     });
     ctx.set_zoom_factor(prefs.ui_scale.clamp(0.75, 2.0));
     for theme in [egui::Theme::Dark, egui::Theme::Light] {
-        ctx.style_mut_of(theme, |s| {
-            // A darker shade of the accent under selected text: white on it
-            // is readable (4.5:1 or more) in both themes.
-            s.visuals.selection.bg_fill = egui::Color32::from_rgb(0x0a, 0x76, 0xa8);
-            s.visuals.selection.stroke.color = egui::Color32::WHITE;
-            s.visuals.hyperlink_color = accent;
-            s.visuals.widgets.hovered.bg_stroke.color = accent;
-            for w in [
-                &mut s.visuals.widgets.inactive,
-                &mut s.visuals.widgets.hovered,
-                &mut s.visuals.widgets.active,
-                &mut s.visuals.widgets.noninteractive,
-            ] {
-                w.corner_radius = egui::CornerRadius::same(4);
-            }
-            s.visuals.window_corner_radius = egui::CornerRadius::same(6);
-        });
+        ctx.style_mut_of(theme, |s| look::style(s, theme == egui::Theme::Dark));
     }
 }

@@ -25,7 +25,9 @@ pub fn run(dir: PathBuf) -> anyhow::Result<()> {
         opts,
         Box::new(move |cc| {
             super::bundled_fonts(&cc.egui_ctx);
-            super::apply_prefs(&cc.egui_ctx, &Default::default());
+            let light = std::env::var("TAPKVM_UI_SHOTS_THEME").is_ok_and(|t| t == "light");
+            let theme = if light { crate::config::Theme::Light } else { crate::config::Theme::Dark };
+            super::apply_prefs(&cc.egui_ctx, &crate::config::AppPrefs { theme, ..Default::default() });
             Ok(Box::new(Shots::new(dir)))
         }),
     )

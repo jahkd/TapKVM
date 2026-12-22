@@ -433,7 +433,7 @@ fn the_toolbar_and_status_bar() {
     assert!(!a.audio_ctl.muted());
     a.update_notice = Some("Update 9.9.9 available".into());
     assert!(w.frames(&mut a, 2).has("Update 9.9.9 available"));
-    w.click(&mut a, "✕");
+    w.click(&mut a, "×");
     assert!(a.update_notice.is_none());
     // The box sends no sound: the controls show it and can't be used.
     a.shared.lock().unwrap().audio = Some(AudioState::Disabled);
@@ -506,7 +506,7 @@ fn the_server_list_buttons() {
     assert!(p.texts.iter().any(|(t, _)| t == "Add…"), "{}", p.all());
     a.busy = false;
     a.error = Some("cannot reach server: refused".into());
-    w.click(&mut a, "✕");
+    w.click(&mut a, "×");
     assert!(a.error.is_none());
     w.click_nth(&mut a, "⋯", 0);
     w.click(&mut a, "Sign in again…");

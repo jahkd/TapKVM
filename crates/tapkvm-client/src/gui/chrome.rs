@@ -3,7 +3,7 @@
 
 use super::actions::{Action, keys, keys_for, shortcuts};
 use super::dialogs::{Dialog, Pending};
-use super::{KvmView, Screen, TapKvmApp};
+use super::{KvmView, Screen, TapKvmApp, look};
 use crate::config::{Profile, Scaling};
 use crate::kvm_input::{SPECIAL_KEYS, combo};
 use eframe::egui;
@@ -669,7 +669,7 @@ impl TapKvmApp {
                     None => "🖱 Take control".into(),
                 };
                 if ui
-                    .add_enabled(k.available, egui::Button::new(label))
+                    .add_enabled(k.available, look::primary(ui, label))
                     .on_hover_text(format!("Use this window as the source's keyboard and mouse ({})", keys(&Action::TakeControl)))
                     .clicked()
                 {
@@ -677,7 +677,12 @@ impl TapKvmApp {
                 }
             }
             if let Some(n) = &k.note {
-                ui.weak(n);
+                // An older box sends a long text: it never pushes the other buttons away.
+                let r = ui.scope(|ui| {
+                    ui.set_max_width(260.0);
+                    ui.add(egui::Label::new(egui::RichText::new(n).weak()).truncate())
+                });
+                r.inner.on_hover_text(n);
             }
             ui.separator();
             if ui.button("Snapshot").on_hover_text("Save the picture as a PNG (P)").clicked() {
@@ -733,6 +738,7 @@ impl TapKvmApp {
     }
 
     pub(super) fn status_bar(&mut self, ui: &mut egui::Ui, v: &View) {
+        ui.style_mut().override_text_style = Some(egui::TextStyle::Small);
         ui.horizontal(|ui| {
             let (dot, words) = if !v.on_player {
                 (egui::Color32::GRAY, format!("{} saved server(s)", self.cfg.servers.len()))
@@ -805,7 +811,7 @@ impl TapKvmApp {
         {
             act = Some(Action::InstallUpdate);
         }
-        ui.colored_label(egui::Color32::LIGHT_BLUE, n);
+        ui.colored_label(ui.visuals().hyperlink_color, n);
         act
     }
 
@@ -816,17 +822,19 @@ impl TapKvmApp {
                 self.perform(a, ctx);
             }
         }
-        egui::ScrollArea::vertical().show(ui, |ui| {
-            ui.label(egui::RichText::new("Your servers").strong());
+        egui::ScrollArea::vertical().show(ui, |ui| look::page(ui, look::PAGE, |ui| {
+            ui.add_space(12.0);
+            look::title(ui, "Your servers");
             let servers = self.cfg.servers.clone();
             if servers.is_empty() {
                 ui.weak("None yet. A TapKVM box on this network appears below. If you use a VPN, add the box by its address.");
             }
             for s in servers {
                 let is_default = self.cfg.default.as_deref() == Some(s.name.as_str());
-                ui.group(|ui| {
-                    ui.set_width(ui.available_width());
+                look::card(ui, |ui| {
                     ui.horizontal(|ui| {
+                        look::tile(ui, "🖥");
+                        ui.add_space(4.0);
                         ui.vertical(|ui| {
                             ui.horizontal(|ui| {
                                 ui.label(egui::RichText::new(&s.name).strong().size(16.0));
@@ -863,16 +871,16 @@ impl TapKvmApp {
                             if ui.button("Settings…").clicked() {
                                 self.open_server_settings(&s.address);
                             }
-                            if ui.add(egui::Button::new(egui::RichText::new("Connect").strong())).clicked() {
+                            if ui.add(look::primary(ui, "Connect")).clicked() {
                                 self.start_player(s.clone(), ctx);
                             }
                         });
                     });
                 });
             }
-            ui.add_space(10.0);
+            ui.add_space(16.0);
             ui.horizontal(|ui| {
-                ui.label(egui::RichText::new("On this network").strong());
+                look::title(ui, "On this network");
                 if ui.small_button("Search again").clicked() {
                     self.discover(ctx);
                 }
@@ -886,15 +894,19 @@ impl TapKvmApp {
                 ui.weak(if self.discovered.is_empty() { "No box announced itself here (normal over a VPN: add it by address)." } else { "Every box found here is already in your list." });
             }
             for f in found {
-                ui.horizontal(|ui| {
-                    ui.label(format!("{}  ·  {}", f.name, f.address));
-                    if ui.add_enabled(!self.busy, egui::Button::new("Add…")).clicked() {
-                        self.probe(f.address.clone(), ctx);
-                    }
+                look::card(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(format!("{}  ·  {}", f.name, f.address));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.add_enabled(!self.busy, egui::Button::new("Add…")).clicked() {
+                                self.probe(f.address.clone(), ctx);
+                            }
+                        });
+                    });
                 });
             }
-            ui.add_space(10.0);
-            ui.label(egui::RichText::new("Add by address").strong());
+            ui.add_space(16.0);
+            look::title(ui, "Add by address");
             ui.horizontal(|ui| {
                 let r = ui.add(egui::TextEdit::singleline(&mut self.address).hint_text("tapkvm.local, 192.168.1.20, host:port or a pairing link").desired_width(320.0));
                 let go = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
@@ -902,6 +914,7 @@ impl TapKvmApp {
                     self.add_by_address(self.address.clone(), ctx);
                 }
             });
-        });
+            ui.add_space(12.0);
+        }));
     }
 }

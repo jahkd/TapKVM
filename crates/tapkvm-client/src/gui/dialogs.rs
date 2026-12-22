@@ -80,7 +80,7 @@ fn buttons(ui: &mut egui::Ui, ok: &str, cancel: Option<&str>) -> (bool, bool) {
     ui.add_space(10.0);
     let (mut yes, mut no) = (false, false);
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        yes = ui.button(ok).clicked();
+        yes = ui.add(super::look::primary(ui, ok)).clicked();
         if let Some(c) = cancel {
             no = ui.button(c).clicked();
         }
@@ -89,9 +89,9 @@ fn buttons(ui: &mut egui::Ui, ok: &str, cancel: Option<&str>) -> (bool, bool) {
 }
 
 fn heading(ui: &mut egui::Ui, text: &str) {
-    ui.add_space(8.0);
-    ui.label(egui::RichText::new(text).strong());
-    ui.separator();
+    ui.add_space(10.0);
+    super::look::title(ui, text);
+    ui.add_space(2.0);
 }
 
 fn row(ui: &mut egui::Ui, name: &str, value: impl Into<egui::WidgetText>) {
@@ -116,7 +116,8 @@ impl TapKvmApp {
             Dialog::Message { .. } => "tapkvm-message",
         });
         let mut out = None;
-        let resp = egui::Modal::new(id).show(ctx, |ui| {
+        let frame = egui::Frame::window(&ctx.global_style()).inner_margin(egui::Margin::same(20));
+        let resp = egui::Modal::new(id).frame(frame).show(ctx, |ui| {
             ui.set_max_width(560.0);
             out = Some(match d {
                 Dialog::About => self.about_ui(ui),
@@ -312,7 +313,7 @@ impl TapKvmApp {
         ui.weak("For this app on this computer. Each server has its own settings too (File → Server settings).");
         let mut kiosk: Option<bool> = None;
         // Large text in a small window: the settings scroll, the buttons stay.
-        let room = (ui.ctx().content_rect().height() - 130.0).max(120.0);
+        let room = (ui.ctx().content_rect().height() - 190.0).max(120.0);
         egui::ScrollArea::vertical().max_height(room).min_scrolled_height(room).show(ui, |ui| {
         heading(ui, "Appearance");
         egui::Grid::new("pref-look").num_columns(2).spacing([16.0, 6.0]).show(ui, |ui| {
@@ -457,7 +458,7 @@ impl TapKvmApp {
         let saved_tunnel = entry.as_ref().is_some_and(|e| e.tunnel.is_some());
         let mut next = None;
         if let Some(e) = &error {
-            ui.colored_label(egui::Color32::LIGHT_RED, e);
+            ui.colored_label(ui.visuals().error_fg_color, e);
         }
         ui.horizontal(|ui| {
             for (i, t) in SERVER_TABS.iter().enumerate() {
