@@ -4,7 +4,7 @@ TapKVM is an open-source, self-hosted **IP KVM** (KVM over IP) and HDMI over Wi-
 
 A browser can also show and control the box from the admin page. An Android app is available as a preview ([docs/ANDROID.md](docs/ANDROID.md)).
 
-Version **1.1.6**. MIT licensed. No cloud service or account needed, no Node or CDN: everything runs on and is served from the device. Internet access is optional, through your own Cloudflare tunnel, encrypted end to end ([docs/REMOTE-ACCESS.md](docs/REMOTE-ACCESS.md)).
+Version **1.1.7**. MIT licensed. No cloud service or account needed, no Node or CDN: everything runs on and is served from the device. Internet access is optional, through your own Cloudflare tunnel, encrypted end to end ([docs/REMOTE-ACCESS.md](docs/REMOTE-ACCESS.md)).
 
 ## Features
 
@@ -86,7 +86,7 @@ Measured on 2026-12-22 for 1.1.7 with `scripts/check.sh --e2e --deny --coverage 
 
 | Part | State |
 |---|---|
-| Server, admin page, CLI, client (window), RDP, VNC, Home Assistant | Implemented, version **1.1.6** |
+| Server, admin page, CLI, client (window), RDP, VNC, Home Assistant | Implemented, version **1.1.7** |
 | Real device | The device is a Pi Zero W with a C790 on Raspberry Pi OS Trixie. It streams a DVR at 1280×1024@60 to a full-screen client on a Pi 3B and to browsers. The owner installs the releases on it through the update page. Remote keyboard and mouse work (relative mode for the DVR). Web terminal, backups, restore and updates are checked on the device. Still open: 1080p, I2S sound (wires not connected), a full RDP session ([docs/HANDOVER.md](docs/HANDOVER.md)). |
 | Other boards | Profiles from documentation. See the board table above. |
 | Android app | A preview ([docs/ANDROID.md](docs/ANDROID.md)), published with each release from 1.0.18 as `tapkvm-android-<version>.apk` |

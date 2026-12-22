@@ -7,6 +7,8 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ## [Unreleased]
 
+## [1.1.7] - 2026-12-22
+
 ### Added
 
 - **Updates install by themselves on the desktop (D170).** The desktop client checks GitHub for updates at start, after connecting and every 24 hours. It installs them by itself (Preferences → Updates → *Install updates automatically*, on by default). Help → *Check for a newer version* installs the update and starts the new version. A new version starts only when no stream is open, or when you select *Restart now*. A .deb, .rpm or Mac copy gets the checked file in Downloads and the one step left.
