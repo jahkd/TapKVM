@@ -352,7 +352,8 @@ fn background_results_reach_the_window() {
     send(&a, AsyncResult::Update(server(), Err(anyhow::anyhow!("offline"))));
     a.poll_results();
     assert!(matches!(&a.dialog, Some(dialogs::Dialog::Message { title, text }) if title.contains("Could not check") && text == "offline"));
-    let found = crate::discover::Found { name: "box".into(), address: "10.0.0.9:443".into(), fingerprint: String::new() };
+    let found =
+        crate::discover::Found { name: "box".into(), address: "10.0.0.9:443".into(), fingerprint: String::new(), ..Default::default() };
     a.busy = true;
     send(&a, AsyncResult::Discovered(vec![found.clone()]));
     a.poll_results();

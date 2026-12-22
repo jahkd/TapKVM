@@ -485,8 +485,13 @@ fn the_server_list_buttons() {
     w.click(&mut a, "Search again");
     // Boxes found on the network that are not saved yet.
     a.discovered = vec![
-        crate::discover::Found { name: "Rack DVR".into(), address: "10.0.0.5:443".into(), fingerprint: String::new() },
-        crate::discover::Found { name: "New box".into(), address: silent.clone(), fingerprint: String::new() },
+        crate::discover::Found {
+            name: "Rack DVR".into(),
+            address: "10.0.0.5:443".into(),
+            fingerprint: String::new(),
+            ..Default::default()
+        },
+        crate::discover::Found { name: "New box".into(), address: silent.clone(), fingerprint: String::new(), ..Default::default() },
     ];
     let p = w.frames(&mut a, 2);
     assert!(p.has(&format!("New box  ·  {silent}")) && !p.has("Rack DVR  ·"), "{}", p.all());

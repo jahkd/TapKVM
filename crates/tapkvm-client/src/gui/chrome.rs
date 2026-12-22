@@ -888,8 +888,10 @@ impl TapKvmApp {
                     ui.spinner();
                 }
             });
-            let known: Vec<String> = self.cfg.servers.iter().map(|s| s.host_port()).collect();
-            let found: Vec<_> = self.discovered.iter().filter(|f| !known.contains(&crate::config::normalize_address(&f.address))).cloned().collect();
+            let found = crate::discover::unsaved(
+                &self.discovered,
+                self.cfg.servers.iter().map(|s| (s.address.as_str(), s.fingerprint.as_str())),
+            );
             if found.is_empty() {
                 ui.weak(if self.discovered.is_empty() { "No box announced itself here (normal over a VPN: add it by address)." } else { "Every box found here is already in your list." });
             }

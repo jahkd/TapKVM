@@ -6,7 +6,7 @@
 
 #[path = "../../crates/tapkvm-client/src/discover.rs"]
 mod discover;
-pub use discover::Found;
+pub use discover::{Found, unsaved};
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};

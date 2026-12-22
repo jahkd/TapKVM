@@ -110,9 +110,10 @@ impl Engine {
         Value::Array(v).to_string()
     }
 
-    /// Boxes on this network.
+    /// Boxes on this network that are not saved yet.
     pub fn nearby(&self) -> String {
-        Value::Array(self.nearby.get().into_iter().map(|f| json!({ "name": f.name, "address": f.address })).collect()).to_string()
+        let found = crate::nearby::unsaved(&self.nearby.get(), self.saved.iter().map(|b| (b.addr.as_str(), b.fp.as_str())));
+        Value::Array(found.into_iter().map(|f| json!({ "name": f.name, "address": f.address })).collect()).to_string()
     }
 
     /// Check the saved boxes and look for others while the list shows.
