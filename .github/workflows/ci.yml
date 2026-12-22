@@ -35,11 +35,14 @@
 # secret (base64 of ~/.config/tapkvm/release-key.pk8); docs/RELEASING.md.
 name: ci
 
+# D184: once for each release. A push to main starts no build: the full gate ran on
+# the computer that pushed it, CodeQL and the secret scan still run (codeql.yml), and
+# the tag of a release builds the same commit. By hand: gh workflow run ci.
 on:
   push:
-    branches: [main]
     tags: ["v*"]
   pull_request:
+  workflow_dispatch:
 
 # The token can only read, unless a job says otherwise (the release job);
 # every action is pinned to a full commit (the tag in the comment).

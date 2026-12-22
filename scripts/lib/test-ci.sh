@@ -109,6 +109,12 @@ for f, w in wf.items():
             u = s.get("uses")
             if u and not u.startswith("./") and not re.search(r"@[0-9a-f]{40}$", u):
                 bad.append(f"d) {f}: job '{name}' uses {u}, not pinned to a full commit")
+# e2) One build for each release (D184): a tag, a pull request or a person starts it, never a push to main.
+on = ci.get("on", ci.get(True)) or {}
+if (on.get("push") or {}) != {"tags": ["v*"]} or "pull_request" not in on or "workflow_dispatch" not in on:
+    bad.append(f"e2) ci.yml starts on {on}, want tags, pull requests and by hand")
+if (cql := wf.get(".github/workflows/codeql.yml") or {}) and "main" not in str((cql.get("on", cql.get(True)) or {}).get("push")):
+    bad.append("e2) code scanning does not run on a push to main")
 for job in jobs:
     for r in runs(job):
         if "--variant dev" in r or "dist/dev" in r or "tapkvm-android-dev" in r:

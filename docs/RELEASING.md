@@ -52,11 +52,21 @@ The gate runs on the PC. But the GitHub code scanning (CodeQL) and Dependabot se
 4. Fix each alert in code, with a test, in plain signed commits. Push `main` again. Make sure that the alerts closed after the next analysis. If you cannot fix an alert in code, list it with the reason for the owner. Dismiss no alert without the OK of the owner.
 5. Only then run `scripts/release.sh bump` and tag (the steps above and below).
 
+**The checks of CI, on the computer first (D184).** The gate of a push does not have these. Do them before the tag, because a tag that fails costs a full build on GitHub:
+
+- `scripts/check.sh --coverage --no-deny`
+- `scripts/build-all.sh`, then `scripts/package.sh all`
+- `scripts/test-distros.sh --pkgs dist/prod/packages --prev <folder of the last release>`
+- `scripts/test-client-floor.sh`
+- the end-to-end suite and `tests/e2e/split-updates.sh` (docs/TESTING.md)
+- each fuzz target for 30 seconds (`fuzz/`)
+
+
 ## Publication: GitHub builds, a draft first (D160)
 
 GitHub builds and signs every file of a release. The PC builds nothing for it. It builds the production variant only. Development builds (`--variant dev`) are for local tests, and no release has them (D181).
 
-1. `scripts/release.sh bump <version>` makes the release commit and the signed tag. Push `main` and wait until CI passes on that commit. The command updates the bold version marks in README itself. If another doc line still names the old version (for example the state line in HANDOVER), it stops before the commit. It names the lines and keeps the changes. Change these lines, run `git commit -am "Release <version>"`, then run `scripts/release.sh tag`.
+1. `scripts/release.sh bump <version>` makes the release commit and the signed tag. Do the checks of CI on the computer first ("Before you tag" below), then push `main` and wait for code scanning. The command updates the bold version marks in README itself. If another doc line still names the old version (for example the state line in HANDOVER), it stops before the commit. It names the lines and keeps the changes. Change these lines, run `git commit -am "Release <version>"`, then run `scripts/release.sh tag`.
 2. Push the tag (`git push origin v<version>`). CI builds everything (Linux and Raspberry Pi packages, Windows, macOS, the Android APK signed with the Android key). CI signs the checksum lists with the release key and creates a **draft** release. Devices that update from GitHub never see a draft.
 3. Download the files of the draft (`gh release download v<version> -D <folder>`). Check them (`scripts/release.sh verify <folder>`, `cargo xtask verify-sig` on `SHA256SUMS-desktop`). Install them on the devices (`docs/HANDOVER.md` names them).
 4. When the devices work, publish the release: `gh release edit v<version> --draft=false --latest`. The older releases stay (below).
@@ -126,7 +136,7 @@ The project's Android key signs the APK in a release. Android installs an update
 - `scripts/test-distros.sh` does that on every supported distribution (`scripts/lib/distro-images.txt`). It runs the unit tests on the plain image and installs the .deb, .rpm or update package. It tests the upgrade from the previous release with settings and data kept. It also tests the package step of the installer, and the whole installer with systemd (D156). CI runs it as a matrix (`distros`), and the release waits for it.
 - `scripts/release.sh verify DIR` also runs `scripts/lib/check-versions.sh --release DIR`: one version in every binary, package and manifest, and LICENSE and the notices in every package.
 - `scripts/release.sh verify DIR` checks every checksum, the signature and the release format again.
-- CI does all of this on every push. On a tag, it also builds the signed folder and makes a draft release with it (`.github/workflows/ci.yml`).
+- CI does all of this on a release tag and on a pull request. On a tag, it also builds the signed folder and makes a draft release with it (`.github/workflows/ci.yml`). A push to `main` starts only code scanning (D184). To start CI by hand: `gh workflow run ci`.
 
 ## GitHub releases as an update source (D133)
 

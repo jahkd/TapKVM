@@ -123,7 +123,7 @@ You can always remove it safely. Older versions kept some folders in the project
 2. `scripts/release.sh build --snapshot` and `scripts/test-distros.sh`: the
    packages, the upgrade from the previous release and the installer on every
    supported distribution.
-3. Push `main` and wait for CI and code scanning. Then run
+3. Push `main` and wait for code scanning. Then run
    `scripts/release.sh tag` and push the tag. GitHub builds and signs a draft
    release (D160). Check it on the devices, then publish it.
 

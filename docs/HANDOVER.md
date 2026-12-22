@@ -2,7 +2,7 @@
 
 **Read this first when you take over.** Keep it current. A person who changes the state, priorities or known issues updates this file in the same commit.
 
-*Last updated: 2026-12-23 (D1–D183, release 1.3.0: each program finds the releases of its own part (D179). The admin page fits phones and tablets (D180), and GitHub builds production only (D181). The desktop client has a new look (D182), and the Android app fits more screens (D183). 1.3.0 is the last release with the server and the clients together.)*
+*Last updated: 2026-12-23 (D1–D184, release 1.3.0: each program finds the releases of its own part (D179). The admin page fits phones and tablets (D180), and GitHub builds production only (D181). The desktop client has a new look (D182), and the Android app fits more screens (D183). 1.3.0 is the last release with the server and the clients together.)*
 
 ## Now (state in one screen)
 
@@ -174,7 +174,7 @@ scripts/pi-smoke.sh <user>@<host>             # health + a real viewer session o
 ```
 
 ## Where the knowledge is
-- Why: `docs/DECISIONS.md` (D1–D183).
+- Why: `docs/DECISIONS.md` (D1–D184).
 - Who can do what: `docs/ACCESS.md` (generated, checked by a test).
 - Use: `docs/USER-GUIDE.md`. Setup: `docs/SETUP.md`. Boards: `docs/HARDWARE.md`.
 - What changed: `CHANGELOG.md`. History per session: `docs/devlog/`.

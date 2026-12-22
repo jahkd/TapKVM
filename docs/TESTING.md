@@ -58,7 +58,7 @@ The Docker suite gets the wear question from `serve --simulate-disk-wear` (devel
 - Remote Desktop sign-in (`rdp.rs`: password, permission, authenticator code used once)
 - the audio state tracker (`audio.rs`).
 
-**Coverage report** (optional and slow: a second, instrumented build). CI runs it on every push (job `coverage`). The HTML report is an artifact of the run, and the table for each file is in the summary of the run. Locally:
+**Coverage report** (optional and slow: a second, instrumented build). CI runs it for each release tag and pull request (job `coverage`). The HTML report is an artifact of the run, and the table for each file is in the summary of the run. Locally:
 ```bash
 scripts/bootstrap.sh --with-coverage      # once: cargo-llvm-cov (pinned) + the compiler's llvm-tools
 scripts/check.sh --quick --coverage       # tests with coverage
@@ -216,7 +216,7 @@ The suite runs a real `tapkvm-server serve` (test pattern) and `tapkvm-server ne
    - The keep-awake and typing pause take any whole number in range, and `null` = the default. Values out of range are refused with the field named.
    - A sign-in name with spaces around it.
 
-Exit code 0 means that all checks passed. CI runs the suite on every push (`.github/workflows/ci.yml`).
+Exit code 0 means that all checks passed. CI runs the suite for each release tag and pull request (`.github/workflows/ci.yml`).
 
 ## 4. On the hardware (cannot be containerised)
 

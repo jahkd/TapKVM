@@ -149,7 +149,7 @@ cmd_bump() {
     return
   fi
   git tag -a "v$new" -m "TapKVM $new"
-  echo "committed and tagged v$new (nothing pushed). Next: push main, wait for CI, then push the tag; GitHub builds the draft release (docs/RELEASING.md, D160)"
+  echo "committed and tagged v$new (nothing pushed). Next: push main, wait for code scanning, then push the tag; GitHub builds the draft release (docs/RELEASING.md, D160)"
 }
 
 # Tag the release commit made by `bump --no-tag`.

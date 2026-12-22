@@ -20,6 +20,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 - **Android: tablets and phones held wide (D183).** The list shows two or more boxes in a row on a tablet. On a phone held wide, the title is small and the first boxes are in view.
 - **Android: the picture fills the screen by default (D183)**, as in the other clients. *More → Picture size* changes it.
 - **A short message when USB is not connected.** All clients show "USB not connected to the source". What to do is on the admin page (Settings → Remote control) and in `admin kvm`.
+- **GitHub builds a release once (D184).** A push to `main` starts only the code scan.
 - **GitHub builds the production version only (D181).** The Android dev build is no longer in a release. An installed dev app gets no more updates: use the TapKVM app.
 
 ### Fixed

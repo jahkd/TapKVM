@@ -2886,3 +2886,15 @@ Compared with 1.2.0 at 1440 px on 19 pages: the same columns and the same rows o
 | Screen sizes | by hand; **a test** | `ScreenSizesTest`: five screens at nine sizes, from 320 dp with large text to 1280 dp | A button that is cut off or covered fails the test |
 
 The announced fingerprint only hides a box in a list. Nothing is trusted because of it: the certificate is still checked on each connection.
+
+## D184 — GitHub builds a release once
+
+**Decided (2026-12-23). Selected by: user** (the checks of CI on the computer first, no second build on GitHub) **and agent** (how).
+
+| Question | Options | Chosen | Why |
+|---|---|---|---|
+| What starts CI | each push to `main` and each tag; **a tag, a pull request, or a person** | `ci.yml` has no branch trigger. `gh workflow run ci` starts it by hand | The push of a release commit and its tag built the same commit two times, about 90 minutes each |
+| What guards `main` | CI after the push; **the full gate before the push** | `scripts/check.sh --codeql` in the pre-push hook. CodeQL and the secret scan still run on GitHub | The gate has the same checks, and it stops the push |
+| The checks that only CI had | find a fault on GitHub; **run them before the tag** | The list is in docs/RELEASING.md, "Before you tag" | A tag that fails costs a full build |
+
+Test: `scripts/lib/test-ci.sh` (e2).
