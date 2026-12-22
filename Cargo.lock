@@ -6733,10 +6733,12 @@ dependencies = [
  "rustls",
  "serde_json",
  "sha2",
+ "tapkvm-pkg",
  "tapkvm-proto",
  "tapkvm-reach",
  "tokio",
  "tokio-tungstenite 0.30.0",
+ "webpki-roots",
 ]
 
 [[package]]

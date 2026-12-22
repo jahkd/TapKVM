@@ -150,6 +150,21 @@ fn staging_signed_packages_and_the_update_status() {
     // The command line may go back a version on purpose.
     let old = package(&d, &key, "0.0.1", &[("bin/tapkvm-server", 0o755, works.clone())]);
     assert!(crate::update::stage(&old, true).is_ok());
+    // 1.1.7 audit: through the server (the admin page), the root helper never
+    // goes below its own floor, whatever the request says.
+    let n = releases();
+    let e = crate::update::stage_for_server(&old, true).unwrap_err().to_string();
+    assert!(e.contains("cannot go back further than 1.1.7") && !e.starts_with('['), "{e}");
+    assert_eq!(releases(), n, "nothing left behind");
+    let newer = package(&d, &key, "99.0.5", &[("bin/tapkvm-server", 0o755, works.clone())]);
+    let staged = crate::update::stage_for_server(&newer, false);
+    assert!(staged.is_ok(), "an update is not a downgrade: {staged:?}");
+    let _ = std::fs::remove_dir_all(staged.unwrap());
+    assert!(crate::update::may_go_back("1.1.8", "1.1.9", "1.1.7"));
+    assert!(crate::update::may_go_back("1.1.7", "1.1.9", "1.1.7"));
+    assert!(!crate::update::may_go_back("1.1.6", "1.1.9", "1.1.7"));
+    assert!(!crate::update::may_go_back("1.1.7-rc.1", "1.1.9", "1.1.7"), "a pre-release is older than its release");
+    assert!(crate::update::may_go_back("1.1.10", "1.1.9", "1.1.7"), "not a downgrade at all");
 
     // Status: keys, and the release links.
     std::os::unix::fs::symlink(&dir, base.join("current")).unwrap();

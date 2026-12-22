@@ -15,6 +15,9 @@ use tokio_tungstenite::tungstenite::Message;
 /// Connections through one forwarder at once (an app uses two or three).
 pub const MAX_CONNECTIONS: usize = 16;
 
+/// The pause after a failed accept (out of file handles), so the loop never spins.
+const ACCEPT_RETRY: Duration = Duration::from_millis(100);
+
 /// A running forwarder; it stops when dropped.
 pub struct Forwarder {
     addr: SocketAddr,
@@ -65,7 +68,7 @@ impl Forwarder {
     pub async fn start(url: &str) -> std::io::Result<Forwarder> {
         let plain_ok = url.strip_prefix("ws://").is_some_and(|r| r.starts_with("127.0.0.1:") || r.starts_with("[::1]:"));
         if !url.starts_with("wss://") && !plain_ok {
-            return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, format!("not a tunnel address: {url}")));
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "not a tunnel address"));
         }
         let std_listener = std::net::TcpListener::bind("127.0.0.1:0")?;
         std_listener.set_nonblocking(true)?;
@@ -79,7 +82,16 @@ impl Forwarder {
             .spawn(async move {
                 let Ok(listener) = TcpListener::from_std(std_listener) else { return };
                 loop {
-                    let Ok((tcp, _)) = listener.accept().await else { continue };
+                    let tcp = match listener.accept().await {
+                        Ok((tcp, _)) => tcp,
+                        Err(e) => {
+                            // Out of file handles (EMFILE) and the like: the next
+                            // accept fails at once too. A pause, never a busy loop.
+                            log::debug!("tapkvm-reach: accept failed ({:?})", e.kind());
+                            tokio::time::sleep(ACCEPT_RETRY).await;
+                            continue;
+                        }
+                    };
                     let Ok(permit) = limit.clone().try_acquire_owned() else {
                         drop(tcp); // too many at once: refused, as a full server would
                         continue;
@@ -89,7 +101,9 @@ impl Forwarder {
                         let _permit = permit;
                         let _ = tcp.set_nodelay(true);
                         if let Err(e) = carry(tcp, &u, tls).await {
-                            log::info!("tapkvm-reach: tunnel connection ended: {e}");
+                            // The detail can name the tunnel's host: debug only.
+                            log::info!("tapkvm-reach: a tunnel connection ended with an error");
+                            log::debug!("tapkvm-reach: tunnel connection ended: {e}");
                         }
                     });
                 }

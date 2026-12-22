@@ -1,6 +1,24 @@
 package org.tapkvm.android
 
 import android.view.Surface
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.platform.InterceptPlatformTextInput
+import androidx.compose.ui.platform.PlatformTextInputMethodRequest
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.outlined.FullscreenExit
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import kotlinx.coroutines.delay
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import androidx.compose.foundation.background
@@ -98,6 +116,19 @@ val BAR_KEYS = listOf(
     Triple("F12", "F12", false),
 )
 
+/** The keyboard bar in two rows: the typing field, then the keys (dp). */
+const val KEYBOARD_BAR_DP = 2 * 56f + 20f
+
+/** The least picture height worth keeping two rows for (dp). */
+const val MIN_PICTURE_DP = 120f
+
+/**
+ * Whether the keyboard bar puts the typing field and the keys in one row: when the room
+ * left above the phone's keyboard (dp, the picture and the bars together) is small, as in
+ * landscape. Lost in the rewrite in Compose (D166), back in D177.
+ */
+fun keyboardBarOneRow(roomDp: Float): Boolean = roomDp < KEYBOARD_BAR_DP + MIN_PICTURE_DP
+
 /** Starts the typing field with this, so that Backspace in an empty field still reaches the box. */
 const val TYPING_START = "\u200B"
 
@@ -110,6 +141,16 @@ fun ViewerScreen(m: AppModel, v: Screen.Viewer, surface: (Surface?) -> Unit, sna
         val wide = maxWidth > maxHeight
         val sides = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)
         val bars = !m.fullScreen
+        // The room above the phone's keyboard: little in landscape, so the keyboard bar takes one row.
+        val density = LocalDensity.current
+        val ime = with(density) { WindowInsets.ime.getBottom(density).toDp() }
+        val oneRow = keyboardBarOneRow((maxHeight - ime).value)
+        LaunchedEffect(m.dock, m.sheet, m.stream.control, m.statistics) {
+            if (m.dock) {
+                delay(DOCK_SHOWN_MS)
+                m.hideDock()
+            }
+        }
         Scaffold(
             topBar = {
                 if (bars && !wide) ViewerBar(m, v, keyboard) { keyboard = !keyboard }
@@ -127,11 +168,20 @@ fun ViewerScreen(m: AppModel, v: Screen.Viewer, surface: (Surface?) -> Unit, sna
                         }
                     }
                     if (m.stream.ended != null) Ended(m, Modifier.align(Alignment.Center))
+                    if (!bars) {
+                        // Full screen: the controls float over the picture and hide after a few seconds.
+                        Column(Modifier.align(Alignment.BottomCenter).windowInsetsPadding(sides).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (keyboard) KeyboardBar(m, oneRow)
+                            AnimatedVisibility(m.dock, enter = fadeIn() + slideInVertically { it }, exit = fadeOut() + slideOutVertically { it }) {
+                                FullScreenDock(m, keyboard) { keyboard = !keyboard }
+                            }
+                        }
+                    }
                 }
                 if (bars) {
                     Column(if (wide) Modifier.windowInsetsPadding(sides) else Modifier) {
                         ControlDock(m)
-                        if (keyboard) KeyboardBar(m)
+                        if (keyboard) KeyboardBar(m, oneRow)
                     }
                 }
                 Box(Modifier.navigationBarsPadding())
@@ -240,7 +290,10 @@ private fun Picture(m: AppModel, surface: (Surface?) -> Unit, modifier: Modifier
                 .border(if (m.stream.control) 2.dp else 0.dp, if (m.stream.control) MaterialTheme.colorScheme.primary else Color.Transparent)
                 .testTag("picture")
                 .pointerInput(m.stream.control) {
-                    detectTapGestures { p -> m.tap(p.x / size.width, p.y / size.height) }
+                    detectTapGestures(
+                        onDoubleTap = { m.doubleTap() },
+                        onTap = { p -> m.tap(p.x / size.width, p.y / size.height) },
+                    )
                 }
                 .pointerInput(m.stream.control) {
                     var at = Offset.Zero
@@ -299,20 +352,55 @@ fun pictureSize(fit: Fit, placeW: Dp, placeH: Dp, picW: Int, picH: Int, density:
 
 /** Special keys, sticky modifiers and a field the phone's keyboard types into. */
 @Composable
-private fun KeyboardBar(m: AppModel) {
+private fun KeyboardBar(m: AppModel, oneRow: Boolean) {
     var field by remember { mutableStateOf(TextFieldValue(TYPING_START, TextRange(1))) }
-    Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer).padding(horizontal = 12.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            BAR_KEYS.forEach { (label, code, sticky) ->
-                FilterChip(
-                    selected = sticky && code in m.sticky,
-                    onClick = { if (sticky) m.toggleSticky(code) else m.key(code) },
-                    label = { Text(label) },
-                    modifier = Modifier.testTag("key-$code"),
-                )
-            }
-            AssistChip(onClick = { m.open(Sheet.Keys) }, label = { Text("More keys") })
+    val focus = remember { FocusRequester() }
+    val ime = LocalSoftwareKeyboardController.current
+    // The Keyboard button opens the phone's keyboard at once: the field takes the focus.
+    LaunchedEffect(Unit) {
+        focus.requestFocus()
+        ime?.show()
+    }
+    val keys: @Composable () -> Unit = {
+        BAR_KEYS.forEach { (label, code, sticky) ->
+            FilterChip(
+                selected = sticky && code in m.sticky,
+                onClick = { if (sticky) m.toggleSticky(code) else m.key(code) },
+                label = { Text(label) },
+                modifier = Modifier.testTag("key-$code"),
+            )
         }
+        AssistChip(onClick = { m.open(Sheet.Keys) }, label = { Text("More keys") })
+    }
+    val typingField: @Composable (Modifier) -> Unit = { mod -> TypingField(m, field, { field = it }, mod.focusRequester(focus)) }
+    Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer).padding(horizontal = 12.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        // The field keeps its place in both layouts, so it keeps the focus and the phone's
+        // keyboard stays up when the bar changes from two rows to one.
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            typingField(if (oneRow) Modifier.width(220.dp) else Modifier.weight(1f))
+            // One row, when the phone's keyboard leaves little room: the keys beside the field.
+            if (oneRow) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) { keys() }
+        }
+        if (!oneRow) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) { keys() }
+        Box(Modifier.size(4.dp))
+    }
+}
+
+/** The field the phone's keyboard types into: each change goes to the box, and the field empties again. */
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+private fun TypingField(m: AppModel, field: TextFieldValue, set: (TextFieldValue) -> Unit, modifier: Modifier) {
+    // What is typed to the box (a password, too) does not go into the phone keyboard's
+    // dictionary: IME_FLAG_NO_PERSONALIZED_LEARNING (Android audit, D177).
+    InterceptPlatformTextInput(interceptor = { request, next ->
+        next.startInputMethod(object : PlatformTextInputMethodRequest {
+            override fun createInputConnection(outAttributes: EditorInfo): InputConnection {
+                val c = request.createInputConnection(outAttributes)
+                outAttributes.imeOptions = outAttributes.imeOptions or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+                return c
+            }
+        })
+    }) {
         OutlinedTextField(
             value = field,
             onValueChange = { new ->
@@ -324,14 +412,48 @@ private fun KeyboardBar(m: AppModel) {
                     m.backspace()
                 }
                 val kept = if (new.text.startsWith(TYPING_START) && new.text.length <= 64) new.text else TYPING_START
-                field = TextFieldValue(kept, TextRange(kept.length))
+                set(TextFieldValue(kept, TextRange(kept.length)))
             },
             label = { Text("Type to the box") },
             singleLine = true,
             keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Send),
             keyboardActions = KeyboardActions(onSend = { m.key("Enter") }),
-            modifier = Modifier.fillMaxWidth().testTag("typing"),
+            modifier = modifier.testTag("typing"),
         )
-        Box(Modifier.size(4.dp))
+    }
+}
+
+/** How long the full-screen controls stay after the last touch. */
+const val DOCK_SHOWN_MS = 4000L
+
+/** Full screen: one floating bar with every control, scrolling sideways (D177). */
+@Composable
+private fun FullScreenDock(m: AppModel, keyboard: Boolean, toggleKeyboard: () -> Unit) {
+    Surface(
+        shape = MaterialTheme.shapes.extraLarge,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f),
+        tonalElevation = 3.dp,
+        modifier = Modifier.testTag("dock"),
+    ) {
+        Row(
+            Modifier.horizontalScroll(rememberScrollState()).padding(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (m.stream.control) {
+                FilledTonalButton(onClick = m::toggleControl, modifier = Modifier.testTag("dock-control")) { Text("Release") }
+            } else {
+                Button(onClick = m::toggleControl, enabled = m.stream.keyboard, modifier = Modifier.testTag("dock-control")) { Text("Take control") }
+            }
+            if (m.stream.control) {
+                IconToggleButton(checked = keyboard, onCheckedChange = { toggleKeyboard() }) {
+                    Icon(if (keyboard) Icons.Filled.Keyboard else Icons.Outlined.Keyboard, if (keyboard) "Hide keys" else "Show keys")
+                }
+                AssistChip(onClick = { m.open(Sheet.Keys) }, label = { Text("Keys") })
+            }
+            FilterChip(selected = m.statistics, onClick = m::toggleStatistics, label = { Text("Statistics") })
+            IconButton(onClick = m::toggleFullScreen, modifier = Modifier.testTag("dock-exit")) { Icon(Icons.Outlined.FullscreenExit, "Exit full screen") }
+            IconButton(onClick = { m.open(Sheet.More) }) { Icon(Icons.Outlined.MoreVert, "More") }
+        }
     }
 }

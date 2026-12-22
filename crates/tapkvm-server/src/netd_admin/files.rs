@@ -56,7 +56,7 @@ impl Sealed {
 
     /// The data folder (database, TLS keys) except disk images and app
     /// downloads; the configuration folder; the hotspot password; the
-    /// first-run credentials file.
+    /// first-run credentials file; the Cloudflare tunnel token (D159).
     pub fn for_config(cfg: &crate::config::Config) -> Self {
         let data = cfg.server.data_dir.clone();
         let media = crate::kvm::media::dir(cfg);
@@ -71,6 +71,7 @@ impl Sealed {
             &[
                 &data,
                 Path::new("/etc/tapkvm"),
+                Path::new(crate::netd_tunnel::DIR),
                 &psk,
                 Path::new("/root/tapkvm-admin-credentials.txt"),
                 &run,
@@ -695,6 +696,16 @@ mod sealed_tests {
         assert!(!s.inside(Path::new("/var/lib/tapkvm/media/disk.img")));
         assert!(!s.inside(Path::new("/var/lib/tapkvm/clients/x")));
         assert!(!s.inside(Path::new("/etc/hostname")));
+    }
+
+    /// 1.1.7 audit: the Cloudflare tunnel token is a secret TapKVM keeps.
+    #[test]
+    fn the_tunnel_token_is_sealed() {
+        let s = Sealed::for_config(&crate::config::Config::default());
+        for p in ["/etc/tapkvm-tunnel/token", "/etc/tapkvm-tunnel", "/etc/tapkvm-tunnel/resolv.conf"] {
+            assert!(not_sealed(Some(&s), Path::new(p)).is_err(), "{p}");
+        }
+        assert!(not_sealed(Some(&s), Path::new("/etc/tapkvm-tunnel-other")).is_ok(), "a name that only starts the same");
     }
 }
 

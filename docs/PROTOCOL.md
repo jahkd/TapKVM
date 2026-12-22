@@ -58,9 +58,11 @@ Pairing codes come from the admin ("Add client", or `tapkvm-server admin pair <u
 ```
 The response is the same as for `/api/login`. The admin GUI also shows a QR code containing:
 ```
-tapkvm://pair?host=<host[:port]>&code=<6 digits>&fp=<sha256 hex>
+tapkvm://pair?host=<host[:port]>&code=<6 digits>&fp=<sha256 hex>[&tunnel=<hostname>]
 ```
-An app that scans it can pin `fp` straight away, with no fingerprint confirmation step.
+An app that scans it can pin `fp` straight away, with no fingerprint confirmation step. The admin page also shows the link as text, with *Copy*: the desktop client takes it in *Add by address*.
+
+While remote access is on, the box adds `tunnel=<hostname>` (D176). When `host` does not answer, the app sends `GET /api/info` and `POST /api/pair` through the tunnel (see *Through the tunnel* below), with `fp` pinned in the box's own TLS. A tunnel that is not a plain hostname is not used. An app adds a box by its internet name only with a pairing code: the first certificate must never come through Cloudflare.
 
 ### Token use
 - REST calls send `Authorization: Bearer <token>`.
@@ -246,7 +248,7 @@ turning the USB keyboard/mouse gadget on without a USB device controller.
 | `POST /api/elevate` | admin (web) | `{code}` (TOTP **or a recovery code**) or `{password}` (no TOTP) → 20-minute elevation |
 | `POST /api/elevate/drop` | any | End elevation early |
 | `POST /api/session/stream-token` | admin | 60-second single-use token for the browser preview's WebSocket |
-| `POST /api/me/password` | any | `{old, new, risk_ack?}`. A weak new password asks `password.weak` (409) |
+| `POST /api/me/password` | any | `{old, new, risk_ack?, sign_out_apps?}`. A weak new password asks `password.weak` (409). The other admin-page sessions end. `sign_out_apps: true` also signs out the account's apps (D175) |
 | `POST /api/me/totp/setup` → `/enable {code}` | admin | Start and confirm TOTP enrolment (setup returns `secret`, `uri`, `qr_svg`, enable returns 10 one-time `recovery_codes`, shown once) |
 | `POST /api/me/totp/recovery-codes` | **elev** | Replace the recovery codes (old ones stop working) |
 | `POST /api/me/totp/disable {code}` | **elev** | Turn TOTP off (also needs a valid code) |
@@ -254,8 +256,8 @@ turning the USB keyboard/mouse gadget on without a USB device controller.
 | `GET /api/system/stats` | dashboard.view | Dashboard statistics (D78): `{info: {model, board, os, kernel, arch, cpu_model, cores, hostname, version}, uptime_s, interval_s, history_max, samples: [{t, cpu, cores[], load[3], mem_used_mb, mem_total_mb, swap_used_mb, swap_total_mb, temp_c, net: [{iface, rx, tx}] (bytes/s), disks: [{name, total, free}], tapkvm_rss_mb, viewers}]}`. Sampled every 5 s only while this is being requested |
 | `GET /api/health` | dashboard.view | System health (D103), from the last run of the `health` job: `{checked, worst: ok\|unknown\|warn\|fail, items:[{id, title, status, detail}], raw, job}`. **Check now** runs the job (`POST /api/jobs/health/run`). Also `hardware` (live, as below). The hourly check adds items `tpm` and `rtc` when there is something to say. |
 | `GET /api/hardware-trust` | dashboard.view | D135: `{key: {mode: software\|tpm\|mismatch, tpm: {name, version_major, device}?, marker: {manufacturer, version_major, fingerprint, device, bound_at}?, problem?, note?}, rtc: {state: none\|unbound\|ok\|problem, rtc?: {device, name, since_epoch, hctosys}, drift_secs?, reason?}, crypto: {arch, aes, sha, pmull}, system: {systemd, network_manager, gnu_tar, mac, restorecon}, system_problems: [text]}` (D136: what the running system provides. The root helper refuses jobs whose tool is missing). `mismatch` = a TPM this device was bound to is gone, different, cleared or refuses: the secrets stay locked. `/api/status` carries `hardware: {key_problem, rtc_problem}` for banners. |
-| `GET /api/viewers`, `POST /api/viewers/{id}/kick` | admin | Live connections |
-| `GET/POST /api/users`, `POST/DELETE /api/users/{id}` | `users.view` / `users.manage` | Users (D49). `GET` adds `groups`, `direct_perms`, effective `perms`. `POST /api/users/{id}` also takes `groups` (ids) and `perms` (keys): replaces them. Elevated when the change touches admin-page access or someone who has it. Refused if it would leave nobody with `users.manage`. A weak `password` on create or change asks `password.weak` (409, `risk_ack`), checked before anything changes. `{reset_password: true}` answers `{ok, password, ended_sessions}` (admin-page sessions signed out). Without `users.manage` the answer is 403 before the id is looked up |
+| `GET /api/viewers`, `POST /api/viewers/{id}/kick` | `users.view` / `devices.manage` | Live connections. A kick is refused (403) for a viewer of an account with more permissions than the caller. The audit entry names the account, device and address (D175) |
+| `GET/POST /api/users`, `POST/DELETE /api/users/{id}` | `users.view` / `users.manage` | Users (D49). `GET` adds `groups`, `direct_perms`, effective `perms`. `POST /api/users/{id}` also takes `groups` (ids) and `perms` (keys): replaces them. Elevated when the change touches admin-page access or someone who has it. Refused if it would leave nobody with `users.manage`. A weak `password` on create or change asks `password.weak` (409, `risk_ack`), checked before anything changes. `{reset_password: true}` answers `{ok, password, ended_sessions}` (admin-page sessions signed out). With `sign_out_apps: true` the account's apps are signed out too (`apps_signed_out: true`, D175). `note`: at most 200 characters, audited as `user.note`. Without `users.manage` the answer is 403 before the id is looked up |
 | `GET /api/connected` | `dashboard.view` | `{usb:[{port,vendor_id,product_id,manufacturer,product,speed,class}], usb_host_link:[{controller,state,speed,words}], hdmi:{source,device,backend,lost_since,hint}, network:[{ip,mac,interface}], viewers}`. `mac` only with `network.manage` (D54) |
 | `GET /api/compliance/lynis`, `POST /api/compliance/lynis` | `compliance.view` / `compliance.fix`, **elev** | Lynis results (D99). `GET` → `{installed, running, report:{meta, tests_executed, findings:[{kind: warning\|suggestion, id, text, details, solution}]}, raw, accepted:{ID:{note, by, at}}}`. `POST {id, accept, note}` accepts a finding as a known risk (note 5–300 chars) or withdraws that. Audited. |
 | `GET /api/lynis?report=<id>` | `compliance.view` | The Lynis page (D101): `{installed, official: version\|null, running, selected, history:[{id, hardening, version, warnings, suggestions}], report, raw, compare:{new, resolved}\|null, accepted, jobs:{lynis_update, lynis_scan}}`. `id` = scan time (unix seconds). `GET /api/compliance/lynis` returns the same.. `report.handled`: findings TapKVM's own setup already answers, each with `why` (they are not in `findings` and not counted. Today: DEB-0880 "copy jail.conf to jail.local" while `/etc/fail2ban/jail.d/tapkvm.local` exists) |
@@ -371,7 +373,7 @@ turning the USB keyboard/mouse gadget on without a USB device controller.
 | `POST /api/firewall` | elevated (security.manage) | `{enabled, rules: [rule]}`: applied at once, **undone after `confirm_secs`** unless confirmed |
 | `POST /api/firewall/confirm` | security.manage | Keep the waiting change (the caller proves it can still reach the device) → `{confirmed, enabled}` |
 | `GET /api/tunnel` | settings.view or security.manage | Remote access through Cloudflare (D159): `{enabled, host, helper: {available, configured, running, connected, version, log}}`. The token is never returned |
-| `POST /api/tunnel` | elevated (security.manage) | `{enabled: true, host, token}` turns it on. The root helper installs cloudflared if needed, writes the token and starts the tunnel. The answer is 202 `{task}` at once. The bell item and the audit entry give the outcome (D161). A second request while it runs gets the same task. `{enabled: false}` stops it and deletes the token. The hostname must be a plain hostname (`kvm.example.com`). The token is checked by the helper and never stored by the server or written to the audit trail |
+| `POST /api/tunnel` | elevated (security.manage) | `{enabled: true, host, token}` turns it on. The root helper installs cloudflared if needed, writes the token and starts the tunnel. The answer is 202 `{task}` at once. The bell item and the audit entry give the outcome (D161). A second request while it runs gets the same task. `{enabled: false}` stops it and deletes the token. When the helper cannot stop it, the answer is an error and remote access stays on (D175). The hostname must be a plain hostname (`kvm.example.com`). The token is checked by the helper and never stored by the server or written to the audit trail |
 | `GET /api/notices` | any admin page sign-in | The bell (D161): `{items, unread}`. Each item `{id, kind: task\|alert, actor, title, link, state: running\|ok\|failed\|warn\|error, step, progress, result, count, created, updated, finished, read}`, newest first. An item is listed to its starter and to whoever holds the permission it needs, as their permissions are now. Dismissed ones are left out. `GET /api/status` carries `notices: {unread}` |
 | `POST /api/notices/read` `{ids \| all}` | any admin page sign-in | Mark items read for the caller. An item the caller may not see is 404 |
 | `POST /api/notices/dismiss` `{ids \| all}` | any admin page sign-in | Hide items for the caller only |
@@ -406,3 +408,19 @@ Both parts are off by default and configured in Settings → Integrations → Ho
 - Commands (only with "Allow control"): `tapkvm/<id>/recording/set` `ON`/`OFF`, `tapkvm/<id>/rescan/press` `PRESS`. Audited as actor `homeassistant`. Refused commands are audited too.
 
 The plain-HTTP port (80) only redirects to HTTPS. On the setup hotspot (10.42.0.0/24) it serves the Wi-Fi setup page: `GET /` (with `/app.css`, `/setup.js` and the shared `/ui.js` and `/pure.js`), `GET /api/setup/status`, `POST /api/setup/scan`, `POST /api/setup/connect {ssid,password}`. `GET /api/setup/status` answers only `{networks: [{ssid, signal, security}], last_error, connecting, mode, server_name}` (no saved networks, addresses or events: the page has no sign-in). After Connect the page asks for it every 5 s and shows `last_error` and the form again when the join failed.
+
+## Through the tunnel (D174)
+
+The tunnel's listener (`tunnel.rs`) serves only the routes the apps use. Every other path answers 404, as an unknown path does:
+
+| Method | Path |
+|---|---|
+| `GET` | `/api/info` |
+| `POST` | `/api/login` (with `device` only, else 403) |
+| `POST` | `/api/pair` |
+| `GET` | `/api/stream` (app sign-ins only: `device` tokens) |
+| `GET` | `/api/client/update` |
+| `GET` | `/api/client/download/{platform}` |
+
+A tunnelled request carries no cookie: the server removes the `Cookie` header, so a sign-in of the admin page opens nothing through the tunnel. Each audit entry made through the tunnel ends in ` (through the tunnel)` (D175). Wrong sign-ins and wrong pairing codes through the tunnel also count toward limits for all tunnelled clients together: 100 sign-ins and 30 pairing codes in 10 minutes (D175). The per-address limits key an IPv6 address by its /64 network.
+

@@ -167,10 +167,10 @@ The Material 3 type scale with the system font (Roboto on most phones), so nothi
 - **The list:** a large title ("TapKVM") that collapses into a small top bar when the list scrolls. The top bar has *Scan pairing code* and *Settings*. Under it are two groups, *Your boxes* and *On this network*.
 - **Cards in a grid:** one column on a phone held upright. On wider windows the list becomes a grid, with cards at least 320 dp wide (`spacing.card-min-width`). The margin is 16 dp, and cards have 12 dp between them.
 - **The empty list** shows an icon, *No boxes yet*, a short text, and two buttons: *Scan code* and *Type address*.
-- **Settings** is a screen of its own with a back arrow. It holds *Appearance* (Auto, Light, Dark), *About* (the version) and *Diagnostics*. On wide windows the content stays in the middle, at most 640 dp wide (`spacing.readable-width`).
+- **Settings** is a screen of its own with a back arrow. It holds *Appearance* (Auto, Light, Dark), *Updates* (the switch *Install updates automatically*, the button *Check for updates* and one line for the state), *About* (the version) and *Diagnostics*. On wide windows the content stays in the middle, at most 640 dp wide (`spacing.readable-width`).
 - **The viewer upright:** a top bar, the picture, the control dock under it, then the keyboard bar when it is open.
-- **The viewer in landscape** (or any window wider than it is high): the picture takes the full height. The top bar floats over the picture on a black layer.
-- **Full screen** hides the bars of the app and the system bars. A swipe from the edge shows the system bars for a short time.
+- **The viewer in landscape** (or any window wider than it is high): the picture takes the full height. On a phone the viewer is always landscape, also with the rotation lock on (D169). The top bar floats over the picture on a black layer.
+- **Full screen** hides the bars of the app and the system bars. A swipe from the edge shows the system bars for a short time. A double tap on the picture goes in and out of full screen. A tap shows a floating bar at the bottom (the dock) with *Take control* or *Release control*, the keys, *Statistics*, *Exit full screen* and *More*. It scrolls sideways on a narrow screen and hides after 4 seconds, but not while a sheet is open.
 - **Every control is at least 48 × 48 dp** (`spacing.touch`), the Android and WCAG target size.
 - Content stays clear of the status bar, the navigation bar, the display cut-out and the on-screen keyboard. The app draws edge to edge, and only the picture goes under the bars.
 

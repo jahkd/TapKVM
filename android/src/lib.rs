@@ -32,6 +32,9 @@ pub mod pairing;
 /// QR codes from the camera or a picture.
 pub mod scan;
 
+/// The app's own update from GitHub (D171).
+pub mod update;
+
 /// Boxes on this network (mDNS).
 mod nearby;
 

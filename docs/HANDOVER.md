@@ -2,7 +2,7 @@
 
 **Read this first when you take over.** Keep it current. A person who changes the state, priorities or known issues updates this file in the same commit.
 
-*Last updated: 2026-12-22 (D1–D168, release 1.1.6: the macOS build falls over to macOS 26 (D168). It also has Nearby devices on Android 17, the Wi-Fi route, the scanner and the remote access card (D167), and shorter sentences in the docs. It replaces 1.1.5, 1.1.4 and 1.1.3, which got no macOS runner.)*
+*Last updated: 2026-12-22 (D1–D177, release 1.1.7: the Android viewer is landscape (D169) and its full-screen controls are back (D177). The desktop client and the Android app install updates by themselves (D170, D171). A box is added over the internet only with its pairing code (D176), and the tunnel serves only the apps' API (D174). It also has the fixes from a full audit of the root helper, the server, the admin page, the command line and the clients (D172, D173, D175, D177).)*
 
 ## Now (state in one screen)
 
@@ -171,7 +171,7 @@ scripts/pi-smoke.sh <user>@<host>             # health + a real viewer session o
 ```
 
 ## Where the knowledge is
-- Why: `docs/DECISIONS.md` (D1–D168).
+- Why: `docs/DECISIONS.md` (D1–D177).
 - Who can do what: `docs/ACCESS.md` (generated, checked by a test).
 - Use: `docs/USER-GUIDE.md`. Setup: `docs/SETUP.md`. Boards: `docs/HARDWARE.md`.
 - What changed: `CHANGELOG.md`. History per session: `docs/devlog/`.

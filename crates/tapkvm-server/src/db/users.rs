@@ -44,18 +44,7 @@ impl Db {
     ///
     /// [`Perm::UsersManage`]: crate::perm::Perm::UsersManage
     pub fn count_admins(&self) -> Result<i64> {
-        let ids: Vec<i64> = {
-            let c = self.c();
-            let mut st = c.prepare("SELECT id FROM users WHERE disabled=0")?;
-            st.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?
-        };
-        let mut n = 0;
-        for id in ids {
-            if self.is_user_manager(id)? {
-                n += 1;
-            }
-        }
-        Ok(n)
+        managers_in(&self.c())
     }
 
     // ------------------------------------------------------------ permissions
@@ -148,6 +137,17 @@ impl Db {
         Ok(())
     }
 
+    /// [`Db::update_group`], kept only when a user manager is left (D175).
+    pub fn update_group_keeping_a_manager(&self, id: i64, name: &str, description: &str, perms: &crate::perm::PermSet) -> Result<bool> {
+        self.keeping_a_manager(|c| {
+            c.execute(
+                "UPDATE perm_groups SET name=?2, description=?3, perms=?4 WHERE id=?1",
+                params![id, name, description, crate::perm::to_list(perms)],
+            )
+            .map(|_| ())
+        })
+    }
+
     pub fn delete_group(&self, id: i64) -> Result<()> {
         self.exec_critical("DELETE FROM perm_groups WHERE id=?1", [id])?;
         Ok(())
@@ -163,19 +163,69 @@ impl Db {
         {
             let mut c = self.c();
             let tx = c.transaction()?;
-            tx.execute("DELETE FROM user_groups WHERE user_id=?1", [id])?;
-            for g in groups {
-                tx.execute("INSERT OR IGNORE INTO user_groups(user_id, group_id) VALUES (?1, ?2)", params![id, g])?;
-            }
-            tx.execute("DELETE FROM user_perms WHERE user_id=?1", [id])?;
-            for p in direct {
-                tx.execute("INSERT INTO user_perms(user_id, perm) VALUES (?1, ?2)", params![id, p.key()])?;
-            }
-            tx.execute("UPDATE users SET role=?2 WHERE id=?1", params![id, crate::perm::legacy_role(groups)])?;
+            write_access(&tx, id, groups, direct)?;
             tx.commit()?;
         }
         self.mark_critical();
         Ok(())
+    }
+
+    /// [`Db::set_user_access`], kept only when a user manager is left (D175).
+    pub fn set_user_access_keeping_a_manager(&self, id: i64, groups: &[i64], direct: &crate::perm::PermSet) -> Result<bool> {
+        self.keeping_a_manager(|c| write_access(c, id, groups, direct))
+    }
+
+    /// Disable (or enable) a user, kept only when a user manager is left (D175).
+    pub fn set_disabled_keeping_a_manager(&self, id: i64, disabled: bool) -> Result<bool> {
+        self.keeping_a_manager(|c| c.execute("UPDATE users SET disabled=?2 WHERE id=?1", params![id, disabled as i64]).map(|_| ()))
+    }
+
+    /// Delete a user, kept only when a user manager is left (D175).
+    pub fn delete_user_keeping_a_manager(&self, id: i64) -> Result<bool> {
+        self.keeping_a_manager(|c| c.execute("DELETE FROM users WHERE id=?1", [id]).map(|_| ()))
+    }
+
+    /// [`Db::set_role`], kept only when a user manager is left (D175).
+    pub fn set_role_keeping_a_manager(&self, id: i64, role: &str) -> Result<bool> {
+        let (groups, direct) = self.role_access(id, role)?;
+        self.set_user_access_keeping_a_manager(id, &groups, &direct)
+    }
+
+    /// The groups and direct permissions `id` has after a legacy role change.
+    fn role_access(&self, id: i64, role: &str) -> Result<(Vec<i64>, crate::perm::PermSet)> {
+        let mut groups = self.user_group_ids(id)?;
+        let direct = self.user_direct_perms(id)?;
+        let admin = crate::perm::ADMINISTRATOR.id;
+        if role == "admin" {
+            if !groups.contains(&admin) {
+                groups.push(admin);
+            }
+        } else {
+            groups.retain(|g| *g != admin);
+            if groups.is_empty() {
+                groups.push(crate::perm::VIEWER.id);
+            }
+        }
+        Ok((groups, direct))
+    }
+
+    /// Run `change` and keep it only when an enabled user who can manage users is
+    /// left (D175). Returns false (nothing changed) otherwise.
+    /// The change and the check are one transaction under the connection's lock,
+    /// so two changes at the same time cannot both pass the check.
+    pub fn keeping_a_manager(&self, change: impl FnOnce(&Connection) -> rusqlite::Result<()>) -> Result<bool> {
+        {
+            let mut c = self.c();
+            let tx = c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            change(&tx)?;
+            if managers_in(&tx)? == 0 {
+                tx.rollback()?;
+                return Ok(false);
+            }
+            tx.commit()?;
+        }
+        self.mark_critical();
+        Ok(true)
     }
 
     pub(super) fn exec_critical(&self, sql: &str, p: impl rusqlite::Params) -> Result<usize> {
@@ -198,19 +248,7 @@ impl Db {
     /// Administrator group, `viewer` removes it (and adds Viewer if no group is
     /// left). Other groups and direct permissions are kept.
     pub fn set_role(&self, id: i64, role: &str) -> Result<()> {
-        let mut groups = self.user_group_ids(id)?;
-        let direct = self.user_direct_perms(id)?;
-        let admin = crate::perm::ADMINISTRATOR.id;
-        if role == "admin" {
-            if !groups.contains(&admin) {
-                groups.push(admin);
-            }
-        } else {
-            groups.retain(|g| *g != admin);
-            if groups.is_empty() {
-                groups.push(crate::perm::VIEWER.id);
-            }
-        }
+        let (groups, direct) = self.role_access(id, role)?;
         self.set_user_access(id, &groups, &direct)
     }
 
@@ -223,4 +261,51 @@ impl Db {
         self.exec_critical("DELETE FROM users WHERE id=?1", [id])?;
         Ok(())
     }
+}
+
+/// The groups and direct permissions of `id`, and its legacy role, in one go.
+fn write_access(c: &Connection, id: i64, groups: &[i64], direct: &crate::perm::PermSet) -> rusqlite::Result<()> {
+    c.execute("DELETE FROM user_groups WHERE user_id=?1", [id])?;
+    for g in groups {
+        c.execute("INSERT OR IGNORE INTO user_groups(user_id, group_id) VALUES (?1, ?2)", params![id, g])?;
+    }
+    c.execute("DELETE FROM user_perms WHERE user_id=?1", [id])?;
+    for p in direct {
+        c.execute("INSERT INTO user_perms(user_id, perm) VALUES (?1, ?2)", params![id, p.key()])?;
+    }
+    c.execute("UPDATE users SET role=?2 WHERE id=?1", params![id, crate::perm::legacy_role(groups)])?;
+    Ok(())
+}
+
+/// Enabled users who hold `users.manage` (their groups' permissions or their
+/// own), read on `c` (inside a transaction too).
+fn managers_in(c: &Connection) -> Result<i64> {
+    let ids: Vec<i64> = {
+        let mut st = c.prepare("SELECT id FROM users WHERE disabled=0")?;
+        st.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?
+    };
+    let key = crate::perm::Perm::UsersManage.key();
+    let mut n = 0;
+    for id in ids {
+        let direct: i64 = c.query_row("SELECT COUNT(*) FROM user_perms WHERE user_id=?1 AND perm=?2", params![id, key], |r| r.get(0))?;
+        let mut has = direct > 0;
+        if !has {
+            let mut st = c.prepare("SELECT group_id FROM user_groups WHERE user_id=?1")?;
+            let groups: Vec<i64> = st.query_map([id], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+            for g in groups {
+                let perms = if g < crate::perm::FIRST_CUSTOM_GROUP {
+                    crate::perm::builtin_perms(g)
+                } else {
+                    let p: Option<String> = c.query_row("SELECT perms FROM perm_groups WHERE id=?1", [g], |r| r.get(0)).optional()?;
+                    p.map(|p| crate::perm::parse_list(&p)).unwrap_or_default()
+                };
+                if perms.contains(&crate::perm::Perm::UsersManage) {
+                    has = true;
+                    break;
+                }
+            }
+        }
+        n += i64::from(has);
+    }
+    Ok(n)
 }

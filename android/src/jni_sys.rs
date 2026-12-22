@@ -146,10 +146,10 @@ export!(Java_org_tapkvm_android_Engine_contact, |env, address: JString<'l>| -> J
     out(env, Engine::contact(&a))
 });
 
-export!(Java_org_tapkvm_android_Engine_trust, |env, address: JString<'l>, name: JString<'l>, fp: JString<'l>| -> () {
+export!(Java_org_tapkvm_android_Engine_trust, |env, address: JString<'l>, name: JString<'l>, fp: JString<'l>| -> JString<'l> {
     let (a, n, f) = (text(env, &address)?, text(env, &name)?, text(env, &fp)?);
-    with(|e| e.trust(&a, &n, &f));
-    Ok(())
+    let r = with(|e| e.trust(&a, &n, &f));
+    out(env, r)
 });
 
 export!(Java_org_tapkvm_android_Engine_signIn, |env,
@@ -182,9 +182,13 @@ export!(Java_org_tapkvm_android_Engine_pair, |env, t: JString<'l>, device: JStri
     let (t, d) = (text(env, &t)?, text(env, &device)?);
     let r = match pairing::parse(&t) {
         Err(e) => serde_json::json!({ "error": e.to_string() }).to_string(),
-        Ok(l) => match pairing::pair(&l, &d) {
-            Ok(done) => with(|e| e.paired(&l, done)),
-            Err(e) => serde_json::json!({ "error": e.to_string() }).to_string(),
+        Ok(l) => match with(|e| e.re_pin(&l)) {
+            // Never send the code to another certificate for a box this phone trusts (D177).
+            Some(refused) => refused,
+            None => match pairing::pair(&l, &d) {
+                Ok(done) => with(|e| e.paired(&l, done)),
+                Err(e) => serde_json::json!({ "error": e.to_string() }).to_string(),
+            },
         },
     };
     out(env, r)
@@ -264,4 +268,35 @@ export!(Java_org_tapkvm_android_Engine_keyframe, |_env| -> () {
 export!(Java_org_tapkvm_android_Engine_diagnostics, |env| -> JString<'l> {
     let s = with(|e| e.diagnostics());
     out(env, s)
+});
+
+// The app's own update (D171). Network: call them off the main thread.
+
+static OFFER: std::sync::Mutex<Option<crate::update::Offer>> = std::sync::Mutex::new(None);
+
+export!(Java_org_tapkvm_android_Engine_updateFind, |env| -> JString<'l> {
+    let dev = cfg!(feature = "samples");
+    let r = match crate::update::find(crate::update::BUILT_IN_REPO, env!("CARGO_PKG_VERSION"), dev) {
+        Ok(Some(o)) => {
+            let j = serde_json::json!({ "version": o.version }).to_string();
+            *OFFER.lock().unwrap_or_else(|e| e.into_inner()) = Some(o);
+            j
+        }
+        Ok(None) => "{}".to_string(),
+        Err(e) => serde_json::json!({ "error": e }).to_string(),
+    };
+    out(env, r)
+});
+
+export!(Java_org_tapkvm_android_Engine_updateDownload, |env, dir: JString<'l>| -> JString<'l> {
+    let dir = text(env, &dir)?;
+    let offer = OFFER.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let r = match offer {
+        None => serde_json::json!({ "error": "No update was found." }).to_string(),
+        Some(o) => match crate::update::download(&o, std::path::Path::new(&dir)) {
+            Ok(p) => serde_json::json!({ "path": p.to_string_lossy(), "version": o.version }).to_string(),
+            Err(e) => serde_json::json!({ "error": e }).to_string(),
+        },
+    };
+    out(env, r)
 });

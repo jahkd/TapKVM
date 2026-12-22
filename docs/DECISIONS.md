@@ -2639,3 +2639,166 @@ Tests (each failed first or was checked by breaking the code it guards): `WifiRo
 | What the release waits for | **the job `macos`, as before** | `macos` needs both builds. `MACOS_BUILD` is `success` when one of them succeeded, else how the fallback ended. The script of `macos` and the release condition do not change. The artifact name has the job name, so the release takes the one disk image that was built | The checks of D148 and D151 stay as they are |
 
 Tests: `scripts/lib/test-ci.sh` check aa): the two labels, the fallback's `needs` and condition, the same steps in both jobs, `macos` waits for both, and the `MACOS_BUILD` expression for seven pairs of outcomes. It failed first (saved in `_temp/failruns-20261221/ci-macos-fallback.txt`).
+
+## D169 — The Android viewer is always landscape
+
+**Decided (2026-12-22). Selected by: user** (the viewer opens in landscape without a turn of the phone, also with the rotation lock on) **and agent** (how).
+
+| Question | Options | Chosen | Why |
+|---|---|---|---|
+| The orientation of the viewer | follow the phone and its lock (`FULL_USER`, as before); landscape that obeys the lock (`USER_LANDSCAPE`); **landscape by the sensor (`SENSOR_LANDSCAPE`)** ; a setting | `SENSOR_LANDSCAPE` while the viewer shows. The box list and Settings follow the phone (`UNSPECIFIED`) | With `FULL_USER` a phone locked upright kept the viewer upright, and the user had to turn off the lock. `SENSOR_LANDSCAPE` is landscape with the lock on, and the sensor still turns the picture when the phone is held the other side up. The picture of a computer is wide, so upright gave no use that a setting must keep |
+| The list after the viewer, with the lock on | follow the phone (`UNSPECIFIED`); **the side it had before** | `USER_PORTRAIT` or `USER_LANDSCAPE`, from the side of the screen when the viewer opened. With auto-rotate on, `UNSPECIFIED` | While the viewer shows, Android moves the locked rotation to landscape. With `UNSPECIFIED`, Back left the list in landscape (found on the emulator) |
+| Where the choice is | in the screen code; **one function** | `orientationFor(screen)` in `AppModel.kt`, which the activity calls | A JVM test can check it without a phone |
+
+Android 16 and later can ignore a fixed orientation on large screens (600 dp and wider) for apps that target API 36 or later. There the viewer follows the window, as before.
+
+Tests: `OrientationTest`: the viewer asks for `SENSOR_LANDSCAPE`; the other screens for `UNSPECIFIED`, or with the lock on for the side they had before; and no code other than `orientationFor` sets the orientation (no other `requestedOrientation`, no `SCREEN_ORIENTATION_` outside `AppModel.kt`, none in the manifest). The first case failed first, and the last failed on the activity of 1.1.6 (saved in `_temp/failruns-20261222/android-orientation.txt`). On the Android 13 emulator with the lock on, upright: the viewer turned to landscape, and Back turned the list upright again, two times in a row. With auto-rotate on, the same.
+
+## D170 — The desktop client installs its updates by itself
+
+**Decided (2026-12-22). Selected by: user** (all clients update by themselves: a check, then the download, the install and a new start) **and agent** (how).
+
+| Question | Options | Chosen | Why |
+|---|---|---|---|
+| Install without a click | only a notice (as before); **install by itself**; a setting | Install by itself, with the preference "Install updates automatically" (Preferences → Updates), on by default | The person must not have to remember to update. The preference lets an administrator keep a version |
+| When to check | at start only; **at start, after connecting, every 24 hours and on Check**; all the time | At start (GitHub), on the first connection (the box, then GitHub), every 24 hours and on Help → Check for a newer version. One check at a time | A client that stays open for days still gets the update |
+| Help → Check for a newer version | show the version only; **install and start the new version** | Installs and starts the new version, after it closes the stream | The person asked for it, so the person expects it to happen now |
+| An update found in the background while a stream is open | install and restart at once; **install, then a notice with Restart now** | The new version starts only when no stream is open, or when the person selects Restart now | A restart in the middle of a session loses the person's work on the remote computer |
+| A .deb, .rpm or Mac copy | run the package manager; **download, check and show the one step left** | The checked file goes to Downloads, with the command or the step to do. A file that is already checked is used again | apt, dnf and the Applications folder need the person's password; the client never asks for it |
+
+The update is the release file named for this platform. It must be in the release's signed checksum list (`SHA256SUMS-desktop`), and the signature must match a key that is built into the client (`deploy/update-keys/`). A file that does not match is deleted and never runs.
+
+Tests in `auto_update.rs`: `checks_come_at_start_after_connecting_and_every_day_never_two_at_once`, `each_check_asks_the_right_places`, `an_update_found_is_installed_by_itself_where_the_client_can`, `the_button_relaunches_a_background_install_never_closes_a_stream`, `the_install_kind_follows_the_package_manager_and_the_folder` and `a_packaged_copy_asks_github_for_its_package_after_the_box`. They failed first (`_temp/failruns-20261222/desktop-auto-update-decisions.txt`). The signature and checksum check is the one the earlier update notice used, with its tests in `github_update.rs`.
+
+## D171 — The Android app installs its updates by itself
+
+**Decided (2026-12-22). Selected by: user** (the same as D170 on Android: a check, then the download and the install) **and agent** (how, and what Android permits).
+
+| Question | Options | Chosen | Why |
+|---|---|---|---|
+| Where the update comes from | Google Play; F-Droid; **the GitHub release** | The release APK on GitHub (`tapkvm-android-<v>.apk`, or `-dev-` for the dev app) | The app is not in a store. The release already has the APK and a signed checksum list |
+| How the APK is checked | Android's signature check only; **the release's signed checksum list, then Android's check** | The engine (Rust) downloads the APK and checks it against `SHA256SUMS-desktop` and its signature with the keys built into the app (`android/build.rs`). Then Android checks that the APK has the same signature as the app | Two checks: a changed file on GitHub or on the way is never given to the installer |
+| How it installs | open the APK in a browser; **Android's `PackageInstaller`** | A `PackageInstaller` session. From Android 12, `USER_ACTION_NOT_REQUIRED` | Android lets an app update itself without a question after the first update it installed. The first time, Android asks once ("Install unknown apps", then Update) |
+| A new start after the install | start the app again; **a notification** | Android closes the app while it installs. A `MY_PACKAGE_REPLACED` receiver shows "TapKVM <v> is installed. Tap to open TapKVM." | Android does not let an app start itself after its own update |
+| When to check | at start; **once a day, and on Check for updates** | When the app comes to the front, at most once in 24 hours, while "Install updates automatically" is on (Settings → Updates, on by default) | The phone does not ask GitHub on each start |
+| An update found while the viewer shows | install at once; **install when the viewer closes** | The install starts when the person goes back to the box list | Android closes the app while it installs |
+
+The receivers are not exported. The installer's answer comes only to this app's own receiver (an explicit intent). Permissions: `REQUEST_INSTALL_PACKAGES` and `POST_NOTIFICATIONS` (asked when the person first selects Check for updates).
+
+Tests: `android/src/update_tests.rs` (the release, the checksum list and the signature; a release with no APK, an older version or a bad signature gives no update) and `UpdateModelTest` (the button checks, downloads and installs; an error shows only when asked; with the switch off, a check only tells; no install while the viewer shows; one automatic check a day). Each failed first. On the Android 13 emulator against the real GitHub release (a test build that said it was 1.1.5): the app found 1.1.6, downloaded and checked it, and Android's installer opened. Android then refused the APK because the test build has the test key, and the app showed Android's reason. A new install of the app showed the notification.
+
+## D172 — The root helper: fixes from the audit
+
+**Decided (2026-12-22). Selected by: user** (a full audit, with the fixes in 1.1.7) **and agent** (the options and how each fix works).
+
+| Question | Options | Chosen | Why |
+|---|---|---|---|
+| The root policy in a restored configuration | take the backup's; **keep this device's `[terminal]`** | This device's `[terminal]` table stays | Only root on this device decides who gets a shell (D113) |
+| Update keys and the SSH settings in a backup | restore them; **skip the keys, keep only the known SSH settings** | `etc/tapkvm/update-keys/` is never restored. The SSH drop-in keeps only the three settings that TapKVM writes | A backup must not add a trusted key, or an SSH setting that runs a command as root |
+| Files that the server gives to the helper | check the path, then copy; **open once, check the open file, copy from it** | `O_NOFOLLOW`, a regular file with one name, then the copy from the same open file | No time between the check and the use for a link to change |
+| The virtual-media image | give the drive the path; **give it `/proc/self/fd/N`** | The image is opened in the media folder with `openat` and `O_NOFOLLOW` | The drive gets the file that was checked |
+| `cloudflared --version` | as root; **as `tapkvm-tunnel` with no privileges** | `setpriv` with no other groups, no new privileges and no capabilities. An older cloudflared never replaces a newer one | A downloaded program never runs as root |
+| A downgrade that the server asks for | trust the server; command line only; **a floor in the helper** | The helper refuses a server request for a version older than 1.1.7. Root can go lower with `--allow-downgrade` | The admin page cannot put back a version with these faults |
+| Update keys at install | add only; **exactly the keys that the release ships** | The installer removes a key that the release does not ship. If the release ships no keys, it removes nothing | A retired key stops being trusted |
+| The scheduler | one job after another; **one task for each job that is due** | A restart job starts only when no other job runs. A guard frees a job's claim if it panics | A long job does not stop the others, and a restart never cuts a job off |
+| The security check | **also DES hashes and `User_Alias` rules** | DES password hashes, sudo rules through `User_Alias` (also nested and in other sudoers files), user lists and joined lines | They gave a passwordless sudo rule or a weak hash that the check did not see |
+| The terminal helper | read the groups after the fork; **before the fork** | `getgrouplist` before the fork. The child calls only `setgroups`, `setgid` and `setuid` | After a fork in a program with threads, only async-signal-safe calls are safe |
+
+Tests: `a_restore_keeps_the_device_terminal_policy`, `update_keys_are_never_restored`, `a_restored_sshd_dropin_keeps_only_known_directives`, `a_handed_over_file_is_opened_once_and_has_one_name`, `the_drive_gets_the_checked_file_not_its_name`, `cloudflared_never_runs_as_root`, `an_older_cloudflared_is_never_installed`, `the_tunnel_token_is_sealed`, `staging_signed_packages_and_the_update_status` (the floor), `the_installer_keeps_only_the_shipped_update_keys`, `a_slow_job_does_not_delay_another_due_job`, `des_hashes_are_checked_too`, `nopasswd_through_user_aliases_and_lists` and `groups_are_resolved_before_the_fork`. Each failed first (`_temp/failruns-20261222/server-*.txt`). Not yet tried on a Pi: the `/proc/self/fd` image and `setpriv`.
+
+## D173 — Desktop client: fixes from the audit
+
+**Decided (2026-12-22). Selected by: user** (a full audit, with the fixes in 1.1.7) **and agent** (the options and how each fix works).
+
+| Question | Options | Chosen | Why |
+|---|---|---|---|
+| A saved box shows another certificate when the client checks it | the first-contact screen; **the certificate warning**; refuse | The red warning (`CertChanged`). After Accept, the sign-in opens | Only the warning can change a pinned certificate (D41), never the first-contact screen |
+| The sign-in answer has another certificate | replace the saved one; **keep the saved one**; fail | Keep the saved one, and log a warning | Only the warning changes a pin |
+| The settings file cannot be read | start empty and write over it; stop; **move it aside** | It becomes `client.toml.bad-<time>`, the client says so, and it never writes over a file that it cannot read. A save goes to the disk before the rename | No box is lost without a word |
+| "Sign-in refused" on the unencrypted link | stop; try the plain link again; **connect again with TLS** | The session ends, and the next try uses TLS only | Anyone on the network can send this message on the plain link |
+| The tunnel shows another certificate | the same as no answer; **the certificate warning** | `CertificateChanged`, with the certificate that came | The host name is the box's own, so another certificate is a warning, not an outage |
+| Passwords and codes typed in | keep them; **clear them** | Cleared on Back, on Reject, on each new check and after a sign-in | They do not stay in memory longer than needed |
+| The admin page through the tunnel | open the private address; open it through the forwarder; **say it is not available** | Help → Open the box's admin page is off through the tunnel, with "The admin page opens on the box's own network only." | The private address does not answer, and the tunnel serves only the apps' API (D174) |
+| Remove a saved internet address | an empty field; **a Remove button** | Server settings → Remove | An empty field already means "keep" |
+| Errors when the forwarder accepts | try again at once; **wait 100 ms** | `ACCEPT_RETRY` | With no file handles left, the loop used all of a CPU core |
+| The log | addresses; **no addresses at Info and Warn** | Addresses and host names are at Debug only | Fault reports do not carry them |
+
+Tests: `a_saved_box_with_another_certificate_is_never_trusted_silently`, `signing_in_again_never_changes_a_saved_certificate`, `accepting_a_changed_certificate_before_signing_in_again_goes_to_the_sign_in`, `a_settings_file_that_does_not_read_is_kept_and_said`, `a_settings_file_that_does_not_read_is_moved_aside_never_overwritten`, `a_refusal_on_the_unencrypted_link_is_tried_again_over_tls`, `through_the_tunnel_a_changed_certificate_is_said`, `a_tunnel_to_another_certificate_is_told_apart_from_no_answer`, `typed_secrets_go_on_back_reject_and_a_new_probe`, `the_admin_page_is_not_offered_through_the_tunnel` and `a_saved_internet_address_can_be_removed`. Each failed first (`_temp/failruns-20261222/desktop-*.txt`). The forwarder's wait has no test: a test would need a limit on file handles for the whole process.
+
+## D174 — The tunnel serves only the apps' API
+
+**Decided (2026-12-22). Selected by: user** (a full audit, with the fixes in 1.1.7) **and agent** (how).
+
+| Question | Options | Chosen | Why |
+|---|---|---|---|
+| What the tunnel serves | all of `/api/` (as before); **a fixed list of the apps' routes** | `GET /api/info`, `POST /api/login` (with `device` only), `POST /api/pair`, `GET /api/stream`, `GET /api/client/update` and `GET /api/client/download/{platform}`. All other paths answer 404 | The admin API is for the private network. Before, a sign-in of the admin page worked through the tunnel, with all of the admin API after it |
+| Admin page sign-ins and cookies | let them through; **remove the cookie, refuse a sign-in without `device`** | The tunnel removes `Cookie`. A sign-in without `device` gets 403, and it counts for the address's limit | A cookie from the private network, or a new web session, opens nothing |
+| The stream through the tunnel | the same tokens as on HTTPS; **app tokens only** | `device` tokens only | The other tokens are for the private network |
+| How a handler knows a request came through the tunnel | a header; **a mark that only the tunnel's code sets** | A request extension, and a task-local flag (`tunnel::tunnelled()`) | Anyone can send a header |
+
+Tests in `tests/tunnel.rs`: `the_tunnel_serves_only_the_routes_the_apps_use`, `a_web_sign_in_is_refused_through_the_tunnel` and `a_cookie_from_the_private_network_is_refused_through_the_tunnel`. Each failed first. `a_tunnelled_client_is_never_local` now signs in with `device`.
+
+## D175 — Server, admin page and command line: fixes from the audit
+
+**Decided (2026-12-22). Selected by: user** (a full audit with the fixes in 1.1.7, and security first: user permissions and groups) **and agent** (the options and how each fix works).
+
+| Question | Options | Chosen | Why |
+|---|---|---|---|
+| A pairing or sign-in code after its account is deleted | AUTOINCREMENT ids; **clear the codes and bind them to the user name** | Deleting, disabling or changing the access of an account ends its codes. A code checks the user name again when it is used | SQLite can give the id of a deleted account to a new one. An existing table cannot get AUTOINCREMENT without a rebuild |
+| Audit pruning | by time; **the first entries by id** | Only a run of old entries at the start of the chain goes | The chain is in id order. With a clock that was wrong for a time, pruning by time made a false tamper alarm |
+| Limits for IPv6 | each address; **each /64** | `auth::limit_key` for the sign-in, the pairing, the console, the terminal, RDP and VNC | A client can use any address of its /64 |
+| Guessing through the tunnel | per address only; **also one budget for all tunnel clients** | 100 wrong sign-ins and 30 wrong pairing codes in 10 minutes. Wrong codes through the tunnel do not cancel the codes on the private network | Cloudflare gives each client its own address. A person can use up the tunnel's budget for 10 minutes, but not the private network's |
+| The tokens that open the stream | a deny list; **an allow list for each link** | HTTPS: `device` or `stream`. The tunnel: `device`. The plain link: `plain` | Before, a serial-console token opened the stream |
+| Ending another user's viewer | `kvm.manage` only; **also not above that user** | `not_above`, and the audit names the account | A lower role must not end a higher one's session |
+| User notes | no limit; **200 characters, audited** | Control characters are removed, and a change writes `user.note` | A change to an account is in the audit trail |
+| The last user manager | check, then write; **one transaction** | `Db::keeping_a_manager` (IMMEDIATE), for delete, disable, access, role and groups, on the admin page and the command line. The command line checks the permission, not the role name | Two requests at the same time cannot remove the last one |
+| Audit entries through the tunnel | change the address; **add to the target** | " (through the tunnel)" | The address stays real, and the chain does not change |
+| Apps after a password change | always signed out; never; **a choice** | *Also sign out apps*, for a reset by an admin and for one's own change | A password that leaked can have signed in an app |
+| Jobs that change the device | a view permission; **a manage permission** | *Check for package updates* and *Clock sync* need `settings.manage` to run now. Only the read-only checks run with a view permission | The clock changes authenticator codes and audit times |
+| Remote access off when the helper fails | off in the settings anyway; **stays on, with an error** | Only a stop that worked turns it off | The admin page showed off while the tunnel ran |
+| The command line | — | `admin pair` is for root only and refuses disabled accounts. `admin user passwd` writes `user.enable` when it enables. No input is not a confirmation (`--yes` without a terminal). The control socket checks the caller first and reads at most 64 KiB. New: `admin tunnel status` and `admin tunnel off` | Least privilege, and each change in the audit trail |
+| The admin page | — | Buttons that a state hides stay hidden after the permission poll (`visible()`). A 401 shows the sign-in. `required` on the tunnel fields. `data-perm` on the Home Assistant and virtual-media buttons. The pairing card shows the link as text with *Copy* (D176) | — |
+
+Tests: `a_pairing_code_dies_with_its_user`, `a_pairing_code_is_bound_to_the_user_name`, `disabling_an_account_ends_its_open_codes`, `audit_pruning_keeps_the_chain_whole`, `ipv6_addresses_share_the_limit_of_their_64_network`, `connections_from_outside_are_refused_and_ends_are_audited` (RDP, the /64), `tunnelled_sign_ins_share_one_failure_budget`, `tunnelled_wrong_pairing_codes_do_not_cancel_the_codes_of_the_private_network`, `only_app_and_preview_tokens_open_the_stream`, `kicking_a_viewer_needs_the_same_rank_and_names_whose`, `user_notes_are_capped_and_audited`, `the_last_user_manager_is_kept_in_one_step`, `parallel_changes_leave_a_user_manager` (a guard), `audit_entries_made_through_the_tunnel_say_so`, `a_password_change_can_also_sign_out_apps`, `only_read_only_jobs_run_with_a_view_permission`, `remote_access_stays_on_when_the_helper_cannot_stop_it`, `the_command_line_keeps_a_user_manager_by_permission`, `a_new_password_from_the_command_line_records_the_enable`, `pairing_from_the_command_line_is_for_root_and_enabled_accounts`, `a_firewall_change_is_not_confirmed_by_the_end_of_input`, `the_control_socket_reads_a_limited_request`, `the_command_line_shows_and_turns_off_remote_access`, `state_hidden_controls_stay_hidden_when_permissions_are_marked` and `the_pairing_link_is_shown_escaped_with_a_copy_button`. Each failed first, apart from the last two (written with the new helper) and the guard. The runs are in `_temp/failruns-20261222/server-*.txt`.
+
+## D176 — A box is added over the internet only with its pairing code
+
+**Decided (2026-12-22). Selected by: user** (add a box over the internet through its tunnel, on all clients, with the box's support, and Cloudflare must not be able to add a box itself) **and agent** (how).
+
+| Question | Options | Chosen | Why |
+|---|---|---|---|
+| What adds a box over the internet | its internet name, with the certificate shown to check (as on the own network); **only the pairing code**; both | Only the pairing code: on Android the QR code, on the desktop the pairing link pasted in *Add by address*. The admin page shows the link as text with *Copy* | Through the tunnel, Cloudflare ends the outer TLS and can put any server in the box's place. With the name only, the first certificate would come through Cloudflare, and a person cannot tell a false one from the true one. The pairing code holds the box's certificate fingerprint, from the box's own screen |
+| How the app knows the tunnel | the person types it; **the pairing link names it** | The box adds `&tunnel=<hostname>` to the link while its remote access is on (`tunnel::pairing_link`). Only a plain hostname is used | Nothing more to type, and the same QR code works at home and away |
+| How the code goes through the tunnel | plain HTTPS to the hostname; **the box's own TLS inside the tunnel's WebSocket, pinned to the fingerprint in the link** | `route::register` with the link's fingerprint, then `route::address`: the own network first, the tunnel when the box does not answer there | Cloudflare sees only encrypted bytes. A server that does not have the box's key cannot finish the handshake, so the code never goes to it |
+| A box typed by its internet name | try it; **refuse, and point to the pairing code** | "To add a box over the internet, scan its pairing code from the box's admin page." | The certificate must not come through Cloudflare |
+| A wrong code through the tunnel | the box's limits as for the own network; **the same limits, logged with the real address** | The box counts wrong codes as before and writes the address from `CF-Connecting-IP` in the audit log | Each try is in the log, and many wrong codes cancel the codes (D174 adds a budget for tunnel tries) |
+
+A pairing code is for one device, for 10 minutes, and for one person's account. Cloudflare can stop the tunnel, but it cannot read the code or pair a device.
+
+Tests: Android `pairing_tests.rs` (`a_pairing_link_reads_the_tunnel`, `pairing_goes_through_the_tunnel_when_the_box_is_not_on_this_network`, `the_code_never_goes_through_the_tunnel_to_another_certificate`); `ViewerModelTest` (the hint for an internet name); the server's `tests/tunnel.rs` (`a_pairing_link_names_the_tunnel_while_remote_access_is_on`, `pairing_works_through_the_tunnel_and_is_logged_with_the_real_address`); the desktop client's `pairing::tests`, `a_pairing_link_pairs_through_the_tunnel`, `a_pairing_link_pairs_on_the_own_network_first`, `a_pairing_code_is_never_sent_to_another_certificate`, `a_pairing_link_typed_in_add_by_address_pairs_and_saves_the_tunnel`, `a_pairing_link_never_changes_the_certificate_of_a_saved_box` and `an_internet_address_typed_alone_points_to_the_pairing_link`. Each new behaviour failed first.
+
+## D177 — Android: the viewer's controls come back, and fixes from the audit
+
+**Decided (2026-12-22). Selected by: user** (look for other things lost like the landscape fix, and a full security audit with fixes in 1.1.7) **and agent** (each fix).
+
+The rewrite in Compose (D166) lost some of the viewer's controls. A sweep against 1.1.0 found them, and an audit of the app found the other items.
+
+| Question | Options | Chosen | Why |
+|---|---|---|---|
+| Full screen | Back only (1.1.6); **a floating bar** | A tap shows a bar with Take/Release control, the keys, Statistics, Exit full screen and More. It hides after 4 seconds, but not while a sheet is open. A double tap goes in and out of full screen | 1.1.0 had them; in 1.1.6 the only way out was Back, and the person could not release control |
+| The Keyboard button | show the bar only; **show the bar and the phone keyboard** | The typing field gets the focus, and the phone keyboard opens | A second tap was necessary (a 1.1.0 fix, lost) |
+| The keyboard bar in landscape | two rows; **one row when the room is small** | One row when less than 252 dp is left above the phone keyboard | The picture stays large enough to use |
+| Typing without control | drop it; **say so** | "Take control first." | The person knows why nothing happens |
+| A pairing link for a box on the list, with another certificate | replace the certificate (1.1.6); **refuse** | Refused before the network: "The certificate in this pairing code is not the one this phone trusts for <box>." | Only the red certificate warning can change a trusted certificate (D41). The test of 1.1.0 for this was lost in the rewrite |
+| Add for a box on the list, with another certificate (`https://` or a `/` at the end) | replace it; **refuse** | "<box> is on the list with another certificate. Remove the box first to trust this certificate." | The same as above |
+| Input before the box accepts the sign-in | send it; **drop it** | Nothing goes to the box before AuthOk, apart from the sign-in and the answers to its pings | The box ended the stream when input came first |
+| The app in the background | keep the stream; **release control and stop the stream** | `onStop` releases control and closes the stream; `onStart` opens it again | Control must not stay with a phone in a pocket |
+| Recents | a picture of the app; **no picture of the viewer or the sign-in** | `setRecentsScreenshotEnabled(false)` there | The remote screen and the password field do not go into Recents |
+| The phone keyboard's dictionary | learn what is typed; **no learning** | `IME_FLAG_NO_PERSONALIZED_LEARNING` on the field that types to the box | Passwords typed to the remote computer do not go into the keyboard's suggestions |
+| A pairing link from another app or a web page | the same sheet; **a warning** | "This code comes from another app. Pair only if your box's admin page shows this code now." | A link can come from anyone |
+| Wi-Fi with a sign-in page (a hotel) | use it for the boxes; **use mobile data** | The app does not bind to a Wi-Fi that Android marks as a captive portal | The tunnel needs the internet |
+| The log | names and addresses; **no identifiers** | The user name, the box's name and its address are not in logcat at Info and Warn level | Other apps with log access, and fault reports, do not get them |
+| A pairing link with a very long host | take it; **refuse** | More than 253 characters is refused | A link from anyone must not grow without a limit |
+| A failure in the scanner or in a picture | the app stops; **the frame is skipped** | The reader catches each error | A bad picture must not close the app |
+
+Tests: `ViewerModelTest`, `UpdateModelTest`, `TrustRefusedTest`, `WifiRouteTest`, and in the engine `a_pairing_link_never_re_pins_a_box_this_phone_trusts`, `add_never_re_pins_a_saved_box`, `nothing_goes_to_the_box_before_auth_ok`, `the_log_names_no_account`, `the_pairing_log_names_no_box`, `the_log_names_no_address` and `a_pairing_link_with_a_too_long_host_is_refused`. Each failed first, apart from the taps and pull to refresh, which are guards for behaviour that still worked. On the Android 13 emulator: a double tap, the bar, its timer and Exit full screen; the Keyboard button opened the phone keyboard with the no-learning flag (`imeOptions=0x3000004`); Home stopped the stream, and the app opened it again.

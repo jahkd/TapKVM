@@ -12,7 +12,7 @@ fn link(host: &str, code: &str, fp: &str) -> String {
 /// The link the admin page writes, and the ways people and phones hand it over.
 #[test]
 fn a_pairing_link_is_read() {
-    let want = PairLink { host: "tapkvm.lan:443".into(), code: "123456".into(), fp: FP.into() };
+    let want = PairLink { host: "tapkvm.lan:443".into(), code: "123456".into(), fp: FP.into(), tunnel: None };
     for text in [
         link("tapkvm.lan", "123456", FP),
         format!("  {}\n", link("tapkvm.lan", "123456", FP)),
@@ -90,7 +90,7 @@ fn pair_box() -> Server {
 #[test]
 fn pairing_gets_a_token_from_the_pinned_box() {
     let s = pair_box();
-    let l = PairLink { host: s.addr.clone(), code: "123456".into(), fp: s.fingerprint.clone() };
+    let l = PairLink { host: s.addr.clone(), code: "123456".into(), fp: s.fingerprint.clone(), tunnel: None };
     assert_eq!(pair(&l, "Pixel 8"), Ok(Paired { name: "Rack Pi".into(), token: "pair-token".into(), role: "viewer".into(), tunnel: None }));
     let reqs = s.requests();
     let b = reqs.iter().find(|r| r.is("POST", "/api/pair")).unwrap().json();
@@ -102,7 +102,7 @@ fn pairing_gets_a_token_from_the_pinned_box() {
 fn a_refused_pairing_says_why() {
     let s = pair_box();
     for (code, says) in [("999999", "wrong, used or expired"), ("222222", "authenticator"), ("333333", "Too many tries")] {
-        let l = PairLink { host: s.addr.clone(), code: code.into(), fp: s.fingerprint.clone() };
+        let l = PairLink { host: s.addr.clone(), code: code.into(), fp: s.fingerprint.clone(), tunnel: None };
         let e = pair(&l, "Pixel 8").unwrap_err();
         assert!(e.contains(says), "{code}: {e}");
     }
@@ -112,7 +112,7 @@ fn a_refused_pairing_says_why() {
 #[test]
 fn the_code_goes_only_to_the_box_in_the_qr_code() {
     let s = pair_box();
-    let l = PairLink { host: s.addr.clone(), code: "123456".into(), fp: FP.into() };
+    let l = PairLink { host: s.addr.clone(), code: "123456".into(), fp: FP.into(), tunnel: None };
     let e = pair(&l, "Pixel 8").unwrap_err();
     assert!(e.contains("certificate"), "{e}");
     assert!(s.log().is_empty(), "nothing was sent: {:?}", s.log());
@@ -129,7 +129,79 @@ fn pairing_keeps_the_boxs_tunnel() {
             }
             Reply::json(200, serde_json::json!({"token": "pair-token", "role": "viewer"}))
         });
-        let l = PairLink { host: s.addr.clone(), code: "123456".into(), fp: s.fingerprint.clone() };
+        let l = PairLink { host: s.addr.clone(), code: "123456".into(), fp: s.fingerprint.clone(), tunnel: None };
         assert_eq!(pair(&l, "Pixel 8").unwrap().tunnel.as_deref(), kept, "{said:?}");
     }
+}
+
+/// A link from a box with remote access names its tunnel; only a plain hostname is taken (D176).
+#[test]
+fn a_pairing_link_reads_the_tunnel() {
+    let t = parse(&format!("{}&tunnel=kvm.example.com", link("tapkvm.lan", "123456", FP))).unwrap();
+    assert_eq!(t.tunnel.as_deref(), Some("kvm.example.com"));
+    for bad in ["http://10.0.0.1:8080/x", "", "not a host"] {
+        let t = parse(&format!("{}&tunnel={bad}", link("tapkvm.lan", "123456", FP))).unwrap();
+        assert_eq!(t.tunnel, None, "{bad:?}");
+    }
+}
+
+/// Away from the box's network the code goes through the tunnel, inside the box's own
+/// TLS, pinned to the certificate in the link (D176).
+#[test]
+fn pairing_goes_through_the_tunnel_when_the_box_is_not_on_this_network() {
+    let s = pair_box();
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let url = rt.block_on(crate::live::tests::relay_to(s.addr.clone()));
+    let gone = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().to_string();
+    let (pinned, _) = tls::client_config(Some(&s.fingerprint));
+    tapkvm_reach::route::register_local_tunnel(&gone, &url, pinned);
+    let l = PairLink { host: gone, code: "123456".into(), fp: s.fingerprint.clone(), tunnel: Some("kvm.example.com".into()) };
+    let p = pair(&l, "Pixel 8").unwrap();
+    assert_eq!((p.token.as_str(), p.tunnel.as_deref()), ("pair-token", Some("kvm.example.com")));
+    assert!(s.requests().iter().any(|r| r.is("POST", "/api/pair")));
+}
+
+/// Whatever answers at the tunnel, the code goes only to the certificate in the link:
+/// Cloudflare, or anyone in its place, gets nothing (D176).
+#[test]
+fn the_code_never_goes_through_the_tunnel_to_another_certificate() {
+    let s = pair_box();
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let url = rt.block_on(crate::live::tests::relay_to(s.addr.clone()));
+    let gone = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().to_string();
+    let (pinned, _) = tls::client_config(Some(FP));
+    tapkvm_reach::route::register_local_tunnel(&gone, &url, pinned);
+    let l = PairLink { host: gone, code: "123456".into(), fp: FP.into(), tunnel: Some("kvm.example.com".into()) };
+    let e = pair(&l, "Pixel 8").unwrap_err();
+    assert!(e.contains("certificate") || e.contains("reach"), "{e}");
+    assert!(s.log().is_empty(), "nothing was sent: {:?}", s.log());
+}
+
+/// A host name has at most 253 characters (RFC 1035), and a port can follow.
+/// A longer one is refused, not sent to the resolver.
+#[test]
+fn a_pairing_link_with_a_too_long_host_is_refused() {
+    let long = |n: usize| ["a".repeat(63), "b".repeat(63), "c".repeat(63), "d".repeat(63)].join(".")[..n].to_string();
+    assert_eq!(parse(&link(&long(253), "123456", FP)).unwrap().host, format!("{}:443", long(253)));
+    assert_eq!(parse(&link(&format!("{}:8443", long(253)), "123456", FP)).unwrap().host, format!("{}:8443", long(253)));
+    for host in [long(254), format!("{}:8443", long(254)), "x".repeat(5000)] {
+        let e = parse(&link(&host, "123456", FP)).unwrap_err();
+        assert!(e.contains("too long"), "{}: {e}", host.len());
+    }
+}
+
+/// The log has no box name: logcat can be read by other tools on the phone.
+#[test]
+fn the_pairing_log_names_no_box() {
+    let lines = crate::live::tests::logs();
+    let s = Server::start(|r| {
+        if r.is("GET", "/api/info") {
+            return Reply::json(200, serde_json::json!({"name": "log-box-k3"}));
+        }
+        Reply::json(200, serde_json::json!({"token": "pair-token", "role": "viewer"}))
+    });
+    let l = PairLink { host: s.addr.clone(), code: "123456".into(), fp: s.fingerprint.clone(), tunnel: None };
+    assert_eq!(pair(&l, "Pixel 8").unwrap().name, "log-box-k3");
+    let lines = lines.lock().unwrap().clone();
+    assert!(!lines.iter().any(|l| l.contains("log-box-k3")), "{lines:?}");
 }

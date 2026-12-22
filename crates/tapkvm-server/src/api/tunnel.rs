@@ -41,7 +41,11 @@ pub(crate) async fn tunnel_set(
     let ip = ip_of(&addr);
     if !b.enabled {
         let r = netd(&app, NetdRequest::Tunnel { action: "off".into(), token: None }).await;
-        app.db.set_setting(KEY_ENABLED, "0")?;
+        // Off only when the helper stopped the tunnel (D175): otherwise it still
+        // runs, and the page must keep showing it as on.
+        if r.is_ok() {
+            app.db.set_setting(KEY_ENABLED, "0")?;
+        }
         audit(
             &app,
             &a.username,

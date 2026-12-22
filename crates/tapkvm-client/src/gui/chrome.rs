@@ -17,6 +17,8 @@ pub(super) struct View {
     pub connection: String,
     pub kvm: KvmView,
     pub encrypted: Option<bool>,
+    /// Through the box's tunnel (D159).
+    pub tunnel: bool,
     pub video: Option<VideoConfig>,
     pub audio: Option<AudioState>,
     pub fps: f32,
@@ -26,6 +28,9 @@ pub(super) struct View {
     pub level: Option<u8>,
     pub auto_quality: bool,
 }
+
+/// Why the admin page is not offered while connected through the tunnel.
+pub(super) const ADMIN_PAGE_LOCAL_ONLY: &str = "The admin page opens on the box's own network only.";
 
 /// A menu entry with its shortcut beside it; `true` when chosen.
 /// Asked before quitting while controlling the source (Preferences: "Ask
@@ -81,6 +86,7 @@ impl TapKvmApp {
             connection: s.connection.clone(),
             kvm: s.kvm.clone().unwrap_or_default(),
             encrypted: s.conn.encrypted,
+            tunnel: s.conn.tunnel,
             video: s.video.clone(),
             audio: s.audio,
             fps: s.fps,
@@ -140,10 +146,11 @@ impl TapKvmApp {
     }
 
     /// Save a box's internet address as typed (D159); `false` when it is not a host name.
-    /// Empty keeps the saved one (it is never shown, so it cannot be edited in place).
-    pub(super) fn save_tunnel(&mut self, address: &str, typed: &str) -> bool {
+    /// Empty keeps the saved one (it is never shown, so it cannot be edited in
+    /// place), unless `remove` (the Remove button) asks to take it away.
+    pub(super) fn save_tunnel(&mut self, address: &str, typed: &str, remove: bool) -> bool {
         let Ok(t) = tapkvm_reach::tunnel_host(typed) else { return false };
-        if t.is_none() {
+        if t.is_none() && !remove {
             return true;
         }
         let hp = crate::config::normalize_address(address);
@@ -314,15 +321,15 @@ impl TapKvmApp {
             Action::Shortcuts => self.dialog = Some(Dialog::Shortcuts),
             Action::About => self.dialog = Some(Dialog::About),
             Action::AdminPage => {
-                if let Some(c) = &self.current {
+                // Through the tunnel the box's own address does not answer: the
+                // page would never load (1.1.7 audit).
+                if self.shared.lock().unwrap().conn.tunnel {
+                    self.notify(ADMIN_PAGE_LOCAL_ONLY.into());
+                } else if let Some(c) = &self.current {
                     ctx.open_url(egui::OpenUrl::new_tab(format!("https://{}/", c.host_port())));
                 }
             }
-            Action::CheckUpdate => {
-                self.update_checked = false;
-                self.update_asked = true;
-                self.check_update_once(ctx);
-            }
+            Action::CheckUpdate => self.start_check(crate::auto_update::Trigger::Asked, ctx),
             Action::InstallUpdate => self.install_update(ctx),
         }
     }
@@ -597,13 +604,19 @@ impl TapKvmApp {
                 if item(ui, true, "Keyboard shortcuts", &Action::Shortcuts) {
                     act = Some(Action::Shortcuts);
                 }
-                if item(ui, v.on_player, "Open the box's admin page", &Action::AdminPage) {
+                if item(ui, v.on_player && !v.tunnel, "Open the box's admin page", &Action::AdminPage) {
                     act = Some(Action::AdminPage);
                 }
-                if item(ui, v.connected, "Check for a newer version", &Action::CheckUpdate) {
+                if v.on_player && v.tunnel {
+                    ui.weak(ADMIN_PAGE_LOCAL_ONLY);
+                }
+                let can_check = v.connected || crate::github_update::repo_for(&self.cfg.app).is_some();
+                if item(ui, can_check && !self.installing, "Check for a newer version", &Action::CheckUpdate) {
                     act = Some(Action::CheckUpdate);
                 }
-                if self.update_offer.is_some() && item(ui, !self.installing, "Install update", &Action::InstallUpdate) {
+                if (self.update_offer.is_some() || self.update_ready.is_some())
+                    && item(ui, !self.installing, "Install update", &Action::InstallUpdate)
+                {
                     act = Some(Action::InstallUpdate);
                 }
                 ui.separator();
@@ -709,11 +722,8 @@ impl TapKvmApp {
                         act = Some(Action::Mute);
                     }
                 }
-                if let Some(n) = self.update_notice.clone() {
-                    if ui.small_button("✕").on_hover_text("Dismiss").clicked() {
-                        self.update_notice = None;
-                    }
-                    ui.colored_label(egui::Color32::LIGHT_BLUE, n);
+                if let Some(a) = self.update_notice_ui(ui) {
+                    act = Some(a);
                 }
             });
         });
@@ -777,7 +787,35 @@ impl TapKvmApp {
     }
 
     /// The first screen: saved servers, servers found on the network, add by address.
+    /// The update notice with its action (right to left, as in the toolbar):
+    /// Restart now for a version installed, Last step for a package (D170).
+    pub(super) fn update_notice_ui(&mut self, ui: &mut egui::Ui) -> Option<Action> {
+        let n = self.update_notice.clone()?;
+        let mut act = None;
+        if ui.small_button("✕").on_hover_text("Dismiss").clicked() {
+            self.update_notice = None;
+        }
+        let label = match &self.update_ready {
+            Some(crate::update::Outcome::Restart { .. }) => Some("Restart now"),
+            Some(crate::update::Outcome::Package { .. }) => Some("Last step"),
+            _ => None,
+        };
+        if let Some(l) = label
+            && ui.small_button(l).clicked()
+        {
+            act = Some(Action::InstallUpdate);
+        }
+        ui.colored_label(egui::Color32::LIGHT_BLUE, n);
+        act
+    }
+
     pub(super) fn servers_ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        if self.update_notice.is_some() {
+            let act = ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| self.update_notice_ui(ui)).inner;
+            if let Some(a) = act {
+                self.perform(a, ctx);
+            }
+        }
         egui::ScrollArea::vertical().show(ui, |ui| {
             ui.label(egui::RichText::new("Your servers").strong());
             let servers = self.cfg.servers.clone();
@@ -858,10 +896,10 @@ impl TapKvmApp {
             ui.add_space(10.0);
             ui.label(egui::RichText::new("Add by address").strong());
             ui.horizontal(|ui| {
-                let r = ui.add(egui::TextEdit::singleline(&mut self.address).hint_text("tapkvm.local, 192.168.1.20 or host:port").desired_width(320.0));
+                let r = ui.add(egui::TextEdit::singleline(&mut self.address).hint_text("tapkvm.local, 192.168.1.20, host:port or a pairing link").desired_width(320.0));
                 let go = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 if (ui.add_enabled(!self.busy && !self.address.trim().is_empty(), egui::Button::new("Add…")).clicked() || go) && !self.address.trim().is_empty() && !self.busy {
-                    self.probe(self.address.trim().to_string(), ctx);
+                    self.add_by_address(self.address.clone(), ctx);
                 }
             });
         });

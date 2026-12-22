@@ -861,6 +861,15 @@ function permAllows(perms, spec) {
 }
 
 /**
+ * Is a control shown? Only when the page's state shows it (`stateShown`) and
+ * the user holds its permission (`perm`, "a|b"; none: no permission needed).
+ * markPerms uses it, so it never shows a control the state hides (D175).
+ */
+function visible(perm, stateShown, perms) {
+  return !!stateShown && (!perm || permAllows(perms, perm));
+}
+
+/**
  * One pending follow-up per poll (P-A5, P-B10, P-C7). `schedule(start)`
  * calls `start(done)` only when nothing is pending and keeps what it returns
  * (the timer); the follow-up calls `done()` when it runs. `cancel(stop)`
@@ -1210,4 +1219,14 @@ function noticeView(n, now) {
 function taskButton(n, label) {
   if (!n.step) return `${label}: working…`;
   return typeof n.progress === "number" ? `${n.step} (${n.progress}%)` : n.step;
+}
+
+// D176: the pairing link as text, for the desktop client (paste it in Add by
+// address). It carries the tunnel's name while remote access is on. Escaped;
+// the Copy button is bound in app.js (data-copy names the text's id).
+function pairingLinkHtml(uri) {
+  if (!uri) return "";
+  return `<p class="label">Pairing link (for the desktop client: paste it in Add by address)</p>
+    <div class="row"><code class="secret select-all break-all font-mono flex-1" id="pair-link">${esc(uri)}</code>
+    <button class="btn btn-sm" type="button" data-copy="pair-link">Copy</button></div>`;
 }

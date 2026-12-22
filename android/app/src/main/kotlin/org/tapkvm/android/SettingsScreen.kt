@@ -1,5 +1,11 @@
 package org.tapkvm.android
 
+import androidx.compose.ui.Alignment
+import androidx.compose.material3.Switch
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Button
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -74,6 +80,19 @@ fun SettingsScreen(m: AppModel, version: String) {
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            Heading("Updates")
+            ListItem(
+                supportingContent = { Text("Download and install new versions from GitHub. The release signature is checked.") },
+                trailingContent = { Switch(checked = m.autoUpdate, onCheckedChange = m::chooseAutoUpdate, modifier = Modifier.testTag("auto-update")) },
+            ) { Text("Install updates automatically") }
+            val busy = m.update == UpdateState.Checking || m.update is UpdateState.Downloading
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Button(onClick = { m.checkForUpdate(asked = true) }, enabled = !busy, modifier = Modifier.testTag("check-update")) { Text("Check for updates") }
+                if (busy) CircularProgressIndicator(Modifier.size(24.dp))
+            }
+            updateText(m.update)?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             Heading("About")
             ListItem(supportingContent = { Text("Version $version") }) { Text("TapKVM for Android") }
             ListItem(
@@ -95,4 +114,15 @@ fun SettingsScreen(m: AppModel, version: String) {
             }
         } }
     }
+}
+
+/** What the update is doing, in words, or null when nothing happened yet. */
+fun updateText(u: UpdateState): String? = when (u) {
+    UpdateState.Idle -> null
+    UpdateState.Checking -> "Checking GitHub…"
+    UpdateState.Current -> "TapKVM is up to date."
+    is UpdateState.Found -> "Version ${u.version} is available. Select Check for updates to install it."
+    is UpdateState.Downloading -> "Downloading version ${u.version}…"
+    is UpdateState.Installing -> "Installing version ${u.version}. TapKVM closes and a notification opens the new version."
+    is UpdateState.Failed -> u.reason
 }

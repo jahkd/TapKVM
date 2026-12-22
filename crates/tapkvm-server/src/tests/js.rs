@@ -1798,3 +1798,30 @@ fn the_bell_shows_tasks_and_alerts() {
     assert!(app.contains("followTask("), "the remote-access button follows its task");
     assert!(app.contains("\"/api/notices\""));
 }
+
+/// D175: a control the page's state hides stays hidden when permissions are
+/// marked again (the 2 s poll); a permission still hides a control the state shows.
+#[test]
+fn state_hidden_controls_stay_hidden_when_permissions_are_marked() {
+    let mut c = page();
+    assert_eq!(
+        js(
+            &mut c,
+            r#"[visible("security.manage", false, ["security.manage"]), visible("security.manage", true, ["security.manage"]),
+                visible("security.manage", true, []), visible("a|b", true, ["b"]), visible(undefined, true, []), visible("", false, [])]"#
+        ),
+        "[false,true,false,true,true,false]"
+    );
+}
+
+/// D176: the pairing card shows the pairing link as text (escaped) with a Copy button.
+#[test]
+fn the_pairing_link_is_shown_escaped_with_a_copy_button() {
+    let mut c = page();
+    let h = js(&mut c, r#"pairingLinkHtml("tapkvm://pair?host=kvm.lan&code=123456&fp=ab&tunnel=kvm.example.com")"#);
+    assert!(h.contains("tapkvm://pair?host=kvm.lan&amp;code=123456&amp;fp=ab&amp;tunnel=kvm.example.com"), "{h}");
+    assert!(h.contains(r#"data-copy=\"pair-link\""#) && h.contains(r#"id=\"pair-link\""#), "{h}");
+    assert!(h.contains("Add by address"), "{h}");
+    assert!(!js(&mut c, r#"pairingLinkHtml("<img src=x onerror=a()>")"#).contains("<img"));
+    assert_eq!(js(&mut c, "pairingLinkHtml(undefined)"), r#""""#);
+}

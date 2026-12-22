@@ -12,6 +12,8 @@ publish = false
 # (`cargo test -p tapkvm-android`); only the logger, JNI and the window drawing
 # are Android-only. The app around it: android/app (Kotlin). The APK:
 # scripts/build-android.sh.
+build = "build.rs"
+
 [lib]
 crate-type = ["cdylib"]
 path = "src/lib.rs"
@@ -30,8 +32,11 @@ reqwest = { version = "0.13.5", default-features = false, features = ["json", "r
 rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 serde_json = "1.0.157"
 sha2 = "0.11.3"
+tapkvm-pkg = { version = "1.1.6", path = "../crates/tapkvm-pkg" }
 tapkvm-proto = { version = "1.1.6", path = "../crates/tapkvm-proto" }
 tapkvm-reach = { version = "1.1.6", path = "../crates/tapkvm-reach" }
+# github.com for the app's own update (update.rs), Mozilla's roots as the tunnel's.
+webpki-roots = "1.0.12"
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "net", "time", "sync", "macros", "io-util"] }
 tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["connect", "__rustls-tls"] }
 

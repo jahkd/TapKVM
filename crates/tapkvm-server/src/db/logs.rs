@@ -72,7 +72,15 @@ impl Db {
     }
 
     /// Append to the hash-chained audit trail (D33).
+    /// An entry made through the tunnel says so in its target (D175).
     pub fn audit(&self, actor: &str, ip: &str, action: &str, target: &str, result: &str) -> Result<()> {
+        let marked;
+        let target = if crate::tunnel::tunnelled() {
+            marked = format!("{target}{}", crate::tunnel::AUDIT_MARK);
+            marked.as_str()
+        } else {
+            target
+        };
         {
             let c = self.c();
             let prev: String = c

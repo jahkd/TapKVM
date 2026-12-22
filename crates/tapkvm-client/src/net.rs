@@ -77,13 +77,23 @@ pub async fn info(address: &str, fp: Option<&str>) -> anyhow::Result<ServerInfo>
 
 /// Where to reach `server` now (D159): its own address, or the local end of its
 /// tunnel when it has one and does not answer on its own address within 2 s. A box
-/// without a pinned certificate is never reached through a tunnel.
+/// without a pinned certificate is never reached through a tunnel. A tunnel that
+/// presents another certificate is returned too, for the warning (D41).
 pub async fn reach(server: &ServerEntry) -> (String, Way) {
     let hp = server.host_port();
     let (cfg, _) = tls::client_config(Some(&server.fingerprint));
     let tunnel = server.tunnel.as_deref().filter(|_| !tls::normalize_fp(&server.fingerprint).is_empty());
     tapkvm_reach::route::register(&hp, tunnel, cfg);
-    tapkvm_reach::route::address(&hp).await
+    let (addr, way) = tapkvm_reach::route::address(&hp).await;
+    // The tunnel leads to the box's address but another certificate: connect
+    // there, so the pin refuses it and the warning of D41 shows what it
+    // presented (1.1.7 audit; before, the private address was tried for ever).
+    if way == Way::Private
+        && let Some(at) = tapkvm_reach::route::tunnel_mismatch(&hp)
+    {
+        return (at, Way::Tunnel);
+    }
+    (addr, way)
 }
 
 /// The error a session ends with when its box answers on its own address again.
@@ -118,6 +128,46 @@ pub async fn pair(address: &str, fp: &str, code: &str, device: DeviceInfo) -> an
         return Err(api_error(r).await);
     }
     Ok(r.json().await?)
+}
+
+/// Pair with a box from its pairing link (D176), as the Android app does: the
+/// own address of the box first, its tunnel when that does not answer, with the
+/// certificate of the link pinned both ways. The code goes only to that
+/// certificate: Cloudflare carries ciphertext and cannot read or take it. The
+/// box is saved with its tunnel: the one `/api/info` reports, else the link's.
+#[allow(dead_code)] // the window only; not the test client
+pub async fn pair_link(host: &str, fp: &str, tunnel: Option<&str>, code: &str, device: DeviceInfo) -> anyhow::Result<ServerEntry> {
+    let fp = tls::normalize_fp(fp);
+    anyhow::ensure!(fp.len() == 64, "The pairing link has no valid certificate fingerprint.");
+    let way = ServerEntry { address: host.to_string(), fingerprint: fp.clone(), tunnel: tunnel.map(str::to_string), ..Default::default() };
+    let (at, _) = reach(&way).await;
+    let (c, seen) = http_client(Some(&fp))?;
+    let refused = |e: reqwest::Error| match seen.lock().unwrap().clone() {
+        Some(other) if other != fp => anyhow::anyhow!(
+            "The certificate of the box is not the one in the pairing link ({}): the code was not sent.",
+            tls::pretty(&other)
+        ),
+        _ => anyhow::anyhow!("Could not reach {host}: {e}"),
+    };
+    let r = c.get(format!("https://{at}/api/info")).send().await.map_err(refused)?;
+    let v: serde_json::Value = if r.status().is_success() { r.json().await.unwrap_or_default() } else { Default::default() };
+    let body = PairRequest { code: code.into(), device };
+    let r = c.post(format!("https://{at}/api/pair")).json(&body).send().await.map_err(refused)?;
+    if !r.status().is_success() {
+        return Err(api_error(r).await);
+    }
+    let l: LoginResponse = r.json().await?;
+    let reported = v["tunnel"].as_str().filter(|t| tapkvm_reach::tunnel_url(t).is_some()).map(str::to_string);
+    Ok(ServerEntry {
+        name: v["name"].as_str().filter(|n| !n.is_empty()).unwrap_or(host).to_string(),
+        address: host.to_string(),
+        fingerprint: fp,
+        username: l.user,
+        token: l.token,
+        device_id: l.device_id,
+        profile: Default::default(),
+        tunnel: reported.or_else(|| tunnel.map(str::to_string)),
+    })
 }
 
 /// What the stream task reports to the UI / player.
@@ -182,6 +232,8 @@ pub async fn run_stream(
     let mut attempt = 0u32;
     let mut server = server;
     let mut learned = false;
+    // The unencrypted link said no (sign-in refused, kicked): believed only over TLS.
+    let mut no_plain = false;
     loop {
         if *stop.borrow() {
             return;
@@ -190,14 +242,14 @@ pub async fn run_stream(
         let _ = tx.send(StreamEvent::Connecting { attempt });
         let started = Instant::now();
         let presented = std::sync::Arc::new(std::sync::Mutex::new(None));
-        let reason = match session(&mut server, &mut learned, &tx, &mut outgoing, &mut stop, &presented).await {
+        let reason = match session(&mut server, &mut learned, &mut no_plain, &tx, &mut outgoing, &mut stop, &presented).await {
             Ok(None) => return, // stopped
             Ok(Some(fatal)) => {
                 let _ = tx.send(StreamEvent::Fatal(fatal));
                 return;
             }
-            Err(e) if e.to_string() == MOVED_BACK => {
-                // Straight back on the box's own address, no wait.
+            Err(e) if e.to_string() == MOVED_BACK || e.to_string() == PLAIN_REFUSED => {
+                // Straight back on the box's own address, or over TLS, no wait.
                 attempt = 0;
                 continue;
             }
@@ -259,10 +311,16 @@ async fn plain_offer(server: &ServerEntry) -> Option<(String, String)> {
     Some((format!("ws://{}:{port}/api/stream", host_of(&server.host_port())), token))
 }
 
+/// The error a session ends with when the unencrypted link refuses or kicks:
+/// anyone on the network can say that there, so the next try is over TLS.
+const PLAIN_REFUSED: &str = "the unencrypted link refused the connection: trying the encrypted one";
+
 /// One connection. `Ok(None)` = stopped by us, `Ok(Some(msg))` = fatal, `Err` = retry.
+#[allow(clippy::too_many_arguments)]
 async fn session(
     server: &mut ServerEntry,
     learned: &mut bool,
+    no_plain: &mut bool,
     tx: &mpsc::UnboundedSender<StreamEvent>,
     outgoing: &mut mpsc::UnboundedReceiver<Control>,
     stop: &mut watch::Receiver<bool>,
@@ -297,6 +355,7 @@ async fn session(
     // Never through the tunnel: that is the internet.
     if server.profile.allow_unencrypted_video
         && !tunnel
+        && !*no_plain
         && let Some((url, tok)) = plain_offer(server).await
     {
         let fut = tokio_tungstenite::connect_async_with_config(url, Some(ws_cfg), true);
@@ -356,6 +415,12 @@ async fn session(
                                     encrypted: !plain,
                                     tunnel,
                                 });
+                            }
+                            // On the unencrypted link (D62) anyone on the network can
+                            // send these: never fatal there (1.1.7 audit).
+                            Control::AuthError { .. } | Control::Kicked { .. } if plain => {
+                                *no_plain = true;
+                                anyhow::bail!(PLAIN_REFUSED);
                             }
                             Control::AuthError { reason } => return Ok(Some(format!("sign-in rejected: {reason} (sign in again)"))),
                             Control::Kicked { reason } if reason.contains("full") => anyhow::bail!("{reason}"),
@@ -1038,5 +1103,149 @@ mod server_tests {
         assert_eq!(tapkvm_reach::route::current(&gone), Some(tapkvm_reach::route::Way::Private));
         r.stop.send(true).unwrap();
         r.finished().await;
+    }
+
+    /// 1.1.7 audit: on the unencrypted link (D62) anyone on the network can pose
+    /// as the box, so its refusal or kick is not believed: the stream tries again
+    /// over TLS, where the box's own answer counts.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_refusal_on_the_unencrypted_link_is_tried_again_over_tls() {
+        for lie in [Control::AuthError { reason: "device revoked".into() }, Control::Kicked { reason: "removed by admin".into() }] {
+            let plain = Server::start_plain(move |r| {
+                let lie = lie.clone();
+                if !r.is("GET", "/api/stream") {
+                    return Reply::Drop;
+                }
+                Reply::ws(move |ws| {
+                    fake::send(ws, &Control::Hello { protocol: 1, server_name: "box".into(), server_version: "1".into() });
+                    fake::recv(ws);
+                    fake::send(ws, &lie);
+                    fake::until_closed(ws);
+                })
+            });
+            let port = plain.port;
+            let s = Server::start(move |r| {
+                if r.is("POST", "/api/stream/plain-token") {
+                    Reply::json(200, serde_json::json!({"token": "one-time", "port": port}))
+                } else if r.is("GET", "/api/stream") {
+                    Reply::ws(|ws| {
+                        fake::greet(ws, "1");
+                        fake::until_closed(ws);
+                    })
+                } else {
+                    Reply::json(404, serde_json::json!({}))
+                }
+            });
+            let mut e = entry(&s);
+            e.profile.allow_unencrypted_video = true;
+            let mut r = run(e);
+            let c = r
+                .until("connected over TLS", |e| matches!(e, StreamEvent::Connected { encrypted: true, .. } | StreamEvent::Fatal(_)))
+                .await;
+            assert!(matches!(c, StreamEvent::Connected { encrypted: true, .. }), "{c:?}");
+            r.stop.send(true).unwrap();
+            r.finished().await;
+        }
+    }
+
+    /// 1.1.7 audit: a tunnel that leads to another certificate was taken as "no
+    /// answer", and the stream tried the private address for ever. It is now the
+    /// changed-certificate warning (D41), with the certificate presented.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn through_the_tunnel_a_changed_certificate_is_said() {
+        let other = Cert::new();
+        let presented = other.fingerprint();
+        let s = Server::start_with(other, |_| Reply::json(404, serde_json::json!({})));
+        let (gone, _back) = gated_tcp(s.addr.clone()).await;
+        let pinned = Cert::shared().fingerprint();
+        let mut e = entry(&s);
+        e.address = gone.clone();
+        e.fingerprint = pinned.clone();
+        let (cfg, _) = tls::client_config(Some(&pinned));
+        tapkvm_reach::route::register_local_tunnel(&gone, &relay_to(s.addr.clone()).await, cfg);
+        let mut r = run(e);
+        let c = r
+            .until("certificate", |e| {
+                matches!(e, StreamEvent::CertificateChanged { .. } | StreamEvent::Disconnected { .. } | StreamEvent::Fatal(_))
+            })
+            .await;
+        assert!(matches!(&c, StreamEvent::CertificateChanged { pinned: p, presented: n } if *p == pinned && *n == presented), "{c:?}");
+        r.finished().await;
+        assert!(s.log().is_empty(), "nothing was sent to the impostor");
+    }
+
+    /// A box that pairs with code 654321 and reports no tunnel of its own.
+    fn pairing_box(cert: Cert) -> Server {
+        Server::start_with(cert, |r| {
+            if r.is("GET", "/api/info") {
+                return Reply::json(200, serde_json::json!({ "name": "Rack Pi" }));
+            }
+            if r.is("POST", "/api/pair") && r.json()["code"] == "654321" {
+                return Reply::json(
+                    200,
+                    serde_json::json!({"token": "pair-token", "user": "tv", "role": "viewer", "device_id": 4, "expires": 0}),
+                );
+            }
+            Reply::json(401, serde_json::json!({"error": "wrong code"}))
+        })
+    }
+
+    /// A pairing link with a tunnel, away from the network of the box (D176): the
+    /// private address does not answer, so the code goes through the tunnel, to the
+    /// certificate of the link. The box is saved with the tunnel of the link.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_pairing_link_pairs_through_the_tunnel() {
+        let s = pairing_box(Cert::shared());
+        let (gone, _back) = gated_tcp(s.addr.clone()).await;
+        let (pinned, _) = tls::client_config(Some(&s.fingerprint));
+        tapkvm_reach::route::register_local_tunnel(&gone, &relay_to(s.addr.clone()).await, pinned);
+        let e = pair_link(&gone, &s.fingerprint, Some("kvm.example.com"), "654321", device_info("desk")).await.unwrap();
+        assert_eq!(
+            (e.name.as_str(), e.address.as_str(), e.fingerprint.as_str(), e.token.as_str(), e.username.as_str()),
+            ("Rack Pi", gone.as_str(), s.fingerprint.as_str(), "pair-token", "tv")
+        );
+        assert_eq!((e.device_id, e.tunnel.as_deref()), (Some(4), Some("kvm.example.com")), "the tunnel of the link is kept");
+        assert_eq!(tapkvm_reach::route::current(&gone), Some(Way::Tunnel));
+        assert_eq!(s.log(), ["GET /api/info", "POST /api/pair"]);
+        // A wrong code: the answer of the box.
+        let err = pair_link(&gone, &s.fingerprint, Some("kvm.example.com"), "000000", device_info("desk")).await.unwrap_err();
+        assert_eq!(err.to_string(), "wrong code");
+    }
+
+    /// On the network of the box the link pairs directly; a tunnel the box reports
+    /// replaces the one of the link.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_pairing_link_pairs_on_the_own_network_first() {
+        let s = Server::start(|r| {
+            if r.is("GET", "/api/info") {
+                return Reply::json(200, serde_json::json!({ "name": "Rack Pi", "tunnel": "new.example.com" }));
+            }
+            Reply::json(200, serde_json::json!({"token": "pair-token", "user": "tv", "role": "viewer", "device_id": 4, "expires": 0}))
+        });
+        let e = pair_link(&s.addr, &tls::pretty(&s.fingerprint), Some("old.example.com"), "654321", device_info("desk")).await.unwrap();
+        assert_eq!((e.fingerprint.as_str(), e.tunnel.as_deref()), (s.fingerprint.as_str(), Some("new.example.com")));
+        assert_eq!(tapkvm_reach::route::current(&s.addr), Some(Way::Private));
+    }
+
+    /// The code never goes to another certificate: not through the tunnel (where
+    /// Cloudflare or anyone in between could answer), not on the private address.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_pairing_code_is_never_sent_to_another_certificate() {
+        let other = Cert::new();
+        let presented = tls::pretty(&other.fingerprint());
+        let link_fp = Cert::shared().fingerprint();
+        // Through the tunnel.
+        let s = pairing_box(other.clone());
+        let (gone, _back) = gated_tcp(s.addr.clone()).await;
+        let (cfg, _) = tls::client_config(Some(&link_fp));
+        tapkvm_reach::route::register_local_tunnel(&gone, &relay_to(s.addr.clone()).await, cfg);
+        let e = pair_link(&gone, &link_fp, Some("kvm.example.com"), "654321", device_info("desk")).await.unwrap_err().to_string();
+        assert!(e.contains("not the one in the pairing link") && e.contains(&presented) && e.contains("not sent"), "{e}");
+        assert!(s.log().is_empty(), "nothing reached the impostor: {:?}", s.log());
+        // On the private address.
+        let s = pairing_box(other);
+        let e = pair_link(&s.addr, &link_fp, None, "654321", device_info("desk")).await.unwrap_err().to_string();
+        assert!(e.contains("not the one in the pairing link") && e.contains("not sent"), "{e}");
+        assert!(s.log().is_empty(), "{:?}", s.log());
     }
 }

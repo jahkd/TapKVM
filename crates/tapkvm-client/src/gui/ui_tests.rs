@@ -252,6 +252,8 @@ pub(super) fn every_dialog_draws_and_says_what_it_is_for() {
                 // 1.0.15: the client's own update source, as on the box.
                 "If the box has none, ask GitHub",
                 "GitHub repository",
+                // D170: on by default, and turned off here.
+                "Install updates automatically",
             ],
         ),
         (
@@ -318,7 +320,6 @@ pub(super) fn every_dialog_draws_and_says_what_it_is_for() {
         ),
         (Dialog::TypeText { text: "hello".into() }, vec!["Type text on the source", "5 of 4096 characters", "Type it"]),
         (Dialog::Message { title: "No newer version".into(), text: "newest".into() }, vec!["No newer version", "OK"]),
-        (Dialog::Restart { version: "99.0.0".into() }, vec!["Update installed", "Version 99.0.0 is installed", "Restart now", "Later"]),
     ];
     for (d, expect) in cases {
         a.dialog = Some(d);
@@ -743,6 +744,8 @@ fn the_box_fetching_a_build_is_said_so() {
 fn an_update_is_installed_from_the_window_and_restarts_it() {
     use crate::update::Outcome;
     let (mut a, _rx) = playing(true);
+    // Install updates automatically off: as before 1.1.7, a notice and Help → Install update.
+    a.cfg.app.install_updates = false;
     let info: crate::update::UpdateInfo = serde_json::from_value(serde_json::json!({
         "available": true, "version": "99.0.0", "size": 10, "sha256": "00".repeat(32), "url": "/api/client/download/x"}))
     .unwrap();
@@ -767,15 +770,15 @@ fn an_update_is_installed_from_the_window_and_restarts_it() {
         _ => panic!("no answer to the failed install"),
     }
     assert!(a.update_offer.is_some(), "a failed install keeps the offer");
+    // D170: installed after a click: the stream is closed and the new version started.
+    a.install_asked = true;
     a.results_tx.send(super::AsyncResult::Installed(Ok(Outcome::Restart { version: "99.0.0".into() }))).unwrap();
     a.poll_results();
     assert!(!a.installing);
-    match &a.dialog {
-        Some(Dialog::Restart { version }) => assert_eq!(version, "99.0.0"),
-        _ => panic!("no restart question"),
-    }
-    let (text, _) = draw(&mut a, &ctx, 3);
-    assert!(text.contains("Restart now") && text.contains("Later") && text.contains("99.0.0"), "{text}");
+    draw(&mut a, &ctx, 1);
+    assert!(a.relaunched, "the new version was started");
+    assert!(a.current.is_none() && a.out.is_none(), "the stream was closed first");
+    a.install_asked = true;
     a.results_tx.send(super::AsyncResult::Installed(Ok(Outcome::UsePackageManager { manager: "apt", version: "99.0.0".into() }))).unwrap();
     a.poll_results();
     match &a.dialog {
@@ -784,6 +787,8 @@ fn an_update_is_installed_from_the_window_and_restarts_it() {
         }
         _ => panic!("no package manager message"),
     }
+    a.install_asked = true;
+    a.update_done = None;
     a.results_tx
         .send(super::AsyncResult::Installed(Ok(Outcome::Package {
             path: "/home/u/Downloads/p.deb".into(),
@@ -841,6 +846,7 @@ fn recording_is_started_and_stopped_from_the_window() {
 #[test]
 fn a_newer_release_on_github_is_announced() {
     let (mut a, _rx) = playing(true);
+    a.cfg.app.install_updates = false;
     let offer = crate::github_update::Offer {
         version: "1.0.15".into(),
         repo: "o/tapkvm".into(),
@@ -851,4 +857,122 @@ fn a_newer_release_on_github_is_announced() {
     a.results_tx.send(super::AsyncResult::Github(Ok(Some(offer)))).unwrap();
     a.poll_results();
     assert_eq!(a.update_notice.as_deref(), Some("Update 1.0.15 available on GitHub (o/tapkvm): Help → Install update"));
+}
+
+fn github_offer(version: &str) -> crate::github_update::Offer {
+    crate::github_update::Offer {
+        version: version.into(),
+        repo: "o/tapkvm".into(),
+        tag: format!("v{version}"),
+        asset: format!("tapkvm-client-{version}-linux-x86_64.tar.gz"),
+        kind: crate::github_update::Kind::Program { entry: "x".into() },
+    }
+}
+
+/// D170: with Install updates automatically on (the default), an update found
+/// is installed with no click. The tests never reach GitHub, so this install
+/// fails: the notice says why, and Help → Install update stays.
+#[test]
+fn an_update_found_is_installed_by_itself() {
+    use crate::auto_update::InstallKind;
+    let (mut a, _rx) = playing(true);
+    let ctx = egui::Context::default();
+    assert!(a.cfg.app.install_updates, "on by default");
+    a.install_kind = Some(InstallKind::InPlace);
+    a.results_tx.send(super::AsyncResult::Github(Ok(Some(github_offer("99.0.0"))))).unwrap();
+    a.poll_results();
+    assert_eq!(a.install_wanted, Some(false), "installed in the background, not asked");
+    draw(&mut a, &ctx, 1);
+    assert!(a.installing, "the install started by itself");
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while a.installing && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        a.poll_results();
+    }
+    assert!(!a.installing);
+    assert!(a.dialog.is_none(), "a background install opens no dialog");
+    let n = a.update_notice.clone().unwrap_or_default();
+    assert!(n.starts_with("Update not installed: ") && n.contains("Help → Install update"), "{n}");
+    assert!(a.update_offer.is_some(), "Help → Install update can try again");
+    // A copy from a package gets no program from the box: said only.
+    let (mut a, _rx) = playing(true);
+    a.install_kind = Some(InstallKind::Package("apt"));
+    let info: crate::update::UpdateInfo = serde_json::from_value(serde_json::json!({
+        "available": true, "version": "99.0.0", "size": 10, "sha256": "00".repeat(32), "url": "/api/client/download/x"}))
+    .unwrap();
+    a.results_tx.send(super::AsyncResult::Update(Ok(Some(info)))).unwrap();
+    a.poll_results();
+    assert_eq!(a.install_wanted, None);
+    assert_eq!(a.update_notice.as_deref(), Some("Update 99.0.0 available: Help → Install update"));
+}
+
+/// D170: a background install never closes a stream: the notice offers
+/// Restart now, which closes the stream and starts the new version. The same
+/// version is not installed again in this run.
+#[test]
+fn a_background_install_waits_for_restart_now_while_a_stream_is_open() {
+    use crate::update::Outcome;
+    let (mut a, _rx) = playing(true);
+    let ctx = egui::Context::default();
+    a.install_kind = Some(crate::auto_update::InstallKind::InPlace);
+    a.results_tx.send(super::AsyncResult::Installed(Ok(Outcome::Restart { version: "99.0.0".into() }))).unwrap();
+    a.poll_results();
+    let (text, _) = draw(&mut a, &ctx, 2);
+    assert!(!a.relaunched, "the stream stays open");
+    assert!(a.current.is_some());
+    assert!(text.contains("Version 99.0.0 is installed. It runs from the next start.") && text.contains("Restart now"), "{text}");
+    // Found again by the next check: nothing is done twice.
+    a.results_tx.send(super::AsyncResult::Github(Ok(Some(github_offer("99.0.0"))))).unwrap();
+    a.poll_results();
+    assert_eq!(a.install_wanted, None, "not installed twice");
+    // Restart now (Help → Install update does the same).
+    a.perform_now(Action::InstallUpdate, &ctx);
+    assert!(a.relaunched && a.current.is_none(), "restarted, the stream closed first");
+}
+
+/// D170: with nothing going on in the window (no stream, no dialog, nothing
+/// typed), a background install starts the new version by itself.
+#[test]
+fn a_background_install_restarts_an_idle_window() {
+    use crate::update::Outcome;
+    let mut a = app();
+    let ctx = egui::Context::default();
+    a.results_tx.send(super::AsyncResult::Installed(Ok(Outcome::Restart { version: "99.0.0".into() }))).unwrap();
+    a.poll_results();
+    draw(&mut a, &ctx, 1);
+    assert!(a.relaunched);
+    // Something typed in the window: a notice instead.
+    let mut a = app();
+    a.address = "10.0.0.9".into();
+    a.results_tx.send(super::AsyncResult::Installed(Ok(Outcome::Restart { version: "99.0.0".into() }))).unwrap();
+    a.poll_results();
+    let (text, _) = draw(&mut a, &ctx, 2);
+    assert!(!a.relaunched);
+    assert!(text.contains("Restart now") && text.contains("99.0.0"), "{text}");
+}
+
+/// D170: a package or a Mac disk image is downloaded by itself; the notice
+/// says so, and Last step (or Help → Install update) shows the one step left.
+#[test]
+fn a_package_downloaded_by_itself_shows_the_last_step() {
+    use crate::update::Outcome;
+    let (mut a, _rx) = playing(true);
+    let ctx = egui::Context::default();
+    a.results_tx
+        .send(super::AsyncResult::Installed(Ok(Outcome::Package {
+            path: "/home/u/Downloads/p.deb".into(),
+            command: "sudo apt install /home/u/Downloads/p.deb".into(),
+            version: "99.0.0".into(),
+        })))
+        .unwrap();
+    a.poll_results();
+    assert!(a.dialog.is_none(), "no dialog in the background");
+    let (text, _) = draw(&mut a, &ctx, 2);
+    assert!(text.contains("Version 99.0.0 is downloaded") && text.contains("Last step"), "{text}");
+    a.perform_now(Action::InstallUpdate, &ctx);
+    match &a.dialog {
+        Some(Dialog::Message { text, .. }) => assert!(text.contains("sudo apt install /home/u/Downloads/p.deb"), "{text}"),
+        _ => panic!("no last step"),
+    }
+    assert!(!a.relaunched, "a package is never restarted by the client");
 }

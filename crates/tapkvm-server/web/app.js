@@ -131,6 +131,10 @@ async function rawApi(path, opts = {}) {
   const r = await fetch(path, o);
   let data = null;
   try { data = await r.json(); } catch { /* empty / non-JSON */ }
+  // A page load that finds the session ended shows the sign-in (the callers
+  // drop a 401 silently). Sign-in, elevation and the first session check
+  // handle their own 401.
+  if (r.status === 401 && o.method === "GET" && path !== "/api/session") showLogin();
   if (!r.ok) throw new ApiError((data && data.error) || `${r.status} ${r.statusText}`, r.status, data && data.code, data);
   return data;
 }
@@ -383,7 +387,8 @@ on("#btn-pw", "click", guard(async () => {
     <label class="label" for="dlg-old">Current password</label><input class="field w-full" id="dlg-old" name="old" type="password" autocomplete="current-password" required>
     <label class="label" for="dlg-new">New password (${esc(pr.label)})</label><input class="field w-full" id="dlg-new" name="new" type="password" autocomplete="new-password" minlength="${Number(pr.minlength)}" maxlength="${Number(pr.maxlength)}" required>
     <label class="label" for="dlg-new2">Repeat the new password</label><input class="field w-full" id="dlg-new2" name="new2" type="password" autocomplete="new-password" minlength="${Number(pr.minlength)}" maxlength="${Number(pr.maxlength)}" required data-no-value>
-    <label class="check mt-1"><input type="checkbox" data-show="dlg-old dlg-new dlg-new2"> Show the passwords</label>`, "Change", { check: (x) => (samePassword(x.new, $("#dlg-new2").value) ? null : { name: "new2", message: "The two passwords do not match" }) });
+    <label class="check mt-1"><input type="checkbox" data-show="dlg-old dlg-new dlg-new2"> Show the passwords</label>
+    <label class="check mt-1"><input type="checkbox" name="sign_out_apps"> Also sign out my apps (they must sign in again)</label>`, "Change", { check: (x) => (samePassword(x.new, $("#dlg-new2").value) ? null : { name: "new2", message: "The two passwords do not match" }) });
   await withRisk("/api/me/password", v, RISK);
   toast("Password changed");
 }));
@@ -403,8 +408,17 @@ const TAB_PERMS = {
 };
 const can = (p) => permAllows(state.perms, p);
 /** Hide the controls in `root` the signed-in user may not use (data-perm). */
+// A control can be hidden for two reasons: the permission (data-perm), and the
+// state of the page (data-state-hidden, set by showIf). Both are kept, so the
+// 2 s poll that marks permissions again never shows a control the state hides.
 function markPerms(root = document) {
-  for (const el of $$("[data-perm]", root)) el.classList.toggle("hidden", !can(el.dataset.perm));
+  for (const el of $$("[data-perm]", root)) el.classList.toggle("hidden", !visible(el.dataset.perm, el.dataset.stateHidden !== "1", state.perms));
+}
+/** Show `el` (a selector or element) when `shown` and its permission allow it. */
+function showIf(el, shown) {
+  const e = typeof el === "string" ? $(el) : el;
+  e.dataset.stateHidden = shown ? "" : "1";
+  e.classList.toggle("hidden", !visible(e.dataset.perm, shown, state.perms));
 }
 function applyPerms(perms, devBuild) {
   state.perms = perms;
@@ -782,8 +796,22 @@ function credentialsHtml(r) {
 }
 function pairingHtml(p) {
   return `<h3>Or pair with a code</h3><div class="row gap-5"><div class="qr">${p.qr_svg}</div><div><div class="pair-code">${esc(p.code)}</div>
-    <p class="muted">Valid until ${esc(new Date(p.expires * 1000).toLocaleTimeString())}. Single use.</p></div></div>`;
+    <p class="muted">Valid until ${esc(new Date(p.expires * 1000).toLocaleTimeString())}. Single use.</p></div></div>${pairingLinkHtml(p.uri)}`;
 }
+// A Copy button (data-copy="<id>") copies that element's text (D176). Where the
+// browser blocks the clipboard, the text is selected for Ctrl+C.
+document.addEventListener("click", async (e) => {
+  const b = e.target.closest?.("[data-copy]");
+  if (!b) return;
+  const el = document.getElementById(b.dataset.copy);
+  if (!el) return;
+  try { await navigator.clipboard.writeText(el.textContent); toast("Copied"); }
+  catch {
+    const r = document.createRange(); r.selectNodeContents(el);
+    const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r);
+    toast("Copy is blocked here: the link is selected. Press Ctrl+C");
+  }
+});
 
 bindForm("#add-client", async () => {
   const r = await post("/api/clients", { name: $("#ac-name").value.trim(), note: $("#ac-note").value.trim() || null, pairing: true });
@@ -817,9 +845,13 @@ async function loadClients() {
     const u = users.find((x) => x.id === Number(b.dataset.reset));
     if (!await confirmDialog(`Give "${u?.username}" a new password? The old one stops working and their admin-page sessions end now.`,
       { title: "Reset password", action: "Reset password", danger: true })) return;
-    const r = await post(`/api/users/${b.dataset.reset}`, { reset_password: true });
+    // D175: the apps keep their own sign-in unless the admin also signs them out.
+    const apps = await confirmDialog(`Also sign out the apps of "${u?.username}"? Each app must then sign in again with the new password.`,
+      { title: "Sign out their apps?", action: "Sign out apps" });
+    const r = await post(`/api/users/${b.dataset.reset}`, { reset_password: true, sign_out_apps: apps });
     const n = Number(r.ended_sessions) || 0;
-    dialog(`<h2>New password</h2><p class="secret">${esc(r.password)}</p><p class="muted small mt-2">${n === 1 ? "1 admin-page session was" : `${Number(n)} admin-page sessions were`} signed out. App sign-ins keep working: revoke their devices to make the apps sign in again.</p>`);
+    const appsNote = r.apps_signed_out ? "Their apps were signed out." : "App sign-ins keep working: revoke their devices to make the apps sign in again.";
+    dialog(`<h2>New password</h2><p class="secret">${esc(r.password)}</p><p class="muted small mt-2">${n === 1 ? "1 admin-page session was" : `${Number(n)} admin-page sessions were`} signed out. ${esc(appsNote)}</p>`);
   })));
   $$("[data-access]", ut).forEach((b) => b.addEventListener("click", guard(async () => {
     const u = users.find((x) => x.id === Number(b.dataset.access));
@@ -973,11 +1005,11 @@ async function loadTunnel() {
     : h.running ? '<span class="chip warn">connecting</span>' : '<span class="chip warn">not running</span>';
   if (r.host) $("#rt-host").value = r.host;
   const tf = tunnelForm(r);
-  $("#rt-form").classList.toggle("hidden", !tf.show);
+  showIf("#rt-form", tf.show);
   $("#rt-on").textContent = tf.button;
   $("#rt-token").placeholder = tf.token;
-  $("#rt-off").classList.toggle("hidden", !r.enabled);
-  $("#rt-update").classList.toggle("hidden", !r.enabled);
+  showIf("#rt-off", r.enabled);
+  showIf("#rt-update", r.enabled);
   $("#rt-hint").textContent = r.enabled ? `The apps use ${r.host} when they cannot reach this device on the local network.` : "";
   const log = (h.log || []).join("\n");
   $("#rt-log").textContent = log;
@@ -1539,7 +1571,7 @@ async function loadBackups() {
   $("#bk-where").textContent = `Folder: ${r.dir}`;
   $("#bk-rec").textContent = r.recovery_set ? "set" : "not set: backups open only on this device";
   $("#bk-rec").className = `chip ${r.recovery_set ? "ok" : "warn"}`;
-  $("#bk-rec-del").classList.toggle("hidden", !r.recovery_set);
+  showIf("#bk-rec-del", r.recovery_set);
   $("#bk-chip").textContent = r.running ? "backing up…" : r.last_error ? "last backup failed" : `${r.backups.length} backup${r.backups.length === 1 ? "" : "s"}`;
   $("#bk-chip").className = `chip ${r.running ? "" : r.last_error ? "err" : "ok"}`;
   $("#bk-running").textContent = r.running ? `A ${r.running.kind} backup is being made (started ${fmtTime(r.running.started)})…` : (r.last_error ? `Last error: ${r.last_error}` : "");
@@ -1890,7 +1922,7 @@ function ghShow(g, busy) {
   ]);
   const b = ghButtons(l, busy);
   $("#upd-gh-go").classList.toggle("hidden", !b.install);
-  $("#upd-gh-re").classList.toggle("hidden", !b.reinstall);
+  showIf("#upd-gh-re", b.reinstall);
 }
 on("#upd-gh-save", "click", guard(async () => {
   await ensureElevated();
@@ -2550,8 +2582,9 @@ async function loadHa(since = Date.now()) {
   $("#ha-logins").innerHTML = r.logins.length ? `<tr><th>Name</th><th>Login</th><th>Created</th><th>Last used</th><th>From</th><th></th></tr>` + r.logins.map((l) => `<tr>
     <td>${esc(l.label)}${l.streaming ? ' <span class="chip ok">watching</span>' : ""}</td><td class="font-mono">${esc(l.username)}</td>
     <td>${esc(fmtTime(l.created))}</td><td>${esc(fmtTime(l.last_used))}</td><td class="font-mono">${esc(l.last_ip)}</td>
-    <td class="actions"><button class="btn btn-sm btn-danger" data-hadel="${Number(l.id)}" data-halabel="${esc(l.label)}">Revoke</button></td></tr>`).join("")
+    <td class="actions"><button class="btn btn-sm btn-danger" data-hadel="${Number(l.id)}" data-halabel="${esc(l.label)}" data-perm="security.manage">Revoke</button></td></tr>`).join("")
     : `<tr><td class="muted">No Home Assistant logins yet.</td></tr>`;
+  markPerms($("#ha-logins"));
   $$("[data-hadel]").forEach((b) => b.addEventListener("click", guard(async () => {
     if (!await confirmDialog(`Revoke "${b.dataset.halabel}"? Home Assistant loses the camera until you add a new login.`, { title: "Revoke Home Assistant login", action: "Revoke", danger: true })) return;
     const x = await api(`/api/ha/logins/${b.dataset.hadel}`, { method: "DELETE" });
@@ -2739,11 +2772,12 @@ async function loadMedia() {
     const here = i && i.name === m.name;
     const big = m.size >= r.cdrom_max_bytes;
     return `<tr><td>${esc(m.name)}${here ? ' <span class="chip ok">in the drive</span>' : ""}</td><td>${fmtBytes(m.size)}</td><td class="row">`
-      + `<button class="btn btn-sm" data-media-insert="${esc(m.name)}" data-mode="cdrom" ${r.available && !big ? "" : "disabled"}>Insert as CD-ROM</button>`
-      + `<button class="btn btn-sm" data-media-insert="${esc(m.name)}" data-mode="disk" ${r.available ? "" : "disabled"}>Insert as disk</button>`
-      + `<button class="btn btn-sm" data-media-insert="${esc(m.name)}" data-mode="disk" data-rw="1" ${r.available ? "" : "disabled"}>…writable</button>`
-      + `<button class="btn btn-sm" data-media-del="${esc(m.name)}" ${here ? "disabled" : ""}>Delete</button></td></tr>`;
+      + `<button class="btn btn-sm" data-media-insert="${esc(m.name)}" data-mode="cdrom" data-perm="kvm.media" ${r.available && !big ? "" : "disabled"}>Insert as CD-ROM</button>`
+      + `<button class="btn btn-sm" data-media-insert="${esc(m.name)}" data-mode="disk" data-perm="kvm.media" ${r.available ? "" : "disabled"}>Insert as disk</button>`
+      + `<button class="btn btn-sm" data-media-insert="${esc(m.name)}" data-mode="disk" data-rw="1" data-perm="kvm.media" ${r.available ? "" : "disabled"}>…writable</button>`
+      + `<button class="btn btn-sm" data-media-del="${esc(m.name)}" data-perm="kvm.media" ${here ? "disabled" : ""}>Delete</button></td></tr>`;
   }).join("") : '<tr><td class="muted">No images yet. Upload an .iso or .img file below.</td></tr>';
+  markPerms($("#media-images"));
 }
 on("#media-images", "click", guard(async (e) => {
   const b = e.target.closest("button"); if (!b) return;
@@ -3152,7 +3186,7 @@ async function loadLynis(report) {
   kv($("#ly-kv"), rep ? [["Finished", meta.report_datetime_end], ["Lynis", meta.lynis_version], ["System", [meta.os_name, meta.os_version].filter(Boolean).join(" ")],
     ["Tests run", rep.tests_executed], ["Open", `${warns} warning(s), ${open.length - warns} suggestion(s)`], ["Accepted risks", Object.keys(acc).length]] : []);
   $("#ly-run").textContent = "Run scan";
-  $("#ly-run").classList.toggle("hidden", !r.installed); // "Install Lynis" is the other button
+  showIf("#ly-run", r.installed); // "Install Lynis" is the other button
   $("#ly-run").disabled = !!r.running;
   $("#ly-dl").disabled = !r.raw;
   $("#ly-which").textContent = r.selected ? ` · scan of ${fmtTime(r.selected)}` : "";

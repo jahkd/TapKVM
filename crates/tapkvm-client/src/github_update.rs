@@ -181,13 +181,29 @@ pub fn install_from(
             std::fs::create_dir_all(downloads)?;
             let path = downloads.join(&offer.asset);
             std::fs::write(&path, file).with_context(|| format!("cannot write {}", path.display()))?;
-            let command = match *manager {
-                "disk-image" => format!("open \"{}\"", path.display()),
-                m => format!("sudo {m} install {}", path.display()),
-            };
-            Ok(Installed::Downloaded { path, command })
+            Ok(Installed::Downloaded { command: install_command(manager, &path), path })
         }
     }
+}
+
+/// The one step left for a downloaded package: the command to install it.
+fn install_command(manager: &str, path: &Path) -> String {
+    match manager {
+        "disk-image" => format!("open \"{}\"", path.display()),
+        m => format!("sudo {m} install {}", path.display()),
+    }
+}
+
+/// The package of `offer` already in `downloads` from an earlier check, if
+/// it is there and matches the signed list (D170): it is not downloaded again.
+pub fn checked_in_downloads(offer: &Offer, sums: &[u8], sig: &str, downloads: &Path, keys: &[Vec<u8>]) -> Option<PathBuf> {
+    if keys.is_empty() || !matches!(offer.kind, Kind::Package { .. }) {
+        return None;
+    }
+    let path = downloads.join(&offer.asset);
+    let file = std::fs::read(&path).ok()?;
+    tapkvm_pkg::release::verify_listed(sums, sig, keys, &offer.asset, &file).ok()?;
+    Some(path)
 }
 
 fn client() -> Result<reqwest::Client> {
@@ -231,9 +247,13 @@ pub async fn install(offer: &Offer, exe: &Path) -> Result<Installed> {
     let base = format!("https://github.com/{}/releases/download/{}", offer.repo, offer.tag);
     let sums = get(&c, &format!("{base}/SHA256SUMS"), 1 << 20).await?;
     let sig = get(&c, &format!("{base}/SHA256SUMS.sig"), 4096).await?;
-    let file = get(&c, &offer.url(), MAX_DOWNLOAD).await?;
     let downloads = dirs::download_dir().or_else(dirs::home_dir).ok_or_else(|| anyhow!("no folder to put the package in"))?;
-    let r = install_from(offer, &sums, &String::from_utf8_lossy(&sig), &file, exe, &downloads, &trusted());
+    let sig = String::from_utf8_lossy(&sig).into_owned();
+    if let (Some(path), Kind::Package { manager }) = (checked_in_downloads(offer, &sums, &sig, &downloads, &trusted()), &offer.kind) {
+        return Ok(Installed::Downloaded { command: install_command(manager, &path), path });
+    }
+    let file = get(&c, &offer.url(), MAX_DOWNLOAD).await?;
+    let r = install_from(offer, &sums, &sig, &file, exe, &downloads, &trusted());
     if let Err(e) = &r {
         bail!("update from GitHub not installed: {e:#}");
     }
@@ -362,6 +382,39 @@ mod tests {
         assert!(install_from(&offer, sums.as_bytes(), &sig, &deb, &exe, &d.join("Downloads"), &[]).is_err(), "no keys built in");
         assert!(!path.exists());
         assert_eq!(std::fs::read(&exe).unwrap(), b"old");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// D170: a package downloaded and checked earlier is used again, never
+    /// downloaded twice; a changed or partial file is not.
+    #[test]
+    fn a_package_checked_before_is_not_downloaded_again() {
+        use sha2::{Digest, Sha256};
+        let key = tapkvm_pkg::Key::from_pkcs8(&tapkvm_pkg::Key::generate().unwrap()).unwrap();
+        let keys = vec![key.public().to_vec()];
+        let d = std::env::temp_dir().join(format!("tapkvm-gh-again-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let deb = b"a client package".to_vec();
+        let offer = Offer {
+            version: "1.1.7".into(),
+            repo: "o/tapkvm".into(),
+            tag: "v1.1.7".into(),
+            asset: "tapkvm-client_1.1.7_amd64.deb".into(),
+            kind: Kind::Package { manager: "apt" },
+        };
+        let sums = format!("{}  tapkvm-client_1.1.7_amd64.deb\n", hex::encode(Sha256::digest(&deb)));
+        let sig = hex::encode(key.sign(sums.as_bytes()));
+        let path = d.join(&offer.asset);
+        assert_eq!(checked_in_downloads(&offer, sums.as_bytes(), &sig, &d, &keys), None, "not there yet");
+        std::fs::write(&path, &deb[..5]).unwrap();
+        assert_eq!(checked_in_downloads(&offer, sums.as_bytes(), &sig, &d, &keys), None, "a partial file");
+        std::fs::write(&path, &deb).unwrap();
+        assert_eq!(checked_in_downloads(&offer, sums.as_bytes(), &sig, &d, &keys), Some(path.clone()));
+        assert_eq!(checked_in_downloads(&offer, sums.as_bytes(), &sig, &d, &[]), None, "no keys, no trust");
+        // A program is never taken from the Downloads folder.
+        let program = Offer { kind: Kind::Program { entry: "x".into() }, ..offer };
+        assert_eq!(checked_in_downloads(&program, sums.as_bytes(), &sig, &d, &keys), None);
         let _ = std::fs::remove_dir_all(&d);
     }
 

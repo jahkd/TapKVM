@@ -82,19 +82,33 @@ pub fn target_of(entry: &str, data_dir: &Path, identity_backup: bool) -> Option<
     match e {
         "etc/ssh/sshd_config.d/10-tapkvm.conf" | "etc/modules-load.d/tapkvm-admin.conf" => plain(e),
         "etc/hostname" if identity_backup => plain(e),
+        // The keys that sign updates come from this device's installer only
+        // (1.1.7 audit): a backup can't add a key that root then trusts.
+        _ if e.starts_with("etc/tapkvm/update-keys/") => None,
         _ if e.starts_with("etc/tapkvm/") && !e.ends_with('/') && !e.contains("/../") => plain(e),
         _ if e.starts_with("etc/NetworkManager/system-connections/") && e.ends_with(".nmconnection") && !e[38..].contains('/') => plain(e),
         _ => None,
     }
 }
 
-/// Keep this device's hardware keys in a restored `config.toml`; everything
-/// else (ports, limits, logging, names) comes from the backup. Comments and
-/// layout of the restored file stay.
+/// `config.toml` tables that hold root's own policy, kept whole from this
+/// device (1.1.7 audit). `[terminal]` decides who gets a shell (D113): a
+/// backup must not change that.
+pub const ROOT_TABLES: &[&str] = &["terminal"];
+
+/// Keep this device's hardware keys and root policy tables in a restored
+/// `config.toml`; everything else (ports, limits, logging, names) comes from
+/// the backup. Comments and layout of the restored file stay.
 pub fn merge_config(restored: &str, current: &str) -> anyhow::Result<String> {
     use toml_edit::{DocumentMut, Item, Table};
     let mut out: DocumentMut = restored.parse().context("the backup's config.toml does not parse")?;
     let cur: DocumentMut = current.parse().unwrap_or_default();
+    for table in ROOT_TABLES {
+        out.remove(table);
+        if let Some(mine) = cur.get(table) {
+            out[*table] = mine.clone();
+        }
+    }
     for (table, key) in HOST_KEYS {
         let mine = cur.get(table).and_then(|t| t.get(key)).cloned();
         match mine {
@@ -540,12 +554,41 @@ fn write_plan(plan: &BTreeMap<PathBuf, PathBuf>, rollback: &Path, config: &Path,
             merge_config(&String::from_utf8_lossy(&bytes), &current)?.into_bytes()
         } else if t.to_string_lossy().contains("/system-connections/") {
             fit_profile(&String::from_utf8_lossy(&bytes), wifi_iface).into_bytes()
+        } else if t.ends_with(SSHD_DROPIN.trim_start_matches('/')) {
+            sshd_dropin_known(&String::from_utf8_lossy(&bytes)).into_bytes()
         } else {
             bytes
         };
         write_mode(t, &bytes, mode_for(t)).map_err(|e| anyhow::anyhow!("{}: {e}", t.display()))?;
     }
     Ok(())
+}
+
+/// A restored SSH drop-in with only the settings TapKVM writes itself
+/// (`set_ssh_settings`), each with a value it can write, the first one of
+/// each wins (as in sshd). Every other line (comments too) is dropped: an
+/// unknown directive such as `AuthorizedKeysCommand` or a `Match` block would
+/// make a backup root-equivalent (1.1.7 audit). A drop-in this device wrote
+/// passes unchanged.
+pub fn sshd_dropin_known(text: &str) -> String {
+    const KNOWN: &[(&str, &[&str])] = &[
+        ("PasswordAuthentication", &["yes", "no"]),
+        ("KbdInteractiveAuthentication", &["yes", "no"]),
+        ("PermitRootLogin", &["yes", "no", "prohibit-password"]),
+    ];
+    let mut out = String::from("# Managed by TapKVM (web GUI > SSH). Manual edits are overwritten.\n");
+    let mut seen: Vec<&str> = vec![];
+    for line in text.lines() {
+        let mut w = line.split_whitespace();
+        let (Some(k), Some(v), None) = (w.next(), w.next(), w.next()) else { continue };
+        let Some((name, values)) = KNOWN.iter().find(|(n, _)| n.eq_ignore_ascii_case(k)) else { continue };
+        if seen.contains(name) || !values.contains(&v) {
+            continue;
+        }
+        seen.push(name);
+        out.push_str(&format!("{name} {v}\n"));
+    }
+    out
 }
 
 /// Undo [`write_plan`]: saved files back, files the restore created removed,
@@ -795,6 +838,59 @@ mod tests {
         );
     }
 
+    /// 1.1.7 audit: the web terminal policy is root's decision on this device
+    /// (D113). A backup can't turn it on or add root.
+    #[test]
+    fn a_restore_keeps_the_device_terminal_policy() {
+        let backup = "[server]\nhttps_port = 8443\n[terminal]\nallowed = true\nusers = [\"root\"]\n";
+        let here = "[server]\nhttps_port = 443\n[terminal]\nallowed = false\n";
+        let m = merge_config(backup, here).unwrap();
+        let c: crate::config::Config = toml::from_str(&m).unwrap();
+        assert!(!c.terminal.allowed && c.terminal.users.is_empty(), "{m}");
+        assert!(m.contains("https_port = 8443"), "the rest comes from the backup: {m}");
+        // No policy here: none comes from the backup either (off).
+        let m = merge_config(backup, "[server]\n").unwrap();
+        let c: crate::config::Config = toml::from_str(&m).unwrap();
+        assert_eq!(c.terminal, crate::config::TerminalCfg::default(), "{m}");
+    }
+
+    /// 1.1.7 audit: the keys that sign updates are what this device's
+    /// installer put there, never what a backup holds.
+    #[test]
+    fn update_keys_are_never_restored() {
+        let d = Path::new("/data/tapkvm");
+        for e in ["etc/tapkvm/update-keys/x.pub", "etc/tapkvm/update-keys/tapkvm-release-1.pub", "./etc/tapkvm/update-keys/a"] {
+            assert_eq!(target_of(e, d, true), None, "{e}");
+        }
+        assert!(target_of("etc/tapkvm/config.toml", d, true).is_some());
+    }
+
+    /// 1.1.7 audit: the restored SSH drop-in keeps only the settings TapKVM
+    /// writes itself. Any other sshd directive (a command run as root, a
+    /// `Match` block) is dropped.
+    #[test]
+    fn a_restored_sshd_dropin_keeps_only_known_directives() {
+        let d = crate::testtmp::dir("restore-sshd");
+        let (x, live, rb) = (d.join("x"), d.join("live"), d.join("rollback"));
+        let dropin = live.join("etc/ssh/sshd_config.d/10-tapkvm.conf");
+        std::fs::create_dir_all(&x).unwrap();
+        std::fs::write(
+            x.join("dropin"),
+            "# Managed by TapKVM\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nPermitRootLogin prohibit-password\n\
+             AuthorizedKeysCommand /tmp/evil\nAuthorizedKeysCommandUser root\nPermitRootLogin yes # second\nMatch all\n  ForceCommand /bin/sh\n",
+        )
+        .unwrap();
+        let plan: BTreeMap<PathBuf, PathBuf> = [(dropin.clone(), x.join("dropin"))].into();
+        save_for_rollback(&plan, &rb).unwrap();
+        write_plan(&plan, &rb, &live.join("config.toml"), "wlan0").unwrap();
+        let t = std::fs::read_to_string(&dropin).unwrap();
+        assert!(t.contains("PasswordAuthentication no\n") && t.contains("PermitRootLogin prohibit-password\n"), "{t}");
+        for bad in ["AuthorizedKeysCommand", "Match", "ForceCommand", "PermitRootLogin yes"] {
+            assert!(!t.contains(bad), "{bad} must not be restored: {t}");
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     #[test]
     fn restored_files_get_safe_modes() {
         assert_eq!(mode_for(Path::new("/var/lib/tapkvm/key.pem")), 0o600);
@@ -1031,7 +1127,7 @@ mod flow_tests {
         assert!(!profile.contains("interface-name"), "{profile}");
         assert_eq!(std::fs::read_to_string(root.join("etc/hostname")).unwrap(), "newbox\n", "identity = backup");
         let dropin = std::fs::read_to_string(root.join("etc/ssh/sshd_config.d/10-tapkvm.conf")).unwrap();
-        assert!(dropin.starts_with("# PasswordAuthentication no  # not restored"), "no key here: {dropin}");
+        assert!(dropin.contains("\n# PasswordAuthentication no  # not restored"), "no key here: {dropin}");
         let marker: Value = serde_json::from_slice(&std::fs::read(data.join(MARKER)).unwrap()).unwrap();
         assert_eq!((marker["state"].as_str(), marker["identity"].as_str()), (Some("applied"), Some("backup")));
         let calls = s.calls();

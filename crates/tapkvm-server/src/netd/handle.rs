@@ -37,10 +37,10 @@ impl Netd {
         admin::receive(r, size, &pkg).await?;
         let db = self.cfg.db_path();
         let res = tokio::task::spawn_blocking(move || {
-            let staged = crate::update::stage(&pkg, allow_downgrade);
+            let staged = crate::update::stage_for_server(&pkg, allow_downgrade);
             let _ = std::fs::remove_file(&pkg);
             let to = staged?;
-            crate::update::begin(&to, &snap, &db).map(|s| (to, s))
+            crate::update::begin_from(&to, move || Ok(snap), &db).map(|s| (to, s))
         })
         .await?;
         let (to, s) = res?;
@@ -64,10 +64,10 @@ impl Netd {
         let (pkg, name) = crate::update_github::download(repo, &dir, reinstall).await?;
         let db = self.cfg.db_path();
         let res = tokio::task::spawn_blocking(move || {
-            let staged = crate::update::stage(&pkg, false);
+            let staged = crate::update::stage_for_server(&pkg, false);
             let _ = std::fs::remove_file(&pkg);
             let to = staged?;
-            crate::update::begin(&to, &snap, &db).map(|s| (to, s))
+            crate::update::begin_from(&to, move || Ok(snap), &db).map(|s| (to, s))
         })
         .await?;
         let (to, s) = res?;
@@ -439,7 +439,7 @@ impl Netd {
                 let r = match &image {
                     None => crate::netd_kvm::media_set(&gadget, None, false, true),
                     Some(name) => match crate::kvm::media::check_image(&dir, name, cdrom) {
-                        Ok(path) => crate::netd_kvm::media_set(&gadget, Some(&path), cdrom, read_only),
+                        Ok(file) => crate::netd_kvm::media_set(&gadget, Some((&file, name)), cdrom, read_only),
                         Err(e) => Err(anyhow::anyhow!(e)),
                     },
                 };

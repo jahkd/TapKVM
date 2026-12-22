@@ -334,3 +334,17 @@ async fn jobs_and_switches_say_which_permission_changing_them_needs() {
     }
     assert!(checked >= 12, "only {checked}");
 }
+
+/// A job that changes the device (the clock, the package lists, files) needs a
+/// manage permission to run now. Only the read-only checks run with a view
+/// permission (D175).
+#[test]
+fn only_read_only_jobs_run_with_a_view_permission() {
+    let read_only = ["health", "restarts", "hardware"];
+    for j in crate::jobs::JOBS {
+        let key = j.run_perm.key();
+        if !read_only.contains(&j.id) {
+            assert!(!key.ends_with(".view"), "{} changes the device, but {key} runs it", j.id);
+        }
+    }
+}

@@ -140,6 +140,9 @@ pub(crate) struct PwChange {
     new: String,
     /// A weak password accepted as a risk (D142).
     risk_ack: Option<String>,
+    /// Also sign out this account's apps (D175).
+    #[serde(default)]
+    sign_out_apps: bool,
 }
 
 pub(crate) async fn change_own_password(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<PwChange>) -> R {
@@ -155,10 +158,15 @@ pub(crate) async fn change_own_password(State(app): St, h: HeaderMap, m: Method,
     app.db.set_password(s.user_id, &hash)?;
     // A changed password ends the account's other admin-page sessions (SOC 2,
     // D60): if it leaked, whoever used it is signed out now. App devices keep
-    // their own revocable credential (Devices).
+    // their own revocable credential (Devices), unless asked to sign out too (D175).
     let ended = app.sessions.revoke_other_web(s.user_id, &tok);
-    audit(&app, &s.username, &ip, "password.change", &format!("{} (ended {ended} other admin-page sessions)", s.username), "ok");
-    Ok(Json(json!({"ok": true, "ended_sessions": ended})))
+    let apps = if b.sign_out_apps {
+        format!(", signed out its apps ({} live)", sign_out_apps(&app, s.user_id, &s.username)?)
+    } else {
+        String::new()
+    };
+    audit(&app, &s.username, &ip, "password.change", &format!("{} (ended {ended} other admin-page sessions{apps})", s.username), "ok");
+    Ok(Json(json!({"ok": true, "ended_sessions": ended, "apps_signed_out": b.sign_out_apps})))
 }
 
 // --------------------------------------------------------------------- TOTP

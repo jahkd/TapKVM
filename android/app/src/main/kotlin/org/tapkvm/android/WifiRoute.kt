@@ -16,7 +16,7 @@ enum class Transport { Wifi, Mobile, Vpn, Other, None }
  * for a weak Wi-Fi or one without internet. The boxes on the Wi-Fi are then out of
  * reach. A VPN as the main network is never gone around.
  */
-fun useWifi(wifiUp: Boolean, main: Transport): Boolean = wifiUp && main == Transport.Mobile
+fun useWifi(wifiUp: Boolean, main: Transport, captive: Boolean = false): Boolean = wifiUp && main == Transport.Mobile && !captive
 
 /**
  * Follows Wi-Fi and the main network, and binds the app to the Wi-Fi while [useWifi] says
@@ -27,12 +27,22 @@ class WifiRoute(ctx: Context, private val changed: (String) -> Unit) {
     private val cm = ctx.getSystemService(ConnectivityManager::class.java)
     private val lock = Any()
     private var wifi: Network? = null
+    /** The Wi-Fi asks for a sign-in page (a hotel): it is not used for the boxes (D177). */
+    private var captive = false
     private var main = Transport.None
     private var bound: Network? = null
 
     private val wifiWatch = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(n: Network) = update { wifi = n }
-        override fun onLost(n: Network) = update { if (wifi == n) wifi = null }
+        override fun onCapabilitiesChanged(n: Network, c: NetworkCapabilities) = update {
+            if (wifi == n) captive = c.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL)
+        }
+        override fun onLost(n: Network) = update {
+            if (wifi == n) {
+                wifi = null
+                captive = false
+            }
+        }
     }
 
     private val mainWatch = object : ConnectivityManager.NetworkCallback() {
@@ -66,7 +76,7 @@ class WifiRoute(ctx: Context, private val changed: (String) -> Unit) {
     private fun update(change: () -> Unit) {
         val line = synchronized(lock) {
             change()
-            val want = if (useWifi(wifi != null, main)) wifi else null
+            val want = if (useWifi(wifi != null, main, captive)) wifi else null
             if (want != bound) {
                 cm.bindProcessToNetwork(want)
                 bound = want

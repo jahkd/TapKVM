@@ -8,6 +8,9 @@
 //! 192.168.1.10), and that must lead to the tunnel, never to a certificate warning.
 //! The tunnel is checked the same way before it is used: one that does not answer
 //! within [`TUNNEL_PROBE_TIMEOUT`], or leads to another certificate, is not taken.
+//! A tunnel that leads to another certificate is kept apart from one that does
+//! not answer ([`tunnel_mismatch`]): the tunnel's host name is the box's own, so
+//! the app warns about a changed certificate (D41) instead of trying for ever.
 //!
 //! The apps register each box once ([`register`]) and ask [`address`] before
 //! every connection; everything else (HTTPS, the stream, the pin) stays as it is.
@@ -51,6 +54,8 @@ struct Box_ {
     // The way chosen, when, and the tunnel's forwarder while it is used.
     way: Option<(Way, Instant)>,
     fwd: Option<Arc<Forwarder>>,
+    // The tunnel's forwarder when its last check found another certificate.
+    mismatch: Option<Arc<Forwarder>>,
 }
 
 static BOXES: Mutex<Option<HashMap<String, Box_>>> = Mutex::new(None);
@@ -71,7 +76,7 @@ pub fn register(private: &str, tunnel: Option<&str>, pinned: Arc<rustls::ClientC
     with(|m| match m.get_mut(private) {
         Some(b) if b.tunnel == tunnel => b.pinned = pinned,
         _ => {
-            m.insert(private.to_string(), Box_ { tunnel, pinned, way: None, fwd: None });
+            m.insert(private.to_string(), Box_ { tunnel, pinned, way: None, fwd: None, mismatch: None });
         }
     });
 }
@@ -86,7 +91,7 @@ pub fn register_local_tunnel(private: &str, ws_url: &str, pinned: Arc<rustls::Cl
     assert!(ws_url.starts_with("ws://127.0.0.1:"), "only a tunnel on this computer: {ws_url}");
     LOCAL.lock().unwrap_or_else(|e| e.into_inner()).insert(private.to_string());
     with(|m| {
-        m.insert(private.to_string(), Box_ { tunnel: Some(ws_url.to_string()), pinned, way: None, fwd: None });
+        m.insert(private.to_string(), Box_ { tunnel: Some(ws_url.to_string()), pinned, way: None, fwd: None, mismatch: None });
     });
 }
 
@@ -109,20 +114,53 @@ pub fn forget(private: &str) {
     });
 }
 
+/// The tunnel of the box leads to another certificate: the local address of its
+/// forwarder, where the app's own pinned connection shows which certificate it is
+/// (for the warning of D41). `None` when the tunnel answered with the pinned
+/// certificate, did not answer, or was not checked. Set by [`address`].
+pub fn tunnel_mismatch(private: &str) -> Option<String> {
+    with(|m| m.get(private).and_then(|b| b.mismatch.as_ref().map(|f| f.addr().to_string())))
+}
+
 /// Did the box answer on its private address, with its pinned certificate, within PROBE_TIMEOUT?
 pub async fn probe(private: &str, pinned: Arc<rustls::ClientConfig>) -> bool {
-    handshake(private, pinned, PROBE_TIMEOUT).await
+    handshake(private, pinned, PROBE_TIMEOUT).await == Handshake::Pinned
+}
+
+/// How a pinned TLS handshake ended.
+#[derive(Debug, PartialEq, Eq)]
+enum Handshake {
+    /// The pinned certificate.
+    Pinned,
+    /// A TLS server answered with a certificate the pin refuses.
+    OtherCertificate,
+    /// No answer, a closed connection or a time-out.
+    NoAnswer,
 }
 
 /// A TLS handshake with the pinned certificate at `host_port` within `limit`.
-async fn handshake(host_port: &str, pinned: Arc<rustls::ClientConfig>, limit: Duration) -> bool {
+async fn handshake(host_port: &str, pinned: Arc<rustls::ClientConfig>, limit: Duration) -> Handshake {
     let host = host_of(host_port).trim_start_matches('[').trim_end_matches(']').to_string();
-    let Ok(name) = rustls::pki_types::ServerName::try_from(host) else { return false };
+    let Ok(name) = rustls::pki_types::ServerName::try_from(host) else { return Handshake::NoAnswer };
     let attempt = async {
-        let tcp = tokio::net::TcpStream::connect(host_port).await.ok()?;
-        tokio_rustls::TlsConnector::from(pinned).connect(name, tcp).await.ok()
+        let Ok(tcp) = tokio::net::TcpStream::connect(host_port).await else { return Handshake::NoAnswer };
+        match tokio_rustls::TlsConnector::from(pinned).connect(name, tcp).await {
+            Ok(_) => Handshake::Pinned,
+            Err(e) if refused_certificate(&e) => Handshake::OtherCertificate,
+            Err(_) => Handshake::NoAnswer,
+        }
     };
-    matches!(tokio::time::timeout(limit, attempt).await, Ok(Some(_)))
+    tokio::time::timeout(limit, attempt).await.unwrap_or(Handshake::NoAnswer)
+}
+
+/// The handshake failed because the certificate verifier refused the
+/// certificate. The apps' pin verifiers return `General` or `InvalidCertificate`;
+/// a closed or broken connection is an I/O error with no rustls error in it.
+fn refused_certificate(e: &std::io::Error) -> bool {
+    matches!(
+        e.get_ref().and_then(|i| i.downcast_ref::<rustls::Error>()),
+        Some(rustls::Error::General(_) | rustls::Error::InvalidCertificate(_))
+    )
 }
 
 /// The address to connect to now (`host:port`) and which way it is. A box with no
@@ -151,6 +189,7 @@ pub async fn address(private: &str) -> (String, Way) {
         None => {}
     }
     if probe(private, pinned.clone()).await {
+        set_mismatch(private, None);
         set(private, Way::Private, None);
         return (private.to_string(), Way::Private);
     }
@@ -160,20 +199,43 @@ pub async fn address(private: &str) -> (String, Way) {
         None => match Forwarder::start(&tunnel).await {
             Ok(f) => Arc::new(f),
             Err(e) => {
-                log::warn!("tapkvm-reach: no tunnel forwarder: {e}");
+                log::warn!("tapkvm-reach: no tunnel forwarder ({:?})", e.kind());
+                log::debug!("tapkvm-reach: no tunnel forwarder for {private}: {e}");
+                set_mismatch(private, None);
                 return (private.to_string(), Way::Private);
             }
         },
     };
     let a = fwd.addr();
     // The box behind the tunnel, with its own certificate, or the tunnel is not used.
-    if !handshake(&a.to_string(), pinned, TUNNEL_PROBE_TIMEOUT).await {
-        log::warn!("tapkvm-reach: {private} answers neither on the private network nor through its tunnel");
-        return (private.to_string(), Way::Private);
+    match handshake(&a.to_string(), pinned, TUNNEL_PROBE_TIMEOUT).await {
+        Handshake::Pinned => {}
+        Handshake::OtherCertificate => {
+            log::warn!("tapkvm-reach: the tunnel of a box presents another certificate: not used");
+            log::debug!("tapkvm-reach: the tunnel of {private} presents another certificate");
+            set_mismatch(private, Some(fwd));
+            return (private.to_string(), Way::Private);
+        }
+        Handshake::NoAnswer => {
+            log::warn!("tapkvm-reach: a box answers neither on the private network nor through its tunnel");
+            log::debug!("tapkvm-reach: {private} answers neither on the private network nor through its tunnel");
+            set_mismatch(private, None);
+            return (private.to_string(), Way::Private);
+        }
     }
+    set_mismatch(private, None);
     set(private, Way::Tunnel, Some(fwd));
-    log::info!("tapkvm-reach: {private} does not answer on the private network: using its tunnel");
+    log::info!("tapkvm-reach: a box does not answer on the private network: using its tunnel");
+    log::debug!("tapkvm-reach: {private} does not answer on the private network: using its tunnel");
     (a.to_string(), Way::Tunnel)
+}
+
+fn set_mismatch(private: &str, fwd: Option<Arc<Forwarder>>) {
+    with(|m| {
+        if let Some(b) = m.get_mut(private) {
+            b.mismatch = fwd;
+        }
+    });
 }
 
 fn set(private: &str, way: Way, fwd: Option<Arc<Forwarder>>) {
@@ -200,7 +262,8 @@ pub async fn wait_for_private(private: &str) {
         tokio::time::sleep_until(s.next().into()).await;
         let ok = probe(private, pinned.clone()).await;
         if s.result(ok, Instant::now()) {
-            log::info!("tapkvm-reach: {private} answers on the private network again: moving back");
+            log::info!("tapkvm-reach: a box answers on the private network again: moving back");
+            log::debug!("tapkvm-reach: {private} answers on the private network again: moving back");
             set(private, Way::Private, None);
             return;
         }

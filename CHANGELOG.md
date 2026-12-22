@@ -7,6 +7,39 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ## [Unreleased]
 
+### Added
+
+- **Updates install by themselves on the desktop (D170).** The desktop client checks for updates at start, after connecting and every 24 hours. It installs them by itself (Preferences → Updates → *Install updates automatically*, on by default). Help → *Check for a newer version* installs the update and starts the new version. A new version starts only when no stream is open, or when you select *Restart now*. A .deb, .rpm or Mac copy gets the checked file in Downloads and the one step left.
+- **Updates install by themselves on Android (D171).** The app checks GitHub once a day and downloads the APK. It checks the APK against the signed checksum list of the release, then gives it to Android's installer. Settings → *Updates* has *Check for updates* and *Install updates automatically* (on by default). The first time, Android asks you to allow installs from TapKVM and to confirm. After the install, a notification opens the new version. While the viewer shows, the install waits until you go back to the list.
+- **Add a box over the internet (D176).** While remote access is on, the box's pairing code also names its tunnel. On Android, scan the code. On the desktop, paste the pairing link in *Add by address*. The admin page shows the link as text with *Copy*. When the box does not answer on its own network, the app pairs through the tunnel, with the certificate from the code pinned. Cloudflare cannot read the code or take the place of the box. An internet name typed alone does not add a box: the app tells you to use the pairing code.
+- **Admin page: *Also sign out apps*** when an admin resets a password or a user changes their own password (D175).
+- **Command line: `admin tunnel status` and `admin tunnel off`** (root only, audited) (D175).
+
+### Security
+
+- **The tunnel serves only the apps' API (D174).** Before, a sign-in of the admin page worked through the Cloudflare tunnel. Now the tunnel serves only the routes that the apps use. It removes cookies, and refuses a sign-in without a device. The stream through it takes only app tokens.
+- **A trusted certificate stays (D173, D177).** On Android, a pairing code or *Add* for a box on the list with another certificate is refused. On the desktop, a saved box with another certificate shows the red certificate warning, also through the tunnel. A sign-in never changes a saved certificate.
+- **Root helper (D172).** A restore keeps this device's terminal policy and update keys, and keeps only the known SSH settings. The helper copies files from the file that it checked. The virtual-media drive gets the checked image. cloudflared never runs as root and is never replaced by an older version. The tunnel token is sealed. A downgrade from the admin page stops at 1.1.7. The installer removes retired update keys. The security check finds DES hashes and sudo rules through `User_Alias`.
+- **Accounts and permissions (D175).** Pairing and sign-in codes end with their account and are bound to the user name. The last user manager is kept in one transaction, and the command line checks it by permission. Ending another user's viewer needs at least that user's rank. *Check for package updates* and *Clock sync* need `settings.manage` to run now. User notes are at most 200 characters and audited. `admin pair` is for root only and refuses disabled accounts. `admin user passwd` writes the enable that it does to the audit trail.
+- **Limits (D175).** The limits for one address count an IPv6 address by its /64, also for the console, the terminal, RDP and VNC. The tunnel has one budget for wrong sign-ins and pairing codes, and wrong codes through it do not cancel the codes on the private network. The stream takes only the token kinds made for each link. The control socket checks the caller first and reads at most 64 KiB. Audit entries made through the tunnel say so.
+- **Android (D177).** Nothing goes to the box before it accepts the sign-in. In the background, the app gives back control and stops the stream. Recents shows no picture of the viewer or the sign-in. The phone keyboard learns nothing from the field that types to the box. A pairing link from another app gets a warning. The app does not use a Wi-Fi with a sign-in page for the boxes. The log has no user names, box names or addresses. A pairing link with a host longer than 253 characters is refused.
+- **Desktop (D173).** On the unencrypted link, a "sign-in refused" message makes the client connect again with TLS. Passwords and codes are cleared on Back, on Reject and on each new check. The log has no addresses at Info and Warn level.
+
+### Fixed
+
+- **Android: the viewer opens in landscape (D169).** When you open a box, the screen turns to landscape also with the rotation lock on. You do not have to turn off the lock. The sensor still turns the picture when you hold the phone the other side up. When you go back, the box list is upright again. With auto-rotate on, the box list and Settings turn with the phone, as before.
+- **Android: full screen has its controls again (D177).** A double tap on the picture goes in and out of full screen. In full screen, a tap shows a floating bar with *Take control* or *Release control*, the keys, *Statistics*, *Exit full screen* and *More*. It hides after 4 seconds.
+- **Android: the Keyboard button opens the phone keyboard (D177).** With little room, the typing field and the keys are in one row. Typing without control shows "Take control first."
+- **Desktop: a settings file that cannot be read is kept (D173).** It becomes `client.toml.bad-<time>`, the client says so, and it never writes over it. Saves go to the disk before the rename.
+- **Desktop: a saved internet address can be removed** (Server settings → *Remove*). *Open the box's admin page* is not offered through the tunnel (D173).
+- **Desktop: the tunnel forwarder no longer uses all of a CPU core** after errors when it accepts a connection (D173).
+- **Admin page: buttons that a state hides stay hidden** after the permission poll. A page that gets 401 shows the sign-in (D175).
+- **Remote access stays on when the helper cannot stop it**, with an error, and the admin page no longer shows it as off (D175).
+- **Audit pruning with a clock that was wrong for a time** no longer gives a false tamper alarm (D175).
+- **Command line: a firewall change is not confirmed by the end of input.** Without a terminal, use `--yes` (D175).
+- **Scheduled jobs run side by side.** A long job does not stop the others, and a restart job waits until no other job runs (D172).
+
+
 ## [1.1.6] - 2026-12-22
 
 1.1.6 replaces 1.1.5, 1.1.4 and 1.1.3. The v1.1.3, v1.1.4 and v1.1.5 tags were made, but GitHub gave their macOS builds no runner, so they were not released.

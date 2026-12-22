@@ -1559,8 +1559,9 @@ fn the_controller_and_the_virtual_drive_follow_the_board_and_the_tray() {
     std::fs::remove_dir(lun.join("forced_eject")).unwrap();
     media_set(&g, None, false, false).unwrap();
     assert_eq!(std::fs::read_to_string(lun.join("forced_eject")).unwrap(), "1\n");
-    let e = media_set(&g, Some(Path::new("/x.iso")), true, false).unwrap_err().to_string();
-    assert!(e.contains("the kernel refused /x.iso"), "{e}");
+    let x = std::fs::File::open("/proc/self/exe").unwrap();
+    let e = media_set(&g, Some((&x, "x.iso")), true, false).unwrap_err().to_string();
+    assert!(e.contains("the kernel refused x.iso"), "{e}");
     assert_eq!(std::fs::read_to_string(lun.join("ro")).unwrap(), "1\n", "a CD-ROM is read-only");
     let _ = std::fs::remove_dir_all(&d);
 }

@@ -16,9 +16,11 @@ class FakeEngine : EngineApi {
     override fun watch(on: Boolean) { watching = on; calls += "watch $on" }
     override fun refresh() { calls += "refresh" }
     override fun contact(address: String) = contact.also { calls += "contact $address" }
-    override fun trust(address: String, name: String, fingerprint: String) {
+    var trustRefused = ""
+    override fun trust(address: String, name: String, fingerprint: String): String {
         calls += "trust $address $name"
-        boxes = """[{"name":"$name","address":"$address","signedIn":false,"tunnel":false,"status":"unknown"}]"""
+        if (trustRefused.isEmpty()) boxes = """[{"name":"$name","address":"$address","signedIn":false,"tunnel":false,"status":"unknown"}]"""
+        return trustRefused
     }
     override fun signIn(address: String, user: String, password: String, code: String) = signIn.also { calls += "signIn $address $user" }
     override fun pairLink(text: String) =
@@ -38,6 +40,10 @@ class FakeEngine : EngineApi {
     override fun text(text: String) { calls += "text $text" }
     override fun keyframe() { calls += "keyframe" }
     override fun diagnostics() = "TapKVM test"
+    var updateFind = "{}"
+    var updateDownload = """{"path":"/cache/updates/update.apk","version":"1.1.8"}"""
+    override fun updateFind() = updateFind.also { calls += "updateFind" }
+    override fun updateDownload(dir: String) = updateDownload.also { calls += "updateDownload $dir" }
 }
 
 /** Runs the work at once, as if the network answered straight away. */

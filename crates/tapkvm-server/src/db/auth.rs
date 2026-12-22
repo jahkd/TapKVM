@@ -371,14 +371,41 @@ impl Db {
         c.execute("DELETE FROM events WHERE ts < ?1", [cutoff_ms])?;
         c.execute("DELETE FROM events WHERE id <= (SELECT id FROM events ORDER BY id DESC LIMIT 1 OFFSET ?1)", [max_rows as i64])?;
         let audit_cut = (now - audit_days as i64 * 86_400) * 1000;
-        let last_old: Option<String> =
-            c.query_row("SELECT hash FROM audit WHERE ts < ?1 ORDER BY id DESC LIMIT 1", [audit_cut], |r| r.get(0)).optional()?;
-        if let Some(anchor) = last_old {
+        // Only a run of old entries at the start of the chain goes (D175): the chain
+        // is in id order, the times need not be (a clock that was wrong for a
+        // while). Deleting an old entry after a newer one would break the chain.
+        let keep_from: Option<i64> =
+            c.query_row("SELECT MIN(id) FROM audit WHERE ts >= ?1", [audit_cut], |r| r.get::<_, Option<i64>>(0))?;
+        let last_old: Option<(i64, String)> = c
+            .query_row("SELECT id, hash FROM audit WHERE id < ?1 ORDER BY id DESC LIMIT 1", [keep_from.unwrap_or(i64::MAX)], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .optional()?;
+        if let Some((last, anchor)) = last_old {
             c.execute(
                 "INSERT INTO settings(key, value) VALUES ('audit.anchor', ?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                 [anchor],
             )?;
-            c.execute("DELETE FROM audit WHERE ts < ?1", [audit_cut])?;
+            c.execute("DELETE FROM audit WHERE id <= ?1", [last])?;
+        }
+        Ok(())
+    }
+
+    /// Audit entries at the times `ts` (ms), chained as [`Db::audit`] does (tests:
+    /// a clock that was wrong for a while).
+    #[cfg(test)]
+    pub fn audit_rows_at_for_test(&self, ts: &[i64]) -> Result<()> {
+        let c = self.c();
+        for t in ts {
+            let prev: String = c
+                .query_row("SELECT hash FROM audit ORDER BY id DESC LIMIT 1", [], |r| r.get(0))
+                .optional()?
+                .unwrap_or_else(|| GENESIS.into());
+            let h = Self::audit_hash(&prev, *t, "a", "ip", "x", "", "ok");
+            c.execute(
+                "INSERT INTO audit(ts, actor, ip, action, target, result, prev_hash, hash) VALUES (?1,'a','ip','x','','ok',?2,?3)",
+                params![t, prev, h],
+            )?;
         }
         Ok(())
     }

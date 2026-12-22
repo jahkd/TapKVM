@@ -40,12 +40,9 @@ if [ "${TAPKVM_BOARD_CHOSEN:-}" = environment ]; then
   TAPKVM_CONFIG=/etc/tapkvm/config.toml /usr/local/bin/tapkvm-server board set "$TAPKVM_BOARD_ID" >/dev/null || die "could not save the board $TAPKVM_BOARD_ID in /etc/tapkvm/config.toml"
   info "board $TAPKVM_BOARD_ID saved in /etc/tapkvm/config.toml ([board] id)"
 fi
-# Updates (D89): the keys update packages must be signed with. The old
-# binary-only rollback check is gone.
-install -d -m 0755 /etc/tapkvm/update-keys
-for k in "$REPO"/deploy/update-keys/*.pub; do
-  [ -f "$k" ] && install_file "$k" "/etc/tapkvm/update-keys/$(basename "$k")" 0644 || true
-done
+# Updates (D89): the keys update packages must be signed with, exactly as
+# this release ships them (a key it no longer ships is removed, 1.1.7 audit).
+install_update_keys "$REPO/deploy/update-keys" /etc/tapkvm/update-keys
 rm -f /usr/local/lib/tapkvm/update-check.sh
 # Installed from somewhere other than a release folder (a copied project, the
 # deploy script): the recorded current/previous releases no longer describe

@@ -22,7 +22,7 @@ pub const DEVICE_NAME: &str = "Android (TapKVM)";
 
 #[cfg(test)]
 #[path = "live_tests.rs"]
-mod tests;
+pub(crate) mod tests;
 
 /// `host:port` for an address as typed or pasted, read as the desktop reads it.
 pub fn host_port(address: &str) -> String {
@@ -72,7 +72,7 @@ pub fn sign_in(address: &str, fp: &str, user: &str, password: &str, totp: &str) 
                 _ => format!("{} ({status})", v["error"].as_str().unwrap_or("sign-in refused")),
             });
         }
-        log::info!("tapkvm-android: signed in as {} (role {})", v["user"].as_str().unwrap_or("?"), v["role"].as_str().unwrap_or("?"));
+        log::info!("tapkvm-android: signed in (role {})", v["role"].as_str().unwrap_or("?"));
         v["token"].as_str().map(str::to_string).ok_or_else(|| "no token in the answer".into())
     })
 }
@@ -144,11 +144,19 @@ pub struct Session {
     need_key: bool,
     /// When a keyframe was last asked for while waiting for one.
     asked_at: Option<Instant>,
+    /// The box accepted the token (`auth_ok`).
+    authed: bool,
 }
 
 impl Session {
     pub fn new(token: String) -> Self {
-        Self { token, last_gen: None, need_key: false, asked_at: None }
+        Self { token, last_gen: None, need_key: false, asked_at: None, authed: false }
+    }
+
+    /// Whether the box accepted the token. Before `auth_ok`, only the answers
+    /// to the box go out (docs/PROTOCOL.md §3).
+    pub fn authed(&self) -> bool {
+        self.authed
     }
 
     /// A text message: the answer to send, or why the stream ends. Read with the
@@ -164,6 +172,7 @@ impl Session {
             Control::AuthOk { role, .. } => {
                 s.role = role;
                 s.state = "Connected".into();
+                self.authed = true;
                 log::info!("tapkvm-android: stream auth_ok, role {}", s.role);
                 None
             }
@@ -421,6 +430,11 @@ pub fn start(address: &str, fp: &str, tunnel: Option<String>, token: String, sin
                             }
                             out = recv.recv() => {
                                 let Some(out) = out else { return Ok(()) };
+                                // Input from before auth_ok is dropped: the box refuses a stream
+                                // that sends it, and it was meant for a picture not shown yet.
+                                if !session.authed() {
+                                    continue;
+                                }
                                 sink.send(Message::Text(out.into())).await.map_err(|e| e.to_string())?;
                             }
                         }

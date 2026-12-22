@@ -116,6 +116,51 @@ fn a_pairing_link_reads_or_says_what_is_wrong() {
 }
 
 #[test]
+fn a_pairing_link_never_re_pins_a_box_this_phone_trusts() {
+    // A link can come from any app or page. For a box on the list with another certificate,
+    // it is refused before the pairing sheet, and a pair call with it sends nothing (D177).
+    let d = dir("repin");
+    let mut e = engine(&d);
+    e.trust("192.0.2.15", "Desk", &"0a".repeat(32));
+    let other = format!("tapkvm://pair?host=192.0.2.15:443&code=123456&fp={}", "0b".repeat(32));
+    let r: Value = serde_json::from_str(&e.pair_link(&other)).unwrap();
+    assert!(r["error"].as_str().is_some_and(|s| s.contains("not the one this phone trusts")), "{r}");
+    let r: Value = serde_json::from_str(&e.pair(&other, "Android (TapKVM)")).unwrap();
+    assert!(r["error"].as_str().is_some_and(|s| s.contains("not the one this phone trusts")), "{r}");
+    let l = pairing::parse(&other).unwrap();
+    let done = pairing::Paired { name: "x".into(), token: "t".into(), role: "admin".into(), tunnel: None };
+    let r: Value = serde_json::from_str(&e.paired(&l, done)).unwrap();
+    assert!(r["error"].is_string(), "{r}");
+    let b = e.saved("192.0.2.15").unwrap();
+    assert_eq!((b.fp.as_str(), b.token.as_deref()), ("0a".repeat(32).as_str(), None));
+    // The same certificate pairs as before.
+    let same = format!("tapkvm://pair?host=192.0.2.15&code=123456&fp={}", "0a".repeat(32));
+    let r: Value = serde_json::from_str(&e.pair_link(&same)).unwrap();
+    assert!(r["error"].is_null() && r["host"].as_str().is_some_and(|h| h.starts_with("192.0.2.15")), "{r}");
+}
+
+#[test]
+fn add_never_re_pins_a_saved_box() {
+    // Add with the address of a saved box, written another way, and another certificate:
+    // refused. The certificate and the token stay. The same certificate keeps the token.
+    let d = dir("addrepin");
+    let mut e = engine(&d);
+    let (fp1, fp2) = ("1a".repeat(32), "2b".repeat(32));
+    e.trust("a.lan", "A", &fp1);
+    let b = e.saved("a.lan").unwrap();
+    e.signed_in(b, "tok-a".into());
+    let r = e.trust("https://a.lan/", "Other", &fp2);
+    assert!(r.contains("another certificate") && r.contains("Remove the box first"), "{r}");
+    let b = e.saved("a.lan").unwrap();
+    assert_eq!((b.fp.as_str(), b.token.as_deref(), b.name.as_str()), (fp1.as_str(), Some("tok-a"), "A"));
+    assert_eq!(e.trust("A.LAN:443", "A2", &fp1.to_uppercase()), "");
+    let b = e.saved("a.lan").unwrap();
+    assert_eq!((b.fp.as_str(), b.token.as_deref(), b.name.as_str()), (fp1.as_str(), Some("tok-a"), "A2"));
+    assert_eq!(boxes(&e).len(), 1);
+    assert_eq!(engine(&d).saved("a.lan").unwrap().fp, fp1, "kept in the file");
+}
+
+#[test]
 fn a_paired_box_keeps_the_name_it_had() {
     let d = dir("paired");
     let mut e = engine(&d);

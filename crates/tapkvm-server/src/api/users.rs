@@ -80,11 +80,9 @@ pub(crate) async fn group_update(
     // Both what the group holds now and what it would hold (D60).
     within(&a, &old, "changing this group")?;
     within(&a, &p, "this group")?;
-    app.db.update_group(id, &name, &desc, &p)?;
-    // Never leave nobody able to manage users.
-    if app.db.count_admins()? == 0 {
-        app.db.update_group(id, &name, &desc, &old)?;
-        return Err(ApiErr::bad("that would leave nobody able to manage users"));
+    // Never leave nobody able to manage users (the check and the change are one step, D175).
+    if !app.db.update_group_keeping_a_manager(id, &name, &desc, &p)? {
+        return Err(ApiErr::bad(NO_MANAGER_LEFT));
     }
     audit(&app, &a.username, &ip_of(&addr), "group.update", &format!("{name}: [{}]", crate::perm::to_list(&p)), "ok");
     Ok(Json(json!({ "ok": true })))
@@ -116,10 +114,26 @@ pub(crate) struct NewUser {
     risk_ack: Option<String>,
 }
 
+/// The refusal when a change would leave no enabled user who can manage users.
+const NO_MANAGER_LEFT: &str = "that would leave nobody able to manage users. Give that permission to someone else first";
+
+/// The longest note on an account (D175).
+pub(crate) const NOTE_MAX: usize = 200;
+
+/// A note as stored: no control characters, at most [`NOTE_MAX`] characters.
+fn note_of(n: &str) -> Result<String, ApiErr> {
+    let n: String = n.chars().filter(|c| !c.is_control()).collect();
+    if n.chars().count() > NOTE_MAX {
+        return Err(ApiErr::bad(format!("note: at most {NOTE_MAX} characters")));
+    }
+    Ok(n)
+}
+
 pub(crate) async fn create_user_inner(app: &App, b: NewUser, who: (&str, &str)) -> Result<(i64, String, String), ApiErr> {
     if !auth::valid_username(&b.username) {
         return Err(ApiErr::bad("username: 2–32 characters, letters/digits/._-"));
     }
+    let note = note_of(b.note.as_deref().unwrap_or(""))?;
     let role = b.role.unwrap_or_else(|| "viewer".into());
     if role != "admin" && role != "viewer" {
         return Err(ApiErr::bad("role must be admin or viewer"));
@@ -136,7 +150,7 @@ pub(crate) async fn create_user_inner(app: &App, b: NewUser, who: (&str, &str)) 
     };
     let p2 = pw.clone();
     let hash = tokio::task::spawn_blocking(move || auth::hash_password(&p2)).await??;
-    let id = app.db.create_user(&b.username, &hash, &role, b.note.as_deref().unwrap_or(""))?;
+    let id = app.db.create_user(&b.username, &hash, &role, &note)?;
     Ok((id, pw, role))
 }
 
@@ -165,6 +179,17 @@ pub(crate) struct UpdUser {
     perms: Option<Vec<String>>,
     /// A weak password accepted as a risk (D142).
     risk_ack: Option<String>,
+    /// With a new password: also sign out the account's apps (D175). Without it,
+    /// only its admin-page sessions end.
+    #[serde(default)]
+    sign_out_apps: bool,
+}
+
+/// Sign out every app of `uid` (its device sign-ins) and end its live app streams.
+/// Returns how many streams ended.
+pub(crate) fn sign_out_apps(app: &App, uid: i64, username: &str) -> Result<usize, ApiErr> {
+    app.db.delete_user_sessions(uid)?;
+    Ok(app.hub.kick_where(|v| v.device_id.is_some() && v.user.eq_ignore_ascii_case(username)))
 }
 
 pub(crate) async fn update_user(
@@ -188,6 +213,7 @@ pub(crate) async fn update_user(
         within(&a, &crate::perm::builtin_perms(crate::perm::ADMINISTRATOR.id), "making this an administrator")?;
     }
     let ip = ip_of(&addr);
+    let note = b.note.as_deref().map(note_of).transpose()?;
     // A new password is checked before anything changes (a refusal or the
     // weak-password question leaves the account as it was).
     if b.reset_password != Some(true)
@@ -232,7 +258,9 @@ pub(crate) async fn update_user(
         }
         // Also stops anyone giving themselves more than they have (D60).
         within(&a, &after, "this access")?;
-        app.db.set_user_access(id, &groups, &direct)?;
+        if !app.db.set_user_access_keeping_a_manager(id, &groups, &direct)? {
+            return Err(ApiErr::bad(NO_MANAGER_LEFT));
+        }
         let names: Vec<String> = app.db.list_groups()?.into_iter().filter(|g| groups.contains(&g.id)).map(|g| g.name).collect();
         audit(
             &app,
@@ -250,14 +278,18 @@ pub(crate) async fn update_user(
         if last_admin && r != "admin" {
             return Err(ApiErr::bad("cannot demote the last admin"));
         }
-        app.db.set_role(id, r)?;
+        if !app.db.set_role_keeping_a_manager(id, r)? {
+            return Err(ApiErr::bad(NO_MANAGER_LEFT));
+        }
         audit(&app, &a.username, &ip, "user.role", &format!("{} -> {r}", u.username), "ok");
     }
     if let Some(d) = b.disabled {
         if d && (last_admin || id == a.user_id) {
             return Err(ApiErr::bad("cannot disable yourself or the last admin"));
         }
-        app.db.set_disabled(id, d)?;
+        if !app.db.set_disabled_keeping_a_manager(id, d)? {
+            return Err(ApiErr::bad(NO_MANAGER_LEFT));
+        }
         if d {
             app.sessions.delete_user(id);
             app.hub.kick_where(|v| v.user.eq_ignore_ascii_case(&u.username));
@@ -279,10 +311,19 @@ pub(crate) async fn update_user(
         // Their admin-page sessions end (D60); your own current one stays.
         let ended = app.sessions.revoke_other_web(id, if id == a.user_id { tok_of(&app, &h, &m) } else { String::new() }.as_str());
         out["ended_sessions"] = ended.into();
-        audit(&app, &a.username, &ip, "user.password_reset", &format!("{} (ended {ended} admin-page sessions)", u.username), "ok");
+        // D175: on request, its apps too (a leaked password may have signed one in).
+        let apps = if b.sign_out_apps {
+            let n = sign_out_apps(&app, id, &u.username)?;
+            out["apps_signed_out"] = true.into();
+            format!(", signed out its apps ({n} live)")
+        } else {
+            String::new()
+        };
+        audit(&app, &a.username, &ip, "user.password_reset", &format!("{} (ended {ended} admin-page sessions{apps})", u.username), "ok");
     }
-    if let Some(n) = &b.note {
-        app.db.set_note(id, n)?;
+    if let Some(n) = note.filter(|n| *n != u.note) {
+        app.db.set_note(id, &n)?;
+        audit(&app, &a.username, &ip, "user.note", &format!("{}: {n}", u.username), "ok");
     }
     Ok(Json(out))
 }
@@ -295,7 +336,9 @@ pub(crate) async fn delete_user(State(app): St, h: HeaderMap, m: Method, Connect
     if id == a.user_id || (app.db.is_user_manager(id)? && app.db.count_admins()? <= 1) {
         return Err(ApiErr::bad("cannot delete yourself or the last user who can manage users"));
     }
-    app.db.delete_user(id)?;
+    if !app.db.delete_user_keeping_a_manager(id)? {
+        return Err(ApiErr::bad(NO_MANAGER_LEFT));
+    }
     app.sessions.delete_user(id);
     app.hub.kick_where(|v| v.user.eq_ignore_ascii_case(&u.username));
     audit(&app, &a.username, &ip_of(&addr), "user.delete", &u.username, "ok");
@@ -315,7 +358,7 @@ pub(crate) fn host_for_links(h: &HeaderMap) -> String {
 
 pub(crate) fn pairing_payload(app: &App, h: &HeaderMap, uid: i64) -> Value {
     let code = app.sessions.create_pairing(uid, std::time::Duration::from_secs(600));
-    let uri = format!("tapkvm://pair?host={}&code={code}&fp={}", host_for_links(h), app.tls_fingerprint);
+    let uri = crate::tunnel::pairing_link(app, &host_for_links(h), &code);
     json!({ "code": code, "expires": unix_now() + 600, "uri": uri, "qr_svg": qr_svg(&uri) })
 }
 

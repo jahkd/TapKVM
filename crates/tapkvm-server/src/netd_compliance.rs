@@ -181,23 +181,112 @@ pub(crate) fn parse_sudo_list(stdout: &str, stderr: &str) -> Option<bool> {
 /// One `NOPASSWD` rule found in a sudoers file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NopasswdRule {
-    /// The user (or `%group`) the rule is for.
+    /// The user list as written: a user, `%group`, a `User_Alias` or a list.
     pub who: String,
+    /// The users and `%groups` the rule is for, with each `User_Alias`
+    /// replaced by its members and each list split (1.1.7 audit).
+    pub members: Vec<String>,
     pub file: String,
     pub line: String,
 }
 
-/// `NOPASSWD` rules in sudoers text (comments and `Defaults` lines ignored).
-/// Line continuations aren't joined: a rule split over lines still shows up
-/// by its first line, which is what we need to flag it.
+/// Sudoers lines with continuations (`\` at the end) joined, trimmed.
+fn sudoers_lines(text: &str) -> Vec<String> {
+    let mut out = vec![];
+    let mut cur = String::new();
+    for l in text.lines() {
+        let t = l.trim();
+        if let Some(head) = t.strip_suffix('\\') {
+            cur.push_str(head);
+            cur.push(' ');
+            continue;
+        }
+        cur.push_str(t);
+        out.push(std::mem::take(&mut cur).trim().to_string());
+    }
+    if !cur.trim().is_empty() {
+        out.push(cur.trim().to_string());
+    }
+    out
+}
+
+/// `User_Alias` definitions: `User_Alias A = x, %g : B = y` gives A and B.
+fn user_aliases(text: &str) -> std::collections::HashMap<String, Vec<String>> {
+    let mut out = std::collections::HashMap::new();
+    for l in sudoers_lines(text) {
+        let Some(rest) = l.strip_prefix("User_Alias").filter(|r| r.starts_with(char::is_whitespace)) else { continue };
+        for def in rest.split(':') {
+            if let Some((name, list)) = def.split_once('=') {
+                let members = list.split(',').map(|m| m.trim().to_string()).filter(|m| !m.is_empty()).collect();
+                out.insert(name.trim().to_string(), members);
+            }
+        }
+    }
+    out
+}
+
+/// The users and groups a user list names, aliases replaced (nested ones too,
+/// to a depth of 8). Negated entries (`!name`) are left out.
+fn expand_users(who: &str, aliases: &std::collections::HashMap<String, Vec<String>>) -> Vec<String> {
+    fn go(item: &str, aliases: &std::collections::HashMap<String, Vec<String>>, depth: u8, out: &mut Vec<String>) {
+        let item = item.trim();
+        if item.is_empty() || item.starts_with('!') {
+            return;
+        }
+        match aliases.get(item) {
+            Some(members) if depth < 8 => members.iter().for_each(|m| go(m, aliases, depth + 1, out)),
+            Some(_) => {}
+            None => out.push(item.to_string()),
+        }
+    }
+    let mut out = vec![];
+    who.split(',').for_each(|i| go(i, aliases, 0, &mut out));
+    out
+}
+
+/// `NOPASSWD` rules in sudoers text (comments, `Defaults` and alias lines
+/// ignored), with the `User_Alias` definitions in the same text (tests: the
+/// helper reads every file at once with [`nopasswd_rules_in`]).
+#[cfg(test)]
 pub fn nopasswd_rules(text: &str, file: &str) -> Vec<NopasswdRule> {
-    text.lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty() && !l.starts_with('#') && !l.starts_with("Defaults") && l.contains("NOPASSWD"))
+    rules_with(text, file, &user_aliases(text))
+}
+
+fn rules_with(text: &str, file: &str, aliases: &std::collections::HashMap<String, Vec<String>>) -> Vec<NopasswdRule> {
+    sudoers_lines(text)
+        .into_iter()
+        .filter(|l| !l.is_empty() && !l.starts_with('#') && !l.starts_with("Defaults") && !l.contains("_Alias") && l.contains("NOPASSWD"))
         .filter_map(|l| {
-            l.split_whitespace().next().map(|w| NopasswdRule { who: w.to_string(), file: file.to_string(), line: l.to_string() })
+            // The user list ends at the first space (a list has no spaces
+            // after commas in most files; `a, b` is joined here).
+            let who: String = {
+                let mut w = String::new();
+                for part in l.split_whitespace() {
+                    w.push_str(part);
+                    if !part.ends_with(',') {
+                        break;
+                    }
+                }
+                w
+            };
+            (!who.is_empty()).then(|| NopasswdRule {
+                members: expand_users(&who, aliases),
+                who,
+                file: file.to_string(),
+                line: l.to_string(),
+            })
         })
         .collect()
+}
+
+/// `NOPASSWD` rules in several sudoers files, `(path, text)`: a `User_Alias`
+/// defined in one file counts in all of them (sudo reads them as one).
+pub fn nopasswd_rules_in(files: &[(String, String)]) -> Vec<NopasswdRule> {
+    let mut aliases = std::collections::HashMap::new();
+    for (_, t) in files {
+        aliases.extend(user_aliases(t));
+    }
+    files.iter().flat_map(|(f, t)| rules_with(t, f, &aliases)).collect()
 }
 
 /// Every `NOPASSWD` rule in `/etc/sudoers` and `/etc/sudoers.d/*`.
@@ -208,12 +297,18 @@ pub fn all_nopasswd_rules() -> Vec<NopasswdRule> {
         v.sort();
         files.extend(v);
     }
-    files.iter().filter_map(|p| std::fs::read_to_string(p).ok().map(|t| nopasswd_rules(&t, &p.to_string_lossy()))).flatten().collect()
+    let texts: Vec<(String, String)> =
+        files.iter().filter_map(|p| std::fs::read_to_string(p).ok().map(|t| (p.to_string_lossy().into_owned(), t))).collect();
+    nopasswd_rules_in(&texts)
 }
 
-/// Does `user` get passwordless sudo, directly or through a group rule?
+/// Does `user` get passwordless sudo, directly, through a group, a list or a
+/// `User_Alias`?
 pub fn has_nopasswd(rules: &[NopasswdRule], user: &str, groups_of_user: &[String]) -> bool {
-    rules.iter().any(|r| r.who == user || r.who == "ALL" || r.who.strip_prefix('%').is_some_and(|g| groups_of_user.iter().any(|x| x == g)))
+    rules
+        .iter()
+        .flat_map(|r| &r.members)
+        .any(|m| m == user || m == "ALL" || m.strip_prefix('%').is_some_and(|g| groups_of_user.iter().any(|x| x == g)))
 }
 
 /// Comment out `user`'s own `NOPASSWD` lines in sudoers.d text; returns the new
@@ -713,7 +808,8 @@ pub fn shadow_accounts(shadow: &str) -> (Vec<String>, Vec<(String, String)>) {
         }
         if hash.is_empty() {
             empty.push(name.to_string());
-        } else if !hash.starts_with('!') && !hash.starts_with('*') && hash.starts_with('$') {
+        } else if !hash.starts_with('!') && !hash.starts_with('*') {
+            // Every hash crypt knows, the old DES kind (no `$`) too (1.1.7 audit).
             with.push((name.to_string(), hash.to_string()));
         }
     }
@@ -1142,6 +1238,32 @@ mod tests {
 #[cfg(test)]
 mod default_password_tests {
     use super::*;
+
+    /// 1.1.7 audit: an old DES hash (13 characters, no `$`) is checked too;
+    /// it is the weakest kind, not one to skip.
+    #[test]
+    fn des_hashes_are_checked_too() {
+        let (_, with) = shadow_accounts("old:abJnggxhB/yWI:19000::::::\nlocked:!abJnggxhB/yWI:19000::::::\n");
+        assert_eq!(with, [("old".to_string(), "abJnggxhB/yWI".to_string())]);
+    }
+
+    /// 1.1.7 audit: a `NOPASSWD` rule for a `User_Alias` or a list of users
+    /// counts for each user it names, also when the alias is in another file.
+    #[test]
+    fn nopasswd_through_user_aliases_and_lists() {
+        let main = "User_Alias ADMINS = alice, %wheel, \\\n  dave\nUser_Alias OPS = erin : NET = frank\n";
+        let d = "ADMINS ALL=(ALL) NOPASSWD: ALL\nbob,carol ALL=(ALL) NOPASSWD: ALL\nNET ALL=(ALL) NOPASSWD: /sbin/ip\nOPS ALL=(ALL) ALL\n";
+        let r = nopasswd_rules_in(&[("/etc/sudoers".into(), main.into()), ("/etc/sudoers.d/x".into(), d.into())]);
+        for u in ["alice", "bob", "carol", "dave", "frank"] {
+            assert!(has_nopasswd(&r, u, &[]), "{u}: {r:?}");
+        }
+        assert!(has_nopasswd(&r, "gina", &["wheel".into()]), "a group in an alias");
+        assert!(!has_nopasswd(&r, "erin", &[]), "OPS has no NOPASSWD rule");
+        assert!(!has_nopasswd(&r, "zed", &["sudo".into()]));
+        // The single-file form sees aliases in its own text.
+        let one = nopasswd_rules(&format!("{main}{d}"), "f");
+        assert!(has_nopasswd(&one, "alice", &[]) && has_nopasswd(&one, "carol", &[]));
+    }
 
     #[test]
     fn shadow_is_read_without_locked_accounts() {

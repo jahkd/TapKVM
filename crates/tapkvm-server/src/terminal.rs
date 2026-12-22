@@ -114,12 +114,12 @@ pub async fn handle(sock: WebSocket, app: Arc<App>, addr: SocketAddr) {
     let (cols, rows) = parse_resize(&t).unwrap_or((80, 24));
     // A wrong or reused token is a sign-in failure: counted by the same
     // per-address limiter as the admin page, and recorded.
-    if !app.login_ip.allowed(&ip) {
+    if !app.login_ip.allowed(&crate::auth::limit_key(&ip)) {
         crate::ws_send::close(&mut tx, closed("too many attempts. Try again later")).await;
         return;
     }
     let Some(s) = app.sessions.lookup(&token).filter(|s| s.kind == "term") else {
-        app.login_ip.fail(&ip);
+        app.login_ip.fail(&crate::auth::limit_key(&ip));
         crate::api::audit(&app, "-", &ip, "terminal.open", "", "failed: invalid, expired or already used token");
         crate::ws_send::close(&mut tx, closed("invalid or expired token")).await;
         return;

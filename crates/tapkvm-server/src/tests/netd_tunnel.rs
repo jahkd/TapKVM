@@ -91,6 +91,8 @@ fn versions_and_connections_are_read_from_cloudflared() {
 
 /// Answers `<root>/…/cloudflared --version` from the file's contents (a missing
 /// file fails, as a missing program would); everything else goes to the script.
+/// The program must be started through `setpriv` as the tunnel's user with no
+/// privileges (1.1.7 audit): a start as root fails and is counted.
 struct Machine {
     root: std::path::PathBuf,
     script: Arc<Script>,
@@ -98,15 +100,64 @@ struct Machine {
     versions: Arc<std::sync::atomic::AtomicUsize>,
 }
 
+/// How often cloudflared was started as root (must stay 0).
+static AS_ROOT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 impl crate::netd::nm::CommandRunner for Machine {
     fn run<'a>(&'a self, prog: &'a str, args: &'a [&'a str], t: u64) -> futures_util::future::BoxFuture<'a, anyhow::Result<String>> {
-        if prog.starts_with(&*self.root.to_string_lossy()) && args == ["--version"] {
+        let root = self.root.to_string_lossy().into_owned();
+        if prog.starts_with(&root) && args == ["--version"] {
+            AS_ROOT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            return Box::pin(async move { Err(anyhow::anyhow!("cloudflared started as root")) });
+        }
+        if prog == "setpriv"
+            && let Some(i) = args.iter().position(|a| *a == "--")
+            && args[..i] == UNPRIVILEGED
+            && args.len() == i + 3
+            && args[i + 1].starts_with(&root)
+            && args[i + 2] == "--version"
+        {
             self.versions.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            let r = std::fs::read_to_string(prog).map_err(|e| anyhow::anyhow!("{prog}: {e}"));
+            let r = std::fs::read_to_string(args[i + 1]).map_err(|e| anyhow::anyhow!("{}: {e}", args[i + 1]));
             return Box::pin(async move { r });
         }
         self.script.run(prog, args, t)
     }
+}
+
+/// 1.1.7 audit: the helper never starts a downloaded cloudflared as root, not
+/// even to read its version: it runs as `tapkvm-tunnel` with no privileges.
+#[tokio::test]
+async fn cloudflared_never_runs_as_root() {
+    let (old, new) = (bin("2026.11.1"), bin("2026.12.2"));
+    let (f, _s, root) = machine_for("tunnel-unprivileged", release("2026.12.2", &new, None), new.clone(), true, true);
+    put(&root, BIN, &String::from_utf8(old).unwrap());
+    put(&root, TOKEN, "t");
+    let before = AS_ROOT.load(std::sync::atomic::Ordering::SeqCst);
+    let r = crate::netd_tools::host::with(f.clone(), update(true)).await.unwrap();
+    assert_eq!(r["message"], "cloudflared 2026.12.2 installed (was 2026.11.1)");
+    let s = crate::netd_tools::host::with(f, status()).await.unwrap();
+    assert_eq!(s["version"], "2026.12.2");
+    assert_eq!(AS_ROOT.load(std::sync::atomic::Ordering::SeqCst), before, "started as root");
+    for want in ["--reuid=tapkvm-tunnel", "--regid=tapkvm-tunnel", "--clear-groups", "--no-new-privs", "--bounding-set=-all"] {
+        assert!(UNPRIVILEGED.contains(&want), "{want}");
+    }
+}
+
+/// 1.1.7 audit: an older release (GitHub's answer can be wrong or replayed)
+/// never replaces a newer cloudflared.
+#[tokio::test]
+async fn an_older_cloudflared_is_never_installed() {
+    let (cur, old) = (bin("2026.12.10"), bin("2026.12.2"));
+    let (f, s, root) = machine_for("tunnel-older", release("2026.12.2", &old, None), old.clone(), true, true);
+    put(&root, BIN, &String::from_utf8(cur.clone()).unwrap());
+    put(&root, TOKEN, "t");
+    let r = crate::netd_tools::host::with(f, update(true)).await.unwrap();
+    assert!(r["message"].as_str().unwrap().contains("is newer than"), "{r}");
+    assert_eq!(installed(&root).as_bytes(), cur.as_slice());
+    assert_eq!(s.calls().iter().filter(|c| c.starts_with("curl")).count(), 1, "only GitHub's answer");
+    assert!(newer("2026.12.10", "2026.12.2") && newer("2027.1.0", "2026.12.10") && !newer("2026.12.2", "2026.12.2"));
+    assert!(!newer("2026.9.0", "2026.12.2"));
 }
 
 /// A machine where GitHub serves `release` and the download is `served`; the tunnel

@@ -9,16 +9,21 @@
 //! Cloudflare, which ends the outer HTTPS at its edge, carries only ciphertext; the
 //! apps pin the certificate as on the private network (`tapkvm-reach`).
 //!
-//! Inside, only the apps' API is served (`/api/…`; the admin pages are for the
-//! private network). A tunnelled client never counts as local: its address is the
-//! one Cloudflare reports (`CF-Connecting-IP`, required, never a private one), so
-//! the unencrypted stream (D62) is refused and every limit is per real address.
+//! Inside, only the routes the apps use are served ([`app_route`], D174); the admin
+//! page and its API are for the private network. A tunnelled request carries no
+//! cookie (the admin page's sign-in), cannot make one (`/api/login` needs `device`)
+//! and is marked ([`Tunnelled`], [`tunnelled`]): the stream takes only app sign-ins
+//! from it, and its audit entries say so ([`AUDIT_MARK`]). A tunnelled client never
+//! counts as local: its address is the one Cloudflare reports (`CF-Connecting-IP`,
+//! required, never a private one), so the unencrypted stream (D62) is refused and
+//! every limit is per real address, with one more limit for all tunnelled clients
+//! together (`auth::TunnelLimits`).
 //! Off unless the admin turned remote access on ([`KEY_ENABLED`]).
 
 use crate::app::App;
 use axum::Router;
 use axum::extract::{ConnectInfo, State, WebSocketUpgrade, ws::Message};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{HeaderMap, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use futures_util::{SinkExt, StreamExt};
@@ -34,6 +39,8 @@ pub const KEY_ENABLED: &str = "tunnel.enabled";
 pub const KEY_HOST: &str = "tunnel.host";
 /// Tunnelled connections at once (each app uses two or three).
 pub const MAX_CONNECTIONS: usize = 32;
+/// Added to the target of each audit entry made through the tunnel (D175).
+pub const AUDIT_MARK: &str = " (through the tunnel)";
 
 static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(MAX_CONNECTIONS);
 
@@ -48,6 +55,18 @@ pub fn host(app: &App) -> Option<String> {
     }
     let h = app.db.setting(KEY_HOST).ok().flatten()?;
     tapkvm_reach::tunnel_url(&h).map(|_| h.trim().to_ascii_lowercase())
+}
+
+/// A pairing link (QR code) for the apps. While remote access is on it also names the
+/// tunnel: an app away from the box's network pairs through it, with the certificate
+/// in the link pinned, so Cloudflare cannot take the code or stand in for the box (D176).
+pub fn pairing_link(app: &App, at: &str, code: &str) -> String {
+    let mut uri = format!("tapkvm://pair?host={at}&code={code}&fp={}", app.tls_fingerprint);
+    if let Some(t) = host(app) {
+        uri.push_str("&tunnel=");
+        uri.push_str(&t);
+    }
+    uri
 }
 
 /// The client's address as Cloudflare reports it; `None` when it is missing,
@@ -91,10 +110,45 @@ pub fn relay(app: Arc<App>) -> Router {
     Router::new().route(E2E_PATH, get(upgrade)).with_state((app, inner))
 }
 
-/// Only the apps' API: everything else answers 404, as an unknown path would.
+/// A request that came through the tunnel (request extension, set by `carry`).
+#[derive(Clone, Copy, Debug)]
+pub struct Tunnelled;
+
+tokio::task_local! {
+    static TUNNELLED: ();
+}
+
+/// Is the request being handled now one that came through the tunnel? True inside
+/// its handler (and the audit entries it writes); false everywhere else.
+pub fn tunnelled() -> bool {
+    TUNNELLED.try_with(|_| ()).is_ok()
+}
+
+/// Run `f` as part of a tunnelled request (the stream, after its upgrade).
+pub async fn as_tunnelled<F: std::future::Future>(f: F) -> F::Output {
+    TUNNELLED.scope((), f).await
+}
+
+/// The routes the apps use through the tunnel (D174): the box's identity, an app's
+/// sign-in and pairing, the stream, and the viewer's update check and download.
+pub fn app_route(method: &Method, path: &str) -> bool {
+    match (method.as_str(), path) {
+        ("GET", "/api/info" | "/api/stream" | "/api/client/update") | ("POST", "/api/login" | "/api/pair") => true,
+        ("GET", p) => p.strip_prefix("/api/client/download/").is_some_and(|k| !k.is_empty() && !k.contains('/')),
+        _ => false,
+    }
+}
+
+/// Only the apps' routes: everything else answers 404, as an unknown path would.
+/// A request without the tunnel's mark is refused the same way (fail closed).
 fn apps_only(r: Router) -> Router {
-    r.layer(axum::middleware::from_fn(|req: axum::extract::Request, next: axum::middleware::Next| async move {
-        if req.uri().path().starts_with("/api/") { next.run(req).await } else { StatusCode::NOT_FOUND.into_response() }
+    r.layer(axum::middleware::from_fn(|mut req: axum::extract::Request, next: axum::middleware::Next| async move {
+        if req.extensions().get::<Tunnelled>().is_none() || !app_route(req.method(), req.uri().path()) {
+            return StatusCode::NOT_FOUND.into_response();
+        }
+        // The admin page's sign-in never comes through the tunnel.
+        req.headers_mut().remove(header::COOKIE);
+        TUNNELLED.scope((), next.run(req)).await
     }))
 }
 
@@ -130,7 +184,7 @@ async fn carry(socket: axum::extract::ws::WebSocket, inner: Router, ip: IpAddr) 
         Ok(Ok(t)) => t,
         _ => return,
     };
-    let svc = inner.layer(axum::Extension(ConnectInfo(SocketAddr::new(ip, 0))));
+    let svc = inner.layer(axum::Extension(ConnectInfo(SocketAddr::new(ip, 0)))).layer(axum::Extension(Tunnelled));
     let svc = hyper_util::service::TowerToHyperService::new(svc);
     let _ = hyper_util::server::conn::auto::Builder::new(hyper_util::rt::TokioExecutor::new())
         .serve_connection_with_upgrades(hyper_util::rt::TokioIo::new(tls), svc)

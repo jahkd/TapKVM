@@ -316,7 +316,7 @@ pub async fn create_backup(db_snapshot: &str, dir: &str, kind: &str, keep: usize
     backup_folder(dir, data_dir)?;
     // Never a "backup" without the database: tar --ignore-failed-read would
     // quietly skip a missing snapshot (and rotation could then delete a good one).
-    let snap = handed_over(db_snapshot, ".db")?;
+    let snap_file = handed_over(db_snapshot, ".db")?;
     let keys = backup_keys()?;
     let name = format!(
         "tapkvm-backup-{}-v{}-{}-{kind}{}",
@@ -332,6 +332,12 @@ pub async fn create_backup(db_snapshot: &str, dir: &str, kind: &str, keep: usize
     let mdir = Path::new(db_snapshot).parent().unwrap_or(Path::new(RUN_DIR)).join(format!("manifest-{:016x}", rand::random::<u64>()));
     std::fs::create_dir_all(mdir.join("tapkvm-manifest"))?;
     std::fs::write(mdir.join("tapkvm-manifest/accounts.json"), serde_json::to_vec_pretty(&super::restore::accounts_now().await)?)?;
+    // tar reads the copy made from the open file (1.1.7 audit), not the path the server named.
+    let snap = mdir.join("snapshot.db");
+    if let Err(e) = copy_handed_over(snap_file, &snap) {
+        let _ = std::fs::remove_dir_all(&mdir);
+        return Err(e.into());
+    }
     let mut args = backup_args(&snap.to_string_lossy(), "-", data_dir, Some(&mdir));
     // D135: a TPM-sealed device key goes into the (encrypted) backup as a key
     // file, so a restore works on new hardware and seals it to that TPM.
@@ -479,11 +485,19 @@ pub async fn backup_recovery(passphrase: Option<String>) -> Res {
     Ok(json!({ "recovery_set": set }))
 }
 
-/// A file the server hands the helper for a backup or diagnostics: only a
-/// plain file directly in the server's own runtime folder, with the expected
-/// ending. Without this the server could name any path and have root pack it
-/// into a download.
-pub fn handed_over(path: &str, ending: &str) -> std::io::Result<PathBuf> {
+/// A file the server hands the helper for a backup, diagnostics or an
+/// update: only a plain file directly in the server's own runtime folder,
+/// with the expected ending. Without this the server could name any path and
+/// have root pack it into a download.
+///
+/// The file is opened once, without following a link (`O_NOFOLLOW`), and the
+/// checks are made on the open file (1.1.7 audit). Callers read from the
+/// returned file, never from the path again, so the server can't swap the
+/// path between the check and the read. A file with more than one name (a
+/// hard link, which could be a root file) is refused, and a FIFO does not
+/// block the open (`O_NONBLOCK`).
+pub fn handed_over(path: &str, ending: &str) -> std::io::Result<std::fs::File> {
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
     let refuse = |why: &str| std::io::Error::new(std::io::ErrorKind::PermissionDenied, format!("{path}: {why}"));
     let p = Path::new(path);
     if p.parent() != Some(crate::app::runtime_dir().as_path()) {
@@ -493,12 +507,28 @@ pub fn handed_over(path: &str, ending: &str) -> std::io::Result<PathBuf> {
     if !name.ends_with(ending) || name.starts_with('.') {
         return Err(refuse("not a file the helper takes"));
     }
-    // Not a link to something else (and not a folder).
-    match std::fs::symlink_metadata(p) {
-        Ok(m) if m.file_type().is_file() => Ok(p.to_path_buf()),
-        Ok(_) => Err(refuse("not a regular file")),
-        Err(e) => Err(e),
+    let f = match std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(p) {
+        Ok(f) => f,
+        Err(e) if e.raw_os_error() == Some(libc::ELOOP) => return Err(refuse("a link, not a regular file")),
+        Err(e) => return Err(e),
+    };
+    let m = f.metadata()?;
+    if !m.file_type().is_file() {
+        return Err(refuse("not a regular file"));
     }
+    if m.nlink() != 1 {
+        return Err(refuse("the file has more than one name (a hard link)"));
+    }
+    Ok(f)
+}
+
+/// Copy a [`handed_over`] file to `to` (a new file, mode 0600), from the open
+/// file and not its path.
+pub fn copy_handed_over(mut from: std::fs::File, to: &Path) -> std::io::Result<u64> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let _ = std::fs::remove_file(to);
+    let mut out = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).custom_flags(libc::O_NOFOLLOW).open(to)?;
+    std::io::copy(&mut from, &mut out)
 }
 
 pub(crate) fn regex_escape(s: &str) -> String {
@@ -619,9 +649,9 @@ pub async fn diagnostics<W: AsyncWrite + Unpin>(extra: Option<&str>, video_dev: 
     crate::hwinfo::merge_root(&mut inv, crate::hwinfo::root_facts(Path::new("/")), true);
     let _ = std::fs::write(dir.join("hardware.json"), serde_json::to_vec_pretty(&inv).unwrap_or_default());
     if let Some(x) = extra
-        && let Ok(p) = handed_over(x, ".txt")
+        && let Ok(f) = handed_over(x, ".txt")
     {
-        let _ = std::fs::copy(&p, dir.join("events.txt"));
+        let _ = copy_handed_over(f, &dir.join("events.txt"));
     }
     let name = format!("tapkvm-diagnostics-{}-{}.tar.gz", crate::config::hostname(), crate::db::unix_now());
     let d = dir.to_string_lossy().into_owned();
@@ -891,6 +921,44 @@ mod handed_over_tests {
         assert!(handed_over(link.to_str().unwrap(), ".db").is_err(), "a link is not followed");
         let _ = std::fs::remove_file(&link);
         let _ = std::fs::remove_file(&good);
+    }
+
+    /// 1.1.7 audit: the helper reads the file it checked, not a path the
+    /// server can change between the check and the copy. A second name for
+    /// the file (a hard link, which can point at a root file) is refused, and
+    /// a FIFO does not block the helper.
+    #[test]
+    fn a_handed_over_file_is_opened_once_and_has_one_name() {
+        let run = crate::app::runtime_dir();
+        std::fs::create_dir_all(&run).unwrap();
+        let pid = std::process::id();
+        let good = run.join(format!("t{pid}-once.db"));
+        std::fs::write(&good, b"snapshot").unwrap();
+        let mut f = handed_over(good.to_str().unwrap(), ".db").unwrap();
+        // The open file stays the checked file after the path changes.
+        std::fs::remove_file(&good).unwrap();
+        std::os::unix::fs::symlink("/etc/passwd", &good).unwrap();
+        let mut got = String::new();
+        std::io::Read::read_to_string(&mut f, &mut got).unwrap();
+        assert_eq!(got, "snapshot");
+        let _ = std::fs::remove_file(&good);
+        // A hard link: two names for one file.
+        let a = run.join(format!("t{pid}-a.txt"));
+        let b = run.join(format!("t{pid}-b.txt"));
+        std::fs::write(&a, b"x").unwrap();
+        let _ = std::fs::remove_file(&b);
+        std::fs::hard_link(&a, &b).unwrap();
+        assert!(handed_over(b.to_str().unwrap(), ".txt").is_err(), "a hard link is refused");
+        let _ = std::fs::remove_file(&b);
+        assert!(handed_over(a.to_str().unwrap(), ".txt").is_ok(), "one name again");
+        let _ = std::fs::remove_file(&a);
+        // A FIFO: refused at once (no writer would block the open).
+        let fifo = run.join(format!("t{pid}-fifo.txt"));
+        let _ = std::fs::remove_file(&fifo);
+        let c = std::ffi::CString::new(fifo.to_str().unwrap()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+        assert!(handed_over(fifo.to_str().unwrap(), ".txt").is_err());
+        let _ = std::fs::remove_file(&fifo);
     }
 
     #[test]

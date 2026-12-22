@@ -123,6 +123,8 @@ async fn run(cmd: Cmd) -> anyhow::Result<()> {
                 (None, Some(u), Some(p)) => net::login(&address, &fp, &u, &p, None, device).await?,
                 _ => anyhow::bail!("give --pair, or --user and --password"),
             };
+            // --trust or --fingerprint accepts the certificate, also a changed one.
+            cfg.accept_certificate(&address, &fp);
             cfg.signed_in(ServerEntry {
                 name: info.name.clone(),
                 address: config::normalize_address(&address),

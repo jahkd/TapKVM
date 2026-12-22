@@ -85,22 +85,40 @@ pub fn list(dir: &Path) -> Vec<Image> {
 
 #[cfg(unix)]
 /// The checks the **root helper** makes before it shows a file to the source.
-/// Returns the path to put behind the drive.
-pub fn check_image(media_dir: &Path, name: &str, cdrom: bool) -> Result<PathBuf, String> {
+/// Returns the image, open: the helper gives the drive this open file, never
+/// the name again (1.1.7 audit), so the server, which owns the media folder,
+/// can't swap the name for a link to a root file after the check.
+pub fn check_image(media_dir: &Path, name: &str, cdrom: bool) -> Result<std::fs::File, String> {
+    use std::os::fd::{AsRawFd, FromRawFd};
+    use std::os::unix::fs::OpenOptionsExt;
     if !valid_name(name) {
         return Err("not an image name (letters, digits, spaces and . _ - + ( ), ending in .iso or .img)".into());
     }
-    let path = media_dir.join(name);
-    let meta = path.symlink_metadata().map_err(|_| format!("no image called \"{name}\""))?;
+    // The directory itself may be a link (to a mounted disk); the file is
+    // opened inside it and may not be a link (no `/` in a valid name).
+    let dir = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY)
+        .open(media_dir)
+        .map_err(|e| format!("{}: {e}", media_dir.display()))?;
+    let cname = std::ffi::CString::new(name).map_err(|_| "not an image name".to_string())?;
+    // SAFETY: `dir` is an open directory and `cname` a valid C string; the
+    // descriptor returned is new and owned by the File below.
+    let fd =
+        unsafe { libc::openat(dir.as_raw_fd(), cname.as_ptr(), libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC) };
+    if fd < 0 {
+        let e = std::io::Error::last_os_error();
+        return Err(match e.raw_os_error() {
+            Some(libc::ENOENT) => format!("no image called \"{name}\""),
+            Some(libc::ELOOP) => format!("\"{name}\" is not a regular file"),
+            _ => format!("{name}: {e}"),
+        });
+    }
+    // SAFETY: `fd` is a new descriptor that nothing else owns.
+    let f = unsafe { std::fs::File::from_raw_fd(fd) };
+    let meta = f.metadata().map_err(|e| format!("{name}: {e}"))?;
     if !meta.is_file() {
         return Err(format!("\"{name}\" is not a regular file"));
-    }
-    // The directory itself may be a link (to a mounted disk); the file may not
-    // lead anywhere else.
-    let real_dir = media_dir.canonicalize().map_err(|e| format!("{}: {e}", media_dir.display()))?;
-    let real = path.canonicalize().map_err(|e| format!("{name}: {e}"))?;
-    if real.parent() != Some(real_dir.as_path()) {
-        return Err(format!("\"{name}\" is not inside the media folder"));
     }
     if meta.len() == 0 {
         return Err(format!("\"{name}\" is empty"));
@@ -108,7 +126,7 @@ pub fn check_image(media_dir: &Path, name: &str, cdrom: bool) -> Result<PathBuf,
     if cdrom && meta.len() >= CDROM_MAX {
         return Err(format!("\"{name}\" is too big for a CD-ROM (limit {} MB): insert it as a disk instead", CDROM_MAX / 1_000_000));
     }
-    Ok(real)
+    Ok(f)
 }
 
 /// What is in the drive now.
@@ -301,7 +319,9 @@ mod tests {
         std::fs::write(outside.join("secret.img"), b"s").unwrap();
         std::os::unix::fs::symlink(outside.join("secret.img"), d.join("secret.img")).unwrap();
 
-        assert_eq!(check_image(&d, "ok.iso", true), Ok(d.canonicalize().unwrap().join("ok.iso")));
+        let mut ok = String::new();
+        std::io::Read::read_to_string(&mut check_image(&d, "ok.iso", true).unwrap(), &mut ok).unwrap();
+        assert_eq!(ok, "data");
         for (name, why) in [
             ("../etc/passwd", "not an image name"),
             ("/etc/passwd", "not an image name"),

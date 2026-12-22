@@ -36,10 +36,6 @@ pub enum Dialog {
     TypeText {
         text: String,
     },
-    /// An update was installed: restart to use it (D144).
-    Restart {
-        version: String,
-    },
     Message {
         title: String,
         text: String,
@@ -66,10 +62,11 @@ enum Outcome {
         profile: Profile,
         /// The internet address as typed (D159); checked when saved.
         tunnel: String,
+        /// Remove the saved internet address (the Remove button).
+        remove_tunnel: bool,
     },
     Type(String),
     Open(Dialog),
-    Restart,
     /// Full screen at login on or off for a server; the dialog stays open.
     Kiosk(bool, Option<String>, Dialog),
 }
@@ -115,7 +112,6 @@ impl TapKvmApp {
             Dialog::Confirm { .. } => "tapkvm-confirm",
             Dialog::TypeText { .. } => "tapkvm-type",
             Dialog::Message { .. } => "tapkvm-message",
-            Dialog::Restart { .. } => "tapkvm-restart",
         });
         let mut out = None;
         let resp = egui::Modal::new(id).show(ctx, |ui| {
@@ -145,16 +141,6 @@ impl TapKvmApp {
                         (true, _) if !text.is_empty() => Outcome::Type(text),
                         (_, true) => Outcome::Close,
                         _ => Outcome::Keep(Dialog::TypeText { text }),
-                    }
-                }
-                Dialog::Restart { version } => {
-                    ui.heading("Update installed");
-                    ui.add_space(4.0);
-                    ui.label(format!("Version {version} is installed. It runs from the next start. A restart closes this window and its connection."));
-                    match buttons(ui, "Restart now", Some("Later")) {
-                        (true, _) => Outcome::Restart,
-                        (_, true) => Outcome::Close,
-                        _ => Outcome::Keep(Dialog::Restart { version }),
                     }
                 }
                 Dialog::Message { title, text } => {
@@ -188,15 +174,14 @@ impl TapKvmApp {
                 self.save_cfg();
                 super::apply_prefs(ctx, &self.cfg.app);
             }
-            Outcome::SaveServer { address, name, profile, tunnel } => {
-                if self.save_tunnel(&address, &tunnel) {
+            Outcome::SaveServer { address, name, profile, tunnel, remove_tunnel } => {
+                if self.save_tunnel(&address, &tunnel, remove_tunnel) {
                     self.save_server(&address, &name, profile);
                 } else {
                     let error = tapkvm_reach::tunnel_host(&tunnel).err().map(str::to_string);
                     self.dialog = Some(Dialog::Server { address, name, draft: profile, error, tab: 0 });
                 }
             }
-            Outcome::Restart => self.restart(ctx),
             Outcome::Kiosk(on, server, d) => {
                 self.dialog = Some(d);
                 self.set_kiosk(on, server, ctx);
@@ -400,6 +385,10 @@ impl TapKvmApp {
             ui.label("");
             ui.checkbox(&mut draft.update_from_github, "If the box has none, ask GitHub (the release's signature is checked)");
             ui.end_row();
+            ui.label("");
+            ui.checkbox(&mut draft.install_updates, "Install updates automatically")
+                .on_hover_text("A new version is installed when the client finds one. A package or a Mac disk image is downloaded and checked, and the client shows the last step.");
+            ui.end_row();
             ui.label("GitHub repository");
             ui.vertical(|ui| {
                 ui.horizontal(|ui| {
@@ -448,7 +437,10 @@ impl TapKvmApp {
         // What is typed for the internet address lives with the dialog's window until saved.
         let tunnel_id = egui::Id::NULL.with(("tapkvm-server-tunnel", address.clone()));
         let mut tunnel: String = ui.data(|d| d.get_temp::<String>(tunnel_id)).unwrap_or_default();
-        // The saved one is private and never shown; empty keeps it.
+        // The saved one is private and never shown; empty keeps it, unless
+        // Remove was clicked (1.1.7 audit: there was no way to remove it).
+        let remove_id = tunnel_id.with("remove");
+        let mut remove_tunnel = ui.data(|d| d.get_temp::<bool>(remove_id)).unwrap_or(false);
         let saved_tunnel = entry.as_ref().is_some_and(|e| e.tunnel.is_some());
         let mut next = None;
         if let Some(e) = &error {
@@ -479,12 +471,25 @@ impl TapKvmApp {
                         ui.add(
                             egui::TextEdit::singleline(&mut tunnel)
                                 .password(!shown)
-                                .hint_text(if saved_tunnel { "Saved. Type a new one to replace it." } else { "kvm.example.com (remote access, optional)" })
+                                .hint_text(if remove_tunnel {
+                                    "Removed when you save."
+                                } else if saved_tunnel {
+                                    "Saved. Type a new one to replace it."
+                                } else {
+                                    "kvm.example.com (remote access, optional)"
+                                })
                                 .desired_width(320.0),
                         )
                         .on_hover_text("The host name of the Cloudflare tunnel of the box, from its admin page (Settings → Network → Remote access). The client uses it when the box does not answer on this network. After one connection at home, the client knows it.");
                         if ui.checkbox(&mut shown, "Show").changed() {
                             ui.data_mut(|d| d.insert_temp(shown_id, shown));
+                        }
+                        if saved_tunnel
+                            && !remove_tunnel
+                            && ui.button("Remove").on_hover_text("Remove the saved internet address when you save").clicked()
+                        {
+                            remove_tunnel = true;
+                            tunnel.clear();
                         }
                     });
                     ui.end_row();
@@ -594,7 +599,7 @@ impl TapKvmApp {
             return Outcome::Open(d);
         }
         let out = match buttons(ui, "Save", Some("Cancel")) {
-            (true, _) => Outcome::SaveServer { address, name, profile: draft, tunnel: tunnel.clone() },
+            (true, _) => Outcome::SaveServer { address, name, profile: draft, tunnel: tunnel.clone(), remove_tunnel },
             (_, true) => Outcome::Close,
             _ => Outcome::Keep(Dialog::Server { address, name, draft, error, tab }),
         };
@@ -605,6 +610,12 @@ impl TapKvmApp {
                 d.insert_temp(tunnel_id, tunnel);
             }),
             _ => ui.data_mut(|d| d.remove::<String>(tunnel_id)),
+        }
+        match &out {
+            Outcome::Keep(_) => ui.data_mut(|d| {
+                d.insert_temp(remove_id, remove_tunnel);
+            }),
+            _ => ui.data_mut(|d| d.remove::<bool>(remove_id)),
         }
         out
     }

@@ -19,6 +19,8 @@ pub(crate) mod background;
 mod consistency;
 mod golden;
 mod ha;
+/// Fixes from the 1.1.7 audit (D175).
+mod hardening;
 mod help_text;
 mod interactions;
 mod jobs;

@@ -137,10 +137,21 @@ impl Engine {
         }
     }
 
-    /// Save a box with the certificate the person accepted.
-    pub fn trust(&mut self, address: &str, name: &str, fp: &str) {
-        let tunnel = self.find(address).and_then(|b| b.tunnel.clone());
-        self.keep(Saved { name: name.to_string(), addr: address.trim().to_string(), fp: tls::normalize_fp(fp), token: None, tunnel });
+    /// Save a box with the certificate the person accepted: "" or the reason.
+    /// Add never re-pins a saved box: for another certificate the person removes
+    /// the box first. With the same certificate, the box keeps its token.
+    pub fn trust(&mut self, address: &str, name: &str, fp: &str) -> String {
+        let fp = tls::normalize_fp(fp);
+        let b = match self.find(address) {
+            Some(b) if tls::normalize_fp(&b.fp) != fp => {
+                log::warn!("tapkvm-android: refused to trust a saved box with another certificate");
+                return format!("{} is on the list with another certificate. Remove the box first to trust this certificate.", b.name);
+            }
+            Some(b) => Saved { name: name.to_string(), ..b.clone() },
+            None => Saved { name: name.to_string(), addr: address.trim().to_string(), fp, token: None, tunnel: None },
+        };
+        self.keep(b);
+        String::new()
     }
 
     /// A saved box, as kept (for the network steps that run without the engine's lock).
@@ -169,9 +180,26 @@ impl Engine {
     /// A pairing link, read.
     pub fn pair_link(&self, text: &str) -> String {
         match pairing::parse(text) {
-            Ok(l) => json!({ "host": l.host, "code": l.code, "fingerprint": l.fp }).to_string(),
+            Ok(l) => match self.re_pin(&l) {
+                Some(e) => e,
+                None => json!({ "host": l.host, "code": l.code, "fingerprint": l.fp }).to_string(),
+            },
             Err(e) => error(e),
         }
+    }
+
+    /// A link can come from any app or page: it never re-pins a box this phone already
+    /// trusts with another certificate (the desktop warns when a box's certificate changes).
+    pub(crate) fn re_pin(&self, l: &pairing::PairLink) -> Option<String> {
+        let b = self.find(&l.host)?;
+        if tls::normalize_fp(&b.fp) == tls::normalize_fp(&l.fp) {
+            return None;
+        }
+        log::warn!("tapkvm-android: refused a pairing code for a saved box: it names another certificate");
+        Some(error(format!(
+            "The certificate in this pairing code is not the one this phone trusts for {}. This phone sends nothing to it.",
+            b.name
+        )))
     }
 
     /// Pair (network): the box adds this phone and gives it a token.
@@ -180,6 +208,9 @@ impl Engine {
             Ok(l) => l,
             Err(e) => return error(e),
         };
+        if let Some(e) = self.re_pin(&l) {
+            return e;
+        }
         match pairing::pair(&l, device) {
             Ok(done) => self.paired(&l, done),
             Err(e) => error(e),
@@ -188,6 +219,9 @@ impl Engine {
 
     /// Keep a box that paired: `{name}`.
     pub fn paired(&mut self, l: &pairing::PairLink, done: pairing::Paired) -> String {
+        if let Some(e) = self.re_pin(l) {
+            return e;
+        }
         let name = self.find(&l.host).map(|b| b.name.clone()).unwrap_or(done.name.clone());
         self.keep(Saved { name: name.clone(), addr: l.host.clone(), fp: l.fp.clone(), token: Some(done.token), tunnel: done.tunnel });
         json!({ "name": name }).to_string()

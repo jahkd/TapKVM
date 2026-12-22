@@ -67,7 +67,7 @@ There are eight built-in permission groups, and admins can add custom groups. No
   - `init.create_admin`, `init.reset_admin`
   - `ssh.keys.download`
   - `terminal.close`, `terminal.open`, `terminal.settings`
-  - `user.access`, `user.create`, `user.delete`, `user.disable`, `user.enable`, `user.password_reset`, `user.role`
+  - `user.access`, `user.create`, `user.delete`, `user.disable`, `user.enable`, `user.note`, `user.password_reset`, `user.role`
 
 ## CC6.6 — Boundary protection: network exposure
 

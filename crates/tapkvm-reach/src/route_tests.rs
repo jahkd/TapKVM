@@ -65,7 +65,7 @@ async fn another_device_on_the_private_address_leads_to_the_tunnel() {
 /// A ws:// tunnel on this computer stands in for wss://<host> in the tests.
 fn register_with_url(private: &str, url: &str, fp: &str) {
     with(|m| {
-        m.insert(private.to_string(), Box_ { tunnel: Some(url.to_string()), pinned: pinned(fp), way: None, fwd: None });
+        m.insert(private.to_string(), Box_ { tunnel: Some(url.to_string()), pinned: pinned(fp), way: None, fwd: None, mismatch: None });
     });
 }
 
@@ -92,4 +92,30 @@ async fn the_tunnel_is_checked_before_it_is_used() {
     let (a, way) = address(&gone).await;
     assert_eq!(way, Way::Tunnel);
     assert_eq!(ask(&a, &c.fp, "checked").await.unwrap(), "box got: checked\n");
+}
+
+/// 1.1.7 audit: a tunnel that answers with another certificate is not used, and
+/// it is told apart from a tunnel that does not answer: the app can then warn
+/// about a changed certificate (D41) in place of trying the private address for ever.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tunnel_to_another_certificate_is_told_apart_from_no_answer() {
+    let (c, other) = (cert(), cert());
+    let dead = |l: tokio::net::TcpListener| l.local_addr().unwrap().to_string();
+    let gone = dead(tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap());
+    let nobody = dead(tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap());
+    register_with_url(&gone, &format!("ws://{nobody}{}", crate::E2E_PATH), &c.fp);
+    assert_eq!(address(&gone).await.1, Way::Private);
+    assert_eq!(tunnel_mismatch(&gone), None, "no answer is not a changed certificate");
+    let (wrong, _) = tunnel_box(&other).await;
+    register_with_url(&gone, &wrong, &c.fp);
+    assert_eq!(address(&gone).await, (gone.clone(), Way::Private), "not used");
+    let at = tunnel_mismatch(&gone).expect("a changed certificate through the tunnel");
+    // The app connects there with its own pinned settings and sees the other certificate.
+    assert!(ask(&at, &c.fp, "x").await.is_err(), "the pin still refuses it");
+    assert_eq!(ask(&at, &other.fp, "x").await.unwrap(), "box got: x\n", "it leads to the box that presents the other certificate");
+    // The box's own tunnel again: no mismatch.
+    let (url, _) = tunnel_box(&c).await;
+    register_with_url(&gone, &url, &c.fp);
+    assert_eq!(address(&gone).await.1, Way::Tunnel);
+    assert_eq!(tunnel_mismatch(&gone), None);
 }

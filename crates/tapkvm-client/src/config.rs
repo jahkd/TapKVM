@@ -202,6 +202,9 @@ pub struct AppPrefs {
     /// The GitHub repository (owner/name) to ask; empty = the one built in.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub update_repo: String,
+    /// Install an update found by itself where it can, else get the package
+    /// (D170, 1.1.7). On for files from before it (`serde(default)`).
+    pub install_updates: bool,
     /// Connect to the default server when the app starts.
     pub connect_on_start: bool,
     /// Ask before closing the window while controlling a source.
@@ -219,6 +222,7 @@ impl Default for AppPrefs {
             check_updates: true,
             update_from_github: true,
             update_repo: String::new(),
+            install_updates: true,
             connect_on_start: false,
             confirm_close: true,
             show_toolbar: true,
@@ -291,16 +295,54 @@ pub fn path() -> PathBuf {
 
 impl ClientConfig {
     pub fn load() -> anyhow::Result<Self> {
-        let p = path();
-        match std::fs::read_to_string(&p) {
+        Self::load_from(&path())
+    }
+
+    /// The settings in `p`; missing is empty settings.
+    pub fn load_from(p: &std::path::Path) -> anyhow::Result<Self> {
+        match std::fs::read_to_string(p) {
             Ok(s) => Ok(toml::from_str::<Self>(&s).map_err(|e| anyhow::anyhow!("{}: {e}", p.display()))?.sanitized()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
             Err(e) => Err(anyhow::anyhow!("{}: {e}", p.display())),
         }
     }
 
+    /// The settings for the window. A file that does not read is never taken as
+    /// empty settings that the next save writes over (1.1.7 audit): it is moved
+    /// to `client.toml.bad-<seconds>`, and the second value says so in words.
+    #[cfg_attr(not(feature = "gui"), allow(dead_code))] // used by the window only
+    pub fn load_or_recover(p: &std::path::Path) -> (Self, Option<String>) {
+        let e = match Self::load_from(p) {
+            Ok(c) => return (c, None),
+            Err(e) => e,
+        };
+        let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "client.toml".into());
+        let bad = p.with_file_name(format!("{name}.bad-{secs}"));
+        let said = match std::fs::rename(p, &bad) {
+            Ok(()) => format!(
+                "The settings file could not be read ({e:#}). It is kept as {}. TapKVM starts with no saved servers.",
+                bad.display()
+            ),
+            // Not moved: `save_to` refuses to write over it.
+            Err(re) => format!(
+                "The settings file could not be read ({e:#}) and could not be moved aside ({re}). Changes are not saved until the file is repaired or removed."
+            ),
+        };
+        tracing::warn!("{said}");
+        (Self::default(), Some(said))
+    }
+
     pub fn save(&self) -> anyhow::Result<()> {
-        let p = path();
+        self.save_to(&path())
+    }
+
+    /// Write the settings to `p`, never over a file that does not read (it may
+    /// hold the only copy of the saved servers).
+    pub fn save_to(&self, p: &std::path::Path) -> anyhow::Result<()> {
+        if let Err(e) = Self::load_from(p) {
+            anyhow::bail!("not saved: the settings file does not read, and it is not replaced ({e:#})");
+        }
         if let Some(d) = p.parent() {
             std::fs::create_dir_all(d)?;
         }
@@ -317,9 +359,16 @@ impl ClientConfig {
                 use std::os::unix::fs::OpenOptionsExt;
                 o.mode(0o600);
             }
-            o.open(&tmp)?.write_all(toml::to_string_pretty(self)?.as_bytes())?;
+            let mut f = o.open(&tmp)?;
+            f.write_all(toml::to_string_pretty(self)?.as_bytes())?;
+            // On the disk before the rename: a power cut never leaves an empty file.
+            f.sync_all()?;
         }
-        std::fs::rename(&tmp, &p)?;
+        std::fs::rename(&tmp, p)?;
+        #[cfg(unix)]
+        if let Some(d) = p.parent().and_then(|d| std::fs::File::open(d).ok()) {
+            let _ = d.sync_all();
+        }
         Ok(())
     }
 
@@ -376,19 +425,37 @@ impl ClientConfig {
     }
 
     /// Save a server after signing in. Signing in again to a saved server
-    /// (a new token, another user) keeps the name the owner gave it and its
-    /// profile.
+    /// (a new token, another user) keeps the name the owner gave it, its
+    /// profile and its certificate: only [`Self::accept_certificate`] (the
+    /// warning of D41) changes a saved certificate.
     pub fn signed_in(&mut self, mut e: ServerEntry) -> ServerEntry {
         let hp = e.host_port();
         if let Some(old) = self.servers.iter().find(|s| s.host_port() == hp) {
             e.name = old.name.clone();
             e.profile = old.profile.clone();
+            if crate::tls::normalize_fp(&old.fingerprint) != crate::tls::normalize_fp(&e.fingerprint) {
+                tracing::warn!("signing in again did not change the saved certificate of {}", e.name);
+                e.fingerprint = old.fingerprint.clone();
+            }
         } else if self.servers.iter().any(|s| s.name == e.name) {
             // Two boxes with the same name: tell them apart by address.
             e.name = format!("{} ({})", e.name, e.address);
         }
         self.upsert(e.clone());
         e
+    }
+
+    /// The user accepted a box's new certificate on the warning (D41); `false`
+    /// when no box is saved at that address.
+    pub fn accept_certificate(&mut self, address: &str, fingerprint: &str) -> bool {
+        let hp = normalize_address(address);
+        match self.servers.iter_mut().find(|s| s.host_port() == hp) {
+            Some(s) => {
+                s.fingerprint = fingerprint.to_string();
+                true
+            }
+            None => false,
+        }
     }
 
     /// Record what a box said about its tunnel; `true` when that changed something.
@@ -466,6 +533,21 @@ token = "t"
         let back: ClientConfig = toml::from_str(&toml::to_string_pretty(&c).unwrap()).unwrap();
         assert_eq!((back.volume, back.muted), (0.4, true));
         assert_eq!(back.servers, c.servers);
+    }
+
+    /// D170: a settings file from before 1.1.7 has no install_updates: it
+    /// loads with it on, as a new one. Turned off, it is written and read back.
+    #[test]
+    fn old_files_install_updates_automatically() {
+        let old = "[app]\ntheme = \"dark\"\ncheck_updates = true\nupdate_from_github = true\n";
+        let c: ClientConfig = toml::from_str(old).unwrap();
+        assert!(c.app.install_updates, "on for a file without it");
+        assert!(AppPrefs::default().install_updates, "on by default");
+        let mut c = c;
+        c.app.install_updates = false;
+        let text = toml::to_string_pretty(&c).unwrap();
+        assert!(text.contains("install_updates = false"), "{text}");
+        assert!(!toml::from_str::<ClientConfig>(&text).unwrap().app.install_updates);
     }
 
     #[test]
@@ -561,5 +643,53 @@ token = "t"
         assert_eq!(c.servers.len(), 2, "same address replaced");
         assert!(c.remove("lab"));
         assert!(!c.remove("lab"));
+    }
+
+    /// 1.1.7 audit: signing in again never changes the certificate saved for a
+    /// box. Only accepting the change on the warning (D41) does.
+    #[test]
+    fn signing_in_again_never_changes_a_saved_certificate() {
+        let mut c = ClientConfig::default();
+        c.upsert(ServerEntry { name: "pi".into(), address: "pi.local".into(), fingerprint: "aa".repeat(32), ..Default::default() });
+        let e = c.signed_in(ServerEntry {
+            name: "pi".into(),
+            address: "pi.local:443".into(),
+            fingerprint: "bb".repeat(32),
+            token: "new".into(),
+            ..Default::default()
+        });
+        assert_eq!(e.fingerprint, "aa".repeat(32), "the entry to play is pinned to the saved certificate");
+        assert_eq!(c.servers[0].fingerprint, "aa".repeat(32), "the saved certificate stays");
+        assert!(c.accept_certificate("pi.local", &"bb".repeat(32)));
+        assert_eq!(c.servers[0].fingerprint, "bb".repeat(32), "accepted on the warning");
+    }
+
+    /// 1.1.7 audit: a file that does not read is moved aside (never taken as
+    /// empty), and a save never replaces a file that does not read.
+    #[test]
+    fn a_settings_file_that_does_not_read_is_moved_aside_never_overwritten() {
+        let dir = std::env::temp_dir().join(format!("tapkvm-config-bad-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("client.toml");
+        // Missing: empty settings, nothing said.
+        let (c, said) = ClientConfig::load_or_recover(&p);
+        assert!(c.servers.is_empty() && said.is_none());
+        std::fs::write(&p, "servers = 5").unwrap();
+        // A save does not replace it.
+        assert!(ClientConfig::default().save_to(&p).is_err());
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "servers = 5");
+        let (c, said) = ClientConfig::load_or_recover(&p);
+        assert!(c.servers.is_empty());
+        let said = said.expect("the window says so");
+        assert!(said.contains("could not be read") && said.contains("client.toml.bad-"), "{said}");
+        assert!(!p.exists(), "moved aside");
+        let kept: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.path()).collect();
+        assert_eq!(kept.len(), 1);
+        assert_eq!(std::fs::read_to_string(&kept[0]).unwrap(), "servers = 5");
+        // Now a save writes a new file.
+        ClientConfig::default().save_to(&p).unwrap();
+        assert!(ClientConfig::load_from(&p).is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

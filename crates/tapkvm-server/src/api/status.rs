@@ -71,6 +71,13 @@ pub(crate) async fn system_stats(State(app): St, h: HeaderMap, m: Method) -> R {
 }
 
 pub(crate) async fn ws_upgrade(State(app): St, ConnectInfo(addr): Ip, ws: WebSocketUpgrade) -> Response {
+    // Through the tunnel (D174): only app sign-ins, and the audit entries say so.
+    if crate::tunnel::tunnelled() {
+        let link = crate::stream::Link::Tunnel;
+        return ws
+            .max_message_size(64 * 1024)
+            .on_upgrade(move |sock| crate::tunnel::as_tunnelled(crate::stream::handle_link(sock, app, addr, link)));
+    }
     ws.max_message_size(64 * 1024).on_upgrade(move |sock| crate::stream::handle(sock, app, addr))
 }
 
@@ -83,9 +90,16 @@ pub(crate) async fn viewers(State(app): St, h: HeaderMap, m: Method) -> R {
 
 pub(crate) async fn kick_viewer(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Path(id): Path<u64>) -> R {
     let a = need(&app, &h, &m, Perm::DevicesManage)?;
+    // Whose viewer it is: never one of an account with more permissions (D60, D175).
+    let v = app.hub.viewers_json().into_iter().find(|v| v["id"] == id).ok_or_else(ApiErr::not_found)?;
+    let user = v["user"].as_str().unwrap_or("").to_string();
+    if let Some(u) = app.db.user_by_name(&user)? {
+        not_above(&app, &a, u.id)?;
+    }
     if !app.hub.kick(id) {
         return Err(ApiErr::not_found());
     }
-    audit(&app, &a.username, &ip_of(&addr), "viewer.kick", &format!("#{id}"), "ok");
+    let what = format!("#{id} of {user} ({}, {})", v["device_name"].as_str().unwrap_or(""), v["ip"].as_str().unwrap_or(""));
+    audit(&app, &a.username, &ip_of(&addr), "viewer.kick", &what, "ok");
     Ok(Json(json!({"ok": true})))
 }

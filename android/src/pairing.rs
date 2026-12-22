@@ -15,6 +15,8 @@ pub struct PairLink {
     pub code: String,
     /// The box's certificate, SHA-256 in lowercase hex: pinned.
     pub fp: String,
+    /// The box's tunnel hostname, when its remote access is on (D176).
+    pub tunnel: Option<String>,
 }
 
 /// What the box gave this phone.
@@ -31,6 +33,9 @@ const NOT_A_CODE: &str = "This is not a TapKVM pairing code.";
 const NO_HOST: &str = "The pairing code has no box address.";
 const BAD_CODE: &str = "The pairing code must be 6 digits.";
 const BAD_FP: &str = "The pairing code has no valid certificate fingerprint.";
+const LONG_HOST: &str = "The box address in the pairing code is too long.";
+/// The longest host name (RFC 1035).
+const MAX_HOST: usize = 253;
 
 /// Read a pairing link; the error says, in words, what is wrong with it.
 pub fn parse(text: &str) -> Result<PairLink, String> {
@@ -39,13 +44,14 @@ pub fn parse(text: &str) -> Result<PairLink, String> {
     if !t.get(..PREFIX.len()).is_some_and(|p| p.eq_ignore_ascii_case(PREFIX)) {
         return Err(NOT_A_CODE.into());
     }
-    let (mut host, mut code, mut fp) = (None, None, None);
+    let (mut host, mut code, mut fp, mut tunnel) = (None, None, None, None);
     for part in t[PREFIX.len()..].split('&').filter(|p| !p.is_empty()) {
         let (k, v) = part.split_once('=').unwrap_or((part, ""));
         let slot = match k {
             "host" => &mut host,
             "code" => &mut code,
             "fp" => &mut fp,
+            "tunnel" => &mut tunnel,
             _ => continue, // a newer box may add more
         };
         if slot.is_some() {
@@ -56,9 +62,20 @@ pub fn parse(text: &str) -> Result<PairLink, String> {
     }
     let host = host.filter(|h| !h.is_empty() && !h.chars().any(|c| c.is_whitespace() || c.is_control() || "/@?#\\".contains(c)));
     let host = host.ok_or(NO_HOST)?;
+    // A host name, then at most ":65535" or the brackets of an IPv6 address.
+    if host.len() > MAX_HOST + ":65535".len() + 2 {
+        return Err(LONG_HOST.into());
+    }
+    let host = live::host_port(&host);
+    let name = host.rsplit_once(':').map_or(host.as_str(), |(h, _)| h);
+    if name.trim_start_matches('[').trim_end_matches(']').len() > MAX_HOST {
+        return Err(LONG_HOST.into());
+    }
     let code = code.filter(|c| c.len() == 6 && c.bytes().all(|b| b.is_ascii_digit())).ok_or(BAD_CODE)?;
     let fp = fp.map(|f| tls::normalize_fp(&f)).filter(|f| f.len() == 64 && f.bytes().all(|b| b.is_ascii_hexdigit())).ok_or(BAD_FP)?;
-    Ok(PairLink { host: live::host_port(&host), code, fp })
+    // Only a plain hostname is a tunnel; anything else is not used (D176).
+    let tunnel = tunnel.and_then(|t| tapkvm_reach::tunnel_host(&t).ok().flatten());
+    Ok(PairLink { host, code, fp, tunnel })
 }
 
 /// `%xx` decoded; `None` if the encoding or the text is broken.
@@ -89,6 +106,11 @@ pub fn is_link(text: &str) -> bool {
 pub fn pair(link: &PairLink, device: &str) -> Result<Paired, String> {
     live::block_on(async {
         let (c, seen) = live::https(Some(&link.fp))?;
+        // The box's own address first; when it does not answer, its tunnel, with the same
+        // certificate pinned inside it (D176). The code goes only to that certificate.
+        let (pinned, _) = tls::client_config(Some(&link.fp));
+        tapkvm_reach::route::register(&link.host, link.tunnel.as_deref(), pinned);
+        let (at, _) = tapkvm_reach::route::address(&link.host).await;
         let refused = |e: reqwest::Error| match seen.lock().unwrap().clone() {
             Some(other) if other != link.fp => {
                 format!("The box's certificate is not the one in the QR code ({}): the code was not sent.", tls::pretty(&other))
@@ -96,10 +118,10 @@ pub fn pair(link: &PairLink, device: &str) -> Result<Paired, String> {
             _ => format!("Could not reach {}: {e}", link.host),
         };
         let info: serde_json::Value =
-            c.get(format!("https://{}/api/info", link.host)).send().await.map_err(refused)?.json().await.unwrap_or_default();
+            c.get(format!("https://{at}/api/info")).send().await.map_err(refused)?.json().await.unwrap_or_default();
         let name = info["name"].as_str().filter(|n| !n.is_empty()).unwrap_or(&link.host).to_string();
         let body = serde_json::json!({"code": link.code, "device": {"name": device, "platform": "android"}});
-        let r = c.post(format!("https://{}/api/pair", link.host)).json(&body).send().await.map_err(refused)?;
+        let r = c.post(format!("https://{at}/api/pair")).json(&body).send().await.map_err(refused)?;
         let status = r.status().as_u16();
         let v: serde_json::Value = r.json().await.unwrap_or_default();
         match (status, v["code"].as_str().unwrap_or("")) {
@@ -112,8 +134,9 @@ pub fn pair(link: &PairLink, device: &str) -> Result<Paired, String> {
             _ => return Err(format!("{} ({status})", v["error"].as_str().unwrap_or("pairing refused"))),
         }
         let token = v["token"].as_str().filter(|t| !t.is_empty()).ok_or("The box sent no token.")?.to_string();
-        log::info!("tapkvm-android: paired with {name} (role {})", v["role"].as_str().unwrap_or("?"));
-        let tunnel = info["tunnel"].as_str().filter(|t| tapkvm_reach::tunnel_url(t).is_some()).map(str::to_string);
+        log::info!("tapkvm-android: paired (role {})", v["role"].as_str().unwrap_or("?"));
+        let tunnel =
+            info["tunnel"].as_str().filter(|t| tapkvm_reach::tunnel_url(t).is_some()).map(str::to_string).or_else(|| link.tunnel.clone());
         Ok(Paired { name, token, role: v["role"].as_str().unwrap_or("").to_string(), tunnel })
     })
 }

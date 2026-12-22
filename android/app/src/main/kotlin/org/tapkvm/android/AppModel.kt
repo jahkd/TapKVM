@@ -1,5 +1,6 @@
 package org.tapkvm.android
 
+import android.content.pm.ActivityInfo
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -31,11 +32,24 @@ sealed interface Screen {
     data object Settings : Screen
 }
 
+/**
+ * The orientation the activity asks for on [screen] (an `ActivityInfo.SCREEN_ORIENTATION_*` value, D169).
+ * The viewer is always landscape, also when the rotation lock is on; the sensor picks which side is up.
+ * The other screens follow the phone. With the rotation lock on they keep the side they had before the
+ * viewer ([portraitBefore]): Android moves the locked rotation to landscape while the viewer shows.
+ */
+fun orientationFor(screen: Screen, rotationLocked: Boolean, portraitBefore: Boolean): Int = when {
+    screen is Screen.Viewer -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+    !rotationLocked -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+    portraitBefore -> ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT
+    else -> ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE
+}
+
 sealed interface Sheet {
     /** First contact: the certificate to accept. `contact` is null while the box is asked. */
     data class Trust(val address: String, val contact: Result<Contact>?) : Sheet
     data class SignIn(val address: String, val name: String, val busy: Boolean = false, val error: String? = null) : Sheet
-    data class Pair(val text: String, val link: PairLink, val busy: Boolean = false, val error: String? = null) : Sheet
+    data class Pair(val text: String, val link: PairLink, val busy: Boolean = false, val error: String? = null, val fromOtherApp: Boolean = false) : Sheet
     data class Edit(val address: String, val name: String, val tunnel: Boolean, val error: String? = null) : Sheet
     data class Remove(val address: String, val name: String) : Sheet
     /** Add a box by its address. */
@@ -46,6 +60,25 @@ sealed interface Sheet {
     data object TypeText : Sheet
     data object PictureSize : Sheet
 }
+
+/** The app's own update (D171). */
+sealed interface UpdateState {
+    data object Idle : UpdateState
+    data object Checking : UpdateState
+    data object Current : UpdateState
+    data class Found(val version: String) : UpdateState
+    data class Downloading(val version: String) : UpdateState
+    data class Installing(val version: String) : UpdateState
+    data class Failed(val reason: String) : UpdateState
+}
+
+const val DAY_MS = 24L * 60 * 60 * 1000
+
+/**
+ * Whether Android may keep a picture of the app for Recents: not of the remote screen
+ * and not of the sign-in sheet (Android audit, D177).
+ */
+fun recentsPictureAllowed(screen: Screen, sheet: Sheet?): Boolean = screen !is Screen.Viewer && sheet !is Sheet.SignIn
 
 /** The name the box lists this phone under when it pairs. */
 const val DEVICE_NAME = "Android (TapKVM)"
@@ -135,7 +168,11 @@ class AppModel(private val engine: EngineApi, private val runner: Runner, privat
         }
         sheet = Sheet.Trust(a, null)
         runner.run({ Json.contact(engine.contact(a)) }) { r ->
-            val shown = r.recoverCatching { throw IllegalStateException(why(a, it.message ?: "The box did not answer.")) }
+            val shown = r.recoverCatching {
+                val err = why(a, it.message ?: "The box did not answer.")
+                // An internet name: Cloudflare must never be the one to give the certificate (D176).
+                throw IllegalStateException(if (isLocalAddress(a)) err else "${err.trimEnd().trimEnd('.')}. $USE_PAIRING_CODE")
+            }
             if ((sheet as? Sheet.Trust)?.address == a) sheet = Sheet.Trust(a, shown)
         }
     }
@@ -144,7 +181,13 @@ class AppModel(private val engine: EngineApi, private val runner: Runner, privat
         val t = sheet as? Sheet.Trust ?: return
         val c = t.contact?.getOrNull() ?: return
         if (c.differs) return
-        engine.trust(t.address, c.name, c.fingerprint)
+        val refused = engine.trust(t.address, c.name, c.fingerprint)
+        if (refused.isNotEmpty()) {
+            // A saved box with another certificate: never trusted again from here (D177).
+            sheet = null
+            note = refused
+            return
+        }
         poll()
         note = "${c.name} added and its certificate pinned. Sign in next."
         sheet = Sheet.SignIn(t.address, c.name)
@@ -177,6 +220,138 @@ class AppModel(private val engine: EngineApi, private val runner: Runner, privat
     }
 
     /** A code from the camera, a picture, a shared text or a tapped link. */
+    // ------------------------------------------------------------ the app's own update (D171)
+
+    var update: UpdateState by mutableStateOf(UpdateState.Idle)
+        private set
+
+    /** Install updates without a question (on by default); the check still runs when off. */
+    var autoUpdate: Boolean by mutableStateOf(prefs.get("auto-update", "true") == "true")
+        private set
+
+    /** Where the APK is downloaded (the app's cache; set by the activity). */
+    var updateDir: String = ""
+
+    /** Asks for the notification permission, for the notice after an update (set by the activity). */
+    var askNotifications: () -> Unit = {}
+
+    /** Hands the checked APK to Android's installer (set by the activity). */
+    var installApk: (String) -> Unit = {}
+
+    /** A background install found while the viewer shows: done when the viewer closes. */
+    private var installLater = false
+
+    fun chooseAutoUpdate(on: Boolean) {
+        autoUpdate = on
+        prefs.put("auto-update", on.toString())
+    }
+
+    /** At the start and when the app comes back: one automatic check a day. */
+    fun dailyCheck(nowMs: Long) {
+        if (!autoUpdate) return
+        val last = prefs.get("update-checked", "0").toLongOrNull() ?: 0L
+        if (last != 0L && nowMs >= last && nowMs - last < DAY_MS) return
+        prefs.put("update-checked", nowMs.toString())
+        checkForUpdate(asked = false)
+    }
+
+    /** Ask GitHub for a newer release; [asked]: the button (download and install at once). */
+    fun checkForUpdate(asked: Boolean) {
+        if (update == UpdateState.Checking || update is UpdateState.Downloading) return
+        if (asked) askNotifications()
+        update = UpdateState.Checking
+        runner.run({ Json.updateFound(engine.updateFind()) }) { r ->
+            r.fold(
+                onFailure = {
+                    val why = it.message ?: "The check failed."
+                    update = UpdateState.Failed(why)
+                    if (asked) note = why
+                },
+                onSuccess = { version ->
+                    when {
+                        version.isEmpty() -> {
+                            update = UpdateState.Current
+                            if (asked) note = "TapKVM is up to date."
+                        }
+                        !asked && !autoUpdate -> update = UpdateState.Found(version)
+                        // Android closes the app while it installs: never in the middle of a stream.
+                        !asked && screen is Screen.Viewer -> {
+                            update = UpdateState.Found(version)
+                            installLater = true
+                        }
+                        else -> download(version)
+                    }
+                },
+            )
+        }
+    }
+
+    /** Download and check the update found, then hand it to Android's installer. */
+    fun installUpdate() {
+        val found = update as? UpdateState.Found ?: return
+        download(found.version)
+    }
+
+    private fun download(version: String) {
+        installLater = false
+        update = UpdateState.Downloading(version)
+        runner.run({ Json.updatePath(engine.updateDownload(updateDir)) }) { r ->
+            r.fold(
+                onSuccess = {
+                    update = UpdateState.Installing(version)
+                    installApk(it)
+                },
+                onFailure = {
+                    val why = it.message ?: "The download failed."
+                    update = UpdateState.Failed(why)
+                    note = why
+                },
+            )
+        }
+    }
+
+    /** The installer did not finish (set by the activity with Android's reason). */
+    fun installFailed(reason: String) {
+        update = UpdateState.Failed(reason)
+        note = reason
+    }
+
+    // ------------------------------------------------------------ background (Android audit, D177)
+
+    /** The viewer that was open when the app went to the background. */
+    private var reopen: Screen.Viewer? = null
+
+    /** The app goes to the background: give back control and stop the stream. */
+    fun stopped() {
+        val v = screen as? Screen.Viewer ?: return
+        if (stream.control) engine.control(false)
+        engine.close()
+        reopen = v
+    }
+
+    /** The app comes back: the stream that was open starts again. */
+    fun started() {
+        val v = reopen ?: return
+        reopen = null
+        if (screen != v) return
+        val err = engine.open(v.address)
+        if (err.isNotEmpty()) {
+            note = why(v.address, err)
+            screen = Screen.Boxes
+            engine.watch(true)
+            return
+        }
+        stream = StreamInfo()
+    }
+
+    /** A code from another app (a link or a share): the sheet asks to check it first. */
+    fun code(text: String, fromOtherApp: Boolean) {
+        Json.pairLink(engine.pairLink(text)).fold(
+            onSuccess = { sheet = Sheet.Pair(text, it, fromOtherApp = fromOtherApp) },
+            onFailure = { note = it.message },
+        )
+    }
+
     fun code(text: String) {
         Json.pairLink(engine.pairLink(text)).fold(
             onSuccess = { sheet = Sheet.Pair(text, it) },
@@ -264,10 +439,17 @@ class AppModel(private val engine: EngineApi, private val runner: Runner, privat
     }
 
     fun tap(x: Float, y: Float) {
+        if (fullScreen && !stream.control) {
+            // While watching in full screen, a tap shows or hides the controls.
+            dock = !dock
+            return
+        }
         if (!stream.control) {
             note = "Take control first."
             return
         }
+        // In full screen, a click also brings the controls back.
+        if (fullScreen) dock = true
         engine.pointer(x, y, 1, 0)
         engine.pointer(x, y, 0, 0)
     }
@@ -291,7 +473,10 @@ class AppModel(private val engine: EngineApi, private val runner: Runner, privat
 
     /** What the phone's keyboard added to the typing field since the last change. */
     fun typing(before: String, after: String) {
-        if (!stream.control) return
+        if (!stream.control) {
+            if (before != after) note = "Take control first."
+            return
+        }
         val same = before.commonPrefixWith(after).length
         repeat(before.length - same) { engine.key("Backspace", emptyList()) }
         val added = after.substring(same)
@@ -303,7 +488,7 @@ class AppModel(private val engine: EngineApi, private val runner: Runner, privat
 
     /** Backspace in the empty typing field: the box gets one Backspace. */
     fun backspace() {
-        if (stream.control) engine.key("Backspace", emptyList())
+        if (stream.control) engine.key("Backspace", emptyList()) else note = "Take control first."
     }
 
     fun specialKeys(): List<String> = Json.strings(engine.specialKeys())
@@ -342,8 +527,21 @@ class AppModel(private val engine: EngineApi, private val runner: Runner, privat
         statistics = !statistics
     }
 
+    /** Full screen: the floating bar with the controls (D177). It hides after a few seconds. */
+    var dock: Boolean by mutableStateOf(false)
+        private set
+
+    /** A double tap on the picture: full screen on or off. */
+    fun doubleTap() = toggleFullScreen()
+
+    /** No touch on the dock for a few seconds: it hides, but not while a sheet is open. */
+    fun hideDock() {
+        if (sheet == null) dock = false
+    }
+
     fun toggleFullScreen() {
         fullScreen = !fullScreen
+        dock = fullScreen
         sheet = null
     }
 
@@ -402,12 +600,16 @@ class AppModel(private val engine: EngineApi, private val runner: Runner, privat
     fun back(): Boolean {
         when {
             sheet != null -> sheet = null
-            fullScreen -> fullScreen = false
+            fullScreen -> {
+                fullScreen = false
+                dock = false
+            }
             screen is Screen.Viewer -> {
                 engine.close()
                 screen = Screen.Boxes
                 engine.watch(true)
                 poll()
+                if (installLater) download((update as? UpdateState.Found)?.version ?: return true)
             }
             screen == Screen.Settings -> {
                 screen = Screen.Boxes

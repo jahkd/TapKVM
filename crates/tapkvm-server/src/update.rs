@@ -212,6 +212,31 @@ fn link(name: &str) -> Option<PathBuf> {
 /// Check and unpack a package into a new release folder. Nothing that is
 /// installed changes. Returns the folder.
 pub fn stage(pkg: &Path, allow_downgrade: bool) -> Result<PathBuf> {
+    stage_with(pkg, allow_downgrade, None)
+}
+
+/// The oldest release the admin page can go back to (1.1.7 audit). The
+/// server only asks (`allow_downgrade` after the `update.downgrade` risk
+/// question); the root helper decides, with this floor built into its own
+/// root-owned binary. A release older than the floor has the root helper
+/// faults that 1.1.7 removes. Root can still go lower on the command line
+/// (`sudo tapkvm-server update apply --allow-downgrade`). Raise it with a
+/// release that removes a security fault in the root helper.
+pub const DOWNGRADE_FLOOR: &str = "1.1.7";
+
+/// May a package of version `pkg` replace `running` when the request comes
+/// from the server? An update always may; a downgrade only to `floor` or newer.
+pub fn may_go_back(pkg: &str, running: &str, floor: &str) -> bool {
+    version_key(pkg) >= version_key(running) || version_key(pkg) >= version_key(floor)
+}
+
+/// [`stage`] for a request from the server (the root helper): a downgrade
+/// stops at [`DOWNGRADE_FLOOR`], whatever the request says.
+pub fn stage_for_server(pkg: &Path, allow_downgrade: bool) -> Result<PathBuf> {
+    stage_with(pkg, allow_downgrade, Some(DOWNGRADE_FLOOR))
+}
+
+fn stage_with(pkg: &Path, allow_downgrade: bool, floor: Option<&str>) -> Result<PathBuf> {
     let keys = trusted_keys();
     let f = fs::File::open(pkg).with_context(|| format!("{}", pkg.display()))?;
     let opened = tapkvm_pkg::open(BufReader::new(f), &keys).map_err(|e| anyhow::anyhow!("{e}"))?;
@@ -230,6 +255,13 @@ pub fn stage(pkg: &Path, allow_downgrade: bool) -> Result<PathBuf> {
         "[update.downgrade] this package is TapKVM {}, older than the running {running}",
         m.version
     );
+    if let Some(f) = floor {
+        ensure!(
+            may_go_back(&m.version, running, f),
+            "this package is TapKVM {}: the admin page cannot go back further than {f}. Root can: sudo tapkvm-server update apply --allow-downgrade",
+            m.version
+        );
+    }
     ensure!(m.files.iter().any(|e| e.path == "bin/tapkvm-server"), "the package has no server binary");
     fs::create_dir_all(releases())?;
     #[cfg(unix)]
@@ -353,15 +385,22 @@ fn start_job(mode: &str, new: &Path, old: &Path, db: &Path) -> Result<State> {
     Ok(s)
 }
 
-/// Apply a staged release. `db_copy` is a fresh copy of the database (from the
-/// server), kept in the release we leave so a failed update can restore it.
 /// Is an update job unit still active (D134)?
 fn update_job_active() -> bool {
     run_sync("systemctl", &["list-units", "--no-legend", "--plain", "--state=active,activating", "tapkvm-update-*"])
         .is_some_and(|(ok, out)| ok && out.lines().any(|l| l.trim_start().starts_with("tapkvm-update-")))
 }
 
+/// Apply a staged release. `db_copy` is a fresh copy of the database (from the
+/// server), kept in the release we leave so a failed update can restore it.
 pub fn begin(to: &Path, db_copy: &Path, db: &Path) -> Result<State> {
+    begin_from(to, || fs::File::open(db_copy), db)
+}
+
+/// [`begin`] with the database copy from a file already open: the root helper
+/// passes the file it checked (`handed_over`), never the path again (1.1.7
+/// audit). `open` runs only after the checks pass.
+pub fn begin_from(to: &Path, open: impl FnOnce() -> std::io::Result<fs::File>, db: &Path) -> Result<State> {
     if let Some(s) = read_state() {
         ensure!(!s.running(), "an update is already running (started {} s ago)", now().saturating_sub(s.started));
     }
@@ -371,9 +410,12 @@ pub fn begin(to: &Path, db_copy: &Path, db: &Path) -> Result<State> {
     let from = current_or_adopt()?;
     ensure!(from != to, "that release is already installed");
     let keep = from.join("db-before-update.db");
-    fs::copy(db_copy, &keep).context("keeping a copy of the database")?;
+    let mut src = open().context("keeping a copy of the database")?;
+    let _ = fs::remove_file(&keep);
+    let mut out = fs::File::create(&keep).context("keeping a copy of the database")?;
     #[cfg(unix)]
     fs::set_permissions(&keep, fs::Permissions::from_mode(0o600))?;
+    std::io::copy(&mut src, &mut out).context("keeping a copy of the database")?;
     start_job("apply", to, &from, db)
 }
 
@@ -513,5 +555,44 @@ mod tests {
         let t = tail(p.to_str().unwrap(), 10);
         assert_eq!(t, vec!["step 1", "(line hidden: mentions a password)", "step 2"]);
         let _ = fs::remove_file(p);
+    }
+
+    /// 1.1.7 audit: the installer leaves exactly the update keys the release
+    /// ships. A key a release no longer ships (a retired or leaked key) is
+    /// removed; a release folder without keys removes nothing.
+    #[cfg(unix)]
+    #[test]
+    fn the_installer_keeps_only_the_shipped_update_keys() {
+        let d = crate::testtmp::dir("update-keys-sync");
+        let _ = fs::remove_dir_all(&d);
+        let (src, dest, empty) = (d.join("src"), d.join("dest"), d.join("empty"));
+        for p in [&src, &dest, &empty] {
+            fs::create_dir_all(p).unwrap();
+        }
+        fs::write(src.join("new.pub"), "aa\n").unwrap();
+        fs::write(src.join("kept.pub"), "bb\n").unwrap();
+        fs::write(dest.join("kept.pub"), "old\n").unwrap();
+        fs::write(dest.join("retired.pub"), "cc\n").unwrap();
+        fs::write(dest.join("notes.txt"), "x\n").unwrap();
+        let repo = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+        let run = |from: &Path| {
+            let st = std::process::Command::new("bash")
+                .env("REPO", repo)
+                .args(["-c", "source \"$REPO/scripts/install/lib.sh\"; install_update_keys \"$1\" \"$2\"", "-"])
+                .arg(from)
+                .arg(&dest)
+                .output()
+                .unwrap();
+            assert!(st.status.success(), "{}", String::from_utf8_lossy(&st.stderr));
+        };
+        run(&src);
+        let mut names: Vec<String> = fs::read_dir(&dest).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        names.sort();
+        assert_eq!(names, ["kept.pub", "new.pub"]);
+        assert_eq!(fs::read_to_string(dest.join("kept.pub")).unwrap(), "bb\n");
+        // No keys shipped (a broken copy): the keys stay, so updates still work.
+        run(&empty);
+        assert_eq!(fs::read_dir(&dest).unwrap().count(), 2);
+        let _ = fs::remove_dir_all(&d);
     }
 }

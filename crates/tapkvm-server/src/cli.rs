@@ -100,8 +100,14 @@ enum AdminCmd {
         #[command(subcommand)]
         cmd: FirewallCmd,
     },
-    /// Create a 6-digit pairing code (10 min) for a user's app. Needs the running server.
+    /// Create a 6-digit pairing code (10 min) for a user's app. Root only. Needs the running server.
     Pair { username: String },
+    /// Remote access through Cloudflare (D159): is it on, or turn it off.
+    /// `off` is root only. Needs the running server. Turn it on in the admin page.
+    Tunnel {
+        #[command(subcommand)]
+        cmd: TunnelCmd,
+    },
     /// One-time sign-in link for the admin page (10 min, single use, signs in
     /// elevated). Root over SSH only: for a lost password/authenticator, or to
     /// let a helper test without your password. Needs the running server.
@@ -486,6 +492,14 @@ enum TotpCmd {
 }
 
 #[derive(Subcommand)]
+enum TunnelCmd {
+    /// Is remote access on, its hostname, and the state of cloudflared.
+    Status,
+    /// Turn remote access off (cloudflared stops).
+    Off,
+}
+
+#[derive(Subcommand)]
 enum FirewallCmd {
     /// Is it on, and which ports are open.
     Status,
@@ -744,6 +758,7 @@ fn to_ctl(c: AdminCmd) -> Ctl {
             KvmCmd::MediaEject => Ctl::KvmMedia { insert: None, eject: true, cdrom: false, read_only: true },
         },
         AdminCmd::Pair { username } => Ctl::Pair { name: username },
+        AdminCmd::Tunnel { cmd } => Ctl::Tunnel { off: matches!(cmd, TunnelCmd::Off) },
         AdminCmd::LoginCode { username } => Ctl::LoginCode { name: username.unwrap_or_default() },
         AdminCmd::Audit { cmd } => match cmd {
             AuditCmd::Verify => Ctl::AuditVerify,
@@ -793,7 +808,12 @@ pub async fn run(cfg: Config, args: AdminArgs) -> anyhow::Result<()> {
                 crate::firewall::CONFIRM_SECS
             );
             let mut line = String::new();
-            std::io::stdin().read_line(&mut line)?;
+            if !confirmed(std::io::stdin().read_line(&mut line)) {
+                anyhow::bail!(
+                    "not confirmed (no input): the change is undone in {} seconds. Without a terminal, use --yes",
+                    crate::firewall::CONFIRM_SECS
+                );
+            }
         }
         let confirm = Ctl::Firewall { action: Some("confirm".into()), port: None, from: String::new(), note: String::new() };
         data = exec(&cfg, &sock, args.offline, args.json, confirm).await?.0;
@@ -804,6 +824,12 @@ pub async fn run(cfg: Config, args: AdminArgs) -> anyhow::Result<()> {
     }
     print_human(&ctl, &data, live);
     Ok(())
+}
+
+/// Did the admin confirm a firewall change? `read`: the answer of reading a line.
+/// The end of input (0 bytes, e.g. no terminal) or an error is no confirmation (D175).
+pub(crate) fn confirmed(read: std::io::Result<usize>) -> bool {
+    matches!(read, Ok(n) if n > 0)
 }
 
 /// `admin update …` (D89). Runs here, as root, with the same code the helper
@@ -1149,6 +1175,21 @@ fn human(ctl: &Ctl, d: &Value, live: bool) -> String {
             if let Ok(q) = qrcode::QrCode::new(s(&d["uri"]).as_bytes()) {
                 let img = q.render::<qrcode::render::unicode::Dense1x2>().quiet_zone(true).build();
                 p!("{img}");
+            }
+        }
+        Ctl::Tunnel { .. } => {
+            let on = d["enabled"] == true;
+            p!("remote access: {}", if on { "on" } else { "off" });
+            if !s(&d["host"]).is_empty() {
+                p!("hostname:      {}", s(&d["host"]));
+            }
+            match d["helper"].as_object() {
+                Some(h) => p!(
+                    "cloudflared:   {}{}",
+                    if h.get("running").and_then(Value::as_bool) == Some(true) { "running" } else { "stopped" },
+                    if h.get("connected").and_then(Value::as_bool) == Some(true) { ", connected to Cloudflare" } else { "" }
+                ),
+                None => p!("cloudflared:   unknown (the system helper did not answer)"),
             }
         }
         Ctl::AuditVerify => {

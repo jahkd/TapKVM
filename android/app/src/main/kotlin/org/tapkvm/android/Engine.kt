@@ -24,8 +24,8 @@ interface EngineApi {
     /** Network. First contact: `{name, protocol, fingerprint, reported}` or `{error}`. */
     fun contact(address: String): String
 
-    /** Save a box with the certificate the person accepted. */
-    fun trust(address: String, name: String, fingerprint: String)
+    /** Save a box with the certificate the person accepted: "" when saved, else the reason (a saved box with another certificate). */
+    fun trust(address: String, name: String, fingerprint: String): String
 
     /** Network. Sign in: "" when done, else the reason. */
     fun signIn(address: String, user: String, password: String, code: String): String
@@ -77,6 +77,12 @@ interface EngineApi {
 
     /** What runs on this phone (diagnostics), one line each. */
     fun diagnostics(): String
+
+    /** Network. The newest release on GitHub (D171): `{version}`, `{}` when this app is current, or `{error}`. */
+    fun updateFind(): String
+
+    /** Network. Download and check the release found: `{path, version}` or `{error}`. */
+    fun updateDownload(dir: String): String
 }
 
 /** The engine in libtapkvm_android.so. */
@@ -102,7 +108,7 @@ object Engine : EngineApi {
     external override fun watch(on: Boolean)
     external override fun refresh()
     external override fun contact(address: String): String
-    external override fun trust(address: String, name: String, fingerprint: String)
+    external override fun trust(address: String, name: String, fingerprint: String): String
     external override fun signIn(address: String, user: String, password: String, code: String): String
     external override fun pairLink(text: String): String
     external override fun pair(text: String, device: String): String
@@ -120,6 +126,8 @@ object Engine : EngineApi {
     external override fun text(text: String)
     external override fun keyframe()
     external override fun diagnostics(): String
+    external override fun updateFind(): String
+    external override fun updateDownload(dir: String): String
 
     private external fun keyJoined(code: String, sticky: String)
     private external fun typedJoined(text: String, sticky: String)

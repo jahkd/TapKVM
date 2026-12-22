@@ -637,6 +637,9 @@ enum Screen {
     CertChanged {
         server: ServerEntry,
         presented: String,
+        /// Found when signing in again (the box's answer): accepting goes to
+        /// the sign-in, not to the picture.
+        sign_in: Option<net::ServerInfo>,
     },
     Player,
 }
@@ -691,10 +694,25 @@ pub struct TapKvmApp {
     show_stats: bool,
     /// Short message at the bottom of the video (snapshot saved, …) and its expiry.
     toast: Option<(String, Instant)>,
-    update_checked: bool,
+    /// The update checks of this run (D170).
+    schedule: crate::auto_update::Schedule,
     update_notice: Option<String>,
     update_offer: Option<UpdateOffer>,
     installing: bool,
+    /// The install in progress was asked for (Check or Install update), not automatic.
+    install_asked: bool,
+    /// Install the offer at the next frame: `Some(asked)` (D170).
+    install_wanted: Option<bool>,
+    /// The version installed or downloaded in this run: never done twice.
+    update_done: Option<String>,
+    /// What the install did, kept for Restart now and Help → Install update.
+    update_ready: Option<crate::update::Outcome>,
+    /// How this copy is updated (found once, when first needed).
+    install_kind: Option<crate::auto_update::InstallKind>,
+    /// Close the stream, start the new version and quit at the next frame.
+    relaunch_wanted: bool,
+    /// The new version was started (the tests start nothing).
+    relaunched: bool,
     /// When the recording in progress started.
     recording_since: Option<Instant>,
     current: Option<ServerEntry>,
@@ -728,7 +746,20 @@ impl TapKvmApp {
     /// The app as the window opens: saved settings, their look, a search of
     /// the network, and the server to play straight away, if any.
     fn start(ctx: &egui::Context, autoconnect: Option<ServerEntry>) -> Self {
-        let mut app = Self::build(ClientConfig::load().unwrap_or_default());
+        // A file that does not read is moved aside and said, never written over (1.1.7 audit).
+        let (cfg, unread) = ClientConfig::load_or_recover(&crate::config::path());
+        let mut app = Self::build(cfg);
+        app.error = unread;
+        // The check at start (D170): the tests built with `build` have none.
+        app.schedule = crate::auto_update::Schedule::new(Instant::now());
+        // Started by an update to a version that is not this one (a release
+        // with a wrong file): never install it again in a loop.
+        if let Ok(v) = std::env::var(UPDATED_TO)
+            && v != crate::update::CURRENT_VERSION
+        {
+            tracing::warn!("the update to {v} started version {}: it is not installed again in this run", crate::update::CURRENT_VERSION);
+            app.update_done = Some(v);
+        }
         apply_prefs(ctx, &app.cfg.app);
         app.discover(ctx);
         // A server named on the command line, else the default one if the
@@ -770,10 +801,17 @@ impl TapKvmApp {
             audio_prefs_dirty: None,
             show_stats: false,
             toast: None,
-            update_checked: false,
+            schedule: crate::auto_update::Schedule::without_start(Instant::now()),
             update_notice: None,
             update_offer: None,
             installing: false,
+            install_asked: false,
+            install_wanted: None,
+            update_done: None,
+            update_ready: None,
+            install_kind: None,
+            relaunch_wanted: false,
+            relaunched: false,
             recording_since: None,
             current: None,
             pending_connect: None,
@@ -804,6 +842,7 @@ impl TapKvmApp {
     fn probe(&mut self, address: String, ctx: &egui::Context) {
         self.busy = true;
         self.error = None;
+        self.forget_secrets();
         let tx = self.results_tx.clone();
         let ctx = ctx.clone();
         self.rt.spawn(async move {
@@ -811,6 +850,73 @@ impl TapKvmApp {
             let _ = tx.send(AsyncResult::Probe(address, r));
             ctx.request_repaint();
         });
+    }
+
+    /// Add by address: an address is probed; a pairing link pairs (D176).
+    /// The internet address of a box alone is never probed: a first contact
+    /// through the tunnel cannot check the certificate.
+    fn add_by_address(&mut self, text: String, ctx: &egui::Context) {
+        let text = text.trim().to_string();
+        if !crate::pairing::is_link(&text) {
+            match crate::pairing::internet_name(&text, &self.cfg.servers) {
+                Some(m) => self.error = Some(m),
+                None => self.probe(text, ctx),
+            }
+            return;
+        }
+        self.error = None;
+        let link = match crate::pairing::parse(&text) {
+            Ok(l) => l,
+            Err(e) => {
+                self.error = Some(e);
+                return;
+            }
+        };
+        // Only Accept new certificate changes the pin of a saved box (D173).
+        if let Some(s) = self.cfg.servers.iter().find(|s| s.host_port() == link.host)
+            && tls::normalize_fp(&s.fingerprint) != link.fp
+        {
+            self.error = Some(format!(
+                "\"{}\" is saved with another certificate than the one in the pairing link. The code was not sent. Use Sign in again… on the box to see the certificate.",
+                s.name
+            ));
+            return;
+        }
+        self.busy = true;
+        self.forget_secrets();
+        // The link holds the one-time code: not kept in the field.
+        self.address.clear();
+        let tx = self.results_tx.clone();
+        let ctx = ctx.clone();
+        let device = net::device_info(&self.cfg.device_name());
+        self.rt.spawn(async move {
+            let r = net::pair_link(&link.host, &link.fp, link.tunnel.as_deref(), &link.code, device).await;
+            let _ = tx.send(AsyncResult::Login(r));
+            ctx.request_repaint();
+        });
+    }
+
+    /// Typed password, authenticator code and pairing code: kept only while the
+    /// sign-in screen needs them (1.1.7 audit).
+    fn forget_secrets(&mut self) {
+        self.password.clear();
+        self.totp.clear();
+        self.pair_code.clear();
+    }
+
+    /// The box answered a probe. A box saved at that address is checked against
+    /// its saved certificate (D41): another one is the red warning, never the
+    /// first-contact question; the same one goes straight to the sign-in.
+    fn probed(&mut self, address: String, info: net::ServerInfo) {
+        let hp = crate::config::normalize_address(&address);
+        let saved = self.cfg.servers.iter().find(|s| s.host_port() == hp).cloned();
+        self.screen = match saved {
+            Some(server) if tls::normalize_fp(&server.fingerprint) != tls::normalize_fp(&info.fingerprint) => {
+                Screen::CertChanged { server, presented: info.fingerprint.clone(), sign_in: Some(info) }
+            }
+            Some(server) => Screen::Login { address, info, fingerprint: server.fingerprint },
+            None => Screen::Trust { address, info },
+        };
     }
 
     fn sign_in(&mut self, address: String, info: net::ServerInfo, fingerprint: String, ctx: &egui::Context) {
@@ -918,12 +1024,12 @@ impl TapKvmApp {
                 AsyncResult::Snapshot(Ok(path)) => self.notify(format!("Snapshot saved: {}", path.display())),
                 AsyncResult::Snapshot(Err(e)) => self.notify(format!("Snapshot failed: {e:#}")),
                 AsyncResult::Github(Ok(Some(o))) => {
+                    self.schedule.end();
                     let msg = format!("Update {} available on GitHub ({}): Help → Install update", o.version, o.repo);
-                    self.notify(msg.clone());
-                    self.update_notice = Some(msg);
-                    self.update_offer = Some(UpdateOffer::Github(o));
+                    self.offer_found(UpdateOffer::Github(o), msg);
                 }
                 AsyncResult::Github(Ok(None)) => {
+                    self.schedule.end();
                     if std::mem::take(&mut self.update_asked) {
                         self.dialog = Some(dialogs::Dialog::Message {
                             title: "No newer version".into(),
@@ -932,15 +1038,17 @@ impl TapKvmApp {
                     }
                 }
                 AsyncResult::Github(Err(e)) => {
+                    self.schedule.end();
                     tracing::debug!("update check on GitHub failed: {e:#}");
                     if std::mem::take(&mut self.update_asked) {
                         self.dialog = Some(dialogs::Dialog::Message {
                             title: "Could not check GitHub for a newer version".into(),
-                            text: format!("The box has nothing newer. GitHub: {e:#}"),
+                            text: format!("GitHub: {e:#}"),
                         });
                     }
                 }
                 AsyncResult::Update(Ok(Some(info))) if !info.available => {
+                    self.schedule.end();
                     if std::mem::take(&mut self.update_asked) {
                         self.dialog = Some(dialogs::Dialog::Message {
                             title: "Getting the newer version".into(),
@@ -951,11 +1059,14 @@ impl TapKvmApp {
                     }
                 }
                 AsyncResult::Update(Ok(Some(info))) => {
+                    self.schedule.end();
                     let msg = format!("Update {} available: Help → Install update", info.version);
-                    self.notify(msg.clone());
-                    self.update_notice = Some(msg);
-                    if let Some(server) = self.current.clone() {
-                        self.update_offer = Some(UpdateOffer::Box(server, info));
+                    match self.current.clone() {
+                        Some(server) => self.offer_found(UpdateOffer::Box(server, info), msg),
+                        None => {
+                            self.notify(msg.clone());
+                            self.update_notice = Some(msg);
+                        }
                     }
                 }
                 AsyncResult::Kiosk(Ok(m)) => self.notify(m),
@@ -965,50 +1076,11 @@ impl TapKvmApp {
                 }
                 AsyncResult::Installed(r) => {
                     self.installing = false;
-                    self.dialog = Some(match r {
-                        Ok(crate::update::Outcome::Restart { version }) => {
-                            self.update_offer = None;
-                            self.update_notice = None;
-                            dialogs::Dialog::Restart { version }
-                        }
-                        Ok(crate::update::Outcome::UsePackageManager { manager: "disk-image", version }) => dialogs::Dialog::Message {
-                            title: "Update from the disk image".into(),
-                            text: format!(
-                                "TapKVM on a Mac is updated from its signed disk image, never in place (that would \
-                                 break the app's signature). Install version {version}: Help → Check for updates gets \
-                                 TapKVM-{version}-macos-apple-silicon.dmg from GitHub, or download it from the release."
-                            ),
-                        },
-                        Ok(crate::update::Outcome::UsePackageManager { manager, version }) => dialogs::Dialog::Message {
-                            title: "Update with the package manager".into(),
-                            text: format!(
-                                "TapKVM was installed with {manager}, which keeps track of its files. Install version {version} \
-                                 the same way: download tapkvm-client {version} for this computer from the release and \
-                                 install it with {manager}."
-                            ),
-                        },
-                        Ok(crate::update::Outcome::Package { path, command, version }) if command.starts_with("open ") => {
-                            dialogs::Dialog::Message {
-                                title: "Update downloaded".into(),
-                                text: format!(
-                                    "TapKVM {version} is downloaded to {} (signature and checksum checked). Open it \
-                                     and drag TapKVM to Applications, replacing the old one:\n\n{command}",
-                                    path.display()
-                                ),
-                            }
-                        }
-                        Ok(crate::update::Outcome::Package { path, command, version }) => dialogs::Dialog::Message {
-                            title: "Update downloaded".into(),
-                            text: format!(
-                                "tapkvm-client {version} is downloaded to {} (signature and checksum checked). \
-                                 TapKVM was installed with a package manager; install it with:\n\n{command}",
-                                path.display()
-                            ),
-                        },
-                        Err(e) => dialogs::Dialog::Message { title: "Update not installed".into(), text: format!("{e:#}") },
-                    });
+                    let asked = std::mem::take(&mut self.install_asked);
+                    self.installed(r, asked);
                 }
                 AsyncResult::Update(Ok(None)) => {
+                    self.schedule.end();
                     if std::mem::take(&mut self.update_asked) {
                         self.dialog = Some(dialogs::Dialog::Message {
                             title: "No newer version".into(),
@@ -1017,6 +1089,7 @@ impl TapKvmApp {
                     }
                 }
                 AsyncResult::Update(Err(e)) => {
+                    self.schedule.end();
                     tracing::debug!("update check failed: {e:#}");
                     if std::mem::take(&mut self.update_asked) {
                         self.dialog =
@@ -1024,12 +1097,13 @@ impl TapKvmApp {
                     }
                 }
                 AsyncResult::Discovered(f) => self.discovered = f,
-                AsyncResult::Probe(address, Ok(info)) => self.screen = Screen::Trust { address, info },
-                AsyncResult::Probe(_, Err(e)) => self.error = Some(format!("cannot reach server: {e:#}")),
+                AsyncResult::Probe(address, Ok(info)) => self.probed(address, info),
+                AsyncResult::Probe(address, Err(e)) => {
+                    let hint = crate::pairing::hint_for(&address).map(|h| format!(". {h}")).unwrap_or_default();
+                    self.error = Some(format!("cannot reach server: {e:#}{hint}"));
+                }
                 AsyncResult::Login(Ok(entry)) => {
-                    self.password.clear();
-                    self.totp.clear();
-                    self.pair_code.clear();
+                    self.forget_secrets();
                     // Signing in again keeps the server's own name and profile.
                     let entry = self.cfg.signed_in(entry);
                     if let Err(e) = self.cfg.save() {
@@ -1040,6 +1114,60 @@ impl TapKvmApp {
                 AsyncResult::Login(Err(e)) => self.error = Some(format!("{e:#}")),
             }
         }
+    }
+}
+
+/// Set for the program a restart starts: the version the update installed.
+const UPDATED_TO: &str = "TAPKVM_UPDATED_TO";
+
+/// What to do when the box offers an update to a copy from a package
+/// manager or a disk image (the box has the program only).
+fn package_manager_dialog(manager: &str, version: &str) -> dialogs::Dialog {
+    if manager == "disk-image" {
+        return dialogs::Dialog::Message {
+            title: "Update from the disk image".into(),
+            text: format!(
+                "TapKVM on a Mac is updated from its signed disk image, never in place (that would \
+                 break the app's signature). Install version {version}: Help → Check for a newer version gets \
+                 TapKVM-{version}-macos-apple-silicon.dmg from GitHub, or download it from the release."
+            ),
+        };
+    }
+    dialogs::Dialog::Message {
+        title: "Update with the package manager".into(),
+        text: format!(
+            "TapKVM was installed with {manager}, which keeps track of its files. Install version {version} \
+             the same way: download tapkvm-client {version} for this computer from the release and \
+             install it with {manager}."
+        ),
+    }
+}
+
+/// The last step of a downloaded package or disk image, in a dialog.
+fn step_dialog(o: &crate::update::Outcome) -> dialogs::Dialog {
+    use crate::update::Outcome;
+    match o {
+        Outcome::Package { path, command, version } if command.starts_with("open ") => dialogs::Dialog::Message {
+            title: "Update downloaded".into(),
+            text: format!(
+                "TapKVM {version} is downloaded to {} (signature and checksum checked). Open it \
+                 and drag TapKVM to Applications, replacing the old one:\n\n{command}",
+                path.display()
+            ),
+        },
+        Outcome::Package { path, command, version } => dialogs::Dialog::Message {
+            title: "Update downloaded".into(),
+            text: format!(
+                "tapkvm-client {version} is downloaded to {} (signature and checksum checked). \
+                 TapKVM was installed with a package manager; install it with:\n\n{command}",
+                path.display()
+            ),
+        },
+        Outcome::Restart { version } => dialogs::Dialog::Message {
+            title: "Update installed".into(),
+            text: format!("Version {version} is installed. It runs from the next start."),
+        },
+        Outcome::UsePackageManager { manager, version } => package_manager_dialog(manager, version),
     }
 }
 
@@ -1177,43 +1305,201 @@ impl TapKvmApp {
         });
     }
 
-    /// Once per run, after the first successful connection: ask the server for a newer client.
-    fn check_update_once(&mut self, ctx: &egui::Context) {
-        if self.update_checked || !(self.cfg.app.check_updates || self.update_asked) {
+    /// The automatic checks (D170): at start, after the first connection,
+    /// every 24 hours. One at a time.
+    fn auto_check(&mut self, ctx: &egui::Context) {
+        let connected = self.current.is_some() && self.shared.lock().unwrap().connected;
+        if let Some(t) = self.schedule.next(Instant::now(), connected) {
+            self.start_check(t, ctx);
+        }
+        // Wake the window for the next one, also when nothing moves.
+        ctx.request_repaint_after(self.schedule.wait(Instant::now()).max(Duration::from_secs(1)));
+    }
+
+    /// Ask the box and GitHub for a newer client, in the background. With a
+    /// check running already, Help → Check for a newer version shows its answer.
+    fn start_check(&mut self, t: crate::auto_update::Trigger, ctx: &egui::Context) {
+        use crate::auto_update::{Trigger, ask_github_after_box, install_kind_of, sources};
+        let repo = crate::github_update::repo_for(&self.cfg.app);
+        let connected = self.current.is_some() && self.shared.lock().unwrap().connected;
+        let src = sources(t, self.cfg.app.check_updates, connected, repo.is_some());
+        if t == Trigger::Asked {
+            self.update_asked = true;
+        }
+        if !self.schedule.begin(t, Instant::now()) {
             return;
         }
-        let Some(server) = self.current.clone() else { return };
-        self.update_checked = true;
+        if !src.any() {
+            self.schedule.end();
+            if std::mem::take(&mut self.update_asked) {
+                self.dialog = Some(dialogs::Dialog::Message {
+                    title: "Nothing to ask for a newer version".into(),
+                    text: "Connect to a box, or turn on GitHub in Preferences → Updates.".into(),
+                });
+            }
+            return;
+        }
+        let server = self.current.clone().filter(|_| src.on_box);
+        let repo = repo.filter(|_| src.github);
         let tx = self.results_tx.clone();
         let ctx = ctx.clone();
-        let repo = crate::github_update::repo_for(&self.cfg.app);
         self.rt.spawn(async move {
-            let r = crate::update::check(&server).await;
-            // Nothing newer on the box: GitHub, when Preferences → Updates allows it.
-            let msg = match (&r, repo) {
-                (Ok(None), Some(repo)) => {
-                    let exe = crate::update::program_path().unwrap_or_default();
-                    AsyncResult::Github(crate::github_update::check(&repo, &exe).await)
+            let exe = crate::update::program_path().unwrap_or_default();
+            let msg = match (server, repo) {
+                (Some(server), repo) => {
+                    let r = crate::update::check(&server).await;
+                    let box_offers = matches!(&r, Ok(Some(i)) if i.available);
+                    match repo {
+                        // Nothing newer on the box, or a package that only the release has.
+                        Some(repo)
+                            if (matches!(r, Ok(None)) || box_offers)
+                                && ask_github_after_box(box_offers, install_kind_of(&exe, std::path::Path::new("/")), true) =>
+                        {
+                            match crate::github_update::check(&repo, &exe).await {
+                                Ok(Some(o)) => AsyncResult::Github(Ok(Some(o))),
+                                _ if box_offers => AsyncResult::Update(r),
+                                g => AsyncResult::Github(g),
+                            }
+                        }
+                        _ => AsyncResult::Update(r),
+                    }
                 }
-                _ => AsyncResult::Update(r),
+                (None, Some(repo)) => AsyncResult::Github(crate::github_update::check(&repo, &exe).await),
+                (None, None) => AsyncResult::Github(Ok(None)),
             };
             let _ = tx.send(msg);
             ctx.request_repaint();
         });
     }
 
-    /// Help → Install update: install the update found, in the background.
-    fn install_update(&mut self, ctx: &egui::Context) {
-        let Some(offer) = self.update_offer.clone() else {
-            self.update_asked = true;
-            self.update_checked = false;
-            self.check_update_once(ctx);
-            return;
+    /// How this copy is updated (D170), found once.
+    fn install_kind(&mut self) -> crate::auto_update::InstallKind {
+        *self.install_kind.get_or_insert_with(|| {
+            let exe = crate::update::program_path().unwrap_or_default();
+            crate::auto_update::install_kind_of(&exe, std::path::Path::new("/"))
+        })
+    }
+
+    /// A check found an update: say so, or install it by itself (D170).
+    fn offer_found(&mut self, offer: UpdateOffer, msg: String) {
+        use crate::auto_update::{OnOffer, on_offer};
+        let asked = std::mem::take(&mut self.update_asked);
+        let (version, from_box) = match &offer {
+            UpdateOffer::Box(_, i) => (i.version.clone(), true),
+            UpdateOffer::Github(o) => (o.version.clone(), false),
         };
+        let kind = self.install_kind();
+        match on_offer(asked, self.cfg.app.install_updates, kind, from_box, &version, self.update_done.as_deref()) {
+            OnOffer::Notify => {
+                self.notify(msg.clone());
+                self.update_notice = Some(msg);
+                self.update_offer = Some(offer);
+            }
+            OnOffer::Install => {
+                self.update_offer = Some(offer);
+                self.install_wanted = Some(asked);
+            }
+            // Installed or downloaded already: the button finishes it.
+            OnOffer::AlreadyDone if asked => self.finish_ready(true),
+            OnOffer::AlreadyDone => {}
+        }
+    }
+
+    /// The end of an install: start the new version, or say what is left (D170).
+    fn installed(&mut self, r: anyhow::Result<crate::update::Outcome>, asked: bool) {
+        use crate::update::Outcome;
+        match r {
+            Ok(Outcome::UsePackageManager { manager, version }) => {
+                let d = package_manager_dialog(manager, &version);
+                if asked {
+                    self.dialog = Some(d);
+                } else if let dialogs::Dialog::Message { title, .. } = d {
+                    self.update_notice = Some(format!("{title}: Help → Install update"));
+                }
+            }
+            Ok(o @ (Outcome::Restart { .. } | Outcome::Package { .. })) => {
+                let version = match &o {
+                    Outcome::Restart { version } | Outcome::Package { version, .. } => version.clone(),
+                    Outcome::UsePackageManager { .. } => unreachable!(),
+                };
+                self.update_done = Some(version);
+                self.update_offer = None;
+                self.update_ready = Some(o);
+                self.finish_ready(asked);
+            }
+            Err(e) if asked => {
+                self.dialog = Some(dialogs::Dialog::Message { title: "Update not installed".into(), text: format!("{e:#}") })
+            }
+            Err(e) => {
+                tracing::warn!("automatic update not installed: {e:#}");
+                self.update_notice = Some(format!("Update not installed: {e:#}. Help → Install update tries again."));
+            }
+        }
+    }
+
+    /// The window does nothing the user could lose: no stream, no dialog, no
+    /// sign-in, nothing typed.
+    fn idle(&self) -> bool {
+        matches!(self.screen, Screen::Servers)
+            && self.current.is_none()
+            && self.dialog.is_none()
+            && !self.busy
+            && self.pending_connect.is_none()
+            && self.address.is_empty()
+            && self.password.is_empty()
+    }
+
+    /// The last step of an update installed or downloaded: restart, or show
+    /// what is left.
+    fn finish_ready(&mut self, asked: bool) {
+        use crate::auto_update::{AfterInstall, after_install};
+        use crate::update::Outcome;
+        let Some(ready) = &self.update_ready else { return };
+        let replaced = matches!(ready, Outcome::Restart { .. });
+        match (after_install(replaced, asked, self.idle()), ready) {
+            (AfterInstall::Relaunch, _) => self.relaunch_wanted = true,
+            (AfterInstall::RestartNotice, Outcome::Restart { version }) => {
+                let msg = format!("Version {version} is installed. It runs from the next start.");
+                self.notify(msg.clone());
+                self.update_notice = Some(msg);
+            }
+            (AfterInstall::StepDialog, o) => self.dialog = Some(step_dialog(o)),
+            (AfterInstall::StepNotice, Outcome::Package { version, .. }) => {
+                let msg = format!("Version {version} is downloaded: Help → Install update shows the last step.");
+                self.notify(msg.clone());
+                self.update_notice = Some(msg);
+            }
+            _ => {}
+        }
+    }
+
+    /// Help → Install update: finish an update ready, else install the one
+    /// found, else check for one.
+    fn install_update(&mut self, ctx: &egui::Context) {
+        if self.update_ready.is_some() {
+            self.finish_ready(true);
+            if std::mem::take(&mut self.relaunch_wanted) {
+                self.restart(ctx);
+            }
+            return;
+        }
+        if self.update_offer.is_none() {
+            self.start_check(crate::auto_update::Trigger::Asked, ctx);
+            return;
+        }
+        self.start_install(true, ctx);
+    }
+
+    /// Install the update found, in the background.
+    fn start_install(&mut self, asked: bool, ctx: &egui::Context) {
+        let Some(offer) = self.update_offer.clone() else { return };
         if std::mem::replace(&mut self.installing, true) {
             return;
         }
-        self.notify("Installing the update…".into());
+        self.install_asked = asked;
+        if asked {
+            self.notify("Installing the update…".into());
+        }
         let tx = self.results_tx.clone();
         let ctx = ctx.clone();
         self.rt.spawn(async move {
@@ -1228,6 +1514,16 @@ impl TapKvmApp {
             let _ = tx.send(AsyncResult::Installed(r));
             ctx.request_repaint();
         });
+    }
+
+    /// The update steps a frame asks for (they need the window's context).
+    fn take_update_steps(&mut self, ctx: &egui::Context) {
+        if let Some(asked) = self.install_wanted.take() {
+            self.start_install(asked, ctx);
+        }
+        if std::mem::take(&mut self.relaunch_wanted) {
+            self.restart(ctx);
+        }
     }
 
     /// Preferences → Full screen at login, in the background (the system's
@@ -1247,12 +1543,27 @@ impl TapKvmApp {
     }
 
     /// Start this program again (the new version after an update) and close
-    /// this window. From the path recorded at start (audit B1): after an
-    /// update, the running file is the `.old` one.
+    /// this window. The stream is closed first, which gives back keyboard and
+    /// mouse control, as Quit does. From the path recorded at start (audit
+    /// B1): after an update, the running file is the `.old` one.
     fn restart(&mut self, ctx: &egui::Context) {
-        match crate::update::program_path().and_then(|exe| std::process::Command::new(exe).args(std::env::args_os().skip(1)).spawn()) {
-            Ok(_) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+        self.stop_player();
+        let done = self.update_done.clone().unwrap_or_default();
+        let launch = |exe: PathBuf| -> std::io::Result<()> {
+            // The tests start nothing.
+            if !cfg!(test) {
+                std::process::Command::new(exe).args(std::env::args_os().skip(1)).env(UPDATED_TO, done).spawn()?;
+            }
+            Ok(())
+        };
+        match crate::update::program_path().and_then(launch) {
+            Ok(()) => {
+                self.relaunched = true;
+                self.quit_confirmed = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
             Err(e) => {
+                self.screen = Screen::Servers;
                 self.dialog = Some(dialogs::Dialog::Message {
                     title: "Could not restart".into(),
                     text: format!("Start TapKVM again yourself. ({e})"),
@@ -1285,6 +1596,8 @@ impl TapKvmApp {
         let ctx = ui.ctx().clone();
         self.poll_results();
         self.take_pending(&ctx);
+        self.auto_check(&ctx);
+        self.take_update_steps(&ctx);
         // Closing the window while controlling a source: ask first (D124).
         if ctx.input(|i| i.viewport().close_requested()) && !self.quit_confirmed {
             let in_control = self.shared.lock().unwrap().kvm.as_ref().is_some_and(|k| k.you);
@@ -1308,7 +1621,7 @@ impl TapKvmApp {
                 self.stop_player();
                 self.fullscreen = false;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
-                self.screen = Screen::CertChanged { server, presented };
+                self.screen = Screen::CertChanged { server, presented, sign_in: None };
             } else {
                 self.player_ui(ui, &ctx);
                 self.dialogs_ui(&ctx);
@@ -1337,7 +1650,7 @@ impl TapKvmApp {
                 Screen::Servers => self.servers_ui(ui, &ctx),
                 Screen::Trust { address, info } => self.trust_ui(ui, address, info),
                 Screen::Login { address, info, fingerprint } => self.login_ui(ui, &ctx, address, info, fingerprint),
-                Screen::CertChanged { server, presented } => self.cert_changed_ui(ui, &ctx, server, presented),
+                Screen::CertChanged { server, presented, sign_in } => self.cert_changed_ui(ui, &ctx, server, presented, sign_in),
                 Screen::Player => {}
             }
         });
@@ -1367,6 +1680,7 @@ impl TapKvmApp {
                 next = Screen::Login { address: address.clone(), info: info.clone(), fingerprint: info.fingerprint.clone() };
             }
             if ui.button("Reject").clicked() {
+                self.forget_secrets();
                 next = Screen::Servers;
             }
         });
@@ -1374,7 +1688,14 @@ impl TapKvmApp {
     }
 
     /// The pinned certificate changed (D41): warn, then accept (re-pin + reconnect) or reject.
-    fn cert_changed_ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, server: ServerEntry, presented: String) {
+    fn cert_changed_ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &egui::Context,
+        server: ServerEntry,
+        presented: String,
+        sign_in: Option<net::ServerInfo>,
+    ) {
         ui.label(egui::RichText::new("⚠ The server's certificate has changed").strong().color(egui::Color32::LIGHT_RED));
         ui.label(format!("Server \"{}\" at {}", server.name, server.address));
         egui::Grid::new("certchg").num_columns(2).show(ui, |ui| {
@@ -1386,20 +1707,29 @@ impl TapKvmApp {
             ui.end_row();
         });
         ui.weak("This is expected after the server was reinstalled, restored with a new certificate, or when the admin installed their own certificate. Otherwise someone may be intercepting the connection. Accept only if the new fingerprint matches the server's dashboard.");
-        let mut next = Screen::CertChanged { server: server.clone(), presented: presented.clone() };
+        let mut next = Screen::CertChanged { server: server.clone(), presented: presented.clone(), sign_in: sign_in.clone() };
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             if ui.button("Accept new certificate").clicked() {
                 let mut s = server.clone();
                 s.fingerprint = presented.clone();
-                self.cfg.upsert(s.clone());
+                if !self.cfg.accept_certificate(&s.address, &presented) {
+                    self.cfg.upsert(s.clone());
+                }
                 if let Err(e) = self.cfg.save() {
                     self.error = Some(format!("could not save: {e:#}"));
                 }
-                self.start_player(s, ctx);
-                next = Screen::Player;
+                next = match &sign_in {
+                    // Signing in again: the sign-in, pinned to the accepted certificate.
+                    Some(info) => Screen::Login { address: s.address.clone(), info: info.clone(), fingerprint: presented.clone() },
+                    None => {
+                        self.start_player(s, ctx);
+                        Screen::Player
+                    }
+                };
             }
             if ui.button("Reject").clicked() {
+                self.forget_secrets();
                 next = Screen::Servers;
             }
         });
@@ -1438,6 +1768,7 @@ impl TapKvmApp {
                 self.sign_in(address.clone(), info.clone(), fingerprint.clone(), ctx);
             }
             if ui.button("Back").clicked() {
+                self.forget_secrets();
                 next = Screen::Servers;
             }
             if self.busy {
@@ -1519,9 +1850,6 @@ impl TapKvmApp {
             let s = self.shared.lock().unwrap();
             (s.connection.clone(), s.connected, s.fatal.clone(), s.input, s.audio, s.video.clone(), s.viewers, s.fps, s.mbps)
         };
-        if connected {
-            self.check_update_once(ctx);
-        }
         let stats_text = self.show_stats.then(|| {
             let s = self.shared.lock().unwrap();
             let mut t = String::new();

@@ -30,13 +30,16 @@ pub(crate) async fn check_password(app: &Arc<App>, username: &str, password: &st
         return Err(ApiErr::bad("username or password too long"));
     }
     let ukey = format!("u:{}", username.to_lowercase());
+    // IPv6: one limit per /64 network (D175). The audit trail keeps the real address.
+    let lk = auth::limit_key(ip);
+    let lk = lk.as_str();
     // The per-username lock doesn't apply from an address this user signed in
     // from successfully before (review A6: otherwise anyone could keep an admin
     // locked out); the per-address limit still does.
-    let known = app.login_known.contains(&format!("{ukey}|{ip}"));
-    if !app.login_ip.allowed(ip) || (!known && !app.login_user.allowed(&ukey)) {
+    let known = app.login_known.contains(&format!("{ukey}|{lk}"));
+    if !app.login_ip.allowed(lk) || (!known && !app.login_user.allowed(&ukey)) {
         // Audit the first refusal per key and window only (review A1).
-        if app.login_ip.first_refusal(ip) | app.login_user.first_refusal(&ukey) {
+        if app.login_ip.first_refusal(lk) | app.login_user.first_refusal(&ukey) {
             audit(app, username, ip, "login", "", "throttled (further attempts in this window are not logged)");
         }
         return Err(ApiErr(StatusCode::TOO_MANY_REQUESTS, "too many failed attempts. Try again in 10 minutes".into(), None, None));
@@ -62,8 +65,8 @@ pub(crate) async fn check_password(app: &Arc<App>, username: &str, password: &st
     // passed the check above while the count was still 0 stops here instead
     // of being checked one after another (at most one over the limit with two
     // slots).
-    if !app.login_ip.allowed(ip) || (!known && !app.login_user.allowed(&ukey)) {
-        if app.login_ip.first_refusal(ip) | app.login_user.first_refusal(&ukey) {
+    if !app.login_ip.allowed(lk) || (!known && !app.login_user.allowed(&ukey)) {
+        if app.login_ip.first_refusal(lk) | app.login_user.first_refusal(&ukey) {
             audit(app, username, ip, "login", "", "throttled (further attempts in this window are not logged)");
         }
         return Err(ApiErr(StatusCode::TOO_MANY_REQUESTS, "too many failed attempts. Try again in 10 minutes".into(), None, None));
@@ -80,13 +83,13 @@ pub(crate) async fn check_password(app: &Arc<App>, username: &str, password: &st
     };
     match user {
         Some(u) if ok && !u.disabled => {
-            app.login_ip.success(ip);
+            app.login_ip.success(lk);
             app.login_user.success(&ukey);
-            app.login_known.insert(&format!("{ukey}|{ip}"));
+            app.login_known.insert(&format!("{ukey}|{lk}"));
             Ok(u)
         }
         _ => {
-            app.login_ip.fail(ip);
+            app.login_ip.fail(lk);
             app.login_user.fail(&ukey);
             audit(app, username, ip, "login", "", "failed: wrong username or password");
             Err(ApiErr(StatusCode::UNAUTHORIZED, "wrong username or password".into(), None, None))
@@ -199,10 +202,44 @@ pub(crate) fn verify_second_factor(
     }
 }
 
+/// D174: through the tunnel only the apps sign in; the admin page is for the private network.
+const TUNNEL_WEB: &str = "the admin page is only on the box's own network. Through remote access, only the TapKVM apps sign in";
+
+/// D175: wrong sign-ins through the tunnel, from all addresses together, are used up.
+fn tunnel_busy() -> ApiErr {
+    ApiErr(
+        StatusCode::TOO_MANY_REQUESTS,
+        "too many failed attempts through remote access. Try again in 10 minutes, or on the box's own network".into(),
+        None,
+        None,
+    )
+}
+
 pub(crate) async fn login(State(app): St, ConnectInfo(addr): Ip, h: HeaderMap, Json(req): Json<LoginRequest>) -> Result<Response, ApiErr> {
     let recv_ms = crate::events::now_ms();
     let ip = ip_of(&addr);
-    let user = check_password(&app, &req.username, &req.password, &ip).await?;
+    let tunnel = crate::tunnel::tunnelled();
+    if tunnel && req.device.is_none() {
+        // Not a guess at the password (it is not checked), but it counts toward the
+        // address's limit, so a loop of these is soon refused without a word.
+        app.login_ip.fail(&auth::limit_key(&ip));
+        if app.login_ip.refusal(&format!("login.web.tunnel|{}", auth::limit_key(&ip))).is_some() {
+            audit(&app, &req.username, &ip, "login.web", "", "refused: the admin page is not served through remote access");
+        }
+        return Err(ApiErr::forbidden(TUNNEL_WEB));
+    }
+    if tunnel && !app.sessions.tunnel.login_allowed() {
+        return Err(tunnel_busy());
+    }
+    let user = match check_password(&app, &req.username, &req.password, &ip).await {
+        Ok(u) => u,
+        Err(e) => {
+            if tunnel && e.0 == StatusCode::UNAUTHORIZED {
+                app.sessions.tunnel.login_failed();
+            }
+            return Err(e);
+        }
+    };
     // D40: an admin's browser time counts while our own clock is untrusted.
     let browser_ms = req
         .client_time_ms
@@ -232,7 +269,10 @@ pub(crate) async fn login(State(app): St, ConnectInfo(addr): Ip, h: HeaderMap, J
                     let skewed = browser_ms.filter(|b| (b - recv_ms).abs() > 30_000 && code.trim().len() == 6);
                     let ok = skewed.is_some_and(|b| check_totp_at(&app, user.id, code, &ip, (b / 1000) as u64).is_ok());
                     if !ok {
-                        app.login_ip.fail(&ip);
+                        app.login_ip.fail(&auth::limit_key(&ip));
+                        if tunnel {
+                            app.sessions.tunnel.login_failed();
+                        }
                         app.login_user.fail(&format!("u:{}", req.username.to_lowercase()));
                         audit(&app, &user.username, &ip, "login", "", "failed: wrong TOTP code");
                         return Err(e);
@@ -309,13 +349,19 @@ pub(crate) async fn login(State(app): St, ConnectInfo(addr): Ip, h: HeaderMap, J
 
 pub(crate) async fn pair(State(app): St, ConnectInfo(addr): Ip, Json(req): Json<PairRequest>) -> R<Json<LoginResponse>> {
     let ip = ip_of(&addr);
-    if !app.login_ip.allowed(&ip) {
+    let key = auth::limit_key(&ip);
+    let tunnel = crate::tunnel::tunnelled();
+    if !app.login_ip.allowed(&key) || (tunnel && !app.sessions.tunnel.pair_allowed()) {
         return Err(ApiErr(StatusCode::TOO_MANY_REQUESTS, "too many failed attempts".into(), None, None));
     }
     let code: String = req.code.chars().filter(|c| c.is_ascii_digit()).collect();
     let Some(uid) = app.sessions.take_pairing(&code) else {
-        app.login_ip.fail(&ip);
-        if app.sessions.pairing_failed() {
+        app.login_ip.fail(&key);
+        // D175: wrong codes through the tunnel have a budget of their own, so
+        // guessing from the internet does not cancel the codes of the private network.
+        if tunnel {
+            app.sessions.tunnel.pair_failed();
+        } else if app.sessions.pairing_failed() {
             warn!(
                 "pairing: {} wrong codes in 10 minutes from all addresses. All open pairing codes are cancelled",
                 crate::auth::PAIR_FAIL_BUDGET
@@ -361,13 +407,13 @@ pub(crate) async fn login_code(State(app): St, ConnectInfo(addr): Ip, h: HeaderM
         return Err(ApiErr::not_found());
     }
     let ip = ip_of(&addr);
-    if !app.login_ip.allowed(&ip) {
+    if !app.login_ip.allowed(&auth::limit_key(&ip)) {
         return Err(ApiErr(StatusCode::TOO_MANY_REQUESTS, "too many failed attempts. Try again in 10 minutes".into(), None, None));
     }
     let code: String = b.code.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').take(64).collect();
     let user = app.sessions.take_login_code(&code).and_then(|uid| app.db.user_by_id(uid).ok().flatten()).filter(|u| !u.disabled);
     let Some(user) = user.filter(|u| crate::perm::web_access(&app.db.user_perms(u.id).unwrap_or_default())) else {
-        app.login_ip.fail(&ip);
+        app.login_ip.fail(&auth::limit_key(&ip));
         audit(&app, "-", &ip, "login.code", "", "failed: invalid or expired code");
         return Err(ApiErr(StatusCode::UNAUTHORIZED, "invalid or expired sign-in code".into(), None, None));
     };

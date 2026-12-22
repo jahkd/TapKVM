@@ -189,7 +189,7 @@ pub(crate) fn acceptor(app: &App) -> anyhow::Result<tokio_rustls::TlsAcceptor> {
 /// network or VPN addresses only (like Remote Desktop and RTSP).
 pub(crate) fn accept_from(app: &App, peer: SocketAddr) -> bool {
     let ip = peer.ip().to_string();
-    if !app.login_ip.allowed(&ip) {
+    if !app.login_ip.allowed(&crate::auth::limit_key(&ip)) {
         return false;
     }
     if !crate::ha::is_local(peer.ip()) {
@@ -221,7 +221,7 @@ async fn connection(app: Arc<App>, tls: tokio_rustls::TlsAcceptor, sock: tokio::
             return;
         }
         Err(_) => {
-            app.login_ip.fail(&ip);
+            app.login_ip.fail(&crate::auth::limit_key(&ip));
             crate::api::audit(
                 &app,
                 "-",
@@ -323,7 +323,7 @@ pub(crate) async fn sign_in(app: &Arc<App>, ip: &str, username: &str, password: 
         (true, None) => {
             // The same slow check anyway, so timing doesn't show which accounts have an authenticator.
             let _ = crate::api::check_password(app, name, password, ip).await;
-            app.login_ip.fail(ip);
+            app.login_ip.fail(&crate::auth::limit_key(ip));
             crate::api::audit(app, name, ip, "vnc.login", "", "failed: authenticator code missing");
             return Err("code missing");
         }

@@ -41,6 +41,9 @@ mod kvm_input;
 mod kvm_keys;
 mod net;
 mod ogg;
+// Pairing links, with the tunnel of the box (D176).
+#[cfg(any(feature = "gui", test))]
+mod pairing;
 #[cfg(feature = "gui")]
 mod png;
 mod record;
@@ -49,6 +52,9 @@ mod tls;
 #[cfg(all(feature = "gui", any(test, target_os = "android")))]
 mod touch_theme;
 mod update;
+// When the window client checks for updates and installs them by itself (D170).
+#[cfg(feature = "gui")]
+mod auto_update;
 #[cfg(all(windows, feature = "gui"))]
 mod winconsole;
 

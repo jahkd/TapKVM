@@ -223,7 +223,12 @@ private fun Pair(m: AppModel, s: Sheet.Pair) {
     Text("Address: ${s.link.host}")
     Text("Code: ${s.link.code.take(3)} ${s.link.code.drop(3)}", fontFamily = FontFamily.Monospace)
     Fingerprint(s.link.fingerprint)
-    Small("The code gives the certificate, so there is nothing to compare.")
+    if (s.fromOtherApp) {
+        // A link from another app or a web page can come from anyone (Android audit, D177).
+        Small("This code comes from another app. Pair only if your box's admin page shows this code now.", error = true)
+    } else {
+        Small("The code gives the certificate, so there is nothing to compare.")
+    }
     Small("The box adds this phone as \u201c$DEVICE_NAME\u201d. No password is necessary, and the phone keeps none.")
     s.error?.let { Small(it, error = true) }
     Buttons {

@@ -13,7 +13,10 @@
 //! because the `armhf` build needs ARMv7). A file is taken only when GitHub's
 //! digest for it and the checksum in Cloudflare's release notes are the same and
 //! the download matches them, from Cloudflare's own release URL, over HTTPS. The
-//! new binary must print its version before it replaces the old one; when the
+//! new binary must print its version before it replaces the old one, and it
+//! never replaces a newer one. The helper never runs cloudflared as root: it
+//! reads the version as `tapkvm-tunnel` with no privileges ([`UNPRIVILEGED`],
+//! 1.1.7 audit). When the
 //! tunnel is running, it is restarted and must register a connection within a
 //! minute, or the previous binary is put back. The daily job `tunnel_update`
 //! calls [`update`] (cloudflared's own updater is off: `--no-autoupdate`).
@@ -138,6 +141,34 @@ pub fn connected(log: &str) -> bool {
     log.lines().any(|l| l.contains("Registered tunnel connection"))
 }
 
+/// Is version `a` newer than `b` (both as [`version_of`] gives them)? Each
+/// part is compared as a number: 2026.12.10 is newer than 2026.12.2.
+pub fn newer(a: &str, b: &str) -> bool {
+    let parts = |v: &str| v.split('.').map(|p| p.parse::<u64>().unwrap_or(0)).collect::<Vec<_>>();
+    parts(a) > parts(b)
+}
+
+/// The `setpriv` options that drop root before a downloaded cloudflared starts
+/// (1.1.7 audit): the tunnel's user and group, no other groups, no new
+/// privileges, no capabilities. The helper never runs the program as root.
+pub const UNPRIVILEGED: [&str; 7] = [
+    "--reuid=tapkvm-tunnel",
+    "--regid=tapkvm-tunnel",
+    "--clear-groups",
+    "--no-new-privs",
+    "--inh-caps=-all",
+    "--ambient-caps=-all",
+    "--bounding-set=-all",
+];
+
+/// `cloudflared --version` of the program at `bin`, run as the tunnel's user
+/// with no privileges.
+async fn version_as_tunnel_user(bin: &str, secs: u64) -> Option<host::Out> {
+    let mut args: Vec<&str> = UNPRIVILEGED.to_vec();
+    args.extend(["--", bin, "--version"]);
+    host::output("setpriv", &args, Some(secs)).await
+}
+
 async fn sh(prog: &str, args: &[&str], secs: u64) -> anyhow::Result<String> {
     host::run(prog, args, secs).await
 }
@@ -155,7 +186,7 @@ async fn installed_version() -> Option<String> {
     {
         return v.clone();
     }
-    let o = host::output(&bin, &["--version"], Some(20)).await?;
+    let o = version_as_tunnel_user(&bin, 20).await?;
     let v = if o.ok { version_of(&o.stdout) } else { None };
     *KEPT.lock().unwrap_or_else(|e| e.into_inner()) = Some((key, v.clone()));
     v
@@ -258,6 +289,12 @@ async fn update_in(work: &std::path::Path, asset: &str, have: Option<String>) ->
     if have.as_deref() == Some(p.version.as_str()) {
         return Ok(json!({ "message": format!("cloudflared {} is the newest release", p.version), "version": p.version }));
     }
+    // Never back to an older program (1.1.7 audit).
+    if let Some(h) = have.as_deref().filter(|h| newer(h, &p.version)) {
+        return Ok(
+            json!({ "message": format!("cloudflared {h} is newer than the release on GitHub ({}): not changed", p.version), "version": h }),
+        );
+    }
     let new = work.join("cloudflared");
     crate::progress::set(format!("Downloading cloudflared {}", p.version), Some(25));
     curl(&p.url, &new, MAX_BYTES, 900).await?;
@@ -266,7 +303,7 @@ async fn update_in(work: &std::path::Path, asset: &str, have: Option<String>) ->
     anyhow::ensure!(got == p.sha256, "the cloudflared {} download does not match its checksum: not installed", p.version);
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755))?;
-    let out = host::output(&new.to_string_lossy(), &["--version"], Some(30)).await;
+    let out = version_as_tunnel_user(&new.to_string_lossy(), 30).await;
     let runs = out.as_ref().is_some_and(|o| o.ok && version_of(&o.stdout).as_deref() == Some(p.version.as_str()));
     anyhow::ensure!(runs, "the new cloudflared {} does not run on this device: not installed", p.version);
     crate::progress::set(format!("Installing cloudflared {}", p.version), Some(70));

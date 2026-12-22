@@ -2,10 +2,11 @@ package org.tapkvm.android
 
 import android.Manifest
 import android.content.Intent
-import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.content.pm.PackageManager
 import android.graphics.drawable.ColorDrawable
 import android.net.Uri
+import java.io.File
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Bundle
@@ -53,6 +54,11 @@ class TapKvmActivity : ComponentActivity() {
         prefs = SharedPrefs(getSharedPreferences("tapkvm", MODE_PRIVATE))
         model = AppModel(Engine, background, prefs)
         model.askLocalNetwork = ::askLocalNetwork
+        // The app's own update (D171): the APK goes to the cache, then to Android's installer.
+        model.updateDir = File(cacheDir, "updates").absolutePath
+        model.installApk = { apk -> ApkInstaller.install(this, apk) }
+        ApkInstaller.failed = { why -> runOnUiThread { model.installFailed(why) } }
+        model.askNotifications = ::askNotifications
         failed = model::failed
         route = WifiRoute(this) { line -> runOnUiThread { model.network = line } }.also { it.start() }
         model.phone = "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}), ${Build.MANUFACTURER} ${Build.MODEL}"
@@ -104,6 +110,26 @@ class TapKvmActivity : ComponentActivity() {
         model.showing(true)
     }
 
+    override fun onStart() {
+        super.onStart()
+        model.started()
+        model.dailyCheck(System.currentTimeMillis())
+    }
+
+    override fun onStop() {
+        // In the background: give back control and stop the stream (Android audit, D177).
+        model.stopped()
+        super.onStop()
+    }
+
+    /** Android 13 and newer: the notification after an update needs this. Asked once. */
+    private fun askNotifications() {
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return
+        if (prefs.get(ASKED_NOTIFY, "") == "yes") return
+        prefs.put(ASKED_NOTIFY, "yes")
+        requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 2)
+    }
+
     override fun onPause() {
         multicast?.release()
         model.showing(false)
@@ -129,14 +155,15 @@ class TapKvmActivity : ComponentActivity() {
     /** A pairing link opened in TapKVM, or a picture or text shared to it. Handled once. */
     private fun handle(i: Intent?) {
         when (i?.action) {
-            Intent.ACTION_VIEW -> i.data?.let { model.code(it.toString()) }
+            // From another app or a web page: the sheet asks to check the code first.
+            Intent.ACTION_VIEW -> i.data?.let { model.code(it.toString(), fromOtherApp = true) }
             Intent.ACTION_SEND -> {
                 val picture = IntentCompat.getParcelableExtra(i, Intent.EXTRA_STREAM, Uri::class.java)
                 val text = i.getCharSequenceExtra(Intent.EXTRA_TEXT)
                 when {
                     // Only a shared file (content://): never a path of TapKVM's own (file://).
-                    picture != null && picture.scheme == "content" -> readPicture(this, picture) { code -> if (code != null) model.code(code) }
-                    text != null -> model.code(text.toString())
+                    picture != null && picture.scheme == "content" -> readPicture(this, picture) { code -> if (code != null) model.code(code, fromOtherApp = true) }
+                    text != null -> model.code(text.toString(), fromOtherApp = true)
                 }
             }
         }
@@ -166,15 +193,20 @@ class TapKvmActivity : ComponentActivity() {
             bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             if (m.fullScreen) bars.hide(WindowInsetsCompat.Type.systemBars()) else bars.show(WindowInsetsCompat.Type.systemBars())
         }
+        // The side of the screen when the viewer opens (before it turns), for the screens after it (D169).
+        val portraitBefore = remember { booleanArrayOf(resources.configuration.orientation != Configuration.ORIENTATION_LANDSCAPE) }
+        val lastScreen = remember { arrayOfNulls<Screen>(1) }
+        if (m.screen is Screen.Viewer && lastScreen[0] !is Screen.Viewer) {
+            portraitBefore[0] = resources.configuration.orientation != Configuration.ORIENTATION_LANDSCAPE
+        }
+        lastScreen[0] = m.screen
+        val locked = Settings.System.getInt(contentResolver, Settings.System.ACCELEROMETER_ROTATION, 1) == 0
+        requestedOrientation = orientationFor(m.screen, locked, portraitBefore[0])
+        // No picture of the remote screen or the sign-in in Recents (Android audit, D177).
+        setRecentsScreenshotEnabled(recentsPictureAllowed(m.screen, m.sheet))
         when (val s = m.screen) {
-            Screen.Boxes -> {
-                requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-                BoxesScreen(m, snack)
-            }
-            is Screen.Viewer -> {
-                requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_FULL_USER
-                ViewerScreen(m, s, Engine::surface, snack)
-            }
+            Screen.Boxes -> BoxesScreen(m, snack)
+            is Screen.Viewer -> ViewerScreen(m, s, Engine::surface, snack)
             Screen.Settings -> SettingsScreen(m, version)
         }
         SheetHost(m) { ScannerSheet(m) }
@@ -183,6 +215,7 @@ class TapKvmActivity : ComponentActivity() {
     private companion object {
         const val LOCAL_PERMISSION = Manifest.permission.ACCESS_LOCAL_NETWORK
         const val ASKED_LOCAL = "asked-local-network"
+        const val ASKED_NOTIFY = "asked-notifications"
         private val pool = Executors.newCachedThreadPool()
         private val main = Handler(Looper.getMainLooper())
         /** The model, to hear of a task that failed (set in onCreate). */

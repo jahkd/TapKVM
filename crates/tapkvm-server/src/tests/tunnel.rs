@@ -140,7 +140,8 @@ async fn a_tunnelled_client_is_never_local() {
     let (app, _rx) = test_app();
     app.db.set_setting(KEY_ENABLED, "1").unwrap();
     let addr = listener(app.clone()).await;
-    let body = r#"{"username":"nobody","password":"wrong"}"#;
+    // An app's sign-in (an admin-page sign-in is not served through the tunnel, D174).
+    let body = r#"{"username":"nobody","password":"wrong","device":{"name":"Phone","platform":"android"}}"#;
     let login = format!(
         "POST /api/login HTTP/1.1\r\nHost: kvm.example.com\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
@@ -234,4 +235,199 @@ async fn the_listener_is_a_unix_socket_cloudflared_can_open() {
     let mut out = Vec::new();
     let _ = tls.read_to_end(&mut out).await;
     assert!(String::from_utf8_lossy(&out).starts_with("HTTP/1.1 200"), "{}", String::from_utf8_lossy(&out));
+}
+
+/// A pairing link names the tunnel while remote access is on, so an app away from the
+/// box's network can pair through it, with the certificate in the link pinned (D176).
+#[test]
+fn a_pairing_link_names_the_tunnel_while_remote_access_is_on() {
+    let (app, _rx) = test_app();
+    assert_eq!(pairing_link(&app, "kvm.lan", "123456"), format!("tapkvm://pair?host=kvm.lan&code=123456&fp={}", app.tls_fingerprint));
+    app.db.set_setting(KEY_HOST, "kvm.example.com").unwrap();
+    assert!(!pairing_link(&app, "kvm.lan", "123456").contains("tunnel="), "remote access off: no tunnel");
+    app.db.set_setting(KEY_ENABLED, "1").unwrap();
+    assert_eq!(
+        pairing_link(&app, "kvm.lan", "123456"),
+        format!("tapkvm://pair?host=kvm.lan&code=123456&fp={}&tunnel=kvm.example.com", app.tls_fingerprint)
+    );
+}
+
+/// Pairing through the tunnel (D176): the right code gives a device token, each try is
+/// logged with the real (Cloudflare-reported) address, and a wrong code counts toward
+/// that address's limit, as on the private network.
+#[tokio::test(flavor = "multi_thread")]
+async fn pairing_works_through_the_tunnel_and_is_logged_with_the_real_address() {
+    let fp = active_tls();
+    let (app, _rx) = test_app();
+    app.db.set_setting(KEY_ENABLED, "1").unwrap();
+    let addr = listener(app.clone()).await;
+    let post = |body: String| {
+        format!(
+            "POST /api/pair HTTP/1.1\r\nHost: kvm.example.com\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+    };
+    let device = r#""device":{"name":"Phone","platform":"android"}"#;
+    let (st, _) = through(addr, Some("203.0.113.8"), &fp, &post(format!(r#"{{"code":"000000",{device}}}"#))).await.unwrap();
+    assert_eq!(st, 401, "a wrong code");
+    let uid = app.db.user_by_name("admin").unwrap().unwrap().id;
+    let code = app.sessions.create_pairing(uid, std::time::Duration::from_secs(600));
+    let (st, body) = through(addr, Some("203.0.113.8"), &fp, &post(format!(r#"{{"code":"{code}",{device}}}"#))).await.unwrap();
+    assert_eq!(st, 200, "{body}");
+    assert!(body.contains("\"token\""), "{body}");
+    let rows = app.db.audit_list(20, None, "").unwrap();
+    let pairs: Vec<_> = rows.iter().filter(|r| r.action == "pair").map(|r| (r.ip.as_str(), r.result.as_str())).collect();
+    assert!(
+        pairs.contains(&("203.0.113.8", "ok")) && pairs.iter().any(|(ip, r)| *ip == "203.0.113.8" && r.starts_with("failed")),
+        "{pairs:?}"
+    );
+    let d = app.db.list_devices().unwrap();
+    assert!(d.iter().any(|d| d.name == "Phone" && d.user_id == uid), "the phone is a device of the user");
+}
+
+/// A JSON POST through the tunnel, with extra header lines (`Cookie: …\r\n`).
+fn post_json(path: &str, body: &str, extra: &str) -> String {
+    format!(
+        "POST {path} HTTP/1.1\r\nHost: kvm.example.com\r\nContent-Type: application/json\r\nContent-Length: {}\r\n{extra}Connection: close\r\n\r\n{body}",
+        body.len()
+    )
+}
+
+/// D174: through the tunnel only the routes the apps use answer. The admin API is
+/// not there (404), even for a route that exists on the private network.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_tunnel_serves_only_the_routes_the_apps_use() {
+    let fp = active_tls();
+    let (app, _rx) = test_app();
+    app.db.set_setting(KEY_ENABLED, "1").unwrap();
+    let addr = listener(app.clone()).await;
+    for path in ["/api/users", "/api/status", "/api/session", "/api/audit", "/api/settings", "/api/tunnel", "/metrics"] {
+        assert_eq!(through(addr, Some("203.0.113.7"), &fp, &get(path)).await.unwrap().0, 404, "{path}");
+    }
+    for path in ["/api/elevate", "/api/login/code", "/api/logout", "/api/session/stream-token", "/api/stream/plain-token"] {
+        assert_eq!(through(addr, Some("203.0.113.7"), &fp, &post_json(path, "{}", "")).await.unwrap().0, 404, "{path}");
+    }
+    // The apps' own routes are there.
+    assert_eq!(through(addr, Some("203.0.113.7"), &fp, &get("/api/info")).await.unwrap().0, 200);
+    let (st, _) = through(addr, Some("203.0.113.7"), &fp, &get("/api/client/update?platform=linux-x86_64&version=1.0.0")).await.unwrap();
+    assert_eq!(st, 401, "the update check is there, and needs an app sign-in");
+    assert_eq!(through(addr, Some("203.0.113.7"), &fp, &get("/api/client/download/linux-x86_64")).await.unwrap().0, 401);
+    let body = format!(
+        r#"{{"username":"viewer","password":"{}","device":{{"name":"Phone","platform":"android"}}}}"#,
+        crate::tests::VIEWER_PW.as_str()
+    );
+    let (st, b) = through(addr, Some("203.0.113.7"), &fp, &post_json("/api/login", &body, "")).await.unwrap();
+    assert_eq!(st, 200, "an app sign-in works through the tunnel: {b}");
+    let token = serde_json::from_str::<serde_json::Value>(&b).unwrap()["token"].as_str().unwrap().to_string();
+    let auth = format!(
+        "GET /api/client/update?platform=linux-x86_64&version=1.0.0 HTTP/1.1\r\nHost: kvm.example.com\r\nAuthorization: Bearer {token}\r\nConnection: close\r\n\r\n"
+    );
+    assert_eq!(through(addr, Some("203.0.113.7"), &fp, &auth).await.unwrap().0, 200, "the app's token opens its routes");
+}
+
+/// D174: an admin-page sign-in (no `device`) is refused through the tunnel, with
+/// the right password too: no cookie comes back.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_web_sign_in_is_refused_through_the_tunnel() {
+    let fp = active_tls();
+    let (app, _rx) = test_app();
+    app.db.set_setting(KEY_ENABLED, "1").unwrap();
+    let addr = listener(app.clone()).await;
+    let body = format!(r#"{{"username":"admin","password":"{}"}}"#, crate::tests::ADMIN_PW.as_str());
+    let (st, b) = through(addr, Some("203.0.113.7"), &fp, &post_json("/api/login", &body, "")).await.unwrap();
+    assert_eq!(st, 403, "{b}");
+    assert!(!b.contains("csrf"), "{b}");
+    let rows = app.db.audit_list(20, None, "").unwrap();
+    assert!(!rows.iter().any(|r| r.action == "login.web" && r.result == "ok"), "no web sign-in was made");
+}
+
+/// D174: a cookie of the admin page, made on the private network, opens nothing
+/// through the tunnel.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cookie_from_the_private_network_is_refused_through_the_tunnel() {
+    let fp = active_tls();
+    let (app, _rx) = test_app();
+    app.db.set_setting(KEY_ENABLED, "1").unwrap();
+    let addr = listener(app.clone()).await;
+    let mut lan = crate::tests::Http::new(&app);
+    assert_eq!(lan.login_web("admin", crate::tests::ADMIN_PW.as_str(), None).await.status, axum::http::StatusCode::OK);
+    let cookie = lan.cookie.clone().unwrap();
+    let with_cookie = |path: &str| {
+        format!("GET {path} HTTP/1.1\r\nHost: kvm.example.com\r\nCookie: tapkvm_session={cookie}\r\nConnection: close\r\n\r\n")
+    };
+    let (st, b) = through(addr, Some("203.0.113.7"), &fp, &with_cookie("/api/users")).await.unwrap();
+    assert!(st == 401 || st == 404, "{st} {b}");
+    assert!(!b.contains("\"admin\""), "{b}");
+    let (st, _) =
+        through(addr, Some("203.0.113.7"), &fp, &with_cookie("/api/client/update?platform=linux-x86_64&version=1.0.0")).await.unwrap();
+    assert_eq!(st, 401, "a web cookie is not an app sign-in, on an app route too");
+}
+
+/// D175: what is done through the tunnel says so in the audit trail, and the
+/// chain still verifies.
+#[tokio::test(flavor = "multi_thread")]
+async fn audit_entries_made_through_the_tunnel_say_so() {
+    let fp = active_tls();
+    let (app, _rx) = test_app();
+    app.db.set_setting(KEY_ENABLED, "1").unwrap();
+    let addr = listener(app.clone()).await;
+    let body = format!(
+        r#"{{"username":"viewer","password":"{}","device":{{"name":"Phone","platform":"android"}}}}"#,
+        crate::tests::VIEWER_PW.as_str()
+    );
+    assert_eq!(through(addr, Some("203.0.113.7"), &fp, &post_json("/api/login", &body, "")).await.unwrap().0, 200);
+    let mut lan = crate::tests::Http::new(&app);
+    lan.login_device("viewer", crate::tests::VIEWER_PW.as_str(), "Laptop").await;
+    let rows = app.db.audit_list(20, None, "").unwrap();
+    let dev: Vec<_> = rows.iter().filter(|r| r.action == "login.device").map(|r| r.target.as_str()).collect();
+    assert!(dev.iter().any(|t| t.starts_with("Phone") && t.ends_with(crate::tunnel::AUDIT_MARK)), "{dev:?}");
+    assert!(dev.iter().any(|t| t.starts_with("Laptop") && !t.contains(crate::tunnel::AUDIT_MARK)), "{dev:?}");
+    assert!(app.db.audit_verify().unwrap().ok);
+}
+
+/// D175: wrong pairing codes through the tunnel have a budget of their own. They do
+/// not cancel the open codes of people on the private network.
+#[tokio::test(flavor = "multi_thread")]
+async fn tunnelled_wrong_pairing_codes_do_not_cancel_the_codes_of_the_private_network() {
+    let fp = active_tls();
+    let (app, _rx) = test_app();
+    app.db.set_setting(KEY_ENABLED, "1").unwrap();
+    let addr = listener(app.clone()).await;
+    let uid = app.db.user_by_name("viewer").unwrap().unwrap().id;
+    let code = app.sessions.create_pairing(uid, std::time::Duration::from_secs(600));
+    for _ in 0..crate::auth::PAIR_FAIL_BUDGET - 1 {
+        assert!(!app.sessions.pairing_failed());
+    }
+    let body = r#"{"code":"000000","device":{"name":"Phone","platform":"android"}}"#;
+    assert_eq!(through(addr, Some("203.0.113.9"), &fp, &post_json("/api/pair", body, "")).await.unwrap().0, 401);
+    let lan = crate::tests::Http::new(&app);
+    let r = lan.post("/api/pair", serde_json::json!({ "code": code, "device": { "name": "TV", "platform": "linux" } })).await;
+    assert_eq!(r.status, axum::http::StatusCode::OK, "the private network's code still works: {}", r.json);
+    // The tunnel's own budget: once spent, pairing through the tunnel waits.
+    for _ in 0..crate::auth::TUNNEL_PAIR_BUDGET {
+        app.sessions.tunnel.pair_failed();
+    }
+    let code = app.sessions.create_pairing(uid, std::time::Duration::from_secs(600));
+    let body = format!(r#"{{"code":"{code}","device":{{"name":"Phone","platform":"android"}}}}"#);
+    assert_eq!(through(addr, Some("198.51.100.3"), &fp, &post_json("/api/pair", &body, "")).await.unwrap().0, 429);
+}
+
+/// D175: wrong sign-ins through the tunnel, from all addresses together, have one
+/// budget. Once spent, sign-ins through the tunnel wait; the private network does not.
+#[tokio::test(flavor = "multi_thread")]
+async fn tunnelled_sign_ins_share_one_failure_budget() {
+    let fp = active_tls();
+    let (app, _rx) = test_app();
+    app.db.set_setting(KEY_ENABLED, "1").unwrap();
+    let addr = listener(app.clone()).await;
+    for _ in 0..crate::auth::TUNNEL_LOGIN_BUDGET - 1 {
+        app.sessions.tunnel.login_failed();
+    }
+    let dev = r#""device":{"name":"Phone","platform":"android"}"#;
+    let wrong = format!(r#"{{"username":"viewer","password":"wrong-password",{dev}}}"#);
+    assert_eq!(through(addr, Some("203.0.113.20"), &fp, &post_json("/api/login", &wrong, "")).await.unwrap().0, 401);
+    let right = format!(r#"{{"username":"viewer","password":"{}",{dev}}}"#, crate::tests::VIEWER_PW.as_str());
+    assert_eq!(through(addr, Some("203.0.113.21"), &fp, &post_json("/api/login", &right, "")).await.unwrap().0, 429);
+    let mut lan = crate::tests::Http::new(&app);
+    assert_eq!(lan.login_device("viewer", crate::tests::VIEWER_PW.as_str(), "TV").await.status, axum::http::StatusCode::OK);
 }

@@ -318,6 +318,8 @@ fn the_decoder_thread_shows_frames_from_a_keyframe_and_recovers_from_errors() {
 #[test]
 fn background_results_reach_the_window() {
     let (mut a, _rx) = fixtures::playing(true);
+    // Install updates automatically off: the update is announced only (D170).
+    a.cfg.app.install_updates = false;
     let send = |a: &TapKvmApp, r: AsyncResult| a.results_tx.send(r).unwrap();
     send(&a, AsyncResult::Snapshot(Ok("/tmp/x.png".into())));
     a.poll_results();
@@ -539,4 +541,148 @@ fn a_tunnel_the_box_reports_is_saved_with_it() {
     a.shared.lock().unwrap().tunnel_learned = Some(None);
     a.keep_learned_tunnel();
     assert!(ClientConfig::load().unwrap().servers.iter().all(|s| s.tunnel.is_none()));
+}
+
+/// 1.1.7 audit: Sign in again, Add by address and the Add of a found box probe a
+/// box without its pin. A box saved here that now presents another certificate
+/// goes to the red warning (D41), never to the first-contact question; with the
+/// same certificate, the question is not asked again.
+#[test]
+fn a_saved_box_with_another_certificate_is_never_trusted_silently() {
+    isolated();
+    let s = whole_box();
+    let ctx = egui::Context::default();
+    let mut a = fixtures::listing();
+    let pinned_a = "aa".repeat(32);
+    a.cfg.upsert(ServerEntry {
+        name: "Desk box".into(),
+        address: s.addr.clone(),
+        fingerprint: pinned_a.clone(),
+        username: "ann".into(),
+        token: "old".into(),
+        ..Default::default()
+    });
+    a.probe(s.addr.clone(), &ctx);
+    until(&mut a, "the probe", |a| !a.busy);
+    match &a.screen {
+        Screen::CertChanged { server, presented, .. } => {
+            assert_eq!(server.fingerprint, pinned_a, "the saved certificate is shown as the one accepted before");
+            assert_eq!(*presented, s.fingerprint);
+        }
+        Screen::Trust { .. } => panic!("a changed certificate of a saved box went to the first-contact question"),
+        _ => panic!("no warning for a changed certificate (error {:?})", a.error),
+    }
+    let saved = a.cfg.servers.iter().find(|e| e.address == s.addr).unwrap();
+    assert_eq!(saved.fingerprint, pinned_a, "nothing changes before the user accepts");
+    // The same certificate as saved: straight to the sign-in.
+    a.screen = Screen::Servers;
+    a.cfg.servers.iter_mut().find(|e| e.address == s.addr).unwrap().fingerprint = s.fingerprint.clone();
+    a.probe(s.addr.clone(), &ctx);
+    until(&mut a, "the probe", |a| !a.busy);
+    assert!(matches!(&a.screen, Screen::Login { fingerprint, .. } if *fingerprint == s.fingerprint), "the saved certificate is accepted");
+}
+
+/// 1.1.7 audit: a settings file that does not read was taken as empty, and the
+/// next save erased every saved box. It is now kept aside, and the window says so.
+#[test]
+fn a_settings_file_that_does_not_read_is_kept_and_said() {
+    isolated();
+    let file = crate::config::path();
+    let dir = file.parent().unwrap().to_path_buf();
+    for e in std::fs::read_dir(&dir).unwrap().flatten() {
+        if e.file_name().to_string_lossy().starts_with("client.toml.bad-") {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+    let broken = "default = \"pi\"\n[[servers]]\nname = \"pi\"\naddress = 12 # not a string\n";
+    std::fs::write(&file, broken).unwrap();
+    let ctx = egui::Context::default();
+    let mut a = TapKvmApp::start(&ctx, None);
+    assert!(a.error.as_deref().is_some_and(|e| e.contains("could not be read")), "said: {:?}", a.error);
+    let kept: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with("client.toml.bad-"))
+        .map(|e| e.path())
+        .collect();
+    assert_eq!(kept.len(), 1, "one copy kept aside");
+    assert_eq!(std::fs::read_to_string(&kept[0]).unwrap(), broken, "the broken file, as it was");
+    // Saving now writes a new file; the copy stays.
+    a.set_volume(0.5);
+    a.save_audio_prefs();
+    assert_eq!(std::fs::read_to_string(&kept[0]).unwrap(), broken);
+    let _ = std::fs::remove_file(&kept[0]);
+    let _ = std::fs::remove_file(&file);
+}
+
+/// Add by address takes the pairing link of a box (D176): it pairs with the
+/// certificate of the link pinned, saves the box with the tunnel of the link and
+/// connects. A broken link is said; nothing is probed.
+#[test]
+fn a_pairing_link_typed_in_add_by_address_pairs_and_saves_the_tunnel() {
+    isolated();
+    let s = Server::start(|r| {
+        if r.is("GET", "/api/info") {
+            Reply::json(200, serde_json::json!({"name": "Link box"}))
+        } else if r.is("POST", "/api/pair") && r.json()["code"] == "654321" {
+            Reply::json(200, serde_json::json!({"token": "tok", "user": "tv", "role": "viewer", "device_id": 3, "expires": 0}))
+        } else {
+            Reply::json(404, serde_json::json!({}))
+        }
+    });
+    let ctx = egui::Context::default();
+    let mut a = fixtures::listing();
+    a.add_by_address("tapkvm://pair?host=x&code=12".into(), &ctx);
+    assert!(!a.busy && a.error.as_deref().is_some_and(|e| e.contains("6 digits")), "{:?}", a.error);
+    let link = format!("tapkvm://pair?host={}&code=654321&fp={}&tunnel=kvm.example.com", s.addr, s.fingerprint);
+    a.add_by_address(link, &ctx);
+    assert!(a.busy, "pairing");
+    until(&mut a, "paired", |a| a.pending_connect.is_some() || a.error.is_some());
+    assert_eq!(a.error, None);
+    let saved = ClientConfig::load().unwrap();
+    let e = saved.servers.iter().find(|e| e.host_port() == crate::config::normalize_address(&s.addr)).expect("saved");
+    assert_eq!((e.name.as_str(), e.token.as_str(), e.fingerprint.as_str()), ("Link box", "tok", s.fingerprint.as_str()));
+    assert_eq!(e.tunnel.as_deref(), Some("kvm.example.com"));
+    assert_eq!(s.log(), ["GET /api/info", "POST /api/pair"], "no first-contact question: the certificate of the link is pinned");
+}
+
+/// A box saved here with another certificate: the link does not change it, and
+/// the code is not sent (only Accept new certificate changes a pin, D173).
+#[test]
+fn a_pairing_link_never_changes_the_certificate_of_a_saved_box() {
+    isolated();
+    let s = whole_box();
+    let ctx = egui::Context::default();
+    let mut a = fixtures::listing();
+    a.cfg.upsert(ServerEntry { name: "Desk box".into(), address: s.addr.clone(), fingerprint: "aa".repeat(32), ..Default::default() });
+    a.add_by_address(format!("tapkvm://pair?host={}&code=654321&fp={}", s.addr, s.fingerprint), &ctx);
+    assert!(!a.busy && a.error.as_deref().is_some_and(|e| e.contains("another certificate")), "{:?}", a.error);
+    assert!(s.log().is_empty());
+}
+
+/// The internet address of a box, typed with no pairing link: never a first
+/// contact through the tunnel. A saved tunnel is not probed; a hostname that
+/// does not answer as a box gets the pairing-link hint.
+#[test]
+fn an_internet_address_typed_alone_points_to_the_pairing_link() {
+    let send = |a: &TapKvmApp, r: AsyncResult| a.results_tx.send(r).unwrap();
+    let ctx = egui::Context::default();
+    let mut a = fixtures::listing();
+    a.cfg.upsert(ServerEntry {
+        name: "Far box".into(),
+        address: "10.9.9.9".into(),
+        tunnel: Some("kvm.example.com".into()),
+        ..Default::default()
+    });
+    a.add_by_address("kvm.example.com".into(), &ctx);
+    assert!(!a.busy, "not probed");
+    assert!(a.error.as_deref().is_some_and(|e| e.contains("pairing link")), "{:?}", a.error);
+    a.error = None;
+    send(&a, AsyncResult::Probe("far.example.com".into(), Err(anyhow::anyhow!("Not Found"))));
+    a.poll_results();
+    let e = a.error.clone().unwrap();
+    assert!(e.starts_with("cannot reach server: Not Found") && e.contains("pairing link"), "{e}");
+    send(&a, AsyncResult::Probe("10.0.0.9".into(), Err(anyhow::anyhow!("refused"))));
+    a.poll_results();
+    assert_eq!(a.error.as_deref(), Some("cannot reach server: refused"));
 }

@@ -62,6 +62,30 @@ fn watch_perm(s: &crate::db::Session) -> Perm {
     if s.kind == "stream" { Perm::PreviewView } else { Perm::StreamView }
 }
 
+/// The way a viewer connection came in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Link {
+    /// HTTPS on the box's own network.
+    Https,
+    /// Through the Cloudflare tunnel (D159).
+    Tunnel,
+    /// The unencrypted listener of the local network (D62).
+    Plain,
+}
+
+/// May a token of `kind` open the stream on `link`? An allow-list (D175): on HTTPS
+/// an app's sign-in (`device`) or the admin page's preview token (`stream`);
+/// through the tunnel only an app's sign-in; on the unencrypted listener only its
+/// own single-use token (`plain`). Every other kind (the admin page's session, the
+/// terminal's and the serial console's tokens) is refused.
+pub fn token_fits(kind: &str, link: Link) -> bool {
+    match link {
+        Link::Https => matches!(kind, "device" | "stream"),
+        Link::Tunnel => kind == "device",
+        Link::Plain => kind == "plain",
+    }
+}
+
 /// Is this address on the local network (private, link-local, loopback)?
 /// Unencrypted streams are only served to these (D62).
 pub fn is_local(ip: &std::net::IpAddr) -> bool {
@@ -101,12 +125,18 @@ fn recheck(app: &App, s: &crate::db::Session, token: &str) -> Option<crate::perm
 }
 
 pub async fn handle(socket: WebSocket, app: Arc<App>, addr: SocketAddr) {
-    handle_with(socket, app, addr, false).await
+    handle_link(socket, app, addr, Link::Https).await
 }
 
 /// `plain`: the unencrypted LAN listener (D62). Only plain tokens are
 /// accepted there, and remote control is refused (keys stay encrypted).
 pub async fn handle_with(socket: WebSocket, app: Arc<App>, addr: SocketAddr, plain: bool) {
+    handle_link(socket, app, addr, if plain { Link::Plain } else { Link::Https }).await
+}
+
+/// One viewer connection that came in on `link`.
+pub async fn handle_link(socket: WebSocket, app: Arc<App>, addr: SocketAddr, link: Link) {
+    let plain = link == Link::Plain;
     let ip = addr.ip().to_string();
     let (mut tx, mut rx) = socket.split();
     let hello = Control::Hello {
@@ -138,7 +168,8 @@ pub async fn handle_with(socket: WebSocket, app: Arc<App>, addr: SocketAddr, pla
                 // Web cookies are for the REST API only; browsers use a stream token.
                 // Plain (unencrypted) connections take only plain tokens, and plain
                 // tokens work only there: a sniffed one is useless on HTTPS (D62).
-                let s = app.sessions.lookup(&token).filter(|s| s.kind != "web" && s.kind != "term" && (s.kind == "plain") == plain);
+                // Only the kinds made for the stream, per link (D175).
+                let s = app.sessions.lookup(&token).filter(|s| token_fits(&s.kind, link));
                 if s.as_ref().is_some_and(|s| s.kind == "stream" || s.kind == "plain") {
                     app.sessions.delete(&token); // single use
                 }

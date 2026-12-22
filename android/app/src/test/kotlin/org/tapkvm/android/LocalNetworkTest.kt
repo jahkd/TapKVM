@@ -67,7 +67,8 @@ class LocalNetworkTest {
         m.localNetwork(LocalNetwork.Off)
         e.contact = """{"error":"Connection timed out."}"""
         m.add("kvm.example.com")
-        assertEquals("Connection timed out.", (m.sheet as Sheet.Trust).contact!!.exceptionOrNull()!!.message)
+        // No Nearby devices hint for an internet name; the pairing code hint instead (D176).
+        assertEquals("Connection timed out. $USE_PAIRING_CODE", (m.sheet as Sheet.Trust).contact!!.exceptionOrNull()!!.message)
     }
 
     @Test

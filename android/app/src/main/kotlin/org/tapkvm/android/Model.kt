@@ -64,6 +64,12 @@ object Json {
 
     fun paired(s: String): Result<String> = obj(s) { it.getString("name") }
 
+    /** The update found: its version, "" when the app is current, or the error. */
+    fun updateFound(s: String): Result<String> = obj(s) { it.optString("version", "") }
+
+    /** The update downloaded and checked: the APK's path, or the error. */
+    fun updatePath(s: String): Result<String> = obj(s) { it.getString("path") }
+
     fun stream(s: String): StreamInfo {
         val o = JSONObject(s)
         return StreamInfo(

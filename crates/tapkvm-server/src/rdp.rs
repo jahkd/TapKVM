@@ -171,7 +171,7 @@ async fn run(app: Arc<App>) {
             }
             peer = stalled => {
                 let ip = peer.map(|p| p.ip().to_string()).unwrap_or_default();
-                app.login_ip.fail(&ip);
+                failed_from(&app, &ip);
                 crate::api::audit(&app, "-", &ip, "rdp.login", "", &format!("failed: no sign-in within {} s, connection dropped", SIGN_IN_LIMIT.as_secs()));
             }
         }
@@ -232,7 +232,7 @@ impl Validator {
                 // as long, and count against the limiter, as any other wrong
                 // sign-in, or timing would show which accounts have an authenticator.
                 let _ = crate::api::check_password(app, name, &c.password, &ip).await;
-                app.login_ip.fail(&ip);
+                failed_from(app, &ip);
                 crate::api::audit(app, name, &ip, "rdp.login", "", "failed: authenticator code missing");
                 return Err("code missing");
             }
@@ -286,10 +286,15 @@ struct Conn {
     shared: Arc<Shared>,
 }
 
+/// A failed sign-in from [ip]: counted for its limit key, the /64 of an IPv6 address (D175).
+fn failed_from(app: &App, ip: &str) {
+    app.login_ip.fail(&crate::auth::limit_key(ip));
+}
+
 impl ironrdp_server::ConnectionHandler for Conn {
     fn on_accept(&mut self, peer: SocketAddr) -> bool {
         // Same address limiter as the admin page sign-in.
-        if !self.app.login_ip.allowed(&peer.ip().to_string()) {
+        if !self.app.login_ip.allowed(&crate::auth::limit_key(&peer.ip().to_string())) {
             return false;
         }
         // Home network and VPN addresses only, like RTSP (D43): RDP has no NLA
@@ -1203,6 +1208,11 @@ mod tests {
             app.login_ip.fail("192.168.1.77");
         }
         assert!(!c.on_accept("192.168.1.77:4000".parse().unwrap()));
+        // An IPv6 client picks any address in its /64: the limit is for the /64 (D175).
+        for i in 0..30 {
+            failed_from(&app, &format!("fd00:1:2:3::{i:x}"));
+        }
+        assert!(!c.on_accept("[fd00:1:2:3::abcd]:4000".parse().unwrap()), "another address of the same /64");
     }
 
     /// Settings and the desktop the app is given.

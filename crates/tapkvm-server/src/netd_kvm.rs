@@ -198,10 +198,18 @@ pub fn plan_with(mode: MouseMode, serial: &str, usb: UsbOpts, media: bool) -> Ve
 
 #[cfg(unix)]
 /// Put an image behind the virtual drive, or take it out (`image` = `None`).
-/// The caller (the root helper) has already checked the path. The CD-ROM and
-/// read-only switches can only change while the drive is empty, so this
-/// always ejects first.
-pub fn media_set(gadget_dir: &Path, image: Option<&Path>, cdrom: bool, read_only: bool) -> anyhow::Result<()> {
+/// The caller (the root helper) has already checked and opened the image
+/// ([`crate::kvm::media::check_image`]); the `&str` is its name for messages.
+/// The CD-ROM and read-only switches can only change while the drive is
+/// empty, so this always ejects first.
+///
+/// The drive gets `/proc/self/fd/N`, the open file, never the name (1.1.7
+/// audit). The kernel opens the path in the context of this process, so the
+/// magic link gives the same file that was checked. The kernel then keeps its
+/// own reference to that file, so the caller can close its descriptor after
+/// this returns.
+pub fn media_set(gadget_dir: &Path, image: Option<(&std::fs::File, &str)>, cdrom: bool, read_only: bool) -> anyhow::Result<()> {
+    use std::os::fd::AsRawFd;
     let lun = gadget_dir.join("functions").join(crate::kvm::media::FUNCTION).join("lun.0");
     anyhow::ensure!(
         lun.join("file").exists(),
@@ -212,12 +220,12 @@ pub fn media_set(gadget_dir: &Path, image: Option<&Path>, cdrom: bool, read_only
         std::fs::write(lun.join("forced_eject"), b"1\n")
             .map_err(|e| anyhow::anyhow!("the source is using the medium and it cannot be ejected: {e}"))?;
     }
-    let Some(image) = image else { return Ok(()) };
+    let Some((image, name)) = image else { return Ok(()) };
     // A CD-ROM is read-only by nature.
     std::fs::write(lun.join("cdrom"), if cdrom { b"1\n" } else { b"0\n" })?;
     std::fs::write(lun.join("ro"), if cdrom || read_only { b"1\n" } else { b"0\n" })?;
-    std::fs::write(lun.join("file"), format!("{}\n", image.display()))
-        .map_err(|e| anyhow::anyhow!("the kernel refused {}: {e}", image.display()))
+    std::fs::write(lun.join("file"), format!("/proc/self/fd/{}\n", image.as_raw_fd()))
+        .map_err(|e| anyhow::anyhow!("the kernel refused {name}: {e}"))
 }
 
 #[cfg(unix)]
@@ -526,19 +534,48 @@ mod media_tests {
         std::fs::create_dir_all(&lun).unwrap();
         std::fs::write(lun.join("file"), "\n").unwrap();
         let read = |f: &str| std::fs::read_to_string(lun.join(f)).unwrap();
-        media_set(&g, Some(Path::new("/var/lib/tapkvm/media/a.iso")), true, false).unwrap();
+        let a = std::fs::File::open("/proc/self/exe").unwrap();
+        let fd = |f: &std::fs::File| format!("/proc/self/fd/{}\n", std::os::fd::AsRawFd::as_raw_fd(f));
+        media_set(&g, Some((&a, "a.iso")), true, false).unwrap();
         assert_eq!(
-            (read("file").as_str(), read("cdrom").as_str(), read("ro").as_str()),
-            ("/var/lib/tapkvm/media/a.iso\n", "1\n", "1\n"),
+            (read("file"), read("cdrom").as_str(), read("ro").as_str()),
+            (fd(&a), "1\n", "1\n"),
             "a CD-ROM is read-only whatever was asked"
         );
-        media_set(&g, Some(Path::new("/var/lib/tapkvm/media/b.img")), false, false).unwrap();
-        assert_eq!((read("file").as_str(), read("cdrom").as_str(), read("ro").as_str()), ("/var/lib/tapkvm/media/b.img\n", "0\n", "0\n"));
-        media_set(&g, Some(Path::new("/var/lib/tapkvm/media/b.img")), false, true).unwrap();
+        media_set(&g, Some((&a, "b.img")), false, false).unwrap();
+        assert_eq!((read("file"), read("cdrom").as_str(), read("ro").as_str()), (fd(&a), "0\n", "0\n"));
+        media_set(&g, Some((&a, "b.img")), false, true).unwrap();
         assert_eq!(read("ro"), "1\n");
         media_set(&g, None, false, true).unwrap();
         assert_eq!(read("file"), "\n");
         assert_eq!(crate::kvm::media::status(&g), (true, None));
+        let _ = std::fs::remove_dir_all(&g);
+    }
+
+    /// 1.1.7 audit: the drive gets the file the helper checked, by its open
+    /// descriptor. A swap of the name for a link to a root file after the
+    /// check changes nothing.
+    #[test]
+    fn the_drive_gets_the_checked_file_not_its_name() {
+        use std::os::fd::AsRawFd;
+        let g = crate::testtmp::dir("gadget-media-fd");
+        let _ = std::fs::remove_dir_all(&g);
+        let lun = g.join("functions/mass_storage.usb0/lun.0");
+        std::fs::create_dir_all(&lun).unwrap();
+        std::fs::write(lun.join("file"), "\n").unwrap();
+        let media = g.join("media");
+        std::fs::create_dir_all(&media).unwrap();
+        std::fs::write(media.join("a.iso"), b"IMAGE").unwrap();
+        let img = crate::kvm::media::check_image(&media, "a.iso", true).unwrap();
+        // The server (owner of the media folder) swaps the name.
+        std::fs::remove_file(media.join("a.iso")).unwrap();
+        std::os::unix::fs::symlink("/etc/shadow", media.join("a.iso")).unwrap();
+        media_set(&g, Some((&img, "a.iso")), true, false).unwrap();
+        let file = std::fs::read_to_string(lun.join("file")).unwrap();
+        assert_eq!(file, format!("/proc/self/fd/{}\n", img.as_raw_fd()), "the open file, never the path");
+        let mut got = String::new();
+        std::io::Read::read_to_string(&mut &img, &mut got).unwrap();
+        assert_eq!(got, "IMAGE");
         let _ = std::fs::remove_dir_all(&g);
     }
 }

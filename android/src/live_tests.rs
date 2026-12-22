@@ -366,7 +366,7 @@ fn a_broken_picture_asks_the_box_for_a_keyframe() {
 }
 
 /// A WebSocket relay in Cloudflare's place: each WebSocket carried to `to` as bytes.
-async fn relay_to(to: String) -> String {
+pub(crate) async fn relay_to(to: String) -> String {
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("ws://{}{}", l.local_addr().unwrap(), tapkvm_reach::E2E_PATH);
     tokio::spawn(async move {
@@ -487,4 +487,83 @@ fn the_stream_reports_the_tunnel_it_learns_at_home() {
     let lv = start(&s.addr, &s.fingerprint, None, "tok".into(), crate::engine::no_sink());
     wait_for("the tunnel learned", || lv.stats.lock().unwrap().tunnel_learned.is_some());
     assert_eq!(lv.stats.lock().unwrap().tunnel_learned, Some(Some("kvm.example.com".to_string())));
+}
+
+/// What the engine writes to the log while the tests run (logcat on a phone).
+pub(crate) fn logs() -> Arc<Mutex<Vec<String>>> {
+    struct Capture(Arc<Mutex<Vec<String>>>);
+    impl log::Log for Capture {
+        fn enabled(&self, m: &log::Metadata) -> bool {
+            m.level() <= log::Level::Info
+        }
+        fn log(&self, r: &log::Record) {
+            if self.enabled(r.metadata()) {
+                self.0.lock().unwrap_or_else(|e| e.into_inner()).push(r.args().to_string());
+            }
+        }
+        fn flush(&self) {}
+    }
+    static LINES: std::sync::OnceLock<Arc<Mutex<Vec<String>>>> = std::sync::OnceLock::new();
+    LINES
+        .get_or_init(|| {
+            let lines = Arc::new(Mutex::new(Vec::new()));
+            if log::set_logger(Box::leak(Box::new(Capture(lines.clone())))).is_ok() {
+                log::set_max_level(log::LevelFilter::Info);
+            }
+            lines
+        })
+        .clone()
+}
+
+/// The log has no account name: logcat can be read by other tools on the phone.
+#[test]
+fn the_log_names_no_account() {
+    let lines = logs();
+    let s = Server::start(|r| {
+        if r.is("POST", "/api/login") {
+            return Reply::json(200, serde_json::json!({"token": "log-token", "user": "log-user-q7", "role": "viewer"}));
+        }
+        Reply::json(404, serde_json::json!({}))
+    });
+    assert_eq!(sign_in(&s.addr, &s.fingerprint, "log-user-q7", "pw", ""), Ok("log-token".into()));
+    let lines = lines.lock().unwrap().clone();
+    assert!(!lines.iter().any(|l| l.contains("log-user-q7")), "{lines:?}");
+}
+
+/// Input that the person gave while the stream connects is not sent before the box
+/// accepts the token: the box would refuse the stream for good (AGENTS.md, stream handshake).
+#[test]
+fn nothing_goes_to_the_box_before_auth_ok() {
+    use crate::fake_server::{recv, send, until_closed};
+    let (got_tx, got) = std::sync::mpsc::channel::<Option<Control>>();
+    let s = Server::start(move |r| {
+        if !r.is("GET", "/api/stream") {
+            return Reply::json(404, serde_json::json!({}));
+        }
+        let got_tx = got_tx.clone();
+        Reply::ws(move |ws| {
+            // The input is in the queue before the box says hello.
+            std::thread::sleep(Duration::from_millis(300));
+            send(ws, &Control::Hello { protocol: 1, server_name: "box".into(), server_version: "1.1.7".into() });
+            let first = recv(ws);
+            let _ = got_tx.send(first.clone());
+            if !matches!(first, Some(Control::Auth { .. })) {
+                send(ws, &Control::AuthError { reason: "auth expected".into() });
+                until_closed(ws);
+                return;
+            }
+            send(ws, &Control::AuthOk { user: "u".into(), role: "operator".into(), device_id: Some(1) });
+            send(ws, &Control::Ping { t: 5 });
+            let _ = got_tx.send(recv(ws));
+            until_closed(ws);
+        })
+    });
+    let lv = start(&s.addr, &s.fingerprint, None, "tok-early".into(), crate::engine::no_sink());
+    lv.control(Control::KvmTake);
+    lv.control(Control::KvmPointer { x: 0.5, y: 0.5, buttons: 1, wheel: 0 });
+    let next = || got.recv_timeout(Duration::from_secs(15)).expect("a message at the box");
+    assert_eq!(next(), Some(Control::Auth { token: "tok-early".into() }), "the token goes first");
+    wait_for("the stream", || lv.stats.lock().unwrap().state == "Connected");
+    assert_eq!(next(), Some(Control::Pong { t: 5 }), "the input from before auth_ok is not sent");
+    assert!(!lv.stats.lock().unwrap().ended);
 }

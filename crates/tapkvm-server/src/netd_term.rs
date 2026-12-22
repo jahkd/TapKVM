@@ -211,15 +211,40 @@ pub fn run(user: &str, cols: u16, rows: u16, mut sock: std::os::unix::net::UnixS
     Ok(())
 }
 
+/// The groups of account `name` (primary group `gid` included), from the
+/// system's account database (NSS: files, LDAP and so on). Found before the
+/// fork: these lookups take locks and allocate, so they are not safe between
+/// fork and exec (1.1.7 audit). The child only calls `setgroups`.
+#[cfg(unix)]
+fn groups_of(name: &str, gid: libc::gid_t) -> anyhow::Result<Vec<libc::gid_t>> {
+    let cname = std::ffi::CString::new(name)?;
+    let mut n: libc::c_int = 32;
+    loop {
+        let mut buf: Vec<libc::gid_t> = vec![0; n as usize];
+        let mut got = n;
+        // SAFETY: `buf` holds `got` entries; getgrouplist writes at most that
+        // many and sets `got` to the number found (or needed).
+        let r = unsafe { libc::getgrouplist(cname.as_ptr(), gid as _, buf.as_mut_ptr() as *mut _, &mut got) };
+        if r >= 0 {
+            buf.truncate(got.max(0) as usize);
+            return Ok(buf);
+        }
+        anyhow::ensure!(n < 65_536, "{name}: too many groups");
+        n = got.max(n * 2);
+    }
+}
+
 /// Start `acc`'s login shell on the pty `slave`: new session with the pty as
 /// controlling terminal, the account's groups, uid and gid, a clean
 /// environment, the home directory.
 #[cfg(unix)]
 fn spawn_shell(acc: &Account, slave: &OwnedFd) -> anyhow::Result<std::process::Child> {
     use std::os::unix::process::CommandExt;
-    let name = std::ffi::CString::new(acc.name.clone())?;
     let base = acc.shell.rsplit('/').next().unwrap_or("sh").to_string();
     let (uid, gid) = (acc.uid, acc.gid);
+    // SAFETY: geteuid(2) cannot fail.
+    let switch = unsafe { libc::geteuid() } != uid;
+    let groups = if switch { groups_of(&acc.name, gid as _)? } else { vec![] };
     let mut cmd = std::process::Command::new(&acc.shell);
     cmd.arg0(format!("-{base}")) // a login shell
         .env_clear()
@@ -240,10 +265,9 @@ fn spawn_shell(acc: &Account, slave: &OwnedFd) -> anyhow::Result<std::process::C
             if libc::setsid() < 0 || libc::ioctl(0, libc::TIOCSCTTY as _, 0) < 0 {
                 return Err(std::io::Error::last_os_error());
             }
-            // Already that account (tests, a helper run by hand): nothing to change.
-            if libc::geteuid() != uid
-                && (libc::initgroups(name.as_ptr(), gid as _) != 0 || libc::setgid(gid) != 0 || libc::setuid(uid) != 0)
-            {
+            // Already that account (tests, a helper run by hand): nothing to
+            // change. setgroups, setgid and setuid are plain system calls.
+            if switch && (libc::setgroups(groups.len() as _, groups.as_ptr()) != 0 || libc::setgid(gid) != 0 || libc::setuid(uid) != 0) {
                 return Err(std::io::Error::last_os_error());
             }
             Ok(())
@@ -269,6 +293,27 @@ mod tests {
         set_test_terminal_policy(Some(TerminalCfg { allowed: true, users: vec!["root".into()] }));
         assert!(verdict("root").is_ok());
         set_test_terminal_policy(None);
+    }
+
+    /// 1.1.7 audit: the account's groups are found before the fork (NSS
+    /// lookups are not safe between fork and exec); the child only calls
+    /// `setgroups`. The list is the same as `id -G` gives.
+    #[cfg(unix)]
+    #[test]
+    fn groups_are_resolved_before_the_fork() {
+        let me = std::process::Command::new("id").arg("-un").output().unwrap();
+        let name = String::from_utf8_lossy(&me.stdout).trim().to_string();
+        // SAFETY: getgid(2) cannot fail.
+        let gid = unsafe { libc::getgid() };
+        let mut got = groups_of(&name, gid).unwrap();
+        got.sort_unstable();
+        got.dedup();
+        let id = std::process::Command::new("id").args(["-G", &name]).output().unwrap();
+        let mut want: Vec<libc::gid_t> = String::from_utf8_lossy(&id.stdout).split_whitespace().map(|g| g.parse().unwrap()).collect();
+        want.sort_unstable();
+        want.dedup();
+        assert_eq!(got, want);
+        assert!(groups_of("no-such-user-tapkvm", 4242).unwrap() == vec![4242], "an unknown name: only its own group");
     }
 
     #[test]

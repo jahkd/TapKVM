@@ -143,6 +143,11 @@ pub enum Ctl {
     ConfigCommit {
         changes: Vec<(String, Option<String>)>,
     },
+    /// Remote access through Cloudflare (D159): status, or turn it off.
+    Tunnel {
+        #[serde(default)]
+        off: bool,
+    },
     /// Record an action the command line did itself as root (updates, D89).
     AuditNote {
         action: String,
@@ -158,6 +163,10 @@ pub enum Ctl {
 pub fn root_only(c: &Ctl) -> bool {
     match c {
         Ctl::LoginCode { .. } => true,
+        // A pairing code signs an app in as that user (D175).
+        Ctl::Pair { .. } => true,
+        // Turning remote access off changes what the internet reaches (D175).
+        Ctl::Tunnel { off } => *off,
         // Who may do what (G15): access changes are security decisions.
         Ctl::UserAdd { .. }
         | Ctl::UserDel { .. }
@@ -189,6 +198,7 @@ pub fn needs_server(c: &Ctl) -> bool {
     matches!(
         c,
         Ctl::Pair { .. }
+            | Ctl::Tunnel { .. }
             | Ctl::LoginCode { .. }
             | Ctl::Tools { .. }
             | Ctl::Kvm { .. }
@@ -211,6 +221,10 @@ pub fn plan_tools(status: &Value, names: &[String]) -> (Vec<String>, Vec<String>
     }
     (on, unsupported)
 }
+
+/// The refusal when a change would leave no enabled user who can manage users.
+const LAST_MANAGER: &str =
+    "refused: that removes the last admin (the last enabled user who can manage users). Give that permission to someone else first";
 
 fn user(db: &Db, name: &str) -> anyhow::Result<crate::db::User> {
     db.user_by_name(name)?.ok_or_else(|| anyhow::anyhow!("no such user '{name}'"))
@@ -262,8 +276,8 @@ pub async fn execute(db: &Db, app: Option<&App>, c: Ctl) -> anyhow::Result<Value
         }
         Ctl::UserDel { name } => {
             let u = user(db, &name)?;
-            anyhow::ensure!(!(u.role == "admin" && db.count_admins()? <= 1), "refusing to delete the last admin");
-            db.delete_user(u.id)?;
+            // By permission, not by the old role (D175); check and change in one step.
+            anyhow::ensure!(db.delete_user_keeping_a_manager(u.id)?, "{LAST_MANAGER}");
             if let Some(a) = app {
                 a.sessions.delete_user(u.id);
                 a.hub.kick_where(|v| v.user.eq_ignore_ascii_case(&name));
@@ -280,7 +294,12 @@ pub async fn execute(db: &Db, app: Option<&App>, c: Ctl) -> anyhow::Result<Value
             let p2 = pw.clone();
             let hash = tokio::task::spawn_blocking(move || auth::hash_password(&p2)).await??;
             db.set_password(u.id, &hash)?;
-            db.set_disabled(u.id, false)?;
+            // The recovery path: a new password also enables the account, and the
+            // audit trail says so (D175).
+            if u.disabled {
+                db.set_disabled(u.id, false)?;
+                audit("user.enable", &format!("{name} (with a new password)"));
+            }
             match app {
                 Some(a) => a.sessions.delete_user(u.id),
                 None => db.delete_user_sessions(u.id)?,
@@ -291,8 +310,7 @@ pub async fn execute(db: &Db, app: Option<&App>, c: Ctl) -> anyhow::Result<Value
         Ctl::UserRole { name, role } => {
             let u = user(db, &name)?;
             anyhow::ensure!(role == "admin" || role == "viewer", "role must be admin or viewer");
-            anyhow::ensure!(!(u.role == "admin" && role != "admin" && db.count_admins()? <= 1), "refusing to demote the last admin");
-            db.set_role(u.id, &role)?;
+            anyhow::ensure!(db.set_role_keeping_a_manager(u.id, &role)?, "{LAST_MANAGER}");
             audit("user.role", &format!("{name} -> {role}"));
             json!({ "username": name, "role": role })
         }
@@ -322,11 +340,7 @@ pub async fn execute(db: &Db, app: Option<&App>, c: Ctl) -> anyhow::Result<Value
                 after.extend(db.group_perms(*g)?);
             }
             // As on the page: never leave nobody able to manage users.
-            anyhow::ensure!(
-                !(db.is_user_manager(u.id)? && db.count_admins()? <= 1 && !after.contains(&crate::perm::Perm::UsersManage)),
-                "this is the last user who can manage users. Give that permission to someone else first"
-            );
-            db.set_user_access(u.id, &ids, &direct)?;
+            anyhow::ensure!(db.set_user_access_keeping_a_manager(u.id, &ids, &direct)?, "{LAST_MANAGER}");
             let names: Vec<String> = all.iter().filter(|g| ids.contains(&g.id)).map(|g| g.name.clone()).collect();
             audit("user.access", &format!("{name}: groups [{}], extra [{}]", names.join(", "), crate::perm::to_list(&direct)));
             if let Some(a) = app {
@@ -337,8 +351,7 @@ pub async fn execute(db: &Db, app: Option<&App>, c: Ctl) -> anyhow::Result<Value
         }
         Ctl::UserEnable { name, enabled } => {
             let u = user(db, &name)?;
-            anyhow::ensure!(enabled || !(u.role == "admin" && db.count_admins()? <= 1), "refusing to disable the last admin");
-            db.set_disabled(u.id, !enabled)?;
+            anyhow::ensure!(db.set_disabled_keeping_a_manager(u.id, !enabled)?, "{LAST_MANAGER}");
             if !enabled && let Some(a) = app {
                 a.sessions.delete_user(u.id);
                 a.hub.kick_where(|v| v.user.eq_ignore_ascii_case(&name));
@@ -528,9 +541,10 @@ pub async fn execute(db: &Db, app: Option<&App>, c: Ctl) -> anyhow::Result<Value
         Ctl::Pair { name } => {
             let a = app.ok_or_else(|| anyhow::anyhow!("pairing codes need the running server"))?;
             let u = user(db, &name)?;
+            anyhow::ensure!(!u.disabled, "user '{name}' is disabled");
             let code = a.sessions.create_pairing(u.id, std::time::Duration::from_secs(600));
             let host = crate::localname::fqdn(&crate::config::hostname());
-            let uri = format!("tapkvm://pair?host={host}&code={code}&fp={}", a.tls_fingerprint);
+            let uri = crate::tunnel::pairing_link(a, &host, &code);
             audit("pairing.create", &name);
             json!({ "username": name, "code": code, "valid_secs": 600, "uri": uri })
         }
@@ -558,6 +572,28 @@ pub async fn execute(db: &Db, app: Option<&App>, c: Ctl) -> anyhow::Result<Value
                 "valid_secs": 600,
                 "url": format!("https://{host}/#login-code={code}"),
                 "note": "single use. It signs in elevated. The fragment after # is never sent to the server's logs",
+            })
+        }
+        Ctl::Tunnel { off } => {
+            use crate::netctl::NetdRequest;
+            let a = app.ok_or_else(|| anyhow::anyhow!("remote access needs the running server"))?;
+            if off {
+                // The same path as the admin page: off only when the helper stopped it.
+                let r = a.netd.request(&NetdRequest::Tunnel { action: "off".into(), token: None }).await;
+                let r = match r {
+                    Ok(r) if r.ok => Ok(()),
+                    Ok(r) => Err(r.error.unwrap_or_else(|| "failed".into())),
+                    Err(e) => Err(e.to_string()),
+                };
+                let _ = db.audit(ACTOR, IP, "tunnel.off", "", r.as_ref().map(|_| "ok").unwrap_or_else(|e| e));
+                r.map_err(|e| anyhow::anyhow!("remote access is still on: {e}"))?;
+                db.set_setting(crate::tunnel::KEY_ENABLED, "0")?;
+            }
+            let helper = a.netd.request(&NetdRequest::Tunnel { action: "status".into(), token: None }).await;
+            json!({
+                "enabled": crate::tunnel::enabled(a),
+                "host": db.setting(crate::tunnel::KEY_HOST)?.unwrap_or_default(),
+                "helper": helper.ok().filter(|r| r.ok).map(|r| r.data),
             })
         }
         Ctl::AuditVerify => json!(db.audit_verify()?),
@@ -686,6 +722,21 @@ pub async fn execute(db: &Db, app: Option<&App>, c: Ctl) -> anyhow::Result<Value
     })
 }
 
+/// The longest request the control socket reads (D175).
+pub const MAX_REQUEST: u64 = 64 * 1024;
+
+/// One request line from the control socket: `None` when it is longer than
+/// [`MAX_REQUEST`], is not text, or cannot be read.
+pub async fn read_request<R: tokio::io::AsyncRead + Unpin>(r: R) -> Option<String> {
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt};
+    let mut buf = Vec::new();
+    tokio::io::BufReader::new(r.take(MAX_REQUEST)).read_until(b'\n', &mut buf).await.ok()?;
+    if !buf.ends_with(b"\n") && buf.len() as u64 >= MAX_REQUEST {
+        return None;
+    }
+    String::from_utf8(buf).ok()
+}
+
 pub fn socket_path() -> std::path::PathBuf {
     crate::app::runtime_dir().join("control.sock")
 }
@@ -700,7 +751,7 @@ pub async fn serve(app: Arc<App>) {
 #[cfg(unix)]
 pub async fn serve_at(app: Arc<App>, path: &std::path::Path) {
     use std::os::unix::fs::PermissionsExt;
-    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    use tokio::io::AsyncWriteExt;
     let _ = std::fs::remove_file(path);
     let listener = match tokio::net::UnixListener::bind(path) {
         Ok(l) => l,
@@ -721,14 +772,11 @@ pub async fn serve_at(app: Arc<App>, path: &std::path::Path) {
         let app = app.clone();
         tokio::spawn(async move {
             let (r, mut w) = sock.into_split();
-            let mut line = String::new();
-            if BufReader::new(r).read_line(&mut line).await.is_err() {
-                return;
-            }
+            // Who it is first, then at most 64 KiB of request (D175).
             let resp = if uid != 0 && uid != me {
                 tracing::warn!("rejected admin CLI connection from uid {uid}");
                 json!({ "ok": false, "error": "permission denied: run as root (sudo)" })
-            } else {
+            } else if let Some(line) = read_request(r).await {
                 match serde_json::from_str::<Ctl>(&line) {
                     Ok(c) if !peer_allowed(&c, uid, me) => {
                         tracing::warn!("rejected root-only admin command from uid {uid}");
@@ -740,6 +788,8 @@ pub async fn serve_at(app: Arc<App>, path: &std::path::Path) {
                     },
                     Err(e) => json!({ "ok": false, "error": format!("bad request: {e}") }),
                 }
+            } else {
+                json!({ "ok": false, "error": "bad request: too long or not text" })
             };
             let mut out = resp.to_string();
             out.push('\n');

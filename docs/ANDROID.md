@@ -67,6 +67,15 @@ Pi Zero W box:
   again, the stream goes back to it in the background. The viewer bar shows
   the route. Tested on the PC with a stand-in for Cloudflare, but not yet on a
   phone over a real tunnel.
+- **Add a box over the internet (D176):** scan the pairing code on the admin
+  page of the box. While remote access is on, the code also names the tunnel
+  of the box. When the box does not answer on its own address, the app pairs
+  through the tunnel, with the certificate from the code pinned. Cloudflare
+  cannot read the code or take the place of the box. An internet name typed
+  under *Add* is refused, and the app tells you to scan the pairing code.
+- **A trusted certificate stays (D177):** a pairing code or *Add* for a box on
+  the list with another certificate is refused. To trust a new certificate,
+  remove the box first.
 - **The live picture:** the stream WebSocket with H.264 decoded by openh264.
   The decoder thread copies each frame straight into the surface of the
   viewer (`window.rs`), with no copy through the JVM.
@@ -75,10 +84,13 @@ Pi Zero W box:
   tells the account why. In control, a tap is a click and a drag holds the
   button. When you leave a box, the app gives back control and stops the
   stream. When a stream stops by itself, the app also gives back control.
-- **Typing (D162, D166):** the keyboard button opens a bar with special keys
-  (Esc, Tab, arrows, Del) and sticky Ctrl, Alt, Shift and Win. Under the keys
-  is a typing field. The text goes to the source while you type, with Enter
-  and Backspace. *More keys* sends Ctrl+Alt+Del and other combinations.
+- **Typing (D162, D166, D177):** the keyboard button opens a bar with special
+  keys (Esc, Tab, arrows, Del) and sticky Ctrl, Alt, Shift and Win, and the
+  phone keyboard. Under the keys is a typing field. When the phone keyboard
+  leaves little room, the field and the keys are in one row. The text goes to
+  the source while you type, with Enter and Backspace. The phone keyboard
+  learns nothing from this field. Without control, the app says "Take control
+  first." *More keys* sends Ctrl+Alt+Del and other combinations.
   *Type text* sends a longer text key by key.
 - **Text fields (D166):** all fields are Android's own. Any keyboard works,
   Gboard first. A long press shows Android's Cut, Copy and Paste menu. The
@@ -95,18 +107,35 @@ Pi Zero W box:
   (a snackbar), or in the sheet that is open. There are no pop-ups.
 - **Picture size:** four sizes (Stretch to window, Fit to window, Fill window,
   Actual size). Fit is the default. The app keeps the choice.
-- **Full screen:** hides the bars of the app and the system bars. A swipe from
-  the edge shows the system bars for a short time. Back leaves full screen.
+- **Full screen (D177):** a double tap on the picture, or the full screen
+  button, hides the bars of the app and the system bars. A tap shows a
+  floating bar with *Take control* or *Release control*, the keys,
+  *Statistics*, *Exit full screen* and *More*. It hides after 4 seconds. A
+  swipe from the edge shows the system bars for a short time. A double tap or
+  Back leaves full screen.
+- **In the background (D177):** when the app goes to the background, it gives
+  back control and stops the stream. It opens the stream again when you come
+  back. Recents shows no picture of the viewer or the sign-in.
+- **Updates (D171):** the app checks GitHub once a day for a new release. It
+  downloads the APK, checks it against the signed checksum list of the
+  release, and gives it to the installer of Android. Android closes the app
+  while it installs, then a notification opens the new version. The first
+  time, Android asks you to allow installs from TapKVM and to confirm the
+  update. Settings, *Updates* has *Check for updates* and the switch
+  *Install updates automatically* (on by default). With the switch off, the
+  app only tells you about a new version. While the viewer shows, the install
+  waits until you go back to the list.
 - **Any screen size:** the list is one column on a phone held upright. It
   becomes a grid on wider windows (cards at least 320 dp wide). In landscape,
-  the picture takes the full height. Rotation works live.
+  the picture takes the full height. The viewer is always landscape, also
+  with the rotation lock on (D169). The list and Settings turn with the phone.
 - **Diagnostics:** Settings, *Diagnostics* shows what runs on the phone, for
   a fault report, with no addresses. *Copy* puts it on the clipboard.
 
 These items do not work yet:
 
 - Sound, recording, snapshots, the clipboard of the box, macros, power and
-  Wake-on-LAN, the settings of the box and updates from the app. No build
+  Wake-on-LAN, the settings of the box and updates of the box from the app. No build
   lists them.
 - Gestures other than a tap and a drag (for example, a right click or a
   scroll).

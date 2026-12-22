@@ -29,6 +29,9 @@ const val NO_QUESTION_MS = 300L
 fun sawNoQuestion(granted: Boolean, answeredAfterMs: Long): Boolean = !granted && answeredAfterMs < NO_QUESTION_MS
 
 /** Added to an error while the permission is off. */
+/** The hint for a box typed by an internet name: over the internet, only a pairing code adds it (D176). */
+const val USE_PAIRING_CODE = "To add a box over the internet, scan its pairing code from the box's admin page."
+
 const val LOCAL_NETWORK_OFF = "Nearby devices is off for TapKVM, so Android blocks the boxes on this network."
 
 /**

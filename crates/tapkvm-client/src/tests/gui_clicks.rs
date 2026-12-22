@@ -394,7 +394,7 @@ fn the_sound_and_help_menus_on_the_picture() {
     let p = w.menu(&mut a, "Help", &["Open the box's admin page"]);
     assert!(p.asked.contains("https://10.0.0.5:443/"), "{}", p.asked);
     w.menu(&mut a, "Help", &["Check for a newer version"]);
-    assert!(a.update_asked && a.update_checked);
+    assert!(a.update_asked, "the answer of the check is shown");
 }
 
 #[test]
@@ -570,7 +570,7 @@ fn a_changed_certificate_is_accepted_or_rejected_on_screen() {
     w.click(&mut a, "Reject");
     assert!(matches!(a.screen, Screen::Servers));
     let s = a.cfg.servers[0].clone();
-    a.screen = Screen::CertChanged { server: s, presented: "ef".repeat(32) };
+    a.screen = Screen::CertChanged { server: s, presented: "ef".repeat(32), sign_in: None };
     w.click(&mut a, "Accept new certificate");
     assert!(matches!(a.screen, Screen::Player));
     assert_eq!(a.cfg.servers[0].fingerprint, "ef".repeat(32));
@@ -1223,4 +1223,84 @@ fn a_servers_internet_address_is_set_by_hand() {
     assert!(!p.all().contains("kvm.example.com") && p.has("Saved. Type a new one to replace it."), "{}", p.all());
     w.click(&mut a, "Save");
     assert_eq!(a.cfg.servers[0].tunnel.as_deref(), Some("kvm.example.com"), "kept");
+}
+
+/// 1.1.7 audit: a typed password, authenticator code or pairing code stayed in
+/// memory after Back, Reject or a new probe; they are dropped there now.
+#[test]
+fn typed_secrets_go_on_back_reject_and_a_new_probe() {
+    let mut a = listing();
+    let mut w = Win::new();
+    let type_secrets = |a: &mut TapKvmApp| {
+        a.password = "pw".into();
+        a.totp = "123456".into();
+        a.pair_code = "654321".into();
+    };
+    let gone = |a: &TapKvmApp| a.password.is_empty() && a.totp.is_empty() && a.pair_code.is_empty();
+    a.screen = Screen::Login { address: "127.0.0.1:9".into(), info: info(), fingerprint: "cd".repeat(32) };
+    type_secrets(&mut a);
+    w.click(&mut a, "Back");
+    assert!(matches!(a.screen, Screen::Servers));
+    assert!(gone(&a), "Back on the sign-in screen");
+    a.screen = Screen::Trust { address: "127.0.0.1:9".into(), info: info() };
+    type_secrets(&mut a);
+    w.click(&mut a, "Reject");
+    assert!(gone(&a), "Reject on the certificate question");
+    a.screen = Screen::CertChanged { server: a.cfg.servers[0].clone(), presented: "ef".repeat(32), sign_in: None };
+    type_secrets(&mut a);
+    w.click(&mut a, "Reject");
+    assert!(gone(&a), "Reject on the certificate warning");
+    type_secrets(&mut a);
+    w.click_nth(&mut a, "⋯", 0);
+    w.click(&mut a, "Sign in again…");
+    assert!(a.busy);
+    assert!(gone(&a), "a new probe");
+}
+
+/// 1.1.7 audit: a saved box that presents another certificate when signing in
+/// again: accepting the new one on the warning pins it, then goes to the sign-in.
+#[test]
+fn accepting_a_changed_certificate_before_signing_in_again_goes_to_the_sign_in() {
+    let mut a = listing();
+    let mut w = Win::new();
+    let s = a.cfg.servers[0].clone();
+    a.screen = Screen::CertChanged { server: s, presented: "ef".repeat(32), sign_in: Some(info()) };
+    let p = w.frames(&mut a, 2);
+    assert!(p.has("The server's certificate has changed"), "{}", p.all());
+    w.click(&mut a, "Accept new certificate");
+    assert!(matches!(&a.screen, Screen::Login { fingerprint, .. } if *fingerprint == "ef".repeat(32)), "to the sign-in, not the picture");
+    assert_eq!(a.cfg.servers[0].fingerprint, "ef".repeat(32));
+    assert_eq!(ClientConfig::load().unwrap().servers[0].fingerprint, "ef".repeat(32), "saved");
+}
+
+/// 1.1.7 audit: through the tunnel the admin page (on the box's own network) can't
+/// be opened; the menu says so instead of opening a page that never loads.
+#[test]
+fn the_admin_page_is_not_offered_through_the_tunnel() {
+    let (mut a, _rx) = playing(true);
+    let mut w = Win::new();
+    a.shared.lock().unwrap().conn.tunnel = true;
+    assert!(w.peek(&mut a, "Help", &[]).has("The admin page opens on the box's own network only."));
+    let p = w.menu(&mut a, "Help", &["Open the box's admin page"]);
+    assert!(!p.asked.contains("https://"), "nothing opened: {}", p.asked);
+    // A shortcut or the toolbar: said, nothing opened.
+    a.perform_now(Action::AdminPage, &egui::Context::default());
+    assert!(a.toast.as_ref().is_some_and(|(t, _)| t == "The admin page opens on the box's own network only."));
+}
+
+/// 1.1.7 audit: a saved internet address could not be removed (an empty field
+/// keeps it). Remove takes it away when the settings are saved.
+#[test]
+fn a_saved_internet_address_can_be_removed() {
+    let mut a = listing();
+    let mut w = Win::new();
+    let address = a.cfg.servers[0].address.clone();
+    a.cfg.servers[0].tunnel = Some("kvm.example.com".into());
+    a.open_server_settings(&address);
+    w.click(&mut a, "Remove");
+    assert!(w.frames(&mut a, 2).has("Removed when you save."));
+    w.click(&mut a, "Save");
+    assert!(a.dialog.is_none(), "saved");
+    assert_eq!(a.cfg.servers[0].tunnel, None);
+    assert_eq!(ClientConfig::load().unwrap().servers[0].tunnel, None, "on disk");
 }

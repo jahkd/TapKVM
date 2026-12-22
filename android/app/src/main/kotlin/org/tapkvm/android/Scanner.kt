@@ -387,6 +387,9 @@ private class CameraScan(
                             last = code
                             found(code)
                         }
+                    } catch (e: Throwable) {
+                        // A failed read (a panic in the reader comes as an exception) skips the frame (Android audit, D177).
+                        android.util.Log.w("TapKVM", "scanner: a frame was not read: ${e.javaClass.simpleName}")
                     } finally {
                         busy.set(false)
                     }
@@ -412,8 +415,9 @@ fun readPicture(ctx: Context, uri: Uri, done: (String?) -> Unit) {
             val px = IntArray(bitmap.width * bitmap.height)
             bitmap.getPixels(px, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
             Engine.scanPicture(px, bitmap.width, bitmap.height).also { bitmap.recycle() }
-        } catch (e: Exception) {
-            Log.w("TapKVM", "picture not read: $e")
+        } catch (e: Throwable) {
+            // Also a picture too big for memory, or a panic in the reader (Android audit, D177).
+            Log.w("TapKVM", "picture not read: ${e.javaClass.simpleName}")
             null
         }
         main.post { done(code) }

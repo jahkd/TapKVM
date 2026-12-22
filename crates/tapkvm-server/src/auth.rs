@@ -396,6 +396,59 @@ pub fn session_id(token: &str) -> String {
 
 /// Wrong pairing codes (all addresses) in 10 minutes before all open codes are cancelled.
 pub const PAIR_FAIL_BUDGET: u32 = 50;
+/// Wrong sign-ins through the tunnel (all addresses) in 10 minutes before sign-ins
+/// through the tunnel wait (D175).
+pub const TUNNEL_LOGIN_BUDGET: u32 = 100;
+/// Wrong pairing codes through the tunnel (all addresses) in 10 minutes before
+/// pairing through the tunnel waits (D175).
+pub const TUNNEL_PAIR_BUDGET: u32 = 30;
+
+/// The key of the per-address limits for `ip` (D175). IPv6: the /64 network,
+/// because a client can change its address in its /64 at will.
+pub fn limit_key(ip: &str) -> String {
+    match ip.parse::<std::net::IpAddr>() {
+        Ok(std::net::IpAddr::V6(v)) => match v.to_ipv4_mapped() {
+            Some(v4) => v4.to_string(),
+            None => {
+                let s = v.segments();
+                format!("{}/64", std::net::Ipv6Addr::new(s[0], s[1], s[2], s[3], 0, 0, 0, 0))
+            }
+        },
+        Ok(std::net::IpAddr::V4(v)) => v.to_string(),
+        Err(_) => ip.to_string(),
+    }
+}
+
+/// Limits for all tunnelled clients together (D175): Cloudflare gives each client
+/// its own address, so the per-address limits alone do not stop many addresses.
+pub struct TunnelLimits {
+    login: RateLimiter,
+    pair: RateLimiter,
+}
+
+impl Default for TunnelLimits {
+    fn default() -> Self {
+        Self {
+            login: RateLimiter::new(TUNNEL_LOGIN_BUDGET, Duration::from_secs(600)),
+            pair: RateLimiter::new(TUNNEL_PAIR_BUDGET, Duration::from_secs(600)),
+        }
+    }
+}
+
+impl TunnelLimits {
+    pub fn login_allowed(&self) -> bool {
+        self.login.allowed("tunnel")
+    }
+    pub fn login_failed(&self) {
+        self.login.fail("tunnel")
+    }
+    pub fn pair_allowed(&self) -> bool {
+        self.pair.allowed("tunnel")
+    }
+    pub fn pair_failed(&self) {
+        self.pair.fail("tunnel")
+    }
+}
 
 /// Web sessions end after this much inactivity by default (D33); adjustable
 /// within [`crate::sessions_cfg`]'s limits (D56).
@@ -407,13 +460,17 @@ pub const ELEVATION: Duration = Duration::from_secs(20 * 60);
 pub struct Sessions {
     db: std::sync::Arc<Db>,
     ram: Mutex<HashMap<String, RamSession>>,
-    pairing: Mutex<HashMap<String, (i64, Instant)>>,
-    /// One-time sign-in codes from `tapkvm-server admin login-code` (hash -> user, expiry).
-    login_codes: Mutex<HashMap<String, (i64, Instant)>>,
+    /// Pairing codes: hash -> (user id, user name, expiry). The name is checked
+    /// again when the code is used: a user id can be given again (D175).
+    pairing: Mutex<HashMap<String, (i64, String, Instant)>>,
+    /// One-time sign-in codes from `tapkvm-server admin login-code` (hash -> user id, user name, expiry).
+    login_codes: Mutex<HashMap<String, (i64, String, Instant)>>,
     /// Wrong pairing codes from all addresses: (count, window start).
     pair_failures: Mutex<(u32, Instant)>,
     /// Pending TOTP enrolments: user id -> (secret, expires).
     totp_pending: Mutex<HashMap<i64, (String, Instant)>>,
+    /// Limits for all tunnelled clients together (D175).
+    pub tunnel: TunnelLimits,
     /// Web-session idle timeout in ms ([`WEB_IDLE`] by default; set from the
     /// admin's session settings, shortened in tests).
     pub idle_ms: std::sync::atomic::AtomicU64,
@@ -433,6 +490,7 @@ impl Sessions {
             pair_failures: Mutex::new((0, Instant::now())),
             login_codes: Mutex::new(HashMap::new()),
             totp_pending: Mutex::new(HashMap::new()),
+            tunnel: TunnelLimits::default(),
             idle_ms: std::sync::atomic::AtomicU64::new(WEB_IDLE.as_millis() as u64),
             elevation_ms: std::sync::atomic::AtomicU64::new(ELEVATION.as_millis() as u64),
             #[cfg(test)]
@@ -776,18 +834,35 @@ impl Sessions {
         }
     }
 
+    /// Everything the account signed in with ends: its sessions and app sign-ins,
+    /// and its open pairing codes, sign-in codes and authenticator set-up (D175).
+    /// For a deleted or disabled account, and after an access change.
     pub fn delete_user(&self, user_id: i64) {
         self.ram.lock().unwrap().retain(|_, s| s.user_id != user_id);
         let _ = self.db.delete_user_sessions(user_id);
+        self.pairing.lock().unwrap().retain(|_, v| v.0 != user_id);
+        self.login_codes.lock().unwrap().retain(|_, v| v.0 != user_id);
+        self.clear_totp_pending(user_id);
+    }
+
+    /// The user name of `user_id` now ("" when there is no such account).
+    fn name_of(&self, user_id: i64) -> String {
+        self.db.user_by_id(user_id).ok().flatten().map(|u| u.username).unwrap_or_default()
+    }
+
+    /// The user of a code made for (`user_id`, `name`) when it is still that account.
+    fn same_user(&self, user_id: i64, name: &str) -> Option<i64> {
+        (!name.is_empty() && self.name_of(user_id) == name).then_some(user_id)
     }
 
     /// New single-use pairing code for `user_id`, valid `ttl`.
     pub fn create_pairing(&self, user_id: i64, ttl: Duration) -> String {
         let code = pairing_code();
+        let name = self.name_of(user_id);
         let mut p = self.pairing.lock().unwrap();
         let now = self.now();
-        p.retain(|_, v| v.1 > now);
-        p.insert(token_hash(&code), (user_id, now + ttl));
+        p.retain(|_, v| v.2 > now);
+        p.insert(token_hash(&code), (user_id, name, now + ttl));
         code
     }
 
@@ -795,17 +870,21 @@ impl Sessions {
     /// over SSH via the control socket, valid `ttl`, single use. 32 characters [A-Za-z0-9_-].
     pub fn create_login_code(&self, user_id: i64, ttl: Duration) -> String {
         let code: String = new_token().chars().take(32).collect();
+        let name = self.name_of(user_id);
         let mut m = self.login_codes.lock().unwrap();
         let now = self.now();
-        m.retain(|_, v| v.1 > now);
-        m.insert(token_hash(&code), (user_id, now + ttl));
+        m.retain(|_, v| v.2 > now);
+        m.insert(token_hash(&code), (user_id, name, now + ttl));
         code
     }
 
     /// Consume a sign-in code (single use).
     pub fn take_login_code(&self, code: &str) -> Option<i64> {
         let v = self.login_codes.lock().unwrap().remove(&token_hash(code.trim()))?;
-        (v.1 > self.now()).then_some(v.0)
+        if v.2 <= self.now() {
+            return None;
+        }
+        self.same_user(v.0, &v.1)
     }
 
     /// Count a wrong pairing code (all addresses together, security review A5).
@@ -829,7 +908,10 @@ impl Sessions {
     /// Consume a pairing code (single use).
     pub fn take_pairing(&self, code: &str) -> Option<i64> {
         let v = self.pairing.lock().unwrap().remove(&token_hash(code))?;
-        (v.1 > self.now()).then_some(v.0)
+        if v.2 <= self.now() {
+            return None;
+        }
+        self.same_user(v.0, &v.1)
     }
 }
 
@@ -1011,11 +1093,12 @@ mod tests {
     #[test]
     fn pairing_codes_single_use() {
         let db = std::sync::Arc::new(Db::open_in_memory().unwrap());
+        let (a, b) = (db.create_user("tv", "x", "viewer", "").unwrap(), db.create_user("pc", "x", "viewer", "").unwrap());
         let s = Sessions::new(db);
-        let c = s.create_pairing(7, Duration::from_secs(600));
-        assert_eq!(s.take_pairing(&c), Some(7));
+        let c = s.create_pairing(a, Duration::from_secs(600));
+        assert_eq!(s.take_pairing(&c), Some(a));
         assert_eq!(s.take_pairing(&c), None);
-        let old = s.create_pairing(8, Duration::from_millis(0));
+        let old = s.create_pairing(b, Duration::from_millis(0));
         std::thread::sleep(Duration::from_millis(5));
         assert_eq!(s.take_pairing(&old), None);
     }

@@ -95,6 +95,14 @@ The code handles the conflicts between them:
   - A backward correction clamps stored TOTP steps. TOTP is then checked at the browser's time with the normal ±1 step window and replay protection.
   - All corrections are audited (`clock.set`).
 
+## Remote access through the tunnel (D159, D174, D176)
+
+- **Only the apps' API.** Through the Cloudflare tunnel the box serves only `GET /api/info`, `POST /api/login` (an app sign-in with `device`), `POST /api/pair`, `GET /api/stream` (app tokens only), `GET /api/client/update` and `GET /api/client/download/{platform}`. All other paths answer 404. The box removes cookies from requests through the tunnel, so a sign-in of the admin page cannot be used or made there.
+- **Cloudflare sees no secrets.** The apps put the box's own TLS inside the tunnel's WebSocket, with the box's certificate pinned. Cloudflare sees only encrypted bytes. It can stop the tunnel, but it cannot read a password, a token or a pairing code, or take the place of the box.
+- **New boxes only with a pairing code.** Over the internet an app adds a box only from its pairing code (D176). The code holds the certificate fingerprint from the box's own screen. The apps never take a first certificate through the tunnel.
+- **Limits.** The tunnel has one budget for all addresses together: 100 wrong sign-ins and 30 wrong pairing codes in 10 minutes. After that, sign-ins or pairing through the tunnel wait. The private network is not affected. The limits for one address count an IPv6 address by its /64.
+- **Audit.** Each audit entry made through the tunnel has the real address (from `CF-Connecting-IP`), and its target ends in "(through the tunnel)".
+
 ## Audit trail (D33)
 
 - **Recorded for every security-relevant action:** time, actor, source IP, action, target and result. That includes:
@@ -117,6 +125,15 @@ The code handles the conflicts between them:
 - Root actions go through `tapkvm-netd` on a socket that only group `tapkvm` can open. It has a fixed request vocabulary: each request is one named operation with checked arguments, never a command line.
   - **Limits of the split:** it keeps bugs in the web process from running as root by accident, and keeps root code small. It is not a wall against a web process that an attacker fully controls. Three requests are root-equivalent by design. These are the file manager (whole filesystem, D24), Linux users and SSH keys, and the web terminal (a shell as the configured account, D66). The helper trusts the server for *when* to run them. The permission, elevation and audit rules of the server are what guard them.
   - The helper keeps its own audit line for every shell it starts (`terminal.shell`, actor `system`). Thus a shell that the server did not record still shows.
+  - **Restore is root-equivalent too.** A restore writes files as root, so the helper limits what a backup can change (1.1.7 audit):
+    - The `[terminal]` table of `/etc/tapkvm/config.toml` stays as it is on this device (D113). A backup cannot turn the web terminal on or add root.
+    - The update keys in `/etc/tapkvm/update-keys/` are never restored. Only the installer writes them.
+    - The SSH drop-in (`10-tapkvm.conf`) keeps only `PasswordAuthentication`, `KbdInteractiveAuthentication` and `PermitRootLogin` with their known values. The helper removes all other lines.
+  - **Files the server gives the helper** (database snapshots, the event log for diagnostics) are opened once, without following a link. The helper refuses a file with more than one name (a hard link). It reads the open file, never the path again. Thus the server cannot change the path between the check and the read.
+  - **Virtual media:** the helper opens the image inside the media folder without following a link. It gives the drive the open file (`/proc/self/fd/N`), not the name. The kernel keeps its own reference to that file.
+  - **cloudflared never runs as root.** The helper starts it as `tapkvm-tunnel`, also to read its version. It has no other groups, no new privileges and no capabilities (`setpriv`). The helper never replaces cloudflared with an older version.
+  - **Downgrades from the admin page stop at a floor** (`DOWNGRADE_FLOOR` in the helper binary, now 1.1.7). The server can ask for a downgrade, but the helper refuses a version below the floor. Only root can go lower: `sudo tapkvm-server update apply --allow-downgrade`.
+  - **Terminal groups:** the helper finds the groups of the account before it starts the shell. Between fork and exec, the child only calls `setgroups`, `setgid` and `setuid`.
 - The admin CLI socket accepts only **root** (or the server's own user), checked with SO_PEERCRED.
 - **SSH changes are checked:**
   - `sshd -t` runs before reloading, and a rejected config is reverted
@@ -126,15 +143,15 @@ The code handles the conflicts between them:
   - absolute paths only, no `..`
   - core system directories (`/`, `/etc`, `/usr`, …) cannot be deleted or renamed
   - uploads are atomic (temp file, then rename)
-  - TapKVM's own data is out of reach (D81). This is the data folder (accounts, authenticator secrets, audit trail, TLS keys), `/etc/tapkvm`, the hotspot password and the first-run credentials file. They cannot be listed, read, changed, moved or deleted, also not through a symlink. Folders that hold them are archived without them. The root helper enforces this.
-- **Restore archives** may only contain the known backup paths.
+  - TapKVM's own data is out of reach (D81). This is the data folder (accounts, authenticator secrets, audit trail, TLS keys), `/etc/tapkvm`, the Cloudflare tunnel token (`/etc/tapkvm-tunnel`), the hotspot password and the first-run credentials file. They cannot be listed, read, changed, moved or deleted, also not through a symlink. Folders that hold them are archived without them. The root helper enforces this.
+- **Restore archives** may only contain the known backup paths. Some of these paths are not installed: see "Restore is root-equivalent too" above.
 - **Remote keyboard/mouse (D44):** off by default. Turning it on or changing it needs elevation. Only admin connections may control, one at a time. Every take, take-over and release is audited (not single keystrokes, so typed passwords for the source are not in the audit trail). The server writes HID reports only to the two gadget devices. With an external adapter (D72), it writes them to the serial port chosen for it, which the root helper grants. The gadget is created by netd from a fixed configfs layout (no paths from the request). Keys are released on release, disconnect, focus loss and after 10 min idle. Thus a dropped connection cannot leave a key held down on the source.
 
 ## Integrity and availability
 
 - The DB is flushed with read-back hash verification and keeps one previous generation (D31).
 - Updates (D89) are signed packages. TapKVM checks:
-  - the Ed25519 signature against `/etc/tapkvm/update-keys/`, before anything is read
+  - the Ed25519 signature against `/etc/tapkvm/update-keys/`, before anything is read. The installer makes this folder hold exactly the keys that the release ships. It removes a key that the release does not ship.
   - the SHA-256 of every file
   - no path that leaves its folder
   - no setuid bits

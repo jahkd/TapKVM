@@ -76,7 +76,7 @@ pub fn save(path: &Path, boxes: &[Saved], sealer: &dyn Sealer) -> std::io::Resul
         .map(|b| {
             let sealed = b.token.as_ref().and_then(|t| sealer.seal(t.as_bytes())).map(hex::encode);
             if b.token.is_some() && sealed.is_none() {
-                log::warn!("tapkvm-android: cannot seal the token for {}, so the phone does not keep it", b.addr);
+                log::warn!("tapkvm-android: cannot seal the token of a box, so the phone does not keep it");
             }
             let mut v = serde_json::json!({"name": b.name, "addr": b.addr, "fp": b.fp, "tunnel": b.tunnel});
             if let Some(h) = sealed {
@@ -129,6 +129,21 @@ mod tests {
         let text = std::fs::read_to_string(d.join("b.json")).unwrap();
         assert!(!text.contains("secret-token") && !text.contains("token_sealed"), "{text}");
         assert_eq!(load(&d.join("b.json"), &TestSealer)[0].addr, "a:443", "the box itself is kept");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// The log has no box address: logcat can be read by other tools on the phone.
+    #[test]
+    fn the_log_names_no_address() {
+        let lines = crate::live::tests::logs();
+        let d = std::env::temp_dir().join(format!("tapkvm-store-log-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let b =
+            Saved { name: "A".into(), addr: "log-addr-p4.example:443".into(), fp: "ab".repeat(32), token: Some("t".into()), tunnel: None };
+        save(&d.join("l.json"), std::slice::from_ref(&b), &Broken).unwrap();
+        let lines = lines.lock().unwrap().clone();
+        assert!(lines.iter().any(|l| l.contains("cannot seal")), "{lines:?}");
+        assert!(!lines.iter().any(|l| l.contains("log-addr-p4")), "{lines:?}");
         let _ = std::fs::remove_dir_all(&d);
     }
 

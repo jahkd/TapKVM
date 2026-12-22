@@ -56,7 +56,7 @@ pub const JOBS: &[Job] = &[
         what: "Refreshes the system's package lists and counts available updates. Installs nothing.",
         choices: &["off", "daily", "weekly"],
         default: "daily",
-        run_perm: Perm::SettingsView,
+        run_perm: Perm::SettingsManage,
         link: None,
     },
     Job {
@@ -191,7 +191,7 @@ pub const JOBS: &[Job] = &[
         what: "Synchronises the clock at start and every hour: internet time servers first, then the local network's.",
         choices: &[],
         default: "",
-        run_perm: Perm::SettingsView,
+        run_perm: Perm::SettingsManage,
         link: Some("#settings/network"),
     },
 ];
@@ -224,12 +224,24 @@ fn claim(id: &'static str) -> bool {
     RUNNING.lock().unwrap().get_or_insert_with(HashSet::new).insert(id)
 }
 fn release(id: &'static str) {
-    if let Some(s) = RUNNING.lock().unwrap().as_mut() {
+    if let Some(s) = RUNNING.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
         s.remove(id);
     }
 }
 pub fn is_running(id: &str) -> bool {
     RUNNING.lock().unwrap().as_ref().is_some_and(|s| s.contains(id))
+}
+/// Is any job running now?
+fn any_running() -> bool {
+    RUNNING.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|s| !s.is_empty())
+}
+/// Releases a claimed job when dropped, also when the job's task panics or
+/// is cancelled: else the job would stay "running" until the next start.
+struct Claimed(&'static str);
+impl Drop for Claimed {
+    fn drop(&mut self) {
+        release(self.0);
+    }
 }
 
 const HISTORY: usize = 20;
@@ -439,6 +451,7 @@ pub async fn run(app: &Arc<App>, id: &str, by: &str) -> Result<String, String> {
     if !claim(j.id) {
         return Err("already running".into());
     }
+    let claimed = Claimed(j.id);
     note_start(j.id);
     let t = Instant::now();
     let r = match j.id {
@@ -458,7 +471,7 @@ pub async fn run(app: &Arc<App>, id: &str, by: &str) -> Result<String, String> {
         "update_check" => update_check(app, by).await,
         _ => Err("no runner".into()),
     };
-    release(j.id);
+    drop(claimed);
     let ms = t.elapsed().as_millis() as u64;
     // External jobs record themselves where they run (backups, time sync).
     if j.choices.is_empty() {
@@ -616,33 +629,58 @@ pub async fn scheduler(app: Arc<App>) {
     tokio::time::sleep(Duration::from_secs(180)).await; // let the box settle after boot
     loop {
         let now = crate::db::unix_now();
-        let trusted = app.clock.trusted(now);
-        for j in JOBS.iter().filter(|j| !j.choices.is_empty()) {
-            let last = app.db.setting(&format!("job.{}.last", j.id)).ok().flatten().and_then(|v| v.parse().ok()).unwrap_or(0);
-            if is_reboot(j.id) {
-                let e = every(&app, j);
-                if period_secs(&e).is_none() {
-                    // Off: forget the run time, so turning it on starts a full period later.
-                    if last != 0 {
-                        let _ = app.db.set_setting(&format!("job.{}.last", j.id), "0");
-                    }
-                    continue;
+        if app.netd.enabled() {
+            let a = app.clone();
+            tick(&app, now, app.clock.trusted(now), move |id| {
+                let a = a.clone();
+                async move {
+                    let _ = run(&a, id, "schedule").await;
                 }
-                if last <= 0 && trusted {
-                    let _ = app.db.set_setting(&format!("job.{}.last", j.id), &now.to_string());
-                    continue;
-                }
-                if reboot_due_at(&e, last, now, local_hour(now), trusted, since_start(j.id)) && app.netd.enabled() && !is_running(j.id) {
-                    let _ = run(&app, j.id, "schedule").await;
-                }
-                continue;
-            }
-            if due_at(&every(&app, j), last, now, trusted, since_start(j.id)) && app.netd.enabled() && !is_running(j.id) {
-                let _ = run(&app, j.id, "schedule").await;
-            }
+            })
+            .await;
         }
         tokio::time::sleep(Duration::from_secs(60)).await;
     }
+}
+
+/// One look of the scheduler at `now`: each due job starts in its own task
+/// (1.1.7 audit), so a long job (a package check, an update) never delays
+/// another due job. The claim in [`run`] stops a second copy of a job that
+/// still runs. A restart job starts only when no other job runs, so that a
+/// restart never cuts a job off. Returns the started tasks.
+async fn tick<F, Fut>(app: &Arc<App>, now: i64, trusted: bool, start: F) -> Vec<tokio::task::JoinHandle<()>>
+where
+    F: Fn(&'static str) -> Fut,
+    Fut: std::future::Future<Output = ()> + Send + 'static,
+{
+    let mut started = vec![];
+    // The restart jobs last: they start only when nothing else did.
+    let order = JOBS.iter().filter(|j| !j.choices.is_empty() && !is_reboot(j.id)).chain(JOBS.iter().filter(|j| is_reboot(j.id)));
+    for j in order {
+        let last = app.db.setting(&format!("job.{}.last", j.id)).ok().flatten().and_then(|v| v.parse().ok()).unwrap_or(0);
+        if is_reboot(j.id) {
+            let e = every(app, j);
+            if period_secs(&e).is_none() {
+                // Off: forget the run time, so turning it on starts a full period later.
+                if last != 0 {
+                    let _ = app.db.set_setting(&format!("job.{}.last", j.id), "0");
+                }
+                continue;
+            }
+            if last <= 0 && trusted {
+                let _ = app.db.set_setting(&format!("job.{}.last", j.id), &now.to_string());
+                continue;
+            }
+            if reboot_due_at(&e, last, now, local_hour(now), trusted, since_start(j.id)) && started.is_empty() && !any_running() {
+                started.push(tokio::spawn(start(j.id)));
+            }
+            continue;
+        }
+        if due_at(&every(app, j), last, now, trusted, since_start(j.id)) && !is_running(j.id) {
+            started.push(tokio::spawn(start(j.id)));
+        }
+    }
+    started
 }
 
 #[cfg(test)]
@@ -933,6 +971,51 @@ mod clock_jumps {
                     check(&what, &runs, p, 3 * HOUR, DAY);
                 }
             }
+        }
+    }
+
+    /// 1.1.7 audit: a slow job (a package check on a Pi Zero W) does not
+    /// delay another job that is due at the same time: each runs in its own
+    /// task. Here the first job waits until the test lets it go, which is
+    /// only after every other due job has started.
+    #[tokio::test]
+    async fn a_slow_job_does_not_delay_another_due_job() {
+        use crate::jobs::tick;
+        use std::sync::{Arc, Mutex};
+        use std::time::Duration;
+        let (app, _rx) = crate::tests::test_app();
+        let started: Arc<Mutex<Vec<&'static str>>> = Arc::default();
+        let gate = Arc::new(tokio::sync::Notify::new());
+        let (s, g) = (started.clone(), gate.clone());
+        let looked = tokio::time::timeout(
+            Duration::from_secs(5),
+            tick(&app, 1_800_000_000, true, move |id| {
+                let (s, g) = (s.clone(), g.clone());
+                async move {
+                    let first = {
+                        let mut v = s.lock().unwrap();
+                        v.push(id);
+                        v.len() == 1
+                    };
+                    if first {
+                        g.notified().await;
+                    }
+                }
+            }),
+        )
+        .await;
+        let handles = looked.expect("the scheduler waited for the slow job");
+        // Every due job is running while the first one still waits.
+        let mut tries = 0;
+        while started.lock().unwrap().len() < 2 && tries < 100 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            tries += 1;
+        }
+        let v = started.lock().unwrap().clone();
+        assert!(v.len() >= 2, "two jobs are due on a new device: {v:?}");
+        gate.notify_one();
+        for h in handles {
+            h.await.unwrap();
         }
     }
 }
