@@ -125,6 +125,19 @@ pub(crate) async fn curl(url: &str, out: &Path, max: u64, secs: u32) -> Result<(
     Ok(())
 }
 
+/// The last line of what curl said: the name was not found, the certificate, the size…
+fn why(stderr: &[u8]) -> String {
+    String::from_utf8_lossy(stderr)
+        .lines()
+        .rev()
+        .find(|l| !l.trim().is_empty())
+        .unwrap_or("no reason given")
+        .trim()
+        .chars()
+        .take(200)
+        .collect()
+}
+
 /// [`curl`] that gives the HTTP status; `out` then holds the answer's body.
 async fn curl_status(url: &str, out: &Path, max: u64, secs: u32) -> Result<u16> {
     let o = out.to_string_lossy();
@@ -133,11 +146,10 @@ async fn curl_status(url: &str, out: &Path, max: u64, secs: u32) -> Result<u16> 
         .args(["-sSL", "--proto", "=https", "--proto-redir", "=https", "--tlsv1.2", "--max-time", &secs, "--max-filesize", &max])
         .args(["-H", "Accept: application/vnd.github+json", "-A", concat!("tapkvm/", env!("CARGO_PKG_VERSION")), "-o", &o])
         .args(["-w", "%{http_code}", url])
-        .stderr(std::process::Stdio::inherit())
         .output()
         .await
         .context("curl is not installed")?;
-    ensure!(r.status.success(), "download failed ({url})");
+    ensure!(r.status.success(), "download failed ({url}): {}", why(&r.stderr));
     String::from_utf8_lossy(&r.stdout).trim().parse().context("curl gave no HTTP status")
 }
 
@@ -355,5 +367,13 @@ mod tests {
         assert_eq!(same["installable"], false);
         let none = offer(&r, "o/tapkvm", "1.0.11", "riscv64gc-unknown-linux-musl");
         assert_eq!((none["newer"].as_bool(), none["installable"].as_bool()), (Some(true), Some(false)));
+    }
+
+    /// 1.3.0 review: a failed download says why (no network, a wrong clock, too large).
+    #[test]
+    fn a_failed_download_gives_the_reason_of_curl() {
+        assert_eq!(why(b"\ncurl: (6) Could not resolve host: api.github.com\n\n"), "curl: (6) Could not resolve host: api.github.com");
+        assert_eq!(why(b""), "no reason given");
+        assert_eq!(why("ä".repeat(999).as_bytes()).chars().count(), 200);
     }
 }

@@ -16,6 +16,8 @@ include!(concat!(env!("OUT_DIR"), "/release_keys.rs"));
 pub const BUILT_IN_REPO: &str = env!("TAPKVM_REPO");
 
 /// The signed checksum list of the release's apps (the APKs are in it).
+/// GitHub has no dev build (D181): the check says so, and never "up to date".
+pub const NO_DEV_UPDATES: &str = "A development build gets no updates. Install a new one yourself.";
 const SUMS: &str = "SHA256SUMS-desktop";
 const SIG: &str = "SHA256SUMS-desktop.sig";
 

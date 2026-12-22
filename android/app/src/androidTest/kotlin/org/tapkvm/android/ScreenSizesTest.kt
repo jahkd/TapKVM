@@ -16,6 +16,7 @@ import androidx.compose.ui.test.ForcedSize
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.then
@@ -155,7 +156,10 @@ class ScreenSizesTest {
         m.toggleFullScreen()
         m.touchDock()
         rule.mainClock.autoAdvance = true
-        everywhere("full") { ViewerScreen(m, m.screen as Screen.Viewer, {}) {} }
+        everywhere("full", also = { d ->
+            rule.runOnIdle { m.touchDock() }
+            if (rule.onAllNodesWithTag("dock").fetchSemanticsNodes().isEmpty()) listOf("full on ${d.name}: no bar") else emptyList()
+        }) { ViewerScreen(m, m.screen as Screen.Viewer, {}) {} }
     }
 
     @Test

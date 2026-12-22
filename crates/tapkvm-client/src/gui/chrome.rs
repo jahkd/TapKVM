@@ -890,7 +890,7 @@ impl TapKvmApp {
             });
             let found = crate::discover::unsaved(
                 &self.discovered,
-                self.cfg.servers.iter().map(|s| (s.address.as_str(), s.fingerprint.as_str())),
+                self.cfg.servers.iter().map(|s| crate::discover::Known { address: &s.address, fingerprint: &s.fingerprint, tunnel: s.tunnel.is_some() }),
             );
             if found.is_empty() {
                 ui.weak(if self.discovered.is_empty() { "No box announced itself here (normal over a VPN: add it by address)." } else { "Every box found here is already in your list." });

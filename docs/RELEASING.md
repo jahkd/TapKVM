@@ -81,7 +81,7 @@ If a draft shows a fault, delete it with its tag (with the OK of the owner). The
 | `RELEASE.json` | Version, tag, commit, time, release format, and every file with kind, target, size and SHA-256 |
 | `SHA256SUMS`, `SHA256SUMS.sig` | Checksums, signed with the release key (`cargo xtask verify-sig`) |
 
-All three package kinds have the same files. The server packages install the complete installer tree into `/usr/share/tapkvm/`. This tree has the scripts with their steps, `deploy/`, the board and OS profiles, the update keys and the docs (`cargo xtask release-tree`). So `sudo /usr/share/tapkvm/setup-pi.sh` works the same from a .deb, an .rpm or a checkout. CI adds the macOS disk image and the Android APK next to the folder: `tapkvm-android-<v>.apk` and `tapkvm-android-dev-<v>.apk` (D160, D162).
+All three package kinds have the same files. The server packages install the complete installer tree into `/usr/share/tapkvm/`. This tree has the scripts with their steps, `deploy/`, the board and OS profiles, the update keys and the docs (`cargo xtask release-tree`). So `sudo /usr/share/tapkvm/setup-pi.sh` works the same from a .deb, an .rpm or a checkout. CI adds the macOS disk image and the Android APK next to the folder: `tapkvm-android-<v>.apk` (D160).
 
 A second signed list, `SHA256SUMS-desktop`, covers these files and the Windows zips.
 

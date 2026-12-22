@@ -15,32 +15,49 @@ pub struct Found {
     pub ips: Vec<std::net::IpAddr>,
 }
 
-/// The boxes found that are not saved yet; `saved`: the address and the certificate of each saved
-/// box. A box is the same one at another address or under a name, so its certificate counts. Only a
-/// saved address of this network that the box no longer has (the router gave it another one) leaves
-/// it in the list: the saved entry cannot reach it.
-pub fn unsaved<'a>(found: &[Found], saved: impl Iterator<Item = (&'a str, &'a str)> + Clone) -> Vec<Found> {
+/// A saved box, as [`unsaved`] compares it.
+#[derive(Clone, Copy)]
+pub struct Known<'a> {
+    pub address: &'a str,
+    pub fingerprint: &'a str,
+    /// It has an internet address (D159), so it is reached in any case.
+    pub tunnel: bool,
+}
+
+/// The boxes found that are not saved yet. A box is the same one at another address or under a
+/// name, so its certificate counts. Only a saved address of this very network that the box no longer
+/// has (the router gave it another one) leaves it in the list: the saved entry cannot reach it.
+/// An address of another network (a VPN, the box's cable while this computer is on Wi-Fi) says
+/// nothing: a box announces only its addresses of the network it is asked on.
+pub fn unsaved<'a>(found: &[Found], saved: impl Iterator<Item = Known<'a>> + Clone) -> Vec<Found> {
     let hex = |f: &str| f.replace(':', "").to_ascii_lowercase();
     found
         .iter()
         .filter(|f| {
-            !saved.clone().any(|(address, fingerprint)| {
-                let address = tapkvm_proto::normalize_address(address);
+            !saved.clone().any(|k| {
+                let address = tapkvm_proto::normalize_address(k.address);
                 if address == tapkvm_proto::normalize_address(&f.address) {
                     return true;
                 }
-                let moved = address.parse::<std::net::SocketAddr>().is_ok_and(|a| {
-                    let here = match a.ip() {
-                        std::net::IpAddr::V4(v4) => v4.is_private(),
-                        std::net::IpAddr::V6(v6) => v6.is_unique_local(),
-                    };
-                    here && !f.ips.contains(&a.ip())
-                });
-                !f.fingerprint.is_empty() && hex(fingerprint) == hex(&f.fingerprint) && !moved
+                let moved = !k.tunnel
+                    && address.parse::<std::net::SocketAddrV4>().is_ok_and(|a| {
+                        let near = |ip: &std::net::IpAddr| matches!(ip, std::net::IpAddr::V4(v) if v.octets()[..3] == a.ip().octets()[..3]);
+                        f.ips.iter().any(near) && !f.ips.contains(&(*a.ip()).into())
+                    });
+                !f.fingerprint.is_empty() && hex(k.fingerprint) == hex(&f.fingerprint) && !moved
             })
         })
         .cloned()
         .collect()
+}
+
+/// Adds what one answer says. A box answers once for each network it is on: one entry, all addresses.
+fn add(out: &mut Vec<Found>, f: Found) {
+    let same = |o: &&mut Found| o.address == f.address || (!f.fingerprint.is_empty() && o.fingerprint == f.fingerprint);
+    match out.iter_mut().find(same) {
+        Some(o) => o.ips.extend(f.ips.iter().filter(|i| !o.ips.contains(i)).copied().collect::<Vec<_>>()),
+        None => out.push(f),
+    }
 }
 
 /// Browse for `timeout`, returning each server once.
@@ -61,9 +78,7 @@ pub fn browse(timeout: Duration) -> anyhow::Result<Vec<Found>> {
                 };
                 let name = info.get_property_val_str("name").unwrap_or(info.get_fullname()).to_string();
                 let fingerprint = info.get_property_val_str("fp").unwrap_or("").to_string();
-                if !out.iter().any(|f| f.address == address) {
-                    out.push(Found { name, address, fingerprint, ips: addrs });
-                }
+                add(&mut out, Found { name, address, fingerprint, ips: addrs });
             }
             Ok(_) => {}
             Err(_) => break,
@@ -87,7 +102,8 @@ mod tests {
     }
 
     fn names(found: &[Found], saved: &[(&str, &str)]) -> Vec<String> {
-        unsaved(found, saved.iter().copied()).into_iter().map(|f| f.name).collect()
+        let known = saved.iter().map(|(address, fingerprint)| Known { address, fingerprint, tunnel: false });
+        unsaved(found, known).into_iter().map(|f| f.name).collect()
     }
 
     /// 1.3.0: a saved box was listed again as a new one when it was saved by its name, or when
@@ -114,5 +130,28 @@ mod tests {
         let f = [found("rack", &["192.168.1.55"], "abcd")];
         assert_eq!(names(&f, &[("192.168.1.20:443", "abcd")]), ["rack"]);
         assert_eq!(names(&f, &[("192.168.1.20:443", "abcd"), ("192.168.1.55:443", "abcd")]), Vec::<String>::new());
+        let tunnel = Known { address: "192.168.1.20:443", fingerprint: "abcd", tunnel: true };
+        assert_eq!(unsaved(&f, [tunnel].into_iter()), [], "its internet address still reaches it");
+    }
+
+    /// Saved over a VPN, or at the box's cable while this computer is on Wi-Fi: the box announces
+    /// only the address of the network it is asked on, and it is still the saved one.
+    #[test]
+    fn a_box_saved_at_an_address_of_another_network_is_not_new() {
+        let f = [found("rack", &["192.168.1.20"], "abcd")];
+        for saved in ["10.8.0.2:443", "10.0.0.5", "172.16.4.4:8443", "[fd00::5]:443"] {
+            assert_eq!(names(&f, &[(saved, "abcd")]), Vec::<String>::new(), "{saved}");
+        }
+    }
+
+    #[test]
+    fn a_box_on_two_networks_is_one_entry_with_all_its_addresses() {
+        let mut out = vec![];
+        add(&mut out, found("rack", &["192.168.1.20"], "abcd"));
+        add(&mut out, found("rack", &["10.0.0.5"], "abcd"));
+        add(&mut out, found("old", &["192.168.1.40"], ""));
+        add(&mut out, found("older", &["192.168.1.41"], ""));
+        assert_eq!(out.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["rack", "old", "older"]);
+        assert_eq!(out[0].ips.len(), 2);
     }
 }

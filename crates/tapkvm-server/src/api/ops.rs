@@ -690,6 +690,8 @@ pub async fn client_update(
         }
         return Ok(Json(r));
     }
+    // The build kept here can be older than the newest release: that one is on its way for the next time.
+    fetching(Some(&ver));
     let p2 = path.clone();
     let (sha, size) = tokio::task::spawn_blocking(move || sha256_file(&p2)).await??;
     Ok(Json(json!({

@@ -112,7 +112,8 @@ impl Engine {
 
     /// Boxes on this network that are not saved yet.
     pub fn nearby(&self) -> String {
-        let found = crate::nearby::unsaved(&self.nearby.get(), self.saved.iter().map(|b| (b.addr.as_str(), b.fp.as_str())));
+        let known = self.saved.iter().map(|b| crate::nearby::Known { address: &b.addr, fingerprint: &b.fp, tunnel: b.tunnel.is_some() });
+        let found = crate::nearby::unsaved(&self.nearby.get(), known);
         Value::Array(found.into_iter().map(|f| json!({ "name": f.name, "address": f.address })).collect()).to_string()
     }
 

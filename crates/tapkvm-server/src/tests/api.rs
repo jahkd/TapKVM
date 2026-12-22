@@ -697,7 +697,19 @@ async fn the_box_gets_the_newest_client_release_for_its_clients() {
     std::fs::remove_dir_all(&d).unwrap();
     app.db.set_setting("update.github_repo", "off").unwrap();
     assert_eq!(v.get(&ask(own)).await.json["fetching"], serde_json::Value::Null, "GitHub is off");
+    // Another repository: what the first one had says nothing about it.
+    app.db.set_setting("update.github_repo", "o/fork").unwrap();
+    assert_ne!(crate::viewer_builds::newest_known(&app), "9.4.0");
+    assert_eq!(v.get(&ask(own)).await.json["fetching"], serde_json::Value::Null, "nothing newer is known there");
     app.db.set_setting("update.github_repo", "o/tapkvm").unwrap();
+    // An older build is kept: the client gets it now, and the newest one is on its way.
+    std::fs::create_dir_all(&d).unwrap();
+    std::fs::write(d.join("tapkvm-client"), b"older").unwrap();
+    std::fs::write(d.join("VERSION"), "9.3.0\n").unwrap();
+    assert!(!crate::viewer_builds::is_fetching("linux-armv7-compat"));
+    assert_eq!(v.get(&ask(own)).await.json["version"], "9.3.0");
+    assert!(crate::viewer_builds::is_fetching("linux-armv7-compat"), "the newest one is fetched meanwhile");
+    std::fs::remove_dir_all(&d).unwrap();
     assert_eq!(v.get(&ask(own)).await.json["fetching"], true, "a client of the box's own version");
     let _ = std::fs::remove_dir_all(&dir);
 }

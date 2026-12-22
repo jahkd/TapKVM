@@ -276,7 +276,12 @@ static OFFER: std::sync::Mutex<Option<crate::update::Offer>> = std::sync::Mutex:
 
 export!(Java_org_tapkvm_android_Engine_updateFind, |env| -> JString<'l> {
     let dev = cfg!(feature = "samples");
-    let r = match crate::update::find(crate::update::BUILT_IN_REPO, env!("CARGO_PKG_VERSION"), dev) {
+    let found = if dev {
+        Err(crate::update::NO_DEV_UPDATES.to_string())
+    } else {
+        crate::update::find(crate::update::BUILT_IN_REPO, env!("CARGO_PKG_VERSION"), dev)
+    };
+    let r = match found {
         Ok(Some(o)) => {
             let j = serde_json::json!({ "version": o.version }).to_string();
             *OFFER.lock().unwrap_or_else(|e| e.into_inner()) = Some(o);

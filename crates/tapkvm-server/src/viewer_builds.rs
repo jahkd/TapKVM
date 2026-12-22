@@ -28,6 +28,9 @@ const RETRY_AFTER: Duration = Duration::from_secs(3600);
 /// How long the newest client release found counts before GitHub is asked again.
 const LOOK_EVERY: Duration = Duration::from_secs(6 * 3600);
 
+/// The last release with the server and the clients together (D179).
+const LAST_JOINT: &str = "1.3.0";
+
 /// A client release on GitHub.
 #[derive(Debug, Clone, PartialEq)]
 struct Found {
@@ -57,23 +60,32 @@ impl Look {
         self.failed_at = Some(now);
     }
 
-    /// The newest client version known; `own`, the box's, until a lookup worked.
+    /// The newest client version known. Until a lookup worked, that is `own`, the box's version, but
+    /// not more than the last release that had a client of the same version: after it, the box's
+    /// version says nothing about the clients.
     fn newest(&self, own: &str) -> String {
+        let key = crate::api::ops::version_key;
+        let own = if key(own) > key(LAST_JOINT) { LAST_JOINT } else { own };
         self.found.as_ref().map_or(own, |f| &f.version).to_string()
     }
 }
 
-/// Per database (the tests have several).
+/// Per database (the tests have several) and repository.
 static LOOKS: Mutex<Option<HashMap<String, Look>>> = Mutex::new(None);
 
 fn with_look<T>(app: &crate::App, f: impl FnOnce(&mut Look) -> T) -> T {
-    let key = app.cfg.server.data_dir.to_string_lossy().into_owned();
+    let key = format!("{} {}", crate::api::github_repo(app), app.cfg.server.data_dir.display());
     f(LOOKS.lock().unwrap().get_or_insert_with(HashMap::new).entry(key).or_default())
 }
 
 /// The newest client version this box knows of.
 pub fn newest_known(app: &crate::App) -> String {
     with_look(app, |l| l.newest(env!("CARGO_PKG_VERSION")))
+}
+
+#[cfg(test)]
+pub fn is_fetching(platform: &str) -> bool {
+    TRIES.lock().unwrap().as_ref().and_then(|m| m.get(platform)).is_some_and(|e| e.0)
 }
 
 #[cfg(test)]
@@ -363,7 +375,8 @@ mod tests {
     #[test]
     fn the_newest_client_release_is_the_one_found() {
         let mut l = Look::default();
-        assert_eq!(l.newest("1.3.5"), "1.3.5");
+        // A guess never goes over the last joint release: server 1.3.5 has no client 1.3.5.
+        assert_eq!((l.newest("1.2.0"), l.newest("1.3.5")), ("1.2.0".into(), "1.3.0".into()));
         l.worked(Found { version: "1.3.0".into(), tag: "v1.3.0".into() }, Instant::now());
         assert_eq!(l.newest("1.3.5"), "1.3.0");
     }

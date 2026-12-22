@@ -2881,7 +2881,7 @@ Compared with 1.2.0 at 1440 px on 19 pages: the same columns and the same rows o
 | Question | Options | Chosen | Why |
 |---|---|---|---|
 | The same box in the list of the network | the same address; **the same certificate** | The fingerprint that the box announces, in one function for all clients | A box has a name, a Wi-Fi address and a cable address |
-| A saved local address that the box no longer has | hide the box; **show it** | It can be added again | The saved entry cannot reach it (the router gave the box another address) |
+| A saved address of this network that the box no longer has | hide the box; **show it** | It can be added again, unless it has an internet address. An address of another network (a VPN, a cable) changes nothing | The saved entry cannot reach it (the router gave the box another address). A box announces only its addresses of the network it is asked on |
 | When the scanner opens the camera | when the sheet opens; **when the app is in front** | One opening for each scan, then up to five more tries in 6 seconds | Android repeats its start events to a new observer, so the camera opened two times at once |
 | Screen sizes | by hand; **a test** | `ScreenSizesTest`: five screens at nine sizes, from 320 dp with large text to 1280 dp | A button that is cut off or covered fails the test |
 
