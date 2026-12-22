@@ -2,7 +2,7 @@
 
 **Read this first when you take over.** Keep it current. A person who changes the state, priorities or known issues updates this file in the same commit.
 
-*Last updated: 2026-12-23 (D1–D183, release 1.2.0. 1.3.0 is in work: each program finds the releases of its own part (D179). The admin page fits phones and tablets (D180), and GitHub builds production only (D181). The desktop client has a new look (D182), and the Android app fits more screens (D183). 1.3.0 is the last release with the server and the clients together.)*
+*Last updated: 2026-12-23 (D1–D183, release 1.3.0: each program finds the releases of its own part (D179). The admin page fits phones and tablets (D180), and GitHub builds production only (D181). The desktop client has a new look (D182), and the Android app fits more screens (D183). 1.3.0 is the last release with the server and the clients together.)*
 
 ## Now (state in one screen)
 
@@ -67,6 +67,7 @@
 - **1.1.2 (D165, D166):** the screens of the Android app are Kotlin and Jetpack Compose over the Rust engine. The docs and the app text follow ASD-STE100, and `scripts/lib/check-ste.sh` checks them.
 - **1.1.6 (D167, D168):** the Android app works with the *Nearby devices* permission of Android 17 and stays on Wi-Fi. CI builds the disk image on macOS 26 if macOS 27 gives no runner. GitHub gave no macOS runner for this release, so its disk image was built on a MacBook.
 - **1.2.0 (D169–D178):** the summary is at the top of this file. GitHub gave no macOS runner in two tries, so the disk image was built on a MacBook from the commit of the tag. The other files are from CI.
+- **1.3.0 (D179–D183):** the summary is at the top of this file. It is the last release with the server and the clients together, and it stays "Latest" on GitHub.
 - **Published on GitHub:** 1.2.0 (the latest) and 1.1.6. The owner removed 1.1.2 and the tags with no release.
 
 **Verification so far:**
@@ -88,10 +89,10 @@ Before the reinstall, the 1.0.0 development build passed 21 feature checks on th
 - **Not yet on the device:** a full RDP session, mouse capture, 1080p sources, sound end to end over I2S, Home Assistant, real alert destinations.
 
 ## Priorities (in order)
-0. **Try 1.2.0 on the devices.** It was published before a test on a device. Do these checks:
+0. **Try 1.3.0 on the devices**, as a draft, before it is published. 1.2.0 was published before a test on a device. Do these checks:
    - On the Pi Zero W: the update, *Go back* and a restore. Also virtual media from a USB disk and from a network share, and the processor load of the idle box.
    - On the Pi 3B screen: the update that installs by itself.
-   - On a phone: landscape with the rotation lock on, and pairing over the internet. The first update that the app installs by itself is the one after 1.2.0.
+   - On a phone: landscape with the rotation lock on, and pairing over the internet. Also the scanner, and the first update that the app installs by itself (from 1.2.0).
 1. **Watch the Wi-Fi drops of the Pi.** The Pi often disappears from the LAN for long periods. On 2026-12-11 its log showed that it was *not* frozen (it renewed DHCP and synced NTP the whole time). Thus the cause is possibly the router/access point (ARP, client isolation, band steering) or power through the USB hub. Self-repair (D61) and the SD-card system log are now on. After the next drop, examine `journalctl -b -1`.
 2. **Hand checks on the Pi:** a full RDP session (Remmina or Windows App), mouse capture, the new admin page on phone and PC.
 3. **The DVR as the source:** which HDMI modes it sends, relative vs absolute mouse and its scale, the pattern-lock drag.
