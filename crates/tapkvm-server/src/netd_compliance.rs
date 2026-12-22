@@ -1255,7 +1255,7 @@ mod default_password_tests {
         let d = "ADMINS ALL=(ALL) NOPASSWD: ALL\nbob,carol ALL=(ALL) NOPASSWD: ALL\nNET ALL=(ALL) NOPASSWD: /sbin/ip\nOPS ALL=(ALL) ALL\n";
         let r = nopasswd_rules_in(&[("/etc/sudoers".into(), main.into()), ("/etc/sudoers.d/x".into(), d.into())]);
         for u in ["alice", "bob", "carol", "dave", "frank"] {
-            assert!(has_nopasswd(&r, u, &[]), "{u}: {r:?}");
+            assert!(has_nopasswd(&r, u, &[]), "{u} has no NOPASSWD rule");
         }
         assert!(has_nopasswd(&r, "gina", &["wheel".into()]), "a group in an alias");
         assert!(!has_nopasswd(&r, "erin", &[]), "OPS has no NOPASSWD rule");
