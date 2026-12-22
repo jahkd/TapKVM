@@ -100,6 +100,8 @@ pub(crate) async fn compliance_facts(app: &App) -> crate::compliance::Facts {
         }),
         other_firewall: other_firewall(app).await,
         plain_shares: crate::api::shares_list(app).into_iter().filter(|s| !s.encrypted()).map(|s| s.name).collect(),
+        remote_access: crate::tunnel::enabled(app),
+        remote_page: crate::tunnel::admin_page(app),
         syslog_remote: app.db.setting("syslog.target").ok().flatten().is_some_and(|t| !t.trim().is_empty()),
         session: Some((times.max_hours, times.idle_minutes, times.elevated_minutes)),
         app_token_days: Some(times.app_token_days),
@@ -188,6 +190,7 @@ pub(crate) async fn compliance_fix(State(app): St, h: HeaderMap, m: Method, Conn
         "password_min_raise" => setting_fix(&app, &[("auth.password_min_length", "12")]).await,
         "ha_control_off" => setting_fix(&app, &[("ha.allow_control", "0")]).await,
         "terminal_off" => setting_fix(&app, &[("terminal.enabled", "0")]).await,
+        "admin_page_off" => super::admin_page::turn_off(&app).map(|_| json!({})).map_err(ApiErr::from),
         "console_off" => setting_fix(&app, &[("console.enabled", "0")]).await,
         "media_off" => {
             // Eject first (best effort), then rebuild the USB device without the drive.

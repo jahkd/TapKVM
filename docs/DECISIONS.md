@@ -2925,3 +2925,15 @@ A page that was opened at home does not work through the tunnel: it was opened w
 | An exported settings file | an error; **skip the old settings and name them** | `config_schema::RETIRED` | A file from 1.2.0 must still import |
 
 RTSP stays: Home Assistant and video players use it. Tests: `what_remote_desktop_and_vnc_stored_is_removed`, `an_older_export_imports_without_the_retired_settings`.
+
+## D187 — Remote access in the Security checks, and one TLS setup
+
+**Decided (2026-12-23). Selected by: user** (the scanner must know the new functions) **and agent** (how).
+
+| Question | Options | Chosen | Why |
+|---|---|---|---|
+| What the Security checks say about remote access | nothing; a warning while it is on; **a failure only without authenticators** | *Remote access needs an authenticator*, with a *Fix* that turns off the admin page over the internet | A warning that never goes away is ignored. A password alone from the internet is the real risk |
+| The `ring` library, which rustls 0.23.48 marks as deprecated | aws-lc-rs; the old rustls; **ring** | ring, in one place (`tapkvm-reach`, `tls.rs`) | aws-lc-rs needs cmake for each target, and its ARMv6 support is weak. The new rustls has fixes. ring has no post-quantum key exchange: look at this again when it has one |
+| The key exchange | the new default of rustls (P-384 first); **X25519 first** | X25519, then P-256. The box does not offer P-384 | On an emulated ARMv6, P-384 takes 7.3 ms and X25519 0.5 ms. All browsers and apps have X25519 |
+
+Tests: `compliance.rs` (`the_admin_page_over_the_internet_needs_authenticators`), `tls_server.rs` (`the_key_exchange_is_the_fast_one`).

@@ -43,8 +43,8 @@ An administrator can open the full admin page of the box away from home, from a 
 **Turn it on.** This is off by default, and it is for the whole box. Remote access must be on. Only an account with the right to manage security can change it:
 
 - On the admin page: Settings → Network → *Remote access* → *Admin page over the internet*.
-- On Android: *Settings* → *Admin page over the internet* under the name of the box.
-- On Windows, macOS and Linux: connect to the box, then Help → *Admin page over the internet…*
+- On Android: open the settings of the app. The switch is under the name of the box.
+- On Windows, macOS and Linux: connect to the box. The switch is in the *Help* menu.
 
 The box asks for the authenticator code of the account, or for the password if the account has no authenticator.
 

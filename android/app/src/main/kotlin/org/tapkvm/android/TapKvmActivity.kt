@@ -2,26 +2,26 @@ package org.tapkvm.android
 
 import android.Manifest
 import android.content.Intent
-import android.content.res.Configuration
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.database.ContentObserver
 import android.graphics.drawable.ColorDrawable
 import android.net.Uri
-import java.io.File
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Bundle
-import android.provider.Settings
-import android.util.Log
-import androidx.activity.result.contract.ActivityResultContracts
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.Settings
+import android.util.Log
+import android.webkit.WebView
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -37,6 +37,7 @@ import androidx.core.content.IntentCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import java.io.File
 import java.util.concurrent.Executors
 import kotlinx.coroutines.delay
 
@@ -61,7 +62,7 @@ class TapKvmActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         Engine.start(filesDir.absolutePath, KeystoreSealer)
         prefs = SharedPrefs(getSharedPreferences("tapkvm", MODE_PRIVATE))
-        model = AppModel(Engine, background, prefs)
+        model = AppModel(Engine, background, prefs) { majorOf(WebView.getCurrentWebViewPackage()?.versionName) }
         model.askLocalNetwork = ::askLocalNetwork
         // The app's own update (D171): the APK goes to the cache, then to Android's installer.
         model.updateDir = File(cacheDir, "updates").absolutePath

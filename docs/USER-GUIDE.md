@@ -962,7 +962,9 @@ The **Security checks** tab shows the items that an auditor would ask about:
 - authenticators, SSH, sudo, certificates, the audit trail, alerts, the clock
 - updates and backups (including whether the last scheduled backup worked)
 - the optional ways in: the web terminal, unencrypted links
-  such as MQTT and log forwarding. The web terminal shows as failed while it
+  such as MQTT and log forwarding, and remote access. Remote access shows as
+  failed while the admin page opens over the internet for an account without
+  an authenticator. The web terminal shows as failed while it
   runs as root or as an account with passwordless sudo.
 - how long sign-ins last, and how many accounts can change security
 - default passwords, services that still run replaced libraries,

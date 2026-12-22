@@ -70,7 +70,8 @@ Pi Zero W box:
   button and the switch *Admin page over the internet* for each box. Away from
   home, the box asks for the authenticator code or the password. Android asks
   where to save a file that you download from the page. The app shows only the
-  page of the box there, and keeps nothing of it.
+  page of the box there, and keeps nothing of it. The page needs Android
+  System WebView 111 or newer, which Google Play updates.
 - **Over the internet (D159):** pairing takes the tunnel hostname of the box
   from its `/api/info`. If the box does not answer on its own address, the
   stream uses its tunnel. The stream checks the tunnel first: the pinned

@@ -73,6 +73,10 @@ pub struct Facts {
     /// This system's OS profile (distros/): id, supported, what is missing.
     /// `None` in tests that don't concern it.
     pub os: Option<(String, bool, String)>,
+    /// Remote access through the tunnel is on (D159).
+    pub remote_access: bool,
+    /// The admin page opens over the internet too (D185).
+    pub remote_page: bool,
     /// The log is forwarded to a syslog server: UDP, not encrypted.
     pub syslog_remote: bool,
     /// Another firewall manager (firewalld, ufw) and the TapKVM ports it blocks (G10).
@@ -97,8 +101,7 @@ pub struct Facts {
     /// or hold a permission that is as good as root on the device (system,
     /// terminal, file writing, SSH keys).
     pub security_admins: Vec<String>,
-    /// Enabled accounts that may control the source (keyboard/mouse, Remote
-    /// Desktop) but can't open the admin page, without an authenticator.
+    /// Enabled accounts that may control the source (keyboard/mouse) but can't open the admin page, without an authenticator.
     pub control_no_mfa: Vec<String>,
     /// Remote control is on.
     pub control_on: bool,
@@ -915,6 +918,28 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
         .fix("terminal_off")
         .link("system"),
     );
+    // D187: what can be reached from the internet, and with what proof.
+    let open_page = f.remote_access && f.remote_page;
+    v.push(
+        c(
+            "remote_access",
+            "Remote access needs an authenticator",
+            "CC6.1, CC6.6",
+            if open_page && !no_mfa.is_empty() { Fail } else { Pass },
+            if !f.remote_access {
+                "off: nothing on this device is open to the internet through Cloudflare".to_string()
+            } else if !open_page {
+                "on for the apps only: the admin page stays on the local network".to_string()
+            } else if no_mfa.is_empty() {
+                "on, with the admin page: everyone who can open it has an authenticator".to_string()
+            } else {
+                format!("the admin page opens over the internet with a password alone for: {}", no_mfa.join(", "))
+            },
+            "Each of these people sets up an authenticator under Settings → Security. Or Fix turns the admin page over the internet off. The apps keep their remote access.",
+        )
+        .fix("admin_page_off")
+        .link("settings"),
+    );
     // G26: MQTT has no encryption here, so anyone on the network path could send commands.
     if let Some((id, supported, missing)) = &f.os {
         // External audit PORT-6: on an OS without what TapKVM needs (systemd,
@@ -1115,6 +1140,7 @@ pub const FIXES: &[&str] = &[
     "media_off",
     "console_off",
     "terminal_off",
+    "admin_page_off",
     "session_defaults",
     "first_run_file_remove",
     "sudo_nopasswd_off",
@@ -1453,6 +1479,27 @@ mod fix_button_tests {
 
     fn by(v: &[Check], id: &str) -> Check {
         v.iter().find(|c| c.id == id).unwrap_or_else(|| panic!("no check {id}")).clone()
+    }
+
+    /// D187: open to the internet with a password alone is a failure; nothing else about it is.
+    #[test]
+    fn the_admin_page_over_the_internet_needs_authenticators() {
+        let run = |access: bool, page: bool, totp: bool| {
+            let f = Facts {
+                remote_access: access,
+                remote_page: page,
+                web_users: vec![("ann".into(), true, true), ("bob".into(), true, totp), ("cam".into(), false, false)],
+                ..Default::default()
+            };
+            by(&evaluate(&f), "remote_access")
+        };
+        let bad = run(true, true, false);
+        assert_eq!((bad.status, bad.fix), (Status::Fail, Some("admin_page_off")));
+        assert!(bad.detail.contains("bob") && !bad.detail.contains("ann") && !bad.detail.contains("cam"), "{}", bad.detail);
+        for (access, page, totp) in [(true, true, true), (true, false, false), (false, true, false), (false, false, false)] {
+            let c = run(access, page, totp);
+            assert_eq!((c.status, c.fix), (Status::Pass, None), "{access} {page} {totp}: {}", c.detail);
+        }
     }
 
     /// Every fix a check offers is one the API accepts, and the other way round.

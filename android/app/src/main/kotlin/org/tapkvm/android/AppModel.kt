@@ -104,7 +104,13 @@ const val DEVICE_NAME = "Android (TapKVM)"
  * The app's state and what each tap does. No Android views here: the screens
  * (Screens.kt) draw this, and the JVM tests drive it with a fake engine.
  */
-class AppModel(private val engine: EngineApi, private val runner: Runner, private val prefs: Prefs) {
+class AppModel(
+    private val engine: EngineApi,
+    private val runner: Runner,
+    private val prefs: Prefs,
+    /** The version of Android System WebView now; 0 without one. */
+    private val webView: () -> Int = { WEB_VIEW_MIN },
+) {
     var screen: Screen by mutableStateOf(Screen.Boxes)
         private set
     var sheet: Sheet? by mutableStateOf(null)
@@ -615,7 +621,9 @@ class AppModel(private val engine: EngineApi, private val runner: Runner, privat
     private fun loadPage(address: String) =
         runner.run({ runCatching { Json.pageStatus(engine.adminPage(address)).getOrThrow() } }) { pages = pages + (address to it) }
 
-    fun openPage(b: SavedBox) = askPage(b.address, b.name, PageAsk.Open, "", "")
+    fun openPage(b: SavedBox) {
+        if (webView() < WEB_VIEW_MIN) note = OLD_WEB_VIEW else askPage(b.address, b.name, PageAsk.Open, "", "")
+    }
 
     /** The switch: the admin page over the internet. The box asks for the code or the password. */
     fun setPageRemote(b: SavedBox, on: Boolean) = askPage(b.address, b.name, if (on) PageAsk.TurnOn else PageAsk.TurnOff, "", "")

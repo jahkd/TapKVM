@@ -45,6 +45,13 @@ import java.net.URI
 import java.net.URL
 import kotlin.concurrent.thread
 
+/** The oldest Android System WebView that draws the page: its colours and layers came with Chrome 111. */
+const val WEB_VIEW_MIN = 111
+const val OLD_WEB_VIEW = "Android System WebView is too old for the admin page. Update it in Google Play, then try again."
+
+/** The first number of a version such as "124.0.6367.219"; 0 for none. */
+fun majorOf(version: String?): Int = version?.substringBefore('.')?.trim()?.toIntOrNull() ?: 0
+
 /** Whether [url] is of the page that [link] opened: the same port of this phone, nothing else. */
 fun isOfPage(url: String, link: String): Boolean {
     fun origin(s: String) = runCatching { URI(s) }.getOrNull()?.takeIf { it.rawUserInfo == null }?.let { Triple(it.scheme, it.host, it.port) }

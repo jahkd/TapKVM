@@ -43,6 +43,19 @@ class AdminPageTest {
         assertEquals(listOf("adminPageOpen $BOX", "adminPageOpen $BOX code 111111", "adminPageOpen $BOX code 123456"), asked())
     }
 
+    /** An old web view shows the page without colours and with the menu over it: say what to do instead. */
+    @Test
+    fun anOldWebViewGetsAMessageNotABrokenPage() {
+        for ((version, opens) in listOf("101.0.4951.61" to false, "110.0.1" to false, null to false, "111.0.5563.58" to true, "143.0.7000.1" to true)) {
+            val m = AppModel(e, AtOnce, MapPrefs()) { majorOf(version) }.apply { poll() }
+            e.pageReplies.clear()
+            e.pageReplies += LINK
+            m.openPage(m.boxes[0])
+            assertEquals("$version", opens, m.screen is Screen.AdminPage)
+            assertEquals("$version", if (opens) null else OLD_WEB_VIEW, m.note)
+        }
+    }
+
     @Test
     fun aClosedSheetOpensNoPage() {
         val later = Later()

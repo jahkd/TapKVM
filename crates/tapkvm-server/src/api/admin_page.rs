@@ -94,6 +94,13 @@ pub(crate) async fn admin_page_open(State(app): St, h: HeaderMap, m: Method, Con
     Ok(Json(json!({ "session": session, "ttl": ttl })))
 }
 
+/// Off, and every page that is open through the tunnel ends (also the scanner's Fix, D187).
+pub(crate) fn turn_off(app: &App) -> anyhow::Result<()> {
+    app.db.set_setting(KEY_ADMIN_PAGE, "0")?;
+    app.sessions.end_remote_pages();
+    Ok(())
+}
+
 /// The switch. Off ends every page that is open through the tunnel.
 pub(crate) async fn admin_page_set(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<RemoteSet>) -> R {
     let (s, _) = caller(&app, &h, &m)?;
@@ -118,9 +125,10 @@ pub(crate) async fn admin_page_set(State(app): St, h: HeaderMap, m: Method, Conn
     if b.on && !crate::tunnel::enabled(&app) {
         return Err(ApiErr::bad("turn on remote access through Cloudflare first (Settings → Network)"));
     }
-    app.db.set_setting(KEY_ADMIN_PAGE, if b.on { "1" } else { "0" })?;
-    if !b.on {
-        app.sessions.end_remote_pages();
+    if b.on {
+        app.db.set_setting(KEY_ADMIN_PAGE, "1")?;
+    } else {
+        turn_off(&app)?;
     }
     audit(&app, &s.username, &ip, action, "", "ok");
     Ok(Json(json!({ "remote": b.on })))

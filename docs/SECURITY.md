@@ -360,6 +360,8 @@ Rule text is built only from typed or filtered values and reaches the tool on st
 
 **Installer and the distribution's firewall (D134):** this applies when firewalld or ufw runs. The installer then opens only the port of the admin page (and the plain-HTTP redirect, and mDNS). Everything else stays with the *Fix* of the Security checks page (G10). Install choices are kept in `/etc/tapkvm/install.env`, which is read as data and never executed. Boards get the hardware watchdog (availability).
 
+**Remote access (D187):** the check fails while *Admin page over the internet* is on and an account with admin-page access has no authenticator. Its *Fix* turns that switch off and ends the open pages. The apps keep their remote access.
+
 The default-password check knows the images of every board with a profile (DietPi, FriendlyElec, BeagleBoard, Pine64, StarFive, Milk-V, NVIDIA). Updates are refused on package-managed installs, must match the CPU exactly, run one at a time, and a failed GitHub release is never retried automatically. Reading the GPIO lines for the wiring form and the LED test needs the security permission. Saving the wiring stays elevated and audited.
 
 Every check is mapped to SOC 2 Trust Services Criteria and says what was found and what to do. The list is `compliance.rs`. Which lines appear depends on what the device has and what is switched on. The checks are:

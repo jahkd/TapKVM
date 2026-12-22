@@ -140,6 +140,7 @@ async fn security_checks_facts_and_fixes() {
         ("ha_control_off", "ha.allow_control", "0"),
         ("terminal_off", "terminal.enabled", "0"),
         ("console_off", "console.enabled", "0"),
+        ("admin_page_off", "tunnel.admin_page", "0"),
         ("password_min_raise", "auth.password_min_length", "12"),
         ("media_off", "kvm.media", "0"),
         // Last: from now on this admin (no authenticator) must set one up first.

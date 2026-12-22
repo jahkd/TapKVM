@@ -27,6 +27,7 @@ Passwords use Argon2id, a minimum length and a list of refused passwords. Rate l
   - `mfa_control`: Authenticator for everyone who can control the source
   - `mfa_required`: Authenticator required for accounts that can make serious changes
   - `password_length`: Passwords of 12 characters or more
+  - `remote_access`: Remote access needs an authenticator
   - `serial_console`: Serial console is off
   - `session_limits`: Sign-ins end in reasonable time
   - `ssh_password`: SSH accepts keys only (no passwords)
@@ -77,6 +78,7 @@ A firewall change needs a confirmation, or the firewall rolls it back. Every opt
 - **Security checks:**
   - `firewall_other`: Other firewall lets TapKVM's ports in
   - `ha_control`: Home Assistant controls TapKVM only over a safe path
+  - `remote_access`: Remote access needs an authenticator
   - `rtsp_public`: Home Assistant camera only on the home network
   - `serial_console`: Serial console is off
 - **Audit events:**

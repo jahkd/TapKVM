@@ -1003,6 +1003,7 @@ async function loadCompliance() {
   })));
 }
 const FIX_CONFIRM = {
+  admin_page_off: ["Turn the admin page over the internet off?", "Pages that are open over the internet close, also this one if you are away from home. The apps keep their remote access."],
   sudo_nopasswd_off: ["Turn passwordless sudo off?", "sudo will ask for the account's password. Scripts that use sudo -n as these accounts (deploy scripts, for example) stop working until you turn it back on per account. Accounts without a password are left as they are."],
   default_passwords_lock: ["Lock password sign-in?", "Accounts with a default or empty password can no longer sign in with it. Their SSH keys keep working. Accounts whose password is their only way in, or what their sudo asks for, are left as they are."],
   hotspot_password_new: ["Set a new hotspot password?", "A random password replaces the current one and is shown once. Devices that join the setup hotspot need the new one."],
