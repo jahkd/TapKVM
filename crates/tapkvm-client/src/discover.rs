@@ -55,7 +55,14 @@ pub fn unsaved<'a>(found: &[Found], saved: impl Iterator<Item = Known<'a>> + Clo
 fn add(out: &mut Vec<Found>, f: Found) {
     let same = |o: &&mut Found| o.address == f.address || (!f.fingerprint.is_empty() && o.fingerprint == f.fingerprint);
     match out.iter_mut().find(same) {
-        Some(o) => o.ips.extend(f.ips.iter().filter(|i| !o.ips.contains(i)).copied().collect::<Vec<_>>()),
+        Some(o) => {
+            // The answer over IPv6 can come first, with an address that no one can use without its
+            // network: the IPv4 address takes its place.
+            if o.address.starts_with('[') && !f.address.starts_with('[') {
+                o.address = f.address.clone();
+            }
+            o.ips.extend(f.ips.iter().filter(|i| !o.ips.contains(i)).copied().collect::<Vec<_>>());
+        }
         None => out.push(f),
     }
 }
@@ -153,5 +160,15 @@ mod tests {
         add(&mut out, found("older", &["192.168.1.41"], ""));
         assert_eq!(out.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["rack", "old", "older"]);
         assert_eq!(out[0].ips.len(), 2);
+    }
+
+    #[test]
+    fn the_ipv4_address_counts_whatever_answer_comes_first() {
+        let v6 = Found { address: "[fe80::1]:443".into(), ..found("rack", &["fe80::1"], "abcd") };
+        for order in [[v6.clone(), found("rack", &["192.168.1.20"], "abcd")], [found("rack", &["192.168.1.20"], "abcd"), v6]] {
+            let mut out = vec![];
+            order.into_iter().for_each(|f| add(&mut out, f));
+            assert_eq!((out.len(), out[0].address.as_str(), out[0].ips.len()), (1, "192.168.1.20:443", 2));
+        }
     }
 }

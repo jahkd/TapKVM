@@ -72,10 +72,27 @@ pub(super) fn style(s: &mut egui::Style, dark: bool) {
     .into();
 }
 
-/// The one main action of a screen or a dialog.
-pub(super) fn primary<'a>(ui: &egui::Ui, text: impl Into<String>) -> egui::Button<'a> {
-    let p = palette(ui);
-    egui::Button::new(RichText::new(text).color(p.on_accent).strong()).fill(p.accent).stroke(Stroke::NONE)
+/// The one main action of a screen or a dialog. It shows the pointer, the press and the keyboard
+/// focus as the other buttons do (egui draws a button with the focus as `active`).
+pub(super) fn primary(text: impl Into<String>) -> impl egui::Widget {
+    let text = text.into();
+    move |ui: &mut egui::Ui| {
+        let p = palette(ui);
+        ui.scope(|ui| {
+            let w = &mut ui.visuals_mut().widgets;
+            for (v, line) in [
+                (&mut w.inactive, Stroke::new(1.0, p.accent)),
+                (&mut w.hovered, Stroke::new(1.0, p.on_surface)),
+                (&mut w.active, Stroke::new(2.0, p.on_surface)),
+            ] {
+                v.weak_bg_fill = p.accent;
+                v.bg_stroke = line;
+                v.fg_stroke.color = p.on_accent;
+            }
+            ui.button(RichText::new(text))
+        })
+        .inner
+    }
 }
 
 /// A card: a group of things that belong together, as wide as its place.
@@ -167,5 +184,33 @@ mod tests {
             assert!(r.left() >= 0.0 && r.right() <= w && r.width() <= PAGE + 8.0, "{w}: {r:?}");
             assert!((r.left() - (w - r.right())).abs() < 12.0, "in the middle of {w}: {r:?}");
         }
+    }
+
+    /// The keyboard focus on a main button is in view: Enter or Space would press it.
+    #[test]
+    fn a_main_button_shows_the_focus() {
+        let ctx = egui::Context::default();
+        for theme in [egui::Theme::Dark, egui::Theme::Light] {
+            ctx.style_mut_of(theme, |s| style(s, theme == egui::Theme::Dark));
+        }
+        let mut lines = vec![];
+        for focus in [false, true, true] {
+            let mut out = ctx.run_ui(egui::RawInput { focused: true, ..Default::default() }, |ui| {
+                let r = ui.add(primary("Accept"));
+                if focus {
+                    r.request_focus();
+                }
+            });
+            out.textures_delta.clear();
+            fn width(s: &egui::Shape) -> f32 {
+                match s {
+                    egui::Shape::Rect(r) => r.stroke.width,
+                    egui::Shape::Vec(v) => v.iter().map(width).fold(0.0, f32::max),
+                    _ => 0.0,
+                }
+            }
+            lines.push(out.shapes.iter().map(|s| width(&s.shape)).fold(0.0, f32::max));
+        }
+        assert!(lines[2] > lines[0], "{lines:?}");
     }
 }

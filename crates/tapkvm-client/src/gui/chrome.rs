@@ -640,6 +640,8 @@ impl TapKvmApp {
         } else {
             format!("Disconnect and go back to the list ({})", keys(&Action::Disconnect))
         };
+        // Many buttons in one row: a little narrower than in the rest of the window.
+        ui.spacing_mut().button_padding.x = 8.0;
         ui.horizontal(|ui| {
             if ui.button("⏴ Servers").on_hover_text(servers_tip).clicked() {
                 act = Some(Action::Disconnect);
@@ -669,7 +671,7 @@ impl TapKvmApp {
                     None => "🖱 Take control".into(),
                 };
                 if ui
-                    .add_enabled(k.available, look::primary(ui, label))
+                    .add_enabled(k.available, look::primary(label))
                     .on_hover_text(format!("Use this window as the source's keyboard and mouse ({})", keys(&Action::TakeControl)))
                     .clicked()
                 {
@@ -709,16 +711,21 @@ impl TapKvmApp {
                 } else if ui.button("Full screen").on_hover_text("F, or double-click the picture").clicked() {
                     act = Some(Action::Fullscreen);
                 }
+                // A small window, or large text: the slider gives its place to the buttons.
+                // The + and − keys and the Sound menu change the volume.
+                let slider = ui.available_width() > 230.0;
                 // D134: no sound from the box: the controls show muted, unusable
                 // (the saved volume and mute stay as they are for when it returns).
                 if self.box_silent() {
                     let why = "The box sends no sound: HDMI sound is off on it, or not connected";
                     let mut zero = 0u32;
-                    ui.add_enabled(false, egui::Slider::new(&mut zero, 0..=100).suffix("%")).on_disabled_hover_text(why);
+                    if slider {
+                        ui.add_enabled(false, egui::Slider::new(&mut zero, 0..=100).suffix("%")).on_disabled_hover_text(why);
+                    }
                     ui.add_enabled(false, egui::Button::new("🔇")).on_disabled_hover_text(why);
                 } else {
                     let mut pct = (self.audio_ctl.volume() * 100.0).round() as u32;
-                    if ui.add(egui::Slider::new(&mut pct, 0..=100).suffix("%")).on_hover_text("Volume (+ / −)").changed() {
+                    if slider && ui.add(egui::Slider::new(&mut pct, 0..=100).suffix("%")).on_hover_text("Volume (+ / −)").changed() {
                         self.set_volume(pct as f32 / 100.0);
                     }
                     let muted = self.audio_ctl.muted();
@@ -871,7 +878,7 @@ impl TapKvmApp {
                             if ui.button("Settings…").clicked() {
                                 self.open_server_settings(&s.address);
                             }
-                            if ui.add(look::primary(ui, "Connect")).clicked() {
+                            if ui.add(look::primary("Connect")).clicked() {
                                 self.start_player(s.clone(), ctx);
                             }
                         });

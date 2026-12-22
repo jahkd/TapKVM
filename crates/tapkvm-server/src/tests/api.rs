@@ -708,7 +708,9 @@ async fn the_box_gets_the_newest_client_release_for_its_clients() {
     std::fs::write(d.join("VERSION"), "9.3.0\n").unwrap();
     assert!(!crate::viewer_builds::is_fetching("linux-armv7-compat"));
     assert_eq!(v.get(&ask(own)).await.json["version"], "9.3.0");
-    assert!(crate::viewer_builds::is_fetching("linux-armv7-compat"), "the newest one is fetched meanwhile");
+    assert!(!crate::viewer_builds::is_fetching("linux-armv7-compat"), "the offered build must not change before its download");
+    assert_eq!(v.get("/api/client/download/linux-armv7-compat").await.body, b"older"[..]);
+    assert!(crate::viewer_builds::is_fetching("linux-armv7-compat"), "the newest one comes for the next check");
     std::fs::remove_dir_all(&d).unwrap();
     assert_eq!(v.get(&ask(own)).await.json["fetching"], true, "a client of the box's own version");
     let _ = std::fs::remove_dir_all(&dir);
@@ -744,6 +746,14 @@ async fn viewer_updates_leave_an_audit_trail() {
     assert_eq!(rows("update.viewer_version")[0], ("viewer".into(), "linux-x86_64: 9.9.9".into(), "updated from 0.1.0".into()));
     // The box's own fetch from the release, when it ends.
     crate::viewer_builds::finished(&app, "linux-aarch64", &Ok("1.0.15".into()));
+    for ms in [30_001, 30_007] {
+        crate::viewer_builds::finished(
+            &app,
+            "linux-x86_64",
+            &Err(anyhow::anyhow!("curl: (28) Connection timed out after {ms} milliseconds")),
+        );
+    }
+    assert_eq!(rows("update.viewer_fetch").iter().filter(|r| r.2.contains("timed out")).count(), 1, "one failure, one entry");
     crate::viewer_builds::finished(&app, "windows-x86_64", &Err(anyhow::anyhow!("signature does not match")));
     // The same failure an hour later is not written again.
     crate::viewer_builds::finished(&app, "windows-x86_64", &Err(anyhow::anyhow!("signature does not match")));
@@ -751,6 +761,7 @@ async fn viewer_updates_leave_an_audit_trail() {
         rows("update.viewer_fetch"),
         [
             ("system".into(), "windows-x86_64".into(), "failed: signature does not match".into()),
+            ("system".into(), "linux-x86_64".into(), "failed: curl: (28) Connection timed out after 30001 milliseconds".into()),
             ("system".into(), "1.0.15 (linux-aarch64)".into(), "ok".into()),
         ]
     );

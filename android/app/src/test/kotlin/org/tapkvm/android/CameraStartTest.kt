@@ -49,6 +49,17 @@ class CameraStartTest {
         assertNotNull("later trouble gets its own tries", r.next())
     }
 
+    /** A picture without a code says so, also when the camera is refused: it is the only way left then. */
+    @Test
+    fun aPictureWithoutACodeSaysSo() {
+        val none = "No pairing code in that picture."
+        assertEquals(none, scannerLine(allowed = false, problem = null, picture = none))
+        assertEquals(none, scannerLine(allowed = true, problem = null, picture = none))
+        assertEquals("Point the camera at the code.", scannerLine(allowed = true, problem = null, picture = null))
+        assertNull(scannerLine(allowed = true, problem = "Another app uses the camera.", picture = null))
+        assertNull(scannerLine(allowed = false, problem = null, picture = null))
+    }
+
     /** The refusal never shows while the camera is allowed. */
     @Test
     fun theTextFollowsThePermission() {

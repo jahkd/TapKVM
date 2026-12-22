@@ -147,7 +147,7 @@ Pi Zero W box:
     confirm while the app is in the background, a notification opens the
     question.
 - **Any screen size:** the list is one column on a phone held upright. It
-  becomes a grid on wider windows (cards at least 320 dp wide). In landscape,
+  becomes a grid on wider windows (cards at least 270 dp wide). In landscape,
   the top bar of the viewer floats over the picture. The viewer is always landscape, also
   with the rotation lock on (D169). The list and Settings turn with the phone.
 - **Diagnostics:** Settings, *Diagnostics* shows what runs on the phone, for
@@ -165,7 +165,7 @@ These items do not work yet:
 empty list. The dev build (`--variant dev`: the `samples` feature,
 `org.tapkvm.android.dev`, "TapKVM dev") adds sample boxes to try the screens.
 The sample boxes have no stream. The dev build installs beside the app.
-Releases publish both.
+Releases publish only the app. Build the dev build yourself (D181).
 
 ## Build
 

@@ -1782,7 +1782,7 @@ impl TapKvmApp {
         let mut next = Screen::Trust { address: address.clone(), info: info.clone() };
         ui.add_space(6.0);
         ui.horizontal(|ui| {
-            if ui.add(look::primary(ui, "Accept")).clicked() {
+            if ui.add(look::primary("Accept")).clicked() {
                 next = Screen::Login { address: address.clone(), info: info.clone(), fingerprint: info.fingerprint.clone() };
             }
             if ui.button("Reject").clicked() {
@@ -1804,14 +1804,13 @@ impl TapKvmApp {
     ) {
         ui.label(egui::RichText::new("⚠ The server's certificate has changed").heading().color(ui.visuals().error_fg_color));
         ui.label(format!("Server \"{}\" at {}", server.name, server.address));
-        egui::Grid::new("certchg").num_columns(2).show(ui, |ui| {
-            ui.label("Accepted before:");
-            ui.monospace(tls::pretty(&server.fingerprint));
-            ui.end_row();
-            ui.label("Presented now:");
-            ui.monospace(tls::pretty(&presented));
-            ui.end_row();
-        });
+        // Each on lines of its own, which wrap: all of it must be in view to compare it.
+        for (what, fingerprint) in [("Accepted before:", &server.fingerprint), ("Presented now:", &presented)] {
+            ui.add_space(4.0);
+            ui.label(what);
+            ui.monospace(tls::pretty(fingerprint));
+        }
+        ui.add_space(4.0);
         ui.weak("This is expected after the server was reinstalled, restored with a new certificate, or when the admin installed their own certificate. Otherwise someone may be intercepting the connection. Accept only if the new fingerprint matches the server's dashboard.");
         let mut next = Screen::CertChanged { server: server.clone(), presented: presented.clone(), sign_in: sign_in.clone() };
         ui.add_space(6.0);
@@ -1876,7 +1875,7 @@ impl TapKvmApp {
         });
         let mut next = Screen::Login { address: address.clone(), info: info.clone(), fingerprint: fingerprint.clone() };
         ui.horizontal(|ui| {
-            let clicked = ui.add_enabled(!self.busy, look::primary(ui, "Sign in")).clicked();
+            let clicked = ui.add_enabled(!self.busy, look::primary("Sign in")).clicked();
             if clicked || (enter && !self.busy) {
                 self.sign_in(address.clone(), info.clone(), fingerprint.clone(), ctx);
             }

@@ -72,7 +72,7 @@ spacing:
   lg: 16px
   xl: 24px
   touch: 48px
-  card-min-width: 320px
+  card-min-width: 270px
   readable-width: 640px
 motion:
   state-change:
@@ -165,7 +165,7 @@ The Material 3 type scale with the system font (Roboto on most phones), so nothi
 ## Layout
 
 - **The list:** a large title ("TapKVM") that collapses into a small top bar when the list scrolls. The top bar has *Scan pairing code* and *Settings*. Under it are two groups, *Your boxes* and *On this network*.
-- **Cards in a grid:** one column on a phone held upright. On wider windows the list becomes a grid, with cards at least 320 dp wide (`spacing.card-min-width`). The margin is 16 dp, and cards have 12 dp between them.
+- **Cards in a grid:** one column on a phone held upright. On wider windows the list becomes a grid, with cards at least 270 dp wide (`spacing.card-min-width`). The margin is 16 dp, and cards have 12 dp between them.
 - **The empty list** shows an icon, *No boxes yet*, a short text, and two buttons: *Scan code* and *Type address*.
 - **Settings** is a screen of its own with a back arrow. It holds *Appearance* (Auto, Light, Dark), *Updates* (the switch *Install updates automatically*, the button *Check for updates* and one line for the state), *About* (the version) and *Diagnostics*. On wide windows the content stays in the middle, at most 640 dp wide (`spacing.readable-width`).
 - **The viewer upright:** a top bar, the picture, the control dock under it, then the keyboard bar when it is open.

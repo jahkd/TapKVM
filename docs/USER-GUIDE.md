@@ -110,7 +110,8 @@ you look at it again.
 - The box keeps items for 30 days (at most 200). The audit trail keeps its own, longer record.
 
 Top right: *Elevate* or *Lock* (*Lock* shows only while elevated, see below),
-*Password*, *Sign out*. On a phone, *Password* and *Sign out* are in the menu.
+*Password*, *Sign out*. On a phone, a tablet held upright or in a
+window narrower than 1024 px, *Change password* and *Sign out* are in the menu.
 
 If the box does not answer for more than 10 seconds, a line at the top says
 so. After an update, the page loads again by itself.

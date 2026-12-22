@@ -71,6 +71,8 @@ import kotlin.concurrent.thread
 fun ScannerSheet(m: AppModel) {
     val ctx = LocalContext.current
     var problem by remember { mutableStateOf<String?>(null) }
+    // What the last chosen picture gave: apart from the camera, which has its own problems.
+    var picture by remember { mutableStateOf<String?>(null) }
     var refused by remember { mutableStateOf(false) }
     fun granted() = ctx.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
     var allowed by remember { mutableStateOf(granted()) }
@@ -80,7 +82,7 @@ fun ScannerSheet(m: AppModel) {
         refused = !allowed
     }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) readPicture(ctx, uri) { code -> if (code != null) m.code(code) else problem = "No pairing code in that picture." }
+        if (uri != null) readPicture(ctx, uri) { code -> if (code != null) m.code(code) else picture = "No pairing code in that picture." }
     }
     LaunchedEffect(Unit) { if (!allowed) ask.launch(Manifest.permission.CAMERA) }
     // Back from Android's settings: the camera may be allowed now.
@@ -108,9 +110,12 @@ fun ScannerSheet(m: AppModel) {
             cameraText(allowed, refused, problem)?.let { Text(it, color = OnPicture, modifier = Modifier.padding(16.dp)) }
         }
     }
-    if (allowed && problem == null) Small("Point the camera at the code.")
+    scannerLine(allowed, problem, picture)?.let { Small(it, error = picture != null) }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        FilledTonalButton(onClick = { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) { Text("Choose a picture") }
+        FilledTonalButton(onClick = {
+            picture = null
+            pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+        }) { Text("Choose a picture") }
         if (!allowed && refused) {
             OutlinedButton(onClick = {
                 ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", ctx.packageName, null)))

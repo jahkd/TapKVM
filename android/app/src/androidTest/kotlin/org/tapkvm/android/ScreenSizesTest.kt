@@ -16,6 +16,7 @@ import androidx.compose.ui.test.ForcedSize
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
@@ -53,7 +54,7 @@ class ScreenSizesTest {
 
     private val e = FakeEngine().apply {
         boxes = """[{"name":"rack","address":"192.0.2.5:443","signedIn":true,"tunnel":true,"status":"online"},""" +
-            """{"name":"a box with a long name in the server room","address":"192.0.2.6:443","signedIn":false,"tunnel":false,"status":"offline"}]"""
+            """{"name":"a box with a long name in the server room","address":"192.0.2.6:443","signedIn":false,"tunnel":true,"status":"offline"}]"""
         nearby = """[{"name":"another box with a long name","address":"192.0.2.77:443"}]"""
     }
     private val m = AppModel(e, AtOnce, MapPrefs())
@@ -130,7 +131,10 @@ class ScreenSizesTest {
     private fun listFaults(d: Device): List<String> {
         fun at(tag: String) = rule.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
         val first = at("menu-rack")
+        val density = rule.onRoot().fetchSemanticsNode().size.width / d.w.toFloat()
         return buildList {
+            val icons = rule.onAllNodesWithContentDescription("Internet access", useUnmergedTree = true).fetchSemanticsNodes()
+            if (icons.size != 2 || icons.any { it.boundsInRoot.width < 12 * density }) add("list on ${d.name}: the internet icon has no room")
             if (first.overlaps(at("add-box"))) add("list on ${d.name}: 'Add box' covers the menu of the first box")
             if (d.h < 480 && first.top > rule.onRoot().fetchSemanticsNode().size.height / 2f) add("list on ${d.name}: the first box is in the lower half")
             if (d.w >= 600 && at("box-rack").top != at("box-a box with a long name in the server room").top) add("list on ${d.name}: one box in a row")

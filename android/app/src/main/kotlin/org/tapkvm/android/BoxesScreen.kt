@@ -240,7 +240,8 @@ private fun StatusLine(b: SavedBox) {
             add(label)
             if (!b.signedIn) add("Not signed in")
         }.joinToString(" · ")
-        Text(more, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        // The icon keeps its place: a long text wraps beside it.
+        Text(more, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f, fill = false))
         if (b.tunnel) Icon(Icons.Outlined.Public, "Internet access", Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

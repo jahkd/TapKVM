@@ -48,6 +48,10 @@ const val CAMERA_ASKED = "Allow the camera to scan the code, or choose a picture
 const val CAMERA_REFUSED =
     "Camera access is off for TapKVM. Allow it in Android's settings (Apps, TapKVM, Permissions), or choose a picture of the code."
 
+/** The line under the camera's place: what a chosen picture gave counts first, with or without the camera. */
+fun scannerLine(allowed: Boolean, problem: String?, picture: String?): String? =
+    picture ?: if (allowed && problem == null) "Point the camera at the code." else null
+
 /** The text over the camera's place, or null for the camera's own picture. */
 fun cameraText(allowed: Boolean, refused: Boolean, problem: String?): String? = when {
     allowed -> problem

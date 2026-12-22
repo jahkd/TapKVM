@@ -80,12 +80,18 @@ fn buttons(ui: &mut egui::Ui, ok: &str, cancel: Option<&str>) -> (bool, bool) {
     ui.add_space(10.0);
     let (mut yes, mut no) = (false, false);
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        yes = ui.add(super::look::primary(ui, ok)).clicked();
+        yes = ui.add(super::look::primary(ok)).clicked();
         if let Some(c) = cancel {
             no = ui.button(c).clicked();
         }
     });
     (yes, no)
+}
+
+/// The long part of a dialog: in a low window it scrolls, and the title and the buttons stay in view.
+fn scrolling(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
+    let room = (ui.ctx().content_rect().height() - 210.0).max(120.0);
+    egui::ScrollArea::vertical().max_height(room).min_scrolled_height(room).show(ui, add);
 }
 
 fn heading(ui: &mut egui::Ui, text: &str) {
@@ -221,13 +227,16 @@ impl TapKvmApp {
             "While this window controls the source, every key goes to the source. Only the shortcuts marked ● still belong to the client.",
         );
         ui.add_space(4.0);
-        egui::Grid::new("keys").num_columns(3).spacing([16.0, 4.0]).striped(true).show(ui, |ui| {
-            for s in shortcuts().into_iter().filter(|s| s.listed) {
-                ui.monospace(s.label());
-                ui.label(s.what);
-                ui.label(if s.in_control { "●" } else { "" });
-                ui.end_row();
-            }
+        scrolling(ui, |ui| {
+            egui::Grid::new("keys").num_columns(3).min_row_height(20.0).spacing([16.0, 4.0]).striped(true).show(ui, |ui| {
+                ui.spacing_mut().interact_size.y = 20.0;
+                for s in shortcuts().into_iter().filter(|s| s.listed) {
+                    ui.monospace(s.label());
+                    ui.label(s.what);
+                    ui.label(if s.in_control { "●" } else { "" });
+                    ui.end_row();
+                }
+            });
         });
         if buttons(ui, "Close", None).0 { Outcome::Close } else { Outcome::Keep(Dialog::Shortcuts) }
     }
@@ -241,63 +250,69 @@ impl TapKvmApp {
             return if buttons(ui, "Close", None).0 { Outcome::Close } else { Outcome::Keep(Dialog::ConnectionDetails) };
         };
         let mut copy = false;
-        egui::Grid::new("conn").num_columns(2).spacing([16.0, 4.0]).show(ui, |ui| {
-            row(ui, "Server", server.name.as_str());
-            row(ui, "Address", egui::RichText::new(server.host_port()).monospace());
-            if !s.conn.version.is_empty() {
-                row(ui, "Server version", s.conn.version.as_str());
-            }
-            row(
-                ui,
-                "Signed in as",
-                if s.conn.role.is_empty() { server.username.clone() } else { format!("{} ({})", server.username, s.conn.role) },
-            );
-            row(ui, "This device", self.cfg.device_name());
-            row(ui, "State", if s.connected { "connected".to_string() } else { s.connection.clone() });
-            row(ui, "Encryption", super::encryption_words(s.conn.encrypted));
-            if s.connected {
+        scrolling(ui, |ui| {
+            egui::Grid::new("conn").num_columns(2).spacing([16.0, 4.0]).show(ui, |ui| {
+                row(ui, "Server", server.name.as_str());
+                row(ui, "Address", egui::RichText::new(server.host_port()).monospace());
+                if !s.conn.version.is_empty() {
+                    row(ui, "Server version", s.conn.version.as_str());
+                }
                 row(
                     ui,
-                    "Route",
-                    if s.conn.tunnel { "over the internet, through the box's tunnel (encrypted end to end)" } else { "this network" },
+                    "Signed in as",
+                    if s.conn.role.is_empty() { server.username.clone() } else { format!("{} ({})", server.username, s.conn.role) },
                 );
-            }
-            ui.label("Certificate");
-            ui.horizontal(|ui| {
-                ui.monospace(tls::pretty(&server.fingerprint));
-                copy = ui.small_button("Copy").clicked();
+                row(ui, "This device", self.cfg.device_name());
+                row(ui, "State", if s.connected { "connected".to_string() } else { s.connection.clone() });
+                row(ui, "Encryption", super::encryption_words(s.conn.encrypted));
+                if s.connected {
+                    row(
+                        ui,
+                        "Route",
+                        if s.conn.tunnel { "over the internet, through the box's tunnel (encrypted end to end)" } else { "this network" },
+                    );
+                }
+                ui.label("Certificate");
+                ui.horizontal(|ui| {
+                    // It wraps: on one line it is wider than a small window.
+                    ui.scope(|ui| {
+                        ui.set_max_width(400.0);
+                        ui.add(egui::Label::new(egui::RichText::new(tls::pretty(&server.fingerprint)).monospace()).wrap());
+                    });
+                    copy = ui.small_button("Copy").clicked();
+                });
+                ui.end_row();
+                if let Some(v) = &s.video {
+                    row(ui, "Picture", format!("{}×{} at {} fps, {} kbit/s target", v.width, v.height, v.fps, v.bitrate_kbps));
+                }
+                row(ui, "Received", format!("{:.1} fps, {:.2} Mbit/s", s.fps, s.mbps));
+                if let Some(l) = s.level {
+                    let what = s.tune.as_ref().and_then(|t| t.levels.get(l as usize)).map(super::level_words);
+                    let who = if s.auto_quality { "chosen by the box" } else { "fixed" };
+                    row(
+                        ui,
+                        "Quality",
+                        match what {
+                            Some(w) => format!("level {l} ({w}), {who}"),
+                            None => format!("level {l}, {who}"),
+                        },
+                    );
+                }
+                if let Some(k) = &s.kvm {
+                    row(ui, "Mouse type", super::mouse_words(&k.mode));
+                    row(
+                        ui,
+                        "Remote control",
+                        match (&k.controller, k.you, k.available) {
+                            (_, true, _) => "this window".to_string(),
+                            (Some(c), ..) => format!("held by {c}"),
+                            (None, _, true) => "free".to_string(),
+                            (None, _, false) => k.note.clone().unwrap_or_else(|| "not available".into()),
+                        },
+                    );
+                }
+                row(ui, "Viewers", s.viewers.to_string());
             });
-            ui.end_row();
-            if let Some(v) = &s.video {
-                row(ui, "Picture", format!("{}×{} at {} fps, {} kbit/s target", v.width, v.height, v.fps, v.bitrate_kbps));
-            }
-            row(ui, "Received", format!("{:.1} fps, {:.2} Mbit/s", s.fps, s.mbps));
-            if let Some(l) = s.level {
-                let what = s.tune.as_ref().and_then(|t| t.levels.get(l as usize)).map(super::level_words);
-                let who = if s.auto_quality { "chosen by the box" } else { "fixed" };
-                row(
-                    ui,
-                    "Quality",
-                    match what {
-                        Some(w) => format!("level {l} ({w}), {who}"),
-                        None => format!("level {l}, {who}"),
-                    },
-                );
-            }
-            if let Some(k) = &s.kvm {
-                row(ui, "Mouse type", super::mouse_words(&k.mode));
-                row(
-                    ui,
-                    "Remote control",
-                    match (&k.controller, k.you, k.available) {
-                        (_, true, _) => "this window".to_string(),
-                        (Some(c), ..) => format!("held by {c}"),
-                        (None, _, true) => "free".to_string(),
-                        (None, _, false) => k.note.clone().unwrap_or_else(|| "not available".into()),
-                    },
-                );
-            }
-            row(ui, "Viewers", s.viewers.to_string());
         });
         drop(s);
         if copy {
@@ -313,64 +328,65 @@ impl TapKvmApp {
         ui.weak("For this app on this computer. Each server has its own settings too (File → Server settings).");
         let mut kiosk: Option<bool> = None;
         // Large text in a small window: the settings scroll, the buttons stay.
-        let room = (ui.ctx().content_rect().height() - 190.0).max(120.0);
-        egui::ScrollArea::vertical().max_height(room).min_scrolled_height(room).show(ui, |ui| {
-        heading(ui, "Appearance");
-        egui::Grid::new("pref-look").num_columns(2).spacing([16.0, 6.0]).show(ui, |ui| {
-            ui.label("Theme");
-            ui.horizontal(|ui| {
-                ui.radio_value(&mut draft.theme, Theme::System, "As the system");
-                ui.radio_value(&mut draft.theme, Theme::Light, "Light");
-                ui.radio_value(&mut draft.theme, Theme::Dark, "Dark");
+        scrolling(ui, |ui| {
+            heading(ui, "Appearance");
+            egui::Grid::new("pref-look").num_columns(2).spacing([16.0, 6.0]).show(ui, |ui| {
+                ui.label("Theme");
+                ui.horizontal(|ui| {
+                    ui.radio_value(&mut draft.theme, Theme::System, "As the system");
+                    ui.radio_value(&mut draft.theme, Theme::Light, "Light");
+                    ui.radio_value(&mut draft.theme, Theme::Dark, "Dark");
+                });
+                ui.end_row();
+                ui.label("Text and button size");
+                ui.add(
+                    egui::Slider::new(&mut draft.ui_scale, 0.75..=2.0).step_by(0.05).custom_formatter(|v, _| format!("{:.0} %", v * 100.0)),
+                );
+                ui.end_row();
+                ui.label("Show");
+                ui.horizontal(|ui| {
+                    ui.checkbox(&mut draft.show_toolbar, "Toolbar");
+                    ui.checkbox(&mut draft.show_status_bar, "Status bar");
+                });
+                ui.end_row();
             });
-            ui.end_row();
-            ui.label("Text and button size");
-            ui.add(egui::Slider::new(&mut draft.ui_scale, 0.75..=2.0).step_by(0.05).custom_formatter(|v, _| format!("{:.0} %", v * 100.0)));
-            ui.end_row();
-            ui.label("Show");
-            ui.horizontal(|ui| {
-                ui.checkbox(&mut draft.show_toolbar, "Toolbar");
-                ui.checkbox(&mut draft.show_status_bar, "Status bar");
-            });
-            ui.end_row();
-        });
-        heading(ui, "Starting and closing");
-        egui::Grid::new("pref-start").num_columns(2).spacing([16.0, 6.0]).show(ui, |ui| {
-            ui.label("Default server");
-            egui::ComboBox::from_id_salt("pref-default").selected_text(default.clone().unwrap_or_else(|| "none".into())).show_ui(
-                ui,
-                |ui| {
-                    ui.selectable_value(&mut default, None, "none");
-                    for s in &self.cfg.servers {
-                        ui.selectable_value(&mut default, Some(s.name.clone()), &s.name);
+            heading(ui, "Starting and closing");
+            egui::Grid::new("pref-start").num_columns(2).spacing([16.0, 6.0]).show(ui, |ui| {
+                ui.label("Default server");
+                egui::ComboBox::from_id_salt("pref-default").selected_text(default.clone().unwrap_or_else(|| "none".into())).show_ui(
+                    ui,
+                    |ui| {
+                        ui.selectable_value(&mut default, None, "none");
+                        for s in &self.cfg.servers {
+                            ui.selectable_value(&mut default, Some(s.name.clone()), &s.name);
+                        }
+                    },
+                );
+                ui.end_row();
+                ui.label("");
+                ui.add_enabled(default.is_some(), egui::Checkbox::new(&mut draft.connect_on_start, "Connect to it when the app starts"));
+                ui.end_row();
+                ui.label("");
+                ui.checkbox(&mut draft.confirm_close, "Ask before closing while controlling a source");
+                ui.end_row();
+                ui.label("Full screen at login");
+                ui.horizontal(|ui| {
+                    let tip = "Plays the default server full screen whenever you log in, and starts it again if it stops";
+                    if ui
+                        .add_enabled(default.is_some() || self.cfg.servers.len() == 1, egui::Button::new("Turn on"))
+                        .on_hover_text(tip)
+                        .clicked()
+                    {
+                        kiosk = Some(true);
                     }
-                },
-            );
-            ui.end_row();
-            ui.label("");
-            ui.add_enabled(default.is_some(), egui::Checkbox::new(&mut draft.connect_on_start, "Connect to it when the app starts"));
-            ui.end_row();
-            ui.label("");
-            ui.checkbox(&mut draft.confirm_close, "Ask before closing while controlling a source");
-            ui.end_row();
-            ui.label("Full screen at login");
-            ui.horizontal(|ui| {
-                let tip = "Plays the default server full screen whenever you log in, and starts it again if it stops";
-                if ui
-                    .add_enabled(default.is_some() || self.cfg.servers.len() == 1, egui::Button::new("Turn on"))
-                    .on_hover_text(tip)
-                    .clicked()
-                {
-                    kiosk = Some(true);
-                }
-                if ui.button("Turn off").clicked() {
-                    kiosk = Some(false);
-                }
+                    if ui.button("Turn off").clicked() {
+                        kiosk = Some(false);
+                    }
+                });
+                ui.end_row();
             });
-            ui.end_row();
-        });
-        heading(ui, "This device");
-        egui::Grid::new("pref-dev").num_columns(2).spacing([16.0, 6.0]).show(ui, |ui| {
+            heading(ui, "This device");
+            egui::Grid::new("pref-dev").num_columns(2).spacing([16.0, 6.0]).show(ui, |ui| {
             ui.label("Name shown on the box");
             ui.add(egui::TextEdit::singleline(&mut device).char_limit(64).hint_text(crate::config::hostname()));
             ui.end_row();
@@ -720,6 +736,76 @@ mod tests {
         assert_eq!(ask(&a, "Turn on", None), (true, Some("rack".into())), "an IPv6 address");
         a.cfg.servers[0].address = "https://10.0.0.5".into();
         assert_eq!(ask(&a, "Turn on", None), (true, Some("10.0.0.5:443".into())), "typed as a link");
+    }
+
+    /// 1.3.0 review: in a low window (150 % text size, a small screen) the title and Close stay in view.
+    #[test]
+    fn the_long_dialogs_fit_a_low_window() {
+        ui_tests::lock_settings();
+        for size in [egui::vec2(1280.0, 760.0) / 1.5, egui::vec2(960.0, 540.0), egui::vec2(1280.0, 760.0)] {
+            for (d, title) in [(Dialog::Shortcuts, "Keyboard shortcuts"), (Dialog::ConnectionDetails, "Connection details")] {
+                let (mut a, _) = fixtures::playing(true);
+                a.dialog = Some(d);
+                let ctx = egui::Context::default();
+                super::super::apply_prefs(&ctx, &Default::default());
+                let mut texts = vec![];
+                for _ in 0..4 {
+                    texts = frame(&ctx, size, vec![], |ui| a.dialogs_ui(ui.ctx()));
+                }
+                let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+                for label in [title, "Close"] {
+                    assert!(screen.contains_rect(place(&texts, label)), "{label} in {size:?}: {:?}", place(&texts, label));
+                }
+            }
+        }
+    }
+
+    /// 1.3.0 review: the person compares the whole fingerprint, so all of it is in the window.
+    #[test]
+    fn both_fingerprints_of_a_changed_certificate_are_in_view() {
+        ui_tests::lock_settings();
+        for w in [640.0, 960.0, 1280.0] {
+            let mut a = fixtures::listing();
+            let server = a.cfg.servers[0].clone();
+            a.screen = super::super::Screen::CertChanged { server, presented: "cd".repeat(32), sign_in: None };
+            let ctx = egui::Context::default();
+            super::super::apply_prefs(&ctx, &Default::default());
+            let mut texts = vec![];
+            for _ in 0..3 {
+                texts = frame(&ctx, egui::vec2(w, 700.0), vec![], |ui| a.draw(ui));
+            }
+            let long: Vec<_> = texts.iter().filter(|(t, _)| t.len() == 95 && t.contains(':')).collect();
+            assert_eq!(long.len(), 2, "{texts:?}");
+            for (t, r) in long {
+                assert!(r.left() >= 0.0 && r.right() <= w, "{t} at {r:?} in {w}");
+            }
+        }
+    }
+
+    /// 1.3.0 review: the buttons of the toolbar never cover each other, in control and in full screen.
+    #[test]
+    fn the_toolbar_fits_a_small_window() {
+        ui_tests::lock_settings();
+        for w in [960.0, 1024.0, 1280.0] {
+            let (mut a, _) = fixtures::playing(true);
+            a.shared.lock().unwrap().kvm.as_mut().unwrap().you = true;
+            a.fullscreen = true;
+            let ctx = egui::Context::default();
+            super::super::apply_prefs(&ctx, &Default::default());
+            let mut texts = vec![];
+            for _ in 0..3 {
+                texts = frame(&ctx, egui::vec2(w, 540.0), vec![], |ui| a.draw(ui));
+            }
+            let names =
+                ["⏴ Servers", "Release control", "Type clipboard", "Ctrl+Alt+Del", "Snapshot", "Record", "🔊", "Exit full screen", "Quit"];
+            let at: Vec<_> = names.iter().map(|n| (n, place(&texts, n).expand2(egui::vec2(6.0, 0.0)))).collect();
+            for (i, (n, r)) in at.iter().enumerate() {
+                assert!(r.left() >= 0.0 && r.right() <= w, "{n} at {r:?} in {w}");
+                for (m, q) in &at[i + 1..] {
+                    assert!(!r.intersects(*q), "{n} and {m} at {w}: {r:?} {q:?}");
+                }
+            }
+        }
     }
 
     /// The window as it opens (1280×760) at 150 % text size, and a 1080p screen at 200 %.

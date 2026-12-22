@@ -235,7 +235,8 @@ static OUTCOMES: Mutex<Option<Outcomes>> = Mutex::new(None);
 pub fn finished(app: &crate::App, platform: &str, r: &Result<String>) {
     let now = match r {
         Ok(v) => format!("ok {v}"),
-        Err(e) => format!("failed: {e:#}"),
+        // Without the numbers: curl gives the milliseconds, which differ each time.
+        Err(e) => format!("failed: {e:#}").replace(|c: char| c.is_ascii_digit(), ""),
     };
     let key = (app.cfg.server.data_dir.to_string_lossy().into_owned(), platform.to_string());
     let changed = OUTCOMES.lock().unwrap().get_or_insert_with(HashMap::new).insert(key, now.clone()).as_deref() != Some(now.as_str());

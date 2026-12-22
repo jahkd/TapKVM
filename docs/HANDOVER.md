@@ -89,10 +89,11 @@ Before the reinstall, the 1.0.0 development build passed 21 feature checks on th
 - **Not yet on the device:** a full RDP session, mouse capture, 1080p sources, sound end to end over I2S, Home Assistant, real alert destinations.
 
 ## Priorities (in order)
-0. **Try 1.3.0 on the devices**, as a draft, before it is published. 1.2.0 was published before a test on a device. Do these checks:
+0. **Try 1.3.0 on the devices**, as a draft, before it is published. Install the files of the draft by hand, because no device sees a draft. 1.2.0 was published before a test on a device. Do these checks:
    - On the Pi Zero W: the update, *Go back* and a restore. Also virtual media from a USB disk and from a network share, and the processor load of the idle box.
-   - On the Pi 3B screen: the update that installs by itself.
-   - On a phone: landscape with the rotation lock on, and pairing over the internet. Also the scanner, and the first update that the app installs by itself (from 1.2.0).
+   - On the Pi 3B screen: the new look, and the picture in full screen.
+   - On a phone: landscape with the rotation lock on, and pairing over the internet. Also the scanner.
+   - After the publication: the update that installs by itself, on the Pi 3B screen and on the phone (both from 1.2.0).
 1. **Watch the Wi-Fi drops of the Pi.** The Pi often disappears from the LAN for long periods. On 2026-12-11 its log showed that it was *not* frozen (it renewed DHCP and synced NTP the whole time). Thus the cause is possibly the router/access point (ARP, client isolation, band steering) or power through the USB hub. Self-repair (D61) and the SD-card system log are now on. After the next drop, examine `journalctl -b -1`.
 2. **Hand checks on the Pi:** a full RDP session (Remmina or Windows App), mouse capture, the new admin page on phone and PC.
 3. **The DVR as the source:** which HDMI modes it sends, relative vs absolute mouse and its scale, the pattern-lock drag.

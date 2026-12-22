@@ -50,7 +50,7 @@ The gate runs on the PC. But the GitHub code scanning (CodeQL) and Dependabot se
 2. Wait until the GitHub CodeQL run on that commit is complete (`gh run list --workflow codeql`) and the Dependabot refresh is complete.
 3. List the open alerts: `gh api "repos/<owner>/<repo>/code-scanning/alerts?state=open&ref=refs/heads/main" --paginate` and `gh api "repos/<owner>/<repo>/dependabot/alerts?state=open" --paginate`.
 4. Fix each alert in code, with a test, in plain signed commits. Push `main` again. Make sure that the alerts closed after the next analysis. If you cannot fix an alert in code, list it with the reason for the owner. Dismiss no alert without the OK of the owner.
-5. Only then run `scripts/release.sh bump` and tag (the steps above and below).
+5. Only then tag (the steps below).
 
 **The checks of CI, on the computer first (D184).** The gate of a push does not have these. Do them before the tag, because a tag that fails costs a full build on GitHub:
 
@@ -61,12 +61,13 @@ The gate runs on the PC. But the GitHub code scanning (CodeQL) and Dependabot se
 - the end-to-end suite and `tests/e2e/split-updates.sh` (docs/TESTING.md)
 - each fuzz target for 30 seconds (`fuzz/`)
 
+The tests of the client on Windows and macOS run only on GitHub, on the tag. On this computer, that code only compiles (`scripts/lib/check-windows.sh`, `check-macos.sh`). If a change touches it, run `cargo test -p tapkvm-client` on a Mac or a Windows computer first.
 
 ## Publication: GitHub builds, a draft first (D160)
 
 GitHub builds and signs every file of a release. The PC builds nothing for it. It builds the production variant only. Development builds (`--variant dev`) are for local tests, and no release has them (D181).
 
-1. `scripts/release.sh bump <version>` makes the release commit and the signed tag. Do the checks of CI on the computer first ("Before you tag" below), then push `main` and wait for code scanning. The command updates the bold version marks in README itself. If another doc line still names the old version (for example the state line in HANDOVER), it stops before the commit. It names the lines and keeps the changes. Change these lines, run `git commit -am "Release <version>"`, then run `scripts/release.sh tag`.
+1. `scripts/release.sh bump <version> --no-tag` makes the release commit. Do the checks of CI on the computer ("Before you tag", above). Then push `main`, wait for code scanning, and make the signed tag with `scripts/release.sh tag`. The command updates the bold version marks in README itself. If another doc line still names the old version (for example the state line in HANDOVER), it stops before the commit. It names the lines and keeps the changes. Change these lines, run `git commit -am "Release <version>"`, then run `scripts/release.sh tag`.
 2. Push the tag (`git push origin v<version>`). CI builds everything (Linux and Raspberry Pi packages, Windows, macOS, the Android APK signed with the Android key). CI signs the checksum lists with the release key and creates a **draft** release. Devices that update from GitHub never see a draft.
 3. Download the files of the draft (`gh release download v<version> -D <folder>`). Check them (`scripts/release.sh verify <folder>`, `cargo xtask verify-sig` on `SHA256SUMS-desktop`). Install them on the devices (`docs/HANDOVER.md` names them).
 4. When the devices work, publish the release: `gh release edit v<version> --draft=false --latest`. The older releases stay (below).

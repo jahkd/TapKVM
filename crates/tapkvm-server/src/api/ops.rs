@@ -690,8 +690,6 @@ pub async fn client_update(
         }
         return Ok(Json(r));
     }
-    // The build kept here can be older than the newest release: that one is on its way for the next time.
-    fetching(Some(&ver));
     let p2 = path.clone();
     let (sha, size) = tokio::task::spawn_blocking(move || sha256_file(&p2)).await??;
     Ok(Json(json!({
@@ -715,6 +713,10 @@ pub async fn client_download(
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "tapkvm-client".into());
     let mut r = attachment(&name, "application/octet-stream", Body::from_stream(tokio_util::io::ReaderStream::new(f)));
     r.headers_mut().insert(header::CONTENT_LENGTH, len.into());
+    // The build kept here can be older than the newest release. That one comes for the next check, and
+    // only now: the client compares this download with the checksum it was offered (the open file stays
+    // this build when the new one takes its name).
+    crate::viewer_builds::fetch_later(&app, &app.cfg.server.data_dir.join("clients"), &platform, Some(&ver), &ver);
     Ok(r)
 }
 
