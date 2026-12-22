@@ -12,6 +12,8 @@ const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 
 /** A short note at the bottom of the page; errors stay longer and are announced as alerts. */
 function toast(msg, err = false) {
+  // The same note again (several parts of a page can fail for one reason) takes the place of the first.
+  $$("#toasts .toast").filter((o) => o.textContent === String(msg)).forEach((o) => o.remove());
   const t = document.createElement("div");
   t.className = "toast" + (err ? " err" : "");
   t.setAttribute("role", err ? "alert" : "status");

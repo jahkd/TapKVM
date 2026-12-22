@@ -555,7 +555,9 @@ function route() {
   const cur = $(`#tabs a[data-tab="${CSS.escape(tab)}"] span`);
   const subTitle = showSub(tab, want);
   requestAnimationFrame(balanceGrids); // pages without sub-pages too (dashboard)
-  $("#page-title").textContent = (cur ? cur.textContent : "TapKVM") + (subTitle ? ` · ${subTitle}` : "");
+  // On a phone only the last part fits beside the buttons.
+  const section = cur ? cur.textContent : "TapKVM";
+  $("#page-title").innerHTML = subTitle ? `<span class="max-sm:hidden">${esc(section)} · </span>${esc(subTitle)}` : esc(section);
   navOpen(false); // phones: picking a section closes the drawer
   $$("[data-page]").forEach((p) => p.classList.toggle("hidden", p.dataset.page !== tab));
   if (tab !== "preview") window.tapkvmPreview?.stop();
@@ -1992,12 +1994,18 @@ on("#upd-gh-check", "click", guard(async () => {
   toast(o.newer ? `TapKVM ${o.latest} is available` : `Up to date (newest release ${o.latest || "?"})`);
   await loadUpdate();
 }));
+/** The download takes minutes on a small board: its buttons stay off until the box answers. */
+async function ghInstall(body) {
+  const buttons = $$("#upd-gh-go, #upd-gh-re, #upd-gh-check");
+  buttons.forEach((b) => { b.disabled = true; });
+  try { return await withRisk("/api/update/github", body, RISK); } finally { buttons.forEach((b) => { b.disabled = false; }); }
+}
 on("#upd-gh-go", "click", guard(async () => {
   const l = (await api("/api/update")).github?.last;
   if (!await confirmDialog(`Download and install TapKVM ${l?.latest || ""} from GitHub? TapKVM restarts during the update, and viewers connect again by themselves. If the new version does not answer within two minutes, the previous one comes back.`, { title: "Update TapKVM", action: "Download and install" })) return;
   await ensureElevated();
   toast("Downloading and checking the package…");
-  const r = await withRisk("/api/update/github", {}, RISK);
+  const r = await ghInstall({});
   toast(`Package checked. Installing ${r?.release || ""}`);
   await loadUpdate().catch(() => {});
   followUpdate();
@@ -2009,7 +2017,7 @@ on("#upd-gh-re", "click", guard(async () => {
   if (!await confirmDialog(`Download TapKVM ${l?.latest || ""} from GitHub and install it again? This replaces the program files with the release's own and keeps your settings. TapKVM restarts, and viewers connect again by themselves. If it does not answer within two minutes, the copy running now comes back.`, { title: "Reinstall TapKVM", action: "Download and reinstall" })) return;
   await ensureElevated();
   toast("Downloading and checking the package…");
-  const r = await withRisk("/api/update/github", { reinstall: true }, RISK);
+  const r = await ghInstall({ reinstall: true });
   toast(`Package checked. Reinstalling ${r?.release || ""}`);
   await loadUpdate().catch(() => {});
   followUpdate();
@@ -2748,6 +2756,7 @@ async function loadKvm() {
   $("#kvm-card-status").innerHTML = !r.enabled ? '<span class="muted">off</span>'
     : r.available ? `<span class="chip ok">ready</span>${r.note ? ` <span class="chip warn">${esc(r.note)}</span>` : ""}${r.controller ? ` · ${esc(r.controller.user)} is controlling (${esc(fmtDur(r.controller.since_s))})` : ""}`
     : `<span class="chip err">${esc(r.note || "not available")}</span>`;
+  $("#kvm-help").textContent = r.enabled && r.help ? r.help : "";
   $("#kvm-end").disabled = !r.controller;
 }
 /** The state and the buttons, in Settings and on Live preview. */

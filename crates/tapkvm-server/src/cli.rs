@@ -1154,6 +1154,9 @@ fn human(ctl: &Ctl, d: &Value, live: bool) -> String {
                 if d["available"] == true { "yes" } else { "no" },
                 d["note"].as_str().map(|n| format!(" ({n})")).unwrap_or_default()
             );
+            if let Some(h) = d["help"].as_str() {
+                p!("         {h}");
+            }
             let info = &d["adapter_info"];
             if info["ok"] == true {
                 p!(

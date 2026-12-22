@@ -1183,7 +1183,7 @@ asks you to allow the installation.
 | Cannot reach the admin page | Same network? Try the IP address instead of `.local`. If the Wi-Fi changed, look for the *TapKVM-Setup-…* hotspot (§12) |
 | Forgot the admin password | On the box: `sudo tapkvm-server admin user passwd <user>` shows a new password (and signs that account out everywhere). `sudo tapkvm-server admin user list` shows the names |
 | Lost the authenticator phone | Use a recovery code. Or on the box: `sudo tapkvm-server admin totp reset <user>` |
-| Card says *USB cable to the HDMI source not detected*, but the cable is connected | The source turned off its USB port after the box restarted. Disconnect and connect the cable again, or restart the source |
+| Card says *USB not connected to the source*, but the cable is connected | The source turned off its USB port after the box restarted. Disconnect and connect the cable again, or restart the source |
 | The box restarted by itself during an update | Older versions (1.0.13 and before) could do this. From 1.0.14, the update asks for a reboot instead. See OPERATIONS.md § Fault isolation |
 | Pointer does not move during remote control | *Mouse type → Relative*. Check the USB data cable, and check that it is in the *USB* port of the Zero. The card must show *ready* |
 | Pointer goes to the wrong place or moves slowly | Click the picture to capture the mouse (relative mode). Or use *Re-home pointer* and adjust *Pixels per mouse step*. Or try *Absolute* |

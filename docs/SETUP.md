@@ -256,7 +256,7 @@ On a Pi Zero / Zero W / Zero 2 W, a person with the *remote control* permission 
 
 **Other boards:** the Pi 4 does this on its USB-C port (with a power/data splitter). Other boards do it on their USB OTG port in peripheral mode. See [HARDWARE.md § Remote keyboard/mouse on any board](HARDWARE.md).
 
-**Turn it on:** Settings → Remote control → **Remote control (keyboard/mouse)** → *Enable remote keyboard/mouse* → Save (needs elevation). When the DVR detects the keyboard/mouse, the card shows **ready**. "USB cable to the HDMI source not connected" means that the DVR did not detect it. Check the cable, and check that it is in the **USB** port, not PWR IN.
+**Turn it on:** Settings → Remote control → **Remote control (keyboard/mouse)** → *Enable remote keyboard/mouse* → Save (needs elevation). When the DVR detects the keyboard/mouse, the card shows **ready**. "USB not connected to the source" means that the DVR did not detect it. Check the cable, and check that it is in the **USB** port, not PWR IN.
 
 **Use it:** Live preview → *Start preview* → **Take control**. Your mouse and keyboard on the picture now go to the DVR. When you are done, click **Release control**.
 - **Drag** works as on a real mouse: hold the button and move (for example, to draw the unlock pattern of the DVR). TapKVM sends the full path, also when you move fast.

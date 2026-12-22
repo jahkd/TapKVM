@@ -20,6 +20,12 @@
    person's choice or the device's setting, D80), not straight from the media query. */
 @custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
 
+/* D180: a card or a dialog lays out its content by its own width, not by the
+   window's: beside the sidebar a card on a tablet has 300 px less than the page. */
+@custom-variant narrow { @container (width < 28rem) { @slot; } }
+@custom-variant mid { @container (width < 38rem) { @slot; } }
+@custom-variant wide { @container (width < 54rem) { @slot; } }
+
 /* Inter (SIL OFL 1.1, fonts/Inter-LICENSE.txt), served from the device itself:
    the admin page never loads anything from the internet. One variable file
    covers every weight. */
@@ -60,6 +66,7 @@
 }
 
 @layer components {
+  .card, dialog { container-type: inline-size; }
   /* layout */
   /* Header: brand + account on the first row, the tabs on their own row below
      (eight tabs never fit next to the account buttons, and on phones the tab
@@ -78,11 +85,11 @@
   .scrim { @apply fixed inset-0 z-20 bg-black/50 md:hidden; display: none; }
   .shell.nav-open .scrim { display: block; }
   .btn.nav-toggle { @apply px-2 py-1.5 md:hidden; }
-  .page-title { @apply min-w-0 shrink-[999] truncate text-[16px] font-semibold; }
+  .page-title { @apply min-w-0 flex-1 truncate text-[15px] sm:text-[16px] font-semibold; }
   .topbar { @apply sticky top-0 z-10 flex h-12 items-center gap-3 border-b border-neutral-200 bg-white px-3 sm:px-5 dark:border-neutral-800 dark:bg-neutral-900; }
   .brand { @apply flex min-w-0 items-center gap-2 font-semibold tracking-wide; }
   .brand-mark { @apply size-6 shrink-0 rounded-md; }
-  .topbar-actions { @apply ml-auto flex min-w-0 items-center gap-2; }
+  .topbar-actions { @apply ml-auto flex min-w-0 shrink-0 items-center gap-2; }
   /* On a narrow page the title gives way first, then the user name. */
   .topbar-actions > :not(#who) { @apply shrink-0; }
   /* The sidebar's section list. (.tabs alone is also the small tab strip inside a card, below.) */
@@ -107,6 +114,7 @@
   /* A file picker never forces its row wider than the card. */
   input[type=file] { @apply max-w-full min-w-0; }
   .row > input[type=file] { @apply flex-1; }
+  input[type=file]:not(.field)::file-selector-button { @apply mr-3 min-h-8 cursor-pointer rounded-md border border-solid border-neutral-300 bg-white px-2.5 py-1 text-[13px] font-medium text-neutral-800 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-100; }
   /* Dashboard widgets (D78). Graphs are plain SVG, coloured here. */
   .stat { @apply flex items-baseline gap-3; }
   .spark { @apply mt-2 h-14 w-full; }
@@ -150,6 +158,19 @@
   .card > .row:last-child:has(> .btn):not(:first-child) { @apply -mx-4 -mb-4 mt-auto rounded-b-md border-t border-neutral-100 bg-neutral-50/70 px-4 py-2.5 dark:border-neutral-800 dark:bg-neutral-950/30; }
   .wide { @apply md:col-span-2 xl:col-span-3; }
   .row { @apply flex flex-wrap items-center gap-2; }
+  /* A label with its field: they wrap together. Beside a button, the button lines up with the field. */
+  .fld { @apply flex min-w-0 flex-[1_1_12rem] flex-col gap-1; }
+  .fld > .field { @apply w-full; }
+  .row:has(> .fld) { @apply items-end; }
+  /* Phones: the buttons of a row share its width, and a field takes a line of its own. */
+  .row:not(:has(> :is(h2, h3))) > .btn { @variant narrow { @apply grow; } }
+  .row > .field:not([class*="w-"]) { @variant narrow { @apply flex-[1_1_100%]; } }
+  .row > .field.flex-1 { @apply min-w-40; }
+  .row > input[type=file] { @variant narrow { @apply basis-full; } }
+  /* A title with buttons: what does not fit beside it goes under it, at the right. */
+  .row:has(> :is(h2, h3)) { @variant narrow { @apply justify-end; } }
+  .row:has(> :is(h2, h3)) > :is(h2, h3) { @variant narrow { @apply min-w-0 flex-auto; } }
+  .row:has(> :is(h2, h3)) > span.flex-1:empty { @variant narrow { @apply hidden; } }
   .muted { @apply text-neutral-500 dark:text-neutral-400; }
   .upd-log { @apply mt-2 max-h-72 overflow-auto rounded-md bg-neutral-100 p-2 font-mono text-xs whitespace-pre-wrap dark:bg-neutral-950; }
   td.empty, p.empty { @apply text-neutral-500 dark:text-neutral-400 text-sm py-3; }
@@ -161,10 +182,12 @@
   .kv dd { @apply m-0 tabular-nums [overflow-wrap:anywhere]; }
 
   /* controls */
-  .btn { @apply inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-neutral-300 bg-white px-3.5 py-1.5 font-medium text-neutral-800 hover:bg-neutral-50 disabled:cursor-default disabled:opacity-50 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-100 dark:hover:bg-neutral-700; }
+  .btn { @apply inline-flex min-h-9 cursor-pointer items-center justify-center gap-1.5 text-center rounded-md border border-neutral-300 bg-white px-3.5 py-1.5 font-medium text-neutral-800 hover:bg-neutral-50 disabled:cursor-default disabled:opacity-50 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-100 dark:hover:bg-neutral-700; }
   .btn-primary { @apply border-brand-600 bg-brand-600 text-white hover:bg-brand-500 dark:border-brand-500 dark:bg-brand-500 dark:hover:bg-brand-600; }
   .btn-danger { @apply border-red-300 text-red-700 hover:bg-red-50 dark:border-red-900 dark:text-red-400 dark:hover:bg-red-950; }
-  .btn-sm { @apply px-2.5 py-0.5 text-[13px]; }
+  .btn-sm { @apply min-h-8 px-2.5 py-0.5 text-[13px]; }
+  /* Fingers: a button is at least 40 px high, in a list too. */
+  @media (pointer: coarse) { .btn { min-height: 2.75rem; } .btn-sm { min-height: 2.5rem; } }
   .btn-destructive { @apply border-red-600 bg-red-600 text-white hover:bg-red-500 disabled:opacity-50 dark:border-red-500 dark:bg-red-600 dark:hover:bg-red-500; }
   .btn-primary:disabled { @apply opacity-50; }
   dialog.confirm { @apply max-w-md p-0; }
@@ -219,6 +242,8 @@
   .tbl th { @apply border-b border-neutral-200 px-1.5 py-2 text-[13px] font-medium text-neutral-500 dark:border-neutral-800 dark:text-neutral-400; }
   .tbl td { @apply border-b border-neutral-100 px-1.5 py-2 align-top dark:border-neutral-800/70; }
   .tbl td.actions { @apply text-right whitespace-nowrap; }
+  .tbl td.actions > .btn + .btn { @apply ml-1.5; }
+  .tbl td .muted { @apply font-normal; }
   /* A card lets text break anywhere, which in a table makes every column as
      narrow as one letter and spreads the spare width evenly: short columns
      (times, names, addresses) then broke mid-word. Headings never wrap, so a
@@ -231,27 +256,16 @@
   /* An address: an IPv4 one stays on one line, a long IPv6 one may break. */
   .tbl td.addr { @apply min-w-28; }
   .tbl tr.clickable { @apply cursor-pointer hover:bg-neutral-50 dark:hover:bg-neutral-800/50; }
-  /* Phones (D133): each row is a small card, each cell under its column's
+  /* Narrow (D133, D180): each row is a small card, each cell under its column's
      heading (data-label, set by app.js from the heading row), so nothing
      scrolls sideways. The first cell (what the row is) leads, without a label.
-     `tbl-scroll` keeps the old sideways-scrolling table where a grid reads
-     better. */
-  @media (width < 40rem) {
-    .tbl:not(.tbl-scroll) { @apply block whitespace-normal; }
-    .tbl:not(.tbl-scroll) :is(thead, tbody, tfoot) { @apply block; }
-    .tbl:not(.tbl-scroll) tr { @apply block border-b border-neutral-200 py-2 dark:border-neutral-800; }
-    .tbl:not(.tbl-scroll) tr:has(> th) { @apply hidden; }
-    .tbl:not(.tbl-scroll) td { @apply block w-auto min-w-0 border-0 px-0.5 py-0.5 text-left whitespace-normal [overflow-wrap:anywhere]; }
-    .tbl:not(.tbl-scroll) td:first-child { @apply font-medium; }
-    .tbl:not(.tbl-scroll) td:empty { @apply hidden; }
-    .tbl:not(.tbl-scroll) td[data-label]:not(:first-child):not([data-label=""])::before {
-      content: attr(data-label);
-      @apply mr-2 inline-block min-w-24 text-[12px] font-normal text-neutral-500 dark:text-neutral-400;
-    }
-    .tbl:not(.tbl-scroll) td.actions { @apply pt-1.5 text-left; }
-    .tbl:not(.tbl-scroll) td.actions::before { @apply hidden; }
-    .tbl.tbl-scroll { @apply block overflow-x-auto whitespace-nowrap; }
-  }
+     `tbl-mid` and `tbl-wide` mark tables with more columns or buttons: they do
+     this in a wider card already. `tbl-scroll` keeps the sideways-scrolling table where a
+     grid reads better. */
+  .tbl:not(.tbl-scroll) { @variant narrow { @apply tbl-stack; } }
+  .tbl.tbl-mid { @variant mid { @apply tbl-stack; } }
+  .tbl.tbl-wide { @variant wide { @apply tbl-stack; } }
+  .tbl.tbl-scroll { @variant narrow { @apply block overflow-x-auto whitespace-nowrap; } }
 
   /* logs / audit */
   .log { @apply max-h-[65vh] overflow-auto rounded-lg bg-neutral-50 font-mono text-[12.5px] dark:bg-neutral-950; }
@@ -306,3 +320,24 @@
 
 @utility hidden-important { display: none !important; }
 .hidden { display: none !important; }
+
+/* A table whose rows are small cards (see .tbl). */
+@utility tbl-stack {
+  @apply block whitespace-normal;
+  & :is(thead, tbody, tfoot) { @apply block; }
+  & tr { @apply block border-b border-neutral-200 py-2.5 dark:border-neutral-800; }
+  & tr:last-child { @apply border-b-0; }
+  & tr:has(> th) { @apply hidden; }
+  & td { @apply block w-auto min-w-0 border-0 px-0.5 py-0.5 text-left whitespace-normal [overflow-wrap:anywhere]; }
+  & td:first-child { @apply font-medium; }
+  & td:empty { @apply hidden; }
+  /* The label hangs in the left margin, so a value of more lines stays beside it. */
+  & td[data-label]:not(:first-child):not([data-label=""]):not(.actions) { @apply pl-26; }
+  & td[data-label]:not(:first-child):not([data-label=""])::before {
+    content: attr(data-label);
+    @apply -ml-26 inline-block w-26 pr-2 align-top font-sans text-[12px] leading-5 font-normal text-neutral-500 dark:text-neutral-400;
+  }
+  & td.actions { @apply grid grid-cols-[repeat(auto-fill,minmax(7.5rem,1fr))] gap-2 pt-2 text-left; }
+  & td.actions > .btn { @apply m-0; }
+  & td.actions::before { display: none !important; }
+}

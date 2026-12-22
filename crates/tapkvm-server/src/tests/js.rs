@@ -1740,7 +1740,11 @@ fn the_update_card_offers_an_update_or_a_reinstall() {
     let app = include_str!("../../web/app.js");
     let at = app.find("on(\"#upd-gh-re\"").expect("a handler");
     let body = &app[at..at + 900];
-    assert!(body.find("confirmDialog").unwrap() < body.find("withRisk(\"/api/update/github\", { reinstall: true }").unwrap(), "asks first");
+    assert!(body.find("confirmDialog").unwrap() < body.find("ghInstall({ reinstall: true })").unwrap(), "asks first");
+    // 1.3.0: both buttons go through one request, which keeps them off while the box downloads.
+    assert_eq!(app.matches("withRisk(\"/api/update/github\"").count(), 1, "one request");
+    let at = app.find("async function ghInstall").expect("the request");
+    assert!(app[at..at + 400].contains("b.disabled = true") && app[at..at + 400].contains("finally"));
 }
 
 /// D159: the remote access form. Off, it turns remote access on; on, the same
@@ -2214,5 +2218,5 @@ fn messages_stack_and_a_phone_can_sign_out() {
     let css = include_str!("../../web/src/app.css");
     let line = |sel: &str| css.lines().find(|l| l.trim_start().starts_with(sel)).unwrap_or_else(|| panic!("{sel}"));
     assert!(line("#toasts {").contains("fixed") && !line(".toast {").contains("fixed"));
-    assert!(INDEX_HTML.contains(r#"<button class="sidebar-link sm:hidden" type="button" id="btn-logout2">Sign out</button>"#));
+    assert!(INDEX_HTML.contains(r#"<button class="sidebar-link lg:hidden" type="button" id="btn-logout2">Sign out</button>"#));
 }

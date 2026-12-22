@@ -372,13 +372,25 @@ impl Kvm {
             return (true, note);
         }
         if !std::path::Path::new(&app.cfg.kvm.keyboard_dev).exists() || !std::path::Path::new(&app.cfg.kvm.mouse_dev).exists() {
-            return (false, Some("USB keyboard/mouse gadget not set up. It needs a USB device-mode port (a Pi Zero's data port or another board's OTG port). Without one, use an external adapter (Settings → Remote control, docs/HARDWARE.md)".into()));
+            return (false, Some(NO_GADGET.into()));
         }
         let note = match usb_state().as_deref() {
             Some("configured") | None => self.last_error.lock().unwrap().clone(),
             Some(s) => Some(usb_note(s)),
         };
         (true, note)
+    }
+
+    /// What to do when [`Self::availability`] has a note about the USB link.
+    pub fn help(&self, app: &App) -> Option<&'static str> {
+        let s = KvmSettings::load(app);
+        if !s.enabled || s.adapter.is_serial() {
+            return None;
+        }
+        if !std::path::Path::new(&app.cfg.kvm.keyboard_dev).exists() || !std::path::Path::new(&app.cfg.kvm.mouse_dev).exists() {
+            return Some(NO_GADGET_HELP);
+        }
+        usb_help(usb_state()?.as_str())
     }
 
     pub fn state_for(&self, app: &App, viewer: u64) -> Control {
@@ -772,22 +784,34 @@ pub fn handle(app: &Arc<App>, viewer: u64, user: &str, allowed: bool, ip: &str, 
     }
 }
 
-/// What to tell the user when the USB gadget isn't in use by the HDMI source
-/// (`state` from /sys/class/udc/*/state, anything but "configured"). D142:
+/// The state of the USB link in a few words: every client shows it beside its
+/// buttons, also on a phone. What to do about it is in [`usb_help`].
+pub fn usb_note(state: &str) -> String {
+    match state {
+        "not attached" => "USB not connected to the source".into(),
+        "suspended" => "The source's USB port is asleep".into(),
+        s => format!("USB is starting ({s})"),
+    }
+}
+
+/// What to do about the USB state, for the admin page and the command line.
 /// "not attached" with the cable in place is usually a source that switched
 /// its port off after the device dropped off the bus (a reboot or an update
 /// of this device); only a replug or a restart of the source brings it back.
-pub fn usb_note(state: &str) -> String {
+pub fn usb_help(state: &str) -> Option<&'static str> {
     match state {
-        "not attached" => {
-            "USB cable to the HDMI source not detected: check it is in this device's data port (USB, not PWR) and the source is on. \
-             If it is, unplug and replug it, or restart the source: some sources switch the port off after this device restarts"
-                .into()
-        }
-        "suspended" => "the HDMI source has put its USB port to sleep. The port wakes when the source does".into(),
-        s => format!("the HDMI source is still setting up the USB keyboard/mouse ({s})"),
+        "not attached" => Some(
+            "Connect the USB cable from the source to the data port of this device (USB, not PWR), and turn on the source. \
+             If it is connected, unplug and replug it, or restart the source.",
+        ),
+        "suspended" => Some("The port wakes when the source does."),
+        _ => None,
     }
 }
+
+const NO_GADGET: &str = "USB keyboard/mouse not set up on this device";
+const NO_GADGET_HELP: &str = "It needs a USB device-mode port (the data port of a Pi Zero or the OTG port of another board). \
+     Without one, use an external adapter (Settings → Remote control, docs/HARDWARE.md).";
 
 #[cfg(test)]
 mod tests {
@@ -808,9 +832,9 @@ mod tests {
     /// D142: "not attached" says what to do, not just the kernel's word.
     #[test]
     fn usb_states_say_what_to_do() {
-        let n = usb_note("not attached");
-        assert!(n.contains("data port (USB, not PWR)") && n.contains("replug"), "{n}");
-        assert!(usb_note("suspended").contains("sleep"));
+        let n = usb_help("not attached").unwrap();
+        assert!(n.contains("data port of this device (USB, not PWR)") && n.contains("replug"), "{n}");
+        assert!(usb_note("suspended").contains("asleep"));
         assert!(usb_note("addressed").contains("(addressed)"));
     }
 
@@ -1178,8 +1202,12 @@ mod helper_tests {
 
     #[test]
     fn usb_notes() {
-        assert!(usb_note("not attached").contains("replug"));
-        assert!(usb_note("suspended").contains("sleep"));
+        // Beside the buttons of a phone there is room for a few words (1.3.0).
+        for state in ["not attached", "suspended", "addressed", "powered", "default", "attached"] {
+            assert!(usb_note(state).chars().count() <= 40, "{}", usb_note(state));
+        }
+        assert!(NO_GADGET.len() <= 50);
+        assert!(usb_note("suspended").contains("asleep"));
         assert!(usb_note("powered").contains("(powered)"));
     }
 }

@@ -948,7 +948,7 @@ fn kvm_json(app: &App) -> Value {
         "adapter": s.adapter.as_str(), "serial_port": s.serial_port, "serial_baud": s.serial_baud,
         "adapters": crate::kvm::Adapter::ALL.map(|a| json!({ "id": a.as_str(), "label": a.label(), "serial": a.is_serial(), "default_baud": a.default_baud() })),
         "ports": crate::kvm::serial_ports(), "bauds": crate::kvm::adapter::BAUDS, "adapter_info": app.kvm.adapter_info(),
-        "available": available, "note": note, "usb_state": crate::kvm::usb_state(),
+        "available": available, "note": note, "help": app.kvm.help(app), "usb_state": crate::kvm::usb_state(),
         "controller": c.map(|c| json!({"user": c.user, "ip": c.ip, "since_s": c.since.elapsed().as_secs()})),
     })
 }
