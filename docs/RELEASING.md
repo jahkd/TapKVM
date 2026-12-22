@@ -54,7 +54,7 @@ The gate runs on the PC. But the GitHub code scanning (CodeQL) and Dependabot se
 
 ## Publication: GitHub builds, a draft first (D160)
 
-GitHub builds and signs every file of a release. The PC builds nothing for it.
+GitHub builds and signs every file of a release. The PC builds nothing for it. It builds the production variant only. Development builds (`--variant dev`) are for local tests, and no release has them (D181).
 
 1. `scripts/release.sh bump <version>` makes the release commit and the signed tag. Push `main` and wait until CI passes on that commit. The command updates the bold version marks in README itself. If another doc line still names the old version (for example the state line in HANDOVER), it stops before the commit. It names the lines and keeps the changes. Change these lines, run `git commit -am "Release <version>"`, then run `scripts/release.sh tag`.
 2. Push the tag (`git push origin v<version>`). CI builds everything (Linux and Raspberry Pi packages, Windows, macOS, the Android APK signed with the Android key). CI signs the checksum lists with the release key and creates a **draft** release. Devices that update from GitHub never see a draft.
@@ -81,7 +81,7 @@ If a draft shows a fault, delete it with its tag (with the OK of the owner). The
 | `RELEASE.json` | Version, tag, commit, time, release format, and every file with kind, target, size and SHA-256 |
 | `SHA256SUMS`, `SHA256SUMS.sig` | Checksums, signed with the release key (`cargo xtask verify-sig`) |
 
-All three package kinds have the same files. The server packages install the complete installer tree into `/usr/share/tapkvm/`. This tree has the scripts with their steps, `deploy/`, the board and OS profiles, the update keys and the docs (`cargo xtask release-tree`). So `sudo /usr/share/tapkvm/setup-pi.sh` works the same from a .deb, an .rpm or a checkout. CI adds the macOS disk image and the two Android APKs next to the folder: `tapkvm-android-<v>.apk` and `tapkvm-android-dev-<v>.apk` (D160, D162).
+All three package kinds have the same files. The server packages install the complete installer tree into `/usr/share/tapkvm/`. This tree has the scripts with their steps, `deploy/`, the board and OS profiles, the update keys and the docs (`cargo xtask release-tree`). So `sudo /usr/share/tapkvm/setup-pi.sh` works the same from a .deb, an .rpm or a checkout. CI adds the macOS disk image and the Android APK next to the folder: `tapkvm-android-<v>.apk` and `tapkvm-android-dev-<v>.apk` (D160, D162).
 
 A second signed list, `SHA256SUMS-desktop`, covers these files and the Windows zips.
 
@@ -151,7 +151,7 @@ There are two ways: decide before the tag, or finish a release whose tag is alre
 **Before the tag:**
 
 1. Before you push the tag, set the repository variable that skips the macOS build: `gh variable set MACOS_BUILT_LOCALLY --body 1`. The release then waits for everything but macOS (the job `macos` passes and says so). The release job runs although the macOS build was skipped (D148). It still stops if a job it needs failed, was cancelled, was skipped or ended abandoned. Abandoned means that GitHub gave it no runner (D151). The workflow test checks that condition.
-2. Push the tag. CI makes the draft release without the macOS files. `SHA256SUMS-desktop` lists the Windows zips and the Android APKs only.
+2. Push the tag. CI makes the draft release without the macOS files. `SHA256SUMS-desktop` lists the Windows zips and the Android APK only.
 3. On the Mac, in a checkout of the tag (`git fetch --tags && git checkout v<version>`):
    - `scripts/build-macos.sh --check`
    - `scripts/build-macos.sh` (builds the Apple Silicon set of the client (D147), starts it, checks the signature and disk image. No server on macOS, D143.)
@@ -173,7 +173,7 @@ The build provenance (`gh attestation verify`) covers only the files that CI bui
 3. Download the files that CI built, each artifact in its own folder: `gh run download <run> -n <artifact> -D <folder>/<artifact>`. The artifacts are `linux-and-pi`, `android`, `windows-x64` and `windows-arm64`.
 4. Put the files in one new folder, as the job `release` in `.github/workflows/ci.yml` does:
    - all files of `linux-and-pi/release/<version>/`
-   - the two APKs
+   - the APK
    - the Windows zips that are not there yet
    - the disk image.
 5. In that folder, make the second list: `sha256sum -- *.zip *.dmg tapkvm-android-*.apk > SHA256SUMS-desktop`. Then sign it with `cargo xtask sign` and check it with `cargo xtask verify-sig` (as above).

@@ -111,7 +111,8 @@ Pi Zero W box:
 - **Messages in place:** a short message shows at the bottom of the screen
   (a snackbar), or in the sheet that is open. There are no pop-ups.
 - **Picture size:** four sizes (Stretch to window, Fit to window, Fill window,
-  Actual size). Fit is the default. The app keeps the choice.
+  Actual size). Stretch is the default, as in the other clients. The app keeps the
+  choice.
 - **Full screen (D177):** a double tap on the picture, or the full screen
   button, hides the bars of the app and the system bars. A tap shows a
   floating bar with *Take control* or *Release*, *Statistics*, *Exit full
@@ -202,13 +203,13 @@ then apksigner.
   Without them, it is signed with a local test key (`VARIANT` says
   `signed=test`). Android updates an installed app only from an APK signed
   with the same key.
-- **CI:** the job `android` runs `--lint`, then builds both APKs and keeps
-  them as an artifact. On a release tag it signs the APKs with the project's
+- **CI:** the job `android` runs `--lint`, then builds the APK and keeps
+  it as an artifact. On a release tag it signs the APK with the project's
   Android key (the secrets `TAPKVM_ANDROID_KEYSTORE_B64` and
   `TAPKVM_ANDROID_KEYSTORE_PASS`). Without these secrets, the tag fails. It
-  checks the app id and name of both APKs. The release publishes them as
-  `tapkvm-android-<version>.apk` and `tapkvm-android-dev-<version>.apk`,
-  listed in the signed `SHA256SUMS-desktop` (D160, D162).
+  checks the app id and name of the APK. The release publishes it as
+  `tapkvm-android-<version>.apk`, listed in the signed `SHA256SUMS-desktop`
+  (D160). GitHub does not build the dev build: it is for local tests only (D181).
 
 Install on a phone or emulator with `adb install -r dist/prod/bin/android/tapkvm-android.apk`.
 

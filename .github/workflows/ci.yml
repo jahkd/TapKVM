@@ -13,7 +13,7 @@
 # - cross:      static musl builds for every Raspberry Pi + Linux x86_64 (scripts/build-all.sh),
 #               .deb packages + install test (scripts/package.sh), SBOM (dist/prod/sbom.cdx.json)
 #               It also cross-builds the ARM Linux clients and Windows on ARM (D126).
-# - cross-dev:   the same for the development variant (dist/dev), in its own job
+#               GitHub builds the production variant only (D181); a developer builds the other one
 # - desktop:    native builds of the client (Linux x64/arm64, Windows x64/arm64) and the server (Linux)
 #               (zip with install.ps1)
 # - macos-arm64: scripts/build-macos.sh: the Apple Silicon set (D147: no Intel or
@@ -23,7 +23,7 @@
 #               did, or when the repository variable MACOS_BUILT_LOCALLY is 1 (the macOS
 #               files of that release are built on a Mac, docs/RELEASING.md)
 # - android:    the Android app (D157, D166) with the script a developer runs: clippy and
-#               the Kotlin app's JVM tests, then both APKs (scripts/build-android.sh),
+#               the Kotlin app's JVM tests, then the APK (scripts/build-android.sh),
 #               kept as an artifact; signed with a test key, or a tag's with the release key
 # - coverage:   unit tests with coverage (scripts/check.sh --coverage), at least 93 % of
 #               lines (D142): HTML report as an artifact, the per-file table in the run's summary
@@ -315,6 +315,18 @@ jobs:
           git checkout -q --detach "$GITHUB_SHA" 2>/dev/null || git checkout -q --detach FETCH_HEAD
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA" || { echo "checked out $(git rev-parse HEAD), not $GITHUB_SHA"; exit 1; }
       - run: scripts/build-all.sh          # dist/prod/bin/<platform>/ + dist/prod/sbom.cdx.json (scripts/lib/dist.sh)
+      - name: The build is complete
+        run: |
+          servers=$(find dist/prod/bin -mindepth 2 -maxdepth 2 \( -name tapkvm-server -o -name tapkvm-server.exe \) | wc -l)
+          windows=$(find dist/prod/bin -mindepth 2 -maxdepth 2 -name tapkvm-client.exe | wc -l)
+          clients=$(find dist/prod/bin -mindepth 2 -maxdepth 2 -path '*/linux-*' -name tapkvm-client | wc -l)
+          # D153: each Linux client also as the build for older systems (glibc 2.17).
+          compat=$(find dist/prod/bin -mindepth 2 -maxdepth 2 -path '*/linux-*' -name tapkvm-client-compat | wc -l)
+          echo "$servers Linux servers (and no other), $windows Windows clients, $clients Linux clients, $compat compat"
+          test "$servers" = 5 && test "$windows" = 2 && test "$clients" = 3 && test "$compat" = 3
+          # No client for ARMv6 or RISC-V (D144).
+          test ! -e dist/prod/bin/linux-armv6/tapkvm-client && test ! -e dist/prod/bin/linux-riscv64/tapkvm-client
+          test -z "$(find dist/prod/bin -name tapkvm-server.exe)"
       - run: scripts/lib/check-macos.sh    # the code compiles for macOS (in the build image), with or without a macOS runner
       - run: scripts/package.sh all        # dist/prod/packages/*.deb and *.rpm: the server, and the client where one is built
       - run: ls dist/prod/packages/tapkvm-client_*_amd64.deb dist/prod/packages/tapkvm-client_*_arm64.deb dist/prod/packages/tapkvm-client_*_armhf.deb dist/prod/packages/tapkvm-client-*.rpm
@@ -338,35 +350,6 @@ jobs:
   # 3 Linux clients, and their packages. Their own
   # job, beside the production build, so each fits in its time limit on a
   # hosted runner.
-  cross-dev:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 240
-    steps:
-      - name: Check out (SHA-256)
-        shell: bash
-        run: |
-          # GitHub's checkout action makes a SHA-1 repository and cannot fetch these commits.
-          git init -q --object-format=sha256 .
-          git config core.autocrlf false
-          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
-          git fetch -q --no-tags --depth=1 origin "$GITHUB_SHA" || git fetch -q --no-tags --depth=1 origin "$GITHUB_REF"
-          git checkout -q --detach "$GITHUB_SHA" 2>/dev/null || git checkout -q --detach FETCH_HEAD
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA" || { echo "checked out $(git rev-parse HEAD), not $GITHUB_SHA"; exit 1; }
-      - run: scripts/build-all.sh --variant dev
-      - name: Development build is complete
-        run: |
-          servers=$(find dist/dev/bin -mindepth 2 -maxdepth 2 \( -name tapkvm-server -o -name tapkvm-server.exe \) | wc -l)
-          windows=$(find dist/dev/bin -mindepth 2 -maxdepth 2 -name tapkvm-client.exe | wc -l)
-          clients=$(find dist/dev/bin -mindepth 2 -maxdepth 2 -path '*/linux-*' -name tapkvm-client | wc -l)
-          # D153: each Linux client also as the build for older systems (glibc 2.17).
-          compat=$(find dist/dev/bin -mindepth 2 -maxdepth 2 -path '*/linux-*' -name tapkvm-client-compat | wc -l)
-          echo "dev: $servers Linux servers (and no other), $windows Windows clients, $clients Linux clients, $compat compat"
-          test "$servers" = 5 && test "$windows" = 2 && test "$clients" = 3 && test "$compat" = 3
-          # No client for ARMv6 or RISC-V (D144).
-          test ! -e dist/dev/bin/linux-armv6/tapkvm-client && test ! -e dist/dev/bin/linux-riscv64/tapkvm-client
-          test -z "$(find dist/dev/bin -name tapkvm-server.exe)"
-      - run: scripts/package.sh all --variant dev   # dist/dev/packages/, of this version
-
   desktop:
     strategy:
       fail-fast: false
@@ -457,11 +440,10 @@ jobs:
           umask 077
           echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/android-release.keystore"
           echo "TAPKVM_ANDROID_KEYSTORE=$RUNNER_TEMP/android-release.keystore" >> "$GITHUB_ENV"
-      # Both builds (D162): the app, and the dev build with sample boxes under its own id.
-      - run: scripts/build-android.sh && scripts/build-android.sh --variant dev
+      - run: scripts/build-android.sh
         env:
           TAPKVM_ANDROID_KEYSTORE_PASS: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.TAPKVM_ANDROID_KEYSTORE_PASS || '' }}
-      - name: Each APK's app id and name
+      - name: The APK's app id and name
         run: |
           bt=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
           check() {
@@ -470,20 +452,15 @@ jobs:
             grep -q "^application-label:'$3'" <<<"$b" || { echo "::error::$1: name is not $3"; exit 1; }
           }
           check dist/prod org.tapkvm.android TapKVM
-          check dist/dev org.tapkvm.android.dev "TapKVM dev"
-          grep -qx 'features=samples' dist/dev/bin/android/VARIANT || { echo "::error::the dev build has no samples"; exit 1; }
           grep -qx 'features=' dist/prod/bin/android/VARIANT || { echo "::error::the app was built with features"; exit 1; }
-      - name: The release's APKs (tags only)
+      - name: The release's APK (tags only)
         if: startsWith(github.ref, 'refs/tags/v')
         run: |
           rm -f "$RUNNER_TEMP/android-release.keystore"
           v="${GITHUB_REF_NAME#v}"
-          for d in dist/prod dist/dev; do
-            grep -qx 'signed=release' "$d/bin/android/VARIANT" || { echo "::error::the $d APK is not signed with the release key"; exit 1; }
-            grep -qx "version=$v" "$d/bin/android/VARIANT" || { echo "::error::the $d APK is not version $v"; exit 1; }
-          done
+          grep -qx 'signed=release' dist/prod/bin/android/VARIANT || { echo "::error::the APK is not signed with the release key"; exit 1; }
+          grep -qx "version=$v" dist/prod/bin/android/VARIANT || { echo "::error::the APK is not version $v"; exit 1; }
           cp dist/prod/bin/android/tapkvm-android.apk "dist/prod/bin/android/tapkvm-android-$v.apk"
-          cp dist/dev/bin/android/tapkvm-android.apk "dist/prod/bin/android/tapkvm-android-dev-$v.apk"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: android
@@ -620,7 +597,7 @@ jobs:
   # anything. abandoned: GitHub gave a job no runner (D151).
   release:
     if: always() && !cancelled() && startsWith(github.ref, 'refs/tags/v') && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && !contains(needs.*.result, 'skipped') && !contains(needs.*.result, 'abandoned')
-    needs: [test, distros, client-floor, attribution, coverage, e2e, supply-chain, fuzz, cross, cross-dev, desktop, android, macos]
+    needs: [test, distros, client-floor, attribution, coverage, e2e, supply-chain, fuzz, cross, desktop, android, macos]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     # contents: the release; id-token + attestations: build provenance (Sigstore).
@@ -655,7 +632,7 @@ jobs:
           # The Android app, signed with the release key (D160; the android job checked it).
           cp android/tapkvm-android-*.apk .
           apk=(tapkvm-android-*.apk)
-          want="tapkvm-android-${GITHUB_REF_NAME#v}.apk tapkvm-android-dev-${GITHUB_REF_NAME#v}.apk"
+          want="tapkvm-android-${GITHUB_REF_NAME#v}.apk"
           [ "${apk[*]}" = "$want" ] || { echo "expected $want, found: ${apk[*]}"; exit 1; }
           # With MACOS_BUILT_LOCALLY=1 the macOS files are added later, and this list
           # signed again with them (docs/RELEASING.md).

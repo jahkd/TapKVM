@@ -9,7 +9,7 @@
 #  c) the release waits for every job that builds or tests, directly or
 #     through another job
 #  d) every job has a time limit and every action is pinned to a full commit
-#  e) the development build has its own job, so the production build fits
+#  e) no job builds or publishes a development build (D181), so the production build fits
 #     in its time limit
 #  f) every .gitleaksignore entry names a commit of this repository, a file
 #     and a rule, with a reason above it
@@ -33,11 +33,11 @@
 #     server (D143: the server on macOS is not released; its code is still
 #     compiled for macOS by k)
 #  m) the server is built for Linux only (D143): no Windows job builds or
-#     uploads it, and the development build fails if a tapkvm-server.exe
+#     uploads it, and the cross build fails if a tapkvm-server.exe
 #     turns up; scripts/build-all.sh builds only the client for Windows, and
 #     the local Windows check (scripts/lib/check-windows.sh) compiles no server
 #     for any Windows CPU
-#  n) one client (D144): the development build counts three Linux clients
+#  n) one client (D144): the cross build counts three Linux clients
 #     named tapkvm-client and none for ARMv6 or RISC-V; nothing is built or
 #     published as tapkvm-viewer; the release takes the Apple Silicon disk
 #     image only (D147: no Intel or universal build; no command-line tarball); the upgrade test fetches the
@@ -54,7 +54,7 @@
 #     (scripts/lib/prev-release.sh, D152): after 1.0.17 was published and the
 #     older releases deleted (D149), every push to main upgraded 1.0.17 to
 #     1.0.17 and 8 distribution jobs failed; with no older release it is skipped
-#  r) the Linux client's two builds (D153): the development build counts three
+#  r) the Linux client's two builds (D153): the cross build counts three
 #     tapkvm-client-compat beside the three tapkvm-client, the package job
 #     lists the compat packages, the client-floor job runs on older systems
 #     under qemu, and the release waits for it
@@ -109,11 +109,10 @@ for f, w in wf.items():
             u = s.get("uses")
             if u and not u.startswith("./") and not re.search(r"@[0-9a-f]{40}$", u):
                 bad.append(f"d) {f}: job '{name}' uses {u}, not pinned to a full commit")
-cross = " ".join(runs("cross"))
-if "--variant dev" in cross:
-    bad.append("e) the cross job also builds the development variant (its own job keeps both within their limits)")
-if not any(r for job in jobs for r in runs(job) if "build-all.sh --variant dev" in r):
-    bad.append("e) no job builds the development variant")
+for job in jobs:
+    for r in runs(job):
+        if "--variant dev" in r or "dist/dev" in r or "tapkvm-android-dev" in r:
+            bad.append(f"e) job '{job}' builds or publishes a development build (GitHub builds production only, D181)")
 for f, w in wf.items():
     for name, j in (w or {}).get("jobs", {}).items():
         steps = j.get("steps", [])
@@ -177,13 +176,13 @@ for r in runs("desktop"):
 for s in desk.get("steps", []):
     if "tapkvm-server.exe" in json.dumps(s.get("with", {})):
         bad.append("m) the desktop job uploads a tapkvm-server.exe")
-if not any("tapkvm-server.exe" in r and "test -z" in r for r in runs("cross-dev")):
-    bad.append("m) the development build doesn't fail on a tapkvm-server.exe")
-dev = "\n".join(runs("cross-dev"))
-if not re.search(r"-path '\*/linux-\*' -name tapkvm-client\b", dev) or 'test "$clients" = 3' not in dev:
-    bad.append("n) the development build does not count three Linux clients named tapkvm-client")
-if "linux-armv6" not in dev or "linux-riscv64" not in dev:
-    bad.append("n) the development build does not check that ARMv6 and RISC-V have no client")
+if not any("tapkvm-server.exe" in r and "test -z" in r for r in runs("cross")):
+    bad.append("m) the cross build doesn't fail on a tapkvm-server.exe")
+cross = "\n".join(runs("cross"))
+if not re.search(r"-path '\*/linux-\*' -name tapkvm-client\b", cross) or 'test "$clients" = 3' not in cross:
+    bad.append("n) the cross build does not count three Linux clients named tapkvm-client")
+if "linux-armv6" not in cross or "linux-riscv64" not in cross:
+    bad.append("n) the cross build does not check that ARMv6 and RISC-V have no client")
 text = open(".github/workflows/ci.yml").read()
 for l in text.splitlines():
     if "tapkvm-viewer" in l and "-p 'tapkvm-viewer" not in l and not l.lstrip().startswith("#"):
@@ -222,8 +221,8 @@ else:
         if got != want:
             bad.append(f"o) the release's 'if' is {got} for {ref} with needs {sorted(set(res))}, want {want}")
 # r) The Linux client's two builds (D153).
-if not re.search(r"-path '\*/linux-\*' -name tapkvm-client-compat\b", dev) or 'test "$compat" = 3' not in dev:
-    bad.append("r) the development build does not count three Linux tapkvm-client-compat builds")
+if not re.search(r"-path '\*/linux-\*' -name tapkvm-client-compat\b", cross) or 'test "$compat" = 3' not in cross:
+    bad.append("r) the cross build does not count three Linux tapkvm-client-compat builds")
 cross = "\n".join(runs("cross"))
 if "tapkvm-client-compat_*_amd64.deb" not in cross or "tapkvm-client-compat-*.rpm" not in cross:
     bad.append("r) the package job does not list the compat packages")
@@ -287,13 +286,9 @@ rel = "\n".join(runs("release"))
 rel_files = json.dumps(jobs.get("release", {}).get("steps", []))
 if "tapkvm-android-*.apk" not in rel or "tapkvm-android-*.apk" not in rel_files:
     bad.append("u) the release does not publish tapkvm-android-<version>.apk and list it in SHA256SUMS-desktop")
-# y) Both Android builds (D162): the job builds the dev variant too, checks each
-# APK's app id, and the release publishes tapkvm-android-dev-<version>.apk beside
-# the normal app, in SHA256SUMS-desktop.
-if "--variant dev" not in an or "org.tapkvm.android.dev" not in an or "aapt2" not in an:
-    bad.append("y) the android job does not build the dev variant and check both app ids")
-if "tapkvm-android-dev-" not in rel:
-    bad.append("y) the release does not publish tapkvm-android-dev-<version>.apk")
+# y) The APK is the app itself (D181: no dev build): its app id is checked.
+if "org.tapkvm.android" not in an or "aapt2" not in an:
+    bad.append("y) the android job does not check the app id")
 # z) The Gradle wrapper jar runs code from the repository: it is checked first.
 for n in apk:
     uses = [st.get("uses", "") for st in jobs[n].get("steps", [])]

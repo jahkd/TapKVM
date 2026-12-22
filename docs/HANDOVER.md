@@ -97,7 +97,7 @@ Before the reinstall, the 1.0.0 development build passed 21 feature checks on th
 3. **The DVR as the source:** which HDMI modes it sends, relative vs absolute mouse and its scale, the pattern-lock drag.
 4. **Visual check of the desktop GUI client** on Linux/macOS/Windows (`cargo run -p tapkvm-client`), including the certificate warning screens.
 5. **Other boards** on real hardware (Zero 2 W, Pi 4/5, Rockchip, x86 with a USB grabber).
-6. **The Android app (D157, D162, D166, docs/ANDROID.md):** part of each release, as the app and a dev build. The screens are Kotlin and Jetpack Compose over the Rust engine in `android/src`. `scripts/build-android.sh` and CI (job `android`) build it with Gradle.
+6. **The Android app (D157, D162, D166, docs/ANDROID.md):** part of each release. The dev build with samples is for local tests only (D181). The screens are Kotlin and Jetpack Compose over the Rust engine in `android/src`. `scripts/build-android.sh` and CI (job `android`) build it with Gradle.
 
    The engine's tests run with the workspace tests. The app's JVM tests run in `--lint`, its screen tests on an emulator (`--ui-tests`). It pairs from the QR code of the box (D158). It keeps its tokens sealed with the Android Keystore. Away from home it uses the tunnel of the box (D159). It installs its updates from GitHub (D171).
 
