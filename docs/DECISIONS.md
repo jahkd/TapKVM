@@ -2945,6 +2945,7 @@ Tests: `compliance.rs` (`the_admin_page_over_the_internet_needs_authenticators`)
 | Question | Options | Chosen | Why |
 |---|---|---|---|
 | How root closes the admin page over the internet | the same setting; `tunnel off`; **a lock file of root** | `/etc/tapkvm/admin-page.lock`, with `admin tunnel page-off` and `page-on` | A stolen administrator sign-in can change a setting, but not this file. `tunnel off` also stops the apps |
+| If the server does not see the lock file | say "locked"; **an error, with the page off** | `Ctl::Page` asks the server | Containers can have different `/etc/tapkvm` folders |
 | If the server does not run | an error; **write the lock first** | The file is written before the server is told | The lock must work when the server does not answer |
 | Which commands need root | a list of those that do; **a list of those that do not** | Only commands that read are on the list | A new command is safe before somebody thinks about it |
 | The one-time sign-in link (D50) | development builds only; **each build** | `admin login-code`, root only, one use, 10 minutes, audited | Root on the box can already set a new password. The link changes no password |

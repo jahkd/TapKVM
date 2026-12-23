@@ -458,3 +458,21 @@ async fn a_failed_page_on_keeps_the_lock() {
     assert!(crate::cli::with_page_lock(&file, false, fails).await.is_err());
     assert!(file.exists(), "page-off locks also without the server");
 }
+
+/// The page closes, but the command does not say "locked" when the server cannot see the
+/// lock: an administrator could then turn the page on again.
+#[tokio::test]
+async fn page_off_fails_when_the_server_does_not_see_the_lock() {
+    let (app, _rx) = crate::tests::test_app();
+    let file = crate::tunnel::lock_file(&app);
+    let _ = std::fs::remove_file(&file);
+    app.db.set_setting(crate::tunnel::KEY_ADMIN_PAGE, "1").unwrap();
+    let e = crate::control::execute(&app.db, Some(&app), Ctl::Page { on: false }).await.unwrap_err().to_string();
+    assert!(e.contains("does not see the lock"), "{e}");
+    assert_eq!(app.db.setting(crate::tunnel::KEY_ADMIN_PAGE).unwrap().as_deref(), Some("0"), "closed in any case");
+    let last = &app.db.audit_list(1, None, "admin_page.locked").unwrap()[0];
+    assert_ne!(last.result, "ok");
+    crate::tunnel::set_page_lock(&file, true).unwrap();
+    crate::control::execute(&app.db, Some(&app), Ctl::Page { on: false }).await.unwrap();
+    std::fs::remove_file(&file).unwrap();
+}

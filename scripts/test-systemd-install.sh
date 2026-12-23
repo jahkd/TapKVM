@@ -97,11 +97,11 @@ one() {
     echo "    the container can write the kernel's settings (/proc/sys): refusing to run the installer"; return 1; fi
   [ "$(docker exec "$c" uname -m)" = x86_64 ] || { echo "    the container is not x86-64 ($(docker exec "$c" uname -m))"; return 1; }
   # running, or degraded (a unit the container can't run, such as a getty)
-  # (systemctl answers nothing until systemd's bus is up: a second or two)
+  # (systemctl answers nothing, "offline" or "starting" until systemd's bus is up: a second or two)
   local st=""
   for _ in $(seq 60); do
     st=$(docker exec "$c" timeout 120 systemctl is-system-running --wait 2>/dev/null || true)
-    [ -z "$st" ] || break; sleep 1
+    case "$st" in ""|offline|initializing|starting) sleep 1 ;; *) break ;; esac
   done
   case "$st" in running|degraded) echo "    systemd: $st" ;; *) echo "    systemd did not start ($st)"; return 1 ;; esac
   docker exec -e PKGCACHE_PRELUDE="$PKGCACHE_PRELUDE" "$c" bash -c '
@@ -146,10 +146,12 @@ one() {
     wait_update() {   # wait_update WANT: the update job ends with status WANT
       local st=""
       for _ in $(seq 240); do
-        st=$(tapkvm-server admin update status --json 2>/dev/null | sed -n "s/.*\"status\": *\"\([a-z-]*\)\".*/\1/p" | head -1)
+        # No answer while the services restart: asked again.
+        st=$(tapkvm-server admin update status --json 2>/tmp/status.err | sed -n "s/.*\"status\": *\"\([a-z-]*\)\".*/\1/p" | head -1) ||
+          { echo "    (no status: $(tail -1 /tmp/status.err))"; st=""; }
         case "$st" in applying|rolling-back|"") sleep 1 ;; *) break ;; esac
       done
-      [ "$st" = "$1" ] || { tapkvm-server admin update status 2>&1 | tail -20 | sed "s/^/      /"; fail "update ended \"$st\", not \"$1\""; }
+      [ "$st" = "$1" ] || { tapkvm-server admin update status 2>&1 | tail -20 | sed "s/^/      /" || true; fail "update ended \"$st\", not \"$1\""; }
     }
     has_user() { tapkvm-server admin user list 2>/dev/null | grep -qw updtest || fail "the user made before the update is gone $1"; }
     tapkvm-server admin update apply /upd/test.tapkvmpkg > /tmp/apply.log 2>&1 || { sed "s/^/      /" /tmp/apply.log; fail "admin update apply"; }

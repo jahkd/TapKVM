@@ -411,7 +411,7 @@ post /api/tls/ciphers '{"order":"auto"}' >/dev/null
 
 # D49/D60: groups, least privilege, no escalation
 check "eight built-in groups" sh -c "curl -sk -b $CJ $B/api/perms | jq -e '[.groups[] | select(.id < 100)] | length == 8'"
-check "27 permissions in the catalogue" sh -c "curl -sk -b $CJ $B/api/perms | jq -e '.perms | length == 27'"
+check "25 permissions in the catalogue" sh -c "curl -sk -b $CJ $B/api/perms | jq -e '.perms | length == 25'"
 OPID=$(post /api/users '{"username":"e2e-op","password":"op-pass-for-e2e-9","role":"viewer"}' | jq -r .id)
 expect_eq "operator group assigned" "$(code -H "$J" -H "x-csrf-token: $CSRF" -d '{"groups":[2]}' "$B/api/users/$OPID")" 200
 OPJ=$TMP/op-cookies

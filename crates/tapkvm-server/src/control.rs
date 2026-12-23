@@ -618,6 +618,13 @@ pub async fn execute(db: &Db, app: Option<&App>, c: Ctl) -> anyhow::Result<Value
             if !on && let Some(a) = app {
                 a.sessions.end_remote_pages();
             }
+            // Root's lock is a file: "locked" is only true when the server sees it too.
+            if !on && app.is_some_and(|a| !crate::tunnel::page_locked(a)) {
+                let _ = db.audit(&actor(), IP, "admin_page.locked", "", "the server does not see the lock");
+                anyhow::bail!(
+                    "the page is off, but the server does not see the lock: an administrator can turn the page on again. Do the server and this command use the same /etc/tapkvm?"
+                );
+            }
             audit(if on { "admin_page.unlocked" } else { "admin_page.locked" }, "");
             json!({ "on": open })
         }

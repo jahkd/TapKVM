@@ -22,6 +22,7 @@ services:
       - netd-run:/run/tapkvm
       - server-run:/run/tapkvm-server
       - data:/var/lib/tapkvm
+      - etc:/etc/tapkvm
 
   server:
     <<: *image
@@ -38,6 +39,7 @@ services:
       - data:/var/lib/tapkvm
       - netd-run:/run/tapkvm
       - server-run:/run/tapkvm-server
+      - etc:/etc/tapkvm
     healthcheck:
       test: ["CMD", "curl", "-skf", "https://127.0.0.1/api/info"]
       interval: 3s
@@ -48,7 +50,7 @@ services:
   # Home Assistant's Mosquitto add-on.
   mosquitto:
     image: eclipse-mosquitto:2
-    command: ["sh", "-c", "printf 'listener 1883\\nallow_anonymous false\\npassword_file /tmp/pw\\n' > /tmp/m.conf && mosquitto_passwd -c -b /tmp/pw tapkvm e2e-mqtt-pw && chown mosquitto:mosquitto /tmp/pw && chmod 0700 /tmp/pw && exec mosquitto -c /tmp/m.conf"]
+    command: ["sh", "-c", "rm -f /tmp/pw && printf 'listener 1883\\nallow_anonymous false\\npassword_file /tmp/pw\\n' > /tmp/m.conf && mosquitto_passwd -c -b /tmp/pw tapkvm e2e-mqtt-pw && chown mosquitto:mosquitto /tmp/pw && chmod 0700 /tmp/pw && exec mosquitto -c /tmp/m.conf"]
 
   tester:
     image: tapkvm:test
@@ -71,8 +73,10 @@ services:
       - ../tests/e2e:/tests:ro
       - data:/var/lib/tapkvm:ro
       - server-run:/run/tapkvm-server
+      - etc:/etc/tapkvm   # as on a box: root's lock is a file there
 
 volumes:
   data: {}
   netd-run: {}
   server-run: {}
+  etc: {}

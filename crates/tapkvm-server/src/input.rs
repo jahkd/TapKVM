@@ -1388,13 +1388,22 @@ mod sup_tests {
     async fn good_video_ends_the_count_of_mode_changes() {
         let script =
             "i=0\nwhile [ $i -lt 70 ]; do cat \"$D/au.bin\"; sleep 0.1; i=$((i+1)); done\necho 'reason not-negotiated (-4)' >&2\nexit 1";
-        let (app, _tx, mut rx, _dir) = rig("renegotiate-later", script);
+        let (app, _tx, mut rx, dir) = rig("renegotiate-later", script);
+        // The mode of the source stays the same: the machine of the test may have the real tool.
+        let mode = "Active width: 1920\nActive height: 1080\nPixelclock: 148500000 Hz (60.00 frames per second)\n";
+        let v = crate::netd::nm::script::Script::new(&[
+            (format!("v4l2-ctl -d {} --query-dv-timings", app.cfg.video.device).as_str(), Ok(mode)),
+            ("v4l2-ctl", Ok("")),
+        ]);
+        let fake = crate::netd_tools::host::Fake { root: dir.join("root"), runner: v, pm: "", os: "" };
         let mut s = sup(&app, Backend::HdmiRx, Encoder::X264);
         let (l, i) = level(&app);
         s.set_input(InputState::Locked);
         s.renegotiated = RENEGOTIATIONS;
-        let r = s.run_pipeline(SourceMode { width: 1920, height: 1080, fps: 60 }, l, i, &mut rx).await;
-        assert!(matches!(r, Outcome::SourceChanged));
+        let from = SourceMode { width: 1920, height: 1080, fps: 60 };
+        let r = crate::netd_tools::host::with(fake, s.run_pipeline(from, l, i, &mut rx)).await;
+        let why = if let Outcome::Failed(w) = &r { w.as_str() } else { "another outcome" };
+        assert!(matches!(r, Outcome::SourceChanged), "{why}");
         assert_eq!(s.renegotiated, 1);
     }
 }
