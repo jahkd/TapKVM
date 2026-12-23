@@ -96,6 +96,17 @@ async fn newest_release(work: &Path) -> anyhow::Result<String> {
     newest_tag(&std::fs::read_to_string(&f)?).ok_or_else(|| anyhow::anyhow!("no release found in the Lynis tags"))
 }
 
+/// Turn off the timer of the distribution's Lynis package. It scans with an older Lynis
+/// each night, minutes of work on a small board, and replaces the report of our scan.
+/// Only beside the official copy: else that timer is the one that scans.
+async fn distribution_timer_off() -> bool {
+    if installed_version().is_none() {
+        return false;
+    }
+    let state = host::run("systemctl", &["is-enabled", "lynis.timer"], 10).await.unwrap_or_default();
+    state.trim() == "enabled" && host::run("systemctl", &["disable", "--now", "lynis.timer"], 30).await.is_ok()
+}
+
 /// Install or update the official Lynis. `force` installs even when Lynis
 /// isn't there yet (the Install button); the daily job passes `false`.
 /// Returns a short result for the Jobs page.
@@ -115,7 +126,8 @@ pub async fn update(force: bool) -> anyhow::Result<String> {
     set_mode(&work, 0o700);
     let r = update_in(&work, have.as_deref()).await;
     let _ = std::fs::remove_dir_all(&work);
-    r
+    let off = distribution_timer_off().await;
+    r.map(|m| if off { format!("{m}. The daily scan of the lynis package is off: TapKVM scans with this copy") } else { m })
 }
 
 async fn update_in(work: &Path, have: Option<&str>) -> anyhow::Result<String> {
@@ -267,5 +279,29 @@ mod tests {
         // A binary OpenPGP public key packet stream: tag 6 (public key) first.
         // Binary OpenPGP: the first packet is a public key (old format 0x99, new 0xc6).
         assert!(KEY.len() > 500 && (KEY[0] == 0x99 || KEY[0] == 0xc6), "binary OpenPGP key");
+    }
+}
+
+#[cfg(test)]
+mod timer_tests {
+    use super::*;
+    use crate::netd_tools::host::script::{Script, machine, put};
+    use crate::netd_tools::host::with;
+
+    /// The package's own timer scans with an older Lynis and replaces the report: it goes
+    /// off once TapKVM's copy is there, and only then.
+    #[tokio::test]
+    async fn the_timer_of_the_package_goes_off_beside_the_official_copy() {
+        for (copy, state, off) in [(true, "enabled\n", true), (false, "enabled\n", false), (true, "disabled\n", false)] {
+            let s = Script::new().on("systemctl is-enabled lynis.timer", Ok(state)).on("systemctl disable --now lynis.timer", Ok(""));
+            let (fk, calls, root) = machine(&format!("lynis-timer-{copy}-{}", state.trim()), s);
+            if copy {
+                put(&root, "/opt/tapkvm/lynis/3.1.7/lynis/lynis", "#!/bin/sh\n");
+                std::os::unix::fs::symlink("3.1.7", root.join("opt/tapkvm/lynis/current")).unwrap();
+            }
+            assert_eq!(with(fk, distribution_timer_off()).await, off, "{copy} {state}");
+            let ran = calls.calls().iter().any(|c| c.contains("disable --now lynis.timer"));
+            assert_eq!(ran, off, "{copy} {state}");
+        }
     }
 }

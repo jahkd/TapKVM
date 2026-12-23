@@ -88,6 +88,19 @@ pub(super) const SCENES: &[Scene] = &[
             then: Pending::Do(super::actions::Action::Power("press")),
         })
     }),
+    ("21-page-remote", || {
+        let s = tapkvm_reach::page::PageStatus { remote: false, tunnel: true, can_open: true, can_change: true };
+        with(Dialog::PageRemote { status: Some(Ok(s)) })
+    }),
+    ("22-page-confirm", || {
+        with(Dialog::PageConfirm {
+            ask: super::admin_page::PageAsk::Open,
+            totp: true,
+            text: String::new(),
+            error: Some("That code is wrong. Try again.".into()),
+            busy: false,
+        })
+    }),
     ("20-type-text", || with(Dialog::TypeText { text: "sudo systemctl restart nginx".into() })),
 ];
 

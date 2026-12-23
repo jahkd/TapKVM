@@ -8,7 +8,7 @@ use super::*;
 
 pub(crate) async fn status(State(app): St, h: HeaderMap, m: Method) -> R {
     let (s, tok) = own(&app, &h, &m, false)?;
-    let me = json!({ "user": s.username, "role": s.role, "elevated_secs": app.sessions.elevation_left(&tok), "perms": crate::perm::keys(&s.perms), "build": { "login_code": LOGIN_CODE_BUILD } });
+    let me = json!({ "user": s.username, "role": s.role, "elevated_secs": app.sessions.elevation_left(&tok), "perms": crate::perm::keys(&s.perms), "build": { "dev": DEV_BUILD } });
     if !s.perms.contains(&Perm::DashboardView) {
         // Signed in, but no dashboard permission: only who they are.
         return Ok(Json(

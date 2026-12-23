@@ -201,14 +201,19 @@ pub(crate) async fn backups_create(State(app): St, h: HeaderMap, m: Method, Conn
     let (user, ip) = (a.username.clone(), ip_of(&addr));
     audit(&app, &user, &ip, "backup.create", "manual", "started");
     let app2 = app.clone();
-    tokio::spawn(async move {
+    let work = async move {
         let r = crate::monitor::backup_now(&app2, "manual").await;
         let what = match &r {
             Ok(v) => v["name"].as_str().unwrap_or_default().to_string(),
             Err(e) => e.clone(),
         };
         audit(&app2, &user, &ip, "backup.created", &what, if r.is_ok() { "ok" } else { "failed" });
-    });
+    };
+    if crate::tunnel::tunnelled() {
+        tokio::spawn(crate::tunnel::as_tunnelled(work))
+    } else {
+        tokio::spawn(work)
+    };
     Ok(Json(json!({ "started": true })))
 }
 

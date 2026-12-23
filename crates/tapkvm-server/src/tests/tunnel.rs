@@ -712,3 +712,116 @@ async fn the_admin_page_works_from_the_app_through_the_tunnel() {
     };
     tokio::time::timeout(std::time::Duration::from_secs(10), ended).await.expect("and its stream");
 }
+
+/// A lost app that asks again and again leaves one entry for each kind of refusal,
+/// not one for each request: the trail stays readable and the card does not fill.
+#[tokio::test(flavor = "multi_thread")]
+async fn refused_admin_pages_are_in_the_trail_once() {
+    let (fp, app, addr, token) = remote_page().await;
+    let viewer = app_token(&app, "viewer", crate::tests::VIEWER_PW.as_str(), "Tablet").await;
+    let body = format!(r#"{{"password":"{}"}}"#, crate::tests::ADMIN_PW.as_str());
+    let rows = |what: &str| {
+        let all = app.db.audit_list(0, None, "").unwrap();
+        all.iter().filter(|r| r.action == "admin_page.open" && r.result.contains(what)).count()
+    };
+    for _ in 0..4 {
+        let (st, _) = through(addr, AWAY, &fp, &post_json("/api/admin-page/open", "{}", &bearer_line(&viewer))).await.unwrap();
+        assert_eq!(st, 403);
+    }
+    assert_eq!(rows("no admin-page access"), 1);
+    app.db.set_setting(KEY_ADMIN_PAGE, "0").unwrap();
+    for _ in 0..4 {
+        let (st, _) = through(addr, AWAY, &fp, &post_json("/api/admin-page/open", &body, &bearer_line(&token))).await.unwrap();
+        assert_eq!(st, 403);
+    }
+    assert_eq!(rows("over the internet is off"), 1, "the attempt is in the trail");
+    app.db.set_setting(KEY_ADMIN_PAGE, "1").unwrap();
+    for _ in 0..crate::auth::TUNNEL_LOGIN_BUDGET {
+        app.sessions.tunnel.login_failed();
+    }
+    for _ in 0..4 {
+        let (st, _) = through(addr, AWAY, &fp, &post_json("/api/admin-page/open", &body, &bearer_line(&token))).await.unwrap();
+        assert_eq!(st, 429);
+    }
+    assert_eq!(rows("too many"), 1);
+}
+
+/// What a task of a tunnelled request writes to the trail has the mark too.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_background_task_keeps_the_mark_of_the_tunnel() {
+    let (app, _rx) = test_app();
+    let run = |key: &'static str| {
+        let a = app.clone();
+        let work = async move {
+            let _ = a.db.audit("admin", "203.0.113.7", key, "", "ok");
+            Ok(String::new())
+        };
+        crate::bell::task(&app, "admin", crate::perm::Perm::SystemManage, key, "Test", "", work).unwrap();
+    };
+    crate::tunnel::as_tunnelled(async { run("task.away") }).await;
+    run("task.home");
+    let find = |key: &str| app.db.audit_list(0, None, "").unwrap().into_iter().find(|r| r.action == key);
+    for _ in 0..100 {
+        if find("task.away").is_some() && find("task.home").is_some() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert!(find("task.away").unwrap().target.ends_with(crate::tunnel::AUDIT_MARK));
+    assert!(!find("task.home").unwrap().target.ends_with(crate::tunnel::AUDIT_MARK));
+}
+
+/// The list of sign-ins (and the access review) has no page of a removed device.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_removed_devices_page_is_not_a_live_sign_in() {
+    let (fp, app, addr, token) = remote_page().await;
+    open_away(&fp, addr, &token).await;
+    let pages = || app.sessions.list_web(None).iter().filter(|s| s.agent == "TapKVM app").count();
+    assert_eq!(pages(), 1);
+    app.db.revoke_device(app.sessions.lookup(&token).unwrap().device_id.unwrap()).unwrap();
+    assert_eq!(pages(), 0);
+}
+
+/// The master lock: root closes the page to the internet on the box. The open page
+/// ends, and no administrator opens it again from an app or the page, at home or away.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_lock_on_the_box_beats_every_administrator() {
+    let (fp, app, addr, token) = remote_page().await;
+    let page = open_away(&fp, addr, &token).await;
+    set_page_lock(&lock_file(&app), true).unwrap();
+    // The file alone does it, also when nothing tells the server.
+    assert_eq!(through(addr, AWAY, &fp, &get_as("/api/users", &page)).await.unwrap().0, 404);
+    crate::control::execute(&app.db, Some(&app), crate::control::Ctl::Page { on: false }).await.unwrap();
+    assert!(app.sessions.lookup(&page).is_none(), "the open page ends");
+    let body = format!(r#"{{"on":true,"password":"{}"}}"#, crate::tests::ADMIN_PW.as_str());
+    let (st, b) = through(addr, AWAY, &fp, &post_json("/api/admin-page", &body, &bearer_line(&token))).await.unwrap();
+    assert_eq!(st, 403, "{b}");
+    assert!(b.contains("locked on the box"), "{b}");
+    let web = crate::tests::perms::elevated_admin(&app).await;
+    assert_eq!(web.post("/api/admin-page", serde_json::json!({ "on": true })).await.status, StatusCode::FORBIDDEN);
+    assert_eq!(web.get("/api/admin-page").await.json["locked"], true);
+    app.db.set_setting(KEY_ADMIN_PAGE, "1").unwrap();
+    assert!(!admin_page(&app), "not by a restored setting either");
+    // The apps' own remote access goes on.
+    let info = "GET /api/info HTTP/1.1\r\nHost: kvm.example.com\r\nConnection: close\r\n\r\n";
+    assert_eq!(through(addr, AWAY, &fp, info).await.unwrap().0, 200);
+
+    app.db.set_setting(KEY_ADMIN_PAGE, "0").unwrap();
+    set_page_lock(&lock_file(&app), false).unwrap();
+    set_page_lock(&lock_file(&app), false).unwrap();
+    assert!(!admin_page(&app));
+    crate::control::execute(&app.db, Some(&app), crate::control::Ctl::Page { on: true }).await.unwrap();
+    assert!(admin_page(&app), "root turns it on again");
+    assert_eq!(web.post("/api/admin-page", serde_json::json!({ "on": false })).await.status, StatusCode::OK);
+    app.db.set_setting(KEY_ENABLED, "0").unwrap();
+    // Without remote access the lock goes, the page stays closed, and the trail has it.
+    let unlocked = || app.db.audit_list(0, None, "").unwrap().iter().filter(|r| r.action == "admin_page.unlocked").count();
+    let before = unlocked();
+    let r = crate::control::execute(&app.db, Some(&app), crate::control::Ctl::Page { on: true }).await.unwrap();
+    assert_eq!((r["on"].as_bool(), unlocked()), (Some(false), before + 1));
+    assert_eq!(app.db.setting(KEY_ADMIN_PAGE).unwrap().as_deref(), Some("0"));
+    let rows = app.db.audit_list(0, None, "").unwrap();
+    for a in ["admin_page.locked", "admin_page.unlocked"] {
+        assert!(rows.iter().any(|r| r.action == a), "{a}");
+    }
+}

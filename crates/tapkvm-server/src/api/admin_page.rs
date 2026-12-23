@@ -29,6 +29,7 @@ pub(crate) async fn admin_page_get(State(app): St, h: HeaderMap, m: Method) -> R
     let totp = app.db.user_by_id(s.user_id)?.is_some_and(|u| u.totp_enabled);
     Ok(Json(json!({
         "remote": crate::tunnel::admin_page(&app),
+        "locked": crate::tunnel::page_locked(&app),
         "tunnel": crate::tunnel::enabled(&app),
         "can_open": crate::perm::web_access(&s.perms),
         "can_change": s.perms.contains(&Perm::SecurityManage),
@@ -60,6 +61,24 @@ async fn confirm(app: &Arc<App>, s: &Session, c: &Confirm, ip: &str) -> Result<(
     r
 }
 
+/// A refusal in the audit trail: one entry for each account, action and kind of
+/// refusal in the limiter's window, so that a lost app that asks again and again does
+/// not fill the trail (review A1).
+fn refused(app: &App, s: &Session, ip: &str, action: &str, kind: &str, why: &str) {
+    if app.login_ip.refusal(&format!("{action}|{}|{kind}", s.user_id)).is_some() {
+        audit(app, &s.username, ip, action, "", &format!("refused: {why}"));
+    }
+}
+
+/// A failed check in the trail: each wrong answer, and once that the limit is reached.
+fn check_failed(app: &App, s: &Session, ip: &str, action: &str, e: &ApiErr) {
+    match e {
+        e if e.2 == Some("confirm_required") => {}
+        e if e.0 == StatusCode::TOO_MANY_REQUESTS => refused(app, s, ip, action, "limit", &e.1),
+        e => audit(app, &s.username, ip, action, "", &format!("failed: {}", e.1)),
+    }
+}
+
 /// Open the admin page: a page session for the proxy of the app that asks.
 pub(crate) async fn admin_page_open(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<Confirm>) -> R {
     let (s, tok) = caller(&app, &h, &m)?;
@@ -68,22 +87,22 @@ pub(crate) async fn admin_page_open(State(app): St, h: HeaderMap, m: Method, Con
         return Err(ApiErr::forbidden("only the TapKVM apps open the admin page this way"));
     }
     if !crate::perm::web_access(&s.perms) {
-        audit(&app, &s.username, &ip, "admin_page.open", "", "refused: no admin-page access");
+        refused(&app, &s, &ip, "admin_page.open", "access", "no admin-page access");
         return Err(ApiErr::forbidden("this account can only watch. Ask an administrator for admin-page access"));
     }
     if tunnelled() {
         if !crate::tunnel::admin_page(&app) {
+            refused(&app, &s, &ip, "admin_page.open", "off", "the admin page over the internet is off");
             return Err(ApiErr::forbidden(
                 "the admin page over the internet is off. An administrator can turn it on in the app's settings",
             ));
         }
         if mfa_blocked(&app, s.user_id, &s.perms) {
+            refused(&app, &s, &ip, "admin_page.open", "totp", "authenticator required (auth.require_totp)");
             return Err(totp_enrol_required());
         }
         if let Err(e) = confirm(&app, &s, &b, &ip).await {
-            if e.2 != Some("confirm_required") {
-                audit(&app, &s.username, &ip, "admin_page.open", "", &format!("failed: {}", e.1));
-            }
+            check_failed(&app, &s, &ip, "admin_page.open", &e);
             return Err(e);
         }
     }
@@ -110,17 +129,23 @@ pub(crate) async fn admin_page_set(State(app): St, h: HeaderMap, m: Method, Conn
         need_elev(&app, &h, &m, Perm::SecurityManage)?;
     } else {
         if !s.perms.contains(&Perm::SecurityManage) {
+            refused(&app, &s, &ip, action, "access", "not an administrator");
             return Err(ApiErr::forbidden("only an administrator can change this"));
         }
         if mfa_blocked(&app, s.user_id, &s.perms) {
+            refused(&app, &s, &ip, action, "totp", "authenticator required (auth.require_totp)");
             return Err(totp_enrol_required());
         }
         if let Err(e) = confirm(&app, &s, &b.confirm, &ip).await {
-            if e.2 != Some("confirm_required") {
-                audit(&app, &s.username, &ip, action, "", &format!("failed: {}", e.1));
-            }
+            check_failed(&app, &s, &ip, action, &e);
             return Err(e);
         }
+    }
+    if b.on && crate::tunnel::page_locked(&app) {
+        refused(&app, &s, &ip, action, "locked", "locked on the box");
+        return Err(ApiErr::forbidden(
+            "the admin page over the internet is locked on the box. Only root can unlock it there: sudo tapkvm-server admin tunnel page-on",
+        ));
     }
     if b.on && !crate::tunnel::enabled(&app) {
         return Err(ApiErr::bad("turn on remote access through Cloudflare first (Settings → Network)"));

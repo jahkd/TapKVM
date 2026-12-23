@@ -19,6 +19,41 @@ use std::sync::Arc;
 pub const ACTOR: &str = "cli(root)";
 pub const IP: &str = "local";
 
+/// The actor of the entries that a command makes.
+pub fn actor() -> String {
+    let name = PERSON.try_with(Clone::clone).unwrap_or_default();
+    if name.is_empty() { ACTOR.into() } else { format!("cli(root, {name})") }
+}
+
+tokio::task_local! {
+    static PERSON: String;
+}
+
+/// Who used `sudo` for this process.
+pub fn person() -> Option<String> {
+    std::env::var("SUDO_USER").ok().filter(|n| n != "root")
+}
+
+/// Run `f` for the person `name`.
+pub async fn as_person<F: std::future::Future>(name: Option<&str>, f: F) -> F::Output {
+    let plain = |n: &&str| {
+        n.len() <= 32
+            && n.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
+            && n.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'.'))
+    };
+    PERSON.scope(name.filter(plain).unwrap_or_default().to_string(), f).await
+}
+
+/// A command from an account that may not run it.
+/// In the trail once for each window: the server's own account has no reason to try.
+pub fn refuse(app: &App, uid: u32, c: &Ctl) {
+    let what = serde_json::to_value(c).ok().and_then(|v| v["cmd"].as_str().map(String::from)).unwrap_or_default();
+    tracing::warn!("rejected root-only admin command {what} from uid {uid}");
+    if app.login_ip.refusal(&format!("cli|{uid}|{what}")).is_some() {
+        let _ = app.db.audit(&format!("cli(uid {uid})"), IP, "cli.refused", &what, "refused: this command needs root");
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
 pub enum Ctl {
@@ -143,6 +178,11 @@ pub enum Ctl {
     ConfigCommit {
         changes: Vec<(String, Option<String>)>,
     },
+    /// The admin page over the internet, from the command line (D188): off (with the
+    /// lock file, which the command line writes itself as root), or on again.
+    Page {
+        on: bool,
+    },
     /// Remote access through Cloudflare (D159): status, or turn it off.
     Tunnel {
         #[serde(default)]
@@ -161,30 +201,27 @@ pub enum Ctl {
 /// the server's own account is not enough. Debug builds (a developer's PC,
 /// where the server runs as you) also accept the server's uid.
 pub fn root_only(c: &Ctl) -> bool {
-    match c {
-        Ctl::LoginCode { .. } => true,
-        // A pairing code signs an app in as that user (D175).
-        Ctl::Pair { .. } => true,
-        // Turning remote access off changes what the internet reaches (D175).
-        Ctl::Tunnel { off } => *off,
-        // Who may do what (G15): access changes are security decisions.
-        Ctl::UserAdd { .. }
-        | Ctl::UserDel { .. }
-        | Ctl::UserPasswd { .. }
-        | Ctl::UserRole { .. }
-        | Ctl::UserGroups { .. }
-        | Ctl::UserEnable { .. }
-        | Ctl::TotpReset { .. } => true,
-        Ctl::AuditNote { .. } => true,
-        // Installing packages as root.
-        Ctl::Tools { enable, .. } => enable.is_some(),
-        // Opening and closing ports.
-        Ctl::Firewall { action, .. } => action.is_some(),
-        // Security-relevant settings (sign-in, encryption, remote control, time trust…).
-        Ctl::ConfigCommit { changes } => changes.iter().any(|(k, _)| crate::config_schema::find(k).is_some_and(|s| s.security)),
-        Ctl::SettingSet { key, .. } => crate::config_schema::find(key).is_some_and(|s| s.security),
-        _ => false,
-    }
+    // What only reads. Everything else, a new command too, is root's (D188).
+    !matches!(
+        c,
+        Ctl::Status
+            | Ctl::UserList
+            | Ctl::GroupList
+            | Ctl::TotpStatus { .. }
+            | Ctl::DeviceList
+            | Ctl::KvmMedia { insert: None, eject: false, .. }
+            | Ctl::KvmMacros { .. }
+            | Ctl::Firewall { action: None, .. }
+            | Ctl::Power { action: None }
+            | Ctl::Kvm { test: false }
+            | Ctl::AuditVerify
+            | Ctl::AuditList { .. }
+            | Ctl::Logs { .. }
+            | Ctl::Tools { enable: None, .. }
+            | Ctl::SettingsList
+            | Ctl::ConfigShow
+            | Ctl::Tunnel { off: false }
+    )
 }
 
 #[cfg(unix)]
@@ -233,8 +270,9 @@ fn user(db: &Db, name: &str) -> anyhow::Result<crate::db::User> {
 /// Execute a command. `app` is `Some` inside the running server.
 pub async fn execute(db: &Db, app: Option<&App>, c: Ctl) -> anyhow::Result<Value> {
     let audit = |action: &str, target: &str| {
-        let _ = db.audit(ACTOR, IP, action, target, "ok");
-        tracing::warn!("AUDIT {ACTOR}: {action} {target}");
+        let who = actor();
+        let _ = db.audit(&who, IP, action, target, "ok");
+        tracing::warn!("AUDIT {who}: {action} {target}");
     };
     Ok(match c {
         Ctl::Status => {
@@ -552,10 +590,6 @@ pub async fn execute(db: &Db, app: Option<&App>, c: Ctl) -> anyhow::Result<Value
             json!({ "username": name, "code": code, "valid_secs": 600, "uri": uri })
         }
         Ctl::LoginCode { name } => {
-            anyhow::ensure!(
-                crate::api::LOGIN_CODE_BUILD,
-                "sign-in codes are not in this build (production). Development builds: scripts/deploy-pi.sh … --dev-login-code"
-            );
             let a = app.ok_or_else(|| anyhow::anyhow!("sign-in codes need the running server"))?;
             // No name given: the admin account the installer created.
             let name = if name.is_empty() {
@@ -577,6 +611,16 @@ pub async fn execute(db: &Db, app: Option<&App>, c: Ctl) -> anyhow::Result<Value
                 "note": "single use. It signs in elevated. The fragment after # is never sent to the server's logs",
             })
         }
+        Ctl::Page { on } => {
+            // Without remote access only the lock goes: the page stays off.
+            let open = on && db.setting(crate::tunnel::KEY_ENABLED)?.as_deref() == Some("1");
+            db.set_setting(crate::tunnel::KEY_ADMIN_PAGE, if open { "1" } else { "0" })?;
+            if !on && let Some(a) = app {
+                a.sessions.end_remote_pages();
+            }
+            audit(if on { "admin_page.unlocked" } else { "admin_page.locked" }, "");
+            json!({ "on": open })
+        }
         Ctl::Tunnel { off } => {
             use crate::netctl::NetdRequest;
             let a = app.ok_or_else(|| anyhow::anyhow!("remote access needs the running server"))?;
@@ -588,9 +632,10 @@ pub async fn execute(db: &Db, app: Option<&App>, c: Ctl) -> anyhow::Result<Value
                     Ok(r) => Err(r.error.unwrap_or_else(|| "failed".into())),
                     Err(e) => Err(e.to_string()),
                 };
-                let _ = db.audit(ACTOR, IP, "tunnel.off", "", r.as_ref().map(|_| "ok").unwrap_or_else(|e| e));
+                let _ = db.audit(&actor(), IP, "tunnel.off", "", r.as_ref().map(|_| "ok").unwrap_or_else(|e| e));
                 r.map_err(|e| anyhow::anyhow!("remote access is still on: {e}"))?;
                 db.set_setting(crate::tunnel::KEY_ENABLED, "0")?;
+                a.sessions.end_remote_pages();
             }
             let helper = a.netd.request(&NetdRequest::Tunnel { action: "status".into(), token: None }).await;
             json!({
@@ -608,8 +653,8 @@ pub async fn execute(db: &Db, app: Option<&App>, c: Ctl) -> anyhow::Result<Value
             json!(db.query_events(&level, &q, limit, None)?)
         }
         Ctl::AuditNote { action, target, result } => {
-            let _ = db.audit(ACTOR, IP, &action, &target, &result);
-            tracing::warn!("AUDIT {ACTOR}: {action} {target} ({result})");
+            let _ = db.audit(&actor(), IP, &action, &target, &result);
+            tracing::warn!("AUDIT {}: {action} {target} ({result})", actor());
             json!({ "ok": true })
         }
         Ctl::Flush => {
@@ -780,12 +825,13 @@ pub async fn serve_at(app: Arc<App>, path: &std::path::Path) {
                 tracing::warn!("rejected admin CLI connection from uid {uid}");
                 json!({ "ok": false, "error": "permission denied: run as root (sudo)" })
             } else if let Some(line) = read_request(r).await {
+                let by = serde_json::from_str::<Value>(&line).ok().and_then(|v| v["by"].as_str().map(String::from));
                 match serde_json::from_str::<Ctl>(&line) {
                     Ok(c) if !peer_allowed(&c, uid, me) => {
-                        tracing::warn!("rejected root-only admin command from uid {uid}");
+                        refuse(&app, uid, &c);
                         json!({ "ok": false, "error": "permission denied: this command needs root (sudo)" })
                     }
-                    Ok(c) => match execute(&app.db, Some(&app), c).await {
+                    Ok(c) => match as_person(by.as_deref(), execute(&app.db, Some(&app), c)).await {
                         Ok(v) => json!({ "ok": true, "data": v }),
                         Err(e) => json!({ "ok": false, "error": format!("{e:#}") }),
                     },
@@ -812,7 +858,11 @@ pub async fn send(c: &Ctl, path: &std::path::Path) -> anyhow::Result<Option<Valu
         Ok(s) => s,
         Err(_) => return Ok(None),
     };
-    let mut line = serde_json::to_string(c)?;
+    let mut req = serde_json::to_value(c)?;
+    if let Some(p) = person() {
+        req["by"] = p.into();
+    }
+    let mut line = req.to_string();
     line.push('\n');
     s.write_all(line.as_bytes()).await?;
     let mut out = String::new();
@@ -902,7 +952,7 @@ mod setting_tests {
         assert!(execute(&db, None, c(vec![("clock.last_good", Some("1"))])).await.is_err());
         // Security keys are root-only; others aren't.
         assert!(root_only(&c(vec![("quality.auto", Some("1")), ("tls.cipher_order", Some("aes"))])));
-        assert!(!root_only(&c(vec![("quality.auto", Some("1"))])));
+        assert!(root_only(&c(vec![("quality.auto", Some("1"))])), "each change is root's (D188)");
         // Secrets are never shown.
         execute(&db, None, c(vec![("alerts.smtp_password", Some("hunter2-hunter2"))])).await.unwrap();
         let shown = execute(&db, None, Ctl::ConfigShow).await.unwrap().to_string();
@@ -914,6 +964,26 @@ mod setting_tests {
 #[cfg(test)]
 mod peer_tests {
     use super::*;
+
+    /// The trail says who used sudo, and a refused command is in it.
+    #[tokio::test]
+    async fn the_trail_names_the_person_and_the_refusal() {
+        assert_eq!(actor(), ACTOR);
+        let app = crate::tests::test_app().0;
+        let user = || Ctl::UserAdd { name: "x1".into(), role: "viewer".into(), password: None };
+        as_person(Some("jk"), execute(&app.db, Some(&app), user())).await.unwrap();
+        let by = |a: &str| app.db.audit_list(0, None, a).unwrap().into_iter().map(|r| (r.actor, r.target)).collect::<Vec<_>>();
+        assert_eq!(by("user.create")[0].0, "cli(root, jk)");
+        // A name is data from outside: only a plain account name counts.
+        for bad in ["", "root) ok", "a\nb", "-x", &"a".repeat(40)] {
+            assert_eq!(as_person(Some(bad), async { actor() }).await, ACTOR, "{bad:?}");
+        }
+        refuse(&app, 999, &user());
+        refuse(&app, 999, &user());
+        let r = by("cli.refused");
+        assert_eq!(r.len(), 1, "one entry, not one for each try: {r:?}");
+        assert!(r[0].0.contains("999") && r[0].1 == "user_add", "{r:?}");
+    }
 
     #[tokio::test]
     async fn group_changes_from_the_command_line_keep_a_user_manager() {
@@ -936,6 +1006,34 @@ mod peer_tests {
         assert!(root_only(&Ctl::UserGroups { name: "x".into(), groups: vec![] }), "access changes need root");
         assert!(root_only(&Ctl::UserAdd { name: "x".into(), role: "admin".into(), password: None }));
         assert!(!root_only(&Ctl::GroupList));
+        // D188: the server's own account only reads; every change is root's.
+        let changes = [
+            Ctl::SessionsRevoke { name: "x".into() },
+            Ctl::DeviceRevoke { id: 1 },
+            Ctl::KvmMedia { insert: Some("a.iso".into()), eject: false, cdrom: true, read_only: true },
+            Ctl::KvmMedia { insert: None, eject: true, cdrom: false, read_only: false },
+            Ctl::KvmMacroSet { name: "x".into(), script: String::new() },
+            Ctl::KvmMacroRm { name: "x".into() },
+            Ctl::Power { action: Some("press".into()) },
+            Ctl::SettingSet { key: "quality.auto".into(), value: "0".into() },
+            Ctl::Page { on: true },
+            Ctl::Page { on: false },
+            Ctl::Tunnel { off: true },
+        ];
+        for c in changes {
+            assert!(root_only(&c), "{c:?}");
+        }
+        let reads = [
+            Ctl::Status,
+            Ctl::Power { action: None },
+            Ctl::KvmMacros { name: None },
+            Ctl::KvmMedia { insert: None, eject: false, cdrom: false, read_only: false },
+            Ctl::Tunnel { off: false },
+            Ctl::AuditVerify,
+        ];
+        for c in reads {
+            assert!(!root_only(&c), "{c:?}");
+        }
     }
 
     #[test]

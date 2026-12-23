@@ -162,11 +162,11 @@ impl Db {
     /// D108 (audit BKP-3), identity "keep": put this device's accounts back
     /// after a restore, from the database that was replaced: web users with
     /// their passwords and second factors, their groups and own permissions,
-    /// recovery codes, paired devices and Home Assistant logins. Groups that
-    /// the backup doesn't have are skipped (that one membership is dropped).
+    /// recovery codes, paired devices and Home Assistant logins. The groups come
+    /// too: the same number can be another group in the backup of another box (D188).
     /// Returns how many accounts were carried.
     pub fn carry_over_accounts(&self, replaced: &Path) -> Result<usize> {
-        const TABLES: &[&str] = &["users", "user_groups", "user_perms", "recovery_codes", "devices", "ha_logins"];
+        const TABLES: &[&str] = &["perm_groups", "users", "user_groups", "user_perms", "recovery_codes", "devices", "ha_logins"];
         let old = rusqlite::Connection::open_with_flags(replaced, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         let c = self.c();
         let cols_of = |conn: &rusqlite::Connection, t: &str| -> Result<Vec<String>> {

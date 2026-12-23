@@ -308,7 +308,11 @@ impl Netd {
                 let r = match id.as_str() {
                     // Package installs can outlast a request: run them in the background.
                     "lynis_install" => crate::netd_compliance::in_background("lynis_install", crate::netd_compliance::install_lynis()),
-                    "lynis_scan" => crate::netd_compliance::start_lynis().await,
+                    // The message is what the job history shows.
+                    "lynis_scan" => crate::netd_compliance::start_lynis().await.map(|mut v| {
+                        v["message"] = json!("The scan started. It takes several minutes. Security checks shows the result.");
+                        v
+                    }),
                     "updates_on" => {
                         crate::netd_compliance::in_background("updates_on", crate::netd_compliance::enable_unattended_upgrades())
                     }
@@ -320,11 +324,16 @@ impl Netd {
                     // G18: account changes, each guarded against locking anyone out.
                     "sudo_nopasswd_off" => crate::netd_compliance::sudo_nopasswd_off().await,
                     "default_passwords_lock" => crate::netd_compliance::lock_default_password_accounts().await,
-                    // D102: package installs run in the background; the rest are quick.
-                    "needrestart_restart" => crate::netd_tools::restart_all_listed().await,
+                    // A scan and many restarts: minutes on a small board. The list is read again for the check.
+                    "needrestart_restart" => crate::netd_compliance::in_background("needrestart_restart", async {
+                        let r = crate::netd_tools::restart_all_listed().await;
+                        let _ = crate::netd_tools::needrestart_status().await;
+                        r
+                    }),
+                    // D102: package installs run in the background, one at a time; the rest are quick.
                     h @ ("fail2ban_on" | "auditd_on" | "needrestart_on" | "listbugs_on" | "pam_tmpdir_on") => {
                         let h = h.to_string();
-                        crate::netd_compliance::in_background("hardening", async move {
+                        crate::netd_compliance::in_background_as("hardening", &id, async move {
                             crate::netd_hardening::apply(&h).await.map(|m| json!({ "message": m }))
                         })
                     }
@@ -355,6 +364,11 @@ impl Netd {
                 admin::respond(admin::ssh_keygen(&user, &comment, authorize, &key_type, &passphrase).await)
             }
             NetdRequest::SetSshSettings { password_auth, root_login } => {
+                if root_login.as_deref() == Some("prohibit-password")
+                    && let Err(e) = crate::netd_compliance::root_keys_only_allowed(password_auth).await
+                {
+                    return NetdResponse::err(e);
+                }
                 admin::respond(admin::set_ssh_settings(password_auth, root_login.as_deref()).await)
             }
             NetdRequest::SetClock { unix_ms, source } => {
@@ -641,5 +655,92 @@ mod wifi_limit_tests {
             };
             assert_eq!(!bad, *ok, "{kind} {v:?}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::netd_tools::host::script::{Script, machine, put};
+    use crate::netd_tools::host::with;
+
+    async fn until(what: &str, done: impl Fn() -> bool) {
+        for _ in 0..500 {
+            if done() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("timed out waiting for {what}");
+    }
+
+    fn fix(id: &str) -> NetdRequest {
+        NetdRequest::ComplianceFix { id: id.into() }
+    }
+
+    /// A package fix is busy, and fails, under its own name: Security checks
+    /// matches both by the ID of the fix. One package run at a time.
+    #[tokio::test]
+    async fn a_package_fix_reports_under_its_own_id() {
+        let (hold, wait) = std::sync::mpsc::channel::<()>();
+        let wait = std::sync::Mutex::new(wait);
+        let s = Script::new().on("dpkg-query", Err("no")).on_fn("apt-get", move |_| {
+            let _ = wait.lock().unwrap().recv_timeout(Duration::from_secs(10));
+            Err("no network".into())
+        });
+        let (fk, _, root) = machine("handle-pkg-fix", s);
+        let n = Arc::new(Netd::new(Config::default()));
+        with(fk, async {
+            let r = n.clone().serve(fix("auditd_on")).await;
+            assert_eq!(r.data["started"], true, "{:?}", r.error);
+            let busy = crate::netd_compliance::work_now();
+            assert!(busy.contains(&"auditd_on".to_string()), "{busy:?}");
+            assert!(root.join("run/tapkvm-netd/busy/hardening").exists(), "the tool pages look for this marker");
+            let r = n.clone().serve(fix("fail2ban_on")).await;
+            assert!(r.error.unwrap_or_default().contains("already running"));
+            hold.send(()).unwrap();
+            until("the fix", || !root.join("run/tapkvm-netd/busy/hardening").exists()).await;
+        })
+        .await;
+        let r = std::fs::read_to_string(root.join("run/tapkvm-netd/fix-results/auditd_on")).unwrap();
+        assert!(r.contains("no network"), "{r}");
+    }
+
+    /// Restarting services can outlast a request on a small board: it runs in
+    /// the background, and the list is read again when it ends.
+    #[tokio::test]
+    async fn the_restart_fix_answers_at_once_and_reads_the_list_again() {
+        let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (d1, d2) = (done.clone(), done);
+        let s = Script::new()
+            .on("dpkg-query", Ok("install ok installed"))
+            .on_fn("needrestart", move |_| {
+                let all = d1.load(std::sync::atomic::Ordering::SeqCst);
+                Ok(if all { "NEEDRESTART-KSTA: 1\n" } else { "NEEDRESTART-SVC: cron.service\n" }.into())
+            })
+            .on_fn("systemctl restart cron.service", move |_| {
+                d2.store(true, std::sync::atomic::Ordering::SeqCst);
+                Ok(String::new())
+            });
+        let (fk, _, root) = machine("handle-nr-fix", s);
+        let n = Arc::new(Netd::new(Config::default()));
+        with(fk, async {
+            let r = n.clone().serve(fix("needrestart_restart")).await;
+            assert_eq!(r.data["started"], true, "{:?} {:?}", r.data, r.error);
+            until("the restarts", || root.join("run/tapkvm-netd/fix-results/needrestart_restart").exists()).await;
+            assert_eq!(crate::netd_tools::needrestart_cached()["services"], json!([]), "the check is current");
+        })
+        .await;
+    }
+
+    /// The guard stands before the change, for the Fix and for the SSH page.
+    #[tokio::test]
+    async fn root_keys_only_is_refused_without_another_way_in() {
+        let (fk, _, root) =
+            machine("handle-root-keys", Script::new().on("sshd -T", Ok("permitrootlogin yes\npasswordauthentication yes\n")));
+        put(&root, "/etc/passwd", &format!("root:x:0:0::{}:/bin/bash\n", root.display()));
+        let n = Arc::new(Netd::new(Config::default()));
+        let r = with(fk, n.serve(NetdRequest::SetSshSettings { password_auth: None, root_login: Some("prohibit-password".into()) })).await;
+        assert!(r.error.unwrap_or_default().contains("SSH key"));
     }
 }

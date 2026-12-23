@@ -617,11 +617,31 @@ function lynisScanRows(rows, selected) {
     <td class="actions"><button class="btn btn-sm" data-lyview="${Number(h.id)}">View</button><button class="btn btn-sm" data-lydel="${Number(h.id)}" data-perm="compliance.fix">Delete</button></td></tr>`).join("") : "";
 }
 
+/** Lynis tests that a Fix under Security checks answers: the title of the check. */
+const LYNIS_CHECKS = {
+  "SSH-7408": "SSH server hardened",
+  "KRNL-6000": "Kernel network and memory protections",
+  "NETW-3200": "Unused network protocols blocked",
+  "STRG-1846": "Unused network protocols blocked",
+  "BANN-7126": "Login banner",
+  "BANN-7130": "Login banner",
+  "AUTH-9328": "New files private by default",
+  "ACCT-9628": "Security audit log (auditd)",
+  "DEB-0280": "Private temporary folder per login",
+  "DEB-0810": "Critical bugs shown before upgrading",
+  "DEB-0831": "Services restarted after updates",
+};
+// The SSH options that Fix sets. Lynis also asks for others, such as another port.
+const LYNIS_SSH = /^(AllowAgentForwarding|AllowTcpForwarding|ClientAliveCountMax|LogLevel|MaxAuthTries|TCPKeepAlive|X11Forwarding)\b/i;
+function lynisCheck(f) {
+  return f.id === "SSH-7408" && !LYNIS_SSH.test(f.details || "") ? "" : LYNIS_CHECKS[f.id] || "";
+}
+
 /** Security checks → Lynis: findings `rows`, with who accepted which (`acc`). */
 function lynisRows(rows, acc) {
   return rows.length ? `<tr><th>Test</th><th>Finding</th><th>Details</th><th>Solution</th><th></th></tr>` + rows.map((f) => `<tr>
       <td><a href="https://cisofy.com/lynis/controls/${encodeURIComponent(f.id)}/" target="_blank" rel="noopener noreferrer" class="font-mono">${esc(f.id)}</a></td><td>${esc(f.text)}${acc[f.id] ? `<div class="muted small">accepted by ${esc(acc[f.id].by)}, ${esc(fmtTime(acc[f.id].at))}: ${esc(acc[f.id].note)}</div>` : ""}</td>
-      <td class="small">${esc(f.details)}</td><td class="small">${esc(f.solution)}</td>
+      <td class="small">${esc(f.details)}</td><td class="small">${esc(f.solution)}${lynisCheck(f) ? `<div>TapKVM can set this. See the check <a href="#compliance/checks">${esc(lynisCheck(f))}</a>.</div>` : ""}</td>
       <td class="actions">${acc[f.id] ? `<button class="btn btn-sm" data-lyun="${esc(f.id)}" data-perm="compliance.fix">Withdraw</button>` : `<button class="btn btn-sm" data-lyacc="${esc(f.id)}" data-perm="compliance.fix">Accept risk…</button>`}</td></tr>`).join("") : "";
 }
 
@@ -1244,6 +1264,9 @@ function tunnelForm(r) {
 // access is off: the page has no way in from the internet then.
 function pageSwitch(r, tunnelOn, mayChange) {
   if (!tunnelOn || !r) return { show: false, button: "", text: "" };
+  if (r.locked) {
+    return { show: true, button: "", text: "Locked on the device. Only root can unlock it there: sudo tapkvm-server admin tunnel page-on" };
+  }
   return {
     show: true,
     button: mayChange ? (r.remote ? "Turn off" : "Turn on") : "",

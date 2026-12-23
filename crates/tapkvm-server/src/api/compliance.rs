@@ -49,6 +49,14 @@ pub(crate) async fn compliance_facts(app: &App) -> crate::compliance::Facts {
         .filter(|u| app.db.user_perms(u.id).is_ok_and(|p| p.contains(&Perm::KvmControl) && !crate::perm::web_access(&p)))
         .map(|u| u.username)
         .collect();
+    let mfa_blocked = app
+        .db
+        .list_users()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|u| !u.disabled && app.db.user_perms(u.id).is_ok_and(|p| super::mfa_blocked(app, u.id, &p)))
+        .map(|u| u.username)
+        .collect();
     let control_on = crate::kvm::KvmSettings::load(app).enabled;
     let mut root = None;
     let mut hotspot_default = None;
@@ -69,7 +77,7 @@ pub(crate) async fn compliance_facts(app: &App) -> crate::compliance::Facts {
         audit_ok: app.db.audit_verify().ok().map(|c| c.ok),
         clock_synced: app.clock.kernel_synced(),
         custom_tls: crate::tls::is_custom(&app.cfg.server.data_dir),
-        dev_build: LOGIN_CODE_BUILD,
+        dev_build: DEV_BUILD,
         rtsp_enabled: ha.rtsp_enabled,
         rtsp_public: ha.rtsp_allow_public,
         plain_lan: crate::plain::enabled(app),
@@ -83,6 +91,7 @@ pub(crate) async fn compliance_facts(app: &App) -> crate::compliance::Facts {
         control_no_mfa,
         control_on,
         require_totp: app.setting_bool("auth.require_totp", false),
+        mfa_blocked,
         password_min: crate::auth::password_min(&app.db),
         hardware: Some(crate::hwtrust::json()),
         lynis_accepted: lynis_accepted(app).keys().cloned().collect(),
@@ -181,10 +190,12 @@ pub(crate) async fn compliance_fix(State(app): St, h: HeaderMap, m: Method, Conn
             }
         }
         // D84: on, with the rules as they are; the page confirms it like any firewall change.
-        "other_firewall_open" => {
-            let ports = crate::firewall::served_ports(&app);
-            netd(&app, NetdRequest::FirewallOthersOpen { ports }).await.map(|j| j.0)
-        }
+        // Only the blocked ports: another one may be limited to one network on purpose.
+        "other_firewall_open" => match blocked_ports(&app).await {
+            Ok((_, ports)) if ports.is_empty() => Ok(json!({ "message": "No TapKVM port is blocked now. Nothing was changed." })),
+            Ok((_, ports)) => netd(&app, NetdRequest::FirewallOthersOpen { ports }).await.map(|j| j.0),
+            Err(e) => Err(e),
+        },
         "firewall_on" => crate::firewall::apply_pending(&app, true, crate::firewall::custom_rules(&app)).await.map_err(ApiErr::bad),
         "require_totp_on" => setting_fix(&app, &[("auth.require_totp", "1")]).await,
         "password_min_raise" => setting_fix(&app, &[("auth.password_min_length", "12")]).await,
@@ -201,7 +212,14 @@ pub(crate) async fn compliance_fix(State(app): St, h: HeaderMap, m: Method, Conn
             }
         }
         "session_defaults" => {
-            let d = crate::sessions_cfg::SessionTimes::defaults(&app);
+            // A limit that is stricter than the default stays.
+            let (d, now) = (crate::sessions_cfg::SessionTimes::defaults(&app), crate::sessions_cfg::SessionTimes::load(&app));
+            let d = crate::sessions_cfg::SessionTimes {
+                max_hours: d.max_hours.min(now.max_hours),
+                idle_minutes: d.idle_minutes.min(now.idle_minutes),
+                elevated_minutes: d.elevated_minutes.min(now.elevated_minutes),
+                app_token_days: d.app_token_days.min(now.app_token_days),
+            };
             match d.save(&app) {
                 Ok(()) => {
                     d.apply(&app);
@@ -211,12 +229,19 @@ pub(crate) async fn compliance_fix(State(app): St, h: HeaderMap, m: Method, Conn
             }
         }
         // G18: a random password, returned once for the page to show; never audited or logged.
-        "hotspot_password_new" => {
-            let pw = crate::ha::new_password();
-            netd(&app, NetdRequest::SetHotspot { password: Some(pw.clone()), ssid: None, reset_ssid: false }).await.map(|_| {
-                json!({ "secret": pw, "message": "New setup hotspot password. It is shown only now: write it down. The first-run file's copy of the old one no longer works." })
-            })
-        }
+        // Not while the hotspot runs: it restarts before the reply, so a page on it never gets the password.
+        "hotspot_password_new" => match netd(&app, NetdRequest::Status).await {
+            Err(e) => Err(e),
+            Ok(s) if s.0["mode"] == "hotspot" => Err(ApiErr::bad(
+                "the setup hotspot is running, and a new password disconnects its devices. Choose the password yourself under Settings → Network → Setup hotspot",
+            )),
+            Ok(_) => {
+                let pw = crate::ha::new_password();
+                netd(&app, NetdRequest::SetHotspot { password: Some(pw.clone()), ssid: None, reset_ssid: false }).await.map(|_| {
+                    json!({ "secret": pw, "message": "New setup hotspot password. It is shown only now: write it down. The first-run file's copy of the old one no longer works." })
+                })
+            }
+        },
         "db_save_now" => {
             crate::api::logs::flush_events(&app);
             let r = app.db.flush();
@@ -315,13 +340,16 @@ pub(crate) async fn lynis_accept(State(app): St, h: HeaderMap, m: Method, Connec
 /// firewalld or ufw, and the TapKVM ports it blocks (G10). `None` without one or
 /// without the root helper.
 async fn other_firewall(app: &crate::app::App) -> Option<(String, Vec<String>)> {
-    let r = app.netd.request(&NetdRequest::FirewallOthers { ports: crate::firewall::served_ports(app) }).await.ok()?;
-    let mgr = r.data["manager"].as_str()?.to_string();
-    let blocked = r.data["blocked"]
-        .as_array()
-        .map(|a| a.iter().map(|b| format!("{}/{}", b["port"], b["proto"].as_str().unwrap_or("tcp"))).collect())
-        .unwrap_or_default();
-    Some((mgr, blocked))
+    let (mgr, blocked) = blocked_ports(app).await.ok()?;
+    Some((mgr?, blocked.iter().map(|(p, proto)| format!("{p}/{proto}")).collect()))
+}
+
+/// The other firewall manager, if one runs, and the TapKVM ports it blocks.
+async fn blocked_ports(app: &crate::app::App) -> Result<(Option<String>, Vec<(u16, String)>), ApiErr> {
+    let r = netd(app, NetdRequest::FirewallOthers { ports: crate::firewall::served_ports(app) }).await?.0;
+    let port = |b: &Value| Some((u16::try_from(b["port"].as_u64()?).ok()?, b["proto"].as_str().unwrap_or("tcp").to_string()));
+    let blocked = r["blocked"].as_array().map(|a| a.iter().filter_map(port).collect()).unwrap_or_default();
+    Ok((r["manager"].as_str().map(String::from), blocked))
 }
 
 /// A Fix that only changes settings: stored and applied exactly as the

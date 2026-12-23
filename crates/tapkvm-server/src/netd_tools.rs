@@ -112,7 +112,8 @@ pub fn protected_service(svc: &str) -> bool {
 #[cfg(unix)]
 /// needrestart's drop-in: `l` = only list, `a` = restart automatically after upgrades.
 pub fn needrestart_text(mode: &str) -> String {
-    let mut t = String::from("# Managed by TapKVM (System → Restarts, DECISIONS.md D119). Delete this file to undo.\n");
+    let mut t = String::from("# Managed by TapKVM (System → Restarts, DECISIONS.md D119).\n");
+    t += crate::netd_hardening::UNDO;
     t += &format!("$nrconf{{restart}} = '{}';\n", if mode == "a" { "a" } else { "l" });
     // -1: hints in the output, never a pop-up (the web terminal). Unless a
     // distribution file turned them off: Raspberry Pi OS's rpi-kernel.conf (read
@@ -282,7 +283,8 @@ pub fn fail2ban_text(nft: bool, f: &F2b) -> String {
     let mut ign: Vec<&str> = LOOPBACK.to_vec();
     ign.extend(f.ignoreip.iter().map(String::as_str));
     format!(
-        "# Managed by TapKVM (Security checks → Fail2ban, DECISIONS.md D102, D119). Delete this file to undo.\n[DEFAULT]\nbantime = {}m\nfindtime = {}m\nmaxretry = {}\nignoreip = {}\nbanaction = {}\n\n[sshd]\nenabled = true\nbackend = systemd\n",
+        "# Managed by TapKVM (Security checks → Fail2ban, DECISIONS.md D102, D119).\n{}[DEFAULT]\nbantime = {}m\nfindtime = {}m\nmaxretry = {}\nignoreip = {}\nbanaction = {}\n\n[sshd]\nenabled = true\nbackend = systemd\n",
+        crate::netd_hardening::UNDO,
         f.bantime_min,
         f.findtime_min,
         f.maxretry,

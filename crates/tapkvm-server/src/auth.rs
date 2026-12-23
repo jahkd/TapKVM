@@ -809,38 +809,33 @@ impl Sessions {
     pub fn list_web(&self, current_token: Option<&str>) -> Vec<WebSessionInfo> {
         let cur = current_token.map(token_hash);
         let now = self.now();
-        let live: Vec<(String, i64, String, String, i64, u64, bool)> = self
+        // The page of an app ends with the app's sign-in; asked after the lock is free.
+        let live: Vec<(Option<String>, WebSessionInfo)> = self
             .ram
             .lock()
             .unwrap()
             .iter()
             .filter(|(_, s)| s.kind == "web" && s.expires > now && now.duration_since(s.last_active) < self.idle())
             .map(|(h, s)| {
-                (
-                    h.clone(),
-                    s.user_id,
-                    s.ip.clone(),
-                    s.agent.clone(),
-                    s.created_unix,
-                    now.duration_since(s.last_active).as_secs(),
-                    s.elevated_until.is_some_and(|t| t > now),
-                )
+                let info = WebSessionInfo {
+                    id: h[..16].to_string(),
+                    user_id: s.user_id,
+                    username: String::new(),
+                    ip: s.ip.clone(),
+                    agent: s.agent.clone(),
+                    created: s.created_unix,
+                    idle_secs: now.duration_since(s.last_active).as_secs(),
+                    elevated: s.elevated_until.is_some_and(|t| t > now),
+                    current: cur.as_deref() == Some(h.as_str()),
+                };
+                (s.parent.clone(), info)
             })
             .collect();
-        let mut out: Vec<WebSessionInfo> = live
-            .into_iter()
-            .map(|(h, uid, ip, agent, created, idle_secs, elevated)| WebSessionInfo {
-                id: h[..16].to_string(),
-                user_id: uid,
-                username: self.db.user_by_id(uid).ok().flatten().map(|u| u.username).unwrap_or_default(),
-                ip,
-                agent,
-                created,
-                idle_secs,
-                elevated,
-                current: cur.as_deref() == Some(h.as_str()),
-            })
-            .collect();
+        let mut out: Vec<WebSessionInfo> =
+            live.into_iter().filter(|(parent, _)| self.app_signed_in(parent.as_deref())).map(|(_, info)| info).collect();
+        for s in &mut out {
+            s.username = self.db.user_by_id(s.user_id).ok().flatten().map(|u| u.username).unwrap_or_default();
+        }
         out.sort_by_key(|s| s.idle_secs);
         out
     }

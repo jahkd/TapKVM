@@ -8,8 +8,7 @@
 #   scripts/deploy-pi.sh <user>@tapkvm.local -- --reboot    # first install
 #   scripts/deploy-pi.sh <user>@tapkvm.local -- --yes       # update, no questions
 #   scripts/deploy-pi.sh <user>@tapkvm.local -- --reset     # wipe TapKVM's data on the device, install as new
-#   scripts/deploy-pi.sh <user>@tapkvm.local --dev-login-code  # DEV build: `admin login-code` (never prod);
-#                                                              # --dev is the same
+#   scripts/deploy-pi.sh <user>@tapkvm.local --dev             # DEV build with test switches (never prod)
 #   scripts/deploy-pi.sh --help                             # this text
 #
 # Everything after `--` is passed to scripts/setup-pi.sh on the Pi.
@@ -35,7 +34,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --no-build) BUILD=0; shift ;;
     --check) CHECK_ONLY=1; shift ;;
-    --dev-login-code|--dev) VARIANT=dev; echo "WARNING: development build with one-time sign-in codes (not for production)" >&2; shift ;;
+    --dev) VARIANT=dev; echo "WARNING: development build with test switches (not for production)" >&2; shift ;;
     --) shift; INSTALL_ARGS=("$@"); break ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac

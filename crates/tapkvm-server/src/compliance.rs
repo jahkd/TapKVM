@@ -112,6 +112,9 @@ pub struct Facts {
     pub root: Option<Value>,
     /// `auth.require_totp` (D135).
     pub require_totp: bool,
+    /// Accounts of the admin page that this rule keeps out until they have an
+    /// authenticator: they can make serious changes and have none.
+    pub mfa_blocked: Vec<String>,
     /// `auth.password_min_length` (D135); 0 = not known (tests).
     pub password_min: usize,
     /// TPM, hardware clock and crypto instructions ([`crate::hwtrust::json`]); `None` in tests.
@@ -304,7 +307,7 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
                     if names.is_empty() { "no account has passwordless sudo".to_string() } else { format!("passwordless sudo: {}", names.join(", ")) },
                     "Anyone who gets that account's SSH key gets root without a second step. Fix turns it off for every account that has a password (keep it while you still need it for scripts), or per account under System → Linux users & SSH.",
                 )
-                .link("clients")
+                .link("system/access")
                 .fix("sudo_nopasswd_off"),
             );
         }
@@ -312,11 +315,11 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
     }
     v.push(c(
         "dev_build",
-        "Production build (no one-time sign-in codes)",
+        "Production build (no test switches)",
         "CC6.1, CC8.1",
         if f.dev_build { Fail } else { Pass },
-        if f.dev_build { "this build includes `tapkvm-server admin login-code` (development only)" } else { "not included" },
-        "Deploy a normal build: scripts/deploy-pi.sh without --dev-login-code.",
+        if f.dev_build { "a development build: it can answer over plain HTTP and simulate faults" } else { "a production build" },
+        "Install a release, or deploy without --dev.",
     ));
     v.push(
         c(
@@ -401,7 +404,7 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
             };
             v.push(
                 c("default_passwords", DP, "CC6.1", status, detail, "Passwords that images ship with (raspberry, orangepi, 1234, the account's own name …) are the first ones tried. Set a new one under System → Linux users & SSH, or Fix locks password sign-in for accounts that can still get in with an SSH key.")
-                    .link("clients")
+                    .link("system/access")
                     .fix("default_passwords_lock"),
             );
         }
@@ -920,20 +923,23 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
     );
     // D187: what can be reached from the internet, and with what proof.
     let open_page = f.remote_access && f.remote_page;
+    let password_alone: Vec<&str> = no_mfa.iter().copied().filter(|n| !f.mfa_blocked.iter().any(|b| b == n)).collect();
     v.push(
         c(
             "remote_access",
             "Remote access needs an authenticator",
             "CC6.1, CC6.6",
-            if open_page && !no_mfa.is_empty() { Fail } else { Pass },
+            if open_page && !password_alone.is_empty() { Fail } else { Pass },
             if !f.remote_access {
                 "off: nothing on this device is open to the internet through Cloudflare".to_string()
             } else if !open_page {
                 "on for the apps only: the admin page stays on the local network".to_string()
             } else if no_mfa.is_empty() {
                 "on, with the admin page: everyone who can open it has an authenticator".to_string()
+            } else if password_alone.is_empty() {
+                "on, with the admin page: it stays closed for accounts without an authenticator".to_string()
             } else {
-                format!("the admin page opens over the internet with a password alone for: {}", no_mfa.join(", "))
+                format!("the admin page opens over the internet with a password alone for: {}", password_alone.join(", "))
             },
             "Each of these people sets up an authenticator under Settings → Security. Or Fix turns the admin page over the internet off. The apps keep their remote access.",
         )
@@ -1020,7 +1026,7 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
                     "session {hours} h, idle sign-out {idle} min, elevated mode {elev} min{apps}{}",
                     if at_max.is_empty() { String::new() } else { format!(" (at the longest allowed: {})", at_max.join(", ")) }
                 ),
-                "Shorter is safer: a forgotten browser tab, or a lost laptop or TV with the app, stays usable for this long. Remove a lost device under Clients & users.",
+                "Shorter is safer: a forgotten browser tab, or a lost laptop or TV with the app, stays usable for this long. Fix shortens only the limits that are longer than the default. Remove a lost device under Clients & users.",
             )
             .fix("session_defaults")
             .link("settings"),
@@ -1071,10 +1077,11 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
     let results = f.root.as_ref().map(|r| r["fix_results"].clone()).unwrap_or(Value::Null);
     for ch in v.iter_mut() {
         if let Some(f) = ch.fix
-            && ch.status != Status::Pass
+            && (ch.status != Status::Pass || f == "lynis_scan")
             && results[f]["ok"] == Value::Bool(false)
         {
-            ch.detail = format!("{} (the last fix attempt failed: {})", ch.detail, results[f]["error"].as_str().unwrap_or("unknown error"));
+            let what = if f == "lynis_scan" { "the last scan" } else { "the last fix attempt" };
+            ch.detail = format!("{} ({what} failed: {})", ch.detail, results[f]["error"].as_str().unwrap_or("unknown error"));
         }
     }
     // A fix still running in the background: say so and don't offer it again.
@@ -1698,6 +1705,63 @@ mod more_checks {
             if let Some(f) = c.fix {
                 assert!(FIXES.contains(&f), "{}: {f}", c.id);
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod fix_state_tests {
+    use super::*;
+
+    fn by(f: &Facts, id: &str) -> Check {
+        evaluate(f).into_iter().find(|c| c.id == id).unwrap_or_else(|| panic!("{id}"))
+    }
+
+    #[test]
+    fn linux_account_checks_open_the_linux_users_page() {
+        let f = Facts {
+            root: Some(json!({ "nopasswd_users": [], "default_passwords": { "empty": [], "well_known": [] } })),
+            ..Default::default()
+        };
+        for id in ["sudo_nopasswd", "default_passwords"] {
+            let c = by(&f, id);
+            assert_eq!((c.status, c.link), (Status::Pass, Some("system/access")), "{id}");
+        }
+    }
+
+    /// Accounts that the authenticator rule stops are not named; others are.
+    #[test]
+    fn remote_access_names_only_accounts_a_password_lets_in() {
+        let f = |blocked: &[&str]| Facts {
+            web_users: vec![("ann".into(), true, false), ("bob".into(), true, false), ("cat".into(), true, true)],
+            remote_access: true,
+            remote_page: true,
+            require_totp: true,
+            mfa_blocked: blocked.iter().map(|s| s.to_string()).collect(),
+            ..Default::default()
+        };
+        let c = by(&f(&["ann"]), "remote_access");
+        assert_eq!(c.status, Status::Fail);
+        assert!(c.detail.contains("bob") && !c.detail.contains("ann"), "{}", c.detail);
+        let c = by(&f(&["ann", "bob"]), "remote_access");
+        assert_eq!((c.status, c.fix), (Status::Pass, None));
+        assert!(!c.detail.contains("everyone who can open it has"), "ann and bob have none: {}", c.detail);
+        assert_eq!(by(&f(&["ann", "bob"]), "mfa").status, Status::Fail, "the authenticator check still names them");
+    }
+
+    /// A failed scan shows its reason, also next to an older good report.
+    #[test]
+    fn a_failed_scan_is_shown() {
+        for report in [Value::Null, json!({ "hardening_index": 70, "warnings": [], "suggestions": 0, "finished": "x" })] {
+            let f = Facts {
+                root: Some(json!({
+                    "lynis": { "installed": true, "running": false, "report": report },
+                    "fix_results": { "lynis_scan": { "ok": false, "error": "lynis timed out", "at": 1 } },
+                })),
+                ..Default::default()
+            };
+            let c = by(&f, "lynis");
+            assert!(c.detail.contains("the last scan failed: lynis timed out"), "{}", c.detail);
         }
     }
 }

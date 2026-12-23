@@ -122,6 +122,10 @@ impl PageApi {
         path: &str,
         body: Option<(serde_json::Value, &Confirm)>,
     ) -> Result<(serde_json::Value, Way), PageError> {
+        // The phone can be at home again: only a look says so.
+        if route::current(&self.target) == Some(Way::Tunnel) {
+            route::forget(&self.target);
+        }
         let (at, way) = route::address(&self.target).await;
         let fail = |e: String| {
             route::forget(&self.target);
@@ -194,6 +198,41 @@ where
     tokio::time::timeout(CONNECT_TIMEOUT, connect).await.map_err(|_| "no answer in time".to_string())?
 }
 
+/// How long an idle connection to the box is used again.
+const KEEP_FOR: Duration = if cfg!(test) { Duration::from_millis(300) } else { Duration::from_secs(15) };
+
+/// Whose connection `from` -> `to` is: the user id in a table of `/proc/net` (`tcp`, `tcp6`).
+#[cfg(target_os = "linux")]
+fn owner_in(table: &str, from: SocketAddr, to: SocketAddr) -> Option<u32> {
+    let end = |a: SocketAddr| {
+        let std::net::IpAddr::V4(ip) = a.ip() else { return None };
+        // The kernel prints the address as a number in the byte order of the computer.
+        Some(format!("{:08X}:{:04X}", u32::from_ne_bytes(ip.octets()), a.port()))
+    };
+    let (from, to) = (end(from)?, end(to)?);
+    let line = table.lines().map(|l| l.split_whitespace().collect::<Vec<_>>());
+    // In `tcp6` an IPv4 address has a prefix.
+    let mut mine = line.filter(|f| f.len() > 7 && f[1].ends_with(&from) && f[2].ends_with(&to));
+    mine.next()?[7].parse().ok()
+}
+
+/// On Linux every user of the computer can read the link on the browser's command line and
+/// connect to the port: only a connection of the user who runs this program is served.
+#[cfg(target_os = "linux")]
+fn is_own(from: SocketAddr, to: SocketAddr) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let Ok(me) = std::fs::metadata("/proc/self").map(|m| m.uid()) else { return false };
+    let owner = |t: &str| std::fs::read_to_string(t).ok().and_then(|s| owner_in(&s, from, to));
+    owner("/proc/net/tcp").or_else(|| owner("/proc/net/tcp6")) == Some(me)
+}
+
+/// Android keeps apps out of `/proc/net`; there the page opens inside the app. On Windows
+/// and macOS other users cannot see the link.
+#[cfg(not(target_os = "linux"))]
+fn is_own(_: SocketAddr, _: SocketAddr) -> bool {
+    true
+}
+
 /// The one-time link's key.
 #[derive(Clone)]
 struct Link {
@@ -232,7 +271,7 @@ struct Inner {
     opened: Way,
     cookie: String,
     link: Mutex<Option<Link>>,
-    idle: Mutex<Vec<(String, Conn)>>,
+    idle: Mutex<Vec<(String, Instant, Conn)>>,
     /// Dropped with the page: each open WebSocket watches it and ends too.
     open: tokio::sync::watch::Sender<()>,
 }
@@ -297,10 +336,14 @@ async fn serve(l: std::net::TcpListener, inner: Arc<Inner>) {
             conns.join_next().await;
             continue;
         }
-        let Ok((s, _)) = l.accept().await else {
+        let Ok((s, from)) = l.accept().await else {
             tokio::time::sleep(Duration::from_millis(100)).await;
             continue;
         };
+        if !is_own(from, inner.at) {
+            log::warn!("tapkvm-reach: the admin page: a connection of another user was refused");
+            continue;
+        }
         let inner = inner.clone();
         conns.spawn(async move {
             let svc = hyper::service::service_fn(move |r| {
@@ -357,7 +400,7 @@ impl Inner {
         if r.uri().path() == "/open" {
             return self.enter(&r).unwrap_or_else(refused);
         }
-        if !self.has_cookie(r.headers()) || !self.is_from_page(&r) || r.uri().path() == "/api/login" {
+        if !self.has_cookie(r.headers()) || !self.is_from_page(&r) || r.uri().path().starts_with("/api/login") {
             return refused();
         }
         self.forward(r).await
@@ -382,7 +425,11 @@ impl Inner {
     }
 
     async fn forward(&self, mut r: Request<Incoming>) -> Response<Body> {
-        let (at, way) = route::address(&self.target).await;
+        let (mut at, mut way) = route::address(&self.target).await;
+        if way == Way::Tunnel && self.opened == Way::Private {
+            route::forget(&self.target);
+            (at, way) = route::address(&self.target).await;
+        }
         // A page opened at home was opened without the check: the box refuses it here.
         if way == Way::Tunnel && self.opened == Way::Private {
             return text(StatusCode::SERVICE_UNAVAILABLE, MOVED);
@@ -436,9 +483,9 @@ impl Inner {
             }
         } else {
             let mut idle = self.idle.lock().unwrap_or_else(|e| e.into_inner());
-            idle.retain(|(_, c)| !c.is_closed());
+            idle.retain(|(_, t, c)| t.elapsed() < KEEP_FOR && !c.is_closed());
             if idle.len() < KEEP {
-                idle.push((at, conn));
+                idle.push((at, Instant::now(), conn));
             }
         }
         a.map(|b| b.boxed())
@@ -448,9 +495,9 @@ impl Inner {
     async fn conn(&self, at: &str) -> Result<Conn, String> {
         {
             let mut idle = self.idle.lock().unwrap_or_else(|e| e.into_inner());
-            idle.retain(|(a, c)| a == at && !c.is_closed());
-            if let Some(i) = idle.iter().position(|(_, c)| c.is_ready()) {
-                return Ok(idle.swap_remove(i).1);
+            idle.retain(|(a, t, c)| a == at && t.elapsed() < KEEP_FOR && !c.is_closed());
+            if let Some(i) = idle.iter().position(|(_, _, c)| c.is_ready()) {
+                return Ok(idle.swap_remove(i).2);
             }
         }
         dial(at, &self.pinned).await

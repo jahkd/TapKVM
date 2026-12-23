@@ -131,6 +131,8 @@ pub fn target_of(entry: &str, data_dir: &Path, identity_backup: bool) -> Option<
         // The keys that sign updates come from this device's installer only
         // (1.2.0 audit): a backup can't add a key that root then trusts.
         _ if e.starts_with("etc/tapkvm/update-keys/") => None,
+        // Only root on this box locks or unlocks the admin page over the internet (D188).
+        _ if e.strip_prefix("etc/tapkvm/") == Some(crate::tunnel::LOCK) => None,
         _ if e.starts_with("etc/tapkvm/") && !e.ends_with('/') && !e.contains("/../") => plain(e),
         _ if e.starts_with("etc/NetworkManager/system-connections/") && e.ends_with(".nmconnection") && !e[38..].contains('/') => plain(e),
         _ => None,
@@ -980,6 +982,8 @@ mod tests {
         assert_eq!(target_of("tapkvm-manifest/accounts.json", d, true), None, "replayed, not installed");
         assert!(target_of("etc/NetworkManager/system-connections/tapkvm-home.nmconnection", d, false).is_some());
         assert_eq!(target_of("etc/passwd", d, true), None);
+        let lock = format!("etc/tapkvm/{}", crate::tunnel::LOCK);
+        assert_eq!(target_of(&lock, d, true), None, "the lock is this box's own (D188)");
         assert_eq!(target_of("etc/tapkvm/../shadow", d, true), None);
         for bad in [
             "etc/tapkvm/..",

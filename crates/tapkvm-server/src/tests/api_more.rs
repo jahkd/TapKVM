@@ -156,12 +156,27 @@ async fn security_checks_facts_and_fixes() {
     assert_eq!(fix("clock_sync").await.status, S::OK);
     assert_eq!(n.sent("ntp_refresh")[0]["sync"], true);
     assert_eq!(fix("other_firewall_open").await.status, S::OK);
-    assert!(n.sent("firewall_others_open")[0]["ports"].as_array().is_some_and(|p| !p.is_empty()));
+    assert_eq!(n.sent("firewall_others_open")[0]["ports"], json!([[443, "tcp"]]), "only the ports the check named as blocked");
     assert_eq!(fix("firewall_on").await.status, S::OK);
     assert_eq!(n.sent("firewall_apply")[0]["enabled"], true);
-    app.db.set_setting("session.max_hours", "2").unwrap();
+    // Limits longer than the default get shorter, and stricter ones stay.
+    let times = |h: &str, idle: &str, elev: &str, days: &str| {
+        for (k, v) in [("max_hours", h), ("idle_minutes", idle), ("elevated_minutes", elev), ("app_token_days", days)] {
+            app.db.set_setting(&format!("session.{k}"), v).unwrap();
+        }
+    };
+    let d = crate::sessions_cfg::SessionTimes::defaults(&app);
+    times("24", "5", "5", "30");
     assert_eq!(fix("session_defaults").await.status, S::OK);
-    assert_ne!(app.db.setting("session.max_hours").unwrap().as_deref(), Some("2"));
+    let now = crate::sessions_cfg::SessionTimes::load(&app);
+    assert_eq!((now.max_hours, now.idle_minutes, now.elevated_minutes, now.app_token_days), (d.max_hours, 5, 5, 30));
+    times("2", "120", "60", "365");
+    assert_eq!(fix("session_defaults").await.status, S::OK);
+    let now = crate::sessions_cfg::SessionTimes::load(&app);
+    assert_eq!(
+        (now.max_hours, now.idle_minutes, now.elevated_minutes, now.app_token_days),
+        (2, d.idle_minutes, d.elevated_minutes, d.app_token_days)
+    );
     // The system journal on the SD card: the helper sets it, the choice is stored.
     let r = fix("journal_on_sd").await;
     assert_eq!(r.status, S::OK, "{}", r.json);
@@ -614,4 +629,57 @@ async fn a_share_in_use_is_not_removed() {
     assert_eq!(a.req("DELETE", "/api/shares/nas", None).await.status, S::OK);
     assert_eq!(n.sent("share_remove").len(), 1);
     let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The hotspot password Fix while the hotspot runs: the restart would cut the
+/// page off before it shows the only copy, so the Fix refuses.
+#[tokio::test]
+async fn the_hotspot_password_fix_refuses_while_the_hotspot_runs() {
+    let n = FakeNetd::start("hs-fix-on", |r| match r["cmd"].as_str() {
+        Some("status") => NetdResponse::ok(json!({ "mode": "hotspot" })),
+        _ => NetdResponse::ok(json!({})),
+    });
+    let (app, _rx, dir) = test_app_netd("hs-fix-on", &n);
+    let a = elevated_admin(&app).await;
+    let r = a.post("/api/compliance/fix", json!({ "id": "hotspot_password_new" })).await;
+    assert_eq!(r.status, S::BAD_REQUEST, "{}", r.json);
+    assert!(r.json["error"].as_str().unwrap().contains("Settings → Network → Setup hotspot"), "{}", r.json);
+    assert!(n.sent("set_hotspot").is_empty(), "the password stays as it is");
+    assert_eq!(audit_of(&app, "compliance.fix"), [("hotspot_password_new".into(), "failed".into())]);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Nothing blocked any more: the Fix adds no rule.
+#[tokio::test]
+async fn the_other_firewall_fix_opens_nothing_when_nothing_is_blocked() {
+    let n = FakeNetd::start("fw-none", |r| match r["cmd"].as_str() {
+        Some("firewall_others") => NetdResponse::ok(json!({ "manager": "ufw", "blocked": [] })),
+        _ => NetdResponse::ok(json!({})),
+    });
+    let (app, _rx, dir) = test_app_netd("fw-none", &n);
+    let a = elevated_admin(&app).await;
+    let r = a.post("/api/compliance/fix", json!({ "id": "other_firewall_open" })).await;
+    assert_eq!(r.status, S::OK, "{}", r.json);
+    assert!(n.sent("firewall_others_open").is_empty());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// With the authenticator rule on, an administrator without one cannot open
+/// the page over the internet, so the check does not name that account.
+#[tokio::test]
+async fn the_remote_access_check_knows_the_authenticator_rule() {
+    let (app, _rx) = test_app();
+    app.db.set_setting(crate::tunnel::KEY_ENABLED, "1").unwrap();
+    app.db.set_setting(crate::tunnel::KEY_ADMIN_PAGE, "1").unwrap();
+    let check = async || {
+        let f = crate::api::compliance_facts(&app).await;
+        assert!(f.remote_access && f.remote_page);
+        crate::compliance::evaluate(&f).into_iter().find(|c| c.id == "remote_access").unwrap()
+    };
+    let c = check().await;
+    assert_eq!(c.status, crate::compliance::Status::Fail);
+    assert!(c.detail.contains("admin"), "{}", c.detail);
+    app.db.set_setting("auth.require_totp", "1").unwrap();
+    let c = check().await;
+    assert_eq!((c.status, c.fix), (crate::compliance::Status::Pass, None), "{}", c.detail);
 }

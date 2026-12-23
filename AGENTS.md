@@ -41,7 +41,7 @@ Every bug fix gets a regression test there.
 ## Map (where things are)
 | Need | Go to |
 |---|---|
-| Why something is the way it is | `docs/DECISIONS.md` (D1–D187, every option + choice) |
+| Why something is the way it is | `docs/DECISIONS.md` (D1–D189, every option + choice) |
 | Wire protocol / REST API | `docs/PROTOCOL.md`, types in `crates/tapkvm-proto/src/` |
 | Module responsibilities | `docs/ARCHITECTURE.md` (module tables) |
 | Video stability logic | `crates/tapkvm-server/src/input.rs` (supervisor, recovery ladder, software fallback) |
@@ -134,4 +134,4 @@ Every bug fix gets a regression test there.
 - **TOTP replay protection:** each 30 s step is usable once. Tests that need two codes wait for the next step (see `elevate_totp` in `tests/e2e/e2e.sh`).
 - **Containers:** no NetworkManager or Wi-Fi, so restore and Wi-Fi are tested on a Pi only (docs/TESTING.md §4). `scripts/test-systemd-install.sh` runs the installer, an update and a rollback with systemd (D156).
 - **Real hardware:** the Pi Zero W + C790 runs the latest build (capture, encode, streaming to clients, gadget, terminal). Other boards, the DVR, I2S sound and the hotspot are still unverified. Read docs/HANDOVER.md before you trust those paths.
-- **Tests on the Pi:** `scripts/deploy-pi.sh` then `scripts/pi-smoke.sh`. For API checks, deploy a development build (`--dev`, D104) and sign in with `sudo tapkvm-server admin login-code <user>`. Never put a real password in a script. Production builds have no login codes.
+- **Tests on the Pi:** `scripts/deploy-pi.sh` then `scripts/pi-smoke.sh`. For API checks, sign in with `sudo tapkvm-server admin login-code <user>` (D188). Never put a real password in a script.

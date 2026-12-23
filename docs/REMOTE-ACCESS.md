@@ -59,7 +59,21 @@ If you leave home while the page is open, it stops. Open it again from the app.
 
 **How it works.** The app opens a port on its own device (`127.0.0.1`), and the page comes from there. The app sends each request to the box through its encrypted connection, with the certificate of the box pinned. Thus Cloudflare cannot read the page or your password. The link to the page works one time, for one minute.
 
-**What ends an open page:** the switch and *Turn remote access off*. Also the removal of the app on *Clients & users*, a new password, and the idle limit of a sign-in.
+**What ends an open page:** the switch, `page-off` on the box, and *Turn remote access off*. Also the removal of the app on *Clients & users*, a new password, and the idle limit of a sign-in.
+
+**Close it on the box.** Use this if you think that somebody has the sign-in of an administrator. Over SSH, run:
+
+```bash
+sudo tapkvm-server admin tunnel page-off
+```
+
+This closes each page that is open over the internet, and locks the function. The apps, the stream and the admin page at home continue to work. No administrator can turn it on again on the admin page or in an app. To remove the lock and turn the page on, run:
+
+```bash
+sudo tapkvm-server admin tunnel page-on
+```
+
+A person who can use a root terminal on the box can also remove the lock.
 
 ## What cloudflared on the box can reach
 

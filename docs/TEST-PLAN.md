@@ -21,7 +21,7 @@ Rules for all features:
 
 - **Never weaken a control to make a test pass** (authenticator, elevation,
   audit, signature checks). A test that needs a signed-in admin on a device
-  uses `sudo tapkvm-server admin login-code USER` on a development build. The
+  uses `sudo tapkvm-server admin login-code USER`. The
   code goes to a file, and is not printed.
 - **A device** below means the Pi Zero W with the C790, unless another board is
   named. `USER@DEVICE` is its SSH login.

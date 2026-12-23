@@ -405,10 +405,11 @@ async fn the_command_line_talks_to_the_running_server() {
     assert!(t["skipped"].is_string(), "offered before: {t}");
     assert!(run(v(&["tools", "enable", "telnetd"])).await.unwrap_err().to_string().contains("unknown tool"));
 
-    // Sign-in codes are not in this build (production feature set).
-    if !crate::api::LOGIN_CODE_BUILD {
-        assert!(run(v(&["login-code", "admin"])).await.unwrap_err().to_string().contains("are not in this build"));
-    }
+    // A one-time sign-in link, in every build (D188): not for an account that only watches.
+    let l = send(&sock, Ctl::LoginCode { name: "admin".into() }).await.unwrap();
+    assert!(l["url"].as_str().unwrap().contains("/#login-code="), "{l}");
+    assert!(app.db.audit_list(0, None, "").unwrap().iter().any(|a| a.action == "login_code.create" && a.target == "admin"));
+    assert!(run(v(&["login-code", "viewer"])).await.unwrap_err().to_string().contains("cannot use the admin page"));
     // A device is revoked and its viewers dropped.
     let mut tv = Http::new(&app);
     assert_eq!(tv.login_device("viewer", VIEWER_PW.as_str(), "tv").await.status, StatusCode::OK);

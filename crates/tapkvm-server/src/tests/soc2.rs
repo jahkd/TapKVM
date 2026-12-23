@@ -64,15 +64,25 @@ const CONTROLS: &[Control] = &[
         title: "Provisioning, role changes, least privilege, access review",
         how: "There are eight built-in permission groups, and admins can add custom groups. Nobody can grant a permission they do not hold or act on an account with more permissions. If an admin disables or demotes an account, its sessions end. An access review page supports periodic reviews. SSH keys, Linux accounts and the web terminal each have their own permission",
         code: &["perm.rs", "api/users.rs", "api/access_review.rs", "netd_admin/users.rs", "netd_admin/ssh.rs", "terminal.rs"],
-        tests: &["last_admin_and_self_protection", "access_matrix"],
-        events: &["user", "group", "access", "ssh", "terminal", "init"],
+        tests: &[
+            "last_admin_and_self_protection",
+            "access_matrix",
+            "every_command_that_changes_the_box_is_roots_and_audited",
+            "group_changes_from_the_command_line_keep_a_user_manager",
+        ],
+        events: &["user", "group", "access", "ssh", "terminal", "init", "cli"],
     },
     Control {
         id: "CC6.6",
         title: "Boundary protection: network exposure",
         how: "A firewall change needs a confirmation, or the firewall rolls it back. Every optional way in is off by default (RTSP, MQTT, metrics, plain LAN video, shares, USB, remote access through a Cloudflare tunnel). Only an elevated security manager can turn one on, and a security check flags it. All other connections use TLS",
         code: &["firewall.rs", "netd_firewall.rs", "tls.rs", "tls_server.rs", "rtsp.rs", "plain.rs", "tunnel.rs", "netd_tunnel.rs"],
-        tests: &["access_matrix", "the_tunnel_serves_the_apps_api_end_to_end"],
+        tests: &[
+            "access_matrix",
+            "the_tunnel_serves_the_apps_api_end_to_end",
+            "the_admin_page_is_closed_through_the_tunnel_until_it_is_turned_on",
+            "the_lock_on_the_box_beats_every_administrator",
+        ],
         events: &["firewall", "tls", "stream", "ha", "metrics", "share", "usb", "wifi", "tunnel"],
     },
     Control {
@@ -116,7 +126,14 @@ const CONTROLS: &[Control] = &[
         title: "Backup and recovery",
         how: "Backups use AES-256-GCM encryption with the device key and the recovery passphrase. Backups run on a schedule with rotation. A restore is staged: it checks first, keeps the device identity and rolls back on failure. The TPM-sealed device key travels inside the encrypted backup",
         code: &["backup_crypt.rs", "netd_admin/backup.rs", "netd_admin/restore.rs", "restore_sync.rs"],
-        tests: &["a_restore_on_hardware_without_a_tpm_unbinds_openly"],
+        tests: &[
+            "a_restore_on_hardware_without_a_tpm_unbinds_openly",
+            "a_backup_is_checked_and_described_before_anything_changes",
+            "a_backup_that_is_wrong_in_any_way_is_refused_and_nothing_stays_staged",
+            "a_restore_whose_service_does_not_come_back_is_rolled_back",
+            "a_restore_never_opens_the_admin_page_to_the_internet",
+            "accounts_kept_in_a_restore_keep_their_own_groups",
+        ],
         events: &["backup", "restore"],
     },
 ];
@@ -249,6 +266,252 @@ fn audit_events() -> (BTreeSet<String>, Vec<String>) {
     (out, unread)
 }
 
+/// Functions that take an audit action from their caller.
+const CARRIERS: &[&str] =
+    &["netd_audited(", "saved_then(", "saved_or_accepted(", ".audited(", "ev(", "refused(", "note(", "AuditNote {", "api::audit("];
+
+/// Audit actions the code picks before the call (`let action = …`) or builds.
+const HELD: &[&str] = &[
+    "admin_page.remote_off",
+    "admin_page.remote_on",
+    "backup.recovery_removed",
+    "backup.recovery_set",
+    "ha.powerpress",
+    "ha.powerwake",
+    "ha.recordingoff",
+    "ha.recordingon",
+    "ha.rescan",
+    "hardware.added",
+    "hardware.forgotten",
+    "hardware.removed",
+    "power.force_off",
+    "power.press",
+    "power.reset",
+    "power.wake",
+    "security.tpm_bound",
+    "security.tpm_rebound",
+    "system.board",
+    "system.boot_config",
+    "system.writable_paths",
+    "terminal.policy",
+    "tunnel.update",
+    "wifi.forget",
+];
+
+/// Names that look like an audit action and are none: files, stored values and risk codes.
+const NOT_EVENTS: &[&str] = &[
+    "lynis.timer",
+    "audit.anchor",
+    "audit.anchor_ts",
+    "backup.last",
+    "backup.last_download",
+    "backup.last_error",
+    "backup.last_scheduled",
+    "clock.last_good",
+    "compliance.fix_results_seen",
+    "device.key",
+    "ha.node_id",
+    "hardening.applied",
+    "hardware.json",
+    "hardware.txt",
+    "init.admin_user",
+    "init.password_mark",
+    "job.hardening.last",
+    "job.hardware.data",
+    "job.health.data",
+    "job.packages.data",
+    "lynis.accepted",
+    "metrics.token_hash",
+    "storage.journal",
+    "tools.offered",
+    "update.check_reported",
+    "update.github_failed",
+    "update.packages",
+    "update.github_last",
+    "update.reported",
+    "version.history",
+    "version.running",
+];
+
+/// The rest of the audit actions: those that go through a helper. The second list has
+/// names with an audit prefix that nothing here can place.
+fn carried_events(direct: &BTreeSet<String>) -> (BTreeSet<String>, BTreeSet<String>) {
+    let owned: BTreeSet<&str> = CONTROLS.iter().flat_map(|c| c.events.iter().copied()).collect();
+    let mut known: BTreeSet<String> = NOT_EVENTS.iter().map(|s| s.to_string()).collect();
+    known.extend(crate::perm::Perm::ALL.iter().map(|p| p.key().to_string()));
+    known.extend(crate::config_schema::SCHEMA.iter().map(|k| k.key.to_string()));
+    let mut files = vec![];
+    rs_files(&src_dir(), &mut files);
+    let (mut out, mut lost) = (BTreeSet::new(), BTreeSet::new());
+    for f in files.iter().filter(|f| !["/tests/", "_tests.rs", "config_schema.rs"].iter().any(|x| f.to_string_lossy().contains(x))) {
+        let all = std::fs::read_to_string(f).unwrap();
+        let s = non_test(&all);
+        let consts: BTreeSet<&str> = s.lines().filter(|l| l.contains("const ")).flat_map(|l| l.split('"').skip(1).step_by(2)).collect();
+        for (i, _) in s.match_indices('"') {
+            let Some(l) = s[i + 1..].split('"').next() else { continue };
+            let word = |x: &str| !x.is_empty() && x.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
+            if !l.contains('.') || !l.split('.').all(word) || !owned.contains(l.split('.').next().unwrap()) {
+                continue;
+            }
+            if direct.contains(l) || known.contains(l) || consts.contains(l) {
+                continue;
+            }
+            // The call this literal is in: the last one that opens before it.
+            let mut from = i.saturating_sub(240);
+            while !s.is_char_boundary(from) {
+                from += 1;
+            }
+            let before = s[from..i].rsplit(';').next().unwrap();
+            if HELD.contains(&l) || CARRIERS.iter().any(|c| before.contains(c)) {
+                out.insert(l.to_string());
+            } else {
+                lost.insert(format!("{l} ({})", f.file_name().unwrap().to_string_lossy()));
+            }
+        }
+    }
+    // A name in HELD that the code no longer has would be false evidence.
+    let code: String = files.iter().map(|f| std::fs::read_to_string(f).unwrap()).collect();
+    for h in HELD {
+        let built = ["ha.", "power."].iter().any(|p| h.starts_with(p));
+        assert!(built || code.matches(&format!("\"{h}\"")).count() > 1, "{h}: only in HELD");
+        out.insert(h.to_string());
+    }
+    (out, lost)
+}
+
+/// Each command of the command line that changes something: how it is called, and what it
+/// leaves in the audit trail. A command that is not here must be in `CLI_READS`.
+const CLI_CHANGES: &[(&str, &[&str])] = &[
+    ("init", &["init.create_admin", "init.reset_admin"]),
+    ("factory-reset --yes", &["system.factory_reset"]),
+    ("hardware forget rtc", &["hardware.forgotten"]),
+    ("board set auto", &["system.board"]),
+    ("board boot-config --apply", &["system.boot_config"]),
+    ("writable-paths --install", &["system.writable_paths"]),
+    ("admin user add x", &["user.create"]),
+    ("admin user del x", &["user.delete"]),
+    ("admin user passwd x", &["user.password_reset", "user.enable"]),
+    ("admin user role x viewer", &["user.role"]),
+    ("admin user groups x Viewers", &["user.access"]),
+    ("admin user disable x", &["user.disable"]),
+    ("admin user enable x", &["user.enable"]),
+    ("admin user logout x", &["sessions.revoke"]),
+    ("admin totp reset x", &["totp.reset"]),
+    ("admin device revoke 1", &["device.revoke"]),
+    ("admin pair x", &["pairing.create"]),
+    ("admin login-code", &["login_code.create"]),
+    ("admin tunnel off", &["tunnel.off"]),
+    ("admin tunnel page-off", &["admin_page.locked"]),
+    ("admin tunnel page-on", &["admin_page.unlocked"]),
+    ("admin firewall on", &["firewall.change", "firewall.confirm"]),
+    ("admin firewall off", &["firewall.change", "firewall.confirm"]),
+    ("admin firewall allow 8080", &["firewall.change", "firewall.confirm"]),
+    ("admin firewall deny 8080", &["firewall.change", "firewall.confirm"]),
+    ("admin power wake", &["power.wake"]),
+    ("admin power press", &["power.press"]),
+    ("admin power force-off", &["power.force_off"]),
+    ("admin power reset", &["power.reset"]),
+    ("admin kvm macro-set x /dev/null", &["kvm.macro_save"]),
+    ("admin kvm macro-rm x", &["kvm.macro_delete"]),
+    ("admin kvm media-insert x.iso", &["kvm.media_insert"]),
+    ("admin kvm media-eject", &["kvm.media_eject"]),
+    ("admin flush", &["db.flush"]),
+    ("admin settings set quality.auto 0", &["settings.change"]),
+    ("admin config commit", &["settings.change"]),
+    ("admin tools enable", &["tools.enable"]),
+    ("admin terminal allow", &["terminal.policy"]),
+    ("admin terminal deny", &["terminal.policy"]),
+    ("admin update apply x", &["update.apply"]),
+    ("admin update rollback", &["update.rollback"]),
+];
+
+/// Commands that change nothing on the box. `config set`, `delete`, `revert` and `import`
+/// only prepare a change in root's folder: `config commit` makes it. `kvm test` asks the
+/// adapter to answer.
+const CLI_READS: &[&str] = &[
+    "serve",
+    "netd",
+    "edid",
+    "pipeline",
+    "fingerprint",
+    "name",
+    "os",
+    "hardware",
+    "board",
+    "writable-paths",
+    "admin status",
+    "admin user list",
+    "admin totp status",
+    "admin device list",
+    "admin tunnel status",
+    "admin firewall status",
+    "admin power status",
+    "admin kvm status",
+    "admin kvm test",
+    "admin kvm macros",
+    "admin kvm media",
+    "admin audit verify",
+    "admin audit list",
+    "admin logs",
+    "admin settings list",
+    "admin config show",
+    "admin config get",
+    "admin config set",
+    "admin config delete",
+    "admin config changes",
+    "admin config revert",
+    "admin config export",
+    "admin config import",
+    "admin tools status",
+    "admin terminal status",
+    "admin update status",
+    "admin update keys",
+];
+
+/// Every command without subcommands, as it is typed.
+fn cli_commands() -> BTreeSet<String> {
+    fn walk(c: &clap::Command, at: &str, out: &mut BTreeSet<String>) {
+        let mut any = false;
+        for s in c.get_subcommands().filter(|s| s.get_name() != "help") {
+            any = true;
+            walk(s, format!("{at} {}", s.get_name()).trim_start(), out);
+        }
+        if !any {
+            out.insert(at.to_string());
+        }
+    }
+    let mut out = BTreeSet::new();
+    walk(&<crate::Cli as clap::CommandFactory>::command(), "", &mut out);
+    out
+}
+
+/// The command line in the evidence: every command is known, a command that changes the
+/// box is root's, and it leaves an audit entry.
+#[test]
+fn every_command_that_changes_the_box_is_roots_and_audited() {
+    use clap::Parser;
+    let all = cli_commands();
+    let (direct, _) = audit_events();
+    let (carried, _) = carried_events(&direct);
+    let of = |call: &str| all.iter().filter(|c| call == c.as_str() || call.starts_with(&format!("{c} "))).max_by_key(|c| c.len()).cloned();
+    let parse = |call: &str| {
+        crate::Cli::try_parse_from(std::iter::once("tapkvm-server").chain(call.split(' '))).unwrap_or_else(|e| panic!("{call}: {e}")).cmd
+    };
+    let mut seen: BTreeSet<String> = CLI_READS.iter().map(|s| s.to_string()).collect();
+    for r in CLI_READS {
+        assert!(all.contains(*r), "no such command: {r}");
+    }
+    for (call, events) in CLI_CHANGES {
+        seen.insert(of(call).unwrap_or_else(|| panic!("no such command: {call}")));
+        assert!(crate::root_command(parse(call)), "{call}: not root only");
+        for e in *events {
+            assert!(direct.contains(*e) || carried.contains(*e), "{call}: nothing writes {e}");
+        }
+    }
+    let new: Vec<&String> = all.iter().filter(|c| !seen.contains(*c)).collect();
+    assert!(new.is_empty(), "commands in neither CLI_CHANGES nor CLI_READS: {new:?}");
+}
+
 /// (id, title, criteria) of every security check with a literal id.
 fn checks() -> Vec<(String, String, String)> {
     let s = std::fs::read_to_string(src_dir().join("compliance.rs")).unwrap();
@@ -351,13 +614,21 @@ fn render(events: &BTreeSet<String>, checks: &[(String, String, String)]) -> Str
         "## Access matrix (CC6.1, CC6.3)\n\n[ACCESS.md](ACCESS.md) lists {} routes, each with the permission that guards it. {elevated} of them need an elevated session for all changes or for some changes. Tests fail on a route without a permission check, a changing route without an audit entry, or a stale ACCESS.md (`access_matrix`, `every_change_is_audited`).\n\n",
         rows.len()
     );
+    o += "## Command line (CC6.1, CC6.3, CC7.2)\n\nEach command that changes the box needs root and leaves an audit entry. The actor of the entry is `cli(root)`, with the name of the person when they used `sudo`. The control socket refuses such a command from any other account, also from the account of the server, and records the refusal (`cli.refused`). Tests fail on a new command that is not in this table and does not only read (`every_command_that_changes_the_box_is_roots_and_audited`).\n\n| Command | Audit events |\n|---|---|\n";
+    for (call, ev) in CLI_CHANGES {
+        o += &format!("| `{call}` | {} |\n", ev.iter().map(|e| format!("`{e}`")).collect::<Vec<_>>().join(", "));
+    }
+    o += "\n";
     o += "## Hardware trust lifecycle (CC6.1, C1.1)\n\nTPM sealing of the device key, fail-closed removal, anti-cloning and the factory reset, and the hardware clock's binding: docs/SECURITY.md \"Hardware trust\". Events: `security.tpm_bound`, `security.tpm_rebound`, `security.tpm_unbound`, `security.tpm_mismatch` (failed), `hardware.rtc_bound`, `hardware.rtc_problem`, and `system.factory_reset`, written, exported and forwarded before a reset deletes the database (D140).\n";
     o
 }
 
 #[test]
 fn soc2_evidence() {
-    let (events, unread) = audit_events();
+    let (mut events, unread) = audit_events();
+    let (carried, lost) = carried_events(&events);
+    assert!(lost.is_empty(), "names that look like audit events: add them to CARRIERS, HELD or NOT_EVENTS: {lost:#?}");
+    events.extend(carried);
     assert!(unread.is_empty(), "audit calls whose action the scanner can't read (so SOC2-EVIDENCE.md misses them): {unread:#?}");
     assert!(events.len() > 80, "found only {} audit events: the scanner broke", events.len());
     let owned: BTreeSet<&str> = CONTROLS.iter().flat_map(|c| c.events.iter().copied()).collect();

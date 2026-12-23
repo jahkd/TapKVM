@@ -37,6 +37,8 @@ sudo tapkvm-server admin firewall on                        # also: off; asks yo
 sudo tapkvm-server admin firewall allow 8080/tcp --from 192.168.1.0/24 --note "my service"   # deny 8080/tcp closes it
 sudo tapkvm-server admin tunnel status                      # remote access: on/off, hostname, state of cloudflared (D159)
 sudo tapkvm-server admin tunnel off                         # turn remote access off; turn it on in the admin page
+sudo tapkvm-server admin tunnel page-off                    # close and lock only the admin page over the internet (D188); page-on opens it again
+sudo tapkvm-server admin login-code alice                   # one-time sign-in link for the admin page, 10 minutes (D188)
 sudo tapkvm-server admin terminal allow --user alice         # let the admin page open a web terminal as this account (D113); also: status, deny
 sudo tapkvm-server admin tools status                       # fail2ban, needrestart, apt-listbugs, libpam-tmpdir (D119); also: enable
 sudo tapkvm-server admin power status                       # is the source on; which actions are set up (D75)
@@ -73,6 +75,7 @@ sudo tapkvm-server admin config import tapkvm.conf         # stage them on this 
 - Every change is one audit entry (`settings.change`, old → new, secrets never shown). Staged changes live in RAM (`/run/tapkvm`) until committed.
 - The older `admin settings` / `settings set` still work (same rules).
 
+- Use `sudo` for each command. Only root can run a command that changes something. The service account of the server can run those that only read (D188).
 - Add `--json` to any command for script-friendly output.
 - With the server **stopped**, the same commands edit the database file directly and flush it with verification. But `pair`, `tunnel`, `kvm status`, `kvm test`, the `kvm media` commands, `power`, `firewall` and `tools` need the running server.
 - While the server is **running**, the commands always go through the server. The commands refuse to edit the file under a running server, because the server's RAM copy would overwrite those edits.

@@ -682,6 +682,15 @@ check "admin totp reset" sh -c "tapkvm-server admin totp reset $ADMIN | grep -q 
 check "admin pair prints a code" sh -c "tapkvm-server admin --json pair e2e-tv | jq -e '.code | length == 6'"
 check "admin audit verify" sh -c "tapkvm-server admin audit verify | grep -q VERIFIED"
 check "admin flush (verified write)" sh -c "tapkvm-server admin flush | grep -qE 'flushed and verified|unchanged'"
+LOCK=/etc/tapkvm/admin-page.lock
+check "admin page over the internet: root locks it" sh -c "tapkvm-server admin tunnel page-off && [ -f $LOCK ]"
+expect_eq "the admin page says that it is locked" "$(get /api/admin-page | jq -r .locked)" true
+check "the lock is in the audit trail" sh -c "tapkvm-server admin audit list --limit 5 | grep -q admin_page.locked"
+if runuser -u nobody -- tapkvm-server admin tunnel page-on >/dev/null 2>&1; then bad "another account cannot unlock it" "it could"; else ok "another account cannot unlock it"; fi
+check "the lock is still there" test -f "$LOCK"
+tapkvm-server admin tunnel page-on >/dev/null 2>&1
+check "root removes the lock" test ! -e "$LOCK"
+check "a one-time sign-in link in a production build" sh -c "tapkvm-server admin login-code $ADMIN | grep -q login-code="
 check "offline edit refused while server runs" sh -c "! tapkvm-server admin --offline user list"
 
 # ----------------------------------------------------------------------------

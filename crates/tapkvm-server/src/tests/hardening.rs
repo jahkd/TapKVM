@@ -339,8 +339,13 @@ async fn the_command_line_shows_and_turns_off_remote_access() {
     let n = tunnel_helper("tunnel-cli-works", true);
     let (app, _rx, _dir) = test_app_netd("tunnel-cli-works", &n);
     app.db.set_setting(crate::tunnel::KEY_ENABLED, "1").unwrap();
+    let mut phone = Http::new(&app);
+    phone.login_device("admin", ADMIN_PW.as_str(), "Phone").await;
+    let uid = app.db.user_by_name("admin").unwrap().unwrap().id;
+    let page = app.sessions.issue_page(uid, phone.bearer.as_deref().unwrap(), true, 3600).unwrap();
     execute(&app.db, Some(&app), Ctl::Tunnel { off: true }).await.unwrap();
     assert!(!crate::tunnel::enabled(&app));
+    assert!(app.sessions.lookup(&page).is_none(), "an open page ends: remote access on again does not bring it back");
     assert!(app.db.audit_list(0, None, "tunnel.off").unwrap().iter().any(|r| r.action == "tunnel.off" && r.result == "ok"));
 }
 

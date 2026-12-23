@@ -52,6 +52,30 @@ enum Outcome {
     Shutdown,
 }
 
+/// How often, and for how long at most, the mode is read until it stays the same.
+const STEADY_EVERY: Duration = Duration::from_millis(500);
+const STEADY_LIMIT: Duration = Duration::from_secs(5);
+/// Readings in a row that agree.
+const STEADY_READS: u32 = 3;
+/// Mode changes at the start of the video before they count as a failure.
+const RENEGOTIATIONS: u32 = 3;
+
+/// The source's mode once it stays the same.
+async fn steady_mode<F>(mut read: impl FnMut() -> F) -> anyhow::Result<Option<v4l2::Timings>>
+where
+    F: Future<Output = anyhow::Result<Option<v4l2::Timings>>>,
+{
+    let end = tokio::time::Instant::now() + STEADY_LIMIT;
+    let (mut last, mut same) = (read().await?, 1);
+    while same < STEADY_READS && tokio::time::Instant::now() < end {
+        tokio::time::sleep(STEADY_EVERY).await;
+        let now = read().await?;
+        same = if now == last { same + 1 } else { 1 };
+        last = now;
+    }
+    Ok(last)
+}
+
 struct Sup {
     app: Arc<App>,
     backend: Backend,
@@ -79,6 +103,10 @@ struct Sup {
     no_picture: u32,
     /// The mode the HDMI receiver last reported (width, height, frames a second).
     source: Option<(u32, u32, u32)>,
+    /// The mode may still change: read it until it stays the same.
+    unsteady: bool,
+    /// Mode changes at the start of the video since the last picture.
+    renegotiated: u32,
 }
 
 fn edid_path(app: &App) -> std::path::PathBuf {
@@ -139,6 +167,7 @@ impl Sup {
             Err(e) => warn!("could not write EDID: {e}"),
         }
         self.edid_applied = true;
+        self.unsteady = true;
         self.last_rescan = Instant::now();
         self.app.input.lock().unwrap().edid_profile = self.profile.as_str().into();
         // Sources need a moment after a hot-plug before timings are stable.
@@ -196,6 +225,7 @@ impl Sup {
         }
         self.fails = 0;
         self.no_picture = 0;
+        self.renegotiated = 0;
         self.rescans = 0;
         self.set_hint(None);
         let mut i = self.app.input.lock().unwrap();
@@ -226,7 +256,9 @@ impl Sup {
                 if self.backend == Backend::Tc358743 && !self.edid_applied {
                     self.write_edid().await;
                 }
-                match v4l2::query_dv_timings(&c.device).await {
+                let read = || v4l2::query_dv_timings(&c.device);
+                let mode = if std::mem::take(&mut self.unsteady) { steady_mode(read).await } else { read().await };
+                match mode {
                     Ok(Some(t)) => {
                         self.source = Some((t.width, t.height, t.fps));
                         // Set (or, once the source changed to a supported mode, clear)
@@ -376,7 +408,15 @@ impl Sup {
                         Ok(0) | Err(_) => {
                             let status = child.wait().await.map(|s| pipeline::describe_exit(&s)).unwrap_or_else(|e| e.to_string());
                             tokio::time::sleep(Duration::from_millis(100)).await;
-                            return Outcome::Failed(format!("video pipeline exited ({status}): {}", tail_text(&stderr_tail)));
+                            let said = tail_text(&stderr_tail);
+                            // The driver saw another mode than the one the video started with.
+                            if self.backend.uses_dv_timings() && said.contains("not-negotiated") && self.renegotiated < RENEGOTIATIONS {
+                                self.renegotiated += 1;
+                                self.unsteady = true;
+                                info!("the HDMI source changed its mode: the video starts again");
+                                return Outcome::SourceChanged;
+                            }
+                            return Outcome::Failed(format!("video pipeline exited ({status}): {said}"));
                         }
                         Ok(n) => n,
                     };
@@ -730,6 +770,8 @@ pub async fn run(app: Arc<App>, mut cmds: mpsc::Receiver<SupervisorCmd>) {
         last_reload: Instant::now(),
         no_picture: 0,
         source: None,
+        unsteady: false,
+        renegotiated: 0,
     };
     s.apply_quality_settings();
 
@@ -893,6 +935,8 @@ mod sup_tests {
             last_reload: Instant::now(),
             no_picture: 0,
             source: None,
+            unsteady: false,
+            renegotiated: 0,
         }
     }
 
@@ -1277,5 +1321,59 @@ mod sup_tests {
         let (l, i) = level(&app);
         let out = tokio::time::timeout(Duration::from_secs(10), s.run_pipeline(src(&app), l, i, &mut rx)).await.unwrap();
         assert!(matches!(out, Outcome::NoSignal));
+    }
+
+    /// After the display data is written the source changes its mode, some of them
+    /// seconds later: the mode that stays is the one to start with.
+    #[tokio::test]
+    async fn the_mode_that_stays_is_used() {
+        let t = |width, height| Ok(Some(v4l2::Timings { width, height, fps: 60 }));
+        let read = |list: Vec<anyhow::Result<Option<v4l2::Timings>>>| {
+            let (mut list, mut last) = (VecDeque::from(list), None);
+            move || {
+                if let Some(Ok(x)) = list.pop_front() {
+                    last = x;
+                }
+                std::future::ready(anyhow::Ok(last))
+            }
+        };
+        // A source that never settles does not hold the picture back for good.
+        let begin = Instant::now();
+        let mut n = 0;
+        let flips = || {
+            n += 1;
+            std::future::ready(anyhow::Ok(Some(v4l2::Timings { width: 1280, height: 720 + n % 2, fps: 60 })))
+        };
+        let late = read(vec![t(1280, 720), t(1280, 720), Ok(None), t(1280, 1024)]);
+        let (late, none, flips) = tokio::join!(steady_mode(late), steady_mode(read(vec![Ok(None)])), steady_mode(flips));
+        assert_eq!(late.unwrap().map(|m| (m.width, m.height)), Some((1280, 1024)));
+        assert!(none.unwrap().is_none(), "no signal is an answer too");
+        assert!(flips.unwrap().is_some());
+        assert!(begin.elapsed() <= STEADY_LIMIT + STEADY_EVERY * 4);
+    }
+
+    /// The source changed its mode while the video program started: it starts again at
+    /// once, with no "input lost". When it keeps happening it is a failure.
+    #[tokio::test]
+    async fn a_mode_change_at_the_start_is_no_failure() {
+        use crate::netd::nm::script::Script;
+        let (app, _tx, mut rx, dir) = rig("renegotiate", "echo 'streaming stopped, reason not-negotiated (-4)' >&2\nexit 1");
+        let mode = "Active width: 1920\nActive height: 1080\nPixelclock: 148500000 Hz (60.00 frames per second)\n";
+        let s =
+            Script::new(&[(format!("v4l2-ctl -d {} --query-dv-timings", app.cfg.video.device).as_str(), Ok(mode)), ("v4l2-ctl", Ok(""))]);
+        let fake = crate::netd_tools::host::Fake { root: dir.join("root"), runner: s, pm: "", os: "" };
+        crate::netd_tools::host::with(fake, async {
+            let mut s = sup(&app, Backend::HdmiRx, Encoder::X264);
+            let (l, i) = level(&app);
+            let from = SourceMode { width: 1920, height: 1080, fps: 60 };
+            for _ in 0..RENEGOTIATIONS {
+                assert!(matches!(s.run_pipeline(from, l, i, &mut rx).await, Outcome::SourceChanged));
+            }
+            assert!(s.lost_since.is_none());
+            assert!(matches!(s.run_pipeline(from, l, i, &mut rx).await, Outcome::Failed(w) if w.contains("not-negotiated")));
+            s.mark_recovered();
+            assert!(matches!(s.run_pipeline(from, l, i, &mut rx).await, Outcome::SourceChanged), "counted again after a picture");
+        })
+        .await;
     }
 }

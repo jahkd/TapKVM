@@ -395,9 +395,9 @@ pub(crate) async fn pair(State(app): St, ConnectInfo(addr): Ip, Json(req): Json<
 const MFA_FIRST: &str =
     "this device needs an authenticator for your account. Sign in to the admin page and set one up (Settings → Security), then try again";
 
-/// Is the break-glass sign-in code compiled in (`--features login-code`)?
-/// Development builds only; shown as a warning in the admin page.
-pub const LOGIN_CODE_BUILD: bool = cfg!(feature = "login-code");
+/// A build with the test switches (`--features dev-tools`, D142): the admin page and
+/// the Security checks show a warning.
+pub const DEV_BUILD: bool = cfg!(feature = "dev-tools");
 
 #[derive(Deserialize)]
 pub(crate) struct LoginCode {
@@ -408,11 +408,6 @@ pub(crate) struct LoginCode {
 /// root only). The session starts elevated: whoever has root over SSH can do
 /// everything anyway. Rate-limited like passwords; audited.
 pub(crate) async fn login_code(State(app): St, ConnectInfo(addr): Ip, h: HeaderMap, Json(b): Json<LoginCode>) -> Result<Response, ApiErr> {
-    // Build-time switch (off in production builds): without the
-    // `login-code` cargo feature this endpoint doesn't exist (404).
-    if !LOGIN_CODE_BUILD {
-        return Err(ApiErr::not_found());
-    }
     let ip = ip_of(&addr);
     if !app.login_ip.allowed(&auth::limit_key(&ip)) {
         return Err(ApiErr(StatusCode::TOO_MANY_REQUESTS, "too many failed attempts. Try again in 10 minutes".into(), None, None));

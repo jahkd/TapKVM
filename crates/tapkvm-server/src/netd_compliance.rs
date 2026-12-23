@@ -371,8 +371,26 @@ pub fn has_nopasswd(rules: &[NopasswdRule], user: &str, groups_of_user: &[String
         .any(|m| m == user || m == "ALL" || m.strip_prefix('%').is_some_and(|g| groups_of_user.iter().any(|x| x == g)))
 }
 
-/// Comment out `user`'s own `NOPASSWD` lines in sudoers.d text; returns the new
-/// text and how many lines changed.
+/// A sudoers line with each `NOPASSWD:` tag changed to `PASSWD:`. A name that
+/// only contains the word (an alias) stays.
+fn with_password(l: &str) -> String {
+    const TAG: &str = "NOPASSWD";
+    let mut out = String::with_capacity(l.len());
+    let mut rest = l;
+    while let Some(i) = rest.find(TAG) {
+        let (before, after) = (&rest[..i], &rest[i + TAG.len()..]);
+        let in_a_name = before.ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_');
+        out.push_str(before);
+        out.push_str(if !in_a_name && after.trim_start().starts_with(':') { "PASSWD" } else { TAG });
+        rest = after;
+    }
+    out + rest
+}
+
+/// Turn `user`'s own `NOPASSWD` lines in sudoers.d text into the same rules
+/// with a password. The old line stays as a comment. The rule may be the only
+/// one the account has, so it is never just removed. Returns the new text and
+/// how many lines changed.
 pub fn comment_out_user_nopasswd(text: &str, user: &str) -> (String, usize) {
     let mut n = 0;
     let mut out = String::with_capacity(text.len() + 64);
@@ -381,6 +399,12 @@ pub fn comment_out_user_nopasswd(text: &str, user: &str) -> (String, usize) {
         if !t.starts_with('#') && t.contains("NOPASSWD") && t.split_whitespace().next() == Some(user) {
             out.push_str("# disabled by TapKVM (passwordless sudo turned off): ");
             out.push_str(l);
+            // As in `sudoers_text`: sudo asks for this account's own password.
+            if n == 0 {
+                out.push_str(&format!("\nDefaults:{user} !targetpw, !rootpw"));
+            }
+            out.push('\n');
+            out.push_str(&with_password(l));
             n += 1;
         } else {
             out.push_str(l);
@@ -417,8 +441,8 @@ pub async fn set_sudo_nopasswd(name: &str, on: bool) -> Res {
         if own_sudoers_file(name).exists() || old_sudoers_files(name).iter().any(|p| p.exists()) {
             write_own_rule(name, false).await?;
         }
-        // Rules others wrote (e.g. Raspberry Pi Imager's 010_pi-nopasswd): comment
-        // out this user's lines, keeping a copy, then validate the whole set.
+        // Rules others wrote (e.g. Raspberry Pi Imager's 010_pi-nopasswd): the
+        // same rights with a password, then validate the whole set.
         let mut changed: Vec<(PathBuf, String)> = vec![];
         if let Ok(d) = std::fs::read_dir(host::path(SUDOERS_D)) {
             for p in d.flatten().map(|e| e.path()) {
@@ -489,16 +513,27 @@ pub fn nopasswd_users() -> Vec<String> {
 
 // -------------------------------------------------------------------- probe
 
+/// Stands for a file in [`HANDLED`]: it "exists" while the newest installed kernel runs.
+pub const NEWEST_KERNEL: &str = "newest-kernel";
+
 /// Lynis findings TapKVM's own setup already answers: (test ID, words in the
 /// finding, the file that answers it, why). While the file exists the
 /// finding is listed under `handled` with the reason instead of as open.
-const HANDLED: &[(&str, &str, &str, &str)] = &[(
-    "DEB-0880",
-    "jail.local",
-    crate::netd_hardening::FAIL2BAN_FILE,
-    "TapKVM keeps its fail2ban settings in /etc/fail2ban/jail.d/tapkvm.local. fail2ban reads that file last and updates \
+const HANDLED: &[(&str, &str, &str, &str)] = &[
+    (
+        "KRNL-5830",
+        "eboot",
+        NEWEST_KERNEL,
+        "The newest installed kernel runs. Lynis takes the kernel files of another processor type for a newer kernel.",
+    ),
+    (
+        "DEB-0880",
+        "jail.local",
+        crate::netd_hardening::FAIL2BAN_FILE,
+        "TapKVM keeps its fail2ban settings in /etc/fail2ban/jail.d/tapkvm.local. fail2ban reads that file last and updates \
      never change it, so copying jail.conf to jail.local adds nothing (it would only freeze today's defaults).",
-)];
+    ),
+];
 
 /// Why `id`/`text` is already answered by TapKVM, if it is.
 fn handled_why(id: &str, text: &str, exists: &impl Fn(&str) -> bool) -> Option<&'static str> {
@@ -525,6 +560,9 @@ pub fn mark_handled(report: &mut Value, exists: impl Fn(&str) -> bool) {
 
 /// Does this system file exist (through the helper's path seam)?
 fn system_file_exists(p: &str) -> bool {
+    if p == NEWEST_KERNEL {
+        return crate::netd_hardening::newest_kernel_runs();
+    }
     host::path(p).exists()
 }
 
@@ -543,7 +581,10 @@ pub fn parse_lynis_report(text: &str, exists: impl Fn(&str) -> bool) -> Value {
         } else if let Some(v) = l.strip_prefix("warning[]=") {
             // TEST-ID|text|details|solution|
             let f: Vec<&str> = v.split('|').collect();
-            warnings.push(json!({ "id": f.first().copied().unwrap_or(""), "text": f.get(1).copied().unwrap_or("") }));
+            let (id, text) = (f.first().copied().unwrap_or(""), f.get(1).copied().unwrap_or(""));
+            if handled_why(id, text, &exists).is_none() {
+                warnings.push(json!({ "id": id, "text": text }));
+            }
         } else if let Some(v) = l.strip_prefix("suggestion[]=") {
             let f: Vec<&str> = v.split('|').collect();
             if handled_why(f.first().copied().unwrap_or(""), f.get(1).copied().unwrap_or(""), &exists).is_none() {
@@ -654,10 +695,15 @@ pub async fn lynis_report(id: Option<i64>) -> Res {
     }))
 }
 
-/// Delete a kept report (D101).
+/// Delete a kept report (D101), and Lynis's own copy if it is the same report.
 pub fn lynis_delete(id: i64) -> Res {
     let p = crate::netd_lynis::report_path(id);
     anyhow::ensure!(p.is_file(), "no such report");
+    let last = host::path(LYNIS_REPORT);
+    let same = std::fs::read(&last).is_ok_and(|l| std::fs::read(&p).is_ok_and(|k| k == l));
+    if same {
+        std::fs::remove_file(last)?;
+    }
     std::fs::remove_file(p)?;
     Ok(json!({ "deleted": id }))
 }
@@ -799,7 +845,11 @@ pub async fn probe() -> Res {
         }
     }
     let lynis_installed = lynis_present().await;
-    let lynis = std::fs::read_to_string(host::path(LYNIS_REPORT)).ok().map(|t| parse_lynis_report(&t, system_file_exists));
+    // Lynis's last report, or the newest kept one after a delete.
+    let lynis = std::fs::read_to_string(host::path(LYNIS_REPORT))
+        .ok()
+        .or_else(|| std::fs::read_to_string(crate::netd_lynis::report_path(*crate::netd_lynis::list_reports().first()?)).ok())
+        .map(|t| parse_lynis_report(&t, system_file_exists));
     Ok(json!({
         "sshd": sshd,
         "nopasswd_users": nopasswd_users(),
@@ -944,6 +994,40 @@ pub fn lock_refusal(uid: u32, keys: usize, sudo: bool, nopasswd: bool) -> Option
     }
 }
 
+/// May root's password sign-in over SSH be turned off? Only when root has a
+/// key, or another account can sign in and become root with sudo.
+/// `password_auth`: the value the same request sets, if any.
+pub async fn root_keys_only_allowed(password_auth: Option<bool>) -> anyhow::Result<()> {
+    let eff = run("sshd", &["-T"], 10).await.unwrap_or_default();
+    let get = |k: &str| eff.lines().find_map(|l| l.split_once(' ').filter(|(n, _)| *n == k).map(|(_, v)| v.trim()));
+    if get("permitrootlogin").is_some_and(|v| v != "yes") {
+        return Ok(()); // already off
+    }
+    let password_auth = password_auth.unwrap_or(get("passwordauthentication") == Some("yes"));
+    let shadow = std::fs::read_to_string(host::path("/etc/shadow")).unwrap_or_default();
+    let (_, with) = shadow_accounts(&shadow);
+    let nopasswd = nopasswd_users();
+    let sudoers = group_members(sudo_group());
+    for u in passwd().iter().filter(|u| is_login_user(u)) {
+        let key = crate::netd_admin::read_keys(u).is_ok_and(|k| !k.is_empty());
+        if u.uid == 0 {
+            if key {
+                return Ok(());
+            }
+            continue;
+        }
+        let password = with.iter().any(|(n, _)| *n == u.name);
+        let signs_in = key || (password && password_auth);
+        let sudo_works = password || nopasswd.contains(&u.name);
+        if signs_in && sudo_works && sudo_allowed(&u.name).await.unwrap_or_else(|| sudoers.contains(&u.name)) {
+            return Ok(());
+        }
+    }
+    anyhow::bail!(
+        "root has no SSH key, and no other account can sign in and use sudo. Add an SSH key for root first (System → Linux users & SSH)"
+    )
+}
+
 /// G18 Fix "turn passwordless sudo off": for each account that has it and a password.
 pub async fn sudo_nopasswd_off() -> Res {
     let shadow = std::fs::read_to_string(host::path("/etc/shadow")).unwrap_or_default();
@@ -1017,23 +1101,46 @@ pub fn in_background<F>(id: &'static str, fut: F) -> Res
 where
     F: std::future::Future<Output = Res> + Send + 'static,
 {
-    let marker = host::path(BUSY_DIR).join(id);
-    anyhow::ensure!(!marker.exists(), "already running");
+    in_background_as(id, id, fut)
+}
+
+/// [`in_background`] for fixes that must not run at the same time: `lock`
+/// names their common marker, and the fix is busy and reports under `id`.
+pub fn in_background_as<F>(lock: &'static str, id: &str, fut: F) -> Res
+where
+    F: std::future::Future<Output = Res> + Send + 'static,
+{
+    use std::io::Write;
+    let marker = host::path(BUSY_DIR).join(lock);
     std::fs::create_dir_all(host::path(BUSY_DIR))?;
-    std::fs::write(&marker, crate::db::unix_now().to_string())?;
-    let results = host::path(RESULTS_DIR);
+    match std::fs::File::create_new(&marker) {
+        Ok(mut f) => f.write_all(id.as_bytes())?,
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            let other = std::fs::read_to_string(&marker).unwrap_or_default();
+            anyhow::ensure!(lock == id || other == id, "another installation is already running. Try again when it ends");
+            anyhow::bail!("already running");
+        }
+        Err(e) => return Err(e.into()),
+    }
+    let id = id.to_string();
     host::spawn(async move {
         let r = fut.await;
         if let Err(e) = &r {
             tracing::warn!("compliance fix {id} failed: {e}");
         }
-        // The outcome, for the page and the audit trail (the reply only said "started").
-        let _ = std::fs::create_dir_all(&results);
-        let rec = json!({ "ok": r.is_ok(), "error": r.err().map(|e| format!("{e:#}")), "at": crate::db::unix_now() });
-        let _ = std::fs::write(results.join(id), rec.to_string());
+        record_result(&id, &r);
         let _ = std::fs::remove_file(marker);
     });
     Ok(json!({ "started": true }))
+}
+
+/// The outcome of a background fix, for the page and the audit trail (the
+/// reply only said "started").
+fn record_result(id: &str, r: &Res) {
+    let dir = host::path(RESULTS_DIR);
+    let _ = std::fs::create_dir_all(&dir);
+    let rec = json!({ "ok": r.is_ok(), "error": r.as_ref().err().map(|e| format!("{e:#}")), "at": crate::db::unix_now() });
+    let _ = std::fs::write(dir.join(id), rec.to_string());
 }
 
 /// At helper start: a fix or scan that was running when the helper stopped
@@ -1053,10 +1160,20 @@ fn fix_results() -> Value {
     Value::Object(m)
 }
 
+/// The markers of the running fixes. A shared marker is followed by the ID of
+/// the fix that holds it.
 fn busy() -> Vec<String> {
-    std::fs::read_dir(host::path(BUSY_DIR))
-        .map(|d| d.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect())
-        .unwrap_or_default()
+    let mut v = vec![];
+    for e in std::fs::read_dir(host::path(BUSY_DIR)).into_iter().flatten().flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let id = std::fs::read_to_string(e.path()).unwrap_or_default();
+        let other = id != name && crate::compliance::FIXES.contains(&id.as_str());
+        v.push(name);
+        if other {
+            v.push(id);
+        }
+    }
+    v
 }
 
 /// What the helper does in the background now: fixes, and a Lynis scan.
@@ -1181,15 +1298,14 @@ pub async fn start_lynis() -> Res {
             }
             None => run("nice", &["-n", "15", "lynis", "audit", "system", "--quick", "--cronjob", "--no-colors"], 3600).await,
         };
-        match r {
-            // Keep the report for the history and comparison.
-            Ok(_) => {
-                if let Err(e) = crate::netd_lynis::keep_report(&host::path(LYNIS_REPORT)) {
-                    tracing::warn!("Lynis report not kept: {e:#}");
-                }
-            }
-            Err(e) => tracing::warn!("Lynis scan failed: {e}"),
+        // Keep the report for the history and comparison.
+        let r = r.and_then(|_| {
+            crate::netd_lynis::keep_report(&host::path(LYNIS_REPORT)).map_err(|e| anyhow::anyhow!("the report was not kept: {e:#}"))
+        });
+        if let Err(e) = &r {
+            tracing::warn!("Lynis scan failed: {e:#}");
         }
+        record_result("lynis_scan", &r.map(|_| json!({})));
         let _ = std::fs::remove_file(running);
     });
     Ok(json!({ "started": true }))
@@ -1494,5 +1610,161 @@ mod port3_tests {
         assert_eq!(parse_sudo_probe(false, "Sorry, user bob is not allowed to execute '/usr/bin/true' as root on box.\n"), Some(false));
         assert_eq!(parse_sudo_probe(false, "sudo: sorry, you must have a tty to run sudo\n"), None, "unknown: fall back to the rules");
         assert_eq!(parse_sudo_probe(false, "runuser: user bob does not exist\n"), None);
+    }
+}
+
+#[cfg(test)]
+mod fix_tests {
+    use super::*;
+    use crate::netd_tools::host::script::{Script, get, machine, put};
+    use crate::netd_tools::host::with;
+
+    async fn until(what: &str, done: impl Fn() -> bool) {
+        for _ in 0..500 {
+            if done() {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        panic!("timed out waiting for {what}");
+    }
+
+    /// The rules of `user` that count, without comments.
+    fn rules_of(text: &str, user: &str) -> Vec<String> {
+        sudoers_lines(text).into_iter().filter(|l| l.split_whitespace().next() == Some(user)).collect()
+    }
+
+    /// An account whose only sudo rule is a NOPASSWD one keeps the same rights,
+    /// now with a password: the Fix never takes sudo away.
+    #[tokio::test]
+    async fn turning_passwordless_sudo_off_keeps_the_rights_of_the_rule() {
+        let s = Script::new().on("visudo", Ok("")).on("runuser -u jk", Err("sudo: a password is required"));
+        let (fk, _, root) = machine("cmp-sudo-keep", s);
+        put(&root, "/etc/passwd", "jk:x:1000:1000::/home/jk:/bin/bash\n");
+        put(&root, "/etc/group", "sudo:x:27:\n");
+        put(&root, "/etc/sudoers.d/jk", "jk ALL=(ALL) NOPASSWD: ALL\njk ALL=(www) SETENV:NOPASSWD : /bin/a, \\\n  /bin/b\n");
+        with(fk.clone(), set_sudo_nopasswd("jk", false)).await.unwrap();
+        let t = get(&root, "/etc/sudoers.d/jk");
+        assert_eq!(rules_of(&t, "jk"), ["jk ALL=(ALL) PASSWD: ALL", "jk ALL=(www) SETENV:PASSWD : /bin/a, /bin/b"], "{t}");
+        assert!(t.contains("Defaults:jk !targetpw, !rootpw"), "sudo asks for this account's own password: {t}");
+        assert!(nopasswd_rules(&t, "f").is_empty(), "{t}");
+        // A second run changes nothing.
+        with(fk, set_sudo_nopasswd("jk", false)).await.unwrap();
+        assert_eq!(get(&root, "/etc/sudoers.d/jk"), t);
+    }
+
+    #[test]
+    fn only_the_tag_is_changed_in_a_rule() {
+        assert_eq!(with_password("jk ALL=NOPASSWD: MY_NOPASSWD, /bin/x"), "jk ALL=PASSWD: MY_NOPASSWD, /bin/x");
+        assert_eq!(with_password("jk ALL=(ALL) ALL, NOPASSWD:/sbin/reboot"), "jk ALL=(ALL) ALL, PASSWD:/sbin/reboot");
+    }
+
+    const KEY: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f k\n";
+
+    /// Fix "root keys only" needs another way to root: a key for root, or an
+    /// account with sudo that can sign in and use it.
+    #[tokio::test]
+    async fn root_keeps_its_password_while_it_is_the_only_way_in() {
+        let run = async |name: &str, sshd: &str, shadow: &str, root_key: bool, pi_key: bool, pi_sudo: bool| {
+            let answer = if pi_sudo {
+                Ok("User pi may run the following commands on box:\n")
+            } else {
+                Err("User pi is not allowed to run sudo on box.")
+            };
+            let s = Script::new().on("sshd -T", Ok(sshd)).on("sudo -n -l -U pi", answer);
+            let (fk, _, root) = machine(name, s);
+            let home = |u: &str| root.join("home").join(u);
+            put(
+                &root,
+                "/etc/passwd",
+                &format!("root:x:0:0::{}:/bin/bash\npi:x:1000:1000::{}:/bin/bash\n", home("root").display(), home("pi").display()),
+            );
+            put(&root, "/etc/shadow", shadow);
+            for (u, on) in [("root", root_key), ("pi", pi_key)] {
+                std::fs::create_dir_all(home(u)).unwrap();
+                if on {
+                    put(&root, &format!("/home/{u}/.ssh/authorized_keys"), KEY);
+                }
+            }
+            with(fk, root_keys_only_allowed(None)).await
+        };
+        let on = "permitrootlogin yes\npasswordauthentication yes\n";
+        let keys = "permitrootlogin yes\npasswordauthentication no\n";
+        let both = "root:$6$s$h:1::::::\npi:$6$s$h:1::::::\n";
+        let locked = "root:$6$s$h:1::::::\npi:!:1::::::\n";
+        let e = run("rk-none", on, locked, false, false, true).await.unwrap_err().to_string();
+        assert!(e.contains("SSH key"), "{e}");
+        assert!(run("rk-nosudo", on, both, false, true, false).await.is_err(), "no sudo: not a way to root");
+        assert!(run("rk-nokey", keys, both, false, false, true).await.is_err(), "password sign-in is off for pi too");
+        assert!(run("rk-nopw", on, locked, false, true, true).await.is_err(), "sudo asks for a password pi does not have");
+        run("rk-key", on, locked, true, false, false).await.unwrap();
+        run("rk-pi", on, both, false, false, true).await.unwrap();
+        run("rk-pikey", keys, both, false, true, true).await.unwrap();
+        run("rk-already", "permitrootlogin without-password\n", locked, false, false, false).await.unwrap();
+    }
+
+    /// A scan that fails says so: the reason is kept like that of any other fix.
+    #[tokio::test]
+    async fn a_failed_scan_leaves_its_reason() {
+        let s = Script::new().on("dpkg-query", Ok("install ok installed")).on("nice", Err("lynis timed out"));
+        let (fk, _, root) = machine("cmp-lynis-fail", s);
+        let r = with(fk.clone(), async {
+            start_lynis().await.unwrap();
+            until("the scan", || !root.join("run/tapkvm-netd/lynis.running").exists()).await;
+            fix_results()
+        })
+        .await;
+        assert_eq!((r["lynis_scan"]["ok"].clone(), r["lynis_scan"]["error"].clone()), (json!(false), json!("lynis timed out")));
+        // The scan ran, but its report is not there.
+        let s = Script::new().on("dpkg-query", Ok("install ok installed")).on("nice", Ok(""));
+        let (fk, _, root) = machine("cmp-lynis-noreport", s);
+        let r = with(fk, async {
+            start_lynis().await.unwrap();
+            until("the scan", || !root.join("run/tapkvm-netd/lynis.running").exists()).await;
+            fix_results()
+        })
+        .await;
+        assert_eq!(r["lynis_scan"]["ok"], false, "{r}");
+    }
+
+    /// Deleting a scan also deletes Lynis's own copy of that report, and never
+    /// one of another scan. The check then uses the newest kept report.
+    #[tokio::test]
+    async fn a_deleted_scan_is_gone_from_the_system_too() {
+        let (fk, _, root) = machine("cmp-lynis-del", Script::new().on("dpkg-query", Ok("install ok installed")));
+        put(&root, "/var/lib/tapkvm/lynis-reports/100.dat", "hardening_index=60\n");
+        put(&root, "/var/lib/tapkvm/lynis-reports/200.dat", "hardening_index=65\n");
+        put(&root, LYNIS_REPORT, "hardening_index=65\n");
+        with(fk, async {
+            lynis_delete(200).unwrap();
+            assert!(!root.join("var/log/lynis-report.dat").exists());
+            assert_eq!(probe().await.unwrap()["lynis"]["report"]["hardening_index"], 60, "the newest scan that is left");
+            put(&root, LYNIS_REPORT, "hardening_index=70\n");
+            lynis_delete(100).unwrap();
+            assert_eq!(get(&root, LYNIS_REPORT), "hardening_index=70\n", "another scan's report stays");
+            put(&root, "/var/lib/tapkvm/lynis-reports/300.dat", "hardening_index=70\n");
+            lynis_delete(300).unwrap();
+            let r = lynis_report(None).await.unwrap();
+            assert_eq!((r["report"].clone(), r["raw"].clone()), (Value::Null, Value::Null));
+        })
+        .await;
+    }
+}
+
+#[cfg(test)]
+mod handled_kernel_tests {
+    use super::*;
+
+    /// Lynis takes the kernel of another board for a newer one (KRNL-5830).
+    #[test]
+    fn a_reboot_warning_counts_only_when_a_newer_kernel_waits() {
+        let text = "warning[]=KRNL-5830|Reboot of system is most likely needed||text:reboot|\nwarning[]=X-1|other|-|-|\n";
+        for (newest, left) in [(true, 1), (false, 2)] {
+            let r = parse_lynis_report(text, |p| newest && p == NEWEST_KERNEL);
+            assert_eq!(r["warnings"].as_array().unwrap().len(), left, "{newest}");
+            let mut full = parse_lynis_full(text);
+            mark_handled(&mut full, |p| newest && p == NEWEST_KERNEL);
+            assert_eq!(full["handled"].as_array().unwrap().len(), 2 - left);
+        }
     }
 }

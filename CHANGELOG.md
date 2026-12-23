@@ -14,6 +14,9 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 - **Each program finds its own updates (D179).** The server, the desktop client and the Android app look for the newest release of their own kind. They also find the joint releases up to 1.3.0. A box offers its desktop clients the newest client release, not the one with its own version number.
 - **The admin page over the internet (D185).** An administrator can open the full admin page away from home, from a signed-in TapKVM app. On Android it opens in the app. On Windows, macOS and Linux it opens in the browser through a link that works one time. It goes through the encrypted connection of the app, so Cloudflare cannot read it. It is off by default: turn it on in the app, or in Settings → Network → *Remote access*. The box asks for the authenticator code or the password.
 - **Security checks: remote access (D187).** The check fails while the admin page opens over the internet for an account without an authenticator. *Fix* turns the switch off.
+- **A switch on the box itself for the admin page over the internet (D188).** `sudo tapkvm-server admin tunnel page-off` closes the page and locks it. The apps and the admin page cannot turn it on again until root runs `sudo tapkvm-server admin tunnel page-on`. The stream and the apps continue to work.
+- **A one-time sign-in link in each build (D188).** `sudo tapkvm-server admin login-code USER` was in development builds only.
+- **Lynis: a finding shows the check that corrects it (D189).** *Fix* for the kernel settings also sets three more values that Lynis asks for.
 - **The apps open the admin page at home with one tap (D185)**, with no sign-in and no certificate warning.
 
 ### Changed
@@ -25,6 +28,8 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 - **A short message when USB is not connected.** All clients show "USB not connected to the source". What to do is on the admin page (Settings → Remote control) and in `admin kvm status`.
 - **GitHub builds a release once (D184).** A push to `main` starts only the code scan.
 - **GitHub builds the production version only (D181).** The Android dev build is no longer in a release. An installed dev app gets no more updates: use the TapKVM app.
+- **Each command that changes the box is for root only (D188).** Commands that only read are as before. A refused command is in the audit trail, and an entry of a command names the person who used `sudo`.
+- **The Lynis package of the system does not scan each night (D189)** when the box has the official copy. It used an older version, took some minutes on a small board, and replaced the report.
 
 ### Removed
 
@@ -37,6 +42,12 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 - **Desktop client: the symbols are the same on each system.** On Windows, some were wrong or empty, such as the arrow on *Servers*.
 - **Admin page: the GitHub update buttons are off while the box downloads.**
 - **Admin page: the same error shows once**, not one time for each part of the page.
+- **Restore: accounts that you keep also keep their own permission groups (D188).** Before, a custom group was found by its number. If the backup had another group with that number, the account got the rights of that group.
+- **Restore: a backup cannot open the admin page to the internet (D188).** It stays closed unless it was open before the restore.
+- **Video: a new picture mode at the start is not a failure (D189).** The box waits until the source keeps one mode. A change after that starts the video again immediately.
+- **Security checks: safer fixes (D189).** *Fix* for sudo without a password keeps the rule and adds the password. *Fix* for the root sign-in changes nothing if there is no other way in. A failed Lynis scan shows its reason.
+- **Lynis: no restart warning for the kernel of another board (D189).**
+- **SOC 2 evidence: all audit events are in the list (D188).** About 35 were missing, for example file changes, SSH keys and Wi-Fi.
 
 ## [1.2.0] - 2026-12-22
 

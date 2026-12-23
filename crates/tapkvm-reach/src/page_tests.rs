@@ -301,3 +301,85 @@ async fn the_calls_fail_with_a_reason() {
     assert!(api.status().await.is_err());
     assert!(seen.lock().unwrap().is_empty());
 }
+
+/// The app used the tunnel, and now the phone is at home again: the calls and the
+/// page take the private network, not the way that was right before.
+#[tokio::test(flavor = "multi_thread")]
+async fn at_home_again_the_private_network_is_used() {
+    let c = testkit::cert();
+    let (at, seen) = a_box(&c).await;
+    crate::route::register(&at, Some("kvm.example.com"), testkit::pinned(&c.fp));
+    // A tunnel that nothing answers.
+    let away = || async {
+        let f = crate::forward::Forwarder::start("ws://127.0.0.1:9/e2e").await.unwrap();
+        crate::route::set(&at, Way::Tunnel, Some(Arc::new(f)));
+    };
+    away().await;
+    let api = PageApi { target: at.clone(), pinned: testkit::pinned(&c.fp), token: "app-token".into() };
+    assert!(api.status().await.is_ok());
+    assert_eq!(seen.lock().unwrap().len(), 1);
+    let p = PageProxy::start(&at, testkit::pinned(&c.fp), "box-session".into(), Way::Private).await.unwrap();
+    let cookie = enter(&p).await;
+    away().await;
+    let (st, a) = ask(p.addr(), "GET /api/users", &[("Cookie", &cookie)]).await;
+    assert_eq!(st, 200, "{a}");
+}
+
+/// The computer slept: an idle connection is dead and nothing says so. The next
+/// request takes a new one.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_old_idle_connection_is_not_used_again() {
+    let c = testkit::cert();
+    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let at = l.local_addr().unwrap().to_string();
+    let acc = testkit::acceptor(&c);
+    tokio::spawn(async move {
+        // Each connection answers one request, then stays open and says nothing.
+        while let Ok((s, _)) = l.accept().await {
+            let acc = acc.clone();
+            tokio::spawn(async move {
+                let mut t = acc.accept(s).await.unwrap();
+                let mut b = [0u8; 4096];
+                let _ = t.read(&mut b).await;
+                let _ = t.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok").await;
+                while t.read(&mut b).await.is_ok_and(|n| n > 0) {}
+            });
+        }
+    });
+    crate::route::register(&at, None, testkit::pinned(&c.fp));
+    let p = PageProxy::start(&at, testkit::pinned(&c.fp), "box-session".into(), Way::Private).await.unwrap();
+    let cookie = enter(&p).await;
+    let h = [("Cookie", cookie.as_str())];
+    assert_eq!(ask(p.addr(), "GET /", &h).await.0, 200);
+    tokio::time::sleep(KEEP_FOR * 2).await;
+    let r = tokio::time::timeout(Duration::from_secs(3), ask(p.addr(), "GET /", &h)).await;
+    assert_eq!(r.expect("the request hangs").0, 200);
+}
+
+/// Another user of the computer connects to the port: Linux says whose connection it is.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_connection_has_an_owner() {
+    let v4 = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n\
+   0: 0100007F:1F90 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 1 1 0 100 0 0 10 0\n\
+   1: 0100007F:C350 0100007F:1F90 01 00000000:00000000 00:00000000 00000000  1001        0 2 1 0 20 4 30 10 -1\n";
+    let v6 = "  sl  local_address                         remote_address                        st tx_queue rx_queue tr tm->when retrnsmt   uid\n\
+   0: 0000000000000000FFFF00000100007F:C351 0000000000000000FFFF00000100007F:1F90 01 00000000:00000000 00:00000000 00000000  1002        0 3\n";
+    let at: SocketAddr = "127.0.0.1:8080".parse().unwrap();
+    let from = |p: u16| SocketAddr::from(([127, 0, 0, 1], p));
+    assert_eq!(owner_in(v4, from(50000), at), Some(1001));
+    assert_eq!(owner_in(v6, from(50001), at), Some(1002), "a client with an IPv6 socket");
+    assert_eq!(owner_in(v4, from(50001), at), None);
+    assert_eq!(owner_in(v4, from(50000), from(9)), None, "another port");
+}
+
+/// A sign-in link of the box has no place in this page either.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sign_in_code_is_not_taken_here() {
+    let (p, seen) = page().await;
+    let c = enter(&p).await;
+    let own = format!("http://{}", p.addr());
+    let h = [("Cookie", c.as_str()), ("Origin", own.as_str()), ("Content-Length", "0")];
+    assert_eq!(ask(p.addr(), "POST /api/login/code", &h).await.0, 403);
+    assert!(seen.lock().unwrap().is_empty());
+}

@@ -354,7 +354,31 @@ pub fn main_entry() -> anyhow::Result<()> {
 
 async fn async_main(cli: Cli) -> anyhow::Result<()> {
     let cfg = load_config(&cli)?;
-    match cli.cmd {
+    if needs_root(&cli.cmd) {
+        root_check(config::is_root(), cfg!(debug_assertions) || cfg!(feature = "dev-tools"))?;
+    }
+    let made = change_made(&cli.cmd);
+    let trail = made.is_some().then(|| cfg.clone());
+    run_command(cfg, cli.cmd).await?;
+    if let (Some(cfg), Some((action, target))) = (trail, made) {
+        cli::record(&cfg, action, &target).await;
+    }
+    Ok(())
+}
+
+/// The audit entry of a command that changes the box without the database (D188).
+fn change_made(c: &Cmd) -> Option<(&'static str, String)> {
+    match c {
+        Cmd::Hardware { what, item } if what == "forget" => Some(("hardware.forgotten", item.clone().unwrap_or_default())),
+        Cmd::Board { what, value, .. } if what == "set" => Some(("system.board", value.clone().unwrap_or_default())),
+        Cmd::Board { apply: true, id, .. } => Some(("system.boot_config", id.clone().unwrap_or_default())),
+        Cmd::WritablePaths { install: true } => Some(("system.writable_paths", String::new())),
+        _ => None,
+    }
+}
+
+async fn run_command(cfg: Config, cmd: Cmd) -> anyhow::Result<()> {
+    match cmd {
         Cmd::Serve(a) => {
             // Only the service seals the device key to the TPM (D140).
             crate::hwtrust::allow_binding();
@@ -555,6 +579,31 @@ async fn async_main(cli: Cli) -> anyhow::Result<()> {
     }
 }
 
+/// Commands that change the box: root only (D188). `admin` has its own rule (`control::root_only`).
+fn needs_root(c: &Cmd) -> bool {
+    match c {
+        Cmd::Init { .. } | Cmd::FactoryReset { .. } => true,
+        Cmd::Hardware { what, .. } => what == "forget",
+        Cmd::Board { what, apply, .. } => what == "set" || *apply,
+        Cmd::WritablePaths { install } => *install,
+        _ => false,
+    }
+}
+
+/// Does `c` need root, by the rule of its kind?
+#[cfg(test)]
+pub(crate) fn root_command(c: Cmd) -> bool {
+    match c {
+        Cmd::Admin(a) => cli::root_command(a),
+        c => needs_root(&c),
+    }
+}
+
+fn root_check(root: bool, dev: bool) -> anyhow::Result<()> {
+    anyhow::ensure!(root || dev, "this command changes the box: run it with sudo");
+    Ok(())
+}
+
 /// `board boot-config` (audit C2): the board's boot settings, as a dry run
 /// or written. The last line is `reboot: yes|no` for the installer.
 fn board_boot_config(b: &board::Board, apply: bool, file: Option<std::path::PathBuf>, o: board::bootcfg::Options) -> anyhow::Result<()> {
@@ -676,6 +725,7 @@ async fn init(
         anyhow::anyhow!("tapkvm-server is running. Stop it first (systemctl stop tapkvm-server) or use `tapkvm-server admin`")
     })?;
     let db = db::Db::open(&cfg.db_path())?;
+    let who = control::as_person(control::person().as_deref(), async { control::actor() }).await;
     let host = config::hostname();
     let t = tls::ensure(&cfg.server.data_dir, &host)?;
     // Which account: the one named; else the one an earlier init made; else an
@@ -715,7 +765,7 @@ async fn init(
             db.set_role(u.id, "admin")?;
             db.set_disabled(u.id, false)?;
             db.delete_user_sessions(u.id)?;
-            db.audit(control::ACTOR, control::IP, "init.reset_admin", admin_user, "ok")?;
+            db.audit(&who, control::IP, "init.reset_admin", admin_user, "ok")?;
             Some(pw)
         }
         None => {
@@ -723,7 +773,7 @@ async fn init(
             let hash = auth::hash_password(&pw)?;
             db.create_user(admin_user, &hash, "admin", "created by init")?;
             remember(&hash)?;
-            db.audit(control::ACTOR, control::IP, "init.create_admin", admin_user, "ok")?;
+            db.audit(&who, control::IP, "init.create_admin", admin_user, "ok")?;
             Some(pw)
         }
     };
@@ -1266,5 +1316,45 @@ mod shutdown_tests {
         let stop = super::shutdown_signal();
         assert_eq!(unsafe { libc::kill(libc::getpid(), libc::SIGTERM) }, 0);
         tokio::time::timeout(std::time::Duration::from_secs(10), stop).await.expect("the stop was seen");
+    }
+}
+
+#[cfg(test)]
+mod root_tests {
+    use super::*;
+    use clap::Parser;
+
+    /// D188: what changes the box needs root, also when the files would let another account do it.
+    #[test]
+    fn commands_that_change_the_box_need_root() {
+        let needs = |a: &str| needs_root(&Cli::try_parse_from(std::iter::once("tapkvm-server").chain(a.split(' '))).unwrap().cmd);
+        for a in [
+            "init",
+            "init --reset-admin",
+            "factory-reset --yes",
+            "hardware forget rtc",
+            "board set auto",
+            "board boot-config --apply",
+            "writable-paths --install",
+        ] {
+            assert!(needs(a), "{a}");
+        }
+        for a in [
+            "serve",
+            "fingerprint",
+            "hardware",
+            "board",
+            "board list",
+            "board boot-config",
+            "os show",
+            "name",
+            "writable-paths",
+            "admin status",
+        ] {
+            assert!(!needs(a), "{a}");
+        }
+        assert!(root_check(true, false).is_ok());
+        assert!(root_check(false, true).is_ok(), "a developer's own PC");
+        assert!(root_check(false, false).unwrap_err().to_string().contains("sudo"));
     }
 }

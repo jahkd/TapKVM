@@ -1,7 +1,8 @@
 //! System hardening from Lynis findings (DECISIONS.md D102), root side.
 //!
 //! Each item is one file TapKVM owns (or one service), so applying it is
-//! idempotent, checking it is exact, and undoing it means deleting that file:
+//! idempotent, checking it is exact, and undoing it means turning the daily job
+//! (below) off and deleting that file:
 //!
 //! | id | Lynis | what |
 //! |---|---|---|
@@ -48,7 +49,12 @@ const LOGIN_DEFS: &str = "/etc/login.defs";
 
 pub const IDS: &[&str] = crate::compliance::HARDENING;
 
-const HEAD: &str = "# Managed by TapKVM (Security checks, DECISIONS.md D102). Delete this file to undo.\n";
+const HEAD: &str = "# Managed by TapKVM (Security checks, DECISIONS.md D102).\n";
+/// How to undo a file that the daily job keeps in place.
+pub const UNDO: &str = "\
+# To undo: set the job \"Keep hardening applied\" (System > Jobs) to off, then delete this file.
+# While that job is on, it writes this file again.
+";
 
 pub const SSH_OPTS: &[(&str, &str)] = &[
     ("X11Forwarding", "no"),
@@ -64,6 +70,8 @@ pub const SSH_OPTS: &[(&str, &str)] = &[
 pub const SYSCTLS: &[(&str, &str)] = &[
     ("kernel.kptr_restrict", "2"),
     ("kernel.dmesg_restrict", "1"),
+    ("kernel.sysrq", "0"),
+    ("dev.tty.ldisc_autoload", "0"),
     ("fs.protected_fifos", "2"),
     ("fs.protected_regular", "2"),
     ("fs.suid_dumpable", "0"),
@@ -74,6 +82,7 @@ pub const SYSCTLS: &[(&str, &str)] = &[
     ("net.ipv4.conf.default.send_redirects", "0"),
     ("net.ipv4.conf.all.accept_source_route", "0"),
     ("net.ipv4.conf.all.log_martians", "1"),
+    ("net.ipv4.conf.default.log_martians", "1"),
     ("net.ipv4.tcp_syncookies", "1"),
     ("net.ipv6.conf.all.accept_redirects", "0"),
     ("net.ipv6.conf.default.accept_redirects", "0"),
@@ -84,10 +93,10 @@ pub const BLOCKED_MODULES: &[&str] = &["dccp", "sctp", "rds", "tipc", "firewire-
 pub const BANNER: &str = "Authorized use only. Activity on this device is logged and may be reviewed.\n";
 
 pub fn ssh_text() -> String {
-    HEAD.to_string() + &SSH_OPTS.iter().map(|(k, v)| format!("{k} {v}\n")).collect::<String>()
+    HEAD.to_string() + UNDO + &SSH_OPTS.iter().map(|(k, v)| format!("{k} {v}\n")).collect::<String>()
 }
 pub fn sysctl_text() -> String {
-    HEAD.to_string() + &SYSCTLS.iter().map(|(k, v)| format!("{k} = {v}\n")).collect::<String>()
+    HEAD.to_string() + UNDO + &SYSCTLS.iter().map(|(k, v)| format!("{k} = {v}\n")).collect::<String>()
 }
 /// Is module `name` blocked right now by the applied `protocols_off` fix? The
 /// Modules page refuses to load it instead of failing silently (external
@@ -102,7 +111,7 @@ fn blocked_in(modprobe: &str, name: &str) -> bool {
 }
 
 pub fn modprobe_text() -> String {
-    HEAD.to_string() + &BLOCKED_MODULES.iter().map(|m| format!("install {m} /bin/false\n")).collect::<String>()
+    HEAD.to_string() + UNDO + &BLOCKED_MODULES.iter().map(|m| format!("install {m} /bin/false\n")).collect::<String>()
 }
 /// fail2ban: SSH jail, read from the journal; nftables when available.
 /// The admin's limits (`netd_tools::F2b`) are kept when the file is rewritten.
@@ -111,7 +120,7 @@ pub fn fail2ban_text(nft: bool) -> String {
 }
 pub fn audit_text() -> String {
     let w = |p: &str, k: &str| format!("-w {p} -p wa -k {k}\n");
-    let mut t = HEAD.replace('#', "##");
+    let mut t = format!("{HEAD}{UNDO}").replace('#', "##");
     for (p, k) in [
         ("/etc/passwd", "tapkvm-accounts"),
         ("/etc/shadow", "tapkvm-accounts"),
@@ -160,6 +169,11 @@ fn sshd_has(effective: &str) -> bool {
     })
 }
 
+/// The lines that count: a changed comment (an older header) is no change.
+fn rules(text: &str) -> Vec<&str> {
+    text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).collect()
+}
+
 fn read(p: &str) -> String {
     std::fs::read_to_string(host::path(p)).unwrap_or_default()
 }
@@ -184,6 +198,21 @@ fn reboot_needed() -> bool {
     !rel.is_empty() && modules.is_dir() && !modules.join(rel).exists()
 }
 
+/// Does the newest installed kernel run? Only the version counts: a Raspberry Pi has the
+/// same one installed several times, for each kind of processor.
+pub fn newest_kernel_runs() -> bool {
+    fn version(release: &str) -> Vec<u32> {
+        let end = release.find(|c: char| !c.is_ascii_digit() && c != '.' && c != '-').unwrap_or(release.len());
+        release[..end].split(['.', '-']).filter_map(|n| n.parse().ok()).collect()
+    }
+    let running = version(read("/proc/sys/kernel/osrelease").trim());
+    if running.is_empty() || reboot_needed() {
+        return false;
+    }
+    let installed = std::fs::read_dir(host::path("/lib/modules")).into_iter().flatten().flatten();
+    installed.map(|e| version(&e.file_name().to_string_lossy())).all(|v| v <= running)
+}
+
 /// Installed state of a tool, or None where it isn't available (D119).
 async fn tool_state(tool: &str) -> Option<bool> {
     if !crate::netd_tools::supported_here(tool) {
@@ -205,7 +234,7 @@ pub async fn probe() -> Value {
     json!({
         "ssh_harden": sshd.as_deref().map(sshd_has),
         "sysctl_harden": sys_ok,
-        "protocols_off": read(MODPROBE_FILE) == modprobe_text() && protocols_loaded.is_empty(),
+        "protocols_off": rules(&read(MODPROBE_FILE)) == rules(&modprobe_text()) && protocols_loaded.is_empty(),
         "protocols_loaded": protocols_loaded,
         "login_banner": read("/etc/issue").contains("Authorized use only") && read("/etc/issue.net").contains("Authorized use only"),
         "umask_strict": umask_of(&read(LOGIN_DEFS)).is_some_and(|u| u == "027" || u == "077"),
@@ -418,6 +447,69 @@ mod tests {
         assert!(blocked_in(&modprobe_text(), "sctp") && blocked_in(&modprobe_text(), "firewire_core"));
         assert!(!blocked_in("", "sctp"), "fix not applied: loading is allowed");
         assert!(!blocked_in(&modprobe_text(), "i2c-dev"), "only the blocked list");
+        for t in [
+            ssh_text(),
+            sysctl_text(),
+            modprobe_text(),
+            audit_text(),
+            crate::netd_tools::needrestart_text("l"),
+            crate::netd_tools::fail2ban_text(true, &Default::default()),
+        ] {
+            assert!(t.contains("Keep hardening applied") && !t.contains("Delete this file to undo"), "the job puts the file back: {t}");
+        }
         assert!(audit_text().lines().all(|l| l.starts_with("##") || l.starts_with("-w ")), "auditd rules only");
+    }
+}
+
+#[cfg(test)]
+mod header_tests {
+    use super::*;
+    use crate::netd_tools::host::script::{Script, machine, put};
+
+    /// A file with the header of an earlier version has the same rules, so it
+    /// is not reported as changed.
+    #[tokio::test]
+    async fn an_older_header_is_not_a_change() {
+        let (fk, _, root) = machine("hard-header", Script::new());
+        let rules: String = modprobe_text().lines().filter(|l| !l.starts_with('#')).map(|l| format!("{l}\n")).collect();
+        put(&root, MODPROBE_FILE, &format!("# Managed by TapKVM. Delete this file to undo.\n{rules}"));
+        assert_eq!(host::with(fk.clone(), probe()).await["protocols_off"], true);
+        put(&root, MODPROBE_FILE, &modprobe_text().replace("install sctp", "# install sctp"));
+        assert_eq!(host::with(fk, probe()).await["protocols_off"], false, "a rule is missing");
+    }
+}
+
+#[cfg(test)]
+mod kernel_tests {
+    use super::*;
+    use crate::netd_tools::host::script::{Script, machine, put};
+
+    #[tokio::test]
+    async fn the_newest_kernel_is_told_from_its_other_builds() {
+        let run = async |name: &str, running: &str, installed: &[&str], marker: bool| {
+            let (fk, _, root) = machine(name, Script::new());
+            put(&root, "/proc/sys/kernel/osrelease", &format!("{running}\n"));
+            for i in installed {
+                std::fs::create_dir_all(root.join("lib/modules").join(i)).unwrap();
+            }
+            if marker {
+                put(&root, "/run/reboot-required", "");
+            }
+            host::with(fk, async { newest_kernel_runs() }).await
+        };
+        let pi = ["6.12.47+rpt-rpi-v6", "6.12.47+rpt-rpi-v7", "6.12.47+rpt-rpi-v8"];
+        assert!(run("kn-pi", pi[0], &pi, false).await, "the same version for other boards is not newer");
+        assert!(!run("kn-new", pi[0], &[pi[0], "6.12.57+rpt-rpi-v6"], false).await);
+        assert!(!run("kn-abi", "6.1.0-9-amd64", &["6.1.0-9-amd64", "6.1.0-30-amd64"], false).await);
+        assert!(!run("kn-mark", pi[0], &pi, true).await);
+        assert!(!run("kn-gone", pi[0], &[pi[1]], false).await, "its modules were removed");
+        assert!(!run("kn-none", "", &[], false).await, "unknown is not the newest");
+    }
+
+    #[test]
+    fn the_kernel_settings_answer_lynis() {
+        for k in ["dev.tty.ldisc_autoload", "kernel.sysrq", "net.ipv4.conf.default.log_martians"] {
+            assert!(SYSCTLS.iter().any(|(x, _)| *x == k), "{k}");
+        }
     }
 }

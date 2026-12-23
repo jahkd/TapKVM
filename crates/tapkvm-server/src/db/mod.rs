@@ -530,6 +530,8 @@ impl Db {
         // Built-in permission groups, and (once) existing users into the group
         // matching their old role: admin -> Administrator, viewer -> Viewer.
         for g in crate::perm::BUILTINS {
+            // A group of the owner may have the name already: it stays, with its number.
+            conn.execute("UPDATE perm_groups SET name = name || ' (' || id || ')' WHERE id >= 100 AND name = ?1 COLLATE NOCASE", [g.name])?;
             conn.execute(
                 "INSERT INTO perm_groups(id, name, description, created) VALUES (?1, ?2, ?3, ?4)
                  ON CONFLICT(id) DO UPDATE SET name=excluded.name, description=excluded.description",

@@ -105,8 +105,10 @@ where
         return Ok((id, false));
     }
     let a = app.clone();
+    let away = crate::tunnel::tunnelled();
     tokio::spawn(async move {
-        let job = tokio::spawn(work);
+        // The mark of the tunnel does not follow into a new task by itself.
+        let job = if away { tokio::spawn(crate::tunnel::as_tunnelled(work)) } else { tokio::spawn(work) };
         tokio::pin!(job);
         let r = loop {
             tokio::select! {

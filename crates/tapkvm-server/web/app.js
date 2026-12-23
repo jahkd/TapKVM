@@ -741,7 +741,7 @@ async function refresh(fromTimer) {
   if (s.me) state.elevatedUntil = s.me.elevated_secs ? Date.now() + s.me.elevated_secs * 1000 : 0;
   state.serverName = s.server.name;
   $("#srv-name").textContent = s.server.version ? `${s.server.name} · v${s.server.version}` : s.server.name;
-  applyPerms(s.me?.perms || [], !!s.me?.build?.login_code);
+  applyPerms(s.me?.perms || [], !!s.me?.build?.dev);
   if (!s.stream) return; // no dashboard permission: nothing more to show
   const want = wantedPolls(); // with the permissions this answer brought
   // Connected devices: on opening the dashboard and every 30 s while it's open.
@@ -1006,7 +1006,8 @@ const FIX_CONFIRM = {
   admin_page_off: ["Turn the admin page over the internet off?", "Pages that are open over the internet close, also this one if you are away from home. The apps keep their remote access."],
   sudo_nopasswd_off: ["Turn passwordless sudo off?", "sudo will ask for the account's password. Scripts that use sudo -n as these accounts (deploy scripts, for example) stop working until you turn it back on per account. Accounts without a password are left as they are."],
   default_passwords_lock: ["Lock password sign-in?", "Accounts with a default or empty password can no longer sign in with it. Their SSH keys keep working. Accounts whose password is their only way in, or what their sudo asks for, are left as they are."],
-  hotspot_password_new: ["Set a new hotspot password?", "A random password replaces the current one and is shown once. Devices that join the setup hotspot need the new one."],
+  hotspot_password_new: ["Set a new hotspot password?", "A random password replaces the current one and is shown once. Devices that join the setup hotspot need the new one. While the hotspot runs, this Fix changes nothing: choose a password under Settings → Network → Setup hotspot."],
+  ssh_root_keys_only: ["Turn off the SSH password of root?", "root can then sign in over SSH with a key only. If root has no key and no other account can use sudo, nothing changes."],
 };
 on("#cp-refresh", "click", guard(loadCompliance));
 
@@ -3044,8 +3045,8 @@ function recoveryCodesText(codes) {
 }
 function showRecoveryCodes(codes) {
   const text = recoveryCodesText(codes);
-  const url = fileUrl(new Blob([text], { type: "text/plain" }), file);
   const file = `tapkvm-recovery-codes-${(state.user || "user").replace(/[^A-Za-z0-9._-]/g, "_")}-${location.hostname.replace(/[^A-Za-z0-9.-]/g, "_")}.txt`;
+  const url = fileUrl(new Blob([text], { type: "text/plain" }), file);
   dialog(`<h2>Recovery codes</h2><p class="muted">Each code works once instead of an authenticator code. Store them somewhere safe (password manager, printed). They are not shown again.</p>
     <pre class="secret mt-2">${codes.map((c) => esc(c)).join("\n")}</pre>
     <div class="row mt-3"><a class="btn btn-primary" id="rc-download" href="${esc(url)}" download="${esc(file)}">Download (.txt)</a>
@@ -3243,8 +3244,8 @@ on("#btn-add-group", "click", guard(() => editGroup(null)));
 
 // =================================================================== boot
 (async () => {
-  // One-time sign-in link from `sudo tapkvm-server admin login-code` (development
-  // builds only, D50): https://host/#login-code=… . The fragment never reaches
+  // One-time sign-in link from `sudo tapkvm-server admin login-code` (D50,
+  // D188): https://host/#login-code=… . The fragment never reaches
   // the server's logs; it's removed from the address bar at once.
   const m = location.hash.match(/^#login-code=([A-Za-z0-9_-]{16,64})$/);
   if (m) {

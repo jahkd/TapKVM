@@ -8,9 +8,6 @@ rust-version.workspace = true
 description = "TapKVM: HDMI capture to Wi-Fi streaming and IP-KVM, with a web admin page"
 
 [features]
-# Break-glass one-time sign-in codes (`tapkvm-server admin login-code`, D50).
-# Development/testing only: never enable in production builds.
-login-code = []
 # Development and test switches (D142): `serve --simulate-*` fault injection
 # and `--dev-http-port` (plain HTTP on loopback). Never in a production build
 # (scripts/build-all.sh refuses it there; check.sh checks the --help).

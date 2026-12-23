@@ -111,7 +111,6 @@ enum AdminCmd {
     /// One-time sign-in link for the admin page (10 min, single use, signs in
     /// elevated). Root over SSH only: for a lost password/authenticator, or to
     /// let a helper test without your password. Needs the running server.
-    /// Development builds only (cargo feature `login-code`, off in production).
     LoginCode {
         /// Default: the admin account the installer created.
         username: Option<String>,
@@ -518,6 +517,11 @@ enum TunnelCmd {
     Status,
     /// Turn remote access off (cloudflared stops).
     Off,
+    /// Close the admin page to the internet now, and lock it (root): no administrator can
+    /// open it again until `page-on`. The apps' own remote access goes on.
+    PageOff,
+    /// Unlock the admin page over the internet and turn it on (root).
+    PageOn,
 }
 
 #[derive(Subcommand)]
@@ -708,6 +712,17 @@ async fn terminal_cli(cfg: &Config, sock: &std::path::Path, offline: bool, json:
     Ok(())
 }
 
+/// Does this command need root? Those that `run` handles itself check it there.
+#[cfg(test)]
+pub(crate) fn root_command(a: AdminArgs) -> bool {
+    match a.cmd {
+        AdminCmd::Update { cmd } => matches!(cmd, UpdateCmd::Apply { .. } | UpdateCmd::Rollback { .. }),
+        AdminCmd::Terminal { cmd } => !matches!(cmd, TerminalCmd::Status),
+        AdminCmd::Config { cmd } => matches!(cmd, Some(ConfigCmd::Commit)) && control::root_only(&Ctl::ConfigCommit { changes: vec![] }),
+        c => control::root_only(&to_ctl(c)),
+    }
+}
+
 fn to_ctl(c: AdminCmd) -> Ctl {
     match c {
         AdminCmd::Status => Ctl::Status,
@@ -779,7 +794,11 @@ fn to_ctl(c: AdminCmd) -> Ctl {
             KvmCmd::MediaEject => Ctl::KvmMedia { insert: None, eject: true, cdrom: false, read_only: true },
         },
         AdminCmd::Pair { username } => Ctl::Pair { name: username },
-        AdminCmd::Tunnel { cmd } => Ctl::Tunnel { off: matches!(cmd, TunnelCmd::Off) },
+        AdminCmd::Tunnel { cmd } => match cmd {
+            TunnelCmd::PageOff => Ctl::Page { on: false },
+            TunnelCmd::PageOn => Ctl::Page { on: true },
+            c => Ctl::Tunnel { off: matches!(c, TunnelCmd::Off) },
+        },
         AdminCmd::LoginCode { username } => Ctl::LoginCode { name: username.unwrap_or_default() },
         AdminCmd::Audit { cmd } => match cmd {
             AuditCmd::Verify => Ctl::AuditVerify,
@@ -821,6 +840,12 @@ pub async fn run(cfg: Config, args: AdminArgs) -> anyhow::Result<()> {
         _ => None,
     };
     let ctl = to_ctl(args.cmd);
+    if let Ctl::Page { on } = ctl {
+        anyhow::ensure!(crate::config::is_root(), "this is root's decision: run it with sudo");
+        // First the file: the page is closed even when the server does not answer.
+        let file = crate::config::config_path_or_default().with_file_name(crate::tunnel::LOCK);
+        crate::tunnel::set_page_lock(&file, !on)?;
+    }
     let (mut data, live) = exec(&cfg, &sock, args.offline, args.json, ctl.clone()).await?;
     if let Some(yes) = fw_yes {
         if !yes {
@@ -953,6 +978,18 @@ fn update_status_text(v: &Value) -> String {
     o
 }
 
+/// Record a change that a command made itself. Before the first `init` there is no trail.
+pub async fn record(cfg: &Config, action: &str, target: &str) {
+    let sock = control::socket_path();
+    if !cfg.db_path().exists() {
+        return;
+    }
+    let note = Ctl::AuditNote { action: action.into(), target: target.into(), result: "ok".into() };
+    if let Err(e) = exec(cfg, &sock, false, true, note).await {
+        eprintln!("(the change is made, but it is not in the audit trail: {e})");
+    }
+}
+
 /// Run `ctl` on the live server, or on the database file when it's stopped.
 async fn exec(cfg: &Config, sock: &std::path::Path, offline: bool, json: bool, ctl: Ctl) -> anyhow::Result<(Value, bool)> {
     let (data, live) = if offline {
@@ -974,6 +1011,10 @@ async fn exec(cfg: &Config, sock: &std::path::Path, offline: bool, json: bool, c
                 }
                 anyhow::bail!("the server is not running (no control socket at {})", sock.display());
             }
+            anyhow::ensure!(
+                crate::config::is_root() || !control::root_only(&ctl) || cfg!(debug_assertions),
+                "this command changes the box: run it with sudo"
+            );
             let path = cfg.db_path();
             let _lock = crate::db::DataLock::try_acquire(&cfg.server.data_dir)?.ok_or_else(|| {
                 anyhow::anyhow!(
@@ -997,7 +1038,7 @@ async fn exec(cfg: &Config, sock: &std::path::Path, offline: bool, json: bool, c
                     | Ctl::SettingsList
                     | Ctl::ConfigShow
             );
-            let v = control::execute(&db, None, ctl.clone()).await?;
+            let v = control::as_person(control::person().as_deref(), control::execute(&db, None, ctl.clone())).await?;
             if mutating {
                 db.flush()?;
             }
@@ -1200,6 +1241,14 @@ fn human(ctl: &Ctl, d: &Value, live: bool) -> String {
                 let img = q.render::<qrcode::render::unicode::Dense1x2>().quiet_zone(true).build();
                 p!("{img}");
             }
+        }
+        Ctl::Page { on } => {
+            let state = match (*on, d["on"] == true) {
+                (true, true) => "on",
+                (true, false) => "unlocked, and off because remote access is off",
+                (false, _) => "off, and locked until `admin tunnel page-on`",
+            };
+            p!("the admin page over the internet: {state}");
         }
         Ctl::Tunnel { .. } => {
             let on = d["enabled"] == true;

@@ -60,9 +60,41 @@ pub fn host(app: &App) -> Option<String> {
     tapkvm_reach::tunnel_url(&h).map(|_| h.trim().to_ascii_lowercase())
 }
 
+/// The master lock of the admin page over the internet (D188): while this file is there,
+/// no setting opens the page. Its folder is root's, so the server cannot remove it.
+pub fn lock_file(app: &App) -> std::path::PathBuf {
+    #[cfg(test)]
+    return std::env::temp_dir().join(format!("tapkvm-{}-{:p}.lock", std::process::id(), app));
+    #[cfg(not(test))]
+    {
+        let _ = app;
+        crate::config::config_path_or_default().with_file_name(LOCK)
+    }
+}
+pub const LOCK: &str = "admin-page.lock";
+
+/// Lock or unlock (root, on the command line).
+pub fn set_page_lock(file: &std::path::Path, on: bool) -> anyhow::Result<()> {
+    if on {
+        return crate::config::write_root_file(
+            file,
+            "The admin page over the internet is locked: sudo tapkvm-server admin tunnel page-on\n",
+        );
+    }
+    match std::fs::remove_file(file) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+        _ => Ok(()),
+    }
+}
+
+/// Is it locked? Yes too when that cannot be told.
+pub fn page_locked(app: &App) -> bool {
+    lock_file(app).try_exists().unwrap_or(true)
+}
+
 /// May administrators' apps open the admin page through the tunnel (D185)?
 pub fn admin_page(app: &App) -> bool {
-    enabled(app) && app.setting_bool(KEY_ADMIN_PAGE, false)
+    enabled(app) && app.setting_bool(KEY_ADMIN_PAGE, false) && !page_locked(app)
 }
 
 /// A pairing link (QR code) for the apps. While remote access is on it also names the

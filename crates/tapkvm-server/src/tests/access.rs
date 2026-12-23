@@ -39,7 +39,7 @@ const ACCESS_MD: &str = include_str!("../../../../docs/ACCESS.md");
 const PUBLIC: &[(&str, &str)] = &[
     ("info_h", "server name and protocol version for apps, but no version number (A7)"),
     ("login", "sign-in, rate-limited per address and username"),
-    ("login_code", "one-time code from `tapkvm-server admin login-code` (development builds only, D50)"),
+    ("login_code", "one-time code from `tapkvm-server admin login-code` (root only, D50, D188)"),
     ("pair", "redeem a 10-minute pairing code, rate-limited"),
     ("ws_upgrade", "stream. The first message must be a valid token, checked in stream.rs"),
     (

@@ -112,7 +112,7 @@ grant a permission they do not hold or act on an account with more permissions (
 | GET | `/api/listbugs` | settings.view |  |  | `listbugs_get` |
 | POST | `/api/listbugs` | system.manage | yes |  | `listbugs_check` |
 | POST | `/api/login` | public: sign-in, rate-limited per address and username |  |  | `login` |
-| POST | `/api/login/code` | public: one-time code from `tapkvm-server admin login-code` (development builds only, D50) |  |  | `login_code` |
+| POST | `/api/login/code` | public: one-time code from `tapkvm-server admin login-code` (root only, D50, D188) |  |  | `login_code` |
 | POST | `/api/logout` | any signed-in session |  |  | `logout` |
 | GET | `/api/lynis` | compliance.view |  |  | `lynis_page` |
 | DELETE | `/api/lynis/reports/{id}` | compliance.fix | yes |  | `lynis_delete` |

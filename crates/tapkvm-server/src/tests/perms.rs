@@ -14,7 +14,7 @@ pub(super) async fn web(app: &Arc<App>, user: &str, pw: &str) -> Http {
     h
 }
 
-pub(super) async fn elevated_admin(app: &Arc<App>) -> Http {
+pub(crate) async fn elevated_admin(app: &Arc<App>) -> Http {
     let a = web(app, "admin", ADMIN_PW.as_str()).await;
     assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW.as_str() })).await.status, S::OK);
     a
@@ -210,8 +210,7 @@ async fn kicked_within(ws: &mut Ws, secs: u64) -> String {
     }
 }
 
-/// The break-glass sign-in code (D50): only in builds with the `login-code`
-/// feature; single use; signs in elevated; audited; never for watch-only users.
+/// The break-glass sign-in code (D50, D188): in every build; single use; signs in elevated; audited; never for watch-only users.
 #[tokio::test]
 async fn one_time_sign_in_code() {
     let (app, _rx) = test_app();
@@ -219,10 +218,6 @@ async fn one_time_sign_in_code() {
     let code = app.sessions.create_login_code(admin, Duration::from_secs(600));
     let mut h = Http::new(&app);
     let r = h.post("/api/login/code", json!({ "code": code })).await;
-    if !crate::api::LOGIN_CODE_BUILD {
-        assert_eq!(r.status, S::NOT_FOUND, "production build: no such endpoint");
-        return;
-    }
     assert_eq!(r.status, S::OK, "{:?}", r.json);
     assert!(r.set_cookie.as_deref().unwrap().contains("HttpOnly"));
     let c = r.set_cookie.unwrap();
@@ -802,6 +797,8 @@ fn what_remote_desktop_and_vnc_stored_is_removed() {
         "INSERT INTO settings(key, value) VALUES ('rdp.enabled','1'), ('rdp.port','3389'), ('vnc.enabled','1'), ('vnc.port','5900');
          DELETE FROM user_groups WHERE user_id={user}; INSERT INTO user_groups(user_id, group_id) VALUES ({user}, 8);
          INSERT INTO perm_groups(id, name, description, perms, created) VALUES (100, 'Desk', '', 'rdp.connect,vnc.connect,logs.view', 0);
+         UPDATE perm_groups SET name='Remote desktop user' WHERE id=8;
+         INSERT INTO perm_groups(id, name, description, perms, created) VALUES (101, 'app operator', '', 'logs.view', 0);
          INSERT INTO user_perms(user_id, perm) VALUES ({user}, 'rdp.connect'), ({user}, 'vnc.connect');"
     ))
     .unwrap();
@@ -817,5 +814,8 @@ fn what_remote_desktop_and_vnc_stored_is_removed() {
         })
         .unwrap();
     assert_eq!(left, ("logs.view".to_string(), 0));
+    // A group of the owner had the name that group 8 has now: both stay.
+    let name = |id: i64| db.c().query_row("SELECT name FROM perm_groups WHERE id=?1", [id], |r| r.get::<_, String>(0)).unwrap();
+    assert_eq!((name(8).as_str(), name(101).as_str()), ("App operator", "app operator (101)"));
     let _ = std::fs::remove_dir_all(dir);
 }

@@ -1332,6 +1332,20 @@ fn row_builders_render_the_same_twice() {
         assert!(!html.contains("<b>") && !html.contains("<t>") && !html.contains("<y>"), "escaped: {html}");
     }
     assert_eq!(js(&mut c, r#"lynisRows([], {})"#), r#""""#, "no findings: no table");
+    // A finding that a Fix of TapKVM answers names the check.
+    let row = |c: &mut Context, id: &str, details: &str| {
+        js(c, &format!(r#"lynisRows([{{ id: "{id}", text: "x", details: "{details}", solution: "" }}], {{}})"#))
+    };
+    let r = row(&mut c, "SSH-7408", "X11Forwarding (set YES to NO)");
+    assert!(r.contains("SSH server hardened") && r.contains("#compliance/checks"), "{r}");
+    assert!(!row(&mut c, "SSH-7408", "Port (set 22 to )").contains("#compliance/checks"), "the Fix does not change the port");
+    assert!(!row(&mut c, "FILE-6310", "").contains("#compliance/checks"));
+    let titles: Vec<String> = serde_json::from_str(&js(&mut c, "Object.values(LYNIS_CHECKS)")).unwrap();
+    let checks = include_str!("../compliance.rs");
+    assert!(titles.len() > 8);
+    for t in titles {
+        assert!(checks.contains(&format!("\"{t}\"")), "no check has the title {t:?}");
+    }
 }
 
 /// GC9: the fail2ban limits are checked on the page with the server's numbers.
@@ -1760,6 +1774,8 @@ fn the_admin_page_switch_follows_its_state() {
     let off = sw(&mut c, "{ remote: false }, true, true");
     assert!(off.contains(r#""button":"Turn on""#) && off.contains("only on the local network"), "{off}");
     assert!(sw(&mut c, "{ remote: true }, true, false").contains(r#""show":true,"button":"""#));
+    let locked = sw(&mut c, "{ remote: false, locked: true }, true, true");
+    assert!(locked.contains(r#""button":"""#) && locked.contains("page-on"), "{locked}");
 }
 
 /// D185: a page that came through an app has no sign-in form of its own.
@@ -2255,4 +2271,25 @@ fn messages_stack_and_a_phone_can_sign_out() {
     let line = |sel: &str| css.lines().find(|l| l.trim_start().starts_with(sel)).unwrap_or_else(|| panic!("{sel}"));
     assert!(line("#toasts {").contains("fixed") && !line(".toast {").contains("fixed"));
     assert!(INDEX_HTML.contains(r#"<button class="sidebar-link lg:hidden" type="button" id="btn-logout2">Sign out</button>"#));
+}
+
+/// New recovery codes are shown once and kept nowhere: the dialog that shows them
+/// runs here, with stand-ins for the page.
+#[test]
+fn the_recovery_codes_are_shown() {
+    let mut c = page();
+    let app = include_str!("../../web/app.js");
+    let whole = |name: &str| {
+        let f = &app[app.find(&format!("function {name}(")).unwrap()..];
+        &f[..f.find("\n}\n").unwrap() + 2]
+    };
+    let (body, text) = (whole("showRecoveryCodes"), whole("recoveryCodesText"));
+    let stand_ins = r##"
+        var shown = "", state = { user: "admin" }, location = { hostname: "tapkvm.local", host: "tapkvm.local" };
+        var Blob = function () {}, fileUrl = (b, name) => "blob:" + name, dropFile = () => {};
+        var dialog = (html) => { shown = html; }, $ = () => ({ addEventListener() {} });
+    "##;
+    c.eval(Source::from_bytes(&format!("{stand_ins}\n{text}\n{body}\nshowRecoveryCodes(['aaaaa-bbbbb', 'ccccc-ddddd']);")))
+        .unwrap_or_else(|e| panic!("the dialog does not open: {e}"));
+    assert_eq!(js(&mut c, "shown.includes('aaaaa-bbbbb') && shown.includes('ccccc-ddddd') && shown.includes('.txt')"), "true");
 }

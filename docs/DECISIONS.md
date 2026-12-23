@@ -2937,3 +2937,37 @@ RTSP stays: Home Assistant and video players use it. Tests: `what_remote_desktop
 | The key exchange | the new default of rustls (P-384 first); **X25519 first** | X25519, then P-256. The box does not offer P-384 | On an emulated ARMv6, P-384 takes 7.3 ms and X25519 0.5 ms. All browsers and apps have X25519 |
 
 Tests: `compliance.rs` (`the_admin_page_over_the_internet_needs_authenticators`), `tls_server.rs` (`the_key_exchange_is_the_fast_one`).
+
+## D188 — Root's commands: the lock of the admin page, the sign-in link, and who did it
+
+**Decided (2026-12-23). Selected by: user** (a switch on the box for the page only, commands for root only, the sign-in link in production, complete evidence) **and agent** (how). It extends D50 and D185.
+
+| Question | Options | Chosen | Why |
+|---|---|---|---|
+| How root closes the admin page over the internet | the same setting; `tunnel off`; **a lock file of root** | `/etc/tapkvm/admin-page.lock`, with `admin tunnel page-off` and `page-on` | A stolen administrator sign-in can change a setting, but not this file. `tunnel off` also stops the apps |
+| If the server does not run | an error; **write the lock first** | The file is written before the server is told | The lock must work when the server does not answer |
+| Which commands need root | a list of those that do; **a list of those that do not** | Only commands that read are on the list | A new command is safe before somebody thinks about it |
+| The one-time sign-in link (D50) | development builds only; **each build** | `admin login-code`, root only, one use, 10 minutes, audited | Root on the box can already set a new password. The link changes no password |
+| Who did it | `cli(root)`; **with the person** | `cli(root, jk)`, from `SUDO_USER` | Evidence must name a person. A person with full root rights can change that value, so SSH keys and sudo rights are the real control |
+| Custom groups when a restore keeps the accounts | by number; **carry the groups too** | The groups of this box come with its accounts | A number can be another group in the backup |
+| The page over the internet after a restore | as in the backup; **closed, unless it was open** | `merge_after_restore` | An old backup must not open the box |
+
+A root terminal on the admin page can remove the lock file. To close that way too, turn the web terminal off or allow only accounts without sudo.
+
+Tests: `tests/tunnel.rs`, `tests/admin_cli.rs`, `every_command_that_changes_the_box_is_roots_and_audited`, `accounts_kept_in_a_restore_keep_their_own_groups`, `a_restore_never_opens_the_admin_page_to_the_internet`.
+
+## D189 — Security checks after a scan of a real box, and the start of the video
+
+**Decided (2026-12-23). Selected by: user** (use the Lynis suggestions that make sense, correct the restarts) **and agent** (which, and how). It changes parts of D53 and D102.
+
+| Question | Options | Chosen | Why |
+|---|---|---|---|
+| The nightly scan of the Lynis package | keep it; **turn it off beside the official copy** | `lynis.timer` off after an install or update of the official copy | It used 8 minutes of processor time each day on a Pi Zero W, and replaced the newer report |
+| KRNL-5830, restart necessary | show it; **handled while the newest kernel runs** | The version numbers of the installed kernels are compared | A Raspberry Pi has one version for each kind of processor. Lynis takes another kind for a newer version |
+| More kernel settings | none; all of KRNL-6000; **three** | `dev.tty.ldisc_autoload`, `kernel.sysrq`, `net.ipv4.conf.default.log_martians` | A strict `rp_filter` can stop the hotspot and a VPN. `modules_disabled` stops USB devices |
+| Left out | | Another SSH port, `MaxSessions` 2, password ageing, separate partitions, no USB storage, a malware scanner, file integrity tools, process accounting | Little protection on this kind of box, or they stop functions of TapKVM, or they are too slow for a small board |
+| *Fix* for sudo without a password | remove the rule; **the same rule with a password** | The old line stays as a comment | It can be the only rule of the account |
+| *Fix* for the password of root over SSH | always; **only with another way in** | A key of root, or an account that can sign in and use sudo | *Fix* must not lock the owner out |
+| The picture mode changes when the video starts | a failure and a restart; **wait, then start again without a failure** | Three equal readings in 5 seconds at most. After that, 3 new starts at most | The source changes its mode after it reads the new EDID |
+
+Tests: `netd_lynis.rs`, `netd_hardening.rs`, `netd_compliance.rs`, `the_mode_that_stays_is_used`, `a_mode_change_at_the_start_is_no_failure`.

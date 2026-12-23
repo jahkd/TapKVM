@@ -238,7 +238,7 @@ fn set_mismatch(private: &str, fwd: Option<Arc<Forwarder>>) {
     });
 }
 
-fn set(private: &str, way: Way, fwd: Option<Arc<Forwarder>>) {
+pub(crate) fn set(private: &str, way: Way, fwd: Option<Arc<Forwarder>>) {
     with(|m| {
         if let Some(b) = m.get_mut(private) {
             b.way = Some((way, Instant::now()));

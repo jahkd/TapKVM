@@ -113,7 +113,7 @@ while [ $# -gt 0 ]; do
     *) TARGETS+=("$1"); shift ;;
   esac
 done
-DEV_ONLY_FEATURES=login-code,dev-tools   # never in a production build
+DEV_ONLY_FEATURES=dev-tools   # never in a production build
 case "$VARIANT" in
   prod)
     XF="${TAPKVM_SERVER_FEATURES:-}"

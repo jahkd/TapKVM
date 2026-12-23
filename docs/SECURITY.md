@@ -22,7 +22,7 @@ everything here. The setting names are those of `tapkvm-server admin config`.
 | Updates | Only packages signed with a trusted key. On .deb/.rpm installs, the admin page refuses its own updates (D134) |
 | Audit trail | On for everything serious, hash-chained, kept a year (D33) |
 | Root work | Only in the root helper, reachable by root and the service account (D85) |
-| Production builds | No login codes (D50) and no fault-injection or plain-HTTP switches (`dev-tools`, D142). Capture helpers cannot write core dumps (D136) |
+| Production builds | No fault-injection or plain-HTTP switches (`dev-tools`, D142). Capture helpers cannot write core dumps (D136) |
 
 ## System hardening (D102)
 
@@ -81,7 +81,10 @@ The code handles the conflicts between them:
   - web sessions live only in RAM.
 - **Pairing codes:** 6 digits, 10 minutes, single use, in RAM only. After 50 wrong codes in 10 minutes from all addresses together, every open code is cancelled. Wrong codes through the tunnel do not count here (they have their own limit). The open codes of an account end when its password or access changes (D175). A code for someone else who can use the admin page needs `users.manage` and elevation.
 - **Permissions (D49):** 25 permissions in 8 built-in groups (Viewer, Operator, Auditor, Security officer, User manager, System administrator, App operator, Administrator) plus custom ones. TapKVM reads them on every request, so changes apply at once. **App tokens can only watch** (and use remote control with `kvm.control`). The admin API needs a signed-in web session. Live video, the browser preview, remote control and the live log check the sign-in again every 5–10 s. They end when the sign-in ends or the permission is removed.
-- **Break-glass sign-in codes (D50):** development builds only (`--features login-code`), root-only, single use, 10 minutes, audited. Production builds do not contain the endpoint.
+- **One-time sign-in link (D50, D188):** `sudo tapkvm-server admin login-code USER`, in each build. Root only, one use, 10 minutes, audited. The link signs in with elevation, so give it to nobody.
+- **Root's commands (D188):** each command that changes the box needs root. A refusal is audited (`cli.refused`). An entry of a command has the actor `cli(root, NAME)`, where NAME is the account that used `sudo`. A person with full root rights can change that name.
+- **The lock of the admin page over the internet (D188):** `admin tunnel page-off` writes `/etc/tapkvm/admin-page.lock`. While the file is there, the page stays closed over the internet, whatever the setting says. The file manager and a restore cannot change it. A root terminal can.
+- **The local port of the admin page (D185):** the app opens it on `127.0.0.1`, and only a browser with its cookie can use it. A browser sends a cookie to all ports of an address. On Windows and macOS, another user of the same computer could thus receive it. On Linux, the app refuses connections of other users. Use the page only on a computer whose users you trust.
 - **Session review (G4):** Settings → Security → *Signed-in sessions* lists web sessions (IP, browser, idle time) and app sign-ins. You can sign out any one, or "everywhere else". To sign out another user who can manage users, you need elevation. A signed-out app is disconnected immediately. Session IDs shown are hash prefixes, and tokens are never exposed.
 - **Clock (G2):** TOTP, certificate validity and audit times need a correct clock. The dashboard warns while the kernel says NTP is not synchronised or the time is implausible. TOTP errors mention it.
 - **Clock correction (D40):**
@@ -114,7 +117,7 @@ The code handles the conflicts between them:
   - user, TOTP, device and setting changes
   - SSH keys, Linux users and file operations
   - backups, restores, updates and reboots
-  - CLI actions (actor `cli(root)`).
+  - CLI actions (actor `cli(root)`, or `cli(root, NAME)` with sudo), also the refused ones
 - **Tamper-evident:** every row stores the SHA-256 of the previous row's hash plus its own fields.
   - `GET /api/audit/verify`, the GUI chip and `tapkvm-server admin audit verify` recompute the chain.
   - Startup verifies it and logs an error if it is broken.
@@ -133,6 +136,8 @@ The code handles the conflicts between them:
   - **Restore is root-equivalent too.** A restore writes files as root, so the helper limits what a backup can change (1.2.0 audit):
     - The `[terminal]` table of `/etc/tapkvm/config.toml` stays as it is on this device (D113). A backup cannot turn the web terminal on or add root.
     - The update keys in `/etc/tapkvm/update-keys/` are never restored. Only the installer writes them.
+    - The admin page over the internet stays closed after a restore, unless it was open before. The lock of root is never in a backup (D188).
+    - If you keep the accounts of this device, their permission groups stay too (D188).
     - The SSH drop-in (`10-tapkvm.conf`) keeps only `PasswordAuthentication`, `KbdInteractiveAuthentication` and `PermitRootLogin` with their known values. The helper removes all other lines.
   - **Files the server gives the helper** (database snapshots, the event log for diagnostics) are opened once, without following a link. The helper refuses a file with more than one name (a hard link). It reads the open file, never the path again. Thus the server cannot change the path between the check and the read.
   - **Virtual media:** the helper opens the image inside the media folder without following a link, with the rights of the service account. It refuses a file with a second name and a file in a folder of the system. It gives the drive the open file (`/proc/self/fd/N`), not the name. The kernel keeps its own reference to that file.

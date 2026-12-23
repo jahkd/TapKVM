@@ -122,6 +122,13 @@ pub fn merge_after_restore(db: &crate::db::Db, replaced: &Path) -> anyhow::Resul
     for (k, v) in &m.carried {
         db.set_setting(k, v)?;
     }
+    // A backup does not open the admin page to the internet (D188).
+    let page = crate::tunnel::KEY_ADMIN_PAGE;
+    let was_open = before.iter().any(|(k, v)| k == page && v == "1");
+    let closed = !was_open && db.setting(page)?.as_deref() == Some("1");
+    if closed {
+        db.set_setting(page, "0")?;
+    }
     // The clock never goes back (D40): keep the later of the two floors.
     let floor = |v: Option<String>| v.and_then(|t| t.parse::<u64>().ok()).unwrap_or(0);
     let old_floor = floor(before.iter().find(|(k, _)| k == "clock.last_good").map(|(_, v)| v.clone()));
@@ -138,6 +145,9 @@ pub fn merge_after_restore(db: &crate::db::Db, replaced: &Path) -> anyhow::Resul
     }
     if !m.unknown_era.is_empty() {
         what += &format!(". The backup has no settings list, so these are as in the backup or default: {}", m.unknown_era.join(", "));
+    }
+    if closed {
+        what += ". The admin page over the internet stays off";
     }
     db.audit("system", "", "restore.merge", &what, "ok")?;
     Ok(m)
@@ -232,6 +242,58 @@ mod tests {
         let m = plan(None, &restored, &before, &|_, v| Some(Ok(v.to_string())));
         assert!(m.carried.is_empty());
         assert_eq!(m.unknown_era, vec!["firewall.enabled".to_string()]);
+    }
+
+    /// D188: the page over the internet is open after a restore only when it was open before.
+    #[test]
+    fn a_restore_never_opens_the_admin_page_to_the_internet() {
+        let dir = crate::testtmp::dir("restore-page");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let key = crate::tunnel::KEY_ADMIN_PAGE;
+        for (n, (was, backup, after)) in
+            [(None, "1", "0"), (Some("0"), "1", "0"), (Some("1"), "1", "1"), (Some("1"), "0", "0")].into_iter().enumerate()
+        {
+            let old = dir.join(format!("{n}.db"));
+            let now = crate::db::Db::open(&old).unwrap();
+            if let Some(v) = was {
+                now.set_setting(key, v).unwrap();
+            }
+            now.flush().unwrap();
+            drop(now);
+            let db = crate::db::Db::open_in_memory().unwrap();
+            db.set_setting(key, backup).unwrap();
+            stamp(&db).unwrap();
+            merge_after_restore(&db, &old).unwrap();
+            assert_eq!(db.setting(key).unwrap().as_deref(), Some(after), "before {was:?}, backup {backup}");
+            let said = db.audit_list(0, None, "restore.merge").unwrap()[0].target.contains("stays off");
+            assert_eq!(said, backup == "1" && after == "0");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The backup of another box: its group 100 is another group than this box's.
+    #[test]
+    fn accounts_kept_in_a_restore_keep_their_own_groups() {
+        use crate::perm::{Perm, PermSet};
+        let dir = crate::testtmp::dir("restore-groups");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let old = dir.join("now.db");
+        let now = crate::db::Db::open(&old).unwrap();
+        let few: PermSet = [Perm::StreamView].into_iter().collect();
+        let g = now.create_group("Guests", "", &few).unwrap();
+        let u = now.create_user("sam", "h", "viewer", "").unwrap();
+        now.set_user_access(u, &[g], &PermSet::default()).unwrap();
+        now.flush().unwrap();
+        drop(now);
+        let db = crate::db::Db::open_in_memory().unwrap();
+        let many: PermSet = Perm::ALL.into_iter().collect();
+        assert_eq!(db.create_group("Owners", "", &many).unwrap(), g, "the same number");
+        db.carry_over_accounts(&old).unwrap();
+        let sam = db.user_by_name("sam").unwrap().unwrap();
+        assert_eq!(db.user_perms(sam.id).unwrap(), few, "no right that sam did not have");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

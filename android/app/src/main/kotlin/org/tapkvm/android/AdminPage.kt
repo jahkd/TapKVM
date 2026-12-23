@@ -3,6 +3,7 @@ package org.tapkvm.android
 import android.annotation.SuppressLint
 import android.net.Uri
 import android.util.Base64
+import android.view.ContextThemeWrapper
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
@@ -17,6 +18,7 @@ import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
@@ -73,6 +75,7 @@ private class PageFiles(private val save: (String, ByteArray) -> Unit) {
 @Composable
 fun AdminPageScreen(m: AppModel, s: Screen.AdminPage, snack: @Composable () -> Unit) {
     val context = LocalContext.current
+    val dark = dark(m.theme, isSystemInDarkTheme())
     var web by remember { mutableStateOf<WebView?>(null) }
     var picking by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
     var saving by remember { mutableStateOf<ToSave?>(null) }
@@ -105,7 +108,9 @@ fun AdminPageScreen(m: AppModel, s: Screen.AdminPage, snack: @Composable () -> U
             modifier = Modifier.padding(pad).imePadding().fillMaxSize().testTag("admin-page"),
             factory = { c ->
                 forgetPages()
-                WebView(c).apply {
+                // The page asks the web view for light or dark: the theme of the app, not of the phone.
+                val look = if (dark) android.R.style.Theme_Material_NoActionBar else android.R.style.Theme_Material_Light_NoActionBar
+                WebView(ContextThemeWrapper(c, look)).apply {
                     layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
                     settings.javaScriptEnabled = true
                     settings.domStorageEnabled = true
