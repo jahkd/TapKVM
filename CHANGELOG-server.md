@@ -8,3 +8,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - The reasons are in `docs/DECISIONS.md` (D-numbers).
 
 ## [Unreleased]
+
+### Changed
+- The server has its own releases (tags `server-v…`) and its own version number. The number can be different from the number of the apps (D190).
+
+### Removed
+- The download `tapkvm-<version>-raspberry-pi-3b-and-up.tar.gz`. It held the server and the client together. The same files are in the newest server release and the newest client release.

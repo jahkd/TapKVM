@@ -8,3 +8,6 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - The reasons are in `docs/DECISIONS.md` (D-numbers).
 
 ## [Unreleased]
+
+### Changed
+- The desktop client and the Android app have their own releases (tags `client-v…`) and their own version number. The number can be different from the number of the box. The apps show their updates in the same place as before (D190).
