@@ -98,8 +98,8 @@ GLIBC=$(v "ldd --version 2>/dev/null | head -1 | grep -o '[0-9]*\.[0-9]*\$'" || 
 WORK=$(mktemp -d); trap 'rm -rf "$WORK"' EXIT
 # client-<version>, or a joint release up to 1.3.0; a server release has no client (D190).
 newest_client_release() {
-  find dist/release -mindepth 1 -maxdepth 1 -type d -printf '%f\n' 2>/dev/null \
-    | sed -nE 's/^(client-)?([0-9].*)$/\2 &/p' | sort -V | tail -1 | sed -nE 's,^[^ ]+ ,dist/release/,p'
+  { find dist/release -mindepth 1 -maxdepth 1 -type d 2>/dev/null || true; } \
+    | sed -nE 's,^dist/release/((client-)?([0-9].*))$,\3 \1,p' | sort -V | tail -1 | sed -nE 's,^[^ ]+ ,dist/release/,p'
 }
 [ -n "$RELEASE" ] || RELEASE=$(newest_client_release)
 sha_ok() { (cd "$RELEASE" && grep " $(basename "$1")\$" SHA256SUMS | sha256sum --quiet -c -) || die "$1 does not match $RELEASE/SHA256SUMS"; }

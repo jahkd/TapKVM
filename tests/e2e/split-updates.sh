@@ -1,26 +1,30 @@
 #!/usr/bin/env bash
 # Installed boxes keep finding their updates after the server and the clients
 # have their own releases (D179). A stand-in for GitHub (fake-github.py) has the
-# joint release v1.3.0 as "Latest", server-v1.3.1, client-v1.4.0, a draft
-# client-v1.4.1 and a release candidate. Checked, each in its own container:
-#   - the published server of an earlier release is offered v1.3.0, never a split tag
-#   - this build's server is offered server-v1.3.1, not the release candidate
-#   - this build's box fetches client-v1.4.0 (signed) for its desktop clients
-#     and offers it; the draft is offered to nobody
+# joint release v1.3.0 as "Latest", a server and a client release newer than this
+# source, a draft and a release candidate. Checked, each in its own container:
+#   - the published server of an earlier release: before 1.3.0 it is offered v1.3.0, never
+#     a split tag; from 1.3.0 on the newest server release
+#   - this build's server is offered the newest server release, not the candidate
+#   - both boxes (from 1.3.0 on) fetch the newest client release (signed) for their
+#     desktop clients and offer it; the draft is offered to nobody
 # No request leaves the machine: the names of GitHub lead to the stand-in.
 #
 #   tests/e2e/split-updates.sh OLD_SERVER_DEB [IMAGE]
-#     OLD_SERVER_DEB  tapkvm-server_1.2.0_amd64.deb of the published release
+#     OLD_SERVER_DEB  the .deb of the last published server, amd64
 #     IMAGE           this build (default: tapkvm:e2e, made by docker/compose.test.yml)
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-[ $# -ge 1 ] || { sed -n '2,17p' "$0"; exit 2; }
+[ $# -ge 1 ] || { sed -n '2,19p' "$0"; exit 2; }
 DEB=$(realpath "$1"); IMAGE=${2:-tapkvm:e2e}; HERE=$PWD/tests/e2e
 # Any image with Python: one of the distribution tests, else the official one.
 PY=$(docker images --format '{{.Repository}}:{{.Tag}}' | grep -m1 '^tapkvm-unit-debian-13:' || echo python:3-slim)
 W=$(mktemp -d); NET=tapkvm-split-$$; NAMES=()
 cleanup() { docker rm -f "${NAMES[@]}" >/dev/null 2>&1 || true; docker network rm "$NET" >/dev/null 2>&1 || true; rm -rf "$W"; }
 trap cleanup EXIT
+# The releases of the stand-in: the next minor version of each part.
+next() { scripts/lib/version.sh "$1" | awk -F'[.-]' '{print $1 "." $2 + 1 ".0"}'; }
+NS=$(next server); NC=$(next client); CV=$(scripts/lib/version.sh client)
 fail=0
 ok() { printf '  \033[32m✔\033[0m %s\n' "$1"; }
 expect() { if [ "$2" = "$3" ]; then ok "$1"; else printf '  \033[31m✘ %s: got "%s", want "%s"\033[0m\n' "$1" "$2" "$3"; fail=1; fi; }
@@ -31,9 +35,9 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=github.com -addext "
 # shellcheck disable=SC1091
 source scripts/rust-env.sh >/dev/null
 cargo xtask release-key --key "$W/release.pk8" --pub-dir "$W/keys" >/dev/null 2>&1
-mkdir -p "$W/files" "$W/tapkvm-client-1.4.0-linux-x86_64"
-echo "the client 1.4.0" > "$W/tapkvm-client-1.4.0-linux-x86_64/tapkvm-client"
-tar -czf "$W/files/tapkvm-client-1.4.0-linux-x86_64.tar.gz" -C "$W" tapkvm-client-1.4.0-linux-x86_64
+mkdir -p "$W/files" "$W/tapkvm-client-$NC-linux-x86_64"
+echo "the client $NC" > "$W/tapkvm-client-$NC-linux-x86_64/tapkvm-client"
+tar -czf "$W/files/tapkvm-client-$NC-linux-x86_64.tar.gz" -C "$W" "tapkvm-client-$NC-linux-x86_64"
 (cd "$W/files" && sha256sum -- *.tar.gz > SHA256SUMS)
 cargo xtask sign "$W/files/SHA256SUMS" --key "$W/release.pk8" >/dev/null
 dpkg-deb -x "$DEB" "$W/old"
@@ -42,7 +46,7 @@ OLD=$("$W/old/usr/bin/tapkvm-server" --version | awk '{print $NF}')
 docker network create --internal "$NET" >/dev/null
 NAMES+=("$NET-github")
 docker run -d --name "$NET-github" --network "$NET" --network-alias github.com --network-alias api.github.com \
-  -v "$HERE/fake-github.py:/fake.py:ro" -v "$W:/w:ro" "$PY" python3 -I /fake.py /w/cert.pem /w/key.pem /w/files >/dev/null
+  -v "$HERE/fake-github.py:/fake.py:ro" -v "$W:/w:ro" "$PY" python3 -I /fake.py /w/cert.pem /w/key.pem /w/files "$NS" "$NC" >/dev/null
 
 box() { # box NAME [docker options]: the server and its root helper in one container
   local n="$NET-$1"; shift
@@ -71,15 +75,21 @@ repo='post() { curl -sk -b /tmp/c -H "$J" -H "x-csrf-token: $csrf" -d "$2" "$B$1
   '
 
 box old -v "$W/old/usr/bin/tapkvm-server:/usr/local/bin/tapkvm-server:ro"
-expect "the published server $OLD is offered the joint release" "$(ask old "$github")" "1.3.0,true"
+if [ "$(printf '%s\n' 1.3.0 "$OLD" | sort -V | head -1)" = 1.3.0 ]; then
+  expect "the published server $OLD is offered the newest server release" "$(ask old "$github")" "$NS,true"
+else
+  expect "the published server $OLD is offered the joint release" "$(ask old "$github")" "1.3.0,true"
+fi
 box new
-expect "this server is offered the newest server release" "$(ask new "$repo$github")" "1.3.1,true"
+expect "this server is offered the newest server release" "$(ask new "$repo$github")" "$NS,true"
 # shellcheck disable=SC2016
 client='jq -c "del(.platform) + {device:{name:\"split\",platform:\"linux\"}}" /tmp/l > /tmp/a; t=$(curl -sk -H "$J" -d @/tmp/a $B/api/login | jq -r .token)
-  for i in $(seq 20); do r=$(curl -sk -H "authorization: Bearer $t" "$B/api/client/update?platform=linux-x86_64&version=1.3.0")
+  for i in $(seq 20); do r=$(curl -sk -H "authorization: Bearer $t" "$B/api/client/update?platform=linux-x86_64&version='"$CV"'")
     [ "$(echo "$r" | jq -r .available)" = true ] && break; sleep 1; done; echo "$r" | jq -r ".version // tojson"'
-expect "this box offers its clients the newest client release" "$(ask new "$client")" "1.4.0"
-if docker logs "$NET-github" 2>&1 | grep -q 'releases/tags/client-v1.4.1 404'; then
+expect "this box offers its clients the newest client release" "$(ask new "$client")" "$NC"
+[ "$(printf '%s\n' 1.3.0 "$OLD" | sort -V | head -1)" != 1.3.0 ] \
+  || expect "the published box $OLD offers its clients the newest client release" "$(ask old "$client")" "$NC"
+if docker logs "$NET-github" 2>&1 | grep -q "releases/tags/client-v${NC}9 404"; then
   ok "the draft was looked at and passed over"
 else
   echo "  the draft was not asked for"; fail=1

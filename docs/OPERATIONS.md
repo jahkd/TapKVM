@@ -243,7 +243,7 @@ TapKVM no longer restores older plain `.tar.gz` backups (D133), only `.tapkvmbak
 
 ## Updates
 
-Updates come as one signed file per CPU type, `tapkvm-<version>-<target>.tapkvmpkg`: the server and the installer with its scripts, service files and board/OS profiles (D89). Make one with `cargo xtask bundle --target TRIPLE --binary PATH -o FILE` (`scripts/release.sh` does it for every target, see docs/BUILD.md).
+Updates come as one signed file per CPU type, `tapkvm-<version>-<target>.tapkvmpkg`: the server and the installer with its scripts, service files and board/OS profiles (D89). Make one with `cargo xtask bundle --version X.Y.Z --target TRIPLE --binary PATH -o FILE` (`scripts/release.sh` does it for every target, see docs/BUILD.md).
 
 - **Admin page:** System → Maintenance → **Update TapKVM**: upload the package, follow the installer log, or *Go back to the previous version*. *Go back* does not go further than 1.2.0 (D172). Root can go further with `sudo tapkvm-server admin update rollback`.
 - **From GitHub releases (D133):** on the same card, set the repository (`owner/name`). The job *Look for updates on GitHub* (daily, System → Jobs) asks for the newest release of the server (D179). *Download and install* gets the package built for the exact target of this device. It installs the package with every check below. *install by itself* (off by default) lets the job install it. *Reinstall this version* (D163) shows when the newest release is the one that runs. It downloads that release again and installs it with the same checks and rollback. Use it for an install with damaged or changed files. A GitHub release must carry the `.tapkvmpkg` files under their usual names (`tapkvm-<version>-<target>.tapkvmpkg`) and be tagged `v<version>`.
@@ -290,7 +290,7 @@ Nothing runs on a schedule while the clock is untrusted, scheduled backups inclu
 
 ## Client updates
 
-Publish builds on the Pi under `/var/lib/tapkvm/clients/<platform>/tapkvm-client[.exe]` (the Files tab, or `scp`). You can add a `VERSION` file (default: the server's version). The platforms are:
+Publish builds on the Pi under `/var/lib/tapkvm/clients/<platform>/tapkvm-client[.exe]` (the Files tab, or `scp`). Put a `VERSION` file with the version of the client beside it (for example `1.4.0`). A build without this file is not offered. The platforms are:
 
 - `linux-x86_64`, `linux-aarch64`
 - `linux-armv6` (Pi Zero/Zero W/1, runs on every 32-bit ARM)

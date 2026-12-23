@@ -147,7 +147,7 @@ for part, other in (("server", "client"), ("client", "server")):
     for pat, owner in (("*.tapkvmpkg", "server"), ("*.zip", "client"), ("*.dmg", "client"), ("tapkvm-android-*.apk", "client"), ("tapkvm-client-*.tar.gz", "client"), ("SHA256SUMS-desktop", "client")):
         if (pat in files.split()) != (owner == part):
             bad.append(f"bb) release-{part}: {pat} is a file of the {owner}")
-    for pat in ("*.deb", "*.rpm", "PLATFORMS.md", "*sbom.cdx.json", "RELEASE.json", "SHA256SUMS", "SHA256SUMS.sig"):
+    for pat in ("*.deb", "*.rpm", "PLATFORMS.md", "RELEASE-NOTES.md", "*sbom.cdx.json", "RELEASE.json", "SHA256SUMS", "SHA256SUMS.sig"):
         if pat not in files.split():
             bad.append(f"bb) release-{part} does not publish {pat}")
 for f, w in wf.items():
@@ -331,6 +331,19 @@ an = "\n".join(runs("android"))
 an_steps = json.dumps(jobs.get("android", {}).get("steps", []))
 if "secrets.TAPKVM_ANDROID_KEYSTORE_B64" not in an_steps or "secrets.TAPKVM_ANDROID_KEYSTORE_PASS" not in an_steps:
     bad.append("u) the android job does not take the release key from the secrets on a tag")
+# cc) The full gate runs scripts/test-compat.sh, whose video needs x264enc (ugly) and
+# h264parse (bad). The coverage run leaves that stage out.
+for name in jobs:
+    cmds = "\n".join(runs(name))
+    if re.search(r"scripts/check\.sh(?![^\n]*--(quick|coverage))", cmds):
+        for pkg in ("gstreamer1.0-plugins-ugly", "gstreamer1.0-plugins-bad"):
+            if pkg not in cmds:
+                bad.append(f"cc) job '{name}' runs the full gate without {pkg}")
+import os, subprocess
+for flags, want in ((["--no-deny"], True), (["--coverage", "--no-deny"], False), (["--quick"], False)):
+    plan = subprocess.run(["scripts/check.sh", *flags], capture_output=True, text=True, env={**os.environ, "TAPKVM_CHECK_PLAN_ONLY": "1"}).stdout
+    if ("stage compat " in plan) != want or "stage rust " not in plan:
+        bad.append(f"cc) check.sh {' '.join(flags)}: the compat stage must {'run' if want else 'not run'}")
 if any("refs/tags/v'" in json.dumps(j) or "#v}" in json.dumps(j) for j in jobs.values()):
     bad.append("bb) a job still looks for the joint tags v<version>")
 if "refs/tags/client-v" not in an_steps or "'refs/tags/'" in an_steps:

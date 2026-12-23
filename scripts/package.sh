@@ -113,7 +113,7 @@ check_variant() { # check_variant <dist dir> server|client
   v=$(head -1 "$1/VARIANT" 2>/dev/null || echo prod)
   [ "$v" = "$VARIANT" ] || die "$1 holds a '$v' build, not '$VARIANT': scripts/build-all.sh --variant $VARIANT"
   # D134: and the version being packaged, so an old binary never ships under a new number.
-  w=$(sed -n "s/^$key=//p" "$1/VARIANT" 2>/dev/null)
+  w=$(sed -n "s/^$key=//p" "$1/VARIANT" 2>/dev/null || true)
   [ "$w" = "$VERSION" ] || die "$1: the $2 was built for version '${w:-unknown}', not $VERSION: scripts/build-all.sh --variant $VARIANT"
 }
 export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct 2>/dev/null || date +%s)}"
@@ -157,7 +157,14 @@ write_control() { # write_control <template> <root> <arch>
     "$1" > "$2/DEBIAN/control"
 }
 
-write_copyright() { # write_copyright <dir>
+# The list of crates, with the name and version of the package's part (D190). xtask writes one
+# for the whole project, with the version of one of its crates.
+part_sbom() { # part_sbom server|client DEST
+  [ -f "$DIST/sbom.cdx.json" ] || return 0
+  jq --arg n "tapkvm-$1" --arg v "$VERSION" '.metadata.component.name = $n | .metadata.component.version = $v' "$DIST/sbom.cdx.json" > "$2"
+  chmod 0644 "$2"
+}
+write_copyright() { # write_copyright <dir> server|client
   cat > "$1/copyright" <<EOF
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: tapkvm
@@ -190,7 +197,7 @@ EOF
   chmod 0644 "$1/copyright"
   install -m 0644 THIRD_PARTY_NOTICES.md "$1/THIRD_PARTY_NOTICES.md"
   install -m 0644 LICENSE "$1/LICENSE"   # D142: LICENSE and notices in every package
-  if [ -f "$DIST/sbom.cdx.json" ]; then install -m 0644 "$DIST/sbom.cdx.json" "$1/sbom.cdx.json"; fi
+  part_sbom "$2" "$1/sbom.cdx.json"
 }
 
 # The files of the server package, the same for .deb and .rpm: the binary,
@@ -215,7 +222,7 @@ server_root() { # server_root <root dir> <dist dir>
   ln -s deploy/config.example.toml "$R/usr/share/tapkvm/config.example.toml"
   install -m 0755 packaging/deb/tapkvm-server/setup-pi.sh "$R/usr/share/tapkvm/setup-pi.sh"
   install -m 0644 README.md "$R/usr/share/doc/tapkvm-server/README.md"
-  write_copyright "$R/usr/share/doc/tapkvm-server"
+  write_copyright "$R/usr/share/doc/tapkvm-server" server
 }
 deb_server() { # deb_server <arch> <dist dir>
   local R="$WORK/tapkvm-server_$1" P=packaging/deb/tapkvm-server
@@ -260,7 +267,7 @@ client_root() { # client_root <root dir> <client dir> [binary]: the binary insta
   install -D -m 0644 crates/tapkvm-server/web/icon-512.png "$R/usr/share/icons/hicolor/512x512/apps/tapkvm.png"
   install -D -m 0644 crates/tapkvm-server/web/icon-192.png "$R/usr/share/icons/hicolor/192x192/apps/tapkvm.png"
   if [ -f docs/CLIENT.md ]; then install -m 0644 docs/CLIENT.md "$R/usr/share/doc/tapkvm-client/CLIENT.md"; fi
-  write_copyright "$R/usr/share/doc/tapkvm-client"
+  write_copyright "$R/usr/share/doc/tapkvm-client" client
 }
 # deb_client <arch> <client dir> [compat]: tapkvm-client, or with "compat"
 # tapkvm-client-compat (D153: the same client linked for glibc 2.17, for older
@@ -390,7 +397,7 @@ cmd_verify_rpm() {
   # The client's package, where one was built for this architecture.
   if ls "$OUT"/tapkvm-client-[0-9]*."$(rpm_arch "$a")".rpm >/dev/null 2>&1; then
     say "client package test $a"
-    docker run --rm --platform "$plat" -v "$OUT":/pkgs:ro -v "$ROOT/packaging/rpm/test-client.sh":/test-client.sh:ro \
+    docker run --rm --platform "$plat" -e TAPKVM_EXPECT_VERSION="$CLIENT_VERSION" -v "$OUT":/pkgs:ro -v "$ROOT/packaging/rpm/test-client.sh":/test-client.sh:ro \
       "$RPM_IMAGE" bash /test-client.sh "$(rpm_arch "$a")"
   fi
   exit 0
@@ -483,7 +490,7 @@ cmd_windows() {
     "  powershell -ExecutionPolicy Bypass -File .\\install.ps1 [-AddToPath]" "" \
     "Uninstall: Settings > Apps > TapKVM client, or install.ps1 -Uninstall" "" \
     "Or just run tapkvm-client.exe from this folder." > "$d/README.txt"
-  if [ -f "$DIST/sbom.cdx.json" ]; then cp "$DIST/sbom.cdx.json" "$d/"; fi
+  part_sbom client "$d/sbom.cdx.json"
   sed 's/$/\r/' THIRD_PARTY_NOTICES.md > "$d/THIRD_PARTY_NOTICES.txt"
   sed 's/$/\r/' LICENSE > "$d/LICENSE.txt"
   (cd "$d" && sha256 tapkvm-client.exe install.ps1 tapkvm.ico > SHA256SUMS)
@@ -511,7 +518,7 @@ cmd_verify_deb() {
   # The client's package, where one was built for this architecture.
   if ls "$OUT"/tapkvm-client_*_"$a".deb >/dev/null 2>&1; then
     say "client package test $a"
-    docker run --rm --platform "$plat" -v "$OUT":/pkgs:ro -v "$ROOT/packaging/deb/test-client.sh":/test-client.sh:ro \
+    docker run --rm --platform "$plat" -e TAPKVM_EXPECT_VERSION="$CLIENT_VERSION" -v "$OUT":/pkgs:ro -v "$ROOT/packaging/deb/test-client.sh":/test-client.sh:ro \
       debian:stable-slim bash /test-client.sh "$a"
   fi
   exit 0

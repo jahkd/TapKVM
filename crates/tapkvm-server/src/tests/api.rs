@@ -669,6 +669,9 @@ async fn client_update_check_and_download() {
     let m = dir.join("clients/macos-aarch64");
     std::fs::create_dir_all(&m).unwrap();
     std::fs::write(m.join("tapkvm-client"), b"mac").unwrap();
+    // D190: a build with no version is not offered. The version of the box says nothing about it.
+    assert_eq!(v.get("/api/client/update?platform=macos-aarch64&version=0.0.1").await.json["available"], false);
+    std::fs::write(m.join("VERSION"), "9.9.9\n").unwrap();
     assert_eq!(v.get("/api/client/update?platform=macos-aarch64&version=0.0.1").await.json["available"], true);
     let _ = std::fs::remove_dir_all(&dir);
 }

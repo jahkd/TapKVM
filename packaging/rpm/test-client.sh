@@ -43,7 +43,8 @@ if [ "$(printf '%s\n%s\n' "$NEED" "$HAVE" | sort -V | head -1)" != "$NEED" ]; th
 fi
 dnf -y --setopt=tsflags= install "$RPM" > /tmp/dnf.log 2>&1 || { tail -40 /tmp/dnf.log; fail "dnf install"; }
 echo "-- installed"
-tapkvm-client --version
+got=$(tapkvm-client --version); echo "$got"
+[ -z "${TAPKVM_EXPECT_VERSION:-}" ] || [ "$got" = "tapkvm-client $TAPKVM_EXPECT_VERSION" ] || fail "the package holds $got, not $TAPKVM_EXPECT_VERSION"
 tapkvm-viewer --version | grep -q "^tapkvm-client " || fail "tapkvm-viewer is not the client"
 ! ldd /usr/bin/tapkvm-client | grep -q 'not found' || fail "libraries missing: $(ldd /usr/bin/tapkvm-client | grep 'not found')"
 grep -q '^Exec=/usr/bin/tapkvm-client$' /usr/share/applications/tapkvm.desktop || fail "menu entry does not start the client"

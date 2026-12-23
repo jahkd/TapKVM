@@ -249,6 +249,30 @@ if command -v dpkg-deb >/dev/null; then
     grep -q "$f is not a server file" <<<"$out" || fail "h) $f is not named: $out"; rm "$T/h-server/$f"
   done
 fi
+# A pre-release has another form in each package format (1.4.0~rc.1, 1.4.0-0.rc.1).
+mkdir -p "$T/rc" && git archive HEAD | tar -x -C "$T/rc" && cp scripts/lib/*.sh "$T/rc/scripts/lib/"
+if command -v dpkg-deb >/dev/null; then
+  for f in crates/tapkvm-server firmware/tapkvm-hid-bridge; do perl -0pi -e 's/^version = "[^"]*"$/version = "7.0.0-rc.1"/m' "$T/rc/$f/Cargo.toml"; done
+  perl -0pi -e 's/(name = "tapkvm-(server|hid-bridge)"\nversion = )"[^"]+"/$1"7.0.0-rc.1"/g' "$T/rc"/{,fuzz/,firmware/tapkvm-hid-bridge/}Cargo.lock
+  SV0=$SV; SV=7.0.0-rc.1; mkserver "$T/h-rc" "$SV"
+  rm "$T/h-rc"/*.deb; sed -i 's/^Version: .*/Version: 7.0.0~rc.1/' "$T/h-work/deb/DEBIAN/control"
+  dpkg-deb --root-owner-group -b "$T/h-work/deb" "$T/h-rc/tapkvm-server_7.0.0~rc.1_$DA.deb" >/dev/null; SV=$SV0
+  : > "$T/h-rc/tapkvm-server-7.0.0-0.rc.1.x86_64.rpm"
+  out=$("$T/rc/scripts/lib/check-versions.sh" --release "$T/h-rc" 2>&1) || true
+  grep -E 'Version|file name' <<<"$out" | grep -v 'x86_64.rpm: Version' | grep -q . && fail "h) a release candidate is refused: $out"
+  # The list of crates inside a package names its part and version, not the other one's.
+  mkdir -p "$T/h-work/deb/usr/share/doc/tapkvm-server"
+  for v in "$CV.9" "$SV"; do
+    mkserver "$T/h-sbom" "$SV"; printf '{"metadata":{"component":{"name":"tapkvm","version":"%s"}}}' "$v" > "$T/h-work/deb/usr/share/doc/tapkvm-server/sbom.cdx.json"
+    dpkg-deb --root-owner-group -b "$T/h-work/deb" "$T/h-sbom/tapkvm-server_${SV}_$DA.deb" >/dev/null
+    if out=$(check "$T/h-sbom"); then [ "$v" = "$SV" ] || fail "h) a wrong version in the list of crates passed"
+    else [ "$v" != "$SV" ] || fail "h) $out"; grep -q "sbom.cdx.json says $v" <<<"$out" || fail "h) the list of crates is not named: $out"; fi
+  done
+fi
+# A crate that is missing from a lock file is named.
+sed -i 's/^name = "tapkvm-android"$/name = "x"/' "$T/rc/Cargo.lock"
+out=$("$T/rc/scripts/lib/check-versions.sh" 2>&1) && fail "h) a missing crate passed"
+grep -q "Cargo.lock: tapkvm-android is missing" <<<"$out" || fail "h) the missing crate is not named: $out"
 printf '{"version":"1.3.0"}\n' > "$T/h-bad/RELEASE.json"; out=$(check "$T/h-bad") && fail "h) a release that names no part passed"
 grep -q "names no part" <<<"$out" || fail "h) $out"
 ok
@@ -273,9 +297,12 @@ grep -q 'release edit v1.3.0' <<<"$out" || fail "i) the way back is not named: $
 grep -q 'release edit' "$GH_LOG" && fail "i) it changed a published release"
 ok
 
+# --help shows the header only.
+bash "$REPO/scripts/release.sh" --help | grep -qE '^(set |ROOT=|SEMVER=)' && fail "release.sh --help prints code"
 # j) deploy-client.sh takes the newest folder with client files, never a server release.
 mkdir -p "$T/j/dist/release" && cd "$T/j"
 eval "$(sed -n '/^newest_client_release() {/,/^}/p' "$REPO/scripts/deploy-client.sh")"
+grep -q -- "-printf" <<<"$(declare -f newest_client_release)" && fail "j) find -printf: macOS does not have it"
 [ -z "$(newest_client_release)" ] || fail "j) a client release out of nothing: $(newest_client_release)"
 mkdir -p dist/release/{1.3.0,server-1.9.0,server-1.9.0-snapshot.abc}
 [ "$(newest_client_release)" = dist/release/1.3.0 ] || fail "j) got $(newest_client_release), want the joint 1.3.0"

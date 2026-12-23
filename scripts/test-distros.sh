@@ -25,8 +25,9 @@
 #              open, and again after a second run (scripts/test-systemd-install.sh, D156)
 #
 #   scripts/test-distros.sh [--pkgs DIR|build] [--prev DIR] [--steps LIST] [image…]
-#     --pkgs DIR    packages of this build (default: dist/prod/packages);
-#                   "none" skips the packages and upgrade steps;
+#     --pkgs DIR    packages of this build (default: for each part the newest
+#                   dist/release folder of this version, else dist/prod/packages). From a release
+#                   folder of one part, only that part is tested. "none" skips the packages and upgrade steps;
 #                   "build" builds this commit's x86-64 server and client first
 #                   (scripts/build-all.sh linux-x86_64) and packages the .deb and .rpm
 #                   in a temporary folder: what scripts/check.sh --distros tests (D146)
@@ -79,10 +80,33 @@ kind_of() { awk -v i="$1" '$1 == i {print $3}' "$LIST"; }
 for img in "${IMAGES[@]}"; do [ -n "$(kind_of "$img")" ] || { echo "$img is not in $LIST" >&2; exit 2; }; done
 
 # Packages of this build, and of the previous release.
-release_folders() { find dist/release -mindepth 1 -maxdepth 1 -type d -printf '%f\n' 2>/dev/null || true; }
+release_folders() { { find dist/release -mindepth 1 -maxdepth 1 -type d 2>/dev/null || true; } | sed 's,.*/,,'; }
+# With no --pkgs: for each part the newest dist/release/<part>-<version> or snapshot folder of
+# the version of this source, else dist/prod/packages. Joined, because the images test both parts.
+JOINED=""
+part_folder() { # part_folder PART VERSION
+  find dist/release -mindepth 1 -maxdepth 1 -type d \( -name "$1-$2" -o -name "$1-$2-snapshot.*" \) -exec ls -1dt {} + 2>/dev/null | sed -n 1p
+}
 if [ -z "$PKGS" ]; then
-  if [ -d dist/prod/packages ]; then PKGS=dist/prod/packages; else PKGS=none; fi
+  PKGS=none
+  for p in server client; do
+    if [ "$p" = server ]; then d=$(part_folder server "$V"); else d=$(part_folder client "$CV"); fi
+    [ -n "$d" ] || d=dist/prod/packages
+    [ -d "$d" ] || continue
+    [ -n "$JOINED" ] || JOINED=$(mktemp -d "${TMPDIR:-/tmp}/tapkvm-distro-join.XXXXXX")
+    find "$d" -maxdepth 1 -type f -name "tapkvm-${p}[_-]*" -exec cp {} "$JOINED/" \;
+    [ "$p" = client ] || find "$d" -maxdepth 1 -type f -name '*.tapkvmpkg' -exec cp {} "$JOINED/" \;
+    echo "==> $p packages: $d"
+    PKGS=$JOINED
+  done
 fi
+# A release folder of one part (--pkgs): only that part's packages are tested.
+ONLY=""
+if [ -f "$PKGS/RELEASE.json" ]; then
+  ONLY=$(jq -r '.part // empty' "$PKGS/RELEASE.json")
+  [ -z "$ONLY" ] || echo "==> $PKGS holds the $ONLY only: the packages of the other part are not tested"
+fi
+tests_part() { [ -z "$ONLY" ] || [ "$ONLY" = "$1" ]; }
 # Each part has its own previous release (the same rule as CI's, D152, D190).
 PREV_TMP=""
 if [ -z "$PREV" ]; then
@@ -273,22 +297,30 @@ run_image() {
     if want upgrade && [ -n "$PREV" ] && [ "$kind" != pkg ]; then prevmount=(-v "$(cd "$PREV" && pwd)":/prev:ro); fi
     case "$kind" in
       deb)
+        if tests_part server; then
         echo "--- .deb install$(if [ ${#prevmount[@]} -gt 0 ] && prev_has server; then echo ", upgrade from the previous release"; fi), purge"
         "${dock[@]}" --name "tapkvm-pkg-$slug-$RUN" -e TAPKVM_EXPECT_VERSION="$V" -v "$(cd "$PKGS" && pwd)":/pkgs:ro ${prevmount[@]+"${prevmount[@]}"} \
           -v "$PWD/packaging/deb/test-install.sh":/test-install.sh:ro "$img" bash -c 'eval "$PKGCACHE_PRELUDE"; exec bash /test-install.sh amd64' || ok=0
+        fi
+        if tests_part client; then
         echo "--- client .deb: contents, Conflicts and Replaces, ARMv6 guard, install, purge"
-        "${dock[@]}" --name "tapkvm-pkg-$slug-$RUN" -v "$(cd "$PKGS" && pwd)":/pkgs:ro \
-          -v "$PWD/packaging/deb/test-client.sh":/test-client.sh:ro "$img" bash -c 'eval "$PKGCACHE_PRELUDE"; exec bash /test-client.sh amd64' || ok=0 ;;
+        "${dock[@]}" --name "tapkvm-pkg-$slug-$RUN" -e TAPKVM_EXPECT_VERSION="$CV" -v "$(cd "$PKGS" && pwd)":/pkgs:ro \
+          -v "$PWD/packaging/deb/test-client.sh":/test-client.sh:ro "$img" bash -c 'eval "$PKGCACHE_PRELUDE"; exec bash /test-client.sh amd64' || ok=0
+        fi ;;
       rpm)
+        if tests_part server; then
         echo "--- .rpm install$(if [ ${#prevmount[@]} -gt 0 ] && prev_has server; then echo ", upgrade from the previous release"; fi), remove"
         "${dock[@]}" --name "tapkvm-pkg-$slug-$RUN" -e TAPKVM_EXPECT_VERSION="$V" -v "$(cd "$PKGS" && pwd)":/pkgs:ro ${prevmount[@]+"${prevmount[@]}"} \
           -v "$PWD/packaging/rpm/test-install.sh":/test-install.sh:ro "$img" bash -c 'eval "$PKGCACHE_PRELUDE"; exec bash /test-install.sh x86_64' || ok=0
+        fi
+        if tests_part client; then
         echo "--- client .rpm: contents, Conflicts and Obsoletes, ARMv6 guard, install, remove"
-        "${dock[@]}" --name "tapkvm-pkg-$slug-$RUN" -v "$(cd "$PKGS" && pwd)":/pkgs:ro \
-          -v "$PWD/packaging/rpm/test-client.sh":/test-client.sh:ro "$img" bash -c 'eval "$PKGCACHE_PRELUDE"; exec bash /test-client.sh x86_64' || ok=0 ;;
+        "${dock[@]}" --name "tapkvm-pkg-$slug-$RUN" -e TAPKVM_EXPECT_VERSION="$CV" -v "$(cd "$PKGS" && pwd)":/pkgs:ro \
+          -v "$PWD/packaging/rpm/test-client.sh":/test-client.sh:ro "$img" bash -c 'eval "$PKGCACHE_PRELUDE"; exec bash /test-client.sh x86_64' || ok=0
+        fi ;;
     esac
     # D144: the previous desktop viewer becomes this build's tapkvm-client.
-    if [ ${#prevmount[@]} -gt 0 ] && [ "$kind" != pkg ] && prev_client; then
+    if [ ${#prevmount[@]} -gt 0 ] && [ "$kind" != pkg ] && prev_client && tests_part client; then
       local box; box="$TS/$(cat "$TS/box.txt")"
       echo "--- client: the previous viewer (package, Pi screen, trusted box) upgraded to tapkvm-client"
       "${dock[@]}" --name "tapkvm-pkg-$slug-$RUN" -e TAPKVM_EXPECT_VERSION="$CV" -v "$(cd "$PKGS" && pwd)":/pkgs:ro "${prevmount[@]}" \
@@ -362,6 +394,7 @@ for img in "${IMAGES[@]}"; do
 done
 python3 -c 'import shutil,sys; shutil.rmtree(sys.argv[1], ignore_errors=True)' "$LOGS"
 [ -z "$PREV_TMP" ] || rm -rf "$PREV_TMP"
+[ -z "$JOINED" ] || rm -rf "$JOINED"
 [ -z "$ARCH_PKG_DIR" ] || python3 -c 'import shutil,sys; shutil.rmtree(sys.argv[1])' "$ARCH_PKG_DIR"
 [ -z "$NEW_CLIENT" ] || python3 -c 'import shutil,sys; shutil.rmtree(sys.argv[1])' "$(dirname "$NEW_CLIENT")"
 [ -z "$BUILT_PKGS" ] || python3 -c 'import shutil,sys; shutil.rmtree(sys.argv[1], ignore_errors=True)' "$BUILT_PKGS"

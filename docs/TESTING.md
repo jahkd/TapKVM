@@ -195,7 +195,7 @@ docker compose -f docker/compose.test.yml down -v   # start from empty volumes
 docker compose -f docker/compose.test.yml up --build --abort-on-container-exit --exit-code-from tester
 ```
 
-`tests/e2e/split-updates.sh <tapkvm-server_1.2.0_amd64.deb>` checks the updates from GitHub with a stand-in (D179). The published 1.2.0 server, this server and this box each find the correct release. It uses the image of this suite, so run it after the suite.
+`tests/e2e/split-updates.sh <tapkvm-server_…_amd64.deb of the last server release>` checks the updates from GitHub with a stand-in (D179). The published server, this server and their boxes each find the correct release. It uses the image of this suite, so run it after the suite.
 
 The suite runs a real `tapkvm-server serve` (test pattern) and `tapkvm-server netd` (root), plus a tester container with `tests/e2e/e2e.sh`. Faults are injected all the time: HDMI loss every 30 s, audio toggle every 12 s, uplink capped at 10 Mbit/s.
 
@@ -274,7 +274,7 @@ The list is `scripts/lib/distro-images.txt` (a test checks it against `distros/*
 
 **Which packages:** `scripts/check.sh --distros` runs `scripts/test-distros.sh --pkgs build`. This builds the x86-64 server and client of this commit (`scripts/build-all.sh linux-x86_64`, used again if already built from this clean commit). It packages the .deb and .rpm in a temporary folder and tests those. The installer step and the Arch step use the same build (D146).
 
-If you run the script by hand without `--pkgs`, it takes `dist/prod/packages`. To test a release folder, name it (`--pkgs dist/release/<part>-<version>-snapshot.<commit>`). The upgrade starts from the previous release of each part. The script finds these releases in `dist/release/`.
+If you run the script by hand without `--pkgs`, it takes the newest folder of each part. The folder must have the version of this source. For a part without such a folder, it takes `dist/prod/packages`. If you name the folder of one part (`--pkgs dist/release/<part>-<version>-snapshot.<commit>`), only that part is tested. The upgrade starts from the previous release of each part. The script finds these releases in `dist/release/`.
 
 `scripts/check.sh --distros` also runs two tests that are not steps of this script:
 - `scripts/test-arm-packages.sh` installs the ARM server and client packages under qemu: Debian 13 arm64 and armhf, Fedora 44 arm64, and Raspberry Pi OS as the installer sees it (D156).

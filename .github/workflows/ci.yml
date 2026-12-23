@@ -79,7 +79,7 @@ jobs:
           git fetch -q --tags origin "$GITHUB_SHA" "+refs/heads/*:refs/remotes/origin/*" || git fetch -q --tags origin "$GITHUB_REF"
           git checkout -q --detach "$GITHUB_SHA" 2>/dev/null || git checkout -q --detach FETCH_HEAD
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA" || { echo "checked out $(git rev-parse HEAD), not $GITHUB_SHA"; exit 1; }
-      - run: sudo apt-get update && sudo apt-get install -y libasound2-dev libx11-dev libxkbcommon-dev libwayland-dev gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-ugly python3-yaml mingw-w64 nftables iptables util-linux curl perl openssh-client tar
+      - run: sudo apt-get update && sudo apt-get install -y libasound2-dev libx11-dev libxkbcommon-dev libwayland-dev gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly python3-yaml mingw-w64 nftables iptables util-linux curl perl openssh-client tar
       # Ubuntu's shellcheck (0.9.0) reports functions called indirectly as
       # unreachable; check.sh needs 0.10 or later. Pinned and checked.
       - name: shellcheck 0.11.0
@@ -655,6 +655,7 @@ jobs:
             *.rpm
             PLATFORMS.md
             *sbom.cdx.json
+            RELEASE-NOTES.md
             RELEASE.json
             SHA256SUMS
             SHA256SUMS.sig
@@ -746,6 +747,7 @@ jobs:
             *.dmg
             tapkvm-android-*.apk
             *sbom.cdx.json
+            RELEASE-NOTES.md
             RELEASE.json
             SHA256SUMS
             SHA256SUMS.sig

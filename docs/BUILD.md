@@ -28,7 +28,7 @@ dist/
     PLATFORMS.md             which folder is for which device
     sbom.cdx.json            what every binary is made of
   dev/                       the same for development builds
-  release/<version>/         signed, publishable releases: only the files in their SHA256SUMS
+  release/<part>-<version>/  signed, publishable releases: only the files in their SHA256SUMS
 ```
 
 `<platform>` is the name that the release uses for it: `linux-armv6` (Pi Zero W, Pi 1), `linux-armv7`, `linux-aarch64`, `linux-riscv64`, `linux-x86_64`, `windows-x64`, `windows-arm64`, `android`, and on a Mac `macos-apple-silicon` (Apple Silicon only, D147). `scripts/lib/dist.sh` is the one place that knows the layout.

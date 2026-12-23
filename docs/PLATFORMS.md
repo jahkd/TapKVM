@@ -1,10 +1,13 @@
 # Which build is for which device
 
-Every release and every build has the same set (`dist/prod/bin/` for
-production, `dist/dev/bin/` for development builds, see
+The files for the box are in the server releases (`server-v…`), and the files
+for the clients are in the client releases (`client-v…`). `<v>` is the version
+of that part. A build on your computer has both (`dist/prod/bin/` for production, `dist/dev/bin/` for development builds, see
 [BUILD.md](BUILD.md#the-dist-folder-d142)). Pick by device and operating system.
 
 ## The box (server)
+
+These files are in the server releases (`server-v…`).
 
 | Device | Operating system | Build folder (`dist/prod/bin/…`) | Release files |
 |---|---|---|---|
@@ -62,6 +65,8 @@ Wi-Fi, video capture and the USB keyboard/mouse are tested on real hardware only
 | Alpine, DietPi, openSUSE | `alpine:3.21` | — | no: refused by the installer, which says why (`scripts/test-installer.sh` without arguments checks Alpine) |
 
 ## The client (a window)
+
+These files are in the client releases (`client-v…`).
 
 | Computer | Build folder (`dist/prod/bin/…`) | Release file |
 |---|---|---|

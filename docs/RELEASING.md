@@ -214,6 +214,6 @@ The build provenance (`gh attestation verify`) covers only the files that CI bui
 5. In that folder, make the second list: `sha256sum -- *.zip *.dmg tapkvm-android-*.apk > SHA256SUMS-desktop`. Then sign it with `cargo xtask sign` and check it with `cargo xtask verify-sig` (as above).
 6. Check the folder: `scripts/release.sh verify <folder>`.
 7. Make the draft: `gh release create client-v<version> --draft --latest=false --verify-tag --title client-v<version> --notes-file RELEASE-NOTES.md <files>`. Give it the files that the job `release-client` lists.
-8. Download the draft into a new folder and add `RELEASE-NOTES.md`. The signed list names it, but on GitHub it is the text of the release. Check the folder again as in step 6, then publish ("Publication" above).
+8. Download the draft into a new folder. Check the folder again as in step 6, then publish ("Publication" above).
 
 Such a release has no build provenance for any file, because only the job `release-client` makes it. The two signed lists give the proof.

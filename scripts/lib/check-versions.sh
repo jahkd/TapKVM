@@ -38,7 +38,7 @@ if [ "$fw" = "$SV" ]; then ok; else bad "firmware/tapkvm-hid-bridge/Cargo.toml i
 for l in "Cargo.lock tapkvm-server $SV" "Cargo.lock tapkvm-client $CV" "Cargo.lock tapkvm-android $CV" \
          "fuzz/Cargo.lock tapkvm-server $SV" "firmware/tapkvm-hid-bridge/Cargo.lock tapkvm-hid-bridge $SV"; do
   read -r f name want <<<"$l"
-  got=$(grep -A1 -x "name = \"$name\"" "$f" | sed -n 's/^version = "\(.*\)"/\1/p')
+  got=$({ grep -A1 -x "name = \"$name\"" "$f" || true; } | sed -n 's/^version = "\(.*\)"/\1/p')
   if [ "$got" = "$want" ]; then ok; else bad "$f: $name is ${got:-missing}, not $want"; fi
 done
 # Templates take the version at build time, never a literal one.
@@ -64,6 +64,10 @@ if [ "${1:-}" = "--release" ]; then
     client) V=$CV ;;
     *) echo "$D/RELEASE.json names no part: check a joint release (up to 1.3.0) with the scripts of its tag" >&2; exit 1 ;;
   esac
+  # The forms of a pre-release in .deb and .rpm files, as scripts/package.sh writes them:
+  # 1.4.0-rc.1 is 1.4.0~rc.1 and 1.4.0-0.rc.1.
+  DV=${V/-/\~}; RV=${V%%-*}; RR=1
+  case "$V" in *-*) RR=${V#*-}; RR="0.${RR//-/.}" ;; esac
   # Only the files of its part.
   for f in "$D"/*; do
     case "$P:$(basename "$f")" in
@@ -97,16 +101,23 @@ if [ "${1:-}" = "--release" ]; then
     if command -v dpkg-deb >/dev/null; then
       got=$(dpkg-deb -f "$f" Version)
       # Debian versions may carry a revision ("-1").
-      if [ "${got%-*}" = "$V" ] || [ "$got" = "$V" ]; then ok; else bad "$f: Version $got"; fi
+      if [ "${got%-*}" = "$DV" ] || [ "$got" = "$DV" ]; then ok; else bad "$f: Version $got"; fi
+      # The list of crates in the package names the version of the package.
+      doc=$(dpkg-deb -c "$f" | sed -n 's,.* \(\./usr/share/doc/[^ ]*/sbom\.cdx\.json\)$,\1,p')
+      if [ -n "$doc" ]; then
+        got=$(dpkg-deb --fsys-tarfile "$f" | tar -xO "$doc" | jq -r .metadata.component.version)
+        if [ "$got" = "$V" ]; then ok; else bad "$(basename "$f"): sbom.cdx.json says $got"; fi
+      fi
     fi
   done
   for f in "$D"/*.rpm; do
     [ -e "$f" ] || continue
     if command -v rpm >/dev/null; then
-      got=$(rpm -qp --qf '%{VERSION}' "$f" 2>/dev/null)
-      if [ "$got" = "$V" ]; then ok; else bad "$f: Version $got"; fi
+      got=$(rpm -qp --qf '%{VERSION}-%{RELEASE}' "$f" 2>/dev/null)
+      # The release can end with the distribution (1.fc44).
+      case "$got" in "$RV-$RR"|"$RV-$RR".*) ok ;; *) bad "$f: Version $got" ;; esac
     else
-      case "$(basename "$f")" in *-"$V"-[0-9]*.rpm) ok ;; *) bad "$f: file name has no $V" ;; esac
+      case "$(basename "$f")" in *-"$RV-$RR".*) ok ;; *) bad "$f: file name has no $V" ;; esac
     fi
   done
   # shellcheck source=scripts/rust-env.sh
@@ -119,7 +130,7 @@ if [ "${1:-}" = "--release" ]; then
   for f in "$D"/*; do
     case "$(basename "$f")" in
       *.sig|SHA256SUMS*|RELEASE*|PLATFORMS.md) ;;
-      *"$V"*) ok ;;
+      *"$V"*|*"$DV"*|*"$RV-$RR"*) ok ;;
       *) bad "$f: file name has no $V" ;;
     esac
   done

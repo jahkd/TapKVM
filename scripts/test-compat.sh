@@ -74,7 +74,9 @@ pair() ( # pair DIR NAME SERVER CLIENT: in a subshell, so its server ends with i
   sleep 1
   # An A is usage 0x04, in the first key place of the 8-byte keyboard report.
   if python3 -c 'import sys; b = open(sys.argv[1], "rb").read(); sys.exit(not any(b[i + 2] == 4 for i in range(0, len(b) - 7, 8)))' "$d/keyboard"; then ok "the key arrived at the USB keyboard"; else bad "no A at the USB keyboard"; fi
-  if [ -s "$d/mouse" ]; then ok "the pointer arrived at the USB mouse"; else bad "nothing at the USB mouse"; fi
+  # Taking control writes reports too, so look for the position that the client sent
+  # (0.25, 0.75 of 32767, in the 6-byte report: buttons, x, y, wheel).
+  if python3 -c 'import struct, sys; b = open(sys.argv[1], "rb").read(); r = [struct.unpack("<BHHb", b[i:i + 6]) for i in range(0, len(b) - 5, 6)]; sys.exit(not any(abs(x - 8192) < 3 and abs(y - 24575) < 3 for _, x, y, _ in r))' "$d/mouse"; then ok "the pointer arrived at the USB mouse"; else bad "the pointer did not arrive at the USB mouse"; fi
   [ "$fail" = 0 ] || tail -20 "$d/server.log"
   exit "$fail"
 )

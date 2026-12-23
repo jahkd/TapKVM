@@ -625,12 +625,11 @@ pub fn find_build(app: &App, platform: &str) -> Option<(PathBuf, String)> {
         for exe in ["tapkvm-client", "tapkvm-client.exe"] {
             let p = d.join(exe);
             if p.is_file() {
-                let ver = std::fs::read_to_string(d.join("VERSION"))
-                    .ok()
-                    .map(|v| v.trim().to_string())
-                    .filter(|v| version_key(v).is_some())
-                    .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string());
-                return Some((p, ver));
+                // No version, no offer (D190): the version of the box says nothing about a client.
+                let ver = std::fs::read_to_string(d.join("VERSION")).ok().map(|v| v.trim().to_string());
+                if let Some(ver) = ver.filter(|v| version_key(v).is_some()) {
+                    return Some((p, ver));
+                }
             }
         }
     }

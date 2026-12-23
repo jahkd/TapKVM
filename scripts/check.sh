@@ -282,7 +282,8 @@ if [ "$MODE" != quick ]; then
   add ste_check "the STE check itself (scripts/lib/test-ste.sh)"
   add load "the load helper with fake hardware (scripts/lib/test-load.sh)"
   add css "compiled CSS is up to date"
-  add compat "each part works with the last release of the other (scripts/test-compat.sh, D190)"
+  # Needs GStreamer's "bad" and "ugly" plugins; once is enough, so not in the coverage run.
+  [ "$COVERAGE" = 1 ] || add compat "each part works with the last release of the other (scripts/test-compat.sh, D190)"
 fi
 # Seconds with the cross-build image at hand; without it only --e2e, which makes the image.
 if [ "$MODE" = e2e ] || { [ "$MODE" != quick ] && docker image inspect "$(sed -n 's/^IMAGE=//p' scripts/build-all.sh)" >/dev/null 2>&1; }; then
