@@ -6,6 +6,8 @@ A browser can also show and control the box from the admin page. An Android app 
 
 Server **1.3.0**, clients **1.3.0**. MIT licensed. No cloud service or account needed, no Node or CDN: everything runs on and is served from the device. Internet access is optional, through your own Cloudflare tunnel, encrypted end to end ([docs/REMOTE-ACCESS.md](docs/REMOTE-ACCESS.md)).
 
+**Downloads:** the server and the clients (desktop and Android) have separate [releases](https://github.com/jahkd/TapKVM/releases), with the tags `server-v…` and `client-v…`. Take the newest of each. The release that GitHub marks "Latest" (1.3.0) is the last one with both. A box and its clients can have different versions.
+
 ## Features
 
 - **Stable video first:** one hardware H.264 encode shared by all viewers. A Pi gives 1080p30 / 720p60. An NVIDIA, AMD or Intel GPU or a Rockchip board gives up to 1080p60.
@@ -66,7 +68,7 @@ scripts/dev-server.sh           # local server; scripts/check.sh before committi
 | Test a release, feature by feature | [docs/TEST-PLAN.md](docs/TEST-PLAN.md) |
 | Write an iOS/Android client | [docs/PROTOCOL.md](docs/PROTOCOL.md) |
 | See how it works inside | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
-| Know *why* it is built this way | [docs/DECISIONS.md](docs/DECISIONS.md) (D1–D189, every option and the choice) |
+| Know *why* it is built this way | [docs/DECISIONS.md](docs/DECISIONS.md) (D1–D190, every option and the choice) |
 
 ## Quality
 
@@ -79,7 +81,7 @@ Measured on 2026-12-23 for 1.3.0 with `scripts/check.sh --e2e --deny --coverage 
 | End-to-end | **401 checks** against a real server in Docker: sign-in, TOTP, elevation, permissions, streams, Home Assistant, backups, uploads, the file manager, the setup page |
 | Distributions | **9 container images** (Debian 13 and 12, Ubuntu 26.04 and 24.04, Fedora 44, Rocky Linux 9, AlmaLinux 9 and 10, Arch). Each image has the unit tests (1508, none skipped), the package install, the upgrade from the previous release and the installer's package step |
 | Static checks | clippy `-D warnings`, rustfmt, cargo-deny (licenses, advisories, bans, sources), shellcheck on every script, a Windows build |
-| Guards | Every API route has a permission check and an audit entry. Generated docs are current and help text names real pages. Forms validate in the page. No tool attribution, one version everywhere. Docs name files and options that exist. |
+| Guards | Every API route has a permission check and an audit entry. Generated docs are current and help text names real pages. Forms validate in the page. No tool attribution, one version everywhere in each part. Docs name files and options that exist. |
 | Fuzzing | 10 cargo-fuzz targets for the parsers that read network or file input (`fuzz/`, 30 s each in CI) |
 
 ## Status

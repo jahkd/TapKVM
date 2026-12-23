@@ -273,4 +273,14 @@ grep -q 'release edit v1.3.0' <<<"$out" || fail "i) the way back is not named: $
 grep -q 'release edit' "$GH_LOG" && fail "i) it changed a published release"
 ok
 
+# j) deploy-client.sh takes the newest folder with client files, never a server release.
+mkdir -p "$T/j/dist/release" && cd "$T/j"
+eval "$(sed -n '/^newest_client_release() {/,/^}/p' "$REPO/scripts/deploy-client.sh")"
+[ -z "$(newest_client_release)" ] || fail "j) a client release out of nothing: $(newest_client_release)"
+mkdir -p dist/release/{1.3.0,server-1.9.0,server-1.9.0-snapshot.abc}
+[ "$(newest_client_release)" = dist/release/1.3.0 ] || fail "j) got $(newest_client_release), want the joint 1.3.0"
+mkdir -p dist/release/client-1.4.0 dist/release/client-1.10.0
+[ "$(newest_client_release)" = dist/release/client-1.10.0 ] || fail "j) got $(newest_client_release), want client-1.10.0"
+ok
+
 echo "release script tests: $n passed"

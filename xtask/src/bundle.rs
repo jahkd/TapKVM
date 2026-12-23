@@ -11,7 +11,7 @@
 //!     Make FILE (tapkvm-<version>-<target>.tapkvmpkg): the server binary PATH
 //!     and the installer with its scripts, service files, board and OS profiles
 //!     and docs, signed with the key. scripts/release.sh passes the binary from
-//!     dist/prod/bin/<platform>/ and a file in dist/release/<version>/ (D142):
+//!     dist/prod/bin/<platform>/ and a file in dist/release/<part>-<version>/ (D142):
 //!     there is no default, so nothing lands outside the dist/ layout.
 //!
 //! cargo xtask release-tree DIR
@@ -238,7 +238,8 @@ pub fn bundle_cli(args: &[String]) -> Result<(), String> {
     let target = arg(args, "--target").ok_or("--target TRIPLE is required (e.g. arm-unknown-linux-musleabihf)")?;
     let binary =
         arg(args, "--binary").map(PathBuf::from).ok_or("--binary PATH is required (e.g. dist/prod/bin/linux-armv6/tapkvm-server)")?;
-    let out = arg(args, "-o").map(PathBuf::from).ok_or("-o FILE is required (scripts/release.sh writes it to dist/release/<version>/)")?;
+    let out =
+        arg(args, "-o").map(PathBuf::from).ok_or("-o FILE is required (scripts/release.sh writes it to dist/release/<part>-<version>/)")?;
     // The server's version (scripts/lib/version.sh server); xtask has its own (D190).
     let version = arg(args, "--version").ok_or("--version X.Y.Z is required (scripts/lib/version.sh server)")?;
 

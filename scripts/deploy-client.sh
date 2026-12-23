@@ -16,7 +16,7 @@
 #   --autostart          Open the client window when the desktop starts.
 #   --fullscreen         With --autostart: open it full screen, playing.
 #   --release <dir>      Take the client from this release folder (default:
-#                        the newest in dist/release/, else the build in
+#                        the newest client in dist/release/, else the build in
 #                        dist/prod/bin/<platform>/tapkvm-client).
 #   --uninstall          Remove the client, its menu entry and its start at
 #                        login. The saved boxes and sign-ins stay
@@ -96,7 +96,12 @@ esac
 GLIBC=$(v "ldd --version 2>/dev/null | head -1 | grep -o '[0-9]*\.[0-9]*\$'" || true)
 
 WORK=$(mktemp -d); trap 'rm -rf "$WORK"' EXIT
-[ -n "$RELEASE" ] || RELEASE=$(find dist/release -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort -V | tail -1)
+# client-<version>, or a joint release up to 1.3.0; a server release has no client (D190).
+newest_client_release() {
+  find dist/release -mindepth 1 -maxdepth 1 -type d -printf '%f\n' 2>/dev/null \
+    | sed -nE 's/^(client-)?([0-9].*)$/\2 &/p' | sort -V | tail -1 | sed -nE 's,^[^ ]+ ,dist/release/,p'
+}
+[ -n "$RELEASE" ] || RELEASE=$(newest_client_release)
 sha_ok() { (cd "$RELEASE" && grep " $(basename "$1")\$" SHA256SUMS | sha256sum --quiet -c -) || die "$1 does not match $RELEASE/SHA256SUMS"; }
 DEB=$(find "${RELEASE:-/nonexistent}" -maxdepth 1 -name "tapkvm-client_*_$DEBARCH.deb" 2>/dev/null | head -1)
 PKG=$(find "${RELEASE:-/nonexistent}" -maxdepth 1 -name "tapkvm-client-*-linux-$REL.tar.gz" 2>/dev/null | head -1)
@@ -128,7 +133,7 @@ else
     cp "dist/prod/bin/linux-$REL/tapkvm-client" "$WORK/tapkvm-client"
     FROM="dist/prod/bin/linux-$REL"
   else
-    die "no client for $ARCH: build one first (scripts/build-all.sh pi-3, or scripts/release.sh build)"
+    die "no client for $ARCH: build one first (scripts/build-all.sh pi-3, or scripts/release.sh build client)"
   fi
   check_glibc "$WORK/tapkvm-client"
   say "client for $ARCH from $FROM"

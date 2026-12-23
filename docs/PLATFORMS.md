@@ -21,11 +21,9 @@ For Fedora and Enterprise Linux, the release also has the server as
 The server is released for Linux only (D143). Pi Zero W, Pi 1 and RISC-V
 boards get the server only: there is no client for them (D144).
 
-**Raspberry Pi 3B and up in one download:** the file
-`tapkvm-<v>-raspberry-pi-3b-and-up.tar.gz` has a short README. It also has
-these files for each system (64-bit and 32-bit): the server .deb, the update
-package, the client .deb and the client tarball. To build just that set:
-`scripts/build-all.sh pi-3` (add `--variant dev` for a development build).
+**Raspberry Pi 3B and up:** the server files are in the newest server release,
+and the client files are in the newest client release. To build both for this
+board: `scripts/build-all.sh pi-3` (add `--variant dev` for a development build).
 
 `scripts/deploy-pi.sh <user>@<address>` picks the right build for the device by itself.
 

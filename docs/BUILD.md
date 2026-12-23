@@ -125,7 +125,9 @@ Locally on a Linux PC, `scripts/build-all.sh` makes all of them except macOS. On
 
 ## Releases (D90)
 
-`scripts/release.sh bump X.Y.Z` makes the release commit and its tag. GitHub builds the published release from the tag (D160). On the PC, `scripts/release.sh build` makes the release folder `dist/release/<version>/`. It holds signed update packages, .deb and .rpm for every CPU type, notes, a manifest and signed checksums. Versioning rules, the signing key and the checks: [RELEASING.md](RELEASING.md).
+The server and the clients have separate releases (D190). `scripts/release.sh bump server|client X.Y.Z` makes the release commit of one part and its tag. GitHub builds the published release from the tag (D160). On the PC, `scripts/release.sh build server|client` makes the release folder `dist/release/<part>-<version>/`.
+
+A server release holds signed update packages and the .deb and .rpm of the server. A client release holds the client for each platform. Both have notes, a manifest and signed checksums. Versioning rules, the signing key and the checks: [RELEASING.md](RELEASING.md).
 
 ## Packages (.deb, .rpm, macOS app, Windows zip)
 

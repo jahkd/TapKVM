@@ -1060,7 +1060,7 @@ integrity*). *Access review (CSV)* lists every account and sign-in with its righ
 
 | Platform | Install | Update |
 |---|---|---|
-| Raspberry Pi (the box) | `docs/SETUP.md`: copy the project or the `tapkvm-<version>-raspberry-pi-3b-and-up.tar.gz` bundle, run `sudo scripts/setup-pi.sh` | Admin page (*System → Maintenance → Update TapKVM*, signed package or *From GitHub releases*), or `scripts/deploy-pi.sh` from a PC (below). A watchdog change asks for one reboot at the end |
+| Raspberry Pi (the box) | `docs/SETUP.md`: copy the project and run `sudo scripts/setup-pi.sh`, or install the .deb (next row) | Admin page (*System → Maintenance → Update TapKVM*, signed package or *From GitHub releases*), or `scripts/deploy-pi.sh` from a PC (below). A watchdog change asks for one reboot at the end |
 | Debian, Ubuntu, Raspberry Pi OS (.deb) | `sudo apt install ./tapkvm-server_<version>_<arch>.deb` (box) or `./tapkvm-client_<version>_<arch>.deb` (app) | Install the newer .deb the same way. The admin page can also update the box, but it asks you to accept the risk first (§3) |
 | Fedora, RHEL-like (.rpm) | `sudo dnf install ./tapkvm-server-<version>-1.<arch>.rpm` (box) or `./tapkvm-client-<version>-1.<arch>.rpm` (app) | Install the newer .rpm the same way. The admin page can also update the box, as for the .deb |
 | Windows (app) | Unzip `tapkvm-client-<version>-windows-<arch>.zip`, run `install.ps1` | The app installs new versions automatically (below). Or run the `install.ps1` of the newer zip |
@@ -1070,7 +1070,8 @@ integrity*). *Access review (CSV)* lists every account and sign-in with its righ
 | Docker (server, test pattern only) | `docker compose -f docker/compose.server.yml up -d` (docs/DOCKER.md) | Build the image again and run `up -d` again |
 
 Every update keeps the settings and the database. The notes of each release
-show all changes in behaviour (CHANGELOG.md, *Breaking changes*).
+show all changes in behaviour (*Breaking changes*). The box and the apps have
+separate releases, so their version numbers can be different.
 
 ### Update the box
 

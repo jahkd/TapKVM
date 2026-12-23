@@ -26,12 +26,11 @@ From 1.0.15 (D144), there is one client, and it has no command-line commands. Ad
   The compat package installs the same commands and keeps the settings. The two packages replace each other (with dnf, add `--allowerasing` to change from one to the other). Each package updates to its own kind. The compat client needs the sound library of the system (libasound). On very old systems, the graphics libraries can be too old for the window.
 - The armhf package is for ARMv7 and newer (Pi 2, 3, 4, 5 and Zero 2 W on 32-bit Raspberry Pi OS). It refuses to install on a Pi Zero W or Pi 1 (D134).
 - Without a package: `tapkvm-client-<v>-linux-<arch>.tar.gz` (`x86_64`, `aarch64`, `armv7`) holds the folder `tapkvm-client-<v>-linux-<arch>/` with the program `tapkvm-client`.
-- For a Raspberry Pi 3B and up, `tapkvm-<v>-raspberry-pi-3b-and-up.tar.gz` holds the client .deb and tarball for 64-bit and 32-bit next to the server.
 
 **From another computer, over SSH:** `scripts/deploy-client.sh <user>@<computer>` installs the client on a Raspberry Pi 3B and up with a desktop, or on any Linux PC. If the release has a .deb, the script installs it with apt. If not, it puts the program in `/usr/local/bin` with the same menu entry and launcher. Options:
 - `--kiosk [SERVER]`: a screen that only shows the box (see [Full screen at login](#full-screen-at-login-kiosk)). This option also turns off Wi-Fi power saving.
 - `--autostart`: open the window when the desktop starts. With `--fullscreen`, open it full screen and playing.
-- `--release <dir>`: take the client from this release folder. The default is the newest folder in `dist/release/`, or else the build in `dist/prod/bin/`.
+- `--release <dir>`: take the client from this release folder. The default is the newest client release in `dist/release/`, or else the build in `dist/prod/bin/`.
 - `--uninstall`: remove the client, its menu entry and its start at login. Saved servers stay.
 
 The script needs key-based SSH and sudo on that computer. It does not sign in to the box. After the script, add the box in the window. Its `--help` has the details.

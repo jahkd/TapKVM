@@ -107,7 +107,7 @@ You can always remove it safely. Older versions kept some folders in the project
 
 | What | Where | When |
 |---|---|---|
-| User-visible change | `CHANGELOG.md` → `[Unreleased]` | Every PR that changes behaviour |
+| User-visible change | `CHANGELOG-server.md` or `CHANGELOG-client.md` → `[Unreleased]` | Every PR that changes behaviour |
 | Design choice (with *all* options) | `docs/DECISIONS.md` (next D-number) | Whenever you choose between alternatives |
 | What you did, found, verified, left open | `docs/devlog/YYYY-MM-DD.md` | Every work session |
 | Current state, priorities, known issues | `docs/HANDOVER.md` | When any of those change |
@@ -118,13 +118,14 @@ You can always remove it safely. Older versions kept some folders in the project
 **Commits:** imperative subject (`server: retry EDID write on EBUSY`), with a body explaining *why*. Reference D-numbers when relevant.
 
 **Releases** (docs/RELEASING.md has the details):
-1. `scripts/release.sh bump X.Y.Z --no-tag`: sets the version, closes the
-   `CHANGELOG.md` section and commits "Release X.Y.Z".
-2. `scripts/release.sh build --snapshot` and `scripts/test-distros.sh`: the
+Each release is of one part, `server` or `client` (`PART` below).
+1. `scripts/release.sh bump PART X.Y.Z --no-tag`: sets the version, closes the
+   section in the changelog of the part and commits "Release PART X.Y.Z".
+2. `scripts/release.sh build PART --snapshot` and `scripts/test-distros.sh`: the
    packages, the upgrade from the previous release and the installer on every
    supported distribution.
 3. Push `main` and wait for code scanning. Then run
-   `scripts/release.sh tag` and push the tag. GitHub builds and signs a draft
+   `scripts/release.sh tag PART` and push the tag. GitHub builds and signs a draft
    release (D160). Check it on the devices, then publish it.
 
 ## 5. Coding agents
@@ -253,7 +254,7 @@ or decision numbers.
 
 The docs follow the same rule. `scripts/lib/check-docs.sh` (rule 7) refuses filler
 and em dashes in running text of every current Markdown file. History is not
-checked. In CHANGELOG.md, only [Unreleased] is checked. Rule 8 does the same for
+checked. In the changelogs, only [Unreleased] is checked. Rule 8 does the same for
 comments and string literals in the files of the server, the clients and the
 scripts. These are Rust, JavaScript, Kotlin, shell and HTML files.
 

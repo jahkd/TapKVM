@@ -2,7 +2,7 @@
 
 **Read this first when you take over.** Keep it current. A person who changes the state, priorities or known issues updates this file in the same commit.
 
-*Last updated: 2026-12-23 (D1–D189, server release 1.3.0, client release 1.3.0: each program finds the releases of its own part (D179). The admin page (D180) and the Android app (D183) fit more screens, and the desktop client has a new look (D182). GitHub builds production only (D181). The admin page opens over the internet from the apps (D185), and Remote Desktop and VNC are gone (D186). 1.3.0 is the last release with the server and the clients together.)*
+*Last updated: 2026-12-23 (D1–D190, server release 1.3.0, client release 1.3.0: each program finds the releases of its own part (D179). The admin page (D180) and the Android app (D183) fit more screens, and the desktop client has a new look (D182). GitHub builds production only (D181). The admin page opens over the internet from the apps (D185), and Remote Desktop and VNC are gone (D186). 1.3.0 is the last joint release: after it, each part has its own version, changelog, tag and release (D190).)*
 
 ## Now (state in one screen)
 
@@ -93,7 +93,7 @@ Before the reinstall, the 1.0.0 development build passed 21 feature checks on th
    - The update that installs by itself, on the Pi 3B screen and on the phone. Only a published release can show it, so the next client release is the first full test.
    - The USB connection between the Pi Zero W and the DVR. It ended at a daily restart on 2026-12-22, before the update of that day. The controller of the Pi waits, and the DVR does not answer. Examine the cable and the port of the DVR first.
    - The video restarts with "not-negotiated" (D189). Look in the log of the Pi Zero W to see if they stopped.
-   - The separate releases (D179): own versions, tags and changelogs for the server and for the clients. A small client release is the first one.
+   - The first separate release (D179, D190): a small client release. The scripts and CI are ready and tested, but no such release is published. After its publication, make sure that a phone, the Pi 3B screen and a desktop client find it, and that the box is offered nothing.
 1. **Watch the Wi-Fi drops of the Pi.** The Pi often disappears from the LAN for long periods. On 2026-12-11 its log showed that it was *not* frozen (it renewed DHCP and synced NTP the whole time). Thus the cause is possibly the router/access point (ARP, client isolation, band steering) or power through the USB hub. Self-repair (D61) and the SD-card system log are now on. After the next drop, examine `journalctl -b -1`.
 2. **Hand checks on the Pi:** mouse capture, the new admin page on phone and PC.
 3. **The DVR as the source:** which HDMI modes it sends, relative vs absolute mouse and its scale, the pattern-lock drag.
@@ -168,16 +168,16 @@ scripts/bootstrap.sh --yes      # new machine
 scripts/check.sh --e2e          # full gate incl. Docker end-to-end
 scripts/check.sh --distros --codeql   # every supported distribution in containers, code scanning (before a release)
 scripts/check.sh --coverage     # coverage report; CI's gate is in docs/TESTING.md
-scripts/release.sh bump X.Y.Z --no-tag   # a release: then build --snapshot, test-distros, tag, push the tag (docs/RELEASING.md)
+scripts/release.sh bump server|client X.Y.Z --no-tag   # a release of one part: then the checks, tag, push the tag (docs/RELEASING.md)
 scripts/deploy-pi.sh <user>@<host> -- --yes   # update a Pi (add --dev only for test devices)
 scripts/pi-smoke.sh <user>@<host>             # health + a real viewer session on the device
 ```
 
 ## Where the knowledge is
-- Why: `docs/DECISIONS.md` (D1–D189).
+- Why: `docs/DECISIONS.md` (D1–D190).
 - Who can do what: `docs/ACCESS.md` (generated, checked by a test).
 - Use: `docs/USER-GUIDE.md`. Setup: `docs/SETUP.md`. Boards: `docs/HARDWARE.md`.
-- What changed: `CHANGELOG.md`. History per session: `docs/devlog/`.
+- What changed: `CHANGELOG-server.md`, `CHANGELOG-client.md`, and `CHANGELOG.md` up to 1.3.0. History per session: `docs/devlog/`.
 - The pre-release audit and its options per finding: `docs/EXTERNAL-AUDIT.md` (outcomes in ROADMAP Stage C).
 - Agent map: `AGENTS.md`. Everything else: the docs table in README.
 

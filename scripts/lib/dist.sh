@@ -12,7 +12,7 @@
 #     PLATFORMS.md              which folder is for which device
 #     sbom.cdx.json             what every binary is made of
 #   dist/dev/                   the same for development builds (--variant dev)
-#   dist/release/<version>/     signed, publishable releases (scripts/release.sh)
+#   dist/release/<part>-<version>/  signed, publishable releases (scripts/release.sh)
 #
 # <platform> uses the release's names: linux-armv6 (Pi Zero W, Pi 1),
 # linux-armv7, linux-aarch64, linux-riscv64, linux-x86_64, windows-x64,

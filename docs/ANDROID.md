@@ -203,7 +203,7 @@ then apksigner.
   tree.
 - **Output:** `dist/prod/bin/android/tapkvm-android.apk` (the dev build:
   `dist/dev/...`), with `SHA256SUMS` and `VARIANT` (`features=samples` for the
-  dev build). Its version is the workspace's: versionName `1.2.3` becomes
+  dev build). Its version is in `android/Cargo.toml`, equal to the desktop client's: versionName `1.2.3` becomes
   versionCode `10203`.
 - **Signing:** with `TAPKVM_ANDROID_KEYSTORE`, `TAPKVM_ANDROID_KEYSTORE_PASS`
   and `TAPKVM_ANDROID_KEY_ALIAS`, the APK is signed with that release key.

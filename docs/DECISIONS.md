@@ -2974,3 +2974,22 @@ Tests: `tests/tunnel.rs`, `tests/admin_cli.rs`, `every_command_that_changes_the_
 | The picture mode changes when the video starts | a failure and a restart; **wait, then start again without a failure** | Three equal readings in 5 seconds at most. After that, 3 new starts at most | The source changes its mode after it reads the new EDID |
 
 Tests: `netd_lynis.rs`, `netd_hardening.rs`, `netd_compliance.rs`, `the_mode_that_stays_is_used`, `a_mode_change_at_the_start_is_no_failure`.
+
+## D190 — How the separate releases are made
+
+**Decided (2026-12-23). Selected by: user** (separate releases, D179) **and agent** (how). It replaces the one version and the one tag of D90.
+
+| Question | Options | Chosen | Why |
+|---|---|---|---|
+| Where a version is set | a file for each part; **the `Cargo.toml` of the program** | `scripts/lib/version.sh` reads it for all scripts | Cargo puts it in the program, so no second copy can be different |
+| The shared crates | a version for each; **1.3.0 for good** | No file name and no program shows it | A new number would have no reader |
+| The keyboard-bridge firmware | its own release; **with the server** | The version of the server | The server talks to it, and it has no release files |
+| Changelogs | one with two parts; **one for each part** | `CHANGELOG.md` ends with 1.3.0 | The notes of a release are one section of one file |
+| The download for the Raspberry Pi 3B and up (D130) | in both releases; **removed** | The same files are in the two releases | It held the server and the client together |
+| CI on a server tag | all jobs; **without the client jobs** | Windows, macOS, Android and the older systems do not run | A server release does not wait for a macOS runner |
+| CI on a client tag | without the server; **all jobs** | The server is built and tested too | The tests of the clients use it, and the client changes with shared code |
+| "Latest" | set it by hand; **never set, and checked** | `make_latest: false`, `--latest=false`, then `publish` reads it back | GitHub marks a new release "Latest" by itself. Programs from before 1.3.0 would then find a release with no file for them |
+| Pre-release marks | a "-" in the tag; **a "-" in the version** | A step in each release job, and the workflow test runs it | Each tag has a "-" now, and no program takes a pre-release |
+| Does an old program work with a new one | the protocol number only; **a test with the last release** | `scripts/test-compat.sh`, in each run of `scripts/check.sh` | The two sides now have different versions in normal use |
+
+Tests: `scripts/lib/test-version.sh`, `scripts/lib/test-release.sh` (c, d, g–j), `scripts/lib/test-ci.sh` (o, q, bb), `scripts/test-compat.sh`. The compatibility test fails if one side has another protocol number. All Rust tests also passed with server 1.3.1 and clients 1.4.0.
