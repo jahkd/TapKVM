@@ -6,7 +6,10 @@
 //! ```text
 //! tapkvm-test-client add HOST[:PORT] (--trust | --fingerprint FP) (--user U --password P | --pair CODE) [--device-name N]
 //! tapkvm-test-client record [--duration S] [--video F.h264] [--audio F.ogg] [--summary-json] [--quiet]
+//! tapkvm-test-client control
 //! ```
+//! `scripts/test-compat.sh` also builds this file with the client code of the
+//! last release, so it uses only what that code has.
 //! Settings: `TAPKVM_CLIENT_CONFIG` (as the client's). Built only with the
 //! `test-tools` feature.
 
@@ -75,6 +78,8 @@ enum Cmd {
         #[arg(long)]
         quiet: bool,
     },
+    /// Take control of the saved box, press A, move the pointer and release (scripts/test-compat.sh).
+    Control,
 }
 
 /// What a recording saw, for the end-to-end test.
@@ -139,6 +144,11 @@ async fn run(cmd: Cmd) -> anyhow::Result<()> {
             eprintln!("signed in to \"{}\" as {}", info.name, resp.user);
             Ok(())
         }
+        Cmd::Control => {
+            let cfg = ClientConfig::load()?;
+            let server = cfg.find(None).cloned().ok_or_else(|| anyhow::anyhow!("no box saved: add one first"))?;
+            control(server).await
+        }
         Cmd::Record { duration, video, audio, summary_json, quiet } => {
             let cfg = ClientConfig::load()?;
             let server = cfg.find(None).cloned().ok_or_else(|| anyhow::anyhow!("no box saved: add one first"))?;
@@ -152,6 +162,45 @@ async fn run(cmd: Cmd) -> anyhow::Result<()> {
             }
         }
     }
+}
+
+/// The next event that `want` accepts, within 15 s; an end of the stream is an error.
+async fn next_event(
+    rx: &mut mpsc::UnboundedReceiver<StreamEvent>,
+    what: &str,
+    want: impl Fn(&StreamEvent) -> bool,
+) -> anyhow::Result<StreamEvent> {
+    let wait = async {
+        while let Some(ev) = rx.recv().await {
+            match ev {
+                StreamEvent::Fatal(e) => anyhow::bail!("{what}: {e}"),
+                StreamEvent::Disconnected { reason, .. } => anyhow::bail!("{what}: disconnected: {reason}"),
+                ev if want(&ev) => return Ok(ev),
+                _ => {}
+            }
+        }
+        anyhow::bail!("{what}: the stream ended")
+    };
+    tokio::time::timeout(Duration::from_secs(15), wait).await.map_err(|_| anyhow::anyhow!("{what}: no answer in 15 s"))?
+}
+
+async fn control(server: ServerEntry) -> anyhow::Result<()> {
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let (out, out_rx) = mpsc::unbounded_channel();
+    let (stop, stop_rx) = watch::channel(false);
+    tokio::spawn(net::run_stream(server, tx, out_rx, stop_rx));
+    next_event(&mut rx, "video", |e| matches!(e, StreamEvent::Video { keyframe: true, .. })).await?;
+    out.send(Control::KvmTake)?;
+    next_event(&mut rx, "take control", |e| matches!(e, StreamEvent::Control(Control::KvmState { you: true, .. }))).await?;
+    for down in [true, false] {
+        out.send(Control::KvmKey { code: "KeyA".into(), down })?;
+    }
+    out.send(Control::KvmPointer { x: 0.25, y: 0.75, buttons: 0, wheel: 0 })?;
+    out.send(Control::KvmRelease)?;
+    next_event(&mut rx, "release control", |e| matches!(e, StreamEvent::Control(Control::KvmState { you: false, .. }))).await?;
+    let _ = stop.send(true);
+    eprintln!("took control, pressed a key, moved the pointer and released");
+    Ok(())
 }
 
 async fn watch_box(

@@ -180,6 +180,14 @@ These flags exist only in builds with the `dev-tools` feature. `scripts/dev-serv
 
 Unix socket paths must be shorter than 108 bytes, so keep `TAPKVM_RUNTIME_DIR` short.
 
+### This version with the last release (D190)
+
+The server and the clients have separate releases, so a box and its clients can have different versions. `scripts/test-compat.sh` tests this server with the client of the last release, and the server of the last release with this client. In each direction the client signs in and receives video and sound for 10 seconds. Then it takes control, presses a key, moves the pointer and releases control. Two files stand in for the USB keyboard and mouse, and the test reads the key from them.
+
+- The programs of the last release come from the source of its tag (`git fetch --tags`). They are built once, in `$TAPKVM_CACHE/compat/`.
+- `scripts/check.sh` runs this test, on your computer and in CI.
+- The Android app is not in this test. It uses the same protocol code (`crates/tapkvm-proto`), and its own tests use a stand-in box.
+
 ## 3. Docker end-to-end suite (the main integration test)
 
 ```bash
@@ -266,7 +274,7 @@ The list is `scripts/lib/distro-images.txt` (a test checks it against `distros/*
 
 **Which packages:** `scripts/check.sh --distros` runs `scripts/test-distros.sh --pkgs build`. This builds the x86-64 server and client of this commit (`scripts/build-all.sh linux-x86_64`, used again if already built from this clean commit). It packages the .deb and .rpm in a temporary folder and tests those. The installer step and the Arch step use the same build (D146).
 
-If you run the script by hand without `--pkgs`, it takes the newest `dist/release/<version>` folder. Before a version bump, that folder is the published release. Thus name the folder (`--pkgs dist/release/<version>-snapshot.<commit>`) or use `--pkgs build`.
+If you run the script by hand without `--pkgs`, it takes `dist/prod/packages`. To test a release folder, name it (`--pkgs dist/release/<part>-<version>-snapshot.<commit>`). The upgrade starts from the previous release of each part. The script finds these releases in `dist/release/`.
 
 `scripts/check.sh --distros` also runs two tests that are not steps of this script:
 - `scripts/test-arm-packages.sh` installs the ARM server and client packages under qemu: Debian 13 arm64 and armhf, Fedora 44 arm64, and Raspberry Pi OS as the installer sees it (D156).

@@ -226,6 +226,7 @@ st_css() {
   else echo "skipped (Tailwind CLI not installed: scripts/build-css.sh --fetch)"; fi
 }
 st_uninstall() { scripts/lib/test-uninstall.sh; echo "ok"; }
+st_compat() { scripts/test-compat.sh; }
 st_macos() { scripts/lib/check-macos.sh; }
 st_e2e() {
   # Its own compose project, so another check running at the same time (or a
@@ -257,7 +258,7 @@ else echo "note: no gitleaks, so the secret scan runs only on GitHub; scripts/fe
 [ "$CODEQL" = 1 ] && add codeql "code scanning: CodeQL for Rust, JavaScript, workflows (.codeql-accepted)"
 add shellcheck "shell scripts (shellcheck -x on every script under scripts/, .shellcheckrc)"
 add leftovers "no debugging leftovers (dbg!, todo!, unimplemented!) in Rust sources"
-add versions "one version everywhere (scripts/lib/check-versions.sh)"
+add versions "one version everywhere in each part (scripts/lib/check-versions.sh)"
 add docs "docs: links, named files and scripts exist, no old dist/ paths (scripts/lib/check-docs.sh)"
 add ste "the text people read follows ASD-STE100 writing rules (scripts/lib/check-ste.sh, D165)"
 add dist "dist/ holds only dist/prod, dist/dev and dist/release, every binaries folder its binaries (scripts/lib/dist.sh)"
@@ -281,6 +282,7 @@ if [ "$MODE" != quick ]; then
   add ste_check "the STE check itself (scripts/lib/test-ste.sh)"
   add load "the load helper with fake hardware (scripts/lib/test-load.sh)"
   add css "compiled CSS is up to date"
+  add compat "each part works with the last release of the other (scripts/test-compat.sh, D190)"
 fi
 # Seconds with the cross-build image at hand; without it only --e2e, which makes the image.
 if [ "$MODE" = e2e ] || { [ "$MODE" != quick ] && docker image inspect "$(sed -n 's/^IMAGE=//p' scripts/build-all.sh)" >/dev/null 2>&1; }; then
@@ -301,7 +303,7 @@ fi
 # another, as they compete for the same build folder, memory and disk) and light
 # lanes beside it for the one-thread checks. The lanes' threads add up to the
 # budget, about 90% of this machine; --jobs 1 runs everything in one lane.
-heavy() { case "$1" in rust|e2e|distros|client_floor|arm_pkgs|uninstall|deny|macos|codeql) return 0 ;; *) return 1 ;; esac; }
+heavy() { case "$1" in rust|compat|e2e|distros|client_floor|arm_pkgs|uninstall|deny|macos|codeql) return 0 ;; *) return 1 ;; esac; }
 HEAVY=(); LIGHT=()
 for s_ in "${STAGES[@]}"; do if heavy "$s_"; then HEAVY+=("$s_"); else LIGHT+=("$s_"); fi; done
 load_init
