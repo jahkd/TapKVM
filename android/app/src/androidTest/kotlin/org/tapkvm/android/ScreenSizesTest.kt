@@ -2,10 +2,12 @@ package org.tapkvm.android
 
 import android.graphics.Bitmap
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -14,15 +16,19 @@ import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.FontScale
 import androidx.compose.ui.test.ForcedSize
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.WindowInsets
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.then
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
+import androidx.core.graphics.Insets
+import androidx.core.view.WindowInsetsCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertTrue
@@ -59,12 +65,21 @@ class ScreenSizesTest {
     }
     private val m = AppModel(e, AtOnce, MapPrefs())
 
+    /** The forced bars put the content in a view of its own, thus in the last root. */
+    private fun screen() = rule.onAllNodes(isRoot()).onLast()
+
     private fun everywhere(what: String, also: (Device) -> List<String> = { emptyList() }, content: @Composable () -> Unit) {
         var d by mutableStateOf(DEVICES.first())
         rule.setContent {
             DeviceConfigurationOverride(
                 DeviceConfigurationOverride.ForcedSize(DpSize(d.w.dp, d.h.dp)) then DeviceConfigurationOverride.FontScale(d.font),
-            ) { TapKvmTheme(m.theme) { content() } }
+            ) {
+                // The view of the forced bars starts with the density of the real phone: give it the forced one.
+                val density = LocalDensity.current
+                DeviceConfigurationOverride(DeviceConfigurationOverride.WindowInsets(edges(d, density.density))) {
+                    CompositionLocalProvider(LocalDensity provides density) { TapKvmTheme(m.theme) { content() } }
+                }
+            }
         }
         val bad = mutableListOf<String>()
         for (next in DEVICES) {
@@ -76,9 +91,22 @@ class ScreenSizesTest {
         assertTrue(bad.joinToString("\n"), bad.isEmpty())
     }
 
+    /** The bars and the camera of `d`, not those of the phone that runs the test: held wide, the camera is at the side. */
+    private fun edges(d: Device, density: Float): WindowInsetsCompat {
+        fun px(dp: Int) = (dp * density).toInt()
+        val phone = minOf(d.w, d.h) < 600
+        val wide = d.w > d.h
+        val camera = if (!phone) Insets.NONE else if (wide) Insets.of(px(52), 0, 0, 0) else Insets.of(0, px(52), 0, 0)
+        return WindowInsetsCompat.Builder()
+            .setInsets(WindowInsetsCompat.Type.statusBars(), Insets.of(0, if (phone && !wide) px(52) else px(28), 0, 0))
+            .setInsets(WindowInsetsCompat.Type.navigationBars(), Insets.of(0, 0, 0, px(24)))
+            .setInsets(WindowInsetsCompat.Type.displayCutout(), camera)
+            .build()
+    }
+
     /** What a person can tap: cut off at an edge, too small, or under another button. */
     private fun faults(what: String, d: Device): List<String> {
-        val root = rule.onRoot().fetchSemanticsNode()
+        val root = screen().fetchSemanticsNode()
         val taps = rule.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.OnClick)).fetchSemanticsNodes()
         val density = root.size.width / d.w.toFloat()
         val out = mutableListOf<String>()
@@ -111,7 +139,7 @@ class ScreenSizesTest {
         // Gradle copies this folder to the build's outputs (connected_android_test_additional_output).
         val dir = InstrumentationRegistry.getArguments().getString("additionalTestOutputDir")?.let(::File) ?: return
         dir.mkdirs()
-        File(dir, "$name.png").outputStream().use { rule.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 90, it) }
+        File(dir, "$name.png").outputStream().use { screen().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 90, it) }
     }
 
     private fun watch(control: Boolean, note: String = "") {
@@ -131,12 +159,14 @@ class ScreenSizesTest {
     private fun listFaults(d: Device): List<String> {
         fun at(tag: String) = rule.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
         val first = at("menu-rack")
-        val density = rule.onRoot().fetchSemanticsNode().size.width / d.w.toFloat()
+        val density = screen().fetchSemanticsNode().size.width / d.w.toFloat()
         return buildList {
             val icons = rule.onAllNodesWithContentDescription("Internet access", useUnmergedTree = true).fetchSemanticsNodes()
             if (icons.size != 2 || icons.any { it.boundsInRoot.width < 12 * density }) add("list on ${d.name}: the internet icon has no room")
             if (first.overlaps(at("add-box"))) add("list on ${d.name}: 'Add box' covers the menu of the first box")
-            if (d.h < 480 && first.top > rule.onRoot().fetchSemanticsNode().size.height / 2f) add("list on ${d.name}: the first box is in the lower half")
+            val card = at("box-rack")
+            val height = screen().fetchSemanticsNode().size.height
+            if (d.h < 480 && (card.top > height / 2f || card.bottom >= height)) add("list on ${d.name}: the first box is not in view")
             if (d.w >= 600 && at("box-rack").top != at("box-a box with a long name in the server room").top) add("list on ${d.name}: one box in a row")
         }
     }
