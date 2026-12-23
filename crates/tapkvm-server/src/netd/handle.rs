@@ -364,8 +364,8 @@ impl Netd {
                 admin::respond(admin::ssh_keygen(&user, &comment, authorize, &key_type, &passphrase).await)
             }
             NetdRequest::SetSshSettings { password_auth, root_login } => {
-                if root_login.as_deref() == Some("prohibit-password")
-                    && let Err(e) = crate::netd_compliance::root_keys_only_allowed(password_auth).await
+                if let Some(to @ ("prohibit-password" | "no")) = root_login.as_deref()
+                    && let Err(e) = crate::netd_compliance::root_login_allowed(password_auth, to).await
                 {
                     return NetdResponse::err(e);
                 }
@@ -740,7 +740,10 @@ mod tests {
             machine("handle-root-keys", Script::new().on("sshd -T", Ok("permitrootlogin yes\npasswordauthentication yes\n")));
         put(&root, "/etc/passwd", &format!("root:x:0:0::{}:/bin/bash\n", root.display()));
         let n = Arc::new(Netd::new(Config::default()));
-        let r = with(fk, n.serve(NetdRequest::SetSshSettings { password_auth: None, root_login: Some("prohibit-password".into()) })).await;
-        assert!(r.error.unwrap_or_default().contains("SSH key"));
+        for to in ["prohibit-password", "no"] {
+            let r =
+                with(fk.clone(), n.clone().serve(NetdRequest::SetSshSettings { password_auth: None, root_login: Some(to.into()) })).await;
+            assert!(r.error.unwrap_or_default().contains("no other account can sign in"), "{to}");
+        }
     }
 }

@@ -2950,7 +2950,9 @@ Tests: `compliance.rs` (`the_admin_page_over_the_internet_needs_authenticators`)
 | The one-time sign-in link (D50) | development builds only; **each build** | `admin login-code`, root only, one use, 10 minutes, audited | Root on the box can already set a new password. The link changes no password |
 | Who did it | `cli(root)`; **with the person** | `cli(root, jk)`, from `SUDO_USER` | Evidence must name a person. A person with full root rights can change that value, so SSH keys and sudo rights are the real control |
 | Custom groups when a restore keeps the accounts | by number; **carry the groups too** | The groups of this box come with its accounts | A number can be another group in the backup |
-| The page over the internet after a restore | as in the backup; **closed, unless it was open** | `merge_after_restore` | An old backup must not open the box |
+| The page over the internet after a restore | as in the backup; **closed, unless it was open** | `after_restore`. It is also closed if the replaced database cannot be read | An old backup must not open the box |
+| The key of the authenticators when a restore keeps the accounts | from the backup; **of this box** | `secrets.key` is installed only with the accounts of the backup | The secrets of the accounts are encrypted with it |
+| Files that root saves while the server is stopped | of root; **of the owner of the folder** | A new file, never through a link | The server must read them, and the folder belongs to an account with fewer rights |
 
 A root terminal on the admin page can remove the lock file. To close that way too, turn the web terminal off or allow only accounts without sudo.
 
@@ -2967,7 +2969,7 @@ Tests: `tests/tunnel.rs`, `tests/admin_cli.rs`, `every_command_that_changes_the_
 | More kernel settings | none; all of KRNL-6000; **three** | `dev.tty.ldisc_autoload`, `kernel.sysrq`, `net.ipv4.conf.default.log_martians` | A strict `rp_filter` can stop the hotspot and a VPN. `modules_disabled` stops USB devices |
 | Left out | | Another SSH port, `MaxSessions` 2, password ageing, separate partitions, no USB storage, a malware scanner, file integrity tools, process accounting | Little protection on this kind of box, or they stop functions of TapKVM, or they are too slow for a small board |
 | *Fix* for sudo without a password | remove the rule; **the same rule with a password** | The old line stays as a comment | It can be the only rule of the account |
-| *Fix* for the password of root over SSH | always; **only with another way in** | A key of root, or an account that can sign in and use sudo | *Fix* must not lock the owner out |
+| *Fix* for the password of root over SSH, and *Root login: no* | always; **only with another way in** | A key of root (not for *no*), or an account that can sign in and use sudo for all commands | *Fix* must not lock the owner out |
 | The picture mode changes when the video starts | a failure and a restart; **wait, then start again without a failure** | Three equal readings in 5 seconds at most. After that, 3 new starts at most | The source changes its mode after it reads the new EDID |
 
 Tests: `netd_lynis.rs`, `netd_hardening.rs`, `netd_compliance.rs`, `the_mode_that_stays_is_used`, `a_mode_change_at_the_start_is_no_failure`.

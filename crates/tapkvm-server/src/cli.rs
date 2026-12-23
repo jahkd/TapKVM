@@ -818,6 +818,22 @@ fn to_ctl(c: AdminCmd) -> Ctl {
     }
 }
 
+/// Set the lock of the admin page over the internet, then do `then`.
+pub(crate) async fn with_page_lock<T>(
+    file: &std::path::Path,
+    on: bool,
+    then: impl Future<Output = anyhow::Result<T>>,
+) -> anyhow::Result<T> {
+    // First the file: the page is closed even when the server does not answer.
+    let was = file.exists();
+    crate::tunnel::set_page_lock(file, !on)?;
+    let r = then.await;
+    if on && was && r.is_err() {
+        crate::tunnel::set_page_lock(file, true)?;
+    }
+    r
+}
+
 pub async fn run(cfg: Config, args: AdminArgs) -> anyhow::Result<()> {
     let sock = args.socket.clone().unwrap_or_else(control::socket_path);
     if let AdminCmd::Config { cmd } = args.cmd {
@@ -840,13 +856,16 @@ pub async fn run(cfg: Config, args: AdminArgs) -> anyhow::Result<()> {
         _ => None,
     };
     let ctl = to_ctl(args.cmd);
-    if let Ctl::Page { on } = ctl {
+    if let Ctl::Page { .. } = ctl {
         anyhow::ensure!(crate::config::is_root(), "this is root's decision: run it with sudo");
-        // First the file: the page is closed even when the server does not answer.
-        let file = crate::config::config_path_or_default().with_file_name(crate::tunnel::LOCK);
-        crate::tunnel::set_page_lock(&file, !on)?;
     }
-    let (mut data, live) = exec(&cfg, &sock, args.offline, args.json, ctl.clone()).await?;
+    let work = exec(&cfg, &sock, args.offline, args.json, ctl.clone());
+    let (mut data, live) = if let Ctl::Page { on } = ctl {
+        let file = crate::config::config_path_or_default().with_file_name(crate::tunnel::LOCK);
+        with_page_lock(&file, on, work).await?
+    } else {
+        work.await?
+    };
     if let Some(yes) = fw_yes {
         if !yes {
             eprintln!(

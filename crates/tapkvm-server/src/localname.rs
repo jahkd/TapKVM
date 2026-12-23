@@ -65,6 +65,11 @@ pub fn name_with(host: &str, domain: Option<&str>) -> String {
     format!("{host}.{}", domain.unwrap_or("local"))
 }
 
+/// The port in an address of the admin page: empty for 443, else `:8443`.
+pub fn port_part(port: u16) -> String {
+    if port == 443 { String::new() } else { format!(":{port}") }
+}
+
 /// The name to show and link to for this box.
 pub fn fqdn(host: &str) -> String {
     name_with(host, router_domain().as_deref())

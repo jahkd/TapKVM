@@ -106,6 +106,26 @@ pub fn plan(known: Option<&BTreeSet<String>>, restored: &[(String, String)], bef
     m
 }
 
+/// At start after a restore: [`merge_after_restore`] with the replaced database. Without
+/// one that can be read, nobody knows whether the page was open: it is closed (D188).
+pub fn after_restore(db: &crate::db::Db, replaced: Option<&Path>) {
+    let merged = match replaced.map(|r| merge_after_restore(db, r)) {
+        Some(Ok(_)) => true,
+        Some(Err(e)) => {
+            tracing::error!("could not carry newer settings over after the restore: {e}");
+            false
+        }
+        None => false,
+    };
+    let page = crate::tunnel::KEY_ADMIN_PAGE;
+    if !merged && db.setting(page).ok().flatten().is_some_and(|v| v != "0") {
+        if let Err(e) = db.set_setting(page, "0") {
+            tracing::error!("could not close the admin page over the internet: {e}");
+        }
+        let _ = db.audit("system", "", "restore.merge", "The admin page over the internet stays off", "ok");
+    }
+}
+
 /// At start after a restore: carry newer settings over from `replaced`, and
 /// say what happened in the audit trail.
 pub fn merge_after_restore(db: &crate::db::Db, replaced: &Path) -> anyhow::Result<Merge> {
@@ -270,6 +290,20 @@ mod tests {
             assert_eq!(said, backup == "1" && after == "0");
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Nobody can tell whether the page was open before: it is closed.
+    #[test]
+    fn a_restore_without_the_old_database_closes_the_page() {
+        let key = crate::tunnel::KEY_ADMIN_PAGE;
+        let none = crate::testtmp::dir("restore-gone").join("no.db");
+        for replaced in [None, Some(none.as_path())] {
+            let db = crate::db::Db::open_in_memory().unwrap();
+            db.set_setting(key, "1").unwrap();
+            after_restore(&db, replaced);
+            assert_eq!(db.setting(key).unwrap().as_deref(), Some("0"), "{replaced:?}");
+            assert!(db.audit_list(0, None, "restore.merge").unwrap()[0].target.contains("stays off"));
+        }
     }
 
     /// The backup of another box: its group 100 is another group than this box's.

@@ -107,7 +107,7 @@ pub const HOST_KEYS: &[(&str, &str)] = &[
 
 /// Data-folder files a backup may hold, by name (BKP-7: installed into this
 /// device's `data_dir`, whatever path the backup came from).
-/// `secrets.key` (D135) goes with the database: its authenticator secrets are encrypted with it.
+/// `secrets.key` (D135) goes with the accounts: their authenticator secrets are encrypted with it.
 pub const DATA_FILES: &[&str] = &["tapkvm.db", "secrets.key", "cert.pem", "key.pem", "cert.self.pem", "key.self.pem", "edid.txt"];
 
 /// Where an archive entry is installed; `None` = not installed (manifest, or
@@ -121,7 +121,9 @@ pub fn target_of(entry: &str, data_dir: &Path, identity_backup: bool) -> Option<
     }
     for prefix in ["tapkvm-data/", "var/lib/tapkvm/"] {
         if let Some(f) = e.strip_prefix(prefix) {
-            return DATA_FILES.contains(&f).then(|| data_dir.join(f));
+            // The accounts of this device stay with the key that opens their authenticator secrets.
+            let ours = f == crate::secretbox::KEY_FILE && !identity_backup;
+            return (DATA_FILES.contains(&f) && !ours).then(|| data_dir.join(f));
         }
     }
     let plain = |p: &str| Some(Path::new("/").join(p));
@@ -978,6 +980,9 @@ mod tests {
         assert_eq!(target_of("var/lib/tapkvm/storage/x", d, false), None, "only the known data files");
         assert_eq!(target_of("etc/tapkvm/config.toml", d, false), Some(PathBuf::from("/etc/tapkvm/config.toml")));
         assert_eq!(target_of("etc/hostname", d, false), None, "identity keep: this device's name stays");
+        let key = "tapkvm-data/secrets.key";
+        assert_eq!(target_of(key, d, false), None, "the kept accounts need the key of this device for their authenticators");
+        assert_eq!(target_of(key, d, true), Some(PathBuf::from("/data/tapkvm/secrets.key")));
         assert_eq!(target_of("etc/hostname", d, true), Some(PathBuf::from("/etc/hostname")));
         assert_eq!(target_of("tapkvm-manifest/accounts.json", d, true), None, "replayed, not installed");
         assert!(target_of("etc/NetworkManager/system-connections/tapkvm-home.nmconnection", d, false).is_some());

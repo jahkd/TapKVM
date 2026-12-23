@@ -137,7 +137,7 @@ The code handles the conflicts between them:
     - The `[terminal]` table of `/etc/tapkvm/config.toml` stays as it is on this device (D113). A backup cannot turn the web terminal on or add root.
     - The update keys in `/etc/tapkvm/update-keys/` are never restored. Only the installer writes them.
     - The admin page over the internet stays closed after a restore, unless it was open before. The lock of root is never in a backup (D188).
-    - If you keep the accounts of this device, their permission groups stay too (D188).
+    - If you keep the accounts of this device, their permission groups and the key of their authenticators stay too (D188).
     - The SSH drop-in (`10-tapkvm.conf`) keeps only `PasswordAuthentication`, `KbdInteractiveAuthentication` and `PermitRootLogin` with their known values. The helper removes all other lines.
   - **Files the server gives the helper** (database snapshots, the event log for diagnostics) are opened once, without following a link. The helper refuses a file with more than one name (a hard link). It reads the open file, never the path again. Thus the server cannot change the path between the check and the read.
   - **Virtual media:** the helper opens the image inside the media folder without following a link, with the rights of the service account. It refuses a file with a second name and a file in a folder of the system. It gives the drive the open file (`/proc/self/fd/N`), not the name. The kernel keeps its own reference to that file.

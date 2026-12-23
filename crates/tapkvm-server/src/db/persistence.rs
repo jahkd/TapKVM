@@ -55,7 +55,7 @@ impl Db {
         for _ in 0..2 {
             {
                 use std::io::Write;
-                let mut f = std::fs::File::create(&tmp).with_context(|| format!("creating {}", tmp.display()))?;
+                let mut f = create(&tmp).with_context(|| format!("creating {}", tmp.display()))?;
                 f.write_all(&bytes)?;
                 f.sync_all()?;
             }
@@ -105,10 +105,33 @@ impl Db {
     }
 }
 
+/// Who gets a new file at `p` when the user `euid` makes it.
+#[cfg(unix)]
+fn owner_for(p: &Path, euid: u32) -> Option<(u32, u32)> {
+    use std::os::unix::fs::MetadataExt;
+    let m = std::fs::metadata(p.parent()?).ok()?;
+    (euid == 0).then(|| (m.uid(), m.gid()))
+}
+
+/// A new file at `p`, never through a link that waits there. Root makes it for the owner of
+/// the folder: a command on the box may save while the server is stopped (D188).
+fn create(p: &Path) -> Result<std::fs::File> {
+    match std::fs::remove_file(p) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+        _ => {}
+    }
+    let f = std::fs::File::create_new(p)?;
+    #[cfg(unix)]
+    if let Some((uid, gid)) = owner_for(p, crate::config::euid()) {
+        std::os::unix::fs::fchown(&f, Some(uid), Some(gid))?;
+    }
+    Ok(f)
+}
+
 /// Write `bytes` to `p` and fsync it.
 fn write_synced(p: &Path, bytes: &[u8]) -> Result<()> {
     use std::io::Write;
-    let mut f = std::fs::File::create(p).with_context(|| format!("creating {}", p.display()))?;
+    let mut f = create(p).with_context(|| format!("creating {}", p.display()))?;
     f.write_all(bytes)?;
     f.sync_all().with_context(|| format!("syncing {}", p.display()))?;
     Ok(())
@@ -135,4 +158,36 @@ fn crash_point(_n: u8) -> Result<()> {
         anyhow::bail!("simulated power cut at step {_n}");
     }
     Ok(())
+}
+
+#[cfg(all(test, unix))]
+mod owner_tests {
+    use super::*;
+
+    #[test]
+    fn root_gives_the_files_to_the_owner_of_the_folder() {
+        use std::os::unix::fs::MetadataExt;
+        let dir = crate::testtmp::dir("persist-owner");
+        std::fs::create_dir_all(&dir).unwrap();
+        let m = std::fs::metadata(&dir).unwrap();
+        assert_eq!(owner_for(&dir.join("tapkvm.db.tmp"), 0), Some((m.uid(), m.gid())));
+        assert_eq!(owner_for(&dir.join("tapkvm.db.tmp"), 1000), None, "only root can give a file away");
+    }
+
+    /// The folder belongs to the service account, and root saves there too.
+    #[test]
+    fn a_save_never_follows_a_link() {
+        let dir = crate::testtmp::dir("persist-link");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let other = dir.join("other");
+        std::fs::write(&other, "mine").unwrap();
+        let p = dir.join("tapkvm.db");
+        for f in [with_suffix(&p, ".tmp"), with_suffix(&sidecar(&p), ".tmp")] {
+            std::os::unix::fs::symlink(&other, f).unwrap();
+        }
+        Db::open(&p).unwrap().flush().unwrap();
+        assert_eq!(std::fs::read_to_string(&other).unwrap(), "mine");
+        assert!(p.is_file() && !std::fs::symlink_metadata(&p).unwrap().is_symlink());
+    }
 }

@@ -165,6 +165,24 @@ pub(crate) async fn sudo_allowed(name: &str) -> Option<bool> {
     parse_sudo_list(&out.stdout, &out.stderr)
 }
 
+/// Does this answer of `sudo -l -U` let the account run each command as root? A rule for
+/// some commands is no way to root.
+pub(crate) fn sudo_gives_root(stdout: &str) -> bool {
+    let Some((_, rules)) = stdout.split_once("may run the following commands") else { return false };
+    rules.lines().skip(1).any(|l| {
+        let Some((who, what)) = l.trim().strip_prefix('(').and_then(|l| l.split_once(')')) else { return false };
+        let who: Vec<&str> = who.split(':').next().unwrap_or("").split(',').map(str::trim).collect();
+        let root = who.iter().any(|w| ["ALL", "root"].contains(w)) && !who.contains(&"!root");
+        root && what.split(',').any(|c| c.trim().rsplit(": ").next() == Some("ALL"))
+    })
+}
+
+/// [`sudo_gives_root`] for `name`; `None` when sudo does not tell.
+async fn becomes_root(name: &str) -> Option<bool> {
+    let out = host::output("sudo", &["-n", "-l", "-U", name], None).await?;
+    parse_sudo_list(&out.stdout, &out.stderr).map(|some| some && sudo_gives_root(&out.stdout))
+}
+
 pub(crate) fn parse_sudo_list(stdout: &str, stderr: &str) -> Option<bool> {
     let all = format!("{stdout}\n{stderr}");
     if all.contains("is not allowed to run sudo") {
@@ -994,13 +1012,14 @@ pub fn lock_refusal(uid: u32, keys: usize, sudo: bool, nopasswd: bool) -> Option
     }
 }
 
-/// May root's password sign-in over SSH be turned off? Only when root has a
-/// key, or another account can sign in and become root with sudo.
+/// May root's sign-in over SSH change to `to`? For "prohibit-password", root has a key, or
+/// another account can sign in and become root with sudo. For "no", only the other account counts.
 /// `password_auth`: the value the same request sets, if any.
-pub async fn root_keys_only_allowed(password_auth: Option<bool>) -> anyhow::Result<()> {
+pub async fn root_login_allowed(password_auth: Option<bool>, to: &str) -> anyhow::Result<()> {
+    let off = to == "no";
     let eff = run("sshd", &["-T"], 10).await.unwrap_or_default();
     let get = |k: &str| eff.lines().find_map(|l| l.split_once(' ').filter(|(n, _)| *n == k).map(|(_, v)| v.trim()));
-    if get("permitrootlogin").is_some_and(|v| v != "yes") {
+    if get("permitrootlogin").is_some_and(|v| v == "no" || (!off && v != "yes")) {
         return Ok(()); // already off
     }
     let password_auth = password_auth.unwrap_or(get("passwordauthentication") == Some("yes"));
@@ -1011,7 +1030,7 @@ pub async fn root_keys_only_allowed(password_auth: Option<bool>) -> anyhow::Resu
     for u in passwd().iter().filter(|u| is_login_user(u)) {
         let key = crate::netd_admin::read_keys(u).is_ok_and(|k| !k.is_empty());
         if u.uid == 0 {
-            if key {
+            if key && !off {
                 return Ok(());
             }
             continue;
@@ -1019,12 +1038,16 @@ pub async fn root_keys_only_allowed(password_auth: Option<bool>) -> anyhow::Resu
         let password = with.iter().any(|(n, _)| *n == u.name);
         let signs_in = key || (password && password_auth);
         let sudo_works = password || nopasswd.contains(&u.name);
-        if signs_in && sudo_works && sudo_allowed(&u.name).await.unwrap_or_else(|| sudoers.contains(&u.name)) {
+        if signs_in && sudo_works && becomes_root(&u.name).await.unwrap_or_else(|| sudoers.contains(&u.name)) {
             return Ok(());
         }
     }
+    anyhow::ensure!(
+        !off,
+        "no other account can sign in and use sudo for all commands. Give an account an SSH key or a password, and sudo, first (System → Linux users & SSH)"
+    );
     anyhow::bail!(
-        "root has no SSH key, and no other account can sign in and use sudo. Add an SSH key for root first (System → Linux users & SSH)"
+        "root has no SSH key, and no other account can sign in and use sudo for all commands. Add an SSH key for root first (System → Linux users & SSH)"
     )
 }
 
@@ -1667,7 +1690,7 @@ mod fix_tests {
     async fn root_keeps_its_password_while_it_is_the_only_way_in() {
         let run = async |name: &str, sshd: &str, shadow: &str, root_key: bool, pi_key: bool, pi_sudo: bool| {
             let answer = if pi_sudo {
-                Ok("User pi may run the following commands on box:\n")
+                Ok("User pi may run the following commands on box:\n    (ALL : ALL) ALL\n")
             } else {
                 Err("User pi is not allowed to run sudo on box.")
             };
@@ -1686,7 +1709,7 @@ mod fix_tests {
                     put(&root, &format!("/home/{u}/.ssh/authorized_keys"), KEY);
                 }
             }
-            with(fk, root_keys_only_allowed(None)).await
+            with(fk, root_login_allowed(None, "prohibit-password")).await
         };
         let on = "permitrootlogin yes\npasswordauthentication yes\n";
         let keys = "permitrootlogin yes\npasswordauthentication no\n";
@@ -1766,5 +1789,53 @@ mod handled_kernel_tests {
             mark_handled(&mut full, |p| newest && p == NEWEST_KERNEL);
             assert_eq!(full["handled"].as_array().unwrap().len(), 2 - left);
         }
+    }
+}
+
+#[cfg(test)]
+mod way_in_tests {
+    use super::*;
+    use crate::netd_tools::host::script::{Script, machine, put};
+    use crate::netd_tools::host::with;
+
+    #[test]
+    fn only_a_rule_for_all_commands_as_root_gives_root() {
+        let list = |rules: &str| {
+            format!("Matching Defaults entries for pi on box:\n    env_reset\n\nUser pi may run the following commands on box:\n{rules}")
+        };
+        for yes in [
+            "    (ALL : ALL) ALL\n",
+            "    (ALL) NOPASSWD: ALL\n",
+            "    (root) SETENV: NOPASSWD: ALL\n",
+            "    (ALL) /bin/ls\n    (ALL) PASSWD: /bin/a, NOPASSWD: ALL\n",
+        ] {
+            assert!(sudo_gives_root(&list(yes)), "{yes}");
+        }
+        for no in ["    (ALL) /sbin/reboot\n", "    (www-data) ALL\n", "    (ALL) NOPASSWD: /opt/ALL\n", "    (ALL, !root) ALL\n", ""] {
+            assert!(!sudo_gives_root(&list(no)), "{no}");
+        }
+        assert!(!sudo_gives_root("(ALL) ALL"), "no list");
+    }
+
+    /// "no" also stops the key of root, so only another account counts.
+    #[tokio::test]
+    async fn root_login_off_needs_another_account_with_sudo() {
+        const KEY: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f k\n";
+        let run = async |name: &str, now: &str, rules: &str| {
+            let list = format!("User pi may run the following commands on box:\n{rules}");
+            let s = Script::new().on("sshd -T", Ok(now)).on("sudo -n -l -U pi", Ok(list.as_str()));
+            let (fk, _, root) = machine(name, s);
+            let home = |u: &str| root.join("home").join(u);
+            let pw = format!("root:x:0:0::{}:/bin/bash\npi:x:1000:1000::{}:/bin/bash\n", home("root").display(), home("pi").display());
+            put(&root, "/etc/passwd", &pw);
+            put(&root, "/etc/shadow", "root:$6$s$h:1::::::\npi:$6$s$h:1::::::\n");
+            std::fs::create_dir_all(home("pi")).unwrap();
+            put(&root, "/home/root/.ssh/authorized_keys", KEY);
+            with(fk, root_login_allowed(None, "no")).await
+        };
+        let keys = "permitrootlogin without-password\npasswordauthentication yes\n";
+        assert!(run("off-reboot", keys, "    (ALL) /sbin/reboot\n").await.is_err(), "the key of root does not help");
+        run("off-sudo", keys, "    (ALL : ALL) ALL\n").await.unwrap();
+        run("off-already", "permitrootlogin no\n", "").await.unwrap();
     }
 }

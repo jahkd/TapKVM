@@ -43,6 +43,9 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 - **Admin page: the GitHub update buttons are off while the box downloads.**
 - **Admin page: the same error shows once**, not one time for each part of the page.
 - **Restore: accounts that you keep also keep their own permission groups (D188).** Before, a custom group was found by its number. If the backup had another group with that number, the account got the rights of that group.
+- **Restore: authenticators of the accounts that you keep continue to work.** Before, a backup of another box also replaced the key that opens their secrets.
+- **SSH: *Root login: no* is refused if no other account can become root (D189).** Before, this could lock you out of the box.
+- **Commands on a stopped server: saved files stay with the service account.** Before, they belonged to root, and sometimes the server could not read them.
 - **Restore: a backup cannot open the admin page to the internet (D188).** It stays closed unless it was open before the restore.
 - **Video: a new picture mode at the start is not a failure (D189).** The box waits until the source keeps one mode. A change after that starts the video again immediately.
 - **Security checks: safer fixes (D189).** *Fix* for sudo without a password keeps the rule and adds the password. *Fix* for the root sign-in changes nothing if there is no other way in. A failed Lynis scan shows its reason.

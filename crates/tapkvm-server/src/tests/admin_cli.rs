@@ -431,3 +431,30 @@ async fn the_command_line_talks_to_the_running_server() {
     assert!(control::send(&Ctl::Status, &dir.join("nothing.sock")).await.unwrap().is_none(), "no server: None, not an error");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// The one-time link must open on a box that does not use port 443.
+#[tokio::test]
+async fn the_sign_in_link_has_the_port_of_the_box() {
+    let mut cfg = crate::config::Config::default();
+    cfg.server.https_port = 8443;
+    let (app, _rx) = crate::tests::test_app_with(cfg);
+    let r = crate::control::execute(&app.db, Some(&app), Ctl::LoginCode { name: "admin".into() }).await.unwrap();
+    assert!(r["url"].as_str().unwrap().contains(":8443/#login-code="), "{}", r["url"]);
+}
+
+/// `page-on` that did not reach the trail does not leave the page unlocked.
+#[tokio::test]
+async fn a_failed_page_on_keeps_the_lock() {
+    let dir = crate::testtmp::dir("page-on-fails");
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join(crate::tunnel::LOCK);
+    crate::tunnel::set_page_lock(&file, true).unwrap();
+    let fails = async { Err::<(), _>(anyhow::anyhow!("no answer")) };
+    assert!(crate::cli::with_page_lock(&file, true, fails).await.is_err());
+    assert!(file.exists(), "locked as before");
+    crate::cli::with_page_lock(&file, true, async { anyhow::Ok(()) }).await.unwrap();
+    assert!(!file.exists());
+    let fails = async { Err::<(), _>(anyhow::anyhow!("no answer")) };
+    assert!(crate::cli::with_page_lock(&file, false, fails).await.is_err());
+    assert!(file.exists(), "page-off locks also without the server");
+}

@@ -59,6 +59,8 @@ const STEADY_LIMIT: Duration = Duration::from_secs(5);
 const STEADY_READS: u32 = 3;
 /// Mode changes at the start of the video before they count as a failure.
 const RENEGOTIATIONS: u32 = 3;
+/// Video that runs this long ends that count.
+const PICTURE_STAYS: Duration = Duration::from_secs(5);
 
 /// The source's mode once it stays the same.
 async fn steady_mode<F>(mut read: impl FnMut() -> F) -> anyhow::Result<Option<v4l2::Timings>>
@@ -462,6 +464,9 @@ impl Sup {
                         None => {}
                         Some(t) => {
                             let gap = t.elapsed();
+                            if started.elapsed() > PICTURE_STAYS {
+                                self.renegotiated = 0;
+                            }
                             if gap > Duration::from_secs(3) {
                                 return Outcome::Failed(format!("video stalled: no frames for {:.1} s", gap.as_secs_f32()));
                             }
@@ -1375,5 +1380,21 @@ mod sup_tests {
             assert!(matches!(s.run_pipeline(from, l, i, &mut rx).await, Outcome::SourceChanged), "counted again after a picture");
         })
         .await;
+    }
+
+    /// Mode changes hours apart are not one fault: some seconds of video end the count,
+    /// also when the input was never lost between them.
+    #[tokio::test]
+    async fn good_video_ends_the_count_of_mode_changes() {
+        let script =
+            "i=0\nwhile [ $i -lt 70 ]; do cat \"$D/au.bin\"; sleep 0.1; i=$((i+1)); done\necho 'reason not-negotiated (-4)' >&2\nexit 1";
+        let (app, _tx, mut rx, _dir) = rig("renegotiate-later", script);
+        let mut s = sup(&app, Backend::HdmiRx, Encoder::X264);
+        let (l, i) = level(&app);
+        s.set_input(InputState::Locked);
+        s.renegotiated = RENEGOTIATIONS;
+        let r = s.run_pipeline(SourceMode { width: 1920, height: 1080, fps: 60 }, l, i, &mut rx).await;
+        assert!(matches!(r, Outcome::SourceChanged));
+        assert_eq!(s.renegotiated, 1);
     }
 }

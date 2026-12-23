@@ -778,7 +778,7 @@ async fn init(
         }
     };
     db.flush()?;
-    let port = if cfg.server.https_port == 443 { String::new() } else { format!(":{}", cfg.server.https_port) };
+    let port = localname::port_part(cfg.server.https_port);
     // The router's domain if it advertises one, else mDNS (.local): localname.rs.
     let name = localname::fqdn(&host);
     if let Some(pw) = &password {
@@ -902,11 +902,12 @@ async fn serve(cfg: Config, sim: Simulation, uplink_kbps: Option<u32>, dev_http_
         error!("the restore failed and everything was put back: {why}");
         let _ = db.audit("system", "", "backup.restore_failed", &why, "rolled back");
     }
+    if carried.is_none() && outcome.as_ref().is_some_and(|o| o.state == "applied") {
+        restore_sync::after_restore(&db, None);
+    }
     if let Some(carried) = carried {
         // D92: settings of features newer than the backup keep their values.
-        if let Err(e) = restore_sync::merge_after_restore(&db, &replaced) {
-            error!("could not carry newer settings over after the restore: {e}");
-        }
+        restore_sync::after_restore(&db, Some(&replaced));
         // D108 (audit BKP-3): identity "keep" puts this device's accounts back.
         // A restore without a result file came from an older helper: as before.
         let identity = outcome.as_ref().map(|o| o.identity.clone()).unwrap_or_else(|| "backup".into());

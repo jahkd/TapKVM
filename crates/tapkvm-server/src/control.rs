@@ -607,7 +607,7 @@ pub async fn execute(db: &Db, app: Option<&App>, c: Ctl) -> anyhow::Result<Value
                 "username": name,
                 "code": code,
                 "valid_secs": 600,
-                "url": format!("https://{host}/#login-code={code}"),
+                "url": format!("https://{host}{}/#login-code={code}", crate::localname::port_part(a.cfg.server.https_port)),
                 "note": "single use. It signs in elevated. The fragment after # is never sent to the server's logs",
             })
         }
