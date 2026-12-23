@@ -395,7 +395,9 @@ fn the_sound_and_help_menus_on_the_picture() {
     a.current.as_mut().unwrap().profile.audio = false;
     assert!(w.peek(&mut a, "Sound", &[]).has("Sound is off for this server (Server settings)"));
     w.menu(&mut a, "Help", &["Check for a newer version"]);
-    assert!(a.update_asked, "the answer of the check is shown");
+    // Under load the answer can be there already.
+    let shown = matches!(&a.dialog, Some(Dialog::Message { .. }));
+    assert!(a.update_asked || shown, "the answer of the check is shown");
 }
 
 #[test]
@@ -461,13 +463,18 @@ fn the_toolbar_and_status_bar() {
     assert!(matches!(a.screen, Screen::Servers));
 }
 
+/// A box that takes the connection and never answers: a probe or a sign-in stays busy
+/// for as long as the test looks. A closed port refuses at once, and under load the
+/// refusal can come before the test reads `a.busy`. Drop the listener to end the wait.
+fn silent_box() -> (std::net::TcpListener, String) {
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = l.local_addr().unwrap().to_string();
+    (l, address)
+}
+
 #[test]
 fn the_server_list_buttons() {
-    // A box that takes the connection and never answers: the probe stays busy
-    // for as long as the test looks. Port 9 refused at once, and under load the
-    // probe could finish before `a.busy` was read (6 of 30 runs).
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let silent = listener.local_addr().unwrap().to_string();
+    let (_box, silent) = silent_box();
     let mut a = listing();
     let mut w = Win::new();
     // "⋯" of the second server (not the default).
@@ -514,9 +521,11 @@ fn the_server_list_buttons() {
     a.error = Some("cannot reach server: refused".into());
     w.click(&mut a, "×");
     assert!(a.error.is_none());
+    let address = std::mem::replace(&mut a.cfg.servers[0].address, silent);
     w.click_nth(&mut a, "⋯", 0);
     w.click(&mut a, "Sign in again…");
     assert!(a.busy);
+    a.cfg.servers[0].address = address;
     a.busy = false;
     w.click_nth(&mut a, "Connect", 0);
     assert!(matches!(a.screen, Screen::Player));
@@ -546,8 +555,9 @@ fn the_certificate_and_sign_in_screens() {
     assert!(p.has("Self-signed certificate") && p.has("Server \"New box\" (v1.0.14) at 127.0.0.1:9") && p.has("CD:CD:CD"), "{}", p.all());
     w.click(&mut a, "Reject");
     assert!(matches!(a.screen, Screen::Servers));
-    a.screen = Screen::Trust { address: "127.0.0.1:9".into(), info: net::ServerInfo { version: String::new(), ..info() } };
-    assert!(w.frames(&mut a, 2).has("Server \"New box\" at 127.0.0.1:9"));
+    let (listener, silent) = silent_box();
+    a.screen = Screen::Trust { address: silent.clone(), info: net::ServerInfo { version: String::new(), ..info() } };
+    assert!(w.frames(&mut a, 2).has(&format!("Server \"New box\" at {silent}")));
     w.click(&mut a, "Accept");
     assert!(matches!(&a.screen, Screen::Login { fingerprint, .. } if *fingerprint == "cd".repeat(32)));
     let p = w.frames(&mut a, 2);
@@ -559,7 +569,8 @@ fn the_certificate_and_sign_in_screens() {
     w.click(&mut a, "Sign in");
     assert!(a.busy, "signing in");
     w.frames(&mut a, 2); // the spinner
-    // Nothing listens there. The answer adds a line above the buttons: wait for it, so
+    drop(listener);
+    // The box is gone. The answer adds a line above the buttons: wait for it, so
     // that "Back" does not move between the frame that finds it and the click.
     let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
     while a.error.is_none() && std::time::Instant::now() < until {
@@ -1264,6 +1275,8 @@ fn typed_secrets_go_on_back_reject_and_a_new_probe() {
     w.click(&mut a, "Reject");
     assert!(gone(&a), "Reject on the certificate warning");
     type_secrets(&mut a);
+    let (_box, silent) = silent_box();
+    a.cfg.servers[0].address = silent;
     w.click_nth(&mut a, "⋯", 0);
     w.click(&mut a, "Sign in again…");
     assert!(a.busy);
@@ -1453,7 +1466,8 @@ fn enter_signs_in() {
     for (label, pairing) in [("Password", false), ("Authenticator code", false), ("Pairing code", true)] {
         let mut a = listing();
         let mut w = Win::new();
-        a.screen = Screen::Login { address: "127.0.0.1:9".into(), info: info(), fingerprint: "cd".repeat(32) };
+        let (_box, silent) = silent_box();
+        a.screen = Screen::Login { address: silent, info: info(), fingerprint: "cd".repeat(32) };
         a.use_pairing = pairing;
         let p = w.frames(&mut a, 2);
         let at = p.texts.iter().find(|(t, _)| t == label).map(|(_, r)| r.center()).unwrap();
