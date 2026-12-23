@@ -14,8 +14,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 [ $# -eq 1 ] || { echo "usage: scripts/macos-release-files.sh OUTDIR" >&2; exit 2; }
 out=$1
-v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-[ -n "$v" ] || { echo "error: no version in Cargo.toml" >&2; exit 1; }
+v=$(scripts/lib/version.sh client)
 mkdir -p "$out"
 found=0
 for d in dist/prod/bin/macos-*/; do

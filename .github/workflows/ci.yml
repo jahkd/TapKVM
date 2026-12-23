@@ -29,9 +29,11 @@
 #               lines (D142): HTML report as an artifact, the per-file table in the run's summary
 # Every job has a time limit; a newer push to the same branch or pull request cancels
 # the older run (never a tag's).
-# Artifacts are attached to the run. A tag push (v<version>, made by scripts/release.sh bump)
-# also builds the signed, versioned release folder (scripts/release.sh build, D90) and
-# puts it on a draft release at GitHub (D160). The signing key comes from the TAPKVM_RELEASE_KEY_B64
+# Artifacts are attached to the run. The server and the clients have their own releases
+# (D179, D190): a tag server-v<version> or client-v<version>, made by scripts/release.sh
+# bump, also builds the signed, versioned release folder of that part (scripts/release.sh
+# build, D90) and puts it on a draft release at GitHub (D160). The jobs that make or test
+# only client files do not run on a server tag. The signing key comes from the TAPKVM_RELEASE_KEY_B64
 # secret (base64 of ~/.config/tapkvm/release-key.pk8); docs/RELEASING.md.
 name: ci
 
@@ -40,7 +42,7 @@ name: ci
 # the tag of a release builds the same commit. By hand: gh workflow run ci.
 on:
   push:
-    tags: ["v*"]
+    tags: ["server-v*", "client-v*"]
   pull_request:
   workflow_dispatch:
 
@@ -150,6 +152,7 @@ jobs:
   # ARM ones under qemu.
   client-floor:
     needs: [cross]
+    if: "!startsWith(github.ref, 'refs/tags/server-v')"
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -197,26 +200,31 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           git fetch --tags --force
-          # The newest published release older than this build (D152): on a release
-          # tag the one before it. A tag with no release (1.1.3) does not count.
-          v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-          prev=$(gh release list --exclude-drafts --limit 100 --json tagName --jq '.[].tagName' | scripts/lib/prev-release.sh "$v")
-          prev=${prev:+v$prev}
-          # The client upgrade (D144) starts from what the clients in use are: the
-          # previous release's viewer packages and tarball (and its headless client).
-          if [ -n "$prev" ] && gh release download "$prev" -D prev -p 'tapkvm-server_*_amd64.deb' -p 'tapkvm-client_*_amd64.deb' \
-               -p 'tapkvm-server-*.x86_64.rpm' -p 'tapkvm-client-*.x86_64.rpm' \
-               -p 'tapkvm-viewer_*_amd64.deb' -p 'tapkvm-viewer-*.x86_64.rpm' -p 'tapkvm-viewer-*-linux-x86_64.tar.gz'; then
-            echo "PREV_ARGS=--prev prev" >> "$GITHUB_ENV"; echo "upgrade test from $prev"
-          else
-            echo "::notice::no release older than $v with packages: upgrade test skipped"
-          fi
+          # For each part, its newest published release older than this build (D152, D190):
+          # on a release tag the one before it. A tag with no release does not count.
+          releases=$(gh release list --exclude-drafts --limit 100 --json tagName --jq '.[].tagName')
+          for p in server client; do
+            v=$(scripts/lib/version.sh "$p")
+            prev=$(scripts/lib/prev-release.sh "$p" "$v" <<<"$releases")
+            # The client upgrade (D144) starts from what the clients in use are: the
+            # previous release's client (or viewer) packages and tarball.
+            if [ "$p" = server ]; then pats=(-p 'tapkvm-server_*_amd64.deb' -p 'tapkvm-server-*.x86_64.rpm')
+            else pats=(-p 'tapkvm-client_*_amd64.deb' -p 'tapkvm-client-*.x86_64.rpm'
+                 -p 'tapkvm-viewer_*_amd64.deb' -p 'tapkvm-viewer-*.x86_64.rpm' -p 'tapkvm-viewer-*-linux-x86_64.tar.gz'); fi
+            if [ -n "$prev" ] && gh release download "$prev" -D prev "${pats[@]}"; then
+              echo "PREV_ARGS=--prev prev" >> "$GITHUB_ENV"; echo "$p: upgrade test from $prev"
+            else
+              echo "::notice::no $p release older than $v with packages: its upgrade test is skipped"
+            fi
+          done
       - run: rustup show   # cargo xtask unpacks the update package for Arch
       - name: ${{ matrix.image }}
         run: |
           mkdir -p "$RUNNER_TEMP/cache" && tar -xf musl-tests.tar -C "$RUNNER_TEMP/cache"
           chmod +x dist/*/bin/*/tapkvm-* 2>/dev/null || true   # artifacts lose the executable bit
-          pkgs=dist/prod/packages; for d in dist/release/*/; do [ -d "$d" ] && pkgs="$d"; done
+          # On a release tag, that part's released files replace the ones of the build.
+          pkgs=dist/prod/packages
+          for d in dist/release/*/; do [ ! -d "$d" ] || cp "$d"*.{deb,rpm,tar.gz,tapkvmpkg} "$pkgs/" 2>/dev/null || true; done
           TAPKVM_CACHE="$RUNNER_TEMP/cache" TAPKVM_PREBUILT_TESTS=1 scripts/test-distros.sh --pkgs "$pkgs" ${PREV_ARGS:-} "${{ matrix.image }}"
 
   # D139: no tool or assistant attribution in any file, commit or tag (full history).
@@ -307,7 +315,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     steps:
-      - name: Check out (SHA-256)   # tags: release.sh checks HEAD is v<version>
+      - name: Check out (SHA-256)   # tags: release.sh checks HEAD is <part>-v<version>
         shell: bash
         run: |
           # GitHub's checkout action makes a SHA-1 repository and cannot fetch these commits.
@@ -336,24 +344,21 @@ jobs:
       - run: ls dist/prod/packages/tapkvm-client-compat_*_amd64.deb dist/prod/packages/tapkvm-client-compat_*_arm64.deb dist/prod/packages/tapkvm-client-compat_*_armhf.deb dist/prod/packages/tapkvm-client-compat-*.rpm   # D153
       - run: scripts/package.sh verify-deb amd64   # also installs and purges the client package
       - run: scripts/package.sh verify-rpm amd64
-      - name: Signed release folder (tags only, D90)
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Signed release folder of the tag's part (tags only, D90)
+        if: startsWith(github.ref, 'refs/tags/server-v') || startsWith(github.ref, 'refs/tags/client-v')
         env:
           TAPKVM_RELEASE_KEY_B64: ${{ secrets.TAPKVM_RELEASE_KEY_B64 }}
         run: |
           test -n "$TAPKVM_RELEASE_KEY_B64" || { echo "secret TAPKVM_RELEASE_KEY_B64 is not set"; exit 1; }
           umask 077
           echo "$TAPKVM_RELEASE_KEY_B64" | base64 -d > "$RUNNER_TEMP/release-key.pk8"
-          TAPKVM_RELEASE_KEY="$RUNNER_TEMP/release-key.pk8" scripts/release.sh build --skip-build
+          TAPKVM_RELEASE_KEY="$RUNNER_TEMP/release-key.pk8" scripts/release.sh build "${GITHUB_REF_NAME%%-v*}" --skip-build
           rm -f "$RUNNER_TEMP/release-key.pk8"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: linux-and-pi, path: dist/ }
 
-  # The development builds (D142): 5 Linux servers, the 2 Windows clients,
-  # 3 Linux clients, and their packages. Their own
-  # job, beside the production build, so each fits in its time limit on a
-  # hosted runner.
   desktop:
+    if: "!startsWith(github.ref, 'refs/tags/server-v')"
     strategy:
       fail-fast: false
       matrix:
@@ -405,6 +410,7 @@ jobs:
   # SDK parts and NDK, the Rust targets and cargo-ndk (a licence not yet accepted
   # stops it at the prompt, so the job fails instead of accepting it).
   android:
+    if: "!startsWith(github.ref, 'refs/tags/server-v')"
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -432,7 +438,7 @@ jobs:
       # owner and given to CI as two secrets (docs/RELEASING.md). Without them a tag
       # fails here: a test-signed app is never published. Other builds use a test key.
       - name: The Android release key (tags only)
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: startsWith(github.ref, 'refs/tags/client-v')
         env:
           KS_B64: ${{ secrets.TAPKVM_ANDROID_KEYSTORE_B64 }}
           KS_PASS: ${{ secrets.TAPKVM_ANDROID_KEYSTORE_PASS }}
@@ -445,7 +451,7 @@ jobs:
           echo "TAPKVM_ANDROID_KEYSTORE=$RUNNER_TEMP/android-release.keystore" >> "$GITHUB_ENV"
       - run: scripts/build-android.sh
         env:
-          TAPKVM_ANDROID_KEYSTORE_PASS: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.TAPKVM_ANDROID_KEYSTORE_PASS || '' }}
+          TAPKVM_ANDROID_KEYSTORE_PASS: ${{ startsWith(github.ref, 'refs/tags/client-v') && secrets.TAPKVM_ANDROID_KEYSTORE_PASS || '' }}
       - name: The APK's app id and name
         run: |
           bt=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
@@ -457,10 +463,10 @@ jobs:
           check dist/prod org.tapkvm.android TapKVM
           grep -qx 'features=' dist/prod/bin/android/VARIANT || { echo "::error::the app was built with features"; exit 1; }
       - name: The release's APK (tags only)
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: startsWith(github.ref, 'refs/tags/client-v')
         run: |
           rm -f "$RUNNER_TEMP/android-release.keystore"
-          v="${GITHUB_REF_NAME#v}"
+          v="${GITHUB_REF_NAME#client-v}"
           grep -qx 'signed=release' dist/prod/bin/android/VARIANT || { echo "::error::the APK is not signed with the release key"; exit 1; }
           grep -qx "version=$v" dist/prod/bin/android/VARIANT || { echo "::error::the APK is not version $v"; exit 1; }
           cp dist/prod/bin/android/tapkvm-android.apk "dist/prod/bin/android/tapkvm-android-$v.apk"
@@ -481,7 +487,7 @@ jobs:
   # macOS files are built on a Mac (1.0.15: no macOS runner was given). Delete
   # the variable afterwards (docs/RELEASING.md).
   macos-arm64:
-    if: vars.MACOS_BUILT_LOCALLY != '1'
+    if: "vars.MACOS_BUILT_LOCALLY != '1' && !startsWith(github.ref, 'refs/tags/server-v')"
     # macOS 27 on Apple Silicon (GitHub's label for it is xcode-27). D152: macOS 15's
     # diskutil takes no --volumeName for 'image create from'.
     runs-on: xcode-27
@@ -513,7 +519,7 @@ jobs:
   # GitHub gave it no runner (1.1.4 and 1.1.5), or it failed (D168).
   macos-arm64-fallback:
     needs: macos-arm64
-    if: "!cancelled() && vars.MACOS_BUILT_LOCALLY != '1' && needs.macos-arm64.result != 'success'"
+    if: "!cancelled() && vars.MACOS_BUILT_LOCALLY != '1' && needs.macos-arm64.result != 'success' && !startsWith(github.ref, 'refs/tags/server-v')"
     runs-on: macos-26
     timeout-minutes: 90
     steps: *macos-steps
@@ -522,7 +528,7 @@ jobs:
   # MACOS_BUILT_LOCALLY=1, nothing (the files are added from a Mac).
   macos:
     needs: [macos-arm64, macos-arm64-fallback]
-    if: always()
+    if: always() && !startsWith(github.ref, 'refs/tags/server-v')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -591,15 +597,70 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: coverage, path: ~/.cache/tapkvm/logs/coverage/ }
 
-  # A tag publishes the release when every job it needs succeeded. always() is
+  # A tag makes the draft release of its part when every job it needs succeeded. always() is
   # needed because, with MACOS_BUILT_LOCALLY=1, 'macos-arm64' (behind 'macos') is
   # skipped, and GitHub skips a job whose ancestor was skipped unless its
   # condition starts with a status function (1.0.15's release job was skipped
   # that way). The failure, cancelled, skipped and abandoned checks keep a real
   # failure (or a job skipped because one before it failed) from publishing
   # anything. abandoned: GitHub gave a job no runner (D151).
-  release:
-    if: always() && !cancelled() && startsWith(github.ref, 'refs/tags/v') && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && !contains(needs.*.result, 'skipped') && !contains(needs.*.result, 'abandoned')
+  release-server:
+    if: always() && !cancelled() && startsWith(github.ref, 'refs/tags/server-v') && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && !contains(needs.*.result, 'skipped') && !contains(needs.*.result, 'abandoned')
+    needs: [test, distros, attribution, coverage, e2e, supply-chain, fuzz, cross]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    # contents: the release; id-token + attestations: build provenance (Sigstore).
+    permissions: { contents: write, id-token: write, attestations: write }
+    steps:
+      - name: Check out (SHA-256)
+        shell: bash
+        run: |
+          # GitHub's checkout action makes a SHA-1 repository and cannot fetch these commits.
+          mkdir -p src && cd src
+          git init -q --object-format=sha256 .
+          git config core.autocrlf false
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          git fetch -q --no-tags --depth=1 origin "$GITHUB_SHA" || git fetch -q --no-tags --depth=1 origin "$GITHUB_REF"
+          git checkout -q --detach "$GITHUB_SHA" 2>/dev/null || git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA" || { echo "checked out $(git rev-parse HEAD), not $GITHUB_SHA"; exit 1; }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      # The signed release folder (update packages, .deb, .rpm, notes, RELEASE.json, SHA256SUMS + .sig).
+      - run: cp linux-and-pi/release/*/* .
+      - name: Build provenance for every published file (SLSA, verify with `gh attestation verify`)
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            *.tapkvmpkg
+            *.deb
+            *.rpm
+      - name: Is it a pre-release?
+        id: tag
+        run: |
+          # D134: a version like 1.4.0-rc.1 is a pre-release, which no program updates to.
+          # The tag itself always has a "-", so only the version after "-v" counts.
+          case "${GITHUB_REF_NAME#*-v}" in *-*) p=true ;; *) p=false ;; esac
+          echo "prerelease=$p" >> "$GITHUB_OUTPUT"
+      - uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
+        with:
+          # D160: a draft. Its files are installed on the devices and checked, then
+          # the owner's step publishes it (docs/RELEASING.md); devices never see drafts.
+          draft: true
+          body_path: RELEASE-NOTES.md
+          prerelease: ${{ steps.tag.outputs.prerelease }}
+          # "Latest" stays v1.3.0: programs from before it look only there (D179).
+          make_latest: "false"
+          files: |
+            *.tapkvmpkg
+            *.deb
+            *.rpm
+            PLATFORMS.md
+            *sbom.cdx.json
+            RELEASE.json
+            SHA256SUMS
+            SHA256SUMS.sig
+
+  release-client:
+    if: always() && !cancelled() && startsWith(github.ref, 'refs/tags/client-v') && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && !contains(needs.*.result, 'skipped') && !contains(needs.*.result, 'abandoned')
     needs: [test, distros, client-floor, attribution, coverage, e2e, supply-chain, fuzz, cross, desktop, android, macos]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -621,7 +682,7 @@ jobs:
       - env:
           MACOS_BUILT_LOCALLY: ${{ vars.MACOS_BUILT_LOCALLY }}
         run: |
-          # The signed release folder (update packages, .deb, .rpm, notes, RELEASE.json,
+          # The signed release folder (.deb, .rpm, tarballs, notes, RELEASE.json,
           # SHA256SUMS + .sig) as assets, plus the desktop apps.
           cp linux-and-pi/release/*/* .
           # -n: the release folder's own files (signed) win over same-named ones built natively.
@@ -629,13 +690,13 @@ jobs:
           shopt -s nullglob
           mac=(*.dmg)
           # One macOS disk image, Apple Silicon (D147).
-          if [ "$MACOS_BUILT_LOCALLY" != 1 ] && [ "${mac[*]}" != "TapKVM-${GITHUB_REF_NAME#v}-macos-apple-silicon.dmg" ]; then
+          if [ "$MACOS_BUILT_LOCALLY" != 1 ] && [ "${mac[*]}" != "TapKVM-${GITHUB_REF_NAME#client-v}-macos-apple-silicon.dmg" ]; then
             echo "expected the Apple Silicon disk image only, found: ${mac[*]}"; exit 1
           fi
           # The Android app, signed with the release key (D160; the android job checked it).
           cp android/tapkvm-android-*.apk .
           apk=(tapkvm-android-*.apk)
-          want="tapkvm-android-${GITHUB_REF_NAME#v}.apk"
+          want="tapkvm-android-${GITHUB_REF_NAME#client-v}.apk"
           [ "${apk[*]}" = "$want" ] || { echo "expected $want, found: ${apk[*]}"; exit 1; }
           # With MACOS_BUILT_LOCALLY=1 the macOS files are added later, and this list
           # signed again with them (docs/RELEASING.md).
@@ -654,28 +715,32 @@ jobs:
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
-            *.tapkvmpkg
             *.deb
             *.rpm
             *.tar.gz
             *.zip
             *.dmg
             *.apk
+      - name: Is it a pre-release?
+        id: tag
+        run: |
+          # D134: a version like 1.4.0-rc.1 is a pre-release, which no program updates to.
+          # The tag itself always has a "-", so only the version after "-v" counts.
+          case "${GITHUB_REF_NAME#*-v}" in *-*) p=true ;; *) p=false ;; esac
+          echo "prerelease=$p" >> "$GITHUB_OUTPUT"
       - uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
           # D160: a draft. Its files are installed on the devices and checked, then
           # the owner's step publishes it (docs/RELEASING.md); devices never see drafts.
           draft: true
           body_path: RELEASE-NOTES.md
-          # D134: a tag like v1.1.0-rc.1 is a pre-release, which GitHub's
-          # "latest release" (what devices update from) never returns.
-          prerelease: ${{ contains(github.ref_name, '-') }}
+          prerelease: ${{ steps.tag.outputs.prerelease }}
+          # "Latest" stays v1.3.0: programs from before it look only there (D179).
+          make_latest: "false"
           files: |
-            *.tapkvmpkg
             *.deb
             *.rpm
             tapkvm-client-*.tar.gz
-            tapkvm-*-raspberry-pi-3b-and-up.tar.gz
             PLATFORMS.md
             *.zip
             *.dmg

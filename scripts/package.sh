@@ -16,7 +16,8 @@
 #   --variant V     prod (default) or dev (D104): reads dist/<variant>/bin/, writes
 #                   dist/<variant>/packages/; dev names the server package tapkvm-server-dev
 #                   (conflicts with tapkvm-server, so the two can't be installed together)
-#   --version V     package version (default: workspace version from Cargo.toml)
+#   --part P        server or client: deb and rpm make only that part's packages (default: both)
+#                   Each part's version is its own (scripts/lib/version.sh, D190)
 #   --out DIR       output directory (default: dist/<variant>/packages; scripts/lib/dist.sh)
 # Environment:
 #   DEB_MAINTAINER     Maintainer field (default: PROJECT_MAINTAINER in packaging/project.env)
@@ -43,18 +44,18 @@ DEB_IMAGE=debian:bookworm-slim   # only when the host has no dpkg-deb (or TAPKVM
 RPM_IMAGE=rockylinux:9           # the rpm install test (supported to 2032)
 RPM_BUILDER=tapkvm-rpm:el9           # docker/rpm.Dockerfile (Rocky Linux 9 + rpm-build), built on first use
 
-usage() { sed -n '2,33p' "$0"; exit "${1:-0}"; }
+usage() { sed -n '2,34p' "$0"; exit "${1:-0}"; }
 die() { printf '\033[31merror:\033[0m %s\n' "$*" >&2; exit 1; }
 say() { printf '\033[1;36m==> %s\033[0m\n' "$*"; }
 
 CMD="${1:-}"; [ -n "$CMD" ] || usage 2; shift
-VERSION=$(sed -n '/^\[workspace.package\]/,/^\[/ s/^version = "\(.*\)"/\1/p' Cargo.toml)
+PART=""
 OUT=""
 VARIANT=prod
 BINARY=""; EXE=""; WINARCH=x64; ARCHES=()
 while [ $# -gt 0 ]; do
   case "$1" in
-    --version) VERSION="$2"; shift 2 ;;
+    --part) PART="$2"; shift 2 ;;
     --out) OUT="$2"; shift 2 ;;
     --variant) VARIANT="$2"; shift 2 ;;
     --binary) BINARY="$2"; shift 2 ;;
@@ -65,12 +66,21 @@ while [ $# -gt 0 ]; do
     *) die "unknown argument $1 (see --help)" ;;
   esac
 done
-[[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?(\+[0-9A-Za-z.]+)?$ ]] || die "bad version '$VERSION' (SemVer: 1.2.3, 1.2.3-rc.1)"
-# SemVer to each package format (D90): a pre-release sorts before the release.
-#   deb: 1.2.3-rc.1 -> 1.2.3~rc.1      rpm: Version 1.2.3, Release 0.rc.1 (a release: Release 1)
-DEB_VERSION=${VERSION%%+*}; DEB_VERSION=${DEB_VERSION/-/\~}
-RPM_VERSION=${VERSION%%[-+]*}
-case "$VERSION" in *-*) RPM_RELEASE="0.$(echo "${VERSION#*-}" | sed 's/+.*//; s/-/./g')" ;; *) RPM_RELEASE=1 ;; esac
+case "$PART" in ""|server|client) ;; *) die "--part must be server or client" ;; esac
+wants() { [ -z "$PART" ] || [ "$PART" = "$1" ]; }   # wants server|client: make this part's packages?
+SERVER_VERSION=$(scripts/lib/version.sh server) || die "no server version"
+CLIENT_VERSION=$(scripts/lib/version.sh client) || die "no client version"
+# use_version server|client: the version of the package made next, in each format.
+use_version() {
+  case "$1" in server) VERSION=$SERVER_VERSION ;; client) VERSION=$CLIENT_VERSION ;; esac
+  [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?(\+[0-9A-Za-z.]+)?$ ]] || die "bad version '$VERSION' (SemVer: 1.2.3, 1.2.3-rc.1)"
+  # SemVer to each package format (D90): a pre-release sorts before the release.
+  #   deb: 1.2.3-rc.1 -> 1.2.3~rc.1      rpm: Version 1.2.3, Release 0.rc.1 (a release: Release 1)
+  DEB_VERSION=${VERSION%%+*}; DEB_VERSION=${DEB_VERSION/-/\~}
+  RPM_VERSION=${VERSION%%[-+]*}
+  case "$VERSION" in *-*) RPM_RELEASE="0.$(echo "${VERSION#*-}" | sed 's/+.*//; s/-/./g')" ;; *) RPM_RELEASE=1 ;; esac
+}
+use_version server; use_version client   # both are SemVer, or nothing is made
 # Project URL and maintainer: packaging/project.env (D135), then the environment.
 PROJECT_URL_ENV="${PROJECT_URL:-}"
 # shellcheck source=../packaging/project.env
@@ -98,12 +108,13 @@ esac
 DIST=$(dist_variant_dir "$VARIANT")
 OUT_DEFAULT=0; [ -n "$OUT" ] || { OUT=$(dist_packages "$VARIANT"); OUT_DEFAULT=1; }
 # The binaries must be the variant asked for (build-all.sh writes VARIANT).
-check_variant() { # check_variant <dist dir>
-  local v w; v=$(head -1 "$1/VARIANT" 2>/dev/null || echo prod)
+check_variant() { # check_variant <dist dir> server|client
+  local v w key=version; [ "$2" = server ] || key=client_version
+  v=$(head -1 "$1/VARIANT" 2>/dev/null || echo prod)
   [ "$v" = "$VARIANT" ] || die "$1 holds a '$v' build, not '$VARIANT': scripts/build-all.sh --variant $VARIANT"
   # D134: and the version being packaged, so an old binary never ships under a new number.
-  w=$(sed -n 's/^version=//p' "$1/VARIANT" 2>/dev/null)
-  [ "$w" = "$VERSION" ] || die "$1 was built for version '${w:-unknown}', not $VERSION: scripts/build-all.sh --variant $VARIANT"
+  w=$(sed -n "s/^$key=//p" "$1/VARIANT" 2>/dev/null)
+  [ "$w" = "$VERSION" ] || die "$1: the $2 was built for version '${w:-unknown}', not $VERSION: scripts/build-all.sh --variant $VARIANT"
 }
 export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct 2>/dev/null || date +%s)}"
 mkdir -p "$OUT"; OUT=$(cd "$OUT" && pwd)
@@ -236,8 +247,7 @@ client_dir() { # client_dir <deb arch>: the build folder of the client
 # (client_glibc: scripts/lib/dist.sh, D153).
 client_root() { # client_root <root dir> <client dir> [binary]: the binary installed as tapkvm-client
   local R="$1" P=packaging/client B="${3:-tapkvm-client}"
-  [ "$(sed -n 's/^version=//p' "$2/VARIANT" 2>/dev/null)" = "$VERSION" ] \
-    || die "$2 was built for version '$(sed -n 's/^version=//p' "$2/VARIANT" 2>/dev/null)', not $VERSION: scripts/build-all.sh"
+  check_variant "$2" client
   install -d -m 0755 "$R/usr/bin" "$R/usr/share/applications" "$R/usr/share/doc/tapkvm-client"
   install -m 0755 "$2/$B" "$R/usr/bin/tapkvm-client"
   install -m 0755 "$P/tapkvm-client-kiosk" "$R/usr/bin/tapkvm-client-kiosk"
@@ -332,26 +342,32 @@ rpm_build() {
 cmd_rpm() {
   # Its own list: "all" runs deb then rpm, and the deb run's full list must not
   # make the rpm run think every architecture was asked for by name.
-  local explicit=${#ARCHES[@]} built=0 arches=(amd64 arm64 armhf riscv64)
+  local explicit=${#ARCHES[@]} built=0 arches=(amd64 arm64 armhf riscv64) a d g
   [ "$explicit" -eq 0 ] || arches=("${ARCHES[@]}")
   for a in "${arches[@]}"; do
-    local d; d=$(bin_of "$a")
-    if [ ! -x "$d/tapkvm-server" ]; then
-      [ "$explicit" -gt 0 ] && die "$d/tapkvm-server missing: scripts/build-all.sh --variant $VARIANT $(target_of "$a")"
-      echo "    skip $a ($d not built)"; continue
+    d=$(bin_of "$a"); g=$(client_dir "$a")
+    if wants server; then
+      if [ -x "$d/tapkvm-server" ]; then
+        use_version server; check_variant "$d" server
+        rm -f "$OUT"/tapkvm-server*."$(rpm_arch "$a")".rpm
+        say "server rpm $a  ($d, version $RPM_VERSION-$RPM_RELEASE)"
+        server_root "$WORK/rpm-root-server-$a" "$d"
+        clamp_times "$WORK/rpm-root-server-$a"
+        rpm_build tapkvm-server "$a" "$WORK/rpm-root-server-$a" packaging/rpm/tapkvm-server.spec.in
+        built=$((built + 1))
+      else
+        [ "$explicit" -gt 0 ] && die "$d/tapkvm-server missing: scripts/build-all.sh --variant $VARIANT $(target_of "$a")"
+        echo "    skip the server for $a ($d not built)"
+      fi
     fi
-    check_variant "$d"
-    rm -f "$OUT"/tapkvm-*."$(rpm_arch "$a")".rpm
-    say "rpm $a  ($d, version $RPM_VERSION-$RPM_RELEASE)"
-    server_root "$WORK/rpm-root-server-$a" "$d"
-    clamp_times "$WORK/rpm-root-server-$a"
-    rpm_build tapkvm-server "$a" "$WORK/rpm-root-server-$a" packaging/rpm/tapkvm-server.spec.in
-    local g; g=$(client_dir "$a")
-    if [ -x "$g/tapkvm-client" ]; then
-      client_root "$WORK/rpm-root-client-$a" "$g"
-      clamp_times "$WORK/rpm-root-client-$a"
-      RPM_GLIBC=$(client_glibc "$g/tapkvm-client") rpm_build tapkvm-client "$a" "$WORK/rpm-root-client-$a" packaging/rpm/tapkvm-client.spec.in
-    fi
+    wants client || continue
+    rm -f "$OUT"/tapkvm-client*."$(rpm_arch "$a")".rpm
+    if [ ! -x "$g/tapkvm-client" ]; then echo "    no tapkvm-client for $a (no client is built for it)"; continue; fi
+    use_version client
+    say "client rpm $a  ($g, version $RPM_VERSION-$RPM_RELEASE)"
+    client_root "$WORK/rpm-root-client-$a" "$g"
+    clamp_times "$WORK/rpm-root-client-$a"
+    RPM_GLIBC=$(client_glibc "$g/tapkvm-client") rpm_build tapkvm-client "$a" "$WORK/rpm-root-client-$a" packaging/rpm/tapkvm-client.spec.in
     if [ -x "$g/tapkvm-client-compat" ]; then   # D153: for older systems
       client_root "$WORK/rpm-root-client-compat-$a" "$g" tapkvm-client-compat
       clamp_times "$WORK/rpm-root-client-compat-$a"
@@ -383,21 +399,29 @@ cmd_verify_rpm() {
 cmd_deb() {
   # Its own list: "all" runs deb then rpm, and the deb run's full list must not
   # make the rpm run think every architecture was asked for by name.
-  local explicit=${#ARCHES[@]} built=0 arches=(amd64 arm64 armhf riscv64)
+  local explicit=${#ARCHES[@]} built=0 arches=(amd64 arm64 armhf riscv64) a d g
   [ "$explicit" -eq 0 ] || arches=("${ARCHES[@]}")
   for a in "${arches[@]}"; do
-    local d; d=$(bin_of "$a")
-    if [ ! -x "$d/tapkvm-server" ]; then
-      [ "$explicit" -gt 0 ] && die "$d/tapkvm-server missing: scripts/build-all.sh --variant $VARIANT $(target_of "$a")"
-      echo "    skip $a ($d not built)"; continue
+    d=$(bin_of "$a"); g=$(client_dir "$a")
+    if wants server; then
+      if [ -x "$d/tapkvm-server" ]; then
+        use_version server; check_variant "$d" server
+        rm -f "$OUT"/tapkvm-server*_*_"$a".deb
+        say "server deb $a  ($d, version $VERSION)"
+        file "$d/tapkvm-server" | grep -qE 'statically linked|static-pie linked' || die "$d/tapkvm-server is not a static binary"
+        deb_server "$a" "$d"
+        built=$((built + 1))
+      else
+        [ "$explicit" -gt 0 ] && die "$d/tapkvm-server missing: scripts/build-all.sh --variant $VARIANT $(target_of "$a")"
+        echo "    skip the server for $a ($d not built)"
+      fi
     fi
-    check_variant "$d"
-    rm -f "$OUT"/tapkvm-*_*_"$a".deb
-    say "deb $a  ($d, version $VERSION)"
-    file "$d/tapkvm-server" | grep -qE 'statically linked|static-pie linked' || die "$d/tapkvm-server is not a static binary"
-    deb_server "$a" "$d"
-    local g; g=$(client_dir "$a")
-    if [ -x "$g/tapkvm-client" ]; then deb_client "$a" "$g"; else echo "    no tapkvm-client for $a (no client is built for it)"; fi
+    wants client || continue
+    rm -f "$OUT"/tapkvm-client*_*_"$a".deb
+    if [ ! -x "$g/tapkvm-client" ]; then echo "    no tapkvm-client for $a (no client is built for it)"; continue; fi
+    use_version client
+    say "client deb $a  ($g, version $VERSION)"
+    deb_client "$a" "$g"
     if [ -x "$g/tapkvm-client-compat" ]; then deb_client "$a" "$g" compat; fi
     built=$((built + 1))
   done
@@ -409,6 +433,7 @@ cmd_macos() {
   [ -f "$BINARY" ] || die "$BINARY not found"
   local BUNDLE_ID="${TAPKVM_BUNDLE_ID:-org.tapkvm.client}" stage="$WORK/macos" app
   app="$stage/TapKVM.app"
+  use_version client
   say "TapKVM.app (version $VERSION)"
   install -d -m 0755 "$app/Contents/MacOS" "$app/Contents/Resources"
   install -m 0755 "$BINARY" "$app/Contents/MacOS/tapkvm-client"
@@ -443,6 +468,7 @@ cmd_windows() {
   [ -n "$EXE" ] || die "windows: --exe PATH (tapkvm-client.exe GUI build)"
   [ -f "$EXE" ] || die "$EXE not found"
   case "$WINARCH" in x64|arm64) ;; *) die "--arch x64|arm64" ;; esac
+  use_version client
   local name="tapkvm-client-$VERSION-windows-$WINARCH" d   # named like the Linux clients (D144)
   d="$WORK/$name"
   say "$name.zip"
@@ -508,7 +534,7 @@ case "$CMD" in
   *) die "unknown command $CMD (see --help)" ;;
 esac
 # dist/ stays in its layout, and its packages folders hold this version only (D142).
-if [ "$OUT_DEFAULT" = 1 ]; then dist_check "$VERSION" || die "dist/ is not in its layout (scripts/lib/dist.sh)"; fi
+if [ "$OUT_DEFAULT" = 1 ]; then dist_check "$SERVER_VERSION" "$CLIENT_VERSION" || die "dist/ is not in its layout (scripts/lib/dist.sh)"; fi
 sums() { # SHA256SUMS over the plain files in $OUT
   local files=() f
   for f in *; do if [ -f "$f" ] && [ "$f" != SHA256SUMS ]; then files+=("$f"); fi; done

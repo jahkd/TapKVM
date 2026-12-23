@@ -39,8 +39,9 @@ printf '#!/usr/bin/env bash\n# real.sh [--real]\ncase "${1:-}" in --real) ;; -h|
 printf '#!/usr/bin/env bash\ncase "${1:-}" in --go) echo go ;; esac\n' > scripts/nohelp.sh
 printf '#!/usr/bin/env bash\nexec "$@"\n' > scripts/dev.sh
 printf '[workspace]\n\n[workspace.package]\nversion = "1.2.3"\nedition = "2024"\n' > Cargo.toml
+mkdir -p crates/tapkvm-client crates/tapkvm-server/src
+printf '[package]\nversion = "1.2.3"\n' > crates/tapkvm-server/Cargo.toml; printf '[package]\nversion = "2.3.4"\n' > crates/tapkvm-client/Cargo.toml
 printf '[toolchain]\nchannel = "1.100.1"\n' > rust-toolchain.toml
-mkdir -p crates/tapkvm-server/src
 printf 'enum Cmd {\n    /// Run it.\n    Serve(ServeArgs),\n    WritablePaths {\n        install: bool,\n    },\n    Name,\n}\nenum Other {\n    Hidden,\n}\n' > crates/tapkvm-server/src/lib.rs
 cat > README.md <<'MD'
 # TapKVM
@@ -58,7 +59,7 @@ scripts/build.sh --jobs 2 -- --hidden   # after -- the flags are another program
 scripts/build.sh                       # or --any-text in a comment
 /usr/share/tapkvm/scripts/setup-pi.sh   # a path on the device, not in this repository
 ```
-`scripts/wrap.sh --real`, `scripts/dev.sh cargo test --workspace`, version **1.2.3**,
+`scripts/wrap.sh --real`, `scripts/dev.sh cargo test --workspace`, server **1.2.3**,
 version **1.0.0** <!-- history -->. Rust 1.100.1 (pinned, edition 2024); why: D1–D3.
 
 ```
@@ -73,7 +74,7 @@ MD
 printf '# Log\nOld text: dist/x86_64-unknown-linux-musl/ and `scripts/gone.sh` stay as written.\n' > docs/devlog/2026-01-01.md
 printf '# Changelog\n- moved from dist/packages/; `scripts/gone.sh` removed\n' > CHANGELOG.md
 printf '# Agents\n' > AGENTS.md
-printf '# Handover\nRelease 1.2.3; `scripts/nohelp.sh` (no flags, no --help needed).\n' > docs/HANDOVER.md
+printf '# Handover\nServer release 1.2.3; `scripts/nohelp.sh` (no flags, no --help needed).\n' > docs/HANDOVER.md
 printf '# Decisions\nOnce: `scripts/build.sh --old-flag`; edition 2021 then.\nA file since removed: `scripts/old-plan.sh`. <!-- history -->\n\n## D2 — Two\n\n## D3 — Three\n' > docs/DECISIONS.md
 printf '# Vendored\n[broken](nowhere.md) `scripts/gone.sh`\n' > third_party/some-crate/README.md
 git add -A
@@ -103,8 +104,11 @@ expect docs/GUIDE.md 'Run `scripts/build.sh --hidden`.' "scripts/build.sh --hidd
 expect AGENTS.md $'```\nscripts/nohelp.sh --go\n```' "scripts/nohelp.sh --go: scripts/nohelp.sh has no --help"
 expect docs/GUIDE.md 'Run `scripts/wrap.sh --unreal`.' "scripts/wrap.sh --unreal: scripts/lib/real.sh does not accept --unreal"
 # The version in prose.
-expect README.md "Now at version **1.2.2**." "README.md:22: says 1.2.2, the workspace version is 1.2.3"
-expect docs/HANDOVER.md "*Updated (release 1.3.0).*" "docs/HANDOVER.md:3: says 1.3.0"
+expect README.md "Server **1.2.2**, clients **2.3.4**." "README.md:22: says server 1.2.2, it is 1.2.3"
+expect README.md "Server **1.2.3**, clients **1.2.3**." "README.md:22: says client 1.2.3, it is 2.3.4"
+expect README.md "Now at version **1.2.3**." "README.md:22: version **1.2.3** names no part"
+expect docs/HANDOVER.md "*Updated (server release 1.3.0).*" "docs/HANDOVER.md:3: says server 1.3.0"
+expect docs/HANDOVER.md "*Updated (client release 1.2.3).*" "docs/HANDOVER.md:3: says client 1.2.3"
 # Facts about the code (D152).
 expect README.md "Built with edition 2026." "README.md:22: says edition 2026, Cargo.toml has 2024"
 expect docs/GUIDE.md "Needs Rust 1.99.0." "docs/GUIDE.md:4: says Rust 1.99.0, rust-toolchain.toml pins 1.100.1"

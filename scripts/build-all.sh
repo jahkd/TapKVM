@@ -170,7 +170,8 @@ DOCKER_CACHE=(-v "$TAPKVM_CACHE":/cache -e CARGO_HOME=/cache/cargo-docker)
 [ -z "${TAPKVM_REPO+x}" ] || DOCKER_CACHE+=(-e TAPKVM_REPO)
 # The version these binaries are built from, written next to them (VARIANT)
 # so a release never packages a binary left over from an earlier version.
-WS_VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+# The server and the client in one folder have their own versions (D190).
+SERVER_VERSION=$(scripts/lib/version.sh server); CLIENT_VERSION=$(scripts/lib/version.sh client)
 # The commit too: a target already built from this commit, in a clean tree,
 # with the same features, is used again (check, snapshot and release build
 # each target once per commit). TAPKVM_REBUILD=1 builds it anyway.
@@ -341,7 +342,7 @@ python3 -c 'import shutil,sys; shutil.rmtree(sys.argv[1], ignore_errors=True)' "
 BUILT_DIRS=()
 for T in ${BUILD[@]+"${BUILD[@]}"}; do
   B=$(dist_bin "$VARIANT" "$T")
-  printf '%s\nfeatures=%s\nversion=%s\ncommit=%s\n' "$VARIANT" "$FEATURES" "$WS_VERSION" "$COMMIT" > "$B/VARIANT"
+  printf '%s\nfeatures=%s\nversion=%s\nclient_version=%s\ncommit=%s\n' "$VARIANT" "$FEATURES" "$SERVER_VERSION" "$CLIENT_VERSION" "$COMMIT" > "$B/VARIANT"
   (cd "$B" && sha256 tapkvm-* > SHA256SUMS)
   touch "$B"; BUILT_DIRS+=("$B")
 done
@@ -352,13 +353,14 @@ fi
 # D141: every folder this run was meant to fill holds binaries from this run
 # and this version (the GUI clients included), so nothing stale is shipped.
 for D in ${BUILT_DIRS[@]+"${BUILT_DIRS[@]}"}; do
-  [ "$(sed -n 's/^version=//p' "$D/VARIANT")" = "$WS_VERSION" ] || { echo "error: $D/VARIANT is not version $WS_VERSION" >&2; exit 1; }
+  [ "$(sed -n 's/^version=//p' "$D/VARIANT")/$(sed -n 's/^client_version=//p' "$D/VARIANT")" = "$SERVER_VERSION/$CLIENT_VERSION" ] \
+    || { echo "error: $D/VARIANT is not server $SERVER_VERSION and client $CLIENT_VERSION" >&2; exit 1; }
   for b in "$D"/tapkvm-*; do
     [ "$(basename "$b")" = SHA256SUMS ] && continue
     [ "$(stat -c %Y "$b" 2>/dev/null || stat -f %m "$b")" -ge "$BUILD_START" ] || { echo "error: $b was not rebuilt by this run" >&2; exit 1; }
   done
 done
-echo "==> checked: ${#BUILT_DIRS[@]} folders rebuilt for $WS_VERSION ($VARIANT), ${#REUSED[@]} used again from $COMMIT"
+echo "==> checked: ${#BUILT_DIRS[@]} folders rebuilt for server $SERVER_VERSION and client $CLIENT_VERSION ($VARIANT), ${#REUSED[@]} used again from $COMMIT"
 echo "==> SBOM (CycloneDX 1.5) -> $DIST/sbom.cdx.json"
 SDE="${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct 2>/dev/null || date +%s)}"
 docker run --rm -v "$PWD":/work "${DOCKER_CACHE[@]}" -e CARGO_TARGET_DIR=/cache/target-cross -e SOURCE_DATE_EPOCH="$SDE" \

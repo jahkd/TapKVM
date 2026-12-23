@@ -43,6 +43,13 @@ echo x > dist/release/1.0.13/tapkvm-server_1.0.13_amd64.deb
 : > dist/prod/packages/tapkvm-client-1.0.14-windows-x64.zip; : > dist/prod/packages/SHA256SUMS
 : > dist/dev/packages/tapkvm-server-dev_1.0.14_arm64.deb
 out=$(dist_check 1.0.14) || fail "a good layout fails: $out"; ok
+# The server and the clients have their own versions (D190).
+mkdir -p "$T/two/dist/prod/packages"
+for f in tapkvm-server_1.3.1_amd64.deb tapkvm-server-1.3.1-1.x86_64.rpm tapkvm-client_1.4.0_amd64.deb tapkvm-client-compat_1.4.0_amd64.deb tapkvm-client-1.4.0-windows-x64.zip; do : > "$T/two/dist/prod/packages/$f"; done
+(cd "$T/two" && dist_check 1.3.1 1.4.0) || fail "a server and a client of their own versions"
+: > "$T/two/dist/prod/packages/tapkvm-client_1.3.1_amd64.deb"
+if out=$(cd "$T/two" && dist_check 1.3.1 1.4.0); then fail "a client with the server's version is not caught"; fi
+grep -qF "tapkvm-client_1.3.1_amd64.deb is not of version 1.4.0" <<<"$out" || fail "the wrong client is not named: $out"; ok
 # A pre-release, as deb (~) and rpm (Release 0.rc.1) write it.
 mkdir -p "$T/pre/dist/prod/packages"; : > "$T/pre/dist/prod/packages/tapkvm-server_2.0.0~rc.1_amd64.deb"; : > "$T/pre/dist/prod/packages/tapkvm-server-2.0.0-0.rc.1.x86_64.rpm"
 (cd "$T/pre" && dist_check 2.0.0-rc.1 >/dev/null) || fail "pre-release package names"; ok

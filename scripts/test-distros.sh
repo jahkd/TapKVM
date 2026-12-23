@@ -25,13 +25,13 @@
 #              open, and again after a second run (scripts/test-systemd-install.sh, D156)
 #
 #   scripts/test-distros.sh [--pkgs DIR|build] [--prev DIR] [--steps LIST] [image…]
-#     --pkgs DIR    packages of this build (default: the newest dist/release/<version>*,
-#                   else dist/prod/packages); "none" skips the packages and upgrade steps;
+#     --pkgs DIR    packages of this build (default: dist/prod/packages);
+#                   "none" skips the packages and upgrade steps;
 #                   "build" builds this commit's x86-64 server and client first
 #                   (scripts/build-all.sh linux-x86_64) and packages the .deb and .rpm
 #                   in a temporary folder: what scripts/check.sh --distros tests (D146)
-#     --prev DIR    the previous release's packages (default: the newest older
-#                   dist/release/<version> folder, if any)
+#     --prev DIR    the previous releases' packages, of the server, the client or both
+#                   (default: for each part the newest older dist/release folder, if any)
 #     --steps LIST  comma-separated subset of unit,packages,upgrade,installer,systemd
 #     --jobs N      images at a time (default: as many as this machine takes at
 #                   about 90% load, scripts/lib/load.sh; 1 = one after another)
@@ -71,7 +71,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 want() { case ",$STEPS," in *",$1,"*) return 0 ;; *) return 1 ;; esac; }
-V=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+V=$(scripts/lib/version.sh server); CV=$(scripts/lib/version.sh client)   # D190
 LIST=scripts/lib/distro-images.txt
 profile_of() { awk -v i="$1" '$1 == i {print $2}' "$LIST"; }
 kind_of() { awk -v i="$1" '$1 == i {print $3}' "$LIST"; }
@@ -80,17 +80,23 @@ for img in "${IMAGES[@]}"; do [ -n "$(kind_of "$img")" ] || { echo "$img is not 
 
 # Packages of this build, and of the previous release.
 release_folders() { find dist/release -mindepth 1 -maxdepth 1 -type d -printf '%f\n' 2>/dev/null || true; }
-newest_release() { # newest_release REGEX: the newest dist/release folder matching it
-  release_folders | { grep -E "$1" || true; } | sort -V -r | head -1
-}
 if [ -z "$PKGS" ]; then
-  r=$(newest_release "^${V//./\\.}(-snapshot\..*)?\$")
-  if [ -n "$r" ]; then PKGS="dist/release/$r"; elif [ -d dist/prod/packages ]; then PKGS=dist/prod/packages; else PKGS=none; fi
+  if [ -d dist/prod/packages ]; then PKGS=dist/prod/packages; else PKGS=none; fi
 fi
+# Each part has its own previous release (the same rule as CI's, D152, D190).
+PREV_TMP=""
 if [ -z "$PREV" ]; then
-  r=$(release_folders | scripts/lib/prev-release.sh "$V")   # the same rule as CI's (D152)
-  [ -z "$r" ] || PREV="dist/release/$r"
+  for p in server client; do
+    r=$(release_folders | scripts/lib/prev-release.sh "$p" "$(scripts/lib/version.sh "$p")")
+    [ -n "$r" ] || continue
+    [ -n "$PREV_TMP" ] || PREV_TMP=$(mktemp -d "${TMPDIR:-/tmp}/tapkvm-distro-prev.XXXXXX")
+    find "dist/release/$r" -maxdepth 1 -type f \( -name "tapkvm-${p}[_-]*" -o -name "tapkvm-viewer[_-]*" \) -exec cp {} "$PREV_TMP/" \;
+    echo "==> previous $p release: $r"
+  done
+  PREV=$PREV_TMP
 fi
+prev_has() { [ -n "$PREV" ] && [ -n "$(find "$PREV" -maxdepth 1 \( -name "tapkvm-${1}[_-]*.deb" -o -name "tapkvm-${1}[_-]*.rpm" \) | head -1)" ]; }
+prev_client() { prev_has client || prev_has viewer; }
 # --pkgs build: this commit's own build, packaged now (D146). The gate tests the
 # commit it runs on; before a version bump dist/release/<version> is the
 # published release, and dist/prod/bin may hold a build of another commit.
@@ -107,7 +113,7 @@ if [ "$PKGS" = build ]; then
     PKGS=none
   fi
 fi
-echo "==> version $V; packages: $PKGS; previous release: ${PREV:-none}; steps: $STEPS"
+echo "==> server $V, client $CV; packages: $PKGS; previous release: ${PREV:-none}; steps: $STEPS"
 echo "    images: ${IMAGES[*]}"
 
 # Static (musl) test binaries: one build runs on every distribution, old glibc included.
@@ -208,10 +214,10 @@ unit_image() {
 NEW_CLIENT=""
 if [ "$PKGS" != none ] && { want packages || want upgrade; }; then
   NEW_CLIENT=$(mktemp -d "${TMPDIR:-/tmp}/tapkvm-distro-client.XXXXXX")
-  tgz=$(find "$PKGS" -maxdepth 1 -name "tapkvm-client-$V-linux-x86_64.tar.gz" | head -1)
+  tgz=$(find "$PKGS" -maxdepth 1 -name "tapkvm-client-$CV-linux-x86_64.tar.gz" | head -1)
   if [ -n "$tgz" ]; then tar -xzf "$tgz" -C "$NEW_CLIENT" --strip-components=1
   elif [ -x "$X86/tapkvm-client" ]; then cp "$X86/tapkvm-client" "$NEW_CLIENT/"
-  else echo "error: no x86-64 client: no tapkvm-client-$V-linux-x86_64.tar.gz in $PKGS and no $X86/tapkvm-client" >&2; exit 1; fi
+  else echo "error: no x86-64 client: no tapkvm-client-$CV-linux-x86_64.tar.gz in $PKGS and no $X86/tapkvm-client" >&2; exit 1; fi
   NEW_CLIENT="$NEW_CLIENT/tapkvm-client"
 fi
 # The update package for the images that take one (Arch), unpacked once for all.
@@ -267,14 +273,14 @@ run_image() {
     if want upgrade && [ -n "$PREV" ] && [ "$kind" != pkg ]; then prevmount=(-v "$(cd "$PREV" && pwd)":/prev:ro); fi
     case "$kind" in
       deb)
-        echo "--- .deb install${prevmount:+, upgrade from $(basename "${PREV:-}")}, purge"
+        echo "--- .deb install$(if [ ${#prevmount[@]} -gt 0 ] && prev_has server; then echo ", upgrade from the previous release"; fi), purge"
         "${dock[@]}" --name "tapkvm-pkg-$slug-$RUN" -e TAPKVM_EXPECT_VERSION="$V" -v "$(cd "$PKGS" && pwd)":/pkgs:ro ${prevmount[@]+"${prevmount[@]}"} \
           -v "$PWD/packaging/deb/test-install.sh":/test-install.sh:ro "$img" bash -c 'eval "$PKGCACHE_PRELUDE"; exec bash /test-install.sh amd64' || ok=0
         echo "--- client .deb: contents, Conflicts and Replaces, ARMv6 guard, install, purge"
         "${dock[@]}" --name "tapkvm-pkg-$slug-$RUN" -v "$(cd "$PKGS" && pwd)":/pkgs:ro \
           -v "$PWD/packaging/deb/test-client.sh":/test-client.sh:ro "$img" bash -c 'eval "$PKGCACHE_PRELUDE"; exec bash /test-client.sh amd64' || ok=0 ;;
       rpm)
-        echo "--- .rpm install${prevmount:+, upgrade from $(basename "${PREV:-}")}, remove"
+        echo "--- .rpm install$(if [ ${#prevmount[@]} -gt 0 ] && prev_has server; then echo ", upgrade from the previous release"; fi), remove"
         "${dock[@]}" --name "tapkvm-pkg-$slug-$RUN" -e TAPKVM_EXPECT_VERSION="$V" -v "$(cd "$PKGS" && pwd)":/pkgs:ro ${prevmount[@]+"${prevmount[@]}"} \
           -v "$PWD/packaging/rpm/test-install.sh":/test-install.sh:ro "$img" bash -c 'eval "$PKGCACHE_PRELUDE"; exec bash /test-install.sh x86_64' || ok=0
         echo "--- client .rpm: contents, Conflicts and Obsoletes, ARMv6 guard, install, remove"
@@ -282,25 +288,25 @@ run_image() {
           -v "$PWD/packaging/rpm/test-client.sh":/test-client.sh:ro "$img" bash -c 'eval "$PKGCACHE_PRELUDE"; exec bash /test-client.sh x86_64' || ok=0 ;;
     esac
     # D144: the previous desktop viewer becomes this build's tapkvm-client.
-    if [ ${#prevmount[@]} -gt 0 ] && [ "$kind" != pkg ]; then
+    if [ ${#prevmount[@]} -gt 0 ] && [ "$kind" != pkg ] && prev_client; then
       local box; box="$TS/$(cat "$TS/box.txt")"
       echo "--- client: the previous viewer (package, Pi screen, trusted box) upgraded to tapkvm-client"
-      "${dock[@]}" --name "tapkvm-pkg-$slug-$RUN" -e TAPKVM_EXPECT_VERSION="$V" -v "$(cd "$PKGS" && pwd)":/pkgs:ro "${prevmount[@]}" \
+      "${dock[@]}" --name "tapkvm-pkg-$slug-$RUN" -e TAPKVM_EXPECT_VERSION="$CV" -v "$(cd "$PKGS" && pwd)":/pkgs:ro "${prevmount[@]}" \
         -v "$box":/box:ro -v "$NEW_CLIENT":/new-client:ro -v "$PWD/packaging/test-client-upgrade.sh":/test-client-upgrade.sh:ro "$img" \
         bash -c 'eval "$PKGCACHE_PRELUDE"; exec bash /test-client-upgrade.sh '"$kind"' '"$( [ "$kind" = deb ] && echo amd64 || echo x86_64 )" || ok=0
     fi
     case "$kind" in
       pkg)
         echo "--- update package (signature checked, unpacked as on a device) and the client"
-        "${dock[@]}" --name "tapkvm-pkg-$slug-$RUN" -e V="$V" -v "$ARCH_PKG_DIR":/inst:ro "$img" bash -c '
+        "${dock[@]}" --name "tapkvm-pkg-$slug-$RUN" -e V="$V" -e CV="$CV" -v "$ARCH_PKG_DIR":/inst:ro "$img" bash -c '
           set -euo pipefail
           eval "$PKGCACHE_PRELUDE"
           # The client'"'"'s one library to have (others are opened when there is a desktop).
           pacman -Sy --noconfirm --needed -q alsa-lib >/dev/null
           mkdir -p /opt/tapkvm && cp -r /inst/pkg/. /opt/tapkvm/ && cp /inst/client/tapkvm-client /usr/local/bin/
           ln -s /opt/tapkvm/bin/tapkvm-server /usr/local/bin/tapkvm-server
-          for b in tapkvm-server tapkvm-client; do
-            got=$($b --version); got=${got##* }; echo "    $b --version: $got"; [ "$got" = "$V" ]
+          for b in "tapkvm-server $V" "tapkvm-client $CV"; do
+            got=$(${b% *} --version); got=${got##* }; echo "    ${b% *} --version: $got"; [ "$got" = "${b#* }" ]
           done
           tapkvm-server os show | head -3 | sed "s/^/    /"
           rm -rf /opt/tapkvm /usr/local/bin/tapkvm-server /usr/local/bin/tapkvm-client
@@ -355,6 +361,7 @@ for img in "${IMAGES[@]}"; do
   if [ "$(load_status "$img")" = 0 ]; then results+=("ok      $img"); else results+=("FAILED  $img"); failed+=("$img"); fail=1; fi
 done
 python3 -c 'import shutil,sys; shutil.rmtree(sys.argv[1], ignore_errors=True)' "$LOGS"
+[ -z "$PREV_TMP" ] || rm -rf "$PREV_TMP"
 [ -z "$ARCH_PKG_DIR" ] || python3 -c 'import shutil,sys; shutil.rmtree(sys.argv[1])' "$ARCH_PKG_DIR"
 [ -z "$NEW_CLIENT" ] || python3 -c 'import shutil,sys; shutil.rmtree(sys.argv[1])' "$(dirname "$NEW_CLIENT")"
 [ -z "$BUILT_PKGS" ] || python3 -c 'import shutil,sys; shutil.rmtree(sys.argv[1], ignore_errors=True)' "$BUILT_PKGS"

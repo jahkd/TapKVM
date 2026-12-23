@@ -666,18 +666,6 @@ mod tests {
         let pc = entry("linux-x86_64");
         assert!(pc.contains("x86_64-unknown-linux-musl") && pc.contains("GUI_ASKED+=(x86_64-unknown-linux-gnu"), "{pc}");
         assert!(build.contains("GUI_TARGETS=(${GUI_ASKED[@]+") && build.contains("docs/PLATFORMS.md"));
-        // One download for the platform, holding the server and the client.
-        assert!(release.contains("raspberry-pi-3b-and-up") && release.contains("kind=bundle"));
-        for f in [
-            "tapkvm-server_${dv}_arm64.deb",
-            "tapkvm-client_${dv}_arm64.deb",
-            "tapkvm-client_${dv}_armhf.deb",
-            "client-$v-linux-aarch64.tar.gz",
-            "client-$v-linux-armv7.tar.gz",
-            "packaging/raspberry-pi-3b-and-up.txt",
-        ] {
-            assert!(release.contains(f), "{f}");
-        }
         let line = build.lines().find(|l| l.contains("|| TARGETS=(")).unwrap();
         let list = &line[line.find("TARGETS=(").unwrap() + 9..line.rfind(')').unwrap()];
         // Every target the build makes has a platform folder (scripts/lib/dist.sh,

@@ -24,7 +24,7 @@
 #      "## Dn" in docs/DECISIONS.md, and the README's line
 #      "crates/tapkvm-server    server: a | b | …" lists exactly the commands
 #      of enum Cmd in crates/tapkvm-server/src/lib.rs (kebab-case);
-#   7. wording: outside history (CHANGELOG.md only under
+#   7. wording: outside history (the changelogs only under
 #      [Unreleased]), no filler ("seamless", "robust", "simply", "leverage", the
 #      list of src/tests/help_text.rs) and no em dash in running text. Headings,
 #      code, `quoted` and "quoted" words, a lone "—" table cell (none), quotes
@@ -32,7 +32,7 @@
 #   8. the same wording in the code people read: comments and string literals
 #      in Rust, JavaScript, Java, shell and HTML (the admin page, the clients,
 #      the messages of the scripts); code itself is left alone.
-# History is left as it was written: CHANGELOG.md and docs/devlog/ get only the
+# History is left as it was written: the changelogs and docs/devlog/ get only the
 # link check, docs/DECISIONS.md (a record of what was decided, old paths
 # included) is spared check 3. The vendored crates under third_party/ (their folders) are not
 # ours to edit and are skipped.
@@ -44,7 +44,8 @@ git ls-files -z '*.md' | python3 -I -c '
 import os, re, subprocess, sys, unicodedata
 
 files = [f for f in sys.stdin.read().split("\0") if f and not re.match(r"third_party/[^/]+/", f)]
-HISTORY = lambda f: f == "CHANGELOG.md" or f.startswith("docs/devlog/")
+CHANGELOGS = ("CHANGELOG.md", "CHANGELOG-server.md", "CHANGELOG-client.md")
+HISTORY = lambda f: f in CHANGELOGS or f.startswith("docs/devlog/")
 REPO_DIRS = r"(?:scripts|docs|crates|packaging|deploy|boards|distros|xtask|docker|firmware|fuzz|third_party|\.github)"
 PATH = re.compile(r"(?<![\w./~-])(" + REPO_DIRS + r"/[A-Za-z0-9_.@+/-]*[A-Za-z0-9_/])")
 OLD_DIST = re.compile(
@@ -209,11 +210,13 @@ for f in files:
                     elif not re.search(r"(?<![\w-])" + re.escape(flag) + r"(?![\w-])", text):
                         bad.append(f"{f}:{n}: {name} {flag}: not listed in {script} --help")
 
-# 5. the version in prose
-if os.path.isfile("Cargo.toml"):
-    m = re.search(r"^\[workspace\.package\][^\[]*?^version\s*=\s*\"([^\"]+)\"", open("Cargo.toml").read(), re.M | re.S)
-    version = m.group(1) if m else None
-    for f, pat in (("README.md", r"version \*\*(\d+\.\d+\.\d+)\*\*"), ("docs/HANDOVER.md", r"\brelease (\d+\.\d+\.\d+)\b")):
+# 5. the version in prose: each part has its own (D190)
+def part_version(path):
+    m = re.search(r"^\[package\][^\[]*?^version\s*=\s*\"([^\"]+)\"", open(path).read(), re.M | re.S) if os.path.isfile(path) else None
+    return m.group(1) if m else None
+for part in ("server", "client"):
+    version = part_version(f"crates/tapkvm-{part}/Cargo.toml")
+    for f, pat in (("README.md", rf"\b{part}s? \*\*(\d+\.\d+\.\d+)\*\*"), ("docs/HANDOVER.md", rf"\b{part} release (\d+\.\d+\.\d+)\b")):
         if not version or f not in files:
             continue
         for n, line in enumerate(open(f, encoding="utf-8").read().split("\n"), 1):
@@ -221,7 +224,9 @@ if os.path.isfile("Cargo.toml"):
                 continue
             for v in re.findall(pat, line, re.I):
                 if v != version:
-                    bad.append(f"{f}:{n}: says {v}, the workspace version is {version} (Cargo.toml; mark old text <!-- history -->)")
+                    bad.append(f"{f}:{n}: says {part} {v}, it is {version} (scripts/lib/version.sh {part}; mark old text <!-- history -->)")
+            for v in re.findall(r"\bversion \*\*(\d+\.\d+\.\d+)\*\*", line, re.I) if part == "server" and f == "README.md" else []:
+                bad.append(f"{f}:{n}: version **{v}** names no part: say server **{v}** or clients **{v}**")
 
 # 6. facts about the code (D152)
 CURRENT = lambda f: f in ("README.md", "AGENTS.md") or (f.startswith("docs/") and "/" not in f[5:]
@@ -279,7 +284,7 @@ for f in files:
         if line.lstrip().startswith("```"):
             fence = not fence
             continue
-        if f == "CHANGELOG.md":
+        if f in CHANGELOGS:
             if line.startswith("## "):
                 unreleased = line.startswith("## [Unreleased]")
             if not unreleased:

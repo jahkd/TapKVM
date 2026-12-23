@@ -35,7 +35,7 @@ while [ $# -gt 0 ]; do
     *) echo "unknown argument $1" >&2; exit 2 ;;
   esac
 done
-V=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+V=$(scripts/lib/version.sh server)
 qemu_check linux/arm64 linux/arm/v7 || exit 1
 BUILT=""
 if [ "$PKGS" = build ]; then

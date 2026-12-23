@@ -4,7 +4,7 @@ TapKVM is an open-source, self-hosted **IP KVM** (KVM over IP) and HDMI over Wi-
 
 A browser can also show and control the box from the admin page. An Android app is available as a preview ([docs/ANDROID.md](docs/ANDROID.md)).
 
-Version **1.3.0**. MIT licensed. No cloud service or account needed, no Node or CDN: everything runs on and is served from the device. Internet access is optional, through your own Cloudflare tunnel, encrypted end to end ([docs/REMOTE-ACCESS.md](docs/REMOTE-ACCESS.md)).
+Server **1.3.0**, clients **1.3.0**. MIT licensed. No cloud service or account needed, no Node or CDN: everything runs on and is served from the device. Internet access is optional, through your own Cloudflare tunnel, encrypted end to end ([docs/REMOTE-ACCESS.md](docs/REMOTE-ACCESS.md)).
 
 ## Features
 
@@ -53,7 +53,7 @@ scripts/dev-server.sh           # local server; scripts/check.sh before committi
 |---|---|
 | **Take over / start developing** | **[docs/HANDOVER.md](docs/HANDOVER.md)** then **[docs/DEV.md](docs/DEV.md)** |
 | Work on it as a coding agent | [AGENTS.md](AGENTS.md) |
-| Contribute (workflow, gate, records) | [CONTRIBUTING.md](CONTRIBUTING.md) · [CHANGELOG.md](CHANGELOG.md) · [docs/devlog/](docs/devlog/) |
+| Contribute (workflow, gate, records) | [CONTRIBUTING.md](CONTRIBUTING.md) · [CHANGELOG-server.md](CHANGELOG-server.md) · [CHANGELOG-client.md](CHANGELOG-client.md) · [docs/devlog/](docs/devlog/) |
 | Use the client app | [docs/CLIENT.md](docs/CLIENT.md) · Android: [docs/ANDROID.md](docs/ANDROID.md) |
 | Reach the box over the internet (Cloudflare tunnel) | [docs/REMOTE-ACCESS.md](docs/REMOTE-ACCESS.md) |
 | Use the admin page (step by step) | [docs/USER-GUIDE.md](docs/USER-GUIDE.md) |
@@ -86,7 +86,7 @@ Measured on 2026-12-23 for 1.3.0 with `scripts/check.sh --e2e --deny --coverage 
 
 | Part | State |
 |---|---|
-| Server, admin page, CLI, client (window), Home Assistant | Implemented, version **1.3.0** |
+| Server, admin page, CLI, client (window), Home Assistant | Implemented, server **1.3.0** and clients **1.3.0** |
 | Real device | The device is a Pi Zero W with a C790 on Raspberry Pi OS Trixie. It streams a DVR at 1280×1024@60 to a full-screen client on a Pi 3B and to browsers. The owner installs the releases on it through the update page. Remote keyboard and mouse work (relative mode for the DVR). Web terminal, backups, restore and updates are checked on the device. Still open: 1080p, I2S sound (wires not connected) ([docs/HANDOVER.md](docs/HANDOVER.md)). |
 | Other boards | Profiles from documentation. See the board table above. |
 | Android app | A preview ([docs/ANDROID.md](docs/ANDROID.md)), published with each release from 1.0.18 as `tapkvm-android-<version>.apk` |

@@ -7,7 +7,7 @@
 //!     repository); the public key to deploy/update-keys/tapkvm-release-<id>.pub, which the
 //!     installer puts on every device as a trusted key.
 //!
-//! cargo xtask bundle --target TRIPLE --binary PATH -o FILE [--key PATH] [--keys DIR]
+//! cargo xtask bundle --target TRIPLE --binary PATH --version X.Y.Z -o FILE [--key PATH] [--keys DIR]
 //!     Make FILE (tapkvm-<version>-<target>.tapkvmpkg): the server binary PATH
 //!     and the installer with its scripts, service files, board and OS profiles
 //!     and docs, signed with the key. scripts/release.sh passes the binary from
@@ -16,7 +16,7 @@
 //!
 //! cargo xtask release-tree DIR
 //!     Copy the same installer tree (scripts, deploy, boards, distros, docs,
-//!     README, LICENSE, THIRD_PARTY_NOTICES, CHANGELOG) to DIR, for the .deb and .rpm packages, so
+//!     README, LICENSE, THIRD_PARTY_NOTICES, changelogs) to DIR, for the .deb and .rpm packages, so
 //!     every kind of package installs with the same files.
 //!
 //! cargo xtask sign FILE [--key PATH]        → FILE.sig (Ed25519, hex)
@@ -37,7 +37,7 @@ use crate::root;
 /// What goes into a package besides the binary: everything the installer reads
 /// on the device (see scripts/setup-pi.sh and scripts/install/).
 const DIRS: &[&str] = &["scripts", "deploy", "boards", "distros", "docs"];
-const FILES: &[&str] = &["README.md", "LICENSE", "THIRD_PARTY_NOTICES.md", "CHANGELOG.md"];
+const FILES: &[&str] = &["README.md", "LICENSE", "THIRD_PARTY_NOTICES.md", "CHANGELOG.md", "CHANGELOG-server.md"];
 
 fn default_key() -> PathBuf {
     let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
@@ -239,7 +239,8 @@ pub fn bundle_cli(args: &[String]) -> Result<(), String> {
     let binary =
         arg(args, "--binary").map(PathBuf::from).ok_or("--binary PATH is required (e.g. dist/prod/bin/linux-armv6/tapkvm-server)")?;
     let out = arg(args, "-o").map(PathBuf::from).ok_or("-o FILE is required (scripts/release.sh writes it to dist/release/<version>/)")?;
-    let version = env!("CARGO_PKG_VERSION");
+    // The server's version (scripts/lib/version.sh server); xtask has its own (D190).
+    let version = arg(args, "--version").ok_or("--version X.Y.Z is required (scripts/lib/version.sh server)")?;
 
     let key = load_key(args)?;
     // --keys DIR: the keys the devices of a test trust (D156); by default the
@@ -267,7 +268,7 @@ pub fn bundle_cli(args: &[String]) -> Result<(), String> {
     }
     let tmp = out.with_extension("partial");
     let file = fs::File::create(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
-    let m = tapkvm_pkg::write(std::io::BufWriter::new(file), &key, version, &target, created, &git_commit(), &files)
+    let m = tapkvm_pkg::write(std::io::BufWriter::new(file), &key, &version, &target, created, &git_commit(), &files)
         .map_err(|e| e.to_string())?;
     fs::rename(&tmp, &out).map_err(|e| e.to_string())?;
     let size = fs::metadata(&out).map(|m| m.len()).unwrap_or(0);
@@ -302,6 +303,9 @@ mod tests {
         assert!(e.contains("-o FILE is required"), "{e}");
         let e = bundle_cli(&args(&["--binary", "/x", "-o", "/y"])).unwrap_err();
         assert!(e.contains("--target TRIPLE is required"), "{e}");
+        // D190: xtask's own version is not the server's, so it is always given.
+        let e = bundle_cli(&args(&["--target", "x86_64-unknown-linux-musl", "--binary", "/x", "-o", "/y"])).unwrap_err();
+        assert!(e.contains("--version X.Y.Z is required"), "{e}");
     }
 
     // D156: a throwaway key for a test (scripts/test-systemd-install.sh) puts
@@ -322,13 +326,14 @@ mod tests {
         let bin = dir.join("tapkvm-server");
         fs::write(&bin, b"#!/bin/sh\n").unwrap();
         let (k, b, o) = (key.to_str().unwrap(), bin.to_str().unwrap(), dir.join("t.tapkvmpkg"));
-        let base = ["--target", "x86_64-unknown-linux-musl", "--binary", b, "--key", k, "-o", o.to_str().unwrap()];
+        let base = ["--target", "x86_64-unknown-linux-musl", "--binary", b, "--key", k, "-o", o.to_str().unwrap(), "--version", "7.8.9"];
         let e = bundle_cli(&args(&base)).unwrap_err();
         assert!(e.contains("devices would not trust this key"), "{e}");
         let mut with_keys = base.to_vec();
         with_keys.extend(["--keys", pubs.to_str().unwrap()]);
         bundle_cli(&args(&with_keys)).unwrap();
-        assert!(o.is_file());
+        let made = tapkvm_pkg::open(fs::File::open(&o).unwrap(), &trusted_keys(&pubs).unwrap()).unwrap();
+        assert_eq!(made.manifest.version, "7.8.9", "the signed manifest has the version given (D190)");
         fs::remove_dir_all(&dir).unwrap();
     }
 }

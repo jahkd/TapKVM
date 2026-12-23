@@ -62,6 +62,9 @@
 #     (--lint), keeps the APK as an artifact, and the release waits for it
 #  z) the Android app's Gradle build (D166): that job checks the Gradle wrapper jar
 #     (gradle/actions/wrapper-validation) before it runs Gradle
+#  bb) two kinds of release (D190): the tags server-v* and client-v*, each with its own
+#     job, files and jobs to wait for; client jobs do not run on a server tag; neither
+#     release becomes "Latest", and only a tag like client-v1.4.0-rc.1 is a pre-release
 #  aa) the macOS build falls over (D168): when the xcode-27 build does not
 #     succeed (no runner, or it failed), the same steps run on macos-26. The job
 #     'macos' waits for both and passes when one of them built the disk image
@@ -88,19 +91,65 @@ def runs(job):
 if not any(r.strip().startswith("scripts/check.sh") for r in runs("test")):
     bad.append("b) the test job does not run scripts/check.sh")
 # Everything but the release itself and the helpers that only feed other jobs.
-helpers = {"release", "distro-list", "distro-tests-build"}
+helpers = {"release-server", "release-client", "distro-list", "distro-tests-build"}
 def needs_of(job):
     n = jobs.get(job, {}).get("needs", [])
     return [n] if isinstance(n, str) else n
 # Directly or through another job (macOS: through 'macos', case j).
-needs, todo = set(), list(needs_of("release"))
-while todo:
-    j = todo.pop()
-    if j not in needs:
-        needs.add(j)
-        todo += needs_of(j)
+def closure(job):
+    seen, todo = set(), list(needs_of(job))
+    while todo:
+        j = todo.pop()
+        if j not in seen:
+            seen.add(j)
+            todo += needs_of(j)
+    return seen
+needs, server_needs = closure("release-client"), closure("release-server")
+# bb) Two kinds of release (D190). The client's waits for every job; the server's for
+# every job but those that make or test only the clients, and these do not run on its tag.
+client_only = {"desktop", "android", "macos", "macos-arm64", "macos-arm64-fallback", "client-floor"}
 for j in sorted(set(jobs) - helpers - needs):
-    bad.append(f"c) the release does not wait for job '{j}'")
+    bad.append(f"c) the client release does not wait for job '{j}'")
+for j in sorted(set(jobs) - helpers - client_only - server_needs):
+    bad.append(f"c) the server release does not wait for job '{j}'")
+for j in sorted(server_needs & client_only):
+    bad.append(f"bb) the server release waits for '{j}', which makes only client files")
+for j in sorted(client_only):
+    if "!startsWith(github.ref, 'refs/tags/server-v')" not in str(jobs.get(j, {}).get("if", "")):
+        bad.append(f"bb) job '{j}' runs on a server tag")
+for part, other in (("server", "client"), ("client", "server")):
+    rj = jobs.get(f"release-{part}", {})
+    txt = json.dumps(rj)
+    if f"{other}-v" in txt:
+        bad.append(f"bb) release-{part} names the tags of the {other}")
+    pub = [st.get("with", {}) for st in rj.get("steps", []) if "softprops/action-gh-release@" in str(st.get("uses", ""))]
+    if len(pub) != 1 or str(pub[0].get("draft")).lower() != "true":
+        bad.append(f"v) release-{part} does not publish one draft")
+        continue
+    # GitHub's "Latest" stays v1.3.0: copies from before it look only there (D179).
+    if str(pub[0].get("make_latest")).lower() != "false":
+        bad.append(f"bb) release-{part} can become GitHub's \"Latest\" (make_latest: false)")
+    # Each tag has a "-" now, so contains(ref_name, '-') would make every release a
+    # pre-release, which no program takes. The step that decides is run here.
+    m = re.fullmatch(r"\$\{\{ *steps\.(\w+)\.outputs\.prerelease *\}\}", str(pub[0].get("prerelease", "")).strip())
+    st = next((x for x in rj.get("steps", []) if m and x.get("id") == m.group(1)), None)
+    if not st:
+        bad.append(f"bb) release-{part}: prerelease is not the result of a step")
+    else:
+        import subprocess, tempfile
+        for tag, want in ((f"{part}-v1.4.0", "false"), (f"{part}-v1.4.0-rc.1", "true")):
+            with tempfile.NamedTemporaryFile() as o:
+                subprocess.run(["bash", "-e", "-c", st["run"]], env={"PATH": "/usr/bin:/bin", "GITHUB_REF_NAME": tag, "GITHUB_OUTPUT": o.name})
+                got = open(o.name).read().strip()
+            if got != f"prerelease={want}":
+                bad.append(f"bb) release-{part}: {tag} gives '{got}', want prerelease={want}")
+    files = str(pub[0].get("files", ""))
+    for pat, owner in (("*.tapkvmpkg", "server"), ("*.zip", "client"), ("*.dmg", "client"), ("tapkvm-android-*.apk", "client"), ("tapkvm-client-*.tar.gz", "client"), ("SHA256SUMS-desktop", "client")):
+        if (pat in files.split()) != (owner == part):
+            bad.append(f"bb) release-{part}: {pat} is a file of the {owner}")
+    for pat in ("*.deb", "*.rpm", "PLATFORMS.md", "*sbom.cdx.json", "RELEASE.json", "SHA256SUMS", "SHA256SUMS.sig"):
+        if pat not in files.split():
+            bad.append(f"bb) release-{part} does not publish {pat}")
 for f, w in wf.items():
     for name, j in (w or {}).get("jobs", {}).items():
         if "timeout-minutes" not in j:
@@ -111,7 +160,7 @@ for f, w in wf.items():
                 bad.append(f"d) {f}: job '{name}' uses {u}, not pinned to a full commit")
 # e2) One build for each release (D184): a tag, a pull request or a person starts it, never a push to main.
 on = ci.get("on", ci.get(True)) or {}
-if (on.get("push") or {}) != {"tags": ["v*"]} or "pull_request" not in on or "workflow_dispatch" not in on:
+if (on.get("push") or {}) != {"tags": ["server-v*", "client-v*"]} or "pull_request" not in on or "workflow_dispatch" not in on:
     bad.append(f"e2) ci.yml starts on {on}, want tags, pull requests and by hand")
 if (cql := wf.get(".github/workflows/codeql.yml") or {}) and "main" not in str((cql.get("on", cql.get(True)) or {}).get("push")):
     bad.append("e2) code scanning does not run on a push to main")
@@ -139,10 +188,10 @@ for name, j in jobs.items():
     if "--depth" in str(j.get("steps", [{}])[0].get("run", "")):
         bad.append(f"i) job '{name}' runs scripts/check.sh on a shallow checkout (--depth)")
 gate = jobs.get("macos", {})
-if "macos" not in set(jobs.get("release", {}).get("needs", [])):
+if "macos" not in set(needs_of("release-client")):
     bad.append("j) the release does not wait for the job 'macos'")
 steps = [st for st in gate.get("steps", []) if "MACOS_BUILT_LOCALLY" in str(st.get("run", ""))]
-if gate.get("if") != "always()" or len(steps) != 1:
+if gate.get("if") != "always() && !startsWith(github.ref, 'refs/tags/server-v')" or len(steps) != 1:
     bad.append("j) job 'macos' must run always() with one step that reads MACOS_BUILT_LOCALLY")
 else:
     import subprocess
@@ -193,7 +242,7 @@ text = open(".github/workflows/ci.yml").read()
 for l in text.splitlines():
     if "tapkvm-viewer" in l and "-p 'tapkvm-viewer" not in l and not l.lstrip().startswith("#"):
         bad.append(f"n) a tapkvm-viewer file is built or published: {l.strip()}")
-rel = "\n".join(runs("release"))
+rel = "\n".join(runs("release-client"))
 if "macos-*.tar.gz" in rel or "-macos-apple-silicon.dmg" not in rel:
     bad.append("n) the release does not take exactly the Apple Silicon disk image")
 if [n for n in mac if n not in ("macos-arm64", "macos-arm64-fallback")] or any(w in text for w in ["x86_64-apple-darwin", "macos-universal", "macos-intel", "lipo"]):
@@ -202,30 +251,26 @@ up = "\n".join(r for name in jobs for r in runs(name) if "gh release download" i
 for pat in ["'tapkvm-viewer_*_amd64.deb'", "'tapkvm-viewer-*.x86_64.rpm'", "'tapkvm-viewer-*-linux-x86_64.tar.gz'"]:
     if pat not in up:
         bad.append(f"n) the upgrade test does not fetch the previous release's {pat}")
-# o) The condition of the release job, evaluated for the cases that matter (D148).
-rel_if = str(jobs.get("release", {}).get("if", ""))
-ancestors = {a for a in needs if a != "release"}
-if any("if" in jobs.get(a, {}) for a in ancestors) and not rel_if.startswith("always()"):
-    bad.append("o) a job the release waits for can be skipped, so the release's 'if' must start with always() (GitHub skips a job whose ancestor was skipped)")
-py = rel_if
-py = re.sub(r"startsWith\(github\.ref, '([^']*)'\)", lambda m: f"ref.startswith({m.group(1)!r})", py)
-py = re.sub(r"contains\(needs\.\*\.result, '([a-z]+)'\)", lambda m: f"({m.group(1)!r} in res)", py)
-py = py.replace("always()", "True").replace("cancelled()", "False").replace("&&", " and ").replace("||", " or ")
-py = re.sub(r"!(?!=)", " not ", py)
-if not rel_if or not re.fullmatch(r"[\sA-Za-z_.'()/]+", py):
-    bad.append(f"o) the release's 'if' is not one this test can read: {rel_if!r}")
-else:
-    tag, branch = "refs/tags/v1.2.3", "refs/heads/main"
-    for ref, res, want in [(tag, ["success"] * 11, True),
-                           (branch, ["success"] * 11, False),
-                           (tag, ["success"] * 10 + ["failure"], False),
-                           (tag, ["success"] * 10 + ["cancelled"], False),
-                           (tag, ["success"] * 10 + ["skipped"], False),
-                           (tag, ["success"] * 10 + ["abandoned"], False),
-                           (branch, ["success"] * 10 + ["abandoned"], False)]:
+# o) The condition of each release job, evaluated for the cases that matter (D148).
+for part, anc in (("server", server_needs), ("client", needs)):
+    rel_if = str(jobs.get(f"release-{part}", {}).get("if", ""))
+    if any("if" in jobs.get(a, {}) for a in anc) and not rel_if.startswith("always()"):
+        bad.append(f"o) a job release-{part} waits for can be skipped, so its 'if' must start with always() (GitHub skips a job whose ancestor was skipped)")
+    py = rel_if
+    py = re.sub(r"startsWith\(github\.ref, '([^']*)'\)", lambda m: f"ref.startswith({m.group(1)!r})", py)
+    py = re.sub(r"contains\(needs\.\*\.result, '([a-z]+)'\)", lambda m: f"({m.group(1)!r} in res)", py)
+    py = py.replace("always()", "True").replace("cancelled()", "False").replace("&&", " and ").replace("||", " or ")
+    py = re.sub(r"!(?!=)", " not ", py)
+    if not rel_if or not re.fullmatch(r"[\sA-Za-z_.'()/-]+", py):
+        bad.append(f"o) release-{part}: its 'if' is not one this test can read: {rel_if!r}")
+        continue
+    own, other = f"refs/tags/{part}-v1.2.3", f"refs/tags/{'client' if part == 'server' else 'server'}-v1.2.3"
+    cases = [(own, ["success"] * 11, True)] + [(own, ["success"] * 10 + [r], False) for r in ("failure", "cancelled", "skipped", "abandoned")]
+    cases += [(ref, ["success"] * 11, False) for ref in (other, "refs/heads/main", "refs/tags/v1.2.3")]
+    for ref, res, want in cases:
         got = bool(eval(py, {"__builtins__": {}}, {"ref": ref, "res": res}))
         if got != want:
-            bad.append(f"o) the release's 'if' is {got} for {ref} with needs {sorted(set(res))}, want {want}")
+            bad.append(f"o) release-{part}: its 'if' is {got} for {ref} with needs {sorted(set(res))}, want {want}")
 # r) The Linux client's two builds (D153).
 if not re.search(r"-path '\*/linux-\*' -name tapkvm-client-compat\b", cross) or 'test "$compat" = 3' not in cross:
     bad.append("r) the cross build does not count three Linux tapkvm-client-compat builds")
@@ -286,10 +331,14 @@ an = "\n".join(runs("android"))
 an_steps = json.dumps(jobs.get("android", {}).get("steps", []))
 if "secrets.TAPKVM_ANDROID_KEYSTORE_B64" not in an_steps or "secrets.TAPKVM_ANDROID_KEYSTORE_PASS" not in an_steps:
     bad.append("u) the android job does not take the release key from the secrets on a tag")
+if any("refs/tags/v'" in json.dumps(j) or "#v}" in json.dumps(j) for j in jobs.values()):
+    bad.append("bb) a job still looks for the joint tags v<version>")
+if "refs/tags/client-v" not in an_steps or "'refs/tags/'" in an_steps:
+    bad.append("u) the android job takes the release key on another tag than client-v*")
 if "signed=release" not in an or "tapkvm-android-" not in an:
     bad.append("u) the android job does not check signed=release and name the APK tapkvm-android-<version>.apk")
-rel = "\n".join(runs("release"))
-rel_files = json.dumps(jobs.get("release", {}).get("steps", []))
+rel = "\n".join(runs("release-client"))
+rel_files = json.dumps(jobs.get("release-client", {}).get("steps", []))
 if "tapkvm-android-*.apk" not in rel or "tapkvm-android-*.apk" not in rel_files:
     bad.append("u) the release does not publish tapkvm-android-<version>.apk and list it in SHA256SUMS-desktop")
 # y) The APK is the app itself (D181: no dev build): its app id is checked.
@@ -303,9 +352,7 @@ for n in apk:
         bad.append(f"z) job '{n}' runs Gradle without checking its wrapper first (gradle/actions/wrapper-validation)")
 # v) The release is a draft (D160): installed on the devices and checked before
 # the owner's step makes it public (docs/RELEASING.md); devices never see drafts.
-gh_rel = [st for st in jobs.get("release", {}).get("steps", []) if "softprops/action-gh-release@" in str(st.get("uses", ""))]
-if not gh_rel or str(gh_rel[0].get("with", {}).get("draft")).lower() != "true":
-    bad.append("v) the release job does not publish a draft")
+# Checked for both release jobs in bb) above.
 # aa) The macOS build falls over to macos-26 (D168).
 fb = jobs.get("macos-arm64-fallback", {})
 def listed(v):
@@ -362,14 +409,16 @@ n=14
 
 # q) The previous release: the newest lower version, from the same script as test-distros.sh.
 [ -f scripts/lib/prev-release.sh ] || fail "q) no scripts/lib/prev-release.sh"
-pr() { printf '%s\n' "${@:2}" | bash scripts/lib/prev-release.sh "$1"; }
-for c in "1.0.17||v1.0.17" "1.0.18|1.0.17|v1.0.17" "1.0.18|1.0.17|v1.0.17 v1.0.18" \
-         "1.0.10|1.0.9|v1.0.9 v1.0.10 v1.0.11" "1.1.0|1.0.17|v1.0.17 v1.0.9 v1.1.0-rc1" \
-         "1.0.18|1.0.17|1.0.17 v1.0.16" "1.0.1||" "2.0.0|1.10.0|v1.9.0 v1.10.0 v2.0.0"; do
-  IFS='|' read -r v want tags <<<"$c"
+pr() { printf '%s\n' "${@:3}" | bash scripts/lib/prev-release.sh "$1" "$2"; }
+for c in "server|1.0.17||v1.0.17" "server|1.0.18|v1.0.17|v1.0.17 v1.0.18" "client|1.0.10|v1.0.9|v1.0.9 v1.0.10 v1.0.11" \
+         "server|1.1.0|v1.0.17|v1.0.17 v1.0.9 v1.1.0-rc1" "server|1.0.18|1.0.17|1.0.17 v1.0.16" "server|1.0.1||" \
+         "client|2.0.0|v1.10.0|v1.9.0 v1.10.0 v2.0.0" "server|1.3.1|v1.3.0|v1.3.0 client-v1.4.0 server-v1.3.1" \
+         "client|1.4.0|v1.3.0|v1.3.0 server-v1.3.9 client-v1.4.0" "server|1.3.10|server-v1.3.9|v1.3.0 server-v1.3.9 server-v1.3.10 client-v1.3.9" \
+         "client|1.5.0|client-1.4.0|1.3.0 client-1.4.0 server-1.4.9 client-1.4.1-snapshot.abc" "client|1.3.0||v1.3.0"; do
+  IFS='|' read -r part v want tags <<<"$c"
   # shellcheck disable=SC2086  # the tags, one per word
-  got=$(pr "$v" $tags) || fail "q) prev-release.sh $v failed"
-  [ "$got" = "$want" ] || fail "q) previous release of $v among '$tags': got '$got', want '${want:-none}'"
+  got=$(pr "$part" "$v" $tags) || fail "q) prev-release.sh $part $v failed"
+  [ "$got" = "$want" ] || fail "q) previous release of $part $v among '$tags': got '$got', want '${want:-none}'"
 done
 step=$(python3 -c '
 import yaml
@@ -381,6 +430,7 @@ grep -q 'scripts/lib/prev-release.sh' <<<"$step" || fail "q) the upgrade test do
 grep -q 'gh release list' <<<"$step" || fail "q) the upgrade test picks the previous release from the tags, not the published releases"
 grep -q "git tag -l 'v\*' | scripts/lib/prev-release.sh" <<<"$step" && fail "q) the upgrade test reads the tags (a tag can have no release)"
 ! grep -q 'git describe' <<<"$step" || fail "q) the upgrade test still takes the newest tag (git describe), even the build's own version"
+for p in server client; do grep -q "for p in server client" <<<"$step" || fail "q) the upgrade test does not look for the previous $p release"; done
 grep -q 'prev-release.sh' scripts/test-distros.sh || fail "q) test-distros.sh does not pick the previous release with scripts/lib/prev-release.sh"
 n=$((n + 1))
 

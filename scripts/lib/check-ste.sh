@@ -6,7 +6,7 @@
 #
 # The text that this script checks:
 #   - the Markdown files, but not these records: docs/devlog/,
-#     docs/DECISIONS.md, docs/EXTERNAL-AUDIT.md, the CHANGELOG.md
+#     docs/DECISIONS.md, docs/EXTERNAL-AUDIT.md, the changelog
 #     entries of released versions, and the vendored third_party/ folders;
 #   - the strings of the programs (Rust, JavaScript, Kotlin and HTML in crates/,
 #     android/ and xtask/): the admin page, the clients, the messages and the
@@ -43,6 +43,7 @@ WORDS = {"begin": "start", "begins": "starts", "began": "started", "beginning": 
 WORD_RE = re.compile(r"(?<![\w-])(" + "|".join(re.escape(w) for w in sorted(WORDS, key=len, reverse=True)) + r")(?![\w-])", re.I)
 CONTR_RE = re.compile(r"\b[A-Za-z]+(?:n't|'ll|'re|'ve|'d)\b|\b(?:it's|that's|there's|here's|what's|let's|I'm)\b", re.I)
 ING_OK = {"string", "strings", "thing", "things", "ring", "spring", "warning", "warnings", "setting", "settings", "ping", "during"}
+CHANGELOGS = ("CHANGELOG.md", "CHANGELOG-server.md", "CHANGELOG-client.md")
 RECORDS = ("docs/devlog/", "docs/DECISIONS.md", "docs/EXTERNAL-AUDIT.md", "third_party/")
 bad = []
 
@@ -83,7 +84,7 @@ md = [f for f in subprocess.run(["git", "ls-files", "*.md"], capture_output=True
       if not f.startswith(RECORDS) and wanted(f)]
 for f in md:
     lines = open(f, encoding="utf-8").read().split("\n")
-    fence, live = False, f != "CHANGELOG.md"
+    fence, live = False, f not in CHANGELOGS
     para, start, limit, lone = [], 0, 25, False
 
     def flush():
@@ -101,7 +102,7 @@ for f in md:
         end = [l.strip() for l in lines[1:]].index("---") + 2
         lines = [""] * end + lines[end:]
     for n, line in enumerate(lines, 1):
-        if f == "CHANGELOG.md" and line.startswith("## "):
+        if f in CHANGELOGS and line.startswith("## "):
             flush()
             live = line.startswith("## [Unreleased]")
             continue

@@ -66,14 +66,12 @@ dist_bin() {
 # dist_packages VARIANT: the packages' folder.
 dist_packages() { local d; d=$(dist_variant_dir "$1") || return 1; echo "$d/packages"; }
 
-# dist_check [VERSION]: every file in dist/ is where the layout puts it, every
-# binaries folder has its binaries, and (with VERSION) every package in a
-# packages folder is of that version. Prints what is wrong; returns 1 if
+# dist_check [SERVER-VERSION [CLIENT-VERSION]]: every file in dist/ is where the layout puts it, every
+# binaries folder has its binaries, and (with versions) every package in a
+# packages folder is of the version of its part (D190; one version given: of both). Prints what is wrong; returns 1 if
 # anything is. Run from the project folder.
 dist_check() {
-  local want="${1:-}" bad=0 e v sub p f name deb rpm r
-  # The version as each package format writes it (scripts/package.sh, D90).
-  deb=${want%%+*}; deb=${deb/-/\~}; rpm=${want%%[-+]*}
+  local sv="${1:-}" cv="${2:-${1:-}}" want bad=0 e v sub p f name deb rpm r
   [ -d dist ] || return 0
   for e in dist/* dist/.[!.]*; do
     [ -e "$e" ] || continue
@@ -96,11 +94,14 @@ dist_check() {
         [ -f "$p/${name#\*}" ] || { echo "dist: $p/SHA256SUMS lists ${name#\*}, which is missing"; bad=1; }
       done < "$f"
     done
-    if [ -n "$want" ] && [ -d "dist/$v/packages" ]; then
+    if [ -n "$sv" ] && [ -d "dist/$v/packages" ]; then
       for f in "dist/$v/packages"/*; do
         [ -f "$f" ] || continue
         name=${f##*/}
         case "$name" in SHA256SUMS | SHA256SUMS.sig | sbom.cdx.json) continue ;; esac
+        case "$name" in tapkvm-server*) want=$sv ;; *) want=$cv ;; esac
+        # The version as each package format writes it (scripts/package.sh, D90).
+        deb=${want%%+*}; deb=${deb/-/\~}; rpm=${want%%[-+]*}
         case "$name" in
           *"_${deb}_"* | *"-${rpm}-"* | *"-$want-"* | *"-$want."*) ;;
           *) echo "dist: $f is not of version $want (left over from an earlier build?)"; bad=1 ;;

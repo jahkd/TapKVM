@@ -61,8 +61,7 @@ T=aarch64-apple-darwin SET=apple-silicon
 rustup target list --installed 2>/dev/null | grep -qx "$T" || rustup target add "$T" \
   || die "Rust's standard library for $T is missing and rustup could not add it"
 
-VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-[ -n "$VERSION" ] || die "cannot read the version from Cargo.toml (run this from the repository)"
+VERSION=$(scripts/lib/version.sh client) || die "cannot read the client's version (run this from the repository)"
 # Everything the build and the packaging use, checked before an hour of compiling.
 for tool in codesign diskutil hdiutil plutil shasum sed install; do
   command -v "$tool" >/dev/null || die "'$tool' is missing (it comes with macOS or Apple's command-line tools)"
@@ -116,8 +115,8 @@ for prog in $PROGS; do
   codesign --force --sign - "$d/$prog"
 done
 echo "==> $SET: TapKVM.app and the disk image"
-scripts/package.sh macos --binary "$d/tapkvm-client" --out "$d" --version "$VERSION"
-printf 'prod\nfeatures=gui\nversion=%s\nplatform=macos-%s\n' "$VERSION" "$SET" > "$d/VARIANT"
+scripts/package.sh macos --binary "$d/tapkvm-client" --out "$d"
+printf 'prod\nfeatures=gui\nclient_version=%s\nplatform=macos-%s\n' "$VERSION" "$SET" > "$d/VARIANT"
 (cd "$d" && shasum -a 256 tapkvm-* TapKVM-*.dmg > SHA256SUMS)
 cp docs/PLATFORMS.md dist/prod/PLATFORMS.md   # which file is for which Mac and device
 

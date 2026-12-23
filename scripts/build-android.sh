@@ -160,7 +160,7 @@ fi
 # The version: the workspace's (versionName), and as a number Android compares
 # (versionCode: 1.2.3 -> 10203; a pre-release 1.2.3-rc.1 shares its release's number
 # and is installed over by it only after uninstalling).
-VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+VERSION=$(scripts/lib/version.sh client)
 IFS=. read -r MA MI PA <<<"${VERSION%%[-+]*}"
 [ "$MI" -lt 100 ] && [ "$PA" -lt 100 ] || { echo "error: version $VERSION does not fit versionCode (minor and patch below 100)" >&2; exit 1; }
 CODE=$((MA * 10000 + MI * 100 + PA))

@@ -1,11 +1,9 @@
 # Changelog
 
-All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [SemVer](https://semver.org/).
-- Add entries under **[Unreleased]** in the same change that makes them.
-- Sections: Added / Changed / Fixed / Security / Removed.
-- Design rationale lives in `docs/DECISIONS.md` (D-numbers). Session detail lives in `docs/devlog/`.
+The changes up to 1.3.0, the last release with the server and the clients together. This file is a record and gets no new entries. Each part has its own changelog now:
 
-## [Unreleased]
+- [CHANGELOG-server.md](CHANGELOG-server.md): the server, the admin page, the command line and the firmware.
+- [CHANGELOG-client.md](CHANGELOG-client.md): the desktop client and the Android app.
 
 ## [1.3.0] - 2026-12-23
 

@@ -26,7 +26,7 @@ while [ $# -gt 0 ]; do
     *) ONLY+=("$1"); shift ;;
   esac
 done
-V=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+V=$(scripts/lib/version.sh client)
 LINES=()
 while read -r img plat kind _; do
   case "$img" in ''|'#'*) continue ;; esac

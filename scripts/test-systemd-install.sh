@@ -45,7 +45,7 @@ trap 'python3 -c "import shutil,sys; shutil.rmtree(sys.argv[1], ignore_errors=Tr
 # shellcheck source=scripts/rust-env.sh
 source scripts/rust-env.sh >/dev/null
 cargo xtask release-key --key "$UPD/test.pk8" --pub-dir "$UPD/pub" >/dev/null
-cargo xtask bundle --target x86_64-unknown-linux-musl --binary "$BIN" --key "$UPD/test.pk8" --keys "$UPD/pub" -o "$UPD/test.tapkvmpkg" >/dev/null
+cargo xtask bundle --target x86_64-unknown-linux-musl --binary "$BIN" --version "$(scripts/lib/version.sh server)" --key "$UPD/test.pk8" --keys "$UPD/pub" -o "$UPD/test.tapkvmpkg" >/dev/null
 rm -f "$UPD/test.pk8"   # the private half is not needed again
 
 
