@@ -67,13 +67,13 @@
 - **1.1.2 (D165, D166):** the screens of the Android app are Kotlin and Jetpack Compose over the Rust engine. The docs and the app text follow ASD-STE100, and `scripts/lib/check-ste.sh` checks them.
 - **1.1.6 (D167, D168):** the Android app works with the *Nearby devices* permission of Android 17 and stays on Wi-Fi. CI builds the disk image on macOS 26 if macOS 27 gives no runner. GitHub gave no macOS runner for this release, so its disk image was built on a MacBook.
 - **1.2.0 (D169–D178):** the summary is at the top of this file. GitHub gave no macOS runner in two tries, so the disk image was built on a MacBook from the commit of the tag. The other files are from CI.
-- **1.3.0 (D179–D183):** the summary is at the top of this file. It is the last release with the server and the clients together, and it stays "Latest" on GitHub.
-- **Published on GitHub:** 1.2.0 (the latest) and 1.1.6. The owner removed 1.1.2 and the tags with no release.
+- **1.3.0 (D179–D189):** the summary is at the top of this file. It is the last release with the server and the clients together, and it stays "Latest" on GitHub. The owner tried the draft on the devices before the publication. GitHub gave no macOS runner, so the disk image was built on a MacBook from the tag.
+- **Published on GitHub:** 1.3.0 only. The owner removed all older releases and tags one time, on 2026-12-23. Their commits are in `main`.
 
 **Verification so far:**
-- **1789 Rust tests** in the gate run of 2026-12-22 (1415 server, 233 client, 19 remote access, 79 Android engine, 8 protocol, 4 keyboard-bridge protocol, 16 update packages, 15 tooling). These are unit tests plus in-process API, WebSocket, supervisor, permission, terminal and feature-interaction suites. Also property tests, upgrade fixtures of 1.0.0 and 1.0.10, and robustness tests. 12 fuzz targets (`fuzz/`, 30 s each in CI). Shell tests: update apply/roll-back, uninstall, attribution check. clippy `-D warnings` and cargo-deny pass with no advisory exceptions.
+- **1856 Rust tests** in the gate run of 2026-12-23 (1428 server, 252 client, 35 remote access, 90 Android engine, 8 protocol, 4 keyboard-bridge protocol, 24 update packages, 15 tooling). These are unit tests plus in-process API, WebSocket, supervisor, permission, terminal and feature-interaction suites. Also property tests, upgrade fixtures of 1.0.0 and 1.0.10, and robustness tests. 10 fuzz targets (`fuzz/`, 30 s each in CI). Shell tests: update apply/roll-back, uninstall, attribution check. clippy `-D warnings` and cargo-deny pass with no advisory exceptions.
 - **Drift tests** keep the docs correct. Every route has a guard and is in `docs/PROTOCOL.md` and `docs/ACCESS.md`. Every changing route is audited. Every decision cited in code exists.
-- **Docker e2e suite 411/411** (2026-12-22 for 1.2.0). It includes encrypted backups and restore preparation (D107, D108) and the newer features. It also includes a real shell through the web terminal under the policy of root (D113), and audit entries at a TCP syslog collector (D114). Also the access review (D115) and the RTSP, MQTT and RDP off-switches.
+- **Docker e2e suite 401/401** (2026-12-23 for 1.3.0). It includes encrypted backups and restore preparation (D107, D108) and the newer features. It also includes a real shell through the web terminal under the policy of root (D113), and audit entries at a TCP syslog collector (D114). Also the access review (D115) and the RTSP and MQTT off-switches.
 - **Every supported distribution** in clean containers, 9 images (`scripts/test-distros.sh`, list in `scripts/lib/distro-images.txt`). This covers unit tests, our packages, the upgrade from the previous release, the package step of the installer and the whole installer with systemd (D156).
 - **GPU encoders** on a PC: NVENC and AMD VA-API, 300/300 frames.
 
@@ -89,12 +89,11 @@ Before the reinstall, the 1.0.0 development build passed 21 feature checks on th
 - **Not yet on the device:** mouse capture, 1080p sources, sound end to end over I2S, Home Assistant, real alert destinations.
 
 ## Priorities (in order)
-0. **Try 1.3.0 on the devices**, as a draft, before it is published. Install the files of the draft by hand, because no device sees a draft. 1.2.0 was published before a test on a device. Do these checks:
-   - On the Pi Zero W: the update, *Go back* and a restore. Also virtual media from a USB disk and from a network share, and the processor load of the idle box.
-   - On the Pi 3B screen: the new look, and the picture in full screen.
-   - On a phone: landscape with the rotation lock on, and pairing over the internet. Also the scanner.
-   - The admin page over the internet (D185), through the real Cloudflare tunnel. Try the switch, then the page on the phone and on a computer. In the page, try the terminal, an upload and a download.
-   - After the publication: the update that installs by itself, on the Pi 3B screen and on the phone (both from 1.2.0).
+0. **After 1.3.0:**
+   - The update that installs by itself, on the Pi 3B screen and on the phone. Only a published release can show it, so the next client release is the first full test.
+   - The USB connection between the Pi Zero W and the DVR. It ended at a daily restart on 2026-12-22, before the update of that day. The controller of the Pi waits, and the DVR does not answer. Examine the cable and the port of the DVR first.
+   - The video restarts with "not-negotiated" (D189). Look in the log of the Pi Zero W to see if they stopped.
+   - The separate releases (D179): own versions, tags and changelogs for the server and for the clients. A small client release is the first one.
 1. **Watch the Wi-Fi drops of the Pi.** The Pi often disappears from the LAN for long periods. On 2026-12-11 its log showed that it was *not* frozen (it renewed DHCP and synced NTP the whole time). Thus the cause is possibly the router/access point (ARP, client isolation, band steering) or power through the USB hub. Self-repair (D61) and the SD-card system log are now on. After the next drop, examine `journalctl -b -1`.
 2. **Hand checks on the Pi:** mouse capture, the new admin page on phone and PC.
 3. **The DVR as the source:** which HDMI modes it sends, relative vs absolute mouse and its scale, the pattern-lock drag.

@@ -70,17 +70,17 @@ scripts/dev-server.sh           # local server; scripts/check.sh before committi
 
 ## Quality
 
-Measured on 2026-12-22 for 1.2.0 with `scripts/check.sh --e2e --deny --coverage --distros`, the gate every release passes ([docs/TESTING.md](docs/TESTING.md)):
+Measured on 2026-12-23 for 1.3.0 with `scripts/check.sh --e2e --deny --coverage --distros`, the gate every release passes ([docs/TESTING.md](docs/TESTING.md)):
 
 | Check | Result |
 |---|---|
-| Rust tests | **1789 passed, 0 skipped**: server 1415, client 233, Android engine 79, remote access 19, update packages 16, tooling 15, protocol 8, keyboard-bridge protocol 4. Unit tests, in-process API, WebSocket, supervisor and permission suites, property and robustness tests, upgrade fixtures from older releases. |
-| Line coverage | **93.4 %** (57 648 lines, 3 812 missed). The gate fails below 93 %. Per crate: server 93.4 %, client 94.3 %, Android engine 83.4 %, remote access 93.8 %, update packages 96.7 %, keyboard-bridge protocol 97.8 %, protocol 91.3 %. Only the thin hardware and display layers (`*_sys.rs`, 0.7 % of the code) are left out. |
-| End-to-end | **411 checks** against a real server in Docker: sign-in, TOTP, elevation, permissions, streams, Home Assistant, backups, uploads, the file manager, the setup page |
-| Distributions | **9 container images** (Debian 13 and 12, Ubuntu 26.04 and 24.04, Fedora 44, Rocky Linux 9, AlmaLinux 9 and 10, Arch). Each image has the unit tests (1487, none skipped), the package install, the upgrade from the previous release and the installer's package step |
+| Rust tests | **1856 passed, 0 skipped**: server 1428, client 252, Android engine 90, remote access 35, update packages 24, tooling 15, protocol 8, keyboard-bridge protocol 4. Unit tests, in-process API, WebSocket, supervisor and permission suites, property and robustness tests, upgrade fixtures from older releases. |
+| Line coverage | **93.4 %** (57 952 lines, 3 800 missed). The gate fails below 93 %. Per crate: server 93.5 %, client 94.5 %, Android engine 83.4 %, remote access 92.8 %, update packages 96.9 %, keyboard-bridge protocol 97.8 %, protocol 91.3 %. Only the thin hardware and display layers (`*_sys.rs`, 0.7 % of the code) are left out. |
+| End-to-end | **401 checks** against a real server in Docker: sign-in, TOTP, elevation, permissions, streams, Home Assistant, backups, uploads, the file manager, the setup page |
+| Distributions | **9 container images** (Debian 13 and 12, Ubuntu 26.04 and 24.04, Fedora 44, Rocky Linux 9, AlmaLinux 9 and 10, Arch). Each image has the unit tests (1508, none skipped), the package install, the upgrade from the previous release and the installer's package step |
 | Static checks | clippy `-D warnings`, rustfmt, cargo-deny (licenses, advisories, bans, sources), shellcheck on every script, a Windows build |
 | Guards | Every API route has a permission check and an audit entry. Generated docs are current and help text names real pages. Forms validate in the page. No tool attribution, one version everywhere. Docs name files and options that exist. |
-| Fuzzing | 12 cargo-fuzz targets for the parsers that read network or file input (`fuzz/`, run by hand) |
+| Fuzzing | 10 cargo-fuzz targets for the parsers that read network or file input (`fuzz/`, 30 s each in CI) |
 
 ## Status
 
