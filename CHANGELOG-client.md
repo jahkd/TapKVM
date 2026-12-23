@@ -9,7 +9,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ## [Unreleased]
 
-## [1.3.1] - 2026-12-23
+Version 1.3.1 has a tag, but it was not published: its build on GitHub stopped.
 
 ### Changed
 - The desktop client and the Android app have their own releases (tags `client-v…`) and their own version number. The number can be different from the number of the box. The apps show their updates in the same place as before (D190).

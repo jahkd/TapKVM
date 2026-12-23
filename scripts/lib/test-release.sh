@@ -310,4 +310,16 @@ mkdir -p dist/release/client-1.4.0 dist/release/client-1.10.0
 [ "$(newest_client_release)" = dist/release/client-1.10.0 ] || fail "j) got $(newest_client_release), want client-1.10.0"
 ok
 
+# k) In a fresh checkout there is no dist/ folder, as in CI: the scripts must go on. The first
+# tag of client 1.3.1 stopped there with no message.
+mkdir -p "$T/k/cache/musl-tests" "$T/k/src" && cd "$REPO" && git archive HEAD | tar -x -C "$T/k/src"
+cp "$REPO/scripts/test-distros.sh" "$REPO/scripts/deploy-client.sh" "$T/k/src/scripts/"
+echo x > "$T/k/cache/musl-tests/list.txt"; cd "$T/k/src"
+out=$(TAPKVM_CACHE="$T/k/cache" TAPKVM_PREBUILT_TESTS=1 scripts/test-distros.sh --steps unit --build-only 2>&1) \
+  || fail "k) test-distros.sh stops with no dist/ folder: $out"
+grep -q "packages: none" <<<"$out" || fail "k) test-distros.sh found packages out of nothing: $out"
+DEBARCH=amd64 REL=x86_64 RELEASE="" bash -euo pipefail -c "$(grep -E '^(DEB|PKG)=' scripts/deploy-client.sh)" \
+  || fail "k) deploy-client.sh stops with no release folder"
+ok
+
 echo "release script tests: $n passed"

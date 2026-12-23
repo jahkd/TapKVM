@@ -85,7 +85,8 @@ release_folders() { { find dist/release -mindepth 1 -maxdepth 1 -type d 2>/dev/n
 # the version of this source, else dist/prod/packages. Joined, because the images test both parts.
 JOINED=""
 part_folder() { # part_folder PART VERSION
-  find dist/release -mindepth 1 -maxdepth 1 -type d \( -name "$1-$2" -o -name "$1-$2-snapshot.*" \) -exec ls -1dt {} + 2>/dev/null | sed -n 1p
+  [ -d dist/release ] || return 0   # a fresh checkout, as in CI
+  find dist/release -mindepth 1 -maxdepth 1 -type d \( -name "$1-$2" -o -name "$1-$2-snapshot.*" \) -exec ls -1dt {} + | sed -n 1p
 }
 if [ -z "$PKGS" ]; then
   PKGS=none

@@ -103,8 +103,8 @@ newest_client_release() {
 }
 [ -n "$RELEASE" ] || RELEASE=$(newest_client_release)
 sha_ok() { (cd "$RELEASE" && grep " $(basename "$1")\$" SHA256SUMS | sha256sum --quiet -c -) || die "$1 does not match $RELEASE/SHA256SUMS"; }
-DEB=$(find "${RELEASE:-/nonexistent}" -maxdepth 1 -name "tapkvm-client_*_$DEBARCH.deb" 2>/dev/null | head -1)
-PKG=$(find "${RELEASE:-/nonexistent}" -maxdepth 1 -name "tapkvm-client-*-linux-$REL.tar.gz" 2>/dev/null | head -1)
+DEB=$(find "${RELEASE:-/nonexistent}" -maxdepth 1 -name "tapkvm-client_*_$DEBARCH.deb" 2>/dev/null | head -1 || true)
+PKG=$(find "${RELEASE:-/nonexistent}" -maxdepth 1 -name "tapkvm-client-*-linux-$REL.tar.gz" 2>/dev/null | head -1 || true)
 # The computer must be able to run what is installed: the C library it was built against.
 needs_glibc() { LC_ALL=C grep -ao 'GLIBC_[0-9][0-9.]*' "$1" | sort -uV | tail -1 | cut -d_ -f2; }
 check_glibc() { # check_glibc <program file>
