@@ -7,6 +7,8 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-23
+
 1.3.0 is the last release that has the server and the clients together. After it, each has its own releases and version numbers.
 
 ### Added
