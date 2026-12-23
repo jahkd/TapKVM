@@ -32,17 +32,17 @@ build() { # build PART FROM-DIR TARGET-DIR
 }
 program() { if [ "$1" = server ]; then echo tapkvm-server; else echo tapkvm-test-client; fi; }
 released() { # released PART TAG: builds it if needed, prints the path
-  local key dir src
+  local key dir src out
   key=$(git rev-parse --short=12 "$2^{commit}"); [ "$1" = server ] || key="$key-$(sha256sum "$TOOL" | cut -c1-12)"
   dir="$TAPKVM_CACHE/compat/$1-$key"
   if [ ! -x "$dir/$(program "$1")" ]; then
     echo "==> building the $1 of $2" >&2
-    src="$dir.src"; rm -rf "$src"; mkdir -p "$src" "$dir"
+    src="$dir.src"; out="$dir.build"; rm -rf "$src" "$out"; mkdir -p "$src" "$dir"
     git archive "$2" | tar -x -C "$src"
     [ "$1" = server ] || cp "$TOOL" "$src/$TOOL"
-    build "$1" "$src" "$src/target" >&2
+    build "$1" "$src" "$out" >&2
     # The source stays: a debug build reads its embedded files from there.
-    cp "$src/target/debug/$(program "$1")" "$dir/"; rm -rf "$src/target"
+    cp "$out/debug/$(program "$1")" "$dir/"; rm -rf "$out"
   fi
   echo "$dir/$(program "$1")"
 }
