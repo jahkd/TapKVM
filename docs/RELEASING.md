@@ -201,7 +201,7 @@ There are two ways: decide before the tag, or finish a release whose tag is alre
 
 The build provenance (`gh attestation verify`) covers only the files that CI built. For the macOS files of such a release, the signed `SHA256SUMS-desktop` gives the proof.
 
-**After the tag** (1.1.6, 1.2.0 and 1.3.0 were made this way). All jobs passed but macOS, thus CI made no draft:
+**After the tag** (1.1.6, 1.2.0, 1.3.0 and the clients 1.3.2 were made this way). All jobs passed but macOS, thus CI made no draft:
 
 1. Make sure that only the three macOS jobs did not pass: `gh run view <run>`. If another job failed, find the cause first.
 2. Build the disk image on the Mac from the tag (step 3 above). Copy it to the machine with the release key. Keep it out of `dist/`: the gate refuses a release folder that has no signed list.

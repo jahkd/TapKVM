@@ -2,7 +2,7 @@
 
 **Read this first when you take over.** Keep it current. A person who changes the state, priorities or known issues updates this file in the same commit.
 
-*Last updated: 2026-12-23 (D1–D190, server release 1.3.0, client release 1.3.2: each program finds the releases of its own part (D179). The admin page (D180) and the Android app (D183) fit more screens, and the desktop client has a new look (D182). GitHub builds production only (D181). The admin page opens over the internet from the apps (D185), and Remote Desktop and VNC are gone (D186). 1.3.0 is the last joint release: after it, each part has its own version, changelog, tag and release (D190).)*
+*Last updated: 2026-12-24 (D1–D190, server release 1.3.0, client release 1.3.2: each program finds the releases of its own part (D179). The admin page (D180) and the Android app (D183) fit more screens, and the desktop client has a new look (D182). GitHub builds production only (D181). The admin page opens over the internet from the apps (D185), and Remote Desktop and VNC are gone (D186). 1.3.0 is the last joint release: after it, each part has its own version, changelog, tag and release (D190).)*
 
 ## Now (state in one screen)
 
@@ -68,7 +68,7 @@
 - **1.1.6 (D167, D168):** the Android app works with the *Nearby devices* permission of Android 17 and stays on Wi-Fi. CI builds the disk image on macOS 26 if macOS 27 gives no runner. GitHub gave no macOS runner for this release, so its disk image was built on a MacBook.
 - **1.2.0 (D169–D178):** the summary is at the top of this file. GitHub gave no macOS runner in two tries, so the disk image was built on a MacBook from the commit of the tag. The other files are from CI.
 - **1.3.0 (D179–D189):** the summary is at the top of this file. It is the last release with the server and the clients together, and it stays "Latest" on GitHub. The owner tried the draft on the devices before the publication. GitHub gave no macOS runner, so the disk image was built on a MacBook from the tag.
-- **Published on GitHub:** 1.3.0 only. The owner removed all older releases and tags one time, on 2026-12-23. Their commits are in `main`.
+- **Published on GitHub:** 1.3.0 ("Latest") and the clients 1.3.2 (2026-12-24, the first separate release). The tag `client-v1.3.1` has no release. The owner removed all releases and tags before 1.3.0 one time, on 2026-12-23. Their commits are in `main`.
 
 **Verification so far:**
 - **1856 Rust tests** in the gate run of 2026-12-23 (1428 server, 252 client, 35 remote access, 90 Android engine, 8 protocol, 4 keyboard-bridge protocol, 24 update packages, 15 tooling). These are unit tests plus in-process API, WebSocket, supervisor, permission, terminal and feature-interaction suites. Also property tests, upgrade fixtures of 1.0.0 and 1.0.10, and robustness tests. 10 fuzz targets (`fuzz/`, 30 s each in CI). Shell tests: update apply/roll-back, uninstall, attribution check. clippy `-D warnings` and cargo-deny pass with no advisory exceptions.
@@ -90,10 +90,10 @@ Before the reinstall, the 1.0.0 development build passed 21 feature checks on th
 
 ## Priorities (in order)
 0. **After 1.3.0:**
-   - The update that installs by itself, on the Pi 3B screen and on the phone. Only a published release can show it, so the next client release is the first full test.
+   - The update that installs by itself, on the Pi 3B screen and on the phone. Only a published release can show it, and the clients 1.3.2 are the first full test.
    - The USB connection between the Pi Zero W and the DVR. It ended at a daily restart on 2026-12-22, before the update of that day. The controller of the Pi waits, and the DVR does not answer. Examine the cable and the port of the DVR first.
    - The video restarts with "not-negotiated" (D189). Look in the log of the Pi Zero W to see if they stopped.
-   - The first separate release (D179, D190): the client release 1.3.2, with no new functions. GitHub makes a draft first. After its publication, make sure that a phone, the Pi 3B screen and a desktop client find it, and that the box is offered nothing.
+   - The first separate release (D179, D190): the client release 1.3.2 is published, with no new functions. Make sure that a phone, the Pi 3B screen and a desktop client find it, and that the box is offered nothing. On 2026-12-24 the Pi 3B screen still had 1.3.0.
 1. **Watch the Wi-Fi drops of the Pi.** The Pi often disappears from the LAN for long periods. On 2026-12-11 its log showed that it was *not* frozen (it renewed DHCP and synced NTP the whole time). Thus the cause is possibly the router/access point (ARP, client isolation, band steering) or power through the USB hub. Self-repair (D61) and the SD-card system log are now on. After the next drop, examine `journalctl -b -1`.
 2. **Hand checks on the Pi:** mouse capture, the new admin page on phone and PC.
 3. **The DVR as the source:** which HDMI modes it sends, relative vs absolute mouse and its scale, the pattern-lock drag.
