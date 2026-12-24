@@ -199,7 +199,7 @@ There are two ways: decide before the tag, or finish a release whose tag is alre
    - `gh release upload client-v<version> TapKVM-*-macos-*.dmg SHA256SUMS-desktop SHA256SUMS-desktop.sig --clobber`
 6. Check the draft and publish it ("Publication" above). Then delete the variable: `gh variable delete MACOS_BUILT_LOCALLY`, so the next release builds macOS on GitHub again.
 
-The build provenance (`gh attestation verify`) covers only the files that CI built. For the macOS files of such a release, the signed `SHA256SUMS-desktop` gives the proof.
+The build provenance (`gh attestation verify`, which `gh` 2.46 does not have) covers only the files that CI built. For the macOS files of such a release, the signed `SHA256SUMS-desktop` gives the proof.
 
 **After the tag** (1.1.6, 1.2.0, 1.3.0 and the clients 1.3.2 were made this way). All jobs passed but macOS, thus CI made no draft:
 
