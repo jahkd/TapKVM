@@ -433,5 +433,16 @@ A tunnelled request carries no cookie: the server removes the `Cookie` header, s
 
 Each audit entry made through the tunnel ends in ` (through the tunnel)` (D175). Wrong sign-ins and wrong pairing codes through the tunnel also count toward limits for all tunnelled clients together: 100 sign-ins and 30 pairing codes in 10 minutes (D175). The per-address limits key an IPv6 address by its /64 network. This includes the camera (RTSP) sign-ins.
 
-The limits for one account (10 wrong sign-ins, 5 wrong authenticator codes) are separate for the tunnel and the private network. Thus wrong sign-ins from the internet do not lock the account at home. Wrong pairing codes through the tunnel do not cancel the open codes. The tunnel carries at most 32 connections at once, and answers 503 to one more.
+The limits for one account (10 wrong sign-ins, 5 wrong authenticator codes) are separate for the tunnel and the private network. Thus wrong sign-ins from the internet do not lock the account at home. Wrong pairing codes through the tunnel do not cancel the open codes. The tunnel has limits for its connections, because each person who knows the hostname can open one (D191):
+
+| Limit | Value | Then |
+|---|---|---|
+| Connections at once, together | 32 | 503 |
+| Connections at once from one address (IPv6: one /64 network) | 16 | 429 |
+| Time for the TLS handshake | 15 seconds | The connection closes |
+| Time for a complete request head, the first and each next one | 30 seconds | The connection closes |
+| Time for the body of an app's request | 15 seconds | 408, and the connection closes |
+| Size of the body of an app's request | 64 KiB | 413 |
+
+An open stream counts as a connection. Inside the tunnel the box speaks HTTP/1.1 only.
 

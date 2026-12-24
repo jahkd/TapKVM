@@ -2993,3 +2993,22 @@ Tests: `netd_lynis.rs`, `netd_hardening.rs`, `netd_compliance.rs`, `the_mode_tha
 | Does an old program work with a new one | the protocol number only; **a test with the last release** | `scripts/test-compat.sh`, in each run of `scripts/check.sh` | The two sides now have different versions in normal use |
 
 Tests: `scripts/lib/test-version.sh`, `scripts/lib/test-release.sh` (c, d, g–j), `scripts/lib/test-ci.sh` (o, q, bb), `scripts/test-compat.sh`. The compatibility test fails if one side has another protocol number. All Rust tests also passed with server 1.3.1 and clients 1.4.0.
+
+## D191 — The tunnel closes silent connections, and one address cannot take each place
+
+**Decided (2026-12-25). Selected by: user** (correct the fault) **and agent** (how).
+
+The tunnel has 32 places (D159). After the TLS handshake, nothing closed a connection that sent no request. Thus 32 silent connections blocked remote access, and no sign-in was necessary.
+
+| Question | Options | Chosen | Why |
+|---|---|---|---|
+| A silent connection | a timer in hyper only; **a timer, and HTTP/1.1 only** | 30 seconds for each request head | With HTTP/2 as a choice, hyper waits for the version with no limit. The apps use HTTP/1.1 only |
+| The value | 10 seconds; **30 seconds** | 30 seconds | The admin page uses an idle connection again for 15 seconds |
+| A slow body | no limit; for all requests; **for the requests of the apps** | 15 seconds and 64 KiB | These routes answer before a sign-in. An upload on the admin page needs a sign-in and can be slow |
+| Places for one address | 8; **16**; no limit | 16 | One app opens 16 connections at most. Two apps at one address use fewer in normal use |
+| IPv6 | the address; **the /64 network** | The same key as for the sign-in limits (D175) | A client can change its address in its network |
+| An open stream | no place (before); **one place** | The connection itself holds the place | Before, a stream gave its place back when it started, so the limit did not count it |
+
+**What stays possible:** a person with many addresses can still use all places with new connections. Only a rule at Cloudflare can stop that (rate limit or WAF for the hostname).
+
+Tests: `silent_connections_do_not_lock_the_apps_out`, `a_slow_request_body_does_not_keep_a_place`, `one_address_cannot_take_every_place`, `an_open_stream_keeps_its_place_and_is_not_cut`, `the_limits_leave_room_for_the_apps`.

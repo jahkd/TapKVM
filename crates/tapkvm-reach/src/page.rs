@@ -199,7 +199,7 @@ where
 }
 
 /// How long an idle connection to the box is used again.
-const KEEP_FOR: Duration = if cfg!(test) { Duration::from_millis(300) } else { Duration::from_secs(15) };
+pub const KEEP_FOR: Duration = if cfg!(test) { Duration::from_millis(300) } else { Duration::from_secs(15) };
 
 /// Whose connection `from` -> `to` is: the user id in a table of `/proc/net` (`tcp`, `tcp6`).
 #[cfg(target_os = "linux")]

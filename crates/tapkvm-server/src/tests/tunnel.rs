@@ -71,6 +71,17 @@ async fn listener(app: Arc<App>) -> SocketAddr {
 /// One HTTP/1.1 request through the tunnel as cloudflared would carry it; the
 /// answer's status line and body, or the WebSocket refusal.
 async fn through(addr: SocketAddr, cf_ip: Option<&str>, fp: &str, req: &str) -> Result<(u16, String), String> {
+    let mut tls = dial(addr, cf_ip, fp).await?;
+    tls.write_all(req.as_bytes()).await.unwrap();
+    let mut out = Vec::new();
+    let _ = tls.read_to_end(&mut out).await;
+    let out = String::from_utf8_lossy(&out).to_string();
+    let status = out.split(' ').nth(1).and_then(|s| s.parse().ok()).ok_or(format!("no answer: {out:?}"))?;
+    Ok((status, out.split("\r\n\r\n").nth(1).unwrap_or("").to_string()))
+}
+
+/// The app's TLS connection through the tunnel, before any request.
+async fn dial(addr: SocketAddr, cf_ip: Option<&str>, fp: &str) -> Result<AppTls, String> {
     let mut r = format!("ws://{addr}{E2E_PATH}").into_client_request().unwrap();
     if let Some(ip) = cf_ip {
         r.headers_mut().insert("cf-connecting-ip", ip.parse().unwrap());
@@ -90,16 +101,7 @@ async fn through(addr: SocketAddr, cf_ip: Option<&str>, fp: &str, req: &str) -> 
         .dangerous()
         .with_custom_certificate_verifier(Arc::new(Pin(fp.into())))
         .with_no_client_auth();
-    let mut tls = tokio_rustls::TlsConnector::from(Arc::new(cfg))
-        .connect(ServerName::try_from("pi").unwrap(), bytes)
-        .await
-        .map_err(|e| e.to_string())?;
-    tls.write_all(req.as_bytes()).await.unwrap();
-    let mut out = Vec::new();
-    let _ = tls.read_to_end(&mut out).await;
-    let out = String::from_utf8_lossy(&out).to_string();
-    let status = out.split(' ').nth(1).and_then(|s| s.parse().ok()).ok_or(format!("no answer: {out:?}"))?;
-    Ok((status, out.split("\r\n\r\n").nth(1).unwrap_or("").to_string()))
+    tokio_rustls::TlsConnector::from(Arc::new(cfg)).connect(ServerName::try_from("pi").unwrap(), bytes).await.map_err(|e| e.to_string())
 }
 
 fn get(path: &str) -> String {
@@ -869,4 +871,127 @@ async fn the_lock_on_the_box_beats_every_administrator() {
     for a in ["admin_page.locked", "admin_page.unlocked"] {
         assert!(rows.iter().any(|r| r.action == a), "{a}");
     }
+}
+
+type AppTls = tokio_rustls::client::TlsStream<tokio::io::DuplexStream>;
+
+/// Limits that a test reaches in a moment.
+fn small(total: usize, each: usize) -> Limits {
+    Limits { total, each, head: Duration::from_millis(600), body: Duration::from_millis(600) }
+}
+
+async fn limited(limits: Limits) -> (String, Arc<App>, SocketAddr) {
+    let fp = active_tls();
+    let (app, _rx) = test_app();
+    app.db.set_setting(KEY_ENABLED, "1").unwrap();
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let a = l.local_addr().unwrap();
+    let r = relay_with(app.clone(), limits);
+    tokio::spawn(async move { axum::serve(l, r).await });
+    (fp, app, a)
+}
+
+/// Does the box end this connection within 5 seconds?
+async fn ends(tls: &mut (impl tokio::io::AsyncRead + Unpin)) -> bool {
+    let mut out = Vec::new();
+    tokio::time::timeout(Duration::from_secs(5), tls.read_to_end(&mut out)).await.is_ok()
+}
+
+/// A person who knows only the hostname cannot keep every place: connections that send
+/// nothing, a part of a request, or nothing after a first request are closed.
+#[tokio::test(flavor = "multi_thread")]
+async fn silent_connections_do_not_lock_the_apps_out() {
+    let (fp, _app, addr) = limited(small(4, 4)).await;
+    let ip = Some("203.0.113.66");
+    let mut silent = dial(addr, ip, &fp).await.unwrap();
+    let mut version = dial(addr, ip, &fp).await.unwrap();
+    version.write_all(b"PRI * HT").await.unwrap();
+    let mut part = dial(addr, ip, &fp).await.unwrap();
+    part.write_all(b"GET /api/info HTTP/1.1\r\nHost: kvm.exa").await.unwrap();
+    let mut after = dial(addr, ip, &fp).await.unwrap();
+    after.write_all(b"GET /api/info HTTP/1.1\r\nHost: kvm.example.com\r\n\r\n").await.unwrap();
+    assert!(through(addr, Some("198.51.100.9"), &fp, &get("/api/info")).await.unwrap_err().contains("503"), "every place is in use");
+    let (a, b, c, d) = tokio::join!(ends(&mut silent), ends(&mut version), ends(&mut part), ends(&mut after));
+    assert_eq!((a, b, c, d), (true, true, true, true), "silent, part of the version, part of the head, idle after a request");
+    assert_eq!(through(addr, Some("198.51.100.9"), &fp, &get("/api/info")).await.unwrap().0, 200, "the places are free again");
+}
+
+/// A request whose body never comes, or comes a byte at a time, does not keep its place.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_slow_request_body_does_not_keep_a_place() {
+    let (fp, _app, addr) = limited(small(4, 4)).await;
+    for path in ["/api/login", "/api/pair", "/api/admin-page/open"] {
+        let tls = dial(addr, Some("203.0.113.66"), &fp).await.unwrap();
+        let (mut r, mut w) = tokio::io::split(tls);
+        let head =
+            format!("POST {path} HTTP/1.1\r\nHost: kvm.example.com\r\nContent-Type: application/json\r\nContent-Length: 500\r\n\r\n");
+        w.write_all(head.as_bytes()).await.unwrap();
+        let drip = tokio::spawn(async move {
+            while w.write_all(b" ").await.is_ok() {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        });
+        assert!(ends(&mut r).await, "{path}");
+        drip.abort();
+    }
+}
+
+/// One address gets its share of the places and no more; an IPv6 client is its /64 network.
+#[tokio::test(flavor = "multi_thread")]
+async fn one_address_cannot_take_every_place() {
+    let (fp, _app, addr) = limited(Limits { head: Duration::from_secs(60), ..small(8, 2) }).await;
+    for (mine, same, other) in
+        [("203.0.113.66", "203.0.113.66", "203.0.113.67"), ("2001:db8:1:2::1", "2001:db8:1:2:ffff::9", "2001:db8:1:3::1")]
+    {
+        let first = dial(addr, Some(mine), &fp).await.unwrap();
+        let _second = dial(addr, Some(mine), &fp).await.unwrap();
+        let e = through(addr, Some(same), &fp, &get("/api/info")).await.unwrap_err();
+        assert!(e.contains("429"), "{same}: {e}");
+        assert_eq!(through(addr, Some(other), &fp, &get("/api/info")).await.unwrap().0, 200, "{other}");
+        drop(first);
+        let mut st = 0;
+        for _ in 0..50 {
+            st = through(addr, Some(same), &fp, &get("/api/info")).await.map_or(0, |r| r.0);
+            if st == 200 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(st, 200, "{same}: a closed connection gives its place back");
+    }
+}
+
+/// An open stream keeps its place for as long as it is open, and the time limit for a
+/// request does not end it.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_open_stream_keeps_its_place_and_is_not_cut() {
+    let (fp, _app, addr) = limited(small(8, 1)).await;
+    let ip = Some("203.0.113.66");
+    let mut s = dial(addr, ip, &fp).await.unwrap();
+    let up = "GET /api/stream HTTP/1.1\r\nHost: kvm.example.com\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n";
+    s.write_all(up.as_bytes()).await.unwrap();
+    let mut b = [0u8; 12];
+    s.read_exact(&mut b).await.unwrap();
+    assert_eq!(&b, b"HTTP/1.1 101");
+    // Longer than the limit for a request, shorter than the stream's limit for a sign-in (10 s).
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert!(through(addr, ip, &fp, &get("/api/info")).await.unwrap_err().contains("429"), "the stream is open and has its place");
+    drop(s);
+    for _ in 0..50 {
+        if through(addr, ip, &fp, &get("/api/info")).await.is_ok_and(|r| r.0 == 200) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("the place of a closed stream did not come back");
+}
+
+/// The limits leave room for the apps: one app can open its most connections, and the
+/// admin page can use an idle connection again.
+#[test]
+fn the_limits_leave_room_for_the_apps() {
+    let l = Limits::default();
+    assert!(l.each >= tapkvm_reach::forward::MAX_CONNECTIONS, "one app");
+    assert!(l.each < l.total, "one address never has every place");
+    assert!(l.head >= tapkvm_reach::page::KEEP_FOR + Duration::from_secs(10), "an idle connection of the admin page");
 }

@@ -68,7 +68,7 @@ scripts/dev-server.sh           # local server; scripts/check.sh before committi
 | Test a release, feature by feature | [docs/TEST-PLAN.md](docs/TEST-PLAN.md) |
 | Write your own client, for example for iOS | [docs/PROTOCOL.md](docs/PROTOCOL.md) |
 | See how it works inside | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
-| Know *why* it is built this way | [docs/DECISIONS.md](docs/DECISIONS.md) (D1–D190, every option and the choice) |
+| Know *why* it is built this way | [docs/DECISIONS.md](docs/DECISIONS.md) (D1–D191, every option and the choice) |
 
 ## Quality
 

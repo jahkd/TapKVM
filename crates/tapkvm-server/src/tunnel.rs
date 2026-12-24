@@ -28,11 +28,15 @@ use axum::http::{HeaderMap, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use futures_util::{SinkExt, StreamExt};
+use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll};
 use std::time::Duration;
 use tapkvm_reach::E2E_PATH;
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tracing::{info, warn};
 
 pub const KEY_ENABLED: &str = "tunnel.enabled";
@@ -40,12 +44,27 @@ pub const KEY_ENABLED: &str = "tunnel.enabled";
 pub const KEY_HOST: &str = "tunnel.host";
 /// Setting: the admin page through the tunnel, for administrators' apps (D185). Off by default.
 pub const KEY_ADMIN_PAGE: &str = "tunnel.admin_page";
-/// Tunnelled connections at once (each app uses two or three).
-pub const MAX_CONNECTIONS: usize = 32;
+/// The limits of the listener. Everyone who knows the hostname can connect, so no
+/// connection keeps its place without a use, and no address gets every place.
+#[derive(Clone, Copy, Debug)]
+pub struct Limits {
+    /// Connections at once, for all clients together.
+    pub total: usize,
+    /// Connections at once for one address (IPv6: one /64 network). An app opens 16 at most.
+    pub each: usize,
+    /// The longest wait for a complete request head: the first one, and each next one.
+    pub head: Duration,
+    /// The longest wait for the complete body of an app's request.
+    pub body: Duration,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self { total: 32, each: 16, head: Duration::from_secs(30), body: Duration::from_secs(15) }
+    }
+}
 /// Added to the target of each audit entry made through the tunnel (D175).
 pub const AUDIT_MARK: &str = " (through the tunnel)";
-
-static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(MAX_CONNECTIONS);
 
 pub fn enabled(app: &App) -> bool {
     app.setting_bool(KEY_ENABLED, false)
@@ -146,8 +165,94 @@ pub async fn serve_in(app: Arc<App>, dir: PathBuf) {
 
 /// The listener's routes: `/e2e` and nothing else.
 pub fn relay(app: Arc<App>) -> Router {
-    let inner = apps_only(app.clone(), crate::api::router(app.clone()));
-    Router::new().route(E2E_PATH, get(upgrade)).with_state((app, inner))
+    relay_with(app, Limits::default())
+}
+
+fn relay_with(app: Arc<App>, limits: Limits) -> Router {
+    let inner = apps_only(app.clone(), crate::api::router(app.clone()), limits.body);
+    Router::new().route(E2E_PATH, get(upgrade)).with_state(Relay { app, inner, limits, places: Arc::default() })
+}
+
+#[derive(Clone)]
+struct Relay {
+    app: Arc<App>,
+    inner: Router,
+    limits: Limits,
+    places: Arc<Places>,
+}
+
+/// The open connections: how many each address has ([`crate::auth::limit_key`]).
+#[derive(Default)]
+struct Places(Mutex<HashMap<String, usize>>);
+
+/// The place of one connection; free again when dropped.
+struct Place(Arc<Places>, String);
+
+impl Places {
+    fn take(self: &Arc<Self>, ip: IpAddr, l: &Limits) -> Result<Place, StatusCode> {
+        let key = crate::auth::limit_key(&ip.to_string());
+        let mut m = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if m.get(&key).is_some_and(|n| *n >= l.each) {
+            return Err(StatusCode::TOO_MANY_REQUESTS);
+        }
+        if m.values().sum::<usize>() >= l.total {
+            return Err(StatusCode::SERVICE_UNAVAILABLE);
+        }
+        *m.entry(key.clone()).or_default() += 1;
+        Ok(Place(self.clone(), key))
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        let mut m = self.0.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(n) = m.get_mut(&self.1) {
+            *n -= 1;
+            if *n == 0 {
+                m.remove(&self.1);
+            }
+        }
+    }
+}
+
+/// A connection with its place. hyper hands the connection itself to an open stream,
+/// so the stream keeps the place too.
+struct Placed<T> {
+    io: T,
+    _place: Place,
+}
+
+impl<T: AsyncRead + Unpin> AsyncRead for Placed<T> {
+    fn poll_read(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.io).poll_read(cx, buf)
+    }
+}
+
+impl<T: AsyncWrite + Unpin> AsyncWrite for Placed<T> {
+    fn poll_write(mut self: Pin<&mut Self>, cx: &mut Context<'_>, b: &[u8]) -> Poll<std::io::Result<usize>> {
+        Pin::new(&mut self.io).poll_write(cx, b)
+    }
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.io).poll_flush(cx)
+    }
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.io).poll_shutdown(cx)
+    }
+}
+
+/// The largest body of an app's request (a sign-in, a pairing, the page switch).
+const APP_BODY: usize = 64 * 1024;
+
+/// An app's request with its whole body, or the refusal when the body does not come in
+/// time. These routes answer before a sign-in, so a slow body would keep its place.
+async fn whole(req: axum::extract::Request, limit: Duration) -> Result<axum::extract::Request, Response> {
+    let (head, body) = req.into_parts();
+    let no = |st: StatusCode| (st, [(header::CONNECTION, "close")]).into_response();
+    match tokio::time::timeout(limit, axum::body::to_bytes(body, APP_BODY)).await {
+        Ok(Ok(b)) => Ok(axum::extract::Request::from_parts(head, b.into())),
+        Ok(Err(_)) => Err(no(StatusCode::PAYLOAD_TOO_LARGE)),
+        Err(_) => Err(no(StatusCode::REQUEST_TIMEOUT)),
+    }
 }
 
 /// A request that came through the tunnel (request extension, set by `carry`).
@@ -184,7 +289,7 @@ pub fn app_route(method: &Method, path: &str) -> bool {
 /// one exception (D185): a request with the session of a page that was opened through
 /// the tunnel, while the switch is on, reaches the admin page and its API.
 /// A request without the tunnel's mark is refused the same way (fail closed).
-fn apps_only(app: Arc<App>, r: Router) -> Router {
+fn apps_only(app: Arc<App>, r: Router, body: Duration) -> Router {
     r.layer(axum::middleware::from_fn(move |mut req: axum::extract::Request, next: axum::middleware::Next| {
         let page = admin_page(&app)
             && crate::api::cookie_token(req.headers()).is_some_and(|t| {
@@ -198,13 +303,17 @@ fn apps_only(app: Arc<App>, r: Router) -> Router {
             // A sign-in made on the private network never comes through the tunnel.
             if !page {
                 req.headers_mut().remove(header::COOKIE);
+                req = match whole(req, body).await {
+                    Ok(r) => r,
+                    Err(refused) => return refused,
+                };
             }
             TUNNELLED.scope((), next.run(req)).await
         }
     }))
 }
 
-async fn upgrade(State((app, inner)): State<(Arc<App>, Router)>, h: HeaderMap, ws: WebSocketUpgrade) -> Response {
+async fn upgrade(State(Relay { app, inner, limits, places }): State<Relay>, h: HeaderMap, ws: WebSocketUpgrade) -> Response {
     if !enabled(&app) {
         return StatusCode::NOT_FOUND.into_response();
     }
@@ -212,17 +321,15 @@ async fn upgrade(State((app, inner)): State<(Arc<App>, Router)>, h: HeaderMap, w
         warn!("tunnel: a connection without Cloudflare's client address was refused");
         return StatusCode::BAD_REQUEST.into_response();
     };
-    let Ok(permit) = SLOTS.try_acquire() else {
-        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    let place = match places.take(ip, &limits) {
+        Ok(p) => p,
+        Err(full) => return full.into_response(),
     };
-    ws.max_message_size(4 * tapkvm_reach::pipe::CHUNK).on_upgrade(move |socket| async move {
-        let _permit = permit;
-        carry(socket, inner, ip).await;
-    })
+    ws.max_message_size(4 * tapkvm_reach::pipe::CHUNK).on_upgrade(move |socket| carry(socket, inner, ip, place, limits.head))
 }
 
 /// One tunnelled connection: the box's TLS inside the WebSocket, then the apps' API.
-async fn carry(socket: axum::extract::ws::WebSocket, inner: Router, ip: IpAddr) {
+async fn carry(socket: axum::extract::ws::WebSocket, inner: Router, ip: IpAddr, place: Place, head: Duration) {
     let (sink, stream) = socket.split();
     let rx = stream.map(|m| match m {
         Ok(Message::Binary(b)) => Ok(Some(b.to_vec())),
@@ -232,15 +339,21 @@ async fn carry(socket: axum::extract::ws::WebSocket, inner: Router, ip: IpAddr) 
     let tx = sink.with(|b: Vec<u8>| async move { Ok::<_, axum::Error>(Message::Binary(b.into())) });
     let bytes = tapkvm_reach::pipe::pipe(rx, Box::pin(tx));
     let Some(cfg) = crate::tls_server::active_config() else { return };
+    // HTTP/1 only, as the apps use: with a choice, the wait for the version has no limit.
+    let mut cfg = (*cfg).clone();
+    cfg.alpn_protocols = vec![b"http/1.1".to_vec()];
+    let cfg = Arc::new(cfg);
     let tls = match tokio::time::timeout(Duration::from_secs(15), tokio_rustls::TlsAcceptor::from(cfg).accept(bytes)).await {
         Ok(Ok(t)) => t,
         _ => return,
     };
     let svc = inner.layer(axum::Extension(ConnectInfo(SocketAddr::new(ip, 0)))).layer(axum::Extension(Tunnelled));
     let svc = hyper_util::service::TowerToHyperService::new(svc);
-    let _ = hyper_util::server::conn::auto::Builder::new(hyper_util::rt::TokioExecutor::new())
-        .serve_connection_with_upgrades(hyper_util::rt::TokioIo::new(tls), svc)
-        .await;
+    let io = hyper_util::rt::TokioIo::new(Placed { io: tls, _place: place });
+    // hyper has a limit for the head only with a timer.
+    let mut http = hyper_util::server::conn::auto::Builder::new(hyper_util::rt::TokioExecutor::new()).http1_only();
+    http.http1().timer(hyper_util::rt::TokioTimer::new()).header_read_timeout(head);
+    let _ = http.serve_connection_with_upgrades(io, svc).await;
 }
 
 #[cfg(test)]
