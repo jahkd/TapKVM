@@ -593,12 +593,13 @@ impl Netd {
 /// `pacman`; anything else has none to report), with fresh lists first
 /// if `refresh`.
 pub(super) async fn package_updates(pm: &str, refresh: bool) -> NetdResponse {
+    use crate::netctl::{PACKAGE_LISTS_SECS, PACKAGE_QUERY_SECS};
     if refresh {
         // Fresh lists, so the count is today's (pacman: no partial
         // sync, its list stays as the last full upgrade left it).
         let r = match pm {
-            "apt" => cmd("apt-get", &["-q", "update"], 600).await.map(|_| ()),
-            "dnf" => cmd("sh", &["-c", &format!("{} -q makecache", crate::modules::dnf_program())], 600).await.map(|_| ()),
+            "apt" => cmd("apt-get", &["-q", "update"], PACKAGE_LISTS_SECS).await.map(|_| ()),
+            "dnf" => cmd("sh", &["-c", &format!("{} -q makecache", crate::modules::dnf_program())], PACKAGE_LISTS_SECS).await.map(|_| ()),
             _ => Ok(()),
         };
         if let Err(e) = r {
@@ -606,10 +607,12 @@ pub(super) async fn package_updates(pm: &str, refresh: bool) -> NetdResponse {
         }
     }
     let out = match pm {
-        "apt" => cmd("apt", &["list", "--upgradable"], 120).await,
+        "apt" => cmd("apt", &["list", "--upgradable"], PACKAGE_QUERY_SECS).await,
         // check-update exits 100 when there are updates: read stdout either way.
-        "dnf" => cmd("sh", &["-c", &format!("{} -q check-update --cacheonly; true", crate::modules::dnf_program())], 120).await,
-        "pacman" => cmd("sh", &["-c", "pacman -Qu; true"], 120).await,
+        "dnf" => {
+            cmd("sh", &["-c", &format!("{} -q check-update --cacheonly; true", crate::modules::dnf_program())], PACKAGE_QUERY_SECS).await
+        }
+        "pacman" => cmd("sh", &["-c", "pacman -Qu; true"], PACKAGE_QUERY_SECS).await,
         _ => Ok(String::new()),
     };
     match out {

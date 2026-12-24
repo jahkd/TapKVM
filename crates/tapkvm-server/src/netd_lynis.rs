@@ -79,9 +79,10 @@ pub fn run_dir() -> Option<PathBuf> {
 
 async fn curl(url: &str, out: &Path) -> anyhow::Result<()> {
     let o = out.to_string_lossy();
+    let secs = crate::netctl::LYNIS_DOWNLOAD_SECS.to_string();
     let st = host::output(
         "curl",
-        &["-fsSL", "--proto", "=https", "--tlsv1.2", "--max-time", "120", "--max-filesize", "10000000", "-o", &o, url],
+        &["-fsSL", "--proto", "=https", "--tlsv1.2", "--max-time", &secs, "--max-filesize", "10000000", "-o", &o, url],
         None,
     )
     .await

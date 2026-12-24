@@ -508,6 +508,16 @@ pub struct NetdClient {
     path: String,
 }
 
+/// Time limits of slow programs in the helper, in seconds. The helper runs the
+/// programs with them, and [`NetdClient::timeout_for`] waits longer than that:
+/// with two separate numbers, the server stopped waiting for work that the
+/// helper still did.
+pub const PACKAGE_LISTS_SECS: u64 = 600;
+pub const PACKAGE_QUERY_SECS: u64 = 120;
+pub const SSH_KEYGEN_SECS: u64 = 300;
+/// One download of the Lynis update (the tags, the release, its signature).
+pub const LYNIS_DOWNLOAD_SECS: u64 = 120;
+
 impl NetdClient {
     pub fn new(path: &str) -> Self {
         Self { path: path.to_string() }
@@ -529,6 +539,12 @@ impl NetdClient {
                 Duration::from_secs(270)
             }
             NetdRequest::ToolRemove { .. } => Duration::from_secs(660),
+            // Longer than the programs of the helper may run (the constants above).
+            NetdRequest::PackageUpdates { refresh: true } => Duration::from_secs(PACKAGE_LISTS_SECS + PACKAGE_QUERY_SECS + 30),
+            NetdRequest::PackageUpdates { refresh: false } => Duration::from_secs(PACKAGE_QUERY_SECS + 30),
+            NetdRequest::SshKeygen { .. } => Duration::from_secs(SSH_KEYGEN_SECS + 30),
+            // Then the check of the signature and the unpacking.
+            NetdRequest::LynisUpdate => Duration::from_secs(3 * LYNIS_DOWNLOAD_SECS + 120),
             // Putting back a removed package means installing it; several on a small board take minutes.
             NetdRequest::HardeningReapply { .. } => Duration::from_secs(1800),
             // A package over a slow Wi-Fi link, then checking and unpacking it.
@@ -721,6 +737,25 @@ mod tests {
                     kind: "scheduled".into()
                 })
         );
+    }
+
+    /// A daily package check failed with "tapkvm-netd timed out" on a busy box:
+    /// the helper may take 12 minutes, and the server stopped after 90 seconds.
+    #[test]
+    fn the_server_waits_longer_than_the_helper_works() {
+        let waits = |r: NetdRequest| NetdClient::timeout_for(&r).as_secs();
+        assert!(waits(NetdRequest::PackageUpdates { refresh: true }) > PACKAGE_LISTS_SECS + PACKAGE_QUERY_SECS);
+        assert!(waits(NetdRequest::PackageUpdates { refresh: false }) > PACKAGE_QUERY_SECS);
+        assert!(waits(NetdRequest::LynisUpdate) > 3 * LYNIS_DOWNLOAD_SECS);
+        let keygen = NetdRequest::SshKeygen {
+            user: "pi".into(),
+            comment: String::new(),
+            authorize: false,
+            key_type: "rsa".into(),
+            passphrase: String::new(),
+        };
+        assert!(waits(keygen) > SSH_KEYGEN_SECS);
+        assert_eq!(waits(NetdRequest::Status), 90, "a quick request still fails soon");
     }
 
     #[test]

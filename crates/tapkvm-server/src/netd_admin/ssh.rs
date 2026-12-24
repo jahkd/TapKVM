@@ -258,7 +258,7 @@ pub(crate) async fn ssh_keygen_in(run_dir: &Path, u: &Passwd, comment: &str, aut
             args.extend(["-b", bits]);
         }
         // RSA 4096 can take a minute on a Pi Zero.
-        run("ssh-keygen", &args, 300).await?;
+        run("ssh-keygen", &args, crate::netctl::SSH_KEYGEN_SECS).await?;
         let mut private = std::fs::read_to_string(&f)?;
         if !passphrase.is_empty() {
             private = encrypt_private_key(&private, passphrase)?;
