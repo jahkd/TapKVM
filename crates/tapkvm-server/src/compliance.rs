@@ -77,6 +77,8 @@ pub struct Facts {
     pub remote_access: bool,
     /// The admin page opens over the internet too (D185).
     pub remote_page: bool,
+    /// The accounts that may open it there.
+    pub remote_admins: Vec<String>,
     /// The log is forwarded to a syslog server: UDP, not encrypted.
     pub syslog_remote: bool,
     /// Another firewall manager (firewalld, ufw) and the TapKVM ports it blocks (G10).
@@ -923,6 +925,7 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
     );
     // D187: what can be reached from the internet, and with what proof.
     let open_page = f.remote_access && f.remote_page;
+    let no_mfa: Vec<&str> = no_mfa.into_iter().filter(|n| f.remote_admins.iter().any(|a| a == n)).collect();
     let password_alone: Vec<&str> = no_mfa.iter().copied().filter(|n| !f.mfa_blocked.iter().any(|b| b == n)).collect();
     v.push(
         c(
@@ -1495,14 +1498,23 @@ mod fix_button_tests {
             let f = Facts {
                 remote_access: access,
                 remote_page: page,
-                web_users: vec![("ann".into(), true, true), ("bob".into(), true, totp), ("cam".into(), false, false)],
+                web_users: vec![
+                    ("ann".into(), true, true),
+                    ("bob".into(), true, totp),
+                    ("cam".into(), false, false),
+                    ("dee".into(), true, false),
+                ],
+                remote_admins: vec!["ann".into(), "bob".into()],
                 ..Default::default()
             };
             by(&evaluate(&f), "remote_access")
         };
         let bad = run(true, true, false);
         assert_eq!((bad.status, bad.fix), (Status::Fail, Some("admin_page_off")));
-        assert!(bad.detail.contains("bob") && !bad.detail.contains("ann") && !bad.detail.contains("cam"), "{}", bad.detail);
+        assert!(bad.detail.contains("bob"), "{}", bad.detail);
+        for other in ["ann", "cam", "dee"] {
+            assert!(!bad.detail.contains(other), "{other}: {}", bad.detail);
+        }
         for (access, page, totp) in [(true, true, true), (true, false, false), (false, true, false), (false, false, false)] {
             let c = run(access, page, totp);
             assert_eq!((c.status, c.fix), (Status::Pass, None), "{access} {page} {totp}: {}", c.detail);
@@ -1737,6 +1749,7 @@ mod fix_state_tests {
             remote_access: true,
             remote_page: true,
             require_totp: true,
+            remote_admins: vec!["ann".into(), "bob".into(), "cat".into()],
             mfa_blocked: blocked.iter().map(|s| s.to_string()).collect(),
             ..Default::default()
         };

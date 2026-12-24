@@ -18,10 +18,12 @@ what you see on the screen.
 9. [Record](#9-record)
 10. [Home Assistant](#10-home-assistant)
 11. [Alerts](#11-alerts)
+    - 11a. [Firewall](#11a-firewall)
 12. [Wi-Fi and the setup hotspot](#12-wi-fi-and-the-setup-hotspot)
 13. [Time](#13-time)
 14. [Security: what protects the box, and good habits](#14-security-what-protects-the-box-and-good-habits)
 15. [System page: SSH, backups, certificates, updates, power](#15-system-page-ssh-backups-certificates-updates-power)
+    - 15a. [Security checks](#15a-security-checks)
 16. [Files](#16-files)
 17. [Logs and the audit trail](#17-logs-and-the-audit-trail)
 18. [Install and update TapKVM](#18-install-and-update-tapkvm)
@@ -72,7 +74,8 @@ the box.
    - If they are the same, continue (*Advanced → Proceed*).
    - If they are not the same, stop. A different device answers at that address.
 3. Sign in with the username and the password from the file.
-4. **Change the password:** *Password* (top right).
+4. **Change the password:** *Password* (top right). Then remove the file with the first password.
+   Open *Security checks → Checks*. Click *Fix* at *First admin password is no longer stored on the device*.
 5. **Set up the authenticator:** *Settings → Security → Set up authenticator…*
    Scan the QR code with an authenticator app (Aegis, Google Authenticator,
    1Password, Bitwarden…). Enter the 6-digit code that the app shows.
@@ -191,7 +194,7 @@ remembered in that browser.
 |---|---|---|
 | **HDMI input** | *Signal locked* with the resolution and frame rate, or *No signal*. A **Diagnosis** line shows the cause: source off or cable loose, unsupported mode, or *probably HDCP* (copy protection, see §19) | *Rescan input* (ask the source for its mode again), *Restart pipeline* (restart capture and encoding) |
 | **Stream** | The quality being sent (resolution, frame rate, bitrate) and whether it adapts automatically | *Start recording*, *Recordings…* |
-| **Audio** | *Streaming*, *Paused* (nobody watching), or *No audio* (no audio wired, §8) | |
+| **Audio** | *Audio streaming*, *Paused* (nobody watching), *No audio* (no audio wired, §8), or *Disabled* (HDMI sound is off in *Settings → Video & audio*) | |
 | **Network** | Wi-Fi network and signal, addresses, hotspot state | |
 | **Storage & integrity** | When settings were last saved to the system disk, audit chain status | *Save to … now* (names the detected disk, for example *Save to SD card now*) |
 | **Connected viewers** | Who is watching, from where, with which app | *Disconnect* |
@@ -316,7 +319,7 @@ you turn it off.
 - **Auditor:** read-only: dashboard, users, settings, event log, audit trail, security checks.
 - **Security officer:** security checks and fixes, certificates, encryption and sign-in rules. Reads the audit trail and log. Cannot manage users or the system.
 - **User manager:** adds and removes watch-only users and their devices (for example new TVs or staff phones).
-- **System administrator:** network, settings, updates, backups, files, SSH, virtual media and the serial console. Cannot manage users or read the audit trail. Files and SSH give full control of the device, so select these people carefully.
+- **System administrator:** network, settings, updates, backups, files, SSH and the web terminal. Also the HDMI input, power, virtual media, the serial console and the event log. Cannot manage users or read the audit trail. Files and SSH give full control of the device, so select these people carefully.
 - **Administrator:** everything.
 
 You can give only the permissions that you have yourself. You cannot change,
@@ -398,7 +401,6 @@ keyboard and mouse, the card shows *ready*.
      characters (`z` and `y` changed, `"` instead of `@`), check this
      setting. TapKVM skips characters that have no key in the layout, and
      shows them under the picture. Italian has no key for `` ` `` and `~`.
-     Until now, we checked only US against a real device.
    - **Macros.** Saved key sequences. Any person who can control can run them
      with *Run macro* under the picture. An administrator writes them under
      *Settings → Remote control → Macros*, one step on each line. A step is a
@@ -449,7 +451,7 @@ One person at a time can use the console. It closes when you sign out, after
 15 minutes without typing, or if the cable is disconnected. *System
 administrator* and *Administrator* (permission *Serial console*) can use it,
 with your password or authenticator code. The audit trail records each open
-and close, but not what you type. Not tried on real hardware yet.
+and close, but not what you type.
 
 **Power** (*Settings → Remote control → Power*). Turn the device on and off
 from here. *Live preview* has the same buttons for each account with the
@@ -473,8 +475,7 @@ permission *Power*.
 
 *Operator*, *System administrator* and *Administrator* (permission *Power*)
 can use it. A change to the connection settings needs the security
-permission. The audit trail records everything. Not tried on real hardware
-yet.
+permission. The audit trail records everything.
 
 **Virtual media** (*Settings → Remote control → Virtual media*, Pi Zero and
 other boards with a USB device port). This shows a disk image or an ISO file
@@ -489,8 +490,7 @@ the device from here.
 
 The *Administrator* and *System administrator* groups (permission *Virtual
 media*) can use it. Insert, upload and delete ask again for your password or
-authenticator code. The audit trail records everything. Not tried on real
-hardware yet.
+authenticator code. The audit trail records everything.
 
 **Mouse type** (*Settings → Remote control*):
 - *Relative*: acts as a normal USB mouse, and works with almost every device.
@@ -580,7 +580,7 @@ and the Pi Zero cannot capture or encode it.
 | 1920×1080 at 24, 25 or 30 Hz | Shown as it is |
 | 1280×720 at 24 to 60 Hz | Shown as it is |
 | 1280×1024, 1280×960, 1280×800, 1024×768, 800×600, 640×480, 1440×900, 1600×900 at 60 Hz | Shown in its own shape. Above 720 lines, at up to 30 frames a second |
-| 1920×1080 at 50 Hz, 1600×1200 at 60 Hz | Tried (it fits the board on paper, but is untested). If no picture arrives, the page says so |
+| 1920×1080 at 50 Hz, 1600×1200 at 60 Hz | Fits the limits of the board. If no picture arrives, the page says so |
 | 1920×1080 at 60 Hz, anything larger | Not possible with this board. The page shows which mode arrived |
 
 **DVRs and recorders.** Most send one fixed mode from their own display menu,
@@ -666,7 +666,8 @@ Select one or more of these:
 - **E-mail** through the SMTP server of your mail provider.
 
 *Send test alert* checks the setup. *Remote syslog* copies the log to a
-different machine (optional). Each recipient gets one copy, also if you type
+different machine (optional). The card *Audit trail forwarding* on the same page
+sends a copy of each audit entry to a syslog server or a SIEM. Each recipient gets one copy, also if you type
 the address two times. To keep the saved SMTP password, leave the field empty.
 *Remove the saved password* deletes it.
 
@@ -736,7 +737,9 @@ anywhere through your own Cloudflare tunnel. The encryption of the apps ends on
 the box, so Cloudflare carries only data that it cannot read. The admin page
 stays on the local network, unless you turn on *Admin page over the internet* in
 the same section. Then an administrator can open it from a TapKVM app that is
-signed in, on each network. [REMOTE-ACCESS.md](REMOTE-ACCESS.md) tells how to
+signed in, on each network. Other accounts can open it at home only.
+
+[REMOTE-ACCESS.md](REMOTE-ACCESS.md) tells how to
 set up the tunnel in Cloudflare and how to turn it on here. To add an app that
 is away from home, use the pairing link or the QR code (§6).
 
@@ -774,6 +777,9 @@ What TapKVM does for you:
 
 Good habits:
 - Turn on the authenticator and keep the recovery codes.
+- Set the rules for all accounts under *Settings → Security → Sign-in rules*.
+  There you can make an authenticator necessary for accounts that can make
+  serious changes. You also set the shortest password.
 - Give each person their own account or pairing. Then you can revoke one
   without an effect on the others.
 - Do not forward the ports of the box on your router. To watch from outside,
@@ -785,7 +791,9 @@ Full details: [SECURITY.md](SECURITY.md).
 
 ## 15. System page: SSH, backups, certificates, updates, power
 
-All of these need elevation.
+Changes on these cards and backup downloads need elevation. *Linux users & SSH
+keys* also needs it to show its data. *Recordings* does not need it. *Storage*
+needs it only when you change *Automatic* or the Linux system log settings.
 
 | Card | Use |
 |---|---|
@@ -950,7 +958,7 @@ last result.
   automatically**. In both cases, TapKVM does not touch the protected services
   above.
 
-**Kernel modules** shows the loaded modules. *Load…* loads one (optionally at
+**Kernel modules** (*System → Terminal & packages*) shows the loaded modules. *Load…* loads one (optionally at
 every boot). *Unload* removes one. You cannot unload the modules that TapKVM
 needs (HDMI capture, the encoder, the USB keyboard/mouse, Wi-Fi, audio) from
 here. Thus a click cannot disconnect you. Changes need your authenticator code,
@@ -1036,8 +1044,8 @@ careful: you can break the system here.
   Edge, do not show a PDF here: download it)
 - videos (`.mkv`, `.webm`, `.mp4`), in which you can skip forward and back.
 
-The page shows web pages and SVG files as text, and never runs them. You can
-only download other files. Recordings have a *Watch* button (*System → Storage
+Other files, such as web pages and SVG files, have no *View* button. You can only
+download them. Recordings have a *Watch* button (*System → Storage
 & backup → Recordings*), also while TapKVM writes one.
 
 The page does not show the TapKVM data (accounts, keys, the audit trail, its

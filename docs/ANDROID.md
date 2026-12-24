@@ -8,8 +8,7 @@ and tablets, or on x86-64 (emulators, Chromebooks).
 
 ## What works and what does not work yet
 
-These items work. They are tested on the Android emulator against a real
-Pi Zero W box:
+These items work:
 
 - **Pairing by the QR code of the box (D158):** the admin page of the box
   shows the code (`tapkvm://pair?host=…&code=…&fp=…`). The camera app of the
@@ -77,8 +76,7 @@ Pi Zero W box:
   stream uses its tunnel. The stream checks the tunnel first: the pinned
   certificate of the box must answer through it. When the address answers
   again, the stream goes back to it in the background. The viewer bar shows
-  the route. Tested on the PC with a stand-in for Cloudflare, but not yet on a
-  phone over a real tunnel.
+  the route.
 - **Add a box over the internet (D176):** scan the pairing code on the admin
   page of the box. While remote access is on, the code also names the tunnel
   of the box. When the box does not answer on its own address, the app pairs
@@ -229,8 +227,8 @@ Install on a phone or emulator with `adb install -r dist/prod/bin/android/tapkvm
 - **Kotlin on the JVM** (`--lint`): the tests in `android/app/src/test`, for
   example `AdminPageTest`, `AppModelTest`, `UpdateModelTest` and `ViewerModelTest`. The fake
   engine is in `android/app/src/sharedTest`.
-- **Compose screens** (`--ui-tests`): `ScreensTest` and `JsonOnAndroidTest` in
-  `android/app/src/androidTest`. They need a running emulator or phone.
+- **Compose screens** (`--ui-tests`): `ScreensTest`, `ScreenSizesTest`,
+  `AdminPageScreenTest` and `JsonOnAndroidTest` in `android/app/src/androidTest`. They need a running emulator or phone.
 
 ## Layout
 

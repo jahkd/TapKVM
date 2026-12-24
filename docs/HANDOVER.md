@@ -16,7 +16,7 @@
 - **Operations (D39–D41):** systemd and hardware watchdogs, clock correction with NTP from the internet or the local network (D40), alerts, scheduled backups, recording, metrics, remote syslog. Also Wi-Fi self-repair (D61), `.deb`/`.rpm` (production and development) and desktop packaging, SBOM (D90, D104).
 - **Audit and access hygiene (1.0.0):** the web terminal needs the permission of root, which the root helper checks (D113). Every audit entry can go off the device over syslog UDP/TCP/TLS or an HTTPS webhook (D114). Access Review export and 90-day app sign-ins (D115). Desktop app icons (D116). Third-party notices (D117).
 - **Platforms (1.0.5, D126):** `build-all.sh` also makes the ARM Linux clients and Windows on ARM. `scripts/build-macos.sh` makes the Apple Silicon set on a Mac (D147: no Intel or universal set from 1.0.15). The cross image is `tapkvm-cross:1.100.1-5`.
-- **Client window (1.0.5, D124):** menu bar, toolbar, status bar, dialogs. A profile per saved server, and app preferences in `client.toml`. Encryption and mouse type always shown, relative-mouse pointer capture, Send keys. From the client, over the stream, a user can change the mouse type (while in control) and the stream quality (with `settings.manage`) (`tune`, D125). Apart from this, the client only watches and controls. The box is managed in its admin page. Not yet tried by hand against a real box on Windows or macOS.
+- **Client window (1.0.5, D124):** menu bar, toolbar, status bar, dialogs. A profile per saved server, and app preferences in `client.toml`. Encryption and mouse type always shown, relative-mouse pointer capture, Send keys. From the client, over the stream, a user can change the mouse type (while in control) and the stream quality (with `settings.manage`) (`tune`, D125). Apart from this, the client only watches and controls. The box is managed in its admin page.
 - **Hardware inventory (1.0.3, D122):** System → Hardware (board, processor, interfaces, Bluetooth, disks, PCI, USB, sensors, Download as JSON). Dashboard cards for interfaces and disks, from the kernel tables only. Memory modules from the root helper (SMBIOS). Audited download, job *Watch for hardware changes*, and `hardware.json` in the diagnostics bundle.
 - **Security tools (1.0.1, D119):** fail2ban (Security checks → Fail2ban, dashboard widget), needrestart (System → Restarts, dashboard widget, daily job), apt-listbugs (Packages card), libpam-tmpdir (Web terminal card). A Security checks Fix installs each tool, and its page manages it. The code handles the conflicts.
 
@@ -30,7 +30,7 @@
   - Restore accepts only `.tapkvmbak`. Program icons (Windows `.exe` resources through zig, Linux menu icon, a server icon).
 - **Also in 1.0.11 (D132):** dead viewer connections give their place back within seconds.
 - **Also in 1.0.11 (D134):** work that is not specific to a board, OS or CPU:
-  - 19 more board profiles (from mainline device trees, untested, UNVERIFIED values marked).
+  - 19 more board profiles (from mainline device trees).
   - Capture device and Wi-Fi interface `auto`. Raw-video USB grabbers and their sound cards. Pi-only V4L2 encoder tuning. Board `max_fps_1080` honoured.
   - GPIO chip per line by label, LED pull, line picker, board `[gpio]`/`[serial]` suggestions.
   - Adaptive sound buffering (viewer, browser, GStreamer). Sound controls follow the box.
@@ -44,7 +44,7 @@
   - Pinned CI actions with CodeQL/gitleaks/provenance, and a signed `SHA256SUMS-desktop`.
   - `SECURITY.md`, and the generated `docs/SOC2-EVIDENCE.md`.
 
-  Real TPM sealing and a real hardware clock are not yet tried on hardware.
+  The checks with a real TPM and a real hardware clock are in the list of open hardware checks below.
 - **1.0.14 (D142):**
   - The installer no longer lets the hardware watchdog reset a board during updates. A power cut during a save keeps the save. Everything is saved before any reboot or restart job.
   - Actions that can cause harm ask with the reason and an "I understand the risk" box. They do not refuse. An example is recordings on a wearing disk, remembered per folder and resettable under Settings → Security → Accepted risks.
@@ -66,7 +66,7 @@
   - Installation of the running release again from GitHub (D163). CodeQL on the PC (D164).
 - **1.1.2 (D165, D166):** the screens of the Android app are Kotlin and Jetpack Compose over the Rust engine. The docs and the app text follow ASD-STE100, and `scripts/lib/check-ste.sh` checks them.
 - **1.1.6 (D167, D168):** the Android app works with the *Nearby devices* permission of Android 17 and stays on Wi-Fi. CI builds the disk image on macOS 26 if macOS 27 gives no runner. GitHub gave no macOS runner for this release, so its disk image was built on a MacBook.
-- **1.2.0 (D169–D178):** the summary is at the top of this file. GitHub gave no macOS runner in two tries, so the disk image was built on a MacBook from the commit of the tag. The other files are from CI.
+- **1.2.0 (D169–D178):** the summary is in `CHANGELOG.md`. GitHub gave no macOS runner in two tries, so the disk image was built on a MacBook from the commit of the tag. The other files are from CI.
 - **1.3.0 (D179–D189):** the summary is at the top of this file. It is the last release with the server and the clients together, and it stays "Latest" on GitHub. The owner tried the draft on the devices before the publication. GitHub gave no macOS runner, so the disk image was built on a MacBook from the tag.
 - **Published on GitHub:** 1.3.0 ("Latest") and the clients 1.3.2 (2026-12-24, the first separate release). The tag `client-v1.3.1` has no release. The owner removed all releases and tags before 1.3.0 one time, on 2026-12-23. Their commits are in `main`.
 
@@ -118,10 +118,17 @@ Before the reinstall, the 1.0.0 development build passed 21 feature checks on th
 - **GitHub:** the ruleset of `main` accepts only signed commits and a linear history. It has no rule for the CI checks yet.
 - **macOS:** the app is signed ad hoc only, and nothing is notarized (needs an Apple Developer account).
 - **Windows:** the `.exe` files are not Authenticode-signed (needs a code-signing certificate).
-- **Real hardware not yet tried:** TPM 2.0 sealing and a real hardware clock (D135). Also boards other than the Pi Zero W and Pi 3B, and sound end to end over the I2S of the C790.
+- **Open hardware checks:**
+  - TPM 2.0 sealing and a real hardware clock (D135)
+  - boards other than the Pi Zero W and Pi 3B, and the C790 port of the Pi 5 (`cam0/cam1`)
+  - sound end to end over the I2S of the C790
+  - a keyboard and mouse adapter, power control, the serial console
+  - the encoders of Intel, Jetson and i.MX
+  - a source with HDCP, and a real Home Assistant
+  - the client window on Windows and macOS, by hand with a real box.
 - **The DVR as the source:** keyboard and mouse (relative mode and its scale, the pattern-lock drag) not yet checked by hand.
 - **Home Assistant:** RTSP and MQTT are tested against local servers, not against a real Home Assistant.
-- **A Mac as the HDMI source:** the EDID that looks like a real monitor (B9) waits for a test with a Mac. Until then, "Force this mode" (Settings → Video & audio → HDMI input mode) offers one mode only.
+- **A Mac as the HDMI source:** the EDID that looks like a real monitor (D142) waits for a test with a Mac. Until then, "Force this mode" (Settings → Video & audio → HDMI input mode) offers one mode only.
 
 ## Known issues / risks
 | Area | Note |
@@ -130,25 +137,25 @@ Before the reinstall, the 1.0.0 development build passed 21 feature checks on th
 | Pi Wi-Fi reachability | Long drops seen many times (Priority 1). Power save is off (`iw` and the NetworkManager drop-in). Not a crash: watchdogs do not fire and the Pi continues to talk to the router |
 | Earlier freeze with a MacBook source | One time, the Pi stopped answering for 5 minutes, immediately after audio from a new source started. The kernel log was lost (RAM journal). While this issue is open, the system log goes to the SD card |
 | Web terminal (D66) | Runs as the chosen Linux account. With an account that has passwordless sudo, it is effectively root. Off by default, needs elevation, audited (not keystrokes) |
-| Pi 5 | No hardware H.264 encoder: x264 software encode. The C790 port/overlay param (`cam0/cam1`) is unverified |
+| Pi 5 | No hardware H.264 encoder: x264 software encode. |
 | 1080p30 on 2-lane CSI | D3 auto-fallback to 25 fps is implemented but not measured |
-| I2S audio | The pin mapping in docs/SETUP.md §5 must be checked against the board revision. Sound end to end not confirmed |
+| I2S audio | The pin mapping in docs/SETUP.md §5 must be checked against the board revision |
 | Remote keyboard/mouse (D44) | Used against a MacBook and the DVR. A source can switch its USB port off after this device restarts (seen with the DVR after the 1.0.12/1.0.13 update resets). The page then tells the user to connect the cable again or restart the source (D142). Then the USB port of the Zero is not available for a USB stick or Ethernet adapter |
 | HDMI input mode picker (D45) | All EDIDs pass `edid-decode -c`. Used with the DVR (720p and 1600x900 EDIDs, 1280x1024 input) |
 | Mac as the HDMI source | A Mac can show a black screen on the HDMI input. The planned fix is an EDID that looks like a real monitor (as dummy plugs do). It waits for a test with a Mac, so that the modes of the DVR are not put at risk (D142) |
 | MC-centric capture (D42) | Unit-tested only. On the Zero W, the Unicam of Trixie is classic, so this path is for the Pi 5 and possibly future kernels |
-| GPU encoders (D48) | Intel VA/Quick Sync, Jetson, i.MX untested. Vulkan Video is experimental and never chosen automatically, only when set as the encoder. It crashes at end of stream, and core dumps are off (D136) |
+| GPU encoders (D48) | Vulkan Video is experimental and never chosen automatically, only when set as the encoder. It crashes at end of stream, and core dumps are off (D136) |
 | Other boards (D47) | Detection and pipelines unit-tested. None run on the board yet |
 | Windows bootstrap | `scripts/bootstrap.ps1` written but not yet run on Windows (Linux: Ubuntu + Fedora verified from scratch, macOS not yet) |
 | GOP cache | Limited to 300 frames. Keyframes are forced every 1 s, so late joiners always get a full GOP with the shipped pipelines |
 | Client A/V sync | pts-based (G7), unit-tested. Never listened to on real speakers |
-| HDCP hint (G6) | Heuristic. Unverified on a real HDCP source |
+| HDCP hint (G6) | Heuristic |
 | Own certificate (G10) | Clients pin: after a new certificate, every app shows a "certificate changed" warning (D41). A CA-validation mode would remove that step |
 | Installs from .deb or .rpm (D89, D134) | On these installs, the admin page tells the user to update with apt or dnf. It installs a signed package or a GitHub release only after the user accepts that risk (`update::refuse_if_package_managed`, D142). For a device moved between channels by hand, run `/usr/share/tapkvm/setup-pi.sh` one time |
 | Packaging | amd64/armhf debs verified in containers. The arm64 deb is verified under qemu (`scripts/test-arm-packages.sh`). Windows `install.ps1` never run on Windows. The macOS app in the `.dmg` is signed ad hoc only |
 | Recording (G13) | Files have no Cues index (seeking scans clusters) |
-| Home Assistant (D43) | RTSP and MQTT verified in Docker e2e. **Not yet tried with a real Home Assistant**. RTSP/MQTT are plain on the LAN |
-| Clock correction (D40) | NTP sync on boot and every hour runs on the Pi. `clock_settime` itself is untested there (Docker has no CAP_SYS_TIME) |
+| Home Assistant (D43) | RTSP and MQTT verified in Docker e2e. RTSP/MQTT are plain on the LAN |
+| Clock correction (D40) | NTP sync on boot and every hour runs on the Pi. The tests in Docker do not set the clock (no CAP_SYS_TIME) |
 | Alerts (G8) | Delivery verified to a local webhook only. ntfy/SMTP not sent to real services |
 | Agent allowlist | not created (owner decision) |
 

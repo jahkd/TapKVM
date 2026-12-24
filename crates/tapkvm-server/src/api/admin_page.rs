@@ -31,7 +31,7 @@ pub(crate) async fn admin_page_get(State(app): St, h: HeaderMap, m: Method) -> R
         "remote": crate::tunnel::admin_page(&app),
         "locked": crate::tunnel::page_locked(&app),
         "tunnel": crate::tunnel::enabled(&app),
-        "can_open": crate::perm::web_access(&s.perms),
+        "can_open": if tunnelled() { crate::perm::remote_admin(&s.perms) } else { crate::perm::web_access(&s.perms) },
         "can_change": s.perms.contains(&Perm::SecurityManage),
         "totp_enabled": totp,
     })))
@@ -91,6 +91,12 @@ pub(crate) async fn admin_page_open(State(app): St, h: HeaderMap, m: Method, Con
         return Err(ApiErr::forbidden("this account can only watch. Ask an administrator for admin-page access"));
     }
     if tunnelled() {
+        if !crate::perm::remote_admin(&s.perms) {
+            refused(&app, &s, &ip, "admin_page.open", "access", "not an administrator");
+            return Err(ApiErr::forbidden(
+                "only an administrator can open the admin page over the internet. At home, your account can open it",
+            ));
+        }
         if !crate::tunnel::admin_page(&app) {
             refused(&app, &s, &ip, "admin_page.open", "off", "the admin page over the internet is off");
             return Err(ApiErr::forbidden(

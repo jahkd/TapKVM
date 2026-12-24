@@ -10,7 +10,7 @@ Server **1.3.0**, clients **1.3.2**. MIT licensed. No cloud service or account n
 
 ## Features
 
-- **Stable video first:** one hardware H.264 encode shared by all viewers. A Pi gives 1080p30 / 720p60. An NVIDIA, AMD or Intel GPU or a Rockchip board gives up to 1080p60.
+- **Stable video first:** one hardware H.264 encode shared by all viewers. The stream has up to 1080p30 or 720p60. Pictures higher than 720 lines have at most 30 frames a second.
   - Quality adapts when viewers join or leave, within each board's recommended bitrate (the Pi Zero W stays cool).
   - HDMI-in modes for TVs, computers and DVRs (16:9, 16:10, 5:4, 4:3). Pictures fill the screen by default.
   - Clients keep the last frame with a message on input or network trouble, never a black flash.
@@ -28,9 +28,9 @@ Server **1.3.0**, clients **1.3.2**. MIT licensed. No cloud service or account n
 
 | | Details |
 |---|---|
-| Boards | 28 board profiles ([boards/README.md](boards/README.md)). Raspberry Pi: Zero W to Pi 5, and Pi 400/500. Also Rockchip (Radxa, Orange Pi, NanoPi), Amlogic (ODROID, Khadas, Libre Computer), BeagleBoard, StarFive VisionFive 2, NVIDIA Jetson, generic x86-64 and generic Linux. Tested on a device: the **Pi Zero W** and **x86-64 PCs** (NVIDIA, AMD encoders) as servers, the **Pi 3B** as a client. The rest are written from vendor documentation, with unconfirmed values marked UNVERIFIED. |
+| Boards | 28 board profiles ([boards/README.md](boards/README.md)). Raspberry Pi: Zero W to Pi 5, and Pi 400/500. Also Rockchip (Radxa, Orange Pi, NanoPi), Amlogic (ODROID, Khadas, Libre Computer), BeagleBoard, StarFive VisionFive 2, NVIDIA Jetson, generic x86-64 and generic Linux. Tested on a device: the **Pi Zero W** and **x86-64 PCs** (NVIDIA, AMD encoders) as servers, the **Pi 3B** as a client. The other profiles are written from vendor documentation. |
 | CPUs | ARMv6, ARMv7, ARM64, x86-64, RISC-V 64 (static musl builds) |
-| Server systems | Raspberry Pi OS (tested on a device). Debian 13 and 12, Ubuntu 26.04 and 24.04, Fedora 44, Rocky Linux 9, AlmaLinux 9 and 10, Arch Linux. Each of these is tested in containers for every release. Armbian and other Debian or Ubuntu derivatives are detected but untested. Alpine, DietPi and openSUSE (from 1.0.15) are refused by the installer, which says why. Details: [docs/PLATFORMS.md](docs/PLATFORMS.md), [distros/README.md](distros/README.md). |
+| Server systems | Raspberry Pi OS (tested on a device). Debian 13 and 12, Ubuntu 26.04 and 24.04, Fedora 44, Rocky Linux 9, AlmaLinux 9 and 10, Arch Linux. Each of these is tested in containers for every release. Armbian and other Debian or Ubuntu derivatives are detected. Alpine, DietPi and openSUSE (from 1.0.15) are refused by the installer, which says why. Details: [docs/PLATFORMS.md](docs/PLATFORMS.md), [distros/README.md](distros/README.md). |
 | Client | A window program for Windows (x64, ARM64), macOS (Apple Silicon, no Intel Macs from 1.0.15, D147) and Linux (x86-64, ARM64, ARMv7). Linux needs glibc 2.35 or newer. `tapkvm-client-compat` is for older systems such as Rocky Linux 8 and Ubuntu 18.04. A Pi 3B or newer on a TV can show the client full screen at login. No client for ARMv6 or RISC-V (server only) ([docs/CLIENT.md](docs/CLIENT.md), [docs/PLATFORMS.md](docs/PLATFORMS.md)) |
 
 ## Quick start
@@ -66,7 +66,7 @@ scripts/dev-server.sh           # local server; scripts/check.sh before committi
 | Run everything in Docker | [docs/DOCKER.md](docs/DOCKER.md) |
 | Run the tests | [docs/TESTING.md](docs/TESTING.md) |
 | Test a release, feature by feature | [docs/TEST-PLAN.md](docs/TEST-PLAN.md) |
-| Write an iOS/Android client | [docs/PROTOCOL.md](docs/PROTOCOL.md) |
+| Write your own client, for example for iOS | [docs/PROTOCOL.md](docs/PROTOCOL.md) |
 | See how it works inside | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
 | Know *why* it is built this way | [docs/DECISIONS.md](docs/DECISIONS.md) (D1–D190, every option and the choice) |
 
@@ -89,9 +89,9 @@ Measured on 2026-12-23 for 1.3.0 with `scripts/check.sh --e2e --deny --coverage 
 | Part | State |
 |---|---|
 | Server, admin page, CLI, client (window), Home Assistant | Implemented, server **1.3.0** and clients **1.3.2** |
-| Real device | The device is a Pi Zero W with a C790 on Raspberry Pi OS Trixie. It streams a DVR at 1280×1024@60 to a full-screen client on a Pi 3B and to browsers. The owner installs the releases on it through the update page. Remote keyboard and mouse work (relative mode for the DVR). Web terminal, backups, restore and updates are checked on the device. Still open: 1080p, I2S sound (wires not connected) ([docs/HANDOVER.md](docs/HANDOVER.md)). |
+| Real device | The device is a Pi Zero W with a C790 on Raspberry Pi OS Trixie. It captures a DVR at 1280×1024@60. It streams the picture at up to 30 frames a second to a full-screen client on a Pi 3B and to browsers. The owner installs the releases on it through the update page. Remote keyboard and mouse work (relative mode for the DVR). Web terminal, backups, restore and updates are checked on the device. Still open: 1080p, I2S sound (wires not connected) ([docs/HANDOVER.md](docs/HANDOVER.md)). |
 | Other boards | Profiles from documentation. See the board table above. |
-| Android app | A preview ([docs/ANDROID.md](docs/ANDROID.md)), published with each release from 1.0.18 as `tapkvm-android-<version>.apk` |
+| Android app | A preview ([docs/ANDROID.md](docs/ANDROID.md)), published with each client release as `tapkvm-android-<version>.apk` |
 | iOS app | Not started (protocol documented in [docs/PROTOCOL.md](docs/PROTOCOL.md)) |
 
 ## Repository layout
@@ -128,6 +128,6 @@ Please report vulnerabilities privately, as described in [SECURITY.md](SECURITY.
 
 ## License
 
-TapKVM is released under the [MIT License](LICENSE). It includes third-party crates under their own licenses, listed with their texts in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) (generated and checked by `scripts/check.sh`). Each release ships a CycloneDX software bill of materials (`sbom.cdx.json`, made by `cargo xtask sbom`). `cargo deny` checks every dependency's license on each build.
+TapKVM is released under the [MIT License](LICENSE). It includes third-party crates under their own licenses, listed with their texts in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) (generated and checked by `scripts/check.sh`). Each release ships a CycloneDX software bill of materials (`tapkvm-<part>-<version>-sbom.cdx.json`, made by `cargo xtask sbom`). `cargo deny` checks every dependency's license on each build.
 
 The maintainer's contact address is in [packaging/project.env](packaging/project.env).

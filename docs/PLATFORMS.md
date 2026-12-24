@@ -1,9 +1,21 @@
 # Which build is for which device
 
-The files for the box are in the server releases (`server-v…`), and the files
-for the clients are in the client releases (`client-v…`). `<v>` is the version
-of that part. A build on your computer has both (`dist/prod/bin/` for production, `dist/dev/bin/` for development builds, see
-[BUILD.md](BUILD.md#the-dist-folder-d142)). Pick by device and operating system.
+Pick by device and operating system. `<v>` is the version of the part.
+
+- **The box (server):** the newest release with the tag `server-v…`.
+- **The clients (desktop and Android):** the newest release with the tag `client-v…`.
+
+Both are on the [releases page](https://github.com/jahkd/TapKVM/releases). A
+box and its clients can have different versions. The release that GitHub marks
+"Latest" (1.3.0) is the last one with both parts.
+
+The column "Build folder" is for people who build TapKVM. A build on your
+computer has both parts: `dist/prod/bin/` for production and `dist/dev/bin/`
+for development ([BUILD.md](https://github.com/jahkd/TapKVM/blob/main/docs/BUILD.md#the-dist-folder-d142)).
+
+Names such as `scripts/…`, `distros/` and `docs/…` are files in the
+[TapKVM repository](https://github.com/jahkd/TapKVM). Numbers such as D143 are
+entries in [DECISIONS.md](https://github.com/jahkd/TapKVM/blob/main/docs/DECISIONS.md).
 
 ## The box (server)
 
@@ -78,10 +90,10 @@ These files are in the client releases (`client-v…`).
 | Older Linux (glibc 2.17 to 2.34: Rocky Linux and AlmaLinux 8 and 9, Ubuntu 18.04 and 20.04, Debian 10 and 11, Amazon Linux 2) | `linux-<arch>` (`tapkvm-client-compat`) | `tapkvm-client-compat_<v>_<arch>.deb`, `tapkvm-client-compat-<v>-1.<arch>.rpm`, `tapkvm-client-<v>-linux-<arch>-compat.tar.gz` (D153) |
 | Mac with Apple Silicon (M series) | `macos-apple-silicon`, built on a Mac with `scripts/build-macos.sh` | `TapKVM-<v>-macos-apple-silicon.dmg` |
 | Mac with an Intel processor | not supported from 1.0.15 (D147: macOS itself is dropping Intel Macs) | none |
-| Android 13 and newer (phones and tablets, a preview) | `android` (`tapkvm-android.apk`), built with `scripts/build-android.sh` (D157, docs/ANDROID.md) | `tapkvm-android-<v>.apk`, signed with the project's Android key (D160) |
+| Android 13 and newer (phones and tablets, a preview) | `android` (`tapkvm-android.apk`), built with `scripts/build-android.sh` (D157, [ANDROID.md](https://github.com/jahkd/TapKVM/blob/main/docs/ANDROID.md)) | `tapkvm-android-<v>.apk`, signed with the project's Android key (D160) |
 
-The Linux client needs Debian 12 (bookworm), Raspberry Pi OS bookworm or
-newer. Older systems use `tapkvm-client-compat` (D153). There is no client for a Pi Zero W or Pi 1 (too slow to decode video
+The Linux client needs glibc 2.35 or newer. Examples are Debian 12 (bookworm),
+Raspberry Pi OS bookworm, Ubuntu 22.04, Fedora 36 and newer versions of these. Older systems use `tapkvm-client-compat` (D153). There is no client for a Pi Zero W or Pi 1 (too slow to decode video
 in software) or for RISC-V. 1.0.15 removed the command-line client and the TV
 box service that ran on those boards.
 
@@ -106,8 +118,8 @@ package also installs `tapkvm-viewer` (the name up to 1.0.14) as a link to it.
   in the same video as on a Pi Zero. This is up to 1920×1080 at 50 Hz, and
   1600×900 or smaller at 60 Hz, never 1080p at 60 Hz. At 1080p, the box asks
   the source for at most 30 Hz. The fastest mode tested is 1280×1024 at 60 Hz.
-- The faster processor mostly helps the admin page
-  still pictures, and several people watching at once.
+- The faster processor mostly helps the admin page, still pictures, and
+  several people who watch at the same time.
 - A Pi 3B and 3B+ cannot act as a USB keyboard and mouse: their USB ports
   only work as hosts. Remote control there needs a serial adapter
   (Settings → Remote control). A Pi 5 also needs the adapter. The Zero W, the

@@ -19,7 +19,7 @@ everything here. The setting names are those of `tapkvm-server admin config`.
 | Off until turned on | Remote keyboard/mouse (`kvm.enabled`), serial console, web terminal, Home Assistant camera and MQTT, remote access through the tunnel (`tunnel.enabled`), unencrypted LAN video (`stream.plain_lan`, which also fails a security check) |
 | Network reach | The RTSP camera answers only home-network and VPN addresses (D43) |
 | Outgoing connections | Time servers (D40), the package sources of the system (a daily check) and the update check of a build that names its repository (D138). Alerts, log forwarding, Home Assistant and remote access connect only when set up |
-| Updates | Only packages signed with a trusted key. On .deb/.rpm installs, the admin page refuses its own updates (D134) |
+| Updates | Only packages signed with a trusted key. On .deb/.rpm installs, the admin page asks an admin to accept a risk before it installs an update (D134, D142) |
 | Audit trail | On for everything serious, hash-chained, kept a year (D33) |
 | Root work | Only in the root helper, reachable by root and the service account (D85) |
 | Production builds | No fault-injection or plain-HTTP switches (`dev-tools`, D142). Capture helpers cannot write core dumps (D136) |
@@ -47,7 +47,7 @@ The code handles the conflicts between them:
 - TapKVM runs on a LAN, or behind a router-level VPN such as Tailscale (D26). The apps can also reach it through the optional Cloudflare tunnel (D159).
 - An **admin login is root on the Pi** (D23/D24): the GUI manages SSH keys, Linux users, files and updates. Protect admin accounts accordingly.
 - Viewers can only watch, and only through the native apps (D27).
-- An app sign-in cannot call the admin API. Over its stream connection, it may do these actions with the matching permission (D125):
+- An app sign-in cannot call the admin API, except `/api/admin-page`. There, it can open the admin page or change its internet switch (D185). Over its stream connection, it may do these actions with the matching permission (D125):
   - control the source (`kvm.control`)
   - wake the source or press its power button (`power.control`)
   - change the mouse type while it holds control
@@ -80,7 +80,7 @@ The code handles the conflicts between them:
   - app device tokens: 90 days by default (adjustable 1–365 days, Settings → Security → Sign-in sessions → *App sign-ins last*, D115). They are revocable per device.
   - web sessions live only in RAM.
 - **Pairing codes:** 6 digits, 10 minutes, single use, in RAM only. After 50 wrong codes in 10 minutes from all addresses together, every open code is cancelled. Wrong codes through the tunnel do not count here (they have their own limit). The open codes of an account end when its password or access changes (D175). A code for someone else who can use the admin page needs `users.manage` and elevation.
-- **Permissions (D49):** 25 permissions in 8 built-in groups (Viewer, Operator, Auditor, Security officer, User manager, System administrator, App operator, Administrator) plus custom ones. TapKVM reads them on every request, so changes apply at once. **App tokens can only watch** (and use remote control with `kvm.control`). The admin API needs a signed-in web session. Live video, the browser preview, remote control and the live log check the sign-in again every 5–10 s. They end when the sign-in ends or the permission is removed.
+- **Permissions (D49):** 25 permissions in 8 built-in groups (Viewer, Operator, Auditor, Security officer, User manager, System administrator, App operator, Administrator) plus custom ones. TapKVM reads them on every request, so changes apply at once. **App tokens can watch**, and do only the app actions in the threat model above. The rest of the admin API needs a signed-in web session. Live video, the browser preview, remote control and the live log check the sign-in again every 5–10 s. They end when the sign-in ends or the permission is removed.
 - **One-time sign-in link (D50, D188):** `sudo tapkvm-server admin login-code USER`, in each build. Root only, one use, 10 minutes, audited. The link signs in with elevation, so give it to nobody.
 - **Root's commands (D188):** each command that changes the box needs root. A refusal is audited (`cli.refused`). An entry of a command has the actor `cli(root, NAME)`, where NAME is the account that used `sudo`. A person with full root rights can change that name.
 - **The lock of the admin page over the internet (D188):** `admin tunnel page-off` writes `/etc/tapkvm/admin-page.lock`. While the file is there, the page stays closed over the internet, whatever the setting says. The file manager and a restore cannot change it. A root terminal can.
@@ -100,8 +100,8 @@ The code handles the conflicts between them:
 
 ## Remote access through the tunnel (D159, D174, D176)
 
-- **Only the apps' API.** Through the Cloudflare tunnel the box serves only `GET /api/info`, `POST /api/login` (an app sign-in with `device`), `POST /api/pair`, `GET /api/stream` (app tokens only), `GET /api/client/update` and `GET /api/client/download/{platform}`. All other paths answer 404. The box removes cookies from requests through the tunnel, so a sign-in of the admin page cannot be used or made there. The one exception is below.
-- **The admin page, off by default (D185).** The switch is *Admin page over the internet*. While it is on, the tunnel also serves the admin page, only to sessions from `POST /api/admin-page/open`. The apps read and change the switch at `/api/admin-page`. Such a session needs three things: an app that is signed in with admin-page access, the switch, and the check of Elevate. The check is the authenticator code, or the password of an account without an authenticator. Wrong answers count toward the limits of a sign-in. Serious actions need Elevate again.
+- **Only the apps' API.** Through the Cloudflare tunnel the box serves only `GET /api/info`, `POST /api/login` (an app sign-in with `device`), `POST /api/pair`, `GET /api/stream` (app tokens only), `GET /api/client/update`, `GET /api/client/download/{platform}`, `GET` and `POST /api/admin-page`, and `POST /api/admin-page/open`. All other paths answer 404. The box removes cookies from requests through the tunnel, so a sign-in of the admin page cannot be used or made there. The one exception is below.
+- **The admin page, off by default (D185).** The switch is *Admin page over the internet*. While it is on, the tunnel also serves the admin page, only to sessions from `POST /api/admin-page/open`. From the internet, only an account with *security.manage* can open one. The box checks this for each request. The apps read and change the switch at `/api/admin-page`. Such a session needs three things: an app that is signed in with admin-page access, the switch, and the check of Elevate. The check is the authenticator code, or the password of an account without an authenticator. Wrong answers count toward the limits of a sign-in. Serious actions need Elevate again.
 - **The page on the device of the app.** The app serves the page on a port of `127.0.0.1`. Other programs on the device can connect to that port, so it trusts none of them. The link works one time in 60 seconds. The browser gets a cookie for that port only, and never the session of the box. A request with another `Host` or `Origin` is refused.
 - **A page ends with its app.** The switch, a removed app, a new password and the idle limit end the page. They also end its open connections. A page that was opened at home does not work through the tunnel.
 - **Cloudflare sees no secrets.** The apps put the box's own TLS inside the tunnel's WebSocket, with the box's certificate pinned. Cloudflare sees only encrypted bytes. It can stop the tunnel, but it cannot read a password, a token or a pairing code, or take the place of the box.
@@ -272,7 +272,7 @@ Without recovery codes, only (1) and (3) remain: keep recovery codes somewhere s
 
 **Battery-backed hardware clock** (`/sys/class/rtc/rtc*`): examples are the Pi 5, PCs, and I2C modules such as DS3231/PCF8523 after their overlay is loaded. TapKVM binds the first clock seen with a sane time (`rtc-bound.json`, audit `hardware.rtc_bound`). While the clock is healthy and NTP cannot be reached, the time counts as trusted (TOTP codes, certificate dates, audit timestamps, D40). With NTP, the root helper writes the time back to the clock when it drifts 2 s or more (`RTC_SET_TIME`).
 
-A bound clock can disappear, fail to be read (oscillator stopped) or lose its time (flat battery). TapKVM then shows a problem on the dashboard, in health (`rtc`), in the security checks and in the audit trail (`hardware.rtc_problem`). It checks every 15 minutes and never crashes. Fix: reconnect or replace the clock (or its battery). If it was removed on purpose, run `sudo tapkvm-server hardware forget rtc` or do a factory reset. Not yet run on a board with such a clock (none of the test devices has one).
+A bound clock can disappear, fail to be read (oscillator stopped) or lose its time (flat battery). TapKVM then shows a problem on the dashboard, in health (`rtc`), in the security checks and in the audit trail (`hardware.rtc_problem`). It checks every 15 minutes and never crashes. Fix: reconnect or replace the clock (or its battery). If it was removed on purpose, run `sudo tapkvm-server hardware forget rtc` or do a factory reset.
 
 **Crypto instructions:** AES and SHA instructions (AES-NI, ARMv8 Crypto) are reported on the page. The AES-GCM, ChaCha20 and SHA code picks them at run time, and uses a constant-time software path without them.
 
@@ -367,7 +367,9 @@ Rule text is built only from typed or filtered values and reaches the tool on st
 
 **Remote access (D187):** the check fails while *Admin page over the internet* is on and an account with admin-page access has no authenticator. Its *Fix* turns that switch off and ends the open pages. The apps keep their remote access.
 
-The default-password check knows the images of every board with a profile (DietPi, FriendlyElec, BeagleBoard, Pine64, StarFive, Milk-V, NVIDIA). Updates are refused on package-managed installs, must match the CPU exactly, run one at a time, and a failed GitHub release is never retried automatically. Reading the GPIO lines for the wiring form and the LED test needs the security permission. Saving the wiring stays elevated and audited.
+The default-password check knows the images of every board with a profile (DietPi, FriendlyElec, BeagleBoard, Pine64, StarFive, Milk-V, NVIDIA). On package-managed installs, an admin must accept a risk before an update from the admin page. An update package must fit the CPU. Only one update runs at a time. The automatic job never tries a failed GitHub release again.
+
+Reading the GPIO lines for the wiring form and the LED test needs the security permission. Saving the wiring stays elevated and audited.
 
 Every check is mapped to SOC 2 Trust Services Criteria and says what was found and what to do. The list is `compliance.rs`. Which lines appear depends on what the device has and what is switched on. The checks are:
 
@@ -430,7 +432,7 @@ adds it.
 - **Plain-text integrations on the LAN:** RTSP (Digest sign-in, unencrypted video), MQTT, remote syslog, and the optional unencrypted video port (D62). Each is off by default.
 - **File manager and the audit data (D81):** the file manager cannot reach TapKVM's own data. Thus file management does not give access to password hashes, authenticator secrets or the audit database. Not covered: the web terminal, which is a real shell with its own permission and its own failed security check while it can become root.
 - **File manager and links swapped in a race (D137):** the file manager checks a path (links followed) against TapKVM's own data. Then it acts on the path by name. Someone with a shell on the device could replace a file with a link to TapKVM's data. The file must be in a folder that they can write to (such as `/tmp`). The swap must occur between the check and an admin's download or move. This needs local shell access, exact timing and an admin who acts on that file at that moment. An admin can make a backup of the data anyway. Backups in the backup list are opened without following links (D137).
-- **Wi-Fi password in the process list (N2, D81):** passwords to join a network and for the hotspot go to NetworkManager in a root-only file. They are not on the command line of `nmcli`. If NetworkManager refuses the file, the helper falls back to the command line and logs a warning saying so. WEP and enterprise networks still use nmcli's own command. Not yet confirmed on a device.
+- **Wi-Fi password in the process list (N2, D81):** passwords to join a network and for the hotspot go to NetworkManager in a root-only file. They are not on the command line of `nmcli`. If NetworkManager refuses the file, the helper falls back to the command line and logs a warning saying so. WEP and enterprise networks still use nmcli's own command.
 
 ## Web hardening
 

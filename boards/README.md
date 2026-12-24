@@ -20,7 +20,8 @@ this machine matches, `tapkvm-server board env` the values the installer uses.
 
 An unlisted board gets `generic/linux`: a USB HDMI grabber (or the V4L2 device
 that you configure) and the encoder that GStreamer finds. It makes no boot-config
-changes and has no remote keyboard/mouse. Thus a board needs a profile only for the data that
+changes. Remote keyboard/mouse works if the kernel shows a USB device controller,
+or with an adapter. Thus a board needs a profile only for the data that
 TapKVM cannot probe. Examples are device-tree overlays, the USB port that can act
 as a device, and the modules to load again when capture or Wi-Fi hangs.
 

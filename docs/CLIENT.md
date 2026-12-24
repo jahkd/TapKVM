@@ -208,7 +208,7 @@ When *Install updates automatically* is off, the client shows a notice, and Help
 
 A .deb, .rpm or Mac copy does not install the program of a box. There, Help → Install update shows how to update with the package manager or the disk image. If the client already has a signed release from GitHub, it ignores the offer of the box.
 
-- **From the box:** an admin can upload builds (System → Maintenance → *Monitoring & client updates*). A client that is older than the newest client release can check when the box has nothing newer for it. The box then downloads that release, and offers it on the next check (D179). The release is in the GitHub repository that the box updates from, and the box does not download while that is turned off. During the download, *Check for a newer version* says that the box is getting it.
+- **From the box:** an admin can upload builds on the *Files* page. The card *Monitoring & client updates* (System → Maintenance) names the folder and lists the builds. A client that is older than the newest client release can check when the box has nothing newer for it. The box then downloads that release, and offers it on the next check (D179). The release is in the GitHub repository that the box updates from, and the box does not download while that is turned off. During the download, *Check for a newer version* says that the box is getting it.
 - **From GitHub:**
   - Preferences → Updates has *Ask GitHub for a newer version* (on by default) and *GitHub repository*. If the repository field is empty, the client uses the repository built into it, which is the same as for the box. You can also enter the `owner/name` of a different repository.
   - `TAPKVM_UPDATE_FROM_GITHUB=0` turns it off, whatever Preferences say.

@@ -227,7 +227,10 @@ grant a permission they do not hold or act on an account with more permissions (
 |---|---|
 | stream.view | app streams: on sign-in and every few seconds while connected (`stream.rs`) |
 | preview.view | admin-page live preview stream (`stream.rs`) |
-| kvm.control | taking remote control over the stream connection (`stream.rs`, `kvm.rs`) |
+| kvm.control | taking remote control over the stream connection (`stream.rs`, `kvm/mod.rs`) |
+| power.control | waking the source or pressing its power button over the stream connection (`stream.rs`) |
+| settings.manage | choosing the quality level over the stream connection (`tune.rs`) |
 
 The setup hotspot's routes answer only while the hotspot is running. The command line
-(`tapkvm-server admin …`) talks to the server over a root-only socket.
+(`tapkvm-server admin …`) talks to the server over a local socket.
+Only root can change something there. The account of the server can only read.

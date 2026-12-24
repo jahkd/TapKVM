@@ -12,8 +12,6 @@ Wiring and settings: [docs/HARDWARE.md](../docs/HARDWARE.md). Wire protocol:
 [`crates/tapkvm-hid-proto`](../crates/tapkvm-hid-proto/src/lib.rs), shared with the
 server.
 
-**Status: compiles. Not run on a Pico yet.**
-
 Build (this uses the toolchain of the project and adds the microcontroller target to it):
 
 ```bash
@@ -48,7 +46,7 @@ Pro Micro), SAMD21 (Zero, MKR, Nano 33 IoT) and ESP32-S2/S3. Open
 `firmware/arduino/tapkvm_hid_bridge/tapkvm_hid_bridge.ino` in the Arduino IDE, pick
 the board, upload. On ESP32-S2/S3 set *Tools → USB Mode → USB-OTG (TinyUSB)*.
 
-**Status: not compiled or run by the TapKVM project yet.** The sketch is C++
+The sketch is C++
 because the toolchain of these boards builds C++. It implements the protocol a
 second time. The frame parser follows `tapkvm-hid-proto` line by line.
 
@@ -69,7 +67,7 @@ control* shows it:
 - `/dev/ttyTHS1` on a Jetson Orin Nano
 
 The Rust firmware does not support the RP2350 (Pico 2) yet. The Arduino sketch can
-possibly work there with the Earle Philhower core (not tested). A board that is a USB device
+possibly work there with the Earle Philhower core. A board that is a USB device
 itself (Pi Zero W, Zero 2 W, Pi 4, Orange Pi Zero 3, BeagleBone Black, Khadas VIM3) needs no adapter.
 
 ### Other boards

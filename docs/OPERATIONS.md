@@ -70,14 +70,14 @@ sudo tapkvm-server admin config export > tapkvm.conf       # non-default setting
 sudo tapkvm-server admin config import tapkvm.conf         # stage them on this or another device
 ```
 - `set` checks each value. `commit` checks the rules across settings (e.g. idle time ≤ session length). Nothing is written unless everything passes.
-- Security-relevant settings (sign-in times, encryption, unencrypted LAN video, remote control, time sources, log forwarding, alert destinations) can only be committed by **root**.
+- With these commands, only **root** can commit a change (D188).
 - A running server applies changes at once (pipeline, EDID, remote control, session times, cipher, system log, NTP). A stopped server applies them on its next start.
-- Every change is one audit entry (`settings.change`, old → new, secrets never shown). Staged changes live in RAM (`/run/tapkvm`) until committed.
+- Every change is one audit entry (`settings.change`, old → new, secrets never shown). Staged changes live in RAM (`/run/tapkvm-server`) until committed.
 - The older `admin settings` / `settings set` still work (same rules).
 
 - Use `sudo` for each command. Only root can run a command that changes something. The service account of the server can run those that only read (D188).
 - Add `--json` to any command for script-friendly output.
-- With the server **stopped**, the same commands edit the database file directly and flush it with verification. But `pair`, `tunnel`, `kvm status`, `kvm test`, the `kvm media` commands, `power`, `firewall` and `tools` need the running server.
+- With the server **stopped**, the same commands edit the database file directly and flush it with verification. But `pair`, `login-code`, `tunnel`, `kvm status`, `kvm test`, the `kvm media` commands, `power`, `firewall` and `tools` need the running server.
 - While the server is **running**, the commands always go through the server. The commands refuse to edit the file under a running server, because the server's RAM copy would overwrite those edits.
 
 **Other helpers:**
@@ -97,7 +97,7 @@ tapkvm-server fingerprint           # TLS certificate fingerprint
 | Source resolution changes | Pipeline restarts with new settings. Viewers reset their decoder | `info HDMI source mode changed` |
 | 1080p30 cannot be sustained on 2-lane CSI | Switches EDID to 1080p25 and remembers it (D3) | `warn … switching EDID to 1080p25` |
 | Many viewers / weak Wi-Fi | Bitrate, then 720p, then 720p30. Quality steps back up when viewers leave or Wi-Fi recovers | `info quality level a -> b (reason …)` |
-| Audio wires disconnected | "No audio" on viewers. TapKVM probes again every 5 s | `info audio unavailable …` / `info audio started` |
+| Audio wires disconnected | "No audio" on viewers. TapKVM probes again after 5 s, then less often, at least once a minute | `info audio unavailable …` / `info audio started` |
 | Wi-Fi drop | Reconnect after 30 s, radio restart after 60 s, setup hotspot after 2 min | `netd: Wi-Fi disconnected …` |
 | Wi-Fi chip hung (says connected, nothing gets through) (D61) | TapKVM pings the router every 30 s (only after the router answered in this boot). After 90 s without an answer, or when the chip stops answering, TapKVM reloads the Wi-Fi driver. If it is still broken after 5 min, the device reboots (at most 3 times a day). The audit trail shows all of it as actor `system` | `netd: Wi-Fi chip not answering …`, audit `wifi.driver_reload`, `system.auto_reboot` |
 | Signal locked but no picture | After 2 "no frames" failures the dashboard and viewers show **"probably HDCP-protected"** (G6). Unsupported modes (e.g. 1080p60, 4K) and "no signal" get their own text | `warn input diagnosis: …` |
@@ -123,7 +123,7 @@ tapkvm-server fingerprint           # TLS certificate fingerprint
 
 ## Time
 
-The Pi has no battery-backed clock. TapKVM corrects the clock automatically (D40). It never overrides a clock that NTP synchronised:
+Many boards have no battery-backed clock. TapKVM corrects the clock automatically (D40). It never overrides a clock that NTP synchronised:
 1. **NTP** through the client that runs:
    - systemd-timesyncd (drop-in `/etc/systemd/timesyncd.conf.d/50-tapkvm.conf`)
    - chrony (`/etc/chrony/sources.d/tapkvm.sources`, reloaded with `chronyc reload sources`).
@@ -246,7 +246,7 @@ TapKVM no longer restores older plain `.tar.gz` backups (D133), only `.tapkvmbak
 Updates come as one signed file per CPU type, `tapkvm-<version>-<target>.tapkvmpkg`: the server and the installer with its scripts, service files and board/OS profiles (D89). Make one with `cargo xtask bundle --version X.Y.Z --target TRIPLE --binary PATH -o FILE` (`scripts/release.sh` does it for every target, see docs/BUILD.md).
 
 - **Admin page:** System → Maintenance → **Update TapKVM**: upload the package, follow the installer log, or *Go back to the previous version*. *Go back* does not go further than 1.2.0 (D172). Root can go further with `sudo tapkvm-server admin update rollback`.
-- **From GitHub releases (D133):** on the same card, set the repository (`owner/name`). The job *Look for updates on GitHub* (daily, System → Jobs) asks for the newest release of the server (D179). *Download and install* gets the package built for the exact target of this device. It installs the package with every check below. *install by itself* (off by default) lets the job install it. *Reinstall this version* (D163) shows when the newest release is the one that runs. It downloads that release again and installs it with the same checks and rollback. Use it for an install with damaged or changed files. A GitHub release must carry the `.tapkvmpkg` files under their usual names (`tapkvm-<version>-<target>.tapkvmpkg`) and be tagged `v<version>`.
+- **From GitHub releases (D133):** on the same card, set the repository (`owner/name`). The job *Look for updates on GitHub* (daily, System → Jobs) asks for the newest release of the server (D179). *Download and install* gets the package built for the exact target of this device. It installs the package with every check below. *install by itself* (off by default) lets the job install it. *Reinstall this version* (D163) shows when the newest release is the one that runs. It downloads that release again and installs it with the same checks and rollback. Use it for an install with damaged or changed files. A GitHub release must carry the `.tapkvmpkg` files under their usual names (`tapkvm-<version>-<target>.tapkvmpkg`) and have the tag `server-v<version>`. A joint release of server and clients has the tag `v<version>`.
 - **Installed from a `.deb` or `.rpm` (D134):** update with apt or dnf. The Update card says how TapKVM was installed. On such an install, an update package or a GitHub install asks you to accept a risk first, because the package manager owns the files.
 - **Safety (D134):**
   - A package must match the CPU exactly (no ARMv7 package on a Pi Zero W).

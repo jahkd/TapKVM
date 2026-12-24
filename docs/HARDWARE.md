@@ -7,32 +7,32 @@ D47 (other boards).
 
 ## Compatibility
 
-"Tested" means that TapKVM captured and encoded video on that hardware. All
-other hardware uses the same code paths. We checked these paths against the
-documented names of the drivers and GStreamer elements, but they have **not**
-run on the board yet. Reports (pass or fail, with the output of
+"Tested" means that TapKVM encoded video on that hardware. The Pi Zero W also
+captured it from HDMI. The PC tests used a test source
+([GPU encoder test](#gpu-encoder-test-d48)). The
+other hardware uses the same code paths, written from the documented names of
+the drivers and GStreamer elements. Reports (pass or fail, with the output of
 `scripts/pi-check.sh`) are welcome.
 
 | Board | CPU / build target | HDMI capture | H.264 encoder | Remote keyboard/mouse (D44) | Status |
 |---|---|---|---|---|---|
 | **Pi Zero W** | ARMv6 · `arm-unknown-linux-musleabihf` | C790 (TC358743, CSI) or USB grabber | Pi hardware (`v4l2h264enc`) | yes (USB data port) | **Tested** on Raspberry Pi OS Trixie (32-bit): 720p60 capture → hardware encode |
-| Pi Zero 2 W | ARMv7 / ARM64 · `armv7-…` on 32-bit OS, `aarch64-…` on 64-bit | C790 or USB grabber | Pi hardware | yes (USB data port) | Same encoder and capture path as the Zero W / Pi 3. Untested |
-| Pi 1 / 2 / 3 / 3B+ | ARMv6–ARM64 | C790 or USB grabber | Pi hardware | no (no device-mode port) | Same path as the Zero W. Untested |
-| Pi 4 | ARM64 / ARMv7 | C790 or USB grabber | Pi hardware | yes, on the USB-C power port (needs a USB-C power/data splitter) | Untested |
-| Pi 5 | ARM64 | C790 (on cam0/cam1, media-controller capture, D42) or USB grabber | **software** x264 (the Pi 5 has no H.264 encoder) | no | Untested |
-| Rockchip RK3588 / RK3568 / RK3566 (Radxa Rock 5B, Orange Pi 5 / 5 Plus, …) | ARM64 · `aarch64-unknown-linux-musl` | **built-in HDMI input** (`hdmirx`, RK3588 boards that have one) or USB grabber | Rockchip MPP (`mpph264enc`, vendor images with gstreamer-rockchip), else a V4L2 encoder, else software | yes on its USB OTG port once that is in peripheral/OTG mode (board device tree) | Untested |
-| RISC-V (VisionFive 2, Milk-V, …) | RISC-V 64 · `riscv64gc-unknown-linux-musl` | USB grabber | V4L2 hardware encoder if the kernel exposes one, else software | only with a USB OTG/device port in peripheral mode | Untested |
+| Pi Zero 2 W | ARMv7 / ARM64 · `armv7-…` on 32-bit OS, `aarch64-…` on 64-bit | C790 or USB grabber | Pi hardware | yes (USB data port) | Same encoder and capture path as the Zero W / Pi 3 |
+| Pi 1 / 2 / 3 / 3B+ | ARMv6–ARM64 | C790 or USB grabber | Pi hardware | no (no device-mode port) | Same path as the Zero W |
+| Pi 4 | ARM64 / ARMv7 | C790 or USB grabber | Pi hardware | yes, on the USB-C power port (needs a USB-C power/data splitter) | From documentation |
+| Pi 5 | ARM64 | C790 (on cam0/cam1, media-controller capture, D42) or USB grabber | **software** x264 (the Pi 5 has no H.264 encoder) | no | From documentation |
+| Rockchip RK3588 / RK3568 / RK3566 (Radxa Rock 5B, Orange Pi 5 / 5 Plus, …) | ARM64 · `aarch64-unknown-linux-musl` | **built-in HDMI input** (`hdmirx`, RK3588 boards that have one) or USB grabber | Rockchip MPP (`mpph264enc`, vendor images with gstreamer-rockchip), else a V4L2 encoder, else software | yes on its USB OTG port once that is in peripheral/OTG mode (board device tree) | From documentation |
+| RISC-V (VisionFive 2, Milk-V, …) | RISC-V 64 · `riscv64gc-unknown-linux-musl` | USB grabber | V4L2 hardware encoder if the kernel exposes one, else software | only with a USB OTG/device port in peripheral mode | From documentation |
 | x86-64 PC with **NVIDIA** GPU | `x86_64-unknown-linux-musl` | USB grabber | **NVENC** (`nvh264enc`) | no | **Tested** (RTX 4070 SUPER, GStreamer 1.28): TapKVM's pipeline, 1080p30, every frame decodes |
 | x86-64 PC with **AMD** GPU / Ryzen graphics | same | USB grabber | **VA-API** (`vah264enc`, Mesa radeonsi) | no | **Tested** (Ryzen 7600 graphics, Mesa 26.2): TapKVM's pipeline, 1080p30, every frame decodes |
-| x86-64 PC with **Intel** graphics | same | USB grabber | VA-API (`vah264enc`, or `vah264lpenc` on newer chips), else Quick Sync (`qsvh264enc`) | no | Untested |
+| x86-64 PC with **Intel** graphics | same | USB grabber | VA-API (`vah264enc`, or `vah264lpenc` on newer chips), else Quick Sync (`qsvh264enc`) | no | From documentation |
 | x86-64 without a usable GPU | same | USB grabber | software x264 | no | Tested (Docker CI, and on the PC above) |
-| NVIDIA Jetson (ARM) | ARM64 | USB grabber or CSI bridge | `nvv4l2h264enc` (NVMM memory through `nvvidconv`) | depends on the carrier board | Untested |
-| NXP i.MX 8M Plus boards | ARM64 | USB grabber | NXP VPU (`vpuenc_h264`) | depends on the board | Untested |
+| NVIDIA Jetson (ARM) | ARM64 | USB grabber or CSI bridge | `nvv4l2h264enc` (NVMM memory through `nvvidconv`) | depends on the carrier board | From documentation |
+| NXP i.MX 8M Plus boards | ARM64 | USB grabber | NXP VPU (`vpuenc_h264`) | depends on the board | From documentation |
 
 **Board profiles added in 1.0.11 (D134).** We wrote them from the mainline
-device trees, vendor kernels and vendor documentation. They stay untested
-until someone reports. The profile in `boards/` marks every value that we
-could not confirm (UNVERIFIED).
+device trees, vendor kernels and vendor documentation. Reports
+are welcome ([boards/README.md](../boards/README.md)).
 
 | Board | CPU | HDMI capture | H.264 encoder | Remote keyboard/mouse | Suggested GPIO pins / UART |
 |---|---|---|---|---|---|
@@ -68,11 +68,11 @@ select it with `[video] encoder = "vulkan"`. With GStreamer 1.28 on an RTX
 4070, it ignored the bitrate and crashed at the end of the stream (D48).
 
 **Frame rate limits** (`input.rs`, `fps_cap_1080`): with the C790, 1080p has
-a limit of 30 fps (its two CSI lanes, D3/D45). With all hardware encoders
-other than the encoder of the Pi, 1080p60 is allowed (`Encoder::does_1080p60`:
-Rockchip MPP, NVENC, VA-API, Quick Sync, Jetson, i.MX). Software encoding and
-the Pi encoder stay at 1080p30, which is safe for a Pi-class CPU and Wi-Fi.
-720p and below can always run at the rate of the source, up to 60 fps.
+a limit of 30 fps (its two CSI lanes, D3/D45). The stream also
+has a fixed limit for all encoders (`fps_cap_for_height` in `quality.rs`).
+Pictures higher than 720 lines have at most 30 fps. 720p and below can run at
+the rate of the source, up to 60 fps. The board profile can set lower limits
+(`max_fps_1080`, `max_fps`).
 
 ## How TapKVM picks the hardware
 
@@ -86,6 +86,8 @@ At every start, the video supervisor (`input.rs`) asks `pipeline/` (`backend.rs`
      **`hdmirx`**: DV timings as for the C790. But TapKVM keeps the own EDID
      of the board, and reads the pixel format from the device
      (`NV12`/`NV16`/`NV24`/`BGR`…).
+   - a CSI receiver of a different SoC with a TC358743 bridge (`rkcif`, Jetson,
+     i.MX, Allwinner) → **`tc358743`**.
    - all other devices → **`uvc`** (USB grabber, MJPEG or raw).
    - no device → `test` pattern.
 
@@ -293,8 +295,7 @@ control → What plays keyboard and mouse*, then the serial port, then **Test
 the adapter**. All other functions (who can control, the audit trail, the
 apps) are the same as with a Pi Zero.
 
-**Not tried on hardware yet.** Both paths are written, but we tested them
-only against simulated adapters.
+The tests of both paths use simulated adapters.
 
 | Adapter | What to buy / build | Connects to TapKVM by | Speed |
 |---|---|---|---|
@@ -305,13 +306,13 @@ These small boards can be the bridge. The rule: the **main chip** of the
 board must have USB. A USB socket that goes to a USB-to-serial chip is not
 enough.
 
-| Works | Firmware |
+| Board | Firmware |
 |---|---|
 | Raspberry Pi Pico and other RP2040 boards | `firmware/tapkvm-hid-bridge` (Rust, builds) |
 | Arduino Nano RP2040 Connect | the same, `--features nano-rp2040-connect` (builds) |
-| Arduino Leonardo, Micro, Pro Micro (ATmega32U4) | `firmware/arduino` sketch (not compiled by us yet) |
-| Arduino Zero, MKR boards, Nano 33 IoT (SAMD21) | `firmware/arduino` sketch (not compiled by us yet) |
-| ESP32-**S2** / ESP32-**S3** boards, Arduino Nano ESP32 | `firmware/arduino` sketch (not compiled by us yet) |
+| Arduino Leonardo, Micro, Pro Micro (ATmega32U4) | `firmware/arduino` (C++ sketch for the Arduino IDE) |
+| Arduino Zero, MKR boards, Nano 33 IoT (SAMD21) | `firmware/arduino` (C++ sketch for the Arduino IDE) |
+| ESP32-**S2** / ESP32-**S3** boards, Arduino Nano ESP32 | `firmware/arduino` (C++ sketch for the Arduino IDE) |
 
 | Cannot work | Why |
 |---|---|

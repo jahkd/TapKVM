@@ -57,6 +57,14 @@ pub(crate) async fn compliance_facts(app: &App) -> crate::compliance::Facts {
         .filter(|u| !u.disabled && app.db.user_perms(u.id).is_ok_and(|p| super::mfa_blocked(app, u.id, &p)))
         .map(|u| u.username)
         .collect();
+    let remote_admins = app
+        .db
+        .list_users()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|u| !u.disabled && app.db.user_perms(u.id).is_ok_and(|p| crate::perm::remote_admin(&p)))
+        .map(|u| u.username)
+        .collect();
     let control_on = crate::kvm::KvmSettings::load(app).enabled;
     let mut root = None;
     let mut hotspot_default = None;
@@ -92,6 +100,7 @@ pub(crate) async fn compliance_facts(app: &App) -> crate::compliance::Facts {
         control_on,
         require_totp: app.setting_bool("auth.require_totp", false),
         mfa_blocked,
+        remote_admins,
         password_min: crate::auth::password_min(&app.db),
         hardware: Some(crate::hwtrust::json()),
         lynis_accepted: lynis_accepted(app).keys().cloned().collect(),

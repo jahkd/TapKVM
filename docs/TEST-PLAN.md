@@ -2,6 +2,7 @@
 
 This plan tells how to test and fix every feature before a release, one feature at a time.
 [ROADMAP.md](ROADMAP.md) lists the features (B1–B17) and records their state.
+There is no B9: it was Remote Desktop, which 1.3.0 removed (D186).
 This file tells **what to run and what to examine** for each feature. [TESTING.md](TESTING.md)
 tells how the test suites themselves work.
 
@@ -22,7 +23,7 @@ Rules for all features:
 - **Never weaken a control to make a test pass** (authenticator, elevation,
   audit, signature checks). A test that needs a signed-in admin on a device
   uses `sudo tapkvm-server admin login-code USER`. The
-  code goes to a file, and is not printed.
+  command prints a link that works one time, for 10 minutes. Keep it out of notes and logs.
 - **A device** below means the Pi Zero W with the C790, unless another board is
   named. `USER@DEVICE` is its SSH login.
 - **A browser** means the admin page at three widths (phone 375, tablet 768,
@@ -124,6 +125,8 @@ Then deploy a **development** build to the device:
 - [ ] Android 17: without *Nearby devices*, the box list says so and asks for it (D167).
 - [ ] Remote access on (Settings → Network): with the phone on mobile data, a paired box plays through the tunnel (D159).
   On another network, the pairing link adds the box to the desktop client. The address alone does not (D176).
+- [ ] Admin page over the internet (D185): off by default. When it is on, an administrator opens the page from the Android app and the desktop client on another network.
+  The box asks for the code or the password first. `sudo tapkvm-server admin tunnel page-off` ends the open page and locks the function.
 - [ ] Updates (D170, D171): a desktop client and an Android app built from this code with a lower version find the newer release and install it.
   A client from a .deb, an .rpm or the Mac disk image puts the checked file in Downloads and shows the last step.
   With *Install updates automatically* off, they only tell.
@@ -241,7 +244,7 @@ Then deploy a **development** build to the device:
 
 **Automated:** `scripts/build-all.sh`. Also the board profile tests.
 
-**Hands-on:** for each board that is available, do B1–B3 and the dashboard. Also decide if the *untested* note of its profile can go. Also (D134):
+**Hands-on:** for each board that is available, do B1–B3 and the dashboard. Also decide if the `status` of its profile can change to `tested`. Also (D134):
 - [ ] The server finds the capture device by itself (`device = "auto"`, the log names it), with a CSI board and with a USB grabber (MJPEG and raw).
 - [ ] The sound of a USB grabber plays.
 - [ ] *Use board defaults* fills in pins that match the header of the board. *Read the LED now* follows the LED of the source. The power and reset presses work on the wired lines.
@@ -294,7 +297,7 @@ Not done in this round: an e2e "combinations" section (the in-process interactio
 
 ## Production install (after B1–B17)
 
-1. Build **without** the sign-in-code feature (a plain `scripts/device/deploy.sh USER@DEVICE`).
+1. Install a **production** build (a plain `scripts/device/deploy.sh USER@DEVICE`, without `--dev`).
 2. Install on a freshly flashed card. The owner types the hotspot password themself.
 3. Turn off what was on only for tests. This is the web terminal and passwordless sudo for the login account.
    Also turn off unencrypted video, unless it is necessary.

@@ -262,7 +262,7 @@ scripts. These are Rust, JavaScript, Kotlin, shell and HTML files.
 pages, scripts, server messages, the help of the settings and the page references in the docs (allowlist:
 `src/tests/fixtures/page-refs-allow.txt`, for the menus of other products).
 
-**An alert**: alerts are built from the log, from a `tracing::warn!` or `error!`
+**An alert**: alerts come from the log. A `tracing::warn!` or `error!`
 event becomes an alert (`alerts::important` decides which, by level and the
 user's *Send* choice). Messages are de-duplicated by their text with numbers
 removed (`alerts::dedup_key`), so keep the wording stable. Mention new alerts in

@@ -186,7 +186,11 @@ pub fn app_route(method: &Method, path: &str) -> bool {
 /// A request without the tunnel's mark is refused the same way (fail closed).
 fn apps_only(app: Arc<App>, r: Router) -> Router {
     r.layer(axum::middleware::from_fn(move |mut req: axum::extract::Request, next: axum::middleware::Next| {
-        let page = admin_page(&app) && crate::api::cookie_token(req.headers()).is_some_and(|t| app.sessions.remote_page(&t));
+        let page = admin_page(&app)
+            && crate::api::cookie_token(req.headers()).is_some_and(|t| {
+                // Checked for each request: a page ends when the account loses the right.
+                app.sessions.remote_page(&t) && app.sessions.lookup_passive(&t).is_some_and(|s| crate::perm::remote_admin(&s.perms))
+            });
         async move {
             if req.extensions().get::<Tunnelled>().is_none() || !(page || app_route(req.method(), req.uri().path())) {
                 return StatusCode::NOT_FOUND.into_response();

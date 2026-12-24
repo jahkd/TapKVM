@@ -40,7 +40,7 @@ sudo nmcli con add type ethernet ifname eth0 con-name dvr-link ipv4.method manua
 
 1. With **Raspberry Pi Imager**, select **Raspberry Pi OS Lite**:
    - **32-bit** for the Zero W (ARMv6).
-   - **64-bit** (recommended) for Pi 3/4/5.
+   - **64-bit** (recommended) for Zero 2 W and Pi 3/4/5.
 2. In the settings of Imager:
    - Set a hostname (e.g. `tapkvm`), username and password.
    - **Enable SSH**.
@@ -52,7 +52,9 @@ sudo nmcli con add type ethernet ifname eth0 con-name dvr-link ipv4.method manua
 
 ## 3. Get TapKVM onto the Pi
 
-Build the binaries on a PC (docs/BUILD.md), or take them from a release:
+**From a release:** install the server package for your device ([PLATFORMS.md](PLATFORMS.md)). On Raspberry Pi OS, use `sudo apt install ./tapkvm-server_<version>_<arch>.deb`. Then run `sudo /usr/share/tapkvm/setup-pi.sh`. This is the installer of §4, with the same options. You do not need the other steps of this section. After the installer and the reboot, continue with §5.
+
+**From the source:** build the binaries on a PC ([BUILD.md](BUILD.md)):
 ```bash
 scripts/build-all.sh arm-unknown-linux-musleabihf        # Zero W
 scripts/build-all.sh aarch64-unknown-linux-musl          # Pi 3/4/5 on 64-bit OS
@@ -73,7 +75,7 @@ scripts/deploy-pi.sh <user>@tapkvm.local -- --yes      # later updates: no quest
 ```
 A password that you choose never shows on the screen or on a command line. If you press Enter at the prompt instead, the device makes a random password (there is no default password, D141). The summary of the installer shows it one time, and it stays in `/etc/tapkvm/hotspot.psk` (root only). To change it later, use Settings → Network → Setup hotspot.
 
-You can also copy the files by hand. Copy the project folder to the Pi, or at least `scripts/`, `deploy/`, `docs/`, `README.md` and `dist/prod/bin/<platform>/` (`linux-armv6` for a Zero W, see [PLATFORMS.md](PLATFORMS.md)):
+You can also copy the files by hand. Copy the project folder to the Pi, or at least `scripts/`, `deploy/`, `distros/`, `docs/`, `README.md` and `dist/prod/bin/<platform>/` (`linux-armv6` for a Zero W, see [PLATFORMS.md](PLATFORMS.md)):
 ```bash
 rsync -a --exclude .git --exclude dist ./ <user>@tapkvm.local:tapkvm/
 rsync -a --mkpath dist/prod/bin/linux-armv6/ <user>@tapkvm.local:tapkvm/dist/prod/bin/linux-armv6/   # your platform's folder
@@ -123,7 +125,7 @@ The installer keeps `--no-usb-gadget`, `--pi5-port` and `--no-zsh` in `/etc/tapk
 
 It installs GStreamer and the other tools with the package names of the distribution. It also installs board extras where the OS supplies them: Rockchip MPP (Radxa, Orange Pi 5), NXP i.MX VPU plugins, VA-API drivers on x86.
 
-If the distribution does not have a package, the installer skips it with a note. The install stops only if the essentials (`gst-launch-1.0`, `v4l2-ctl`, `nmcli`, `iw`) are missing. On other boards, the installer skips the Raspberry Pi steps (config.txt overlays, GPU memory). It also unblocks Wi-Fi at every boot and turns on SSH.
+If the distribution does not have a package, the installer skips it with a note. The install stops only if the essentials (`gst-launch-1.0`, `v4l2-ctl`, `nmcli`, `iw`, `wpa_supplicant`, `dnsmasq`) are missing. On other boards, the installer skips the Raspberry Pi steps (config.txt overlays, GPU memory). It also unblocks Wi-Fi at every boot and turns on SSH.
 
 `scripts/test-distros.sh` checks the package step, the unit tests and the packages in a clean container of every supported distribution. The list is in `scripts/lib/distro-images.txt` (see also docs/TESTING.md).
 
@@ -139,9 +141,13 @@ You can safely run the installer again. It adds only what is missing, and it bac
 
 **What this system supplies (D136):** `tapkvm-server os runtime` shows whether systemd, NetworkManager, GNU tar and SELinux/AppArmor (with `restorecon`) are there. It names what is missing. On systems without these parts, TapKVM refuses the related jobs (services and updates, Wi-Fi and the hotspot, backups) with that sentence.
 
-**Factory reset (D135):** `sudo systemctl stop tapkvm-server && sudo tapkvm-server factory-reset --yes && sudo tapkvm-server init` deletes the database, the keys and the TPM/clock bindings (backups stay). It then makes a new admin account.
+**Factory reset (D135):** `sudo systemctl stop tapkvm-server && sudo tapkvm-server factory-reset --yes && sudo tapkvm-server init && sudo systemctl start tapkvm-server` deletes the database, the keys and the TPM/clock bindings (backups stay). It then makes a new admin account.
 
-**Remove TapKVM:** `sudo ./scripts/uninstall.sh` removes the programs, services and system settings that TapKVM added. It keeps the data (database, audit trail, settings). `--purge` deletes the data too. If you installed from a `.deb`/`.rpm`: `sudo apt remove tapkvm-server` / `sudo dnf remove tapkvm-server`. If you can need the audit trail later, make a backup first.
+**Remove TapKVM:** `sudo ./scripts/uninstall.sh` removes the programs, the services and most of the system settings that TapKVM added. `--purge` deletes the data too. If you can need the audit trail later, make a backup first.
+
+The script keeps the data (database, audit trail, settings). It also keeps the boot settings, login shells, installed packages, NetworkManager connections and open firewall ports. It lists them at the end.
+
+If you installed from a `.deb`/`.rpm`: `sudo apt remove tapkvm-server` / `sudo dnf remove tapkvm-server`.
 
 **Reboot** when the installer asks. The boot overlays, zram and tmpfs start to work after the reboot.
 
@@ -168,7 +174,7 @@ sudo cat /root/tapkvm-admin-credentials.txt     # url, username (random, six cha
   - **SD/DATA → GPIO20 (pin 38)**
   - **GND → GND**.
 - The gen-1 Zero W needs a soldered header (or soldered wires).
-- No restart is necessary. Audio starts within ~5 s (D1).
+- No restart is necessary. Audio starts within about one minute (D1).
 - Check the silkscreen labels of your board, because revisions are different.
 
 ## 6. No Wi-Fi yet? Use the setup hotspot
@@ -191,7 +197,7 @@ From your PC (health over SSH plus a real 10-second viewer session, details in T
 scripts/pi-smoke.sh <user>@tapkvm.local
 ```
 
-Or on the Pi itself:
+Or on the Pi itself. `deploy-pi.sh` puts its copy in `/opt/tapkvm/src`. If sudo asks for a password, or if you copied the project by hand, use `~/tapkvm` in the command. If you installed a package, use `/usr/share/tapkvm`:
 
 ```bash
 sudo /opt/tapkvm/src/scripts/device/check.sh # read-only hardware check: C790, encoder, power, clock

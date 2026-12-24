@@ -56,7 +56,9 @@ const PUBLIC: &[(&str, &str)] = &[
 const OUTSIDE_REST: &[(Perm, &str)] = &[
     (Perm::StreamView, "app streams: on sign-in and every few seconds while connected (`stream.rs`)"),
     (Perm::PreviewView, "admin-page live preview stream (`stream.rs`)"),
-    (Perm::KvmControl, "taking remote control over the stream connection (`stream.rs`, `kvm.rs`)"),
+    (Perm::KvmControl, "taking remote control over the stream connection (`stream.rs`, `kvm/mod.rs`)"),
+    (Perm::PowerControl, "waking the source or pressing its power button over the stream connection (`stream.rs`)"),
+    (Perm::SettingsManage, "choosing the quality level over the stream connection (`tune.rs`)"),
 ];
 const STREAM_RS: &str = include_str!("../stream.rs");
 
@@ -214,7 +216,7 @@ fn render(rows: &[Row]) -> String {
     for (p, w) in OUTSIDE_REST {
         s.push_str(&format!("| {} | {w} |\n", p.key()));
     }
-    s.push_str("\nThe setup hotspot's routes answer only while the hotspot is running. The command line\n(`tapkvm-server admin …`) talks to the server over a root-only socket.\n");
+    s.push_str("\nThe setup hotspot's routes answer only while the hotspot is running. The command line\n(`tapkvm-server admin …`) talks to the server over a local socket.\nOnly root can change something there. The account of the server can only read.\n");
     s
 }
 

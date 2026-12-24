@@ -271,6 +271,12 @@ pub fn web_access(p: &PermSet) -> bool {
     p.iter().any(|x| !matches!(x, Perm::StreamView | Perm::KvmControl))
 }
 
+/// May this user open the admin page over the internet (D185)? Only an
+/// administrator: the permission that also changes the switch.
+pub fn remote_admin(p: &PermSet) -> bool {
+    p.contains(&Perm::SecurityManage)
+}
+
 /// Can this account make serious changes, i.e. does it hold a permission
 /// that needs elevation (D30)? These must use an authenticator when
 /// `auth.require_totp` is on (D135).

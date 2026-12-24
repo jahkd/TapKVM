@@ -38,7 +38,7 @@ You need a domain on Cloudflare. In the Cloudflare dashboard, open Zero Trust, t
 
 ## The admin page over the internet (D185)
 
-An administrator can open the full admin page of the box away from home, from a TapKVM app that is signed in. The hostname of the tunnel in a browser shows no admin page.
+An administrator can open the full admin page of the box away from home, from a TapKVM app that is signed in. For this, the account needs the right to manage security. Other accounts can open the page at home only. The hostname of the tunnel in a browser shows no admin page.
 
 **Turn it on.** This is off by default, and it is for the whole box. Remote access must be on. Only an account with the right to manage security can change it:
 

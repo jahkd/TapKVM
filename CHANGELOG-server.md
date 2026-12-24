@@ -9,9 +9,17 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ## [Unreleased]
 
+## [1.3.1] - 2026-12-24
+
 ### Changed
 - The server has its own releases (tags `server-v…`) and its own version number. The number can be different from the number of the apps (D190).
 - A client build that you put on the box yourself (`clients/<platform>/`) needs a `VERSION` file. Without it, the box does not offer the build. Before, the box used its own version for it.
+
+### Fixed
+- The job *Check for package updates* could fail with "tapkvm-netd timed out" on a slow or busy box. The server waited 90 seconds, but the system helper can work for 12 minutes. The Lynis update and new SSH keys had the same fault. The server now waits longer than the helper can work.
+
+### Security
+- **The admin page over the internet (D185) opens for administrators only.** In 1.3.0, each account that can use the admin page could open it from away, with its own rights. Now the account needs the right to manage security, and an open page ends when the account loses that right. At home nothing changes.
 
 ### Removed
 - The download `tapkvm-<version>-raspberry-pi-3b-and-up.tar.gz`. It held the server and the client together. The same files are in the newest server release and the newest client release.

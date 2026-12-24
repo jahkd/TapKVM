@@ -75,7 +75,7 @@ const CONTROLS: &[Control] = &[
     Control {
         id: "CC6.6",
         title: "Boundary protection: network exposure",
-        how: "A firewall change needs a confirmation, or the firewall rolls it back. Every optional way in is off by default (RTSP, MQTT, metrics, plain LAN video, shares, USB, remote access through a Cloudflare tunnel). Only an elevated security manager can turn one on, and a security check flags it. All other connections use TLS",
+        how: "A firewall change needs a confirmation, or the firewall rolls it back. Every optional way in is off by default (RTSP, MQTT, metrics, plain LAN video, shares, USB, remote access through a Cloudflare tunnel). In the admin page, only an elevated admin with the matching permission can turn one on. Security checks flag the unencrypted links. All other connections use TLS",
         code: &["firewall.rs", "netd_firewall.rs", "tls.rs", "tls_server.rs", "rtsp.rs", "plain.rs", "tunnel.rs", "netd_tunnel.rs"],
         tests: &[
             "access_matrix",
@@ -116,7 +116,7 @@ const CONTROLS: &[Control] = &[
     Control {
         id: "CC8.1",
         title: "Change management: software updates",
-        how: "Update packages are signed. TapKVM checks the version, CPU and signature before it replaces anything. After the update, a health check runs, and if it fails, the update rolls back automatically. Package-managed installs are left to their package manager. Admins install and update the security tools from the admin page. Update checks, the versions that viewers report, viewer downloads and the viewer builds that the box gets are audited",
+        how: "Update packages are signed. TapKVM checks the version, CPU and signature before it replaces anything. After the update, a health check runs, and if it fails, the update rolls back automatically. On package-managed installs, an admin must accept a risk before an update from the admin page. Admins install and update the security tools from the admin page. Update checks, the versions that viewers report, viewer downloads and the viewer builds that the box gets are audited",
         code: &["update.rs", "update_github.rs", "api/update.rs", "viewer_builds.rs", "netd_tools.rs", "netd_lynis.rs"],
         tests: &["failed_releases_are_remembered_once", "a_bad_release_tag_is_an_error_not_a_panic", "viewer_updates_leave_an_audit_trail"],
         events: &["update", "tools", "lynis", "version"],
@@ -534,7 +534,11 @@ fn checks() -> Vec<(String, String, String)> {
         {
             (lits[1].clone(), lits[2].clone())
         } else {
-            continue;
+            // The title can be a constant: `c("health", HT, "A1.2", …)`.
+            let name = first.split(',').nth(1).map(str::trim).unwrap_or("");
+            let def = format!("const {name}: &str = \"");
+            let Some((_, t)) = s.split_once(&def) else { continue };
+            (t.split('"').next().unwrap().to_string(), lits[1].clone())
         };
         if lits[0].chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_') {
             out.entry(lits[0].clone()).or_insert((title, crit));

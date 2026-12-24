@@ -533,6 +533,51 @@ async fn a_viewer_cannot_open_the_admin_page_from_the_app() {
     assert_eq!(st, 403, "{b}");
 }
 
+/// Only an administrator opens the page from away (D185). Every other account that
+/// can use the admin page opens it at home only, also with the right password.
+#[tokio::test(flavor = "multi_thread")]
+async fn only_an_administrator_opens_the_admin_page_from_away() {
+    let (fp, app, addr, _) = remote_page().await;
+    let pw = crate::tests::VIEWER_PW.as_str();
+    let id = app.db.user_by_name("viewer").unwrap().unwrap().id;
+    let body = format!(r#"{{"password":"{pw}"}}"#);
+    // Operator, Auditor, User manager, System administrator; then the Security officer.
+    for (group, away) in [(2, 403), (3, 403), (6, 403), (7, 403), (5, 200)] {
+        app.db.set_user_access(id, &[group], &Default::default()).unwrap();
+        let token = app_token(&app, "viewer", pw, "Tablet").await;
+        let (st, b) = through(addr, AWAY, &fp, &post_json("/api/admin-page/open", &body, &bearer_line(&token))).await.unwrap();
+        assert_eq!(st, away, "group {group}: {b}");
+        let get = format!("GET /api/admin-page HTTP/1.1\r\nHost: kvm.example.com\r\n{}Connection: close\r\n\r\n", bearer_line(&token));
+        let (_, b) = through(addr, AWAY, &fp, &get).await.unwrap();
+        let can = serde_json::from_str::<serde_json::Value>(&b).unwrap()["can_open"].as_bool();
+        assert_eq!(can, Some(away == 200), "group {group}: the app shows the button only when it works");
+        let mut lan = crate::tests::Http::new(&app);
+        lan.bearer = Some(token);
+        let r = lan.post("/api/admin-page/open", serde_json::json!({})).await;
+        assert_eq!(r.status, StatusCode::OK, "group {group} at home: {}", r.json);
+        assert_eq!(lan.get("/api/admin-page").await.json["can_open"].as_bool(), Some(true), "group {group} at home");
+    }
+    let rows = app.db.audit_list(50, None, "").unwrap();
+    assert!(rows.iter().any(|r| r.action == "admin_page.open" && r.result != "ok"), "the refusal is in the trail");
+}
+
+/// An open page from away ends when its account is no longer an administrator.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_open_page_from_away_ends_with_the_administrator_right() {
+    let (fp, app, addr, _) = remote_page().await;
+    let pw = crate::tests::VIEWER_PW.as_str();
+    let id = app.db.user_by_name("viewer").unwrap().unwrap().id;
+    app.db.set_user_access(id, &[4], &Default::default()).unwrap();
+    let token = app_token(&app, "viewer", pw, "Tablet").await;
+    let body = format!(r#"{{"password":"{pw}"}}"#);
+    let (st, b) = through(addr, AWAY, &fp, &post_json("/api/admin-page/open", &body, &bearer_line(&token))).await.unwrap();
+    assert_eq!(st, 200, "{b}");
+    let page = serde_json::from_str::<serde_json::Value>(&b).unwrap()["session"].as_str().unwrap().to_string();
+    assert_eq!(through(addr, AWAY, &fp, &get_as("/api/users", &page)).await.unwrap().0, 200);
+    app.db.set_user_access(id, &[3], &Default::default()).unwrap();
+    assert_eq!(through(addr, AWAY, &fp, &get_as("/api/users", &page)).await.unwrap().0, 404);
+}
+
 /// The switch, the device and the password each end an open page at once.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_open_page_ends_with_the_switch_the_device_and_the_password() {

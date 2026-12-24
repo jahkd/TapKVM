@@ -18,6 +18,7 @@ Passwords use Argon2id, a minimum length and a list of refused passwords. Rate l
 - **Tests:** `login_errors_and_rate_limit`, `totp_enrol_login_replay_and_disable`, `totp_recovery_codes_are_single_use_and_can_be_regenerated`, `required_authenticator_blocks_serious_changes_until_set_up`, `password_rules_apply_to_new_and_changed_passwords`, `password_rules`, `secrets_round_trip_and_are_bound_to_their_account`, `a_tpm_binds_then_removed_swapped_or_failing_fails_closed`
 - **Security checks:**
   - `admin_names`: Administrator names are not the obvious ones
+  - `default_passwords`: No Linux account has a default password
   - `dev_build`: Production build (no test switches)
   - `device_key`: Device key for secrets at rest
   - `first_run_file`: First admin password is no longer stored on the device
@@ -72,11 +73,12 @@ There are eight built-in permission groups, and admins can add custom groups. No
 
 ## CC6.6 — Boundary protection: network exposure
 
-A firewall change needs a confirmation, or the firewall rolls it back. Every optional way in is off by default (RTSP, MQTT, metrics, plain LAN video, shares, USB, remote access through a Cloudflare tunnel). Only an elevated security manager can turn one on, and a security check flags it. All other connections use TLS.
+A firewall change needs a confirmation, or the firewall rolls it back. Every optional way in is off by default (RTSP, MQTT, metrics, plain LAN video, shares, USB, remote access through a Cloudflare tunnel). In the admin page, only an elevated admin with the matching permission can turn one on. Security checks flag the unencrypted links. All other connections use TLS.
 
 - **Code:** `firewall.rs`, `netd_firewall.rs`, `tls.rs`, `tls_server.rs`, `rtsp.rs`, `plain.rs`, `tunnel.rs`, `netd_tunnel.rs`
 - **Tests:** `access_matrix`, `the_tunnel_serves_the_apps_api_end_to_end`, `the_admin_page_is_closed_through_the_tunnel_until_it_is_turned_on`, `the_lock_on_the_box_beats_every_administrator`
 - **Security checks:**
+  - `firewall`: Firewall filters incoming connections
   - `firewall_other`: Other firewall lets TapKVM's ports in
   - `ha_control`: Home Assistant controls TapKVM only over a safe path
   - `remote_access`: Remote access needs an authenticator
@@ -162,7 +164,7 @@ The audit trail is hash-chained, with verification and forwarding. Alerts tell a
 
 ## CC8.1 — Change management: software updates
 
-Update packages are signed. TapKVM checks the version, CPU and signature before it replaces anything. After the update, a health check runs, and if it fails, the update rolls back automatically. Package-managed installs are left to their package manager. Admins install and update the security tools from the admin page. Update checks, the versions that viewers report, viewer downloads and the viewer builds that the box gets are audited.
+Update packages are signed. TapKVM checks the version, CPU and signature before it replaces anything. After the update, a health check runs, and if it fails, the update rolls back automatically. On package-managed installs, an admin must accept a risk before an update from the admin page. Admins install and update the security tools from the admin page. Update checks, the versions that viewers report, viewer downloads and the viewer builds that the box gets are audited.
 
 - **Code:** `update.rs`, `update_github.rs`, `api/update.rs`, `viewer_builds.rs`, `netd_tools.rs`, `netd_lynis.rs`
 - **Tests:** `failed_releases_are_remembered_once`, `a_bad_release_tag_is_an_error_not_a_panic`, `viewer_updates_leave_an_audit_trail`
@@ -185,7 +187,9 @@ Backups use AES-256-GCM encryption with the device key and the recovery passphra
   - `backup_recovery`: Backups can be restored on a new device
   - `backups`: Scheduled backups
   - `db_flush`: Settings and audit trail saved to the system disk
+  - `health`: Storage and system health
   - `os_supported`: The operating system is one TapKVM supports
+  - `setup_hotspot`: Setup hotspot (way back in without a network)
 - **Audit events:**
   - `backup.create`, `backup.created`, `backup.delete`, `backup.download`, `backup.recovery_removed`, `backup.recovery_set`, `backup.restore`, `backup.restore_applied`, `backup.restore_failed`, `backup.restore_prepare`, `backup.run`, `backup.schedule`, `backup.upload`
   - `restore.merge`, `restore.sync`

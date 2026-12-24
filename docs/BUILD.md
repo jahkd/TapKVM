@@ -11,7 +11,7 @@ It must be possible to build TapKVM for a long time. This is a design goal (DECI
 
 ```bash
 scripts/build-all.sh                    # production, every target -> dist/prod/bin/<platform>/
-scripts/build-all.sh --variant dev      # development (one-time sign-in codes) -> dist/dev/bin/<platform>/
+scripts/build-all.sh --variant dev      # development (test switches, D142) -> dist/dev/bin/<platform>/
 scripts/package.sh all                  # production .deb/.rpm -> dist/prod/packages/
 scripts/package.sh all --variant dev    # tapkvm-server-dev packages -> dist/dev/packages/
 ```
@@ -80,7 +80,7 @@ scripts/build-android.sh --ui-tests  # the screen tests, on a running emulator o
 ## Cross-compiling for the Pis, Linux and Windows
 
 ```bash
-scripts/build-all.sh                                   # all targets → dist/prod/bin/<platform>/ (+ SHA256SUMS)
+scripts/build-all.sh                                   # all targets except Android → dist/prod/bin/<platform>/ (+ SHA256SUMS)
 scripts/build-all.sh arm-unknown-linux-musleabihf      # one target
 scripts/build-all.sh --jobs 2                          # at most two builds at once (default: automatic)
 ```
@@ -112,7 +112,7 @@ scripts/build-all.sh --jobs 2                          # at most two builds at o
 
 The script makes one set in `dist/prod/bin/`: `macos-apple-silicon/` (compiled for M-series processors), with `TapKVM.app`, a `.dmg` and `tapkvm-client` (the program in the app, on its own). From 1.0.15 there is no Intel or universal set (D147: macOS itself stops support for Intel Macs). The script runs on an Apple Silicon Mac and stops on an Intel one. On a Mac, `scripts/build-all.sh` does the Linux and Windows builds in Docker and then runs it. First run on a Mac (Apple Silicon) for 1.0.15.
 
-**The scripts on macOS:** `build-all.sh`, `package.sh`, `release.sh`, `check.sh` and the deploy scripts use only what macOS has too (bash 3.2, BSD tools, perl, Docker Desktop). The scripts that run on the device are Linux-only by nature.
+**The scripts on macOS:** `build-all.sh` and the deploy scripts use only what macOS has too (bash 3.2, BSD tools, perl, Docker Desktop). `check.sh` also needs bash 4.4 or newer. The `.deb` and `.rpm` steps of `package.sh`, and thus `release.sh build`, need the GNU versions of `install`, `du` and `sed`. `release.sh build client` also needs GNU `tar`. The scripts that run on the device are Linux-only by nature.
 
 The static musl builds are the server only. The client is a window program. It needs the C library of the system and its graphics and sound libraries. Thus it is built against glibc (`tapkvm-client` next to the server in `linux-x86_64/`, `linux-aarch64/` and `linux-armv7/`) and for Windows (`tapkvm-client.exe`). `--no-gui` skips the clients.
 
@@ -172,7 +172,7 @@ The package replaces the `tapkvm-viewer` package of 1.0.14 (deb: Conflicts, Repl
 
 **macOS:** `TapKVM.app` (Info.plist with local-network/Bonjour usage strings for mDNS discovery, the binary in `Contents/MacOS`). On macOS the script also signs ad hoc (`codesign -s -`). The app is not notarized, so Gatekeeper asks one time. The script builds `TapKVM-<ver>.dmg` with `diskutil image create from` (compressed, UDZO, the volume named with `--volumeName`). The build Mac needs a macOS whose `diskutil image create from` accepts `--volumeName`. macOS 15 does not accept it, and `scripts/lib/macos-dmg.sh` tries it before the build (D152). On Linux, the script makes only the `.app` folder.
 
-**Windows:** `tapkvm-client-<ver>-windows-<arch>.zip` with `tapkvm-client.exe`, `install.ps1`, `README.txt`, `SHA256SUMS`. `install.ps1` installs per user (no admin) to `%LOCALAPPDATA%\Programs\TapKVM`, and adds a Start-menu shortcut and an *Apps* entry. `-AddToPath` puts it on PATH, and `-Uninstall` removes it all.
+**Windows:** `tapkvm-client-<ver>-windows-<arch>.zip` with `tapkvm-client.exe`, `install.ps1`, `tapkvm.ico`, `README.txt`, the licence, the third-party notices, the SBOM and `SHA256SUMS`. `install.ps1` installs per user (no admin) to `%LOCALAPPDATA%\Programs\TapKVM`, and adds a Start-menu shortcut and an *Apps* entry. `-AddToPath` puts it on PATH, and `-Uninstall` removes it all.
 
 **`.rpm`:** the same files as the `.deb` (one shared file tree in `package.sh`). `%post`/`%preun`/`%postun` do what the Debian maintainer scripts do. `rpmbuild` builds it from the prebuilt root (no stripping, no debug package). Without `rpmbuild` on the host, it runs in the `tapkvm-rpm:el9` image (Rocky Linux 9, `docker/rpm.Dockerfile`, built once). Arches for the server: x86_64, aarch64, armv7hl (the ARMv6 build), riscv64. Arches for the client: x86_64, aarch64, armv7hl.
 
@@ -244,7 +244,7 @@ docker save tapkvm-dev:1.100.1 | gzip > tapkvm-dev-1.100.1.tar.gz
 Keep both archives with each release. To build later with no internet:
 ```bash
 docker load < tapkvm-dev-1.100.1.tar.gz
-tar xzf tapkvm-src-vendored-<ver>.tar.gz && cd tapkvm
+mkdir tapkvm && tar xzf tapkvm-src-vendored-<ver>.tar.gz -C tapkvm && cd tapkvm
 scripts/dev.sh cargo build --release --offline -p tapkvm-server
 ```
 - `vendor.sh` adds a section to `.cargo/config.toml` that points Cargo at `vendor/`. The rest of that file is in git.

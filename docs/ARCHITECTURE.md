@@ -167,6 +167,7 @@ HDMI source ──► │ C790 (TC358743) ─CSI─► /dev/video0              
 | `kvm_input.rs`, `kvm_keys.rs` | egui input → `kvm_*` messages (absolute positions, relative movement). The key combinations of the Send keys menu, also used by the Android app |
 | `pairing.rs` | Pairing links (`tapkvm://pair?…`) |
 | `gui/look.rs` | The look of the window (D182): colours, sizes, cards, the main button |
+| `gui/admin_page.rs` | The admin page of the box from this window (D185). It opens the page in the browser through a local proxy (`tapkvm-reach`). It also has the switch for the admin page over the internet |
 | `touch_theme.rs` | The colours of the desktop client and the Android app (android/DESIGN.md). Tests check their contrast |
 | `record.rs` | File → Start recording: the stream to H.264 and Ogg/Opus files. `tapkvm-test-client record` also uses it (files + JSON summary). That is the stream client of the tests (`bin/tapkvm-test-client.rs`, feature `test-tools`, never released, D144) |
 | `discover.rs` | mDNS browse |
