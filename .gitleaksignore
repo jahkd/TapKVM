@@ -15,3 +15,6 @@ d0534688bfd9e62cad335f079f00779e938c8df936654444f26a5246ea3241fa:crates/tapkvm-s
 # The tunnel relay test (D159): a made-up token in the plain text the test sends, to
 # show the relay sees only ciphertext.
 59ffba6ec0dd38ca046d6818e1c0b75d1a9c1e66c617aedab9cb759def6d2a40:crates/tapkvm-reach/src/forward_tests.rs:generic-api-key:13
+
+# The test of the tunnel's places (D191): the sample Sec-WebSocket-Key from RFC 6455.
+bbeb5605360d3e9f342e5e5b017c6967c39ec575c92bc1e198dadb642a607798:crates/tapkvm-server/src/tests/tunnel.rs:generic-api-key:971

@@ -6,6 +6,9 @@ cd "$(git rev-parse --show-toplevel)"
 # an alert shows here and not first on GitHub.
 # shellcheck source=scripts/paths.sh
 source scripts/paths.sh
+# The secret scanner (small, pinned): check.sh leaves the scan out without it.
+scripts/fetch-gitleaks.sh >/dev/null || command -v gitleaks >/dev/null ||
+  { echo "pre-push: no secret scanner (scripts/fetch-gitleaks.sh), so the push stops" >&2; exit 1; }
 if [ -x "$TAPKVM_TOOLS/codeql-$(sed -n 's/^CODEQL_VERSION="\(.*\)"/\1/p' scripts/fetch-codeql.sh)/codeql/codeql" ]; then
   scripts/check.sh --codeql
 else

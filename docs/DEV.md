@@ -13,7 +13,7 @@ For humans. Agents read `AGENTS.md` first (same rules, shorter). To take over th
 **What bootstrap does:**
 1. Installs system packages. It asks before it uses `sudo` (`--yes` for unattended runs, `--skip-system` to leave the system alone).
 2. Installs **Rust 1.100.1** pinned by `rust-toolchain.toml` into `~/.cache/tapkvm/rust` (like a Python venv, outside the project), plus rust-analyzer.
-3. Installs the Tailwind CLI and gitleaks, the secret scanner that CI runs (`scripts/fetch-gitleaks.sh`, same version and checksum as CI). Thus `scripts/check.sh` scans for committed secrets before every commit. Code scanning is optional. `scripts/fetch-codeql.sh` installs the CodeQL CLI that the pinned CI action uses (about 530 MB, checksum-checked). Then the pre-push hook runs `scripts/check.sh --codeql` (CodeQL for Rust, JavaScript and the workflows, about 8 minutes). A result that is not listed with its reason in `.codeql-accepted` fails.
+3. Installs the Tailwind CLI and gitleaks, the secret scanner that CI runs (`scripts/fetch-gitleaks.sh`, same version and checksum as CI). Thus `scripts/check.sh` scans for committed secrets before every commit. The pre-push hook installs gitleaks if it is not there, and stops the push if it cannot. Code scanning is optional. `scripts/fetch-codeql.sh` installs the CodeQL CLI that the pinned CI action uses (about 530 MB, checksum-checked). Then the pre-push hook runs `scripts/check.sh --codeql` (CodeQL for Rust, JavaScript and the workflows, about 8 minutes). A result that is not listed with its reason in `.codeql-accepted` fails.
 4. Activates the git hooks.
 5. **Builds and tests** everything.
 6. Prints an environment report.

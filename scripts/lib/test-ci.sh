@@ -409,6 +409,23 @@ for k in GITLEAKS_VERSION GITLEAKS_SHA256; do
   v=$(printf '%s\n' "$ql" | sed -n "s/^ *$k: \"\{0,1\}\([0-9a-f.]*\)\"\{0,1\}.*/\1/p" | head -1)
   if [ -z "$v" ] || ! grep -q "$v" scripts/fetch-gitleaks.sh; then fail "w) scripts/fetch-gitleaks.sh does not pin codeql.yml's $k ($v)"; fi
 done
+#    The push hook installs the scanner first and stops without one: check.sh only
+#    leaves the scan out, and a finding then showed first on GitHub.
+for case in "0 0 runs" "1 0 runs" "1 1 stops"; do
+  read -r rc_fetch missing want <<<"$case"
+  T=$(mktemp -d); mkdir -p "$T/scripts" "$T/.githooks" "$T/bin"
+  git init -q "$T"; cp .githooks/pre-push "$T/.githooks/"; cp scripts/fetch-codeql.sh "$T/scripts/"
+  echo "TAPKVM_TOOLS='$T/tools'" > "$T/scripts/paths.sh"
+  printf '#!/bin/sh\necho fetched >> "%s/log"\nexit %s\n' "$T" "$rc_fetch" > "$T/scripts/fetch-gitleaks.sh"
+  printf '#!/bin/sh\necho gate >> "%s/log"\n' "$T" > "$T/scripts/check.sh"
+  [ "$missing" = 1 ] || { printf '#!/bin/sh\n' > "$T/bin/gitleaks"; chmod +x "$T/bin/gitleaks"; }
+  chmod +x "$T"/scripts/*.sh
+  for t in git bash sh sed dirname; do ln -s "$(command -v "$t")" "$T/bin/$t"; done
+  (cd "$T" && PATH="$T/bin" bash .githooks/pre-push >/dev/null 2>&1) && got=runs || got=stops
+  [ "$(head -1 "$T/log" 2>/dev/null)" = fetched ] || fail "w) .githooks/pre-push does not install the secret scanner first"
+  [ "$got" = "$want" ] || fail "w) pre-push with fetch result $rc_fetch, scanner missing=$missing: the gate $got, want: $want"
+  rm -rf "$T"
+done
 # z) Local code scanning is CI's: scripts/fetch-codeql.sh pins the codeql-action
 # commit that codeql.yml uses (its bundle is that action's), and nothing else.
 pin=$(sed -n 's/^CODEQL_ACTION="\([0-9a-f]*\)"/\1/p' scripts/fetch-codeql.sh)
