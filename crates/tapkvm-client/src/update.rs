@@ -581,8 +581,10 @@ mod tests {
         let line = build.lines().find(|l| l.contains("|| TARGETS=(")).expect("the default target list");
         let list = &line[line.find("TARGETS=(").unwrap() + 9..line.rfind(')').unwrap()];
         let mut targets: Vec<&str> = list.split_whitespace().collect();
-        assert!(targets.len() >= 7, "{targets:?}");
-        for must in ["arm-unknown-linux-musleabihf", "x86_64-pc-windows-gnu", "aarch64-pc-windows-gnullvm"] {
+        assert!(targets.len() >= 6, "{targets:?}");
+        // D194: nothing for ARMv6.
+        assert!(!targets.iter().any(|t| t.starts_with("arm-")), "{targets:?}");
+        for must in ["armv7-unknown-linux-musleabihf", "x86_64-pc-windows-gnu", "aarch64-pc-windows-gnullvm"] {
             assert!(targets.contains(&must), "{must} is no longer built");
         }
         // The cross-built Linux clients: `GUI_TARGETS=(<target>:<lib folder> …)`.

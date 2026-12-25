@@ -309,7 +309,10 @@ impl FakeNetd {
                         return;
                     }
                     let v: Value = serde_json::from_str(&line).unwrap_or(Value::Null);
-                    let (resp, bytes) = respond(&v);
+                    // On a thread of its own: an answer that waits must not hold a
+                    // thread of the test's runtime, or the test itself can stop.
+                    let ask = v.clone();
+                    let Ok((resp, bytes)) = tokio::task::spawn_blocking(move || respond(&ask)).await else { return };
                     reqs.lock().unwrap().push(v);
                     let mut out = serde_json::to_string(&resp).unwrap();
                     out.push('\n');
