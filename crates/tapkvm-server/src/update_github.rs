@@ -101,6 +101,19 @@ pub fn offer(release: &Value, repo: &str, running: &str, target: &str) -> Value 
     })
 }
 
+/// What an earlier check found, for the version that runs now: after an update, the release
+/// it found is no longer newer.
+pub fn as_of(mut found: Value, running: &str) -> Value {
+    let latest = found["latest"].as_str().unwrap_or("").to_string();
+    let package = !found["package"].is_null();
+    let newer = !latest.is_empty() && crate::update::version_key(&latest) > crate::update::version_key(running);
+    found["running"] = running.into();
+    found["newer"] = newer.into();
+    found["installable"] = (newer && package).into();
+    found["reinstallable"] = (!latest.is_empty() && latest == running && package).into();
+    found
+}
+
 /// May `download` fetch what `offer` found: a newer release, or with
 /// `reinstall` the very release that runs (never an older one).
 pub fn may_download(o: &Value, reinstall: bool) -> Result<()> {

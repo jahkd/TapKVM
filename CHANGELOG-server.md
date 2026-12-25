@@ -15,6 +15,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ### Fixed
 - An update with the `.deb` or `.rpm` did not bring the new rules of the tunnel service.
+- After an update from GitHub, the Update card still showed *Download and install* for the version that runs. It now shows *Reinstall* without a new check.
 
 ## [1.4.0] - 2026-12-25
 

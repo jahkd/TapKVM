@@ -293,3 +293,34 @@ async fn firewall_page_against_a_fake_root_helper() {
     assert!(audit.contains(&"firewall.change ok".to_string()) && audit.contains(&"firewall.confirm ok".to_string()), "{audit:?}");
     assert!(audit.iter().filter(|a| *a == "firewall.change failed").count() >= 1, "{audit:?}");
 }
+
+/// After an update, the card offered the version that now runs as a download until someone
+/// pressed *Check now* again: the finding of a check is compared with the running version
+/// each time it is shown.
+#[tokio::test]
+async fn an_old_check_does_not_offer_the_version_that_runs() {
+    let n = FakeNetd::start("gh-stale", |_| crate::netctl::NetdResponse::ok(json!({ "busy": false })));
+    let (app, _rx, dir) = test_app_netd("gh-stale", &n);
+    let a = super::perms::elevated_admin(&app).await;
+    let me = env!("CARGO_PKG_VERSION");
+    let pkg = json!({ "name": "tapkvm.tapkvmpkg", "size": 5, "url": "https://github.com/o/r/releases/download/x/y" });
+    // What a check before the update left behind.
+    let found = |latest: &str, package: &serde_json::Value| {
+        json!({ "latest": latest, "newer": true, "installable": true, "reinstallable": false, "package": package, "checked": 5 })
+            .to_string()
+    };
+    let last = async |v: String| {
+        app.db.set_setting_quiet("update.github_last", &v).unwrap();
+        a.get("/api/update").await.json["github"]["last"].clone()
+    };
+    let l = last(found(me, &pkg)).await;
+    assert_eq!((&l["newer"], &l["installable"], &l["reinstallable"]), (&json!(false), &json!(false), &json!(true)), "{l}");
+    assert_eq!((&l["checked"], &l["latest"]), (&json!(5), &json!(me)), "the rest stays: {l}");
+    let l = last(found("999.0.0", &pkg)).await;
+    assert_eq!((&l["newer"], &l["installable"], &l["reinstallable"]), (&json!(true), &json!(true), &json!(false)), "{l}");
+    let l = last(found("0.0.1", &pkg)).await;
+    assert_eq!((&l["newer"], &l["installable"], &l["reinstallable"]), (&json!(false), &json!(false), &json!(false)), "{l}");
+    let l = last(found("999.0.0", &serde_json::Value::Null)).await;
+    assert_eq!((&l["newer"], &l["installable"]), (&json!(true), &json!(false)), "no package for this device: {l}");
+    let _ = std::fs::remove_dir_all(dir);
+}

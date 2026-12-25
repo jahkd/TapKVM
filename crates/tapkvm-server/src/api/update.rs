@@ -17,7 +17,8 @@ pub(crate) async fn update_status(State(app): St, h: HeaderMap, m: Method) -> R 
         "setting": repo_setting(&app),
         "built_in": crate::update_github::BUILT_IN_REPO,
         "auto": app.db.setting("update.github_auto").ok().flatten().as_deref() == Some("1"),
-        "last": app.db.setting("update.github_last").ok().flatten().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()),
+        "last": app.db.setting("update.github_last").ok().flatten().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()).filter(|v| v.is_object())
+            .map(|v| crate::update_github::as_of(v, env!("CARGO_PKG_VERSION"))),
     });
     Ok(r)
 }
