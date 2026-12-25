@@ -189,4 +189,27 @@ class AppModelTest {
         m.failed("The engine stopped.")
         assertEquals("The engine stopped.", m.note)
     }
+
+    @Test
+    fun backGoesFromAboutAndDiagnosticsToTheSettings() {
+        val m = AppModel(FakeEngine(), AtOnce, MapPrefs())
+        for (page in listOf(Screen.About, Screen.Diagnostics)) {
+            m.settings()
+            m.show(page)
+            assertEquals(page, m.screen)
+            assertTrue(m.back())
+            assertEquals(Screen.Settings, m.screen)
+            assertTrue(m.back())
+            assertEquals(Screen.Boxes, m.screen)
+        }
+    }
+
+    @Test
+    fun theProjectLinksComeFromTheRepository() {
+        assertEquals(
+            listOf("Project page" to "https://github.com/owner/name", "Open-source notices" to "https://github.com/owner/name/blob/HEAD/THIRD_PARTY_NOTICES.md"),
+            projectLinks("owner/name"),
+        )
+        assertEquals("a build without a repository", emptyList<Pair<String, String>>(), projectLinks(""))
+    }
 }

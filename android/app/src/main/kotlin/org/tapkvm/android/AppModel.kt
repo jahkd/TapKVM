@@ -30,6 +30,8 @@ sealed interface Screen {
     data object Boxes : Screen
     data class Viewer(val address: String, val name: String) : Screen
     data object Settings : Screen
+    data object About : Screen
+    data object Diagnostics : Screen
 
     /** The admin page of a box; [from]: the screen it was opened on. */
     data class AdminPage(val address: String, val name: String, val link: String, val from: Screen) : Screen {
@@ -63,8 +65,11 @@ sealed interface Sheet {
     /** Add a box by its address. */
     data object Add : Sheet
 
-    /** The check of the box before [ask]: the authenticator [code], or the password. */
-    data class PageConfirm(val address: String, val name: String, val ask: PageAsk, val code: Boolean, val busy: Boolean = false, val error: String? = null) : Sheet
+    /** The admin page of a box: open it, and its switch (D185). */
+    data class Page(val address: String, val name: String, val error: String? = null) : Sheet
+
+    /** The check of the box before [ask]: the authenticator [code], or the password. It closes to [from]. */
+    data class PageConfirm(val address: String, val name: String, val ask: PageAsk, val code: Boolean, val busy: Boolean = false, val error: String? = null, val from: Page? = null) : Sheet
     data object Scan : Sheet
     data object More : Sheet
     data object Keys : Sheet
@@ -155,7 +160,7 @@ class AppModel(
         if (screen is Screen.Viewer) {
             stream = Json.stream(engine.stream())
         }
-        if (screen == Screen.Settings) askPages()
+        (sheet as? Sheet.Page)?.let(::followBox)
         installReady()
     }
 
@@ -614,23 +619,39 @@ class AppModel(
     var pageBusy: String? by mutableStateOf(null)
         private set
 
-    /** The addresses asked since the settings opened. */
-    private val pagesAsked = mutableSetOf<String>()
-
-    private fun loadPages() {
-        pages = emptyMap()
-        pagesAsked.clear()
-        askPages()
+    /** The options of a box's admin page. The box is asked now, and not again while they show. */
+    fun pageOptions(b: SavedBox) {
+        sheet = Sheet.Page(b.address, b.name)
+        pages = pages - b.address
+        loadPage(b.address)
     }
 
-    /** Ask each signed-in box one time, and again when it has a new address (D192). */
-    private fun askPages() = boxes.filter { it.signedIn && pagesAsked.add(it.address) }.forEach { loadPage(it.address) }
+    /** The box of the open options has a new address (D192), or is gone. A running question ends first. */
+    private fun followBox(s: Sheet.Page) {
+        if (pageBusy == s.address || boxes.any { it.address == s.address }) return
+        val b = boxes.singleOrNull { it.name == s.name && it.signedIn }
+        if (b == null) sheet = null else pageOptions(b)
+    }
 
-    private fun loadPage(address: String) =
-        runner.run({ runCatching { Json.pageStatus(engine.adminPage(address)).getOrThrow() } }) { pages = pages + (address to it) }
+    /** The last question about each box: only its answer counts. */
+    private val pageAsked = mutableMapOf<String, Any>()
+
+    private fun loadPage(address: String) {
+        val question = Any()
+        pageAsked[address] = question
+        runner.run({ runCatching { Json.pageStatus(engine.adminPage(address)).getOrThrow() } }) {
+            if (pageAsked[address] === question) pages = pages + (address to it)
+        }
+    }
 
     fun openPage(b: SavedBox) {
-        if (webView() < WEB_VIEW_MIN) note = OLD_WEB_VIEW else askPage(b.address, b.name, PageAsk.Open, "", "")
+        if (webView() < WEB_VIEW_MIN) tell(b.address, b.name, OLD_WEB_VIEW) else askPage(b.address, b.name, PageAsk.Open, "", "")
+    }
+
+    /** An error about the admin page: in the open options of that box, which cover a note. */
+    private fun tell(address: String, name: String, err: String) {
+        val s = sheet
+        if (s is Sheet.Page && s.address == address) sheet = s.copy(error = err) else note = if (s == null) err else "$name: $err"
     }
 
     /** The switch: the admin page over the internet. The box asks for the code or the password. */
@@ -648,6 +669,8 @@ class AppModel(
         pageBusy = address
         val from = screen
         val confirming = kind.isNotEmpty()
+        val options = (sheet as? Sheet.Page)?.copy(error = null)
+        if (options != null) sheet = options
         runner.run({
             runCatching {
                 Json.page(if (ask == PageAsk.Open) engine.adminPageOpen(address, kind, answer) else engine.adminPageRemote(address, ask == PageAsk.TurnOn, kind, answer)).getOrThrow()
@@ -656,11 +679,11 @@ class AppModel(
             pageBusy = null
             val s = sheet as? Sheet.PageConfirm
             // The person went on to something else, or closed the sheet: nothing opens now.
-            val waits = screen == from && if (confirming) s?.address == address && s.ask == ask else sheet == null
+            val waits = screen == from && if (confirming) s?.address == address && s.ask == ask else sheet == options
             r.fold(
                 onFailure = {
                     val err = why(address, it.message ?: "The box did not answer.")
-                    if (waits && s != null) sheet = s.copy(busy = false, error = err) else note = err
+                    if (waits && s != null) sheet = s.copy(busy = false, error = err) else tell(address, name, err)
                 },
                 onSuccess = { a ->
                     when (a) {
@@ -672,11 +695,15 @@ class AppModel(
                             engine.adminPageClose()
                         }
                         is PageReply.Remote -> {
-                            if (waits) sheet = null
+                            if (waits) sheet = s?.from ?: options
                             note = "The admin page over the internet is ${if (a.on) "on" else "off"}."
-                            if (boxes.any { it.address == address }) loadPage(address) else loadPages()
+                            // The switch as the box says it is now. An older answer does not change it back.
+                            pages[address]?.getOrNull()?.let {
+                                pageAsked.remove(address)
+                                pages = pages + (address to Result.success(it.copy(remote = a.on)))
+                            }
                         }
-                        is PageReply.Confirm -> if (waits) sheet = Sheet.PageConfirm(address, name, ask, a.code, error = a.why)
+                        is PageReply.Confirm -> if (waits) sheet = Sheet.PageConfirm(address, name, ask, a.code, error = a.why, from = s?.from ?: options)
                     }
                 },
             )
@@ -699,7 +726,11 @@ class AppModel(
     fun settings() {
         screen = Screen.Settings
         engine.watch(false)
-        loadPages()
+    }
+
+    /** A page of the settings: About or Diagnostics. */
+    fun show(page: Screen) {
+        screen = page
     }
 
     fun chooseTheme(t: Theme) {
@@ -731,6 +762,7 @@ class AppModel(
             is Sheet.SignIn -> s.copy(busy = false, error = reason)
             is Sheet.Pair -> s.copy(busy = false, error = reason)
             is Sheet.PageConfirm -> s.copy(busy = false, error = reason)
+            is Sheet.Page -> s.copy(error = reason)
             is Sheet.Trust -> if (s.contact == null) s.copy(contact = Result.failure(IllegalStateException(reason))) else s
             else -> {
                 note = reason
@@ -740,7 +772,7 @@ class AppModel(
     }
 
     fun closeSheet() {
-        sheet = null
+        sheet = (sheet as? Sheet.PageConfirm)?.from
     }
 
     fun noteSeen() {
@@ -750,7 +782,7 @@ class AppModel(
     /** Back: true when the app used it, false to leave the app. */
     fun back(): Boolean {
         when {
-            sheet != null -> sheet = null
+            sheet != null -> closeSheet()
             fullScreen -> {
                 fullScreen = false
                 dock = false
@@ -766,6 +798,7 @@ class AppModel(
                 screen = Screen.Boxes
                 engine.watch(true)
             }
+            screen == Screen.About || screen == Screen.Diagnostics -> screen = Screen.Settings
             else -> return false
         }
         return true

@@ -23,9 +23,10 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
@@ -55,8 +56,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -64,6 +68,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentType
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -77,13 +82,20 @@ import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.ui.unit.dp
 
 /** The open sheet, drawn over the screen. Swiping it down or Back closes it. */
+@Composable
+fun SheetHost(m: AppModel, scanner: @Composable () -> Unit) {
+    val s = m.sheet ?: return
+    // A sheet that closes to the one before it (PageConfirm): that one comes up as a new sheet.
+    var closed by remember { mutableIntStateOf(0) }
+    key(closed) { OpenSheet(m, s, scanner) { closed++; m.closeSheet() } }
+}
+
 // The non-deprecated state needs a newer Material 3 than the BOM gives.
 @Suppress("DEPRECATION")
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SheetHost(m: AppModel, scanner: @Composable () -> Unit) {
-    val s = m.sheet ?: return
-    ModalBottomSheet(onDismissRequest = m::closeSheet, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+private fun OpenSheet(m: AppModel, s: Sheet, scanner: @Composable () -> Unit, dismissed: () -> Unit) {
+    ModalBottomSheet(onDismissRequest = dismissed, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(
             Modifier.fillMaxWidth().imePadding().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -95,6 +107,7 @@ fun SheetHost(m: AppModel, scanner: @Composable () -> Unit) {
                 is Sheet.Edit -> Edit(m, s)
                 is Sheet.Remove -> Remove(m, s)
                 Sheet.Add -> Add(m)
+                is Sheet.Page -> Page(m, s)
                 is Sheet.PageConfirm -> PageConfirm(m, s)
                 Sheet.Scan -> scanner()
                 Sheet.More -> More(m)
@@ -116,9 +129,11 @@ fun Small(t: String, error: Boolean = false) = Text(
     color = if (error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
 )
 
+/** The buttons of a sheet: with large text they wrap to the next row. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun Buttons(content: @Composable () -> Unit) {
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) { content() }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) { content() }
 }
 
 @Composable
@@ -187,7 +202,8 @@ fun SecretField(state: TextFieldState, label: String, password: Boolean, tag: St
 @Composable
 private fun SignIn(m: AppModel, s: Sheet.SignIn) {
     var user by rememberSaveable(s.address) { mutableStateOf("") }
-    val password = rememberTextFieldState()
+    // Not saveable: Android would write the password to its saved state.
+    val password = remember { TextFieldState() }
     var code by remember(s.address) { mutableStateOf("") }
     Title("Sign in to ${s.name}")
     Small("This phone does not keep the password. The box gives it a device token.")
@@ -218,10 +234,52 @@ private fun SignIn(m: AppModel, s: Sheet.SignIn) {
     }
 }
 
+/** The admin page of a box (D185): open it, and the switch. */
+@Composable
+private fun Page(m: AppModel, s: Sheet.Page) {
+    // The name: the box can get a new address while it is asked (D192).
+    val b = m.boxes.find { it.address == s.address } ?: m.boxes.singleOrNull { it.name == s.name } ?: return
+    val r = m.pages[s.address]
+    val page = r?.getOrNull()
+    Title("Admin page of ${s.name}")
+    if (page != null && page.tunnel && page.canOpen) {
+        ListItem(
+            supportingContent = { Text(if (page.canChange) "Open the full admin page away from home, through the box's tunnel." else "Only an administrator can change this.") },
+            trailingContent = { Switch(checked = page.remote, onCheckedChange = null, enabled = page.canChange && m.pageBusy == null) },
+            // The whole row is the switch, so that TalkBack reads its name.
+            modifier = Modifier.toggleable(page.remote, enabled = page.canChange && m.pageBusy == null, role = Role.Switch) { m.setPageRemote(b, it) }.testTag("page-remote-" + s.name),
+            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+        ) { Text("Admin page over the internet") }
+    }
+    pageText(r)?.let { Small(it) }
+    s.error?.let { Small(it, error = true) }
+    if (m.pageBusy != null && m.pageBusy != s.address) Small("Another box is still being asked…")
+    Buttons {
+        if (r?.isFailure == true) {
+            Button(onClick = { m.pageOptions(b) }, modifier = Modifier.testTag("page-again-" + s.name)) { Text("Try again") }
+        }
+        if (page?.canOpen == true) {
+            Button(onClick = { m.openPage(b) }, enabled = m.pageBusy == null, modifier = Modifier.testTag("page-open-" + s.name)) { Text("Open admin page") }
+        }
+        OutlinedButton(onClick = m::closeSheet) { Text("Close") }
+        if (r == null || m.pageBusy == s.address) CircularProgressIndicator(Modifier.size(24.dp))
+    }
+}
+
+/** What to say about a box's admin page, or null when the switch says it all. */
+fun pageText(r: Result<PageStatus>?): String? {
+    val s = r?.getOrElse { return it.message ?: "The box did not answer." } ?: return "Asking the box…"
+    return when {
+        !s.canOpen -> "Your account on this box cannot open the admin page."
+        !s.tunnel -> "The box has no remote access: its admin page opens only on its own network."
+        else -> null
+    }
+}
+
 /** The box's check before its admin page opens from the internet, or the switch changes (D185). */
 @Composable
 private fun PageConfirm(m: AppModel, s: Sheet.PageConfirm) {
-    val answer = rememberTextFieldState()
+    val answer = remember { TextFieldState() }
     Title(
         when (s.ask) {
             PageAsk.Open -> "Open the admin page of ${s.name}"

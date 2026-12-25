@@ -160,14 +160,15 @@ The theme is *Auto* by default, which follows the dark theme setting of the phon
 
 ## Typography
 
-The Material 3 type scale with the system font (Roboto on most phones), so nothing is downloaded. The roles are `display` (the large title of the list), `title` (the name on a card), `body` (text), `label` (buttons) and `caption` (status lines, addresses). Fingerprints, pairing codes, statistics and diagnostics use a monospace font. Sizes are in Android density-independent pixels and follow the font size of the phone.
+The Material 3 type scale with the system font (Roboto on most phones), so nothing is downloaded. The roles are `display` (the title of the empty list), `title` (the name on a card), `body` (text), `label` (buttons) and `caption` (status lines, addresses). Fingerprints, pairing codes, statistics and diagnostics use a monospace font. Sizes are in Android density-independent pixels and follow the font size of the phone.
 
 ## Layout
 
-- **The list:** a large title ("TapKVM") that collapses into a small top bar when the list scrolls. The top bar has *Scan pairing code* and *Settings*. Under it are two groups, *Your boxes* and *On this network*.
+- **Top bars** are 48 dp high on every screen. They grow only for large text. The title is on one row with the buttons.
+- **The list:** a top bar with the title ("TapKVM"). The bar has *Scan pairing code* and *Settings*. Under it are two groups, *Your boxes* and *On this network*.
 - **Cards in a grid:** one column on a phone held upright. On wider windows the list becomes a grid, with cards at least 270 dp wide (`spacing.card-min-width`). The margin is 16 dp, and cards have 12 dp between them.
 - **The empty list** shows an icon, *No boxes yet*, a short text, and two buttons: *Scan code* and *Type address*.
-- **Settings** is a screen of its own with a back arrow. It holds *Appearance* (Auto, Light, Dark) and *Admin page*. *Admin page* shows each box with a sign-in. If the account can use the admin page, the box has the button *Open admin page*. If remote access is also on, it has the switch *Admin page over the internet*. The screen also holds *Updates* (the switch *Install updates automatically*, the button *Check for updates* and one line for the state), *About* (the version) and *Diagnostics*. On wide windows the content stays in the middle, at most 640 dp wide (`spacing.readable-width`).
+- **Settings** is a screen of its own with a back arrow. It holds *Appearance* (Auto, Light, Dark) and *Updates* (the switch *Install updates automatically*, the button *Check for updates* and one line for the state). Two rows open *About* and *Diagnostics*, which are screens of their own. On wide windows the content stays in the middle, at most 640 dp wide (`spacing.readable-width`).
 - **The viewer upright:** a top bar, the picture, the control dock under it, then the keyboard bar when it is open.
 - **The viewer in landscape** (or any window wider than it is high): the picture area takes the full width, with the control dock under it. On a phone the viewer is always landscape, also with the rotation lock on (D169). The top bar floats over the picture on a black layer.
 - **Full screen** hides the bars of the app and the system bars. A swipe from the edge shows the system bars for a short time. A double tap on the picture goes in and out of full screen. A tap shows a floating bar at the bottom (the dock) with *Take control* or *Release*, *Statistics*, *Exit full screen* and *More*. In control, it also has the keys. It scrolls sideways on a narrow screen and hides after 4 seconds, but not while a sheet is open.
@@ -188,7 +189,6 @@ Motion explains a change. It never makes anyone wait.
 
 - **State change** (press, focus, toggle): Material 3 ripples and state layers.
 - **Surface enter and exit** (sheets, menus, the keyboard bar): Material's emphasized easing, in at 300 ms, out at 200 ms.
-- **The large title** collapses with the scroll of the list.
 - **Pull to refresh** shows Material's indicator while the app looks for boxes and checks the saved ones.
 - Android's *Remove animations* setting turns all of this off, and Compose follows it.
 
@@ -198,7 +198,7 @@ Short, plain words: "Add box", "Take control", "Release", "Scan pairing code". S
 
 ## Components
 
-- **Box card:** a round icon badge, the box name (`title`), a status line, and a menu button (⋮). A tap on the card opens the box. The menu has *Sign in* (*Sign in again* when the box has a sign-in), *Admin page* (when the box has a sign-in), *Edit* and *Remove*.
+- **Box card:** a round icon badge, the box name (`title`), a status line, and a menu button (⋮). A tap on the card opens the box. The menu has *Sign in* (*Sign in again* when the box has a sign-in), *Admin page* (when the box has a sign-in), *Edit* and *Remove*. *Admin page* opens a sheet with the button *Open admin page* and, if remote access is on, the switch *Admin page over the internet*.
 - **Status line:** an 8 dp coloured dot, then words: *Online*, *Offline* or *Checking*, with *Not signed in* when that applies. A globe icon shows that the box has an internet address. Colour is never the only signal.
 - **Nearby card:** an outlined card with a Wi-Fi badge, the name, the address and a tonal *Add* button.
 - **Add box:** an extended floating button at the bottom of the list. It opens the *Add a box* sheet.

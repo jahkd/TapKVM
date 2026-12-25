@@ -2,10 +2,14 @@ package org.tapkvm.android
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.view.KeyEvent
 import android.view.SurfaceView
 import android.view.View
 import android.view.ViewGroup
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.SemanticsActions
@@ -13,11 +17,16 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextInputSelection
 import androidx.compose.ui.text.TextRange
@@ -148,6 +157,89 @@ class ScreensTest {
         rule.onNodeWithText("Scan code").assertIsDisplayed()
         rule.onNodeWithTag("add-box").performClick()
         rule.onNodeWithTag("address").assertIsDisplayed()
+    }
+
+    /** The options of the admin page are with the box, and the settings of the app have none of them. */
+    @Test
+    fun theMenuOfABoxHasItsAdminPage() {
+        e.boxes = SIGNED_IN.replace("\"tunnel\":false", "\"tunnel\":true")
+        m.poll()
+        show { if (m.screen == Screen.Settings) SettingsScreen(m, "1.1.1") else BoxesScreen(m) {} }
+        rule.runOnIdle { m.settings() }
+        rule.onNodeWithText("Appearance").assertIsDisplayed()
+        rule.onNodeWithTag("page-open-rack").assertDoesNotExist()
+        rule.onNodeWithTag("page-remote-rack").assertDoesNotExist()
+        rule.runOnIdle { m.back() }
+        rule.onNodeWithTag("menu-rack").performClick()
+        rule.onNodeWithText("Admin page").performClick()
+        rule.onNodeWithTag("page-open-rack").assertIsDisplayed()
+
+        // The box asks for the password. Cancel and Back go one step back, to the options of the box.
+        e.pageReplies += List(3) { """{"confirm":"password"}""" }
+        rule.onNodeWithTag("page-remote-rack").performClick()
+        rule.onNodeWithTag("page-answer").assertIsDisplayed()
+        rule.onNodeWithText("Cancel").performClick()
+        rule.onNodeWithTag("page-remote-rack").assertIsDisplayed().performClick()
+        rule.onNodeWithTag("page-answer").assertIsDisplayed()
+        // The first Back can close the phone's keyboard only.
+        repeat(2) {
+            if (rule.onAllNodesWithTag("page-answer").fetchSemanticsNodes().isNotEmpty()) InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+            rule.waitForIdle()
+        }
+        rule.onNodeWithTag("page-remote-rack").assertIsDisplayed().assertIsOff().performClick()
+        e.pageReplies += """{"remote":true}"""
+        e.page = e.page.replace("\"remote\":false", "\"remote\":true")
+        rule.onNodeWithTag("page-answer").performTextInput("secret")
+        rule.onNodeWithTag("page-continue").performSemanticsAction(SemanticsActions.OnClick)
+        rule.onNodeWithTag("page-remote-rack").assertIsDisplayed().assertIsOn()
+    }
+
+    @Test
+    fun diagnosticsIsAPageOfItsOwn() {
+        show { Pages() }
+        rule.runOnIdle { m.settings() }
+        rule.onNodeWithText("Diagnostics").performScrollTo().performClick()
+        rule.onNodeWithText("Appearance").assertDoesNotExist()
+        rule.onNodeWithText("TapKVM test", substring = true).assertIsDisplayed()
+        rule.onNodeWithText("Copy").performScrollTo().performClick()
+        rule.runOnIdle {
+            val clip = InstrumentationRegistry.getInstrumentation().targetContext.getSystemService(ClipboardManager::class.java).primaryClip
+            assertEquals(m.diagnostics(), clip?.getItemAt(0)?.text.toString())
+        }
+        rule.onNodeWithContentDescription("Back to settings").performClick()
+        rule.onNodeWithText("Appearance").assertIsDisplayed()
+    }
+
+    @Test
+    fun aboutSaysWhatTheAppIsAndOpensTheProject() {
+        val opened = mutableListOf<String>()
+        val links = object : UriHandler {
+            override fun openUri(uri: String) {
+                if (opened.size == 2) throw IllegalArgumentException("no browser")
+                opened += uri
+            }
+        }
+        show { CompositionLocalProvider(LocalUriHandler provides links) { Pages() } }
+        rule.runOnIdle { m.settings() }
+        rule.onNodeWithText("About").performScrollTo().performClick()
+        rule.onNodeWithText("Appearance").assertDoesNotExist()
+        for (t in listOf("Version 1.1.1", "Runs on", "Licence", "Video", "Security")) rule.onNodeWithText(t).performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("Project page").performScrollTo().performClick()
+        rule.onNodeWithText("Open-source notices").performScrollTo().performClick()
+        assertEquals(listOf("https://github.com/owner/name", "https://github.com/owner/name/blob/HEAD/THIRD_PARTY_NOTICES.md"), opened)
+        // A phone with no browser: the app says so, and stays open.
+        rule.onNodeWithText("Project page").performScrollTo().performClick()
+        rule.runOnIdle { assertEquals("This phone has no app to open links.", m.note) }
+        rule.onNodeWithContentDescription("Back to settings").performClick()
+        rule.onNodeWithText("Appearance").assertIsDisplayed()
+    }
+
+    @androidx.compose.runtime.Composable
+    private fun Pages() = when (m.screen) {
+        Screen.Settings -> SettingsScreen(m, "1.1.1")
+        Screen.About -> AboutScreen(m, "1.1.1", "owner/name")
+        Screen.Diagnostics -> DiagnosticsScreen(m)
+        else -> BoxesScreen(m) {}
     }
 
     @Test

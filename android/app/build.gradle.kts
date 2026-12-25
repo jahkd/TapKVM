@@ -7,6 +7,13 @@ plugins {
 
 fun prop(name: String, default: String) = providers.gradleProperty(name).getOrElse(default)
 
+// The GitHub repository for the links of About, as android/build.rs reads it for the update check.
+val projectRepo = providers.environmentVariable("TAPKVM_REPO").orElse(
+    providers.fileContents(rootProject.layout.projectDirectory.file("../packaging/project.env")).asText.map { t ->
+        t.lineSequence().firstOrNull { it.startsWith("PROJECT_REPO=") }?.substringAfter('=')?.trim()?.trim('"').orEmpty()
+    },
+)
+
 android {
     namespace = "org.tapkvm.android"
     compileSdk {
@@ -18,6 +25,7 @@ android {
         targetSdk = 37
         versionCode = prop("tapkvm.code", "1").toInt()
         versionName = prop("tapkvm.version", "0.0.0")
+        resValue("string", "project_repo", projectRepo.getOrElse("").trim())
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     flavorDimensions += "variant"

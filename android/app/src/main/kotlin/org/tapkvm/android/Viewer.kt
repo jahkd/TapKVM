@@ -39,7 +39,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
@@ -47,7 +46,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material3.Button
@@ -60,13 +58,15 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
@@ -161,21 +161,25 @@ fun ViewerScreen(m: AppModel, v: Screen.Viewer, surface: (Surface?) -> Unit, sna
             Column(Modifier.padding(if (wide) PaddingValues(0.dp) else pad).fillMaxSize().imePadding()) {
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     Picture(m, surface, Modifier.fillMaxSize())
-                    if (bars && wide) {
-                        Surface(color = Color.Black.copy(alpha = 0.55f), contentColor = OnPicture, modifier = Modifier.fillMaxWidth().statusBarsPadding()) {
-                            // The navigation bar and the camera cutout are at the sides in landscape.
-                            Box(Modifier.windowInsetsPadding(sides)) { ViewerBar(m, v, keyboard, overlay = true) { keyboard = !keyboard } }
-                        }
-                    }
-                    if (m.stream.ended != null) Ended(m, Modifier.align(Alignment.Center))
-                    if (!bars) {
-                        // Full screen: the controls float over the picture and hide after a few seconds.
-                        Column(Modifier.align(Alignment.BottomCenter).windowInsetsPadding(sides).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (keyboard) KeyboardBar(m, oneRow)
-                            AnimatedVisibility(m.dock, enter = fadeIn() + slideInVertically { it }, exit = fadeOut() + slideOutVertically { it }) {
-                                FullScreenDock(m, keyboard) { keyboard = !keyboard }
+                    Column(Modifier.fillMaxSize()) {
+                        if (bars && wide) {
+                            Surface(color = Color.Black.copy(alpha = 0.55f), contentColor = OnPicture, modifier = Modifier.fillMaxWidth().statusBarsPadding()) {
+                                // The navigation bar and the camera cutout are at the sides in landscape.
+                                Box(Modifier.windowInsetsPadding(sides)) { ViewerBar(m, v, keyboard, overlay = true) { keyboard = !keyboard } }
                             }
                         }
+                        Messages(m, Modifier.weight(1f).fillMaxWidth())
+                        // Full screen: the keys stay, so the message is above them.
+                        if (!bars && keyboard) {
+                            Column(Modifier.align(Alignment.CenterHorizontally).windowInsetsPadding(sides).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                KeyboardBar(m, oneRow)
+                                FloatingDock(m, true) { keyboard = false }
+                            }
+                        }
+                    }
+                    // The dock hides after a few seconds: it floats, so that the message does not move with it.
+                    if (!bars && !keyboard) {
+                        Box(Modifier.align(Alignment.BottomCenter).windowInsetsPadding(sides).padding(12.dp)) { FloatingDock(m, false) { keyboard = true } }
                     }
                 }
                 if (bars) {
@@ -190,6 +194,13 @@ fun ViewerScreen(m: AppModel, v: Screen.Viewer, surface: (Surface?) -> Unit, sna
     }
 }
 
+@Composable
+private fun FloatingDock(m: AppModel, keyboard: Boolean, toggleKeyboard: () -> Unit) {
+    AnimatedVisibility(m.dock, enter = fadeIn() + slideInVertically { it }, exit = fadeOut() + slideOutVertically { it }) {
+        FullScreenDock(m, keyboard, toggleKeyboard)
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ViewerBar(m: AppModel, v: Screen.Viewer, keyboard: Boolean, overlay: Boolean = false, toggleKeyboard: () -> Unit) {
@@ -197,28 +208,22 @@ private fun ViewerBar(m: AppModel, v: Screen.Viewer, keyboard: Boolean, overlay:
         TopAppBarDefaults.topAppBarColors(
             containerColor = Color.Transparent,
             titleContentColor = OnPicture,
+            subtitleContentColor = OnPicture.copy(alpha = 0.8f),
             navigationIconContentColor = OnPicture,
             actionIconContentColor = OnPicture,
         )
     } else {
         TopAppBarDefaults.topAppBarColors()
     }
-    TopAppBar(
+    val state = listOf(m.stream.state, m.stream.route).filter { it.isNotEmpty() }.joinToString(" · ")
+    TopBar(
+        v.name,
+        line2 = state,
+        oneRow = overlay,
+        back = { m.back() },
+        backLabel = "Back to boxes",
         colors = colors,
-        windowInsets = if (overlay) WindowInsets(0) else TopAppBarDefaults.windowInsets,
-        title = {
-            Column {
-                Text(v.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(
-                    listOf(m.stream.state, m.stream.route).filter { it.isNotEmpty() }.joinToString(" · "),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (overlay) OnPicture.copy(alpha = 0.8f) else MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        },
-        navigationIcon = { IconButton(onClick = { m.back() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back to boxes") } },
+        insets = if (overlay) WindowInsets(0) else TopAppBarDefaults.windowInsets,
         actions = {
             IconToggleButton(checked = keyboard, onCheckedChange = { toggleKeyboard() }, modifier = Modifier.testTag("keyboard-toggle")) {
                 Icon(if (keyboard) Icons.Filled.Keyboard else Icons.Outlined.Keyboard, if (keyboard) "Hide keys" else "Show keys")
@@ -267,11 +272,46 @@ private fun ControlDock(m: AppModel) {
     }
 }
 
-/** The stream ended: why, and a way back. */
+/** The text over the picture, in the part that no bar covers: the statistics in the corner, a message in the middle. */
+@Composable
+private fun Messages(m: AppModel, modifier: Modifier) {
+    // The same room at both sides, so that the camera at one side does not move the middle.
+    val density = LocalDensity.current
+    val direction = LocalLayoutDirection.current
+    val safe = WindowInsets.safeDrawing
+    val side = with(density) { maxOf(safe.getLeft(this, direction), safe.getRight(this, direction)).toDp() }
+    Box(modifier.padding(horizontal = side)) {
+        textOverPicture(m.stream, m.statistics)?.let { text ->
+            Text(
+                text,
+                color = OnPicture,
+                fontFamily = if (m.statistics) FontFamily.Monospace else FontFamily.Default,
+                style = if (m.statistics) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium,
+                textAlign = if (m.statistics) TextAlign.Start else TextAlign.Center,
+                modifier = Modifier.align(if (m.statistics) Alignment.TopStart else Alignment.Center)
+                    .padding(horizontal = if (m.statistics) 8.dp else 16.dp, vertical = 8.dp)
+                    .widthIn(max = MESSAGE_WIDTH)
+                    .background(Color.Black.copy(alpha = 0.66f), MaterialTheme.shapes.small)
+                    .verticalScroll(rememberScrollState())
+                    .padding(8.dp),
+            )
+        }
+        if (m.stream.ended != null) Ended(m, Modifier.align(Alignment.Center))
+    }
+}
+
+/** The widest a message over the picture gets. */
+private val MESSAGE_WIDTH = 420.dp
+
+/** The stream ended: why, and a way back. In a low window it scrolls. */
 @Composable
 private fun Ended(m: AppModel, modifier: Modifier) {
-    Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = modifier.padding(24.dp).widthIn(max = 420.dp)) {
-        Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Surface(
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = modifier.padding(horizontal = 16.dp, vertical = 8.dp).widthIn(max = MESSAGE_WIDTH),
+    ) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("The stream stopped", style = MaterialTheme.typography.titleLarge)
             Text(m.stream.ended ?: "", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Button(onClick = { m.back() }, modifier = Modifier.align(Alignment.End)) { Text("Back to boxes") }
@@ -322,17 +362,6 @@ private fun Picture(m: AppModel, surface: (Surface?) -> Unit, modifier: Modifier
                 update = { it.keepScreenOn = keepScreenOn(m.stream) },
             )
         }
-        textOverPicture(m.stream, m.statistics)?.let { text ->
-            Surface(color = Color.Black.copy(alpha = 0.66f), shape = MaterialTheme.shapes.small, modifier = Modifier.align(Alignment.TopStart).offset(8.dp, 8.dp)) {
-                Text(
-                    text,
-                    color = OnPicture,
-                    fontFamily = if (m.statistics) FontFamily.Monospace else FontFamily.Default,
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.padding(8.dp),
-                )
-            }
-        }
     }
 }
 
@@ -375,7 +404,7 @@ private fun KeyboardBar(m: AppModel, oneRow: Boolean) {
         AssistChip(onClick = { m.open(Sheet.Keys) }, label = { Text("More keys") })
     }
     val typingField: @Composable (Modifier) -> Unit = { mod -> TypingField(m, field, { field = it }, mod.focusRequester(focus)) }
-    Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer).padding(horizontal = 12.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.testTag("keyboard-bar").fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer).padding(horizontal = 12.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         // The field keeps its place in both layouts, so it keeps the focus and the phone's
         // keyboard stays up when the bar changes from two rows to one.
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {

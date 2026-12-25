@@ -1,11 +1,15 @@
 package org.tapkvm.android
 
 import android.graphics.Bitmap
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
@@ -22,8 +26,13 @@ import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.then
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
@@ -31,11 +40,15 @@ import androidx.core.graphics.Insets
 import androidx.core.view.WindowInsetsCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import kotlin.math.abs
 
 /** One screen of a real device, in dp, with the text size the person chose. */
 data class Device(val name: String, val w: Int, val h: Int, val font: Float = 1f)
@@ -50,6 +63,23 @@ val DEVICES = listOf(
     Device("8-inch tablet", 600, 960),
     Device("11-inch tablet", 800, 1280),
     Device("11-inch tablet held wide", 1280, 800),
+)
+
+/** The tightest places for a message and a top bar: the smallest phones, with the largest text of Android too. */
+val TIGHT = listOf(
+    Device("small phone", 320, 640),
+    Device("small phone, larger text", 320, 640, 1.3f),
+    Device("small phone, largest text", 320, 640, 2f),
+    Device("low phone held wide", 640, 300),
+    Device("low phone held wide, larger text", 640, 300, 1.3f),
+    Device("phone held wide, largest text", 780, 360, 2f),
+    Device("11-inch tablet held wide", 1280, 800),
+)
+
+/** What the engine says while it connects again, and the same with one long word. */
+val LONG_MESSAGES = listOf(
+    "Connection lost (error sending request: tcp connect error: Connection refused (os error 111)): trying again in 8 s",
+    "Connection lost (${"x0123456789".repeat(14)}): trying again in 8 s",
 )
 
 /** Each screen on phones and tablets: nothing to tap leaves the screen or covers another one (1.3.0). */
@@ -68,8 +98,8 @@ class ScreenSizesTest {
     /** The forced bars put the content in a view of its own, thus in the last root. */
     private fun screen() = rule.onAllNodes(isRoot()).onLast()
 
-    private fun everywhere(what: String, also: (Device) -> List<String> = { emptyList() }, content: @Composable () -> Unit) {
-        var d by mutableStateOf(DEVICES.first())
+    private fun everywhere(what: String, devices: List<Device> = DEVICES, also: (Device) -> List<String> = { emptyList() }, content: @Composable () -> Unit) {
+        var d by mutableStateOf(devices.first())
         rule.setContent {
             DeviceConfigurationOverride(
                 DeviceConfigurationOverride.ForcedSize(DpSize(d.w.dp, d.h.dp)) then DeviceConfigurationOverride.FontScale(d.font),
@@ -82,10 +112,10 @@ class ScreenSizesTest {
             }
         }
         val bad = mutableListOf<String>()
-        for (next in DEVICES) {
+        for (next in devices) {
             rule.runOnIdle { d = next }
             rule.waitForIdle()
-            picture("$what-${next.w}x${next.h}")
+            picture("$what-${next.w}x${next.h}-${next.font}")
             bad += faults(what, next) + also(next)
         }
         assertTrue(bad.joinToString("\n"), bad.isEmpty())
@@ -198,4 +228,178 @@ class ScreenSizesTest {
 
     @Test
     fun theSettings() = everywhere("settings") { SettingsScreen(m, "1.3.0") }
+
+    @Test
+    fun theAboutPage() = everywhere("about", DEVICES + TIGHT) { AboutScreen(m, "1.3.0", "owner/name") }
+
+    @Test
+    fun theDiagnosticsPage() = everywhere("diagnostics", DEVICES + TIGHT) { DiagnosticsScreen(m) }
+
+    /** The part of the screen under the top bar: from the bottom of the status bar to [top], in dp. */
+    private fun barFaults(what: String, d: Device, most: Float, top: Rect, texts: List<String>): List<String> {
+        val scale = screen().fetchSemanticsNode().size.width / d.w.toFloat()
+        val status = if (minOf(d.w, d.h) < 600 && d.w < d.h) 52 else 28
+        val height = top.top / scale - status
+        // The insets are in whole pixels: up to 1 dp away in a large forced window.
+        return buildList {
+            if (height > most + 1 || height < 47) add("$what on ${d.name} (text ${d.font}): the top bar is $height dp high, not 48 to $most")
+            for (t in texts) {
+                val n = rule.onAllNodesWithText(t, useUnmergedTree = true).fetchSemanticsNodes().minBy { it.positionInRoot.y }
+                if (n.boundsInRoot.height + 1 < n.size.height) add("$what on ${d.name} (text ${d.font}): '$t' is cut, ${n.boundsInRoot.height} of ${n.size.height} px")
+            }
+        }
+    }
+
+    /** One line of text: 48 dp, and more only as far as the largest text needs it. */
+    private fun oneLine(d: Device) = if (d.font < 1.5f) 48f else 56f
+
+    @Test
+    fun theTopBarOfTheListIsLow() {
+        m.poll()
+        everywhere("bar-list", TIGHT, also = { d -> barFaults("list", d, oneLine(d), rule.onNodeWithTag("box-list").fetchSemanticsNode().boundsInRoot, listOf("TapKVM")) }) { BoxesScreen(m) {} }
+    }
+
+    @Test
+    fun theTopBarOfTheSettingsIsLow() = everywhere("bar-settings", TIGHT, also = { d ->
+        val page = rule.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollBy)).fetchSemanticsNodes().first()
+        barFaults("settings", d, oneLine(d), page.boundsInRoot, listOf("Settings"))
+    }) { SettingsScreen(m, "1.3.0") }
+
+    @Test
+    fun theTopBarOfTheViewerIsLow() {
+        watch(control = false)
+        val state = "Connected · local"
+        everywhere("bar-viewer", TIGHT, also = { d ->
+            if (d.w < d.h) {
+                // Two lines of text: the name of the box and the state.
+                barFaults("viewer", d, if (d.font < 1.2f) 48f else 40 * d.font + 1, rule.onNodeWithTag("picture").fetchSemanticsNode().boundsInRoot, listOf("rack", state))
+            } else {
+                // The bar floats over the picture: its button is in the middle of it.
+                val b = rule.onNodeWithContentDescription("Back to boxes").fetchSemanticsNode().boundsInRoot
+                val scale = screen().fetchSemanticsNode().size.width / d.w.toFloat()
+                barFaults("viewer", d, 48f, Rect(0f, 0f, 1f, 1f).copy(top = 2 * b.center.y - 28 * scale), listOf("rack", state))
+            }
+        }) { ViewerScreen(m, m.screen as Screen.Viewer, {}) {} }
+    }
+
+    /** A message over the picture: inside the picture under the bar, in its middle, with room at the sides. */
+    private fun messageFaults(d: Device, text: String, full: Boolean = false): List<String> {
+        val scale = screen().fetchSemanticsNode().size.width / d.w.toFloat()
+        // The bar has the state too, on one line.
+        val n = rule.onAllNodesWithText(text, useUnmergedTree = true).fetchSemanticsNodes().maxBy { it.size.height }
+        val b = n.boundsInRoot
+        val picture = rule.onNodeWithTag("picture").fetchSemanticsNode().boundsInRoot
+        val top = if (full) picture.top else maxOf(picture.top, rule.onNodeWithContentDescription("More").fetchSemanticsNode().boundsInRoot.center.y + 24 * scale)
+        val who = "message on ${d.name} (text ${d.font})"
+        return buildList {
+            val left = b.left / scale
+            val right = d.w - b.right / scale
+            if (left < 16 || right < 16) add("$who: $left dp at the left and $right dp at the right")
+            if (n.size.width / scale > 560) add("$who: ${n.size.width / scale} dp wide")
+            if (abs(b.center.x - picture.center.x) > 2 * scale) add("$who: not in the middle, ${b.center.x} of ${picture.center.x}")
+            if (b.top < top || b.bottom > picture.bottom) add("$who: ${b.top}..${b.bottom} is not in $top..${picture.bottom}")
+            if (abs(b.center.y - (top + picture.bottom) / 2) > 2 * scale) add("$who: not in the middle of the height, ${b.center.y} of ${(top + picture.bottom) / 2}")
+            if (b.height < 14 * scale) add("$who: only ${b.height / scale} dp of it shows")
+            val scrolls = generateSequence(n.parent) { it.parent }.any { it.config.contains(SemanticsActions.ScrollBy) }
+            if (!scrolls && b.height + 1 < n.size.height) add("$who: it is cut and does not scroll")
+        }
+    }
+
+    private fun long(full: Boolean, first: Boolean) {
+        watch(control = false)
+        if (full) m.toggleFullScreen()
+        everywhere(if (full) "message-full" else "message", TIGHT, also = { d ->
+            LONG_MESSAGES.flatMap { text ->
+                e.stream = """{"state":"$text","route":"local","keyboard":true,"width":${if (first) 0 else 1280},"height":${if (first) 0 else 720}}"""
+                rule.runOnIdle { m.poll() }
+                rule.waitForIdle()
+                picture("message-${if (full) "full-" else ""}${text.length}-${d.w}x${d.h}-${d.font}")
+                messageFaults(d, text, full)
+            }
+        }) { ViewerScreen(m, m.screen as Screen.Viewer, {}) {} }
+    }
+
+    @Test
+    fun aLongMessageStaysInTheMiddleOfThePicture() = long(full = false, first = false)
+
+    @Test
+    fun aLongMessageBeforeTheFirstPictureStaysInTheMiddle() = long(full = false, first = true)
+
+    @Test
+    fun aLongMessageInFullScreenStaysInTheMiddle() = long(full = true, first = false)
+
+    /** In full screen the keys float over the picture. They never cover the message about the connection. */
+    @Test
+    fun aMessageInFullScreenStaysAboveTheKeys() {
+        watch(control = true)
+        m.toggleFullScreen()
+        var open = false
+        everywhere("message-keys", DEVICES, also = { d ->
+            if (!open) {
+                rule.runOnIdle { m.touchDock() }
+                rule.onNodeWithContentDescription("Show keys").performClick()
+                open = true
+            }
+            val text = LONG_MESSAGES.first()
+            e.stream = """{"state":"$text","route":"local","control":true,"keyboard":true,"width":1280,"height":720}"""
+            rule.runOnIdle { m.poll() }
+            rule.waitForIdle()
+            val scale = screen().fetchSemanticsNode().size.width / d.w.toFloat()
+            val b = rule.onAllNodesWithText(text, useUnmergedTree = true).fetchSemanticsNodes().maxBy { it.size.height }.boundsInRoot
+            val keys = rule.onNodeWithTag("keyboard-bar", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            buildList {
+                if (b.bottom > keys.top) add("message on ${d.name}: it ends at ${b.bottom}, and the keys start at ${keys.top}")
+                if (b.height < 14 * scale) add("message on ${d.name}: only ${b.height / scale} dp of it shows")
+            }
+        }) { ViewerScreen(m, m.screen as Screen.Viewer, {}) {} }
+    }
+
+    /** Why the stream ended, however long: all of it can be read, and the button can be reached. */
+    @Test
+    fun aLongReasonAtTheEndKeepsItsButton() {
+        watch(control = false)
+        e.stream = """{"state":"${LONG_MESSAGES[0]}","width":0,"height":0,"ended":"${LONG_MESSAGES[1]}"}"""
+        m.poll()
+        everywhere("ended", TIGHT, also = { d ->
+            val button = rule.onNodeWithText("Back to boxes").performScrollTo()
+            rule.waitForIdle()
+            picture("ended-button-${d.w}x${d.h}-${d.font}")
+            val b = button.fetchSemanticsNode()
+            val picture = rule.onNodeWithTag("picture").fetchSemanticsNode().boundsInRoot
+            val out = mutableListOf<String>()
+            if (b.boundsInRoot.height + 1 < b.size.height || b.boundsInRoot.bottom > picture.bottom) out += "ended on ${d.name} (text ${d.font}): the button is cut"
+            // The state is in the bar; over the picture there is one message, not two.
+            val states = rule.onAllNodesWithText(LONG_MESSAGES[0], useUnmergedTree = true).fetchSemanticsNodes().size
+            if (states != 1) out += "ended on ${d.name}: the state shows $states times"
+            out
+        }) { ViewerScreen(m, m.screen as Screen.Viewer, {}) {} }
+    }
+
+    /** The short messages at the bottom, on the list and over the picture. */
+    private fun snack(what: String, content: @Composable (@Composable () -> Unit) -> Unit) {
+        val snacks = SnackbarHostState()
+        everywhere(what, TIGHT, also = { d ->
+            val scale = screen().fetchSemanticsNode().size.width / d.w.toFloat()
+            LONG_MESSAGES.flatMap { text ->
+                val job = CoroutineScope(Dispatchers.Main).launch { snacks.showSnackbar(text, duration = SnackbarDuration.Indefinite) }
+                rule.waitForIdle()
+                picture("$what-${text.length}-${d.w}x${d.h}-${d.font}")
+                val n = rule.onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode()
+                val b = n.boundsInRoot
+                val shown = b.height + 1 >= n.size.height && b.width + 1 >= n.size.width
+                rule.runOnIdle { job.cancel() }
+                rule.waitForIdle()
+                if (!shown || b.left < 8 * scale || b.right > (d.w - 8) * scale || b.top < 0) listOf("$what on ${d.name} (text ${d.font}): $b of ${n.size}") else emptyList()
+            }
+        }) { content { SnackbarHost(snacks) } }
+    }
+
+    @Test
+    fun aLongNoteOnTheListStaysOnTheScreen() = snack("note-list") { BoxesScreen(m, it) }
+
+    @Test
+    fun aLongNoteOverThePictureStaysOnTheScreen() {
+        watch(control = false)
+        snack("note-viewer") { ViewerScreen(m, m.screen as Screen.Viewer, {}, it) }
+    }
 }

@@ -156,5 +156,6 @@ class ViewerModelTest {
         }
         assertEquals("before the first picture", "Connected", textOverPicture(live.copy(width = 0), false))
         assertNull("the panel in the middle says why it stopped", textOverPicture(live.copy(state = "x", ended = "x"), false))
+        assertNull("also before the first picture", textOverPicture(live.copy(width = 0, state = "x", ended = "x"), false))
     }
 }

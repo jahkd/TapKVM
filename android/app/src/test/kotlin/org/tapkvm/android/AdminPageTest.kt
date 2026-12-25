@@ -7,6 +7,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 private const val BOX = "192.0.2.5:443"
+private const val LAB = "192.0.2.6:443"
 private const val LINK = """{"link":"http://127.0.0.1:4711/open?k=abc"}"""
 
 /** The box's admin page in the app, and its switch (D185). */
@@ -83,36 +84,192 @@ class AdminPageTest {
         assertEquals("adminPageClose", asked().last())
     }
 
-    /** The router gave the box another address while the settings are open (D192). */
+    /** The router gave the box another address while its options are open (D192). */
     @Test
     fun aBoxWithANewAddressKeepsItsSwitch() {
-        m.settings()
+        m.pageOptions(rack)
         e.boxes = e.boxes.replace(BOX, "192.0.2.77:443")
         m.poll()
         m.poll()
         assertEquals(listOf("adminPage $BOX", "adminPage 192.0.2.77:443"), asked())
+        assertEquals(Sheet.Page("192.0.2.77:443", "rack"), m.sheet)
         assertTrue(m.pages["192.0.2.77:443"]!!.isSuccess)
     }
 
     @Test
-    fun theSettingsAskOnlyTheSignedInBoxes() {
+    fun theOptionsOfARemovedBoxClose() {
+        m.pageOptions(rack)
+        e.boxes = "[]"
+        m.poll()
+        assertNull(m.sheet)
+    }
+
+    /** Only the box whose options open is asked, one time: not at each poll, and not from the settings. */
+    @Test
+    fun theBoxIsAskedWhenItsOptionsOpen() {
         m.settings()
+        m.poll()
+        m.back()
+        assertEquals(emptyList<String>(), asked())
+        m.pageOptions(rack)
+        repeat(3) { m.poll() }
         assertEquals(listOf("adminPage $BOX"), asked())
         assertEquals(PageStatus(remote = false, tunnel = true, canOpen = true, canChange = true), m.pages[BOX]?.getOrThrow())
+        // Opened again: the box is asked again, and the old answer does not show meanwhile.
+        m.closeSheet()
+        val later = Later()
+        val slow = AppModel(e, later, MapPrefs()).apply { poll() }
+        slow.pageOptions(slow.boxes[0])
+        later.next()
+        slow.closeSheet()
+        slow.pageOptions(slow.boxes[0])
+        assertNull(slow.pages[BOX])
+        later.next()
+        assertTrue(slow.pages[BOX]!!.isSuccess)
     }
 
     @Test
     fun theSwitchChangesAfterThePasswordAndIsReadAgain() {
-        m.settings()
+        m.pageOptions(rack)
         e.pageReplies += listOf("""{"confirm":"password"}""", """{"remote":true}""")
         m.setPageRemote(rack, true)
-        assertEquals(Sheet.PageConfirm(BOX, "rack", PageAsk.TurnOn, code = false), m.sheet)
+        val options = Sheet.Page(BOX, "rack")
+        assertEquals(Sheet.PageConfirm(BOX, "rack", PageAsk.TurnOn, code = false, from = options), m.sheet)
         e.page = """{"remote":true,"tunnel":true,"canOpen":true,"canChange":true}"""
         m.confirmPage("secret")
-        assertNull(m.sheet)
+        // Back at the options of the box, with the switch as the box has it now.
+        assertEquals(options, m.sheet)
         assertEquals("The admin page over the internet is on.", m.note)
         assertTrue(m.pages[BOX]!!.getOrThrow().remote)
         assertTrue("adminPageRemote $BOX true password secret" in e.calls)
+    }
+
+    @Test
+    fun cancelAndBackGoFromTheCheckToTheOptions() {
+        m.pageOptions(rack)
+        for (leave in listOf<() -> Unit>({ m.closeSheet() }, { assertTrue(m.back()) })) {
+            e.pageReplies += """{"confirm":"code"}"""
+            m.setPageRemote(rack, true)
+            assertTrue(m.sheet is Sheet.PageConfirm)
+            leave()
+            assertEquals(Sheet.Page(BOX, "rack"), m.sheet)
+        }
+        assertEquals("one question about the status", 1, asked().count { it == "adminPage $BOX" })
+        assertTrue(m.back())
+        assertNull(m.sheet)
+    }
+
+    @Test
+    fun thePageOpensFromTheOptionsAndBackGoesToTheList() {
+        m.pageOptions(rack)
+        e.pageReplies += listOf("""{"confirm":"code"}""", LINK)
+        m.openPage(rack)
+        m.confirmPage("123456")
+        assertNull(m.sheet)
+        assertTrue(m.screen is Screen.AdminPage)
+        m.back()
+        assertEquals(Screen.Boxes, m.screen)
+    }
+
+    @Test
+    fun optionsClosedWhileTheBoxIsAskedOpenNoPage() {
+        val later = Later()
+        val m = AppModel(e, later, MapPrefs()).apply { poll() }
+        e.pageReplies += LINK
+        m.pageOptions(m.boxes[0])
+        later.next()
+        m.openPage(m.boxes[0])
+        m.closeSheet()
+        later.next()
+        assertEquals(Screen.Boxes, m.screen)
+        assertEquals("adminPageClose", asked().last())
+    }
+
+    private val two = """[{"name":"rack","address":"$BOX","signedIn":true,"tunnel":true,"status":"online"},{"name":"lab","address":"$LAB","signedIn":true,"tunnel":true,"status":"online"}]"""
+
+    /** One box is slow, and the person looks at another one: its options never show the first one's error. */
+    @Test
+    fun aLateErrorStaysWithItsBox() {
+        e.boxes = two
+        val later = Later()
+        val m = AppModel(e, later, MapPrefs()).apply { poll() }
+        m.pageOptions(m.boxes[0])
+        later.next()
+        e.pageReplies += """{"error":"The box did not answer."}"""
+        m.openPage(m.boxes[0])
+        m.closeSheet()
+        m.pageOptions(m.boxes[1])
+        later.next()
+        assertEquals(Sheet.Page(LAB, "lab"), m.sheet)
+        assertEquals("rack: The box did not answer.", m.note)
+    }
+
+    /** The box said that the switch changed: it shows that at once, also when the box then stops answering. */
+    @Test
+    fun theSwitchShowsTheChangeAtOnce() {
+        val later = Later()
+        val m = AppModel(e, later, MapPrefs()).apply { poll() }
+        m.pageOptions(m.boxes[0])
+        later.next()
+        e.pageReplies += """{"remote":true}"""
+        m.setPageRemote(m.boxes[0], true)
+        later.next()
+        assertNull(m.pageBusy)
+        assertTrue(m.pages[BOX]!!.getOrThrow().remote)
+    }
+
+    /** The box moves (D192) while it is asked: the answer still counts, then the options follow the box. */
+    @Test
+    fun aNewAddressDuringAQuestionLosesNoAnswer() {
+        val later = Later()
+        val m = AppModel(e, later, MapPrefs()).apply { poll() }
+        m.pageOptions(m.boxes[0])
+        later.next()
+        e.pageReplies += """{"confirm":"code"}"""
+        m.setPageRemote(m.boxes[0], true)
+        e.boxes = e.boxes.replace(BOX, "192.0.2.77:443")
+        m.poll()
+        later.next()
+        assertTrue("${m.sheet}", m.sheet is Sheet.PageConfirm)
+        m.closeSheet()
+        m.poll()
+        assertEquals(Sheet.Page("192.0.2.77:443", "rack"), m.sheet)
+    }
+
+    /** The options closed and opened again: the answer to the first question does not replace the second. */
+    @Test
+    fun anOldStatusDoesNotReplaceANewOne() {
+        val waiting = mutableListOf<() -> Unit>()
+        val m = AppModel(e, object : Runner {
+            override fun <T> run(work: () -> T, done: (T) -> Unit) {
+                waiting += { done(work()) }
+            }
+        }, MapPrefs()).apply { poll() }
+        m.pageOptions(m.boxes[0])
+        m.closeSheet()
+        m.pageOptions(m.boxes[0])
+        waiting[1]()
+        e.page = """{"error":"The box did not answer."}"""
+        waiting[0]()
+        assertTrue(m.pages[BOX]!!.isSuccess)
+    }
+
+    /** A note is under the open sheet, where nobody sees it: the options say it themselves. */
+    @Test
+    fun aRefusalShowsInTheOptions() {
+        val old = AppModel(e, AtOnce, MapPrefs()) { 1 }.apply { poll() }
+        old.pageOptions(old.boxes[0])
+        old.openPage(old.boxes[0])
+        assertEquals(OLD_WEB_VIEW, (old.sheet as Sheet.Page).error)
+        m.pageOptions(rack)
+        e.pageReplies += listOf("""{"error":"The box is busy."}""", """{"confirm":"code"}""")
+        m.openPage(rack)
+        assertEquals("The box is busy.", (m.sheet as Sheet.Page).error)
+        assertNull(m.note)
+        // The next try starts without the old error.
+        m.openPage(rack)
+        m.closeSheet()
+        assertEquals(Sheet.Page(BOX, "rack"), m.sheet)
     }
 
     @Test

@@ -57,7 +57,9 @@ fun keepScreenOn(s: StreamInfo): Boolean = s.ended == null
 /** The text over the picture: the statistics, or the state while no live picture shows. */
 fun textOverPicture(s: StreamInfo, statistics: Boolean): String? = when {
     statistics -> s.details
-    s.width == 0 || (s.ended == null && s.state != "Connected") -> s.state
+    // The panel in the middle says why it stopped.
+    s.ended != null -> null
+    s.width == 0 || s.state != "Connected" -> s.state
     else -> null
 }
 

@@ -220,6 +220,8 @@ class TapKvmActivity : ComponentActivity() {
             Screen.Boxes -> BoxesScreen(m, snack)
             is Screen.Viewer -> ViewerScreen(m, s, Engine::surface, snack)
             Screen.Settings -> SettingsScreen(m, version, snack)
+            Screen.About -> AboutScreen(m, version, getString(R.string.project_repo), snack)
+            Screen.Diagnostics -> DiagnosticsScreen(m, snack)
             is Screen.AdminPage -> AdminPageScreen(m, s, snack)
         }
         SheetHost(m) { ScannerSheet(m) }

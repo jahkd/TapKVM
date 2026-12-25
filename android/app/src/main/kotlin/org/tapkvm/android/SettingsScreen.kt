@@ -1,5 +1,6 @@
 package org.tapkvm.android
 
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.Alignment
 import androidx.compose.material3.Switch
 import androidx.compose.material3.CircularProgressIndicator
@@ -15,12 +16,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.outlined.ExpandLess
-import androidx.compose.material.icons.outlined.ExpandMore
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -30,131 +26,133 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import android.os.Build
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.semantics.Role
 import android.content.ClipData
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import kotlinx.coroutines.launch
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(m: AppModel, version: String, snack: @Composable () -> Unit = {}) {
-    var details by rememberSaveable { mutableStateOf(false) }
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("Settings") },
-                navigationIcon = { IconButton(onClick = { m.back() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Boxes") } },
+fun SettingsScreen(m: AppModel, version: String, snack: @Composable () -> Unit = {}) = SettingsPage(m, "Settings", "Boxes", snack) {
+    Heading("Appearance")
+    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().testTag("theme")) {
+        Theme.entries.forEachIndexed { i, t ->
+            SegmentedButton(
+                selected = m.theme == t,
+                onClick = { m.chooseTheme(t) },
+                shape = SegmentedButtonDefaults.itemShape(i, Theme.entries.size),
+                label = { Text(t.label) },
             )
-        },
-        snackbarHost = snack,
-    ) { pad ->
-        // On a wide window the settings keep a readable width in the middle.
-        androidx.compose.foundation.layout.Box(Modifier.padding(pad).fillMaxSize(), contentAlignment = androidx.compose.ui.Alignment.TopCenter) { Column(
-            Modifier.widthIn(max = 640.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            Heading("Appearance")
-            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().testTag("theme")) {
-                Theme.entries.forEachIndexed { i, t ->
-                    SegmentedButton(
-                        selected = m.theme == t,
-                        onClick = { m.chooseTheme(t) },
-                        shape = SegmentedButtonDefaults.itemShape(i, Theme.entries.size),
-                        label = { Text(t.label) },
-                    )
-                }
-            }
-            Text(
-                "Auto follows the phone's dark theme setting.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            AdminPages(m)
-            Heading("Updates")
-            ListItem(
-                supportingContent = { Text("Download and install new versions from GitHub. The release signature is checked.") },
-                trailingContent = { Switch(checked = m.autoUpdate, onCheckedChange = m::chooseAutoUpdate, modifier = Modifier.testTag("auto-update")) },
-            ) { Text("Install updates automatically") }
-            val busy = m.update == UpdateState.Checking || m.update is UpdateState.Downloading
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Button(onClick = { m.checkForUpdate(asked = true) }, enabled = !busy, modifier = Modifier.testTag("check-update")) { Text("Check for updates") }
-                if (busy) CircularProgressIndicator(Modifier.size(24.dp))
-            }
-            updateText(m.update)?.let {
-                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            Heading("About")
-            ListItem(supportingContent = { Text("Version $version") }) { Text("TapKVM for Android") }
-            ListItem(
-                supportingContent = { Text("What runs on this phone, for a fault report") },
-                trailingContent = {
-                    IconButton(onClick = { details = !details }) {
-                        Icon(if (details) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, if (details) "Hide" else "Show")
-                    }
-                },
-            ) { Text("Diagnostics") }
-            if (details) {
-                val text = m.diagnostics()
-                val clip = LocalClipboard.current
-                val scope = rememberCoroutineScope()
-                Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth()) {
-                    Text(text, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(12.dp))
-                }
-                OutlinedButton(onClick = { scope.launch { clip.setClipEntry(ClipEntry(ClipData.newPlainText("TapKVM diagnostics", text))) } }) { Text("Copy") }
-            }
-        } }
+        }
     }
+    Text(
+        "Auto follows the phone's dark theme setting.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Heading("Updates")
+    ListItem(
+        supportingContent = { Text("Download and install new versions from GitHub. The release signature is checked.") },
+        trailingContent = { Switch(checked = m.autoUpdate, onCheckedChange = null) },
+        modifier = Modifier.toggleable(m.autoUpdate, role = Role.Switch, onValueChange = m::chooseAutoUpdate).testTag("auto-update"),
+    ) { Text("Install updates automatically") }
+    val busy = m.update == UpdateState.Checking || m.update is UpdateState.Downloading
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Button(onClick = { m.checkForUpdate(asked = true) }, enabled = !busy, modifier = Modifier.testTag("check-update")) { Text("Check for updates") }
+        if (busy) CircularProgressIndicator(Modifier.size(24.dp))
+    }
+    updateText(m.update)?.let {
+        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    Heading("This app")
+    PageRow("About", "Version $version, licence and project page") { m.show(Screen.About) }
+    PageRow("Diagnostics", "What runs on this phone, for a fault report") { m.show(Screen.Diagnostics) }
 }
 
-/** The admin page of each box this phone is signed in to (D185): open it, and the switch. */
 @Composable
-private fun AdminPages(m: AppModel) {
-    val signedIn = m.boxes.filter { it.signedIn }
-    if (signedIn.isEmpty()) return
-    Heading("Admin page")
-    signedIn.forEach { b ->
-        val r = m.pages[b.address]
-        val s = r?.getOrNull()
-        Text(b.name, style = MaterialTheme.typography.titleMedium)
-        if (s != null && s.tunnel && s.canOpen) {
-            ListItem(
-                supportingContent = { Text(if (s.canChange) "Open the full admin page away from home, through the box's tunnel." else "Only an administrator can change this.") },
-                trailingContent = {
-                    Switch(checked = s.remote, onCheckedChange = { m.setPageRemote(b, it) }, enabled = s.canChange && m.pageBusy == null, modifier = Modifier.testTag("page-remote-" + b.name))
-                },
-            ) { Text("Admin page over the internet") }
-        }
-        pageText(r)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        if (s?.canOpen == true) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedButton(onClick = { m.openPage(b) }, enabled = m.pageBusy == null, modifier = Modifier.testTag("page-open-" + b.name)) { Text("Open admin page") }
-                if (m.pageBusy == b.address) CircularProgressIndicator(Modifier.size(24.dp))
-            }
+private fun PageRow(title: String, detail: String, open: () -> Unit) {
+    ListItem(
+        supportingContent = { Text(detail) },
+        trailingContent = { Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null) },
+        modifier = Modifier.clickable(role = Role.Button, onClick = open),
+    ) { Text(title) }
+}
+
+/** Settings and its pages: a top bar and a column that scrolls. On a wide window it keeps a readable width in the middle. */
+@Composable
+private fun SettingsPage(m: AppModel, title: String, backLabel: String, snack: @Composable () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    Scaffold(topBar = { TopBar(title, back = { m.back() }, backLabel = backLabel) }, snackbarHost = snack) { pad ->
+        Box(Modifier.padding(pad).fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+            Column(
+                Modifier.widthIn(max = 640.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+                content = content,
+            )
         }
     }
 }
 
-/** What to say about a box's admin page, or null when the switch says it all. */
-fun pageText(r: Result<PageStatus>?): String? {
-    val s = r?.getOrElse { return it.message ?: "The box did not answer." } ?: return "Asking the box…"
-    return when {
-        !s.canOpen -> "Your account on this box cannot open the admin page."
-        !s.tunnel -> "The box has no remote access: its admin page opens only on its own network."
-        else -> null
+/** The links of the project on GitHub, by [repo] (owner/name); none in a build without one. */
+fun projectLinks(repo: String): List<Pair<String, String>> {
+    if (repo.isEmpty()) return emptyList()
+    val page = "https://github.com/$repo"
+    return listOf("Project page" to page, "Open-source notices" to "$page/blob/HEAD/THIRD_PARTY_NOTICES.md")
+}
+
+/** What the desktop client's About says (crates/tapkvm-client/src/gui/dialogs.rs), for this app. */
+@Composable
+fun AboutScreen(m: AppModel, version: String, repo: String, snack: @Composable () -> Unit = {}) = SettingsPage(m, "About", BACK_TO_SETTINGS, snack) {
+    val links = LocalUriHandler.current
+    // In line with the text of the rows under it.
+    Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("TapKVM for Android", style = MaterialTheme.typography.titleLarge)
+        Text("Version $version")
+        Text("Watch the HDMI picture of a TapKVM box and, when the box allows it, control the source from this phone.")
+    }
+    Column {
+        for ((name, value) in listOf(
+            "Runs on" to "Android ${Build.VERSION.RELEASE} (${Build.SUPPORTED_ABIS.firstOrNull() ?: "unknown"})",
+            "Licence" to "MIT. Open-source parts are listed in THIRD_PARTY_NOTICES.md.",
+            "Video" to "H.264, decoded in software (OpenH264 by Cisco)",
+            "Security" to "TLS to the box with its certificate pinned on first use",
+        )) ListItem(supportingContent = { Text(value) }) { Text(name) }
+        for ((name, url) in projectLinks(repo)) {
+            ListItem(
+                supportingContent = { Text(url.removePrefix("https://")) },
+                trailingContent = { Icon(Icons.AutoMirrored.Outlined.OpenInNew, null) },
+                modifier = Modifier.clickable(role = Role.Button) { runCatching { links.openUri(url) }.onFailure { m.say("This phone has no app to open links.") } },
+            ) { Text(name) }
+        }
     }
 }
+
+/** What runs on this phone, for a fault report: with no addresses. */
+@Composable
+fun DiagnosticsScreen(m: AppModel, snack: @Composable () -> Unit = {}) = SettingsPage(m, "Diagnostics", BACK_TO_SETTINGS, snack) {
+    val text = m.diagnostics()
+    val clip = LocalClipboard.current
+    val scope = rememberCoroutineScope()
+    Text("What runs on this phone, for a fault report. It has no addresses.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth()) {
+        Text(text, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(12.dp))
+    }
+    OutlinedButton(onClick = { scope.launch { clip.setClipEntry(ClipEntry(ClipData.newPlainText("TapKVM diagnostics", text))) } }) { Text("Copy") }
+}
+
+private const val BACK_TO_SETTINGS = "Back to settings"
 
 /** What the update is doing, in words, or null when nothing happened yet. */
 fun updateText(u: UpdateState): String? = when (u) {

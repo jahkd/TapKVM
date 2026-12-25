@@ -2,11 +2,9 @@ package org.tapkvm.android
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -42,14 +40,12 @@ import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LargeTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
@@ -70,32 +66,21 @@ import androidx.compose.ui.unit.dp
 /** The narrowest a card gets: one column on a phone held upright, two on a small tablet, more on wider windows. */
 private val CARD_MIN = 270.dp
 
-/** A window lower than this is a phone held wide. */
-val LOW_WINDOW = 480.dp
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun BoxesScreen(m: AppModel, snack: @Composable () -> Unit) = BoxWithConstraints {
-    // A phone held wide is low: the title stays small there, and the list gets the room.
-    Boxes(m, maxHeight < LOW_WINDOW, snack)
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun Boxes(m: AppModel, low: Boolean, snack: @Composable () -> Unit) {
-    val bar = if (low) TopAppBarDefaults.pinnedScrollBehavior() else TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+fun BoxesScreen(m: AppModel, snack: @Composable () -> Unit) {
+    val bar = TopAppBarDefaults.pinnedScrollBehavior()
     Scaffold(
         modifier = Modifier.nestedScroll(bar.nestedScrollConnection),
         topBar = {
-            val actions: @Composable RowScope.() -> Unit = {
-                IconButton(onClick = m::scan) { Icon(Icons.Outlined.QrCodeScanner, "Scan pairing code") }
-                IconButton(onClick = m::settings) { Icon(Icons.Outlined.Settings, "Settings") }
-            }
-            if (low) {
-                TopAppBar(title = { Text("TapKVM") }, actions = actions, scrollBehavior = bar)
-            } else {
-                LargeTopAppBar(title = { Text("TapKVM") }, actions = actions, scrollBehavior = bar)
-            }
+            TopBar(
+                "TapKVM",
+                scroll = bar,
+                actions = {
+                    IconButton(onClick = m::scan) { Icon(Icons.Outlined.QrCodeScanner, "Scan pairing code") }
+                    IconButton(onClick = m::settings) { Icon(Icons.Outlined.Settings, "Settings") }
+                },
+            )
         },
         floatingActionButton = {
             ExtendedFloatingActionButton(
@@ -218,7 +203,7 @@ private fun BoxCard(m: AppModel, b: SavedBox) {
                 IconButton(onClick = { menu = true }, modifier = Modifier.testTag("menu-" + b.name)) { Icon(Icons.Outlined.MoreVert, "Options for ${b.name}") }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     DropdownMenuItem(text = { Text(signInLabel(b)) }, leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Login, null) }, onClick = { menu = false; m.signInLater(b.address, b.name) })
-                    if (b.signedIn) DropdownMenuItem(text = { Text("Admin page") }, leadingIcon = { Icon(Icons.Outlined.AdminPanelSettings, null) }, onClick = { menu = false; m.openPage(b) })
+                    if (b.signedIn) DropdownMenuItem(text = { Text("Admin page") }, leadingIcon = { Icon(Icons.Outlined.AdminPanelSettings, null) }, onClick = { menu = false; m.pageOptions(b) })
                     DropdownMenuItem(text = { Text("Edit") }, leadingIcon = { Icon(Icons.Outlined.Edit, null) }, onClick = { menu = false; m.edit(b) })
                     DropdownMenuItem(text = { Text("Remove") }, leadingIcon = { Icon(Icons.Outlined.Delete, null) }, onClick = { menu = false; m.askRemove(b) })
                 }
