@@ -73,6 +73,17 @@ fn draw(app: &mut TapKvmApp, ctx: &egui::Context, frames: usize) -> (String, Str
     draw_with(app, ctx, frames, vec![])
 }
 
+/// While a stream plays, no dialog opens by itself: the bar has a button for the notice.
+/// What the dialog of that button says.
+fn notice_from_the_bar(app: &mut TapKvmApp, ctx: &egui::Context) -> String {
+    let (text, _) = draw(app, ctx, 2);
+    assert!(app.dialog.is_none() && text.contains("Update…"), "{text}");
+    app.dialog = Some(Dialog::Update);
+    let (text, _) = draw(app, ctx, 2);
+    app.dialog = None;
+    text
+}
+
 /// Like [`draw`], with `events` (pointer, keys) in the first frame.
 fn draw_with(app: &mut TapKvmApp, ctx: &egui::Context, frames: usize, mut events: Vec<egui::Event>) -> (String, String) {
     let (mut text, mut cmds) = (String::new(), String::new());
@@ -205,11 +216,12 @@ fn the_server_list_has_a_menu_bar_a_status_bar_and_every_server() {
     ] {
         assert!(t.contains(words), "{words:?} missing:\n{t}");
     }
-    // An error is shown with a way to dismiss it, and an empty list explains itself.
+    // An error is a dialog with its reason, and an empty list explains itself.
     a.error = Some("cannot reach server: timed out".into());
     a.cfg.servers.clear();
     let (t, _) = draw(&mut a, &ctx, 2);
-    assert!(t.contains("cannot reach server: timed out") && t.contains("None yet."), "{t}");
+    assert!(t.contains("Cannot reach the box") && t.contains("Timed out") && t.contains("None yet."), "{t}");
+    a.dialog = None;
     a.cfg.app.show_status_bar = false;
     assert!(!draw(&mut a, &ctx, 2).0.contains("saved server(s)"));
 }
@@ -934,13 +946,13 @@ fn a_box_offer_never_replaces_the_signed_release() {
     a.poll_results();
     assert_eq!(a.install_wanted, Some(false));
     assert!(matches!(&a.update_offer, Some(super::UpdateOffer::Github(_))), "not the program of the box");
-    // Installed, waiting for Restart now: the notice stays with its button.
+    // Installed, waiting for Restart now: the bar keeps its button, which opens the notice.
     let (mut a, _rx) = playing(true);
     a.install_kind = Some(InstallKind::InPlace);
     a.results_tx.send(super::AsyncResult::Installed(Ok(Outcome::Restart { version: "1.9.0".into() }))).unwrap();
     a.results_tx.send(box_offer("99.0.0")).unwrap();
     a.poll_results();
-    let (text, _) = draw(&mut a, &ctx, 2);
+    let text = notice_from_the_bar(&mut a, &ctx);
     assert!(text.contains("Version 1.9.0 is installed") && text.contains("Restart now") && !text.contains("99.0.0"), "{text}");
 }
 
@@ -1014,7 +1026,7 @@ fn a_background_install_waits_for_restart_now_while_a_stream_is_open() {
     a.install_kind = Some(crate::auto_update::InstallKind::InPlace);
     a.results_tx.send(super::AsyncResult::Installed(Ok(Outcome::Restart { version: "99.0.0".into() }))).unwrap();
     a.poll_results();
-    let (text, _) = draw(&mut a, &ctx, 2);
+    let text = notice_from_the_bar(&mut a, &ctx);
     assert!(!a.relaunched, "the stream stays open");
     assert!(a.current.is_some());
     assert!(text.contains("Version 99.0.0 is installed. It runs from the next start.") && text.contains("Restart now"), "{text}");
@@ -1048,6 +1060,68 @@ fn a_background_install_restarts_an_idle_window() {
     assert!(text.contains("Restart now") && text.contains("99.0.0"), "{text}");
 }
 
+/// A page proxy of this program, for a box that nobody asks.
+pub(super) fn some_page(a: &TapKvmApp) -> tapkvm_reach::page::PageProxy {
+    let (pinned, _) = crate::tls::client_config(Some(&"ab".repeat(32)));
+    let way = tapkvm_reach::route::Way::Private;
+    a.rt.block_on(tapkvm_reach::page::PageProxy::start("192.0.2.50:443", pinned, "s".into(), way)).unwrap()
+}
+
+/// The browser uses the admin page through this program: a restart by itself would cut it.
+#[test]
+fn an_admin_page_in_use_or_asked_for_stops_a_restart_by_itself() {
+    let mut a = app();
+    assert!(a.idle());
+    a.page_opening = true;
+    assert!(!a.idle(), "the page is asked for");
+    a.page_opening = false;
+    a.admin_page = Some(some_page(&a));
+    assert!(!a.idle(), "the page is open");
+}
+
+/// A very low window has less room than the hint wants: no crash, and the picture keeps
+/// half of the room.
+#[test]
+fn a_long_hint_in_a_very_low_window_is_cut() {
+    for high in [40.0, 90.0, 110.0, 130.0, 200.0] {
+        let (mut a, _rx) = playing(true);
+        {
+            let mut s = a.shared.lock().unwrap();
+            s.input = Some(tapkvm_proto::InputState::Locked);
+            s.hint = Some("The source sends a black picture. ".repeat(40));
+        }
+        let ctx = egui::Context::default();
+        for _ in 0..3 {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(500.0, high))),
+                focused: true,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| a.draw(ui));
+            out.textures_delta.clear();
+        }
+    }
+}
+
+/// The update is told once: by the dialog, not by the short message too.
+#[test]
+fn an_update_in_the_list_is_told_once() {
+    let mut a = app();
+    a.cfg.app.install_updates = false;
+    a.results_tx.send(super::AsyncResult::Github(Ok(Some(github_offer("99.0.0"))))).unwrap();
+    a.poll_results();
+    draw(&mut a, &egui::Context::default(), 2);
+    assert!(matches!(a.dialog, Some(super::dialogs::Dialog::Update)));
+    assert!(a.toast.is_none(), "{:?}", a.toast);
+}
+
+#[test]
+fn a_settings_file_error_on_the_sign_in_page_has_its_own_title() {
+    let w = |e, s| super::dialogs::error_words(e, s).0;
+    assert_eq!(w("could not save: No space left on device", true), "Settings file");
+    assert_eq!(w("wrong password", true), "Could not sign in");
+}
+
 /// D170: a package or a Mac disk image is downloaded by itself; the notice
 /// says so, and Last step (or Help → Install update) shows the one step left.
 #[test]
@@ -1064,7 +1138,7 @@ fn a_package_downloaded_by_itself_shows_the_last_step() {
         .unwrap();
     a.poll_results();
     assert!(a.dialog.is_none(), "no dialog in the background");
-    let (text, _) = draw(&mut a, &ctx, 2);
+    let text = notice_from_the_bar(&mut a, &ctx);
     assert!(text.contains("Version 99.0.0 is downloaded") && text.contains("Last step"), "{text}");
     a.perform_now(Action::InstallUpdate, &ctx);
     match &a.dialog {

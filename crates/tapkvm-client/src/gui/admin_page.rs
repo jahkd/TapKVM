@@ -1,10 +1,10 @@
-//! The box's admin page from this window (D185): Help → Open the box's admin page,
-//! and the switch for the admin page over the internet. The browser gets a one-time
+//! The box's admin page from this window (D185): in the ⋯ menu of a saved box, and in File for
+//! the box that plays; and the switch for the admin page over the internet. The browser gets a one-time
 //! link to a proxy in this program ([`tapkvm_reach::page`]), at home and away.
 
 use super::dialogs::Dialog;
 use super::{AsyncResult, TapKvmApp};
-use crate::{net, tls};
+use crate::{config::ServerEntry, net, tls};
 use eframe::egui;
 use tapkvm_reach::page::{Confirm, PageApi, PageError, PageProxy, PageStatus};
 
@@ -25,10 +25,23 @@ pub(super) enum PageAnswer {
 }
 
 impl TapKvmApp {
+    /// Open the admin page, or its switch (`remote`), of a box of the list, or of the one that plays.
+    pub(super) fn admin_page_of(&mut self, server: Option<ServerEntry>, remote: bool, ctx: &egui::Context) {
+        self.page_box = server;
+        if remote {
+            self.dialog = Some(Dialog::PageRemote { status: None });
+            self.admin_page_ask(PageAsk::Status, None, ctx);
+        } else {
+            self.notify("Opening the admin page…".into());
+            self.admin_page_ask(PageAsk::Open, None, ctx);
+        }
+    }
+
     /// Ask the box; the answer comes to [`Self::admin_page_answer`]. `confirm`: what the
     /// person typed in the confirmation, none the first time.
     pub(super) fn admin_page_ask(&mut self, ask: PageAsk, confirm: Option<Confirm>, ctx: &egui::Context) {
-        let Some(server) = self.current.clone() else { return };
+        let Some(server) = self.page_box.clone().or_else(|| self.current.clone()) else { return };
+        self.page_opening |= ask == PageAsk::Open;
         let (tx, ctx) = (self.results_tx.clone(), ctx.clone());
         self.rt.spawn(async move {
             // Registers the box with its tunnel, and finds the way.
@@ -47,8 +60,9 @@ impl TapKvmApp {
     }
 
     pub(super) fn admin_page_answer(&mut self, host: String, ask: PageAsk, typed: bool, r: Result<PageAnswer, PageError>) {
+        self.page_opening &= ask != PageAsk::Open;
         // Another box, or none, since the question. A new address (D192) is the same box.
-        if self.current.as_ref().is_none_or(|c| c.host_port() != host && !c.was.contains(&host)) {
+        if self.page_box.as_ref().or(self.current.as_ref()).is_none_or(|c| c.host_port() != host && !c.was.contains(&host)) {
             return;
         }
         // The person closed the window that waits for this answer.
@@ -61,7 +75,9 @@ impl TapKvmApp {
         match r {
             Ok(PageAnswer::Status(s)) if !dropped => self.dialog = Some(Dialog::PageRemote { status: Some(Ok(s)) }),
             Ok(PageAnswer::Opened(p)) if !dropped => {
-                self.dialog = None;
+                if waits {
+                    self.dialog = None;
+                }
                 self.open_link = Some(p.link().to_string());
                 // The page works while this is kept: until the next one, or this program ends.
                 self.admin_page = Some(p);
@@ -75,6 +91,12 @@ impl TapKvmApp {
             }
             Ok(_) => {}
             Err(_) if dropped => {}
+            // The person has another dialog open: its text is not lost for this question.
+            Err(PageError::Confirm { .. } | PageError::Wrong { .. }) if self.dialog.is_some() && !waits => {
+                self.notify(
+                    "The box wants a check before it opens the admin page. Close this window and choose the admin page again.".into(),
+                );
+            }
             Err(PageError::Confirm { totp }) => {
                 self.dialog = Some(Dialog::PageConfirm { ask, totp, text: String::new(), error: None, busy: false });
             }
@@ -82,7 +104,7 @@ impl TapKvmApp {
                 self.dialog = Some(Dialog::PageConfirm { ask, totp, text: String::new(), error: Some(why), busy: false });
             }
             // An older box: its page at its own address, as before 1.3.0.
-            Err(PageError::TooOld) if ask == PageAsk::Open && !self.shared.lock().unwrap().conn.tunnel => {
+            Err(PageError::TooOld) if ask == PageAsk::Open && !self.away(&host) => {
                 self.open_link = Some(format!("https://{host}/"));
             }
             Err(e) => {
@@ -96,6 +118,21 @@ impl TapKvmApp {
                     _ => self.notify(why),
                 }
             }
+        }
+    }
+}
+
+impl TapKvmApp {
+    /// The name of the box that the question is for.
+    pub(super) fn page_box_name(&self) -> String {
+        self.page_box.as_ref().or(self.current.as_ref()).map(|b| b.name.clone()).unwrap_or_default()
+    }
+
+    /// The box of the question answers only through its tunnel now.
+    fn away(&self, host: &str) -> bool {
+        match &self.page_box {
+            Some(_) => tapkvm_reach::route::current(host) == Some(tapkvm_reach::route::Way::Tunnel),
+            None => self.shared.lock().unwrap().conn.tunnel,
         }
     }
 }

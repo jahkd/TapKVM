@@ -489,7 +489,7 @@ fn joined(s: &mut Shared, connection: String) {
 /// or holds the pointer while reconnecting. The last picture stays.
 fn lost(s: &mut Shared, reason: String, retry_in: Duration) {
     s.connected = false;
-    s.connection = format!("connection lost ({reason}); retrying in {} s", retry_in.as_secs());
+    s.connection = format!("connection lost ({}); retrying in {} s", net::plain_reason(&reason), retry_in.as_secs());
     s.shown = None;
     s.kvm = None;
     s.tune = None;
@@ -723,6 +723,10 @@ pub struct TapKvmApp {
     shared: Arc<Mutex<Shared>>,
     /// The admin page that is open in the browser, served from here (D185).
     admin_page: Option<tapkvm_reach::page::PageProxy>,
+    /// The box of the list whose admin page was asked for; none: the one that plays.
+    page_box: Option<ServerEntry>,
+    /// A box was asked for its admin page and did not answer yet.
+    page_opening: bool,
     /// A link for the browser, opened in the next frame.
     open_link: Option<String>,
     results_tx: smpsc::Sender<AsyncResult>,
@@ -752,6 +756,8 @@ pub struct TapKvmApp {
     /// The update checks of this run (D170).
     schedule: crate::auto_update::Schedule,
     update_notice: Option<String>,
+    /// The notice that was a dialog already.
+    notice_shown: Option<String>,
     update_offer: Option<UpdateOffer>,
     installing: bool,
     /// The install in progress was asked for (Check or Install update), not automatic.
@@ -839,6 +845,8 @@ impl TapKvmApp {
             screen: Screen::Servers,
             shared: Arc::new(Mutex::new(Shared::default())),
             admin_page: None,
+            page_box: None,
+            page_opening: false,
             open_link: None,
             results_tx,
             results_rx,
@@ -862,6 +870,7 @@ impl TapKvmApp {
             toast: None,
             schedule: crate::auto_update::Schedule::without_start(Instant::now()),
             update_notice: None,
+            notice_shown: None,
             update_offer: None,
             installing: false,
             install_asked: false,
@@ -1012,6 +1021,8 @@ impl TapKvmApp {
 
     fn start_player(&mut self, server: ServerEntry, ctx: &egui::Context) {
         self.stop_player();
+        // An answer about the admin page of a box in the list comes too late now.
+        self.page_box = None;
         *self.shared.lock().unwrap() = Shared::default();
         let (tx, rx) = mpsc::unbounded_channel::<StreamEvent>();
         let (out_tx, out_rx) = mpsc::unbounded_channel();
@@ -1531,15 +1542,18 @@ impl TapKvmApp {
     }
 
     /// The window does nothing the user could lose: no stream, no dialog, no
-    /// message, no sign-in, nothing typed.
+    /// message, no sign-in, nothing typed, no admin page that the browser uses.
     fn idle(&self) -> bool {
         matches!(self.screen, Screen::Servers)
             && self.current.is_none()
-            && self.dialog.is_none()
+            // The dialog about an update holds nothing that a restart could lose.
+            && self.dialog.as_ref().is_none_or(|d| matches!(d, dialogs::Dialog::Update))
             // A message not read yet (the settings file could not be read).
             && self.error.is_none()
             && !self.busy
             && self.pending_connect.is_none()
+            && self.admin_page.is_none()
+            && !self.page_opening
             && self.address.is_empty()
             && self.password.is_empty()
     }
@@ -1740,22 +1754,17 @@ impl TapKvmApp {
         }
         self.release_pointer(&ctx);
         self.shortcuts_input(&ctx, false);
+        self.messages_as_dialogs();
         let v = self.view();
-        egui::Panel::top("menu").show(ui, |ui| self.menu_bar(ui, &ctx, &v));
+        egui::Panel::top("menu").show(ui, |ui| {
+            look::bar(ui);
+            self.menu_bar(ui, &ctx, &v);
+        });
         if self.cfg.app.show_status_bar {
             egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui, &v));
         }
         egui::CentralPanel::default().show(ui, |ui| {
             ui.add_space(4.0);
-            if let Some(e) = self.error.clone() {
-                ui.horizontal(|ui| {
-                    ui.colored_label(ui.visuals().error_fg_color, e);
-                    if ui.small_button("×").on_hover_text("Dismiss").clicked() {
-                        self.error = None;
-                    }
-                });
-                ui.add_space(4.0);
-            }
             match std::mem::replace(&mut self.screen, Screen::Servers) {
                 Screen::Servers => self.servers_ui(ui, &ctx),
                 Screen::Player => {}
@@ -1780,8 +1789,39 @@ impl TapKvmApp {
                     });
                 }
             }
+            if self.dialog.is_none() {
+                self.toast_ui(ui.painter(), ui.max_rect());
+            }
         });
         self.dialogs_ui(&ctx);
+    }
+
+    /// Away from the picture, an error or an update to tell about is a dialog, one at a time.
+    /// An update is told once, and never while the person types or waits for something.
+    fn messages_as_dialogs(&mut self) {
+        if self.dialog.is_some() {
+            return;
+        }
+        if let Some(e) = self.error.take() {
+            let (title, text) = dialogs::error_words(&e, matches!(self.screen, Screen::Login { .. }));
+            self.dialog = Some(dialogs::Dialog::Message { title: title.into(), text });
+        } else if self.update_notice.is_some() && self.update_notice != self.notice_shown && self.idle() {
+            self.notice_shown = self.update_notice.clone();
+            self.dialog = Some(dialogs::Dialog::Update);
+            // The dialog says it: not the short message too.
+            self.toast.take_if(|(t, _)| Some(&*t) == self.update_notice.as_ref());
+        }
+    }
+
+    /// The short message at the bottom left, for a few seconds.
+    fn toast_ui(&mut self, p: &egui::Painter, room: egui::Rect) {
+        if self.toast.as_ref().is_some_and(|(_, until)| Instant::now() >= *until) {
+            self.toast = None;
+        }
+        if let Some((t, until)) = &self.toast {
+            boxed_text(p, room, egui::Align2::LEFT_BOTTOM, t.clone(), egui::FontId::proportional(15.0));
+            p.ctx().request_repaint_after(until.saturating_duration_since(Instant::now()));
+        }
     }
 
     /// Give the pointer back to the desktop (relative mouse capture ended).
@@ -1960,9 +2000,6 @@ impl TapKvmApp {
         if self.audio_prefs_dirty.is_some_and(|t| t.elapsed() > Duration::from_secs(1)) && !ctx.input(|i| i.pointer.any_down()) {
             self.save_audio_prefs();
         }
-        if self.toast.as_ref().is_some_and(|(_, until)| Instant::now() >= *until) {
-            self.toast = None;
-        }
         // Upload the newest decoded frame (the last one stays on screen otherwise).
         {
             let s = self.shared.lock().unwrap();
@@ -2021,17 +2058,17 @@ impl TapKvmApp {
         // the View menu), with Exit full screen and Quit (D142: a bar that hid
         // itself left people without a way out).
         egui::Panel::top("menu").show(ui, |ui| {
+            look::bar(ui);
             self.menu_bar(ui, ctx, &v);
             if self.cfg.app.show_toolbar || self.fullscreen {
-                ui.separator();
+                ui.add(egui::Separator::default().spacing(1.0));
                 self.toolbar(ui, ctx, &v);
-                ui.add_space(2.0);
             }
             if self.fullscreen {
-                ui.separator();
+                ui.add(egui::Separator::default().spacing(1.0));
                 self.status_bar(ui, &v);
-                ui.add_space(2.0);
             }
+            ui.add_space(1.0);
         });
         if !self.fullscreen && self.cfg.app.show_status_bar {
             egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui, &v));
@@ -2123,7 +2160,7 @@ impl TapKvmApp {
             if let Some(m) = msg {
                 let p = ui.painter();
                 p.rect_filled(avail, 0.0, egui::Color32::from_black_alpha(110));
-                p.text(avail.center(), egui::Align2::CENTER_CENTER, m, egui::FontId::proportional(22.0), egui::Color32::WHITE);
+                centred_text(p, avail, m, 22.0);
             }
             // D95: the input is locked but the server says the picture is flat
             // (all black): say so over the picture, like the admin page.
@@ -2132,9 +2169,14 @@ impl TapKvmApp {
                 && let Some(h) = hint.as_deref()
             {
                 let p = ui.painter();
-                let band = egui::Rect::from_min_size(avail.left_bottom() - egui::vec2(0.0, 64.0), egui::vec2(avail.width(), 64.0));
+                // As high as its text needs, up to half of the picture.
+                let text = wrapped(p, h.to_string(), egui::FontId::proportional(15.0), text_room(avail), egui::Align::Center);
+                let high = (text.size().y + 24.0).max(48.0).min((avail.height() / 2.0).max(0.0));
+                let band = egui::Rect::from_min_max(egui::pos2(avail.left(), avail.bottom() - high), avail.max);
                 p.rect_filled(band, 0.0, egui::Color32::from_black_alpha(170));
-                p.text(band.center(), egui::Align2::CENTER_CENTER, h, egui::FontId::proportional(15.0), egui::Color32::WHITE);
+                // A text that is still too long loses its end, not its start.
+                let top = (band.center().y - text.size().y / 2.0).max(band.top());
+                p.with_clip_rect(band).galley(egui::pos2(band.center().x, top), text, egui::Color32::WHITE);
             }
             // With the status bar hidden, say over the picture what it would. Not in
             // full screen: the status line is at the top there (D142).
@@ -2157,23 +2199,9 @@ impl TapKvmApp {
                 }
             }
             if let Some(t) = stats_text {
-                boxed_text(
-                    ui.painter(),
-                    avail.right_top() + egui::vec2(-12.0, 12.0),
-                    egui::Align2::RIGHT_TOP,
-                    t,
-                    egui::FontId::monospace(13.0),
-                );
+                boxed_text(ui.painter(), avail, egui::Align2::RIGHT_TOP, t, egui::FontId::monospace(13.0));
             }
-            if let Some((t, _)) = &self.toast {
-                boxed_text(
-                    ui.painter(),
-                    avail.left_bottom() + egui::vec2(12.0, -12.0),
-                    egui::Align2::LEFT_BOTTOM,
-                    t.clone(),
-                    egui::FontId::proportional(15.0),
-                );
-            }
+            self.toast_ui(ui.painter(), avail);
             if fatal.is_some() && resp.clicked() {
                 self.release_pointer(ctx);
                 self.set_fullscreen(false, ctx);
@@ -2263,11 +2291,43 @@ fn default_snapshot_dir() -> PathBuf {
         .unwrap_or_else(|| ".".into())
 }
 
+/// The most room for a text over the picture: not the whole width of a wide window.
+fn text_room(room: egui::Rect) -> egui::Vec2 {
+    egui::vec2((room.width() - 48.0).clamp(40.0, 760.0), (room.height() - 48.0).max(20.0))
+}
+
+/// `text` in at most `room`: it wraps, also inside a long word. A text that is too high gets
+/// smaller, and at the smallest size its end is left out.
+fn wrapped(p: &egui::Painter, text: String, font: egui::FontId, room: egui::Vec2, align: egui::Align) -> std::sync::Arc<egui::Galley> {
+    const SMALLEST: f32 = 12.0;
+    let mut size = font.size;
+    loop {
+        let font = egui::FontId::new(size, font.family.clone());
+        let row = p.fonts_mut(|f| f.row_height(&font));
+        let mut job = egui::text::LayoutJob::simple(text.clone(), font, egui::Color32::WHITE, room.x);
+        job.halign = align;
+        if size <= SMALLEST {
+            job.wrap.max_rows = ((room.y / row) as usize).max(1);
+        }
+        let galley = p.layout_job(job);
+        if galley.size().y <= room.y || size <= SMALLEST {
+            return galley;
+        }
+        size = (size * 0.8).max(SMALLEST);
+    }
+}
+
+/// A message in the middle of `room`, across and down.
+fn centred_text(p: &egui::Painter, room: egui::Rect, text: String, size: f32) {
+    let galley = wrapped(p, text, egui::FontId::proportional(size), text_room(room), egui::Align::Center);
+    p.galley(egui::pos2(room.center().x, room.center().y - galley.size().y / 2.0), galley, egui::Color32::WHITE);
+}
+
 /// Text on a translucent dark box, anchored at `pos`.
-fn boxed_text(p: &egui::Painter, pos: egui::Pos2, anchor: egui::Align2, text: String, font: egui::FontId) {
-    let galley = p.layout_no_wrap(text, font, egui::Color32::WHITE);
+fn boxed_text(p: &egui::Painter, room: egui::Rect, anchor: egui::Align2, text: String, font: egui::FontId) {
+    let galley = wrapped(p, text, font, text_room(room), egui::Align::Min);
     let pad = egui::vec2(8.0, 6.0);
-    let rect = anchor.anchor_size(pos, galley.size() + pad * 2.0);
+    let rect = anchor.align_size_within_rect(galley.size() + pad * 2.0, room.shrink(12.0));
     p.rect_filled(rect, 4.0, egui::Color32::from_black_alpha(170));
     p.galley(rect.min + pad, galley, egui::Color32::WHITE);
 }

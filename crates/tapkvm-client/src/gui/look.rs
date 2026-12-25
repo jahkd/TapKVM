@@ -72,6 +72,15 @@ pub(super) fn style(s: &mut egui::Style, dark: bool) {
     .into();
 }
 
+/// A bar at the top or bottom of the window: lower rows than in a page, so that the picture
+/// gets the room.
+pub(super) fn bar(ui: &mut egui::Ui) {
+    let sp = ui.spacing_mut();
+    sp.interact_size.y = 24.0;
+    sp.button_padding = Vec2::new(8.0, 2.0);
+    sp.item_spacing.y = 3.0;
+}
+
 /// The one main action of a screen or a dialog. It shows the pointer, the press and the keyboard
 /// focus as the other buttons do (egui draws a button with the focus as `active`).
 pub(super) fn primary(text: impl Into<String>) -> impl egui::Widget {

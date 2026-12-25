@@ -314,14 +314,8 @@ impl TapKvmApp {
             Action::ConnectionDetails => self.dialog = Some(Dialog::ConnectionDetails),
             Action::Shortcuts => self.dialog = Some(Dialog::Shortcuts),
             Action::About => self.dialog = Some(Dialog::About),
-            Action::AdminPage => {
-                self.notify("Opening the admin page…".into());
-                self.admin_page_ask(super::admin_page::PageAsk::Open, None, ctx);
-            }
-            Action::AdminPageRemote => {
-                self.dialog = Some(Dialog::PageRemote { status: None });
-                self.admin_page_ask(super::admin_page::PageAsk::Status, None, ctx);
-            }
+            Action::AdminPage => self.admin_page_of(None, false, ctx),
+            Action::AdminPageRemote => self.admin_page_of(None, true, ctx),
             Action::CheckUpdate => self.start_check(crate::auto_update::Trigger::Asked, ctx),
             Action::InstallUpdate => self.install_update(ctx),
         }
@@ -399,6 +393,12 @@ impl TapKvmApp {
                 }
                 if item(ui, v.on_player, "Connection details…", &Action::ConnectionDetails) {
                     act = Some(Action::ConnectionDetails);
+                }
+                if item(ui, v.on_player, "Open the admin page of the box", &Action::AdminPage) {
+                    act = Some(Action::AdminPage);
+                }
+                if item(ui, v.on_player, "Admin page over the internet…", &Action::AdminPageRemote) {
+                    act = Some(Action::AdminPageRemote);
                 }
                 ui.separator();
                 if item(ui, v.on_player, "Save snapshot", &Action::Snapshot) {
@@ -597,12 +597,6 @@ impl TapKvmApp {
                 if item(ui, true, "Keyboard shortcuts", &Action::Shortcuts) {
                     act = Some(Action::Shortcuts);
                 }
-                if item(ui, v.on_player, "Open the box's admin page", &Action::AdminPage) {
-                    act = Some(Action::AdminPage);
-                }
-                if item(ui, v.on_player, "Admin page over the internet…", &Action::AdminPageRemote) {
-                    act = Some(Action::AdminPageRemote);
-                }
                 let can_check = v.connected || crate::github_update::repo_for(&self.cfg.app).is_some();
                 if item(ui, can_check && !self.installing, "Check for a newer version", &Action::CheckUpdate) {
                     act = Some(Action::CheckUpdate);
@@ -633,8 +627,6 @@ impl TapKvmApp {
         } else {
             format!("Disconnect and go back to the list ({})", keys(&Action::Disconnect))
         };
-        // Many buttons in one row: a little narrower than in the rest of the window.
-        ui.spacing_mut().button_padding.x = 8.0;
         ui.horizontal(|ui| {
             if ui.button("⏴ Servers").on_hover_text(servers_tip).clicked() {
                 act = Some(Action::Disconnect);
@@ -727,8 +719,11 @@ impl TapKvmApp {
                         act = Some(Action::Mute);
                     }
                 }
-                if let Some(a) = self.update_notice_ui(ui) {
-                    act = Some(a);
+                // Short: a long notice would push the other buttons away. The dialog says it.
+                if let Some(n) = self.update_notice.clone()
+                    && ui.button(egui::RichText::new("Update…").color(ui.visuals().hyperlink_color)).on_hover_text(n).clicked()
+                {
+                    self.dialog = Some(Dialog::Update);
                 }
             });
         });
@@ -738,44 +733,13 @@ impl TapKvmApp {
     }
 
     pub(super) fn status_bar(&mut self, ui: &mut egui::Ui, v: &View) {
+        look::bar(ui);
+        ui.spacing_mut().interact_size.y = 18.0;
         ui.style_mut().override_text_style = Some(egui::TextStyle::Small);
+        // The right end first: the rest gets the room that is left, and the last text is cut.
         ui.horizontal(|ui| {
-            let (dot, words) = if !v.on_player {
-                (egui::Color32::GRAY, format!("{} saved server(s)", self.cfg.servers.len()))
-            } else if v.connected {
-                (egui::Color32::from_rgb(60, 180, 90), v.connection.clone())
-            } else {
-                (egui::Color32::from_rgb(230, 170, 40), if v.connection.is_empty() { "connecting…".into() } else { v.connection.clone() })
-            };
-            ui.colored_label(dot, "●");
-            ui.label(words);
-            if let Some(t) = self.recording_since {
-                let s = t.elapsed().as_secs();
-                ui.separator();
-                ui.colored_label(egui::Color32::from_rgb(220, 60, 60), format!("● Recording {}:{:02}", s / 60, s % 60));
-            }
-            if v.on_player {
-                ui.separator();
-                let enc = super::encryption_words(v.encrypted);
-                let r = ui.label(if v.encrypted == Some(false) {
-                    egui::RichText::new(format!("🔓 {enc}")).color(egui::Color32::from_rgb(230, 170, 40))
-                } else {
-                    egui::RichText::new(format!("🔒 {enc}"))
-                });
-                r.on_hover_text("File → Connection details shows the certificate");
-                if let Some(vc) = &v.video {
-                    ui.separator();
-                    ui.label(format!("{}×{} @ {} · {:.0} fps · {:.1} Mbit/s", vc.width, vc.height, vc.fps, v.fps, v.mbps));
-                }
-                if v.kvm.available || v.kvm.you || v.kvm.controller.is_some() {
-                    ui.separator();
-                    ui.label(match (&v.kvm.controller, v.kvm.you) {
-                        (_, true) => format!("In control · {}", super::mouse_words(&v.kvm.mode)),
-                        (Some(c), _) => format!("Controlled by {c}"),
-                        _ => format!("Control free · {}", super::mouse_words(&v.kvm.mode)),
-                    });
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if v.on_player {
                     ui.label(format!("{} viewer{}", v.viewers, if v.viewers == 1 { "" } else { "s" }));
                     ui.separator();
                     ui.label(if matches!(v.audio, Some(AudioState::Unavailable)) {
@@ -787,43 +751,106 @@ impl TapKvmApp {
                     } else {
                         format!("volume {:.0}%", self.audio_ctl.volume() * 100.0)
                     });
+                    ui.separator();
+                }
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.set_clip_rect(ui.clip_rect().intersect(ui.max_rect()));
+                    let (dot, words) = if !v.on_player {
+                        (egui::Color32::GRAY, format!("{} saved server(s)", self.cfg.servers.len()))
+                    } else if v.connected {
+                        (egui::Color32::from_rgb(60, 180, 90), v.connection.clone())
+                    } else {
+                        (
+                            egui::Color32::from_rgb(230, 170, 40),
+                            if v.connection.is_empty() { "connecting…".into() } else { v.connection.clone() },
+                        )
+                    };
+                    ui.colored_label(dot, "●");
+                    // A long reason for a lost connection leaves room for the rest; the picture shows all of it.
+                    ui.scope(|ui| {
+                        ui.set_max_width(ui.available_width() * if v.on_player { 0.35 } else { 1.0 });
+                        ui.add(egui::Label::new(&words).truncate()).on_hover_text(&words);
+                    });
+                    if let Some(t) = self.recording_since {
+                        let s = t.elapsed().as_secs();
+                        ui.separator();
+                        ui.colored_label(egui::Color32::from_rgb(220, 60, 60), format!("● Recording {}:{:02}", s / 60, s % 60));
+                    }
+                    if v.on_player {
+                        ui.separator();
+                        let enc = super::encryption_words(v.encrypted);
+                        let r = ui.label(if v.encrypted == Some(false) {
+                            egui::RichText::new(format!("🔓 {enc}")).color(egui::Color32::from_rgb(230, 170, 40))
+                        } else {
+                            egui::RichText::new(format!("🔒 {enc}"))
+                        });
+                        r.on_hover_text("File → Connection details shows the certificate");
+                        if let Some(vc) = &v.video {
+                            ui.separator();
+                            ui.label(format!("{}×{} @ {} · {:.0} fps · {:.1} Mbit/s", vc.width, vc.height, vc.fps, v.fps, v.mbps));
+                        }
+                        if v.kvm.available || v.kvm.you || v.kvm.controller.is_some() {
+                            ui.separator();
+                            let t = match (&v.kvm.controller, v.kvm.you) {
+                                (_, true) => format!("In control · {}", super::mouse_words(&v.kvm.mode)),
+                                (Some(c), _) => format!("Controlled by {c}"),
+                                _ => format!("Control free · {}", super::mouse_words(&v.kvm.mode)),
+                            };
+                            ui.add(egui::Label::new(t).truncate());
+                        }
+                    }
                 });
-            }
+            });
         });
     }
 
-    /// The first screen: saved servers, servers found on the network, add by address.
-    /// The update notice with its action (right to left, as in the toolbar):
-    /// Restart now for a version installed, Last step for a package (D170).
-    pub(super) fn update_notice_ui(&mut self, ui: &mut egui::Ui) -> Option<Action> {
+    /// What the button of an update does now: a version installed starts, a package has a
+    /// last step (D170).
+    pub(super) fn update_button(&self) -> &'static str {
+        match &self.update_ready {
+            Some(crate::update::Outcome::Restart { .. }) => "Restart now",
+            Some(crate::update::Outcome::Package { .. }) => "Last step",
+            _ => "Install",
+        }
+    }
+
+    /// The update as a card at the top of the list, after its dialog was closed with Later.
+    fn update_card(&mut self, ui: &mut egui::Ui) -> Option<Action> {
+        // The dialog says it now.
+        if matches!(self.dialog, Some(Dialog::Update)) {
+            return None;
+        }
         let n = self.update_notice.clone()?;
         let mut act = None;
-        if ui.small_button("×").on_hover_text("Dismiss").clicked() {
-            self.update_notice = None;
-        }
-        let label = match &self.update_ready {
-            Some(crate::update::Outcome::Restart { .. }) => Some("Restart now"),
-            Some(crate::update::Outcome::Package { .. }) => Some("Last step"),
-            _ => None,
-        };
-        if let Some(l) = label
-            && ui.small_button(l).clicked()
-        {
-            act = Some(Action::InstallUpdate);
-        }
-        ui.colored_label(ui.visuals().hyperlink_color, n);
+        look::card(ui, |ui| {
+            // As high as one row of buttons; without this the row takes the whole page.
+            let row = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
+            ui.allocate_ui_with_layout(row, egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button("×").on_hover_text("Dismiss").clicked() {
+                    self.update_notice = None;
+                }
+                if ui.add(look::primary(self.update_button())).clicked() {
+                    act = Some(Action::InstallUpdate);
+                }
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.add(egui::Label::new(super::dialogs::update_words(&n).1).wrap());
+                });
+            });
+        });
         act
     }
 
+    /// The first screen: saved servers, servers found on the network, add by address.
     pub(super) fn servers_ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        if self.update_notice.is_some() {
-            let act = ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| self.update_notice_ui(ui)).inner;
-            if let Some(a) = act {
-                self.perform(a, ctx);
-            }
-        }
         egui::ScrollArea::vertical().show(ui, |ui| look::page(ui, look::PAGE, |ui| {
             ui.add_space(12.0);
+            let told = self.update_notice.is_some();
+            if let Some(a) = self.update_card(ui) {
+                self.perform(a, ctx);
+            }
+            if told {
+                ui.add_space(10.0);
+            }
             look::title(ui, "Your servers");
             let servers = self.cfg.servers.clone();
             if servers.is_empty() {
@@ -858,6 +885,16 @@ impl TapKvmApp {
                                     self.probe(s.address.clone(), ctx);
                                     ui.close();
                                 }
+                                ui.separator();
+                                if ui.button("Open the admin page").on_hover_text("In your browser, through this program").clicked() {
+                                    self.admin_page_of(Some(s.clone()), false, ctx);
+                                    ui.close();
+                                }
+                                if ui.button("Admin page over the internet…").clicked() {
+                                    self.admin_page_of(Some(s.clone()), true, ctx);
+                                    ui.close();
+                                }
+                                ui.separator();
                                 if ui.button("Forget…").clicked() {
                                     self.dialog = Some(Dialog::Confirm {
                                         title: format!("Forget \"{}\"?", s.name),

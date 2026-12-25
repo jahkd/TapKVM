@@ -54,11 +54,12 @@ struct Win {
     close: bool,
     /// What every frame asked for so far.
     log: String,
+    size: egui::Vec2,
 }
 
 impl Win {
     fn new() -> Self {
-        Win { ctx: egui::Context::default(), t: 0.0, close: false, log: String::new() }
+        Win { ctx: egui::Context::default(), t: 0.0, close: false, log: String::new(), size: egui::vec2(1280.0, 760.0) }
     }
 
     /// With the app's own colours in `theme` (as the window gets them).
@@ -71,7 +72,7 @@ impl Win {
     fn frame(&mut self, a: &mut TapKvmApp, events: Vec<egui::Event>) -> Painted {
         self.t += 1.0 / 60.0;
         let mut input = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 760.0))),
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, self.size)),
             focused: true,
             time: Some(self.t),
             events,
@@ -435,9 +436,13 @@ fn the_toolbar_and_status_bar() {
     w.click(&mut a, "🔇");
     assert!(!a.audio_ctl.muted());
     a.update_notice = Some("Update 9.9.9 available".into());
+    // A long text never pushes the buttons of the bar away: one short button opens the dialog.
+    let p = w.frames(&mut a, 2);
+    assert!(!p.has("Update 9.9.9 available"), "{}", p.all());
+    w.click(&mut a, "Update…");
     assert!(w.frames(&mut a, 2).has("Update 9.9.9 available"));
-    w.click(&mut a, "×");
-    assert!(a.update_notice.is_none());
+    a.dialog = None;
+    a.update_notice = None;
     // The box sends no sound: the controls show it and can't be used.
     a.shared.lock().unwrap().audio = Some(AudioState::Disabled);
     w.click(&mut a, "🔇");
@@ -519,8 +524,10 @@ fn the_server_list_buttons() {
     assert!(p.texts.iter().any(|(t, _)| t == "Add…"), "{}", p.all());
     a.busy = false;
     a.error = Some("cannot reach server: refused".into());
-    w.click(&mut a, "×");
-    assert!(a.error.is_none());
+    let p = w.frames(&mut a, 2);
+    assert!(p.has("Cannot reach the box") && p.has("Refused"), "{}", p.all());
+    w.click(&mut a, "OK");
+    assert!(a.error.is_none() && a.dialog.is_none());
     let address = std::mem::replace(&mut a.cfg.servers[0].address, silent);
     w.click_nth(&mut a, "⋯", 0);
     w.click(&mut a, "Sign in again…");
@@ -570,14 +577,15 @@ fn the_certificate_and_sign_in_screens() {
     assert!(a.busy, "signing in");
     w.frames(&mut a, 2); // the spinner
     drop(listener);
-    // The box is gone. The answer adds a line above the buttons: wait for it, so
-    // that "Back" does not move between the frame that finds it and the click.
+    // The box is gone: a dialog says so, and OK goes back to the form.
     let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
-    while a.error.is_none() && std::time::Instant::now() < until {
+    while a.dialog.is_none() && std::time::Instant::now() < until {
         std::thread::sleep(std::time::Duration::from_millis(10));
         w.frames(&mut a, 1);
     }
-    assert!(a.error.is_some() && !a.busy, "the sign-in ended");
+    assert!(matches!(&a.dialog, Some(Dialog::Message { title, .. }) if title == "Could not sign in") && !a.busy, "the sign-in ended");
+    w.click(&mut a, "OK");
+    assert!(matches!(a.screen, Screen::Login { .. }));
     w.click(&mut a, "Back");
     assert!(matches!(a.screen, Screen::Servers));
 }
@@ -676,7 +684,9 @@ fn the_picture_is_double_clicked_hovered_and_left_after_a_fatal_error() {
     w.frames(&mut a, 2);
     w.press(&mut a, mid);
     assert!(matches!(a.screen, Screen::Servers));
-    assert_eq!(a.error.as_deref(), Some("disconnected by server: removed"));
+    // The reason stays in a dialog until it is read.
+    let p = w.frames(&mut a, 2);
+    assert!(p.has("Not connected") && p.has("Disconnected by server: removed"), "{}", p.all());
 }
 
 #[test]
@@ -1340,7 +1350,7 @@ fn the_admin_page_opens_through_this_program_after_the_check() {
         }
     });
     let mut w = Win::new();
-    w.menu(&mut a, "Help", &["Open the box's admin page"]);
+    w.menu(&mut a, "File", &["Open the admin page of the box"]);
     until(&mut w, &mut a, "the question", |_, p| p.has("6-digit code"));
     w.frames(&mut a, 2);
     w.type_text(&mut a, "111111");
@@ -1376,6 +1386,39 @@ fn a_cancelled_check_opens_no_page() {
     assert!(a.dialog.is_none());
 }
 
+/// The list stays usable while a slow box is asked for its admin page.
+#[test]
+fn a_late_answer_about_the_admin_page_disturbs_nothing() {
+    use admin_page::PageAsk;
+    use tapkvm_reach::page::PageError;
+    let ask = || Err(PageError::Confirm { totp: true });
+    // Another box plays by now: its keyboard stays with it.
+    let (mut a, _rx) = playing(true);
+    let playing_now = a.current.clone().unwrap();
+    let mut asked = playing_now.clone();
+    asked.address = "192.0.2.50:443".into();
+    a.page_box = Some(asked.clone());
+    a.start_player(playing_now, &egui::Context::default());
+    a.admin_page_answer(asked.host_port(), PageAsk::Open, false, ask());
+    assert!(a.dialog.is_none(), "a question about another box");
+    // In the list, a dialog that is open stays, and a short message tells what to do.
+    let mut a = listing();
+    a.page_box = Some(asked.clone());
+    let open = || dialogs::Dialog::Message { title: "Cannot reach the box".into(), text: "why".into() };
+    a.dialog = Some(open());
+    a.admin_page_answer(asked.host_port(), PageAsk::Open, false, ask());
+    assert!(matches!(a.dialog, Some(dialogs::Dialog::Message { .. })));
+    assert!(a.toast.as_ref().is_some_and(|(t, _)| t.contains("again")), "{:?}", a.toast);
+    let page = ui_tests::some_page(&a);
+    a.admin_page_answer(asked.host_port(), PageAsk::Open, false, Ok(admin_page::PageAnswer::Opened(page)));
+    assert!(matches!(a.dialog, Some(dialogs::Dialog::Message { .. })) && a.admin_page.is_some());
+    // The question names its box.
+    a.dialog = None;
+    a.admin_page_answer(asked.host_port(), PageAsk::Open, false, ask());
+    let name = asked.name.clone();
+    assert!(!name.is_empty() && Win::new().frames(&mut a, 2).has(&name));
+}
+
 /// D185: the switch shows what the box says, and an administrator changes it.
 #[test]
 fn the_switch_for_the_admin_page_over_the_internet() {
@@ -1391,7 +1434,7 @@ fn the_switch_for_the_admin_page_over_the_internet() {
         }
     });
     let mut w = Win::new();
-    w.menu(&mut a, "Help", &["Admin page over the internet…"]);
+    w.menu(&mut a, "File", &["Admin page over the internet…"]);
     until(&mut w, &mut a, "the state", |_, p| p.has("Turn on"));
     w.click(&mut a, "Turn on");
     until(&mut w, &mut a, "the question", |_, p| p.has("Enter your TapKVM password."));
@@ -1419,7 +1462,7 @@ fn the_switch_has_a_button_only_for_an_administrator() {
 fn an_older_boxs_admin_page_opens_at_its_address() {
     let (mut a, s) = at_a_box(|_| crate::fake_server::Reply::json(404, serde_json::json!({})));
     let mut w = Win::new();
-    w.menu(&mut a, "Help", &["Open the box's admin page"]);
+    w.menu(&mut a, "File", &["Open the admin page of the box"]);
     let want = format!("https://{}/", s.addr);
     let end = Instant::now() + Duration::from_secs(10);
     while !w.log.contains(&want) {
@@ -1429,7 +1472,7 @@ fn an_older_boxs_admin_page_opens_at_its_address() {
     }
     // Through the tunnel that address does not answer: said instead.
     a.shared.lock().unwrap().conn.tunnel = true;
-    w.menu(&mut a, "Help", &["Open the box's admin page"]);
+    w.menu(&mut a, "File", &["Open the admin page of the box"]);
     until(&mut w, &mut a, "the reason", |a, _| a.toast.as_ref().is_some_and(|(t, _)| t.contains("too old")));
 }
 
@@ -1488,4 +1531,165 @@ fn enter_signs_in() {
         assert!(a.busy, "Enter in {label} signs in");
         assert!(matches!(a.screen, Screen::Login { .. }));
     }
+}
+
+/// The reasons a connection ends with, as the system and the libraries word them.
+const LONG: &str = "connection lost (IO error: peer closed connection without sending TLS close_notify: https://docs.rs/rustls/latest/rustls/manual/_03_howto/index.html#unexpected-eof: error sending request for url (https://a-very-long-name-of-a-box-in-the-basement.example.com:8443/api/stream)); retrying in 30 s";
+
+/// Each message over the picture stays in the window, wrapped and in the middle, at every size.
+#[test]
+fn a_long_message_over_the_picture_wraps_in_the_middle() {
+    let token = format!("connection lost ({}); retrying in 8 s", "x".repeat(600));
+    for size in [egui::vec2(480.0, 320.0), egui::vec2(900.0, 500.0), egui::vec2(1280.0, 760.0), egui::vec2(3840.0, 2160.0)] {
+        for (text, start) in
+            [(LONG, "connection lost"), (token.as_str(), "connection lost"), ("reconnecting (attempt 12)…", "reconnecting")]
+        {
+            let (mut a, _rx) = playing(true);
+            let mut w = Win::new();
+            w.size = size;
+            // The bars say it too: only the picture here.
+            (a.cfg.app.show_status_bar, a.cfg.app.show_toolbar) = (false, false);
+            {
+                let mut s = a.shared.lock().unwrap();
+                (s.connected, s.connection) = (false, text.into());
+            }
+            let p = w.frames(&mut a, 2);
+            let r = p.texts.iter().find(|(t, _)| t.starts_with(start)).map(|(_, r)| *r).expect("the message");
+            let window = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+            assert!(window.contains_rect(r), "{size:?}: {r:?} leaves the window: {}", &text[..30]);
+            assert!((r.center().x - size.x / 2.0).abs() < 2.0, "{size:?}: not in the middle: {r:?}");
+            let picture = egui::Rect::from_min_max(egui::pos2(0.0, r.top().min(80.0)), size.to_pos2());
+            assert!((r.center().y - (picture.center().y)).abs() < 45.0, "{size:?}: not in the middle: {r:?}");
+        }
+    }
+}
+
+/// The other texts over the picture (a hint of the box, a short message) stay in the window too.
+#[test]
+fn hints_and_short_messages_stay_in_the_window() {
+    let (mut a, _rx) = playing(true);
+    let mut w = Win::new();
+    w.size = egui::vec2(480.0, 320.0);
+    let long = "The source sends a black picture. ".repeat(8);
+    a.shared.lock().unwrap().hint = Some(long.clone());
+    a.notify(format!("Toast {long}"));
+    let p = w.frames(&mut a, 2);
+    for start in ["The source sends", "Toast "] {
+        let r = p.texts.iter().find(|(t, _)| t.starts_with(start)).map(|(_, r)| *r).expect(start);
+        assert!(egui::Rect::from_min_size(egui::Pos2::ZERO, w.size).contains_rect(r), "{start}: {r:?}");
+    }
+}
+
+/// A long reason in the status bar leaves the rest of the bar in view.
+#[test]
+fn a_long_reason_does_not_push_the_status_bar_away() {
+    let (mut a, _rx) = playing(true);
+    {
+        let mut s = a.shared.lock().unwrap();
+        (s.connected, s.connection) = (false, LONG.into());
+    }
+    for wide in [900.0, 1180.0, 1280.0, 1920.0] {
+        let mut w = Win::new();
+        w.size.x = wide;
+        let p = w.frames(&mut a, 2);
+        let r = p.texts.iter().filter(|(t, _)| t.contains("viewers")).map(|(_, r)| *r).next_back().expect("the viewers");
+        let bar: Vec<_> = p.texts.iter().filter(|(_, x)| (x.center().y - r.center().y).abs() < 6.0).collect();
+        assert!(bar.len() >= 5, "{wide}: {bar:?}");
+        for (i, (ta, x)) in bar.iter().enumerate() {
+            for (tb, y) in &bar[i + 1..] {
+                assert!(!x.shrink(1.0).intersects(y.shrink(1.0)), "{wide}: {ta:?} is over {tb:?}");
+            }
+        }
+    }
+}
+
+/// A wrong password is a dialog with a title, and closing it goes back to the form.
+#[test]
+fn a_refused_sign_in_is_a_dialog() {
+    let mut a = listing();
+    let mut w = Win::new();
+    let info = crate::net::ServerInfo { name: "Rack DVR".into(), version: "1.4.0".into(), fingerprint: "ab".repeat(32), tunnel: None };
+    a.screen = Screen::Login { address: "192.0.2.5:443".into(), fingerprint: info.fingerprint.clone(), info };
+    a.results_tx.send(super::AsyncResult::Login(Err(anyhow::anyhow!("wrong user name or password")))).unwrap();
+    let p = w.frames(&mut a, 3);
+    assert!(p.has("Could not sign in") && p.has("Wrong user name or password"), "{}", p.all());
+    assert!(matches!(a.dialog, Some(Dialog::Message { .. })));
+    w.click(&mut a, "OK");
+    let p = w.frames(&mut a, 2);
+    assert!(p.has("Sign in to \"Rack DVR\"") && !p.has("Could not sign in"), "{}", p.all());
+}
+
+/// An update is a dialog on the server list, once; Later leaves a card with its button.
+#[test]
+fn an_update_is_a_dialog_with_later() {
+    let mut a = listing();
+    let mut w = Win::new();
+    a.update_ready = Some(crate::update::Outcome::Restart { version: "9.9.9".into() });
+    a.update_notice = Some("Version 9.9.9 is installed. It runs from the next start.".into());
+    let p = w.frames(&mut a, 3);
+    assert!(p.has("Version 9.9.9 is installed") && p.has("Restart now") && p.has("Later"), "{}", p.all());
+    assert!(a.dialog.is_some());
+    assert_eq!(p.texts.iter().filter(|(t, _)| t == "Restart now").count(), 1, "not also behind the dialog");
+    w.click(&mut a, "Later");
+    let p = w.frames(&mut a, 3);
+    assert!(a.dialog.is_none(), "asked once");
+    // One low card in one place, above the list.
+    let at = |t: &str| p.texts.iter().filter(|(x, _)| x.starts_with(t)).map(|(_, r)| *r).collect::<Vec<_>>();
+    let (text, button, list) = (at("Version 9.9.9"), at("Restart now"), at("Your servers"));
+    assert_eq!((text.len(), button.len()), (1, 1), "{}", p.all());
+    assert!(list[0].top() - text[0].top() < 80.0, "the card is {} high", list[0].top() - text[0].top());
+    assert!((text[0].center().y - button[0].center().y).abs() < 4.0, "in one row");
+    assert!(p.has("Restart now"), "the card stays: {}", p.all());
+    // It never comes in the way of typing.
+    let mut a = listing();
+    a.address = "192.0.2".into();
+    a.update_notice = Some("Update 9.9.9 available".into());
+    w.frames(&mut a, 3);
+    assert!(a.dialog.is_none());
+}
+
+/// The admin page belongs to a box: its menu in the list has both, and they ask that box.
+#[test]
+fn the_menu_of_a_box_has_its_admin_page() {
+    use crate::fake_server::Reply;
+    let (mut a, _s) = at_a_box(|r| {
+        assert!(r.is("GET", "/api/admin-page"), "{}", r.path);
+        Reply::json(200, serde_json::json!({ "remote": false, "tunnel": true, "can_open": true, "can_change": true }))
+    });
+    let b = a.current.take().unwrap();
+    a.screen = Screen::Servers;
+    a.cfg.servers.retain(|s| s.host_port() == b.host_port());
+    if a.cfg.servers.is_empty() {
+        a.cfg.upsert(b);
+    }
+    let mut w = Win::new();
+    w.click_nth(&mut a, "⋯", 0);
+    assert!(w.frames(&mut a, 2).has("Open the admin page"));
+    w.click(&mut a, "Admin page over the internet…");
+    until(&mut w, &mut a, "the state", |_, p| p.has("Turn on"));
+}
+
+/// The bars leave the room to the picture: menu and buttons together, in points.
+#[test]
+fn the_bars_are_low() {
+    let (mut a, _rx) = playing(true);
+    let mut w = Win::new();
+    let p = w.frames(&mut a, 3);
+    let top = |t: &str| p.texts.iter().filter(|(x, _)| x == t).map(|(_, r)| r.center().y).next().unwrap();
+    let r = p.texts.iter().find(|(t, _)| t == "Snapshot").map(|(_, r)| *r).unwrap();
+    // A button is still 24 points high for the pointer, and the two rows are close.
+    assert!(top("Snapshot") - top("File") <= 32.0, "{}", top("Snapshot") - top("File"));
+    assert!(r.bottom() + 9.0 <= 64.0, "the bars end at {}", r.bottom() + 9.0);
+}
+
+/// The TLS library's text for a plain close is not for people.
+#[test]
+fn a_plain_close_has_a_short_reason() {
+    use crate::net::plain_reason;
+    assert_eq!(
+        plain_reason("IO error: peer closed connection without sending TLS close_notify: https://docs.rs/x"),
+        "the box closed the connection"
+    );
+    assert_eq!(plain_reason("IO error: broken pipe"), "broken pipe");
+    assert_eq!(plain_reason("server closed the connection"), "server closed the connection");
 }

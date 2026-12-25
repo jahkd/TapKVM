@@ -41,6 +41,8 @@ pub enum Dialog {
         title: String,
         text: String,
     },
+    /// The update that the app tells about now (its notice), with its button.
+    Update,
     /// The admin page over the internet: the switch (D185). `None`: the box is asked.
     PageRemote {
         status: Option<Result<tapkvm_reach::page::PageStatus, String>>,
@@ -110,8 +112,9 @@ fn scrolling(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
 }
 
 /// The switch for the admin page over the internet (D185).
-fn page_remote_ui(ui: &mut egui::Ui, status: Option<Result<tapkvm_reach::page::PageStatus, String>>) -> Outcome {
+fn page_remote_ui(ui: &mut egui::Ui, name: &str, status: Option<Result<tapkvm_reach::page::PageStatus, String>>) -> Outcome {
     ui.heading("Admin page over the internet");
+    ui.weak(name);
     ui.add_space(4.0);
     let mut button = None;
     match &status {
@@ -140,8 +143,17 @@ fn page_remote_ui(ui: &mut egui::Ui, status: Option<Result<tapkvm_reach::page::P
 }
 
 /// The check of Elevate: the authenticator code, or the password.
-fn page_confirm_ui(ui: &mut egui::Ui, ask: PageAsk, totp: bool, mut text: String, error: Option<String>, busy: bool) -> Outcome {
+fn page_confirm_ui(
+    ui: &mut egui::Ui,
+    name: &str,
+    ask: PageAsk,
+    totp: bool,
+    mut text: String,
+    error: Option<String>,
+    busy: bool,
+) -> Outcome {
     ui.heading(if ask == PageAsk::Open { "Open the admin page" } else { "Admin page over the internet" });
+    ui.weak(name);
     ui.add_space(4.0);
     ui.label(if totp { "Enter the 6-digit code from your authenticator app." } else { "Enter your TapKVM password." });
     let field = egui::TextEdit::singleline(&mut text).password(!totp).desired_width(240.0).char_limit(256);
@@ -165,6 +177,44 @@ fn page_confirm_ui(ui: &mut egui::Ui, ask: PageAsk, totp: bool, mut text: String
         return Outcome::Page(ask, Some(c), Dialog::PageConfirm { ask, totp, text: String::new(), error: None, busy: true });
     }
     Outcome::Keep(Dialog::PageConfirm { ask, totp, text, error, busy })
+}
+
+/// The title and the text of a dialog for an error.
+pub(super) fn error_words(e: &str, signing_in: bool) -> (&'static str, String) {
+    let (title, text) = if let Some(why) = e.strip_prefix("cannot reach server: ") {
+        ("Cannot reach the box", why)
+    } else if e.starts_with("could not save") || e.contains("settings file") {
+        ("Settings file", e)
+    } else if signing_in {
+        ("Could not sign in", e)
+    } else {
+        ("Not connected", e)
+    };
+    (title, sentence(text))
+}
+
+/// The title and the text of the dialog for an update notice. A notice names the menu; the
+/// dialog has the button itself.
+pub(super) fn update_words(n: &str) -> (&'static str, String) {
+    let text = n
+        .replace(" Help → Install update tries again.", "")
+        .replace(": Help → Install update shows the last step.", ". One step is left.")
+        .replace(": Help → Install update", ".");
+    if let Some(why) = text.strip_prefix("Update not installed: ") {
+        ("Update not installed", sentence(why))
+    } else if text.contains(" is installed") {
+        ("Update installed", text)
+    } else if text.contains(" is downloaded") {
+        ("Update downloaded", text)
+    } else {
+        ("Update available", text)
+    }
+}
+
+/// A reason as a sentence: a capital letter first.
+fn sentence(s: &str) -> String {
+    let mut c = s.trim().chars();
+    c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
 }
 
 fn heading(ui: &mut egui::Ui, text: &str) {
@@ -193,6 +243,7 @@ impl TapKvmApp {
             Dialog::Confirm { .. } => "tapkvm-confirm",
             Dialog::TypeText { .. } => "tapkvm-type",
             Dialog::Message { .. } => "tapkvm-message",
+            Dialog::Update => "tapkvm-update",
             Dialog::PageRemote { .. } => "tapkvm-page-remote",
             Dialog::PageConfirm { .. } => "tapkvm-page-confirm",
         });
@@ -227,8 +278,22 @@ impl TapKvmApp {
                         _ => Outcome::Keep(Dialog::TypeText { text }),
                     }
                 }
-                Dialog::PageRemote { status } => page_remote_ui(ui, status),
-                Dialog::PageConfirm { ask, totp, text, error, busy } => page_confirm_ui(ui, ask, totp, text, error, busy),
+                Dialog::PageRemote { status } => page_remote_ui(ui, &self.page_box_name(), status),
+                Dialog::PageConfirm { ask, totp, text, error, busy } => page_confirm_ui(ui, &self.page_box_name(), ask, totp, text, error, busy),
+                Dialog::Update => match self.update_notice.clone() {
+                    None => Outcome::Close,
+                    Some(n) => {
+                        let (title, text) = update_words(&n);
+                        ui.heading(title);
+                        ui.add_space(4.0);
+                        ui.label(text);
+                        match buttons(ui, self.update_button(), Some("Later")) {
+                            (true, _) => Outcome::Run(Pending::Do(Action::InstallUpdate)),
+                            (_, true) => Outcome::Close,
+                            _ => Outcome::Keep(Dialog::Update),
+                        }
+                    }
+                },
                 Dialog::Message { title, text } => {
                     ui.heading(&title);
                     ui.add_space(4.0);
@@ -297,7 +362,7 @@ impl TapKvmApp {
         });
         ui.add_space(4.0);
         ui.weak(
-            "The box itself (users, video settings, updates) is managed in its admin page in a browser: Help → Open the box's admin page.",
+            "The box itself (users, video settings, updates) is managed in its admin page in a browser: the ⋯ menu of the box, or the File menu.",
         );
         if buttons(ui, "Close", None).0 { Outcome::Close } else { Outcome::Keep(Dialog::About) }
     }

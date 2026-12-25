@@ -65,6 +65,27 @@ pub(super) const SCENES: &[Scene] = &[
         }
         a
     }),
+    ("07-connection-lost", || {
+        let (a, _) = fixtures::playing(true);
+        {
+            let mut s = a.shared.lock().unwrap();
+            s.connected = false;
+            s.connection = "connection lost (error sending request for url (https://a-long-name-of-a-box.example.com:8443/api/stream), no answer after a long wait), retrying in 30 s".into();
+        }
+        a
+    }),
+    ("08-update", || {
+        let mut a = fixtures::listing();
+        a.update_notice = Some("Version 9.9.9 is installed. It runs from the next start.".into());
+        a.update_ready = Some(crate::update::Outcome::Restart { version: "9.9.9".into() });
+        a
+    }),
+    ("09-update-later", || {
+        let mut a = fixtures::listing();
+        a.update_notice = Some("Update 9.9.9 available on GitHub: Help → Install update".into());
+        a.notice_shown = a.update_notice.clone();
+        a
+    }),
     ("10-about", || with(Dialog::About)),
     ("11-shortcuts", || with(Dialog::Shortcuts)),
     ("12-connection-details", || with(Dialog::ConnectionDetails)),
