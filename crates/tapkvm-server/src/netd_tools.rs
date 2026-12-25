@@ -153,8 +153,8 @@ pub fn parse_needrestart(out: &str) -> Value {
     }
     // Raspberry Pi OS installs every flavour of one kernel (rpi-v6, -v7, -v8,
     // -2712) and needrestart "expects" the highest, which this board may not
-    // even run. The same version number in another flavour is not an update.
-    if ksta >= 2 && !kcur.is_empty() && kcur != kexp && kernel_version(&kcur) == kernel_version(&kexp) {
+    // even run: only a newer kernel of the running family waits (D197).
+    if ksta >= 2 && !kcur.is_empty() && kcur != kexp && !crate::kernels::newer(&kcur, &kexp) {
         ksta = 1;
     }
     json!({
@@ -165,21 +165,6 @@ pub fn parse_needrestart(out: &str) -> Value {
         "services": services,
         "sessions": sessions,
     })
-}
-
-#[cfg(unix)]
-/// A kernel release's version number: "6.18.65" of "6.18.65+rpt-rpi-v6",
-/// "6.8.0" of "6.8.0-45-generic" (with the ABI number, which changes on every
-/// Ubuntu update: "6.8.0-45").
-fn kernel_version(release: &str) -> &str {
-    let end = release.find(|c: char| !(c.is_ascii_digit() || c == '.')).unwrap_or(release.len());
-    let rest = &release[end..];
-    // Ubuntu and Fedora put the package's own number after a '-': keep it.
-    let more = rest.strip_prefix('-').map_or(0, |r| match r.find(|c: char| !(c.is_ascii_digit() || c == '.')).unwrap_or(r.len()) {
-        0 => 0,
-        n => 1 + n,
-    });
-    &release[..end + more]
 }
 
 #[cfg(unix)]
@@ -505,6 +490,11 @@ pub async fn needrestart_status() -> anyhow::Result<Value> {
     // -b batch output, -r l: list only, whatever the configured mode.
     let out = host::run("needrestart", &["-b", "-r", "l"], 120).await?;
     let mut v = parse_needrestart(&out);
+    // needrestart names the highest kernel of all families, so it can miss the
+    // one that this board waits for.
+    if let Some(k) = crate::kernels::newest_waiting() {
+        v["kernel"] = json!({ "running": crate::kernels::running(), "expected": k, "status": 3, "reboot": true });
+    }
     v["installed"] = json!(true);
     v["mode"] = json!(needrestart_mode_of(&read(NEEDRESTART_CONF)));
     v["checked"] = json!(crate::db::unix_now());
@@ -680,13 +670,15 @@ mod tests {
             ("6.18.65+rpt-rpi-v6", "6.18.65+rpt-rpi-v8"),
             ("6.6.74-v8+", "6.6.74+rpt-rpi-v8"),
             ("6.6.74+rpt-rpi-v7", "6.6.74+rpt-rpi-2712"),
+            // Another family may also be newer: this board cannot start it (D197).
+            ("6.18.65+rpt-rpi-v6", "6.18.70+rpt-rpi-v8"),
         ] {
             let v = parse_needrestart(&format!("NEEDRESTART-KCUR: {cur}\nNEEDRESTART-KEXP: {exp}\nNEEDRESTART-KSTA: 3\n"));
             assert_eq!(v["kernel"]["reboot"], json!(false), "{cur} vs {exp}");
             assert_eq!(v["kernel"]["status"], json!(1), "shown as the newest installed: {cur} vs {exp}");
         }
         for (cur, exp) in [
-            ("6.18.65+rpt-rpi-v6", "6.18.70+rpt-rpi-v8"),
+            ("6.18.65+rpt-rpi-v6", "6.18.70+rpt-rpi-v6"),
             ("6.12.48+deb13-amd64", "6.12.57+deb13-amd64"),
             ("6.8.0-45-generic", "6.8.0-47-generic"),
             ("6.11.4-301.fc41.x86_64", "6.11.6-300.fc41.x86_64"),

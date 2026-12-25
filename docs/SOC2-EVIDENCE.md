@@ -136,7 +136,7 @@ The Security checks page shows the checks and has one-click fixes. TapKVM applie
   - `risk.accepted`, `risk.reset`
   - `settings.change`
   - `storage.change`
-  - `system.address_changed`, `system.auto_reboot`, `system.auto_reboot_refused`, `system.board`, `system.boot_config`, `system.factory_reset`, `system.folder_not_writable`, `system.hostname_changed`, `system.module`, `system.reboot`, `system.restart`, `system.writable_paths`
+  - `system.address_changed`, `system.auto_reboot`, `system.auto_reboot_refused`, `system.board`, `system.boot_config`, `system.factory_reset`, `system.folder_not_writable`, `system.hostname_changed`, `system.module`, `system.reboot`, `system.restart`, `system.restart_missed`, `system.restart_notice`, `system.restart_postponed`, `system.restart_stopped`, `system.updates_checked`, `system.updates_end`, `system.updates_missed`, `system.updates_refused`, `system.updates_run`, `system.updates_slow`, `system.updates_start`, `system.writable_paths`
 
 ## CC7.2 — Monitoring and anomaly detection
 
@@ -198,7 +198,7 @@ Backups use AES-256-GCM encryption with the device key and the recovery passphra
 
 ## Access matrix (CC6.1, CC6.3)
 
-[ACCESS.md](ACCESS.md) lists 209 routes, each with the permission that guards it. 109 of them need an elevated session for all changes or for some changes. Tests fail on a route without a permission check, a changing route without an audit entry, or a stale ACCESS.md (`access_matrix`, `every_change_is_audited`).
+[ACCESS.md](ACCESS.md) lists 215 routes, each with the permission that guards it. 113 of them need an elevated session for all changes or for some changes. Tests fail on a route without a permission check, a changing route without an audit entry, or a stale ACCESS.md (`access_matrix`, `every_change_is_audited`).
 
 ## Command line (CC6.1, CC6.3, CC7.2)
 
@@ -207,6 +207,7 @@ Each command that changes the box needs root and leaves an audit entry. The acto
 | Command | Audit events |
 |---|---|
 | `init` | `init.create_admin`, `init.reset_admin` |
+| `system-updates-run` | `system.updates_run` |
 | `factory-reset --yes` | `system.factory_reset` |
 | `hardware forget rtc` | `hardware.forgotten` |
 | `board set auto` | `system.board` |
@@ -246,6 +247,10 @@ Each command that changes the box needs root and leaves an audit entry. The acto
 | `admin tools enable` | `tools.enable` |
 | `admin terminal allow` | `terminal.policy` |
 | `admin terminal deny` | `terminal.policy` |
+| `admin updates schedule monthly` | `job.schedule` |
+| `admin updates run` | `job.run`, `system.updates_start`, `system.updates_end` |
+| `admin updates restart` | `system.reboot` |
+| `admin updates postpone` | `system.restart_postponed` |
 | `admin update apply x` | `update.apply` |
 | `admin update rollback` | `update.rollback` |
 

@@ -96,6 +96,10 @@
   </header>
 
   <div id="offline" class="banner err m-3 hidden" role="alert">The box does not answer. Trying again…</div>
+  <div id="restart-note" class="banner warn m-3 hidden">
+    <p><span id="rn-text" role="alert"></span> Time left: <b class="tabular-nums" id="rn-left"></b></p>
+    <div class="row mt-2"><button class="btn btn-sm" type="button" id="rn-hour" data-perm="kvm.control|system.manage" data-state-hidden="1">Postpone one hour</button><button class="btn btn-sm" type="button" id="rn-window" data-perm="kvm.control|system.manage">Postpone to the next window</button></div>
+  </div>
   <div id="dev-build" class="hidden border-b border-amber-300 bg-amber-50 px-5 py-1.5 text-[13px] text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100">
     <b>Development build:</b> it has test switches. Do not use this build in production.
   </div>
@@ -518,10 +522,37 @@
           <h2>Sensors</h2>
           <div class="overflow-x-auto"><table class="tbl" id="hw-sensors" data-empty="This system reports no temperature, fan or voltage sensors."></table></div>
         </div>
+        <div data-sub="jobs" class="card wide hidden" id="su-wait">
+          <h2>A restart is needed</h2>
+          <p id="su-wait-text"></p>
+          <div class="row mt-3"><button class="btn btn-danger" type="button" id="su-restart" data-perm="system.manage" data-state-hidden="1">Restart now…</button><button class="btn" type="button" id="su-later" data-perm="kvm.control|system.manage" data-state-hidden="1">Later</button></div>
+        </div>
         <div data-sub="jobs" class="card wide">
           <div class="row"><h2 class="!m-0">Jobs</h2><span class="flex-1"></span><span id="jb-clock" class="chip hidden"></span><button class="btn btn-sm" id="jb-refresh">Refresh</button></div>
           <p class="muted small">Everything that runs on a timer. Change a schedule here. Jobs with a link are timed on their own page. Nothing scheduled runs while the clock is not trusted.</p>
           <div class="overflow-x-auto"><table class="tbl tbl-mid" id="jb-table" data-empty="No jobs."></table></div>
+        </div>
+        <div data-sub="jobs" class="card wide" id="su-card">
+          <div class="row"><h2 class="!m-0">All other system updates</h2><span class="flex-1"></span><span id="su-chip" class="chip">…</span></div>
+          <p class="muted small">Installs all updates of the operating system once a month. It does not change TapKVM. <button type="button" class="hint-btn" data-hint="hd-49" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-49">The times are local time on this device. The updates wait during a recording or a backup, and when space, voltage or the clock are not right. A restart by itself never comes while someone controls, records or watches.</div>
+          <dl class="kv mt-2" id="su-kv"></dl>
+          <form id="su-form" class="mt-3" data-perm="system.manage" novalidate>
+            <div class="grid gap-x-3 gap-y-2 @md:grid-cols-2 @2xl:grid-cols-3">
+              <div class="fld"><label class="small muted" for="su-every">Schedule</label><select class="field" id="su-every" name="every"><option value="off">off</option><option value="monthly">monthly</option></select></div>
+              <div class="fld"><label class="small muted" for="su-nth">Day</label><select class="field" id="su-nth" name="nth"><option value="first">first</option><option value="second">second</option><option value="third">third</option><option value="fourth">fourth</option><option value="last">last</option><option value="date">day of the month</option></select></div>
+              <div class="fld" id="su-weekday-box"><label class="small muted" for="su-weekday">Weekday</label><select class="field" id="su-weekday" name="weekday"><option value="monday">Monday</option><option value="tuesday">Tuesday</option><option value="wednesday">Wednesday</option><option value="thursday">Thursday</option><option value="friday">Friday</option><option value="saturday">Saturday</option><option value="sunday">Sunday</option></select></div>
+              <div class="fld hidden" id="su-date-box"><label class="small muted" for="su-date">Date (1 to 31)</label><input class="field" id="su-date" name="date" data-key="sysupdates.day" type="number" inputmode="numeric" min="1" max="31" step="1" required autocomplete="off"></div>
+              <div class="fld"><label class="small muted" for="su-from">From</label><input class="field" id="su-from" name="from" data-key="sysupdates.from" placeholder="03:00" pattern="([01][0-9]|2[0-3]):[0-5][0-9]" data-rule="A time like 03:00 (24 hours)" maxlength="5" required autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false"></div>
+              <div class="fld"><label class="small muted" for="su-to">To</label><input class="field" id="su-to" name="to" data-key="sysupdates.to" placeholder="05:00" pattern="([01][0-9]|2[0-3]):[0-5][0-9]" data-rule="A time like 05:00 (24 hours)" maxlength="5" required autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false"></div>
+              <div class="fld"><label class="small muted" for="su-mode">If a restart is needed</label><select class="field" id="su-mode" name="restart"><option value="ask">ask me</option><option value="needed">restart in this window</option><option value="never">do nothing</option></select></div>
+            </div>
+            <div class="row mt-3"><button class="btn btn-primary" type="submit">Save</button><button class="btn" type="button" id="su-run" data-perm="system.manage">Run now…</button></div>
+          </form>
+          <details class="mt-3" id="su-pkgs"><summary class="cursor-pointer">Packages of the last run</summary>
+            <table class="tbl mt-1" id="su-changes" data-empty="The last run changed no packages."></table></details>
+          <details class="mt-2" id="su-log-box"><summary class="cursor-pointer">Log</summary>
+            <label class="label" for="su-log-run">Run</label><select class="field" id="su-log-run"></select>
+            <pre class="upd-log" id="su-log" tabindex="0" aria-label="Log of the run"></pre></details>
         </div>
         <div data-sub="automations" class="card wide">
           <div class="row"><h2 class="!m-0">Automations</h2><span class="flex-1"></span><button class="btn btn-sm" id="au2-refresh">Refresh</button></div>

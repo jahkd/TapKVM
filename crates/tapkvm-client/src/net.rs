@@ -258,8 +258,10 @@ pub enum StreamEvent {
 }
 
 /// Maintain a stream connection until `stop` becomes true or a fatal error.
+/// `display`: a full-screen display (see [`stream_url`]).
 pub async fn run_stream(
     server: ServerEntry,
+    display: bool,
     tx: mpsc::UnboundedSender<StreamEvent>,
     mut outgoing: mpsc::UnboundedReceiver<Control>,
     mut stop: watch::Receiver<bool>,
@@ -277,7 +279,7 @@ pub async fn run_stream(
         let _ = tx.send(StreamEvent::Connecting { attempt });
         let started = Instant::now();
         let presented = std::sync::Arc::new(std::sync::Mutex::new(None));
-        let reason = match session(&mut server, &mut learned, &mut no_plain, &tx, &mut outgoing, &mut stop, &presented).await {
+        let reason = match session(&mut server, display, &mut learned, &mut no_plain, &tx, &mut outgoing, &mut stop, &presented).await {
             Ok(None) => return, // stopped
             Ok(Some(fatal)) => {
                 let _ = tx.send(StreamEvent::Fatal(fatal));
@@ -338,10 +340,17 @@ fn said_by_the_box(server: &ServerEntry, at: &str) -> bool {
     server.also.iter().any(|a| a == at) || (server.was.is_empty() && server.host_port() == at)
 }
 
+/// The address of the stream. `display`: this client only shows the box on a screen, full
+/// screen. A restart of the box after updates (D197) does not wait for it, as it does for a
+/// person who watches. Boxes before 1.4.0 ignore this.
+fn stream_url(scheme: &str, at: &str, display: bool) -> String {
+    format!("{scheme}://{at}/api/stream{}", if display { "?display=1" } else { "" })
+}
+
 /// If the server offers unencrypted video on the local network (D62), a
 /// single-use token and the ws:// URL for it. Asked over HTTPS with the device
 /// token, which itself never travels unencrypted. Any failure = use TLS.
-async fn plain_offer(server: &ServerEntry, at: &str) -> Option<(String, String)> {
+async fn plain_offer(server: &ServerEntry, at: &str, display: bool) -> Option<(String, String)> {
     let (c, _) = http_client(Some(&server.fingerprint)).ok()?;
     let r = c.post(format!("https://{at}/api/stream/plain-token")).bearer_auth(&server.token).send().await.ok()?;
     if !r.status().is_success() {
@@ -350,7 +359,7 @@ async fn plain_offer(server: &ServerEntry, at: &str) -> Option<(String, String)>
     let v: serde_json::Value = r.json().await.ok()?;
     let token = v["token"].as_str()?.to_string();
     let port = v["port"].as_u64()?;
-    Some((format!("ws://{}:{port}/api/stream", host_of(at)), token))
+    Some((stream_url("ws", &format!("{}:{port}", host_of(at)), display), token))
 }
 
 /// The error a session ends with when the unencrypted link refuses or kicks:
@@ -361,6 +370,7 @@ const PLAIN_REFUSED: &str = "the unencrypted link refused the connection: trying
 #[allow(clippy::too_many_arguments)]
 async fn session(
     server: &mut ServerEntry,
+    display: bool,
     learned: &mut bool,
     no_plain: &mut bool,
     tx: &mpsc::UnboundedSender<StreamEvent>,
@@ -399,7 +409,7 @@ async fn session(
         && !tunnel
         && !*no_plain
         && said_by_the_box(server, &addr)
-        && let Some((url, tok)) = plain_offer(server, &addr).await
+        && let Some((url, tok)) = plain_offer(server, &addr, display).await
     {
         let fut = tokio_tungstenite::connect_async_with_config(url, Some(ws_cfg), true);
         if let Ok(Ok((w, _))) = tokio::time::timeout(Duration::from_secs(5), fut).await {
@@ -411,7 +421,7 @@ async fn session(
     let ws = match ws {
         Some(w) => w,
         None => {
-            let url = format!("wss://{addr}/api/stream");
+            let url = stream_url("wss", &addr, display);
             let fut =
                 tokio_tungstenite::connect_async_tls_with_config(url, Some(ws_cfg), true, Some(tokio_tungstenite::Connector::Rustls(cfg)));
             tokio::time::timeout(Duration::from_secs(10), fut).await.map_err(|_| anyhow::anyhow!("connect timed out"))??.0
@@ -435,10 +445,14 @@ async fn session(
                 last_rx = Instant::now();
                 match m {
                     Message::Text(t) => {
-                        let Ok(c) = Control::from_json(&t) else { continue };
+                        let Ok(mut c) = Control::from_json(&t) else { continue };
                         // The unencrypted link is not believed about remote control or power.
                         if plain && matches!(c, Control::Addresses { .. } | Control::KvmState { .. } | Control::KvmTyped { .. } | Control::PowerResult { .. } | Control::TuneOptions { .. } | Control::TuneResult { .. }) {
                             continue;
+                        }
+                        // The countdown shows there too, but Postpone never goes unencrypted.
+                        if plain && let Control::RestartNotice { can_postpone, .. } = &mut c {
+                            *can_postpone = false;
                         }
                         match &c {
                             Control::Hello { server_version: v, .. } => {
@@ -567,7 +581,7 @@ mod plain_tests {
 }
 
 /// Messages that control the HDMI source (keys, mouse, pasted text, macros,
-/// power). They are only ever sent inside TLS: on the unencrypted video link
+/// power) or the box (postpone its restart). They are only ever sent inside TLS: on the unencrypted video link
 /// (D62) anyone on the network path could read them, or pose as the server.
 fn control_only_over_tls(c: &Control) -> bool {
     matches!(
@@ -582,6 +596,7 @@ fn control_only_over_tls(c: &Control) -> bool {
             | Control::KvmText { .. }
             | Control::KvmMacro { .. }
             | Control::Power { .. }
+            | Control::PostponeRestart
     )
 }
 
@@ -591,7 +606,7 @@ mod plain_link_tests {
 
     #[test]
     fn nothing_that_controls_the_source_is_sent_unencrypted() {
-        for c in [Control::KvmTake, Control::KvmKeysUp, Control::KvmText { text: "secret".into() }] {
+        for c in [Control::KvmTake, Control::KvmKeysUp, Control::KvmText { text: "secret".into() }, Control::PostponeRestart] {
             assert!(control_only_over_tls(&c), "{}", c.to_json());
         }
         assert!(!control_only_over_tls(&Control::RequestKeyframe), "video housekeeping still works");
@@ -632,10 +647,14 @@ pub(crate) mod server_tests {
     }
 
     pub(crate) fn run(e: ServerEntry) -> Run {
+        run_as(e, false)
+    }
+
+    fn run_as(e: ServerEntry, display: bool) -> Run {
         let (tx, ev) = mpsc::unbounded_channel();
         let (out, out_rx) = mpsc::unbounded_channel();
         let (stop, stop_rx) = watch::channel(false);
-        let task = tokio::spawn(run_stream(e, tx, out_rx, stop_rx));
+        let task = tokio::spawn(run_stream(e, display, tx, out_rx, stop_rx));
         Run { ev, out, stop, task }
     }
 
@@ -794,6 +813,19 @@ pub(crate) mod server_tests {
         );
         assert_eq!(pair(&s.addr, &s.fingerprint, "654321", d.clone()).await.unwrap().token, "dev-token");
         assert_eq!(pair(&s.addr, &s.fingerprint, "000000", d).await.unwrap_err().to_string(), "bad code");
+    }
+
+    /// D198: a full-screen display says so on the address, so a restart of the box after
+    /// updates does not wait for it. A window does not say it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_full_screen_display_says_so_on_the_stream_address() {
+        for (display, address) in [(true, "GET /api/stream?display=1"), (false, "GET /api/stream")] {
+            let s = Server::start(|r| if r.is("GET", "/api/stream") { Reply::ws(|ws| drop(fake::greet(ws, "1"))) } else { Reply::Drop });
+            let mut r = run_as(entry(&s), display);
+            r.until("connected", |e| matches!(e, StreamEvent::Connected { .. })).await;
+            assert!(s.log().iter().any(|l| l == address), "{:?}", s.log());
+        }
+        assert_eq!(stream_url("ws", "192.0.2.7:81", true), "ws://192.0.2.7:81/api/stream?display=1", "the unencrypted link too");
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -1032,6 +1064,7 @@ pub(crate) mod server_tests {
                     },
                 );
                 fake::send(ws, &Control::PowerResult { ok: true, message: "pressed".into() });
+                fake::send(ws, &Control::RestartNotice { seconds: Some(300), reason: "updates".into(), can_postpone: true });
                 fake::send(ws, &status());
                 if let Some(c) = fake::recv(ws) {
                     seen.lock().unwrap().push(c.to_json());
@@ -1053,14 +1086,20 @@ pub(crate) mod server_tests {
         let c = r.until("connected", |e| matches!(e, StreamEvent::Connected { .. })).await;
         assert!(matches!(c, StreamEvent::Connected { encrypted: false, .. }));
         let next = r
-            .until("status", |e| {
-                matches!(e, StreamEvent::Control(Control::Status { .. } | Control::KvmState { .. } | Control::PowerResult { .. }))
+            .until("the notice", |e| {
+                matches!(e, StreamEvent::Control(Control::RestartNotice { .. } | Control::KvmState { .. } | Control::PowerResult { .. }))
             })
             .await;
+        let StreamEvent::Control(Control::RestartNotice { seconds, can_postpone, .. }) = next else {
+            panic!("control and power news dropped: {next:?}");
+        };
+        assert_eq!((seconds, can_postpone), (Some(300), false), "the notice shows, and Postpone needs TLS");
+        let next = r.until("status", |e| matches!(e, StreamEvent::Control(_))).await;
         assert!(matches!(next, StreamEvent::Control(Control::Status { .. })), "control and power news dropped: {next:?}");
         // Keys never leave over it; video housekeeping does.
         r.out.send(Control::KvmTake).unwrap();
         r.out.send(Control::KvmText { text: "password".into() }).unwrap();
+        r.out.send(Control::PostponeRestart).unwrap();
         r.out.send(Control::RequestKeyframe).unwrap();
         for _ in 0..100 {
             if seen.lock().unwrap().len() >= 2 {

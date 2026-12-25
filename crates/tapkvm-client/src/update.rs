@@ -14,8 +14,10 @@
 //!
 //! Replacement (works on Unix and on Windows, where a running exe may be
 //! renamed but not overwritten): write `<exe>.new`, make it executable,
-//! rename `<exe>` → `<exe>.old`, rename `<exe>.new` → `<exe>`. The `.old`
-//! file is deleted on the next start ([`cleanup_old`]).
+//! rename `<exe>` → `<exe>.old`, rename `<exe>.new` → `<exe>`. The new program must
+//! start ([`check_new`]). The `.old` file is deleted when it ran for a minute
+//! ([`settled`]); until then the old one can come back ([`go_back`], D198). A Mac app is
+//! replaced as a whole (`mac_bundle.rs`).
 
 use crate::config::ServerEntry;
 use serde::Deserialize;
@@ -328,6 +330,9 @@ pub async fn download(server: &ServerEntry, info: &UpdateInfo, exe: &Path, progr
     Ok(new)
 }
 
+/// A new version is on trial this long: the old one is kept, so that it can come back.
+pub const TRIAL: Duration = Duration::from_secs(60);
+
 /// Swap `new` into place of `exe`, keeping the previous binary as `<exe>.old`.
 pub fn replace_exe(exe: &Path, new: &Path) -> anyhow::Result<()> {
     #[cfg(unix)]
@@ -336,18 +341,172 @@ pub fn replace_exe(exe: &Path, new: &Path) -> anyhow::Result<()> {
         std::fs::set_permissions(new, std::fs::Permissions::from_mode(0o755))?;
     }
     let old = sibling(exe, ".old");
-    match std::fs::remove_file(&old) {
-        Ok(()) => {}
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+    clear_old(&old, |p| std::fs::remove_file(p))?;
+    swap(exe, new, &old)
+}
+
+/// Move `current` to `old` and `new` to `current` (files, or folders of a Mac app).
+pub(crate) fn swap(current: &Path, new: &Path, old: &Path) -> anyhow::Result<()> {
+    if current.is_dir() {
+        remove_any(old)?;
+    }
+    std::fs::rename(current, old).map_err(|e| anyhow::anyhow!("cannot move {} aside: {e}", current.display()))?;
+    if let Err(e) = std::fs::rename(new, current) {
+        // Put the old one back so the client still starts.
+        let _ = std::fs::rename(old, current);
+        anyhow::bail!("cannot install {}: {e}", current.display());
+    }
+    UPDATED.store(true, std::sync::atomic::Ordering::Relaxed);
+    Ok(())
+}
+
+/// Take the program of the last update away. On Windows it can still run (`kiosk run` keeps
+/// the screen of a whole day running, D198), and a running program cannot be deleted, only
+/// renamed: it goes aside.
+fn clear_old(old: &Path, remove: impl Fn(&Path) -> std::io::Result<()>) -> anyhow::Result<()> {
+    match remove(old) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied && old.is_file() => {
+            let free = (1..100).map(|n| sibling(old, &format!("-{n}"))).find(|p| !p.exists());
+            let aside = free.ok_or_else(|| anyhow::anyhow!("cannot remove {}: {e}", old.display()))?;
+            std::fs::rename(old, aside).map_err(|e| anyhow::anyhow!("cannot remove {}: {e}", old.display()))
+        }
         Err(e) => anyhow::bail!("cannot remove {}: {e}", old.display()),
     }
-    std::fs::rename(exe, &old).map_err(|e| anyhow::anyhow!("cannot move {} aside: {e}", exe.display()))?;
-    if let Err(e) = std::fs::rename(new, exe) {
-        // Put the old binary back so the client still starts.
-        let _ = std::fs::rename(&old, exe);
-        anyhow::bail!("cannot install {}: {e}", exe.display());
+}
+
+/// Remove a file or a folder; nothing there is fine.
+pub(crate) fn remove_any(p: &Path) -> std::io::Result<()> {
+    let r = match std::fs::symlink_metadata(p) {
+        Ok(m) if m.is_dir() => std::fs::remove_dir_all(p),
+        Ok(_) => std::fs::remove_file(p),
+        Err(e) => Err(e),
+    };
+    r.or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) })
+}
+
+/// What an update of the program at `exe` replaces, and where the old one stays: the
+/// file, or the whole Mac app.
+fn places(exe: &Path) -> (PathBuf, PathBuf) {
+    match crate::mac_bundle::bundle_of(exe) {
+        Some(app) => (app.clone(), crate::mac_bundle::old_of(&app)),
+        None => (exe.to_path_buf(), sibling(exe, ".old")),
     }
+}
+
+/// Is the program from before the update still there? Then the new one is on trial.
+pub fn has_old(exe: &Path) -> bool {
+    places(exe).1.exists()
+}
+
+/// Put the program from before the update back.
+pub fn go_back(exe: &Path) -> anyhow::Result<()> {
+    let (current, old) = places(exe);
+    anyhow::ensure!(old.exists(), "there is no older version beside {}", current.display());
+    let failed = current.with_file_name(format!(".tapkvm-failed-{}", std::process::id()));
+    match std::fs::rename(&current, &failed) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => anyhow::bail!("cannot move {} aside: {e}", current.display()),
+        _ => {}
+    }
+    if let Err(e) = std::fs::rename(&old, &current) {
+        let _ = std::fs::rename(&failed, &current);
+        anyhow::bail!("cannot put the older version back: {e}");
+    }
+    let _ = remove_any(&failed);
     Ok(())
+}
+
+/// Wait for `child`, at most `limit` (`None`: it was ended then).
+pub(crate) fn wait_for(child: &mut std::process::Child, limit: Duration) -> std::io::Result<Option<std::process::ExitStatus>> {
+    let until = std::time::Instant::now() + limit;
+    loop {
+        if let Some(st) = child.try_wait()? {
+            return Ok(Some(st));
+        }
+        if std::time::Instant::now() >= until {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Ok(None);
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Does the program at `exe` start on this computer? It says its version and ends.
+fn starts(exe: &Path) -> anyhow::Result<()> {
+    use std::process::{Command, Stdio};
+    let mut tries = 0;
+    let mut child = loop {
+        let r = Command::new(exe).arg("--version").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+        match r {
+            // A process that another thread starts now holds the new file open for a moment.
+            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy && tries < 50 => {
+                tries += 1;
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            r => break r?,
+        }
+    };
+    match wait_for(&mut child, Duration::from_secs(60))? {
+        Some(st) if st.success() => Ok(()),
+        Some(st) => anyhow::bail!("{st}"),
+        None => anyhow::bail!("no answer"),
+    }
+}
+
+/// After an install: the new program must start, else the old one comes back (D198).
+pub fn check_new(exe: &Path) -> anyhow::Result<()> {
+    let Err(e) = starts(exe) else { return Ok(()) };
+    // A package leaves no older program.
+    anyhow::ensure!(has_old(exe), "the new version does not start on this computer ({e})");
+    go_back(exe)?;
+    anyhow::bail!("the new version does not start on this computer, so the version from before stays ({e})")
+}
+
+/// Where the version that an update starts is written down.
+pub fn tried_path() -> PathBuf {
+    crate::config::path().with_file_name("update.tried")
+}
+
+/// An update is about to start `version`.
+pub fn mark_tried(p: &Path, version: &str) {
+    let r = p.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(p, version));
+    if let Err(e) = r {
+        tracing::warn!("cannot write {}: {e}", p.display());
+    }
+}
+
+/// The version that an update started and that does not run now: this is the older one
+/// again, or the release had a wrong file. `running`: this version.
+pub fn failed_version(p: &Path, running: &str) -> Option<String> {
+    let v = std::fs::read_to_string(p).ok()?.trim().to_string();
+    is_newer(&v, running).then_some(v)
+}
+
+/// `running` ran for a minute: an update to it is done.
+fn forget_tried(p: &Path, running: &str) {
+    if failed_version(p, running).is_none() {
+        let _ = std::fs::remove_file(p);
+    }
+}
+
+/// An update was installed in this run: the old program is then this version, and what
+/// ran for a minute is not the new one.
+static UPDATED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// This version ran for [`TRIAL`]: the one before it is not needed any more.
+pub fn settled() {
+    if let Ok(exe) = program_path() {
+        settled_at(&exe, &tried_path(), UPDATED.load(std::sync::atomic::Ordering::Relaxed));
+    }
+}
+
+fn settled_at(exe: &Path, tried: &Path, updated: bool) {
+    if !updated {
+        cleanup_old_at(exe);
+    }
+    forget_tried(tried, CURRENT_VERSION);
 }
 
 /// The package manager that owns `exe`, if any (D134): a program from a
@@ -358,7 +517,7 @@ pub fn package_manager_of(exe: &Path, root: &Path) -> Option<&'static str> {
     let exe = exe.to_string_lossy();
     // Audit B3: inside a macOS app bundle the program is part of a signed
     // whole; writing a new one into it breaks the signature. It is updated
-    // from its disk image, like a package.
+    // from its disk image, like a package, or replaced as a whole (D198).
     if exe.contains(".app/Contents/MacOS/") {
         return Some("disk-image");
     }
@@ -407,16 +566,14 @@ pub fn program_path() -> std::io::Result<PathBuf> {
     Ok(PROGRAM.get().expect("just recorded"))
 }
 
-/// Delete `<exe>.old` left by a previous update (best effort).
-pub fn cleanup_old() {
-    if let Ok(exe) = program_path() {
-        cleanup_old_at(&exe);
-    }
-}
-
-/// [`cleanup_old`] for the program at `exe`.
+/// Delete what updates of the program at `exe` left (best effort).
 fn cleanup_old_at(exe: &Path) {
-    let _ = std::fs::remove_file(sibling(exe, ".old"));
+    let (_, old) = places(exe);
+    let _ = remove_any(&old);
+    // Aside, because they still ran at an update ([`clear_old`]).
+    for n in 1..100 {
+        let _ = std::fs::remove_file(sibling(&old, &format!("-{n}")));
+    }
 }
 
 /// What installing an update did (D144: the window shows it).
@@ -444,10 +601,53 @@ pub async fn install_from_box(server: &ServerEntry, info: &UpdateInfo, exe: &Pat
 
 /// Install what GitHub's newest release offers (its signature checked).
 pub async fn install_from_github(o: &crate::github_update::Offer, exe: &Path) -> anyhow::Result<Outcome> {
-    Ok(match crate::github_update::install(o, exe).await? {
-        crate::github_update::Installed::Replaced { version } => Outcome::Restart { version },
-        crate::github_update::Installed::Downloaded { path, command } => Outcome::Package { path, command, version: o.version.clone() },
-    })
+    use crate::github_update::{Installed, Kind, install};
+    #[cfg(all(target_os = "linux", feature = "gui"))]
+    if matches!(o.kind, Kind::Package { .. }) && o.repo.eq_ignore_ascii_case(crate::github_update::BUILT_IN_REPO) {
+        use crate::package_update::Refused;
+        // The service of the package gets and checks the release itself, only from the built-in repository (D198).
+        match tokio::task::spawn_blocking(crate::package_update::ask).await? {
+            Ok(version) => return Ok(Outcome::Restart { version }),
+            Err(Refused::Busy) => anyhow::bail!("the update service of this computer still works on it"),
+            // Then the package is downloaded for the last step by hand.
+            Err(Refused::NotThere(why)) => tracing::warn!("the update service did not install version {}: {why}", o.version),
+        }
+    }
+    let app = crate::mac_bundle::replaceable(exe).filter(|_| o.kind == Kind::Package { manager: "disk-image" });
+    // A disk image that the person downloaded is theirs: only our own is deleted.
+    let theirs = crate::github_update::downloads().is_some_and(|d| d.join(&o.asset).exists());
+    let (path, command) = match install(o, exe).await? {
+        Installed::Replaced { version } => return Ok(Outcome::Restart { version }),
+        Installed::Downloaded { path, command } => (path, command),
+    };
+    let version = o.version.clone();
+    let Some(app) = app else { return Ok(Outcome::Package { path, command, version }) };
+    let tools = crate::mac_bundle::System { limit: Duration::from_secs(300) };
+    tokio::task::spawn_blocking(move || from_image(path, command, version, &app, theirs, &tools)).await.map_err(Into::into)
+}
+
+/// The Mac app from the checked image at `path`. If that does not work, the last step is
+/// left to the person, as with a package.
+pub(crate) fn from_image(
+    path: PathBuf,
+    command: String,
+    version: String,
+    app: &Path,
+    theirs: bool,
+    sys: &dyn crate::mac_bundle::Tools,
+) -> Outcome {
+    let mount = std::env::temp_dir().join(format!("tapkvm-update-{}", std::process::id()));
+    let r = crate::mac_bundle::replace(&path, app, &mount, sys);
+    // Only an empty folder: never what is still mounted there.
+    let _ = std::fs::remove_dir(&mount);
+    if let Err(e) = r {
+        tracing::warn!("{} is not replaced: {e:#}", app.display());
+        return Outcome::Package { path, command, version };
+    }
+    if !theirs {
+        let _ = std::fs::remove_file(&path);
+    }
+    Outcome::Restart { version }
 }
 
 #[cfg(test)]
@@ -982,7 +1182,7 @@ mod server_tests {
     }
 
     #[test]
-    fn the_previous_program_is_cleaned_up_at_start() {
+    fn the_previous_program_is_cleaned_up() {
         // Next to a stand-in program in a temporary folder: the test program's
         // own folder may be read-only (a container) and isn't ours to change.
         let dir = std::env::temp_dir().join(format!("tapkvm-cleanup-{}", std::process::id()));
@@ -995,7 +1195,77 @@ mod server_tests {
         assert!(!old.exists());
         assert!(exe.exists(), "the program itself stays");
         cleanup_old_at(&exe); // nothing there: no error
-        cleanup_old(); // the real one never fails either
+        // An update in the first minute: the old program is this version, and stays.
+        let tried = dir.join("update.tried");
+        std::fs::write(&old, b"this version").unwrap();
+        settled_at(&exe, &tried, true);
+        assert!(old.exists());
+        settled_at(&exe, &tried, false);
+        assert!(!old.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// D198: the new version must start before the old one is given up.
+    #[cfg(unix)]
+    #[test]
+    fn a_new_version_that_does_not_start_is_taken_back() {
+        let dir = fake::tmp("update-prove");
+        let exe = dir.join("tapkvm-client");
+        let put = |new: &str| {
+            std::fs::write(&exe, "#!/bin/sh\nexit 0\n").unwrap();
+            let n = sibling(&exe, ".new");
+            std::fs::write(&n, new).unwrap();
+            replace_exe(&exe, &n).unwrap();
+        };
+        put("#!/bin/sh\n[ \"$*\" = --version ]\n");
+        check_new(&exe).unwrap();
+        assert!(has_old(&exe), "kept until the new one ran for a minute");
+        for bad in ["#!/bin/sh\nexit 1\n", "#!/nonexistent/sh\n", "\x7fELF not a program"] {
+            put(bad);
+            let e = check_new(&exe).unwrap_err().to_string();
+            assert!(e.contains("does not start") && e.contains("stays"), "{e}");
+            assert_eq!(std::fs::read_to_string(&exe).unwrap(), "#!/bin/sh\nexit 0\n", "{bad}");
+            assert!(!has_old(&exe));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Windows: the program that keeps the full-screen screen running is the old file
+    /// itself, and cannot be deleted. The next update moves it aside.
+    #[test]
+    fn an_old_program_that_still_runs_does_not_stop_the_next_update() {
+        let dir = fake::tmp("update-busy");
+        let exe = dir.join("tapkvm-client");
+        let old = sibling(&exe, ".old");
+        let busy = |_: &Path| Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
+        for n in 0..2 {
+            std::fs::write(&old, format!("running {n}")).unwrap();
+            clear_old(&old, busy).unwrap();
+            assert!(!old.exists());
+        }
+        std::fs::write(&exe, "current").unwrap();
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 3, "both are aside");
+        cleanup_old_at(&exe);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "deleted when they no longer run");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The version that an update started is written down: if another version runs
+    /// afterwards, that update failed and is not installed by itself again.
+    #[test]
+    fn a_version_that_did_not_stay_is_remembered() {
+        let dir = fake::tmp("update-tried");
+        let p = dir.join("sub/update.tried");
+        assert_eq!(failed_version(&p, "1.4.0"), None);
+        mark_tried(&p, "1.4.1");
+        assert_eq!(failed_version(&p, "1.4.0").as_deref(), Some("1.4.1"));
+        assert_eq!(failed_version(&p, "1.4.1"), None, "it runs");
+        forget_tried(&p, "1.4.0");
+        assert!(p.exists(), "the old version ran for a minute: still remembered");
+        forget_tried(&p, "1.4.1");
+        assert!(!p.exists());
+        std::fs::write(&p, "rubbish").unwrap();
+        assert_eq!(failed_version(&p, "1.4.0"), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

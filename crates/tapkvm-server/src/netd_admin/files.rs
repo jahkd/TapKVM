@@ -78,6 +78,7 @@ impl Sealed {
                 &releases,
                 Path::new(super::restore::STAGING),
                 Path::new("/var/log/tapkvm-update"),
+                Path::new(crate::netd_packages::RECORDS),
             ],
             &[&media, &clients],
         )
@@ -692,6 +693,7 @@ mod sealed_tests {
         let s = Sealed::for_config(&cfg);
         assert!(s.inside(Path::new("/var/lib/tapkvm/tapkvm.db")));
         assert!(s.inside(Path::new("/etc/tapkvm/config.toml")));
+        assert!(s.inside(Path::new("/var/lib/tapkvm-updates/records/run-1.log")), "D197: its lines can have sign-in data");
         assert!(s.inside(Path::new("/var/lib/tapkvm-restore/x/tapkvm-data/tapkvm.db")), "a prepared restore");
         assert!(s.inside(Path::new("/etc/tapkvm/hotspot.psk")));
         assert!(s.inside(Path::new("/root/tapkvm-admin-credentials.txt")));

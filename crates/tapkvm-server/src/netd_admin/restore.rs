@@ -66,6 +66,11 @@ pub fn claim(data_dir: &Path) -> anyhow::Result<Claim> {
     Ok(Claim(st))
 }
 
+/// Is a restore prepared or applied now?
+pub fn running(data_dir: &Path) -> bool {
+    IN_USE.lock().unwrap_or_else(|e| e.into_inner()).contains(&staging(data_dir))
+}
+
 /// At the start of the helper: remove the staging folder that releases up to
 /// 1.1.6 left in the data folder, and a restore prepared over an hour ago. The
 /// copies of an interrupted restore (`rollback`) stay for root.

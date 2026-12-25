@@ -1,7 +1,14 @@
 #!/bin/sh
-# tapkvm-client postrm: finishes taking away 1.0.14's TV box setting file (D144).
+# tapkvm-client postrm: finishes taking away 1.0.14's TV box setting file (D144), and what the
+# update service made (D198).
 set -e
 if command -v dpkg-maintscript-helper >/dev/null; then
   dpkg-maintscript-helper rm_conffile /etc/default/tapkvm-client-tv 1.0.15~ tapkvm-client -- "$@"
 fi
+case "$1" in
+  remove|purge)
+    rm -rf /run/tapkvm-client
+    if [ "$1" = purge ]; then rm -rf /var/lib/tapkvm-client-update; fi
+    if [ -d /run/systemd/system ]; then systemctl daemon-reload >/dev/null 2>&1 || true; fi ;;
+esac
 exit 0

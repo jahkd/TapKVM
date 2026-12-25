@@ -49,7 +49,17 @@ data class StreamInfo(
     val ended: String? = null,
     /** Why control is not available, when the box says so. */
     val note: String = "",
+    /** The box restarts soon, after system updates (D198). */
+    val restart: Restart? = null,
+    /** A short message to show once. */
+    val say: String = "",
 )
+
+/** The button on the card of a restart. [Asked]: the box has not answered yet. */
+enum class Postpone { No, Offer, Asked }
+
+/** The countdown to a restart of the box, in words, and why. */
+data class Restart(val text: String, val reason: String, val postpone: Postpone)
 
 /** Whether the phone's screen stays on: while a stream is open, not after its end. */
 fun keepScreenOn(s: StreamInfo): Boolean = s.ended == null
@@ -125,8 +135,20 @@ object Json {
             details = o.text("details"),
             ended = if (o.isNull("ended")) null else o.optString("ended"),
             note = o.text("note"),
+            restart = o.optJSONObject("restart")?.let(::restart),
+            say = o.text("say"),
         )
     }
+
+    private fun restart(o: JSONObject) = Restart(
+        o.text("text"),
+        o.text("reason"),
+        when (o.optString("postpone")) {
+            "offer" -> Postpone.Offer
+            "asked" -> Postpone.Asked
+            else -> Postpone.No
+        },
+    )
 
     /** A string value, empty when the engine left it out. Android's org.json reads null as "null". */
     private fun JSONObject.text(key: String): String = if (isNull(key)) "" else optString(key)

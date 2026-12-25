@@ -93,7 +93,12 @@ pub fn needs(req: &crate::netctl::NetdRequest) -> Option<&'static str> {
         N::BackupToDir { .. } | N::Restore { .. } | N::RestoreApply { .. } | N::BackupRestoreFile { .. } | N::Diagnostics { .. } => {
             Some("gnu_tar")
         }
-        N::Reboot | N::RestartServer | N::UpdateApply { .. } | N::UpdateRollback | N::UpdateGithubInstall { .. } => Some("systemd"),
+        N::Reboot
+        | N::RebootDuringUpdates
+        | N::RestartServer
+        | N::UpdateApply { .. }
+        | N::UpdateRollback
+        | N::UpdateGithubInstall { .. } => Some("systemd"),
         _ => None,
     }
 }

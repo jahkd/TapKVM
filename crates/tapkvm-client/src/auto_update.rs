@@ -6,9 +6,11 @@
 //!   hours, and when Help → Check for a newer version is chosen: GitHub first,
 //!   then the box when GitHub has nothing newer. Never two at a time.
 //! * Found on GitHub (signed): with Preferences → Updates → Install updates
-//!   automatically on, a copy that can replace itself does so; a copy from a
-//!   .deb, an .rpm or a Mac disk image gets the checked package in Downloads and
-//!   the one step left.
+//!   automatically on, a copy that can replace itself does so (a Mac app as a
+//!   whole, `mac_bundle.rs`); a copy from a .deb or an .rpm asks the update
+//!   service of its package (`package_update.rs`, D198). Without it, and for a Mac app that
+//!   cannot be replaced, the person gets the checked package in Downloads and the one step left.
+//! * Installed: the new version starts by itself when nobody uses the window ([`relaunch`], D198).
 //! * Offered by a box: a notice only. The box gives the program and its checksum,
 //!   so a box that somebody else controls could run anything on each computer that
 //!   connects. It is installed only after a click on a button that names the box.
@@ -247,7 +249,7 @@ pub enum AfterInstall {
 /// `replaced`: the program was swapped in place (else a package was
 /// downloaded). `asked`: the user chose Check or Install update. `idle`: no
 /// stream is open and the user does nothing in the window (no dialog, no
-/// sign-in, nothing typed). A background install never closes a stream.
+/// sign-in, nothing typed). After a notice, [`relaunch`] says when.
 pub fn after_install(replaced: bool, asked: bool, idle: bool) -> AfterInstall {
     match (replaced, asked) {
         (true, true) => AfterInstall::Relaunch,
@@ -256,6 +258,46 @@ pub fn after_install(replaced: bool, asked: bool, idle: bool) -> AfterInstall {
         (false, true) => AfterInstall::StepDialog,
         (false, false) => AfterInstall::StepNotice,
     }
+}
+
+/// A normal window that plays starts an installed update after this time without use (D198).
+pub const UNTOUCHED: Duration = Duration::from_secs(10 * 60);
+/// How long a full-screen display says that it starts again.
+pub const RESTART_NOTICE: Duration = Duration::from_secs(10);
+
+/// How the window is used, while an installed update waits for its start.
+#[derive(Debug, Clone, Copy)]
+pub struct Use {
+    /// The person would lose something: control, a recording, a dialog, typed text.
+    pub blocked: bool,
+    /// A display that shows the box full screen: nobody sits there to click.
+    pub display: bool,
+    /// Since the last key, mouse or touch in the window.
+    pub untouched: Duration,
+    /// What is left of the notice of a display. `None`: not shown yet.
+    pub notice: Option<Duration>,
+}
+
+/// When to start an installed update without a click.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Relaunch {
+    Now,
+    /// Show the notice, then ask again.
+    Notice,
+    /// Ask again after this time.
+    In(Duration),
+    Blocked,
+}
+
+/// The rule of D198.
+pub fn relaunch(u: Use) -> Relaunch {
+    let left = match (u.blocked, u.display, u.notice) {
+        (true, ..) => return Relaunch::Blocked,
+        (_, true, None) => return Relaunch::Notice,
+        (_, true, Some(left)) => left,
+        (_, false, _) => UNTOUCHED.saturating_sub(u.untouched),
+    };
+    if left.is_zero() { Relaunch::Now } else { Relaunch::In(left) }
 }
 
 #[cfg(test)]
@@ -403,5 +445,26 @@ mod tests {
         assert_eq!(after_install(false, true, false), StepDialog);
         assert_eq!(after_install(false, false, true), StepNotice);
         assert_eq!(after_install(false, false, false), StepNotice);
+    }
+
+    /// D198: an installed update runs without a click, but never in the way of a person.
+    #[test]
+    fn a_restart_by_itself_waits_for_the_right_moment() {
+        use Relaunch::*;
+        let min = |m: u64| Duration::from_secs(m * 60);
+        let window = Use { blocked: false, display: false, untouched: min(0), notice: None };
+        // A normal window: ten minutes without keyboard, mouse or touch.
+        assert_eq!(relaunch(window), In(min(10)));
+        assert_eq!(relaunch(Use { untouched: min(9), ..window }), In(min(1)));
+        assert_eq!(relaunch(Use { untouched: min(10), ..window }), Now);
+        // A full-screen display: a short notice, then at once.
+        let display = Use { display: true, ..window };
+        assert_eq!(relaunch(display), Notice);
+        assert_eq!(relaunch(Use { notice: Some(Duration::from_secs(4)), ..display }), In(Duration::from_secs(4)));
+        assert_eq!(relaunch(Use { notice: Some(Duration::ZERO), ..display }), Now);
+        // Control, a recording, a dialog, typed text: never, however long.
+        for u in [window, display, Use { notice: Some(Duration::ZERO), ..display }] {
+            assert_eq!(relaunch(Use { blocked: true, untouched: min(600), ..u }), Blocked);
+        }
     }
 }

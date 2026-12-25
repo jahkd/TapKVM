@@ -354,6 +354,11 @@ run_image() {
     echo "--- the whole installer with systemd running: services, admin page, firewall, a second run"
     TAPKVM_SYSTEMD_BINARY="$X86/tapkvm-server" TAPKVM_DOCKER_LIMITS="${DOCKER_LIMITS[*]-}" \
       scripts/test-systemd-install.sh "$img" | sed -n '/^    /p' || ok=0
+    # One system for each package manager with its own way to repair (D197).
+    case "$img" in debian:13|fedora:44)
+      echo "--- system updates with the real package manager"
+      TAPKVM_SYSTEMD_BINARY="$X86/tapkvm-server" scripts/test-system-updates.sh "$img" | sed -n '/^    /p' || ok=0 ;;
+    esac
   fi
   python3 -c 'import shutil,sys; shutil.rmtree(sys.argv[1], ignore_errors=True)' "$tmp"
   [ "$ok" = 1 ]

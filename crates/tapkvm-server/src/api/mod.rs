@@ -52,6 +52,7 @@ mod sessions;
 pub(crate) mod settings;
 mod status;
 mod system;
+mod system_updates;
 mod tools;
 mod tunnel;
 mod update;
@@ -67,6 +68,8 @@ pub(crate) use sessions::*;
 pub(crate) use settings::*;
 pub(crate) use status::*;
 pub(crate) use system::*;
+pub use system_updates::UpdatesSet;
+pub(crate) use system_updates::{restart_answer, restart_request, set_schedule};
 pub(crate) use tools::*;
 pub(crate) use update::*;
 pub(crate) use users::*;
@@ -353,7 +356,9 @@ pub(crate) fn fuzz_bodies(v: &serde_json::Value) {
         settings::SignInRules,
         settings::StorageBody,
         settings::AuditForwardSet,
-        settings::BackupSched
+        settings::BackupSched,
+        system_updates::UpdatesSet,
+        system_updates::Postpone
     );
     if let Ok(t) = serde_json::from_value::<crate::sessions_cfg::SessionTimes>(v.clone()) {
         let _ = t.validate();
@@ -569,6 +574,11 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/lynis", get(lynis_page))
         .route("/api/lynis/reports/{id}", delete(lynis_delete))
         .route("/api/jobs", get(jobs_get))
+        .route("/api/jobs/system_updates", get(system_updates::updates_get).post(system_updates::updates_set))
+        .route("/api/jobs/system_updates/run", post(system_updates::updates_run))
+        .route("/api/jobs/system_updates/log", get(system_updates::updates_log))
+        .route("/api/jobs/system_updates/restart", post(system_updates::updates_restart))
+        .route("/api/jobs/system_updates/postpone", post(system_updates::updates_postpone))
         .route("/api/jobs/{id}", post(job_set))
         .route("/api/jobs/{id}/run", post(job_run))
         .route("/api/automations", get(automations_get))

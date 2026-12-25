@@ -10,8 +10,10 @@
 //!
 //! * A copy installed by hand replaces itself (the program from the
 //!   release's archive for this platform), as with an update from the box.
-//! * A copy from a .deb or .rpm is left to its package manager: the release's
-//!   package is downloaded, checked, and the command to install it is given.
+//! * A Mac app is replaced as a whole from the disk image, where it can be (`mac_bundle.rs`, D198).
+//! * A copy from a .deb or .rpm is left to the update service of the package
+//!   (`package_update.rs`, D198). Without it, the release's package is downloaded,
+//!   checked, and the command to install it is given.
 
 use crate::config::AppPrefs;
 use anyhow::{Context, Result, anyhow, bail, ensure};
@@ -49,7 +51,12 @@ pub fn repo_for(p: &AppPrefs) -> Option<String> {
 
 /// The release keys built in, as bytes.
 pub fn trusted() -> Vec<Vec<u8>> {
-    RELEASE_KEYS.iter().filter_map(|k| hex::decode(k).ok()).filter(|k| k.len() == 32).collect()
+    let keys = RELEASE_KEYS.iter().map(|k| k.to_string());
+    // scripts/test-client-update-unit.sh signs its release with a key of its own. This code
+    // is not in a released client: scripts/package.sh refuses a program that has it.
+    #[cfg(feature = "test-tools")]
+    let keys = keys.chain(std::env::var("TAPKVM_TEST_RELEASE_KEY"));
+    keys.filter_map(|k| hex::decode(k).ok()).filter(|k| k.len() == 32).collect()
 }
 
 /// What the newest release offers this copy.
@@ -87,32 +94,30 @@ fn sums_name(kind: &Kind) -> &'static str {
     }
 }
 
+/// The release file of the package `name` for `manager` ("apt" or "dnf"), with `arch` as that manager calls it.
+pub fn package_file(manager: &str, name: &str, version: &str, arch: &str) -> String {
+    if manager == "apt" { format!("{name}_{version}_{arch}.deb") } else { format!("{name}-{version}-1.{arch}.rpm") }
+}
+
+/// The name of the client's package. The build for older systems has its own (D153).
+pub fn package_name(compat: bool) -> &'static str {
+    if compat { "tapkvm-client-compat" } else { "tapkvm-client" }
+}
+
 /// The package of this program for `manager` and CPU `arch` (`update::arch_of_target`).
-fn package_asset(manager: &str, arch: &str, version: &str) -> Option<String> {
-    let name = "tapkvm-client";
-    match manager {
+fn package_asset(manager: &str, compat: bool, arch: &str, version: &str) -> Option<String> {
+    let a = match (manager, arch) {
         // macOS (D147: Apple Silicon only); audit B3.
-        "disk-image" => (arch == "aarch64").then(|| format!("TapKVM-{version}-macos-apple-silicon.dmg")),
-        "apt" => {
-            let a = match arch {
-                "x86_64" => "amd64",
-                "aarch64" => "arm64",
-                "armv7" => "armhf",
-                _ => return None,
-            };
-            Some(format!("{name}_{version}_{a}.deb"))
-        }
-        "dnf" => {
-            let a = match arch {
-                "x86_64" => "x86_64",
-                "aarch64" => "aarch64",
-                "armv7" => "armv7hl",
-                _ => return None,
-            };
-            Some(format!("{name}-{version}-1.{a}.rpm"))
-        }
-        _ => None,
-    }
+        ("disk-image", "aarch64") => return Some(format!("TapKVM-{version}-macos-apple-silicon.dmg")),
+        ("apt", "x86_64") => "amd64",
+        ("apt", "aarch64") => "arm64",
+        ("apt", "armv7") => "armhf",
+        ("dnf", "x86_64") => "x86_64",
+        ("dnf", "aarch64") => "aarch64",
+        ("dnf", "armv7") => "armv7hl",
+        _ => return None,
+    };
+    Some(package_file(manager, package_name(compat), version, a))
 }
 
 /// From GitHub's answer for the newest release: what to get for a copy on
@@ -120,22 +125,27 @@ fn package_asset(manager: &str, arch: &str, version: &str) -> Option<String> {
 /// nothing newer than `running`, or no file for this copy. Only this
 /// release's own download URLs count (as on the box, `update_github.rs`).
 pub fn pick(release: &Value, repo: &str, running: &str, platform: &str, arch: &str, manager: Option<&'static str>) -> Option<Offer> {
+    // D144: the headless builds of 1.0.14 and before are not released any more.
+    if platform.ends_with("-headless") {
+        return None;
+    }
+    pick_file(release, repo, running, |version| match manager {
+        Some(m) => Some((package_asset(m, platform.ends_with("-compat"), arch, version)?, Kind::Package { manager: m })),
+        None => {
+            let (a, entry, _) = tapkvm_pkg::release::viewer_asset(platform, version)?;
+            Some((a, Kind::Program { entry }))
+        }
+    })
+}
+
+/// [`pick`] with the name and the kind of the file from `file` (given the version).
+fn pick_file(release: &Value, repo: &str, running: &str, file: impl FnOnce(&str) -> Option<(String, Kind)>) -> Option<Offer> {
     let tag = release["tag_name"].as_str()?;
     let version = tapkvm_pkg::release::tag_version(tag, Part::Client)?;
     if crate::update::Version::parse(version).is_none() || !crate::update::is_newer(version, running) {
         return None;
     }
-    // D144: the headless builds of 1.0.14 and before are not released any more.
-    if platform.ends_with("-headless") {
-        return None;
-    }
-    let (asset, kind) = match manager {
-        Some(m) => (package_asset(m, arch, version)?, Kind::Package { manager: m }),
-        None => {
-            let (a, entry, _) = tapkvm_pkg::release::viewer_asset(platform, version)?;
-            (a, Kind::Program { entry })
-        }
-    };
+    let (asset, kind) = file(version)?;
     let listed = |name: &str| {
         release["assets"].as_array().is_some_and(|a| {
             a.iter().any(|x| {
@@ -182,7 +192,10 @@ pub fn install_from(
             let mut name = exe.file_name().unwrap_or_default().to_os_string();
             name.push(".new");
             let new = exe.with_file_name(name);
-            std::fs::write(&new, &program).with_context(|| format!("cannot write {}", new.display()))?;
+            // On the disk before it takes the place of the old one: a power cut leaves a whole program.
+            let written =
+                std::fs::File::create(&new).and_then(|mut f| std::io::Write::write_all(&mut f, &program).and_then(|()| f.sync_all()));
+            written.with_context(|| format!("cannot write {}", new.display()))?;
             if let Err(e) = crate::update::replace_exe(exe, &new) {
                 let _ = std::fs::remove_file(&new);
                 return Err(e);
@@ -246,6 +259,11 @@ async fn get(c: &reqwest::Client, url: &str, max: u64) -> Result<Vec<u8>> {
 
 /// `None` for 404.
 async fn get_if_there(c: &reqwest::Client, url: &str, max: u64) -> Result<Option<Vec<u8>>> {
+    // A folder in place of GitHub, by the last part of the address (see `trusted`).
+    #[cfg(feature = "test-tools")]
+    if let Some(d) = std::env::var_os("TAPKVM_TEST_RELEASE") {
+        return Ok(std::fs::read(Path::new(&d).join(url.rsplit('/').next().unwrap_or_default())).ok());
+    }
     let mut r = c.get(url).send().await?;
     if !found(url, r.status().as_u16()).map_err(|e| anyhow!(e))? {
         return Ok(None);
@@ -258,26 +276,49 @@ async fn get_if_there(c: &reqwest::Client, url: &str, max: u64) -> Result<Option
     Ok(Some(out))
 }
 
-/// Ask GitHub what its newest client release offers this copy (D179: a tag
-/// `client-v…`, or a joint release `v…`).
-pub async fn check(repo: &str, exe: &Path) -> Result<Option<Offer>> {
+/// GitHub's answer for the newest client release (D179: a tag `client-v…`, or a joint
+/// release `v…`), for a program that runs `running`.
+async fn newest(c: &reqwest::Client, repo: &str, running: &str) -> Result<Value> {
     ensure!(valid_repo(repo), "the GitHub repository must look like owner/name");
+    let get = |url: String| async move { get_if_there(c, &url, 4 << 20).await.map_err(|e| format!("{e:#}")) };
+    tapkvm_pkg::release::newest_release(repo, Part::Client, running, get).await.map_err(|e| anyhow!(e))
+}
+
+/// Ask GitHub what its newest client release offers this copy.
+pub async fn check(repo: &str, exe: &Path) -> Result<Option<Offer>> {
     let platform = crate::update::platform_key().ok_or_else(crate::update::no_builds)?;
     let arch = crate::update::arch_of_target(env!("TAPKVM_BUILD_TARGET"));
-    let c = client()?;
-    let get = |url: String| {
-        let c = &c;
-        async move { get_if_there(c, &url, 4 << 20).await.map_err(|e| format!("{e:#}")) }
-    };
-    let release =
-        tapkvm_pkg::release::newest_release(repo, Part::Client, crate::update::CURRENT_VERSION, get).await.map_err(|e| anyhow!(e))?;
+    let release = newest(&client()?, repo, crate::update::CURRENT_VERSION).await?;
     let manager = crate::update::package_manager_of(exe, Path::new("/"));
     Ok(pick(&release, repo, crate::update::CURRENT_VERSION, &platform, arch, manager))
 }
 
+/// For the update service of the packages (`package_update.rs`, D198): the signed list, its
+/// signature and the package `name` of the newest release, all unchecked. `None`: nothing
+/// newer than `running`. Only from the repository built in.
+#[cfg(all(target_os = "linux", feature = "gui"))]
+pub async fn package_files(manager: &'static str, name: &str, arch: &str, running: &str) -> Result<Option<[Vec<u8>; 3]>> {
+    let repo = repo_for(&AppPrefs::default()).context("updates from GitHub are turned off")?;
+    let c = client()?;
+    let release = newest(&c, &repo, running).await?;
+    let file = |v: &str| Some((package_file(manager, name, v, arch), Kind::Package { manager }));
+    let Some(o) = pick_file(&release, &repo, running, file) else { return Ok(None) };
+    let get = |url: String, max| {
+        let c = &c;
+        async move { get(c, &url, max).await }
+    };
+    let (sums, sig) = signed_list(&o, &get).await?;
+    Ok(Some([sums, sig, get(o.url(), MAX_DOWNLOAD).await?]))
+}
+
+/// Where a package goes.
+pub fn downloads() -> Option<PathBuf> {
+    dirs::download_dir().or_else(dirs::home_dir)
+}
+
 /// Download and check the offer, then install it (see [`install_from`]).
 pub async fn install(offer: &Offer, exe: &Path) -> Result<Installed> {
-    let downloads = dirs::download_dir().or_else(dirs::home_dir).ok_or_else(|| anyhow!("no folder to put the package in"))?;
+    let downloads = downloads().ok_or_else(|| anyhow!("no folder to put the package in"))?;
     install_to(offer, exe, &downloads).await
 }
 
@@ -291,6 +332,12 @@ pub async fn install_to(offer: &Offer, exe: &Path, downloads: &Path) -> Result<I
     .await
 }
 
+/// The checksum list for `offer`, and its signature.
+async fn signed_list<F: Future<Output = Result<Vec<u8>>>>(offer: &Offer, get: &impl Fn(String, u64) -> F) -> Result<(Vec<u8>, Vec<u8>)> {
+    let list = format!("https://github.com/{}/releases/download/{}/{}", offer.repo, offer.tag, sums_name(&offer.kind));
+    Ok((get(list.clone(), 1 << 20).await?, get(format!("{list}.sig"), 4096).await?))
+}
+
 /// [`install`] with `get` for the downloads (URL, largest size).
 async fn install_with<F: Future<Output = Result<Vec<u8>>>>(
     offer: &Offer,
@@ -299,9 +346,7 @@ async fn install_with<F: Future<Output = Result<Vec<u8>>>>(
     keys: &[Vec<u8>],
     get: impl Fn(String, u64) -> F,
 ) -> Result<Installed> {
-    let list = format!("https://github.com/{}/releases/download/{}/{}", offer.repo, offer.tag, sums_name(&offer.kind));
-    let sums = get(list.clone(), 1 << 20).await?;
-    let sig = get(format!("{list}.sig"), 4096).await?;
+    let (sums, sig) = signed_list(offer, &get).await?;
     let sig = String::from_utf8_lossy(&sig).into_owned();
     if let (Some(path), Kind::Package { manager }) = (checked_in_downloads(offer, &sums, &sig, downloads, keys), &offer.kind) {
         return Ok(Installed::Downloaded { command: install_command(manager, &path), path });
@@ -424,6 +469,24 @@ mod tests {
         for junk in [json!({}), json!({ "tag_name": "latest" }), json!({ "tag_name": "v1.0.15", "assets": "x" })] {
             assert!(pick(&junk, "o/tapkvm", "1.0.14", "linux-aarch64", "aarch64", None).is_none());
         }
+    }
+
+    /// D153, D198: a package for older systems gets its own kind again. It got the main
+    /// package, which such a system cannot install.
+    #[test]
+    fn a_package_for_older_systems_is_updated_with_its_own_kind() {
+        let names = [
+            "SHA256SUMS",
+            "SHA256SUMS.sig",
+            "tapkvm-client_1.5.0_amd64.deb",
+            "tapkvm-client-compat_1.5.0_amd64.deb",
+            "tapkvm-client-compat-1.5.0-1.x86_64.rpm",
+        ];
+        let r = release("client-v1.5.0", &names);
+        let of = |platform: &str, m: &'static str| pick(&r, "o/tapkvm", "1.4.0", platform, "x86_64", Some(m)).map(|o| o.asset);
+        assert_eq!(of("linux-x86_64", "apt").as_deref(), Some("tapkvm-client_1.5.0_amd64.deb"));
+        assert_eq!(of("linux-x86_64-compat", "apt").as_deref(), Some("tapkvm-client-compat_1.5.0_amd64.deb"));
+        assert_eq!(of("linux-x86_64-compat", "dnf").as_deref(), Some("tapkvm-client-compat-1.5.0-1.x86_64.rpm"));
     }
 
     #[test]

@@ -42,6 +42,24 @@ pub enum NetdRequest {
         load: bool,
         persist: bool,
     },
+    /// Could the system updates run now (D197)? Changes nothing. Answer: `system_updates::Start`.
+    SystemUpdatesCheck,
+    /// Start them in the background. Answer: `system_updates::Start`.
+    SystemUpdatesStart,
+    /// The last run, or the one that works now. Answer: `system_updates::Status`.
+    SystemUpdatesStatus,
+    /// The log of a run (`None`: the last one). Answer: `system_updates::Log`.
+    SystemUpdatesLog {
+        #[serde(default)]
+        id: Option<i64>,
+    },
+    /// The system's own automatic updates. Answer: `system_updates::SecurityUpdates`.
+    SecurityUpdatesStatus,
+    /// Is a restart of the device needed? Answer: `system_updates::RestartNeed`.
+    RestartNeed,
+    /// Restart the device although the system updates run (an accepted risk).
+    /// `reboot` is refused then, with the code `reboot.updates`.
+    RebootDuringUpdates,
     /// Available package updates, read-only (D67).
     PackageUpdates {
         /// Refresh the package lists first (the daily job, D100).
@@ -542,6 +560,8 @@ impl NetdClient {
             // Longer than the programs of the helper may run (the constants above).
             NetdRequest::PackageUpdates { refresh: true } => Duration::from_secs(PACKAGE_LISTS_SECS + PACKAGE_QUERY_SECS + 30),
             NetdRequest::PackageUpdates { refresh: false } => Duration::from_secs(PACKAGE_QUERY_SECS + 30),
+            // systemd answers in seconds; a small board also reads its package lists for the release.
+            NetdRequest::SystemUpdatesStart | NetdRequest::SystemUpdatesCheck => Duration::from_secs(120),
             NetdRequest::SshKeygen { .. } => Duration::from_secs(SSH_KEYGEN_SECS + 30),
             // Then the check of the signature and the unpacking.
             NetdRequest::LynisUpdate => Duration::from_secs(3 * LYNIS_DOWNLOAD_SECS + 120),

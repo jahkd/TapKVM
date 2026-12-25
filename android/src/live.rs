@@ -12,6 +12,7 @@ use std::sync::mpsc as smpsc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tapkvm_proto::{Control, FrameHeader, MediaKind, flags};
+use tapkvm_reach::restart::Restart;
 use tokio_tungstenite::tungstenite::Message;
 
 /// Where each new picture goes: the screen's surface on a phone, nothing in tests.
@@ -88,6 +89,7 @@ pub fn ended(st: &mut Stats, why: String) {
     st.ended = true;
     st.you = false;
     st.kvm_available = false;
+    st.restart = None;
 }
 
 /// What the stream has shown so far.
@@ -124,6 +126,10 @@ pub struct Stats {
     pub also_learned: Option<Vec<String>>,
     /// The same, for the next connection of this stream.
     pub said: Option<Vec<String>>,
+    /// The box restarts soon, after system updates (D198).
+    pub restart: Option<Restart>,
+    /// The restart was postponed or called off: said once.
+    pub restart_off: bool,
 }
 
 impl Stats {
@@ -196,6 +202,12 @@ impl Session {
             }
             Control::Status { input, .. } => {
                 s.input = serde_json::to_value(input).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+                None
+            }
+            Control::RestartNotice { seconds, reason, can_postpone } => {
+                let told = Restart::told(seconds, &reason, can_postpone, Instant::now());
+                s.restart_off = told.is_none() && s.restart.is_some();
+                s.restart = told;
                 None
             }
             Control::Config { video: Some(c), .. } => {
@@ -499,6 +511,8 @@ fn start_with(address: &str, fp: &str, tunnel: Option<String>, also: Vec<String>
                     }
                 }
                 .await;
+                // The box tells it again on the next connection.
+                st.lock().unwrap().restart = None;
                 match one {
                     Err(e) if e == MOVED_BACK => {
                         log::info!("tapkvm-android: back on the box's own network");

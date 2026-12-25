@@ -107,22 +107,35 @@ impl Db {
     /// Raise an alert ("warn" or "error"). The same key again counts up, keeps
     /// the newest wording and is unread (and shown) again for everyone.
     pub fn notice_alert(&self, perm: &str, level: &str, title: &str, key: &str) -> Result<i64> {
+        self.notice_alert_link(perm, level, title, key, "")
+    }
+
+    /// The same with a page of the admin page that it opens.
+    pub fn notice_alert_link(&self, perm: &str, level: &str, title: &str, key: &str, link: &str) -> Result<i64> {
         let c = self.c();
         let now = crate::events::now_ms();
         let state = if level == "error" { "error" } else { "warn" };
         if let Some(id) = c.query_row("SELECT id FROM notices WHERE kind='alert' AND key=?1", [key], |r| r.get::<_, i64>(0)).optional()? {
             c.execute(
-                "UPDATE notices SET count=count+1, title=?2, state=?3, perm=?4, updated=?5 WHERE id=?1",
-                params![id, line(title), state, perm, now],
+                "UPDATE notices SET count=count+1, title=?2, state=?3, perm=?4, updated=?5, link=?6 WHERE id=?1",
+                params![id, line(title), state, perm, now, link],
             )?;
             c.execute("UPDATE notice_marks SET read=0, dismissed=0 WHERE notice_id=?1", [id])?;
             return Ok(id);
         }
         c.execute(
-            "INSERT INTO notices(kind, actor, perm, key, title, link, state, created, updated, finished) VALUES ('alert','',?1,?2,?3,'',?4,?5,?5,?5)",
-            params![perm, key, line(title), state, now],
+            "INSERT INTO notices(kind, actor, perm, key, title, link, state, created, updated, finished) VALUES ('alert','',?1,?2,?3,?6,?4,?5,?5,?5)",
+            params![perm, key, line(title), state, now, link],
         )?;
         Ok(c.last_insert_rowid())
+    }
+
+    /// Take back the alert with this key: what it asked for is done.
+    pub fn notice_remove(&self, key: &str) -> Result<()> {
+        let c = self.c();
+        c.execute("DELETE FROM notice_marks WHERE notice_id IN (SELECT id FROM notices WHERE kind='alert' AND key=?1)", [key])?;
+        c.execute("DELETE FROM notices WHERE kind='alert' AND key=?1", [key])?;
+        Ok(())
     }
 
     pub fn notice(&self, id: i64) -> Result<Option<Notice>> {

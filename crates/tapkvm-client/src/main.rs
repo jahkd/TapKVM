@@ -39,10 +39,15 @@ mod kiosk;
 mod kvm_input;
 /// Key combinations with no window system (shared with the Android engine).
 mod kvm_keys;
+// The Mac app replaced as a whole from its disk image (D198).
+mod mac_bundle;
 #[cfg(test)]
 mod moved_tests;
 mod net;
 mod ogg;
+// The update of a .deb or .rpm by the root service of the package (D198).
+#[cfg(all(target_os = "linux", feature = "gui"))]
+mod package_update;
 // Pairing links, with the tunnel of the box (D176).
 #[cfg(any(feature = "gui", test))]
 mod pairing;
@@ -76,7 +81,10 @@ struct Cli {
     /// Open it full screen.
     #[arg(long)]
     fullscreen: bool,
-    /// How entries written by 1.0.14 and before start it (not listed).
+    /// The look of the window that a restart replaces (`gui::Resume`, D198; not listed).
+    #[arg(long, hide = true)]
+    resume_window: Option<String>,
+    /// How entries written by 1.0.14 and before, and the services, start it (not listed).
     #[command(subcommand)]
     old: Option<Old>,
 }
@@ -93,6 +101,9 @@ enum Old {
     /// `kiosk run|enable|disable|status [SERVER]` (a Windows "Run" entry of 1.0.14, and the full-screen launcher).
     #[command(hide = true)]
     Kiosk { action: String, server: Option<String> },
+    /// What the update service of a .deb or .rpm runs (D198).
+    #[command(hide = true)]
+    PackageUpdate { what: Vec<String> },
 }
 
 /// What to start.
@@ -100,12 +111,14 @@ enum Old {
 enum Start {
     Window { server: Option<String>, fullscreen: bool },
     Kiosk { action: String, server: Option<String> },
+    PackageUpdate(Vec<String>),
 }
 
 fn start_of(cli: Cli) -> Start {
     match cli.old {
         Some(Old::Play { server, fullscreen }) => Start::Window { server: server.or(cli.server), fullscreen: fullscreen || cli.fullscreen },
         Some(Old::Kiosk { action, server }) => Start::Kiosk { action, server },
+        Some(Old::PackageUpdate { what }) => Start::PackageUpdate(what),
         None => Start::Window { server: cli.server, fullscreen: cli.fullscreen },
     }
 }
@@ -139,17 +152,34 @@ fn run() -> anyhow::Result<()> {
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "warn".into()))
         .with_writer(std::io::stderr)
         .init();
-    let start = start_of(Cli::parse());
-    update::cleanup_old();
+    let cli = Cli::parse();
+    let resume = cli.resume_window.as_deref().and_then(gui::Resume::parse);
+    let start = start_of(cli);
     tapkvm_reach::route::set_finder(std::sync::Arc::new(|fp, full| discover::find(fp, full).unwrap_or_default()));
-    match start {
-        Start::Kiosk { action, server } => kiosk::run(&action, server.as_deref()),
-        Start::Window { server: None, fullscreen } => gui::run(None, fullscreen, None),
-        Start::Window { server: Some(name), fullscreen } => {
-            let (server, said) = named_server(&config::path(), &name)?;
-            gui::run(server, fullscreen, said)
-        }
+    let (name, display) = match start {
+        Start::Kiosk { action, server } => return kiosk::run(&action, server.as_deref()),
+        #[cfg(target_os = "linux")]
+        Start::PackageUpdate(what) => return package_update::run(&what),
+        #[cfg(not(target_os = "linux"))]
+        Start::PackageUpdate(_) => anyhow::bail!("only for the packages of Linux"),
+        Start::Window { server, fullscreen } => (server, fullscreen),
+    };
+    let (server, said) = match name {
+        Some(name) => named_server(&config::path(), &name)?,
+        None => (None, None),
+    };
+    // Not at start: a new version that does not run for a minute can still go back (D198).
+    std::thread::spawn(|| {
+        std::thread::sleep(update::TRIAL);
+        update::settled();
+    });
+    let launch = gui::Launch { display, resume, kept: kiosk::kept(), ..Default::default() };
+    let restart = launch.restart.clone();
+    gui::run(server, said, launch)?;
+    if restart.load(std::sync::atomic::Ordering::Relaxed) {
+        std::process::exit(kiosk::RESTART_EXIT);
     }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -174,6 +204,14 @@ mod tests {
             assert!(s.is_err() || matches!(s, Ok(Start::Window { .. })), "{gone:?}");
         }
         assert!(start(&["record", "--duration", "5"]).is_err(), "no recording from the command line");
+    }
+
+    /// D198: a restart after an update hands the window over, with an argument that is not listed.
+    #[test]
+    fn a_restart_hands_the_window_over() {
+        let c = Cli::try_parse_from(["tapkvm-client", "--fullscreen", "--resume-window", "{}", "192.0.2.7:443"]).unwrap();
+        assert_eq!((c.resume_window.as_deref(), c.fullscreen, c.server.as_deref()), (Some("{}"), true, Some("192.0.2.7:443")));
+        assert!(!<Cli as clap::CommandFactory>::command().render_help().to_string().contains("resume"));
     }
 
     /// Entries written by 1.0.14 and before keep working after an update:
@@ -217,7 +255,7 @@ mod tests {
     fn help_lists_only_what_people_use() {
         let help = <Cli as clap::CommandFactory>::command().render_help().to_string();
         assert!(help.contains("--fullscreen") && help.contains("[SERVER]"), "{help}");
-        for hidden in ["play", "kiosk", "record", "update", "add"] {
+        for hidden in ["play", "kiosk", "package-update", "record", "update", "add"] {
             assert!(!help.contains(&format!("  {hidden} ")), "{hidden} listed:\n{help}");
         }
     }

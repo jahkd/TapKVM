@@ -98,6 +98,9 @@ HDMI source ──► │ C790 (TC358743) ─CSI─► /dev/video0              
 | `hwprofile.rs`, `settings_apply.rs` | Settings recommended for the hardware (D93). What a running server does after a setting changes |
 | `hwinfo.rs` | Hardware inventory (D122): network interfaces, Bluetooth, disks, PCI, sensors, CPU clock and firmware, read from `/sys` and `/proc` by pure functions (paths are parameters). The API handler is `api/hardware.rs::hardware_get` |
 | `netd_tools.rs`, `api/tools.rs` | fail2ban, needrestart, apt-listbugs, libpam-tmpdir (D119): status, limits, bans, restarts, bug checks, removal. Installs go through the hardening items in `netd_hardening.rs` |
+| `netd_packages/`, `system_updates.rs` | System updates (D197): start and refusals, the run as its own unit, state and log on the disk, the system's own automatic updates. One package action at a time. `system_updates.rs` has the answer types that the server shares |
+| `os_updates/` | The job for system updates in the server (D197): `window.rs` finds the next window, `mod.rs` starts the run and records its end, `restart.rs` has the restart, its countdown and the check after the start |
+| `kernels.rs` | Is a restart needed? Compares kernels only within the family that runs (D197) |
 | `terminal.rs`, `netd_term.rs` | Web terminal (D66): WebSocket bridge with the session rules. The root helper opens the pseudo-terminal and starts the login shell |
 | `modules.rs` | Kernel modules and packages (D67): protected-module list, `/proc/modules` parsing, package-manager detection |
 | `plain.rs`, `tls_server.rs` | Optional unencrypted LAN video (D62). TLS configuration and cipher order (D59) |
@@ -175,7 +178,7 @@ HDMI source ──► │ C790 (TC358743) ─CSI─► /dev/video0              
 | `discover.rs` | mDNS browse |
 | `avsync.rs` | Audio slaved to the shown video pts (G7) |
 | `png.rs` | Dependency-free PNG encoder for snapshots (G5) |
-| `auto_update.rs`, `update.rs`, `github_update.rs` | Updates (G12, D170). `auto_update.rs` decides when to check and what to install without a question. `github_update.rs` gets a signed release from GitHub. `update.rs` gets a build from the box over the pinned connection, only after a click |
+| `auto_update.rs`, `update.rs`, `github_update.rs`, `mac_bundle.rs`, `package_update.rs` | Updates (G12, D170). `auto_update.rs` decides when to check and what to install without a question. `github_update.rs` gets a signed release from GitHub. `update.rs` gets a build from the box over the pinned connection, only after a click. `mac_bundle.rs` replaces a Mac app as a whole. `package_update.rs` is the root service of a .deb or .rpm, and the wish that a client gives it (D198) |
 | `ogg.rs` | Ogg/Opus writer |
 | `audio_out.rs` | Smooth sound over a jittery link: an adaptive buffer between the network and the sound device (D134) |
 | `kiosk.rs` | Preferences → Full screen at login: a screen that only shows the box (D131, D144). It works on Windows (a "Run" entry), macOS (a LaunchAgent) and Linux (it hands over to `tapkvm-client-kiosk`, a user service) |
@@ -185,6 +188,6 @@ HDMI source ──► │ C790 (TC358743) ─CSI─► /dev/video0              
 
 - `tapkvm-proto`: frame header and JSON control messages shared by server and clients, the Android app included.
 - `tapkvm-pkg`: the signed update package format (manifest, signing, checks, unpacking). It also has the check of the signed checksum list of a release (`release.rs`). The server, the client, the Android app and `cargo xtask bundle` use it.
-- `tapkvm-reach`: the way to a box (D159). It has the private network first, then the Cloudflare tunnel (`route.rs`, `schedule.rs`). It also has the end of the tunnel in the app (`forward.rs`, `pipe.rs`) and the rules for a first contact (`first_contact.rs`). `page.rs` is the admin page in the apps: the calls to the box and the proxy on `127.0.0.1` (D185). The server, the client and the Android app use it.
+- `tapkvm-reach`: the way to a box (D159). It has the private network first, then the Cloudflare tunnel (`route.rs`, `schedule.rs`). It also has the end of the tunnel in the app (`forward.rs`, `pipe.rs`) and the rules for a first contact (`first_contact.rs`). `page.rs` is the admin page in the apps: the calls to the box and the proxy on `127.0.0.1` (D185). The server, the client and the Android app use it. `restart.rs` is the countdown to a restart of the box, as both apps show it (D198).
 - `tapkvm-android` (`android/`): the Android app (D166). The screens are Kotlin and Jetpack Compose (`android/app/`). The Rust engine (`android/src/`) has connections, pairing, decoding and updates (docs/ANDROID.md).
 - `tapkvm-hid-proto` (`no_std`): the keyboard/mouse bridge protocol and HID descriptors, shared with `firmware/tapkvm-hid-bridge`.

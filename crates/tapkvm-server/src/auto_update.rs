@@ -64,7 +64,7 @@ pub fn decide(f: Facts) -> Step {
     }
 }
 
-/// Who uses the box now. The camera stream of Home Assistant does not count.
+/// Who uses the box now. Home Assistant and full-screen displays do not count.
 pub fn in_use(app: &App) -> Option<String> {
     if let Some(c) = app.kvm.controller() {
         return Some(format!("{} controls the source", c.user));
@@ -75,7 +75,7 @@ pub fn in_use(app: &App) -> Option<String> {
     if crate::terminal::in_use() || crate::console::in_use() {
         return Some("a terminal is open".into());
     }
-    app.hub.watched().then(|| "someone watches".into())
+    app.hub.watcher().map(|_| "someone watches".into())
 }
 
 /// The version that waits, and since when.

@@ -309,11 +309,38 @@ pub(crate) fn pipe_from_child<T>(
     }
 }
 
+/// The backups that are made now, by data folder: the system updates wait for them (D197).
+static MAKING: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(vec![]);
+
+pub struct Making(PathBuf);
+
+impl Making {
+    pub fn new(data_dir: &Path) -> Self {
+        MAKING.lock().unwrap_or_else(|e| e.into_inner()).push(data_dir.into());
+        Making(data_dir.into())
+    }
+}
+
+impl Drop for Making {
+    fn drop(&mut self) {
+        let mut v = MAKING.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(i) = v.iter().position(|p| *p == self.0) {
+            v.swap_remove(i);
+        }
+    }
+}
+
+/// Is a backup made now?
+pub fn making(data_dir: &Path) -> bool {
+    MAKING.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|p| p == data_dir)
+}
+
 pub async fn create_backup(db_snapshot: &str, dir: &str, kind: &str, keep: usize, data_dir: &Path) -> Res {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
     anyhow::ensure!(["manual", "scheduled"].contains(&kind), "unknown backup kind {kind}");
     backup_folder(dir, data_dir)?;
+    let _making = Making::new(data_dir);
     // Never a "backup" without the database: tar --ignore-failed-read would
     // quietly skip a missing snapshot (and rotation could then delete a good one).
     let snap_file = handed_over(db_snapshot, ".db")?;

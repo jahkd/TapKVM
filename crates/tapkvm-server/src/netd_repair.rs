@@ -11,7 +11,7 @@
 //!    answering `iw` at all: `modprobe -r brcmfmac; modprobe brcmfmac`.
 //! 3. **Reboot** after 5 minutes still broken, at most [`MAX_REBOOTS_PER_DAY`]
 //!    times in 24 h (recorded in [`REBOOT_LOG`]) so a dead chip can't cause a
-//!    boot loop. The hardware watchdog (D2) covers a frozen system separately.
+//!    boot loop. It waits while packages are installed (D197). The hardware watchdog (D2) covers a frozen system separately.
 //!
 //! Every automatic step is logged and written to the audit trail as actor
 //! "system" (the event carries `audit`; `main.rs` turns it into an entry):
@@ -42,6 +42,8 @@ pub struct Repair {
     pub broken_since: Option<Instant>,
     pub reloaded: bool,
     pub reboot_refused: bool,
+    /// A reboot waits for the system updates or an update of TapKVM (said once).
+    pub reboot_waits: bool,
     pub last_check: Option<Instant>,
 }
 

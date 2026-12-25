@@ -1919,7 +1919,7 @@ fn session_page() -> Context {
         const window = {};
         const [route, refresh, renderElevation, stopLogLive, loadingNotes, listsFailed] = Array(6).fill(() => {});
         const emptyWatch = { takeRecords() {} }, lyPoll = { cancel() {} };
-        let jbPoll = null, lbPoll = null, bkPoll = null, toolsTimer = null;
+        let jbPoll = null, lbPoll = null, suPoll = null, bkPoll = null, toolsTimer = null;
         const ask = () => Promise.resolve({ password: "x" });
         $("#login-view").classList.add("hidden");
         globalThis.loginShown = () => !$("#login-view").classList.contains("hidden");
@@ -2292,4 +2292,111 @@ fn the_recovery_codes_are_shown() {
     c.eval(Source::from_bytes(&format!("{stand_ins}\n{text}\n{body}\nshowRecoveryCodes(['aaaaa-bbbbb', 'ccccc-ddddd']);")))
         .unwrap_or_else(|e| panic!("the dialog does not open: {e}"));
     assert_eq!(js(&mut c, "shown.includes('aaaaa-bbbbb') && shown.includes('ccccc-ddddd') && shown.includes('.txt')"), "true");
+}
+
+// ------------------------------------------------------------------ system updates (D197)
+
+/// The page as it is while an answer of `GET /api/jobs/system_updates` is shown.
+const SU: &str = r#"var SU = { job: { schedule: "monthly" }, day: "first-sunday", from: "03:00", to: "05:00",
+    when: "the first Sunday of the month, 03:00 to 05:00", next: 99, clock_trusted: true, refused: null,
+    helper: { pm: "apt", running: false, run: { id: 5, status: "done", step: "finish", message: "2 packages updated", notes: [],
+      changes: [{ name: "openssl", old: "3.5.1", new: "3.5.2" }, { name: "new", new: "1" }, { name: "gone", old: "2" }] } },
+    restart: { mode: "ask", countdown: null, pending: null, checked: null } };
+  var W = { run: 5, reason: "a new kernel is installed", automatic: false, after: null, postpones_left: 3, blocked: null, requested: false };
+  var su = (o) => ({ ...SU, ...o }); var T = (t) => "t" + t;
+  var wait = (p, r) => su({ restart: { ...SU.restart, ...r, pending: { ...W, ...p } } });"#;
+
+fn su_page() -> Context {
+    let mut c = page();
+    c.eval(Source::from_bytes(SU)).unwrap();
+    c
+}
+
+#[test]
+fn the_day_of_the_system_updates_fits_the_form() {
+    let mut c = su_page();
+    assert_eq!(js(&mut c, r#"suDay("last-friday")"#), r#"{"nth":"last","weekday":"friday","date":1}"#);
+    assert_eq!(js(&mut c, r#"suDay("15")"#), r#"{"nth":"date","weekday":"sunday","date":15}"#);
+    for d in ["first-sunday", "fourth-monday", "1", "31"] {
+        assert_eq!(js(&mut c, &format!("suDayKey(suDay('{d}'))")), format!("\"{d}\""));
+        assert!(crate::os_updates::window::Day::parse(d).is_some());
+    }
+}
+
+#[test]
+fn the_system_updates_card_says_how_it_stands() {
+    let mut c = su_page();
+    let mut t = |e: &str| js(&mut c, e);
+    assert_eq!(t("suChip(SU)"), r#"["monthly","ok"]"#);
+    assert_eq!(t("suChip(su({ job: { schedule: 'off' } }))"), r#"["off",""]"#);
+    assert_eq!(t("suChip(wait({}))"), r#"["restart needed","warn"]"#);
+    assert_eq!(t("suChip(su({ helper: { unsupported: 'no package manager' } }))"), r#"["not available",""]"#);
+    assert_eq!(t("suChip(su({ helper: { error: 'no answer' } }))"), r#"["unknown","warn"]"#);
+    assert_eq!(t("suChip(su({ helper: { running: true, run: { step: 'install' } } }))"), r#"["running…",""]"#);
+    assert_eq!(t("suChip(su({ helper: { running: false, run: { status: 'failed' } } }))"), r#"["last run failed","err"]"#);
+    let rows = t("suRows(SU, T)");
+    assert!(rows.contains("t99") && rows.contains("t5: done. 2 packages updated"), "{rows}");
+    assert!(t("suRows(su({ helper: { running: true, run: { step: 'install' } } }), T)").contains("installing the updates"));
+    assert!(t("suRows(su({ refused: { at: 7, text: 'a recording runs' } }), T)").contains("t7: a recording runs"));
+    assert!(!t("suRows(su({ job: { schedule: 'off' }, next: null }), T)").contains("\"Next\",\"t"));
+    // The page and the program use the same words for a step.
+    for s in ["start", "lock", "repair", "lists", "install", "autoremove", "clean", "finish"] {
+        let step: crate::system_updates::Step = serde_json::from_value(serde_json::json!(s)).unwrap();
+        assert_eq!(t(&format!("SU_STEPS.{s}")), format!("\"{}\"", step.text()));
+    }
+}
+
+#[test]
+fn the_package_list_shows_both_versions_escaped() {
+    let mut c = su_page();
+    let html = js(&mut c, "suChanges(SU.helper.run.changes)");
+    assert!(html.contains("3.5.1") && html.contains("3.5.2") && html.contains("new package") && html.contains("removed"), "{html}");
+    assert_eq!(js(&mut c, "suChanges([])"), r#""""#, "the page says that there is nothing");
+    let html = js(&mut c, r#"suChanges([{ name: "<img src=x>", old: "<b>", new: "<i>" }])"#);
+    assert!(!html.contains("<img") && !html.contains("<b>") && !html.contains("<i>"), "{html}");
+}
+
+#[test]
+fn a_waiting_restart_offers_now_and_later() {
+    let mut c = su_page();
+    let mut t = |e: &str| js(&mut c, e);
+    assert_eq!(t("suWaiting(SU, T)"), "null");
+    let w = t("suWaiting(wait({}), T)");
+    assert!(w.contains("a new kernel is installed") && w.contains(r#""now":true,"later":true"#), "{w}");
+    let w = t("suWaiting(wait({ after: 50, blocked: 'postponed by anna' }), T)");
+    assert!(w.contains("Postponed to t50") && w.contains(r#""later":false"#) && !w.contains("by anna"), "{w}");
+    let w = t("suWaiting(wait({ automatic: true, blocked: 'anna watches' }, { mode: 'needed' }), T)");
+    assert!(w.contains("In the window, the device restarts by itself") && w.contains("anna watches"), "{w}");
+    assert!(t("suWaiting(wait({}, { countdown: 125 }), T)").contains("in 2:05"));
+    let w = t("suWaiting(wait({}, { mode: 'never' }), T)");
+    assert!(w.contains(r#""now":true,"later":false"#), "nothing to postpone: {w}");
+    let w = t("suWaiting(wait({ requested: true }), T)");
+    assert!(w.contains(r#""now":false,"later":false"#), "{w}");
+}
+
+#[test]
+fn the_restart_banner_counts_down_and_offers_an_hour() {
+    let mut c = su_page();
+    let mut t = |e: &str| js(&mut c, e);
+    assert_eq!(t("restartNote(null)"), "null");
+    assert_eq!(t("restartNote({ reason: 'x', can_postpone: false })"), "null", "called off");
+    let n = t("restartNote({ seconds: 299, reason: 'a new kernel is installed', can_postpone: true })");
+    assert!(n.contains("4:59") && n.contains("a new kernel is installed") && n.contains(r#""hour":true"#), "{n}");
+    assert!(t("restartNote({ seconds: 0, reason: 'x', can_postpone: false })").contains("0:00"));
+}
+
+/// The countdown is on every page and for every sign-in: before `refresh` ends without
+/// `dashboard.view`. A poll of the card leaves the form fields alone.
+#[test]
+fn the_restart_banner_and_the_card_follow_the_server() {
+    let body = super::consistency::js_fn_body(APP_JS, "refresh");
+    let note = body.find("renderRestartNote(s.restart_notice)").expect("refresh shows the countdown");
+    assert!(note < body.find("if (!s.stream) return").unwrap());
+    let card = super::consistency::js_fn_body(APP_JS, "loadSysUpdates");
+    assert!(card.contains("if (!poll) fillSysUpdates(") && card.contains("BACKGROUND)"), "{card}");
+    let at = INDEX_HTML.find(r#"id="restart-note""#).unwrap();
+    assert!(at < INDEX_HTML.find(r#"<main class="page">"#).unwrap(), "above every page");
+    for sel in ["#su-form", "#su-run", "#su-restart", "#su-later", "#rn-hour", "#rn-window"] {
+        assert!(super::web_guards::action_perms().iter().any(|a| a.sel == sel), "{sel} is not in ACTION_PERMS");
+    }
 }

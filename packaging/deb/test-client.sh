@@ -12,7 +12,8 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 DEB=$(find /pkgs -maxdepth 1 -name "tapkvm-client_*_$ARCH.deb" | sed -n 1p)
 echo "-- contents of $(basename "$DEB")"
 LIST=$(dpkg-deb -c "$DEB")
-for f in ./usr/bin/tapkvm-client ./usr/bin/tapkvm-client-kiosk ./usr/share/applications/tapkvm.desktop ./usr/share/doc/tapkvm-client/copyright; do
+for f in ./usr/bin/tapkvm-client ./usr/bin/tapkvm-client-kiosk ./usr/share/applications/tapkvm.desktop ./usr/share/doc/tapkvm-client/copyright \
+         ./usr/lib/systemd/system/tapkvm-client-update.path ./usr/lib/systemd/system/tapkvm-client-update.timer ./usr/lib/systemd/system/tapkvm-client-update.service ./usr/lib/tmpfiles.d/tapkvm-client-update.conf; do
   grep -q " $f\$" <<<"$LIST" || fail "$f is not in the package"
 done
 # The names of 1.0.14 and before, which older screens and menus start (D144).
@@ -51,13 +52,21 @@ tapkvm-viewer --version | grep -q "^tapkvm-client " || fail "tapkvm-viewer is no
 ! ldd /usr/bin/tapkvm-client | grep -q 'not found' || fail "libraries missing: $(ldd /usr/bin/tapkvm-client | grep 'not found')"
 grep -q '^Exec=/usr/bin/tapkvm-client$' /usr/share/applications/tapkvm.desktop || fail "menu entry does not start the client"
 grep -q '^Icon=tapkvm$' /usr/share/applications/tapkvm.desktop && [ -s /usr/share/icons/hicolor/scalable/apps/tapkvm.svg ] && [ -s /usr/share/icons/hicolor/512x512/apps/tapkvm.png ] || fail "menu icon missing (D133)"
+# The update service (D198): what a user can do is open the pipe, and only root starts the update.
+# With the real systemd: scripts/test-client-update-unit.sh.
+! grep -qa TAPKVM_TEST_RELEASE /usr/bin/tapkvm-client || fail "the package holds a test build, which takes a test key"
+grep -qx 'p /run/tapkvm-client/ask 0666 root root -' /usr/lib/tmpfiles.d/tapkvm-client-update.conf || fail "the pipe of the update service is not as it must be"
+grep -qx 'ExecStart=/usr/bin/tapkvm-client package-update' /usr/lib/systemd/system/tapkvm-client-update.service || fail "the update service starts something else"
+[ ! -e /var/lib/tapkvm-client-update ] || [ "$(stat -c '%a %U' /var/lib/tapkvm-client-update)" = "700 root" ] || fail "others can open the folder of the update service"
 tapkvm-client-kiosk --help | grep -q "enable" || fail "tapkvm-client-kiosk --help"
 [ "$(tapkvm-client-kiosk status)" = off ] || fail "the full-screen screen must be off after install"
 tapkvm-client-kiosk enable 'bad;name' 2>/dev/null && fail "a server name with a shell character was accepted" || true
 [ ! -e "$HOME/.config/autostart/tapkvm.desktop" ] || fail "a refused enable left an autostart entry"
 echo "-- purge"
 apt-get purge -y -qq tapkvm-client > /tmp/purge.log 2>&1 || { cat /tmp/purge.log; fail "purge"; }
-for f in /usr/bin/tapkvm-client /usr/bin/tapkvm-client-kiosk /usr/bin/tapkvm-viewer /usr/bin/tapkvm-viewer-kiosk /usr/share/applications/tapkvm.desktop; do
+for f in /usr/bin/tapkvm-client /usr/bin/tapkvm-client-kiosk /usr/bin/tapkvm-viewer /usr/bin/tapkvm-viewer-kiosk /usr/share/applications/tapkvm.desktop \
+         /usr/lib/systemd/system/tapkvm-client-update.path /var/lib/tapkvm-client-update /run/tapkvm-client \
+         /etc/systemd/system/multi-user.target.wants/tapkvm-client-update.path; do
   [ ! -e "$f" ] && [ ! -L "$f" ] || fail "$f left after purge"
 done
 echo "client package test ($ARCH): PASSED"

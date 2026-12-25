@@ -85,7 +85,10 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.outlined.Fullscreen
 import androidx.compose.material.icons.outlined.LockOpen
@@ -129,6 +132,17 @@ const val MIN_PICTURE_DP = 120f
  */
 fun keyboardBarOneRow(roomDp: Float): Boolean = roomDp < KEYBOARD_BAR_DP + MIN_PICTURE_DP
 
+/**
+ * Whether the card of a restart has room beside the keys: dp above the phone's keyboard. In full
+ * screen, the keys and the dock float over the picture and take more of it. Only the person in
+ * control types, and the box does not restart then (D197): so the keys go first, and the top
+ * bar says it.
+ */
+fun restartCardFits(roomDp: Float, keyboard: Boolean, fullScreen: Boolean): Boolean = !keyboard || roomDp >= if (fullScreen) 400f else 300f
+
+/** Whether *Postpone* goes under the text of the card: beside it, a large text has too little width. */
+fun restartCardStacked(widthDp: Float, fontScale: Float, low: Boolean): Boolean = !low && widthDp / fontScale < 300f
+
 /** Starts the typing field with this, so that Backspace in an empty field still reaches the box. */
 const val TYPING_START = "\u200B"
 
@@ -145,6 +159,11 @@ fun ViewerScreen(m: AppModel, v: Screen.Viewer, surface: (Surface?) -> Unit, sna
         val density = LocalDensity.current
         val ime = with(density) { WindowInsets.ime.getBottom(density).toDp() }
         val oneRow = keyboardBarOneRow((maxHeight - ime).value)
+        val restart = m.stream.restart?.takeIf { restartCardFits((maxHeight - ime).value, keyboard, m.fullScreen) }
+        // No room for the card: the bar says it.
+        val inBar = if (restart == null) m.stream.restart?.text else null
+        val low = maxHeight < LOW_WINDOW
+        val stacked = restartCardStacked(maxWidth.value, density.fontScale, low)
         LaunchedEffect(m.dock, m.dockTouches, m.sheet, m.stream.control, m.statistics) {
             if (m.dock) {
                 delay(DOCK_SHOWN_MS)
@@ -153,7 +172,7 @@ fun ViewerScreen(m: AppModel, v: Screen.Viewer, surface: (Surface?) -> Unit, sna
         }
         Scaffold(
             topBar = {
-                if (bars && !wide) ViewerBar(m, v, keyboard) { keyboard = !keyboard }
+                if (bars && !wide) ViewerBar(m, v, keyboard, inBar) { keyboard = !keyboard }
             },
             snackbarHost = snack,
             containerColor = if (wide) Color.Black else MaterialTheme.colorScheme.background,
@@ -165,8 +184,14 @@ fun ViewerScreen(m: AppModel, v: Screen.Viewer, surface: (Surface?) -> Unit, sna
                         if (bars && wide) {
                             Surface(color = Color.Black.copy(alpha = 0.55f), contentColor = OnPicture, modifier = Modifier.fillMaxWidth().statusBarsPadding()) {
                                 // The navigation bar and the camera cutout are at the sides in landscape.
-                                Box(Modifier.windowInsetsPadding(sides)) { ViewerBar(m, v, keyboard, overlay = true) { keyboard = !keyboard } }
+                                Box(Modifier.windowInsetsPadding(sides)) { ViewerBar(m, v, keyboard, inBar, overlay = true) { keyboard = !keyboard } }
                             }
+                        }
+                        // Under the bar and above the message: it covers no control. In full screen
+                        // no bar is above it, so it keeps clear of the camera itself.
+                        restart?.let {
+                            val clear = WindowInsets.safeDrawing.only(if (bars) WindowInsetsSides.Horizontal else WindowInsetsSides.Horizontal + WindowInsetsSides.Top)
+                            RestartCard(it, m::postponeRestart, !low, stacked, Modifier.align(Alignment.CenterHorizontally).windowInsetsPadding(clear))
                         }
                         Messages(m, Modifier.weight(1f).fillMaxWidth())
                         // Full screen: the keys stay, so the message is above them.
@@ -203,7 +228,7 @@ private fun FloatingDock(m: AppModel, keyboard: Boolean, toggleKeyboard: () -> U
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ViewerBar(m: AppModel, v: Screen.Viewer, keyboard: Boolean, overlay: Boolean = false, toggleKeyboard: () -> Unit) {
+private fun ViewerBar(m: AppModel, v: Screen.Viewer, keyboard: Boolean, restart: String?, overlay: Boolean = false, toggleKeyboard: () -> Unit) {
     val colors = if (overlay) {
         TopAppBarDefaults.topAppBarColors(
             containerColor = Color.Transparent,
@@ -215,7 +240,7 @@ private fun ViewerBar(m: AppModel, v: Screen.Viewer, keyboard: Boolean, overlay:
     } else {
         TopAppBarDefaults.topAppBarColors()
     }
-    val state = listOf(m.stream.state, m.stream.route).filter { it.isNotEmpty() }.joinToString(" · ")
+    val state = restart ?: listOf(m.stream.state, m.stream.route).filter { it.isNotEmpty() }.joinToString(" · ")
     TopBar(
         v.name,
         line2 = state,
@@ -302,6 +327,50 @@ private fun Messages(m: AppModel, modifier: Modifier) {
 
 /** The widest a message over the picture gets. */
 private val MESSAGE_WIDTH = 420.dp
+
+/** Under this height, the card of a restart leaves out the reason. */
+private val LOW_WINDOW = 480.dp
+
+/** The box restarts soon, after system updates (D198). The rest of the screen works as before. */
+@Composable
+private fun RestartCard(r: Restart, postpone: () -> Unit, reason: Boolean, stacked: Boolean, modifier: Modifier) {
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        tonalElevation = 3.dp,
+        // TalkBack says it once, and not again with each second.
+        modifier = modifier.padding(horizontal = 16.dp, vertical = 8.dp).widthIn(max = MESSAGE_WIDTH).semantics { paneTitle = "The box restarts soon" }.testTag("restart"),
+    ) {
+        val words: @Composable (Modifier) -> Unit = { mod ->
+            Column(mod) {
+                Text(r.text, style = MaterialTheme.typography.titleSmall)
+                if (reason && r.reason.isNotEmpty()) {
+                    Text(r.reason, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+        val button: @Composable (Modifier) -> Unit = { mod ->
+            if (r.postpone != Postpone.No) {
+                FilledTonalButton(onClick = postpone, enabled = r.postpone == Postpone.Offer, modifier = mod.testTag("postpone")) { Text("Postpone") }
+            }
+        }
+        if (stacked) {
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                words(Modifier.fillMaxWidth())
+                button(Modifier.align(Alignment.End))
+            }
+        } else {
+            Row(
+                Modifier.padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp).heightIn(min = 48.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                words(Modifier.weight(1f))
+                button(Modifier)
+            }
+        }
+    }
+}
 
 /** The stream ended: why, and a way back. In a low window it scrolls. */
 @Composable

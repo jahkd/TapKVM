@@ -42,7 +42,38 @@ case "$(uname -m)" in
     exit 1 ;;
 esac
 
+%preun
+# The update service (D198) goes with the package. When an admin turned it off, its folder
+# stays, so a new install does not turn it on again.
+if [ "$1" -eq 0 ] && command -v systemctl >/dev/null; then
+  if systemctl is-enabled --quiet tapkvm-client-update.path 2>/dev/null; then rm -rf /var/lib/tapkvm-client-update; fi
+  systemctl disable tapkvm-client-update.path >/dev/null 2>&1 || :
+  if [ -d /run/systemd/system ]; then systemctl stop tapkvm-client-update.path tapkvm-client-update.timer >/dev/null 2>&1 || :; fi
+fi
+
+%postun
+if [ "$1" -eq 0 ]; then
+  rm -rf /run/tapkvm-client
+  if [ -d /run/systemd/system ]; then systemctl daemon-reload >/dev/null 2>&1 || :; fi
+fi
+
 %posttrans
+# The service that installs a newer signed release when a user's client asks for it (D198). It is
+# here and not in %%post: the scripts of the package that this one replaces run before this.
+# On at the first install only: what an admin turned off stays off. The folder says that it was here.
+if command -v systemd-tmpfiles >/dev/null; then systemd-tmpfiles --create /usr/lib/tmpfiles.d/tapkvm-client-update.conf >/dev/null 2>&1 || :; fi
+if command -v systemctl >/dev/null; then
+  if [ -d /run/systemd/system ]; then systemctl daemon-reload >/dev/null 2>&1 || :; fi
+  if [ ! -d /var/lib/tapkvm-client-update ]; then
+    mkdir -m 0700 /var/lib/tapkvm-client-update
+    systemctl enable tapkvm-client-update.path >/dev/null 2>&1 || :
+  fi
+  if [ -d /run/systemd/system ] && systemctl is-enabled --quiet tapkvm-client-update.path 2>/dev/null; then
+    # Do not wait: at a stop of the service, this start waits for the service, and the
+    # service waits for this script.
+    systemctl start --no-block tapkvm-client-update.path >/dev/null 2>&1 || :
+  fi
+fi
 # An upgrade from 1.0.14's headless tapkvm-client: its TV box service
 # (tapkvm-client-tv) and the tapkvm-tv account it ran as are retired (D144).
 if [ ! -e /usr/lib/systemd/system/tapkvm-client-tv.service ] && getent passwd tapkvm-tv >/dev/null; then

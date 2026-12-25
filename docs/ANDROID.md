@@ -138,6 +138,12 @@ These items work:
   again. It also tries again when the box is at its viewer limit. While there
   is no live picture, the state shows over the picture, also in full screen.
   If the source gives no signal, the state is *No HDMI signal*.
+- **Restart of the box (D198):** after system updates, the box can need a restart.
+  A card over the top of the picture shows the time that is left and the reason.
+  You can continue to work. *Postpone* asks the box to restart later, and shows
+  only if your account may do this. If a low screen has no room for the card
+  beside the keys, the top bar shows the time. When the box restarts, the app
+  connects again.
 - **In the background (D177):** when the app goes to the background, it gives
   back control and stops the stream. It opens the stream again when you come
   back. Recents shows no picture of the viewer, the sign-in or the admin page.

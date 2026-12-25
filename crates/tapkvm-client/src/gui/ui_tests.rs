@@ -1060,6 +1060,148 @@ fn a_background_install_restarts_an_idle_window() {
     assert!(text.contains("Restart now") && text.contains("99.0.0"), "{text}");
 }
 
+/// A display with an update installed in the background, one frame drawn.
+fn updated(display: bool) -> (TapKvmApp, mpsc::UnboundedReceiver<Control>, egui::Context) {
+    let (mut a, rx) = playing(true);
+    let ctx = egui::Context::default();
+    a.launch.display = display;
+    a.fullscreen = display;
+    a.results_tx.send(super::AsyncResult::Installed(Ok(crate::update::Outcome::Restart { version: "99.0.0".into() }))).unwrap();
+    draw(&mut a, &ctx, 1);
+    (a, rx, ctx)
+}
+
+fn ago(secs: u64) -> std::time::Instant {
+    std::time::Instant::now() - std::time::Duration::from_secs(secs)
+}
+
+/// D198: a full-screen display has nobody who clicks: a short notice, then the new version.
+#[test]
+fn a_full_screen_display_restarts_by_itself_after_a_notice() {
+    let (mut a, _rx, ctx) = updated(true);
+    let (text, _) = draw(&mut a, &ctx, 1);
+    assert!(!a.relaunched && text.contains("Version 99.0.0 is installed. The client starts again in 10 seconds."), "{text}");
+    a.restart_at = Some(ago(0));
+    draw(&mut a, &ctx, 1);
+    assert!(a.relaunched && a.current.is_none());
+    // Control, a recording or a dialog that starts during the notice stops it.
+    let blocks: [fn(&mut TapKvmApp); 3] = [
+        |a| a.shared.lock().unwrap().kvm.as_mut().unwrap().you = true,
+        |a| {
+            let d = crate::fake_server::tmp("restart-rec");
+            a.shared.lock().unwrap().recorder = Some(crate::record::Recorder::start(&d, "x").unwrap());
+        },
+        |a| a.dialog = Some(Dialog::TypeText { text: "x".into() }),
+    ];
+    for block in blocks {
+        let (mut a, _rx, ctx) = updated(true);
+        a.restart_at = Some(ago(0));
+        a.last_touch = ago(3600);
+        block(&mut a);
+        draw(&mut a, &ctx, 2);
+        assert!(!a.relaunched && a.restart_at.is_none());
+        // Free again: a new notice first.
+        a.dialog = None;
+        let mut s = a.shared.lock().unwrap();
+        s.recorder = None;
+        s.kvm.as_mut().unwrap().you = false;
+        drop(s);
+        draw(&mut a, &ctx, 1);
+        assert!(!a.relaunched && a.restart_at.is_some());
+    }
+    // A display that a person took out of full screen is a normal window.
+    let (mut a, _rx, ctx) = updated(true);
+    a.fullscreen = false;
+    a.restart_at = None;
+    draw(&mut a, &ctx, 1);
+    assert!(a.restart_at.is_none() && !a.relaunched);
+}
+
+/// D198: a normal window that plays starts the new version after 10 minutes without
+/// keyboard, mouse or touch.
+#[test]
+fn a_window_that_plays_restarts_after_ten_minutes_without_use() {
+    let (mut a, _rx, ctx) = updated(false);
+    a.last_touch = ago(9 * 60);
+    draw(&mut a, &ctx, 1);
+    assert!(!a.relaunched);
+    a.last_touch = ago(10 * 60);
+    draw_with(&mut a, &ctx, 1, vec![egui::Event::PointerMoved(egui::pos2(5.0, 5.0))]);
+    assert!(!a.relaunched, "the mouse moved");
+    a.last_touch = ago(10 * 60);
+    a.cfg.app.install_updates = false;
+    draw(&mut a, &ctx, 1);
+    assert!(!a.relaunched, "turned off in Preferences");
+    a.cfg.app.install_updates = true;
+    draw(&mut a, &ctx, 1);
+    assert!(a.relaunched && a.current.is_none());
+}
+
+/// D198: the new program gets the box and the look of this window.
+#[test]
+fn the_new_version_gets_the_box_and_the_window() {
+    let (mut a, _rx) = playing(true);
+    let ctx = egui::Context::default();
+    a.fullscreen = true;
+    let args = a.relaunch_args(&ctx);
+    assert_eq!((args[0].as_str(), args.len()), ("--resume-window", 3), "{args:?}");
+    let r = super::Resume::parse(&args[1]).unwrap();
+    assert!(r.fullscreen && r.playing && r.size.is_none(), "{r:?}");
+    assert_eq!(a.cfg.find(Some(&args[2])).unwrap().name, a.current.as_ref().unwrap().name);
+    // The list, in a window with a place. The size is in points without the scale of Preferences.
+    let mut a = app();
+    ctx.set_zoom_factor(2.0);
+    let rect = egui::Rect::from_min_size(egui::pos2(10.0, 20.0), egui::vec2(500.0, 300.0));
+    let mut input = egui::RawInput::default();
+    let v = input.viewports.entry(egui::ViewportId::ROOT).or_default();
+    (v.inner_rect, v.outer_rect, v.maximized) = (Some(rect), Some(rect), Some(true));
+    let mut args = vec![];
+    ctx.run_ui(input, |_| args = a.relaunch_args(&ctx)).textures_delta.clear();
+    assert_eq!(args.len(), 2, "no box: {args:?}");
+    let r = super::Resume::parse(&args[1]).unwrap();
+    assert!(r.maximized && !r.fullscreen && !r.playing);
+    assert!(r.size.is_some() && r.pos.is_some());
+    // A display is started as one.
+    a.launch.display = true;
+    assert_eq!(a.relaunch_args(&ctx)[0], "--fullscreen");
+    for bad in ["", "{}", r#"{"size":[1e9,-5],"pos":null,"maximized":false,"fullscreen":false,"playing":true}"#] {
+        assert!(super::Resume::parse(bad).is_none_or(|r| r.size.is_none()), "{bad}");
+    }
+}
+
+/// D198: under the full-screen service the client starts nothing itself: it ends with
+/// the exit code of a restart.
+#[test]
+fn under_the_full_screen_service_the_launcher_starts_the_new_version() {
+    for kept in [true, false] {
+        let (mut a, _rx, ctx) = updated(true);
+        a.launch.kept = kept;
+        a.perform_now(Action::InstallUpdate, &ctx);
+        assert!(a.relaunched && a.quit_confirmed);
+        assert_eq!(a.launch.restart.load(std::sync::atomic::Ordering::Relaxed), kept);
+    }
+}
+
+/// D198: an update that did not stay (the old version came back) is offered, not installed
+/// by itself again. A click installs it.
+#[test]
+fn an_update_that_failed_is_not_installed_by_itself_again() {
+    for (version, wanted) in [("99.0.0", None), ("99.0.1", Some(false))] {
+        let (mut a, _rx) = playing(true);
+        a.install_kind = Some(crate::auto_update::InstallKind::InPlace);
+        a.update_failed = Some("99.0.0".into());
+        a.results_tx.send(super::AsyncResult::Github(Ok(Some(github_offer(version))))).unwrap();
+        a.poll_results();
+        assert_eq!(a.install_wanted, wanted, "{version}");
+    }
+    let (mut a, _rx) = playing(true);
+    a.update_failed = Some("99.0.0".into());
+    a.update_asked = true;
+    a.results_tx.send(super::AsyncResult::Github(Ok(Some(github_offer("99.0.0"))))).unwrap();
+    a.poll_results();
+    assert_eq!(a.install_wanted, Some(true));
+}
+
 /// A page proxy of this program, for a box that nobody asks.
 pub(super) fn some_page(a: &TapKvmApp) -> tapkvm_reach::page::PageProxy {
     let (pinned, _) = crate::tls::client_config(Some(&"ab".repeat(32)));

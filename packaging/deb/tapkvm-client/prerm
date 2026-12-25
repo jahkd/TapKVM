@@ -1,0 +1,10 @@
+#!/bin/sh
+# tapkvm-client prerm: the update service (D198) goes with the package. When an admin turned
+# it off, its folder stays until a purge, so a new install does not turn it on again.
+set -e
+if [ "$1" = remove ] && command -v systemctl >/dev/null; then
+  if systemctl is-enabled --quiet tapkvm-client-update.path 2>/dev/null; then rm -rf /var/lib/tapkvm-client-update; fi
+  systemctl disable tapkvm-client-update.path >/dev/null 2>&1 || true
+  if [ -d /run/systemd/system ]; then systemctl stop tapkvm-client-update.path tapkvm-client-update.timer >/dev/null 2>&1 || true; fi
+fi
+exit 0

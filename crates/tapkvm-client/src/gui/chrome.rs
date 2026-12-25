@@ -7,6 +7,7 @@ use super::{KvmView, Screen, TapKvmApp, look};
 use crate::config::{Profile, Scaling};
 use crate::kvm_input::{SPECIAL_KEYS, combo};
 use eframe::egui;
+use std::time::Instant;
 use tapkvm_proto::{AudioState, Control, VideoConfig};
 
 /// What the menus and bars need to know this frame.
@@ -811,6 +812,38 @@ impl TapKvmApp {
             Some(crate::update::Outcome::Restart { .. }) => "Restart now",
             Some(crate::update::Outcome::Package { .. }) => "Last step",
             _ => "Install",
+        }
+    }
+
+    /// The box restarts soon, after system updates (D198). The card is between the bars and the
+    /// picture: it covers nothing, and the window works as before.
+    pub(super) fn restart_card(&mut self, ui: &mut egui::Ui) {
+        use tapkvm_reach::restart::Postpone;
+        let now = Instant::now();
+        let Some((words, reason, postpone)) =
+            self.shared.lock().unwrap().restart.as_ref().map(|r| (r.words(now), r.reason().to_string(), r.postpone(now)))
+        else {
+            return;
+        };
+        let p = look::palette(ui);
+        let frame = egui::Frame::new().fill(p.accent_container).inner_margin(egui::Margin::symmetric(12, 6));
+        let asked = egui::Panel::top("restart").frame(frame).show(ui, |ui| {
+            ui.visuals_mut().override_text_color = Some(p.on_accent_container);
+            // In a narrow window the reason and the button go to the next row.
+            ui.horizontal_wrapped(|ui| {
+                ui.strong(words);
+                if !reason.is_empty() {
+                    ui.label(reason);
+                }
+                postpone != Postpone::No && ui.add_enabled(postpone == Postpone::Offer, egui::Button::new("Postpone")).clicked()
+            })
+            .inner
+        });
+        let mut s = self.shared.lock().unwrap();
+        let send = asked.inner && s.restart.as_mut().is_some_and(|r| r.ask(now));
+        drop(s);
+        if send {
+            self.kvm_send(Control::PostponeRestart);
         }
     }
 

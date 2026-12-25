@@ -91,6 +91,12 @@ grant a permission they do not hold or act on an account with more permissions (
 | POST | `/api/input/rescan` | input.control |  |  | `input_rescan` |
 | POST | `/api/input/restart` | input.control |  |  | `input_restart` |
 | GET | `/api/jobs` | settings.view |  |  | `jobs_get` |
+| GET | `/api/jobs/system_updates` | settings.view |  |  | `updates_get` |
+| POST | `/api/jobs/system_updates` | system.manage | yes |  | `updates_set` |
+| GET | `/api/jobs/system_updates/log` | settings.view |  |  | `updates_log` |
+| POST | `/api/jobs/system_updates/postpone` | kvm.control, system.manage | for some changes |  | `updates_postpone` |
+| POST | `/api/jobs/system_updates/restart` | system.manage | yes |  | `updates_restart` |
+| POST | `/api/jobs/system_updates/run` | system.manage | yes |  | `updates_run` |
 | POST | `/api/jobs/{id}` | settings.manage, security.manage | for some changes |  | `job_set` |
 | POST | `/api/jobs/{id}/run` | settings.view |  |  | `job_run` |
 | GET | `/api/kvm` | settings.view |  |  | `kvm_get` |
@@ -228,6 +234,7 @@ grant a permission they do not hold or act on an account with more permissions (
 | stream.view | app streams: on sign-in and every few seconds while connected (`stream.rs`) |
 | preview.view | admin-page live preview stream (`stream.rs`) |
 | kvm.control | taking remote control over the stream connection (`stream.rs`, `kvm/mod.rs`) |
+| system.manage | postponing the restart after system updates over the stream connection. `kvm.control` may do it too (`stream.rs`, `os_updates/restart.rs`) |
 | power.control | waking the source or pressing its power button over the stream connection (`stream.rs`) |
 | settings.manage | choosing the quality level over the stream connection (`tune.rs`) |
 

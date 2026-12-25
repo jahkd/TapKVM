@@ -158,4 +158,58 @@ class ViewerModelTest {
         assertNull("the panel in the middle says why it stopped", textOverPicture(live.copy(state = "x", ended = "x"), false))
         assertNull("also before the first picture", textOverPicture(live.copy(width = 0, state = "x", ended = "x"), false))
     }
+
+    private fun restart(json: String) {
+        e.stream = """{"state":"Connected","width":1280,"height":720,"restart":$json}"""
+        m.poll()
+    }
+
+    @Test
+    fun aRestartOfTheBoxShowsAndCanBePostponed() {
+        // System updates on the box need a restart (D198).
+        watching()
+        assertNull(m.stream.restart)
+        restart("""{"text":"The box restarts in 5:00.","reason":"System updates are installed.","postpone":"offer"}""")
+        assertEquals(Restart("The box restarts in 5:00.", "System updates are installed.", Postpone.Offer), m.stream.restart)
+        assertNull("the card says it, not a message too", m.note)
+        e.stream = e.stream.replace("offer", "asked")
+        m.postponeRestart()
+        assertEquals(1, e.calls.count { it == "postponeRestart" })
+        assertEquals("the button changes at once, not at the next poll", Postpone.Asked, m.stream.restart?.postpone)
+        restart("""{"text":"The box restarts in 4:58.","reason":"","postpone":"no"}""")
+        assertEquals(Postpone.No, m.stream.restart?.postpone)
+        restart("null")
+        assertNull(m.stream.restart)
+    }
+
+    @Test
+    fun theEndOfTheCountdownIsSaidOnce() {
+        watching()
+        e.stream = """{"state":"Connected","restart":null,"say":"The box does not restart now."}"""
+        m.poll()
+        assertEquals("The box does not restart now.", m.note)
+        m.noteSeen()
+        e.stream = """{"state":"Connected","restart":null,"say":null}"""
+        m.poll()
+        assertNull(m.note)
+    }
+
+    @Test
+    fun theCardGivesWayOnlyToTheKeysInALowWindow() {
+        // Held wide with the phone's keyboard open, only the keys have room.
+        for (full in listOf(false, true)) {
+            assertFalse(restartCardFits(roomDp = 160f, keyboard = true, fullScreen = full))
+            assertTrue(restartCardFits(roomDp = 160f, keyboard = false, fullScreen = full))
+            assertTrue(restartCardFits(roomDp = 640f, keyboard = true, fullScreen = full))
+        }
+        assertTrue(restartCardFits(roomDp = 360f, keyboard = true, fullScreen = false))
+        assertFalse("the dock floats there too", restartCardFits(roomDp = 360f, keyboard = true, fullScreen = true))
+    }
+
+    @Test
+    fun postponeGoesUnderALargeText() {
+        assertFalse(restartCardStacked(360f, 1f, low = false))
+        assertTrue(restartCardStacked(320f, 1.3f, low = false))
+        assertFalse("a low window has no height for it", restartCardStacked(320f, 1.3f, low = true))
+    }
 }

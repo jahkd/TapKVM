@@ -171,18 +171,32 @@ fn recheck(app: &App, s: &crate::db::Session, token: &str) -> Option<crate::perm
     p.contains(&watch_perm(s)).then_some(p)
 }
 
-pub async fn handle(socket: WebSocket, app: Arc<App>, addr: SocketAddr) {
-    handle_link(socket, app, addr, Link::Https).await
+/// The query of the stream's address.
+#[derive(serde::Deserialize, Default)]
+pub struct StreamQuery {
+    /// `1`: a full-screen display that nobody has to sit at (D197). A restart after
+    /// system updates does not wait for it. It gives no rights.
+    display: Option<String>,
+}
+
+impl StreamQuery {
+    pub fn display(&self) -> bool {
+        self.display.as_deref() == Some("1")
+    }
+}
+
+pub async fn handle(socket: WebSocket, app: Arc<App>, addr: SocketAddr, display: bool) {
+    handle_link(socket, app, addr, Link::Https, display).await
 }
 
 /// `plain`: the unencrypted LAN listener (D62). Only plain tokens are
 /// accepted there, and remote control is refused (keys stay encrypted).
-pub async fn handle_with(socket: WebSocket, app: Arc<App>, addr: SocketAddr, plain: bool) {
-    handle_link(socket, app, addr, if plain { Link::Plain } else { Link::Https }).await
+pub async fn handle_with(socket: WebSocket, app: Arc<App>, addr: SocketAddr, plain: bool, display: bool) {
+    handle_link(socket, app, addr, if plain { Link::Plain } else { Link::Https }, display).await
 }
 
 /// One viewer connection that came in on `link`.
-pub async fn handle_link(socket: WebSocket, app: Arc<App>, addr: SocketAddr, link: Link) {
+pub async fn handle_link(socket: WebSocket, app: Arc<App>, addr: SocketAddr, link: Link, display: bool) {
     let plain = link == Link::Plain;
     let ip = addr.ip().to_string();
     let (mut tx, mut rx) = socket.split();
@@ -271,6 +285,10 @@ pub async fn handle_link(socket: WebSocket, app: Arc<App>, addr: SocketAddr, lin
         None => ("browser".to_string(), "web".to_string()),
     };
     let h = app.hub.register(session.username.clone(), session.device_id, device_name.clone(), platform.clone(), ip.clone());
+    // The preview of the admin page is a person who watches.
+    if display && session.kind != "stream" {
+        app.hub.mark_display(h.id);
+    }
     h.heard();
     info!("viewer connected: {} ({device_name}, {platform}) from {ip}", session.username);
 
@@ -287,12 +305,21 @@ pub async fn handle_link(socket: WebSocket, app: Arc<App>, addr: SocketAddr, lin
     // Where the app finds the box in the private network (D192). Never on the unencrypted
     // link; the browser has no use for it.
     let mut addresses = (!plain && session.kind == "device").then(|| app.addresses.list.subscribe());
+    // The restart after system updates (D197): also to an app that connects during the countdown.
+    let mut restart_rx = app.os_updates.countdown.subscribe();
+    restart_rx.mark_unchanged();
+    let may_postpone = |app: &App| !plain && crate::os_updates::restart::may_postpone(app, session.user_id);
+    let restart = crate::os_updates::restart::notice(&app, may_postpone(&app));
     let ok = send_ctl(&mut tx, &app.hub.config_msg()).await
         && send_ctl(&mut tx, &app.hub.status_msg()).await
         && (!is_admin || send_ctl(&mut tx, &app.kvm.state_for(&app, h.id)).await)
         && send_addresses(&mut tx, &mut addresses).await
         // What this connection may change (D125); nothing to offer on the unencrypted link.
-        && (plain || send_ctl(&mut tx, &crate::tune::options(&app, &session.perms, plain, h.id)).await);
+        && (plain || send_ctl(&mut tx, &crate::tune::options(&app, &session.perms, plain, h.id)).await)
+        && match restart {
+            Some(c) => send_ctl(&mut tx, &c).await,
+            None => true,
+        };
 
     let mut sent: u64 = 0;
     let mut alive = ok;
@@ -425,6 +452,16 @@ pub async fn handle_link(socket: WebSocket, app: Arc<App>, addr: SocketAddr, lin
                                     break;
                                 }
                             }
+                            Ok(Control::PostponeRestart) => {
+                                use crate::os_updates::{Env, restart};
+                                // Everybody hears of it through the countdown. A refusal is only for this one.
+                                let done = may_postpone(&app)
+                                    && restart::postpone(&app, &Env::live(&app), &session.username, &ip, restart::Until::Hour).is_ok();
+                                if !done {
+                                    let c = restart::notice(&app, may_postpone(&app)).unwrap_or_else(restart::no_notice);
+                                    if !send_ctl(&mut tx, &c).await { break }
+                                }
+                            }
                             Ok(Control::Power { action }) => {
                                 let r = power_over_stream(&app, &session.username, &ip, plain, session.perms.contains(&Perm::PowerControl), &action).await;
                                 let c = match r {
@@ -491,6 +528,11 @@ pub async fn handle_link(socket: WebSocket, app: Arc<App>, addr: SocketAddr, lin
                 {
                     break;
                 }
+            }
+            Ok(()) = restart_rx.changed() => {
+                use crate::os_updates::restart;
+                let c = restart::notice(&app, may_postpone(&app)).unwrap_or_else(restart::no_notice);
+                if !send_ctl(&mut tx, &c).await { break }
             }
             Some(Ok(())) = async { Some(addresses.as_mut()?.changed().await) }, if addresses.is_some() => {
                 if !send_addresses(&mut tx, &mut addresses).await { break }

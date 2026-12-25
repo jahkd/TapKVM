@@ -775,6 +775,7 @@ pub async fn install_packages(pkgs: &[&str]) -> Res {
     let (prog, args) =
         install_command(pm, pkgs).ok_or_else(|| anyhow::anyhow!("no supported package manager on this system (apt, dnf/yum, pacman)"))?;
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let _one = crate::netd_packages::claim_waiting("an installation").await?;
     host::run_env(prog, &args, QUIET_PKG_ENV, 900).await?;
     Ok(json!({ "installed": pkgs }))
 }
@@ -797,6 +798,7 @@ pub async fn remove_packages(pkgs: &[&str]) -> Res {
     let pm = host::package_manager();
     let (prog, args) = remove_command(pm, pkgs).ok_or_else(|| anyhow::anyhow!("no supported package manager on this system"))?;
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let _one = crate::netd_packages::claim_waiting("the removal of a package").await?;
     host::run_env(prog, &args, QUIET_PKG_ENV, 600).await?;
     Ok(json!({ "removed": pkgs }))
 }
@@ -811,10 +813,8 @@ pub fn remove_first_run_file() -> Res {
     }
 }
 
-/// Facts for the compliance checks. Each part is best effort: a failing probe
-/// reports `null` (shown as "unknown") instead of failing the whole page.
-pub async fn probe() -> Res {
-    let sshd = crate::netd_admin::sshd_effective().await.ok();
+/// The system's own automatic updates: for the check here, and for System > Jobs (D197).
+pub async fn auto_updates() -> Value {
     // Which package manager, and whether its automatic updates are on (G19):
     // Debian/Ubuntu unattended-upgrades, which runs from apt's two daily timers
     // (some SBC images disable or mask them to save SD writes); Fedora/EL's
@@ -840,6 +840,13 @@ pub async fn probe() -> Res {
             (installed("unattended-upgrades").await, conf && timers_off.is_empty(), true)
         }
     };
+    json!({ "installed": unattended, "enabled": unattended && auto_on, "pm": pm, "fixable": fixable, "timers_off": timers_off })
+}
+
+/// Facts for the compliance checks. Each part is best effort: a failing probe
+/// reports `null` (shown as "unknown") instead of failing the whole page.
+pub async fn probe() -> Res {
+    let sshd = crate::netd_admin::sshd_effective().await.ok();
     // D84. `tapkvm`: our own rules are in force; `has_input_filter`: some input
     // filter is (ours or another); `nft`: a firewall tool that works exists.
     let fw_backend = crate::netd_firewall::backend().await;
@@ -871,7 +878,7 @@ pub async fn probe() -> Res {
     Ok(json!({
         "sshd": sshd,
         "nopasswd_users": nopasswd_users(),
-        "unattended_upgrades": { "installed": unattended, "enabled": unattended && auto_on, "pm": pm, "fixable": fixable, "timers_off": timers_off },
+        "unattended_upgrades": auto_updates().await,
         "firewall": firewall,
         "wifi_blocked": wifi_blocked,
         "busy": busy(),
@@ -1199,11 +1206,15 @@ fn busy() -> Vec<String> {
     v
 }
 
-/// What the helper does in the background now: fixes, and a Lynis scan.
+/// What the helper does in the background now: fixes, a Lynis scan, and the
+/// system updates (D197).
 pub fn work_now() -> Vec<String> {
     let mut v = busy();
     if host::path(LYNIS_RUNNING).exists() && !v.iter().any(|x| x == "lynis_scan") {
         v.push("lynis_scan".into());
+    }
+    if crate::netd_packages::running() {
+        v.push("system_updates".into());
     }
     v
 }
@@ -1212,7 +1223,7 @@ pub fn work_now() -> Vec<String> {
 const APT_TIMERS: [&str; 2] = ["apt-daily.timer", "apt-daily-upgrade.timer"];
 
 /// Is a systemd unit enabled? (`static` timers count: they are pulled in by another unit.)
-async fn unit_enabled(unit: &str) -> bool {
+pub async fn unit_enabled(unit: &str) -> bool {
     run("systemctl", &["is-enabled", unit], 10).await.is_ok_and(|s| matches!(s.trim(), "enabled" | "static" | "alias"))
 }
 

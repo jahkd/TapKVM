@@ -200,16 +200,34 @@ impl Netd {
                     NetdResponse::err(e)
                 }
             },
-            NetdRequest::Reboot => {
-                self.event("warn", "reboot requested by admin".into()).await;
-                let me = self.clone();
-                nm::spawn(async move {
-                    me.pause(Duration::from_secs(1)).await;
-                    me.save_before_reboot("reboot").await;
-                    let _ = cmd("systemctl", &["reboot"], 10).await;
-                });
-                NetdResponse::ok(json!({}))
-            }
+            // The server turns the code into a question (`risk::from_helper`).
+            NetdRequest::Reboot if crate::netd_packages::running() => NetdResponse::err(format!(
+                "[{}] The system updates are running. The restart would wait for the step that runs, and leave the updates half done.",
+                crate::risk::REBOOT_UPDATES
+            )),
+            NetdRequest::Reboot => self.reboot(&["reboot"]).await,
+            NetdRequest::SystemUpdatesCheck => typed(crate::netd_packages::check(&self.cfg.server.data_dir).await),
+            NetdRequest::SystemUpdatesStart => match crate::netd_packages::start(&self.cfg.server.data_dir).await {
+                Ok(s) => {
+                    if s.id.is_some() {
+                        // The helper's own line, as for a shell (`terminal.shell`): also when
+                        // the server did not record who asked.
+                        self.audited("info", "system.updates_run", "system updates started".into()).await;
+                    }
+                    typed(s)
+                }
+                Err(e) => NetdResponse::err(format!("{e:#}")),
+            },
+            NetdRequest::SystemUpdatesStatus => typed(crate::netd_packages::status().await),
+            NetdRequest::SystemUpdatesLog { id } => match crate::netd_packages::log(id) {
+                Ok(l) => typed(l),
+                Err(e) => NetdResponse::err(e.to_string()),
+            },
+            NetdRequest::SecurityUpdatesStatus => typed(crate::netd_packages::security_status().await),
+            NetdRequest::RestartNeed => typed(crate::kernels::restart_need()),
+            // `-i`: also past the run's own wish not to shut down. systemd still
+            // waits for the step that runs.
+            NetdRequest::RebootDuringUpdates => self.reboot(&["reboot", "-i"]).await,
             NetdRequest::RestartServer => {
                 let me = self.clone();
                 nm::spawn(async move {
@@ -589,12 +607,36 @@ impl Netd {
     }
 }
 
+impl Netd {
+    /// Restart the device after the answer has gone out.
+    async fn reboot(self: &Arc<Self>, args: &'static [&'static str]) -> NetdResponse {
+        self.event("warn", "reboot requested by admin".into()).await;
+        let me = self.clone();
+        nm::spawn(async move {
+            me.pause(Duration::from_secs(1)).await;
+            me.save_before_reboot("reboot").await;
+            let _ = cmd("systemctl", args, 10).await;
+        });
+        NetdResponse::ok(json!({}))
+    }
+}
+
+/// An answer of one of the types in `system_updates.rs`.
+fn typed(v: impl serde::Serialize) -> NetdResponse {
+    match serde_json::to_value(v) {
+        Ok(v) => NetdResponse::ok(v),
+        Err(e) => NetdResponse::err(e.to_string()),
+    }
+}
+
 /// Pending package updates from the package manager `pm` (`apt`, `dnf`,
 /// `pacman`; anything else has none to report), with fresh lists first
-/// if `refresh`.
+/// if `refresh`. While other package work runs, the lists stay as they are and
+/// the answer has `refreshed: false` (D197).
 pub(super) async fn package_updates(pm: &str, refresh: bool) -> NetdResponse {
     use crate::netctl::{PACKAGE_LISTS_SECS, PACKAGE_QUERY_SECS};
-    if refresh {
+    let one = refresh.then(|| crate::netd_packages::claim("a package check").ok()).flatten();
+    if one.is_some() {
         // Fresh lists, so the count is today's (pacman: no partial
         // sync, its list stays as the last full upgrade left it).
         let r = match pm {
@@ -618,7 +660,7 @@ pub(super) async fn package_updates(pm: &str, refresh: bool) -> NetdResponse {
     match out {
         Ok(o) => {
             let list: Vec<_> = crate::modules::parse_updates(pm, &o).into_iter().map(|(n, v)| json!({ "name": n, "version": v })).collect();
-            NetdResponse::ok(json!({ "pm": pm, "updates": list }))
+            NetdResponse::ok(json!({ "pm": pm, "updates": list, "refreshed": one.is_some() }))
         }
         Err(e) => NetdResponse::err(e),
     }

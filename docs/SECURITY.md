@@ -144,6 +144,8 @@ The code handles the conflicts between them:
   - **cloudflared reaches Cloudflare and nothing else (D196).** The kernel refuses it each address that is not a tunnel server or resolver of Cloudflare. This includes SSH on a public address of the box. `scripts/test-tunnel-unit.sh` checks it.
   - **cloudflared never runs as root.** The helper starts it as `tapkvm-tunnel`, also to read its version. It has no other groups, no new privileges and no capabilities (`setpriv`). The helper never replaces cloudflared with an older version.
   - **Downgrades from the admin page stop at a floor** (`DOWNGRADE_FLOOR` in the helper binary, now 1.2.0). The server can ask for a downgrade, but the helper refuses a version below the floor. Only root can go lower: `sudo tapkvm-server admin update apply --allow-downgrade`. *Go back* has the same floor, and root uses `sudo tapkvm-server admin update rollback`.
+  - **System updates need `system.manage` and elevation (D197).** This applies to the schedule, *Run now*, the restart and the choice of restart. The right to postpone a restart is `kvm.control` or `system.manage`. The server reads it again for each request. The unencrypted link cannot postpone. On the command line, `admin updates` changes something only for root. `?display=1` on the stream only says that nobody operates the screen, and gives no rights.
+  - **System updates have no input (D197).** The server can only start a run and read its state and log. The steps, the options and the packages to leave out are fixed in the helper. The log hides lines with a password and the sign-in data in repository addresses. The helper keeps its own audit line for each run (`system.updates_run`, actor `system`).
   - **Terminal groups:** the helper finds the groups of the account before it starts the shell. Between fork and exec, the child only calls `setgroups`, `setgid` and `setuid`.
 - The admin CLI socket accepts only **root** (or the server's own user), checked with SO_PEERCRED.
 - **SSH changes are checked:**
@@ -204,7 +206,20 @@ Home Assistant itself has no per-camera permissions: every HA account sees the c
 
 **Own TLS certificate (G10):** an elevated admin can install a certificate + key (validated, and the key must match). The self-signed pair is kept for one-click revert. Apps pin fingerprints, so they must trust the server again after a change.
 
-**Client updates (G12, D170, D171):** the apps get releases from GitHub. They check each file against the checksum list of the release, which a release key built into the app must have signed. The desktop client installs such a release by itself by default. The Android app gives it to the installer of Android.
+**Client updates (G12, D170, D171):** the apps get releases from GitHub. They check each file against the checksum list of the release, which a release key built into the app must have signed. The desktop client installs such a release by itself by default, on a Mac as a whole app from the disk image (D198). The Android app gives it to the installer of Android.
+
+**Restart of the box from the apps (D198):** *Postpone* goes only over TLS. The box checks the right again for each request (D197).
+
+**Update service of the client packages (D198):** a .deb or .rpm of the desktop client has a root service, `tapkvm-client-update`, for updates without a password. A user can only ask, and the service trusts nothing from a user:
+- **The wish** is to open the pipe `/run/tapkvm-client/ask`. The service never reads the pipe, and a pipe keeps nothing. Its folder is of root, so nobody can replace the pipe with a link.
+- **The download** runs as `nobody`, in a child process. Only this child talks to the network. Root gets three blocks of bytes from it, each with a size limit.
+- **The check** is by root, in memory. A release key built into the client must have signed the checksum list. The list must name a higher version of the installed package, so an old signed release is refused. Then root writes the package into `/var/lib/tapkvm-client-update`, which only root can open, and checks the name, version and architecture inside.
+- **The install** is an upgrade only, and removes no package. A stop of the service waits for its end. After a power cut, a mark in the folder starts a repair at the next start of the computer.
+- **Many wishes** start the service at most once a minute.
+- **The unit** has few capabilities, no home folders and no devices. A package manager writes to the whole system, so `ProtectSystem=` and `NoNewPrivileges=` are not possible.
+- **An admin** can turn it off: `sudo systemctl disable --now tapkvm-client-update.path`. It stays off after an upgrade.
+
+What stays: somebody who controls the network can hide a new release, but cannot give a false one.
 
 The desktop client can also get a build from the box that it already pins, with its device token. It checks the size and SHA-256 that this same box gives. Such a build has no signature that the client can check, so the trust is in the admin of the box. Thus the client installs it only after a click and a confirmation.
 
@@ -287,7 +302,7 @@ Some actions that can do harm ask first instead of being refused. The server ans
 | Recordings in memory above 100 MB | until reset |
 | Updating a package-managed install from the admin page | until reset |
 | Video above the board's known limit | until reset |
-| Restarting without a successful save, installing an older version, a weak password, alerts, syslog or audit forwarding to an unencrypted destination | asked every time |
+| Restarting during system updates, during use or without a save, an older version, a weak password, or alerts, syslog or audit to an unencrypted destination | asked every time |
 
 Remembered answers are listed under Settings → Security → *Accepted risks*. **Reset** makes one ask again (`settings.manage` with elevation, audited `risk.reset`). Guards that protect the device itself stay hard refusals with no box to tick:
 

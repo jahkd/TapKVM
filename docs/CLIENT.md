@@ -16,7 +16,9 @@ From 1.0.15 (D144), there is one client, and it has no command-line commands. Ad
 
 **macOS:** open `TapKVM-<v>-macos-apple-silicon.dmg` and drag TapKVM to Applications. The app is signed ad hoc, not notarized. Thus, for the first start, right-click the app and select Open. There is no build for Macs with an Intel processor (D147). If you build a copy for one by hand, the copy says so when it checks for updates.
 
-**Debian, Ubuntu, Raspberry Pi OS:** `sudo apt install ./tapkvm-client_<v>_<arch>.deb` (`amd64`, `arm64`, or `armhf` for 32-bit ARM). **Fedora and similar:** `sudo dnf install ./tapkvm-client-<v>-1.<arch>.rpm` (`x86_64`, `aarch64`, `armv7hl`). The client is then in the menu as **TapKVM**. The package installs `/usr/bin/tapkvm-client`, the full-screen launcher `/usr/bin/tapkvm-client-kiosk`, the menu entry and icons. It also installs links with the names of 1.0.14 (`tapkvm-viewer`, `tapkvm-viewer-kiosk`). It starts nothing at install.
+**Debian, Ubuntu, Raspberry Pi OS:** `sudo apt install ./tapkvm-client_<v>_<arch>.deb` (`amd64`, `arm64`, or `armhf` for 32-bit ARM). **Fedora and similar:** `sudo dnf install ./tapkvm-client-<v>-1.<arch>.rpm` (`x86_64`, `aarch64`, `armv7hl`). The client is then in the menu as **TapKVM**.
+
+The package installs `/usr/bin/tapkvm-client`, the full-screen launcher `/usr/bin/tapkvm-client-kiosk`, the menu entry and icons. Links have the names of 1.0.14 (`tapkvm-viewer`, `tapkvm-viewer-kiosk`). The install also turns on the small update service (see *A package install* below).
 - The package needs Debian 12 (bookworm), Raspberry Pi OS bookworm, Ubuntu 22.04, Fedora 36 or newer (glibc 2.35). apt or dnf refuses an older system.
 - **Older systems** (Rocky Linux and AlmaLinux 8 and 9, Ubuntu 18.04 and 20.04, Debian 10 and 11, Amazon Linux 2) use `tapkvm-client-compat`. This is the same client, linked for glibc 2.17 (D153). Use one of these:
   - `sudo apt install ./tapkvm-client-compat_<v>_<arch>.deb`
@@ -141,6 +143,13 @@ View → Stream quality (D125) has *Automatic* and the fixed levels. With *Autom
 
 Your account needs the permission to change settings (admins have it). Without it, the menu shows the level in use. The levels come from what the source sends and what the board can encode. You set the size of the HDMI signal itself on the source.
 
+### When the box restarts
+
+After system updates, the box can need a restart (D197). A bar above the picture then shows the time that is left and the reason (D198). It covers nothing, and you can continue to work.
+- ***Postpone*** asks the box to restart later. The button shows only if your account may do this. It does not show on the unencrypted link.
+- If the restart is postponed or called off, the client shows *The box does not restart now.*
+- When the box restarts, the client connects again automatically.
+
 ### Settings for each server
 
 *Settings…* in the list, or File → Server settings. The client saves them for each server in `client.toml`:
@@ -205,10 +214,22 @@ The client always asks GitHub first. It asks the box only when GitHub has nothin
 **The notice** is a dialog, one time. After *Later*, it is a card above the list of servers. While you watch a box, the button *Update…* in the toolbar opens it.
 
 **Install by itself:** Preferences → Updates → *Install updates automatically* is on by default. Settings files from before 1.2.0 load with it on. When it is on and a check finds a newer version on GitHub:
-- **A copy that can replace itself** installs the update in the background. Examples: Windows (the folder from the zip), Linux from the tarball, or any copy in a folder that you can write to. The client does not start again while a stream is open. It shows a notice with *Restart now*. When the window is not in use (no stream, no dialog, no message, no text typed), the client starts again immediately.
-- **A .deb, .rpm or Mac copy:** the client downloads the file from GitHub and checks it. It keeps the file in Downloads. The notice tells you that one step is left. *Last step* (or Help → Install update) shows the `apt`, `dnf` or `open` command. The client never uses `sudo`. If the checked file is already in Downloads, the client does not download it again.
+- **A copy that can replace itself** installs the update in the background. Examples: Windows (the folder from the zip), Linux from the tarball, or any copy in a folder that you can write to. Then see *Start of the new version*.
+- **A Mac copy:** the client replaces the whole app from the signed disk image (see *A Mac* below).
+- **A .deb or .rpm copy:** the client asks the update service of the package, which installs the new version (see *A package install* below).
+- **Without that service, or on a Mac where the app cannot be replaced:** the client downloads the file from GitHub and checks it. It keeps the file in Downloads. The notice tells you that one step is left. *Last step* (or Help → Install update) shows the `apt`, `dnf` or `open` command. The client never uses `sudo`. If the checked file is already in Downloads, the client does not download it again.
 - **A copy in a folder that you cannot write to** (for example `/usr/local/bin` as a normal user, or `C:\Program Files`): the client shows the notice only.
 - The client does not install the same version two times in one run. If an update fails, the notice shows the reason. Help → Install update tries again.
+
+**Start of the new version (D198):** the client starts again without a click when this does not disturb anybody.
+- **The list of servers, not in use:** immediately.
+- **A full-screen display** (full screen at login, or started with `--fullscreen`): after a notice of 10 seconds.
+- **A normal window that shows a box:** after 10 minutes without keyboard, mouse or touch in the window.
+- **Never** while you control the source or record. Also not while a dialog, a message or an admin page is open, or while there is text that you typed.
+- The new version opens the same box in the same window: size, place, maximized or full screen. Wayland does not give the place of a window.
+- *Restart now* starts it immediately.
+
+**If the new version does not start:** the client starts the new program one time before it uses it. If that fails, the old version stays. The old program stays beside the new one until the new one ran for one minute. The client does not install a version by itself again if that version did not stay. Help → Install update tries it again.
 
 When *Install updates automatically* is off, the client shows a notice, and Help → Install update installs the update.
 
@@ -222,13 +243,21 @@ A .deb, .rpm or Mac copy does not install the program of a box. There, Help → 
   - `TAPKVM_UPDATE_FROM_GITHUB=0` turns it off, whatever Preferences say.
   - The client uses a download only when two conditions are true. A TapKVM release key built into the client signed the checksum list of the release, and this list names the download exactly. The list is `SHA256SUMS` for Windows and Linux, and `SHA256SUMS-desktop` for the Mac disk image.
   - If the client cannot reach GitHub, it asks the box. If the box has nothing newer, *Check for a newer version* shows the reason why GitHub did not answer.
-- **A Mac** (D155) updates from its signed disk image. The client downloads `TapKVM-<v>-macos-apple-silicon.dmg`, checks it and keeps it in Downloads. Open it and drag TapKVM to Applications. The client never replaces the program inside TapKVM.app, because that would break the signature of the app.
-- **A package install** (.deb or .rpm) is updated by its package manager. The client downloads the checked package to the Downloads folder and shows the command. For example: `sudo apt install ./tapkvm-client_<v>_<arch>.deb` or `sudo dnf install …`.
+- **A Mac** (D155, D198) updates from its signed disk image. The client downloads `TapKVM-<v>-macos-apple-silicon.dmg` and checks it. It mounts the image read-only, copies the app beside the old one and checks the signature of the copy. Then it changes the names, and it never writes into an app. This needs an app in a folder that you can write to, usually Applications.
+  - If the app runs from the disk image, or if a step fails, the image stays in Downloads. Open it and drag TapKVM to Applications.
+- **A package install** (.deb or .rpm, D198) has a small update service of the system, `tapkvm-client-update`. The client can only ask it for an update, and gives it no name, version or file. The service then does these steps:
+  - It gets the newest release from the GitHub repository built into the client, and checks the signature with the release keys built into the client.
+  - It installs only a higher version of the same package, with `apt-get`, `dnf` or `yum`. It never installs the server, an older version or another package, and it never removes a package.
+  - If another package manager works, it tries again for 15 minutes. If a power cut stops an install, it finishes the install at the next start of the computer.
+  - `journalctl -u tapkvm-client-update` shows what it did.
+  - It works only when a client asks. If *Install updates automatically* is off in the client of each user, it does nothing until somebody selects *Install update*.
+  - **To turn it off for the whole computer:** `sudo systemctl disable --now tapkvm-client-update.path`. It stays off after an upgrade. A hold of the package (`apt-mark hold tapkvm-client`) also stops the update.
+  - If the service is off or cannot install, the client downloads the checked package to the Downloads folder and shows the command. For example: `sudo apt install ./tapkvm-client_<v>_<arch>.deb` or `sudo dnf install …`. This is also so for a different *GitHub repository* in Preferences.
 - **Checks on the program of a box:** the client gets it only over the pinned certificate of the box (never trust-on-first-use), after you confirm the question. These checks find a broken download, not a bad box. Before the client replaces anything, these conditions must be true:
   - The version is newer.
   - The download comes from `/api/client/download/<key>` of that box.
   - The file has the announced size and SHA-256.
-- **Replacement:** the client writes the new file to `<exe>.new`. It renames the running program to `<exe>.old` and renames the new file into its place (this works on Windows too). The next start deletes `<exe>.old`. Restart starts the program from the path it was started from (on Linux, the path of the running program moves to `.old`). You must have write access to the folder of the program.
+- **Replacement:** the client writes the new file to `<exe>.new`. It renames the running program to `<exe>.old` and renames the new file into its place (this works on Windows too). The new version deletes `<exe>.old` after it ran for one minute. Restart starts the program from the path it was started from (on Linux, the path of the running program moves to `.old`). You must have write access to the folder of the program.
 - **Platform key** `<os>-<arch>`: os is `linux`, `macos` or `windows`. arch is `x86_64`, `aarch64` or `armv7` (from the build target). The box selects the build by this key (API: `GET /api/client/update?platform=&version=`, `GET /api/client/download/<key>`, device token as Bearer, docs/PROTOCOL.md).
 - **Audit trail:** the box records these events in Logs & audit → Audit trail:
   - the version that each client account reports, when it changes (`update.viewer_version`)
@@ -254,6 +283,7 @@ tapkvm-client-kiosk status          # is it on, and is the client playing
 tapkvm-client-kiosk disable
 ```
 
+- **After an update** (D198), the client ends with the exit code 86, and the launcher starts the new version. Thus the screen stays on. If a new version fails three times within a minute of its start, the launcher puts the old version back.
 - It runs as a systemd user service, `tapkvm-client.service`. `journalctl --user -u tapkvm-client` shows what it did.
 - Its settings are in `~/.config/tapkvm/kiosk.env`, one `NAME=value` per line. `enable <server>` sets `TAPKVM_KIOSK_SERVER=` there and keeps the other lines.
 - A screen set up by 1.0.14 (`tapkvm-viewer.service`, `viewer-kiosk.env`) continues to work. `enable` moves it to the names above.
@@ -272,6 +302,7 @@ tapkvm-client-kiosk disable
   
   The client writes the file to a temporary file, flushes it to the disk, then renames it. If the file cannot be read at start (damaged, or edited by hand with an error), the client moves it to `client.toml.bad-<time>` and shows a message. It then starts with no saved servers, also when you start it with a server name. While this message shows, the client does not start again by itself after an update. The client never writes over a settings file that it cannot read.
 - **Full screen at login on Linux:** `~/.config/tapkvm/kiosk.env` and the user service `~/.config/systemd/user/tapkvm-client.service`.
+- **The last update:** `update.tried`, beside `client.toml`, has the version that an update started. The client deletes it when that version ran for one minute.
 - **macOS LaunchAgent:** `~/Library/LaunchAgents/org.tapkvm.viewer-kiosk.plist`. This is the name of 1.0.14, kept so the client finds a Mac that was set up then.
 - **Windows start entry:** `TapKVMKiosk` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`.
 

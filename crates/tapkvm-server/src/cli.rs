@@ -60,6 +60,47 @@ enum UpdateCmd {
 }
 
 #[derive(Subcommand)]
+enum UpdatesCmd {
+    /// The schedule, the last run with its packages, and a waiting restart.
+    Status,
+    /// Change when the updates run and what happens after them. Only the given values change.
+    #[command(arg_required_else_help = true)]
+    Schedule {
+        /// Turn the job on (`monthly`) or off.
+        #[arg(value_parser = ["monthly", "off"])]
+        every: Option<String>,
+        /// `first-sunday` to `last-saturday`, or a day of the month: `1` to `31`.
+        #[arg(long)]
+        day: Option<String>,
+        /// Start of the window, local time: `03:00`.
+        #[arg(long)]
+        from: Option<String>,
+        /// End of the window, local time: `05:00`.
+        #[arg(long)]
+        to: Option<String>,
+        /// When the updates need a restart: ask a person, restart in the window, or never.
+        #[arg(long, value_parser = ["ask", "needed", "never"])]
+        restart: Option<String>,
+    },
+    /// Install the updates now, also outside the window. The safety checks apply.
+    Run,
+    /// The log of the last run, or of the run with this number (`runs` in the answer of `--json`).
+    Log { id: Option<i64> },
+    /// Restart the device now, for the updates that wait for it.
+    Restart {
+        /// Also when someone controls, records or watches.
+        #[arg(long)]
+        force: bool,
+    },
+    /// Postpone the restart by one hour, at most three times in a window.
+    Postpone {
+        /// To the next window.
+        #[arg(long)]
+        window: bool,
+    },
+}
+
+#[derive(Subcommand)]
 enum AdminCmd {
     /// Server, stream, storage and audit-chain status.
     Status,
@@ -156,6 +197,13 @@ enum AdminCmd {
     Update {
         #[command(subcommand)]
         cmd: UpdateCmd,
+    },
+    /// Updates of the operating system (D197), not of TapKVM (that is `update`): the
+    /// monthly job, its last run, and the restart after it. Needs the running server.
+    /// Changes are root only.
+    Updates {
+        #[command(subcommand)]
+        cmd: UpdatesCmd,
     },
     /// Every runtime setting, OpenWrt-uci style: show, get, set (staged),
     /// changes, revert, commit, export, import (DECISIONS.md D64).
@@ -726,6 +774,11 @@ pub(crate) fn root_command(a: AdminArgs) -> bool {
     }
 }
 
+#[cfg(test)]
+pub(crate) fn ctl_of(a: AdminArgs) -> Ctl {
+    to_ctl(a.cmd)
+}
+
 fn to_ctl(c: AdminCmd) -> Ctl {
     match c {
         AdminCmd::Status => Ctl::Status,
@@ -802,6 +855,16 @@ fn to_ctl(c: AdminCmd) -> Ctl {
             TunnelCmd::PageOff => Ctl::Page { on: false },
             TunnelCmd::PageOn => Ctl::Page { on: true },
             c => Ctl::Tunnel { off: matches!(c, TunnelCmd::Off) },
+        },
+        AdminCmd::Updates { cmd } => match cmd {
+            UpdatesCmd::Status => Ctl::UpdatesStatus,
+            UpdatesCmd::Schedule { every, day, from, to, restart } => {
+                Ctl::UpdatesSchedule { set: crate::api::UpdatesSet { every, day, from, to, restart } }
+            }
+            UpdatesCmd::Run => Ctl::UpdatesRun,
+            UpdatesCmd::Log { id } => Ctl::UpdatesLog { id },
+            UpdatesCmd::Restart { force } => Ctl::UpdatesRestart { force },
+            UpdatesCmd::Postpone { window } => Ctl::UpdatesPostpone { window },
         },
         AdminCmd::LoginCode { username } => Ctl::LoginCode { name: username.unwrap_or_default() },
         AdminCmd::Audit { cmd } => match cmd {
@@ -998,6 +1061,58 @@ fn update_status_text(v: &Value) -> String {
         p!("log:      {}", s(&st["log"]));
     }
     p!("keys:     {}", v["keys"].as_array().map(|a| a.iter().map(s).collect::<Vec<_>>().join(", ")).unwrap_or_default());
+    o
+}
+
+/// `admin updates status` for people.
+fn system_updates_text(d: &Value) -> String {
+    use std::fmt::Write;
+    let mut o = String::new();
+    macro_rules! p {
+        ($($t:tt)*) => {{
+            let _ = writeln!(o, $($t)*);
+        }};
+    }
+    let (helper, job, restart) = (&d["helper"], &d["job"], &d["restart"]);
+    if let Some(why) = helper["unsupported"].as_str().or(helper["error"].as_str()) {
+        p!("note:      {why}");
+    }
+    p!("schedule:  {} ({})", s(&job["schedule"]), s(&d["when"]));
+    if d["next"].is_i64() {
+        p!("next:      {} UTC", date(&d["next"]));
+    }
+    p!("restart:   {}", s(&restart["mode"]));
+    let run = &helper["run"];
+    if helper["running"] == true {
+        p!("now:       {}", helper["still_running"].as_str().map_or_else(|| format!("runs, step {}", s(&run["step"])), String::from));
+    } else if run.is_object() {
+        p!("last run:  {} UTC, {}: {}", date(&run["id"]), s(&run["status"]), s(&run["message"]));
+        for c in run["changes"].as_array().into_iter().flatten() {
+            p!("           {} {} -> {}", s(&c["name"]), s(&c["old"]), s(&c["new"]));
+        }
+    } else {
+        p!("last run:  never");
+    }
+    if d["refused"].is_object() {
+        p!("no start:  {} UTC, {}", date(&d["refused"]["at"]), s(&d["refused"]["text"]));
+    }
+    let wait = &restart["pending"];
+    if wait.is_object() {
+        p!("waiting:   the device needs a restart: {}", s(&wait["reason"]));
+        if let Some(left) = restart["countdown"].as_u64() {
+            p!("           it restarts in {left} s");
+        } else if wait["after"].is_i64() {
+            p!("           postponed to {} UTC", date(&wait["after"]));
+        }
+        if !wait["after"].is_i64()
+            && let Some(why) = wait["blocked"].as_str()
+        {
+            p!("           not so far: {why}");
+        }
+    }
+    if restart["checked"].is_object() {
+        p!("checked:   {} UTC, after the restart: {}", date(&restart["checked"]["at"]), s(&restart["checked"]["text"]));
+    }
     o
 }
 
@@ -1289,6 +1404,18 @@ fn human(ctl: &Ctl, d: &Value, live: bool) -> String {
                     if h.get("connected").and_then(Value::as_bool) == Some(true) { ", connected to Cloudflare" } else { "" }
                 ),
                 None => p!("cloudflared:   unknown (the system helper did not answer)"),
+            }
+        }
+        Ctl::UpdatesStatus | Ctl::UpdatesSchedule { .. } => w!("{}", system_updates_text(d)),
+        Ctl::UpdatesRun => p!("the system updates started. See: tapkvm-server admin updates status"),
+        Ctl::UpdatesRestart { .. } => p!("the device restarts now"),
+        Ctl::UpdatesPostpone { .. } => p!("no restart before {} UTC", date(&d["after"])),
+        Ctl::UpdatesLog { .. } => {
+            if d["truncated"] == true {
+                p!("(only the last lines)");
+            }
+            for l in d["lines"].as_array().into_iter().flatten() {
+                p!("{}", s(l));
             }
         }
         Ctl::AuditVerify => {
@@ -1855,6 +1982,39 @@ mod tests {
         assert!(all.contains("kvm.rel_step=8\n") && all.contains("kvm.rel_scale=\n") && all.contains("tls.cipher_order=auto\n"), "{all}");
         assert!(!all.contains("smtp_password") && !all.contains("clock.last_good"), "{all}");
         assert_eq!(config_export_text(&schema_rows(), Some("audio."), true).lines().count(), 2);
+    }
+
+    #[test]
+    fn system_updates_for_people() {
+        let mut d = json!({
+            "job": { "schedule": "monthly" }, "when": "the first Sunday of the month, 03:00 to 05:00", "next": 1_800_000_000,
+            "refused": { "at": 1_800_000_000, "text": "a recording runs" },
+            "helper": { "running": false, "run": { "id": 1_700_000_000, "status": "done", "step": "finish", "message": "2 packages updated",
+                "changes": [{ "name": "openssl", "old": "3.5.1", "new": "3.5.2" }, { "name": "libx", "old": "1" }] } },
+            "restart": { "mode": "ask", "countdown": null, "pending": { "reason": "a new kernel is installed", "blocked": "anna watches" },
+                "checked": { "at": 1_700_000_000, "text": "all works" } },
+        });
+        let t = human(&Ctl::UpdatesStatus, &d, true);
+        for want in [
+            "schedule:  monthly (the first Sunday of the month, 03:00 to 05:00)\n",
+            "next:      2027-01-15 08:00:00 UTC\n",
+            "last run:  2023-11-14 22:13:20 UTC, done: 2 packages updated\n",
+            "           openssl 3.5.1 -> 3.5.2\n           libx 1 -> -\n",
+            "UTC, a recording runs\n",
+            "waiting:   the device needs a restart: a new kernel is installed\n           not so far: anna watches\n",
+            "after the restart: all works\n",
+        ] {
+            assert!(t.contains(want), "{want:?} missing in:\n{t}");
+        }
+        d["helper"] = json!({ "running": true, "run": { "id": 1, "step": "install" } });
+        d["restart"]["countdown"] = json!(120);
+        let t = human(&Ctl::UpdatesStatus, &d, true);
+        assert!(t.contains("now:       runs, step install\n") && t.contains("it restarts in 120 s\n"), "{t}");
+        d["helper"] = json!({ "unsupported": "no package manager", "running": false, "run": null });
+        let t = human(&Ctl::UpdatesStatus, &d, true);
+        assert!(t.starts_with("note:      no package manager\n") && t.contains("last run:  never\n"), "{t}");
+        let log = human(&Ctl::UpdatesLog { id: None }, &json!({ "lines": ["a", "b"], "truncated": true }), true);
+        assert_eq!(log, "(only the last lines)\na\nb\n");
     }
 
     #[test]

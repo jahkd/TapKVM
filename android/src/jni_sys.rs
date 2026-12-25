@@ -266,6 +266,10 @@ export!(Java_org_tapkvm_android_Engine_keyframe, |_env| -> () {
     with(|e| e.keyframe());
     Ok(())
 });
+export!(Java_org_tapkvm_android_Engine_postponeRestart, |_env| -> () {
+    with(|e| e.postpone_restart());
+    Ok(())
+});
 export!(Java_org_tapkvm_android_Engine_diagnostics, |env| -> JString<'l> {
     let s = with(|e| e.diagnostics());
     out(env, s)

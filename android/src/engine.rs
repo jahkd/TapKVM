@@ -9,7 +9,9 @@ use crate::store::{Saved, Sealer};
 use crate::{keys, nearby::Nearby, pairing, store, tls};
 use serde_json::{Value, json};
 use std::path::PathBuf;
+use std::time::Instant;
 use tapkvm_proto::Control;
+use tapkvm_reach::restart::{CALLED_OFF, Postpone};
 
 const NOT_LISTED: &str = "This box is not on the list.";
 
@@ -347,7 +349,20 @@ impl Engine {
     pub fn stream(&mut self) -> String {
         self.keep_learned_tunnel();
         let Some((_, lv)) = &self.live else { return json!({ "state": "Not connected", "ended": "Not connected" }).to_string() };
-        let st = lv.stats.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let (st, off) = {
+            let mut s = lv.stats.lock().unwrap_or_else(|e| e.into_inner());
+            let off = std::mem::take(&mut s.restart_off);
+            (s.clone(), off)
+        };
+        let now = Instant::now();
+        let restart = st.restart.as_ref().map(|r| {
+            let postpone = match r.postpone(now) {
+                Postpone::No => "no",
+                Postpone::Offer => "offer",
+                Postpone::Asked => "asked",
+            };
+            json!({ "text": r.words(now), "reason": r.reason(), "postpone": postpone })
+        });
         let (w, h) = lv.frame.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map_or((0, 0), |f| (f.w, f.h));
         let details = format!(
             "{} · {}{}\n{} · input {}\nvideo frames {} in, {} shown ({:.1} fps) · errors {}\n{:.1} MB · first picture {} ms",
@@ -358,7 +373,7 @@ impl Engine {
             st.input,
             st.frames_in,
             st.frames_decoded,
-            st.fps_now(std::time::Instant::now()),
+            st.fps_now(now),
             st.decode_errors,
             st.bytes as f64 / 1e6,
             st.first_frame_ms.map_or("–".into(), |v| v.to_string())
@@ -373,9 +388,12 @@ impl Engine {
             "note": st.kvm_note,
             "width": w,
             "height": h,
-            "fps": st.fps_now(std::time::Instant::now()),
+            "fps": st.fps_now(now),
             "details": details,
             "ended": if st.ended { Some(st.state.clone()) } else { None },
+            "restart": restart,
+            // A short message to show once.
+            "say": off.then_some(CALLED_OFF),
         })
         .to_string()
     }
@@ -419,6 +437,15 @@ impl Engine {
 
     pub fn keyframe(&self) {
         self.send(vec![Control::RequestKeyframe]);
+    }
+
+    /// *Postpone* on the card of a restart: asks the box, once until it answers (D198).
+    pub fn postpone_restart(&self) {
+        let Some((_, lv)) = &self.live else { return };
+        let mut st = lv.stats.lock().unwrap_or_else(|e| e.into_inner());
+        if st.restart.as_mut().is_some_and(|r| r.ask(Instant::now())) {
+            lv.control(Control::PostponeRestart);
+        }
     }
 
     /// What runs on this phone, for a fault report. No addresses, names or tokens.

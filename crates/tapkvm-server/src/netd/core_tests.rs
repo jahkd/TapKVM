@@ -1023,6 +1023,71 @@ async fn kernel_modules_are_loaded_and_unloaded_through_modprobe() {
     assert!(r.error.unwrap().contains("in use"));
 }
 
+/// A scripted machine on which the system updates run now (D197).
+fn during_updates(name: &str) -> crate::netd_tools::host::Fake {
+    use crate::netd_tools::host::script::{Script, machine, put};
+    let (fk, _, root) = machine(name, Script::new().on("systemctl is-active", Ok("active\n")));
+    put(&root, "/proc/sys/kernel/random/boot_id", "b\n");
+    let run = crate::system_updates::Run { id: 5, boot_id: "b".into(), pm: "apt".into(), ..Default::default() };
+    put(&root, "/var/lib/tapkvm-updates/records/state.json", &serde_json::to_string(&run).unwrap());
+    fk
+}
+
+#[tokio::test]
+async fn the_wifi_repair_does_not_restart_during_system_updates() {
+    let (n, d) = setup("repair-updates", true);
+    let s = repair_script(false);
+    let fk = during_updates("repair-updates-host");
+    n.st.lock().await.repair.broken_since = Some(ago(301));
+    n.st.lock().await.repair.reloaded = true;
+    for _ in 0..3 {
+        n.st.lock().await.repair.last_check = None;
+        crate::netd_tools::host::with(fk.clone(), with(&s, n.repair_tick())).await;
+    }
+    assert_eq!(s.count("systemctl reboot"), 0);
+    assert!(!d.join("repair/netd-reboots").exists(), "not counted as a restart");
+    let said: Vec<_> = events(&n).await.into_iter().filter(|e| e.to_string().contains("system updates are running")).collect();
+    assert_eq!(said.len(), 1, "said once: {said:?}");
+    // They ended: the repair goes on.
+    n.st.lock().await.repair.last_check = None;
+    with(&s, n.repair_tick()).await;
+    assert_eq!(s.count("systemctl reboot"), 1);
+}
+
+#[tokio::test]
+async fn a_restart_by_hand_asks_first_during_system_updates() {
+    let (n, _d) = setup("reboot-updates", true);
+    let s = Script::new(&[("", Ok(""))]);
+    let fk = during_updates("reboot-updates-host");
+    crate::netd_tools::host::with(
+        fk.clone(),
+        with(&s, async {
+            let e = n.clone().serve(NetdRequest::Reboot).await.error.unwrap();
+            assert!(e.starts_with("[reboot.updates] "), "{e}");
+            assert!(crate::risk::from_helper(&e).is_some(), "the page asks");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            assert_eq!(s.count("systemctl reboot"), 0);
+            assert!(n.clone().serve(NetdRequest::RebootDuringUpdates).await.ok);
+            for _ in 0..200 {
+                if s.count("systemctl reboot -i") == 1 {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        }),
+    )
+    .await;
+    assert_eq!(s.count("systemctl reboot -i"), 1);
+}
+
+#[tokio::test]
+async fn a_package_check_during_system_updates_keeps_the_old_lists() {
+    let s = Script::new(&[("apt-get -q update", Ok("")), ("apt list", Ok(""))]);
+    let r = crate::netd_tools::host::with(during_updates("check-updates"), with(&s, super::handle::package_updates("apt", true))).await;
+    assert!(r.ok && r.data["refreshed"] == false, "{:?}", r.data);
+    assert_eq!(s.count("apt-get"), 0);
+}
+
 #[tokio::test]
 async fn package_updates_are_read_from_each_package_manager() {
     let cases: [(&str, &str, &str); 3] = [

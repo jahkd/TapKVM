@@ -97,7 +97,7 @@ Measured on 2026-12-23 for 1.3.0 with `scripts/check.sh --e2e --deny --coverage 
 ## Repository layout
 
 ```
-crates/tapkvm-server    server: serve | netd | init | admin | edid | pipeline | fingerprint | writable-paths | name | os | hardware | factory-reset | board
+crates/tapkvm-server    server: serve | netd | system-updates-run | init | admin | edid | pipeline | fingerprint | writable-paths | name | os | hardware | factory-reset | board
   └─ web/               admin page (index.html, ui.js, pure.js, app.js, preview.js, setup.*; src/app.css → app.css)
 crates/tapkvm-client    the client: window (egui), record, discover; tapkvm-test-client for tests
 crates/tapkvm-proto     wire protocol types (shared by the server and all the apps)

@@ -99,8 +99,25 @@ pub(crate) fn power_body(b: &axum::body::Bytes) -> PowerBody {
 
 pub(crate) async fn reboot(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, b: axum::body::Bytes) -> R {
     let a = need(&app, &h, &m, Perm::SystemManage)?;
-    let ack = power_body(&b).risk_ack;
-    saved_then(&app, &a.username, &ip_of(&addr), "system.reboot", "reboot", NetdRequest::Reboot, ack.as_deref()).await
+    let (ip, ack) = (ip_of(&addr), power_body(&b).risk_ack);
+    let req = reboot_request(&app, &a.username, &ip, ack.as_deref())?;
+    let r = saved_then(&app, &a.username, &ip, "system.reboot", "reboot", req, ack.as_deref()).await;
+    r.map_err(reboot_question)
+}
+
+/// The restart to ask the helper for. It refuses the usual one during the
+/// system updates (D197), unless that risk was accepted.
+pub(crate) fn reboot_request(app: &App, actor: &str, ip: &str, ack: Option<&str>) -> Result<NetdRequest, ApiErr> {
+    if ack != Some(crate::risk::REBOOT_UPDATES) {
+        return Ok(NetdRequest::Reboot);
+    }
+    crate::risk::check(app, crate::risk::REBOOT_UPDATES, None, ack, "", (actor, ip))?;
+    Ok(NetdRequest::RebootDuringUpdates)
+}
+
+/// A refusal of the helper that names a risk becomes the question.
+pub(crate) fn reboot_question(e: ApiErr) -> ApiErr {
+    crate::risk::from_helper(e.message()).unwrap_or(e)
 }
 
 pub(crate) async fn restart(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, b: axum::body::Bytes) -> R {
@@ -114,7 +131,7 @@ pub(crate) async fn restart(State(app): St, h: HeaderMap, m: Method, ConnectInfo
 /// is saved to the system disk, and only then is the root helper asked. A
 /// save that fails asks first (accepted risk `reboot.unsaved`, every time):
 /// rebooting then loses what the disk doesn't have.
-async fn saved_then(app: &App, actor: &str, ip: &str, action: &str, what: &str, req: NetdRequest, ack: Option<&str>) -> R {
+pub(crate) async fn saved_then(app: &App, actor: &str, ip: &str, action: &str, what: &str, req: NetdRequest, ack: Option<&str>) -> R {
     saved_or_accepted(app, actor, ip, action, "", what, ack)?;
     let r = netd(app, req).await;
     if let Err(e) = &r {

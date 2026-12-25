@@ -395,6 +395,11 @@ fn update_job_active() -> bool {
         .is_some_and(|(ok, out)| ok && out.lines().any(|l| l.trim_start().starts_with("tapkvm-update-")))
 }
 
+/// Does an update of TapKVM, or the way back, run now?
+pub fn busy() -> bool {
+    read_state().is_some_and(|s| s.running() || (s.unfinished() && update_job_active()))
+}
+
 /// Apply a staged release. `db_copy` is a fresh copy of the database (from the
 /// server), kept in the release we leave so a failed update can restore it.
 pub fn begin(to: &Path, db_copy: &Path, db: &Path) -> Result<State> {
@@ -411,6 +416,9 @@ pub fn begin_from(to: &Path, open: impl FnOnce() -> std::io::Result<fs::File>, d
     // D134: a slow update (a Pi Zero W reinstalling packages) can outlive the
     // 20-minute stale time; its systemd job still says it is running.
     ensure!(!update_job_active(), "an update job (tapkvm-update-*) is still running");
+    // Its installer uses the package manager too (D197). Held until the job runs.
+    #[cfg(unix)]
+    let _one = crate::netd_packages::claim_for_tapkvm_update()?;
     let from = current_or_adopt()?;
     ensure!(from != to, "that release is already installed");
     let keep = from.join("db-before-update.db");
@@ -428,6 +436,8 @@ pub fn rollback(db: &Path) -> Result<State> {
     if let Some(s) = read_state() {
         ensure!(!s.running(), "an update is running. Wait for it to finish");
     }
+    #[cfg(unix)]
+    let _one = crate::netd_packages::claim_for_tapkvm_update()?;
     let cur = link("current").context("no release is recorded as installed")?;
     let prev = link("previous").context("there is no previous release to go back to")?;
     start_job("rollback", &prev, &cur, db)
@@ -506,7 +516,7 @@ pub fn status() -> Value {
         "running_version": env!("CARGO_PKG_VERSION"),
         "channel": channel(),
         "state": st,
-        "busy": st.as_ref().is_some_and(|s| s.running() || (s.unfinished() && update_job_active())),
+        "busy": busy(),
         "log": st.as_ref().map(|s| tail(&s.log, 200)).unwrap_or_default(),
         "current": link("current").map(|d| release_info(&d)),
         "previous": link("previous").map(|d| release_info(&d)),

@@ -465,19 +465,19 @@ fn starting_up_connects_to_the_default_box_when_the_preferences_say_so() {
     cfg.app.connect_on_start = false;
     cfg.save().unwrap();
     let ctx = egui::Context::default();
-    let a = TapKvmApp::start(&ctx, None, None);
+    let a = TapKvmApp::start(&ctx, None, None, Default::default());
     assert!(matches!(a.screen, Screen::Servers), "the list first");
     cfg.app.connect_on_start = true;
     cfg.app.ui_scale = 1.5;
     cfg.save().unwrap();
-    let a = TapKvmApp::start(&ctx, None, None);
+    let a = TapKvmApp::start(&ctx, None, None, Default::default());
     assert!(matches!(a.screen, Screen::Player));
     ctx.run_ui(Default::default(), |_| {}).textures_delta.clear();
     assert!((ctx.zoom_factor() - 1.5).abs() < 1e-3, "the preferences' look");
     wait(&a.shared, "connected", |s| s.connected);
     // Named on the command line: that one, whatever the preferences say.
     let other = ServerEntry { name: "Other".into(), address: "127.0.0.1:9".into(), ..Default::default() };
-    let a = TapKvmApp::start(&ctx, Some(other), None);
+    let a = TapKvmApp::start(&ctx, Some(other), None, Default::default());
     assert_eq!(a.current.as_ref().map(|c| c.name.as_str()), Some("Other"));
 }
 
@@ -600,7 +600,7 @@ fn a_settings_file_that_does_not_read_is_kept_and_said() {
     let broken = "default = \"pi\"\n[[servers]]\nname = \"pi\"\naddress = 12 # not a string\n";
     std::fs::write(&file, broken).unwrap();
     let ctx = egui::Context::default();
-    let mut a = TapKvmApp::start(&ctx, None, None);
+    let mut a = TapKvmApp::start(&ctx, None, None, Default::default());
     assert!(a.error.as_deref().is_some_and(|e| e.contains("could not be read")), "said: {:?}", a.error);
     let kept: Vec<_> = std::fs::read_dir(&dir)
         .unwrap()
@@ -760,7 +760,7 @@ fn a_typed_public_address_gets_the_pairing_link_not_the_trust_screen() {
 fn a_message_from_before_the_window_is_shown() {
     isolated();
     let _ = std::fs::remove_file(crate::config::path());
-    let a = TapKvmApp::start(&egui::Context::default(), None, Some("The settings file could not be read".into()));
+    let a = TapKvmApp::start(&egui::Context::default(), None, Some("The settings file could not be read".into()), Default::default());
     assert_eq!(a.error.as_deref(), Some("The settings file could not be read"));
 }
 
@@ -885,4 +885,49 @@ fn a_box_found_at_a_new_address_is_saved_there() {
     draw(&mut a);
     assert_eq!((saved().address, saved().was, saved().token), (s.addr.clone(), vec![old], "t".to_string()));
     assert_eq!(a.current.as_ref().unwrap().address, s.addr);
+}
+
+/// D198: after an update the window opens as it was: the same box or the list, and full
+/// screen or not. A full-screen display stays one.
+#[test]
+fn a_restarted_window_opens_as_it_was() {
+    isolated();
+    let mut cfg = ClientConfig::default();
+    cfg.signed_in(ServerEntry { name: "Desk box".into(), address: "127.0.0.1:9".into(), token: "tok".into(), ..Default::default() });
+    cfg.app.connect_on_start = true;
+    cfg.save().unwrap();
+    let ctx = egui::Context::default();
+    let as_it_was = |playing, fullscreen| super::Launch {
+        resume: Some(super::Resume { size: None, pos: None, maximized: false, fullscreen, playing }),
+        ..Default::default()
+    };
+    let a = TapKvmApp::start(&ctx, None, None, as_it_was(false, false));
+    assert!(matches!(a.screen, Screen::Servers), "the list, whatever the preferences say");
+    let server = cfg.servers[0].clone();
+    let a = TapKvmApp::start(&ctx, Some(server.clone()), None, as_it_was(true, true));
+    assert!(matches!(a.screen, Screen::Player) && a.fullscreen && !a.launch.display);
+    let mut own = server.clone();
+    own.profile.start_fullscreen = true;
+    let a = TapKvmApp::start(&ctx, Some(own), None, as_it_was(true, false));
+    assert!(!a.fullscreen, "left full screen before the restart");
+    let a = TapKvmApp::start(&ctx, Some(server), None, super::Launch { display: true, ..Default::default() });
+    assert!(a.fullscreen && a.launch.display);
+}
+
+/// D198: the box restarts after system updates. The countdown, its end by a person or by the
+/// box, and a lost connection.
+#[test]
+fn the_router_keeps_the_notice_of_a_restart() {
+    let r = router(None, 4);
+    let notice = |seconds| Control::RestartNotice { seconds, reason: "System updates are installed.".into(), can_postpone: true };
+    r.control(notice(None));
+    r.control(notice(Some(300)));
+    r.wait("the countdown", |s| s.restart.as_ref().is_some_and(|c| c.reason() == "System updates are installed."));
+    assert!(!r.shared.lock().unwrap().restart_off, "nothing was called off before");
+    r.control(notice(None));
+    r.wait("called off", |s| s.restart.is_none() && s.restart_off);
+    r.control(notice(Some(60)));
+    r.wait("a new countdown", |s| s.restart.is_some() && !s.restart_off);
+    r.send(StreamEvent::Disconnected { reason: "timeout".into(), retry_in: Duration::from_secs(1) });
+    r.wait("the box restarts", |s| !s.connected && s.restart.is_none() && !s.restart_off);
 }

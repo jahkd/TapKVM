@@ -2,7 +2,8 @@
 # tapkvm-client postinst (D144). An upgrade from 1.0.14's headless
 # tapkvm-client retires its TV box service (tapkvm-client-tv, the GStreamer
 # player on a console) and the tapkvm-tv account it ran as: the client is a
-# window program now. Nothing else runs at install.
+# window program now. It also turns on the service that installs a newer signed release when a
+# user's client asks for it (D198).
 set -e
 if command -v dpkg-maintscript-helper >/dev/null; then
   dpkg-maintscript-helper rm_conffile /etc/default/tapkvm-client-tv 1.0.15~ tapkvm-client -- "$@"
@@ -17,5 +18,21 @@ if [ "$1" = configure ] && [ -n "${2:-}" ] && dpkg --compare-versions "$2" lt 1.
   if getent group tapkvm-tv >/dev/null; then groupdel tapkvm-tv >/dev/null 2>&1 || true; fi
   rm -rf /var/lib/tapkvm-tv
   if [ -d /run/systemd/system ]; then systemctl daemon-reload >/dev/null 2>&1 || true; fi
+fi
+if [ "$1" = configure ]; then
+  # On at the first install only: what an admin turned off stays off. The folder says that it was here.
+  if command -v systemd-tmpfiles >/dev/null; then systemd-tmpfiles --create /usr/lib/tmpfiles.d/tapkvm-client-update.conf >/dev/null 2>&1 || true; fi
+  if command -v systemctl >/dev/null; then
+    if [ -d /run/systemd/system ]; then systemctl daemon-reload >/dev/null 2>&1 || true; fi
+    if [ ! -d /var/lib/tapkvm-client-update ]; then
+      mkdir -m 0700 /var/lib/tapkvm-client-update
+      systemctl enable tapkvm-client-update.path >/dev/null 2>&1 || true
+    fi
+    if [ -d /run/systemd/system ] && systemctl is-enabled --quiet tapkvm-client-update.path 2>/dev/null; then
+      # Do not wait: at a stop of the service, this start waits for the service, and the
+      # service waits for this script.
+      systemctl start --no-block tapkvm-client-update.path >/dev/null 2>&1 || true
+    fi
+  fi
 fi
 exit 0

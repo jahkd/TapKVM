@@ -64,6 +64,8 @@ pub struct ViewerInfo {
     /// Set when the box ends the connection because a newer one replaced it.
     #[serde(skip)]
     pub replaced: Arc<AtomicBool>,
+    /// A full-screen display that nobody has to sit at (`?display=1`, D197).
+    pub display: bool,
     pub rtt_ms: Option<u32>,
     pub client_fps: Option<f32>,
 }
@@ -303,11 +305,6 @@ impl Hub {
         self.viewers.lock().unwrap().len() as u32
     }
 
-    /// Does a person watch? The camera stream of Home Assistant runs all the time and does not count.
-    pub fn watched(&self) -> bool {
-        self.viewers.lock().unwrap().values().any(|v| v.platform != crate::ha::PLATFORM)
-    }
-
     pub fn register(&self, user: String, device_id: Option<i64>, device_name: String, platform: String, ip: String) -> ViewerHandle {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let bytes_sent = Arc::new(AtomicU64::new(0));
@@ -332,6 +329,7 @@ impl Hub {
                 kick: kick.clone(),
                 last_heard: last_heard.clone(),
                 replaced: replaced.clone(),
+                display: false,
                 rtt_ms: None,
                 client_fps: None,
             },
@@ -339,6 +337,19 @@ impl Hub {
         self.membership.notify_one();
         self.broadcast_status();
         ViewerHandle { id, bytes_sent, lagging, skipped, kick, last_heard, replaced }
+    }
+
+    /// Viewer `id` says that it is a full-screen display.
+    pub fn mark_display(&self, id: u64) {
+        if let Some(v) = self.viewers.lock().unwrap().get_mut(&id) {
+            v.display = true;
+        }
+    }
+
+    /// Someone who watches in person: not Home Assistant, not a full-screen display.
+    pub fn watcher(&self) -> Option<String> {
+        let v = self.viewers.lock().unwrap();
+        v.values().find(|v| !v.display && v.platform != crate::ha::PLATFORM).map(|v| v.user.clone())
     }
 
     /// Before a viewer is let in: connections with a heartbeat that have been

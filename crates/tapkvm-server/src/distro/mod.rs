@@ -19,6 +19,26 @@ use std::sync::OnceLock;
 #[include = "*/os.toml"]
 struct Files;
 
+#[derive(RustEmbed)]
+#[folder = "$CARGO_MANIFEST_DIR/../../distros/"]
+#[include = "*/packages"]
+struct PackageLists;
+
+/// The packages that TapKVM needs on the system `id`, in its own names,
+/// whatever their condition (`name @condition`). Empty for an unknown system.
+pub fn packages(id: &str) -> Vec<&'static str> {
+    static LISTS: OnceLock<std::collections::HashMap<String, String>> = OnceLock::new();
+    let lists = LISTS.get_or_init(|| {
+        let text = |p: &str| PackageLists::get(p).map(|f| String::from_utf8_lossy(&f.data).into_owned()).unwrap_or_default();
+        all()
+            .iter()
+            .map(|o| (o.id.clone(), text(&format!("{}/packages", if o.packages.is_empty() { &o.id } else { &o.packages }))))
+            .collect()
+    });
+    let text = lists.get(id).map(String::as_str).unwrap_or_default();
+    text.lines().filter(|l| !l.starts_with('#')).filter_map(|l| l.split_whitespace().next()).collect()
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Os {
@@ -171,6 +191,17 @@ mod tests {
     use super::*;
 
     const DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../distros");
+
+    #[test]
+    fn the_needed_packages_are_known_on_each_system() {
+        for (id, p) in
+            [("debian", "network-manager"), ("raspios", "gstreamer1.0-plugins-good"), ("ubuntu", "fail2ban"), ("fedora", "dnsmasq")]
+        {
+            assert!(packages(id).contains(&p), "{id}: {p}");
+        }
+        assert!(all().iter().filter(|o| o.supported).all(|o| packages(&o.id).len() > 10));
+        assert!(packages("").is_empty() && packages("debian").iter().all(|p| !p.contains(['#', '@'])));
+    }
 
     #[test]
     fn every_manifest_is_valid() {

@@ -48,7 +48,7 @@ interface EngineApi {
     /** Stop the stream. */
     fun close()
 
-    /** The stream: `{state, route, control, keyboard, width, height, fps, details, ended}`. */
+    /** The stream: `{state, route, control, keyboard, width, height, fps, details, ended, restart: {text, reason, postpone}, say}`. */
     fun stream(): String
 
     /** The pointer on the picture: x and y from 0 to 1, the buttons held, the wheel. */
@@ -74,6 +74,9 @@ interface EngineApi {
 
     /** Ask the box for a new full picture. */
     fun keyframe()
+
+    /** Ask the box to restart later (D198). The box answers in [stream]. */
+    fun postponeRestart()
 
     /** What runs on this phone (diagnostics), one line each. */
     fun diagnostics(): String
@@ -140,6 +143,7 @@ object Engine : EngineApi {
     override fun typed(text: String, sticky: List<String>) = typedJoined(text, sticky.joinToString(","))
     external override fun text(text: String)
     external override fun keyframe()
+    external override fun postponeRestart()
     external override fun diagnostics(): String
     external override fun adminPage(address: String): String
     external override fun adminPageRemote(address: String, on: Boolean, kind: String, answer: String): String

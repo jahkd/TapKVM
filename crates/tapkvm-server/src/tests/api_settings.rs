@@ -795,6 +795,11 @@ fn schema_limits(page: &serde_json::Value) -> serde_json::Value {
             "fail2ban.bantime_min" => json!([f2b.bantime_min.0, f2b.bantime_min.1]),
             "firewall.port" => json!([1, u16::MAX]),
             "recording.max_minutes" => json!([0, crate::api::ops::REC_MAX_MINUTES]),
+            // A weekday name or a date: the dates that the server takes.
+            "sysupdates.day" => {
+                let ok: Vec<u32> = (0..=99).filter(|d| crate::config_schema::validate("sysupdates.day", &d.to_string()).is_ok()).collect();
+                json!([ok[0], ok[ok.len() - 1]])
+            }
             k => match crate::config_schema::find(k).map(|x| x.kind) {
                 Some(crate::config_schema::Kind::Int { min, max }) => json!([min, max]),
                 // As JSON.stringify writes them: 10.0 is 10.
@@ -887,6 +892,7 @@ async fn form_limits_hold_at_the_edges_of_each_route() {
         ("power.reset_line", "needs a GPIO chip from the root helper: kvm.rs power tests"),
         ("power.led_line", "needs a GPIO chip from the root helper: kvm.rs power tests"),
         ("stream.plain_port", "starts a listener: interactions.rs port tests"),
+        ("sysupdates.day", "text in the request (a weekday name or a date): os_updates/window.rs tests"),
         ("recording.max_minutes", "longer is cut to REC_MAX_MINUTES, not refused (0 = no limit)"),
     ];
     for key in table.as_object().unwrap().keys() {

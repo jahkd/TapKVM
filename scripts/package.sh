@@ -255,6 +255,8 @@ client_dir() { # client_dir <deb arch>: the build folder of the client
 client_root() { # client_root <root dir> <client dir> [binary]: the binary installed as tapkvm-client
   local R="$1" P=packaging/client B="${3:-tapkvm-client}"
   check_variant "$2" client
+  # A build for the update service's own test takes a test key (D198, scripts/test-client-update-unit.sh).
+  ! grep -qa TAPKVM_TEST_RELEASE "$2/$B" || die "$2/$B is a test build (--features test-tools): never in a package"
   install -d -m 0755 "$R/usr/bin" "$R/usr/share/applications" "$R/usr/share/doc/tapkvm-client"
   install -m 0755 "$2/$B" "$R/usr/bin/tapkvm-client"
   install -m 0755 "$P/tapkvm-client-kiosk" "$R/usr/bin/tapkvm-client-kiosk"
@@ -262,6 +264,10 @@ client_root() { # client_root <root dir> <client dir> [binary]: the binary insta
   ln -s tapkvm-client-kiosk "$R/usr/bin/tapkvm-viewer-kiosk"
   sed 's|@BIN@|/usr/bin/tapkvm-client|' "$P/tapkvm.desktop" > "$R/usr/share/applications/tapkvm.desktop"
   chmod 0644 "$R/usr/share/applications/tapkvm.desktop"
+  # The root service that installs a newer signed release when a user's client asks (D198).
+  install -d -m 0755 "$R/usr/lib/systemd/system"
+  install -m 0644 "$P/tapkvm-client-update.path" "$P/tapkvm-client-update.timer" "$P/tapkvm-client-update.service" "$R/usr/lib/systemd/system/"
+  install -D -m 0644 "$P/tapkvm-client-update.conf" "$R/usr/lib/tmpfiles.d/tapkvm-client-update.conf"
   # The menu and task bar icon (D133), named "tapkvm" in the desktop entry.
   install -D -m 0644 crates/tapkvm-server/web/logo.svg "$R/usr/share/icons/hicolor/scalable/apps/tapkvm.svg"
   install -D -m 0644 crates/tapkvm-server/web/icon-512.png "$R/usr/share/icons/hicolor/512x512/apps/tapkvm.png"
@@ -281,7 +287,7 @@ deb_client() {
   install -d -m 0755 "$R/DEBIAN"
   # preinst refuses the Pi Zero W and Pi 1 (D134); the scripts also retire 1.0.14's TV box service (D144),
   # each for its own package.
-  for s in preinst postinst postrm; do sed "s/ 1\.0\.15~ tapkvm-client -- / 1.0.15~ $name -- /" "$P/$s" > "$R/DEBIAN/$s"; chmod 0755 "$R/DEBIAN/$s"; done
+  for s in preinst postinst prerm postrm; do sed "s/ 1\.0\.15~ tapkvm-client -- / 1.0.15~ $name -- /" "$P/$s" > "$R/DEBIAN/$s"; chmod 0755 "$R/DEBIAN/$s"; done
   write_control "$P/control.in" "$R" "$1"
   G="$g" N="$name" O="$other" perl -pi -e 's/\@GLIBC\@/$ENV{G}/; s/\@NAME\@/$ENV{N}/; s/\@OTHER\@/$ENV{O}/' "$R/DEBIAN/control"
   if [ "$name" = tapkvm-client-compat ]; then

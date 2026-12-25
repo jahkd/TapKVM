@@ -87,6 +87,11 @@ async fn a_version_waits_for_the_night_and_for_the_people_who_use_the_box() {
     assert!(!due(&app, quiet, true, None));
     app.hub.unregister(v.id);
     assert!(due(&app, quiet, true, None));
+    // A full-screen display is on day and night too, and it comes back by itself.
+    let v = app.hub.register("hall".into(), None, "screen".into(), "linux".into(), "192.0.2.9".into());
+    app.hub.mark_display(v.id);
+    assert!(due(&app, quiet, true, None));
+    app.hub.unregister(v.id);
     // The camera stream of Home Assistant runs day and night.
     let v = app.hub.register("ha".into(), None, "camera".into(), crate::ha::PLATFORM.into(), "192.0.2.8".into());
     assert!(due(&app, quiet, true, None));

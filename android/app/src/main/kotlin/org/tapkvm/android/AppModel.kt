@@ -159,6 +159,7 @@ class AppModel(
         nearby = Json.found(engine.nearby()).filter { addressKey(it.address) !in saved }
         if (screen is Screen.Viewer) {
             stream = Json.stream(engine.stream())
+            if (stream.say.isNotEmpty()) note = stream.say
         }
         (sheet as? Sheet.Page)?.let(::followBox)
         installReady()
@@ -566,6 +567,12 @@ class AppModel(
             return
         }
         engine.text(t)
+    }
+
+    /** *Postpone* on the card of a restart. */
+    fun postponeRestart() {
+        engine.postponeRestart()
+        poll()
     }
 
     fun newPicture() {

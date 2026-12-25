@@ -290,11 +290,73 @@ Updates come as one signed file per CPU type, `tapkvm-<version>-<target>.tapkvmp
   5. TapKVM keeps the current and previous release and removes older ones. Logs: `/var/log/tapkvm-update/`.
 - **Shell, without a package:** `sudo ./scripts/setup-pi.sh --binary ./tapkvm-server --skip-packages` (keeps data). The next package update then records what is installed as the release to go back to.
 
+## System updates (D197)
+
+TapKVM can install all updates of the operating system: apt, dnf or pacman. The root helper starts the run as its own systemd unit, `tapkvm-system-updates`. A restart of TapKVM does not stop it.
+
+**The job:** *All other system updates* in System → Jobs is off by default. The settings are in `tapkvm-server admin config` too:
+
+| Setting | Values | Default |
+|---|---|---|
+| `job.system_updates.every` | `off`, `monthly` | `off` |
+| `sysupdates.day` | `first-sunday` to `last-saturday`, or `1` to `31` | `first-sunday` |
+| `sysupdates.from`, `sysupdates.to` | local time `HH:MM` | `03:00`, `05:00` |
+| `sysupdates.restart` | `ask`, `needed`, `never` | `ask` |
+
+The same from a shell. The running server does the work, and each change is in the audit trail:
+```bash
+sudo tapkvm-server admin updates status                          # schedule, last run with its packages, waiting restart
+sudo tapkvm-server admin updates schedule monthly --day last-friday --from 01:00 --to 04:00 --restart needed
+sudo tapkvm-server admin updates schedule off
+sudo tapkvm-server admin updates run                             # now, also outside the window
+sudo tapkvm-server admin updates log                             # the last run; add its number for an older one
+sudo tapkvm-server admin updates restart                         # refused while someone uses the device, unless --force
+sudo tapkvm-server admin updates postpone                        # one hour; --window: to the next window
+```
+`admin update` (without the s) is for updates of TapKVM.
+
+A window that ends before it starts goes over midnight. In a month without the day, the last day applies. A window that was missed while the device was off is not made up for. If no run was possible in a window, TapKVM sends an alert with the last reason.
+
+**The steps are fixed:** repair an interrupted installation, read the package lists, install all updates, remove packages that nothing needs, delete the downloads. The run answers no questions and keeps the config files that you changed.
+
+**A run does not start** in these conditions:
+- Another program uses the package manager.
+- An update of TapKVM, a backup, a restore, a fix or a Lynis scan runs.
+- Less than 500 MB are free for the system or the package cache, or less than 64 MB in `/boot` or `/boot/firmware`.
+- TapKVM records, the clock is not trusted, or the power supply gives too little voltage now.
+- The package sources lead to another release of the distribution. An example is a source with the name `stable` after a new release of Debian.
+
+**What stays as it is:**
+- The packages of TapKVM. The run leaves them out, and apt or dnf can still update them by hand.
+- Packages that you hold (`apt-mark hold`), exclude (`excludepkgs`) or ignore (`IgnorePkg`).
+- Packages that TapKVM needs. If the updates remove one of them, the run stops before the installation. If only the clean-up removes one, the run leaves out the clean-up.
+
+**Time limits:** 15 minutes for the lock of the package manager, 30 minutes for the lists, 3 hours for the installation. After the lock time, the run ends as `busy`. After each other limit, TapKVM reports that the step still runs. It does not stop the package manager.
+
+**Records:** `/var/lib/tapkvm-updates/records/` has the state (`state.json`) and the logs of the last 12 runs. Only root can read them. If a run was cut off, start the next one: it repairs the packages. By hand:
+```bash
+systemctl status tapkvm-system-updates                          # does a run work now?
+sudo ls -t /var/lib/tapkvm-updates/records/                     # the logs, newest first
+sudo dpkg --configure -a && sudo apt-get -f install             # repair on Debian, Ubuntu and Raspberry Pi OS
+sudo dnf remove --duplicates --exclude='tapkvm*'                # repair on Fedora and Enterprise Linux
+```
+On Arch, an interrupted pacman leaves `/var/lib/pacman/db.lck`. TapKVM never deletes this file. Delete it if no pacman runs.
+
+**The restart after a run** (`sysupdates.restart`): `ask` waits for a person, with an item in the bell. `needed` restarts by itself, only in the window. `never` does nothing.
+
+An automatic restart waits while someone controls, records or watches, and while other work runs. Home Assistant and full-screen displays do not hold it back. All apps show a countdown of 5 minutes. Who may take control or manage the system can postpone it by an hour, three times in a window. After three windows without the restart, TapKVM sends an alert.
+
+There is one automatic restart for each run. If a restart is still needed after it, TapKVM asks. After the start, TapKVM checks the admin page, the root helper, the network and remote access for up to 5 minutes. A fault is an alert.
+
+Systems that are updated as one image (rpm-ostree) and systems with only yum do not have this function.
+
+**Kernels:** TapKVM asks for a restart only for a newer kernel of the type that runs, for example `-rpi-v8`. Raspberry Pi OS installs the kernels of all board types together.
+
 ## Scheduled restarts
 
 The jobs *Restart the device every day* and *every week* are in System → Jobs (D133). Both are off by default. They restart the whole device between 03:00 and 05:00 local time. They never restart a device that started less than an hour ago, and never with an untrusted clock. The first restart comes a full day or week after you turn the job on. Each restart is in the audit trail (`system.reboot`).
 
-A scheduled restart waits while another job, an update, a backup, a Lynis scan or a fix runs (D172).
+A scheduled restart waits while another job, an update, a backup, a Lynis scan, a fix or the system updates run (D172, D197).
 
 Like *Reboot device*, a restart job first notes the run and saves the database and event log to the system disk. If the save fails, a scheduled restart does not restart (the run shows as failed with the reason). *Run now* asks you to accept the risk of a restart without a save.
 

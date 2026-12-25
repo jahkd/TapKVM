@@ -189,7 +189,7 @@ async fn control(server: ServerEntry) -> anyhow::Result<()> {
     let (tx, mut rx) = mpsc::unbounded_channel();
     let (out, out_rx) = mpsc::unbounded_channel();
     let (stop, stop_rx) = watch::channel(false);
-    tokio::spawn(net::run_stream(server, tx, out_rx, stop_rx));
+    tokio::spawn(net::run_stream(server, false, tx, out_rx, stop_rx));
     next_event(&mut rx, "video", |e| matches!(e, StreamEvent::Video { keyframe: true, .. })).await?;
     out.send(Control::KvmTake)?;
     next_event(&mut rx, "take control", |e| matches!(e, StreamEvent::Control(Control::KvmState { you: true, .. }))).await?;
@@ -214,7 +214,7 @@ async fn watch_box(
     let (tx, mut rx) = mpsc::unbounded_channel();
     let (out_tx, out_rx) = mpsc::unbounded_channel();
     let (stop_tx, stop_rx) = watch::channel(false);
-    tokio::spawn(net::run_stream(server, tx, out_rx, stop_rx));
+    tokio::spawn(net::run_stream(server, false, tx, out_rx, stop_rx));
     let mut vfile = video.map(std::fs::File::create).transpose()?.map(std::io::BufWriter::new);
     let mut afile = audio.map(std::fs::File::create).transpose()?.map(|f| ogg::OggOpusWriter::new(std::io::BufWriter::new(f), 2));
     let mut s = Summary::default();

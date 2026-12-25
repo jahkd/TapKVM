@@ -204,11 +204,11 @@ st_parse() {
     bash -n "$f"; n=$((n + 1))
   done
   shopt -u nullglob
-  sh -n packaging/client/tapkvm-client-kiosk; bash -n packaging/client/test-kiosk.sh; n=$((n + 2))
+  sh -n packaging/client/tapkvm-client-kiosk; bash -n packaging/client/test-kiosk.sh; bash -n packaging/client/test-kiosk-unit.sh; bash -n packaging/client/test-update-unit.sh; n=$((n + 4))
   echo "$n scripts"
   echo "ok"
 }
-st_kiosk() { packaging/client/test-kiosk.sh; echo "ok"; }
+st_kiosk() { packaging/client/test-kiosk.sh; packaging/client/test-kiosk-unit.sh; echo "ok"; }
 st_install_env() { scripts/lib/test-install-env.sh; echo "ok"; }
 st_update_apply() { scripts/lib/test-update-apply.sh; echo "ok"; }
 st_watchdog() { scripts/lib/test-watchdog.sh; }
@@ -243,6 +243,7 @@ st_moved() { tests/e2e/moved-box.sh; }
 st_client_floor() { scripts/test-client-floor.sh --pkgs build; }
 st_arm_pkgs() { scripts/test-arm-packages.sh --pkgs build; }
 st_tunnel_unit() { scripts/test-tunnel-unit.sh; }
+st_client_update() { scripts/test-client-update-unit.sh; }
 st_distros() { TAPKVM_CPU_LIMIT=$LOAD_SLOT_THREADS TAPKVM_LOAD_NESTED=1 scripts/test-distros.sh --pkgs build --jobs "$LOAD_JOBS" --max-load 1; }
 
 # Which stages this mode runs, in the order the summary lists them, and their titles.
@@ -300,13 +301,14 @@ if [ "$DISTROS" = 1 ]; then
   add client_floor "the Linux client on older systems, ARM under qemu (scripts/test-client-floor.sh, D153)"
   add arm_pkgs "the ARM server and client packages and the Raspberry Pi OS profile, under qemu (scripts/test-arm-packages.sh, D156)"
   add tunnel_unit "what cloudflared can reach under its locked-down unit, in a systemd container (scripts/test-tunnel-unit.sh, D159)"
+  add client_update "the update service of the client packages, in systemd containers (scripts/test-client-update-unit.sh, D198)"
 fi
 
 # One heavy lane (cargo, Docker: rust, deny, e2e, uninstall, distros, one after
 # another, as they compete for the same build folder, memory and disk) and light
 # lanes beside it for the one-thread checks. The lanes' threads add up to the
 # budget, about 90% of this machine; --jobs 1 runs everything in one lane.
-heavy() { case "$1" in rust|compat|e2e|moved|distros|client_floor|arm_pkgs|uninstall|deny|macos|codeql) return 0 ;; *) return 1 ;; esac; }
+heavy() { case "$1" in rust|compat|e2e|moved|distros|client_floor|arm_pkgs|client_update|uninstall|deny|macos|codeql) return 0 ;; *) return 1 ;; esac; }
 HEAVY=(); LIGHT=()
 for s_ in "${STAGES[@]}"; do if heavy "$s_"; then HEAVY+=("$s_"); else LIGHT+=("$s_"); fi; done
 load_init

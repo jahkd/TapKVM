@@ -260,7 +260,7 @@ function showLogin() {
   state.era++;
   clearInterval(state.timer);
   clearTimeout(bellTimer);
-  clearTimeout(jbPoll); clearTimeout(lbPoll); // System follow-ups (P-B10)
+  clearTimeout(jbPoll); clearTimeout(lbPoll); clearTimeout(suPoll); // System follow-ups (P-B10)
   // Other follow-up polls: one firing after sign-out got a 401 and showed
   // the sign-in again, closing dialogs and moving focus while someone typed.
   clearTimeout(bkPoll); clearTimeout(toolsTimer); toolsTimer = null;
@@ -583,7 +583,7 @@ function route() {
   $$("[data-page]").forEach((p) => p.classList.toggle("hidden", p.dataset.page !== tab));
   if (tab !== "preview") window.tapkvmPreview?.stop();
   if (tab !== "logs") stopLogLive();
-  if (tab !== "system") { clearTimeout(jbPoll); clearTimeout(lbPoll); } // System follow-ups (P-B10)
+  if (tab !== "system") { clearTimeout(jbPoll); clearTimeout(lbPoll); clearTimeout(suPoll); } // System follow-ups (P-B10)
   if (tab !== "compliance") lyPoll.cancel(clearTimeout);
   const loaders = {
     preview: loadPvPower, clients: loadClients, system: loadSystem, files: () => loadDir(state.fmPath), settings: loadSettings, compliance: loadCompliance,
@@ -742,6 +742,7 @@ async function refresh(fromTimer) {
   state.serverName = s.server.name;
   $("#srv-name").textContent = s.server.version ? `${s.server.name} · v${s.server.version}` : s.server.name;
   applyPerms(s.me?.perms || [], !!s.me?.build?.dev);
+  renderRestartNote(s.restart_notice);
   if (!s.stream) return; // no dashboard permission: nothing more to show
   const want = wantedPolls(); // with the permissions this answer brought
   // Connected devices: on opening the dashboard and every 30 s while it's open.
@@ -1444,6 +1445,8 @@ const ago = (t) => t ? fmtTime(t) : "never";
 let jbPoll = null;
 // The same for the bug check of pending updates (P-B10), loadListbugs.
 let lbPoll = null;
+// And for the monthly system updates (D197), loadSysUpdates.
+let suPoll = null;
 async function loadJobs() {
   clearTimeout(jbPoll);
   const r = await api("/api/jobs");
@@ -1457,25 +1460,119 @@ async function loadJobs() {
     try {
       await post(`/api/jobs/${encodeURIComponent(sel.dataset.jbe)}`, { every: sel.value });
       toast("Schedule saved");
-    } finally { await loadJobs(); }
+    } finally { await loadJobs(); if (sel.dataset.jbe === SU_JOB) await showSysUpdates(); }
   })));
   $$("[data-jbrun]", t).forEach((b) => b.addEventListener("click", guard(async () => {
     // A restart job asks first, like System → Maintenance → Reboot (P-B3).
     const j = r.jobs.find((x) => x.id === b.dataset.jbrun) || {};
     if (j.reboot && !await confirmDialog("Restart the device now? Everyone watching or controlling it loses the connection until it is back, usually within two minutes.",
       { title: "Restart the device", action: "Restart", danger: true, check: true })) return;
+    if (j.id === SU_JOB && !await askSysUpdates()) return;
     b.disabled = true;
     // A restart saves to the system disk first; if that fails it asks to accept the risk (P-B4).
     const r = await withRisk(`/api/jobs/${encodeURIComponent(b.dataset.jbrun)}/run`, {}, RISK);
     toast("Started. The bell shows when it ends.");
     await loadJobs();
+    if (j.id === SU_JOB) await showSysUpdates();
     if (r?.task) followTask(r.task, null, "").then(loadJobs).catch(() => {});
   })));
   applyPerms(state.perms, state.devBuild);
   clearTimeout(jbPoll);
   if (r.jobs.some((j) => j.running) && state.tab === "system") jbPoll = setTimeout(guard(loadJobs), 2500);
 }
-on("#jb-refresh", "click", guard(loadJobs));
+on("#jb-refresh", "click", guard(async () => { await loadJobs(); await showSysUpdates(); }));
+
+// ---------------------------------------------------------------- All other system updates (D197)
+const SU_JOB = "system_updates";
+const askSysUpdates = () => confirmDialog("Install all updates of the operating system now? This can take an hour or more on a small board. Do not disconnect the power while it runs.",
+  { title: "Install system updates", action: "Install" });
+/** `poll`: a follow-up, which leaves the form as it is. */
+async function loadSysUpdates(poll = false) {
+  clearTimeout(suPoll);
+  const d = poll ? await api("/api/jobs/system_updates", BACKGROUND) : await api("/api/jobs/system_updates");
+  const h = d.helper || {}, w = suWaiting(d, fmtTime);
+  chip($("#su-chip"), ...suChip(d));
+  kv($("#su-kv"), suRows(d, fmtTime));
+  $("#su-wait").classList.toggle("hidden", !w);
+  if (w) $("#su-wait-text").textContent = w.text;
+  showIf("#su-restart", !!w?.now);
+  showIf("#su-later", !!w?.later);
+  showIf("#su-form", !h.unsupported);
+  $("#su-run").disabled = !!h.running;
+  $("#su-changes").innerHTML = suChanges(h.run?.changes);
+  if (!poll) fillSysUpdates(d);
+  // Again while something moves: a run, the countdown, the restart.
+  clearTimeout(suPoll);
+  if ((h.running || d.restart?.countdown != null || d.restart?.pending?.requested) && state.tab === "system") suPoll = setTimeout(guard(() => loadSysUpdates(true)), 5000);
+}
+const showSysUpdates = () => loadSysUpdates();
+function fillSysUpdates(d) {
+  const day = suDay(d.day);
+  $("#su-every").value = d.job.schedule;
+  $("#su-nth").value = day.nth;
+  $("#su-weekday").value = day.weekday;
+  $("#su-date").value = day.date;
+  $("#su-from").value = d.from;
+  $("#su-to").value = d.to;
+  $("#su-mode").value = d.restart.mode;
+  showDayField();
+}
+/** A weekday, or a date: only the field that counts. */
+function showDayField() {
+  const date = $("#su-nth").value === "date";
+  $("#su-weekday-box").classList.toggle("hidden", date);
+  $("#su-date-box").classList.toggle("hidden", !date);
+}
+on("#su-nth", "change", showDayField);
+bindForm("#su-form", async () => {
+  await post("/api/jobs/system_updates", {
+    every: $("#su-every").value, from: $("#su-from").value, to: $("#su-to").value, restart: $("#su-mode").value,
+    day: suDayKey({ nth: $("#su-nth").value, weekday: $("#su-weekday").value, date: $("#su-date").value }),
+  });
+  toast("Schedule saved");
+  await Promise.all([loadJobs(), loadSysUpdates()]);
+});
+on("#su-run", "click", guard(async () => {
+  if (!await askSysUpdates()) return;
+  const r = await post("/api/jobs/system_updates/run");
+  toast("Started. The bell shows when it ends.");
+  await Promise.all([loadJobs(), loadSysUpdates(true)]);
+  followTask(r.task, null, "").then(() => Promise.all([loadJobs(), loadSysUpdates(true)])).catch(() => {});
+}));
+on("#su-restart", "click", guard(async () => {
+  if (!await confirmDialog("Restart the device now? Everyone watching or controlling it loses the connection until it is back, usually within two minutes.",
+    { title: "Restart the device", action: "Restart", danger: true, check: true })) return;
+  await withRisk("/api/jobs/system_updates/restart", {}, RISK);
+  toast("Restarting…");
+  await loadSysUpdates(true);
+}));
+async function postponeRestart(until) {
+  const r = await post("/api/jobs/system_updates/postpone", { until });
+  toast(`Restart postponed to ${fmtTime(r.after)}`);
+  $("#restart-note").classList.add("hidden");
+  if (state.tab === "system" && can("settings.view")) await loadSysUpdates(true);
+}
+on("#su-later", "click", guard(() => postponeRestart("window")));
+on("#rn-hour", "click", guard(() => postponeRestart("hour")));
+on("#rn-window", "click", guard(() => postponeRestart("window")));
+/** The log of a run (`id`), or of the last one: read when it is opened. */
+async function loadSysUpdatesLog(id) {
+  const r = await api(`/api/jobs/system_updates/log${id ? `?id=${encodeURIComponent(id)}` : ""}`);
+  $("#su-log-run").innerHTML = r.runs.map((t) => `<option value="${esc(t)}" ${t === r.id ? "selected" : ""}>${esc(fmtTime(t))}</option>`).join("");
+  $("#su-log").textContent = r.lines.length ? `${r.truncated ? "(only the last lines)\n" : ""}${r.lines.join("\n")}` : "No log yet.";
+}
+on("#su-log-box", "toggle", guard(async () => { if ($("#su-log-box").open) await loadSysUpdatesLog(); }));
+on("#su-log-run", "change", guard(() => loadSysUpdatesLog($("#su-log-run").value)));
+/** The countdown of the restart, on every page. */
+function renderRestartNote(n) {
+  const v = restartNote(n);
+  $("#restart-note").classList.toggle("hidden", !v);
+  if (!v) return;
+  // Written only when it changes, so a screen reader says it once.
+  if ($("#rn-text").textContent !== v.text) $("#rn-text").textContent = v.text;
+  $("#rn-left").textContent = v.left;
+  showIf("#rn-hour", v.hour);
+}
 async function loadAutomations() {
   const r = await api("/api/automations");
   const t = $("#au2-table");
@@ -1514,7 +1611,7 @@ on("#hl-run", "click", guard(async () => {
 // P-B1: each card loads on its own, and only what this user may read
 // (pure.js SYSTEM_LOADS); nothing waits for another card, and opening the
 // page never asks for the authenticator code.
-const SYSTEM_LOADERS = { loadUpdate, loadOps, loadTerminal, loadModules, loadPackages, loadSystemTools, loadJobs, loadAutomations, loadHealth, loadHardware, loadShares, loadUsb, loadRecording, loadLinuxUsers };
+const SYSTEM_LOADERS = { loadUpdate, loadOps, loadTerminal, loadModules, loadPackages, loadSystemTools, loadJobs, loadSysUpdates, loadAutomations, loadHealth, loadHardware, loadShares, loadUsb, loadRecording, loadLinuxUsers };
 async function loadSystem() {
   const loads = systemLoads(state.perms, state.elevatedUntil > Date.now());
   for (const n of loads) guard(SYSTEM_LOADERS[n])();

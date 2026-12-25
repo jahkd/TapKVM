@@ -172,6 +172,7 @@ const ROW_BUILDERS: &[&str] = &[
     "usbRow",
     "backupRow",
     "recordingRow", // part B
+    "suChanges",    // D197
 ];
 
 /// Named exceptions to the HTML rule: (expression, why it is safe).

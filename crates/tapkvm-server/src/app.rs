@@ -173,6 +173,8 @@ pub struct App {
     pub kvm: crate::kvm::Kvm,
     /// The box's own private addresses, and when they change (D192).
     pub addresses: crate::addrwatch::Addresses,
+    /// The job for system updates and the restart after it (D197).
+    pub os_updates: crate::os_updates::Runtime,
 }
 
 impl App {

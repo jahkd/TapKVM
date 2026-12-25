@@ -822,3 +822,43 @@ fn each_picture_has_its_own_size_and_pixels() {
     }
     assert!(lv.frame.lock().unwrap().as_ref().unwrap().rgba == drawn[3].2, "the kept picture is the one drawn last");
 }
+
+/// D198: the countdown to a restart of the box stays until the box calls it off or the
+/// connection ends. The box tells it again to an app that connects during it.
+#[test]
+fn a_restart_of_the_box_is_kept_until_it_ends() {
+    let (mut s, mut st) = (Session::new("t".into()), Stats::default());
+    let notice = |seconds| Control::RestartNotice { seconds, reason: "updates".into(), can_postpone: true }.to_json();
+    assert_eq!(s.text(&mut st, &notice(None)), Ok(None));
+    assert!(st.restart.is_none() && !st.restart_off, "nothing was called off");
+    assert_eq!(s.text(&mut st, &notice(Some(300))), Ok(None));
+    assert_eq!(st.restart.as_ref().map(|r| r.reason()), Some("updates"));
+    s.text(&mut st, &notice(None)).unwrap();
+    assert!(st.restart.is_none() && st.restart_off);
+    s.text(&mut st, &notice(Some(300))).unwrap();
+    assert!(st.restart.is_some() && !st.restart_off, "a new countdown");
+    ended(&mut st, "over".into());
+    assert!(st.restart.is_none());
+}
+
+/// The box goes away for its restart: the card goes too, also while the app connects again.
+#[test]
+fn a_lost_connection_ends_the_countdown() {
+    use crate::fake_server::{greet, send};
+    let s = Server::start(|r| {
+        if !r.is("GET", "/api/stream") {
+            return Reply::json(404, serde_json::json!({}));
+        }
+        Reply::ws(|ws| {
+            greet(ws, "1.4.0");
+            send(ws, &Control::RestartNotice { seconds: Some(9), reason: String::new(), can_postpone: false });
+            std::thread::sleep(Duration::from_millis(600));
+        })
+    });
+    let lv = start(&s.addr, &s.fingerprint, None, vec![], "t".into(), Arc::new(|_: &Frame| {}));
+    wait_for("the countdown", || lv.stats.lock().unwrap().restart.is_some());
+    wait_for("the end of it", || {
+        let s = lv.stats.lock().unwrap();
+        s.state.starts_with("Connection lost") && s.restart.is_none()
+    });
+}

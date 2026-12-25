@@ -122,6 +122,12 @@ pub(super) const SCENES: &[Scene] = &[
             busy: false,
         })
     }),
+    ("23-restart-of-the-box", || {
+        let (a, _) = fixtures::playing(true);
+        let notice = tapkvm_reach::restart::Restart::told(Some(300), "System updates are installed.", true, std::time::Instant::now());
+        a.shared.lock().unwrap().restart = notice;
+        a
+    }),
     ("20-type-text", || with(Dialog::TypeText { text: "sudo systemctl restart nginx".into() })),
 ];
 

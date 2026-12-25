@@ -18,6 +18,8 @@ struct Painted {
     fills: Vec<(egui::Color32, egui::Rect)>,
     /// Lines and paths painted (a check mark), by their bounds.
     marks: Vec<egui::Rect>,
+    /// Where the picture of the box is.
+    pictures: Vec<egui::Rect>,
 }
 
 impl Painted {
@@ -34,6 +36,7 @@ struct Shapes {
     texts: Vec<(String, egui::Rect)>,
     fills: Vec<(egui::Color32, egui::Rect)>,
     marks: Vec<egui::Rect>,
+    pictures: Vec<egui::Rect>,
 }
 
 fn collect(shape: &egui::Shape, out: &mut Shapes) {
@@ -42,6 +45,7 @@ fn collect(shape: &egui::Shape, out: &mut Shapes) {
         egui::Shape::Rect(r) => out.fills.push((r.fill, r.rect)),
         egui::Shape::LineSegment { points, .. } => out.marks.push(egui::Rect::from_two_pos(points[0], points[1])),
         egui::Shape::Path(p) => out.marks.push(egui::Rect::from_points(&p.points)),
+        egui::Shape::Mesh(m) => out.pictures.push(m.calc_bounds()),
         egui::Shape::Vec(v) => v.iter().for_each(|s| collect(s, out)),
         _ => {}
     }
@@ -86,7 +90,7 @@ impl Win {
         let mut out = self.ctx.run_ui(input, |ui| a.draw(ui));
         let mut sh = Shapes::default();
         out.shapes.iter().for_each(|c| collect(&c.shape, &mut sh));
-        let Shapes { texts, fills, marks } = sh;
+        let Shapes { texts, fills, marks, pictures } = sh;
         let asked = format!(
             "{:?} {:?}",
             out.viewport_output.values().flat_map(|v| v.commands.clone()).collect::<Vec<_>>(),
@@ -94,7 +98,7 @@ impl Win {
         );
         out.textures_delta.clear();
         self.log += &asked;
-        Painted { texts, asked, fills, marks }
+        Painted { texts, asked, fills, marks, pictures }
     }
 
     fn frames(&mut self, a: &mut TapKvmApp, n: usize) -> Painted {
@@ -181,6 +185,7 @@ impl Win {
             asked: p.asked + &p2.asked,
             fills: [p.fills, p2.fills].concat(),
             marks: [p.marks, p2.marks].concat(),
+            pictures: [p.pictures, p2.pictures].concat(),
         }
     }
 
@@ -1721,4 +1726,67 @@ fn a_plain_close_has_a_short_reason() {
     );
     assert_eq!(plain_reason("IO error: broken pipe"), "broken pipe");
     assert_eq!(plain_reason("server closed the connection"), "server closed the connection");
+}
+
+fn restart_in(a: &TapKvmApp, seconds: u32, reason: &str, can_postpone: bool) {
+    a.shared.lock().unwrap().restart = tapkvm_reach::restart::Restart::told(Some(seconds), reason, can_postpone, Instant::now());
+}
+
+/// D198: the box restarts soon. The card counts down and does not block anything, and
+/// *Postpone* asks the box once.
+#[test]
+fn a_restart_of_the_box_shows_a_card_with_postpone() {
+    let (mut a, mut rx) = playing(true);
+    let mut w = Win::new();
+    assert!(!w.frames(&mut a, 2).has("restart"));
+    restart_in(&a, 300, "System updates are installed.", true);
+    let p = w.frames(&mut a, 2);
+    assert!(p.has("The box restarts in 5:00.") && p.has("System updates are installed."), "{}", p.all());
+    assert!(a.dialog.is_none(), "no dialog opens over the picture");
+    sent(&mut rx);
+    // The rest of the window works as before.
+    w.click(&mut a, "🖱 Take control");
+    assert_eq!(sent(&mut rx), vec![Control::KvmTake]);
+    w.click(&mut a, "Postpone");
+    assert_eq!(sent(&mut rx), vec![Control::PostponeRestart]);
+    w.click(&mut a, "Postpone");
+    assert_eq!(sent(&mut rx), vec![], "asked once, until the box answers");
+    {
+        let mut s = a.shared.lock().unwrap();
+        (s.restart, s.restart_off) = (None, true);
+    }
+    let p = w.frames(&mut a, 2);
+    assert!(p.has("The box does not restart now.") && !p.has("Postpone"), "{}", p.all());
+    // Without the right: the countdown only.
+    restart_in(&a, 60, "", false);
+    let p = w.frames(&mut a, 2);
+    assert!(p.has("The box restarts in 1:00.") && !p.has("Postpone"), "{}", p.all());
+}
+
+/// D198: in every window the card has its own place between the bars and the picture, in
+/// full screen too, and its text is inside the window.
+#[test]
+fn the_card_of_a_restart_covers_no_control_and_no_picture() {
+    let long = "The box installed 48 packages and a new kernel, and the new kernel runs only after a restart of the box.";
+    for (width, height, full) in [(1280.0, 760.0, false), (1920.0, 1080.0, true), (640.0, 400.0, false), (480.0, 700.0, true)] {
+        let (mut a, _rx) = playing(true);
+        let mut w = Win::new();
+        w.size = egui::vec2(width, height);
+        if full {
+            a.set_fullscreen(true, &w.ctx.clone());
+        }
+        let picture = |p: &Painted| p.pictures.last().copied();
+        let before = picture(&w.frames(&mut a, 3)).expect("the picture");
+        restart_in(&a, 300, long, true);
+        let p = w.frames(&mut a, 3);
+        let after = picture(&p).expect("the picture");
+        let who = format!("{width}×{height}");
+        assert!(after.top() > before.top() && after.height() > height / 3.0, "{who}: {before} {after}");
+        let bars = p.texts.iter().find(|(t, _)| t == "File").expect("the menu").1;
+        for want in ["The box restarts in 5:00.", long, "Postpone"] {
+            let r = p.texts.iter().find(|(t, _)| t == want).unwrap_or_else(|| panic!("{who}: {want}\n{}", p.all())).1;
+            assert!(r.top() > bars.bottom() && r.bottom() <= after.top(), "{who}: {want} at {r}, the picture at {after}");
+            assert!(r.left() >= 0.0 && r.right() <= width, "{who}: {want} at {r}");
+        }
+    }
 }

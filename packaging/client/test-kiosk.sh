@@ -99,6 +99,44 @@ out=$(FAKE_EXIT=0 sh "$K") || fail "a quit must exit 0 (no restart)"
 grep -q "systemctl --user restart tapkvm-client.service" <<<"$out" || fail "the quit message: $out"
 if FAKE_EXIT=1 sh "$K" >/dev/null; then fail "the launcher hid the client's failure"; fi; ok
 
+# ---- D198: the client ends with 86 after an update: the new program starts at once,
+# in the same run of the launcher (its service then never loses the screen)
+# The stand-in ends each start with the next code of $T/codes (then: 0, a quit).
+cat > "$T/bin/client2" <<'EOF'
+#!/bin/sh
+echo "client2 kiosk=${TAPKVM_KIOSK:-} $*" >> "$CALLS"
+code=$(sed -n 1p "$CODES"); sed -i 1d "$CODES"
+exit "${code:-0}"
+EOF
+chmod 755 "$T/bin/client2"
+export CODES="$T/codes" TAPKVM_KIOSK_PAUSE=0
+starts() { grep -c "^client2 " "$CALLS" || true; }
+run2() { : > "$CALLS"; printf '%s\n' "$@" > "$CODES"; TAPKVM_CLIENT_BIN="$T/bin/client2" sh "$K"; }
+out=$(run2 86 86 0) || fail "a restart after an update must end like the last start: $out"
+[ "$(starts)" = 3 ] || fail "after an update the new program did not start: $(cat "$CALLS")"
+[ "$(sort -u "$CALLS")" = "client2 kiosk=1 --fullscreen 10.0.0.9" ] || fail "the same box, and the client knows its launcher: $(cat "$CALLS")"
+grep -q "quit; not started again" <<<"$out" || fail "a quit after an update: $out"; ok
+
+# ---- D198: a new version that fails at once: three tries, then the old one is back
+cp "$T/bin/client2" "$T/good"
+bad() { printf '#!/bin/sh\necho "bad" >> "$CALLS"\nexit %s\n' "$1" > "$T/bin/client2"; cp "$T/good" "$T/bin/client2.old"; }
+bad 1
+out=$(run2 0) || fail "the old version did not come back: $out"
+[ "$(cat "$CALLS")" = "$(printf 'bad\nbad\nbad\nclient2 kiosk=1 --fullscreen 10.0.0.9')" ] || fail "tries: $(cat "$CALLS")"
+[ ! -e "$T/bin/client2.old" ] && cmp -s "$T/good" "$T/bin/client2" || fail "the old program is not in its place"
+grep -q "the version before the update is back" <<<"$out" || fail "$out"
+# One that the system cannot run at all (126, 127): no second try. Also through a link.
+bad 127; ln -sf client2 "$T/bin/linked"
+: > "$CALLS"; : > "$CODES"; TAPKVM_CLIENT_BIN="$T/bin/linked" sh "$K" >/dev/null || fail "through a link"
+[ "$(grep -c bad "$CALLS")" = 1 ] && [ "$(starts)" = 1 ] || fail "a program that cannot start: $(cat "$CALLS")"
+# Each try waits: a broken version never loops fast.
+bad 1; began=$(date +%s); TAPKVM_KIOSK_PAUSE=1 run2 0 >/dev/null
+[ $(($(date +%s) - began)) -ge 3 ] || fail "no wait between the tries"
+# Without an old version, a failure is the service's to handle (Restart=on-failure).
+if run2 1 >/dev/null; then fail "a failure was hidden"; fi
+[ "$(starts)" = 1 ] || fail "a failure with no update: $(cat "$CALLS")"
+unset TAPKVM_KIOSK_PAUSE; ok
+
 # ---- Wi-Fi power saving on (NetworkManager's default): status says so,
 # with the fix. On a Pi 3B it stalled video and SSH for seconds at a time.
 cat > "$T/bin/nmcli" <<'EOF2'

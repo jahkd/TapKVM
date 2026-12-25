@@ -394,3 +394,34 @@ fn a_box_found_at_a_new_address_is_saved_there() {
     e.remove(&old);
     assert_eq!(e.saved(&s.addr).unwrap().name, "Rack", "only the other box is removed");
 }
+
+/// D198: the viewer gets the countdown in words, and *Postpone* reaches the box once.
+#[test]
+fn a_restart_of_the_box_shows_and_can_be_postponed() {
+    let mut e = engine(&dir("restart"));
+    let stats = std::sync::Arc::new(std::sync::Mutex::new(live::Stats { state: "Connected".into(), ..Default::default() }));
+    let (send, mut out) = tokio::sync::mpsc::unbounded_channel();
+    e.postpone_restart(); // no stream: nothing happens
+    e.live = Some(("192.0.2.20".into(), live::Live { frame: Default::default(), stats: stats.clone(), send }));
+    let tell = |seconds, can_postpone| {
+        let c = Control::RestartNotice { seconds, reason: "System updates are installed.".into(), can_postpone };
+        live::Session::new("t".into()).text(&mut stats.lock().unwrap(), &c.to_json()).unwrap();
+    };
+    assert!(stream_json(&mut e)["restart"].is_null());
+    tell(Some(300), true);
+    let want = json!({ "text": "The box restarts in 5:00.", "reason": "System updates are installed.", "postpone": "offer" });
+    assert_eq!(stream_json(&mut e)["restart"], want);
+    e.postpone_restart();
+    e.postpone_restart();
+    assert_eq!(out.try_recv().ok(), Some(Control::PostponeRestart.to_json()));
+    assert!(out.try_recv().is_err(), "asked once");
+    assert_eq!(stream_json(&mut e)["restart"]["postpone"], "asked");
+    tell(None, false);
+    let s = stream_json(&mut e);
+    assert_eq!((&s["restart"], &s["say"]), (&Value::Null, &json!("The box does not restart now.")));
+    assert!(stream_json(&mut e)["say"].is_null(), "said once");
+    tell(Some(300), false);
+    assert_eq!(stream_json(&mut e)["restart"]["postpone"], "no");
+    e.postpone_restart();
+    assert!(out.try_recv().is_err(), "not without the right");
+}

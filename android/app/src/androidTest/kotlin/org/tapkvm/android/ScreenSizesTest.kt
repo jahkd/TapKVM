@@ -402,4 +402,79 @@ class ScreenSizesTest {
         watch(control = false)
         snack("note-viewer") { ViewerScreen(m, m.screen as Screen.Viewer, {}, it) }
     }
+
+    /** The box restarts soon (D198): the card is whole, it can be read, and it covers no control and no message. */
+    private fun restartFaults(d: Device, text: String, keys: Boolean = false, full: Boolean = false): List<String> {
+        val scale = screen().fetchSemanticsNode().size.width / d.w.toFloat()
+        val who = "restart on ${d.name} (text ${d.font})"
+        fun at(tag: String) = rule.onAllNodesWithTag(tag, useUnmergedTree = true).fetchSemanticsNodes().firstOrNull()
+        val card = at("restart")
+        if (card == null) {
+            // The keys need the room. In full screen that is allowed only in a low window; else the bar says it.
+            val said = if (full) !restartCardFits(d.h.toFloat(), keys, true) else rule.onAllNodesWithText("The box restarts in 5:00.", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+            return if (said && keys) emptyList() else listOf("$who: no card")
+        }
+        val b = card.boundsInRoot
+        val words = rule.onNodeWithText("The box restarts in 5:00.", useUnmergedTree = true).fetchSemanticsNode()
+        val edges = screen().fetchSemanticsNode().boundsInRoot
+        return buildList {
+            if (b.height + 1 < card.size.height || words.boundsInRoot.height + 1 < words.size.height) add("$who: it is cut, ${b.height} of ${card.size.height}")
+            if (b.left < 16 * scale || b.right > edges.right - 16 * scale) add("$who: ${b.left}..${b.right} is too near the side")
+            if (b.width > 430 * scale) add("$who: ${b.width / scale} dp wide")
+            for (tag in listOf("control", "keyboard-toggle", "keyboard-bar", "dock")) {
+                val other = at(tag)?.boundsInRoot ?: continue
+                if (b.overlaps(other)) add("$who: it covers $tag")
+                if (other.height < 39 * scale) add("$who: $tag has only ${other.height / scale} dp")
+            }
+            val message = rule.onAllNodesWithText(text, useUnmergedTree = true).fetchSemanticsNodes().maxBy { it.size.height }.boundsInRoot
+            if (message.top < b.bottom) add("$who: the message at ${message.top} is under the card, which ends at ${b.bottom}")
+        }
+    }
+
+    private fun restarting(control: Boolean, text: String) {
+        watch(control)
+        e.stream = """{"state":"$text","route":"local","control":$control,"keyboard":true,"width":1280,"height":720,"restart":{"text":"The box restarts in 5:00.",""" +
+            """"reason":"The box installed 48 packages and a new kernel, which runs only after a restart.","postpone":"offer"}}"""
+        m.poll()
+    }
+
+    @Test
+    fun aRestartOfTheBoxCoversNoControl() {
+        restarting(control = false, "No HDMI signal")
+        everywhere("restart", DEVICES + TIGHT, also = { restartFaults(it, "No HDMI signal") }) { ViewerScreen(m, m.screen as Screen.Viewer, {}) {} }
+        rule.onNodeWithTag("postpone").performClick()
+        assertTrue(e.calls.toString(), "postponeRestart" in e.calls)
+    }
+
+    @Test
+    fun aRestartOfTheBoxLeavesRoomForTheKeys() {
+        restarting(control = false, "No HDMI signal")
+        var open = false
+        everywhere("restart-bar", DEVICES, also = { d ->
+            if (!open) {
+                rule.onNodeWithTag("keyboard-toggle").performClick()
+                open = true
+            }
+            rule.waitForIdle()
+            picture("restart-bar-keys-${d.w}x${d.h}-${d.font}")
+            restartFaults(d, "No HDMI signal", keys = true)
+        }) { ViewerScreen(m, m.screen as Screen.Viewer, {}) {} }
+    }
+
+    @Test
+    fun aRestartOfTheBoxInFullScreenCoversNoControl() {
+        restarting(control = true, "No HDMI signal")
+        m.toggleFullScreen()
+        var open = false
+        everywhere("restart-full", DEVICES, also = { d ->
+            rule.runOnIdle { m.touchDock() }
+            if (!open) {
+                rule.onNodeWithContentDescription("Show keys").performClick()
+                open = true
+            }
+            rule.waitForIdle()
+            picture("restart-keys-${d.w}x${d.h}-${d.font}")
+            restartFaults(d, "No HDMI signal", keys = true, full = true)
+        }) { ViewerScreen(m, m.screen as Screen.Viewer, {}) {} }
+    }
 }

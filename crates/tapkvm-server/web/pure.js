@@ -361,6 +361,12 @@ const ACTION_PERMS = [
   // and perm here are one example the matrix checks.
   { sel: "[data-jbe]", route: "POST /api/jobs/packages", perm: "security.manage", server: "set_perm", body: { every: "daily" } },
   { sel: "[data-jbrun]", route: "POST /api/jobs/update_check/run", perm: "system.manage", server: "run_perm" },
+  { sel: "#su-form", route: "POST /api/jobs/system_updates", perm: "system.manage" },
+  { sel: "#su-run", route: "POST /api/jobs/system_updates/run", perm: "system.manage" },
+  { sel: "#su-restart", route: "POST /api/jobs/system_updates/restart", perm: "system.manage" },
+  { sel: "#su-later", route: "POST /api/jobs/system_updates/postpone", perm: "kvm.control|system.manage", body: { until: "window" } },
+  { sel: "#rn-hour", route: "POST /api/jobs/system_updates/postpone", perm: "kvm.control|system.manage", body: { until: "hour" } },
+  { sel: "#rn-window", route: "POST /api/jobs/system_updates/postpone", perm: "kvm.control|system.manage", body: { until: "window" } },
   { sel: "[data-au2]", route: "POST /api/automations/black_picture", perm: "settings.manage", server: "set_perm", body: { on: true } },
   { sel: "#rec-start", route: "POST /api/recording/start", perm: "recording.manage", body: { dir: "relative" } },
   { sel: "#rec-stop", route: "POST /api/recording/stop", perm: "recording.manage" },
@@ -732,6 +738,7 @@ const FORM_LIMITS = {
    *  (item 16 GF3). Fields whose limits the API sends (data-limits="api") are not here. */
   schema: {
     "auth.password_min_length": [8, 64],
+    "sysupdates.day": [1, 31],
     "backup.keep": [1, 100],
     "fail2ban.maxretry": F2B.maxretry,
     "fail2ban.findtime_min": F2B.findtime_min,
@@ -785,6 +792,7 @@ const SYSTEM_LOADS = [
   { load: "loadSystemTools", get: "/api/tools", perm: "dashboard.view" },
   { load: "loadSystemTools", get: "/api/listbugs", perm: "settings.view" },
   { load: "loadJobs", get: "/api/jobs", perm: "settings.view" },
+  { load: "loadSysUpdates", get: "/api/jobs/system_updates", perm: "settings.view" },
   { load: "loadAutomations", get: "/api/automations", perm: "settings.view" },
   { load: "loadHealth", get: "/api/health", perm: "dashboard.view" },
   { load: "loadHardware", get: "/api/system/hardware", perm: "dashboard.view" },
@@ -824,6 +832,7 @@ const SYSTEM_LISTS = {
   loadPackages: ["pkg-list"],
   loadSystemTools: ["lb-list", "nr-table"],
   loadJobs: ["jb-table"],
+  loadSysUpdates: ["su-changes"],
   loadAutomations: ["au2-table"],
   loadHealth: ["hl-table"],
   loadHardware: ["hw-mem", "hw-net", "hw-disks", "hw-pci", "hw-usb", "hw-video", "hw-sound", "hw-power", "hw-sensors"],
@@ -860,9 +869,71 @@ function systemLoads(perms, elevated) {
 const gbOf = (b) => b == null ? "" : `${(b / 1e9).toFixed(1)} GB`;
 /** System → Jobs: one job. */
 function jobRow(j, now, time) {
-  return `<tr><td><b>${esc(j.title)}</b><div class="muted small">${esc(j.what)}</div>${(j.history || []).length ? `<details class="small mt-1"><summary class="cursor-pointer muted">History</summary><ul class="mt-1 space-y-1">${j.history.slice(0, 20).map((h) => `<li><span class="chip ${h.ok ? "ok" : "err"}">${h.ok ? "ok" : "failed"}</span> ${esc(time(h.t))} · ${esc(h.by)} · ${esc(String(h.ms))} ms: ${esc(h.result)}</li>`).join("")}</ul></details>` : ""}</td>
+  return `<tr><td><b>${esc(j.title)}</b><div class="muted small">${esc(j.what)}</div>${(j.history || []).length ? `<details class="small mt-1"><summary class="cursor-pointer muted">History</summary><ul class="mt-1 space-y-1">${j.history.slice(0, 20).map((h) => `<li><span class="chip ${h.ok ? "ok" : "err"}">${h.ok ? "ok" : "failed"}</span> ${esc(time(h.t))} · ${esc(h.by)} · ${esc(h.ms < 60000 ? `${h.ms} ms` : fmtDur(h.ms / 1000))}: ${esc(h.result)}</li>`).join("")}</ul></details>` : ""}</td>
       <td>${(j.choices || []).length ? `<select class="field" data-jbe="${esc(j.id)}" data-perm="${esc(j.set_perm)}" aria-label="How often: ${esc(j.title)}">${j.choices.map((c) => `<option ${c === j.schedule ? "selected" : ""}>${esc(c)}</option>`).join("")}</select>` : `${esc(j.schedule || "–")}${j.link ? ` <a class="small" href="${esc(j.link)}">change</a>` : ""}`}</td><td>${j.running ? `<span class="chip">running…</span>` : j.last ? `<span class="chip ${j.ok ? "ok" : "err"}">${j.ok ? "ok" : "failed"}</span> ${esc(time(j.last))}<div class="muted small">${esc(j.result || "")}</div>` : `<span class="muted">never</span>`}</td><td class="small">${j.next == null ? "–" : j.next <= now ? "soon" : esc(time(j.next))}</td>
       <td class="actions">${j.can_run ? `<button class="btn btn-sm" data-jbrun="${esc(j.id)}" data-perm="${esc(j.run_perm)}" ${j.running ? "disabled" : ""}>Run now</button>` : ""}</td></tr>`;
+}
+
+// System → Jobs → All other system updates (D197). `d` is the answer of
+// GET /api/jobs/system_updates, `time` the page's fmtTime.
+/** The day ("first-sunday" or "15") as the form's three fields, and back. */
+function suDay(day) {
+  const [nth, weekday] = String(day).split("-");
+  return weekday ? { nth, weekday, date: 1 } : { nth: "date", weekday: "sunday", date: +nth };
+}
+function suDayKey({ nth, weekday, date }) { return nth === "date" ? String(date) : `${nth}-${weekday}`; }
+const SU_STEPS = {
+  start: "starting", lock: "waiting for the package manager", repair: "repairing an interrupted installation", lists: "reading the package lists",
+  install: "installing the updates", autoremove: "removing packages that nothing needs", clean: "deleting downloaded packages", finish: "finishing",
+};
+const SU_RESTART = { ask: "asks a person", needed: "by itself in the window", never: "never" };
+/** The state beside the title: words and colour. */
+function suChip(d) {
+  const h = d.helper || {};
+  if (h.unsupported) return ["not available", ""];
+  if (h.error) return ["unknown", "warn"];
+  if (h.running) return h.still_running ? ["takes long", "warn"] : ["running…", ""];
+  if (d.restart?.pending) return ["restart needed", "warn"];
+  if (["failed", "interrupted"].includes(h.run?.status)) return [`last run ${h.run.status}`, "err"];
+  return d.job.schedule === "off" ? ["off", ""] : [d.job.schedule, "ok"];
+}
+function suRows(d, time) {
+  const h = d.helper || {}, r = h.run, off = d.job.schedule === "off", checked = d.restart?.checked;
+  return [
+    ["Not available", h.unsupported],
+    ["Fault", h.error],
+    ["Schedule", off ? "off" : d.when],
+    ["Next", off || !d.next ? null : time(d.next)],
+    ["Restart", SU_RESTART[d.restart?.mode]],
+    ["Now", h.running ? h.still_running || SU_STEPS[r?.step] || "running" : null],
+    ["Last run", h.running ? null : r ? `${time(r.id)}: ${r.status}. ${r.message || ""}` : "never"],
+    ["Notes", h.running ? null : (r?.notes || []).join(" ")],
+    ["Did not start", d.refused ? `${time(d.refused.at)}: ${d.refused.text}` : null],
+    ["After the restart", checked ? `${time(checked.at)}: ${checked.text}` : null],
+  ];
+}
+/** The packages that the last run changed. */
+function suChanges(list) {
+  if (!(list || []).length) return "";
+  return `<tr><th>Package</th><th>Before</th><th>Now</th></tr>` + list.map((c) =>
+    `<tr><td class="font-mono">${esc(c.name)}</td><td class="small">${esc(c.old || "new package")}</td><td class="small">${esc(c.new || "removed")}</td></tr>`).join("");
+}
+/** `299` → "4:59". */
+function countdown(s) { return `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`; }
+/** The restart that the updates wait for: what to say and which buttons, or null. */
+function suWaiting(d, time) {
+  const r = d.restart || {}, p = r.pending;
+  if (!p) return null;
+  const how = p.requested ? "The device restarts now."
+    : r.countdown != null ? `The device restarts in ${countdown(r.countdown)}.`
+    : p.after ? `Postponed to ${time(p.after)}.`
+    : p.automatic ? `In the window, the device restarts by itself.${p.blocked ? ` Not so far: ${p.blocked}.` : ""}` : "";
+  return { text: `The updates need a restart of the device: ${p.reason}. ${how}`.trim(), now: !p.requested, later: !p.requested && !p.after && r.mode !== "never" };
+}
+/** The banner of the restart that comes (`restart_notice` of GET /api/status), or null. */
+function restartNote(n) {
+  if (n?.seconds == null) return null;
+  return { text: `The device restarts after system updates: ${n.reason}.`, left: countdown(n.seconds), hour: !!n.can_postpone };
 }
 /** System → Automations: one automation. */
 function automationRow(a) {

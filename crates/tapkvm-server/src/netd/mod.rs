@@ -191,6 +191,11 @@ impl Netd {
         }
     }
 
+    /// Why the automatic restart of the device must wait.
+    fn reboot_blocked(&self) -> Option<String> {
+        crate::netd_packages::restart_blocked(&self.cfg.server.data_dir)
+    }
+
     /// Wi-Fi self-repair tick (D61): gateway ping, driver reload, rate-limited reboot.
     pub(super) async fn repair_tick(&self) {
         use crate::netd_repair::{Action, MAX_REBOOTS_PER_DAY, recent_reboots};
@@ -250,17 +255,27 @@ impl Netd {
                     self.event("error", format!("Wi-Fi driver reload failed: {e}")).await;
                 }
             }
+            // A restart in the middle of an installation breaks the system (D197).
+            Action::Reboot if let Some(why) = self.reboot_blocked() => {
+                if !std::mem::replace(&mut self.st.lock().await.repair.reboot_waits, true) {
+                    self.event("warn", format!("Wi-Fi is still broken. The restart of the device waits: {why}")).await;
+                }
+            }
             Action::Reboot => {
                 self.audited("error", "system.auto_reboot", format!("Wi-Fi still broken after {} min, driver reload did not help: rebooting ({} of {MAX_REBOOTS_PER_DAY} allowed per day)", crate::netd_repair::REBOOT_AFTER.as_secs() / 60, recent.len() + 1)).await;
+                // Give the server a poll (5 s) to copy the audit event, then reboot
+                // cleanly: systemd stops tapkvm-server, which saves its database.
+                self.pause(Duration::from_secs(12)).await;
+                if let Some(why) = self.reboot_blocked() {
+                    self.event("warn", format!("the restart of the device waits: {why}")).await;
+                    return;
+                }
                 let mut keep: Vec<String> = recent.iter().map(|t| t.to_string()).collect();
                 keep.push(now_s.to_string());
                 if let Some(d) = self.host.reboot_log.parent() {
                     let _ = std::fs::create_dir_all(d);
                 }
                 let _ = std::fs::write(&self.host.reboot_log, keep.join("\n") + "\n");
-                // Give the server a poll (5 s) to copy the audit event, then reboot
-                // cleanly: systemd stops tapkvm-server, which saves its database.
-                self.pause(Duration::from_secs(12)).await;
                 self.save_before_reboot("reboot").await;
                 let _ = cmd("systemctl", &["reboot"], 30).await;
             }

@@ -9,6 +9,19 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ## [Unreleased]
 
+### Added
+- **Desktop: an installed update starts by itself (D198).** A full-screen display starts the new version after a notice of 10 seconds. A window that shows a box does this after 10 minutes without use. It never does this while you control or record. The same box opens again in the same window. *Install updates automatically* in Preferences turns this off.
+- **Mac: the app updates itself.** The client replaces the whole app from the signed disk image. If it cannot do this, you get the disk image in Downloads, as before.
+- **Linux packages: the .deb and .rpm update without a password.** The packages have a small update service. When your client finds a new version, it asks this service. The service gets the release itself, checks its signature and installs only a higher version of the client. Install this version by hand, because older packages do not have the service. To turn it off: `sudo systemctl disable --now tapkvm-client-update.path`.
+- If a new version does not start, the old version comes back. The client does not install that version by itself again.
+- **Desktop and Android: a notice before the box restarts.** After system updates, the box can need a restart (D197). The apps show the time that is left, and you can continue to work. *Postpone* asks the box to restart later, if your account may do this. This needs a box that sends the notice.
+- The desktop client tells the box when it is a full-screen display (`?display=1`). A restart of the box after system updates then does not wait for it.
+
+### Fixed
+- **Linux: the full-screen screen stayed off after an update.** The service stopped the new version when the old one ended. Now the launcher starts the new version. A Mac with full screen at login had the same fault.
+- The packages for older systems (`tapkvm-client-compat`) got the main package as their update, which such a system cannot install. They now get their own kind.
+- Windows: with full screen at login on, only the first update of a session was installed. The old program still ran, and the client could not delete it.
+
 ## [1.4.0] - 2026-12-25
 
 ### Added

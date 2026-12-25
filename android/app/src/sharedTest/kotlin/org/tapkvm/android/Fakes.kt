@@ -39,6 +39,7 @@ class FakeEngine : EngineApi {
     override fun typed(text: String, sticky: List<String>) { calls += "typed $text $sticky" }
     override fun text(text: String) { calls += "text $text" }
     override fun keyframe() { calls += "keyframe" }
+    override fun postponeRestart() { calls += "postponeRestart" }
     override fun diagnostics() = "TapKVM test"
     var page = """{"remote":false,"tunnel":true,"canOpen":true,"canChange":true}"""
     /** The answers to the next calls that open the page or change the switch. */

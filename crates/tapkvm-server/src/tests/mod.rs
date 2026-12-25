@@ -40,6 +40,8 @@ mod stream;
 /// Slow links, activity and permission changes during live connections.
 mod streams;
 mod supervisor;
+/// The monthly system updates and the restart after them (D197).
+mod system_updates;
 mod terminal;
 mod tools;
 mod upgrade;
@@ -132,6 +134,7 @@ pub fn test_app_with_caps(cfg: Config, db: db::Db, caps: crate::capabilities::Ca
         kvm: Default::default(),
         clock: Default::default(),
         addresses: Default::default(),
+        os_updates: Default::default(),
         cfg,
     });
     (app, sup_rx)

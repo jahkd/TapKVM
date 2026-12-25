@@ -14,7 +14,8 @@
 # ~/.config/tapkvm/kiosk.env (TAPKVM_KIOSK_SERVER=).
 #
 # One run plays until the client stops; the service of the login user
-# (tapkvm-client.service) starts it again. The client's window fills the
+# (tapkvm-client.service) starts it again. After an update the client ends with
+# the exit code 86, and this launcher starts the new version (D198). The client's window fills the
 # screen with its toolbar and status bar: Take control, Exit full screen and
 # Quit (D133, D142). Quitting is respected: it ends the screen until the next
 # login or `systemctl --user restart tapkvm-client`. A crash is started again
@@ -138,7 +139,37 @@ if [ "${TAPKVM_KIOSK_PLAYER:-$(setting TAPKVM_KIOSK_PLAYER)}" = hardware ]; then
   echo "tapkvm-client-kiosk: TAPKVM_KIOSK_PLAYER=hardware: the hardware player was removed in 1.0.15 (D144); the client plays. To stop this note, remove the line from $(settings)."
 fi
 echo "tapkvm-client-kiosk: plays ${1:-the saved box} in $BIN"
-"$BIN" --fullscreen "$@"
-code=$?
-[ "$code" -ne 0 ] || echo "tapkvm-client-kiosk: quit; not started again until the next login or: systemctl --user restart $UNIT"
-exit "$code"
+
+# D198: a client that starts its new version itself and ends takes the screen away:
+# systemd stops all of a service when its main process ends. So the client leaves the
+# start to this loop. An update keeps the old program as <program>.old until the new
+# one ran for a minute. Until then, a new one that fails three times goes back to it.
+RESTART=86
+PAUSE=${TAPKVM_KIOSK_PAUSE:-3}
+PROGRAM=$(readlink -f "$BIN" 2>/dev/null || echo "$BIN")
+# Seconds since the start of the system: a clock that is set meanwhile changes nothing.
+now() { read -r up _ < /proc/uptime && echo "${up%%.*}"; }
+fails=0
+while :; do
+  began=$(now)
+  TAPKVM_KIOSK=1 "$BIN" --fullscreen "$@"
+  code=$?
+  short=0; [ $(($(now) - began)) -ge 60 ] || short=1
+  case "$code" in
+    0) echo "tapkvm-client-kiosk: quit; not started again until the next login or: systemctl --user restart $UNIT"; exit 0 ;;
+    "$RESTART")
+      echo "tapkvm-client-kiosk: updated; starts the new version"
+      fails=0
+      [ "$short" = 0 ] || sleep "$PAUSE"
+      continue ;;
+  esac
+  { [ "$short" = 1 ] && [ -f "$PROGRAM.old" ]; } || exit "$code"
+  fails=$((fails + 1))
+  # 126 and 127: the system cannot run the program at all.
+  if [ "$code" = 126 ] || [ "$code" = 127 ] || [ "$fails" -ge 3 ]; then
+    mv -f "$PROGRAM.old" "$PROGRAM" || exit "$code"
+    echo "tapkvm-client-kiosk: the new version does not start (exit $code); the version before the update is back"
+    fails=0
+  fi
+  sleep "$PAUSE"
+done

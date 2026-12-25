@@ -946,6 +946,27 @@ hardware addresses and serial numbers. All other people see the rest.
 - **System → Jobs** lists everything that runs on a timer. You can change a
   schedule, or use *Run now*. No scheduled job runs while the clock is not
   trusted.
+- *Security updates of the system* shows the automatic updates that the system
+  makes by itself. You see what they install, and the last and next run.
+  TapKVM does not run them.
+- *All other system updates* installs all updates of the operating system once
+  a month. It is off by default. The first time is the first Sunday of the
+  month, 03:00 to 05:00 local time. If you turn it on in that time, it waits
+  for the next month. *Run now* starts at once, with the same safety checks.
+- TapKVM does not start the updates while it records or makes a backup. It also
+  waits if space is low, the clock is not trusted or the power supply is too
+  weak. It tries again in the same window.
+- The card *All other system updates* on the same page has the settings. Set
+  the day, the start and end time, and what to do if a restart is needed. *Save*
+  asks for your authenticator code. The card also shows the packages of the last
+  run with their old and new version, and the log.
+- After updates that need a restart, TapKVM asks you: the bell opens System →
+  Jobs. There you select *Restart now* or *Later*. *Later* waits for the next
+  window. TapKVM can also restart by itself in the window, or never.
+- A restart by itself never comes while someone controls, records or watches.
+  All apps and the admin page show a countdown of five minutes. If you may take
+  control, you can postpone the restart by an hour, or on the admin page to the
+  next window.
 - **System → Automations** lists what TapKVM does automatically when something
   occurs, for example when a cable is connected but no picture arrives. Some have
   a switch here. You set up the others on their own page.

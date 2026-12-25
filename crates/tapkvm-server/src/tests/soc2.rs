@@ -406,6 +406,7 @@ fn carried_events(direct: &BTreeSet<String>) -> (BTreeSet<String>, BTreeSet<Stri
 /// leaves in the audit trail. A command that is not here must be in `CLI_READS`.
 const CLI_CHANGES: &[(&str, &[&str])] = &[
     ("init", &["init.create_admin", "init.reset_admin"]),
+    ("system-updates-run", &["system.updates_run"]),
     ("factory-reset --yes", &["system.factory_reset"]),
     ("hardware forget rtc", &["hardware.forgotten"]),
     ("board set auto", &["system.board"]),
@@ -445,6 +446,10 @@ const CLI_CHANGES: &[(&str, &[&str])] = &[
     ("admin tools enable", &["tools.enable"]),
     ("admin terminal allow", &["terminal.policy"]),
     ("admin terminal deny", &["terminal.policy"]),
+    ("admin updates schedule monthly", &["job.schedule"]),
+    ("admin updates run", &["job.run", "system.updates_start", "system.updates_end"]),
+    ("admin updates restart", &["system.reboot"]),
+    ("admin updates postpone", &["system.restart_postponed"]),
     ("admin update apply x", &["update.apply"]),
     ("admin update rollback", &["update.rollback"]),
 ];
@@ -489,6 +494,8 @@ const CLI_READS: &[&str] = &[
     "admin tools status",
     "admin terminal status",
     "admin update status",
+    "admin updates status",
+    "admin updates log",
     "admin update keys",
 ];
 

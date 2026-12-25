@@ -22,7 +22,7 @@
 use anyhow::{Context, bail};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Kept from 1.0.14 so a Mac set up then is found and turned off by this version.
 pub const MAC_LABEL: &str = "org.tapkvm.viewer-kiosk";
@@ -30,6 +30,30 @@ pub const WIN_RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\R
 pub const WIN_RUN_NAME: &str = "TapKVMKiosk";
 /// Seconds between the client ending and its next start.
 pub const RESTART_SECS: u64 = 3;
+
+/// The exit code of the client after an update, where something else starts it again:
+/// the launcher of the full-screen service, `kiosk run`, launchd (D198). Not 0, which is
+/// Quit. A launcher before 1.4.0 passes it on, and systemd restarts a failed service.
+pub const RESTART_EXIT: i32 = 86;
+/// Set to 1 by the launcher and by `kiosk run` for the client.
+pub const KEPT: &str = "TAPKVM_KIOSK";
+/// So often may a new version fail at once, before the one from before the update is back.
+const TRIES: u32 = 3;
+
+/// Does something start this client again when it ends? `env`: its environment;
+/// `cgroup`: `/proc/self/cgroup`. A service stops all it started when its main process
+/// ends. A new client started from here would end with it, and the screen stays off.
+fn kept_by(env: &dyn Fn(&str) -> Option<String>, cgroup: &str) -> bool {
+    env(KEPT).as_deref() == Some("1")
+        || env("XPC_SERVICE_NAME").as_deref() == Some(MAC_LABEL)
+        // Launchers before 1.4.0 do not set KEPT.
+        || cgroup.lines().flat_map(|l| l.split('/')).any(|p| p == "tapkvm-client.service" || p == "tapkvm-viewer.service")
+}
+
+/// [`kept_by`] for this process.
+pub fn kept() -> bool {
+    kept_by(&|n| std::env::var(n).ok(), &std::fs::read_to_string("/proc/self/cgroup").unwrap_or_default())
+}
 
 /// A server name ends up in a property list, a registry value and a command
 /// line: only what an address or a saved name is made of.
@@ -155,7 +179,8 @@ struct System;
 impl Runner for System {
     fn run(&self, how: How, program: &Path, args: &[String]) -> std::io::Result<Ran> {
         let mut c = Command::new(program);
-        c.args(args);
+        // For the client; the tools do not know it.
+        c.args(args).env(KEPT, "1");
         match how {
             How::Status => Ok(Ran { code: c.status()?.code(), stdout: String::new() }),
             How::Output => {
@@ -324,13 +349,26 @@ impl Kiosk<'_> {
     }
 
     /// Start `--fullscreen` again whenever it fails, until it quits cleanly
-    /// (Quit in the client, D133) or `disable` leaves its marker.
+    /// (Quit in the client, D133) or `disable` leaves its marker. After an update
+    /// ([`RESTART_EXIT`]) it starts the new version, and goes back to the old one if
+    /// the new one does not run (D198).
     fn supervise(&self, server: Option<&str>) -> anyhow::Result<()> {
         let _ = std::fs::remove_file(&self.marker);
+        let mut a = args(["--fullscreen"]);
+        a.extend(server.map(String::from));
+        let mut fails = 0;
         loop {
-            let mut a = args(["--fullscreen"]);
-            a.extend(server.map(String::from));
-            let st = self.sys.run(How::Status, &self.exe, &a).context("cannot start the client")?;
+            let began = Instant::now();
+            let st = match self.sys.run(How::Status, &self.exe, &a) {
+                Ok(st) => st,
+                Err(e) => {
+                    if crate::update::go_back(&self.exe).is_err() {
+                        return Err(e).context("cannot start the client");
+                    }
+                    tracing::warn!("the new version cannot be started ({e}): the version before the update is back");
+                    continue;
+                }
+            };
             if self.marker.is_file() {
                 let _ = std::fs::remove_file(&self.marker);
                 return Ok(());
@@ -338,8 +376,20 @@ impl Kiosk<'_> {
             if st.success() {
                 return Ok(()); // Quit: until the next sign-in
             }
-            let how = st.code.map_or("ended by a signal".to_string(), |c| format!("exit status: {c}"));
-            tracing::warn!("the client ended ({how}). Starting it again in {} s", self.pause.as_secs());
+            let short = began.elapsed() < crate::update::TRIAL;
+            if st.code == Some(RESTART_EXIT) {
+                fails = 0;
+                if !short {
+                    continue;
+                }
+            } else {
+                let how = st.code.map_or("ended by a signal".to_string(), |c| format!("exit status: {c}"));
+                tracing::warn!("the client ended ({how}). Starting it again in {} s", self.pause.as_secs());
+                fails = if short && crate::update::has_old(&self.exe) { fails + 1 } else { 0 };
+                if fails >= TRIES && crate::update::go_back(&self.exe).is_ok() {
+                    tracing::warn!("the new version does not run: the version before the update is back");
+                }
+            }
             std::thread::sleep(self.pause);
         }
     }
@@ -499,6 +549,14 @@ mod tests {
         }
     }
 
+    impl Kiosk<'_> {
+        /// `kiosk run` for the program at `exe`.
+        fn supervised(mut self, exe: &Path) -> anyhow::Result<()> {
+            self.exe = exe.to_path_buf();
+            self.act("run", None).map(|_| ())
+        }
+    }
+
     fn calls(f: &Fake) -> Vec<String> {
         f.calls.borrow().clone()
     }
@@ -651,5 +709,52 @@ mod tests {
         }
         assert!(System.run(How::Output, Path::new("/nonexistent/tool"), &[]).is_err());
         assert_eq!(Os::current() == Os::Linux, cfg!(target_os = "linux"));
+    }
+
+    /// D198: the client leaves the start of its new version to what keeps it running.
+    #[test]
+    fn the_client_knows_that_a_service_keeps_it_running() {
+        let none = |_: &str| None;
+        let env = |k: &'static str, v: &'static str| move |n: &str| (n == k).then(|| v.to_string());
+        assert!(kept_by(&env(KEPT, "1"), ""), "this launcher, and `kiosk run`");
+        assert!(!kept_by(&env(KEPT, "0"), "") && !kept_by(&none, ""));
+        // Launchers before 1.4.0 say nothing: the service is in the control group.
+        let group = |s: &str| format!("0::/user.slice/user-1000.slice/user@1000.service/app.slice/{s}\n");
+        assert!(kept_by(&none, &group("tapkvm-client.service")) && kept_by(&none, &group("tapkvm-viewer.service")));
+        for not in ["app-tapkvm@autostart.service", "app-gnome-tapkvm\\x2dclient-1.scope", "my-tapkvm-client.service"] {
+            assert!(!kept_by(&none, &group(not)), "{not}");
+        }
+        // macOS: launchd names the job.
+        assert!(kept_by(&env("XPC_SERVICE_NAME", MAC_LABEL), ""));
+        assert!(!kept_by(&env("XPC_SERVICE_NAME", "application.org.tapkvm.client.1.2"), ""));
+    }
+
+    /// D198: exit 86 after an update starts the new version, and is not a failure.
+    #[test]
+    fn the_supervisor_starts_the_new_version_and_goes_back_from_a_bad_one() {
+        let dir = tmp("supervise-update");
+        let f = fake(vec![code(RESTART_EXIT), code(0)]);
+        kiosk(Os::Windows, &dir, &f).act("run", Some("box")).unwrap();
+        assert_eq!(calls(&f).len(), 2, "the new version, until Quit");
+        // Fails at once, with the old program still there: three tries, then the old one.
+        let exe = dir.join("tapkvm-client");
+        let setup = || {
+            std::fs::write(&exe, "new").unwrap();
+            std::fs::write(dir.join("tapkvm-client.old"), "old").unwrap();
+        };
+        let at = |f: &Fake| kiosk(Os::Windows, &dir, f).supervised(&exe);
+        setup();
+        let f = fake(vec![code(1), code(1)]);
+        at(&f).unwrap();
+        assert_eq!((calls(&f).len(), std::fs::read_to_string(&exe).unwrap().as_str()), (3, "new"), "two failures: not yet");
+        let f = fake(vec![code(1), code(1), code(1)]);
+        at(&f).unwrap();
+        assert_eq!((calls(&f).len(), std::fs::read_to_string(&exe).unwrap().as_str()), (4, "old"));
+        // One that cannot be started at all: at once.
+        setup();
+        let f = fake(vec![Err(std::io::ErrorKind::NotFound.into())]);
+        at(&f).unwrap();
+        assert_eq!((calls(&f).len(), std::fs::read_to_string(&exe).unwrap().as_str()), (2, "old"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -9,6 +9,20 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ## [Unreleased]
 
+### Security
+- **The tunnel reaches only what it needs (D196).** It can use the tunnel servers and resolvers of Cloudflare. On the box, it can use the encrypted socket of TapKVM. The box refuses it each other address. Before, private addresses were refused, but a public address of the box was not. Many boxes have such an address with IPv6. A changed route in the Cloudflare account could then reach SSH on it. Update each box that uses remote access.
+- The Cloudflare dashboard can no longer ask the tunnel program for diagnosis data of the box.
+
+### Added
+- **One download with the server and the clients (D199).** When both have the same version, the release `v<version>` holds the files of both. GitHub marks it "Latest". The separate releases stay.
+- The Security checks page shows whether TapKVM installs its own updates.
+- **System updates (D197).** The root helper can install all updates of the system as a separate job. It uses apt, dnf or pacman. The job has low priority, and nothing stops it in the middle of an installation. It keeps your config files and stays on the same release of the distribution. The packages of TapKVM stay out of it, because only a signed update changes them. If the power fails, the next run repairs the packages.
+- **All other system updates** in System → Jobs (D197). The job is off by default. It installs once a month in a window that you choose: the first Sunday, 03:00 to 05:00, at first. It waits during a recording or a backup, and when space, voltage or the clock are not right.
+- **Restart after system updates** (D197): ask (the default), by itself in the window, or never. It never comes by itself while someone controls, records or watches. All apps get a notice 5 minutes before, and people with the right to take control can postpone it. After the start, TapKVM checks that everything works.
+- System → Jobs has a card for these updates: day, times, restart choice, *Run now*, the changed packages with both versions, and the log (D197). A waiting restart has *Restart now* and *Later*. The countdown is on every page of the admin page.
+- `tapkvm-server admin updates` does the same from a shell: `status`, `schedule`, `run`, `log`, `restart` and `postpone` (D197).
+- System → Jobs shows the automatic security updates of the system: on or off, what they install, the last and the next run (D197).
+
 ### Changed
 - **Updates install by themselves at night (D199).** *install by itself* on the Update card is now on by default. **This also turns it on for each box where nobody saved that choice.** A box where it was turned off stays off.
   - The box installs a newer signed release between 03:00 and 05:00 local time. It does so only while nobody controls, records or watches, and while no other work runs.
@@ -16,16 +30,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
   - An install from a `.deb` or `.rpm` only says that a version is there.
   - To turn it off, use System → Maintenance → Update TapKVM, or `sudo tapkvm-server admin config set update.github_auto 0`.
 - *Run now* on the job *Look for updates on GitHub* no longer installs at once. The version waits for the night. *Download and install* on the Update card installs at once.
-
-### Added
-- **One download with the server and the clients (D199).** When both have the same version, the release `v<version>` holds the files of both. GitHub marks it "Latest". The separate releases stay.
-- The Security checks page shows whether TapKVM installs its own updates.
-
-### Security
-- **The tunnel reaches only what it needs (D196).** It can use the tunnel servers and resolvers of Cloudflare. On the box, it can use the encrypted socket of TapKVM. The box refuses it each other address. Before, private addresses were refused, but a public address of the box was not. Many boxes have such an address with IPv6. A changed route in the Cloudflare account could then reach SSH on it. Update each box that uses remote access.
-- The Cloudflare dashboard can no longer ask the tunnel program for diagnosis data of the box.
+- Only one job uses the package manager at a time. System updates, updates of TapKVM, fixes and the package check do not run together (D197).
+- The automatic restart after a Wi-Fi failure waits while packages or TapKVM are updated. *Reboot device* asks first during the system updates (`reboot.updates`).
 
 ### Fixed
+- System → Restarts asked for a restart on a Raspberry Pi when a newer kernel for another board type was installed. TapKVM now compares only kernels of the type that runs (D197).
 - An update with the `.deb` or `.rpm` did not bring the new rules of the tunnel service.
 - After an update from GitHub, the Update card still showed *Download and install* for the version that runs. It now shows *Reinstall* without a new check.
 

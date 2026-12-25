@@ -209,6 +209,7 @@ Short, plain words: "Add box", "Take control", "Release", "Scan pairing code". S
 - **Control dock:** under the picture. *Take control* (filled) or *Release* (tonal), with a line that says who controls the source.
 - **Keyboard bar:** a row of chips that scrolls sideways (Esc, Tab, Ctrl, Alt, Shift, Win, arrows, Del, F1, F2, F5, F12, *More keys*). Ctrl, Alt, Shift and Win are filter chips that stay selected until the next key. Above the chips is the field *Type to the box*. In little height, the field and the chips are in one row.
 - **More sheet:** rows with an icon for *Take control* or *Release control*, *Send keys*, *Type text*, *Picture size* and *Refresh the picture*. Switches for *Full screen* and *Statistics*.
+- **Restart card:** over the top of the picture, under the top bar, at most 420 dp wide. It shows the time until the box restarts, the reason, and a tonal *Postpone* button if the account may use it. With large text on an upright phone, the button is under the text. A low window leaves out the reason. The card covers no control. If the keys leave no room for it, the top bar shows the time.
 - **Snackbar:** short messages at the bottom of the screen. The app shows no pop-up dialogs.
 
 ## Do's and Don'ts

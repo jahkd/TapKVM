@@ -84,6 +84,43 @@ pub async fn run_env(prog: &str, args: &[&str], env: &[(&str, &str)], timeout_s:
     }
 }
 
+/// Bytes free for `p` (an absolute system path). In a test: the line of `p`
+/// in the file `/.free` of its root (`path bytes`), else plenty.
+pub fn free_space(p: &str) -> Option<u64> {
+    let Some(f) = fake_path("/.free") else { return crate::storage_locations::space(p).0 };
+    let t = std::fs::read_to_string(f).unwrap_or_default();
+    let line = t.lines().find_map(|l| l.strip_prefix(p)?.strip_prefix(' '));
+    Some(line.and_then(|n| n.trim().parse().ok()).unwrap_or(1 << 40))
+}
+
+/// Run a program to its end, however long it takes, with what it prints added
+/// to the file `log`. It gets no input, and nothing here ever kills it. Did it
+/// succeed, and what it printed.
+pub async fn run_logged(prog: &str, args: &[&str], log: &std::path::Path) -> (bool, String) {
+    use std::io::{Read, Seek, SeekFrom, Write};
+    let Ok(mut f) = std::fs::OpenOptions::new().append(true).read(true).open(log) else {
+        return (false, format!("{} cannot be written", log.display()));
+    };
+    if let Some(fk) = fake() {
+        let o = Out::of(fk.runner.run(prog, args, 0).await);
+        let text = format!("{}{}", o.stdout, o.stderr);
+        let _ = f.write_all(text.as_bytes());
+        return (o.ok, text);
+    }
+    let from = f.seek(SeekFrom::End(0)).unwrap_or(0);
+    let (Ok(out), Ok(err)) = (f.try_clone(), f.try_clone()) else { return (false, "too many open files".into()) };
+    let ok = match Command::new(prog).args(args).stdin(std::process::Stdio::null()).stdout(out).stderr(err).status().await {
+        Ok(s) => s.success(),
+        Err(e) => {
+            let _ = writeln!(f, "{prog} could not be started: {e}");
+            false
+        }
+    };
+    let mut text = vec![];
+    let _ = f.seek(SeekFrom::Start(from)).and_then(|_| f.read_to_end(&mut text));
+    (ok, String::from_utf8_lossy(&text).into_owned())
+}
+
 /// How a program ended: did it succeed, and what it printed.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Out {

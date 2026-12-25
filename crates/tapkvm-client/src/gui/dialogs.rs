@@ -556,7 +556,7 @@ impl TapKvmApp {
             ui.end_row();
             ui.label("");
             ui.checkbox(&mut draft.install_updates, "Install updates automatically")
-                .on_hover_text("The client installs a new version when it finds one on GitHub. It never installs the program of a box by itself. A package or a Mac disk image is downloaded and checked, and the client shows the last step.");
+                .on_hover_text("The client installs a new version when it finds one on GitHub. It never installs the program of a box by itself. It then starts again when nobody uses the window. For a .deb or .rpm, the update service of the package installs it. Without this service, the client downloads the package and shows the last step.");
             ui.end_row();
             ui.label("GitHub repository");
             ui.vertical(|ui| {

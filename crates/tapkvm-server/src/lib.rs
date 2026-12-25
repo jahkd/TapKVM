@@ -59,6 +59,8 @@ mod hwprofile;
 mod hwtrust;
 mod input;
 mod jobs;
+#[cfg(unix)]
+mod kernels;
 mod kvm;
 mod lists;
 mod localname;
@@ -85,6 +87,8 @@ mod netd_kvm;
 #[cfg(unix)]
 mod netd_lynis;
 #[cfg(unix)]
+mod netd_packages;
+#[cfg(unix)]
 mod netd_repair;
 #[cfg(unix)]
 mod netd_shares;
@@ -96,6 +100,7 @@ mod netd_tunnel;
 #[cfg(unix)]
 mod netd_usb;
 mod ogg;
+mod os_updates;
 mod perm;
 mod pipeline;
 mod plain;
@@ -120,6 +125,8 @@ mod storage_locations;
 mod stream;
 mod sysinfo;
 mod syslog;
+#[cfg_attr(not(unix), allow(dead_code))]
+mod system_updates;
 mod terminal;
 mod thermal;
 mod timefix;
@@ -174,6 +181,9 @@ enum Cmd {
     Serve(ServeArgs),
     /// Root helper (Wi-Fi, hotspot, SSH keys, Linux users, files, backup, update).
     Netd,
+    /// Update the system's packages. The root helper starts this as a unit (D197).
+    #[command(hide = true)]
+    SystemUpdatesRun,
     /// Initialise: database, TLS certificate, admin account.
     Init {
         /// Name of the admin account. Default: the one an earlier init created,
@@ -444,6 +454,16 @@ async fn run_command(cfg: Config, cmd: Cmd) -> anyhow::Result<()> {
                 anyhow::bail!("the system helper (netd) runs on Linux only")
             }
         }
+        Cmd::SystemUpdatesRun => {
+            #[cfg(unix)]
+            {
+                netd_packages::main().await
+            }
+            #[cfg(not(unix))]
+            {
+                anyhow::bail!("system updates run on Linux only")
+            }
+        }
         Cmd::Init { admin_user, credentials_file, hotspot_password, reset_admin } => {
             init(cfg, admin_user.as_deref(), &credentials_file, hotspot_password, reset_admin).await
         }
@@ -606,7 +626,7 @@ async fn run_command(cfg: Config, cmd: Cmd) -> anyhow::Result<()> {
 /// Commands that change the box: root only (D188). `admin` has its own rule (`control::root_only`).
 fn needs_root(c: &Cmd) -> bool {
     match c {
-        Cmd::Init { .. } | Cmd::FactoryReset { .. } => true,
+        Cmd::Init { .. } | Cmd::FactoryReset { .. } | Cmd::SystemUpdatesRun => true,
         Cmd::Hardware { what, .. } => what == "forget",
         Cmd::Board { what, apply, .. } => what == "set" || *apply,
         Cmd::WritablePaths { install } => *install,
@@ -1070,6 +1090,7 @@ async fn serve(cfg: Config, sim: Simulation, uplink_kbps: Option<u32>, dev_http_
         kvm: Default::default(),
         clock: Default::default(),
         addresses: Default::default(),
+        os_updates: Default::default(),
         cfg,
     });
     info!("tapkvm-server {} starting as '{}'", env!("CARGO_PKG_VERSION"), app.server_name());
@@ -1195,6 +1216,10 @@ async fn serve(cfg: Config, sim: Simulation, uplink_kbps: Option<u32>, dev_http_
     tokio::spawn(kvm::run(app.clone()));
     tokio::spawn(capabilities::run(app.clone()));
     tokio::spawn(jobs::scheduler(app.clone()));
+    if restored {
+        os_updates::forget(&app);
+    }
+    tokio::spawn(os_updates::run(app.clone()));
     tokio::spawn(stats::run(app.clone()));
     tokio::spawn(firewall::run(app.clone()));
     // D92: after a restore, bring the system in line with the restored

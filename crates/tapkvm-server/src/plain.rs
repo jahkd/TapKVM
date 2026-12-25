@@ -22,7 +22,7 @@
 use crate::app::App;
 use axum::{
     Router,
-    extract::{ConnectInfo, State, WebSocketUpgrade},
+    extract::{ConnectInfo, Query, State, WebSocketUpgrade},
     http::StatusCode,
     response::{IntoResponse, Response},
     routing::get,
@@ -56,11 +56,16 @@ pub fn running() -> bool {
     RUNNING.load(Ordering::Relaxed)
 }
 
-async fn upgrade(State(app): State<Arc<App>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, ws: WebSocketUpgrade) -> Response {
+async fn upgrade(
+    State(app): State<Arc<App>>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    Query(q): Query<crate::stream::StreamQuery>,
+    ws: WebSocketUpgrade,
+) -> Response {
     if !crate::stream::is_local(&addr.ip()) || !enabled(&app) {
         return StatusCode::FORBIDDEN.into_response();
     }
-    ws.max_message_size(64 * 1024).on_upgrade(move |sock| crate::stream::handle_with(sock, app, addr, true))
+    ws.max_message_size(64 * 1024).on_upgrade(move |sock| crate::stream::handle_with(sock, app, addr, true, q.display()))
 }
 
 /// The unencrypted listener's only route.

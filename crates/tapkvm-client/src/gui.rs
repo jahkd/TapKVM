@@ -123,6 +123,10 @@ struct Shared {
     recorder: Option<crate::record::Recorder>,
     /// Why the recording stopped by itself (a full disk).
     record_error: Option<String>,
+    /// The box restarts soon, after system updates (D198).
+    restart: Option<tapkvm_reach::restart::Restart>,
+    /// The restart was postponed or called off: said once.
+    restart_off: bool,
 }
 
 /// `tune_options` from the server: mouse type and picture quality (D125).
@@ -498,6 +502,7 @@ fn lost(s: &mut Shared, reason: String, retry_in: Duration) {
     s.level = None;
     s.kvm_typed = None;
     s.tune_msg = None;
+    s.restart = None;
 }
 
 /// Write to the recording in progress, if any; a failed write ends it and
@@ -599,6 +604,13 @@ fn route(
             }
             StreamEvent::Control(Control::PowerResult { ok, message }) => {
                 shared.lock().unwrap().power_msg = Some(if ok { message } else { format!("Power: {message}") });
+                ctx2.request_repaint();
+            }
+            StreamEvent::Control(Control::RestartNotice { seconds, reason, can_postpone }) => {
+                let mut s = shared.lock().unwrap();
+                let told = tapkvm_reach::restart::Restart::told(seconds, &reason, can_postpone, Instant::now());
+                s.restart_off = told.is_none() && s.restart.is_some();
+                s.restart = told;
                 ctx2.request_repaint();
             }
             StreamEvent::Control(Control::KvmTyped { typed, skipped, error }) => {
@@ -716,7 +728,70 @@ enum UpdateOffer {
     Github(crate::github_update::Offer),
 }
 
+/// How the program was started, and how it ends.
+#[derive(Clone, Default)]
+pub struct Launch {
+    /// Started by the full-screen service or with `--fullscreen`: a display.
+    pub display: bool,
+    /// Something starts this program again when it ends ([`crate::kiosk::kept`]).
+    pub kept: bool,
+    /// The window that a restart replaces.
+    pub resume: Option<Resume>,
+    /// Set at the end: exit with [`crate::kiosk::RESTART_EXIT`].
+    pub restart: Arc<AtomicBool>,
+}
+
+impl Launch {
+    fn fullscreen(&self) -> bool {
+        self.resume.as_ref().map_or(self.display, |r| r.fullscreen)
+    }
+
+    /// The size and the place of the window at start.
+    fn window(&self, v: egui::ViewportBuilder) -> egui::ViewportBuilder {
+        let r = self.resume.as_ref();
+        let v = v.with_inner_size(r.and_then(|r| r.size).unwrap_or([1280.0, 760.0])).with_fullscreen(self.fullscreen());
+        let v = v.with_maximized(r.is_some_and(|r| r.maximized));
+        match r.and_then(|r| r.pos) {
+            Some(p) => v.with_position(p),
+            None => v,
+        }
+    }
+}
+
+/// The window as it was before a restart (D198), given to the new program as one argument.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Resume {
+    /// In points at the scale 1. `None`: full screen, or not known.
+    size: Option<[f32; 2]>,
+    /// `None` on Wayland, which does not tell.
+    pos: Option<[f32; 2]>,
+    maximized: bool,
+    fullscreen: bool,
+    /// A box was on the screen (its address is the argument after this one). Else the
+    /// list opens, also if the preferences say to connect at start.
+    playing: bool,
+}
+
+impl Resume {
+    /// `None`: not readable, the window opens as usual. A size or a place that no screen
+    /// has is left out.
+    pub fn parse(s: &str) -> Option<Self> {
+        let mut r: Self = serde_json::from_str(s).ok()?;
+        r.size = r.size.filter(|s| s.iter().all(|v| (200.0..=16_000.0).contains(v)));
+        r.pos = r.pos.filter(|p| p.iter().all(|v| (-32_000.0..=32_000.0).contains(v)));
+        Some(r)
+    }
+}
+
 pub struct TapKvmApp {
+    /// How this run was started.
+    launch: Launch,
+    /// The last key, mouse or touch in the window.
+    last_touch: Instant,
+    /// The end of the notice of a display before it starts an update.
+    restart_at: Option<Instant>,
+    /// The version of an update that did not stay: offered, never installed by itself.
+    update_failed: Option<String>,
     rt: tokio::runtime::Runtime,
     cfg: ClientConfig,
     screen: Screen,
@@ -810,29 +885,37 @@ impl TapKvmApp {
     /// The app as the window opens: saved settings, their look, a search of
     /// the network, and the server to play straight away, if any.
     /// `said`: a message about the settings file from before the window.
-    fn start(ctx: &egui::Context, autoconnect: Option<ServerEntry>, said: Option<String>) -> Self {
+    fn start(ctx: &egui::Context, autoconnect: Option<ServerEntry>, said: Option<String>, launch: Launch) -> Self {
         // A file that does not read is moved aside and said, never written over (1.2.0 audit).
         let (cfg, unread) = ClientConfig::load_or_recover(&crate::config::path());
         let mut app = Self::build(cfg);
         app.error = unread.or(said);
         // The check at start (D170): the tests built with `build` have none.
         app.schedule = crate::auto_update::Schedule::new(Instant::now());
-        // Started by an update to a version that is not this one (a release
-        // with a wrong file): never install it again in a loop.
-        if let Ok(v) = std::env::var(UPDATED_TO)
-            && v != crate::update::CURRENT_VERSION
-        {
-            tracing::warn!("the update to {v} started version {}: it is not installed again in this run", crate::update::CURRENT_VERSION);
-            app.update_done = Some(v);
+        app.launch = launch;
+        // An update started another version than this one: the old one came back, or the
+        // release has a wrong file. Never install it again in a loop.
+        app.update_failed = crate::update::failed_version(&crate::update::tried_path(), crate::update::CURRENT_VERSION);
+        if let Some(v) = &app.update_failed {
+            tracing::warn!(
+                "the update to {v} did not stay, version {} runs: it is not installed by itself again",
+                crate::update::CURRENT_VERSION
+            );
         }
         bundled_fonts(ctx);
         apply_prefs(ctx, &app.cfg.app);
         app.discover(ctx);
         // A server named on the command line, else the default one if the
         // preferences say to connect when the app starts.
-        let auto = autoconnect.or_else(|| app.cfg.app.connect_on_start.then(|| app.cfg.find(None).cloned()).flatten());
+        let at_start = app.cfg.app.connect_on_start && app.launch.resume.is_none();
+        let auto = autoconnect.or_else(|| at_start.then(|| app.cfg.find(None).cloned()).flatten());
         if let Some(s) = auto {
             app.start_player(s, ctx);
+        }
+        // The window opens full screen: the app knows it, so the bar works and is shown
+        // first (D133). After a restart the window is as it was, not as the profile says.
+        if app.launch.fullscreen() || app.launch.resume.is_some() {
+            app.set_fullscreen(app.launch.fullscreen(), ctx);
         }
         app
     }
@@ -843,6 +926,10 @@ impl TapKvmApp {
         let (results_tx, results_rx) = smpsc::channel();
         let audio_ctl = Arc::new(AudioControl::new(cfg.volume, cfg.muted));
         Self {
+            launch: Launch::default(),
+            last_touch: Instant::now(),
+            restart_at: None,
+            update_failed: None,
             rt,
             cfg,
             screen: Screen::Servers,
@@ -1046,7 +1133,7 @@ impl TapKvmApp {
         if profile.start_fullscreen && !self.fullscreen {
             self.set_fullscreen(true, ctx);
         }
-        self.rt.spawn(net::run_stream(server.clone(), tx, out_rx, stop_rx));
+        self.rt.spawn(net::run_stream(server.clone(), self.launch.display, tx, out_rx, stop_rx));
         let vtx = spawn_video_decoder(self.shared.clone(), ctx.clone());
         let shared = self.shared.clone();
         let ctx2 = ctx.clone();
@@ -1202,9 +1289,6 @@ impl TapKvmApp {
     }
 }
 
-/// Set for the program a restart starts: the version the update installed.
-const UPDATED_TO: &str = "TAPKVM_UPDATED_TO";
-
 /// What to do when the box offers an update to a copy from a package
 /// manager or a disk image (the box has the program only).
 fn package_manager_dialog(manager: &str, version: &str) -> dialogs::Dialog {
@@ -1212,7 +1296,7 @@ fn package_manager_dialog(manager: &str, version: &str) -> dialogs::Dialog {
         return dialogs::Dialog::Message {
             title: "Update from the disk image".into(),
             text: format!(
-                "TapKVM on a Mac is updated from its signed disk image, never in place (that would \
+                "TapKVM on a Mac is updated from its signed disk image, not with the program of a box (that would \
                  break the app's signature). Install version {version}: Help → Check for a newer version gets \
                  TapKVM-{version}-macos-apple-silicon.dmg from GitHub, or download it from the release."
             ),
@@ -1226,6 +1310,36 @@ fn package_manager_dialog(manager: &str, version: &str) -> dialogs::Dialog {
              install it with {manager}."
         ),
     }
+}
+
+/// Start the program at `exe` beside this one. A Mac app is opened by the system: it is
+/// then an app of its own, not a child of this one.
+fn launch(exe: &std::path::Path, args: &[String]) -> std::io::Result<()> {
+    use std::process::Command;
+    let Some(app) = crate::mac_bundle::bundle_of(exe) else {
+        return Command::new(exe).args(args).spawn().map(|_| ());
+    };
+    let st = Command::new("open").arg("-n").arg(app).arg("--args").args(args).status()?;
+    if st.success() { Ok(()) } else { Err(std::io::Error::other(format!("open: {st}"))) }
+}
+
+/// A key, the mouse or a touch, not what the system tells the window.
+fn by_a_person(e: &egui::Event) -> bool {
+    use egui::Event::*;
+    matches!(
+        e,
+        Copy | Cut
+            | Paste(_)
+            | Text(_)
+            | Key { .. }
+            | PointerMoved(_)
+            | MouseMoved(_)
+            | PointerButton { .. }
+            | Zoom(_)
+            | Ime(_)
+            | Touch { .. }
+            | MouseWheel { .. }
+    )
 }
 
 /// The name of a box for a message: the box chose it, so only a short line of it.
@@ -1498,7 +1612,8 @@ impl TapKvmApp {
             UpdateOffer::Github(o) => (o.version.clone(), false),
         };
         let kind = self.install_kind();
-        match on_offer(asked, self.cfg.app.install_updates, kind, from_box, &version, self.update_done.as_deref()) {
+        let auto = self.cfg.app.install_updates && self.update_failed.as_deref() != Some(version.as_str());
+        match on_offer(asked, auto, kind, from_box, &version, self.update_done.as_deref()) {
             OnOffer::Notify => {
                 self.notify(msg.clone());
                 self.update_notice = Some(msg);
@@ -1546,21 +1661,57 @@ impl TapKvmApp {
         }
     }
 
-    /// The window does nothing the user could lose: no stream, no dialog, no
-    /// message, no sign-in, nothing typed, no admin page that the browser uses.
+    /// The window does nothing the user could lose: no stream, and not [`Self::in_use`].
     fn idle(&self) -> bool {
-        matches!(self.screen, Screen::Servers)
-            && self.current.is_none()
+        matches!(self.screen, Screen::Servers) && self.current.is_none() && !self.in_use()
+    }
+
+    /// The person does something that a restart would end: control, a recording, a dialog,
+    /// a message, a sign-in, something typed, an admin page that the browser uses.
+    fn in_use(&self) -> bool {
+        let s = self.shared.lock().unwrap();
+        self.take_when_secure
+            || s.kvm.as_ref().is_some_and(|k| k.you)
+            || s.recorder.is_some()
+            || s.record_error.is_some()
+            || !matches!(self.screen, Screen::Servers | Screen::Player)
             // The dialog about an update holds nothing that a restart could lose.
-            && self.dialog.as_ref().is_none_or(|d| matches!(d, dialogs::Dialog::Update))
+            || self.dialog.as_ref().is_some_and(|d| !matches!(d, dialogs::Dialog::Update))
             // A message not read yet (the settings file could not be read).
-            && self.error.is_none()
-            && !self.busy
-            && self.pending_connect.is_none()
-            && self.admin_page.is_none()
-            && !self.page_opening
-            && self.address.is_empty()
-            && self.password.is_empty()
+            || self.error.is_some()
+            || self.busy
+            || self.pending_connect.is_some()
+            || self.admin_page.is_some()
+            || self.page_opening
+            || !self.address.is_empty()
+            || !self.password.is_empty()
+    }
+
+    /// An installed update starts without a click when nobody uses the window (D198).
+    fn restart_by_itself(&mut self, ctx: &egui::Context) {
+        use crate::auto_update::{RESTART_NOTICE, Relaunch, Use, relaunch};
+        let version = match &self.update_ready {
+            Some(crate::update::Outcome::Restart { version }) if self.cfg.app.install_updates => version.clone(),
+            _ => return,
+        };
+        let now = Instant::now();
+        let when = relaunch(Use {
+            blocked: self.in_use(),
+            display: self.launch.display && self.fullscreen,
+            untouched: now.saturating_duration_since(self.last_touch),
+            notice: self.restart_at.map(|t| t.saturating_duration_since(now)),
+        });
+        match when {
+            Relaunch::Now => self.relaunch_wanted = true,
+            Relaunch::Notice => {
+                let text = format!("Version {version} is installed. The client starts again in {} seconds.", RESTART_NOTICE.as_secs());
+                self.toast = Some((text, now + RESTART_NOTICE));
+                self.restart_at = Some(now + RESTART_NOTICE);
+                ctx.request_repaint_after(RESTART_NOTICE);
+            }
+            Relaunch::In(d) => ctx.request_repaint_after(d),
+            Relaunch::Blocked => self.restart_at = None,
+        }
     }
 
     /// The last step of an update installed or downloaded: restart, or show
@@ -1573,7 +1724,10 @@ impl TapKvmApp {
         match (after_install(replaced, asked, self.idle()), ready) {
             (AfterInstall::Relaunch, _) => self.relaunch_wanted = true,
             (AfterInstall::RestartNotice, Outcome::Restart { version }) => {
-                let msg = format!("Version {version} is installed. It runs from the next start.");
+                let mut msg = format!("Version {version} is installed. It runs from the next start.");
+                if self.cfg.app.install_updates {
+                    msg += " The client starts again by itself when nobody uses it.";
+                }
                 self.notify(msg.clone());
                 self.update_notice = Some(msg);
             }
@@ -1629,10 +1783,14 @@ impl TapKvmApp {
         self.rt.spawn(async move {
             let r = async {
                 let exe = crate::update::program_path()?;
-                match &offer {
+                let done = match &offer {
                     UpdateOffer::Box(server, info) => crate::update::install_from_box(server, info, &exe, std::path::Path::new("/")).await,
                     UpdateOffer::Github(o) => crate::update::install_from_github(o, &exe).await,
+                }?;
+                if matches!(done, crate::update::Outcome::Restart { .. }) {
+                    tokio::task::spawn_blocking(move || crate::update::check_new(&exe)).await??;
                 }
+                Ok(done)
             }
             .await;
             let _ = tx.send(AsyncResult::Installed(r));
@@ -1646,6 +1804,7 @@ impl TapKvmApp {
         if let (Some(asked), Some(o @ UpdateOffer::Github(_))) = (self.install_wanted.take(), self.update_offer.clone()) {
             self.start_install(o, asked, ctx);
         }
+        self.restart_by_itself(ctx);
         if std::mem::take(&mut self.relaunch_wanted) {
             self.restart(ctx);
         }
@@ -1667,21 +1826,50 @@ impl TapKvmApp {
         });
     }
 
+    /// The arguments that open this window again: the same box, or the list, in a window
+    /// like this one.
+    fn relaunch_args(&self, ctx: &egui::Context) -> Vec<String> {
+        let (scale, v) = (ctx.zoom_factor(), ctx.input(|i| i.viewport().clone()));
+        let at = |x: f32, y: f32| Some([x * scale, y * scale]);
+        let resume = Resume {
+            size: v.inner_rect.filter(|_| !self.fullscreen).and_then(|r| at(r.width(), r.height())),
+            pos: v.outer_rect.filter(|_| !self.fullscreen).and_then(|r| at(r.min.x, r.min.y)),
+            maximized: v.maximized.unwrap_or(false),
+            fullscreen: self.fullscreen,
+            playing: self.current.is_some(),
+        };
+        let mut args: Vec<String> = vec![];
+        if self.launch.display {
+            args.push("--fullscreen".into());
+        }
+        args.push("--resume-window".into());
+        args.push(serde_json::to_string(&resume).unwrap_or_default());
+        args.extend(self.current.as_ref().map(ServerEntry::host_port));
+        args
+    }
+
     /// Start this program again (the new version after an update) and close
     /// this window. The stream is closed first, which gives back keyboard and
     /// mouse control, as Quit does. From the path recorded at start (audit
     /// B1): after an update, the running file is the `.old` one.
+    /// Where a service keeps this program running, it only ends: the service
+    /// would stop a program started from here (D198).
     fn restart(&mut self, ctx: &egui::Context) {
+        let args = self.relaunch_args(ctx);
         self.stop_player();
-        let done = self.update_done.clone().unwrap_or_default();
-        let launch = |exe: PathBuf| -> std::io::Result<()> {
-            // The tests start nothing.
-            if !cfg!(test) {
-                std::process::Command::new(exe).args(std::env::args_os().skip(1)).env(UPDATED_TO, done).spawn()?;
-            }
+        // The tests start nothing and leave no mark.
+        if !cfg!(test)
+            && let Some(v) = &self.update_done
+        {
+            crate::update::mark_tried(&crate::update::tried_path(), v);
+        }
+        let started = if self.launch.kept {
+            self.launch.restart.store(true, Ordering::Relaxed);
             Ok(())
+        } else {
+            crate::update::program_path().and_then(|exe| if cfg!(test) { Ok(()) } else { launch(&exe, &args) })
         };
-        match crate::update::program_path().and_then(launch) {
+        match started {
             Ok(()) => {
                 self.relaunched = true;
                 self.quit_confirmed = true;
@@ -1689,9 +1877,18 @@ impl TapKvmApp {
             }
             Err(e) => {
                 self.screen = Screen::Servers;
+                // The version that runs now is the one to start next time.
+                self.update_failed = self.update_done.take();
+                self.update_ready = None;
+                self.update_notice = None;
+                let back = crate::update::program_path().is_ok_and(|exe| crate::update::go_back(&exe).is_ok());
                 self.dialog = Some(dialogs::Dialog::Message {
                     title: "Could not restart".into(),
-                    text: format!("Start TapKVM again yourself. ({e})"),
+                    text: if back {
+                        format!("The new version does not start, so the version from before stays. ({e})")
+                    } else {
+                        format!("Start TapKVM again yourself. ({e})")
+                    },
                 })
             }
         }
@@ -1718,7 +1915,13 @@ impl TapKvmApp {
             Some((false, m)) => self.dialog = Some(dialogs::Dialog::Message { title: "Not changed".into(), text: m }),
             None => {}
         }
+        if std::mem::take(&mut self.shared.lock().unwrap().restart_off) {
+            self.notify(tapkvm_reach::restart::CALLED_OFF.into());
+        }
         let ctx = ui.ctx().clone();
+        if ctx.input(|i| i.events.iter().any(by_a_person)) {
+            self.last_touch = Instant::now();
+        }
         self.poll_results();
         if let Some(link) = self.open_link.take() {
             ctx.open_url(egui::OpenUrl::new_tab(link));
@@ -2081,6 +2284,7 @@ impl TapKvmApp {
         if !self.fullscreen && self.cfg.app.show_status_bar {
             egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui, &v));
         }
+        self.restart_card(ui);
         egui::CentralPanel::default().frame(egui::Frame::NONE.fill(egui::Color32::BLACK)).show(ui, |ui| {
             let avail = ui.available_rect_before_wrap();
             let resp = ui.allocate_rect(avail, if kvm.you { egui::Sense::click_and_drag() } else { egui::Sense::click() });

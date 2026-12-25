@@ -1,0 +1,38 @@
+# Installs a newer, signed release of the TapKVM client package (D198). It gets and checks the
+# release itself: crates/tapkvm-client/src/package_update.rs. tapkvm-client-update.path starts it.
+[Unit]
+Description=Update of the TapKVM client package
+Documentation=file:///usr/share/doc/tapkvm-client/CLIENT.md
+# The service ends one minute after its work, so a user cannot start it more often.
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/tapkvm-client package-update
+# The package manager is never stopped in the middle of an install. The program itself limits
+# the download. At a stop or a shutdown, only the program gets the signal, and it waits for the
+# end of the install.
+TimeoutStartSec=infinity
+TimeoutStopSec=15min
+KillMode=mixed
+# The picture of a display comes first.
+Nice=10
+IOSchedulingClass=idle
+UMask=0022
+
+# A package manager writes to the whole system, runs scripts and changes owners. This is what
+# it does not need. Left out, because packages break with it: ProtectSystem, NoNewPrivileges
+# (SELinux domains of rpm scripts), RestrictNamespaces and MemoryDenyWriteExecute (dnf).
+CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_FOWNER CAP_FSETID CAP_KILL CAP_SETUID CAP_SETGID CAP_SETPCAP CAP_SETFCAP CAP_SYS_CHROOT CAP_AUDIT_WRITE
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectControlGroups=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK

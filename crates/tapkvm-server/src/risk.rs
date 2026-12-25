@@ -38,6 +38,8 @@ pub struct Risk {
 pub const RECORDING_WEAR: &str = "recording.wear";
 pub const RECORDING_RAM: &str = "recording.ram_cap";
 pub const REBOOT_UNSAVED: &str = "reboot.unsaved";
+pub const REBOOT_UPDATES: &str = "reboot.updates";
+pub const REBOOT_IN_USE: &str = "reboot.in_use";
 pub const UPDATE_DOWNGRADE: &str = "update.downgrade";
 pub const UPDATE_PACKAGED: &str = "update.package_managed";
 pub const PASSWORD_WEAK: &str = "password.weak";
@@ -64,6 +66,19 @@ pub const ALL: &[Risk] = &[
         title: "Restart without saving first",
         reason: "Logs, audit entries and settings changed since the last save are still only in memory and are lost \
                  at the restart.",
+        remember: Remember::Once,
+    },
+    Risk {
+        code: REBOOT_UPDATES,
+        title: "Restart while system updates are installed",
+        reason: "A restart in the middle of an installation can leave packages half installed. The next run of the \
+                 system updates repairs them, but until then the system may not start correctly.",
+        remember: Remember::Once,
+    },
+    Risk {
+        code: REBOOT_IN_USE,
+        title: "Restart while someone uses the device",
+        reason: "A restart ends every stream, and a recording stops. The device is back after some minutes.",
         remember: Remember::Once,
     },
     Risk {

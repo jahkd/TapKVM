@@ -186,31 +186,9 @@ fn loaded_modules() -> Vec<String> {
     read("/proc/modules").lines().filter_map(|l| l.split_whitespace().next().map(|s| s.replace('_', "-"))).collect()
 }
 
-/// Is a reboot needed? Debian's marker, or the running kernel's modules gone
-/// (a kernel upgrade removed them).
-fn reboot_needed() -> bool {
-    if host::path("/run/reboot-required").exists() || host::path("/var/run/reboot-required").exists() {
-        return true;
-    }
-    let rel = read("/proc/sys/kernel/osrelease");
-    let rel = rel.trim();
-    let modules = host::path("/lib/modules");
-    !rel.is_empty() && modules.is_dir() && !modules.join(rel).exists()
-}
-
-/// Does the newest installed kernel run? Only the version counts: a Raspberry Pi has the
-/// same one installed several times, for each kind of processor.
+/// Does the newest installed kernel of this board's family run (`kernels.rs`)?
 pub fn newest_kernel_runs() -> bool {
-    fn version(release: &str) -> Vec<u32> {
-        let end = release.find(|c: char| !c.is_ascii_digit() && c != '.' && c != '-').unwrap_or(release.len());
-        release[..end].split(['.', '-']).filter_map(|n| n.parse().ok()).collect()
-    }
-    let running = version(read("/proc/sys/kernel/osrelease").trim());
-    if running.is_empty() || reboot_needed() {
-        return false;
-    }
-    let installed = std::fs::read_dir(host::path("/lib/modules")).into_iter().flatten().flatten();
-    installed.map(|e| version(&e.file_name().to_string_lossy())).all(|v| v <= running)
+    !crate::kernels::running().is_empty() && !crate::kernels::marked() && crate::kernels::newest_waiting().is_none()
 }
 
 /// Installed state of a tool, or None where it isn't available (D119).
@@ -245,7 +223,7 @@ pub async fn probe() -> Value {
         "listbugs_on": tool_state("apt-listbugs").await,
         "pam_tmpdir_on": tool_state("libpam-tmpdir").await.map(|i| i && crate::netd_tools::pam_tmpdir_active()),
         "unsupported": crate::netd_tools::TOOLS.iter().filter(|t| !crate::netd_tools::supported_here(t)).filter_map(|t| crate::netd_tools::hardening_id(t)).collect::<Vec<_>>(),
-        "reboot_needed": reboot_needed(),
+        "reboot_needed": crate::kernels::marked(),
         "nft": host::run("nft", &["--version"], 5).await.is_ok(),
     })
 }

@@ -234,6 +234,25 @@ async fn restart_jobs_save_to_the_disk_first_and_never_restart_unsaved() {
     eventually("the restart asked for", 10, || n.sent("reboot").len() == 2).await;
 }
 
+/// D197: the helper refuses a restart during the system updates, the page asks,
+/// and the accepted answer goes out as the other request.
+#[tokio::test]
+async fn a_reboot_during_system_updates_is_an_accepted_risk() {
+    let n = FakeNetd::start("sys-updates", |r| match r["cmd"].as_str() {
+        Some("reboot") => NetdResponse::err("[reboot.updates] The system updates are running."),
+        _ => NetdResponse::ok(json!({})),
+    });
+    let (app, _rx, _dir) = test_app_netd("sys-updates", &n);
+    let a = web(&app, "admin", ADMIN_PW.as_str()).await;
+    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW.as_str() })).await.status, S::OK);
+    let r = a.post("/api/system/reboot", json!({})).await;
+    assert_eq!((r.status, r.json["risk"].as_str()), (S::CONFLICT, Some("reboot.updates")), "{}", r.json);
+    assert!(n.sent("reboot_during_updates").is_empty());
+    assert_eq!(a.post("/api/system/reboot", json!({ "risk_ack": "reboot.updates" })).await.status, S::OK);
+    assert_eq!((n.sent("reboot").len(), n.sent("reboot_during_updates").len()), (1, 1));
+    assert_eq!(audit_of(&app, "risk.accepted").len(), 1);
+}
+
 #[tokio::test]
 async fn reboot_restart_save_and_diagnostics() {
     let n = helper("sys-power");

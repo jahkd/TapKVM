@@ -188,6 +188,28 @@ pub enum Ctl {
         #[serde(default)]
         off: bool,
     },
+    /// The monthly system updates (D197): schedule, last run, waiting restart.
+    UpdatesStatus,
+    /// The log of a run (its id), or of the last one.
+    UpdatesLog {
+        #[serde(default)]
+        id: Option<i64>,
+    },
+    UpdatesSchedule {
+        #[serde(flatten)]
+        set: crate::api::UpdatesSet,
+    },
+    UpdatesRun,
+    /// `force`: also while someone uses the device.
+    UpdatesRestart {
+        #[serde(default)]
+        force: bool,
+    },
+    /// `window`: to the next window, else by an hour.
+    UpdatesPostpone {
+        #[serde(default)]
+        window: bool,
+    },
     /// Record an action the command line did itself as root (updates, D89).
     AuditNote {
         action: String,
@@ -221,6 +243,8 @@ pub fn root_only(c: &Ctl) -> bool {
             | Ctl::SettingsList
             | Ctl::ConfigShow
             | Ctl::Tunnel { off: false }
+            | Ctl::UpdatesStatus
+            | Ctl::UpdatesLog { .. }
     )
 }
 
@@ -242,6 +266,12 @@ pub fn needs_server(c: &Ctl) -> bool {
             | Ctl::KvmMedia { .. }
             | Ctl::Power { .. }
             | Ctl::Firewall { .. }
+            | Ctl::UpdatesStatus
+            | Ctl::UpdatesLog { .. }
+            | Ctl::UpdatesSchedule { .. }
+            | Ctl::UpdatesRun
+            | Ctl::UpdatesRestart { .. }
+            | Ctl::UpdatesPostpone { .. }
     )
 }
 
@@ -265,6 +295,42 @@ const LAST_MANAGER: &str =
 
 fn user(db: &Db, name: &str) -> anyhow::Result<crate::db::User> {
     db.user_by_name(name)?.ok_or_else(|| anyhow::anyhow!("no such user '{name}'"))
+}
+
+/// `admin updates …` (D197): the same functions as the admin page.
+async fn system_updates(a: &App, c: Ctl, audit: &impl Fn(&str, &str)) -> anyhow::Result<Value> {
+    use crate::os_updates::{self as job, Env, restart};
+    let refused = |e: crate::api::ApiErr| anyhow::anyhow!(e.message().to_string());
+    let (who, env) = (actor(), Env::live(a));
+    match c {
+        Ctl::UpdatesLog { id } => return job::log(a, id).await.map_err(|e| anyhow::anyhow!(e)),
+        Ctl::UpdatesSchedule { set } => {
+            let what = crate::api::set_schedule(a, set).await.map_err(refused)?;
+            audit("job.schedule", &what);
+        }
+        Ctl::UpdatesRun => {
+            audit("job.run", job::ID);
+            let id = job::start(a, &env, &who, IP, None).await.map_err(|e| anyhow::anyhow!(e.text().to_string()))?;
+            return Ok(json!({ "started": id }));
+        }
+        Ctl::UpdatesRestart { force } => {
+            if !force && let Some(user) = restart::in_use(a) {
+                anyhow::bail!("{user}. To restart in any case, use --force");
+            }
+            let ack = force.then_some(crate::risk::REBOOT_IN_USE);
+            let req = crate::api::restart_request(a, &who, IP, ack).map_err(refused)?;
+            let r = crate::api::saved_then(a, &who, IP, "system.reboot", "reboot", req, ack).await;
+            let _ = crate::api::restart_answer(a, r).map_err(refused)?;
+            return Ok(json!({ "restarting": true }));
+        }
+        Ctl::UpdatesPostpone { window } => {
+            let until = if window { restart::Until::Window } else { restart::Until::Hour };
+            let after = restart::postpone(a, &env, &who, IP, until).map_err(|e| anyhow::anyhow!(e))?;
+            return Ok(json!({ "after": after }));
+        }
+        _ => {}
+    }
+    Ok(job::details(a).await)
 }
 
 /// Execute a command. `app` is `Some` inside the running server.
@@ -654,6 +720,15 @@ pub async fn execute(db: &Db, app: Option<&App>, c: Ctl) -> anyhow::Result<Value
                 "host": db.setting(crate::tunnel::KEY_HOST)?.unwrap_or_default(),
                 "helper": helper.ok().filter(|r| r.ok).map(|r| r.data),
             })
+        }
+        c @ (Ctl::UpdatesStatus
+        | Ctl::UpdatesLog { .. }
+        | Ctl::UpdatesSchedule { .. }
+        | Ctl::UpdatesRun
+        | Ctl::UpdatesRestart { .. }
+        | Ctl::UpdatesPostpone { .. }) => {
+            let a = app.ok_or_else(|| anyhow::anyhow!("system updates need the running server"))?;
+            system_updates(a, c, &audit).await?
         }
         Ctl::AuditVerify => json!(db.audit_verify()?),
         Ctl::AuditList { limit } => json!(db.audit_list(limit, None, "")?),

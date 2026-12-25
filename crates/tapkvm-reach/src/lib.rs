@@ -15,6 +15,8 @@
 //!   unchanged, pinned as always.
 //! - `page` (feature `client`): the box's admin page on a loopback port, for the
 //!   browser or the app's own page view (D185).
+//! - `restart` (feature `client`): the card that says that the box restarts after system
+//!   updates, for both apps (D198).
 //! - `route` (feature `client`): which way to reach a box: the private network
 //!   first, the tunnel when that fails, and back to the private network as soon
 //!   as it answers again ([`schedule::Schedule`]).
@@ -28,6 +30,8 @@ pub mod first_contact;
 pub mod forward;
 #[cfg(feature = "client")]
 pub mod page;
+#[cfg(feature = "client")]
+pub mod restart;
 #[cfg(feature = "client")]
 pub mod route;
 pub mod tls;

@@ -1,0 +1,15 @@
+# After a power cut in the middle of an install (D198): the update service finishes it at the
+# next start of the computer. Without the mark of such an install, this timer does nothing.
+# Not PathExists= in the path unit: a package reloads systemd during its install, and the path
+# unit would then start the service again. tapkvm-client-update.path turns it on and off.
+[Unit]
+Description=Repair of an interrupted update of the TapKVM client
+Documentation=file:///usr/share/doc/tapkvm-client/CLIENT.md
+ConditionPathExists=/var/lib/tapkvm-client-update/installing
+
+[Timer]
+OnActiveSec=10
+AccuracySec=1
+
+[Install]
+WantedBy=multi-user.target

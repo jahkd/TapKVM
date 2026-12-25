@@ -9,10 +9,12 @@ use super::*;
 pub(crate) async fn status(State(app): St, h: HeaderMap, m: Method) -> R {
     let (s, tok) = own(&app, &h, &m, false)?;
     let me = json!({ "user": s.username, "role": s.role, "elevated_secs": app.sessions.elevation_left(&tok), "perms": crate::perm::keys(&s.perms), "build": { "dev": DEV_BUILD } });
+    // The banner of every page (D197).
+    let restart = crate::os_updates::restart::notice(&app, crate::os_updates::restart::may_postpone(&app, s.user_id));
     if !s.perms.contains(&Perm::DashboardView) {
         // Signed in, but no dashboard permission: only who they are.
         return Ok(Json(
-            json!({ "server": { "name": app.server_name() }, "me": me, "notices": { "unread": super::notices::unread(&app, &s) } }),
+            json!({ "server": { "name": app.server_name() }, "me": me, "notices": { "unread": super::notices::unread(&app, &s) }, "restart_notice": restart }),
         ));
     }
     let st = app.hub.status();
@@ -36,6 +38,7 @@ pub(crate) async fn status(State(app): St, h: HeaderMap, m: Method) -> R {
     Ok(Json(json!({
         "server": { "name": app.server_name(), "version": env!("CARGO_PKG_VERSION"), "uptime_s": app.started.elapsed().as_secs(), "fingerprint": crate::tls::pretty(&app.tls_fingerprint), "custom_tls": crate::tls::is_custom(&app.cfg.server.data_dir) },
         "notices": { "unread": super::notices::unread(&app, &s) },
+        "restart_notice": restart,
         "recording": *app.recorder.status.lock().unwrap(),
         "metrics_token": app.db.setting("metrics.token_hash")?.is_some_and(|t| !t.is_empty()),
         "stream": st,
@@ -70,7 +73,14 @@ pub(crate) async fn system_stats(State(app): St, h: HeaderMap, m: Method) -> R {
     Ok(Json(crate::stats::snapshot(&app)))
 }
 
-pub(crate) async fn ws_upgrade(State(app): St, h: HeaderMap, ConnectInfo(addr): Ip, ws: WebSocketUpgrade) -> Response {
+pub(crate) async fn ws_upgrade(
+    State(app): St,
+    h: HeaderMap,
+    ConnectInfo(addr): Ip,
+    Query(q): Query<crate::stream::StreamQuery>,
+    ws: WebSocketUpgrade,
+) -> Response {
+    let display = q.display();
     // Through the tunnel (D174): only app sign-ins, and the audit entries say so.
     if crate::tunnel::tunnelled() {
         // The tunnel lets a cookie through only for a page opened there (D185).
@@ -78,9 +88,9 @@ pub(crate) async fn ws_upgrade(State(app): St, h: HeaderMap, ConnectInfo(addr): 
         let link = if page { crate::stream::Link::TunnelPage } else { crate::stream::Link::Tunnel };
         return ws
             .max_message_size(64 * 1024)
-            .on_upgrade(move |sock| crate::tunnel::as_tunnelled(crate::stream::handle_link(sock, app, addr, link)));
+            .on_upgrade(move |sock| crate::tunnel::as_tunnelled(crate::stream::handle_link(sock, app, addr, link, display)));
     }
-    ws.max_message_size(64 * 1024).on_upgrade(move |sock| crate::stream::handle(sock, app, addr))
+    ws.max_message_size(64 * 1024).on_upgrade(move |sock| crate::stream::handle(sock, app, addr, display))
 }
 
 // ------------------------------------------------------------------ viewers

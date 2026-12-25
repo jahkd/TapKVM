@@ -25,6 +25,7 @@ const API_RS: &str = concat!(
     include_str!("../api/hardware.rs"),
     include_str!("../api/compliance.rs"),
     include_str!("../api/system.rs"),
+    include_str!("../api/system_updates.rs"),
     include_str!("../api/firewall.rs"),
     include_str!("../api/update.rs"),
     include_str!("../api/jobs.rs"),
@@ -57,6 +58,10 @@ const OUTSIDE_REST: &[(Perm, &str)] = &[
     (Perm::StreamView, "app streams: on sign-in and every few seconds while connected (`stream.rs`)"),
     (Perm::PreviewView, "admin-page live preview stream (`stream.rs`)"),
     (Perm::KvmControl, "taking remote control over the stream connection (`stream.rs`, `kvm/mod.rs`)"),
+    (
+        Perm::SystemManage,
+        "postponing the restart after system updates over the stream connection. `kvm.control` may do it too (`stream.rs`, `os_updates/restart.rs`)",
+    ),
     (Perm::PowerControl, "waking the source or pressing its power button over the stream connection (`stream.rs`)"),
     (Perm::SettingsManage, "choosing the quality level over the stream connection (`tune.rs`)"),
 ];
@@ -246,6 +251,7 @@ fn access_matrix() {
 }
 
 const TIMEFIX_RS: &str = include_str!("../timefix.rs");
+const RESTART_RS: &str = include_str!("../os_updates/restart.rs");
 
 /// Changing routes that don't need an audit entry, and why.
 const AUDIT_EXEMPT: &[(&str, &str)] = &[
@@ -272,7 +278,7 @@ const AUDIT_EXEMPT: &[(&str, &str)] = &[
 /// directly, or through a helper that does (`netd_audited`, `timefix::apply`).
 #[test]
 fn every_change_is_audited() {
-    let srcs = [API_RS, API_OPS_RS, PORTAL_RS, TIMEFIX_RS];
+    let srcs = [API_RS, API_OPS_RS, PORTAL_RS, TIMEFIX_RS, RESTART_RS];
     let audits = |name: &str| srcs.iter().filter_map(|s| body(s, name)).any(|b| b.contains("audit("));
     let mut missing = vec![];
     for r in rows().iter().filter(|r| r.method != "GET") {

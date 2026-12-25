@@ -3,7 +3,7 @@
 //! call is in `gui.rs` and tested there; this file only connects it to
 //! eframe and cpal.
 
-use super::{AudioControl, TapKvmApp, fill_f32, fill_i16, window_icon};
+use super::{AudioControl, Launch, TapKvmApp, fill_f32, fill_i16, window_icon};
 use crate::config::ServerEntry;
 use eframe::egui;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -16,8 +16,8 @@ impl eframe::App for TapKvmApp {
 }
 
 impl TapKvmApp {
-    pub fn new(cc: &eframe::CreationContext<'_>, autoconnect: Option<ServerEntry>, said: Option<String>) -> Self {
-        Self::start(&cc.egui_ctx, autoconnect, said)
+    pub fn new(cc: &eframe::CreationContext<'_>, autoconnect: Option<ServerEntry>, said: Option<String>, launch: Launch) -> Self {
+        Self::start(&cc.egui_ctx, autoconnect, said, launch)
     }
 }
 
@@ -85,7 +85,7 @@ pub(super) fn open_output(ctl: Arc<AudioControl>, again: bool) -> Option<Output>
 
 /// Start the GUI. `autoconnect` jumps straight to playback. `said`: a message to
 /// show (the settings file could not be read).
-pub fn run(autoconnect: Option<ServerEntry>, fullscreen: bool, said: Option<String>) -> anyhow::Result<()> {
+pub fn run(autoconnect: Option<ServerEntry>, said: Option<String>, launch: Launch) -> anyhow::Result<()> {
     // Debug builds: `TAPKVM_UI_SHOTS=<folder>` saves a picture of every screen instead (gui/shots.rs).
     #[cfg(debug_assertions)]
     if let Some(dir) = std::env::var_os("TAPKVM_UI_SHOTS") {
@@ -93,11 +93,7 @@ pub fn run(autoconnect: Option<ServerEntry>, fullscreen: bool, said: Option<Stri
     }
     let opts = eframe::NativeOptions {
         viewport: {
-            let v = egui::ViewportBuilder::default()
-                .with_title("TapKVM")
-                .with_app_id("tapkvm")
-                .with_inner_size([1280.0, 760.0])
-                .with_fullscreen(fullscreen);
+            let v = launch.window(egui::ViewportBuilder::default().with_title("TapKVM").with_app_id("tapkvm"));
             match window_icon() {
                 Some(i) => v.with_icon(std::sync::Arc::new(i)),
                 None => v,
@@ -109,20 +105,8 @@ pub fn run(autoconnect: Option<ServerEntry>, fullscreen: bool, said: Option<Stri
         },
         ..Default::default()
     };
-    eframe::run_native(
-        "TapKVM",
-        opts,
-        Box::new(move |cc| {
-            let mut app = TapKvmApp::new(cc, autoconnect, said);
-            // Started in fullscreen (`play --fullscreen`, the full-screen screen):
-            // the window knows it, so the bar works and is shown first (D133).
-            if fullscreen {
-                app.set_fullscreen(true, &cc.egui_ctx);
-            }
-            Ok(Box::new(app))
-        }),
-    )
-    .map_err(|e| anyhow::anyhow!("GUI failed: {e}"))
+    eframe::run_native("TapKVM", opts, Box::new(move |cc| Ok(Box::new(TapKvmApp::new(cc, autoconnect, said, launch)))))
+        .map_err(|e| anyhow::anyhow!("GUI failed: {e}"))
 }
 
 /// Does wgpu see a real graphics chip (not only a software renderer such as

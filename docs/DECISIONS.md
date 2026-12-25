@@ -3123,6 +3123,81 @@ Tests: `the_tunnel_reaches_cloudflare_and_nothing_else`, `scripts/test-tunnel-un
 
 ---
 
+## D197 — System updates and restarts
+
+**Decided (2026-12-26). Selected by: user** (the behaviour) **and agent** (how).
+
+TapKVM showed the available updates but did not install them. The automatic updates of the system install only a part. The first table is about the root helper: how a run works, and when a restart is needed.
+
+| Question | Options | Chosen | Why |
+|---|---|---|---|
+| Where a run works | a child of the root helper; **a systemd unit of its own** | `systemd-run --unit=tapkvm-system-updates`, as an update of TapKVM (D89) | A restart of the helper must not end an installation. The fixed name permits only one run |
+| Priority | normal; **low** | `Nice=15`, idle disk class, `CPUWeight=20` | The video comes first on a small board |
+| A step that takes too long | stop it; **report it and wait** | Limits of 15 minutes (lock), 30 minutes (lists) and 3 hours (install). No `RuntimeMaxSec`. `KillMode=process` | A package manager that is stopped in its work leaves a broken system |
+| The records | the database of the server; **files of root on the disk** | `/var/lib/tapkvm-updates/records/`, written before each step | The database is in RAM. After a power cut, the file shows the step |
+| Interrupted run | repair by hand; **the next run repairs first** | `dpkg --configure -a` and `apt-get -f install`; `dnf remove --duplicates` | The change list of the next run includes what the interrupted run installed |
+| TapKVM's own packages | update them too; hold them for good; **leave them out of this run** | An apt pin in a file for this run, `--exclude`, `--ignore` | Only a signed update has *Go back*. A hold can stay behind after a crash. A pin also wins over a pin of the administrator |
+| Packages that nothing needs | keep them; remove them; **simulate, then remove** | No removal if the list has a package from `distros/*/packages` | Such a package can be there as a dependency only, and TapKVM needs it |
+| A new release of the distribution | follow the sources; **refuse** | The code name in the package lists is compared with `/etc/os-release` | A source with the name `stable` changes the release on its own |
+| Lock of the lists | the timeout of apt; **an own wait** | The helper looks at the locks and tries again | apt uses its timeout only for the lock of dpkg |
+| Old lock file of pacman | delete it; **leave it** | The refusal names the file | TapKVM cannot know that no pacman runs |
+| Who uses the package manager | each for itself; **one at a time** | One claim in the helper for runs, fixes, the package check and updates of TapKVM | Two of them together fail or wait for each other |
+| Restart during a run | allow it; refuse it; **ask** | Accepted risk `reboot.updates`. The automatic Wi-Fi restart waits | A person can have a reason. A program does not |
+| Is a restart needed | the highest kernel version; **the family of the kernel that runs** | One rule in `kernels.rs` for needrestart, the marker of Debian and the Lynis check | Raspberry Pi OS installs `-rpi-v6`, `-v7`, `-v8` and `-2712` together. A board can start only one of them |
+| Security updates | a second job; **show the job of the system** | The helper reads the settings that apply and says what they install | On Debian, unattended-upgrades also installs updates that are not security updates |
+
+The server decides when a run starts, and what comes after it:
+
+| Question | Options | Chosen | Why |
+|---|---|---|---|
+| Default | on; **off** | *All other system updates* is off | An update of the whole system can change more than TapKVM |
+| When | the timer of the other jobs; **a window on one day of the month** | First Sunday, 03:00 to 05:00 local time | The owner knows when nobody needs the picture |
+| Turned on in its window, or missed while off | start at once; **wait for the next window** | The state has the time of the change | A switch must not start an installation |
+| A reason against a start | a failed run; **no run, and try again** | Each minute in the window. A window without a run is an alert | Low space or a recording can end in time |
+| The end of a run | the server waits; **the server asks the helper** | The state on the disk has the last run that was recorded | The server can restart during the run |
+| Restart | always; never; **ask** | `ask`, `needed` or `never` | A person knows who uses the source |
+| Who holds a restart back | each connection; **a person** | Control, a recording and viewers do. Home Assistant and `?display=1` get the notice only | A screen on a wall is always connected |
+| Who may postpone | administrators; **who may take control** | `kvm.control` or `system.manage`, three hours in a window | They lose the connection |
+| A restart that does not help | try again; **one for each run** | The attempt is on the disk before the restart | A kernel that does not start must not cause a loop |
+| Where the settings are | more columns in the jobs table; a page of its own; **a card under the table** | *All other system updates* in System → Jobs has the form, the packages and the log. A waiting restart is a card above the table | The table has one schedule field for each job. The bell opens this page, and the restart must be the first thing there |
+| The countdown on the admin page | only in System → Jobs; **on every page** | A banner with both postpones, from `GET /api/status` | The person can be on another page |
+| Command line | only settings; **the whole job** | `admin updates status`, `schedule`, `run`, `log`, `restart`, `postpone`. The commands call the functions of the page. `restart` needs `--force` while someone uses the device | A box without a browser near it needs the same functions |
+| After the start | nothing; **a check** | Admin page, helper, network and tunnel, up to 5 minutes | Nobody looks at 03:00 |
+
+Tests: `tests::system_updates`, `os_updates::window::tests`, `netd_packages::tests`, `kernels::tests`, `the_wifi_repair_does_not_restart_during_system_updates`, `a_restart_by_hand_asks_first_during_system_updates` and `scripts/test-system-updates.sh` (Debian 13 and Fedora 44 with systemd).
+
+---
+
+## D198 — The desktop client starts its updates in every mode
+
+**Decided (2026-12-26). Selected by: user** (clients update and start again without a click, also full screen) **and agent** (how).
+
+This changes D155 (a Mac app is never replaced by the client) and D170 (an update never closes a stream by itself).
+
+| Question | Options | Chosen | Why |
+|---|---|---|---|
+| The full-screen service | the client starts its new version; `KillMode=process` in the unit; **an exit code for the launcher** | Exit code 86 | systemd stops all of a service when its main process ends, so the screen stayed off. An older launcher passes the code on, and its unit starts a failed service again. No unit must change |
+| Who sees that a service is there | a new option in the unit; **a variable from the launcher, else the control group** | `TAPKVM_KIOSK=1`, or `tapkvm-client.service` in `/proc/self/cgroup`. On a Mac, the name of the launchd job | Screens set up before 1.4.0 work too |
+| When a stream is open | never; at night; **when nobody uses the window** | A display: after 10 seconds. A window: after 10 minutes without use | A display has nobody who clicks. Control, a recording, a dialog and typed text always stop it |
+| A bad version | trust the release; **a trial** | The new program must answer `--version`. The old one stays until the new one ran for a minute | The launcher and `kiosk run` go back after three quick failures. A broken program cannot do that itself |
+| The same bad version again | each day; **only after a click** | `update.tried` has the version that the update started | Else the screen would change between two versions |
+| A Mac app | the last step by hand; Sparkle; **replace the bundle from the signed image** | Mount, copy beside, check the signature, two renames | No new dependency, and nothing is written into a signed app. Not possible: the last step by hand stays |
+| The window after the start | the arguments of the first start; **the window as it was** | `--resume-window`, not listed in the help | The person can have opened another box since the start |
+| A .deb or .rpm | the last step by hand; a polkit rule for the package manager; a repository for apt and dnf; **a small root service in the package** | `tapkvm-client-update.path`, `.timer` and `.service`, on at the first install | A polkit rule lets a user install any package. A repository needs a second signing key and a server |
+| What a user gives to that service | the downloaded package; the version; **only the wish** | Opening a pipe that nobody reads. The service gets the release itself | No path, link or old package from a user can reach root. A socket was not chosen, because it accepts data |
+| Who talks to the network | root; a second unit with its own user; **a child as `nobody`** | Root takes three blocks of bytes with a size limit, and checks them in memory | `DynamicUser=` is not in the systemd of the older systems (compat package) |
+| A display and the restart of the box | ask the person; **the client says it in the address** | `?display=1` | An older box ignores a parameter that it does not know |
+| The notice of a restart of the box | a dialog; a short message; **a card with the countdown** | Desktop: a bar between the toolbar and the picture. Android: a card under the top bar | A dialog stops the work, and a short message goes away before the restart. In a low window on Android, the keys go before the card, and the top bar shows the time |
+| *Postpone* on the unencrypted link | send it; **leave it out** | The countdown shows, without the button | Nothing that changes the box goes unencrypted (D62) |
+
+Nothing is installed when no client asks. A timer only repairs an install that a power cut stopped. A path unit cannot do that: the package reloads systemd during its install, and `PathExists=` then starts the service again. An admin turns it off with `systemctl disable`, and an upgrade does not turn it on again. A failure or a service that is off gives the last step by hand, as before. The service uses only the repository built into the client.
+
+What stays: a Mac with full screen at login gets no old version back after a program that starts and then fails, because launchd starts the program directly.
+
+Tests: `packaging/client/test-kiosk.sh`, `packaging/client/test-kiosk-unit.sh` (the real systemd), `a_restart_by_itself_waits_for_the_right_moment`, `the_supervisor_starts_the_new_version_and_goes_back_from_a_bad_one`, `a_new_version_that_does_not_start_is_taken_back` and `mac_bundle.rs`. The notice of a restart: `restart.rs` of `tapkvm-reach`, which both apps use, `the_card_of_a_restart_covers_no_control_and_no_picture`, `a_restart_of_the_box_shows_and_can_be_postponed` and `ScreenSizesTest`. The service of the packages: `package_update.rs` with stand-ins, and `scripts/test-client-update-unit.sh` with the real systemd, apt and dnf.
+
+---
+
 ## D199 — One joint release beside the two parts, and the server installs its updates at night
 
 **Decided (2026-12-26). Selected by: user** (one combined release and the separate ones; automatic updates on by default) **and agent** (how).

@@ -132,6 +132,24 @@ pub const JOBS: &[Job] = &[
         link: Some("#system/update"),
     },
     Job {
+        id: crate::os_updates::SECURITY_ID,
+        title: "Security updates of the system",
+        what: "The automatic updates that the system makes by itself. TapKVM only shows them.",
+        choices: &[],
+        default: "",
+        run_perm: Perm::SystemManage,
+        link: Some("#compliance/checks"),
+    },
+    Job {
+        id: crate::os_updates::ID,
+        title: "All other system updates",
+        what: "Installs all updates of the operating system once a month, in the time that you choose. It does not change TapKVM or the release of the system. It asks before a restart, unless you choose something else.",
+        choices: &["off", "monthly"],
+        default: "off",
+        run_perm: Perm::SystemManage,
+        link: None,
+    },
+    Job {
         id: "reboot_daily",
         title: "Restart the device every day",
         what: "Restarts the whole device (all viewers reconnect within a minute or two), between 03:00 and 05:00 local time, never within an hour of starting. The first restart comes a day after it is turned on.",
@@ -201,6 +219,10 @@ pub const JOBS: &[Job] = &[
 /// in the schema), settings.manage for the rest. The lists send it as
 /// `set_perm`, so the page shows a control exactly to those the API lets in.
 pub fn set_perm(key: &str) -> Perm {
+    // As *Update TapKVM* and *Reboot device*: it changes the whole system (D197).
+    if key == crate::os_updates::KEY_EVERY || key.starts_with("sysupdates.") {
+        return Perm::SystemManage;
+    }
     if crate::config_schema::find(key).is_some_and(|s| s.security) { Perm::SecurityManage } else { Perm::SettingsManage }
 }
 
@@ -232,7 +254,7 @@ pub fn is_running(id: &str) -> bool {
     RUNNING.lock().unwrap().as_ref().is_some_and(|s| s.contains(id))
 }
 /// Is any job running now?
-fn any_running() -> bool {
+pub(crate) fn any_running() -> bool {
     RUNNING.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|s| !s.is_empty())
 }
 /// Another job than `id` that runs now.
@@ -253,7 +275,20 @@ const HISTORY: usize = 20;
 
 /// Record one run of job `id` (owned or external). `by` is "schedule" or a username.
 pub fn record(app: &App, id: &str, ok: bool, result: &str, ms: u64, by: &str) {
-    let now = crate::db::unix_now();
+    record_at(app, id, ok, result, ms, by, crate::db::unix_now());
+    // D161: a scheduled run that failed is an alert for whoever may run the job
+    // (a run started by hand is its starter's task instead).
+    if !ok
+        && by == "schedule"
+        && let Some(j) = find(id)
+    {
+        let result: String = result.chars().take(300).collect();
+        let _ = app.db.notice_alert(j.run_perm.key(), "error", &format!("{} failed: {result}", j.title), &format!("job:{id}"));
+    }
+}
+
+/// The record alone, of a run that ended at `now`.
+pub fn record_at(app: &App, id: &str, ok: bool, result: &str, ms: u64, by: &str, now: i64) {
     let result: String = result.chars().take(300).collect();
     let set = |k: &str, v: &str| {
         let _ = app.db.set_setting_quiet(&format!("job.{id}.{k}"), v);
@@ -267,14 +302,6 @@ pub fn record(app: &App, id: &str, ok: bool, result: &str, ms: u64, by: &str) {
     h.insert(0, json!({ "t": now, "ok": ok, "result": result, "ms": ms, "by": by }));
     h.truncate(HISTORY);
     set("history", &Value::Array(h).to_string());
-    // D161: a scheduled run that failed is an alert for whoever may run the job
-    // (a run started by hand is its starter's task instead).
-    if !ok
-        && by == "schedule"
-        && let Some(j) = find(id)
-    {
-        let _ = app.db.notice_alert(j.run_perm.key(), "error", &format!("{} failed: {result}", j.title), &format!("job:{id}"));
-    }
 }
 
 /// Is an owned job due? Never with an untrusted clock, never twice at once.
@@ -358,7 +385,7 @@ pub fn next_reboot(period: Option<i64>, last: i64, now: i64, utc_offset: i64) ->
     Some(at - utc_offset)
 }
 /// Seconds east of UTC of the local time at `t` (0 where unknown).
-fn utc_offset(t: i64) -> i64 {
+pub(crate) fn utc_offset(t: i64) -> i64 {
     #[cfg(unix)]
     {
         // SAFETY: localtime_r writes only into `tm`.
@@ -386,7 +413,7 @@ pub(crate) fn local_hour(t: i64) -> u32 {
 /// Tests stand in for /proc/uptime with this (0: read the real one).
 #[cfg(test)]
 pub static TEST_UPTIME: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-fn uptime_secs() -> u64 {
+pub(crate) fn uptime_secs() -> u64 {
     #[cfg(test)]
     if let n @ 1.. = TEST_UPTIME.load(std::sync::atomic::Ordering::Relaxed) {
         return n;
@@ -418,7 +445,8 @@ async fn reboot(app: &Arc<App>, id: &str, by: &str) -> Result<String, String> {
         crate::api::audit(app, by, "-", "system.reboot", id, "started");
         let _ = crate::api::save_for_power(app);
     }
-    netd_text(app, crate::netctl::NetdRequest::Reboot).await.map(|_| what.to_string())
+    let r = netd_text(app, crate::netctl::NetdRequest::Reboot).await.map(|_| what.to_string());
+    r.map_err(|e| crate::risk::from_helper(&e).map_or(e, |q| q.message().to_string()))
 }
 
 /// D133: look for a newer release on GitHub. `auto_update` decides if it is installed now (D199).
@@ -466,6 +494,10 @@ pub(crate) async fn update_check(app: &Arc<App>, by: &str) -> Result<String, Str
 /// Run job `id` now. Returns the result text; also recorded in its history.
 pub async fn run(app: &Arc<App>, id: &str, by: &str) -> Result<String, String> {
     let j = find(id).ok_or_else(|| format!("unknown job {id}"))?;
+    if j.id == crate::os_updates::ID {
+        // It outlives this server, and has its own records (D197).
+        return crate::os_updates::run_now(app, by, "-").await;
+    }
     if !claim(j.id) {
         return Err("already running".into());
     }
@@ -585,7 +617,12 @@ pub fn packages_data(app: &App) -> Option<Value> {
 pub fn view(app: &App, j: &Job) -> Value {
     let g = |k: &str| app.db.setting(&format!("job.{}.{k}", j.id)).ok().flatten();
     let last = g("last").and_then(|v| v.parse::<i64>().ok());
-    let (schedule, next) = if j.choices.is_empty() {
+    let mut running = is_running(j.id);
+    let (schedule, next) = if j.id == crate::os_updates::ID {
+        let (schedule, next, works) = crate::os_updates::row(app);
+        running = works;
+        (schedule, next)
+    } else if j.choices.is_empty() {
         match j.id {
             "backup" => {
                 let s = crate::monitor::BackupSchedule::load(app);
@@ -617,7 +654,7 @@ pub fn view(app: &App, j: &Job) -> Value {
         "choices": j.choices, "schedule": schedule, "link": j.link,
         "last": last, "ok": g("ok").map(|v| v == "1"), "result": g("result"),
         "ms": g("ms").and_then(|v| v.parse::<u64>().ok()),
-        "next": next, "running": is_running(j.id), "can_run": can_run(j.id),
+        "next": next, "running": running, "can_run": can_run(j.id),
         "reboot": is_reboot(j.id),
         "set_perm": (!j.choices.is_empty()).then(|| set_perm(&format!("job.{}.every", j.id)).key()),
         "run_perm": j.run_perm.key(),
@@ -642,6 +679,7 @@ pub fn can_run(id: &str) -> bool {
             | "reboot_daily"
             | "reboot_weekly"
             | "update_check"
+            | crate::os_updates::ID
     )
 }
 
@@ -673,6 +711,11 @@ pub(crate) async fn restart_waits_for(app: &App) -> Option<String> {
     if let Some((kind, _)) = crate::monitor::backup_running() {
         return Some(format!("a {kind} backup is being made"));
     }
+    helper_works(app).await
+}
+
+/// The part of [`restart_waits_for`] that the root helper knows.
+pub(crate) async fn helper_works(app: &App) -> Option<String> {
     if !app.netd.enabled() {
         return None;
     }
@@ -699,7 +742,9 @@ where
 {
     let mut started = vec![];
     // The restart jobs last: they start only when nothing else did.
-    let order = JOBS.iter().filter(|j| !j.choices.is_empty() && !is_reboot(j.id)).chain(JOBS.iter().filter(|j| is_reboot(j.id)));
+    // The system updates have their own schedule (`os_updates`).
+    let own = |j: &&Job| !j.choices.is_empty() && !is_reboot(j.id) && j.id != crate::os_updates::ID;
+    let order = JOBS.iter().filter(own).chain(JOBS.iter().filter(|j| is_reboot(j.id)));
     for j in order {
         let last = app.db.setting(&format!("job.{}.last", j.id)).ok().flatten().and_then(|v| v.parse().ok()).unwrap_or(0);
         if is_reboot(j.id) {

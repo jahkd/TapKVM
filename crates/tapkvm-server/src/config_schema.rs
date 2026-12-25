@@ -250,6 +250,21 @@ pub const SCHEMA: &[Key] = &[
     sec("job.update_check.every", en(&["off", "daily", "weekly"]), "daily", "look for a newer signed release on GitHub"),
     sec("job.reboot_daily.every", en(&["off", "daily"]), "off", "restart the device every day, 03:00-05:00 local time"),
     sec("job.reboot_weekly.every", en(&["off", "weekly"]), "off", "restart the device every week, 03:00-05:00 local time"),
+    sec("job.system_updates.every", en(&["off", "monthly"]), "off", "install all updates of the operating system once a month"),
+    sec(
+        "sysupdates.day",
+        text("update_day"),
+        "first-sunday",
+        "day of the monthly system updates: first, second, third, fourth or last and a weekday (first-sunday), or 1 to 31",
+    ),
+    sec("sysupdates.from", text("clock_time"), "03:00", "system updates start after this local time (HH:MM)"),
+    sec("sysupdates.to", text("clock_time"), "05:00", "system updates and their restart start before this local time (HH:MM)"),
+    sec(
+        "sysupdates.restart",
+        en(&["ask", "needed", "never"]),
+        "ask",
+        "restart after system updates that need it: ask a person, by itself in the same time, or never",
+    ),
     sec("job.hardening.every", en(&["off", "daily", "weekly"]), "daily", "put back hardening fixes that changed back"),
     k("auto.black_picture", B, "1", "tell viewers when the source sends an all-black picture"),
     k("backup.schedule", en(&["off", "daily", "weekly"]), "off", "automatic backups"),
@@ -295,6 +310,7 @@ pub const INTERNAL: &[(&str, &str)] = &[
     ("job.health.data", "the last health check's result"),
     ("job.hardware.data", "the hardware parts seen at the last watch, to compare with"),
     ("job.packages.data", "the last package-update check"),
+    ("sysupdates.state", "the last run of the system updates and the restart that it needs"),
     ("shares.list", "network shares (change on System → Storage & backup → Network shares)"),
 ];
 
@@ -410,6 +426,14 @@ pub fn validate(key: &str, value: &str) -> Result<String, String> {
                     }
                     Ok(l.join(","))
                 }
+                "update_day" => match crate::os_updates::window::Day::parse(&v.to_lowercase()) {
+                    Some(d) => Ok(d.key()),
+                    None => Err(format!("{key}: first, second, third, fourth or last with a weekday (first-sunday), or 1 to 31")),
+                },
+                "clock_time" => match crate::os_updates::window::parse_time(v) {
+                    Some(t) => Ok(crate::os_updates::window::time_text(t)),
+                    None => Err(format!("{key}: a time from 00:00 to 23:59")),
+                },
                 "syslog_target" => crate::syslog::normalize_target(v).map(|_| v.to_string()),
                 "audit_target" => crate::audit_forward::parse_target(v).map(|_| v.to_string()),
                 "fingerprint" => crate::audit_forward::parse_fingerprint(v).map(|_| v.to_string()),

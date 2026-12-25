@@ -1,0 +1,16 @@
+# The wish for an update of the TapKVM client (D198). A client of any user opens and closes
+# the pipe. Nothing is read from it.
+#
+# Turn it off for the whole computer: sudo systemctl disable --now tapkvm-client-update.path
+[Unit]
+Description=Wish for an update of the TapKVM client
+Documentation=file:///usr/share/doc/tapkvm-client/CLIENT.md
+# Fedora Silverblue and others change packages in another way.
+ConditionPathExists=!/run/ostree-booted
+
+[Path]
+PathChanged=/run/tapkvm-client/ask
+
+[Install]
+WantedBy=multi-user.target
+Also=tapkvm-client-update.timer

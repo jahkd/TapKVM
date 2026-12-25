@@ -5,7 +5,12 @@ use super::*;
 /// Every job: schedule, last run, next run, history.
 pub(crate) async fn jobs_get(State(app): St, h: HeaderMap, m: Method) -> R {
     need(&app, &h, &m, Perm::SettingsView)?;
-    let list: Vec<Value> = crate::jobs::JOBS.iter().map(|j| crate::jobs::view(&app, j)).collect();
+    let mut list: Vec<Value> = crate::jobs::JOBS.iter().map(|j| crate::jobs::view(&app, j)).collect();
+    if app.netd.enabled()
+        && let Some(row) = list.iter_mut().find(|j| j["id"] == crate::os_updates::SECURITY_ID)
+    {
+        *row = crate::os_updates::security_row(&app, row.take()).await;
+    }
     Ok(Json(json!({ "jobs": list, "clock_trusted": app.clock.trusted(crate::db::unix_now()) })))
 }
 
