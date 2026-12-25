@@ -2,7 +2,7 @@
 
 **Read this first when you take over.** Keep it current. A person who changes the state, priorities or known issues updates this file in the same commit.
 
-*Last updated: 2026-12-25 (D1–D199, server release 1.4.0, client release 1.4.0: each program finds the releases of its own part (D179). The admin page (D180) and the Android app (D183) fit more screens, and the desktop client has a new look (D182). GitHub builds production only (D181). The admin page opens over the internet from the apps (D185), and Remote Desktop and VNC are gone (D186). 1.3.0 is the last joint release: after it, each part has its own version, changelog, tag and release (D190).)*
+*Last updated: 2026-12-26 (D1–D199, server release 1.4.0, client release 1.4.0: each program finds the releases of its own part (D179). The admin page (D180) and the Android app (D183) fit more screens, and the desktop client has a new look (D182). GitHub builds production only (D181). The admin page opens over the internet from the apps (D185), and Remote Desktop and VNC are gone (D186). Each part has its own version, changelog, tag and release (D190), and a joint release can have the files of both (D199).)*
 
 ## Now (state in one screen)
 
@@ -97,6 +97,10 @@ Before the reinstall, the 1.0.0 development build passed 21 feature checks on th
   - ARMv6 is gone (D194): no server and no client for the Pi Zero, Zero W and Pi 1. A 32-bit Pi 2, 3, 4 or Zero 2 W with an older `.deb` needs one install by hand.
   - `setup-pi.sh --serial-adapter` for a Raspberry Pi 3B+ with an Arduino Micro (D195). The next step is the real board: 1080p30 and 720p60, sound, and the adapter.
   - In the desktop client, errors and updates are dialogs. In the client and the Android app, the admin page is in the menu of the box.
+  - The tunnel program reaches Cloudflare only (D196).
+  - System updates in System → Jobs, with a restart that waits for people (D197). The next step is a real box: a restart after a new kernel, and the check after it.
+  - The clients install an update and start again by themselves, also in full screen (D198). The next step is a real Mac and a real Windows computer.
+  - The server installs its updates at night, on by default (D199).
 - **Two streams at the same time, full and light:** studied, not built. The protocol and the tunnel permit it. Nobody measured a Raspberry Pi 3B+ that decodes, scales and encodes a second picture. Measure that first. With 1080p30, the encoder has no room for a second stream. A Zero 2 W as the server stays at one stream.
 
 ## Priorities (in order)
