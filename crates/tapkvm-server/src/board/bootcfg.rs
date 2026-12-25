@@ -97,15 +97,15 @@ fn config_txt(b: &Install, o: &Options, text: &str) -> anyhow::Result<Outcome> {
     // What to add, after the installer's choices: for every model, and for this one only.
     let mut want = Vec::new();
     let mut want_usb = Vec::new();
-    // Lines of an earlier install to take out, for every model and for this one.
-    let mut drop_usb = Vec::new();
+    // Lines of an earlier install that the choice of a host port makes wrong.
+    let mut host_usb = Vec::new();
     for ov in &b.overlays {
         if ov.strip_prefix("tc358743,").is_some_and(|r| ["cam0", "cam1"].contains(&r)) {
             // Raspberry Pi 5: the connector the person chose (--pi5-port).
             want.push(format!("dtoverlay=tc358743,{}", o.csi_port));
         } else if ov.starts_with("dwc2") && !o.usb_gadget {
             notes.push("USB data port left as a normal host port (--no-usb-gadget)".to_string());
-            drop_usb.push(format!("dtoverlay={ov}"));
+            host_usb.push(format!("dtoverlay={ov}"));
         } else if ov.starts_with("dwc2") && !b.usb_section.is_empty() {
             want_usb.push(format!("dtoverlay={ov}"));
         } else {
@@ -147,16 +147,10 @@ fn config_txt(b: &Install, o: &Options, text: &str) -> anyhow::Result<Outcome> {
         }
         edited = true;
     }
-    for w in drop_usb {
-        let mut open = Vec::new();
-        let before = l.len();
-        l.retain(|x| {
-            filters(&mut open, x);
-            !(x.trim() == w && (open.is_empty() || open == [b.usb_section.as_str()]))
-        });
-        if l.len() < before {
-            changes.push(format!("removed {w}"));
-            edited = true;
+    // An update runs the installer too: a line that the owner added must not go away.
+    for w in host_usb {
+        if has(&l, &w, None) || has(&l, &w, Some(&b.usb_section)) {
+            notes.push(format!("{w} is still in this file and takes the USB data port. Delete it, if you did not add it yourself"));
         }
     }
     // A card from another board: the line can also be the owner's own, so it stays.

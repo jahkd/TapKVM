@@ -1323,7 +1323,13 @@ pub async fn power_set(
     }
     if first_pins {
         crate::power::pins_are_for_this_board(&app).map_err(ApiErr::unavailable)?;
-    } else if confirm && (changes.is_empty() || crate::power::Settings::load(&app).paused.is_some()) {
+    } else if !confirm {
+        // The page sends the whole form: only a value that is another one counts.
+        let of_pins = |k: &str| ["_line", "_chip", "_active_low", "_bias"].iter().any(|e| k.ends_with(e));
+        if before.iter().any(|(k, was)| of_pins(k) && app.db.setting(k).ok().flatten() != *was) {
+            crate::power::pins_changed_unconfirmed(&app).map_err(ApiErr::unavailable)?;
+        }
+    } else if changes.is_empty() || crate::power::Settings::load(&app).paused.is_some() {
         let what = crate::power::confirm_pins(&app).map_err(ApiErr::bad)?;
         audit(&app, &a.username, &ip_of(&addr), "power.pins_confirmed", &what, "ok");
     }

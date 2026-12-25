@@ -197,6 +197,11 @@ enum Conn {
 impl Conn {
     /// Did the receiver's system confirm every byte? Yes where the system cannot tell.
     fn confirmed(&self) -> bool {
+        self.unsent() == 0
+    }
+
+    /// The bytes that the receiver's system did not confirm yet.
+    fn unsent(&self) -> i32 {
         let s = match self {
             Conn::Tcp(s) => s,
             Conn::Tls(s) => s.get_ref().0,
@@ -207,12 +212,12 @@ impl Conn {
             let mut waiting: libc::c_int = 0;
             // SAFETY: the socket is open, and SIOCOUTQ (the same number as TIOCOUTQ) writes one int.
             let r = unsafe { libc::ioctl(s.as_raw_fd(), libc::TIOCOUTQ, &mut waiting) };
-            r != 0 || waiting == 0
+            if r == 0 { waiting } else { 0 }
         }
         #[cfg(not(target_os = "linux"))]
         {
             let _ = s;
-            true
+            0
         }
     }
 
@@ -240,9 +245,9 @@ impl Stream {
     /// Write one entry. `false`: the connection is lost.
     async fn send(&mut self, r: &Record, host: &str) -> bool {
         // Never more than a queue of them: a receiver that is far behind gets time.
-        let until = Instant::now() + Duration::from_secs(10);
+        let mut watch = Progress { left: i32::MAX, since: Instant::now() };
         while !self.conn.confirmed() && self.unconfirmed.len() >= QUEUE {
-            if Instant::now() >= until {
+            if watch.stalled(self.conn.unsent(), Instant::now()) {
                 return false;
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
@@ -267,6 +272,21 @@ impl Stream {
         SENT.fetch_sub(self.unconfirmed.len() as u64, Relaxed);
         self.unconfirmed.append(waiting);
         *waiting = self.unconfirmed;
+    }
+}
+
+/// Is a slow connection still moving? Dead is one that confirms nothing for 10 seconds.
+struct Progress {
+    left: i32,
+    since: Instant,
+}
+
+impl Progress {
+    fn stalled(&mut self, left: i32, now: Instant) -> bool {
+        if left < self.left {
+            *self = Progress { left, since: now };
+        }
+        now.duration_since(self.since) >= Duration::from_secs(10)
     }
 }
 
@@ -415,6 +435,23 @@ pub fn init() -> Option<mpsc::Receiver<Record>> {
     TX.set(tx).ok().map(|_| rx)
 }
 
+/// Wait before the next try. Another address of this device ends the wait (it is handled at the
+/// top of the loop), and so does another target.
+async fn rest(app: &App, moved: &mut tokio::sync::watch::Receiver<u64>, pause: &mut Duration, target: &str) {
+    let until = Instant::now() + *pause;
+    *pause = (*pause * 2).min(Duration::from_secs(60));
+    while let Some(left) = until.checked_duration_since(Instant::now()) {
+        tokio::select! {
+            _ = tokio::time::sleep(left.min(Duration::from_secs(1))) => {}
+            Ok(()) = moved.changed() => return moved.mark_changed(),
+        }
+        if app.db.setting("audit.forward.target").ok().flatten().unwrap_or_default() != target {
+            *pause = Duration::from_secs(1);
+            return;
+        }
+    }
+}
+
 /// Background task: send queued entries to the configured target.
 pub async fn run(app: Arc<App>, mut rx: mpsc::Receiver<Record>) {
     let mut stream: Option<Stream> = None;
@@ -512,8 +549,7 @@ pub async fn run(app: Arc<App>, mut rx: mpsc::Receiver<Record>) {
                         // Not retried: a webhook that keeps failing would hold the queue.
                         DROPPED.fetch_add(batch.len() as u64, Relaxed);
                         set_error(Some(e));
-                        tokio::time::sleep(pause).await;
-                        pause = (pause * 2).min(Duration::from_secs(60));
+                        rest(&app, &mut moved, &mut pause, &raw).await;
                     }
                 }
             }
@@ -530,12 +566,7 @@ pub async fn run(app: Arc<App>, mut rx: mpsc::Receiver<Record>) {
                             // counted as dropped only when the queue is full).
                             set_error(Some(e));
                             waiting.push_front(r);
-                            // An address change ends the pause; it is handled at the top.
-                            tokio::select! {
-                                _ = tokio::time::sleep(pause) => {}
-                                Ok(()) = moved.changed() => moved.mark_changed(),
-                            }
-                            pause = (pause * 2).min(Duration::from_secs(60));
+                            rest(&app, &mut moved, &mut pause, &raw).await;
                             continue;
                         }
                     }
@@ -553,15 +584,14 @@ pub async fn run(app: Arc<App>, mut rx: mpsc::Receiver<Record>) {
                 } else {
                     waiting.push_front(r);
                     if let Some(s) = stream.take() {
+                        if s.works {
+                            pause = Duration::from_secs(1);
+                        }
                         s.give_back(&mut waiting);
                     }
                     set_error(Some("the connection to the collector was lost. TapKVM connects again".into()));
                     // A collector that closes each connection must not cause a tight loop.
-                    tokio::select! {
-                        _ = tokio::time::sleep(pause) => {}
-                        Ok(()) = moved.changed() => moved.mark_changed(),
-                    }
-                    pause = (pause * 2).min(Duration::from_secs(60));
+                    rest(&app, &mut moved, &mut pause, &raw).await;
                 }
             }
         }
@@ -583,6 +613,19 @@ mod tests {
             result: result.into(),
             hash: "ab".repeat(32),
         }
+    }
+
+    /// A slow link that still moves is not dead, however long the queue takes.
+    #[test]
+    fn a_slow_connection_that_moves_is_kept() {
+        let t = Instant::now();
+        let at = |s| t + Duration::from_secs(s);
+        let mut w = Progress { left: i32::MAX, since: t };
+        for (s, left) in [(0, 900), (9, 800), (18, 700), (27, 600)] {
+            assert!(!w.stalled(left, at(s)), "{s} s");
+        }
+        assert!(!w.stalled(600, at(36)));
+        assert!(w.stalled(600, at(37)), "nothing for 10 s");
     }
 
     #[test]

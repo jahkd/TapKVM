@@ -792,7 +792,13 @@ async fn power_pins_wait_for_a_confirmation_on_another_board() {
     assert!(n.requests.lock().unwrap().iter().all(|r| !r["cmd"].as_str().unwrap().starts_with("gpio_")), "no pin is touched");
 
     // Saving something else confirms nothing.
-    assert_eq!(h.post("/api/power", json!({ "press_ms": 400, "button_line": 18 })).await.json["pins_paused"]["was"], "Raspberry Pi Zero W");
+    assert_eq!(
+        h.post("/api/power", json!({ "press_ms": 400, "button_line": 18 })).await.json["pins_paused"]["was"],
+        "Raspberry Pi Zero W (changed since)"
+    );
+    // These lines are for this board and nobody confirmed them: they wait in the first board too.
+    let r = h.post("/api/power", json!({ "press_ms": 410, "button_line": 18 })).await;
+    assert_eq!(r.json["pins_paused"]["was"], "Raspberry Pi Zero W (changed since)", "said one time");
     assert_eq!(h.post("/api/power", json!({ "confirm_pins": "yes" })).await.status, S::BAD_REQUEST);
     // Not for an operator, and not without the password check.
     super::perms::user_in(&app, &h, "op3", &[2]).await;
@@ -809,7 +815,7 @@ async fn power_pins_wait_for_a_confirmation_on_another_board() {
     assert_eq!(audited(&app, "power.pins_confirmed"), 1);
     let entry = app.db.audit_list(1, None, "").unwrap().remove(0);
     assert!(
-        entry.target.starts_with("Raspberry Pi Zero W -> ")
+        entry.target.starts_with("Raspberry Pi Zero W (changed since) -> ")
             && entry.target.ends_with("button=gpiochip0/18 reset=gpiochip0/27 led=gpiochip0/22"),
         "{}",
         entry.target
@@ -828,6 +834,11 @@ async fn power_pins_wait_for_a_confirmation_on_another_board() {
     let r = h.post("/api/power", json!({ "button_line": null, "reset_line": null, "led_line": null, "confirm_pins": true })).await;
     assert_eq!(r.status, S::OK, "no pin is left to confirm");
     assert_eq!(h.post("/api/power", json!({ "button_line": 17 })).await.status, S::OK);
+
+    // A save that changes no pin keeps the name of the board: back there, nothing to confirm.
+    app.db.set_setting("power.pins_board", "Raspberry Pi Zero W").unwrap();
+    let r = h.post("/api/power", json!({ "press_ms": 420, "button_line": 17, "wol_mac": "00:1a:2b:3c:4d:5e" })).await;
+    assert_eq!(r.json["pins_paused"]["was"], "Raspberry Pi Zero W");
 
     // Back in the first board without a confirmation in between: nothing to do.
     app.db.set_setting("power.pins_board", "Raspberry Pi Zero W").unwrap();

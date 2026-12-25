@@ -306,6 +306,50 @@ async fn entries_that_did_not_arrive_go_to_the_new_collector() {
     }
 }
 
+/// A collector that confirms each entry and then resets the connection works: the box does not
+/// wait longer and longer.
+#[tokio::test]
+async fn a_collector_that_confirms_and_resets_gets_no_growing_pause() {
+    use tokio::io::AsyncReadExt;
+    let (app, _rx) = test_app();
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    app.db.set_setting("audit.forward.target", &format!("tcp://127.0.0.1:{}", l.local_addr().unwrap().port())).unwrap();
+    let (tx, rx) = tokio::sync::mpsc::channel(af::QUEUE);
+    tokio::spawn(af::run(app.clone(), rx));
+    tx.send(rec(0, "first")).await.unwrap();
+    let start = tokio::time::Instant::now();
+    for i in 1..=4 {
+        let (mut s, _) = tokio::time::timeout(Duration::from_secs(10), l.accept()).await.expect("no connection").unwrap();
+        assert!(s.read(&mut [0u8; 4096]).await.unwrap() > 0);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        s.set_zero_linger().unwrap();
+        drop(s); // a reset, after the entry arrived
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        tx.send(rec(i, "next")).await.unwrap();
+    }
+    let took = start.elapsed();
+    assert!(took < Duration::from_millis(5500), "three pauses of 1 s, not 1, 2 and 4 s: {took:?}");
+}
+
+/// The address of the collector was wrong and the pause has grown. The corrected address is
+/// used at once.
+#[tokio::test]
+async fn a_corrected_collector_address_ends_the_wait() {
+    let (app, _rx) = test_app();
+    let gone = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = gone.local_addr().unwrap().port();
+    drop(gone);
+    app.db.set_setting("audit.forward.target", &format!("tcp://127.0.0.1:{port}")).unwrap();
+    let (tx, rx) = tokio::sync::mpsc::channel(af::QUEUE);
+    tokio::spawn(af::run(app.clone(), rx));
+    tx.send(rec(1, "waits")).await.unwrap();
+    // Tries at 0, 1, 3 and 7 s: the next one is at 15 s.
+    tokio::time::sleep(Duration::from_millis(7500)).await;
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    app.db.set_setting("audit.forward.target", &format!("tcp://127.0.0.1:{}", l.local_addr().unwrap().port())).unwrap();
+    tokio::time::timeout(Duration::from_secs(3), l.accept()).await.expect("still waiting").unwrap();
+}
+
 /// The collector is away and the pause between two tries has grown. An address change
 /// ends the pause.
 #[tokio::test]

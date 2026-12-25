@@ -131,6 +131,16 @@ pub fn pins_are_for_this_board(app: &App) -> anyhow::Result<()> {
     app.db.set_setting_quiet(KEY_PINS_BOARD, this_board())
 }
 
+/// The pins changed while they wait for a confirmation: now they are right for no board that
+/// has a name, so they wait in the first board too.
+pub fn pins_changed_unconfirmed(app: &App) -> anyhow::Result<()> {
+    const MARK: &str = " (changed since)";
+    match Settings::load(app).paused {
+        Some(was) if !was.ends_with(MARK) => app.db.set_setting_quiet(KEY_PINS_BOARD, &(was + MARK)),
+        _ => Ok(()),
+    }
+}
+
 /// Confirm the pins (D193). Returns the text for the audit entry; the caller has checked
 /// the permission.
 pub fn confirm_pins(app: &App) -> Result<String, String> {

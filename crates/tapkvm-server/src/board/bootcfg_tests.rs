@@ -181,19 +181,21 @@ fn a_line_under_another_models_filter_does_not_count_as_present() {
     assert!(read_by(&["pi3"], &o.text).contains(&"dtoverlay=tc358743".to_string()), "{}", o.text);
 }
 
-/// `--no-usb-gadget` on a card that had the overlay: it goes away, as the note says.
+/// `--no-usb-gadget` on a card that has the overlay. Each update runs the installer with this
+/// choice, and the owner can have added the line for a gadget of their own (Ethernet over
+/// USB). It stays, and the installer says what it does.
 #[test]
-fn leaving_the_usb_port_a_host_port_removes_the_overlay() {
+fn leaving_the_usb_port_a_host_port_keeps_the_owners_line() {
     let install = &crate::board::by_id("raspberrypi/zero-w").unwrap().install;
     let host = Options { csi_port: "cam1".into(), usb_gadget: false };
-    for had in [board("raspberrypi/zero-w", "").text, format!("[all]\n{DWC2}\nmine=1\n")] {
+    let full = "[all]\ndtoverlay=tc358743\ndtoverlay=tc358743-audio\ngpu_mem=128\n";
+    for had in [board("raspberrypi/zero-w", "").text, format!("{full}{DWC2}\nmine=1\n")] {
         let o = apply(install, &host, &had).unwrap();
-        assert!(!read_by(&["pi0"], &o.text).contains(&DWC2.to_string()), "{}", o.text);
-        assert!(o.changes.iter().any(|c| c.contains("removed")), "{:?}", o.changes);
-        assert!(apply(install, &host, &o.text).unwrap().changes.is_empty(), "one time");
+        assert_eq!((o.text, o.changes), (had, vec![]));
+        assert!(o.notes.iter().any(|n| n.contains(DWC2) && n.contains("Delete")), "{:?}", o.notes);
     }
-    let four = board("raspberrypi/pi-4", "").text;
-    assert!(read_by(&["pi4"], &apply(install, &host, &four).unwrap().text).contains(&DWC2.to_string()), "the line of another model stays");
+    let o = apply(install, &host, full).unwrap();
+    assert!(!o.notes.iter().any(|n| n.contains(DWC2)), "{:?}", o.notes);
 }
 
 /// A card from an older install, set up again in a board without this overlay. The owner can
