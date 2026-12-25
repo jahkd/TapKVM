@@ -52,8 +52,8 @@ pub fn release_download_name<'a>(url: &'a str, repo: &str, tag: &str) -> Option<
 }
 
 /// The server and the clients (desktop and Android) have their own releases
-/// (D179): tags `server-v1.4.0` and `client-v1.4.0`. A tag up to `v1.3.0` is a
-/// joint release of both.
+/// (D179): tags `server-v1.4.0` and `client-v1.4.0`. A tag `v1.4.0` is a joint
+/// release of both (D199).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Part {
     Server,
@@ -114,7 +114,7 @@ fn newer_than(n: Option<[u64; 3]>, running: &str) -> bool {
 ///
 /// The tags of the part come first: their list is short, also for a Pi Zero.
 /// A list of the releases has every file of each (77 kB a release). "Latest",
-/// which stays on the last joint release, is asked when the part has nothing
+/// which stays on the newest joint release, is asked when the part has nothing
 /// newer or cannot be read. A later joint release thus still reaches every
 /// program.
 pub async fn newest_release<F>(repo: &str, part: Part, running: &str, get: impl Fn(String) -> F) -> Result<serde_json::Value>

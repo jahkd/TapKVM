@@ -3120,3 +3120,32 @@ This changes one row of D159. Its rule was a list of private networks to refuse.
 What stays: if Cloudflare moves its tunnel servers to other networks, remote access stops until an update of TapKVM. The private network is not affected. The rule needs a kernel with cgroup BPF, as before.
 
 Tests: `the_tunnel_reaches_cloudflare_and_nothing_else`, `scripts/test-tunnel-unit.sh` (each address, the sockets, and the real cloudflared as far as the answer of Cloudflare, with http2 and quic) and the package tests.
+
+---
+
+## D199 — One joint release beside the two parts, and the server installs its updates at night
+
+**Decided (2026-12-26). Selected by: user** (one combined release and the separate ones; automatic updates on by default) **and agent** (how).
+
+This changes three rows. "Latest" no longer stays on `v1.3.0` for good (D179, D190). The automatic installation is no longer off by default (D133, D138).
+
+| Question | Options | Chosen | Why |
+|---|---|---|---|
+| The combined release | build it on GitHub; **put it together from the two parts** | `scripts/release.sh joint X.Y.Z` takes the two releases from GitHub, checks them and copies the files | The files are the ones that were tested. A second build takes hours and gives other files |
+| When there is one | for each release; **when both parts have the same version** | A release of one part alone stays possible | A joint version number must be true for both parts |
+| Its tag | the commit of the server; **the newer commit of the two** | `vX.Y.Z`, made by `scripts/release.sh tag joint` | Both parts are in the history of that commit. The tag starts no workflow |
+| Files with the same name | rename them; **write four of them new** | The notes, `RELEASE.json`, `SHA256SUMS` and its signature. `PLATFORMS.md` comes from the newer commit. Another difference stops the script | Programs look for these names |
+| `SHA256SUMS-desktop` | one list only; **keep it too** | It is copied with its signature, and `SHA256SUMS` lists all files | The Mac client and the Android app look only in that list |
+| "Latest" on GitHub | keep `v1.3.0`; **the newest public joint release** | `publish joint` moves it. `publish server` and `publish client` read it back and must find it in the same place | Programs from before 1.3.0 look only there, and they can now go to the new version in one step |
+| When the server installs by itself | when the check finds a release; **03:00 to 05:00 local time, while the box is free** | `auto_update.rs`: nobody controls, records, watches or has a terminal open, and no other job, backup or update runs | An installation restarts TapKVM. By day it would stop the picture |
+| A version found by day | look again at night only; **remember it** | The scheduler starts the job again in the night, at most each 15 minutes | The daily check can be at any hour |
+| *Run now* on the job | install at once; **the same rules** | It checks, and the version waits for the night | *Download and install* on the Update card is the button that installs at once |
+| A box that is busy each night | install after some days; **only a warning** | After two days, the log and the alerts say it | The picture is more important |
+| Installs from a `.deb` or `.rpm` | install too; **only say it** | Also when an administrator accepted that risk for the button | The package manager owns the files |
+| Boxes that never saved the choice | leave them off; **on** | An unset value is on. A stored 0 stays off | The rule must be the same for old and new boxes |
+
+**What this costs:** a Raspberry Pi Zero W with a version from before 1.3.0 finds a joint release that has no package for it (D194). It can no longer go to 1.3.0 by itself. Install 1.3.2 there by hand.
+
+**Limit:** the box looks who uses it directly before the download. A person who connects during the download sees one restart.
+
+Tests: `scripts/lib/test-release.sh` (h, i, l), `scripts/lib/test-ci.sh` (q, dd), `every_copy_finds_its_update_with_all_three_releases_present`, `tests/e2e/split-updates.sh`, `src/tests/auto_update.rs` and `automatic_updates_show_as_on_until_an_administrator_turns_them_off`.

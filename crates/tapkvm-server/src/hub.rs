@@ -303,6 +303,11 @@ impl Hub {
         self.viewers.lock().unwrap().len() as u32
     }
 
+    /// Does a person watch? The camera stream of Home Assistant runs all the time and does not count.
+    pub fn watched(&self) -> bool {
+        self.viewers.lock().unwrap().values().any(|v| v.platform != crate::ha::PLATFORM)
+    }
+
     pub fn register(&self, user: String, device_id: Option<i64>, device_name: String, platform: String, ip: String) -> ViewerHandle {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let bytes_sent = Arc::new(AtomicU64::new(0));

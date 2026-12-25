@@ -51,6 +51,8 @@ pub struct Facts {
     pub rtsp_public: bool,
     /// Unencrypted LAN video is on (D62).
     pub plain_lan: bool,
+    /// TapKVM installs its own updates (D199), and it has a repository to get them from.
+    pub self_update: Option<(bool, bool)>,
     pub backup_schedule: Option<String>,
     pub alert_channels: usize,
     pub journal_on_sd: bool,
@@ -793,6 +795,23 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
             v.push(if fixable { ch.fix("updates_on") } else { ch.link("system") });
         }
         None => v.push(c("updates", "Automatic security updates", "CC7.1, CC8.1", Unknown, "root helper not available", "")),
+    }
+    if let Some((auto, source)) = f.self_update {
+        v.push(
+            c(
+                "self_update",
+                "TapKVM installs its own updates",
+                "CC7.1, CC8.1",
+                if auto && source { Pass } else { Warn },
+                match (auto, source) {
+                    (_, false) => "no GitHub repository is set, so TapKVM does not look for updates",
+                    (true, _) => "on: signed releases install between 03:00 and 05:00, while nobody uses the box",
+                    (false, _) => "off: an administrator installs each release by hand",
+                },
+                "System → Maintenance → Update TapKVM. An install from a .deb or .rpm only says that a version is there: update it with the package manager.",
+            )
+            .link("system/update"),
+        );
     }
     let scheduled = f.backup_schedule.as_deref().is_some_and(|s| s != "off" && !s.is_empty());
     v.push(

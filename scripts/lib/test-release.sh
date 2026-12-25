@@ -14,7 +14,7 @@
 #     names each set's disk image as the release lists it, makes nothing else
 #     (no command-line tarball: the client is a window program, D144), and
 #     stops when a set has no image
-#  g) bump, h) verify and i) publish: see there
+#  g) bump, h) verify, i) publish and l) joint: see there
 #  f) scripts/lib/macos-dmg.sh: a macOS whose 'diskutil image create from'
 #     takes no --volumeName (macos-15-arm64, CI run 49968669595: exit 64 after
 #     the whole build) is found before the build, a macOS that takes it is
@@ -273,12 +273,32 @@ fi
 sed -i 's/^name = "tapkvm-android"$/name = "x"/' "$T/rc/Cargo.lock"
 out=$("$T/rc/scripts/lib/check-versions.sh" 2>&1) && fail "h) a missing crate passed"
 grep -q "Cargo.lock: tapkvm-android is missing" <<<"$out" || fail "h) the missing crate is not named: $out"
+# A joint release holds the files of both parts, and both have one version (D199).
+if command -v dpkg-deb >/dev/null; then
+  mkserver "$T/h-server" "$SV"
+  joint_of() { # joint_of DIR CLIENT-DIR: the server .deb with the client files of CLIENT-DIR
+    mkdir "$1"; cp "$T/h-server"/*.deb "$1/"; [ -z "${2:-}" ] || cp "$2"/*.tar.gz "$1/"
+    printf '{"part":"joint","version":"%s"}\n' "$SV" > "$1/RELEASE.json"
+  }
+  mkclient "$T/h-good" "$CV"; joint_of "$T/h-joint" "$T/h-good"
+  if [ "$SV" = "$CV" ]; then
+    out=$(check "$T/h-joint") || fail "h) a joint release failed: $out"
+    joint_of "$T/h-joint-old" "$T/h-bad"; out=$(check "$T/h-joint-old") && fail "h) a joint release with a client that says 0.0.1 passed"
+    grep -q "says 0.0.1" <<<"$out" || fail "h) the wrong client of a joint release is not named: $out"
+    joint_of "$T/h-joint-half"; out=$(check "$T/h-joint-half") && fail "h) a joint release with no client passed"
+    grep -q "no client file" <<<"$out" || fail "h) the missing client is not named: $out"
+  else
+    out=$(check "$T/h-joint") && fail "h) a joint release of two versions passed"
+    grep -q "one version" <<<"$out" || fail "h) $out"
+  fi
+fi
 printf '{"version":"1.3.0"}\n' > "$T/h-bad/RELEASE.json"; out=$(check "$T/h-bad") && fail "h) a release that names no part passed"
 grep -q "names no part" <<<"$out" || fail "h) $out"
 ok
 
-# i) `publish` never makes a split release GitHub's "Latest" (D179): the copies from
-#    before 1.3.0 look only there. If it is not v1.3.0 afterwards, it says so and fails.
+# i) `publish` never makes the release of a part GitHub's "Latest" (D179): the copies from
+#    before 1.3.0 look only there. If it is not the newest joint release afterwards, it says
+#    so and fails. No joint release in the list: v1.3.0.
 cd "$T/b"; mkdir -p packaging; echo 'PROJECT_REPO=example/tapkvm' > packaging/project.env
 cat > bin/gh <<'STUB'
 #!/bin/sh
@@ -295,6 +315,151 @@ out=$(GH_LATEST=client-v5.5.0 bump publish client) && fail "i) a split release a
 grep -q 'release edit v1.3.0' <<<"$out" || fail "i) the way back is not named: $out"
 : > "$GH_LOG"; out=$(GH_DRAFT=false GH_LATEST=v1.3.0 bump publish client) && fail "i) a release that is no draft was published again: $out"
 grep -q 'release edit' "$GH_LOG" && fail "i) it changed a published release"
+ok
+
+# l) The joint release (D199), with a stand-in for gh whose releases are folders. The parts are
+#    two drafts with files of their own; the stand-in for cargo signs with the content of a key file.
+#    Each case has a new GitHub, so nothing is removed here.
+mkdir -p "$T/l"
+cat > "$T/l/gh" <<'STUB'
+#!/usr/bin/env bash
+# A release is a folder $G/<tag>; $G/<tag>.is-draft says true or false, $G/latest holds "Latest".
+set -euo pipefail
+echo "$*" >> "$GH_LOG"
+if [ "$1" = api ]; then
+  case "$2" in
+    */releases/latest) cat "$G/latest" ;;
+    */releases\?*) for f in "$G"/*.is-draft; do [ "$(cat "$f")" = true ] || basename "$f" .is-draft; done ;;
+  esac
+  exit 0
+fi
+sub=$2; tag=$3; shift 3
+case "$sub" in
+  view) [ -d "$G/$tag" ] || { echo "release not found" >&2; exit 1; }; cat "$G/$tag.is-draft" ;;
+  download) while [ "$1" != -D ]; do shift; done; [ -d "$G/$tag" ] || exit 1; mkdir -p "$2"; cp "$G/$tag"/* "$2/" ;;
+  create)
+    mkdir "$G/$tag"; echo false > "$G/$tag.is-draft"
+    for a in "$@"; do case "$a" in --draft) echo true > "$G/$tag.is-draft" ;; dist/*) cp "$a" "$G/$tag/" ;; esac; done ;;
+  edit) for a in "$@"; do case "$a" in --draft=false) echo false > "$G/$tag.is-draft" ;; --latest) echo "$tag" > "$G/latest" ;; esac; done ;;
+esac
+STUB
+cat > "$T/l/cargo" <<'STUB'
+#!/usr/bin/env bash
+# xtask sign FILE [--key K] / verify-sig FILE. The one trusted key is in deploy/update-keys/k.pub.
+mac() { cat "$1" "$2" | sha256sum | cut -d' ' -f1; }
+case "$1 $2" in
+  "xtask sign") mac "${5:-$TAPKVM_RELEASE_KEY}" "$3" > "$3.sig" ;;
+  "xtask verify-sig") [ "$(mac deploy/update-keys/k.pub "$3")" = "$(cat "$3.sig")" ] ;;
+esac
+STUB
+chmod +x "$T/l/gh" "$T/l/cargo"
+parts "$T/l/r" && cd "$T/l/r"
+perl -pi -e 's/9\.8\.7|5\.4\.3/2.0.0/' crates/*/Cargo.toml android/Cargo.toml
+mkdir -p packaging deploy/update-keys
+cp "$REPO/scripts/release.sh" scripts/; cp "$REPO/scripts/lib/dist.sh" scripts/lib/; : > scripts/rust-env.sh
+# The real check-versions.sh is tested in h).
+# shellcheck disable=SC2016  # the $2 of the stand-in
+printf '#!/bin/sh\necho "versions checked: $2"\n' > scripts/lib/check-versions.sh; chmod +x scripts/lib/*.sh
+echo 'PROJECT_REPO=example/tapkvm' > packaging/project.env; echo the-key > deploy/update-keys/k.pub; cp deploy/update-keys/k.pub "$T/l/key"
+git init -q . && echo dist/ > .git/info/exclude && g add -A && g commit -qm "Release server 2.0.0" && g tag -a server-v2.0.0 -m s
+echo x > more.txt && g add -A && g commit -qm "Release client 2.0.0" && g tag -a client-v2.0.0 -m c
+git init -q --bare "$T/l/origin.git" && git remote add origin "$T/l/origin.git" && git push -q origin HEAD --tags
+export GH_LOG G
+rel() { GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid \
+  GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=tag.gpgsign GIT_CONFIG_VALUE_0=false \
+  PATH="$T/l:$PATH" TAPKVM_RELEASE_KEY="$T/l/key" bash scripts/release.sh "$@" 2>&1; }
+sign() { PATH="$T/l:$PATH" cargo xtask sign "$1" --key "$T/l/key"; }
+seal() { (cd "$1" && find . -maxdepth 1 -type f ! -name 'SHA256SUMS*' -printf '%f\n' | sort | xargs sha256sum -- > SHA256SUMS); sign "$1/SHA256SUMS"; }
+drafts() { # a new GitHub with both parts as its jobs leave them, and v1.3.0 as "Latest"
+  local p f d
+  G=$(mktemp -d "$T/l/github-XXXXXX")
+  mkdir "$G"/{v1.3.0,server-v2.0.0,client-v2.0.0}; echo v1.3.0 > "$G/latest"
+  echo false > "$G/v1.3.0.is-draft"; echo true > "$G/server-v2.0.0.is-draft"; echo true > "$G/client-v2.0.0.is-draft"
+  for p in server client; do
+    d="$G/$p-v2.0.0"
+    if [ "$p" = server ]; then set -- tapkvm-2.0.0-x86_64-unknown-linux-musl.tapkvmpkg tapkvm-server_2.0.0_amd64.deb
+    else set -- tapkvm-client_2.0.0_amd64.deb tapkvm-client-2.0.0-linux-x86_64.tar.gz tapkvm-client-2.0.0-windows-x64.zip; fi
+    for f in "$@" "tapkvm-$p-2.0.0-sbom.cdx.json"; do echo "$f" > "$d/$f"; done
+    echo platforms > "$d/PLATFORMS.md"
+    printf '# TapKVM %s 2.0.0\n\n### Fixed\n- a %s fault\n' "$p" "$p" > "$d/RELEASE-NOTES.md"
+    printf '{"release_format":1,"part":"%s","version":"2.0.0","tag":"%s-v2.0.0","commit":"%s","snapshot":false}\n' \
+      "$p" "$p" "$(git rev-parse --short=12 "$p-v2.0.0^{commit}")" > "$d/RELEASE.json"
+    seal "$d"
+  done
+  d="$G/client-v2.0.0"; echo dmg > "$d/TapKVM-2.0.0-macos-apple-silicon.dmg"; echo apk > "$d/tapkvm-android-2.0.0.apk"
+  (cd "$d" && sha256sum -- *.zip *.dmg *.apk > SHA256SUMS-desktop); sign "$d/SHA256SUMS-desktop"
+}
+aside() { local d; d=$(mktemp -d "$T/l/aside-XXXXXX"); mv "$@" "$d/"; }
+
+# What is not as the parts were built is refused, and nothing is left behind.
+refused() { # refused WHAT PATTERN
+  local out; : > "$GH_LOG"
+  out=$(rel joint 2.0.0) && fail "l) $1 was accepted"
+  grep -qE "$2" <<<"$out" || fail "l) $1 is not named: $out"
+  ! grep -q '^release create' "$GH_LOG" || fail "l) $1: a draft was made"
+  [ -z "$(ls -A dist/release 2>/dev/null)" ] || fail "l) $1 left $(ls -A dist/release)"
+}
+drafts; refused "a joint release with no tag of its own" "release.sh tag joint"
+out=$(rel tag joint) || fail "l) tag joint failed: $out"
+[ "$(git rev-parse 'v2.0.0^{commit}')" = "$(git rev-parse 'client-v2.0.0^{commit}')" ] || fail "l) v2.0.0 is not on the newer commit of the two parts"
+refused "a tag that is not at GitHub" "push"
+git push -q origin v2.0.0
+drafts; echo changed >> "$G/server-v2.0.0/tapkvm-server_2.0.0_amd64.deb"; refused "a changed file" "checksums do not match"
+drafts; echo bad > "$G/client-v2.0.0/SHA256SUMS.sig"; refused "a list with a wrong signature" "signature"
+drafts; echo apk2 > "$G/client-v2.0.0/tapkvm-android-2.0.0.apk"; refused "a changed APK" "checksums do not match"
+drafts; echo bad > "$G/client-v2.0.0/SHA256SUMS-desktop.sig"; refused "a second list with a wrong signature" "signature"
+drafts; aside "$G/client-v2.0.0"/SHA256SUMS-desktop*; refused "a client release without its second list" "SHA256SUMS-desktop"
+drafts; echo x > "$G/server-v2.0.0/extra.deb"; refused "a file that no list names" "extra.deb"
+drafts; sed -i 's/"commit":"[0-9a-f]*"/"commit":"0123456789ab"/' "$G/server-v2.0.0/RELEASE.json"; seal "$G/server-v2.0.0"; refused "a release of another commit" "0123456789ab"
+drafts; echo other > "$G/server-v2.0.0/tapkvm-client_2.0.0_amd64.deb"; seal "$G/server-v2.0.0"; refused "one name with two contents" "tapkvm-client_2.0.0_amd64.deb"
+drafts; aside "$G/client-v2.0.0"; refused "a part with no release" "client-v2.0.0"
+drafts; git push -q -f origin "server-v2.0.0^{commit}:refs/tags/client-v2.0.0"; refused "a tag that is on another commit at GitHub" "client-v2.0.0"
+git push -q -f origin client-v2.0.0
+perl -pi -e 's/2\.0\.0/2.0.1/' crates/tapkvm-server/Cargo.toml; refused "two versions" "the server .*2.0.1"
+out=$(rel tag joint) && fail "l) a joint tag for two versions"
+perl -pi -e 's/2\.0\.1/2.0.0/' crates/tapkvm-server/Cargo.toml
+out=$(rel joint 2.0.0-rc.1) && fail "l) a joint pre-release was made"
+
+# The parts can have another PLATFORMS.md: the newer commit has the right one.
+drafts; echo newer > "$G/client-v2.0.0/PLATFORMS.md"; seal "$G/client-v2.0.0"
+: > "$GH_LOG"; out=$(rel joint 2.0.0) || fail "l) joint failed: $out"
+j="$G/v2.0.0"; [ "$(cat "$j.is-draft")" = true ] || fail "l) the joint release is no draft"
+grep -E '^release create v2.0.0 ' "$GH_LOG" | grep -q -- '--verify-tag' || fail "l) made with: $(cat "$GH_LOG")"
+[ "$(cat "$j/PLATFORMS.md")" = newer ] || fail "l) PLATFORMS.md is not the one of the newer commit"
+# Exactly the files of both parts, byte for byte, with one list, one manifest and one set of notes.
+for p in server client; do
+  for f in "$G/$p-v2.0.0"/*; do
+    case "${f##*/}" in RELEASE.json | RELEASE-NOTES.md | PLATFORMS.md | SHA256SUMS | SHA256SUMS.sig) continue ;; esac
+    cmp -s "$f" "$j/${f##*/}" || fail "l) ${f##*/} is not in the joint release as it is in the $p release"
+  done
+done
+files() { find "$@" -maxdepth 1 -type f -printf '%f\n' | sort -u; }
+[ "$(files "$j")" = "$(files "$G/server-v2.0.0" "$G/client-v2.0.0")" ] || fail "l) the files: $(files "$j" | tr '\n' ' ')"
+(cd "$j" && sha256sum --quiet -c SHA256SUMS && sha256sum --quiet -c SHA256SUMS-desktop) || fail "l) the lists do not match"
+[ "$(wc -l < "$j/SHA256SUMS")" = "$(files "$j" | grep -vcE '^SHA256SUMS(\.sig)?$')" ] || fail "l) SHA256SUMS does not list every file: $(cat "$j/SHA256SUMS")"
+PATH="$T/l:$PATH" cargo xtask verify-sig "$j/SHA256SUMS" || fail "l) SHA256SUMS is not signed"
+[ "$(jq -r '[.part, .version, .tag, .parts.server.tag, .parts.client.tag] | join(" ")' "$j/RELEASE.json")" = "joint 2.0.0 v2.0.0 server-v2.0.0 client-v2.0.0" ] \
+  || fail "l) RELEASE.json: $(cat "$j/RELEASE.json")"
+[ "$(jq -r '.artifacts[] | select(.file | test("apk$|tapkvmpkg$")) | .kind' "$j/RELEASE.json" | sort | tr '\n' ' ')" = "client update " ] || fail "l) the kinds in RELEASE.json: $(cat "$j/RELEASE.json")"
+for x in "a server fault" "a client fault"; do grep -q "$x" "$j/RELEASE-NOTES.md" || fail "l) the notes do not have '$x'"; done
+[ "$(cat "$G/latest")" = v1.3.0 ] || fail "l) a draft moved \"Latest\""
+grep -q "versions checked: dist/release/2.0.0" <<<"$out" || fail "l) the versions of the joint folder were not checked: $out"
+out=$(rel joint 2.0.0) && fail "l) a second joint release of a version was made"
+# "Latest" moves with `publish joint` only, after both parts.
+out=$(rel publish joint) && fail "l) published before its parts"
+grep -q "server-v2.0.0" <<<"$out" || fail "l) the part that is still a draft is not named: $out"
+for p in server client; do
+  out=$(rel publish "$p") || fail "l) publish $p: $out"
+  [ "$(cat "$G/latest")" = v1.3.0 ] || fail "l) the $p release moved \"Latest\""
+done
+out=$(rel publish joint) || fail "l) publish joint: $out"
+[ "$(cat "$G/latest") $(cat "$j.is-draft")" = "v2.0.0 false" ] || fail "l) v2.0.0 is not public or not \"Latest\""
+# From now on a part must leave "Latest" at v2.0.0.
+echo true > "$G/client-v2.0.0.is-draft"; out=$(rel publish client) || fail "l) a part after the joint release: $out"
+grep -q 'still v2.0.0' <<<"$out" || fail "l) $out"
+echo v1.3.0 > "$G/latest"; echo true > "$G/client-v2.0.0.is-draft"
+out=$(rel publish client) && fail "l) \"Latest\" on an older joint release passed"
+grep -q 'release edit v2.0.0' <<<"$out" || fail "l) the way back is not v2.0.0: $out"
 ok
 
 # --help shows the header only.

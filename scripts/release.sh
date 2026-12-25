@@ -14,7 +14,13 @@
 #                                          #   (TARGET: only these CPU types; server only)
 #   scripts/release.sh verify DIR          # checksums, signature and versions of a release folder
 #   scripts/release.sh publish server|client
-#                                          # make the draft at GitHub public. "Latest" stays v1.3.0
+#                                          # make the draft at GitHub public. "Latest" stays on
+#                                          #   the newest joint release
+#   scripts/release.sh tag joint           # both parts have version X.Y.Z: tag vX.Y.Z on the
+#                                          #   newer commit of their two tags (D199)
+#   scripts/release.sh joint X.Y.Z         # get the releases of both parts from GitHub, check them,
+#                                          #   and make the draft vX.Y.Z with exactly their files
+#   scripts/release.sh publish joint       # make that draft public, as "Latest"
 #
 # Versioning rules (docs/RELEASING.md):
 #   - SemVer. Each part's version is set in its Cargo.toml (scripts/lib/version.sh);
@@ -34,21 +40,21 @@
 #   and the same for older systems (D153, glibc 2.17): tapkvm-client-compat_<v>_<arch>.deb,
 #   tapkvm-client-compat-<v>-<rel>.<arch>.rpm, tapkvm-client-<v>-linux-<arch>-compat.tar.gz,
 #   tapkvm-client-<v>-windows-<arch>.zip, TapKVM-<v>-macos-<set>.dmg (CI adds the Android app)
-# and each once: tapkvm-<part>-<v>-sbom.cdx.json, PLATFORMS.md, RELEASE-NOTES.md (from
+# A joint release holds the files of both.
+# Each once: tapkvm-<part>-<v>-sbom.cdx.json, PLATFORMS.md, RELEASE-NOTES.md (from
 # CHANGELOG-<part>.md), RELEASE.json, SHA256SUMS and SHA256SUMS.sig (signed with the release key).
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"; cd "$ROOT"
 RELEASE_FORMAT=1
 die() { printf '\033[31merror:\033[0m %s\n' "$*" >&2; exit 1; }
 say() { printf '\033[1;36m==> %s\033[0m\n' "$*"; }
-usage() { sed -n '2,38p' "$0"; exit "${1:-0}"; }
+usage() { sed -n '2,45p' "$0"; exit "${1:-0}"; }
 SEMVER='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'
 LINUX_TARGETS=(armv7-unknown-linux-musleabihf aarch64-unknown-linux-musl riscv64gc-unknown-linux-musl x86_64-unknown-linux-musl)
 
-# Copies from before 1.3.0 look only at GitHub's "Latest", so it stays the last joint release (D179).
-LATEST=v1.3.0
 PART=""
 part() { case "${1:-}" in server|client) PART=$1 ;; *) die "say which part: server or client (see --help)" ;; esac; }
+no_tag() { ! git rev-parse -q --verify "refs/tags/$1" >/dev/null || die "tag $1 exists already"; }
 version() { scripts/lib/version.sh "$PART"; }
 title() { if [ "$PART" = server ]; then echo "TapKVM server"; else echo "TapKVM clients"; fi; }
 # Is $1 newer than $2 (SemVer, a pre-release sorts before its release)?
@@ -126,7 +132,7 @@ cmd_bump() {
   [[ "$new" =~ $SEMVER ]] || die "give a SemVer version: scripts/release.sh bump $PART 1.2.3 (or 1.2.3-rc.1)"
   newer "$new" "$cur" || die "$new is not newer than $cur"
   [ -z "$(git status --porcelain)" ] || die "commit or stash your changes first"
-  ! git rev-parse -q --verify "refs/tags/$PART-v$new" >/dev/null || die "tag $PART-v$new exists already"
+  no_tag "$PART-v$new"
   grep -q '^## \[Unreleased\]' "$log" || die "$log has no [Unreleased] section"
   notes_of Unreleased | grep -q '[^[:space:]]' || die "$log [Unreleased] is empty: write what changed first"
   # shellcheck disable=SC1091
@@ -172,13 +178,20 @@ cmd_bump() {
   echo "committed and tagged $PART-v$new (nothing pushed). Next: push main, wait for code scanning, then push the tag; GitHub builds the draft release (docs/RELEASING.md, D160)"
 }
 
-# Tag the release commit made by `bump --no-tag`.
+# Tag the release commit made by `bump --no-tag`, or a joint release.
 cmd_tag() {
+  if [ "${1:-}" = joint ]; then
+    local jv at; jv=$(joint_version); at=$(joint_commit "$jv")
+    no_tag "v$jv"
+    git tag -a "v$jv" -m "TapKVM $jv" "$at"
+    echo "tagged v$jv (nothing pushed). Next: git push origin v$jv (it starts no build), then scripts/release.sh joint $jv"
+    return
+  fi
   part "${1:-}"
   local v; v=$(version)
   [ -z "$(git status --porcelain)" ] || die "commit or stash your changes first"
   [ "$(git log -1 --format=%s)" = "Release $PART $v" ] || die "HEAD is not the \"Release $PART $v\" commit"
-  ! git rev-parse -q --verify "refs/tags/$PART-v$v" >/dev/null || die "tag $PART-v$v exists already"
+  no_tag "$PART-v$v"
   git tag -a "$PART-v$v" -m "$(title) $v"
   echo "tagged $PART-v$v (nothing pushed). Next: push the tag; GitHub builds the draft release (docs/RELEASING.md, D160)"
 }
@@ -258,6 +271,40 @@ client_files() {
   scripts/package.sh rpm --part client --out "$OUT"
 }
 
+# seal DIR VERSION: RELEASE.json from the fields on stdin and every file in DIR, then the
+# signed SHA256SUMS.
+seal() {
+  local keyarg=(); [ -z "${TAPKVM_RELEASE_KEY:-}" ] || keyarg=(--key "$TAPKVM_RELEASE_KEY")
+  (
+    v=$2; cd "$1"
+    for f in *; do
+      case "$f" in SHA256SUMS*|RELEASE.json) continue ;; esac
+      [ -f "$f" ] || continue
+      local kind=other target=""
+      case "$f" in
+        *.tapkvmpkg) kind=update; target=${f#tapkvm-"$v"-}; target=${target%.tapkvmpkg} ;;
+        *.deb) kind=deb ;; *.rpm) kind=rpm ;;
+        tapkvm-client-*-windows-x64.zip) kind=client; target=windows ;;
+        tapkvm-client-*-windows-arm64.zip) kind=client; target=windows-arm64 ;;
+        PLATFORMS.md) kind=guide ;;
+        TapKVM-*-macos-*.dmg) kind=client; target=${f#TapKVM-"$v"-}; target=${target%.dmg} ;;
+        tapkvm-android-*.apk) kind=client; target=android ;;
+        tapkvm-client-*.tar.gz) kind=client; target=${f#tapkvm-client-"$v"-}; target=${target%.tar.gz} ;;
+        *sbom*) kind=sbom ;; RELEASE-NOTES.md) kind=notes ;;
+      esac
+      jq -n --arg file "$f" --arg kind "$kind" --arg target "$target" \
+        --arg sha256 "$(sha256 "$f" | cut -d' ' -f1)" --argjson size "$(wc -c < "$f" | tr -d ' ')" \
+        '{file:$file, kind:$kind, target:$target, size:$size, sha256:$sha256}'
+    done | jq -s . > .artifacts
+    # The fields come from stdin.
+    jq --argjson fmt "$RELEASE_FORMAT" --argjson created "$SOURCE_DATE_EPOCH" --slurpfile a .artifacts \
+      '{release_format:$fmt} + . + {created:$created, artifacts:$a[0]}' > RELEASE.json
+    rm -f .artifacts
+    sha256 -- * | grep -vE ' SHA256SUMS(\.sig)?$' > SHA256SUMS
+  )
+  cargo xtask sign "$1/SHA256SUMS" ${keyarg[@]+"${keyarg[@]}"}
+}
+
 cmd_build() {
   part "${1:-}"; shift
   local snapshot=0 skip_build=0 targets=()
@@ -333,60 +380,152 @@ cmd_build() {
     if [ "$snapshot" = 1 ]; then echo "Snapshot of commit $commit, not a release."; echo; notes_of Unreleased
     else notes_of "$v"; fi
   } > "$OUT/RELEASE-NOTES.md"
-  (
-    cd "$OUT"
-    for f in *; do
-      [ -f "$f" ] || continue
-      local kind=other target=""
-      case "$f" in
-        *.tapkvmpkg) kind=update; target=${f#tapkvm-"$v"-}; target=${target%.tapkvmpkg} ;;
-        *.deb) kind=deb ;; *.rpm) kind=rpm ;;
-        tapkvm-client-*-windows-x64.zip) kind=client; target=windows ;;
-        tapkvm-client-*-windows-arm64.zip) kind=client; target=windows-arm64 ;;
-        PLATFORMS.md) kind=guide ;;
-        TapKVM-*-macos-*.dmg) kind=client; target=${f#TapKVM-"$v"-}; target=${target%.dmg} ;;
-        tapkvm-client-*.tar.gz) kind=client; target=${f#tapkvm-client-"$v"-}; target=${target%.tar.gz} ;;
-        *sbom*) kind=sbom ;; RELEASE-NOTES.md) kind=notes ;;
-      esac
-      jq -n --arg file "$f" --arg kind "$kind" --arg target "$target" \
-        --arg sha256 "$(sha256 "$f" | cut -d' ' -f1)" --argjson size "$(wc -c < "$f" | tr -d ' ')" \
-        '{file:$file, kind:$kind, target:$target, size:$size, sha256:$sha256}'
-    done | jq -s --argjson fmt "$RELEASE_FORMAT" --arg part "$PART" --arg version "$v" --arg label "$label" --arg commit "$commit" \
-      --argjson snapshot "$snapshot" --argjson created "$SOURCE_DATE_EPOCH" \
-      '{release_format:$fmt, part:$part, version:$version, name:$label, tag:(if $snapshot == 1 then null else $part + "-v" + $version end),
-        commit:$commit, snapshot:($snapshot == 1), created:$created, artifacts:.}' > RELEASE.json
-    sha256 -- * | grep -v ' SHA256SUMS' > SHA256SUMS
-  )
-  cargo xtask sign "$OUT/SHA256SUMS" ${keyarg[@]+"${keyarg[@]}"}
+  jq -n --arg part "$PART" --arg version "$v" --arg label "$label" --arg commit "$commit" --argjson snapshot "$snapshot" \
+    '{part:$part, version:$version, name:$label, tag:(if $snapshot == 1 then null else $part + "-v" + $version end), commit:$commit, snapshot:($snapshot == 1)}' \
+    | seal "$OUT" "$v"
   cmd_verify "$OUT"
   echo "release $label: $OUT/ ($(find "$OUT" -mindepth 1 -maxdepth 1 | wc -l) files)"
 }
 
 cmd_verify() {
   local d="${1:-}"; [ -d "$d" ] || die "usage: scripts/release.sh verify DIR"
-  (cd "$d" && if command -v sha256sum >/dev/null; then sha256sum --quiet -c SHA256SUMS; else shasum -a 256 --quiet -c SHA256SUMS; fi) || die "checksums do not match"
   # shellcheck disable=SC1091
   source scripts/rust-env.sh >/dev/null
-  cargo xtask verify-sig "$d/SHA256SUMS" || die "SHA256SUMS signature is not valid"
+  # A release with files that GitHub built on Windows, macOS or for Android has a second list.
+  local list f lists=(SHA256SUMS); [ ! -e "$d/SHA256SUMS-desktop" ] || lists+=(SHA256SUMS-desktop)
+  for list in "${lists[@]}"; do
+    (cd "$d" && sha256 --quiet -c "$list") || die "$d/$list: checksums do not match"
+    cargo xtask verify-sig "$d/$list" || die "$list signature is not valid"
+  done
+  for f in "$d"/*; do
+    f=${f##*/}; case "$f" in SHA256SUMS|SHA256SUMS.sig|SHA256SUMS-desktop|SHA256SUMS-desktop.sig) continue ;; esac
+    (cd "$d" && awk '{ sub(/^[^ ]+ [ *]/, ""); print }' "${lists[@]}") | grep -qxF "$f" || die "$d/$f is in no signed list"
+  done
   jq -e --argjson fmt "$RELEASE_FORMAT" '.release_format == $fmt' "$d/RELEASE.json" >/dev/null \
     || die "$d/RELEASE.json: release format $(jq -r .release_format "$d/RELEASE.json") is not $RELEASE_FORMAT"
   echo "$d: checksums and signature OK"
   scripts/lib/check-versions.sh --release "$d"
 }
 
-# Make the part's draft public (D160). GitHub marks a new release "Latest" by
-# itself, so --latest=false, and the result is read back.
-cmd_publish() {
-  part "${1:-}"
-  local v tag repo now; v=$(version); tag="$PART-v$v"
+repo() {
   # shellcheck source=packaging/project.env
   source packaging/project.env
-  repo="${TAPKVM_REPO:-$PROJECT_REPO}"; [ -n "$repo" ] || die "no repository: PROJECT_REPO in packaging/project.env"
-  [ "$(gh release view "$tag" -R "$repo" --json isDraft --jq .isDraft)" = true ] || die "$tag is not a draft at $repo"
-  gh release edit "$tag" -R "$repo" --draft=false --latest=false --verify-tag
-  now=$(gh api "repos/$repo/releases/latest" --jq .tag_name)
-  [ "$now" = "$LATEST" ] || die "GitHub's \"Latest\" is $now now, and it must stay $LATEST: copies from before 1.3.0 look only there. Put it back: gh release edit $LATEST -R $repo --latest"
-  echo "published $tag; \"Latest\" is still $LATEST"
+  local r="${TAPKVM_REPO:-$PROJECT_REPO}"
+  [ -n "$r" ] || die "no repository: PROJECT_REPO in packaging/project.env"
+  echo "$r"
+}
+is_draft() { gh release view "$1" -R "$2" --json isDraft --jq .isDraft; }
+# The newest joint release at GitHub that is public. Copies from before 1.3.0 look only at
+# "Latest", so "Latest" is always this one (D179, D199). The first of them is v1.3.0.
+newest_joint() {
+  { echo v1.3.0; gh api "repos/$1/releases?per_page=100" --paginate --jq '.[] | select(.draft or .prerelease | not) | .tag_name'; } \
+    | grep -xE 'v[0-9]+\.[0-9]+\.[0-9]+' | sort -V | tail -1
+}
+
+# The one version of a joint release (D199). A pre-release is refused: no program takes one.
+joint_version() {
+  local s c; s=$(scripts/lib/version.sh server); c=$(scripts/lib/version.sh client)
+  [ "$s" = "$c" ] || die "a joint release needs one version: the server is $s, the clients are $c"
+  case "$s" in *-*) die "$s is a pre-release: no program takes one, so it gets no joint release" ;; esac
+  echo "$s"
+}
+# The commit of a joint release: the newer one of the two parts.
+joint_commit() {
+  local s c
+  s=$(git rev-parse -q --verify "refs/tags/server-v$1^{commit}") || die "no tag server-v$1"
+  c=$(git rev-parse -q --verify "refs/tags/client-v$1^{commit}") || die "no tag client-v$1"
+  if git merge-base --is-ancestor "$s" "$c"; then echo "$c"
+  elif git merge-base --is-ancestor "$c" "$s"; then echo "$s"
+  else die "server-v$1 and client-v$1 are on two branches: a joint release needs one line of commits"; fi
+}
+
+# The joint release from the releases of both parts, which can be drafts (D199). Nothing is
+# built: the files are those that GitHub built and that were tested.
+cmd_joint() {
+  local v at t p f name R remote OUT W
+  [[ "${1:-}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "give the version of both parts: scripts/release.sh joint 1.4.0"
+  v=$(joint_version)
+  [ "$v" = "$1" ] || die "both parts are $v here, not $1"
+  OUT="dist/release/$v"; [ ! -e "$OUT" ] || die "$OUT exists already; remove it to make it again"
+  at=$(joint_commit "$v")
+  [ "$(git rev-parse -q --verify "refs/tags/v$v^{commit}")" = "$at" ] || die "there is no tag v$v on $at: scripts/release.sh tag joint, then push it"
+  R=$(repo); remote=$(git remote | head -1)
+  for t in "server-v$v" "client-v$v" "v$v"; do
+    # The commit of an annotated tag is on the second line, "<tag>^{}".
+    [ "$(git ls-remote "$remote" "refs/tags/$t" "refs/tags/$t^{}" | tail -1 | cut -f1)" = "$(git rev-parse "$t^{commit}")" ] \
+      || die "the tag $t at $remote is missing or on another commit (git push $remote $t)"
+  done
+  if is_draft "v$v" "$R" >/dev/null 2>&1; then die "the release v$v is at GitHub already"; fi
+  # Never make a key here: devices would not trust it.
+  [ -f "$(release_key)" ] || die "no release signing key at $(release_key)"
+  # shellcheck disable=SC1091
+  source scripts/rust-env.sh >/dev/null
+  ensure_key
+
+  W=$(mktemp -d); JOINT_TMP=$W; trap 'rm -rf "${JOINT_TMP:?}"' EXIT
+  mkdir "$W/joint"
+  for p in server client; do
+    t="$p-v$v"
+    say "$t: download and check"
+    gh release download "$t" -R "$R" -D "$W/$p" || die "no release $t at GitHub"
+    # Macs and Android look in the second list only.
+    [ "$p" = server ] || [ -f "$W/$p/SHA256SUMS-desktop" ] || die "$t has no SHA256SUMS-desktop"
+    cmd_verify "$W/$p"
+    jq -e --arg p "$p" --arg v "$v" --arg t "$t" '.part == $p and .version == $v and .tag == $t and .snapshot == false' "$W/$p/RELEASE.json" >/dev/null \
+      || die "$t: RELEASE.json is of another release"
+    f=$(jq -r .commit "$W/$p/RELEASE.json")
+    [ "$(git rev-parse -q --verify "$f^{commit}")" = "$(git rev-parse "$t^{commit}")" ] || die "$t was built from $f, not from its tag"
+    for f in "$W/$p"/*; do
+      name=${f##*/}
+      case "$name" in
+        RELEASE.json|RELEASE-NOTES.md|SHA256SUMS|SHA256SUMS.sig) continue ;;
+        # A guide, and the newer commit has the right one.
+        PLATFORMS.md) [ "$(git rev-parse "$t^{commit}")" = "$at" ] || continue ;;
+        *) [ ! -e "$W/joint/$name" ] || cmp -s "$f" "$W/joint/$name" || die "$name is not the same file in both parts" ;;
+      esac
+      cp "$f" "$W/joint/$name"
+    done
+  done
+
+  say "notes, manifest and signature"
+  { echo "# TapKVM $v"; echo; echo "The server and the clients in one release. The files are the same as in \`server-v$v\` and \`client-v$v\`."
+    for p in server client; do
+      if [ "$p" = server ]; then printf '\n## Server\n'; else printf '\n## Clients\n'; fi
+      sed 1d "$W/$p/RELEASE-NOTES.md"
+    done
+  } > "$W/joint/RELEASE-NOTES.md"
+  SOURCE_DATE_EPOCH=$(git log -1 --format=%ct "$at")
+  jq -n --arg v "$v" --arg at "${at:0:12}" --slurpfile s "$W/server/RELEASE.json" --slurpfile c "$W/client/RELEASE.json" \
+    '{part:"joint", version:$v, name:$v, tag:("v" + $v), commit:$at, snapshot:false,
+      parts:{server:($s[0] | {tag, commit}), client:($c[0] | {tag, commit})}}' | seal "$W/joint" "$v"
+  mkdir -p dist/release; mv "$W/joint" "$OUT"
+  cmd_verify "$OUT"
+  say "draft v$v"
+  gh release create "v$v" -R "$R" --draft --latest=false --verify-tag --title "v$v" --notes-file "$OUT/RELEASE-NOTES.md" "$OUT"/*
+  echo "draft v$v from $OUT/. Next: download it, scripts/release.sh verify FOLDER, publish both parts, then scripts/release.sh publish joint"
+}
+
+# Make a draft public (D160). GitHub marks a new release "Latest" by itself, so the command
+# says what must be "Latest", and the result is read back.
+cmd_publish() {
+  local v tag R p now want
+  if [ "${1:-}" = joint ]; then v=$(joint_version); tag="v$v"; else part "${1:-}"; v=$(version); tag="$PART-v$v"; fi
+  R=$(repo)
+  [ "$(is_draft "$tag" "$R")" = true ] || die "$tag is not a draft at $R"
+  want=$(newest_joint "$R")
+  if [ "${1:-}" = joint ]; then
+    for p in server client; do
+      [ "$(is_draft "$p-v$v" "$R")" = false ] || die "publish $p-v$v first: $tag has its files"
+    done
+    newer "$v" "${want#v}" || die "$want is public already, and $v is older"
+    want=$tag
+    gh release edit "$tag" -R "$R" --draft=false --latest --verify-tag
+  else
+    gh release edit "$tag" -R "$R" --draft=false --latest=false --verify-tag
+  fi
+  now=$(gh api "repos/$R/releases/latest" --jq .tag_name)
+  [ "$now" = "$want" ] || die "GitHub's \"Latest\" is $now now, and it must be $want: copies from before 1.3.0 look only there. Put it right: gh release edit $want -R $R --latest"
+  if [ "$tag" = "$want" ]; then echo "published $tag, and it is \"Latest\" now"; else echo "published $tag; \"Latest\" is still $want"; fi
 }
 
 case "${1:-}" in
@@ -394,6 +533,7 @@ case "${1:-}" in
   bump) shift; cmd_bump "$@" ;;
   tag) shift; cmd_tag "$@" ;;
   publish) shift; cmd_publish "$@" ;;
+  joint) shift; cmd_joint "$@" ;;
   build) shift; cmd_build "$@" ;;
   verify) shift; cmd_verify "$@" ;;
   -h|--help|"") usage ;;

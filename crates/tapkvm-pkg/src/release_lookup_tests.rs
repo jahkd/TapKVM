@@ -149,6 +149,41 @@ fn a_newer_joint_release_wins() {
     assert_eq!(h("client-v9.0.0").newest(Part::Server, "1.4.0").unwrap(), "server-v1.4.0");
 }
 
+/// D199: `server-v1.4.0`, `client-v1.4.0` and the joint `v1.4.0`, which is "Latest", are all there.
+#[test]
+fn every_copy_finds_its_update_with_all_three_releases_present() {
+    let hub = || {
+        Hub::default()
+            .tags(Part::Server, &["server-v1.3.2", "server-v1.4.0"])
+            .tags(Part::Client, &["client-v1.3.2", "client-v1.4.0"])
+            .release("server-v1.3.2")
+            .release("client-v1.3.2")
+            .release("server-v1.4.0")
+            .release("client-v1.4.0")
+            .latest("v1.4.0")
+    };
+    // 1.3.0 and later look for their part first.
+    for running in ["1.3.0", "1.3.1", "1.3.2"] {
+        assert_eq!(hub().newest(Part::Server, running).unwrap(), "server-v1.4.0", "{running}");
+        assert_eq!(hub().newest(Part::Client, running).unwrap(), "client-v1.4.0", "{running}");
+    }
+    // The same version from the joint release is not a second update.
+    assert_eq!(hub().newest(Part::Server, "1.4.0").unwrap(), "server-v1.4.0");
+    // The joint release is public before its parts, or the lookup by part fails.
+    let mut early = hub();
+    early.answers.remove(&format!("{API}/releases/tags/server-v1.4.0"));
+    assert_eq!(early.newest(Part::Server, "1.3.2").unwrap(), "v1.4.0");
+    assert_eq!(hub().fails("git/matching-refs/tags/client-v").newest(Part::Client, "1.3.2").unwrap(), "v1.4.0");
+    // A later release of one part wins over the joint one, which stays "Latest".
+    let later = hub().tags(Part::Server, &["server-v1.4.0", "server-v1.4.1"]).release("server-v1.4.1");
+    assert_eq!(later.newest(Part::Server, "1.4.0").unwrap(), "server-v1.4.1");
+    assert_eq!(later.newest(Part::Client, "1.4.0").unwrap(), "client-v1.4.0");
+    // Copies from before 1.3.0 read only "Latest". Its tag gives a version for both parts.
+    for part in [Part::Server, Part::Client] {
+        assert_eq!(tag_version("v1.4.0", part), Some("1.4.0"));
+    }
+}
+
 #[test]
 fn latest_is_not_asked_when_the_part_has_a_newer_release() {
     let h = Hub::default().tags(Part::Client, &["client-v1.4.0"]).release("client-v1.4.0").latest("v1.3.0");

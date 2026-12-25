@@ -130,6 +130,8 @@ The server and the clients have separate releases (D190). `scripts/release.sh bu
 
 A server release holds signed update packages and the .deb and .rpm of the server. A client release holds the client for each platform. Both have notes, a manifest and signed checksums. Versioning rules, the signing key and the checks: [RELEASING.md](RELEASING.md).
 
+If both parts have the same version, `scripts/release.sh joint X.Y.Z` also makes one release with the files of both. It builds nothing (D199).
+
 ## Packages (.deb, .rpm, macOS app, Windows zip)
 
 `scripts/package.sh` turns the binaries from `scripts/build-all.sh` into installable packages in `dist/prod/packages/` (`dist/dev/packages/` with `--variant dev`, + `SHA256SUMS`). Templates and maintainer scripts live in `packaging/`. No third-party packaging tools: `dpkg-deb`, `rpmbuild`, `codesign`/`diskutil` (macOS only) and `cargo xtask zip` (reproducible zip, in Rust).

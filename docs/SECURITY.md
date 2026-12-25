@@ -169,7 +169,7 @@ The code handles the conflicts between them:
   - CPU type and version.
 
   The previous release and a database copy are kept, and a failed update goes back by itself. Going back (or restoring a backup) carries later audit entries over, so the audit trail keeps every entry. Release folders and update logs are out of reach of the file manager, and `--reset` removes them.
-- **Updates from GitHub releases (D133)** go through the same checks. GitHub is only the transport, never trusted for the contents. The repository setting accepts only `owner/name`. Downloads come only from `https://github.com/<repo>/releases/download/`, HTTPS only (redirects too), size-limited, in the root helper. Installing needs `system.manage` with elevation (or the off-by-default automatic install) and is audited (`update.github`). The finding of every update check is audited when it changes (`update.check`). For viewers (1.0.15), these are audited:
+- **Updates from GitHub releases (D133)** go through the same checks. GitHub is only the transport, never trusted for the contents. The repository setting accepts only `owner/name`. Downloads come only from `https://github.com/<repo>/releases/download/`, HTTPS only (redirects too), size-limited, in the root helper. Installing needs `system.manage` with elevation (or the automatic installation, D199) and is audited (`update.github`). The finding of every update check is audited when it changes (`update.check`). For viewers (1.0.15), these are audited:
   - the version each viewer account reports, once per change (`update.viewer_version`, "updated from x.y.z")
   - each download of a viewer build from the box (`update.viewer_download`)
   - each viewer build that the box fetched from the release (`update.viewer_fetch`).
@@ -191,7 +191,7 @@ The code handles the conflicts between them:
 | Metrics (G14) | Pulled by your Prometheus | Bearer token (hash stored, shown once) or an admin session |
 | Scheduled backups (G9) | A directory on the Pi (USB recommended) | Backups contain secrets (password hashes, TLS key, Wi-Fi PSKs). They are encrypted (D107) and written as root with mode 0600 |
 | Recordings (G13) | USB drive or RAM folder | Admin-only download/delete. They contain whatever the HDMI source shows |
-| Update check (D133, D138) | `api.github.com` and GitHub's release downloads: daily when the build names its repository (`PROJECT_REPO` / `TAPKVM_REPO`, D138) or an admin set one. Installing by itself stays off. Turn it off with the repository `off` or the job "Look for updates on GitHub" | HTTPS only. Nothing about the device is sent beyond the request itself (user agent `tapkvm/<version>`) |
+| Update check (D133, D138) | `api.github.com` and GitHub's release downloads: daily when the build names its repository (`PROJECT_REPO` / `TAPKVM_REPO`, D138) or an admin set one. A newer signed release installs by itself at night (D199, on by default, not on package-managed installs). Turn off the check with the repository `off` or the job "Look for updates on GitHub" | HTTPS only. Nothing about the device is sent beyond the request itself (user agent `tapkvm/<version>`) |
 
 **Home Assistant (D43), both off by default:**
 

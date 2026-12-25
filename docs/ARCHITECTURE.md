@@ -101,7 +101,7 @@ HDMI source ──► │ C790 (TC358743) ─CSI─► /dev/video0              
 | `terminal.rs`, `netd_term.rs` | Web terminal (D66): WebSocket bridge with the session rules. The root helper opens the pseudo-terminal and starts the login shell |
 | `modules.rs` | Kernel modules and packages (D67): protected-module list, `/proc/modules` parsing, package-manager detection |
 | `plain.rs`, `tls_server.rs` | Optional unencrypted LAN video (D62). TLS configuration and cipher order (D59) |
-| `update.rs`, `update_github.rs`, `api/update.rs` | Signed update packages (D89): staging, the update job, rollback. The package for this target from the newest GitHub release (D133). The record of every version change |
+| `update.rs`, `update_github.rs`, `auto_update.rs`, `api/update.rs` | Signed update packages (D89): staging, the update job, rollback. The package for this target from the newest GitHub release (D133). When a release installs by itself (D199). The record of every version change |
 | `shares.rs`, `netd_shares.rs`, `devices.rs` | Network shares as systemd mount units (D55). Connected-devices card (D54) |
 | `usb_storage.rs`, `netd_usb.rs`, `storage_locations.rs`, `writable.rs` | USB drives as storage and the places for recordings and backups (D97). The folders that the systemd sandbox lets the server write (D106) |
 | `netd_repair.rs` | Wi-Fi self-repair (D61): gateway ping, driver reload, rate-limited reboot, all audited as `system` |

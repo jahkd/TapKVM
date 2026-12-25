@@ -673,7 +673,7 @@ jobs:
           draft: true
           body_path: RELEASE-NOTES.md
           prerelease: ${{ steps.tag.outputs.prerelease }}
-          # "Latest" stays v1.3.0: programs from before it look only there (D179).
+          # "Latest" stays the newest joint release: programs from before 1.3.0 look only there (D179, D199).
           make_latest: "false"
           files: |
             *.tapkvmpkg
@@ -762,7 +762,7 @@ jobs:
           draft: true
           body_path: RELEASE-NOTES.md
           prerelease: ${{ steps.tag.outputs.prerelease }}
-          # "Latest" stays v1.3.0: programs from before it look only there (D179).
+          # "Latest" stays the newest joint release: programs from before 1.3.0 look only there (D179, D199).
           make_latest: "false"
           files: |
             *.deb

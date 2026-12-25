@@ -125,7 +125,7 @@ pub const JOBS: &[Job] = &[
     Job {
         id: "update_check",
         title: "Look for updates on GitHub",
-        what: "Asks the project's GitHub releases (System → Maintenance → Update TapKVM) whether a newer signed release exists. It installs the release only if automatic installs are on there. Does nothing while no repository is set.",
+        what: "Asks the project's GitHub releases (System → Maintenance → Update TapKVM) whether a newer signed release exists. If it can install by itself (on by default), it does so between 03:00 and 05:00 local time, while nobody controls, records or watches. An install from a .deb or .rpm only gets a notice. Does nothing while no repository is set.",
         choices: &["off", "daily", "weekly"],
         default: "daily",
         run_perm: Perm::SystemManage,
@@ -234,6 +234,11 @@ pub fn is_running(id: &str) -> bool {
 /// Is any job running now?
 fn any_running() -> bool {
     RUNNING.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|s| !s.is_empty())
+}
+/// Another job than `id` that runs now.
+pub(crate) fn other_running(id: &str) -> Option<String> {
+    let running = RUNNING.lock().unwrap_or_else(|e| e.into_inner());
+    running.as_ref()?.iter().find(|j| **j != id).map(|j| format!("a job runs ({j})"))
 }
 /// Releases a claimed job when dropped, also when the job's task panics or
 /// is cancelled: else the job would stay "running" until the next start.
@@ -366,7 +371,7 @@ fn utc_offset(t: i64) -> i64 {
     let _ = t;
     0
 }
-fn local_hour(t: i64) -> u32 {
+pub(crate) fn local_hour(t: i64) -> u32 {
     #[cfg(unix)]
     {
         // SAFETY: localtime_r writes only into `tm`.
@@ -416,8 +421,8 @@ async fn reboot(app: &Arc<App>, id: &str, by: &str) -> Result<String, String> {
     netd_text(app, crate::netctl::NetdRequest::Reboot).await.map(|_| what.to_string())
 }
 
-/// D133: look for a newer release on GitHub; install it if allowed.
-async fn update_check(app: &Arc<App>, by: &str) -> Result<String, String> {
+/// D133: look for a newer release on GitHub. `auto_update` decides if it is installed now (D199).
+pub(crate) async fn update_check(app: &Arc<App>, by: &str) -> Result<String, String> {
     if crate::api::github_repo(app).is_empty() {
         return Ok("no GitHub repository set: nothing to check".into());
     }
@@ -429,20 +434,33 @@ async fn update_check(app: &Arc<App>, by: &str) -> Result<String, String> {
     if !o["installable"].as_bool().unwrap_or(false) {
         return Ok(format!("TapKVM {latest} is out, but has no package for this device"));
     }
-    let auto = app.db.setting("update.github_auto").ok().flatten().as_deref() == Some("1");
-    if auto && crate::api::failed_releases(app).contains(&latest) {
-        warn!("TapKVM {latest} failed to install here before: not retrying by itself (System → Maintenance → Update TapKVM can)");
-        return Ok(format!("TapKVM {latest} failed here before: install it by hand from System → Maintenance → Update TapKVM"));
+    use crate::auto_update::Step;
+    match crate::auto_update::step(app, &latest).await {
+        Step::Tell => {
+            warn!("TapKVM {latest} is available: System → Maintenance → Update TapKVM installs it");
+            Ok(format!("TapKVM {latest} is available (System → Maintenance → Update TapKVM)"))
+        }
+        Step::Packaged => {
+            warn!("TapKVM {latest} is available: update it with the package manager of this system");
+            Ok(format!("TapKVM {latest} is available. This install came from a .deb or .rpm: update it with the package manager"))
+        }
+        Step::Failed => {
+            warn!("TapKVM {latest} failed to install here before: not retrying by itself (System → Maintenance → Update TapKVM can)");
+            Ok(format!("TapKVM {latest} failed here before: install it by hand from System → Maintenance → Update TapKVM"))
+        }
+        Step::Wait(why) => {
+            if by == "schedule" && crate::auto_update::waits_long(app, crate::db::unix_now()) {
+                warn!(
+                    "TapKVM {latest} waits for days, because the box is in use each night: System → Maintenance → Update TapKVM installs it"
+                );
+            }
+            Ok(format!("TapKVM {latest} is available and waits for a quiet moment at night: {why}"))
+        }
+        // A package-managed install is never updated from here without a person.
+        Step::Install => crate::api::github_install(app, if by == "schedule" { "system" } else { by }, "-", false, false)
+            .await
+            .map(|_| format!("installing TapKVM {latest}")),
     }
-    if !auto || crate::update::read_state().is_some_and(|s| s.running()) {
-        warn!("TapKVM {latest} is available: System → Maintenance → Update TapKVM installs it");
-        return Ok(format!("TapKVM {latest} is available (System → Maintenance → Update TapKVM)"));
-    }
-    // A package-managed install is updated from here only by hand, after the admin accepted that risk.
-    let allow_pm = by != "schedule" && crate::risk::accepted(app, crate::risk::UPDATE_PACKAGED, None);
-    crate::api::github_install(app, if by == "schedule" { "system" } else { by }, "-", allow_pm, false)
-        .await
-        .map(|_| format!("installing TapKVM {latest}"))
 }
 
 /// Run job `id` now. Returns the result text; also recorded in its history.
@@ -674,7 +692,7 @@ pub(crate) async fn restart_waits_for(app: &App) -> Option<String> {
 /// another due job. The claim in [`run`] stops a second copy of a job that
 /// still runs. A restart job starts only when no other job runs, so that a
 /// restart never cuts a job off. Returns the started tasks.
-async fn tick<F, Fut>(app: &Arc<App>, now: i64, trusted: bool, start: F) -> Vec<tokio::task::JoinHandle<()>>
+pub(crate) async fn tick<F, Fut>(app: &Arc<App>, now: i64, trusted: bool, start: F) -> Vec<tokio::task::JoinHandle<()>>
 where
     F: Fn(&'static str) -> Fut,
     Fut: std::future::Future<Output = ()> + Send + 'static,
@@ -706,7 +724,11 @@ where
             }
             continue;
         }
-        if due_at(&every(app, j), last, now, trusted, since_start(j.id)) && !is_running(j.id) {
+        let e = every(app, j);
+        let since = since_start(j.id);
+        // D199: an update that waits for the night does not wait for the next turn of its job.
+        let night = j.id == "update_check" && e != "off" && crate::auto_update::due(app, now, trusted, since);
+        if (due_at(&e, last, now, trusted, since) || night) && !is_running(j.id) {
             started.push(tokio::spawn(start(j.id)));
         }
     }

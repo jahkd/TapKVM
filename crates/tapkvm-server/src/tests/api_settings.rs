@@ -206,6 +206,24 @@ fn update_helper(name: &str) -> FakeNetd {
     })
 }
 
+/// D199: a box that never saved the choice installs by itself, and each page says so.
+#[tokio::test]
+async fn automatic_updates_show_as_on_until_an_administrator_turns_them_off() {
+    let n = update_helper("upd-auto");
+    let (app, _rx, dir) = test_app_netd("upd-auto", &n);
+    let a = elevated_admin(&app).await;
+    let shown = || async {
+        let check = a.get("/api/compliance").await.json;
+        let row = check["checks"].as_array().unwrap().iter().find(|c| c["id"] == "self_update").cloned().unwrap();
+        (a.get("/api/update").await.json["github"]["auto"].as_bool().unwrap(), row["status"].as_str().unwrap().to_string())
+    };
+    app.db.set_setting("update.github_repo", "acme/kvm").unwrap();
+    assert_eq!(shown().await, (true, "pass".into()));
+    assert_eq!(a.post("/api/update/github/settings", json!({ "repo": "acme/kvm", "auto": false })).await.status, S::OK);
+    assert_eq!(shown().await, (false, "warn".into()));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// D133, D138: the GitHub source, the check, and installing from it.
 #[tokio::test]
 async fn updates_from_github() {

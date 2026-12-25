@@ -6,7 +6,7 @@ A browser can also show and control the box from the admin page. An Android app 
 
 Server **1.4.0**, clients **1.4.0**. MIT licensed. No cloud service or account needed, no Node or CDN: everything runs on and is served from the device. Internet access is optional, through your own Cloudflare tunnel, encrypted end to end ([docs/REMOTE-ACCESS.md](docs/REMOTE-ACCESS.md)).
 
-**Downloads:** the server and the clients (desktop and Android) have separate [releases](https://github.com/jahkd/TapKVM/releases), with the tags `server-v…` and `client-v…`. Take the newest of each. The release that GitHub marks "Latest" (1.3.0) is the last one with both. A box and its clients can have different versions.
+**Downloads:** the server and the clients (desktop and Android) have separate [releases](https://github.com/jahkd/TapKVM/releases), with the tags `server-v…` and `client-v…`. Take the newest of each. The release that GitHub marks "Latest" has the files of both in one place. A box and its clients can have different versions.
 
 ## Features
 
@@ -68,7 +68,7 @@ scripts/dev-server.sh           # local server; scripts/check.sh before committi
 | Test a release, feature by feature | [docs/TEST-PLAN.md](docs/TEST-PLAN.md) |
 | Write your own client, for example for iOS | [docs/PROTOCOL.md](docs/PROTOCOL.md) |
 | See how it works inside | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
-| Know *why* it is built this way | [docs/DECISIONS.md](docs/DECISIONS.md) (D1–D196, every option and the choice) |
+| Know *why* it is built this way | [docs/DECISIONS.md](docs/DECISIONS.md) (D1–D199, every option and the choice) |
 
 ## Quality
 

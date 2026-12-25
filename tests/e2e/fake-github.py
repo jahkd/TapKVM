@@ -1,6 +1,7 @@
 """A stand-in for GitHub (tests/e2e/split-updates.sh): the releases after the split (D179).
 
-v1.3.0 is the last joint release and GitHub's "Latest". server-v<SERVER> and client-v<CLIENT>
+The joint release that is GitHub's "Latest" is named in the file FILES/latest: v1.3.0, then
+v<SERVER> (D199), with the files of both parts. server-v<SERVER> and client-v<CLIENT>
 are published, client-v<CLIENT>9 is still a draft (a tag, but no release for the public), and
 server-v<SERVER>9-rc.1 is a release candidate.
 usage: fake-github.py CERT KEY FILES SERVER CLIENT
@@ -20,6 +21,7 @@ CLIENT = "tapkvm-client-{v}-linux-x86_64.tar.gz"
 SUMS = ["SHA256SUMS", "SHA256SUMS.sig"]
 RELEASES = {
     "v1.3.0": ("1.3.0", [PACKAGE, CLIENT, *SUMS], False),
+    f"v{SERVER}": (SERVER, [PACKAGE, CLIENT, *SUMS], False),
     f"server-v{SERVER}": (SERVER, [PACKAGE, *SUMS], False),
     f"server-v{SERVER}9-rc.1": (f"{SERVER}9-rc.1", [PACKAGE, *SUMS], True),
     f"client-v{CLIENTS}": (CLIENTS, [CLIENT, *SUMS], False),
@@ -46,7 +48,7 @@ class GitHub(http.server.BaseHTTPRequestHandler):
         api = f"/repos/{REPO}/"
         path = self.path.split("?")[0]
         if path == api + "releases/latest":
-            return self.answer(release("v1.3.0"))
+            return self.answer(release((FILES / "latest").read_text().strip()))
         if path.startswith(api + "git/matching-refs/tags/"):
             prefix = path.rsplit("/tags/", 1)[1]
             tags = [t for t in [*RELEASES, *DRAFTS] if t.startswith(prefix)]

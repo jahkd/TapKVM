@@ -65,6 +65,7 @@
 #  bb) two kinds of release (D190): the tags server-v* and client-v*, each with its own
 #     job, files and jobs to wait for; client jobs do not run on a server tag; neither
 #     release becomes "Latest", and only a tag like client-v1.4.0-rc.1 is a pre-release
+#  dd) the joint tag v<version> (D199) starts no workflow
 #  aa) the macOS build falls over (D168): when the xcode-27 build does not
 #     succeed (no runner, or it failed), the same steps run on macos-26. The job
 #     'macos' waits for both and passes when one of them built the disk image
@@ -126,7 +127,7 @@ for part, other in (("server", "client"), ("client", "server")):
     if len(pub) != 1 or str(pub[0].get("draft")).lower() != "true":
         bad.append(f"v) release-{part} does not publish one draft")
         continue
-    # GitHub's "Latest" stays v1.3.0: copies from before it look only there (D179).
+    # GitHub's "Latest" stays the newest joint release: copies from before 1.3.0 look only there (D179).
     if str(pub[0].get("make_latest")).lower() != "false":
         bad.append(f"bb) release-{part} can become GitHub's \"Latest\" (make_latest: false)")
     # Each tag has a "-" now, so contains(ref_name, '-') would make every release a
@@ -357,6 +358,13 @@ for flags, want in ((["--no-deny"], True), (["--coverage", "--no-deny"], False),
         bad.append(f"cc) check.sh {' '.join(flags)}: the compat stage must {'run' if want else 'not run'}")
 if any("refs/tags/v'" in json.dumps(j) or "#v}" in json.dumps(j) for j in jobs.values()):
     bad.append("bb) a job still looks for the joint tags v<version>")
+# dd) The joint tag v<version> (D199) has the files of two releases that exist: no workflow builds it.
+import fnmatch
+for f, w in wf.items():
+    push = (w.get("on") or w.get(True) or {}).get("push") or {}
+    for pat in push.get("tags") or ([] if "branches" in push else ["*"] if push else []):
+        if fnmatch.fnmatch("v1.4.0", pat):
+            bad.append(f"dd) {f} starts on the joint tag v1.4.0 ({pat})")
 if "refs/tags/client-v" not in an_steps or "'refs/tags/'" in an_steps:
     bad.append("u) the android job takes the release key on another tag than client-v*")
 if "signed=release" not in an or "tapkvm-android-" not in an:
@@ -455,6 +463,7 @@ for c in "server|1.0.17||v1.0.17" "server|1.0.18|v1.0.17|v1.0.17 v1.0.18" "clien
          "server|1.1.0|v1.0.17|v1.0.17 v1.0.9 v1.1.0-rc1" "server|1.0.18|1.0.17|1.0.17 v1.0.16" "server|1.0.1||" \
          "client|2.0.0|v1.10.0|v1.9.0 v1.10.0 v2.0.0" "server|1.3.1|v1.3.0|v1.3.0 client-v1.4.0 server-v1.3.1" \
          "client|1.4.0|v1.3.0|v1.3.0 server-v1.3.9 client-v1.4.0" "server|1.3.10|server-v1.3.9|v1.3.0 server-v1.3.9 server-v1.3.10 client-v1.3.9" \
+         "server|1.4.1|v1.4.0|v1.3.0 server-v1.4.0 client-v1.4.0 v1.4.0" "client|1.4.0|v1.3.0|v1.3.0 server-v1.4.0 client-v1.4.0 v1.4.0" \
          "client|1.5.0|client-1.4.0|1.3.0 client-1.4.0 server-1.4.9 client-1.4.1-snapshot.abc" "client|1.3.0||v1.3.0"; do
   IFS='|' read -r part v want tags <<<"$c"
   # shellcheck disable=SC2086  # the tags, one per word

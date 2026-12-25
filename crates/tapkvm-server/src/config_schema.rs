@@ -241,7 +241,12 @@ pub const SCHEMA: &[Key] = &[
         "",
         "GitHub repository (owner/name) whose signed releases this device updates from. Empty = the one this build names (if any), off = none",
     ),
-    sec("update.github_auto", B, "0", "install a newer GitHub release by itself when the update check finds one"),
+    sec(
+        "update.github_auto",
+        B,
+        "1",
+        "install a newer GitHub release by itself, 03:00-05:00 local time while nobody uses the box (never an install from a .deb or .rpm)",
+    ),
     sec("job.update_check.every", en(&["off", "daily", "weekly"]), "daily", "look for a newer signed release on GitHub"),
     sec("job.reboot_daily.every", en(&["off", "daily"]), "off", "restart the device every day, 03:00-05:00 local time"),
     sec("job.reboot_weekly.every", en(&["off", "weekly"]), "off", "restart the device every week, 03:00-05:00 local time"),

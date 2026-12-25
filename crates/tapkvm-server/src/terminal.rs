@@ -35,6 +35,11 @@ pub const IDLE: Duration = Duration::from_secs(15 * 60);
 pub const MAX_OPEN: usize = 2;
 static OPEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
+/// Is a terminal open now?
+pub fn in_use() -> bool {
+    OPEN.load(std::sync::atomic::Ordering::SeqCst) > 0
+}
+
 /// Counts one open terminal until dropped.
 struct Slot;
 impl Slot {

@@ -6,6 +6,8 @@
 #   - the published server of an earlier release: before 1.3.0 it is offered v1.3.0, never
 #     a split tag; from 1.3.0 on the newest server release
 #   - this build's server is offered the newest server release, not the candidate
+#   - when a joint release of that version is "Latest" too (D199), each of these servers is
+#     offered that version, also the one from before 1.3.0
 #   - both boxes (from 1.3.0 on) fetch the newest client release (signed) for their
 #     desktop clients and offer it; the draft is offered to nobody
 # No request leaves the machine: the names of GitHub lead to the stand-in.
@@ -15,7 +17,7 @@
 #     IMAGE           this build (default: tapkvm:e2e, made by docker/compose.test.yml)
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-[ $# -ge 1 ] || { sed -n '2,19p' "$0"; exit 2; }
+[ $# -ge 1 ] || { sed -n '2,21p' "$0"; exit 2; }
 DEB=$(realpath "$1"); IMAGE=${2:-tapkvm:e2e}; HERE=$PWD/tests/e2e
 # Any image with Python: one of the distribution tests, else the official one.
 PY=$(docker images --format '{{.Repository}}:{{.Tag}}' | grep -m1 '^tapkvm-unit-debian-13:' || echo python:3-slim)
@@ -40,6 +42,7 @@ echo "the client $NC" > "$W/tapkvm-client-$NC-linux-x86_64/tapkvm-client"
 tar -czf "$W/files/tapkvm-client-$NC-linux-x86_64.tar.gz" -C "$W" "tapkvm-client-$NC-linux-x86_64"
 (cd "$W/files" && sha256sum -- *.tar.gz > SHA256SUMS)
 cargo xtask sign "$W/files/SHA256SUMS" --key "$W/release.pk8" >/dev/null
+echo v1.3.0 > "$W/files/latest"
 dpkg-deb -x "$DEB" "$W/old"
 OLD=$("$W/old/usr/bin/tapkvm-server" --version | awk '{print $NF}')
 
@@ -67,6 +70,8 @@ ask() { docker exec "$NET-$1" bash -c '
   '"$2"; }
 # shellcheck disable=SC2016
 github='curl -sk -b /tmp/c $B/api/update/github | jq -r "[.latest,.newer] | @csv" | tr -d "\""'
+# shellcheck disable=SC2016
+release='curl -sk -b /tmp/c $B/api/update/github | jq -r "[.latest,.notes_url] | @csv" | tr -d "\""'
 # This build has no repository (docker/compose.test.yml): the administrator sets it, as on the admin page.
 # shellcheck disable=SC2016
 repo='post() { curl -sk -b /tmp/c -H "$J" -H "x-csrf-token: $csrf" -d "$2" "$B$1"; }
@@ -89,7 +94,12 @@ client='jq -c "del(.platform) + {device:{name:\"split\",platform:\"linux\"}}" /t
 expect "this box offers its clients the newest client release" "$(ask new "$client")" "$NC"
 [ "$(printf '%s\n' 1.3.0 "$OLD" | sort -V | head -1)" != 1.3.0 ] \
   || expect "the published box $OLD offers its clients the newest client release" "$(ask old "$client")" "$NC"
-if docker logs "$NET-github" 2>&1 | grep -q "releases/tags/client-v${NC}9 404"; then
+# D199: now v$NS with the files of both parts is there too, and it is "Latest".
+echo "v$NS" > "$W/files/latest"
+expect "with a joint release, the published server $OLD is offered it or its part" "$(ask old "$github")" "$NS,true"
+expect "with a joint release, this server is offered its part" "$(ask new "$release")" "$NS,https://github.com/jahkd/TapKVM/releases/tag/server-v$NS"
+# Not a pipe: grep -q ends at the first match, and docker logs then fails.
+if grep -q "releases/tags/client-v${NC}9 404" <<<"$(docker logs "$NET-github" 2>&1)"; then
   ok "the draft was looked at and passed over"
 else
   echo "  the draft was not asked for"; fail=1

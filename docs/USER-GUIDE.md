@@ -831,7 +831,11 @@ needs it only when you change *Automatic* or the Linux system log settings.
   - *Download and install* installs its package for this box, with the same checks as an upload.
   - *Reinstall this version* installs the running release again from GitHub
     (for damaged or changed files). It keeps the settings.
-  - *install by itself* lets the daily job do it (off by default).
+  - *install by itself at night* is on by default. The box then installs a newer
+    release between 03:00 and 05:00 local time. It waits while somebody controls,
+    records or watches. To choose the time yourself, turn it off.
+  - An install from a `.deb` or `.rpm` does not update itself. The page only says
+    that a version is there.
 
 **Regular restarts:** turn on *Restart the device every day* or *every week*
 under Jobs (both off by default).

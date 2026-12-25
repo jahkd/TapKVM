@@ -555,10 +555,10 @@
           <progress id="upd-progress" class="hidden mt-2 w-full" max="100" value="0"></progress>
           <div class="row mt-2"><button class="btn btn-sm btn-danger hidden" id="upd-back" data-perm="system.manage" data-state-hidden="1">Go back to the previous version…</button></div>
           <h3 class="mt-3">From GitHub releases</h3>
-          <p class="muted small">Look for a newer release in the project's GitHub repository and install its package for this device. <button type="button" class="hint-btn" data-hint="hd-16" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-16">GitHub is only where the file comes from: the same signature and file checks apply as to an upload. The job "Look for updates on GitHub" (System → Jobs) checks on its schedule, daily by default. Leave the repository empty to use the one this build names, or type <code>off</code>.</div>
+          <p class="muted small">Look for a newer release in the project's GitHub repository and install its package for this device. <button type="button" class="hint-btn" data-hint="hd-16" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-16">GitHub is only where the file comes from: the checks are those of an upload. The job "Look for updates on GitHub" checks on its schedule, daily by default. It installs only between 03:00 and 05:00, while nobody controls, records or watches. A .deb or .rpm install only gets a notice. Leave the repository empty to use the one this build names, or type <code>off</code>.</div>
           <div class="row mt-2">
             <div class="fld"><label class="small muted" for="upd-gh-repo">Repository</label><input class="field" id="upd-gh-repo" placeholder="owner/name" autocomplete="off" spellcheck="false" pattern="off|(?!\.\.?/)[A-Za-z0-9._\-]{1,100}/(?!\.\.?$)[A-Za-z0-9._\-]{1,100}" data-rule="owner/name (letters, digits, . _ -), or off" autocapitalize="none" autocorrect="off"></div>
-            <label class="check"><input type="checkbox" id="upd-gh-auto"> install by itself</label>
+            <label class="check"><input type="checkbox" id="upd-gh-auto" checked> install by itself at night</label>
             <button class="btn" id="upd-gh-save" data-perm="system.manage">Save</button>
           </div>
           <dl class="kv mt-2" id="upd-gh-kv"></dl>

@@ -89,6 +89,7 @@ pub(crate) async fn compliance_facts(app: &App) -> crate::compliance::Facts {
         rtsp_enabled: ha.rtsp_enabled,
         rtsp_public: ha.rtsp_allow_public,
         plain_lan: crate::plain::enabled(app),
+        self_update: Some((crate::auto_update::on(app), !github_repo(app).is_empty())),
         backup_schedule: app.db.setting("backup.schedule").ok().flatten(),
         alert_channels: crate::alerts::AlertCfg::load(app).channels().len(),
         journal_on_sd: crate::storage::StorageSettings::load(app).journal_on_sd,

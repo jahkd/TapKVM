@@ -4,7 +4,7 @@
 //! repository (`update.github_repo`, "owner/name"; empty = off; D179: tags
 //! `server-v…`, or a joint release `v…`), finds the
 //! signed package built for its own CPU (`tapkvm-<version>-<target>.tapkvmpkg`)
-//! and, when asked (or when automatic installs are on), downloads it and
+//! and, when asked (or at night by itself, `auto_update.rs`), downloads it and
 //! installs it exactly like an uploaded package (D89): the signature against
 //! the keys in `/etc/tapkvm/update-keys`, every file's checksum, the CPU type
 //! and the version are checked before anything changes, and a failed update

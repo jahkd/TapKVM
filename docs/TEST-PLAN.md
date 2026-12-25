@@ -207,6 +207,8 @@ Then deploy a **development** build to the device:
 - [ ] Update from GitHub releases (D133), when the repository is public. *Check now* shows the newest release and the package for this device.
   *Download and install* installs it. A release without a package for the device says so.
   When the newest release runs, *Reinstall this version* installs it again, and the audit trail shows `update.github.reinstall`.
+- [ ] *install by itself at night* (D199): on after a new installation. With a newer release, the job says that the version waits.
+  In the night the box installs it. While an app watches, it does not.
 - [ ] After an install over SSH or from a `.deb`, the Update card shows the version change and how it was installed.
 - [ ] A plain `.tar.gz` backup is refused with a clear message (D133).
 - [ ] The daily and weekly restart jobs: off by default. When on, the device restarts between 03:00 and 05:00, and not again the same night.

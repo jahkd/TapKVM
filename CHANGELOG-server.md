@@ -9,6 +9,18 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ## [Unreleased]
 
+### Changed
+- **Updates install by themselves at night (D199).** *install by itself* on the Update card is now on by default. **This also turns it on for each box where nobody saved that choice.** A box where it was turned off stays off.
+  - The box installs a newer signed release between 03:00 and 05:00 local time. It does so only while nobody controls, records or watches, and while no other work runs.
+  - If the box is in use each night, a warning tells you after two days.
+  - An install from a `.deb` or `.rpm` only says that a version is there.
+  - To turn it off, use System → Maintenance → Update TapKVM, or `sudo tapkvm-server admin config set update.github_auto 0`.
+- *Run now* on the job *Look for updates on GitHub* no longer installs at once. The version waits for the night. *Download and install* on the Update card installs at once.
+
+### Added
+- **One download with the server and the clients (D199).** When both have the same version, the release `v<version>` holds the files of both. GitHub marks it "Latest". The separate releases stay.
+- The Security checks page shows whether TapKVM installs its own updates.
+
 ### Security
 - **The tunnel reaches only what it needs (D196).** It can use the tunnel servers and resolvers of Cloudflare. On the box, it can use the encrypted socket of TapKVM. The box refuses it each other address. Before, private addresses were refused, but a public address of the box was not. Many boxes have such an address with IPv6. A changed route in the Cloudflare account could then reach SSH on it. Update each box that uses remote access.
 - The Cloudflare dashboard can no longer ask the tunnel program for diagnosis data of the box.

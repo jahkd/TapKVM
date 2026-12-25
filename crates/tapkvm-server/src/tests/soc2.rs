@@ -132,9 +132,15 @@ const CONTROLS: &[Control] = &[
     Control {
         id: "CC8.1",
         title: "Change management: software updates",
-        how: "Update packages are signed. TapKVM checks the version, CPU and signature before it replaces anything. After the update, a health check runs, and if it fails, the update rolls back automatically. On package-managed installs, an admin must accept a risk before an update from the admin page. Admins install and update the security tools from the admin page. Update checks, the versions that viewers report, viewer downloads and the viewer builds that the box gets are audited",
-        code: &["update.rs", "update_github.rs", "api/update.rs", "viewer_builds.rs", "netd_tools.rs", "netd_lynis.rs"],
-        tests: &["failed_releases_are_remembered_once", "a_bad_release_tag_is_an_error_not_a_panic", "viewer_updates_leave_an_audit_trail"],
+        how: "Update packages are signed. TapKVM checks the version, CPU and signature before it replaces anything. After the update, a health check runs, and if it fails, the update rolls back automatically. Signed releases install by themselves at night, unless an admin turned that off. A package-managed install never updates by itself, and from the admin page only after an admin accepts a risk. Update checks, the installation of the security tools, the versions that viewers report, viewer downloads and the viewer builds that the box gets are audited",
+        code: &["update.rs", "update_github.rs", "auto_update.rs", "api/update.rs", "viewer_builds.rs", "netd_tools.rs", "netd_lynis.rs"],
+        tests: &[
+            "failed_releases_are_remembered_once",
+            "a_bad_release_tag_is_an_error_not_a_panic",
+            "it_installs_only_at_night_when_nothing_would_be_interrupted",
+            "it_never_installs_when_off_from_a_package_or_after_a_failure",
+            "viewer_updates_leave_an_audit_trail",
+        ],
         events: &["update", "tools", "lynis", "version"],
     },
     Control {

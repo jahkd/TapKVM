@@ -1,6 +1,6 @@
 # Release process for TapKVM (D90)
 
-The server and the clients have separate releases (D179, D190). One command makes a release of one part, for every CPU type.
+The server and the clients have separate releases (D179, D190). One command makes a release of one part, for every CPU type. If both parts have the same version, a third release has the files of both ([The joint release](#the-joint-release-d199)).
 
 | | Server | Clients |
 |---|---|---|
@@ -83,10 +83,31 @@ GitHub builds and signs every file of a release. The PC builds nothing for it. I
 
 1. `scripts/release.sh bump PART <version> --no-tag` makes the release commit. Do the checks of CI on the computer ("Before you tag", above). Then push `main`, wait for code scanning, and make the tag with `scripts/release.sh tag PART` (Git signs it only if `tag.gpgSign` is on). `bump` updates the bold version marks in README itself. If another doc line still names the old version (for example the state line in HANDOVER), it stops before the commit. It names the lines and keeps the changes. Change these lines, run `git commit -am "Release PART <version>"`, then run `scripts/release.sh tag PART`.
 2. Push the tag (`git push origin PART-v<version>`). For a server tag, CI does not run the jobs that make only client files (Windows, macOS, Android). For a client tag, it runs all jobs, and signs the Android APK with the Android key. CI signs the checksum lists with the release key and creates a **draft** release. Devices that update from GitHub never see a draft.
-3. Download the files of the draft (`gh release download PART-v<version> -D <folder>`). Check them (`scripts/release.sh verify <folder>`, for a client also `cargo xtask verify-sig` on `SHA256SUMS-desktop`). Install them on the devices (`docs/HANDOVER.md` names them).
-4. When the devices work, publish the release: `scripts/release.sh publish PART`. The command keeps `v1.3.0` as "Latest" (below) and stops with an error if it is not. The older releases stay (below).
+3. Download the files of the draft (`gh release download PART-v<version> -D <folder>`). Check them (`scripts/release.sh verify <folder>`). Install them on the devices (`docs/HANDOVER.md` names them).
+4. When the devices work, publish the release: `scripts/release.sh publish PART`. The command leaves "Latest" on the newest joint release (below) and stops with an error if it is not there. The older releases stay (below).
 
 If a draft shows a fault, delete it with its tag (with the OK of the owner). Then fix the fault and release the next version.
+
+## The joint release (D199)
+
+If the server and the clients have the same version, make one more release with the files of both. Its tag is `v<version>`, and GitHub shows it as "Latest". Nothing is built for it. The script takes the two releases from GitHub, which can still be drafts.
+
+1. Finish the drafts of both parts and check them ("Publication", above).
+2. Make the tag: `scripts/release.sh tag joint`. It goes on the newer commit of the two parts.
+3. Push the tag: `git push origin v<version>`. It starts no build.
+4. Make the draft: `scripts/release.sh joint <version>`. The script does these steps:
+   1. It compares the three tags here and at GitHub.
+   2. It downloads both releases, and checks the checksums, signatures, versions and commits.
+   3. It copies the files byte for byte into `dist/release/<version>/`.
+   4. It writes the notes, `RELEASE.json` and `SHA256SUMS`, and signs the list with the release key.
+   5. It makes the draft at GitHub.
+5. Download that draft into a new folder and check it: `scripts/release.sh verify <folder>`.
+6. Publish the parts: `scripts/release.sh publish server` and `scripts/release.sh publish client`.
+7. Publish the joint release: `scripts/release.sh publish joint`. This makes it "Latest".
+
+The script refuses two different versions, and a pre-release. It also refuses a file that no signed list names, and two different files with one name. If you make a part again, delete the joint draft and make it again too.
+
+A later release of one part gets no joint release. "Latest" then stays where it is.
 
 ## What a release folder holds
 
@@ -151,7 +172,7 @@ The project's Android key signs the APK in a release. Android installs an update
 - `scripts/package.sh verify-deb amd64` and `verify-rpm amd64` install the packages in clean Debian and Rocky Linux containers, check the units, users and the complete installer tree, then remove them.
 - `scripts/test-distros.sh` does that on every supported distribution (`scripts/lib/distro-images.txt`). It runs the unit tests on the plain image and installs the .deb, .rpm or update package. It tests the upgrade from the previous release with settings and data kept. It also tests the package step of the installer, and the whole installer with systemd (D156). CI runs it as a matrix (`distros`), and the release waits for it.
 - `scripts/release.sh verify DIR` also runs `scripts/lib/check-versions.sh --release DIR`: one version in every binary, package and manifest, and LICENSE and the notices in every package. A file of the other part is an error.
-- `scripts/release.sh verify DIR` checks every checksum, the signature and the release format again.
+- `scripts/release.sh verify DIR` checks every checksum, both signed lists and the release format again. A file that no list names is an error.
 - CI does all of this on a release tag and on a pull request. On a tag, it also builds the signed folder and makes a draft release with it (`.github/workflows/ci.yml`). A push to `main` starts only code scanning (D184). To start CI by hand: `gh workflow run ci`.
 
 ## GitHub releases as an update source (D133)
@@ -160,15 +181,18 @@ Devices can update from the GitHub releases of the project (System → Maintenan
 
 The desktop client and the Android app also install their updates from these releases (D170, D171). They look for the tags `client-v<version>`. They need the client files and the APK under the names in the table and the text above. They also need the two checksum lists with their signatures.
 
-### "Latest" on GitHub stays 1.3.0 (D179)
+### "Latest" on GitHub is the newest joint release (D179, D199)
 
-1.3.0 is the last release with the server and the clients together. Programs from before 1.3.0 look only at the release that GitHub marks "Latest". They update to 1.3.0 first, and then they find the releases of their part. Thus:
+Programs from before 1.3.0 look only at the release that GitHub marks "Latest". They need the files of both parts there. Thus "Latest" is always the newest public joint release. The first one that counts is `v1.3.0`. Newer programs find the releases of their part, and they look at "Latest" when their part has nothing newer. Thus:
 
 - Never delete the release or the tag `v1.3.0`.
-- Never mark another release "Latest". CI and `scripts/release.sh publish` use `make_latest: false` and `--latest=false`. If another release becomes "Latest", put it back: `gh release edit v1.3.0 --latest`.
-- Never use a tag `v<version>` again. CI does not start on it.
+- Never mark the release of one part "Latest". CI and `scripts/release.sh publish server` (or `client`) use `make_latest: false` and `--latest=false`. If such a release becomes "Latest", `publish` names the command that puts it right.
+- Only `scripts/release.sh publish joint` moves "Latest".
+- No workflow starts on a tag `v<version>`. `scripts/lib/test-ci.sh` checks this.
 
-If the separate lookup has a fault, one more joint release as "Latest" can reach every program. That needs the scripts of the tag `v1.3.0`.
+A Raspberry Pi Zero, Zero W or 1 with a version from before 1.3.0 finds no package in a joint release after 1.3.2 (D194). Install 1.3.2 there by hand.
+
+If the separate lookup has a fault, one more joint release can reach every program.
 
 ### Older releases stay
 

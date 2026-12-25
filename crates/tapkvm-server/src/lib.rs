@@ -22,6 +22,7 @@ mod app;
 mod audio;
 mod audit_forward;
 mod auth;
+mod auto_update;
 mod automations;
 mod backup_crypt;
 /// Tasks and alerts for the admin page's bell (D161).

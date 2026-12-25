@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 # One version everywhere in each part, the server and the clients (D142, D190).
 #   scripts/lib/check-versions.sh                 # sources: Cargo.toml files, templates, /api/info
-#   scripts/lib/check-versions.sh --release DIR   # also a built release folder of one part: binaries'
+#   scripts/lib/check-versions.sh --release DIR   # also a built release folder: binaries'
 #                                                 # --version, .deb/.rpm metadata, update packages,
 #                                                 # LICENSE + THIRD_PARTY_NOTICES in every package,
-#                                                 # and no file of the other part
+#                                                 # and no file of the other part (a joint
+#                                                 # release has both parts, D199)
 # The versions are those of scripts/lib/version.sh. The shared crates have the workspace's.
 set -euo pipefail
 case "${1:-}" in
-  -h|--help) sed -n '2,8p' "$0"; exit 0 ;;
+  -h|--help) sed -n '2,9p' "$0"; exit 0 ;;
   ""|--release) ;;
   *) echo "unknown option $1 (see --help)" >&2; exit 2 ;;
 esac
@@ -62,6 +63,7 @@ if [ "${1:-}" = "--release" ]; then
   case "$P" in
     server) V=$SV ;;
     client) V=$CV ;;
+    joint) V=$SV; if [ "$SV" = "$CV" ]; then ok; else bad "a joint release has one version: the server is $SV, the client $CV"; fi ;;
     *) echo "$D/RELEASE.json names no part: check a joint release (up to 1.3.0) with the scripts of its tag" >&2; exit 1 ;;
   esac
   # The forms of a pre-release in .deb and .rpm files, as scripts/package.sh writes them:
@@ -76,6 +78,11 @@ if [ "${1:-}" = "--release" ]; then
       *) ok ;;
     esac
   done
+  if [ "$P" = joint ]; then
+    for p in server client; do
+      if [ -n "$(find "$D" -maxdepth 1 -name "tapkvm-${p}[_-]*" ! -name '*sbom*' -print -quit)" ]; then ok; else bad "the joint release has no $p file"; fi
+    done
+  fi
   # The release's own programs this machine can run (D160: GitHub builds the
   # release, so this PC's dist/prod builds are not what ships): both Linux
   # clients (D153) from their tarballs, the server from its .deb.

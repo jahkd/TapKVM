@@ -16,7 +16,7 @@ pub(crate) async fn update_status(State(app): St, h: HeaderMap, m: Method) -> R 
         "repo": github_repo(&app),
         "setting": repo_setting(&app),
         "built_in": crate::update_github::BUILT_IN_REPO,
-        "auto": app.db.setting("update.github_auto").ok().flatten().as_deref() == Some("1"),
+        "auto": crate::auto_update::on(&app),
         "last": app.db.setting("update.github_last").ok().flatten().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()).filter(|v| v.is_object())
             .map(|v| crate::update_github::as_of(v, env!("CARGO_PKG_VERSION"))),
     });
@@ -120,7 +120,7 @@ pub(crate) async fn update_github_install(State(app): St, h: HeaderMap, m: Metho
 }
 
 /// Download and install the newest release; `allow_package_managed`: the admin
-/// accepted updating a package-managed install from here (the automatic job never does).
+/// accepted updating a package-managed install from here (the job never does).
 pub(crate) async fn github_install(
     app: &App,
     who: &str,
