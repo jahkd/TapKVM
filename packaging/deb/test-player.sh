@@ -16,6 +16,13 @@ apt-get update -qq
 apt-get install -y -qq --no-install-recommends "$DEB" > /tmp/apt.log 2>&1 || { tail -40 /tmp/apt.log; fail "apt-get install"; }
 got=$(tapkvm-player --version); echo "$got"
 [ -z "${TAPKVM_EXPECT_VERSION:-}" ] || [ "$got" = "tapkvm-player $TAPKVM_EXPECT_VERSION" ] || fail "the package holds $got, not $TAPKVM_EXPECT_VERSION"
+# The Pi Zero W is ARMv6: an ARMv7 instruction stops a program there. Under qemu, QEMU_CPU
+# gives that processor. Debian's own programs are ARMv7, thus one of them must stop: this
+# shows that the check works (on a real ARM processor QEMU_CPU does nothing).
+if ! (QEMU_CPU=arm1176 /bin/true) 2>/dev/null; then
+  QEMU_CPU=arm1176 tapkvm-player --version >/dev/null || fail "tapkvm-player does not run on an ARMv6 processor"
+  echo "-- runs on ARMv6"
+fi
 for l in /usr/lib/tapkvm-player/plugins/*; do [ -f "$l" ] || fail "$l points to no plugin: $(readlink "$l")"; done
 [ "$(stat -c '%U:%G %a' /var/lib/tapkvm-player)" = "tapkvm-player:tapkvm-player 700" ] || fail "the folder of the paired box is open to others"
 [ "$(getent passwd tapkvm-player | cut -d: -f7)" = /usr/sbin/nologin ] || fail "the account can sign in"

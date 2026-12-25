@@ -6,6 +6,8 @@
 #               update package installed and removed, the upgrade from the previous release,
 #               the installer's package step (scripts/test-distros.sh, D142)
 # - client-floor: the Linux client on older systems, ARM under qemu (scripts/test-client-floor.sh, D153)
+# - arm-packages: the ARM packages (server, client, the Pi Zero W player) installed and
+#               removed under qemu (scripts/test-arm-packages.sh, D156)
 # - attribution: no tool or assistant attribution in files or history (D139)
 # - e2e:        docker/compose.test.yml (server + netd + 3 clients, fault injection)
 # - supply-chain: cargo-deny (licenses, RustSec advisories, bans, sources; deny.toml) + SBOM
@@ -171,6 +173,30 @@ jobs:
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
         with: { platforms: "arm64,arm" }
       - run: scripts/test-client-floor.sh --pkgs dist/prod/packages
+
+  # D156: the boxes and the small screens are ARM, and the other jobs run x86-64. The ARM
+  # packages of this build (server, client, and the Pi Zero W's player, D194) are installed,
+  # started and removed under qemu.
+  arm-packages:
+    needs: [cross]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Check out (SHA-256)
+        shell: bash
+        run: |
+          # GitHub's checkout action makes a SHA-1 repository and cannot fetch these commits.
+          git init -q --object-format=sha256 .
+          git config core.autocrlf false
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          git fetch -q --tags origin "$GITHUB_SHA" "+refs/heads/*:refs/remotes/origin/*" || git fetch -q --tags origin "$GITHUB_REF"
+          git checkout -q --detach "$GITHUB_SHA" 2>/dev/null || git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA" || { echo "checked out $(git rev-parse HEAD), not $GITHUB_SHA"; exit 1; }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: linux-and-pi, path: dist }
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with: { platforms: "arm64,arm" }
+      - run: scripts/test-arm-packages.sh --pkgs dist/prod/packages
 
   distros:
     needs: [distro-list, distro-tests-build, cross]
@@ -608,7 +634,7 @@ jobs:
   # anything. abandoned: GitHub gave a job no runner (D151).
   release-server:
     if: always() && !cancelled() && startsWith(github.ref, 'refs/tags/server-v') && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && !contains(needs.*.result, 'skipped') && !contains(needs.*.result, 'abandoned')
-    needs: [test, distros, attribution, coverage, e2e, supply-chain, fuzz, cross]
+    needs: [test, distros, arm-packages, attribution, coverage, e2e, supply-chain, fuzz, cross]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     # contents: the release; id-token + attestations: build provenance (Sigstore).
@@ -664,7 +690,7 @@ jobs:
 
   release-client:
     if: always() && !cancelled() && startsWith(github.ref, 'refs/tags/client-v') && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && !contains(needs.*.result, 'skipped') && !contains(needs.*.result, 'abandoned')
-    needs: [test, distros, client-floor, attribution, coverage, e2e, supply-chain, fuzz, cross, desktop, android, macos]
+    needs: [test, distros, client-floor, arm-packages, attribution, coverage, e2e, supply-chain, fuzz, cross, desktop, android, macos]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     # contents: the release; id-token + attestations: build provenance (Sigstore).

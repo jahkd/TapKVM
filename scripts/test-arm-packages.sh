@@ -5,7 +5,8 @@
 #   deb arm64   Debian 13 (linux/arm64): the server .deb installed, checked
 #               and purged (packaging/deb/test-install.sh), the client .deb
 #               (packaging/deb/test-client.sh)
-#   deb armhf   the same on Debian 13 (linux/arm/v7)
+#   deb armhf   the same on Debian 13 (linux/arm/v7), and the player of the
+#               Pi Zero W (packaging/deb/test-player.sh, D194)
 #   rpm aarch64 Fedora 44 (linux/arm64): the server and client .rpm
 #               (packaging/rpm/test-install.sh, test-client.sh)
 #   raspios     Raspberry Pi OS as the installer sees it: Debian 13 armhf
@@ -35,7 +36,7 @@ while [ $# -gt 0 ]; do
     *) echo "unknown argument $1" >&2; exit 2 ;;
   esac
 done
-V=$(scripts/lib/version.sh server)
+V=$(scripts/lib/version.sh server); CV=$(scripts/lib/version.sh client)
 qemu_check linux/arm64 linux/arm/v7 || exit 1
 BUILT=""
 if [ "$PKGS" = build ]; then
@@ -48,12 +49,14 @@ if [ "$PKGS" = build ]; then
 fi
 [ -d "$PKGS" ] || { echo "error: no package folder $PKGS (--pkgs build makes one)" >&2; exit 2; }
 PKGS=$(cd "$PKGS" && pwd)
-echo "==> version $V; packages: $PKGS"
+echo "==> server $V, client $CV; packages: $PKGS"
 results=(); fail=0
 run() { # run NAME PLATFORM IMAGE SCRIPT ARGS…: one test script in a clean container
-  local name=$1 plat=$2 img=$3 script=$4; shift 4
+  local name=$1 plat=$2 img=$3 script=$4 v=$CV; shift 4
+  # The two parts have their own versions (D190).
+  case "$name" in server*) v=$V ;; esac
   echo "=== $name ($img, $plat)"
-  if docker run --rm --platform "$plat" -e TAPKVM_EXPECT_VERSION="${EXPECT:-$V}" -v "$PKGS":/pkgs:ro \
+  if docker run --rm --platform "$plat" -e TAPKVM_EXPECT_VERSION="$v" -v "$PKGS":/pkgs:ro \
        -v "$ROOT/$script":/t.sh:ro "$img" bash /t.sh "$@"; then
     results+=("ok      $name"); else results+=("FAILED  $name"); fail=1; fi
 }
@@ -61,8 +64,7 @@ run "server deb arm64" linux/arm64 arm64v8/debian:13 packaging/deb/test-install.
 run "client deb arm64" linux/arm64 arm64v8/debian:13 packaging/deb/test-client.sh arm64
 run "server deb armhf" linux/arm/v7 arm32v7/debian:13 packaging/deb/test-install.sh armhf
 run "client deb armhf" linux/arm/v7 arm32v7/debian:13 packaging/deb/test-client.sh armhf
-EXPECT=$(scripts/lib/version.sh client) \
-  run "player deb armhf" linux/arm/v7 arm32v7/debian:13 packaging/deb/test-player.sh
+run "player deb armhf" linux/arm/v7 arm32v7/debian:13 packaging/deb/test-player.sh
 run "server rpm aarch64" linux/arm64 arm64v8/fedora:44 packaging/rpm/test-install.sh aarch64
 run "client rpm aarch64" linux/arm64 arm64v8/fedora:44 packaging/rpm/test-client.sh aarch64
 echo "=== raspios stand-in (arm32v7/debian:13 with /etc/rpi-issue)"

@@ -281,6 +281,17 @@ if "linux-armv6/tapkvm-player" not in cross or "tapkvm-player_*_armhf.deb" not i
     bad.append("r) the ARMv6 player (D194) is not counted, or its package is not listed")
 if "--features player --bin tapkvm-player" not in open("scripts/check.sh").read():
     bad.append("r) check.sh does not run the unit tests of the ARMv6 player (D194)")
+# The ARM packages are installed before a release of either part (D156, D194).
+ap = jobs.get("arm-packages", {})
+if not any("scripts/test-arm-packages.sh" in r for r in runs("arm-packages")) or "if" in ap:
+    bad.append("r) no arm-packages job for both parts runs scripts/test-arm-packages.sh")
+if not any("arm64,arm" == str((st.get("with") or {}).get("platforms", "")) for st in ap.get("steps", [])):
+    bad.append("r) the arm-packages job does not set up qemu for arm64 and arm")
+for rel in ("release-server", "release-client"):
+    if "arm-packages" not in jobs[rel].get("needs", []):
+        bad.append(f"r) {rel} does not wait for arm-packages")
+if "packaging/deb/test-player.sh" not in open("scripts/test-arm-packages.sh").read():
+    bad.append("r) test-arm-packages.sh does not test the player (D194)")
 cf = jobs.get("client-floor", {})
 if not any("scripts/test-client-floor.sh" in r for r in runs("client-floor")):
     bad.append("r) no client-floor job runs scripts/test-client-floor.sh")
