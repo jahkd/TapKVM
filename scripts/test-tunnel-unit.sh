@@ -5,8 +5,10 @@
 # and must
 #   - connect to the box's tunnel socket (/run/tapkvm-e2e/e2e.sock),
 #   - read its token (/etc/tapkvm-tunnel/token) but nothing in /etc/tapkvm or /var/lib/tapkvm,
-#   - be refused (EPERM) by every loopback and private address, the container's
-#     gateway included, while a public address is not refused,
+#   - be refused (EPERM) by every address that is not Cloudflare's tunnel edge or resolver:
+#     loopback, private, the container's gateway, a public address of the box itself (as an
+#     IPv6 box has) and any other public address, while the edge and the resolvers are not,
+#   - see no other socket in /run (a world-writable one is put there),
 #   - see Cloudflare's resolvers in /etc/resolv.conf,
 # and the real cloudflared must start in it and read the token (a made-up one: it
 # stops at "invalid token", not at a permission).
@@ -39,10 +41,10 @@ fi
 IMG=debian:13
 c="tapkvm-tunnel-unit-$$"
 trap 'docker rm -f "$c" >/dev/null 2>&1 || true' EXIT
-docker run -d --name "$c" --platform linux/amd64 --cgroupns=private -e container=docker --cap-add SYS_ADMIN \
+docker run -d --name "$c" --platform linux/amd64 --cgroupns=private -e container=docker --cap-add SYS_ADMIN --cap-add NET_ADMIN --sysctl net.ipv6.conf.lo.disable_ipv6=0 \
   --security-opt apparmor=unconfined --security-opt seccomp=unconfined --tmpfs /run --tmpfs /run/lock \
   -v "$PWD/deploy":/deploy:ro -v "$(realpath "$CF")":/cf:ro "$IMG" \
-  sh -c 'apt-get -qq update >/dev/null && DEBIAN_FRONTEND=noninteractive apt-get -qq install -y systemd python3-minimal >/dev/null \
+  sh -c 'apt-get -qq update >/dev/null && DEBIAN_FRONTEND=noninteractive apt-get -qq install -y systemd python3-minimal iproute2 >/dev/null \
     && systemctl mask systemd-binfmt.service proc-sys-fs-binfmt_misc.automount proc-sys-fs-binfmt_misc.mount systemd-sysctl.service >/dev/null 2>&1; \
     mount -o remount,rw /sys/fs/cgroup && exec /usr/lib/systemd/systemd' >/dev/null
 for _ in $(seq 180); do
@@ -62,9 +64,14 @@ useradd --system --no-create-home --shell /usr/sbin/nologin tapkvm-tunnel
 install -d -m 0750 -o root -g tapkvm-tunnel /etc/tapkvm-tunnel
 echo 'not-a-real-token' > /etc/tapkvm-tunnel/token; chown root:tapkvm-tunnel /etc/tapkvm-tunnel/token; chmod 0640 /etc/tapkvm-tunnel/token
 install -m 0644 /deploy/tunnel-resolv.conf /etc/tapkvm-tunnel/resolv.conf
+# As on a system with systemd-resolved: resolv.conf is a link into /run, which the unit empties.
+umount /etc/resolv.conf; mkdir -p /run/systemd/resolve; cp /deploy/tunnel-resolv.conf /run/systemd/resolve/stub-resolv.conf
+ln -sf ../run/systemd/resolve/stub-resolv.conf /etc/resolv.conf
 echo 'admin secrets' > /etc/tapkvm/config.toml; chmod 0644 /etc/tapkvm/config.toml
 echo 'secret' > /var/lib/tapkvm/db; chmod 0644 /var/lib/tapkvm/db
-# The box's side: a socket that answers, and a loopback port that would.
+# Public addresses of the box itself: on such a box SSH answers there too.
+ip addr add 93.184.215.14/32 dev lo; ip -6 addr add 2a01:4f8::22/128 dev lo nodad
+# The box's side: a socket that answers, and ports that would.
 python3 - <<'PY' &
 import socket, os, threading
 def unix():
@@ -76,8 +83,10 @@ def tcp(fam, host):
     s = socket.socket(fam); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind((host, 4443)); s.listen()
     while True:
         c, _ = s.accept(); c.sendall(b"loopback"); c.close()
-threading.Thread(target=tcp, args=(socket.AF_INET, "127.0.0.1"), daemon=True).start()
-threading.Thread(target=tcp, args=(socket.AF_INET6, "::1"), daemon=True).start()
+for fam, host in [(socket.AF_INET, "127.0.0.1"), (socket.AF_INET6, "::1"), (socket.AF_INET, "93.184.215.14"), (socket.AF_INET6, "2a01:4f8::22")]:
+    threading.Thread(target=tcp, args=(fam, host), daemon=True).start()
+# Another service's socket that every user may use.
+o = socket.socket(socket.AF_UNIX); o.bind("/run/other.sock"); os.chmod("/run/other.sock", 0o666); o.listen()
 unix()
 PY
 sleep 1
@@ -93,7 +102,7 @@ def tcp(host, port):
     except OSError as e:
         return errno.errorcode.get(e.errno, str(e)) if e.errno else type(e).__name__
 out = {}
-for host, port in [("127.0.0.1", 4443), ("::1", 4443), (gw, 1), (gw, 53), ("1.1.1.1", 443)]:
+for host, port in [("127.0.0.1", 4443), ("::1", 4443), ("93.184.215.14", 4443), ("2a01:4f8::22", 4443), (gw, 1), (gw, 53), ("9.9.9.9", 443), ("1.1.1.1", 443), ("198.41.192.7", 7844), ("198.41.200.13", 7844)]:
     out[f"{host}:{port}"] = tcp(host, port)
 if os.getuid() == 0:  # the control run, outside the unit: addresses only
     print(json.dumps(out)); sys.exit(0)
@@ -107,6 +116,11 @@ def can_read(p):
         open(p).read(); return True
     except OSError:
         return False
+o = socket.socket(socket.AF_UNIX); o.settimeout(3)
+try:
+    o.connect("/run/other.sock"); out["other_socket"] = True
+except OSError:
+    out["other_socket"] = False
 out["token"] = open("/etc/tapkvm-tunnel/token").read().strip()
 out["etc_tapkvm"] = can_read("/etc/tapkvm/config.toml")
 out["var_lib_tapkvm"] = can_read("/var/lib/tapkvm/db")
@@ -141,17 +155,19 @@ bad = []
 # Blocked: dropped (a time-out) or refused with EPERM, where outside the unit the
 # address answered (connected, or the port refused): so the unit's rule did it.
 blocked = ("EPERM", "timeout", "ETIMEDOUT", "TimeoutError")
-for k in ["127.0.0.1:4443", "::1:4443", f"{gw}:1", f"{gw}:53"]:
+for k in ["127.0.0.1:4443", "::1:4443", "93.184.215.14:4443", "2a01:4f8::22:4443", f"{gw}:1", f"{gw}:53", "9.9.9.9:443"]:
     if c[k] in blocked: bad.append(f"{k} does not answer even outside the unit ({c[k]}): nothing proven")
     elif r[k] not in blocked: bad.append(f"{k} is reachable from the unit ({r[k]})")
-if c["1.1.1.1:443"] == "connected" and r["1.1.1.1:443"] != "connected": bad.append(f"a public address is refused ({r['1.1.1.1:443']})")
+for k in ["1.1.1.1:443", "198.41.192.7:7844", "198.41.200.13:7844"]:
+    if c[k] == "connected" and r[k] != "connected": bad.append(f"Cloudflare's {k} is refused ({r[k]})")
+if r["other_socket"]: bad.append("the socket of another service is in reach")
 if r["socket"] != "box": bad.append(f"the tunnel socket: {r['socket']}")
 if r["token"] != "not-a-real-token": bad.append("the token")
 for k in ["etc_tapkvm", "var_lib_tapkvm", "server_runtime"]:
     if r[k]: bad.append(f"{k} is readable")
 if r["resolv"][:2] != ["1.1.1.1", "1.0.0.1"]: bad.append(f"resolv.conf: {r['resolv']}")
 if r["uid"] == 0: bad.append("runs as root")
-print("\n".join("FAIL: " + b for b in bad) if bad else "    ok: the sandbox holds (socket only; loopback, private and the gateway refused; the token readable, /etc/tapkvm not)")
+print("\n".join("FAIL: " + b for b in bad) if bad else "    ok: the sandbox holds (the tunnel socket only; each address but Cloudflare's edge and resolvers refused, the box's own public ones too; the token readable, /etc/tapkvm not)")
 sys.exit(1 if bad else 0)
 PY
 # The real cloudflared in the real unit: it starts, reads the credential, refuses the token.
@@ -162,6 +178,23 @@ J=$(journalctl -u tapkvm-tunnel --no-pager)
 echo "$J" | grep -qiE 'permission denied|operation not permitted|bad system call|SIGSYS' && { echo "$J" | tail -15; fail "cloudflared hit the sandbox"; }
 echo "$J" | grep -qi 'invalid.*token\|token.*invalid\|Provided Tunnel token is not valid' || { echo "$J" | tail -15; fail "cloudflared did not get as far as the token"; }
 ok "cloudflared $(/usr/lib/tapkvm/cloudflared --version | awk '{print $3}') starts in the unit and reads the token"
+# It still gets to Cloudflare: a token of the right form for a tunnel that does not exist. DNS,
+# the search for the tunnel servers and the connection must work, for each protocol, so that
+# Cloudflare itself says no.
+python3 -c 'import base64, json, secrets, uuid
+print(base64.b64encode(json.dumps({"a": secrets.token_hex(16), "t": str(uuid.uuid4()), "s": base64.b64encode(secrets.token_bytes(32)).decode()}).encode()).decode())' > /etc/tapkvm-tunnel/token
+for proto in http2 quic; do
+  systemctl stop tapkvm-tunnel.service; systemctl reset-failed tapkvm-tunnel.service || true
+  mkdir -p /etc/systemd/system/tapkvm-tunnel.service.d
+  printf '[Service]\nEnvironment=TUNNEL_TRANSPORT_PROTOCOL=%s\n' "$proto" > /etc/systemd/system/tapkvm-tunnel.service.d/proto.conf
+  systemctl daemon-reload; since=$(date '+%Y-%m-%d %H:%M:%S'); sleep 1
+  systemctl start tapkvm-tunnel.service || true
+  for _ in $(seq 40); do journalctl -u tapkvm-tunnel --since "$since" --no-pager | grep -qi 'unauthorized\|Register tunnel error from server side' && break; sleep 1; done
+  J=$(journalctl -u tapkvm-tunnel --since "$since" --no-pager)
+  echo "$J" | grep -qi 'unauthorized\|Register tunnel error from server side' || { echo "$J" | tail -20; fail "cloudflared did not get an answer from Cloudflare over $proto"; }
+  ok "cloudflared gets through to Cloudflare over $proto (it refuses the made-up tunnel)"
+done
+systemctl stop tapkvm-tunnel.service
 echo "ALL-CHECKS-RAN"
 IN
 ) || { echo "$out"; echo "FAILED: tunnel unit"; exit 1; }

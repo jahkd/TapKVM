@@ -59,10 +59,15 @@ echo "-- upgrade of a set-up box (D134)"
 mkdir -p /etc/tapkvm/update-keys /etc/systemd/system
 echo "[server]" > /etc/tapkvm/config.toml
 echo "# stale copy" > /etc/systemd/system/tapkvm-server.service
+echo "# stale copy" > /etc/systemd/system/tapkvm-tunnel.service   # remote access is on (D196)
 SRV=$(for f in /pkgs/tapkvm-server_*_"$ARCH".deb; do echo "$f"; break; done)
 dpkg -i "$SRV" > /tmp/upgrade.log 2>&1 || { cat /tmp/upgrade.log; fail "upgrade (dpkg -i again)"; }
 ls /etc/tapkvm/update-keys/*.pub >/dev/null 2>&1 || fail "the upgrade did not bring the signing keys to /etc/tapkvm/update-keys"
 cmp -s /etc/systemd/system/tapkvm-server.service /usr/share/tapkvm/deploy/tapkvm-server.service || fail "the upgrade did not refresh the unit copy"
+cmp -s /etc/systemd/system/tapkvm-tunnel.service /usr/share/tapkvm/deploy/tapkvm-tunnel.service || fail "the upgrade did not refresh the tunnel's unit: the old address rules stay (D196)"
+rm -f /etc/systemd/system/tapkvm-tunnel.service
+dpkg -i "$SRV" > /tmp/upgrade.log 2>&1 || { cat /tmp/upgrade.log; fail "upgrade with remote access off"; }
+[ ! -e /etc/systemd/system/tapkvm-tunnel.service ] || fail "an upgrade made the tunnel's unit on a box with remote access off"
 echo "-- purge"
 apt-get purge -y -qq tapkvm-server > /tmp/purge.log 2>&1 || { cat /tmp/purge.log; fail "purge"; }
 ! dpkg -s tapkvm-server 2>/dev/null | grep -q '^Status: install ok' || fail "tapkvm-server still installed"

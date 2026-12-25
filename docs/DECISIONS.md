@@ -3100,3 +3100,23 @@ A Raspberry Pi 3 has no USB port that can act as a keyboard. An adapter on the s
 | `--no-serial-adapter` | remove the lines; **do not add them again** | The person deletes them | The owner can have written the same lines |
 
 Tests: `the_serial_port_goes_to_the_adapter_only_when_asked`, `the_console_leaves_the_serial_port` and `test-install-env.sh`.
+
+---
+
+## D196 — The tunnel program reaches Cloudflare's tunnel servers and nothing else
+
+**Decided (2026-12-26). Selected by: user** (Cloudflare must not reach SSH or anything else on the box) **and agent** (how).
+
+This changes one row of D159. Its rule was a list of private networks to refuse. A public address of the box was not on that list, thus each port of the box was in reach there. The same was true for the rest of the internet.
+
+| Question | Options | Chosen | Why |
+|---|---|---|---|
+| The rule | add the box's own addresses to the list; nftables; **refuse all, allow Cloudflare's tunnel servers** | `IPAddressDeny=any` and `IPAddressAllow=` in the unit | The addresses of a box change. The list of Cloudflare is short and the same for each box |
+| How wide | each address; **the /24 and /48 networks of the published addresses** | Global, US and FedRAMP regions, and the three resolvers | Cloudflare can add a server in its network, and remote access still works |
+| Other sockets on the box | trust their file rights; **an empty `/run` for the unit** | `TemporaryFileSystem=/run:ro`, then the tunnel socket | A route can also name a Unix socket |
+| Diagnosis from the dashboard | leave it on; **off** | `--management-diagnostics=false` | TapKVM does not use it |
+| Boxes with remote access on | at the next *Turn on*; **with the update** | The installer, the `.deb` and the `.rpm` write the unit again | The rule is a security fix |
+
+What stays: if Cloudflare moves its tunnel servers to other networks, remote access stops until an update of TapKVM. The private network is not affected. The rule needs a kernel with cgroup BPF, as before.
+
+Tests: `the_tunnel_reaches_cloudflare_and_nothing_else`, `scripts/test-tunnel-unit.sh` (each address, the sockets, and the real cloudflared as far as the answer of Cloudflare, with http2 and quic) and the package tests.

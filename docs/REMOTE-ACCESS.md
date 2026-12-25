@@ -79,7 +79,7 @@ A person who can use a root terminal on the box can also remove the lock.
 
 ## What cloudflared on the box can reach
 
-cloudflared runs as its own service user. Its unit cannot use any loopback or private address. Thus it cannot reach the other ports of the box or any device on your network, whatever the tunnel routes at Cloudflare say. It can open only the tunnel socket of the box, which serves the API for the apps over the TLS of the box. A client that comes through the tunnel always counts as the internet address that Cloudflare reports, never as local.
+cloudflared runs as its own service user. Its unit can connect to the tunnel servers and resolvers of Cloudflare only (D196). Thus it cannot reach SSH or another port of the box, a device on your network, or the rest of the internet. The tunnel routes at Cloudflare cannot change that. On the box, it can open only the tunnel socket, which serves the API for the apps over the TLS of the box. A client that comes through the tunnel always counts as the internet address that Cloudflare reports, never as local.
 
 ## Turn it on
 

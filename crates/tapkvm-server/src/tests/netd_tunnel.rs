@@ -376,3 +376,80 @@ fn the_tunnel_starts_again_with_the_server() {
     assert!(wanted.contains(&"tapkvm-server.service"), "wanted by: {wanted:?}");
     assert!(wanted.contains(&"multi-user.target"), "still started at boot: {wanted:?}");
 }
+
+fn unit_nets(key: &str) -> Vec<(std::net::IpAddr, u32)> {
+    let vals = UNIT_TEXT.lines().filter_map(|l| l.strip_prefix(key)).flat_map(|v| v.split_whitespace());
+    vals.map(|v| {
+        let (a, n) = v.split_once('/').unwrap_or((v, ""));
+        let a: std::net::IpAddr = a.parse().unwrap_or_else(|_| panic!("{key}{v}"));
+        (a, n.parse().unwrap_or(if a.is_ipv4() { 32 } else { 128 }))
+    })
+    .collect()
+}
+
+fn in_net(ip: std::net::IpAddr, (net, len): (std::net::IpAddr, u32)) -> bool {
+    use std::net::IpAddr::{V4, V6};
+    match (ip, net) {
+        (V4(a), V4(b)) => (u32::from(a) ^ u32::from(b)).checked_shr(32 - len).unwrap_or(0) == 0,
+        (V6(a), V6(b)) => (u128::from(a) ^ u128::from(b)).checked_shr(128 - len).unwrap_or(0) == 0,
+        _ => false,
+    }
+}
+
+/// D196: cloudflared reaches Cloudflare's tunnel servers and resolvers, and no other address.
+/// A public address of the box (each box with IPv6 has one) is refused as SSH on it would
+/// answer. `scripts/test-tunnel-unit.sh` checks that the kernel does what this says.
+#[test]
+fn the_tunnel_reaches_cloudflare_and_nothing_else() {
+    let deny: Vec<&str> = UNIT_TEXT.lines().filter(|l| l.starts_with("IPAddressDeny=")).collect();
+    assert_eq!(deny, ["IPAddressDeny=any"]);
+    let allow = unit_nets("IPAddressAllow=");
+    let open = |ip: &str| allow.iter().any(|n| in_net(ip.parse().unwrap(), *n));
+    // Cloudflare's list for firewalls: region1 and region2, then the US and FedRAMP regions.
+    for ip in [
+        "198.41.192.7",
+        "198.41.192.227",
+        "198.41.200.13",
+        "198.41.200.233",
+        "2606:4700:a0::1",
+        "2606:4700:a0::10",
+        "2606:4700:a8::1",
+        "2606:4700:a8::10",
+        "198.41.218.1",
+        "198.41.219.10",
+        "2606:4700:a1::1",
+        "2606:4700:a9::10",
+        "162.159.234.1",
+        "172.64.234.10",
+        "2606:4700:f6::1",
+        "2a06:98c1:4d::10",
+    ] {
+        assert!(open(ip), "Cloudflare's {ip} is blocked: the tunnel cannot connect");
+    }
+    let resolvers: Vec<&str> = RESOLV_TEXT.lines().filter_map(|l| l.strip_prefix("nameserver ")).collect();
+    assert!(resolvers.len() >= 3 && resolvers.iter().all(|r| open(r)), "{resolvers:?}");
+    for ip in [
+        "127.0.0.1",
+        "127.0.0.53",
+        "::1",
+        "10.0.0.1",
+        "172.17.0.1",
+        "192.168.1.20",
+        "100.64.0.1",
+        "169.254.1.1",
+        "fe80::1",
+        "fd00::1",
+        "::ffff:127.0.0.1",
+        "93.184.215.14",
+        "2a01:4f8::22",
+        "9.9.9.9",
+        "104.16.0.1",
+        "2606:4700::1",
+    ] {
+        assert!(!open(ip), "{ip} is open to the tunnel");
+    }
+    // Whole networks only as wide as Cloudflare's own.
+    assert!(allow.iter().all(|(a, n)| *n >= if a.is_ipv4() { 24 } else { 48 }), "{allow:?}");
+    assert!(UNIT_TEXT.contains("TemporaryFileSystem=/run:ro\n"), "no socket of another service");
+    assert!(UNIT_TEXT.contains(" --management-diagnostics=false run "), "no diagnosis of the box from the dashboard");
+}

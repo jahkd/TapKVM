@@ -58,7 +58,7 @@ else
   fi
   # D140: the service can open the TPM.
   if [ -f /usr/share/tapkvm/scripts/lib/tpm-access.sh ]; then sh /usr/share/tapkvm/scripts/lib/tpm-access.sh /usr/share/tapkvm || :; fi
-  for u in tapkvm-server.service tapkvm-netd.service; do
+  for u in tapkvm-server.service tapkvm-netd.service tapkvm-tunnel.service; do
     if [ -f "/etc/systemd/system/$u" ] && [ -f "/usr/share/tapkvm/deploy/$u" ]; then
       install -m 0644 "/usr/share/tapkvm/deploy/$u" "/etc/systemd/system/$u"
     fi

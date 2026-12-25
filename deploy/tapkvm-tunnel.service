@@ -3,11 +3,12 @@
 # remote access on, with the token and resolv.conf beside it in /etc/tapkvm-tunnel; removed
 # with them when it is turned off. Nothing of it is on a box that never used it.
 #
-# What cloudflared can reach: Cloudflare's edge on the internet, and the box's tunnel
-# socket (bound in read-only as /run/tapkvm-e2e). Every loopback and private address is
-# denied (IPAddressDeny), so neither the box's other ports nor any device on the network
-# is in reach, whatever the tunnel's routes at Cloudflare say. DNS goes to Cloudflare's
-# public resolvers (deploy/tunnel-resolv.conf), not to the router. scripts/test-tunnel-unit.sh
+# What cloudflared can reach: Cloudflare's tunnel servers and resolvers on the internet, and
+# the box's tunnel socket (bound in read-only as /run/tapkvm-e2e). Each other address is
+# denied (IPAddressDeny=any, D196): the box's own ports such as SSH, also on a public address
+# of the box, each device on the network, and the rest of the internet, whatever the tunnel's
+# routes at Cloudflare say. DNS goes to Cloudflare's public resolvers
+# (deploy/tunnel-resolv.conf), not to the router. scripts/test-tunnel-unit.sh
 # checks all of it in a systemd container.
 [Unit]
 Description=TapKVM remote access (Cloudflare tunnel, end to end encrypted)
@@ -26,16 +27,24 @@ ConditionPathExists=/usr/lib/tapkvm/cloudflared
 User=tapkvm-tunnel
 Group=tapkvm-tunnel
 # Updates come from the box's daily job, never from cloudflared itself (its binary is read-only).
-ExecStart=/usr/lib/tapkvm/cloudflared --no-autoupdate tunnel --edge-ip-version auto run --token-file /etc/tapkvm-tunnel/token
+ExecStart=/usr/lib/tapkvm/cloudflared --no-autoupdate tunnel --edge-ip-version auto --management-diagnostics=false run --token-file /etc/tapkvm-tunnel/token
 Restart=on-failure
 RestartSec=10
 MemoryMax=160M
 TasksMax=64
 
+# No other service's socket: /run is empty but for the tunnel socket.
+TemporaryFileSystem=/run:ro
 BindReadOnlyPaths=/run/tapkvm-server/e2e:/run/tapkvm-e2e
 BindReadOnlyPaths=/etc/tapkvm-tunnel/resolv.conf:/etc/resolv.conf
 InaccessiblePaths=-/etc/tapkvm -/var/lib/tapkvm -/run/tapkvm -/run/tapkvm-server -/run/dbus -/home -/root
-IPAddressDeny=localhost link-local multicast 0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 172.16.0.0/12 192.0.0.0/24 192.168.0.0/16 198.18.0.0/15 240.0.0.0/4 ::/128 fc00::/7 fec0::/10
+IPAddressDeny=any
+# The networks of the addresses that Cloudflare lists for cloudflared ("Tunnel with firewall":
+# global, US and FedRAMP regions), then the resolvers.
+IPAddressAllow=198.41.192.0/24 198.41.200.0/24 2606:4700:a0::/48 2606:4700:a8::/48
+IPAddressAllow=198.41.218.0/24 198.41.219.0/24 2606:4700:a1::/48 2606:4700:a9::/48
+IPAddressAllow=162.159.234.0/24 172.64.234.0/24 2606:4700:f6::/48 2a06:98c1:4d::/48
+IPAddressAllow=1.1.1.1 1.0.0.1 2606:4700:4700::1111
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
 
 CapabilityBoundingSet=

@@ -9,6 +9,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ## [Unreleased]
 
+### Security
+- **The tunnel reaches only what it needs (D196).** It can use the tunnel servers and resolvers of Cloudflare. On the box, it can use the encrypted socket of TapKVM. The box refuses it each other address. Before, private addresses were refused, but a public address of the box was not. Many boxes have such an address with IPv6. A changed route in the Cloudflare account could then reach SSH on it. Update each box that uses remote access.
+- The Cloudflare dashboard can no longer ask the tunnel program for diagnosis data of the box.
+
+### Fixed
+- An update with the `.deb` or `.rpm` did not bring the new rules of the tunnel service.
+
 ## [1.4.0] - 2026-12-25
 
 ### Added
