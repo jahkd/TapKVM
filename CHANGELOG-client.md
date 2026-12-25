@@ -9,6 +9,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-25
+
 ### Added
 - **Desktop: an installed update starts by itself (D198).** A full-screen display starts the new version after a notice of 10 seconds. A window that shows a box does this after 10 minutes without use. It never does this while you control or record. The same box opens again in the same window. *Install updates automatically* in Preferences turns this off.
 - **Mac: the app updates itself.** The client replaces the whole app from the signed disk image. If it cannot do this, you get the disk image in Downloads, as before.
@@ -16,15 +18,6 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - If a new version does not start, the old version comes back. The client does not install that version by itself again.
 - **Desktop and Android: a notice before the box restarts.** After system updates, the box can need a restart (D197). The apps show the time that is left, and you can continue to work. *Postpone* asks the box to restart later, if your account may do this. This needs a box that sends the notice.
 - The desktop client tells the box when it is a full-screen display (`?display=1`). A restart of the box after system updates then does not wait for it.
-
-### Fixed
-- **Linux: the full-screen screen stayed off after an update.** The service stopped the new version when the old one ended. Now the launcher starts the new version. A Mac with full screen at login had the same fault.
-- The packages for older systems (`tapkvm-client-compat`) got the main package as their update, which such a system cannot install. They now get their own kind.
-- Windows: with full screen at login on, only the first update of a session was installed. The old program still ran, and the client could not delete it.
-
-## [1.4.0] - 2026-12-25
-
-### Added
 - The apps save the private addresses that the box tells them, and try them over a VPN, where a search does not work. This needs a box with the server 1.4.0 or newer.
 
 ### Changed
@@ -35,6 +28,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - A computer without AES hardware asks the box for ChaCha20 encryption, which needs less processor time there.
 
 ### Fixed
+- **Linux: the full-screen screen stayed off after an update.** The service stopped the new version when the old one ended. Now the launcher starts the new version. A Mac with full screen at login had the same fault.
+- The packages for older systems (`tapkvm-client-compat`) got the main package as their update, which such a system cannot install. They now get their own kind.
+- Windows: with full screen at login on, only the first update of a session was installed. The old program still ran, and the client could not delete it.
 - A long message over the picture went out of the window. Now it wraps, in the middle of the picture. The desktop client and the Android app both do this.
 - In a small window, the texts of the status bar were drawn over each other.
 - A connection that the box closed was explained with a long technical text and a link.
