@@ -45,15 +45,15 @@ An administrator can open the full admin page of the box away from home, from a 
 **Turn it on.** This is off by default, and it is for the whole box. Remote access must be on. Only an account with the right to manage security can change it:
 
 - On the admin page: Settings → Network → *Remote access* → *Admin page over the internet*.
-- On Android: open the settings of the app. The switch is under the name of the box.
-- On Windows, macOS and Linux: connect to the box. The switch is in the *Help* menu.
+- On Android: *Admin page* in the menu of the box.
+- On Windows, macOS and Linux: *Admin page over the internet…* in the ⋯ menu of the box, or in the *File* menu while you watch it.
 
 The box asks for the authenticator code of the account, or for the password if the account has no authenticator.
 
 **Open the page.**
 
-- On Android: *Admin page* in the menu of the box, or *Open admin page* in *Settings*. The page opens in the app.
-- On Windows, macOS and Linux: Help → *Open the box's admin page*. The page opens in your browser. It works while the TapKVM program runs.
+- On Android: *Admin page* in the menu of the box, then *Open admin page*. The page opens in the app.
+- On Windows, macOS and Linux: *Open the admin page* in the ⋯ menu of the box, or in the *File* menu while you watch it. The page opens in your browser. It works while the TapKVM program runs.
 
 On the network of the box, the page opens immediately. Away from it, the box first asks for the code or the password. After that, the page has all its functions, also the terminal and the files. Use an authenticator on each administrator account.
 

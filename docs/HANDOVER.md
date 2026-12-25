@@ -2,7 +2,7 @@
 
 **Read this first when you take over.** Keep it current. A person who changes the state, priorities or known issues updates this file in the same commit.
 
-*Last updated: 2026-12-25 (D1–D193, server release 1.3.2, client release 1.3.2: each program finds the releases of its own part (D179). The admin page (D180) and the Android app (D183) fit more screens, and the desktop client has a new look (D182). GitHub builds production only (D181). The admin page opens over the internet from the apps (D185), and Remote Desktop and VNC are gone (D186). 1.3.0 is the last joint release: after it, each part has its own version, changelog, tag and release (D190).)*
+*Last updated: 2026-12-25 (D1–D195, server release 1.3.2, client release 1.3.2: each program finds the releases of its own part (D179). The admin page (D180) and the Android app (D183) fit more screens, and the desktop client has a new look (D182). GitHub builds production only (D181). The admin page opens over the internet from the apps (D185), and Remote Desktop and VNC are gone (D186). 1.3.0 is the last joint release: after it, each part has its own version, changelog, tag and release (D190).)*
 
 ## Now (state in one screen)
 
@@ -92,6 +92,12 @@ Before the reinstall, the 1.0.0 development build passed 21 feature checks on th
   - The apps find a box with a new address by its certificate, and save the address.
   - The server writes a new address, a new hostname and another board to the audit trail. It connects its services again.
   - The power pins wait for a confirmation on another board.
+
+- **For 1.4.0, not released:**
+  - `tapkvm-player` shows a box on a Pi Zero W without a desktop (D194). It plays 720p on the real board. The board drops off the network by itself, also with no player running. Do the long test after that fault is found.
+  - `setup-pi.sh --serial-adapter` for a Raspberry Pi 3B+ with an Arduino Micro (D195). The next step is the real board: 1080p30 and 720p60, sound, and the adapter.
+  - In the desktop client, errors and updates are dialogs. In the client and the Android app, the admin page is in the menu of the box.
+- **Two streams at the same time, full and light:** studied, not built. The protocol and the tunnel permit it. Nobody measured a Raspberry Pi 3B+ that decodes, scales and encodes a second picture. Measure that first. With 1080p30, the encoder has no room for a second stream. A Pi Zero W as the server stays at one stream.
 
 ## Priorities (in order)
 0. **After 1.3.0:**
@@ -186,7 +192,7 @@ scripts/pi-smoke.sh <user>@<host>             # health + a real viewer session o
 ```
 
 ## Where the knowledge is
-- Why: `docs/DECISIONS.md` (D1–D193).
+- Why: `docs/DECISIONS.md` (D1–D195).
 - Who can do what: `docs/ACCESS.md` (generated, checked by a test).
 - Use: `docs/USER-GUIDE.md`. Setup: `docs/SETUP.md`. Boards: `docs/HARDWARE.md`.
 - What changed: `CHANGELOG-server.md`, `CHANGELOG-client.md`, and `CHANGELOG.md` up to 1.3.0. History per session: `docs/devlog/`.

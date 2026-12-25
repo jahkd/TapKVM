@@ -3064,3 +3064,46 @@ A card can move to another board of the same family. The certificate, the accoun
 **What stays possible:** the server sees another board at its start, not another wiring on the same model. A board of another family does not start from the card: install it again and restore a backup.
 
 Tests: `power_pins_wait_for_a_confirmation_on_another_board`, `boxid.rs`, `bootcfg_tests.rs` and `a_name_that_is_gone_is_replaced_by_the_address`.
+
+---
+
+## D194 — A picture-only player for the Pi Zero W
+
+**Decided (2026-12-25). Selected by: user** (a full-screen player on a Raspberry Pi Zero W, with the video chip) **and agent** (how).
+
+This changes D134 and D144: ARMv6 gets a client again. The window client stays as it is and does not run there. D144 removed the hardware player of 1.0.14. That code does not come back: the new player uses the connection code of the other apps.
+
+| Question | Options | Chosen | Why |
+|---|---|---|---|
+| The program | a mode of the window client; **a program of its own, `tapkvm-player`** | A static ARMv6 program with no window code | The compiler for the window client makes ARMv7 programs, which stop on a Pi Zero W |
+| The decoder | in the program; **the video chip, through GStreamer** | `v4l2h264dec` and `kmssink` | The processor is too slow for the picture |
+| Decoder libraries | in the package; **from Raspberry Pi OS** | `gst-launch-1.0` as a child process | The system gives the security updates for them. A fault there does not stop the player |
+| The connection | the code of 1.0.14; **`net.rs` and `tapkvm-reach`** | Pinned certificate, tunnel, search for a box with a new address | One place for the security rules |
+| Pairing | user name and password; **the pairing link, on the standard input** | The link has the certificate of the box | Nothing secret is on the command line or in the log |
+| The service | on after the install; **off until the person turns it on** | An account of its own, no rights that it does not need | It takes the screen, thus a desktop cannot run at the same time |
+| Another certificate at the address of the box | stop; **look for the box again each minute** | The pin refuses the device before the token is sent | The router can give the address to another device while the box is off. A stopped player would stay dark |
+| A removed device | try again; **stop with exit code 78 after three refusals in a row** | The service does not start again | A person must look at it. One refusal can be a fault of the moment |
+| The cipher | AES first; **ChaCha20 first on a processor without AES** | All clients do this now | AES in software costs the most processor time there |
+| Sound, keyboard and mouse | as in the window client; **none** | The picture only | One slow core. The request was for a screen |
+| Updates | by itself; **`tapkvm-player update`, as root** | It checks the release signature, then installs the package | A service with few rights cannot install packages |
+| The package | in `tapkvm-client`; **`tapkvm-player`, armhf only** | `tapkvm-client` continues to refuse ARMv6 | A clear name, and no wrong program on a board |
+
+Tests: `src/tests/player.rs`, `without_aes_hardware_a_client_asks_for_chacha20_first` and `packaging/deb/test-player.sh`.
+
+---
+
+## D195 — The serial pins for a keyboard and mouse adapter
+
+**Decided (2026-12-25). Selected by: user** (a Raspberry Pi 3B+ with an Arduino Micro) **and agent** (how).
+
+A Raspberry Pi 3 has no USB port that can act as a keyboard. An adapter on the serial pins does that work (D72). The person had to change the boot settings by hand.
+
+| Question | Options | Chosen | Why |
+|---|---|---|---|
+| When | always; when an adapter is found; **only with `--serial-adapter`** | The choice is kept for updates (D134) | It turns off Bluetooth and the serial console, and some people use these |
+| Which UART | the small one; **the full one, with `disable-bt`** | `enable_uart=1` and `dtoverlay=disable-bt` | With the small one, `enable_uart=1` holds the video core at a low clock, and the encoder is in that core |
+| The console | leave it; **remove it from `cmdline.txt`** | A copy of the file stays | The console sends text to the adapter |
+| Where the lines come from | the installer script; **the board profile** (`serial.boot`) | Other boards can get their own lines | The script stays free of board names |
+| `--no-serial-adapter` | remove the lines; **do not add them again** | The person deletes them | The owner can have written the same lines |
+
+Tests: `the_serial_port_goes_to_the_adapter_only_when_asked`, `the_console_leaves_the_serial_port` and `test-install-env.sh`.

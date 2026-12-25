@@ -105,8 +105,11 @@ scripts/build-all.sh --jobs 2                          # at most two builds at o
 |---|---|---|---|---|---|---|---|---|
 | Server | yes | yes | yes | yes | yes | not released ¹ | not released ¹ | not released ¹ |
 | Client (window) | yes | yes | yes | no ² | no ² | yes | yes | on a Mac |
+| `tapkvm-player` (picture only, D194) | no | no | no | yes | no | no | no | no |
 
-¹ D143: the server is released for Linux only. Capture, the USB keyboard/mouse, the installer and updates are Linux-only. Its code still compiles for macOS (`scripts/lib/check-macos.sh`), but no check compiles it for Windows. For tests, `scripts/build-macos.sh --with-server` builds it on a Mac. ² D144: too slow for software decoding (ARMv6: Pi Zero W, Pi 1) or not built (RISC-V). 1.0.15 removed the command-line client and the TV box service that ran there.
+¹ D143: the server is released for Linux only. Capture, the USB keyboard/mouse, the installer and updates are Linux-only. Its code still compiles for macOS (`scripts/lib/check-macos.sh`), but no check compiles it for Windows. For tests, `scripts/build-macos.sh --with-server` builds it on a Mac. ² D144: too slow for software decoding (ARMv6: Pi Zero W, Pi 1) or not built (RISC-V). 
+
+`tapkvm-player` is for ARMv6. `scripts/build-all.sh` builds it with the ARMv6 server, as a static program.
 
 **macOS** is built on a Mac with `scripts/build-macos.sh`. The client links the Apple frameworks, which come with the macOS SDK. Their licence permits their use only on Apple hardware.
 
@@ -151,6 +154,7 @@ scripts/package.sh windows --exe tapkvm-client.exe --arch x64 # zip with install
 | `tapkvm-server_<ver>_amd64.deb` | `x86_64-unknown-linux-musl` | Linux PCs |
 | `tapkvm-server_<ver>_riscv64.deb` | `riscv64gc-unknown-linux-musl` | RISC-V boards (VisionFive 2, Milk-V, …) |
 | `tapkvm-client_<ver>_<arch>.deb` | `linux-x86_64/`, `linux-aarch64/`, `linux-armv7/` `tapkvm-client` (glibc) | the client for amd64, arm64 and armhf (ARMv7 and up), none for riscv64 |
+| `tapkvm-player_<ver>_armhf.deb` | `linux-armv6/` `tapkvm-player` (static) | the picture-only player for the Pi Zero W and Pi 1 (D194) |
 | `tapkvm-client-compat_<ver>_<arch>.deb` | the same folders, `tapkvm-client-compat` (glibc 2.17) | the same client for older systems (D153). It and `tapkvm-client` replace each other |
 
 **`tapkvm-server` .deb:**
@@ -158,6 +162,8 @@ scripts/package.sh windows --exe tapkvm-client.exe --arch x64 # zip with install
 - `/usr/share/tapkvm/`: the complete installer tree from `cargo xtask release-tree`. It has the scripts with every installer step and preflight check, and `deploy/` with the update keys. It also has the board and OS profiles and the docs, the same files as an update package. The wrapper **`/usr/share/tapkvm/setup-pi.sh`** runs the installer with `--binary /usr/bin/tapkvm-server`. Then it makes `/usr/local/bin/tapkvm-server` a symlink to the packaged binary.
 - Depends: GStreamer tools + base/good plugins. Recommends: plugins-bad, v4l-utils, NetworkManager, avahi, … (the `setup-pi.sh` list). Static musl binary: no libc dependency.
 - **The installation does not set up anything.** `postinst` only prints the next step (`sudo /usr/share/tapkvm/setup-pi.sh`). It creates no user, no config and enables nothing. Upgrades restart services that are running. Purge keeps `/etc/tapkvm` and `/var/lib/tapkvm` (database, audit chain).
+
+**`tapkvm-player` .deb** (D194, armhf only): `/usr/bin/tapkvm-player` from `linux-armv6/`, its service (off after the install) and links to the few GStreamer plugins that it uses. The plugins come from the system. `packaging/deb/test-player.sh` tests the package in a container.
 
 **`tapkvm-client` .deb and .rpm** (D131, D144): `/usr/bin/tapkvm-client` (the client, `dist/<variant>/bin/linux-*/tapkvm-client`), the full-screen launcher `/usr/bin/tapkvm-client-kiosk`, the menu entry and icons, from `packaging/client/`. Links keep the names of 1.0.14 working: `/usr/bin/tapkvm-viewer` → `tapkvm-client` and `/usr/bin/tapkvm-viewer-kiosk` → `tapkvm-client-kiosk`.
 

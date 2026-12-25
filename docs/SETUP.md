@@ -107,13 +107,14 @@ sudo HOTSPOT_PASSWORD='choose-a-good-one' ./scripts/setup-pi.sh  # or choose it 
 | `--pi5-port cam0` | C790 on the CAM0 port of the Pi 5 |
 | `--reboot` | Reboot at the end without a question |
 | `--no-usb-gadget` / `--usb-gadget` | Pi Zero: keep the USB data port a host port / undo that |
+| `--serial-adapter` / `--no-serial-adapter` | Give the serial pins to a keyboard and mouse adapter ([HARDWARE.md](HARDWARE.md)) / forget that choice. The serial console and Bluetooth of a Raspberry Pi go off (D195). `--no-serial-adapter` does not change the boot files: the installer tells you which lines to delete |
 | `--no-zsh` | Do not change the login shells |
 | `--no-security-tools` | Do not install fail2ban, needrestart, apt-listbugs and libpam-tmpdir. By default, the installer installs the tools that this system supports one time, in the background. You then manage them on the admin page (D121) |
 | `--allow-brew` | Can take a tool from the newest Homebrew release if the package manager cannot supply it (x86-64 and 64-bit ARM, D86) |
 | `--force-os` | Install on an operating system marked "not supported" in `distros/` (at your own risk, see distros/README.md) |
 | `--reset` | Delete the data and settings of TapKVM, then install as new. It asks you to type `RESET` (docs/OPERATIONS.md § Reset a device) |
 
-The installer keeps `--no-usb-gadget`, `--pi5-port` and `--no-zsh` in `/etc/tapkvm/install.env`. It also keeps your answer about the change to NetworkManager there. Every later run and update uses them again (D134). To get the question again, delete its line there.
+The installer keeps `--no-usb-gadget`, `--serial-adapter`, `--pi5-port` and `--no-zsh` in `/etc/tapkvm/install.env`. It also keeps your answer about the change to NetworkManager there. Every later run and update uses them again (D134). To get the question again, delete its line there.
 
 **Environment:**
 - `HOTSPOT_PASSWORD`: the setup hotspot password, 8–63 bytes. Plain letters count 1 byte, accented letters 2.

@@ -326,6 +326,10 @@ enough.
 only 3.3 V. Connect only Pi TX → Arduino RX and GND, or put a level shifter on
 the return wire.
 
+The USB cable of the Arduino goes to the HDMI source. Do not put it in the TapKVM device.
+On a Raspberry Pi Zero W, Zero 2 W, 3 or 4, run `setup-pi.sh --serial-adapter` one time. It gives the serial pins to the
+adapter: the serial console and Bluetooth go off (D195).
+
 Connection to the 40-pin header of a Raspberry Pi (3.3 V logic). **Never
 connect the 5 V pins of the two boards**: the USB port of the source supplies
 power to the adapter.
@@ -342,7 +346,7 @@ power to the adapter.
   `uart6-m1` overlay. TapKVM accepts the serial names of every SoC (`ttyS`,
   `ttyAMA`, `ttyAML`, `ttyTHS`, `ttymxc`, `ttyLP`, `ttySAC`, `ttyO`). It hides
   the phantom `ttyS` ports of a PC (D134).
-- The serial pins of the Pi must be free: `sudo raspi-config` → *Interface
+- On another Raspberry Pi (2, 400, 5, 500), the serial pins must be free: `sudo raspi-config` → *Interface
   Options* → *Serial Port* → login shell **No**, hardware **Yes**. The port is
   then `/dev/serial0`.
 - With a USB-serial cable, the port is under `/dev/serial/by-id/…`. This name

@@ -31,7 +31,7 @@ Server **1.3.2**, clients **1.3.2**. MIT licensed. No cloud service or account n
 | Boards | 28 board profiles ([boards/README.md](boards/README.md)). Raspberry Pi: Zero W to Pi 5, and Pi 400/500. Also Rockchip (Radxa, Orange Pi, NanoPi), Amlogic (ODROID, Khadas, Libre Computer), BeagleBoard, StarFive VisionFive 2, NVIDIA Jetson, generic x86-64 and generic Linux. Tested on a device: the **Pi Zero W** and **x86-64 PCs** (NVIDIA, AMD encoders) as servers, the **Pi 3B** as a client. The other profiles are written from vendor documentation. |
 | CPUs | ARMv6, ARMv7, ARM64, x86-64, RISC-V 64 (static musl builds) |
 | Server systems | Raspberry Pi OS (tested on a device). Debian 13 and 12, Ubuntu 26.04 and 24.04, Fedora 44, Rocky Linux 9, AlmaLinux 9 and 10, Arch Linux. Each of these is tested in containers for every release. Armbian and other Debian or Ubuntu derivatives are detected. Alpine, DietPi and openSUSE (from 1.0.15) are refused by the installer, which says why. Details: [docs/PLATFORMS.md](docs/PLATFORMS.md), [distros/README.md](distros/README.md). |
-| Client | A window program for Windows (x64, ARM64), macOS (Apple Silicon, no Intel Macs from 1.0.15, D147) and Linux (x86-64, ARM64, ARMv7). Linux needs glibc 2.35 or newer. `tapkvm-client-compat` is for older systems such as Rocky Linux 8 and Ubuntu 18.04. A Pi 3B or newer on a TV can show the client full screen at login. No client for ARMv6 or RISC-V (server only) ([docs/CLIENT.md](docs/CLIENT.md), [docs/PLATFORMS.md](docs/PLATFORMS.md)) |
+| Client | A window program for Windows (x64, ARM64), macOS (Apple Silicon, no Intel Macs from 1.0.15, D147) and Linux (x86-64, ARM64, ARMv7). Linux needs glibc 2.35 or newer. `tapkvm-client-compat` is for older systems such as Rocky Linux 8 and Ubuntu 18.04. A Pi 3B or newer on a TV can show the client full screen at login. A Pi Zero W can be a full-screen monitor with `tapkvm-player` (picture only, D194). No client for RISC-V (server only) ([docs/CLIENT.md](docs/CLIENT.md), [docs/PLATFORMS.md](docs/PLATFORMS.md)) |
 
 ## Quick start
 
@@ -68,7 +68,7 @@ scripts/dev-server.sh           # local server; scripts/check.sh before committi
 | Test a release, feature by feature | [docs/TEST-PLAN.md](docs/TEST-PLAN.md) |
 | Write your own client, for example for iOS | [docs/PROTOCOL.md](docs/PROTOCOL.md) |
 | See how it works inside | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
-| Know *why* it is built this way | [docs/DECISIONS.md](docs/DECISIONS.md) (D1–D193, every option and the choice) |
+| Know *why* it is built this way | [docs/DECISIONS.md](docs/DECISIONS.md) (D1–D195, every option and the choice) |
 
 ## Quality
 

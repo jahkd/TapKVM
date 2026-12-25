@@ -10,6 +10,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 ## [Unreleased]
 
 ### Added
+- **The installer sets up the serial pins for a keyboard and mouse adapter (D195).** The option is `setup-pi.sh --serial-adapter`. It is for the Raspberry Pi Zero W, Zero 2 W, 3 and 4. The adapter is an Arduino Micro, a Pico or a CH9329. The serial console and Bluetooth go off. Updates keep the setting.
 - **The box notices a new IP address (D192).** The bell and the audit trail show it, and the signed-in apps get the address. Home Assistant, audit forwarding and syslog connect again at once. An outgoing alert is optional: Settings → Integrations → *New network address*.
 - **The box notices that its card runs in another board (D193).** An alert says what to check. The power buttons stay off until an administrator confirms their pins (Settings → Remote control → Power, or `admin power confirm-pins`).
 - **A new hostname works without a restart (D193).** The links, the network search and Home Assistant get the new name. The certificate stays, so the apps show no warning.
@@ -18,8 +19,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - The installer writes the USB setting of the Raspberry Pi Zero and 4 for that model only. On another model, the same line can turn off the Ethernet port. A card gets this when the installer runs again in the old board, before the card moves. In another board, the installer reports the old line (D193).
 
 ### Fixed
+- The repair of the capture drivers did not find the camera receiver of a Raspberry Pi. The kernel gave its driver another name (`bcm2835_unicam_legacy`). The System page could also unload that driver.
+- On a board without a USB device port, the installer said that remote keyboard and mouse is not possible. It now names the adapter and the pins. The device check warns if the USB cable of an Arduino is in the TapKVM device and not in the source.
 - The rows of the power pins have their labels in the correct column on a wide screen. A power LED that cannot be read is no longer shown as not wired.
 - Audit entries sent on a connection that was already dead were lost at the collector. The box now sends them again. The collector can get an entry two times, with the same number and hash. Entries that did not arrive also go to a new collector.
+- A client on a slow link that did not sign in within 10 seconds got the answer that its device was refused. The box now closes the connection, and the client tries again.
 
 ## [1.3.2] - 2026-12-25
 

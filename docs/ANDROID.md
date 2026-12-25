@@ -70,9 +70,10 @@ These items work:
   removes the saved one. You can also type the tunnel in under *Edit* on the
   menu of the box card. The app does not show it again after you save it. The
   tunnel is optional: a box without one works on this network as before.
-- **The admin page (D185):** *Admin page* in the menu of a box opens its admin
-  page in the app. The account must have the right to use it. *Settings* has the same
-  button and the switch *Admin page over the internet* for each box. Away from
+- **The admin page (D185):** *Admin page* in the menu of a box opens its
+  options. They are the button *Open admin page* and the switch *Admin page
+  over the internet*. The page opens in the app. The account must have the right to use
+  it. The app asks the box for these options when you open them. Away from
   home, the box asks for the authenticator code or the password. Android asks
   where to save a file that you download from the page. The app shows only the
   page of the box there, and keeps nothing of it. The page needs Android
@@ -114,7 +115,8 @@ These items work:
   internet address use Android's secure field with an eye button. The
   keyboard learns nothing from it, and its text cannot be copied out.
 - **Back (D162):** Back closes a sheet, leaves full screen, leaves the viewer
-  or Settings, in that order. On the list with nothing open, Back puts the app
+  or Settings, in that order. From the code or password for the admin page it
+  goes to the options of the box. From *About* and *Diagnostics* it goes to Settings. On the list with nothing open, Back puts the app
   away. Android 13 and newer give Back to the app through its back callback.
 - **The interface** (`android/DESIGN.md`): see the design document for the
   list, the viewer, the sheets and Settings. Light and dark themes follow the
@@ -161,8 +163,13 @@ These items work:
   becomes a grid on wider windows (cards at least 270 dp wide). In landscape,
   the top bar of the viewer floats over the picture. The viewer is always landscape, also
   with the rotation lock on (D169). The list and Settings turn with the phone.
-- **Diagnostics:** Settings, *Diagnostics* shows what runs on the phone, for
-  a fault report, with no addresses. *Copy* puts it on the clipboard.
+- **Messages over the picture:** a connection message is in the middle of the
+  picture. A long message wraps, and scrolls if it does not fit.
+- **About:** Settings, *About* shows the version, the licence, the video
+  decoder and the security. It has links to the project page and to the
+  open-source notices.
+- **Diagnostics:** Settings, *Diagnostics* opens a page that shows what runs on
+  the phone, for a fault report, with no addresses. *Copy* puts it on the clipboard.
 
 These items do not work yet:
 
@@ -241,7 +248,7 @@ Install on a phone or emulator with `adb install -r dist/prod/bin/android/tapkvm
 | Path | What |
 |---|---|
 | `android/settings.gradle.kts`, `android/app/build.gradle.kts` | the Gradle project. The versions are in `android/gradle/libs.versions.toml`. |
-| `android/app/src/main/kotlin/org/tapkvm/android/` | the app. `TapKvmActivity.kt` (the activity: links, shares, Back, full screen), `AppModel.kt` (the state of the screens), `BoxesScreen.kt`, `Viewer.kt`, `Sheets.kt`, `SettingsScreen.kt`, `AdminPage.kt` (the admin page of a box in a web view), `Scanner.kt` (Camera2 and the photo picker), `Preview.kt` (the shape of the camera picture), `LocalNetwork.kt` (*Nearby devices*), `WifiRoute.kt` (Wi-Fi beside mobile data), `Updater.kt` (the installer of Android and the notifications), `Theme.kt`. |
+| `android/app/src/main/kotlin/org/tapkvm/android/` | the app. `TapKvmActivity.kt` (the activity: links, shares, Back, full screen), `AppModel.kt` (the state of the screens), `BoxesScreen.kt`, `Viewer.kt`, `Sheets.kt`, `SettingsScreen.kt` (also About and Diagnostics), `TopBar.kt` (the one top bar), `AdminPage.kt` (the admin page of a box in a web view), `Scanner.kt` (Camera2 and the photo picker), `Preview.kt` (the shape of the camera picture), `LocalNetwork.kt` (*Nearby devices*), `WifiRoute.kt` (Wi-Fi beside mobile data), `Updater.kt` (the installer of Android and the notifications), `Theme.kt`. |
 | `android/app/src/main/kotlin/org/tapkvm/android/Engine.kt`, `Model.kt` | the calls to the Rust engine and the data that comes back (JSON) |
 | `android/app/src/main/kotlin/org/tapkvm/android/KeystoreSealer.kt` | seals the device tokens with a key in the Android Keystore |
 | `android/app/src/main/AndroidManifest.xml`, `android/app/src/main/res/` | the manifest, the themes, the launcher icons, the backup rules, the network rules (plain HTTP to this phone only) |

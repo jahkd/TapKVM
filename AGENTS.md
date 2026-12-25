@@ -2,7 +2,7 @@
 
 TapKVM = HDMI → Wi-Fi streamer.
 - **Pi box:** Raspberry Pi with a C790/TC358743 capture board runs `tapkvm-server` (Rust): capture through `gst-launch` subprocesses, auth, RAM SQLite, web admin GUI, root helper `netd`.
-- **Client:** native Rust `tapkvm-client`, a window program only (D144). Tests use `tapkvm-test-client` (feature `test-tools`, never released).
+- **Client:** native Rust `tapkvm-client`, a window program only (D144). `tapkvm-player` (feature `player`, ARMv6) shows one box with no desktop (D194). Tests use `tapkvm-test-client` (feature `test-tools`, never released).
 
 This file is the compact map. Follow links only when a task needs them.
 
@@ -41,7 +41,7 @@ Every bug fix gets a regression test there.
 ## Map (where things are)
 | Need | Go to |
 |---|---|
-| Why something is the way it is | `docs/DECISIONS.md` (D1–D193, every option + choice) |
+| Why something is the way it is | `docs/DECISIONS.md` (D1–D195, every option + choice) |
 | Wire protocol / REST API | `docs/PROTOCOL.md`, types in `crates/tapkvm-proto/src/` |
 | Module responsibilities | `docs/ARCHITECTURE.md` (module tables) |
 | Video stability logic | `crates/tapkvm-server/src/input.rs` (supervisor, recovery ladder, software fallback) |

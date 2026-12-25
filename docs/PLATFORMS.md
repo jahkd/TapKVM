@@ -33,8 +33,9 @@ These files are in the server releases (`server-v…`).
 For Fedora and Enterprise Linux, the release also has the server as
 `tapkvm-server-<v>-1.<arch>.rpm` (`x86_64`, `aarch64`, `armv7hl`, `riscv64`).
 
-The server is released for Linux only (D143). Pi Zero W, Pi 1 and RISC-V
-boards get the server only: there is no client for them (D144).
+The server is released for Linux only (D143). The window client does not run on
+a Pi Zero W, Pi 1 or RISC-V board (D144). For a Pi Zero W or Pi 1 as a screen,
+the client releases have `tapkvm-player_<v>_armhf.deb` (D194, picture only).
 
 **Raspberry Pi 3B and up:** the server files are in the newest server release,
 and the client files are in the newest client release. To build both for this
@@ -87,15 +88,15 @@ These files are in the client releases (`client-v…`).
 | Linux PC | `linux-x86_64` (`tapkvm-client`) | `tapkvm-client_<v>_amd64.deb`, `tapkvm-client-<v>-1.x86_64.rpm`, `tapkvm-client-<v>-linux-x86_64.tar.gz` |
 | **Raspberry Pi 3B and up**, other ARM, 64-bit desktop | `linux-aarch64` (`tapkvm-client`) | `tapkvm-client_<v>_arm64.deb`, `tapkvm-client-<v>-1.aarch64.rpm`, `tapkvm-client-<v>-linux-aarch64.tar.gz` |
 | **Raspberry Pi 3B and up**, Pi 2, 32-bit desktop | `linux-armv7` (`tapkvm-client`) | `tapkvm-client_<v>_armhf.deb`, `tapkvm-client-<v>-1.armv7hl.rpm`, `tapkvm-client-<v>-linux-armv7.tar.gz` |
+| **Raspberry Pi Zero W**, Pi 1, with Raspberry Pi OS bookworm or newer (picture only, D194) | `linux-armv6` (`tapkvm-player`) | `tapkvm-player_<v>_armhf.deb` |
 | Older Linux (glibc 2.17 to 2.34: Rocky Linux and AlmaLinux 8 and 9, Ubuntu 18.04 and 20.04, Debian 10 and 11, Amazon Linux 2) | `linux-<arch>` (`tapkvm-client-compat`) | `tapkvm-client-compat_<v>_<arch>.deb`, `tapkvm-client-compat-<v>-1.<arch>.rpm`, `tapkvm-client-<v>-linux-<arch>-compat.tar.gz` (D153) |
 | Mac with Apple Silicon (M series) | `macos-apple-silicon`, built on a Mac with `scripts/build-macos.sh` | `TapKVM-<v>-macos-apple-silicon.dmg` |
 | Mac with an Intel processor | not supported from 1.0.15 (D147: macOS itself is dropping Intel Macs) | none |
 | Android 13 and newer (phones and tablets, a preview) | `android` (`tapkvm-android.apk`), built with `scripts/build-android.sh` (D157, [ANDROID.md](https://github.com/jahkd/TapKVM/blob/main/docs/ANDROID.md)) | `tapkvm-android-<v>.apk`, signed with the project's Android key (D160) |
 
 The Linux client needs glibc 2.35 or newer. Examples are Debian 12 (bookworm),
-Raspberry Pi OS bookworm, Ubuntu 22.04, Fedora 36 and newer versions of these. Older systems use `tapkvm-client-compat` (D153). There is no client for a Pi Zero W or Pi 1 (too slow to decode video
-in software) or for RISC-V. 1.0.15 removed the command-line client and the TV
-box service that ran on those boards.
+Raspberry Pi OS bookworm, Ubuntu 22.04, Fedora 36 and newer versions of these. Older systems use `tapkvm-client-compat` (D153). The window client does not run on a Pi Zero W or Pi 1: they are too slow to
+decode video in software. `tapkvm-player` is for these boards. There is no client for RISC-V.
 
 The program is called `tapkvm-client` everywhere. It is a window program with
 no command-line commands: `tapkvm-client [SERVER] [--fullscreen]` opens the

@@ -8,7 +8,7 @@ The client is a window program. It shows the picture and sound of a TapKVM box, 
 
 [PLATFORMS.md](PLATFORMS.md) tells which file is for which computer. These are native apps, not web pages (D27). The Android app ([ANDROID.md](ANDROID.md)) uses the same protocol (docs/PROTOCOL.md).
 
-From 1.0.15 (D144), there is one client, and it has no command-line commands. Adding servers, recording, updates and the full-screen screen are all in the window. There is no client for a Pi Zero W, Pi 1 or RISC-V board. These boards are too slow to decode the picture in software, or the client is not built for them. They run only the server.
+From 1.0.15 (D144), there is one client, and it has no command-line commands. Adding servers, recording, updates and the full-screen screen are all in the window. It does not run on a Pi Zero W, Pi 1 or RISC-V board. A Pi Zero W or Pi 1 can show a box full screen with [`tapkvm-player`](#a-pi-zero-w-as-a-screen-d194).
 
 ## Install
 
@@ -103,8 +103,8 @@ Rules:
   - The client never uses the unencrypted local-network video (D62) through the tunnel. The Pi kiosk does the same (it runs this client).
   - If the tunnel answers with a different certificate, the client does not use it. It shows the red certificate warning (D41) with the fingerprint that the tunnel presented. It does not try the own address of the box again and again.
   - To remove a saved internet address, click *Remove* beside the field in Server settings, then *Save*. An empty field keeps the saved address.
-  - Help → Open the box's admin page works at home and away (D185). The page opens in your browser through this program, with no certificate warning. Close the program, and the page stops. Away from home, an administrator must first turn on *Admin page over the internet…* in the Help menu. The box then asks for the authenticator code or the password ([REMOTE-ACCESS.md](REMOTE-ACCESS.md#the-admin-page-over-the-internet-d185)). A box before 1.3.0 opens its page at its own address, at home only.
-- **Server list:** every saved server with *Connect*, *Settings…* and a menu (make it the default, sign in again, forget). Below are the boxes on the network that you do not have yet, then *Add by address*.
+  - *Open the admin page* is in the ⋯ menu of a saved box, and in the File menu while you watch it. It works at home and away (D185). The page opens in your browser through this program, with no certificate warning. Close the program, and the page stops. Away from home, an administrator must first turn on *Admin page over the internet…* in the same menu. The box then asks for the authenticator code or the password ([REMOTE-ACCESS.md](REMOTE-ACCESS.md#the-admin-page-over-the-internet-d185)). A box before 1.3.0 opens its page at its own address, at home only.
+- **Server list:** every saved server with *Connect*, *Settings…* and a menu (make it the default, sign in again, open the admin page, forget). Below are the boxes on the network that you do not have yet, then *Add by address*.
 
 | Key / action | Effect |
 |---|---|
@@ -167,7 +167,7 @@ File → Preferences has the settings of the app on this computer:
 - the snapshots folder (when you set it, recordings go there too)
 - updates (see [Updates](#updates)).
 
-The client watches and controls. You manage the users, video settings, mouse type and updates of the box on its admin page. To open it, use Help → Open the box's admin page.
+The client watches and controls. You manage the users, video settings, mouse type and updates of the box on its admin page. To open it, use *Open the admin page* in the ⋯ menu of the box.
 
 ### Behaviour that you see (D8)
 
@@ -201,6 +201,8 @@ The box itself can also record to Matroska on a USB drive or network share (docs
 The client always asks GitHub first. It asks the box only when GitHub has nothing newer, does not answer or is turned off. So a box cannot hide a release.
 
 **Signed releases only.** The client never installs the program of a box by itself, also not after *Check for a newer version*. The box gives the program and also its checksum. Thus a bad box could run any program on each computer that connects.
+
+**The notice** is a dialog, one time. After *Later*, it is a card above the list of servers. While you watch a box, the button *Update…* in the toolbar opens it.
 
 **Install by itself:** Preferences → Updates → *Install updates automatically* is on by default. Settings files from before 1.2.0 load with it on. When it is on and a check finds a newer version on GitHub:
 - **A copy that can replace itself** installs the update in the background. Examples: Windows (the folder from the zip), Linux from the tarball, or any copy in a folder that you can write to. The client does not start again while a stream is open. It shows a notice with *Restart now*. When the window is not in use (no stream, no dialog, no message, no text typed), the client starts again immediately.
@@ -257,7 +259,38 @@ tapkvm-client-kiosk disable
 - A screen set up by 1.0.14 (`tapkvm-viewer.service`, `viewer-kiosk.env`) continues to work. `enable` moves it to the names above.
 - The launcher ignores `TAPKVM_KIOSK_PLAYER=hardware` (the GStreamer hardware player of 1.0.14). It prints a note to remove the line. 1.0.15 removed the hardware player.
 - From another computer: `scripts/deploy-client.sh <user>@<computer> --kiosk [SERVER]` installs the client and turns this on.
-- This is for a computer with a desktop. A board without a desktop (Raspberry Pi OS Lite) needs a desktop installed first. 1.0.15 removed the TV box service that played without a desktop.
+- This is for a computer with a desktop. A board without a desktop (Raspberry Pi OS Lite) needs a desktop installed first. For a screen without a desktop on a Pi Zero W, see the next section.
+
+## A Pi Zero W as a screen (D194)
+
+`tapkvm-player` shows one box full screen on HDMI. It needs no desktop. The video chip of the Raspberry Pi decodes the picture. It has no sound, and no keyboard or mouse control. It is for the ARMv6 boards (Pi Zero W, Pi 1) with the 32-bit Raspberry Pi OS. On a Pi 3B and up, use the client.
+
+**Set it up,** also over SSH:
+
+```bash
+sudo apt install ./tapkvm-player_<version>_armhf.deb
+sudo tapkvm-player pair
+sudo systemctl disable --now lightdm            # only if a desktop runs: one program has the screen
+sudo systemctl enable --now tapkvm-player
+```
+
+`pair` asks for the pairing link. On the admin page of the box, open Clients & users, then *Add a client*, and copy the link. The link has the certificate of the box, so the player trusts only that box. The link does not go into the log or the command history.
+
+| Command | What it does |
+|---|---|
+| `sudo tapkvm-player status` | Shows the paired box |
+| `sudo tapkvm-player pair` | Pairs with another box. Then restart the service |
+| `sudo tapkvm-player forget` | Removes the paired box. The player leaves the screen |
+| `sudo tapkvm-player update` | Installs the newest version from GitHub, after a check of its signature |
+| `journalctl -u tapkvm-player` | Shows the connection, the errors and the frame rate |
+
+- The player connects again by itself: after a restart of the box, a network fault, or a new address of the box (D192). It uses the internet address of the box if the box has one.
+- The player sends nothing to a device with another certificate. It looks for the box again each minute, because the router can give the old address of the box to another device. If you installed the box again, pair again.
+- If the box refuses the sign-in three times in a row, the player stops. The usual cause is that an administrator removed the device. The log says why. Pair it again.
+- It needs Raspberry Pi OS bookworm or newer.
+- The service runs as the account `tapkvm-player`. Only this account can read the saved sign-in, in `/var/lib/tapkvm-player`.
+- To get the desktop back: `sudo systemctl disable --now tapkvm-player`, then `sudo systemctl enable --now lightdm`.
+- To remove it and its settings: `sudo apt purge tapkvm-player`.
 
 ## Settings files
 
@@ -292,7 +325,7 @@ tapkvm-client-kiosk disable
 - **"The device was removed" or a refused sign-in:** the device or account was revoked on the box. Use *Sign in again…* in the server list.
 - **The certificate changed:** see [Add a server](#add-a-server). Before you accept the new fingerprint, compare it with the dashboard of the box.
 - **No box under *On this network*:** this is normal over a VPN or a different subnet. Add the box by address.
-- **The armhf package refuses to install:** the board is ARMv6 (Pi Zero W, Pi 1). There is no client for it.
+- **The armhf package refuses to install:** the board is ARMv6 (Pi Zero W, Pi 1). Install `tapkvm-player` there (picture only).
 - **apt or dnf refuses the package:** the C library of the system is too old (see [Install](#install)).
 - **The full-screen screen does not start on Linux:** run `tapkvm-client-kiosk status`, then `journalctl --user -u tapkvm-client`. Make sure that the box is added and signed in in the window, and that the desktop logs in automatically.
 - **Logs:** to see what the client does, start it from a terminal with `RUST_LOG=info tapkvm-client`.
