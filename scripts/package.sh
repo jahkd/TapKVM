@@ -292,6 +292,25 @@ deb_client() {
   echo "    $OUT/${name}_${DEB_VERSION}_$1.deb (needs glibc $g or newer)"
 }
 
+# The picture-only player for ARMv6 (D194): a Debian package only, for Raspberry Pi OS.
+deb_player() { # deb_player <dist dir>
+  local R="$WORK/tapkvm-player_armhf" P=packaging/deb/tapkvm-player D=usr/share/doc/tapkvm-player x s
+  check_variant "$1" client
+  install -d -m 0755 "$R/DEBIAN" "$R/usr/bin" "$R/usr/lib/systemd/system" "$R/usr/lib/tapkvm-player/plugins" "$R/$D"
+  install -m 0755 "$1/tapkvm-player" "$R/usr/bin/tapkvm-player"
+  install -m 0644 "$P/tapkvm-player.service" "$R/usr/lib/systemd/system/tapkvm-player.service"
+  for x in coreelements videoparsersbad video4linux2 kms; do
+    ln -s "/usr/lib/arm-linux-gnueabihf/gstreamer-1.0/libgst$x.so" "$R/usr/lib/tapkvm-player/plugins/libgst$x.so"
+  done
+  install -m 0644 docs/CLIENT.md "$R/$D/CLIENT.md"
+  write_copyright "$R/$D" client
+  for s in postinst prerm postrm; do install -m 0755 "$P/$s" "$R/DEBIAN/$s"; done
+  write_control "$P/control.in" "$R" armhf
+  clamp_times "$R"
+  dpkg_build "$R" "$OUT/tapkvm-player_${DEB_VERSION}_armhf.deb"
+  echo "    $OUT/tapkvm-player_${DEB_VERSION}_armhf.deb"
+}
+
 # ---------------------------------------------------------------- rpm (D90)
 rpm_arch() { case "$1" in amd64) echo x86_64 ;; arm64) echo aarch64 ;; armhf) echo armv7hl ;; riscv64) echo riscv64 ;; esac; }
 # rpm_build <name> <arch> <root dir> <spec template>: the root is packaged as is
@@ -424,6 +443,19 @@ cmd_deb() {
       fi
     fi
     wants client || continue
+    # The picture-only player for ARMv6 (D194) is a client package.
+    if [ "$a" = armhf ]; then
+      rm -f "$OUT"/tapkvm-player_*_armhf.deb
+      if [ -x "$d/tapkvm-player" ]; then
+        use_version client
+        say "player deb armhf  ($d, version $VERSION)"
+        file "$d/tapkvm-player" | grep -qE 'statically linked|static-pie linked' || die "$d/tapkvm-player is not a static binary"
+        deb_player "$d"
+        built=$((built + 1))
+      else
+        echo "    no tapkvm-player ($d not built)"
+      fi
+    fi
     rm -f "$OUT"/tapkvm-client*_*_"$a".deb
     if [ ! -x "$g/tapkvm-client" ]; then echo "    no tapkvm-client for $a (no client is built for it)"; continue; fi
     use_version client
@@ -520,6 +552,12 @@ cmd_verify_deb() {
     say "client package test $a"
     docker run --rm --platform "$plat" -e TAPKVM_EXPECT_VERSION="$CLIENT_VERSION" -v "$OUT":/pkgs:ro -v "$ROOT/packaging/deb/test-client.sh":/test-client.sh:ro \
       debian:stable-slim bash /test-client.sh "$a"
+  fi
+  # The ARMv6 player (D194).
+  if [ "$a" = armhf ] && ls "$OUT"/tapkvm-player_*_armhf.deb >/dev/null 2>&1; then
+    say "player package test"
+    docker run --rm --platform "$plat" -e TAPKVM_EXPECT_VERSION="$CLIENT_VERSION" -v "$OUT":/pkgs:ro -v "$ROOT/packaging/deb/test-player.sh":/test-player.sh:ro \
+      debian:stable-slim bash /test-player.sh
   fi
   exit 0
 }

@@ -16,6 +16,12 @@ pub use tapkvm_reach::route::Way;
 use tokio::sync::{mpsc, watch};
 use tokio_tungstenite::tungstenite::Message;
 
+/// Why a connection ended, short enough to read: the TLS library explains a plain close with
+/// a long text and a link to its manual.
+pub fn plain_reason(r: &str) -> &str {
+    if r.contains("without sending TLS close_notify") { "the box closed the connection" } else { r.strip_prefix("IO error: ").unwrap_or(r) }
+}
+
 /// Server info from `/api/info` plus the certificate it presented.
 #[derive(Debug, Clone)]
 pub struct ServerInfo {
@@ -305,7 +311,7 @@ pub async fn run_stream(
         }
         // The profile can ask not to keep trying.
         if !server.profile.reconnect {
-            let _ = tx.send(StreamEvent::Fatal(format!("connection lost ({reason})")));
+            let _ = tx.send(StreamEvent::Fatal(format!("connection lost ({})", plain_reason(&reason))));
             return;
         }
         let retry_in = Duration::from_secs((1u64 << attempt.min(4).saturating_sub(1)).min(10));

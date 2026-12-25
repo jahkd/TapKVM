@@ -53,7 +53,7 @@ results=(); fail=0
 run() { # run NAME PLATFORM IMAGE SCRIPT ARGS…: one test script in a clean container
   local name=$1 plat=$2 img=$3 script=$4; shift 4
   echo "=== $name ($img, $plat)"
-  if docker run --rm --platform "$plat" -e TAPKVM_EXPECT_VERSION="$V" -v "$PKGS":/pkgs:ro \
+  if docker run --rm --platform "$plat" -e TAPKVM_EXPECT_VERSION="${EXPECT:-$V}" -v "$PKGS":/pkgs:ro \
        -v "$ROOT/$script":/t.sh:ro "$img" bash /t.sh "$@"; then
     results+=("ok      $name"); else results+=("FAILED  $name"); fail=1; fi
 }
@@ -61,6 +61,8 @@ run "server deb arm64" linux/arm64 arm64v8/debian:13 packaging/deb/test-install.
 run "client deb arm64" linux/arm64 arm64v8/debian:13 packaging/deb/test-client.sh arm64
 run "server deb armhf" linux/arm/v7 arm32v7/debian:13 packaging/deb/test-install.sh armhf
 run "client deb armhf" linux/arm/v7 arm32v7/debian:13 packaging/deb/test-client.sh armhf
+EXPECT=$(scripts/lib/version.sh client) \
+  run "player deb armhf" linux/arm/v7 arm32v7/debian:13 packaging/deb/test-player.sh
 run "server rpm aarch64" linux/arm64 arm64v8/fedora:44 packaging/rpm/test-install.sh aarch64
 run "client rpm aarch64" linux/arm64 arm64v8/fedora:44 packaging/rpm/test-client.sh aarch64
 echo "=== raspios stand-in (arm32v7/debian:13 with /etc/rpi-issue)"

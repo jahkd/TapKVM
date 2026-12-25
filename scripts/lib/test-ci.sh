@@ -277,6 +277,10 @@ if not re.search(r"-path '\*/linux-\*' -name tapkvm-client-compat\b", cross) or 
 cross = "\n".join(runs("cross"))
 if "tapkvm-client-compat_*_amd64.deb" not in cross or "tapkvm-client-compat-*.rpm" not in cross:
     bad.append("r) the package job does not list the compat packages")
+if "linux-armv6/tapkvm-player" not in cross or "tapkvm-player_*_armhf.deb" not in cross:
+    bad.append("r) the ARMv6 player (D194) is not counted, or its package is not listed")
+if "--features player --bin tapkvm-player" not in open("scripts/check.sh").read():
+    bad.append("r) check.sh does not run the unit tests of the ARMv6 player (D194)")
 cf = jobs.get("client-floor", {})
 if not any("scripts/test-client-floor.sh" in r for r in runs("client-floor")):
     bad.append("r) no client-floor job runs scripts/test-client-floor.sh")

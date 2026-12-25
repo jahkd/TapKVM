@@ -1,0 +1,7 @@
+#!/bin/sh
+# tapkvm-player prerm (D194): a removed player must not run or start again.
+set -e
+if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
+  systemctl disable --now tapkvm-player || true
+fi
+exit 0

@@ -366,7 +366,7 @@ pub fn package_manager_of(exe: &Path, root: &Path) -> Option<&'static str> {
         return None;
     }
     let name = exe.rsplit('/').next().unwrap_or("");
-    for pkg in ["tapkvm-viewer", "tapkvm-client"] {
+    for pkg in ["tapkvm-viewer", "tapkvm-client", "tapkvm-player"] {
         let list = root.join(format!("var/lib/dpkg/info/{pkg}.list"));
         if std::fs::read_to_string(&list).is_ok_and(|l| l.lines().any(|f| f.ends_with(&format!("/{name}")))) {
             return Some("apt");
@@ -494,6 +494,8 @@ mod tests {
         assert_eq!(package_manager_of(Path::new("/usr/bin/tapkvm-viewer"), &d), None, "no package lists it");
         std::fs::write(d.join("var/lib/dpkg/info/tapkvm-viewer.list"), "/usr\n/usr/bin\n/usr/bin/tapkvm-viewer\n").unwrap();
         assert_eq!(package_manager_of(Path::new("/usr/bin/tapkvm-viewer"), &d), Some("apt"));
+        std::fs::write(d.join("var/lib/dpkg/info/tapkvm-player.list"), "/usr/bin/tapkvm-player\n").unwrap();
+        assert_eq!(package_manager_of(Path::new("/usr/bin/tapkvm-player"), &d), Some("apt"));
         assert_eq!(package_manager_of(Path::new("/usr/local/bin/tapkvm-client"), &d), None, "a hand-installed copy updates itself");
         assert_eq!(package_manager_of(Path::new("/home/u/tapkvm-client"), &d), None);
         std::fs::create_dir_all(d.join("var/lib/rpm")).unwrap();

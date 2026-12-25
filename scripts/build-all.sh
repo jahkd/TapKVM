@@ -185,6 +185,8 @@ echo "==> variant: $VARIANT${FEATURES:+ (tapkvm-server features: $FEATURES)}, co
 need_of() { # need_of TARGET
   case "$1" in
     *windows*) echo tapkvm-client.exe ;;
+    # The picture-only player goes with the ARMv6 server (D194).
+    arm-unknown-linux-musleabihf) echo tapkvm-server tapkvm-player ;;
     *) echo tapkvm-server ;;
   esac
 }
@@ -246,6 +248,10 @@ build_target() { # build_target TARGET: the server (Linux) or the client (Window
   local T=$1 CLIENT
   local SERVER="cargo zigbuild --release --locked --target $T -p tapkvm-server ${FEATURES:+--features $FEATURES}"
   CLIENT=""
+  # ARMv6: the picture-only player too (D194), in the same folder of crates.
+  if [ "$T" = arm-unknown-linux-musleabihf ]; then
+    CLIENT=" && cargo zigbuild --release --locked --target $T -p tapkvm-client --no-default-features --features player --bin tapkvm-player"
+  fi
   # Windows: only the client (no server: D143).
   if [[ "$T" == *windows* ]]; then
     SERVER=""
@@ -257,7 +263,7 @@ build_target() { # build_target TARGET: the server (Linux) or the client (Window
   docker run --rm --name "tapkvm-build-$T-$$" ${DOCKER_LIMITS[@]+"${DOCKER_LIMITS[@]}"} -v "$PWD":/work "${DOCKER_CACHE[@]}" \
     -e CARGO_TARGET_AARCH64_PC_WINDOWS_GNULLVM_RUSTFLAGS="-C link-arg=-lunwind" -e CARGO_BUILD_JOBS \
     -e CARGO_TARGET_DIR="/cache/target-cross/by-target/$T" --user "$(id -u):$(id -g)" -e HOME=/tmp "$IMAGE" \
-    bash -c "$SERVER$CLIENT"   # one of the two is empty
+    bash -c "$SERVER$CLIENT"
   local B b; B=$(dist_bin "$VARIANT" "$T"); mkdir -p "$B"
   # Every binary this target makes must be there: a missing one fails the
   # build (it used to leave a folder with checksums and no binaries).

@@ -1,0 +1,17 @@
+Package: tapkvm-player
+Version: @VERSION@
+Architecture: @ARCH@
+Maintainer: @MAINTAINER@
+Installed-Size: @SIZE@
+Section: video
+Priority: optional
+Depends: gstreamer1.0-tools, gstreamer1.0-plugins-good, gstreamer1.0-plugins-bad (>= 1.22), passwd, util-linux
+Description: TapKVM player for the Raspberry Pi Zero W (picture only)
+ Shows one TapKVM box full screen on HDMI, with no desktop and no window. The
+ video chip of the Raspberry Pi decodes the picture. There is no sound, and no
+ keyboard or mouse control.
+ .
+ For the ARMv6 boards (Pi Zero W, Pi 1), where tapkvm-client does not run. On
+ a Pi 3B and up, install tapkvm-client.
+ .
+ The service tapkvm-player is off until you pair a box and turn it on.

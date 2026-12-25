@@ -220,7 +220,8 @@ client_files() {
   # D153: each Linux client also as tapkvm-client-compat (glibc 2.17, older systems).
   for need in "$P/windows-x64/tapkvm-client.exe" "$P/windows-arm64/tapkvm-client.exe" \
               "$P/linux-x86_64/tapkvm-client" "$P/linux-aarch64/tapkvm-client" "$P/linux-armv7/tapkvm-client" \
-              "$P/linux-x86_64/tapkvm-client-compat" "$P/linux-aarch64/tapkvm-client-compat" "$P/linux-armv7/tapkvm-client-compat"; do
+              "$P/linux-x86_64/tapkvm-client-compat" "$P/linux-aarch64/tapkvm-client-compat" "$P/linux-armv7/tapkvm-client-compat" \
+              "$P/linux-armv6/tapkvm-player"; do
     [ -f "$need" ] || die "$need is missing (scripts/build-all.sh makes it)"
   done
   local wd wa

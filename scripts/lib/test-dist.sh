@@ -135,7 +135,9 @@ grep -q 'tapkvm-client-compat' scripts/build-all.sh || fail "build-all.sh does n
 grep -q 'tapkvm-client-compat' scripts/package.sh || fail "package.sh makes no tapkvm-client-compat package"
 grep -q 'tapkvm-client-compat' scripts/release.sh || fail "release.sh ships no compat tarball"
 # shellcheck disable=SC2016  # the pattern matches a literal $ in the script
-grep -q '"$P/linux-armv7/tapkvm-client-compat"; do' scripts/release.sh || fail "release.sh does not need the compat clients in a whole release"
+grep -qE '"\$P/linux-armv7/tapkvm-client-compat"( \\|; do)$' scripts/release.sh || fail "release.sh does not need the compat clients in a whole release"
+# shellcheck disable=SC2016
+grep -q '"$P/linux-armv6/tapkvm-player"; do' scripts/release.sh || fail "release.sh does not need the ARMv6 player (D194) in a whole release"
 grep -qF -- "-linux-\$H-compat.tar.gz" scripts/lib/check-versions.sh || fail "check-versions.sh does not check the compat client's version"
 got=$(plan pi-3); [ "$got" = "client aarch64-unknown-linux-gnu client armv7-unknown-linux-gnueabihf target aarch64-unknown-linux-musl target armv7-unknown-linux-musleabihf " ] \
   || fail "pi-3: the plan is unchanged by the second build (it is part of each client job), got: $got"; ok

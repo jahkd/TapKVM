@@ -14,10 +14,10 @@
 //! preferred cipher changes. A change applies to new connections at once.
 
 use anyhow::{Context, Result};
+use rustls::ServerConfig;
 use rustls::crypto::CryptoProvider;
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
-use rustls::{CipherSuite, ServerConfig};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -88,31 +88,7 @@ pub fn reload(order: CipherOrder) -> Result<()> {
     Ok(())
 }
 
-/// Whether this CPU encrypts AES-GCM in hardware.
-pub fn aes_in_hardware() -> bool {
-    #[cfg(target_arch = "x86_64")]
-    {
-        std::arch::is_x86_feature_detected!("aes") && std::arch::is_x86_feature_detected!("pclmulqdq")
-    }
-    #[cfg(target_arch = "aarch64")]
-    {
-        std::arch::is_aarch64_feature_detected!("aes") && std::arch::is_aarch64_feature_detected!("pmull")
-    }
-    #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
-    {
-        // 32-bit ARM (Pi Zero/1, 32-bit OS on Pi 2-4), RISC-V and others: assume not.
-        false
-    }
-}
-
-fn is_chacha(s: CipherSuite) -> bool {
-    matches!(
-        s,
-        CipherSuite::TLS13_CHACHA20_POLY1305_SHA256
-            | CipherSuite::TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256
-            | CipherSuite::TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256
-    )
-}
+pub use tapkvm_reach::tls::{aes_in_hardware, is_chacha};
 
 /// The box's provider (D187), with ChaCha20 suites moved to the front when
 /// `prefer_chacha`, or behind AES otherwise (stable sorts: the rest keep
@@ -153,6 +129,7 @@ fn server_config_with(cert: &Path, key: &Path, chacha_first: bool, server_order:
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rustls::CipherSuite;
 
     #[test]
     fn chacha_first_only_when_asked() {
