@@ -235,9 +235,9 @@ pub fn verify_sig_cli(args: &[String]) -> Result<(), String> {
 }
 
 pub fn bundle_cli(args: &[String]) -> Result<(), String> {
-    let target = arg(args, "--target").ok_or("--target TRIPLE is required (e.g. arm-unknown-linux-musleabihf)")?;
+    let target = arg(args, "--target").ok_or("--target TRIPLE is required (e.g. armv7-unknown-linux-musleabihf)")?;
     let binary =
-        arg(args, "--binary").map(PathBuf::from).ok_or("--binary PATH is required (e.g. dist/prod/bin/linux-armv6/tapkvm-server)")?;
+        arg(args, "--binary").map(PathBuf::from).ok_or("--binary PATH is required (e.g. dist/prod/bin/linux-armv7/tapkvm-server)")?;
     let out =
         arg(args, "-o").map(PathBuf::from).ok_or("-o FILE is required (scripts/release.sh writes it to dist/release/<part>-<version>/)")?;
     // The server's version (scripts/lib/version.sh server); xtask has its own (D190).

@@ -1,0 +1,18 @@
+#!/bin/sh
+# tapkvm-server preinst (D194): there is no TapKVM for ARMv6 (Raspberry Pi Zero W, Pi 1), but the
+# armhf packages of Debian and Raspberry Pi OS go there too. The program would stop with
+# "Illegal instruction". Refuse it before anything is unpacked: an installed older version
+# stays and continues to work.
+set -e
+case "$1" in
+  install|upgrade)
+    case "$(uname -m)" in
+      armv6*)
+        echo "tapkvm-server: this CPU is ARMv6 (Raspberry Pi Zero W / Pi 1). TapKVM 1.4.0 and newer need ARMv7 or newer." >&2
+        echo "tapkvm-server: use a Zero 2 W, a Pi 3 or newer. The version 1.3.2 is the last one for this board." >&2
+        exit 1
+        ;;
+    esac
+    ;;
+esac
+exit 0

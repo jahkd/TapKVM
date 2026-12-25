@@ -34,7 +34,7 @@ what you see on the screen.
 
 ## 1. What TapKVM does
 
-TapKVM is a small box, usually a Raspberry Pi Zero W with an HDMI-input board.
+TapKVM is a small box, usually a Raspberry Pi with an HDMI-input board.
 You connect it to the **HDMI output** of a different device (a DVR/NVR, a
 set-top box, a PC, a game console). The box sends the picture and sound over
 your network to these places:
@@ -364,7 +364,7 @@ watches. You click, type and drag in the Live preview (or the desktop app),
 and the device reacts as if you sat in front of it. Typical uses are the menus
 of a DVR, its password or its unlock pattern.
 
-**Connection (Pi Zero W / Zero 2 W. Other boards: [HARDWARE.md](HARDWARE.md)):**
+**Connection (Zero 2 W. Other boards: [HARDWARE.md](HARDWARE.md)):**
 use a USB **data** cable (not a charge-only cable). Connect it to a free USB
 port on the device. On the Zero, use the port with the label **USB** (the
 middle port, not *PWR IN*). Your wireless mouse/keyboard can stay connected, and both
@@ -554,7 +554,6 @@ TapKVM creates the sub-folder for you (for example `tapkvm/recordings`). While y
 level that the network can carry for all viewers. To force a level, untick it.
 *Uplink budget* is the total bandwidth that TapKVM can use for all viewers
 together. Each board has a recommended top bitrate:
-- A Pi Zero W sends at most 2.5 Mbit/s. It encrypts and sends every bit on one core, and becomes hot above that.
 - A Zero 2 W sends at most 4 Mbit/s, and a Pi 3 at most 5 Mbit/s.
 - A Pi 4 and newer have no limit. Some other boards have one, and the page shows it.
 
@@ -750,7 +749,7 @@ signed in, on each network. Other accounts can open it at home only.
 set up the tunnel in Cloudflare and how to turn it on here. To add an app that
 is away from home, use the pairing link or the QR code (§6).
 
-On a Pi Zero W, it can take minutes to turn it on, because the box first
+On a slow board, it can take minutes to turn it on, because the box first
 downloads and checks cloudflared. The button and the bell show each step. If
 you push the button again while the task runs, you follow the same task.
 
@@ -1099,7 +1098,7 @@ scripts/pi-smoke.sh <user>@<box-address>          # check it afterwards
 ```
 You can also use the admin page: *System → Maintenance → Update TapKVM*.
 Upload the update package for the CPU of the box
-(`tapkvm-<version>-arm-unknown-linux-musleabihf.tapkvmpkg` for a Pi Zero W).
+(`tapkvm-<version>-aarch64-unknown-linux-musl.tapkvmpkg` for a 64-bit Pi).
 Or let the box get it from the GitHub releases of the project (*From GitHub
 releases* on the same card). The box accepts only packages signed with a key
 that it trusts, wherever they come from.

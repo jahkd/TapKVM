@@ -90,7 +90,7 @@ case "$ARCH" in
   aarch64) REL=aarch64; DEBARCH=arm64 ;;
   armv7l) REL=armv7; DEBARCH=armhf ;;
   x86_64) REL=x86_64; DEBARCH=amd64 ;;
-  armv6l) die "$HOST is an ARMv6 board (Pi Zero W, Pi 1): the window client does not run there. Install the package tapkvm-player on it (D194, docs/CLIENT.md)" ;;
+  armv6l) die "$HOST is an ARMv6 board (Pi Zero W, Pi 1): TapKVM does not run there (D194). Use a Zero 2 W, a Pi 3 or newer" ;;
   *) die "$HOST: no client is built for $ARCH (docs/PLATFORMS.md)" ;;
 esac
 GLIBC=$(v "ldd --version 2>/dev/null | head -1 | grep -o '[0-9]*\.[0-9]*\$'" || true)

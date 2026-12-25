@@ -2,15 +2,14 @@
 # tapkvm-client preinst (D134, D144): the armhf client is built for ARMv7, but
 # Debian's armhf also covers the ARMv6 Raspberry Pi Zero W and Pi 1, where it
 # would crash with "Illegal instruction". Refuse it there, before anything is
-# unpacked: ARMv6 is too slow to decode the picture in software, and tapkvm-player is
-# for these boards (D194). An installed 1.0.14 tapkvm-client stays as it is.
+# unpacked. An installed 1.0.14 tapkvm-client stays as it is.
 set -e
 case "$1" in
   install|upgrade)
     case "$(uname -m)" in
       armv6*)
         echo "tapkvm-client: this CPU is ARMv6 (Raspberry Pi Zero W / Pi 1); the client needs ARMv7 or newer." >&2
-        echo "tapkvm-client: install tapkvm-player on this board: it shows the picture full screen, with no desktop (docs/CLIENT.md)." >&2
+        echo "tapkvm-client: use a Zero 2 W, a Pi 3 or newer." >&2
         exit 1
         ;;
     esac

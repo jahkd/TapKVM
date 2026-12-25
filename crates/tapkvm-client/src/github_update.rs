@@ -93,8 +93,6 @@ fn package_asset(manager: &str, arch: &str, version: &str) -> Option<String> {
     match manager {
         // macOS (D147: Apple Silicon only); audit B3.
         "disk-image" => (arch == "aarch64").then(|| format!("TapKVM-{version}-macos-apple-silicon.dmg")),
-        // ARMv6 has the picture-only player only (D194).
-        "apt" if arch == "armv6" => Some(format!("tapkvm-player_{version}_armhf.deb")),
         "apt" => {
             let a = match arch {
                 "x86_64" => "amd64",
@@ -128,8 +126,7 @@ pub fn pick(release: &Value, repo: &str, running: &str, platform: &str, arch: &s
         return None;
     }
     // D144: the headless builds of 1.0.14 and before are not released any more.
-    // The ARMv6 player (D194) has no window either, and has its package.
-    if platform.ends_with("-headless") && (arch, manager) != ("armv6", Some("apt")) {
+    if platform.ends_with("-headless") {
         return None;
     }
     let (asset, kind) = match manager {
@@ -405,12 +402,6 @@ mod tests {
             pick(&r, "o/tapkvm", "1.0.14", "linux-armv7", "armv7", Some("dnf")).unwrap().asset,
             "tapkvm-client-1.0.15-1.armv7hl.rpm"
         );
-        // D194: the ARMv6 player is a package of its own; a copy with no package has no update.
-        let r6 =
-            release("client-v1.4.0", &["SHA256SUMS", "SHA256SUMS.sig", "tapkvm-client_1.4.0_armhf.deb", "tapkvm-player_1.4.0_armhf.deb"]);
-        let v6 = |m| pick(&r6, "o/tapkvm", "1.3.3", "linux-armv6-headless", "armv6", m);
-        assert_eq!(v6(Some("apt")).unwrap().asset, "tapkvm-player_1.4.0_armhf.deb");
-        assert_eq!((v6(None), v6(Some("dnf"))), (None, None));
         // D144: no headless builds any more: nothing for them, from a package or not.
         assert!(pick(&r, "o/tapkvm", "1.0.14", "linux-riscv64-headless", "riscv64", Some("apt")).is_none());
         assert!(pick(&r, "o/tapkvm", "1.0.14", "linux-x86_64-headless", "x86_64", None).is_none());

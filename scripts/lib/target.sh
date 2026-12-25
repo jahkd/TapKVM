@@ -5,7 +5,7 @@
 # docker/cross.Dockerfile, and a row in docs/HARDWARE.md.
 tapkvm_target_for() { # tapkvm_target_for ARCH -> prints the target, fails if unknown
   case "$1" in
-    armv6l)  echo arm-unknown-linux-musleabihf ;;
+    armv6l)  echo "TapKVM has no version for this processor: ARMv6 (Raspberry Pi Zero W, Pi 1). Use a Zero 2 W, a Pi 3 or newer." >&2; return 1 ;;   # D194
     # armv8l: a 32-bit system on a 64-bit ARM CPU (some Armbian builds, armhf containers) (D134).
     armv7l|armv8l) echo armv7-unknown-linux-musleabihf ;;
     aarch64) echo aarch64-unknown-linux-musl ;;

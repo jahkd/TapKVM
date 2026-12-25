@@ -13,7 +13,7 @@ Everything runs in containers for development, demos and tests (DECISIONS.md D36
 - `tapkvm:dev` (`docker/tapkvm.Dockerfile`): server + `tapkvm-test-client` (the tests' stream client, never released, D144) + GStreamer/SSH/tools for the server.
 - `tapkvm-client-gui:dev` (`docker/client-gui.Dockerfile`).
 - `tapkvm-dev:1.100.1` (build/test toolchain).
-- `tapkvm-cross:1.100.1-5` (cross builds, and a check that macOS compiles).
+- `tapkvm-cross:1.100.1-6` (cross builds, and a check that macOS compiles).
 - `tapkvm-rpm:el9` (`docker/rpm.Dockerfile`): Rocky Linux 9 with rpmbuild, for `scripts/package.sh rpm` (D91).
 
 The images with Rust are pinned to Rust 1.100.1. The Debian-based images are pinned to bookworm.

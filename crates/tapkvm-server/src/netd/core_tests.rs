@@ -979,7 +979,7 @@ fn saved_system_logs_keep_the_newest_three() {
 #[tokio::test]
 async fn the_capture_repair_knows_the_receiver_of_todays_raspberry_pi_kernel() {
     let boards: Vec<_> = crate::board::all().iter().filter(|b| b.capture.modules.iter().any(|m| m == "bcm2835_unicam")).collect();
-    assert!(boards.len() >= 5, "the Raspberry Pi profiles");
+    assert!(boards.len() >= 4, "the Raspberry Pi profiles");
     for (i, b) in boards.into_iter().enumerate() {
         let (n, d) = setup(&format!("capmods-legacy-{i}"), true);
         std::fs::write(d.join("modules"), "bcm2835_unicam_legacy 61440 0 - Live 0x0\ntc358743 40960 1 - Live 0x0\n").unwrap();

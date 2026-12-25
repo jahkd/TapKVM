@@ -2,7 +2,7 @@
 
 TapKVM = HDMI → Wi-Fi streamer.
 - **Pi box:** Raspberry Pi with a C790/TC358743 capture board runs `tapkvm-server` (Rust): capture through `gst-launch` subprocesses, auth, RAM SQLite, web admin GUI, root helper `netd`.
-- **Client:** native Rust `tapkvm-client`, a window program only (D144). `tapkvm-player` (feature `player`, ARMv6) shows one box with no desktop (D194). Tests use `tapkvm-test-client` (feature `test-tools`, never released).
+- **Client:** native Rust `tapkvm-client`, a window program only (D144). Tests use `tapkvm-test-client` (feature `test-tools`, never released).
 
 This file is the compact map. Follow links only when a task needs them.
 
@@ -36,7 +36,7 @@ Every bug fix gets a regression test there.
 
 **Release builds:**
 - `scripts/build-all.sh` → `dist/prod/bin/<platform>/` (`--variant dev`: `dist/dev/`, layout in `scripts/lib/dist.sh`, docs/BUILD.md)
-- Pi Zero W target: `arm-unknown-linux-musleabihf`. All targets per board: `docs/HARDWARE.md`
+- 32-bit Pi target: `armv7-unknown-linux-musleabihf`. Nothing is built for ARMv6 (D194). All targets per board: `docs/HARDWARE.md`
 
 ## Map (where things are)
 | Need | Go to |
@@ -133,5 +133,5 @@ Every bug fix gets a regression test there.
   - Clients pin fingerprints (`tapkvm-test-client add … --trust` only for tests).
 - **TOTP replay protection:** each 30 s step is usable once. Tests that need two codes wait for the next step (see `elevate_totp` in `tests/e2e/e2e.sh`).
 - **Containers:** no NetworkManager or Wi-Fi, so restore and Wi-Fi are tested on a Pi only (docs/TESTING.md §4). `scripts/test-systemd-install.sh` runs the installer, an update and a rollback with systemd (D156).
-- **Real hardware:** the Pi Zero W + C790 runs the latest build (capture, encode, streaming to clients, gadget, terminal). For other boards, the DVR, I2S sound and the hotspot, read the open checks in docs/HANDOVER.md first.
+- **Real hardware:** a Pi Zero W + C790 ran the builds to 1.3.2 (capture, encode, streaming to clients, gadget, terminal). ARMv6 is no longer supported (D194). For other boards, the DVR, I2S sound and the hotspot, read the open checks in docs/HANDOVER.md first.
 - **Tests on the Pi:** `scripts/deploy-pi.sh` then `scripts/pi-smoke.sh`. For API checks, sign in with `sudo tapkvm-server admin login-code <user>` (D188). Never put a real password in a script.

@@ -1,8 +1,8 @@
 # Set up a TapKVM box (Raspberry Pi)
 
-**Supported boards:** Pi Zero W (gen 1), Zero 2 W, Pi 3, Pi 4 and Pi 5. Hardware notes:
+**Supported boards:** Zero 2 W, Pi 2, Pi 3, Pi 4 and Pi 5. The first Pi Zero, Zero W and Pi 1 are not supported (D194). Hardware notes:
 - We recommend the **C790** (TC358743) HDMI-to-CSI board.
-- A USB (UVC) capture dongle also works (`video.backend = "uvc"`), but the Zero W cannot transcode with it.
+- A USB (UVC) capture dongle also works (`video.backend = "uvc"`), but a slow board cannot transcode with it.
 
 ## 1. What you need
 
@@ -12,12 +12,12 @@ This guide is for a Raspberry Pi with the C790 board. For other boards (Pi 5, Ro
 |---|---|
 | Raspberry Pi + microSD (8 GB+) | A good-quality card. TapKVM writes to it as little as possible (D21/D31). |
 | C790 HDMI-to-CSI board | Ribbon cables: 15-pin for Pi 3/4, 15→22-pin for Zero / Zero 2 / Pi 5 |
-| Power supply | 5.1 V, 2.5 A for Pi 3. 5 V, 2 A for Zero W. 5 V, 5 A for Pi 5. **Check with `vcgencmd get_throttled` → `0x0`.** Undervoltage causes dropped frames. |
+| Power supply | 5.1 V, 2.5 A for Pi 3. 5 V, 2.5 A for Zero 2 W. 5 V, 5 A for Pi 5. **Check with `vcgencmd get_throttled` → `0x0`.** Undervoltage causes dropped frames. |
 | Optional: I2S audio wires | C790 audio header → Pi GPIO (see §5). Without them, viewers see "No audio". |
 
 **Remote keyboard/mouse (Pi Zero):** on a Zero, the installer turns the micro-USB **USB** port into a keyboard and mouse for the HDMI source (§10). This is the data port, not PWR IN. The HDMI source is, for example, your DVR. The port then cannot take a USB stick or a USB Ethernet adapter. Thus, in that setup the Zero uses **Wi-Fi only**, and the options below do not apply. If you want to keep the port for a USB device, install with `--no-usb-gadget`.
 
-**Ethernet on a Pi Zero W** (it has no built-in Ethernet, but the Pi 3B+ has. You cannot use it together with the remote keyboard/mouse above):
+**Ethernet on a Pi Zero 2 W** (it has no built-in Ethernet, but the Pi 3B+ has. You cannot use it together with the remote keyboard/mouse above):
 
 | Option | Speed | Notes |
 |---|---|---|
@@ -39,14 +39,14 @@ sudo nmcli con add type ethernet ifname eth0 con-name dvr-link ipv4.method manua
 ## 2. Flash the OS
 
 1. With **Raspberry Pi Imager**, select **Raspberry Pi OS Lite**:
-   - **32-bit** for the Zero W (ARMv6).
    - **64-bit** (recommended) for Zero 2 W and Pi 3/4/5.
+   - **32-bit** for a Pi 2. It also works on Zero 2 W and Pi 3/4.
 2. In the settings of Imager:
    - Set a hostname (e.g. `tapkvm`), username and password.
    - **Enable SSH**.
    - Optional: set up Wi-Fi. If you do not, the TapKVM setup hotspot does this later.
 3. Start the Pi and connect with SSH: `ssh <user>@tapkvm.local`.
-   - **Trixie (Raspberry Pi OS 13)** is supported, and it is the default image. cloud-init applies the Imager settings on the first boot. On a Zero W, the first boot takes **5–10 minutes** (filesystem resize + cloud-init). The green LED flickers during this time. Wait before you decide that it failed.
+   - **Trixie (Raspberry Pi OS 13)** is supported, and it is the default image. cloud-init applies the Imager settings on the first boot. On a slow board, the first boot takes **5–10 minutes** (filesystem resize + cloud-init). The green LED flickers during this time. Wait before you decide that it failed.
    - If SSH never answers, the settings were probably not applied. Flash the card again. Make sure that you filled in the customisation step of Imager (hostname, user, Wi-Fi, SSH). `/var/log/cloud-init-output.log` on the card shows what ran.
    - Trixie already uses zram swap (`rpi-swap`). The installer keeps it, and it adds its own zram configuration only on older images.
 
@@ -56,14 +56,14 @@ sudo nmcli con add type ethernet ifname eth0 con-name dvr-link ipv4.method manua
 
 **From the source:** build the binaries on a PC ([BUILD.md](BUILD.md)):
 ```bash
-scripts/build-all.sh arm-unknown-linux-musleabihf        # Zero W
+scripts/build-all.sh armv7-unknown-linux-musleabihf      # Pi 2/3/4, Zero 2 W on 32-bit OS
 scripts/build-all.sh aarch64-unknown-linux-musl          # Pi 3/4/5 on 64-bit OS
 ```
 **Not sure that the board is ready?** Run `scripts/preflight.sh` on the board, from the copied project folder. It reports on the clock, the package sources and the tools that the installer needs. It also tells whether the Wi-Fi can be a setup hotspot. `sudo scripts/preflight.sh --fix` fixes what it can fix safely. The installer does the same as its first step. Thus, you need this only to find out why an install on an old image fails.
 
 **Shells.** The installer makes zsh with Oh My Zsh the login shell for root and for the account of every person. Every install and update updates Oh My Zsh and its plugins to the newest versions (D88). `--no-zsh` does not change the shells. `scripts/preflight/shells.sh` shows what is installed.
 
-**Does the distribution not supply a tool?** Add `--allow-brew` to the installer. On x86-64 and 64-bit ARM, it can then take that one tool from the newest Homebrew release. Homebrew uses its own no-login account, `linuxbrew`. The minimum versions are in `scripts/preflight/brew.lock`. This option is not available on 32-bit ARM boards such as the Pi Zero W. Later, `sudo scripts/preflight/brew.sh --update` updates the tools that came from Homebrew.
+**Does the distribution not supply a tool?** Add `--allow-brew` to the installer. On x86-64 and 64-bit ARM, it can then take that one tool from the newest Homebrew release. Homebrew uses its own no-login account, `linuxbrew`. The minimum versions are in `scripts/preflight/brew.lock`. This option is not available on 32-bit ARM systems. Later, `sudo scripts/preflight/brew.sh --update` updates the tools that came from Homebrew.
 
 **Network not managed by NetworkManager** (systemd-networkd, ifupdown, connman): the installer does not change it. TapKVM then works over the network that you have, without the setup on the Wi-Fi page and without the hotspot.
 
@@ -75,10 +75,10 @@ scripts/deploy-pi.sh <user>@tapkvm.local -- --yes      # later updates: no quest
 ```
 A password that you choose never shows on the screen or on a command line. If you press Enter at the prompt instead, the device makes a random password (there is no default password, D141). The summary of the installer shows it one time, and it stays in `/etc/tapkvm/hotspot.psk` (root only). To change it later, use Settings → Network → Setup hotspot.
 
-You can also copy the files by hand. Copy the project folder to the Pi, or at least `scripts/`, `deploy/`, `distros/`, `docs/`, `README.md` and `dist/prod/bin/<platform>/` (`linux-armv6` for a Zero W, see [PLATFORMS.md](PLATFORMS.md)):
+You can also copy the files by hand. Copy the project folder to the Pi, or at least `scripts/`, `deploy/`, `distros/`, `docs/`, `README.md` and `dist/prod/bin/<platform>/` (`linux-aarch64` for a 64-bit Pi, see [PLATFORMS.md](PLATFORMS.md)):
 ```bash
 rsync -a --exclude .git --exclude dist ./ <user>@tapkvm.local:tapkvm/
-rsync -a --mkpath dist/prod/bin/linux-armv6/ <user>@tapkvm.local:tapkvm/dist/prod/bin/linux-armv6/   # your platform's folder
+rsync -a --mkpath dist/prod/bin/linux-aarch64/ <user>@tapkvm.local:tapkvm/dist/prod/bin/linux-aarch64/   # your platform's folder
 ```
 
 ## 4. Run the installer (as root)
@@ -122,7 +122,7 @@ The installer keeps `--no-usb-gadget`, `--serial-adapter`, `--pi5-port` and `--n
 
 **Other boards and PCs:** the same installer (also available as `scripts/setup.sh`) runs on these systems:
 - Debian, Ubuntu, Armbian (apt), Fedora, Rocky Linux, AlmaLinux, RHEL, CentOS Stream (dnf, or yum on older ones) and Arch (pacman).
-- On armv6l, armv7l, aarch64, riscv64 and x86_64.
+- On armv7l, aarch64, riscv64 and x86_64.
 
 It installs GStreamer and the other tools with the package names of the distribution. It also installs board extras where the OS supplies them: Rockchip MPP (Radxa, Orange Pi 5), NXP i.MX VPU plugins, VA-API drivers on x86.
 
@@ -174,7 +174,7 @@ sudo cat /root/tapkvm-admin-credentials.txt     # url, username (random, six cha
   - **LRCK/WFS → GPIO19 (pin 35)**
   - **SD/DATA → GPIO20 (pin 38)**
   - **GND → GND**.
-- The gen-1 Zero W needs a soldered header (or soldered wires).
+- A Zero 2 W without a header needs a soldered header (or soldered wires).
 - No restart is necessary. Audio starts within about one minute (D1).
 - Check the silkscreen labels of your board, because revisions are different.
 
@@ -221,7 +221,7 @@ Install the client on each computer that must show the box ([CLIENT.md](CLIENT.m
 2. Compare the fingerprint of the certificate with the one on the dashboard of the box, then accept it.
 3. Sign in with a user name and password. Or tick *Use a 6-digit pairing code from the admin*. Then enter the code from **Clients & users → Add a client** (valid 10 minutes).
 
-A screen that only shows the box can be a TV on a Pi 3B or newer with a desktop. For such a screen, turn on **Preferences → Full screen at login** ([CLIENT.md](CLIENT.md#full-screen-at-login-kiosk)). A Pi Zero W or Pi 1 cannot run the client.
+A screen that only shows the box can be a TV on a Pi 3B or newer with a desktop. For such a screen, turn on **Preferences → Full screen at login** ([CLIENT.md](CLIENT.md#full-screen-at-login-kiosk)).
 
 ## 9. Optional: a USB drive for backups and recordings
 
@@ -240,7 +240,7 @@ Then set System → Storage & backup → *Backups* → *Schedule* (e.g. `/media/
 
 ## 10. Optional: control the HDMI source with keyboard and mouse (Pi Zero)
 
-On a Pi Zero / Zero W / Zero 2 W, a person with the *remote control* permission (`kvm.control`, D49) can click and type on the **Live preview**. The HDMI source (for example the on-screen menu of a DVR) gets the input as if a USB keyboard and mouse were connected. Boards without a USB device-mode port use an external adapter instead (CH9329, a Pico or an Arduino bridge, D72, docs/HARDWARE.md). Decision D44.
+On a Zero 2 W, a person with the *remote control* permission (`kvm.control`, D49) can click and type on the **Live preview**. The HDMI source (for example the on-screen menu of a DVR) gets the input as if a USB keyboard and mouse were connected. Boards without a USB device-mode port use an external adapter instead (CH9329, a Pico or an Arduino bridge, D72, docs/HARDWARE.md). Decision D44.
 
 **Connection: choose one:**
 
@@ -248,7 +248,7 @@ On a Pi Zero / Zero W / Zero 2 W, a person with the *remote control* permission 
 - Connect the micro-USB port of the Zero with the label **USB** to a USB-A port on the DVR. Use a **micro-USB to USB-A data cable** (a plain phone cable). "Charge-only" cables do not work.
 - Leave **PWR IN** empty. The port of the DVR supplies power to the Pi and gets the keyboard/mouse input.
 - Then set *Settings → Remote control → Remote control (keyboard/mouse) → Power for the board → From this USB cable only*. This asks the DVR for 500 mA.
-- A Zero W with the C790 needs about 300–450 mA, and most DVR ports supply this. Make sure that the dashboard shows no **undervoltage** (or run `scripts/pi-smoke.sh`).
+- A Zero with the C790 needs about 300–450 mA, and most DVR ports supply this. Make sure that the dashboard shows no **undervoltage** (or run `scripts/pi-smoke.sh`).
 - The Pi restarts each time the DVR restarts. TapKVM is designed for this (it saves and verifies the database, and it corrects the clock after boot).
 
 *B. Separate power:* supply power to the Zero through **PWR IN** as usual, and connect the **USB** port to the DVR as above. Both micro-USB ports share the 5 V line of the Pi, so the power supply of the Pi also supplies the DVR port. The Pi can stay on with its own power off, or the USB port of the DVR can shut down. If such problems occur, use a "USB power blocker" / "data only" adapter, or put tape over the 5 V pin.

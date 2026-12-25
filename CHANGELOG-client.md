@@ -10,7 +10,6 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 ## [Unreleased]
 
 ### Added
-- **A player for the Raspberry Pi Zero W (D194).** The package `tapkvm-player` shows one box full screen on HDMI, with no desktop. The video chip decodes the picture. It has no sound and no keyboard or mouse control. Pair it with `sudo tapkvm-player pair`, then turn on its service.
 - The apps save the private addresses that the box tells them, and try them over a VPN, where a search does not work. This needs a box with the server 1.4.0 or newer.
 
 ### Changed

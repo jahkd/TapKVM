@@ -31,6 +31,14 @@ service account, database and services; see docs/SETUP.md).
 %install
 cp -a %{_rootdir}/. %{buildroot}/
 
+%pre
+# There is no TapKVM for ARMv6 (Raspberry Pi Zero W / Pi 1, D194).
+case "$(uname -m)" in
+  armv6*)
+    echo "tapkvm-server: this CPU is ARMv6; TapKVM 1.4.0 and newer need ARMv7 or newer." >&2
+    exit 1 ;;
+esac
+
 %post
 if [ -d /run/systemd/system ]; then systemctl daemon-reload >/dev/null 2>&1 || :; fi
 if [ "$1" -eq 1 ] && [ ! -f /etc/tapkvm/config.toml ]; then

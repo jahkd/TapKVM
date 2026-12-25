@@ -11,7 +11,7 @@
 #   scripts/test-client-floor.sh [--pkgs DIR|build] [image[@platform]…]
 #     --pkgs DIR    the packages (default: dist/prod/packages)
 #     --pkgs build  build this commit's clients and packages first
-#                   (scripts/build-all.sh linux-x86_64 pi-3 pi-zero; package.sh
+#                   (scripts/build-all.sh linux-x86_64 pi-3; package.sh
 #                   deb amd64 arm64 armhf, rpm amd64 arm64), into a temporary folder
 #     image         only these lines (e.g. rockylinux:8, or debian:10@linux/arm64)
 set -euo pipefail
@@ -41,7 +41,7 @@ plats=(); for l in "${LINES[@]}"; do read -r _ p _ <<<"$l"; plats+=("$p"); done
 qemu_check "${plats[@]}" || exit 1
 if [ "$PKGS" = build ]; then
   echo "==> this commit's clients and packages"
-  scripts/build-all.sh linux-x86_64 pi-3 pi-zero
+  scripts/build-all.sh linux-x86_64 pi-3
   PKGS=$(mktemp -d "${TMPDIR:-/tmp}/tapkvm-floor-pkgs.XXXXXX")
   scripts/package.sh deb amd64 arm64 armhf --out "$PKGS"
   scripts/package.sh rpm amd64 arm64 --out "$PKGS"

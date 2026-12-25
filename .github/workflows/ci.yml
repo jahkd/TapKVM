@@ -6,7 +6,7 @@
 #               update package installed and removed, the upgrade from the previous release,
 #               the installer's package step (scripts/test-distros.sh, D142)
 # - client-floor: the Linux client on older systems, ARM under qemu (scripts/test-client-floor.sh, D153)
-# - arm-packages: the ARM packages (server, client, the Pi Zero W player) installed and
+# - arm-packages: the ARM packages (server, client) installed and
 #               removed under qemu (scripts/test-arm-packages.sh, D156)
 # - attribution: no tool or assistant attribution in files or history (D139)
 # - e2e:        docker/compose.test.yml (server + netd + 3 clients, fault injection)
@@ -175,7 +175,7 @@ jobs:
       - run: scripts/test-client-floor.sh --pkgs dist/prod/packages
 
   # D156: the boxes and the small screens are ARM, and the other jobs run x86-64. The ARM
-  # packages of this build (server, client, and the Pi Zero W's player, D194) are installed,
+  # packages of this build (server, client) are installed,
   # started and removed under qemu.
   arm-packages:
     needs: [cross]
@@ -360,16 +360,14 @@ jobs:
           # D153: each Linux client also as the build for older systems (glibc 2.17).
           compat=$(find dist/prod/bin -mindepth 2 -maxdepth 2 -path '*/linux-*' -name tapkvm-client-compat | wc -l)
           echo "$servers Linux servers (and no other), $windows Windows clients, $clients Linux clients, $compat compat"
-          test "$servers" = 5 && test "$windows" = 2 && test "$clients" = 3 && test "$compat" = 3
-          # ARMv6 has the picture-only player (D194). No client for ARMv6 or RISC-V (D144).
-          test -x dist/prod/bin/linux-armv6/tapkvm-player && test "$(find dist/prod/bin -name tapkvm-player | wc -l)" = 1
-          test ! -e dist/prod/bin/linux-armv6/tapkvm-client && test ! -e dist/prod/bin/linux-riscv64/tapkvm-client
+          test "$servers" = 4 && test "$windows" = 2 && test "$clients" = 3 && test "$compat" = 3
+          # Nothing for ARMv6 (D194), and no client for RISC-V (D144).
+          test ! -e dist/prod/bin/linux-armv6 && test ! -e dist/prod/bin/linux-riscv64/tapkvm-client
           test -z "$(find dist/prod/bin -name tapkvm-server.exe)"
       - run: scripts/lib/check-macos.sh    # the code compiles for macOS (in the build image), with or without a macOS runner
       - run: scripts/package.sh all        # dist/prod/packages/*.deb and *.rpm: the server, and the client where one is built
       - run: ls dist/prod/packages/tapkvm-client_*_amd64.deb dist/prod/packages/tapkvm-client_*_arm64.deb dist/prod/packages/tapkvm-client_*_armhf.deb dist/prod/packages/tapkvm-client-*.rpm
       - run: ls dist/prod/packages/tapkvm-client-compat_*_amd64.deb dist/prod/packages/tapkvm-client-compat_*_arm64.deb dist/prod/packages/tapkvm-client-compat_*_armhf.deb dist/prod/packages/tapkvm-client-compat-*.rpm   # D153
-      - run: ls dist/prod/packages/tapkvm-player_*_armhf.deb   # D194
       - run: scripts/package.sh verify-deb amd64   # also installs and purges the client package
       - run: scripts/package.sh verify-rpm amd64
       - name: Signed release folder of the tag's part (tags only, D90)

@@ -190,7 +190,7 @@ mod tests {
     fn a_fixed_board_is_compared_with_the_real_one() {
         use crate::board::{Chosen, by_id, detect};
         let three = facts("Raspberry Pi 3 Model B Rev 1.2", None);
-        let zero = detect(&facts("Raspberry Pi Zero W Rev 1.1", None));
+        let zero = detect(&facts("Raspberry Pi Zero 2 W Rev 1.0", None));
         assert_eq!(wrong_fixed(zero, Chosen::Config, &three), Some(zero.name.as_str()));
         assert_eq!(wrong_fixed(detect(&three), Chosen::Config, &three), None);
         assert_eq!(wrong_fixed(zero, Chosen::Detected, &three), None);

@@ -14,18 +14,16 @@
 #   dist/dev/                   the same for development builds (--variant dev)
 #   dist/release/<part>-<version>/  signed, publishable releases (scripts/release.sh)
 #
-# <platform> uses the release's names: linux-armv6 (Pi Zero W, Pi 1),
-# linux-armv7, linux-aarch64, linux-riscv64, linux-x86_64, windows-x64,
+# <platform> uses the release's names: linux-armv7, linux-aarch64, linux-riscv64, linux-x86_64, windows-x64,
 # windows-arm64, and on a Mac macos-apple-silicon (Apple Silicon only, D147);
 # android holds the Android app, one APK for every phone (scripts/build-android.sh).
 
 DIST_VARIANTS="prod dev"
-DIST_PLATFORMS="linux-armv6 linux-armv7 linux-aarch64 linux-riscv64 linux-x86_64 windows-x64 windows-arm64 macos-apple-silicon android"
+DIST_PLATFORMS="linux-armv7 linux-aarch64 linux-riscv64 linux-x86_64 windows-x64 windows-arm64 macos-apple-silicon android"
 
 # dist_platform TARGET: the platform folder name of a Rust target.
 dist_platform() {
   case "$1" in
-    arm-unknown-linux-musleabihf) echo linux-armv6 ;;
     armv7-unknown-linux-musleabihf | armv7-unknown-linux-gnueabihf) echo linux-armv7 ;;
     aarch64-unknown-linux-musl | aarch64-unknown-linux-gnu) echo linux-aarch64 ;;
     riscv64gc-unknown-linux-musl) echo linux-riscv64 ;;
@@ -39,7 +37,6 @@ dist_platform() {
 # dist_target PLATFORM: the Rust target of the static (musl or Windows) build.
 dist_target() {
   case "$1" in
-    linux-armv6) echo arm-unknown-linux-musleabihf ;;
     linux-armv7) echo armv7-unknown-linux-musleabihf ;;
     linux-aarch64) echo aarch64-unknown-linux-musl ;;
     linux-riscv64) echo riscv64gc-unknown-linux-musl ;;

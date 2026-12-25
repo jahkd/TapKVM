@@ -20,13 +20,13 @@ if [ -n "${TAPKVM_EXPECT_VERSION:-}" ]; then   # D142
   v=$(tapkvm-server --version) || fail "tapkvm-server --version"
   [ "${v##* }" = "$TAPKVM_EXPECT_VERSION" ] || fail "tapkvm-server --version is not $TAPKVM_EXPECT_VERSION ($v)"
 fi
-# The Pi Zero W is ARMv6: an ARMv7 instruction stops a program there. Under qemu, QEMU_CPU
-# gives that processor. Debian's own programs are ARMv7, thus one of them must stop: this
-# shows that the check works (on a real ARM processor QEMU_CPU does nothing).
-if [ "$(dpkg --print-architecture)" = armhf ] && ! (QEMU_CPU=arm1176 /bin/true) 2>/dev/null; then
-  QEMU_CPU=arm1176 tapkvm-server --version >/dev/null || fail "tapkvm-server does not run on an ARMv6 processor"
-  echo "-- runs on ARMv6"
-fi
+# D194: the guard refuses ARMv6, and nothing else.
+mkdir -p /tmp/fake && printf '#!/bin/sh\necho armv6l\n' >/tmp/fake/uname && chmod +x /tmp/fake/uname
+for a in install upgrade; do
+  ! out=$(PATH=/tmp/fake:$PATH sh /var/lib/dpkg/info/tapkvm-server.preinst "$a" 2>&1) || fail "the ARMv6 guard let an ARMv6 CPU through ($a)"
+  grep -q "this CPU is ARMv6" <<<"$out" || fail "the ARMv6 guard did not say why: $out"
+  sh /var/lib/dpkg/info/tapkvm-server.preinst "$a" || fail "the ARMv6 guard refused this CPU ($a)"
+done
 dpkg -s tapkvm-server | grep -q '^Status: install ok installed' || fail "dpkg -s tapkvm-server"
 # The shipped scripts (installer, uninstaller) run awk: the package brings it.
 command -v awk >/dev/null || fail "awk missing after the install (a dependency of tapkvm-server)"

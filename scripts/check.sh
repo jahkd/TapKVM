@@ -136,9 +136,6 @@ st_rust() {
     cargo clippy --workspace --all-targets --locked -- -D warnings
     echo "== lint: the client's test tools without the window (tapkvm-test-client, the stand-in box; D144)"
     cargo clippy -p tapkvm-client --no-default-features --features test-tools --all-targets --locked -- -D warnings
-    echo "== lint and unit tests: the picture-only player of the Pi Zero W (tapkvm-player, D194)"
-    cargo clippy -p tapkvm-client --no-default-features --features player --all-targets --locked -- -D warnings
-    cargo test -q -p tapkvm-client --no-default-features --features player --bin tapkvm-player --locked
   fi
   if [ "$COVERAGE" = 1 ]; then
     echo "== unit tests with coverage (cargo llvm-cov)"

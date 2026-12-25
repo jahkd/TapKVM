@@ -43,7 +43,7 @@ die() { printf '\033[31merror:\033[0m %s\n' "$*" >&2; exit 1; }
 say() { printf '\033[1;36m==> %s\033[0m\n' "$*"; }
 usage() { sed -n '2,38p' "$0"; exit "${1:-0}"; }
 SEMVER='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'
-LINUX_TARGETS=(arm-unknown-linux-musleabihf armv7-unknown-linux-musleabihf aarch64-unknown-linux-musl riscv64gc-unknown-linux-musl x86_64-unknown-linux-musl)
+LINUX_TARGETS=(armv7-unknown-linux-musleabihf aarch64-unknown-linux-musl riscv64gc-unknown-linux-musl x86_64-unknown-linux-musl)
 
 # Copies from before 1.3.0 look only at GitHub's "Latest", so it stays the last joint release (D179).
 LATEST=v1.3.0
@@ -220,8 +220,7 @@ client_files() {
   # D153: each Linux client also as tapkvm-client-compat (glibc 2.17, older systems).
   for need in "$P/windows-x64/tapkvm-client.exe" "$P/windows-arm64/tapkvm-client.exe" \
               "$P/linux-x86_64/tapkvm-client" "$P/linux-aarch64/tapkvm-client" "$P/linux-armv7/tapkvm-client" \
-              "$P/linux-x86_64/tapkvm-client-compat" "$P/linux-aarch64/tapkvm-client-compat" "$P/linux-armv7/tapkvm-client-compat" \
-              "$P/linux-armv6/tapkvm-player"; do
+              "$P/linux-x86_64/tapkvm-client-compat" "$P/linux-aarch64/tapkvm-client-compat" "$P/linux-armv7/tapkvm-client-compat"; do
     [ -f "$need" ] || die "$need is missing (scripts/build-all.sh makes it)"
   done
   local wd wa

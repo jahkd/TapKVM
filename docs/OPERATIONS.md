@@ -257,14 +257,14 @@ Updates come as one signed file per CPU type, `tapkvm-<version>-<target>.tapkvmp
 - **From GitHub releases (D133):** on the same card, set the repository (`owner/name`). The job *Look for updates on GitHub* (daily, System → Jobs) asks for the newest release of the server (D179). *Download and install* gets the package built for the exact target of this device. It installs the package with every check below. *install by itself* (off by default) lets the job install it. *Reinstall this version* (D163) shows when the newest release is the one that runs. It downloads that release again and installs it with the same checks and rollback. Use it for an install with damaged or changed files. A GitHub release must carry the `.tapkvmpkg` files under their usual names (`tapkvm-<version>-<target>.tapkvmpkg`) and have the tag `server-v<version>`. A joint release of server and clients has the tag `v<version>`.
 - **Installed from a `.deb` or `.rpm` (D134):** update with apt or dnf. The Update card says how TapKVM was installed. On such an install, an update package or a GitHub install asks you to accept a risk first, because the package manager owns the files.
 - **Safety (D134):**
-  - A package must match the CPU exactly (no ARMv7 package on a Pi Zero W).
+  - A package must match the CPU exactly (D194: there is no package for ARMv6).
   - Only one update job runs at a time.
   - If the install of a GitHub release failed and rolled back, the job does not install that release by itself again. *Download and install* can still install it.
   - Pre-releases (`1.1.0-rc.1`) sort before their release.
 - **Installs that bypass the page** (the installer over SSH, a `.deb` or `.rpm`) are recorded at the next start (audit `version.installed`). The Update card lists every version change with how it was installed.
 - **Command line (root):**
   ```bash
-  sudo tapkvm-server admin update apply tapkvm-0.2.0-arm-unknown-linux-musleabihf.tapkvmpkg
+  sudo tapkvm-server admin update apply tapkvm-1.4.0-armv7-unknown-linux-musleabihf.tapkvmpkg
   sudo tapkvm-server admin update status      # installed/previous release, last update, log
   sudo tapkvm-server admin update rollback    # back to the previous release (asks first)
   sudo tapkvm-server admin update keys        # signing keys this device trusts
@@ -301,7 +301,7 @@ Nothing runs on a schedule while the clock is untrusted, scheduled backups inclu
 Publish builds on the Pi under `/var/lib/tapkvm/clients/<platform>/tapkvm-client[.exe]` (the Files tab, or `scp`). Put a `VERSION` file with the version of the client beside it (for example `1.4.0`). A build without this file is not offered. The platforms are:
 
 - `linux-x86_64`, `linux-aarch64`
-- `linux-armv6` (Pi Zero/Zero W/1, runs on every 32-bit ARM)
+- `linux-armv6` (only for clients of 1.0.14 and older. No release has this build)
 - `linux-armv7` (32-bit ARMv7: Pi 2/3/4 on a 32-bit OS, many SBCs)
 - `linux-x86_64-compat`, `linux-aarch64-compat`, `linux-armv7-compat` (the client for older Linux systems, D153)
 - `linux-riscv64` (an existing `linux-arm` folder is read as the ARMv6 build)

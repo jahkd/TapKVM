@@ -8,7 +8,7 @@
 #
 #   scripts/build-all.sh [options] [target|platform…]
 #   scripts/build-all.sh                 # everything below
-#   scripts/build-all.sh arm-unknown-linux-musleabihf   # just one target
+#   scripts/build-all.sh armv7-unknown-linux-musleabihf   # just one target
 #
 # Options:
 #   --variant prod|dev  prod (default): production build, dist/prod/; dev: adds the
@@ -22,7 +22,6 @@
 #
 # | target (bin/ folder)                           | devices                                   | binaries                         |
 # |------------------------------------------------|-------------------------------------------|----------------------------------|
-# | arm-unknown-linux-musleabihf (linux-armv6)     | Pi Zero W / Pi 1 (ARMv6)                  | tapkvm-server                    |
 # | armv7-unknown-linux-musleabihf (linux-armv7)   | Zero 2 W / Pi 2 / 3 / 4 on 32-bit OS      | tapkvm-server                    |
 # | aarch64-unknown-linux-musl (linux-aarch64)     | Zero 2 W / Pi 3 / 4 / 5 on 64-bit OS,     | tapkvm-server                    |
 # |                                                | Rockchip (Radxa, Orange Pi), other ARM64  |                                  |
@@ -46,8 +45,7 @@
 #     systems (Rocky Linux 8, Ubuntu 18.04, Debian 10; D153);
 #   * tapkvm-client.exe in the two Windows folders: the Windows client,
 #     cross-built in the container.
-# No client for ARMv6 (Pi Zero W, Pi 1) or RISC-V: too slow to decode the
-# picture in software, or no build yet.
+# No client for RISC-V. Nothing for the Pi Zero W and Pi 1 (D194).
 # Platform names work in place of target names: `scripts/build-all.sh pi-3`
 # builds everything for a Raspberry Pi 3B and up (docs/PLATFORMS.md), and
 # `scripts/build-all.sh linux-x86_64` the server and the client for a Linux PC
@@ -88,7 +86,7 @@ if [ "$ANDROID" = 1 ] && [ "$ONLY_ANDROID" = 1 ]; then
   exec scripts/build-android.sh "$@"
 fi
 [ -n "$PLAN_ONLY" ] || scripts/clean-stale.sh || true
-IMAGE=tapkvm-cross:1.100.1-5
+IMAGE=tapkvm-cross:1.100.1-6
 [ -n "$PLAN_ONLY" ] || docker image inspect "$IMAGE" >/dev/null 2>&1 || docker build -f docker/cross.Dockerfile -t "$IMAGE" .
 
 # Variants (DECISIONS.md D104): production (default) or development.
@@ -129,7 +127,6 @@ case "$VARIANT" in
   *) echo "error: --variant must be prod or dev" >&2; exit 2 ;;
 esac
 # Platform names (docs/PLATFORMS.md) in place of target names:
-#   pi-zero   Raspberry Pi Zero W and Pi 1 (ARMv6)
 #   pi-3      Raspberry Pi 3B and up: 3B, 3B+, 4, 5, Zero 2 W, on a 64-bit or a
 #             32-bit Raspberry Pi OS; the server and the client for both
 #   linux-x86_64, pc   a Linux PC (x86-64): the server and the client
@@ -138,7 +135,6 @@ EXPANDED=()
 # ${A[@]+"${A[@]}"}: an empty list, also for the bash 3.2 that macOS ships (it calls a plain "${A[@]}" unset).
 for t in ${TARGETS[@]+"${TARGETS[@]}"}; do
   case "$t" in
-    pi-zero|pi-zero-w|pi-1) EXPANDED+=(arm-unknown-linux-musleabihf) ;;
     pi-3|pi-3b|pi-3b-and-up|pi-4|pi-5|pi-zero-2-w) EXPANDED+=(aarch64-unknown-linux-musl armv7-unknown-linux-musleabihf)
       GUI_ASKED+=(aarch64-unknown-linux-gnu:aarch64-linux-gnu armv7-unknown-linux-gnueabihf:arm-linux-gnueabihf) ;;
     linux-x86_64|pc) EXPANDED+=(x86_64-unknown-linux-musl); GUI_ASKED+=(x86_64-unknown-linux-gnu:x86_64-linux-gnu) ;;
@@ -149,7 +145,7 @@ TARGETS=(${EXPANDED[@]+"${EXPANDED[@]}"})
 TARGETS_ASKED=(${TARGETS[@]+"${TARGETS[@]}"})
 # sha256sum on Linux, shasum on macOS.
 sha256() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
-[ ${#TARGETS[@]} -gt 0 ] || TARGETS=(arm-unknown-linux-musleabihf armv7-unknown-linux-musleabihf aarch64-unknown-linux-musl riscv64gc-unknown-linux-musl x86_64-unknown-linux-musl x86_64-pc-windows-gnu aarch64-pc-windows-gnullvm)
+[ ${#TARGETS[@]} -gt 0 ] || TARGETS=(armv7-unknown-linux-musleabihf aarch64-unknown-linux-musl riscv64gc-unknown-linux-musl x86_64-unknown-linux-musl x86_64-pc-windows-gnu aarch64-pc-windows-gnullvm)
 # Windows has only the client, so nothing to build there without it.
 if [ "$GUI" = 0 ]; then
   for t in "${TARGETS[@]}"; do
@@ -185,8 +181,6 @@ echo "==> variant: $VARIANT${FEATURES:+ (tapkvm-server features: $FEATURES)}, co
 need_of() { # need_of TARGET
   case "$1" in
     *windows*) echo tapkvm-client.exe ;;
-    # The picture-only player goes with the ARMv6 server (D194).
-    arm-unknown-linux-musleabihf) echo tapkvm-server tapkvm-player ;;
     *) echo tapkvm-server ;;
   esac
 }
@@ -248,10 +242,6 @@ build_target() { # build_target TARGET: the server (Linux) or the client (Window
   local T=$1 CLIENT
   local SERVER="cargo zigbuild --release --locked --target $T -p tapkvm-server ${FEATURES:+--features $FEATURES}"
   CLIENT=""
-  # ARMv6: the picture-only player too (D194), in the same folder of crates.
-  if [ "$T" = arm-unknown-linux-musleabihf ]; then
-    CLIENT=" && cargo zigbuild --release --locked --target $T -p tapkvm-client --no-default-features --features player --bin tapkvm-player"
-  fi
   # Windows: only the client (no server: D143).
   if [[ "$T" == *windows* ]]; then
     SERVER=""

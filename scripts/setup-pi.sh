@@ -8,7 +8,7 @@
 # Turns a fresh Linux install into a TapKVM HDMI streaming box: Raspberry Pi OS
 # Lite (Bookworm or newer), and on other boards and PCs (Radxa, Orange Pi,
 # Rockchip, Jetson, i.MX, RISC-V, x86-64) Debian, Ubuntu, Armbian,
-# Fedora, Rocky Linux, AlmaLinux or Arch (distros/). Architectures: armv6l, armv7l, aarch64, riscv64, x86_64.
+# Fedora, Rocky Linux, AlmaLinux or Arch (distros/). Architectures: armv7l, aarch64, riscv64, x86_64.
 # Must run as root. Safe to run again (idempotent): it only adds what is
 # missing and backs up every system file it changes. `scripts/setup.sh` is the
 # same script under a board-neutral name.
@@ -35,7 +35,7 @@
 #
 # Options:
 #   --binary PATH     tapkvm-server binary to install (default: dist/prod/bin/<platform>/tapkvm-server,
-#                     <platform> as in scripts/lib/dist.sh: linux-armv6, linux-aarch64, …)
+#                     <platform> as in scripts/lib/dist.sh: linux-armv7, linux-aarch64, …)
 #   --yes             non-interactive: accept defaults (no read-only root, no reboot)
 #   --skip-packages   don't install packages (offline re-runs; old name --skip-apt)
 #   --pi5-port PORT   Pi 5 camera connector for the C790: cam0 or cam1 (default cam1)

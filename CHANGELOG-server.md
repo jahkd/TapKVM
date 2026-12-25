@@ -10,12 +10,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 ## [Unreleased]
 
 ### Added
-- **The installer sets up the serial pins for a keyboard and mouse adapter (D195).** The option is `setup-pi.sh --serial-adapter`. It is for the Raspberry Pi Zero W, Zero 2 W, 3 and 4. The adapter is an Arduino Micro, a Pico or a CH9329. The serial console and Bluetooth go off. Updates keep the setting.
+- **The installer sets up the serial pins for a keyboard and mouse adapter (D195).** The option is `setup-pi.sh --serial-adapter`. It is for the Raspberry Pi Zero 2 W, 3 and 4. The adapter is an Arduino Micro, a Pico or a CH9329. The serial console and Bluetooth go off. Updates keep the setting.
 - **The box notices a new IP address (D192).** The bell and the audit trail show it, and the signed-in apps get the address. Home Assistant, audit forwarding and syslog connect again at once. An outgoing alert is optional: Settings → Integrations → *New network address*.
 - **The box notices that its card runs in another board (D193).** An alert says what to check. The power buttons stay off until an administrator confirms their pins (Settings → Remote control → Power, or `admin power confirm-pins`).
 - **A new hostname works without a restart (D193).** The links, the network search and Home Assistant get the new name. The certificate stays, so the apps show no warning.
 
+### Removed
+- **No version for ARMv6 (D194).** The Raspberry Pi Zero, Zero W and Pi 1 are no longer supported. The last version for them is 1.3.2. The packages and the installer refuse these boards, and an installed older version stays. 32-bit systems on a Pi 2, 3, 4 or Zero 2 W stay supported.
+
 ### Changed
+- **32-bit Raspberry Pi: install the 1.4.0 `.deb` by hand (D194).** This is for a Pi 2, 3, 4 or Zero 2 W with a 32-bit system. There, an older version from the `.deb` does not find 1.4.0 by itself. One time, install `tapkvm-server_1.4.0_armhf.deb` with apt. After that, updates work as before. 64-bit systems are not affected.
 - The installer writes the USB setting of the Raspberry Pi Zero and 4 for that model only. On another model, the same line can turn off the Ethernet port. A card gets this when the installer runs again in the old board, before the card moves. In another board, the installer reports the old line (D193).
 
 ### Fixed

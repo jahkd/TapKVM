@@ -406,7 +406,7 @@ mod tests {
     /// unknown or "auto" id detects, and the caller learns which it was.
     #[test]
     fn the_board_choice_comes_from_the_environment_the_config_or_detection() {
-        let pi = Facts { model: "Raspberry Pi Zero W Rev 1.1".into(), dmi: None, arch: "armv6l".into() };
+        let pi = Facts { model: "Raspberry Pi Zero 2 W Rev 1.0".into(), dmi: None, arch: "armv7l".into() };
         let cfg = "[server]\nport = 1\n\n[board]\nid = \"raspberrypi/pi-4\"\n";
         assert_eq!(configured_id(cfg).as_deref(), Some("raspberrypi/pi-4"));
         assert_eq!(configured_id("[board]\nid = \"auto\"\n"), None);
@@ -414,14 +414,14 @@ mod tests {
         assert_eq!(configured_id("[server]\n"), None);
         assert_eq!(configured_id("not toml ["), None);
         let (b, how) = choose(None, None, &pi);
-        assert_eq!((b.id.as_str(), how), ("raspberrypi/zero-w", Chosen::Detected));
+        assert_eq!((b.id.as_str(), how), ("raspberrypi/zero-2-w", Chosen::Detected));
         let (b, how) = choose(None, Some("raspberrypi/pi-4"), &pi);
         assert_eq!((b.id.as_str(), how), ("raspberrypi/pi-4", Chosen::Config));
         let (b, how) = choose(Some("raspberrypi/pi-3"), Some("raspberrypi/pi-4"), &pi);
         assert_eq!((b.id.as_str(), how), ("raspberrypi/pi-3", Chosen::Environment));
         // A wrong id falls through to the next source, never to a crash.
         let (b, how) = choose(Some("no/such"), Some("no/such-either"), &pi);
-        assert_eq!((b.id.as_str(), how), ("raspberrypi/zero-w", Chosen::Detected));
+        assert_eq!((b.id.as_str(), how), ("raspberrypi/zero-2-w", Chosen::Detected));
         assert_eq!(Chosen::Config.as_str(), "config");
         // `board set` keeps every other line and comment.
         let text = "# my box\n[server]\nport = 1 # https\n";
@@ -439,9 +439,9 @@ mod tests {
         let d = crate::testtmp::dir("board-facts");
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(d.join("proc/device-tree")).unwrap();
-        std::fs::write(d.join("proc/device-tree/model"), "Raspberry Pi Zero W Rev 1.1\0").unwrap();
+        std::fs::write(d.join("proc/device-tree/model"), "Raspberry Pi Zero 2 W Rev 1.0\0").unwrap();
         let f = Facts::read_in(&d);
-        assert_eq!((f.model.as_str(), f.dmi.as_deref()), ("Raspberry Pi Zero W Rev 1.1", None));
+        assert_eq!((f.model.as_str(), f.dmi.as_deref()), ("Raspberry Pi Zero 2 W Rev 1.0", None));
         std::fs::create_dir_all(d.join("sys/class/dmi/id")).unwrap();
         std::fs::write(d.join("sys/class/dmi/id/product_name"), "NUC\n").unwrap();
         assert_eq!(Facts::read_in(&d).dmi.as_deref(), Some(" NUC"));
@@ -589,8 +589,10 @@ mod tests {
         // A 32-bit system on a Pi 3 reports armv8l: still the Pi 3.
         let pi3 = Facts { model: "Raspberry Pi 3 Model B Rev 1.2".into(), dmi: None, arch: "armv8l".into() };
         assert_eq!(detect(&pi3).id, "raspberrypi/pi-3");
-        // A Pi Zero W profile (armv6l only) never matches a 64-bit system.
-        assert!(!arch_allows(&["armv6l".to_string()], "aarch64"));
+        // A profile for one CPU type never matches a system of another.
+        assert!(!arch_allows(&["riscv64".to_string()], "aarch64"));
+        // D194: no profile is for ARMv6.
+        assert!(all().iter().all(|b| b.arch.iter().all(|a| a != "armv6l")));
         assert!(arch_allows(&[], "riscv64") && arch_allows(&["x86_64".to_string()], ""));
         assert_eq!(detect(&Facts { model: "Banana Pi BPI-F3".into(), dmi: None, arch: String::new() }).id, GENERIC, "an unlisted board");
         // A Pi without its own directory gets the common Pi profile, not another model's.
@@ -598,14 +600,14 @@ mod tests {
         assert_eq!(
             detect(&Facts { model: "Raspberry Pi Zero Rev 1.3".into(), dmi: None, arch: String::new() }).id,
             "raspberrypi/other",
-            "a Zero without Wi-Fi is not a Zero W"
+            "a Zero is not a Zero 2 W"
         );
     }
 
     #[test]
     fn installer_variables() {
-        let e = env(by_id("raspberrypi/zero-w").unwrap());
-        assert!(e.contains("TAPKVM_BOARD_ID='raspberrypi/zero-w'\n"));
+        let e = env(by_id("raspberrypi/zero-2-w").unwrap());
+        assert!(e.contains("TAPKVM_BOARD_ID='raspberrypi/zero-2-w'\n"));
         assert!(e.contains("TAPKVM_BOARD_BOOT_CONFIG='rpi-config-txt'\n"));
         assert!(e.contains("TAPKVM_BOARD_OVERLAYS='tc358743 tc358743-audio dwc2,dr_mode=peripheral'\n"));
         assert!(e.contains("TAPKVM_BOARD_USB_GADGET=1\n") && e.contains("TAPKVM_BOARD_GPU_MEM=128\n"));

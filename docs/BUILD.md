@@ -31,7 +31,7 @@ dist/
   release/<part>-<version>/  signed, publishable releases: only the files in their SHA256SUMS
 ```
 
-`<platform>` is the name that the release uses for it: `linux-armv6` (Pi Zero W, Pi 1), `linux-armv7`, `linux-aarch64`, `linux-riscv64`, `linux-x86_64`, `windows-x64`, `windows-arm64`, `android`, and on a Mac `macos-apple-silicon` (Apple Silicon only, D147). `scripts/lib/dist.sh` is the one place that knows the layout.
+`<platform>` is the name that the release uses for it: `linux-armv7`, `linux-aarch64`, `linux-riscv64`, `linux-x86_64`, `windows-x64`, `windows-arm64`, `android`, and on a Mac `macos-apple-silicon` (Apple Silicon only, D147). `scripts/lib/dist.sh` is the one place that knows the layout.
 
 A build first clears its own output (all of `dist/<variant>/bin/`, or the folders of the named targets). It fails if a target does not make all of its binaries, and it checks the layout at the end. `scripts/package.sh all` starts from an empty packages folder. `scripts/check.sh` fails on all files in `dist/` outside this layout. This includes a build folder from before 1.0.14: delete it, and the build makes it again in its new place.
 
@@ -81,7 +81,7 @@ scripts/build-android.sh --ui-tests  # the screen tests, on a running emulator o
 
 ```bash
 scripts/build-all.sh                                   # all targets except Android → dist/prod/bin/<platform>/ (+ SHA256SUMS)
-scripts/build-all.sh arm-unknown-linux-musleabihf      # one target
+scripts/build-all.sh armv7-unknown-linux-musleabihf    # one target
 scripts/build-all.sh --jobs 2                          # at most two builds at once (default: automatic)
 ```
 - `scripts/build-all.sh --help` lists the options: `--variant prod|dev`, `--no-gui`, `--image-only`, `--jobs N` and `--max-load F` (how much of the machine the builds can use, `scripts/lib/load.sh`, default about 90% of the threads).
@@ -90,7 +90,6 @@ scripts/build-all.sh --jobs 2                          # at most two builds at o
 
 | Target | Devices |
 |---|---|
-| `arm-unknown-linux-musleabihf` | Pi Zero W / Pi 1 (ARMv6) |
 | `armv7-unknown-linux-musleabihf` | Zero 2 W / Pi 2 / 3 / 4 on 32-bit OS |
 | `aarch64-unknown-linux-musl` | Zero 2 W / Pi 3 / 4 / 5 on 64-bit OS, Rockchip (Radxa, Orange Pi), ARM Linux PCs |
 | `riscv64gc-unknown-linux-musl` | RISC-V boards (VisionFive 2, Milk-V, …) |
@@ -101,15 +100,14 @@ scripts/build-all.sh --jobs 2                          # at most two builds at o
 | `aarch64-unknown-linux-gnu` (client, in `linux-aarch64/`) | The Linux client for 64-bit ARM (Raspberry Pi 3 to 5 with a desktop, ARM laptops), cross-built. It needs glibc 2.35 or newer (Debian 12, Raspberry Pi OS bookworm, Ubuntu 22.04) and the sound library of the system (D126). `tapkvm-client-compat` beside it is linked for glibc 2.17 (D153: Debian 10, Raspberry Pi OS buster and newer) |
 | `armv7-unknown-linux-gnueabihf` (client, in `linux-armv7/`) | The same for 32-bit ARM (Raspberry Pi 2 to 4 on a 32-bit OS) |
 
-| Program | Linux x64 | Linux ARM64 | Linux ARMv7 | Linux ARMv6 | Linux RISC-V | Windows x64 | Windows ARM | macOS (Apple Silicon) |
-|---|---|---|---|---|---|---|---|---|
-| Server | yes | yes | yes | yes | yes | not released ¹ | not released ¹ | not released ¹ |
-| Client (window) | yes | yes | yes | no ² | no ² | yes | yes | on a Mac |
-| `tapkvm-player` (picture only, D194) | no | no | no | yes | no | no | no | no |
+| Program | Linux x64 | Linux ARM64 | Linux ARMv7 | Linux RISC-V | Windows x64 | Windows ARM | macOS (Apple Silicon) |
+|---|---|---|---|---|---|---|---|
+| Server | yes | yes | yes | yes | not released ¹ | not released ¹ | not released ¹ |
+| Client (window) | yes | yes | yes | no ² | yes | yes | on a Mac |
 
-¹ D143: the server is released for Linux only. Capture, the USB keyboard/mouse, the installer and updates are Linux-only. Its code still compiles for macOS (`scripts/lib/check-macos.sh`), but no check compiles it for Windows. For tests, `scripts/build-macos.sh --with-server` builds it on a Mac. ² D144: too slow for software decoding (ARMv6: Pi Zero W, Pi 1) or not built (RISC-V). 
+¹ D143: the server is released for Linux only. Capture, the USB keyboard/mouse, the installer and updates are Linux-only. Its code still compiles for macOS (`scripts/lib/check-macos.sh`), but no check compiles it for Windows. For tests, `scripts/build-macos.sh --with-server` builds it on a Mac. ² D144: not built.
 
-`tapkvm-player` is for ARMv6. `scripts/build-all.sh` builds it with the ARMv6 server, as a static program.
+Nothing is built for ARMv6 (Raspberry Pi Zero W, Pi 1, D194).
 
 **macOS** is built on a Mac with `scripts/build-macos.sh`. The client links the Apple frameworks, which come with the macOS SDK. Their licence permits their use only on Apple hardware.
 
@@ -149,12 +147,11 @@ scripts/package.sh windows --exe tapkvm-client.exe --arch x64 # zip with install
 
 | Package | From | Contents |
 |---|---|---|
-| `tapkvm-server_<ver>_armhf.deb` | `arm-unknown-linux-musleabihf` (ARMv6) | runs on **every** Pi incl. Zero W / Pi 1 on 32-bit OS |
+| `tapkvm-server_<ver>_armhf.deb` | `armv7-unknown-linux-musleabihf` | Pi 2/3/4 and Zero 2 W on 32-bit OS. It refuses to install on ARMv6 (D194) |
 | `tapkvm-server_<ver>_arm64.deb` | `aarch64-unknown-linux-musl` | Pi 3/4/5 on 64-bit OS |
 | `tapkvm-server_<ver>_amd64.deb` | `x86_64-unknown-linux-musl` | Linux PCs |
 | `tapkvm-server_<ver>_riscv64.deb` | `riscv64gc-unknown-linux-musl` | RISC-V boards (VisionFive 2, Milk-V, …) |
 | `tapkvm-client_<ver>_<arch>.deb` | `linux-x86_64/`, `linux-aarch64/`, `linux-armv7/` `tapkvm-client` (glibc) | the client for amd64, arm64 and armhf (ARMv7 and up), none for riscv64 |
-| `tapkvm-player_<ver>_armhf.deb` | `linux-armv6/` `tapkvm-player` (static) | the picture-only player for the Pi Zero W and Pi 1 (D194) |
 | `tapkvm-client-compat_<ver>_<arch>.deb` | the same folders, `tapkvm-client-compat` (glibc 2.17) | the same client for older systems (D153). It and `tapkvm-client` replace each other |
 
 **`tapkvm-server` .deb:**
@@ -162,8 +159,6 @@ scripts/package.sh windows --exe tapkvm-client.exe --arch x64 # zip with install
 - `/usr/share/tapkvm/`: the complete installer tree from `cargo xtask release-tree`. It has the scripts with every installer step and preflight check, and `deploy/` with the update keys. It also has the board and OS profiles and the docs, the same files as an update package. The wrapper **`/usr/share/tapkvm/setup-pi.sh`** runs the installer with `--binary /usr/bin/tapkvm-server`. Then it makes `/usr/local/bin/tapkvm-server` a symlink to the packaged binary.
 - Depends: GStreamer tools + base/good plugins. Recommends: plugins-bad, v4l-utils, NetworkManager, avahi, … (the `setup-pi.sh` list). Static musl binary: no libc dependency.
 - **The installation does not set up anything.** `postinst` only prints the next step (`sudo /usr/share/tapkvm/setup-pi.sh`). It creates no user, no config and enables nothing. Upgrades restart services that are running. Purge keeps `/etc/tapkvm` and `/var/lib/tapkvm` (database, audit chain).
-
-**`tapkvm-player` .deb** (D194, armhf only): `/usr/bin/tapkvm-player` from `linux-armv6/`, its service (off after the install) and links to the few GStreamer plugins that it uses. The plugins come from the system. `packaging/deb/test-player.sh` tests the package in a container.
 
 **`tapkvm-client` .deb and .rpm** (D131, D144): `/usr/bin/tapkvm-client` (the client, `dist/<variant>/bin/linux-*/tapkvm-client`), the full-screen launcher `/usr/bin/tapkvm-client-kiosk`, the menu entry and icons, from `packaging/client/`. Links keep the names of 1.0.14 working: `/usr/bin/tapkvm-viewer` → `tapkvm-client` and `/usr/bin/tapkvm-viewer-kiosk` → `tapkvm-client-kiosk`.
 
@@ -189,7 +184,6 @@ CI (`.github/workflows/ci.yml`) builds all of these. On a tag, it attaches them 
 
 **By device:** [PLATFORMS.md](PLATFORMS.md) tells which folder and file is for which device. `scripts/build-all.sh` copies it into `dist/prod/` (or `dist/dev/`). You can use a platform name in place of target names (D146):
 - `scripts/build-all.sh pi-3` builds the server and the client for a Raspberry Pi 3B and up (64-bit and 32-bit).
-- `pi-zero` builds the server for a Pi Zero W.
 - `linux-x86_64` (or `pc`) builds the server and the client for a Linux PC.
 
 A target name builds that server only. `TAPKVM_BUILD_PLAN_ONLY=1` prints what a command would build and builds nothing.

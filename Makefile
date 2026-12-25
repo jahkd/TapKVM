@@ -26,8 +26,6 @@ css:             ## rebuild the GUI stylesheet (Tailwind)
 	scripts/build-css.sh
 cross:           ## static release builds for all Pi/Linux targets -> dist/prod/bin/
 	scripts/build-all.sh
-pi-zero:         ## static build for the Pi Zero W only
-	scripts/build-all.sh arm-unknown-linux-musleabihf
 package:         ## .deb and .rpm packages (server and client) from dist/prod/bin/ -> dist/prod/packages/
 	scripts/package.sh all
 sbom:            ## CycloneDX SBOM of all crates -> dist/prod/sbom.cdx.json

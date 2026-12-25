@@ -1,6 +1,6 @@
 //! The cryptography of every TLS connection of TapKVM, in one place (D187).
 //!
-//! `ring` stays: it builds for the ARMv6 of a Pi Zero W with a C compiler only. rustls marks
+//! `ring` stays: it builds for 32-bit ARM with a C compiler only. rustls marks
 //! it as deprecated because it has no post-quantum key exchange. rustls also prefers P-384
 //! since 0.23.48. On that processor P-384 takes 13 times as long as X25519, for each new
 //! connection, so the order is ours.

@@ -8,7 +8,7 @@ The client is a window program. It shows the picture and sound of a TapKVM box, 
 
 [PLATFORMS.md](PLATFORMS.md) tells which file is for which computer. These are native apps, not web pages (D27). The Android app ([ANDROID.md](ANDROID.md)) uses the same protocol (docs/PROTOCOL.md).
 
-From 1.0.15 (D144), there is one client, and it has no command-line commands. Adding servers, recording, updates and the full-screen screen are all in the window. It does not run on a Pi Zero W, Pi 1 or RISC-V board. A Pi Zero W or Pi 1 can show a box full screen with [`tapkvm-player`](#a-pi-zero-w-as-a-screen-d194).
+From 1.0.15 (D144), there is one client, and it has no command-line commands. Adding servers, recording, updates and the full-screen screen are all in the window. It does not run on a Pi Zero W, Pi 1 or RISC-V board.
 
 ## Install
 
@@ -259,38 +259,7 @@ tapkvm-client-kiosk disable
 - A screen set up by 1.0.14 (`tapkvm-viewer.service`, `viewer-kiosk.env`) continues to work. `enable` moves it to the names above.
 - The launcher ignores `TAPKVM_KIOSK_PLAYER=hardware` (the GStreamer hardware player of 1.0.14). It prints a note to remove the line. 1.0.15 removed the hardware player.
 - From another computer: `scripts/deploy-client.sh <user>@<computer> --kiosk [SERVER]` installs the client and turns this on.
-- This is for a computer with a desktop. A board without a desktop (Raspberry Pi OS Lite) needs a desktop installed first. For a screen without a desktop on a Pi Zero W, see the next section.
-
-## A Pi Zero W as a screen (D194)
-
-`tapkvm-player` shows one box full screen on HDMI. It needs no desktop. The video chip of the Raspberry Pi decodes the picture. It has no sound, and no keyboard or mouse control. It is for the ARMv6 boards (Pi Zero W, Pi 1) with the 32-bit Raspberry Pi OS. On a Pi 3B and up, use the client.
-
-**Set it up,** also over SSH:
-
-```bash
-sudo apt install ./tapkvm-player_<version>_armhf.deb
-sudo tapkvm-player pair
-sudo systemctl disable --now lightdm            # only if a desktop runs: one program has the screen
-sudo systemctl enable --now tapkvm-player
-```
-
-`pair` asks for the pairing link. On the admin page of the box, open Clients & users, then *Add a client*, and copy the link. The link has the certificate of the box, so the player trusts only that box. The link does not go into the log or the command history.
-
-| Command | What it does |
-|---|---|
-| `sudo tapkvm-player status` | Shows the paired box |
-| `sudo tapkvm-player pair` | Pairs with another box. Then restart the service |
-| `sudo tapkvm-player forget` | Removes the paired box. The player leaves the screen |
-| `sudo tapkvm-player update` | Installs the newest version from GitHub, after a check of its signature |
-| `journalctl -u tapkvm-player` | Shows the connection, the errors and the frame rate |
-
-- The player connects again by itself: after a restart of the box, a network fault, or a new address of the box (D192). It uses the internet address of the box if the box has one.
-- The player sends nothing to a device with another certificate. It looks for the box again each minute, because the router can give the old address of the box to another device. If you installed the box again, pair again.
-- If the box refuses the sign-in three times in a row, the player stops. The usual cause is that an administrator removed the device. The log says why. Pair it again.
-- It needs Raspberry Pi OS bookworm or newer.
-- The service runs as the account `tapkvm-player`. Only this account can read the saved sign-in, in `/var/lib/tapkvm-player`.
-- To get the desktop back: `sudo systemctl disable --now tapkvm-player`, then `sudo systemctl enable --now lightdm`.
-- To remove it and its settings: `sudo apt purge tapkvm-player`.
+- This is for a computer with a desktop. A board without a desktop (Raspberry Pi OS Lite) needs a desktop installed first.
 
 ## Settings files
 
@@ -325,7 +294,7 @@ sudo systemctl enable --now tapkvm-player
 - **"The device was removed" or a refused sign-in:** the device or account was revoked on the box. Use *Sign in again…* in the server list.
 - **The certificate changed:** see [Add a server](#add-a-server). Before you accept the new fingerprint, compare it with the dashboard of the box.
 - **No box under *On this network*:** this is normal over a VPN or a different subnet. Add the box by address.
-- **The armhf package refuses to install:** the board is ARMv6 (Pi Zero W, Pi 1). Install `tapkvm-player` there (picture only).
+- **The armhf package refuses to install:** the board is ARMv6 (Pi Zero W, Pi 1). TapKVM does not run there (D194). Use a Zero 2 W, a Pi 3 or newer.
 - **apt or dnf refuses the package:** the C library of the system is too old (see [Install](#install)).
 - **The full-screen screen does not start on Linux:** run `tapkvm-client-kiosk status`, then `journalctl --user -u tapkvm-client`. Make sure that the box is added and signed in in the window, and that the desktop logs in automatically.
 - **Logs:** to see what the client does, start it from a terminal with `RUST_LOG=info tapkvm-client`.

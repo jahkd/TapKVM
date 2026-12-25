@@ -41,8 +41,6 @@ tapkvm-pkg = { version = "1.3.0", path = "../tapkvm-pkg", optional = true }
 default = ["gui"]
 # `test-tools`: tapkvm-test-client, the end-to-end test's stream client (never released, D144).
 test-tools = []
-# `player`: tapkvm-player, the picture-only client of the Pi Zero W (D194).
-player = ["dep:mdns-sd", "dep:tapkvm-pkg", "dep:tracing-subscriber"]
 gui = ["dep:eframe", "dep:egui", "dep:openh264", "dep:opus-decoder", "dep:cpal", "dep:png", "dep:mdns-sd", "dep:tapkvm-pkg", "dep:tracing-subscriber"]
 
 # A tool for scripts/test-distros.sh's upgrade step; run alone, it checks itself.
@@ -55,12 +53,6 @@ harness = false
 name = "tapkvm-client"
 path = "src/main.rs"
 required-features = ["gui"]
-
-# The picture-only client with no window (D194): built only with `--features player`, for ARMv6.
-[[bin]]
-name = "tapkvm-player"
-path = "src/bin/tapkvm-player.rs"
-required-features = ["player"]
 
 # The end-to-end test's stream client: built only with `--features test-tools`.
 [[bin]]

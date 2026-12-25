@@ -377,7 +377,7 @@ mod tests {
         let src = SourceMode { width: 1280, height: 1024, fps: 60 };
         let full = ladder(src, 30);
         assert_eq!(full.iter().map(|l| l.bitrate_kbps).collect::<Vec<_>>(), [6000, 4000, 3000, 2000]);
-        // Pi Zero W: top 2500.
+        // A slow board: top 2500.
         let z = capped(full.clone(), 2500, 0);
         assert_eq!(z.iter().map(|l| l.bitrate_kbps).collect::<Vec<_>>(), [2500, 1700, 1300, 800]);
         assert_eq!(
@@ -393,7 +393,7 @@ mod tests {
         assert!(capped(full.clone(), 0, 20).iter().all(|l| l.fps <= 20));
         // D142: accepted beyond the board's limits, the ladder reaches the full
         // levels; without that it is capped exactly as before.
-        let zero = crate::board::by_id("raspberrypi/zero-w").unwrap().video.clone();
+        let zero = crate::board::by_id("raspberrypi/zero-2-w").unwrap().video.clone();
         assert!(board_limits(&zero));
         let src = SourceMode { width: 1920, height: 1080, fps: 30 };
         let capped_z = board_ladder_for(&zero, src, 30, false);
@@ -410,8 +410,8 @@ mod tests {
             assert!(v.max_bitrate_kbps == 0 || (1000..=20_000).contains(&v.max_bitrate_kbps), "{}: {}", b.id, v.max_bitrate_kbps);
             assert!(v.max_fps == 0 || (15..=60).contains(&v.max_fps), "{}: {}", b.id, v.max_fps);
         }
-        let z = crate::board::all().iter().find(|b| b.id == "raspberrypi/zero-w").unwrap();
-        assert!(z.video.max_bitrate_kbps > 0 && z.video.max_bitrate_kbps <= 3000, "the Pi Zero W sends less (D133)");
+        let z = crate::board::all().iter().find(|b| b.id == "raspberrypi/zero-2-w").unwrap();
+        assert!(z.video.max_bitrate_kbps > 0 && z.video.max_bitrate_kbps <= 4000, "the Zero 2 W sends less (D133)");
         // D134: the board's 1080p limit only ever lowers the encoder's.
         assert_eq!(board_cap_1080(60, 0), 60);
         assert_eq!(board_cap_1080(60, 30), 30);

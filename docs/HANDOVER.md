@@ -94,10 +94,10 @@ Before the reinstall, the 1.0.0 development build passed 21 feature checks on th
   - The power pins wait for a confirmation on another board.
 
 - **For 1.4.0, not released:**
-  - `tapkvm-player` shows a box on a Pi Zero W without a desktop (D194). It played 720p for some minutes on the real board. That board has a hardware fault: it drops off the network, also with no player running. The test of an hour and the failure tests (restart, lost network, new address, wrong certificate) need another Pi Zero W.
+  - ARMv6 is gone (D194): no server and no client for the Pi Zero, Zero W and Pi 1. A 32-bit Pi 2, 3, 4 or Zero 2 W with an older `.deb` needs one install by hand.
   - `setup-pi.sh --serial-adapter` for a Raspberry Pi 3B+ with an Arduino Micro (D195). The next step is the real board: 1080p30 and 720p60, sound, and the adapter.
   - In the desktop client, errors and updates are dialogs. In the client and the Android app, the admin page is in the menu of the box.
-- **Two streams at the same time, full and light:** studied, not built. The protocol and the tunnel permit it. Nobody measured a Raspberry Pi 3B+ that decodes, scales and encodes a second picture. Measure that first. With 1080p30, the encoder has no room for a second stream. A Pi Zero W as the server stays at one stream.
+- **Two streams at the same time, full and light:** studied, not built. The protocol and the tunnel permit it. Nobody measured a Raspberry Pi 3B+ that decodes, scales and encodes a second picture. Measure that first. With 1080p30, the encoder has no room for a second stream. A Zero 2 W as the server stays at one stream.
 
 ## Priorities (in order)
 0. **After 1.3.0:**

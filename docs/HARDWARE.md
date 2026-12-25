@@ -16,9 +16,9 @@ the drivers and GStreamer elements. Reports (pass or fail, with the output of
 
 | Board | CPU / build target | HDMI capture | H.264 encoder | Remote keyboard/mouse (D44) | Status |
 |---|---|---|---|---|---|
-| **Pi Zero W** | ARMv6 · `arm-unknown-linux-musleabihf` | C790 (TC358743, CSI) or USB grabber | Pi hardware (`v4l2h264enc`) | yes (USB data port) | **Tested** on Raspberry Pi OS Trixie (32-bit): 720p60 capture → hardware encode |
+| Pi Zero W (to 1.3.2 only, D194) | ARMv6 | C790 (TC358743, CSI) or USB grabber | Pi hardware (`v4l2h264enc`) | yes (USB data port) | **Tested** on Raspberry Pi OS Trixie (32-bit): 720p60 capture → hardware encode |
 | Pi Zero 2 W | ARMv7 / ARM64 · `armv7-…` on 32-bit OS, `aarch64-…` on 64-bit | C790 or USB grabber | Pi hardware | yes (USB data port) | Same encoder and capture path as the Zero W / Pi 3 |
-| Pi 1 / 2 / 3 / 3B+ | ARMv6–ARM64 | C790 or USB grabber | Pi hardware | no (no device-mode port) | Same path as the Zero W |
+| Pi 2 / 3 / 3B+ | ARMv7 / ARM64 | C790 or USB grabber | Pi hardware | no (no device-mode port) | Same path as the Zero W |
 | Pi 4 | ARM64 / ARMv7 | C790 or USB grabber | Pi hardware | yes, on the USB-C power port (needs a USB-C power/data splitter) | From documentation |
 | Pi 5 | ARM64 | C790 (on cam0/cam1, media-controller capture, D42) or USB grabber | **software** x264 (the Pi 5 has no H.264 encoder) | no | From documentation |
 | Rockchip RK3588 / RK3568 / RK3566 (Radxa Rock 5B, Orange Pi 5 / 5 Plus, …) | ARM64 · `aarch64-unknown-linux-musl` | **built-in HDMI input** (`hdmirx`, RK3588 boards that have one) or USB grabber | Rockchip MPP (`mpph264enc`, vendor images with gstreamer-rockchip), else a V4L2 encoder, else software | yes on its USB OTG port once that is in peripheral/OTG mode (board device tree) | From documentation |
@@ -115,7 +115,7 @@ At every start, the video supervisor (`input.rs`) asks `pipeline/` (`backend.rs`
 4. **Software fallback**: a *hardware* encoder can make the pipeline fail 8
    times in a row (two full recovery rounds). TapKVM then changes to
    `x264enc` (or `openh264enc`) until the next restart, and logs an error.
-   The dashboard shows the encoder as e.g. `x264 (fallback)`. On a Zero W,
+   The dashboard shows the encoder as e.g. `x264 (fallback)`. On a Zero 2 W,
    this gives a low frame rate, but a picture instead of none.
 
 `scripts/pi-check.sh` shows the same decisions on all boards. On non-Pi
@@ -186,7 +186,7 @@ The USB keyboard/mouse of TapKVM is a standard Linux USB gadget (configfs
 `libcomposite`). Thus it works on every board with a USB **device-mode** (OTG
 or peripheral) controller. TapKVM binds to the controller that
 `/sys/class/udc` lists.
-- **Pi Zero W / Zero 2 W:** the micro-USB port with the label *USB*.
+- **Pi Zero 2 W:** the micro-USB port with the label *USB*.
   The installer adds `dtoverlay=dwc2,dr_mode=peripheral` for this model only
   (below `[pi0]` in `config.txt`), so the card is safe in another model (D193). For a card from an older version,
   run the installer again before you move the card.
@@ -327,7 +327,7 @@ only 3.3 V. Connect only Pi TX → Arduino RX and GND, or put a level shifter on
 the return wire.
 
 The USB cable of the Arduino goes to the HDMI source. Do not put it in the TapKVM device.
-On a Raspberry Pi Zero W, Zero 2 W, 3 or 4, run `setup-pi.sh --serial-adapter` one time. It gives the serial pins to the
+On a Raspberry Pi Zero 2 W, 3 or 4, run `setup-pi.sh --serial-adapter` one time. It gives the serial pins to the
 adapter: the serial console and Bluetooth go off (D195).
 
 Connection to the 40-pin header of a Raspberry Pi (3.3 V logic). **Never

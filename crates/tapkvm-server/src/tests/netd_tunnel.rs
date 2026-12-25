@@ -34,8 +34,6 @@ fn every_cpu_gets_its_own_build() {
     assert_eq!(asset_for("x86_64-unknown-linux-musl"), Some("cloudflared-linux-amd64"));
     assert_eq!(asset_for("aarch64-unknown-linux-musl"), Some("cloudflared-linux-arm64"));
     assert_eq!(asset_for("armv7-unknown-linux-musleabihf"), Some("cloudflared-linux-armhf"));
-    // The Pi Zero W: the armhf build needs ARMv7 and would crash.
-    assert_eq!(asset_for("arm-unknown-linux-musleabihf"), Some("cloudflared-linux-arm"));
     assert_eq!(asset_for("riscv64gc-unknown-linux-musl"), None);
 }
 

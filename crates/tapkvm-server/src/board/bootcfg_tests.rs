@@ -23,7 +23,7 @@ fn twice(i: &Install, o: &Options, text: &str) -> Outcome {
 
 #[test]
 fn config_txt_matches_what_the_installer_wrote() {
-    // The Pi Zero W profile's overlays, as the shell step applied them.
+    // The Zero 2 W profile's overlays, as the shell step applied them.
     let i = inst("rpi-config-txt", &["tc358743", "tc358743-audio", "dwc2,dr_mode=peripheral"], 128);
     let before = "# my settings\ndtparam=audio=on\n[cm4]\notg_mode=1\n\n[all]\ndtoverlay=vc4-kms-v3d\nmax_framebuffers=2";
     let a = twice(&i, &opts(), before);
@@ -133,12 +133,12 @@ fn read_by(models: &[&str], text: &str) -> Vec<String> {
 
 const DWC2: &str = "dtoverlay=dwc2,dr_mode=peripheral";
 
-/// A card made on a Zero W, in another Raspberry Pi: the capture board still works, and the
+/// A card made on a Zero 2 W, in another Raspberry Pi: the capture board still works, and the
 /// overlay that takes the USB port (and with it the Ethernet of a Pi 3) stays with the Zero.
 #[test]
 fn the_usb_overlay_stays_with_the_model_it_is_for() {
     for start in ["", "arm_64bit=1\n[cm4]\notg_mode=1\n\n[all]\n", "arm_64bit=1\n[pi5]\nfoo=1\n"] {
-        let o = board("raspberrypi/zero-w", start);
+        let o = board("raspberrypi/zero-2-w", start);
         let zero = read_by(&["pi0", "pi0w"], &o.text);
         assert!(zero.iter().any(|l| l == DWC2), "{}", o.text);
         for other in [&["pi3"][..], &["pi4"], &["pi5"]] {
@@ -147,7 +147,7 @@ fn the_usb_overlay_stays_with_the_model_it_is_for() {
             assert!(l.iter().any(|l| l == "dtoverlay=tc358743"), "{other:?}: {}", o.text);
         }
         assert_eq!(o.text.lines().rev().find(|l| l.starts_with('[')), Some("[all]"), "lines added later are for every model");
-        let again = board("raspberrypi/zero-w", &o.text);
+        let again = board("raspberrypi/zero-2-w", &o.text);
         assert!(again.changes.is_empty() && again.text == o.text, "{:?}", again.changes);
     }
 }
@@ -156,7 +156,7 @@ fn the_usb_overlay_stays_with_the_model_it_is_for() {
 #[test]
 fn an_older_usb_overlay_line_moves_under_its_model() {
     let old = "[all]\ndtoverlay=tc358743\ndtoverlay=tc358743-audio\ndtoverlay=dwc2,dr_mode=peripheral\ngpu_mem=128\nmine=1\n";
-    let o = board("raspberrypi/zero-w", old);
+    let o = board("raspberrypi/zero-2-w", old);
     assert_eq!(o.text.matches(DWC2).count(), 1, "{}", o.text);
     assert!(read_by(&["pi0"], &o.text).contains(&DWC2.to_string()) && !read_by(&["pi3"], &o.text).contains(&DWC2.to_string()));
     assert!(read_by(&["pi3"], &o.text).contains(&"mine=1".to_string()), "the owner's lines stay");
@@ -166,7 +166,7 @@ fn an_older_usb_overlay_line_moves_under_its_model() {
 /// The same card then set up on a Pi 4: a line that only a Zero reads does not count.
 #[test]
 fn a_line_under_another_models_filter_does_not_count_as_present() {
-    let zero = board("raspberrypi/zero-w", "").text;
+    let zero = board("raspberrypi/zero-2-w", "").text;
     let both = board("raspberrypi/pi-4", &zero).text;
     for m in ["pi0", "pi4"] {
         assert!(read_by(&[m], &both).contains(&DWC2.to_string()), "{m}: {both}");
@@ -186,10 +186,10 @@ fn a_line_under_another_models_filter_does_not_count_as_present() {
 /// USB). It stays, and the installer says what it does.
 #[test]
 fn leaving_the_usb_port_a_host_port_keeps_the_owners_line() {
-    let install = &crate::board::by_id("raspberrypi/zero-w").unwrap().install;
+    let install = &crate::board::by_id("raspberrypi/zero-2-w").unwrap().install;
     let host = Options { csi_port: "cam1".into(), usb_gadget: false, serial: vec![] };
     let full = "[all]\ndtoverlay=tc358743\ndtoverlay=tc358743-audio\ngpu_mem=128\n";
-    for had in [board("raspberrypi/zero-w", "").text, format!("{full}{DWC2}\nmine=1\n")] {
+    for had in [board("raspberrypi/zero-2-w", "").text, format!("{full}{DWC2}\nmine=1\n")] {
         let o = apply(install, &host, &had).unwrap();
         assert_eq!((o.text, o.changes), (had, vec![]));
         assert!(o.notes.iter().any(|n| n.contains(DWC2) && n.contains("Delete")), "{:?}", o.notes);
@@ -206,7 +206,7 @@ fn an_unfiltered_usb_overlay_on_another_board_is_reported() {
     let o = board("raspberrypi/pi-3", &old);
     assert!(read_by(&["pi3"], &o.text).contains(&DWC2.to_string()));
     assert!(o.notes.iter().any(|n| n.contains(DWC2) && n.contains("USB")), "{:?}", o.notes);
-    assert!(board("raspberrypi/pi-3", &board("raspberrypi/zero-w", &old).text).notes.is_empty(), "the filtered line is no problem");
+    assert!(board("raspberrypi/pi-3", &board("raspberrypi/zero-2-w", &old).text).notes.is_empty(), "the filtered line is no problem");
 }
 
 /// Filters of different kinds add up until [all]: the overlay must not depend on the one
@@ -214,12 +214,12 @@ fn an_unfiltered_usb_overlay_on_another_board_is_reported() {
 #[test]
 fn the_usb_overlay_does_not_depend_on_an_open_filter() {
     let full = "[all]\ndtoverlay=tc358743\ndtoverlay=tc358743-audio\ngpu_mem=128\n[gpio4=1]\nmine=1\n";
-    let o = board("raspberrypi/zero-w", full);
+    let o = board("raspberrypi/zero-2-w", full);
     let at = |x: &str| o.text.lines().position(|l| l == x).unwrap();
     let between: Vec<_> = o.text.lines().skip(at("[gpio4=1]")).take_while(|l| *l != "[pi0]").collect();
     assert!(between.contains(&"[all]"), "{}", o.text);
     // A line that is there, but only with that condition, does not count.
-    let o = board("raspberrypi/zero-w", &format!("{full}[pi0]\n{DWC2}\n[all]\n"));
+    let o = board("raspberrypi/zero-2-w", &format!("{full}[pi0]\n{DWC2}\n[all]\n"));
     assert_eq!(o.text.matches(DWC2).count(), 2, "{}", o.text);
 }
 
@@ -227,7 +227,7 @@ fn the_usb_overlay_does_not_depend_on_an_open_filter() {
 #[test]
 fn leaving_the_usb_port_a_host_port_adds_no_section() {
     let o = apply(
-        &crate::board::by_id("raspberrypi/zero-w").unwrap().install,
+        &crate::board::by_id("raspberrypi/zero-2-w").unwrap().install,
         &Options { csi_port: "cam1".into(), usb_gadget: false, serial: vec![] },
         "",
     )
@@ -239,7 +239,7 @@ fn leaving_the_usb_port_a_host_port_adds_no_section() {
 /// UART belongs to that; the other one also makes the video core slower.
 #[test]
 fn the_serial_port_goes_to_the_adapter_only_when_asked() {
-    for id in ["raspberrypi/pi-3", "raspberrypi/pi-4", "raspberrypi/zero-w", "raspberrypi/zero-2-w"] {
+    for id in ["raspberrypi/pi-3", "raspberrypi/pi-4", "raspberrypi/zero-2-w"] {
         let b = crate::board::by_id(id).unwrap();
         let plain = twice(&b.install, &opts(), "").text;
         assert!(!plain.contains("enable_uart") && !plain.contains("disable-bt"), "{id}: Bluetooth and the console stay");

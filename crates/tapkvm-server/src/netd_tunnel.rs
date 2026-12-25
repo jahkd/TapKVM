@@ -57,8 +57,6 @@ pub fn asset_for(target: &str) -> Option<&'static str> {
         "x86_64" => Some("cloudflared-linux-amd64"),
         "aarch64" => Some("cloudflared-linux-arm64"),
         "armv7" => Some("cloudflared-linux-armhf"),
-        // ARMv6 (Pi Zero W, Pi 1): the armhf build is for ARMv7; this one is ARMv5.
-        "arm" => Some("cloudflared-linux-arm"),
         _ => None,
     }
 }

@@ -4,8 +4,8 @@ name = "Raspberry Pi (other models)"
 # tested = verified on real hardware by a maintainer; untested = written from
 # documentation, expected to work, please report.
 status = "untested"
-arch = ["armv6l", "armv7l", "aarch64"]
-notes = "Any Raspberry Pi without its own directory (Zero, 1, 2, CM3, future models): the common Pi settings, no USB gadget."
+arch = ["armv7l", "aarch64"]
+notes = "Any Raspberry Pi without its own directory (2, CM3, future models): the common Pi settings, no USB gadget."
 
 [match]
 # Substrings of /proc/device-tree/model (ARM, RISC-V). First board that matches wins;

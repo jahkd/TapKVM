@@ -38,7 +38,7 @@ pub fn valid_repo(r: &str) -> bool {
 pub const BUILT_IN_REPO: &str = env!("TAPKVM_REPO");
 
 #[cfg(unix)]
-/// The build target of this binary, e.g. "arm-unknown-linux-musleabihf".
+/// The build target of this binary, e.g. "armv7-unknown-linux-musleabihf".
 pub fn this_target() -> &'static str {
     env!("TAPKVM_BUILD_TARGET")
 }
@@ -72,12 +72,11 @@ pub fn pick_asset(release: &Value, repo: &str, target: &str) -> Option<(String, 
     if let Some(a) = assets.iter().find(|a| a.0 == exact) {
         return Some(a.clone());
     }
-    // A package for the same CPU family, but never armv7 code for an armv6 board.
+    // A package for the same CPU family. This build runs, thus the CPU is ARMv7 at least (D194).
     let arch = crate::update::target_arch(target);
-    let armv6 = target.starts_with("arm-") || target.starts_with("armv6");
     assets.into_iter().find(|(n, _, _)| {
         let t = n.strip_prefix(&format!("tapkvm-{version}-")).and_then(|x| x.strip_suffix(".tapkvmpkg")).unwrap_or("");
-        !t.is_empty() && crate::update::target_arch(t) == arch && !(armv6 && t.starts_with("armv7"))
+        !t.is_empty() && crate::update::target_arch(t) == arch
     })
 }
 
@@ -241,10 +240,6 @@ mod tests {
     fn the_package_for_this_cpu_is_picked_and_nothing_from_elsewhere() {
         let r = release();
         assert_eq!(
-            pick_asset(&r, "o/tapkvm", "arm-unknown-linux-musleabihf").unwrap().0,
-            "tapkvm-1.0.12-arm-unknown-linux-musleabihf.tapkvmpkg"
-        );
-        assert_eq!(
             pick_asset(&r, "o/tapkvm", "armv7-unknown-linux-musleabihf").unwrap().0,
             "tapkvm-1.0.12-armv7-unknown-linux-musleabihf.tapkvmpkg"
         );
@@ -255,10 +250,6 @@ mod tests {
         assert!(pick_asset(&r, "x/tapkvm", "x86_64-unknown-linux-musl").is_none());
         // 1.0.15: the setting in another case is the same repository on GitHub.
         assert_eq!(pick_asset(&r, "O/TapKVM", "x86_64-unknown-linux-musl").unwrap().0, "tapkvm-1.0.12-x86_64-unknown-linux-musl.tapkvmpkg");
-        // An armv6 board never gets armv7 code.
-        let mut only7 = r.clone();
-        only7["assets"].as_array_mut().unwrap().retain(|a| !a["name"].as_str().unwrap().contains("-arm-"));
-        assert!(pick_asset(&only7, "o/tapkvm", "arm-unknown-linux-musleabihf").is_none());
     }
 
     /// GitHub's download URL is exactly `…/releases/download/<tag>/<name>`.

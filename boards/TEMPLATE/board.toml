@@ -4,7 +4,7 @@ name = "Board name as printed on it"
 # tested = verified on real hardware by a maintainer; untested = written from
 # documentation, expected to work, please report.
 status = "untested"
-# CPU types it runs (`uname -m`): aarch64, armv7l, armv6l, riscv64, x86_64.
+# CPU types it runs (`uname -m`): aarch64, armv7l, riscv64, x86_64.
 arch = ["aarch64"]
 notes = "One or two sentences: what is special, what is missing."
 
@@ -43,7 +43,7 @@ monitor = "none"
 # Highest frame rate at 1080p this board's own encoder sustains (0 = decide from the encoder).
 max_fps_1080 = 0
 # Recommended top bitrate in kbit/s (0 = no limit, D133): set it when the board
-# struggles to encrypt and send the stream (the Pi Zero W uses 2500).
+# struggles to encrypt and send the stream (the Zero 2 W uses 4000).
 max_bitrate_kbps = 0
 # Highest frame rate at any size (0 = the encoder's).
 max_fps = 0

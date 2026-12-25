@@ -3067,28 +3067,21 @@ Tests: `power_pins_wait_for_a_confirmation_on_another_board`, `boxid.rs`, `bootc
 
 ---
 
-## D194 — A picture-only player for the Pi Zero W
+## D194 — No ARMv6: the Raspberry Pi Zero, Zero W and Pi 1 are not supported
 
-**Decided (2026-12-25). Selected by: user** (a full-screen player on a Raspberry Pi Zero W, with the video chip) **and agent** (how).
+**Decided (2026-12-25). Selected by: user** (no server and no client for ARMv6) **and agent** (how).
 
-This changes D134 and D144: ARMv6 gets a client again. The window client stays as it is and does not run there. D144 removed the hardware player of 1.0.14. That code does not come back: the new player uses the connection code of the other apps.
+This changes D134 and D144. A player for these boards was built for 1.4.0 and removed before a release. 32-bit systems stay supported on ARMv7 and newer: Pi 2, 3, 4 and Zero 2 W.
 
 | Question | Options | Chosen | Why |
 |---|---|---|---|
-| The program | a mode of the window client; **a program of its own, `tapkvm-player`** | A static ARMv6 program with no window code | The compiler for the window client makes ARMv7 programs, which stop on a Pi Zero W |
-| The decoder | in the program; **the video chip, through GStreamer** | `v4l2h264dec` and `kmssink` | The processor is too slow for the picture |
-| Decoder libraries | in the package; **from Raspberry Pi OS** | `gst-launch-1.0` as a child process | The system gives the security updates for them. A fault there does not stop the player |
-| The connection | the code of 1.0.14; **`net.rs` and `tapkvm-reach`** | Pinned certificate, tunnel, search for a box with a new address | One place for the security rules |
-| Pairing | user name and password; **the pairing link, on the standard input** | The link has the certificate of the box | Nothing secret is on the command line or in the log |
-| The service | on after the install; **off until the person turns it on** | An account of its own, no rights that it does not need | It takes the screen, thus a desktop cannot run at the same time |
-| Another certificate at the address of the box | stop; **look for the box again each minute** | The pin refuses the device before the token is sent | The router can give the address to another device while the box is off. A stopped player would stay dark |
-| A removed device | try again; **stop with exit code 78 after three refusals in a row** | The service does not start again | A person must look at it. One refusal can be a fault of the moment |
-| The cipher | AES first; **ChaCha20 first on a processor without AES** | All clients do this now | AES in software costs the most processor time there |
-| Sound, keyboard and mouse | as in the window client; **none** | The picture only | One slow core. The request was for a screen |
-| Updates | by itself; **`tapkvm-player update`, as root** | It checks the release signature, then installs the package | A service with few rights cannot install packages |
-| The package | in `tapkvm-client`; **`tapkvm-player`, armhf only** | `tapkvm-client` continues to refuse ARMv6 | A clear name, and no wrong program on a board |
+| The boards | server only; **neither server nor client** | Zero, Zero W and Pi 1 end with 1.3.2 | One slow core for capture, encryption and the admin page. The test board also has a hardware fault |
+| The 32-bit `.deb` of the server | the ARMv6 build for all; **the ARMv7 build** | `armv7-unknown-linux-musleabihf` | It runs on each 32-bit board that stays |
+| An ARMv6 board | let the program crash; **refuse with a reason** | The `.deb`, the `.rpm`, the installer and `deploy-client.sh` refuse it | An installed older version stays and works. ARMv7 code stops there with "Illegal instruction" |
+| A 32-bit Pi 2, 3, 4 or Zero 2 W with the old `.deb` | an ARMv6 update package for one more release; **one install by hand** | The person installs the new `.deb` one time | Version 1.3.2 and older do not take an ARMv7 package on an ARMv6 build. Updates work again after that |
+| The cipher of a client | AES first; **ChaCha20 first on a processor without AES** | All clients do this | AES in software costs the most processor time on a 32-bit board or a Pi 3 |
 
-Tests: `src/tests/player.rs`, `without_aes_hardware_a_client_asks_for_chacha20_first` and `packaging/deb/test-player.sh`.
+Tests: `packaging/deb/test-install.sh` and `packaging/deb/test-client.sh` (the refusal), `scripts/lib/test-dist.sh` and `scripts/lib/test-ci.sh` (nothing is built for ARMv6), `without_aes_hardware_a_client_asks_for_chacha20_first`.
 
 ---
 

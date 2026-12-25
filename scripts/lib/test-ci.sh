@@ -237,7 +237,7 @@ cross = "\n".join(runs("cross"))
 if not re.search(r"-path '\*/linux-\*' -name tapkvm-client\b", cross) or 'test "$clients" = 3' not in cross:
     bad.append("n) the cross build does not count three Linux clients named tapkvm-client")
 if "linux-armv6" not in cross or "linux-riscv64" not in cross:
-    bad.append("n) the cross build does not check that ARMv6 and RISC-V have no client")
+    bad.append("n) the cross build does not check that nothing is built for ARMv6 and no client for RISC-V")
 text = open(".github/workflows/ci.yml").read()
 for l in text.splitlines():
     if "tapkvm-viewer" in l and "-p 'tapkvm-viewer" not in l and not l.lstrip().startswith("#"):
@@ -277,11 +277,9 @@ if not re.search(r"-path '\*/linux-\*' -name tapkvm-client-compat\b", cross) or 
 cross = "\n".join(runs("cross"))
 if "tapkvm-client-compat_*_amd64.deb" not in cross or "tapkvm-client-compat-*.rpm" not in cross:
     bad.append("r) the package job does not list the compat packages")
-if "linux-armv6/tapkvm-player" not in cross or "tapkvm-player_*_armhf.deb" not in cross:
-    bad.append("r) the ARMv6 player (D194) is not counted, or its package is not listed")
-if "--features player --bin tapkvm-player" not in open("scripts/check.sh").read():
-    bad.append("r) check.sh does not run the unit tests of the ARMv6 player (D194)")
-# The ARM packages are installed before a release of either part (D156, D194).
+if 'test "$servers" = 4' not in cross:
+    bad.append("r) the cross build does not count four Linux servers")
+# The ARM packages are installed before a release of either part (D156).
 ap = jobs.get("arm-packages", {})
 if not any("scripts/test-arm-packages.sh" in r for r in runs("arm-packages")) or "if" in ap:
     bad.append("r) no arm-packages job for both parts runs scripts/test-arm-packages.sh")
@@ -290,8 +288,6 @@ if not any("arm64,arm" == str((st.get("with") or {}).get("platforms", "")) for s
 for rel in ("release-server", "release-client"):
     if "arm-packages" not in jobs[rel].get("needs", []):
         bad.append(f"r) {rel} does not wait for arm-packages")
-if "packaging/deb/test-player.sh" not in open("scripts/test-arm-packages.sh").read():
-    bad.append("r) test-arm-packages.sh does not test the player (D194)")
 cf = jobs.get("client-floor", {})
 if not any("scripts/test-client-floor.sh" in r for r in runs("client-floor")):
     bad.append("r) no client-floor job runs scripts/test-client-floor.sh")

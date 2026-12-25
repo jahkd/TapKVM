@@ -17,7 +17,7 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 n=0; ok() { n=$((n + 1)); }
 
 # Names: every target has its platform and back.
-for t in arm-unknown-linux-musleabihf armv7-unknown-linux-musleabihf aarch64-unknown-linux-musl riscv64gc-unknown-linux-musl \
+for t in armv7-unknown-linux-musleabihf aarch64-unknown-linux-musl riscv64gc-unknown-linux-musl \
   x86_64-unknown-linux-musl x86_64-pc-windows-gnu aarch64-pc-windows-gnullvm; do
   [ "$(dist_target "$(dist_platform "$t")")" = "$t" ] || fail "round trip of $t"
 done
@@ -101,7 +101,7 @@ got=$(plan pi-3); [ "$got" = "client aarch64-unknown-linux-gnu client armv7-unkn
 got=$(plan android); [ "$got" = "app android " ] || fail "android: the Android app only (scripts/build-android.sh, D157), got: $got"; ok
 got=$(plan android linux-x86_64); [ "$got" = "app android client x86_64-unknown-linux-gnu target x86_64-unknown-linux-musl " ] || fail "android with a platform, got: $got"; ok
 got=$(plan x86_64-unknown-linux-musl); [ "$got" = "target x86_64-unknown-linux-musl " ] || fail "a target name: its server only, got: $got"; ok
-got=$(plan); [ "$(grep -o 'target ' <<<"$got" | wc -l)" = 7 ] && [ "$(grep -o 'client ' <<<"$got" | wc -l)" = 3 ] || fail "a whole build: 7 targets and 3 clients, got: $got"; ok
+got=$(plan); [ "$(grep -o 'target ' <<<"$got" | wc -l)" = 6 ] && [ "$(grep -o 'client ' <<<"$got" | wc -l)" = 3 ] || fail "a whole build: 6 targets and 3 clients, got: $got"; ok
 # The gate's distribution tests build and package the commit under test (D146): without
 # --pkgs they took dist/release/<version>, the published release before a version bump.
 grep -qE '^st_distros\(\) \{.*scripts/test-distros\.sh --pkgs build ' scripts/check.sh || fail "scripts/check.sh --distros must test this commit's packages (--pkgs build)"
@@ -136,8 +136,10 @@ grep -q 'tapkvm-client-compat' scripts/package.sh || fail "package.sh makes no t
 grep -q 'tapkvm-client-compat' scripts/release.sh || fail "release.sh ships no compat tarball"
 # shellcheck disable=SC2016  # the pattern matches a literal $ in the script
 grep -qE '"\$P/linux-armv7/tapkvm-client-compat"( \\|; do)$' scripts/release.sh || fail "release.sh does not need the compat clients in a whole release"
-# shellcheck disable=SC2016
-grep -q '"$P/linux-armv6/tapkvm-player"; do' scripts/release.sh || fail "release.sh does not need the ARMv6 player (D194) in a whole release"
+# D194: nothing is built for ARMv6, and its names are errors, not an ARMv7 build.
+! dist_platform arm-unknown-linux-musleabihf 2>/dev/null || fail "ARMv6 has a platform folder"
+! dist_target linux-armv6 2>/dev/null || fail "linux-armv6 has a target"
+! grep -qE 'armv6|arm-unknown' scripts/build-all.sh scripts/package.sh scripts/release.sh || fail "a build script still names ARMv6"
 grep -qF -- "-linux-\$H-compat.tar.gz" scripts/lib/check-versions.sh || fail "check-versions.sh does not check the compat client's version"
 got=$(plan pi-3); [ "$got" = "client aarch64-unknown-linux-gnu client armv7-unknown-linux-gnueabihf target aarch64-unknown-linux-musl target armv7-unknown-linux-musleabihf " ] \
   || fail "pi-3: the plan is unchanged by the second build (it is part of each client job), got: $got"; ok

@@ -5,7 +5,7 @@ name = "Raspberry Pi Zero 2 W"
 # documentation, expected to work, please report.
 status = "untested"
 arch = ["armv7l", "aarch64"]
-notes = "Same connectors as the Zero W, four cores."
+notes = "512 MB RAM, four cores. The C790 connects to its 22-pin camera connector."
 
 [match]
 # Substrings of /proc/device-tree/model (ARM, RISC-V). First board that matches wins;

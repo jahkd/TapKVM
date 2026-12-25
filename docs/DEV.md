@@ -66,7 +66,6 @@ runs everything one after another. It also runs `scripts/lib/check-docs.sh`
 | `run` | `scripts/dev-server.sh` |
 | `css` | `scripts/build-css.sh` |
 | `cross` | `scripts/build-all.sh` |
-| `pi-zero` | `scripts/build-all.sh arm-unknown-linux-musleabihf` |
 | `vendor` | `scripts/vendor.sh` |
 | `test`, `fmt`, `package`, `sbom`, `deny`, `fuzz` | unit tests, formatting, .deb/.rpm packages, SBOM, supply-chain check, fuzzing (see `make help`) |
 | `clean-stale` | `scripts/clean-stale.sh`: sweep build folders over 20 GB (incremental caches, build files unused for 7 days) and keep the last 30 check logs. `check` and `cross` (`build-all.sh`) run it first |

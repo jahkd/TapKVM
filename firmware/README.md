@@ -68,7 +68,7 @@ control* shows it:
 
 The Rust firmware does not support the RP2350 (Pico 2) yet. The Arduino sketch can
 possibly work there with the Earle Philhower core. A board that is a USB device
-itself (Pi Zero W, Zero 2 W, Pi 4, Orange Pi Zero 3, BeagleBone Black, Khadas VIM3) needs no adapter.
+itself (Zero 2 W, Pi 4, Orange Pi Zero 3, BeagleBone Black, Khadas VIM3) needs no adapter.
 
 ### Other boards
 

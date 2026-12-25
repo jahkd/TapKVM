@@ -7,7 +7,7 @@
 #  -3: the x64 sound library, so the x64 Linux viewer is built here too, D131;
 #  -4: zig owned by root and its ARM glibc header made here, so a build as any
 #  user works, 1.0.15; -5: the macOS target and zig wrappers, to check that
-#  macOS compiles, 1.0.15.)
+#  macOS compiles, 1.0.15; -6: no ARMv6, D194.)
 FROM rust:1.100.1-bookworm
 ARG ZIG_VERSION=0.17.1
 ARG ZIG_SHA256=3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
@@ -19,7 +19,7 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-ins
 ENV PATH=/opt/zig:$PATH
 RUN rustup component add rustfmt clippy \
  && cargo install --locked cargo-zigbuild@0.24.1 \
- && rustup target add arm-unknown-linux-musleabihf armv7-unknown-linux-musleabihf \
+ && rustup target add armv7-unknown-linux-musleabihf \
       aarch64-unknown-linux-musl riscv64gc-unknown-linux-musl x86_64-unknown-linux-musl x86_64-pc-windows-gnu
 # Desktop viewers for ARM Linux and everything for Windows on ARM (D126): the
 # viewer links the system's sound library, so Debian's ARM copies of it are
@@ -33,10 +33,9 @@ RUN dpkg --add-architecture arm64 && dpkg --add-architecture armhf \
 # builds for it (lib/libc/glibc/sysdeps/arm/arm-features.h). Builds run as the
 # caller's user (build-all.sh: --user), who can't write to zig's folder: zig's
 # archive gave it to uid 1000, which only matched by chance (GitHub's runners
-# are 1001). One small build per ARM target here, as root, makes the header.
+# are 1001). One small build here, as root, makes the header.
 RUN cd /tmp && cargo new -q --bin zig-arm && cd zig-arm \
  && cargo zigbuild -q --target armv7-unknown-linux-gnueabihf \
- && cargo zigbuild -q --target arm-unknown-linux-musleabihf \
  && test -f /opt/zig/lib/libc/glibc/sysdeps/arm/arm-features.h \
  && cd / && rm -rf /tmp/zig-arm /root/.cache/zig
 WORKDIR /work

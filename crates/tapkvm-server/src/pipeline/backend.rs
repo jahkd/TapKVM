@@ -163,6 +163,6 @@ mod tests {
             }
             boards += 1;
         }
-        assert!(boards >= 27, "only {boards} board profiles checked");
+        assert!(boards >= 26, "only {boards} board profiles checked");
     }
 }

@@ -386,12 +386,12 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// The board profile only seeds defaults: a Pi Zero W whose tree has a
+    /// The board profile only seeds defaults: a Pi Zero 2 W whose tree has a
     /// controller and an encoder has both; a PC with an empty tree has no
     /// controller, whatever its board file says.
     #[test]
     fn the_board_guess_never_decides() {
-        let zero = crate::board::by_id("raspberrypi/zero-w").unwrap();
+        let zero = crate::board::by_id("raspberrypi/zero-2-w").unwrap();
         let pc = crate::board::all().iter().find(|b| !b.usb_gadget.supported).expect("a board without a gadget port");
         let root = crate::testtmp::dir("caps-board");
         let _ = std::fs::remove_dir_all(&root);
