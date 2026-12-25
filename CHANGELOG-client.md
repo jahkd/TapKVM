@@ -9,6 +9,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-25
+
 ### Added
 - The apps save the private addresses that the box tells them, and try them over a VPN, where a search does not work. This needs a box with the server 1.4.0 or newer.
 
