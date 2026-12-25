@@ -9,6 +9,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-25
+
 ### Added
 - **The installer sets up the serial pins for a keyboard and mouse adapter (D195).** The option is `setup-pi.sh --serial-adapter`. It is for the Raspberry Pi Zero 2 W, 3 and 4. The adapter is an Arduino Micro, a Pico or a CH9329. The serial console and Bluetooth go off. Updates keep the setting.
 - **The box notices a new IP address (D192).** The bell and the audit trail show it, and the signed-in apps get the address. Home Assistant, audit forwarding and syslog connect again at once. An outgoing alert is optional: Settings → Integrations → *New network address*.

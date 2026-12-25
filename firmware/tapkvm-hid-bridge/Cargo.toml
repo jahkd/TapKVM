@@ -4,7 +4,7 @@
 [package]
 name = "tapkvm-hid-bridge"
 description = "Firmware: a Raspberry Pi Pico that is a USB keyboard and mouse for the HDMI source, driven by TapKVM over a serial line"
-version = "1.3.2"
+version = "1.4.0"
 edition = "2024"
 license = "MIT"
 publish = false
