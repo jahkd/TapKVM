@@ -9,7 +9,7 @@ fn inst(method: &str, overlays: &[&str], gpu_mem: u32) -> Install {
 }
 
 fn opts() -> Options {
-    Options { csi_port: "cam1".into(), usb_gadget: true }
+    Options { csi_port: "cam1".into(), usb_gadget: true, serial: vec![] }
 }
 
 /// Apply twice: the second run must change nothing.
@@ -48,11 +48,11 @@ fn config_txt_opens_an_all_section_after_a_model_filter() {
 #[test]
 fn config_txt_takes_the_pi5_port_the_gadget_choice_and_an_existing_gpu_mem() {
     let i = inst("rpi-config-txt", &["tc358743,cam1", "dwc2,dr_mode=peripheral"], 128);
-    let o = Options { csi_port: "cam0".into(), usb_gadget: false };
+    let o = Options { csi_port: "cam0".into(), usb_gadget: false, serial: vec![] };
     let a = twice(&i, &o, "gpu_mem=64\n");
     assert_eq!(a.text, "gpu_mem=64\ndtoverlay=tc358743,cam0\n");
     assert!(a.notes.iter().any(|c| c.contains("host port")), "{:?}", a.notes);
-    assert!(apply(&i, &Options { csi_port: "cam9".into(), usb_gadget: true }, "").is_err());
+    assert!(apply(&i, &Options { csi_port: "cam9".into(), usb_gadget: true, serial: vec![] }, "").is_err());
 }
 
 #[test]
@@ -114,7 +114,7 @@ fn every_profile_can_be_applied_to_a_sample_file() {
 
 /// The boot settings of a real profile applied to `text`.
 fn board(id: &str, text: &str) -> Outcome {
-    apply(&crate::board::by_id(id).unwrap().install, &Options { csi_port: "cam1".into(), usb_gadget: true }, text).unwrap()
+    apply(&crate::board::by_id(id).unwrap().install, &Options { csi_port: "cam1".into(), usb_gadget: true, serial: vec![] }, text).unwrap()
 }
 
 /// The lines a Raspberry Pi of these model filters reads.
@@ -174,7 +174,7 @@ fn a_line_under_another_models_filter_does_not_count_as_present() {
     assert!(!read_by(&["pi3"], &both).contains(&DWC2.to_string()));
     let o = apply(
         &inst("rpi-config-txt", &["tc358743"], 0),
-        &Options { csi_port: "cam1".into(), usb_gadget: true },
+        &Options { csi_port: "cam1".into(), usb_gadget: true, serial: vec![] },
         "[pi4]\ndtoverlay=tc358743\n[all]\n",
     )
     .unwrap();
@@ -187,7 +187,7 @@ fn a_line_under_another_models_filter_does_not_count_as_present() {
 #[test]
 fn leaving_the_usb_port_a_host_port_keeps_the_owners_line() {
     let install = &crate::board::by_id("raspberrypi/zero-w").unwrap().install;
-    let host = Options { csi_port: "cam1".into(), usb_gadget: false };
+    let host = Options { csi_port: "cam1".into(), usb_gadget: false, serial: vec![] };
     let full = "[all]\ndtoverlay=tc358743\ndtoverlay=tc358743-audio\ngpu_mem=128\n";
     for had in [board("raspberrypi/zero-w", "").text, format!("{full}{DWC2}\nmine=1\n")] {
         let o = apply(install, &host, &had).unwrap();
@@ -226,7 +226,63 @@ fn the_usb_overlay_does_not_depend_on_an_open_filter() {
 /// Without the gadget from the start, nothing is added.
 #[test]
 fn leaving_the_usb_port_a_host_port_adds_no_section() {
-    let o = apply(&crate::board::by_id("raspberrypi/zero-w").unwrap().install, &Options { csi_port: "cam1".into(), usb_gadget: false }, "")
-        .unwrap();
+    let o = apply(
+        &crate::board::by_id("raspberrypi/zero-w").unwrap().install,
+        &Options { csi_port: "cam1".into(), usb_gadget: false, serial: vec![] },
+        "",
+    )
+    .unwrap();
     assert!(!o.text.contains("dwc2") && !o.text.contains("[pi0]"), "{}", o.text);
+}
+
+/// D195: the port of the header for a keyboard/mouse adapter. On a Pi with Bluetooth the good
+/// UART belongs to that; the other one also makes the video core slower.
+#[test]
+fn the_serial_port_goes_to_the_adapter_only_when_asked() {
+    for id in ["raspberrypi/pi-3", "raspberrypi/pi-4", "raspberrypi/zero-w", "raspberrypi/zero-2-w"] {
+        let b = crate::board::by_id(id).unwrap();
+        let plain = twice(&b.install, &opts(), "").text;
+        assert!(!plain.contains("enable_uart") && !plain.contains("disable-bt"), "{id}: Bluetooth and the console stay");
+        let o = Options { serial: b.serial.boot.clone(), ..opts() };
+        let a = twice(&b.install, &o, "enable_uart=0\n[pi4]\narm_boost=1\n").text;
+        // For every model, after the owner's older value: the last one counts.
+        let all = &a[a.rfind("[all]").or(a.find("[all]")).unwrap()..];
+        let first_all = &a[a.find("[all]").unwrap()..];
+        assert!(first_all.contains("\nenable_uart=1\n") && first_all.contains("\ndtoverlay=disable-bt\n"), "{id}: {a} {all}");
+    }
+    // A value cannot add a line of its own.
+    let o = Options { serial: vec!["a=1\nb=2".into()], ..opts() };
+    assert!(apply(&inst("rpi-config-txt", &[], 0), &o, "").is_err());
+}
+
+#[test]
+fn the_console_leaves_the_serial_port() {
+    let f = without_serial_console;
+    let line = "console=serial0,115200 console=tty1 root=PARTUUID=ab-02 rootfstype=ext4 rootwait\n";
+    assert_eq!(f(line).as_deref(), Some("console=tty1 root=PARTUUID=ab-02 rootfstype=ext4 rootwait\n"));
+    assert_eq!(f("quiet console=ttyAMA0,115200 console=ttyS0 kgdboc=serial0,115200\n").as_deref(), Some("quiet\n"));
+    assert_eq!(f("console=tty1 root=/dev/mmcblk0p2\n"), None, "nothing to change");
+    // Never an empty command line: the board would not start.
+    assert_eq!(f("console=serial0,115200\n"), None);
+    // The firmware reads one line. A line that somebody kept below it must not become active.
+    let two = "console=serial0,115200 root=PARTUUID=new-02 rootwait\r\n#console=tty1 root=PARTUUID=old-02";
+    assert_eq!(f(two).as_deref(), Some("root=PARTUUID=new-02 rootwait\n#console=tty1 root=PARTUUID=old-02\n"));
+    assert_eq!(f("root=/dev/sda2\n# console=serial0,115200\n"), None);
+}
+
+/// The last value counts, thus a later `enable_uart=0` of the owner wins over an older 1.
+#[test]
+fn a_later_value_does_not_hide_the_serial_port() {
+    let b = crate::board::by_id("raspberrypi/pi-3").unwrap();
+    let o = Options { serial: b.serial.boot.clone(), ..opts() };
+    let text = twice(&b.install, &o, "[all]\nenable_uart=1\nenable_uart=0\n").text;
+    let last = text.lines().rfind(|l| l.starts_with("enable_uart=")).unwrap();
+    assert_eq!(last, "enable_uart=1", "{text}");
+}
+
+#[test]
+fn the_command_line_file_is_the_one_that_the_firmware_reads() {
+    assert_eq!(cmdline_file("arm_64bit=1\n"), "cmdline.txt");
+    assert_eq!(cmdline_file("[all]\nos_prefix=current/\n"), "current/cmdline.txt");
+    assert_eq!(cmdline_file("cmdline=other.txt\n#cmdline=no.txt\n[pi5]\nos_prefix=five/\n"), "other.txt");
 }

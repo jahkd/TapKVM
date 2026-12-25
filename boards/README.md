@@ -101,8 +101,12 @@ power_led = { chip = "pinctrl-bcm2835", line = 22, pin = "pin 15 (GPIO22)" }
 [serial]
 uart = "/dev/serial0"
 pins = "pins 8 (TX) and 10 (RX)"
-note = "enable_uart=1 and no serial console (raspi-config)"
+note = "setup-pi.sh --serial-adapter sets it up: no serial console, no Bluetooth"
+boot = ["enable_uart=1", "dtoverlay=disable-bt"]
 ```
+
+`serial.boot` has the boot settings that `setup-pi.sh --serial-adapter` adds (D195). Leave it
+out if the installer cannot set up the port.
 
 `chip` is the label of the chip as `gpiodetect` prints it in brackets, or `gpiochipN`.
 Use the label if possible, because it does not change between kernels.

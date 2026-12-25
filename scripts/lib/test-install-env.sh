@@ -21,6 +21,12 @@ bash -c "source scripts/lib/install-env.sh; USB_GADGET=0 PI5_PORT=cam0 TAPKVM_ZS
 # The command line wins.
 [ "$(run 'USB_GADGET=1; SET_USB_GADGET=1')" = "1 cam0 0 no" ] || fail "command line wins"; ok
 [ "$(run 'PI5_PORT=cam1; SET_PI5_PORT=1')" = "0 cam1 0 no" ] || fail "command line wins (port)"; ok
+# D195: the serial port for an adapter is remembered too, and an update keeps it.
+adapter() { bash -c "source scripts/lib/install-env.sh; SERIAL_ADAPTER=0; $1; install_env_load; echo \$SERIAL_ADAPTER"; }
+[ "$(adapter true)" = 0 ] || fail "adapter: off unless asked"; ok
+bash -c "source scripts/lib/install-env.sh; USB_GADGET=0 PI5_PORT=cam0 TAPKVM_ZSH=0 NETWORK_SWITCH=no SERIAL_ADAPTER=1 install_env_save"
+[ "$(adapter true)" = 1 ] || fail "adapter: remembered"; ok
+[ "$(adapter 'SERIAL_ADAPTER=0; SET_SERIAL_ADAPTER=1')" = 0 ] || fail "adapter: the command line wins"; ok
 # Junk and code in the file are ignored, never run.
 # shellcheck disable=SC2016 # the injection attempt must stay literal
 printf 'USB_GADGET=$(touch %s/pwned)\nPI5_PORT=cam9\nNETWORK_SWITCH=maybe\nZSH=1; rm -rf /\n' "$T" > "$INSTALL_ENV"

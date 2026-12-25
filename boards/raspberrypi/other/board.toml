@@ -19,7 +19,7 @@ dmi = []
 backend = "tc358743"
 # Kernel modules of the capture path, in load order. Reloaded (in reverse) by
 # the capture self-repair; never unloadable from the System page.
-modules = ["bcm2835_unicam", "unicam", "tc358743"]
+modules = ["bcm2835_unicam_legacy", "bcm2835_unicam", "unicam", "tc358743"]
 
 [wifi]
 # Driver module of the on-board Wi-Fi, reloaded by the Wi-Fi self-repair (D61).

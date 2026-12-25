@@ -110,6 +110,7 @@ mod tests {
     /// driver it is, and what detection must make of it.
     const DRIVERS: &[(&str, &str)] = &[
         ("bcm2835_unicam", "unicam"),
+        ("bcm2835_unicam_legacy", "unicam"), // the same driver, renamed in the rpi-6.12 kernel
         ("unicam", "unicam"),
         ("rp1_cfe", "rp1-cfe"),
         ("synopsys_hdmirx", "snps_hdmirx"),

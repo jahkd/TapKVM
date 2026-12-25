@@ -33,6 +33,47 @@ pub struct Options {
     /// Make the device-capable USB port a keyboard/mouse (D44). Off: the
     /// port's gadget overlay is left out and it stays a host port.
     pub usb_gadget: bool,
+    /// The header's serial port is for a keyboard/mouse adapter: the profile's `serial.boot`
+    /// (D195). Empty: the port stays as it is.
+    pub serial: Vec<String>,
+}
+
+/// The file with the kernel's command line, from the folder of config.txt.
+pub fn cmdline_file(config: &str) -> String {
+    let get = |key: &str| last_value(&lines(config), key);
+    get("os_prefix").unwrap_or_default() + &get("cmdline").unwrap_or_else(|| "cmdline.txt".into())
+}
+
+/// The value of `key=` that counts for every model: the last one outside a `[filter]`.
+fn last_value(l: &[String], key: &str) -> Option<String> {
+    let mut open = Vec::new();
+    let mut v = None;
+    for x in l {
+        filters(&mut open, x);
+        if let Some((k, val)) = x.trim().split_once('=')
+            && k == key
+            && open.is_empty()
+        {
+            v = Some(val.trim().to_string());
+        }
+    }
+    v
+}
+
+/// The kernel's command line without a console on a serial port: the console would type into
+/// the adapter. Only the first line with text is the command line. `None`: nothing to change.
+pub fn without_serial_console(text: &str) -> Option<String> {
+    let serial = |w: &str| {
+        let port = w.strip_prefix("console=").or_else(|| w.strip_prefix("kgdboc="));
+        port.is_some_and(|p| ["serial", "ttyAMA", "ttyS"].iter().any(|s| p.starts_with(s)))
+    };
+    let mut l = lines(text);
+    let first = l.iter_mut().find(|x| !x.trim().is_empty())?;
+    let keep: Vec<&str> = first.split_whitespace().filter(|w| !serial(w)).collect();
+    let changed = keep.len() < first.split_whitespace().count();
+    let new = (changed && !keep.is_empty()).then(|| keep.join(" "))?;
+    *first = new;
+    Some(join(&l))
 }
 
 /// The new file, what changed (empty = nothing to do) and notes that are
@@ -112,6 +153,10 @@ fn config_txt(b: &Install, o: &Options, text: &str) -> anyhow::Result<Outcome> {
             want.push(format!("dtoverlay={ov}"));
         }
     }
+    for s in &o.serial {
+        anyhow::ensure!(safe(s), "serial boot setting {s:?}: only letters, digits and - _ , = . / + are allowed");
+        want.push(s.clone());
+    }
     let mut l = lines(text);
     // Is the line there for every model, or under this model's filter?
     let has = |l: &[String], line: &str, section: Option<&str>| {
@@ -121,7 +166,12 @@ fn config_txt(b: &Install, o: &Options, text: &str) -> anyhow::Result<Outcome> {
             x.trim() == line && open.iter().map(String::as_str).eq(section)
         })
     };
-    let missing: Vec<String> = want.into_iter().filter(|w| !has(&l, w, None)).collect();
+    // Overlays add up. Of a setting, only the last value counts.
+    let there = |w: &str| match w.split_once('=') {
+        Some((k, v)) if !k.starts_with("dt") => last_value(&l, k).as_deref() == Some(v),
+        _ => has(&l, w, None),
+    };
+    let missing: Vec<String> = want.into_iter().filter(|w| !there(w)).collect();
     let gpu = (b.gpu_mem > 0 && !l.iter().any(|x| x.trim_start().starts_with("gpu_mem="))).then(|| format!("gpu_mem={}", b.gpu_mem));
     let mut edited = false;
     // More contiguous memory for 1080p capture buffers.

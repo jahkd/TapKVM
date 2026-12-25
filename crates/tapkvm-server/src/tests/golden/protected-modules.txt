@@ -2,6 +2,7 @@ bcm2835_codec
 bcm2835_isp
 bcm2835_mmal_vchiq
 bcm2835_unicam
+bcm2835_unicam_legacy
 bcm2835_v4l2
 brcmfmac
 brcmfmac*

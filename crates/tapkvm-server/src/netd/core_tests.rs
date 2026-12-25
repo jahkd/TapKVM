@@ -974,6 +974,22 @@ fn saved_system_logs_keep_the_newest_three() {
     assert_eq!(names, vec!["before-reboot-300.log", "before-reboot-400.log", "before-shutdown-500.log"], "no temp files, newest three");
 }
 
+/// The kernels of Raspberry Pi OS since 6.12 name the CSI receiver `bcm2835_unicam_legacy`
+/// (drivers/media/platform/bcm2835/Makefile). The names are matched whole.
+#[tokio::test]
+async fn the_capture_repair_knows_the_receiver_of_todays_raspberry_pi_kernel() {
+    let boards: Vec<_> = crate::board::all().iter().filter(|b| b.capture.modules.iter().any(|m| m == "bcm2835_unicam")).collect();
+    assert!(boards.len() >= 5, "the Raspberry Pi profiles");
+    for (i, b) in boards.into_iter().enumerate() {
+        let (n, d) = setup(&format!("capmods-legacy-{i}"), true);
+        std::fs::write(d.join("modules"), "bcm2835_unicam_legacy 61440 0 - Live 0x0\ntc358743 40960 1 - Live 0x0\n").unwrap();
+        let s = Script::new(&[("modprobe", Ok(""))]);
+        let r = with(&s, n.reload_capture_modules(&b.capture.modules)).await.unwrap();
+        assert_eq!(r, "bcm2835_unicam_legacy, tc358743", "{}", b.id);
+    }
+    assert!(crate::board::protected_modules().contains(&"bcm2835_unicam_legacy"), "never unloaded from the System page");
+}
+
 #[tokio::test]
 async fn capture_modules_are_reloaded_receiver_first_out_bridge_first_in() {
     let (n, d) = setup("capmods", true);

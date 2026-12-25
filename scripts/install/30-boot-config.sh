@@ -19,6 +19,17 @@ if [ "$TAPKVM_BOARD_BOOT_CONFIG" = none ]; then
 else
   BOOT_ARGS=(board boot-config --apply --csi-port "$PI5_PORT")   # --pi5-port: the Pi 5's CSI connector
   [ "$USB_GADGET" = 1 ] || BOOT_ARGS+=(--no-usb-gadget)
+  if [ "$SERIAL_ADAPTER" = 1 ]; then
+    if [ "$TAPKVM_BOARD_SERIAL_SETUP" = 1 ]; then
+      BOOT_ARGS+=(--serial-adapter)
+      # A login prompt that somebody turned on by hand would type into the adapter.
+      for u in serial-getty@serial0 serial-getty@ttyAMA0 serial-getty@ttyS0; do
+        if [ "$(systemctl is-enabled "$u.service" 2>/dev/null)" = enabled ]; then
+          systemctl disable --now --quiet "$u.service" && info "turned off the login prompt $u: the adapter uses the serial port"
+        fi
+      done
+    else info "--serial-adapter: set up the serial port of $TAPKVM_BOARD_NAME by hand (docs/HARDWARE.md)"; fi
+  fi
   BOOT_OUT=$("$BINARY" "${BOOT_ARGS[@]}") || die "could not apply the boot settings for $TAPKVM_BOARD_NAME ($TAPKVM_BOARD_BOOT_CONFIG)"
   while IFS= read -r line; do
     case "$line" in
@@ -30,8 +41,16 @@ else
 fi
 if [ "$TAPKVM_BOARD_USB_GADGET" = 1 ]; then
   [ "$USB_GADGET" != 1 ] || info "remote keyboard/mouse for the HDMI source uses: $TAPKVM_BOARD_USB_PORT (turn on in Settings → Remote control)"
+elif [ -n "$TAPKVM_BOARD_SERIAL" ]; then
+  info "remote keyboard/mouse for the HDMI source: with an adapter (an Arduino Micro, a Pico or a CH9329) on $TAPKVM_BOARD_SERIAL"
+  if [ "$SERIAL_ADAPTER" = 1 ] || [ "$TAPKVM_BOARD_SERIAL_SETUP" != 1 ]; then :
+  elif grep -qsx 'dtoverlay=disable-bt' /boot/firmware/config.txt /boot/config.txt; then
+    info "the serial port is still set up for an adapter. To get Bluetooth and the console back, delete enable_uart=1 and dtoverlay=disable-bt from config.txt, and copy the console= part from cmdline.txt.tapkvm-bak to cmdline.txt"
+  else
+    info "setup-pi.sh --serial-adapter gives that port to it (the serial console and Bluetooth go off)"
+  fi
 else
-  info "remote keyboard/mouse is not available on this board ($TAPKVM_BOARD_USB_PORT)"
+  info "remote keyboard/mouse for the HDMI source: with an adapter on a USB serial cable (docs/HARDWARE.md)"
 fi
 # USB gadget support for remote keyboard/mouse on any board (D44, D47): the
 # kernel module and permissions for /dev/hidg*. Harmless without a device-mode

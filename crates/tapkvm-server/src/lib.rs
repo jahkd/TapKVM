@@ -265,6 +265,10 @@ enum Cmd {
         /// For `boot-config`: leave the USB data port a host port (no gadget overlay).
         #[arg(long)]
         no_usb_gadget: bool,
+        /// For `boot-config`: give the header's serial port to a keyboard/mouse adapter
+        /// (the serial console and, on a Pi, Bluetooth go off).
+        #[arg(long)]
+        serial_adapter: bool,
     },
 }
 
@@ -361,11 +365,17 @@ async fn async_main(cli: Cli) -> anyhow::Result<()> {
     }
     let made = change_made(&cli.cmd);
     let trail = made.is_some().then(|| cfg.clone());
-    run_command(cfg, cli.cmd).await?;
-    if let (Some(cfg), Some((action, target))) = (trail, made) {
-        cli::record(&cfg, action, &target).await;
+    let r = run_command(cfg, cli.cmd).await;
+    if let (Some(cfg), Some((action, mut target))) = (trail, made) {
+        if r.is_ok() {
+            cli::record(&cfg, action, &target).await;
+        } else if action == "system.boot_config" {
+            // It writes two files: the first can have changed.
+            target.push_str(" (not completed)");
+            cli::record(&cfg, action, target.trim_start()).await;
+        }
     }
-    Ok(())
+    r
 }
 
 /// The audit entry of a command that changes the box without the database (D188).
@@ -373,7 +383,10 @@ fn change_made(c: &Cmd) -> Option<(&'static str, String)> {
     match c {
         Cmd::Hardware { what, item } if what == "forget" => Some(("hardware.forgotten", item.clone().unwrap_or_default())),
         Cmd::Board { what, value, .. } if what == "set" => Some(("system.board", value.clone().unwrap_or_default())),
-        Cmd::Board { apply: true, id, .. } => Some(("system.boot_config", id.clone().unwrap_or_default())),
+        Cmd::Board { apply: true, id, serial_adapter, .. } => {
+            let adapter = serial_adapter.then(|| "serial adapter (serial console and Bluetooth off)".to_string());
+            Some(("system.boot_config", id.iter().cloned().chain(adapter).collect::<Vec<_>>().join(": ")))
+        }
         Cmd::WritablePaths { install: true } => Some(("system.writable_paths", String::new())),
         _ => None,
     }
@@ -538,7 +551,7 @@ async fn run_command(cfg: Config, cmd: Cmd) -> anyhow::Result<()> {
             println!("{}", localname::fqdn(&config::hostname()));
             Ok(())
         }
-        Cmd::Board { what, value, id, apply, file, csi_port, no_usb_gadget } => {
+        Cmd::Board { what, value, id, apply, file, csi_port, no_usb_gadget, serial_adapter } => {
             if what == "set" {
                 // Audit C1: the installer and every service read the same choice.
                 let v = value.context("board set: name a profile (`vendor/board`) or `auto`")?;
@@ -560,7 +573,16 @@ async fn run_command(cfg: Config, cmd: Cmd) -> anyhow::Result<()> {
                 None => board::current_with_source(),
             };
             if what == "boot-config" {
-                return board_boot_config(b, apply, file, board::bootcfg::Options { csi_port, usb_gadget: !no_usb_gadget });
+                anyhow::ensure!(
+                    !serial_adapter || !b.serial.boot.is_empty(),
+                    "{}: TapKVM cannot set up the serial port of this board. {}",
+                    b.name,
+                    b.serial.note
+                );
+                let serial = if serial_adapter { b.serial.boot.clone() } else { vec![] };
+                let o = board::bootcfg::Options { csi_port, usb_gadget: !no_usb_gadget, serial };
+                println!("{}", board_boot_config(b, apply, file, o)?);
+                return Ok(());
             }
             match what.as_str() {
                 "list" => {
@@ -608,11 +630,15 @@ fn root_check(root: bool, dev: bool) -> anyhow::Result<()> {
 
 /// `board boot-config` (audit C2): the board's boot settings, as a dry run
 /// or written. The last line is `reboot: yes|no` for the installer.
-fn board_boot_config(b: &board::Board, apply: bool, file: Option<std::path::PathBuf>, o: board::bootcfg::Options) -> anyhow::Result<()> {
+fn board_boot_config(
+    b: &board::Board,
+    apply: bool,
+    file: Option<std::path::PathBuf>,
+    o: board::bootcfg::Options,
+) -> anyhow::Result<String> {
     let m = b.install.boot_config.as_str();
     if m == "none" {
-        println!("{}: no boot settings TapKVM manages (boot_config = none)\nreboot: no", b.name);
-        return Ok(());
+        return Ok(format!("{}: no boot settings TapKVM manages (boot_config = none)\nreboot: no", b.name));
     }
     let path = match file {
         Some(f) => f,
@@ -624,31 +650,65 @@ fn board_boot_config(b: &board::Board, apply: bool, file: Option<std::path::Path
     };
     let text = std::fs::read_to_string(&path).with_context(|| format!("cannot read {}", path.display()))?;
     let out = board::bootcfg::apply(&b.install, &o, &text)?;
-    for n in &out.notes {
-        println!("{}: {n}", path.display());
+    let mut said: Vec<String> = out.notes.iter().map(|n| format!("{}: {n}", path.display())).collect();
+    // The adapter's port: the console of the kernel leaves it.
+    let cmdline = path.with_file_name(board::bootcfg::cmdline_file(&text));
+    let console = match (!o.serial.is_empty()).then(|| std::fs::read_to_string(&cmdline)) {
+        Some(Ok(t)) => board::bootcfg::without_serial_console(&t),
+        Some(Err(e)) => {
+            said.push(format!("{}: could not be read ({e}). Remove a console= on the serial port by hand", cmdline.display()));
+            None
+        }
+        None => None,
+    };
+    if out.changes.is_empty() && console.is_none() {
+        said.push(format!("{}: up to date\nreboot: no", path.display()));
+        return Ok(said.join("\n"));
     }
-    if out.changes.is_empty() {
-        println!("{}: up to date\nreboot: no", path.display());
-        return Ok(());
-    }
-    for c in &out.changes {
-        println!("{}: {}{c}", path.display(), if apply { "" } else { "(dry run) " });
+    let dry = if apply { "" } else { "(dry run) " };
+    said.extend(out.changes.iter().map(|c| format!("{}: {dry}{c}", path.display())));
+    if console.is_some() {
+        said.push(format!("{}: {dry}removed the serial console", cmdline.display()));
     }
     if apply {
-        let bak = std::path::PathBuf::from(format!("{}.tapkvm-bak", path.display()));
-        if !bak.exists() {
-            std::fs::copy(&path, &bak).with_context(|| format!("cannot keep a copy as {}", bak.display()))?;
-            println!("backup: {}", bak.display());
+        if !out.changes.is_empty() {
+            write_boot_file(&path, &out.text)?;
         }
-        let tmp = path.with_extension(format!("tapkvm-tmp{}", std::process::id()));
-        std::fs::write(&tmp, &out.text)?;
-        if let Ok(meta) = std::fs::metadata(&path) {
-            std::fs::set_permissions(&tmp, meta.permissions())?;
+        if let Some(c) = console {
+            write_boot_file(&cmdline, &c)?;
         }
-        std::fs::rename(&tmp, &path).with_context(|| format!("cannot write {}", path.display()))?;
-        println!("reboot: yes");
+        said.push("reboot: yes".into());
     } else {
-        println!("reboot: no (dry run, --apply writes it)");
+        said.push("reboot: no (dry run, --apply writes it)".into());
+    }
+    Ok(said.join("\n"))
+}
+
+/// Write a boot file in one step. The first time, a copy is kept as `<file>.tapkvm-bak`.
+/// All of it is on the card before the name changes: with an empty file the board does not start.
+fn write_boot_file(path: &std::path::Path, text: &str) -> anyhow::Result<()> {
+    let bak = std::path::PathBuf::from(format!("{}.tapkvm-bak", path.display()));
+    if !bak.exists() {
+        std::fs::copy(path, &bak)
+            .and_then(|_| std::fs::File::open(&bak)?.sync_all())
+            .with_context(|| format!("cannot keep a copy as {}", bak.display()))?;
+        println!("backup: {}", bak.display());
+    }
+    let tmp = path.with_extension(format!("tapkvm-tmp{}", std::process::id()));
+    let written = std::fs::File::create(&tmp).and_then(|mut f| {
+        std::io::Write::write_all(&mut f, text.as_bytes())?;
+        f.sync_all()
+    });
+    if let Err(e) = written {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e).with_context(|| format!("cannot write {}", path.display()));
+    }
+    if let Ok(meta) = std::fs::metadata(path) {
+        std::fs::set_permissions(&tmp, meta.permissions())?;
+    }
+    std::fs::rename(&tmp, path).with_context(|| format!("cannot write {}", path.display()))?;
+    if let Some(folder) = path.parent() {
+        let _ = std::fs::File::open(folder).and_then(|f| f.sync_all());
     }
     Ok(())
 }
@@ -1355,5 +1415,40 @@ mod root_tests {
         assert!(root_check(true, false).is_ok());
         assert!(root_check(false, true).is_ok(), "a developer's own PC");
         assert!(root_check(false, false).unwrap_err().to_string().contains("sudo"));
+    }
+}
+
+#[cfg(test)]
+mod boot_file_tests {
+    use super::*;
+
+    /// The console is still on the pins when its file cannot be read: the person must know.
+    #[test]
+    fn the_adapters_boot_settings_touch_the_right_files_and_say_what_they_could_not_do() {
+        let d = std::env::temp_dir().join(format!("tapkvm-boot-{}", std::process::id()));
+        std::fs::create_dir_all(d.join("current")).unwrap();
+        let (cfg, line) = (d.join("config.txt"), d.join("current/cmdline.txt"));
+        std::fs::write(&cfg, "os_prefix=current/\n").unwrap();
+        let b = board::by_id("raspberrypi/pi-3").unwrap();
+        let o = || board::bootcfg::Options { csi_port: "cam1".into(), usb_gadget: true, serial: b.serial.boot.clone() };
+        let said = board_boot_config(b, true, Some(cfg.clone()), o()).unwrap();
+        assert!(said.contains("current/cmdline.txt: could not be read"), "{said}");
+        std::fs::write(&line, "console=serial0,115200 root=/dev/x\n").unwrap();
+        let said = board_boot_config(b, true, Some(cfg.clone()), o()).unwrap();
+        assert!(said.contains("removed the serial console") && said.ends_with("reboot: yes"), "{said}");
+        assert_eq!(std::fs::read_to_string(&line).unwrap(), "root=/dev/x\n");
+        assert_eq!(std::fs::read_to_string(d.join("current/cmdline.txt.tapkvm-bak")).unwrap(), "console=serial0,115200 root=/dev/x\n");
+        assert!(board_boot_config(b, true, Some(cfg), o()).unwrap().ends_with("reboot: no"));
+        assert!(!std::fs::read_dir(d.join("current")).unwrap().flatten().any(|f| f.file_name().to_string_lossy().contains("tmp")));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn the_audit_trail_says_that_the_console_went_off() {
+        use clap::Parser;
+        let made =
+            |a: &[&str]| change_made(&Cli::parse_from([&["tapkvm-server", "board", "boot-config", "--apply"], a].concat()).cmd).unwrap();
+        assert_eq!(made(&[]), ("system.boot_config", String::new()));
+        assert_eq!(made(&["--serial-adapter"]).1, "serial adapter (serial console and Bluetooth off)");
     }
 }

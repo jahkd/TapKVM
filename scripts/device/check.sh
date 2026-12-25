@@ -201,7 +201,11 @@ case "$MODEL" in
   *) if first_of /sys/class/udc/* >/dev/null; then
        p "  info  this board has a USB device-mode port ($(basename "$(first_of /sys/class/udc/*)")): remote keyboard/mouse may work (tested only on the Pi Zero)"
      else
-       p "  info  no USB device-mode port: remote keyboard/mouse needs one (Pi Zero / Zero 2 W, some other boards' OTG port)"
+       p "  info  no USB device-mode port: remote keyboard/mouse needs an adapter on a serial port (docs/HARDWARE.md)"
+       # An Arduino whose USB goes to this computer types here, not on the source.
+       if grep -qsix '2341\|2a03' /sys/bus/usb/devices/*/idVendor; then
+         warn "an Arduino is on a USB port of this device" "its USB cable goes to the HDMI source; only its serial pins go here (docs/HARDWARE.md)"
+       fi
      fi ;;
 esac
 

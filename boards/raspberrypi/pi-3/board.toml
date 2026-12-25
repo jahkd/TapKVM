@@ -5,7 +5,7 @@ name = "Raspberry Pi 3 (B, B+, A+)"
 # documentation, expected to work, please report.
 status = "untested"
 arch = ["armv7l", "aarch64"]
-notes = "Has Ethernet. No remote keyboard/mouse (no device-capable USB port)."
+notes = "Has Ethernet. Remote keyboard/mouse needs an adapter on the serial pins (no device-capable USB port)."
 
 [match]
 # Substrings of /proc/device-tree/model (ARM, RISC-V). First board that matches wins;
@@ -19,7 +19,7 @@ dmi = []
 backend = "tc358743"
 # Kernel modules of the capture path, in load order. Reloaded (in reverse) by
 # the capture self-repair; never unloadable from the System page.
-modules = ["bcm2835_unicam", "unicam", "tc358743"]
+modules = ["bcm2835_unicam_legacy", "bcm2835_unicam", "unicam", "tc358743"]
 
 [wifi]
 # Driver module of the on-board Wi-Fi, reloaded by the Wi-Fi self-repair (D61).
@@ -63,4 +63,7 @@ power_led = { chip = "pinctrl-bcm2835", line = 22, pin = "pin 15 (GPIO22)" }
 # The header UART for a keyboard/mouse adapter (D134).
 uart = "/dev/serial0"
 pins = "pins 8 (TX) and 10 (RX)"
-note = "enable_uart=1 and no serial console (raspi-config)"
+note = "setup-pi.sh --serial-adapter sets it up: no serial console, no Bluetooth"
+# What --serial-adapter adds to config.txt (D195). Without disable-bt the header gets the small
+# UART, and enable_uart=1 then holds the video core at a lower clock.
+boot = ["enable_uart=1", "dtoverlay=disable-bt"]

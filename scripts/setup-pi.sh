@@ -46,7 +46,11 @@
 #                     (default on a Zero: it becomes the remote keyboard/mouse
 #                     for the HDMI source, D44; then it can't take USB devices)
 #   --usb-gadget      undo an earlier --no-usb-gadget
-#   (--no-usb-gadget, --pi5-port and --no-zsh are remembered in
+#   --serial-adapter  a keyboard/mouse adapter (Arduino Micro, Pico, CH9329) is
+#                     on the serial pins: the serial console and Bluetooth of a
+#                     Raspberry Pi go off (D195)
+#   --no-serial-adapter  forget an earlier --serial-adapter
+#   (--no-usb-gadget, --serial-adapter, --pi5-port and --no-zsh are remembered in
 #    /etc/tapkvm/install.env; later runs and updates keep them, D134)
 #   --no-security-tools  don't install fail2ban, needrestart, apt-listbugs and
 #                     libpam-tmpdir (default: the ones this system supports
@@ -85,6 +89,7 @@ PI5_PORT="cam1"
 DO_REBOOT=""
 NEED_REBOOT=0
 USB_GADGET=1
+SERIAL_ADAPTER=0
 # D121: fail2ban, needrestart, apt-listbugs, libpam-tmpdir, once per device.
 SECURITY_TOOLS=1
 SECURITY_TOOLS_MARK=/etc/tapkvm/security-tools.offered
@@ -95,7 +100,7 @@ RESET_CONFIRMED=0
 # every later run (updates re-run this installer with only --yes). An option
 # given on the command line wins and is saved.
 NETWORK_SWITCH=""
-SET_USB_GADGET=0 SET_PI5_PORT=0 SET_ZSH=0
+SET_USB_GADGET=0 SET_SERIAL_ADAPTER=0 SET_PI5_PORT=0 SET_ZSH=0
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -106,6 +111,8 @@ while [ $# -gt 0 ]; do
     --reboot) DO_REBOOT=yes; shift ;;
     --no-usb-gadget) USB_GADGET=0; SET_USB_GADGET=1; shift ;;
     --usb-gadget) USB_GADGET=1; SET_USB_GADGET=1; shift ;;
+    --serial-adapter) SERIAL_ADAPTER=1; SET_SERIAL_ADAPTER=1; shift ;;
+    --no-serial-adapter) SERIAL_ADAPTER=0; SET_SERIAL_ADAPTER=1; shift ;;
     --force-os) FORCE_OS=1; shift ;;
     --reset) RESET=1; shift ;;
     --allow-brew) export TAPKVM_ALLOW_BREW=1; shift ;;

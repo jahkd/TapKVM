@@ -90,6 +90,9 @@ pub struct Serial {
     /// What has to be done first, e.g. "enable the uart6-m1 overlay".
     #[serde(default)]
     pub note: String,
+    /// Boot settings that give this port to an adapter (`setup-pi.sh --serial-adapter`, D195).
+    #[serde(default)]
+    pub boot: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -386,6 +389,8 @@ pub fn env(b: &Board) -> String {
         ("TAPKVM_BOARD_USB_GADGET", if b.usb_gadget.supported { "1".into() } else { "0".into() }),
         ("TAPKVM_BOARD_USB_PORT", q(&b.usb_gadget.port)),
         ("TAPKVM_BOARD_CAPTURE", q(&b.capture.backend)),
+        ("TAPKVM_BOARD_SERIAL", q(&if b.serial.uart.is_empty() { String::new() } else { format!("{}, {}", b.serial.uart, b.serial.pins) })),
+        ("TAPKVM_BOARD_SERIAL_SETUP", if b.serial.boot.is_empty() { "0".into() } else { "1".into() }),
     ]
     .iter()
     .map(|(k, v)| format!("{k}={v}\n"))
@@ -501,7 +506,8 @@ mod tests {
                 // Overlays: the boot-config writer's own rule (extlinux names .dtbo paths, audit C2).
                 for o in &b.install.overlays {
                     assert!(
-                        bootcfg::apply(&b.install, &bootcfg::Options { csi_port: "cam1".into(), usb_gadget: true }, "").is_ok()
+                        bootcfg::apply(&b.install, &bootcfg::Options { csi_port: "cam1".into(), usb_gadget: true, serial: vec![] }, "")
+                            .is_ok()
                             || b.install.boot_config == "none",
                         "{id}: overlay {o:?}"
                     );
