@@ -1419,6 +1419,35 @@ fn a_late_answer_about_the_admin_page_disturbs_nothing() {
     assert!(!name.is_empty() && Win::new().frames(&mut a, 2).has(&name));
 }
 
+/// A short message in the list is not lost while a dialog covers it.
+#[test]
+fn a_short_message_waits_until_the_dialog_is_closed() {
+    let mut a = listing();
+    a.notify("The page did not open".into());
+    a.toast.as_mut().unwrap().1 = Instant::now();
+    a.dialog = Some(dialogs::Dialog::Message { title: "t".into(), text: "x".into() });
+    let mut w = Win::new();
+    w.frames(&mut a, 2);
+    a.dialog = None;
+    assert!(w.frames(&mut a, 2).has("The page did not open"));
+}
+
+/// The password typed for one box must never go to another one.
+#[test]
+fn the_question_of_the_admin_page_closes_when_a_stream_starts_or_ends() {
+    let (mut a, _rx) = playing(true);
+    let b = a.current.clone().unwrap();
+    let ask = || {
+        Some(dialogs::Dialog::PageConfirm { ask: admin_page::PageAsk::Open, totp: false, text: "secret".into(), error: None, busy: false })
+    };
+    a.dialog = ask();
+    a.start_player(b, &egui::Context::default());
+    assert!(a.dialog.is_none(), "a stream of another box started");
+    a.dialog = ask();
+    a.stop_player();
+    assert!(a.dialog.is_none(), "the box of the question is gone");
+}
+
 /// D185: the switch shows what the box says, and an administrator changes it.
 #[test]
 fn the_switch_for_the_admin_page_over_the_internet() {

@@ -369,8 +369,7 @@ async fn async_main(cli: Cli) -> anyhow::Result<()> {
     if let (Some(cfg), Some((action, mut target))) = (trail, made) {
         if r.is_ok() {
             cli::record(&cfg, action, &target).await;
-        } else if action == "system.boot_config" {
-            // It writes two files: the first can have changed.
+        } else if r.as_ref().is_err_and(|e| e.downcast_ref::<PartlyWritten>().is_some()) {
             target.push_str(" (not completed)");
             cli::record(&cfg, action, target.trim_start()).await;
         }
@@ -623,6 +622,15 @@ pub(crate) fn root_command(c: Cmd) -> bool {
     }
 }
 
+/// `board boot-config` changed one of its two files, then failed.
+#[derive(Debug)]
+struct PartlyWritten;
+impl std::fmt::Display for PartlyWritten {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the boot settings changed only in part")
+    }
+}
+
 fn root_check(root: bool, dev: bool) -> anyhow::Result<()> {
     anyhow::ensure!(root || dev, "this command changes the box: run it with sudo");
     Ok(())
@@ -675,7 +683,8 @@ fn board_boot_config(
             write_boot_file(&path, &out.text)?;
         }
         if let Some(c) = console {
-            write_boot_file(&cmdline, &c)?;
+            let r = write_boot_file(&cmdline, &c);
+            if out.changes.is_empty() { r? } else { r.context(PartlyWritten)? }
         }
         said.push("reboot: yes".into());
     } else {
@@ -689,8 +698,12 @@ fn board_boot_config(
 fn write_boot_file(path: &std::path::Path, text: &str) -> anyhow::Result<()> {
     let bak = std::path::PathBuf::from(format!("{}.tapkvm-bak", path.display()));
     if !bak.exists() {
-        std::fs::copy(path, &bak)
-            .and_then(|_| std::fs::File::open(&bak)?.sync_all())
+        // Under another name until it is complete: a later run takes a file with this name for good.
+        let new = bak.with_extension("tapkvm-new");
+        std::fs::copy(path, &new)
+            .and_then(|_| std::fs::File::open(&new)?.sync_all())
+            .and_then(|()| std::fs::rename(&new, &bak))
+            .inspect_err(|_| drop(std::fs::remove_file(&new)))
             .with_context(|| format!("cannot keep a copy as {}", bak.display()))?;
         println!("backup: {}", bak.display());
     }
@@ -1440,6 +1453,33 @@ mod boot_file_tests {
         assert_eq!(std::fs::read_to_string(d.join("current/cmdline.txt.tapkvm-bak")).unwrap(), "console=serial0,115200 root=/dev/x\n");
         assert!(board_boot_config(b, true, Some(cfg), o()).unwrap().ends_with("reboot: no"));
         assert!(!std::fs::read_dir(d.join("current")).unwrap().flatten().any(|f| f.file_name().to_string_lossy().contains("tmp")));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// The first file changed and the second did not: the audit trail must have it. An error
+    /// before the first write changes nothing, and has no entry.
+    #[cfg(unix)]
+    #[test]
+    fn a_half_written_change_is_told_and_leaves_no_broken_backup() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = std::env::temp_dir().join(format!("tapkvm-boot-half-{}", std::process::id()));
+        let sub = d.join("current");
+        std::fs::create_dir_all(&sub).unwrap();
+        let cfg = d.join("config.txt");
+        std::fs::write(&cfg, "os_prefix=current/\n").unwrap();
+        std::fs::write(sub.join("cmdline.txt"), "console=serial0,115200 root=/dev/x\n").unwrap();
+        // The copy cannot get its name: a folder with something in it has that name.
+        let bak = sub.join("cmdline.txt.tapkvm-new");
+        std::fs::create_dir_all(bak.join("x")).unwrap();
+        let b = board::by_id("raspberrypi/pi-3").unwrap();
+        let o = || board::bootcfg::Options { csi_port: "cam1".into(), usb_gadget: true, serial: b.serial.boot.clone() };
+        let e = board_boot_config(b, true, Some(cfg.clone()), o()).unwrap_err();
+        assert!(e.downcast_ref::<PartlyWritten>().is_some(), "{e:#}");
+        assert!(!sub.join("cmdline.txt.tapkvm-bak").exists());
+        assert!(std::fs::read_to_string(sub.join("cmdline.txt")).unwrap().contains("console=serial0"));
+        let e = board_boot_config(b, true, Some(d.join("none.txt")), o()).unwrap_err();
+        assert!(e.downcast_ref::<PartlyWritten>().is_none());
+        std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o755)).unwrap();
         std::fs::remove_dir_all(&d).unwrap();
     }
 

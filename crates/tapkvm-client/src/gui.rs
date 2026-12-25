@@ -803,6 +803,9 @@ pub struct TapKvmApp {
     take_when_secure: bool,
 }
 
+/// How long a short message stays.
+const TOAST: Duration = Duration::from_secs(6);
+
 impl TapKvmApp {
     /// The app as the window opens: saved settings, their look, a search of
     /// the network, and the server to play straight away, if any.
@@ -1021,8 +1024,6 @@ impl TapKvmApp {
 
     fn start_player(&mut self, server: ServerEntry, ctx: &egui::Context) {
         self.stop_player();
-        // An answer about the admin page of a box in the list comes too late now.
-        self.page_box = None;
         *self.shared.lock().unwrap() = Shared::default();
         let (tx, rx) = mpsc::unbounded_channel::<StreamEvent>();
         let (out_tx, out_rx) = mpsc::unbounded_channel();
@@ -1078,6 +1079,10 @@ impl TapKvmApp {
         self.save_audio_prefs();
         self.texture = None;
         self.current = None;
+        // A question about the admin page was for the box until now: what the person typed
+        // must not go to the next one. Its answer comes too late.
+        self.page_box = None;
+        self.dialog.take_if(|d| matches!(d, dialogs::Dialog::PageConfirm { .. } | dialogs::Dialog::PageRemote { .. }));
         self.out = None; // closing the stream also ends remote control on the server
         self.kvm_in.reset();
         self.kvm_was_you = false;
@@ -1290,7 +1295,7 @@ impl TapKvmApp {
     }
 
     fn notify(&mut self, msg: String) {
-        self.toast = Some((msg, Instant::now() + Duration::from_secs(6)));
+        self.toast = Some((msg, Instant::now() + TOAST));
     }
 
     fn set_volume(&mut self, v: f32) {
@@ -1791,6 +1796,9 @@ impl TapKvmApp {
             }
             if self.dialog.is_none() {
                 self.toast_ui(ui.painter(), ui.max_rect());
+            } else if let Some((_, until)) = &mut self.toast {
+                // The dialog covers it: its time starts when the dialog closes.
+                *until = Instant::now() + TOAST;
             }
         });
         self.dialogs_ui(&ctx);

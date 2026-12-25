@@ -295,6 +295,11 @@ fn input_words(i: InputState) -> &'static str {
 /// the moment on the box.
 const REFUSALS: u32 = 3;
 
+/// `forget` on the command line: the picture leaves the screen too.
+fn forgotten(config: &Path) -> Option<anyhow::Error> {
+    saved_box(config).err().filter(|e| e.downcast_ref::<Refused>().is_some())
+}
+
 /// Show the saved box until `stop` is true. An error that is [`Refused`] needs a person.
 pub async fn run(o: Options, mut stop: watch::Receiver<bool>) -> anyhow::Result<()> {
     let mut server = saved_box(&o.config)?;
@@ -324,10 +329,7 @@ pub async fn run(o: Options, mut stop: watch::Receiver<bool>) -> anyhow::Result<
                         let _ = out.send(Control::RequestKeyframe);
                     }
                     keeper.address();
-                    // `forget` on the command line: the picture leaves the screen too.
-                    if let Err(e) = saved_box(&keeper.config)
-                        && e.downcast_ref::<Refused>().is_some()
-                    {
+                    if let Some(e) = forgotten(&keeper.config) {
                         player.stop().await;
                         return Err(e);
                     }
@@ -338,6 +340,7 @@ pub async fn run(o: Options, mut stop: watch::Receiver<bool>) -> anyhow::Result<
                 ev = rx.recv() => match ev {
                     None => break "the connection ended".to_string(),
                     Some(StreamEvent::Connected { server_name, encrypted, tunnel, .. }) => {
+                        refused = 0;
                         let way = match (tunnel, encrypted) {
                             (true, _) => "through its tunnel, encrypted",
                             (_, true) => "encrypted",
@@ -358,12 +361,18 @@ pub async fn run(o: Options, mut stop: watch::Receiver<bool>) -> anyhow::Result<
                         );
                     }
                     Some(StreamEvent::Fatal(e)) => break e,
-                    Some(StreamEvent::Tunnel(t)) => keeper.change(|c| c.set_tunnel(&keeper.saved, t)),
-                    Some(StreamEvent::Addresses(a)) => keeper.change(|c| c.set_also(&keeper.saved, &a)),
+                    // For the file, and for the next connection of this run.
+                    Some(StreamEvent::Tunnel(t)) => {
+                        server.tunnel = t.clone();
+                        keeper.change(|c| c.set_tunnel(&keeper.saved, t));
+                    }
+                    Some(StreamEvent::Addresses(a)) => {
+                        keeper.change(|c| c.set_also(&keeper.saved, &a));
+                        server.also = a;
+                    }
                     Some(StreamEvent::Control(Control::Config { video: Some(v), .. })) => player.picture(v.width, v.height).await,
                     Some(StreamEvent::Control(Control::Status { input: i, .. })) if input.replace(i) != Some(i) => tracing::info!("{}", input_words(i)),
                     Some(StreamEvent::Video { keyframe, discontinuity, data, .. }) => {
-                        refused = 0;
                         if player.frame(keyframe, discontinuity, data) {
                             let _ = out.send(Control::RequestKeyframe);
                         }
@@ -380,11 +389,20 @@ pub async fn run(o: Options, mut stop: watch::Receiver<bool>) -> anyhow::Result<
         }
         // An administrator ended the connection, or the box restarts: not at once again.
         tracing::warn!("{ended}. Next try in {} s", kicked.as_secs());
-        tokio::select! {
-            _ = tokio::time::sleep(kicked) => {}
-            _ = stop.changed() => {
-                player.stop().await;
-                return Ok(());
+        let next = tokio::time::Instant::now() + kicked;
+        loop {
+            tokio::select! {
+                _ = tokio::time::sleep_until(next) => break,
+                _ = stop.changed() => {
+                    player.stop().await;
+                    return Ok(());
+                }
+                _ = tick.tick() => {
+                    if let Some(e) = forgotten(&keeper.config) {
+                        player.stop().await;
+                        return Err(e);
+                    }
+                }
             }
         }
     }

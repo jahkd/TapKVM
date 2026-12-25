@@ -39,14 +39,16 @@ else
     esac
   done <<<"$BOOT_OUT"
 fi
+# The boot files as an earlier --serial-adapter left them (a line can end in CR).
+adapter_port_set_up() { grep -qsE '^[[:space:]]*dtoverlay=disable-bt[[:space:]]*$' /boot/firmware/config.txt /boot/config.txt; }
+if [ "$SERIAL_ADAPTER" != 1 ] && [ "$TAPKVM_BOARD_SERIAL_SETUP" = 1 ] && adapter_port_set_up; then
+  info "Bluetooth is off in config.txt. If --serial-adapter did that and you want Bluetooth and the serial console back: delete enable_uart=1 and dtoverlay=disable-bt there, and copy the console= part from cmdline.txt.tapkvm-bak to cmdline.txt"
+fi
 if [ "$TAPKVM_BOARD_USB_GADGET" = 1 ]; then
   [ "$USB_GADGET" != 1 ] || info "remote keyboard/mouse for the HDMI source uses: $TAPKVM_BOARD_USB_PORT (turn on in Settings → Remote control)"
 elif [ -n "$TAPKVM_BOARD_SERIAL" ]; then
   info "remote keyboard/mouse for the HDMI source: with an adapter (an Arduino Micro, a Pico or a CH9329) on $TAPKVM_BOARD_SERIAL"
-  if [ "$SERIAL_ADAPTER" = 1 ] || [ "$TAPKVM_BOARD_SERIAL_SETUP" != 1 ]; then :
-  elif grep -qsx 'dtoverlay=disable-bt' /boot/firmware/config.txt /boot/config.txt; then
-    info "the serial port is still set up for an adapter. To get Bluetooth and the console back, delete enable_uart=1 and dtoverlay=disable-bt from config.txt, and copy the console= part from cmdline.txt.tapkvm-bak to cmdline.txt"
-  else
+  if [ "$SERIAL_ADAPTER" != 1 ] && [ "$TAPKVM_BOARD_SERIAL_SETUP" = 1 ] && ! adapter_port_set_up; then
     info "setup-pi.sh --serial-adapter gives that port to it (the serial console and Bluetooth go off)"
   fi
 else

@@ -72,6 +72,11 @@ async fn play(o: Options, done: impl Fn() -> bool) -> anyhow::Result<()> {
     }
 }
 
+/// How many streams were asked for.
+fn streams(s: &Server) -> usize {
+    s.requests().iter().filter(|r| r.is("GET", "/api/stream")).count()
+}
+
 fn read(p: PathBuf) -> String {
     std::fs::read_to_string(p).unwrap_or_default()
 }
@@ -260,8 +265,94 @@ async fn a_sign_in_refused_three_times_ends_the_player_for_good() {
     save(&d, &s, &s.fingerprint);
     let e = play(options(&d, "exec cat > got"), || false).await.unwrap_err();
     assert!(e.downcast_ref::<Refused>().is_some_and(|r| r.0.contains("device revoked")), "{e}");
-    let streams = s.requests().iter().filter(|r| r.is("GET", "/api/stream")).count();
-    assert_eq!(streams, 6, "two refusals, a picture, then three in a row");
+    assert_eq!(streams(&s), 6, "two refusals, a picture, then three in a row");
+}
+
+/// What the box says about its other addresses counts in this run, not only after a restart.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_address_learned_in_this_run_is_used_after_a_kick() {
+    let d = fake::tmp("player-learned");
+    let at = Arc::new(std::sync::OnceLock::<String>::new());
+    let own = at.clone();
+    let s = stream_box(move |n, ws| {
+        fake::greet(ws, "1.4.0");
+        if n == 0 {
+            fake::send(ws, &Control::Addresses { addresses: vec![own.get().unwrap().clone()] });
+            fake::send(ws, &Control::Kicked { reason: "by an administrator".into() });
+        } else {
+            fake::frame(ws, MediaKind::Video, KEY, 1, 1, b"back");
+        }
+        fake::until_closed(ws);
+    });
+    at.set(s.addr.clone()).unwrap();
+    // The saved address: a way to the box that works for the first stream only.
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let first = l.local_addr().unwrap().to_string();
+    let (to, seen) = (s.addr.clone(), s.reqs.clone());
+    std::thread::spawn(move || {
+        for a in l.incoming().flatten() {
+            if seen.lock().unwrap().iter().any(|r| r.is("GET", "/api/stream")) {
+                continue; // closed at once
+            }
+            let b = std::net::TcpStream::connect(&to).unwrap();
+            for (mut from, mut to) in [(a.try_clone().unwrap(), b.try_clone().unwrap()), (b, a)] {
+                std::thread::spawn(move || {
+                    let _ = std::io::copy(&mut from, &mut to);
+                    let _ = to.shutdown(std::net::Shutdown::Both);
+                });
+            }
+        }
+    });
+    save(&d, &s, &s.fingerprint);
+    let file = d.join("client.toml");
+    let mut c = ClientConfig::load_from(&file).unwrap();
+    c.servers[0].address = first;
+    c.save_to(&file).unwrap();
+    let out = d.join("got");
+    play(options(&d, "exec cat > got"), || read(out.clone()) == "back").await.unwrap();
+}
+
+/// With its source off, a box sends no picture. An accepted sign-in still ends the count.
+#[tokio::test(flavor = "multi_thread")]
+async fn refusals_with_a_good_sign_in_between_do_not_add_up() {
+    let d = fake::tmp("player-apart");
+    let s = stream_box(|n, ws| {
+        if n % 2 == 0 {
+            fake::send(ws, &Control::Hello { protocol: 1, server_name: "box".into(), server_version: "1".into() });
+            fake::recv(ws);
+            fake::send(ws, &Control::AuthError { reason: "for a moment".into() });
+        } else {
+            fake::greet(ws, "1.4.0");
+            fake::send(ws, &Control::Kicked { reason: "restart".into() });
+        }
+        fake::until_closed(ws);
+    });
+    save(&d, &s, &s.fingerprint);
+    play(options(&d, "exec cat > got"), || streams(&s) >= 8).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_box_forgotten_during_the_wait_leaves_the_screen_at_once() {
+    let d = fake::tmp("player-forget-wait");
+    let s = stream_box(|_, ws| {
+        fake::greet(ws, "1.4.0");
+        fake::frame(ws, MediaKind::Video, KEY, 1, 1, b"K");
+        std::thread::sleep(Duration::from_millis(300));
+        fake::send(ws, &Control::Kicked { reason: "removed".into() });
+        fake::until_closed(ws);
+    });
+    save(&d, &s, &s.fingerprint);
+    let file = d.join("client.toml");
+    let mut o = options(&d, "exec cat > got");
+    o.kicked = Duration::from_secs(60);
+    let from = Instant::now();
+    let e = play(o, || {
+        if from.elapsed() > Duration::from_secs(2) {
+            ClientConfig::default().save_to(&file).unwrap();
+        }
+        false
+    });
+    assert!(e.await.unwrap_err().downcast_ref::<Refused>().is_some());
 }
 
 #[tokio::test(flavor = "multi_thread")]

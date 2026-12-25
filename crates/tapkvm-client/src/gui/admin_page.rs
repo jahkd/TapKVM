@@ -93,9 +93,7 @@ impl TapKvmApp {
             Err(_) if dropped => {}
             // The person has another dialog open: its text is not lost for this question.
             Err(PageError::Confirm { .. } | PageError::Wrong { .. }) if self.dialog.is_some() && !waits => {
-                self.notify(
-                    "The box wants a check before it opens the admin page. Close this window and choose the admin page again.".into(),
-                );
+                self.notify("The box wants a check before it opens the admin page. Choose the admin page again.".into());
             }
             Err(PageError::Confirm { totp }) => {
                 self.dialog = Some(Dialog::PageConfirm { ask, totp, text: String::new(), error: None, busy: false });
