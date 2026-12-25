@@ -15,6 +15,10 @@ use tapkvm_proto::Control;
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs the containers of tests/e2e/moved-box.sh"]
 async fn a_moved_box_on_a_real_network() {
+    // The coverage run takes ignored tests too. The script needs the FOUND line, so a skip is no pass there.
+    if std::env::var_os("TAPKVM_TEST_MODE").is_none() {
+        return eprintln!("skipped: tests/e2e/moved-box.sh runs this test");
+    }
     let env = |k: &str| std::env::var(k).unwrap_or_else(|_| panic!("{k} is not set"));
     tapkvm_reach::route::set_finder(Arc::new(|fp, full| find(fp, full).unwrap_or_default()));
     let saved = crate::config::ClientConfig::load().unwrap().find(None).unwrap().clone();
