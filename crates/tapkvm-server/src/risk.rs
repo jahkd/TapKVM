@@ -4,6 +4,8 @@
 //! * The server answers 409 `{code: "risk_required", risk: <code>, reason}`.
 //! * The page shows the reason with an "I understand the risk" box; Confirm
 //!   resends the same request with `risk_ack: <code>`.
+//!   Another question can follow: `risk_ack` then has all accepted codes, with
+//!   commas between them.
 //! * The acknowledgement is audited (`risk.accepted`). Codes that are
 //!   [`Remember::Saved`] are kept in the setting `risk.<code>` or
 //!   `risk.<code>.<target>` (a folder, say) and asked again only after a reset
@@ -71,8 +73,8 @@ pub const ALL: &[Risk] = &[
     Risk {
         code: REBOOT_UPDATES,
         title: "Restart while system updates are installed",
-        reason: "A restart in the middle of an installation can leave packages half installed. The next run of the \
-                 system updates repairs them, but until then the system may not start correctly.",
+        reason: "The restart waits up to 30 minutes for the step that runs, and then stops it. This can leave \
+                 packages half installed. The next run of the system updates repairs them, but until then the system may not start correctly.",
         remember: Remember::Once,
     },
     Risk {
@@ -135,6 +137,11 @@ pub fn accepted(app: &App, code: &str, target: Option<&str>) -> bool {
     find(code).is_some_and(|r| r.remember == Remember::Saved) && app.db.setting(&key(code, target)).ok().flatten().is_some()
 }
 
+/// Does `risk_ack` name this code? It can have more than one: `a.b,c.d`.
+pub fn acked(ack: Option<&str>, code: &str) -> bool {
+    ack.is_some_and(|a| a.split(',').any(|c| c.trim() == code))
+}
+
 /// The gate an action passes before it does something risky: Ok when the risk
 /// was accepted earlier (saved) or is accepted now (`ack` names this code; the
 /// acceptance is audited and, for saved codes, kept); otherwise the 409 that
@@ -154,7 +161,7 @@ pub fn check(
         return Ok(());
     }
     let reason = if detail.is_empty() { r.reason.to_string() } else { format!("{detail} {}", r.reason) };
-    if ack != Some(code) {
+    if !acked(ack, code) {
         return Err(ApiErr::risk(code, reason));
     }
     if r.remember == Remember::Saved {

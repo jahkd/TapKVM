@@ -369,7 +369,9 @@ impl Kiosk<'_> {
                     continue;
                 }
             };
-            if self.marker.is_file() {
+            // After an update the client only ends for a moment: `disable` lets it play until
+            // the person closes it.
+            if st.code != Some(RESTART_EXIT) && self.marker.is_file() {
                 let _ = std::fs::remove_file(&self.marker);
                 return Ok(());
             }
@@ -691,6 +693,12 @@ mod tests {
         kiosk(Os::Mac, &dir, &f).act("run", None).unwrap();
         assert_eq!(calls(&f).len(), 2, "id -u, then one start");
         assert!(!dir.join("kiosk.stop").exists(), "the marker is used up");
+        // `disable`, then an update: the person did not close the client, so the new version
+        // plays on until its own end (D198).
+        let f = Fake { stop_at: Some(dir.join("kiosk.stop")), ..fake(vec![code(RESTART_EXIT), code(1)]) };
+        kiosk(Os::Windows, &dir, &f).act("run", None).unwrap();
+        assert_eq!(calls(&f).len(), 2, "the new version was not started");
+        assert!(!dir.join("kiosk.stop").exists());
         let f = fake(vec![Err(std::io::ErrorKind::NotFound.into())]);
         assert!(kiosk(Os::Windows, &dir, &f).act("run", None).unwrap_err().to_string().contains("cannot start the client"));
         let f = fake(vec![]);

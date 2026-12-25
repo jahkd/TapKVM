@@ -8,7 +8,8 @@
 #                                          #   commit "Release <part> X.Y.Z", tag <part>-vX.Y.Z (local);
 #                                          #   --no-tag: tag later (after `build --snapshot`
 #                                          #   and scripts/test-distros.sh, D142)
-#   scripts/release.sh tag server|client   # tag HEAD, a "Release <part> X.Y.Z" commit
+#   scripts/release.sh tag server|client   # tag the commit "Release <part> X.Y.Z": HEAD, or the
+#                                          #   one below it if HEAD is the other part's
 #   scripts/release.sh build server|client [--snapshot] [--skip-build] [TARGET…]
 #                                          # the part into dist/release/<part>-<version>/
 #                                          #   (TARGET: only these CPU types; server only)
@@ -48,7 +49,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"; cd "$ROOT"
 RELEASE_FORMAT=1
 die() { printf '\033[31merror:\033[0m %s\n' "$*" >&2; exit 1; }
 say() { printf '\033[1;36m==> %s\033[0m\n' "$*"; }
-usage() { sed -n '2,45p' "$0"; exit "${1:-0}"; }
+usage() { sed -n '2,46p' "$0"; exit "${1:-0}"; }
 SEMVER='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'
 LINUX_TARGETS=(armv7-unknown-linux-musleabihf aarch64-unknown-linux-musl riscv64gc-unknown-linux-musl x86_64-unknown-linux-musl)
 
@@ -188,11 +189,15 @@ cmd_tag() {
     return
   fi
   part "${1:-}"
-  local v; v=$(version)
+  local v at=HEAD other=server; v=$(version); [ "$PART" = client ] || other=client
   [ -z "$(git status --porcelain)" ] || die "commit or stash your changes first"
-  [ "$(git log -1 --format=%s)" = "Release $PART $v" ] || die "HEAD is not the \"Release $PART $v\" commit"
+  # For a joint release both parts are bumped before the checks: go below the other one's
+  # release commit. Any other commit there would be missing from the release.
+  case "$(git log -1 --format=%s)" in "Release $other "*) at=HEAD^ ;; esac
+  [ "$(git log -1 --format=%s "$at")" = "Release $PART $v" ] \
+    || die "HEAD is not the \"Release $PART $v\" commit. If work came after that commit: docs/RELEASING.md, \"Publication\""
   no_tag "$PART-v$v"
-  git tag -a "$PART-v$v" -m "$(title) $v"
+  git tag -a "$PART-v$v" -m "$(title) $v" "$at"
   echo "tagged $PART-v$v (nothing pushed). Next: push the tag; GitHub builds the draft release (docs/RELEASING.md, D160)"
 }
 
@@ -439,22 +444,52 @@ joint_commit() {
   else die "server-v$1 and client-v$1 are on two branches: a joint release needs one line of commits"; fi
 }
 
-# The joint release from the releases of both parts, which can be drafts (D199). Nothing is
-# built: the files are those that GitHub built and that were tested.
-cmd_joint() {
-  local v at t p f name R remote OUT W
-  [[ "${1:-}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "give the version of both parts: scripts/release.sh joint 1.4.0"
-  v=$(joint_version)
-  [ "$v" = "$1" ] || die "both parts are $v here, not $1"
-  OUT="dist/release/$v"; [ ! -e "$OUT" ] || die "$OUT exists already; remove it to make it again"
-  at=$(joint_commit "$v")
-  [ "$(git rev-parse -q --verify "refs/tags/v$v^{commit}")" = "$at" ] || die "there is no tag v$v on $at: scripts/release.sh tag joint, then push it"
-  R=$(repo); remote=$(git remote | head -1)
-  for t in "server-v$v" "client-v$v" "v$v"; do
+# The joint tag of version $1 is on $2, the commit of joint_commit, and GitHub has the same three tags.
+joint_tags() {
+  local t remote at; remote=$(git remote | head -1)
+  at=$(git rev-parse -q --verify "refs/tags/v$1^{commit}") || die "there is no tag v$1 on $2: scripts/release.sh tag joint, then push it"
+  [ "$at" = "$2" ] || die "the tag v$1 is on another commit than the newer part ($2). If a part was made again: docs/RELEASING.md, \"The joint release\""
+  for t in "server-v$1" "client-v$1" "v$1"; do
     # The commit of an annotated tag is on the second line, "<tag>^{}".
     [ "$(git ls-remote "$remote" "refs/tags/$t" "refs/tags/$t^{}" | tail -1 | cut -f1)" = "$(git rev-parse "$t^{commit}")" ] \
       || die "the tag $t at $remote is missing or on another commit (git push $remote $t)"
   done
+}
+# The joint release $1 at GitHub still has the files of the two parts there. A part that was
+# made again after it has other files under the same version. The manifests and the lists are
+# enough for this: `verify` checked the files against them.
+joint_is_current() {
+  local v=$1 R=$2 W p t d at
+  at=$(joint_commit "$v")
+  joint_tags "$v" "$at"
+  W=$(mktemp -d); JOINT_TMP=$W; trap 'rm -rf "${JOINT_TMP:?}"' EXIT
+  for t in "v$v" "server-v$v" "client-v$v"; do
+    gh release download "$t" -R "$R" -D "$W/$t" -p RELEASE.json -p 'SHA256SUMS*' || die "cannot read the lists of $t at $R"
+  done
+  for p in server client; do
+    [ "$(jq -r --arg p "$p" '.parts[$p].commit' "$W/v$v/RELEASE.json")" = "$(jq -r .commit "$W/$p-v$v/RELEASE.json")" ] \
+      || die "the draft v$v has $p-v$v of another commit: make it again (docs/RELEASING.md)"
+    # The parts list neither their own lists nor, in the first list, the files of the second one.
+    (cd "$W/$p-v$v"; cat SHA256SUMS; [ ! -e SHA256SUMS-desktop ] || { cat SHA256SUMS-desktop; sha256 SHA256SUMS-desktop*; }) >> "$W/parts"
+  done
+  # The joint release has its own notes and manifest, and one PLATFORMS.md of the two.
+  for d in "$W/parts" "$W/v$v/SHA256SUMS"; do
+    awk '{ h = $1; sub(/^[^ ]+ [ *]/, ""); if ($0 !~ /^(RELEASE\.json|RELEASE-NOTES\.md|PLATFORMS\.md)$/) print h "  " $0 }' "$d" | sort -u > "$d.files"
+  done
+  d=$(comm -3 "$W/parts.files" "$W/v$v/SHA256SUMS.files" | sed 's/^[^ ]*  //' | sort -u | tr '\n' ' ')
+  [ -z "$d" ] || die "the draft v$v does not have the files of both parts: make it again (docs/RELEASING.md). Different: $d"
+}
+
+# The joint release from the releases of both parts, which can be drafts (D199). Nothing is
+# built: the files are those that GitHub built and that were tested.
+cmd_joint() {
+  local v at t p f name R OUT W
+  [[ "${1:-}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "give the version of both parts: scripts/release.sh joint 1.4.0"
+  v=$(joint_version)
+  [ "$v" = "$1" ] || die "both parts are $v here, not $1"
+  OUT="dist/release/$v"; [ ! -e "$OUT" ] || die "$OUT exists already; remove it to make it again"
+  at=$(joint_commit "$v"); R=$(repo)
+  joint_tags "$v" "$at"
   if is_draft "v$v" "$R" >/dev/null 2>&1; then die "the release v$v is at GitHub already"; fi
   # Never make a key here: devices would not trust it.
   [ -f "$(release_key)" ] || die "no release signing key at $(release_key)"
@@ -518,6 +553,7 @@ cmd_publish() {
       [ "$(is_draft "$p-v$v" "$R")" = false ] || die "publish $p-v$v first: $tag has its files"
     done
     newer "$v" "${want#v}" || die "$want is public already, and $v is older"
+    joint_is_current "$v" "$R"
     want=$tag
     gh release edit "$tag" -R "$R" --draft=false --latest --verify-tag
   else

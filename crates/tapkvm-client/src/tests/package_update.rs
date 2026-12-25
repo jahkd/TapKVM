@@ -91,21 +91,24 @@ impl System for Fake {
         let p = self.installed.borrow().clone();
         let deb = p.manager == "apt";
         match program {
-            "dpkg-query" | "rpm" if !args.contains(&"-qp") => {
+            "dpkg-query" | "rpm" if !args.contains(&"-qp") && args[0] != "-U" => {
                 if deb != (program == "dpkg-query") {
                     return said(false, String::new(), "no such package");
                 }
                 let v = p.version.replace("-rc", "~rc");
+                if *self.status.borrow() == "two entries" {
+                    return said(true, format!("{v} 1 {0}\n1.5.0 1 {0}\n", p.arch), "");
+                }
                 said(true, if deb { format!("{} {v} {}\n", self.status.borrow(), p.arch) } else { format!("{v} 1 {}\n", p.arch) }, "")
             }
-            "dpkg-deb" | "rpm" => said(true, self.inside.clone(), ""),
+            "dpkg-deb" | "rpm" if args[0] != "-U" => said(true, self.inside.clone(), ""),
             "dpkg" if args == ["--configure", "-a"] => {
                 if *self.status.borrow() == "half-configured" {
                     *self.status.borrow_mut() = "installed";
                 }
                 said(true, String::new(), "")
             }
-            "apt-get" | "dnf" | "dpkg" => {
+            "apt-get" | "dnf" | "dpkg" | "rpm" => {
                 if self.busy.get() > 0 {
                     self.busy.set(self.busy.get() - 1);
                     return said(false, String::new(), "E: Could not get lock /var/lib/dpkg/lock-frontend. It is held by process 7 (apt)");
@@ -333,6 +336,29 @@ fn an_interrupted_install_is_finished_and_nothing_new_is_started() {
     assert!(f.update(&k).is_err());
     assert!(f.installs().is_empty());
     assert!(left_in(&f).is_empty());
+}
+
+/// rpm writes the entry of the new package before it erases the old one.
+#[test]
+fn an_rpm_that_a_power_cut_left_with_two_entries_is_repaired() {
+    let k = key();
+    let file = "tapkvm-client-1.5.0-1.x86_64.rpm";
+    for (status, installs) in [("two entries", 1), ("installed", 0)] {
+        let mut f = Fake::new("dnf", "1.4.0", "1.5.0", &k);
+        f.files = None;
+        f.busy.set(installs);
+        *f.status.borrow_mut() = status;
+        private(&f.folder).unwrap();
+        write_new(&f.folder.join(file), b"a package").unwrap();
+        std::fs::write(f.folder.join(MARKER), file).unwrap();
+        assert_eq!(f.update(&k).unwrap(), None, "{status}: only the repair");
+        let ran: Vec<String> = f.ran.borrow().iter().filter(|c| c.starts_with("rpm -U")).cloned().collect();
+        let command = format!("rpm -U --replacepkgs {}", f.folder.join(file).display());
+        // The first try finds the lock of rpm taken.
+        assert_eq!(ran, vec![command; 2 * installs as usize], "{status}");
+        assert_eq!(installed(&f, "tapkvm-client").unwrap().version, if installs > 0 { "1.5.0" } else { "1.4.0" });
+        assert!(left_in(&f).is_empty());
+    }
 }
 
 /// A folder that is a link, or that others can open, is refused.

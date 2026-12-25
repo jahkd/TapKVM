@@ -205,7 +205,7 @@ The box itself can also record to Matroska on a USB drive or network share (docs
 - **At start:** it asks GitHub (when *Ask GitHub for a newer version* is on).
 - **After the first connection:** it asks one time. The setting is Preferences → Updates: *After connecting, ask the box for a newer version of this app* (on by default).
 - **Every 24 hours** while the client runs: it asks GitHub, and the box when it is connected.
-- **Help → Check for a newer version** asks immediately. If GitHub has a newer version, the client downloads it, installs it and starts again. Before it starts again, it closes the stream and gives back keyboard and mouse control, as Quit does.
+- **Help → Check for a newer version** asks immediately. If GitHub has a newer version, the client downloads it, installs it and starts again. Before it starts again, it closes the stream. If you control the source or record at that moment, it does not start again: the notice shows *Restart now*.
 
 The client always asks GitHub first. It asks the box only when GitHub has nothing newer, does not answer or is turned off. So a box cannot hide a release.
 
@@ -227,7 +227,7 @@ The client always asks GitHub first. It asks the box only when GitHub has nothin
 - **A normal window that shows a box:** after 10 minutes without keyboard, mouse or touch in the window.
 - **Never** while you control the source or record. Also not while a dialog, a message or an admin page is open, or while there is text that you typed.
 - The new version opens the same box in the same window: size, place, maximized or full screen. Wayland does not give the place of a window.
-- *Restart now* starts it immediately.
+- *Restart now* starts it immediately. Before this, the client closes the stream and gives back keyboard and mouse control, as Quit does.
 
 **If the new version does not start:** the client starts the new program one time before it uses it. If that fails, the old version stays. The old program stays beside the new one until the new one ran for one minute. The client does not install a version by itself again if that version did not stay. Help → Install update tries it again.
 
@@ -303,6 +303,7 @@ tapkvm-client-kiosk disable
   The client writes the file to a temporary file, flushes it to the disk, then renames it. If the file cannot be read at start (damaged, or edited by hand with an error), the client moves it to `client.toml.bad-<time>` and shows a message. It then starts with no saved servers, also when you start it with a server name. While this message shows, the client does not start again by itself after an update. The client never writes over a settings file that it cannot read.
 - **Full screen at login on Linux:** `~/.config/tapkvm/kiosk.env` and the user service `~/.config/systemd/user/tapkvm-client.service`.
 - **The last update:** `update.tried`, beside `client.toml`, has the version that an update started. The client deletes it when that version ran for one minute.
+- **The window before a restart:** `restart.json`, beside `client.toml`, has the address of the box and the look of the window. The client writes it only when a service or `kiosk run` starts the new version. The next start reads it and deletes it.
 - **macOS LaunchAgent:** `~/Library/LaunchAgents/org.tapkvm.viewer-kiosk.plist`. This is the name of 1.0.14, kept so the client finds a Mac that was set up then.
 - **Windows start entry:** `TapKVMKiosk` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`.
 

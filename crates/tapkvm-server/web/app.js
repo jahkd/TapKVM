@@ -261,6 +261,7 @@ function showLogin() {
   clearInterval(state.timer);
   clearTimeout(bellTimer);
   clearTimeout(jbPoll); clearTimeout(lbPoll); clearTimeout(suPoll); // System follow-ups (P-B10)
+  suShown = null; // the next user gets the stored schedule in the form
   // Other follow-up polls: one firing after sign-out got a 401 and showed
   // the sign-in again, closing dialogs and moving focus while someone typed.
   clearTimeout(bkPoll); clearTimeout(toolsTimer); toolsTimer = null;
@@ -1447,22 +1448,48 @@ let jbPoll = null;
 let lbPoll = null;
 // And for the monthly system updates (D197), loadSysUpdates.
 let suPoll = null;
-async function loadJobs() {
+// The rows as they were written, and the time to the next look (null: none).
+let jbShown = [], jbNext = null;
+/** `poll`: a follow-up. It writes only the rows that changed, so an open list,
+ *  the History and the focus stay, and it is no activity of the user. */
+async function loadJobs(poll = false) {
   clearTimeout(jbPoll);
-  const r = await api("/api/jobs");
+  const again = () => {
+    clearTimeout(jbPoll);
+    if (jbNext && state.tab === "system") jbPoll = setTimeout(guard(() => loadJobs(true)), jbNext);
+  };
+  let r;
+  try { r = poll ? await api("/api/jobs", BACKGROUND) : await api("/api/jobs"); } catch (e) {
+    if (!passes(e)) throw e;
+    again(); // the job still runs
+    if (poll) return;
+    throw e;
+  }
   const c = $("#jb-clock");
   c.classList.toggle("hidden", r.clock_trusted);
   chip(c, "clock not trusted: scheduled runs wait", "warn");
   const t = $("#jb-table");
-  t.innerHTML = `<tr><th>Job</th><th>Schedule</th><th>Last run</th><th>Next</th><th></th></tr>` + r.jobs.map((j) => jobRow(j, Date.now() / 1000, fmtTime)).join("");
+  const now = Date.now() / 1000;
+  const html = r.jobs.map((j) => jobRow(j, now, fmtTime)), rows = [...t.rows].slice(1);
+  let fresh = [t], waiting = false;
+  if (poll && rows.length === html.length && jbShown.length === html.length) {
+    const p = jobRowsToWrite(jbShown, html, (i) => !!rows[i].querySelector("details[open], select:focus"));
+    for (const i of p.write) { rows[i].outerHTML = jobRow(r.jobs[i], now, fmtTime); jbShown[i] = html[i]; }
+    fresh = p.write.map((i) => t.rows[i + 1]);
+    waiting = p.wait.length > 0;
+  } else {
+    t.innerHTML = `<tr><th>Job</th><th>Schedule</th><th>Last run</th><th>Next</th><th></th></tr>` + r.jobs.map((j) => jobRow(j, now, fmtTime)).join("");
+    jbShown = html;
+  }
   // A refused or failed change puts the saved schedule back (P-B2).
-  $$("[data-jbe]", t).forEach((sel) => sel.addEventListener("change", guard(async () => {
+  fresh.flatMap((x) => $$("[data-jbe]", x)).forEach((sel) => sel.addEventListener("change", guard(async () => {
     try {
       await post(`/api/jobs/${encodeURIComponent(sel.dataset.jbe)}`, { every: sel.value });
+      if (sel.dataset.jbe === SU_JOB) $("#su-every").value = sel.value;
       toast("Schedule saved");
     } finally { await loadJobs(); if (sel.dataset.jbe === SU_JOB) await showSysUpdates(); }
   })));
-  $$("[data-jbrun]", t).forEach((b) => b.addEventListener("click", guard(async () => {
+  fresh.flatMap((x) => $$("[data-jbrun]", x)).forEach((b) => b.addEventListener("click", guard(async () => {
     // A restart job asks first, like System → Maintenance → Reboot (P-B3).
     const j = r.jobs.find((x) => x.id === b.dataset.jbrun) || {};
     if (j.reboot && !await confirmDialog("Restart the device now? Everyone watching or controlling it loses the connection until it is back, usually within two minutes.",
@@ -1474,11 +1501,11 @@ async function loadJobs() {
     toast("Started. The bell shows when it ends.");
     await loadJobs();
     if (j.id === SU_JOB) await showSysUpdates();
-    if (r?.task) followTask(r.task, null, "").then(loadJobs).catch(() => {});
+    if (r?.task) followTask(r.task, null, "").then(() => loadJobs(true)).catch(() => {});
   })));
   applyPerms(state.perms, state.devBuild);
-  clearTimeout(jbPoll);
-  if (r.jobs.some((j) => j.running) && state.tab === "system") jbPoll = setTimeout(guard(loadJobs), 2500);
+  jbNext = jobsPoll(r.jobs, waiting);
+  again();
 }
 on("#jb-refresh", "click", guard(async () => { await loadJobs(); await showSysUpdates(); }));
 
@@ -1486,10 +1513,25 @@ on("#jb-refresh", "click", guard(async () => { await loadJobs(); await showSysUp
 const SU_JOB = "system_updates";
 const askSysUpdates = () => confirmDialog("Install all updates of the operating system now? This can take an hour or more on a small board. Do not disconnect the power while it runs.",
   { title: "Install system updates", action: "Install" });
+// The last answer, the run of the log that is shown, and whether the form has entries that are not saved.
+let suShown = null, suLogRun = null, suEdited = false;
 /** `poll`: a follow-up, which leaves the form as it is. */
 async function loadSysUpdates(poll = false) {
   clearTimeout(suPoll);
-  const d = poll ? await api("/api/jobs/system_updates", BACKGROUND) : await api("/api/jobs/system_updates");
+  const again = () => {
+    clearTimeout(suPoll);
+    if (suShown && suMoves(suShown) && state.tab === "system") suPoll = setTimeout(guard(() => loadSysUpdates(true)), 5000);
+  };
+  let d;
+  try { d = poll ? await api("/api/jobs/system_updates", BACKGROUND) : await api("/api/jobs/system_updates"); } catch (e) {
+    if (!passes(e)) throw e;
+    chip($("#su-chip"), "no answer", "warn");
+    again(); // the last known state still counts
+    if (poll) return;
+    throw e;
+  }
+  const first = !suShown;
+  suShown = d;
   const h = d.helper || {}, w = suWaiting(d, fmtTime);
   chip($("#su-chip"), ...suChip(d));
   kv($("#su-kv"), suRows(d, fmtTime));
@@ -1498,12 +1540,12 @@ async function loadSysUpdates(poll = false) {
   showIf("#su-restart", !!w?.now);
   showIf("#su-later", !!w?.later);
   showIf("#su-form", !h.unsupported);
-  $("#su-run").disabled = !!h.running;
+  $("#su-run").disabled = !!(h.running || h.error);
+  $("#su-changes").dataset.empty = suNoChanges(d);
   $("#su-changes").innerHTML = suChanges(h.run?.changes);
-  if (!poll) fillSysUpdates(d);
-  // Again while something moves: a run, the countdown, the restart.
-  clearTimeout(suPoll);
-  if ((h.running || d.restart?.countdown != null || d.restart?.pending?.requested) && state.tab === "system") suPoll = setTimeout(guard(() => loadSysUpdates(true)), 5000);
+  if (first || !poll && !suEdited) fillSysUpdates(d);
+  again();
+  if ($("#su-log-box").open && !h.error && suRunKey(d) !== suLogRun) await loadSysUpdatesLog(null, true);
 }
 const showSysUpdates = () => loadSysUpdates();
 function fillSysUpdates(d) {
@@ -1515,8 +1557,10 @@ function fillSysUpdates(d) {
   $("#su-from").value = d.from;
   $("#su-to").value = d.to;
   $("#su-mode").value = d.restart.mode;
+  suEdited = false;
   showDayField();
 }
+on("#su-form", "input", () => { suEdited = true; });
 /** A weekday, or a date: only the field that counts. */
 function showDayField() {
   const date = $("#su-nth").value === "date";
@@ -1529,6 +1573,7 @@ bindForm("#su-form", async () => {
     every: $("#su-every").value, from: $("#su-from").value, to: $("#su-to").value, restart: $("#su-mode").value,
     day: suDayKey({ nth: $("#su-nth").value, weekday: $("#su-weekday").value, date: $("#su-date").value }),
   });
+  suEdited = false;
   toast("Schedule saved");
   await Promise.all([loadJobs(), loadSysUpdates()]);
 });
@@ -1537,7 +1582,7 @@ on("#su-run", "click", guard(async () => {
   const r = await post("/api/jobs/system_updates/run");
   toast("Started. The bell shows when it ends.");
   await Promise.all([loadJobs(), loadSysUpdates(true)]);
-  followTask(r.task, null, "").then(() => Promise.all([loadJobs(), loadSysUpdates(true)])).catch(() => {});
+  followTask(r.task, null, "").then(() => Promise.all([loadJobs(true), loadSysUpdates(true)])).catch(() => {});
 }));
 on("#su-restart", "click", guard(async () => {
   if (!await confirmDialog("Restart the device now? Everyone watching or controlling it loses the connection until it is back, usually within two minutes.",
@@ -1555,9 +1600,22 @@ async function postponeRestart(until) {
 on("#su-later", "click", guard(() => postponeRestart("window")));
 on("#rn-hour", "click", guard(() => postponeRestart("hour")));
 on("#rn-window", "click", guard(() => postponeRestart("window")));
-/** The log of a run (`id`), or of the last one: read when it is opened. */
-async function loadSysUpdatesLog(id) {
-  const r = await api(`/api/jobs/system_updates/log${id ? `?id=${encodeURIComponent(id)}` : ""}`);
+/** The log of a run (`id`), or of the last one: read when it is opened, and again
+ *  when a run starts or ends while it is open (`poll`). */
+async function loadSysUpdatesLog(id, poll = false) {
+  if (!id) suLogRun = suRunKey(suShown);
+  if (!id && suShown && !suShown.helper?.error && !suShown.helper?.run) {
+    $("#su-log-run").textContent = "";
+    $("#su-log").textContent = "No log yet.";
+    return;
+  }
+  const path = `/api/jobs/system_updates/log${id ? `?id=${encodeURIComponent(id)}` : ""}`;
+  let r;
+  try { r = await api(path, poll ? BACKGROUND : {}); } catch (e) {
+    if (!poll || !passes(e)) throw e;
+    suLogRun = null; // with the next look
+    return;
+  }
   $("#su-log-run").innerHTML = r.runs.map((t) => `<option value="${esc(t)}" ${t === r.id ? "selected" : ""}>${esc(fmtTime(t))}</option>`).join("");
   $("#su-log").textContent = r.lines.length ? `${r.truncated ? "(only the last lines)\n" : ""}${r.lines.join("\n")}` : "No log yet.";
 }
@@ -2112,6 +2170,8 @@ function ghShow(g, busy) {
   inp.placeholder = g.built_in ? `${g.built_in} (built in)` : "owner/name";
   if (document.activeElement !== inp) inp.value = g.setting ?? "";
   $("#upd-gh-auto").checked = !!g.auto;
+  // Locked until now: a card that could not load must not store its empty fields.
+  $$("#upd-gh-repo, #upd-gh-auto, #upd-gh-save").forEach((e) => { e.disabled = false; });
   const l = g.last;
   kv($("#upd-gh-kv"), !g.repo ? [["GitHub", g.setting === "off" ? "off" : "off: no repository set"]] : [
     ["Repository", g.setting ? g.repo : `${g.repo} (built in)`],

@@ -88,6 +88,7 @@ impl Runner {
             _ => vec![],
         };
         let _ = std::fs::remove_file(before_file());
+        empty_tmp();
         let none = self.r.changes.is_empty();
         let (status, message) = match end {
             Ok(()) if self.lists_failed && none => (RunStatus::Failed, "the package lists could not be read. Check the network".into()),
@@ -139,18 +140,33 @@ impl Runner {
         ];
         let with = |a: &[&'static str]| -> Vec<&str> { opts.iter().copied().chain(a.iter().copied()).collect() };
 
-        self.command(Step::Repair, "dpkg", &["--force-confdef", "--force-confold", "--configure", "-a"]).await?;
-        self.apt_plan(&with(&["-s", "-f", "install"])).await?;
-        self.command(Step::Repair, "apt-get", &with(&["-y", "-f", "install"])).await?;
-
-        let out = self.command(Step::Lists, "apt-get", &with(&["update"])).await?;
-        if out.lines().any(|l| l.starts_with("W: Failed to fetch") || l.contains("index files failed to download")) {
+        // It fails when a package was unpacked before a dependency of its new
+        // version. Then `apt-get -f install` brings the dependency.
+        let configure = ["--force-confdef", "--force-confold", "--configure", "-a"];
+        let configured = failure(self.command(Step::Repair, "dpkg", &configure).await)?;
+        // Before the rest of the repair: old lists can name files that the
+        // mirror no longer has, or another release. One bad source does not
+        // stop the repair, only the updates after it.
+        let lists = failure(self.command(Step::Lists, "apt-get", &with(&["update"])).await)?;
+        if let Ok(out) = &lists
+            && out.lines().any(|l| l.starts_with("W: Failed to fetch") || l.contains("index files failed to download"))
+        {
             self.lists_failed = true;
             self.note("Some package lists could not be read. Their updates come with a later run.");
         }
-        // The new lists can name another release than the old ones did.
         if let Some(r) = other_release("apt") {
-            return Err(End::Refused(r.text));
+            // While one source fails, apt keeps the lists of sources that are gone.
+            let failed = lists.as_ref().err().map(|e| format!(". A source also failed, and apt then keeps old lists: {e}"));
+            return Err(End::Refused(r.text + &failed.unwrap_or_default()));
+        }
+        self.apt_plan(&with(&["-s", "-f", "install"])).await?;
+        self.command(Step::Repair, "apt-get", &with(&["-y", "-f", "install"])).await?;
+        if configured.is_err() {
+            self.command(Step::Repair, "dpkg", &configure).await?;
+        }
+        if let Err(e) = lists {
+            self.step(Step::Lists);
+            return Err(End::Failed(e));
         }
         self.apt_plan(&with(&["-s", "full-upgrade"])).await?;
         if let Some(size) = apt_sizes(&self.look("apt-get", &with(&["--assume-no", "full-upgrade"])).await) {
@@ -186,18 +202,32 @@ impl Runner {
 
     async fn dnf(&mut self) -> Step_<()> {
         let leave = format!("--exclude={OWN}");
-        // An interrupted transaction leaves the old and the new version of a package.
-        let twice = self.look("dnf", &["-q", "repoquery", "--duplicates", "--qf", "%{name}\\n"]).await;
-        if !names(&twice).is_empty() {
-            self.command(Step::Repair, "dnf", &["-y", "remove", "--duplicates", &leave]).await?;
-        }
         self.command(Step::Lists, "dnf", &["-y", "--refresh", "makecache"]).await?;
         self.command(Step::Install, "dnf", &["-y", "upgrade", &leave]).await?;
+        self.dnf_duplicates(&leave).await?;
         let gone = names(&self.look("dnf", &["-q", "repoquery", "--unneeded", "--qf", "%{name}\\n"]).await);
         if !gone.is_empty() && self.may_remove(&gone) {
             self.tidy(Step::Autoremove, "dnf", &["-y", "autoremove"]).await?;
         }
         self.tidy(Step::Clean, "dnf", &["-y", "clean", "packages"]).await
+    }
+
+    /// An interrupted transaction leaves the old and the new version of a
+    /// package. The upgrade comes first: it completes the transaction. Before
+    /// it, dnf 4 fails when the mirror has a still newer version, and dnf 5
+    /// removes the programs that need the old version.
+    async fn dnf_duplicates(&mut self, leave: &str) -> Step_<()> {
+        let twice = names(&self.look("dnf", &["-q", "repoquery", "--duplicates", "--qf", "%{name}\\n"]).await);
+        if twice.is_empty() {
+            return Ok(());
+        }
+        let remove = ["remove", "--duplicates", "--noautoremove", leave];
+        let with = |first: &'static str| -> Vec<&str> { std::iter::once(first).chain(remove).collect() };
+        if self.look("dnf", &with("--assumeno")).await.contains("Removing dependent packages") {
+            self.note(&format!("Two versions stay of: {}. Other packages still need the old one.", twice.join(", ")));
+            return Ok(());
+        }
+        self.command(Step::Repair, "dnf", &with("-y")).await.map(drop)
     }
 
     // -------------------------------------------------------------- pacman
@@ -287,13 +317,13 @@ impl Runner {
     /// The packages before the updates. The file of a run that was cut off is
     /// still there: then its changes belong to this run, which completes it.
     async fn before(&self) -> Option<Versions> {
-        if let Ok(t) = std::fs::read_to_string(before_file()) {
-            return Some(versions(&t));
+        let kept = versions(&std::fs::read_to_string(before_file()).unwrap_or_default());
+        if !kept.is_empty() {
+            return Some(kept);
         }
         let v = self.installed().await?;
         let text: String = v.iter().flat_map(|(n, all)| all.iter().map(move |v| format!("{n}\t{v}\n"))).collect();
-        let tmp = before_file().with_extension("tmp");
-        let _ = std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, before_file()));
+        let _ = write_record(&before_file(), text.as_bytes());
         Some(v)
     }
 
@@ -347,6 +377,16 @@ impl Runner {
         if let Ok(mut f) = std::fs::OpenOptions::new().append(true).open(log_file(self.r.id)) {
             let _ = writeln!(f, "{line}");
         }
+    }
+}
+
+/// The reason of a failed command as a value, so the steps can go on.
+/// Everything else that ends a run still does.
+fn failure(r: Step_<String>) -> Step_<Result<String, String>> {
+    match r {
+        Ok(out) => Ok(Ok(out)),
+        Err(End::Failed(e)) => Ok(Err(e)),
+        Err(e) => Err(e),
     }
 }
 
@@ -410,7 +450,7 @@ fn lock_error(out: &str) -> bool {
 /// The line that says what went wrong, for the history.
 pub fn last_error(out: &str) -> String {
     let lines: Vec<&str> = out.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
-    let error = |l: &&&str| ["E: ", "error: ", "Error: "].iter().any(|p| l.starts_with(p));
+    let error = |l: &&&str| ["E: ", "error: ", "Error: ", "dpkg: error "].iter().any(|p| l.starts_with(p));
     let l = lines.iter().rev().find(error).or(lines.last()).copied().unwrap_or("it gave no reason");
     safe_line(&l.chars().take(300).collect::<String>())
 }

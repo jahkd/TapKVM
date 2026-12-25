@@ -49,7 +49,7 @@ impl Day {
     }
 
     /// The day in this month, as days since 1970-01-01.
-    fn in_month(self, year: i64, month: i64) -> i64 {
+    pub(crate) fn in_month(self, year: i64, month: i64) -> i64 {
         let first = days_from_civil(year, month, 1);
         let next = if month == 12 { days_from_civil(year + 1, 1, 1) } else { days_from_civil(year, month + 1, 1) };
         match self {
@@ -136,7 +136,7 @@ fn weekday_of(days: i64) -> i64 {
 }
 
 /// Days since 1970-01-01 of a date in the Gregorian calendar.
-fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+pub(crate) fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
     let y = if month <= 2 { year - 1 } else { year };
     let era = y.div_euclid(400);
     let yoe = y.rem_euclid(400);
@@ -145,7 +145,7 @@ fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
 }
 
 /// The year and month of a day since 1970-01-01.
-fn month_of(days: i64) -> (i64, i64) {
+pub(crate) fn month_of(days: i64) -> (i64, i64) {
     let z = days + 719_468;
     let doe = z.rem_euclid(146_097);
     let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;

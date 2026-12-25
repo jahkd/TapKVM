@@ -362,7 +362,7 @@ pub(crate) fn swap(current: &Path, new: &Path, old: &Path) -> anyhow::Result<()>
 
 /// Take the program of the last update away. On Windows it can still run (`kiosk run` keeps
 /// the screen of a whole day running, D198), and a running program cannot be deleted, only
-/// renamed: it goes aside.
+/// renamed: it goes aside, and is not the way back any more ([`has_old`]).
 fn clear_old(old: &Path, remove: impl Fn(&Path) -> std::io::Result<()>) -> anyhow::Result<()> {
     match remove(old) {
         Ok(()) => Ok(()),
@@ -525,7 +525,7 @@ pub fn package_manager_of(exe: &Path, root: &Path) -> Option<&'static str> {
         return None;
     }
     let name = exe.rsplit('/').next().unwrap_or("");
-    for pkg in ["tapkvm-viewer", "tapkvm-client"] {
+    for pkg in ["tapkvm-viewer", "tapkvm-client", "tapkvm-client-compat"] {
         let list = root.join(format!("var/lib/dpkg/info/{pkg}.list"));
         if std::fs::read_to_string(&list).is_ok_and(|l| l.lines().any(|f| f.ends_with(&format!("/{name}")))) {
             return Some("apt");
@@ -568,12 +568,16 @@ pub fn program_path() -> std::io::Result<PathBuf> {
 
 /// Delete what updates of the program at `exe` left (best effort).
 fn cleanup_old_at(exe: &Path) {
+    cleanup_old_with(exe, remove_any);
+}
+
+fn cleanup_old_with(exe: &Path, remove: impl Fn(&Path) -> std::io::Result<()>) {
     let (_, old) = places(exe);
-    let _ = remove_any(&old);
-    // Aside, because they still ran at an update ([`clear_old`]).
+    // Aside, because they still ran ([`clear_old`]).
     for n in 1..100 {
-        let _ = std::fs::remove_file(sibling(&old, &format!("-{n}")));
+        let _ = remove(&sibling(&old, &format!("-{n}")));
     }
+    let _ = clear_old(&old, remove);
 }
 
 /// What installing an update did (D144: the window shows it).
@@ -699,6 +703,29 @@ mod tests {
         std::fs::create_dir_all(d.join("var/lib/rpm")).unwrap();
         assert_eq!(package_manager_of(Path::new("/usr/bin/tapkvm-client"), &d), Some("dnf"));
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// D153, D198: the packages have the names of `scripts/package.sh`, and dpkg names its list
+    /// after the package. The program in the package for older systems is `tapkvm-client` too.
+    #[test]
+    fn both_client_packages_are_known_by_the_list_of_dpkg() {
+        let list = include_str!("tests/tapkvm-client.list");
+        for pkg in ["tapkvm-client", "tapkvm-client-compat"] {
+            let d = crate::fake_server::tmp(&format!("pm-{pkg}"));
+            std::fs::create_dir_all(d.join("var/lib/dpkg/info")).unwrap();
+            std::fs::create_dir_all(d.join("var/lib/rpm")).unwrap();
+            std::fs::write(d.join(format!("var/lib/dpkg/info/{pkg}.list")), list).unwrap();
+            for program in ["/usr/bin/tapkvm-client", "/usr/bin/tapkvm-viewer"] {
+                assert_eq!(package_manager_of(Path::new(program), &d), Some("apt"), "{program} of {pkg}");
+            }
+            #[cfg(feature = "gui")]
+            assert_eq!(
+                crate::auto_update::install_kind_of(Path::new("/usr/bin/tapkvm-client"), &d),
+                crate::auto_update::InstallKind::Package("apt"),
+                "{pkg} asks its update service"
+            );
+            let _ = std::fs::remove_dir_all(&d);
+        }
     }
 
     #[test]
@@ -1247,6 +1274,25 @@ mod server_tests {
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 3, "both are aside");
         cleanup_old_at(&exe);
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "deleted when they no longer run");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Windows, full screen at login: the old program is the one that keeps the screen running.
+    /// After a minute of the new version, it is not the way back any more.
+    #[test]
+    fn the_trial_ends_also_when_the_old_program_still_runs() {
+        let dir = fake::tmp("update-trial");
+        let exe = dir.join("tapkvm-client");
+        std::fs::write(&exe, "new").unwrap();
+        std::fs::write(sibling(&exe, ".old"), "still runs").unwrap();
+        for _ in 0..2 {
+            cleanup_old_with(&exe, |_| Err(std::io::ErrorKind::PermissionDenied.into()));
+            assert!(!has_old(&exe), "on trial for ever");
+            assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2, "aside, and only one time");
+        }
+        cleanup_old_at(&exe);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "deleted when it no longer runs");
+        assert_eq!(std::fs::read_to_string(&exe).unwrap(), "new");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -86,7 +86,7 @@ pub(crate) async fn hotspot_stop(State(app): St, h: HeaderMap, m: Method, Connec
 
 // ------------------------------------------------------------------- system
 
-/// The optional body of a reboot or restart: the accepted risk, if any.
+/// The optional body of a reboot or restart: the accepted risks, if any.
 #[derive(Deserialize, Default)]
 pub(crate) struct PowerBody {
     pub(crate) risk_ack: Option<String>,
@@ -108,7 +108,7 @@ pub(crate) async fn reboot(State(app): St, h: HeaderMap, m: Method, ConnectInfo(
 /// The restart to ask the helper for. It refuses the usual one during the
 /// system updates (D197), unless that risk was accepted.
 pub(crate) fn reboot_request(app: &App, actor: &str, ip: &str, ack: Option<&str>) -> Result<NetdRequest, ApiErr> {
-    if ack != Some(crate::risk::REBOOT_UPDATES) {
+    if !crate::risk::acked(ack, crate::risk::REBOOT_UPDATES) {
         return Ok(NetdRequest::Reboot);
     }
     crate::risk::check(app, crate::risk::REBOOT_UPDATES, None, ack, "", (actor, ip))?;

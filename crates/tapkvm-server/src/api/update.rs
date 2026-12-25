@@ -252,11 +252,12 @@ fn ack_of(b: &[u8]) -> UpdateAck {
 fn update_risks(app: &App, ack: Option<&str>, who: (&str, &str)) -> Result<(bool, bool), ApiErr> {
     use crate::risk::{UPDATE_DOWNGRADE, UPDATE_PACKAGED};
     for code in [UPDATE_DOWNGRADE, UPDATE_PACKAGED] {
-        if ack == Some(code) {
+        if crate::risk::acked(ack, code) {
             crate::risk::check(app, code, None, ack, "", who)?;
         }
     }
-    Ok((ack == Some(UPDATE_DOWNGRADE), crate::risk::accepted(app, UPDATE_PACKAGED, None) || ack == Some(UPDATE_PACKAGED)))
+    let acked = |code| crate::risk::acked(ack, code);
+    Ok((acked(UPDATE_DOWNGRADE), crate::risk::accepted(app, UPDATE_PACKAGED, None) || acked(UPDATE_PACKAGED)))
 }
 
 /// A helper refusal that names a risk is the question (409); the rest unchanged.

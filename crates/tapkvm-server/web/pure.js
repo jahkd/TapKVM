@@ -256,18 +256,23 @@ async function deleteGroup(group, { ask, request }) {
  * D142 accepted risks. The server answers an action that can do harm with
  * 409 {code: "risk_required", risk, reason}; the page shows the reason in its
  * own dialog with an "I understand the risk" box, and on Confirm sends the
- * same request once more with `risk_ack`. `send(extra)` makes the request
+ * same request once more with `risk_ack`. Another risk can come up then: it is
+ * asked too, and `risk_ack` has all accepted codes. `send(extra)` makes the request
  * with `extra` added; Cancel throws "cancelled" (the page's guard stays quiet).
  */
 async function riskRetry(send, { ask }) {
-  try {
-    return await send({});
-  } catch (e) {
-    if (!e || e.code !== "risk_required" || !e.risk) throw e;
-    const ok = await ask(e.reason || e.message,
-      { title: "Accept the risk?", action: "Go ahead", danger: true, check: true, checkLabel: "I understand the risk" });
-    if (!ok) { const c = new Error("cancelled"); c.cancelled = true; throw c; }
-    return send({ risk_ack: e.risk });
+  const accepted = [];
+  for (;;) {
+    try {
+      return await send(accepted.length ? { risk_ack: accepted.join(",") } : {});
+    } catch (e) {
+      // The same question again: the answer does not help.
+      if (!e || e.code !== "risk_required" || !e.risk || accepted.includes(e.risk)) throw e;
+      const ok = await ask(e.reason || e.message,
+        { title: "Accept the risk?", action: "Go ahead", danger: true, check: true, checkLabel: "I understand the risk" });
+      if (!ok) { const c = new Error("cancelled"); c.cancelled = true; throw c; }
+      accepted.push(e.risk);
+    }
   }
 }
 /** A JSON POST through [riskRetry]: the resent body keeps every field. */
@@ -874,6 +879,21 @@ function jobRow(j, now, time) {
       <td class="actions">${j.can_run ? `<button class="btn btn-sm" data-jbrun="${esc(j.id)}" data-perm="${esc(j.run_perm)}" ${j.running ? "disabled" : ""}>Run now</button>` : ""}</td></tr>`;
 }
 
+/** An error of a follow-up poll that can pass by itself: no answer, or a server that starts or is busy. */
+function passes(e) { return !e.status || e.status >= 500; }
+/** The rows of the Jobs table that a follow-up writes: the changed ones. A row
+ *  that a person uses now (`inUse(i)`) waits. `shown` and `html`: before and now. */
+function jobRowsToWrite(shown, html, inUse) {
+  const changed = html.map((_, i) => i).filter((i) => html[i] !== shown[i]);
+  return { write: changed.filter((i) => !inUse(i)), wait: changed.filter(inUse) };
+}
+/** Milliseconds until the Jobs table is looked at again, or null. The system updates can take hours. */
+function jobsPoll(jobs, waiting) {
+  const running = jobs.filter((j) => j.running);
+  if (!running.length && !waiting) return null;
+  return running.some((j) => j.id !== "system_updates") ? 2500 : 10000;
+}
+
 // System → Jobs → All other system updates (D197). `d` is the answer of
 // GET /api/jobs/system_updates, `time` the page's fmtTime.
 /** The day ("first-sunday" or "15") as the form's three fields, and back. */
@@ -906,11 +926,31 @@ function suRows(d, time) {
     ["Next", off || !d.next ? null : time(d.next)],
     ["Restart", SU_RESTART[d.restart?.mode]],
     ["Now", h.running ? h.still_running || SU_STEPS[r?.step] || "running" : null],
-    ["Last run", h.running ? null : r ? `${time(r.id)}: ${r.status}. ${r.message || ""}` : "never"],
+    ["Last run", suLastRun(d, time)],
     ["Notes", h.running ? null : (r?.notes || []).join(" ")],
     ["Did not start", d.refused ? `${time(d.refused.at)}: ${d.refused.text}` : null],
     ["After the restart", checked ? `${time(checked.at)}: ${checked.text}` : null],
   ];
+}
+/** Without an answer of the helper: what the server recorded, or nothing. */
+function suLastRun({ helper: h = {}, job }, time) {
+  if (h.running) return null;
+  if (h.error) return job.last ? `${time(job.last)}: ${job.result || ""}` : null;
+  return h.run ? `${time(h.run.id)}: ${h.run.status}. ${h.run.message || ""}` : "never";
+}
+/** Does something move, so that the card looks again: a run, the countdown, the restart, a helper that does not answer? */
+function suMoves(d) {
+  const h = d.helper || {}, r = d.restart || {};
+  return !!(h.running || h.error || r.countdown != null || r.pending?.requested);
+}
+/** The run that the log belongs to. It changes when a run starts and when it ends. */
+function suRunKey(d) { const h = d?.helper || {}; return h.run ? `${h.run.id} ${!!h.running}` : null; }
+/** Why the list of packages is empty. */
+function suNoChanges(d) {
+  const h = d.helper || {};
+  if (h.error) return "Not known: the system helper did not answer.";
+  if (!h.run) return "No run yet.";
+  return h.running ? "This run changed no packages so far." : "The last run changed no packages.";
 }
 /** The packages that the last run changed. */
 function suChanges(list) {

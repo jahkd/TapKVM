@@ -34,6 +34,8 @@ pub const UNIT: &str = "tapkvm-system-updates";
 pub const RECORDS: &str = "/var/lib/tapkvm-updates/records";
 const TMP: &str = "/var/lib/tapkvm-updates/tmp";
 const KEEP_LOGS: usize = 12;
+/// The unit is there this long after the file at the latest: `systemd-run` has 60 s.
+const STARTING_SECS: i64 = 90;
 /// At most this many lines of a log in one answer.
 const LOG_LINES: usize = 5000;
 const MB: u64 = 1024 * 1024;
@@ -151,13 +153,17 @@ fn read_state() -> Option<Run> {
     serde_json::from_slice(&std::fs::read(state_file()).ok()?).ok()
 }
 
-/// Written aside, synced and renamed: after a power cut there is a whole file.
 fn write_state(r: &Run) -> std::io::Result<()> {
-    let (file, tmp) = (state_file(), state_file().with_extension("tmp"));
+    write_record(&state_file(), &serde_json::to_vec(r)?)
+}
+
+/// Written aside, synced and renamed: after a power cut there is a whole file.
+fn write_record(file: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let tmp = file.with_extension("tmp");
     let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o640).open(&tmp)?;
-    f.write_all(&serde_json::to_vec(r)?)?;
+    f.write_all(bytes)?;
     f.sync_all()?;
-    std::fs::rename(&tmp, &file)?;
+    std::fs::rename(&tmp, file)?;
     std::fs::File::open(host::path(RECORDS))?.sync_all()
 }
 
@@ -179,7 +185,9 @@ fn current() -> (Option<Run>, bool) {
     if r.status != RunStatus::Running {
         return (Some(r), false);
     }
-    if r.boot_id == boot_id() && unit_active() {
+    // `start` writes the file first, and systemd has the unit a moment later.
+    let starting = r.step == Step::Start && (0..STARTING_SECS).contains(&(crate::db::unix_now() - r.step_since));
+    if r.boot_id == boot_id() && (starting || unit_active()) {
         return (Some(r), true);
     }
     // It can have ended between the two looks.
@@ -363,6 +371,16 @@ fn pm_busy(pm: &str) -> bool {
 
 /// What speaks against a run now, apart from other package work in this helper.
 fn refusal(data_dir: &Path) -> Option<Refusal> {
+    busy(data_dir).or_else(too_full).or_else(|| match host::package_manager() {
+        // The lists on the disk can be older than the sources. The run reads
+        // them again, and looks before it installs anything.
+        "apt" => None,
+        pm => other_release(pm),
+    })
+}
+
+/// Work that runs now, or a system that can never have the job.
+fn busy(data_dir: &Path) -> Option<Refusal> {
     let pm = host::package_manager();
     if let Some(why) = unsupported() {
         return Some(Refusal::new("unsupported", why));
@@ -383,7 +401,7 @@ fn refusal(data_dir: &Path) -> Option<Refusal> {
         let old = if pm == "pacman" { " If none runs, delete /var/lib/pacman/db.lck by hand" } else { "" };
         return Some(Refusal::new("pm_busy", format!("another program uses the package manager.{old}")));
     }
-    too_full().or_else(|| other_release(pm))
+    None
 }
 
 /// Could a run start now? Changes nothing.
@@ -399,6 +417,10 @@ pub async fn start(data_dir: &Path) -> anyhow::Result<Start> {
         Ok(c) => c,
         Err(r) => return Ok(Start { id: None, refused: Some(r) }),
     };
+    // The files of a run that was cut off can be what fills the disk.
+    if busy(data_dir).is_none() {
+        empty_tmp();
+    }
     if let Some(r) = refusal(data_dir) {
         return Ok(Start { id: None, refused: Some(r) });
     }
@@ -440,9 +462,20 @@ fn folders() -> std::io::Result<()> {
     mode(TMP, 0o1777)
 }
 
+/// Delete what is in [`TMP`]. An initramfs that was cut off leaves hundreds of MB
+/// there, and nothing else cleans it. Only while no run works. Links are not followed.
+fn empty_tmp() {
+    for e in std::fs::read_dir(host::path(TMP)).into_iter().flatten().flatten() {
+        let folder = e.file_type().is_ok_and(|t| t.is_dir());
+        let _ = if folder { std::fs::remove_dir_all(e.path()) } else { std::fs::remove_file(e.path()) };
+    }
+}
+
 /// The unit: quiet enough for the video, and nothing ends it. `KillMode=process`
 /// leaves the package manager alone when the unit is stopped; the run then ends
-/// after its step (`run.rs`), and a shutdown waits for that.
+/// after its step (`run.rs`). A shutdown waits for that, but 30 minutes at most,
+/// as `reboot.target` of systemd does: a package script that hangs must not keep
+/// a box without a screen from its restart. The next run repairs the packages.
 fn unit_args(program: &str) -> Vec<String> {
     let mut a: Vec<String> = vec![format!("--unit={UNIT}"), "--collect".into(), "--quiet".into()];
     for p in [

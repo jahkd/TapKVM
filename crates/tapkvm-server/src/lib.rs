@@ -64,6 +64,8 @@ mod kernels;
 mod kvm;
 mod lists;
 mod localname;
+#[cfg(unix)]
+mod localtime;
 mod mdns;
 mod mkv;
 mod modules;

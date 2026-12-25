@@ -82,6 +82,12 @@ The tests of the client on Windows and macOS run only on GitHub, on the tag. On 
 GitHub builds and signs every file of a release. The PC builds nothing for it. It builds the production variant only. Development builds (`--variant dev`) are for local tests, and no release has them (D181).
 
 1. `scripts/release.sh bump PART <version> --no-tag` makes the release commit. Do the checks of CI on the computer ("Before you tag", above). Then push `main`, wait for code scanning, and make the tag with `scripts/release.sh tag PART` (Git signs it only if `tag.gpgSign` is on). `bump` updates the bold version marks in README itself. If another doc line still names the old version (for example the state line in HANDOVER), it stops before the commit. It names the lines and keeps the changes. Change these lines, run `git commit -am "Release PART <version>"`, then run `scripts/release.sh tag PART`.
+
+   `tag` refuses if other work came after the release commit, because the release would not have it. Do these steps:
+   - Move the entries from `[Unreleased]` into the section of the version, and correct its date.
+   - Do the checks again.
+   - Commit with the subject `Release PART <version>`. If there is nothing to change, use `git commit --allow-empty`.
+   - Run `tag` again.
 2. Push the tag (`git push origin PART-v<version>`). For a server tag, CI does not run the jobs that make only client files (Windows, macOS, Android). For a client tag, it runs all jobs, and signs the Android APK with the Android key. CI signs the checksum lists with the release key and creates a **draft** release. Devices that update from GitHub never see a draft.
 3. Download the files of the draft (`gh release download PART-v<version> -D <folder>`). Check them (`scripts/release.sh verify <folder>`). Install them on the devices (`docs/HANDOVER.md` names them).
 4. When the devices work, publish the release: `scripts/release.sh publish PART`. The command leaves "Latest" on the newest joint release (below) and stops with an error if it is not there. The older releases stay (below).
@@ -92,7 +98,11 @@ If a draft shows a fault, delete it with its tag (with the OK of the owner). The
 
 If the server and the clients have the same version, make one more release with the files of both. Its tag is `v<version>`, and GitHub shows it as "Latest". Nothing is built for it. The script takes the two releases from GitHub, which can still be drafts.
 
-1. Finish the drafts of both parts and check them ("Publication", above).
+1. Finish the drafts of both parts and check them ("Publication", above). To do the checks only one time, make the two release commits directly one after the other:
+   1. `scripts/release.sh bump server <version> --no-tag`
+   2. `scripts/release.sh bump client <version> --no-tag`
+   3. Do the checks, push `main` and wait for code scanning.
+   4. `scripts/release.sh tag server` and `scripts/release.sh tag client`. Each tag goes on the release commit of its part.
 2. Make the tag: `scripts/release.sh tag joint`. It goes on the newer commit of the two parts.
 3. Push the tag: `git push origin v<version>`. It starts no build.
 4. Make the draft: `scripts/release.sh joint <version>`. The script does these steps:
@@ -103,9 +113,16 @@ If the server and the clients have the same version, make one more release with 
    5. It makes the draft at GitHub.
 5. Download that draft into a new folder and check it: `scripts/release.sh verify <folder>`.
 6. Publish the parts: `scripts/release.sh publish server` and `scripts/release.sh publish client`.
-7. Publish the joint release: `scripts/release.sh publish joint`. This makes it "Latest".
+7. Publish the joint release: `scripts/release.sh publish joint`. This makes it "Latest". The command refuses a draft if its files are not those of the two parts at GitHub now.
 
-The script refuses two different versions, and a pre-release. It also refuses a file that no signed list names, and two different files with one name. If you make a part again, delete the joint draft and make it again too.
+The script refuses two different versions, and a pre-release. It also refuses a file that no signed list names, and two different files with one name.
+
+If you make a part again while the joint release is a draft, make the joint release again too. Never do this after it is public:
+
+1. Delete the joint draft at GitHub: `gh release delete v<version>`.
+2. Delete the folder `dist/release/<version>/`.
+3. If the newer part is on another commit now, delete the joint tag here and at GitHub: `git tag -d v<version>` and `git push origin :refs/tags/v<version>`. Then do steps 2 and 3 above again.
+4. Continue with step 4 above.
 
 A later release of one part gets no joint release. "Latest" then stays where it is.
 
@@ -191,6 +208,8 @@ Programs from before 1.3.0 look only at the release that GitHub marks "Latest". 
 - No workflow starts on a tag `v<version>`. `scripts/lib/test-ci.sh` checks this.
 
 A Raspberry Pi Zero, Zero W or 1 with a version from before 1.3.0 finds no package in a joint release after 1.3.2 (D194). Install 1.3.2 there by hand.
+
+A 32-bit Pi 2, 3, 4 or Zero 2 W with the server `.deb` from before 1.3.0 also finds no package there. That `.deb` had the ARMv6 build, and such a build does not take an ARMv7 package. Install the new `tapkvm-server_<version>_armhf.deb` one time by hand. Then updates work again.
 
 If the separate lookup has a fault, one more joint release can reach every program.
 

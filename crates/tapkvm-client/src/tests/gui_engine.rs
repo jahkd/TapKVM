@@ -914,6 +914,55 @@ fn a_restarted_window_opens_as_it_was() {
     assert!(a.fullscreen && a.launch.display);
 }
 
+/// D198: a display that a person took out of full screen is a normal window: the box hears it
+/// by a new connection, and its restart then waits for this person.
+#[test]
+fn a_display_out_of_full_screen_connects_again_as_a_window() {
+    isolated();
+    let s = whole_box();
+    let mut server = ServerEntry {
+        name: "Desk box".into(),
+        address: s.addr.clone(),
+        fingerprint: s.fingerprint.clone(),
+        token: "tok".into(),
+        ..Default::default()
+    };
+    server.profile.allow_unencrypted_video = false;
+    server.profile.take_control_on_connect = true;
+    let ctx = egui::Context::default();
+    let draw = |a: &mut TapKvmApp| ctx.run_ui(egui::RawInput::default(), |ui| a.draw(ui)).textures_delta.clear();
+    let streams = || s.log().into_iter().filter(|l| l.contains("/api/stream")).collect::<Vec<_>>();
+    let mut a = TapKvmApp::start(&ctx, Some(server), None, super::Launch { display: true, ..Default::default() });
+    let joined = |a: &mut TapKvmApp, n: u64| {
+        let until = Instant::now() + Duration::from_secs(15);
+        while a.shared.lock().unwrap().joins < n {
+            assert!(Instant::now() < until, "no connection {n}: {:?}", streams());
+            draw(a);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        draw(a);
+    };
+    let (display, window) = ("GET /api/stream?display=1", "GET /api/stream");
+    joined(&mut a, 1);
+    assert_eq!(streams(), [display]);
+    // While the person controls the source, nothing breaks the connection. Control holds off a restart itself.
+    let control = |a: &TapKvmApp, you| a.shared.lock().unwrap().kvm = Some(super::KvmView { available: true, you, ..Default::default() });
+    control(&a, true);
+    a.auto_took = true;
+    a.set_fullscreen(false, &ctx);
+    draw(&mut a);
+    std::thread::sleep(Duration::from_millis(300));
+    draw(&mut a);
+    assert_eq!(streams(), [display]);
+    control(&a, false);
+    joined(&mut a, 2);
+    assert_eq!(streams(), [display, window]);
+    assert!(a.auto_took, "control that the person gave back is not taken again");
+    a.set_fullscreen(true, &ctx);
+    joined(&mut a, 3);
+    assert_eq!(streams(), [display, window, display]);
+}
+
 /// D198: the box restarts after system updates. The countdown, its end by a person or by the
 /// box, and a lost connection.
 #[test]

@@ -14,7 +14,7 @@
 #     names each set's disk image as the release lists it, makes nothing else
 #     (no command-line tarball: the client is a window program, D144), and
 #     stops when a set has no image
-#  g) bump, h) verify, i) publish and l) joint: see there
+#  g) bump, h) verify, i) publish, l) joint and m) tag: see there
 #  f) scripts/lib/macos-dmg.sh: a macOS whose 'diskutil image create from'
 #     takes no --volumeName (macos-15-arm64, CI run 49968669595: exit 64 after
 #     the whole build) is found before the build, a macOS that takes it is
@@ -336,7 +336,13 @@ fi
 sub=$2; tag=$3; shift 3
 case "$sub" in
   view) [ -d "$G/$tag" ] || { echo "release not found" >&2; exit 1; }; cat "$G/$tag.is-draft" ;;
-  download) while [ "$1" != -D ]; do shift; done; [ -d "$G/$tag" ] || exit 1; mkdir -p "$2"; cp "$G/$tag"/* "$2/" ;;
+  download)
+    [ -d "$G/$tag" ] || exit 1
+    pats=(); dir=.
+    while [ $# -gt 0 ]; do case "$1" in -D) dir=$2; shift ;; -p) pats+=("$2"); shift ;; esac; shift; done
+    [ ${#pats[@]} -gt 0 ] || pats=("*")
+    # shellcheck disable=SC2086  # the pattern is a glob
+    mkdir -p "$dir"; for p in "${pats[@]}"; do cp "$G/$tag"/$p "$dir/"; done ;;
   create)
     mkdir "$G/$tag"; echo false > "$G/$tag.is-draft"
     for a in "$@"; do case "$a" in --draft) echo true > "$G/$tag.is-draft" ;; dist/*) cp "$a" "$G/$tag/" ;; esac; done ;;
@@ -452,6 +458,27 @@ for p in server client; do
   out=$(rel publish "$p") || fail "l) publish $p: $out"
   [ "$(cat "$G/latest")" = v1.3.0 ] || fail "l) the $p release moved \"Latest\""
 done
+# The joint draft must still be made from these two releases: each can be made again after it.
+github=$G
+stale() { # stale WHAT PATTERN: in the GitHub that was changed
+  : > "$GH_LOG"; out=$(rel publish joint) && fail "l) published although $1"
+  grep -qE "$2" <<<"$out" || fail "l) $1: not named: $out"
+  ! grep -q '^release edit' "$GH_LOG" || fail "l) $1: the draft was changed at GitHub"
+}
+copy() { G=$(mktemp -d "$T/l/github-XXXXXX"); cp -r "$github/." "$G/"; }
+copy; echo again > "$G/server-v2.0.0/tapkvm-server_2.0.0_amd64.deb"; seal "$G/server-v2.0.0"
+stale "the server was made again" "tapkvm-server_2.0.0_amd64.deb"
+copy; echo apk2 > "$G/client-v2.0.0/tapkvm-android-2.0.0.apk"
+(cd "$G/client-v2.0.0" && sha256sum -- *.zip *.dmg *.apk > SHA256SUMS-desktop); sign "$G/client-v2.0.0/SHA256SUMS-desktop"
+stale "the APK was made again" "tapkvm-android-2.0.0.apk"
+copy; aside "$G/server-v2.0.0/tapkvm-server_2.0.0_amd64.deb"; seal "$G/server-v2.0.0"
+stale "the server lost a file" "tapkvm-server_2.0.0_amd64.deb"
+copy; sed -i 's/"commit":"[0-9a-f]*"/"commit":"0123456789ab"/' "$G/server-v2.0.0/RELEASE.json"; seal "$G/server-v2.0.0"
+stale "the server is of another commit" "server-v2.0.0.*commit"
+git push -q -f origin "server-v2.0.0^{commit}:refs/tags/v2.0.0"
+copy; stale "the joint tag at GitHub is on another commit" "tag v2.0.0"
+git push -q -f origin v2.0.0
+G=$github
 out=$(rel publish joint) || fail "l) publish joint: $out"
 [ "$(cat "$G/latest") $(cat "$j.is-draft")" = "v2.0.0 false" ] || fail "l) v2.0.0 is not public or not \"Latest\""
 # From now on a part must leave "Latest" at v2.0.0.
@@ -460,6 +487,22 @@ grep -q 'still v2.0.0' <<<"$out" || fail "l) $out"
 echo v1.3.0 > "$G/latest"; echo true > "$G/client-v2.0.0.is-draft"
 out=$(rel publish client) && fail "l) \"Latest\" on an older joint release passed"
 grep -q 'release edit v2.0.0' <<<"$out" || fail "l) the way back is not v2.0.0: $out"
+ok
+
+# m) `tag` with the release commits of both parts at the end of main: each tag goes on its own
+#    commit. Any other commit after them would be left out of the release, so it is refused.
+git clone -q "$T/l/origin.git" "$T/l/both" && cd "$T/l/both" && git tag -d server-v2.0.0 client-v2.0.0 >/dev/null
+out=$(rel tag server) || fail "m) tag server below the release commit of the clients: $out"
+[ "$(git log -1 --format=%s server-v2.0.0)" = "Release server 2.0.0" ] || fail "m) server-v2.0.0 is on: $(git log -1 --format=%s server-v2.0.0)"
+out=$(rel tag client) || fail "m) tag client: $out"
+[ "$(git rev-parse 'client-v2.0.0^{commit}')" = "$(git rev-parse HEAD)" ] || fail "m) client-v2.0.0 is not on its release commit"
+git tag -d server-v2.0.0 >/dev/null; echo y > more.txt; g commit -qam "A fix"
+out=$(rel tag server) && fail "m) a commit after the release commit was left out of the release"
+grep -q 'Release server 2.0.0' <<<"$out" || fail "m) the commit that is needed is not named: $out"
+# The clients made again on a later commit: the joint tag is on the old one.
+g tag -a server-v2.0.0 -m s 'HEAD^^'; g tag -f -a client-v2.0.0 -m c >/dev/null
+out=$(rel joint 2.0.0) && fail "m) a joint release with its tag on an old commit"
+grep -q 'v2.0.0 is on another commit' <<<"$out" || fail "m) the old joint tag is not named: $out"
 ok
 
 # --help shows the header only.
@@ -483,6 +526,14 @@ echo x > "$T/k/cache/musl-tests/list.txt"; cd "$T/k/src"
 out=$(TAPKVM_CACHE="$T/k/cache" TAPKVM_PREBUILT_TESTS=1 scripts/test-distros.sh --steps unit --build-only 2>&1) \
   || fail "k) test-distros.sh stops with no dist/ folder: $out"
 grep -q "packages: none" <<<"$out" || fail "k) test-distros.sh found packages out of nothing: $out"
+# A joint folder has the packages of both parts, and both are tested.
+for part in server client joint; do
+  mkdir -p "$T/k/$part"; printf '{"part":"%s"}\n' "$part" > "$T/k/$part/RELEASE.json"
+  got=$(PKGS="$T/k/$part" bash -euo pipefail -c "$(sed -n '/^ONLY=""/,/^tests_part()/p' scripts/test-distros.sh)"'
+    for p in server client; do if tests_part "$p"; then echo "tests $p"; fi; done' | sed -n 's/^tests //p' | tr '\n' ' ')
+  case "$part" in joint) want="server client " ;; *) want="$part " ;; esac
+  [ "$got" = "$want" ] || fail "k) test-distros.sh with a $part folder tests: ${got:-nothing}, want: $want"
+done
 DEBARCH=amd64 REL=x86_64 RELEASE="" bash -euo pipefail -c "$(grep -E '^(DEB|PKG)=' scripts/deploy-client.sh)" \
   || fail "k) deploy-client.sh stops with no release folder"
 ok

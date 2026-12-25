@@ -324,7 +324,9 @@ A window that ends before it starts goes over midnight. In a month without the d
 - An update of TapKVM, a backup, a restore, a fix or a Lynis scan runs.
 - Less than 500 MB are free for the system or the package cache, or less than 64 MB in `/boot` or `/boot/firmware`.
 - TapKVM records, the clock is not trusted, or the power supply gives too little voltage now.
-- The package sources lead to another release of the distribution. An example is a source with the name `stable` after a new release of Debian.
+- On Fedora and Enterprise Linux, `/etc/dnf/vars/releasever` names another release of the distribution.
+
+On Debian, Ubuntu and Raspberry Pi OS, the run reads the package lists again and then stops if they lead to another release. An example is a source with the name `stable` after a new release of Debian. Change the sources, and start the run again.
 
 **What stays as it is:**
 - The packages of TapKVM. The run leaves them out, and apt or dnf can still update them by hand.
@@ -337,8 +339,10 @@ A window that ends before it starts goes over midnight. In a month without the d
 ```bash
 systemctl status tapkvm-system-updates                          # does a run work now?
 sudo ls -t /var/lib/tapkvm-updates/records/                     # the logs, newest first
-sudo dpkg --configure -a && sudo apt-get -f install             # repair on Debian, Ubuntu and Raspberry Pi OS
-sudo dnf remove --duplicates --exclude='tapkvm*'                # repair on Fedora and Enterprise Linux
+sudo dpkg --configure -a                                        # repair on Debian, Ubuntu and Raspberry Pi OS
+sudo apt-get update; sudo apt-get -f install                    # also if the first command failed
+sudo dnf upgrade --refresh --exclude='tapkvm*'                  # repair on Fedora and Enterprise Linux
+sudo dnf remove --duplicates --noautoremove --exclude='tapkvm*' # after the upgrade. Read the list before you say yes
 ```
 On Arch, an interrupted pacman leaves `/var/lib/pacman/db.lck`. TapKVM never deletes this file. Delete it if no pacman runs.
 

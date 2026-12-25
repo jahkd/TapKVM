@@ -32,10 +32,11 @@ pub(crate) async fn job_set(
     // Turning off a security job (Lynis, hardening, health, updates) is a
     // security change: security.manage and elevation, like on the command line.
     // The page reads the same answer from the list (`set_perm`, P-B2).
-    let a = if security_key(&format!("job.{}.every", j.id)) {
-        need_elev(&app, &h, &m, Perm::SecurityManage)?
-    } else {
-        need(&app, &h, &m, Perm::SettingsManage)?
+    // The rights stand here in words for the access matrix (docs/ACCESS.md).
+    let a = match crate::jobs::set_perm(&format!("job.{}.every", j.id)) {
+        Perm::SettingsManage => need(&app, &h, &m, Perm::SettingsManage)?,
+        Perm::SystemManage => need_elev(&app, &h, &m, Perm::SystemManage)?,
+        _ => need_elev(&app, &h, &m, Perm::SecurityManage)?,
     };
     if j.choices.is_empty() {
         return Err(ApiErr::bad("this job's timing is set on its own page"));
@@ -43,8 +44,14 @@ pub(crate) async fn job_set(
     if !j.choices.contains(&b.every.as_str()) {
         return Err(ApiErr::bad(format!("choose one of: {}", j.choices.join(", "))));
     }
-    app.db.set_setting(&format!("job.{}.every", j.id), &b.every)?;
-    audit(&app, &a.username, &ip_of(&addr), "job.schedule", &format!("{}: {}", j.id, b.every), "ok");
+    let what = if j.id == crate::os_updates::ID {
+        // Its own route has more checks (D197). A percent-encoded id comes here.
+        set_schedule(&app, UpdatesSet { every: Some(b.every), ..Default::default() }).await?
+    } else {
+        app.db.set_setting(&format!("job.{}.every", j.id), &b.every)?;
+        format!("{}: {}", j.id, b.every)
+    };
+    audit(&app, &a.username, &ip_of(&addr), "job.schedule", &what, "ok");
     Ok(Json(crate::jobs::view(&app, j)))
 }
 
@@ -113,7 +120,11 @@ pub(crate) async fn automation_set(
     let crate::automations::Ctl::Toggle(key, _) = &au.ctl else {
         return Err(ApiErr::bad("this one is configured on its own page"));
     };
-    let a = if security_key(key) { need_elev(&app, &h, &m, Perm::SecurityManage)? } else { need(&app, &h, &m, Perm::SettingsManage)? };
+    // The same rule as the list sends to the page (`set_perm`).
+    let a = match crate::jobs::set_perm(key) {
+        Perm::SettingsManage => need(&app, &h, &m, Perm::SettingsManage)?,
+        _ => need_elev(&app, &h, &m, Perm::SecurityManage)?,
+    };
     app.db.set_setting(key, if b.on { "1" } else { "0" })?;
     audit(&app, &a.username, &ip_of(&addr), "automation.set", &format!("{}: {}", au.id, if b.on { "on" } else { "off" }), "ok");
     Ok(Json(crate::automations::view(&app, au)))
@@ -192,11 +203,4 @@ pub(crate) async fn health_get(State(app): St, h: HeaderMap, m: Method) -> R {
 pub(crate) async fn hardware_trust_get(State(app): St, h: HeaderMap, m: Method) -> R {
     need(&app, &h, &m, Perm::DashboardView)?;
     Ok(Json(crate::hwtrust::json()))
-}
-
-/// A security setting (marked in the schema): changing it on the page needs
-/// security.manage and elevation, like on the command line (root only). The
-/// same rule as [`crate::jobs::set_perm`], which the lists send to the page.
-fn security_key(key: &str) -> bool {
-    crate::jobs::set_perm(key) == Perm::SecurityManage
 }

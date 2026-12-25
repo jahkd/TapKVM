@@ -3135,7 +3135,8 @@ TapKVM showed the available updates but did not install them. The automatic upda
 | Priority | normal; **low** | `Nice=15`, idle disk class, `CPUWeight=20` | The video comes first on a small board |
 | A step that takes too long | stop it; **report it and wait** | Limits of 15 minutes (lock), 30 minutes (lists) and 3 hours (install). No `RuntimeMaxSec`. `KillMode=process` | A package manager that is stopped in its work leaves a broken system |
 | The records | the database of the server; **files of root on the disk** | `/var/lib/tapkvm-updates/records/`, written before each step | The database is in RAM. After a power cut, the file shows the step |
-| Interrupted run | repair by hand; **the next run repairs first** | `dpkg --configure -a` and `apt-get -f install`; `dnf remove --duplicates` | The change list of the next run includes what the interrupted run installed |
+| Interrupted run | repair by hand; **the next run repairs** | apt: `dpkg --configure -a`, new lists, `apt-get -f install`. dnf: the upgrade, then `dnf remove --duplicates` | dpkg alone fails if a dependency was not unpacked. Old lists name files that the mirror no longer has. Before the upgrade, dnf can remove the programs that need the old version |
+| Restart by a person during a run | wait without a limit; **wait 30 minutes at most** | `TimeoutStopSec=30min`. The question says it | A package script that hangs must not stop the restart for good. `reboot.target` of systemd has the same limit |
 | TapKVM's own packages | update them too; hold them for good; **leave them out of this run** | An apt pin in a file for this run, `--exclude`, `--ignore` | Only a signed update has *Go back*. A hold can stay behind after a crash. A pin also wins over a pin of the administrator |
 | Packages that nothing needs | keep them; remove them; **simulate, then remove** | No removal if the list has a package from `distros/*/packages` | Such a package can be there as a dependency only, and TapKVM needs it |
 | A new release of the distribution | follow the sources; **refuse** | The code name in the package lists is compared with `/etc/os-release` | A source with the name `stable` changes the release on its own |
@@ -3152,6 +3153,7 @@ The server decides when a run starts, and what comes after it:
 |---|---|---|---|
 | Default | on; **off** | *All other system updates* is off | An update of the whole system can change more than TapKVM |
 | When | the timer of the other jobs; **a window on one day of the month** | First Sunday, 03:00 to 05:00 local time | The owner knows when nobody needs the picture |
+| Local time | the C library; **an own reader of the zone file** | `localtime.rs` reads `/etc/localtime` again when it is another file | musl reads the zone one time for each process. After a change of the zone, the window opened at the old time until TapKVM restarted |
 | Turned on in its window, or missed while off | start at once; **wait for the next window** | The state has the time of the change | A switch must not start an installation |
 | A reason against a start | a failed run; **no run, and try again** | Each minute in the window. A window without a run is an alert | Low space or a recording can end in time |
 | The end of a run | the server waits; **the server asks the helper** | The state on the disk has the last run that was recorded | The server can restart during the run |
@@ -3182,11 +3184,11 @@ This changes D155 (a Mac app is never replaced by the client) and D170 (an updat
 | A bad version | trust the release; **a trial** | The new program must answer `--version`. The old one stays until the new one ran for a minute | The launcher and `kiosk run` go back after three quick failures. A broken program cannot do that itself |
 | The same bad version again | each day; **only after a click** | `update.tried` has the version that the update started | Else the screen would change between two versions |
 | A Mac app | the last step by hand; Sparkle; **replace the bundle from the signed image** | Mount, copy beside, check the signature, two renames | No new dependency, and nothing is written into a signed app. Not possible: the last step by hand stays |
-| The window after the start | the arguments of the first start; **the window as it was** | `--resume-window`, not listed in the help | The person can have opened another box since the start |
+| The window after the start | the arguments of the first start; **the window as it was** | `--resume-window`, not listed in the help. Where a service starts the client, `restart.json` beside the settings, for one start within a minute | The person can have opened another box since the start. A service always starts the same command |
 | A .deb or .rpm | the last step by hand; a polkit rule for the package manager; a repository for apt and dnf; **a small root service in the package** | `tapkvm-client-update.path`, `.timer` and `.service`, on at the first install | A polkit rule lets a user install any package. A repository needs a second signing key and a server |
 | What a user gives to that service | the downloaded package; the version; **only the wish** | Opening a pipe that nobody reads. The service gets the release itself | No path, link or old package from a user can reach root. A socket was not chosen, because it accepts data |
 | Who talks to the network | root; a second unit with its own user; **a child as `nobody`** | Root takes three blocks of bytes with a size limit, and checks them in memory | `DynamicUser=` is not in the systemd of the older systems (compat package) |
-| A display and the restart of the box | ask the person; **the client says it in the address** | `?display=1` | An older box ignores a parameter that it does not know |
+| A display and the restart of the box | ask the person; **the client says it in the address** | `?display=1`, only in full screen. After a change of full screen, the client connects again | An older box ignores a parameter that it does not know. A person who left full screen uses the window |
 | The notice of a restart of the box | a dialog; a short message; **a card with the countdown** | Desktop: a bar between the toolbar and the picture. Android: a card under the top bar | A dialog stops the work, and a short message goes away before the restart. In a low window on Android, the keys go before the card, and the top bar shows the time |
 | *Postpone* on the unencrypted link | send it; **leave it out** | The countdown shows, without the button | Nothing that changes the box goes unencrypted (D62) |
 
@@ -3211,7 +3213,7 @@ This changes three rows. "Latest" no longer stays on `v1.3.0` for good (D179, D1
 | Its tag | the commit of the server; **the newer commit of the two** | `vX.Y.Z`, made by `scripts/release.sh tag joint` | Both parts are in the history of that commit. The tag starts no workflow |
 | Files with the same name | rename them; **write four of them new** | The notes, `RELEASE.json`, `SHA256SUMS` and its signature. `PLATFORMS.md` comes from the newer commit. Another difference stops the script | Programs look for these names |
 | `SHA256SUMS-desktop` | one list only; **keep it too** | It is copied with its signature, and `SHA256SUMS` lists all files | The Mac client and the Android app look only in that list |
-| "Latest" on GitHub | keep `v1.3.0`; **the newest public joint release** | `publish joint` moves it. `publish server` and `publish client` read it back and must find it in the same place | Programs from before 1.3.0 look only there, and they can now go to the new version in one step |
+| "Latest" on GitHub | keep `v1.3.0`; **the newest public joint release** | `publish joint` moves it. It first compares the draft with the two parts, because a part can be made again after it. `publish server` and `publish client` read "Latest" back and must find it in the same place | Programs from before 1.3.0 look only there, and they can now go to the new version in one step |
 | When the server installs by itself | when the check finds a release; **03:00 to 05:00 local time, while the box is free** | `auto_update.rs`: nobody controls, records, watches or has a terminal open, and no other job, backup or update runs | An installation restarts TapKVM. By day it would stop the picture |
 | A version found by day | look again at night only; **remember it** | The scheduler starts the job again in the night, at most each 15 minutes | The daily check can be at any hour |
 | *Run now* on the job | install at once; **the same rules** | It checks, and the version waits for the night | *Download and install* on the Update card is the button that installs at once |
@@ -3219,7 +3221,7 @@ This changes three rows. "Latest" no longer stays on `v1.3.0` for good (D179, D1
 | Installs from a `.deb` or `.rpm` | install too; **only say it** | Also when an administrator accepted that risk for the button | The package manager owns the files |
 | Boxes that never saved the choice | leave them off; **on** | An unset value is on. A stored 0 stays off | The rule must be the same for old and new boxes |
 
-**What this costs:** a Raspberry Pi Zero W with a version from before 1.3.0 finds a joint release that has no package for it (D194). It can no longer go to 1.3.0 by itself. Install 1.3.2 there by hand.
+**What this costs:** a Raspberry Pi Zero W with a version from before 1.3.0 finds a joint release that has no package for it (D194). It can no longer go to 1.3.0 by itself. Install 1.3.2 there by hand. The same is true for a Pi Zero and a Pi 1. A 32-bit Pi 2, 3, 4 or Zero 2 W with the old server `.deb` finds no package either. It needs the new armhf `.deb` one time by hand (D194).
 
 **Limit:** the box looks who uses it directly before the download. A person who connects during the download sees one restart.
 

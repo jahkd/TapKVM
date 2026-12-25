@@ -74,8 +74,6 @@ pub struct Pending {
     postponed: u32,
     /// The open window that did not have the restart so far.
     window: super::window::Window,
-    /// Windows that passed without it.
-    missed: u32,
     blocked: String,
     /// Automatic restarts: at most one.
     pub attempts: u32,
@@ -174,11 +172,14 @@ pub async fn look(app: &App, env: &Env) {
     let open = s.open(env.now);
     let mut alert = None;
     let p = change(app, |st| {
-        let p = st.restart.as_mut()?;
+        let Some(p) = &mut st.restart else {
+            st.missed = 0;
+            return None;
+        };
         if p.window.end > 0 && env.now >= p.window.end {
             if p.automatic(&s) {
-                p.missed += 1;
-                alert = p.missed.is_multiple_of(MISSED).then(|| (p.missed, p.blocked.clone()));
+                st.missed += 1;
+                alert = st.missed.is_multiple_of(MISSED).then(|| (st.missed, p.blocked.clone()));
             }
             (p.window, p.postponed) = (Default::default(), 0);
         }
@@ -188,6 +189,7 @@ pub async fn look(app: &App, env: &Env) {
         Some(p.clone())
     });
     if let Some((n, why)) = alert {
+        let why = if why.is_empty() { "no time was left in the window after the updates".into() } else { why };
         note(app, "system", "-", "system.restart_missed", super::ID, &format!("{n} windows: {why}"));
         error!("the restart after system updates did not happen in {n} windows. The last reason: {why}");
     }
@@ -221,12 +223,18 @@ pub async fn look(app: &App, env: &Env) {
         });
         return;
     }
-    // Postponed while the helper answered: not now.
-    if state(app).restart.is_none_or(|q| env.now < q.after) {
-        return;
+    // In one step with the look at `after`: a postpone comes before it and
+    // counts here, or comes after it and ends the countdown.
+    let started = change(app, |st| {
+        let go = st.restart.as_ref().is_some_and(|q| env.now >= q.after);
+        if go {
+            app.os_updates.countdown.send_replace(Some(Countdown { until: env.mono + COUNTDOWN, reason: p.reason.clone() }));
+        }
+        go
+    });
+    if started {
+        note(app, "system", "-", "system.restart_notice", super::ID, &format!("in {} s: {}", COUNTDOWN.as_secs(), p.reason));
     }
-    note(app, "system", "-", "system.restart_notice", super::ID, &format!("in {} s: {}", COUNTDOWN.as_secs(), p.reason));
-    app.os_updates.countdown.send_replace(Some(Countdown { until: env.mono + COUNTDOWN, reason: p.reason }));
 }
 
 /// In `ask`, and when a restart did not work by itself: the bell, once.
@@ -260,7 +268,10 @@ async fn go(app: &App, env: &Env, s: &Schedule) {
         (p.attempts, p.requested_at) = (1, env.now);
         Some(p.run)
     });
-    let Some(run) = mine.filter(|_| counting()) else { return undo(app, None) };
+    let Some(run) = mine.filter(|_| counting()) else {
+        app.os_updates.countdown.send_replace(None);
+        return undo(app, None);
+    };
     note(app, "system", "-", ACTION, super::ID, &format!("requested after run {run}. Saving to the system disk first"));
     if let Err(e) = crate::api::save_for_power(app) {
         let why = format!("not saved to the system disk ({e})");
@@ -399,7 +410,7 @@ pub fn view(app: &App, s: &Schedule, st: &State, env: &Env) -> Value {
         "checked": st.checked,
         "pending": st.restart.as_ref().map(|p| json!({
             "run": p.run, "reason": p.reason, "since": p.since,
-            "automatic": p.automatic(s), "attempts": p.attempts, "missed": p.missed,
+            "automatic": p.automatic(s), "attempts": p.attempts, "missed": st.missed,
             "after": Some(p.after).filter(|t| *t > env.now),
             "postpones_left": POSTPONES.saturating_sub(p.postponed),
             "blocked": Some(&p.blocked).filter(|b| !b.is_empty()),

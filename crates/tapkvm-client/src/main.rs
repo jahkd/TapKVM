@@ -144,6 +144,14 @@ fn main() {
     }
 }
 
+/// The box and the window that this run opens: what the client before it left, else the arguments.
+fn opens(kept: bool, left: &std::path::Path, name: Option<String>, resume: Option<gui::Resume>) -> (Option<String>, Option<gui::Resume>) {
+    match kept.then(|| gui::Handover::take(left)).flatten() {
+        Some(h) => (h.server, Some(h.resume)),
+        None => (name, resume),
+    }
+}
+
 fn run() -> anyhow::Result<()> {
     #[cfg(all(windows, feature = "gui"))]
     winconsole::attach();
@@ -164,6 +172,9 @@ fn run() -> anyhow::Result<()> {
         Start::PackageUpdate(_) => anyhow::bail!("only for the packages of Linux"),
         Start::Window { server, fullscreen } => (server, fullscreen),
     };
+    let kept = kiosk::kept();
+    // The service starts always the same command; the client before this one left the rest (D198).
+    let (name, resume) = opens(kept, &gui::Handover::path(), name, resume);
     let (server, said) = match name {
         Some(name) => named_server(&config::path(), &name)?,
         None => (None, None),
@@ -173,7 +184,7 @@ fn run() -> anyhow::Result<()> {
         std::thread::sleep(update::TRIAL);
         update::settled();
     });
-    let launch = gui::Launch { display, resume, kept: kiosk::kept(), ..Default::default() };
+    let launch = gui::Launch { display, resume, kept, ..Default::default() };
     let restart = launch.restart.clone();
     gui::run(server, said, launch)?;
     if restart.load(std::sync::atomic::Ordering::Relaxed) {
@@ -188,6 +199,30 @@ mod tests {
 
     fn start(args: &[&str]) -> Result<Start, clap::Error> {
         Cli::try_parse_from(std::iter::once("tapkvm-client").chain(args.iter().copied())).map(start_of)
+    }
+
+    /// D198: under a service, the box and the window that were open win over the service's own
+    /// arguments, also when no box was open.
+    #[test]
+    fn a_service_opens_what_was_open_before_the_update() {
+        let p = std::env::temp_dir().join(format!("tapkvm-opens-{}.json", std::process::id()));
+        let window = || {
+            gui::Resume::parse(r#"{"size":[900.0,600.0],"pos":null,"maximized":false,"fullscreen":false,"playing":true}"#)
+                .expect("a window")
+        };
+        let leave = |server: Option<&str>| {
+            let h = gui::Handover { server: server.map(String::from), resume: window() };
+            std::fs::write(&p, serde_json::to_string(&h).unwrap()).unwrap();
+        };
+        let args = || Some("service-box".to_string());
+        leave(Some("other-box"));
+        let (name, resume) = opens(false, &p, args(), None);
+        assert!(name == args() && resume.is_none() && p.exists(), "without a service, the file is not read");
+        let (name, resume) = opens(true, &p, args(), None);
+        assert!(name.as_deref() == Some("other-box") && resume.is_some() && !p.exists());
+        leave(None);
+        assert!(opens(true, &p, args(), None).0.is_none(), "the list was open");
+        assert_eq!(opens(true, &p, args(), Some(window())).0, args(), "nothing was left");
     }
 
     /// D144: a window program: a server and full screen are all it is

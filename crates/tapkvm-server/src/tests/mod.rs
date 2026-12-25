@@ -25,6 +25,7 @@ mod help_text;
 mod interactions;
 mod jobs;
 pub(crate) mod js;
+mod js_jobs;
 mod kvm;
 mod lifecycle;
 mod netd_extra;

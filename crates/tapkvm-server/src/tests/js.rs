@@ -576,6 +576,11 @@ fn a_risk_question_is_asked_once_and_the_request_resent_with_the_ack() {
     let twice = go(&format!(r#"withRisk("/api/x", {{}}, deps(true, [{risk}, {risk}]))"#));
     assert_eq!(twice.matches("\"send\"").count(), 2, "{twice}");
     assert!(twice.contains(r#"["error","On the SD card.",false]"#), "{twice}");
+    // Another question after it is asked too, and the last request has both answers.
+    let next = r#"mkErr({ error: "Updates run.", code: "risk_required", risk: "reboot.updates", reason: "Updates run." })"#;
+    let two = go(&format!(r#"withRisk("/api/x", {{}}, deps(true, [{risk}, {next}]))"#));
+    assert!(two.contains(r#"["ask","Updates run."#) && two.contains(r#"\"risk_ack\":\"recording.wear,reboot.updates\""#), "{two}");
+    assert!(two.ends_with(r#"["done",{"ok":true}]]"#), "{two}");
     // A request that isn't a JSON post (an upload): the same flow through a sender.
     let up = go(&format!(
         r#"((d) => riskRetry((extra) => d.request("/api/update" + (extra.risk_ack ? "?risk_ack=" + extra.risk_ack : ""), {{ method: "POST", body: null }}), d))(deps(true, [{risk}]))"#
@@ -2339,6 +2344,12 @@ fn the_system_updates_card_says_how_it_stands() {
     assert!(t("suRows(su({ helper: { running: true, run: { step: 'install' } } }), T)").contains("installing the updates"));
     assert!(t("suRows(su({ refused: { at: 7, text: 'a recording runs' } }), T)").contains("t7: a recording runs"));
     assert!(!t("suRows(su({ job: { schedule: 'off' }, next: null }), T)").contains("\"Next\",\"t"));
+    // Without an answer of the helper, the card says only what the server recorded.
+    let r = t("suRows(su({ helper: { error: 'no answer' } }), T)");
+    assert!(!r.contains("never") && r.contains("no answer"), "{r}");
+    let r = t("suRows(su({ helper: { error: 'no answer' }, job: { schedule: 'monthly', last: 6, result: '2 packages updated' } }), T)");
+    assert!(r.contains(r#"["Last run","t6: 2 packages updated"]"#), "{r}");
+    assert!(t("suRows(su({ helper: { running: false } }), T)").contains(r#"["Last run","never"]"#));
     // The page and the program use the same words for a step.
     for s in ["start", "lock", "repair", "lists", "install", "autoremove", "clean", "finish"] {
         let step: crate::system_updates::Step = serde_json::from_value(serde_json::json!(s)).unwrap();
@@ -2386,14 +2397,14 @@ fn the_restart_banner_counts_down_and_offers_an_hour() {
 }
 
 /// The countdown is on every page and for every sign-in: before `refresh` ends without
-/// `dashboard.view`. A poll of the card leaves the form fields alone.
+/// `dashboard.view`. A poll of the card leaves the form fields alone (js_jobs.rs runs it).
 #[test]
 fn the_restart_banner_and_the_card_follow_the_server() {
     let body = super::consistency::js_fn_body(APP_JS, "refresh");
     let note = body.find("renderRestartNote(s.restart_notice)").expect("refresh shows the countdown");
     assert!(note < body.find("if (!s.stream) return").unwrap());
     let card = super::consistency::js_fn_body(APP_JS, "loadSysUpdates");
-    assert!(card.contains("if (!poll) fillSysUpdates(") && card.contains("BACKGROUND)"), "{card}");
+    assert!(card.contains("if (first || !poll && !suEdited) fillSysUpdates(") && card.contains("BACKGROUND)"), "{card}");
     let at = INDEX_HTML.find(r#"id="restart-note""#).unwrap();
     assert!(at < INDEX_HTML.find(r#"<main class="page">"#).unwrap(), "above every page");
     for sel in ["#su-form", "#su-run", "#su-restart", "#su-later", "#rn-hour", "#rn-window"] {

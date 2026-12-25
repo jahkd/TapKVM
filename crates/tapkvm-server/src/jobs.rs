@@ -387,28 +387,15 @@ pub fn next_reboot(period: Option<i64>, last: i64, now: i64, utc_offset: i64) ->
 /// Seconds east of UTC of the local time at `t` (0 where unknown).
 pub(crate) fn utc_offset(t: i64) -> i64 {
     #[cfg(unix)]
+    return crate::localtime::offset(t);
+    #[cfg(not(unix))]
     {
-        // SAFETY: localtime_r writes only into `tm`.
-        let mut tm: libc::tm = unsafe { std::mem::zeroed() };
-        let tt: libc::time_t = t as libc::time_t;
-        if !unsafe { libc::localtime_r(&tt, &mut tm) }.is_null() {
-            return tm.tm_gmtoff as i64;
-        }
+        let _ = t;
+        0
     }
-    let _ = t;
-    0
 }
 pub(crate) fn local_hour(t: i64) -> u32 {
-    #[cfg(unix)]
-    {
-        // SAFETY: localtime_r writes only into `tm`.
-        let mut tm: libc::tm = unsafe { std::mem::zeroed() };
-        let tt: libc::time_t = t as libc::time_t;
-        if !unsafe { libc::localtime_r(&tt, &mut tm) }.is_null() {
-            return tm.tm_hour as u32;
-        }
-    }
-    ((t.rem_euclid(86_400)) / 3600) as u32
+    ((t + utc_offset(t)).rem_euclid(86_400) / 3600) as u32
 }
 /// Tests stand in for /proc/uptime with this (0: read the real one).
 #[cfg(test)]

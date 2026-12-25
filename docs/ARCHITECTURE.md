@@ -100,6 +100,7 @@ HDMI source ──► │ C790 (TC358743) ─CSI─► /dev/video0              
 | `netd_tools.rs`, `api/tools.rs` | fail2ban, needrestart, apt-listbugs, libpam-tmpdir (D119): status, limits, bans, restarts, bug checks, removal. Installs go through the hardening items in `netd_hardening.rs` |
 | `netd_packages/`, `system_updates.rs` | System updates (D197): start and refusals, the run as its own unit, state and log on the disk, the system's own automatic updates. One package action at a time. `system_updates.rs` has the answer types that the server shares |
 | `os_updates/` | The job for system updates in the server (D197): `window.rs` finds the next window, `mod.rs` starts the run and records its end, `restart.rs` has the restart, its countdown and the check after the start |
+| `localtime.rs` | The local time for the schedules. It reads `/etc/localtime` again when the time zone changes (D197) |
 | `kernels.rs` | Is a restart needed? Compares kernels only within the family that runs (D197) |
 | `terminal.rs`, `netd_term.rs` | Web terminal (D66): WebSocket bridge with the session rules. The root helper opens the pseudo-terminal and starts the login shell |
 | `modules.rs` | Kernel modules and packages (D67): protected-module list, `/proc/modules` parsing, package-manager detection |

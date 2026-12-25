@@ -299,6 +299,35 @@ pub fn path() -> PathBuf {
     dirs::config_dir().unwrap_or_else(|| PathBuf::from(".")).join("tapkvm").join("client.toml")
 }
 
+/// Replace the file `p`. It can hold a sign-in token: created 0600, never readable by
+/// others even for a moment.
+pub fn write_private(p: &std::path::Path, bytes: &[u8]) -> anyhow::Result<()> {
+    use std::io::Write;
+    if let Some(d) = p.parent() {
+        std::fs::create_dir_all(d)?;
+    }
+    let tmp = p.with_extension("toml.tmp");
+    let _ = std::fs::remove_file(&tmp);
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.mode(0o600);
+    }
+    let mut f = o.open(&tmp)?;
+    f.write_all(bytes)?;
+    // On the disk before the rename: a power cut never leaves an empty file.
+    f.sync_all()?;
+    drop(f);
+    std::fs::rename(&tmp, p)?;
+    #[cfg(unix)]
+    if let Some(d) = p.parent().and_then(|d| std::fs::File::open(d).ok()) {
+        let _ = d.sync_all();
+    }
+    Ok(())
+}
+
 impl ClientConfig {
     pub fn load() -> anyhow::Result<Self> {
         Self::load_from(&path())
@@ -349,33 +378,7 @@ impl ClientConfig {
         if let Err(e) = Self::load_from(p) {
             anyhow::bail!("not saved: the settings file does not read, and it is not replaced ({e:#})");
         }
-        if let Some(d) = p.parent() {
-            std::fs::create_dir_all(d)?;
-        }
-        let tmp = p.with_extension("toml.tmp");
-        // The file holds the sign-in token: created 0600, never readable by
-        // others even for a moment.
-        {
-            use std::io::Write;
-            let _ = std::fs::remove_file(&tmp);
-            let mut o = std::fs::OpenOptions::new();
-            o.write(true).create_new(true);
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::OpenOptionsExt;
-                o.mode(0o600);
-            }
-            let mut f = o.open(&tmp)?;
-            f.write_all(toml::to_string_pretty(self)?.as_bytes())?;
-            // On the disk before the rename: a power cut never leaves an empty file.
-            f.sync_all()?;
-        }
-        std::fs::rename(&tmp, p)?;
-        #[cfg(unix)]
-        if let Some(d) = p.parent().and_then(|d| std::fs::File::open(d).ok()) {
-            let _ = d.sync_all();
-        }
-        Ok(())
+        write_private(p, toml::to_string_pretty(self)?.as_bytes())
     }
 
     /// Out-of-range values from a hand-edited file, brought back into range.

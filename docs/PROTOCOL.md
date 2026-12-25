@@ -212,7 +212,7 @@ All bodies are JSON unless stated otherwise.
 **Background requests.** A web-session request with the header `X-TapKVM-Background: 1` gets
 the usual checks. It is not activity: it does not restart the idle sign-out (D33). The admin
 page sends it on the polls it makes on its own (`/api/status`, `/api/system/stats`, `/api/viewers`,
-`/api/connected`), so an open, unattended tab still signs out.
+`/api/connected`, `/api/jobs` while a job runs), so an open, unattended tab still signs out.
 
 **Accepted risks (D142).** Some actions can do harm, but an admin may still want them. Such an
 action changes nothing and answers:
@@ -223,7 +223,9 @@ action changes nothing and answers:
 
 Send the same request again with `"risk_ack": "<code>"` in the body (for a raw
 upload: `?risk_ack=<code>`), and the action goes ahead. The acceptance is audited as `risk.accepted`.
-The codes are:
+
+The answer can be another question. Then send all accepted codes, with commas between them:
+`"risk_ack": "reboot.in_use,reboot.unsaved"`. The codes are:
 
 - `recording.wear`: a recording folder on an SD card, eMMC or unknown system disk (kept per folder)
 - `recording.ram_cap`: more than 100 MB of recordings in memory (kept)
@@ -290,7 +292,7 @@ turning the USB keyboard/mouse gadget on without a USB device controller.
 | `GET /api/listbugs` | `settings.view` | The last apt-listbugs check: `{last:{at, packages, bugs:[{package, severity, id, title}]}\|null, running, outcome}`. |
 | `POST /api/listbugs` | `system.manage`, **elev** | Start a check of the pending updates against Debian's bug tracker (audited `listbugs.check`). |
 | `GET /api/jobs` | `settings.view` | Scheduled jobs (D100): `{jobs:[{id, title, what, choices, schedule, link, last, ok, result, ms, next, running, can_run, reboot, set_perm, run_perm, history:[{t, ok, result, ms, by}]}], clock_trusted}`. `set_perm`: what changing the schedule needs (`security.manage` for a security setting, else `settings.manage`, null without a schedule). `run_perm`: what Run now needs besides `settings.view`. `reboot`: the job restarts the device (the page asks first). For those jobs, `next` is the next 03:00 to 05:00 local window that the scheduler will use. The row `security_updates` shows the automatic updates of the system itself (D197): `schedule` is `on`, `off`, `not available` or `unknown`, and `security` has `{available, on, program, scope, origins, last_run, last_ok, last_result, next_run}`. |
-| `POST /api/jobs/{id}` | the job's `set_perm` (`security.manage` + elevation for a security setting) | `{every}`: change an owned job's schedule (audited `job.schedule`). |
+| `POST /api/jobs/{id}` | the job's `set_perm` (`security.manage` + elevation for a security setting, `system.manage` + elevation for `system_updates`) | `{every}`: change an owned job's schedule (audited `job.schedule`). |
 | `GET /api/jobs/system_updates` | `settings.view` | The monthly system updates (D197): `{job, day, from, to, when, next, clock_trusted, refused, helper, restart}`. `job`: the row of `GET /api/jobs`. `refused`: why the last start did not happen (`{at, code, text}`). `helper`: `{pm, unsupported, running, still_running, run}`. `run` has `status`, `step`, `message`, `notes`, `restart` and `changes:[{name, old, new}]` (no `old`: new package, no `new`: removed). `restart`: `{mode, countdown, pending, checked}`. `pending`: `{run, reason, since, automatic, attempts, missed, after, postpones_left, blocked, requested}` or null |
 | `POST /api/jobs/system_updates` | `system.manage`, **elev** | `{every?, day?, from?, to?, restart?}`: only the given fields change (audited `job.schedule`). `every`: `off` or `monthly`. `day`: `first-sunday` to `last-saturday`, or `1` to `31` (the last day in a shorter month). `from` and `to`: `HH:MM`, local time, 30 minutes apart at least. `restart`: `ask`, `needed` or `never`. Answer as `GET` |
 | `POST /api/jobs/system_updates/run` | `system.manage`, **elev** | Start now, also outside the window: `{started:true, task, id}`. A refusal is 400 with the reason. It does not count as a run |

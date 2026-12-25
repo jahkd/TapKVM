@@ -395,6 +395,36 @@ async fn an_interrupted_or_failed_run_is_an_alert() {
     }
 }
 
+/// A run that was called cut off can still work. Its real end counts, with its restart.
+#[tokio::test]
+async fn the_real_end_replaces_a_false_one() {
+    let r = Rig::new("late-end").await;
+    let t = r.w.start + 60;
+    job::schedule(&r.app, &r.env(t)).await;
+    let id = job::state(&r.app).run.unwrap();
+    r.end(RunStatus::Interrupted, "cut off while starting", &[], 0);
+    assert!(!job::follow(&r.app, &r.env(t + 1)).await.unwrap().ended.unwrap().ok);
+    assert!(job::follow(&r.app, &r.env(t + 2)).await.unwrap().ended.is_none(), "recorded once");
+    {
+        let mut h = r.helper.lock().unwrap();
+        h.status.running = true;
+        h.status.run.as_mut().unwrap().status = RunStatus::Running;
+    }
+    job::follow(&r.app, &r.env(t + 3)).await;
+    assert_eq!(job::state(&r.app).run, Some(id));
+    r.end(RunStatus::Done, "3 packages updated", &["a new kernel is installed"], t + 600);
+    let end = job::follow(&r.app, &r.env(t + 600)).await.unwrap().ended.expect("the real end");
+    assert!(end.ok && end.id == id, "{end:?}");
+    let st = job::state(&r.app);
+    assert!(st.restart.is_some() && st.run.is_none(), "{st:?}");
+    let last = r.audits("system.updates_end").into_iter().find(|a| a.1.contains("done")).unwrap();
+    assert_eq!(last.0, r.audits("system.updates_start").first().unwrap().0);
+    assert_eq!(r.history()[0]["by"], "schedule", "still the run of the schedule: {:?}", r.history());
+    assert!(job::follow(&r.app, &r.env(t + 700)).await.unwrap().ended.is_none(), "once");
+    job::schedule(&r.app, &r.env(t + 700)).await;
+    assert_eq!(r.starts(), 1, "the window had its run");
+}
+
 #[tokio::test]
 async fn a_start_that_fails_is_one_failed_run() {
     let r = Rig::new("nostart").await;
@@ -420,6 +450,92 @@ async fn two_starts_at_once_are_one_run() {
     let (a, b) = tokio::join!(job::start(&r.app, &env, "admin", "-", None), job::start(&r.app, &env, "admin2", "-", None));
     assert!(a.is_ok() != b.is_ok());
     assert_eq!(r.starts(), 1);
+}
+
+/// The second start is refused and must not take the first one's place: the
+/// window had its run, and the trail names who started it.
+#[tokio::test]
+async fn a_second_start_does_not_forget_who_asked_first() {
+    let r = Rig::new("second").await;
+    let t = r.w.start + 60;
+    let env = r.env(t);
+    let (first, second) = tokio::join!(job::schedule(&r.app, &env), job::start(&r.app, &env, "admin", "192.0.2.1", None));
+    let () = first;
+    assert!(second.is_err() && r.starts() == 1);
+    r.end(RunStatus::Done, "ok", &[], t + 60);
+    job::follow(&r.app, &r.env(t + 60)).await;
+    assert_eq!(r.history()[0]["by"], "schedule");
+    job::schedule(&r.app, &r.env(t + 3000)).await;
+    assert_eq!(r.starts(), 1, "one run in the window");
+}
+
+/// A refusal of the helper keeps an earlier start whose answer was lost.
+#[tokio::test]
+async fn a_refused_start_keeps_the_one_with_a_lost_answer() {
+    let r = Rig::new("lost").await;
+    let t = r.w.start + 60;
+    let mut st = serde_json::to_value(job::state(&r.app)).unwrap();
+    st["asked"] = json!({ "by": "schedule", "at": t, "window": r.w });
+    r.app.db.set_setting(job::KEY_STATE, &st.to_string()).unwrap();
+    r.helper.lock().unwrap().refused = Some(Refusal::new("package_work", "the start of the system updates runs"));
+    assert!(job::start(&r.app, &r.env(t + 5), "admin", "192.0.2.1", None).await.is_err());
+    r.helper.lock().unwrap().status =
+        Status { running: true, run: Some(Run { id: t, boot_id: "boot-1".into(), ..Default::default() }), ..Default::default() };
+    job::follow(&r.app, &r.env(t + 10)).await;
+    assert_eq!(r.audits("system.updates_start"), [("system".into(), t.to_string(), "ok".into())]);
+    r.end(RunStatus::Done, "ok", &[], t + 60);
+    job::follow(&r.app, &r.env(t + 60)).await;
+    assert_eq!(r.history()[0]["by"], "schedule");
+}
+
+/// The clock was not trusted for the whole window: nothing could run, and
+/// that is an alert as soon as the time is right again.
+#[tokio::test]
+async fn a_window_with_an_untrusted_clock_is_an_alert() {
+    let r = Rig::new("blind").await;
+    let (log, _sub) = events();
+    let blind = |t| Env { trusted: false, ..r.env(t) };
+    for t in (r.w.start..r.w.end).step_by(600) {
+        job::schedule(&r.app, &blind(t)).await;
+    }
+    assert!(alarms(&log).is_empty());
+    job::schedule(&r.app, &r.env(r.w.end + 60)).await;
+    job::schedule(&r.app, &r.env(r.w.end + 120)).await;
+    let a = alarms(&log);
+    assert!(a.len() == 1 && a[0].contains("the clock is not trusted"), "{a:?}");
+    assert_eq!(r.audits("system.updates_missed").len(), 1);
+    // Not trusted again, outside a window: nothing was missed.
+    job::schedule(&r.app, &blind(r.w.end + 1000)).await;
+    job::schedule(&r.app, &r.env(r.w.end + 9000)).await;
+    assert!(alarms(&log).is_empty());
+    assert_eq!(r.starts(), 0);
+}
+
+/// A job that is off missed nothing, and its card gives no reason.
+#[tokio::test]
+async fn a_job_that_is_off_misses_no_window() {
+    let r = Rig::new("blindoff").await;
+    r.app.db.set_setting(job::KEY_EVERY, "off").unwrap();
+    job::schedule(&r.app, &r.env(r.w.start - 600)).await;
+    job::schedule(&r.app, &Env { trusted: false, ..r.env(r.w.start) }).await;
+    job::schedule(&r.app, &r.env(r.w.end + 60)).await;
+    assert!(job::state(&r.app).refused.is_none());
+}
+
+/// The right time comes back inside the window: the run starts, and nothing was missed.
+#[tokio::test]
+async fn a_clock_that_is_right_again_in_the_window_starts_the_run() {
+    let r = Rig::new("blindshort").await;
+    let (log, _sub) = events();
+    job::schedule(&r.app, &Env { trusted: false, ..r.env(r.w.start) }).await;
+    job::schedule(&r.app, &r.env(r.w.start + 1200)).await;
+    assert_eq!(r.starts(), 1);
+    r.end(RunStatus::Done, "ok", &[], r.w.start + 1300);
+    job::follow(&r.app, &r.env(r.w.start + 1300)).await;
+    // The clock is lost after the run: this window had its run.
+    job::schedule(&r.app, &Env { trusted: false, ..r.env(r.w.start + 1400) }).await;
+    job::schedule(&r.app, &r.env(r.w.end + 60)).await;
+    assert!(alarms(&log).is_empty());
 }
 
 // ------------------------------------------------------------------ the restart
@@ -574,6 +690,60 @@ async fn a_restart_only_in_the_window_and_an_alert_after_three() {
     assert!(r.counting());
 }
 
+/// With the job on, each window has a new run. The windows without the restart add up all the same.
+#[tokio::test]
+async fn three_windows_with_a_run_and_no_restart_are_an_alert() {
+    let r = Rig::new("eachrun").await;
+    needed(&r);
+    let (log, _sub) = events();
+    let viewer = r.app.hub.register("anna".into(), None, "laptop".into(), "linux".into(), "192.0.2.7".into());
+    let mut w = r.w;
+    for n in 1..=3 {
+        r.look(w.start + 5).await;
+        job::schedule(&r.app, &r.env(w.start + 60)).await;
+        assert_eq!(r.starts(), n);
+        r.end(RunStatus::Done, "3 packages updated", &["a new kernel is installed"], w.start + 600);
+        job::follow(&r.app, &r.env(w.start + 600)).await;
+        r.look(w.start + 700).await;
+        assert!(alarms(&log).is_empty(), "window {n}");
+        r.look(w.end + 60).await;
+        w = Schedule::load(&r.app).next(w.end + 60);
+    }
+    let a = alarms(&log);
+    assert!(a.len() == 1 && a[0].contains("3 windows") && a[0].contains("anna watches"), "{a:?}");
+    // A run that needs no restart ends the count.
+    r.app.hub.unregister(viewer.id);
+    job::schedule(&r.app, &r.env(w.start + 60)).await;
+    r.end(RunStatus::Done, "ok", &[], w.start + 600);
+    job::follow(&r.app, &r.env(w.start + 600)).await;
+    r.look(w.start + 700).await;
+    job::start(&r.app, &r.env(w.start + 800), "admin", "-", None).await.unwrap();
+    r.end(RunStatus::Done, "ok", &["a new kernel is installed"], w.start + 900);
+    job::follow(&r.app, &r.env(w.start + 900)).await;
+    let env = r.env(w.start + 900);
+    let v = restart::view(&r.app, &Schedule::load(&r.app), &job::state(&r.app), &env);
+    assert_eq!(v["pending"]["missed"], 0, "{v}");
+}
+
+/// Runs that end too late for the countdown: nothing was asked, and the alert still says why.
+#[tokio::test]
+async fn an_alert_for_runs_that_end_too_late_has_a_reason() {
+    let r = Rig::new("latealert").await;
+    needed(&r);
+    let (log, _sub) = events();
+    let mut w = r.w;
+    for _ in 1..=3 {
+        job::schedule(&r.app, &r.env(w.start + 60)).await;
+        r.end(RunStatus::Done, "ok", &["a new kernel is installed"], w.end - 120);
+        job::follow(&r.app, &r.env(w.end - 120)).await;
+        r.look(w.end - 110).await;
+        r.look(w.end + 60).await;
+        w = Schedule::load(&r.app).next(w.end + 60);
+    }
+    let a = alarms(&log);
+    assert!(a.len() == 1 && a[0].contains("no time was left in the window"), "{a:?}");
+}
+
 #[tokio::test]
 async fn never_and_ask_do_not_restart() {
     for mode in ["never", "ask"] {
@@ -619,6 +789,24 @@ async fn postpone_three_times_in_a_window() {
     assert!(r.counting());
     restart::postpone(&r.app, &r.env(next.start + 6), "anna", "192.0.2.7", restart::Until::Hour).expect("a new window, a new count");
     assert_eq!(r.audits("system.restart_postponed").len(), 5);
+}
+
+/// A postponed restart never comes at the end of an old countdown.
+#[tokio::test]
+async fn a_countdown_that_was_postponed_ends() {
+    let r = Rig::new("late").await;
+    needed(&r);
+    let t = r.run_needs_restart().await;
+    r.look(t).await;
+    assert!(r.counting());
+    // The state as a postpone leaves it, with the countdown still there.
+    let mut st = serde_json::to_value(job::state(&r.app)).unwrap();
+    st["restart"]["after"] = json!(t + 3600);
+    r.app.db.set_setting(job::KEY_STATE, &st.to_string()).unwrap();
+    r.look(t + 301).await;
+    assert!(!r.counting() && r.reboots() == 0);
+    r.look(t + 3605).await;
+    assert!(r.counting() && r.reboots() == 0, "a new countdown, and no restart without it");
 }
 
 /// The right is checked for each request, over HTTPS and over the stream.
@@ -733,6 +921,71 @@ async fn the_schedule_over_the_api() {
     assert_eq!(a.post(URL, json!({ "every": "off" })).await.status, S::OK);
 }
 
+/// Every way to the schedule, *Run now* and the restart choice needs
+/// `system.manage` and elevation, also with another spelling of the address.
+#[tokio::test]
+async fn no_other_way_to_the_schedule_with_less_rights() {
+    let r = Rig::new("ways").await;
+    r.app.db.set_setting(job::KEY_EVERY, "off").unwrap();
+    let a = elevated_admin(&r.app).await;
+    // Everything but the right to manage the system.
+    let perms: Vec<&str> = crate::perm::Perm::ALL.iter().map(|p| p.key()).filter(|k| *k != "system.manage").collect();
+    let id = user_in(&r.app, &a, "most", &[]).await;
+    assert_eq!(a.post(&format!("/api/users/{id}"), json!({ "perms": perms })).await.status, S::OK);
+    let most = web(&r.app, "most", "user-password-1").await;
+    assert_eq!(most.post("/api/elevate", json!({ "password": "user-password-1" })).await.status, S::OK);
+    let plain = web(&r.app, "admin", ADMIN_PW.as_str()).await;
+    let before = r.app.db.all_settings().unwrap().into_iter().filter(|(k, _)| k.starts_with("sysupdates.") || k == job::KEY_EVERY);
+    let before: Vec<_> = before.collect();
+    let monthly = json!({ "every": "monthly" });
+    for (path, body) in [
+        ("/api/jobs/system_updates", json!({ "every": "monthly", "restart": "needed" })),
+        ("/api/jobs/system%5Fupdates", monthly.clone()),
+        ("/api/jobs/%73ystem_updates", monthly.clone()),
+        ("/api/jobs/system_updates/run", json!({})),
+        ("/api/jobs/system%5Fupdates/run", json!({})),
+        ("/api/jobs/system_updates/restart", json!({})),
+        ("/api/backups/restore", json!({ "name": "x.tapkvmbak" })),
+        ("/api/backups/restore/apply", json!({ "token": "x", "identity": "keep" })),
+        ("/api/system/restore", json!({})),
+    ] {
+        let j = most.post(path, body.clone()).await;
+        assert_eq!(j.status, S::FORBIDDEN, "{path}: {}", j.json);
+        let j = plain.post(path, body).await;
+        assert_eq!(j.json["code"], "elevation_required", "{path}: {} {}", j.status, j.json);
+    }
+    // The general settings route and the switches do not know these keys.
+    let keys = json!({ "sysupdates.restart": "needed", "job.system_updates.every": "monthly" });
+    let _ = most.post("/api/settings", keys).await;
+    for id in ["system_updates", "job.system_updates.every", "sysupdates.restart"] {
+        assert_eq!(most.post(&format!("/api/automations/{id}"), json!({ "on": true })).await.status, S::NOT_FOUND, "{id}");
+    }
+    let after = r.app.db.all_settings().unwrap().into_iter().filter(|(k, _)| k.starts_with("sysupdates.") || k == job::KEY_EVERY);
+    assert_eq!(after.collect::<Vec<_>>(), before);
+    assert_eq!(r.starts() + r.reboots(), 0);
+    // `admin config`, also `import`: root only.
+    let commit = crate::control::Ctl::ConfigCommit { changes: vec![(job::KEY_RESTART.into(), Some("needed".into()))] };
+    assert!(crate::control::root_only(&commit) && !crate::control::peer_allowed(&commit, 1000, 999));
+    // With the rights, the other spelling has the same checks as the usual one.
+    r.helper.lock().unwrap().status.unsupported = Some("no package manager".into());
+    assert_eq!(a.post("/api/jobs/system%5Fupdates", monthly.clone()).await.status, S::BAD_REQUEST);
+    r.helper.lock().unwrap().status.unsupported = None;
+    let j = a.post("/api/jobs/system%5Fupdates", monthly).await;
+    assert_eq!((j.status, &j.json["schedule"]), (S::OK, &json!("monthly")), "{}", j.json);
+}
+
+/// What a job's schedule needs is what the list says, for each job.
+#[tokio::test]
+async fn each_schedule_needs_the_right_that_the_list_names() {
+    let (app, _rx) = test_app();
+    let plain = web(&app, "admin", ADMIN_PW.as_str()).await;
+    for j in crate::jobs::JOBS.iter().filter(|j| !j.choices.is_empty()) {
+        let weak = crate::jobs::set_perm(&format!("job.{}.every", j.id)) == crate::perm::Perm::SettingsManage;
+        let r = plain.post(&format!("/api/jobs/{}", j.id), json!({ "every": "off" })).await;
+        assert_eq!(r.json["code"] != "elevation_required", weak, "{}: {}", j.id, r.json);
+    }
+}
+
 #[tokio::test]
 async fn run_now_and_its_log_over_the_api() {
     let r = Rig::new("apirun").await;
@@ -795,7 +1048,10 @@ async fn restart_now_asks_when_someone_uses_the_device() {
     let j = a.post(&url, json!({ "risk_ack": "reboot.in_use" })).await;
     assert!(j.status == S::OK || j.json.to_string().contains("reboot.unsaved"), "{}", j.json);
     if j.status != S::OK {
-        assert_eq!(a.post(&url, json!({ "risk_ack": "reboot.unsaved" })).await.status, S::OK);
+        // Each answer counts only for its own question.
+        let j = a.post(&url, json!({ "risk_ack": "reboot.unsaved" })).await;
+        assert_eq!((j.status, &j.json["risk"]), (S::CONFLICT, &json!("reboot.in_use")), "{}", j.json);
+        assert_eq!(a.post(&url, json!({ "risk_ack": "reboot.in_use,reboot.unsaved" })).await.status, S::OK);
     }
     assert_eq!(r.reboots(), 1);
     assert!(r.audits("system.reboot").iter().any(|x| x.0 == "admin"));

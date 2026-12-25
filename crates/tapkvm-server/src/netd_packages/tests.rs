@@ -94,6 +94,48 @@ async fn a_unit_that_does_not_start_is_a_failed_run() {
     assert_eq!(state(&root).status, RunStatus::Failed);
 }
 
+/// mkinitramfs and dracut unpack hundreds of MB there, and a power cut leaves them.
+#[tokio::test]
+async fn what_an_interrupted_run_left_in_its_temporary_folder_goes() {
+    const LEFT: &str = "/var/lib/tapkvm-updates/tmp/mkinitramfs_x/usr/lib/big.ko";
+    let fill = |root: &Path| {
+        put(root, LEFT, "x");
+        put(root, "/var/lib/tapkvm-updates/tmp/file", "x");
+        put(root, "/srv/keep", "x");
+        std::os::unix::fs::symlink(root.join("srv"), root.join("var/lib/tapkvm-updates/tmp/link")).unwrap();
+    };
+    let left = |root: &Path| std::fs::read_dir(root.join("var/lib/tapkvm-updates/tmp")).unwrap().count();
+    let (fk, _, root) = ready("su-tmp", Script::new().on("systemd-run", Ok("")));
+    fill(&root);
+    assert_eq!(with(fk, start(data())).await.unwrap().refused, None);
+    assert_eq!((left(&root), get(&root, "/srv/keep").as_str()), (0, "x"), "a link is not followed");
+    // Before the free space is measured: they can be the reason that it is too little.
+    let (fk, s, root) = ready("su-tmp-full", Script::new());
+    fill(&root);
+    put(&root, "/.free", "/ 209715200\n");
+    refused(&fk, &s, &root, "space").await;
+    assert_eq!(left(&root), 0);
+    // A run that works uses the folder.
+    let (fk, s, root) = ready("su-tmp-run", Script::new().on("systemctl is-active", Ok("active\n")));
+    fill(&root);
+    put_state(&root, &running(5, Step::Install, now()));
+    refused(&fk, &s, &root, "running").await;
+    assert_eq!(left(&root), 3);
+    // And a run leaves nothing behind.
+    let (fk, _, root) = ready("run-tmp", apt_answers("", ""));
+    fill(&root);
+    assert_eq!(work(&fk, &root, "apt").await.status, RunStatus::Done);
+    assert_eq!((left(&root), get(&root, "/srv/keep").as_str()), (0, "x"));
+}
+
+/// A shutdown ends a step that takes longer. The question says so.
+#[test]
+fn the_question_names_how_long_a_restart_waits() {
+    let r = crate::risk::ALL.iter().find(|r| r.code == crate::risk::REBOOT_UPDATES).unwrap();
+    assert!(unit_args("x").contains(&"--property=TimeoutStopSec=30min".to_string()));
+    assert!(r.reason.contains("30 minutes"), "{}", r.reason);
+}
+
 /// `start` is refused with `code`, and that is not a run: nothing is written or started.
 async fn refused(fk: &Fake, s: &Script, root: &Path, code: &str) -> String {
     let before = get(root, &format!("{RECORDS}/state.json"));
@@ -224,7 +266,7 @@ async fn a_system_without_a_way_to_update_says_so() {
 /// A source that names "stable" follows Debian to its next release.
 #[tokio::test]
 async fn updates_never_change_the_distribution_release() {
-    let (fk, s, root) = ready("su-release", Script::new().on("systemd-run", Ok("")));
+    let (fk, _, root) = ready("su-release", Script::new().on("systemd-run", Ok("")));
     let rel = |f: &str, origin: &str, codename: &str| {
         put(&root, &format!("/var/lib/apt/lists/{f}"), &format!("Origin: {origin}\nSuite: x\nCodename: {codename}\n"))
     };
@@ -234,9 +276,35 @@ async fn updates_never_change_the_distribution_release() {
     // Other people's repositories name their releases as they like.
     rel("download.example.com_dists_stable_InRelease", "Example", "stable");
     assert_eq!(with(fk.clone(), check(data())).await.refused, None);
+    // The old lists do not stop a start: only the run reads the sources again.
     rel("deb.debian.org_debian_dists_stable_InRelease", "Debian", "forky");
-    let t = refused(&fk, &s, &root, "release").await;
-    assert!(t.contains("forky") && t.contains("trixie"), "{t}");
+    assert_eq!(with(fk, check(data())).await.refused, None);
+    let real = |s: &Script, what: &str| s.calls().iter().any(|c| c.contains(what) && !c.contains(" -s ") && !c.contains("--assume-no"));
+
+    const STABLE: &str = "/var/lib/apt/lists/deb.debian.org_debian_dists_stable_InRelease";
+    let forky = "Origin: Debian\nCodename: forky\n";
+    let (fk, s1, root) = ready("run-release", apt_answers("", ""));
+    put(&root, STABLE, forky);
+    let r = work(&fk, &root, "apt").await;
+    assert_eq!(r.status, RunStatus::Refused, "{r:?}");
+    assert!(r.message.contains("forky") && r.message.contains("trixie"), "{}", r.message);
+    assert!(!real(&s1, " install") && !real(&s1, "full-upgrade"), "nothing comes from there, also no repair: {:?}", s1.calls());
+    // The administrator corrected the sources: the run removes the old list.
+    let at = std::sync::Arc::new(std::sync::Mutex::new(std::path::PathBuf::new()));
+    let list = at.clone();
+    let (fk, _, root) = ready(
+        "run-release-ok",
+        apt().on_fn("apt-get", move |a| {
+            if a.contains(&"update") {
+                let _ = std::fs::remove_file(list.lock().unwrap().join(STABLE.trim_start_matches('/')));
+            }
+            Ok(String::new())
+        }),
+    );
+    *at.lock().unwrap() = root.clone();
+    put(&root, STABLE, forky);
+    let r = work(&fk, &root, "apt").await;
+    assert_eq!(r.status, RunStatus::Done, "{r:?}");
 
     let (mut fk, s, root) = ready("su-releasever", Script::new());
     fk.pm = "dnf";
@@ -296,6 +364,20 @@ async fn a_run_cut_off_by_a_restart_is_interrupted() {
     let (fk, _, root) = ready("su-mute", Script::new().on("systemctl is-active", Err("Failed to connect to bus")));
     put_state(&root, &running(5, Step::Install, now()));
     assert!(with(fk, status()).await.running);
+}
+
+/// The file says "running" before systemd has the unit.
+#[tokio::test]
+async fn a_look_while_the_unit_starts_sees_a_run() {
+    let (fk, _, root) = ready("su-starting", Script::new().on("systemctl is-active", Err("inactive")));
+    put_state(&root, &running(5, Step::Start, now()));
+    let st = with(fk.clone(), status()).await;
+    assert!(st.running && st.run.unwrap().status == RunStatus::Running);
+    // The start did not get as far as the unit.
+    put_state(&root, &running(5, Step::Start, now() - 120));
+    assert_eq!(with(fk.clone(), status()).await.run.unwrap().status, RunStatus::Interrupted);
+    put_state(&root, &Run { boot_id: "boot-0".into(), ..running(5, Step::Start, now()) });
+    assert_eq!(with(fk, status()).await.run.unwrap().status, RunStatus::Interrupted);
 }
 
 #[tokio::test]
@@ -389,7 +471,7 @@ async fn apt_repairs_refreshes_upgrades_and_cleans_without_a_question() {
         .filter(|c| c.starts_with("dpkg --") || c.starts_with("apt-get"))
         .filter(|c| !c.contains(" -s ") && !c.contains("--assume-no"))
         .collect();
-    let order = ["dpkg --force-confdef --force-confold --configure -a", " install", " update", " full-upgrade", " autoremove", " clean"];
+    let order = ["dpkg --force-confdef --force-confold --configure -a", " update", " install", " full-upgrade", " autoremove", " clean"];
     assert_eq!(real.len(), order.len(), "{real:?}");
     for (c, o) in real.iter().zip(order) {
         assert!(c.contains(o), "{o}: {real:?}");
@@ -412,6 +494,71 @@ async fn apt_repairs_refreshes_upgrades_and_cleans_without_a_question() {
     assert!(pins.contains("Package: vim"), "the admin's own choices stay: {pins}");
     assert!(!s.ran("apt-mark"));
     assert!(get(&root, &format!("{RECORDS}/run-5.log")).contains("Reading package lists"));
+}
+
+/// The steps of `s` that change something, by their last words.
+fn apt_steps(s: &Script) -> Vec<String> {
+    let real = |c: &String| (c.starts_with("dpkg --") || c.starts_with("apt-get")) && !c.contains(" -s ") && !c.contains("--assume-no");
+    s.calls().into_iter().filter(real).map(|c| c.rsplit(' ').next().unwrap().to_string()).collect()
+}
+
+/// The power failed between two packages: the new program is unpacked, and the
+/// library of exactly its version is not. dpkg alone cannot repair that.
+#[tokio::test]
+async fn a_package_that_waits_for_its_dependency_is_repaired() {
+    const WAITS_FOR: &str = "dpkg: error processing package demoapp (--configure):\n dependency problems - leaving unconfigured\nErrors were encountered while processing:\n demoapp";
+    let machine = |name: &str, failures: usize| {
+        let n = std::sync::atomic::AtomicUsize::new(0);
+        let s = Script::new().on("dpkg-query -W", Ok("ii \tcurl\t1\n")).on("apt-get", Ok("")).on_fn("dpkg --force-confdef", move |_| {
+            if n.fetch_add(1, std::sync::atomic::Ordering::SeqCst) < failures { Err(WAITS_FOR.into()) } else { Ok(String::new()) }
+        });
+        ready(name, s)
+    };
+    let (fk, s, root) = machine("run-unpacked", 1);
+    let r = work(&fk, &root, "apt").await;
+    assert_eq!(r.status, RunStatus::Done, "{r:?}");
+    assert_eq!(apt_steps(&s)[..5], ["-a", "update", "install", "-a", "full-upgrade"]);
+    // What apt could not repair either ends the run, before the updates.
+    let (fk, s, root) = machine("run-unpacked-bad", 9);
+    let r = work(&fk, &root, "apt").await;
+    assert_eq!((r.status, r.step), (RunStatus::Failed, Step::Repair), "{r:?}");
+    assert_eq!(apt_steps(&s), ["-a", "update", "install", "-a"]);
+}
+
+/// The repair needs the new lists: the old ones name files that the mirror no
+/// longer has. But one bad source must not keep the system half installed.
+#[tokio::test]
+async fn a_source_that_fails_does_not_stop_the_repair() {
+    let script = || {
+        apt().on_fn("apt-get", |a| {
+            if a.contains(&"update") {
+                return Err(
+                    "Reading package lists...\nE: The repository 'https://repo.example.com stable Release' does not have a Release file."
+                        .into(),
+                );
+            }
+            Ok(String::new())
+        })
+    };
+    // apt keeps the list of a source that the administrator removed while another one fails.
+    let (fk2, _, root2) = ready("run-badsource-old", script());
+    put(&root2, "/var/lib/apt/lists/deb.debian.org_debian_dists_stable_InRelease", "Origin: Debian\nCodename: forky\n");
+    let r = work(&fk2, &root2, "apt").await;
+    assert!(r.status == RunStatus::Refused && r.message.contains("forky") && r.message.contains("repo.example.com"), "{r:?}");
+    let (fk, s, root) = ready("run-badsource", script());
+    let r = work(&fk, &root, "apt").await;
+    assert_eq!((r.status, r.step), (RunStatus::Failed, Step::Lists), "{r:?}");
+    assert!(r.message.contains("reading the package lists") && r.message.contains("repo.example.com"), "{}", r.message);
+    assert_eq!(apt_steps(&s), ["-a", "update", "install"]);
+}
+
+/// A power cut right after the start of a run can leave an empty file.
+#[tokio::test]
+async fn an_empty_list_of_packages_is_not_the_state_before() {
+    let (fk, _, root) = ready("run-empty", apt_answers("", ""));
+    put(&root, &format!("{RECORDS}/packages-before"), "");
+    let r = work(&fk, &root, "apt").await;
+    assert_eq!(r.message, "1 package updated, 1 installed, 1 removed", "{r:?}");
 }
 
 /// What a run that was cut off had already changed is in the list of the next one.
@@ -545,13 +692,35 @@ async fn dnf_and_pacman_do_the_same_steps() {
     assert_eq!(
         real,
         [
-            "dnf -y remove --duplicates --exclude=tapkvm*",
             "dnf -y --refresh makecache",
             "dnf -y upgrade --exclude=tapkvm*",
+            "dnf --assumeno remove --duplicates --noautoremove --exclude=tapkvm*",
+            "dnf -y remove --duplicates --noautoremove --exclude=tapkvm*",
             "dnf -y autoremove",
             "dnf -y clean packages"
         ]
     );
+    // The old version of a library goes only without the programs that still need it.
+    let s = Script::new()
+        .on("rpm -qa", Ok(""))
+        .on("dnf -q repoquery --duplicates", Ok("demolib\n"))
+        .on("dnf --assumeno", Ok("Removing:\n demolib noarch 0:1-1 t 2.0 B\nRemoving dependent packages:\n demoapp noarch 0:1-1 t 2.0 B\n"))
+        .on("dnf", Ok(""));
+    let (mut fk, s, root) = ready("run-dnf-dup", s);
+    (fk.pm, fk.os) = ("dnf", "fedora");
+    let r = work(&fk, &root, "dnf").await;
+    assert!(r.status == RunStatus::Done && r.notes.iter().any(|n| n.contains("demolib")), "{r:?}");
+    assert!(!s.ran("dnf -y remove"), "{:?}", s.calls());
+    // A repair that fails is not a good run: the history and the alert need it.
+    let s = Script::new()
+        .on("rpm -qa", Ok(""))
+        .on("dnf -q repoquery --duplicates", Ok("demolib\n"))
+        .on("dnf -y remove --duplicates", Err("Error: Problem: package demoapp-1-1 requires demolib = 1"))
+        .on("dnf", Ok(""));
+    let (mut fk, _, root) = ready("run-dnf-dupfail", s);
+    (fk.pm, fk.os) = ("dnf", "fedora");
+    let r = work(&fk, &root, "dnf").await;
+    assert!(r.status == RunStatus::Failed && r.message.contains("demoapp-1-1 requires"), "{r:?}");
     // An orphan that TapKVM needs.
     let s = Script::new().on("rpm -qa", Ok("")).on("dnf -q repoquery --unneeded", Ok("dnsmasq\n")).on("dnf", Ok(""));
     let (mut fk, s, root) = ready("run-dnf-need", s);

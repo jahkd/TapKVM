@@ -101,10 +101,10 @@ if [ -z "$PKGS" ]; then
     PKGS=$JOINED
   done
 fi
-# A release folder of one part (--pkgs): only that part's packages are tested.
+# A release folder of one part (--pkgs): only that part's packages are tested. A joint one has both.
 ONLY=""
 if [ -f "$PKGS/RELEASE.json" ]; then
-  ONLY=$(jq -r '.part // empty' "$PKGS/RELEASE.json")
+  ONLY=$(jq -r '.part // empty | select(. != "joint")' "$PKGS/RELEASE.json")
   [ -z "$ONLY" ] || echo "==> $PKGS holds the $ONLY only: the packages of the other part are not tested"
 fi
 tests_part() { [ -z "$ONLY" ] || [ "$ONLY" = "$1" ]; }

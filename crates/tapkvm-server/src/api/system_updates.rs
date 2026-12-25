@@ -110,9 +110,7 @@ pub(crate) fn restart_request(app: &App, actor: &str, ip: &str, ack: Option<&str
     if job::state(app).restart.is_none() {
         return Err(ApiErr::bad("no restart is waiting"));
     }
-    // The questions after this one come only when it was answered.
-    let asked_later = matches!(ack, Some(risk::REBOOT_UNSAVED | risk::REBOOT_UPDATES));
-    if let Some(who) = restart::in_use(app).filter(|_| !asked_later) {
+    if let Some(who) = restart::in_use(app) {
         risk::check(app, risk::REBOOT_IN_USE, None, ack, &format!("Now: {who}."), (actor, ip))?;
     }
     let req = reboot_request(app, actor, ip, ack)?;

@@ -1039,6 +1039,45 @@ fn a_background_install_waits_for_restart_now_while_a_stream_is_open() {
     assert!(a.relaunched && a.current.is_none(), "restarted, the stream closed first");
 }
 
+/// The person asked for the update, and the install took a long time (up to an hour with the
+/// service of a package). Control or a recording that began meanwhile is not ended: the
+/// notice offers Restart now. A stream alone is closed, as the person asked.
+#[test]
+fn an_update_asked_for_does_not_end_control_or_a_recording() {
+    let installed = |use_it: fn(&mut TapKvmApp)| {
+        let (mut a, rx) = playing(true);
+        let ctx = egui::Context::default();
+        (a.installing, a.install_asked) = (true, true);
+        use_it(&mut a);
+        a.results_tx.send(super::AsyncResult::Installed(Ok(crate::update::Outcome::Restart { version: "99.0.0".into() }))).unwrap();
+        draw(&mut a, &ctx, 2);
+        (a, rx, ctx)
+    };
+    let control: fn(&mut TapKvmApp) = |a| a.shared.lock().unwrap().kvm.as_mut().unwrap().you = true;
+    let recording: fn(&mut TapKvmApp) = |a| {
+        let d = crate::fake_server::tmp("asked-rec");
+        a.shared.lock().unwrap().recorder = Some(crate::record::Recorder::start(&d, "x").unwrap());
+    };
+    for use_it in [control, recording] {
+        let (mut a, _rx, ctx) = installed(use_it);
+        assert!(!a.relaunched && a.current.is_some());
+        assert!(a.update_notice.as_deref().is_some_and(|n| n.contains("Version 99.0.0 is installed")), "{:?}", a.update_notice);
+        assert_eq!(a.update_button(), "Restart now");
+        // The click itself starts it at once.
+        a.perform_now(Action::InstallUpdate, &ctx);
+        assert!(a.relaunched && a.current.is_none());
+    }
+    let (a, ..) = installed(|_| {});
+    assert!(a.relaunched && a.current.is_none());
+    // The last step of a package ends nothing: its dialog shows.
+    let (mut a, _rx) = playing(true);
+    control(&mut a);
+    let step =
+        crate::update::Outcome::Package { path: "x.deb".into(), command: "sudo apt install ./x.deb".into(), version: "99.0.0".into() };
+    a.installed(Ok(step), true);
+    assert!(a.dialog.is_some());
+}
+
 /// D170: with nothing going on in the window (no stream, no dialog, nothing
 /// typed), a background install starts the new version by itself.
 #[test]
@@ -1143,7 +1182,7 @@ fn the_new_version_gets_the_box_and_the_window() {
     let (mut a, _rx) = playing(true);
     let ctx = egui::Context::default();
     a.fullscreen = true;
-    let args = a.relaunch_args(&ctx);
+    let args = a.handover(&ctx).args(a.launch.display);
     assert_eq!((args[0].as_str(), args.len()), ("--resume-window", 3), "{args:?}");
     let r = super::Resume::parse(&args[1]).unwrap();
     assert!(r.fullscreen && r.playing && r.size.is_none(), "{r:?}");
@@ -1156,17 +1195,64 @@ fn the_new_version_gets_the_box_and_the_window() {
     let v = input.viewports.entry(egui::ViewportId::ROOT).or_default();
     (v.inner_rect, v.outer_rect, v.maximized) = (Some(rect), Some(rect), Some(true));
     let mut args = vec![];
-    ctx.run_ui(input, |_| args = a.relaunch_args(&ctx)).textures_delta.clear();
+    ctx.run_ui(input, |_| args = a.handover(&ctx).args(a.launch.display)).textures_delta.clear();
     assert_eq!(args.len(), 2, "no box: {args:?}");
     let r = super::Resume::parse(&args[1]).unwrap();
     assert!(r.maximized && !r.fullscreen && !r.playing);
     assert!(r.size.is_some() && r.pos.is_some());
     // A display is started as one.
     a.launch.display = true;
-    assert_eq!(a.relaunch_args(&ctx)[0], "--fullscreen");
+    assert_eq!(a.handover(&ctx).args(a.launch.display)[0], "--fullscreen");
     for bad in ["", "{}", r#"{"size":[1e9,-5],"pos":null,"maximized":false,"fullscreen":false,"playing":true}"#] {
         assert!(super::Resume::parse(bad).is_none_or(|r| r.size.is_none()), "{bad}");
     }
+}
+
+/// D198: the service starts its own fixed command. The box and the window go over in a file,
+/// which counts one time and for a minute.
+#[test]
+fn under_a_service_the_next_start_gets_the_box_and_the_window() {
+    lock_settings();
+    let p = super::Handover::path();
+    let restart = |change: fn(&mut TapKvmApp)| {
+        let (mut a, _rx, ctx) = updated(true);
+        a.launch.kept = true;
+        change(&mut a);
+        a.perform_now(Action::InstallUpdate, &ctx);
+        assert!(a.relaunched);
+        a
+    };
+    // Another box than the one of the service, and full screen left.
+    let a = restart(|a| {
+        a.current = Some(a.cfg.servers[1].clone());
+        a.fullscreen = false;
+    });
+    #[cfg(unix)]
+    assert_eq!(std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&p).unwrap().permissions()) & 0o777, 0o600);
+    let h = super::Handover::take(&p).expect("handed over");
+    assert_eq!(h.server.as_deref(), Some(a.cfg.servers[1].host_port().as_str()));
+    assert!(h.resume.playing && !h.resume.fullscreen);
+    assert!(super::Handover::take(&p).is_none() && !p.exists(), "one time only");
+    // The list.
+    restart(|a| {
+        a.current = None;
+        a.screen = Screen::Servers;
+    });
+    let h = super::Handover::take(&p).expect("handed over");
+    assert!(h.server.is_none() && !h.resume.playing && h.resume.fullscreen);
+    // Too old: the computer was off, or the service was stopped meanwhile.
+    restart(|_| {});
+    std::fs::File::options()
+        .write(true)
+        .open(&p)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(90))
+        .unwrap();
+    assert!(super::Handover::take(&p).is_none() && !p.exists());
+    // Without a service, the arguments carry it.
+    let (mut a, _rx, ctx) = updated(false);
+    a.perform_now(Action::InstallUpdate, &ctx);
+    assert!(a.relaunched && !p.exists());
 }
 
 /// D198: under the full-screen service the client starts nothing itself: it ends with

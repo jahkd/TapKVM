@@ -202,7 +202,7 @@ impl Netd {
             },
             // The server turns the code into a question (`risk::from_helper`).
             NetdRequest::Reboot if crate::netd_packages::running() => NetdResponse::err(format!(
-                "[{}] The system updates are running. The restart would wait for the step that runs, and leave the updates half done.",
+                "[{}] The system updates are running. The restart would wait up to 30 minutes for the step that runs, and leave the updates half done.",
                 crate::risk::REBOOT_UPDATES
             )),
             NetdRequest::Reboot => self.reboot(&["reboot"]).await,
@@ -226,7 +226,7 @@ impl Netd {
             NetdRequest::SecurityUpdatesStatus => typed(crate::netd_packages::security_status().await),
             NetdRequest::RestartNeed => typed(crate::kernels::restart_need()),
             // `-i`: also past the run's own wish not to shut down. systemd still
-            // waits for the step that runs.
+            // waits for the step that runs, 30 minutes at most (`unit_args`).
             NetdRequest::RebootDuringUpdates => self.reboot(&["reboot", "-i"]).await,
             NetdRequest::RestartServer => {
                 let me = self.clone();

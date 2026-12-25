@@ -776,10 +776,52 @@ impl Resume {
     /// `None`: not readable, the window opens as usual. A size or a place that no screen
     /// has is left out.
     pub fn parse(s: &str) -> Option<Self> {
-        let mut r: Self = serde_json::from_str(s).ok()?;
-        r.size = r.size.filter(|s| s.iter().all(|v| (200.0..=16_000.0).contains(v)));
-        r.pos = r.pos.filter(|p| p.iter().all(|v| (-32_000.0..=32_000.0).contains(v)));
-        Some(r)
+        serde_json::from_str(s).ok().map(Self::checked)
+    }
+
+    fn checked(mut self) -> Self {
+        self.size = self.size.filter(|s| s.iter().all(|v| (200.0..=16_000.0).contains(v)));
+        self.pos = self.pos.filter(|p| p.iter().all(|v| (-32_000.0..=32_000.0).contains(v)));
+        self
+    }
+}
+
+/// The box and the window, for the next start by a service: that has its own fixed arguments (D198).
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+pub struct Handover {
+    pub server: Option<String>,
+    pub resume: Resume,
+}
+
+impl Handover {
+    pub fn path() -> std::path::PathBuf {
+        crate::config::path().with_file_name("restart.json")
+    }
+
+    /// What the client before this one left, one time. Not when it is older than a minute:
+    /// then the service was stopped meanwhile, and its own arguments count.
+    pub fn take(p: &std::path::Path) -> Option<Self> {
+        let text = std::fs::read_to_string(p).ok()?;
+        let age = std::fs::metadata(p).and_then(|m| m.modified()).ok()?.elapsed();
+        std::fs::remove_file(p).ok()?;
+        let h: Self = serde_json::from_str(&text).ok().filter(|_| age.is_ok_and(|a| a < Duration::from_secs(60)))?;
+        Some(Self { resume: h.resume.checked(), ..h })
+    }
+
+    fn leave(&self, p: &std::path::Path) -> anyhow::Result<()> {
+        crate::config::write_private(p, serde_json::to_string(self)?.as_bytes())
+    }
+
+    /// The arguments that open the window again.
+    fn args(self, display: bool) -> Vec<String> {
+        let mut args: Vec<String> = vec![];
+        if display {
+            args.push("--fullscreen".into());
+        }
+        args.push("--resume-window".into());
+        args.push(serde_json::to_string(&self.resume).unwrap_or_default());
+        args.extend(self.server);
+        args
     }
 }
 
@@ -818,6 +860,8 @@ pub struct TapKvmApp {
     discovered: Vec<crate::discover::Found>,
     // player
     stop: Option<watch::Sender<bool>>,
+    /// What the stream tells the box: is this a display that nobody sits at?
+    as_display: watch::Sender<bool>,
     texture: Option<egui::TextureHandle>,
     shown_seq: u64,
     fullscreen: bool,
@@ -908,14 +952,18 @@ impl TapKvmApp {
         // A server named on the command line, else the default one if the
         // preferences say to connect when the app starts.
         let at_start = app.cfg.app.connect_on_start && app.launch.resume.is_none();
+        // The window opens full screen: the app knows it, so the bar works and is shown
+        // first (D133). Before the stream, which tells the box.
+        if app.launch.fullscreen() {
+            app.set_fullscreen(true, ctx);
+        }
         let auto = autoconnect.or_else(|| at_start.then(|| app.cfg.find(None).cloned()).flatten());
         if let Some(s) = auto {
             app.start_player(s, ctx);
         }
-        // The window opens full screen: the app knows it, so the bar works and is shown
-        // first (D133). After a restart the window is as it was, not as the profile says.
-        if app.launch.fullscreen() || app.launch.resume.is_some() {
-            app.set_fullscreen(app.launch.fullscreen(), ctx);
+        // After a restart the window is as it was, not as the profile says.
+        if app.fullscreen && app.launch.resume.is_some() && !app.launch.fullscreen() {
+            app.set_fullscreen(false, ctx);
         }
         app
     }
@@ -950,6 +998,7 @@ impl TapKvmApp {
             error: None,
             discovered: vec![],
             stop: None,
+            as_display: watch::Sender::new(false),
             texture: None,
             shown_seq: 0,
             fullscreen: false,
@@ -1129,11 +1178,12 @@ impl TapKvmApp {
         self.kvm_in.reset();
         self.kvm_was_you = false;
         self.kvm_taken_in_fullscreen = false;
-        self.auto_took = false;
+        (self.auto_took, self.auto_joins) = (false, 0);
         if profile.start_fullscreen && !self.fullscreen {
             self.set_fullscreen(true, ctx);
         }
-        self.rt.spawn(net::run_stream(server.clone(), self.launch.display, tx, out_rx, stop_rx));
+        self.as_display = watch::Sender::new(self.is_display());
+        self.rt.spawn(net::run_stream(server.clone(), self.as_display.subscribe(), tx, out_rx, stop_rx));
         let vtx = spawn_video_decoder(self.shared.clone(), ctx.clone());
         let shared = self.shared.clone();
         let ctx2 = ctx.clone();
@@ -1150,6 +1200,27 @@ impl TapKvmApp {
         self.stop = Some(stop_tx);
         self.current = Some(server);
         self.screen = Screen::Player;
+    }
+
+    /// A display that nobody sits at. Out of full screen, a person uses the window.
+    fn is_display(&self) -> bool {
+        self.launch.display && self.fullscreen
+    }
+
+    /// Tell the box when full screen changed on a display. This breaks the connection for a
+    /// moment, so it waits for the end of control and of a recording.
+    fn tell_display(&mut self) {
+        let now = self.is_display();
+        if *self.as_display.borrow() == now || self.controls_or_records() {
+            return;
+        }
+        let s = self.shared.lock().unwrap();
+        // The same visit to the box: control that the person gave back is not taken again.
+        if s.connected {
+            self.auto_joins = s.joins + 1;
+        }
+        drop(s);
+        self.as_display.send_replace(now);
     }
 
     fn kvm_send(&self, m: Control) {
@@ -1596,7 +1667,7 @@ impl TapKvmApp {
             // installed or downloaded, or one found.
             if self.update_ready.is_some() {
                 if asked {
-                    self.finish_ready(true);
+                    self.finish_asked();
                 }
                 return;
             }
@@ -1624,7 +1695,7 @@ impl TapKvmApp {
                 self.install_wanted = Some(asked);
             }
             // Installed or downloaded already: the button finishes it.
-            OnOffer::AlreadyDone if asked => self.finish_ready(true),
+            OnOffer::AlreadyDone if asked => self.finish_asked(),
             OnOffer::AlreadyDone => {}
         }
     }
@@ -1649,7 +1720,11 @@ impl TapKvmApp {
                 self.update_done = Some(version);
                 self.update_offer = None;
                 self.update_ready = Some(o);
-                self.finish_ready(asked);
+                if asked {
+                    self.finish_asked();
+                } else {
+                    self.finish_ready(false);
+                }
             }
             Err(e) if asked => {
                 self.dialog = Some(dialogs::Dialog::Message { title: "Update not installed".into(), text: format!("{e:#}") })
@@ -1666,14 +1741,20 @@ impl TapKvmApp {
         matches!(self.screen, Screen::Servers) && self.current.is_none() && !self.in_use()
     }
 
+    /// The person controls the source, or takes control now, or records.
+    fn controls_or_records(&self) -> bool {
+        let s = self.shared.lock().unwrap();
+        self.take_when_secure || s.kvm.as_ref().is_some_and(|k| k.you) || s.recorder.is_some()
+    }
+
     /// The person does something that a restart would end: control, a recording, a dialog,
     /// a message, a sign-in, something typed, an admin page that the browser uses.
     fn in_use(&self) -> bool {
+        if self.controls_or_records() {
+            return true;
+        }
         let s = self.shared.lock().unwrap();
-        self.take_when_secure
-            || s.kvm.as_ref().is_some_and(|k| k.you)
-            || s.recorder.is_some()
-            || s.record_error.is_some()
+        s.record_error.is_some()
             || !matches!(self.screen, Screen::Servers | Screen::Player)
             // The dialog about an update holds nothing that a restart could lose.
             || self.dialog.as_ref().is_some_and(|d| !matches!(d, dialogs::Dialog::Update))
@@ -1697,7 +1778,7 @@ impl TapKvmApp {
         let now = Instant::now();
         let when = relaunch(Use {
             blocked: self.in_use(),
-            display: self.launch.display && self.fullscreen,
+            display: self.is_display(),
             untouched: now.saturating_duration_since(self.last_touch),
             notice: self.restart_at.map(|t| t.saturating_duration_since(now)),
         });
@@ -1712,6 +1793,13 @@ impl TapKvmApp {
             Relaunch::In(d) => ctx.request_repaint_after(d),
             Relaunch::Blocked => self.restart_at = None,
         }
+    }
+
+    /// What the person asked for is ready, perhaps an hour after the click. Control or a
+    /// recording that began meanwhile is not ended: the notice has Restart now.
+    fn finish_asked(&mut self) {
+        let restarts = matches!(self.update_ready, Some(crate::update::Outcome::Restart { .. }));
+        self.finish_ready(!(restarts && self.controls_or_records()));
     }
 
     /// The last step of an update installed or downloaded: restart, or show
@@ -1826,9 +1914,8 @@ impl TapKvmApp {
         });
     }
 
-    /// The arguments that open this window again: the same box, or the list, in a window
-    /// like this one.
-    fn relaunch_args(&self, ctx: &egui::Context) -> Vec<String> {
+    /// What opens this window again: the same box, or the list, in a window like this one.
+    fn handover(&self, ctx: &egui::Context) -> Handover {
         let (scale, v) = (ctx.zoom_factor(), ctx.input(|i| i.viewport().clone()));
         let at = |x: f32, y: f32| Some([x * scale, y * scale]);
         let resume = Resume {
@@ -1838,14 +1925,7 @@ impl TapKvmApp {
             fullscreen: self.fullscreen,
             playing: self.current.is_some(),
         };
-        let mut args: Vec<String> = vec![];
-        if self.launch.display {
-            args.push("--fullscreen".into());
-        }
-        args.push("--resume-window".into());
-        args.push(serde_json::to_string(&resume).unwrap_or_default());
-        args.extend(self.current.as_ref().map(ServerEntry::host_port));
-        args
+        Handover { server: self.current.as_ref().map(ServerEntry::host_port), resume }
     }
 
     /// Start this program again (the new version after an update) and close
@@ -1853,9 +1933,9 @@ impl TapKvmApp {
     /// mouse control, as Quit does. From the path recorded at start (audit
     /// B1): after an update, the running file is the `.old` one.
     /// Where a service keeps this program running, it only ends: the service
-    /// would stop a program started from here (D198).
+    /// would stop a program started from here (D198). A file says what to open.
     fn restart(&mut self, ctx: &egui::Context) {
-        let args = self.relaunch_args(ctx);
+        let handover = self.handover(ctx);
         self.stop_player();
         // The tests start nothing and leave no mark.
         if !cfg!(test)
@@ -1864,10 +1944,14 @@ impl TapKvmApp {
             crate::update::mark_tried(&crate::update::tried_path(), v);
         }
         let started = if self.launch.kept {
+            if let Err(e) = handover.leave(&Handover::path()) {
+                tracing::warn!("the new version opens as the service starts it: {e:#}");
+            }
             self.launch.restart.store(true, Ordering::Relaxed);
             Ok(())
         } else {
-            crate::update::program_path().and_then(|exe| if cfg!(test) { Ok(()) } else { launch(&exe, &args) })
+            crate::update::program_path()
+                .and_then(|exe| if cfg!(test) { Ok(()) } else { launch(&exe, &handover.args(self.launch.display)) })
         };
         match started {
             Ok(()) => {
@@ -2166,6 +2250,7 @@ impl TapKvmApp {
         let v = self.view();
         let kvm = v.kvm.clone();
         let profile = self.profile();
+        self.tell_display();
         if kvm.you != self.kvm_was_you {
             self.kvm_in.reset();
             self.kvm_was_you = kvm.you;
@@ -2184,7 +2269,7 @@ impl TapKvmApp {
         // The profile can take control as soon as it is possible, once per
         // connection; a reconnect is a new connection (the box gave control up).
         let joins = self.shared.lock().unwrap().joins;
-        if joins != self.auto_joins {
+        if joins > self.auto_joins {
             self.auto_joins = joins;
             self.auto_took = false;
         }

@@ -37,6 +37,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - System → Restarts asked for a restart on a Raspberry Pi when a newer kernel for another board type was installed. TapKVM now compares only kernels of the type that runs (D197).
 - An update with the `.deb` or `.rpm` did not bring the new rules of the tunnel service.
 - After an update from GitHub, the Update card still showed *Download and install* for the version that runs. It now shows *Reinstall* without a new check.
+- After a change of the time zone of the system, the scheduled restarts used the old zone until TapKVM restarted. The new zone now counts at once.
+- While a job ran, System → Jobs closed an open list and the history every few seconds. An open page also never signed out in that time.
+- If the Update card could not load, *Save* deleted the GitHub repository that was set. The fields are now locked until the card has its data.
+- If an action asks about two risks, the page now asks both questions. Before, the second one ended as an error.
 
 ## [1.4.0] - 2026-12-25
 

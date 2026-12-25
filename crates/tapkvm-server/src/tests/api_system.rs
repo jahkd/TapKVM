@@ -253,6 +253,34 @@ async fn a_reboot_during_system_updates_is_an_accepted_risk() {
     assert_eq!(audit_of(&app, "risk.accepted").len(), 1);
 }
 
+/// The save fails while the system updates run: two questions, and one request
+/// that answers both.
+#[tokio::test]
+async fn a_reboot_with_two_risks_takes_both_answers() {
+    let n = FakeNetd::start("sys-two", |r| match r["cmd"].as_str() {
+        Some("reboot") => NetdResponse::err("[reboot.updates] The system updates are running."),
+        _ => NetdResponse::ok(json!({})),
+    });
+    let dir = crate::testtmp::dir("appn-sys-two");
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut cfg = Config::default();
+    cfg.network.netd_socket = n.path.to_string_lossy().into_owned();
+    cfg.server.data_dir = dir.clone();
+    let (app, _rx) = test_app_with_db(cfg, crate::db::Db::open(&dir.join("tapkvm.db")).unwrap());
+    let a = elevated_admin(&app).await;
+    std::fs::remove_dir_all(&dir).unwrap();
+    let ask = async |acks: &str| {
+        let r = a.post("/api/system/reboot", json!({ "risk_ack": acks })).await;
+        (r.status, r.json["risk"].as_str().unwrap_or("").to_string())
+    };
+    assert_eq!(ask("").await, (S::CONFLICT, "reboot.unsaved".into()));
+    assert_eq!(ask("reboot.unsaved").await, (S::CONFLICT, "reboot.updates".into()));
+    assert_eq!(ask("reboot.updates").await, (S::CONFLICT, "reboot.unsaved".into()), "one answer is not the other");
+    assert!(n.sent("reboot_during_updates").is_empty());
+    assert_eq!(ask("reboot.unsaved,reboot.updates").await, (S::OK, "".into()));
+    assert_eq!(n.sent("reboot_during_updates").len(), 1);
+}
+
 #[tokio::test]
 async fn reboot_restart_save_and_diagnostics() {
     let n = helper("sys-power");

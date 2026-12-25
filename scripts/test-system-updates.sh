@@ -8,6 +8,9 @@
 #     run, a restart of the device and an update of TapKVM are refused meanwhile;
 #   - a run killed in the middle of an installation is reported as interrupted, and the
 #     next run repairs it and ends "done";
+#   - that run also repairs what a power cut between two packages leaves. On apt, a program
+#     is unpacked and the library of exactly its version is not. On dnf, the new library is
+#     there beside the old one, and the repository already has a still newer version;
 #   - after it, the outdated package has version 2.0 and the config file that the admin
 #     changed, the package that nothing needs is gone, the list of changes and the log are there;
 #   - the TapKVM package and the package that the admin holds back keep version 1.0,
@@ -62,6 +65,7 @@ if [ "$PM" = apt ]; then
     # A file of its own: dpkg drops a package that another one replaces completely.
     local d=/build/$1-$2; mkdir -p "$d/DEBIAN" "$d/etc" "$d/usr/share/$1"; echo "$2" > "$d/usr/share/$1/version"
     printf 'Package: %s\nVersion: %s\nArchitecture: all\nMaintainer: Test <test@example.com>\nDescription: test package\n' "$1" "$2" > "$d/DEBIAN/control"
+    [ "$1" != demo-app ] || echo "Depends: demo-lib (= $2)" >> "$d/DEBIAN/control"
     if [ "$1" = demo-tool ]; then echo "default of $2" > "$d/etc/demo-tool.conf"; echo /etc/demo-tool.conf > "$d/DEBIAN/conffiles"; fi
     if [ "$1" = slow-tool ]; then printf '#!/bin/sh\n[ ! -e /slow ] || { touch /in-postinst; sleep 300; }\n' > "$d/DEBIAN/postinst"; chmod 0755 "$d/DEBIAN/postinst"; fi
     dpkg-deb -b "$d" "/repo/$1_$2_all.deb" >/dev/null
@@ -70,7 +74,9 @@ if [ "$PM" = apt ]; then
   V1="ii  1.0" V2="ii  2.0"
 else
   pkg() {
-    { printf 'Name: %s\nVersion: %s\nRelease: 1\nSummary: test\nLicense: MIT\nBuildArch: noarch\n%%description\ntest\n%%install\nmkdir -p %%{buildroot}/etc\n' "$1" "$2"
+    { printf 'Name: %s\nVersion: %s\nRelease: 1\nSummary: test\nLicense: MIT\nBuildArch: noarch\n' "$1" "$2"
+      [ "$1" != demo-app ] || printf 'Requires: demo-lib = %s\n' "$2"
+      printf '%%description\ntest\n%%install\nmkdir -p %%{buildroot}/etc\n'
       [ "$1" != demo-tool ] || printf 'echo "default of %s" > %%{buildroot}/etc/demo-tool.conf\n' "$2"
       # shellcheck disable=SC2016
       [ "$1" != slow-tool ] || printf '%%post\n[ ! -e /slow ] || { touch /in-postinst; sleep 300; }\n'
@@ -82,7 +88,7 @@ else
   version() { rpm -q --qf '%{VERSION} ' "$1" 2>/dev/null | grep -v 'not installed' || true; }
   V1="1.0 " V2="2.0 "
 fi
-NAMES="demo-tool slow-tool held-tool old-lib tapkvm-server"
+NAMES="demo-tool slow-tool held-tool old-lib tapkvm-server demo-lib demo-app"
 for n in $NAMES; do pkg "$n" 1.0; done
 if [ "$PM" = apt ]; then
   dpkg -i /repo/*_1.0_all.deb >/dev/null; apt-mark auto old-lib >/dev/null; apt-mark hold held-tool >/dev/null
@@ -93,12 +99,14 @@ fi
 echo "changed by the admin" > /etc/demo-tool.conf
 for n in demo-tool slow-tool held-tool tapkvm-server; do pkg "$n" 2.0; done
 if [ "$PM" = apt ]; then
-  (cd /repo && dpkg-scanpackages -m . > Packages 2>/dev/null)
+  publish() { (cd /repo && dpkg-scanpackages -m . > Packages 2>/dev/null); }
+  publish
   echo 'deb [trusted=yes] file:/repo ./' > /etc/apt/sources.list.d/test.list
   # An administrator who prefers this repository, also for TapKVM.
   printf 'Package: *\nPin: origin ""\nPin-Priority: 1001\n' > /etc/apt/preferences.d/admin
 else
-  createrepo_c -q /repo
+  publish() { createrepo_c -q /repo; }
+  publish
   printf '[test]\nname=test\nbaseurl=file:///repo\ngpgcheck=0\n' > /etc/yum.repos.d/test.repo
 fi
 
@@ -157,6 +165,18 @@ for _ in $(seq 30); do [ "$(run_status)" = interrupted ] && break; sleep 1; done
 S=$(version slow-tool); [ "$S" != "$V2" ] || fail "the installation was not interrupted ($S)"
 ok "a killed run is reported as interrupted (slow-tool: $S)"
 
+# ---- the power fails between two packages that need each other in the same version
+if [ "$PM" = apt ]; then
+  pkg demo-lib 2.0; pkg demo-app 2.0; publish; VD=$V2
+  dpkg --unpack /repo/demo-app_2.0_all.deb >/dev/null
+  ! dpkg --configure demo-app >/dev/null 2>&1 || fail "dpkg alone repairs demo-app: this shows nothing"
+else
+  pkg demo-lib 2.0; mv /repo/noarch/demo-lib-2.0-1.noarch.rpm /build/
+  pkg demo-lib 3.0; pkg demo-app 3.0; publish; VD="3.0 "
+  rpm -i --nodeps --force /build/demo-lib-2.0-1.noarch.rpm
+  dnf -q repoquery --duplicates --qf '%{name}\n' | grep -x demo-lib >/dev/null || fail "demo-lib is not there twice: this shows nothing"
+fi
+
 # ---- the next run repairs it
 rm -f /slow
 second=$(ask '{"cmd":"system_updates_start"}' id)
@@ -165,6 +185,7 @@ wait_end
 [ "$(run_status)" = done ] || fail "the next run: $(ask '{"cmd":"system_updates_status"}')"
 [ "$(version slow-tool)" = "$V2" ] || fail "slow-tool is not repaired: $(version slow-tool)"
 [ "$(version demo-tool)" = "$V2" ] || fail "demo-tool: $(version demo-tool)"
+for n in demo-app demo-lib; do [ "$(version $n)" = "$VD" ] || fail "$n is not repaired: '$(version $n)'"; done
 if [ "$PM" = apt ]; then [ -z "$(dpkg --audit)" ] || fail "dpkg --audit: $(dpkg --audit)"; fi
 [ "$(cat /etc/demo-tool.conf)" = "changed by the admin" ] || fail "the config file of the admin was replaced"
 [ -z "$(version old-lib)" ] || fail "old-lib is still there"
@@ -174,7 +195,8 @@ echo "    $(ask '{"cmd":"system_updates_status"}' run message)"
 [ "$(version held-tool | sed 's/^hi /ii /')" = "$V1" ] || fail "the package that the admin holds back was changed: $(version held-tool)"
 if [ "$PM" = apt ]; then
   [ "$(apt-mark showhold)" = held-tool ] || fail "holds: $(apt-mark showhold)"
-  apt-get -s full-upgrade | grep -q '^Inst tapkvm-server' || fail "something of ours still holds TapKVM back"
+  # Not grep -q: apt fails when nobody reads the rest.
+  apt-get -s full-upgrade | grep '^Inst tapkvm-server' >/dev/null || fail "something of ours still holds TapKVM back"
 else
   # It ends with 100 when there are updates.
   { dnf -q check-update tapkvm-server || true; } | grep -q '2\.0' || fail "something of ours still holds TapKVM back"

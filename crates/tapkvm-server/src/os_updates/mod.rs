@@ -50,6 +50,8 @@ pub struct Runtime {
     pub countdown: tokio::sync::watch::Sender<Option<restart::Countdown>>,
     /// The system's own automatic updates, as the helper last said.
     security: Mutex<Option<(Instant, SecurityUpdates)>>,
+    /// Since when the schedule waits for the right time.
+    no_time: Mutex<Option<Instant>>,
 }
 
 impl Default for Runtime {
@@ -59,6 +61,7 @@ impl Default for Runtime {
             starting: Default::default(),
             countdown: tokio::sync::watch::Sender::new(None),
             security: Default::default(),
+            no_time: Default::default(),
         }
     }
 }
@@ -184,9 +187,13 @@ pub struct State {
     slow: Option<Step>,
     /// The last run of the helper with a recorded end.
     seen: i64,
+    /// That end was "cut off", and the helper did not see it either: the run can still work.
+    cut: bool,
     /// The last end: also of a start that failed, which the helper can know nothing about.
     pub last: Option<Ended>,
     pub restart: Option<restart::Pending>,
+    /// Windows in a row that passed without the restart. Not in `restart`: each run makes a new one.
+    missed: u32,
     /// The device restarted: check it.
     check: Option<restart::Check>,
     pub checked: Option<restart::Checked>,
@@ -266,10 +273,14 @@ impl NotStarted {
     }
 }
 
+fn no_time() -> Refusal {
+    Refusal::new("clock", "the clock is not trusted. Package signatures and the schedule need the right time")
+}
+
 /// What this server knows that speaks against a run now. The helper has its own list.
 async fn refusal(app: &App, env: &Env) -> Option<Refusal> {
     if !env.trusted {
-        return Some(Refusal::new("clock", "the clock is not trusted. Package signatures and the schedule need the right time"));
+        return Some(no_time());
     }
     if app.recorder.status.lock().unwrap().active {
         return Some(Refusal::new("recording", "a recording runs. Try again when it ends"));
@@ -296,7 +307,6 @@ async fn refusal(app: &App, env: &Env) -> Option<Refusal> {
 pub async fn start(app: &App, env: &Env, by: &str, ip: &str, window: Option<Window>) -> Result<i64, NotStarted> {
     let refused = |r: Refusal| {
         let first = change(app, |s| {
-            s.asked = None;
             let first = s.refused.as_ref().is_none_or(|p| p.code != r.code || window.is_none_or(|w| p.at < w.start));
             s.refused = Some(Refused { at: env.now, code: r.code.clone(), text: r.text.clone() });
             first
@@ -314,7 +324,7 @@ pub async fn start(app: &App, env: &Env, by: &str, ip: &str, window: Option<Wind
         return refused(r);
     }
     // Saved first: if the answer is lost, `follow` still knows who asked.
-    change(app, |s| s.asked = Some(Asked { by: by.into(), at: env.now, window }));
+    let before = change(app, |s| s.asked.replace(Asked { by: by.into(), at: env.now, window }));
     let r = match app.netd.request(&NetdRequest::SystemUpdatesStart).await {
         Ok(r) => r,
         Err(e) => {
@@ -337,6 +347,8 @@ pub async fn start(app: &App, env: &Env, by: &str, ip: &str, window: Option<Wind
     }
     let answer: Start = serde_json::from_value(r.data).unwrap_or_default();
     if let Some(r) = answer.refused {
+        // An earlier start whose answer was lost can be the reason. It keeps its place.
+        change(app, |s| s.asked = before);
         return refused(r);
     }
     let id = answer.id.unwrap_or(env.now);
@@ -351,7 +363,10 @@ fn adopt(app: &App, env: &Env, id: i64) {
             return None;
         }
         let asked = s.asked.take().filter(|a| (env.now - a.at).abs() < 3600).unwrap_or_default();
-        s.by = if asked.by.is_empty() { "system".into() } else { asked.by };
+        // A run that was called cut off, and works: `by` is already there.
+        if !(s.cut && s.seen == id) {
+            s.by = if asked.by.is_empty() { "system".into() } else { asked.by };
+        }
         (s.run, s.slow, s.refused) = (Some(id), None, None);
         if let Some(w) = asked.window {
             (s.done, s.trying) = (w.start, None);
@@ -400,7 +415,8 @@ pub async fn follow(app: &App, env: &Env) -> Option<Followed> {
     Some(Followed { status, ended })
 }
 
-/// Record the end of `run`, once. `helper`: the helper has this run.
+/// Record the end of `run`, once. `helper`: the helper has this run. Its real
+/// end also counts after a false "cut off": the restart after it depends on that.
 fn record_end(app: &App, env: &Env, run: &Run, helper: bool) -> Option<Ended> {
     let counts = !matches!(run.status, RunStatus::Busy | RunStatus::Refused);
     let ok = run.status == RunStatus::Done;
@@ -409,20 +425,25 @@ fn record_end(app: &App, env: &Env, run: &Run, helper: bool) -> Option<Ended> {
         text += ". A restart of the device is needed";
     }
     let (by, ended, no_restart) = change(app, |s| {
-        if helper && std::mem::replace(&mut s.seen, run.id) == run.id {
+        let late = helper && s.cut && s.seen == run.id && run.finished > 0;
+        if helper && std::mem::replace(&mut s.seen, run.id) == run.id && !late {
             s.run.take_if(|id| *id == run.id);
             return None;
+        }
+        if helper {
+            s.cut = run.finished == 0;
         }
         let asked = s.asked.take().filter(|a| (env.now - a.at).abs() < 3600);
         let by = match (&asked, s.run) {
             (_, Some(id)) if id == run.id => s.by.clone(),
+            _ if late => s.by.clone(),
             (Some(a), _) => a.by.clone(),
             _ => "system".into(),
         };
         if let Some(w) = asked.and_then(|a| a.window) {
             (s.done, s.trying) = (w.start, None);
         }
-        (s.run, s.slow) = (None, None);
+        (s.run, s.slow, s.by) = (None, None, by.clone());
         if !counts && by == SCHEDULE {
             // Not a run of this window: another try later in it.
             s.refused = Some(Refused { at: env.now, code: format!("{:?}", run.status).to_lowercase(), text: run.message.clone() });
@@ -484,14 +505,31 @@ pub fn settle(app: &App, env: &Env) {
     });
 }
 
+/// The window that passed while the clock was not trusted. This server ran, so
+/// it is a missed one, not one of a time when the device was off.
+fn passed_without_time(app: &App, env: &Env, s: &Schedule) {
+    let Some(since) = app.os_updates.no_time.lock().unwrap_or_else(|e| e.into_inner()).take() else { return };
+    let from = env.now - env.mono.saturating_duration_since(since).as_secs() as i64;
+    let w = s.next(from);
+    change(app, |st| {
+        let missed = s.on && w.end <= env.now && w.start >= st.since && st.done != w.start;
+        if missed && st.trying.is_none() && st.run.is_none() {
+            let r = no_time();
+            (st.trying, st.refused) = (Some(w), Some(Refused { at: env.now, code: r.code, text: r.text }));
+        }
+    });
+}
+
 /// One look of the schedule: start in the open window.
 pub async fn schedule(app: &App, env: &Env) {
     let s = Schedule::load(app);
     // Without the right time, nothing says whether the window is open.
     if !env.trusted {
+        app.os_updates.no_time.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert(env.mono);
         return;
     }
     settle(app, env);
+    passed_without_time(app, env, &s);
     let over = change(app, |st| st.trying.take_if(|w| env.now >= w.end).map(|_| st.refused.clone()));
     if let Some(why) = over.filter(|_| s.on) {
         let why = why.map_or("TapKVM did not run".into(), |r| r.text);

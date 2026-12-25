@@ -253,17 +253,23 @@ fn install(sys: &dyn System, p: &Package, path: &Path, name: &str) -> Result<()>
 
 /// The power went away during an install of `file`: finish it.
 fn repair(sys: &dyn System, folder: &Path, name: &str, file: &str) -> Result<()> {
-    if !file.ends_with(".deb") {
-        return installed(sys, name).map(|_| ());
+    let deb = file.ends_with(".deb");
+    if deb {
+        when_free(sys, "dpkg", &["--configure", "-a"], None)?;
     }
-    when_free(sys, "dpkg", &["--configure", "-a"], None)?;
     if installed(sys, name).is_ok() {
         return Ok(());
     }
-    // Stopped while it wrote the files. The package was checked, and only root can change it.
+    // dpkg stopped while it wrote the files, or rpm before it erased the old entry: the same
+    // package again puts both right. It was checked, and only root can change it.
     let path = folder.join(file);
     ensure!(!file.contains('/') && path.is_file(), "the package of the interrupted install is not there");
-    when_free(sys, "dpkg", &["-i", &path.to_string_lossy()], None)?;
+    let path = &*path.to_string_lossy();
+    if deb {
+        when_free(sys, "dpkg", &["-i", path], None)?;
+    } else {
+        when_free(sys, "rpm", &["-U", "--replacepkgs", path], None)?;
+    }
     installed(sys, name).map(|_| ())
 }
 

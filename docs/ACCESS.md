@@ -97,7 +97,7 @@ grant a permission they do not hold or act on an account with more permissions (
 | POST | `/api/jobs/system_updates/postpone` | kvm.control, system.manage | for some changes |  | `updates_postpone` |
 | POST | `/api/jobs/system_updates/restart` | system.manage | yes |  | `updates_restart` |
 | POST | `/api/jobs/system_updates/run` | system.manage | yes |  | `updates_run` |
-| POST | `/api/jobs/{id}` | settings.manage, security.manage | for some changes |  | `job_set` |
+| POST | `/api/jobs/{id}` | settings.manage, system.manage, security.manage | for some changes |  | `job_set` |
 | POST | `/api/jobs/{id}/run` | settings.view |  |  | `job_run` |
 | GET | `/api/kvm` | settings.view |  |  | `kvm_get` |
 | POST | `/api/kvm` | security.manage | yes |  | `kvm_set` |

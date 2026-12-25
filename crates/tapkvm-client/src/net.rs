@@ -258,10 +258,11 @@ pub enum StreamEvent {
 }
 
 /// Maintain a stream connection until `stop` becomes true or a fatal error.
-/// `display`: a full-screen display (see [`stream_url`]).
+/// `display`: a full-screen display (see [`stream_url`]). A change connects again, because
+/// only the address says it.
 pub async fn run_stream(
     server: ServerEntry,
-    display: bool,
+    mut display: watch::Receiver<bool>,
     tx: mpsc::UnboundedSender<StreamEvent>,
     mut outgoing: mpsc::UnboundedReceiver<Control>,
     mut stop: watch::Receiver<bool>,
@@ -279,14 +280,15 @@ pub async fn run_stream(
         let _ = tx.send(StreamEvent::Connecting { attempt });
         let started = Instant::now();
         let presented = std::sync::Arc::new(std::sync::Mutex::new(None));
-        let reason = match session(&mut server, display, &mut learned, &mut no_plain, &tx, &mut outgoing, &mut stop, &presented).await {
+        let reason = match session(&mut server, &mut display, &mut learned, &mut no_plain, &tx, &mut outgoing, &mut stop, &presented).await
+        {
             Ok(None) => return, // stopped
             Ok(Some(fatal)) => {
                 let _ = tx.send(StreamEvent::Fatal(fatal));
                 return;
             }
-            Err(e) if e.to_string() == MOVED_BACK || e.to_string() == PLAIN_REFUSED => {
-                // Straight back on the box's own address, or over TLS, no wait.
+            Err(e) if [MOVED_BACK, PLAIN_REFUSED, DISPLAY_CHANGED].contains(&e.to_string().as_str()) => {
+                // Straight back on the box's own address, over TLS or with the other address, no wait.
                 attempt = 0;
                 continue;
             }
@@ -366,11 +368,14 @@ async fn plain_offer(server: &ServerEntry, at: &str, display: bool) -> Option<(S
 /// anyone on the network can say that there, so the next try is over TLS.
 const PLAIN_REFUSED: &str = "the unencrypted link refused the connection: trying the encrypted one";
 
+/// The person left full screen on a display, or went back to it.
+const DISPLAY_CHANGED: &str = "full screen changed: connecting again to say so";
+
 /// One connection. `Ok(None)` = stopped by us, `Ok(Some(msg))` = fatal, `Err` = retry.
 #[allow(clippy::too_many_arguments)]
 async fn session(
     server: &mut ServerEntry,
-    display: bool,
+    shows_only: &mut watch::Receiver<bool>,
     learned: &mut bool,
     no_plain: &mut bool,
     tx: &mpsc::UnboundedSender<StreamEvent>,
@@ -378,6 +383,7 @@ async fn session(
     stop: &mut watch::Receiver<bool>,
     presented: &std::sync::Arc<std::sync::Mutex<Option<String>>>,
 ) -> anyhow::Result<Option<String>> {
+    let display = *shows_only.borrow_and_update();
     let (cfg, seen) = tls::client_config(Some(&server.fingerprint));
     let seen2 = seen.clone();
     let presented2 = presented.clone();
@@ -537,6 +543,10 @@ async fn session(
                 let _ = tokio::time::timeout(Duration::from_secs(2), sink.send(Message::Close(None))).await;
                 return Ok(None);
             }
+            Ok(()) = shows_only.changed() => {
+                let _ = tokio::time::timeout(Duration::from_secs(2), sink.send(Message::Close(None))).await;
+                anyhow::bail!(DISPLAY_CHANGED);
+            }
         }
     }
 }
@@ -654,7 +664,7 @@ pub(crate) mod server_tests {
         let (tx, ev) = mpsc::unbounded_channel();
         let (out, out_rx) = mpsc::unbounded_channel();
         let (stop, stop_rx) = watch::channel(false);
-        let task = tokio::spawn(run_stream(e, display, tx, out_rx, stop_rx));
+        let task = tokio::spawn(run_stream(e, watch::channel(display).1, tx, out_rx, stop_rx));
         Run { ev, out, stop, task }
     }
 

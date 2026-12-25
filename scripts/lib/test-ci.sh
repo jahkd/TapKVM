@@ -359,12 +359,42 @@ for flags, want in ((["--no-deny"], True), (["--coverage", "--no-deny"], False),
 if any("refs/tags/v'" in json.dumps(j) or "#v}" in json.dumps(j) for j in jobs.values()):
     bad.append("bb) a job still looks for the joint tags v<version>")
 # dd) The joint tag v<version> (D199) has the files of two releases that exist: no workflow builds it.
-import fnmatch
+def matches(pat, tag):
+    # GitHub's patterns: `*` stops at `/`, `**` does not; `?` and `+` repeat what stands before them.
+    out = ""
+    for part in re.findall(r"\*\*|\*|\[[^\]]*\]|[?+]|.", pat):
+        out += {"**": ".*", "*": "[^/]*"}.get(part, part if part in "?+" or part[0] == "[" else re.escape(part))
+    return re.fullmatch(out, tag) is not None
+def starts_on_tag(w, tag):
+    on = w.get("on", w.get(True))   # YAML reads the key `on` as true
+    if not isinstance(on, dict):    # `on: push` and `on: [push]`: no filters
+        on = dict.fromkeys([on] if isinstance(on, str) else on or [])
+    if "push" not in on:
+        return False
+    push = on["push"] or {}
+    hit = lambda pats: any(matches(p, tag) for p in ([pats] if isinstance(pats, str) else pats))
+    if "tags" in push:
+        return hit(push["tags"] or [])
+    if "tags-ignore" in push:
+        return not hit(push["tags-ignore"] or [])
+    # A filter for branches only keeps all tags out. Without one, every tag starts it.
+    return not ({"branches", "branches-ignore"} & set(push))
+for on, want in (("push", True), ("[push, pull_request]", True), ("{push: }", True), ("{push: {}}", True),
+                 ("{push: {paths: [docs/**]}}", True), ("{push: {tags: ['v*']}}", True), ("{push: {tags: v1.4.0}}", True),
+                 ("{push: {tags: ['v[0-9]+.[0-9]+.[0-9]+']}}", True), ("{push: {tags: ['*-v[0-9]+.*']}}", False),
+                 ("{push: {branches: [main], tags: ['v*']}}", True), ("{push: {tags-ignore: ['server-v*']}}", True),
+                 ("{push: {tags-ignore: ['v*']}}", False), ("{push: {tags: ['server-v*', 'client-v*']}}", False),
+                 ("{push: {branches: [main]}}", False), ("{push: {branches-ignore: [old]}}", False),
+                 ("pull_request", False), ("{workflow_dispatch: }", False)):
+    try:
+        got = starts_on_tag(yaml.safe_load("on: " + on), "v1.4.0")
+    except AttributeError as e:
+        got = e
+    if got != want:
+        bad.append(f"dd) this check says {got} for a workflow with 'on: {on}', want {want}")
 for f, w in wf.items():
-    push = (w.get("on") or w.get(True) or {}).get("push") or {}
-    for pat in push.get("tags") or ([] if "branches" in push else ["*"] if push else []):
-        if fnmatch.fnmatch("v1.4.0", pat):
-            bad.append(f"dd) {f} starts on the joint tag v1.4.0 ({pat})")
+    if starts_on_tag(w, "v1.4.0"):
+        bad.append(f"dd) {f} starts on the joint tag v1.4.0")
 if "refs/tags/client-v" not in an_steps or "'refs/tags/'" in an_steps:
     bad.append("u) the android job takes the release key on another tag than client-v*")
 if "signed=release" not in an or "tapkvm-android-" not in an:
