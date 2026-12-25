@@ -52,8 +52,8 @@ sleep 8  # the server has seen its first address two times
 
 docker network disconnect "$NET" "$BOX" && docker network connect --ip "$SUBNET.55" "$NET" "$BOX"
 docker exec "$BOX" sh -c 'echo newbox > /etc/hostname'
-if wait "$P"; then ok "a running stream goes on at the new address ($(grep -o 'FOUND.*' "$W/watch"))"; else bad "a running stream goes on at the new address"; tail -5 "$W/watch"; fi
-if app fresh > "$W/fresh" 2>&1; then ok "an app that starts later finds the box ($(grep -o 'FOUND.*' "$W/fresh"))"; else bad "an app that starts later finds the box"; tail -5 "$W/fresh"; fi
+if wait "$P" && grep -q FOUND "$W/watch"; then ok "a running stream goes on at the new address ($(grep -o 'FOUND.*' "$W/watch"))"; else bad "a running stream goes on at the new address"; tail -5 "$W/watch"; fi
+if app fresh > "$W/fresh" 2>&1 && grep -q FOUND "$W/fresh"; then ok "an app that starts later finds the box ($(grep -o 'FOUND.*' "$W/fresh"))"; else bad "an app that starts later finds the box"; tail -5 "$W/fresh"; fi
 sleep 12 # two polls of the hostname
 A=$(docker exec "$BOX" /t/tapkvm-server admin audit list 2>&1 || true)
 if grep -q "system.address_changed.*$SUBNET.20 -> $SUBNET.55" <<<"$A"; then ok "the audit trail has the new address"; else bad "the audit trail has the new address"; echo "$A" | tail; fi
