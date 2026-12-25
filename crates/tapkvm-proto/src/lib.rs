@@ -346,6 +346,21 @@ pub enum Control {
     Addresses {
         addresses: Vec<String>,
     },
+    /// The box restarts in `seconds` after a system update (D197). Sent when the countdown
+    /// starts, when it changes, and to an app that connects during it. No `seconds`: the
+    /// restart was postponed or called off. Older apps ignore it.
+    RestartNotice {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seconds: Option<u32>,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        reason: String,
+        /// This user may send `postpone_restart`.
+        #[serde(default)]
+        can_postpone: bool,
+    },
+    /// App to box: not now (D197). The box checks the right again and answers everybody
+    /// with a `restart_notice` without `seconds`.
+    PostponeRestart,
     /// Stream parameters. Sent after auth and whenever they change.
     Config {
         video: Option<VideoConfig>,
@@ -573,6 +588,12 @@ mod robustness_tests {
             Control::AuthOk { user: s(rng), role: s(rng), device_id: (rng.below(2) == 0).then(|| rng.next() as i64) },
             Control::AuthError { reason: s(rng) },
             Control::Addresses { addresses: vec![s(rng), "192.0.2.7:443".into()] },
+            Control::RestartNotice {
+                seconds: (rng.below(2) == 0).then(|| rng.next() as u32),
+                reason: s(rng),
+                can_postpone: rng.below(2) == 0,
+            },
+            Control::PostponeRestart,
             Control::Config {
                 video: Some(VideoConfig {
                     codec: s(rng),
