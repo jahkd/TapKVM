@@ -38,6 +38,7 @@ gone() { ! systemctl --user is-active --quiet "$U.service"; }
 prop() { systemctl --user show -p "$1" --value "$U.service"; }
 
 # ---- the fault, as it was: the new version is started, the old one ends with 0
+# shellcheck disable=SC2016  # the written script expands these
 client '"$0" "$@" & sleep 0.5; exit 0'
 start "$HERE/tapkvm-client-kiosk"
 until_true gone || fail "the service with a clean end is still active"
@@ -56,6 +57,7 @@ until_true gone || fail "Quit did not end the service"
 sleep 1.5; gone && [ "$(grep -c v2 "$T/log")" = 1 ] || fail "started again after Quit"; ok
 
 # ---- a launcher of an older version passes the code on: systemd starts it again
+# shellcheck disable=SC2016  # the written script expands these
 printf '#!/bin/sh\n"$TAPKVM_CLIENT_BIN" --fullscreen "$@"\nexit $?\n' > "$T/old-launcher"; chmod 755 "$T/old-launcher"
 client 'exit 86'
 start "$T/old-launcher"

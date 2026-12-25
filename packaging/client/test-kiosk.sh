@@ -119,11 +119,12 @@ grep -q "quit; not started again" <<<"$out" || fail "a quit after an update: $ou
 
 # ---- D198: a new version that fails at once: three tries, then the old one is back
 cp "$T/bin/client2" "$T/good"
+# shellcheck disable=SC2016  # the written script expands these
 bad() { printf '#!/bin/sh\necho "bad" >> "$CALLS"\nexit %s\n' "$1" > "$T/bin/client2"; cp "$T/good" "$T/bin/client2.old"; }
 bad 1
 out=$(run2 0) || fail "the old version did not come back: $out"
 [ "$(cat "$CALLS")" = "$(printf 'bad\nbad\nbad\nclient2 kiosk=1 --fullscreen 10.0.0.9')" ] || fail "tries: $(cat "$CALLS")"
-[ ! -e "$T/bin/client2.old" ] && cmp -s "$T/good" "$T/bin/client2" || fail "the old program is not in its place"
+{ [ ! -e "$T/bin/client2.old" ] && cmp -s "$T/good" "$T/bin/client2"; } || fail "the old program is not in its place"
 grep -q "the version before the update is back" <<<"$out" || fail "$out"
 # One that the system cannot run at all (126, 127): no second try. Also through a link.
 bad 127; ln -sf client2 "$T/bin/linked"
