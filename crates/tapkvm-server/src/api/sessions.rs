@@ -194,7 +194,7 @@ pub(crate) async fn totp_setup(State(app): St, h: HeaderMap, m: Method) -> R {
         return Err(ApiErr::bad("TOTP is already enabled"));
     }
     let secret = crate::totp::generate_secret();
-    let uri = crate::totp::otpauth_uri(&format!("TapKVM {}", app.server_name), &s.username, &secret);
+    let uri = crate::totp::otpauth_uri(&format!("TapKVM {}", app.server_name()), &s.username, &secret);
     app.sessions.set_totp_pending(s.user_id, secret.clone());
     Ok(Json(json!({ "secret": secret, "uri": uri, "qr_svg": qr_svg(&uri) })))
 }

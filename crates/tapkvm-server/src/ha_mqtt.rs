@@ -341,6 +341,7 @@ fn set_status(app: &App, f: impl FnOnce(&mut crate::ha::MqttStatus)) {
 /// Task: keep a broker connection while MQTT is on; follow settings changes.
 pub async fn run(app: Arc<App>) {
     let mut backoff = Duration::from_secs(5);
+    let mut moved = app.addresses.moved.subscribe();
     loop {
         let s = HaSettings::load(&app);
         if !s.mqtt_enabled || s.mqtt_host.is_empty() {
@@ -349,7 +350,7 @@ pub async fn run(app: Arc<App>) {
             continue;
         }
         let broker = format!("{}:{}", s.mqtt_host, s.mqtt_port);
-        match session(&app, &s).await {
+        match session(&app, &s, &mut moved).await {
             Ok(why) => {
                 info!("Home Assistant MQTT: {why}");
                 backoff = Duration::from_secs(5);
@@ -365,15 +366,20 @@ pub async fn run(app: Arc<App>) {
                     m.broker = Some(broker.clone());
                     m.error = Some(e);
                 });
-                let _ = tokio::time::timeout(backoff, app.ha.changed.notified()).await;
-                backoff = (backoff * 2).min(Duration::from_secs(120));
+                backoff = tokio::select! {
+                    _ = tokio::time::sleep(backoff) => (backoff * 2).min(Duration::from_secs(120)),
+                    _ = app.ha.changed.notified() => (backoff * 2).min(Duration::from_secs(120)),
+                    _ = moved.changed() => Duration::from_secs(5),
+                };
             }
         }
     }
 }
 
-/// One connection. `Ok(reason)` when it ended on purpose (settings changed).
-async fn session(app: &Arc<App>, s: &HaSettings) -> Result<String, String> {
+/// One connection. `Ok(reason)` when it ended on purpose (settings changed, or the box
+/// has another address: `moved`, D192).
+async fn session(app: &Arc<App>, s: &HaSettings, moved: &mut tokio::sync::watch::Receiver<u64>) -> Result<String, String> {
+    moved.mark_unchanged(); // a change before the connection does not matter
     let id = node_id(app);
     let t = Topics::new(&id);
     let broker = format!("{}:{}", s.mqtt_host, s.mqtt_port);
@@ -401,8 +407,8 @@ async fn session(app: &Arc<App>, s: &HaSettings) -> Result<String, String> {
     }
     let _reader = Abort(reader);
 
-    let web_url = format!("https://{}", crate::localname::fqdn(&app.server_name));
-    for (topic, payload) in discovery(&s.mqtt_prefix, &id, &app.server_name, env!("CARGO_PKG_VERSION"), &web_url, s.allow_control) {
+    let web_url = format!("https://{}", crate::localname::fqdn(&app.server_name()));
+    for (topic, payload) in discovery(&s.mqtt_prefix, &id, &app.server_name(), env!("CARGO_PKG_VERSION"), &web_url, s.allow_control) {
         send(&mut wr, mqtt::publish(&topic, payload.as_bytes(), true)).await?;
     }
     send(&mut wr, mqtt::subscribe(1, &[&t.rec_set, &t.rescan, &t.power_wake, &t.power_press])).await?;
@@ -462,6 +468,7 @@ async fn session(app: &Arc<App>, s: &HaSettings) -> Result<String, String> {
                 settings_due = true;
             }
             _ = app.ha.changed.notified() => settings_due = true,
+            _ = moved.changed() => return Ok("the network address changed: reconnecting".into()),
         }
         if settings_due && HaSettings::load(app) != *s {
             let _ = send(&mut wr, mqtt::publish(&t.availability, b"offline", true)).await;

@@ -26,9 +26,14 @@
 //!   audit chain, so the receiver can verify the chain from its copy.
 //! * While a stream target is unreachable, entries wait in the queue and the
 //!   connection is retried with a growing pause (up to a minute).
+//! * A stream can die without a word, for example when the box gets another address
+//!   (D192). The entries that the receiver's system has not confirmed are kept and
+//!   sent again on the next connection, so an entry can arrive twice (same `id` and
+//!   `hash`), but it is not lost.
 
 use crate::app::App;
 use serde::Serialize;
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -190,6 +195,27 @@ enum Conn {
 }
 
 impl Conn {
+    /// Did the receiver's system confirm every byte? Yes where the system cannot tell.
+    fn confirmed(&self) -> bool {
+        let s = match self {
+            Conn::Tcp(s) => s,
+            Conn::Tls(s) => s.get_ref().0,
+        };
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::fd::AsRawFd;
+            let mut waiting: libc::c_int = 0;
+            // SAFETY: the socket is open, and SIOCOUTQ (the same number as TIOCOUTQ) writes one int.
+            let r = unsafe { libc::ioctl(s.as_raw_fd(), libc::TIOCOUTQ, &mut waiting) };
+            r != 0 || waiting == 0
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = s;
+            true
+        }
+    }
+
     async fn send(&mut self, bytes: &[u8]) -> std::io::Result<()> {
         match self {
             Conn::Tcp(s) => s.write_all(bytes).await,
@@ -198,6 +224,49 @@ impl Conn {
                 s.flush().await
             }
         }
+    }
+}
+
+/// The open stream, and the entries written to it that are not confirmed yet.
+struct Stream {
+    target: Target,
+    conn: Conn,
+    unconfirmed: VecDeque<Record>,
+    /// Did the receiver confirm anything on this connection?
+    works: bool,
+}
+
+impl Stream {
+    /// Write one entry. `false`: the connection is lost.
+    async fn send(&mut self, r: &Record, host: &str) -> bool {
+        // Never more than a queue of them: a receiver that is far behind gets time.
+        let until = Instant::now() + Duration::from_secs(10);
+        while !self.conn.confirmed() && self.unconfirmed.len() >= QUEUE {
+            if Instant::now() >= until {
+                return false;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        if self.conn.confirmed() {
+            self.works |= !self.unconfirmed.is_empty();
+            self.unconfirmed.clear();
+        }
+        let msg = frame(&format_5424(r, host));
+        if !tokio::time::timeout(Duration::from_secs(10), self.conn.send(&msg)).await.is_ok_and(|r| r.is_ok()) {
+            return false;
+        }
+        self.unconfirmed.push_back(r.clone());
+        true
+    }
+
+    /// Close it. The entries that are not confirmed go back in front of `waiting`.
+    fn give_back(mut self, waiting: &mut VecDeque<Record>) {
+        if self.conn.confirmed() {
+            return;
+        }
+        SENT.fetch_sub(self.unconfirmed.len() as u64, Relaxed);
+        self.unconfirmed.append(waiting);
+        *waiting = self.unconfirmed;
     }
 }
 
@@ -348,23 +417,39 @@ pub fn init() -> Option<mpsc::Receiver<Record>> {
 
 /// Background task: send queued entries to the configured target.
 pub async fn run(app: Arc<App>, mut rx: mpsc::Receiver<Record>) {
-    let host = crate::config::hostname();
-    let mut conn: Option<(Target, Conn)> = None;
+    let mut stream: Option<Stream> = None;
     let mut pause = Duration::from_secs(1);
-    let mut pending: Option<Record> = None;
+    // Taken from the queue and not sent yet.
+    let mut waiting: VecDeque<Record> = VecDeque::new();
+    let mut moved = app.addresses.moved.subscribe();
     loop {
-        let r = match pending.take() {
+        let host = crate::config::hostname(); // it can change (D193)
+        // Another address: the open stream is dead (D192).
+        if moved.has_changed().unwrap_or(false) {
+            moved.mark_unchanged();
+            pause = Duration::from_secs(1);
+            if let Some(s) = stream.take() {
+                s.give_back(&mut waiting);
+            }
+        }
+        let r = match waiting.pop_front() {
             Some(r) => r,
-            None => match rx.recv().await {
-                Some(r) => r,
-                None => return,
+            None => tokio::select! {
+                r = rx.recv() => match r {
+                    Some(r) => r,
+                    None => return,
+                },
+                Ok(()) = moved.changed() => {
+                    moved.mark_changed(); // handled above
+                    continue;
+                }
             },
         };
         let raw = app.db.setting("audit.forward.target").ok().flatten().unwrap_or_default();
         let target = match parse_target(&raw) {
             Ok(Some(t)) => t,
             Ok(None) => {
-                conn = None;
+                stream = None;
                 continue; // off: the local audit trail has it
             }
             Err(e) => {
@@ -372,6 +457,12 @@ pub async fn run(app: Arc<App>, mut rx: mpsc::Receiver<Record>) {
                 continue;
             }
         };
+        // Another collector: what the old one did not confirm goes to the new one, in order.
+        if let Some(s) = stream.take_if(|s| s.target != target) {
+            waiting.push_front(r);
+            s.give_back(&mut waiting);
+            continue;
+        }
         match &target {
             Target::Udp(addr) => {
                 let msg = format_5424(&r, &host);
@@ -401,6 +492,10 @@ pub async fn run(app: Arc<App>, mut rx: mpsc::Receiver<Record>) {
                 let mut batch = vec![r];
                 let until = Instant::now() + Duration::from_secs(2);
                 while batch.len() < BATCH {
+                    if let Some(x) = waiting.pop_front() {
+                        batch.push(x);
+                        continue;
+                    }
                     match tokio::time::timeout_at(until.into(), rx.recv()).await {
                         Ok(Some(x)) => batch.push(x),
                         _ => break,
@@ -425,35 +520,48 @@ pub async fn run(app: Arc<App>, mut rx: mpsc::Receiver<Record>) {
             Target::Tcp(_) | Target::Tls { .. } => {
                 let pin =
                     parse_fingerprint(&app.db.setting("audit.forward.tls_fingerprint").ok().flatten().unwrap_or_default()).ok().flatten();
-                if conn.as_ref().is_none_or(|(t, _)| *t != target) {
+                if stream.is_none() {
                     match connect(&target, pin).await {
                         Ok(c) => {
-                            conn = Some((target.clone(), c));
-                            pause = Duration::from_secs(1);
+                            stream = Some(Stream { target: target.clone(), conn: c, unconfirmed: VecDeque::new(), works: false });
                         }
                         Err(e) => {
                             // Keep the entry and wait; new ones queue up (and are
                             // counted as dropped only when the queue is full).
                             set_error(Some(e));
-                            pending = Some(r);
-                            tokio::time::sleep(pause).await;
+                            waiting.push_front(r);
+                            // An address change ends the pause; it is handled at the top.
+                            tokio::select! {
+                                _ = tokio::time::sleep(pause) => {}
+                                Ok(()) = moved.changed() => moved.mark_changed(),
+                            }
                             pause = (pause * 2).min(Duration::from_secs(60));
                             continue;
                         }
                     }
                 }
-                let msg = frame(&format_5424(&r, &host));
-                let ok = match &mut conn {
-                    Some((_, c)) => tokio::time::timeout(Duration::from_secs(10), c.send(&msg)).await.is_ok_and(|r| r.is_ok()),
+                let ok = match &mut stream {
+                    Some(s) => s.send(&r, &host).await,
                     None => false,
                 };
                 if ok {
+                    if stream.as_ref().is_some_and(|s| s.works) {
+                        pause = Duration::from_secs(1);
+                    }
                     sent(1);
                     set_error(None);
                 } else {
-                    conn = None;
+                    waiting.push_front(r);
+                    if let Some(s) = stream.take() {
+                        s.give_back(&mut waiting);
+                    }
                     set_error(Some("the connection to the collector was lost. TapKVM connects again".into()));
-                    pending = Some(r);
+                    // A collector that closes each connection must not cause a tight loop.
+                    tokio::select! {
+                        _ = tokio::time::sleep(pause) => {}
+                        Ok(()) = moved.changed() => moved.mark_changed(),
+                    }
+                    pause = (pause * 2).min(Duration::from_secs(60));
                 }
             }
         }

@@ -916,3 +916,28 @@ async fn reinstall_the_running_release_from_github() {
     assert_eq!(n.sent("update_github_install").last().unwrap()["reinstall"], false);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// D192: the alert at an address change is a choice of its own, off by default. The
+/// general level does not turn it on.
+#[tokio::test]
+async fn the_address_alert_is_off_until_an_admin_turns_it_on() {
+    use crate::alerts::AlertCfg;
+    let (app, _rx) = test_app();
+    let a = elevated_admin(&app).await;
+    let e = crate::events::Event {
+        ts: crate::events::now_ms(),
+        level: "info".into(),
+        source: crate::addrwatch::SOURCE.into(),
+        message: "the network address changed from 192.168.1.20 to 192.168.1.35".into(),
+    };
+    assert_eq!(a.get("/api/alerts").await.json["address_change"], "0");
+    assert_eq!(a.post("/api/alerts", json!({ "min_level": "warn" })).await.status, S::OK);
+    assert!(!AlertCfg::load(&app).wants(&e), "off by default");
+    assert_eq!(a.post("/api/alerts", json!({ "address_change": "maybe" })).await.status, S::BAD_REQUEST);
+    let r = a.post("/api/alerts", json!({ "address_change": "1" })).await;
+    assert_eq!(r.status, S::OK, "{}", r.json);
+    assert_eq!(a.get("/api/alerts").await.json["address_change"], "1");
+    assert!(AlertCfg::load(&app).wants(&e));
+    assert!(!AlertCfg::load(&app).wants(&crate::events::Event { source: "input".into(), ..e }), "only this event");
+    assert!(crate::config_schema::validate("alerts.address_change", "on").is_ok(), "the command line has it too");
+}

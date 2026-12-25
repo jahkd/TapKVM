@@ -60,6 +60,10 @@ type it. `.local` names work on most home networks. If your network does not
 resolve them, use the IP address. Your router shows it, or `hostname -I` on
 the box.
 
+**If the address changes:** a router can give the box another IP address. The
+apps find the box again and save the new address. In a browser, use the name of
+the box, or reserve a fixed address for it in the router.
+
 **First sign-in, step by step:**
 1. Find the admin password. The installer showed it, and the box keeps it. From the PC that installed it:
    ```bash
@@ -471,6 +475,9 @@ permission *Power*.
   - The form shows the name of the line. It gives a warning when a different part of the board uses it.
   - **Use board defaults** fills in the pins that the profile of your board suggests. Check them before you connect wires.
   - **Read the LED now** tests the LED line before you save. If the LED value is wrong when the device is off, set its *pull resistor*.
+- **The card is in another board:** the buttons stay off, because the same pin can do
+  something else there. Check the wiring and the lines, then select **Confirm the pins**
+  (D193). As root: `tapkvm-server admin power confirm-pins`.
 - In the desktop app, **Control → Power** has *Wake over the network* and *Press the power button…*.
 
 *Operator*, *System administrator* and *Administrator* (permission *Power*)

@@ -728,7 +728,7 @@ fn a_box_program_is_downloaded_only_after_the_click_that_names_the_box() {
         panic!("no question that names the box")
     };
     assert_eq!(downloads(), 0);
-    a.start_install(UpdateOffer::Box(o.0, o.1), true, &ctx);
+    a.start_install(UpdateOffer::Box(Box::new(o.0), o.1), true, &ctx);
     until(&mut a, "the end of the install", |a| !a.installing);
     assert_eq!(downloads(), 1);
     assert!(matches!(&a.dialog, Some(dialogs::Dialog::Message { title, .. }) if title == "Update not installed"));
@@ -849,4 +849,40 @@ fn pictures_of_different_sizes_are_whole_and_opaque() {
             egui::ColorImage::from_rgba_unmultiplied(size, &f.rgba).pixels()
         );
     }
+}
+
+/// D192: a box found at a new address is saved there, with the addresses it reported. A dialog
+/// that names the box by its address is not pulled away under the person who uses it.
+#[test]
+fn a_box_found_at_a_new_address_is_saved_there() {
+    isolated();
+    let s = whole_box();
+    let old = fake::left_address();
+    let (mut a, _rx) = fixtures::playing(true);
+    // As the window does it: a frame of the player.
+    let ctx = egui::Context::default();
+    let draw = |a: &mut TapKvmApp| ctx.run_ui(egui::RawInput::default(), |ui| a.draw(ui)).textures_delta.clear();
+    let entry = ServerEntry {
+        name: "Moved box".into(),
+        address: old.clone(),
+        fingerprint: s.fingerprint.clone(),
+        token: "t".into(),
+        also: vec![s.addr.clone()],
+        ..Default::default()
+    };
+    a.cfg.upsert(entry.clone());
+    a.current = Some(entry.clone());
+    a.shared.lock().unwrap().also_learned = Some(vec!["192.168.1.55:443".into()]);
+    draw(&mut a);
+    let saved = || ClientConfig::load().unwrap().servers.into_iter().find(|s| s.name == "Moved box").unwrap();
+    assert_eq!((saved().address, saved().also), (old.clone(), vec!["192.168.1.55:443".to_string()]));
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    assert_eq!(rt.block_on(net::reach(&entry)).0, s.addr);
+    a.dialog = Some(dialogs::Dialog::Message { title: "t".into(), text: "t".into() });
+    draw(&mut a);
+    assert_eq!(saved().address, old, "a dialog is open");
+    a.dialog = None;
+    draw(&mut a);
+    assert_eq!((saved().address, saved().was, saved().token), (s.addr.clone(), vec![old], "t".to_string()));
+    assert_eq!(a.current.as_ref().unwrap().address, s.addr);
 }

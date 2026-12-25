@@ -758,3 +758,79 @@ async fn turning_the_gadget_on_needs_a_probed_usb_controller() {
     assert_eq!(r.status, S::OK, "{:?}", r.json);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// D193: the card is in another board. The pins that were right there stay off on every way
+/// in, until someone who may change the wiring confirms them. Wake-on-LAN needs no pin.
+#[tokio::test]
+async fn power_pins_wait_for_a_confirmation_on_another_board() {
+    use crate::power::{Action, Settings, act, led};
+    let n = FakeNetd::start("power-moved", |_| crate::netctl::NetdResponse::ok(json!({ "active": true })));
+    let (app, _rx, _dir) = test_app_netd("power-moved", &n);
+    let mut h = Http::new(&app);
+    assert_eq!(h.login_web("admin", ADMIN_PW.as_str(), None).await.status, S::OK);
+    assert_eq!(h.post("/api/elevate", json!({ "password": ADMIN_PW.as_str() })).await.status, S::OK);
+    let wiring =
+        json!({ "wol_mac": "00:1a:2b:3c:4d:5e", "wol_broadcast": "127.0.0.1", "button_line": 17, "reset_line": 27, "led_line": 22 });
+    let r = h.post("/api/power", wiring).await;
+    assert_eq!((r.status, r.json["pins_paused"].clone()), (S::OK, json!(null)), "set on this board");
+    assert_eq!(led(&app).await, Some(true));
+
+    app.db.set_setting("power.pins_board", "Raspberry Pi Zero W").unwrap();
+    n.requests.lock().unwrap().clear();
+    let g = h.get("/api/power").await.json;
+    assert_eq!(g["pins_paused"]["was"], "Raspberry Pi Zero W");
+    let on: Vec<_> = g["actions"].as_array().unwrap().iter().filter(|a| a["available"] == true).map(|a| a["id"].clone()).collect();
+    assert_eq!((on, g["state"].clone()), (vec![json!("wake")], json!("unknown")));
+    for a in ["press", "force_off", "reset"] {
+        let r = h.post("/api/power/action", json!({ "action": a })).await;
+        assert_eq!(r.status, S::BAD_REQUEST);
+        assert!(r.json["error"].as_str().unwrap().contains("Raspberry Pi Zero W"), "{:?}", r.json);
+        // The command line, the stream and Home Assistant all come through here.
+        assert!(act(&app, Action::parse(a).unwrap()).await.is_err());
+    }
+    assert_eq!(h.post("/api/power/action", json!({ "action": "wake" })).await.status, S::OK);
+    assert!(n.requests.lock().unwrap().iter().all(|r| !r["cmd"].as_str().unwrap().starts_with("gpio_")), "no pin is touched");
+
+    // Saving something else confirms nothing.
+    assert_eq!(h.post("/api/power", json!({ "press_ms": 400, "button_line": 18 })).await.json["pins_paused"]["was"], "Raspberry Pi Zero W");
+    assert_eq!(h.post("/api/power", json!({ "confirm_pins": "yes" })).await.status, S::BAD_REQUEST);
+    // Not for an operator, and not without the password check.
+    super::perms::user_in(&app, &h, "op3", &[2]).await;
+    let mut op = Http::new(&app);
+    assert_eq!(op.login_web("op3", "user-password-1", None).await.status, S::OK);
+    assert_eq!(op.post("/api/power", json!({ "confirm_pins": true })).await.status, S::FORBIDDEN);
+    let mut plain = Http::new(&app);
+    assert_eq!(plain.login_web("admin", ADMIN_PW.as_str(), None).await.status, S::OK);
+    assert_eq!(plain.post("/api/power", json!({ "confirm_pins": true })).await.status, S::FORBIDDEN, "needs elevation");
+    assert!(Settings::load(&app).paused.is_some());
+
+    let r = h.post("/api/power", json!({ "confirm_pins": true })).await;
+    assert_eq!((r.status, r.json["pins_paused"].clone()), (S::OK, json!(null)));
+    assert_eq!(audited(&app, "power.pins_confirmed"), 1);
+    let entry = app.db.audit_list(1, None, "").unwrap().remove(0);
+    assert!(
+        entry.target.starts_with("Raspberry Pi Zero W -> ")
+            && entry.target.ends_with("button=gpiochip0/18 reset=gpiochip0/27 led=gpiochip0/22"),
+        "{}",
+        entry.target
+    );
+    assert_eq!(h.post("/api/power/action", json!({ "action": "press" })).await.status, S::OK);
+    assert_eq!(h.post("/api/power", json!({ "confirm_pins": true })).await.status, S::BAD_REQUEST, "nothing to confirm");
+
+    // Together with a change of the pins it is one request: a second confirmation is no error
+    // after the change is already saved.
+    let r = h.post("/api/power", json!({ "button_line": 23, "confirm_pins": true })).await;
+    assert_eq!((r.status, r.json["button_line"].clone()), (S::OK, json!(23)));
+    app.db.set_setting("power.pins_board", "Raspberry Pi Zero W").unwrap();
+    let r = h.post("/api/power", json!({ "button_line": 24, "confirm_pins": true })).await;
+    assert_eq!((r.status, r.json["button_line"].clone(), r.json["pins_paused"].clone()), (S::OK, json!(24), json!(null)));
+    app.db.set_setting("power.pins_board", "Raspberry Pi Zero W").unwrap();
+    let r = h.post("/api/power", json!({ "button_line": null, "reset_line": null, "led_line": null, "confirm_pins": true })).await;
+    assert_eq!(r.status, S::OK, "no pin is left to confirm");
+    assert_eq!(h.post("/api/power", json!({ "button_line": 17 })).await.status, S::OK);
+
+    // Back in the first board without a confirmation in between: nothing to do.
+    app.db.set_setting("power.pins_board", "Raspberry Pi Zero W").unwrap();
+    app.db.set_setting("power.pins_board", crate::boxid::this_board()).unwrap();
+    assert!(Settings::load(&app).paused.is_none());
+}

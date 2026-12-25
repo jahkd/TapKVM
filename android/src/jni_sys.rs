@@ -86,6 +86,7 @@ export!(Java_org_tapkvm_android_Engine_start, |env, dir: JString<'l>, sealer: JO
     let dir = text(env, &dir)?;
     let sealer = JniSealer { vm: env.get_java_vm()?, obj: env.new_global_ref(sealer)? };
     let sink: live::Sink = std::sync::Arc::new(|f: &live::Frame| window().draw(f));
+    tapkvm_reach::route::set_finder(std::sync::Arc::new(|fp, full| crate::nearby::find(fp, full).unwrap_or_default()));
     ENGINE.get_or_init(|| Mutex::new(Engine::new(Some(std::path::Path::new(&dir).join("boxes.json")), Box::new(sealer), sink)));
     Ok(())
 });

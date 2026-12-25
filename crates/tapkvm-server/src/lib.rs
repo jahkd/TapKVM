@@ -14,6 +14,7 @@
 //!
 //! Architecture overview: `docs/ARCHITECTURE.md`.
 
+mod addrwatch;
 mod alerts;
 mod annexb;
 mod api;
@@ -27,6 +28,7 @@ mod backup_crypt;
 pub mod bell;
 mod board;
 mod bounded_json;
+mod boxid;
 mod capabilities;
 mod capabilities_sys;
 mod cli;
@@ -966,7 +968,7 @@ async fn serve(cfg: Config, sim: Simulation, uplink_kbps: Option<u32>, dev_http_
     let qc = quality::QualityController::new(qcfg, quality::board_ladder(src, 30, quality::board_limit_lifted(&db)), Instant::now());
     let (sup_tx, sup_rx) = tokio::sync::mpsc::channel(16);
     let app = Arc::new(App {
-        server_name: cfg.server_name(),
+        name: std::sync::RwLock::new(cfg.server_name()),
         netd: netctl::NetdClient::new(&cfg.network.netd_socket),
         sessions: auth::Sessions::new(db.clone()),
         seen: Mutex::new(Default::default()),
@@ -993,9 +995,10 @@ async fn serve(cfg: Config, sim: Simulation, uplink_kbps: Option<u32>, dev_http_
         ha: Default::default(),
         kvm: Default::default(),
         clock: Default::default(),
+        addresses: Default::default(),
         cfg,
     });
-    info!("tapkvm-server {} starting as '{}'", env!("CARGO_PKG_VERSION"), app.server_name);
+    info!("tapkvm-server {} starting as '{}'", env!("CARGO_PKG_VERSION"), app.server_name());
 
     // Log events -> RAM database every 2 s (cheap; no disk I/O).
     {
@@ -1155,6 +1158,7 @@ async fn serve(cfg: Config, sim: Simulation, uplink_kbps: Option<u32>, dev_http_
     api::note_version(&app);
     tokio::spawn(plain::run(app.clone()));
     tokio::spawn(tunnel::run(app.clone()));
+    tokio::spawn(addrwatch::run(app.clone()));
     tokio::spawn(syslog::run(app.clone()));
     if let Some(rx) = audit_forward::init() {
         tokio::spawn(audit_forward::run(app.clone(), rx));
@@ -1163,13 +1167,7 @@ async fn serve(cfg: Config, sim: Simulation, uplink_kbps: Option<u32>, dev_http_
     tokio::spawn(audio::run(app.clone()));
     tokio::spawn(control::serve(app.clone()));
 
-    let _mdns = match mdns::advertise(&app.server_name, &host, app.cfg.server.https_port, &app.tls_fingerprint) {
-        Ok(d) => Some(d),
-        Err(e) => {
-            warn!("mDNS advertisement failed: {e}");
-            None
-        }
-    };
+    tokio::spawn(boxid::run(app.clone(), host.clone()));
 
     // Plain HTTP (redirect + hotspot setup portal).
     if app.cfg.server.http_port != 0 {

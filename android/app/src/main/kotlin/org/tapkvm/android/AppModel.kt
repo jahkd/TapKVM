@@ -155,6 +155,7 @@ class AppModel(
         if (screen is Screen.Viewer) {
             stream = Json.stream(engine.stream())
         }
+        if (screen == Screen.Settings) askPages()
         installReady()
     }
 
@@ -613,10 +614,17 @@ class AppModel(
     var pageBusy: String? by mutableStateOf(null)
         private set
 
+    /** The addresses asked since the settings opened. */
+    private val pagesAsked = mutableSetOf<String>()
+
     private fun loadPages() {
         pages = emptyMap()
-        boxes.filter { it.signedIn }.forEach { loadPage(it.address) }
+        pagesAsked.clear()
+        askPages()
     }
+
+    /** Ask each signed-in box one time, and again when it has a new address (D192). */
+    private fun askPages() = boxes.filter { it.signedIn && pagesAsked.add(it.address) }.forEach { loadPage(it.address) }
 
     private fun loadPage(address: String) =
         runner.run({ runCatching { Json.pageStatus(engine.adminPage(address)).getOrThrow() } }) { pages = pages + (address to it) }
@@ -666,7 +674,7 @@ class AppModel(
                         is PageReply.Remote -> {
                             if (waits) sheet = null
                             note = "The admin page over the internet is ${if (a.on) "on" else "off"}."
-                            loadPage(address)
+                            if (boxes.any { it.address == address }) loadPage(address) else loadPages()
                         }
                         is PageReply.Confirm -> if (waits) sheet = Sheet.PageConfirm(address, name, ask, a.code, error = a.why)
                     }

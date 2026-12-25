@@ -2763,9 +2763,10 @@ async function loadKvm() {
 }
 /** The state and the buttons, in Settings and on Live preview. */
 function showPower(r) {
-  for (const el of $$("#power-state, #pv-power-state")) el.innerHTML = r.state === "on" ? '<span class="chip ok">source is on</span>' : r.state === "off" ? '<span class="chip">source is off</span>' : '<span class="chip">no power LED wired</span>';
+  const off = r.pins_paused && "An administrator must confirm the power pins first (Settings → Remote control → Power)";
+  for (const el of $$("#power-state, #pv-power-state")) el.innerHTML = off ? `<span class="chip warn" title="${esc(off)}">pins not confirmed</span>` : r.state === "on" ? '<span class="chip ok">source is on</span>' : r.state === "off" ? '<span class="chip">source is off</span>' : `<span class="chip">${r.led_line === null ? "no power LED wired" : "power LED not read"}</span>`;
   for (const el of $$("#power-actions, #pv-power-actions")) el.innerHTML = r.actions.map((a) =>
-    `<button class="btn btn-sm" type="button" data-power="${esc(a.id)}" data-label="${esc(a.label)}" ${a.disruptive ? 'data-confirm="1"' : ""} ${a.available ? "" : 'disabled title="Not set up yet"'}>${esc(a.label)}</button>`).join("");
+    `<button class="btn btn-sm" type="button" data-power="${esc(a.id)}" data-label="${esc(a.label)}" ${a.disruptive ? 'data-confirm="1"' : ""} ${a.available ? "" : `disabled title="${esc(off && a.id !== "wake" ? off : "Not set up yet")}"`}>${esc(a.label)}</button>`).join("");
 }
 /** Live preview, for power.control. Not polled: reading the LED asks the root helper. */
 async function loadPvPower() {
@@ -2777,6 +2778,10 @@ async function loadPower() {
   try { r = await rawApi("/api/power"); } catch (e) { if (!noPermission(e)) throw e; $("#power-card").classList.add("hidden"); return; } // only "no permission" hides it
   $("#power-card").classList.remove("hidden");
   showPower(r);
+  const moved = r.pins_paused;
+  $("#power-paused").classList.toggle("hidden", !moved);
+  $("#power-confirm-pins").classList.toggle("hidden", !r.can_edit);
+  if (moved) $("#power-paused-text").textContent = `The pins were set for ${moved.was}. This is ${moved.now}. ${r.can_edit ? "Check the wiring and the lines below, then confirm them." : "The buttons stay off until an administrator confirms the pins."}`;
   const f = $("#power-form");
   f.classList.toggle("hidden", !r.can_edit);
   powerDefaults = r.board_defaults || null;
@@ -2844,16 +2849,27 @@ for (const [box, load] of [["#power-actions", loadPower], ["#pv-power-actions", 
   toast(r.message || "Done");
   setTimeout(guard(load), 1500); // the LED follows a moment later
 }));
-bindForm("#power-form", async (e) => {
-  e.preventDefault();
-  const f = e.target, num = (k) => (f[k].value === "" ? null : Number(f[k].value));
-  await post("/api/power", {
+function powerValues(f) {
+  const num = (k) => (f[k].value === "" ? null : Number(f[k].value));
+  return {
     wol_mac: f.wol_mac.value.trim(), wol_broadcast: f.wol_broadcast.value.trim(),
     button_chip: f.button_chip.value, reset_chip: f.reset_chip.value, led_chip: f.led_chip.value, led_bias: f.led_bias.value,
     button_line: num("button_line"), reset_line: num("reset_line"), led_line: num("led_line"),
     button_active_low: f.button_active_low.checked, led_active_low: f.led_active_low.checked,
     press_ms: num("press_ms"), long_ms: num("long_ms"),
-  });
+  };
+}
+on("#power-confirm-pins", "click", guard(async () => {
+  const f = $("#power-form"), v = powerValues(f);
+  const pins = [["button", "Power button"], ["reset", "Reset button"], ["led", "Power LED"]].filter(([k]) => v[`${k}_line`] !== null).map(([k, n]) => `${n}: ${v[`${k}_chip`]} line ${v[`${k}_line`]}`).join(", ");
+  if (!await confirmDialog(`${pins || "No pin is set"}. Is this right for this board? A wrong pin can press the wrong button or drive another part of the board.`, { title: "Confirm the power pins", action: "Confirm the pins" })) return;
+  await post("/api/power", { ...v, confirm_pins: true }); // what the form shows is what is confirmed
+  toast("Pins confirmed: the buttons work again");
+  loadPower();
+}));
+bindForm("#power-form", async (e) => {
+  e.preventDefault();
+  await post("/api/power", powerValues(e.target));
   toast("Power settings saved");
   loadPower();
 });

@@ -300,7 +300,7 @@ fn the_stream_plays_from_a_stand_in_box() {
         let d = drawn.clone();
         Arc::new(move |f: &Frame| d.lock().unwrap().push((f.w, f.h, f.seq)))
     };
-    let lv = start(&s.addr, &s.fingerprint, None, "tok-9".into(), sink);
+    let lv = start(&s.addr, &s.fingerprint, None, vec![], "tok-9".into(), sink);
     let next = || got.recv_timeout(Duration::from_secs(15)).expect("a message at the box");
     assert_eq!(next(), Control::Auth { token: "tok-9".into() });
     wait_for("the picture", || lv.frame.lock().unwrap().is_some());
@@ -329,11 +329,11 @@ fn the_stream_plays_from_a_stand_in_box() {
 #[test]
 fn the_stream_goes_only_to_the_pinned_box() {
     let s = Server::start(|_| Reply::json(404, serde_json::json!({})));
-    let lv = start(&s.addr, &"ab".repeat(32), None, "tok".into(), crate::engine::no_sink());
+    let lv = start(&s.addr, &"ab".repeat(32), None, vec![], "tok".into(), crate::engine::no_sink());
     wait_for("the refusal", || lv.stats.lock().unwrap().state != "Connecting…");
     assert!(s.log().is_empty(), "nothing was sent: {:?}", s.log());
     let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-    let lv = start(&format!("127.0.0.1:{port}"), &s.fingerprint, None, "tok".into(), crate::engine::no_sink());
+    let lv = start(&format!("127.0.0.1:{port}"), &s.fingerprint, None, vec![], "tok".into(), crate::engine::no_sink());
     wait_for("the error", || lv.stats.lock().unwrap().state != "Connecting…");
 }
 
@@ -366,7 +366,7 @@ fn a_broken_picture_asks_the_box_for_a_keyframe() {
             let _ = ws.flush();
         })
     });
-    let lv = start(&s.addr, &s.fingerprint, None, "tok".into(), crate::engine::no_sink());
+    let lv = start(&s.addr, &s.fingerprint, None, vec![], "tok".into(), crate::engine::no_sink());
     assert_eq!(got.recv_timeout(Duration::from_secs(15)), Ok(Control::RequestKeyframe));
     wait_for("the end", || lv.stats.lock().unwrap().state.contains("closed the stream"));
     let st = lv.stats.lock().unwrap().clone();
@@ -421,7 +421,7 @@ fn the_stream_goes_through_the_tunnel_when_the_box_is_not_on_this_network() {
     let gone = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().to_string();
     let (pinned, _) = tls::client_config(Some(&s.fingerprint));
     tapkvm_reach::route::register_local_tunnel(&gone, &url, pinned);
-    let lv = start(&gone, &s.fingerprint, None, "tok-t".into(), crate::engine::no_sink());
+    let lv = start(&gone, &s.fingerprint, None, vec![], "tok-t".into(), crate::engine::no_sink());
     wait_for("signed in through the tunnel", || lv.stats.lock().unwrap().state == "Connected");
     assert_eq!(lv.stats.lock().unwrap().route, tapkvm_reach::route::Way::Tunnel.label());
 }
@@ -449,7 +449,7 @@ fn a_lost_stream_is_tried_again() {
             until_closed(ws);
         })
     });
-    let lv = start(&s.addr, &s.fingerprint, None, "tok-r".into(), crate::engine::no_sink());
+    let lv = start(&s.addr, &s.fingerprint, None, vec![], "tok-r".into(), crate::engine::no_sink());
     let next = || got.recv_timeout(Duration::from_secs(15)).expect("a sign-in at the box");
     assert_eq!(next(), "tok-r");
     assert_eq!(next(), "tok-r", "a second connection, with the same token");
@@ -466,7 +466,7 @@ fn a_lost_stream_is_tried_again() {
             until_closed(ws);
         })
     });
-    let lv = start(&refused.addr, &refused.fingerprint, None, "old".into(), crate::engine::no_sink());
+    let lv = start(&refused.addr, &refused.fingerprint, None, vec![], "old".into(), crate::engine::no_sink());
     wait_for("the refusal", || lv.stats.lock().unwrap().ended);
     std::thread::sleep(Duration::from_secs(3));
     assert_eq!(refused.log().iter().filter(|l| l.contains("/api/stream")).count(), 1, "not tried again: {:?}", refused.log());
@@ -492,9 +492,92 @@ fn the_stream_reports_the_tunnel_it_learns_at_home() {
             until_closed(ws);
         })
     });
-    let lv = start(&s.addr, &s.fingerprint, None, "tok".into(), crate::engine::no_sink());
+    let lv = start(&s.addr, &s.fingerprint, None, vec![], "tok".into(), crate::engine::no_sink());
     wait_for("the tunnel learned", || lv.stats.lock().unwrap().tunnel_learned.is_some());
     assert_eq!(lv.stats.lock().unwrap().tunnel_learned, Some(Some("kvm.example.com".to_string())));
+}
+
+/// The router gave the box another address (D192): the stream finds it there, and reports the
+/// private addresses that the box says it has.
+#[test]
+fn the_stream_finds_the_box_at_its_new_address() {
+    use crate::fake_server::{recv, send, until_closed};
+    let s = Server::start(|r| {
+        if !r.is("GET", "/api/stream") {
+            return Reply::json(404, serde_json::json!({}));
+        }
+        Reply::ws(|ws| {
+            send(ws, &Control::Hello { protocol: 1, server_name: "box".into(), server_version: "1.3.3".into() });
+            if let Some(Control::Auth { .. }) = recv(ws) {
+                send(ws, &Control::AuthOk { user: "ann".into(), role: "viewer".into(), device_id: None });
+                send(ws, &Control::Addresses { addresses: vec!["192.168.1.55:443".into(), "203.0.113.5:443".into()] });
+            }
+            until_closed(ws);
+        })
+    });
+    let old = crate::fake_server::left_address();
+    let lv = start(&old, &s.fingerprint, None, vec![s.addr.clone()], "tok".into(), crate::engine::no_sink());
+    wait_for("the addresses", || lv.stats.lock().unwrap().also_learned.is_some());
+    assert_eq!(lv.stats.lock().unwrap().also_learned, Some(vec!["192.168.1.55:443".to_string()]), "private ones only");
+    assert_eq!(tapkvm_reach::route::moved(&old, &s.fingerprint), Some(s.addr.clone()));
+}
+
+/// The box says where else it is and is then gone from the address in use: the same stream goes
+/// on at the other address (D192), without mDNS.
+#[test]
+fn a_running_stream_uses_the_addresses_the_box_just_said() {
+    use crate::fake_server::{recv, send, until_closed};
+    let hello = |ws: &mut crate::fake_server::Ws, v: &str| {
+        send(ws, &Control::Hello { protocol: 1, server_name: "box".into(), server_version: v.into() });
+        if let Some(Control::Auth { .. }) = recv(ws) {
+            send(ws, &Control::AuthOk { user: "ann".into(), role: "viewer".into(), device_id: None });
+        }
+    };
+    let second = Server::start(move |r| {
+        if !r.is("GET", "/api/stream") {
+            return Reply::json(404, serde_json::json!({}));
+        }
+        Reply::ws(move |ws| {
+            hello(ws, "second");
+            until_closed(ws);
+        })
+    });
+    let also = second.addr.clone();
+    let first = Server::start(move |r| {
+        if !r.is("GET", "/api/stream") {
+            return Reply::Drop;
+        }
+        let also = also.clone();
+        Reply::ws(move |ws| {
+            hello(ws, "first");
+            send(ws, &Control::Addresses { addresses: vec![also] });
+        })
+    });
+    // In front of the first one: carries one connection each for the check, the question about
+    // the tunnel and the stream, then nothing more.
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let (at, to) = (l.local_addr().unwrap().to_string(), first.addr.clone());
+    let left = Arc::new(AtomicBool::new(false));
+    let gone = left.clone();
+    std::thread::spawn(move || {
+        for a in l.incoming().flatten() {
+            if gone.load(Ordering::SeqCst) {
+                continue;
+            }
+            let Ok(b) = std::net::TcpStream::connect(&to) else { continue };
+            let (a2, b2) = (a.try_clone().unwrap(), b.try_clone().unwrap());
+            for (mut from, mut into) in [(a, b), (b2, a2)] {
+                std::thread::spawn(move || {
+                    let _ = std::io::copy(&mut from, &mut into);
+                    let _ = into.shutdown(std::net::Shutdown::Both);
+                });
+            }
+        }
+    });
+    let lv = start(&at, &first.fingerprint, None, vec![], "tok".into(), crate::engine::no_sink());
+    wait_for("the addresses", || lv.stats.lock().unwrap().also_learned.is_some());
+    left.store(true, Ordering::SeqCst);
+    wait_for("the other address", || lv.stats.lock().unwrap().server == "box second");
 }
 
 /// Only an answer of the box changes the saved tunnel: with an error in place of its
@@ -520,7 +603,7 @@ fn a_failed_question_never_deletes_the_saved_tunnel() {
                 until_closed(ws);
             })
         });
-        let lv = start(&s.addr, &s.fingerprint, Some("kvm.example.com".into()), "tok".into(), crate::engine::no_sink());
+        let lv = start(&s.addr, &s.fingerprint, Some("kvm.example.com".into()), vec![], "tok".into(), crate::engine::no_sink());
         wait_for("the sign-in", || lv.stats.lock().unwrap().state == "Connected");
         assert_eq!(lv.stats.lock().unwrap().tunnel_learned, learned, "answer {status}");
     }
@@ -596,7 +679,7 @@ fn nothing_goes_to_the_box_before_auth_ok() {
             until_closed(ws);
         })
     });
-    let lv = start(&s.addr, &s.fingerprint, None, "tok-early".into(), crate::engine::no_sink());
+    let lv = start(&s.addr, &s.fingerprint, None, vec![], "tok-early".into(), crate::engine::no_sink());
     lv.control(Control::KvmTake);
     lv.control(Control::KvmPointer { x: 0.5, y: 0.5, buttons: 1, wheel: 0 });
     let next = || got.recv_timeout(Duration::from_secs(15)).expect("a message at the box");
@@ -620,7 +703,7 @@ fn a_silent_box_is_a_lost_connection() {
             until_closed(ws);
         })
     });
-    let lv = start_with(&s.addr, &s.fingerprint, None, "tok".into(), crate::engine::no_sink(), Duration::from_secs(1));
+    let lv = start_with(&s.addr, &s.fingerprint, None, vec![], "tok".into(), crate::engine::no_sink(), Duration::from_secs(1));
     wait_for("the lost connection", || {
         lv.control(Control::RequestKeyframe);
         lv.stats.lock().unwrap().state.starts_with("Connection lost (no data from the box")
@@ -643,7 +726,7 @@ fn input_that_cannot_be_sent_does_not_hide_a_lost_connection() {
             std::thread::sleep(Duration::from_secs(20));
         })
     });
-    let lv = start_with(&s.addr, &s.fingerprint, None, "tok".into(), crate::engine::no_sink(), Duration::from_secs(1));
+    let lv = start_with(&s.addr, &s.fingerprint, None, vec![], "tok".into(), crate::engine::no_sink(), Duration::from_secs(1));
     wait_for("the stream", || lv.stats.lock().unwrap().state == "Connected");
     for _ in 0..32 {
         lv.control(Control::KvmText { text: "x".repeat(1 << 20) });
@@ -670,7 +753,7 @@ fn an_idle_box_that_pings_stays_connected() {
             let _ = done_tx.send(());
         })
     });
-    let _lv = start_with(&s.addr, &s.fingerprint, None, "tok".into(), crate::engine::no_sink(), Duration::from_secs(2));
+    let _lv = start_with(&s.addr, &s.fingerprint, None, vec![], "tok".into(), crate::engine::no_sink(), Duration::from_secs(2));
     done.recv_timeout(Duration::from_secs(15)).expect("the pings of one connection");
     assert_eq!(s.log().iter().filter(|l| l.contains("/api/stream")).count(), 1, "{:?}", s.log());
 }
@@ -697,7 +780,7 @@ fn a_full_box_is_tried_again() {
             until_closed(ws);
         })
     });
-    let lv = start(&s.addr, &s.fingerprint, None, "tok".into(), crate::engine::no_sink());
+    let lv = start(&s.addr, &s.fingerprint, None, vec![], "tok".into(), crate::engine::no_sink());
     wait_for("the reason", || lv.stats.lock().unwrap().state.contains("server full (6 viewers)"));
     assert!(!lv.stats.lock().unwrap().ended, "it is tried again");
     wait_for("the next connection", || lv.stats.lock().unwrap().state == "Connected");
@@ -725,7 +808,7 @@ fn each_picture_has_its_own_size_and_pixels() {
         let d = drawn.clone();
         Arc::new(move |f: &Frame| d.lock().unwrap().push((f.w, f.h, f.rgba.clone())))
     };
-    let lv = start(&s.addr, &s.fingerprint, None, "tok".into(), sink);
+    let lv = start(&s.addr, &s.fingerprint, None, vec![], "tok".into(), sink);
     wait_for("the last picture", || lv.frame.lock().unwrap().as_ref().is_some_and(|f| f.seq == 4));
     let drawn = drawn.lock().unwrap();
     assert_eq!(drawn.iter().map(|d| (d.0, d.1)).collect::<Vec<_>>(), SIZES);

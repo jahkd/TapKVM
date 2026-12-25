@@ -10,7 +10,9 @@
 //! * `rpi-config-txt`: `dtoverlay=` lines in Raspberry Pi's `config.txt`,
 //!   after an `[all]` section when the file ends in a model filter such as
 //!   `[pi4]`; `gpu_mem=` when the file has none; `vc4-kms-v3d` gets
-//!   `cma-128` (1080p capture buffers).
+//!   `cma-128` (1080p capture buffers). The USB device-mode overlay (`dwc2`)
+//!   goes under the filter of its model (`usb_section`, D193), so that the
+//!   card also works in another Raspberry Pi.
 //! * `armbian-env`: names merged into the `overlays=` line of
 //!   `/boot/armbianEnv.txt`.
 //! * `extlinux`: `.dtbo` paths merged into an `fdtoverlays` line of every
@@ -84,24 +86,42 @@ fn join(lines: &[String]) -> String {
 }
 
 fn config_txt(b: &Install, o: &Options, text: &str) -> anyhow::Result<Outcome> {
+    anyhow::ensure!(
+        b.usb_section.chars().all(|c| c.is_ascii_alphanumeric()),
+        "usb_section {:?}: a model filter such as pi4",
+        b.usb_section
+    );
     anyhow::ensure!(["cam0", "cam1"].contains(&o.csi_port.as_str()), "CSI port {:?}: cam0 or cam1", o.csi_port);
     let mut changes = Vec::new();
     let mut notes = Vec::new();
-    // What to add, after the installer's choices.
+    // What to add, after the installer's choices: for every model, and for this one only.
     let mut want = Vec::new();
+    let mut want_usb = Vec::new();
+    // Lines of an earlier install to take out, for every model and for this one.
+    let mut drop_usb = Vec::new();
     for ov in &b.overlays {
         if ov.strip_prefix("tc358743,").is_some_and(|r| ["cam0", "cam1"].contains(&r)) {
             // Raspberry Pi 5: the connector the person chose (--pi5-port).
             want.push(format!("dtoverlay=tc358743,{}", o.csi_port));
         } else if ov.starts_with("dwc2") && !o.usb_gadget {
             notes.push("USB data port left as a normal host port (--no-usb-gadget)".to_string());
+            drop_usb.push(format!("dtoverlay={ov}"));
+        } else if ov.starts_with("dwc2") && !b.usb_section.is_empty() {
+            want_usb.push(format!("dtoverlay={ov}"));
         } else {
             want.push(format!("dtoverlay={ov}"));
         }
     }
     let mut l = lines(text);
-    let has = |l: &[String], line: &str| l.iter().any(|x| x.trim() == line);
-    let missing: Vec<String> = want.into_iter().filter(|w| !has(&l, w)).collect();
+    // Is the line there for every model, or under this model's filter?
+    let has = |l: &[String], line: &str, section: Option<&str>| {
+        let mut open = Vec::new();
+        l.iter().any(|x| {
+            filters(&mut open, x);
+            x.trim() == line && open.iter().map(String::as_str).eq(section)
+        })
+    };
+    let missing: Vec<String> = want.into_iter().filter(|w| !has(&l, w, None)).collect();
     let gpu = (b.gpu_mem > 0 && !l.iter().any(|x| x.trim_start().starts_with("gpu_mem="))).then(|| format!("gpu_mem={}", b.gpu_mem));
     let mut edited = false;
     // More contiguous memory for 1080p capture buffers.
@@ -127,7 +147,69 @@ fn config_txt(b: &Install, o: &Options, text: &str) -> anyhow::Result<Outcome> {
         }
         edited = true;
     }
+    for w in drop_usb {
+        let mut open = Vec::new();
+        let before = l.len();
+        l.retain(|x| {
+            filters(&mut open, x);
+            !(x.trim() == w && (open.is_empty() || open == [b.usb_section.as_str()]))
+        });
+        if l.len() < before {
+            changes.push(format!("removed {w}"));
+            edited = true;
+        }
+    }
+    // A card from another board: the line can also be the owner's own, so it stays.
+    if !b.overlays.iter().any(|o| o.starts_with("dwc2")) {
+        for x in l.iter().map(|x| x.trim()).filter(|x| x.starts_with("dtoverlay=dwc2") && x.contains("dr_mode=peripheral")) {
+            if has(&l, x, None) {
+                notes.push(format!(
+                    "{x} is on for every model. Here it can turn off USB ports and Ethernet. Delete it, if you did not add it for this board"
+                ));
+            }
+        }
+    }
+    for w in want_usb {
+        // Older installs wrote it for every model: a card moved to a Pi 3 then lost its Ethernet.
+        let mut every = true;
+        let before = l.len();
+        l.retain(|x| {
+            let x = x.trim();
+            if x.starts_with('[') {
+                every = x == "[all]";
+            }
+            !(every && x == w)
+        });
+        let moved = l.len() < before;
+        edited |= moved;
+        if !has(&l, &w, Some(&b.usb_section)) {
+            let mut open = Vec::new();
+            l.iter().for_each(|x| filters(&mut open, x));
+            if !open.is_empty() {
+                l.push("[all]".into());
+            }
+            l.extend([format!("[{}]", b.usb_section), w.clone(), "[all]".into()]);
+            changes.push(format!("{} {w} under [{}]", if moved { "moved" } else { "added" }, b.usb_section));
+            edited = true;
+        } else if moved {
+            changes.push(format!("removed the second {w}"));
+        }
+    }
     Ok(Outcome { text: if edited { join(&l) } else { text.to_string() }, changes, notes })
+}
+
+/// Follow the `[filter]` lines of config.txt: `open` has the filters that a next line needs.
+/// Filters of different kinds add up until `[all]`; a model filter replaces the last model.
+fn filters(open: &mut Vec<String>, line: &str) {
+    let Some(f) = line.trim().strip_prefix('[').and_then(|x| x.strip_suffix(']')) else { return };
+    let model = |f: &str| f.starts_with("pi") || f.starts_with("cm");
+    if f == "all" {
+        return open.clear();
+    }
+    if model(f) {
+        open.retain(|o| !model(o));
+    }
+    open.push(f.to_string());
 }
 
 fn armbian_env(overlays: &[String], text: &str) -> Outcome {

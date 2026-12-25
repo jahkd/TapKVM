@@ -45,9 +45,12 @@ pub struct AlertCfg {
     pub email_to: String,
     /// `error` (default) or `warn`.
     pub min_level: String,
+    /// Also when the box gets another network address (D192), at each level.
+    pub address_change: bool,
 }
 
-pub const KEYS: &[&str] = &["webhook_url", "ntfy_url", "smtp_url", "smtp_user", "smtp_password", "email_from", "email_to", "min_level"];
+pub const KEYS: &[&str] =
+    &["webhook_url", "ntfy_url", "smtp_url", "smtp_user", "smtp_password", "email_from", "email_to", "min_level", "address_change"];
 
 impl AlertCfg {
     pub fn load(app: &App) -> Self {
@@ -61,7 +64,13 @@ impl AlertCfg {
             email_from: g("email_from"),
             email_to: g("email_to"),
             min_level: Some(g("min_level")).filter(|l| l == "warn").unwrap_or_else(|| "error".into()),
+            address_change: g("address_change") == "1",
         }
+    }
+
+    /// Send this event out? The address change (D192) has a choice of its own.
+    pub fn wants(&self, e: &Event) -> bool {
+        important(e, &self.min_level) || (self.address_change && e.source == crate::addrwatch::SOURCE)
     }
 
     pub fn channels(&self) -> Vec<Channel> {
@@ -116,6 +125,7 @@ pub fn validate(key: &str, value: &str) -> Result<String, String> {
         "smtp_url" => crate::lists::url_has_host(value, &["smtps", "smtp"]),
         "email_from" | "email_to" => value.split(',').all(|a| valid_email(a.trim())),
         "min_level" => value == "error" || value == "warn",
+        "address_change" => value == "0" || value == "1",
         "smtp_user" | "smtp_password" => true,
         _ => return Err(format!("unknown setting {key}")),
     };
@@ -166,6 +176,11 @@ pub fn dedup_key(msg: &str) -> String {
     msg.chars().filter(|c| !c.is_ascii_digit()).take(200).collect()
 }
 
+/// What makes two events the same message. In an address change the digits are the content.
+fn same_key(e: &Event) -> String {
+    if e.source == crate::addrwatch::SOURCE { e.message.clone() } else { dedup_key(&e.message) }
+}
+
 /// Rate limiting and de-duplication.
 #[derive(Default)]
 pub struct Filter {
@@ -176,13 +191,13 @@ pub struct Filter {
 impl Filter {
     /// Was the same message (digits ignored) *delivered* recently?
     pub fn is_dup(&self, e: &Event, now: Instant) -> bool {
-        self.last_sent.get(&dedup_key(&e.message)).is_some_and(|t| now.duration_since(*t) < SAME_MESSAGE_EVERY)
+        self.last_sent.get(&same_key(e)).is_some_and(|t| now.duration_since(*t) < SAME_MESSAGE_EVERY)
     }
 
     /// Record a successful delivery: its messages and one batch.
     pub fn delivered(&mut self, events: &[Event], now: Instant) {
         for e in events {
-            self.last_sent.insert(dedup_key(&e.message), now);
+            self.last_sent.insert(same_key(e), now);
         }
         if self.last_sent.len() > 1000 {
             self.last_sent.retain(|_, t| now.duration_since(*t) < SAME_MESSAGE_EVERY);
@@ -351,12 +366,12 @@ pub async fn run(app: Arc<App>) {
             r = rx.recv() => match r {
                 Ok(e) => {
                     let cfg = AlertCfg::load(&app);
-                    if cfg.channels().is_empty() || !important(&e, &cfg.min_level) || filter.is_dup(&e, Instant::now()) {
+                    if cfg.channels().is_empty() || !cfg.wants(&e) || filter.is_dup(&e, Instant::now()) {
                         continue;
                     }
                     // Same message already waiting (e.g. repeated while offline): keep one.
-                    let k = dedup_key(&e.message);
-                    if queue.len() < MAX_QUEUED_LINES && !queue.iter().any(|q| dedup_key(&q.message) == k) {
+                    let k = same_key(&e);
+                    if queue.len() < MAX_QUEUED_LINES && !queue.iter().any(|q| same_key(q) == k) {
                         queue.push(e);
                     }
                     first_at.get_or_insert_with(Instant::now);
@@ -371,7 +386,7 @@ pub async fn run(app: Arc<App>) {
                     continue;
                 }
                 let cfg = AlertCfg::load(&app);
-                let results = deliver(&cfg, &app.server_name, &queue).await;
+                let results = deliver(&cfg, &app.server_name(), &queue).await;
                 let failed: Vec<String> = results.iter().filter_map(|(c, r)| r.as_ref().err().map(|e| format!("{c:?}: {e}"))).collect();
                 if failed.is_empty() || failed.len() < results.len() {
                     // Delivered (to at least one channel).
@@ -434,6 +449,17 @@ mod tests {
         }
         assert!(!f.batch_allowed(t + Duration::from_secs(100)));
         assert!(f.batch_allowed(t + Duration::from_secs(3700)), "window slides");
+    }
+
+    /// Digits are the content of an address change: another address is another message.
+    #[test]
+    fn a_second_address_change_is_not_a_repeat() {
+        let mut f = Filter::default();
+        let t = Instant::now();
+        let e = |to: &str| ev("info", crate::addrwatch::SOURCE, &format!("the network address changed from 192.168.1.20 to {to}"));
+        f.delivered(&[e("192.168.1.35")], t);
+        assert!(f.is_dup(&e("192.168.1.35"), t));
+        assert!(!f.is_dup(&e("192.168.1.36"), t));
     }
 
     #[test]

@@ -782,7 +782,7 @@ fn request_host(h: &HeaderMap, app: &App) -> String {
         host.split(':').next().unwrap_or("").to_string()
     };
     if host.is_empty() || !host.chars().all(|c| c.is_ascii_alphanumeric() || ".-[]:".contains(c)) {
-        crate::localname::fqdn(&app.server_name)
+        crate::localname::fqdn(&app.server_name())
     } else {
         host
     }
@@ -1289,9 +1289,16 @@ pub async fn power_set(
     h: HeaderMap,
     m: Method,
     axum::extract::ConnectInfo(addr): Ip,
-    Json(b): Json<serde_json::Map<String, Value>>,
+    Json(mut b): Json<serde_json::Map<String, Value>>,
 ) -> R {
     let a = need_elev(&app, &h, &m, Perm::SecurityManage)?;
+    // D193: the pins as they are after this change are right for this board.
+    let confirm = match b.remove("confirm_pins") {
+        None => false,
+        Some(Value::Bool(v)) => v,
+        Some(_) => return Err(ApiErr::bad("confirm_pins: true or false")),
+    };
+    let first_pins = !crate::power::has_pins(&app);
     let changes = crate::power::validate(&b).map_err(ApiErr::bad)?;
     // Check the result as a whole before anything is stored.
     let before: Vec<(&str, Option<String>)> = changes.iter().map(|(k, _)| (*k, app.db.setting(k).ok().flatten())).collect();
@@ -1311,7 +1318,15 @@ pub async fn power_set(
         return Err(ApiErr::bad(e));
     }
     let what = changes.iter().map(|(k, v)| format!("{k}={}", v.as_deref().unwrap_or(""))).collect::<Vec<_>>().join(" ");
-    audit(&app, &a.username, &ip_of(&addr), "power.settings", &what, "ok");
+    if !changes.is_empty() {
+        audit(&app, &a.username, &ip_of(&addr), "power.settings", &what, "ok");
+    }
+    if first_pins {
+        crate::power::pins_are_for_this_board(&app).map_err(ApiErr::unavailable)?;
+    } else if confirm && (changes.is_empty() || crate::power::Settings::load(&app).paused.is_some()) {
+        let what = crate::power::confirm_pins(&app).map_err(ApiErr::bad)?;
+        audit(&app, &a.username, &ip_of(&addr), "power.pins_confirmed", &what, "ok");
+    }
     Ok(Json(crate::power::json(&app).await))
 }
 

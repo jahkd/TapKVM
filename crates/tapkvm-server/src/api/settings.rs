@@ -602,6 +602,7 @@ pub(crate) async fn alerts_get(State(app): St, h: HeaderMap, m: Method) -> R {
         "webhook_url": c.webhook_url, "ntfy_url": c.ntfy_url,
         "smtp_url": c.smtp_url, "smtp_user": c.smtp_user, "smtp_password_set": !c.smtp_password.is_empty(),
         "email_from": c.email_from, "email_to": c.email_to, "min_level": c.min_level,
+        "address_change": if c.address_change { "1" } else { "0" },
         "channels": c.channels(),
         "syslog_target": g("syslog.target"),
         "syslog_min_level": Some(g("syslog.min_level")).filter(|l| !l.is_empty()).unwrap_or_else(|| "info".into()),
@@ -689,9 +690,9 @@ pub(crate) async fn alerts_test(State(app): St, h: HeaderMap, m: Method, Connect
         ts: crate::events::now_ms(),
         level: "warn".into(),
         source: "alerts".into(),
-        message: format!("Test alert from {} (sent by {})", app.server_name, a.username),
+        message: format!("Test alert from {} (sent by {})", app.server_name(), a.username),
     };
-    let res = crate::alerts::deliver(&cfg, &app.server_name, &[ev]).await;
+    let res = crate::alerts::deliver(&cfg, &app.server_name(), &[ev]).await;
     let out: Vec<Value> = res.iter().map(|(c, r)| json!({ "channel": c, "ok": r.is_ok(), "error": r.as_ref().err() })).collect();
     let ok = res.iter().all(|(_, r)| r.is_ok());
     audit(&app, &a.username, &ip_of(&addr), "alerts.test", "", if ok { "ok" } else { "failed" });

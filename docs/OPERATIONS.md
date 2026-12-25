@@ -43,6 +43,7 @@ sudo tapkvm-server admin terminal allow --user alice         # let the admin pag
 sudo tapkvm-server admin tools status                       # fail2ban, needrestart, apt-listbugs, libpam-tmpdir (D119); also: enable
 sudo tapkvm-server admin power status                       # is the source on; which actions are set up (D75)
 sudo tapkvm-server admin power wake                         # also: press, force-off, reset
+sudo tapkvm-server admin power confirm-pins                 # the power pins are right for this board, after the card moved (D193)
 sudo tapkvm-server admin config set power.wol_mac=00:1a:2b:3c:4d:5e power.button_line=17
 sudo tapkvm-server admin kvm media                          # virtual media: what is in the drive, images, free space (D74)
 sudo tapkvm-server admin kvm media-insert rescue.iso        # --disk for ISOs over 2.3 GB, --writable to let the source write
@@ -155,9 +156,16 @@ Settings → Device → Time shows the server time, the difference to your brows
 
 Log lines: `warn system clock corrected by +N s (source: …)`. Audit action: `clock.set`.
 
+## A new address, another board, a new hostname
+
+- **A new IP address (D192):** you do nothing. The apps find the box by its certificate and save the new address. The audit action is `system.address_changed`.
+- **The card in another board (D193):** this works for boards that start from the same system, such as two Raspberry Pi models. The bell shows what to check. The power buttons stay off until you confirm their pins (Settings → Remote control → Power). The audit actions are `hardware.board_changed` and `power.pins_confirmed`.
+- **A new hostname:** use `sudo hostnamectl set-hostname NAME`. TapKVM uses the name after about 10 seconds. The audit action is `system.hostname_changed`. The certificate stays the same.
+- **Another board family:** install TapKVM there and restore a backup.
+
 ## Alerts, log forwarding, metrics
 
-- **Alerts (Settings → Integrations → Alerts & log forwarding):** webhook (JSON), ntfy topic, and/or e-mail through SMTP. TapKVM sends errors, and warnings about the Wi-Fi fallback, power and the clock. "All warnings" is optional. Alerts are batched for 10 s. Each message is sent at most once per 30 min, with at most 20 batches per hour. While offline, TapKVM tries again every minute. **Send test alert** shows per-channel results.
+- **Alerts (Settings → Integrations → Alerts & log forwarding):** webhook (JSON), ntfy topic, and/or e-mail through SMTP. TapKVM sends errors, and warnings about the Wi-Fi fallback, power and the clock. "All warnings" and "New network address" are optional. Alerts are batched for 10 s. Each message is sent at most once per 30 min, with at most 20 batches per hour. While offline, TapKVM tries again every minute. **Send test alert** shows per-channel results.
 - **Remote syslog:** `host[:port]` (UDP, RFC 5424, facility local0). Everything in the operational log, including audit lines, at the chosen level.
 - **Prometheus:** System → Maintenance → *Monitoring & client updates* → **New metrics token**, then scrape `https://<pi>/metrics` with `Authorization: Bearer <token>` (skip TLS verification or pin the certificate). Metrics: `tapkvm_up`, `tapkvm_input_state{state}`, `tapkvm_input_fps`, `tapkvm_viewers`, `tapkvm_quality_level`, `tapkvm_power_problem`, `tapkvm_temperature_celsius`, `tapkvm_db_flush_error`, `tapkvm_clock_ok`, `tapkvm_recording`, …
 

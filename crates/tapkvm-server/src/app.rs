@@ -153,7 +153,8 @@ pub struct App {
     /// reset by a correct password, so a known password doesn't allow guessing.
     pub totp_limit: RateLimiter,
     pub tls_fingerprint: String,
-    pub server_name: String,
+    /// The name shown to people: `[server] name`, else the hostname. See [`App::server_name`].
+    pub name: std::sync::RwLock<String>,
     pub started: Instant,
     pub sim: Simulation,
     pub netd_seq: AtomicU64,
@@ -170,9 +171,22 @@ pub struct App {
     pub ha: crate::ha::HaState,
     /// Remote keyboard/mouse for the HDMI source (D44).
     pub kvm: crate::kvm::Kvm,
+    /// The box's own private addresses, and when they change (D192).
+    pub addresses: crate::addrwatch::Addresses,
 }
 
 impl App {
+    pub fn server_name(&self) -> String {
+        self.name.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// The device has another hostname (D193). A fixed `[server] name` stays.
+    pub fn set_hostname(&self, host: &str) {
+        if self.cfg.server.name.is_empty() {
+            *self.name.write().unwrap_or_else(|e| e.into_inner()) = host.into();
+        }
+    }
+
     pub fn setting_bool(&self, key: &str, default: bool) -> bool {
         match self.db.setting(key).ok().flatten().as_deref() {
             Some("1") | Some("true") => true,

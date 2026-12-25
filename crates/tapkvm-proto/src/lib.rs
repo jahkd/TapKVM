@@ -340,6 +340,12 @@ pub enum Control {
     AuthError {
         reason: String,
     },
+    /// Every private address (`ip:port`) where the box serves the apps now. Sent after
+    /// `auth_ok` and when an address changes, over TLS only: the app finds the box there when
+    /// its saved address no longer answers (D192). Older apps ignore it.
+    Addresses {
+        addresses: Vec<String>,
+    },
     /// Stream parameters. Sent after auth and whenever they change.
     Config {
         video: Option<VideoConfig>,
@@ -566,6 +572,7 @@ mod robustness_tests {
             Control::Hello { protocol: rng.next() as u8, server_name: s(rng), server_version: s(rng) },
             Control::AuthOk { user: s(rng), role: s(rng), device_id: (rng.below(2) == 0).then(|| rng.next() as i64) },
             Control::AuthError { reason: s(rng) },
+            Control::Addresses { addresses: vec![s(rng), "192.0.2.7:443".into()] },
             Control::Config {
                 video: Some(VideoConfig {
                     codec: s(rng),

@@ -42,6 +42,11 @@ fn internal(k: &str) -> bool {
                 | "backup.last_error"
                 | "clock.last_good"
                 | "health.probe"
+                | "hw.last"
+                | "hw.last_board"
+                | "network.last_hostname"
+                | "network.last_addresses"
+                | "power.pins_board"
                 | "prune.basis"
         )
 }
@@ -108,6 +113,7 @@ pub fn plan(known: Option<&BTreeSet<String>>, restored: &[(String, String)], bef
 
 /// At start after a restore: [`merge_after_restore`] with the replaced database. Without
 /// one that can be read, nobody knows whether the page was open: it is closed (D188).
+/// Power pins that can be of another board wait for a confirmation (D193).
 pub fn after_restore(db: &crate::db::Db, replaced: Option<&Path>) {
     let merged = match replaced.map(|r| merge_after_restore(db, r)) {
         Some(Ok(_)) => true,
@@ -117,6 +123,7 @@ pub fn after_restore(db: &crate::db::Db, replaced: Option<&Path>) {
         }
         None => false,
     };
+    crate::power::restored(db);
     let page = crate::tunnel::KEY_ADMIN_PAGE;
     if !merged && db.setting(page).ok().flatten().is_some_and(|v| v != "0") {
         if let Err(e) = db.set_setting(page, "0") {
@@ -288,6 +295,44 @@ mod tests {
             assert_eq!(db.setting(key).unwrap().as_deref(), Some(after), "before {was:?}, backup {backup}");
             let said = db.audit_list(0, None, "restore.merge").unwrap()[0].target.contains("stays off");
             assert_eq!(said, backup == "1" && after == "0");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// D193: a backup from before the board was noted, restored on a device that has its own
+    /// board noted. The pins can be of another board, so they wait, with and without the old
+    /// database. The notes about this device never come from the replaced database.
+    #[test]
+    fn pins_of_an_old_backup_wait_after_a_real_restore() {
+        let dir = crate::testtmp::dir("restore-pins");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let old = dir.join("old.db");
+        let here = crate::boxid::this_board();
+        let now = crate::db::Db::open(&old).unwrap();
+        for (k, v) in
+            [("power.pins_board", here), ("hw.last_board", here), ("network.last_hostname", "me"), ("network.last_addresses", "10.0.0.2")]
+        {
+            now.set_setting(k, v).unwrap();
+        }
+        now.flush().unwrap();
+        drop(now);
+        for replaced in [Some(old.as_path()), None] {
+            let db = crate::db::Db::open_in_memory().unwrap();
+            db.set_setting("power.button_line", "17").unwrap();
+            stamp(&db).unwrap();
+            after_restore(&db, replaced);
+            let board = db.setting("power.pins_board").unwrap();
+            assert!(board.as_deref().is_some_and(|b| b != here), "{replaced:?}: {board:?}");
+            for k in ["hw.last_board", "network.last_hostname", "network.last_addresses"] {
+                assert_eq!(db.setting(k).unwrap(), None, "{k}");
+            }
+            // A backup that names this board: nothing to confirm.
+            let db = crate::db::Db::open_in_memory().unwrap();
+            db.set_setting("power.button_line", "17").unwrap();
+            db.set_setting("power.pins_board", here).unwrap();
+            after_restore(&db, replaced);
+            assert_eq!(db.setting("power.pins_board").unwrap().as_deref(), Some(here));
         }
         let _ = std::fs::remove_dir_all(&dir);
     }

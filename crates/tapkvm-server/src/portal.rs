@@ -118,7 +118,7 @@ async fn status(State(app): State<Arc<App>>, ConnectInfo(addr): ConnectInfo<Sock
     if resp.status().is_success() {
         let body = axum::body::to_bytes(resp.into_body(), 1 << 20).await.unwrap_or_default();
         let v: Value = serde_json::from_slice(&body).unwrap_or_default();
-        resp = Json(setup_view(&v, &app.server_name)).into_response();
+        resp = Json(setup_view(&v, &app.server_name())).into_response();
     }
     resp
 }

@@ -12,7 +12,7 @@ pub(crate) async fn status(State(app): St, h: HeaderMap, m: Method) -> R {
     if !s.perms.contains(&Perm::DashboardView) {
         // Signed in, but no dashboard permission: only who they are.
         return Ok(Json(
-            json!({ "server": { "name": app.server_name }, "me": me, "notices": { "unread": super::notices::unread(&app, &s) } }),
+            json!({ "server": { "name": app.server_name() }, "me": me, "notices": { "unread": super::notices::unread(&app, &s) } }),
         ));
     }
     let st = app.hub.status();
@@ -34,7 +34,7 @@ pub(crate) async fn status(State(app): St, h: HeaderMap, m: Method) -> R {
         w.remove("events");
     }
     Ok(Json(json!({
-        "server": { "name": app.server_name, "version": env!("CARGO_PKG_VERSION"), "uptime_s": app.started.elapsed().as_secs(), "fingerprint": crate::tls::pretty(&app.tls_fingerprint), "custom_tls": crate::tls::is_custom(&app.cfg.server.data_dir) },
+        "server": { "name": app.server_name(), "version": env!("CARGO_PKG_VERSION"), "uptime_s": app.started.elapsed().as_secs(), "fingerprint": crate::tls::pretty(&app.tls_fingerprint), "custom_tls": crate::tls::is_custom(&app.cfg.server.data_dir) },
         "notices": { "unread": super::notices::unread(&app, &s) },
         "recording": *app.recorder.status.lock().unwrap(),
         "metrics_token": app.db.setting("metrics.token_hash")?.is_some_and(|t| !t.is_empty()),

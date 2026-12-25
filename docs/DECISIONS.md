@@ -3012,3 +3012,55 @@ The tunnel has 32 places (D159). After the TLS handshake, nothing closed a conne
 **What stays possible:** a person with many addresses can still use all places with new connections. Only a rule at Cloudflare can stop that (rate limit or WAF for the hostname).
 
 Tests: `silent_connections_do_not_lock_the_apps_out`, `a_slow_request_body_does_not_keep_a_place`, `one_address_cannot_take_every_place`, `an_open_stream_keeps_its_place_and_is_not_cut`, `the_limits_leave_room_for_the_apps`.
+
+---
+
+## D192 — A box with a new address: the apps find it by its certificate
+
+**Decided (2026-12-25). Selected by: user** (the feature) **and agent** (how).
+
+The router can give the box another address. The apps saved only the address, so the box was then offline for them. They already have the certificate of the box, and its mDNS record has the same fingerprint.
+
+| Question | Options | Chosen | Why |
+|---|---|---|---|
+| How an app finds the box | scan the network; ask a server on the internet; **mDNS with the fingerprint** | The search starts only when the saved address does not answer | No new service, and no traffic while the box is at its address |
+| Is it the box? | believe the record; **the pinned TLS handshake** | The token goes out only after it | Any device can send the record, but only the box has the key |
+| Where a claim can lead | everywhere; **private addresses, 64 at most, not to the computer of the app itself** | 8 at the same time | A false record must not send the app to the internet or to a local program, or hide the box |
+| A box that is off | search at each try; **a pause of 5 to 40 seconds** | The pause doubles | A search each second loads the network and the battery |
+| VPN and other networks | nothing; **the box tells its addresses** | The message `addresses`, 8 at most | mDNS does not go through a VPN or a router |
+| Who gets the addresses | each caller; **only a signed-in app on TLS** | Not `/api/info`, not the browser preview, not the unencrypted link | They show how the private network is built |
+| The unencrypted video (D62) | at each address; **only where the person saved the box, or where the box says it is** | Else TLS | A relay can pass the pinned handshake on, and would then see the video |
+| When the app saves the address | at once; **when no dialog is open** | The name, sign-in, tunnel and settings stay | An open dialog belongs to the old address |
+| A public address or a name that works | replace it; **keep it** | The app only connects to the found address | The person typed it for use from other places |
+| The server after a change | wait for a time-out; **connect again at once** | MQTT, audit forwarding and syslog | The old connection is dead, but TCP can need 15 minutes to see it |
+| Outgoing alert | always; **a switch, off** | The bell and the audit entry are always there | Some routers change addresses each day |
+
+**What stays possible:** a person with a sign-in can read the private addresses of the box. A device on the network can send false records, which costs an app some connection tries.
+
+Tests: `route_tests.rs`, `a_stream_finds_the_box_at_its_new_address`, `a_running_stream_uses_the_addresses_the_box_just_said`, `a_box_found_at_a_new_address_is_saved_there` and `addrwatch.rs`.
+
+---
+
+## D193 — The card in another board, and a new hostname
+
+**Decided (2026-12-25). Selected by: user** (the feature) **and agent** (how).
+
+A card can move to another board of the same family. The certificate, the accounts and the settings are on the card, so it is still the same box for the apps. But some settings belong to the old board.
+
+| Question | Options | Chosen | Why |
+|---|---|---|---|
+| The USB setting in `config.txt` | for each board; **below the filter of its model** | `[pi0]` or `[pi4]`, then `[all]` | On a Raspberry Pi 3B, the same line turns off the Ethernet adapter |
+| How the server sees another board | the serial number; **the model without its revision** | Compared at each start | The same model has the same pins |
+| Power pins on another board | use them; delete them; **pause them until an administrator confirms** | No pin is driven or read. Wake-on-LAN still works | The same pin can do something else there. The numbers stay as a start for the check |
+| Who confirms | the operator; **a person who can change the pins** | `security.manage` with the password or code, or root on the command line | It is the same decision as the choice of a pin |
+| An older `config.txt` in another board | delete the line; **report it** | The installer says what the line does there | The owner can have added the same line for this board |
+| Back in the first board | confirm again; **nothing to do** | The pins have the name of their board | They are correct there |
+| Pins from a backup without a board name | use them; **pause them** | One confirmation | The backup can come from another board |
+| A board fixed in `config.toml` | change it; **say it in the alert** | The administrator changes it | Someone selected it on purpose |
+| A new hostname | after a restart; **in 10 seconds** | mDNS, links and Home Assistant get it | `hostnamectl` does not restart the server |
+| The certificate after a new hostname | a new one; **the same one** | The name in it can be old | The apps know the box by it. A new one gives a warning in each app |
+| A box that an app saved by name | keep the name; **save the address when the name is gone** | Only when the name does not resolve | A name that works can be right for other places |
+
+**What stays possible:** the server sees another board at its start, not another wiring on the same model. A board of another family does not start from the card: install it again and restore a backup.
+
+Tests: `power_pins_wait_for_a_confirmation_on_another_board`, `boxid.rs`, `bootcfg_tests.rs` and `a_name_that_is_gone_is_replaced_by_the_address`.

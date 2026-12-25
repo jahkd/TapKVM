@@ -20,15 +20,10 @@ pub struct Found {
 pub struct Known<'a> {
     pub address: &'a str,
     pub fingerprint: &'a str,
-    /// It has an internet address (D159), so it is reached in any case.
-    pub tunnel: bool,
 }
 
 /// The boxes found that are not saved yet. A box is the same one at another address or under a
-/// name, so its certificate counts. Only a saved address of this very network that the box no longer
-/// has (the router gave it another one) leaves it in the list: the saved entry cannot reach it.
-/// An address of another network (a VPN, the box's cable while this computer is on Wi-Fi) says
-/// nothing: a box announces only its addresses of the network it is asked on.
+/// name, so its certificate counts: the saved entry finds it at its new address (D192).
 pub fn unsaved<'a>(found: &[Found], saved: impl Iterator<Item = Known<'a>> + Clone) -> Vec<Found> {
     let hex = |f: &str| f.replace(':', "").to_ascii_lowercase();
     found
@@ -39,12 +34,7 @@ pub fn unsaved<'a>(found: &[Found], saved: impl Iterator<Item = Known<'a>> + Clo
                 if address == tapkvm_proto::normalize_address(&f.address) {
                     return true;
                 }
-                let moved = !k.tunnel
-                    && address.parse::<std::net::SocketAddrV4>().is_ok_and(|a| {
-                        let near = |ip: &std::net::IpAddr| matches!(ip, std::net::IpAddr::V4(v) if v.octets()[..3] == a.ip().octets()[..3]);
-                        f.ips.iter().any(near) && !f.ips.contains(&(*a.ip()).into())
-                    });
-                !f.fingerprint.is_empty() && hex(k.fingerprint) == hex(&f.fingerprint) && !moved
+                !f.fingerprint.is_empty() && hex(k.fingerprint) == hex(&f.fingerprint)
             })
         })
         .cloned()
@@ -69,10 +59,52 @@ fn add(out: &mut Vec<Found>, f: Found) {
 
 /// Browse for `timeout`, returning each server once.
 pub fn browse(timeout: Duration) -> anyhow::Result<Vec<Found>> {
+    let mut out: Vec<Found> = Vec::new();
+    listen(timeout, |f, _| {
+        add(&mut out, f);
+        false
+    })?;
+    Ok(out)
+}
+
+/// Every address (`ip:port`) that announces the box with this certificate, for
+/// `tapkvm_reach::route::set_finder` (D192). Anyone can announce it, so the search goes on
+/// for a moment after the first answer (`full`: for its whole time), and the caller checks
+/// each address.
+pub fn find(fp: &str, full: bool) -> anyhow::Result<Vec<String>> {
+    let mut answers: Vec<Vec<String>> = Vec::new();
+    listen(Duration::from_millis(2500), |f, port| {
+        answers.extend(claims(&f, port, fp));
+        !full && !answers.is_empty()
+    })?;
+    Ok(in_turn(answers))
+}
+
+/// The addresses of one answer, when it is about the certificate `fp`.
+fn claims(f: &Found, port: u16, fp: &str) -> Option<Vec<String>> {
+    let same = !f.fingerprint.is_empty() && f.fingerprint.replace(':', "").to_ascii_lowercase() == fp;
+    same.then(|| f.ips.iter().map(|ip| std::net::SocketAddr::new(*ip, port).to_string()).collect())
+}
+
+/// The first address of each answer, then the second of each: one device with many addresses
+/// does not come before the others.
+fn in_turn(answers: Vec<Vec<String>>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for n in 0..answers.iter().map(Vec::len).max().unwrap_or(0) {
+        for a in answers.iter().filter_map(|v| v.get(n)) {
+            if !out.contains(a) {
+                out.push(a.clone());
+            }
+        }
+    }
+    out
+}
+
+/// Give each answer and its port to `got`. After it says `true`, listen 400 ms more at most.
+fn listen(timeout: Duration, mut got: impl FnMut(Found, u16) -> bool) -> anyhow::Result<()> {
     let mdns = mdns_sd::ServiceDaemon::new()?;
     let rx = mdns.browse(tapkvm_proto::MDNS_SERVICE)?;
-    let deadline = Instant::now() + timeout;
-    let mut out: Vec<Found> = Vec::new();
+    let mut deadline = Instant::now() + timeout;
     while let Some(left) = deadline.checked_duration_since(Instant::now()) {
         match rx.recv_timeout(left) {
             Ok(mdns_sd::ServiceEvent::ServiceResolved(info)) => {
@@ -85,14 +117,16 @@ pub fn browse(timeout: Duration) -> anyhow::Result<Vec<Found>> {
                 };
                 let name = info.get_property_val_str("name").unwrap_or(info.get_fullname()).to_string();
                 let fingerprint = info.get_property_val_str("fp").unwrap_or("").to_string();
-                add(&mut out, Found { name, address, fingerprint, ips: addrs });
+                if got(Found { name, address, fingerprint, ips: addrs }, info.get_port()) {
+                    deadline = deadline.min(Instant::now() + Duration::from_millis(400));
+                }
             }
             Ok(_) => {}
             Err(_) => break,
         }
     }
     let _ = mdns.shutdown();
-    Ok(out)
+    Ok(())
 }
 
 #[cfg(test)]
@@ -109,7 +143,7 @@ mod tests {
     }
 
     fn names(found: &[Found], saved: &[(&str, &str)]) -> Vec<String> {
-        let known = saved.iter().map(|(address, fingerprint)| Known { address, fingerprint, tunnel: false });
+        let known = saved.iter().map(|(address, fingerprint)| Known { address, fingerprint });
         unsaved(found, known).into_iter().map(|f| f.name).collect()
     }
 
@@ -131,14 +165,25 @@ mod tests {
         assert_eq!(names(&f, &[("192.168.1.40", "9999")]), ["rack"], "the same address is the same entry");
     }
 
-    /// The router gave the box another address: the saved entry cannot reach it, so it can be added.
+    /// The router gave the box another address: the saved entry finds it there (D192), so it is
+    /// not a new box. Before, it was listed again and saved twice.
     #[test]
-    fn a_box_that_moved_can_be_added_again() {
+    fn a_box_that_moved_is_still_the_saved_one() {
         let f = [found("rack", &["192.168.1.55"], "abcd")];
-        assert_eq!(names(&f, &[("192.168.1.20:443", "abcd")]), ["rack"]);
-        assert_eq!(names(&f, &[("192.168.1.20:443", "abcd"), ("192.168.1.55:443", "abcd")]), Vec::<String>::new());
-        let tunnel = Known { address: "192.168.1.20:443", fingerprint: "abcd", tunnel: true };
-        assert_eq!(unsaved(&f, [tunnel].into_iter()), [], "its internet address still reaches it");
+        assert_eq!(names(&f, &[("192.168.1.20:443", "abcd")]), Vec::<String>::new());
+        assert_eq!(names(&f, &[("192.168.1.20:443", "ef01")]), ["rack"]);
+    }
+
+    /// The search for one box: each address and port that announces its certificate, once.
+    #[test]
+    fn the_search_takes_only_the_certificate_it_looks_for() {
+        let ask = |f: Found| claims(&f, 8443, "abcd");
+        let rack = ask(found("rack", &["192.168.1.55", "fd00::5"], "AB:CD")).unwrap();
+        assert_eq!(rack, ["192.168.1.55:8443", "[fd00::5]:8443"]);
+        assert_eq!(ask(found("other", &["192.168.1.56"], "ef01")), None);
+        assert_eq!(ask(found("old", &["192.168.1.57"], "")), None);
+        let many = vec!["192.168.1.1:1".to_string(), "192.168.1.2:1".into(), "192.168.1.55:8443".into()];
+        assert_eq!(in_turn(vec![many, rack]), ["192.168.1.1:1", "192.168.1.55:8443", "192.168.1.2:1", "[fd00::5]:8443"]);
     }
 
     /// Saved over a VPN, or at the box's cable while this computer is on Wi-Fi: the box announces

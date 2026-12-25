@@ -470,7 +470,7 @@ fn open(app: &App, dir: &Path, key_au: &[u8], h: &FrameHeader) -> std::io::Resul
     let vc = app.hub.video_config();
     let (width, height) = vc.as_ref().map(|v| (v.width, v.height)).unwrap_or((1920, 1080));
     let audio = app.hub.audio_config().map(|a| a.channels);
-    let name = file_name(&app.server_name);
+    let name = file_name(&app.server_name());
     let path = dir.join(&name);
     let f = std::fs::OpenOptions::new().write(true).create_new(true).open(&path)?;
     let w = MkvWriter::new(BufWriter::with_capacity(256 * 1024, f), &mkv::VideoTrack { width, height, avcc }, audio)?;

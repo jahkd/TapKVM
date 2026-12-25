@@ -47,8 +47,8 @@ impl TapKvmApp {
     }
 
     pub(super) fn admin_page_answer(&mut self, host: String, ask: PageAsk, typed: bool, r: Result<PageAnswer, PageError>) {
-        // Another box, or none, since the question.
-        if self.current.as_ref().is_none_or(|c| c.host_port() != host) {
+        // Another box, or none, since the question. A new address (D192) is the same box.
+        if self.current.as_ref().is_none_or(|c| c.host_port() != host && !c.was.contains(&host)) {
             return;
         }
         // The person closed the window that waits for this answer.

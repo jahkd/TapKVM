@@ -104,7 +104,7 @@ pub fn test_app_with_caps(cfg: Config, db: db::Db, caps: crate::capabilities::Ca
     );
     let (sup_tx, sup_rx) = mpsc::channel(16);
     let app = Arc::new(App {
-        server_name: "test".into(),
+        name: std::sync::RwLock::new("test".into()),
         netd: netctl::NetdClient::new(&cfg.network.netd_socket),
         sessions: auth::Sessions::new(db.clone()),
         seen: Mutex::new(Default::default()),
@@ -131,6 +131,7 @@ pub fn test_app_with_caps(cfg: Config, db: db::Db, caps: crate::capabilities::Ca
         ha: Default::default(),
         kvm: Default::default(),
         clock: Default::default(),
+        addresses: Default::default(),
         cfg,
     });
     (app, sup_rx)

@@ -10,7 +10,7 @@ fn engine(dir: &std::path::Path) -> Engine {
 }
 
 fn boxes(e: &Engine) -> Vec<Value> {
-    serde_json::from_str::<Vec<Value>>(&e.boxes()).unwrap()
+    serde_json::from_str::<Vec<Value>>(&e.list()).unwrap()
 }
 
 fn dir(name: &str) -> std::path::PathBuf {
@@ -365,4 +365,32 @@ fn no_signal_shows_as_the_state() {
         assert_eq!(says("Connected", i), "Connected", "{i:?}");
     }
     assert_eq!(says("Connection lost (x): trying again in 1 s", InputState::Lost), "Connection lost (x): trying again in 1 s");
+}
+
+/// D192: a box found at a new address is saved there with its name, token and tunnel. A screen
+/// that still names the old address reaches it. A box added later at the old address is its own.
+#[test]
+fn a_box_found_at_a_new_address_is_saved_there() {
+    let s = Server::start(|_| Reply::json(200, json!({})));
+    let old = crate::fake_server::left_address();
+    let d = dir("moved");
+    let mut e = engine(&d);
+    e.trust(&old, "Rack", &s.fingerprint);
+    let b = Saved { tunnel: Some("kvm.example.com".into()), also: vec![s.addr.clone()], ..e.saved(&old).unwrap() };
+    e.signed_in(b.clone(), "tok".into());
+    e.keep(Saved { token: Some("tok".into()), ..b.clone() });
+    let target = Target { addr: old.clone(), fp: b.fp.clone(), tunnel: None, also: b.elsewhere() };
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    assert_eq!(rt.block_on(crate::status::check(&target)), Status::Online);
+    let list = e.boxes();
+    assert!(list.contains(&s.addr) && !list.contains(&old), "{list}");
+    let now = e.saved(&s.addr).unwrap();
+    assert_eq!((now.name.as_str(), now.token.as_deref(), now.tunnel.as_deref()), ("Rack", Some("tok"), Some("kvm.example.com")));
+    assert_eq!(engine(&d).saved(&s.addr), Some(now.clone()), "kept between runs");
+    assert_eq!(e.saved(&old), Some(now), "a screen opened before the change");
+    // The router gave the old address to another box: it can be added, and is not mixed up.
+    assert_eq!(e.trust(&old, "Other", &"cd".repeat(32)), "");
+    assert_eq!(e.saved(&old).unwrap().name, "Other");
+    e.remove(&old);
+    assert_eq!(e.saved(&s.addr).unwrap().name, "Rack", "only the other box is removed");
 }

@@ -120,6 +120,10 @@ pub struct Stats {
     /// The tunnel the box named on its own network, when that differs from what the
     /// app had: the app saves it for when the phone is away from home (taken once).
     pub tunnel_learned: Option<Option<String>>,
+    /// The private addresses the box has, as it says (taken once, D192).
+    pub also_learned: Option<Vec<String>>,
+    /// The same, for the next connection of this stream.
+    pub said: Option<Vec<String>>,
 }
 
 impl Stats {
@@ -185,6 +189,11 @@ impl Session {
             Control::Kicked { reason } if reason.contains("full") => return Err(reason),
             Control::Kicked { reason } => return Err(format!("disconnected by the box: {reason}")),
             Control::Ping { t } => Some(Control::Pong { t }),
+            Control::Addresses { addresses } => {
+                let a = tapkvm_reach::route::private_addresses(&addresses);
+                (s.said, s.also_learned) = (Some(a.clone()), Some(a));
+                None
+            }
             Control::Status { input, .. } => {
                 s.input = serde_json::to_value(input).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
                 None
@@ -310,12 +319,13 @@ async fn tunnel_of(addr: &str, fp: &str) -> Option<Option<String>> {
 /// The stream to a box: on its own address, or through its tunnel when it does not
 /// answer there and the tunnel reaches it (D159); back to its own address in the
 /// background as soon as that answers again.
-pub fn start(address: &str, fp: &str, tunnel: Option<String>, token: String, sink: Sink) -> Live {
-    start_with(address, fp, tunnel, token, sink, SILENT)
+/// `also`: the other private addresses where the box can be (D192).
+pub fn start(address: &str, fp: &str, tunnel: Option<String>, also: Vec<String>, token: String, sink: Sink) -> Live {
+    start_with(address, fp, tunnel, also, token, sink, SILENT)
 }
 
 /// [`start`] with the longest silence of the box to accept (shorter in tests).
-fn start_with(address: &str, fp: &str, tunnel: Option<String>, token: String, sink: Sink, silent: Duration) -> Live {
+fn start_with(address: &str, fp: &str, tunnel: Option<String>, also: Vec<String>, token: String, sink: Sink, silent: Duration) -> Live {
     let frame = Arc::new(Mutex::new(None::<Frame>));
     let stats = Arc::new(Mutex::new(Stats { state: "Connecting…".into(), started: Some(Instant::now()), ..Default::default() }));
     let (send, mut recv) = tokio::sync::mpsc::unbounded_channel::<String>();
@@ -382,7 +392,7 @@ fn start_with(address: &str, fp: &str, tunnel: Option<String>, token: String, si
         });
     }
     let hp = host_port(address);
-    let mut tunnel = tunnel;
+    let (mut tunnel, mut also) = (tunnel, also);
     let fp = fp.to_string();
     let st = stats.clone();
     std::thread::spawn(move || {
@@ -398,8 +408,14 @@ fn start_with(address: &str, fp: &str, tunnel: Option<String>, token: String, si
             let mut attempt: u32 = 0;
             loop {
                 let started = Instant::now();
+                // What the box said on the last connection, for this one too.
+                if let Some(said) = st.lock().unwrap().said.take() {
+                    also.retain(|a| !said.contains(a));
+                    also.splice(0..0, said);
+                }
                 let (pinned, _) = tls::client_config(Some(&fp));
                 tapkvm_reach::route::register(&hp, tunnel.as_deref(), pinned);
+                tapkvm_reach::route::identify(&hp, &fp, &also);
                 let (addr, way) = tapkvm_reach::route::address(&hp).await;
                 // `Private` is also the answer when neither way reaches the box.
                 if !learned

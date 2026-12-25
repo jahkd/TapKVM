@@ -20,6 +20,16 @@ impl<T: Read + Write + Send> Rw for T {}
 /// The server's side of a stream WebSocket.
 pub type Ws = WebSocket<Box<dyn Rw>>;
 
+/// An address where nothing answers, for a box that moved away from it. The port stays taken
+/// until the tests end: all stand-in boxes have one certificate, so a box of another test at this
+/// port would be taken for the one that moved.
+pub fn left_address() -> String {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let at = l.local_addr().unwrap().to_string();
+    std::mem::forget(l);
+    at
+}
+
 /// One HTTP request as the box received it.
 #[derive(Debug, Clone)]
 pub struct Req {

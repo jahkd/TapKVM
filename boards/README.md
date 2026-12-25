@@ -120,6 +120,8 @@ checks that the values are valid and that no line is suggested twice.
   (`[install] boot_config`, `overlays`, `gpu_mem`) for all three methods
   (`rpi-config-txt`, `armbian-env`, `extlinux`). The command is idempotent and keeps every
   other line. Run it without `--apply` to see what it would change.
+- `[install] usb_section` is the model filter of `config.txt` (`pi0`, `pi4`) for
+  the overlay of the USB port. Another model ignores the overlay then (D193).
 - `sudo tapkvm-server board set vendor/board` saves the board in config.toml
   (`[board] id`), so the installer and every service use the same profile.
   `board show` tells if the profile came from TAPKVM_BOARD, config.toml or detection.

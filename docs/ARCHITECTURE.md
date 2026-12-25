@@ -93,6 +93,8 @@ HDMI source ──► │ C790 (TC358743) ─CSI─► /dev/video0              
 | `firewall.rs`, `netd_firewall.rs`, `api/firewall.rs` | The firewall (D84): the server builds the rules, the root helper applies them and undoes them without a confirmation |
 | `compliance.rs`, `netd_compliance.rs`, `netd_hardening.rs`, `netd_lynis.rs` | Security checks page (D53): `evaluate(Facts)` is pure and unit-tested. The root side probes sshd, sudoers, firewall, updates, Lynis and applies the allow-listed fixes |
 | `config_schema.rs`, `sessions_cfg.rs`, `storage.rs` | One schema for every setting, used by the uci-style `admin config` (D64). Session, idle and elevation times (D56). SD-card write intervals (D52) |
+| `addrwatch.rs` | Another network address (D192): tells the apps, connects MQTT, audit forwarding and syslog again, audit entry and alert |
+| `boxid.rs` | Another board or another hostname (D193): alert, audit entry, the new name for mDNS and the links |
 | `hwprofile.rs`, `settings_apply.rs` | Settings recommended for the hardware (D93). What a running server does after a setting changes |
 | `hwinfo.rs` | Hardware inventory (D122): network interfaces, Bluetooth, disks, PCI, sensors, CPU clock and firmware, read from `/sys` and `/proc` by pure functions (paths are parameters). The API handler is `api/hardware.rs::hardware_get` |
 | `netd_tools.rs`, `api/tools.rs` | fail2ban, needrestart, apt-listbugs, libpam-tmpdir (D119): status, limits, bans, restarts, bug checks, removal. Installs go through the hardening items in `netd_hardening.rs` |

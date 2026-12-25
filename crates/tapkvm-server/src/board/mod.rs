@@ -163,6 +163,10 @@ pub struct Install {
     pub overlays: Vec<String>,
     #[serde(default)]
     pub gpu_mem: u32,
+    /// `rpi-config-txt`: the model filter (`pi0`, `pi4`) that the USB device-mode overlay goes
+    /// under, so that the card is safe in a Raspberry Pi whose network needs that port as a host.
+    #[serde(default)]
+    pub usb_section: String,
 }
 
 /// The fallback profile's id.

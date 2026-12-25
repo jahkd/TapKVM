@@ -2,7 +2,7 @@
 
 **Read this first when you take over.** Keep it current. A person who changes the state, priorities or known issues updates this file in the same commit.
 
-*Last updated: 2026-12-25 (D1–D191, server release 1.3.2, client release 1.3.2: each program finds the releases of its own part (D179). The admin page (D180) and the Android app (D183) fit more screens, and the desktop client has a new look (D182). GitHub builds production only (D181). The admin page opens over the internet from the apps (D185), and Remote Desktop and VNC are gone (D186). 1.3.0 is the last joint release: after it, each part has its own version, changelog, tag and release (D190).)*
+*Last updated: 2026-12-25 (D1–D193, server release 1.3.2, client release 1.3.2: each program finds the releases of its own part (D179). The admin page (D180) and the Android app (D183) fit more screens, and the desktop client has a new look (D182). GitHub builds production only (D181). The admin page opens over the internet from the apps (D185), and Remote Desktop and VNC are gone (D186). 1.3.0 is the last joint release: after it, each part has its own version, changelog, tag and release (D190).)*
 
 ## Now (state in one screen)
 
@@ -87,6 +87,11 @@ Before the reinstall, the 1.0.0 development build passed 21 feature checks on th
 - Checked on the device: web terminal (real shell through `netd`), kernel modules and packages, the settings command line, audit entries for all of them.
 - **Since 1.0.10:** a DVR is the source (1280×1024@60, relative mouse). A Pi 3B with a desktop is a full-screen screen (`tapkvm-viewer-kiosk` up to 1.0.14, `tapkvm-client-kiosk` from 1.0.15).
 - **Not yet on the device:** mouse capture, 1080p sources, sound end to end over I2S, Home Assistant, real alert destinations.
+
+- **A box that moves (D192, D193), not released:**
+  - The apps find a box with a new address by its certificate, and save the address.
+  - The server writes a new address, a new hostname and another board to the audit trail. It connects its services again.
+  - The power pins wait for a confirmation on another board.
 
 ## Priorities (in order)
 0. **After 1.3.0:**
@@ -181,7 +186,7 @@ scripts/pi-smoke.sh <user>@<host>             # health + a real viewer session o
 ```
 
 ## Where the knowledge is
-- Why: `docs/DECISIONS.md` (D1–D191).
+- Why: `docs/DECISIONS.md` (D1–D193).
 - Who can do what: `docs/ACCESS.md` (generated, checked by a test).
 - Use: `docs/USER-GUIDE.md`. Setup: `docs/SETUP.md`. Boards: `docs/HARDWARE.md`.
 - What changed: `CHANGELOG-server.md`, `CHANGELOG-client.md`, and `CHANGELOG.md` up to 1.3.0. History per session: `docs/devlog/`.

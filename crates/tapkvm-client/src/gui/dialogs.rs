@@ -251,7 +251,7 @@ impl TapKvmApp {
                 self.cfg.remove(&address);
                 self.save_cfg();
             }
-            Outcome::Run(Pending::InstallFromBox(o)) => self.start_install(super::UpdateOffer::Box(o.0, o.1), true, ctx),
+            Outcome::Run(Pending::InstallFromBox(o)) => self.start_install(super::UpdateOffer::Box(Box::new(o.0), o.1), true, ctx),
             Outcome::Page(ask, confirm, d) => {
                 self.dialog = Some(d);
                 self.admin_page_ask(ask, confirm, ctx);
@@ -848,7 +848,7 @@ mod tests {
         for w in [640.0, 960.0, 1280.0] {
             let mut a = fixtures::listing();
             let server = a.cfg.servers[0].clone();
-            a.screen = super::super::Screen::CertChanged { server, presented: "cd".repeat(32), sign_in: None };
+            a.screen = super::super::Screen::CertChanged { server: server.into(), presented: "cd".repeat(32), sign_in: None };
             let ctx = egui::Context::default();
             super::super::apply_prefs(&ctx, &Default::default());
             let mut texts = vec![];

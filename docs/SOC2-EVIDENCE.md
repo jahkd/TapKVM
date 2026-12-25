@@ -114,10 +114,10 @@ File downloads, diagnostics bundles, logs and recordings each need their permiss
 
 ## CC7.1 — Configuration and vulnerability management
 
-The Security checks page shows the checks and has one-click fixes. TapKVM applies the system hardening again when it drifts. Other controls are Lynis scans, one schema for all settings, scheduled jobs and clock trust. A risky action (a weak password, recordings on a disk that wears, a downgrade) starts only after an admin accepts the stated risk. The acceptance is audited, and an admin can reset it.
+The Security checks page shows the checks and has one-click fixes. TapKVM applies the system hardening again when it drifts. Other controls are Lynis scans, one schema for all settings, scheduled jobs and clock trust. A risky action (a weak password, recordings on a disk that wears, a downgrade) starts only after an admin accepts the stated risk. The acceptance is audited, and an admin can reset it. A new network address, hostname or board gets an audit entry.
 
-- **Code:** `compliance.rs`, `netd_compliance.rs`, `netd_hardening.rs`, `config_schema.rs`, `jobs.rs`, `clock.rs`, `risk.rs`
-- **Tests:** `offered_fixes_and_accepted_fixes_are_the_same_list`, `device_key_and_hardware_clock_checks`, `acknowledgements_are_kept_only_for_saved_codes_and_their_target`
+- **Code:** `compliance.rs`, `netd_compliance.rs`, `netd_hardening.rs`, `config_schema.rs`, `jobs.rs`, `clock.rs`, `risk.rs`, `addrwatch.rs`, `boxid.rs`
+- **Tests:** `offered_fixes_and_accepted_fixes_are_the_same_list`, `device_key_and_hardware_clock_checks`, `acknowledgements_are_kept_only_for_saved_codes_and_their_target`, `a_new_hostname_is_used_without_a_restart`
 - **Security checks:**
   - `lynis`: Lynis security scan
   - `os_runtime`: The system provides what TapKVM uses
@@ -135,14 +135,14 @@ The Security checks page shows the checks and has one-click fixes. TapKVM applie
   - `risk.accepted`, `risk.reset`
   - `settings.change`
   - `storage.change`
-  - `system.auto_reboot`, `system.auto_reboot_refused`, `system.board`, `system.boot_config`, `system.factory_reset`, `system.folder_not_writable`, `system.module`, `system.reboot`, `system.restart`, `system.writable_paths`
+  - `system.address_changed`, `system.auto_reboot`, `system.auto_reboot_refused`, `system.board`, `system.boot_config`, `system.factory_reset`, `system.folder_not_writable`, `system.hostname_changed`, `system.module`, `system.reboot`, `system.restart`, `system.writable_paths`
 
 ## CC7.2 — Monitoring and anomaly detection
 
-The audit trail is hash-chained, with verification and forwarding. Alerts tell admins about problems. An hourly health check includes the TPM and the hardware clock. Control of the source (keyboard, power, console, input) is audited, and so are server stops and board restarts.
+The audit trail is hash-chained, with verification and forwarding. Alerts tell admins about problems. An hourly health check includes the TPM and the hardware clock. Control of the source (keyboard, power, console, input) is audited, and so are server stops and board restarts. When the card runs in another board, the power pins stay off until an admin confirms them, and both events are audited.
 
 - **Code:** `db/logs.rs`, `audit_forward.rs`, `alerts.rs`, `health.rs`, `monitor.rs`, `kvm/`, `power.rs`, `console.rs`
-- **Tests:** `every_change_is_audited`, `reads_clocks_from_sysfs_boot_clock_first`
+- **Tests:** `every_change_is_audited`, `reads_clocks_from_sysfs_boot_clock_first`, `a_new_board_is_noticed_once_and_says_what_to_check`, `power_pins_wait_for_a_confirmation_on_another_board`
 - **Security checks:**
   - `audit_chain`: Audit trail intact
   - `clock`: Clock synchronised
@@ -154,11 +154,11 @@ The audit trail is hash-chained, with verification and forwarding. Alerts tell a
   - `audit.download`, `audit.forward`
   - `client.create`
   - `console.close`, `console.open`, `console.settings`
-  - `hardware.added`, `hardware.detected`, `hardware.download`, `hardware.forgotten`, `hardware.removed`, `hardware.rtc_bound`, `hardware.rtc_problem`
+  - `hardware.added`, `hardware.board_changed`, `hardware.detected`, `hardware.download`, `hardware.forgotten`, `hardware.removed`, `hardware.rtc_bound`, `hardware.rtc_problem`
   - `hdmi.rate`
   - `input.rescan`, `input.restart`
   - `kvm.change`, `kvm.end`, `kvm.macro_delete`, `kvm.macro_run`, `kvm.macro_save`, `kvm.media_delete`, `kvm.media_eject`, `kvm.media_insert`, `kvm.media_upload`, `kvm.release`, `kvm.take`
-  - `power.force_off`, `power.press`, `power.reset`, `power.settings`, `power.wake`
+  - `power.force_off`, `power.pins_confirmed`, `power.press`, `power.reset`, `power.settings`, `power.wake`
   - `server.stop`
   - `viewer.kick`
 
@@ -233,6 +233,7 @@ Each command that changes the box needs root and leaves an audit entry. The acto
 | `admin power press` | `power.press` |
 | `admin power force-off` | `power.force_off` |
 | `admin power reset` | `power.reset` |
+| `admin power confirm-pins` | `power.pins_confirmed` |
 | `admin kvm macro-set x /dev/null` | `kvm.macro_save` |
 | `admin kvm macro-rm x` | `kvm.macro_delete` |
 | `admin kvm media-insert x.iso` | `kvm.media_insert` |

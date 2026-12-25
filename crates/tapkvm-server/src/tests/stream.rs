@@ -318,3 +318,78 @@ async fn revoking_the_device_or_disabling_the_user_ends_live_streams() {
     assert_eq!(a.post(&format!("/api/users/{vid}"), serde_json::json!({ "disabled": true })).await.status, axum::http::StatusCode::OK);
     wait_kicked(&mut ws2).await;
 }
+
+/// D192: a signed-in app gets the box's private addresses, and the new ones at a change.
+/// Nothing before the sign-in, nothing while the list is empty.
+#[tokio::test]
+async fn a_signed_in_app_gets_the_addresses_and_each_change() {
+    let (app, _rx) = test_app();
+    let addr = serve(app.clone()).await;
+    let t = device_token(&app, "tv").await;
+    // Empty list: no message.
+    let mut early = authed(addr, &t).await;
+    assert!(matches!(next_ctl(&mut early).await, Control::TuneOptions { .. }));
+
+    let first = vec!["192.168.1.20:443".to_string(), "100.64.0.7:443".into()];
+    app.addresses.list.send_replace(first.clone());
+    assert_eq!(next_ctl(&mut early).await, Control::Addresses { addresses: first.clone() }, "a connected app hears of it");
+
+    // Order: auth_ok, config, status, addresses, tune options.
+    let mut ws = authed(addr, &t).await;
+    assert_eq!(next_ctl(&mut ws).await, Control::Addresses { addresses: first });
+    assert!(matches!(next_ctl(&mut ws).await, Control::TuneOptions { .. }));
+
+    // Before the sign-in: only the greeting, also when the addresses change.
+    let mut stranger = connect(addr).await;
+    assert!(matches!(next_ctl(&mut stranger).await, Control::Hello { .. }));
+    let next = vec!["192.168.1.35:443".to_string()];
+    app.addresses.list.send_replace(next.clone());
+    loop {
+        match next_ctl(&mut ws).await {
+            Control::Addresses { addresses } => break assert_eq!(addresses, next),
+            Control::Status { .. } => {}
+            c => panic!("{c:?}"),
+        }
+    }
+    send(&mut stranger, Control::Auth { token: "nope".into() }).await;
+    assert!(matches!(next_ctl(&mut stranger).await, Control::AuthError { .. }), "no address for a stranger");
+}
+
+/// The addresses are for the apps: the preview of the admin page does not get them.
+#[tokio::test]
+async fn the_browser_preview_gets_no_addresses() {
+    let (app, _rx) = test_app();
+    app.addresses.list.send_replace(vec!["192.168.1.20:443".into()]);
+    let addr = serve(app.clone()).await;
+    let mut h = Http::new(&app);
+    h.login_web("viewer", VIEWER_PW.as_str(), None).await;
+    let t = h.post("/api/session/stream-token", serde_json::json!({})).await.json["token"].as_str().map(String::from);
+    let t = match t {
+        Some(t) => t,
+        None => {
+            h.login_web("admin", ADMIN_PW.as_str(), None).await;
+            h.post("/api/session/stream-token", serde_json::json!({})).await.json["token"].as_str().unwrap().to_string()
+        }
+    };
+    let mut ws = authed(addr, &t).await;
+    app.addresses.list.send_replace(vec!["192.168.1.35:443".into()]);
+    send(&mut ws, Control::Ping { t: 9 }).await;
+    loop {
+        match next_ctl(&mut ws).await {
+            Control::Pong { .. } => break,
+            Control::Addresses { .. } => panic!("the browser got the addresses"),
+            _ => {}
+        }
+    }
+}
+
+/// `/api/info` is public: it never has a private address (D192).
+#[tokio::test]
+async fn the_public_info_has_no_private_address() {
+    let (app, _rx) = test_app();
+    app.addresses.list.send_replace(vec!["192.168.1.20:443".into(), "[fd00::20]:443".into()]);
+    let r = Http::new(&app).get("/api/info").await;
+    assert_eq!(r.status, axum::http::StatusCode::OK);
+    let body = String::from_utf8_lossy(&r.body).into_owned();
+    assert!(!body.contains("192.168.1.20") && !body.contains("fd00::20") && !body.contains("addresses"), "{body}");
+}

@@ -16,10 +16,11 @@ fn open_page() -> std::sync::MutexGuard<'static, Option<PageProxy>> {
 
 fn api(b: Option<Saved>) -> Result<PageApi, Value> {
     let b = b.ok_or_else(|| json!({ "error": "This box is not on the list." }))?;
-    let token = b.token.ok_or_else(|| json!({ "error": "Sign in to this box first." }))?;
+    let token = b.token.clone().ok_or_else(|| json!({ "error": "Sign in to this box first." }))?;
     let target = live::host_port(&b.addr);
     let (pinned, _) = tls::client_config(Some(&b.fp));
     tapkvm_reach::route::register(&target, b.tunnel.as_deref(), pinned.clone());
+    tapkvm_reach::route::identify(&target, &b.fp, &b.elsewhere());
     Ok(PageApi { target, pinned, token })
 }
 

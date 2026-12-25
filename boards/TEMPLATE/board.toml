@@ -68,4 +68,6 @@ boot_config = "none"
 # armbian-env: names for the overlays= line of /boot/armbianEnv.txt;
 # extlinux: .dtbo paths for the fdtoverlays line of every entry in extlinux.conf.
 overlays = []
+# rpi-config-txt: the model filter (pi0, pi4) for the dwc2 overlay. Empty = for every model.
+usb_section = ""
 gpu_mem = 0

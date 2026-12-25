@@ -594,7 +594,7 @@ fn a_changed_certificate_is_accepted_or_rejected_on_screen() {
     w.click(&mut a, "Reject");
     assert!(matches!(a.screen, Screen::Servers));
     let s = a.cfg.servers[0].clone();
-    a.screen = Screen::CertChanged { server: s, presented: "ef".repeat(32), sign_in: None };
+    a.screen = Screen::CertChanged { server: s.into(), presented: "ef".repeat(32), sign_in: None };
     w.click(&mut a, "Accept new certificate");
     assert!(matches!(a.screen, Screen::Player));
     assert_eq!(a.cfg.servers[0].fingerprint, "ef".repeat(32));
@@ -1270,7 +1270,7 @@ fn typed_secrets_go_on_back_reject_and_a_new_probe() {
     type_secrets(&mut a);
     w.click(&mut a, "Reject");
     assert!(gone(&a), "Reject on the certificate question");
-    a.screen = Screen::CertChanged { server: a.cfg.servers[0].clone(), presented: "ef".repeat(32), sign_in: None };
+    a.screen = Screen::CertChanged { server: a.cfg.servers[0].clone().into(), presented: "ef".repeat(32), sign_in: None };
     type_secrets(&mut a);
     w.click(&mut a, "Reject");
     assert!(gone(&a), "Reject on the certificate warning");
@@ -1290,7 +1290,7 @@ fn accepting_a_changed_certificate_before_signing_in_again_goes_to_the_sign_in()
     let mut a = listing();
     let mut w = Win::new();
     let s = a.cfg.servers[0].clone();
-    a.screen = Screen::CertChanged { server: s, presented: "ef".repeat(32), sign_in: Some(info()) };
+    a.screen = Screen::CertChanged { server: s.into(), presented: "ef".repeat(32), sign_in: Some(info()) };
     let p = w.frames(&mut a, 2);
     assert!(p.has("The server's certificate has changed"), "{}", p.all());
     w.click(&mut a, "Accept new certificate");
@@ -1363,6 +1363,13 @@ fn a_cancelled_check_opens_no_page() {
     let failed = || Err(tapkvm_reach::page::PageError::Wrong { totp: true, why: "late".into() });
     a.admin_page_answer(host.clone(), admin_page::PageAsk::Open, true, failed());
     assert!(a.dialog.is_none() && a.admin_page.is_none());
+    // The box got a new address since the question: the answer is still for it.
+    let (old, cur) = (host.clone(), a.current.as_mut().unwrap());
+    cur.address = "192.0.2.77:443".into();
+    cur.was = vec![old.clone()];
+    a.admin_page_answer(old, admin_page::PageAsk::Open, false, Err(tapkvm_reach::page::PageError::Confirm { totp: true }));
+    assert!(matches!(a.dialog, Some(dialogs::Dialog::PageConfirm { .. })), "{:?}", a.dialog.is_some());
+    a.dialog = None;
     // An answer of another box is not for this one.
     let ask = Err(tapkvm_reach::page::PageError::Confirm { totp: true });
     a.admin_page_answer("192.0.2.9:443".into(), admin_page::PageAsk::Open, false, ask);

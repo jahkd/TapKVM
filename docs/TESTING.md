@@ -197,6 +197,8 @@ docker compose -f docker/compose.test.yml up --build --abort-on-container-exit -
 
 `tests/e2e/split-updates.sh <tapkvm-server_…_amd64.deb of the last server release>` checks the updates from GitHub with a stand-in (D179). The published server, this server and their boxes each find the correct release. It uses the image of this suite, so run it after the suite.
 
+`tests/e2e/moved-box.sh` gives a box another address and another hostname while an app watches it (D192, D193). The server and the app are real programs in two containers. The stream must go on, an app that starts later must find the box, and the audit trail must have both changes. `scripts/check.sh --e2e` runs it too.
+
 The suite runs a real `tapkvm-server serve` (test pattern) and `tapkvm-server netd` (root), plus a tester container with `tests/e2e/e2e.sh`. Faults are injected all the time: HDMI loss every 30 s, audio toggle every 12 s, uplink capped at 10 Mbit/s.
 
 **The checks** (the end of a run prints the count):

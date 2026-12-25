@@ -2,7 +2,7 @@
 //!
 //! Per viewer:
 //! 1. Server sends `hello`; client must send `auth {token}` within 10 s.
-//! 2. Server sends `auth_ok`, `config`, `status`, then the cached GOP, then live media.
+//! 2. Server sends `auth_ok`, `config`, `status` (an app on TLS also gets `addresses`), then the cached GOP, then live media.
 //! 3. **Lag control.** If the next message for a viewer is older than 0.75 s, the
 //!    viewer is marked *lagging* (the quality controller sees this). Past 3 s, or if
 //!    the broadcast channel overflows, the stream is skipped until a keyframe younger
@@ -56,6 +56,15 @@ async fn send_ctl(ws: &mut futures_util::stream::SplitSink<WebSocket, Message>, 
 }
 
 use crate::ws_send::send as send_msg;
+
+/// The box's private addresses, for a connection that gets them (D192). An empty list is not sent.
+async fn send_addresses(
+    ws: &mut futures_util::stream::SplitSink<WebSocket, Message>,
+    rx: &mut Option<tokio::sync::watch::Receiver<Vec<String>>>,
+) -> bool {
+    let Some(addresses) = rx.as_mut().map(|r| r.borrow_and_update().clone()).filter(|a| !a.is_empty()) else { return true };
+    send_ctl(ws, &Control::Addresses { addresses }).await
+}
 
 async fn send_close(ws: &mut futures_util::stream::SplitSink<WebSocket, Message>) {
     crate::ws_send::close(ws, Message::Close(None)).await
@@ -179,7 +188,7 @@ pub async fn handle_link(socket: WebSocket, app: Arc<App>, addr: SocketAddr, lin
     let (mut tx, mut rx) = socket.split();
     let hello = Control::Hello {
         protocol: PROTOCOL_VERSION,
-        server_name: app.server_name.clone(),
+        server_name: app.server_name(),
         // Not before sign-in: the version tells an attacker which flaws to try
         // (security review A7). Signed-in admins see it on the dashboard.
         server_version: String::new(),
@@ -268,9 +277,13 @@ pub async fn handle_link(socket: WebSocket, app: Arc<App>, addr: SocketAddr, lin
     let mut is_admin =
         !plain && session.perms.contains(&Perm::KvmControl) && !crate::api::mfa_blocked(&app, session.user_id, &session.perms);
     let (gop, mut media_rx) = app.hub.subscribe();
+    // Where the app finds the box in the private network (D192). Never on the unencrypted
+    // link; the browser has no use for it.
+    let mut addresses = (!plain && session.kind == "device").then(|| app.addresses.list.subscribe());
     let ok = send_ctl(&mut tx, &app.hub.config_msg()).await
         && send_ctl(&mut tx, &app.hub.status_msg()).await
         && (!is_admin || send_ctl(&mut tx, &app.kvm.state_for(&app, h.id)).await)
+        && send_addresses(&mut tx, &mut addresses).await
         // What this connection may change (D125); nothing to offer on the unencrypted link.
         && (plain || send_ctl(&mut tx, &crate::tune::options(&app, &session.perms, plain, h.id)).await);
 
@@ -471,6 +484,9 @@ pub async fn handle_link(socket: WebSocket, app: Arc<App>, addr: SocketAddr, lin
                 {
                     break;
                 }
+            }
+            Some(Ok(())) = async { Some(addresses.as_mut()?.changed().await) }, if addresses.is_some() => {
+                if !send_addresses(&mut tx, &mut addresses).await { break }
             }
             _ = h.kick.notified() => {
                 if h.replaced.load(Ordering::Relaxed) {

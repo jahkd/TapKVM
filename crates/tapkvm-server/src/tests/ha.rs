@@ -561,3 +561,27 @@ async fn a_change_during_the_mqtt_sign_in_is_not_missed() {
     eventually("off", 5, || !app.ha.mqtt.lock().unwrap().connected).await;
     task.abort();
 }
+
+/// D192: at an address change the open session is dead. It ends at once, and the box
+/// signs in to the broker again; a wait after a failure ends too.
+#[tokio::test]
+async fn mqtt_connects_again_when_the_address_changes() {
+    let (app, _rx) = test_app();
+    let (broker, port) = Broker::new().await;
+    for (k, v) in [("mqtt_enabled", "1"), ("mqtt_host", "127.0.0.1"), ("mqtt_port", port.to_string().as_str())] {
+        app.db.set_setting(&format!("ha.{k}"), v).unwrap();
+    }
+    let task = tokio::spawn(crate::ha_mqtt::run(app.clone()));
+    let (_first, _) = broker.accept(0).await;
+    eventually("connected", 10, || app.ha.mqtt.lock().unwrap().connected).await;
+    app.addresses.moved.send_modify(|n| *n += 1);
+    let again = tokio::time::timeout(Duration::from_secs(4), broker.accept(4)).await;
+    assert!(again.is_ok(), "no new session after the address change");
+    // Refused: the task now waits 5 s before the next try. A change ends the wait.
+    eventually("the refusal is seen", 5, || app.ha.mqtt.lock().unwrap().error.is_some()).await;
+    app.addresses.moved.send_modify(|n| *n += 1);
+    let t = Instant::now();
+    broker.accept(0).await;
+    assert!(t.elapsed() < Duration::from_secs(3), "waited {:?}", t.elapsed());
+    task.abort();
+}

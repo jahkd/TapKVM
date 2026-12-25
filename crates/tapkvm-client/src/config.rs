@@ -29,6 +29,12 @@ pub struct ServerEntry {
     /// used when the box does not answer on its own address.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tunnel: Option<String>,
+    /// The other private addresses the box said it has (D192), and the ones where it was
+    /// before: it is looked for there when it does not answer at `address`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub also: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub was: Vec<String>,
 }
 
 /// How the picture is fitted into the window.
@@ -402,7 +408,12 @@ impl ClientConfig {
     /// Find by name, or by address, or the default / only server.
     pub fn find(&self, which: Option<&str>) -> Option<&ServerEntry> {
         match which {
-            Some(w) => self.servers.iter().find(|s| s.name == w || s.address == w || s.host_port() == normalize_address(w)),
+            // A shortcut or a start entry can still name the address before the last change.
+            Some(w) => {
+                let hp = normalize_address(w);
+                let now = self.servers.iter().find(|s| s.name == w || s.address == w || s.host_port() == hp);
+                now.or_else(|| self.servers.iter().find(|s| s.was.contains(&hp)))
+            }
             None => self.default.as_deref().and_then(|d| self.servers.iter().find(|s| s.name == d)).or(if self.servers.len() == 1 {
                 self.servers.first()
             } else {
@@ -433,6 +444,7 @@ impl ClientConfig {
         if let Some(old) = self.servers.iter().find(|s| s.host_port() == hp) {
             e.name = old.name.clone();
             e.profile = old.profile.clone();
+            (e.also, e.was) = (old.also.clone(), old.was.clone());
             if crate::tls::normalize_fp(&old.fingerprint) != crate::tls::normalize_fp(&e.fingerprint) {
                 tracing::warn!("signing in again did not change the saved certificate of {}", e.name);
                 e.fingerprint = old.fingerprint.clone();
@@ -463,6 +475,36 @@ impl ClientConfig {
         match self.servers.iter_mut().find(|s| s.host_port() == host_port) {
             Some(s) if s.tunnel != tunnel => {
                 s.tunnel = tunnel;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// The box saved at `old` answers at `new` now (D192): only the address changes. `false`
+    /// when nothing changed, also when another entry already has the new address.
+    #[cfg_attr(not(feature = "gui"), allow(dead_code))] // used by the window only
+    pub fn relocate(&mut self, old: &str, new: &str) -> bool {
+        if old == new || self.servers.iter().any(|s| s.host_port() == new) {
+            return false;
+        }
+        let Some(s) = self.servers.iter_mut().find(|s| s.host_port() == old) else { return false };
+        s.address = new.to_string();
+        s.was.retain(|a| a != new && a != old);
+        s.was.insert(0, old.to_string());
+        // The first address stays: a start entry or a shortcut can have it.
+        if s.was.len() > 4 {
+            s.was.remove(3);
+        }
+        true
+    }
+
+    /// Record the addresses a box says it has; `true` when that changed something.
+    #[cfg_attr(not(feature = "gui"), allow(dead_code))] // used by the window only
+    pub fn set_also(&mut self, host_port: &str, also: &[String]) -> bool {
+        match self.servers.iter_mut().find(|s| s.host_port() == host_port) {
+            Some(s) if s.also != also => {
+                s.also = also.to_vec();
                 true
             }
             _ => false,
@@ -629,6 +671,46 @@ token = "t"
         let e = c.signed_in(ServerEntry { name: "lab".into(), address: "10.0.0.77".into(), ..Default::default() });
         assert_eq!(e.name, "lab (10.0.0.77)");
         assert_eq!(c.servers.len(), 3);
+    }
+
+    /// The router gave the box another address: the entry stays the same one, with its name,
+    /// sign-in, profile and place as the default. Its old address still finds it.
+    #[test]
+    fn a_new_address_changes_nothing_else() {
+        let mut c = ClientConfig::default();
+        let box_ = ServerEntry {
+            name: "Rack".into(),
+            address: "192.168.1.20".into(),
+            fingerprint: "aa".repeat(32),
+            token: "t".into(),
+            ..Default::default()
+        };
+        c.upsert(box_.clone());
+        c.upsert(ServerEntry { name: "lab".into(), address: "192.168.1.30".into(), ..Default::default() });
+        c.servers[0].profile.scaling = Scaling::Fill;
+        assert!(c.relocate("192.168.1.20:443", "192.168.1.55:443"));
+        let s = c.find(None).unwrap();
+        assert_eq!(
+            (s.name.as_str(), s.host_port().as_str(), s.token.as_str(), s.profile.scaling),
+            ("Rack", "192.168.1.55:443", "t", Scaling::Fill)
+        );
+        assert_eq!(s.fingerprint, box_.fingerprint);
+        assert_eq!(c.find(Some("192.168.1.20")).unwrap().name, "Rack", "a start entry with the old address");
+        assert!(!c.relocate("192.168.1.20:443", "192.168.1.55:443"), "once");
+        assert!(!c.relocate("192.168.1.55:443", "192.168.1.30:443"), "the address of another entry is not taken");
+        // A box saved at the old address comes first, and signing in again keeps what is known.
+        c.upsert(ServerEntry { name: "new".into(), address: "192.168.1.20".into(), ..Default::default() });
+        assert_eq!(c.find(Some("192.168.1.20")).unwrap().name, "new");
+        let e = c.signed_in(ServerEntry { token: "t2".into(), address: "192.168.1.55".into(), ..box_ });
+        assert_eq!(e.was, ["192.168.1.20:443"]);
+        for n in 60..70 {
+            let now = c.find(Some("Rack")).unwrap().host_port();
+            assert!(c.relocate(&now, &format!("192.168.1.{n}:443")));
+        }
+        assert_eq!(c.find(Some("Rack")).unwrap().was.len(), 4, "the list does not grow for ever");
+        assert_eq!(c.find(Some("Rack")).unwrap().was[3], "192.168.1.20:443", "the first address stays: a start entry can have it");
+        let back: ClientConfig = toml::from_str(&toml::to_string(&c).unwrap()).unwrap();
+        assert_eq!(back.find(Some("Rack")).unwrap().was, c.find(Some("Rack")).unwrap().was);
     }
 
     #[test]

@@ -139,6 +139,7 @@ async fn run(cmd: Cmd) -> anyhow::Result<()> {
                 device_id: resp.device_id,
                 profile: Default::default(),
                 tunnel: info.tunnel.clone(),
+                ..Default::default()
             });
             cfg.save()?;
             eprintln!("signed in to \"{}\" as {}", info.name, resp.user);

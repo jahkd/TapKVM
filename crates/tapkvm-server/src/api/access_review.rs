@@ -38,7 +38,7 @@ pub(crate) async fn build(app: &App) -> anyhow::Result<Value> {
     let times = crate::sessions_cfg::SessionTimes::load(app);
     Ok(json!({
         "generated": crate::db::unix_now(),
-        "server": app.server_name,
+        "server": app.server_name(),
         "version": env!("CARGO_PKG_VERSION"),
         "session_limits": times,
         "users": users,

@@ -70,7 +70,11 @@ impl Engine {
     }
 
     fn retarget(&mut self) {
-        let targets = self.saved.iter().map(|b| Target { addr: b.addr.clone(), fp: b.fp.clone(), tunnel: b.tunnel.clone() }).collect();
+        let targets = self
+            .saved
+            .iter()
+            .map(|b| Target { addr: b.addr.clone(), fp: b.fp.clone(), tunnel: b.tunnel.clone(), also: b.elsewhere() })
+            .collect();
         self.checker.watch(self.watching, targets);
     }
 
@@ -87,8 +91,44 @@ impl Engine {
         self.saved.iter().find(|b| same_box(&b.addr, addr))
     }
 
+    /// The box a screen means. A screen that is open can still name the address before the
+    /// box moved (D192). Trust and pairing use [`Self::find`]: another box can have that address now.
+    fn shown(&self, addr: &str) -> Option<&Saved> {
+        self.find(addr).or_else(|| self.saved.iter().find(|b| b.was.iter().any(|a| same_box(a, addr))))
+    }
+
+    /// The box at `old` answers at `new` now: only its address changes. Not when another
+    /// entry has that address: the route still finds the box.
+    fn relocate(&mut self, old: &str, new: &str) -> bool {
+        if self.find(new).is_some() {
+            return false;
+        }
+        let Some(b) = self.saved.iter_mut().find(|b| same_box(&b.addr, old)) else { return false };
+        let old = std::mem::replace(&mut b.addr, new.to_string());
+        b.was.retain(|a| !same_box(a, new) && !same_box(a, &old));
+        b.was.insert(0, live::host_port(&old));
+        b.was.truncate(4);
+        self.checker.renamed(&old, new);
+        true
+    }
+
+    /// Save where the boxes are now (D192).
+    fn keep_new_addresses(&mut self) {
+        let moved = |b: &Saved| Some((b.addr.clone(), tapkvm_reach::route::moved(&live::host_port(&b.addr), &b.fp)?));
+        let moved: Vec<_> = self.saved.iter().filter_map(moved).collect();
+        let changed = moved.iter().filter(|(old, new)| self.relocate(old, new)).count();
+        if changed > 0 {
+            self.persist();
+        }
+    }
+
     /// The saved boxes and how each answers. The internet address is never given out.
-    pub fn boxes(&self) -> String {
+    pub fn boxes(&mut self) -> String {
+        self.keep_new_addresses();
+        self.list()
+    }
+
+    fn list(&self) -> String {
         let mut v: Vec<Value> = self
             .saved
             .iter()
@@ -112,7 +152,7 @@ impl Engine {
 
     /// Boxes on this network that are not saved yet.
     pub fn nearby(&self) -> String {
-        let known = self.saved.iter().map(|b| crate::nearby::Known { address: &b.addr, fingerprint: &b.fp, tunnel: b.tunnel.is_some() });
+        let known = self.saved.iter().map(|b| crate::nearby::Known { address: &b.addr, fingerprint: &b.fp });
         let found = crate::nearby::unsaved(&self.nearby.get(), known);
         Value::Array(found.into_iter().map(|f| json!({ "name": f.name, "address": f.address })).collect()).to_string()
     }
@@ -150,7 +190,7 @@ impl Engine {
                 return format!("{} is on the list with another certificate. Remove the box first to trust this certificate.", b.name);
             }
             Some(b) => Saved { name: name.to_string(), ..b.clone() },
-            None => Saved { name: name.to_string(), addr: address.trim().to_string(), fp, token: None, tunnel: None },
+            None => Saved { name: name.to_string(), addr: address.trim().to_string(), fp, ..Default::default() },
         };
         self.keep(b);
         String::new()
@@ -158,7 +198,7 @@ impl Engine {
 
     /// A saved box, as kept (for the network steps that run without the engine's lock).
     pub fn saved(&self, address: &str) -> Option<Saved> {
-        self.find(address).cloned()
+        self.shown(address).cloned()
     }
 
     /// Sign in (network): "" when done, else the reason. The password is not kept.
@@ -224,8 +264,9 @@ impl Engine {
         if let Some(e) = self.re_pin(l) {
             return e;
         }
-        let name = self.find(&l.host).map(|b| b.name.clone()).unwrap_or(done.name.clone());
-        self.keep(Saved { name: name.clone(), addr: l.host.clone(), fp: l.fp.clone(), token: Some(done.token), tunnel: done.tunnel });
+        let old = self.find(&l.host).cloned().unwrap_or_else(|| Saved { name: done.name, ..Default::default() });
+        let name = old.name.clone();
+        self.keep(Saved { addr: l.host.clone(), fp: l.fp.clone(), token: Some(done.token), tunnel: done.tunnel, ..old });
         json!({ "name": name }).to_string()
     }
 
@@ -239,7 +280,8 @@ impl Engine {
             Ok(t) => t,
             Err(e) => return e.to_string(),
         };
-        let Some(b) = self.saved.iter_mut().find(|b| same_box(&b.addr, address)) else { return NOT_LISTED.into() };
+        let Some(address) = self.shown(address).map(|b| b.addr.clone()) else { return NOT_LISTED.into() };
+        let Some(b) = self.saved.iter_mut().find(|b| b.addr == address) else { return NOT_LISTED.into() };
         b.name = name.to_string();
         if t.is_some() {
             b.tunnel = t;
@@ -251,10 +293,12 @@ impl Engine {
 
     /// Remove a box and its token from this phone.
     pub fn remove(&mut self, address: &str) {
-        if self.live.as_ref().is_some_and(|(a, _)| same_box(a, address)) {
+        let open = self.live.as_ref().and_then(|(a, _)| self.shown(a)).map(|b| b.addr.clone());
+        if open.is_some() && open == self.shown(address).map(|b| b.addr.clone()) {
             self.close();
         }
-        self.saved.retain(|b| !same_box(&b.addr, address));
+        let Some(address) = self.shown(address).map(|b| b.addr.clone()) else { return };
+        self.saved.retain(|b| b.addr != address);
         self.persist();
     }
 
@@ -263,10 +307,10 @@ impl Engine {
         if self.samples && SAMPLES.iter().any(|(_, a, _)| same_box(a, address)) {
             return "A sample box: the dev build has no stream for it.".into();
         }
-        let Some(b) = self.find(address).cloned() else { return NOT_LISTED.into() };
-        let Some(token) = b.token else { return "Sign in to this box first.".into() };
+        let Some(b) = self.shown(address).cloned() else { return NOT_LISTED.into() };
+        let Some(token) = b.token.clone() else { return "Sign in to this box first.".into() };
         self.close();
-        self.live = Some((b.addr.clone(), live::start(&b.addr, &b.fp, b.tunnel.clone(), token, self.sink.clone())));
+        self.live = Some((b.addr.clone(), live::start(&b.addr, &b.fp, b.tunnel.clone(), b.elsewhere(), token, self.sink.clone())));
         String::new()
     }
 
@@ -280,16 +324,22 @@ impl Engine {
         }
     }
 
-    /// Save the tunnel that the stream learned on the box's own network (D159).
+    /// Save the tunnel that the stream learned on the box's own network (D159), and the
+    /// addresses the box says it has (D192).
     fn keep_learned_tunnel(&mut self) {
         let Some((addr, lv)) = &self.live else { return };
-        let Some(t) = lv.stats.lock().unwrap_or_else(|e| e.into_inner()).tunnel_learned.take() else { return };
-        let addr = addr.clone();
-        if let Some(b) = self.saved.iter_mut().find(|b| same_box(&b.addr, &addr))
-            && b.tunnel != t
-        {
-            b.tunnel = t;
-            self.persist();
+        let (tunnel, also) = {
+            let mut s = lv.stats.lock().unwrap_or_else(|e| e.into_inner());
+            (s.tunnel_learned.take(), s.also_learned.take())
+        };
+        if tunnel.is_none() && also.is_none() {
+            return;
+        }
+        let Some(old) = self.shown(addr).cloned() else { return };
+        let new =
+            Saved { tunnel: tunnel.unwrap_or_else(|| old.tunnel.clone()), also: also.unwrap_or_else(|| old.also.clone()), ..old.clone() };
+        if new != old {
+            self.keep(new);
         }
     }
 

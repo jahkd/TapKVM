@@ -43,6 +43,17 @@ pub struct Saved {
     pub token: Option<String>,
     /// The box's tunnel hostname (D159), when it has one.
     pub tunnel: Option<String>,
+    /// The other private addresses the box said it has, and the ones where it was before
+    /// (D192): it is looked for there when it does not answer at `addr`.
+    pub also: Vec<String>,
+    pub was: Vec<String>,
+}
+
+impl Saved {
+    /// Every other address where the box can be.
+    pub fn elsewhere(&self) -> Vec<String> {
+        [self.also.as_slice(), &self.was].concat()
+    }
 }
 
 /// What the file holds; a missing or unreadable file is an empty list.
@@ -53,6 +64,9 @@ pub fn load(path: &Path, sealer: &dyn Sealer) -> Vec<Saved> {
         return Vec::new();
     };
     let s = |b: &serde_json::Value, k: &str| b[k].as_str().map(str::to_string);
+    let list = |b: &serde_json::Value, k: &str| {
+        b[k].as_array().into_iter().flatten().filter_map(|a| a.as_str().map(str::to_string)).collect::<Vec<_>>()
+    };
     v["boxes"]
         .as_array()
         .map(|a| {
@@ -62,7 +76,15 @@ pub fn load(path: &Path, sealer: &dyn Sealer) -> Vec<Saved> {
                         .and_then(|h| hex::decode(h).ok())
                         .and_then(|c| sealer.unseal(&c))
                         .and_then(|t| String::from_utf8(t).ok());
-                    Some(Saved { name: s(b, "name")?, addr: s(b, "addr")?, fp: s(b, "fp")?, token, tunnel: s(b, "tunnel") })
+                    Some(Saved {
+                        name: s(b, "name")?,
+                        addr: s(b, "addr")?,
+                        fp: s(b, "fp")?,
+                        token,
+                        tunnel: s(b, "tunnel"),
+                        also: list(b, "also"),
+                        was: list(b, "was"),
+                    })
                 })
                 .collect()
         })
@@ -78,7 +100,7 @@ pub fn save(path: &Path, boxes: &[Saved], sealer: &dyn Sealer) -> std::io::Resul
             if b.token.is_some() && sealed.is_none() {
                 log::warn!("tapkvm-android: cannot seal the token of a box, so the phone does not keep it");
             }
-            let mut v = serde_json::json!({"name": b.name, "addr": b.addr, "fp": b.fp, "tunnel": b.tunnel});
+            let mut v = serde_json::json!({"name": b.name, "addr": b.addr, "fp": b.fp, "tunnel": b.tunnel, "also": b.also, "was": b.was});
             if let Some(h) = sealed {
                 v["token_sealed"] = h.into();
             }
@@ -119,7 +141,14 @@ mod tests {
     fn the_token_is_sealed_or_not_kept() {
         let d = std::env::temp_dir().join(format!("tapkvm-store-seal-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
-        let b = Saved { name: "A".into(), addr: "a:443".into(), fp: "ab".repeat(32), token: Some("secret-token".into()), tunnel: None };
+        let b = Saved {
+            name: "A".into(),
+            addr: "a:443".into(),
+            fp: "ab".repeat(32),
+            token: Some("secret-token".into()),
+            tunnel: None,
+            ..Default::default()
+        };
         save(&d.join("s.json"), std::slice::from_ref(&b), &TestSealer).unwrap();
         let text = std::fs::read_to_string(d.join("s.json")).unwrap();
         assert!(!text.contains("secret-token") && text.contains("token_sealed"), "{text}");
@@ -138,8 +167,14 @@ mod tests {
         let lines = crate::live::tests::logs();
         let d = std::env::temp_dir().join(format!("tapkvm-store-log-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
-        let b =
-            Saved { name: "A".into(), addr: "log-addr-p4.example:443".into(), fp: "ab".repeat(32), token: Some("t".into()), tunnel: None };
+        let b = Saved {
+            name: "A".into(),
+            addr: "log-addr-p4.example:443".into(),
+            fp: "ab".repeat(32),
+            token: Some("t".into()),
+            tunnel: None,
+            ..Default::default()
+        };
         save(&d.join("l.json"), std::slice::from_ref(&b), &Broken).unwrap();
         let lines = lines.lock().unwrap().clone();
         assert!(lines.iter().any(|l| l.contains("cannot seal")), "{lines:?}");
@@ -154,9 +189,15 @@ mod tests {
         assert!(load(&d.join("none.json"), &TestSealer).is_empty());
         std::fs::write(d.join("bad.json"), "{not json").unwrap();
         assert!(load(&d.join("bad.json"), &TestSealer).is_empty());
-        let b = Saved { name: "A".into(), addr: "a:443".into(), fp: "ab".repeat(32), token: None, tunnel: None };
+        let b = Saved { name: "A".into(), addr: "a:443".into(), fp: "ab".repeat(32), token: None, tunnel: None, ..Default::default() };
         save(&d.join("ok.json"), std::slice::from_ref(&b), &TestSealer).unwrap();
-        assert_eq!(load(&d.join("ok.json"), &TestSealer), vec![b]);
+        assert_eq!(load(&d.join("ok.json"), &TestSealer), vec![b.clone()]);
+        // Where the box can be (D192), and a file from before that.
+        let b = Saved { also: vec!["192.168.1.55:443".into()], was: vec!["192.168.1.20:443".into()], ..b };
+        save(&d.join("at.json"), std::slice::from_ref(&b), &TestSealer).unwrap();
+        assert_eq!(load(&d.join("at.json"), &TestSealer), vec![b]);
+        std::fs::write(d.join("old.json"), r#"{"version":1,"boxes":[{"name":"A","addr":"a:443","fp":"ab"}]}"#).unwrap();
+        assert_eq!(load(&d.join("old.json"), &TestSealer)[0].elsewhere(), Vec::<String>::new());
         let _ = std::fs::remove_dir_all(&d);
     }
 }

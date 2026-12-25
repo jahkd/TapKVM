@@ -3,7 +3,14 @@ use crate::fake_server::{Reply, Server};
 use std::io::{Read, Write};
 
 fn saved(s: &Server) -> Option<Saved> {
-    Some(Saved { name: "rack".into(), addr: s.addr.clone(), fp: s.fingerprint.clone(), token: Some("tok".into()), tunnel: None })
+    Some(Saved {
+        name: "rack".into(),
+        addr: s.addr.clone(),
+        fp: s.fingerprint.clone(),
+        token: Some("tok".into()),
+        tunnel: None,
+        ..Default::default()
+    })
 }
 
 fn a_box() -> Server {

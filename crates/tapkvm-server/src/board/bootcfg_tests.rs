@@ -5,7 +5,7 @@
 use super::*;
 
 fn inst(method: &str, overlays: &[&str], gpu_mem: u32) -> Install {
-    Install { boot_config: method.into(), overlays: overlays.iter().map(|s| s.to_string()).collect(), gpu_mem }
+    Install { boot_config: method.into(), overlays: overlays.iter().map(|s| s.to_string()).collect(), gpu_mem, usb_section: String::new() }
 }
 
 fn opts() -> Options {
@@ -110,4 +110,121 @@ fn every_profile_can_be_applied_to_a_sample_file() {
         twice(&b.install, &opts(), &sample(m));
         assert!(!default_paths(m).is_empty(), "{m}");
     }
+}
+
+/// The boot settings of a real profile applied to `text`.
+fn board(id: &str, text: &str) -> Outcome {
+    apply(&crate::board::by_id(id).unwrap().install, &Options { csi_port: "cam1".into(), usb_gadget: true }, text).unwrap()
+}
+
+/// The lines a Raspberry Pi of these model filters reads.
+fn read_by(models: &[&str], text: &str) -> Vec<String> {
+    let mut on = true;
+    let mut out = vec![];
+    for l in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+        match l.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
+            Some(s) => on = s == "all" || models.contains(&s),
+            None if on => out.push(l.to_string()),
+            None => {}
+        }
+    }
+    out
+}
+
+const DWC2: &str = "dtoverlay=dwc2,dr_mode=peripheral";
+
+/// A card made on a Zero W, in another Raspberry Pi: the capture board still works, and the
+/// overlay that takes the USB port (and with it the Ethernet of a Pi 3) stays with the Zero.
+#[test]
+fn the_usb_overlay_stays_with_the_model_it_is_for() {
+    for start in ["", "arm_64bit=1\n[cm4]\notg_mode=1\n\n[all]\n", "arm_64bit=1\n[pi5]\nfoo=1\n"] {
+        let o = board("raspberrypi/zero-w", start);
+        let zero = read_by(&["pi0", "pi0w"], &o.text);
+        assert!(zero.iter().any(|l| l == DWC2), "{}", o.text);
+        for other in [&["pi3"][..], &["pi4"], &["pi5"]] {
+            let l = read_by(other, &o.text);
+            assert!(!l.iter().any(|l| l.contains("dwc2")), "{other:?}: {}", o.text);
+            assert!(l.iter().any(|l| l == "dtoverlay=tc358743"), "{other:?}: {}", o.text);
+        }
+        assert_eq!(o.text.lines().rev().find(|l| l.starts_with('[')), Some("[all]"), "lines added later are for every model");
+        let again = board("raspberrypi/zero-w", &o.text);
+        assert!(again.changes.is_empty() && again.text == o.text, "{:?}", again.changes);
+    }
+}
+
+/// A file from before: the line for every model moves under the filter, one time.
+#[test]
+fn an_older_usb_overlay_line_moves_under_its_model() {
+    let old = "[all]\ndtoverlay=tc358743\ndtoverlay=tc358743-audio\ndtoverlay=dwc2,dr_mode=peripheral\ngpu_mem=128\nmine=1\n";
+    let o = board("raspberrypi/zero-w", old);
+    assert_eq!(o.text.matches(DWC2).count(), 1, "{}", o.text);
+    assert!(read_by(&["pi0"], &o.text).contains(&DWC2.to_string()) && !read_by(&["pi3"], &o.text).contains(&DWC2.to_string()));
+    assert!(read_by(&["pi3"], &o.text).contains(&"mine=1".to_string()), "the owner's lines stay");
+    assert!(!o.changes.is_empty());
+}
+
+/// The same card then set up on a Pi 4: a line that only a Zero reads does not count.
+#[test]
+fn a_line_under_another_models_filter_does_not_count_as_present() {
+    let zero = board("raspberrypi/zero-w", "").text;
+    let both = board("raspberrypi/pi-4", &zero).text;
+    for m in ["pi0", "pi4"] {
+        assert!(read_by(&[m], &both).contains(&DWC2.to_string()), "{m}: {both}");
+    }
+    assert!(!read_by(&["pi3"], &both).contains(&DWC2.to_string()));
+    let o = apply(
+        &inst("rpi-config-txt", &["tc358743"], 0),
+        &Options { csi_port: "cam1".into(), usb_gadget: true },
+        "[pi4]\ndtoverlay=tc358743\n[all]\n",
+    )
+    .unwrap();
+    assert!(read_by(&["pi3"], &o.text).contains(&"dtoverlay=tc358743".to_string()), "{}", o.text);
+}
+
+/// `--no-usb-gadget` on a card that had the overlay: it goes away, as the note says.
+#[test]
+fn leaving_the_usb_port_a_host_port_removes_the_overlay() {
+    let install = &crate::board::by_id("raspberrypi/zero-w").unwrap().install;
+    let host = Options { csi_port: "cam1".into(), usb_gadget: false };
+    for had in [board("raspberrypi/zero-w", "").text, format!("[all]\n{DWC2}\nmine=1\n")] {
+        let o = apply(install, &host, &had).unwrap();
+        assert!(!read_by(&["pi0"], &o.text).contains(&DWC2.to_string()), "{}", o.text);
+        assert!(o.changes.iter().any(|c| c.contains("removed")), "{:?}", o.changes);
+        assert!(apply(install, &host, &o.text).unwrap().changes.is_empty(), "one time");
+    }
+    let four = board("raspberrypi/pi-4", "").text;
+    assert!(read_by(&["pi4"], &apply(install, &host, &four).unwrap().text).contains(&DWC2.to_string()), "the line of another model stays");
+}
+
+/// A card from an older install, set up again in a board without this overlay. The owner can
+/// also have added the line for this board, so it stays, and the installer says what it does.
+#[test]
+fn an_unfiltered_usb_overlay_on_another_board_is_reported() {
+    let old = format!("[all]\ndtoverlay=tc358743\ndtoverlay=tc358743-audio\n{DWC2}\ngpu_mem=128\n");
+    let o = board("raspberrypi/pi-3", &old);
+    assert!(read_by(&["pi3"], &o.text).contains(&DWC2.to_string()));
+    assert!(o.notes.iter().any(|n| n.contains(DWC2) && n.contains("USB")), "{:?}", o.notes);
+    assert!(board("raspberrypi/pi-3", &board("raspberrypi/zero-w", &old).text).notes.is_empty(), "the filtered line is no problem");
+}
+
+/// Filters of different kinds add up until [all]: the overlay must not depend on the one
+/// that the owner's file ends with.
+#[test]
+fn the_usb_overlay_does_not_depend_on_an_open_filter() {
+    let full = "[all]\ndtoverlay=tc358743\ndtoverlay=tc358743-audio\ngpu_mem=128\n[gpio4=1]\nmine=1\n";
+    let o = board("raspberrypi/zero-w", full);
+    let at = |x: &str| o.text.lines().position(|l| l == x).unwrap();
+    let between: Vec<_> = o.text.lines().skip(at("[gpio4=1]")).take_while(|l| *l != "[pi0]").collect();
+    assert!(between.contains(&"[all]"), "{}", o.text);
+    // A line that is there, but only with that condition, does not count.
+    let o = board("raspberrypi/zero-w", &format!("{full}[pi0]\n{DWC2}\n[all]\n"));
+    assert_eq!(o.text.matches(DWC2).count(), 2, "{}", o.text);
+}
+
+/// Without the gadget from the start, nothing is added.
+#[test]
+fn leaving_the_usb_port_a_host_port_adds_no_section() {
+    let o = apply(&crate::board::by_id("raspberrypi/zero-w").unwrap().install, &Options { csi_port: "cam1".into(), usb_gadget: false }, "")
+        .unwrap();
+    assert!(!o.text.contains("dwc2") && !o.text.contains("[pi0]"), "{}", o.text);
 }

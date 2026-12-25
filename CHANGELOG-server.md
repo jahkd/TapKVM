@@ -9,6 +9,18 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ## [Unreleased]
 
+### Added
+- **The box notices a new IP address (D192).** The bell and the audit trail show it, and the signed-in apps get the address. Home Assistant, audit forwarding and syslog connect again at once. An outgoing alert is optional: Settings → Integrations → *New network address*.
+- **The box notices that its card runs in another board (D193).** An alert says what to check. The power buttons stay off until an administrator confirms their pins (Settings → Remote control → Power, or `admin power confirm-pins`).
+- **A new hostname works without a restart (D193).** The links, the network search and Home Assistant get the new name. The certificate stays, so the apps show no warning.
+
+### Changed
+- The installer writes the USB setting of the Raspberry Pi Zero and 4 for that model only. On another model, the same line can turn off the Ethernet port. A card gets this when the installer runs again in the old board, before the card moves. In another board, the installer reports the old line (D193).
+
+### Fixed
+- The rows of the power pins have their labels in the correct column on a wide screen. A power LED that cannot be read is no longer shown as not wired.
+- Audit entries sent on a connection that was already dead were lost at the collector. The box now sends them again. The collector can get an entry two times, with the same number and hash. Entries that did not arrive also go to a new collector.
+
 ## [1.3.2] - 2026-12-25
 
 ### Security

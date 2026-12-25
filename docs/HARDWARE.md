@@ -187,7 +187,9 @@ The USB keyboard/mouse of TapKVM is a standard Linux USB gadget (configfs
 or peripheral) controller. TapKVM binds to the controller that
 `/sys/class/udc` lists.
 - **Pi Zero W / Zero 2 W:** the micro-USB port with the label *USB*.
-  The installer adds `dtoverlay=dwc2,dr_mode=peripheral`.
+  The installer adds `dtoverlay=dwc2,dr_mode=peripheral` for this model only
+  (below `[pi0]` in `config.txt`), so the card is safe in another model (D193). For a card from an older version,
+  run the installer again before you move the card.
 - **Pi 4:** the USB-C port (the installer adds the same overlay). It is also
   the power input. Thus, use a USB-C splitter that takes power from a supply
   and data from the source.

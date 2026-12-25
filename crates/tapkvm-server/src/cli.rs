@@ -571,6 +571,9 @@ enum PowerCmd {
     ForceOff,
     /// Press the reset button.
     Reset,
+    /// The power pins are right for this board. After the card moves to another board, the
+    /// buttons stay off until you say so.
+    ConfirmPins,
 }
 
 #[derive(Subcommand)]
@@ -770,6 +773,7 @@ fn to_ctl(c: AdminCmd) -> Ctl {
                 PowerCmd::Press => Some("press".into()),
                 PowerCmd::ForceOff => Some("force_off".into()),
                 PowerCmd::Reset => Some("reset".into()),
+                PowerCmd::ConfirmPins => Some("confirm_pins".into()),
             },
         },
         AdminCmd::Kvm { cmd } => match cmd {
@@ -1186,6 +1190,9 @@ fn human(ctl: &Ctl, d: &Value, live: bool) -> String {
                 p!("{m}");
             }
             p!("source: {}", s(&d["state"]));
+            if let Some(was) = d["pins_paused"]["was"].as_str() {
+                p!("buttons off: the pins were set for {was}. Check the wiring, then run `admin power confirm-pins`");
+            }
             for a in d["actions"].as_array().into_iter().flatten() {
                 p!("  {:<10} {:<24} {}", s(&a["id"]), s(&a["label"]), if a["available"] == true { "ready" } else { "not set up" });
             }
@@ -1507,6 +1514,7 @@ mod tests {
             ("press", json!("press")),
             ("force-off", json!("force_off")),
             ("reset", json!("reset")),
+            ("confirm-pins", json!("confirm_pins")),
         ] {
             assert_eq!(ctl(&["power", sub]), json!({ "cmd": "power", "action": action }), "power {sub}");
         }
@@ -1699,6 +1707,12 @@ mod tests {
         assert!(t.starts_with("pressed\nsource: on\n"), "{t}");
         assert!(t.contains("wake") && t.contains("ready") && t.lines().last().unwrap().ends_with("not set up"), "{t}");
         assert_eq!(human(&Ctl::Power { action: None }, &json!({ "state": null }), true), "source: -\n");
+        let t = human(
+            &Ctl::Power { action: None },
+            &json!({ "state": "unknown", "pins_paused": { "was": "Board A", "now": "Board B" } }),
+            true,
+        );
+        assert!(t.contains("Board A") && t.contains("admin power confirm-pins"), "{t}");
         let media = Ctl::KvmMedia { insert: None, eject: false, cdrom: false, read_only: true };
         let t = human(
             &media,

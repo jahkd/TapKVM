@@ -94,6 +94,8 @@ struct Shared {
     cert_change: Option<(String, String)>,
     /// A tunnel hostname the box reported, to be saved with it (D159).
     tunnel_learned: Option<Option<String>>,
+    /// The private addresses the box reported, to be saved with it (D192).
+    also_learned: Option<Vec<String>>,
     fps: f32,
     mbps: f32,
     decode_errors: u64,
@@ -545,6 +547,10 @@ fn route(
                 shared.lock().unwrap().tunnel_learned = Some(t);
                 ctx2.request_repaint();
             }
+            StreamEvent::Addresses(a) => {
+                shared.lock().unwrap().also_learned = Some(a);
+                ctx2.request_repaint();
+            }
             StreamEvent::Disconnected { reason, retry_in } => {
                 let mut s = shared.lock().unwrap();
                 lost(&mut s, reason, retry_in);
@@ -677,7 +683,7 @@ enum Screen {
     },
     /// The certificate changed: warn, accept (re-pin) or reject (D41).
     CertChanged {
-        server: ServerEntry,
+        server: Box<ServerEntry>,
         presented: String,
         /// Found when signing in again (the box's answer): accepting goes to
         /// the sign-in, not to the picture.
@@ -706,7 +712,7 @@ enum AsyncResult {
 /// An update found, kept for Help → Install update.
 #[derive(Clone)]
 enum UpdateOffer {
-    Box(ServerEntry, crate::update::UpdateInfo),
+    Box(Box<ServerEntry>, crate::update::UpdateInfo),
     Github(crate::github_update::Offer),
 }
 
@@ -967,7 +973,7 @@ impl TapKvmApp {
         let saved = self.cfg.servers.iter().find(|s| s.host_port() == hp).cloned();
         self.screen = match saved {
             Some(server) if tls::normalize_fp(&server.fingerprint) != tls::normalize_fp(&info.fingerprint) => {
-                Screen::CertChanged { server, presented: info.fingerprint.clone(), sign_in: Some(info) }
+                Screen::CertChanged { server: server.into(), presented: info.fingerprint.clone(), sign_in: Some(info) }
             }
             Some(server) => Screen::Login { address, info, fingerprint: server.fingerprint },
             None => Screen::Trust { address, info },
@@ -997,6 +1003,7 @@ impl TapKvmApp {
                 device_id: l.device_id,
                 profile: Default::default(),
                 tunnel: info.tunnel.clone(),
+                ..Default::default()
             });
             let _ = tx.send(AsyncResult::Login(r));
             ctx.request_repaint();
@@ -1120,7 +1127,7 @@ impl TapKvmApp {
                         shown_name(&server),
                         info.version
                     );
-                    self.offer_found(UpdateOffer::Box(*server, info), msg);
+                    self.offer_found(UpdateOffer::Box(server, info), msg);
                 }
                 AsyncResult::Kiosk(Ok(m)) => self.notify(m),
                 AsyncResult::Kiosk(Err(e)) => {
@@ -1580,7 +1587,7 @@ impl TapKvmApp {
                 self.dialog = Some(match self.install_kind() {
                     crate::auto_update::InstallKind::Package(m) => package_manager_dialog(m, &info.version),
                     crate::auto_update::InstallKind::DiskImage => package_manager_dialog("disk-image", &info.version),
-                    _ => question_for_box(server, info),
+                    _ => question_for_box(*server, info),
                 });
             }
             Some(o) => self.start_install(o, true, ctx),
@@ -1717,13 +1724,14 @@ impl TapKvmApp {
             }
         }
         self.keep_learned_tunnel();
+        self.keep_new_addresses();
         if matches!(self.screen, Screen::Player) {
             let change = self.shared.lock().unwrap().cert_change.take();
             if let (Some((_, presented)), Some(server)) = (change, self.current.clone()) {
                 self.stop_player();
                 self.fullscreen = false;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
-                self.screen = Screen::CertChanged { server, presented, sign_in: None };
+                self.screen = Screen::CertChanged { server: server.into(), presented, sign_in: None };
             } else {
                 self.player_ui(ui, &ctx);
                 self.dialogs_ui(&ctx);
@@ -1762,7 +1770,7 @@ impl TapKvmApp {
                                     Screen::Trust { address, info } => self.trust_ui(ui, address, info),
                                     Screen::Login { address, info, fingerprint } => self.login_ui(ui, &ctx, address, info, fingerprint),
                                     Screen::CertChanged { server, presented, sign_in } => {
-                                        self.cert_changed_ui(ui, &ctx, server, presented, sign_in)
+                                        self.cert_changed_ui(ui, &ctx, *server, presented, sign_in)
                                     }
                                     Screen::Servers | Screen::Player => {}
                                 }
@@ -1825,7 +1833,7 @@ impl TapKvmApp {
         }
         ui.add_space(4.0);
         ui.weak("This is expected after the server was reinstalled, restored with a new certificate, or when the admin installed their own certificate. Otherwise someone may be intercepting the connection. Accept only if the new fingerprint matches the server's dashboard.");
-        let mut next = Screen::CertChanged { server: server.clone(), presented: presented.clone(), sign_in: sign_in.clone() };
+        let mut next = Screen::CertChanged { server: server.clone().into(), presented: presented.clone(), sign_in: sign_in.clone() };
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             if ui.button("Accept new certificate").clicked() {
@@ -2180,6 +2188,33 @@ impl TapKvmApp {
 
 /// How the link to the box is protected, in words.
 impl TapKvmApp {
+    /// Save where a box is now (D192): the addresses it reported, and its new address when it
+    /// was found at another one. A dialog names its box by address, so that one waits for it.
+    fn keep_new_addresses(&mut self) {
+        let learned = self.shared.lock().unwrap().also_learned.take();
+        let mut changed = false;
+        if let (Some(also), Some(cur)) = (learned, self.current.as_mut()) {
+            changed = self.cfg.set_also(&cur.host_port(), &also);
+            cur.also = also;
+        }
+        if self.dialog.is_none() {
+            let moved = |s: &ServerEntry| Some((s.host_port(), tapkvm_reach::route::moved(&s.host_port(), &s.fingerprint)?));
+            for (old, new) in self.cfg.servers.iter().filter_map(moved).collect::<Vec<_>>() {
+                if !self.cfg.relocate(&old, &new) {
+                    continue;
+                }
+                changed = true;
+                if let Some(cur) = self.current.as_mut().filter(|c| c.host_port() == old) {
+                    cur.was.insert(0, old);
+                    cur.address = new;
+                }
+            }
+        }
+        if changed {
+            self.save_cfg();
+        }
+    }
+
     /// A tunnel hostname the box reported while connected is saved with the box (D159).
     fn keep_learned_tunnel(&mut self) {
         let learned = self.shared.lock().unwrap().tunnel_learned.take();

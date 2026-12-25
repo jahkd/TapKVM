@@ -128,3 +128,28 @@ async fn unencrypted_lan_video() {
     assert!(kicked, "turning it off ends the live plain stream");
     assert_eq!(check(&app, &a).await, "pass");
 }
+
+/// D192: the box's private addresses never go over the unencrypted link, neither
+/// after the sign-in nor at a change.
+#[tokio::test]
+async fn the_unencrypted_link_never_carries_the_addresses() {
+    let (app, _rx) = test_app();
+    app.db.set_setting(crate::plain::KEY_ENABLED, "1").unwrap();
+    app.addresses.list.send_replace(vec!["192.168.1.20:443".into()]);
+    let plain = serve_plain(app.clone()).await;
+    let mut d = Http::new(&app);
+    d.bearer = Some(device_token(&app, "tv").await);
+    let r = d.post("/api/stream/plain-token", json!({})).await;
+    assert_eq!(r.status, S::OK, "{}", r.json);
+    let mut ws = authed(plain, r.json["token"].as_str().unwrap()).await;
+    app.addresses.list.send_replace(vec!["192.168.1.35:443".into()]);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    send(&mut ws, Control::Ping { t: 9 }).await;
+    loop {
+        match next_ctl(&mut ws).await {
+            Control::Pong { .. } => break,
+            Control::Addresses { .. } => panic!("the addresses went over the unencrypted link"),
+            _ => {}
+        }
+    }
+}

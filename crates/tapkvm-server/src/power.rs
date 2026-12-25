@@ -15,6 +15,7 @@
 //! until configured; nothing is pressed automatically, ever.
 
 use crate::app::App;
+use crate::boxid::{KEY_PINS_BOARD, this_board};
 use crate::netctl::NetdRequest;
 use serde_json::{Value, json};
 use std::net::{Ipv4Addr, UdpSocket};
@@ -77,13 +78,19 @@ pub struct Settings {
     pub led_active_low: bool,
     pub press_ms: u32,
     pub long_ms: u32,
+    /// The board that the pins were set for, when this is another one (D193). The same pin
+    /// can do something else here, so nothing drives or reads the pins until an
+    /// administrator confirms them.
+    pub paused: Option<String>,
 }
 
 impl Settings {
     pub fn load(app: &App) -> Self {
         let get = |k: &str| app.db.setting(k).ok().flatten().filter(|v| !v.is_empty());
         let line = |k: &str| get(k).and_then(|v| v.parse().ok());
+        let pins = PIN_KEYS.iter().any(|k| get(k).is_some());
         Self {
+            paused: get(KEY_PINS_BOARD).filter(|b| pins && b != this_board()),
             wol_mac: get("power.wol_mac").as_deref().and_then(parse_mac),
             wol_broadcast: get("power.wol_broadcast").and_then(|v| v.parse().ok()).unwrap_or(Ipv4Addr::BROADCAST),
             chip: get("power.gpio_chip").unwrap_or_else(|| "gpiochip0".into()),
@@ -105,9 +112,43 @@ impl Settings {
     pub fn can(&self, a: Action) -> bool {
         match a {
             Action::Wake => self.wol_mac.is_some(),
-            Action::Press | Action::ForceOff => self.button_line.is_some(),
-            Action::Reset => self.reset_line.is_some(),
+            Action::Press | Action::ForceOff => self.paused.is_none() && self.button_line.is_some(),
+            Action::Reset => self.paused.is_none() && self.reset_line.is_some(),
         }
+    }
+}
+
+const PIN_KEYS: [&str; 3] = ["power.button_line", "power.reset_line", "power.led_line"];
+
+/// Is a pin set at all?
+pub fn has_pins(app: &App) -> bool {
+    let s = Settings::load(app);
+    s.button_line.or(s.reset_line).or(s.led_line).is_some()
+}
+
+/// The pins are right for this board: an administrator said so, or just set the first one.
+pub fn pins_are_for_this_board(app: &App) -> anyhow::Result<()> {
+    app.db.set_setting_quiet(KEY_PINS_BOARD, this_board())
+}
+
+/// Confirm the pins (D193). Returns the text for the audit entry; the caller has checked
+/// the permission.
+pub fn confirm_pins(app: &App) -> Result<String, String> {
+    let s = Settings::load(app);
+    let Some(was) = &s.paused else { return Err("the power pins are not paused".into()) };
+    let pin = |what: &str, chip: &str, line: Option<u32>| line.map(|l| format!(" {what}={chip}/{l}")).unwrap_or_default();
+    let pins =
+        pin("button", &s.button_chip, s.button_line) + &pin("reset", &s.reset_chip, s.reset_line) + &pin("led", &s.led_chip, s.led_line);
+    pins_are_for_this_board(app).map_err(|e| e.to_string())?;
+    Ok(format!("{was} -> {}:{pins}", this_board()))
+}
+
+/// After a restore: pins from a backup that does not name their board (before D193) can be
+/// of another board, so they wait for an administrator.
+pub fn restored(db: &crate::db::Db) {
+    let get = |k: &str| db.setting(k).ok().flatten().filter(|v| !v.is_empty());
+    if get(KEY_PINS_BOARD).is_none() && PIN_KEYS.iter().any(|k| get(k).is_some()) {
+        let _ = db.set_setting_quiet(KEY_PINS_BOARD, "the device of the backup");
     }
 }
 
@@ -187,6 +228,12 @@ pub async fn act(app: &App, a: Action) -> Result<String, String> {
             } else {
                 "the power button is not wired up (Settings → Remote control → Power)"
             })?;
+            if let Some(was) = &s.paused {
+                return Err(format!(
+                    "the power pins were set for {was}, and this is {}: check the wiring, then confirm the pins (Settings → Remote control → Power)",
+                    this_board()
+                ));
+            }
             let Ok(_guard) = PRESSING.try_lock() else {
                 return Err("a button is being pressed right now: wait for it to finish".into());
             };
@@ -199,7 +246,7 @@ pub async fn act(app: &App, a: Action) -> Result<String, String> {
 /// Is the source on, by its power LED? `None` = no LED wired, or unreadable.
 pub async fn led(app: &App) -> Option<bool> {
     let s = Settings::load(app);
-    let line = s.led_line?;
+    let line = s.led_line.filter(|_| s.paused.is_none())?;
     helper(app, NetdRequest::GpioRead { chip: s.led_chip, line, active_low: s.led_active_low, bias: s.led_bias }).await.ok()?["active"]
         .as_bool()
 }
@@ -247,6 +294,7 @@ pub async fn json(app: &App) -> Value {
         "button_line": s.button_line, "reset_line": s.reset_line, "led_line": s.led_line,
         "button_active_low": s.button_active_low, "led_active_low": s.led_active_low,
         "press_ms": s.press_ms, "long_ms": s.long_ms,
+        "pins_paused": s.paused.as_ref().map(|was| json!({ "was": was, "now": this_board() })),
     })
 }
 
@@ -380,6 +428,7 @@ mod tests {
             led_active_low: false,
             press_ms: 300,
             long_ms: 6000,
+            paused: None,
         };
         assert!(Action::ALL.iter().all(|a| !none.can(*a)), "nothing works until it is set up");
         let s = Settings { button_line: Some(17), ..none.clone() };

@@ -6,6 +6,8 @@
 
 #[path = "../../crates/tapkvm-client/src/discover.rs"]
 mod discover;
+#[cfg(target_os = "android")]
+pub use discover::find;
 pub use discover::{Found, Known, unsaved};
 
 use std::sync::atomic::{AtomicBool, Ordering};

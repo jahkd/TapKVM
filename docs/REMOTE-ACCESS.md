@@ -4,6 +4,8 @@ The apps (Windows, macOS, Linux, the Pi kiosk, Android) can reach the box from a
 
 The apps try the private address of the box first. If the box does not answer within 2 seconds, the apps check that the tunnel reaches the box. For this, the pinned certificate of the box must answer through the tunnel within 8 seconds. The apps do not use a tunnel that is down or that fails this check. While the apps use the tunnel, they check the private address again in the background. When it answers two times in a row, they go back to it.
 
+If the private address of the box changed, the apps look for the box on the network before they use the tunnel (D192). An app that is on the tunnel also finds the box at its new address when you come home. The tunnel itself needs no change: the box makes the connection to Cloudflare, so your public address is not saved anywhere.
+
 An app learns the hostname of the tunnel from the box itself, on the private network. An app that is already paired learns the hostname the next time it connects at home.
 
 To add a box that is not on your network, use its pairing code. While remote access is on, the pairing link has the hostname, a code for one use and the certificate fingerprint. On the admin page, open *Clients & users*, then *Add a client* (or *Pairing code* of a user):

@@ -109,6 +109,7 @@ pub async fn reach(server: &ServerEntry) -> (String, Way) {
     let (cfg, _) = tls::client_config(Some(&server.fingerprint));
     let tunnel = server.tunnel.as_deref().filter(|_| !tls::normalize_fp(&server.fingerprint).is_empty());
     tapkvm_reach::route::register(&hp, tunnel, cfg);
+    tapkvm_reach::route::identify(&hp, &server.fingerprint, &[server.also.as_slice(), &server.was].concat());
     let (addr, way) = tapkvm_reach::route::address(&hp).await;
     // The tunnel leads to the box's address but another certificate: connect
     // there, so the pin refuses it and the warning of D41 shows what it
@@ -192,6 +193,7 @@ pub async fn pair_link(host: &str, fp: &str, tunnel: Option<&str>, code: &str, d
         device_id: l.device_id,
         profile: Default::default(),
         tunnel: reported.or_else(|| tunnel.map(str::to_string)),
+        ..Default::default()
     })
 }
 
@@ -232,6 +234,8 @@ pub enum StreamEvent {
         pts_us: u64,
         data: Vec<u8>,
     },
+    /// The private addresses the box has now (D192).
+    Addresses(Vec<String>),
     /// The server presented a different certificate than the pinned one. The
     /// stream stops; the app asks the user to accept or reject it (D41).
     CertificateChanged {
@@ -321,19 +325,26 @@ pub fn host_of(host_port: &str) -> &str {
     }
 }
 
+/// May the unencrypted video go to this address? Its certificate answered there, but a relay on
+/// the network can pass that on, and then sees the video. So: only where the person saved the
+/// box, or where the box itself says it is, over TLS (D192).
+fn said_by_the_box(server: &ServerEntry, at: &str) -> bool {
+    server.also.iter().any(|a| a == at) || (server.was.is_empty() && server.host_port() == at)
+}
+
 /// If the server offers unencrypted video on the local network (D62), a
 /// single-use token and the ws:// URL for it. Asked over HTTPS with the device
 /// token, which itself never travels unencrypted. Any failure = use TLS.
-async fn plain_offer(server: &ServerEntry) -> Option<(String, String)> {
+async fn plain_offer(server: &ServerEntry, at: &str) -> Option<(String, String)> {
     let (c, _) = http_client(Some(&server.fingerprint)).ok()?;
-    let r = c.post(format!("https://{}/api/stream/plain-token", server.host_port())).bearer_auth(&server.token).send().await.ok()?;
+    let r = c.post(format!("https://{at}/api/stream/plain-token")).bearer_auth(&server.token).send().await.ok()?;
     if !r.status().is_success() {
         return None;
     }
     let v: serde_json::Value = r.json().await.ok()?;
     let token = v["token"].as_str()?.to_string();
     let port = v["port"].as_u64()?;
-    Some((format!("ws://{}:{port}/api/stream", host_of(&server.host_port())), token))
+    Some((format!("ws://{}:{port}/api/stream", host_of(at)), token))
 }
 
 /// The error a session ends with when the unencrypted link refuses or kicks:
@@ -381,7 +392,8 @@ async fn session(
     if server.profile.allow_unencrypted_video
         && !tunnel
         && !*no_plain
-        && let Some((url, tok)) = plain_offer(server).await
+        && said_by_the_box(server, &addr)
+        && let Some((url, tok)) = plain_offer(server, &addr).await
     {
         let fut = tokio_tungstenite::connect_async_with_config(url, Some(ws_cfg), true);
         if let Ok(Ok((w, _))) = tokio::time::timeout(Duration::from_secs(5), fut).await {
@@ -419,7 +431,7 @@ async fn session(
                     Message::Text(t) => {
                         let Ok(c) = Control::from_json(&t) else { continue };
                         // The unencrypted link is not believed about remote control or power.
-                        if plain && matches!(c, Control::KvmState { .. } | Control::KvmTyped { .. } | Control::PowerResult { .. } | Control::TuneOptions { .. } | Control::TuneResult { .. }) {
+                        if plain && matches!(c, Control::Addresses { .. } | Control::KvmState { .. } | Control::KvmTyped { .. } | Control::PowerResult { .. } | Control::TuneOptions { .. } | Control::TuneResult { .. }) {
                             continue;
                         }
                         match &c {
@@ -452,6 +464,12 @@ async fn session(
                             Control::Kicked { reason } => return Ok(Some(format!("disconnected by server: {reason}"))),
                             Control::Ping { t } => {
                                 send_text(&mut sink, &Control::Pong { t: *t }, last_rx + SILENT).await?;
+                                continue;
+                            }
+                            Control::Addresses { addresses } => {
+                                // For the next try of this stream too, not only for the saved entry.
+                                server.also = tapkvm_reach::route::private_addresses(addresses);
+                                let _ = tx.send(StreamEvent::Addresses(server.also.clone()));
                                 continue;
                             }
                             _ => {}
@@ -1146,6 +1164,82 @@ mod server_tests {
         (at, open)
     }
 
+    /// On a real network with a real box: `tests/e2e/moved-box.sh` runs it and moves the box.
+    /// `TAPKVM_TEST_MODE`: `watch` = a running stream goes on at the new address (it prints a
+    /// line when it plays), `fresh` = the app starts later and knows only the old address.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs the containers of tests/e2e/moved-box.sh"]
+    async fn a_moved_box_on_a_real_network() {
+        let env = |k: &str| std::env::var(k).unwrap_or_else(|_| panic!("{k} is not set"));
+        tapkvm_reach::route::set_finder(Arc::new(|fp, full| crate::discover::find(fp, full).unwrap_or_default()));
+        let saved = crate::config::ClientConfig::load().unwrap().find(None).unwrap().clone();
+        let e = ServerEntry { also: vec![], ..saved };
+        let (old, fp, new) = (e.host_port(), e.fingerprint.clone(), env("TAPKVM_TEST_NEW"));
+        let mut r = run(e);
+        let playing = |e: &StreamEvent| matches!(e, StreamEvent::Connected { tunnel: false, .. });
+        if env("TAPKVM_TEST_MODE") == "watch" {
+            r.until("the box at its first address", playing).await;
+            assert_eq!(tapkvm_reach::route::moved(&old, &fp), None);
+            eprintln!("PLAYING");
+            for _ in 0..8 {
+                if let Ok(ev) = tokio::time::timeout(Duration::from_secs(10), r.ev.recv()).await
+                    && matches!(ev, Some(StreamEvent::Disconnected { .. }))
+                {
+                    break;
+                }
+            }
+        }
+        let start = std::time::Instant::now();
+        while tapkvm_reach::route::moved(&old, &fp).as_deref() != Some(&new) {
+            assert!(start.elapsed() < Duration::from_secs(90), "not found: {:?}", tapkvm_reach::route::moved(&old, &fp));
+            let _ = tokio::time::timeout(Duration::from_millis(200), r.ev.recv()).await;
+        }
+        r.until("the picture from the new address", |e| matches!(e, StreamEvent::Control(Control::Status { .. }))).await;
+        eprintln!("FOUND after {:.1} s", start.elapsed().as_secs_f32());
+    }
+
+    /// The box says where else it is, and then loses the address in use, on a network without
+    /// mDNS: the same stream goes on at the other address (D192).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_running_stream_uses_the_addresses_the_box_just_said() {
+        let s = Server::start(|r| {
+            if !r.is("GET", "/api/stream") {
+                return Reply::json(404, serde_json::json!({}));
+            }
+            let here = r.header("host").unwrap_or_default().to_string();
+            Reply::ws(move |ws| {
+                fake::greet(ws, &here);
+                fake::until_closed(ws);
+            })
+        });
+        // The first address leads to a box that says "I am also at s", closes, and is gone.
+        let also = s.addr.clone();
+        let used = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let first = Server::start(move |r| {
+            if !r.is("GET", "/api/stream") || used.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                return Reply::Drop;
+            }
+            let also = also.clone();
+            Reply::ws(move |ws| {
+                fake::greet(ws, "1");
+                fake::send(ws, &Control::Addresses { addresses: vec![also] });
+            })
+        });
+        let (at, open) = gated_tcp(first.addr.clone()).await;
+        open.store(true, std::sync::atomic::Ordering::SeqCst);
+        let mut e = entry(&s);
+        e.address = at;
+        e.profile.allow_unencrypted_video = false;
+        let mut r = run(e);
+        r.until("the addresses", |e| matches!(e, StreamEvent::Addresses(_))).await;
+        open.store(false, std::sync::atomic::Ordering::SeqCst);
+        let c = r.until("connected again", |e| matches!(e, StreamEvent::Connected { .. })).await;
+        let StreamEvent::Connected { version, .. } = c else { unreachable!() };
+        assert_eq!(version, s.addr, "at the other address");
+        r.stop.send(true).unwrap();
+        r.finished().await;
+    }
+
     /// The box does not answer on its own address: the stream goes through its tunnel,
     /// pinned and signed in as usual, and says so. When the address answers again the
     /// stream moves back by itself, without a "connection lost" in between (D159).
@@ -1233,6 +1327,58 @@ mod server_tests {
                 .until("connected over TLS", |e| matches!(e, StreamEvent::Connected { encrypted: true, .. } | StreamEvent::Fatal(_)))
                 .await;
             assert!(matches!(c, StreamEvent::Connected { encrypted: true, .. }), "{c:?}");
+            r.stop.send(true).unwrap();
+            r.finished().await;
+        }
+    }
+
+    /// The router gave the box another address (D192): the stream finds it there, also for the
+    /// unencrypted video, and passes on the private addresses the box says it has.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_stream_finds_the_box_at_its_new_address() {
+        let news = |a: &str| Control::Addresses { addresses: vec![a.into(), "203.0.113.5:443".into(), "kvm.example.com:443".into()] };
+        let plain = Server::start_plain(move |_| {
+            Reply::ws(move |ws| {
+                fake::greet(ws, "1");
+                // Not believed here: anyone on the network can say this on the unencrypted link.
+                fake::send(ws, &news("192.168.1.66:443"));
+                fake::send(ws, &status());
+                fake::until_closed(ws);
+            })
+        });
+        let port = plain.port;
+        let s = Server::start(move |r| {
+            if r.is("POST", "/api/stream/plain-token") {
+                Reply::json(200, serde_json::json!({"token": "one-time", "port": port}))
+            } else if r.is("GET", "/api/stream") {
+                Reply::ws(move |ws| {
+                    fake::greet(ws, "1");
+                    fake::send(ws, &news("192.168.1.55:443"));
+                    fake::until_closed(ws);
+                })
+            } else {
+                Reply::json(404, serde_json::json!({}))
+            }
+        });
+        // An address that the box did not say itself (`was`, or a claim on the network) can be a
+        // relay: the unencrypted video never goes there.
+        for (unencrypted, told) in [(false, true), (true, true), (true, false)] {
+            let gone = fake::left_address();
+            let mut e = entry(&s);
+            e.address = gone.clone();
+            *(if told { &mut e.also } else { &mut e.was }) = vec![s.addr.clone()];
+            e.profile.allow_unencrypted_video = unencrypted;
+            let mut r = run(e);
+            let c = r.until("connected", |e| matches!(e, StreamEvent::Connected { .. })).await;
+            assert!(matches!(c, StreamEvent::Connected { encrypted, tunnel: false, .. } if encrypted != (unencrypted && told)), "{c:?}");
+            let unencrypted = unencrypted && told;
+            let next = r.until("the news", |e| matches!(e, StreamEvent::Addresses(_) | StreamEvent::Control(Control::Status { .. }))).await;
+            match next {
+                StreamEvent::Addresses(a) if !unencrypted => assert_eq!(a, ["192.168.1.55:443"], "private addresses only"),
+                StreamEvent::Control(_) if unencrypted => {}
+                e => panic!("{e:?}"),
+            }
+            assert_eq!(tapkvm_reach::route::moved(&gone, &s.fingerprint), Some(s.addr.clone()));
             r.stop.send(true).unwrap();
             r.finished().await;
         }

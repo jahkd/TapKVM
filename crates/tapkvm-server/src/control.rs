@@ -286,7 +286,7 @@ pub async fn execute(db: &Db, app: Option<&App>, c: Ctl) -> anyhow::Result<Value
             });
             if let Some(a) = app {
                 v["version"] = env!("CARGO_PKG_VERSION").into();
-                v["name"] = a.server_name.clone().into();
+                v["name"] = a.server_name().into();
                 v["uptime_s"] = a.started.elapsed().as_secs().into();
                 v["stream"] = json!(a.hub.status());
                 v["video"] = json!(a.hub.video_config());
@@ -481,7 +481,11 @@ pub async fn execute(db: &Db, app: Option<&App>, c: Ctl) -> anyhow::Result<Value
         Ctl::Power { action } => {
             let a = app.ok_or_else(|| anyhow::anyhow!("this needs the running server"))?;
             let mut done = None;
-            if let Some(name) = action {
+            if action.as_deref() == Some("confirm_pins") {
+                let what = crate::power::confirm_pins(a).map_err(|e| anyhow::anyhow!(e))?;
+                audit("power.pins_confirmed", &what);
+                done = Some(format!("pins confirmed: {what}"));
+            } else if let Some(name) = action {
                 let act = crate::power::Action::parse(&name).ok_or_else(|| anyhow::anyhow!("unknown power action: {name}"))?;
                 let msg = crate::power::act(a, act).await.map_err(|e| anyhow::anyhow!(e))?;
                 audit(&format!("power.{}", act.as_str()), &msg);
@@ -1022,6 +1026,7 @@ mod peer_tests {
             Ctl::KvmMacroSet { name: "x".into(), script: String::new() },
             Ctl::KvmMacroRm { name: "x".into() },
             Ctl::Power { action: Some("press".into()) },
+            Ctl::Power { action: Some("confirm_pins".into()) },
             Ctl::SettingSet { key: "quality.auto".into(), value: "0".into() },
             Ctl::Page { on: true },
             Ctl::Page { on: false },

@@ -238,6 +238,7 @@ st_e2e() {
   docker compose -p "$p" -f docker/compose.test.yml down -v >/dev/null 2>&1 || true
   return $rc
 }
+st_moved() { tests/e2e/moved-box.sh; }
 # This commit's packages, built by the stage (D146), not a release folder of the same version.
 st_client_floor() { scripts/test-client-floor.sh --pkgs build; }
 st_arm_pkgs() { scripts/test-arm-packages.sh --pkgs build; }
@@ -292,6 +293,7 @@ fi
 if [ "$MODE" = e2e ]; then
   add uninstall "uninstaller in a clean container (scripts/lib/test-uninstall.sh)"
   add e2e "Docker end-to-end suite"
+  add moved "a box with a new address and hostname, seen by an app (tests/e2e/moved-box.sh)"
 fi
 if [ "$DISTROS" = 1 ]; then
   add distros "supported distributions in containers (scripts/test-distros.sh)"
@@ -304,7 +306,7 @@ fi
 # another, as they compete for the same build folder, memory and disk) and light
 # lanes beside it for the one-thread checks. The lanes' threads add up to the
 # budget, about 90% of this machine; --jobs 1 runs everything in one lane.
-heavy() { case "$1" in rust|compat|e2e|distros|client_floor|arm_pkgs|uninstall|deny|macos|codeql) return 0 ;; *) return 1 ;; esac; }
+heavy() { case "$1" in rust|compat|e2e|moved|distros|client_floor|arm_pkgs|uninstall|deny|macos|codeql) return 0 ;; *) return 1 ;; esac; }
 HEAVY=(); LIGHT=()
 for s_ in "${STAGES[@]}"; do if heavy "$s_"; then HEAVY+=("$s_"); else LIGHT+=("$s_"); fi; done
 load_init

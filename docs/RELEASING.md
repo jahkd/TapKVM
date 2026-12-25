@@ -71,7 +71,7 @@ The gate runs on the PC. But the GitHub code scanning (CodeQL) and Dependabot se
 - `scripts/build-all.sh`, then `scripts/package.sh all`
 - `scripts/test-distros.sh --pkgs dist/prod/packages --prev <folder with the last release of each part>`
 - `scripts/test-client-floor.sh` (client only)
-- the end-to-end suite and `tests/e2e/split-updates.sh` (docs/TESTING.md)
+- the end-to-end suite, `tests/e2e/split-updates.sh` and `tests/e2e/moved-box.sh` (docs/TESTING.md)
 - each fuzz target for 30 seconds (`fuzz/`)
 
 The tests of the client on Windows and macOS run only on GitHub, on the tag. On this computer, that code only compiles (`scripts/lib/check-windows.sh`, `check-macos.sh`). If a change touches it, run `cargo test -p tapkvm-client` on a Mac or a Windows computer first.

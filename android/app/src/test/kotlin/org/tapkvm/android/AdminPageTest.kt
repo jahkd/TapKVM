@@ -83,6 +83,17 @@ class AdminPageTest {
         assertEquals("adminPageClose", asked().last())
     }
 
+    /** The router gave the box another address while the settings are open (D192). */
+    @Test
+    fun aBoxWithANewAddressKeepsItsSwitch() {
+        m.settings()
+        e.boxes = e.boxes.replace(BOX, "192.0.2.77:443")
+        m.poll()
+        m.poll()
+        assertEquals(listOf("adminPage $BOX", "adminPage 192.0.2.77:443"), asked())
+        assertTrue(m.pages["192.0.2.77:443"]!!.isSuccess)
+    }
+
     @Test
     fun theSettingsAskOnlyTheSignedInBoxes() {
         m.settings()

@@ -139,6 +139,7 @@ fn run() -> anyhow::Result<()> {
         .init();
     let start = start_of(Cli::parse());
     update::cleanup_old();
+    tapkvm_reach::route::set_finder(std::sync::Arc::new(|fp, full| discover::find(fp, full).unwrap_or_default()));
     match start {
         Start::Kiosk { action, server } => kiosk::run(&action, server.as_deref()),
         Start::Window { server: None, fullscreen } => gui::run(None, fullscreen, None),

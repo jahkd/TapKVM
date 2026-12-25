@@ -169,6 +169,162 @@ async fn the_queue_waits_for_a_collector_that_comes_back() {
     assert!(String::from_utf8_lossy(&buf[..n]).contains("target=\"kept\""), "nothing lost while the collector was away");
 }
 
+/// D192: the connection is dead (here: the collector closed it), and the entry written to
+/// it is lost on the way. After an address change the box connects at once and sends
+/// that entry again, before the next one.
+#[tokio::test]
+async fn an_entry_sent_on_a_dead_connection_is_sent_again_after_an_address_change() {
+    use tokio::io::AsyncReadExt;
+    async fn read_until(s: &mut tokio::net::TcpStream, what: &str) -> String {
+        let (mut got, mut buf) = (String::new(), [0u8; 4096]);
+        while !got.contains(what) {
+            let n = tokio::time::timeout(Duration::from_secs(5), s.read(&mut buf)).await.expect("no entry").unwrap();
+            assert!(n > 0, "closed before {what}: {got}");
+            got.push_str(&String::from_utf8_lossy(&buf[..n]));
+        }
+        got
+    }
+    let (app, _rx) = test_app();
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    app.db.set_setting("audit.forward.target", &format!("tcp://127.0.0.1:{}", l.local_addr().unwrap().port())).unwrap();
+    let (tx, rx) = tokio::sync::mpsc::channel(af::QUEUE);
+    tokio::spawn(af::run(app.clone(), rx));
+    tx.send(rec(1, "arrived")).await.unwrap();
+    let (mut s, _) = l.accept().await.unwrap();
+    read_until(&mut s, "target=\"arrived\"").await;
+    drop(s);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    tx.send(rec(2, "lost-on-the-way")).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    app.addresses.moved.send_modify(|n| *n += 1);
+    let (mut s, _) = tokio::time::timeout(Duration::from_secs(5), l.accept()).await.expect("no new connection").unwrap();
+    let got = read_until(&mut s, "target=\"lost-on-the-way\"").await;
+    assert!(!got.contains("arrived"), "an entry that arrived is not sent twice: {got}");
+    tx.send(rec(3, "after")).await.unwrap();
+    read_until(&mut s, "target=\"after\"").await;
+}
+
+/// The same without an address change: the next entry finds the dead connection, and
+/// the entry before it is not lost.
+#[tokio::test]
+async fn an_entry_sent_on_a_closed_connection_is_sent_again_with_the_next_one() {
+    use tokio::io::AsyncReadExt;
+    let (app, _rx) = test_app();
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    app.db.set_setting("audit.forward.target", &format!("tcp://127.0.0.1:{}", l.local_addr().unwrap().port())).unwrap();
+    let (tx, rx) = tokio::sync::mpsc::channel(af::QUEUE);
+    tokio::spawn(af::run(app.clone(), rx));
+    tx.send(rec(1, "one")).await.unwrap();
+    let (mut s, _) = l.accept().await.unwrap();
+    let mut buf = [0u8; 4096];
+    assert!(s.read(&mut buf).await.unwrap() > 0);
+    drop(s);
+    for (i, t) in [(2, "two"), (3, "three")] {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        tx.send(rec(i, t)).await.unwrap();
+    }
+    let (mut s, _) = tokio::time::timeout(Duration::from_secs(5), l.accept()).await.expect("no new connection").unwrap();
+    let mut got = String::new();
+    while !got.contains("target=\"three\"") {
+        let n = tokio::time::timeout(Duration::from_secs(5), s.read(&mut buf)).await.expect("no entry").unwrap();
+        assert!(n > 0);
+        got.push_str(&String::from_utf8_lossy(&buf[..n]));
+    }
+    let (two, three) = (got.find("target=\"two\""), got.find("target=\"three\""));
+    assert!(two.is_some() && two < three, "in order, none lost: {got}");
+}
+
+/// A collector that takes the connection and closes it, for example because it wants a client
+/// certificate: the box waits longer after each try. It does not connect in a tight loop.
+#[tokio::test]
+async fn a_collector_that_closes_each_connection_is_not_asked_without_a_pause() {
+    let (app, _rx) = test_app();
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    app.db.set_setting("audit.forward.target", &format!("tcp://127.0.0.1:{}", l.local_addr().unwrap().port())).unwrap();
+    let (tx, rx) = tokio::sync::mpsc::channel(af::QUEUE);
+    tokio::spawn(af::run(app.clone(), rx));
+    // Entries come all the time, so each closed connection is noticed at once.
+    tokio::spawn(async move {
+        for i in 0..100_000 {
+            let _ = tx.try_send(rec(i, "one of many"));
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    });
+    let mut tries = 0;
+    let end = tokio::time::Instant::now() + Duration::from_millis(3500);
+    while let Ok(Ok((s, _))) = tokio::time::timeout_at(end, l.accept()).await {
+        // After the first entry, so that the connection counts as made. The unread data makes
+        // the close a reset.
+        let _ = tokio::time::timeout_at(end, s.readable()).await;
+        drop(s);
+        tries += 1;
+    }
+    assert!((2..=4).contains(&tries), "{tries} connections in 3.5 s: at least 1 s between two");
+}
+
+/// The collector is dead and an administrator sets another one: the entries that did not
+/// arrive go to the new collector, whatever its kind.
+#[tokio::test]
+async fn entries_that_did_not_arrive_go_to_the_new_collector() {
+    use tokio::io::AsyncReadExt;
+    for udp in [false, true] {
+        let (app, _rx) = test_app();
+        let old = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        app.db.set_setting("audit.forward.target", &format!("tcp://127.0.0.1:{}", old.local_addr().unwrap().port())).unwrap();
+        let (tx, rx) = tokio::sync::mpsc::channel(af::QUEUE);
+        tokio::spawn(af::run(app.clone(), rx));
+        tx.send(rec(1, "one")).await.unwrap();
+        let (mut s, _) = old.accept().await.unwrap();
+        let mut buf = [0u8; 4096];
+        assert!(s.read(&mut buf).await.unwrap() > 0);
+        drop(s);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        tx.send(rec(2, "two")).await.unwrap(); // into the dead connection
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let mut got = String::new();
+        if udp {
+            let new = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+            app.db.set_setting("audit.forward.target", &format!("udp://127.0.0.1:{}", new.local_addr().unwrap().port())).unwrap();
+            tx.send(rec(3, "three")).await.unwrap();
+            while !got.contains("target=\"three\"") {
+                let n = tokio::time::timeout(Duration::from_secs(5), new.recv(&mut buf)).await.expect("no entry").unwrap();
+                got.push_str(&String::from_utf8_lossy(&buf[..n]));
+            }
+        } else {
+            let new = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            app.db.set_setting("audit.forward.target", &format!("tcp://127.0.0.1:{}", new.local_addr().unwrap().port())).unwrap();
+            tx.send(rec(3, "three")).await.unwrap();
+            let (mut s, _) = tokio::time::timeout(Duration::from_secs(5), new.accept()).await.expect("no connection").unwrap();
+            while !got.contains("target=\"three\"") {
+                let n = tokio::time::timeout(Duration::from_secs(5), s.read(&mut buf)).await.expect("no entry").unwrap();
+                assert!(n > 0, "{got}");
+                got.push_str(&String::from_utf8_lossy(&buf[..n]));
+            }
+        }
+        let (two, three) = (got.find("target=\"two\""), got.find("target=\"three\""));
+        assert!(two.is_some() && two < three && !got.contains("target=\"one\""), "udp {udp}: {got}");
+    }
+}
+
+/// The collector is away and the pause between two tries has grown. An address change
+/// ends the pause.
+#[tokio::test]
+async fn an_address_change_ends_the_wait_for_the_collector() {
+    let (app, _rx) = test_app();
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = l.local_addr().unwrap().port();
+    drop(l);
+    app.db.set_setting("audit.forward.target", &format!("tcp://127.0.0.1:{port}")).unwrap();
+    let (tx, rx) = tokio::sync::mpsc::channel(af::QUEUE);
+    tokio::spawn(af::run(app.clone(), rx));
+    tx.send(rec(1, "waits")).await.unwrap();
+    // Tries at 0, 1, 3 and 7 s: the next one is at 15 s.
+    tokio::time::sleep(Duration::from_millis(7500)).await;
+    let l = tokio::net::TcpListener::bind(("127.0.0.1", port)).await.unwrap();
+    app.addresses.moved.send_modify(|n| *n += 1);
+    tokio::time::timeout(Duration::from_secs(3), l.accept()).await.expect("still waiting").unwrap();
+}
+
 // ------------------------------------------------------------------ clock (D40)
 
 /// RFC 7231 date for `t` (unix seconds).

@@ -52,9 +52,15 @@ These items work:
   multicast lock of Android. *Add* checks the certificate as for a typed
   address. Pull the list down to look again and to check the saved boxes
   again immediately.
+- **A box with a new address (D192):** sometimes a saved box does not
+  answer at its address. The app then looks for its certificate on the network. It also tries the
+  other private addresses that the box told it. It uses a new address only if
+  the pinned certificate answers there. Then it saves the address. The name,
+  the sign-in and the tunnel stay. A box saved by a hostname that no longer
+  exists is found in the same way (D193).
 - **Status on the list:** the engine checks each saved box every 20 s while
-  the list shows. It tries the address with the pinned certificate, then the
-  tunnel. Each check makes a new connection through the tunnel. A coloured dot
+  the list shows. It tries the address with the pinned certificate, then a new
+  address of the box, then the tunnel. Each check makes a new connection through the tunnel. A coloured dot
   and a word show the result.
 - **Sign in again:** if a box refuses the saved sign-in, open the menu of its
   card and select *Sign in again*. The certificate and the name stay.

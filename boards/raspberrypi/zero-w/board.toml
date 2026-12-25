@@ -50,6 +50,9 @@ port = "micro-USB marked USB (not PWR IN)"
 # How boot settings are applied: rpi-config-txt, armbian-env, extlinux, none.
 boot_config = "rpi-config-txt"
 overlays = ["tc358743", "tc358743-audio", "dwc2,dr_mode=peripheral"]
+# The model filter of config.txt for the dwc2 overlay: on another Raspberry Pi with this
+# card, that overlay can turn off the USB ports and Ethernet.
+usb_section = "pi0"
 gpu_mem = 128
 
 [gpio]
