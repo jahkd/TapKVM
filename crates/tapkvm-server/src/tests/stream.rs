@@ -108,6 +108,23 @@ async fn invalid_token_and_web_cookie_are_rejected() {
     assert!(matches!(next_ctl(&mut ws).await, Control::AuthError { .. }));
 }
 
+/// A client on a slow link that sent nothing in time was not refused: with `auth_error`, a
+/// player would take its device for a removed one.
+#[tokio::test]
+async fn no_sign_in_in_time_closes_without_a_refusal() {
+    let (app, _rx) = test_app();
+    let mut ws = connect(serve(app).await).await;
+    next_ctl(&mut ws).await;
+    let end = tokio::time::timeout(std::time::Duration::from_secs(15), async {
+        while let Some(Ok(m)) = futures_util::StreamExt::next(&mut ws).await {
+            if let tokio_tungstenite::tungstenite::Message::Text(t) = m {
+                panic!("said {t}");
+            }
+        }
+    });
+    end.await.expect("the connection is closed after 10 s");
+}
+
 #[tokio::test]
 async fn harmless_messages_before_auth_are_tolerated() {
     // Regression: a client sending stats before auth was rejected (devlog 2026-12-01).

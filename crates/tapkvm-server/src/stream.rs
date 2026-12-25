@@ -204,6 +204,13 @@ pub async fn handle_link(socket: WebSocket, app: Arc<App>, addr: SocketAddr, lin
     let session = loop {
         let msg = match tokio::time::timeout_at(deadline, rx.next()).await {
             Ok(Some(Ok(m))) => m,
+            // Nothing was refused: the link was slow. An `auth_error` would tell the client
+            // that its device was removed.
+            Err(_) => {
+                debug!("stream auth from {ip}: no auth message in time");
+                send_close(&mut tx).await;
+                return;
+            }
             other => {
                 debug!("stream auth from {ip}: no auth message ({:?})", other.map(|m| m.map(|r| r.is_ok())));
                 break None;
