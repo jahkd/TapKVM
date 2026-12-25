@@ -2,7 +2,7 @@
 
 **Read this first when you take over.** Keep it current. A person who changes the state, priorities or known issues updates this file in the same commit.
 
-*Last updated: 2026-12-24 (D1–D191, server release 1.3.1, client release 1.3.2: each program finds the releases of its own part (D179). The admin page (D180) and the Android app (D183) fit more screens, and the desktop client has a new look (D182). GitHub builds production only (D181). The admin page opens over the internet from the apps (D185), and Remote Desktop and VNC are gone (D186). 1.3.0 is the last joint release: after it, each part has its own version, changelog, tag and release (D190).)*
+*Last updated: 2026-12-25 (D1–D191, server release 1.3.2, client release 1.3.2: each program finds the releases of its own part (D179). The admin page (D180) and the Android app (D183) fit more screens, and the desktop client has a new look (D182). GitHub builds production only (D181). The admin page opens over the internet from the apps (D185), and Remote Desktop and VNC are gone (D186). 1.3.0 is the last joint release: after it, each part has its own version, changelog, tag and release (D190).)*
 
 ## Now (state in one screen)
 
@@ -93,7 +93,7 @@ Before the reinstall, the 1.0.0 development build passed 21 feature checks on th
    - The update that installs by itself, on the Pi 3B screen and on the phone. Only a published release can show it, and the clients 1.3.2 are the first full test.
    - The USB connection between the Pi Zero W and the DVR. It ended at a daily restart on 2026-12-22, before the update of that day. The controller of the Pi waits, and the DVR does not answer. Examine the cable and the port of the DVR first.
    - The video restarts with "not-negotiated" (D189). None occurred in the first 14 hours with 1.3.0. Look in the log again after some days.
-   - The first separate release (D179, D190): the client release 1.3.2 is published, with no new functions. Make sure that a phone, the Pi 3B screen and a desktop client find it. On 2026-12-24 the Pi 3B screen still had 1.3.0. The server release 1.3.1 is published too, and it is the first for the box. Make sure that the box finds it, and that the clients are not offered it.
+   - The separate releases (D179, D190) reach the devices. On 2026-12-24 the box found its own server update on the admin page and installed it. On 2026-12-25 the Pi 3B screen and a Windows client had the client release 1.3.2. The server release 1.3.2 has the correction for the tunnel (D191). Install it on a box with the tunnel on, and make sure that the apps connect from the internet.
 1. **Watch the Wi-Fi drops of the Pi.** The Pi often disappears from the LAN for long periods. On 2026-12-11 its log showed that it was *not* frozen (it renewed DHCP and synced NTP the whole time). Thus the cause is possibly the router/access point (ARP, client isolation, band steering) or power through the USB hub. Self-repair (D61) and the SD-card system log are now on. After the next drop, examine `journalctl -b -1`.
 2. **Hand checks on the Pi:** mouse capture, the new admin page on phone and PC.
 3. **The DVR as the source:** which HDMI modes it sends, relative vs absolute mouse and its scale, the pattern-lock drag.

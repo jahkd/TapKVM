@@ -9,6 +9,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ## [Unreleased]
 
+## [1.3.2] - 2026-12-25
+
 ### Security
 - **Silent connections no longer block remote access through the tunnel (D191).** Before, 32 connections that sent nothing used all places. A person needed only the hostname to do this. Nothing was readable, and access at home was not affected. Now the box closes a connection that sends no complete request in 30 seconds. One address can have 16 of the 32 places.
 
