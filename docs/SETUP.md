@@ -248,7 +248,7 @@ On a Zero 2 W, a person with the *remote control* permission (`kvm.control`, D49
 - Connect the micro-USB port of the Zero with the label **USB** to a USB-A port on the DVR. Use a **micro-USB to USB-A data cable** (a plain phone cable). "Charge-only" cables do not work.
 - Leave **PWR IN** empty. The port of the DVR supplies power to the Pi and gets the keyboard/mouse input.
 - Then set *Settings → Remote control → Remote control (keyboard/mouse) → Power for the board → From this USB cable only*. This asks the DVR for 500 mA.
-- A Zero with the C790 needs about 300–450 mA, and most DVR ports supply this. Make sure that the dashboard shows no **undervoltage** (or run `scripts/pi-smoke.sh`).
+- A Zero 2 W with the C790 can need more than the 500 mA of a USB 2.0 port. Make sure that the dashboard shows no **undervoltage** (or run `scripts/pi-smoke.sh`). If it does, use option B.
 - The Pi restarts each time the DVR restarts. TapKVM is designed for this (it saves and verifies the database, and it corrects the clock after boot).
 
 *B. Separate power:* supply power to the Zero through **PWR IN** as usual, and connect the **USB** port to the DVR as above. Both micro-USB ports share the 5 V line of the Pi, so the power supply of the Pi also supplies the DVR port. The Pi can stay on with its own power off, or the USB port of the DVR can shut down. If such problems occur, use a "USB power blocker" / "data only" adapter, or put tape over the 5 V pin.

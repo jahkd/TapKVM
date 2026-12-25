@@ -24,7 +24,7 @@ Rules for all features:
   audit, signature checks). A test that needs a signed-in admin on a device
   uses `sudo tapkvm-server admin login-code USER`. The
   command prints a link that works one time, for 10 minutes. Keep it out of notes and logs.
-- **A device** below means the Pi Zero W with the C790, unless another board is
+- **A device** below means a supported Raspberry Pi with the C790, unless another board is
   named. `USER@DEVICE` is its SSH login.
 - **A browser** means the admin page at three widths (phone 375, tablet 768,
   desktop 1280) and in both themes, unless the check says otherwise.
@@ -74,7 +74,7 @@ Then deploy a **development** build to the device:
 **Hands-on (device):**
 - [ ] `scripts/device/smoke.sh USER@DEVICE --frame FILE`: frames decode, the saved frame shows the picture of the source, no restarts.
 - [ ] Each HDMI input mode in *Settings → Video & audio → HDMI input mode*, including the computer and DVR modes (D133). The source switches, and the picture comes back within a few seconds in that size.
-- [ ] Pi Zero W at its 2.5 Mbit/s cap (D133): `top` shows much less than 75 % CPU while streaming. `vcgencmd measure_temp` stays lower than at 6 Mbit/s.
+- [ ] Zero 2 W at its 4 Mbit/s cap (D133): `top` shows much less than 75 % CPU while streaming. `vcgencmd measure_temp` stays lower than at 6 Mbit/s.
 - [ ] Unplug and replug HDMI, then switch to a different source. The picture comes back without a restart of TapKVM, and the device stays reachable.
 - [ ] A source with sound: the desktop app plays the audio, and the audio stays in sync for 10 minutes.
 - [ ] A copy-protected source: the dashboard says *probably HDCP*.
@@ -288,7 +288,7 @@ These are the tests that were possible without hardware, added before 1.0.12. Ea
 - a real TPM (binding, swap, clear, the udev rule)
 - a battery-backed clock
 - sound over the I2S of the C790
-- boards other than the Pi Zero W and Pi 3B
+- boards other than the Pi 3B
 - firewalld and the hardware watchdog on a real install
 - a real Home Assistant
 - a real kill -9 of the server under load (the flush crash states cover it at unit level).

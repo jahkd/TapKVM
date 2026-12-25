@@ -11,7 +11,7 @@ scripts/check.sh                          # the same, plus fmt, clippy, scripts,
 
 `check.sh` runs its stages and the test binaries side by side, at about 90 % of the machine. `scripts/lib/load.sh` measures the threads, free memory, disk and load on each run. It keeps the real memory peak of each job type for the next run. `--jobs N` sets the maximum number of jobs that run at the same time (`--jobs 1`: one after another, as `cargo test` does). `--max-load F` sets the share of the threads to use (default 0.9). `build-all.sh`, `test-distros.sh` and `release.sh` take the same two options.
 
-The unit tests go through `scripts/lib/run-tests.sh`. This script runs exactly the test binaries that `cargo test --workspace` runs (and the doc tests), each from the folder of its crate. It prints the results in a fixed order and names each binary that fails. `check.sh` also lints the test tools of the client without the window (`cargo clippy -p tapkvm-client --no-default-features --features test-tools`, D144). It does the same for `tapkvm-player` and runs its tests (`--features player`, D194).
+The unit tests go through `scripts/lib/run-tests.sh`. This script runs exactly the test binaries that `cargo test --workspace` runs (and the doc tests), each from the folder of its crate. It prints the results in a fixed order and names each binary that fails. `check.sh` also lints the test tools of the client without the window (`cargo clippy -p tapkvm-client --no-default-features --features test-tools`, D144).
 
 **Test seams for what a container cannot supply** (all in test builds only):
 - `fsprobe::hang(prefix)` makes each folder under a prefix wait like a share whose server went away. The folders wait until the guard is dropped.

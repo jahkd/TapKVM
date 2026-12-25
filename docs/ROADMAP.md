@@ -167,7 +167,7 @@ Run after Stage A. For each feature, in this order:
 5. Run 1–3 again.
 6. Tick.
 
-"Device" means the Pi Zero W unless another board is named.
+"Device" means the Pi Zero W of the versions to 1.3.2 (D194), unless another board is named.
 
 | # | Feature | Automated (written in Stage A) | Hands-on |
 |---|---|---|---|

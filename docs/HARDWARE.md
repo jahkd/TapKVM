@@ -254,9 +254,8 @@ or peripheral) controller. TapKVM binds to the controller that
   Power for the board* to *From this USB cable only*. Then the gadget says
   "bus-powered" and asks for *Current to request*. The default is 500 mA. The
   maximum is 500 mA at full/high speed, and 900 mA at super speed.
-  - A Zero W with the C790, encoding and Wi-Fi needs about 300–450 mA. This
-    is enough on most ports, but check the dashboard/`pi-smoke.sh` for
-    undervoltage.
+  - A Zero 2 W with the C790 can need more than a USB 2.0 port supplies. Check
+    the dashboard/`pi-smoke.sh` for undervoltage.
   - Boards that need more (Pi 4 and up, most Rockchip boards) cannot run
     from a USB 2.0 port.
 

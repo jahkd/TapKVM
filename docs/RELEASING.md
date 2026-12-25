@@ -71,7 +71,7 @@ The gate runs on the PC. But the GitHub code scanning (CodeQL) and Dependabot se
 - `scripts/build-all.sh`, then `scripts/package.sh all`
 - `scripts/test-distros.sh --pkgs dist/prod/packages --prev <folder with the last release of each part>`
 - `scripts/test-client-floor.sh` (client only)
-- `scripts/test-arm-packages.sh`: the ARM packages of the server, the client and the player
+- `scripts/test-arm-packages.sh`: the ARM packages of the server and the client
 - the end-to-end suite, `tests/e2e/split-updates.sh` and `tests/e2e/moved-box.sh` (docs/TESTING.md)
 - each fuzz target for 30 seconds (`fuzz/`)
 

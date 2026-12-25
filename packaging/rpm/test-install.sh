@@ -23,6 +23,13 @@ if [ -n "${TAPKVM_EXPECT_VERSION:-}" ]; then
   [ "${v##* }" = "$TAPKVM_EXPECT_VERSION" ] || fail "tapkvm-server --version is not $TAPKVM_EXPECT_VERSION ($v)"
 fi
 rpm -q tapkvm-server >/dev/null || fail "rpm -q"
+# D194: the ARMv6 guard refuses ARMv6, and nothing else.
+rpm -q --scripts tapkvm-server | awk '/^preinstall scriptlet/ {p=1; next} /scriptlet/ {p=0} p' > /tmp/pre
+grep -q "this CPU is ARMv6" /tmp/pre || fail "the server package has no ARMv6 guard (%pre)"
+mkdir -p /tmp/fake && printf '#!/bin/sh\necho armv6l\n' >/tmp/fake/uname && chmod +x /tmp/fake/uname
+if out=$(PATH=/tmp/fake:$PATH sh /tmp/pre 2>&1); then fail "the ARMv6 guard let an ARMv6 CPU through"; fi
+grep -q "this CPU is ARMv6" <<<"$out" || fail "the ARMv6 guard did not say why: $out"
+sh /tmp/pre || fail "the ARMv6 guard refused this CPU"
 # The shipped scripts (installer, uninstaller) run awk: the package brings it.
 command -v awk >/dev/null || fail "awk missing after the install (a dependency of tapkvm-server)"
 echo "-- units"

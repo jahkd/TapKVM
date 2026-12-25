@@ -1,7 +1,7 @@
 # Convenience shortcuts (Linux/macOS). Every target just calls a script in
 # scripts/ — the scripts are the real interface and are documented in docs/DEV.md.
 # Windows: use the scripts\*.ps1 equivalents or Git Bash.
-.PHONY: help setup doctor clean-stale check quick e2e test fmt run css cross pi-zero package sbom deny fuzz vendor clean
+.PHONY: help setup doctor clean-stale check quick e2e test fmt run css cross package sbom deny fuzz vendor clean
 
 help:            ## list targets
 	@grep -E '^[a-z-]+:.*##' Makefile | sed 's/:.*##/\t/'

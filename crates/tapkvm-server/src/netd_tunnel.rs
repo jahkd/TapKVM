@@ -9,8 +9,7 @@
 //! cloudflared itself stays for the next time, and is no longer updated.
 //!
 //! cloudflared comes from Cloudflare's GitHub releases, the file built for this
-//! CPU ([`asset_for`]: ARMv6 boards get `cloudflared-linux-arm`, built for ARMv5,
-//! because the `armhf` build needs ARMv7). A file is taken only when GitHub's
+//! CPU ([`asset_for`]). A file is taken only when GitHub's
 //! digest for it and the checksum in Cloudflare's release notes are the same and
 //! the download matches them, from Cloudflare's own release URL, over HTTPS. The
 //! new binary must print its version before it replaces the old one, and it

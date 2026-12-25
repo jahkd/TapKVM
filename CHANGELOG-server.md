@@ -19,7 +19,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - **No version for ARMv6 (D194).** The Raspberry Pi Zero, Zero W and Pi 1 are no longer supported. The last version for them is 1.3.2. The packages and the installer refuse these boards, and an installed older version stays. 32-bit systems on a Pi 2, 3, 4 or Zero 2 W stay supported.
 
 ### Changed
-- **32-bit Raspberry Pi: install the 1.4.0 `.deb` by hand (D194).** This is for a Pi 2, 3, 4 or Zero 2 W with a 32-bit system. There, an older version from the `.deb` does not find 1.4.0 by itself. One time, install `tapkvm-server_1.4.0_armhf.deb` with apt. After that, updates work as before. 64-bit systems are not affected.
+- **Install the 32-bit `.deb` of 1.4.0 by hand (D194).** This is for a Pi 2, 3, 4 or Zero 2 W with a 32-bit system. There, an older version from the `.deb` does not find 1.4.0 by itself. One time, install `tapkvm-server_1.4.0_armhf.deb` with apt. After that, updates work as before. 64-bit systems are not affected.
 - The installer writes the USB setting of the Raspberry Pi Zero and 4 for that model only. On another model, the same line can turn off the Ethernet port. A card gets this when the installer runs again in the old board, before the card moves. In another board, the installer reports the old line (D193).
 
 ### Fixed

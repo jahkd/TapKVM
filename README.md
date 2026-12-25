@@ -11,7 +11,7 @@ Server **1.3.2**, clients **1.3.2**. MIT licensed. No cloud service or account n
 ## Features
 
 - **Stable video first:** one hardware H.264 encode shared by all viewers. The stream has up to 1080p30 or 720p60. Pictures higher than 720 lines have at most 30 frames a second.
-  - Quality adapts when viewers join or leave, within each board's recommended bitrate (the Pi Zero W stays cool).
+  - Quality adapts when viewers join or leave, within each board's recommended bitrate.
   - HDMI-in modes for TVs, computers and DVRs (16:9, 16:10, 5:4, 4:3). Pictures fill the screen by default.
   - Clients keep the last frame with a message on input or network trouble, never a black flash.
   - Capture repairs itself: pipeline restart, then HDMI rescan, then driver reload.
