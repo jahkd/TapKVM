@@ -44,7 +44,7 @@ for _ in $(seq 20); do
   docker exec --env-file "$W/env" "$APP" /t/tapkvm-test-client add "$SUBNET.20" --trust --user "$TU" >"$W/add" 2>&1 && break; sleep 0.5
 done
 rm "$W/env"
-app() { docker exec -e "TAPKVM_TEST_MODE=$1" -e "TAPKVM_TEST_NEW=$SUBNET.55:443" "$APP" /t/app-test --ignored --exact --nocapture net::server_tests::a_moved_box_on_a_real_network; }
+app() { docker exec -e "TAPKVM_TEST_MODE=$1" -e "TAPKVM_TEST_NEW=$SUBNET.55:443" "$APP" /t/app-test --ignored --exact --nocapture moved_tests::a_moved_box_on_a_real_network; }
 app watch > "$W/watch" 2>&1 & P=$!
 for _ in $(seq 60); do grep -q PLAYING "$W/watch" && break; sleep 0.5; done
 grep -q PLAYING "$W/watch" || { bad "the app plays at the first address"; tail -5 "$W/add" "$W/watch"; docker logs "$BOX" 2>&1 | tail -15; exit 1; }

@@ -39,6 +39,8 @@ mod kiosk;
 mod kvm_input;
 /// Key combinations with no window system (shared with the Android engine).
 mod kvm_keys;
+#[cfg(test)]
+mod moved_tests;
 mod net;
 mod ogg;
 // Pairing links, with the tunnel of the box (D176).

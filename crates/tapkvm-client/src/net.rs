@@ -595,7 +595,7 @@ mod plain_link_tests {
 /// Against a stand-in box (`tests/fake_server.rs`): sign-in calls and whole
 /// stream sessions, over real TLS with a pinned certificate.
 #[cfg(test)]
-mod server_tests {
+pub(crate) mod server_tests {
     use super::*;
     use crate::fake_server::{self as fake, Cert, Reply, Server};
     use std::sync::{Arc, Mutex};
@@ -618,14 +618,14 @@ mod server_tests {
         Control::Status { input: InputState::Locked, audio: AudioState::Active, viewers: 1, level: 0, auto_quality: true, hint: None }
     }
 
-    struct Run {
-        ev: mpsc::UnboundedReceiver<StreamEvent>,
+    pub(crate) struct Run {
+        pub(crate) ev: mpsc::UnboundedReceiver<StreamEvent>,
         out: mpsc::UnboundedSender<Control>,
         stop: watch::Sender<bool>,
         task: tokio::task::JoinHandle<()>,
     }
 
-    fn run(e: ServerEntry) -> Run {
+    pub(crate) fn run(e: ServerEntry) -> Run {
         let (tx, ev) = mpsc::unbounded_channel();
         let (out, out_rx) = mpsc::unbounded_channel();
         let (stop, stop_rx) = watch::channel(false);
@@ -635,7 +635,7 @@ mod server_tests {
 
     impl Run {
         /// The next event that `want` accepts (others are skipped).
-        async fn until(&mut self, what: &str, want: impl Fn(&StreamEvent) -> bool) -> StreamEvent {
+        pub(crate) async fn until(&mut self, what: &str, want: impl Fn(&StreamEvent) -> bool) -> StreamEvent {
             let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
             loop {
                 let ev = tokio::time::timeout_at(deadline, self.ev.recv())
@@ -1162,40 +1162,6 @@ mod server_tests {
             }
         });
         (at, open)
-    }
-
-    /// On a real network with a real box: `tests/e2e/moved-box.sh` runs it and moves the box.
-    /// `TAPKVM_TEST_MODE`: `watch` = a running stream goes on at the new address (it prints a
-    /// line when it plays), `fresh` = the app starts later and knows only the old address.
-    #[tokio::test(flavor = "multi_thread")]
-    #[ignore = "needs the containers of tests/e2e/moved-box.sh"]
-    async fn a_moved_box_on_a_real_network() {
-        let env = |k: &str| std::env::var(k).unwrap_or_else(|_| panic!("{k} is not set"));
-        tapkvm_reach::route::set_finder(Arc::new(|fp, full| crate::discover::find(fp, full).unwrap_or_default()));
-        let saved = crate::config::ClientConfig::load().unwrap().find(None).unwrap().clone();
-        let e = ServerEntry { also: vec![], ..saved };
-        let (old, fp, new) = (e.host_port(), e.fingerprint.clone(), env("TAPKVM_TEST_NEW"));
-        let mut r = run(e);
-        let playing = |e: &StreamEvent| matches!(e, StreamEvent::Connected { tunnel: false, .. });
-        if env("TAPKVM_TEST_MODE") == "watch" {
-            r.until("the box at its first address", playing).await;
-            assert_eq!(tapkvm_reach::route::moved(&old, &fp), None);
-            eprintln!("PLAYING");
-            for _ in 0..8 {
-                if let Ok(ev) = tokio::time::timeout(Duration::from_secs(10), r.ev.recv()).await
-                    && matches!(ev, Some(StreamEvent::Disconnected { .. }))
-                {
-                    break;
-                }
-            }
-        }
-        let start = std::time::Instant::now();
-        while tapkvm_reach::route::moved(&old, &fp).as_deref() != Some(&new) {
-            assert!(start.elapsed() < Duration::from_secs(90), "not found: {:?}", tapkvm_reach::route::moved(&old, &fp));
-            let _ = tokio::time::timeout(Duration::from_millis(200), r.ev.recv()).await;
-        }
-        r.until("the picture from the new address", |e| matches!(e, StreamEvent::Control(Control::Status { .. }))).await;
-        eprintln!("FOUND after {:.1} s", start.elapsed().as_secs_f32());
     }
 
     /// The box says where else it is, and then loses the address in use, on a network without
