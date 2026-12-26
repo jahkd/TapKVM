@@ -19,6 +19,9 @@ targets = [
     # The Android app (D157): one APK for these two.
     "aarch64-linux-android",
     "x86_64-linux-android",
+    # The keyboard-bridge firmware (D202), which has its own lock file: Pico and Pico 2.
+    "thumbv6m-none-eabi",
+    "thumbv8m.main-none-eabihf",
 ]
 all-features = true
 

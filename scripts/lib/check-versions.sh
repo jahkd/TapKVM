@@ -4,12 +4,13 @@
 #   scripts/lib/check-versions.sh --release DIR   # also a built release folder: binaries'
 #                                                 # --version, .deb/.rpm metadata, update packages,
 #                                                 # LICENSE + THIRD_PARTY_NOTICES in every package,
+#                                                 # the firmware files are good for their chips,
 #                                                 # and no file of the other part (a joint
 #                                                 # release has both parts, D199)
 # The versions are those of scripts/lib/version.sh. The shared crates have the workspace's.
 set -euo pipefail
 case "${1:-}" in
-  -h|--help) sed -n '2,9p' "$0"; exit 0 ;;
+  -h|--help) sed -n '2,10p' "$0"; exit 0 ;;
   ""|--release) ;;
   *) echo "unknown option $1 (see --help)" >&2; exit 2 ;;
 esac
@@ -73,7 +74,7 @@ if [ "${1:-}" = "--release" ]; then
   # Only the files of its part.
   for f in "$D"/*; do
     case "$P:$(basename "$f")" in
-      server:tapkvm-client*|server:TapKVM-*|server:tapkvm-android*|server:*SHA256SUMS-desktop*|client:tapkvm-server*|client:*.tapkvmpkg)
+      server:tapkvm-client*|server:TapKVM-*|server:tapkvm-android*|server:*SHA256SUMS-desktop*|client:tapkvm-server*|client:tapkvm-hid-bridge*|client:*.tapkvmpkg)
         bad "$(basename "$f") is not a $P file" ;;
       *) ok ;;
     esac
@@ -120,7 +121,7 @@ if [ "${1:-}" = "--release" ]; then
   for f in "$D"/*.rpm; do
     [ -e "$f" ] || continue
     if command -v rpm >/dev/null; then
-      got=$(rpm -qp --qf '%{VERSION}-%{RELEASE}' "$f" 2>/dev/null)
+      got=$(rpm -qp --qf '%{VERSION}-%{RELEASE}' "$f" 2>/dev/null) || got="not readable"
       # The release can end with the distribution (1.fc44).
       case "$got" in "$RV-$RR"|"$RV-$RR".*) ok ;; *) bad "$f: Version $got" ;; esac
     else
@@ -134,6 +135,21 @@ if [ "${1:-}" = "--release" ]; then
     got=$(cargo xtask pkg-info "$f" | sed -n 's/^version=//p')
     if [ "$got" = "$V" ]; then ok; else bad "$f: signed manifest says $got"; fi
   done
+  # The keyboard-bridge firmware (D202): both files. Releases up to 1.4.0 can have none.
+  first=$(printf '%s\n' "$V" 1.4.0 | sort -V | head -1)
+  if [ -n "$(find "$D" -maxdepth 1 -name '*.uf2' -print -quit)" ] || { [ "$P" != client ] && [ "$first" = 1.4.0 ] && [ "$V" != 1.4.0 ]; }; then
+    for b in pico pico2; do
+      f="$D/tapkvm-hid-bridge-$V-$b.uf2"
+      if [ ! -e "$f" ]; then bad "no tapkvm-hid-bridge-$V-$b.uf2"
+      elif got=$(cargo xtask uf2 check "$f" 2>&1); then ok
+      else bad "$(tail -1 <<<"$got")"; fi
+    done
+    # The BSD parts of a UF2 file may be given to others only with their licence text.
+    f="$D/tapkvm-hid-bridge-$V-licenses.txt"
+    if [ ! -e "$f" ]; then bad "no tapkvm-hid-bridge-$V-licenses.txt"
+    elif grep -q "Redistributions in binary form" "$f"; then ok
+    else bad "$f does not have the licence texts of the firmware"; fi
+  fi
   for f in "$D"/*; do
     case "$(basename "$f")" in
       *.sig|SHA256SUMS*|RELEASE*|PLATFORMS.md) ;;

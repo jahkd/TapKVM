@@ -224,13 +224,11 @@ for GT in ${GUI_TARGETS[@]+"${GUI_TARGETS[@]}"}; do
 done
 [ ${#REUSED[@]} -eq 0 ] || echo "==> already built from $COMMIT, used again: ${REUSED[*]}"
 # This build's own output is cleared first: a whole build clears dist/<variant>/bin/
-# but the folders it uses again; otherwise the folders of the targets it builds.
+# but the folders it uses again, and the firmware (scripts/build-firmware.sh makes that
+# again); otherwise the folders of the targets it builds.
 if [ ${#TARGETS_ASKED[@]} -eq 0 ]; then
-  for d in "$DIST/bin"/*; do
-    [ -e "$d" ] || continue
-    keep=0; for T in ${REUSED[@]+"${REUSED[@]}"}; do [ "$d" = "$(dist_bin "$VARIANT" "$T")" ] && keep=1; done
-    [ "$keep" = 1 ] || rm -rf "$d"
-  done
+  KEEP_BIN=(); for T in ${REUSED[@]+"${REUSED[@]}"}; do KEEP_BIN+=("$(dist_bin "$VARIANT" "$T")"); done
+  dist_clear_build "$VARIANT" ${KEEP_BIN[@]+"${KEEP_BIN[@]}"}
 fi
 for T in ${BUILD[@]+"${BUILD[@]}"}; do rm -rf "$(dist_bin "$VARIANT" "$T")"; done
 

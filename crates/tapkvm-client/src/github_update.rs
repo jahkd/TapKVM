@@ -433,6 +433,8 @@ mod tests {
             "tapkvm-client-1.0.15-1.armv7hl.rpm",
             "tapkvm-client_1.0.15_riscv64.deb",
             "tapkvm-client-1.0.15-windows-x64.zip",
+            // A joint release has the keyboard-bridge firmware too (D202).
+            "tapkvm-hid-bridge-1.0.15-pico2.uf2",
         ];
         let r = release("v1.0.15", &names);
         let p = pick(&r, "o/tapkvm", "1.0.14", "linux-aarch64", "aarch64", None).unwrap();

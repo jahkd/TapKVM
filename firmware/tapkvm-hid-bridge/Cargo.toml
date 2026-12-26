@@ -1,6 +1,6 @@
-# TapKVM HID bridge firmware for the Raspberry Pi Pico (RP2040). DECISIONS.md D72.
-# Not part of the workspace (another target, its own lockfile): build it here,
-# see README.md.
+# TapKVM HID bridge firmware for the Raspberry Pi Pico (RP2040) and Pico 2 (RP2350).
+# DECISIONS.md D72, D202. Not part of the workspace (other targets, its own lockfile):
+# scripts/build-firmware.sh builds it, see firmware/README.md.
 [package]
 name = "tapkvm-hid-bridge"
 description = "Firmware: a Raspberry Pi Pico that is a USB keyboard and mouse for the HDMI source, driven by TapKVM over a serial line"
@@ -9,18 +9,41 @@ edition = "2024"
 license = "MIT"
 publish = false
 
+# Its own workspace, also in a checkout inside another one (a git worktree).
+[workspace]
+
+# The shared part, with tests that run on a PC. src/main.rs is the chip setup.
+[lib]
+name = "tapkvm_hid_bridge"
+
+[[bin]]
+name = "tapkvm-hid-bridge"
+path = "src/main.rs"
+test = false
+
 [dependencies]
 tapkvm-hid-proto = { path = "../../crates/tapkvm-hid-proto" }
-rp2040-hal = { version = "0.12.0", features = ["rt", "critical-section-impl"] }
-rp2040-boot2 = "0.3.0"
-cortex-m-rt = "0.7.7"
-panic-halt = "1.0.0"
-embedded-hal = "1.0.0"
 usb-device = "0.3.3"
 usbd-hid = "0.10.2"
 
+[target.'cfg(target_os = "none")'.dependencies]
+cortex-m-rt = "0.7.7"
+panic-halt = "1.0.0"
+embedded-hal = "1.0.0"
+
+# Raspberry Pi Pico. rp2040-e5: the software fix for erratum RP2040-E5 (chips B0 and B1
+# do not connect behind a busy USB hub). It uses GPIO15 for about 1 ms after a USB reset.
+[target.thumbv6m-none-eabi.dependencies]
+rp2040-hal = { version = "0.12.0", features = ["rt", "critical-section-impl", "rp2040-e5"] }
+rp2040-boot2 = "0.3.0"
+
+# Raspberry Pi Pico 2, Arm cores.
+[target."thumbv8m.main-none-eabihf".dependencies]
+rp235x-hal = { version = "0.4.0", features = ["rt", "critical-section-impl"] }
+
 [features]
-# Which board. Default: Raspberry Pi Pico (and the many Pico-shaped RP2040 boards).
+# Which board. Default: Raspberry Pi Pico (and the many Pico-shaped RP2040 boards), or a
+# Pico 2 with its target.
 default = []
 # Arduino Nano RP2040 Connect: another flash chip and LED pin (GPIO6).
 nano-rp2040-connect = []

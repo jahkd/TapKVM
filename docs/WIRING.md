@@ -1,6 +1,8 @@
 # Connection guide: Raspberry Pi 3 or 4, C790 and Arduino Micro
 
 This guide shows each wire between a Raspberry Pi, the C790 capture board and an Arduino Micro.
+A Raspberry Pi Pico or Pico 2 can replace the Micro. [Its wires](#raspberry-pi-pico-or-pico-2-instead-of-the-micro) need no resistors.
+
 - The C790 gives the picture and the sound of the HDMI source to the Raspberry Pi.
 - The Arduino Micro is the keyboard and the mouse of the HDMI source.
 
@@ -75,7 +77,32 @@ Wires E and F are necessary in both options. The other drawings in this guide sh
 
 These values are calculated, thus always measure first. Two equal resistors between 1 kΩ and 10 kΩ are also good. They give 2.5 V. A level shifter for 5 V and 3.3 V does the same work.
 
-An adapter with 3.3 V signals, for example a Raspberry Pi Pico, needs no resistors. Connect its TX directly to pin 10.
+An adapter with 3.3 V signals needs no resistors. The next section shows the Raspberry Pi Pico.
+
+## Raspberry Pi Pico or Pico 2 instead of the Micro
+
+A Pico or a Pico 2 uses 3.3 V, the same as the Raspberry Pi. Thus the answer wire needs no parts.
+
+![Pi pin 10 goes to Pico pin 1, Pi pin 8 goes to Pico pin 2, and Pi pin 6 goes to Pico pin 3](images/wiring/pico-serial.svg)
+
+| Wire | Raspberry Pi | Pico or Pico 2 | Signal |
+|---|---|---|---|
+| **E** | pin 6 (GND) | pin 3 (GND) | ground |
+| **F** | pin 8 (GPIO14, TXD) | pin 2 (GP1) | keys and mouse |
+| **G** | pin 10 (GPIO15, RXD) | pin 1 (GP0) | answer of the Pico |
+
+The drawing shows the front of the Pico, with the USB socket at the top. Pin 1 is at the top left. Pin 40, at the top right, has 5 V.
+
+**Never connect the 5 V pins of the two boards.** The USB cable supplies power to the Pico.
+
+1. Download the UF2 file for your board from the [releases](https://github.com/jahkd/TapKVM/releases). The name of the server release starts with `server-v`. The file for a Pico ends with `-pico.uf2`, and the file for a Pico 2 ends with `-pico2.uf2`.
+2. Hold the **BOOTSEL** button and connect the Pico to a computer. A USB drive shows.
+3. Copy the UF2 file to that drive. The Pico starts again by itself.
+4. Disconnect the USB cable of the Pico from the computer.
+5. Do the steps in [Connect and set up](#connect-and-set-up) from step 2. Connect wire G together with wires E and F, and include it in the check with the multimeter.
+6. Connect the USB cable of the Pico to the HDMI source.
+
+**Test the adapter** then finds the Pico. For more about the firmware, see [firmware/README.md](../firmware/README.md).
 
 ## C790 sound connector
 

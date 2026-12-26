@@ -311,9 +311,15 @@ fn read(p: &Path) -> Result<String, String> {
 }
 
 pub fn cargo_metadata(dir: &Path) -> Result<Value, String> {
+    cargo_metadata_for(dir, None)
+}
+
+/// The same, with only the dependencies for one target.
+pub fn cargo_metadata_for(dir: &Path, target: Option<&str>) -> Result<Value, String> {
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
     let out = std::process::Command::new(cargo)
         .args(["metadata", "--format-version", "1", "--locked"])
+        .args(target.iter().flat_map(|t| ["--filter-platform", t]))
         .current_dir(dir)
         .output()
         .map_err(|e| format!("cargo metadata: {e}"))?;

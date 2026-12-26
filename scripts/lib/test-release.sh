@@ -14,6 +14,8 @@
 #     names each set's disk image as the release lists it, makes nothing else
 #     (no command-line tarball: the client is a window program, D144), and
 #     stops when a set has no image
+#  n) a server release has the keyboard-bridge firmware for both boards (D202), of its own
+#     version and checked, and RELEASE.json names them
 #  g) bump, h) verify, i) publish, l) joint and m) tag: see there
 #  f) scripts/lib/macos-dmg.sh: a macOS whose 'diskutil image create from'
 #     takes no --volumeName (macos-15-arm64, CI run 49968669595: exit 64 after
@@ -91,6 +93,47 @@ for p in windows-x64 windows-arm64 linux-x86_64 linux-aarch64 linux-armv7; do
 done
 out=$(PATH="$PWD/bin:$PATH" TAPKVM_RELEASE_KEY="$T/key" bash scripts/release.sh build client --skip-build 2>&1) && fail "d) old clients were packaged"
 grep -q "built for version '5.4.2', not 5.4.3" <<<"$out" || fail "d) the old client is not named: $out"
+rm -rf dist
+ok
+
+# n) The firmware (D202). The stand-in for cargo refuses a UF2 file that says "bad".
+cat > bin/cargo <<'STUB'
+#!/bin/sh
+[ "$2 $3" = "uf2 check" ] || exit 0
+shift 3
+for f in "$@"; do ! grep -q bad "$f" || { echo "$f: wrong family for this chip" >&2; exit 1; }; done
+STUB
+printf '#!/bin/sh\nexit 0\n' > scripts/package.sh
+printf '#!/bin/sh\nexit 0\n' > scripts/lib/check-versions.sh
+chmod +x scripts/package.sh scripts/lib/check-versions.sh
+mkdir -p docs; echo guide > docs/PLATFORMS.md
+printf '## [9.8.7]\n- x\n' > CHANGELOG-server.md
+g add -A && g commit -qm n && g tag -f server-v9.8.7 >/dev/null
+b=dist/prod/bin/linux-x86_64; mkdir -p "$b"; printf 'prod\nfeatures=\nversion=9.8.7\n' > "$b/VARIANT"
+printf '#!/bin/sh\necho "tapkvm-server 9.8.7"\n' > "$b/tapkvm-server"; chmod +x "$b/tapkvm-server"
+srv() { rm -rf dist/release/server-9.8.7; PATH="$PWD/bin:$PATH" TAPKVM_RELEASE_KEY="$T/key" bash scripts/release.sh build server --skip-build x86_64-unknown-linux-musl 2>&1; }
+w=dist/prod/firmware; mkdir -p "$w"
+out=$(srv) && fail "n) a server release without the firmware was made"
+grep -q "tapkvm-hid-bridge-9.8.7-pico.uf2 is missing" <<<"$out" || fail "n) the missing firmware is not named: $out"
+echo one > "$w/tapkvm-hid-bridge-9.8.7-pico.uf2"; echo two > "$w/tapkvm-hid-bridge-9.8.6-pico2.uf2"
+out=$(srv) && fail "n) the firmware of another version was taken"
+grep -q "tapkvm-hid-bridge-9.8.7-pico2.uf2 is missing" <<<"$out" || fail "n) the old firmware: $out"
+echo bad > "$w/tapkvm-hid-bridge-9.8.7-pico2.uf2"
+echo licences > "$w/tapkvm-hid-bridge-9.8.7-licenses.txt"
+out=$(srv) && fail "n) a firmware file that fails its check was released"
+grep -q "wrong family" <<<"$out" || fail "n) the bad firmware is not named: $out"
+echo two > "$w/tapkvm-hid-bridge-9.8.7-pico2.uf2"; rm "$w/tapkvm-hid-bridge-9.8.7-licenses.txt"
+out=$(srv) && fail "n) a server release without the licences of the firmware was made"
+grep -q "tapkvm-hid-bridge-9.8.7-licenses.txt is missing" <<<"$out" || fail "n) the missing licences are not named: $out"
+echo licences > "$w/tapkvm-hid-bridge-9.8.7-licenses.txt"
+# The stand-in makes no signature, so `verify` at the end of the build has nothing to refuse.
+out=$(srv) || fail "n) a server release with both files failed: $out"
+r=dist/release/server-9.8.7
+for x in pico.uf2 pico2.uf2 licenses.txt; do cmp -s "$w/tapkvm-hid-bridge-9.8.7-$x" "$r/tapkvm-hid-bridge-9.8.7-$x" || fail "n) the file $x is not in the release"; done
+[ "$(find "$r" -name '*.uf2' | wc -l)" = 2 ] || fail "n) more firmware than the two files: $(find "$r" -name '*.uf2')"
+[ "$(grep -c '\.uf2$' "$r/SHA256SUMS")" = 2 ] || fail "n) SHA256SUMS does not have the firmware: $(cat "$r/SHA256SUMS")"
+[ "$(jq -r '.artifacts[] | select(.file | endswith(".uf2")) | .kind + ":" + .target' "$r/RELEASE.json" | sort | tr '\n' ' ')" = "firmware:pico firmware:pico2 " ] \
+  || fail "n) RELEASE.json: $(cat "$r/RELEASE.json")"
 rm -rf dist
 ok
 
@@ -218,6 +261,31 @@ ok
 cd "$REPO"
 SV=$(scripts/lib/version.sh server); CV=$(scripts/lib/version.sh client)
 H=$(uname -m); case "$H" in x86_64) DA=amd64 ;; aarch64) DA=arm64 ;; *) DA=$H ;; esac
+# good_uf2 BOARD FILE: a small file that is good for the chip, made without `cargo xtask uf2`.
+good_uf2() {
+  python3 -I - "$1" "$2" <<'PY'
+import struct, sys
+pico = sys.argv[1] == "pico"
+img = bytearray(768)
+at = 256 if pico else 0
+img[at:at + 8] = struct.pack("<2I", 0x20040000, 0x10000201)
+if pico:
+    crc = 0xffffffff
+    for b in img[:252]:
+        crc ^= b << 24
+        for _ in range(8):
+            crc = (crc << 1 ^ (0x04c11db7 if crc >> 31 else 0)) & 0xffffffff
+    img[252:256] = struct.pack("<I", crc)
+else:
+    img[272:292] = struct.pack("<5I", 0xffffded3, 0x10210142, 0x1ff, 0, 0xab123579)
+def block(flags, addr, n, count, family, data):
+    return struct.pack("<8I476sI", 0x0a324655, 0x9e5d5157, flags, addr, 256, n, count, family, data, 0x0ab16f30)
+out = b"" if pico else block(0xa000, 0x103fff00, 0, 2, 0xe48bff57, b"\xef" * 256 + struct.pack("<I", 0x9957e304))
+for n in range(3):
+    out += block(0x2000, 0x10000000 + n * 256, n, 3, 0xe48bff56 if pico else 0xe48bff59, bytes(img[n * 256:n * 256 + 256]))
+open(sys.argv[2], "wb").write(out)
+PY
+}
 mkserver() {   # mkserver DIR VERSION-OF-THE-PROGRAM
   local d=$1 w="$T/h-work"
   rm -rf "$d" "$w"; mkdir -p "$d" "$w/deb/DEBIAN" "$w/deb/usr/bin" "$w/deb/usr/share/doc/tapkvm-server"
@@ -225,7 +293,9 @@ mkserver() {   # mkserver DIR VERSION-OF-THE-PROGRAM
   for x in LICENSE THIRD_PARTY_NOTICES.md; do echo x > "$w/deb/usr/share/doc/tapkvm-server/$x"; done
   printf 'Package: tapkvm-server\nVersion: %s\nArchitecture: %s\nMaintainer: t <t@example.invalid>\nDescription: t\n' "$SV" "$DA" > "$w/deb/DEBIAN/control"
   dpkg-deb --root-owner-group -b "$w/deb" "$d/tapkvm-server_${SV}_$DA.deb" >/dev/null
-  printf '{"part":"server","version":"%s"}\n' "$SV" > "$d/RELEASE.json"
+  for x in pico pico2; do good_uf2 "$x" "$d/tapkvm-hid-bridge-$SV-$x.uf2"; done
+  echo "Redistributions in binary form" > "$d/tapkvm-hid-bridge-$SV-licenses.txt"
+  printf '{"release_format":1,"part":"server","version":"%s"}\n' "$SV" > "$d/RELEASE.json"
 }
 mkclient() {   # mkclient DIR VERSION-OF-THE-PROGRAM
   local d=$1 w="$T/h-work" n="tapkvm-client-$CV-linux-$H"
@@ -239,6 +309,10 @@ check() { scripts/lib/check-versions.sh --release "$1" 2>&1; }
 mkclient "$T/h-client" "$CV"; out=$(check "$T/h-client") || fail "h) a client release whose program says $CV failed: $out"
 mkclient "$T/h-bad" 0.0.1; out=$(check "$T/h-bad") && fail "h) a client that says 0.0.1 passed: $out"
 grep -q "tapkvm-client-$CV-linux-$H.tar.gz.*says 0.0.1" <<<"$out" || fail "h) the release's own client is not what was checked: $out"
+# The firmware is a server file (D202).
+: > "$T/h-client/tapkvm-hid-bridge-$CV-pico.uf2"; out=$(check "$T/h-client") && fail "h) firmware in a client release passed"
+grep -q "tapkvm-hid-bridge-$CV-pico.uf2 is not a client file" <<<"$out" || fail "h) the firmware is not named: $out"
+rm "$T/h-client/tapkvm-hid-bridge-$CV-pico.uf2"
 # A release holds its own part only.
 : > "$T/h-client/tapkvm-server_${CV}_arm64.deb"; out=$(check "$T/h-client") && fail "h) a server file in a client release passed"
 grep -q "tapkvm-server_${CV}_arm64.deb is not a client file" <<<"$out" || fail "h) the server file is not named: $out"
@@ -249,17 +323,52 @@ if command -v dpkg-deb >/dev/null; then
     grep -q "$f is not a server file" <<<"$out" || fail "h) $f is not named: $out"; rm "$T/h-server/$f"
   done
 fi
+# The firmware of a release: a file for each board, each one good for its chip.
+if command -v dpkg-deb >/dev/null; then
+  b="tapkvm-hid-bridge-$SV"
+  mkserver "$T/h-fw" "$SV"; echo x > "$T/h-fw/$b-pico.uf2"
+  out=$(check "$T/h-fw") && fail "h) a firmware file that is no UF2 file passed"
+  grep -q "$b-pico.uf2: the size" <<<"$out" || fail "h) the bad firmware is not named: $out"
+  good_uf2 pico2 "$T/h-fw/$b-pico.uf2"; good_uf2 pico "$T/h-fw/$b-pico2.uf2"
+  out=$(check "$T/h-fw") && fail "h) two swapped firmware files passed"
+  [ "$(grep -c 'wrong family' <<<"$out")" = 2 ] || fail "h) the swapped files are not named: $out"
+  # `release.sh verify` of a signed folder. The stand-in for cargo accepts each signature, and
+  # gives `uf2` to the real one.
+  c="$T/h-cache/rust/cargo/bin"; mkdir -p "$c"
+  # shellcheck source=scripts/rust-env.sh
+  [ -n "${CARGO_HOME:-}" ] || source scripts/rust-env.sh >/dev/null
+  # shellcheck disable=SC2016  # the $2 and $@ of the stand-in
+  printf '#!/bin/sh\n[ "$2" = uf2 ] || exit 0\nexport CARGO_HOME="%s" RUSTUP_HOME="%s"\nexec "%s" "$@"\n' \
+    "$CARGO_HOME" "${RUSTUP_HOME:-$HOME/.rustup}" "$(command -v cargo)" > "$c/cargo"
+  printf '#!/bin/sh\nexit 0\n' > "$c/rustup"; chmod +x "$c/cargo" "$c/rustup"
+  verify() { (cd "$1" && find . -type f ! -name 'SHA256SUMS*' -printf '%f\n' | sort | xargs sha256sum -- > SHA256SUMS; : > SHA256SUMS.sig)
+    TAPKVM_CACHE="$T/h-cache" bash scripts/release.sh verify "$1" 2>&1; }
+  mkserver "$T/h-fw" "$SV"; out=$(verify "$T/h-fw") || fail "h) verify refused a server release with both firmware files: $out"
+  for x in pico pico2; do
+    mkserver "$T/h-fw" "$SV"; rm "$T/h-fw/$b-$x.uf2"
+    out=$(verify "$T/h-fw") && fail "h) verify accepted a server release without the file for the $x"
+    grep -q "no $b-$x.uf2" <<<"$out" || fail "h) the missing file for the $x is not named: $out"
+  done
+  mkserver "$T/h-fw" "$SV"; rm "$T/h-fw/$b-licenses.txt"
+  out=$(verify "$T/h-fw") && fail "h) verify accepted the firmware without its licences"
+  grep -q "no $b-licenses.txt" <<<"$out" || fail "h) the missing licences are not named: $out"
+  mkserver "$T/h-fw" "$SV"; : > "$T/h-fw/$b-licenses.txt"
+  out=$(verify "$T/h-fw") && fail "h) verify accepted an empty licence file"
+  grep -q "$b-licenses.txt does not have" <<<"$out" || fail "h) the empty licence file is not named: $out"
+fi
 # A pre-release has another form in each package format (1.4.0~rc.1, 1.4.0-0.rc.1).
 mkdir -p "$T/rc" && git archive HEAD | tar -x -C "$T/rc" && cp scripts/lib/*.sh "$T/rc/scripts/lib/"
 if command -v dpkg-deb >/dev/null; then
   for f in crates/tapkvm-server firmware/tapkvm-hid-bridge; do perl -0pi -e 's/^version = "[^"]*"$/version = "7.0.0-rc.1"/m' "$T/rc/$f/Cargo.toml"; done
   perl -0pi -e 's/(name = "tapkvm-(server|hid-bridge)"\nversion = )"[^"]+"/$1"7.0.0-rc.1"/g' "$T/rc"/{,fuzz/,firmware/tapkvm-hid-bridge/}Cargo.lock
   SV0=$SV; SV=7.0.0-rc.1; mkserver "$T/h-rc" "$SV"
-  rm "$T/h-rc"/*.deb; sed -i 's/^Version: .*/Version: 7.0.0~rc.1/' "$T/h-work/deb/DEBIAN/control"
+  rm "$T/h-rc"/*.deb "$T/h-rc"/*.uf2 "$T/h-rc"/*.txt; sed -i 's/^Version: .*/Version: 7.0.0~rc.1/' "$T/h-work/deb/DEBIAN/control"
   dpkg-deb --root-owner-group -b "$T/h-work/deb" "$T/h-rc/tapkvm-server_7.0.0~rc.1_$DA.deb" >/dev/null; SV=$SV0
   : > "$T/h-rc/tapkvm-server-7.0.0-0.rc.1.x86_64.rpm"
   out=$("$T/rc/scripts/lib/check-versions.sh" --release "$T/h-rc" 2>&1) || true
   grep -E 'Version|file name' <<<"$out" | grep -v 'x86_64.rpm: Version' | grep -q . && fail "h) a release candidate is refused: $out"
+  # From the first version after 1.4.0, a server release with no firmware at all is not complete.
+  for x in pico pico2; do grep -q "no tapkvm-hid-bridge-7.0.0-rc.1-$x.uf2" <<<"$out" || fail "h) the missing firmware of a new release is not named: $out"; done
   # The list of crates inside a package names its part and version, not the other one's.
   mkdir -p "$T/h-work/deb/usr/share/doc/tapkvm-server"
   for v in "$CV.9" "$SV"; do
@@ -277,7 +386,7 @@ grep -q "Cargo.lock: tapkvm-android is missing" <<<"$out" || fail "h) the missin
 if command -v dpkg-deb >/dev/null; then
   mkserver "$T/h-server" "$SV"
   joint_of() { # joint_of DIR CLIENT-DIR: the server .deb with the client files of CLIENT-DIR
-    mkdir "$1"; cp "$T/h-server"/*.deb "$1/"; [ -z "${2:-}" ] || cp "$2"/*.tar.gz "$1/"
+    mkdir "$1"; cp "$T/h-server"/*.deb "$T/h-server"/*.uf2 "$T/h-server"/*.txt "$1/"; [ -z "${2:-}" ] || cp "$2"/*.tar.gz "$1/"
     printf '{"part":"joint","version":"%s"}\n' "$SV" > "$1/RELEASE.json"
   }
   mkclient "$T/h-good" "$CV"; joint_of "$T/h-joint" "$T/h-good"
@@ -383,7 +492,7 @@ drafts() { # a new GitHub with both parts as its jobs leave them, and v1.3.0 as 
   echo false > "$G/v1.3.0.is-draft"; echo true > "$G/server-v2.0.0.is-draft"; echo true > "$G/client-v2.0.0.is-draft"
   for p in server client; do
     d="$G/$p-v2.0.0"
-    if [ "$p" = server ]; then set -- tapkvm-2.0.0-x86_64-unknown-linux-musl.tapkvmpkg tapkvm-server_2.0.0_amd64.deb
+    if [ "$p" = server ]; then set -- tapkvm-2.0.0-x86_64-unknown-linux-musl.tapkvmpkg tapkvm-server_2.0.0_amd64.deb tapkvm-hid-bridge-2.0.0-pico.uf2 tapkvm-hid-bridge-2.0.0-pico2.uf2
     else set -- tapkvm-client_2.0.0_amd64.deb tapkvm-client-2.0.0-linux-x86_64.tar.gz tapkvm-client-2.0.0-windows-x64.zip; fi
     for f in "$@" "tapkvm-$p-2.0.0-sbom.cdx.json"; do echo "$f" > "$d/$f"; done
     echo platforms > "$d/PLATFORMS.md"
@@ -446,7 +555,7 @@ files() { find "$@" -maxdepth 1 -type f -printf '%f\n' | sort -u; }
 PATH="$T/l:$PATH" cargo xtask verify-sig "$j/SHA256SUMS" || fail "l) SHA256SUMS is not signed"
 [ "$(jq -r '[.part, .version, .tag, .parts.server.tag, .parts.client.tag] | join(" ")' "$j/RELEASE.json")" = "joint 2.0.0 v2.0.0 server-v2.0.0 client-v2.0.0" ] \
   || fail "l) RELEASE.json: $(cat "$j/RELEASE.json")"
-[ "$(jq -r '.artifacts[] | select(.file | test("apk$|tapkvmpkg$")) | .kind' "$j/RELEASE.json" | sort | tr '\n' ' ')" = "client update " ] || fail "l) the kinds in RELEASE.json: $(cat "$j/RELEASE.json")"
+[ "$(jq -r '.artifacts[] | select(.file | test("apk$|tapkvmpkg$|uf2$")) | .kind' "$j/RELEASE.json" | sort | tr '\n' ' ')" = "client firmware firmware update " ] || fail "l) the kinds in RELEASE.json: $(cat "$j/RELEASE.json")"
 for x in "a server fault" "a client fault"; do grep -q "$x" "$j/RELEASE-NOTES.md" || fail "l) the notes do not have '$x'"; done
 [ "$(cat "$G/latest")" = v1.3.0 ] || fail "l) a draft moved \"Latest\""
 grep -q "versions checked: dist/release/2.0.0" <<<"$out" || fail "l) the versions of the joint folder were not checked: $out"

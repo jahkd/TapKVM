@@ -26,6 +26,7 @@ done
 [ "$(dist_bin prod aarch64-unknown-linux-musl)" = dist/prod/bin/linux-aarch64 ] || fail "dist_bin by target"
 [ "$(dist_bin dev windows-x64)" = dist/dev/bin/windows-x64 ] || fail "dist_bin by platform"
 [ "$(dist_packages dev)" = dist/dev/packages ] || fail "dist_packages"
+[ "$(dist_firmware prod)" = dist/prod/firmware ] || fail "dist_firmware (D202)"
 [ "$(dist_bin prod android)" = dist/prod/bin/android ] || fail "dist_bin of the Android app (D157)"
 ! dist_bin staging linux-x86_64 2>/dev/null || fail "only prod and dev"; ok
 
@@ -42,6 +43,9 @@ echo x > dist/release/1.0.13/tapkvm-server_1.0.13_amd64.deb
 : > dist/prod/packages/tapkvm-server_1.0.14_amd64.deb; : > dist/prod/packages/tapkvm-server-1.0.14-1.x86_64.rpm
 : > dist/prod/packages/tapkvm-client-1.0.14-windows-x64.zip; : > dist/prod/packages/SHA256SUMS
 : > dist/dev/packages/tapkvm-server-dev_1.0.14_arm64.deb
+mkdir dist/prod/firmware
+for b in pico.uf2 pico2.uf2 licenses.txt; do echo "$b" > "dist/prod/firmware/tapkvm-hid-bridge-1.0.14-$b"; done
+(cd dist/prod/firmware && sha256sum -- tapkvm-* > SHA256SUMS)
 out=$(dist_check 1.0.14) || fail "a good layout fails: $out"; ok
 # The server and the clients have their own versions (D190).
 mkdir -p "$T/two/dist/prod/packages"
@@ -70,6 +74,58 @@ echo "x" > dist/prod/bin/linux-riscv64/tapkvm-server; echo "abc  tapkvm-client" 
 expect "lists tapkvm-client, which is missing"; rm -r dist/prod/bin/linux-riscv64; ok
 # Packages of an earlier version (the dev packages named 1.0.0).
 : > dist/dev/packages/tapkvm-client_1.0.0_amd64.deb; expect "tapkvm-client_1.0.0_amd64.deb is not of version 1.0.14"; rm dist/dev/packages/tapkvm-client_1.0.0_amd64.deb; ok
+# The firmware folder (D202): the UF2 files of the server's version, as they were built.
+w=dist/prod/firmware
+: > "$w/tapkvm-hid-bridge-1.0.13-pico.uf2"; expect "tapkvm-hid-bridge-1.0.13-pico.uf2 is not of version 1.0.14"; rm "$w/tapkvm-hid-bridge-1.0.13-pico.uf2"; ok
+: > "$w/tapkvm-hid-bridge-1.0.13-licenses.txt"; expect "tapkvm-hid-bridge-1.0.13-licenses.txt is not of version 1.0.14"; rm "$w/tapkvm-hid-bridge-1.0.13-licenses.txt"; ok
+: > "$w/bridge.elf"; expect "$w/bridge.elf is outside the layout"; rm "$w/bridge.elf"; ok
+cp "$w/tapkvm-hid-bridge-1.0.14-pico.uf2" "$T/keep.uf2"
+echo changed >> "$w/tapkvm-hid-bridge-1.0.14-pico.uf2"; expect "$w: SHA256SUMS does not match"; ok
+cp "$T/keep.uf2" "$w/tapkvm-hid-bridge-1.0.14-pico.uf2"
+mv "$w/SHA256SUMS" "$T/keep.sums"; expect "$w has no SHA256SUMS"; mv "$T/keep.sums" "$w/SHA256SUMS"; ok
+# A whole build clears the programs and the firmware of the build before it, so that no file of
+# an old version stops the packages. It keeps the folders that it uses again.
+(
+  mkdir -p "$T/clear" && cd "$T/clear" && mkdir -p dist/prod/bin/{linux-x86_64,linux-armv7} dist/prod/firmware dist/prod/packages dist/dev/bin/linux-x86_64
+  dist_clear_build prod dist/prod/bin/linux-armv7
+  [ "$(find dist -mindepth 2 -type d | sort | tr '\n' ' ')" = "dist/dev/bin dist/dev/bin/linux-x86_64 dist/prod/bin dist/prod/bin/linux-armv7 dist/prod/packages " ]
+) || fail "dist_clear_build"; ok
+grep -q '^  dist_clear_build "$VARIANT"' "$REPO/scripts/build-all.sh" || fail "scripts/build-all.sh does not clear the old firmware"; ok
+
+# scripts/build-firmware.sh with a stand-in for cargo. The program that it "builds" has the real
+# folder of the project in it, unless the caller maps that folder away.
+B="$T/real/project"; mkdir -p "$B/scripts/lib" "$B/firmware/tapkvm-hid-bridge" "$B/bin"
+cp "$REPO/scripts/build-firmware.sh" "$B/scripts/"; cp "$REPO/scripts/lib/dist.sh" "$B/scripts/lib/"
+printf 'export CARGO_HOME=/no/cargo CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-/no/target}"\n' > "$B/scripts/rust-env.sh"
+printf '#!/bin/sh\necho 1.0.14\n' > "$B/scripts/lib/version.sh"
+printf 'version = "1.0.14"\n' > "$B/firmware/tapkvm-hid-bridge/Cargo.toml"
+printf '#!/bin/sh\necho "host: here"\n' > "$B/bin/rustc"
+printf '#!/bin/sh\nprintf "thumbv6m-none-eabi\\nthumbv8m.main-none-eabihf\\n"\n' > "$B/bin/rustup"
+cat > "$B/bin/cargo" <<'STUB'
+#!/bin/bash
+if [ "$1" = build ]; then
+  while [ "$1" != --target ]; do shift; done
+  real=$(cd ../.. && pwd -P); name=$real/src
+  case "$*" in *"--remap-path-prefix=$real=/tapkvm"*) name=/tapkvm/src ;; esac
+  mkdir -p "$CARGO_TARGET_DIR/$2/release" && echo "$name" > "$CARGO_TARGET_DIR/$2/release/tapkvm-hid-bridge"
+elif [ "$2 $3" = "uf2 make" ]; then cp "$5" "$6"
+elif [ "$2 $3" = "notices --firmware" ]; then echo licences > "$4"; fi
+STUB
+chmod +x "$B/scripts/lib/version.sh" "$B/bin"/*
+ln -s "$T/real" "$T/link"
+# GitHub sets a target folder that is relative to the project (.github/workflows/ci.yml).
+out=$(cd "$B" && PATH="$B/bin:$PATH" CARGO_TARGET_DIR=target bash scripts/build-firmware.sh 2>&1) || fail "the firmware with a relative target folder: $out"; ok
+[ -d "$B/target/thumbv6m-none-eabi" ] && [ ! -e "$B/firmware/tapkvm-hid-bridge/target" ] || fail "the firmware was not built into the target folder of the project"; ok
+[ "$(find "$B/dist/prod/firmware" -type f -printf '%f\n' | LC_ALL=C sort | xargs)" = "SHA256SUMS tapkvm-hid-bridge-1.0.14-licenses.txt tapkvm-hid-bridge-1.0.14-pico.uf2 tapkvm-hid-bridge-1.0.14-pico2.uf2" ] || fail "the files of the firmware: $(ls "$B/dist/prod/firmware")"; ok
+(cd "$B" && dist_check 1.0.14) || fail "the firmware folder that the script makes"; ok
+out=$(cd "$T/link/project" && PATH="$B/bin:$PATH" CARGO_TARGET_DIR="$T/fwtarget" bash scripts/build-firmware.sh 2>&1) || fail "the firmware in a folder behind a link: $out"
+! grep -rqF "$T/real" "$B/dist/prod/firmware" || fail "the firmware has a folder name of this PC in it"; ok
+# scripts/vendor.sh: the config that it writes is also valid in firmware/, so it needs those crates too.
+mkdir -p "$T/vendor/scripts/lib" "$T/vendor/.cargo" "$T/vendor/bin"; cp "$REPO/scripts/vendor.sh" "$T/vendor/scripts/"; : > "$T/vendor/.cargo/config.toml"
+printf '#!/bin/sh\necho "$*" > args; mkdir -p vendor/a\n' > "$T/vendor/bin/cargo"; chmod +x "$T/vendor/bin/cargo"
+(cd "$T/vendor" && PATH="$T/vendor/bin:$PATH" bash scripts/vendor.sh >/dev/null 2>&1) || fail "vendor.sh with a stand-in for cargo"
+grep -qF -e "--sync firmware/tapkvm-hid-bridge/Cargo.toml" "$T/vendor/args" || fail "vendor.sh leaves out the crates of the firmware: $(cat "$T/vendor/args")"; ok
+
 # A release folder: only its signed, listed files.
 : > dist/release/1.0.13/notes.txt; expect "dist/release/1.0.13/notes.txt is not in dist/release/1.0.13/SHA256SUMS"; rm dist/release/1.0.13/notes.txt; ok
 mkdir dist/release/1.0.12; : > dist/release/1.0.12/x.deb; expect "dist/release/1.0.12 has no signed SHA256SUMS"; rm -r dist/release/1.0.12; ok

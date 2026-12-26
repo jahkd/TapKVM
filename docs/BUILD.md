@@ -25,6 +25,7 @@ dist/
                              and tapkvm-client-compat (or tapkvm-client.exe on
                              Windows, tapkvm-android.apk); SHA256SUMS, VARIANT
     packages/                .deb and .rpm of this version only
+    firmware/                the bridge firmware: one .uf2 for each board (D202)
     PLATFORMS.md             which folder is for which device
     sbom.cdx.json            what every binary is made of
   dev/                       the same for development builds
@@ -123,6 +124,10 @@ The static musl builds are the server only. The client is a window program. It n
 - Windows x64 and arm64.
 
 Locally on a Linux PC, `scripts/build-all.sh` makes all of them except macOS. On a Mac, use `scripts/build-macos.sh`.
+
+## Bridge firmware (D202)
+
+`scripts/build-firmware.sh` builds the keyboard and mouse bridge for the Raspberry Pi Pico and Pico 2 into `dist/prod/firmware/`. The firmware is not in the workspace and has its own `Cargo.lock`. `--check` tests it and keeps no file. See [firmware/README.md](../firmware/README.md).
 
 ## Releases (D90)
 
@@ -249,5 +254,6 @@ docker load < tapkvm-dev-1.100.1.tar.gz
 mkdir tapkvm && tar xzf tapkvm-src-vendored-<ver>.tar.gz -C tapkvm && cd tapkvm
 scripts/dev.sh cargo build --release --offline -p tapkvm-server
 ```
+- The bridge firmware needs two more Rust targets. Install them while you have a network: `rustup target add thumbv6m-none-eabi thumbv8m.main-none-eabihf`.
 - `vendor.sh` adds a section to `.cargo/config.toml` that points Cargo at `vendor/`. The rest of that file is in git.
 - To go back to crates.io, run `git checkout .cargo/config.toml`.

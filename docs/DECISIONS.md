@@ -3256,3 +3256,31 @@ The first installation with an Arduino Micro used one-way wiring: TX and GND of 
 **Limits:** the resistor values in WIRING.md are calculated. The two-way wiring and the absolute mouse of the sketch have no test on the hardware.
 
 Tests: `probing_an_adapter`, `a_failed_write_is_a_fault`, `closing_a_port_that_never_drains_does_not_wait`, `the_usb_port_of_an_arduino_is_marked`, `no_answer_is_a_note_and_a_fault_stays_a_fault`, `a_busy_result_clears_when_the_writer_goes_on` and `src/tests/js_kvm.rs`. `a_real_uart_that_never_drains_closes_at_once` needs a serial port and runs by hand.
+
+## D202 — Bridge firmware for the Pico and the Pico 2, as files in the server release (2026-12-26)
+
+The bridge of D72 was for the RP2040 only. A user had to build it and to make the UF2 file. No check built it either.
+
+| Question | Options | Chosen | Why |
+|---|---|---|---|
+| The code for two chips | a program for each; **one program, the target selects the chip** | `src/lib.rs` does the work and has tests on a PC with a pretend USB bus. `src/main.rs` sets up the chip | A fix goes to both chips, and most of the code has tests |
+| Cores of the RP2350 | RISC-V; **Arm** | `thumbv8m.main-none-eabihf`, Secure | The same library family as for the RP2040 |
+| The tool for UF2 files | `elf2uf2-rs`, `picotool`; **`cargo xtask uf2`** | A small converter and a strict check, with tests on wrong files | No new tool to pin and trust. For the first version, `picotool` made the same bytes |
+| Where the files go | a release of their own; **the server release** | `tapkvm-hid-bridge-<v>-pico.uf2` and `-pico2.uf2`, in the signed checksums and with provenance. The release stops if one is missing | The firmware and the server share the protocol and the version |
+| Licence texts | only the list in `THIRD_PARTY_NOTICES.md`; **a text file in the release** | `tapkvm-hid-bridge-<v>-licenses.txt`, made by `cargo xtask notices --firmware` | The BSD parts require their text with each copy, and a UF2 file cannot hold it |
+| Arduino Nano RP2040 Connect | a third file; **build check only** | Each check builds it | It has another flash chip and few users |
+| The receive pin | the default pull-down; **pull-up** | On both chips | An idle line is high. A pin with no wire then receives nothing |
+
+**Chip errata that change the code:**
+- **RP2350-E9** (inputs of revision A2): the pull-down cannot hold an input low. The pull-up is set before the pin becomes an input.
+- **RP2350-E10** (UF2 files on revision A2): the Pico 2 file starts with the extra block that the Pico SDK also adds. The last 4 kB of the flash stay free for it.
+- **RP2040-E5** (USB reset behind a busy hub): the workaround of the library is on. It uses GPIO15 for about 1 ms.
+- **USB fixes of the RP2350:** `rp235x-hal` 0.4.0 clears the register `LINESTATE_TUNING`, which turns these fixes on. The firmware writes the reset value back, as the datasheet asks.
+
+The control endpoint now uses packets of 64 bytes and not 8, because the documentation of the library warns about small packets on Windows.
+
+A vendored source tree (D35) has the crates of the firmware too, because Cargo uses the same settings there.
+
+**Limits:** all tests ran on a computer. There is no test on a Pico or a Pico 2 yet. The SBOM does not list the crates of the firmware, but `THIRD_PARTY_NOTICES.md` does.
+
+Tests: `firmware/tapkvm-hid-bridge/src/tests.rs`, the tests in `xtask/src/uf2.rs`, `test-release.sh`, `test-dist.sh` and `test-ci.sh`.

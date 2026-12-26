@@ -290,6 +290,7 @@ jobs:
       # Pinned version, built from crates.io with its own Cargo.lock (same as scripts/bootstrap.sh --with-deny).
       - run: cargo install --locked cargo-deny@0.22.3
       - run: cargo deny --locked check
+      - run: cargo deny --locked --manifest-path firmware/tapkvm-hid-bridge/Cargo.toml --config deny.toml check   # the firmware has its own lock file
       - run: cargo xtask sbom -o sbom.cdx.json && cargo xtask sbom --check sbom.cdx.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: sbom, path: sbom.cdx.json }
@@ -364,6 +365,7 @@ jobs:
           # Nothing for ARMv6 (D194), and no client for RISC-V (D144).
           test ! -e dist/prod/bin/linux-armv6 && test ! -e dist/prod/bin/linux-riscv64/tapkvm-client
           test -z "$(find dist/prod/bin -name tapkvm-server.exe)"
+      - run: scripts/build-firmware.sh     # dist/prod/firmware/*.uf2, the keyboard bridge for the Pico and Pico 2 (D202)
       - run: scripts/lib/check-macos.sh    # the code compiles for macOS (in the build image), with or without a macOS runner
       - run: scripts/package.sh all        # dist/prod/packages/*.deb and *.rpm: the server, and the client where one is built
       - run: ls dist/prod/packages/tapkvm-client_*_amd64.deb dist/prod/packages/tapkvm-client_*_arm64.deb dist/prod/packages/tapkvm-client_*_armhf.deb dist/prod/packages/tapkvm-client-*.rpm
@@ -650,7 +652,7 @@ jobs:
           git checkout -q --detach "$GITHUB_SHA" 2>/dev/null || git checkout -q --detach FETCH_HEAD
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA" || { echo "checked out $(git rev-parse HEAD), not $GITHUB_SHA"; exit 1; }
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-      # The signed release folder (update packages, .deb, .rpm, notes, RELEASE.json, SHA256SUMS + .sig).
+      # The signed release folder (update packages, .deb, .rpm, firmware, notes, RELEASE.json, SHA256SUMS + .sig).
       - run: cp linux-and-pi/release/*/* .
       - name: Build provenance for every published file (SLSA, verify with `gh attestation verify`)
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
@@ -659,6 +661,7 @@ jobs:
             *.tapkvmpkg
             *.deb
             *.rpm
+            *.uf2
       - name: Is it a pre-release?
         id: tag
         run: |
@@ -679,6 +682,8 @@ jobs:
             *.tapkvmpkg
             *.deb
             *.rpm
+            *.uf2
+            tapkvm-hid-bridge-*.txt
             PLATFORMS.md
             *sbom.cdx.json
             RELEASE-NOTES.md

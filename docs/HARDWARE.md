@@ -301,7 +301,7 @@ The tests of both paths use simulated adapters.
 | Adapter | What to buy / build | Connects to TapKVM by | Speed |
 |---|---|---|---|
 | **CH9329** | a "CH9329 UART to USB HID" module or cable | 3 wires to the serial pins of the board, or a USB-serial cable | 9600 (factory setting) |
-| **TapKVM HID bridge** | a Raspberry Pi Pico or Arduino Nano RP2040 Connect + the firmware in `firmware/tapkvm-hid-bridge`. Or an Arduino board with USB on its main chip + the sketch in `firmware/arduino` | 3 wires to the serial pins of the board, or a 3.3 V USB-serial cable | 115200 |
+| **TapKVM HID bridge** | a Raspberry Pi Pico, Pico 2 or Arduino Nano RP2040 Connect + the firmware in `firmware/tapkvm-hid-bridge`. Or an Arduino board with USB on its main chip + the sketch in `firmware/arduino` | 3 wires to the serial pins of the board, or a 3.3 V USB-serial cable | 115200 |
 
 These small boards can be the bridge. The rule: the **main chip** of the
 board must have USB. A USB socket that goes to a USB-to-serial chip is not
@@ -309,8 +309,9 @@ enough.
 
 | Board | Firmware |
 |---|---|
-| Raspberry Pi Pico and other RP2040 boards | `firmware/tapkvm-hid-bridge` (Rust, builds) |
-| Arduino Nano RP2040 Connect | the same, `--features nano-rp2040-connect` (builds) |
+| **Raspberry Pi Pico** and **Pico 2** (3.3 V, no resistors) | a UF2 file from the server release: copy it to the board. [Wires](WIRING.md#raspberry-pi-pico-or-pico-2-instead-of-the-micro) |
+| Other RP2040 boards with the pins of a Pico | the UF2 file for the Pico |
+| Arduino Nano RP2040 Connect | `firmware/tapkvm-hid-bridge`, built with `--features nano-rp2040-connect` |
 | Arduino Leonardo, Micro, Pro Micro (ATmega32U4) | `firmware/arduino` (C++ sketch for the Arduino IDE) |
 | Arduino Zero, MKR boards, Nano 33 IoT (SAMD21) | `firmware/arduino` (C++ sketch for the Arduino IDE) |
 | ESP32-**S2** / ESP32-**S3** boards, Arduino Nano ESP32 | `firmware/arduino` (C++ sketch for the Arduino IDE) |
@@ -325,7 +326,7 @@ enough.
 only 3.3 V. Connect only Pi TX → Arduino RX and GND, or put a level shifter or
 two resistors on the return wire. [WIRING.md](WIRING.md#one-way-or-two-way-connection-of-the-micro) shows both options.
 
-[WIRING.md](WIRING.md) shows the wires of an Arduino Micro and the C790 in large drawings.
+[WIRING.md](WIRING.md) shows the wires of an Arduino Micro, a Pico and the C790 in large drawings.
 
 The USB cable of the Arduino goes to the HDMI source. Do not put it in the TapKVM device. The loop test in [WIRING.md](WIRING.md#loop-test) is the only exception.
 On a Raspberry Pi Zero 2 W, 3 or 4, run `setup-pi.sh --serial-adapter` one time. It gives the serial pins to the

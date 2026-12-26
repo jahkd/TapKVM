@@ -8,11 +8,49 @@ or run TapKVM itself.
 
 For TapKVM boards whose USB ports cannot act as a keyboard (Pi 3, Pi 5, PCs). The
 USB port of the Pico goes into the HDMI source, and three wires go to the TapKVM board.
-Wiring and settings: [docs/HARDWARE.md](../docs/HARDWARE.md). Wire protocol:
-[`crates/tapkvm-hid-proto`](../crates/tapkvm-hid-proto/src/lib.rs), shared with the
-server.
 
-Build (this uses the toolchain of the project and adds the microcontroller target to it):
+- The drawing and the pins: [docs/WIRING.md](../docs/WIRING.md#raspberry-pi-pico-or-pico-2-instead-of-the-micro).
+- Settings: [docs/HARDWARE.md](../docs/HARDWARE.md).
+- Wire protocol: [`crates/tapkvm-hid-proto`](../crates/tapkvm-hid-proto/src/lib.rs), shared with the server
+
+### Put it on a Pico or a Pico 2
+
+You do not need to build it. Each [server release](https://github.com/jahkd/TapKVM/releases)
+after 1.4.0 has one UF2 file for each board:
+
+| Board | File |
+|---|---|
+| Raspberry Pi Pico, Pico W, and other RP2040 boards with the pins of a Pico | `tapkvm-hid-bridge-<version>-pico.uf2` |
+| Raspberry Pi Pico 2, Pico 2 W | `tapkvm-hid-bridge-<version>-pico2.uf2` |
+
+1. Hold **BOOTSEL** while you connect the board to your computer. A USB drive shows.
+2. Copy the UF2 file to that drive. The board starts again by itself.
+
+Do the same steps to install a newer version. A board does not accept the file of the other chip.
+`SHA256SUMS` of the release has the checksum of each file.
+
+The LED is on while the source recognises the Pico as a keyboard and mouse.
+
+**Pico W and Pico 2 W:** their LED is on the wireless chip, so it stays off. The bridge
+does not use the wireless chip. The pins, the USB port and the size of the flash that it
+uses are the same as on the boards without wireless.
+
+The firmware has only passed tests on a computer. It was not tested on these boards.
+
+### Build it
+
+```bash
+scripts/build-firmware.sh
+```
+
+The files go to `dist/prod/firmware/`. The script adds the two Rust targets to the
+toolchain of the project. `cargo xtask uf2` makes each file and checks it: the family of the chip, the
+size, and the start code. `scripts/build-firmware.sh --check` also runs the tests and the lint checks.
+
+`src/lib.rs` has the work of the bridge, the same for each chip. `src/main.rs` has only the setup of the chip.
+
+Arduino Nano RP2040 Connect: the same firmware with another flash chip and LED pin (GPIO6).
+There is no release file for it. Build the program and make the UF2 file:
 
 ```bash
 source scripts/rust-env.sh
@@ -23,21 +61,14 @@ rustup target add thumbv6m-none-eabi
 ```
 
 ```bash
-cd firmware/tapkvm-hid-bridge && cargo build --release
+(cd firmware/tapkvm-hid-bridge && cargo build --release --target thumbv6m-none-eabi --features nano-rp2040-connect)
 ```
 
-The result is `$CARGO_TARGET_DIR/thumbv6m-none-eabi/release/tapkvm-hid-bridge` (`~/.cache/tapkvm/target/…` after `source scripts/rust-env.sh`) (an ELF file).
-To put it on a Pico, hold **BOOTSEL** while you connect the Pico to your PC.
-The Pico shows as a USB drive. Then do one of these steps:
-copy a UF2 file onto that drive, made with `elf2uf2-rs`
-(`cargo install elf2uf2-rs`, then `elf2uf2-rs <the ELF> bridge.uf2`),
-or run `picotool load -x <the ELF>`.
+```bash
+cargo xtask uf2 make pico "$CARGO_TARGET_DIR/thumbv6m-none-eabi/release/tapkvm-hid-bridge" bridge.uf2
+```
 
-The LED is on while the source recognises the Pico as a keyboard/mouse.
-
-Arduino Nano RP2040 Connect: the same firmware, built with
-`cargo build --release --features nano-rp2040-connect` (its pins marked RX and
-TX, LED on GPIO6).
+The licence texts of its parts are in `tapkvm-hid-bridge-<version>-licenses.txt`, in the same release as the UF2 files.
 
 ## `arduino/tapkvm_hid_bridge`: the same bridge for Arduino boards
 
@@ -66,15 +97,13 @@ control* shows it:
 - `/dev/ttyS5` on an Orange Pi Zero 3
 - `/dev/ttyTHS1` on a Jetson Orin Nano
 
-The Rust firmware does not support the RP2350 (Pico 2) yet. The Arduino sketch can
-possibly work there with the Earle Philhower core. A board that is a USB device
+A board that is a USB device
 itself (Zero 2 W, Pi 4, Orange Pi Zero 3, BeagleBone Black, Khadas VIM3) needs no adapter.
 
 ### Other boards
 
-The Rust firmware is about 100 lines. It has three parts: a serial port, three
-USB HID interfaces with the descriptors from `tapkvm-hid-proto`, and the frame
-parser from that crate. A port to another chip with native USB (STM32,
-nRF52) keeps `tapkvm-hid-proto` and replaces the chip-specific setup.
+A port to another chip with native USB (STM32, nRF52) keeps `src/lib.rs` and
+`tapkvm-hid-proto`. It needs a chip setup such as the one in `src/main.rs`: a serial port, a USB bus
+for the `usb-device` crate, and an LED.
 The USB ID `1209:0001` is the pid.codes test ID. It is correct for a device
 that you build for yourself.

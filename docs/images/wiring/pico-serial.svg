@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2000 1130" width="2000" height="1130" font-family="Noto Sans, DejaVu Sans, Arial, sans-serif"><title>Serial wires of the Raspberry Pi Pico and Pico 2</title>
+<rect width="2000" height="1130" fill="#fff"/>
+<text x="1000" y="66" font-size="50" fill="#111" text-anchor="middle" font-weight="700">Raspberry Pi Pico or Pico 2: three wires, no parts</text>
+<text x="1000" y="116" font-size="30" fill="#444" text-anchor="middle" font-weight="400">All pins use 3.3 V. The wires are the same for both boards</text>
+<rect x="90" y="210" width="420" height="720" rx="12" fill="#eaf7ee" stroke="#333" stroke-width="4"/>
+<text x="300" y="268" font-size="38" fill="#111" text-anchor="middle" font-weight="700">Raspberry Pi</text>
+<rect x="1490" y="210" width="420" height="720" rx="12" fill="#e6f6f7" stroke="#333" stroke-width="4"/>
+<rect x="1620" y="160" width="160" height="90" rx="12" fill="#c9ced6" stroke="#333" stroke-width="4"/>
+<text x="1700" y="216" font-size="30" fill="#111" text-anchor="middle" font-weight="700">USB</text>
+<text x="1700" y="300" font-size="38" fill="#111" text-anchor="middle" font-weight="700">Pico / Pico 2</text>
+<path d="M510 400 L1490 400" fill="none" stroke="#2563EB" stroke-width="10" stroke-linejoin="round" />
+<circle cx="510" cy="400" r="15" fill="#2563EB" stroke="none" stroke-width="0"/>
+<circle cx="1490" cy="400" r="15" fill="#2563EB" stroke="none" stroke-width="0"/>
+<text x="478" y="412" font-size="34" fill="#111" text-anchor="end" font-weight="700">10 (RXD)</text>
+<text x="1522" y="412" font-size="34" fill="#111" text-anchor="start" font-weight="700">1 (GP0, TX)</text>
+<circle cx="1000" cy="400" r="30" fill="#fff" stroke="#2563EB" stroke-width="6"/>
+<text x="1000" y="412" font-size="34" fill="#2563EB" text-anchor="middle" font-weight="700">G</text>
+<path d="M510 560 L1490 560" fill="none" stroke="#0F8F6B" stroke-width="10" stroke-linejoin="round" />
+<circle cx="510" cy="560" r="15" fill="#0F8F6B" stroke="none" stroke-width="0"/>
+<circle cx="1490" cy="560" r="15" fill="#0F8F6B" stroke="none" stroke-width="0"/>
+<text x="478" y="572" font-size="34" fill="#111" text-anchor="end" font-weight="700">8 (TXD)</text>
+<text x="1522" y="572" font-size="34" fill="#111" text-anchor="start" font-weight="700">2 (GP1, RX)</text>
+<circle cx="1000" cy="560" r="30" fill="#fff" stroke="#0F8F6B" stroke-width="6"/>
+<text x="1000" y="572" font-size="34" fill="#0F8F6B" text-anchor="middle" font-weight="700">F</text>
+<path d="M510 720 L1490 720" fill="none" stroke="#5b6470" stroke-width="10" stroke-linejoin="round" />
+<circle cx="510" cy="720" r="15" fill="#5b6470" stroke="none" stroke-width="0"/>
+<circle cx="1490" cy="720" r="15" fill="#5b6470" stroke="none" stroke-width="0"/>
+<text x="478" y="732" font-size="34" fill="#111" text-anchor="end" font-weight="700">6 (GND)</text>
+<text x="1522" y="732" font-size="34" fill="#111" text-anchor="start" font-weight="700">3 (GND)</text>
+<circle cx="1000" cy="720" r="30" fill="#fff" stroke="#5b6470" stroke-width="6"/>
+<text x="1000" y="732" font-size="34" fill="#5b6470" text-anchor="middle" font-weight="700">E</text>
+<text x="1240" y="375" font-size="28" fill="#444" text-anchor="middle" font-weight="400">answer of the Pico</text>
+<text x="1240" y="535" font-size="28" fill="#444" text-anchor="middle" font-weight="400">keys and mouse</text>
+<circle cx="510" cy="860" r="15" fill="#D92D20" stroke="none" stroke-width="0"/>
+<circle cx="1910" cy="340" r="15" fill="#D92D20" stroke="none" stroke-width="0"/>
+<text x="478" y="872" font-size="34" fill="#D92D20" text-anchor="end" font-weight="700">2, 4 (5V)</text>
+<circle cx="1910" cy="480" r="15" fill="#D92D20" stroke="none" stroke-width="0"/>
+<text x="1878" y="352" font-size="34" fill="#D92D20" text-anchor="end" font-weight="700">40 (5 V)</text>
+<text x="1878" y="492" font-size="34" fill="#D92D20" text-anchor="end" font-weight="700">39 (5 V)</text>
+<text x="560" y="872" font-size="36" fill="#D92D20" text-anchor="start" font-weight="700">no wire to a red pin</text>
+<text x="1000" y="1000" font-size="34" fill="#111" text-anchor="middle" font-weight="700">The USB cable of the Pico goes to the HDMI source. It supplies power to the Pico.</text>
+<text x="1000" y="1078" font-size="32" fill="#D92D20" text-anchor="middle" font-weight="700">Front of the Pico, USB socket at the top: pin 1 is at the top left. Pin 40 at the top right has 5 V.</text>
+</svg>

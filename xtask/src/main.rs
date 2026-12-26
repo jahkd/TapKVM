@@ -10,6 +10,7 @@
 //! cargo xtask bundle --target TRIPLE --binary P --version V -o F [--key P]  # signed update package
 //! cargo xtask release-tree DIR                               # installer tree for .deb/.rpm
 //! cargo xtask sign FILE [--key P] / verify-sig FILE [--keys DIR]  # detached signature
+//! cargo xtask uf2 make pico|pico2 ELF OUT.uf2 / uf2 check FILE…  # keyboard-bridge firmware (D202)
 //! ```
 //!
 //! (`cargo xtask` is an alias in `.cargo/config.toml`.) See docs/BUILD.md.
@@ -18,6 +19,7 @@ mod bundle;
 mod icons;
 mod notices;
 mod sbom;
+mod uf2;
 mod upgrade;
 mod zip;
 
@@ -28,6 +30,7 @@ const USAGE: &str = "usage:
   cargo xtask sbom [-o FILE] [--metadata FILE] [--lock FILE]
   cargo xtask sbom --check FILE
   cargo xtask notices [--check]
+  cargo xtask notices --firmware FILE           # licence texts of the keyboard-bridge firmware
   cargo xtask upgrade-deps
   cargo xtask zip OUT.zip DIR
   cargo xtask release-key [--key PATH] [--pub-dir DIR]
@@ -36,6 +39,8 @@ const USAGE: &str = "usage:
   cargo xtask sign FILE [--key PATH]
   cargo xtask verify-sig FILE [--keys DIR]
   cargo xtask pkg-info FILE.tapkvmpkg [--keys DIR] [--extract DIR]   # signed manifest: version, target, files (--extract unpacks them)
+  cargo xtask uf2 make pico|pico2 ELF OUT.uf2   # firmware file for the USB drive of the board
+  cargo xtask uf2 check FILE-pico.uf2|FILE-pico2.uf2 ...
   cargo xtask icons";
 
 /// Repository root (the directory above this crate).
@@ -55,6 +60,7 @@ fn main() -> ExitCode {
         Some("notices") => notices::cli(&args[1..]),
         Some("pkg-info") => bundle::pkg_info_cli(&args[1..]),
         Some("sbom") => sbom::cli(&args[1..]),
+        Some("uf2") => uf2::cli(&args[1..]),
         Some("upgrade-deps") => upgrade::cli(&args[1..]),
         Some("zip") => zip::cli(&args[1..]),
         Some("-h" | "--help" | "help") | None => {

@@ -17,9 +17,10 @@ cd "$(dirname "$0")/.."
 mkdir -p .cargo
 # .cargo/config.toml is tracked (it holds the `cargo xtask` alias): keep that
 # part and append the vendored-sources section. `git checkout .cargo/config.toml`
-# undoes it.
+# undoes it. Cargo reads that file in firmware/ too, so the crates of the firmware are
+# also in vendor/ (D202).
 ALIAS=$(git show HEAD:.cargo/config.toml 2>/dev/null || sed '/^# --- vendored sources/,$d' .cargo/config.toml)
-{ printf '%s\n\n# --- vendored sources (scripts/vendor.sh) ---\n' "$ALIAS"; cargo vendor --locked --versioned-dirs vendor; } > .cargo/config.toml.new
+{ printf '%s\n\n# --- vendored sources (scripts/vendor.sh) ---\n' "$ALIAS"; cargo vendor --locked --versioned-dirs --sync firmware/tapkvm-hid-bridge/Cargo.toml vendor; } > .cargo/config.toml.new
 mv .cargo/config.toml.new .cargo/config.toml
 echo "vendored $(find vendor -mindepth 1 -maxdepth 1 -type d | wc -l) crates into vendor/ ($(du -sh vendor | cut -f1)); .cargo/config.toml points cargo at it"
 if [ "${1:-}" = "--archive" ]; then

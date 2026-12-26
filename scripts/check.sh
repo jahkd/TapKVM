@@ -185,10 +185,16 @@ st_rust() {
     echo "ok"
   fi
 }
+st_firmware() {
+  # The keyboard-bridge firmware is not in the workspace (D202).
+  if [ "$MODE" = quick ]; then scripts/build-firmware.sh --check --quick; else scripts/build-firmware.sh --check; fi
+}
 st_deny() {
   if cargo deny --version >/dev/null 2>&1; then
     # Warnings (duplicate crate versions) are informational; run `cargo deny check` to see them.
     cargo deny --locked --log-level error check --hide-inclusion-graph
+    # The keyboard-bridge firmware has its own lock file.
+    cargo deny --locked --manifest-path firmware/tapkvm-hid-bridge/Cargo.toml --config deny.toml --log-level error check --hide-inclusion-graph
   elif [ "$DENY" = require ]; then
     echo "cargo-deny is not installed (--deny given): scripts/bootstrap.sh --with-deny"; return 1
   else
@@ -266,6 +272,8 @@ add docs "docs: links, named files and scripts exist, no old dist/ paths (script
 add ste "the text people read follows ASD-STE100 writing rules (scripts/lib/check-ste.sh, D165)"
 add dist "dist/ holds only dist/prod, dist/dev and dist/release, every binaries folder its binaries (scripts/lib/dist.sh)"
 add rust "Rust: format, lint, unit tests$([ "$COVERAGE" = 1 ] && echo ' with coverage'), no development switches$([ "$MODE" != quick ] && echo ', Windows and Android builds, third-party notices')"
+# Its code is not in the coverage numbers, so not in that run.
+[ "$COVERAGE" = 1 ] || add firmware "keyboard-bridge firmware: format, tests$([ "$MODE" != quick ] && echo ', clippy and UF2 files for each board') (scripts/build-firmware.sh --check, D202)"
 if [ "$DENY" = require ] || { [ "$DENY" = auto ] && [ "$MODE" != quick ]; }; then
   add deny "supply chain (cargo deny check: licenses, advisories, bans, sources)"
 fi
@@ -310,7 +318,7 @@ fi
 # another, as they compete for the same build folder, memory and disk) and light
 # lanes beside it for the one-thread checks. The lanes' threads add up to the
 # budget, about 90% of this machine; --jobs 1 runs everything in one lane.
-heavy() { case "$1" in rust|compat|e2e|moved|distros|client_floor|arm_pkgs|client_update|uninstall|deny|macos|codeql) return 0 ;; *) return 1 ;; esac; }
+heavy() { case "$1" in rust|firmware|compat|e2e|moved|distros|client_floor|arm_pkgs|client_update|uninstall|deny|macos|codeql) return 0 ;; *) return 1 ;; esac; }
 HEAVY=(); LIGHT=()
 for s_ in "${STAGES[@]}"; do if heavy "$s_"; then HEAVY+=("$s_"); else LIGHT+=("$s_"); fi; done
 load_init

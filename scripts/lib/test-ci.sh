@@ -66,6 +66,9 @@
 #     job, files and jobs to wait for; client jobs do not run on a server tag; neither
 #     release becomes "Latest", and only a tag like client-v1.4.0-rc.1 is a pre-release
 #  dd) the joint tag v<version> (D199) starts no workflow
+#  ff) the keyboard-bridge firmware (D202): the cross job builds it before the release
+#     folder, the server release publishes it with build provenance, the supply-chain job
+#     and check.sh read its lock file, and the gate has a stage for it
 #  aa) the macOS build falls over (D168): when the xcode-27 build does not
 #     succeed (no runner, or it failed), the same steps run on macos-26. The job
 #     'macos' waits for both and passes when one of them built the disk image
@@ -145,7 +148,7 @@ for part, other in (("server", "client"), ("client", "server")):
             if got != f"prerelease={want}":
                 bad.append(f"bb) release-{part}: {tag} gives '{got}', want prerelease={want}")
     files = str(pub[0].get("files", ""))
-    for pat, owner in (("*.tapkvmpkg", "server"), ("*.zip", "client"), ("*.dmg", "client"), ("tapkvm-android-*.apk", "client"), ("tapkvm-client-*.tar.gz", "client"), ("SHA256SUMS-desktop", "client")):
+    for pat, owner in (("*.tapkvmpkg", "server"), ("*.uf2", "server"), ("tapkvm-hid-bridge-*.txt", "server"), ("*.zip", "client"), ("*.dmg", "client"), ("tapkvm-android-*.apk", "client"), ("tapkvm-client-*.tar.gz", "client"), ("SHA256SUMS-desktop", "client")):
         if (pat in files.split()) != (owner == part):
             bad.append(f"bb) release-{part}: {pat} is a file of the {owner}")
     for pat in ("*.deb", "*.rpm", "PLATFORMS.md", "RELEASE-NOTES.md", "*sbom.cdx.json", "RELEASE.json", "SHA256SUMS", "SHA256SUMS.sig"):
@@ -358,6 +361,27 @@ for flags, want in ((["--no-deny"], True), (["--coverage", "--no-deny"], False),
         bad.append(f"cc) check.sh {' '.join(flags)}: the compat stage must {'run' if want else 'not run'}")
 if any("refs/tags/v'" in json.dumps(j) or "#v}" in json.dumps(j) for j in jobs.values()):
     bad.append("bb) a job still looks for the joint tags v<version>")
+# ff) The keyboard-bridge firmware (D202).
+cr = runs("cross")
+fw_at = next((i for i, r in enumerate(cr) if "scripts/build-firmware.sh" in r), None)
+rel_at = next((i for i, r in enumerate(cr) if "scripts/release.sh build" in r), None)
+if fw_at is None or rel_at is None or fw_at > rel_at:
+    bad.append("ff) the cross job does not run scripts/build-firmware.sh before scripts/release.sh build")
+prov = [st["with"].get("subject-path", "") for st in jobs.get("release-server", {}).get("steps", []) if "attest-build-provenance@" in str(st.get("uses", ""))]
+if not any("*.uf2" in p.split() for p in prov):
+    bad.append("ff) the firmware of the server release has no build provenance")
+DENY = "cargo deny --locked --manifest-path firmware/tapkvm-hid-bridge/Cargo.toml --config deny.toml"
+if not any(DENY in r for r in runs("supply-chain")) or DENY not in open("scripts/check.sh").read():
+    bad.append("ff) the supply-chain job and scripts/check.sh do not both check the firmware's crates")
+import tomllib
+graph = tomllib.load(open("deny.toml", "rb"))["graph"]["targets"]
+for t in ("thumbv6m-none-eabi", "thumbv8m.main-none-eabihf"):
+    if t not in graph:
+        bad.append(f"ff) deny.toml does not name {t}, so the crates for that chip are not checked")
+for flags, want in ((["--no-deny"], True), (["--quick"], True), (["--coverage", "--no-deny"], False)):
+    plan = subprocess.run(["scripts/check.sh", *flags], capture_output=True, text=True, env={**os.environ, "TAPKVM_CHECK_PLAN_ONLY": "1"}).stdout
+    if ("stage firmware heavy" in plan) != want:
+        bad.append(f"ff) check.sh {' '.join(flags)}: the firmware stage must {'run' if want else 'not run'}")
 # dd) The joint tag v<version> (D199) has the files of two releases that exist: no workflow builds it.
 def matches(pat, tag):
     # GitHub's patterns: `*` stops at `/`, `**` does not; `?` and `+` repeat what stands before them.

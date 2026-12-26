@@ -230,6 +230,9 @@ mod tests {
             "tag_name": "v1.0.12",
             "html_url": "https://github.com/o/tapkvm/releases/tag/v1.0.12",
             "assets": [
+                // The keyboard-bridge firmware (D202) is never an update of the server.
+                a("tapkvm-hid-bridge-1.0.12-pico.uf2"),
+                a("tapkvm-hid-bridge-1.0.12-pico2.uf2"),
                 a("tapkvm-1.0.12-armv7-unknown-linux-musleabihf.tapkvmpkg"),
                 a("tapkvm-1.0.12-arm-unknown-linux-musleabihf.tapkvmpkg"),
                 a("tapkvm-1.0.12-x86_64-unknown-linux-musl.tapkvmpkg"),

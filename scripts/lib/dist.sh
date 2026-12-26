@@ -9,6 +9,8 @@
 #                               tapkvm-client.exe on Windows; tapkvm-android.apk
 #                               in bin/android, D157), SHA256SUMS, VARIANT
 #     packages/                 .deb, .rpm, zips (scripts/package.sh)
+#     firmware/                 the keyboard-bridge firmware, one .uf2 for each board, licences, SHA256SUMS
+#                               (scripts/build-firmware.sh, D202)
 #     PLATFORMS.md              which folder is for which device
 #     sbom.cdx.json             what every binary is made of
 #   dist/dev/                   the same for development builds (--variant dev)
@@ -63,6 +65,20 @@ dist_bin() {
 # dist_packages VARIANT: the packages' folder.
 dist_packages() { local d; d=$(dist_variant_dir "$1") || return 1; echo "$d/packages"; }
 
+# dist_firmware VARIANT: the folder of the keyboard-bridge firmware.
+dist_firmware() { local d; d=$(dist_variant_dir "$1") || return 1; echo "$d/firmware"; }
+# dist_clear_build VARIANT [FOLDER...]: remove the programs and the firmware of the build
+# before, but keep each FOLDER of bin/.
+dist_clear_build() {
+  local d root k keep; root=$(dist_variant_dir "$1") || return 1; shift
+  for d in "$root/bin"/*; do
+    [ -e "$d" ] || continue
+    keep=0; for k in "$@"; do [ "$d" = "$k" ] && keep=1; done
+    [ "$keep" = 1 ] || rm -rf "$d"
+  done
+  rm -rf "$root/firmware"
+}
+
 # dist_check [SERVER-VERSION [CLIENT-VERSION]]: every file in dist/ is where the layout puts it, every
 # binaries folder has its binaries, and (with versions) every package in a
 # packages folder is of the version of its part (D190; one version given: of both). Prints what is wrong; returns 1 if
@@ -78,7 +94,7 @@ dist_check() {
     [ -d "dist/$v" ] || continue
     for sub in "dist/$v"/* "dist/$v"/.[!.]*; do
       [ -e "$sub" ] || continue
-      case "${sub##*/}" in bin | packages | PLATFORMS.md | sbom.cdx.json) ;; *) echo "dist: $sub is outside the layout"; bad=1 ;; esac
+      case "${sub##*/}" in bin | packages | firmware | PLATFORMS.md | sbom.cdx.json) ;; *) echo "dist: $sub is outside the layout"; bad=1 ;; esac
     done
     for p in "dist/$v/bin"/* "dist/$v/bin"/.[!.]*; do
       [ -e "$p" ] || continue
@@ -91,6 +107,25 @@ dist_check() {
         [ -f "$p/${name#\*}" ] || { echo "dist: $p/SHA256SUMS lists ${name#\*}, which is missing"; bad=1; }
       done < "$f"
     done
+    if [ -d "dist/$v/firmware" ]; then
+      p="dist/$v/firmware"
+      for f in "$p"/* "$p"/.[!.]*; do
+        [ -e "$f" ] || continue
+        case "${f##*/}" in
+          SHA256SUMS) ;;
+          tapkvm-hid-bridge-*-pico.uf2 | tapkvm-hid-bridge-*-pico2.uf2 | tapkvm-hid-bridge-*-licenses.txt)
+            case "$f" in
+              *"-hid-bridge-${sv:-*}-pico.uf2" | *"-hid-bridge-${sv:-*}-pico2.uf2" | *"-hid-bridge-${sv:-*}-licenses.txt") ;;
+              *) [ -z "$sv" ] || { echo "dist: $f is not of version $sv (left over from an earlier build?)"; bad=1; } ;;
+            esac ;;
+          *) echo "dist: $f is outside the layout"; bad=1 ;;
+        esac
+      done
+      if [ ! -f "$p/SHA256SUMS" ]; then echo "dist: $p has no SHA256SUMS"; bad=1
+      elif ! (cd "$p" && if command -v sha256sum >/dev/null; then sha256sum -c SHA256SUMS; else shasum -a 256 -c SHA256SUMS; fi) >/dev/null 2>&1; then
+        echo "dist: $p: SHA256SUMS does not match the files"; bad=1
+      fi
+    fi
     if [ -n "$sv" ] && [ -d "dist/$v/packages" ]; then
       for f in "dist/$v/packages"/*; do
         [ -f "$f" ] || continue

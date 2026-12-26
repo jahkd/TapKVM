@@ -10,6 +10,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 ## [Unreleased]
 
 ### Added
+- **Keyboard and mouse bridge for the Raspberry Pi Pico and Pico 2 (D202).** The release has a UF2 file for each board. Hold BOOTSEL, connect the board and copy the file. The wires need no resistors ([WIRING.md](docs/WIRING.md)). It has only passed tests on a computer. The licence texts of its parts are in `tapkvm-hid-bridge-<version>-licenses.txt`.
 - **`setup-pi.sh --no-wifi` keeps Wi-Fi off (D200).** Updates keep the choice. `--wifi` turns it on again.
 - [WIRING.md](docs/WIRING.md) shows each wire of a Raspberry Pi, a C790 and an Arduino Micro in large drawings. It has the safe wire for the answer of a 5 V Arduino.
 - The admin page and `admin kvm status` give the USB port of an Arduino a mark in the list of serial ports. The bridge sketch does not read keys from that port (D201).

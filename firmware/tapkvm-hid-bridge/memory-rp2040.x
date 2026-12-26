@@ -1,4 +1,4 @@
-/* Raspberry Pi Pico: 2 MB flash, 264 kB RAM. */
+/* RP2040 (Raspberry Pi Pico): 2 MB flash, 264 kB RAM. build.rs copies this file to memory.x. */
 MEMORY {
     BOOT2 : ORIGIN = 0x10000000, LENGTH = 0x100
     FLASH : ORIGIN = 0x10000100, LENGTH = 2048K - 0x100

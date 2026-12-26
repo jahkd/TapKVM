@@ -36,6 +36,8 @@
 # A server release holds, per CPU type:
 #   tapkvm-<v>-<target>.tapkvmpkg     signed update package (System → Maintenance → Update TapKVM)
 #   tapkvm-server_<v>_<arch>.deb, tapkvm-server-<v>-<rel>.<arch>.rpm
+# and the keyboard-bridge firmware (D202): tapkvm-hid-bridge-<v>-pico.uf2 and -pico2.uf2,
+# with the licence texts of its parts in tapkvm-hid-bridge-<v>-licenses.txt.
 # A client release holds, per platform (D144): tapkvm-client_<v>_<arch>.deb,
 #   tapkvm-client-<v>-<rel>.<arch>.rpm, tapkvm-client-<v>-linux-<arch>.tar.gz,
 #   and the same for older systems (D153, glibc 2.17): tapkvm-client-compat_<v>_<arch>.deb,
@@ -49,7 +51,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"; cd "$ROOT"
 RELEASE_FORMAT=1
 die() { printf '\033[31merror:\033[0m %s\n' "$*" >&2; exit 1; }
 say() { printf '\033[1;36m==> %s\033[0m\n' "$*"; }
-usage() { sed -n '2,46p' "$0"; exit "${1:-0}"; }
+usage() { sed -n '2,47p' "$0"; exit "${1:-0}"; }
 SEMVER='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'
 LINUX_TARGETS=(armv7-unknown-linux-musleabihf aarch64-unknown-linux-musl riscv64gc-unknown-linux-musl x86_64-unknown-linux-musl)
 
@@ -214,6 +216,14 @@ server_files() {
     say "update package $t"
     cargo xtask bundle --version "$v" --target "$t" --binary "$b/tapkvm-server" ${keyarg[@]+"${keyarg[@]}"} -o "$OUT/tapkvm-$v-$t.tapkvmpkg"
   done
+  # The keyboard-bridge firmware (D202): the file for each board, checked again.
+  local fw; fw="$(dist_firmware prod)/tapkvm-hid-bridge-$v"
+  for t in pico.uf2 pico2.uf2 licenses.txt; do
+    [ -f "$fw-$t" ] || die "$fw-$t is missing (scripts/build-firmware.sh makes it)"
+  done
+  say "keyboard-bridge firmware"
+  cargo xtask uf2 check "$fw-pico.uf2" "$fw-pico2.uf2" || die "the firmware is not good: scripts/build-firmware.sh makes it again"
+  cp "$fw-pico.uf2" "$fw-pico2.uf2" "$fw-licenses.txt" "$OUT/"
   say ".deb and .rpm"
   scripts/package.sh deb --part server --out "$OUT"
   scripts/package.sh rpm --part server --out "$OUT"
@@ -288,6 +298,8 @@ seal() {
       local kind=other target=""
       case "$f" in
         *.tapkvmpkg) kind=update; target=${f#tapkvm-"$v"-}; target=${target%.tapkvmpkg} ;;
+        tapkvm-hid-bridge-*.uf2) kind=firmware; target=${f#tapkvm-hid-bridge-"$v"-}; target=${target%.uf2} ;;
+        tapkvm-hid-bridge-*-licenses.txt) kind=licences ;;
         *.deb) kind=deb ;; *.rpm) kind=rpm ;;
         tapkvm-client-*-windows-x64.zip) kind=client; target=windows ;;
         tapkvm-client-*-windows-arm64.zip) kind=client; target=windows-arm64 ;;
@@ -370,6 +382,7 @@ cmd_build() {
       say "building ${#targets[@]} targets (scripts/build-all.sh)"
       scripts/build-all.sh "${targets[@]}"
     fi
+    [ "$PART" = client ] || scripts/build-firmware.sh
   fi
   # The release folder is new (checked above): only this run's signed files go in (D142).
   mkdir -p "$OUT"

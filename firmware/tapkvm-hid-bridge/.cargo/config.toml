@@ -1,5 +1,10 @@
+# Raspberry Pi Pico and Arduino Nano RP2040 Connect. For a Pico 2, add
+# --target thumbv8m.main-none-eabihf. scripts/build-firmware.sh builds all.
 [build]
 target = "thumbv6m-none-eabi"
 
 [target.thumbv6m-none-eabi]
 rustflags = ["-C", "link-arg=--nmagic", "-C", "link-arg=-Tlink.x"]
+
+[target."thumbv8m.main-none-eabihf"]
+rustflags = ["-C", "link-arg=--nmagic", "-C", "link-arg=-Tlink.x", "-C", "target-cpu=cortex-m33"]
