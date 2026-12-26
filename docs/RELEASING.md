@@ -221,7 +221,7 @@ This policy stays until the owner changes it. Then this section changes.
 
 ### macOS files built on a Mac
 
-CI builds the macOS files on the GitHub macOS runners (job `macos-arm64`, the Apple Silicon set, on macOS 27). When that build does not succeed, the job `macos-arm64-fallback` runs the same steps on macOS 26 (D168). Sometimes GitHub gives no macOS runner to either of them. This occurred before 1.0.15 and for each tag with macOS files from 1.1.3 to `client-v1.3.2` ("The job was not acquired by Runner of type hosted even after multiple attempts"). Then the owner can decide to build them on a Mac for that one release. The next release goes back to CI.
+CI builds the macOS files on the GitHub macOS runners (job `macos-arm64`, the Apple Silicon set, on macOS 27). When that build does not succeed, the job `macos-arm64-fallback` runs the same steps on macOS 26 (D168). Sometimes GitHub gives no macOS runner to either of them. This occurred before 1.0.15 and for each tag with macOS files from 1.1.3 to `client-v1.4.0` ("The job was not acquired by Runner of type hosted even after multiple attempts"). Then the owner can decide to build them on a Mac for that one release. The next release goes back to CI.
 
 Such a build ends as `abandoned` (GitHub shows it as cancelled). When both builds end so, the job `macos` fails and says that GitHub gave it no runner (D151). If a runner is available later, run the failed jobs again. Do not set the variable and run the same tag again: the release job is then skipped, and nothing is published (D151). Use the steps in "After the tag" below.
 
@@ -245,7 +245,7 @@ There are two ways: decide before the tag, or finish a release whose tag is alre
 
 The build provenance (`gh attestation verify`, which `gh` 2.46 does not have) covers only the files that CI built. For the macOS files of such a release, the signed `SHA256SUMS-desktop` gives the proof.
 
-**After the tag** (1.1.6, 1.2.0, 1.3.0 and the clients 1.3.2 were made this way). All jobs passed but macOS, thus CI made no draft:
+**After the tag** (1.1.6, 1.2.0, 1.3.0, the clients 1.3.2 and the clients 1.4.0 were made this way). All jobs passed but macOS, thus CI made no draft:
 
 1. Make sure that only the three macOS jobs did not pass: `gh run view <run>`. If another job failed, find the cause first.
 2. Build the disk image on the Mac from the tag (step 3 above). Copy it to the machine with the release key. Keep it out of `dist/`: the gate refuses a release folder that has no signed list.

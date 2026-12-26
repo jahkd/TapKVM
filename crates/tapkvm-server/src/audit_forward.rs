@@ -70,11 +70,18 @@ static LAST_SENT: AtomicU64 = AtomicU64::new(0);
 /// Hand an entry to the forwarder (called by `Db::audit` after the write).
 /// Never blocks; a full queue counts a drop.
 pub fn offer(r: Record) {
-    if let Some(tx) = TX.get()
-        && tx.try_send(r).is_err()
-    {
+    if let Some(tx) = TX.get() {
+        offer_to(tx, r);
+    }
+}
+
+/// False when the entry was dropped (and counted).
+fn offer_to(tx: &mpsc::Sender<Record>, r: Record) -> bool {
+    let taken = tx.try_send(r).is_ok();
+    if !taken {
         DROPPED.fetch_add(1, Relaxed);
     }
+    taken
 }
 
 /// Where entries go.
@@ -688,20 +695,22 @@ mod tests {
         assert_eq!(v["audit"][0]["hash"], "ab".repeat(32));
     }
 
-    /// The point of the design: forwarding never makes a caller wait.
-    #[tokio::test]
-    async fn a_full_queue_drops_and_counts_instead_of_blocking() {
+    /// The point of the design: forwarding never makes a caller wait. Nothing
+    /// reads this queue, so a call that waits for a place would never end. The
+    /// long limit is only for that case: a busy computer must not fail the test.
+    #[test]
+    fn a_full_queue_drops_and_counts_instead_of_blocking() {
         let (tx, mut rx) = mpsc::channel::<Record>(2);
         let before = DROPPED.load(Relaxed);
-        let started = Instant::now();
-        for _ in 0..10 {
-            if tx.try_send(rec("a", "b", "ok")).is_err() {
-                DROPPED.fetch_add(1, Relaxed);
-            }
-        }
-        assert!(started.elapsed() < Duration::from_millis(50));
-        assert_eq!(DROPPED.load(Relaxed) - before, 8);
-        assert!(rx.recv().await.is_some());
+        let (done, ended) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let taken: Vec<bool> = (0..10).map(|_| offer_to(&tx, rec("a", "b", "ok"))).collect();
+            let _ = done.send(taken);
+        });
+        let taken = ended.recv_timeout(Duration::from_secs(30)).expect("a full queue made the caller wait");
+        assert_eq!(taken, [true, true, false, false, false, false, false, false, false, false]);
+        assert!(DROPPED.load(Relaxed) - before >= 8, "each drop is counted");
+        assert!(rx.try_recv().is_ok(), "the first entries are kept");
     }
 
     /// End to end over TCP: entries arrive octet-counted, in order, with the

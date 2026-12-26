@@ -67,8 +67,9 @@
 - **1.1.2 (D165, D166):** the screens of the Android app are Kotlin and Jetpack Compose over the Rust engine. The docs and the app text follow ASD-STE100, and `scripts/lib/check-ste.sh` checks them.
 - **1.1.6 (D167, D168):** the Android app works with the *Nearby devices* permission of Android 17 and stays on Wi-Fi. CI builds the disk image on macOS 26 if macOS 27 gives no runner. GitHub gave no macOS runner for this release, so its disk image was built on a MacBook.
 - **1.2.0 (D169–D178):** the summary is in `CHANGELOG.md`. GitHub gave no macOS runner in two tries, so the disk image was built on a MacBook from the commit of the tag. The other files are from CI.
-- **1.3.0 (D179–D189):** the summary is at the top of this file. It is the last release with the server and the clients together, and it stays "Latest" on GitHub. The owner tried the draft on the devices before the publication. GitHub gave no macOS runner, so the disk image was built on a MacBook from the tag.
-- **Published on GitHub:** 1.3.0 ("Latest"), the clients 1.3.2 (2026-12-24) and the server 1.3.2 (2026-12-25). The server 1.3.1 (2026-12-24) is there too. The tag `client-v1.3.1` has no release. The owner removed all releases and tags before 1.3.0 one time, on 2026-12-23. Their commits are in `main`.
+- **1.3.0 (D179–D189):** the summary is at the top of this file. It was "Latest" on GitHub until 1.4.0. The owner tried the draft on the devices before the publication. GitHub gave no macOS runner, so the disk image was built on a MacBook from the tag.
+- **1.4.0 (D191–D199), 2026-12-26:** the server, the clients and the first joint release. The two changelogs have the summary. GitHub gave no macOS runner in two tries, so the disk image was built on a MacBook from the tag. The other files are from CI.
+- **Published on GitHub:** 1.4.0 as `v1.4.0` ("Latest"), `server-v1.4.0` and `client-v1.4.0`. Before it: 1.3.0, the server 1.3.1 and 1.3.2, and the clients 1.3.2. The tag `client-v1.3.1` has no release. The owner removed all releases and tags before 1.3.0 one time, on 2026-12-23. Their commits are in `main`.
 
 **Verification so far:**
 - **1856 Rust tests** in the gate run of 2026-12-23 (1428 server, 252 client, 35 remote access, 90 Android engine, 8 protocol, 4 keyboard-bridge protocol, 24 update packages, 15 tooling). These are unit tests plus in-process API, WebSocket, supervisor, permission, terminal and feature-interaction suites. Also property tests, upgrade fixtures of 1.0.0 and 1.0.10, and robustness tests. 10 fuzz targets (`fuzz/`, 30 s each in CI). Shell tests: update apply/roll-back, uninstall, attribution check. clippy `-D warnings` and cargo-deny pass with no advisory exceptions.
@@ -88,12 +89,12 @@ Before the reinstall, the 1.0.0 development build passed 21 feature checks on th
 - **Since 1.0.10:** a DVR is the source (1280×1024@60, relative mouse). A Pi 3B with a desktop is a full-screen screen (`tapkvm-viewer-kiosk` up to 1.0.14, `tapkvm-client-kiosk` from 1.0.15).
 - **Not yet on the device:** mouse capture, 1080p sources, sound end to end over I2S, Home Assistant, real alert destinations.
 
-- **A box that moves (D192, D193), not released:**
+- **A box that moves (D192, D193), in 1.4.0:**
   - The apps find a box with a new address by its certificate, and save the address.
   - The server writes a new address, a new hostname and another board to the audit trail. It connects its services again.
   - The power pins wait for a confirmation on another board.
 
-- **For 1.4.0, not released:**
+- **In 1.4.0, with the next step for each:**
   - ARMv6 is gone (D194): no server and no client for the Pi Zero, Zero W and Pi 1. A 32-bit Pi 2, 3, 4 or Zero 2 W with an older `.deb` needs one install by hand.
   - `setup-pi.sh --serial-adapter` for a Raspberry Pi 3B+ with an Arduino Micro (D195). The next step is the real board: 1080p30 and 720p60, sound, and the adapter.
   - In the desktop client, errors and updates are dialogs. In the client and the Android app, the admin page is in the menu of the box.
@@ -104,8 +105,9 @@ Before the reinstall, the 1.0.0 development build passed 21 feature checks on th
 - **Two streams at the same time, full and light:** studied, not built. The protocol and the tunnel permit it. Nobody measured a Raspberry Pi 3B+ that decodes, scales and encodes a second picture. Measure that first. With 1080p30, the encoder has no room for a second stream. A Zero 2 W as the server stays at one stream.
 
 ## Priorities (in order)
-0. **After 1.3.0:**
-   - The update that installs by itself, on the Pi 3B screen and on the phone. Only a published release can show it, and the clients 1.3.2 are the first full test.
+0. **After 1.4.0:**
+   - The update that installs by itself, on the Pi 3B screen and on the phone. Only a published release can show it. A full-screen client that comes from 1.3.2 can stay off one time, until the next sign-in on that computer (D198).
+   - A box that restarts after system updates (D197), and a client that starts again by itself on a real Mac and on Windows (D198).
    - The USB connection between the Pi Zero W and the DVR. It ended at a daily restart on 2026-12-22, before the update of that day. The controller of the Pi waits, and the DVR does not answer. Examine the cable and the port of the DVR first.
    - The video restarts with "not-negotiated" (D189). None occurred in the first 14 hours with 1.3.0. Look in the log again after some days.
    - The separate releases (D179, D190) reach the devices. On 2026-12-24 the box found its own server update on the admin page and installed it. On 2026-12-25 the Pi 3B screen and a Windows client had the client release 1.3.2. The server release 1.3.2 has the correction for the tunnel (D191). Install it on a box with the tunnel on, and make sure that the apps connect from the internet. <!-- history -->
