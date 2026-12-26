@@ -428,22 +428,42 @@ impl Service {
     }
 }
 
+/// Wait until somebody has opened and closed the pipe. The kernel says so
+/// (POLLHUP) also when that was before this call, and never before it happened.
+fn opened_by_somebody(pipe: &std::fs::File) -> bool {
+    #[repr(C)]
+    struct PollFd {
+        fd: std::ffi::c_int,
+        events: std::ffi::c_short,
+        revents: std::ffi::c_short,
+    }
+    unsafe extern "C" {
+        fn poll(fds: *mut PollFd, n: std::ffi::c_ulong, ms: std::ffi::c_int) -> std::ffi::c_int;
+    }
+    const POLLHUP: std::ffi::c_short = 0x10;
+    let mut p = PollFd { fd: std::os::fd::AsRawFd::as_raw_fd(pipe), events: 0, revents: 0 };
+    // SAFETY: one valid entry, and the file is open during the call.
+    unsafe { poll(&mut p, 1, 10_000) == 1 && p.revents & POLLHUP != 0 }
+}
+
 #[test]
 fn the_client_asks_and_starts_what_the_service_installed() {
+    use std::os::unix::fs::OpenOptionsExt;
+    const O_NONBLOCK: i32 = 0o4000;
     let s = Service::new("ask-good");
     set_state(&s.dir, true, "an old answer").unwrap();
     let disk = Mutex::new("1.4.0");
+    // The service listens before the client asks, as systemd does.
+    let mut pipe = std::fs::OpenOptions::new().read(true).custom_flags(O_NONBLOCK).open(s.dir.join(ASK)).unwrap();
     std::thread::scope(|t| {
         t.spawn(|| {
-            // Somebody opened the pipe: this side does not wait for data in it.
-            let mut pipe = std::fs::File::open(s.dir.join(ASK)).unwrap();
+            assert!(opened_by_somebody(&pipe), "nobody asked");
             assert_eq!(pipe.read(&mut [0; 8]).unwrap(), 0, "the wish carries nothing");
             set_state(&s.dir, false, "").unwrap();
             std::thread::sleep(Duration::from_millis(300));
             *disk.lock().unwrap() = "1.5.0";
             set_state(&s.dir, true, "installed").unwrap();
         });
-        std::thread::sleep(Duration::from_millis(100));
         assert_eq!(s.ask(true, &|| Some(disk.lock().unwrap().to_string())), Ok("1.5.0".into()));
     });
 }
