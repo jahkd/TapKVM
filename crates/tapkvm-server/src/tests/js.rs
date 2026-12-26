@@ -1826,6 +1826,10 @@ fn the_remote_access_form_follows_its_state() {
     let at = app.find("async function loadTunnel").expect("loadTunnel");
     assert!(app[at..at + 2000].contains("tunnelForm(r)"), "the page uses tunnelForm");
     assert!(app[at..at + 2000].contains("tunnelState(r)") && app[at..at + 2000].contains("st.off"), "the page uses tunnelState");
+    assert!(
+        app[at..at + 2000].contains("rtPoll = setTimeout(guard(() => loadTunnel(true))"),
+        "a page that opens while remote access is turned on looks again"
+    );
     // The state. A token that is left while the setting is off (a reset, a restore) shows,
     // and "Turn remote access off" is there for it.
     for (r, want) in [
@@ -1837,6 +1841,11 @@ fn the_remote_access_form_follows_its_state() {
             "{ enabled: false, helper: { configured: true, running: true, connected: true } }",
             "warn|off, but the tunnel still has a token|true",
         ),
+        // While a first "on" runs, the token is there before the setting: no left-over token.
+        ("{ enabled: false, task: 7, helper: { configured: true, running: true, connected: false } }", "|turning on|false"),
+        ("{ enabled: false, task: 7, helper: { configured: false, running: false } }", "|turning on|false"),
+        ("{ enabled: false, task: null, helper: { configured: true } }", "warn|off, but the tunnel still has a token|true"),
+        ("{ enabled: true, task: 7, helper: { configured: true, running: true, connected: true } }", "ok|connected|true"),
         ("{ enabled: true, helper: { configured: true, running: true, connected: true } }", "ok|connected|true"),
         ("{ enabled: true, helper: { configured: true, running: true, connected: false } }", "warn|connecting|true"),
         ("{ enabled: true, helper: { configured: true, running: true, connected: null } }", "|running|true"),
@@ -1945,7 +1954,7 @@ fn session_page() -> Context {
         const window = {};
         const [route, refresh, renderElevation, stopLogLive, loadingNotes, listsFailed] = Array(6).fill(() => {});
         const emptyWatch = { takeRecords() {} }, lyPoll = { cancel() {} };
-        let jbPoll = null, lbPoll = null, suPoll = null, bkPoll = null, toolsTimer = null;
+        let jbPoll = null, lbPoll = null, suPoll = null, rtPoll = null, bkPoll = null, toolsTimer = null;
         const ask = () => Promise.resolve({ password: "x" });
         $("#login-view").classList.add("hidden");
         globalThis.loginShown = () => !$("#login-view").classList.contains("hidden");

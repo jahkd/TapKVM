@@ -27,6 +27,20 @@ for a in install upgrade; do
   grep -q "this CPU is ARMv6" <<<"$out" || fail "the ARMv6 guard did not say why: $out"
   sh /var/lib/dpkg/info/tapkvm-server.preinst "$a" || fail "the ARMv6 guard refused this CPU ($a)"
 done
+# `init` is a command of root, also after a factory reset. The files that it makes
+# are for the account of the server, or the server cannot start (D135).
+O=/tmp/owner; install -d "$O" && install -d -o nobody "$O/data"
+own() { env TAPKVM_CONFIG="$O/config.toml" TAPKVM_DATA_DIR="$O/data" TAPKVM_RUNTIME_DIR="$O/run" "$@"; }
+own tapkvm-server init --credentials-file "$O/login" > "$O/log" 2>&1 || { cat "$O/log"; fail "init in a folder of another account"; }
+for f in tapkvm.lock tapkvm.db cert.pem key.pem; do
+  [ "$(stat -c %U "$O/data/$f")" = nobody ] || fail "init as root keeps $f for $(stat -c %U "$O/data/$f")"
+done
+[ "$(stat -c %a "$O/data/key.pem")" = 600 ] || fail "the TLS key is readable by others"
+# A key that an older version left to root is given back.
+chown root "$O/data/key.pem"
+own tapkvm-server fingerprint > /dev/null || fail "fingerprint as root"
+[ "$(stat -c %U "$O/data/key.pem")" = nobody ] || fail "a TLS key of root is not repaired"
+rm -rf "$O"
 dpkg -s tapkvm-server | grep -q '^Status: install ok installed' || fail "dpkg -s tapkvm-server"
 # The shipped scripts (installer, uninstaller) run awk: the package brings it.
 command -v awk >/dev/null || fail "awk missing after the install (a dependency of tapkvm-server)"
@@ -94,7 +108,21 @@ done
 grep -q "Kept /etc/tapkvm-tunnel" /tmp/remove.log || fail "the removal does not name the token that it keeps"
 rmdir /run/systemd/system
 dpkg -i "$SRV" > /tmp/again.log 2>&1 || { cat /tmp/again.log; fail "install after a removal"; }
+[ ! -L "$W/tapkvm-server.service.wants/tapkvm-tunnel.service" ] || fail "a left-over token turned remote access on"
+# The database of a device with remote access on: a SQLite file with the table settings and
+# one row, tunnel.enabled=1. The image has no program that can make it.
+mkdir -p /var/lib/tapkvm
+base64 -d > /tmp/on.gz <<'DB'
+H4sIAAAAAAAC/wsO9MksSVVIyy/KTSxRMGZgYmBkZHBQUGBgADIZGJgZEIARiFnQ+IQAE4NeVSEv4w8GJsYiBsYixuMMIx4EM7KJ
+y8oyVpckJuWkFqeWlGTmpRfDaCbnIFfHEFeFEEcnH1cFmKhGdmqlQohrRIhCQJCnr2NQpIK3a6SOQlliTmkqWFxTn4lN3FmWkSEz
+LyW1orgwBxin8YmlJflgfjzMnHhDGAsUrxwg1/CCIpLxDQMQjYJhDoQYmTX5S0rz8lJz9FLzQMkvxZALHP/vGIBoFAx7IMisyYma
+AABGpWAXAAYAAA==
+DB
+gzip -dc /tmp/on.gz > /var/lib/tapkvm/tapkvm.db
+[ "$(tapkvm-server remote-access)" = on ] || fail "tapkvm-server remote-access does not read the setting"
+dpkg -i "$SRV" > /tmp/again.log 2>&1 || { cat /tmp/again.log; fail "install with remote access on"; }
 [ -L "$W/tapkvm-server.service.wants/tapkvm-tunnel.service" ] || fail "remote access is off after a removal and a new install"
+rm -rf /var/lib/tapkvm
 echo "-- purge"
 apt-get purge -y -qq tapkvm-server > /tmp/purge.log 2>&1 || { cat /tmp/purge.log; fail "purge"; }
 ! dpkg -s tapkvm-server 2>/dev/null | grep -q '^Status: install ok' || fail "tapkvm-server still installed"

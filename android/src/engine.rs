@@ -9,6 +9,7 @@ use crate::store::{Saved, Sealer};
 use crate::{keys, nearby::Nearby, pairing, store, tls};
 use serde_json::{Value, json};
 use std::path::PathBuf;
+use std::sync::{Mutex, MutexGuard};
 use std::time::Instant;
 use tapkvm_proto::Control;
 use tapkvm_reach::restart::{CALLED_OFF, Postpone};
@@ -29,6 +30,8 @@ pub struct Engine {
     sink: Sink,
     /// The dev build's sample boxes (D162).
     samples: bool,
+    /// The number of the last pairing ([`Engine::new_pairing`]).
+    pairing: i32,
 }
 
 /// The dev build's sample boxes: on the list to try the screens, with no stream.
@@ -59,6 +62,7 @@ impl Engine {
             live: None,
             sink,
             samples: cfg!(feature = "samples"),
+            pairing: 0,
         }
     }
 
@@ -159,6 +163,7 @@ impl Engine {
                 let status = match self.checker.get(&b.addr) {
                     Some(Status::Online) => "online",
                     Some(Status::Offline) => "offline",
+                    Some(Status::OtherBox) => "other",
                     None => "unknown",
                 };
                 json!({ "name": b.name, "address": b.addr, "signedIn": b.token.is_some(), "tunnel": b.tunnel.is_some(), "status": status })
@@ -268,30 +273,26 @@ impl Engine {
         )))
     }
 
-    /// Pair (network): the box adds this phone and gives it a token.
-    pub fn pair(&mut self, text: &str, device: &str) -> String {
-        let l = match pairing::parse(text) {
-            Ok(l) => l,
-            Err(e) => return error(e),
-        };
-        if let Some(e) = self.re_pin(&l) {
-            return e;
-        }
-        match pairing::pair(&l, device) {
-            Ok(done) => self.paired(&l, done),
-            Err(e) => error(e),
-        }
+    /// The number of a pairing that starts now. A pairing with a number from before is not
+    /// kept: the person does not wait for it any more. So closing its sheet asks for one too.
+    pub fn new_pairing(&mut self) -> i32 {
+        self.pairing = self.pairing.wrapping_add(1);
+        self.pairing
     }
 
-    /// Keep a box that paired: `{name}`.
-    pub fn paired(&mut self, l: &pairing::PairLink, done: pairing::Paired) -> String {
+    /// Keep a box that paired, with the number `no` of the pairing: `{name}`. `Err` is the answer
+    /// when it is not kept: `{stopped}`, or the error.
+    pub fn paired(&mut self, l: &pairing::PairLink, done: pairing::Paired, no: i32) -> Result<String, String> {
+        if no != self.pairing {
+            return Err(json!({ "stopped": done.name }).to_string());
+        }
         if let Some(e) = self.re_pin(l) {
-            return e;
+            return Err(e);
         }
         let old = self.find(&l.host).cloned().unwrap_or_else(|| Saved { name: done.name, ..Default::default() });
         let name = old.name.clone();
         self.keep(Saved { addr: l.host.clone(), fp: l.fp.clone(), token: Some(done.token), tunnel: done.tunnel, ..old });
-        json!({ "name": name }).to_string()
+        Ok(json!({ "name": name }).to_string())
     }
 
     /// Rename a box, and set its internet address (empty text keeps it): "" or the reason.
@@ -317,6 +318,8 @@ impl Engine {
 
     /// Remove a box and its token from this phone.
     pub fn remove(&mut self, address: &str) {
+        // A pairing that still runs can be for this box: it does not bring the box back.
+        self.new_pairing();
         let open = self.live.as_ref().and_then(|(a, _)| self.shown(a)).map(|b| b.addr.clone());
         if open.is_some() && open == self.shown(address).map(|b| b.addr.clone()) {
             self.close();
@@ -482,6 +485,33 @@ impl Engine {
         ]
         .join("\n")
     }
+}
+
+/// Pair (network): the box adds this phone and gives it a token. `no`: the number from
+/// [`Engine::new_pairing`]. The engine is locked only before and after the network. A sign-in
+/// that is not kept is ended on the box.
+pub fn pair(engine: &Mutex<Engine>, text: &str, device: &str, no: i32) -> String {
+    let lock = || -> MutexGuard<Engine> { engine.lock().unwrap_or_else(|e| e.into_inner()) };
+    let l = match pairing::parse(text) {
+        Ok(l) => l,
+        Err(e) => return error(e),
+    };
+    // Never send the code to another certificate for a box this phone trusts (D177).
+    if let Some(refused) = lock().re_pin(&l) {
+        return refused;
+    }
+    let done = match pairing::pair(&l, device) {
+        Ok(done) => done,
+        Err(e) => return error(e),
+    };
+    let token = done.token.clone();
+    let kept = lock().paired(&l, done, no);
+    kept.unwrap_or_else(|not_kept| {
+        if let Err(e) = live::sign_out(&l.host, &l.fp, &token) {
+            log::warn!("tapkvm-android: a pairing that is not kept is not ended on the box: {e}");
+        }
+        not_kept
+    })
 }
 
 /// First contact, as the desktop's `net::info`: the box's name, its protocol and

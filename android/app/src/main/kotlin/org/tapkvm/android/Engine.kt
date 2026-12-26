@@ -36,8 +36,17 @@ interface EngineApi {
     /** Read a pairing link: `{host, code, fingerprint}` or `{error}`. */
     fun pairLink(text: String): String
 
-    /** Network. Pair with the link's box: `{name}` or `{error}`. */
-    fun pair(text: String, device: String): String
+    /**
+     * The number of a pairing that starts now. A pairing from before is then not kept: ask for a
+     * number also when the person does not wait for it any more.
+     */
+    fun newPairing(): Int
+
+    /**
+     * Network. Pair with the link's box, with the number from [newPairing]: `{name}`, `{error}`, or
+     * `{stopped}` with the name of the box when the answer came too late.
+     */
+    fun pair(text: String, device: String, number: Int): String
 
     /** Rename a box and set its internet address (empty: keep it): "" or the reason. */
     fun edit(address: String, name: String, tunnel: String): String
@@ -133,7 +142,8 @@ object Engine : EngineApi {
     external override fun signIn(address: String, user: String, password: String, code: String): String
     external override fun deviceName(): String
     external override fun pairLink(text: String): String
-    external override fun pair(text: String, device: String): String
+    external override fun newPairing(): Int
+    external override fun pair(text: String, device: String, number: Int): String
     external override fun edit(address: String, name: String, tunnel: String): String
     external override fun remove(address: String)
     external override fun open(address: String): String

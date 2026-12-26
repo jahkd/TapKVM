@@ -36,24 +36,50 @@ pub fn ensure(data_dir: &Path, hostname: &str) -> anyhow::Result<TlsFiles> {
         params.not_after = rcgen::date_time_ymd(2124, 1, 1);
         let kp = rcgen::KeyPair::generate()?;
         let c = params.self_signed(&kp)?;
-        std::fs::write(&cert, c.pem())?;
-        write_private(&key, kp.serialize_pem().as_bytes())?;
+        write_file(&cert, c.pem().as_bytes(), 0o644)?;
+        write_file(&key, kp.serialize_pem().as_bytes(), 0o600)?;
         tracing::info!("generated a new self-signed TLS certificate in {}", data_dir.display());
     }
+    // `init` and `fingerprint` run as root, the server does not.
+    #[cfg(unix)]
+    repair_owner(data_dir, crate::db::owner_for(&key, crate::config::euid()), &|f, uid, gid| {
+        std::os::unix::fs::fchown(f, Some(uid), Some(gid))
+    });
     let fingerprint = fingerprint_of_pem(&std::fs::read_to_string(&cert)?)?;
     Ok(TlsFiles { cert, key, fingerprint })
 }
 
-fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
+/// A new file for the owner of the folder, in place of what is at `path`.
+fn write_file(path: &Path, data: &[u8], mode: u32) -> anyhow::Result<()> {
     use std::io::Write;
-    let mut o = std::fs::OpenOptions::new();
-    o.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        o.mode(0o600);
+    let mut f = crate::db::create_with(path, mode)?;
+    f.write_all(data)?;
+    f.sync_all()?;
+    Ok(())
+}
+
+/// The certificate and its key, and the self-signed pair behind an uploaded one.
+#[cfg(unix)]
+const FILES: [&str; 4] = ["cert.pem", "key.pem", "cert.self.pem", "key.self.pem"];
+
+/// Give the files that another account has to `owner`: before 1.5.0, a command of root made
+/// them for root, and the server cannot read such a key.
+#[cfg(unix)]
+fn repair_owner(data_dir: &Path, owner: Option<(u32, u32)>, chown: &dyn Fn(&std::fs::File, u32, u32) -> std::io::Result<()>) {
+    use std::os::unix::fs::OpenOptionsExt;
+    if owner.is_none() {
+        return;
     }
-    o.open(path)?.write_all(data)
+    for name in FILES {
+        // Without waiting for a pipe that somebody put there, and never through a link.
+        let f = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(data_dir.join(name));
+        match f.and_then(|f| crate::db::give_to(&f, owner, chown)) {
+            Ok(true) => tracing::info!("{name} now belongs to the account of the server"),
+            Ok(false) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => tracing::warn!("{name} can belong to another account than the server: {e}"),
+        }
+    }
 }
 
 pub fn fingerprint_of_pem(pem: &str) -> anyhow::Result<String> {
@@ -88,12 +114,12 @@ pub fn install_custom(data_dir: &Path, cert_pem: &str, key_pem: &str) -> anyhow:
     let (cert, key) = (data_dir.join("cert.pem"), data_dir.join("key.pem"));
     let (scert, skey) = (data_dir.join("cert.self.pem"), data_dir.join("key.self.pem"));
     if !scert.exists() && cert.exists() && key.exists() {
-        std::fs::copy(&cert, &scert)?;
-        std::fs::copy(&key, &skey)?;
+        write_file(&skey, &std::fs::read(&key)?, 0o600)?;
+        write_file(&scert, &std::fs::read(&cert)?, 0o644)?;
     }
     let tmp = data_dir.join("key.pem.new");
-    write_private(&tmp, key_pem.as_bytes())?;
-    std::fs::write(data_dir.join("cert.pem.new"), cert_pem)?;
+    write_file(&tmp, key_pem.as_bytes(), 0o600)?;
+    write_file(&data_dir.join("cert.pem.new"), cert_pem.as_bytes(), 0o644)?;
     std::fs::rename(data_dir.join("cert.pem.new"), &cert)?;
     std::fs::rename(&tmp, &key)?;
     Ok(fp)
@@ -136,6 +162,46 @@ mod tests {
         assert_eq!(a.fingerprint, b.fingerprint);
         assert_eq!(a.fingerprint.len(), 64);
         assert_eq!(pretty("abcd"), "AB:CD");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `init` runs as root and the server does not: root gives each file to the owner of the
+    /// folder, also one that an earlier command left with root. Never through a link.
+    #[cfg(unix)]
+    #[test]
+    fn root_gives_the_files_to_the_owner_of_the_folder() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let dir = crate::testtmp::dir("tls-owner");
+        let _ = std::fs::remove_dir_all(&dir);
+        ensure(&dir, "pi").unwrap();
+        let mode = |f: &str| std::fs::metadata(dir.join(f)).unwrap().permissions().mode() & 0o777;
+        assert_eq!((mode("cert.pem"), mode("key.pem")), (0o644, 0o600));
+        let me = std::fs::metadata(dir.join("key.pem")).unwrap();
+        // Another account than the one that the files have now.
+        let service = (me.uid() + 1, me.gid() + 1);
+        let given = |owner: Option<(u32, u32)>| {
+            let names = std::cell::RefCell::new(vec![]);
+            repair_owner(&dir, owner, &|f, uid, gid| {
+                assert_eq!((uid, gid), service);
+                let ino = f.metadata()?.ino();
+                names.borrow_mut().extend(FILES.iter().filter(|n| std::fs::metadata(dir.join(n)).is_ok_and(|m| m.ino() == ino)).copied());
+                Ok(())
+            });
+            names.into_inner()
+        };
+        assert_eq!(given(Some(service)), ["cert.pem", "key.pem"]);
+        assert!(given(None).is_empty(), "only root can give a file away");
+        assert!(given(Some((me.uid(), me.gid()))).is_empty(), "nothing to repair");
+        // A link in the folder of the service account can name any file of the system.
+        let other = dir.join("other");
+        std::fs::write(&other, "mine").unwrap();
+        std::fs::remove_file(dir.join("cert.pem")).unwrap();
+        std::os::unix::fs::symlink(&other, dir.join("cert.pem")).unwrap();
+        std::fs::hard_link(&other, dir.join("key.self.pem")).unwrap();
+        assert_eq!(given(Some(service)), ["key.pem"]);
+        // A new file does not follow the link either.
+        write_file(&dir.join("cert.pem"), b"new", 0o644).unwrap();
+        assert_eq!(std::fs::read_to_string(&other).unwrap(), "mine");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -100,7 +100,7 @@ impl TapKvmApp {
     /// Change the settings and save them. `f` gets the settings as they are in the file now,
     /// so what another window saved stays. A box that is not in the file any more was
     /// forgotten there: only a sign-in adds a box.
-    pub(super) fn change_cfg<R>(&mut self, f: impl FnOnce(&mut ClientConfig) -> R) -> R {
+    pub(super) fn change_cfg<R>(&mut self, f: impl Fn(&mut ClientConfig) -> R + Send + Sync + 'static) -> R {
         let (r, saved) = self.cfg.update(f);
         if let Err(e) = saved {
             self.error = Some(format!("could not save the settings: {e:#}"));
@@ -108,34 +108,33 @@ impl TapKvmApp {
         r
     }
 
-    /// Save one server's name and profile, and apply what can change while connected.
-    pub(super) fn save_server(&mut self, address: &str, name: &str, profile: Profile) {
+    /// Save one server's name and profile, and apply what can change while connected. `shown`:
+    /// both as the dialog had them when it opened. Only what the person changed is saved.
+    pub(super) fn save_server(&mut self, address: &str, name: &str, profile: Profile, shown: (String, Profile)) {
         let profile = profile.sanitized();
         let hp = crate::config::normalize_address(address);
-        // What the person changed, compared with what this window showed.
-        let before = self.cfg.servers.iter().find(|s| s.host_port() == hp).cloned().unwrap_or_default();
-        let new = name.trim();
-        let refused = self.change_cfg(|c| {
+        let old = self.cfg.servers.iter().find(|s| s.host_port() == hp).map(|s| s.profile.clone()).unwrap_or_default();
+        let (at, new, before, wanted) = (hp.clone(), name.trim().to_string(), shown.clone(), profile.clone());
+        let refused = self.change_cfg(move |c| {
             let taken = format!("Another server is already called \"{new}\".");
-            if !c.servers.iter().any(|s| s.host_port() == hp) {
+            if !c.servers.iter().any(|s| s.host_port() == at) {
                 return Some("This server is not on the list any more. Another window can have forgotten it.".to_string());
             }
-            if (new.is_empty() || new != before.name) && !c.rename(address, new) {
+            if (new.is_empty() || new != before.0) && !c.rename(&at, &new) {
                 return Some(if new.is_empty() { "Give the server a name.".into() } else { taken });
             }
-            let s = c.servers.iter_mut().find(|s| s.host_port() == hp)?;
-            s.profile.take_changes(&before.profile, &profile);
+            let s = c.servers.iter_mut().find(|s| s.host_port() == at)?;
+            s.profile.take_changes(&before.1, &wanted);
             None
         });
         if refused.is_some() {
-            self.dialog =
-                Some(Dialog::Server { address: address.to_string(), name: name.to_string(), draft: profile, error: refused, tab: 0 });
+            let (address, name) = (address.to_string(), name.to_string());
+            self.dialog = Some(Dialog::Server { address, name, draft: profile, error: refused, tab: 0, shown: shown.into() });
             return;
         }
-        let old = &before.profile;
-        let needs_reconnect = old.audio != profile.audio || old.allow_unencrypted_video != profile.allow_unencrypted_video;
         let now = self.cfg.servers.iter().find(|s| s.host_port() == hp).map(|s| (s.name.clone(), s.profile.clone()));
-        let (name, profile) = now.unwrap_or_else(|| (new.to_string(), profile));
+        let (name, profile) = now.unwrap_or_else(|| (name.trim().to_string(), profile));
+        let needs_reconnect = old.audio != profile.audio || old.allow_unencrypted_video != profile.allow_unencrypted_video;
         if let Some(cur) = self.current.as_mut().filter(|c| c.host_port() == hp) {
             cur.name = name;
             cur.profile = profile.clone();
@@ -162,7 +161,7 @@ impl TapKvmApp {
             cur.tunnel = t.clone();
         }
         if self.cfg.set_tunnel(&hp, t.clone()) {
-            self.change_cfg(|c| c.set_tunnel(&hp, t));
+            self.change_cfg(move |c| c.set_tunnel(&hp, t.clone()));
         }
         true
     }
@@ -171,8 +170,8 @@ impl TapKvmApp {
     pub(super) fn open_server_settings(&mut self, address: &str) {
         let hp = crate::config::normalize_address(address);
         if let Some(s) = self.cfg.servers.iter().find(|s| s.host_port() == hp) {
-            self.dialog =
-                Some(Dialog::Server { address: s.address.clone(), name: s.name.clone(), draft: s.profile.clone(), error: None, tab: 0 });
+            let (address, shown) = (s.address.clone(), Box::new((s.name.clone(), s.profile.clone())));
+            self.dialog = Some(Dialog::Server { address, name: s.name.clone(), draft: s.profile.clone(), error: None, tab: 0, shown });
         }
     }
 
@@ -243,16 +242,16 @@ impl TapKvmApp {
             Action::Stats => self.show_stats = !self.show_stats,
             Action::Toolbar => {
                 let on = !self.cfg.app.show_toolbar;
-                self.change_cfg(|c| c.app.show_toolbar = on);
+                self.change_cfg(move |c| c.app.show_toolbar = on);
             }
             Action::StatusBar => {
                 let on = !self.cfg.app.show_status_bar;
-                self.change_cfg(|c| c.app.show_status_bar = on);
+                self.change_cfg(move |c| c.app.show_status_bar = on);
             }
-            Action::Scale(s) => self.change_profile(|p| p.scaling = s),
+            Action::Scale(s) => self.change_profile(move |p| p.scaling = s),
             Action::Smooth => {
                 let on = !self.profile().smooth;
-                self.change_profile(|p| p.smooth = on);
+                self.change_profile(move |p| p.smooth = on);
                 self.texture = None;
                 self.shown_seq = 0;
             }
@@ -311,11 +310,7 @@ impl TapKvmApp {
                 self.kvm_send(Control::Tune { mouse_mode: None, quality: Some(l.map_or("auto".into(), |l| l.to_string())) })
             }
             Action::Preferences => {
-                self.dialog = Some(Dialog::Preferences {
-                    draft: self.cfg.app.clone(),
-                    device: self.cfg.device_name(),
-                    default: self.cfg.default.clone(),
-                });
+                self.dialog = Some(Dialog::preferences(&self.cfg));
             }
             Action::ServerSettings => {
                 if let Some(c) = self.current.clone() {
@@ -333,11 +328,11 @@ impl TapKvmApp {
     }
 
     /// Change the connected server's profile from a menu and save it.
-    fn change_profile(&mut self, f: impl Fn(&mut Profile)) {
+    fn change_profile(&mut self, f: impl Fn(&mut Profile) + Send + Sync + 'static) {
         let Some(cur) = self.current.as_mut() else { return };
         f(&mut cur.profile);
         let hp = cur.host_port();
-        self.change_cfg(|c| {
+        self.change_cfg(move |c| {
             if let Some(s) = c.servers.iter_mut().find(|s| s.host_port() == hp) {
                 f(&mut s.profile);
             }
@@ -922,8 +917,9 @@ impl TapKvmApp {
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 ui.menu_button("⋯", |ui| {
                                     if ui.add_enabled(!is_default, egui::Button::new("Make it the default")).clicked() {
-                                        self.change_cfg(|c| {
-                                            if let Some(s) = c.servers.iter().find(|x| x.host_port() == s.host_port()) {
+                                        let hp = s.host_port();
+                                        self.change_cfg(move |c| {
+                                            if let Some(s) = c.servers.iter().find(|x| x.host_port() == hp) {
                                                 c.default = Some(s.name.clone());
                                             }
                                         });

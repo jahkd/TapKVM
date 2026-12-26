@@ -9,6 +9,27 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ## [Unreleased]
 
+### Changed
+- Each new installation has its own default device name, for example "office-pc (7f3a)" (D207). Two phones or computers with one name are now two devices, and you can revoke one of them. Devices that are signed in keep their name.
+- *Forget* says that the sign-in stays valid on the box until an administrator removes the device.
+- After you forget the default box, the next box can become the default.
+
+### Fixed
+- **Two windows of the desktop client changed each other's list (D207).** A window does not bring back a box that another window removed. It does not lose a box that another window added.
+- **An unknown choice in the settings made all saved boxes go away (D207).** The default now replaces it. This can be a theme, picture size or pointer of a later version. In the Android app, such a choice stopped the start.
+- A change that cannot be written, for example with a full disk, stays in the window. The client writes it with the next change.
+- *Preferences* and *Server settings* save only what you changed in the dialog.
+- *Forget* closes the admin page of the box and stops a sign-in that runs.
+- A sign-in or a pairing that ends after you left it is not saved. The app tells the box to end it.
+- When you change to another box, an attempt to connect to the previous one ends.
+- Full screen at login: if the box is not on the list any more, the client opens the list and says so. Before, it started again and again.
+- Two windows install an update one time. A window of the older version does not delete the program that you can go back to.
+- Android: the list shows "Its tunnel leads to another box" when the certificate of the box is a different one. Before, it showed "Offline".
+
+### Security
+- If an address leads to another of your saved boxes, the certificate warning names that box. Through the tunnel, you cannot accept its certificate (D207).
+- If a damaged settings file is kept, the client tells you where it is, because it can contain sign-ins.
+
 ## [1.4.0] - 2026-12-25
 
 ### Added

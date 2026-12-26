@@ -3284,3 +3284,96 @@ A vendored source tree (D35) has the crates of the firmware too, because Cargo u
 **Limits:** all tests ran on a computer. There is no test on a Pico or a Pico 2 yet. The SBOM does not list the crates of the firmware, but `THIRD_PARTY_NOTICES.md` does.
 
 Tests: `firmware/tapkvm-hid-bridge/src/tests.rs`, the tests in `xtask/src/uf2.rs`, `test-release.sh`, `test-dist.sh` and `test-ci.sh`.
+
+## D203 — Accounts and the audit trail after an update, a restore and a reset (2026-12-26)
+
+An audit read each delete and each reset in the server and the apps. It asked what stays behind, who can still get in, and what the audit trail says.
+
+| Question | Options | Chosen | Why |
+|---|---|---|---|
+| The first administrator account at an update | repair it each time; **repair only without a user manager** | While one enabled account can manage users, the installer changes no account. It never enables a disabled account | An owner can take rights from that account on purpose. The update gave them back |
+| The token for metrics in a backup | restore it; **treat it as a sign-in** | It is the token of this box, or it is off | A token that somebody revoked must not work again |
+| Tasks from a backup when the accounts of this box stay | match the name; **mark all of them** | The actor gets the mark "(from a backup)" | The backup can be of another box. The same name is no proof of the same person |
+| Deletion of old audit entries | each hour without an entry; **at most once a day with an entry** | `audit.pruned` has the count, the numbers and the times | A gap in the trail needs a reason. An entry can stay one day longer |
+| The TLS certificate at a factory reset | keep it; **delete it** | The box is a new one for the apps | The last owner has a copy of the pinned certificate, and perhaps of the key |
+| Files that root makes in the data folder | leave them; **give them to the owner of the folder** | Only regular files with one name, never through a link | `init` runs as root, and the server must read the key. The service account controls that folder |
+| Repeated refusals in the audit trail | one for each target; **one for each kind of refusal too** | A new kind gives a new entry in the same time window | A harmless mistake must not hide an attempt to get more rights |
+
+Tests: `src/tests/deletes.rs`, `src/restore_start.rs`, `a_restore_keeps_this_devices_accounts_and_signs_everyone_out`, `refused_changes_to_other_accounts_are_in_the_trail`, `test-reset-record.sh` and the package tests, which run `init` as root.
+
+## D204 — What a delete leaves behind (2026-12-26)
+
+| Question | Options | Chosen | Why |
+|---|---|---|---|
+| Later deletes | a rule in a document; **a test that has a list** | `src/tests/deletes.rs` fails for a route or a command that deletes and is not on its list. The list has the permission, the audit entry and the effects | A rule that nothing checks is forgotten |
+| The last SSH key while password login is off | an accepted risk; **a refusal** | The same rule as for turning password login off. sshd says which root sign-in applies, also after the change is written | A person far from the box cannot repair a lockout. An earlier file of sshd can win over the file of TapKVM |
+| `userdel` deletes the account and then reports an error | a failure; **done, with a warning** | TapKVM completes the delete and names the home folder that stays | The account is gone. A failure kept its sudo rule and its place in the terminal list |
+| Deleted old backups | an entry for each file; **one entry for each run** | The names are in the entry of the new backup. After 20 names, it gives the number and the last name | An entry for each file fills the trail |
+| An old backup that cannot be deleted | the job fails; **the job is good and names it** | It shows in the job, the log and the audit trail | The new backup was made |
+| Addresses in the audit trail | in full; **scheme, host and port** | One list has the keys of all address settings. A test compares it with the schema | Webhook services put the key in the path |
+| The accepted video limit | one for the box; **one for each board** | `risk.video.board_limit.<board>` | The card can move to a weaker board |
+| `POST /api/backup/run` | `settings.manage`; **`system.manage` and an unlock** | As `POST /api/backups` | Both write and delete backups |
+
+## D205 — Two servers on one computer, and one disk in two boxes (2026-12-26)
+
+| Question | Options | Chosen | Why |
+|---|---|---|---|
+| A second server with another data folder | let the ports decide; **a lock on the runtime folder** | It stops before it touches a socket, the database or the firewall. If the file system has no locks, the server warns and starts | The second server replaced the sockets of the first one before it found the port in use |
+| Port 80 in use at the start | off until a restart; **try again each 30 seconds** | The server runs without the redirect until then | The other program can end |
+| A copied disk | refuse to start; make a new certificate; **warn** | An alert, and nothing is locked | A swapped board and a restored card are good reasons for the same data |
+| How the box knows the device | the serial number; **a digest of it** | 16 characters in `hw.last_device`. On a PC, only root can read the number, so the helper answers `device_digest` | The number identifies the owner's device. An older helper refuses the request, and then only another model gives the warning |
+
+**Limit:** the apps cannot tell two running copies apart, because both have the same certificate. The alert says what to do.
+
+## D206 — The life of the tunnel token (2026-12-26)
+
+This adds to D159.
+
+| Question | Options | Chosen | Why |
+|---|---|---|---|
+| The token at a removal | delete it always; **keep it with the data, and name it**; keep it always | `--purge`, `apt purge`, `--reset` and a factory reset delete it. An `.rpm` has no purge, so it shows the command | Remote access must work again after a removal and a new install |
+| What says that remote access is on | a token on the disk; a marker file; **the setting in the database** | The packages read it with `tapkvm-server remote-access`. The command only reads | A purge by 1.4.0 leaves a token without a database. That token must turn nothing on |
+| A factory reset when cloudflared does not stop | continue; **stop the reset** | It ends before it deletes anything | Else the last owner still has a way in |
+| The state "lost" | no news is bad news; **proof** | The start of the log of this run, or a loss as the last event of all four connections. Else the state is unknown, and no alert comes | A long log loses its start, and a false alert is soon ignored |
+| *Turn remote access off* | disable, then stop; **stop, then disable** | It waits up to 100 s, because systemd stops a service by force after 90 s | "Off" must be true |
+
+**Limit:** two boxes with one token get the same connections from Cloudflare. TapKVM cannot see that. The apps refuse the wrong box.
+
+## D207 — Settings that two windows share, and two boxes that look alike (2026-12-26)
+
+| Question | Options | Chosen | Why |
+|---|---|---|---|
+| Two windows and one settings file | the last one wins; one window only; **a lock, and each save applies only its change** | `client.toml.lock` with a lock of the system. The client reads the file again before each save | The system frees the lock when a program dies. A wall of screens needs more than one window |
+| A save that fails | drop it; **keep the change** | The changes stay in order and run again on the next read | A comparison of two copies cannot tell a rename from a removed and an added box |
+| Two devices with one name | a new field in the protocol; **a random mark in the default name** | "office-pc (7f3a)". Existing names stay | Older boxes and existing sign-ins work as before |
+| The certificate of another saved box | let the person decide; **refuse it through the tunnel** | On the private address, the warning names the other box and the person decides | One box can be on the list two times. Through the tunnel, a wrong token is the probable reason |
+| A pairing that ends late | keep the box; **a number for each pairing** | A closed sheet makes the number invalid. The app signs out on the box | The person decided against that box |
+| A choice of a later version in the settings | set the file aside; **the default for that choice** | The saved boxes stay | A step back to an older version must not lose the sign-ins |
+
+## D208 — An update or a step back that does not end (2026-12-26)
+
+This adds to D89 and D137.
+
+| Question | Options | Chosen | Why |
+|---|---|---|---|
+| A job that was killed | wait 20 minutes; **a state of its own** | The root helper writes "interrupted" when systemd does not know the job. The 20 minutes count only without an answer of systemd | The page showed "installing" and refused the next update |
+| When a result is good | the program runs; **the program and the database are right** | Else the state is "rollback-failed", with the reason | A success with the wrong database hides a loss |
+| A damaged copy in a step back | go back with the database of now; **change nothing** | A checksum is written with each copy. A copy without one must be an SQLite file | Root can still choose the other way. The log says how |
+| The order in a step back | database, then program; **program, then database** | After a stop at any step, the newer version never runs on the older database | Else the next job replaced the only copy of the newer database |
+| The database of the version that is left | none; one for both; **a copy with each release** | A step forward gets the data back | A later version can change the database in a way that an older one cannot read |
+| The next automatic update | install it again; **not by itself** | A version that somebody went back from, or that was interrupted, needs a person | Else the box stops again each night |
+
+At each release, the version that is public goes into `tests/fixtures/make.py` and `LAST_RELEASE` in `tests/upgrade.rs`.
+
+**Limits:** the tests kill the job at each step, but they do not cut the power. A step back to 1.4.0 gives an audit entry and no alert, because the server 1.4.0 reports it.
+
+Tests: `test-update-apply.sh`, `tests/upgrade.rs` and the tests of `src/update.rs`.
+
+## D209 — Guards for the tests, and time limits for the checks (2026-12-26)
+
+| Question | Options | Chosen | Why |
+|---|---|---|---|
+| A test that disappears | trust the review; **compare with the last release** | `scripts/lib/check-tests.sh` compares names, skipped tests and limits with the last tag. A reason in `test-exceptions.txt` permits a change | A weaker test looks the same as a good result |
+| A check that hangs | wait; **a limit for each stage** | The gate stops the stage with its children and names it. `TAPKVM_LIMIT_FACTOR` makes the limits longer on a slow computer | A gate without an end is stopped by hand, and then nobody knows the result |
+| Ctrl-C | end the script; **end the children too** | The gate sends the signal to each stage | They continued and used the computer |
+| Mutation tests by a tool | add it to the gate; **by hand for important fixes** | Break the fix, see the test fail, put it back | A tool makes each run much longer |

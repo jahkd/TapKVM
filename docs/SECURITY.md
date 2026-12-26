@@ -118,6 +118,7 @@ The code handles the conflicts between them:
   - user, TOTP, device and setting changes
   - SSH keys, Linux users and file operations
   - backups, restores, updates and reboots
+  - refused attempts to get more rights, to change an account or a group with more permissions, or to sign it out. Also changes that would lock out the user managers. The same attempt makes one entry in a time window
   - CLI actions (actor `cli(root)`, or `cli(root, NAME)` with sudo), also the refused ones
 - **Tamper-evident:** every row stores the SHA-256 of the previous row's hash plus its own fields.
   - `GET /api/audit/verify`, the GUI chip and `tapkvm-server admin audit verify` recompute the chain.
@@ -171,7 +172,7 @@ The code handles the conflicts between them:
   - no setuid bits
   - CPU type and version.
 
-  The previous release and a database copy are kept, and a failed update goes back by itself. Going back (or restoring a backup) carries later audit entries over, so the audit trail keeps every entry. Release folders and update logs are out of reach of the file manager, and `--reset` removes them.
+  The previous release and a database copy with its checksum are kept, and a failed update goes back by itself. A damaged copy is never put back, because TapKVM would then start with an empty database. Going back (or restoring a backup) carries later audit entries over, so the audit trail keeps every entry. Release folders and update logs are out of reach of the file manager, and `--reset` removes them.
 - **Updates from GitHub releases (D133)** go through the same checks. GitHub is only the transport, never trusted for the contents. The repository setting accepts only `owner/name`. Downloads come only from `https://github.com/<repo>/releases/download/`, HTTPS only (redirects too), size-limited, in the root helper. Installing needs `system.manage` with elevation (or the automatic installation, D199) and is audited (`update.github`). The finding of every update check is audited when it changes (`update.check`). For viewers (1.0.15), these are audited:
   - the version each viewer account reports, once per change (`update.viewer_version`, "updated from x.y.z")
   - each download of a viewer build from the box (`update.viewer_download`)
@@ -359,7 +360,7 @@ The installer installs fail2ban, needrestart, apt-listbugs and libpam-tmpdir onc
 
 ## Hardware inventory (D122)
 
-System → Hardware and `GET /api/system/hardware` are read-only and need no root helper. Hardware (MAC) addresses, Bluetooth addresses and serial numbers identify the device, so they are returned only with `network.manage` or `system.manage`. Everyone else gets the rest. The downloaded JSON holds exactly what the page shows to that person, and the download is audited (`hardware.download`). Memory modules and a PC's serial number come from the root helper, which only reads the SMBIOS table.
+System → Hardware and `GET /api/system/hardware` are read-only and need no root helper. Hardware (MAC) addresses, Bluetooth addresses and serial numbers identify the device, so they are returned only with `network.manage` or `system.manage`. Everyone else gets the rest. The downloaded JSON holds exactly what the page shows to that person, and the download is audited (`hardware.download`). Memory modules and a PC's serial number come from the root helper, which only reads the SMBIOS table. For the check for a copied disk (D193), the helper gives only a digest of the serial number.
 
 The job *Watch for hardware changes* audits each part that appears or goes (`hardware.added`, `hardware.removed`, CC6.4 and CC7.1 evidence). It also warns, which reaches alerts. The recorded words hold no address or serial number.
 

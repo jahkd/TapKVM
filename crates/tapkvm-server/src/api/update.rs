@@ -122,7 +122,7 @@ pub(crate) async fn update_github_install(State(app): St, h: HeaderMap, m: Metho
 /// Download and install the newest release; `allow_package_managed`: the admin
 /// accepted updating a package-managed install from here (the job never does).
 pub(crate) async fn github_install(
-    app: &App,
+    app: &Arc<App>,
     who: &str,
     ip: &str,
     allow_package_managed: bool,
@@ -163,10 +163,14 @@ pub(crate) async fn github_install(
         },
     );
     let _ = app.db.flush();
+    // The job can end before it restarts this server.
+    if r.is_ok() {
+        report_finished(app);
+    }
     r
 }
 
-/// D134: versions whose update failed here; the automatic GitHub install
+/// D134: versions whose update failed here, or that an admin went back from; the automatic GitHub install
 /// never tries them again (an admin still can, by hand). `to` is the
 /// release folder name, which starts with the version.
 pub(crate) fn note_failed_release(app: &App, to: &str) {
@@ -291,6 +295,10 @@ pub(crate) async fn update_apply(State(app): St, h: HeaderMap, m: Method, Connec
         },
     );
     let _ = app.db.flush();
+    // The job can end before it restarts this server.
+    if r.is_ok() {
+        report_finished(&app);
+    }
     r
 }
 
@@ -300,38 +308,54 @@ pub(crate) async fn update_rollback(State(app): St, h: HeaderMap, m: Method, Con
     let to = r.as_ref().ok().and_then(|j| j.0["to"].as_str().map(String::from)).unwrap_or_default();
     audit(&app, &a.username, &ip_of(&addr), "update.rollback", &to, if r.is_ok() { "started" } else { "failed" });
     let _ = app.db.flush();
+    // The job can end before it restarts this server.
+    if r.is_ok() {
+        report_finished(&app);
+    }
     r
 }
 
 /// Record how an update or a going-back ended (audit trail, and a warning if it
-/// failed), once. The job finishes *after* the new server has started (it
-/// waits for it to answer), so a check at start alone never sees the end:
-/// keep looking every 15 s while a job is running, for up to 20 minutes.
-/// The state file is world-readable; the server only reads it.
+/// failed, or if TapKVM went back), once. The job finishes *after* the new server
+/// has started (it waits for it to answer), so a check at start alone never sees
+/// the end: keep looking every 15 s until the job has a result. The state file is
+/// world-readable; the server only reads it.
 pub(crate) fn report_finished(app: &Arc<App>) {
-    report_once(app);
     let app = app.clone();
     tokio::spawn(async move {
-        for _ in 0..80 {
-            if !crate::update::read_state().is_some_and(|s| s.running()) {
-                report_once(&app);
-                return;
-            }
+        while !report_step(&app).await {
             tokio::time::sleep(std::time::Duration::from_secs(15)).await;
         }
     });
 }
 
-fn report_once(app: &App) {
-    let Some(s) = crate::update::read_state() else { return };
-    if s.finished == 0 || s.running() {
-        return;
+/// One look for [`report_finished`]: true when there is nothing (more) to wait for.
+pub(crate) async fn report_step(app: &App) -> bool {
+    let Some(mut s) = crate::update::read_state() else { return true };
+    if s.unfinished() {
+        // The root helper knows whether the job is dead, and then writes the result.
+        let helper = app.netd.enabled() && app.netd.request(&NetdRequest::UpdateStatus).await.is_ok_and(|r| r.ok);
+        s = crate::update::read_state().unwrap_or(s);
+        if s.unfinished() {
+            if helper || s.running() {
+                return false;
+            }
+            s.status = crate::update::INTERRUPTED.into();
+            s.message = "the update did not end, and the system helper does not answer".into();
+        }
     }
+    report(app, &s);
+    true
+}
+
+fn report(app: &App, s: &crate::update::State) {
+    // Two looks at the same moment: one report.
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|p| p.into_inner());
     let key = format!("{}:{}", s.started, s.status);
     if app.db.setting("update.reported").ok().flatten().as_deref() == Some(key.as_str()) {
         return;
     }
-    let ok = matches!(s.status.as_str(), "done" | "rolled-back");
     audit(
         app,
         "system",
@@ -340,11 +364,18 @@ fn report_once(app: &App) {
         &format!("{} -> {}", s.from, s.to),
         &s.status,
     );
-    if ok {
-        tracing::info!("update finished: {} ({} -> {})", s.message, s.from, s.to);
-    } else {
-        note_failed_release(app, &s.to);
-        tracing::error!("update did not complete: {} ({} -> {}). See System → Maintenance → Update TapKVM", s.message, s.from, s.to);
+    match s.status.as_str() {
+        "done" => tracing::info!("update finished: {} ({} -> {})", s.message, s.from, s.to),
+        "rolled-back" => {
+            // Somebody left this version: it does not come back by itself at night.
+            note_failed_release(app, &s.from);
+            // An alert at each level (`alerts::IMPORTANT_WARNINGS`).
+            tracing::warn!("TapKVM went back to the previous version: {} ({} -> {})", s.message, s.from, s.to);
+        }
+        _ => {
+            note_failed_release(app, &s.to);
+            tracing::error!("update did not complete: {} ({} -> {}). See System → Maintenance → Update TapKVM", s.message, s.from, s.to);
+        }
     }
     let _ = app.db.set_setting("update.reported", &key);
     let _ = app.db.flush();

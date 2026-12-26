@@ -106,7 +106,7 @@ pub(crate) async fn kick_viewer(State(app): St, h: HeaderMap, m: Method, Connect
     let v = app.hub.viewers_json().into_iter().find(|v| v["id"] == id).ok_or_else(ApiErr::not_found)?;
     let user = v["user"].as_str().unwrap_or("").to_string();
     if let Some(u) = app.db.user_by_name(&user)? {
-        not_above(&app, &a, u.id)?;
+        not_above(&app, &a, u.id).map_err(|e| refused(&app, &a, &ip_of(&addr), "viewer.kick", &u.username, e))?;
     }
     if !app.hub.kick(id) {
         return Err(ApiErr::not_found());

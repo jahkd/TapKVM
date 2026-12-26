@@ -3,7 +3,7 @@
 set -e
 if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
   # The tunnel too (remote access): it needs the server's socket, and would fail and try
-  # again after each boot. Its token stays: postinst turns it on again (D159).
+  # again after each boot. Its token stays: postinst turns it on again when the setting is on (D159).
   for u in tapkvm-tunnel tapkvm-server tapkvm-netd; do
     if systemctl is-active --quiet "$u"; then systemctl stop "$u" || true; fi
     # D134: and never start again at boot with the program gone.

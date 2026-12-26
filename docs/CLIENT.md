@@ -104,7 +104,8 @@ Rules:
   - While the client uses the tunnel, it checks the own address of the box in the background. When the address answers two times in a row, the client goes back to it, without a lost-connection message.
   - The client never uses the unencrypted local-network video (D62) through the tunnel. The Pi kiosk does the same (it runs this client).
   - If the tunnel answers with a different certificate, the client does not use it. It shows the red certificate warning (D41) with the fingerprint that the tunnel presented. It does not try the own address of the box again and again.
-  - If the certificate belongs to another box on your list, the warning names that box, and you cannot accept the certificate. The cause is usually one tunnel token on two boxes.
+  - If the certificate through the tunnel belongs to another box on your list, the warning names that box, and you cannot accept the certificate. The cause is usually one tunnel token on two boxes.
+  - On the own address of the box, the warning also names the other box, but you can accept the certificate. This is correct when one box is on your list two times (at home and through a VPN), or when an admin installed one certificate on two boxes.
   - To remove a saved internet address, click *Remove* beside the field in Server settings, then *Save*. An empty field keeps the saved address.
   - *Open the admin page* is in the ⋯ menu of a saved box, and in the File menu while you watch it. It works at home and away (D185). The page opens in your browser through this program, with no certificate warning. Close the program, and the page stops. Away from home, an administrator must first turn on *Admin page over the internet…* in the same menu. The box then asks for the authenticator code or the password ([REMOTE-ACCESS.md](REMOTE-ACCESS.md#the-admin-page-over-the-internet-d185)). A box before 1.3.0 opens its page at its own address, at home only.
 - **Server list:** every saved server with *Connect*, *Settings…* and a menu (make it the default, sign in again, open the admin page, forget). Below are the boxes on the network that you do not have yet, then *Add by address*.
@@ -259,7 +260,7 @@ A .deb, .rpm or Mac copy does not install the program of a box. There, Help → 
   - The version is newer.
   - The download comes from `/api/client/download/<key>` of that box.
   - The file has the announced size and SHA-256.
-- **Replacement:** the client writes the new file to `<exe>.new`. It renames the running program to `<exe>.old` and renames the new file into its place (this works on Windows too). The new version deletes `<exe>.old` after it ran for one minute. Restart starts the program from the path it was started from (on Linux, the path of the running program moves to `.old`). You must have write access to the folder of the program.
+- **Replacement:** the client writes the new file to `<exe>.new`. It renames the running program to `<exe>.old` and renames the new file into its place (this works on Windows too). The new version deletes `<exe>.old` after it ran for one minute. A window of the older version that is still open does not delete it. Restart starts the program from the path it was started from (on Linux, the path of the running program moves to `.old`). You must have write access to the folder of the program.
 - **Platform key** `<os>-<arch>`: os is `linux`, `macos` or `windows`. arch is `x86_64`, `aarch64` or `armv7` (from the build target). The box selects the build by this key (API: `GET /api/client/update?platform=&version=`, `GET /api/client/download/<key>`, device token as Bearer, docs/PROTOCOL.md).
 - **Audit trail:** the box records these events in Logs & audit → Audit trail:
   - the version that each client account reports, when it changes (`update.viewer_version`)
@@ -305,6 +306,8 @@ tapkvm-client-kiosk disable
   The file has mode 0600 on Unix. `TAPKVM_CLIENT_CONFIG` names a different file.
   
   The client writes the file to a temporary file, flushes it to the disk, then renames it. You can open more than one window: each change reads the file again under a lock (`client.toml.lock`), so no window removes what another one saved. A lock of a program that ended is free immediately.
+  
+  If the client cannot write the file (for example, the disk is full), it shows an error and keeps the change while the window is open. It writes the change with the next change that it can save.
   
   If the file cannot be read at start (damaged, or edited by hand with an error), the client moves it to `client.toml.bad-<time>` and shows a message. It then starts with no saved servers, also when you start it with a server name. While this message shows, the client does not start again by itself after an update. The client never writes over a settings file that it cannot read.
   

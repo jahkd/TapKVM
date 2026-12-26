@@ -24,6 +24,8 @@ const KEY_NAME: &str = "network.last_hostname";
 /// The board that the power pins were set for.
 pub const KEY_PINS_BOARD: &str = "power.pins_board";
 const POLL: Duration = Duration::from_secs(5);
+/// How many polls wait for the root helper before the board is compared without its answer.
+const HELPER_POLLS: u8 = 12;
 
 /// The name of the board or PC, without its revision: a later revision of the same model
 /// has the same pins. A system that does not say is "an unknown board", so that a move from
@@ -56,14 +58,52 @@ pub fn serial(root: &std::path::Path) -> Option<String> {
         .find_map(|p| std::fs::read_to_string(root.join(p)).ok().and_then(real))
 }
 
+/// What the database keeps of a serial number.
+fn digest_of(serial: &str) -> String {
+    crate::auth::token_hash(&format!("tapkvm device {serial}"))[..16].to_string()
+}
+
+/// The digest of [`serial`] below `root`. The root helper runs this too: on a PC, only root
+/// can read the number.
+pub fn digest(root: &std::path::Path) -> Option<String> {
+    serial(root).map(|s| digest_of(&s))
+}
+
+/// The digest of this device: read here, else from the root helper. `None`: the helper does
+/// not answer now, so ask again. An older helper refuses the request: then there is no digest.
+async fn device(app: &App, root: &std::path::Path) -> Option<Option<String>> {
+    if let Some(d) = digest(root) {
+        return Some(Some(d));
+    }
+    if !app.netd.enabled() {
+        return Some(None);
+    }
+    let r = tokio::time::timeout(POLL, app.netd.request(&crate::netctl::NetdRequest::DeviceDigest)).await.ok()?.ok()?;
+    let real = |d: &&str| d.len() == 16 && d.bytes().all(|c| c.is_ascii_hexdigit());
+    Some(r.data["digest"].as_str().filter(|_| r.ok).filter(real).map(Into::into))
+}
+
+/// One poll of the check at start. `left`: the polls that can still wait for the root helper,
+/// 0 when the check is done.
+async fn check_step(app: &App, root: &std::path::Path, left: &mut u8) {
+    if *left == 0 {
+        return;
+    }
+    *left -= 1;
+    let Some(digest) = device(app, root).await.or((*left == 0).then_some(None)) else { return };
+    *left = 0;
+    let (board, by) = crate::board::current_with_source();
+    check_board(app, this_board(), digest.as_deref(), wrong_fixed(board, by, &Facts::read()));
+}
+
 /// The name of the board that config.toml fixes, when this device is a different known one.
 pub fn wrong_fixed(fixed: &'static crate::board::Board, by: crate::board::Chosen, f: &Facts) -> Option<&'static str> {
     let real = crate::board::detect(f);
     (by == crate::board::Chosen::Config && real.id != crate::board::GENERIC && real.id != fixed.id).then_some(fixed.name.as_str())
 }
 
-/// At start: compare the board with the one of the last run. `serial`: [`serial`] of this device.
-pub fn check_board(app: &App, now: &str, serial: Option<&str>, wrong_fixed: Option<&str>) {
+/// At start: compare the board with the one of the last run. `digest`: [`digest`] of this device.
+pub fn check_board(app: &App, now: &str, digest: Option<&str>, wrong_fixed: Option<&str>) {
     let saved = |k: &str| app.db.setting(k).ok().flatten().filter(|v| !v.is_empty());
     // Pins without a board come from a version before D193: they were set on this one.
     if saved(KEY_PINS_BOARD).is_none() || !crate::power::has_pins(app) {
@@ -71,10 +111,9 @@ pub fn check_board(app: &App, now: &str, serial: Option<&str>, wrong_fixed: Opti
     }
     let before = saved(KEY_BOARD);
     // A copied card: the same model, another device. Without a number to compare nothing is said.
-    let digest = serial.map(|s| crate::auth::token_hash(&format!("tapkvm device {s}"))[..16].to_string());
-    let other = digest.as_deref().is_some_and(|d| saved(KEY_DEVICE).is_some_and(|b| b != d));
-    if let Some(d) = digest.filter(|d| saved(KEY_DEVICE).as_ref() != Some(d)) {
-        let _ = app.db.set_setting_quiet(KEY_DEVICE, &d);
+    let other = digest.is_some_and(|d| saved(KEY_DEVICE).is_some_and(|b| b != d));
+    if let Some(d) = digest.filter(|d| saved(KEY_DEVICE).as_deref() != Some(*d)) {
+        let _ = app.db.set_setting_quiet(KEY_DEVICE, d);
     }
     if before.as_deref() == Some(now) {
         if other {
@@ -162,10 +201,10 @@ pub async fn run(app: Arc<App>, host: String) {
     let mut announced = crate::mdns::Announced::new(&app, &host);
     // After the first pause, so that the alerts task already listens.
     tokio::time::sleep(POLL).await;
-    let (board, by) = crate::board::current_with_source();
-    check_board(&app, this_board(), serial(std::path::Path::new("/")).as_deref(), wrong_fixed(board, by, &Facts::read()));
+    let mut left = HELPER_POLLS;
     let mut names = Names::new(&app, &host);
     loop {
+        check_step(&app, std::path::Path::new("/"), &mut left).await;
         let now = crate::config::hostname();
         if names.step(&app, &now) {
             announced.rename(&app, &now);
@@ -232,14 +271,14 @@ mod tests {
     fn a_copied_card_is_noticed_once_and_locks_nothing() {
         let (app, _rx) = test_app();
         let copies = |app: &App| alerts(app).into_iter().filter(|(_, t)| t.contains("copy of this card")).count();
-        check_board(&app, "Board A", Some("1000aaaa"), None);
-        check_board(&app, "Board A", Some("1000aaaa"), None);
+        check_board(&app, "Board A", Some(&digest_of("1000aaaa")), None);
+        check_board(&app, "Board A", Some(&digest_of("1000aaaa")), None);
         // A start that cannot read the number is no other device.
         check_board(&app, "Board A", None, None);
         assert_eq!((copies(&app), audited(&app, "hardware.board_changed").len()), (0, 0));
         app.db.set_setting(crate::tunnel::KEY_ENABLED, "1").unwrap();
-        check_board(&app, "Board A", Some("1000bbbb"), None);
-        check_board(&app, "Board A", Some("1000bbbb"), None);
+        check_board(&app, "Board A", Some(&digest_of("1000bbbb")), None);
+        check_board(&app, "Board A", Some(&digest_of("1000bbbb")), None);
         assert_eq!(audited(&app, "hardware.board_changed"), [("system".to_string(), "Board A -> another Board A".to_string())]);
         assert_eq!(copies(&app), 1);
         let (perm, text) = alerts(&app).remove(0);
@@ -254,6 +293,75 @@ mod tests {
         check_board(&app, "Board B", None, None);
         assert_eq!(copies(&app), 1);
         assert_eq!(audited(&app, "hardware.board_changed").len(), 1, "one entry for one change");
+    }
+
+    /// On a PC only root can read the number: the digest comes from the root helper, which can
+    /// start later than the server. An older helper refuses the request.
+    #[tokio::test]
+    async fn a_copied_disk_of_a_pc_is_noticed_with_the_root_helper() {
+        use crate::netctl::NetdResponse;
+        use crate::tests::FakeNetd;
+        let root = crate::testtmp::dir("boxid-pc");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let sock = |name: &str| crate::testtmp::dir(&format!("fn-{name}")).join("n.sock");
+        let app_with = |name: &str| {
+            let mut cfg = crate::config::Config::default();
+            cfg.network.netd_socket = sock(name).to_string_lossy().into_owned();
+            crate::tests::test_app_with(cfg).0
+        };
+        let copies = |app: &App| alerts(app).into_iter().filter(|(_, t)| t.contains("copy of this card")).count();
+        let app = app_with("boxid-late");
+        app.db.set_setting(KEY_BOARD, this_board()).unwrap();
+        app.db.set_setting(KEY_DEVICE, &digest_of("pc-one")).unwrap();
+        let mut left = HELPER_POLLS;
+        check_step(&app, &root, &mut left).await;
+        assert_eq!((left, copies(&app)), (HELPER_POLLS - 1, 0), "the helper is not there yet");
+        let n = FakeNetd::start("boxid-late", |_| NetdResponse::ok(serde_json::json!({ "digest": digest_of("pc-two") })));
+        assert_eq!(n.path, sock("boxid-late"));
+        check_step(&app, &root, &mut left).await;
+        check_step(&app, &root, &mut left).await;
+        assert_eq!((left, copies(&app), n.sent("device_digest").len()), (0, 1, 1));
+        assert_eq!(app.db.setting(KEY_DEVICE).unwrap(), Some(digest_of("pc-two")));
+        // Nothing to compare: no warning, no wait, and the last digest stays.
+        let refusal = r#"bad request: unknown variant `device_digest`"#;
+        for (name, answer) in [
+            ("boxid-old", NetdResponse::err(refusal)),
+            ("boxid-none", NetdResponse::ok(serde_json::json!({ "digest": null }))),
+            ("boxid-odd", NetdResponse::ok(serde_json::json!({ "digest": "PF2ABCDE" }))),
+        ] {
+            let _n = FakeNetd::start(name, move |_| answer.clone());
+            let app = app_with(name);
+            app.db.set_setting(KEY_BOARD, this_board()).unwrap();
+            app.db.set_setting(KEY_DEVICE, &digest_of("pc-one")).unwrap();
+            let mut left = HELPER_POLLS;
+            check_step(&app, &root, &mut left).await;
+            assert_eq!((left, copies(&app)), (0, 0), "{name}");
+            assert_eq!(app.db.setting(KEY_DEVICE).unwrap(), Some(digest_of("pc-one")), "{name}");
+        }
+        // A helper that never answers does not hold the check of the board.
+        let app = app_with("boxid-never");
+        app.db.set_setting(KEY_BOARD, "Another board").unwrap();
+        let mut left = HELPER_POLLS;
+        for _ in 0..HELPER_POLLS {
+            check_step(&app, &root, &mut left).await;
+        }
+        assert_eq!((left, copies(&app)), (0, 1));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The helper reads the number and says only the digest.
+    #[test]
+    fn the_digest_does_not_have_the_serial_number() {
+        let root = crate::testtmp::dir("boxid-digest");
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(digest(&root), None);
+        let dmi = root.join("sys/class/dmi/id");
+        std::fs::create_dir_all(&dmi).unwrap();
+        std::fs::write(dmi.join("product_serial"), "PF2ABCDE\n").unwrap();
+        let d = digest(&root).unwrap();
+        assert!(d.len() == 16 && d == digest_of("pf2abcde") && !d.contains("pf2abcde"), "{d}");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

@@ -22,6 +22,13 @@ macro_rules! take_changes {
     }};
 }
 
+/// A choice from a list. A newer version can have saved one that this version does not know:
+/// that is the default here, and the rest of the file (servers, sign-ins) still reads.
+fn known_or_default<'de, D: serde::Deserializer<'de>, T: serde::de::DeserializeOwned + Default>(d: D) -> Result<T, D::Error> {
+    let v = toml::Value::deserialize(d)?;
+    Ok(v.try_into().unwrap_or_default())
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct ServerEntry {
     /// Display name (defaults to the server's own name).
@@ -135,6 +142,7 @@ pub struct Profile {
     /// Keep trying when the connection drops.
     pub reconnect: bool,
     // ---- picture
+    #[serde(deserialize_with = "known_or_default")]
     pub scaling: Scaling,
     /// Smooth the picture when it is scaled (off = sharp pixels).
     pub smooth: bool,
@@ -148,6 +156,7 @@ pub struct Profile {
     // ---- control
     /// Take keyboard and mouse as soon as the picture is there (if allowed).
     pub take_control_on_connect: bool,
+    #[serde(deserialize_with = "known_or_default")]
     pub cursor: LocalCursor,
     pub invert_scroll: bool,
     /// Wheel speed, 0.25–4 (1 = as the wheel reports).
@@ -217,6 +226,7 @@ pub enum Theme {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct AppPrefs {
+    #[serde(deserialize_with = "known_or_default")]
     pub theme: Theme,
     /// Size of the app's own text and buttons, 0.75–2.
     pub ui_scale: f32,
@@ -291,6 +301,18 @@ pub fn normalize_address(a: &str) -> String {
     tapkvm_proto::normalize_address(a)
 }
 
+/// Changes of this window that could not be written, oldest first ([`ClientConfig::update`]).
+#[derive(Clone, Default)]
+struct Unsaved(Vec<Change>);
+type Change = std::sync::Arc<dyn Fn(&mut ClientConfig) + Send + Sync>;
+
+/// Only how many: a change can hold a sign-in.
+impl std::fmt::Debug for Unsaved {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "{} unsaved", self.0.len())
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ClientConfig {
     #[serde(default)]
@@ -314,6 +336,8 @@ pub struct ClientConfig {
     /// App-wide settings (D124).
     #[serde(default, skip_serializing_if = "AppPrefs::is_default")]
     pub app: AppPrefs,
+    #[serde(skip)]
+    unsaved: Unsaved,
 }
 
 fn default_volume() -> f32 {
@@ -330,6 +354,7 @@ impl Default for ClientConfig {
             volume: default_volume(),
             muted: false,
             app: AppPrefs::default(),
+            unsaved: Unsaved::default(),
         }
     }
 }
@@ -507,24 +532,39 @@ impl ClientConfig {
 
     /// Change the saved settings: `f` changes what is in the file now, not what this window
     /// read when it started, so the changes of other windows stay. The result is in `self`.
-    /// If it is not saved, `self` has the change only for this window.
+    /// If it is not saved, `self` has the change only for this window, and keeps it: `f` runs
+    /// again on what the next call reads, until a save works.
     #[cfg_attr(not(feature = "gui"), allow(dead_code))] // used by the window only
-    pub fn update<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> (R, anyhow::Result<()>) {
+    pub fn update<R>(&mut self, f: impl Fn(&mut Self) -> R + Send + Sync + 'static) -> (R, anyhow::Result<()>) {
         self.update_at(&path(), f)
     }
 
     /// [`Self::update`] of the file `p`.
     #[cfg_attr(not(feature = "gui"), allow(dead_code))] // used by the window only
-    pub fn update_at<R>(&mut self, p: &Path, f: impl FnOnce(&mut Self) -> R) -> (R, anyhow::Result<()>) {
+    pub fn update_at<R>(&mut self, p: &Path, f: impl Fn(&mut Self) -> R + Send + Sync + 'static) -> (R, anyhow::Result<()>) {
+        let (r, saved) = self.change_and_write(p, &f);
+        match saved {
+            Ok(()) => self.unsaved.0.clear(),
+            Err(_) => self.unsaved.0.push(std::sync::Arc::new(move |c| _ = f(c))),
+        }
+        (r, saved)
+    }
+
+    #[cfg_attr(not(feature = "gui"), allow(dead_code))]
+    fn change_and_write<R>(&mut self, p: &Path, f: &impl Fn(&mut Self) -> R) -> (R, anyhow::Result<()>) {
         let lock = lock_settings(p, LOCK_WAIT);
         let read = lock.and_then(|lock| Ok((lock, Self::load_there(p)?)));
         let (_lock, now) = match read {
             Ok(r) => r,
             Err(e) => return (f(self), Err(e)),
         };
-        // No file: nothing is saved yet, or somebody removed it. The list here is then the only one.
+        // No file: nothing is saved yet, or somebody removed it. The list here is then the only
+        // one, and has the unsaved changes too.
         if let Some(mut now) = now {
             now.install = now.install.or_else(|| self.install.take());
+            let unsaved = std::mem::take(&mut self.unsaved);
+            unsaved.0.iter().for_each(|f| f(&mut now));
+            now.unsaved = unsaved;
             *self = now;
         }
         let r = f(self);
@@ -757,6 +797,188 @@ fn mac_name() -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The settings file as the client 1.4.0 reads it: its fields and choices, from the tag
+    /// v1.4.0. Do not change this for a new field: it shows what a step back reads.
+    mod v1_4_0 {
+        #![allow(dead_code)]
+        use serde::Deserialize;
+        #[derive(Deserialize)]
+        #[serde(rename_all = "snake_case")]
+        pub enum Scaling {
+            Fit,
+            Fill,
+            Stretch,
+            Actual,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "snake_case")]
+        pub enum LocalCursor {
+            Crosshair,
+            Arrow,
+            Hidden,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "snake_case")]
+        pub enum Theme {
+            System,
+            Dark,
+            Light,
+        }
+        #[derive(Deserialize)]
+        pub struct Profile {
+            pub allow_unencrypted_video: Option<bool>,
+            pub reconnect: Option<bool>,
+            pub scaling: Option<Scaling>,
+            pub smooth: Option<bool>,
+            pub start_fullscreen: Option<bool>,
+            pub show_stats: Option<bool>,
+            pub audio: Option<bool>,
+            pub volume: Option<f32>,
+            pub muted: Option<bool>,
+            pub take_control_on_connect: Option<bool>,
+            pub cursor: Option<LocalCursor>,
+            pub invert_scroll: Option<bool>,
+            pub scroll_speed: Option<f32>,
+            pub confirm_power: Option<bool>,
+            pub notes: Option<String>,
+        }
+        #[derive(Deserialize)]
+        pub struct ServerEntry {
+            pub name: String,
+            pub address: String,
+            pub fingerprint: String,
+            pub username: String,
+            pub token: String,
+            pub device_id: Option<i64>,
+            pub profile: Option<Profile>,
+            pub tunnel: Option<String>,
+            #[serde(default)]
+            pub also: Vec<String>,
+            #[serde(default)]
+            pub was: Vec<String>,
+        }
+        #[derive(Deserialize)]
+        pub struct AppPrefs {
+            pub theme: Option<Theme>,
+            pub ui_scale: Option<f32>,
+            pub snapshot_dir: Option<String>,
+            pub check_updates: Option<bool>,
+            pub update_from_github: Option<bool>,
+            pub update_repo: Option<String>,
+            pub install_updates: Option<bool>,
+            pub connect_on_start: Option<bool>,
+            pub confirm_close: Option<bool>,
+            pub show_toolbar: Option<bool>,
+            pub show_status_bar: Option<bool>,
+        }
+        #[derive(Deserialize)]
+        pub struct ClientConfig {
+            pub servers: Vec<ServerEntry>,
+            pub default: Option<String>,
+            pub device_name: Option<String>,
+            pub volume: Option<f32>,
+            pub muted: Option<bool>,
+            pub app: Option<AppPrefs>,
+        }
+    }
+
+    /// Going back to the last release: it reads what this version wrote, with each setting in
+    /// use and with each choice, and keeps the servers and their sign-ins.
+    #[test]
+    fn the_last_release_reads_the_settings_of_this_version() {
+        for i in 0..4 {
+            let profile = Profile {
+                scaling: Scaling::ALL[i].0,
+                cursor: LocalCursor::ALL[i % 3].0,
+                volume: Some(0.5),
+                muted: Some(true),
+                scroll_speed: 2.0,
+                notes: "rack 2".into(),
+                ..Profile::default()
+            };
+            let c = ClientConfig {
+                servers: vec![ServerEntry {
+                    name: "rack".into(),
+                    address: "192.0.2.5".into(),
+                    fingerprint: "ab".repeat(32),
+                    username: "ann".into(),
+                    token: "tok".into(),
+                    device_id: Some(7),
+                    profile,
+                    tunnel: Some("kvm.example.com".into()),
+                    also: vec!["192.0.2.6:443".into()],
+                    was: vec!["192.0.2.4:443".into()],
+                }],
+                default: Some("rack".into()),
+                device_name: Some("desk".into()),
+                install: Some("k3f9".into()),
+                volume: 0.25,
+                muted: true,
+                app: AppPrefs {
+                    theme: [Theme::Dark, Theme::Light, Theme::System][i % 3],
+                    ui_scale: 1.5,
+                    snapshot_dir: "/tmp/x".into(),
+                    update_repo: "a/b".into(),
+                    ..AppPrefs::default()
+                },
+                ..ClientConfig::default()
+            };
+            let text = toml::to_string_pretty(&c).unwrap();
+            let old: v1_4_0::ClientConfig = toml::from_str(&text).unwrap_or_else(|e| panic!("{e}\n{text}"));
+            let s = &old.servers[0];
+            assert_eq!((s.name.as_str(), s.token.as_str(), s.device_id), ("rack", "tok", Some(7)));
+            assert_eq!((s.also.len(), s.was.len(), s.tunnel.as_deref()), (1, 1, Some("kvm.example.com")));
+            assert_eq!((old.default.as_deref(), old.volume), (Some("rack"), Some(0.25)));
+            assert!(old.app.is_some_and(|a| a.ui_scale == Some(1.5) && a.theme.is_some()));
+            assert!(s.profile.as_ref().is_some_and(|p| p.scaling.is_some() && p.cursor.is_some() && p.scroll_speed == Some(2.0)));
+        }
+    }
+
+    /// This version after a step back from a later one: a setting or a choice that it does not
+    /// know never costs the saved servers, and the file is not set aside as damaged.
+    #[test]
+    fn settings_of_a_later_version_keep_the_servers() {
+        let dir = std::env::temp_dir().join(format!("tapkvm-later-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("client.toml");
+        let text = r#"
+            default = "rack"
+            volume = 0.5
+            later_too = "x"
+            [[servers]]
+            name = "rack"
+            address = "192.0.2.5"
+            fingerprint = "ab"
+            username = "ann"
+            token = "tok"
+            later = [1, 2]
+            [servers.profile]
+            scaling = "smart"
+            cursor = { shape = "ring" }
+            scroll_speed = 2.0
+            later = true
+            [app]
+            theme = "contrast"
+            ui_scale = 1.5
+            [later]
+            x = 1
+        "#;
+        std::fs::write(&p, text).unwrap();
+        let (mut c, said) = ClientConfig::load_or_recover(&p);
+        assert_eq!(said, None);
+        assert_eq!((c.servers[0].token.as_str(), c.default.as_deref()), ("tok", Some("rack")));
+        let pr = &c.servers[0].profile;
+        assert_eq!((pr.scaling, pr.cursor, pr.scroll_speed), (Scaling::Stretch, LocalCursor::Crosshair, 2.0));
+        assert_eq!((c.app.theme, c.app.ui_scale), (Theme::System, 1.5));
+        // And it can save.
+        c.update_at(&p, |c| c.muted = true).1.unwrap();
+        let again = ClientConfig::load_from(&p).unwrap();
+        assert!(again.muted && again.servers[0].token == "tok");
+        assert!(damaged_copies(&p).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn addresses() {
@@ -1002,7 +1224,7 @@ token = "t"
                 t.spawn(move || {
                     let mut c = ClientConfig::default();
                     for i in 0..20 {
-                        c.update_at(p, |c| c.upsert(entry(&format!("{w}-{i}"), &format!("10.0.{w}.{i}")))).1.unwrap();
+                        c.update_at(p, move |c| c.upsert(entry(&format!("{w}-{i}"), &format!("10.0.{w}.{i}")))).1.unwrap();
                         // A person is not faster than this, and the other window gets its turn.
                         std::thread::sleep(Duration::from_millis(5));
                     }
@@ -1011,6 +1233,51 @@ token = "t"
         });
         assert_eq!(ClientConfig::load_from(&p).unwrap().servers.len(), 40);
         assert!(beside(&p, ".tmp").is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A change that could not be written stays in the window, also after the next change, and
+    /// is written with the first save that works. What another window saved meanwhile stays too.
+    #[test]
+    fn a_change_that_was_not_saved_is_kept_until_a_save_works() {
+        let dir = folder("unsaved");
+        let good = dir.join("client.toml");
+        let mut first = ClientConfig::default();
+        first.update_at(&good, |c| [entry("pi", "10.0.0.5"), entry("lab", "10.0.0.6")].map(|e| c.upsert(e))).1.unwrap();
+        let mut a = ClientConfig::load_from(&good).unwrap();
+        let names = |c: &ClientConfig| c.servers.iter().map(|s| s.name.clone()).collect::<Vec<_>>();
+        // This file can be read but not replaced, also by root: with its long name, the name of
+        // the temporary file is longer than a file system takes.
+        let p = dir.join("c".repeat(248));
+        std::fs::rename(&good, &p).unwrap();
+        let before = std::fs::read(&p).unwrap();
+        assert!(a.update_at(&p, |c| c.signed_in(entry("new", "10.0.0.7"))).1.is_err());
+        assert!(a.update_at(&p, |c| c.signed_in(ServerEntry { token: "again".into(), ..entry("pi", "10.0.0.5") })).1.is_err());
+        assert!(a.update_at(&p, |c| c.muted = true).1.is_err());
+        assert_eq!(names(&a), ["pi", "lab", "new"], "the box of the sign-in that was not saved");
+        assert_eq!(a.servers[0].token, "again", "Reconnect uses the new sign-in");
+        assert_eq!(std::fs::read(&p).unwrap(), before, "nothing is written yet");
+        // Writing works again.
+        std::fs::rename(&p, &good).unwrap();
+        let p = good;
+        // Another window forgets a box: it does not come back.
+        let mut b = ClientConfig::load_from(&p).unwrap();
+        b.update_at(&p, |c| c.remove("10.0.0.6:443")).1.unwrap();
+        a.update_at(&p, |c| c.app.show_toolbar = false).1.unwrap();
+        for c in [&a, &ClientConfig::load_from(&p).unwrap()] {
+            assert_eq!(names(c), ["pi", "new"]);
+            assert!(c.servers[0].token == "again" && c.muted && !c.app.show_toolbar);
+        }
+        // Written once: a change that another window makes later is not undone.
+        b.update_at(&p, |c| c.muted = false).1.unwrap();
+        a.update_at(&p, |c| c.app.show_status_bar = false).1.unwrap();
+        assert!(!a.muted && !ClientConfig::load_from(&p).unwrap().muted);
+        // A file that does not read for a moment: the same.
+        std::fs::write(&p, "servers = 5").unwrap();
+        assert!(a.update_at(&p, |c| c.volume = 0.25).1.is_err());
+        ClientConfig::default().write(&p).unwrap();
+        a.update_at(&p, |c| c.muted = true).1.unwrap();
+        assert!(a.muted && ClientConfig::load_from(&p).unwrap().volume == 0.25);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

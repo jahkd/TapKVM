@@ -107,20 +107,50 @@ impl Db {
 
 /// Who gets a new file at `p` when the user `euid` makes it.
 #[cfg(unix)]
-fn owner_for(p: &Path, euid: u32) -> Option<(u32, u32)> {
+pub(crate) fn owner_for(p: &Path, euid: u32) -> Option<(u32, u32)> {
     use std::os::unix::fs::MetadataExt;
     let m = std::fs::metadata(p.parent()?).ok()?;
     (euid == 0).then(|| (m.uid(), m.gid()))
 }
 
+/// Give the open file `f` to `owner` ([`owner_for`]) when it belongs to another account. True
+/// when it did. Only a regular file with one name: the service account can put a second name of
+/// a file of the system in its folder.
+#[cfg(unix)]
+pub(crate) fn give_to(
+    f: &std::fs::File,
+    owner: Option<(u32, u32)>,
+    chown: &dyn Fn(&std::fs::File, u32, u32) -> std::io::Result<()>,
+) -> std::io::Result<bool> {
+    use std::os::unix::fs::MetadataExt;
+    let Some((uid, gid)) = owner else { return Ok(false) };
+    let m = f.metadata()?;
+    if !m.is_file() || m.nlink() != 1 || m.uid() == uid {
+        return Ok(false);
+    }
+    chown(f, uid, gid)?;
+    Ok(true)
+}
+
 /// A new file at `p`, never through a link that waits there. Root makes it for the owner of
 /// the folder: a command on the box may save while the server is stopped (D188).
 fn create(p: &Path) -> Result<std::fs::File> {
+    create_with(p, 0o666)
+}
+
+/// The same with the rights `mode` from the first moment (the umask applies).
+pub(crate) fn create_with(p: &Path, mode: u32) -> Result<std::fs::File> {
     match std::fs::remove_file(p) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
         _ => {}
     }
-    let f = std::fs::File::create_new(p)?;
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut o, mode);
+    #[cfg(not(unix))]
+    let _ = mode;
+    let f = o.open(p)?;
     #[cfg(unix)]
     if let Some((uid, gid)) = owner_for(p, crate::config::euid()) {
         std::os::unix::fs::fchown(&f, Some(uid), Some(gid))?;
@@ -172,6 +202,21 @@ mod owner_tests {
         let m = std::fs::metadata(&dir).unwrap();
         assert_eq!(owner_for(&dir.join("tapkvm.db.tmp"), 0), Some((m.uid(), m.gid())));
         assert_eq!(owner_for(&dir.join("tapkvm.db.tmp"), 1000), None, "only root can give a file away");
+    }
+
+    /// `init` can come before the first start: the service must be able to open the lock.
+    #[test]
+    fn the_lock_never_follows_a_link() {
+        let dir = crate::testtmp::dir("persist-lock-link");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let other = dir.join("other");
+        std::os::unix::fs::symlink(&other, dir.join("tapkvm.lock")).unwrap();
+        assert!(crate::db::DataLock::try_acquire(&dir).is_err());
+        assert!(!other.exists(), "root made a file outside the folder");
+        std::fs::remove_file(dir.join("tapkvm.lock")).unwrap();
+        assert!(crate::db::DataLock::try_acquire(&dir).unwrap().is_some());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The folder belongs to the service account, and root saves there too.

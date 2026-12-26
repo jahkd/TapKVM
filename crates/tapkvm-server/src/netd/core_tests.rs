@@ -1242,6 +1242,7 @@ async fn the_request_table_answers_checks_and_reads() {
         N::UpdateStatus,
         N::Progress,
         N::HardwareRoot,
+        N::DeviceDigest,
         N::HardeningReapply { ids: vec![] },
         N::BackupList { dir: String::new() },
         N::LinuxUsers,

@@ -17,7 +17,7 @@ pub const BACKUP_PATHS: &[&str] = &[
 ];
 
 /// G6: a restored SSH drop-in must not turn password login off on a system
-/// where nobody has an SSH key yet (a new SD card): that locks everyone out at
+/// where nobody can sign in with an SSH key yet (a new SD card): that locks everyone out at
 /// the next restart of sshd. Returns the drop-in with that line disabled, or
 /// `None` when nothing needs to change.
 pub fn sshd_dropin_safe(text: &str, any_key: bool) -> Option<String> {
@@ -35,7 +35,7 @@ pub fn sshd_dropin_safe(text: &str, any_key: bool) -> Option<String> {
         text.lines()
             .map(|l| {
                 if off(l) {
-                    format!("# {l}  # not restored: no SSH key on this system yet (G6). Add a key, then turn password login off again")
+                    format!("# {l}  # not restored: no SSH key lets anyone in on this system yet (G6). Add a key, then turn password login off again")
                 } else {
                     l.to_string()
                 }
@@ -404,17 +404,25 @@ pub async fn create_backup(db_snapshot: &str, dir: &str, kind: &str, keep: usize
     }
     std::fs::rename(&tmp, &fin)?;
     let size = std::fs::metadata(&fin)?.len();
-    let mut removed = vec![];
+    let (mut removed, mut not_removed) = (vec![], vec![]);
     if kind == "scheduled" {
         let names: Vec<String> =
             std::fs::read_dir(dir)?.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
         for old in backups_to_prune(&names, keep, crate::db::unix_now()) {
-            if std::fs::remove_file(Path::new(dir).join(&old)).is_ok() {
-                removed.push(old);
+            match std::fs::remove_file(Path::new(dir).join(&old)) {
+                Ok(()) => removed.push(old),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => {
+                    tracing::warn!("the old backup {old} in {dir} could not be deleted: {e}");
+                    not_removed.push(old);
+                }
             }
         }
     }
-    Ok(json!({ "name": name, "path": fin.to_string_lossy(), "size": size, "kind": kind, "removed": removed, "warning": warning }))
+    Ok(json!({
+        "name": name, "path": fin.to_string_lossy(), "size": size, "kind": kind,
+        "removed": removed, "not_removed": not_removed, "warning": warning,
+    }))
 }
 
 /// The backups in `dir` for the backup list, newest first, with what each

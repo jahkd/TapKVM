@@ -60,8 +60,8 @@ pub(crate) async fn sessions_revoke(State(app): St, h: HeaderMap, m: Method, Con
     } else {
         need(&app, &h, &m, Perm::DevicesManage)?
     };
-    not_above(&app, &a, owner)?;
     let name = target.map(|u| u.username).unwrap_or_default();
+    not_above(&app, &a, owner).map_err(|e| refused(&app, &a, &ip_of(&addr), "session.revoke", &name, e))?;
     let device = app.db.session_device_by_prefix(&b.id)?;
     // Read before the sign-in goes: nobody can find the device by the number later.
     let what = match device.map(|d| app.db.device(d)).transpose()?.flatten() {

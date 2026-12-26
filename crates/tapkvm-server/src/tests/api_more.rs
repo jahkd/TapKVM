@@ -386,7 +386,11 @@ async fn devices_and_pairing_codes_are_guarded() {
     assert_eq!(um.req("DELETE", &format!("/api/devices/{laptop_id}"), None).await.status, S::FORBIDDEN);
     assert_eq!(um.req("DELETE", &format!("/api/devices/{tv_id}"), None).await.status, S::OK);
     assert!(app.db.device(tv_id).unwrap().is_none());
-    assert_eq!(audit_of(&app, "device.delete"), [("Kitchen TV of viewer".into(), "ok".into())]);
+    // Also the refused attempt.
+    let mut deleted = audit_of(&app, "device.delete");
+    let refused = deleted.pop().unwrap();
+    assert!(refused.0 == "laptop of admin" && refused.1.starts_with("refused: "), "{refused:?}");
+    assert_eq!(deleted, [("Kitchen TV of viewer".into(), "ok".into())]);
     // Pairing codes.
     let admin_id = app.db.user_by_name("admin").unwrap().unwrap().id;
     let viewer_id = app.db.user_by_name("viewer").unwrap().unwrap().id;

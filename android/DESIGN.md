@@ -199,7 +199,7 @@ Short, plain words: "Add box", "Take control", "Release", "Scan pairing code". S
 ## Components
 
 - **Box card:** a round icon badge, the box name (`title`), a status line, and a menu button (⋮). A tap on the card opens the box. The menu has *Sign in* (*Sign in again* when the box has a sign-in), *Admin page* (when the box has a sign-in), *Edit* and *Remove*. *Admin page* opens a sheet with the button *Open admin page* and, if remote access is on, the switch *Admin page over the internet*.
-- **Status line:** an 8 dp coloured dot, then words: *Online*, *Offline* or *Checking*, with *Not signed in* when that applies. A globe icon shows that the box has an internet address. Colour is never the only signal.
+- **Status line:** an 8 dp coloured dot, then words: *Online*, *Offline*, *Its tunnel leads to another box* or *Checking*, with *Not signed in* when that applies. A globe icon shows that the box has an internet address. Colour is never the only signal.
 - **Nearby card:** an outlined card with a Wi-Fi badge, the name, the address and a tonal *Add* button.
 - **Add box:** an extended floating button at the bottom of the list. It opens the *Add a box* sheet.
 - **Bottom sheets:** each task that is not a screen opens in a sheet. Examples are *Add a box*, *Check the certificate*, *Sign in*, *Pair with this box*, *Edit* and *More*. A sheet opens fully. On a wide window it is at most 640 dp wide, in the middle.

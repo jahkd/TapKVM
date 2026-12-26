@@ -182,6 +182,7 @@ impl Db {
     /// their passwords and second factors, their groups and own permissions,
     /// recovery codes, paired devices and Home Assistant logins. The groups come
     /// too: the same number can be another group in the backup of another box (D188).
+    /// The tasks in the bell get a mark, so that nobody here sees them as their own.
     /// The bell's marks go: they are those of the backup's users, with the same numbers (D161).
     /// Returns how many accounts were carried. An error changes nothing: also when no account
     /// that can manage users would be left, although this device had one.
@@ -221,6 +222,12 @@ impl Db {
                 }
             }
             c.execute("DELETE FROM notice_marks", [])?;
+            // The tasks in the backup are of its own people: an account of this device can have
+            // the same name. The mark is one that no user name can have.
+            c.execute(
+                "UPDATE notices SET actor = actor || ' (from a backup)' WHERE kind='task' AND actor<>'' AND actor NOT LIKE '%)'",
+                [],
+            )?;
             anyhow::ensure!(
                 super::users::managers_in(&c)? > 0 || super::users::managers_in(&old).is_ok_and(|n| n == 0),
                 "the accounts in the replaced database cannot be read"

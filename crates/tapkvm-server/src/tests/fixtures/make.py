@@ -9,20 +9,23 @@ is written as that release left it on disk: `<version>/tapkvm.db` plus its
 `tapkvm.db.sha256` sidecar. Contents (the same for every version, where the
 columns exist): two admins, "admin" and "ops" (password `fixture-pass-1`), "ops"
 with an old **plain** authenticator secret, a paired device, a few
-settings and events, and a valid audit chain from GENESIS.
+settings and events, and a valid audit chain from GENESIS. The last release also
+has its `config.toml`: the tests of a step back read what it knows from there.
 """
 import hashlib, os, re, sqlite3, subprocess
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '../../../../..'))
-RELEASES = {'1.0.0': '8beb1de', '1.0.10': 'v1.0.10'}
+RELEASES = {'1.0.0': '8beb1de', '1.0.10': 'v1.0.10', '1.4.0': 'v1.4.0'}
+# The last release: its config.toml too, for the tests of a step back to it.
+LAST = '1.4.0'
 # hash_password("fixture-pass-1") (argon2id, the server's parameters)
 PW = '$argon2id$v=19$m=8192,t=2,p=1$K7EGr8G7kUnBmDYSukSh9Q$nUfJ4tXZ9GYgWOzshQ/xgb7mDv4VJrNmOS3Uu07iesk'
 TOTP = 'JBSWY3DPEHPK3PXP'
 T0 = 1_765_000_000  # seconds; audit and event times are in ms
 
-def source(rev):
-    return subprocess.run(['git', '-C', ROOT, 'show', f'{rev}:crates/tapkvm-server/src/db/mod.rs'],
+def source(rev, path='crates/tapkvm-server/src/db/mod.rs'):
+    return subprocess.run(['git', '-C', ROOT, 'show', f'{rev}:{path}'],
                           capture_output=True, text=True, check=True).stdout
 
 def insert(c, table, row):
@@ -71,3 +74,5 @@ def build(version, rev):
 
 for v, r in RELEASES.items():
     build(v, r)
+with open(os.path.join(HERE, LAST, 'config.toml'), 'w') as f:
+    f.write(source(RELEASES[LAST], 'deploy/config.example.toml'))

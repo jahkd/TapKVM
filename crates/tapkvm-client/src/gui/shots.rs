@@ -31,6 +31,7 @@ fn server_tab(tab: usize) -> TapKvmApp {
         draft: Profile { volume: Some(0.6), ..Default::default() },
         error: None,
         tab,
+        shown: Default::default(),
     });
     a
 }
@@ -91,7 +92,7 @@ pub(super) const SCENES: &[Scene] = &[
     ("12-connection-details", || with(Dialog::ConnectionDetails)),
     ("13-preferences", || {
         let (a, _) = fixtures::playing(true);
-        let d = Dialog::Preferences { draft: a.cfg.app.clone(), device: a.cfg.device_name(), default: a.cfg.default.clone() };
+        let d = Dialog::preferences(&a.cfg);
         let mut a = a;
         a.dialog = Some(d);
         a

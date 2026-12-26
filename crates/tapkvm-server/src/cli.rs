@@ -1013,7 +1013,7 @@ Follow it with: sudo tapkvm-server admin update status   (log: {})",
         UpdateCmd::Rollback { yes } => {
             if !yes {
                 eprintln!(
-                    "Go back to the previous release? The database goes back to how it was before the update: changes made since are lost.
+                    "Go back to the previous release? The database goes back to how it was when TapKVM left that release: changes made since are lost.
 Type yes to continue:"
                 );
                 let mut line = String::new();

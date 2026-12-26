@@ -5,8 +5,10 @@
 //! there, `/etc/tapkvm-tunnel/` (root:tapkvm-tunnel 0750) with the token (0640)
 //! and resolv.conf (Cloudflare's public resolvers), and the unit
 //! (`deploy/tapkvm-tunnel.service`, embedded here); then it starts the unit.
-//! A token on the disk thus means that remote access is on: the installer and the
-//! packages turn it on again from that (`tunnel_setup` in scripts/install/lib.sh).
+//! A token on the disk does not mean that remote access is on: 1.4.0 left it after a
+//! reset and a purge. After a removal, the installer and the packages turn remote access
+//! on again only when the setting is on (`tunnel_setup` in scripts/install/lib.sh asks
+//! `tapkvm-server remote-access`).
 //! Turning it off stops the unit and removes the token, resolv.conf and the unit
 //! ([`remove`] does the same for a factory reset);
 //! cloudflared itself stays for the next time, and is no longer updated.
@@ -147,9 +149,16 @@ const LOST: [&str; 7] = [
     "Unable to establish connection",
 ];
 
-/// Whether cloudflared's log shows a connection to Cloudflare's edge now. cloudflared
-/// keeps several connections (`connIndex=`): the last event of each one counts, and one
-/// connection is enough. `None`: the log has no such event.
+/// The connections that cloudflared keeps (`connIndex=`).
+const CONNECTIONS: [&str; 4] = ["0", "1", "2", "3"];
+/// What cloudflared logs at its start.
+const STARTED: &str = "Starting tunnel";
+
+/// Whether the log of one run of cloudflared shows a connection to Cloudflare's edge now.
+/// The last event of each connection counts, and one connection is enough. The oldest
+/// lines can be missing (the limit of lines, the journal drops them), and a good connection
+/// logs nothing. Thus "lost" needs the start of the run in the log, or a loss as the last
+/// event of all [`CONNECTIONS`]. `None`: the log does not tell it.
 pub fn connected(log: &str) -> Option<bool> {
     let mut last = std::collections::BTreeMap::new();
     for l in log.lines() {
@@ -159,7 +168,11 @@ pub fn connected(log: &str) -> Option<bool> {
             last.insert(conn, up);
         }
     }
-    (!last.is_empty()).then(|| last.values().any(|up| *up))
+    if last.values().any(|up| *up) {
+        return Some(true);
+    }
+    let complete = !last.is_empty() && log.contains(STARTED);
+    (complete || CONNECTIONS.iter().all(|c| last.contains_key(c))).then_some(false)
 }
 
 /// Is version `a` newer than `b` (both as [`version_of`] gives them)? Each
@@ -258,7 +271,7 @@ async fn log_since(since: u64) -> String {
     sh("journalctl", &["-u", UNIT, "--since", &format!("@{since}"), "-o", "cat", "--no-pager"], 20).await.unwrap_or_default()
 }
 
-/// How many log lines of the running cloudflared the status reads at most.
+/// How many log lines of the running cloudflared the status reads at most, the newest ones.
 const RUN_LINES: usize = 4000;
 
 /// Is the running cloudflared connected? From its log since it started, not from an
@@ -271,8 +284,7 @@ async fn connected_now() -> Option<bool> {
     }
     let (of_run, lines) = (format!("_SYSTEMD_INVOCATION_ID={run}"), RUN_LINES.to_string());
     let log = sh("journalctl", &[&of_run, "-n", &lines, "-o", "cat", "--no-pager"], 20).await.ok()?;
-    // In a cut log, one connection that fails for days hides the good ones.
-    connected(&log).filter(|up| *up || log.lines().count() < RUN_LINES)
+    connected(&log)
 }
 
 /// Restart the tunnel and wait for a connection to Cloudflare.
@@ -455,13 +467,18 @@ pub async fn remove() -> anyhow::Result<Option<&'static str>> {
     Ok(Some("remote access is off and the tunnel's token is deleted. Delete the tunnel in Cloudflare too if you no longer need it"))
 }
 
-/// Stop cloudflared, then delete the token's folder and the unit. Nothing is deleted while
-/// cloudflared runs (D175). The exit code of `disable` says nothing: it also fails when
-/// there is no unit.
+/// Longer than systemd waits before it kills a service that does not stop (90 s).
+const STOP_WAIT: u64 = 100;
+
+/// Stop cloudflared, then disable the unit and delete it with the token's folder. While
+/// cloudflared runs, nothing is deleted (D175) and the unit stays enabled: the tunnel then
+/// starts again with the server. The exit codes say nothing: `stop` and `disable` also fail
+/// when there is no unit.
 async fn stop_and_delete() -> anyhow::Result<()> {
-    let _ = sh("systemctl", &["disable", "--now", UNIT], 60).await;
+    let _ = sh("systemctl", &["stop", UNIT], STOP_WAIT).await;
     let state = sh("systemctl", &["show", "-p", "ActiveState", "--value", UNIT], 20).await.unwrap_or_default();
     anyhow::ensure!(matches!(state.trim(), "inactive" | "failed"), "cloudflared did not stop: remote access is still on");
+    let _ = sh("systemctl", &["disable", UNIT], 60).await;
     let gone = |r: std::io::Result<()>, what: &str| match r {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
             Err(anyhow::anyhow!("cloudflared stopped, but {what} could not be deleted: {e}"))

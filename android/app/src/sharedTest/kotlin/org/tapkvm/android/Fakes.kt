@@ -26,7 +26,15 @@ class FakeEngine : EngineApi {
     override fun deviceName() = "Phone 8 (1a2b)"
     override fun pairLink(text: String) =
         if (text.startsWith("tapkvm://")) """{"host":"192.0.2.5:443","code":"123456","fingerprint":"${"cd".repeat(32)}"}""" else """{"error":"Not a pairing code."}"""
-    override fun pair(text: String, device: String) = """{"name":"rack"}""".also { calls += "pair $device" }
+    private var pairing = 0
+    override fun newPairing() = ++pairing
+    /** The error of the next pairings. */
+    var pairFails: String? = null
+    override fun pair(text: String, device: String, number: Int): String {
+        calls += "pair $device"
+        pairFails?.let { return """{"error":"$it"}""" }
+        return if (number == pairing) """{"name":"rack"}""" else """{"stopped":"rack"}"""
+    }
     override fun edit(address: String, name: String, tunnel: String) = "".also { calls += "edit $address $name $tunnel" }
     override fun remove(address: String) { calls += "remove $address" }
     override fun open(address: String) = open.also { calls += "open $address" }

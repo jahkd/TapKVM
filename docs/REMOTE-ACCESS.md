@@ -87,13 +87,15 @@ cloudflared runs as its own service user. Its unit can connect to the tunnel ser
 
 On the admin page, open Settings, then Network, then *Remote access*. Enter the hostname from step 3, paste the token, then click *Turn on*. The box asks for your authenticator code, or for your password if the authenticator is off. The box downloads the cloudflared program from Cloudflare for its CPU, checks it, and starts the tunnel. The section shows whether the tunnel is connected, and the last log lines of cloudflared.
 
-The state comes from the last event of each connection in the log of cloudflared. *connecting* means that no connection to Cloudflare is open now. *running* means that cloudflared runs, but its log no longer tells the state. The box checks the state every 3 minutes. If two checks in a row find no connection, an alert goes to the persons who manage security.
+The state comes from the last event of each connection in the log of cloudflared. *turning on* means that the box turns remote access on now. *connecting* means that no connection to Cloudflare is open now. *running* means that cloudflared runs, but its log no longer tells the state. This occurs when the start of the log is gone and not all four connections of cloudflared show a loss.
+
+The box checks the state every 3 minutes. If two checks in a row find no connection, an alert goes to the persons who manage security.
 
 While the box turns remote access on, a second request with another hostname or token is refused. Wait until the first one is done, then change the values.
 
 - The token is kept only in `/etc/tapkvm-tunnel/token`, which root and the cloudflared user can read. It is not in the TapKVM settings, backups or audit trail, and the page does not show it again. To change the token, paste the new one and click *Replace token*.
 - *Turn remote access off* stops cloudflared and deletes the token. On the box, `sudo tapkvm-server admin tunnel off` does the same, and `sudo tapkvm-server admin tunnel status` shows the state.
-- When cloudflared does not stop, or when the token cannot be deleted, you get an error, and remote access stays on.
+- When cloudflared does not stop, or the token cannot be deleted, you get an error. Remote access stays on. cloudflared can still stop later. It starts again with the server. To turn remote access off, click *Turn remote access off* again.
 - If the page shows *off, but the tunnel still has a token*, a tunnel from before a factory reset or a restore is still there. Click *Turn remote access off* to delete it.
 - The daily job *Keep cloudflared up to date* (System → Jobs) keeps cloudflared current. *Update cloudflared now* does the same immediately. If a new version does not connect within a minute, the box puts the previous version back.
 - Cloudflare does not supply cloudflared for RISC-V boards. On these boards, the section says that remote access is not available.
@@ -103,8 +105,10 @@ While the box turns remote access on, a second request with another hostname or 
 | Action | The tunnel's token | After it |
 |---|---|---|
 | An update | stays | Remote access stays on |
-| `uninstall.sh`, `apt remove`, `dnf remove` | stays, with the other data | The tunnel does not start. After a new install, remote access is on again |
+| `uninstall.sh`, `apt remove`, `dnf remove` | stays, with the other data | The tunnel does not start. After a new install, remote access is on again if it was on before |
 | `uninstall.sh --purge`, `apt purge` | deleted, with cloudflared and its user | Paste a token to turn remote access on again |
 | `setup-pi.sh --reset`, `factory-reset` | deleted | Paste a token to turn remote access on again |
+
+After a removal and a new install, the setting in the database decides, not the token. TapKVM 1.4.0 left the token on the box after `--purge`, `--reset` and `factory-reset`. Such a token does not turn remote access on.
 
 Before you sell a box or give it away, use a reset or `--purge`. An `.rpm` package has no purge: `dnf remove` shows the command that deletes the token. Then delete the tunnel in Cloudflare too. Thus a copy of the token has no use.

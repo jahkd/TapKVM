@@ -31,7 +31,10 @@ install -d -m 0755 /etc/tapkvm
 install -d -m 0750 -o "$TAPKVM_USER" -g "$TAPKVM_USER" /var/lib/tapkvm
 install -d -m 0755 /usr/local/lib/tapkvm /usr/local/share/doc/tapkvm
 if systemctl is-active --quiet tapkvm-server; then systemctl stop tapkvm-server; fi
-install -m 0755 "$BINARY" /usr/local/bin/tapkvm-server
+# A new file that takes the name: a kill or a power cut never leaves half a program.
+install -m 0755 "$BINARY" /usr/local/bin/.tapkvm-server.new
+sync /usr/local/bin/.tapkvm-server.new
+mv -fT /usr/local/bin/.tapkvm-server.new /usr/local/bin/tapkvm-server
 info "installed /usr/local/bin/tapkvm-server"
 [ -f /etc/tapkvm/config.toml ] || { install -m 0644 "$REPO/deploy/config.example.toml" /etc/tapkvm/config.toml; info "installed /etc/tapkvm/config.toml"; }
 # A board chosen for this install (TAPKVM_BOARD=vendor/board) is saved, so the

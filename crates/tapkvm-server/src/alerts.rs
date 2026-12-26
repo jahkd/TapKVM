@@ -5,7 +5,8 @@
 //! * every event at or above `alerts.min_level` (default `error`): input lost
 //!   for > 60 s, flush failures, audit-chain breaks, repeated input failures …
 //! * plus selected warnings that matter even at `error` level: the setup
-//!   hotspot starting (Wi-Fi fallback), power/throttling problems, a wrong clock.
+//!   hotspot starting (Wi-Fi fallback), power/throttling problems, a wrong clock,
+//!   a step back to the previous version.
 //!
 //! **Noise control:** events are batched for 10 s; the same message (digits
 //! ignored) is sent at most once per 30 min; at most 20 batches per hour.
@@ -26,7 +27,7 @@ use std::time::{Duration, Instant};
 use tokio::io::AsyncWriteExt;
 
 /// Warnings that are always alert-worthy (substring match, lower case).
-const IMPORTANT_WARNINGS: &[&str] = &["setup hotspot", "power problem", "clock is", "clock:"];
+const IMPORTANT_WARNINGS: &[&str] = &["setup hotspot", "power problem", "clock is", "clock:", "went back to the previous version"];
 const BATCH: Duration = Duration::from_secs(10);
 const SAME_MESSAGE_EVERY: Duration = Duration::from_secs(30 * 60);
 const MAX_BATCHES_PER_HOUR: usize = 20;

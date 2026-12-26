@@ -258,6 +258,19 @@ fn a_sign_out_ends_the_token_on_the_box() {
     assert_eq!(s.log().len(), 1, "never to another certificate");
 }
 
+/// Away from home, the sign-in is ended through the tunnel.
+#[test]
+fn a_sign_out_goes_through_the_tunnel() {
+    let s = Server::start(|_| Reply::json(200, serde_json::json!({})));
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let url = rt.block_on(relay_to(s.addr.clone()));
+    let gone = crate::fake_server::left_address();
+    let (pinned, _) = tls::client_config(Some(&s.fingerprint));
+    tapkvm_reach::route::register_local_tunnel(&gone, &url, pinned);
+    sign_out(&gone, &s.fingerprint, "dev-token").unwrap();
+    assert_eq!(s.log(), ["POST /api/logout"]);
+}
+
 /// The password never reaches a box that presents another certificate than the pinned one.
 #[test]
 fn the_password_goes_only_to_the_pinned_box() {

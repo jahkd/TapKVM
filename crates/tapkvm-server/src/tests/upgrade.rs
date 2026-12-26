@@ -6,11 +6,18 @@ use crate::db::Db;
 use std::path::{Path, PathBuf};
 
 const FIXTURE_PW: &str = "fixture-pass-1";
+/// The release before this one: a step back goes there. `fixtures/make.py` makes its files.
+const LAST_RELEASE: &str = "1.4.0";
+/// A setting that only a later version has.
+const LATER: &str = "later.setting";
 const FIXTURE_TOTP: &str = "JBSWY3DPEHPK3PXP";
 
 fn copy_fixture(version: &str) -> PathBuf {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/fixtures").join(version);
-    let d = crate::testtmp::dir(&format!("upgrade-{version}"));
+    // A folder for each call: tests that run at the same time use the same version.
+    static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = CALLS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let d = crate::testtmp::dir(&format!("upgrade-{version}-{n}"));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
     for f in ["tapkvm.db", "tapkvm.db.sha256"] {
@@ -25,7 +32,7 @@ fn copy_fixture(version: &str) -> PathBuf {
 /// still verifies and grows; and it survives a flush and reload.
 #[test]
 fn databases_of_older_releases_open_and_migrate() {
-    for v in ["1.0.0", "1.0.10"] {
+    for v in ["1.0.0", "1.0.10", LAST_RELEASE] {
         let path = copy_fixture(v);
         let db = Db::open(&path).unwrap_or_else(|e| panic!("{v}: {e:#}"));
         let users = db.list_users().unwrap();
@@ -390,4 +397,172 @@ fn random_power_cuts_never_lose_more_than_the_interrupted_save() {
         }
         let _ = std::fs::remove_dir_all(&d);
     }
+}
+
+// ------------------------------------------------------------------ a step back
+
+/// What a table looks like: name -> (type, not null, has a default, part of the key).
+fn columns(c: &rusqlite::Connection, table: &str) -> std::collections::BTreeMap<String, (String, bool, bool, bool)> {
+    let mut st = c.prepare(&format!("PRAGMA table_info({table})")).unwrap();
+    st.query_map([], |r| {
+        Ok((r.get(1)?, (r.get(2)?, r.get::<_, i64>(3)? != 0, r.get::<_, Option<String>>(4)?.is_some(), r.get::<_, i64>(5)? != 0)))
+    })
+    .unwrap()
+    .collect::<Result<_, _>>()
+    .unwrap()
+}
+
+fn names(c: &rusqlite::Connection, sql: &str) -> Vec<String> {
+    c.prepare(sql).unwrap().query_map([], |r| r.get(0)).unwrap().collect::<Result<_, _>>().unwrap()
+}
+
+/// A step back without a database copy, and a kill in the middle of one: the last release opens
+/// the database that this version wrote. TapKVM has no schema number: a version makes the tables
+/// and columns that are missing and leaves the rest. So each table and column of the last release
+/// must still be there with the same meaning, and a new column must not be necessary for it.
+#[test]
+fn the_last_release_can_use_the_database_of_this_version() {
+    let old_path = copy_fixture(LAST_RELEASE);
+    let d = crate::testtmp::dir("downgrade-db");
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    let path = d.join("tapkvm.db");
+    {
+        let db = Db::open(&path).unwrap();
+        let id = db.create_user("ops", &crate::auth::hash_password(FIXTURE_PW).unwrap(), "admin", "").unwrap();
+        db.set_totp(id, Some(FIXTURE_TOTP), true).unwrap();
+        db.upsert_device(id, "tv", "android", "192.0.2.7").unwrap();
+        // A setting and a permission of a later version stay without harm.
+        db.set_setting(LATER, "x").unwrap();
+        db.exec_raw(&format!("INSERT INTO user_perms(user_id, perm) VALUES ({id}, 'later.permission')")).unwrap();
+        for a in ["login", "user.add"] {
+            db.audit("ops", "192.0.2.7", a, "x|y", "ok").unwrap();
+        }
+        db.flush().unwrap();
+    }
+    let (old, new) = (rusqlite::Connection::open(&old_path).unwrap(), rusqlite::Connection::open(&path).unwrap());
+    let tables = "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name";
+    let known = names(&old, tables);
+    assert!(known.len() >= 12, "{known:?}");
+    for t in &known {
+        let (was, is) = (columns(&old, t), columns(&new, t));
+        for (col, old_col) in &was {
+            assert_eq!(is.get(col), Some(old_col), "{t}.{col} is not as {LAST_RELEASE} knows it");
+        }
+        for (col, (_, not_null, default, key)) in is.iter().filter(|(c, _)| !was.contains_key(*c)) {
+            assert!((!not_null || *default) && !key, "{LAST_RELEASE} cannot write a row of {t}: it does not know {col}");
+        }
+    }
+    assert_eq!(names(&new, "SELECT name FROM sqlite_master WHERE type='trigger'"), [] as [&str; 0], "unknown to an older version");
+    // The limits of the tables too (UNIQUE, CHECK, REFERENCES): each row of the last release goes in.
+    new.execute_batch("PRAGMA foreign_keys=ON; DELETE FROM users; DELETE FROM settings; DELETE FROM audit; DELETE FROM events;").unwrap();
+    new.execute("ATTACH ?1 AS was", [old_path.to_str().unwrap()]).unwrap();
+    for t in ["users", "devices", "settings", "events", "audit"] {
+        let cols = columns(&old, t).into_keys().collect::<Vec<_>>().join(", ");
+        let n =
+            new.execute(&format!("INSERT INTO main.{t} ({cols}) SELECT {cols} FROM was.{t}"), []).unwrap_or_else(|e| panic!("{t}: {e}"));
+        assert!(n > 0, "{t}");
+    }
+    drop(new);
+    let _ = std::fs::remove_dir_all(old_path.parent().unwrap());
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// The audit chain and the secrets in a form that the last release checks: written out here as it
+/// does it, not with this version's functions.
+#[test]
+fn the_last_release_can_check_the_audit_trail_of_this_version() {
+    use sha2::{Digest, Sha256};
+    let d = crate::testtmp::dir("downgrade-audit");
+    let _ = std::fs::remove_dir_all(&d);
+    let path = d.join("tapkvm.db");
+    {
+        let db = Db::open(&path).unwrap();
+        let id = db.create_user("ops", &crate::auth::hash_password(FIXTURE_PW).unwrap(), "admin", "").unwrap();
+        db.set_totp(id, Some(FIXTURE_TOTP), true).unwrap();
+        for i in 0..5 {
+            db.audit("ops", "192.0.2.7", "user.add", &format!("u{i}"), "ok").unwrap();
+        }
+        db.flush().unwrap();
+    }
+    let c = rusqlite::Connection::open(&path).unwrap();
+    let mut st = c.prepare("SELECT ts, actor, ip, action, target, result, prev_hash, hash FROM audit ORDER BY id").unwrap();
+    let rows: Vec<(i64, [String; 7])> = st
+        .query_map([], |r| Ok((r.get(0)?, [r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?])))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert!(rows.len() >= 5);
+    let mut prev = "GENESIS".to_string();
+    for (ts, [actor, ip, action, target, result, prev_hash, hash]) in rows {
+        assert_eq!(prev_hash, prev);
+        prev = hex::encode(Sha256::digest(format!("{prev}|{ts}|{actor}|{ip}|{action}|{target}|{result}")));
+        assert_eq!(hash, prev);
+    }
+    let (secret, pw): (String, String) =
+        c.query_row("SELECT totp_secret, pw_hash FROM users WHERE username='ops'", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+    assert!(secret.starts_with("enc1:"), "{secret}");
+    assert!(pw.starts_with("$argon2id$v=19$"), "{pw}");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// config.toml: a setting that the last release knows keeps its type, so that it reads the file of
+/// this version. And a file of a later version reads here: what is not known is left out.
+#[test]
+fn config_files_of_two_versions_read_in_both() {
+    use crate::config::Config;
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/fixtures").join(LAST_RELEASE).join("config.toml");
+    let old: toml::Table = std::fs::read_to_string(fixture).unwrap().parse().unwrap();
+    let example = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../deploy/config.example.toml")).unwrap();
+    let written = crate::config::with_terminal_policy(&example, true, &["root".into()]).unwrap();
+    for (what, text) in
+        [("the example", example), ("admin terminal allow", written), ("all settings", toml::to_string(&Config::default()).unwrap())]
+    {
+        let new: toml::Table = text.parse().unwrap();
+        let mut same = 0;
+        for (section, keys) in &old {
+            for (key, value) in keys.as_table().unwrap() {
+                let Some(now) = new.get(section).and_then(|s| s.get(key)) else { continue };
+                assert_eq!(now.type_str(), value.type_str(), "{what}: {LAST_RELEASE} does not read [{section}] {key}");
+                same += 1;
+            }
+        }
+        assert!(same > 20, "{what}: only {same} settings compared");
+    }
+    let c: Config =
+        toml::from_str("later_too = 1\n[server]\nhttps_port = 8443\nlater = [1]\n[later]\nx = \"y\"\n[terminal]\nlater = true\n").unwrap();
+    assert_eq!(c.server.https_port, 8443);
+    assert!(!c.terminal.allowed, "an unknown setting opens nothing");
+}
+
+/// Going back and going on, as `update-apply.sh` does it: the database of this version, then an
+/// older copy, then this one again. This version opens each, and no audit entry is lost.
+#[test]
+fn a_database_of_a_later_version_opens_and_keeps_what_is_not_known() {
+    let d = crate::testtmp::dir("later-db");
+    let _ = std::fs::remove_dir_all(&d);
+    let path = d.join("tapkvm.db");
+    {
+        let db = Db::open(&path).unwrap();
+        db.create_user("ops", "h", "admin", "").unwrap();
+        db.audit("ops", "", "login", "", "ok").unwrap();
+        db.exec_raw("ALTER TABLE users ADD COLUMN later TEXT").unwrap();
+        db.exec_raw("UPDATE users SET later = 'kept'").unwrap();
+        db.exec_raw("CREATE TABLE later (x TEXT)").unwrap();
+        db.exec_raw("INSERT INTO later VALUES ('kept')").unwrap();
+        db.set_setting(LATER, "kept").unwrap();
+        db.flush().unwrap();
+    }
+    let db = Db::open(&path).unwrap();
+    db.create_user("new", "h", "viewer", "").unwrap();
+    db.audit("ops", "", "user.add", "new", "ok").unwrap();
+    db.flush().unwrap();
+    drop(db);
+    let db = Db::open(&path).unwrap();
+    assert!(db.audit_verify().unwrap().ok);
+    assert_eq!(db.list_users().unwrap().len(), 2);
+    assert_eq!(db.query_one_string("SELECT later FROM users WHERE username='ops'").unwrap(), "kept");
+    assert_eq!(db.query_one_string("SELECT x FROM later").unwrap(), "kept");
+    assert_eq!(db.setting(LATER).unwrap().as_deref(), Some("kept"));
+    let _ = std::fs::remove_dir_all(&d);
 }

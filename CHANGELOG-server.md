@@ -14,10 +14,24 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - **`setup-pi.sh --no-wifi` keeps Wi-Fi off (D200).** Updates keep the choice. `--wifi` turns it on again.
 - [WIRING.md](docs/WIRING.md) shows each wire of a Raspberry Pi, a C790 and an Arduino Micro in large drawings. It has the safe wire for the answer of a 5 V Arduino.
 - The admin page and `admin kvm status` give the USB port of an Arduino a mark in the list of serial ports. The bridge sketch does not read keys from that port (D201).
+- **A warning when the data of a box starts in another box (D205).** This occurs with a copied card or disk. Nothing is locked. On a PC, the root helper gives a digest of the serial number. TapKVM does not send or store the number.
+- The remote access card tells you when remote access is off, but the box still has a tunnel token. *Turn remote access off* deletes it (D206).
+- An alert comes when the tunnel has no connection for some minutes (D206).
+- A step back to the previous version gives an alert (D208).
+- `tapkvm-server remote-access` prints if remote access is on (D206).
+- `setup-pi.sh --reset` writes the reset to the audit trail and keeps a copy of the trail in `/root`. If it cannot do this, it shows a warning (D203).
 
 ### Changed
 - An adapter with one-way wiring now shows "ready" and a plain note (D201). Before, "no answer" looked like a fault. A missing port, a failed write and a wrong answer are still errors.
 - The dashboard says where the settings of a board come from, and how many of them are not confirmed. Before, it said "untested".
+- **A factory reset also deletes the TLS certificate and its key (D203).** A box after a reset is a new box for the apps. Each app and browser shows its warning one time.
+- `POST /api/backup/run` needs the permission `system.manage` and an unlock, as the other backups do (D204). Change a script that used it with `settings.manage` only.
+- A video mode above the limit of the board is accepted for that board only. In another board, TapKVM asks again (D204).
+- A version that you went back from does not install itself again at night (D208). *Download and install* can still install it.
+- The deletion of old audit entries runs at most once a day, and leaves an entry of its own (D203).
+- The page and the guides say that each box needs its own tunnel and its own token.
+- On the command line, the update window must be 30 minutes or longer. A change of the automatic storage also moves the system log.
+- `admin login-code` without a name asks for the account when the first administrator cannot use the admin page.
 
 ### Fixed
 - **The installer turned Wi-Fi on again** when an administrator had turned it off (D200). The Wi-Fi repair and the security check now also accept that choice.
@@ -25,9 +39,38 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - **A change of the serial port stopped the keys for 30 seconds (D201).** The old port waited for bytes that its device did not read. The serial console had the same wait.
 - "The keyboard/mouse writer is busy" goes away when the writer continues.
 - "Not available on this hardware" about the board's own USB port no longer shows when an external adapter is selected.
+- **A second server on one computer disturbed the first one (D205).** The second one now stops first. It does not take the sockets or change the firewall. A second root helper stops too.
+- **An update gave the first administrator account its rights back (D203).** The installer now changes no account while somebody can manage users.
+- **After a reset, the tunnel connected again with the token of the last owner (D206).** Each reset now stops the tunnel and deletes the token. `uninstall.sh --purge` and `apt purge` do this too. A removal that keeps the data names the token.
+- **An update that lost its power showed "installing" and blocked the next one (D208).** The page now says that it stopped. It also names the installed version. The services start again.
+- **A damaged copy of the database could replace a good one in a step back (D208).** TapKVM now checks the copy first. It also checks the previous version before it changes anything. The result says so when the database could not go back.
+- After more than one step back, each version gets its database as it was when TapKVM left it.
+- A restore says what really occurred: accounts that stayed, came back or are gone, ended sessions and each failure (D203).
+- A token for metrics from a backup does not work again after a restore.
+- A backup of another box no longer deletes older audit entries of this box.
+- A new account no longer gets the notices and tasks of a deleted account with the same name.
+- **Stop using a USB drive** keeps a drive that is still in use, and says so. A network share that does not unmount stays set up for the next start.
+- A deleted Linux account also goes from the list of the web terminal, with its sudo rule. If its home folder stays, the page says so.
+- The virtual drive cannot lose the image that it uses. The file manager does not delete, rename or replace that image.
+- When the Home Assistant card goes off or moves to another broker, nothing of the box stays on the old broker.
+- *Forget* deletes all saved profiles of a Wi-Fi network.
+- An old backup that cannot be deleted shows in the job, the log and the audit trail.
+- The page shows the real state of the tunnel. Before, a lost connection could show as connected.
+- Remote access shows as off only when cloudflared stopped and the token is deleted. If the first download fails, no token stays.
+- A second request to turn on remote access with other values is refused with a message. Before, nothing told you that it was dropped.
+- If port 80 is in use at the start, TapKVM tries again each 30 seconds. Before, the setup page stayed off until a restart.
+- The removal of a `.deb` or `.rpm` turns off the tunnel service, so it does not fail after each start. A new install turns it on again only if remote access was on.
+- An old result of the disk check no longer counts as good. The page shows the correct default level for alerts.
 
 ### Security
 - The page no longer tells you to connect the TX pin of an adapter directly to the board (D201). A 5 V adapter can damage the pins of the board, which take only 3.3 V.
+- **SSH password login goes off only when a key lets somebody in (D204).** Before, the key of root always counted. This was wrong when root was not permitted to sign in. TapKVM asks sshd which values apply. It takes the change back if nobody could sign in.
+- **The last SSH key stays while password login is off (D204).** The account that has it stays too.
+- The addresses of alerts, the audit copy and the clock show only scheme, host and port in the audit trail and the log (D204). Older entries stay as they are. If one shows an alert address with a key in it, make a new key at that service.
+- An address for the audit copy with a user name or a password in it is refused.
+- Refused attempts to change accounts, groups, devices, sessions, pairing codes and viewers are in the audit trail. So are refused deletes of recordings, images, shares and drives.
+- Each scheduled backup leaves one audit entry, with the names of the old backups that it deleted.
+- After a restore with "Keep this device's accounts", an account does not see the tasks of a person with the same name in the backup.
 
 ## [1.4.0] - 2026-12-25
 

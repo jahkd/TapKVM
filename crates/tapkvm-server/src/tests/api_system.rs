@@ -718,6 +718,7 @@ async fn system_settings_round_trip() {
 async fn a_deleted_linux_account_leaves_the_web_terminal() {
     let n = FakeNetd::start("sys-term-del", |r| match r["name"].as_str() {
         Some("stuck") => NetdResponse::err("in use"),
+        Some("pi") => NetdResponse::ok(json!({ "warning": "the home folder /home/pi stays" })),
         _ => NetdResponse::ok(json!({})),
     });
     let (app, _rx, dir) = test_app_netd("sys-term-del", &n);
@@ -740,7 +741,10 @@ async fn a_deleted_linux_account_leaves_the_web_terminal() {
     assert_eq!(now(), (true, vec!["pi".into()]));
     assert_eq!(audit_of(&app, "terminal.settings"), [("on, as pi (the account bob was deleted)".into(), "ok".into())]);
     // The last one: the terminal is off.
+    assert!(audit_of(&app, "linux.user.delete").iter().all(|e| !e.0.contains("folder")));
     assert_eq!(del("pi").await, S::OK);
+    // Its home folder stayed: the entry says so.
+    assert_eq!(audit_of(&app, "linux.user.delete")[0], ("pi (remove_home=false): the home folder /home/pi stays".into(), "ok".into()));
     assert_eq!(now(), (false, vec![]));
     assert_eq!(audit_of(&app, "terminal.settings")[0].0, "off (the account pi was deleted)");
     let _ = std::fs::remove_dir_all(dir);

@@ -849,9 +849,100 @@ async fn refused_changes_to_other_accounts_are_in_the_trail() {
         }
         assert_eq!(refused("user.delete"), one);
     }
+    // Attempts to get more rights, for the own account and with a group.
+    let me = app.db.user_by_name("helper").unwrap().unwrap().id;
+    let team = admin.post("/api/groups", json!({ "name": "Team", "perms": ["system.manage"] })).await.json["id"].as_i64().unwrap();
+    let full = admin.post("/api/groups", json!({ "name": "Full", "perms": ["users.view"] })).await.json["id"].as_i64().unwrap();
+    user_in(&app, &admin, "member", &[full]).await;
+    let by_helper = |action: &str, target: &str| {
+        let all = app.db.audit_list(0, None, action).unwrap();
+        let mine = |e: &&crate::db::AuditRow| e.action == action && e.actor == "helper" && e.target == target;
+        all.iter().filter(mine).filter(|e| e.result.starts_with("refused: ")).count()
+    };
+    for _ in 0..3 {
+        for (method, path, body, status, action, target) in [
+            ("POST", format!("/api/users/{me}"), json!({ "role": "admin" }), S::FORBIDDEN, "user.role", "helper"),
+            // One entry for a harmless mistake does not hide an attempt to get more rights.
+            ("POST", format!("/api/users/{me}"), json!({ "groups": [crate::perm::VIEWER.id] }), S::BAD_REQUEST, "user.access", "helper"),
+            (
+                "POST",
+                format!("/api/users/{me}"),
+                json!({ "groups": [crate::perm::ADMINISTRATOR.id] }),
+                S::FORBIDDEN,
+                "user.access",
+                "helper",
+            ),
+            ("POST", format!("/api/users/{me}"), json!({ "disabled": true }), S::BAD_REQUEST, "user.disable", "helper"),
+            ("DELETE", format!("/api/users/{me}"), json!({}), S::BAD_REQUEST, "user.delete", "helper"),
+            ("POST", format!("/api/groups/{team}"), json!({ "name": "Mine", "perms": [] }), S::FORBIDDEN, "group.update", "Team"),
+            ("DELETE", format!("/api/groups/{team}"), json!({}), S::FORBIDDEN, "group.delete", "Team"),
+            ("DELETE", format!("/api/groups/{full}"), json!({}), S::BAD_REQUEST, "group.delete", "Full"),
+        ] {
+            let r = h.req(method, &path, Some(body)).await;
+            assert_eq!(r.status, status, "{action}: {}", r.json);
+            assert!(by_helper(action, target) >= 1, "{action} {target}");
+        }
+    }
+    // Once for each action, target and kind of refusal, not for each click.
+    for (action, target, n) in [
+        ("user.role", "helper", 1),
+        ("user.access", "helper", 2),
+        ("user.disable", "helper", 1),
+        ("user.delete", "helper", 1),
+        ("group.update", "Team", 1),
+        ("group.delete", "Team", 1),
+        ("group.delete", "Full", 1),
+    ] {
+        assert_eq!(by_helper(action, target), n, "{action} {target}");
+    }
+    // A new name each time makes no new entry each time.
+    for i in 0..3 {
+        let r = h.post("/api/groups", json!({ "name": format!("G{i}"), "perms": ["system.manage"] })).await;
+        assert_eq!(r.status, S::FORBIDDEN);
+        let r = h.post("/api/users", json!({ "username": format!("extra{i}"), "role": "admin" })).await;
+        assert_eq!(r.status, S::FORBIDDEN);
+    }
+    assert_eq!(refused("group.create"), [("helper".to_string(), "G0".to_string())]);
+    assert_eq!(refused("user.create"), [("helper".to_string(), "extra0".to_string())]);
     // The last one who can manage users.
     let helper = app.db.user_by_name("helper").unwrap().unwrap().id;
     app.db.set_user_access(helper, &[crate::perm::VIEWER.id], &Default::default()).unwrap();
     assert_eq!(admin.post(&format!("/api/users/{boss}"), json!({ "groups": [crate::perm::VIEWER.id] })).await.status, S::BAD_REQUEST);
     assert!(refused("user.access").contains(&("admin".into(), "admin".into())));
+}
+
+/// The same for the ways to sign in as another account, or to end its sign-ins and streams.
+#[tokio::test]
+async fn refused_sign_ins_and_sign_outs_of_other_accounts_are_in_the_trail() {
+    let (app, _rx) = test_app();
+    let admin = elevated_admin(&app).await;
+    let r = admin.post("/api/groups", json!({ "name": "Desk", "perms": ["users.view", "users.manage", "devices.manage"] })).await;
+    user_in(&app, &admin, "helper", &[r.json["id"].as_i64().unwrap()]).await;
+    let mut phone = Http::new(&app);
+    assert_eq!(phone.login_device("admin", ADMIN_PW.as_str(), "phone").await.status, S::OK);
+    let h = web(&app, "helper", "user-password-1").await;
+    assert_eq!(h.post("/api/elevate", json!({ "password": "user-password-1" })).await.status, S::OK);
+    let boss = app.db.user_by_name("admin").unwrap().unwrap().id;
+    let device = app.db.list_devices().unwrap().into_iter().find(|d| d.username == "admin").unwrap().id;
+    let web_row = app.sessions.list_web(None).into_iter().find(|w| w.user_id == boss).unwrap().id;
+    let viewer = app.hub.register("admin".into(), Some(device), "phone".into(), "linux".into(), "10.0.0.9".into());
+    let device_name = "phone of admin";
+    for _ in 0..3 {
+        for (method, path, body, action, target) in [
+            ("POST", format!("/api/users/{boss}/pairing"), json!({}), "pairing.create", "admin"),
+            ("POST", "/api/sessions/revoke".into(), json!({ "id": web_row }), "session.revoke", "admin"),
+            ("POST", format!("/api/devices/{device}/revoke"), json!({}), "device.revoke", device_name),
+            ("POST", format!("/api/devices/{device}/rename"), json!({ "name": "x" }), "device.rename", device_name),
+            ("DELETE", format!("/api/devices/{device}"), json!({}), "device.delete", device_name),
+            ("POST", format!("/api/viewers/{}/kick", viewer.id), json!({}), "viewer.kick", "admin"),
+        ] {
+            let r = h.req(method, &path, Some(body)).await;
+            assert_eq!(r.status, S::FORBIDDEN, "{action}: {}", r.json);
+            let all = app.db.audit_list(0, None, action).unwrap();
+            let rows: Vec<_> = all.iter().filter(|e| e.action == action).collect();
+            assert_eq!(rows.len(), 1, "{action}: {rows:?}");
+            assert_eq!((rows[0].actor.as_str(), rows[0].target.as_str()), ("helper", target));
+            assert!(rows[0].result.starts_with("refused: "), "{}", rows[0].result);
+        }
+    }
 }

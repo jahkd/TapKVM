@@ -67,19 +67,28 @@ if command -v nmcli >/dev/null; then
   nmcli connection delete id tapkvm-hotspot >/dev/null 2>&1 || true
 fi
 # The installed program records the reset, sends it to the audit collector and saves the
-# trail (D140), all before the data goes. A program that cannot do it does not stop the reset.
+# trail (D140), all before the data goes. A program that cannot do it does not stop the reset,
+# but the person hears it.
 if [ -x /usr/local/bin/tapkvm-server ] && [ -f /var/lib/tapkvm/tapkvm.db ]; then
-  TAPKVM_CONFIG=/etc/tapkvm/config.toml timeout -k 5 60 /usr/local/bin/tapkvm-server --data-dir /var/lib/tapkvm factory-reset --yes >/dev/null 2>&1 \
+  # A file of an earlier reset is not the copy of this trail.
+  _before=" $(cd /var/lib/tapkvm && echo factory-reset-*.audit.jsonl) "
+  _new=0
+  _said=$(TAPKVM_CONFIG=/etc/tapkvm/config.toml timeout -k 5 60 /usr/local/bin/tapkvm-server --data-dir /var/lib/tapkvm factory-reset --yes 2>&1) \
     || warn "the installed TapKVM could not record the reset in its audit trail"
+  # The program goes on after a problem with the trail or the collector, and says so.
+  printf '%s\n' "$_said" | tr -d '\000-\010\013-\037\177' | { grep -E 'could not|did not|[Ee]rror' || true; } \
+    | while read -r _line; do warn "$_line"; done
 fi
 for f in /var/lib/tapkvm/factory-reset-*.audit.jsonl; do
   [ -f "$f" ] && [ ! -L "$f" ] || continue   # the folder belongs to the service account: no links
+  case "${_before:-}" in *" $(basename "$f") "*) ;; *) _new=1 ;; esac
   if install -m 600 "$f" /root/; then
     info "the audit trail of this device is kept in /root/$(basename "$f")"
   else
     warn "could not keep the audit trail $f"
   fi
 done
+[ "${_new:-1}" = 1 ] || warn "no copy of the audit trail is in /root: the installed TapKVM did not save one"
 rm -rf --one-file-system /var/lib/tapkvm /var/lib/tapkvm-restore /var/lib/tapkvm-updates /etc/tapkvm /run/tapkvm
 # Update releases (with their database copies), their state and logs (D89).
 rm -rf --one-file-system /opt/tapkvm/releases /var/log/tapkvm-update

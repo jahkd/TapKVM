@@ -15,6 +15,13 @@ class JsonTest {
     }
 
     @Test
+    fun aTunnelToAnotherBoxHasItsOwnWords() {
+        fun label(status: String) = Json.boxes("""[{"name":"rack","address":"192.0.2.5:443","status":"$status"}]""").single().status.label
+        assertEquals("Its tunnel leads to another box", label("other"))
+        assertEquals(listOf("Online", "Offline", "Checking"), listOf("online", "offline", "unknown").map(::label))
+    }
+
+    @Test
     fun anErrorFromTheEngineIsAFailureWithItsText() {
         assertEquals("Not a pairing code.", Json.pairLink("""{"error":"Not a pairing code."}""").exceptionOrNull()?.message)
     }

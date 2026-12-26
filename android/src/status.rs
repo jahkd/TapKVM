@@ -8,14 +8,17 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-/// A box to check: `host:port`, the pinned fingerprint, its tunnel hostname.
 /// How a saved box answers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Status {
     Online,
     Offline,
+    /// It does not answer on its address, and its tunnel leads to a box with another
+    /// certificate. The box itself can be on.
+    OtherBox,
 }
 
+/// A box to check: `host:port`, the pinned fingerprint, its tunnel hostname.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Target {
     pub addr: String,
@@ -45,7 +48,13 @@ pub async fn check(t: &Target) -> Status {
     // Without this, a box that answered once counts as an answer now.
     tapkvm_reach::route::forget(&hp);
     let _ = tokio::time::timeout(std::time::Duration::from_secs(15), tapkvm_reach::route::address(&hp)).await;
-    if tapkvm_reach::route::current(&hp).is_some() { Status::Online } else { Status::Offline }
+    if tapkvm_reach::route::current(&hp).is_some() {
+        Status::Online
+    } else if tapkvm_reach::route::tunnel_mismatch(&hp).is_some() {
+        Status::OtherBox
+    } else {
+        Status::Offline
+    }
 }
 
 /// Check the boxes, some at the same time, and tell `seen` each answer as it comes: a box that
@@ -172,6 +181,25 @@ mod tests {
         let on = got.iter().find(|g| g.0 == s.addr).unwrap();
         assert!(on.1 == Status::Online && on.2 < std::time::Duration::from_millis(1500), "{got:?}");
         assert!(got.iter().all(|g| g.2 < std::time::Duration::from_secs(4)), "{got:?}");
+    }
+
+    /// The tunnel leads to another box (one tunnel token on two boxes): the list says so. The
+    /// box can be on, so it is not shown as offline.
+    #[test]
+    fn a_tunnel_to_another_box_is_not_offline() {
+        let other = Server::start(|_| Reply::json(200, serde_json::json!({})));
+        let relay = tokio::runtime::Runtime::new().unwrap();
+        let url = relay.block_on(crate::live::tests::relay_to(other.addr.clone()));
+        let gone = crate::fake_server::left_address();
+        let fp = "cd".repeat(32);
+        let (pinned, _) = tls::client_config(Some(&fp));
+        tapkvm_reach::route::register_local_tunnel(&gone, &url, pinned);
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let t = Target { addr: gone, fp, tunnel: Some("kvm.example.com".into()), also: vec![] };
+        assert_eq!(rt.block_on(check(&t)), Status::OtherBox);
+        assert!(other.log().is_empty(), "nothing was sent to the other box");
+        drop(relay);
+        assert_eq!(rt.block_on(check(&t)), Status::Offline, "now nothing answers");
     }
 
     /// Away from home: a box that answered through its tunnel and then lost its power is

@@ -51,11 +51,13 @@ pub fn block_on<T>(f: impl std::future::Future<Output = Result<T, String>>) -> R
     tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?.block_on(f)
 }
 
-/// End a sign-in on the box: its token is not valid any more.
+/// End a sign-in on the box: its token is not valid any more. It goes the way that the box
+/// answers on now, which can be its tunnel, and only to the pinned certificate.
 pub fn sign_out(address: &str, fp: &str, token: &str) -> Result<(), String> {
     block_on(async {
         let (c, _) = https(Some(fp))?;
-        let r = c.post(format!("https://{}/api/logout", host_port(address))).bearer_auth(token).send().await;
+        let (at, _) = tapkvm_reach::route::address(&host_port(address)).await;
+        let r = c.post(format!("https://{at}/api/logout")).bearer_auth(token).send().await;
         r.and_then(reqwest::Response::error_for_status).map(|_| ()).map_err(|e| format!("{e:#}"))
     })
 }

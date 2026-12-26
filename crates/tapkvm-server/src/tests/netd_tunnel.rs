@@ -85,7 +85,9 @@ fn versions_and_connections_are_read_from_cloudflared() {
     assert_eq!(version_of("cloudflared version $(reboot)"), None);
     assert_eq!(connected("INF Starting tunnel\nINF Registered tunnel connection connIndex=0 location=fra08 protocol=quic\n"), Some(true));
     assert_eq!(connected("ERR Provided Tunnel token is not valid.\n"), None);
-    assert_eq!(connected("INF Retrying connection in up to 2s connIndex=0 event=0 ip=198.41.192.7\n"), Some(false));
+    let retry = "INF Retrying connection in up to 2s connIndex=0 event=0 ip=198.41.192.7\n";
+    assert_eq!(connected(&format!("{START}{retry}")), Some(false));
+    assert_eq!(connected(retry), None, "the start of this log is gone: the other connections can be good");
 }
 
 /// Answers `<root>/…/cloudflared --version` from the file's contents (a missing
@@ -326,7 +328,7 @@ async fn on_and_off() {
     for gone in [UNIT_FILE, TOKEN, RESOLV] {
         assert!(!root.join(gone.trim_start_matches('/')).exists(), "{gone}");
     }
-    assert!(s.ran("systemctl disable --now tapkvm-tunnel.service"));
+    assert!(s.ran("systemctl stop tapkvm-tunnel.service") && s.ran("systemctl disable tapkvm-tunnel.service"));
     assert_eq!(installed(&root).as_bytes(), new.as_slice(), "cloudflared stays for next time");
 }
 
@@ -343,6 +345,8 @@ async fn status_of(name: &str, run: String) -> Value {
     crate::netd_tools::host::with(f, status()).await.unwrap()
 }
 
+/// The line that cloudflared logs at its start.
+const START: &str = "INF Starting tunnel tunnelID=5c1a2b3c-0000-4000-8000-1234567890ab\n";
 const UP: &str = "INF Registered tunnel connection connIndex=0 connection=1 event=0 ip=198.41.192.7 location=fra08 protocol=quic\n";
 
 /// The last event of each connection counts, not one old line: a tunnel that lost its
@@ -350,7 +354,7 @@ const UP: &str = "INF Registered tunnel connection connIndex=0 connection=1 even
 #[tokio::test]
 async fn a_lost_connection_is_not_connected() {
     let lost = "ERR Serve tunnel error error=\"timeout: no recent network activity\" connIndex=0 event=0 ip=198.41.192.7\nINF Retrying connection in up to 1s connIndex=0 event=0 ip=198.41.192.7\n";
-    let r = status_of("tunnel-lost", format!("{UP}{lost}")).await;
+    let r = status_of("tunnel-lost", format!("{START}{UP}{lost}")).await;
     assert_eq!((r["running"].clone(), r["connected"].clone()), (json!(true), json!(false)), "{r}");
     let r = status_of("tunnel-back", format!("{UP}{lost}{UP}")).await;
     assert_eq!(r["connected"], true, "registered again: {r}");
@@ -358,7 +362,7 @@ async fn a_lost_connection_is_not_connected() {
     let second = UP.replace("connIndex=0", "connIndex=1");
     let r = status_of("tunnel-one-of-two", format!("{UP}{second}{lost}")).await;
     assert_eq!(r["connected"], true, "{r}");
-    let r = status_of("tunnel-unregistered", format!("{UP}INF Unregistered tunnel connection connIndex=0 event=0\n")).await;
+    let r = status_of("tunnel-unregistered", format!("{START}{UP}INF Unregistered tunnel connection connIndex=0 event=0\n")).await;
     assert_eq!(r["connected"], false, "{r}");
 }
 
@@ -376,7 +380,7 @@ async fn a_long_log_does_not_hide_the_connection() {
 /// A machine where cloudflared is in the state `state` after systemd was asked to stop it.
 fn machine_stopping(name: &str, state: &str) -> (crate::netd_tools::host::Fake, Arc<Script>, std::path::PathBuf) {
     let s = Script::new()
-        .on("systemctl disable", if state == "inactive" { Ok("") } else { Err("timed out") })
+        .on("systemctl stop", if state == "inactive" { Ok("") } else { Err("timed out") })
         .on("systemctl show -p ActiveState", Ok(state))
         .on("systemctl is-active", if state == "active" { Ok("") } else { Err(state) })
         .on("systemctl", Ok(""));
@@ -387,15 +391,17 @@ fn machine_stopping(name: &str, state: &str) -> (crate::netd_tools::host::Fake, 
 }
 
 /// Off only when cloudflared stopped (D175): a stop that failed or that is not complete is
-/// an error, and the token and the unit stay.
+/// an error, and the token and the enabled unit stay.
 #[tokio::test]
 async fn off_is_an_error_while_cloudflared_still_runs() {
     for state in ["active", "deactivating", "activating"] {
-        let (f, _s, root) = machine_stopping(&format!("tunnel-still-{state}"), state);
+        let (f, s, root) = machine_stopping(&format!("tunnel-still-{state}"), state);
         let e = crate::netd_tools::host::with(f, off()).await.expect_err(state).to_string();
         assert!(e.contains("cloudflared did not stop"), "{e}");
         assert_eq!(get(&root, TOKEN), "t", "{state}");
         assert_eq!(get(&root, UNIT_FILE), UNIT_TEXT, "{state}");
+        // Still enabled: the tunnel starts again with the server, as the answer says.
+        assert!(!s.ran("systemctl disable"), "{state}: {:?}", s.calls());
     }
 }
 
@@ -422,7 +428,7 @@ async fn a_factory_reset_removes_the_tunnel() {
     let (f, s, root) = machine_stopping("tunnel-remove", "inactive");
     let said = crate::netd_tools::host::with(f.clone(), remove()).await.unwrap().expect("a line");
     assert!(said.contains("token is deleted") && said.contains("in Cloudflare too"), "{said}");
-    assert!(s.ran("systemctl disable --now tapkvm-tunnel.service"));
+    assert!(s.ran("systemctl stop tapkvm-tunnel.service") && s.ran("systemctl disable tapkvm-tunnel.service"));
     for gone in [DIR, UNIT_FILE] {
         assert!(!root.join(gone.trim_start_matches('/')).exists(), "{gone}");
     }
@@ -436,10 +442,28 @@ async fn a_factory_reset_removes_the_tunnel() {
 }
 
 /// In a cut log, one connection that fails for days does not say that the others are lost.
+/// The log is cut by the limit of lines, or by the journal, which drops its oldest lines.
 #[tokio::test]
 async fn a_cut_log_makes_no_claim_that_the_tunnel_is_lost() {
+    let retry = |conn: u8| format!("INF Retrying connection in up to 1m4s connIndex={conn}\n");
+    let r = status_of("tunnel-rotated-log", retry(3).repeat(5)).await;
+    assert_eq!((r["running"].clone(), r["connected"].clone()), (json!(true), Value::Null), "{r}");
+    let r = status_of("tunnel-rotated-log-3", [retry(1), retry(2), retry(3)].concat()).await;
+    assert_eq!(r["connected"], Value::Null, "connection 0 can be good: {r}");
     let r = status_of("tunnel-cut-log", "INF Retrying connection in up to 1m4s connIndex=3\n".repeat(RUN_LINES)).await;
     assert_eq!(r["connected"], Value::Null, "{r}");
+}
+
+/// A full loss shows also in a cut log: the last event of all four connections is a loss.
+#[tokio::test]
+async fn a_cut_log_still_shows_that_every_connection_is_lost() {
+    let noise = "ERR Request failed error=\"stream canceled by remote\" connIndex=0 event=1 type=http\n".repeat(RUN_LINES - 4);
+    let lost: String = (0..4).map(|c| format!("INF Retrying connection in up to 1m4s connIndex={c}\n")).collect();
+    let r = status_of("tunnel-cut-lost", format!("{noise}{lost}")).await;
+    assert_eq!((r["running"].clone(), r["connected"].clone()), (json!(true), json!(false)), "{r}");
+    // One of the four is back.
+    let r = status_of("tunnel-cut-back", format!("{noise}{lost}{UP}")).await;
+    assert_eq!(r["connected"], true, "{r}");
 }
 
 /// A first "on" that cannot install cloudflared leaves no token on the disk.

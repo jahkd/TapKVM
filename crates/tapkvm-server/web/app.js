@@ -261,6 +261,7 @@ function showLogin() {
   clearInterval(state.timer);
   clearTimeout(bellTimer);
   clearTimeout(jbPoll); clearTimeout(lbPoll); clearTimeout(suPoll); // System follow-ups (P-B10)
+  clearTimeout(rtPoll);
   suShown = null; // the next user gets the stored schedule in the form
   // Other follow-up polls: one firing after sign-out got a 401 and showed
   // the sign-in again, closing dialogs and moving focus while someone typed.
@@ -585,6 +586,7 @@ function route() {
   if (tab !== "preview") window.tapkvmPreview?.stop();
   if (tab !== "logs") stopLogLive();
   if (tab !== "system") { clearTimeout(jbPoll); clearTimeout(lbPoll); clearTimeout(suPoll); } // System follow-ups (P-B10)
+  if (tab !== "settings") clearTimeout(rtPoll);
   if (tab !== "compliance") lyPoll.cancel(clearTimeout);
   const loaders = {
     preview: loadPvPower, clients: loadClients, system: loadSystem, files: () => loadDir(state.fmPath), settings: loadSettings, compliance: loadCompliance,
@@ -1062,22 +1064,22 @@ on("#fw-toggle", "click", guard(async () => {
   await fwApply(!fwState.enabled, fwState.custom);
 }));
 // ================================================================ remote access (D159)
-let rtState = null;
-async function loadTunnel() {
+let rtState = null, rtPoll = null;
+async function loadTunnel(poll) {
   // Show the card at once: the helper's answer can take seconds on a Pi Zero W.
   if (!rtState && (can("settings.view") || can("security.manage"))) {
     $("#rt-card").classList.remove("hidden");
     $("#rt-state").innerHTML = '<span class="chip">checking</span>';
   }
   let r;
-  try { r = await rawApi("/api/tunnel"); } catch (e) { if (!noPermission(e)) throw e; $("#rt-card").classList.add("hidden"); return; }
+  try { r = await rawApi("/api/tunnel", poll ? BACKGROUND : undefined); } catch (e) { if (!noPermission(e)) throw e; $("#rt-card").classList.add("hidden"); return; }
   rtState = r;
   $("#rt-card").classList.remove("hidden");
   const h = r.helper || {};
   const st = tunnelState(r);
   $("#rt-state").innerHTML = `<span class="chip ${esc(st.cls)}">${esc(st.text)}</span>`
     + (st.cls === "ok" ? ` <span class="muted">cloudflared ${esc(h.version || "")}</span>` : "");
-  if (r.host) $("#rt-host").value = r.host;
+  if (r.host && (!poll || r.enabled)) $("#rt-host").value = r.host;
   const tf = tunnelForm(r);
   showIf("#rt-form", tf.show);
   $("#rt-on").textContent = tf.button;
@@ -1088,6 +1090,9 @@ async function loadTunnel() {
   const log = (h.log || []).join("\n");
   $("#rt-log").textContent = log;
   $("#rt-log").classList.toggle("hidden", !r.enabled || !log);
+  // Another tab, or this page before a reload, turns it on: look again until that task ends.
+  clearTimeout(rtPoll);
+  if (r.task && !r.enabled && state.tab === "settings") rtPoll = setTimeout(guard(() => loadTunnel(true)), 5000);
   await loadPageSwitch(r.enabled);
 }
 // D185: the admin page over the internet.
@@ -1721,10 +1726,10 @@ async function loadLinuxUsers() {
   $$("[data-ldel]", t).forEach((b) => b.addEventListener("click", guard(async () => {
     const v = await ask(`<h2>Delete Linux user <span class="font-mono">${esc(b.dataset.ldel)}</span>?</h2>
       <label class="check mt-2"><input type="checkbox" name="remove_home"> Also delete the home directory</label>`, "Delete");
-    await post("/api/linux-users/delete", { name: b.dataset.ldel, remove_home: v.remove_home });
+    const gone = await post("/api/linux-users/delete", { name: b.dataset.ldel, remove_home: v.remove_home });
     // Its keys are gone with it: close the card instead of showing them stale (P-B14).
     if (state.keysUser === b.dataset.ldel) { state.keysUser = null; $("#keys-card").classList.add("hidden"); }
-    toast("User deleted"); guard(loadLinuxUsers)();
+    toast(gone.warning || "User deleted", !!gone.warning); guard(loadLinuxUsers)();
   })));
   const sd = r.sshd || {};
   kv($("#sshd-kv"), [["Password login", sd.password_auth == null ? "?" : sd.password_auth ? "allowed" : "off"], ["Root login", sd.root_login], ["Port", sd.port]]);
@@ -2099,7 +2104,7 @@ on("#bk-restore", "click", guard(async () => {
 const updStatusText = {
   applying: "installing…", "rolling-back": "going back…", done: "installed",
   "failed-rolled-back": "failed: the previous version is back", "rolled-back": "went back to the previous version",
-  "rollback-failed": "failed, and going back failed too: see the log",
+  "rollback-failed": "failed: going back did not work, see the log", interrupted: "stopped before its end",
 };
 async function loadUpdate() {
   const r = await api("/api/update");
@@ -2222,7 +2227,7 @@ on("#upd-gh-re", "click", guard(async () => {
   followUpdate();
 }));
 on("#upd-back", "click", guard(async () => {
-  if (!await confirmDialog("Go back to the previous version? The database goes back to how it was before the last update: users, settings and logs changed since then are lost.", { title: "Go back to the previous version", action: "Go back", danger: true, check: true })) return;
+  if (!await confirmDialog("Go back to the previous version? The database goes back to how it was when TapKVM left that version: users, settings and logs changed since then are lost.", { title: "Go back to the previous version", action: "Go back", danger: true, check: true })) return;
   await post("/api/update/rollback");
   toast("Going back. TapKVM restarts in a moment.");
   await loadUpdate().catch(() => {});

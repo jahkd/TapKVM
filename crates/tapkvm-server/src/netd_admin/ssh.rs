@@ -214,19 +214,33 @@ pub(crate) async fn remove_ssh_key_in(accounts: &[Passwd], name: &str, fingerpri
     remove_key_for(&u, fingerprint)
 }
 
+/// Does a key let `p` sign in with SSH? Root only while sshd lets root in with
+/// a key (`root_login`: the PermitRootLogin that applies). The one rule for each
+/// change that could lock everyone out: [`set_ssh_settings`], [`keep_a_way_in`]
+/// and the restore of a backup.
+pub(crate) fn key_lets_in(p: &Passwd, root_login: &str) -> bool {
+    is_login_user(p) && (p.uid != 0 || !matches!(root_login, "no" | "forced-commands-only")) && read_keys(p).is_ok_and(|k| !k.is_empty())
+}
+
+/// PermitRootLogin as sshd has it now. Without an answer from sshd, "no": then
+/// the key of root does not count.
+pub(crate) async fn root_login_now() -> String {
+    let now = sshd_effective().await.unwrap_or(Value::Null);
+    now["root_login"].as_str().unwrap_or("no").to_string()
+}
+
 /// The account `u` loses its last SSH key. Never lock everyone out: while
 /// password sign-in is off, another account that can sign in must have a key
-/// (the rule of [`set_ssh_settings`]). Without an answer from sshd, nothing is refused.
+/// ([`key_lets_in`]). Without an answer from sshd, nothing is refused.
 pub(crate) async fn keep_a_way_in(accounts: &[Passwd], u: &Passwd) -> anyhow::Result<()> {
     let Ok(sshd) = sshd_effective().await else { return Ok(()) };
     if sshd["password_auth"] != json!(false) {
         return Ok(());
     }
-    let root_in = !matches!(sshd["root_login"].as_str(), Some("no" | "forced-commands-only"));
-    let signs_in = |p: &Passwd| is_login_user(p) && (p.uid != 0 || root_in);
-    let other = accounts.iter().any(|p| p.name != u.name && signs_in(p) && read_keys(p).is_ok_and(|k| !k.is_empty()));
+    let root_login = sshd["root_login"].as_str().unwrap_or("prohibit-password");
+    let other = accounts.iter().any(|p| p.name != u.name && key_lets_in(p, root_login));
     anyhow::ensure!(
-        other || !signs_in(u),
+        other || !key_lets_in(u, root_login),
         "this is the last SSH key, and SSH password login is off: add another key or turn password login on first"
     );
     Ok(())
@@ -333,10 +347,17 @@ pub(crate) async fn set_ssh_settings_in(
     if let Some(r) = root_login {
         anyhow::ensure!(["yes", "no", "prohibit-password"].contains(&r), "root_login must be yes, no or prohibit-password");
     }
-    // Never lock everyone out: turning password login off requires at least one usable key.
+    // Never lock everyone out: turning password login off requires at least one usable key,
+    // with the root sign-in of this same request if it has one.
+    const NO_KEY: &str = "refusing to disable password login: no user who can sign in has an SSH key in authorized_keys yet (the key of root does not count while root may not sign in)";
+    let mut people = Vec::new();
     if password_auth == Some(false) {
-        let any_key = accounts().iter().filter(|p| is_login_user(p)).any(|p| read_keys(p).map(|k| !k.is_empty()).unwrap_or(false));
-        anyhow::ensure!(any_key, "refusing to disable password login: no user has an SSH key in authorized_keys yet");
+        let root_login = match root_login {
+            Some(r) => r.to_string(),
+            None => root_login_now().await,
+        };
+        people = accounts();
+        anyhow::ensure!(people.iter().any(|p| key_lets_in(p, &root_login)), NO_KEY);
     }
     let previous = std::fs::read_to_string(dropin).ok();
     let mut pa = None;
@@ -367,14 +388,22 @@ pub(crate) async fn set_ssh_settings_in(
     }
     std::fs::write(dropin, body)?;
     crate::selinux::relabel(&[dropin], false);
+    let put_back = || match &previous {
+        Some(p) => std::fs::write(dropin, p),
+        None => std::fs::remove_file(dropin),
+    };
     if let Err(e) = run("sshd", &["-t"], 10).await {
-        match previous {
-            Some(p) => std::fs::write(dropin, p)?,
-            None => {
-                let _ = std::fs::remove_file(dropin);
-            }
-        }
+        put_back()?;
         anyhow::bail!("sshd rejected the configuration (reverted): {e}");
+    }
+    // An earlier file or line of sshd can win over this one: sshd says which root
+    // sign-in applies, before it reads the change.
+    if password_auth == Some(false) {
+        let applies = root_login_now().await;
+        if !people.iter().any(|p| key_lets_in(p, &applies)) {
+            put_back()?;
+            anyhow::bail!("{NO_KEY}. sshd uses \"PermitRootLogin {applies}\", perhaps from another file");
+        }
     }
     reload_sshd_in(systemd_dir).await.map_err(|e| anyhow::anyhow!("{e} (settings written to {})", dropin.display()))?;
     sshd_effective().await
@@ -474,20 +503,20 @@ mod account_tests {
         };
         add_key_for(&u, KEY).unwrap();
         last(with(&s, remove_ssh_key_in(&two, "t", &fp)).await);
-        last(with(&s, delete_linux_user_in(&two, "t", true)).await);
+        last(with(&s, delete_linux_user_in(&two, || two.to_vec(), "t", true)).await);
         assert_eq!(read_keys(&u).unwrap().len(), 1, "kept");
         assert!(!s.calls().iter().any(|c| c.starts_with("userdel")), "{:?}", s.calls());
         // A wrong name or key still says so.
         assert!(with(&s, remove_ssh_key_in(&two, "no-such-user-x", &fp)).await.unwrap_err().to_string().contains("no such user"));
         assert!(with(&s, remove_ssh_key_in(&two, "t", "SHA256:x")).await.unwrap_err().to_string().contains("key not found"));
         // An account without a key was never the way in.
-        with(&s, delete_linux_user_in(&two, "v", true)).await.unwrap();
+        with(&s, delete_linux_user_in(&two, || two.to_vec(), "v", true)).await.unwrap();
         // A second key of the same account.
         add_key_for(&u, OTHER).unwrap();
         with(&s, remove_ssh_key_in(&two, "t", &fp)).await.unwrap();
         // The key of another account.
         add_key_for(&v, KEY).unwrap();
-        with(&s, delete_linux_user_in(&two, "t", false)).await.unwrap();
+        with(&s, delete_linux_user_in(&two, || two.to_vec(), "t", false)).await.unwrap();
         with(&s, remove_ssh_key_in(&two, "t", &parse_key_line(OTHER).unwrap().fingerprint)).await.unwrap();
         // The key of an account that cannot sign in does not count.
         let none = [Passwd { shell: "/usr/sbin/nologin".into(), ..u.clone() }, v.clone()];
@@ -598,6 +627,81 @@ mod account_tests {
         std::fs::create_dir_all(d.join("systemd")).unwrap();
         let e = with(&s, set_ssh_settings_in(&dropin, accounts, &d.join("systemd"), None, Some("no"))).await.unwrap_err().to_string();
         assert!(e.contains("could not reload sshd (settings written to") && e.contains("10-tapkvm.conf"), "{e}");
+    }
+
+    /// Password sign-in goes off only if a key lets somebody in with the values
+    /// that will apply. A key of root does not count while root may not sign in.
+    #[tokio::test]
+    async fn password_sign_in_stays_on_if_the_only_key_is_of_a_root_that_may_not_sign_in() {
+        let (d, u) = home("sshd-root");
+        add_key_for(&u, KEY).unwrap();
+        let root = Passwd { name: "root".into(), uid: 0, ..u.clone() };
+        let user = Passwd { name: "pi".into(), uid: u.uid.max(1000), home: d.join("other").to_string_lossy().into_owned(), ..u };
+        let dropin = d.join("10-tapkvm.conf");
+        let no_systemd = d.join("no-systemd");
+        // (sshd now, root sign-in of the request, may password sign-in go off)
+        let now = |root: &str| format!("passwordauthentication yes\npermitrootlogin {root}\n");
+        for (now, asked, ok) in [
+            (Some(now("no")), None, false),
+            (Some(now("forced-commands-only")), None, false),
+            (None, None, false),
+            (Some(now("yes")), Some("no"), false),
+            (Some(now("no")), Some("no"), false),
+            (Some(now("without-password")), None, true),
+            (Some(now("yes")), None, true),
+            (Some(now("no")), Some("prohibit-password"), true),
+        ] {
+            let _ = std::fs::remove_file(&dropin);
+            // As the real one: the root sign-in in the file of TapKVM applies, once it is written.
+            let (file, before) = (dropin.clone(), now.clone());
+            let s =
+                crate::netd_tools::host::script::Script::new().on("sshd -t", Ok("")).on("systemctl", Ok("")).on_fn("sshd -T", move |_| {
+                    let text = std::fs::read_to_string(&file).unwrap_or_default();
+                    let written = text.lines().find_map(|l| l.strip_prefix("PermitRootLogin "));
+                    written
+                        .map(|r| format!("passwordauthentication no\npermitrootlogin {r}\n"))
+                        .or(before.clone())
+                        .ok_or_else(|| "no answer".into())
+                });
+            let accounts = || vec![root.clone(), user.clone()];
+            let r = crate::netd::nm::with_runner(
+                std::sync::Arc::new(s),
+                set_ssh_settings_in(&dropin, accounts, &no_systemd, Some(false), asked),
+            )
+            .await;
+            assert_eq!(dropin.exists(), ok, "{now:?} {asked:?}: {r:?}");
+            if !ok {
+                assert!(r.unwrap_err().to_string().contains("refusing to disable password login"), "{now:?} {asked:?}");
+            }
+        }
+    }
+
+    /// An earlier file of sshd can win over the values that TapKVM writes. sshd
+    /// says what applies: if no key lets anybody in, the change is taken back.
+    #[tokio::test]
+    async fn password_sign_in_stays_on_if_sshd_does_not_use_the_root_sign_in_of_the_request() {
+        let (d, u) = home("sshd-first");
+        add_key_for(&u, KEY).unwrap();
+        let root = Passwd { name: "root".into(), uid: 0, ..u.clone() };
+        let user = Passwd { name: "pi".into(), uid: u.uid.max(1000), home: d.join("other").to_string_lossy().into_owned(), ..u };
+        let dropin = d.join("10-tapkvm.conf");
+        let accounts = || vec![root.clone(), user.clone()];
+        let now = "passwordauthentication no\npermitrootlogin no\n";
+        let s = Script::new(&[("sshd -T", Ok(now)), ("sshd -t", Ok("")), ("systemctl", Ok(""))]);
+        for before in [None, Some("PasswordAuthentication yes\n")] {
+            if let Some(b) = before {
+                std::fs::write(&dropin, b).unwrap();
+            }
+            let r = with(&s, set_ssh_settings_in(&dropin, accounts, &d.join("none"), Some(false), Some("prohibit-password"))).await;
+            let e = r.unwrap_err().to_string();
+            assert!(e.contains("refusing to disable password login"), "{e}");
+            assert_eq!(std::fs::read_to_string(&dropin).ok().as_deref(), before);
+        }
+        assert!(!s.calls().iter().any(|c| c.starts_with("systemctl")), "sshd was told: {:?}", s.calls());
+        // The key of a person lets somebody in, whatever root may do.
+        std::fs::create_dir_all(&user.home).unwrap();
+        add_key_for(&user, KEY).unwrap();
+        with(&s, set_ssh_settings_in(&dropin, accounts, &d.join("none"), Some(false), Some("prohibit-password"))).await.unwrap();
     }
 
     #[tokio::test]

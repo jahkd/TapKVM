@@ -256,6 +256,8 @@ pub enum StreamEvent {
     CertificateChanged {
         pinned: String,
         presented: String,
+        /// It came through the box's tunnel, not from its private address.
+        tunnel: bool,
     },
     /// Connection lost; will retry after `retry_in`.
     Disconnected {
@@ -321,8 +323,9 @@ pub async fn run_display(
         };
         if reason.contains("certificate changed") {
             match presented.lock().unwrap().clone() {
-                Some(p) => {
-                    let _ = tx.send(StreamEvent::CertificateChanged { pinned: tls::normalize_fp(&server.fingerprint), presented: p });
+                Some((presented, tunnel)) => {
+                    let pinned = tls::normalize_fp(&server.fingerprint);
+                    let _ = tx.send(StreamEvent::CertificateChanged { pinned, presented, tunnel });
                 }
                 None => {
                     let _ = tx.send(StreamEvent::Fatal(reason));
@@ -402,13 +405,18 @@ async fn session(
     tx: &mpsc::UnboundedSender<StreamEvent>,
     outgoing: &mut mpsc::UnboundedReceiver<Control>,
     stop: &mut watch::Receiver<bool>,
-    presented: &std::sync::Arc<std::sync::Mutex<Option<String>>>,
+    presented: &std::sync::Arc<std::sync::Mutex<Option<(String, bool)>>>,
 ) -> anyhow::Result<Option<String>> {
     let display = *shows_only.borrow_and_update();
     let (cfg, seen) = tls::client_config(Some(&server.fingerprint));
     let seen2 = seen.clone();
     let presented2 = presented.clone();
-    let _keep = scopeguard_copy(move || *presented2.lock().unwrap() = seen2.lock().unwrap().clone());
+    let through = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let through2 = through.clone();
+    let _keep = scopeguard_copy(move || {
+        let tunnel = through2.load(std::sync::atomic::Ordering::Relaxed);
+        *presented2.lock().unwrap() = seen2.lock().unwrap().clone().map(|fp| (fp, tunnel));
+    });
     let ws_cfg = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default().max_message_size(Some(16 << 20));
     let mut auth_token = server.token.clone();
     // Everything until the connection is up. Dropped at once when the person leaves, also in the
@@ -416,6 +424,7 @@ async fn session(
     let dial = async {
         let (addr, way) = reach(server).await;
         let tunnel = way == Way::Tunnel;
+        through.store(tunnel, std::sync::atomic::Ordering::Relaxed);
         // Once per run, on the box's own network: does it have a tunnel now? (D159)
         if !*learned && !tunnel && !tls::normalize_fp(&server.fingerprint).is_empty() {
             *learned = true;
@@ -1094,7 +1103,10 @@ pub(crate) mod server_tests {
         e.fingerprint = tls::pretty(&pinned);
         let mut r = run(e);
         let c = r.until("certificate", |e| matches!(e, StreamEvent::CertificateChanged { .. })).await;
-        assert!(matches!(&c, StreamEvent::CertificateChanged { pinned: p, presented: n } if *p == pinned && *n == presented), "{c:?}");
+        assert!(
+            matches!(&c, StreamEvent::CertificateChanged { pinned: p, presented: n, tunnel: false } if *p == pinned && *n == presented),
+            "{c:?}"
+        );
         r.finished().await;
         assert!(s.log().is_empty(), "nothing was sent to the impostor");
     }
@@ -1511,7 +1523,10 @@ pub(crate) mod server_tests {
                 matches!(e, StreamEvent::CertificateChanged { .. } | StreamEvent::Disconnected { .. } | StreamEvent::Fatal(_))
             })
             .await;
-        assert!(matches!(&c, StreamEvent::CertificateChanged { pinned: p, presented: n } if *p == pinned && *n == presented), "{c:?}");
+        assert!(
+            matches!(&c, StreamEvent::CertificateChanged { pinned: p, presented: n, tunnel: true } if *p == pinned && *n == presented),
+            "{c:?}"
+        );
         r.finished().await;
         assert!(s.log().is_empty(), "nothing was sent to the impostor");
     }

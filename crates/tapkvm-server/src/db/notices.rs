@@ -5,7 +5,7 @@
 
 use super::Db;
 use anyhow::Result;
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, params};
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct Notice {
@@ -60,14 +60,21 @@ fn line(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(300).collect()
 }
 
+fn running(c: &Connection, key: &str) -> Result<Option<i64>> {
+    let sql = "SELECT id FROM notices WHERE kind='task' AND state='running' AND key=?1 AND key<>''";
+    Ok(c.query_row(sql, [key], |r| r.get(0)).optional()?)
+}
+
 impl Db {
+    /// The running task with this key.
+    pub fn notice_running(&self, key: &str) -> Result<Option<i64>> {
+        running(&self.c(), key)
+    }
+
     /// Start a task, or hand back the running one with the same key.
     pub fn notice_task_keyed(&self, actor: &str, perm: &str, key: &str, title: &str, link: &str) -> Result<(i64, bool)> {
         let c = self.c();
-        if let Some(id) = c
-            .query_row("SELECT id FROM notices WHERE kind='task' AND state='running' AND key=?1 AND key<>''", [key], |r| r.get(0))
-            .optional()?
-        {
+        if let Some(id) = running(&c, key)? {
             return Ok((id, false));
         }
         let now = crate::events::now_ms();

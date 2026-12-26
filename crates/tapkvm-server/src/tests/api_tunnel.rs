@@ -134,6 +134,9 @@ async fn other_values_are_refused_while_remote_access_is_turned_on() {
     assert_eq!(first.status, S::ACCEPTED, "{}", first.json);
     let same = a.post("/api/tunnel", on(" Wrong.example.com", TOKEN.as_str())).await;
     assert_eq!((same.status, same.json["task"].clone()), (S::ACCEPTED, first.json["task"].clone()));
+    // The page can tell this state from a token that is left over.
+    let g = a.get("/api/tunnel").await;
+    assert_eq!((g.json["enabled"].clone(), g.json["task"].clone()), (json!(false), first.json["task"].clone()), "{}", g.json);
     for other in [on("kvm.example.com", TOKEN.as_str()), on("wrong.example.com", "another-token")] {
         let r = a.post("/api/tunnel", other).await;
         assert_eq!(r.status, S::CONFLICT, "{}", r.json);
@@ -142,6 +145,8 @@ async fn other_values_are_refused_while_remote_access_is_turned_on() {
     }
     end.send(()).unwrap();
     assert_eq!(ended_ok(&app, &first).await, "ok");
+    let g = a.get("/api/tunnel").await;
+    assert_eq!((g.json["enabled"].clone(), g.json["task"].clone()), (json!(true), serde_json::Value::Null), "{}", g.json);
     // The first request ended: the corrected hostname is taken.
     let r = a.post("/api/tunnel", on("kvm.example.com", TOKEN.as_str())).await;
     assert_eq!(r.status, S::ACCEPTED, "{}", r.json);

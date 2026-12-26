@@ -23,6 +23,21 @@ if [ -n "${TAPKVM_EXPECT_VERSION:-}" ]; then
   [ "${v##* }" = "$TAPKVM_EXPECT_VERSION" ] || fail "tapkvm-server --version is not $TAPKVM_EXPECT_VERSION ($v)"
 fi
 rpm -q tapkvm-server >/dev/null || fail "rpm -q"
+
+# `init` is a command of root, also after a factory reset. The files that it makes
+# are for the account of the server, or the server cannot start (D135).
+O=/tmp/owner; install -d "$O" && install -d -o nobody "$O/data"
+own() { env TAPKVM_CONFIG="$O/config.toml" TAPKVM_DATA_DIR="$O/data" TAPKVM_RUNTIME_DIR="$O/run" "$@"; }
+own tapkvm-server init --credentials-file "$O/login" > "$O/log" 2>&1 || { cat "$O/log"; fail "init in a folder of another account"; }
+for f in tapkvm.lock tapkvm.db cert.pem key.pem; do
+  [ "$(stat -c %U "$O/data/$f")" = nobody ] || fail "init as root keeps $f for $(stat -c %U "$O/data/$f")"
+done
+[ "$(stat -c %a "$O/data/key.pem")" = 600 ] || fail "the TLS key is readable by others"
+# A key that an older version left to root is given back.
+chown root "$O/data/key.pem"
+own tapkvm-server fingerprint > /dev/null || fail "fingerprint as root"
+[ "$(stat -c %U "$O/data/key.pem")" = nobody ] || fail "a TLS key of root is not repaired"
+rm -rf "$O"
 # D194: the ARMv6 guard refuses ARMv6, and nothing else.
 rpm -q --scripts tapkvm-server | awk '/^preinstall scriptlet/ {p=1; next} /scriptlet/ {p=0} p' > /tmp/pre
 grep -q "this CPU is ARMv6" /tmp/pre || fail "the server package has no ARMv6 guard (%pre)"
@@ -82,7 +97,21 @@ pm_remove tapkvm-server > /tmp/rm0.log 2>&1 || { cat /tmp/rm0.log; fail "remove"
 [ -s /etc/tapkvm-tunnel/token ] || fail "the removal deleted the tunnel's token"
 mkdir -p /etc/tapkvm && echo "[server]" > /etc/tapkvm/config.toml   # a set-up device
 pm_install /pkgs/tapkvm-server-*."$ARCH".rpm > /tmp/again.log 2>&1 || { tail -30 /tmp/again.log; fail "install after a removal"; }
+[ ! -L "$W/tapkvm-server.service.wants/tapkvm-tunnel.service" ] || fail "a left-over token turned remote access on"
+# The database of a device with remote access on: a SQLite file with the table settings and
+# one row, tunnel.enabled=1. The image has no program that can make it.
+mkdir -p /var/lib/tapkvm
+base64 -d > /tmp/on.gz <<'DB'
+H4sIAAAAAAAC/wsO9MksSVVIyy/KTSxRMGZgYmBkZHBQUGBgADIZGJgZEIARiFnQ+IQAE4NeVSEv4w8GJsYiBsYixuMMIx4EM7KJ
+y8oyVpckJuWkFqeWlGTmpRfDaCbnIFfHEFeFEEcnH1cFmKhGdmqlQohrRIhCQJCnr2NQpIK3a6SOQlliTmkqWFxTn4lN3FmWkSEz
+LyW1orgwBxin8YmlJflgfjzMnHhDGAsUrxwg1/CCIpLxDQMQjYJhDoQYmTX5S0rz8lJz9FLzQMkvxZALHP/vGIBoFAx7IMisyYma
+AABGpWAXAAYAAA==
+DB
+gzip -dc /tmp/on.gz > /var/lib/tapkvm/tapkvm.db
+[ "$(tapkvm-server remote-access)" = on ] || fail "tapkvm-server remote-access does not read the setting"
+scriptlet postinstall; sh /tmp/postinstall 1 > /tmp/post.log 2>&1 || { cat /tmp/post.log; fail "%post"; }
 [ -L "$W/tapkvm-server.service.wants/tapkvm-tunnel.service" ] || fail "remote access is off after a removal and a new install"
+rm -rf /var/lib/tapkvm
 rm -rf /etc/tapkvm /etc/tapkvm-tunnel /usr/lib/tapkvm "$W/tapkvm-tunnel.service" "$W/tapkvm-server.service.wants/tapkvm-tunnel.service"
 echo "-- remove"
 pm_remove tapkvm-server > /tmp/rm.log 2>&1 || { cat /tmp/rm.log; fail "remove"; }

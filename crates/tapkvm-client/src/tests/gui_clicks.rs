@@ -600,14 +600,14 @@ fn a_changed_certificate_is_accepted_or_rejected_on_screen() {
     let (mut a, _rx) = playing(true);
     let mut w = Win::new();
     let pinned = a.current.as_ref().unwrap().fingerprint.clone();
-    a.shared.lock().unwrap().cert_change = Some((pinned, "ef".repeat(32)));
+    a.shared.lock().unwrap().cert_change = Some((pinned, "ef".repeat(32), false));
     let p = w.frames(&mut a, 2);
     assert!(matches!(a.screen, Screen::CertChanged { .. }));
     assert!(p.has("The server's certificate has changed") && p.has("EF:EF") && p.has("AB:AB"), "{}", p.all());
     w.click(&mut a, "Reject");
     assert!(matches!(a.screen, Screen::Servers));
     let s = a.cfg.servers[0].clone();
-    a.screen = Screen::CertChanged { server: s.into(), presented: "ef".repeat(32), sign_in: None };
+    a.screen = Screen::CertChanged { server: s.into(), presented: "ef".repeat(32), tunnel: false, sign_in: None };
     w.click(&mut a, "Accept new certificate");
     assert!(matches!(a.screen, Screen::Player));
     assert_eq!(a.cfg.servers[0].fingerprint, "ef".repeat(32));
@@ -902,6 +902,7 @@ fn a_servers_settings_dialog_page_by_page() {
         draft: Profile { notes: "keep me".into(), smooth: false, ..Default::default() },
         error: None,
         tab: 0,
+        shown: Default::default(),
     });
     w.click(&mut a, "Defaults");
     assert!(matches!(&a.dialog, Some(Dialog::Server { draft, .. }) if draft.smooth && draft.notes == "keep me"), "the notes stay");
@@ -1285,7 +1286,7 @@ fn typed_secrets_go_on_back_reject_and_a_new_probe() {
     type_secrets(&mut a);
     w.click(&mut a, "Reject");
     assert!(gone(&a), "Reject on the certificate question");
-    a.screen = Screen::CertChanged { server: a.cfg.servers[0].clone().into(), presented: "ef".repeat(32), sign_in: None };
+    a.screen = Screen::CertChanged { server: a.cfg.servers[0].clone().into(), presented: "ef".repeat(32), tunnel: false, sign_in: None };
     type_secrets(&mut a);
     w.click(&mut a, "Reject");
     assert!(gone(&a), "Reject on the certificate warning");
@@ -1305,7 +1306,7 @@ fn accepting_a_changed_certificate_before_signing_in_again_goes_to_the_sign_in()
     let mut a = listing();
     let mut w = Win::new();
     let s = a.cfg.servers[0].clone();
-    a.screen = Screen::CertChanged { server: s.into(), presented: "ef".repeat(32), sign_in: Some(info()) };
+    a.screen = Screen::CertChanged { server: s.into(), presented: "ef".repeat(32), tunnel: false, sign_in: Some(info()) };
     let p = w.frames(&mut a, 2);
     assert!(p.has("The server's certificate has changed"), "{}", p.all());
     w.click(&mut a, "Accept new certificate");
@@ -1818,15 +1819,15 @@ fn the_question_before_forget_says_what_stays() {
     assert!(from_settings.starts_with(&from_list) && from_settings.contains("client.toml.bad-1"), "{from_settings}");
 }
 
-/// The certificate of another saved box: the address leads to the wrong box (one tunnel
-/// token on two boxes). The warning names it and does not offer to accept.
+/// Through the tunnel, the certificate of another saved box: it leads to the wrong box (one
+/// tunnel token on two boxes). The warning names it and does not offer to accept.
 #[test]
 fn the_certificate_of_another_saved_box_is_not_accepted() {
     let mut a = listing();
     let mut w = Win::new();
     a.cfg.servers[1].fingerprint = "ef".repeat(32);
     let server = a.cfg.servers[0].clone();
-    a.screen = Screen::CertChanged { server: server.into(), presented: "ef".repeat(32), sign_in: None };
+    a.screen = Screen::CertChanged { server: server.into(), presented: "ef".repeat(32), tunnel: true, sign_in: None };
     let p = w.frames(&mut a, 2);
     assert!(p.has("the certificate of your saved box \"Lab PC\"") && p.has("wrong box") && p.has("Reject"), "{}", p.all());
     assert!(!p.has("Accept new certificate"), "{}", p.all());
@@ -1843,4 +1844,57 @@ fn the_typed_device_name_is_saved_with_the_sign_in() {
     a.results_tx.send(super::AsyncResult::Login(a.login, Ok(entry))).unwrap();
     a.poll_results();
     assert_eq!(ClientConfig::load().unwrap().device_name.as_deref(), Some("Desk"));
+}
+
+/// One box that is saved two times (at home and through a VPN), or one certificate that an
+/// admin installed on two boxes: on the private address the person can accept it.
+#[test]
+fn a_certificate_of_two_entries_is_accepted_on_the_private_address() {
+    let mut a = listing();
+    let mut w = Win::new();
+    a.cfg.servers[1].fingerprint = "ef".repeat(32);
+    a.cfg.save().unwrap();
+    let server = a.cfg.servers[0].clone();
+    a.screen = Screen::CertChanged { server: server.into(), presented: "ef".repeat(32), tunnel: false, sign_in: Some(info()) };
+    let p = w.frames(&mut a, 2);
+    assert!(p.has("the certificate of your saved box \"Lab PC\""), "{}", p.all());
+    assert!(!p.has("leads to the wrong box. Your"), "that is not known here: {}", p.all());
+    w.click(&mut a, "Accept new certificate");
+    assert!(matches!(&a.screen, Screen::Login { fingerprint, .. } if *fingerprint == "ef".repeat(32)));
+    assert!(ClientConfig::load().unwrap().servers.iter().all(|s| s.fingerprint == "ef".repeat(32)), "saved");
+}
+
+/// Preferences and Server settings are open while something else in this window saves, and so
+/// reads what another window changed: Save changes only what the person changed in the dialog.
+#[test]
+fn a_dialog_does_not_undo_what_another_window_saved_while_it_was_open() {
+    let mut a = listing();
+    let mut w = Win::new();
+    a.cfg.save().unwrap();
+    let other = |f: fn(&mut ClientConfig)| ClientConfig::load().unwrap().update(f).1.unwrap();
+    a.perform_now(Action::Preferences, &w.ctx.clone());
+    w.click(&mut a, "Dark");
+    other(|c| {
+        c.app.install_updates = false;
+        c.name_device("Desk");
+        c.default = Some("Lab PC".into());
+    });
+    a.change_cfg(|c| c.volume = 0.5);
+    w.click(&mut a, "Save");
+    let now = ClientConfig::load().unwrap();
+    assert_eq!((now.app.theme, now.app.install_updates), (Theme::Dark, false));
+    assert_eq!((now.device_name.as_deref(), now.default.as_deref()), (Some("Desk"), Some("Lab PC")));
+
+    let address = a.cfg.servers[0].address.clone();
+    a.open_server_settings(&address);
+    w.click(&mut a, "Picture");
+    w.click(&mut a, "Start in full screen");
+    other(|c| {
+        c.servers[0].name = "Attic".into();
+        c.servers[0].profile.audio = false;
+    });
+    a.change_cfg(|c| c.volume = 0.6);
+    w.click(&mut a, "Save");
+    let now = ClientConfig::load().unwrap().servers.remove(0);
+    assert_eq!((now.name.as_str(), now.profile.audio, now.profile.start_fullscreen), ("Attic", false, true));
 }

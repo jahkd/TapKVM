@@ -146,7 +146,7 @@ const CONTROLS: &[Control] = &[
     Control {
         id: "CC8.1",
         title: "Change management: software updates",
-        how: "Update packages are signed. TapKVM checks the version, CPU and signature before it replaces anything. After the update, a health check runs, and if it fails, the update rolls back automatically. Signed releases install by themselves at night, unless an admin turned that off. A package-managed install never updates by itself, and from the admin page only after an admin accepts a risk. Update checks, the installation of the security tools, the versions that viewers report, viewer downloads and the viewer builds that the box gets are audited",
+        how: "Update packages are signed. TapKVM checks the version, CPU and signature before it replaces anything. After the update, a health check runs, and if it fails, the update rolls back automatically, with an audit entry and an alert. Signed releases install by themselves at night, unless an admin turned that off. A package-managed install never updates by itself, and from the admin page only after an admin accepts a risk. Update checks, the installation of the security tools, the versions that viewers report, viewer downloads and the viewer builds that the box gets are audited",
         code: &["update.rs", "update_github.rs", "auto_update.rs", "api/update.rs", "viewer_builds.rs", "netd_tools.rs", "netd_lynis.rs"],
         tests: &[
             "failed_releases_are_remembered_once",
@@ -154,6 +154,9 @@ const CONTROLS: &[Control] = &[
             "it_installs_only_at_night_when_nothing_would_be_interrupted",
             "it_never_installs_when_off_from_a_package_or_after_a_failure",
             "viewer_updates_leave_an_audit_trail",
+            "an_update_that_went_back_or_failed_is_audited_and_alerts",
+            "a_killed_update_job_gets_an_end_and_the_next_update_starts",
+            "the_last_release_can_use_the_database_of_this_version",
         ],
         events: &["update", "tools", "lynis", "version"],
     },
@@ -340,6 +343,7 @@ const NOT_EVENTS: &[&str] = &[
     "audit.anchor",
     "audit.anchor_ts",
     "backup.last",
+    "backup.last_audited_error",
     "backup.last_download",
     "backup.last_error",
     "backup.last_scheduled",
@@ -421,10 +425,22 @@ fn carried_in(direct: &BTreeSet<String>, owned: &BTreeSet<&str>) -> (BTreeSet<St
     (out, lost)
 }
 
+/// `init` writes its entries itself: each one is in the line of `init`.
+#[test]
+fn the_line_of_init_names_each_of_its_entries() {
+    let lib = std::fs::read_to_string(src_dir().join("lib.rs")).unwrap();
+    let body = lib.split("\nasync fn init(").nth(1).unwrap().split("\n}\n").next().unwrap();
+    let mut found: Vec<&str> = body.split(".audit(").skip(1).map(|c| c.split('"').nth(1).unwrap()).collect();
+    found.sort_unstable();
+    let mut listed = CLI_CHANGES.iter().find(|(c, _)| *c == "init").unwrap().1.to_vec();
+    listed.sort_unstable();
+    assert_eq!(found, listed);
+}
+
 /// Each command of the command line that changes something: how it is called, and what it
 /// leaves in the audit trail. A command that is not here must be in `CLI_READS`.
 pub(super) const CLI_CHANGES: &[(&str, &[&str])] = &[
-    ("init", &["init.create_admin", "init.reset_admin"]),
+    ("init", &["init.create_admin", "init.reset_admin", "user.role"]),
     ("system-updates-run", &["system.updates_run"]),
     ("factory-reset --yes", &["system.factory_reset"]),
     ("hardware forget rtc", &["hardware.forgotten"]),
@@ -483,6 +499,7 @@ const CLI_READS: &[&str] = &[
     "pipeline",
     "fingerprint",
     "name",
+    "remote-access",
     "os",
     "hardware",
     "board",

@@ -40,10 +40,12 @@ fn internal(k: &str) -> bool {
                 | "backup.last_scheduled"
                 | "backup.last_download"
                 | "backup.last_error"
+                | "backup.last_audited_error"
                 | "clock.last_good"
                 | "health.probe"
                 | "hw.last"
                 | "hw.last_board"
+                | "hw.last_device"
                 | "network.last_hostname"
                 | "network.last_addresses"
                 | "power.pins_board"
@@ -124,6 +126,11 @@ pub fn after_restore(db: &crate::db::Db, replaced: Option<&Path>) {
         None => false,
     };
     crate::power::restored(db);
+    // The backup can hold a failure of the time when it was made. The same failure
+    // here is a new one, for the audit trail and the alerts.
+    for k in ["backup.last_error", "backup.last_audited_error"] {
+        let _ = db.delete_setting(k);
+    }
     // An accepted board limit without a board, from a backup that does not name
     // its board either: it can be of another one, so it is asked again.
     let limit = crate::risk::key(crate::risk::VIDEO_BOARD_LIMIT, None);
@@ -250,6 +257,26 @@ mod tests {
         v.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect()
     }
 
+    /// The first good scheduled backup is made while the last failure is still
+    /// noted. A restore of it must not hide the same failure on the new device.
+    #[test]
+    fn a_restored_backup_does_not_hide_the_next_failure() {
+        for with_replaced in [false, true] {
+            let d = crate::testtmp::dir("restore-failure");
+            let _ = std::fs::remove_dir_all(&d);
+            std::fs::create_dir_all(&d).unwrap();
+            let (db, old) = (crate::db::Db::open(&d.join("new.db")).unwrap(), d.join("old.db"));
+            crate::db::Db::open(&old).unwrap().flush().unwrap();
+            for k in ["backup.last_error", "backup.last_audited_error"] {
+                db.set_setting(k, "the share is not mounted").unwrap();
+            }
+            after_restore(&db, with_replaced.then_some(old.as_path()));
+            for k in ["backup.last_error", "backup.last_audited_error"] {
+                assert!(db.setting(k).unwrap().is_none_or(|v| v.is_empty()), "{k} is from the backup");
+            }
+        }
+    }
+
     #[test]
     fn an_older_backup_keeps_newer_features_and_goes_back_on_the_rest() {
         // The backup's version knew terminal.* and kvm.*, not firewall.* or shares.
@@ -325,9 +352,13 @@ mod tests {
         let old = dir.join("old.db");
         let here = crate::boxid::this_board();
         let now = crate::db::Db::open(&old).unwrap();
-        for (k, v) in
-            [("power.pins_board", here), ("hw.last_board", here), ("network.last_hostname", "me"), ("network.last_addresses", "10.0.0.2")]
-        {
+        for (k, v) in [
+            ("power.pins_board", here),
+            ("hw.last_board", here),
+            ("hw.last_device", "0a1b2c3d4e5f6071"),
+            ("network.last_hostname", "me"),
+            ("network.last_addresses", "10.0.0.2"),
+        ] {
             now.set_setting(k, v).unwrap();
         }
         now.flush().unwrap();
@@ -337,9 +368,11 @@ mod tests {
             db.set_setting("power.button_line", "17").unwrap();
             stamp(&db).unwrap();
             after_restore(&db, replaced);
+            let merged = db.audit_list(0, None, "restore.merge").unwrap();
+            assert!(merged.iter().all(|e| !e.target.contains("hw.last")), "{merged:?}");
             let board = db.setting("power.pins_board").unwrap();
             assert!(board.as_deref().is_some_and(|b| b != here), "{replaced:?}: {board:?}");
-            for k in ["hw.last_board", "network.last_hostname", "network.last_addresses"] {
+            for k in ["hw.last_board", "hw.last_device", "network.last_hostname", "network.last_addresses"] {
                 assert_eq!(db.setting(k).unwrap(), None, "{k}");
             }
             // A backup that names this board: nothing to confirm.

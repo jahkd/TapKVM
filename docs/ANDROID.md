@@ -92,7 +92,8 @@ These items work:
   certificate of the box must answer through it. When the address answers
   again, the stream goes back to it in the background. The viewer bar shows
   the route. If the tunnel leads to a box with another certificate, the stream
-  ends and says so. That box gets no sign-in.
+  ends and says so. That box gets no sign-in. The list then shows *Its tunnel
+  leads to another box* in place of *Offline*, because the box itself can be on.
 - **Add a box over the internet (D176):** scan the pairing code on the admin
   page of the box. While remote access is on, the code also names the tunnel
   of the box. When the box does not answer on its own address, the app pairs
@@ -102,6 +103,10 @@ These items work:
 - **A trusted certificate stays (D177):** a pairing code or *Add* for a box on
   the list with another certificate is refused. To trust a new certificate,
   remove the box first.
+- **A pairing that you leave:** the box can be slow, and you can close the
+  pairing sheet. The app then does not add the box and keeps no sign-in. If the
+  box answers, the app ends the new sign-in on the box. It tells you that the
+  phone can be on the list of devices of the box.
 - **The live picture:** the stream WebSocket with H.264 decoded by openh264.
   The decoder thread copies each frame straight into the surface of the
   viewer (`window.rs`), with no copy through the JVM.

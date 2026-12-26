@@ -176,7 +176,12 @@ async fn backup_once(app: &App, kind: &str) -> Result<Value, String> {
                 }
                 let _ = app.db.set_setting("backup.last_error", "");
                 if kind == "scheduled" {
-                    let what = format!("{}{}", r.data["name"].as_str().unwrap_or("?"), deleted_names(&r.data, s.keep));
+                    let _ = app.db.set_setting("backup.last_audited_error", "");
+                    let what = format!("{}{}", r.data["name"].as_str().unwrap_or("?"), pruned_names(&r.data, s.keep));
+                    let stuck = names(&r.data, "not_removed").len();
+                    if stuck > 0 {
+                        warn!("{stuck} old scheduled backup(s) could not be deleted, so the backup folder grows");
+                    }
                     let _ = app.db.audit("system", "", "backup.created", &what, "ok");
                 }
                 info!("{kind} backup written to {} ({} bytes)", r.data["path"].as_str().unwrap_or("?"), r.data["size"]);
@@ -195,35 +200,48 @@ async fn backup_once(app: &App, kind: &str) -> Result<Value, String> {
             warn!("{kind} backup failed: {e}");
         } else {
             error!("{kind} backup failed: {e}");
-            // Audited once for each reason too. A backup by hand has its own entry.
-            if kind == "scheduled" {
-                let _ = app.db.audit("system", "", "backup.created", e, "failed");
-            }
+        }
+        // Audited once for each reason too. A backup by hand has its own entry, and it
+        // also writes `last_error`, so the schedule remembers what it audited itself.
+        const AUDITED: &str = "backup.last_audited_error";
+        if kind == "scheduled"
+            && app.db.setting(AUDITED).ok().flatten().as_deref() != Some(e.as_str())
+            && app.db.audit("system", "", "backup.created", e, "failed").is_ok()
+        {
+            let _ = app.db.set_setting(AUDITED, e);
         }
     })
 }
 
-fn deleted(made: &Value) -> Vec<&str> {
-    made["removed"].as_array().into_iter().flatten().filter_map(Value::as_str).collect()
+/// The old backups in `made`: "removed", or "not_removed" when the delete failed.
+fn names<'a>(made: &'a Value, list: &str) -> Vec<&'a str> {
+    made[list].as_array().into_iter().flatten().filter_map(Value::as_str).collect()
 }
 
-/// For the audit entry: the old scheduled backups that this run deleted, by
-/// name. A long list is cut: the names are in the order of their age.
-fn deleted_names(made: &Value, keep: usize) -> String {
+/// For the audit entry: the old scheduled backups that this run deleted or could
+/// not delete, by name. A long list is cut: the names are in the order of their age.
+fn pruned_names(made: &Value, keep: usize) -> String {
     const MOST: usize = 20;
-    let gone = deleted(made);
-    let (Some(last), n) = (gone.last(), gone.len()) else { return String::new() };
-    let names = if n <= MOST { gone.join(", ") } else { format!("{} and {} more, up to {last}", gone[..MOST].join(", "), n - MOST) };
-    format!(". Deleted {n} old scheduled backup(s) (keep {keep}): {names}")
+    let part = |list: &str, what: &str, kept: &str| {
+        let all = names(made, list);
+        let (Some(last), n) = (all.last(), all.len()) else { return String::new() };
+        let names = if n <= MOST { all.join(", ") } else { format!("{} and {} more, up to {last}", all[..MOST].join(", "), n - MOST) };
+        format!(". {what} {n} old scheduled backup(s){kept}: {names}")
+    };
+    part("removed", "Deleted", &format!(" (keep {keep})")) + &part("not_removed", "Could not delete", "")
 }
 
 /// What the Jobs page says about a scheduled backup.
 pub fn backup_text(made: &Value) -> String {
     let at = made["path"].as_str().or(made["name"].as_str()).unwrap_or("the archive");
-    match deleted(made).len() {
-        0 => format!("saved {at}"),
-        n => format!("saved {at}, {n} old backup(s) deleted"),
+    let mut text = format!("saved {at}");
+    for (list, what) in [("removed", "deleted"), ("not_removed", "could not be deleted")] {
+        let n = names(made, list).len();
+        if n > 0 {
+            text += &format!(", {n} old backup(s) {what}");
+        }
     }
+    text
 }
 
 /// Backup status for the dashboard (includes the "download reminder").

@@ -171,10 +171,10 @@ The audit trail is hash-chained, with verification and forwarding. Alerts tell a
 
 ## CC8.1 — Change management: software updates
 
-Update packages are signed. TapKVM checks the version, CPU and signature before it replaces anything. After the update, a health check runs, and if it fails, the update rolls back automatically. Signed releases install by themselves at night, unless an admin turned that off. A package-managed install never updates by itself, and from the admin page only after an admin accepts a risk. Update checks, the installation of the security tools, the versions that viewers report, viewer downloads and the viewer builds that the box gets are audited.
+Update packages are signed. TapKVM checks the version, CPU and signature before it replaces anything. After the update, a health check runs, and if it fails, the update rolls back automatically, with an audit entry and an alert. Signed releases install by themselves at night, unless an admin turned that off. A package-managed install never updates by itself, and from the admin page only after an admin accepts a risk. Update checks, the installation of the security tools, the versions that viewers report, viewer downloads and the viewer builds that the box gets are audited.
 
 - **Code:** `update.rs`, `update_github.rs`, `auto_update.rs`, `api/update.rs`, `viewer_builds.rs`, `netd_tools.rs`, `netd_lynis.rs`
-- **Tests:** `failed_releases_are_remembered_once`, `a_bad_release_tag_is_an_error_not_a_panic`, `it_installs_only_at_night_when_nothing_would_be_interrupted`, `it_never_installs_when_off_from_a_package_or_after_a_failure`, `viewer_updates_leave_an_audit_trail`
+- **Tests:** `failed_releases_are_remembered_once`, `a_bad_release_tag_is_an_error_not_a_panic`, `it_installs_only_at_night_when_nothing_would_be_interrupted`, `it_never_installs_when_off_from_a_package_or_after_a_failure`, `viewer_updates_leave_an_audit_trail`, `an_update_that_went_back_or_failed_is_audited_and_alerts`, `a_killed_update_job_gets_an_end_and_the_next_update_starts`, `the_last_release_can_use_the_database_of_this_version`
 - **Security checks:**
   - `dev_build`: Production build (no test switches)
   - `self_update`: TapKVM installs its own updates
@@ -212,7 +212,7 @@ Each command that changes the box needs root and leaves an audit entry. The acto
 
 | Command | Audit events |
 |---|---|
-| `init` | `init.create_admin`, `init.reset_admin` |
+| `init` | `init.create_admin`, `init.reset_admin`, `user.role` |
 | `system-updates-run` | `system.updates_run` |
 | `factory-reset --yes` | `system.factory_reset` |
 | `hardware forget rtc` | `hardware.forgotten` |

@@ -368,7 +368,7 @@ fn clear_old(old: &Path, remove: impl Fn(&Path) -> std::io::Result<()>) -> anyho
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied && old.is_file() => {
-            let free = (1..100).map(|n| sibling(old, &format!("-{n}"))).find(|p| !p.exists());
+            let free = aside(old).find(|p| !p.exists());
             let aside = free.ok_or_else(|| anyhow::anyhow!("cannot remove {}: {e}", old.display()))?;
             std::fs::rename(old, aside).map_err(|e| anyhow::anyhow!("cannot remove {}: {e}", old.display()))
         }
@@ -503,8 +503,19 @@ pub fn settled() {
 }
 
 fn settled_at(exe: &Path, tried: &Path, updated: bool) {
-    if !updated {
-        cleanup_old_at(exe);
+    settled_with(exe, tried, updated, version_at);
+}
+
+/// `version` tells which version is on the disk. When it is another one, another window
+/// installed an update: that version is on trial, and the program beside it is its way back.
+fn settled_with(exe: &Path, tried: &Path, updated: bool, version: impl Fn(&Path) -> Option<String>) {
+    if !updated && has_left(exe) {
+        // The lock of an install ([`one_window`]): no other window replaces the program between
+        // the question and the delete. One that installs now needs what is there.
+        let lock = crate::config::try_lock(&lock_of(exe));
+        if !matches!(lock, Ok(None)) && version(exe).as_deref() == Some(CURRENT_VERSION) {
+            cleanup_old_at(exe);
+        }
     }
     forget_tried(tried, CURRENT_VERSION);
 }
@@ -571,11 +582,20 @@ fn cleanup_old_at(exe: &Path) {
     cleanup_old_with(exe, remove_any);
 }
 
+/// The programs that an update put aside because they still ran ([`clear_old`]).
+fn aside(old: &Path) -> impl Iterator<Item = PathBuf> {
+    (1..100).map(|n| sibling(old, &format!("-{n}")))
+}
+
+/// Is there a program from before an update beside `exe`?
+fn has_left(exe: &Path) -> bool {
+    has_old(exe) || aside(&places(exe).1).any(|p| p.exists())
+}
+
 fn cleanup_old_with(exe: &Path, remove: impl Fn(&Path) -> std::io::Result<()>) {
     let (_, old) = places(exe);
-    // Aside, because they still ran ([`clear_old`]).
-    for n in 1..100 {
-        let _ = remove(&sibling(&old, &format!("-{n}")));
+    for p in aside(&old) {
+        let _ = remove(&p);
     }
     let _ = clear_old(&old, remove);
 }
@@ -1317,10 +1337,40 @@ mod server_tests {
         // An update in the first minute: the old program is this version, and stays.
         let tried = dir.join("update.tried");
         std::fs::write(&old, b"this version").unwrap();
-        settled_at(&exe, &tried, true);
+        let runs = |v: &'static str| move |_: &Path| Some(v.to_string());
+        settled_with(&exe, &tried, true, runs(CURRENT_VERSION));
         assert!(old.exists());
-        settled_at(&exe, &tried, false);
+        // Another window installed another version, or installs one now: also then.
+        settled_with(&exe, &tried, false, runs("99.0.0"));
+        assert!(old.exists());
+        let installs = crate::config::try_lock(&lock_of(&exe)).unwrap().unwrap();
+        settled_with(&exe, &tried, false, runs(CURRENT_VERSION));
+        assert!(old.exists());
+        drop(installs);
+        settled_with(&exe, &tried, false, runs(CURRENT_VERSION));
         assert!(!old.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// This window did not install the update: another window did, and the new version is on
+    /// trial. Its way back stays.
+    #[cfg(unix)]
+    #[test]
+    fn a_window_of_the_version_before_leaves_the_way_back() {
+        let dir = fake::tmp("update-other-window");
+        let exe = dir.join("tapkvm-client");
+        let (old, tried) = (sibling(&exe, ".old"), dir.join("update.tried"));
+        std::fs::write(&old, b"this version").unwrap();
+        let put = |v: &str| {
+            std::fs::write(&exe, format!("#!/bin/sh\necho tapkvm-client {v}\n")).unwrap();
+            std::fs::set_permissions(&exe, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        };
+        put("99.0.0");
+        settled_at(&exe, &tried, false);
+        assert!(old.exists(), "the new version can still go back");
+        put(CURRENT_VERSION);
+        settled_at(&exe, &tried, false);
+        assert!(!old.exists(), "this version is the new one, and ran for a minute");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

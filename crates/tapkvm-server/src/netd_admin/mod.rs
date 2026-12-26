@@ -234,6 +234,9 @@ mod tests {
         std::fs::create_dir_all(&rt).unwrap();
         let snap = rt.join(format!("bk-test-{}.db", std::process::id()));
         std::fs::write(&snap, b"SQLite format 3\0fake").unwrap();
+        // An old one that cannot be deleted (here a folder, which also stops root).
+        let stuck = "tapkvm-backup-h-1000.tar.gz";
+        std::fs::create_dir_all(out.join(stuck)).unwrap();
         // Two older plain scheduled backups from yesterday (the 90-day rule
         // isn't what this test is about).
         let t = crate::db::unix_now() - 86_400;
@@ -257,6 +260,7 @@ mod tests {
         // A manual backup: kept, never rotated.
         let m = create_backup(snap.to_str().unwrap(), out.to_str().unwrap(), "manual", 2, &d).await.unwrap();
         assert!(m["removed"].as_array().unwrap().is_empty(), "manual backups don't rotate anything");
+        assert_eq!(m["not_removed"], json!([]));
         std::thread::sleep(std::time::Duration::from_millis(1100)); // a different second in the name
         let r = create_backup(snap.to_str().unwrap(), out.to_str().unwrap(), "scheduled", 2, &d).await.unwrap();
         let path = r["path"].as_str().unwrap().to_string();
@@ -264,6 +268,8 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
         assert_eq!(r["removed"].as_array().unwrap().len(), 1, "keep 2 scheduled: the oldest older one goes");
+        assert_eq!(r["not_removed"], json!([stuck]), "what could not be deleted is named");
+        std::fs::remove_dir(out.join(stuck)).unwrap();
         assert!(!out.join(&old1).exists() && out.join(&old2).exists(), "the oldest scheduled one goes");
         assert!(std::path::Path::new(m["path"].as_str().unwrap()).exists(), "the manual one stays");
         // Encrypted on disk; decrypts with this device's keys to a tar.gz holding the database.

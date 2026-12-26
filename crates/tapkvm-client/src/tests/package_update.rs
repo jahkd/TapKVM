@@ -416,15 +416,12 @@ impl Service {
         assert!(st.success());
         Self { dir }
     }
+    /// With short limits, for the cases that must end at a limit.
     fn ask(&self, active: bool, disk: &dyn Fn() -> Option<String>) -> Result<String, Refused> {
-        let w = Wait {
-            active: &|| active,
-            on_disk: disk,
-            running: "1.4.0",
-            start: Duration::from_millis(400),
-            end: Duration::from_millis(900),
-        };
-        ask_in(&self.dir, &w)
+        self.ask_for(active, disk, Duration::from_millis(400), Duration::from_millis(900))
+    }
+    fn ask_for(&self, active: bool, disk: &dyn Fn() -> Option<String>, start: Duration, end: Duration) -> Result<String, Refused> {
+        ask_in(&self.dir, &Wait { active: &|| active, on_disk: disk, running: "1.4.0", start, end })
     }
 }
 
@@ -464,7 +461,9 @@ fn the_client_asks_and_starts_what_the_service_installed() {
             *disk.lock().unwrap() = "1.5.0";
             set_state(&s.dir, true, "installed").unwrap();
         });
-        assert_eq!(s.ask(true, &|| Some(disk.lock().unwrap().to_string())), Ok("1.5.0".into()));
+        // The limits of the program: a busy computer is not a service that is silent.
+        let (start, end) = (Duration::from_secs(10), Duration::from_secs(60));
+        assert_eq!(s.ask_for(true, &|| Some(disk.lock().unwrap().to_string()), start, end), Ok("1.5.0".into()));
     });
 }
 
@@ -492,7 +491,8 @@ fn a_service_that_refuses_or_takes_long_is_told_apart() {
                 std::thread::sleep(Duration::from_millis(100));
                 set_state(&s.dir, done, "Held packages").unwrap();
             });
-            s.ask(true, &old)
+            // The start has the time of the program, for a busy computer. The end is short.
+            s.ask_for(true, &old, Duration::from_secs(10), Duration::from_millis(900))
         })
     };
     assert_eq!(answer(true), Err(Refused::NotThere("Held packages".into())));

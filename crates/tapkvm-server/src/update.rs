@@ -35,8 +35,13 @@ use serde_json::{Value, json};
 pub const BASE: &str = "/opt/tapkvm";
 pub const KEYS_DIR: &str = "/etc/tapkvm/update-keys";
 const LOG_DIR: &str = "/var/log/tapkvm-update";
-/// An update still "running" after this long is treated as dead (power cut).
+/// An update still "running" after this long is treated as dead (power cut), when
+/// nobody can say whether its job runs.
 const STALE_SECS: u64 = 20 * 60;
+/// So long after the start, a job that systemd does not know has ended.
+const JOB_STARTS_SECS: u64 = 60;
+/// The job ended without a result: a power cut, or somebody stopped it ([`settle`]).
+pub const INTERRUPTED: &str = "interrupted";
 
 fn base() -> PathBuf {
     #[cfg(unix)]
@@ -74,7 +79,8 @@ fn now() -> u64 {
 /// What the last update did. Written by [`begin`] and by update-apply.sh.
 #[derive(Serialize, Deserialize, Default, Clone, Debug, PartialEq)]
 pub struct State {
-    /// applying, done, rolling-back, failed-rolled-back, rolled-back, rollback-failed
+    /// applying, done, rolling-back, failed-rolled-back, rolled-back, rollback-failed,
+    /// interrupted
     pub status: String,
     pub from: String,
     pub to: String,
@@ -89,11 +95,21 @@ pub struct State {
 
 impl State {
     /// The job did not write its result yet.
-    fn unfinished(&self) -> bool {
+    pub fn unfinished(&self) -> bool {
         matches!(self.status.as_str(), "applying" | "rolling-back")
     }
     pub fn running(&self) -> bool {
         self.unfinished() && now().saturating_sub(self.started) < STALE_SECS
+    }
+    /// Does the job still run? `job`: what systemd says, if it answered.
+    fn alive(&self, job: Option<bool>) -> bool {
+        self.unfinished()
+            && match job {
+                Some(true) => true,
+                // Also when the clock went back at the power cut.
+                Some(false) => now().abs_diff(self.started) < JOB_STARTS_SECS,
+                None => self.running(),
+            }
     }
 }
 
@@ -304,12 +320,15 @@ fn stage_with(pkg: &Path, allow_downgrade: bool, floor: Option<&str>) -> Result<
 }
 
 /// The release that is installed now. A device installed before D89 has no
-/// release folder: one is made from what is installed (the binary, and the
+/// release folder, and the folder can be damaged: then one is made from what is installed (the binary, and the
 /// project copy in /opt/tapkvm/src if there is one), so there is always
 /// something to go back to.
 fn current_or_adopt() -> Result<PathBuf> {
     if let Some(c) = link("current") {
-        return Ok(c);
+        if is_installed(&c) != Some(false) {
+            return Ok(c);
+        }
+        tracing::warn!("{} does not hold the installed program: a new release folder is made from what is installed", c.display());
     }
     let dir = releases().join(format!("{}-installed-{}", env!("CARGO_PKG_VERSION"), now()));
     fs::create_dir_all(dir.join("bin"))?;
@@ -373,9 +392,12 @@ fn start_job(mode: &str, new: &Path, old: &Path, db: &Path) -> Result<State> {
     let s_ = |p: &Path| p.to_string_lossy().into_owned();
     let (unit, script, new_s, old_s, log_s, db_s, st) =
         (format!("--unit=tapkvm-update-{t}"), s_(&script), s_(new), s_(old), s_(&log), s_(db), s_(&state_path()));
-    let ok = run_sync("systemd-run", &[&unit, "--collect", "--quiet", "/bin/bash", &script, mode, &new_s, &old_s, &log_s, &db_s, &st])
-        .ok_or_else(|| anyhow::anyhow!("systemd-run could not be run"))?
-        .0;
+    // When the job ends in any way, also by a kill, the services run again.
+    let after = "--property=ExecStopPost=-/bin/systemctl --no-block start tapkvm-netd tapkvm-server";
+    let ok =
+        run_sync("systemd-run", &[&unit, "--collect", "--quiet", after, "/bin/bash", &script, mode, &new_s, &old_s, &log_s, &db_s, &st])
+            .ok_or_else(|| anyhow::anyhow!("systemd-run could not be run"))?
+            .0;
     if !ok {
         let failed = State {
             status: "rollback-failed".into(),
@@ -389,15 +411,67 @@ fn start_job(mode: &str, new: &Path, old: &Path, db: &Path) -> Result<State> {
     Ok(s)
 }
 
-/// Is an update job unit still active (D134)?
-fn update_job_active() -> bool {
-    run_sync("systemctl", &["list-units", "--no-legend", "--plain", "--state=active,activating", "tapkvm-update-*"])
-        .is_some_and(|(ok, out)| ok && out.lines().any(|l| l.trim_start().starts_with("tapkvm-update-")))
+/// Is an update job unit still active (D134)? `None`: systemd did not answer.
+fn update_job() -> Option<bool> {
+    run_sync("systemctl", &["list-units", "--no-legend", "--plain", "--state=active,activating,deactivating", "tapkvm-update-*"])
+        .and_then(|(ok, out)| ok.then(|| out.lines().any(|l| l.trim_start().starts_with("tapkvm-update-"))))
 }
 
 /// Does an update of TapKVM, or the way back, run now?
 pub fn busy() -> bool {
-    read_state().is_some_and(|s| s.running() || (s.unfinished() && update_job_active()))
+    read_state().is_some_and(|s| s.unfinished() && s.alive(update_job()))
+}
+
+/// The state of the last update, and the end of one whose job is dead (a power cut, a
+/// kill): such a state would stay "applying" for ever, and the links could name a release
+/// that is not installed. Only root can write the result; for others it is the answer only.
+pub fn settle() -> Option<State> {
+    if !read_state()?.unfinished() {
+        return read_state();
+    }
+    // The job first: it writes its result before it ends, so the state read after is right.
+    let job = update_job();
+    let mut s = read_state()?;
+    if !s.unfinished() || s.alive(job) {
+        return Some(s);
+    }
+    let dir = |name: &str| Some(releases().join(name)).filter(|d| !name.is_empty() && !name.contains('/') && d.is_dir());
+    let (from, to) = (dir(&s.from), dir(&s.to));
+    let now_in = [&to, &from].into_iter().flatten().find(|d| is_installed(d) == Some(true));
+    let has = match now_in {
+        Some(d) => format!("TapKVM {} is installed", release_info(d)["version"].as_str().unwrap_or("?")),
+        None => "TapKVM did not find which version is installed".into(),
+    };
+    if let (Some(t), Some(f)) = (&to, &from)
+        && now_in == Some(t)
+        && let Err(e) = set_link("current", t).and_then(|()| set_link("previous", f))
+    {
+        tracing::warn!("the installed release could not be recorded: {e:#}");
+    }
+    s.message = format!("the job stopped before its end. {has}. Install the update again, or go back");
+    s.status = INTERRUPTED.into();
+    s.finished = now();
+    if let Err(e) = write_state(&s) {
+        tracing::warn!("the end of the update could not be recorded: {e:#}");
+    }
+    Some(s)
+}
+
+/// Is the program of this release folder the installed one? `None`: it cannot be read.
+#[cfg(unix)]
+fn is_installed(dir: &Path) -> Option<bool> {
+    let (a, b) = (dir.join("bin/tapkvm-server"), sys_path(&crate::netd_admin::bin_path()));
+    let size = |p: &Path| fs::metadata(p).ok().map(|m| m.len());
+    let there = size(&b)?;
+    if size(&a) != Some(there) {
+        return Some(false);
+    }
+    Some(fs::read(&b).ok()? == fs::read(&a).ok()?)
+}
+/// Updates are applied on Linux only.
+#[cfg(not(unix))]
+fn is_installed(_: &Path) -> Option<bool> {
+    None
 }
 
 /// Apply a staged release. `db_copy` is a fresh copy of the database (from the
@@ -410,12 +484,11 @@ pub fn begin(to: &Path, db_copy: &Path, db: &Path) -> Result<State> {
 /// passes the file it checked (`handed_over`), never the path again (1.2.0
 /// audit). `open` runs only after the checks pass.
 pub fn begin_from(to: &Path, open: impl FnOnce() -> std::io::Result<fs::File>, db: &Path) -> Result<State> {
-    if let Some(s) = read_state() {
-        ensure!(!s.running(), "an update is already running (started {} s ago)", now().saturating_sub(s.started));
+    if let Some(s) = settle() {
+        ensure!(!s.unfinished(), "an update is already running (started {} s ago)", now().saturating_sub(s.started));
     }
-    // D134: a slow update (a Pi Zero W reinstalling packages) can outlive the
-    // 20-minute stale time; its systemd job still says it is running.
-    ensure!(!update_job_active(), "an update job (tapkvm-update-*) is still running");
+    // D134: also a job that wrote no state.
+    ensure!(update_job() != Some(true), "an update job (tapkvm-update-*) is still running");
     // Its installer uses the package manager too (D197). Held until the job runs.
     #[cfg(unix)]
     let _one = crate::netd_packages::claim_for_tapkvm_update()?;
@@ -433,8 +506,8 @@ pub fn begin_from(to: &Path, open: impl FnOnce() -> std::io::Result<fs::File>, d
 
 /// Go back to the previous release, with the database as it was when we left it.
 pub fn rollback(db: &Path) -> Result<State> {
-    if let Some(s) = read_state() {
-        ensure!(!s.running(), "an update is running. Wait for it to finish");
+    if let Some(s) = settle() {
+        ensure!(!s.unfinished(), "an update is running. Wait for it to finish");
     }
     #[cfg(unix)]
     let _one = crate::netd_packages::claim_for_tapkvm_update()?;
@@ -511,7 +584,7 @@ pub fn refuse_if_package_managed(allow: bool) -> Result<()> {
 }
 
 pub fn status() -> Value {
-    let st = read_state();
+    let st = settle();
     json!({
         "running_version": env!("CARGO_PKG_VERSION"),
         "channel": channel(),

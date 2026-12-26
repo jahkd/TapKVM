@@ -191,6 +191,9 @@ pub enum NetdRequest {
     /// What only root can read for the hardware inventory: memory modules and
     /// a PC's serial number, from SMBIOS (D122). Read-only.
     HardwareRoot,
+    /// A digest of the serial number of the device, which only root can read on a PC (D193).
+    /// The number itself is not in the answer. Read-only.
+    DeviceDigest,
     /// Services still running old libraries, kernel and microcode state (D119).
     NeedrestartStatus,
     /// Restart one listed service; TapKVM and the network stack are refused (D119).

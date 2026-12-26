@@ -7,6 +7,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AppModelTest {
+    @Test
+    fun aChoiceSavedByANewerVersionIsTheDefaultHere() {
+        val newer = MapPrefs().apply { map["theme"] = "Contrast"; map["fit"] = "Smart" }
+        val a = AppModel(FakeEngine(), AtOnce, newer)
+        assertEquals(Theme.Auto, a.theme)
+        assertEquals(Fit.Stretch, a.fit)
+    }
+
     private val e = FakeEngine()
     private val prefs = MapPrefs()
     private val m = AppModel(e, AtOnce, prefs)
@@ -136,6 +144,51 @@ class AppModelTest {
         m.pair()
         assertTrue(e.calls.contains("pair Phone 8 (1a2b)"))
         assertEquals("Paired with rack.", m.note)
+    }
+
+    /** The box is slow and the person closes the sheet: the engine does not keep the box. */
+    @Test
+    fun aPairingWhoseSheetIsClosedIsNotKept() {
+        val slow = Later()
+        val m = AppModel(e, slow, prefs)
+        m.code("tapkvm://pair?x")
+        m.pair()
+        m.code("tapkvm://pair?x", fromOtherApp = true)
+        assertTrue("the same code again changes nothing", (m.sheet as Sheet.Pair).busy)
+        assertTrue(m.back())
+        slow.next()
+        assertEquals("The pairing with rack was stopped. This phone can be on the list of devices of the box.", m.note)
+        // Another code while the first one runs: only the second one counts.
+        m.code("tapkvm://pair?x")
+        m.pair()
+        m.code("tapkvm://pair?y")
+        m.pair()
+        slow.next()
+        assertTrue("the second one still runs", (m.sheet as Sheet.Pair).busy)
+        slow.next()
+        assertNull(m.sheet)
+        assertEquals("Paired with rack.", m.note)
+    }
+
+    /** Two pairings with one code: the late failure of the first one is not that of the second. */
+    @Test
+    fun aLateFailureOfAnEarlierPairingChangesNothing() {
+        val slow = Later()
+        val m = AppModel(e, slow, prefs)
+        m.code("tapkvm://pair?x")
+        m.pair()
+        assertTrue(m.back())
+        m.code("tapkvm://pair?x")
+        m.pair()
+        e.pairFails = "timed out"
+        slow.next()
+        assertTrue("the second one still runs", (m.sheet as Sheet.Pair).busy)
+        assertNull((m.sheet as Sheet.Pair).error)
+        e.pairFails = null
+        // Closed while it runs: the box is not kept.
+        assertTrue(m.back())
+        slow.next()
+        assertEquals("The pairing with rack was stopped. This phone can be on the list of devices of the box.", m.note)
     }
 
     /** As on the desktop and in the admin page (D133). */

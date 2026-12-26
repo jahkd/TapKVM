@@ -104,14 +104,20 @@ UNIT
   info "Wi-Fi: turned on now and at every start (--no-wifi leaves it off)"
 }
 
-# Remote access (D159). Its token on the disk means that it is on: turning it off
-# deletes the token. tunnel_setup puts this version's unit there and enables it, also
-# after a removal that kept the data. tunnel_forget (--reset) removes both.
+# Remote access (D159). It is on when the unit is enabled. After a removal that kept the
+# data there is no unit: then the setting in the database decides, and the installed program
+# reads it. A token alone proves nothing: 1.4.0 left it after a purge and a reset.
+# tunnel_setup puts this version's unit there and enables it. tunnel_forget (--reset)
+# removes the token and the unit.
 TUNNEL_DIR=${TUNNEL_DIR:-/etc/tapkvm-tunnel}
 tunnel_setup() {
   if ! systemctl is-enabled --quiet tapkvm-tunnel 2>/dev/null; then
     [ -s "$TUNNEL_DIR/token" ] || return 0
     getent passwd tapkvm-tunnel >/dev/null || return 0
+    if [ "$(TAPKVM_CONFIG=/etc/tapkvm/config.toml timeout 60 /usr/local/bin/tapkvm-server remote-access 2>/dev/null)" != on ]; then
+      info "remote access is off, but $TUNNEL_DIR has the token of an earlier tunnel. 'Turn remote access off' on the admin page deletes it"
+      return 0
+    fi
   fi
   install_file "$REPO/deploy/tapkvm-tunnel.service" "$SYSTEMD_DIR/tapkvm-tunnel.service" 0644 || true
   systemctl daemon-reload

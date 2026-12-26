@@ -51,7 +51,8 @@ pub(crate) fn group_fields(b: &GroupBody) -> Result<(String, String, crate::perm
 pub(crate) async fn group_create(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<GroupBody>) -> R {
     let a = need_elev(&app, &h, &m, Perm::UsersManage)?;
     let (name, desc, p) = group_fields(&b)?;
-    within(&a, &p, "this group")?;
+    // The caller can write another name each time: one entry for all of them.
+    within(&a, &p, "this group").map_err(|e| refused_as(&app, &a, &ip_of(&addr), "group.create", ("", &name), e))?;
     if app.db.list_groups()?.iter().any(|g| g.name.eq_ignore_ascii_case(&name)) {
         return Err(ApiErr::bad("a group with that name exists"));
     }
@@ -77,12 +78,14 @@ pub(crate) async fn group_update(
     }
     let (name, desc, p) = group_fields(&b)?;
     let old = app.db.group_perms(id)?;
+    let was = app.db.list_groups()?.into_iter().find(|g| g.id == id).map(|g| g.name).unwrap_or_default();
+    let refuse = |e: ApiErr| refused(&app, &a, &ip_of(&addr), "group.update", &was, e);
     // Both what the group holds now and what it would hold (D60).
-    within(&a, &old, "changing this group")?;
-    within(&a, &p, "this group")?;
+    within(&a, &old, "changing this group").map_err(refuse)?;
+    within(&a, &p, "this group").map_err(refuse)?;
     // Never leave nobody able to manage users (the check and the change are one step, D175).
     if !app.db.update_group_keeping_a_manager(id, &name, &desc, &p)? {
-        return Err(ApiErr::bad(NO_MANAGER_LEFT));
+        return Err(refuse(ApiErr::bad(NO_MANAGER_LEFT)));
     }
     // An open code gives the rights that its account has when it is used (D175).
     for u in app.db.list_users()? {
@@ -100,9 +103,10 @@ pub(crate) async fn group_delete(State(app): St, h: HeaderMap, m: Method, Connec
         return Err(ApiErr::bad("you cannot delete built-in groups"));
     }
     let g = app.db.list_groups()?.into_iter().find(|g| g.id == id).ok_or_else(ApiErr::not_found)?;
-    within(&a, &app.db.group_perms(id)?, "deleting this group")?;
+    let refuse = |e: ApiErr| refused(&app, &a, &ip_of(&addr), "group.delete", &g.name, e);
+    within(&a, &app.db.group_perms(id)?, "deleting this group").map_err(refuse)?;
     if g.members > 0 {
-        return Err(ApiErr::bad(format!("{} users are in this group. Move them to another group first", g.members)));
+        return Err(refuse(ApiErr::bad(format!("{} users are in this group. Move them to another group first", g.members))));
     }
     app.db.delete_group(id)?;
     audit(&app, &a.username, &ip_of(&addr), "group.delete", &g.name, "ok");
@@ -123,10 +127,17 @@ pub(crate) struct NewUser {
 /// The refusal when a change would leave no enabled user who can manage users.
 const NO_MANAGER_LEFT: &str = "that would leave nobody able to manage users. Give that permission to someone else first";
 
-/// A refused change to the account `target` (its owner has more permissions, or it is the last
-/// user manager), in the trail once for each window, caller, action and account.
-fn refused(app: &App, a: &Session, ip: &str, action: &str, target: &str, e: ApiErr) -> ApiErr {
-    if app.login_ip.refusal(&format!("{action}|{}|{target}", a.user_id)).is_some() {
+/// A refused change to the account or group `target` (more permissions than the caller has, or
+/// a rule that prevents a lockout), in the trail once for each window, caller, action, target
+/// and kind of refusal: a harmless mistake does not hide an attempt to get more rights.
+pub(crate) fn refused(app: &App, a: &Session, ip: &str, action: &str, target: &str, e: ApiErr) -> ApiErr {
+    refused_as(app, a, ip, action, (target, target), e)
+}
+
+/// The same for a target that does not exist yet. `(key, target)`: what counts as the same
+/// target, and the name in the entry.
+fn refused_as(app: &App, a: &Session, ip: &str, action: &str, (key, target): (&str, &str), e: ApiErr) -> ApiErr {
+    if app.login_ip.refusal(&format!("{action}|{}|{}|{key}", a.user_id, e.0.as_u16())).is_some() {
         audit(app, &a.username, ip, action, target, &format!("refused: {}", e.message()));
     }
     e
@@ -171,11 +182,12 @@ pub(crate) async fn create_user_inner(app: &App, b: NewUser, who: (&str, &str)) 
 
 pub(crate) async fn create_user(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<NewUser>) -> R {
     let a = need_users(&app, &h, &m, b.role.as_deref() == Some("admin"))?;
-    if b.role.as_deref() == Some("admin") {
-        within(&a, &crate::perm::builtin_perms(crate::perm::ADMINISTRATOR.id), "an administrator account")?;
-    }
     let username = b.username.clone();
     let ip = ip_of(&addr);
+    if b.role.as_deref() == Some("admin") {
+        within(&a, &crate::perm::builtin_perms(crate::perm::ADMINISTRATOR.id), "an administrator account")
+            .map_err(|e| refused_as(&app, &a, &ip, "user.create", ("", &username), e))?;
+    }
     let (id, pw, role) = create_user_inner(&app, b, (&a.username, &ip)).await?;
     audit(&app, &a.username, &ip, "user.create", &format!("{username} ({role})"), "ok");
     Ok(Json(json!({ "id": id, "username": username, "password": pw, "role": role })))
@@ -237,7 +249,8 @@ pub(crate) async fn update_user(
         return Err(refuse(action, e));
     }
     if b.role.as_deref() == Some("admin") {
-        within(&a, &crate::perm::builtin_perms(crate::perm::ADMINISTRATOR.id), "making this an administrator")?;
+        within(&a, &crate::perm::builtin_perms(crate::perm::ADMINISTRATOR.id), "making this an administrator")
+            .map_err(|e| refuse("user.role", e))?;
     }
     let note = b.note.as_deref().map(note_of).transpose()?;
     // A new password is checked before anything changes (a refusal or the
@@ -282,10 +295,10 @@ pub(crate) async fn update_user(
             return Err(refuse("user.access", ApiErr::bad(e)));
         }
         if id == a.user_id && !after.contains(&Perm::UsersManage) {
-            return Err(ApiErr::bad("you cannot remove your own permission to manage users"));
+            return Err(refuse("user.access", ApiErr::bad("you cannot remove your own permission to manage users")));
         }
         // Also stops anyone giving themselves more than they have (D60).
-        within(&a, &after, "this access")?;
+        within(&a, &after, "this access").map_err(|e| refuse("user.access", e))?;
         if !app.db.set_user_access_keeping_a_manager(id, &groups, &direct)? {
             return Err(refuse("user.access", ApiErr::bad(NO_MANAGER_LEFT)));
         }
@@ -315,8 +328,7 @@ pub(crate) async fn update_user(
     }
     if let Some(d) = b.disabled {
         if d && (last_admin || id == a.user_id) {
-            let e = ApiErr::bad("cannot disable yourself or the last admin");
-            return Err(if last_admin { refuse("user.disable", e) } else { e });
+            return Err(refuse("user.disable", ApiErr::bad("cannot disable yourself or the last admin")));
         }
         if !app.db.set_disabled_keeping_a_manager(id, d)? {
             return Err(refuse(if d { "user.disable" } else { "user.enable" }, ApiErr::bad(NO_MANAGER_LEFT)));
@@ -368,7 +380,7 @@ pub(crate) async fn delete_user(State(app): St, h: HeaderMap, m: Method, Connect
     let refuse = |e: ApiErr| refused(&app, &a, &ip_of(&addr), "user.delete", &u.username, e);
     not_above(&app, &a, id).map_err(refuse)?;
     if id == a.user_id {
-        return Err(ApiErr::bad("you cannot delete yourself"));
+        return Err(refuse(ApiErr::bad("you cannot delete yourself")));
     }
     if !app.db.delete_user_keeping_a_manager(id)? {
         return Err(refuse(ApiErr::bad(NO_MANAGER_LEFT)));
@@ -406,7 +418,7 @@ pub(crate) async fn new_pairing(State(app): St, h: HeaderMap, m: Method, Connect
         need_elev(&app, &h, &m, Perm::UsersManage)?;
     }
     // A pairing code signs in as that user: never for someone with more permissions (D60).
-    not_above(&app, &a, id)?;
+    not_above(&app, &a, id).map_err(|e| refused(&app, &a, &ip_of(&addr), "pairing.create", &u.username, e))?;
     audit(&app, &a.username, &ip_of(&addr), "pairing.create", &u.username, "ok");
     Ok(Json(pairing_payload(&app, &h, id)))
 }
@@ -461,7 +473,8 @@ pub(crate) async fn list_devices(State(app): St, h: HeaderMap, m: Method) -> R {
 pub(crate) async fn revoke_device(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Path(id): Path<i64>) -> R {
     let a = need(&app, &h, &m, Perm::DevicesManage)?;
     let d = app.db.device(id)?.ok_or_else(ApiErr::not_found)?;
-    device_owner_not_above(&app, &a, &d)?;
+    device_owner_not_above(&app, &a, &d)
+        .map_err(|e| refused(&app, &a, &ip_of(&addr), "device.revoke", &format!("{} of {}", d.name, d.username), e))?;
     app.db.revoke_device(id)?;
     let n = app.hub.kick_where(|v| v.device_id == Some(id));
     audit(&app, &a.username, &ip_of(&addr), "device.revoke", &format!("{} of {} ({n} live)", d.name, d.username), "ok");
@@ -474,7 +487,7 @@ pub(crate) struct Rename {
 }
 
 /// Devices of an account with more permissions than the caller are off limits (D60).
-pub(crate) fn device_owner_not_above(app: &App, a: &Session, d: &crate::db::Device) -> Result<(), ApiErr> {
+fn device_owner_not_above(app: &App, a: &Session, d: &crate::db::Device) -> Result<(), ApiErr> {
     match app.db.user_by_name(&d.username)? {
         Some(u) => not_above(app, a, u.id),
         None => Ok(()),
@@ -495,7 +508,8 @@ pub(crate) async fn rename_device(
         return Err(ApiErr::bad("name required"));
     }
     let d = app.db.device(id)?.ok_or_else(ApiErr::not_found)?;
-    device_owner_not_above(&app, &a, &d)?;
+    device_owner_not_above(&app, &a, &d)
+        .map_err(|e| refused(&app, &a, &ip_of(&addr), "device.rename", &format!("{} of {}", d.name, d.username), e))?;
     app.db.rename_device(id, &name)?;
     // Every change is audited (SOC 2; this one wasn't before, D60).
     audit(&app, &a.username, &ip_of(&addr), "device.rename", &format!("{} of {} → {name}", d.name, d.username), "ok");
@@ -505,7 +519,8 @@ pub(crate) async fn rename_device(
 pub(crate) async fn delete_device(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Path(id): Path<i64>) -> R {
     let a = need(&app, &h, &m, Perm::DevicesManage)?;
     let d = app.db.device(id)?.ok_or_else(ApiErr::not_found)?;
-    device_owner_not_above(&app, &a, &d)?;
+    device_owner_not_above(&app, &a, &d)
+        .map_err(|e| refused(&app, &a, &ip_of(&addr), "device.delete", &format!("{} of {}", d.name, d.username), e))?;
     app.hub.kick_where(|v| v.device_id == Some(id));
     app.db.delete_device(id)?;
     audit(&app, &a.username, &ip_of(&addr), "device.delete", &format!("{} of {}", d.name, d.username), "ok");

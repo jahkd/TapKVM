@@ -1373,9 +1373,11 @@ function tunnelForm(r) {
 
 // D159: the state of remote access: the class and the words of its chip. `off`: show "Turn
 // remote access off". Also when the setting is off and the helper still has a token, after a
-// reset or a restore: else nothing on the page stops that tunnel.
+// reset or a restore: else nothing on the page stops that tunnel. While remote access is
+// being turned on (`task`), the token is there before the setting, and it is not left over.
 function tunnelState(r) {
   const h = r?.helper;
+  if (r?.task && !r.enabled) return { cls: "", text: "turning on", off: false };
   const left = !!h?.configured && !r?.enabled;
   const s = (cls, text) => ({ cls, text, off: !!r?.enabled || left });
   if (!h) return s("", "root helper not running");

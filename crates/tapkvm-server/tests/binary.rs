@@ -200,6 +200,44 @@ fn init_without_a_place_for_the_hotspot_password() {
     assert_eq!(name.len(), 6, "a random six-character name (D83): {name}");
 }
 
+/// The installer and the packages ask the program whether remote access is on. It reads the
+/// database file and changes nothing: no file is made, moved or written.
+#[test]
+fn the_installer_can_ask_if_remote_access_is_on() {
+    let b = Sandbox::new("remote-access");
+    assert_eq!(b.ok(&["remote-access"]).trim(), "off", "no database");
+    assert!(!b.data().exists(), "the question made the data folder");
+    b.ok(&["init", "--admin-user", "boss", "--credentials-file", b.dir.join("c.txt").to_str().unwrap()]);
+    assert_eq!(b.ok(&["remote-access"]).trim(), "off", "the default");
+    let db = b.data().join("tapkvm.db");
+    let side = b.data().join("tapkvm.db.sha256");
+    let set = |v: &str| {
+        let c = rusqlite::Connection::open(&db).unwrap();
+        c.execute("INSERT OR REPLACE INTO settings(key, value) VALUES ('tunnel.enabled', ?1)", [v]).unwrap();
+        let _ = std::fs::remove_file(&side);
+    };
+    let files = || {
+        let mut v: Vec<_> = std::fs::read_dir(b.data()).unwrap().flatten().map(|e| (e.file_name(), std::fs::read(e.path()).ok())).collect();
+        v.sort();
+        v
+    };
+    set("1");
+    let before = files();
+    assert_eq!(b.ok(&["remote-access"]).trim(), "on");
+    assert!(before == files(), "the question changed the data folder");
+    // A damaged database: the generation before it counts, as at a start of the server.
+    std::fs::copy(&db, b.data().join("tapkvm.db.prev")).unwrap();
+    let _ = std::fs::remove_file(b.data().join("tapkvm.db.prev.sha256"));
+    std::fs::write(&db, "damaged").unwrap();
+    assert_eq!(b.ok(&["remote-access"]).trim(), "on");
+    std::fs::remove_file(b.data().join("tapkvm.db.prev")).unwrap();
+    assert!(b.fails(&["remote-access"]).contains("cannot read"), "no answer is not an answer");
+    std::fs::remove_file(&db).unwrap();
+    b.ok(&["init", "--admin-user", "boss", "--credentials-file", b.dir.join("c2.txt").to_str().unwrap()]);
+    set("0");
+    assert_eq!(b.ok(&["remote-access"]).trim(), "off");
+}
+
 #[test]
 fn the_small_commands() {
     let b = Sandbox::new("small");

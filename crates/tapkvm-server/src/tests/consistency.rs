@@ -190,6 +190,7 @@ fn netd_protocol_round_trips() {
         N::LynisUpdate,
         N::HardeningReapply { ids: vec![] },
         N::HealthProbe,
+        N::DeviceDigest,
         N::RtcWrite { device: "rtc0".into() },
         N::FirewallOthers { ports: vec![(443, "tcp".into())] },
         N::FirewallOthersOpen { ports: vec![] },
@@ -429,6 +430,7 @@ fn signing_out_resets_the_pages() {
         // (a poll after sign-out got a 401 and showed the sign-in again,
         // closing dialogs and moving focus while someone typed).
         "clearTimeout(bkPoll)",
+        "clearTimeout(rtPoll)",
         "clearTimeout(toolsTimer)",
         "toolsTimer = null",
         "clearTimeout(state.afPoll)",

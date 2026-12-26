@@ -224,6 +224,9 @@ enum Cmd {
         #[arg(long)]
         install: bool,
     },
+    /// Print `on` or `off`: is remote access (the Cloudflare tunnel) turned on in the saved
+    /// settings? For the installer and the packages. It changes nothing (D159).
+    RemoteAccess,
     /// Print the name to reach this box by: `<hostname>.<the router's domain>`,
     /// or `<hostname>.local` when the router advertises no domain.
     Name,
@@ -577,6 +580,11 @@ async fn run_command(cfg: Config, cmd: Cmd) -> anyhow::Result<()> {
             for r in hwprofile::reasons(hw) {
                 println!("- {r}");
             }
+            Ok(())
+        }
+        Cmd::RemoteAccess => {
+            let v = db::setting_in_file(&cfg.db_path(), tunnel::KEY_ENABLED)?;
+            println!("{}", if matches!(v.as_deref(), Some("1" | "true")) { "on" } else { "off" });
             Ok(())
         }
         Cmd::Name => {
@@ -1449,6 +1457,7 @@ mod root_tests {
             "board boot-config",
             "os show",
             "name",
+            "remote-access",
             "writable-paths",
             "admin status",
         ] {

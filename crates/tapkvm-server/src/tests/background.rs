@@ -796,3 +796,204 @@ async fn a_package_managed_install_refuses_tapkvm_update_packages() {
         .to_string();
     assert!(e.contains("tapkvm-update-*"), "{e}");
 }
+
+/// The state file of an update, as `update-apply.sh` leaves it.
+fn update_state(root: &std::path::Path, status: &str, from: &str, to: &str, started: u64, finished: u64) {
+    let v = json!({ "status": status, "from": from, "to": to, "started": started, "finished": finished, "message": "m", "log": "" });
+    crate::netd_tools::host::script::put(root, "/opt/tapkvm/update-state.json", &v.to_string());
+}
+
+/// A job that was killed never writes its result. The root helper sees that systemd does not know
+/// it any more and writes the end, so that the page does not say "installing" for ever, the next
+/// update can start, and the links name the program that is installed.
+#[tokio::test]
+async fn a_killed_update_job_gets_an_end_and_the_next_update_starts() {
+    use crate::netd_tools::host::script::put;
+    use crate::update;
+    let now = crate::db::unix_now() as u64;
+    let db = std::path::Path::new("/var/lib/tapkvm/tapkvm.db");
+    // What is installed after the kill, and what the links must say then.
+    for (mode, installed, current) in [
+        ("applying", "new", "9.9.9-1-1"),
+        ("applying", "old", "1.0.0-1-1"),
+        ("rolling-back", "new", "9.9.9-1-1"),
+        ("applying", "part", "1.0.0-1-1"),
+    ] {
+        let s = Script::new().on("systemctl list-units", Ok("")).on("systemd-run", Ok(""));
+        let (fk, s, root) = machine("upd-killed", s);
+        let (old, new) = (release(&root, "1.0.0-1-1", true), release(&root, "9.9.9-1-1", true));
+        put(&root, "/opt/tapkvm/releases/1.0.0-1-1/bin/tapkvm-server", "old");
+        put(&root, "/opt/tapkvm/releases/9.9.9-1-1/bin/tapkvm-server", "new");
+        put(&root, "/usr/local/bin/tapkvm-server", installed);
+        std::os::unix::fs::symlink(&old, root.join("opt/tapkvm/current")).unwrap();
+        let link = |n: &str| std::fs::read_link(root.join("opt/tapkvm").join(n)).ok().map(|p| p.file_name().unwrap().to_owned());
+        // It started a moment ago: systemd can need a moment too.
+        update_state(&root, mode, "1.0.0-1-1", "9.9.9-1-1", now, 0);
+        let v = with(fk.clone(), async { update::status() }).await;
+        assert_eq!((v["state"]["status"].as_str(), v["busy"].as_bool()), (Some(mode), Some(true)));
+        // Two minutes: long before the 20 minutes without an answer of systemd. A clock that went
+        // back at the power cut (no battery) changes nothing.
+        for started in [now - 120, now + 3600] {
+            update_state(&root, mode, "1.0.0-1-1", "9.9.9-1-1", started, 0);
+            let v = with(fk.clone(), async { update::status() }).await;
+            assert_eq!((v["state"]["status"].as_str(), v["busy"].as_bool()), (Some("interrupted"), Some(false)), "{mode} {installed}");
+            let st = with(fk.clone(), async { update::read_state() }).await.unwrap();
+            assert!(st.status == "interrupted" && st.finished >= now, "the end is written: {st:?}");
+        }
+        let (ver, prev) = if current.starts_with('9') { ("9.9.9", Some("1.0.0-1-1".into())) } else { ("1.0.0", None) };
+        let msg = v_message(&fk).await;
+        assert!(if installed == "part" { msg.contains("did not find") } else { msg.contains(&format!("TapKVM {ver}")) }, "{msg}");
+        assert_eq!((link("current"), link("previous")), (Some(current.into()), prev), "{mode} {installed}");
+        // The next update starts, with what is installed as the way back.
+        let next = release(&root, "9.9.10-1-1", true);
+        put(&root, "/db-copy", "db");
+        update_state(&root, mode, "1.0.0-1-1", "9.9.9-1-1", now - 120, 0);
+        let st = with(fk.clone(), async { update::begin(&next, &root.join("db-copy"), db) }).await.unwrap();
+        assert!(st.unfinished() && s.ran("systemd-run"), "{st:?}");
+        let from = std::fs::read_to_string(root.join("opt/tapkvm/releases").join(&st.from).join("bin/tapkvm-server")).unwrap();
+        assert_eq!(from, installed, "{mode}");
+        drop(new);
+    }
+}
+
+async fn v_message(fk: &crate::netd_tools::host::Fake) -> String {
+    with(fk.clone(), async { crate::update::read_state() }).await.unwrap().message
+}
+
+/// A job that systemd still knows is never taken for a dead one, however long it runs. Without an
+/// answer of systemd, only the time counts.
+#[tokio::test]
+async fn a_slow_update_job_is_not_a_dead_one() {
+    use crate::update;
+    let now = crate::db::unix_now() as u64;
+    let unit = "tapkvm-update-17.service loaded active running\n";
+    for (answer, started, alive) in
+        [(Ok(unit), now - 7200, true), (Err("no bus"), now - 600, true), (Err("no bus"), now - 7200, false), (Ok(""), now - 600, false)]
+    {
+        let (fk, _, root) = machine("upd-slow", Script::new().on("systemctl list-units", answer));
+        update_state(&root, "applying", "1.0.0-1-1", "9.9.9-1-1", started, 0);
+        with(fk, async {
+            assert_eq!(update::busy(), alive, "{answer:?} {started}");
+            assert_eq!(update::settle().unwrap().unfinished(), alive, "{answer:?}");
+            if alive {
+                assert!(update::rollback(std::path::Path::new("/db")).unwrap_err().to_string().contains("an update is running"));
+            }
+        })
+        .await;
+    }
+}
+
+/// The job starts the services again when it ends, also when it is killed after it stopped them.
+#[tokio::test]
+async fn the_update_job_never_leaves_the_server_stopped() {
+    let (fk, s, root) = machine("upd-stop-post", Script::new().on("systemctl list-units", Ok("")).on("systemd-run", Ok("")));
+    let (a, b) = (release(&root, "1.0.0-1-1", true), release(&root, "0.9.0-1-1", true));
+    std::os::unix::fs::symlink(&a, root.join("opt/tapkvm/current")).unwrap();
+    std::os::unix::fs::symlink(&b, root.join("opt/tapkvm/previous")).unwrap();
+    with(fk, async { crate::update::rollback(std::path::Path::new("/db")) }).await.unwrap();
+    let run = s.calls().into_iter().find(|c| c.starts_with("systemd-run")).unwrap();
+    assert!(run.contains("--property=ExecStopPost=-/bin/systemctl --no-block start tapkvm-netd tapkvm-server /bin/bash"), "{run}");
+}
+
+/// The folder of the installed release is damaged: the next update keeps what is really installed
+/// as the way back, not the damaged folder.
+#[tokio::test]
+async fn an_update_never_keeps_a_damaged_release_as_the_way_back() {
+    use crate::netd_tools::host::script::put;
+    for damaged in [None, Some(""), Some("binarX")] {
+        let s = Script::new().on("systemctl list-units", Ok("")).on("cp -a", Ok("")).on("systemd-run", Ok(""));
+        let (fk, _, root) = machine("upd-damaged", s);
+        put(&root, "/usr/local/bin/tapkvm-server", "binary");
+        let cur = release(&root, "1.0.0-1-1", true);
+        if let Some(text) = damaged {
+            put(&root, "/opt/tapkvm/releases/1.0.0-1-1/bin/tapkvm-server", text);
+        }
+        std::os::unix::fs::symlink(&cur, root.join("opt/tapkvm/current")).unwrap();
+        let new = release(&root, "9.9.9-1-1", true);
+        put(&root, "/db-copy", "db");
+        let st = with(fk, async { crate::update::begin(&new, &root.join("db-copy"), std::path::Path::new("/db")) }).await.unwrap();
+        let from = root.join("opt/tapkvm/releases").join(&st.from);
+        assert_eq!(std::fs::read_to_string(from.join("bin/tapkvm-server")).unwrap(), "binary", "{damaged:?}");
+        assert_eq!(std::fs::read_to_string(from.join("db-before-update.db")).unwrap(), "db");
+        assert_eq!(std::fs::read_link(root.join("opt/tapkvm/current")).unwrap(), from);
+    }
+}
+
+/// Each end of an update that is not "installed" leaves one audit entry and one alert, at the
+/// default level of the alerts and in the bell, and is said once.
+#[tokio::test]
+async fn an_update_that_went_back_or_failed_is_audited_and_alerts() {
+    use tracing_subscriber::prelude::*;
+    let now = crate::db::unix_now() as u64;
+    let min = crate::config_schema::find("alerts.min_level").unwrap().default;
+    for (status, action, level, failed) in [
+        ("done", "update.finished", None, None),
+        ("failed-rolled-back", "update.finished", Some("error"), Some("9.9.9")),
+        ("rolled-back", "update.rolled_back", Some("warn"), Some("1.0.0")),
+        ("rollback-failed", "update.finished", Some("error"), Some("9.9.9")),
+        ("interrupted", "update.finished", Some("error"), Some("9.9.9")),
+    ] {
+        let (fk, _, root) = machine("upd-report", Script::new());
+        update_state(&root, status, "1.0.0-1-1", "9.9.9-1-1", now - 60, now);
+        let (app, _rx) = super::test_app();
+        let log = crate::events::EventLog::new();
+        let sub = tracing_subscriber::registry().with(crate::events::EventLayer { log: log.clone() });
+        let _on = tracing::subscriber::set_default(sub);
+        with(fk, async {
+            for _ in 0..2 {
+                assert!(crate::api::report_step(&app).await, "nothing to wait for");
+            }
+        })
+        .await;
+        let rows = app.db.audit_list(0, None, "").unwrap();
+        let rows: Vec<_> = rows.iter().filter(|r| r.action.starts_with("update.")).collect();
+        assert_eq!(rows.len(), 1, "{status}: said once: {rows:?}");
+        assert_eq!((rows[0].action.as_str(), rows[0].result.as_str()), (action, status));
+        assert!(rows[0].target == "1.0.0-1-1 -> 9.9.9-1-1" && rows[0].actor == "system");
+        let alerts: Vec<_> = log.take_pending().into_iter().filter(|e| crate::alerts::important(e, min)).collect();
+        assert_eq!(
+            alerts.iter().map(|e| e.level.as_str()).collect::<Vec<_>>(),
+            level.into_iter().collect::<Vec<_>>(),
+            "{status}: {alerts:?}"
+        );
+        for e in &alerts {
+            assert_eq!(crate::bell::alert_for(e).map(|(p, _)| p), Some(crate::perm::Perm::SystemManage), "{status}: the bell");
+            assert!(e.message.contains("1.0.0-1-1 -> 9.9.9-1-1"), "{}", e.message);
+        }
+        // The version that failed, or that somebody left, does not install itself again at night.
+        assert_eq!(crate::api::failed_releases(&app), failed.into_iter().collect::<Vec<_>>(), "{status}");
+    }
+}
+
+/// While the job runs, the server waits and says nothing. A dead job is said when the root helper
+/// writes its end, or after 20 minutes when no helper answers.
+#[tokio::test]
+async fn the_server_reports_a_job_that_was_killed() {
+    let now = crate::db::unix_now() as u64;
+    let results = |app: &crate::app::App| -> Vec<String> {
+        app.db.audit_list(0, None, "update.finished").unwrap().into_iter().map(|r| r.result).collect()
+    };
+    // Without a helper.
+    let (fk, _, root) = machine("upd-dead", Script::new());
+    let (app, _rx) = super::test_app();
+    update_state(&root, "applying", "1.0.0-1-1", "9.9.9-1-1", now - 600, 0);
+    assert!(!with(fk.clone(), crate::api::report_step(&app)).await && results(&app).is_empty());
+    update_state(&root, "applying", "1.0.0-1-1", "9.9.9-1-1", now - 1300, 0);
+    assert!(with(fk.clone(), crate::api::report_step(&app)).await);
+    assert_eq!(results(&app), ["interrupted"]);
+    // With one: a slow job is waited for, and the end comes from the helper.
+    let (r2, ended) = (root.clone(), Arc::new(std::sync::atomic::AtomicBool::new(false)));
+    let e2 = ended.clone();
+    let netd = super::FakeNetd::start("upd-dead", move |_| {
+        if e2.load(std::sync::atomic::Ordering::SeqCst) {
+            update_state(&r2, "interrupted", "1.0.0-1-1", "9.9.9-1-1", now - 1300, now);
+        }
+        crate::netctl::NetdResponse::ok(json!({}))
+    });
+    let (app, _rx, _d) = super::test_app_netd("upd-dead", &netd);
+    update_state(&root, "applying", "1.0.0-1-1", "9.9.9-1-1", now - 1300, 0);
+    assert!(!with(fk.clone(), crate::api::report_step(&app)).await && results(&app).is_empty(), "a slow job");
+    ended.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert!(with(fk, crate::api::report_step(&app)).await);
+    assert_eq!(results(&app), ["interrupted"]);
+}

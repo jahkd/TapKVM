@@ -15,12 +15,20 @@ use std::sync::{Mutex, Weak};
 pub(crate) async fn tunnel_get(State(app): St, h: HeaderMap, m: Method) -> R {
     need(&app, &h, &m, Perm::SettingsView).or_else(|_| need(&app, &h, &m, Perm::SecurityManage))?;
     let helper = netd(&app, NetdRequest::Tunnel { action: "status".into(), token: None }).await.map(|j| j.0).unwrap_or(Value::Null);
+    // The "on" that runs now. The token is on the disk before the setting is on, and that is
+    // no left-over token. After the helper's answer and before the setting: an "on" that ends
+    // in between shows as on.
+    let task = app.db.notice_running(TASK)?;
     Ok(Json(json!({
+        "task": task,
         "enabled": crate::tunnel::enabled(&app),
         "host": app.db.setting(KEY_HOST)?.unwrap_or_default(),
         "helper": helper,
     })))
 }
+
+/// The key of the "on" task in the bell.
+const TASK: &str = "tunnel";
 
 /// The "on" request that runs now. In memory only, never in the database or a log.
 struct Running {
@@ -101,7 +109,7 @@ pub(crate) async fn tunnel_set(
     };
     let mut running = RUNNING.lock().unwrap_or_else(|e| e.into_inner());
     let (id, new) =
-        crate::bell::task(&app, &a.username, Perm::SecurityManage, "tunnel", "Remote access: turning on", "#settings/network", work)?;
+        crate::bell::task(&app, &a.username, Perm::SecurityManage, TASK, "Remote access: turning on", "#settings/network", work)?;
     let mine = Arc::downgrade(&app);
     if new {
         running.retain(|r| r.app.strong_count() > 0 && !r.app.ptr_eq(&mine));

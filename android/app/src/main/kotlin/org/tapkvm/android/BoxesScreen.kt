@@ -216,15 +216,15 @@ private fun BoxCard(m: AppModel, b: SavedBox) {
 @Composable
 private fun StatusLine(b: SavedBox) {
     val dark = MaterialTheme.colorScheme.background == Palette.dark.background
-    val (label, dot) = when (b.status) {
-        Status.Online -> "Online" to if (dark) Palette.successDark else Palette.successLight
-        Status.Offline -> "Offline" to MaterialTheme.colorScheme.error
-        Status.Unknown -> "Checking" to MaterialTheme.colorScheme.outline
+    val dot = when (b.status) {
+        Status.Online -> if (dark) Palette.successDark else Palette.successLight
+        Status.Offline, Status.OtherBox -> MaterialTheme.colorScheme.error
+        Status.Unknown -> MaterialTheme.colorScheme.outline
     }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Surface(shape = CircleShape, color = dot, modifier = Modifier.size(8.dp)) {}
         val more = buildList {
-            add(label)
+            add(b.status.label)
             if (!b.signedIn) add("Not signed in")
         }.joinToString(" · ")
         // The icon keeps its place: a long text wraps beside it.

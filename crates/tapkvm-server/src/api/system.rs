@@ -546,7 +546,13 @@ pub(crate) async fn linux_user_delete(State(app): St, h: HeaderMap, m: Method, C
     let a = need(&app, &h, &m, Perm::SshManage)?;
     let t = format!("{} (remove_home={})", b.name, b.remove_home);
     let req = NetdRequest::DeleteLinuxUser { name: b.name.clone(), remove_home: b.remove_home };
-    let r = netd_audited(&app, &a.username, &ip_of(&addr), "linux.user.delete", &t, req).await;
+    let r = netd(&app, req).await;
+    // The account can be gone while its home folder stayed: the entry says so.
+    let t = match r.as_ref().ok().and_then(|d| d["warning"].as_str()) {
+        Some(w) => format!("{t}: {w}"),
+        None => t,
+    };
+    audit(&app, &a.username, &ip_of(&addr), "linux.user.delete", &t, r.as_ref().map_or_else(|e| e.1.as_str(), |_| "ok"));
     // The web terminal keeps names: a later account of this name must not get one.
     let mut users = crate::terminal::users(&app);
     if r.is_ok() && users.contains(&b.name) {

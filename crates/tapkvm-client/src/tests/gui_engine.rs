@@ -161,9 +161,9 @@ fn the_router_puts_what_the_box_says_where_the_window_reads_it() {
 #[test]
 fn a_changed_certificate_or_a_gone_decoder_ends_the_router() {
     let r = router(None, 4);
-    r.send(StreamEvent::CertificateChanged { pinned: "aa".into(), presented: "bb".into() });
+    r.send(StreamEvent::CertificateChanged { pinned: "aa".into(), presented: "bb".into(), tunnel: true });
     let shared = r.ended();
-    assert_eq!(shared.lock().unwrap().cert_change, Some(("aa".into(), "bb".into())));
+    assert_eq!(shared.lock().unwrap().cert_change, Some(("aa".into(), "bb".into(), true)));
     // The decoder thread is gone: the router stops too (the stream is still open).
     let shared = Mutex::new(Shared::default());
     let (tx, rx) = mpsc::unbounded_channel();
@@ -1003,7 +1003,7 @@ fn a_second_window_brings_no_forgotten_box_back() {
     b.keep_learned_tunnel();
     b.set_volume(0.5);
     b.save_audio_prefs();
-    b.save_server(&lab.address, "Lab PC", Profile { audio: false, ..Default::default() });
+    b.save_server(&lab.address, "Lab PC", Profile { audio: false, ..Default::default() }, ("Lab PC".into(), lab.profile.clone()));
     assert!(matches!(&b.dialog, Some(dialogs::Dialog::Server { error: Some(e), .. }) if e.contains("not on the list")));
     let now = ClientConfig::load().unwrap();
     assert_eq!(now.servers.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["Rack DVR"]);
@@ -1068,7 +1068,7 @@ fn a_stream_that_was_left_does_not_disturb_the_next_one() {
     a.start_player(fixtures::server("Off", &fake::left_address()), &ctx);
     let of_the_first = a.shared.clone();
     a.start_player(fixtures::server("Lab PC", &fake::left_address()), &ctx);
-    of_the_first.lock().unwrap().cert_change = Some(("ab".into(), "cd".into()));
+    of_the_first.lock().unwrap().cert_change = Some(("ab".into(), "cd".into(), false));
     assert!(a.shared.lock().unwrap().cert_change.is_none());
     let of_the_second = a.shared.clone();
     a.stop_player();

@@ -4,7 +4,13 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** How a saved box answers. */
-enum class Status { Online, Offline, Unknown }
+enum class Status(val label: String) {
+    Online("Online"),
+    Offline("Offline"),
+    /** Its tunnel leads to a box with another certificate. The box itself can be on. */
+    OtherBox("Its tunnel leads to another box"),
+    Unknown("Checking"),
+}
 
 /** A saved box. Its address shows on the list; its internet address never shows. */
 data class SavedBox(val name: String, val address: String, val signedIn: Boolean, val tunnel: Boolean, val status: Status)
@@ -20,6 +26,9 @@ data class Contact(val name: String, val protocol: Int, val fingerprint: String,
 
 /** A pairing link, read. */
 data class PairLink(val host: String, val code: String, val fingerprint: String)
+
+/** A pairing that ended after the person went away from it. [box]: the name of the box. */
+class Stopped(val box: String) : Exception()
 
 /** What a box says about its admin page (D185). */
 data class PageStatus(val remote: Boolean, val tunnel: Boolean, val canOpen: Boolean, val canChange: Boolean)
@@ -87,6 +96,7 @@ object Json {
             when (it.optString("status")) {
                 "online" -> Status.Online
                 "offline" -> Status.Offline
+                "other" -> Status.OtherBox
                 else -> Status.Unknown
             },
         )
@@ -102,7 +112,11 @@ object Json {
         PairLink(it.getString("host"), it.getString("code"), it.getString("fingerprint"))
     }
 
-    fun paired(s: String): Result<String> = obj(s) { it.getString("name") }
+    /** The name of the box. A pairing that came too late fails with [Stopped]. */
+    fun paired(s: String): Result<String> {
+        val o = JSONObject(s)
+        return if (o.has("stopped")) Result.failure(Stopped(o.getString("stopped"))) else obj(s) { it.getString("name") }
+    }
 
     /** The update found: its version, "" when the app is current, or the error. */
     fun updateFound(s: String): Result<String> = obj(s) { it.optString("version", "") }

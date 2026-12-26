@@ -16,6 +16,8 @@ pub enum Dialog {
         draft: AppPrefs,
         device: String,
         default: Option<String>,
+        /// What the dialog showed when it opened: only a difference from it is saved.
+        shown: Box<ShownPrefs>,
     },
     /// One server's name and profile.
     Server {
@@ -25,6 +27,8 @@ pub enum Dialog {
         error: Option<String>,
         /// The page shown: 0 server, 1 connection, 2 picture, 3 sound, 4 keyboard and mouse.
         tab: usize,
+        /// The name and the profile when the dialog opened, as in Preferences.
+        shown: Box<(String, Profile)>,
     },
     /// A question before something that can't be taken back.
     Confirm {
@@ -57,6 +61,23 @@ pub enum Dialog {
     },
 }
 
+/// The values of Preferences.
+#[derive(Debug, Clone, Default)]
+pub struct ShownPrefs {
+    pub app: AppPrefs,
+    pub device: String,
+    pub default: Option<String>,
+}
+
+impl Dialog {
+    /// Preferences, with the settings of now.
+    pub fn preferences(cfg: &crate::config::ClientConfig) -> Self {
+        let shown = ShownPrefs { app: cfg.app.clone(), device: cfg.device_name(), default: cfg.default.clone() };
+        let ShownPrefs { app: draft, device, default } = shown.clone();
+        Dialog::Preferences { draft, device, default, shown: shown.into() }
+    }
+}
+
 /// What a confirmed question does.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Pending {
@@ -72,7 +93,7 @@ enum Outcome {
     Keep(Dialog),
     Close,
     Run(Pending),
-    SavePreferences(AppPrefs, String, Option<String>),
+    SavePreferences(AppPrefs, String, Option<String>, Box<ShownPrefs>),
     SaveServer {
         address: String,
         name: String,
@@ -81,6 +102,7 @@ enum Outcome {
         tunnel: String,
         /// Remove the saved internet address (the Remove button).
         remove_tunnel: bool,
+        shown: Box<(String, Profile)>,
     },
     Type(String),
     /// Ask the box about its admin page; the dialog waits for the answer.
@@ -270,8 +292,10 @@ impl TapKvmApp {
                 Dialog::About => self.about_ui(ui),
                 Dialog::Shortcuts => Self::shortcuts_ui(ui),
                 Dialog::ConnectionDetails => self.details_ui(ui),
-                Dialog::Preferences { draft, device, default } => self.preferences_ui(ui, draft, device, default),
-                Dialog::Server { address, name, draft, error, tab } => self.server_ui(ui, address, name, draft, error, tab),
+                Dialog::Preferences { draft, device, default, shown } => self.preferences_ui(ui, draft, device, default, shown),
+                Dialog::Server { address, name, draft, error, tab, shown } => {
+                    self.server_ui(ui, address, name, draft, (error, tab), shown)
+                }
                 Dialog::Confirm { title, text, ok, then } => {
                     ui.heading(&title);
                     ui.add_space(4.0);
@@ -333,26 +357,26 @@ impl TapKvmApp {
                 self.admin_page_ask(ask, confirm, ctx);
             }
             Outcome::Type(text) => self.kvm_send(tapkvm_proto::Control::KvmText { text }),
-            Outcome::SavePreferences(prefs, device, default) => {
-                let (prefs, before) = (prefs.sanitized(), self.cfg.clone());
+            Outcome::SavePreferences(prefs, device, default, shown) => {
+                let prefs = prefs.sanitized();
                 // Only what the person changed here: another window can have saved the rest.
-                self.change_cfg(|c| {
-                    c.app.take_changes(&before.app, &prefs);
-                    if device.trim() != before.device_name() {
+                self.change_cfg(move |c| {
+                    c.app.take_changes(&shown.app, &prefs);
+                    if device.trim() != shown.device {
                         c.name_device(&device);
                     }
-                    if default != before.default {
-                        c.default = default.filter(|d| c.servers.iter().any(|s| s.name == *d));
+                    if default != shown.default {
+                        c.default = default.clone().filter(|d| c.servers.iter().any(|s| s.name == *d));
                     }
                 });
                 super::apply_prefs(ctx, &self.cfg.app);
             }
-            Outcome::SaveServer { address, name, profile, tunnel, remove_tunnel } => {
+            Outcome::SaveServer { address, name, profile, tunnel, remove_tunnel, shown } => {
                 if self.save_tunnel(&address, &tunnel, remove_tunnel) {
-                    self.save_server(&address, &name, profile);
+                    self.save_server(&address, &name, profile, *shown);
                 } else {
                     let error = tapkvm_reach::tunnel_host(&tunnel).err().map(str::to_string);
-                    self.dialog = Some(Dialog::Server { address, name, draft: profile, error, tab: 0 });
+                    self.dialog = Some(Dialog::Server { address, name, draft: profile, error, tab: 0, shown });
                 }
             }
             Outcome::Kiosk(on, server, d) => {
@@ -486,7 +510,14 @@ impl TapKvmApp {
         if buttons(ui, "Close", None).0 { Outcome::Close } else { Outcome::Keep(Dialog::ConnectionDetails) }
     }
 
-    fn preferences_ui(&self, ui: &mut egui::Ui, mut draft: AppPrefs, mut device: String, mut default: Option<String>) -> Outcome {
+    fn preferences_ui(
+        &self,
+        ui: &mut egui::Ui,
+        mut draft: AppPrefs,
+        mut device: String,
+        mut default: Option<String>,
+        shown: Box<ShownPrefs>,
+    ) -> Outcome {
         ui.heading("Preferences");
         ui.weak("For this app on this computer. Each server has its own settings too (File → Server settings).");
         let mut kiosk: Option<bool> = None;
@@ -607,12 +638,12 @@ impl TapKvmApp {
             };
             // The launcher takes no IPv6 address: then the name.
             let server = server.map(|s| Some(s.host_port()).filter(|a| crate::kiosk::valid_server(a)).unwrap_or(s.name.clone()));
-            return Outcome::Kiosk(on, server, Dialog::Preferences { draft, device, default });
+            return Outcome::Kiosk(on, server, Dialog::Preferences { draft, device, default, shown });
         }
         match buttons(ui, "Save", Some("Cancel")) {
-            (true, _) => Outcome::SavePreferences(draft, device, default),
+            (true, _) => Outcome::SavePreferences(draft, device, default, shown),
             (_, true) => Outcome::Close,
-            _ => Outcome::Keep(Dialog::Preferences { draft, device, default }),
+            _ => Outcome::Keep(Dialog::Preferences { draft, device, default, shown }),
         }
     }
 
@@ -622,8 +653,8 @@ impl TapKvmApp {
         address: String,
         mut name: String,
         mut draft: Profile,
-        error: Option<String>,
-        mut tab: usize,
+        (error, mut tab): (Option<String>, usize),
+        opened: Box<(String, Profile)>,
     ) -> Outcome {
         ui.heading("Server settings");
         let entry = self.cfg.servers.iter().find(|s| s.host_port() == crate::config::normalize_address(&address)).cloned();
@@ -787,9 +818,9 @@ impl TapKvmApp {
             return Outcome::Open(d);
         }
         let out = match buttons(ui, "Save", Some("Cancel")) {
-            (true, _) => Outcome::SaveServer { address, name, profile: draft, tunnel: tunnel.clone(), remove_tunnel },
+            (true, _) => Outcome::SaveServer { address, name, profile: draft, tunnel: tunnel.clone(), remove_tunnel, shown: opened },
             (_, true) => Outcome::Close,
-            _ => Outcome::Keep(Dialog::Server { address, name, draft, error, tab }),
+            _ => Outcome::Keep(Dialog::Server { address, name, draft, error, tab, shown: opened }),
         };
         // Kept while the dialog stays open (or comes back with a reason); dropped otherwise.
         match &out {
@@ -871,7 +902,7 @@ mod tests {
                 };
                 let texts = frame(&ctx, size, events, |ui| {
                     if let Outcome::Kiosk(on, server, _) =
-                        a.preferences_ui(ui, a.cfg.app.clone(), String::new(), default.map(str::to_string))
+                        a.preferences_ui(ui, a.cfg.app.clone(), String::new(), default.map(str::to_string), Default::default())
                     {
                         got = Some((on, server));
                     }
@@ -925,7 +956,8 @@ mod tests {
         for w in [640.0, 960.0, 1280.0] {
             let mut a = fixtures::listing();
             let server = a.cfg.servers[0].clone();
-            a.screen = super::super::Screen::CertChanged { server: server.into(), presented: "cd".repeat(32), sign_in: None };
+            a.screen =
+                super::super::Screen::CertChanged { server: server.into(), presented: "cd".repeat(32), tunnel: false, sign_in: None };
             let ctx = egui::Context::default();
             super::super::apply_prefs(&ctx, &Default::default());
             let mut texts = vec![];
@@ -972,7 +1004,7 @@ mod tests {
         ui_tests::lock_settings();
         for size in [egui::vec2(1280.0, 760.0) / 1.5, egui::vec2(1920.0, 1010.0) / 2.0, egui::vec2(1280.0, 760.0)] {
             let mut a = fixtures::listing();
-            a.dialog = Some(Dialog::Preferences { draft: a.cfg.app.clone(), device: "desk".into(), default: None });
+            a.dialog = Some(Dialog::preferences(&a.cfg));
             let ctx = egui::Context::default();
             let mut texts = vec![];
             for _ in 0..4 {

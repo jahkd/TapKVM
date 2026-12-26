@@ -4,7 +4,7 @@
 //! network run their network part without the engine's lock, so the screen's
 //! quick calls never wait for them.
 
-use crate::engine::Engine;
+use crate::engine::{self, Engine};
 use crate::store::Sealer;
 use crate::{admin_page, live, pairing, scan, window::Window};
 use jni::objects::{Global, JByteArray, JIntArray, JObject, JString, JValue};
@@ -194,19 +194,11 @@ export!(Java_org_tapkvm_android_Engine_pairLink, |env, t: JString<'l>| -> JStrin
     out(env, s)
 });
 
-export!(Java_org_tapkvm_android_Engine_pair, |env, t: JString<'l>, device: JString<'l>| -> JString<'l> {
+export!(Java_org_tapkvm_android_Engine_newPairing, |_env| -> jint { Ok(with(|e| e.new_pairing())) });
+
+export!(Java_org_tapkvm_android_Engine_pair, |env, t: JString<'l>, device: JString<'l>, no: jint| -> JString<'l> {
     let (t, d) = (text(env, &t)?, text(env, &device)?);
-    let r = match pairing::parse(&t) {
-        Err(e) => serde_json::json!({ "error": e.to_string() }).to_string(),
-        Ok(l) => match with(|e| e.re_pin(&l)) {
-            // Never send the code to another certificate for a box this phone trusts (D177).
-            Some(refused) => refused,
-            None => match pairing::pair(&l, &d) {
-                Ok(done) => with(|e| e.paired(&l, done)),
-                Err(e) => serde_json::json!({ "error": e.to_string() }).to_string(),
-            },
-        },
-    };
+    let r = ENGINE.get().map(|e| engine::pair(e, &t, &d, no)).unwrap_or_default();
     out(env, r)
 });
 

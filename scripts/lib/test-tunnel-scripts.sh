@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Test of the tunnel's token and unit in the install and remove scripts: --reset,
 # uninstall.sh, the scripts of the .deb and the scriptlets of the .rpm. Remote access
-# that is on stays on after an update and after a removal and a new install. A reset
-# and a purge leave no token.
+# that is on stays on after an update and after a removal and a new install, also when the
+# removal was done by 1.4.0. A token that is only left over turns nothing on: the database
+# decides. A reset and a purge leave no token.
 # Each script runs as a copy with its system paths in a temporary folder. The real
 # systemctl makes and removes the links there (--root). The other programs are stand-ins.
 # No root needed, nothing outside the temporary folder changes.
@@ -73,17 +74,29 @@ wants() { [ -L "$R/etc/systemd/system/$1.wants/tapkvm-tunnel.service" ]; }
 on() { [ -s "$TOKEN" ] && [ -f "$U" ] && wants tapkvm-server.service; }
 off() { [ ! -e "${TOKEN%/token}" ] && [ ! -e "$U" ] && ! wants tapkvm-server.service && ! wants multi-user.target; }
 
+DB=$R/var/lib/tapkvm/tapkvm.db
+program() { # the stand-in for tapkvm-server reads the stand-in for the database, as the real one does
+  mkdir -p "$R/usr/local/bin" "$R/usr/bin"
+  cat > "$R/usr/local/bin/tapkvm-server" <<'EOS'
+#!/bin/sh
+[ "$1" = remote-access ] || exit 0
+[ "$TAPKVM_CONFIG" = "$R/etc/tapkvm/config.toml" ] || { echo "the wrong settings file" >&2; exit 1; }
+if grep -qsx "tunnel.enabled=1" "$R/var/lib/tapkvm/tapkvm.db"; then echo on; else echo off; fi
+EOS
+  chmod +x "$R/usr/local/bin/tapkvm-server"; cp "$R/usr/local/bin/tapkvm-server" "$R/usr/bin/tapkvm-server"
+}
 box() { # box on|off: a set-up device, with remote access on or off
   rm -rf "$R"
   mkdir -p "$R/active" "$R/etc/systemd/system" "$R/etc/tapkvm" "$R/var/lib/tapkvm" "$R/run/systemd/system" "$R/usr/local/bin" \
     "$R/usr/lib/systemd/system" "$R/usr/share/tapkvm"
   cp -r deploy "$R/usr/share/tapkvm/deploy"
-  echo "[server]" > "$R/etc/tapkvm/config.toml"; echo bin > "$R/usr/local/bin/tapkvm-server"
+  echo "[server]" > "$R/etc/tapkvm/config.toml"; program; echo "tunnel.enabled=0" > "$DB"
   cp deploy/tapkvm-server.service deploy/tapkvm-netd.service "$R/etc/systemd/system/"
   printf 'tapkvm:x\n' > "$R/passwd"; touch "$R/active/tapkvm-server" "$R/active/tapkvm-netd"
   cp "$R/passwd" "$R/group"
   [ "$1" = on ] || return 0
   mkdir -p "${TOKEN%/token}" "${CF%/cloudflared}"
+  echo "tunnel.enabled=1" > "$DB"
   echo token > "$TOKEN"; echo bin > "$CF"; echo bin > "$CF.prev"
   cp deploy/tapkvm-tunnel.service "$U"
   echo "tapkvm-tunnel:x" >> "$R/passwd"; cp "$R/passwd" "$R/group"
@@ -91,6 +104,12 @@ box() { # box on|off: a set-up device, with remote access on or off
   "$SYSTEMCTL" --root="$R" enable tapkvm-tunnel.service 2>/dev/null
   on || fail "the test device has no remote access"
 }
+
+left_over() { # a device with remote access off, and the token that 1.4.0 left on it
+  box on; rm -f "$U" "$R"/etc/systemd/system/*.wants/tapkvm-tunnel.service "$R/active/tapkvm-tunnel"
+  echo "tunnel.enabled=0" > "$DB"
+}
+dormant() { [ -s "$TOKEN" ] && ! wants tapkvm-server.service && ! wants multi-user.target; }
 
 # --- setup-pi.sh --reset
 box on; step "source '$T/s/12-reset.sh'"
@@ -107,19 +126,30 @@ box on; echo "# stale copy" >> "$U"; step tunnel_setup
 on && cmp -s "$U" deploy/tapkvm-tunnel.service || fail "an update does not refresh the unit or turns it off"; ok
 box off; step tunnel_setup
 off || fail "an update made a tunnel on a device with remote access off"; ok
+left_over; step tunnel_setup
+dormant && [ ! -e "$U" ] || fail "a left-over token turned the tunnel on, although remote access is off"; ok
+grep -q "remote access is off" "$T/out" || fail "the installer does not name the token that is left over"; ok
+rm -f "$DB"; step tunnel_setup
+dormant && [ ! -e "$U" ] || fail "a left-over token turned the tunnel on on a device without a database"; ok
+printf '#!/bin/sh\nexit 2\n' > "$R/usr/local/bin/tapkvm-server"; step tunnel_setup
+dormant && [ ! -e "$U" ] || fail "a program that cannot tell the setting turned the tunnel on"; ok
 grep -qx tunnel_setup scripts/install/80-services.sh || fail "80-services.sh does not call tunnel_setup"; ok
 
 # --- uninstall.sh
 box on; run bash "$T/s/uninstall.sh" --yes
 [ -s "$TOKEN" ] && [ ! -e "$U" ] || fail "uninstall.sh: the token is part of the data, the unit is not"; ok
 grep -q "kept:.*/etc/tapkvm-tunnel" "$T/out" || fail "uninstall.sh does not name the token that it keeps"; ok
-step tunnel_setup
+program; step tunnel_setup
 on || fail "remote access is off after uninstall.sh and a new install"; ok
 run bash "$T/s/uninstall.sh" --purge --yes
 off || fail "uninstall.sh --purge left the tunnel's token"; ok
 [ ! -e "${CF%/cloudflared}" ] || fail "uninstall.sh --purge left cloudflared"; ok
 ! grep -q tapkvm "$R/passwd" "$R/group" || fail "uninstall.sh --purge left a user or a group"; ok
 grep -q "Delete the tunnel in Cloudflare" "$T/out" || fail "--purge does not name the tunnel in Cloudflare"; ok
+
+# uninstall.sh of 1.4.0 removed the unit, and kept the token and the database.
+box on; rm -f "$U" "$R"/etc/systemd/system/*.wants/tapkvm-tunnel.service; step tunnel_setup
+on || fail "remote access is off after the uninstall.sh of 1.4.0 and a new install"; ok
 
 # --- the .deb: remove, install again, purge
 box on; run sh "$T/s/deb-prerm" remove
@@ -139,6 +169,13 @@ grep -q "Delete the tunnel in Cloudflare" "$T/out" || fail ".deb: purge does not
 box off; run sh "$T/s/deb-postinst" configure 1.4.0
 off || fail ".deb: a tunnel on a device with remote access off"; ok
 
+# --reset of 1.4.0 left the token and the unit; then the package was removed and installed.
+left_over; cp deploy/tapkvm-tunnel.service "$U"; run sh "$T/s/deb-postinst" configure 1.4.0
+dormant || fail ".deb: a left-over token turned the tunnel on, although remote access is off"; ok
+# The scripts of 1.4.0 left the unit enabled at a removal.
+box on; run sh "$T/s/deb-postinst" configure 1.4.0
+on || fail ".deb: remote access is off after an update from 1.4.0"; ok
+
 # --- the .rpm: remove, install again
 box on; run sh "$T/s/rpm-preun" 1
 on || fail ".rpm: an upgrade turned remote access off"; ok
@@ -151,4 +188,8 @@ run sh "$T/s/rpm-post" 1
 on || fail ".rpm: remote access is off after a removal and a new install"; ok
 box off; run sh "$T/s/rpm-post" 2
 off || fail ".rpm: a tunnel on a device with remote access off"; ok
+left_over; cp deploy/tapkvm-tunnel.service "$U"; run sh "$T/s/rpm-post" 1
+dormant || fail ".rpm: a left-over token turned the tunnel on, although remote access is off"; ok
+box on; run sh "$T/s/rpm-post" 2
+on || fail ".rpm: remote access is off after an update from 1.4.0"; ok
 echo "tunnel scripts test: $n checks passed"

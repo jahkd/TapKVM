@@ -615,13 +615,16 @@ async fn the_old_broker_forgets_the_device_when_mqtt_is_off_or_moves() {
         eventually("connected", 5, || app.ha.mqtt.lock().unwrap().connected).await;
         app.db.set_setting(key, value).unwrap();
         app.ha.notify_changed();
-        for (t, p, retained) in c.publishes_until(|g| g.iter().any(|(t, p, _)| *t == avail && p == b"offline")).await {
+        let last: &[u8] = if goes { b"" } else { b"offline" };
+        let sent = c.publishes_until(|g| g.iter().any(|(t, p, _)| *t == avail && p == last)).await;
+        assert!(sent.iter().any(|(t, p, _)| *t == avail && p == b"offline"), "{key}: a dashboard that is open sees it go");
+        for (t, p, retained) in sent {
             if retained && p.is_empty() {
                 kept.remove(&t);
             }
         }
         if goes {
-            assert_eq!(kept.into_iter().collect::<Vec<_>>(), [avail], "{key}: only the last word stays");
+            assert!(kept.is_empty(), "{key}: {kept:?} stays");
         } else {
             assert!(kept.contains(&state) && kept.iter().filter(|t| t.starts_with(old)).count() > 5, "{key}: {kept:?}");
         }

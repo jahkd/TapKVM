@@ -68,7 +68,7 @@ scripts/dev-server.sh           # local server; scripts/check.sh before committi
 | Test a release, feature by feature | [docs/TEST-PLAN.md](docs/TEST-PLAN.md) |
 | Write your own client, for example for iOS | [docs/PROTOCOL.md](docs/PROTOCOL.md) |
 | See how it works inside | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
-| Know *why* it is built this way | [docs/DECISIONS.md](docs/DECISIONS.md) (D1–D202, every option and the choice) |
+| Know *why* it is built this way | [docs/DECISIONS.md](docs/DECISIONS.md) (D1–D209, every option and the choice) |
 
 ## Quality
 
@@ -97,7 +97,7 @@ Measured on 2026-12-23 for 1.3.0 with `scripts/check.sh --e2e --deny --coverage 
 ## Repository layout
 
 ```
-crates/tapkvm-server    server: serve | netd | system-updates-run | init | admin | edid | pipeline | fingerprint | writable-paths | name | os | hardware | factory-reset | board
+crates/tapkvm-server    server: serve | netd | system-updates-run | init | admin | edid | pipeline | fingerprint | writable-paths | remote-access | name | os | hardware | factory-reset | board
   └─ web/               admin page (index.html, ui.js, pure.js, app.js, preview.js, setup.*; src/app.css → app.css)
 crates/tapkvm-client    the client: window (egui), record, discover; tapkvm-test-client for tests
 crates/tapkvm-proto     wire protocol types (shared by the server and all the apps)

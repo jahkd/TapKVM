@@ -1069,7 +1069,10 @@ async fn a_scheduled_backup_leaves_one_entry_with_what_it_deleted() {
     static GONE: AtomicUsize = AtomicUsize::new(0);
     let n = FakeNetd::start("bkgone", |_| {
         let removed: Vec<String> = (0..GONE.load(SeqCst)).map(|i| format!("tapkvm-backup-{i:03}.tapkvmbak")).collect();
-        NetdResponse::ok(json!({ "name": "new.tapkvmbak", "path": "/x/new.tapkvmbak", "size": 1, "removed": removed }))
+        let stuck: &[&str] = if removed.len() == 2 { &["tapkvm-backup-stuck.tapkvmbak"] } else { &[] };
+        NetdResponse::ok(
+            json!({ "name": "new.tapkvmbak", "path": "/x/new.tapkvmbak", "size": 1, "removed": removed, "not_removed": stuck }),
+        )
     });
     let (app, _rx, dir) = test_app_netd("bkgone", &n);
     let mut entries = vec![];
@@ -1089,6 +1092,10 @@ async fn a_scheduled_backup_leaves_one_entry_with_what_it_deleted() {
     assert_eq!(said[0], "new.tapkvmbak");
     assert!(said[1].starts_with("new.tapkvmbak") && said[1].contains("keep 7"), "{}", said[1]);
     assert!(said[1].contains("tapkvm-backup-000.tapkvmbak, tapkvm-backup-001.tapkvmbak"), "{}", said[1]);
+    assert!(said[1].contains("Could not delete 1 old scheduled backup(s): tapkvm-backup-stuck.tapkvmbak"), "{}", said[1]);
+    assert!(!said[2].contains("Could not delete"), "{}", said[2]);
+    let made = json!({ "path": "/x/new", "removed": ["a"], "not_removed": ["b", "c"] });
+    assert_eq!(crate::monitor::backup_text(&made), "saved /x/new, 1 old backup(s) deleted, 2 old backup(s) could not be deleted");
     assert!(said[2].contains("60") && said[2].contains("tapkvm-backup-000.") && said[2].contains("tapkvm-backup-059."), "{}", said[2]);
     assert!(said[2].len() < 1500, "{}", said[2].len());
     let _ = std::fs::remove_dir_all(dir);
@@ -1110,6 +1117,51 @@ async fn a_failed_scheduled_backup_is_audited_once_for_each_reason() {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     assert_eq!(failed(), [("the drive is full".to_string(), "failed".to_string())]);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The reason of a failure can be known already: 1.4.0 stored it, or a backup
+/// by hand failed first. The first failure of the schedule is still audited, and
+/// so is the same failure after a scheduled backup that worked.
+#[tokio::test]
+async fn a_failed_scheduled_backup_is_audited_although_the_reason_was_seen_before() {
+    use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+    static FULL: AtomicBool = AtomicBool::new(true);
+    let n = FakeNetd::start("bkfail3", |_| {
+        if FULL.load(SeqCst) {
+            NetdResponse::err("the drive is full")
+        } else {
+            NetdResponse::ok(json!({ "name": "n.tapkvmbak", "removed": [] }))
+        }
+    });
+    let (app, _rx, dir) = test_app_netd("bkfail3", &n);
+    let failed = || app.db.audit_list(0, None, "backup.created").unwrap().iter().filter(|r| r.result == "failed").count();
+    // Another test can make a backup at this moment: then this one says busy.
+    let run = async |kind: &str| {
+        loop {
+            match crate::monitor::backup_now(&app, kind).await {
+                Err(e) if e.contains("being made already") => tokio::time::sleep(Duration::from_millis(10)).await,
+                r => break r.is_ok(),
+            }
+        }
+    };
+    app.db.set_setting("backup.last_error", "the drive is full").unwrap();
+    for _ in 0..2 {
+        assert!(!run("scheduled").await);
+        assert_eq!(failed(), 1);
+    }
+    FULL.store(false, SeqCst);
+    assert!(run("manual").await);
+    FULL.store(true, SeqCst);
+    assert!(!run("scheduled").await);
+    assert_eq!(failed(), 1, "a backup by hand does not end the failure of the schedule");
+    FULL.store(false, SeqCst);
+    assert!(run("scheduled").await);
+    FULL.store(true, SeqCst);
+    assert!(!run("manual").await);
+    assert_eq!(failed(), 1, "a backup by hand has its own entry");
+    assert!(!run("scheduled").await);
+    assert_eq!(failed(), 2);
     let _ = std::fs::remove_dir_all(dir);
 }
 

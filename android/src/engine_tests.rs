@@ -110,6 +110,77 @@ fn a_sign_in_that_ends_after_the_removal_keeps_nothing() {
     assert!(!std::fs::read_to_string(d.join("boxes.json")).unwrap().contains("token_sealed"));
 }
 
+/// As above for a pairing.
+#[test]
+fn a_pairing_that_ends_after_the_removal_keeps_nothing() {
+    let d = dir("latepair");
+    let mut e = engine(&d);
+    e.trust("192.0.2.9", "Office", &"cd".repeat(32));
+    let l = pairing::parse(&format!("tapkvm://pair?host=192.0.2.9&code=123456&fp={}", "cd".repeat(32))).unwrap();
+    assert!(e.re_pin(&l).is_none());
+    let no = e.new_pairing();
+    e.remove("192.0.2.9");
+    let done = pairing::Paired { name: "Office".into(), token: "late".into(), role: "admin".into(), tunnel: None };
+    let r = e.paired(&l, done, no).unwrap_err();
+    assert!(r.contains("stopped") && !r.contains("late"), "{r}");
+    assert!(boxes(&e).is_empty(), "{:?}", boxes(&e));
+    assert!(!std::fs::read_to_string(d.join("boxes.json")).unwrap().contains("token_sealed"));
+}
+
+/// The box is slow, and the person closes the sheet, and can remove the box too. The answer
+/// then changes nothing on the phone, and the new sign-in is ended on the box. A pairing that
+/// the person waits for is kept.
+#[test]
+fn a_late_pairing_is_ended_on_the_box() {
+    // The number of the pairing goes up: when its sheet closes, or when the box is removed.
+    for (listed, removed, waits) in [(true, true, false), (true, false, false), (false, false, false), (false, false, true)] {
+        let (answer, may_answer) = mpsc::channel::<()>();
+        let may_answer = Mutex::new(may_answer);
+        let s = Server::start(move |r| {
+            if r.is("GET", "/api/info") {
+                return Reply::json(200, json!({ "name": "Rack" }));
+            }
+            if r.is("POST", "/api/pair") {
+                may_answer.lock().unwrap().recv_timeout(Duration::from_secs(20)).unwrap();
+                return Reply::json(200, json!({ "token": "pair-token", "role": "viewer" }));
+            }
+            Reply::json(if r.is("POST", "/api/logout") { 200 } else { 404 }, json!({}))
+        });
+        let mut e = engine(&dir("latepair2"));
+        if listed {
+            e.trust(&s.addr, "Mine", &s.fingerprint);
+        }
+        let no = e.new_pairing();
+        let e = Mutex::new(e);
+        let link = format!("tapkvm://pair?host={}&code=123456&fp={}", s.addr, s.fingerprint);
+        let r = std::thread::scope(|t| {
+            let pairs = t.spawn(|| pair(&e, &link, "Phone", no));
+            wait_for("the code", || s.log().iter().any(|l| l == "POST /api/pair"));
+            // The engine is free while the box is slow.
+            match (removed, waits) {
+                (true, _) => e.lock().unwrap().remove(&s.addr),
+                (_, false) => _ = e.lock().unwrap().new_pairing(),
+                _ => {}
+            }
+            answer.send(()).unwrap();
+            pairs.join().unwrap()
+        });
+        let case = format!("listed {listed}, removed {removed}, waits {waits}");
+        let r: Value = serde_json::from_str(&r).unwrap();
+        let e = e.into_inner().unwrap();
+        let token = e.saved(&s.addr).map(|b| b.token);
+        let ended: Vec<_> = s.requests().into_iter().filter(|r| r.is("POST", "/api/logout")).collect();
+        if waits {
+            assert_eq!((r["name"].as_str(), token, ended.len()), (Some("Rack"), Some(Some("pair-token".into())), 0), "{case}");
+        } else {
+            assert_eq!(r["stopped"], "Rack", "{case}");
+            assert_eq!(token, (listed && !removed).then_some(None), "{case}");
+            assert_eq!(ended.len(), 1, "{case}");
+            assert_eq!(ended[0].header("authorization"), Some("Bearer pair-token"), "{case}");
+        }
+    }
+}
+
 /// A box takes two phones with one name as one device: each installation has its own name,
 /// and keeps it.
 #[test]
@@ -156,14 +227,17 @@ fn a_pairing_link_never_re_pins_a_box_this_phone_trusts() {
     let d = dir("repin");
     let mut e = engine(&d);
     e.trust("192.0.2.15", "Desk", &"0a".repeat(32));
+    let no = e.new_pairing();
     let other = format!("tapkvm://pair?host=192.0.2.15:443&code=123456&fp={}", "0b".repeat(32));
     let r: Value = serde_json::from_str(&e.pair_link(&other)).unwrap();
     assert!(r["error"].as_str().is_some_and(|s| s.contains("not the one this phone trusts")), "{r}");
-    let r: Value = serde_json::from_str(&e.pair(&other, "Android (TapKVM)")).unwrap();
+    let e = Mutex::new(e);
+    let r: Value = serde_json::from_str(&pair(&e, &other, "Android (TapKVM)", no)).unwrap();
+    let mut e = e.into_inner().unwrap();
     assert!(r["error"].as_str().is_some_and(|s| s.contains("not the one this phone trusts")), "{r}");
     let l = pairing::parse(&other).unwrap();
     let done = pairing::Paired { name: "x".into(), token: "t".into(), role: "admin".into(), tunnel: None };
-    let r: Value = serde_json::from_str(&e.paired(&l, done)).unwrap();
+    let r: Value = serde_json::from_str(&e.paired(&l, done, no).unwrap_err()).unwrap();
     assert!(r["error"].is_string(), "{r}");
     let b = e.saved("192.0.2.15").unwrap();
     assert_eq!((b.fp.as_str(), b.token.as_deref()), ("0a".repeat(32).as_str(), None));
@@ -201,7 +275,7 @@ fn a_paired_box_keeps_the_name_it_had() {
     e.trust("192.0.2.14", "My name", &"06".repeat(32));
     let l = pairing::parse(&format!("tapkvm://pair?host=192.0.2.14&code=123456&fp={}", "06".repeat(32))).unwrap();
     let done = pairing::Paired { name: "box-name".into(), token: "t".into(), role: "admin".into(), tunnel: Some("kvm.example.com".into()) };
-    let r: Value = serde_json::from_str(&e.paired(&l, done)).unwrap();
+    let r: Value = serde_json::from_str(&e.paired(&l, done, 0).unwrap()).unwrap();
     assert_eq!(r["name"], "My name");
     let b = e.saved("192.0.2.14").unwrap();
     assert_eq!((b.token.as_deref(), b.tunnel.as_deref()), (Some("t"), Some("kvm.example.com")));

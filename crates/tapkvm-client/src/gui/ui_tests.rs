@@ -251,7 +251,7 @@ pub(super) fn every_dialog_draws_and_says_what_it_is_for() {
             ],
         ),
         (
-            Dialog::Preferences { draft: a.cfg.app.clone(), device: "desk".into(), default: None },
+            Dialog::preferences(&a.cfg),
             vec![
                 "Preferences",
                 "Theme",
@@ -277,6 +277,7 @@ pub(super) fn every_dialog_draws_and_says_what_it_is_for() {
                 draft: Profile::default(),
                 error: Some("Another server is already called \"x\".".into()),
                 tab: 0,
+                shown: Default::default(),
             },
             vec![
                 "Server settings",
@@ -291,7 +292,14 @@ pub(super) fn every_dialog_draws_and_says_what_it_is_for() {
             ],
         ),
         (
-            Dialog::Server { address: address.clone(), name: "Rack DVR".into(), draft: Profile::default(), error: None, tab: 1 },
+            Dialog::Server {
+                address: address.clone(),
+                name: "Rack DVR".into(),
+                draft: Profile::default(),
+                error: None,
+                tab: 1,
+                shown: Default::default(),
+            },
             vec![
                 "Reconnect by itself",
                 "Use unencrypted video on the local network",
@@ -299,7 +307,14 @@ pub(super) fn every_dialog_draws_and_says_what_it_is_for() {
             ],
         ),
         (
-            Dialog::Server { address: address.clone(), name: "Rack DVR".into(), draft: Profile::default(), error: None, tab: 2 },
+            Dialog::Server {
+                address: address.clone(),
+                name: "Rack DVR".into(),
+                draft: Profile::default(),
+                error: None,
+                tab: 2,
+                shown: Default::default(),
+            },
             vec!["Stretch to window", "Smooth the picture", "Start in full screen", "Show statistics"],
         ),
         (
@@ -309,11 +324,19 @@ pub(super) fn every_dialog_draws_and_says_what_it_is_for() {
                 draft: Profile { volume: Some(0.5), ..Default::default() },
                 error: None,
                 tab: 3,
+                shown: Default::default(),
             },
             vec!["Play this server's sound", "Its own volume", "Muted"],
         ),
         (
-            Dialog::Server { address: address.clone(), name: "Rack DVR".into(), draft: Profile::default(), error: None, tab: 4 },
+            Dialog::Server {
+                address: address.clone(),
+                name: "Rack DVR".into(),
+                draft: Profile::default(),
+                error: None,
+                tab: 4,
+                shown: Default::default(),
+            },
             vec![
                 "Take control as soon as the picture is there",
                 "Pointer over the picture",
@@ -520,10 +543,11 @@ fn actions_do_what_the_menu_says_and_ask_first_where_the_profile_says_so() {
 fn a_servers_settings_are_saved_checked_and_applied_while_connected() {
     let (mut a, _rx) = playing(true);
     let address = a.cfg.servers[0].address.clone();
+    let shown = (a.cfg.servers[0].name.clone(), a.cfg.servers[0].profile.clone());
     // A name another server has is refused, and the dialog comes back with the reason.
-    a.save_server(&address, "Lab PC", Profile::default());
+    a.save_server(&address, "Lab PC", Profile::default(), shown.clone());
     assert!(matches!(&a.dialog, Some(Dialog::Server { error: Some(e), .. }) if e.contains("already called")));
-    a.save_server(&address, "  ", Profile::default());
+    a.save_server(&address, "  ", Profile::default(), shown.clone());
     assert!(matches!(&a.dialog, Some(Dialog::Server { error: Some(e), .. }) if e.contains("Give the server a name")));
     a.dialog = None;
     let p = Profile {
@@ -535,7 +559,7 @@ fn a_servers_settings_are_saved_checked_and_applied_while_connected() {
         audio: false,
         ..Default::default()
     };
-    a.save_server(&address, "Front desk", p);
+    a.save_server(&address, "Front desk", p, shown.clone());
     assert!(a.dialog.is_none());
     let cur = a.current.clone().unwrap();
     assert_eq!((cur.name.as_str(), cur.profile.scroll_speed), ("Front desk", 4.0), "renamed; out-of-range values brought back");

@@ -91,7 +91,8 @@ struct Shared {
     /// Server's diagnosis when there is no picture (no signal / HDCP / mode).
     hint: Option<String>,
     /// (pinned, presented) when the server's certificate changed (D41).
-    cert_change: Option<(String, String)>,
+    /// The pinned one, the one presented, and whether it came through the tunnel.
+    cert_change: Option<(String, String, bool)>,
     /// A tunnel hostname the box reported, to be saved with it (D159).
     tunnel_learned: Option<Option<String>>,
     /// The private addresses the box reported, to be saved with it (D192).
@@ -568,8 +569,8 @@ fn route(
                 ctx2.request_repaint();
                 break;
             }
-            StreamEvent::CertificateChanged { pinned, presented } => {
-                shared.lock().unwrap().cert_change = Some((pinned, presented));
+            StreamEvent::CertificateChanged { pinned, presented, tunnel } => {
+                shared.lock().unwrap().cert_change = Some((pinned, presented, tunnel));
                 ctx2.request_repaint();
                 break;
             }
@@ -697,6 +698,8 @@ enum Screen {
     CertChanged {
         server: Box<ServerEntry>,
         presented: String,
+        /// It came through the tunnel, not from the private address.
+        tunnel: bool,
         /// Found when signing in again (the box's answer): accepting goes to
         /// the sign-in, not to the picture.
         sign_in: Option<net::ServerInfo>,
@@ -1177,8 +1180,8 @@ impl TapKvmApp {
         if this(&self.login_box) {
             self.drop_login();
         }
-        self.change_cfg(|c| {
-            if !c.remove(address) {
+        self.change_cfg(move |c| {
+            if !c.remove(&hp) {
                 // Another window saved its new address (D192).
                 c.servers.retain(|s| !(s.was.contains(&hp) && s.fingerprint == entry.fingerprint));
                 c.check_default();
@@ -1194,7 +1197,7 @@ impl TapKvmApp {
         let saved = self.cfg.servers.iter().find(|s| s.host_port() == hp).cloned();
         self.screen = match saved {
             Some(server) if tls::normalize_fp(&server.fingerprint) != tls::normalize_fp(&info.fingerprint) => {
-                Screen::CertChanged { server: server.into(), presented: info.fingerprint.clone(), sign_in: Some(info) }
+                Screen::CertChanged { server: server.into(), presented: info.fingerprint.clone(), tunnel: false, sign_in: Some(info) }
             }
             Some(server) => Screen::Login { address, info, fingerprint: server.fingerprint },
             None => Screen::Trust { address, info },
@@ -1427,11 +1430,11 @@ impl TapKvmApp {
                     self.forget_secrets();
                     let device = self.device.take();
                     // Signing in again keeps the server's own name and profile.
-                    let entry = self.change_cfg(|c| {
-                        if let Some(d) = device {
-                            c.name_device(&d);
+                    let entry = self.change_cfg(move |c| {
+                        if let Some(d) = &device {
+                            c.name_device(d);
                         }
-                        c.signed_in(entry)
+                        c.signed_in(entry.clone())
                     });
                     self.pending_connect = Some(entry);
                 }
@@ -1589,7 +1592,7 @@ impl TapKvmApp {
         }
         let (volume, muted) = (self.audio_ctl.volume(), self.audio_ctl.muted());
         let own = self.current.as_ref().filter(|c| c.profile.volume.is_some()).map(|c| c.host_port());
-        let set = |cfg: &mut ClientConfig| match &own {
+        let set = move |cfg: &mut ClientConfig| match &own {
             Some(hp) => {
                 if let Some(s) = cfg.servers.iter_mut().find(|s| s.host_port() == *hp) {
                     s.profile.volume = Some(volume);
@@ -2109,11 +2112,11 @@ impl TapKvmApp {
         self.keep_new_addresses();
         if matches!(self.screen, Screen::Player) {
             let change = self.shared.lock().unwrap().cert_change.take();
-            if let (Some((_, presented)), Some(server)) = (change, self.current.clone()) {
+            if let (Some((_, presented, tunnel)), Some(server)) = (change, self.current.clone()) {
                 self.stop_player();
                 self.fullscreen = false;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
-                self.screen = Screen::CertChanged { server: server.into(), presented, sign_in: None };
+                self.screen = Screen::CertChanged { server: server.into(), presented, tunnel, sign_in: None };
             } else {
                 self.player_ui(ui, &ctx);
                 self.dialogs_ui(&ctx);
@@ -2146,8 +2149,8 @@ impl TapKvmApp {
                                 match screen {
                                     Screen::Trust { address, info } => self.trust_ui(ui, address, info),
                                     Screen::Login { address, info, fingerprint } => self.login_ui(ui, &ctx, address, info, fingerprint),
-                                    Screen::CertChanged { server, presented, sign_in } => {
-                                        self.cert_changed_ui(ui, &ctx, *server, presented, sign_in)
+                                    Screen::CertChanged { server, presented, tunnel, sign_in } => {
+                                        self.cert_changed_ui(ui, &ctx, *server, presented, tunnel, sign_in)
                                     }
                                     Screen::Servers | Screen::Player => {}
                                 }
@@ -2232,6 +2235,7 @@ impl TapKvmApp {
         ctx: &egui::Context,
         server: ServerEntry,
         presented: String,
+        tunnel: bool,
         sign_in: Option<net::ServerInfo>,
     ) {
         ui.label(egui::RichText::new("⚠ The server's certificate has changed").heading().color(ui.visuals().error_fg_color));
@@ -2243,26 +2247,40 @@ impl TapKvmApp {
             ui.monospace(tls::pretty(fingerprint));
         }
         ui.add_space(4.0);
-        // Another saved box: its address changed hands, or its tunnel leads to the wrong box.
+        // Also the certificate of another entry. Through the tunnel it is the wrong box: one
+        // tunnel token on two boxes. On the private address it can be right: one box saved two
+        // times, or one certificate that an admin installed on two boxes.
         let fp = tls::normalize_fp(&presented);
         let other = |s: &&ServerEntry| s.host_port() != server.host_port() && tls::normalize_fp(&s.fingerprint) == fp;
         let other = self.cfg.servers.iter().find(other).map(|s| s.name.clone()).filter(|_| !fp.is_empty());
+        let wrong_box = tunnel && other.is_some();
         if let Some(name) = &other {
-            ui.label(format!(
-                "This is the certificate of your saved box \"{name}\". The address of \"{}\" leads to the wrong box. Your sign-in was not sent.",
-                server.name
-            ));
-            ui.weak("Each box needs its own tunnel and its own tunnel token. If both entries are for the same box, forget one of them.");
+            ui.label(if wrong_box {
+                format!(
+                    "This is the certificate of your saved box \"{name}\". The tunnel of \"{}\" leads to the wrong box. Your sign-in was not sent.",
+                    server.name
+                )
+            } else {
+                format!(
+                    "This is also the certificate of your saved box \"{name}\". Accept it only if \"{0}\" and \"{name}\" are the same box, or if an admin installed one certificate on both boxes. Otherwise the address of \"{0}\" can lead to the wrong box. Your sign-in was not sent.",
+                    server.name
+                )
+            });
+        }
+        if wrong_box {
+            ui.weak("Each box needs its own tunnel and its own tunnel token. If both entries are for the same box, connect to this one on the network of the box and accept the certificate there.");
         } else {
             ui.weak("This is expected after the server was reinstalled, restored with a new certificate, or when the admin installed their own certificate. Otherwise someone may be intercepting the connection. Accept only if the new fingerprint matches the server's dashboard.");
         }
-        let mut next = Screen::CertChanged { server: server.clone().into(), presented: presented.clone(), sign_in: sign_in.clone() };
+        let mut next =
+            Screen::CertChanged { server: server.clone().into(), presented: presented.clone(), tunnel, sign_in: sign_in.clone() };
         ui.add_space(6.0);
         ui.horizontal(|ui| {
-            if other.is_none() && ui.button("Accept new certificate").clicked() {
+            if !wrong_box && ui.button("Accept new certificate").clicked() {
                 let mut s = server.clone();
                 s.fingerprint = presented.clone();
-                self.change_cfg(|c| c.accept_certificate(&s.address, &presented));
+                let (address, fp) = (s.address.clone(), presented.clone());
+                self.change_cfg(move |c| c.accept_certificate(&address, &fp));
                 next = match &sign_in {
                     // Signing in again: the sign-in, pinned to the accepted certificate.
                     Some(info) => Screen::Login { address: s.address.clone(), info: info.clone(), fingerprint: presented.clone() },
@@ -2625,7 +2643,7 @@ impl TapKvmApp {
             }
         }
         if changed {
-            self.change_cfg(|c| {
+            self.change_cfg(move |c| {
                 if let Some((at, also)) = &found {
                     c.set_also(at, also);
                 }
@@ -2641,7 +2659,7 @@ impl TapKvmApp {
             cur.tunnel = t.clone();
             let hp = cur.host_port();
             if self.cfg.set_tunnel(&hp, t.clone()) {
-                self.change_cfg(|c| c.set_tunnel(&hp, t));
+                self.change_cfg(move |c| c.set_tunnel(&hp, t.clone()));
             }
         }
     }

@@ -117,10 +117,11 @@ pub(crate) async fn create_linux_user_in(accounts: &[Passwd], name: &str, passwo
 }
 
 pub async fn delete_linux_user(name: &str, remove_home: bool) -> Res {
-    delete_linux_user_in(&passwd(), name, remove_home).await
+    delete_linux_user_in(&passwd(), passwd, name, remove_home).await
 }
 
-pub(crate) async fn delete_linux_user_in(accounts: &[Passwd], name: &str, remove_home: bool) -> Res {
+/// [`delete_linux_user`] from `accounts`; `again` reads them after an error of userdel.
+pub(crate) async fn delete_linux_user_in(accounts: &[Passwd], again: impl FnOnce() -> Vec<Passwd>, name: &str, remove_home: bool) -> Res {
     let u = find(accounts, name)?;
     anyhow::ensure!(u.uid >= 1000, "refusing to delete system account '{name}'");
     anyhow::ensure!(name != crate::config::SERVICE_USER && name != "tapkvm", "refusing to delete the service account");
@@ -132,9 +133,21 @@ pub(crate) async fn delete_linux_user_in(accounts: &[Passwd], name: &str, remove
         args.push("-r");
     }
     args.push(name);
-    run("userdel", &args, 60).await?;
+    let done = run("userdel", &args, 60).await;
+    let mut warning = None;
+    if let Err(e) = done {
+        // userdel also ends with an error when only the home folder or the mail
+        // stayed. The account is gone then. An empty list was not read.
+        let now = again();
+        if now.is_empty() || find(&now, name).is_ok() {
+            return Err(e);
+        }
+        let stays = if remove_home && Path::new(&u.home).exists() { format!(". The home folder {} stays", u.home) } else { String::new() };
+        warning = Some(format!("The account is deleted, but there was a problem: {e}{stays}"));
+        tracing::warn!("Linux account {name}: {}", warning.as_deref().unwrap_or_default());
+    }
     crate::netd_compliance::remove_own_sudoers(name);
-    Ok(json!({}))
+    Ok(json!({ "warning": warning }))
 }
 
 pub async fn set_linux_password(name: &str, password: &str) -> Res {
@@ -189,15 +202,44 @@ mod change_tests {
     async fn only_ordinary_accounts_are_deleted() {
         let a = accounts();
         let s = Script::new(&[("userdel", Ok(""))]);
-        assert!(with(&s, delete_linux_user_in(&a, "nobody-here", true)).await.unwrap_err().to_string().contains("no such user"));
-        assert!(with(&s, delete_linux_user_in(&a, "daemon", true)).await.unwrap_err().to_string().contains("system account"));
-        assert!(with(&s, delete_linux_user_in(&a, "tapkvm", true)).await.unwrap_err().to_string().contains("service account"));
+        assert!(
+            with(&s, delete_linux_user_in(&a, || a.to_vec(), "nobody-here", true)).await.unwrap_err().to_string().contains("no such user")
+        );
+        assert!(
+            with(&s, delete_linux_user_in(&a, || a.to_vec(), "daemon", true)).await.unwrap_err().to_string().contains("system account")
+        );
+        assert!(
+            with(&s, delete_linux_user_in(&a, || a.to_vec(), "tapkvm", true)).await.unwrap_err().to_string().contains("service account")
+        );
         assert!(s.calls().is_empty());
-        with(&s, delete_linux_user_in(&a, "bob-test", true)).await.unwrap();
-        with(&s, delete_linux_user_in(&a, "bob-test", false)).await.unwrap();
+        with(&s, delete_linux_user_in(&a, || a.to_vec(), "bob-test", true)).await.unwrap();
+        with(&s, delete_linux_user_in(&a, || a.to_vec(), "bob-test", false)).await.unwrap();
         assert_eq!(s.calls(), ["userdel -r bob-test", "userdel bob-test"]);
         s.set("userdel", Err("user bob-test is currently used by process 42"));
-        assert!(with(&s, delete_linux_user_in(&a, "bob-test", false)).await.is_err());
+        assert!(with(&s, delete_linux_user_in(&a, || a.to_vec(), "bob-test", false)).await.is_err());
+    }
+
+    /// `userdel -r` deletes the account, but not a home folder of another owner,
+    /// and ends with an error. The account is gone, so the delete is done.
+    #[tokio::test]
+    async fn an_error_of_userdel_after_the_account_is_gone_is_a_warning() {
+        let home = crate::testtmp::dir("userdel-home");
+        std::fs::create_dir_all(&home).unwrap();
+        let mut a = accounts();
+        a[2].home = home.to_string_lossy().into_owned();
+        let without: Vec<Passwd> = a.iter().filter(|p| p.name != "bob-test").cloned().collect();
+        let e = "userdel failed: userdel: /home/bob-test not owned by bob-test, not removing";
+        let s = Script::new(&[("sshd -T", Ok("passwordauthentication yes\n")), ("userdel", Err(e))]);
+        let v = with(&s, delete_linux_user_in(&a, || without.clone(), "bob-test", true)).await.unwrap();
+        let w = v["warning"].as_str().unwrap();
+        assert!(w.contains("not owned by bob-test") && w.contains(&format!("{} stays", home.display())), "{w}");
+        // Still there, or no list of accounts to read: the delete failed.
+        for now in [a.clone(), vec![]] {
+            assert!(with(&s, delete_linux_user_in(&a, || now, "bob-test", true)).await.unwrap_err().to_string().contains("not owned"));
+        }
+        // No error, no warning.
+        s.set("userdel", Ok(""));
+        assert!(with(&s, delete_linux_user_in(&a, || without, "bob-test", true)).await.unwrap()["warning"].is_null());
     }
 
     #[tokio::test]

@@ -26,6 +26,9 @@ enum class Fit(val label: String) {
     Actual("Actual size (1:1)"),
 }
 
+/** The saved choice [name], or [default] for a name that this version does not know (saved by a newer one). */
+inline fun <reified T : Enum<T>> named(name: String, default: T): T = enumValues<T>().find { it.name == name } ?: default
+
 sealed interface Screen {
     data object Boxes : Screen
     data class Viewer(val address: String, val name: String) : Screen
@@ -59,7 +62,7 @@ sealed interface Sheet {
     /** First contact: the certificate to accept. `contact` is null while the box is asked. */
     data class Trust(val address: String, val contact: Result<Contact>?) : Sheet
     data class SignIn(val address: String, val name: String, val busy: Boolean = false, val error: String? = null) : Sheet
-    data class Pair(val text: String, val link: PairLink, val busy: Boolean = false, val error: String? = null, val fromOtherApp: Boolean = false) : Sheet
+    data class Pair(val text: String, val link: PairLink, val busy: Boolean = false, val error: String? = null, val fromOtherApp: Boolean = false, val number: Int = 0) : Sheet
     data class Edit(val address: String, val name: String, val tunnel: Boolean, val error: String? = null) : Sheet
     data class Remove(val address: String, val name: String) : Sheet
     /** Add a box by its address. */
@@ -115,8 +118,15 @@ class AppModel(
 ) {
     var screen: Screen by mutableStateOf(Screen.Boxes)
         private set
-    var sheet: Sheet? by mutableStateOf(null)
-        private set
+    private var openSheet: Sheet? by mutableStateOf(null)
+    var sheet: Sheet?
+        get() = openSheet
+        private set(next) {
+            val p = openSheet as? Sheet.Pair
+            // The person does not wait for this pairing any more: its answer must not add the box.
+            if (p != null && p.busy && (next as? Sheet.Pair)?.number != p.number) engine.newPairing()
+            openSheet = next
+        }
     var boxes: List<SavedBox> by mutableStateOf(emptyList())
         private set
     var nearby: List<Found> by mutableStateOf(emptyList())
@@ -129,9 +139,9 @@ class AppModel(
         private set
     var refreshing: Boolean by mutableStateOf(false)
         private set
-    var theme: Theme by mutableStateOf(Theme.valueOf(prefs.get("theme", Theme.Auto.name)))
+    var theme: Theme by mutableStateOf(named(prefs.get("theme", ""), Theme.Auto))
         private set
-    var fit: Fit by mutableStateOf(Fit.valueOf(prefs.get("fit", Fit.Stretch.name)))
+    var fit: Fit by mutableStateOf(named(prefs.get("fit", ""), Fit.Stretch))
         private set
     var statistics: Boolean by mutableStateOf(false)
         private set
@@ -396,18 +406,15 @@ class AppModel(
 
     /** A code from another app (a link or a share): the sheet asks to check it first. */
     fun code(text: String, fromOtherApp: Boolean) {
+        // The pairing with this code runs already.
+        if ((sheet as? Sheet.Pair)?.let { it.busy && it.text == text } == true) return
         Json.pairLink(engine.pairLink(text)).fold(
             onSuccess = { sheet = Sheet.Pair(text, it, fromOtherApp = fromOtherApp) },
             onFailure = { note = it.message },
         )
     }
 
-    fun code(text: String) {
-        Json.pairLink(engine.pairLink(text)).fold(
-            onSuccess = { sheet = Sheet.Pair(text, it) },
-            onFailure = { note = it.message },
-        )
-    }
+    fun code(text: String) = code(text, fromOtherApp = false)
 
     /** The name the box lists this phone under. */
     val deviceName: String by lazy { engine.deviceName() }
@@ -415,16 +422,24 @@ class AppModel(
     fun pair() {
         val p = sheet as? Sheet.Pair ?: return
         if (p.busy) return
-        sheet = p.copy(busy = true, error = null)
-        runner.run({ Json.paired(engine.pair(p.text, deviceName)) }) { r ->
-            if ((sheet as? Sheet.Pair)?.text != p.text) return@run
+        val number = engine.newPairing()
+        val now = p.copy(busy = true, error = null, number = number)
+        sheet = now
+        runner.run({ Json.paired(engine.pair(p.text, deviceName, number)) }) { r ->
+            val late = r.exceptionOrNull() as? Stopped
+            if (late != null) {
+                note = "The pairing with ${late.box} was stopped. This phone can be on the list of devices of the box."
+                return@run
+            }
+            // The number, not the code: the same code can be used again while this one still ran.
+            if ((sheet as? Sheet.Pair)?.number != number) return@run
             r.fold(
                 onSuccess = {
                     sheet = null
                     note = "Paired with $it."
                     poll()
                 },
-                onFailure = { sheet = p.copy(busy = false, error = why(p.link.host, it.message ?: "Pairing failed.")) },
+                onFailure = { sheet = now.copy(busy = false, error = why(p.link.host, it.message ?: "Pairing failed.")) },
             )
         }
     }

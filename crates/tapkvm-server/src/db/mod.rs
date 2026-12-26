@@ -38,6 +38,9 @@ mod logs;
 mod notices;
 pub use notices::Notice;
 mod persistence;
+pub(crate) use persistence::create_with;
+#[cfg(unix)]
+pub(crate) use persistence::{give_to, owner_for};
 mod settings;
 mod users;
 
@@ -347,8 +350,14 @@ impl DataLock {
             _ => format!("cannot open {}", path.display()),
         };
         std::fs::create_dir_all(data_dir).map_err(|e| anyhow::anyhow!("{} ({e})", why(&e)))?;
-        let open = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(&path);
-        let file = open.map_err(|e| anyhow::anyhow!("{} ({e})", why(&e)))?;
+        let mut o = std::fs::OpenOptions::new();
+        o.create(true).truncate(false).write(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::custom_flags(&mut o, libc::O_NOFOLLOW);
+        let file = o.open(&path).map_err(|e| anyhow::anyhow!("{} ({e})", why(&e)))?;
+        // A command of root that comes before the first start must not keep the service out.
+        #[cfg(unix)]
+        give_to(&file, owner_for(&path, crate::config::euid()), &|f, u, g| std::os::unix::fs::fchown(f, Some(u), Some(g)))?;
         #[cfg(unix)]
         if !lock_within_a_second(&file).unwrap_or(false) {
             return Ok(None);
@@ -447,6 +456,29 @@ fn verify_file(p: &Path) -> Result<bool> {
             Ok(true)
         }
     }
+}
+
+/// One setting from the database file at `path`, without a change to any file: for a script
+/// that asks while the server runs or is stopped. A file that [`Db::open`] would not take
+/// is passed over for the generation before it. `None`: no database, or no such setting.
+pub fn setting_in_file(path: &Path, key: &str) -> Result<Option<String>> {
+    let read = |p: &Path| -> Result<Option<String>> {
+        anyhow::ensure!(verify_file(p)?, "its checksum is wrong");
+        let c = Connection::open_with_flags(p, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        Ok(c.query_row("SELECT value FROM settings WHERE key=?1", [key], |r| r.get(0)).optional()?)
+    };
+    let mut failed = None;
+    for p in [path.to_path_buf(), with_suffix(path, ".prev")] {
+        // The folder belongs to the service account: no links, and nothing that blocks a read.
+        if !std::fs::symlink_metadata(&p).is_ok_and(|m| m.is_file()) {
+            continue;
+        }
+        match read(&p) {
+            Ok(v) => return Ok(v),
+            Err(e) => failed = failed.or(Some(e.context(format!("cannot read {}", p.display())))),
+        }
+    }
+    failed.map_or(Ok(None), Err)
 }
 
 /// The SHA-256 in a sidecar file: 64 hex digits as the first word, else none.
@@ -1020,8 +1052,18 @@ mod restore_account_tests {
             .execute("INSERT INTO sessions (token_hash, user_id, kind, created, expires) VALUES ('t', ?1, 'web', 1, 9999999999)", [m])
             .unwrap();
         // keep: the restored database gets this device's accounts back.
+        // The tasks in the backup are those of the people of the backup: its "alice" can be another one.
+        let task = old.notice_task("alice", "security.manage", "Turn remote access on", "").unwrap();
+        old.notice_finish(task, false, "a secret detail").unwrap();
+        let gone = old.notice_task("mallory (deleted)", "security.manage", "x", "").unwrap();
         let n = old.carry_over_accounts(&dir.join("now.db")).unwrap();
         assert_eq!(n, 1);
+        let few = crate::perm::PermSet::new();
+        assert!(old.notices_for(alice, "alice", &few).unwrap().is_empty(), "the tasks of another person");
+        let many = [crate::perm::Perm::SecurityManage].into_iter().collect();
+        let seen: Vec<_> = old.notices_for(alice, "alice", &many).unwrap().into_iter().map(|(n, _)| (n.id, n.actor)).collect();
+        assert!(seen.contains(&(task, "alice (from a backup)".into())), "{seen:?}");
+        assert!(seen.contains(&(gone, "mallory (deleted)".into())), "one mark is enough: {seen:?}");
         let users = old.list_users().unwrap();
         assert_eq!(users.iter().map(|u| u.username.as_str()).collect::<Vec<_>>(), ["alice"], "the deleted admin stays deleted");
         let secret: Option<String> = old.c().query_row("SELECT totp_secret FROM users", [], |r| r.get(0)).unwrap();

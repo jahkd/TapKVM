@@ -37,6 +37,7 @@ sudo tapkvm-server admin firewall on                        # also: off; asks yo
 sudo tapkvm-server admin firewall allow 8080/tcp --from 192.168.1.0/24 --note "my service"   # deny 8080/tcp closes it
 sudo tapkvm-server admin tunnel status                      # remote access: on/off, hostname, state of cloudflared (D159)
 sudo tapkvm-server admin tunnel off                         # turn remote access off; turn it on in the admin page
+sudo tapkvm-server remote-access                            # prints on or off from the saved settings, also while the server is stopped
 sudo tapkvm-server admin tunnel page-off                    # close and lock only the admin page over the internet (D188); page-on opens it again
 sudo tapkvm-server admin login-code alice                   # one-time sign-in link for the admin page, 10 minutes (D188)
 sudo tapkvm-server admin terminal allow --user alice         # let the admin page open a web terminal as this account (D113); also: status, deny
@@ -160,7 +161,7 @@ Log lines: `warn system clock corrected by +N s (source: …)`. Audit action: `c
 
 - **A new IP address (D192):** you do nothing. The apps find the box by its certificate and save the new address. The audit action is `system.address_changed`.
 - **The card in another board (D193):** this works for boards that start from the same system, such as two Raspberry Pi models. The bell shows what to check. The power buttons stay off until you confirm their pins (Settings → Remote control → Power). If you accepted video above the limit of the old board, TapKVM asks again on the new one. The audit actions are `hardware.board_changed` and `power.pins_confirmed`.
-- **A copy of the card in a second device:** never run both at the same time. The apps cannot tell them apart, because both have the same certificate and sign-ins. The bell shows a warning when the data of a device starts in another device, also after a restore. Nothing is locked. For a second device, run `setup-pi.sh --reset` on one of them. TapKVM compares the serial number of the board, or of the firmware of a PC. Some devices have no such number. There, only another model gives the warning.
+- **A copy of the card in a second device:** never run both at the same time. The apps cannot tell them apart, because both have the same certificate and sign-ins. The bell shows a warning when the data of a device starts in another device, also after a restore. Nothing is locked. For a second device, run `setup-pi.sh --reset` on one of them. TapKVM compares the serial number of the board, or of the firmware of a PC. It stores only a digest of the number. On a PC, only root can read the number, so the root helper gives the digest. The check needs a helper of version 1.5.0 or later. Some devices have no such number. There, only another model gives the warning.
 - **A new hostname:** use `sudo hostnamectl set-hostname NAME`. TapKVM uses the name after about 10 seconds. The audit action is `system.hostname_changed`. The certificate stays the same.
 - **Another board family:** install TapKVM there and restore a backup.
 
@@ -215,7 +216,7 @@ Backups are **encrypted** files (`.tapkvmbak`, AES-256-GCM, D107). They contain 
 1. **Set a recovery passphrase first:** System → Storage & backup → *Backups* → *Set passphrase*. This device opens its own backups by itself. A new SD card or another device needs the passphrase. Keep it in a password manager, because TapKVM cannot show it again.
 2. **Make backups:**
    - *Back up now* makes one in the background. The backup appears in the list when it is done and stays until you delete it.
-   - The **schedule** (daily or weekly, keep the newest N) writes into the same folder. TapKVM deletes scheduled backups older than 90 days, but always keeps the newest. Each run leaves one audit entry (`backup.created`) with the new backup and the names of the deleted ones.
+   - The **schedule** (daily or weekly, keep the newest N) writes into the same folder. TapKVM deletes scheduled backups older than 90 days, but always keeps the newest. Each run leaves one audit entry (`backup.created`) with the new backup and the names of the deleted ones. If TapKVM cannot delete an old backup, the entry, the job and the log say so. Then examine the write permission of the folder. A failed run leaves one entry for each reason, until a scheduled backup works again.
    - All backups go to the folder chosen under *Schedule* (a USB drive or network share is best). Until you choose one, they go to the own storage of this device.
    - The dashboard reminds you when there was no backup in the last 30 days.
 3. **Take one off the box:** *Download* in the list (elevated). The file stays encrypted.
@@ -259,7 +260,7 @@ TapKVM no longer restores older plain `.tar.gz` backups (D133), only `.tapkvmbak
 
 If remote access is on, the reset stops the tunnel and deletes its token (D159). Delete the tunnel in Cloudflare too if you no longer need it.
 
-The reset itself goes into the audit trail before the data goes. A copy of the trail stays in `/root/factory-reset-<time>.audit.jsonl`, and the audit collector gets the entry (D140).
+The reset itself goes into the audit trail before the data goes. A copy of the trail stays in `/root/factory-reset-<time>.audit.jsonl`, and the audit collector gets the entry (D140). The script shows a warning if there is no new copy, or if the collector did not get the entry. The reset continues.
 
 ## Updates
 
@@ -279,7 +280,7 @@ Updates come as one signed file per CPU type, `tapkvm-<version>-<target>.tapkvmp
 - **Safety (D134):**
   - A package must match the CPU exactly (D194: there is no package for ARMv6).
   - Only one update job runs at a time.
-  - If the install of a GitHub release failed and rolled back, the job does not install that release by itself again. *Download and install* can still install it.
+  - If the install of a GitHub release failed, stopped or rolled back, the job does not install that release by itself again. *Download and install* can still install it.
   - Pre-releases (`1.1.0-rc.1`) sort before their release.
 - **Installs that bypass the page** (the installer over SSH, a `.deb` or `.rpm`) are recorded at the next start (audit `version.installed`). The Update card lists every version change with how it was installed.
 - **Command line (root):**
@@ -299,8 +300,16 @@ Updates come as one signed file per CPU type, `tapkvm-<version>-<target>.tapkvmp
   2. TapKVM unpacks it into `/opt/tapkvm/releases/<version>-…/`. It keeps a copy of the database with the release that it leaves.
   3. A separate systemd job (`tapkvm-update-<time>`) runs the new release's installer, then waits up to 2 minutes for TapKVM to answer.
   4. If TapKVM does not answer, the database copy is put back and the previous release is installed again. Audit entries made in between are added again at start, so none are lost.
+     - If the database copy is damaged or cannot be put back, the previous release runs with the database of now. The result is then *failed*, and the log tells why.
+     - If the job stops before its end (a power cut, for example), the result is *stopped before its end*. The page names the installed version. Install the update again, or go back.
   5. TapKVM keeps the current and previous release and removes older ones. Logs: `/var/log/tapkvm-update/`.
 - **Shell, without a package:** `sudo ./scripts/setup-pi.sh --binary ./tapkvm-server --skip-packages` (keeps data). The next package update then records what is installed as the release to go back to.
+
+**Go back to the previous version.** TapKVM first checks the program and the database copy of the previous release. If one of them is damaged, nothing changes. Then TapKVM keeps a copy of the database of now with the version that it leaves. So each version gets the database as it was when TapKVM left it, also when you go back more than one time. If the previous version does not answer, the version of now comes back with its database.
+
+- A step back gives an entry in the audit trail (`update.rolled_back`) and an alert. An update that failed or stopped gives `update.finished` and an alert.
+- The version that you left does not install itself again at night. *Download and install* can still install it.
+- If the database copy of the previous release is damaged, root can go back with the database of now. Remove `db-before-update.db` and `db-before-update.db.sha256` from the folder of that release in `/opt/tapkvm/releases/`. Then go back again.
 
 ## System updates (D197)
 

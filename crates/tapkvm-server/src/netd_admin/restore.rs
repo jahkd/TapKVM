@@ -583,10 +583,14 @@ async fn apply_now(target: &Target, data_dir: &Path, identity: &str, https_port:
         let dropin = target.place(Path::new(SSHD_DROPIN), data_dir);
         if let Ok(t) = std::fs::read_to_string(&dropin) {
             let accounts = target.accounts.clone().unwrap_or_else(passwd);
-            let any_key = accounts.iter().filter(|p| is_login_user(p)).any(|p| read_keys(p).map(|k| !k.is_empty()).unwrap_or(false));
+            // The restored file is in place, so sshd answers with the values that will apply.
+            let root_login = super::ssh::root_login_now().await;
+            let any_key = accounts.iter().any(|p| super::ssh::key_lets_in(p, &root_login));
             if let Some(safe) = sshd_dropin_safe(&t, any_key) {
                 std::fs::write(&dropin, safe)?;
-                tracing::warn!("restore: SSH password login kept on: the backup turns it off, but no account here has an SSH key yet");
+                tracing::warn!(
+                    "restore: SSH password login kept on: the backup turns it off, but no account that can sign in here has an SSH key yet"
+                );
             }
             if let Err(e) = super::ssh::reload_sshd_in(&target.place(Path::new("/run/systemd/system"), data_dir)).await {
                 tracing::warn!("restore: {e}");
@@ -1449,6 +1453,26 @@ mod flow_tests {
         std::fs::remove_dir(st.join("rollback")).unwrap();
         clear_leftovers(&data);
         assert!(!st.exists());
+    }
+
+    /// The key of root does not keep SSH open while root may not sign in with it.
+    #[tokio::test]
+    async fn a_restore_turns_password_sign_in_off_only_if_a_key_lets_somebody_in() {
+        for (root_login, off) in [("no", false), ("without-password", true)] {
+            let d = fresh(&format!("apply-ssh-{root_login}"));
+            let (data, root) = staged_restore(&d);
+            let home = d.join("root-home").to_string_lossy().into_owned();
+            let admin = Passwd { name: "root".into(), uid: 0, gid: unsafe { libc::getgid() }, home, shell: "/bin/bash".into() };
+            crate::netd_admin::add_key_for(&admin, KEY).unwrap();
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let sshd = format!("passwordauthentication no\npermitrootlogin {root_login}\n");
+            let s = Script::new(&[("sshd -T", Ok(sshd.as_str())), ("", Ok(""))]);
+            let t = Target { root: root.clone(), wait_s: 2, accounts: Some(vec![admin]) };
+            crate::netd::nm::with_runner(s, apply_now(&t, &data, "keep", port, "wlan0")).await.unwrap();
+            let dropin = std::fs::read_to_string(root.join("etc/ssh/sshd_config.d/10-tapkvm.conf")).unwrap();
+            assert_eq!(dropin.lines().any(|l| l == "PasswordAuthentication no"), off, "{root_login}: {dropin}");
+        }
     }
 
     #[tokio::test]
