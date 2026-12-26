@@ -4,7 +4,7 @@ TapKVM is an open-source, self-hosted **IP KVM** (KVM over IP) and HDMI over Wi-
 
 A browser can also show and control the box from the admin page. An Android app is available as a preview ([docs/ANDROID.md](docs/ANDROID.md)).
 
-Server **1.4.0**, clients **1.4.0**. MIT licensed. No cloud service or account needed, no Node or CDN: everything runs on and is served from the device. Internet access is optional, through your own Cloudflare tunnel, encrypted end to end ([docs/REMOTE-ACCESS.md](docs/REMOTE-ACCESS.md)).
+Server **1.5.0**, clients **1.4.0**. MIT licensed. No cloud service or account needed, no Node or CDN: everything runs on and is served from the device. Internet access is optional, through your own Cloudflare tunnel, encrypted end to end ([docs/REMOTE-ACCESS.md](docs/REMOTE-ACCESS.md)).
 
 **Downloads:** the server and the clients (desktop and Android) have separate [releases](https://github.com/jahkd/TapKVM/releases), with the tags `server-v…` and `client-v…`. Take the newest of each. The release that GitHub marks "Latest" has the files of both in one place. A box and its clients can have different versions.
 
@@ -88,7 +88,7 @@ Measured on 2026-12-23 for 1.3.0 with `scripts/check.sh --e2e --deny --coverage 
 
 | Part | State |
 |---|---|
-| Server, admin page, CLI, client (window), Home Assistant | Implemented, server **1.4.0** and clients **1.4.0** |
+| Server, admin page, CLI, client (window), Home Assistant | Implemented, server **1.5.0** and clients **1.4.0** |
 | Real device | To 1.3.2, the device was a Pi Zero W (no longer supported, D194) with a C790 on Raspberry Pi OS Trixie. It captures a DVR at 1280×1024@60. It streams the picture at up to 30 frames a second to a full-screen client on a Pi 3B and to browsers. The owner installs the releases on it through the update page. Remote keyboard and mouse work (relative mode for the DVR). Web terminal, backups, restore and updates are checked on the device. Still open: 1080p, I2S sound (wires not connected) ([docs/HANDOVER.md](docs/HANDOVER.md)). |
 | Other boards | Profiles from documentation. See the board table above. |
 | Android app | A preview ([docs/ANDROID.md](docs/ANDROID.md)), published with each client release as `tapkvm-android-<version>.apk` |
