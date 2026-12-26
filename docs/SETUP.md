@@ -143,13 +143,13 @@ You can safely run the installer again. It adds only what is missing, and it bac
 
 **What this system supplies (D136):** `tapkvm-server os runtime` shows whether systemd, NetworkManager, GNU tar and SELinux/AppArmor (with `restorecon`) are there. It names what is missing. On systems without these parts, TapKVM refuses the related jobs (services and updates, Wi-Fi and the hotspot, backups) with that sentence.
 
-**Factory reset (D135):** `sudo systemctl stop tapkvm-server && sudo tapkvm-server factory-reset --yes && sudo tapkvm-server init && sudo systemctl start tapkvm-server` deletes the database, the keys and the TPM/clock bindings (backups stay). It then makes a new admin account.
+**Factory reset (D135):** `sudo systemctl stop tapkvm-server && sudo tapkvm-server factory-reset --yes && sudo tapkvm-server init && sudo systemctl start tapkvm-server` deletes the database, the keys, the TLS certificate and the TPM/clock bindings (backups stay). It also stops the tunnel for remote access and deletes its token. It then makes a new admin account. The certificate is new, so each app and browser shows a warning once.
 
-**Remove TapKVM:** `sudo ./scripts/uninstall.sh` removes the programs, the services and most of the system settings that TapKVM added. `--purge` deletes the data too. If you can need the audit trail later, make a backup first.
+**Remove TapKVM:** `sudo ./scripts/uninstall.sh` removes the programs, the services and most of the system settings that TapKVM added. `--purge` deletes the data too, with the token of the tunnel for remote access. If you can need the audit trail later, make a backup first.
 
-The script keeps the data (database, audit trail, settings). It also keeps the boot settings, login shells, installed packages, NetworkManager connections and open firewall ports. It lists them at the end.
+Without `--purge`, the script keeps the data (database, audit trail, settings, the token of the tunnel). After a new install, remote access is on again. It also keeps the boot settings, login shells, installed packages, NetworkManager connections and open firewall ports. It lists them at the end.
 
-If you installed from a `.deb`/`.rpm`: `sudo apt remove tapkvm-server` / `sudo dnf remove tapkvm-server`.
+If you installed from a `.deb`/`.rpm`: `sudo apt remove tapkvm-server` / `sudo dnf remove tapkvm-server`. This keeps the data. `sudo apt purge tapkvm-server` also deletes the token of the tunnel, but keeps the other data. After `dnf remove`, use the command that it shows to delete the token.
 
 **Reboot** when the installer asks. The boot overlays, zram and tmpfs start to work after the reboot.
 

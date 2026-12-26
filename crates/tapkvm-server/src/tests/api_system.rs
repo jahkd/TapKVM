@@ -711,3 +711,37 @@ async fn system_settings_round_trip() {
     ok(&a.post("/api/terminal", json!({ "enabled": false, "users": old["users"] })).await, "restore");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// A deleted Linux account goes out of the web terminal too: a later account
+/// of the same name must not get a terminal that nobody chose for it.
+#[tokio::test]
+async fn a_deleted_linux_account_leaves_the_web_terminal() {
+    let n = FakeNetd::start("sys-term-del", |r| match r["name"].as_str() {
+        Some("stuck") => NetdResponse::err("in use"),
+        _ => NetdResponse::ok(json!({})),
+    });
+    let (app, _rx, dir) = test_app_netd("sys-term-del", &n);
+    let a = elevated_admin(&app).await;
+    app.db.set_setting("terminal.enabled", "1").unwrap();
+    app.db.set_setting("terminal.user", "pi bob").unwrap();
+    let del = |name: &'static str| {
+        let a = &a;
+        async move { a.post("/api/linux-users/delete", json!({ "name": name })).await.status }
+    };
+    let now = || (crate::terminal::enabled(&app), crate::terminal::users(&app));
+    // Another account, and one that was not deleted: nothing changes.
+    assert_eq!(del("eve").await, S::OK);
+    app.db.set_setting("terminal.user", "pi bob stuck").unwrap();
+    assert_eq!(del("stuck").await, S::BAD_REQUEST);
+    assert_eq!(now(), (true, vec!["pi".into(), "bob".into(), "stuck".into()]));
+    assert!(audit_of(&app, "terminal.settings").is_empty());
+    app.db.set_setting("terminal.user", "pi bob").unwrap();
+    assert_eq!(del("bob").await, S::OK);
+    assert_eq!(now(), (true, vec!["pi".into()]));
+    assert_eq!(audit_of(&app, "terminal.settings"), [("on, as pi (the account bob was deleted)".into(), "ok".into())]);
+    // The last one: the terminal is off.
+    assert_eq!(del("pi").await, S::OK);
+    assert_eq!(now(), (false, vec![]));
+    assert_eq!(audit_of(&app, "terminal.settings")[0].0, "off (the account pi was deleted)");
+    let _ = std::fs::remove_dir_all(dir);
+}

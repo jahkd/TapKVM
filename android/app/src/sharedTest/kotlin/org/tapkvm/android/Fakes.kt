@@ -23,6 +23,7 @@ class FakeEngine : EngineApi {
         return trustRefused
     }
     override fun signIn(address: String, user: String, password: String, code: String) = signIn.also { calls += "signIn $address $user" }
+    override fun deviceName() = "Phone 8 (1a2b)"
     override fun pairLink(text: String) =
         if (text.startsWith("tapkvm://")) """{"host":"192.0.2.5:443","code":"123456","fingerprint":"${"cd".repeat(32)}"}""" else """{"error":"Not a pairing code."}"""
     override fun pair(text: String, device: String) = """{"name":"rack"}""".also { calls += "pair $device" }

@@ -7,7 +7,20 @@
 //! Override the location with `TAPKVM_CLIENT_CONFIG`.
 
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+/// Copy each field that differs between `from` and `to`. A new field that is not in the
+/// list does not compile.
+#[cfg_attr(not(feature = "gui"), allow(unused_macros))]
+macro_rules! take_changes {
+    ($self:ident, $from:ident, $to:ident: Self { $($f:ident),* }) => {{
+        let Self { $($f: _),* } = $from;
+        $(if $from.$f != $to.$f {
+            $self.$f = $to.$f.clone();
+        })*
+    }};
+}
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct ServerEntry {
@@ -179,6 +192,15 @@ impl Profile {
         self.notes.truncate(self.notes.char_indices().nth(500).map_or(self.notes.len(), |(i, _)| i));
         self
     }
+    /// Take over what the person changed from `from` to `to`. The rest can be newer here,
+    /// from another window.
+    #[cfg_attr(not(feature = "gui"), allow(dead_code))] // used by the window only
+    pub fn take_changes(&mut self, from: &Self, to: &Self) {
+        take_changes!(self, from, to: Self {
+            allow_unencrypted_video, reconnect, scaling, smooth, start_fullscreen, show_stats, audio, volume, muted,
+            take_control_on_connect, cursor, invert_scroll, scroll_speed, confirm_power, notes
+        });
+    }
 }
 
 /// Light or dark.
@@ -246,6 +268,14 @@ impl AppPrefs {
         self.update_repo = self.update_repo.trim().to_string();
         self
     }
+    /// As [`Profile::take_changes`].
+    #[cfg_attr(not(feature = "gui"), allow(dead_code))] // used by the window only
+    pub fn take_changes(&mut self, from: &Self, to: &Self) {
+        take_changes!(self, from, to: Self {
+            theme, ui_scale, snapshot_dir, check_updates, update_from_github, update_repo, install_updates,
+            connect_on_start, confirm_close, show_toolbar, show_status_bar
+        });
+    }
 }
 
 impl ServerEntry {
@@ -268,9 +298,13 @@ pub struct ClientConfig {
     /// Name of the server used when none is given.
     #[serde(default)]
     pub default: Option<String>,
-    /// Name this device reports to servers (defaults to the hostname).
+    /// Name this device reports to servers (default: [`Self::default_device_name`]).
     #[serde(default)]
     pub device_name: Option<String>,
+    /// A short random mark of this installation, made once: a box lists two devices with the
+    /// same name as one, and then one alone cannot be revoked. `None` in older files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub install: Option<String>,
     /// GUI playback volume, 0.0–1.0 (files written before this existed load as 1.0).
     #[serde(default = "default_volume")]
     pub volume: f32,
@@ -288,7 +322,15 @@ fn default_volume() -> f32 {
 
 impl Default for ClientConfig {
     fn default() -> Self {
-        Self { servers: vec![], default: None, device_name: None, volume: default_volume(), muted: false, app: AppPrefs::default() }
+        Self {
+            servers: vec![],
+            default: None,
+            device_name: None,
+            install: None,
+            volume: default_volume(),
+            muted: false,
+            app: AppPrefs::default(),
+        }
     }
 }
 
@@ -299,28 +341,46 @@ pub fn path() -> PathBuf {
     dirs::config_dir().unwrap_or_else(|| PathBuf::from(".")).join("tapkvm").join("client.toml")
 }
 
+/// To make a file that only this user can read.
+fn private_file() -> std::fs::OpenOptions {
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+    o
+}
+
+/// `p` with `end` after its name.
+fn with_end(p: &Path, end: &str) -> PathBuf {
+    let mut name = p.file_name().unwrap_or_default().to_os_string();
+    name.push(end);
+    p.with_file_name(name)
+}
+
 /// Replace the file `p`. It can hold a sign-in token: created 0600, never readable by
-/// others even for a moment.
-pub fn write_private(p: &std::path::Path, bytes: &[u8]) -> anyhow::Result<()> {
+/// others even for a moment. The temporary file has a name of its own, because another
+/// window can write at the same moment.
+pub fn write_private(p: &Path, bytes: &[u8]) -> anyhow::Result<()> {
     use std::io::Write;
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static NEXT: AtomicU32 = AtomicU32::new(0);
     if let Some(d) = p.parent() {
         std::fs::create_dir_all(d)?;
     }
-    let tmp = p.with_extension("toml.tmp");
+    let tmp = with_end(p, &format!(".tmp-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
     let _ = std::fs::remove_file(&tmp);
-    let mut o = std::fs::OpenOptions::new();
-    o.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        o.mode(0o600);
+    let written = (|| {
+        let mut f = private_file().create_new(true).open(&tmp)?;
+        f.write_all(bytes)?;
+        // On the disk before the rename: a power cut never leaves an empty file.
+        f.sync_all()?;
+        drop(f);
+        std::fs::rename(&tmp, p)
+    })();
+    if let Err(e) = written {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e.into());
     }
-    let mut f = o.open(&tmp)?;
-    f.write_all(bytes)?;
-    // On the disk before the rename: a power cut never leaves an empty file.
-    f.sync_all()?;
-    drop(f);
-    std::fs::rename(&tmp, p)?;
     #[cfg(unix)]
     if let Some(d) = p.parent().and_then(|d| std::fs::File::open(d).ok()) {
         let _ = d.sync_all();
@@ -328,13 +388,77 @@ pub fn write_private(p: &std::path::Path, bytes: &[u8]) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Try to lock the file `p`, which is made for this only and stays. The lock is of the open
+/// file: the system ends it when the program ends or dies, so no old lock stays.
+/// `None`: another window has it.
+pub fn try_lock(p: &Path) -> std::io::Result<Option<std::fs::File>> {
+    if let Some(d) = p.parent() {
+        std::fs::create_dir_all(d)?;
+    }
+    let f = private_file().create(true).truncate(false).open(p)?;
+    match f.try_lock() {
+        Ok(()) => Ok(Some(f)),
+        Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+        Err(std::fs::TryLockError::Error(e)) => Err(e),
+    }
+}
+
+/// How long a save waits for another window. A save takes some milliseconds, more on a slow disk.
+const LOCK_WAIT: Duration = Duration::from_secs(5);
+
+/// The lock of the settings file `p`, held until the value is dropped.
+fn lock_settings(p: &Path, wait: Duration) -> anyhow::Result<Option<std::fs::File>> {
+    let lock = with_end(p, ".lock");
+    let until = Instant::now() + wait;
+    loop {
+        match try_lock(&lock) {
+            Ok(Some(f)) => return Ok(Some(f)),
+            Ok(None) if Instant::now() < until => std::thread::sleep(Duration::from_millis(2)),
+            Ok(None) => anyhow::bail!("another TapKVM window uses the settings file now. Try again."),
+            // Some network folders have no locks: a save without one is better than none.
+            Err(e) => {
+                tracing::warn!("no lock for {}: {e}", p.display());
+                return Ok(None);
+            }
+        }
+    }
+}
+
+/// The files beside `p` whose name starts with the name of `p` and `middle`.
+fn beside(p: &Path, middle: &str) -> Vec<PathBuf> {
+    let start = with_end(p, middle).file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let all = p.parent().and_then(|d| std::fs::read_dir(d).ok()).into_iter().flatten().flatten();
+    let mut v: Vec<_> = all.filter(|e| e.file_name().to_string_lossy().starts_with(&start)).map(|e| e.path()).collect();
+    v.sort();
+    v
+}
+
+/// The settings files that did not read and were kept ([`ClientConfig::load_or_recover`]).
+/// They can hold sign-ins.
+#[cfg_attr(not(feature = "gui"), allow(dead_code))] // used by the window only
+pub fn damaged_copies(p: &Path) -> Vec<PathBuf> {
+    beside(p, ".bad-")
+}
+
+/// Delete the temporary files that a program left when it was stopped in the middle of a
+/// save: they can hold sign-ins.
+fn remove_left_over(p: &Path) {
+    for f in beside(p, ".tmp") {
+        let age = std::fs::metadata(&f).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
+        if age.is_some_and(|a| a > Duration::from_secs(60)) {
+            let _ = std::fs::remove_file(&f);
+        }
+    }
+}
+
 impl ClientConfig {
+    #[allow(dead_code)] // the test client and the tests
     pub fn load() -> anyhow::Result<Self> {
         Self::load_from(&path())
     }
 
     /// The settings in `p`; missing is empty settings.
-    pub fn load_from(p: &std::path::Path) -> anyhow::Result<Self> {
+    pub fn load_from(p: &Path) -> anyhow::Result<Self> {
         match std::fs::read_to_string(p) {
             Ok(s) => Ok(toml::from_str::<Self>(&s).map_err(|e| anyhow::anyhow!("{}: {e}", p.display()))?.sanitized()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
@@ -346,7 +470,20 @@ impl ClientConfig {
     /// empty settings that the next save writes over (1.2.0 audit): it is moved
     /// to `client.toml.bad-<seconds>`, and the second value says so in words.
     #[cfg_attr(not(feature = "gui"), allow(dead_code))] // used by the window only
-    pub fn load_or_recover(p: &std::path::Path) -> (Self, Option<String>) {
+    pub fn load_or_recover(p: &Path) -> (Self, Option<String>) {
+        let (mut c, said) = Self::load_or_move(p);
+        // Kept with the next save.
+        c.install.get_or_insert_with(tapkvm_reach::device::new_mark);
+        (c, said)
+    }
+
+    #[cfg_attr(not(feature = "gui"), allow(dead_code))]
+    fn load_or_move(p: &Path) -> (Self, Option<String>) {
+        if let Ok(c) = Self::load_from(p) {
+            return (c, None);
+        }
+        // Again with the lock: another window can have replaced the file meanwhile.
+        let _lock = lock_settings(p, LOCK_WAIT);
         let e = match Self::load_from(p) {
             Ok(c) => return (c, None),
             Err(e) => e,
@@ -356,7 +493,7 @@ impl ClientConfig {
         let bad = p.with_file_name(format!("{name}.bad-{secs}"));
         let said = match std::fs::rename(p, &bad) {
             Ok(()) => format!(
-                "The settings file could not be read ({e:#}). It is kept as {}. TapKVM starts with no saved servers.",
+                "The settings file could not be read ({e:#}). It is kept as {}. TapKVM starts with no saved servers. The kept file holds the sign-ins: delete it after you add the servers again.",
                 bad.display()
             ),
             // Not moved: `save_to` refuses to write over it.
@@ -368,17 +505,61 @@ impl ClientConfig {
         (Self::default(), Some(said))
     }
 
+    /// Change the saved settings: `f` changes what is in the file now, not what this window
+    /// read when it started, so the changes of other windows stay. The result is in `self`.
+    /// If it is not saved, `self` has the change only for this window.
+    #[cfg_attr(not(feature = "gui"), allow(dead_code))] // used by the window only
+    pub fn update<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> (R, anyhow::Result<()>) {
+        self.update_at(&path(), f)
+    }
+
+    /// [`Self::update`] of the file `p`.
+    #[cfg_attr(not(feature = "gui"), allow(dead_code))] // used by the window only
+    pub fn update_at<R>(&mut self, p: &Path, f: impl FnOnce(&mut Self) -> R) -> (R, anyhow::Result<()>) {
+        let lock = lock_settings(p, LOCK_WAIT);
+        let read = lock.and_then(|lock| Ok((lock, Self::load_there(p)?)));
+        let (_lock, now) = match read {
+            Ok(r) => r,
+            Err(e) => return (f(self), Err(e)),
+        };
+        // No file: nothing is saved yet, or somebody removed it. The list here is then the only one.
+        if let Some(mut now) = now {
+            now.install = now.install.or_else(|| self.install.take());
+            *self = now;
+        }
+        let r = f(self);
+        (r, self.write(p))
+    }
+
+    /// The settings in `p`, `None` without a file. The error is for a file that does not read.
+    fn load_there(p: &Path) -> anyhow::Result<Option<Self>> {
+        match p.try_exists() {
+            Ok(false) => Ok(None),
+            _ => Self::load_from(p)
+                .map(Some)
+                .map_err(|e| anyhow::anyhow!("not saved: the settings file does not read, and it is not replaced ({e:#})")),
+        }
+    }
+
+    fn write(&self, p: &Path) -> anyhow::Result<()> {
+        remove_left_over(p);
+        write_private(p, toml::to_string_pretty(self)?.as_bytes())
+    }
+
+    /// Write all of these settings. This loses what another window saved: the window uses
+    /// [`Self::update`].
+    #[allow(dead_code)] // the test client and the tests
     pub fn save(&self) -> anyhow::Result<()> {
         self.save_to(&path())
     }
 
     /// Write the settings to `p`, never over a file that does not read (it may
     /// hold the only copy of the saved servers).
-    pub fn save_to(&self, p: &std::path::Path) -> anyhow::Result<()> {
-        if let Err(e) = Self::load_from(p) {
-            anyhow::bail!("not saved: the settings file does not read, and it is not replaced ({e:#})");
-        }
-        write_private(p, toml::to_string_pretty(self)?.as_bytes())
+    #[allow(dead_code)] // the test client and the tests
+    pub fn save_to(&self, p: &Path) -> anyhow::Result<()> {
+        let _lock = lock_settings(p, LOCK_WAIT)?;
+        Self::load_there(p)?;
+        self.write(p)
     }
 
     /// Out-of-range values from a hand-edited file, brought back into range.
@@ -388,7 +569,14 @@ impl ClientConfig {
         for s in &mut self.servers {
             s.profile = std::mem::take(&mut s.profile).sanitized();
         }
+        self.check_default();
         self
+    }
+
+    /// No default when no server has its name: a later server with that name does not take
+    /// the place of a forgotten one.
+    pub fn check_default(&mut self) {
+        self.default.take_if(|d| !self.servers.iter().any(|s| s.name == *d));
     }
 
     #[cfg_attr(not(feature = "gui"), allow(dead_code))] // used by the window only
@@ -518,14 +706,28 @@ impl ClientConfig {
         let before = self.servers.len();
         let hp = normalize_address(which);
         self.servers.retain(|s| s.name != which && s.host_port() != hp);
-        if self.default.as_deref() == Some(which) {
-            self.default = None;
-        }
+        self.check_default();
         self.servers.len() != before
     }
 
     pub fn device_name(&self) -> String {
-        self.device_name.clone().unwrap_or_else(hostname)
+        self.device_name.clone().unwrap_or_else(|| self.default_device_name())
+    }
+
+    /// The name that the person typed for this device; empty or the default one is the default.
+    #[cfg_attr(not(feature = "gui"), allow(dead_code))] // used by the window only
+    pub fn name_device(&mut self, typed: &str) {
+        let d = typed.trim();
+        self.device_name = (!d.is_empty() && d != self.default_device_name()).then(|| d.to_string());
+    }
+
+    /// The name of this computer and the mark of this installation, so that two computers with
+    /// the same name are two devices on the box.
+    pub fn default_device_name(&self) -> String {
+        match &self.install {
+            Some(m) => tapkvm_reach::device::marked(&hostname(), m),
+            None => hostname(),
+        }
     }
 }
 
@@ -534,8 +736,22 @@ pub fn hostname() -> String {
         .ok()
         .or_else(|| std::env::var("COMPUTERNAME").ok())
         .or_else(|| std::fs::read_to_string("/etc/hostname").ok().map(|s| s.trim().to_string()))
+        .or_else(mac_name)
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "tapkvm-client".into())
+}
+
+/// The computer name of a Mac, which has no file or variable with it. Asked one time.
+fn mac_name() -> Option<String> {
+    static NAME: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    if !cfg!(target_os = "macos") {
+        return None;
+    }
+    NAME.get_or_init(|| {
+        let out = std::process::Command::new("/usr/sbin/scutil").args(["--get", "ComputerName"]).output().ok()?;
+        Some(String::from_utf8_lossy(&out.stdout).trim().to_string())
+    })
+    .clone()
 }
 
 #[cfg(test)]
@@ -728,6 +944,170 @@ token = "t"
         assert_eq!(c.servers.len(), 2, "same address replaced");
         assert!(c.remove("lab"));
         assert!(!c.remove("lab"));
+        // The window forgets by address: the default does not keep the name of a server that
+        // is gone, and the next one becomes the default.
+        assert!(c.remove("pi.local:443"));
+        assert_eq!(c.default, None);
+        c.upsert(ServerEntry { name: "new".into(), address: "10.0.0.7".into(), ..Default::default() });
+        assert_eq!(c.default.as_deref(), Some("new"));
+        // A file from an older version can have such a default.
+        c.default = Some("gone".into());
+        assert_eq!(c.sanitized().default, None);
+    }
+
+    fn entry(name: &str, address: &str) -> ServerEntry {
+        ServerEntry { name: name.into(), address: address.into(), token: format!("token of {name}"), ..Default::default() }
+    }
+
+    fn folder(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("tapkvm-config-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// Two windows: each one saved all that it read at its start, so a forgotten box came
+    /// back with its token, and a new box or a preference of the other window was lost.
+    #[test]
+    fn a_window_keeps_what_another_window_saved() {
+        let dir = folder("windows");
+        let p = dir.join("client.toml");
+        let mut first = ClientConfig::default();
+        first.update_at(&p, |c| [entry("pi", "10.0.0.5"), entry("lab", "10.0.0.6")].map(|e| c.upsert(e))).1.unwrap();
+        let mut a = ClientConfig::load_from(&p).unwrap();
+        let mut b = ClientConfig::load_from(&p).unwrap();
+        a.update_at(&p, |c| c.remove("10.0.0.6:443")).1.unwrap();
+        a.update_at(&p, |c| c.app.install_updates = false).1.unwrap();
+        a.update_at(&p, |c| c.signed_in(entry("new", "10.0.0.7"))).1.unwrap();
+        b.update_at(&p, |c| c.app.show_toolbar = false).1.unwrap();
+        // What the box said is kept only for a box that is still saved.
+        assert!(!b.update_at(&p, |c| c.set_tunnel("10.0.0.6:443", Some("kvm.example.com".into()))).0);
+        let now = ClientConfig::load_from(&p).unwrap();
+        let names = |c: &ClientConfig| c.servers.iter().map(|s| s.name.clone()).collect::<Vec<_>>();
+        assert_eq!(names(&now), ["pi", "new"]);
+        assert_eq!(names(&b), names(&now), "the second window has the list of now");
+        assert!(!now.app.install_updates && !now.app.show_toolbar, "both changes");
+        assert!(!std::fs::read_to_string(&p).unwrap().contains("token of lab"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Two saves at the same moment: every change is in the file, and the file is whole.
+    #[test]
+    fn two_windows_that_save_at_the_same_moment_lose_nothing() {
+        let dir = folder("threads");
+        let p = dir.join("client.toml");
+        std::thread::scope(|t| {
+            for w in 0..2 {
+                let p = &p;
+                t.spawn(move || {
+                    let mut c = ClientConfig::default();
+                    for i in 0..20 {
+                        c.update_at(p, |c| c.upsert(entry(&format!("{w}-{i}"), &format!("10.0.{w}.{i}")))).1.unwrap();
+                        // A person is not faster than this, and the other window gets its turn.
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                });
+            }
+        });
+        assert_eq!(ClientConfig::load_from(&p).unwrap().servers.len(), 40);
+        assert!(beside(&p, ".tmp").is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A window that hangs with the lock: a save waits for a short time and says so. A window
+    /// that died has no lock any more.
+    #[test]
+    fn a_lock_never_stops_the_saves_for_ever() {
+        const NAME: &str = "config::tests::a_lock_never_stops_the_saves_for_ever";
+        if let Some(p) = std::env::var_os("TAPKVM_TEST_HOLDS_LOCK") {
+            // The second program: it takes the lock, says so, and does nothing until it is stopped.
+            let _lock = lock_settings(Path::new(&p), Duration::ZERO).unwrap().unwrap();
+            std::fs::write(with_end(Path::new(&p), ".held"), "").unwrap();
+            std::thread::sleep(Duration::from_secs(60));
+            return;
+        }
+        let dir = folder("dead");
+        let p = dir.join("client.toml");
+        let mut other = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", NAME])
+            .env("TAPKVM_TEST_HOLDS_LOCK", &p)
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let until = Instant::now() + Duration::from_secs(20);
+        while !with_end(&p, ".held").exists() {
+            assert!(Instant::now() < until, "the second program has no lock");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let e = lock_settings(&p, Duration::from_millis(50)).unwrap_err().to_string();
+        assert!(e.contains("another TapKVM window"), "{e}");
+        other.kill().unwrap();
+        other.wait().unwrap();
+        ClientConfig::default().update_at(&p, |c| c.muted = true).1.unwrap();
+        assert!(ClientConfig::load_from(&p).unwrap().muted, "the lock ended with its program");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Only this user reads the settings, and a temporary file that a stopped program left
+    /// is deleted: it can hold sign-ins.
+    #[test]
+    fn a_save_keeps_the_settings_private() {
+        let dir = folder("private");
+        let p = dir.join("client.toml");
+        let (left, fresh) = (with_end(&p, ".tmp-1-1"), with_end(&p, ".tmp-2-2"));
+        for f in [&left, &fresh] {
+            std::fs::write(f, "token").unwrap();
+        }
+        let old = std::time::SystemTime::now() - Duration::from_secs(600);
+        std::fs::File::options().write(true).open(&left).unwrap().set_modified(old).unwrap();
+        ClientConfig::default().update_at(&p, |c| c.upsert(entry("pi", "10.0.0.5"))).1.unwrap();
+        assert!(!left.exists() && fresh.exists(), "another program can still write the fresh one");
+        #[cfg(unix)]
+        for f in [p.clone(), with_end(&p, ".lock")] {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&f).unwrap().permissions().mode() & 0o777, 0o600, "{}", f.display());
+        }
+        // A file that does not read is not replaced, and the change stays in this window.
+        std::fs::write(&p, "servers = 5").unwrap();
+        let mut c = ClientConfig::default();
+        assert!(c.update_at(&p, |c| c.muted = true).1.is_err() && c.muted);
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "servers = 5");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A box lists two devices with one name as one, and revokes them together. So two
+    /// installations have different names, also on computers with the same name.
+    #[test]
+    fn each_installation_has_its_own_device_name() {
+        let dir = folder("device");
+        let start = |n: &str| ClientConfig::load_or_recover(&dir.join(n)).0;
+        let mut a = start("a.toml");
+        let names: std::collections::BTreeSet<_> = (0..8).map(|n| start(&format!("{n}.toml")).device_name()).collect();
+        assert!(names.len() > 1, "{names:?}");
+        assert!(names.iter().all(|n| n.starts_with(&hostname().chars().take(48).collect::<String>()) && n.chars().count() <= 64));
+        // Kept with the first save, also when a window without the mark saves later.
+        let p = dir.join("a.toml");
+        a.update_at(&p, |_| ()).1.unwrap();
+        ClientConfig::default().update_at(&p, |c| c.muted = true).1.unwrap();
+        assert_eq!(start("a.toml").device_name(), a.device_name());
+        // A name that the person chose stays as it is; the default one is not written down.
+        a.name_device(" desk ");
+        assert_eq!(a.device_name(), "desk");
+        a.name_device(&a.default_device_name());
+        assert_eq!(a.device_name, None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn only_what_the_person_changed_is_taken_over() {
+        let shown = AppPrefs::default();
+        let mut now = AppPrefs { install_updates: false, ..shown.clone() };
+        now.take_changes(&shown, &AppPrefs { theme: Theme::Dark, ..shown.clone() });
+        assert_eq!(now, AppPrefs { install_updates: false, theme: Theme::Dark, ..shown });
+        let shown = Profile::default();
+        let mut now = Profile { smooth: false, ..Default::default() };
+        now.take_changes(&shown, &Profile { volume: Some(0.5), ..Default::default() });
+        assert_eq!(now, Profile { smooth: false, volume: Some(0.5), ..Default::default() });
     }
 
     /// 1.2.0 audit: signing in again never changes the certificate saved for a
@@ -769,7 +1149,8 @@ token = "t"
         let said = said.expect("the window says so");
         assert!(said.contains("could not be read") && said.contains("client.toml.bad-"), "{said}");
         assert!(!p.exists(), "moved aside");
-        let kept: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.path()).collect();
+        assert!(said.contains("holds the sign-ins: delete it"), "{said}");
+        let kept = damaged_copies(&p);
         assert_eq!(kept.len(), 1);
         assert_eq!(std::fs::read_to_string(&kept[0]).unwrap(), "servers = 5");
         // Now a save writes a new file.

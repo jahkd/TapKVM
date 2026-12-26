@@ -1442,3 +1442,32 @@ async fn the_server_cannot_go_back_below_the_downgrade_floor() {
     })
     .await;
 }
+
+/// `tapkvm-server netd` by hand while the service runs: it stops before it touches the socket,
+/// the markers of the running fixes or the network.
+#[tokio::test]
+async fn a_second_helper_stops_before_it_changes_anything() {
+    let d = crate::testtmp::dir("netd-second");
+    let _ = std::fs::remove_dir_all(&d);
+    let busy = d.join("run/tapkvm-netd/busy");
+    std::fs::create_dir_all(&busy).unwrap();
+    std::fs::write(busy.join("updates"), "updates").unwrap();
+    let sock = d.join("n.sock");
+    let _live = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+    // The running helper holds the lock.
+    let lock = std::fs::File::create(d.join("n.sock.lock")).unwrap();
+    lock.lock().unwrap();
+    let mut cfg = Config::default();
+    cfg.network.netd_socket = sock.display().to_string();
+    cfg.network.manage_wifi = false;
+    cfg.network.wifi_iface = "tapkvm-none0".into();
+    cfg.server.data_dir = d.join("data");
+    let machine = crate::netd_tools::host::Fake { root: d.clone(), runner: Script::new(&[]), pm: "", os: "" };
+    let started = tokio::time::timeout(Duration::from_secs(5), crate::netd_tools::host::with(machine, run(cfg))).await;
+    let e = started.expect("the second helper runs").unwrap_err().to_string();
+    assert!(e.contains("another tapkvm-server netd already runs") && e.contains("tapkvm-netd.service"), "{e}");
+    assert!(busy.join("updates").exists(), "the marker of a running fix stays");
+    std::os::unix::net::UnixStream::connect(&sock).expect("the first helper still answers");
+    drop(lock);
+    let _ = std::fs::remove_dir_all(&d);
+}

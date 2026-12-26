@@ -124,6 +124,14 @@ pub fn after_restore(db: &crate::db::Db, replaced: Option<&Path>) {
         None => false,
     };
     crate::power::restored(db);
+    // An accepted board limit without a board, from a backup that does not name
+    // its board either: it can be of another one, so it is asked again.
+    let limit = crate::risk::key(crate::risk::VIDEO_BOARD_LIMIT, None);
+    let has = |k: &str| db.setting(k).ok().flatten().is_some_and(|v| !v.is_empty());
+    if has(&limit) && !has(crate::boxid::KEY_BOARD) && db.delete_setting(&limit).is_ok() {
+        let what = format!("{} (the backup does not name its board)", crate::risk::VIDEO_BOARD_LIMIT);
+        let _ = db.audit("system", "", "risk.reset", &what, "ok");
+    }
     let page = crate::tunnel::KEY_ADMIN_PAGE;
     if !merged && db.setting(page).ok().flatten().is_some_and(|v| v != "0") {
         if let Err(e) = db.set_setting(page, "0") {
@@ -189,6 +197,8 @@ pub async fn sync_system(app: &crate::app::App) {
     let shares = crate::api::shares_list(app);
     let names: Vec<String> = shares.iter().map(|s| s.name.clone()).collect();
     let mut notes = vec![];
+    // What did not work, as `<what>: <reason>`.
+    let mut failed: Vec<String> = vec![];
     match app.netd.request(&NetdRequest::SharesKeep { names: names.clone() }).await {
         Ok(r) if r.ok => {
             let gone: Vec<String> = serde_json::from_value(r.data["removed"].clone()).unwrap_or_default();
@@ -196,18 +206,21 @@ pub async fn sync_system(app: &crate::app::App) {
                 notes.push(format!("removed shares the backup does not have: {}", gone.join(", ")));
             }
         }
-        Ok(r) => notes.push(format!("shares: {}", r.error.unwrap_or_default())),
-        Err(e) => notes.push(format!("shares: {e}")),
+        Ok(r) => failed.push(format!("shares: {}", r.error.unwrap_or_default())),
+        Err(e) => failed.push(format!("shares: {e}")),
     }
+    let mut mounted = vec![];
     for s in shares {
         // Re-creates the mount from the restored settings; credentials come
         // from the restored /etc/tapkvm (password None keeps them).
-        if let Err(e) = app.netd.request(&NetdRequest::ShareSave { share: s.clone(), password: None }).await {
-            notes.push(format!("share {}: {e}", s.name));
+        match app.netd.request(&NetdRequest::ShareSave { share: s.clone(), password: None }).await {
+            Ok(r) if r.ok => mounted.push(s.name),
+            Ok(r) => failed.push(format!("share {}: {}", s.name, r.error.unwrap_or_default())),
+            Err(e) => failed.push(format!("share {}: {e}", s.name)),
         }
     }
-    if !names.is_empty() {
-        notes.push(format!("mounted again: {}", names.join(", ")));
+    if !mounted.is_empty() {
+        notes.push(format!("mounted again: {}", mounted.join(", ")));
     }
     // Hardening the restored settings say was applied (D102), put in place now.
     let ids = crate::jobs::hardening_applied(app);
@@ -219,12 +232,14 @@ pub async fn sync_system(app: &crate::app::App) {
                     notes.push(format!("hardening applied again: {n} item(s)"));
                 }
             }
-            Ok(r) => notes.push(format!("hardening: {}", r.error.unwrap_or_default())),
-            Err(e) => notes.push(format!("hardening: {e}")),
+            Ok(r) => failed.push(format!("hardening: {}", r.error.unwrap_or_default())),
+            Err(e) => failed.push(format!("hardening: {e}")),
         }
     }
+    let result = if failed.is_empty() { "ok" } else { "failed" };
+    notes.extend(failed);
     let what = if notes.is_empty() { "system matches the restored settings".to_string() } else { notes.join(". ") };
-    let _ = app.db.audit("system", "", "restore.sync", &what, "ok");
+    let _ = app.db.audit("system", "", "restore.sync", &what, result);
 }
 
 #[cfg(test)]

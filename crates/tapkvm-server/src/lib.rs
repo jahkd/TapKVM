@@ -112,6 +112,7 @@ mod power;
 mod progress;
 mod quality;
 mod recording;
+mod restore_start;
 mod restore_sync;
 mod risk;
 mod rtsp;
@@ -528,12 +529,18 @@ async fn run_command(cfg: Config, cmd: Cmd) -> anyhow::Result<()> {
         Cmd::FactoryReset { yes } => {
             anyhow::ensure!(
                 yes,
-                "this deletes every account, setting, authenticator and the TPM/clock bindings of this device. Add --yes to continue"
+                "this deletes every account, setting, authenticator, the TPM/clock bindings and the TLS certificate of this device. Add --yes to continue"
             );
             let _lock = db::DataLock::try_acquire(&cfg.server.data_dir)?
                 .ok_or_else(|| anyhow::anyhow!("tapkvm-server is running. Stop it first: sudo systemctl stop tapkvm-server"))?;
+            // The tunnel of the last owner goes too (D159). First: a reset that cannot stop it changes nothing.
+            if let Some(line) = netd_tunnel::remove().await? {
+                println!("{line}");
+            }
             // D140: recorded, exported and forwarded before anything goes.
-            for line in hwtrust::record_factory_reset(&cfg.db_path(), &cfg.server.data_dir, db::unix_now()).await {
+            let path = cfg.db_path();
+            let record = hwtrust::record_factory_reset(&path, &cfg.server.data_dir, db::unix_now());
+            for line in control::as_person(control::person().as_deref(), record).await {
                 println!("{line}");
             }
             let removed = hwtrust::factory_reset(&cfg.server.data_dir)?;
@@ -541,6 +548,9 @@ async fn run_command(cfg: Config, cmd: Cmd) -> anyhow::Result<()> {
                 "removed from {}: {}",
                 cfg.server.data_dir.display(),
                 if removed.is_empty() { "nothing".into() } else { removed.join(", ") }
+            );
+            println!(
+                "The certificate is new at the next start. Each app and browser shows a warning once: compare the fingerprint, then accept it"
             );
             println!("next: sudo tapkvm-server init   (new admin account and credentials), then sudo systemctl start tapkvm-server");
             Ok(())
@@ -828,17 +838,23 @@ async fn init(
     let t = tls::ensure(&cfg.server.data_dir, &host)?;
     // Which account: the one named; else the one an earlier init made; else an
     // admin that exists (installs from before D83); else a new random name.
+    // Without a user manager a disabled account is no help: it stays disabled.
+    let named = admin_user;
+    let managers = db.count_admins()? > 0;
+    let usable = |u: &db::User| reset || managers || !u.disabled;
     let admin_user: String = match admin_user {
         Some(n) => n.to_string(),
-        None => match db.setting(auth::INIT_USER_KEY)?.filter(|n| db.user_by_name(n).ok().flatten().is_some()) {
+        None => match db.setting(auth::INIT_USER_KEY)?.filter(|n| db.user_by_name(n).ok().flatten().is_some_and(|u| usable(&u))) {
             Some(n) => n,
-            None => match db.list_users()?.into_iter().find(|u| u.role == "admin") {
+            None => match db.list_users()?.into_iter().find(|u| u.role == "admin" && usable(u)) {
                 Some(u) => u.username,
                 None => auth::generate_username(),
             },
         },
     };
     let admin_user = admin_user.as_str();
+    // An update runs this too: it does not undo what an administrator changed.
+    let untouched = named.is_none() && !reset && managers;
     anyhow::ensure!(auth::valid_username(admin_user), "invalid admin username");
     // Remember which account and password init generated (security check
     // "first admin password was changed").
@@ -848,10 +864,15 @@ async fn init(
         Ok(())
     };
     let password = match db.user_by_name(admin_user)? {
+        u if untouched && u.as_ref().is_none_or(|u| u.role != "admin" || u.disabled) => {
+            println!("this device has an administrator: no account was changed (use --reset-admin for a new password)");
+            None
+        }
         Some(u) if !reset => {
             println!("admin '{admin_user}' already exists (use --reset-admin to generate a new password)");
-            if u.role != "admin" {
+            if !untouched && u.role != "admin" {
                 db.set_role(u.id, "admin")?;
+                db.audit(&who, control::IP, "user.role", &format!("{admin_user} -> admin"), "ok")?;
             }
             None
         }
@@ -940,6 +961,27 @@ fn absorb(app: &App) {
     }
 }
 
+/// The hourly deletion of old logs, and its line in the job history.
+fn prune_logs(app: &App, trusted: bool, now: i64) {
+    let l = &app.cfg.logging;
+    let t = Instant::now();
+    let r = app.db.prune(l.retention_days, l.max_rows, l.audit_retention_days, trusted, now);
+    let ms = t.elapsed().as_millis() as u64;
+    match &r {
+        Ok(None) => jobs::record(app, "log_prune", true, "done", ms, "schedule"),
+        Ok(Some(p)) => {
+            let (from, to) = (events::fmt_ts(p.from), events::fmt_ts(p.to));
+            let what = format!(
+                "{} entries older than {} days (numbers {} to {}, {from} to {to})",
+                p.count, l.audit_retention_days, p.first, p.last
+            );
+            api::audit(app, "system", "-", "audit.pruned", &what, "ok");
+            jobs::record(app, "log_prune", true, &format!("done, {} old audit entries deleted", p.count), ms, "schedule");
+        }
+        Err(e) => jobs::record(app, "log_prune", false, &format!("{e:#}"), ms, "schedule"),
+    }
+}
+
 /// Verified flush to the SD card (D31); records the outcome for the dashboard.
 fn flush(app: &App, why: &str) {
     absorb(app);
@@ -965,6 +1007,30 @@ fn flush(app: &App, why: &str) {
     app.storage.lock().unwrap().record(r.as_ref().map_err(|e| format!("{e:#}")));
 }
 
+/// The plain-HTTP listener (redirect and setup page) on `addr`. When the port is not free,
+/// it tries again each `retry`: without this page nobody can set up Wi-Fi at the hotspot.
+async fn listen_http(app: Arc<App>, addr: SocketAddr, retry: Duration) {
+    let first = tokio::net::TcpListener::bind(addr).await;
+    if let Err(e) = &first {
+        warn!("cannot listen on {addr}: {e} (no setup page and no redirect). TapKVM tries again each {} s", retry.as_secs());
+    }
+    tokio::spawn(async move {
+        let mut bound = first;
+        let l = loop {
+            match bound {
+                Ok(l) => break l,
+                Err(_) => tokio::time::sleep(retry).await,
+            }
+            bound = tokio::net::TcpListener::bind(addr).await;
+        };
+        info!("HTTP (redirect + setup portal) on {addr}");
+        let r = portal::router(app);
+        if let Err(e) = axum::serve(l, r.into_make_service_with_connect_info::<SocketAddr>()).await {
+            error!("HTTP listener failed: {e}");
+        }
+    });
+}
+
 async fn serve(cfg: Config, sim: Simulation, uplink_kbps: Option<u32>, dev_http_port: Option<u16>) -> anyhow::Result<()> {
     let events = events::EventLog::new();
     let filter =
@@ -976,11 +1042,9 @@ async fn serve(cfg: Config, sim: Simulation, uplink_kbps: Option<u32>, dev_http_
 
     let _lock = db::DataLock::try_acquire(&cfg.server.data_dir)?
         .ok_or_else(|| anyhow::anyhow!("another tapkvm-server is already using {}", cfg.server.data_dir.display()))?;
+    #[cfg(unix)]
+    let _runtime = app::lock_runtime_dir()?;
     let db = Arc::new(db::Db::open(&cfg.db_path()).with_context(|| format!("opening {}", cfg.db_path().display()))?);
-    // A restore replaced the database with an older copy: put the audit
-    // entries made since back (db::Db::carry_over_audit).
-    let replaced = cfg.db_path().with_extension("db.before-restore");
-    let restored = replaced.exists();
     if let Some(v) = db.setting(restore_sync::KEY_VERSION)?
         && restore_sync::is_newer(&v)
     {
@@ -989,52 +1053,7 @@ async fn serve(cfg: Config, sim: Simulation, uplink_kbps: Option<u32>, dev_http_
             env!("CARGO_PKG_VERSION")
         );
     }
-    // First, before this start writes entries of its own.
-    let carried = restored.then(|| db.carry_over_audit(&replaced));
-    // D108: what the root helper's restore says happened (read once: LOG-1).
-    let outcome = restore_sync::take_outcome(&cfg.server.data_dir);
-    if let Some(o) = &outcome
-        && o.state == "rolled_back"
-    {
-        let why = o.error.clone().unwrap_or_default();
-        error!("the restore failed and everything was put back: {why}");
-        let _ = db.audit("system", "", "backup.restore_failed", &why, "rolled back");
-    }
-    if carried.is_none() && outcome.as_ref().is_some_and(|o| o.state == "applied") {
-        restore_sync::after_restore(&db, None);
-    }
-    if let Some(carried) = carried {
-        // D92: settings of features newer than the backup keep their values.
-        restore_sync::after_restore(&db, Some(&replaced));
-        // D108 (audit BKP-3): identity "keep" puts this device's accounts back.
-        // A restore without a result file came from an older helper: as before.
-        let identity = outcome.as_ref().map(|o| o.identity.clone()).unwrap_or_else(|| "backup".into());
-        if identity == "keep" {
-            match db.carry_over_accounts(&replaced) {
-                Ok(n) => tracing::warn!("restore: kept this device's {n} account(s)"),
-                Err(e) => error!("restore: could not keep this device's accounts: {e}"),
-            }
-        }
-        // Always: nothing signed in before the restore stays signed in.
-        match db.sign_everyone_out() {
-            Ok((s, d)) => tracing::warn!("restore: {s} session(s) ended and {d} paired app(s) revoked. They must sign in or pair again"),
-            Err(e) => error!("restore: could not end the old sessions: {e}"),
-        }
-        let _ = db.audit("system", "", "backup.restore_applied", &format!("identity: {identity}"), "ok");
-        match carried {
-            Ok(n) => {
-                tracing::warn!("database restored from an older copy, {n} later audit entries carried over");
-                let _ = db.flush();
-                let _ = std::fs::remove_file(&replaced);
-            }
-            Err(e) => {
-                // LOG-1: never repeat this at every start: set the file aside.
-                let aside = replaced.with_extension(format!("before-restore.failed-{}", db::unix_now()));
-                let _ = std::fs::rename(&replaced, &aside);
-                error!("could not carry audit entries over ({e}). The old database is kept as {}", aside.display());
-            }
-        }
-    }
+    let restored = restore_start::finish(&db, &cfg.server.data_dir, &cfg.db_path().with_extension("db.before-restore"));
     // D93: note a new board or more memory; automatic storage settings follow it.
     hwprofile::check_at_start(&db);
     // D106 (audit OS-1): a configured folder the sandbox doesn't allow.
@@ -1120,7 +1139,6 @@ async fn serve(cfg: Config, sim: Simulation, uplink_kbps: Option<u32>, dev_http_
                 tokio::time::sleep(Duration::from_secs(1)).await;
                 if last_prune.elapsed() >= Duration::from_secs(3600) {
                     last_prune = Instant::now();
-                    let l = &app.cfg.logging;
                     // Unknown sync state (not Linux) counts as trusted; see clock.rs.
                     let trusted = app.clock.trusted(crate::db::unix_now()) || app.clock.kernel_synced().is_none();
                     // Pruning clock (security review D1): advances no faster than real time.
@@ -1137,13 +1155,7 @@ async fn serve(cfg: Config, sim: Simulation, uplink_kbps: Option<u32>, dev_http_
                     }
                     prune_mono = Some(Instant::now());
                     let _ = app.db.set_setting_quiet("prune.basis", &now.to_string());
-                    let t = Instant::now();
-                    let r = app.db.prune(l.retention_days, l.max_rows, l.audit_retention_days, trusted, now);
-                    let ms = t.elapsed().as_millis() as u64;
-                    match &r {
-                        Ok(_) => jobs::record(&app, "log_prune", true, "done", ms, "schedule"),
-                        Err(e) => jobs::record(&app, "log_prune", false, &format!("{e:#}"), ms, "schedule"),
-                    }
+                    prune_logs(&app, trusted, now);
                 }
                 // Intervals from Settings → Storage (D52), within safe limits.
                 let st = crate::storage::StorageSettings::load(&app);
@@ -1273,18 +1285,7 @@ async fn serve(cfg: Config, sim: Simulation, uplink_kbps: Option<u32>, dev_http_
     // Plain HTTP (redirect + hotspot setup portal).
     if app.cfg.server.http_port != 0 {
         let addr: SocketAddr = format!("{}:{}", app.cfg.server.bind, app.cfg.server.http_port).parse()?;
-        match tokio::net::TcpListener::bind(addr).await {
-            Ok(l) => {
-                let r = portal::router(app.clone());
-                tokio::spawn(async move {
-                    if let Err(e) = axum::serve(l, r.into_make_service_with_connect_info::<SocketAddr>()).await {
-                        error!("HTTP listener failed: {e}");
-                    }
-                });
-                info!("HTTP (redirect + setup portal) on {addr}");
-            }
-            Err(e) => warn!("cannot listen on {addr}: {e} (setup portal unavailable)"),
-        }
+        listen_http(app.clone(), addr, Duration::from_secs(30)).await;
     }
     if let Some(p) = dev_http_port {
         let addr = SocketAddr::from(([127, 0, 0, 1], p));

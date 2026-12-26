@@ -83,31 +83,43 @@ impl Db {
         };
         {
             let c = self.c();
-            let prev: String = c
-                .query_row("SELECT hash FROM audit ORDER BY id DESC LIMIT 1", [], |r| r.get(0))
-                .optional()?
-                .or(c.query_row("SELECT value FROM settings WHERE key='audit.anchor'", [], |r| r.get(0)).optional()?)
-                .unwrap_or_else(|| GENESIS.into());
-            let ts = crate::events::now_ms();
-            let h = Self::audit_hash(&prev, ts, actor, ip, action, target, result);
-            c.execute(
-                "INSERT INTO audit(ts, actor, ip, action, target, result, prev_hash, hash) VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
-                params![ts, actor, ip, action, target, result, prev, h],
-            )?;
             // D114: a copy for off-box forwarding (never blocks; see audit_forward.rs).
-            crate::audit_forward::offer(crate::audit_forward::Record {
-                id: c.last_insert_rowid(),
-                ts,
-                actor: actor.into(),
-                ip: ip.into(),
-                action: action.into(),
-                target: target.into(),
-                result: result.into(),
-                hash: h,
-            });
+            crate::audit_forward::offer(Self::append(&c, actor, ip, action, target, result)?);
         }
         self.mark_critical();
         Ok(())
+    }
+
+    /// The next entry of the chain, written on `c`.
+    fn append(
+        c: &Connection,
+        actor: &str,
+        ip: &str,
+        action: &str,
+        target: &str,
+        result: &str,
+    ) -> rusqlite::Result<crate::audit_forward::Record> {
+        let prev: String = c
+            .query_row("SELECT hash FROM audit ORDER BY id DESC LIMIT 1", [], |r| r.get(0))
+            .optional()?
+            .or(c.query_row("SELECT value FROM settings WHERE key='audit.anchor'", [], |r| r.get(0)).optional()?)
+            .unwrap_or_else(|| GENESIS.into());
+        let ts = crate::events::now_ms();
+        let h = Self::audit_hash(&prev, ts, actor, ip, action, target, result);
+        c.execute(
+            "INSERT INTO audit(ts, actor, ip, action, target, result, prev_hash, hash) VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
+            params![ts, actor, ip, action, target, result, prev, h],
+        )?;
+        Ok(crate::audit_forward::Record {
+            id: c.last_insert_rowid(),
+            ts,
+            actor: actor.into(),
+            ip: ip.into(),
+            action: action.into(),
+            target: target.into(),
+            result: result.into(),
+            hash: h,
+        })
     }
 
     /// A restore (backup, or going back after an update) replaces the database
@@ -137,25 +149,31 @@ impl Db {
                 }
             }
         };
-        // None in common (the backup is from another device): by time.
-        let newest: i64 = self.c().query_row("SELECT COALESCE(MAX(ts), 0) FROM audit", [], |r| r.get(0))?;
-        let (which, from) = common.map_or(("ts", newest), |id| ("id", id));
         let rows: Vec<(i64, String, String, String, String, String)> = {
-            let mut st = old.prepare(&format!("SELECT ts, actor, ip, action, target, result FROM audit WHERE {which} > ?1 ORDER BY id"))?;
-            st.query_map([from], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))?
+            let mut st = old.prepare("SELECT ts, actor, ip, action, target, result FROM audit WHERE id > ?1 ORDER BY id")?;
+            // None in common (the backup is from another device): all of them. The times of
+            // two devices say nothing about which entries the backup lacks.
+            st.query_map([common.unwrap_or(i64::MIN)], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))?
                 .collect::<rusqlite::Result<_>>()?
         };
-        for (ts, actor, ip, action, target, result) in &rows {
-            let when = crate::events::fmt_ts(*ts);
-            self.audit(actor, ip, action, &format!("{target} [from before the restore, {when}]"), result)?;
+        {
+            // One step: a part of them would look like all of them. They do not go to the
+            // off-box collector again: it got them when they were made.
+            let c = self.c();
+            let tx = c.unchecked_transaction()?;
+            for (ts, actor, ip, action, target, result) in &rows {
+                let when = crate::events::fmt_ts(*ts);
+                Self::append(&tx, actor, ip, action, &format!("{target} [from before the restore, {when}]"), result)?;
+            }
+            tx.commit()?;
         }
-        self.audit(
-            "system",
-            "",
-            "db.restored",
-            &format!("the database was replaced by an older copy, {} later audit entries carried over", rows.len()),
-            "ok",
-        )?;
+        let what = match common {
+            Some(_) => format!("the database was replaced by an older copy, {} later audit entries carried over", rows.len()),
+            None => {
+                format!("the database was replaced by a copy with another history, all {} entries of this device carried over", rows.len())
+            }
+        };
+        self.audit("system", "", "db.restored", &what, "ok")?;
         Ok(rows.len())
     }
 
@@ -164,7 +182,9 @@ impl Db {
     /// their passwords and second factors, their groups and own permissions,
     /// recovery codes, paired devices and Home Assistant logins. The groups come
     /// too: the same number can be another group in the backup of another box (D188).
-    /// Returns how many accounts were carried.
+    /// The bell's marks go: they are those of the backup's users, with the same numbers (D161).
+    /// Returns how many accounts were carried. An error changes nothing: also when no account
+    /// that can manage users would be left, although this device had one.
     pub fn carry_over_accounts(&self, replaced: &Path) -> Result<usize> {
         const TABLES: &[&str] = &["perm_groups", "users", "user_groups", "user_perms", "recovery_codes", "devices", "ha_logins"];
         let old = rusqlite::Connection::open_with_flags(replaced, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
@@ -200,6 +220,11 @@ impl Db {
                     let _ = c.execute(&format!("INSERT OR IGNORE INTO {t} ({list}) VALUES ({marks})"), rusqlite::params_from_iter(row));
                 }
             }
+            c.execute("DELETE FROM notice_marks", [])?;
+            anyhow::ensure!(
+                super::users::managers_in(&c)? > 0 || super::users::managers_in(&old).is_ok_and(|n| n == 0),
+                "the accounts in the replaced database cannot be read"
+            );
             Ok(c.query_row("SELECT COUNT(*) FROM users", [], |r| r.get::<_, i64>(0))? as usize)
         })();
         match res {
@@ -222,6 +247,18 @@ impl Db {
         let s = c.execute("DELETE FROM sessions", [])?;
         let d = c.execute("UPDATE devices SET revoked = 1 WHERE revoked = 0", [])?;
         Ok((s, d))
+    }
+
+    /// Who could sign in with the database `replaced`.
+    pub fn access_in(replaced: &Path) -> Result<Access> {
+        let old = rusqlite::Connection::open_with_flags(replaced, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let list =
+            |sql: &str| -> Result<Vec<String>> { Ok(old.prepare(sql)?.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?) };
+        Ok(Access {
+            users: list("SELECT username FROM users ORDER BY username")?,
+            ha_logins: list("SELECT label FROM ha_logins ORDER BY label")?,
+            metrics_token: list("SELECT value FROM settings WHERE key = 'metrics.token_hash'")?.pop().unwrap_or_default(),
+        })
     }
 
     /// Newest-first audit rows. `limit` 0 = all.

@@ -91,7 +91,7 @@ pub async fn create_linux_user(name: &str, password: Option<&str>, sudo: bool) -
 }
 
 /// The account `name` in `accounts` (the system's: [`passwd`]).
-fn find(accounts: &[Passwd], name: &str) -> anyhow::Result<Passwd> {
+pub(super) fn find(accounts: &[Passwd], name: &str) -> anyhow::Result<Passwd> {
     accounts.iter().find(|p| p.name == name).cloned().ok_or_else(|| anyhow::anyhow!("no such user '{name}'"))
 }
 
@@ -124,6 +124,9 @@ pub(crate) async fn delete_linux_user_in(accounts: &[Passwd], name: &str, remove
     let u = find(accounts, name)?;
     anyhow::ensure!(u.uid >= 1000, "refusing to delete system account '{name}'");
     anyhow::ensure!(name != crate::config::SERVICE_USER && name != "tapkvm", "refusing to delete the service account");
+    if read_keys(&u).is_ok_and(|k| !k.is_empty()) {
+        keep_a_way_in(accounts, &u).await?;
+    }
     let mut args = vec![];
     if remove_home {
         args.push("-r");

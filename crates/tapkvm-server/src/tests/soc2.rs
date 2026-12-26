@@ -70,7 +70,7 @@ const CONTROLS: &[Control] = &[
             "every_command_that_changes_the_box_is_roots_and_audited",
             "group_changes_from_the_command_line_keep_a_user_manager",
         ],
-        events: &["user", "group", "access", "ssh", "terminal", "init", "cli"],
+        events: &["user", "group", "access", "ssh", "sshd", "linux", "terminal", "init", "cli"],
     },
     Control {
         id: "CC6.6",
@@ -83,7 +83,7 @@ const CONTROLS: &[Control] = &[
             "the_admin_page_is_closed_through_the_tunnel_until_it_is_turned_on",
             "the_lock_on_the_box_beats_every_administrator",
         ],
-        events: &["firewall", "tls", "stream", "ha", "metrics", "share", "usb", "wifi", "tunnel"],
+        events: &["firewall", "tls", "stream", "ha", "metrics", "share", "usb", "wifi", "hotspot", "tunnel", "fail2ban"],
     },
     Control {
         id: "CC6.7",
@@ -114,7 +114,21 @@ const CONTROLS: &[Control] = &[
             "acknowledgements_are_kept_only_for_saved_codes_and_their_target",
             "a_new_hostname_is_used_without_a_restart",
         ],
-        events: &["compliance", "settings", "automation", "schedule", "job", "storage", "db", "clock", "system", "risk", "hardening"],
+        events: &[
+            "compliance",
+            "settings",
+            "automation",
+            "schedule",
+            "job",
+            "storage",
+            "db",
+            "clock",
+            "system",
+            "risk",
+            "hardening",
+            "needrestart",
+            "listbugs",
+        ],
     },
     Control {
         id: "CC7.2",
@@ -232,7 +246,7 @@ fn call_args(s: &str) -> Option<Vec<&str>> {
 /// first of the admin CLI's two. Every
 /// literal in it counts (`if … { "a" } else { "b" }`); an action built with
 /// `format!` or passed in a variable is written by a caller that is scanned.
-fn audit_events() -> (BTreeSet<String>, Vec<String>) {
+pub(super) fn audit_events() -> (BTreeSet<String>, Vec<String>) {
     let mut files = vec![];
     rs_files(&src_dir(), &mut files);
     let action = |l: &str| {
@@ -359,7 +373,10 @@ const NOT_EVENTS: &[&str] = &[
 /// The rest of the audit actions: those that go through a helper. The second list has
 /// names with an audit prefix that nothing here can place.
 fn carried_events(direct: &BTreeSet<String>) -> (BTreeSet<String>, BTreeSet<String>) {
-    let owned: BTreeSet<&str> = CONTROLS.iter().flat_map(|c| c.events.iter().copied()).collect();
+    carried_in(direct, &CONTROLS.iter().flat_map(|c| c.events.iter().copied()).collect())
+}
+
+fn carried_in(direct: &BTreeSet<String>, owned: &BTreeSet<&str>) -> (BTreeSet<String>, BTreeSet<String>) {
     let mut known: BTreeSet<String> = NOT_EVENTS.iter().map(|s| s.to_string()).collect();
     known.extend(crate::perm::Perm::ALL.iter().map(|p| p.key().to_string()));
     known.extend(crate::config_schema::SCHEMA.iter().map(|k| k.key.to_string()));
@@ -373,9 +390,10 @@ fn carried_events(direct: &BTreeSet<String>) -> (BTreeSet<String>, BTreeSet<Stri
         for (i, _) in s.match_indices('"') {
             let Some(l) = s[i + 1..].split('"').next() else { continue };
             let word = |x: &str| !x.is_empty() && x.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
-            if !l.contains('.') || !l.split('.').all(word) || !owned.contains(l.split('.').next().unwrap()) {
+            if !l.contains('.') || !l.split('.').all(word) {
                 continue;
             }
+            let owned = owned.contains(l.split('.').next().unwrap());
             if direct.contains(l) || known.contains(l) || consts.contains(l) {
                 continue;
             }
@@ -386,8 +404,9 @@ fn carried_events(direct: &BTreeSet<String>) -> (BTreeSet<String>, BTreeSet<Stri
             }
             let before = s[from..i].rsplit(';').next().unwrap();
             if HELD.contains(&l) || CARRIERS.iter().any(|c| before.contains(c)) {
+                // Also with a prefix that no criterion owns: the orphan check names it.
                 out.insert(l.to_string());
-            } else {
+            } else if owned {
                 lost.insert(format!("{l} ({})", f.file_name().unwrap().to_string_lossy()));
             }
         }
@@ -404,7 +423,7 @@ fn carried_events(direct: &BTreeSet<String>) -> (BTreeSet<String>, BTreeSet<Stri
 
 /// Each command of the command line that changes something: how it is called, and what it
 /// leaves in the audit trail. A command that is not here must be in `CLI_READS`.
-const CLI_CHANGES: &[(&str, &[&str])] = &[
+pub(super) const CLI_CHANGES: &[(&str, &[&str])] = &[
     ("init", &["init.create_admin", "init.reset_admin"]),
     ("system-updates-run", &["system.updates_run"]),
     ("factory-reset --yes", &["system.factory_reset"]),
@@ -500,7 +519,7 @@ const CLI_READS: &[&str] = &[
 ];
 
 /// Every command without subcommands, as it is typed.
-fn cli_commands() -> BTreeSet<String> {
+pub(super) fn cli_commands() -> BTreeSet<String> {
     fn walk(c: &clap::Command, at: &str, out: &mut BTreeSet<String>) {
         let mut any = false;
         for s in c.get_subcommands().filter(|s| s.get_name() != "help") {
@@ -578,7 +597,7 @@ fn checks() -> Vec<(String, String, String)> {
     out.into_iter().map(|(id, (t, c))| (id, t, c)).collect()
 }
 
-fn test_names() -> BTreeSet<String> {
+pub(super) fn test_names() -> BTreeSet<String> {
     let mut files = vec![];
     rs_files(&src_dir(), &mut files);
     let mut out = BTreeSet::new();
@@ -686,4 +705,15 @@ fn soc2_evidence() {
         return;
     }
     assert!(SOC2_MD == text, "docs/SOC2-EVIDENCE.md is out of date: run TAPKVM_REGEN_SOC2=1 cargo test -p tapkvm-server soc2_evidence");
+}
+
+/// An action that goes through a helper counts like a direct one, also when
+/// no criterion owns its prefix: then the orphan check must fail for it.
+#[test]
+fn actions_through_a_helper_need_a_criterion_too() {
+    let (direct, _) = audit_events();
+    let (carried, _) = carried_in(&direct, &BTreeSet::new());
+    for a in ["linux.user.delete", "sshd.settings", "hotspot.stop", "fail2ban.unban"] {
+        assert!(carried.contains(a) || direct.contains(a), "{a} is not seen");
+    }
 }

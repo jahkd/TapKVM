@@ -474,6 +474,19 @@ pub async fn run(cfg: Config) -> anyhow::Result<()> {
     if let Some(dir) = std::path::Path::new(&path).parent() {
         std::fs::create_dir_all(dir)?;
     }
+    // Before the socket and the clean-up below: a second helper, started by hand, would take
+    // the socket and leave the service without one when it ends.
+    // Only root can open the lock file, so the service account cannot hold the lock.
+    let lock = std::path::PathBuf::from(format!("{path}.lock"));
+    let lock = {
+        use std::os::unix::fs::OpenOptionsExt;
+        let open = std::fs::OpenOptions::new().create(true).truncate(false).write(true).mode(0o600).open(&lock);
+        open.map_err(|e| anyhow::anyhow!("cannot open {}: {e}", lock.display()))?
+    };
+    anyhow::ensure!(
+        crate::db::lock_within_a_second(&lock).unwrap_or(true),
+        "another tapkvm-server netd already runs (tapkvm-netd.service)"
+    );
     let _ = std::fs::remove_file(&path);
     let listener = tokio::net::UnixListener::bind(&path)?;
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o660))?;
@@ -719,10 +732,10 @@ mod profile_tests {
     #[test]
     fn only_wifi_profiles_are_matched_by_name() {
         let listing = "1111:Wired connection 1:802-3-ethernet\n2222:Home:802-11-wireless\n3333:tapkvm-hotspot:802-11-wireless\n4444:Café\\: 5G:802-11-wireless\n";
-        assert_eq!(wifi_profile_uuid(listing, "Home").as_deref(), Some("2222"));
-        assert_eq!(wifi_profile_uuid(listing, "Wired connection 1"), None, "wired profile is never deleted");
-        assert_eq!(wifi_profile_uuid(listing, "tapkvm-hotspot"), None, "the setup hotspot is never deleted");
-        assert_eq!(wifi_profile_uuid(listing, "Café: 5G").as_deref(), Some("4444"), "escaped ':' in names");
+        assert_eq!(wifi_profile_uuids(listing, "Home"), ["2222"]);
+        assert!(wifi_profile_uuids(listing, "Wired connection 1").is_empty(), "wired profile is never deleted");
+        assert!(wifi_profile_uuids(listing, "tapkvm-hotspot").is_empty(), "the setup hotspot is never deleted");
+        assert_eq!(wifi_profile_uuids(listing, "Café: 5G"), ["4444"], "escaped ':' in names");
     }
 }
 
@@ -814,6 +827,32 @@ mod refusal_tests {
         let fake = Arc::new(FakeRunner { replies: vec![("nmcli -t", Ok(""))], ..Default::default() });
         let e = nm::with_runner(fake, async { nm::delete_wifi_profile("Gone").await.unwrap_err().to_string() }).await;
         assert!(e.contains("no saved Wi-Fi network called 'Gone'"), "{e}");
+    }
+
+    /// Two profiles can have one name: all go. One that stays is an error,
+    /// and the others are still deleted.
+    #[tokio::test]
+    async fn forgetting_a_network_deletes_every_profile_of_that_name() {
+        let listing = "u-1:Home:802-11-wireless\nu-wired:Home:802-3-ethernet\nu-2:Home:802-11-wireless\nu-3:Other:802-11-wireless\n";
+        let run = |first: Result<&'static str, &'static str>| async move {
+            let fake = Arc::new(FakeRunner {
+                replies: vec![
+                    ("nmcli -t -f UUID,NAME,TYPE connection show", Ok(listing)),
+                    ("nmcli connection delete uuid u-1", first),
+                    ("nmcli connection delete uuid u-2", Ok("")),
+                ],
+                ..Default::default()
+            });
+            let f = fake.clone();
+            let r = nm::with_runner(fake, nm::delete_wifi_profile("Home")).await;
+            let deleted: Vec<String> = f.calls.lock().unwrap().iter().filter(|c| c.contains("delete")).cloned().collect();
+            (r.map_err(|e| e.to_string()), deleted)
+        };
+        let both = ["nmcli connection delete uuid u-1", "nmcli connection delete uuid u-2"];
+        assert_eq!(run(Ok("")).await, (Ok(()), both.map(String::from).to_vec()));
+        let (r, deleted) = run(Err("Error: not authorized")).await;
+        assert!(r.unwrap_err().contains("not authorized"));
+        assert_eq!(deleted, both);
     }
 
     #[tokio::test]

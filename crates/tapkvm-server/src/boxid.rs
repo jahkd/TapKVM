@@ -4,6 +4,8 @@
 //! * **Another board** ([`check_board`]): an audit entry, an event and an alert in the bell
 //!   that says what to check. The power pins stay off until an administrator confirms them:
 //!   `power.rs` compares [`this_board`] with the board that they were set for.
+//!   The same model with another serial number is a copied card ([`serial`]): a warning, and
+//!   everything continues to work.
 //! * **Another hostname** ([`Names`]): the new name goes into the links, mDNS and Home
 //!   Assistant without a restart. The certificate stays, because the apps know this device
 //!   by it.
@@ -15,7 +17,9 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use tracing::{info, warn};
 
-const KEY_BOARD: &str = "hw.last_board";
+pub const KEY_BOARD: &str = "hw.last_board";
+/// A digest of the serial number of the last device: the number itself is nobody's business.
+const KEY_DEVICE: &str = "hw.last_device";
 const KEY_NAME: &str = "network.last_hostname";
 /// The board that the power pins were set for.
 pub const KEY_PINS_BOARD: &str = "power.pins_board";
@@ -36,21 +40,47 @@ pub fn this_board() -> &'static str {
     NOW.get_or_init(|| label(&Facts::read()))
 }
 
+/// The serial number of this device below `root` (`/`): the device tree of a board, or the
+/// firmware of a PC. `None` when there is none, when only root can read it, or when the maker
+/// left the same filler in every device: then two devices cannot be told apart.
+pub fn serial(root: &std::path::Path) -> Option<String> {
+    let real = |s: String| {
+        let s = s.trim_matches(|c: char| c == '\0' || c.is_whitespace()).to_lowercase();
+        let id: String = s.chars().filter(char::is_ascii_alphanumeric).collect();
+        let filler = ["default", "filled", "none", "unknown", "serial", "123456789", "0123456", "03000200040005000006000700080009"];
+        let same = id.chars().all(|c| id.starts_with(c));
+        (id.len() >= 6 && !same && !filler.iter().any(|f| id.contains(f))).then_some(s)
+    };
+    ["proc/device-tree/serial-number", "sys/class/dmi/id/product_uuid", "sys/class/dmi/id/product_serial"]
+        .iter()
+        .find_map(|p| std::fs::read_to_string(root.join(p)).ok().and_then(real))
+}
+
 /// The name of the board that config.toml fixes, when this device is a different known one.
 pub fn wrong_fixed(fixed: &'static crate::board::Board, by: crate::board::Chosen, f: &Facts) -> Option<&'static str> {
     let real = crate::board::detect(f);
     (by == crate::board::Chosen::Config && real.id != crate::board::GENERIC && real.id != fixed.id).then_some(fixed.name.as_str())
 }
 
-/// At start: compare the board with the one of the last run.
-pub fn check_board(app: &App, now: &str, wrong_fixed: Option<&str>) {
+/// At start: compare the board with the one of the last run. `serial`: [`serial`] of this device.
+pub fn check_board(app: &App, now: &str, serial: Option<&str>, wrong_fixed: Option<&str>) {
     let saved = |k: &str| app.db.setting(k).ok().flatten().filter(|v| !v.is_empty());
     // Pins without a board come from a version before D193: they were set on this one.
     if saved(KEY_PINS_BOARD).is_none() || !crate::power::has_pins(app) {
         let _ = app.db.set_setting_quiet(KEY_PINS_BOARD, now);
     }
     let before = saved(KEY_BOARD);
+    // A copied card: the same model, another device. Without a number to compare nothing is said.
+    let digest = serial.map(|s| crate::auth::token_hash(&format!("tapkvm device {s}"))[..16].to_string());
+    let other = digest.as_deref().is_some_and(|d| saved(KEY_DEVICE).is_some_and(|b| b != d));
+    if let Some(d) = digest.filter(|d| saved(KEY_DEVICE).as_ref() != Some(d)) {
+        let _ = app.db.set_setting_quiet(KEY_DEVICE, &d);
+    }
     if before.as_deref() == Some(now) {
+        if other {
+            crate::api::audit(app, "system", "-", "hardware.board_changed", &format!("{now} -> another {now}"), "ok");
+            warn_of_a_copy(app, now);
+        }
         return;
     }
     let _ = app.db.set_setting_quiet(KEY_BOARD, now);
@@ -64,6 +94,17 @@ pub fn check_board(app: &App, now: &str, wrong_fixed: Option<&str>) {
     );
     warn!("{text}");
     let _ = app.db.notice_alert(Perm::SystemManage.key(), "warn", &text, "board changed");
+    warn_of_a_copy(app, now);
+}
+
+/// Two devices with the same data have the same certificate, sign-ins and tunnel.
+/// Only a warning: after a moved card or a restore on a new device everything is right.
+fn warn_of_a_copy(app: &App, now: &str) {
+    let text = format!(
+        "The data of this device was in another device before. Never run the old device or a copy of this card at the same time: the apps cannot tell them apart. For a second device, run setup-pi.sh --reset on one of them. This device: {now}"
+    );
+    warn!("{text}");
+    let _ = app.db.notice_alert(Perm::SystemManage.key(), "warn", &text, "device copy");
 }
 
 /// A name that can go into links and mDNS.
@@ -122,7 +163,7 @@ pub async fn run(app: Arc<App>, host: String) {
     // After the first pause, so that the alerts task already listens.
     tokio::time::sleep(POLL).await;
     let (board, by) = crate::board::current_with_source();
-    check_board(&app, this_board(), wrong_fixed(board, by, &Facts::read()));
+    check_board(&app, this_board(), serial(std::path::Path::new("/")).as_deref(), wrong_fixed(board, by, &Facts::read()));
     let mut names = Names::new(&app, &host);
     loop {
         let now = crate::config::hostname();
@@ -163,26 +204,79 @@ mod tests {
     fn a_new_board_is_noticed_once_and_says_what_to_check() {
         let (app, _rx) = test_app();
         let set = |k: &str| app.db.setting(k).unwrap();
-        check_board(&app, "Board A", None);
-        check_board(&app, "Board A", None);
+        let about = |app: &App| alerts(app).into_iter().filter(|(_, t)| t.starts_with("This card now runs in")).collect::<Vec<_>>();
+        check_board(&app, "Board A", None, None);
+        check_board(&app, "Board A", None, None);
         assert!(audited(&app, "hardware.board_changed").is_empty() && alerts(&app).is_empty(), "the first board is no change");
         // Without pins there is nothing to confirm on the next board.
-        check_board(&app, "Board B", None);
+        check_board(&app, "Board B", None, None);
         assert_eq!(set(KEY_PINS_BOARD).as_deref(), Some("Board B"));
-        assert!(!alerts(&app)[0].1.contains("pins"));
+        assert!(!about(&app)[0].1.contains("pins"));
         app.db.set_setting("power.button_line", "17").unwrap();
-        check_board(&app, "Board C", Some("Board A"));
-        check_board(&app, "Board C", Some("Board A"));
+        check_board(&app, "Board C", None, Some("Board A"));
+        check_board(&app, "Board C", None, Some("Board A"));
         assert_eq!(set(KEY_PINS_BOARD).as_deref(), Some("Board B"), "the pins are still those of B");
         assert_eq!(
             audited(&app, "hardware.board_changed"),
             [("system".into(), "Board B -> Board C".into()), ("system".to_string(), "Board A -> Board B".to_string())]
         );
-        let a = alerts(&app);
+        let a = about(&app);
         assert_eq!((a.len(), a[0].0.as_str()), (1, Perm::SystemManage.key()));
         for word in ["Board B", "Board C", "video input", "USB keyboard", "confirm their pins", "config.toml still says Board A"] {
             assert!(a[0].1.contains(word), "{word}: {}", a[0].1);
         }
+    }
+
+    /// A copied card in a second device of the same model (D193 covers another model).
+    #[test]
+    fn a_copied_card_is_noticed_once_and_locks_nothing() {
+        let (app, _rx) = test_app();
+        let copies = |app: &App| alerts(app).into_iter().filter(|(_, t)| t.contains("copy of this card")).count();
+        check_board(&app, "Board A", Some("1000aaaa"), None);
+        check_board(&app, "Board A", Some("1000aaaa"), None);
+        // A start that cannot read the number is no other device.
+        check_board(&app, "Board A", None, None);
+        assert_eq!((copies(&app), audited(&app, "hardware.board_changed").len()), (0, 0));
+        app.db.set_setting(crate::tunnel::KEY_ENABLED, "1").unwrap();
+        check_board(&app, "Board A", Some("1000bbbb"), None);
+        check_board(&app, "Board A", Some("1000bbbb"), None);
+        assert_eq!(audited(&app, "hardware.board_changed"), [("system".to_string(), "Board A -> another Board A".to_string())]);
+        assert_eq!(copies(&app), 1);
+        let (perm, text) = alerts(&app).remove(0);
+        assert_eq!(perm, Perm::SystemManage.key());
+        assert!(text.contains("--reset") && text.chars().count() <= 300, "the bell cuts the text: {text}");
+        assert!(crate::tunnel::enabled(&app), "remote access stays on");
+        let kept: String = app.db.all_settings().unwrap().into_iter().map(|(_, v)| v).collect();
+        assert!(!kept.contains("1000bbbb"), "the serial number itself is not stored");
+        // Another model says it too, also when no number can be read.
+        let (app, _rx) = test_app();
+        check_board(&app, "Board A", None, None);
+        check_board(&app, "Board B", None, None);
+        assert_eq!(copies(&app), 1);
+        assert_eq!(audited(&app, "hardware.board_changed").len(), 1, "one entry for one change");
+    }
+
+    #[test]
+    fn the_serial_number_comes_from_the_board_or_the_firmware() {
+        let root = crate::testtmp::dir("boxid-serial");
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(serial(&root), None, "a system that has none");
+        let put = |p: &str, t: &str| {
+            let p = root.join(p);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, t).unwrap();
+        };
+        for filler in ["", "To Be Filled By O.E.M.", "Default string", "0000000000000000", "FFFFFFFF", "System Serial Number"] {
+            put("sys/class/dmi/id/product_serial", filler);
+            assert_eq!(serial(&root), None, "{filler:?}");
+        }
+        put("sys/class/dmi/id/product_uuid", "03000200-0400-0500-0006-000700080009\n");
+        assert_eq!(serial(&root), None, "the same in many PCs");
+        put("sys/class/dmi/id/product_serial", "PF2ABCDE\n");
+        assert_eq!(serial(&root).as_deref(), Some("pf2abcde"));
+        put("proc/device-tree/serial-number", "10000000a1b2c3d4\0");
+        assert_eq!(serial(&root).as_deref(), Some("10000000a1b2c3d4"));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// The board that someone fixed in config.toml is only wrong when the device is another known one.

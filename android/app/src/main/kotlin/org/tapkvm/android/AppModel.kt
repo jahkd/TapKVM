@@ -102,9 +102,6 @@ const val RETRY_MS = 60L * 60 * 1000
 fun recentsPictureAllowed(screen: Screen, sheet: Sheet?): Boolean = 
     screen !is Screen.Viewer && screen !is Screen.AdminPage && sheet !is Sheet.SignIn && sheet !is Sheet.PageConfirm
 
-/** The name the box lists this phone under when it pairs. */
-const val DEVICE_NAME = "Android (TapKVM)"
-
 /**
  * The app's state and what each tap does. No Android views here: the screens
  * (Screens.kt) draw this, and the JVM tests drive it with a fake engine.
@@ -412,11 +409,14 @@ class AppModel(
         )
     }
 
+    /** The name the box lists this phone under. */
+    val deviceName: String by lazy { engine.deviceName() }
+
     fun pair() {
         val p = sheet as? Sheet.Pair ?: return
         if (p.busy) return
         sheet = p.copy(busy = true, error = null)
-        runner.run({ Json.paired(engine.pair(p.text, DEVICE_NAME)) }) { r ->
+        runner.run({ Json.paired(engine.pair(p.text, deviceName)) }) { r ->
             if ((sheet as? Sheet.Pair)?.text != p.text) return@run
             r.fold(
                 onSuccess = {

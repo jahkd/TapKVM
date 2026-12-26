@@ -360,11 +360,12 @@ impl Db {
     /// Delete old rows relative to `now`: pass [`prune_clock`], not the wall
     /// clock, so a clock moved far ahead can't delete a year of audit trail at
     /// once (security review D1).
-    pub fn prune(&self, retention_days: u32, max_rows: u32, audit_days: u32, clock_trusted: bool, now: i64) -> Result<()> {
+    /// Returns the audit entries that went, for the entry that [`crate::prune_logs`] writes.
+    pub fn prune(&self, retention_days: u32, max_rows: u32, audit_days: u32, clock_trusted: bool, now: i64) -> Result<Option<AuditPruned>> {
         let c = self.c();
         if !clock_trusted {
             c.execute("DELETE FROM events WHERE id <= (SELECT id FROM events ORDER BY id DESC LIMIT 1 OFFSET ?1)", [max_rows as i64])?;
-            return Ok(());
+            return Ok(None);
         }
         c.execute("DELETE FROM sessions WHERE expires <= ?1", [now])?;
         let cutoff_ms = (now - retention_days as i64 * 86_400) * 1000;
@@ -391,6 +392,10 @@ impl Db {
             .optional()?
             .and_then(|v| v.parse().ok())
             .unwrap_or(i64::MIN);
+        // At most once a day: each deletion leaves an entry of its own.
+        if newest > audit_cut - 86_400_000 {
+            return Ok(None);
+        }
         let mut last_old: Option<(i64, String)> = None;
         {
             let mut st = c.prepare("SELECT id, ts, hash FROM audit WHERE id < ?1 AND ts < ?2 ORDER BY id")?;
@@ -403,19 +408,21 @@ impl Db {
                 }
             }
         }
-        if let Some((last, anchor)) = last_old {
-            // One step: an anchor without its deletion would look like tampering.
-            let tx = c.unchecked_transaction()?;
-            for (key, value) in [("audit.anchor", anchor), ("audit.anchor_ts", newest.to_string())] {
-                tx.execute(
-                    "INSERT INTO settings(key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-                    [key, &value],
-                )?;
-            }
-            tx.execute("DELETE FROM audit WHERE id <= ?1", [last])?;
-            tx.commit()?;
+        let Some((last, anchor)) = last_old else { return Ok(None) };
+        let gone = c.query_row("SELECT COUNT(*), MIN(id), MIN(ts), MAX(ts) FROM audit WHERE id <= ?1", [last], |r| {
+            Ok(AuditPruned { count: r.get(0)?, first: r.get(1)?, last, from: r.get(2)?, to: r.get(3)? })
+        })?;
+        // One step: an anchor without its deletion would look like tampering.
+        let tx = c.unchecked_transaction()?;
+        for (key, value) in [("audit.anchor", anchor), ("audit.anchor_ts", newest.to_string())] {
+            tx.execute(
+                "INSERT INTO settings(key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                [key, &value],
+            )?;
         }
-        Ok(())
+        tx.execute("DELETE FROM audit WHERE id <= ?1", [last])?;
+        tx.commit()?;
+        Ok(Some(gone))
     }
 
     /// Audit entries at the times `ts` (ms), chained as [`Db::audit`] does (tests:

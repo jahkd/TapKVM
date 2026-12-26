@@ -508,10 +508,13 @@ async fn sessions_view_lists_and_signs_out() {
     assert_eq!(a.post("/api/sessions/revoke", json!({ "id": boss_id })).await.json["code"], "elevation_required");
     elevate_pw(&a).await;
     assert_eq!(a.post("/api/sessions/revoke", json!({ "id": boss_id })).await.status, S::OK);
+    let trail = || app.db.audit_list(0, None, "session.revoke").unwrap()[0].target.clone();
+    assert_eq!(trail(), format!("admin page of boss from 10.8.8.8 #{boss_id}"));
     assert_eq!(boss.get("/api/session").await.status, S::UNAUTHORIZED);
     // App token: sign the TV out (device itself is not revoked).
     let app_id = apps[0]["id"].as_str().unwrap().to_string();
     assert_eq!(a.post("/api/sessions/revoke", json!({ "id": app_id })).await.status, S::OK);
+    assert_eq!(trail(), format!("app tv (linux) of viewer #{app_id}"));
     assert_eq!(v.get("/api/session").await.status, S::UNAUTHORIZED);
     assert_eq!(a.post("/api/sessions/revoke", json!({ "id": "0000000000000000" })).await.status, S::NOT_FOUND);
 

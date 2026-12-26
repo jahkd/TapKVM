@@ -21,7 +21,8 @@
 #     functions called indirectly as unreachable (144 findings on GitHub)
 #  i) every job that runs scripts/check.sh fetches the whole history: its
 #     attribution and gitleaks checks read every commit, and f) looks up the
-#     commits .gitleaksignore names (a --depth=1 fetch failed f) on GitHub)
+#     commits .gitleaksignore names (a --depth=1 fetch failed f) on GitHub).
+#     With the tags: scripts/lib/check-tests.sh compares the tests with the last release
 #  j) the release waits for macOS through the job 'macos', whose script
 #     passes only when the macOS build succeeded, or when the repository
 #     variable MACOS_BUILT_LOCALLY is 1 (1.0.15: GitHub had no macOS runner,
@@ -191,6 +192,9 @@ for name, j in jobs.items():
         bad.append(f"h) job '{name}' does not install a pinned shellcheck checked by sha256")
     if "--depth" in str(j.get("steps", [{}])[0].get("run", "")):
         bad.append(f"i) job '{name}' runs scripts/check.sh on a shallow checkout (--depth)")
+    fetches = re.findall(r"git fetch [^|\n]*", str(j.get("steps", [{}])[0].get("run", "")))
+    if not fetches or not all(" --tags " in x for x in fetches):
+        bad.append(f"i) job '{name}' runs scripts/check.sh without the release tags (git fetch --tags)")
 gate = jobs.get("macos", {})
 if "macos" not in set(needs_of("release-client")):
     bad.append("j) the release does not wait for the job 'macos'")

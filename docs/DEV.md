@@ -92,6 +92,7 @@ You can always remove it safely. Older versions kept some folders in the project
   ```bash
   TAPKVM_DATA_DIR=$TAPKVM_DEV/data TAPKVM_RUNTIME_DIR=/tmp/tapkvm-dev-$USER $CARGO_TARGET_DIR/debug/tapkvm-server admin status   # after source scripts/rust-env.sh
   ```
+- **A second server on one computer:** each server needs its own data folder, its own `TAPKVM_RUNTIME_DIR` and other ports. Use `--no-netd` for the second one. With the same runtime folder it does not start. It would take the sockets of the first one and change the settings of its root helper.
 - **Fresh dev database:** `TAPKVM_DEV_RESET=1 scripts/dev-server.sh`.
 - **Verbose logs:** `RUST_LOG=tapkvm_server=debug scripts/dev-server.sh`.
 - **GUI styles:** edit classes in `crates/tapkvm-server/web/*.html|*.js`, run `scripts/build-css.sh` (or `--watch`), restart the server (assets are embedded), and commit `web/app.css`.

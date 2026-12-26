@@ -67,24 +67,23 @@ pub(super) async fn nmcli(args: &[&str], timeout_s: u64) -> anyhow::Result<Strin
     cmd("nmcli", args, timeout_s).await
 }
 
-/// UUID of the saved **Wi-Fi** profile called `name` (never the setup hotspot,
-/// never a wired or VPN profile that happens to share the name).
-pub fn wifi_profile_uuid(listing: &str, name: &str) -> Option<String> {
-    listing
-        .lines()
-        .map(split_terse)
-        .find_map(|f| (f.len() >= 3 && f[2] == "802-11-wireless" && f[1] == name && name != HOTSPOT_CON).then(|| f[0].clone()))
-}
-
-/// Delete a saved Wi-Fi profile by UUID (security review N1: deleting by name
-/// could remove another kind of connection with the same name).
+/// Delete every saved Wi-Fi profile called `name`, by UUID (security review
+/// N1: deleting by name could remove another kind of connection with the same
+/// name). A profile that stays would join the network again.
 pub(super) async fn delete_wifi_profile(name: &str) -> anyhow::Result<()> {
     let listing = nmcli(&["-t", "-f", "UUID,NAME,TYPE", "connection", "show"], 10).await?;
-    let uuid = wifi_profile_uuid(&listing, name).ok_or_else(|| anyhow::anyhow!("no saved Wi-Fi network called '{name}'"))?;
-    nmcli(&["connection", "delete", "uuid", &uuid], 15).await.map(|_| ())
+    let uuids = wifi_profile_uuids(&listing, name);
+    anyhow::ensure!(!uuids.is_empty(), "no saved Wi-Fi network called '{name}'");
+    let mut result = Ok(());
+    for uuid in &uuids {
+        let r = nmcli(&["connection", "delete", "uuid", uuid], 15).await;
+        result = result.and(r.map(|_| ()));
+    }
+    result
 }
 
-/// UUIDs of every saved Wi-Fi profile called `name` (the setup hotspot excluded).
+/// UUIDs of every saved **Wi-Fi** profile called `name` (never the setup hotspot,
+/// never a wired or VPN profile that happens to share the name).
 pub fn wifi_profile_uuids(listing: &str, name: &str) -> Vec<String> {
     listing
         .lines()

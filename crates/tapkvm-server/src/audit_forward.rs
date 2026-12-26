@@ -114,7 +114,7 @@ pub fn parse_target(t: &str) -> Result<Option<Target>, String> {
     let (host, port) = rest.rsplit_once(':').ok_or("audit forwarding: give host:port")?;
     let port: u16 = port.parse().map_err(|_| "audit forwarding: bad port")?;
     let host = host.trim_start_matches('[').trim_end_matches(']');
-    if host.is_empty() || host.contains('/') || port == 0 {
+    if host.is_empty() || host.contains(['/', '@', '?', '#']) || port == 0 {
         return Err("audit forwarding: give host:port".into());
     }
     let addr = if host.contains(':') { format!("[{host}]:{port}") } else { format!("{host}:{port}") };
@@ -432,7 +432,9 @@ pub async fn send_now(db: &crate::db::Db, r: &Record, limit: Duration) -> Result
         }
         Ok::<_, String>(())
     };
-    tokio::time::timeout(limit, job).await.map_err(|_| format!("{raw}: no answer within {} s", limit.as_secs()))??;
+    tokio::time::timeout(limit, job)
+        .await
+        .map_err(|_| format!("{}: no answer within {} s", crate::lists::shown_address(&raw), limit.as_secs()))??;
     Ok(true)
 }
 

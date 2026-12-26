@@ -1,11 +1,14 @@
 //! Root helper: cloudflared for remote access (D159).
 //!
 //! Turning remote access on writes, in this order: the service user
-//! `tapkvm-tunnel`, `/etc/tapkvm-tunnel/` (root:tapkvm-tunnel 0750) with the
-//! token (0640) and resolv.conf (Cloudflare's public resolvers), cloudflared in
-//! `/usr/lib/tapkvm/cloudflared` if it is not there, and the unit
+//! `tapkvm-tunnel`, cloudflared in `/usr/lib/tapkvm/cloudflared` if it is not
+//! there, `/etc/tapkvm-tunnel/` (root:tapkvm-tunnel 0750) with the token (0640)
+//! and resolv.conf (Cloudflare's public resolvers), and the unit
 //! (`deploy/tapkvm-tunnel.service`, embedded here); then it starts the unit.
-//! Turning it off stops the unit and removes the token, resolv.conf and the unit;
+//! A token on the disk thus means that remote access is on: the installer and the
+//! packages turn it on again from that (`tunnel_setup` in scripts/install/lib.sh).
+//! Turning it off stops the unit and removes the token, resolv.conf and the unit
+//! ([`remove`] does the same for a factory reset);
 //! cloudflared itself stays for the next time, and is no longer updated.
 //!
 //! cloudflared comes from Cloudflare's GitHub releases, the file built for this
@@ -133,9 +136,30 @@ pub fn version_of(out: &str) -> Option<String> {
     (!v.is_empty() && v.bytes().all(|b| b.is_ascii_digit() || b == b'.')).then(|| v.to_string())
 }
 
-/// Whether cloudflared's log shows a connection to Cloudflare's edge.
-pub fn connected(log: &str) -> bool {
-    log.lines().any(|l| l.contains("Registered tunnel connection"))
+/// What cloudflared logs when one of its connections to Cloudflare ends or cannot be made.
+const LOST: [&str; 7] = [
+    "Unregistered tunnel connection",
+    "Connection terminated",
+    "Lost connection with the edge",
+    "Register tunnel error",
+    "Retrying connection",
+    "Serve tunnel error",
+    "Unable to establish connection",
+];
+
+/// Whether cloudflared's log shows a connection to Cloudflare's edge now. cloudflared
+/// keeps several connections (`connIndex=`): the last event of each one counts, and one
+/// connection is enough. `None`: the log has no such event.
+pub fn connected(log: &str) -> Option<bool> {
+    let mut last = std::collections::BTreeMap::new();
+    for l in log.lines() {
+        let up = l.contains("Registered tunnel connection");
+        if up || LOST.iter().any(|w| l.contains(w)) {
+            let conn = l.split("connIndex=").nth(1).and_then(|c| c.split_whitespace().next()).unwrap_or("");
+            last.insert(conn, up);
+        }
+    }
+    (!last.is_empty()).then(|| last.values().any(|up| *up))
 }
 
 /// Is version `a` newer than `b` (both as [`version_of`] gives them)? Each
@@ -234,6 +258,23 @@ async fn log_since(since: u64) -> String {
     sh("journalctl", &["-u", UNIT, "--since", &format!("@{since}"), "-o", "cat", "--no-pager"], 20).await.unwrap_or_default()
 }
 
+/// How many log lines of the running cloudflared the status reads at most.
+const RUN_LINES: usize = 4000;
+
+/// Is the running cloudflared connected? From its log since it started, not from an
+/// earlier run. `None`: the log no longer tells it.
+async fn connected_now() -> Option<bool> {
+    let run = sh("systemctl", &["show", "-p", "InvocationID", "--value", UNIT], 20).await.ok()?;
+    let run = run.trim();
+    if run.len() != 32 || !run.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let (of_run, lines) = (format!("_SYSTEMD_INVOCATION_ID={run}"), RUN_LINES.to_string());
+    let log = sh("journalctl", &[&of_run, "-n", &lines, "-o", "cat", "--no-pager"], 20).await.ok()?;
+    // In a cut log, one connection that fails for days hides the good ones.
+    connected(&log).filter(|up| *up || log.lines().count() < RUN_LINES)
+}
+
 /// Restart the tunnel and wait for a connection to Cloudflare.
 async fn restart_and_wait() -> bool {
     let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
@@ -242,7 +283,7 @@ async fn restart_and_wait() -> bool {
     }
     let until = std::time::Instant::now() + CONNECT_WAIT;
     loop {
-        if connected(&log_since(since).await) {
+        if connected(&log_since(since).await) == Some(true) {
             return true;
         }
         if std::time::Instant::now() >= until {
@@ -364,6 +405,8 @@ pub async fn on(token: &Token) -> Res {
         "remote access needs cloudflared, which Cloudflare does not build for this CPU ({target})"
     );
     ensure_user().await?;
+    // Before the token: a download that fails leaves no token on the disk.
+    let installed = if installed_version().await.is_none() { Some(update_unlocked(false).await?) } else { None };
     let dir = host::path(DIR);
     std::fs::create_dir_all(&dir)?;
     {
@@ -373,7 +416,6 @@ pub async fn on(token: &Token) -> Res {
     sh("chown", &[&format!("root:{USER}"), &dir.to_string_lossy()], 20).await?;
     write_for_tunnel(TOKEN, &format!("{}\n", token.0.trim()), 0o640).await?;
     write_for_tunnel(RESOLV, RESOLV_TEXT, 0o644).await?;
-    let installed = if installed_version().await.is_none() { Some(update_unlocked(false).await?) } else { None };
     let unit = host::path(UNIT_FILE);
     std::fs::create_dir_all(unit.parent().unwrap_or(std::path::Path::new("/")))?;
     std::fs::write(&unit, UNIT_TEXT)?;
@@ -393,20 +435,52 @@ pub async fn on(token: &Token) -> Res {
 /// Turn remote access off: the unit stops and is removed with the token.
 pub async fn off() -> Res {
     let _one = ONE_AT_A_TIME.lock().await;
-    let _ = sh("systemctl", &["disable", "--now", UNIT], 60).await;
-    for f in [UNIT_FILE, TOKEN, RESOLV] {
-        let _ = std::fs::remove_file(host::path(f));
-    }
-    let _ = sh("systemctl", &["daemon-reload"], 60).await;
+    stop_and_delete().await?;
     Ok(json!({ "message": "remote access is off and the token is deleted" }))
 }
 
-/// What the admin page shows: running, connected, the version, the last log lines.
+/// Factory reset: the tunnel of the last owner goes with the data. `None` when this device
+/// has no tunnel, else a line for the person who does the reset. An error when cloudflared
+/// still runs or the token stays.
+pub async fn remove() -> anyhow::Result<Option<&'static str>> {
+    // A test without a machine of its own never touches the tunnel of the computer it runs on.
+    if cfg!(test) && host::fake_path("/").is_none() {
+        return Ok(None);
+    }
+    if !host::path(UNIT_FILE).exists() && !host::path(DIR).exists() {
+        return Ok(None);
+    }
+    let _one = ONE_AT_A_TIME.lock().await;
+    stop_and_delete().await?;
+    Ok(Some("remote access is off and the tunnel's token is deleted. Delete the tunnel in Cloudflare too if you no longer need it"))
+}
+
+/// Stop cloudflared, then delete the token's folder and the unit. Nothing is deleted while
+/// cloudflared runs (D175). The exit code of `disable` says nothing: it also fails when
+/// there is no unit.
+async fn stop_and_delete() -> anyhow::Result<()> {
+    let _ = sh("systemctl", &["disable", "--now", UNIT], 60).await;
+    let state = sh("systemctl", &["show", "-p", "ActiveState", "--value", UNIT], 20).await.unwrap_or_default();
+    anyhow::ensure!(matches!(state.trim(), "inactive" | "failed"), "cloudflared did not stop: remote access is still on");
+    let gone = |r: std::io::Result<()>, what: &str| match r {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            Err(anyhow::anyhow!("cloudflared stopped, but {what} could not be deleted: {e}"))
+        }
+        _ => Ok(()),
+    };
+    gone(std::fs::remove_dir_all(host::path(DIR)), "the token")?;
+    gone(std::fs::remove_file(host::path(UNIT_FILE)), "its unit")?;
+    let _ = sh("systemctl", &["daemon-reload"], 60).await;
+    Ok(())
+}
+
 /// Reads the installed version once, so the first status does not wait for it.
 pub async fn warm() {
     let _ = installed_version().await;
 }
 
+/// What the admin page shows: running, connected (`null`: the log does not tell it), the
+/// version, the last log lines.
 pub async fn status() -> Res {
     let log = sh("journalctl", &["-u", UNIT, "-n", "40", "-o", "cat", "--no-pager"], 20).await.unwrap_or_default();
     let tail: Vec<&str> = log.lines().rev().take(8).collect::<Vec<_>>().into_iter().rev().collect();
@@ -415,7 +489,7 @@ pub async fn status() -> Res {
         "available": asset_for(crate::update_github::this_target()).is_some(),
         "configured": host::path(TOKEN).exists(),
         "running": running,
-        "connected": running && connected(&log),
+        "connected": if running { connected_now().await } else { Some(false) },
         "version": installed_version().await,
         "log": tail,
     }))

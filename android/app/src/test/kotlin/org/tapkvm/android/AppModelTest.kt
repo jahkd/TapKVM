@@ -134,7 +134,7 @@ class AppModelTest {
         assertEquals("Not a pairing code.", m.note)
         m.code("tapkvm://pair?x")
         m.pair()
-        assertTrue(e.calls.contains("pair $DEVICE_NAME"))
+        assertTrue(e.calls.contains("pair Phone 8 (1a2b)"))
         assertEquals("Paired with rack.", m.note)
     }
 

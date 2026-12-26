@@ -24,6 +24,8 @@
 #   scripts/check.sh --jobs N   # how many stages and test binaries at once (default: automatic, about 90% of
 #                               # this machine, scripts/lib/load.sh); --jobs 1 runs everything one after another
 #   scripts/check.sh --max-load F  # the load to aim for, as a fraction of the threads (default 0.9)
+#   TAPKVM_LIMIT_FACTOR=2 scripts/check.sh  # each stage has a time limit (stage_limit below); this makes
+#                               # every limit two times as long, for a slow or very busy computer
 # Supply chain (deny.toml): licenses, RustSec advisories, banned crates, sources. Runs in full/e2e
 # mode whenever cargo-deny is installed (scripts/bootstrap.sh --with-deny), otherwise prints SKIP.
 # Output is also written to $TAPKVM_LOGS/check-<time>.log (~/.cache/tapkvm/logs, scripts/paths.sh). Exit 0 = good to commit.
@@ -56,7 +58,9 @@ PLAN_ONLY=${TAPKVM_CHECK_PLAN_ONLY:-}
 if [ -z "$PLAN_ONLY" ]; then
   mkdir -p "$TAPKVM_LOGS"
   LOG="$TAPKVM_LOGS/check-$(date +%Y%m%d-%H%M%S).log"
-  exec > >(tee -a "$LOG") 2>&1
+  # A Ctrl-C, a closed terminal or a stop does not end tee: the last lines go through it.
+  # (-i is for the Ctrl-C: bash does not pass on a trap '' INT here.)
+  exec > >(trap '' HUP TERM; exec tee -a -i "$LOG") 2>&1
   # shellcheck source=scripts/rust-env.sh
   [ -x "$TAPKVM_CACHE/rust/cargo/bin/rustup" ] && source scripts/rust-env.sh >/dev/null
 fi
@@ -110,6 +114,7 @@ st_leftovers() {
 st_versions() { scripts/lib/check-versions.sh; }
 st_docs() { scripts/lib/check-docs.sh; }
 st_ste() { scripts/lib/check-ste.sh; }
+st_tests() { scripts/lib/check-tests.sh; }
 st_dist() { bash -c 'source scripts/lib/dist.sh && dist_check'; }
 # D142: in the full run no test may be skipped. Ignored tests run too (the one
 # today needs the internet), and a test that skips for missing hardware
@@ -215,7 +220,8 @@ st_parse() {
   echo "ok"
 }
 st_kiosk() { packaging/client/test-kiosk.sh; packaging/client/test-kiosk-unit.sh; echo "ok"; }
-st_install_services() { scripts/lib/test-install-services.sh; echo "ok"; }
+st_install_services() { scripts/lib/test-install-services.sh; scripts/lib/test-tunnel-scripts.sh; echo "ok"; }
+st_reset_record() { scripts/lib/test-reset-record.sh; echo "ok"; }
 st_install_env() { scripts/lib/test-install-env.sh; echo "ok"; }
 st_update_apply() { scripts/lib/test-update-apply.sh; echo "ok"; }
 st_watchdog() { scripts/lib/test-watchdog.sh; }
@@ -227,6 +233,7 @@ st_dist_rules() { scripts/lib/test-dist.sh; }
 st_qemu() { scripts/lib/test-qemu.sh; }
 st_docs_check() { scripts/lib/test-docs.sh; echo "ok"; }
 st_ste_check() { scripts/lib/test-ste.sh; }
+st_tests_check() { scripts/lib/test-check-tests.sh; }
 st_load() { scripts/lib/test-load.sh; }
 st_css() {
   if ls "$TAPKVM_TOOLS"/tailwindcss-* >/dev/null 2>&1; then scripts/build-css.sh --check
@@ -240,10 +247,10 @@ st_e2e() {
   # left-over one) never shares its containers or volumes. Start from empty volumes.
   local p="tapkvm-test-$$"
   docker compose -p "$p" -f docker/compose.test.yml down -v >/dev/null 2>&1 || true
-  local rc=0
-  docker compose -p "$p" -f docker/compose.test.yml up --build --abort-on-container-exit --exit-code-from tester || rc=$?
-  docker compose -p "$p" -f docker/compose.test.yml down -v >/dev/null 2>&1 || true
-  return $rc
+  # A trap: the containers must also go when the stage is stopped (time limit, Ctrl-C).
+  # shellcheck disable=SC2064  # $p is known now
+  trap "docker compose -p '$p' -f docker/compose.test.yml down -v -t 5 >/dev/null 2>&1 || true" EXIT
+  docker compose -p "$p" -f docker/compose.test.yml up --build --abort-on-container-exit --exit-code-from tester
 }
 st_moved() { tests/e2e/moved-box.sh; }
 # This commit's packages, built by the stage (D146), not a release folder of the same version.
@@ -270,6 +277,7 @@ add leftovers "no debugging leftovers (dbg!, todo!, unimplemented!) in Rust sour
 add versions "one version everywhere in each part (scripts/lib/check-versions.sh)"
 add docs "docs: links, named files and scripts exist, no old dist/ paths (scripts/lib/check-docs.sh)"
 add ste "the text people read follows ASD-STE100 writing rules (scripts/lib/check-ste.sh, D165)"
+add tests "no test is gone or newly ignored and no limit is lower since the last release (scripts/lib/check-tests.sh)"
 add dist "dist/ holds only dist/prod, dist/dev and dist/release, every binaries folder its binaries (scripts/lib/dist.sh)"
 add rust "Rust: format, lint, unit tests$([ "$COVERAGE" = 1 ] && echo ' with coverage'), no development switches$([ "$MODE" != quick ] && echo ', Windows and Android builds, third-party notices')"
 # Its code is not in the coverage numbers, so not in that run.
@@ -280,7 +288,8 @@ fi
 if [ "$MODE" != quick ]; then
   add parse "shell scripts parse"
   add kiosk "full-screen launcher (packaging/client/test-kiosk.sh)"
-  add install_services "installer: Wi-Fi stays off when chosen, smartd without a disk (scripts/lib/test-install-services.sh)"
+  add install_services "installer: Wi-Fi stays off when chosen, smartd without a disk (scripts/lib/test-install-services.sh), the tunnel's token and unit (test-tunnel-scripts.sh)"
+  add reset_record "reset keeps the audit trail (scripts/lib/test-reset-record.sh)"
   add install_env "installer choices kept between runs (scripts/lib/test-install-env.sh)"
   add update_apply "update apply and roll-back with a mocked systemctl (scripts/lib/test-update-apply.sh)"
   add watchdog "hardware watchdog setup with a mocked systemctl (scripts/lib/test-watchdog.sh)"
@@ -292,6 +301,7 @@ if [ "$MODE" != quick ]; then
   add qemu "ARM containers need qemu, checked first (scripts/lib/test-qemu.sh)"
   add docs_check "the docs check itself (scripts/lib/test-docs.sh)"
   add ste_check "the STE check itself (scripts/lib/test-ste.sh)"
+  add tests_check "the check of the tests itself (scripts/lib/test-check-tests.sh)"
   add load "the load helper with fake hardware (scripts/lib/test-load.sh)"
   add css "compiled CSS is up to date"
   # Needs GStreamer's "bad" and "ugly" plugins; once is enough, so not in the coverage run.
@@ -319,6 +329,19 @@ fi
 # lanes beside it for the one-thread checks. The lanes' threads add up to the
 # budget, about 90% of this machine; --jobs 1 runs everything in one lane.
 heavy() { case "$1" in rust|firmware|compat|e2e|moved|distros|client_floor|arm_pkgs|client_update|uninstall|deny|macos|codeql) return 0 ;; *) return 1 ;; esac; }
+# The time limit of a stage in seconds. A stage that hangs stops there, with a message that
+# names it. The limits are far above what a stage needs with an empty cache on a busy
+# computer. TAPKVM_LIMIT_FACTOR makes them longer.
+stage_limit() {
+  case "$1" in
+    distros) echo 28800 ;;
+    rust|arm_pkgs|client_update) echo 14400 ;;
+    e2e|client_floor|codeql) echo 10800 ;;
+    firmware|compat|macos|moved|tunnel_unit) echo 7200 ;;
+    deny|uninstall) echo 3600 ;;
+    *) echo 1800 ;;
+  esac
+}
 HEAVY=(); LIGHT=()
 for s_ in "${STAGES[@]}"; do if heavy "$s_"; then HEAVY+=("$s_"); else LIGHT+=("$s_"); fi; done
 load_init
@@ -342,17 +365,29 @@ if [ -n "$PLAN_ONLY" ]; then
   echo "budget $BUDGET"
   if [ ${#HEAVY[@]} -gt 0 ] || [ "$LANES" = 0 ]; then echo "lane heavy $HEAVY_THREADS"; fi
   for ((l = 0; l < LANES; l++)); do echo "lane light 1"; done
-  for s_ in "${STAGES[@]}"; do if heavy "$s_"; then echo "stage $s_ heavy $HEAVY_THREADS"; else echo "stage $s_ light 1"; fi; done
+  for s_ in "${STAGES[@]}"; do if heavy "$s_"; then l="heavy $HEAVY_THREADS"; else l="light 1"; fi; echo "stage $s_ $l $(($(stage_limit "$s_") * LOAD_LIMIT_FACTOR))"; done
   exit 0
 fi
 SLOGS=$(mktemp -d "${TMPDIR:-/tmp}/tapkvm-check.XXXXXX")
+# Ctrl-C, a closed terminal, a cancelled CI job: the stages have their own process groups
+# (their time limit needs that), so they are stopped here, with all their processes.
+interrupted() { # interrupted EXIT-STATUS
+  set +e; trap '' INT TERM HUP PIPE
+  local s_ on=()
+  for s_ in ${LOAD_NAMES[@]+"${LOAD_NAMES[@]}"}; do [ -n "$(load_status "$s_")" ] || on+=("$s_"); done
+  printf '\ncheck (%s) interrupted, stopping: %s\n' "$MODE" "${on[*]-}"
+  load_stop_all
+  rm -rf "$SLOGS"; rm -f "$TAPKVM_TEST_SKIPS"
+  exit "$1"
+}
+trap 'interrupted 130' INT; trap 'interrupted 143' TERM; trap 'interrupted 129' HUP
 step "${#STAGES[@]} stages: one heavy lane of $HEAVY_THREADS threads, $LANES light lanes beside it"
 idx() { local i; for i in "${!STAGES[@]}"; do if [ "${STAGES[$i]}" = "$1" ]; then echo "$i"; fi; done; }
-spawn_heavy() { load_spawn "heavy-check-$1" "$1" "$SLOGS/$(idx "$1").log" --threads "$HEAVY_THREADS" -- "st_$1"; }
+spawn_heavy() { load_spawn "heavy-check-$1" "$1" "$SLOGS/$(idx "$1").log" --threads "$HEAVY_THREADS" --limit "$(stage_limit "$1")" -- "st_$1"; }
 # The first heavy stage, then the light ones beside it, then the other heavy ones in turn.
 [ ${#HEAVY[@]} -eq 0 ] || spawn_heavy "${HEAVY[0]}"
 for s_ in ${LIGHT[@]+"${LIGHT[@]}"}; do
-  load_spawn "light-check-$s_" "$s_" "$SLOGS/$(idx "$s_").log" --threads 1 -- "st_$s_"
+  load_spawn "light-check-$s_" "$s_" "$SLOGS/$(idx "$s_").log" --threads 1 --limit "$(stage_limit "$s_")" -- "st_$s_"
 done
 for s_ in ${HEAVY[@]+"${HEAVY[@]:1}"}; do spawn_heavy "$s_"; done
 load_wait_all || true
@@ -368,6 +403,8 @@ step "summary"
 for i in "${!STAGES[@]}"; do
   st=$(load_status "${STAGES[$i]}")
   printf '  %-6s %5ss  %s\n' "$([ "$st" = 0 ] && echo ok || echo FAILED)" "$(load_elapsed "${STAGES[$i]}")" "${TITLES[$i]}"
+  over=$(load_limited "${STAGES[$i]}")
+  [ -z "$over" ] || printf '                 stopped at its time limit: %s, %s seconds\n' "${STAGES[$i]}" "$over"
 done
 rm -rf "$SLOGS"
 if [ ${#failed[@]} -gt 0 ]; then

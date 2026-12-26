@@ -5,7 +5,7 @@
 
 use crate::netd_admin::{Res, user};
 use crate::netd_tools::host::{self, run};
-use crate::usb_storage::{MOUNT_ROOT, UNIT_DIR, UsbVolume, id_for, mount_point, unit_file, unit_name, valid_id};
+use crate::usb_storage::{MOUNT_ROOT, UNIT_DIR, UsbVolume, id_for, mount_point, mounts, unit_file, unit_name, valid_id};
 use serde_json::json;
 use std::path::{Path, PathBuf};
 
@@ -70,8 +70,8 @@ pub async fn list() -> Res {
             continue;
         }
         let unit = read(e.path());
-        let uuid = unit.lines().find_map(|l| l.strip_prefix("What=/dev/disk/by-uuid/")).unwrap_or(id).to_string();
-        let label = unit.lines().find_map(|l| l.strip_prefix("Description=TapKVM USB drive ")).unwrap_or("").to_string();
+        let (uuid, label) = unit_names(&unit);
+        let (uuid, label) = (uuid.unwrap_or(id).to_string(), label.unwrap_or("").to_string());
         vols.push(UsbVolume {
             dev: String::new(),
             uuid,
@@ -121,16 +121,40 @@ pub async fn add(uuid: &str) -> Res {
     Ok(json!({ "id": id, "mount_point": mount_point(&id), "mounted": true }))
 }
 
+/// The UUID and the label in a drive's mount unit.
+fn unit_names(unit: &str) -> (Option<&str>, Option<&str>) {
+    let of = |p: &str| unit.lines().find_map(|l| l.strip_prefix(p));
+    (of("What=/dev/disk/by-uuid/"), of("Description=TapKVM USB drive "))
+}
+
 /// Stop using a USB drive: unmount it and forget it (files stay on the drive).
 pub async fn remove(id: &str) -> Res {
     anyhow::ensure!(valid_id(id), "invalid drive id");
     let unit = unit_name(id);
-    let _ = run("systemctl", &["disable", "--now", &unit], 60).await;
-    let _ = std::fs::remove_file(host::path(&format!("{UNIT_DIR}/{unit}")));
+    let file = host::path(&format!("{UNIT_DIR}/{unit}"));
+    let text = read(&file);
+    let (uuid, label) = unit_names(&text);
+    // The page then says that the drive can be unplugged. So a drive that did
+    // not unmount keeps its unit, as a share does (P-B7).
+    if let Err(e) = run("systemctl", &["disable", "--now", &unit], 60).await
+        && file.exists()
+    {
+        let _ = run("systemctl", &["enable", &unit], 30).await;
+        anyhow::bail!("the drive could not be unmounted ({}), so it stays. Close what uses it and try again.", e.to_string().trim());
+    }
+    let mp = mount_point(id);
+    let mountinfo = std::fs::read_to_string(host::path("/proc/self/mountinfo")).unwrap_or_default();
+    if mounts(&mountinfo).iter().any(|(_, at)| *at == mp) {
+        if file.exists() {
+            let _ = run("systemctl", &["enable", &unit], 30).await;
+        }
+        anyhow::bail!("the drive is still mounted at {mp}, so it stays. Close what uses it and try again.");
+    }
+    let _ = std::fs::remove_file(&file);
     let _ = run("systemctl", &["daemon-reload"], 30).await;
     // Only removes the folder when it's empty (nothing mounted there).
-    let _ = std::fs::remove_dir(host::path(&mount_point(id)));
-    Ok(json!({ "removed": id }))
+    let _ = std::fs::remove_dir(host::path(&mp));
+    Ok(json!({ "removed": id, "label": label.unwrap_or(""), "uuid": uuid.unwrap_or("") }))
 }
 
 /// Create `path` (and missing parents below `root`) for the TapKVM service

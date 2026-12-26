@@ -4,10 +4,17 @@
 # threads; little and much memory; a cgroup CPU quota and memory limit below the
 # machine's; macOS's sysctl and vm_stat; no recorded peak versus recorded ones;
 # the start gate (load, memory, disk); --jobs and --max-load; nice not changing
-# the sums; real jobs run side by side with a failure named and peaks recorded.
+# the sums; real jobs run side by side with a failure named and peaks recorded;
+# time limits: a job that hangs, or a Ctrl-C, ends the job and all its processes.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+T=$(mktemp -d)
+end() { # also after a failure: nothing of hang.sh (below) stays
+  local f
+  for f in "$T"/h*/*.pid; do [ ! -s "$f" ] || kill -s KILL "$(cat "$f")" 2>/dev/null || true; done
+  rm -rf "$T"
+}
+trap end EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 n=0; ok() { n=$((n + 1)); }
 
@@ -177,13 +184,19 @@ machine race 12 $((32 * G)) 0.1
 sleep 30 & live=$!
 echo "1 2147483646" > "$M/cache/load-peaks.lock.pid"   # B, about to leave
 PATH="$M/bin:$PATH" TAPKVM_CACHE="$M/cache" TAPKVM_NO_FLOCK=1 LIVE=$live ORDER="$M/order" bash -c 'set -euo pipefail; source scripts/lib/load.sh
-  l="$(_load_peaks).lock.pid"
-  kill() { if [ "${2:-}" = 2147483646 ]; then echo "2 $LIVE" > "$l.c"; mv -f "$l.c" "$l"; return 1; fi; builtin kill "$@"; }
+  held="$(_load_peaks).lock.pid"   # not "l": the function under test has a local variable of that name
+  kill() { if [ "${2:-}" = 2147483646 ]; then echo "2 $LIVE" > "$held.c"; mv -f "$held.c" "$held"; return 1; fi; builtin kill "$@"; }
   _load_locked "$(_load_peaks)" sh -c "echo A-entered >> \"\$ORDER\""' &
 ap=$!
 sleep 1; echo C-released >> "$M/order"; rm -f "$M/cache/load-peaks.lock.pid"; kill "$live" 2>/dev/null || true
 wait "$ap" || fail "writer A failed"
 want "$(tr '\n' ' ' < "$M/order")" "C-released A-entered " "A waits for C, whose lock appeared while A looked at B"
+# A lock whose owner is gone is taken over, not waited for without end.
+machine dead 12 $((32 * G)) 0.1; echo "1 2147483646" > "$M/cache/load-peaks.lock.pid"
+PATH="$M/bin:$PATH" TAPKVM_CACHE="$M/cache" TAPKVM_NO_FLOCK=1 bash -c 'set -euo pipefail; source scripts/lib/load.sh; load_record dead 88' & dp=$!
+for _ in $(seq 40); do kill -0 "$dp" 2>/dev/null || break; sleep 0.25; done
+if kill -0 "$dp" 2>/dev/null; then kill "$dp"; fail "the lock of an owner who is gone is never taken over"; fi
+want "$(cat "$M/cache/load-peaks" 2>&1)" "dead 88" "written with the lock of an owner who is gone"
 # A held lock is waited for, not skipped.
 machine held 12 $((32 * G)) 0.1
 if command -v flock >/dev/null 2>&1; then
@@ -226,4 +239,85 @@ for th in 4 12 64; do
   grep -q '^stage shellcheck light' <<<"$out" || fail "$th threads: shellcheck is not light: $out"; ok
 done
 out=$(cplan 12 --jobs 1 --e2e); want "$(awk '$1 == "lane" { print $2, $3 }' <<<"$out" | tr '\n' ' ')" "heavy 12 " "--jobs 1: one lane with every thread"
+# Every stage has a limit, far above what it needs. The factor makes it longer, never shorter.
+want "$(awk '$1 == "stage" && $5 < 1800' <<<"$(cplan 12 --e2e --distros --codeql)")" "" "stages with no limit, or a short one"
+want "$(TAPKVM_LIMIT_FACTOR=3 cplan 12 | awk '$2 == "docs" { print $5 }')" 5400 "TAPKVM_LIMIT_FACTOR=3"
+for f in 0 0.5 -1 x; do
+  if TAPKVM_LIMIT_FACTOR=$f cplan 12 >/dev/null; then fail "TAPKVM_LIMIT_FACTOR=$f accepted"; fi; ok
+done
+
+# A job that hangs: stopped at its limit with its child, a process whose parent has ended and
+# one that ignores SIGTERM. The cleanup of the job runs. The jobs beside it go on.
+cat > "$T/hang.sh" <<'S'
+#!/usr/bin/env bash
+# hang.sh FOLDER: writes the pid of each process there, then waits.
+trap 'sleep 1; echo cleaned > "$1/cleanup"' EXIT
+echo "it hangs here"
+sleep 300 & echo $! > "$1/child.pid"
+(sleep 301 & echo $! > "$1/orphan.pid")
+bash -c 'trap "" TERM; echo $$ > "$1/deaf.pid"; while :; do sleep 1; done' deaf "$1" &
+echo $$ > "$1/main.pid"
+sleep 302
+S
+chmod +x "$T/hang.sh"
+alive() { # alive FOLDER: which of the processes of hang.sh are still there (a zombie is not)
+  local f
+  for f in main child orphan deaf; do [ -s "$1/$f.pid" ] || echo "$f did not start"; done
+  for f in "$1"/*.pid; do case "$(ps -o stat= -p "$(cat "$f")" 2>/dev/null || true)" in ''|Z*) ;; *) echo "${f##*/}" ;; esac; done
+}
+machine over 12 $((32 * G)) 0.1; mkdir "$T/h1"
+out=$(PATH="$M/bin:$PATH" TAPKVM_LOAD_ROOT="$M" TAPKVM_CACHE="$M/cache" TAPKVM_ROOT="$M" TAPKVM_LOAD_GRACE=2 bash -c 'set -euo pipefail
+  source scripts/lib/load.sh; load_init; LOAD_SLOTS=3
+  load_spawn light-a hangs "$1/h.log" --threads 1 --limit 3 -- "$1/hang.sh" "$1/h1"
+  load_spawn light-b good "$1/g.log" --threads 1 --limit 60 -- bash -c "sleep 6; echo end; read -r x && exit 1; exit 0"
+  load_spawn light-c bad "$1/b.log" --threads 1 --limit 60 -- bash -c "exit 7"
+  load_wait_all || true
+  for j in hangs good bad; do echo "$j=$(load_status $j)/$(load_limited $j)"; done' _ "$T" 2>"$T/over.err" < /dev/zero) || fail "a limit ended the script: $(cat "$T/over.err")"
+want "$(tr '\n' ' ' <<<"$out")" "hangs=124/3 good=0/ bad=7/ " "one job over its limit"
+want "$(alive "$T/h1")" "" "processes left after the limit"
+want "$(cat "$T/h1/cleanup" 2>&1)" cleaned "the EXIT trap of the job runs"
+grep -q "it hangs here" "$T/h.log" || fail "the log of the job is gone: $(cat "$T/h.log")"; ok
+grep -q "^TIME LIMIT: hangs did not end in 3 seconds, so it was stopped. It still ran: .*sleep" "$T/h.log" || fail "the message: $(cat "$T/h.log")"; ok
+grep -q "TAPKVM_LIMIT_FACTOR=2 " "$T/h.log" || fail "the message does not name the variable: $(cat "$T/h.log")"; ok
+
+# The same with check.sh itself, in a throwaway project with stand-ins for its tools: a stage
+# that hangs, then a Ctrl-C, a closed terminal and a stop while a stage hangs.
+P="$T/project"; mkdir -p "$P/scripts/lib" "$P/bin" "$P/cache/tools"; git init -q "$P"
+cp scripts/lib/load.sh "$P/scripts/lib/"; cp scripts/paths.sh "$P/scripts/"
+# shellcheck disable=SC2016  # the written script expands it
+awk '/^    \*\) echo 1800 ;;/ { print "    docs) echo ${DOCS_LIMIT:-600} ;;" } { print }' scripts/check.sh > "$P/scripts/check.sh"
+grep -q DOCS_LIMIT "$P/scripts/check.sh" || fail "no default limit found in check.sh"
+for s in clean-stale.sh build-firmware.sh lib/check-attribution.sh lib/test-attribution.sh lib/check-versions.sh lib/check-ste.sh lib/check-tests.sh lib/run-tests.sh; do
+  printf '#!/bin/sh\nexit 0\n' > "$P/scripts/$s"
+done
+echo 'GITLEAKS_VERSION="1"' > "$P/scripts/fetch-gitleaks.sh"; echo 'dist_check() { :; }' > "$P/scripts/lib/dist.sh"
+# shellcheck disable=SC2016  # the written script expands it
+printf '#!/bin/sh\nexec "%s" "$HANG"\n' "$T/hang.sh" > "$P/scripts/lib/check-docs.sh"
+for t in cargo gitleaks-1; do printf '#!/bin/sh\nexit 0\n' > "$P/bin/$t"; done; mv "$P/bin/gitleaks-1" "$P/cache/tools/"
+printf '#!/bin/sh\necho "version: 0.11.0"\n' > "$P/bin/shellcheck"
+chmod +x "$P/scripts/"*.sh "$P/scripts/lib/"*.sh "$P/bin/"* "$P/cache/tools/"*
+gate() { # gate FOLDER [ENV…] -> GATE: the command of check.sh --quick, with its docs stage in FOLDER
+  mkdir -p "$1"
+  GATE=(env -u TAPKVM_JOBS -u CARGO_TARGET_DIR PATH="$P/bin:$PATH" TAPKVM_CACHE="$P/cache" TAPKVM_LOAD_NESTED=1 TAPKVM_LOAD_GRACE=2 TMPDIR="$T" HANG="$1" "${@:2}" "$P/scripts/check.sh" --quick)
+}
+gate "$T/h2" DOCS_LIMIT=3
+if "${GATE[@]}" > "$T/gate.log" 2>&1; then fail "a stage that hangs passed: $(cat "$T/gate.log")"; fi; ok
+want "$(alive "$T/h2")" "" "processes left after the limit of a stage"
+grep -q "stopped at its time limit: docs, 3 seconds" "$T/gate.log" || fail "the summary: $(cat "$T/gate.log")"; ok
+grep -q "TIME LIMIT: docs did not end in 3 seconds" "$T/gate.log" || fail "the log of the stage: $(cat "$T/gate.log")"; ok
+grep -q "FAILED in .*: docs.\[0m" "$T/gate.log" || fail "only docs fails: $(cat "$T/gate.log")"; ok
+# As the terminal does it: the signal goes to the whole process group of the script.
+i=2
+for c in INT:130 HUP:129 TERM:143; do
+  i=$((i + 1)); d="$T/h$i"
+  # A gate that itself runs in the background can hand down an ignored SIGINT, and no shell can trap that.
+  gate "$d"; set -m; perl -e '$SIG{$_} = "DEFAULT" for qw(INT HUP TERM); exec @ARGV' "${GATE[@]}" > "$d.log" 2>&1 & gp=$!; set +m
+  for _ in $(seq 120); do [ ! -s "$d/main.pid" ] || break; sleep 0.25; done
+  sleep 1; kill -s "${c%:*}" -- "-$gp"; rc=0; wait "$gp" || rc=$?
+  want "$rc" "${c#*:}" "exit status after SIG${c%:*}"
+  want "$(alive "$d")" "" "processes left after SIG${c%:*}"
+  for _ in $(seq 40); do ! grep -q "interrupted, stopping: .*docs" "$d.log" || break; sleep 0.25; done   # tee writes it, a moment later
+  grep -q "interrupted, stopping: .*docs" "$d.log" || fail "SIG${c%:*}: the last line does not name the stage: $(cat "$d.log")"; ok
+done
+want "$(ls -d "$T"/tapkvm-check.* "$T"/tapkvm-load.* 2>/dev/null || true)" "" "temporary folders left"
 echo "load helper: $n checks passed"

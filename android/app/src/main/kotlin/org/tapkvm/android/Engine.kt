@@ -30,6 +30,9 @@ interface EngineApi {
     /** Network. Sign in: "" when done, else the reason. */
     fun signIn(address: String, user: String, password: String, code: String): String
 
+    /** The name a box lists this phone under: the model and a mark of this installation. */
+    fun deviceName(): String
+
     /** Read a pairing link: `{host, code, fingerprint}` or `{error}`. */
     fun pairLink(text: String): String
 
@@ -109,8 +112,8 @@ object Engine : EngineApi {
         System.loadLibrary("tapkvm_android")
     }
 
-    /** Once at start: where the saved boxes live, and what seals their tokens. */
-    external fun start(dir: String, sealer: Sealer)
+    /** Once at start: where the saved boxes live, what seals their tokens, and the model of this phone. */
+    external fun start(dir: String, sealer: Sealer, model: String)
 
     /** The surface the picture goes to, or null when it is gone. */
     external fun surface(surface: Surface?)
@@ -128,6 +131,7 @@ object Engine : EngineApi {
     external override fun contact(address: String): String
     external override fun trust(address: String, name: String, fingerprint: String): String
     external override fun signIn(address: String, user: String, password: String, code: String): String
+    external override fun deviceName(): String
     external override fun pairLink(text: String): String
     external override fun pair(text: String, device: String): String
     external override fun edit(address: String, name: String, tunnel: String): String

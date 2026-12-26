@@ -162,6 +162,15 @@ pub async fn pair(address: &str, fp: &str, code: &str, device: DeviceInfo) -> an
     Ok(r.json().await?)
 }
 
+/// End a sign-in on the box: its token is not valid any more.
+#[allow(dead_code)] // the window only; not the test client
+pub async fn sign_out(server: &ServerEntry) -> anyhow::Result<()> {
+    let (at, _) = reach(server).await;
+    let (c, _) = http_client(Some(&server.fingerprint))?;
+    let r = c.post(format!("https://{at}/api/logout")).bearer_auth(&server.token).send().await?;
+    if r.status().is_success() { Ok(()) } else { Err(api_error(r).await) }
+}
+
 /// Pair with a box from its pairing link (D176), as the Android app does: the
 /// own address of the box first, its tunnel when that does not answer, with the
 /// certificate of the link pinned both ways. The code goes only to that
@@ -401,49 +410,62 @@ async fn session(
     let presented2 = presented.clone();
     let _keep = scopeguard_copy(move || *presented2.lock().unwrap() = seen2.lock().unwrap().clone());
     let ws_cfg = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default().max_message_size(Some(16 << 20));
-    let (addr, way) = reach(server).await;
-    let tunnel = way == Way::Tunnel;
-    // Once per run, on the box's own network: does it have a tunnel now? (D159)
-    if !*learned && !tunnel && !tls::normalize_fp(&server.fingerprint).is_empty() {
-        *learned = true;
-        if let Ok(Ok(i)) = tokio::time::timeout(Duration::from_secs(5), info(&addr, Some(&server.fingerprint))).await
-            && i.tunnel != server.tunnel
-        {
-            server.tunnel = i.tunnel.clone();
-            let _ = tx.send(StreamEvent::Tunnel(i.tunnel));
-        }
-    }
-    // Unencrypted LAN video if the admin turned it on (D62), else TLS (and TLS
-    // whenever the plain connection can't be made).
     let mut auth_token = server.token.clone();
-    let mut ws = None;
-    // True while this connection is the unencrypted one: it carries video
-    // only. Keys, pasted text and power commands never leave over it, and
-    // what it says about remote control is not believed.
-    let mut plain = false;
-    // The profile can insist on TLS whatever the box offers.
-    // Never through the tunnel: that is the internet.
-    if server.profile.allow_unencrypted_video
-        && !tunnel
-        && !*no_plain
-        && said_by_the_box(server, &addr)
-        && let Some((url, tok)) = plain_offer(server, &addr, display).await
-    {
-        let fut = tokio_tungstenite::connect_async_with_config(url, Some(ws_cfg), true);
-        if let Ok(Ok((w, _))) = tokio::time::timeout(Duration::from_secs(5), fut).await {
-            auth_token = tok;
-            ws = Some(w);
-            plain = true;
+    // Everything until the connection is up. Dropped at once when the person leaves, also in the
+    // middle of a try to reach a box that does not answer.
+    let dial = async {
+        let (addr, way) = reach(server).await;
+        let tunnel = way == Way::Tunnel;
+        // Once per run, on the box's own network: does it have a tunnel now? (D159)
+        if !*learned && !tunnel && !tls::normalize_fp(&server.fingerprint).is_empty() {
+            *learned = true;
+            if let Ok(Ok(i)) = tokio::time::timeout(Duration::from_secs(5), info(&addr, Some(&server.fingerprint))).await
+                && i.tunnel != server.tunnel
+            {
+                server.tunnel = i.tunnel.clone();
+                let _ = tx.send(StreamEvent::Tunnel(i.tunnel));
+            }
         }
-    }
-    let ws = match ws {
-        Some(w) => w,
-        None => {
-            let url = stream_url("wss", &addr, display);
-            let fut =
-                tokio_tungstenite::connect_async_tls_with_config(url, Some(ws_cfg), true, Some(tokio_tungstenite::Connector::Rustls(cfg)));
-            tokio::time::timeout(Duration::from_secs(10), fut).await.map_err(|_| anyhow::anyhow!("connect timed out"))??.0
+        // Unencrypted LAN video if the admin turned it on (D62), else TLS (and TLS
+        // whenever the plain connection can't be made).
+        let mut ws = None;
+        // True while this connection is the unencrypted one: it carries video
+        // only. Keys, pasted text and power commands never leave over it, and
+        // what it says about remote control is not believed.
+        let mut plain = false;
+        // The profile can insist on TLS whatever the box offers.
+        // Never through the tunnel: that is the internet.
+        if server.profile.allow_unencrypted_video
+            && !tunnel
+            && !*no_plain
+            && said_by_the_box(server, &addr)
+            && let Some((url, tok)) = plain_offer(server, &addr, display).await
+        {
+            let fut = tokio_tungstenite::connect_async_with_config(url, Some(ws_cfg), true);
+            if let Ok(Ok((w, _))) = tokio::time::timeout(Duration::from_secs(5), fut).await {
+                auth_token = tok;
+                ws = Some(w);
+                plain = true;
+            }
         }
+        let ws = match ws {
+            Some(w) => w,
+            None => {
+                let url = stream_url("wss", &addr, display);
+                let fut = tokio_tungstenite::connect_async_tls_with_config(
+                    url,
+                    Some(ws_cfg),
+                    true,
+                    Some(tokio_tungstenite::Connector::Rustls(cfg)),
+                );
+                tokio::time::timeout(Duration::from_secs(10), fut).await.map_err(|_| anyhow::anyhow!("connect timed out"))??.0
+            }
+        };
+        anyhow::Ok((ws, tunnel, plain))
+    };
+    let (ws, tunnel, plain) = tokio::select! {
+        r = dial => r?,
+        _ = stop.wait_for(|s| *s) => return Ok(None),
     };
     let (mut sink, mut stream) = ws.split();
     let mut authed = false;
@@ -755,6 +777,22 @@ pub(crate) mod server_tests {
         assert_eq!((i.name.as_str(), i.fingerprint.as_str()), ("old box", s.fingerprint.as_str()));
         let e = info(&s.addr, Some(&"ab".repeat(32))).await.unwrap_err();
         assert!(format!("{e:#}").contains("certificate changed"), "{e:#}");
+    }
+
+    /// The person leaves while the box does not answer: the attempt ends at once, and says
+    /// nothing more. It went on for 10 s, and its end was shown for the next box.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn leaving_ends_an_attempt_that_waits_for_the_box() {
+        let server = ServerEntry { address: fake::left_address(), fingerprint: "ab".repeat(32), token: "t".into(), ..Default::default() };
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let (_out, out) = mpsc::unbounded_channel();
+        let (stop, stopped) = watch::channel(false);
+        let run = tokio::spawn(run_display(server, watch::channel(false).1, tx, out, stopped));
+        assert!(matches!(rx.recv().await, Some(StreamEvent::Connecting { .. })));
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        stop.send(true).unwrap();
+        tokio::time::timeout(Duration::from_secs(1), run).await.expect("it goes on").unwrap();
+        assert!(rx.recv().await.is_none(), "nothing after the stop");
     }
 
     /// A send on a dead link must not hold up the loop that notices the dead link.

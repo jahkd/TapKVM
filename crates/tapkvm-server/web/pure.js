@@ -1371,6 +1371,22 @@ function tunnelForm(r) {
     : { show: true, button: "Turn on", token: "The tunnel's token from Cloudflare" };
 }
 
+// D159: the state of remote access: the class and the words of its chip. `off`: show "Turn
+// remote access off". Also when the setting is off and the helper still has a token, after a
+// reset or a restore: else nothing on the page stops that tunnel.
+function tunnelState(r) {
+  const h = r?.helper;
+  const left = !!h?.configured && !r?.enabled;
+  const s = (cls, text) => ({ cls, text, off: !!r?.enabled || left });
+  if (!h) return s("", "root helper not running");
+  if (left) return s("warn", "off, but the tunnel still has a token");
+  if (h.available === false) return s("", "not available on this CPU");
+  if (!r.enabled) return s("", "off");
+  if (h.connected) return s("ok", "connected");
+  if (!h.running) return s("warn", "not running");
+  return h.connected === false ? s("warn", "connecting") : s("", "running");
+}
+
 // D185: the switch for the admin page over the internet. No switch while remote
 // access is off: the page has no way in from the internet then.
 function pageSwitch(r, tunnelOn, mayChange) {

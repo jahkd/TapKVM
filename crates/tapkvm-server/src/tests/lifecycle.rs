@@ -86,13 +86,93 @@ async fn init_and_factory_reset_from_the_command_line() {
         assert!(e.to_string().contains("running"), "{e}");
         assert!(d.join("data/tapkvm.db").exists(), "nothing deleted while the server runs");
     }
-    cli(&["--config", c, "factory-reset", "--yes"]).await.unwrap();
+    // The tunnel of remote access goes too. While it still runs, the reset changes nothing.
+    use crate::netd_tools::host::{
+        self,
+        script::{Script, machine, put},
+    };
+    let tunnel = |state: &'static str| {
+        let s = Script::new().on("systemctl show -p ActiveState", Ok(state)).on("systemctl", Ok(""));
+        let (f, _s, root) = machine(&format!("cli-entry-tunnel-{state}"), s);
+        put(&root, crate::netd_tunnel::TOKEN, "t");
+        put(&root, crate::netd_tunnel::UNIT_FILE, "unit");
+        (f, root.join(crate::netd_tunnel::DIR.trim_start_matches('/')), root.join(crate::netd_tunnel::UNIT_FILE.trim_start_matches('/')))
+    };
+    let (f, token, _) = tunnel("active");
+    assert!(host::with(f, cli(&["--config", c, "factory-reset", "--yes"])).await.is_err());
+    assert!(token.exists() && d.join("data/tapkvm.db").exists(), "nothing deleted while the tunnel runs");
+    let (f, token, unit) = tunnel("inactive");
+    host::with(f, cli(&["--config", c, "factory-reset", "--yes"])).await.unwrap();
+    assert!(!token.exists() && !unit.exists(), "the reset left the tunnel");
     assert!(!d.join("data/tapkvm.db").exists());
     let kept: Vec<String> =
         std::fs::read_dir(d.join("data")).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
     assert!(kept.iter().any(|n| n.starts_with("factory-reset-") && n.ends_with(".audit.jsonl")), "{kept:?}");
     // Unknown commands and arguments are refused by the parser.
     assert!(cli(&["--config", c, "no-such-command"]).await.is_err());
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// `init` runs at each update. It gives no account rights that an administrator took away,
+/// and it makes no account while somebody can manage the users.
+#[tokio::test]
+async fn init_leaves_the_accounts_alone_while_somebody_manages_the_users() {
+    use crate::perm::{Perm, PermSet};
+    let d = fresh("cli-init-roles");
+    let cfg = config_in(&d);
+    let (c, creds) = (cfg.to_str().unwrap().to_string(), d.join("creds.txt"));
+    let init = async || cli(&["--config", &c, "init", "--credentials-file", creds.to_str().unwrap()]).await.unwrap();
+    let path = d.join("data/tapkvm.db");
+    // The changes of an administrator, saved.
+    let change = |f: &dyn Fn(&crate::db::Db)| {
+        let db = crate::db::Db::open(&path).unwrap();
+        f(&db);
+        db.flush().unwrap();
+    };
+    let state = || {
+        let db = crate::db::Db::open(&path).unwrap();
+        let users: Vec<(String, String, bool)> = db.list_users().unwrap().into_iter().map(|u| (u.username, u.role, u.disabled)).collect();
+        let roles: Vec<String> =
+            db.audit_list(0, None, "user.role").unwrap().into_iter().map(|e| format!("{} {}", e.actor, e.target)).collect();
+        (users, roles, db.count_admins().unwrap())
+    };
+    init().await;
+    let first = state().0[0].0.clone();
+    let id = |db: &crate::db::Db, n: &str| db.user_by_name(n).unwrap().unwrap().id;
+
+    // The owner makes an own administrator, and the installer's account may only watch.
+    change(&|db| {
+        db.create_user("anna", "h", "admin", "").unwrap();
+        db.set_role(id(db, &first), "viewer").unwrap();
+    });
+    let before = state();
+    init().await;
+    assert_eq!(state(), before, "an update changes no account");
+
+    // All user managers are in a group of the owner.
+    change(&|db| {
+        let g = db.create_group("Owners", "", &[Perm::UsersManage, Perm::SettingsManage].into_iter().collect()).unwrap();
+        db.set_user_access(id(db, "anna"), &[g], &PermSet::default()).unwrap();
+    });
+    let before = state();
+    init().await;
+    assert_eq!(state(), before, "no new administrator");
+
+    // Nobody is left who can manage the users: the installer's account can again, and the trail says so.
+    change(&|db| db.delete_user(id(db, "anna")).unwrap());
+    init().await;
+    let (users, roles, managers) = state();
+    assert_eq!((users.len(), managers), (1, 1), "{users:?}");
+    assert_eq!(roles, [format!("cli(root) {first} -> admin")]);
+
+    // That account is disabled: it stays so, and there is a new one with a password.
+    change(&|db| db.set_disabled(id(db, &first), true).unwrap());
+    std::fs::remove_file(&creds).unwrap();
+    init().await;
+    let (users, _, managers) = state();
+    assert_eq!((users.len(), managers), (2, 1), "{users:?}");
+    assert!(users.iter().any(|u| u.0 == first && u.2), "{users:?}");
+    assert!(creds.exists());
     let _ = std::fs::remove_dir_all(&d);
 }
 
@@ -323,4 +403,25 @@ async fn an_old_check_does_not_offer_the_version_that_runs() {
     let l = last(found("999.0.0", &serde_json::Value::Null)).await;
     assert_eq!((&l["newer"], &l["installable"]), (&json!(true), &json!(false)), "no package for this device: {l}");
     let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Another web server had port 80 when TapKVM started. Later the port is free.
+#[tokio::test]
+async fn the_http_page_comes_when_the_port_is_free_again() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let (app, _rx) = test_app();
+    let held = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = held.local_addr().unwrap();
+    crate::listen_http(app, addr, Duration::from_millis(50)).await;
+    drop(held);
+    let mut answer = String::new();
+    for _ in 0..100 {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        if let Ok(mut s) = tokio::net::TcpStream::connect(addr).await {
+            s.write_all(b"GET / HTTP/1.1\r\nHost: tapkvm.test\r\nConnection: close\r\n\r\n").await.unwrap();
+            s.read_to_string(&mut answer).await.unwrap();
+            break;
+        }
+    }
+    assert!(answer.starts_with("HTTP/1.1 "), "no answer on the free port: {answer:?}");
 }

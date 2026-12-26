@@ -123,6 +123,15 @@ pub(crate) struct NewUser {
 /// The refusal when a change would leave no enabled user who can manage users.
 const NO_MANAGER_LEFT: &str = "that would leave nobody able to manage users. Give that permission to someone else first";
 
+/// A refused change to the account `target` (its owner has more permissions, or it is the last
+/// user manager), in the trail once for each window, caller, action and account.
+fn refused(app: &App, a: &Session, ip: &str, action: &str, target: &str, e: ApiErr) -> ApiErr {
+    if app.login_ip.refusal(&format!("{action}|{}|{target}", a.user_id)).is_some() {
+        audit(app, &a.username, ip, action, target, &format!("refused: {}", e.message()));
+    }
+    e
+}
+
 /// The longest note on an account (D175).
 pub(crate) const NOTE_MAX: usize = 200;
 
@@ -214,11 +223,22 @@ pub(crate) async fn update_user(
     let serious = b.role.is_some() || (u.role == "admin" && (pw_change || b.disabled.is_some()));
     let serious = serious || b.groups.is_some() || b.perms.is_some() || has_web_access(&app, id)?;
     let a = need_users(&app, &h, &m, serious)?;
-    not_above(&app, &a, id)?;
+    let ip = ip_of(&addr);
+    let refuse = |action: &str, e: ApiErr| refused(&app, &a, &ip, action, &u.username, e);
+    if let Err(e) = not_above(&app, &a, id) {
+        let action = match (&b.role, b.disabled) {
+            _ if b.groups.is_some() || b.perms.is_some() => "user.access",
+            (Some(_), _) => "user.role",
+            (None, Some(true)) => "user.disable",
+            (None, Some(false)) => "user.enable",
+            _ if pw_change => "user.password_reset",
+            _ => "user.note",
+        };
+        return Err(refuse(action, e));
+    }
     if b.role.as_deref() == Some("admin") {
         within(&a, &crate::perm::builtin_perms(crate::perm::ADMINISTRATOR.id), "making this an administrator")?;
     }
-    let ip = ip_of(&addr);
     let note = b.note.as_deref().map(note_of).transpose()?;
     // A new password is checked before anything changes (a refusal or the
     // weak-password question leaves the account as it was).
@@ -258,7 +278,8 @@ pub(crate) async fn update_user(
             after.extend(app.db.group_perms(*g)?);
         }
         if last_admin && !after.contains(&Perm::UsersManage) {
-            return Err(ApiErr::bad("this is the last user who can manage users. Give that permission to someone else first"));
+            let e = "this is the last user who can manage users. Give that permission to someone else first";
+            return Err(refuse("user.access", ApiErr::bad(e)));
         }
         if id == a.user_id && !after.contains(&Perm::UsersManage) {
             return Err(ApiErr::bad("you cannot remove your own permission to manage users"));
@@ -266,7 +287,7 @@ pub(crate) async fn update_user(
         // Also stops anyone giving themselves more than they have (D60).
         within(&a, &after, "this access")?;
         if !app.db.set_user_access_keeping_a_manager(id, &groups, &direct)? {
-            return Err(ApiErr::bad(NO_MANAGER_LEFT));
+            return Err(refuse("user.access", ApiErr::bad(NO_MANAGER_LEFT)));
         }
         app.sessions.end_codes(id);
         let names: Vec<String> = app.db.list_groups()?.into_iter().filter(|g| groups.contains(&g.id)).map(|g| g.name).collect();
@@ -284,20 +305,21 @@ pub(crate) async fn update_user(
             return Err(ApiErr::bad("role must be admin or viewer"));
         }
         if last_admin && r != "admin" {
-            return Err(ApiErr::bad("cannot demote the last admin"));
+            return Err(refuse("user.role", ApiErr::bad("cannot demote the last admin")));
         }
         if !app.db.set_role_keeping_a_manager(id, r)? {
-            return Err(ApiErr::bad(NO_MANAGER_LEFT));
+            return Err(refuse("user.role", ApiErr::bad(NO_MANAGER_LEFT)));
         }
         app.sessions.end_codes(id);
         audit(&app, &a.username, &ip, "user.role", &format!("{} -> {r}", u.username), "ok");
     }
     if let Some(d) = b.disabled {
         if d && (last_admin || id == a.user_id) {
-            return Err(ApiErr::bad("cannot disable yourself or the last admin"));
+            let e = ApiErr::bad("cannot disable yourself or the last admin");
+            return Err(if last_admin { refuse("user.disable", e) } else { e });
         }
         if !app.db.set_disabled_keeping_a_manager(id, d)? {
-            return Err(ApiErr::bad(NO_MANAGER_LEFT));
+            return Err(refuse(if d { "user.disable" } else { "user.enable" }, ApiErr::bad(NO_MANAGER_LEFT)));
         }
         if d {
             app.sessions.delete_user(id);
@@ -343,12 +365,13 @@ pub(crate) async fn delete_user(State(app): St, h: HeaderMap, m: Method, Connect
     need(&app, &h, &m, Perm::UsersManage)?;
     let u = app.db.user_by_id(id)?.ok_or_else(ApiErr::not_found)?;
     let a = need_users(&app, &h, &m, has_web_access(&app, id)?)?;
-    not_above(&app, &a, id)?;
+    let refuse = |e: ApiErr| refused(&app, &a, &ip_of(&addr), "user.delete", &u.username, e);
+    not_above(&app, &a, id).map_err(refuse)?;
     if id == a.user_id {
         return Err(ApiErr::bad("you cannot delete yourself"));
     }
     if !app.db.delete_user_keeping_a_manager(id)? {
-        return Err(ApiErr::bad(NO_MANAGER_LEFT));
+        return Err(refuse(ApiErr::bad(NO_MANAGER_LEFT)));
     }
     app.sessions.delete_user(id);
     app.hub.kick_where(|v| v.user.eq_ignore_ascii_case(&u.username));

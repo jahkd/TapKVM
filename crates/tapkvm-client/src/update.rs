@@ -603,6 +603,57 @@ pub async fn install_from_box(server: &ServerEntry, info: &UpdateInfo, exe: &Pat
     Ok(Outcome::Restart { version: info.version.clone() })
 }
 
+/// The lock for an install over the program at `exe`: beside what is replaced, not in a Mac app,
+/// where a new file breaks the signature.
+fn lock_of(exe: &Path) -> PathBuf {
+    let (current, _) = places(exe);
+    current.with_file_name(format!(".{}.lock", current.file_name().unwrap_or_default().to_string_lossy()))
+}
+
+/// The version of the program at `exe`, as it says itself.
+fn version_at(exe: &Path) -> Option<String> {
+    use std::process::{Command, Stdio};
+    let mut child = Command::new(exe).arg("--version").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+    let st = wait_for(&mut child, Duration::from_secs(20)).ok()??;
+    let mut text = String::new();
+    std::io::Read::read_to_string(&mut child.stdout.take()?, &mut text).ok()?;
+    let v = text.strip_prefix("tapkvm-client ")?.trim().to_string();
+    (st.success() && Version::parse(&v).is_some()).then_some(v)
+}
+
+/// Install `offered` with `work`, which gets the path of the program: one window at a time.
+/// If another window installed it meanwhile, this one only has to start again: a second
+/// install would lose the older program, which is the way back ([`go_back`]).
+pub async fn one_window(offered: &str, work: impl AsyncFnOnce(PathBuf) -> anyhow::Result<Outcome>) -> anyhow::Result<Outcome> {
+    one_window_at(program_path()?, offered, work).await
+}
+
+async fn one_window_at(exe: PathBuf, offered: &str, work: impl AsyncFnOnce(PathBuf) -> anyhow::Result<Outcome>) -> anyhow::Result<Outcome> {
+    // Longer than the longest download.
+    let until = std::time::Instant::now() + Duration::from_secs(40 * 60);
+    let lock = loop {
+        match crate::config::try_lock(&lock_of(&exe)) {
+            Ok(Some(f)) => break Some(f),
+            Ok(None) => {
+                anyhow::ensure!(std::time::Instant::now() < until, "another TapKVM window still installs an update");
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+            // A folder that is not ours: a package, which its own service or the person installs.
+            Err(_) => break None,
+        }
+    };
+    if lock.is_some() {
+        let exe = exe.clone();
+        let there = tokio::task::spawn_blocking(move || version_at(&exe)).await?;
+        if let Some(version) = there.filter(|v| !is_newer(offered, v)) {
+            // The older program beside it is the way back of that install: it stays ([`settled`]).
+            UPDATED.store(true, std::sync::atomic::Ordering::Relaxed);
+            return Ok(Outcome::Restart { version });
+        }
+    }
+    work(exe).await
+}
+
 /// Install what GitHub's newest release offers (its signature checked).
 pub async fn install_from_github(o: &crate::github_update::Offer, exe: &Path) -> anyhow::Result<Outcome> {
     use crate::github_update::{Installed, Kind, install};
@@ -1189,6 +1240,47 @@ mod server_tests {
         std::fs::write(&exe, b"old client").unwrap();
         assert!(install_from_box(&entry(&s), &bad, &exe, &dir).await.unwrap_err().to_string().contains("checksum mismatch"));
         assert_eq!(std::fs::read(&exe).unwrap(), b"old client");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Two windows of one program install the same update: only the first one replaces the
+    /// program, so the version from before stays the way back.
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn two_windows_install_an_update_one_time() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        static INSTALLS: AtomicU32 = AtomicU32::new(0);
+        let dir = fake::tmp("update-windows");
+        let exe = dir.join("tapkvm-client");
+        let says = |v: &str| format!("#!/bin/sh\necho tapkvm-client {v}\n");
+        std::fs::write(&exe, says("1.4.0")).unwrap();
+        #[cfg(unix)]
+        std::fs::set_permissions(&exe, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        let window = |offered: &'static str| {
+            let (exe, new) = (exe.clone(), says(offered));
+            tokio::spawn(one_window_at(exe, offered, async move |exe: PathBuf| {
+                INSTALLS.fetch_add(1, Ordering::Relaxed);
+                let n = sibling(&exe, ".new");
+                std::fs::write(&n, new)?;
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                replace_exe(&exe, &n)?;
+                Ok(Outcome::Restart { version: offered.into() })
+            }))
+        };
+        let (a, b) = (window("1.4.1"), window("1.4.1"));
+        for r in [a, b] {
+            assert_eq!(r.await.unwrap().unwrap(), Outcome::Restart { version: "1.4.1".into() });
+        }
+        assert_eq!(INSTALLS.load(Ordering::Relaxed), 1);
+        assert_eq!(std::fs::read_to_string(&exe).unwrap(), says("1.4.1"));
+        assert_eq!(std::fs::read_to_string(sibling(&exe, ".old")).unwrap(), says("1.4.0"), "the way back");
+        // An older offer does not replace it; a newer one does.
+        assert_eq!(window("1.4.0").await.unwrap().unwrap(), Outcome::Restart { version: "1.4.1".into() });
+        window("1.4.2").await.unwrap().unwrap();
+        assert_eq!(std::fs::read_to_string(&exe).unwrap(), says("1.4.2"));
+        // The lock of a Mac app is not in the app.
+        let app = Path::new("/Applications/TapKVM.app/Contents/MacOS/tapkvm-client");
+        assert_eq!(lock_of(app), Path::new("/Applications/.TapKVM.app.lock"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

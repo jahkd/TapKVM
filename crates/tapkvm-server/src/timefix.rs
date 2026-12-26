@@ -68,8 +68,9 @@ pub fn clean_saved_lists(app: &App) {
         let items = crate::lists::split(&saved);
         let clean = if urls { crate::lists::urls(&items) } else { crate::lists::hosts(&items) };
         if clean.len() < items.len() && app.db.set_setting(key, &clean.join(",")).is_ok() {
-            tracing::info!("{key}: duplicates removed ({saved} → {})", clean.join(","));
-            fixed.push(format!("{key}={}", clean.join(",")));
+            let shown = crate::config_schema::shown(key, &clean.join(","));
+            tracing::info!("{key}: duplicates removed ({} → {} items: {shown})", items.len(), clean.len());
+            fixed.push(format!("{key}={shown}"));
         }
     }
     if !fixed.is_empty() {

@@ -128,8 +128,10 @@ pub(crate) async fn share_delete(State(app): St, h: HeaderMap, m: Method, Connec
         return Err(ApiErr::not_found());
     };
     // In use: like a USB drive (P-B7), choose another location first.
-    in_use(&app, std::path::Path::new(&share.mount_point()), "share")?;
-    let r = netd(&app, NetdRequest::ShareRemove { name: name.clone() }).await;
+    let r = match in_use(&app, std::path::Path::new(&share.mount_point()), "share") {
+        Ok(()) => netd(&app, NetdRequest::ShareRemove { name: name.clone() }).await,
+        Err(e) => Err(e),
+    };
     if r.is_ok() {
         list.retain(|s| s.name != name);
         app.db.set_setting("shares.list", &serde_json::to_string(&list).unwrap_or_default())?;
@@ -182,13 +184,18 @@ pub(crate) async fn usb_remove(State(app): St, h: HeaderMap, m: Method, ConnectI
     if !crate::usb_storage::valid_id(&id) {
         return Err(ApiErr::bad("invalid drive id"));
     }
-    in_use(&app, std::path::Path::new(&crate::usb_storage::mount_point(&id)), "drive")?;
-    let r = app.netd.request(&NetdRequest::UsbRemove { id: id.clone() }).await.map_err(|e| ApiErr::unavailable(e.to_string()))?;
-    audit(&app, &a.username, &ip_of(&addr), "usb.remove", &id, if r.ok { "ok" } else { "failed" });
-    if !r.ok {
-        return Err(ApiErr::bad(r.error.unwrap_or_default()));
-    }
-    Ok(Json(r.data))
+    let r = match in_use(&app, std::path::Path::new(&crate::usb_storage::mount_point(&id)), "drive") {
+        Ok(()) => netd(&app, NetdRequest::UsbRemove { id: id.clone() }).await,
+        Err(e) => Err(e),
+    };
+    // The name on the page, not only the id of the mount.
+    let text = |k: &str| r.as_ref().ok().and_then(|v| v[k].as_str()).filter(|t| !t.is_empty());
+    let what = match (text("label"), text("uuid")) {
+        (Some(label), Some(uuid)) => format!("{label} ({uuid})"),
+        _ => id,
+    };
+    audit(&app, &a.username, &ip_of(&addr), "usb.remove", &what, if r.is_ok() { "ok" } else { "failed" });
+    r
 }
 
 /// The storage location a recordings/backup folder is in (D97); a network

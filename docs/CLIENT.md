@@ -47,7 +47,7 @@ The script needs key-based SSH and sudo on that computer. It does not sign in to
    - *Sign in again…*, *Add by address* and *Add* for a box that is already saved compare the certificate with the saved one. If it is different, the client shows the same red warning, never the first question. If you accept, the sign-in screen comes next. If it is the same, the sign-in screen comes immediately. Signing in never changes a saved certificate. Only *Accept new certificate* changes it (D173).
 3. **Sign in** with username and password, and the authenticator code if the account has one. Or tick *Use a 6-digit pairing code from the admin* and enter a code. Click *Sign in* or press Enter. An admin makes the code on the admin page of the box: Clients & users → Add a client. The client does not keep the password. It clears the password and the codes when you sign in, click *Back* or *Reject*, or start a new probe. The box gives this computer a device token.
 
-The server list then has *Connect*, *Settings…* and a menu (*Make it the default*, *Sign in again…*, *Forget…*). *Forget…* removes the address, certificate and sign-in from this computer. The device stays in the list on the box until an admin removes it there (Clients & users, Devices).
+The server list then has *Connect*, *Settings…* and a menu (*Make it the default*, *Sign in again…*, *Forget…*). *Forget…* removes the address, certificate and sign-in from this computer. The device stays in the list on the box until an admin removes it there (Clients & users, Devices). Until then, its sign-in stays valid on the box. A sign-in that ends after you leave the form or forget the box is not kept. The client tells the box to end it.
 
 ### First contact: private addresses only
 
@@ -104,6 +104,7 @@ Rules:
   - While the client uses the tunnel, it checks the own address of the box in the background. When the address answers two times in a row, the client goes back to it, without a lost-connection message.
   - The client never uses the unencrypted local-network video (D62) through the tunnel. The Pi kiosk does the same (it runs this client).
   - If the tunnel answers with a different certificate, the client does not use it. It shows the red certificate warning (D41) with the fingerprint that the tunnel presented. It does not try the own address of the box again and again.
+  - If the certificate belongs to another box on your list, the warning names that box, and you cannot accept the certificate. The cause is usually one tunnel token on two boxes.
   - To remove a saved internet address, click *Remove* beside the field in Server settings, then *Save*. An empty field keeps the saved address.
   - *Open the admin page* is in the ⋯ menu of a saved box, and in the File menu while you watch it. It works at home and away (D185). The page opens in your browser through this program, with no certificate warning. Close the program, and the page stops. Away from home, an administrator must first turn on *Admin page over the internet…* in the same menu. The box then asks for the authenticator code or the password ([REMOTE-ACCESS.md](REMOTE-ACCESS.md#the-admin-page-over-the-internet-d185)). A box before 1.3.0 opens its page at its own address, at home only.
 - **Server list:** every saved server with *Connect*, *Settings…* and a menu (make it the default, sign in again, open the admin page, forget). Below are the boxes on the network that you do not have yet, then *Add by address*.
@@ -172,7 +173,7 @@ File → Preferences has the settings of the app on this computer:
 - the default server, and whether to connect to it at start
 - ask before closing while controlling a source
 - full screen at login (*Turn on* / *Turn off*, see [Full screen at login](#full-screen-at-login-kiosk))
-- the name of this device as the box shows it
+- the name of this device as the box shows it. The default is the name of the computer and a short mark, for example `office-pc (7f3a)`. Each installation makes its own mark one time. The box takes two devices of one user with the same name as one device, and revokes them together. Devices that are signed in keep the name that the box knows
 - the snapshots folder (when you set it, recordings go there too)
 - updates (see [Updates](#updates)).
 
@@ -219,6 +220,7 @@ The client always asks GitHub first. It asks the box only when GitHub has nothin
 - **A .deb or .rpm copy:** the client asks the update service of the package, which installs the new version (see *A package install* below).
 - **Without that service, or on a Mac where the app cannot be replaced:** the client downloads the file from GitHub and checks it. It keeps the file in Downloads. The notice tells you that one step is left. *Last step* (or Help → Install update) shows the `apt`, `dnf` or `open` command. The client never uses `sudo`. If the checked file is already in Downloads, the client does not download it again.
 - **A copy in a folder that you cannot write to** (for example `/usr/local/bin` as a normal user, or `C:\Program Files`): the client shows the notice only.
+- When more than one window is open, one window installs the update. The others wait for it, then use the installed version. The lock is a small file beside the program (`.tapkvm-client.lock`).
 - The client does not install the same version two times in one run. If an update fails, the notice shows the reason. Help → Install update tries again.
 
 **Start of the new version (D198):** the client starts again without a click when this does not disturb anybody.
@@ -269,6 +271,8 @@ A .deb, .rpm or Mac copy does not install the program of a box. There, Help → 
 This is a screen that only shows the box. The client plays the default server full screen while you are logged in (thus at boot, with automatic login). If the client stops, it starts again within 3 seconds.
 
 **Turn it on:** first, add the box in the window and sign in to it. Then select Preferences → Full screen at login → *Turn on*. It plays the default server, or the only saved server if there is one. It keeps the address of the server, so you can rename the server later. For a server with an IPv6 address it keeps the name: after a rename, select *Turn on* again. *Turn off* stops it.
+
+If the box is not on the list any more, the client opens the list and says so.
 - **Windows** keeps it running with a start entry for your user. **macOS** uses a LaunchAgent. **Linux** uses the launcher below.
 - The window fills the screen with one bar at the top: *Take control*, *Exit full screen* and *Quit*, then the status line. It starts in watch-only mode (D133).
 - **Quit** (on the toolbar) stops the screen until the next login. On Linux, `systemctl --user restart tapkvm-client` also starts it. After a crash, the screen starts again.
@@ -300,7 +304,11 @@ tapkvm-client-kiosk disable
   
   The file has mode 0600 on Unix. `TAPKVM_CLIENT_CONFIG` names a different file.
   
-  The client writes the file to a temporary file, flushes it to the disk, then renames it. If the file cannot be read at start (damaged, or edited by hand with an error), the client moves it to `client.toml.bad-<time>` and shows a message. It then starts with no saved servers, also when you start it with a server name. While this message shows, the client does not start again by itself after an update. The client never writes over a settings file that it cannot read.
+  The client writes the file to a temporary file, flushes it to the disk, then renames it. You can open more than one window: each change reads the file again under a lock (`client.toml.lock`), so no window removes what another one saved. A lock of a program that ended is free immediately.
+  
+  If the file cannot be read at start (damaged, or edited by hand with an error), the client moves it to `client.toml.bad-<time>` and shows a message. It then starts with no saved servers, also when you start it with a server name. While this message shows, the client does not start again by itself after an update. The client never writes over a settings file that it cannot read.
+  
+  The damaged file still holds the sign-ins of your boxes. When you do not need it any more, delete it. *Forget…* does not change it.
 - **Full screen at login on Linux:** `~/.config/tapkvm/kiosk.env` and the user service `~/.config/systemd/user/tapkvm-client.service`.
 - **The last update:** `update.tried`, beside `client.toml`, has the version that an update started. The client deletes it when that version ran for one minute.
 - **The window before a restart:** `restart.json`, beside `client.toml`, has the address of the box and the look of the window. The client writes it only when a service or `kiosk run` starts the new version. The next start reads it and deletes it.

@@ -1074,17 +1074,15 @@ async function loadTunnel() {
   rtState = r;
   $("#rt-card").classList.remove("hidden");
   const h = r.helper || {};
-  $("#rt-state").innerHTML = !r.helper ? '<span class="chip">root helper not running</span>'
-    : h.available === false ? '<span class="chip">not available on this CPU</span>'
-    : !r.enabled ? '<span class="chip">off</span>'
-    : h.connected ? `<span class="chip ok">connected</span> <span class="muted">cloudflared ${esc(h.version || "")}</span>`
-    : h.running ? '<span class="chip warn">connecting</span>' : '<span class="chip warn">not running</span>';
+  const st = tunnelState(r);
+  $("#rt-state").innerHTML = `<span class="chip ${esc(st.cls)}">${esc(st.text)}</span>`
+    + (st.cls === "ok" ? ` <span class="muted">cloudflared ${esc(h.version || "")}</span>` : "");
   if (r.host) $("#rt-host").value = r.host;
   const tf = tunnelForm(r);
   showIf("#rt-form", tf.show);
   $("#rt-on").textContent = tf.button;
   $("#rt-token").placeholder = tf.token;
-  showIf("#rt-off", r.enabled);
+  showIf("#rt-off", st.off);
   showIf("#rt-update", r.enabled);
   $("#rt-hint").textContent = r.enabled ? `The apps use ${r.host} when they cannot reach this device on the local network.` : "";
   const log = (h.log || []).join("\n");

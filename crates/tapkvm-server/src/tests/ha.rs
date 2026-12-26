@@ -585,3 +585,46 @@ async fn mqtt_connects_again_when_the_address_changes() {
     assert!(t.elapsed() < Duration::from_secs(3), "waited {:?}", t.elapsed());
     task.abort();
 }
+
+/// MQTT turned off, or moved to another broker or prefix: the retained
+/// discovery messages go, so Home Assistant has no dead device. Other changes
+/// leave them, since the next session writes them again.
+#[tokio::test]
+async fn the_old_broker_forgets_the_device_when_mqtt_is_off_or_moves() {
+    let old = "homeassistant";
+    for (key, value, goes) in
+        [("ha.mqtt_enabled", "0", true), ("ha.mqtt_prefix", "ha2", true), ("ha.mqtt_host", "", true), ("ha.allow_control", "1", false)]
+    {
+        let (app, _rx) = test_app();
+        let (broker, port) = Broker::new().await;
+        for (k, v) in [("mqtt_enabled", "1"), ("mqtt_host", "127.0.0.1"), ("mqtt_port", port.to_string().as_str())] {
+            app.db.set_setting(&format!("ha.{k}"), v).unwrap();
+        }
+        let task = tokio::spawn(crate::ha_mqtt::run(app.clone()));
+        let (mut c, _) = broker.accept(0).await;
+        let id = crate::ha_mqtt::node_id(&app);
+        let (state, avail) = (format!("tapkvm/{id}/state"), format!("tapkvm/{id}/availability"));
+        let mut kept: std::collections::BTreeSet<String> = c
+            .publishes_until(|g| g.iter().any(|(t, _, _)| *t == state))
+            .await
+            .into_iter()
+            .filter(|p| p.2 && !p.1.is_empty())
+            .map(|p| p.0)
+            .collect();
+        assert!(kept.iter().filter(|t| t.starts_with(old)).count() > 5, "{kept:?}");
+        eventually("connected", 5, || app.ha.mqtt.lock().unwrap().connected).await;
+        app.db.set_setting(key, value).unwrap();
+        app.ha.notify_changed();
+        for (t, p, retained) in c.publishes_until(|g| g.iter().any(|(t, p, _)| *t == avail && p == b"offline")).await {
+            if retained && p.is_empty() {
+                kept.remove(&t);
+            }
+        }
+        if goes {
+            assert_eq!(kept.into_iter().collect::<Vec<_>>(), [avail], "{key}: only the last word stays");
+        } else {
+            assert!(kept.contains(&state) && kept.iter().filter(|t| t.starts_with(old)).count() > 5, "{key}: {kept:?}");
+        }
+        task.abort();
+    }
+}

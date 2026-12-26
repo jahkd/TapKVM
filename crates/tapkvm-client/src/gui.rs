@@ -706,7 +706,8 @@ enum Screen {
 
 enum AsyncResult {
     Probe(String, anyhow::Result<net::ServerInfo>),
-    Login(anyhow::Result<ServerEntry>),
+    /// The number of the sign-in ([`TapKvmApp::login`]) and what the box said.
+    Login(u64, anyhow::Result<ServerEntry>),
     Discovered(Vec<crate::discover::Found>),
     Snapshot(anyhow::Result<PathBuf>),
     /// What this box answered (GitHub had nothing newer, or was not asked).
@@ -726,6 +727,15 @@ enum AsyncResult {
 enum UpdateOffer {
     Box(Box<ServerEntry>, crate::update::UpdateInfo),
     Github(crate::github_update::Offer),
+}
+
+impl UpdateOffer {
+    fn version(&self) -> &str {
+        match self {
+            Self::Box(_, i) => &i.version,
+            Self::Github(o) => &o.version,
+        }
+    }
 }
 
 /// How the program was started, and how it ends.
@@ -838,8 +848,9 @@ pub struct TapKvmApp {
     cfg: ClientConfig,
     screen: Screen,
     shared: Arc<Mutex<Shared>>,
-    /// The admin page that is open in the browser, served from here (D185).
-    admin_page: Option<tapkvm_reach::page::PageProxy>,
+    /// The admin page that is open in the browser, served from here (D185), and the address
+    /// of its box.
+    admin_page: Option<(String, tapkvm_reach::page::PageProxy)>,
     /// The box of the list whose admin page was asked for; none: the one that plays.
     page_box: Option<ServerEntry>,
     /// A box was asked for its admin page and did not answer yet.
@@ -855,6 +866,13 @@ pub struct TapKvmApp {
     totp: String,
     pair_code: String,
     use_pairing: bool,
+    /// The name of this device as typed in the sign-in form, saved with the sign-in.
+    device: Option<String>,
+    /// The number of the last sign-in or pairing. The answer of one with another number comes
+    /// too late: the person went back, forgot the box or plays another one.
+    login: u64,
+    /// The address of the box of that sign-in.
+    login_box: String,
     busy: bool,
     error: Option<String>,
     discovered: Vec<crate::discover::Found>,
@@ -957,6 +975,8 @@ impl TapKvmApp {
         if app.launch.fullscreen() {
             app.set_fullscreen(true, ctx);
         }
+        // The box to open is not saved: the message is in the list, not behind another box.
+        let at_start = at_start && app.error.is_none();
         let auto = autoconnect.or_else(|| at_start.then(|| app.cfg.find(None).cloned()).flatten());
         if let Some(s) = auto {
             app.start_player(s, ctx);
@@ -994,6 +1014,9 @@ impl TapKvmApp {
             totp: String::new(),
             pair_code: String::new(),
             use_pairing: false,
+            device: None,
+            login: 0,
+            login_box: String::new(),
             busy: false,
             error: None,
             discovered: vec![],
@@ -1095,12 +1118,12 @@ impl TapKvmApp {
         self.forget_secrets();
         // The link holds the one-time code: not kept in the field.
         self.address.clear();
-        let tx = self.results_tx.clone();
+        let (tx, no) = (self.results_tx.clone(), self.new_login(&link.host));
         let ctx = ctx.clone();
         let device = net::device_info(&self.cfg.device_name());
         self.rt.spawn(async move {
             let r = net::pair_link(&link.host, &link.fp, link.tunnel.as_deref(), &link.code, device).await;
-            let _ = tx.send(AsyncResult::Login(r));
+            let _ = tx.send(AsyncResult::Login(no, r));
             ctx.request_repaint();
         });
     }
@@ -1111,6 +1134,56 @@ impl TapKvmApp {
         self.password.clear();
         self.totp.clear();
         self.pair_code.clear();
+    }
+
+    /// The number of a sign-in or a pairing that starts now.
+    fn new_login(&mut self, address: &str) -> u64 {
+        self.login_box = crate::config::normalize_address(address);
+        self.login += 1;
+        self.login
+    }
+
+    /// The person does not wait for the sign-in that runs, if any: its answer comes too late.
+    fn drop_login(&mut self) {
+        self.login += 1;
+        self.busy = false;
+    }
+
+    /// A sign-in worked after the person went away from it: nothing is saved or opened. The
+    /// box is asked to end it, and the device can still be on its list.
+    fn late_login(&mut self, entry: ServerEntry) {
+        self.notify(format!(
+            "The sign-in to \"{}\" was stopped. This computer can be on the list of devices of the box.",
+            shown_name(&entry)
+        ));
+        self.rt.spawn(async move {
+            if let Err(e) = net::sign_out(&entry).await {
+                tracing::warn!("a sign-in that was stopped is not ended on the box: {e:#}");
+            }
+        });
+    }
+
+    /// Forget a saved box. What still uses its sign-in here ends too: the stream, the admin
+    /// page in the browser, and a sign-in or a question that waits for an answer.
+    fn forget(&mut self, address: &str, ctx: &egui::Context) {
+        let hp = crate::config::normalize_address(address);
+        let entry = self.cfg.servers.iter().find(|s| s.host_port() == hp).cloned().unwrap_or_default();
+        let this = |a: &str| a == hp || entry.was.iter().any(|w| w == a);
+        if self.current.as_ref().is_some_and(|c| c.host_port() == hp) {
+            self.perform_now(Action::Disconnect, ctx);
+        }
+        self.admin_page.take_if(|(a, _)| this(a));
+        self.page_box.take_if(|b| this(&b.host_port()));
+        if this(&self.login_box) {
+            self.drop_login();
+        }
+        self.change_cfg(|c| {
+            if !c.remove(address) {
+                // Another window saved its new address (D192).
+                c.servers.retain(|s| !(s.was.contains(&hp) && s.fingerprint == entry.fingerprint));
+                c.check_default();
+            }
+        });
     }
 
     /// The box answered a probe. A box saved at that address is checked against
@@ -1131,11 +1204,12 @@ impl TapKvmApp {
     fn sign_in(&mut self, address: String, info: net::ServerInfo, fingerprint: String, ctx: &egui::Context) {
         self.busy = true;
         self.error = None;
-        let tx = self.results_tx.clone();
+        let (tx, no) = (self.results_tx.clone(), self.new_login(&address));
         let ctx = ctx.clone();
         let (user, pw, totp, code, pairing) =
             (self.username.clone(), self.password.clone(), self.totp.clone(), self.pair_code.clone(), self.use_pairing);
-        let device = net::device_info(&self.cfg.device_name());
+        let typed = self.device.as_deref().map(str::trim).filter(|d| !d.is_empty());
+        let device = net::device_info(&typed.map_or_else(|| self.cfg.device_name(), str::to_string));
         self.rt.spawn(async move {
             let r = if pairing {
                 net::pair(&address, &fingerprint, &code, device).await
@@ -1153,14 +1227,14 @@ impl TapKvmApp {
                 tunnel: info.tunnel.clone(),
                 ..Default::default()
             });
-            let _ = tx.send(AsyncResult::Login(r));
+            let _ = tx.send(AsyncResult::Login(no, r));
             ctx.request_repaint();
         });
     }
 
     fn start_player(&mut self, server: ServerEntry, ctx: &egui::Context) {
         self.stop_player();
-        *self.shared.lock().unwrap() = Shared::default();
+        self.drop_login();
         let (tx, rx) = mpsc::unbounded_channel::<StreamEvent>();
         let (out_tx, out_rx) = mpsc::unbounded_channel();
         let (stop_tx, stop_rx) = watch::channel(false);
@@ -1247,13 +1321,15 @@ impl TapKvmApp {
         self.kvm_taken_in_fullscreen = false;
         self.take_when_secure = false;
         // The server list shows no connection (Help → Check for a newer version
-        // needs one).
-        *self.shared.lock().unwrap() = Shared::default();
+        // needs one). A new object: the threads of this stream can still write to the
+        // old one, and must not change what the next box shows.
+        self.shared = Arc::new(Mutex::new(Shared::default()));
     }
 
     fn poll_results(&mut self) {
         while let Ok(r) = self.results_rx.try_recv() {
-            if matches!(r, AsyncResult::Discovered(_) | AsyncResult::Probe(..) | AsyncResult::Login(_)) {
+            let late = matches!(&r, AsyncResult::Login(no, _) if *no != self.login);
+            if matches!(r, AsyncResult::Discovered(_) | AsyncResult::Probe(..) | AsyncResult::Login(..)) && !late {
                 self.busy = false;
             }
             match r {
@@ -1345,16 +1421,21 @@ impl TapKvmApp {
                         }
                     });
                 }
-                AsyncResult::Login(Ok(entry)) => {
+                AsyncResult::Login(_, Ok(entry)) if late => self.late_login(entry),
+                AsyncResult::Login(_, Err(_)) if late => {}
+                AsyncResult::Login(_, Ok(entry)) => {
                     self.forget_secrets();
+                    let device = self.device.take();
                     // Signing in again keeps the server's own name and profile.
-                    let entry = self.cfg.signed_in(entry);
-                    if let Err(e) = self.cfg.save() {
-                        self.error = Some(format!("could not save config: {e}"));
-                    }
+                    let entry = self.change_cfg(|c| {
+                        if let Some(d) = device {
+                            c.name_device(&d);
+                        }
+                        c.signed_in(entry)
+                    });
                     self.pending_connect = Some(entry);
                 }
-                AsyncResult::Login(Err(e)) => self.error = Some(format!("{e:#}")),
+                AsyncResult::Login(_, Err(e)) => self.error = Some(format!("{e:#}")),
             }
         }
     }
@@ -1501,8 +1582,7 @@ impl TapKvmApp {
     }
 
     /// Persist volume/mute: into the connected server's profile when it has
-    /// its own volume, else app-wide. Re-reads the file so changes made
-    /// meanwhile by the CLI are kept.
+    /// its own volume, else app-wide.
     fn save_audio_prefs(&mut self) {
         if self.audio_prefs_dirty.take().is_none() {
             return;
@@ -1521,15 +1601,12 @@ impl TapKvmApp {
                 cfg.muted = muted;
             }
         };
-        set(&mut self.cfg);
+        if let (_, Err(e)) = self.cfg.update(set) {
+            tracing::warn!("could not save volume: {e:#}");
+        }
         if let Some(c) = self.current.as_mut().filter(|c| c.profile.volume.is_some()) {
             c.profile.volume = Some(volume);
             c.profile.muted = Some(muted);
-        }
-        let mut fresh = ClientConfig::load().unwrap_or_else(|_| self.cfg.clone());
-        set(&mut fresh);
-        if let Err(e) = fresh.save() {
-            tracing::warn!("could not save volume: {e:#}");
         }
     }
 
@@ -1869,8 +1946,7 @@ impl TapKvmApp {
         let tx = self.results_tx.clone();
         let ctx = ctx.clone();
         self.rt.spawn(async move {
-            let r = async {
-                let exe = crate::update::program_path()?;
+            let work = async |exe: std::path::PathBuf| {
                 let done = match &offer {
                     UpdateOffer::Box(server, info) => crate::update::install_from_box(server, info, &exe, std::path::Path::new("/")).await,
                     UpdateOffer::Github(o) => crate::update::install_from_github(o, &exe).await,
@@ -1879,8 +1955,8 @@ impl TapKvmApp {
                     tokio::task::spawn_blocking(move || crate::update::check_new(&exe)).await??;
                 }
                 Ok(done)
-            }
-            .await;
+            };
+            let r = crate::update::one_window(offer.version(), work).await;
             let _ = tx.send(AsyncResult::Installed(r));
             ctx.request_repaint();
         });
@@ -2167,19 +2243,26 @@ impl TapKvmApp {
             ui.monospace(tls::pretty(fingerprint));
         }
         ui.add_space(4.0);
-        ui.weak("This is expected after the server was reinstalled, restored with a new certificate, or when the admin installed their own certificate. Otherwise someone may be intercepting the connection. Accept only if the new fingerprint matches the server's dashboard.");
+        // Another saved box: its address changed hands, or its tunnel leads to the wrong box.
+        let fp = tls::normalize_fp(&presented);
+        let other = |s: &&ServerEntry| s.host_port() != server.host_port() && tls::normalize_fp(&s.fingerprint) == fp;
+        let other = self.cfg.servers.iter().find(other).map(|s| s.name.clone()).filter(|_| !fp.is_empty());
+        if let Some(name) = &other {
+            ui.label(format!(
+                "This is the certificate of your saved box \"{name}\". The address of \"{}\" leads to the wrong box. Your sign-in was not sent.",
+                server.name
+            ));
+            ui.weak("Each box needs its own tunnel and its own tunnel token. If both entries are for the same box, forget one of them.");
+        } else {
+            ui.weak("This is expected after the server was reinstalled, restored with a new certificate, or when the admin installed their own certificate. Otherwise someone may be intercepting the connection. Accept only if the new fingerprint matches the server's dashboard.");
+        }
         let mut next = Screen::CertChanged { server: server.clone().into(), presented: presented.clone(), sign_in: sign_in.clone() };
         ui.add_space(6.0);
         ui.horizontal(|ui| {
-            if ui.button("Accept new certificate").clicked() {
+            if other.is_none() && ui.button("Accept new certificate").clicked() {
                 let mut s = server.clone();
                 s.fingerprint = presented.clone();
-                if !self.cfg.accept_certificate(&s.address, &presented) {
-                    self.cfg.upsert(s.clone());
-                }
-                if let Err(e) = self.cfg.save() {
-                    self.error = Some(format!("could not save: {e:#}"));
-                }
+                self.change_cfg(|c| c.accept_certificate(&s.address, &presented));
                 next = match &sign_in {
                     // Signing in again: the sign-in, pinned to the accepted certificate.
                     Some(info) => Screen::Login { address: s.address.clone(), info: info.clone(), fingerprint: presented.clone() },
@@ -2223,9 +2306,9 @@ impl TapKvmApp {
                 ui.end_row();
             }
             ui.label("This device");
-            let mut dn = self.cfg.device_name();
+            let mut dn = self.device.clone().unwrap_or_else(|| self.cfg.device_name());
             if ui.text_edit_singleline(&mut dn).changed() {
-                self.cfg.device_name = Some(dn);
+                self.device = Some(dn);
             }
             ui.end_row();
         });
@@ -2237,6 +2320,8 @@ impl TapKvmApp {
             }
             if ui.button("Back").clicked() {
                 self.forget_secrets();
+                self.drop_login();
+                self.device = None;
                 next = Screen::Servers;
             }
             if self.busy {
@@ -2518,10 +2603,13 @@ impl TapKvmApp {
     fn keep_new_addresses(&mut self) {
         let learned = self.shared.lock().unwrap().also_learned.take();
         let mut changed = false;
+        let mut found = None;
         if let (Some(also), Some(cur)) = (learned, self.current.as_mut()) {
             changed = self.cfg.set_also(&cur.host_port(), &also);
-            cur.also = also;
+            cur.also = also.clone();
+            found = Some((cur.host_port(), also));
         }
+        let mut moves = vec![];
         if self.dialog.is_none() {
             let moved = |s: &ServerEntry| Some((s.host_port(), tapkvm_reach::route::moved(&s.host_port(), &s.fingerprint)?));
             for (old, new) in self.cfg.servers.iter().filter_map(moved).collect::<Vec<_>>() {
@@ -2530,13 +2618,19 @@ impl TapKvmApp {
                 }
                 changed = true;
                 if let Some(cur) = self.current.as_mut().filter(|c| c.host_port() == old) {
-                    cur.was.insert(0, old);
-                    cur.address = new;
+                    cur.was.insert(0, old.clone());
+                    cur.address = new.clone();
                 }
+                moves.push((old, new));
             }
         }
         if changed {
-            self.save_cfg();
+            self.change_cfg(|c| {
+                if let Some((at, also)) = &found {
+                    c.set_also(at, also);
+                }
+                moves.iter().for_each(|(old, new)| _ = c.relocate(old, new));
+            });
         }
     }
 
@@ -2546,8 +2640,8 @@ impl TapKvmApp {
         if let (Some(t), Some(cur)) = (learned, self.current.as_mut()) {
             cur.tunnel = t.clone();
             let hp = cur.host_port();
-            if self.cfg.set_tunnel(&hp, t) {
-                self.save_cfg();
+            if self.cfg.set_tunnel(&hp, t.clone()) {
+                self.change_cfg(|c| c.set_tunnel(&hp, t));
             }
         }
     }

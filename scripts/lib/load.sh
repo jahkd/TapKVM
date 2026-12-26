@@ -19,21 +19,28 @@
 #   load_args "$@"; set -- "${LOAD_REST[@]}"     --jobs N, --max-load F (else automatic)
 #   load_init                                    detect and log the hardware
 #   load_plan TYPE COUNT [THREADS_PER_JOB]       -> LOAD_SLOTS, LOAD_SLOT_THREADS
-#   load_spawn TYPE NAME LOGFILE [--container C] [--threads N] -- CMD…   start when it fits (background)
+#   load_spawn TYPE NAME LOGFILE [--container C] [--threads N] [--limit SECONDS] -- CMD…   start when it fits (background)
 # Job types: heavy-* run one at a time (one heavy lane); light-* skip the load
 # gate and keep to LOAD_SLOTS or, if set, LOAD_LIGHT_SLOTS beside the heavy one.
 # A script run inside a job (check.sh's test stage, say) is given its share with
 # TAPKVM_CPU_LIMIT and TAPKVM_LOAD_NESTED=1, so it doesn't wait for load its own
 # parent run makes.
 #   load_wait_all                                -> LOAD_FAILED (names), returns 1 if any failed
+#   load_stop_all                                stop every job and its processes (for a trap)
+# A job with --limit that runs longer is stopped with all its processes: SIGTERM, and SIGKILL
+# for what is left after LOAD_GRACE seconds. Its log and LOAD_LIMITED say so, its status is 124.
+# Such a job has a process group of its own, so a Ctrl-C in the terminal does not reach it: the
+# script needs a trap with load_stop_all. A container is not a process of the job: a job that
+# starts one removes it in an EXIT trap.
 # A spawned job sees LOAD_SLOT_THREADS (also as CARGO_BUILD_JOBS and
 # RUST_TEST_THREADS) and runs at a lower priority (nice 10, ionice idle-ish), so
 # the desktop stays usable. Being root or already niced changes none of the sums.
 #
 # Settings: TAPKVM_JOBS (= --jobs; 1 is the old one-at-a-time), TAPKVM_MAX_LOAD
 # (= --max-load, default 0.9), TAPKVM_LOAD_WAIT (seconds to wait for load that
-# is not ours before starting one job anyway, default 120), TAPKVM_LOAD_ROOT (a
-# fake / for the tests).
+# is not ours before starting one job anyway, default 120), TAPKVM_LIMIT_FACTOR (a
+# whole number, each --limit is multiplied by it, default 1), TAPKVM_LOAD_GRACE and
+# TAPKVM_LOAD_ROOT (seconds after SIGTERM, and a fake /, for the tests).
 
 LOAD_ROOT="${TAPKVM_LOAD_ROOT:-}"
 LOAD_JOBS="${TAPKVM_JOBS:-auto}"
@@ -41,6 +48,8 @@ LOAD_MAX="${TAPKVM_MAX_LOAD:-0.9}"
 LOAD_MARGIN_KB=$((768 * 1024))         # kept free on top of a job's peak
 LOAD_DISK_MIN_KB=$((5 * 1024 * 1024))  # never start a job below 5 GB free
 LOAD_REST=()
+LOAD_LIMIT_FACTOR="${TAPKVM_LIMIT_FACTOR:-1}"
+LOAD_GRACE="${TAPKVM_LOAD_GRACE:-30}"
 
 load_log() { printf '    [load] %s\n' "$*" >&2; }
 
@@ -58,6 +67,7 @@ load_args() {
   done
   case "$LOAD_JOBS" in auto | [1-9] | [1-9][0-9] | [1-9][0-9][0-9]) ;; *) echo "--jobs: a number from 1, or auto (got '$LOAD_JOBS')" >&2; return 2 ;; esac
   awk -v m="$LOAD_MAX" 'BEGIN { exit !(m > 0 && m <= 1) }' || { echo "--max-load: a fraction above 0 and at most 1 (got '$LOAD_MAX')" >&2; return 2; }
+  case "$LOAD_LIMIT_FACTOR" in [1-9] | [1-9][0-9]) ;; *) echo "TAPKVM_LIMIT_FACTOR: a whole number from 1 to 99 (got '$LOAD_LIMIT_FACTOR')" >&2; return 2 ;; esac
 }
 
 _load_os() { uname -s 2>/dev/null || echo Linux; }
@@ -136,7 +146,7 @@ load_peak() { local p; p=$(_load_recorded "$1"); if [ -n "$p" ]; then echo "$p";
 
 # _load_locked FILE CMD…: run CMD while holding FILE.lock: flock where there is
 # one; elsewhere (macOS) a lock file created with O_EXCL (set -C) holding the
-# owner's PID, taken over when that process is gone (_load_reap). A holder
+# owner's PID, taken over when that process is gone (_load_unlock). A holder
 # removes only its own lock file.
 _load_locked() {
   local l="$1.lock" rc=0 owner me=${BASHPID:-$$} mine; shift
@@ -147,22 +157,22 @@ _load_locked() {
   mine="$$ $me"
   while ! ( set -C; echo "$mine" > "$l.pid" ) 2>/dev/null; do
     owner=$(awk '{ print $2 }' "$l.pid" 2>/dev/null || true)
-    if [ -n "$owner" ] && ! kill -0 "$owner" 2>/dev/null; then _load_reap "$l" "$owner"; fi
+    if [ -n "$owner" ] && ! kill -0 "$owner" 2>/dev/null; then _load_unlock "$l" "$owner"; fi
     sleep 0.1
   done
   "$@" || rc=$?
   [ "$(cat "$l.pid" 2>/dev/null || true)" != "$mine" ] || unlink "$l.pid" 2>/dev/null || true
   return "$rc"
 }
-# _load_reap LOCK OWNER: remove LOCK.pid if OWNER, who is gone, still holds it
+# _load_unlock LOCK OWNER: remove LOCK.pid if OWNER, who is gone, still holds it
 # (1.0.15). Between reading the owner and removing the file, the owner may have
 # finished and another writer taken the lock: removing by name then deleted a
 # live lock and two writers wrote at once. So the owner is read again under
 # LOCK.reap (O_EXCL): the file of an owner who is gone changes only by reaping,
 # and reapers take turns. A reap lock older than a minute was left by a reaper
-# that died, and is removed.
-# shellcheck disable=SC2329  # called by _load_locked above
-_load_reap() {
+# that died, and is removed. (Its own name: as _load_reap, the function for finished jobs
+# below took its place, and a lock of an owner who is gone was waited for without end.)
+_load_unlock() {
   local l=$1 owner=$2
   if ! ( set -C; echo "$$" > "$l.reap" ) 2>/dev/null; then
     [ -z "$(find "$l.reap" -mmin +1 2>/dev/null || true)" ] || unlink "$l.reap" 2>/dev/null || true
@@ -249,9 +259,9 @@ load_fits() {
 }
 
 # Running jobs (parallel arrays: bash 3.2 has no associative arrays).
-LOAD_PIDS=(); LOAD_NAMES=(); LOAD_TYPES=(); LOAD_PEAKF=(); LOAD_SAMPLERS=(); LOAD_FAILED=(); LOAD_DONE=(); LOAD_T0=(); LOAD_ELAPSED=()
+LOAD_PIDS=(); LOAD_NAMES=(); LOAD_TYPES=(); LOAD_PEAKF=(); LOAD_SAMPLERS=(); LOAD_FAILED=(); LOAD_DONE=(); LOAD_T0=(); LOAD_ELAPSED=(); LOAD_LIMITS=(); LOAD_LIMITED=()
 LOAD_DIR=""
-_load_dir() { [ -n "$LOAD_DIR" ] || LOAD_DIR=$(mktemp -d "${TMPDIR:-/tmp}/tapkvm-load.XXXXXX"); echo "$LOAD_DIR"; }
+_load_dir() { [ -n "$LOAD_DIR" ] || LOAD_DIR=$(mktemp -d "${TMPDIR:-/tmp}/tapkvm-load.XXXXXX"); }   # not in $(...): LOAD_DIR must stay set
 
 # The memory a job uses now: its processes, or its container (kB).
 _load_usage() { # _load_usage PID [CONTAINER]
@@ -288,15 +298,64 @@ _load_running() { # [PREFIX]: running jobs, or those whose type starts with PREF
   echo "$n"
 }
 
-# load_spawn TYPE NAME LOGFILE [--container C] [--threads N] -- CMD…
+# _load_tree ROOTS: the processes that belong to ROOTS now, one "pid:group" a line: a root,
+# its group, and everything that descends from it. A root is a pid, or a line of an earlier
+# call: then a process whose parent has ended is still found, and another process that got
+# the same pid is not taken.
+_load_tree() {
+  { ps -A -o pid= -o ppid= -o pgid= -o stat= 2>/dev/null || true; } | awk -v roots="$(echo "$1" | tr '\n' ' ')" '
+    $4 !~ /^Z/ { pp[$1] = $2; g[$1] = $3 }
+    END {
+      n = split(roots, r, " ")
+      for (i = 1; i <= n; i++) {
+        if (split(r[i], a, ":") == 1) { root[a[1]] = 1; group[a[1]] = 1 }
+        else if ((a[1] in g) && g[a[1]] == a[2]) root[a[1]] = 1
+      }
+      for (p in pp) {
+        q = p
+        while (q != 0 && (q in pp) && !(q in root)) q = pp[q]
+        if ((q in root) || (g[p] in group)) print p ":" g[p]
+      }
+    }'
+}
+# _load_kill PIDS: stop these and all their processes (see _load_tree). SIGCONT: a process that
+# is stopped, because it asked the terminal something, gets the SIGTERM only when it goes on.
+_load_kill() {
+  local all=$1 now t=0 p
+  now=$(_load_tree "$all")
+  for p in $now; do kill -s TERM "${p%:*}" 2>/dev/null && kill -s CONT "${p%:*}" 2>/dev/null || true; done
+  while [ -n "$now" ] && [ "$t" -lt $((LOAD_GRACE * 2 + 20)) ]; do
+    if [ "$t" -ge $((LOAD_GRACE * 2)) ]; then
+      for p in $now; do kill -s KILL "${p%:*}" 2>/dev/null || true; done
+    fi
+    sleep 0.5; t=$((t + 1))
+    all="$all $now"; now=$(_load_tree "$all")
+  done
+}
+# load_stop_all: every background process of this shell, with the samplers.
+load_stop_all() {
+  _load_kill "$(jobs -p)"
+  [ -z "$LOAD_DIR" ] || rm -rf "$LOAD_DIR"; LOAD_DIR=""
+}
+# _load_over NAME LOG LIMIT PID: the job runs longer than its limit.
+_load_over() {
+  local p names
+  names=$(for p in $(_load_tree "$4"); do ps -o comm= -p "${p%:*}" 2>/dev/null || true; done | sed 's|.*/||' | sort -u | tr '\n' ' ')
+  _load_kill "$4"
+  printf '\nTIME LIMIT: %s did not end in %s seconds, so it was stopped. It still ran: %s\nIf the computer is only slow: TAPKVM_LIMIT_FACTOR=%s makes each limit longer.\n' \
+    "$1" "$3" "$names" "$((LOAD_LIMIT_FACTOR + 1))" >> "$2"
+}
+
+# load_spawn TYPE NAME LOGFILE [--container C] [--threads N] [--limit SECONDS] -- CMD…
 # (--threads: this job's share instead of LOAD_SLOT_THREADS)
 LOAD_FORCED=0
 load_spawn() {
-  local type=$1 name=$2 log=$3 container="" waited=0 dir pid peakf threads=$LOAD_SLOT_THREADS; shift 3
+  local type=$1 name=$2 log=$3 container="" waited=0 dir pid peakf limit=0 threads=$LOAD_SLOT_THREADS; shift 3
   if [ "${1:-}" = --container ]; then container=$2; shift 2; fi
   if [ "${1:-}" = --threads ]; then threads=$2; shift 2; fi
+  if [ "${1:-}" = --limit ]; then limit=$(($2 * LOAD_LIMIT_FACTOR)); shift 2; fi
   [ "${1:-}" = -- ] && shift
-  dir=$(_load_dir)
+  _load_dir; dir=$LOAD_DIR
   while :; do
     _load_reap
     if load_fits "$type" "$(_load_running)" "$(_load_reserved)"; then break; fi
@@ -313,17 +372,34 @@ load_spawn() {
   peakf="$dir/$(echo "$name" | tr -c 'A-Za-z0-9._-' '_')"
   : > "$peakf"
   # A subshell lowers its own priority, then runs the job (a program or a shell function).
-  ( _load_job "$threads" "$@" ) > "$log" 2>&1 &
-  pid=$!
-  # The sampler: the job's peak memory, once a second.
-  ( peak=0; while kill -0 "$pid" 2>/dev/null; do
+  if [ "$limit" = 0 ]; then
+    ( _load_job "$threads" "$@" ) > "$log" 2>&1 &
+    pid=$!
+  else
+    # set -m gives it a process group of its own. It must not read the terminal then.
+    set -m
+    ( set +m; _load_job "$threads" "$@" ) < /dev/null > "$log" 2>&1 &
+    pid=$!
+    set +m
+  fi
+  # The sampler: the job's peak memory and its limit, once a second. A step is at most 10 s:
+  # the time that the computer slept does not count.
+  ( peak=0; used=0; t=$(date +%s)
+    while kill -0 "$pid" 2>/dev/null; do
       u=$(_load_usage "$pid" "$container"); echo "$u" > "$peakf.now"
       [ "$u" -gt "$peak" ] && { peak=$u; echo "$peak" > "$peakf"; }
       sleep 1
+      [ "$limit" -gt 0 ] || continue
+      d=$(($(date +%s) - t)); t=$((t + d))
+      [ "$d" -le 10 ] || d=10
+      [ "$d" -le 0 ] || used=$((used + d))
+      if [ "$used" -ge "$limit" ] && kill -0 "$pid" 2>/dev/null; then
+        : > "$peakf.limit"; _load_over "$name" "$log" "$limit" "$pid"
+      fi
     done ) &
   LOAD_SAMPLERS+=($!)
   LOAD_T0+=("$(date +%s)")
-  LOAD_PIDS+=("$pid"); LOAD_NAMES+=("$name"); LOAD_TYPES+=("$type"); LOAD_PEAKF+=("$peakf")
+  LOAD_PIDS+=("$pid"); LOAD_NAMES+=("$name"); LOAD_TYPES+=("$type"); LOAD_PEAKF+=("$peakf"); LOAD_LIMITS+=("$limit")
 }
 
 # The job's side of load_spawn, in its own subshell: lower priority, its thread
@@ -344,6 +420,7 @@ _load_reap() {
     kill -0 "${LOAD_PIDS[$i]}" 2>/dev/null && continue
     rc=0; wait "${LOAD_PIDS[$i]}" || rc=$?
     wait "${LOAD_SAMPLERS[$i]}" 2>/dev/null || true
+    if [ -e "${LOAD_PEAKF[$i]}.limit" ]; then rc=124; LOAD_LIMITED+=("${LOAD_NAMES[$i]}=${LOAD_LIMITS[$i]}"); fi
     load_record "${LOAD_TYPES[$i]}" "$(cat "${LOAD_PEAKF[$i]}" 2>/dev/null || echo 0)"
     LOAD_DONE+=("${LOAD_NAMES[$i]}=$rc")
     LOAD_ELAPSED+=("${LOAD_NAMES[$i]}=$(( $(date +%s) - LOAD_T0[i] ))")
@@ -363,6 +440,9 @@ load_wait_all() {
 
 # load_status NAME: the exit status of a finished job (empty if unknown).
 load_status() { local d; for d in ${LOAD_DONE[@]+"${LOAD_DONE[@]}"}; do if [ "${d%=*}" = "$1" ]; then echo "${d##*=}"; fi; done; }
+
+# load_limited NAME: the limit in seconds at which the job was stopped (empty if it was not).
+load_limited() { local d; for d in ${LOAD_LIMITED[@]+"${LOAD_LIMITED[@]}"}; do if [ "${d%=*}" = "$1" ]; then echo "${d##*=}"; fi; done; }
 
 # load_elapsed NAME: how many seconds a finished job ran.
 load_elapsed() { local d; for d in ${LOAD_ELAPSED[@]+"${LOAD_ELAPSED[@]}"}; do if [ "${d%=*}" = "$1" ]; then echo "${d##*=}"; fi; done; }

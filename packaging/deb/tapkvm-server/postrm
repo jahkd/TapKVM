@@ -2,14 +2,28 @@
 # tapkvm-server postrm. Data is never deleted automatically: /var/lib/tapkvm holds the
 # database (accounts, audit chain), /etc/tapkvm the config written by setup-pi.sh,
 # /opt/tapkvm the releases and Lynis (D89, D101), /var/lib/tapkvm the
-# Lynis reports.
+# Lynis reports. One exception on purge: the token of the tunnel for remote access,
+# with cloudflared and its user. It opens the owner's tunnel, and it is no record.
 set -e
 case "$1" in
   remove|purge)
     if [ -d /run/systemd/system ]; then systemctl daemon-reload >/dev/null 2>&1 || true; fi
     ;;
 esac
+if [ "$1" = remove ] && [ -e /etc/tapkvm-tunnel ]; then
+  echo "Kept /etc/tapkvm-tunnel (the token of the tunnel for remote access). 'apt purge tapkvm-server' deletes it."
+fi
 if [ "$1" = purge ]; then
+  if [ -e /etc/tapkvm-tunnel ]; then
+    echo "The token of the tunnel for remote access is deleted. Delete the tunnel in Cloudflare too if you no longer need it."
+  fi
+  rm -rf /etc/tapkvm-tunnel /usr/lib/tapkvm/cloudflared /usr/lib/tapkvm/cloudflared.prev /usr/lib/tapkvm/.cloudflared-work
+  rmdir /usr/lib/tapkvm 2>/dev/null || true
+  rm -f /etc/systemd/system/tapkvm-tunnel.service /etc/systemd/system/multi-user.target.wants/tapkvm-tunnel.service \
+        /etc/systemd/system/tapkvm-server.service.wants/tapkvm-tunnel.service
+  rmdir /etc/systemd/system/tapkvm-server.service.wants 2>/dev/null || true
+  if getent passwd tapkvm-tunnel >/dev/null; then userdel tapkvm-tunnel 2>/dev/null || true; fi
+  if getent group tapkvm-tunnel >/dev/null; then groupdel tapkvm-tunnel 2>/dev/null || true; fi
   for u in tapkvm-server tapkvm-netd; do
     rm -f "/etc/systemd/system/multi-user.target.wants/$u.service"
     # D134: the copies setup made, when they run our program.

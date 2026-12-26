@@ -52,7 +52,9 @@ pub async fn risk_reset(
     let Some(r) = crate::risk::find(&b.code) else {
         return Err(ApiErr::bad("not a known risk"));
     };
-    let target = Some(b.target.as_str()).filter(|t| !t.is_empty());
+    // The board limit is accepted for one board: without a name, this one.
+    let here = (r.code == crate::risk::VIDEO_BOARD_LIMIT).then(crate::boxid::this_board);
+    let target = Some(b.target.as_str()).filter(|t| !t.is_empty()).or(here);
     let was = crate::risk::reset(&app, r.code, target);
     if was && r.code == crate::risk::VIDEO_BOARD_LIMIT {
         // The pipeline reads the limit when it starts.
@@ -247,13 +249,18 @@ pub async fn recording_delete(
     Json(q): Json<NameQ>,
 ) -> R {
     let a = need(&app, &h, &m, Perm::RecordingManage)?;
-    if app.recorder.status.lock().unwrap().file.as_deref() == Some(q.name.as_str()) {
-        return Err(ApiErr::bad("stop the recording first"));
-    }
-    let p = crate::recording::file_in(&recording_dir(&app), &q.name).ok_or_else(ApiErr::not_found)?;
-    std::fs::remove_file(p)?;
-    audit(&app, &a.username, &ip_of(&addr), "recording.delete", &q.name, "ok");
-    Ok(Json(json!({"ok": true})))
+    let r = if app.recorder.status.lock().unwrap().file.as_deref() == Some(q.name.as_str()) {
+        Err(ApiErr::bad("stop the recording first"))
+    } else {
+        let p = crate::recording::file_in(&recording_dir(&app), &q.name).ok_or_else(ApiErr::not_found)?;
+        std::fs::remove_file(p).map_err(ApiErr::from)
+    };
+    let result = match &r {
+        Ok(()) => "ok",
+        Err(e) => e.message(),
+    };
+    audit(&app, &a.username, &ip_of(&addr), "recording.delete", &q.name, result);
+    r.map(|()| Json(json!({"ok": true})))
 }
 
 // ------------------------------------------------------------------ metrics
@@ -477,7 +484,7 @@ pub async fn clock_settings(
             return Err(ApiErr::bad("at most 6 HTTPS time sources"));
         }
         app.db.set_setting("clock.https_sources", &l.join(","))?;
-        changed.push(format!("https_sources={}", l.join(",")));
+        changed.push(format!("https_sources={}", crate::config_schema::shown("clock.https_sources", &l.join(","))));
     }
     if let Some(l) = b.ntp_servers {
         let l = crate::lists::hosts(l);
@@ -1018,6 +1025,20 @@ pub struct MediaUploadQ {
     overwrite: bool,
 }
 
+/// The USB device that shows the images (tests can stand in one).
+fn gadget_dir() -> PathBuf {
+    #[cfg(test)]
+    if let Some(d) = TEST_GADGET.with(|t| t.borrow().clone()) {
+        return d;
+    }
+    std::path::Path::new(crate::netd_kvm::GADGET_ROOT).join(crate::netd_kvm::GADGET)
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static TEST_GADGET: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
 /// Upload an image into the library (the request body is the file).
 pub async fn kvm_media_upload(
     axum::extract::State(app): St,
@@ -1031,11 +1052,12 @@ pub async fn kvm_media_upload(
     let size = content_length(&h)?;
     let dir = crate::kvm::media::dir(&app.cfg);
     // Replacing the image that is in the drive would change it under the source.
-    let gadget = std::path::Path::new(crate::netd_kvm::GADGET_ROOT).join(crate::netd_kvm::GADGET);
-    if crate::kvm::media::status(&gadget).1.is_some_and(|i| i.name == q.name) {
-        return Err(ApiErr::bad("that image is in the drive: eject it first"));
-    }
-    let r = crate::kvm::media::save_upload(&dir, &q.name, size, q.overwrite, body.into_data_stream()).await;
+    let gadget = gadget_dir();
+    let r = if crate::kvm::media::status(&gadget).1.is_some_and(|i| i.name == q.name) {
+        Err("that image is in the drive: eject it first".to_string())
+    } else {
+        crate::kvm::media::save_upload(&dir, &q.name, size, q.overwrite, body.into_data_stream()).await
+    };
     audit(
         &app,
         &a.username,
@@ -1056,12 +1078,19 @@ pub async fn kvm_media_delete(
     Path(name): Path<String>,
 ) -> R {
     let a = need_elev(&app, &h, &m, Perm::KvmMedia)?;
-    let gadget = std::path::Path::new(crate::netd_kvm::GADGET_ROOT).join(crate::netd_kvm::GADGET);
-    if crate::kvm::media::status(&gadget).1.is_some_and(|i| i.name == name) {
-        return Err(ApiErr::bad("that image is in the drive: eject it first"));
+    let gadget = gadget_dir();
+    let dir = crate::kvm::media::dir(&app.cfg);
+    // A name that is no image of the library is a mistake, not a delete.
+    let known = crate::kvm::media::valid_name(&name) && dir.join(&name).is_file();
+    let r = if crate::kvm::media::status(&gadget).1.is_some_and(|i| i.name == name) {
+        Err("that image is in the drive: eject it first".to_string())
+    } else {
+        crate::kvm::media::delete(&dir, &name)
+    };
+    if known {
+        audit(&app, &a.username, &ip_of(&addr), "kvm.media_delete", &name, r.as_ref().map_or_else(|e| e.as_str(), |()| "ok"));
     }
-    crate::kvm::media::delete(&crate::kvm::media::dir(&app.cfg), &name).map_err(ApiErr::bad)?;
-    audit(&app, &a.username, &ip_of(&addr), "kvm.media_delete", &name, "ok");
+    r.map_err(ApiErr::bad)?;
     Ok(Json(json!({ "deleted": name })))
 }
 

@@ -539,7 +539,7 @@ of the app (F, M, S, P) are off, so the keys go to the device.
 
 In *System → Storage & backup*, recordings and scheduled backups each have a **Where** list and a sub-folder:
 
-- **USB drive**: connect it, open *USB drives*, and push **Use**. TapKVM mounts it now, and each time you connect it. Before you disconnect it permanently, push **Stop using**.
+- **USB drive**: connect it, open *USB drives*, and push **Use**. TapKVM mounts it now, and each time you connect it. Before you disconnect it permanently, push **Stop using**. If something still uses the drive, TapKVM says so and keeps it: do not disconnect it then.
 - **Network share**: add it under *Network shares* first. TapKVM writes as its own service account (`tapkvm`), so the share must let that account write.
   - Some NFS servers map root to nobody (`root_squash`, the default). On these servers, export the folder with `all_squash,anonuid=<tapkvm's uid>,anongid=<its gid>`.
   - If TapKVM cannot write to a folder, the page names the uid.
@@ -746,12 +746,14 @@ the same section. Then an administrator can open it from a TapKVM app that is
 signed in, on each network. Other accounts can open it at home only.
 
 [REMOTE-ACCESS.md](REMOTE-ACCESS.md) tells how to
-set up the tunnel in Cloudflare and how to turn it on here. To add an app that
+set up the tunnel in Cloudflare and how to turn it on here. Each box needs its
+own tunnel and its own token. To add an app that
 is away from home, use the pairing link or the QR code (§6).
 
 On a slow board, it can take minutes to turn it on, because the box first
 downloads and checks cloudflared. The button and the bell show each step. If
-you push the button again while the task runs, you follow the same task.
+you push the button again while the task runs, you follow the same task. To use
+another hostname or token, wait until the task ends.
 
 ## 13. Time
 
@@ -803,7 +805,7 @@ needs it only when you change *Automatic* or the Linux system log settings.
 
 | Card | Use |
 |---|---|
-| **Linux users & SSH keys** | Accounts to log in to the box itself (not TapKVM accounts). New accounts get zsh with Oh My Zsh as their shell, as every other account on the device. Add public keys, or *Generate keypair…* |
+| **Linux users & SSH keys** | Accounts to log in to the box itself (not TapKVM accounts). New accounts get zsh with Oh My Zsh as their shell, as every other account on the device. Add public keys, or *Generate keypair…*. While SSH password login is off, TapKVM does not delete the last SSH key or the account that has it. A deleted account also goes from the web terminal |
 | **SSH server** | Password login on/off (refused until someone has a key), root login policy |
 | **Network shares** | NFS or SMB (Windows, NAS) folders mounted at `/mnt/tapkvm/<name>`. Select one as the folder for scheduled backups or recordings. Shows whether it is mounted, and the free space |
 | **Backup & restore** | TapKVM restores only encrypted `.tapkvmbak` backups, and refuses the old `.tar.gz` backups. Restore works with backups from the same or an older TapKVM. TapKVM refuses newer backups, so update first. Settings of features added after the backup keep their current values. Each backup holds users, devices, settings, audit trail, certificate, configuration, Wi-Fi networks and SSH policy, encrypted. It still holds secrets, so keep the files private. *Restore* replaces all of it and restarts TapKVM |

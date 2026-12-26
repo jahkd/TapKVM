@@ -26,7 +26,15 @@ These items work:
   off. The first contact goes only to private addresses, as on the desktop
   ([CLIENT.md](CLIENT.md#first-contact-private-addresses-only)).
 - **Sign-in** as an app (`POST /api/login`, `platform: "android"`). The app
-  does not keep the password, and it never logs the device token.
+  does not keep the password, and it never logs the device token. If you
+  remove the box while its sign-in runs, the app does not keep the sign-in and
+  tells the box to end it.
+- **The name of the phone:** the box lists the phone under its model and a
+  short mark, for example `Phone 8 (7f3a)`. Each installation makes its own
+  mark one time (`device-mark` in the private storage). Thus two phones of one
+  user are two devices, and you can revoke one of them. A phone that is signed
+  in keeps the name that the box knows until it signs in again. The old entry
+  then stays on the list of the box until you revoke it.
 - **Boxes are kept (D162):** the app keeps the same fields that the desktop
   keeps in `client.toml`. These are the name, address, pinned certificate,
   device token and tunnel hostname. They are in `boxes.json` in the private
@@ -83,7 +91,8 @@ These items work:
   stream uses its tunnel. The stream checks the tunnel first: the pinned
   certificate of the box must answer through it. When the address answers
   again, the stream goes back to it in the background. The viewer bar shows
-  the route.
+  the route. If the tunnel leads to a box with another certificate, the stream
+  ends and says so. That box gets no sign-in.
 - **Add a box over the internet (D176):** scan the pairing code on the admin
   page of the box. While remote access is on, the code also names the tunnel
   of the box. When the box does not answer on its own address, the app pairs

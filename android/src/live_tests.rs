@@ -233,18 +233,29 @@ fn new_password() -> String {
 fn sign_in_as_an_app_over_the_pinned_certificate() {
     let pw = new_password();
     let s = login_box();
-    assert_eq!(sign_in(&s.addr, &s.fingerprint, "ann", &pw, "  "), Ok("dev-token".into()));
+    assert_eq!(sign_in(&s.addr, &s.fingerprint, "ann", &pw, "  ", "Phone 8 (1a2b)"), Ok("dev-token".into()));
     let b = s.requests()[0].json();
     assert_eq!(
         (b["username"].as_str(), b["password"].as_str(), b["device"]["platform"].as_str()),
         (Some("ann"), Some(pw.as_str()), Some("android"))
     );
     assert!(b.get("totp").is_none(), "no code typed, none sent: {b}");
-    assert_eq!(sign_in(&s.addr, &s.fingerprint, "otp", &pw, " 123456 "), Ok("otp-token".into()));
-    let e = sign_in(&s.addr, &s.fingerprint, "otp", &pw, "").unwrap_err();
+    assert_eq!(b["device"]["name"], "Phone 8 (1a2b)");
+    assert_eq!(sign_in(&s.addr, &s.fingerprint, "otp", &pw, " 123456 ", "Phone 8 (1a2b)"), Ok("otp-token".into()));
+    let e = sign_in(&s.addr, &s.fingerprint, "otp", &pw, "", "Phone 8 (1a2b)").unwrap_err();
     assert!(e.contains("authenticator code"), "{e}");
-    let e = sign_in(&s.addr, &s.fingerprint, "bob", &pw, "").unwrap_err();
+    let e = sign_in(&s.addr, &s.fingerprint, "bob", &pw, "", "Phone 8 (1a2b)").unwrap_err();
     assert!(e.contains("wrong username or password") && e.contains("401"), "{e}");
+}
+
+/// A sign-in that is not kept is ended on the box.
+#[test]
+fn a_sign_out_ends_the_token_on_the_box() {
+    let s = Server::start(|r| Reply::json(if r.is("POST", "/api/logout") { 200 } else { 404 }, serde_json::json!({})));
+    sign_out(&s.addr, &s.fingerprint, "dev-token").unwrap();
+    assert_eq!(s.requests()[0].header("authorization"), Some("Bearer dev-token"));
+    assert!(sign_out(&s.addr, &"ab".repeat(32), "dev-token").is_err());
+    assert_eq!(s.log().len(), 1, "never to another certificate");
 }
 
 /// The password never reaches a box that presents another certificate than the pinned one.
@@ -252,12 +263,12 @@ fn sign_in_as_an_app_over_the_pinned_certificate() {
 fn the_password_goes_only_to_the_pinned_box() {
     let pw = new_password();
     let s = login_box();
-    let e = sign_in(&s.addr, &"ab".repeat(32), "ann", &pw, "").unwrap_err();
+    let e = sign_in(&s.addr, &"ab".repeat(32), "ann", &pw, "", "Phone 8 (1a2b)").unwrap_err();
     assert!(!e.is_empty());
     assert!(s.log().is_empty(), "nothing was sent: {:?}", s.log());
     // Nobody listening: an error, not a hang or a panic.
     let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-    assert!(sign_in(&format!("127.0.0.1:{port}"), &s.fingerprint, "ann", &pw, "").is_err());
+    assert!(sign_in(&format!("127.0.0.1:{port}"), &s.fingerprint, "ann", &pw, "", "Phone 8 (1a2b)").is_err());
 }
 
 /// The whole stream against a stand-in box: sign-in with the token, the box's
@@ -424,6 +435,25 @@ fn the_stream_goes_through_the_tunnel_when_the_box_is_not_on_this_network() {
     let lv = start(&gone, &s.fingerprint, None, vec![], "tok-t".into(), crate::engine::no_sink());
     wait_for("signed in through the tunnel", || lv.stats.lock().unwrap().state == "Connected");
     assert_eq!(lv.stats.lock().unwrap().route, tapkvm_reach::route::Way::Tunnel.label());
+}
+
+/// The tunnel leads to another box (one tunnel token on two boxes): the stream ends and says
+/// so, as the desktop warns. It tried the private address for ever and showed "connect timed
+/// out". The other box gets no request.
+#[test]
+fn a_tunnel_to_another_box_ends_the_stream_with_the_reason() {
+    let other = Server::start(|_| Reply::json(200, serde_json::json!({})));
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let url = rt.block_on(relay_to(other.addr.clone()));
+    let gone = crate::fake_server::left_address();
+    let fp = "cd".repeat(32);
+    let (pinned, _) = tls::client_config(Some(&fp));
+    tapkvm_reach::route::register_local_tunnel(&gone, &url, pinned);
+    let lv = start(&gone, &fp, None, vec![], "tok-w".into(), crate::engine::no_sink());
+    wait_for("the end", || lv.stats.lock().unwrap().ended);
+    let why = lv.stats.lock().unwrap().state.clone();
+    assert!(why.contains("a box with another certificate") && why.contains("Nothing was sent"), "{why}");
+    assert!(other.log().is_empty(), "{:?}", other.log());
 }
 
 /// A lost connection is tried again, as on the desktop: the stand-in box drops
@@ -646,7 +676,7 @@ fn the_log_names_no_account() {
         }
         Reply::json(404, serde_json::json!({}))
     });
-    assert_eq!(sign_in(&s.addr, &s.fingerprint, "log-user-q7", &pw, ""), Ok("log-token".into()));
+    assert_eq!(sign_in(&s.addr, &s.fingerprint, "log-user-q7", &pw, "", "Phone 8 (1a2b)"), Ok("log-token".into()));
     let lines = lines.lock().unwrap().clone();
     assert!(!lines.iter().any(|l| l.contains("log-user-q7") || l.contains(&pw)), "an account name or a password is in the log");
 }

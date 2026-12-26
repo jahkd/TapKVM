@@ -93,6 +93,21 @@ enum Outcome {
 /// The pages of a server's settings.
 pub const SERVER_TABS: [&str; 5] = ["Server", "Connection", "Picture", "Sound", "Keyboard and mouse"];
 
+/// The question before a saved box is forgotten.
+pub(super) fn forget_question(name: &str, address: &str) -> Dialog {
+    let mut text = "Its address, certificate and sign-in are removed from this computer. To connect again you add it and sign in again. \
+         The device stays listed on the box until an admin removes it there. Its sign-in stays valid on the box until then.\n\n\
+         If full screen at login shows this box, turn it off in Preferences."
+        .to_string();
+    // The sign-in is also in a settings file that did not read and was kept.
+    let kept = crate::config::damaged_copies(&crate::config::path());
+    if !kept.is_empty() {
+        text += "\n\nA damaged settings file was kept and can still hold the sign-in. Delete it when you do not need it:";
+        kept.iter().for_each(|p| text += &format!("\n{}", p.display()));
+    }
+    Dialog::Confirm { title: format!("Forget \"{name}\"?"), text, ok: "Forget".into(), then: Pending::Forget(address.to_string()) }
+}
+
 fn buttons(ui: &mut egui::Ui, ok: &str, cancel: Option<&str>) -> (bool, bool) {
     ui.add_space(10.0);
     let (mut yes, mut no) = (false, false);
@@ -310,11 +325,7 @@ impl TapKvmApp {
             Outcome::Close => {}
             Outcome::Run(Pending::Do(a)) => self.perform_now(a, ctx),
             Outcome::Run(Pending::Forget(address)) => {
-                if self.current.as_ref().is_some_and(|c| c.host_port() == crate::config::normalize_address(&address)) {
-                    self.perform_now(Action::Disconnect, ctx);
-                }
-                self.cfg.remove(&address);
-                self.save_cfg();
+                self.forget(&address, ctx);
             }
             Outcome::Run(Pending::InstallFromBox(o)) => self.start_install(super::UpdateOffer::Box(Box::new(o.0), o.1), true, ctx),
             Outcome::Page(ask, confirm, d) => {
@@ -323,11 +334,17 @@ impl TapKvmApp {
             }
             Outcome::Type(text) => self.kvm_send(tapkvm_proto::Control::KvmText { text }),
             Outcome::SavePreferences(prefs, device, default) => {
-                self.cfg.app = prefs.sanitized();
-                let device = device.trim();
-                self.cfg.device_name = (!device.is_empty() && device != crate::config::hostname()).then(|| device.to_string());
-                self.cfg.default = default.filter(|d| self.cfg.servers.iter().any(|s| s.name == *d));
-                self.save_cfg();
+                let (prefs, before) = (prefs.sanitized(), self.cfg.clone());
+                // Only what the person changed here: another window can have saved the rest.
+                self.change_cfg(|c| {
+                    c.app.take_changes(&before.app, &prefs);
+                    if device.trim() != before.device_name() {
+                        c.name_device(&device);
+                    }
+                    if default != before.default {
+                        c.default = default.filter(|d| c.servers.iter().any(|s| s.name == *d));
+                    }
+                });
                 super::apply_prefs(ctx, &self.cfg.app);
             }
             Outcome::SaveServer { address, name, profile, tunnel, remove_tunnel } => {
@@ -534,7 +551,7 @@ impl TapKvmApp {
             heading(ui, "This device");
             egui::Grid::new("pref-dev").num_columns(2).spacing([16.0, 6.0]).show(ui, |ui| {
             ui.label("Name shown on the box");
-            ui.add(egui::TextEdit::singleline(&mut device).char_limit(64).hint_text(crate::config::hostname()));
+            ui.add(egui::TextEdit::singleline(&mut device).char_limit(64).hint_text(self.cfg.default_device_name()));
             ui.end_row();
             ui.label("Snapshots folder");
             ui.horizontal(|ui| {
@@ -758,12 +775,7 @@ impl TapKvmApp {
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
                     if ui.button("Forget this server…").clicked() {
-                        next = Some(Dialog::Confirm {
-                            title: format!("Forget \"{name}\"?"),
-                            text: "Its address, certificate and sign-in are removed from this computer. To connect again you add it and sign in again. The device stays listed on the box until an admin removes it there.".into(),
-                            ok: "Forget".into(),
-                            then: Pending::Forget(address.clone()),
-                        });
+                        next = Some(forget_question(&name, &address));
                     }
                     if ui.button("Defaults").on_hover_text("Put every setting on this page back to how it started").clicked() {
                         draft = Profile { notes: std::mem::take(&mut draft.notes), ..Profile::default() };

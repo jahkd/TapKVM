@@ -18,9 +18,6 @@ use tokio_tungstenite::tungstenite::Message;
 /// Where each new picture goes: the screen's surface on a phone, nothing in tests.
 pub type Sink = Arc<dyn Fn(&Frame) + Send + Sync>;
 
-/// The name a box lists this phone under.
-pub const DEVICE_NAME: &str = "Android (TapKVM)";
-
 #[cfg(test)]
 #[path = "live_tests.rs"]
 pub(crate) mod tests;
@@ -54,14 +51,23 @@ pub fn block_on<T>(f: impl std::future::Future<Output = Result<T, String>>) -> R
     tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?.block_on(f)
 }
 
-/// Sign in as an app (a device on the box); returns the device token.
-pub fn sign_in(address: &str, fp: &str, user: &str, password: &str, totp: &str) -> Result<String, String> {
+/// End a sign-in on the box: its token is not valid any more.
+pub fn sign_out(address: &str, fp: &str, token: &str) -> Result<(), String> {
+    block_on(async {
+        let (c, _) = https(Some(fp))?;
+        let r = c.post(format!("https://{}/api/logout", host_port(address))).bearer_auth(token).send().await;
+        r.and_then(reqwest::Response::error_for_status).map(|_| ()).map_err(|e| format!("{e:#}"))
+    })
+}
+
+/// Sign in as an app (a device on the box, with the name `device`); returns the device token.
+pub fn sign_in(address: &str, fp: &str, user: &str, password: &str, totp: &str, device: &str) -> Result<String, String> {
     block_on(async {
         let (c, _) = https(Some(fp))?;
         let mut body = serde_json::json!({
             "username": user,
             "password": password,
-            "device": { "name": DEVICE_NAME, "platform": "android" },
+            "device": { "name": device, "platform": "android" },
         });
         if !totp.trim().is_empty() {
             body["totp"] = totp.trim().into();
@@ -306,6 +312,11 @@ where
 /// The error a connection ends with when the box answers on its own address again.
 const MOVED_BACK: &str = "the box answers on its own network again";
 
+/// The tunnel of the box leads to a box with another certificate, and the box does not answer
+/// on this network. The desktop client shows its certificate warning then.
+const WRONG_BOX: &str = "The internet address of this box leads to a box with another certificate. Nothing was sent to it. \
+     If you are at home, check that the box is on. If not, check the tunnel in Cloudflare: each box needs its own.";
+
 /// Ends the stream for good instead of trying again: the box refused the
 /// token, sent this phone away, or showed another certificate.
 fn gives_up(e: &str) -> bool {
@@ -430,6 +441,10 @@ fn start_with(address: &str, fp: &str, tunnel: Option<String>, also: Vec<String>
                 tapkvm_reach::route::identify(&hp, &fp, &also);
                 let (addr, way) = tapkvm_reach::route::address(&hp).await;
                 // `Private` is also the answer when neither way reaches the box.
+                if way == tapkvm_reach::route::Way::Private && tapkvm_reach::route::tunnel_mismatch(&hp).is_some() {
+                    tapkvm_reach::route::forget(&hp);
+                    return Err(WRONG_BOX.to_string());
+                }
                 if !learned
                     && way == tapkvm_reach::route::Way::Private
                     && let Some(t) = tunnel_of(&addr, &fp).await

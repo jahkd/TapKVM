@@ -38,7 +38,8 @@ pub async fn apply(a: &App, keys: &[String]) -> anyhow::Result<()> {
             .unwrap_or(crate::tls_server::CipherOrder::Auto);
         crate::tls_server::reload(o)?;
     }
-    if has("storage.journal") && a.netd.enabled() {
+    // "Automatic" decides on the system log too.
+    if (has("storage.journal") || has("storage.auto")) && a.netd.enabled() {
         let s = crate::storage::StorageSettings::load(a);
         let r = a
             .netd

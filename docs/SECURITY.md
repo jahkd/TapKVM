@@ -10,7 +10,7 @@ everything here. The setting names are those of `tapkvm-server admin config`.
 | Area | Default |
 |---|---|
 | Admin page | HTTPS only on port 443. Port 80 only redirects (and serves the setup page to hotspot clients). The device makes its own self-signed certificate, and apps pin its fingerprint (D41) |
-| First account | `init` makes the admin with a random password. It prints the password once and saves it root-only. There is no default password anywhere |
+| First account | `init` makes the admin with a random password. It prints the password once and saves it root-only. There is no default password anywhere. `init` also runs at each update. While somebody can manage users, it changes no account. An account is made an administrator again only when nobody can manage users, and the audit trail has it (`user.role`) |
 | Setup hotspot | A random 16-character password per device unless one is chosen at install (D141) |
 | Sign-in | In 10 minutes, 20 failures per address lock that address, and 10 failures per account lock that account. Sign-ins from an address that the account used before (the exact address) are exempt from the account lock. Passwords have at least 8 characters and are checked against common ones (`auth.password_min_length`, D135) |
 | Sessions | 12 hours at most, signed out after 30 minutes idle, elevated mode 20 minutes (`session.*`). Every serious change needs elevation |
@@ -107,7 +107,8 @@ The code handles the conflicts between them:
 - **Cloudflare sees no secrets.** The apps put the box's own TLS inside the tunnel's WebSocket, with the box's certificate pinned. Cloudflare sees only encrypted bytes. It can stop the tunnel, but it cannot read a password, a token or a pairing code, or take the place of the box.
 - **New boxes only with a pairing code.** Over the internet an app adds a box only from its pairing code (D176). The code holds the certificate fingerprint from the box's own screen. The apps never take a first certificate through the tunnel.
 - **Limits.** The tunnel has one budget for all addresses together: 100 wrong sign-ins and 30 wrong pairing codes in 10 minutes. After that, sign-ins or pairing through the tunnel wait. The locks of one account are also separate: 10 wrong sign-ins or 5 wrong authenticator codes through the tunnel lock it only there. The private network is not affected. The limits for one address count an IPv6 address by its /64.
-- **Turn it off from the shell.** `sudo tapkvm-server admin tunnel off` stops the tunnel and deletes its token (root only, audited). `admin tunnel status` shows its state.
+- **Turn it off from the shell.** `sudo tapkvm-server admin tunnel off` stops the tunnel and deletes its token (root only, audited). `admin tunnel status` shows its state. "Off" always means that cloudflared stopped and that the token is deleted. In each other case the answer is an error, and remote access stays on.
+- **The token leaves with the data.** A reset, a factory reset, `uninstall.sh --purge` and `apt purge` delete the token of the tunnel. A removal that keeps the data also keeps the token and says so ([REMOTE-ACCESS.md](REMOTE-ACCESS.md)).
 - **Audit.** Each audit entry made through the tunnel has the real address (from `CF-Connecting-IP`), and its target ends in "(through the tunnel)".
 
 ## Audit trail (D33)
@@ -121,7 +122,7 @@ The code handles the conflicts between them:
 - **Tamper-evident:** every row stores the SHA-256 of the previous row's hash plus its own fields.
   - `GET /api/audit/verify`, the GUI chip and `tapkvm-server admin audit verify` recompute the chain.
   - Startup verifies it and logs an error if it is broken.
-- **Retention:** one year. Pruning deletes only from the start of the chain and stores an anchor hash, so the remaining chain still verifies.
+- **Retention:** one year. Pruning deletes only from the start of the chain and stores an anchor hash, so the remaining chain still verifies. Pruning runs at most once a day, so an entry can stay one day longer. Each time it leaves one entry `audit.pruned` with the count, the numbers and the times of the deleted entries. A database copy from another device (restore) keeps all entries of this device.
 - **After a restore:** the restored database is older. At the next start, the server adds each later entry of the replaced database again, marked `[from before the restore, <time>]`. The entry `db.restored` gives their number.
 - **Exports:** CSV from the GUI (with the chain status in the header). Backups include the audit table.
 
@@ -185,9 +186,9 @@ The code handles the conflicts between them:
 
 | Feature | Where it goes | Protection |
 |---|---|---|
-| Alerts (G8) | Webhook / ntfy / SMTP chosen by an **elevated** admin | Sent with `curl`. Secrets are in a 0600 config file in RAM (never on the command line). SMTP over `smtp://` needs STARTTLS (`ssl-reqd`). The SMTP password is never returned by the API or written to the audit log |
+| Alerts (G8) | Webhook / ntfy / SMTP chosen by an **elevated** admin | Sent with `curl`. Secrets are in a 0600 config file in RAM (never on the command line). SMTP over `smtp://` needs STARTTLS (`ssl-reqd`). The SMTP password is never returned by the API or written to the audit log. The audit trail and the log show only the scheme, host and port of an address, because its path can hold a key |
 | Syslog (G18) | UDP to a host chosen by an elevated admin | Plain UDP: use it only on a trusted LAN/VPN |
-| Audit copy (D114) | A syslog server (`udp://`, `tcp://`, `tls://`) or an `https://` webhook set by an elevated admin with `security.manage` | TLS with `tls://` and `https://`. An unencrypted destination asks first (`forward.cleartext`) |
+| Audit copy (D114) | A syslog server (`udp://`, `tcp://`, `tls://`) or an `https://` webhook set by an elevated admin with `security.manage` | TLS with `tls://` and `https://`. An unencrypted destination asks first (`forward.cleartext`). Of a webhook, the audit trail shows only the host |
 | Remote access (D159) | Cloudflare, for apps away from the network | Cloudflare carries only encrypted bytes. See "Remote access through the tunnel" above |
 | Time sync (D40) | NTP servers, and HTTPS time sources while NTP does not work | Only time requests. *HTTPS time* can be turned off |
 | Metrics (G14) | Pulled by your Prometheus | Bearer token (hash stored, shown once) or an admin session |
@@ -268,7 +269,7 @@ TapKVM finds these at every start, on any board, OS or CPU. Nothing is configure
 
 - Put the original TPM back (or undo the clear).
 - Restore an encrypted backup. The root helper unseals the key into the encrypted archive. Thus a restore seals the key to the TPM present at that time (audited `security.tpm_rebound`). On hardware without a TPM, the restore unbinds openly (`security.tpm_unbound`).
-- Do a **factory reset**: `sudo systemctl stop tapkvm-server && sudo tapkvm-server factory-reset --yes && sudo tapkvm-server init`. This deletes the database, the keys and both hardware bindings (backups stay). After it, a device without a TPM starts in software mode.
+- Do a **factory reset**: `sudo systemctl stop tapkvm-server && sudo tapkvm-server factory-reset --yes && sudo tapkvm-server init`. This deletes the database, the keys, the TLS certificate, both hardware bindings and the token of the tunnel for remote access (backups stay). The certificate is new after it, so each app and browser shows a warning once: compare the fingerprint, then accept it. After it, a device without a TPM starts in software mode.
 
 The TPM binding cannot be "forgotten" on its own, because the secrets are sealed by it. Before a factory reset deletes anything, it does these steps (D140):
 

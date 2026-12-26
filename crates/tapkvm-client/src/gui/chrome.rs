@@ -2,9 +2,9 @@
 //! server list, and what each action does.
 
 use super::actions::{Action, keys, keys_for, shortcuts};
-use super::dialogs::{Dialog, Pending};
+use super::dialogs::{Dialog, Pending, forget_question};
 use super::{KvmView, Screen, TapKvmApp, look};
-use crate::config::{Profile, Scaling};
+use crate::config::{ClientConfig, Profile, Scaling};
 use crate::kvm_input::{SPECIAL_KEYS, combo};
 use eframe::egui;
 use std::time::Instant;
@@ -97,38 +97,47 @@ impl TapKvmApp {
         self.current.as_ref().map(|c| c.profile.clone()).unwrap_or_default()
     }
 
-    pub(super) fn save_cfg(&mut self) {
-        if let Err(e) = self.cfg.save() {
+    /// Change the settings and save them. `f` gets the settings as they are in the file now,
+    /// so what another window saved stays. A box that is not in the file any more was
+    /// forgotten there: only a sign-in adds a box.
+    pub(super) fn change_cfg<R>(&mut self, f: impl FnOnce(&mut ClientConfig) -> R) -> R {
+        let (r, saved) = self.cfg.update(f);
+        if let Err(e) = saved {
             self.error = Some(format!("could not save the settings: {e:#}"));
         }
+        r
     }
 
     /// Save one server's name and profile, and apply what can change while connected.
     pub(super) fn save_server(&mut self, address: &str, name: &str, profile: Profile) {
         let profile = profile.sanitized();
         let hp = crate::config::normalize_address(address);
-        if !self.cfg.rename(address, name) {
-            self.dialog = Some(Dialog::Server {
-                address: address.to_string(),
-                name: name.to_string(),
-                draft: profile,
-                error: Some(if name.trim().is_empty() {
-                    "Give the server a name.".into()
-                } else {
-                    format!("Another server is already called \"{}\".", name.trim())
-                }),
-                tab: 0,
-            });
+        // What the person changed, compared with what this window showed.
+        let before = self.cfg.servers.iter().find(|s| s.host_port() == hp).cloned().unwrap_or_default();
+        let new = name.trim();
+        let refused = self.change_cfg(|c| {
+            let taken = format!("Another server is already called \"{new}\".");
+            if !c.servers.iter().any(|s| s.host_port() == hp) {
+                return Some("This server is not on the list any more. Another window can have forgotten it.".to_string());
+            }
+            if (new.is_empty() || new != before.name) && !c.rename(address, new) {
+                return Some(if new.is_empty() { "Give the server a name.".into() } else { taken });
+            }
+            let s = c.servers.iter_mut().find(|s| s.host_port() == hp)?;
+            s.profile.take_changes(&before.profile, &profile);
+            None
+        });
+        if refused.is_some() {
+            self.dialog =
+                Some(Dialog::Server { address: address.to_string(), name: name.to_string(), draft: profile, error: refused, tab: 0 });
             return;
         }
-        let mut needs_reconnect = false;
-        if let Some(s) = self.cfg.servers.iter_mut().find(|s| s.host_port() == hp) {
-            needs_reconnect = s.profile.audio != profile.audio || s.profile.allow_unencrypted_video != profile.allow_unencrypted_video;
-            s.profile = profile.clone();
-        }
-        self.save_cfg();
+        let old = &before.profile;
+        let needs_reconnect = old.audio != profile.audio || old.allow_unencrypted_video != profile.allow_unencrypted_video;
+        let now = self.cfg.servers.iter().find(|s| s.host_port() == hp).map(|s| (s.name.clone(), s.profile.clone()));
+        let (name, profile) = now.unwrap_or_else(|| (new.to_string(), profile));
         if let Some(cur) = self.current.as_mut().filter(|c| c.host_port() == hp) {
-            cur.name = name.trim().to_string();
+            cur.name = name;
             cur.profile = profile.clone();
             self.show_stats = profile.show_stats;
             self.apply_profile_audio(&profile);
@@ -152,8 +161,8 @@ impl TapKvmApp {
         if let Some(cur) = self.current.as_mut().filter(|c| c.host_port() == hp) {
             cur.tunnel = t.clone();
         }
-        if self.cfg.set_tunnel(&hp, t) {
-            self.save_cfg();
+        if self.cfg.set_tunnel(&hp, t.clone()) {
+            self.change_cfg(|c| c.set_tunnel(&hp, t));
         }
         true
     }
@@ -233,16 +242,17 @@ impl TapKvmApp {
             }
             Action::Stats => self.show_stats = !self.show_stats,
             Action::Toolbar => {
-                self.cfg.app.show_toolbar = !self.cfg.app.show_toolbar;
-                self.save_cfg();
+                let on = !self.cfg.app.show_toolbar;
+                self.change_cfg(|c| c.app.show_toolbar = on);
             }
             Action::StatusBar => {
-                self.cfg.app.show_status_bar = !self.cfg.app.show_status_bar;
-                self.save_cfg();
+                let on = !self.cfg.app.show_status_bar;
+                self.change_cfg(|c| c.app.show_status_bar = on);
             }
             Action::Scale(s) => self.change_profile(|p| p.scaling = s),
             Action::Smooth => {
-                self.change_profile(|p| p.smooth = !p.smooth);
+                let on = !self.profile().smooth;
+                self.change_profile(|p| p.smooth = on);
                 self.texture = None;
                 self.shown_seq = 0;
             }
@@ -326,11 +336,12 @@ impl TapKvmApp {
     fn change_profile(&mut self, f: impl Fn(&mut Profile)) {
         let Some(cur) = self.current.as_mut() else { return };
         f(&mut cur.profile);
-        let (hp, p) = (cur.host_port(), cur.profile.clone());
-        if let Some(s) = self.cfg.servers.iter_mut().find(|s| s.host_port() == hp) {
-            s.profile = p;
-        }
-        self.save_cfg();
+        let hp = cur.host_port();
+        self.change_cfg(|c| {
+            if let Some(s) = c.servers.iter_mut().find(|s| s.host_port() == hp) {
+                f(&mut s.profile);
+            }
+        });
     }
 
     pub(super) fn set_fullscreen(&mut self, on: bool, ctx: &egui::Context) {
@@ -875,118 +886,133 @@ impl TapKvmApp {
 
     /// The first screen: saved servers, servers found on the network, add by address.
     pub(super) fn servers_ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        egui::ScrollArea::vertical().show(ui, |ui| look::page(ui, look::PAGE, |ui| {
-            ui.add_space(12.0);
-            let told = self.update_notice.is_some();
-            if let Some(a) = self.update_card(ui) {
-                self.perform(a, ctx);
-            }
-            if told {
-                ui.add_space(10.0);
-            }
-            look::title(ui, "Your servers");
-            let servers = self.cfg.servers.clone();
-            if servers.is_empty() {
-                ui.weak("None yet. A TapKVM box on this network appears below. If you use a VPN, add the box by its address.");
-            }
-            for s in servers {
-                let is_default = self.cfg.default.as_deref() == Some(s.name.as_str());
-                look::card(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        look::tile(ui, "🖥");
-                        ui.add_space(4.0);
-                        ui.vertical(|ui| {
-                            ui.horizontal(|ui| {
-                                ui.label(egui::RichText::new(&s.name).strong().size(16.0));
-                                if is_default {
-                                    ui.weak("★ default");
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            look::page(ui, look::PAGE, |ui| {
+                ui.add_space(12.0);
+                let told = self.update_notice.is_some();
+                if let Some(a) = self.update_card(ui) {
+                    self.perform(a, ctx);
+                }
+                if told {
+                    ui.add_space(10.0);
+                }
+                look::title(ui, "Your servers");
+                let servers = self.cfg.servers.clone();
+                if servers.is_empty() {
+                    ui.weak("None yet. A TapKVM box on this network appears below. If you use a VPN, add the box by its address.");
+                }
+                for s in servers {
+                    let is_default = self.cfg.default.as_deref() == Some(s.name.as_str());
+                    look::card(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            look::tile(ui, "🖥");
+                            ui.add_space(4.0);
+                            ui.vertical(|ui| {
+                                ui.horizontal(|ui| {
+                                    ui.label(egui::RichText::new(&s.name).strong().size(16.0));
+                                    if is_default {
+                                        ui.weak("★ default");
+                                    }
+                                });
+                                ui.weak(format!("{} · signed in as {}", s.address, s.username));
+                                if !s.profile.notes.is_empty() {
+                                    ui.weak(&s.profile.notes);
                                 }
                             });
-                            ui.weak(format!("{} · signed in as {}", s.address, s.username));
-                            if !s.profile.notes.is_empty() {
-                                ui.weak(&s.profile.notes);
-                            }
-                        });
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.menu_button("⋯", |ui| {
-                                if ui.add_enabled(!is_default, egui::Button::new("Make it the default")).clicked() {
-                                    self.cfg.default = Some(s.name.clone());
-                                    self.save_cfg();
-                                    ui.close();
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                ui.menu_button("⋯", |ui| {
+                                    if ui.add_enabled(!is_default, egui::Button::new("Make it the default")).clicked() {
+                                        self.change_cfg(|c| {
+                                            if let Some(s) = c.servers.iter().find(|x| x.host_port() == s.host_port()) {
+                                                c.default = Some(s.name.clone());
+                                            }
+                                        });
+                                        ui.close();
+                                    }
+                                    if ui
+                                        .button("Sign in again…")
+                                        .on_hover_text("With another account, or after the device was removed on the box")
+                                        .clicked()
+                                    {
+                                        self.probe(s.address.clone(), ctx);
+                                        ui.close();
+                                    }
+                                    ui.separator();
+                                    if ui.button("Open the admin page").on_hover_text("In your browser, through this program").clicked() {
+                                        self.admin_page_of(Some(s.clone()), false, ctx);
+                                        ui.close();
+                                    }
+                                    if ui.button("Admin page over the internet…").clicked() {
+                                        self.admin_page_of(Some(s.clone()), true, ctx);
+                                        ui.close();
+                                    }
+                                    ui.separator();
+                                    if ui.button("Forget…").clicked() {
+                                        self.dialog = Some(forget_question(&s.name, &s.address));
+                                        ui.close();
+                                    }
+                                });
+                                if ui.button("Settings…").clicked() {
+                                    self.open_server_settings(&s.address);
                                 }
-                                if ui.button("Sign in again…").on_hover_text("With another account, or after the device was removed on the box").clicked() {
-                                    self.probe(s.address.clone(), ctx);
-                                    ui.close();
-                                }
-                                ui.separator();
-                                if ui.button("Open the admin page").on_hover_text("In your browser, through this program").clicked() {
-                                    self.admin_page_of(Some(s.clone()), false, ctx);
-                                    ui.close();
-                                }
-                                if ui.button("Admin page over the internet…").clicked() {
-                                    self.admin_page_of(Some(s.clone()), true, ctx);
-                                    ui.close();
-                                }
-                                ui.separator();
-                                if ui.button("Forget…").clicked() {
-                                    self.dialog = Some(Dialog::Confirm {
-                                        title: format!("Forget \"{}\"?", s.name),
-                                        text: "Its address, certificate and sign-in are removed from this computer. To connect again you add it and sign in again.".into(),
-                                        ok: "Forget".into(),
-                                        then: Pending::Forget(s.address.clone()),
-                                    });
-                                    ui.close();
+                                if ui.add(look::primary("Connect")).clicked() {
+                                    self.start_player(s.clone(), ctx);
                                 }
                             });
-                            if ui.button("Settings…").clicked() {
-                                self.open_server_settings(&s.address);
-                            }
-                            if ui.add(look::primary("Connect")).clicked() {
-                                self.start_player(s.clone(), ctx);
-                            }
                         });
                     });
+                }
+                ui.add_space(16.0);
+                ui.horizontal(|ui| {
+                    look::title(ui, "On this network");
+                    if ui.small_button("Search again").clicked() {
+                        self.discover(ctx);
+                    }
+                    if self.busy {
+                        ui.spinner();
+                    }
                 });
-            }
-            ui.add_space(16.0);
-            ui.horizontal(|ui| {
-                look::title(ui, "On this network");
-                if ui.small_button("Search again").clicked() {
-                    self.discover(ctx);
+                let found = crate::discover::unsaved(
+                    &self.discovered,
+                    self.cfg.servers.iter().map(|s| crate::discover::Known { address: &s.address, fingerprint: &s.fingerprint }),
+                );
+                if found.is_empty() {
+                    ui.weak(if self.discovered.is_empty() {
+                        "No box announced itself here (normal over a VPN: add it by address)."
+                    } else {
+                        "Every box found here is already in your list."
+                    });
                 }
-                if self.busy {
-                    ui.spinner();
-                }
-            });
-            let found = crate::discover::unsaved(
-                &self.discovered,
-                self.cfg.servers.iter().map(|s| crate::discover::Known { address: &s.address, fingerprint: &s.fingerprint }),
-            );
-            if found.is_empty() {
-                ui.weak(if self.discovered.is_empty() { "No box announced itself here (normal over a VPN: add it by address)." } else { "Every box found here is already in your list." });
-            }
-            for f in found {
-                look::card(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.label(format!("{}  ·  {}", f.name, f.address));
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.add_enabled(!self.busy, egui::Button::new("Add…")).clicked() {
-                                self.probe(f.address.clone(), ctx);
-                            }
+                for f in found {
+                    look::card(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(format!("{}  ·  {}", f.name, f.address));
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if ui.add_enabled(!self.busy, egui::Button::new("Add…")).clicked() {
+                                    self.probe(f.address.clone(), ctx);
+                                }
+                            });
                         });
                     });
-                });
-            }
-            ui.add_space(16.0);
-            look::title(ui, "Add by address");
-            ui.horizontal(|ui| {
-                let r = ui.add(egui::TextEdit::singleline(&mut self.address).hint_text("tapkvm.local, 192.168.1.20, host:port or a pairing link").desired_width(320.0));
-                let go = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                if (ui.add_enabled(!self.busy && !self.address.trim().is_empty(), egui::Button::new("Add…")).clicked() || go) && !self.address.trim().is_empty() && !self.busy {
-                    self.add_by_address(self.address.clone(), ctx);
                 }
-            });
-            ui.add_space(12.0);
-        }));
+                ui.add_space(16.0);
+                look::title(ui, "Add by address");
+                ui.horizontal(|ui| {
+                    let r = ui.add(
+                        egui::TextEdit::singleline(&mut self.address)
+                            .hint_text("tapkvm.local, 192.168.1.20, host:port or a pairing link")
+                            .desired_width(320.0),
+                    );
+                    let go = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    if (ui.add_enabled(!self.busy && !self.address.trim().is_empty(), egui::Button::new("Add…")).clicked() || go)
+                        && !self.address.trim().is_empty()
+                        && !self.busy
+                    {
+                        self.add_by_address(self.address.clone(), ctx);
+                    }
+                });
+                ui.add_space(12.0);
+            })
+        });
     }
 }

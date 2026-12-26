@@ -260,3 +260,51 @@ async fn retention_and_restarts() {
     assert_eq!(r.state, "failed");
     assert!(r.result.contains("restarted"), "{}", r.result);
 }
+
+/// SQLite gives the number of a deleted user to the next one, and a name can be used again.
+/// Neither gives the new person the bell of the old one.
+#[tokio::test]
+async fn a_new_account_does_not_get_the_bell_of_a_deleted_one() {
+    let (app, _rx) = test_app();
+    let a = elevated_admin(&app).await;
+    let alert = app.db.notice_alert("system.manage", "warn", "The storage is full", "storage").unwrap();
+    for by_page in [true, false] {
+        let old = user_in(&app, &a, "sam", &[SYSTEM_ADMIN.id]).await;
+        let h = web(&app, "sam", PW).await;
+        assert_eq!(h.post("/api/notices/dismiss", json!({ "ids": [alert] })).await.status, S::OK);
+        assert!(item(&h, alert).await.is_none(), "sam dismissed it");
+        let task = app.db.notice_task("sam", "security.manage", "Turn remote access on", "").unwrap();
+        app.db.notice_finish(task, false, "a secret detail").unwrap();
+        if by_page {
+            assert_eq!(a.req("DELETE", &format!("/api/users/{old}"), None).await.status, S::OK);
+        } else {
+            let c = crate::control::Ctl::UserDel { name: "SAM".into() };
+            crate::control::execute(&app.db, Some(&app), c).await.unwrap();
+        }
+        // The same number, another person: the alert is new for them.
+        assert_eq!(user_in(&app, &a, "carol", &[SYSTEM_ADMIN.id]).await, old, "the number is used again");
+        let carol = web(&app, "carol", PW).await;
+        assert_eq!(item(&carol, alert).await.expect("the alert")["read"], false);
+        // The same name, with fewer rights: the tasks of the first sam stay hidden.
+        user_in(&app, &a, "sam", &[OPERATOR.id]).await;
+        let sam = web(&app, "sam", PW).await;
+        assert!(item(&sam, task).await.is_none(), "the task of another person");
+        assert!(item(&a, task).await.is_some(), "a security manager still sees it");
+        for n in ["sam", "carol"] {
+            let id = app.db.user_by_name(n).unwrap().unwrap().id;
+            app.db.delete_user(id).unwrap();
+        }
+    }
+}
+
+/// Marks that an older version left behind go with the next clean-up.
+#[test]
+fn marks_of_accounts_that_are_gone_are_removed() {
+    let db = crate::db::Db::open_in_memory().unwrap();
+    let u = db.create_user("anna", "h", "admin", "").unwrap();
+    let id = db.notice_alert("system.manage", "warn", "x", "x").unwrap();
+    db.notices_mark(u, &[id], true).unwrap();
+    db.notices_mark(77, &[id], true).unwrap();
+    db.notices_prune(crate::events::now_ms(), 30, 200).unwrap();
+    assert_eq!(db.query_one_string("SELECT group_concat(user_id) || '' FROM notice_marks").unwrap(), u.to_string());
+}

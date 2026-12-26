@@ -15,11 +15,10 @@ use tapkvm_reach::restart::{CALLED_OFF, Postpone};
 
 const NOT_LISTED: &str = "This box is not on the list.";
 
-/// The name a box lists this phone under (sign-in and pairing).
-pub const DEVICE_NAME: &str = live::DEVICE_NAME;
-
 pub struct Engine {
     path: Option<PathBuf>,
+    /// The name a box lists this phone under (sign-in and pairing).
+    device: String,
     sealer: Box<dyn Sealer>,
     saved: Vec<Saved>,
     checker: Checker,
@@ -51,6 +50,7 @@ impl Engine {
         let saved = path.as_deref().map(|p| store::load(p, sealer.as_ref())).unwrap_or_default();
         Engine {
             path,
+            device: "Android".into(),
             sealer,
             saved,
             checker: Checker::default(),
@@ -60,6 +60,27 @@ impl Engine {
             sink,
             samples: cfg!(feature = "samples"),
         }
+    }
+
+    /// Name this phone after its `model`, with a mark that the first start makes and keeps: a
+    /// box takes two phones with one name as one device, and revokes them together.
+    pub fn name_device(&mut self, model: &str) {
+        let file = self.path.as_ref().map(|p| p.with_file_name("device-mark"));
+        let kept = file.as_ref().and_then(|f| std::fs::read_to_string(f).ok()).map(|m| m.trim().to_string());
+        let mark = kept.filter(|m| m.len() == 4 && m.bytes().all(|b| b.is_ascii_hexdigit())).unwrap_or_else(|| {
+            let m = tapkvm_reach::device::new_mark();
+            if let Some(Err(e)) = file.as_ref().map(|f| std::fs::write(f, &m)) {
+                log::warn!("tapkvm-android: the name of this phone is only for this run: {e}");
+            }
+            m
+        });
+        let model = Some(model.trim()).filter(|m| !m.is_empty()).unwrap_or("Android");
+        self.device = tapkvm_reach::device::marked(model, &mark);
+    }
+
+    /// The name a box lists this phone under.
+    pub fn device_name(&self) -> String {
+        self.device.clone()
     }
 
     fn persist(&mut self) {
@@ -206,19 +227,20 @@ impl Engine {
     /// Sign in (network): "" when done, else the reason. The password is not kept.
     pub fn sign_in(&mut self, address: &str, user: &str, password: &str, code: &str) -> String {
         let Some(b) = self.saved(address) else { return NOT_LISTED.into() };
-        match live::sign_in(&b.addr, &b.fp, user, password, code) {
-            Ok(token) => {
-                self.signed_in(b, token);
-                String::new()
-            }
+        match live::sign_in(&b.addr, &b.fp, user, password, code, &self.device) {
+            Ok(token) => self.signed_in(b, token),
             Err(e) => e,
         }
     }
 
-    /// Keep the token a sign-in gave.
-    pub fn signed_in(&mut self, b: Saved, token: String) {
-        let b = self.saved(&b.addr).unwrap_or(b);
-        self.keep(Saved { token: Some(token), ..b });
+    /// Keep the token a sign-in gave to the box `b`: "" when kept, else the reason. The person
+    /// can remove the box while the sign-in runs, or add another one at its address: then the
+    /// token is for no box on the list, and is not kept.
+    pub fn signed_in(&mut self, b: Saved, token: String) -> String {
+        let same = |now: &Saved| tls::normalize_fp(&now.fp) == tls::normalize_fp(&b.fp);
+        let Some(now) = self.saved(&b.addr).filter(same) else { return NOT_LISTED.into() };
+        self.keep(Saved { token: Some(token), ..now });
+        String::new()
     }
 
     /// A pairing link, read.

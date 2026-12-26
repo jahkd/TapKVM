@@ -7,7 +7,9 @@
 #                                        keep the data
 #   sudo scripts/uninstall.sh --purge    also delete /etc/tapkvm, /var/lib/tapkvm
 #                                        (database, accounts, audit trail),
-#                                        /opt/tapkvm and the update logs
+#                                        /opt/tapkvm, the update logs, and for
+#                                        remote access the tunnel's token
+#                                        (/etc/tapkvm-tunnel) and cloudflared
 #   --yes                                don't ask (with --purge too: deletes
 #                                        the data without asking)
 #
@@ -46,7 +48,7 @@ fi
   || die "TapKVM doesn't look installed here (no /usr/local/bin/tapkvm-server, /etc/tapkvm or service)"
 
 echo "This removes TapKVM's programs, services and system settings from $(hostname)."
-[ "$PURGE" = 0 ] || echo "With --purge it also DELETES the database (accounts, audit trail), settings, certificates and releases."
+[ "$PURGE" = 0 ] || echo "With --purge it also DELETES the database (accounts, audit trail), settings, certificates, releases and the token of the tunnel for remote access."
 ask "Continue?" || { echo "nothing changed"; exit 1; }
 
 say "Stopping and removing the services"
@@ -90,20 +92,30 @@ fi
 
 if [ "$PURGE" = 1 ]; then
   say "Deleting TapKVM's data (--purge)"
-  if [ "$YES" = 1 ] || ask "Delete /etc/tapkvm, /var/lib/tapkvm, /var/lib/tapkvm-restore, /var/lib/tapkvm-updates, /opt/tapkvm and /var/log/tapkvm-update for good?"; then
-    for d in /etc/tapkvm /var/lib/tapkvm /var/lib/tapkvm-restore /var/lib/tapkvm-updates /opt/tapkvm /var/log/tapkvm-update /root/tapkvm-admin-credentials.txt; do
+  tunnel=0; [ ! -e /etc/tapkvm-tunnel ] || tunnel=1
+  if [ "$YES" = 1 ] || ask "Delete /etc/tapkvm, /var/lib/tapkvm, /var/lib/tapkvm-restore, /var/lib/tapkvm-updates, /opt/tapkvm, /var/log/tapkvm-update, /etc/tapkvm-tunnel and cloudflared for good?"; then
+    for d in /etc/tapkvm /var/lib/tapkvm /var/lib/tapkvm-restore /var/lib/tapkvm-updates /opt/tapkvm /var/log/tapkvm-update /root/tapkvm-admin-credentials.txt \
+             /etc/tapkvm-tunnel /usr/lib/tapkvm/cloudflared /usr/lib/tapkvm/cloudflared.prev /usr/lib/tapkvm/.cloudflared-work; do
       [ -e "$d" ] || continue
       rm -rf "$d"; info "deleted $d"
     done
-    if getent passwd tapkvm >/dev/null; then userdel tapkvm 2>/dev/null && info "removed the tapkvm user"; fi
-    if getent group tapkvm >/dev/null; then groupdel tapkvm 2>/dev/null || true; fi
+    rmdir /usr/lib/tapkvm 2>/dev/null || true
+    for u in tapkvm tapkvm-tunnel; do
+      if getent passwd "$u" >/dev/null; then userdel "$u" 2>/dev/null && info "removed the $u user"; fi
+      if getent group "$u" >/dev/null; then groupdel "$u" 2>/dev/null || true; fi
+    done
+    [ "$tunnel" = 0 ] || info "Delete the tunnel in Cloudflare too if you no longer need it."
   else
+    PURGE=0
     info "data kept"
   fi
 fi
 
 say "Done"
 [ "$PURGE" = 1 ] || info "kept: /etc/tapkvm, /var/lib/tapkvm (database, accounts, audit trail), /opt/tapkvm (releases), the tapkvm user"
+if [ "$PURGE" = 0 ] && [ -e /etc/tapkvm-tunnel ]; then
+  info "kept: /etc/tapkvm-tunnel (the token of the tunnel for remote access), cloudflared, the tapkvm-tunnel user. --purge deletes them"
+fi
 cat <<'EOF'
     left on purpose (change by hand if wanted):
       - boot settings the installer added (config.txt / armbianEnv.txt overlays, USB gadget mode)

@@ -1825,7 +1825,28 @@ fn the_remote_access_form_follows_its_state() {
     let app = include_str!("../../web/app.js");
     let at = app.find("async function loadTunnel").expect("loadTunnel");
     assert!(app[at..at + 2000].contains("tunnelForm(r)"), "the page uses tunnelForm");
+    assert!(app[at..at + 2000].contains("tunnelState(r)") && app[at..at + 2000].contains("st.off"), "the page uses tunnelState");
+    // The state. A token that is left while the setting is off (a reset, a restore) shows,
+    // and "Turn remote access off" is there for it.
+    for (r, want) in [
+        ("{ enabled: false, helper: null }", "|root helper not running|false"),
+        ("{ enabled: true, helper: null }", "|root helper not running|true"),
+        ("{ enabled: false, helper: { available: false } }", "|not available on this CPU|false"),
+        ("{ enabled: false, helper: { configured: false, running: false } }", "|off|false"),
+        (
+            "{ enabled: false, helper: { configured: true, running: true, connected: true } }",
+            "warn|off, but the tunnel still has a token|true",
+        ),
+        ("{ enabled: true, helper: { configured: true, running: true, connected: true } }", "ok|connected|true"),
+        ("{ enabled: true, helper: { configured: true, running: true, connected: false } }", "warn|connecting|true"),
+        ("{ enabled: true, helper: { configured: true, running: true, connected: null } }", "|running|true"),
+        ("{ enabled: true, helper: { configured: true, running: false, connected: false } }", "warn|not running|true"),
+    ] {
+        let got = js(&mut c, &format!("(() => {{ const s = tunnelState({r}); return [s.cls, s.text, s.off].join('|'); }})()"));
+        assert_eq!(got, format!("{want:?}"), "{r}");
+    }
     let html = include_str!("../../web/index.html");
+    assert!(html.contains("Each device needs its own tunnel and its own token"), "one token for two devices breaks both");
     assert!(html.contains(r#"<pre class="upd-log hidden" id="rt-log">"#), "the log scrolls and wraps in its box");
 }
 

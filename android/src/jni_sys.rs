@@ -81,13 +81,17 @@ fn text(env: &mut jni::Env, s: &JString) -> jni::errors::Result<String> {
     s.try_to_string(env)
 }
 
-export!(Java_org_tapkvm_android_Engine_start, |env, dir: JString<'l>, sealer: JObject<'l>| -> () {
+export!(Java_org_tapkvm_android_Engine_start, |env, dir: JString<'l>, sealer: JObject<'l>, model: JString<'l>| -> () {
     android_logger::init_once(android_logger::Config::default().with_max_level(log::LevelFilter::Info));
-    let dir = text(env, &dir)?;
+    let (dir, model) = (text(env, &dir)?, text(env, &model)?);
     let sealer = JniSealer { vm: env.get_java_vm()?, obj: env.new_global_ref(sealer)? };
     let sink: live::Sink = std::sync::Arc::new(|f: &live::Frame| window().draw(f));
     tapkvm_reach::route::set_finder(std::sync::Arc::new(|fp, full| crate::nearby::find(fp, full).unwrap_or_default()));
-    ENGINE.get_or_init(|| Mutex::new(Engine::new(Some(std::path::Path::new(&dir).join("boxes.json")), Box::new(sealer), sink)));
+    ENGINE.get_or_init(|| {
+        let mut e = Engine::new(Some(std::path::Path::new(&dir).join("boxes.json")), Box::new(sealer), sink);
+        e.name_device(&model);
+        Mutex::new(e)
+    });
     Ok(())
 });
 
@@ -160,17 +164,28 @@ export!(Java_org_tapkvm_android_Engine_signIn, |env,
                                                 code: JString<'l>|
  -> JString<'l> {
     let (a, u, p, c) = (text(env, &address)?, text(env, &user)?, text(env, &password)?, text(env, &code)?);
-    let r = match with(|e| e.saved(&a)) {
+    let (saved, device) = with(|e| (e.saved(&a), e.device_name()));
+    let r = match saved {
         None => "This box is not on the list.".to_string(),
-        Some(b) => match live::sign_in(&b.addr, &b.fp, &u, &p, &c) {
+        Some(b) => match live::sign_in(&b.addr, &b.fp, &u, &p, &c, &device) {
             Ok(token) => {
-                with(|e| e.signed_in(b, token));
-                String::new()
+                let not_kept = with(|e| e.signed_in(b.clone(), token.clone()));
+                if !not_kept.is_empty()
+                    && let Err(e) = live::sign_out(&b.addr, &b.fp, &token)
+                {
+                    log::warn!("tapkvm-android: a sign-in that is not kept is not ended on the box: {e}");
+                }
+                not_kept
             }
             Err(e) => e,
         },
     };
     out(env, r)
+});
+
+export!(Java_org_tapkvm_android_Engine_deviceName, |env| -> JString<'l> {
+    let s = with(|e| e.device_name());
+    out(env, s)
 });
 
 export!(Java_org_tapkvm_android_Engine_pairLink, |env, t: JString<'l>| -> JString<'l> {

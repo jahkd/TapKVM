@@ -39,6 +39,11 @@ MSG
         install -m 0644 "/usr/share/tapkvm/deploy/$u" "/etc/systemd/system/$u"
       fi
     done
+    # Remote access was on before a removal (its token is still there): the server starts
+    # the tunnel again. Wanted by the server only, which can still be off at this point.
+    if [ -s /etc/tapkvm-tunnel/token ] && [ -f /etc/systemd/system/tapkvm-tunnel.service ]; then
+      systemctl add-wants tapkvm-server.service tapkvm-tunnel.service >/dev/null 2>&1 || true
+    fi
   fi
   if [ -n "$2" ] && [ -f /etc/tapkvm/config.toml ] && [ -d /run/systemd/system ]; then
     systemctl daemon-reload >/dev/null 2>&1 || true

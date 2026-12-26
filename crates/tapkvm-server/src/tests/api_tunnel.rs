@@ -114,3 +114,43 @@ async fn an_operator_cannot_change_remote_access() {
     assert!(n.sent("tunnel").is_empty());
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// D161 hands the running task back for the same request. Another hostname or token is not
+/// that request: it is refused while the first one runs, and never dropped without a word.
+#[tokio::test]
+async fn other_values_are_refused_while_remote_access_is_turned_on() {
+    let (end, ended) = std::sync::mpsc::channel::<()>();
+    let ended = std::sync::Mutex::new(ended);
+    let n = FakeNetd::start("tunnel-other-values", move |r| {
+        if (r["cmd"].as_str(), r["action"].as_str()) == (Some("tunnel"), Some("on")) {
+            let _ = ended.lock().unwrap().recv_timeout(std::time::Duration::from_secs(60));
+        }
+        NetdResponse::ok(json!({ "message": "done" }))
+    });
+    let (app, _rx, dir) = test_app_netd("tunnel-other-values", &n);
+    let a = elevated_admin(&app).await;
+    let on = |host: &str, token: &str| json!({ "enabled": true, "host": host, "token": token });
+    let first = a.post("/api/tunnel", on("wrong.example.com", TOKEN.as_str())).await;
+    assert_eq!(first.status, S::ACCEPTED, "{}", first.json);
+    let same = a.post("/api/tunnel", on(" Wrong.example.com", TOKEN.as_str())).await;
+    assert_eq!((same.status, same.json["task"].clone()), (S::ACCEPTED, first.json["task"].clone()));
+    for other in [on("kvm.example.com", TOKEN.as_str()), on("wrong.example.com", "another-token")] {
+        let r = a.post("/api/tunnel", other).await;
+        assert_eq!(r.status, S::CONFLICT, "{}", r.json);
+        assert!(r.json["error"].as_str().unwrap().contains("with other values"), "{}", r.json);
+        assert!(!r.json.to_string().contains("another-token"));
+    }
+    end.send(()).unwrap();
+    assert_eq!(ended_ok(&app, &first).await, "ok");
+    // The first request ended: the corrected hostname is taken.
+    let r = a.post("/api/tunnel", on("kvm.example.com", TOKEN.as_str())).await;
+    assert_eq!(r.status, S::ACCEPTED, "{}", r.json);
+    end.send(()).unwrap();
+    assert_eq!(ended_ok(&app, &r).await, "ok");
+    assert_eq!(crate::tunnel::host(&app).as_deref(), Some("kvm.example.com"));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+async fn ended_ok(app: &App, r: &Resp) -> String {
+    ended(app, r.json["task"].as_i64().unwrap()).await.state
+}

@@ -39,6 +39,8 @@ fn one_at_a_time() {
         if h.is_none() {
             // A test that failed while holding the lock must not fail the others.
             *h = Some(FILE.lock().unwrap_or_else(|e| e.into_inner()));
+            // Not the servers of the test before.
+            let _ = std::fs::remove_file(isolate());
         }
     });
 }
@@ -1303,7 +1305,7 @@ fn an_admin_page_in_use_or_asked_for_stops_a_restart_by_itself() {
     a.page_opening = true;
     assert!(!a.idle(), "the page is asked for");
     a.page_opening = false;
-    a.admin_page = Some(some_page(&a));
+    a.admin_page = Some(("10.0.0.5:443".into(), some_page(&a)));
     assert!(!a.idle(), "the page is open");
 }
 

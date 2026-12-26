@@ -80,7 +80,7 @@ impl TapKvmApp {
                 }
                 self.open_link = Some(p.link().to_string());
                 // The page works while this is kept: until the next one, or this program ends.
-                self.admin_page = Some(p);
+                self.admin_page = Some((host, p));
                 self.notify("The admin page opens in your browser. It works while this program runs.".into());
             }
             Ok(PageAnswer::Remote(on)) => {

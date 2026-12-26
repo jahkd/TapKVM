@@ -1176,11 +1176,12 @@ async fn exec(cfg: &Config, sock: &std::path::Path, offline: bool, json: bool, c
                     | Ctl::SettingsList
                     | Ctl::ConfigShow
             );
-            let v = control::as_person(control::person().as_deref(), control::execute(&db, None, ctl.clone())).await?;
+            let v = control::as_person(control::person().as_deref(), control::execute(&db, None, ctl.clone())).await;
+            // Also after a refusal: it can have an entry in the audit trail.
             if mutating {
                 db.flush()?;
             }
-            v
+            v?
         }
     };
     Ok((data, live))

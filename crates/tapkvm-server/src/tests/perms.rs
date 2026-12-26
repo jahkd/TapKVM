@@ -819,3 +819,39 @@ fn what_remote_desktop_and_vnc_stored_is_removed() {
     assert_eq!((name(8).as_str(), name(101).as_str()), ("App operator", "app operator (101)"));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// Attempts against an account with more permissions, and against the last user manager,
+/// are in the trail with the name of the account, once in a while and not for each click.
+#[tokio::test]
+async fn refused_changes_to_other_accounts_are_in_the_trail() {
+    let (app, _rx) = test_app();
+    let admin = elevated_admin(&app).await;
+    let r = admin.post("/api/groups", json!({ "name": "Helpdesk", "perms": ["users.view", "users.manage"] })).await;
+    user_in(&app, &admin, "helper", &[r.json["id"].as_i64().unwrap()]).await;
+    let h = web(&app, "helper", "user-password-1").await;
+    assert_eq!(h.post("/api/elevate", json!({ "password": "user-password-1" })).await.status, S::OK);
+    let boss = app.db.user_by_name("admin").unwrap().unwrap().id;
+    let refused = |action: &str| -> Vec<(String, String)> {
+        let all = app.db.audit_list(0, None, action).unwrap();
+        all.into_iter().filter(|e| e.action == action && e.result.starts_with("refused: ")).map(|e| (e.actor, e.target)).collect()
+    };
+    let one = [("helper".to_string(), "admin".to_string())];
+    for _ in 0..3 {
+        assert_eq!(h.req("DELETE", &format!("/api/users/{boss}"), None).await.status, S::FORBIDDEN);
+        for (body, action) in [
+            (json!({ "disabled": true }), "user.disable"),
+            (json!({ "groups": [crate::perm::VIEWER.id] }), "user.access"),
+            (json!({ "role": "viewer" }), "user.role"),
+            (json!({ "reset_password": true }), "user.password_reset"),
+        ] {
+            assert_eq!(h.post(&format!("/api/users/{boss}"), body).await.status, S::FORBIDDEN);
+            assert_eq!(refused(action), one, "{action}");
+        }
+        assert_eq!(refused("user.delete"), one);
+    }
+    // The last one who can manage users.
+    let helper = app.db.user_by_name("helper").unwrap().unwrap().id;
+    app.db.set_user_access(helper, &[crate::perm::VIEWER.id], &Default::default()).unwrap();
+    assert_eq!(admin.post(&format!("/api/users/{boss}"), json!({ "groups": [crate::perm::VIEWER.id] })).await.status, S::BAD_REQUEST);
+    assert!(refused("user.access").contains(&("admin".into(), "admin".into())));
+}

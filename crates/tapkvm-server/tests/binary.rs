@@ -246,7 +246,17 @@ fn factory_reset_needs_yes_and_keeps_the_audit_trail() {
     b.ok(&["init", "--credentials-file", b.dir.join("c.txt").to_str().unwrap()]);
     assert!(b.fails(&["factory-reset"]).contains("Add --yes"));
     assert!(b.data().join("tapkvm.db").exists());
+    // D135: the key of the box goes too, also the copy that waits behind an own certificate.
+    let fingerprint = b.ok(&["fingerprint"]);
+    let tls = ["cert.pem", "key.pem", "cert.self.pem", "key.self.pem"].map(|f| b.data().join(f));
+    std::fs::copy(&tls[0], &tls[2]).unwrap();
+    std::fs::copy(&tls[1], &tls[3]).unwrap();
     let out = b.ok(&["factory-reset", "--yes"]);
+    for f in &tls {
+        assert!(!f.exists(), "{} stays", f.display());
+    }
+    assert!(out.contains("The certificate is new"), "{out}");
+    assert_ne!(b.ok(&["fingerprint"]), fingerprint, "a reset box is another box for the apps");
     assert!(out.contains("audit trail (") && out.contains("removed from") && out.contains("tapkvm.db"), "{out}");
     assert!(!b.data().join("tapkvm.db").exists());
     let kept: Vec<String> = std::fs::read_dir(b.data())
@@ -351,6 +361,46 @@ fn serve_starts_answers_and_saves_on_sigterm() {
     assert!(b.ok(&["admin", "--offline", "audit", "verify"]).contains("VERIFIED"));
 }
 
+/// A second server with its own data folder, but the runtime folder and the root helper of the
+/// first: it stops before it takes the sockets or sends its own settings to the helper.
+#[test]
+fn a_second_server_leaves_the_sockets_and_the_helper_alone() {
+    let b = Sandbox::new("two");
+    b.ok(&["init", "--admin-user", "boss", "--credentials-file", b.dir.join("c.txt").to_str().unwrap()]);
+    let srv = Server::start(&b, 0, "first.log");
+    let tunnel = b.dir.join("run/e2e/e2e.sock");
+    wait_for("the tunnel socket", 10, || tunnel.exists());
+    let netd = b.dir.join("netd2.sock");
+    let seen = fake_netd(&netd);
+    let other = b.dir.join("other");
+    let port = free_port().to_string();
+    let args = ["--data-dir", other.to_str().unwrap(), "serve", "--backend", "test", "--https-port", &port, "--http-port", "0"];
+    let log = std::fs::File::create(b.dir.join("second.log")).unwrap();
+    let mut second = b.cmd(&args).env("TAPKVM_NETD_SOCKET", &netd).stdout(log.try_clone().unwrap()).stderr(log).spawn().unwrap();
+    let end = Instant::now() + Duration::from_secs(15);
+    let ended = loop {
+        match second.try_wait().unwrap() {
+            Some(st) => break Some(st),
+            None if Instant::now() > end => break None,
+            None => std::thread::park_timeout(Duration::from_millis(50)),
+        }
+    };
+    let _ = second.kill();
+    let _ = second.wait();
+    let text = std::fs::read_to_string(b.dir.join("second.log")).unwrap();
+    assert!(ended.is_some_and(|st| !st.success()), "the second server runs:\n{text}");
+    for word in ["already runs on this computer", "TAPKVM_RUNTIME_DIR", "--no-netd"] {
+        assert!(text.contains(word), "{word}:\n{text}");
+    }
+    assert!(seen.lock().unwrap().is_empty(), "it asked the root helper: {:?}", seen.lock().unwrap());
+    // The first one still answers on both sockets.
+    assert!(b.ok(&["admin", "status"]).contains("server      running"));
+    std::os::unix::net::UnixStream::connect(&tunnel).expect("the tunnel socket still has its listener");
+    srv.stop();
+    // A restart at once finds the folder free.
+    Server::start(&b, 0, "again.log").stop();
+}
+
 /// Item 13: integration settings saved through the running server are there
 /// after a restart, recipients once and the password still hidden.
 #[test]
@@ -407,6 +457,7 @@ fn serve_finishes_a_restore_at_start() {
     assert!(!b.data().join("tapkvm.db.before-restore").exists(), "done once");
     let audit = b.ok(&["admin", "--offline", "audit", "list", "--limit", "200"]);
     assert!(audit.contains("backup.restore_applied") && audit.contains("identity: keep"), "{audit}");
+    assert!(b.ok(&["admin", "--offline", "user", "list"]).lines().all(|l| !l.contains("later")), "the accounts of this device");
     let log = std::fs::read_to_string(b.dir.join("b.log")).unwrap();
     assert!(log.contains("restore: ") && log.contains("audit entries carried over"), "{log}");
     // An old copy that can't be read: set aside once (LOG-1), not retried at every start.

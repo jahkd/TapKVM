@@ -60,7 +60,7 @@ class TapKvmActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        Engine.start(filesDir.absolutePath, KeystoreSealer)
+        Engine.start(filesDir.absolutePath, KeystoreSealer, Build.MODEL.orEmpty())
         prefs = SharedPrefs(getSharedPreferences("tapkvm", MODE_PRIVATE))
         model = AppModel(Engine, background, prefs) { majorOf(WebView.getCurrentWebViewPackage()?.versionName) }
         model.askLocalNetwork = ::askLocalNetwork

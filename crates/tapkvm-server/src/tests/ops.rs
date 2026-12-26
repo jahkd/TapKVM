@@ -1027,3 +1027,132 @@ async fn a_recording_into_a_read_only_folder_is_refused_at_once() {
     eventually("recording stopped", 3, || !app.recorder.status.lock().unwrap().active).await;
     let _ = std::fs::remove_dir_all(&app.cfg.server.data_dir);
 }
+
+/// Entries that the retention removes leave one entry that says how many and from when.
+#[tokio::test]
+async fn the_deletion_of_old_audit_entries_is_in_the_trail() {
+    let (app, _rx) = test_app();
+    let now = crate::db::unix_now();
+    let old = (now - 400 * 86_400) * 1000;
+    app.db.audit_rows_at_for_test(&[old, old + 1000, old + 2000]).unwrap();
+    app.db.audit("admin", "10.0.0.2", "user.create", "anna", "ok").unwrap();
+    let pruned = || app.db.audit_list(0, None, "audit.pruned").unwrap();
+    crate::prune_logs(&app, false, now);
+    assert!(pruned().is_empty(), "the clock is not trusted");
+    crate::prune_logs(&app, true, now);
+    let e = pruned();
+    assert_eq!(e.len(), 1);
+    let (from, to) = (crate::events::fmt_ts(old), crate::events::fmt_ts(old + 2000));
+    assert_eq!(e[0].target, format!("3 entries older than 365 days (numbers 1 to 3, {from} to {to})"));
+    assert!(app.db.audit_verify().unwrap().ok);
+    crate::prune_logs(&app, true, now);
+    assert_eq!(pruned().len(), 1, "nothing to delete, nothing to say");
+    // Not each hour: the entries that get old during a day go in one step. An old entry
+    // about a deletion goes too, so only the newest one counts here.
+    let first = pruned()[0].hash.clone();
+    let soon = now + 365 * 86_400 + 3600;
+    crate::prune_logs(&app, true, soon);
+    let second = pruned()[0].hash.clone();
+    assert_ne!(second, first);
+    app.db.audit_rows_at_for_test(&[(now + 7200) * 1000]).unwrap();
+    crate::prune_logs(&app, true, soon + 7200);
+    assert_eq!(pruned()[0].hash, second, "the next step is a day later");
+    crate::prune_logs(&app, true, soon + 2 * 86_400);
+    assert_ne!(pruned()[0].hash, second);
+}
+
+/// Old scheduled backups are deleted by the schedule: each run leaves one
+/// entry with the new backup and the names of the deleted ones.
+#[tokio::test]
+async fn a_scheduled_backup_leaves_one_entry_with_what_it_deleted() {
+    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+    static GONE: AtomicUsize = AtomicUsize::new(0);
+    let n = FakeNetd::start("bkgone", |_| {
+        let removed: Vec<String> = (0..GONE.load(SeqCst)).map(|i| format!("tapkvm-backup-{i:03}.tapkvmbak")).collect();
+        NetdResponse::ok(json!({ "name": "new.tapkvmbak", "path": "/x/new.tapkvmbak", "size": 1, "removed": removed }))
+    });
+    let (app, _rx, dir) = test_app_netd("bkgone", &n);
+    let mut entries = vec![];
+    for gone in [0, 2, 60] {
+        GONE.store(gone, SeqCst);
+        // Another test can make a backup at this moment: then this one says busy.
+        while crate::monitor::backup_now(&app, "scheduled").await.is_err() {
+            app.db.set_setting("backup.last_error", "").unwrap();
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        entries = app.db.audit_list(0, None, "backup.created").unwrap();
+        entries.retain(|e| e.result == "ok");
+    }
+    let said: Vec<&str> = entries.iter().rev().map(|e| e.target.as_str()).collect();
+    assert_eq!(said.len(), 3, "one entry for each run: {said:?}");
+    assert!(entries.iter().all(|e| e.actor == "system"));
+    assert_eq!(said[0], "new.tapkvmbak");
+    assert!(said[1].starts_with("new.tapkvmbak") && said[1].contains("keep 7"), "{}", said[1]);
+    assert!(said[1].contains("tapkvm-backup-000.tapkvmbak, tapkvm-backup-001.tapkvmbak"), "{}", said[1]);
+    assert!(said[2].contains("60") && said[2].contains("tapkvm-backup-000.") && said[2].contains("tapkvm-backup-059."), "{}", said[2]);
+    assert!(said[2].len() < 1500, "{}", said[2].len());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A failed scheduled backup is in the audit trail once for each reason, not
+/// at every new try.
+#[tokio::test]
+async fn a_failed_scheduled_backup_is_audited_once_for_each_reason() {
+    let n = FakeNetd::start("bkfail2", |_| NetdResponse::err("the drive is full"));
+    let (app, _rx, dir) = test_app_netd("bkfail2", &n);
+    let failed = || -> Vec<(String, String)> {
+        let rows = app.db.audit_list(0, None, "backup.created").unwrap();
+        rows.into_iter().filter(|r| r.target.contains("full")).map(|r| (r.target, r.result)).collect()
+    };
+    let mut tries = 0;
+    while tries < 3 {
+        tries += usize::from(crate::monitor::backup_now(&app, "scheduled").await.unwrap_err().contains("full"));
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(failed(), [("the drive is full".to_string(), "failed".to_string())]);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// "Automatic" decides where the system log goes: a change of it from the
+/// command line reaches the system, as from the page.
+#[tokio::test]
+async fn automatic_storage_from_the_command_line_moves_the_system_log() {
+    let n = FakeNetd::start("storage-auto", |_| NetdResponse::ok(json!({})));
+    let (app, _rx, dir) = test_app_netd("storage-auto", &n);
+    app.db.set_setting("storage.auto", "0").unwrap();
+    app.db.set_setting("storage.journal_max_mb", "77").unwrap();
+    for (i, v) in [None, Some("0")].into_iter().enumerate() {
+        let c = crate::control::Ctl::ConfigCommit { changes: vec![("storage.auto".into(), v.map(String::from))] };
+        crate::control::execute(&app.db, Some(&app), c).await.unwrap();
+        let sent = n.sent("set_journal");
+        assert_eq!(sent.len(), i + 1, "{sent:?}");
+        let s = crate::storage::StorageSettings::load(&app);
+        assert_eq!((sent[i]["on_sd"].clone(), sent[i]["max_mb"].clone()), (json!(s.journal_on_sd), json!(s.journal_max_mb)));
+    }
+    assert_eq!(n.sent("set_journal")[1]["max_mb"], 77);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// After a restore, a share that the helper refuses is not "mounted again".
+#[tokio::test]
+async fn a_restore_says_which_shares_did_not_mount() {
+    let run = |name: &'static str, bad: &'static str| async move {
+        let n = FakeNetd::start(name, move |r| match r["cmd"].as_str() {
+            Some("share_save") if r["share"]["name"] == bad => NetdResponse::err("mounting failed: host down"),
+            _ => NetdResponse::ok(json!({})),
+        });
+        let (app, _rx, dir) = test_app_netd(name, &n);
+        let share = |n: &str| json!({ "name": n, "kind": "nfs", "server": "nas.example", "path": "/export" });
+        app.db.set_setting("shares.list", &json!([share("good"), share("films")]).to_string()).unwrap();
+        crate::restore_sync::sync_system(&app).await;
+        let r = app.db.audit_list(0, None, "restore.sync").unwrap().remove(0);
+        let _ = std::fs::remove_dir_all(dir);
+        (r.target, r.result)
+    };
+    let (what, result) = run("restore-shares", "films").await;
+    assert_eq!(result, "failed");
+    assert!(what.contains("share films: mounting failed: host down"), "{what}");
+    assert!(what.contains("mounted again: good") && !what.contains("good, films"), "{what}");
+    let (what, result) = run("restore-shares-ok", "none").await;
+    assert_eq!((what.as_str(), result.as_str()), ("mounted again: good, films", "ok"));
+}

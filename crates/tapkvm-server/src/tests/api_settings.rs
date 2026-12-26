@@ -164,7 +164,7 @@ async fn backup_now_and_schedule_through_the_helper() {
     a.post("/api/backup/schedule", json!({ "schedule": "weekly", "dir": inside })).await;
     let r = a.post("/api/backup/run", json!({})).await;
     assert_eq!((r.status, r.json["name"].as_str()), (S::OK, Some("b.tapkvmbak")), "{}", r.json);
-    assert_eq!(audit_of(&app, "backup.run"), [(String::new(), "ok".to_string())]);
+    assert_eq!(audit_of(&app, "backup.run"), [("b.tapkvmbak".to_string(), "ok".to_string())], "the entry names the backup");
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -964,4 +964,172 @@ async fn the_address_alert_is_off_until_an_admin_turns_it_on() {
     assert!(AlertCfg::load(&app).wants(&e));
     assert!(!AlertCfg::load(&app).wants(&crate::events::Event { source: "input".into(), ..e }), "only this event");
     assert!(crate::config_schema::validate("alerts.address_change", "on").is_ok(), "the command line has it too");
+}
+
+/// A scheduled backup deletes old ones, so starting one needs the right and
+/// the elevation of a backup made by hand.
+#[tokio::test]
+async fn starting_the_scheduled_backup_needs_elevation() {
+    let n = FakeNetd::start("set-backup-elev", |_| NetdResponse::ok(json!({ "name": "b.tapkvmbak", "size": 1, "removed": [] })));
+    let (app, _rx, dir) = test_app_netd("set-backup-elev", &n);
+    let a = web(&app, "admin", ADMIN_PW.as_str()).await;
+    let r = a.post("/api/backup/run", json!({})).await;
+    assert_eq!((r.status, r.json["code"].as_str()), (S::FORBIDDEN, Some("elevation_required")), "{}", r.json);
+    assert!(n.sent("backup_to_dir").is_empty());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The addresses of alerts, time sources and collectors can hold a key: in the
+/// path, the query or the sign-in part. Only the host is written down, at each
+/// place that changes one: the pages, the command line and the start.
+#[tokio::test]
+async fn keys_in_addresses_never_reach_the_audit_trail_the_log_or_the_forwarded_copy() {
+    use tracing_subscriber::prelude::*;
+    const KEY: &str = "zq7k3y";
+    let log = crate::events::EventLog::new();
+    let _sub = tracing::subscriber::set_default(tracing_subscriber::registry().with(crate::events::EventLayer { log: log.clone() }));
+    let (app, _rx) = test_app();
+    let a = elevated_admin(&app).await;
+    let bad = format!("https://u:{KEY}@hooks.example:8443/{KEY}/x?t={KEY}");
+    let next = format!("https://next.example/{KEY}");
+    let commit = |k: &str, v: Option<&str>| crate::control::Ctl::ConfigCommit { changes: vec![(k.into(), v.map(String::from))] };
+    for (field, first, second) in [
+        ("webhook_url", bad.clone(), next.clone()),
+        ("ntfy_url", format!("https://ntfy.example/{KEY}"), format!("https://ntfy.example?auth={KEY}")),
+        ("smtp_url", format!("smtps://u:{KEY}@mail.example:465"), format!("smtps://mail.example/{KEY}")),
+    ] {
+        let key = format!("alerts.{field}");
+        for v in [first.as_str(), second.as_str(), ""] {
+            let r = a.post("/api/alerts", json!({ field: v })).await;
+            assert_eq!(r.status, S::OK, "{field}: {}", r.json);
+        }
+        for v in [Some(first.as_str()), Some(second.as_str()), None] {
+            crate::control::execute(&app.db, Some(&app), commit(&key, v)).await.unwrap();
+        }
+    }
+    for v in [bad.as_str(), next.as_str(), ""] {
+        assert_eq!(a.post("/api/audit/forward", json!({ "target": v })).await.status, S::OK);
+    }
+    for v in [Some(bad.as_str()), Some(next.as_str()), None] {
+        crate::control::execute(&app.db, Some(&app), commit("audit.forward.target", v)).await.unwrap();
+    }
+    let time = format!("https://time.example/{KEY}?k={KEY}");
+    let both = format!("{next},{time}");
+    assert_eq!(a.post("/api/clock/settings", json!({ "https_sources": [next, time] })).await.status, S::OK);
+    for v in [Some(both.as_str()), None] {
+        crate::control::execute(&app.db, Some(&app), commit("clock.https_sources", v)).await.unwrap();
+    }
+    app.db.set_setting("clock.https_sources", &format!("{both},{time}")).unwrap();
+    crate::timefix::clean_saved_lists(&app);
+    // A collector address with a sign-in part never worked: it is refused.
+    let r = a.post("/api/audit/forward", json!({ "target": format!("tls://u:{KEY}@log.example:6514") })).await;
+    assert_eq!(r.status, S::BAD_REQUEST);
+
+    let rows = app.db.audit_list(0, None, "").unwrap();
+    for r in &rows {
+        assert!(!r.target.contains(KEY) && !r.result.contains(KEY), "{}: {} {}", r.action, r.target, r.result);
+    }
+    let events = log.take_pending();
+    assert!(events.iter().any(|e| e.message.contains("clock.https_sources")), "the log was read");
+    for e in &events {
+        assert!(!e.message.contains(KEY), "{}", e.message);
+    }
+    // The host stays readable, for the old and the new value.
+    let has = |s: &str| rows.iter().any(|r| r.target.contains(s));
+    assert!(has("alerts.webhook_url: https://hooks.example:8443/… → https://next.example/…"));
+    assert!(has("alerts.webhook_url=https://hooks.example:8443/…"));
+    assert!(has("alerts.smtp_url=smtps://mail.example:465") && has("alerts.webhook_url: https://next.example/… → (default)"));
+    // The copy that leaves the device is made from the same entries.
+    let sock = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    app.db.set_setting("audit.forward.target", &format!("udp://127.0.0.1:{}", sock.local_addr().unwrap().port())).unwrap();
+    let (tx, rx) = tokio::sync::mpsc::channel(crate::audit_forward::QUEUE);
+    let task = tokio::spawn(crate::audit_forward::run(app.clone(), rx));
+    let mut buf = [0u8; 4096];
+    let mut named = 0;
+    for r in rows {
+        let (id, ts, actor, ip, action, target, result) = (r.id, r.ts, r.actor, r.ip, r.action, r.target, r.result);
+        tx.send(crate::audit_forward::Record { id, ts, actor, ip, action, target, result, hash: r.hash }).await.unwrap();
+        let n = tokio::time::timeout(std::time::Duration::from_secs(10), sock.recv(&mut buf)).await.unwrap().unwrap();
+        let sent = String::from_utf8_lossy(&buf[..n]).into_owned();
+        assert!(!sent.contains(KEY), "{sent}");
+        named += usize::from(sent.contains("hooks.example:8443/…"));
+    }
+    assert!(named >= 4, "the entries went out: {named}");
+    task.abort();
+}
+
+/// The error of the last message (factory reset) names the collector only.
+#[tokio::test]
+async fn a_collector_that_does_not_answer_is_named_without_its_key() {
+    crate::testtmp::need_tool("curl");
+    let (app, _rx) = test_app();
+    let mute = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = mute.local_addr().unwrap().port();
+    app.db.set_setting("audit.forward.target", &format!("https://u:zq7k3y@127.0.0.1:{port}/zq7k3y?k=zq7k3y")).unwrap();
+    app.db.audit("system", "", "system.factory_reset", "test", "ok").unwrap();
+    let r = app.db.audit_list(1, None, "").unwrap().remove(0);
+    let rec = crate::audit_forward::Record {
+        id: r.id,
+        ts: r.ts,
+        actor: r.actor,
+        ip: r.ip,
+        action: r.action,
+        target: r.target,
+        result: r.result,
+        hash: r.hash,
+    };
+    let e = crate::audit_forward::send_now(&app.db, &rec, std::time::Duration::from_millis(300)).await.unwrap_err();
+    assert!(e.contains("no answer") && e.contains(&format!("127.0.0.1:{port}")) && !e.contains("zq7k3y"), "{e}");
+}
+
+/// The page, the schema and what runs agree on the level that alerts.
+#[tokio::test]
+async fn alert_defaults_are_those_of_the_schema() {
+    let (app, _rx) = test_app();
+    let c = serde_json::json!({
+        "min_level": crate::alerts::AlertCfg::load(&app).min_level,
+        "address_change": if crate::alerts::AlertCfg::load(&app).address_change { "1" } else { "0" },
+    });
+    for (k, v) in c.as_object().unwrap() {
+        assert_eq!(crate::config_schema::find(&format!("alerts.{k}")).unwrap().default, v.as_str().unwrap(), "{k}");
+    }
+}
+
+/// The accepted board limit belongs to one board: the card in another board
+/// asks again. An answer from before that is of the board that it ran in.
+#[tokio::test]
+async fn the_accepted_board_limit_stays_with_its_board() {
+    use crate::quality::board_limit_lifted;
+    let here = crate::boxid::this_board();
+    let old = "risk.video.board_limit";
+    let (app, _rx) = test_app();
+    app.db.set_setting(&format!("{old}.Another board"), "{}").unwrap();
+    assert!(!board_limit_lifted(&app.db), "accepted for another board");
+    let a = elevated_admin(&app).await;
+    // An old answer, on the board of the last run.
+    for (last, lifted) in [(Some("Board A"), false), (Some(here), true), (None, true)] {
+        let (app, _rx) = test_app();
+        app.db.set_setting(old, "{\"by\":\"x\"}").unwrap();
+        if let Some(l) = last {
+            app.db.set_setting("hw.last_board", l).unwrap();
+        }
+        assert_eq!(board_limit_lifted(&app.db), lifted, "{last:?}");
+        assert_eq!(app.db.setting(old).unwrap(), None, "moved to its board");
+        let k = format!("{old}.{}", last.unwrap_or(here));
+        assert_eq!(app.db.setting(&k).unwrap().as_deref(), Some("{\"by\":\"x\"}"), "{last:?}");
+    }
+    // The page resets the answer for the board that it lists.
+    let r = a.post("/api/risk/reset", json!({ "code": "video.board_limit", "target": "Another board" })).await;
+    assert_eq!(r.json["was_accepted"], true);
+    // After a restore: a backup that does not name its board brings no answer.
+    for (last, kept) in [(None, false), (Some(here), true)] {
+        let db = crate::db::Db::open_in_memory().unwrap();
+        db.set_setting(old, "{}").unwrap();
+        if let Some(l) = last {
+            db.set_setting("hw.last_board", l).unwrap();
+        }
+        crate::restore_sync::after_restore(&db, None);
+        assert_eq!(board_limit_lifted(&db), kept, "{last:?}");
+        assert_eq!(db.audit_list(0, None, "risk.reset").unwrap().len(), usize::from(!kept));
+    }
 }

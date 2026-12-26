@@ -83,6 +83,20 @@ pub fn url_has_host(url: &str, schemes: &[&str]) -> bool {
     host_port(hostport).is_ok()
 }
 
+/// An address for the audit trail and the log: the scheme, the host and the
+/// port. The path, the query and the sign-in part can hold a key, so they are
+/// left out (`…`). Text that is not an address is returned as it is.
+pub fn shown_address(url: &str) -> String {
+    let Some((scheme, rest)) = url.split_once("://") else { return url.to_string() };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+    if host_port(host).is_err() {
+        return format!("{scheme}://…");
+    }
+    let more = !matches!(&rest[authority.len()..], "" | "/");
+    format!("{scheme}://{host}{}", if more { "/…" } else { "" })
+}
+
 /// Host names and addresses: trimmed, blanks dropped, repeats (any case)
 /// dropped, the first one kept, the order kept.
 pub fn hosts<S: AsRef<str>>(items: impl IntoIterator<Item = S>) -> Vec<String> {

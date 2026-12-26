@@ -93,6 +93,40 @@ fn the_same_box_is_saved_once() {
     assert_eq!(boxes(&e)[0]["name"], "One again");
 }
 
+/// The person removes the box while its sign-in runs: the box does not come back. The same
+/// when another box is at that address by now.
+#[test]
+fn a_sign_in_that_ends_after_the_removal_keeps_nothing() {
+    let d = dir("late");
+    let mut e = engine(&d);
+    e.trust("192.0.2.8", "Office", &"cd".repeat(32));
+    let copy = e.saved("192.0.2.8").unwrap();
+    e.remove("192.0.2.8");
+    assert_eq!(e.signed_in(copy.clone(), "late".into()), NOT_LISTED);
+    assert!(boxes(&e).is_empty());
+    e.trust("192.0.2.8", "Other", &"ef".repeat(32));
+    assert_eq!(e.signed_in(copy, "late".into()), NOT_LISTED);
+    assert_eq!(e.saved("192.0.2.8").unwrap().token, None);
+    assert!(!std::fs::read_to_string(d.join("boxes.json")).unwrap().contains("token_sealed"));
+}
+
+/// A box takes two phones with one name as one device: each installation has its own name,
+/// and keeps it.
+#[test]
+fn each_phone_has_its_own_name() {
+    let name = |d: &std::path::Path| {
+        let mut e = engine(d);
+        e.name_device("Phone 8");
+        e.device_name()
+    };
+    let folders: Vec<_> = (0..8).map(|n| dir(&format!("name{n}"))).collect();
+    let names: std::collections::BTreeSet<_> = folders.iter().map(|d| name(d)).collect();
+    assert!(names.len() > 1 && names.iter().all(|n| n.starts_with("Phone 8 (")), "{names:?}");
+    assert_eq!(name(&folders[0]), name(&folders[0]), "kept between runs");
+    std::fs::write(folders[0].join("device-mark"), "damaged file").unwrap();
+    assert!(!name(&folders[0]).contains("damaged"));
+}
+
 #[test]
 fn a_box_opens_only_when_signed_in() {
     let d = dir("open");

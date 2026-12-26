@@ -299,6 +299,24 @@ pub struct AuditCheck {
     pub first_bad_id: Option<i64>,
 }
 
+/// What a database lets in: account names, labels of the Home Assistant logins, and the hash
+/// of the metrics token ("" = off).
+pub struct Access {
+    pub users: Vec<String>,
+    pub ha_logins: Vec<String>,
+    pub metrics_token: String,
+}
+
+/// Audit entries that the retention deleted: how many, their numbers and their times (ms).
+#[derive(Debug, Clone, PartialEq)]
+pub struct AuditPruned {
+    pub count: i64,
+    pub first: i64,
+    pub last: i64,
+    pub from: i64,
+    pub to: i64,
+}
+
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub enum FlushResult {
     /// Nothing changed since the last flush.
@@ -320,24 +338,45 @@ pub struct DataLock {
 
 impl DataLock {
     pub fn try_acquire(data_dir: &Path) -> Result<Option<Self>> {
-        std::fs::create_dir_all(data_dir)?;
-        let file = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(data_dir.join("tapkvm.lock"))?;
+        let path = data_dir.join("tapkvm.lock");
+        let why = |e: &std::io::Error| match e.kind() {
+            std::io::ErrorKind::PermissionDenied => format!(
+                "cannot open {}: this folder belongs to the TapKVM service. Run the command with sudo, or use --data-dir for another folder",
+                path.display()
+            ),
+            _ => format!("cannot open {}", path.display()),
+        };
+        std::fs::create_dir_all(data_dir).map_err(|e| anyhow::anyhow!("{} ({e})", why(&e)))?;
+        let open = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(&path);
+        let file = open.map_err(|e| anyhow::anyhow!("{} ({e})", why(&e)))?;
         #[cfg(unix)]
-        {
-            use std::os::unix::io::AsRawFd;
-            // A child process another thread is starting shares the lock for
-            // the moment between fork and exec: wait up to a second for that.
-            let give_up = std::time::Instant::now() + std::time::Duration::from_secs(1);
-            // SAFETY: valid fd; LOCK_NB makes this non-blocking.
-            while unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
-                if std::time::Instant::now() >= give_up {
-                    return Ok(None);
-                }
-                std::thread::sleep(std::time::Duration::from_millis(20));
-            }
+        if !lock_within_a_second(&file).unwrap_or(false) {
+            return Ok(None);
         }
         Ok(Some(Self { file }))
     }
+}
+
+/// Take the exclusive lock of `file`. It ends when `file` is closed, also after a crash.
+/// False: somebody else holds it. An error: this file system has no such locks.
+/// A child process another thread is starting shares the lock for the moment between
+/// fork and exec: wait up to a second for that.
+#[cfg(unix)]
+pub(crate) fn lock_within_a_second(file: &std::fs::File) -> std::io::Result<bool> {
+    use std::os::unix::io::AsRawFd;
+    let give_up = std::time::Instant::now() + std::time::Duration::from_secs(1);
+    // SAFETY: valid fd; LOCK_NB makes this non-blocking.
+    while unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        let e = std::io::Error::last_os_error();
+        if !matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted) {
+            return Err(e);
+        }
+        if std::time::Instant::now() >= give_up {
+            return Ok(false);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    Ok(true)
 }
 
 /// The time used for pruning: the wall clock, but never more than the real
@@ -855,6 +894,48 @@ mod tests {
         let actions: Vec<&str> = rows.iter().rev().map(|r| r.action.as_str()).collect();
         assert_eq!(actions, ["x", "x", "backup.restore_applied", "user.delete", "update.apply", "db.restored"]);
         assert!(db.audit_verify().unwrap().ok);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A backup from another device: the two trails have no entry in common, and the trail
+    /// of the backup is newer than most of this device's. All of this device's entries stay.
+    #[test]
+    fn a_backup_of_another_device_drops_no_entry_of_this_one() {
+        let dir = tmpdir("carry-other");
+        let (here, other) = (dir.join("here.db"), dir.join("tapkvm.db"));
+        let old: Vec<i64> = (1..=5).map(|i| i * 1_000_000).collect();
+        for (p, times) in [(&here, old.as_slice()), (&other, &[2_000_000_000_000][..])] {
+            let db = Db::open(p).unwrap();
+            db.audit_rows_at_for_test(times).unwrap();
+            db.flush().unwrap();
+        }
+        let db = Db::open(&other).unwrap();
+        // This start writes an entry before it looks for the others.
+        db.audit("system", "", "security.tpm_unbound", "", "ok").unwrap();
+        assert_eq!(db.carry_over_audit(&here).unwrap(), old.len());
+        let rows = db.audit_list(0, None, "").unwrap();
+        for t in &old {
+            let when = crate::events::fmt_ts(*t);
+            assert_eq!(rows.iter().filter(|r| r.target.contains(&when)).count(), 1, "{when}");
+        }
+        assert!(rows[0].action == "db.restored" && rows[0].target.contains("all 5 entries of this device"), "{}", rows[0].target);
+        assert!(db.audit_verify().unwrap().ok);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_data_folder_of_another_account_is_named() {
+        use std::os::unix::fs::PermissionsExt;
+        if crate::config::is_root() {
+            eprintln!("skipped: root can write to each folder");
+            return;
+        }
+        let dir = tmpdir("lock-denied");
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+        let e = format!("{:#}", DataLock::try_acquire(&dir).err().expect("no permission"));
+        assert!(e.contains(&dir.join("tapkvm.lock").display().to_string()) && e.contains("sudo") && e.contains("--data-dir"), "{e}");
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -175,6 +175,10 @@ async fn backup_once(app: &App, kind: &str) -> Result<Value, String> {
                     let _ = app.db.set_setting("backup.last_scheduled", &now);
                 }
                 let _ = app.db.set_setting("backup.last_error", "");
+                if kind == "scheduled" {
+                    let what = format!("{}{}", r.data["name"].as_str().unwrap_or("?"), deleted_names(&r.data, s.keep));
+                    let _ = app.db.audit("system", "", "backup.created", &what, "ok");
+                }
                 info!("{kind} backup written to {} ({} bytes)", r.data["path"].as_str().unwrap_or("?"), r.data["size"]);
                 Ok(r.data)
             }
@@ -191,8 +195,35 @@ async fn backup_once(app: &App, kind: &str) -> Result<Value, String> {
             warn!("{kind} backup failed: {e}");
         } else {
             error!("{kind} backup failed: {e}");
+            // Audited once for each reason too. A backup by hand has its own entry.
+            if kind == "scheduled" {
+                let _ = app.db.audit("system", "", "backup.created", e, "failed");
+            }
         }
     })
+}
+
+fn deleted(made: &Value) -> Vec<&str> {
+    made["removed"].as_array().into_iter().flatten().filter_map(Value::as_str).collect()
+}
+
+/// For the audit entry: the old scheduled backups that this run deleted, by
+/// name. A long list is cut: the names are in the order of their age.
+fn deleted_names(made: &Value, keep: usize) -> String {
+    const MOST: usize = 20;
+    let gone = deleted(made);
+    let (Some(last), n) = (gone.last(), gone.len()) else { return String::new() };
+    let names = if n <= MOST { gone.join(", ") } else { format!("{} and {} more, up to {last}", gone[..MOST].join(", "), n - MOST) };
+    format!(". Deleted {n} old scheduled backup(s) (keep {keep}): {names}")
+}
+
+/// What the Jobs page says about a scheduled backup.
+pub fn backup_text(made: &Value) -> String {
+    let at = made["path"].as_str().or(made["name"].as_str()).unwrap_or("the archive");
+    match deleted(made).len() {
+        0 => format!("saved {at}"),
+        n => format!("saved {at}, {n} old backup(s) deleted"),
+    }
 }
 
 /// Backup status for the dashboard (includes the "download reminder").
@@ -229,14 +260,7 @@ pub async fn backups(app: Arc<App>) {
             let r = backup_now(&app, "scheduled").await;
             let ms = t.elapsed().as_millis() as u64;
             match &r {
-                Ok(v) => crate::jobs::record(
-                    &app,
-                    "backup",
-                    true,
-                    &format!("saved {}", v["path"].as_str().unwrap_or("the archive")),
-                    ms,
-                    "schedule",
-                ),
+                Ok(v) => crate::jobs::record(&app, "backup", true, &backup_text(v), ms, "schedule"),
                 Err(e) => crate::jobs::record(&app, "backup", false, e, ms, "schedule"),
             }
             if failed_recently {

@@ -293,6 +293,12 @@ pub fn plan_tools(status: &Value, names: &[String]) -> (Vec<String>, Vec<String>
 const LAST_MANAGER: &str =
     "refused: that removes the last admin (the last enabled user who can manage users). Give that permission to someone else first";
 
+/// [`LAST_MANAGER`] as the answer, with an entry in the trail: refused commands are recorded too.
+fn last_manager<T>(db: &Db, action: &str, target: &str) -> anyhow::Result<T> {
+    let _ = db.audit(&actor(), IP, action, target, "refused: last user manager");
+    anyhow::bail!("{LAST_MANAGER}")
+}
+
 fn user(db: &Db, name: &str) -> anyhow::Result<crate::db::User> {
     db.user_by_name(name)?.ok_or_else(|| anyhow::anyhow!("no such user '{name}'"))
 }
@@ -381,7 +387,9 @@ pub async fn execute(db: &Db, app: Option<&App>, c: Ctl) -> anyhow::Result<Value
         Ctl::UserDel { name } => {
             let u = user(db, &name)?;
             // By permission, not by the old role (D175); check and change in one step.
-            anyhow::ensure!(db.delete_user_keeping_a_manager(u.id)?, "{LAST_MANAGER}");
+            if !db.delete_user_keeping_a_manager(u.id)? {
+                return last_manager(db, "user.delete", &name);
+            }
             if let Some(a) = app {
                 a.sessions.delete_user(u.id);
                 a.hub.kick_where(|v| v.user.eq_ignore_ascii_case(&name));
@@ -414,7 +422,9 @@ pub async fn execute(db: &Db, app: Option<&App>, c: Ctl) -> anyhow::Result<Value
         Ctl::UserRole { name, role } => {
             let u = user(db, &name)?;
             anyhow::ensure!(role == "admin" || role == "viewer", "role must be admin or viewer");
-            anyhow::ensure!(db.set_role_keeping_a_manager(u.id, &role)?, "{LAST_MANAGER}");
+            if !db.set_role_keeping_a_manager(u.id, &role)? {
+                return last_manager(db, "user.role", &format!("{name} -> {role}"));
+            }
             if let Some(a) = app {
                 a.sessions.end_codes(u.id);
             }
@@ -447,9 +457,12 @@ pub async fn execute(db: &Db, app: Option<&App>, c: Ctl) -> anyhow::Result<Value
                 after.extend(db.group_perms(*g)?);
             }
             // As on the page: never leave nobody able to manage users.
-            anyhow::ensure!(db.set_user_access_keeping_a_manager(u.id, &ids, &direct)?, "{LAST_MANAGER}");
             let names: Vec<String> = all.iter().filter(|g| ids.contains(&g.id)).map(|g| g.name.clone()).collect();
-            audit("user.access", &format!("{name}: groups [{}], extra [{}]", names.join(", "), crate::perm::to_list(&direct)));
+            let what = format!("{name}: groups [{}], extra [{}]", names.join(", "), crate::perm::to_list(&direct));
+            if !db.set_user_access_keeping_a_manager(u.id, &ids, &direct)? {
+                return last_manager(db, "user.access", &what);
+            }
+            audit("user.access", &what);
             if let Some(a) = app {
                 // Permissions are read at sign-in: sign them out so the change applies now.
                 a.sessions.delete_user(u.id);
@@ -458,7 +471,9 @@ pub async fn execute(db: &Db, app: Option<&App>, c: Ctl) -> anyhow::Result<Value
         }
         Ctl::UserEnable { name, enabled } => {
             let u = user(db, &name)?;
-            anyhow::ensure!(db.set_disabled_keeping_a_manager(u.id, !enabled)?, "{LAST_MANAGER}");
+            if !db.set_disabled_keeping_a_manager(u.id, !enabled)? {
+                return last_manager(db, if enabled { "user.enable" } else { "user.disable" }, &name);
+            }
             if !enabled && let Some(a) = app {
                 a.sessions.delete_user(u.id);
                 a.hub.kick_where(|v| v.user.eq_ignore_ascii_case(&name));
@@ -664,9 +679,13 @@ pub async fn execute(db: &Db, app: Option<&App>, c: Ctl) -> anyhow::Result<Value
         }
         Ctl::LoginCode { name } => {
             let a = app.ok_or_else(|| anyhow::anyhow!("sign-in codes need the running server"))?;
-            // No name given: the admin account the installer created.
+            // No name given: the admin account the installer created, while it can use the page.
             let name = if name.is_empty() {
-                db.setting(crate::auth::INIT_USER_KEY)?.ok_or_else(|| anyhow::anyhow!("which account? (tapkvm-server admin user list)"))?
+                let first = db.setting(crate::auth::INIT_USER_KEY)?.map(|n| db.user_by_name(&n)).transpose()?.flatten();
+                match first {
+                    Some(u) if !u.disabled && crate::perm::web_access(&db.user_perms(u.id)?) => u.username,
+                    _ => anyhow::bail!("which account? (tapkvm-server admin user list)"),
+                }
             } else {
                 name
             };
@@ -830,6 +849,9 @@ pub async fn execute(db: &Db, app: Option<&App>, c: Ctl) -> anyhow::Result<Value
                 }
             };
             cs::validate_together(&after, &server_ports).map_err(|e| anyhow::anyhow!(e))?;
+            if norm.iter().any(|(k, _)| [crate::os_updates::KEY_FROM, crate::os_updates::KEY_TO].contains(&k.as_str())) {
+                cs::check_update_window(&after).map_err(|e| anyhow::anyhow!(e))?;
+            }
             let mut keys = vec![];
             for (k, v) in &norm {
                 let old = db.setting(k)?;
@@ -838,7 +860,8 @@ pub async fn execute(db: &Db, app: Option<&App>, c: Ctl) -> anyhow::Result<Value
                     Some(v) => db.set_setting(k, v)?,
                     None => db.delete_setting(k)?,
                 }
-                let shown = |x: Option<&str>| if secret { "(secret)".to_string() } else { x.unwrap_or("(default)").to_string() };
+                let shown =
+                    |x: Option<&str>| if secret { "(secret)".to_string() } else { x.map_or("(default)".into(), |x| cs::shown(k, x)) };
                 audit("settings.change", &format!("{k}: {} → {}", shown(old.as_deref()), shown(v.as_deref())));
                 // D115: a shorter app sign-in limit also applies to sign-ins already issued.
                 if k == "session.app_token_days" {
@@ -1013,6 +1036,31 @@ mod setting_tests {
             assert!(v(k, bad).is_err(), "{k}={bad}");
         }
         assert!(crate::config_schema::find("kvm.mouse_mode").is_some());
+    }
+
+    /// The update window has one shortest length, also from the command line.
+    /// A default counts too. Other settings can still change.
+    #[tokio::test]
+    async fn config_commit_keeps_the_update_window_long_enough() {
+        use super::*;
+        let db = Db::open_in_memory().unwrap();
+        let c = |changes: Vec<(&str, Option<&str>)>| Ctl::ConfigCommit {
+            changes: changes.into_iter().map(|(k, v)| (k.to_string(), v.map(String::from))).collect(),
+        };
+        let short = |r: anyhow::Result<Value>| {
+            let e = r.unwrap_err().to_string();
+            assert!(e.contains("the time from start to end must be at least 30 minutes"), "{e}");
+        };
+        short(execute(&db, None, c(vec![("sysupdates.from", Some("04:45"))])).await);
+        short(execute(&db, None, c(vec![("sysupdates.from", Some("02:00")), ("sysupdates.to", Some("02:29"))])).await);
+        execute(&db, None, c(vec![("sysupdates.from", Some("04:45")), ("sysupdates.to", Some("06:00"))])).await.unwrap();
+        short(execute(&db, None, c(vec![("sysupdates.to", None)])).await);
+        assert_eq!(db.setting("sysupdates.to").unwrap().as_deref(), Some("06:00"));
+        execute(&db, None, c(vec![("sysupdates.from", Some("23:50")), ("sysupdates.to", Some("00:20"))])).await.unwrap();
+        // Stored by an older version: another setting can still change.
+        db.set_setting("sysupdates.to", "23:55").unwrap();
+        execute(&db, None, c(vec![("quality.auto", Some("0"))])).await.unwrap();
+        short(execute(&db, None, c(vec![("sysupdates.from", Some("23:51"))])).await);
     }
 
     /// D64: commit is all-or-nothing, audited, resets with None, and security

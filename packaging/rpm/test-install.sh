@@ -51,6 +51,39 @@ ls /usr/share/tapkvm/distros/*/os.toml >/dev/null 2>&1 || fail "OS profiles miss
 ls /usr/share/tapkvm/deploy/update-keys/*.pub >/dev/null 2>&1 || fail "update signing keys missing"
 help=$(/usr/share/tapkvm/setup-pi.sh --help) || fail "setup-pi.sh --help"   # not piped into grep -q: pipefail
 grep -q "installer" <<<"$help" || fail "setup-pi.sh --help does not describe the installer"
+echo "-- removal and a new install with remote access on"
+# systemd does not run here: a stand-in makes and removes the links, as the real one offline.
+mkdir -p /tmp/sd /run/systemd/system
+cat > /tmp/sd/systemctl <<'EOS'
+#!/bin/sh
+case "$1" in
+  enable|disable|add-wants) SYSTEMD_OFFLINE=1 exec /usr/bin/systemctl "$@" ;;
+  is-active) exit 3 ;;
+esac
+EOS
+chmod +x /tmp/sd/systemctl
+mkdir -p /etc/tapkvm-tunnel /usr/lib/tapkvm
+echo token > /etc/tapkvm-tunnel/token; echo bin > /usr/lib/tapkvm/cloudflared
+getent passwd tapkvm-tunnel >/dev/null || useradd --system --user-group tapkvm-tunnel
+cp /usr/share/tapkvm/deploy/tapkvm-tunnel.service /etc/systemd/system/tapkvm-tunnel.service
+/tmp/sd/systemctl enable tapkvm-tunnel.service > /dev/null 2>&1 || fail "the tunnel's unit cannot be enabled"
+W=/etc/systemd/system
+[ -L "$W/multi-user.target.wants/tapkvm-tunnel.service" ] || fail "the test did not enable the tunnel's unit"
+scriptlet() { rpm -q --scripts tapkvm-server | awk -v s="^$1 scriptlet" '$0 ~ s {p=1; next} /scriptlet/ {p=0} p' > "/tmp/$1"; [ -s "/tmp/$1" ] || fail "no $1 scriptlet"; }
+scriptlet preuninstall; scriptlet postuninstall
+PATH=/tmp/sd:$PATH sh /tmp/preuninstall 0 || fail "%preun"
+for l in multi-user.target tapkvm-server.service; do
+  [ ! -L "$W/$l.wants/tapkvm-tunnel.service" ] || fail "the removal left the tunnel's unit enabled ($l)"
+done
+PATH=/tmp/sd:$PATH sh /tmp/postuninstall 0 > /tmp/postun.log 2>&1 || fail "%postun"
+grep -q "Kept /etc/tapkvm-tunnel" /tmp/postun.log || fail "the removal does not name the token that it keeps"
+rmdir /run/systemd/system
+pm_remove tapkvm-server > /tmp/rm0.log 2>&1 || { cat /tmp/rm0.log; fail "remove"; }
+[ -s /etc/tapkvm-tunnel/token ] || fail "the removal deleted the tunnel's token"
+mkdir -p /etc/tapkvm && echo "[server]" > /etc/tapkvm/config.toml   # a set-up device
+pm_install /pkgs/tapkvm-server-*."$ARCH".rpm > /tmp/again.log 2>&1 || { tail -30 /tmp/again.log; fail "install after a removal"; }
+[ -L "$W/tapkvm-server.service.wants/tapkvm-tunnel.service" ] || fail "remote access is off after a removal and a new install"
+rm -rf /etc/tapkvm /etc/tapkvm-tunnel /usr/lib/tapkvm "$W/tapkvm-tunnel.service" "$W/tapkvm-server.service.wants/tapkvm-tunnel.service"
 echo "-- remove"
 pm_remove tapkvm-server > /tmp/rm.log 2>&1 || { cat /tmp/rm.log; fail "remove"; }
 for f in /usr/bin/tapkvm-server /usr/share/tapkvm \

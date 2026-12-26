@@ -63,6 +63,14 @@ pub(crate) async fn sessions_revoke(State(app): St, h: HeaderMap, m: Method, Con
     not_above(&app, &a, owner)?;
     let name = target.map(|u| u.username).unwrap_or_default();
     let device = app.db.session_device_by_prefix(&b.id)?;
+    // Read before the sign-in goes: nobody can find the device by the number later.
+    let what = match device.map(|d| app.db.device(d)).transpose()?.flatten() {
+        Some(d) => format!("app {} ({}) of {name}", d.name, d.platform),
+        None => match app.sessions.list_web(None).into_iter().find(|w| w.id == b.id) {
+            Some(w) => format!("admin page of {name} from {}", w.ip),
+            None => format!("sign-in of {name}"),
+        },
+    };
     let ok = app.sessions.revoke_web(&b.id) || app.db.delete_session_by_prefix(&b.id)?;
     if !ok {
         return Err(ApiErr::not_found());
@@ -71,7 +79,7 @@ pub(crate) async fn sessions_revoke(State(app): St, h: HeaderMap, m: Method, Con
     if let Some(d) = device {
         app.hub.kick_where(|v| v.device_id == Some(d));
     }
-    audit(&app, &a.username, &ip_of(&addr), "session.revoke", &format!("{name} #{}", b.id), "ok");
+    audit(&app, &a.username, &ip_of(&addr), "session.revoke", &format!("{what} #{}", b.id), "ok");
     Ok(Json(json!({"ok": true})))
 }
 

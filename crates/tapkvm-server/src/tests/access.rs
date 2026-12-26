@@ -67,14 +67,14 @@ const OUTSIDE_REST: &[(Perm, &str)] = &[
 ];
 const STREAM_RS: &str = include_str!("../stream.rs");
 
-struct Row {
-    method: String,
-    path: String,
-    handler: String,
-    access: String,
+pub(super) struct Row {
+    pub(super) method: String,
+    pub(super) path: String,
+    pub(super) handler: String,
+    pub(super) access: String,
     /// Permissions checked in addition (they change what is shown or allowed).
     also: String,
-    elevated: &'static str,
+    pub(super) elevated: &'static str,
 }
 
 /// GET routes that always need elevation (for the download guard).
@@ -127,11 +127,16 @@ fn body<'a>(src: &'a str, name: &str) -> Option<&'a str> {
     Some(&rest[..end])
 }
 
+/// The code of the handler `name`.
+pub(super) fn handler_body(name: &str) -> &'static str {
+    [API_RS, API_OPS_RS, PORTAL_RS].iter().find_map(|s| body(s, name)).unwrap_or("")
+}
+
 fn perm_of(variant: &str) -> Option<Perm> {
     Perm::ALL.into_iter().find(|p| format!("{p:?}") == variant)
 }
 
-fn rows() -> Vec<Row> {
+pub(super) fn rows() -> Vec<Row> {
     let mut out = vec![];
     for (src, portal) in [(API_RS, false), (PORTAL_RS, true)] {
         for chunk in src.split(".route(\"").skip(1) {

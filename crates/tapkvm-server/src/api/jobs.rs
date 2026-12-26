@@ -179,7 +179,9 @@ pub(crate) async fn lynis_page(State(app): St, h: HeaderMap, m: Method, Query(q)
 /// Delete a kept report (elevated, audited).
 pub(crate) async fn lynis_delete(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Path(id): Path<i64>) -> R {
     let a = need_elev(&app, &h, &m, Perm::ComplianceFix)?;
-    netd_audited(&app, &a.username, &ip_of(&addr), "lynis.report_delete", &id.to_string(), NetdRequest::LynisDelete { id }).await
+    // The number is the time of the audit run.
+    let what = format!("{id} (report of {})", crate::events::fmt_ts(id.saturating_mul(1000)));
+    netd_audited(&app, &a.username, &ip_of(&addr), "lynis.report_delete", &what, NetdRequest::LynisDelete { id }).await
 }
 
 /// System health (D103): the last check's verdicts; the page's "Check now"

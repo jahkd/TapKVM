@@ -20,8 +20,20 @@ use tpm::{Blob, Sealer};
 
 pub const TPM_MARKER: &str = "tpm-bound.json";
 pub const SEALED_KEY: &str = "secrets.key.tpm";
-/// The files a factory reset removes from the data folder, besides the database.
-pub const RESET_FILES: &[&str] = &[crate::secretbox::KEY_FILE, SEALED_KEY, TPM_MARKER, rtc::MARKER_FILE];
+/// The files a factory reset removes from the data folder, besides the database. The
+/// certificate and its key too: the apps know a box by them, so a reset box must be a new one.
+pub const RESET_FILES: &[&str] = &[
+    crate::secretbox::KEY_FILE,
+    SEALED_KEY,
+    TPM_MARKER,
+    rtc::MARKER_FILE,
+    "cert.pem",
+    "key.pem",
+    "cert.self.pem",
+    "key.self.pem",
+    "cert.pem.new",
+    "key.pem.new",
+];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TpmMarker {
@@ -536,10 +548,10 @@ pub async fn record_factory_reset(db_path: &Path, data_dir: &Path, now: i64) -> 
         }
     };
     if let Err(e) = db.audit(
-        "system",
-        "",
+        &crate::control::actor(),
+        crate::control::IP,
         "system.factory_reset",
-        "by root on the command line: accounts, settings, authenticators, hardware bindings",
+        "by root on the command line: accounts, settings, authenticators, hardware bindings, the TLS certificate",
         "ok",
     ) {
         done.push(format!("the audit entry could not be written: {e:#}"));
@@ -859,14 +871,16 @@ mod tests {
             s.read_to_string(&mut b).await.unwrap();
             b
         });
-        let done = record_factory_reset(&db_path, &d, 1_800_000_000).await;
+        let done = crate::control::as_person(Some("alice"), record_factory_reset(&db_path, &d, 1_800_000_000)).await;
         assert!(done.iter().any(|l| l.contains("sent to the audit collector")), "{done:?}");
         let wire = got.await.unwrap();
         assert!(wire.contains("system.factory_reset") && wire.contains("by root on the command line"), "{wire}");
+        assert!(wire.contains("cli(root, alice)"), "who ran it: {wire}");
         let removed = factory_reset(&d).unwrap();
         assert!(removed.iter().any(|n| n == "tapkvm.db"));
         let export = std::fs::read_to_string(d.join("factory-reset-1800000000.audit.jsonl")).expect("the export survives the reset");
         let mut lines = export.lines();
+        assert!(export.lines().last().unwrap().contains("cli(root, alice)"), "{export}");
         let head: serde_json::Value = serde_json::from_str(lines.next().unwrap()).unwrap();
         assert_eq!(head["audit_chain"]["ok"], true, "{head}");
         let actions: Vec<String> =

@@ -995,3 +995,39 @@ fn the_limits_leave_room_for_the_apps() {
     assert!(l.each < l.total, "one address never has every place");
     assert!(l.head >= tapkvm_reach::page::KEEP_FOR + Duration::from_secs(10), "an idle connection of the admin page");
 }
+
+/// The tunnel lost its connection: one alert after two bad answers in a row, for those who
+/// manage security. An answer that does not tell the state is not a bad one.
+#[tokio::test]
+async fn a_lost_tunnel_gives_one_alert() {
+    use crate::netctl::NetdResponse;
+    use crate::tests::{FakeNetd, test_app_netd};
+    let answer = Arc::new(Mutex::new(serde_json::json!({ "running": true, "connected": true })));
+    let a = answer.clone();
+    let n = FakeNetd::start("tunnel-watch", move |_| NetdResponse::ok(a.lock().unwrap().clone()));
+    let (app, _rx, dir) = test_app_netd("tunnel-watch", &n);
+    let mut bad = 0;
+    let say = |v: serde_json::Value| *answer.lock().unwrap() = v;
+    let lost = serde_json::json!({ "running": true, "connected": false });
+    say(lost.clone());
+    assert_eq!((check_connection(&app, &mut bad).await, check_connection(&app, &mut bad).await), (None, None), "off: not checked");
+    assert!(n.sent("tunnel").is_empty());
+    app.db.set_setting(KEY_ENABLED, "1").unwrap();
+    assert_eq!(check_connection(&app, &mut bad).await, None, "one bad answer can be a restart");
+    let text = check_connection(&app, &mut bad).await.expect("an alert at the second one");
+    for _ in 0..5 {
+        assert_eq!(check_connection(&app, &mut bad).await, None, "one time only");
+    }
+    let e = crate::events::Event { ts: 0, level: "WARN".into(), source: "tunnel".into(), message: text.into() };
+    assert_eq!(crate::bell::alert_for(&e), Some((crate::perm::Perm::SecurityManage, "warn")));
+    // Connected again, then a stopped cloudflared: a new alert.
+    say(serde_json::json!({ "running": true, "connected": true }));
+    assert_eq!(check_connection(&app, &mut bad).await, None);
+    say(serde_json::json!({ "running": false, "connected": false }));
+    assert_eq!(check_connection(&app, &mut bad).await, None);
+    say(serde_json::json!({ "running": true, "connected": null }));
+    assert_eq!(check_connection(&app, &mut bad).await, None, "no claim");
+    say(lost);
+    assert!(check_connection(&app, &mut bad).await.is_some());
+    let _ = std::fs::remove_dir_all(dir);
+}

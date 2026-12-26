@@ -89,9 +89,14 @@ pub struct Times {
     pub to: u32,
 }
 
+/// From one time of the day to the next `to`, which can be on the next day.
+pub fn minutes(from: u32, to: u32) -> u32 {
+    if to > from { to - from } else { to + 24 * 60 - from }
+}
+
 impl Times {
     pub fn minutes(&self) -> u32 {
-        if self.to > self.from { self.to - self.from } else { self.to + 24 * 60 - self.from }
+        minutes(self.from, self.to)
     }
 
     fn in_month(&self, year: i64, month: i64, offset: Offset) -> Window {

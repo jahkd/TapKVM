@@ -319,7 +319,7 @@ private fun Pair(m: AppModel, s: Sheet.Pair) {
     } else {
         Small("The code gives the certificate, so there is nothing to compare.")
     }
-    Small("The box adds this phone as \u201c$DEVICE_NAME\u201d. No password is necessary, and the phone keeps none.")
+    Small("The box adds this phone as \u201c${m.deviceName}\u201d. No password is necessary, and the phone keeps none.")
     s.error?.let { Small(it, error = true) }
     Buttons {
         Button(onClick = m::pair, enabled = !s.busy) { Text(if (s.busy) "Pairing…" else "Pair") }

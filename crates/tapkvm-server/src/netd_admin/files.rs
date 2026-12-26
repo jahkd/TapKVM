@@ -119,6 +119,21 @@ fn resolve(path: &Path) -> PathBuf {
     }
 }
 
+/// The image in the virtual drive (D74) is in use by the source. Deleted or
+/// moved, it would stay in the drive and keep its disk space with no name:
+/// refused, also for a folder that holds it.
+fn not_in_drive(target: &Path) -> anyhow::Result<()> {
+    use crate::netd_tools::host;
+    let lun = format!("{}/{}/functions/{}/lun.0/file", crate::netd_kvm::GADGET_ROOT, crate::netd_kvm::GADGET, crate::kvm::media::FUNCTION);
+    let image = std::fs::read_to_string(host::path(&lun)).unwrap_or_default();
+    let image = image.trim_end_matches('\n');
+    anyhow::ensure!(
+        image.is_empty() || !resolve(Path::new(image)).starts_with(resolve(target)),
+        "{image} is in the virtual drive: eject it first (Virtual media)"
+    );
+    Ok(())
+}
+
 /// An TapKVM backup archive (finished or being written), by its name.
 pub fn is_backup_file(p: &Path) -> bool {
     let n = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -301,6 +316,9 @@ pub(crate) fn rename_with(s: Option<&Sealed>, from: &str, to: &str) -> Res {
     not_sealed_tree(s, &f)?;
     not_sealed(s, &t)?;
     anyhow::ensure!(!t.exists(), "{} already exists", t.display());
+    if !f.is_symlink() {
+        not_in_drive(&f)?;
+    }
     std::fs::rename(&f, &t)?;
     Ok(json!({ "path": t }))
 }
@@ -324,6 +342,7 @@ pub(crate) fn delete_with(sealed: Option<&Sealed>, p: &str, recursive: bool) -> 
     // is all that matters; anything else is checked with what it holds.
     if !md.file_type().is_symlink() {
         not_sealed_tree(sealed, &path)?;
+        not_in_drive(&path)?;
     }
     if md.is_dir() {
         if recursive {
@@ -501,6 +520,12 @@ pub(crate) async fn upload_with<R: AsyncBufRead + Unpin>(sealed: Option<&Sealed>
         drain(r, size).await;
         anyhow::bail!("{} is a directory", path.display());
     }
+    if path.exists()
+        && let Err(e) = not_in_drive(&path)
+    {
+        drain(r, size).await;
+        return Err(e);
+    }
     receive(r, size, &path).await?;
     Ok(json!({ "path": path, "size": size }))
 }
@@ -524,6 +549,40 @@ mod sealed_tests {
             &[&d.join("var/tapkvm"), &d.join("etc/tapkvm"), &d.join("etc/hotspot.psk")],
             &[&d.join("var/tapkvm/media"), &d.join("var/tapkvm/clients")],
         )
+    }
+
+    /// The image in the virtual drive is in use by the source: it, and every
+    /// folder above it, stays until it is ejected.
+    #[tokio::test]
+    async fn the_image_in_the_drive_is_not_deleted_moved_or_replaced() {
+        use crate::netd_tools::host::script::{Script, machine, put};
+        let d = tree("drive");
+        let (img, other) = (d.join("var/other/isos/a.iso"), d.join("var/other/b.iso"));
+        std::fs::create_dir_all(img.parent().unwrap()).unwrap();
+        std::fs::write(&img, b"iso").unwrap();
+        std::fs::write(&other, b"iso").unwrap();
+        std::os::unix::fs::symlink(img.parent().unwrap(), d.join("link")).unwrap();
+        let lun = "/sys/kernel/config/usb_gadget/tapkvm/functions/mass_storage.usb0/lun.0/file";
+        let (fk, _, root) = machine("files-drive", Script::new());
+        put(&root, lun, &format!("{}\n", img.display()));
+        crate::netd_tools::host::with(fk, async {
+            let text = |p: &Path| p.to_string_lossy().into_owned();
+            let refused = |r: Res| assert!(r.unwrap_err().to_string().contains("eject"));
+            for p in [&img, &d.join("link/a.iso"), &d.join("var/other/isos"), &d.join("var/other")] {
+                refused(delete_with(None, &text(p), true));
+                refused(rename_with(None, &text(p), &text(&d.join("moved"))));
+            }
+            refused(upload_with(None, &mut &b"new"[..], &text(&img), 3, true).await);
+            assert_eq!(std::fs::read(&img).unwrap(), b"iso");
+            // Another file, and a link to the folder: only the link goes.
+            delete_with(None, &text(&other), false).unwrap();
+            delete_with(None, &text(&d.join("link")), false).unwrap();
+            // Ejected.
+            put(&root, lun, "\n");
+            delete_with(None, &text(&d.join("var/other/isos")), true).unwrap();
+        })
+        .await;
+        assert!(!img.exists());
     }
 
     #[test]

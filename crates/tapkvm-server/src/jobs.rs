@@ -503,9 +503,7 @@ pub async fn run(app: &Arc<App>, id: &str, by: &str) -> Result<String, String> {
         "hardware" => crate::hwinfo::watch(app).await,
         "health" => crate::health::check(app).await,
         "lynis_scan" => netd_text(app, crate::netctl::NetdRequest::ComplianceFix { id: "lynis_scan".into() }).await,
-        "backup" => {
-            crate::monitor::backup_now(app, "scheduled").await.map(|v| format!("saved {}", v["name"].as_str().unwrap_or("the archive")))
-        }
+        "backup" => crate::monitor::backup_now(app, "scheduled").await.map(|v| crate::monitor::backup_text(&v)),
         "time_sync" => crate::timefix::sync_now(app, "run from the Jobs page").await,
         "reboot_daily" | "reboot_weekly" => reboot(app, j.id, by).await,
         "update_check" => update_check(app, by).await,

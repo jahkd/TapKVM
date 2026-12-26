@@ -63,6 +63,11 @@ else
       install -m 0644 "/usr/share/tapkvm/deploy/$u" "/etc/systemd/system/$u"
     fi
   done
+  # Remote access was on before a removal (its token is still there): the server starts
+  # the tunnel again. Wanted by the server only, which can still be off at this point.
+  if [ -s /etc/tapkvm-tunnel/token ] && [ -f /etc/systemd/system/tapkvm-tunnel.service ]; then
+    systemctl add-wants tapkvm-server.service tapkvm-tunnel.service >/dev/null 2>&1 || :
+  fi
   if [ -d /run/systemd/system ]; then
     systemctl daemon-reload >/dev/null 2>&1 || :
     for u in tapkvm-netd tapkvm-server; do
@@ -73,7 +78,9 @@ fi
 
 %preun
 if [ "$1" -eq 0 ] && [ -d /run/systemd/system ]; then
-  for u in tapkvm-server tapkvm-netd; do
+  # The tunnel too (remote access): it needs the server's socket, and would fail and try
+  # again after each boot. Its token stays: the next install turns it on again (D159).
+  for u in tapkvm-tunnel tapkvm-server tapkvm-netd; do
     if systemctl is-active --quiet "$u"; then systemctl stop "$u" || :; fi
     systemctl disable "$u" >/dev/null 2>&1 || :
   done
@@ -83,4 +90,9 @@ fi
 if [ -d /run/systemd/system ]; then systemctl daemon-reload >/dev/null 2>&1 || :; fi
 if [ "$1" -eq 0 ] && { [ -d /var/lib/tapkvm ] || [ -d /etc/tapkvm ]; }; then
   echo "tapkvm-server removed. Kept /etc/tapkvm and /var/lib/tapkvm (database, audit trail)."
+fi
+if [ "$1" -eq 0 ] && [ -e /etc/tapkvm-tunnel ]; then
+  echo "Kept /etc/tapkvm-tunnel (the token of the tunnel for remote access). To delete it:"
+  echo "sudo rm -rf /etc/tapkvm-tunnel /etc/systemd/system/tapkvm-tunnel.service /usr/lib/tapkvm"
+  echo "Delete the tunnel in Cloudflare too if you no longer need it."
 fi

@@ -101,6 +101,8 @@ pub struct Facts {
     pub flush_error: Option<String>,
     /// Worst status of the last health check (D103): ok, unknown, warn, fail.
     pub health_worst: Option<String>,
+    /// Seconds since that check. `None`: unknown.
+    pub health_age_secs: Option<i64>,
     /// Enabled accounts that can change security settings or manage users,
     /// or hold a permission that is as good as root on the device (system,
     /// terminal, file writing, SSH keys).
@@ -600,6 +602,15 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
         .link("system"),
         Some(w) if w == "warn" => {
             c("health", HT, "A1.2", Warn, "warning signs on a disk or the system", "See System → Health for what and why.").link("system")
+        }
+        // The check runs each hour or each day: an older good result proves nothing.
+        Some(_) if !f.health_age_secs.is_some_and(|a| (0..2 * 86_400).contains(&a)) => {
+            let when = match f.health_age_secs {
+                Some(a) if a >= 0 => format!("the last health check was {} days ago", a / 86_400),
+                _ => "the date of the last health check is not known".to_string(),
+            };
+            let fix = "System → Health → Check now. Turn the job Check system health on (System → Jobs).";
+            c("health", HT, "A1.2", Unknown, &when, fix).link("system")
         }
         Some(_) => c("health", HT, "A1.2", Pass, "disks and file systems healthy at the last check", ""),
     });
@@ -1692,8 +1703,19 @@ mod more_checks {
 
     #[test]
     fn health_and_system_checks() {
-        let h = |w: Option<&str>| st(&Facts { health_worst: w.map(String::from), ..Default::default() }, "health");
+        let at = |w: Option<&str>, age: Option<i64>| {
+            let f = Facts { health_worst: w.map(String::from), health_age_secs: age, ..Default::default() };
+            find(&f, "health").map(|c| (c.status, c.detail)).unwrap()
+        };
+        let h = |w: Option<&str>| at(w, Some(3600)).0;
         assert_eq!([h(None), h(Some("fail")), h(Some("warn")), h(Some("ok"))], [Status::Unknown, Status::Fail, Status::Warn, Status::Pass]);
+        // An old good result is no evidence. An old problem stays a problem.
+        assert_eq!(at(Some("ok"), Some(47 * 3600)).0, Status::Pass, "the daily check");
+        for age in [Some(40 * 86_400), Some(-7200), None] {
+            assert_eq!(at(Some("ok"), age).0, Status::Unknown, "{age:?}");
+            assert_eq!((at(Some("fail"), age).0, at(Some("warn"), age).0), (Status::Fail, Status::Warn), "{age:?}");
+        }
+        assert!(at(Some("ok"), Some(40 * 86_400)).1.contains("40 days"), "{}", at(Some("ok"), Some(40 * 86_400)).1);
         // D136: what the running system lacks.
         let hw = |v: Value| Facts { hardware: Some(v), ..Default::default() };
         let f = hw(json!({ "key": {}, "system_problems": ["no seccomp", "no systemd"] }));

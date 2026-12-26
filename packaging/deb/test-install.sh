@@ -68,6 +68,33 @@ cmp -s /etc/systemd/system/tapkvm-tunnel.service /usr/share/tapkvm/deploy/tapkvm
 rm -f /etc/systemd/system/tapkvm-tunnel.service
 dpkg -i "$SRV" > /tmp/upgrade.log 2>&1 || { cat /tmp/upgrade.log; fail "upgrade with remote access off"; }
 [ ! -e /etc/systemd/system/tapkvm-tunnel.service ] || fail "an upgrade made the tunnel's unit on a box with remote access off"
+echo "-- removal and a new install with remote access on"
+# systemd does not run here: a stand-in makes and removes the links, as the real one offline.
+mkdir -p /tmp/sd /run/systemd/system
+cat > /tmp/sd/systemctl <<'EOS'
+#!/bin/sh
+case "$1" in
+  enable|disable|add-wants) SYSTEMD_OFFLINE=1 exec /usr/bin/systemctl "$@" ;;
+  is-active) exit 3 ;;
+esac
+EOS
+chmod +x /tmp/sd/systemctl
+mkdir -p /etc/tapkvm-tunnel /usr/lib/tapkvm
+echo token > /etc/tapkvm-tunnel/token; echo bin > /usr/lib/tapkvm/cloudflared
+getent passwd tapkvm-tunnel >/dev/null || useradd --system --user-group tapkvm-tunnel
+cp /usr/share/tapkvm/deploy/tapkvm-tunnel.service /etc/systemd/system/tapkvm-tunnel.service
+/tmp/sd/systemctl enable tapkvm-tunnel.service > /dev/null 2>&1 || fail "the tunnel's unit cannot be enabled"
+W=/etc/systemd/system
+[ -L "$W/multi-user.target.wants/tapkvm-tunnel.service" ] || fail "the test did not enable the tunnel's unit"
+PATH=/tmp/sd:$PATH dpkg --remove tapkvm-server > /tmp/remove.log 2>&1 || { cat /tmp/remove.log; fail "remove"; }
+for l in multi-user.target tapkvm-server.service; do
+  [ ! -L "$W/$l.wants/tapkvm-tunnel.service" ] || fail "the removal left the tunnel's unit enabled ($l)"
+done
+[ -s /etc/tapkvm-tunnel/token ] || fail "a removal without purge deleted the tunnel's token"
+grep -q "Kept /etc/tapkvm-tunnel" /tmp/remove.log || fail "the removal does not name the token that it keeps"
+rmdir /run/systemd/system
+dpkg -i "$SRV" > /tmp/again.log 2>&1 || { cat /tmp/again.log; fail "install after a removal"; }
+[ -L "$W/tapkvm-server.service.wants/tapkvm-tunnel.service" ] || fail "remote access is off after a removal and a new install"
 echo "-- purge"
 apt-get purge -y -qq tapkvm-server > /tmp/purge.log 2>&1 || { cat /tmp/purge.log; fail "purge"; }
 ! dpkg -s tapkvm-server 2>/dev/null | grep -q '^Status: install ok' || fail "tapkvm-server still installed"
@@ -76,6 +103,14 @@ for f in /usr/bin/tapkvm-server /usr/share/tapkvm \
   [ ! -e "$f" ] || fail "$f left after purge"
 done
 [ ! -e /etc/systemd/system/tapkvm-server.service ] || fail "purge left the unit copy setup made"
+for f in /etc/tapkvm-tunnel /usr/lib/tapkvm/cloudflared "$W/tapkvm-tunnel.service"; do
+  [ ! -e "$f" ] || fail "purge left $f"
+done
+for l in multi-user.target tapkvm-server.service; do
+  [ ! -L "$W/$l.wants/tapkvm-tunnel.service" ] || fail "purge left the tunnel's unit enabled ($l)"
+done
+! getent passwd tapkvm-tunnel >/dev/null || fail "purge left the tunnel's user"
+grep -q "Delete the tunnel in Cloudflare" /tmp/purge.log || fail "purge does not name the tunnel in Cloudflare"
 # D137: an in-place upgrade from the previous release's packages, when
 # verify-deb was given them (TAPKVM_PREV_DEBS, mounted at /prev).
 if ls /prev/tapkvm-server_*_"$ARCH".deb >/dev/null 2>&1; then

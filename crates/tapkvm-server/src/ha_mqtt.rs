@@ -471,8 +471,21 @@ async fn session(app: &Arc<App>, s: &HaSettings, moved: &mut tokio::sync::watch:
             _ = moved.changed() => return Ok("the network address changed: reconnecting".into()),
         }
         if settings_due && HaSettings::load(app) != *s {
+            let new = HaSettings::load(app);
+            // Off, or another place: this broker keeps the retained messages for
+            // ever, and Home Assistant a dead device. An empty one deletes them.
+            if !new.mqtt_enabled || (&new.mqtt_host, new.mqtt_port, &new.mqtt_prefix) != (&s.mqtt_host, s.mqtt_port, &s.mqtt_prefix) {
+                let ours = discovery(&s.mqtt_prefix, &id, "", "", "", s.allow_control).into_iter().map(|(topic, _)| topic);
+                for topic in ours.chain([t.state.clone()]) {
+                    let _ = send(&mut wr, mqtt::publish(&topic, b"", true)).await;
+                }
+            }
             let _ = send(&mut wr, mqtt::publish(&t.availability, b"offline", true)).await;
             let _ = send(&mut wr, mqtt::DISCONNECT.to_vec()).await;
+            // The broker closes the connection. If this side closes first, an
+            // answer on its way can make the broker lose what it did not read yet.
+            let _ = tokio::io::AsyncWriteExt::shutdown(&mut wr).await;
+            let _ = tokio::time::timeout(Duration::from_secs(2), async { while let Some(Ok(_)) = prx.recv().await {} }).await;
             return Ok("settings changed: reconnecting".into());
         }
     }

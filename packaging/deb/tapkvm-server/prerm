@@ -2,7 +2,9 @@
 # tapkvm-server prerm: stop the services before the binary disappears (not on upgrade).
 set -e
 if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
-  for u in tapkvm-server tapkvm-netd; do
+  # The tunnel too (remote access): it needs the server's socket, and would fail and try
+  # again after each boot. Its token stays: postinst turns it on again (D159).
+  for u in tapkvm-tunnel tapkvm-server tapkvm-netd; do
     if systemctl is-active --quiet "$u"; then systemctl stop "$u" || true; fi
     # D134: and never start again at boot with the program gone.
     systemctl disable "$u" >/dev/null 2>&1 || true

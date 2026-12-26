@@ -43,16 +43,12 @@ pub(crate) async fn set_schedule(app: &App, b: UpdatesSet) -> Result<String, Api
     if set.is_empty() {
         return Err(ApiErr::bad("nothing to change"));
     }
-    let mut times = Schedule::load(app).times;
-    for (key, v) in &set {
-        match *key {
-            job::KEY_FROM => times.from = job::window::parse_time(v).unwrap_or(times.from),
-            job::KEY_TO => times.to = job::window::parse_time(v).unwrap_or(times.to),
-            _ => {}
-        }
-    }
-    if times.minutes() < job::SHORTEST_MINUTES {
-        return Err(ApiErr::bad(format!("the time from start to end must be at least {} minutes", job::SHORTEST_MINUTES)));
+    if set.iter().any(|(k, _)| [job::KEY_FROM, job::KEY_TO].contains(k)) {
+        let after = |key: &str| match set.iter().find(|(k, _)| *k == key) {
+            Some((_, v)) => Some(v.clone()),
+            None => app.db.setting(key).ok().flatten(),
+        };
+        crate::config_schema::check_update_window(&after).map_err(ApiErr::bad)?;
     }
     if on
         && app.netd.enabled()

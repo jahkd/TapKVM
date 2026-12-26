@@ -21,6 +21,7 @@
 //!   first, the tunnel when that fails, and back to the private network as soon
 //!   as it answers again ([`schedule::Schedule`]).
 
+pub mod device;
 pub mod pipe;
 pub mod schedule;
 

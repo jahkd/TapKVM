@@ -143,7 +143,40 @@ pub fn socket_dir() -> PathBuf {
 /// The listener; runs for the server's life. Without remote access on, every
 /// connection is refused.
 pub async fn run(app: Arc<App>) {
-    serve_in(app, socket_dir()).await
+    tokio::join!(serve_in(app.clone(), socket_dir()), watch(app));
+}
+
+/// How often the box asks whether the tunnel is connected, while remote access is on.
+const WATCH_EVERY: Duration = Duration::from_secs(180);
+
+/// An alert (`bell.rs`) when the tunnel lost its connection: without it, the owner learns
+/// of it when an app away from home cannot connect.
+async fn watch(app: Arc<App>) {
+    let mut bad = 0;
+    loop {
+        tokio::time::sleep(WATCH_EVERY).await;
+        if let Some(lost) = check_connection(&app, &mut bad).await {
+            warn!("{lost}");
+        }
+    }
+}
+
+/// One check. The warning comes at the second bad answer in a row, one time until the
+/// tunnel is connected again. An answer that does not tell the state changes nothing.
+async fn check_connection(app: &App, bad: &mut u32) -> Option<&'static str> {
+    use crate::netctl::NetdRequest;
+    if !enabled(app) {
+        *bad = 0;
+        return None;
+    }
+    let r = app.netd.request(&NetdRequest::Tunnel { action: "status".into(), token: None }).await.ok().filter(|r| r.ok)?;
+    if r.data["connected"] == true {
+        *bad = 0;
+    } else if r.data["running"] == false || r.data["connected"] == false {
+        *bad = bad.saturating_add(1);
+        return (*bad == 2).then_some("remote access: the tunnel lost its connection to Cloudflare");
+    }
+    None
 }
 
 /// The listener on `e2e.sock` in `dir` (made 0755; the socket 0666).

@@ -545,15 +545,20 @@ pub(crate) async fn linux_user_create(State(app): St, h: HeaderMap, m: Method, C
 pub(crate) async fn linux_user_delete(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<LinuxUser>) -> R {
     let a = need(&app, &h, &m, Perm::SshManage)?;
     let t = format!("{} (remove_home={})", b.name, b.remove_home);
-    netd_audited(
-        &app,
-        &a.username,
-        &ip_of(&addr),
-        "linux.user.delete",
-        &t,
-        NetdRequest::DeleteLinuxUser { name: b.name, remove_home: b.remove_home },
-    )
-    .await
+    let req = NetdRequest::DeleteLinuxUser { name: b.name.clone(), remove_home: b.remove_home };
+    let r = netd_audited(&app, &a.username, &ip_of(&addr), "linux.user.delete", &t, req).await;
+    // The web terminal keeps names: a later account of this name must not get one.
+    let mut users = crate::terminal::users(&app);
+    if r.is_ok() && users.contains(&b.name) {
+        users.retain(|u| *u != b.name);
+        app.db.set_setting("terminal.user", &users.join(" "))?;
+        if users.is_empty() {
+            app.db.set_setting("terminal.enabled", "0")?;
+        }
+        let now = if crate::terminal::enabled(&app) { format!("on, as {}", users.join(" ")) } else { "off".into() };
+        audit(&app, &a.username, &ip_of(&addr), "terminal.settings", &format!("{now} (the account {} was deleted)", b.name), "ok");
+    }
+    r
 }
 
 pub(crate) async fn linux_user_password(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<LinuxUser>) -> R {

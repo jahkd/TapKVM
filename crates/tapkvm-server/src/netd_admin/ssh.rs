@@ -201,8 +201,35 @@ pub(crate) fn add_key_for(u: &Passwd, key: &str) -> Res {
     Ok(json!({ "added": added }))
 }
 
-pub fn remove_ssh_key(name: &str, fingerprint: &str) -> Res {
-    remove_key_for(&user(name)?, fingerprint)
+pub async fn remove_ssh_key(name: &str, fingerprint: &str) -> Res {
+    remove_ssh_key_in(&passwd(), name, fingerprint).await
+}
+
+pub(crate) async fn remove_ssh_key_in(accounts: &[Passwd], name: &str, fingerprint: &str) -> Res {
+    let u = find(accounts, name)?;
+    let left = remove_key_from_text(&read_keys_text(&u)?, fingerprint)?;
+    if !left.lines().any(|l| parse_key_line(l).is_some()) {
+        keep_a_way_in(accounts, &u).await?;
+    }
+    remove_key_for(&u, fingerprint)
+}
+
+/// The account `u` loses its last SSH key. Never lock everyone out: while
+/// password sign-in is off, another account that can sign in must have a key
+/// (the rule of [`set_ssh_settings`]). Without an answer from sshd, nothing is refused.
+pub(crate) async fn keep_a_way_in(accounts: &[Passwd], u: &Passwd) -> anyhow::Result<()> {
+    let Ok(sshd) = sshd_effective().await else { return Ok(()) };
+    if sshd["password_auth"] != json!(false) {
+        return Ok(());
+    }
+    let root_in = !matches!(sshd["root_login"].as_str(), Some("no" | "forced-commands-only"));
+    let signs_in = |p: &Passwd| is_login_user(p) && (p.uid != 0 || root_in);
+    let other = accounts.iter().any(|p| p.name != u.name && signs_in(p) && read_keys(p).is_ok_and(|k| !k.is_empty()));
+    anyhow::ensure!(
+        other || !signs_in(u),
+        "this is the last SSH key, and SSH password login is off: add another key or turn password login on first"
+    );
+    Ok(())
 }
 
 pub(crate) fn remove_key_for(u: &Passwd, fingerprint: &str) -> Res {
@@ -426,7 +453,57 @@ mod account_tests {
         assert!(remove_key_for(&u, &fp).unwrap_err().to_string().contains("key not found"));
         // An account that doesn't exist: refused by name.
         assert!(ssh_keys("no-such-user-x").is_err() && add_ssh_key("no-such-user-x", KEY).is_err());
-        assert!(remove_ssh_key("no-such-user-x", &fp).is_err());
+    }
+
+    /// With password sign-in off, the last SSH key is the only way in: it
+    /// stays. This is the rule of [`set_ssh_settings`] from the other side.
+    #[tokio::test]
+    async fn the_last_key_stays_while_password_sign_in_is_off() {
+        const OTHER: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB second";
+        let off = "passwordauthentication no\npermitrootlogin no\n";
+        let fp = parse_key_line(KEY).unwrap().fingerprint;
+        let (_d, mut u) = home("lastkey");
+        let (_d2, mut v) = home("lastkey2");
+        (u.uid, v.uid) = (u.uid.max(1000), v.uid.max(1000));
+        v.name = "v".into();
+        let two = [u.clone(), v.clone()];
+        let s = Script::new(&[("sshd -T", Ok(off)), ("userdel", Ok(""))]);
+        let last = |r: Res| {
+            let e = r.unwrap_err().to_string();
+            assert!(e.contains("last SSH key"), "{e}");
+        };
+        add_key_for(&u, KEY).unwrap();
+        last(with(&s, remove_ssh_key_in(&two, "t", &fp)).await);
+        last(with(&s, delete_linux_user_in(&two, "t", true)).await);
+        assert_eq!(read_keys(&u).unwrap().len(), 1, "kept");
+        assert!(!s.calls().iter().any(|c| c.starts_with("userdel")), "{:?}", s.calls());
+        // A wrong name or key still says so.
+        assert!(with(&s, remove_ssh_key_in(&two, "no-such-user-x", &fp)).await.unwrap_err().to_string().contains("no such user"));
+        assert!(with(&s, remove_ssh_key_in(&two, "t", "SHA256:x")).await.unwrap_err().to_string().contains("key not found"));
+        // An account without a key was never the way in.
+        with(&s, delete_linux_user_in(&two, "v", true)).await.unwrap();
+        // A second key of the same account.
+        add_key_for(&u, OTHER).unwrap();
+        with(&s, remove_ssh_key_in(&two, "t", &fp)).await.unwrap();
+        // The key of another account.
+        add_key_for(&v, KEY).unwrap();
+        with(&s, delete_linux_user_in(&two, "t", false)).await.unwrap();
+        with(&s, remove_ssh_key_in(&two, "t", &parse_key_line(OTHER).unwrap().fingerprint)).await.unwrap();
+        // The key of an account that cannot sign in does not count.
+        let none = [Passwd { shell: "/usr/sbin/nologin".into(), ..u.clone() }, v.clone()];
+        add_key_for(&u, KEY).unwrap();
+        last(with(&s, remove_ssh_key_in(&none, "v", &fp)).await);
+        // The key of root counts only if sshd lets root in.
+        let root = [Passwd { name: "root".into(), uid: 0, ..u.clone() }, v.clone()];
+        if unsafe { libc::getuid() } != 0 {
+            last(with(&s, remove_ssh_key_in(&root, "v", &fp)).await);
+        }
+        // With password sign-in on, or no sshd that answers, nothing is refused.
+        for reply in [Ok("passwordauthentication yes\n"), Err("no sshd")] {
+            s.set("sshd -T", reply);
+            with(&s, remove_ssh_key_in(&none, "v", &fp)).await.unwrap();
+            add_key_for(&v, KEY).unwrap();
+        }
     }
 
     #[tokio::test]

@@ -17,6 +17,8 @@ mod api_system;
 mod api_tunnel;
 pub(crate) mod background;
 mod consistency;
+/// Everything that deletes, revokes or resets something.
+mod deletes;
 mod golden;
 mod ha;
 /// Fixes from the 1.2.0 audit (D175).

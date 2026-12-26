@@ -418,6 +418,10 @@ pub async fn remove(tool: &str) -> anyhow::Result<Value> {
     if installed(tool).await {
         crate::netd_compliance::remove_packages(&[package(tool)]).await?;
     }
+    if tool == "needrestart" {
+        // Its last list too: the security checks read it for two days.
+        let _ = std::fs::remove_file(host::path(NEEDRESTART_CACHE));
+    }
     Ok(json!({ "removed": tool }))
 }
 
@@ -485,6 +489,7 @@ pub async fn needrestart_status() -> anyhow::Result<Value> {
         return Ok(kept);
     }
     if !installed("needrestart").await {
+        let _ = std::fs::remove_file(host::path(NEEDRESTART_CACHE));
         return Ok(json!({ "installed": false }));
     }
     // -b batch output, -r l: list only, whatever the configured mode.

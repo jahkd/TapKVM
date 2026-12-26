@@ -988,6 +988,27 @@ async fn tools_are_removed_with_their_files_and_only_if_known_here() {
     assert!(with(fk, remove("needrestart")).await.unwrap_err().to_string().contains("is not available on this system"));
 }
 
+/// The last list of needrestart goes with it. The security checks do not
+/// ask for service restarts that no page can show.
+#[tokio::test]
+async fn the_kept_needrestart_list_goes_with_the_tool() {
+    use crate::netd_tools::*;
+    let cache = "/run/tapkvm-netd/needrestart.json";
+    let list = |age: i64| json!({ "installed": true, "checked": crate::db::unix_now() - age, "services": [{ "name": "cron.service" }] });
+    let (fk, _, root) = machine("tools-nr-cache", Script::new().on("dpkg-query", Err("no")));
+    with(fk, async {
+        put(&root, cache, &list(60).to_string());
+        assert!(!needrestart_cached().is_null());
+        remove("needrestart").await.unwrap();
+        assert_eq!(needrestart_cached(), json!(null), "removed here");
+        // Removed in a terminal: the next look sees it.
+        put(&root, cache, &list(86400).to_string());
+        assert_eq!(needrestart_status().await.unwrap(), json!({ "installed": false }));
+        assert_eq!(needrestart_cached(), json!(null), "removed by hand");
+    })
+    .await;
+}
+
 #[tokio::test]
 async fn fail2ban_jails_bans_and_limits() {
     use crate::netd_tools::*;
@@ -1199,7 +1220,8 @@ async fn usb_drives_are_listed_added_and_removed() {
         assert!(add("ffff-0000").await.unwrap_err().to_string().contains("no USB drive with that filesystem is plugged in"));
         assert!(add("not a uuid").await.is_err());
         assert_eq!(list().await.unwrap()["volumes"][0]["added"], true, "now it has a mount unit");
-        assert_eq!(remove("abcd1234").await.unwrap(), json!({ "removed": "abcd1234" }));
+        put(&root, "/proc/self/mountinfo", ""); // systemd unmounted it
+        assert_eq!(remove("abcd1234").await.unwrap(), json!({ "removed": "abcd1234", "label": "STICK", "uuid": "ABCD-1234" }));
         assert!(remove("../etc").await.unwrap_err().to_string().contains("invalid drive id"));
     })
     .await;
@@ -1236,6 +1258,38 @@ async fn usb_drives_are_listed_added_and_removed() {
     assert!(e.contains("already mounted at /media/pi/STICK"), "{e}");
 }
 
+/// "Stop using" says that the drive can be unplugged. So a drive that does
+/// not unmount stays: the unit is kept and enabled again, and the answer is
+/// an error. A drive that is not plugged in can always be removed.
+#[tokio::test]
+async fn a_usb_drive_that_does_not_unmount_is_kept() {
+    use crate::netd_usb::remove;
+    let unit = "/etc/systemd/system/mnt-tapkvmusb-abcd1234.mount";
+    let text = "[Unit]\nDescription=TapKVM USB drive STICK\n[Mount]\nWhat=/dev/disk/by-uuid/ABCD-1234\n";
+    // systemd refuses to stop it.
+    let (fk, s, root) =
+        machine("usb-busy", Script::new().on("systemctl disable", Err("Job failed: target is busy")).on("systemctl", Ok("")));
+    put(&root, unit, text);
+    let e = with(fk, remove("abcd1234")).await.unwrap_err().to_string();
+    assert!(e.contains("could not be unmounted") && e.contains("busy"), "{e}");
+    assert_eq!(get(&root, unit), text, "the unit is kept");
+    assert!(s.ran("systemctl enable mnt-tapkvmusb-abcd1234.mount"), "mounted again at the next start: {:?}", s.calls());
+    // systemd says stopped, but the drive is still mounted there.
+    let (fk, s, root) = machine("usb-still", Script::new().on("systemctl", Ok("")));
+    put(&root, unit, text);
+    put(&root, "/proc/self/mountinfo", "50 25 8:1 / /mnt/tapkvmusb/abcd1234 rw - vfat /dev/sda1 rw\n");
+    let e = with(fk, remove("abcd1234")).await.unwrap_err().to_string();
+    assert!(e.contains("still mounted"), "{e}");
+    assert_eq!(get(&root, unit), text, "the unit is kept");
+    assert!(s.ran("systemctl enable mnt-tapkvmusb-abcd1234.mount"), "{:?}", s.calls());
+    // Not plugged in, so not mounted: it goes, and the answer names it.
+    let (fk, s, root) = machine("usb-gone", Script::new().on("systemctl", Ok("")));
+    put(&root, unit, text);
+    let r = with(fk, remove("abcd1234")).await.unwrap();
+    assert_eq!((r["label"].as_str(), r["uuid"].as_str()), (Some("STICK"), Some("ABCD-1234")));
+    assert!(get(&root, unit).is_empty() && !s.ran("systemctl enable"));
+}
+
 // ------------------------------------------------------------------ network shares (D55)
 
 /// P-B6: the helper never makes a folder under an empty mount point (a share
@@ -1265,21 +1319,23 @@ async fn a_share_that_does_not_unmount_is_kept() {
     let unit = "/etc/systemd/system/mnt-tapkvm-nas.mount";
     let cred = "/etc/tapkvm/shares/nas.cred";
     // systemd refuses to stop it.
-    let (fk, _, root) =
+    let (fk, s, root) =
         machine("share-busy", Script::new().on("systemctl disable", Err("Job failed: target is busy")).on("systemctl", Ok("")));
     put(&root, unit, "[Mount]\n");
     put(&root, cred, "username=u\npassword=p\n");
     let e = with(fk, remove("nas")).await.unwrap_err().to_string();
     assert!(e.contains("could not be unmounted") && e.contains("busy"), "{e}");
     assert!(!get(&root, unit).is_empty() && !get(&root, cred).is_empty(), "unit and password file kept");
+    assert!(s.ran("systemctl enable mnt-tapkvm-nas.mount"), "mounted again at the next start: {:?}", s.calls());
     // systemd says stopped, but the share is still mounted there.
-    let (fk, _, root) = machine("share-still", Script::new().on("systemctl", Ok("")));
+    let (fk, s, root) = machine("share-still", Script::new().on("systemctl", Ok("")));
     put(&root, unit, "[Mount]\n");
     put(&root, cred, "username=u\npassword=p\n");
     put(&root, "/proc/self/mountinfo", "50 25 0:50 / /mnt/tapkvm/nas rw - nfs4 nas.lan:/export rw\n");
     let e = with(fk, remove("nas")).await.unwrap_err().to_string();
     assert!(e.contains("still mounted"), "{e}");
     assert!(!get(&root, unit).is_empty() && !get(&root, cred).is_empty(), "unit and password file kept");
+    assert!(s.ran("systemctl enable mnt-tapkvm-nas.mount"), "{:?}", s.calls());
     // Unmounted: both go.
     let (fk, _, root) = machine("share-gone", Script::new().on("systemctl", Ok("")));
     put(&root, unit, "[Mount]\n");

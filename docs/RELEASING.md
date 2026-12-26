@@ -52,6 +52,7 @@ scripts/release.sh tag PART                   # then push the tag ("Publication"
 
 - `bump` refuses a version that is not newer, an empty `[Unreleased]` section, uncommitted changes, or an existing tag. It changes only its part. It commits and tags locally. It pushes nothing.
 - `build` refuses unless the tree is clean and `HEAD` has the tag of the part and version. Thus you can always build a release again from its tag. File times come from the commit time (`SOURCE_DATE_EPOCH`).
+- `scripts/check.sh` compares the tests with the last release tag (docs/TESTING.md §1b). After a tag, remove the lines in `scripts/lib/test-exceptions.txt`. If the second part gets its tag on a later commit, remove them before that tag.
 - `build --snapshot` builds anything, marked `"snapshot": true`. Use it for tests. Never publish it.
 - `--skip-build` uses the production binaries in `dist/prod/bin/<platform>/` again (CI builds those first). If you name targets (server only), it builds only those. The release folder holds only the published files, each in its signed `SHA256SUMS`. `scripts/check.sh` fails on all other files there (D142).
 

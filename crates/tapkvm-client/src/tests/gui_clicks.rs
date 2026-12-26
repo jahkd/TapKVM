@@ -1644,7 +1644,7 @@ fn a_refused_sign_in_is_a_dialog() {
     let mut w = Win::new();
     let info = crate::net::ServerInfo { name: "Rack DVR".into(), version: "1.4.0".into(), fingerprint: "ab".repeat(32), tunnel: None };
     a.screen = Screen::Login { address: "192.0.2.5:443".into(), fingerprint: info.fingerprint.clone(), info };
-    a.results_tx.send(super::AsyncResult::Login(Err(anyhow::anyhow!("wrong user name or password")))).unwrap();
+    a.results_tx.send(super::AsyncResult::Login(a.login, Err(anyhow::anyhow!("wrong user name or password")))).unwrap();
     let p = w.frames(&mut a, 3);
     assert!(p.has("Could not sign in") && p.has("Wrong user name or password"), "{}", p.all());
     assert!(matches!(a.dialog, Some(Dialog::Message { .. })));
@@ -1789,4 +1789,58 @@ fn the_card_of_a_restart_covers_no_control_and_no_picture() {
             assert!(r.left() >= 0.0 && r.right() <= width, "{who}: {want} at {r}");
         }
     }
+}
+
+/// The question is the same in the list and in the settings of the server, and says what
+/// stays: the device on the box, full screen at login, and a damaged settings file.
+#[test]
+fn the_question_before_forget_says_what_stays() {
+    let mut a = listing();
+    let mut w = Win::new();
+    let text = |a: &TapKvmApp| match &a.dialog {
+        Some(Dialog::Confirm { text, .. }) => text.clone(),
+        _ => panic!("no question"),
+    };
+    w.click_nth(&mut a, "⋯", 1);
+    w.click(&mut a, "Forget…");
+    let from_list = text(&a);
+    for part in ["stays listed on the box", "sign-in stays valid on the box", "full screen at login"] {
+        assert!(from_list.contains(part), "{from_list}");
+    }
+    assert!(!from_list.contains("damaged"), "{from_list}");
+    let bad = crate::config::path().with_file_name("client.toml.bad-1");
+    std::fs::write(&bad, "token").unwrap();
+    a.dialog = None;
+    a.open_server_settings("lab.local:8443");
+    w.click(&mut a, "Forget this server…");
+    let from_settings = text(&a);
+    std::fs::remove_file(&bad).unwrap();
+    assert!(from_settings.starts_with(&from_list) && from_settings.contains("client.toml.bad-1"), "{from_settings}");
+}
+
+/// The certificate of another saved box: the address leads to the wrong box (one tunnel
+/// token on two boxes). The warning names it and does not offer to accept.
+#[test]
+fn the_certificate_of_another_saved_box_is_not_accepted() {
+    let mut a = listing();
+    let mut w = Win::new();
+    a.cfg.servers[1].fingerprint = "ef".repeat(32);
+    let server = a.cfg.servers[0].clone();
+    a.screen = Screen::CertChanged { server: server.into(), presented: "ef".repeat(32), sign_in: None };
+    let p = w.frames(&mut a, 2);
+    assert!(p.has("the certificate of your saved box \"Lab PC\"") && p.has("wrong box") && p.has("Reject"), "{}", p.all());
+    assert!(!p.has("Accept new certificate"), "{}", p.all());
+}
+
+/// The name of this device typed in the sign-in form is sent and saved with the sign-in,
+/// also when something else is saved meanwhile.
+#[test]
+fn the_typed_device_name_is_saved_with_the_sign_in() {
+    let mut a = listing();
+    a.device = Some("Desk".into());
+    a.perform_now(Action::Toolbar, &egui::Context::default());
+    let entry = a.cfg.servers[0].clone();
+    a.results_tx.send(super::AsyncResult::Login(a.login, Ok(entry))).unwrap();
+    a.poll_results();
+    assert_eq!(ClientConfig::load().unwrap().device_name.as_deref(), Some("Desk"));
 }

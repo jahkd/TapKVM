@@ -159,7 +159,8 @@ Log lines: `warn system clock corrected by +N s (source: …)`. Audit action: `c
 ## A new address, another board, a new hostname
 
 - **A new IP address (D192):** you do nothing. The apps find the box by its certificate and save the new address. The audit action is `system.address_changed`.
-- **The card in another board (D193):** this works for boards that start from the same system, such as two Raspberry Pi models. The bell shows what to check. The power buttons stay off until you confirm their pins (Settings → Remote control → Power). The audit actions are `hardware.board_changed` and `power.pins_confirmed`.
+- **The card in another board (D193):** this works for boards that start from the same system, such as two Raspberry Pi models. The bell shows what to check. The power buttons stay off until you confirm their pins (Settings → Remote control → Power). If you accepted video above the limit of the old board, TapKVM asks again on the new one. The audit actions are `hardware.board_changed` and `power.pins_confirmed`.
+- **A copy of the card in a second device:** never run both at the same time. The apps cannot tell them apart, because both have the same certificate and sign-ins. The bell shows a warning when the data of a device starts in another device, also after a restore. Nothing is locked. For a second device, run `setup-pi.sh --reset` on one of them. TapKVM compares the serial number of the board, or of the firmware of a PC. Some devices have no such number. There, only another model gives the warning.
 - **A new hostname:** use `sudo hostnamectl set-hostname NAME`. TapKVM uses the name after about 10 seconds. The audit action is `system.hostname_changed`. The certificate stays the same.
 - **Another board family:** install TapKVM there and restore a backup.
 
@@ -197,6 +198,7 @@ Settings → Integrations → **Home Assistant** (D43). Both parts are off until
    It shows HDMI input, HDMI signal, resolution, watching now, audio, source power and recording.
    Its diagnostics show temperature, power problem and Wi-Fi signal.
 4. Optional: **Allow control from Home Assistant** adds a *Recording* switch and three buttons: *Rescan HDMI input*, *Wake source* and *Source power button*. Every use is in the audit trail as `homeassistant`.
+5. If you turn the status card off, TapKVM deletes its retained messages from the broker. The device then goes from Home Assistant. A change of the broker or the prefix does the same. This works only while TapKVM is connected to that broker. If it is not, delete the device in Home Assistant.
 - Example automation: *When "HDMI signal" turns off for 1 minute → notify my phone.*
 
 ## Recordings
@@ -213,7 +215,7 @@ Backups are **encrypted** files (`.tapkvmbak`, AES-256-GCM, D107). They contain 
 1. **Set a recovery passphrase first:** System → Storage & backup → *Backups* → *Set passphrase*. This device opens its own backups by itself. A new SD card or another device needs the passphrase. Keep it in a password manager, because TapKVM cannot show it again.
 2. **Make backups:**
    - *Back up now* makes one in the background. The backup appears in the list when it is done and stays until you delete it.
-   - The **schedule** (daily or weekly, keep the newest N) writes into the same folder. TapKVM deletes scheduled backups older than 90 days, but always keeps the newest.
+   - The **schedule** (daily or weekly, keep the newest N) writes into the same folder. TapKVM deletes scheduled backups older than 90 days, but always keeps the newest. Each run leaves one audit entry (`backup.created`) with the new backup and the names of the deleted ones.
    - All backups go to the folder chosen under *Schedule* (a USB drive or network share is best). Until you choose one, they go to the own storage of this device.
    - The dashboard reminds you when there was no backup in the last 30 days.
 3. **Take one off the box:** *Download* in the list (elevated). The file stays encrypted.
@@ -243,11 +245,21 @@ Backups are **encrypted** files (`.tapkvmbak`, AES-256-GCM, D107). They contain 
 
 With either choice, TapKVM signs everyone out and every paired app must pair again. Wi-Fi networks from the backup work on any Wi-Fi interface (the hotspot uses the interface of this device). These always stay as they are on this device: the data folder, the capture, audio and USB devices, and the Wi-Fi interface. If you do not apply a prepared restore within an hour, TapKVM deletes it.
 
+What the restore did with the accounts:
+
+- The metrics token of a backup never comes back: it is off, or it is the one of this device.
+- The audit trail has the result (`backup.restore_applied`), and the names of accounts and Home Assistant logins that came back or went (`backup.accounts_changed`).
+- If this device's accounts cannot be kept, the result says `failed` and the bell shows it. The old database then stays in the data folder as `tapkvm.db.before-restore.failed-<time>`.
+
 TapKVM no longer restores older plain `.tar.gz` backups (D133), only `.tapkvmbak`. Delete any that you still have, because they are not encrypted.
 
 ## Reset a device
 
 `sudo ./scripts/setup-pi.sh --reset` (or from the PC: `scripts/device/deploy.sh USER@DEVICE -- --reset`) removes every TapKVM account, setting and paired app. It also removes the audit trail, the TLS certificate and the hotspot password, then installs TapKVM as new. It asks you to type `RESET`. The operating system, its packages, Linux accounts and saved Wi-Fi networks are kept. Take a backup first if you want any of the data (D82).
+
+If remote access is on, the reset stops the tunnel and deletes its token (D159). Delete the tunnel in Cloudflare too if you no longer need it.
+
+The reset itself goes into the audit trail before the data goes. A copy of the trail stays in `/root/factory-reset-<time>.audit.jsonl`, and the audit collector gets the entry (D140).
 
 ## Updates
 

@@ -1,0 +1,5 @@
+# Exceptions of scripts/lib/check-tests.sh: a test, a check or a limit of the last release
+# that is gone or weaker on purpose. The check prints the first part of the line:
+#   removed crates/x/src/y.rs::tests::name | why nothing needs this test any more
+# Each line needs a reason. After the next release a line is not needed: the check fails until
+# it is removed.

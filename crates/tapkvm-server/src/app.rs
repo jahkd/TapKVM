@@ -129,6 +129,30 @@ pub fn runtime_dir() -> std::path::PathBuf {
     }
 }
 
+/// Exclusive lock on the runtime folder, held by the running server: the control socket and
+/// the tunnel socket are there. A second server with another data folder would replace them
+/// and send its own settings to the same root helper.
+/// The lock is on the folder itself, not on a file in it: root and the service account can
+/// both open it. It ends with the process, so a restart finds the folder free.
+#[cfg(unix)]
+pub fn lock_runtime_dir() -> anyhow::Result<Option<std::fs::File>> {
+    let dir = runtime_dir();
+    // A folder that cannot be locked at all stops nothing: the check is only a guard.
+    let (f, free) = match std::fs::File::open(&dir).and_then(|f| crate::db::lock_within_a_second(&f).map(|free| (f, free))) {
+        Ok(r) => r,
+        Err(e) => {
+            tracing::warn!("cannot lock the runtime folder {}: {e}", dir.display());
+            return Ok(None);
+        }
+    };
+    anyhow::ensure!(
+        free,
+        "another tapkvm-server already runs on this computer ({}). For a second one set TAPKVM_RUNTIME_DIR to another folder and use --no-netd",
+        dir.display()
+    );
+    Ok(Some(f))
+}
+
 pub struct App {
     pub cfg: Config,
     pub db: Arc<Db>,

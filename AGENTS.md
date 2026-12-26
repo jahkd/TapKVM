@@ -86,7 +86,7 @@ Every bug fix gets a regression test there.
 | Current state, open work | `docs/HANDOVER.md` |
 
 ## Rules (non-negotiable)
-1. **`scripts/check.sh` must pass** before you say that you are done. Never weaken lints or tests to pass.
+1. **`scripts/check.sh` must pass** before you say that you are done. Never weaken lints or tests to pass. `scripts/lib/check-tests.sh` compares them with the last release (docs/TESTING.md §1b).
 2. **Docs are part of done (D37).** Update the doc a change touches. A new design choice gets a `docs/DECISIONS.md` entry with *all* options and the selection (`Selected by: user|default|agent`). Agent means that a coding agent chose it, so that the owner can review it.
 3. **Record work:**
    - User-visible changes → `[Unreleased]` in `CHANGELOG-server.md`, `CHANGELOG-client.md`, or both (a change in a shared crate). `CHANGELOG.md` ended with 1.3.0.

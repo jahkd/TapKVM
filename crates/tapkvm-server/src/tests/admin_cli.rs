@@ -476,3 +476,51 @@ async fn page_off_fails_when_the_server_does_not_see_the_lock() {
     crate::control::execute(&app.db, Some(&app), Ctl::Page { on: false }).await.unwrap();
     std::fs::remove_file(&file).unwrap();
 }
+
+/// After the installer's account is gone, `admin login-code` asks which account.
+#[tokio::test]
+async fn a_login_code_without_a_name_needs_an_account_that_can_use_the_page() {
+    let (app, _rx) = test_app();
+    let code = async |name: &str| control::execute(&app.db, Some(&app), Ctl::LoginCode { name: name.into() }).await;
+    let first = app.db.create_user("k3x9ab", "h", "admin", "").unwrap();
+    app.db.set_setting(crate::auth::INIT_USER_KEY, "k3x9ab").unwrap();
+    assert_eq!(code("").await.unwrap()["username"], "k3x9ab");
+    let ask = async |why: &str| {
+        let e = code("").await.unwrap_err().to_string();
+        assert!(e.contains("which account?"), "{why}: {e}");
+    };
+    app.db.set_disabled(first, true).unwrap();
+    ask("disabled").await;
+    app.db.set_disabled(first, false).unwrap();
+    app.db.set_role(first, "viewer").unwrap();
+    ask("only watches").await;
+    app.db.delete_user(first).unwrap();
+    ask("deleted").await;
+    assert!(code("k3x9ab").await.unwrap_err().to_string().contains("no such user"), "a name that was given");
+    assert_eq!(code("admin").await.unwrap()["username"], "admin");
+}
+
+/// SECURITY.md: the trail has the refused commands too. The server is stopped or runs.
+#[tokio::test]
+async fn a_refusal_for_the_last_user_manager_is_in_the_trail() {
+    let commands: [(&'static [&'static str], &str); 4] = [
+        (&["user", "del", "boss"], "user.delete"),
+        (&["user", "role", "boss", "viewer"], "user.role"),
+        (&["user", "groups", "boss", "Viewer"], "user.access"),
+        (&["user", "disable", "boss"], "user.disable"),
+    ];
+    let (cfg, dir) = stopped("last-manager");
+    let db = file_db(&cfg);
+    db.create_user("boss", "h", "admin", "").unwrap();
+    db.flush().unwrap();
+    drop(db);
+    for (cmd, action) in commands {
+        let e = admin_at(&cfg, &dir.join("run/control.sock"), cmd).await.unwrap_err().to_string();
+        assert!(e.contains("last admin"), "{e}");
+        let last = file_db(&cfg).audit_list(1, None, "").unwrap().remove(0);
+        assert_eq!((last.action.as_str(), last.result.as_str()), (action, "refused: last user manager"));
+        assert!(last.actor.starts_with("cli(root") && last.target.starts_with("boss"), "{last:?}");
+    }
+    assert_eq!(file_db(&cfg).count_admins().unwrap(), 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}

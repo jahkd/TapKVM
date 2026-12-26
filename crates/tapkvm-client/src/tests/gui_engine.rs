@@ -367,7 +367,7 @@ fn background_results_reach_the_window() {
     send(&a, AsyncResult::Probe("10.0.0.9".into(), Ok(info)));
     a.poll_results();
     assert!(matches!(&a.screen, Screen::Trust { address, .. } if address == "10.0.0.9"));
-    send(&a, AsyncResult::Login(Err(anyhow::anyhow!("wrong password"))));
+    send(&a, AsyncResult::Login(a.login, Err(anyhow::anyhow!("wrong password"))));
     a.poll_results();
     assert_eq!(a.error.as_deref(), Some("wrong password"));
 }
@@ -979,4 +979,131 @@ fn the_router_keeps_the_notice_of_a_restart() {
     r.wait("a new countdown", |s| s.restart.is_some() && !s.restart_off);
     r.send(StreamEvent::Disconnected { reason: "timeout".into(), retry_in: Duration::from_secs(1) });
     r.wait("the box restarts", |s| !s.connected && s.restart.is_none() && !s.restart_off);
+}
+
+/// Two windows on one settings file: what one saves, the other does not undo.
+#[test]
+fn a_second_window_brings_no_forgotten_box_back() {
+    isolated();
+    let ctx = egui::Context::default();
+    let first = fixtures::listing();
+    first.cfg.save().unwrap();
+    let open = || TapKvmApp::build(ClientConfig::load().unwrap());
+    let (mut a, mut b) = (open(), open());
+    let lab = a.cfg.servers[1].clone();
+    b.current = Some(lab.clone());
+    a.forget(&lab.address, &ctx);
+    a.perform_now(actions::Action::StatusBar, &ctx);
+    // Every way in which the second window saves something.
+    b.perform_now(actions::Action::Toolbar, &ctx);
+    b.perform_now(actions::Action::Smooth, &ctx);
+    b.shared.lock().unwrap().also_learned = Some(vec!["192.168.1.55:443".into()]);
+    b.keep_new_addresses();
+    b.shared.lock().unwrap().tunnel_learned = Some(Some("kvm.example.com".into()));
+    b.keep_learned_tunnel();
+    b.set_volume(0.5);
+    b.save_audio_prefs();
+    b.save_server(&lab.address, "Lab PC", Profile { audio: false, ..Default::default() });
+    assert!(matches!(&b.dialog, Some(dialogs::Dialog::Server { error: Some(e), .. }) if e.contains("not on the list")));
+    let now = ClientConfig::load().unwrap();
+    assert_eq!(now.servers.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["Rack DVR"]);
+    assert!(!now.app.show_toolbar && !now.app.show_status_bar && now.volume == 0.5);
+    // And the other way: a box that the first window adds stays.
+    a.results_tx.send(AsyncResult::Login(a.login, Ok(fixtures::server("New box", "10.0.0.8:443")))).unwrap();
+    a.poll_results();
+    b.perform_now(actions::Action::Toolbar, &ctx);
+    assert!(ClientConfig::load().unwrap().servers.iter().any(|s| s.name == "New box"));
+    // One window saved the new address of a box; the other one still shows the old address.
+    a.change_cfg(|c| c.relocate("10.0.0.8:443", "10.0.0.9:443"));
+    b.forget("10.0.0.8:443", &ctx);
+    assert!(ClientConfig::load().unwrap().servers.iter().all(|s| s.name != "New box"));
+}
+
+/// The person went back, forgot the box or opened another one while the box was slow: its
+/// answer saves nothing and opens nothing, and the new sign-in is ended on the box.
+#[test]
+fn a_sign_in_that_was_left_changes_nothing() {
+    isolated();
+    let ctx = egui::Context::default();
+    let s = Server::start(|r| {
+        assert_eq!((r.path.as_str(), r.header("authorization")), ("/api/logout", Some("Bearer t2")));
+        Reply::json(200, serde_json::json!({"ok": true}))
+    });
+    let mut a = fixtures::listing();
+    let mut answer = fixtures::server("Desk box", &s.addr);
+    (answer.fingerprint, answer.token) = (s.fingerprint.clone(), "t2".into());
+    let late = |a: &mut TapKvmApp, no: u64| {
+        a.busy = true; // another question runs
+        a.results_tx.send(AsyncResult::Login(no, Ok(answer.clone()))).unwrap();
+        a.poll_results();
+        assert!(a.busy, "the answer is not for the question that runs");
+        assert!(a.pending_connect.is_none() && a.cfg.servers.iter().all(|x| x.address != s.addr));
+        assert!(a.toast.as_ref().is_some_and(|(t, _)| t.contains("list of devices")), "{:?}", a.toast);
+    };
+    let no = a.new_login(&s.addr);
+    a.drop_login(); // Back
+    assert!(!a.busy);
+    late(&mut a, no);
+    let no = a.new_login(&s.addr);
+    a.forget("10.0.0.5:443", &ctx);
+    assert_eq!(a.login, no, "another box");
+    a.forget(&s.addr, &ctx);
+    late(&mut a, no);
+    // A stream that plays by now stays.
+    let no = a.new_login(&s.addr);
+    a.start_player(fixtures::server("Lab PC", &fake::left_address()), &ctx);
+    late(&mut a, no);
+    assert!(a.current.as_ref().is_some_and(|c| c.name == "Lab PC"));
+    until(&mut a, "the sign-out", |_| s.log().len() == 3);
+    a.stop_player();
+}
+
+/// Each stream has its own state: what the threads of the last one still write does not
+/// change what the window shows for the next box.
+#[test]
+fn a_stream_that_was_left_does_not_disturb_the_next_one() {
+    isolated();
+    let ctx = egui::Context::default();
+    let mut a = fixtures::listing();
+    a.start_player(fixtures::server("Off", &fake::left_address()), &ctx);
+    let of_the_first = a.shared.clone();
+    a.start_player(fixtures::server("Lab PC", &fake::left_address()), &ctx);
+    of_the_first.lock().unwrap().cert_change = Some(("ab".into(), "cd".into()));
+    assert!(a.shared.lock().unwrap().cert_change.is_none());
+    let of_the_second = a.shared.clone();
+    a.stop_player();
+    of_the_second.lock().unwrap().connected = true;
+    assert!(!a.shared.lock().unwrap().connected, "the list");
+}
+
+/// Forget ends what still uses the sign-in: the admin page in the browser, and one that is
+/// about to open.
+#[test]
+fn a_forgotten_box_has_no_admin_page_any_more() {
+    use super::admin_page::{PageAnswer, PageAsk};
+    isolated();
+    let ctx = egui::Context::default();
+    let mut a = fixtures::listing();
+    let (rack, lab) = (a.cfg.servers[0].clone(), a.cfg.servers[1].clone());
+    a.admin_page = Some((rack.host_port(), super::ui_tests::some_page(&a)));
+    a.forget(&lab.address, &ctx);
+    assert!(a.admin_page.is_some(), "the page of another box");
+    (a.page_box, a.page_opening) = (Some(rack.clone()), true);
+    a.forget(&rack.address, &ctx);
+    assert!(a.admin_page.is_none());
+    let page = super::ui_tests::some_page(&a);
+    a.admin_page_answer(rack.host_port(), PageAsk::Open, false, Ok(PageAnswer::Opened(page)));
+    assert!(a.admin_page.is_none() && a.open_link.is_none() && !a.in_use());
+}
+
+/// The box to open is not saved: the list and the message, not the default box.
+#[test]
+fn a_box_that_is_not_saved_opens_the_list_with_the_reason() {
+    isolated();
+    let mut cfg = fixtures::listing().cfg;
+    cfg.app.connect_on_start = true;
+    cfg.save().unwrap();
+    let a = TapKvmApp::start(&egui::Context::default(), None, Some("not on the list".into()), Default::default());
+    assert!(matches!(a.screen, Screen::Servers) && a.current.is_none());
+    assert_eq!(a.error.as_deref(), Some("not on the list"));
 }

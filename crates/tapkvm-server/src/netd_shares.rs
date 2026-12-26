@@ -81,13 +81,17 @@ pub async fn remove(name: &str) -> Res {
     if let Err(e) = run("systemctl", &["disable", "--now", &unit_name], 60).await
         && unit.exists()
     {
+        // `disable` can work when the stop does not: mounted again at the next start.
+        let _ = run("systemctl", &["enable", &unit_name], 30).await;
         anyhow::bail!("{name} could not be unmounted ({}), so it stays. Close what uses it and try again.", e.to_string().trim());
     }
     let mountinfo = std::fs::read_to_string(host::path("/proc/self/mountinfo")).unwrap_or_default();
-    anyhow::ensure!(
-        !crate::usb_storage::mounts(&mountinfo).iter().any(|(_, at)| *at == mp),
-        "{name} is still mounted at {mp}, so it stays. Close what uses it and try again."
-    );
+    if crate::usb_storage::mounts(&mountinfo).iter().any(|(_, at)| *at == mp) {
+        if unit.exists() {
+            let _ = run("systemctl", &["enable", &unit_name], 30).await;
+        }
+        anyhow::bail!("{name} is still mounted at {mp}, so it stays. Close what uses it and try again.");
+    }
     let _ = std::fs::remove_file(&unit);
     let _ = std::fs::remove_file(host::path(&format!("{CRED_DIR}/{name}.cred")));
     let _ = run("systemctl", &["daemon-reload"], 30).await;

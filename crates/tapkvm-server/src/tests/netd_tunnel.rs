@@ -83,8 +83,9 @@ fn versions_and_connections_are_read_from_cloudflared() {
     assert_eq!(version_of("cloudflared version 2026.12.2 (built 2026-12-17-17:19 UTC)").as_deref(), Some("2026.12.2"));
     assert_eq!(version_of("something else"), None);
     assert_eq!(version_of("cloudflared version $(reboot)"), None);
-    assert!(connected("INF Starting tunnel\nINF Registered tunnel connection connIndex=0 location=fra08 protocol=quic\n"));
-    assert!(!connected("ERR Provided Tunnel token is not valid.\n"));
+    assert_eq!(connected("INF Starting tunnel\nINF Registered tunnel connection connIndex=0 location=fra08 protocol=quic\n"), Some(true));
+    assert_eq!(connected("ERR Provided Tunnel token is not valid.\n"), None);
+    assert_eq!(connected("INF Retrying connection in up to 2s connIndex=0 event=0 ip=198.41.192.7\n"), Some(false));
 }
 
 /// Answers `<root>/…/cloudflared --version` from the file's contents (a missing
@@ -158,6 +159,9 @@ async fn an_older_cloudflared_is_never_installed() {
     assert!(!newer("2026.9.0", "2026.12.2"));
 }
 
+/// systemd's name for the run of the unit that the scripted machine has.
+const RUN: &str = "0123456789abcdef0123456789abcdef\n";
+
 /// A machine where GitHub serves `release` and the download is `served`; the tunnel
 /// is running when `running`, and its log shows a connection when `connects`.
 fn machine_for(
@@ -180,6 +184,8 @@ fn machine_for(
         .on("getent passwd", Err("no such user"))
         .on("useradd", Ok(""))
         .on("chown", Ok(""))
+        .on("systemctl show -p InvocationID", Ok(RUN))
+        .on("systemctl show -p ActiveState", Ok("inactive\n"))
         .on("systemctl", Ok(""));
     let (mut f, s, root) = machine(name, s);
     f.runner = Arc::new(Machine { root: root.clone(), script: s.clone(), versions: Arc::default() });
@@ -322,6 +328,131 @@ async fn on_and_off() {
     }
     assert!(s.ran("systemctl disable --now tapkvm-tunnel.service"));
     assert_eq!(installed(&root).as_bytes(), new.as_slice(), "cloudflared stays for next time");
+}
+
+/// The status while the tunnel runs and its log since the start is `run`.
+async fn status_of(name: &str, run: String) -> Value {
+    let tail: Vec<String> = run.lines().map(String::from).collect();
+    let tail = tail[tail.len().saturating_sub(40)..].join("\n");
+    let s = Script::new()
+        .on("systemctl show -p InvocationID", Ok(RUN))
+        .on("systemctl", Ok(""))
+        .on("journalctl _SYSTEMD_INVOCATION_ID=0123456789abcdef0123456789abcdef ", Ok(&run))
+        .on("journalctl -u", Ok(&tail));
+    let (f, _s, _root) = machine(name, s);
+    crate::netd_tools::host::with(f, status()).await.unwrap()
+}
+
+const UP: &str = "INF Registered tunnel connection connIndex=0 connection=1 event=0 ip=198.41.192.7 location=fra08 protocol=quic\n";
+
+/// The last event of each connection counts, not one old line: a tunnel that lost its
+/// connections is not connected.
+#[tokio::test]
+async fn a_lost_connection_is_not_connected() {
+    let lost = "ERR Serve tunnel error error=\"timeout: no recent network activity\" connIndex=0 event=0 ip=198.41.192.7\nINF Retrying connection in up to 1s connIndex=0 event=0 ip=198.41.192.7\n";
+    let r = status_of("tunnel-lost", format!("{UP}{lost}")).await;
+    assert_eq!((r["running"].clone(), r["connected"].clone()), (json!(true), json!(false)), "{r}");
+    let r = status_of("tunnel-back", format!("{UP}{lost}{UP}")).await;
+    assert_eq!(r["connected"], true, "registered again: {r}");
+    // One of the connections is enough.
+    let second = UP.replace("connIndex=0", "connIndex=1");
+    let r = status_of("tunnel-one-of-two", format!("{UP}{second}{lost}")).await;
+    assert_eq!(r["connected"], true, "{r}");
+    let r = status_of("tunnel-unregistered", format!("{UP}INF Unregistered tunnel connection connIndex=0 event=0\n")).await;
+    assert_eq!(r["connected"], false, "{r}");
+}
+
+/// Other log lines after the registration do not make the tunnel look disconnected.
+/// When the log has no such event any more, the status makes no claim.
+#[tokio::test]
+async fn a_long_log_does_not_hide_the_connection() {
+    let other = "ERR Request failed error=\"stream canceled by remote\" connIndex=0 event=1 type=http\n".repeat(50);
+    let r = status_of("tunnel-long-log", format!("{UP}{other}")).await;
+    assert_eq!(r["connected"], true, "{r}");
+    let r = status_of("tunnel-no-event", other).await;
+    assert_eq!((r["running"].clone(), r["connected"].clone()), (json!(true), Value::Null), "{r}");
+}
+
+/// A machine where cloudflared is in the state `state` after systemd was asked to stop it.
+fn machine_stopping(name: &str, state: &str) -> (crate::netd_tools::host::Fake, Arc<Script>, std::path::PathBuf) {
+    let s = Script::new()
+        .on("systemctl disable", if state == "inactive" { Ok("") } else { Err("timed out") })
+        .on("systemctl show -p ActiveState", Ok(state))
+        .on("systemctl is-active", if state == "active" { Ok("") } else { Err(state) })
+        .on("systemctl", Ok(""));
+    let (f, s, root) = machine(name, s);
+    put(&root, TOKEN, "t");
+    put(&root, UNIT_FILE, UNIT_TEXT);
+    (f, s, root)
+}
+
+/// Off only when cloudflared stopped (D175): a stop that failed or that is not complete is
+/// an error, and the token and the unit stay.
+#[tokio::test]
+async fn off_is_an_error_while_cloudflared_still_runs() {
+    for state in ["active", "deactivating", "activating"] {
+        let (f, _s, root) = machine_stopping(&format!("tunnel-still-{state}"), state);
+        let e = crate::netd_tools::host::with(f, off()).await.expect_err(state).to_string();
+        assert!(e.contains("cloudflared did not stop"), "{e}");
+        assert_eq!(get(&root, TOKEN), "t", "{state}");
+        assert_eq!(get(&root, UNIT_FILE), UNIT_TEXT, "{state}");
+    }
+}
+
+/// The answer says that the token is deleted only when it is. No tunnel at all is not an error.
+#[tokio::test]
+async fn off_is_an_error_when_the_token_stays() {
+    let (f, _s, root) = machine_stopping("tunnel-token-stays", "inactive");
+    // A file in place of the folder: its removal as a folder fails, also for root.
+    std::fs::remove_dir_all(root.join(DIR.trim_start_matches('/'))).unwrap();
+    put(&root, DIR, "x");
+    let e = crate::netd_tools::host::with(f, off()).await.unwrap_err().to_string();
+    assert!(e.contains("could not be deleted"), "{e}");
+    let (f, _s, root) = machine_stopping("tunnel-off-twice", "inactive");
+    put(&root, &format!("{DIR}/token.new"), "t");
+    crate::netd_tools::host::with(f.clone(), off()).await.unwrap();
+    assert!(!root.join(DIR.trim_start_matches('/')).exists(), "a token that was half written goes too");
+    crate::netd_tools::host::with(f, off()).await.unwrap();
+}
+
+/// The factory reset: the tunnel stops, and its unit and token go. A device without a tunnel
+/// is left alone, and a tunnel that does not stop is an error.
+#[tokio::test]
+async fn a_factory_reset_removes_the_tunnel() {
+    let (f, s, root) = machine_stopping("tunnel-remove", "inactive");
+    let said = crate::netd_tools::host::with(f.clone(), remove()).await.unwrap().expect("a line");
+    assert!(said.contains("token is deleted") && said.contains("in Cloudflare too"), "{said}");
+    assert!(s.ran("systemctl disable --now tapkvm-tunnel.service"));
+    for gone in [DIR, UNIT_FILE] {
+        assert!(!root.join(gone.trim_start_matches('/')).exists(), "{gone}");
+    }
+    let before = s.calls().len();
+    assert_eq!(crate::netd_tools::host::with(f, remove()).await.unwrap(), None);
+    assert_eq!(s.calls().len(), before, "nothing to stop");
+    let (f, _s, root) = machine_stopping("tunnel-remove-runs", "active");
+    assert!(crate::netd_tools::host::with(f, remove()).await.is_err());
+    assert_eq!(get(&root, TOKEN), "t");
+    assert_eq!(remove().await.unwrap(), None, "outside a test machine nothing happens");
+}
+
+/// In a cut log, one connection that fails for days does not say that the others are lost.
+#[tokio::test]
+async fn a_cut_log_makes_no_claim_that_the_tunnel_is_lost() {
+    let r = status_of("tunnel-cut-log", "INF Retrying connection in up to 1m4s connIndex=3\n".repeat(RUN_LINES)).await;
+    assert_eq!(r["connected"], Value::Null, "{r}");
+}
+
+/// A first "on" that cannot install cloudflared leaves no token on the disk.
+#[tokio::test]
+async fn an_on_that_fails_leaves_no_token() {
+    use base64::Engine;
+    let t = base64::engine::general_purpose::STANDARD
+        .encode(r#"{"a":"0123456789abcdef","t":"5c1a2b3c-0000-4000-8000-1234567890ab","s":"c2VjcmV0c2VjcmV0c2VjcmV0"}"#);
+    let new = bin("2026.12.2");
+    let (f, _s, root) = machine_for("tunnel-on-fails", release("2026.12.2", &new, None), b"tampered".to_vec(), false, true);
+    let e = crate::netd_tools::host::with(f, on(&Token(t))).await.unwrap_err().to_string();
+    assert!(e.contains("does not match its checksum"), "{e}");
+    assert!(!root.join(TOKEN.trim_start_matches('/')).exists());
 }
 
 /// Two requests at once (the admin page's button clicked again while the first

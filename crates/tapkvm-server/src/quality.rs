@@ -115,9 +115,22 @@ pub fn board_limits(v: &crate::board::Video) -> bool {
     v.max_bitrate_kbps > 0 || v.max_fps > 0 || v.max_fps_1080 > 0
 }
 
-/// Has the admin accepted video beyond the board's limits?
+/// Has the admin accepted video beyond the limits of this board? The answer is
+/// for one board: the card in another board asks again.
 pub fn board_limit_lifted(db: &crate::db::Db) -> bool {
-    db.setting(&crate::risk::key(crate::risk::VIDEO_BOARD_LIMIT, None)).ok().flatten().is_some()
+    use crate::risk::{VIDEO_BOARD_LIMIT, key};
+    let get = |k: &str| db.setting(k).ok().flatten().filter(|v| !v.is_empty());
+    let here = crate::boxid::this_board();
+    // An answer from before 1.5.0 names no board: it is of the board of the
+    // last run. The first call is at the start, before this board is noted.
+    let old = key(VIDEO_BOARD_LIMIT, None);
+    if let Some(v) = get(&old) {
+        let board = get(crate::boxid::KEY_BOARD).unwrap_or_else(|| here.into());
+        if db.set_setting(&key(VIDEO_BOARD_LIMIT, Some(&board)), &v).is_ok() {
+            let _ = db.delete_setting(&old);
+        }
+    }
+    get(&key(VIDEO_BOARD_LIMIT, Some(here))).is_some()
 }
 
 /// The board profile's own 1080p frame-rate limit lowers the encoder's

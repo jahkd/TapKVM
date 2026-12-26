@@ -67,7 +67,9 @@ There are eight built-in permission groups, and admins can add custom groups. No
   - `cli.refused`
   - `group.create`, `group.delete`, `group.update`
   - `init.create_admin`, `init.reset_admin`
+  - `linux.user.create`, `linux.user.delete`, `linux.user.password`, `linux.user.sudo`
   - `ssh.key.add`, `ssh.key.remove`, `ssh.keygen`, `ssh.keys.download`
+  - `sshd.settings`
   - `terminal.close`, `terminal.closed`, `terminal.open`, `terminal.policy`, `terminal.refused`, `terminal.settings`, `terminal.shell`
   - `user.access`, `user.create`, `user.delete`, `user.disable`, `user.enable`, `user.note`, `user.password_reset`, `user.role`
 
@@ -85,8 +87,10 @@ A firewall change needs a confirmation, or the firewall rolls it back. Every opt
   - `rtsp_public`: Home Assistant camera only on the home network
   - `serial_console`: Serial console is off
 - **Audit events:**
+  - `fail2ban.settings`, `fail2ban.unban`
   - `firewall.change`, `firewall.confirm`, `firewall.undone`
   - `ha.change`, `ha.login.create`, `ha.login.revoke`, `ha.powerpress`, `ha.powerwake`, `ha.recordingoff`, `ha.recordingon`, `ha.rescan`
+  - `hotspot.settings`, `hotspot.start`, `hotspot.stop`
   - `metrics.token.create`, `metrics.token.disable`
   - `share.remove`, `share.save`
   - `stream.plain_lan`
@@ -133,6 +137,8 @@ The Security checks page shows the checks and has one-click fixes. TapKVM applie
   - `db.flush`, `db.restored`
   - `hardening.reapply`
   - `job.run`, `job.schedule`
+  - `listbugs.check`
+  - `needrestart.mode`, `needrestart.restart`
   - `risk.accepted`, `risk.reset`
   - `settings.change`
   - `storage.change`
@@ -152,7 +158,7 @@ The audit trail is hash-chained, with verification and forwarding. Alerts tell a
   - `rtc`: Hardware clock
 - **Audit events:**
   - `alerts.change`, `alerts.test`
-  - `audit.download`, `audit.forward`
+  - `audit.download`, `audit.forward`, `audit.pruned`
   - `client.create`
   - `console.close`, `console.open`, `console.settings`
   - `hardware.added`, `hardware.board_changed`, `hardware.detected`, `hardware.download`, `hardware.forgotten`, `hardware.removed`, `hardware.rtc_bound`, `hardware.rtc_problem`
@@ -193,12 +199,12 @@ Backups use AES-256-GCM encryption with the device key and the recovery passphra
   - `os_supported`: The operating system is one TapKVM supports
   - `setup_hotspot`: Setup hotspot (way back in without a network)
 - **Audit events:**
-  - `backup.create`, `backup.created`, `backup.delete`, `backup.download`, `backup.recovery_removed`, `backup.recovery_set`, `backup.restore`, `backup.restore_applied`, `backup.restore_failed`, `backup.restore_prepare`, `backup.run`, `backup.schedule`, `backup.upload`
+  - `backup.accounts_changed`, `backup.create`, `backup.created`, `backup.delete`, `backup.download`, `backup.recovery_removed`, `backup.recovery_set`, `backup.restore`, `backup.restore_applied`, `backup.restore_failed`, `backup.restore_prepare`, `backup.run`, `backup.schedule`, `backup.upload`
   - `restore.merge`, `restore.sync`
 
 ## Access matrix (CC6.1, CC6.3)
 
-[ACCESS.md](ACCESS.md) lists 215 routes, each with the permission that guards it. 113 of them need an elevated session for all changes or for some changes. Tests fail on a route without a permission check, a changing route without an audit entry, or a stale ACCESS.md (`access_matrix`, `every_change_is_audited`).
+[ACCESS.md](ACCESS.md) lists 215 routes, each with the permission that guards it. 114 of them need an elevated session for all changes or for some changes. Tests fail on a route without a permission check, a changing route without an audit entry, or a stale ACCESS.md (`access_matrix`, `every_change_is_audited`).
 
 ## Command line (CC6.1, CC6.3, CC7.2)
 

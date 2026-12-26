@@ -193,7 +193,7 @@ impl Db {
              (SELECT id FROM notices WHERE state<>'running' ORDER BY updated DESC, id DESC LIMIT ?1)",
             [keep],
         )?;
-        c.execute("DELETE FROM notice_marks WHERE notice_id NOT IN (SELECT id FROM notices)", [])?;
+        c.execute("DELETE FROM notice_marks WHERE notice_id NOT IN (SELECT id FROM notices) OR user_id NOT IN (SELECT id FROM users)", [])?;
         Ok(n)
     }
 

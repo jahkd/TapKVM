@@ -94,6 +94,7 @@ pub(crate) async fn set_settings(State(app): St, h: HeaderMap, m: Method, Connec
         return Err(ApiErr::bad("edid_color must be auto or rgb"));
     }
     let mut limit_changed = false;
+    let board = crate::boxid::this_board();
     // Asked before anything is written: the question changes nothing.
     match b.beyond_board_limit {
         Some(true) if crate::quality::board_limits(&board_video()) && !crate::quality::board_limit_lifted(&app.db) => {
@@ -103,12 +104,12 @@ pub(crate) async fn set_settings(State(app): St, h: HeaderMap, m: Method, Connec
                 v.max_bitrate_kbps,
                 if v.max_fps > 0 { format!(" and {} frames a second", v.max_fps) } else { String::new() }
             );
-            crate::risk::check(&app, crate::risk::VIDEO_BOARD_LIMIT, None, b.risk_ack.as_deref(), &detail, (&a.username, &ip))?;
+            crate::risk::check(&app, crate::risk::VIDEO_BOARD_LIMIT, Some(board), b.risk_ack.as_deref(), &detail, (&a.username, &ip))?;
             changed.push("video beyond the board's limits".to_string());
             limit_changed = true;
         }
-        Some(false) if crate::risk::reset(&app, crate::risk::VIDEO_BOARD_LIMIT, None) => {
-            audit(&app, &a.username, &ip, "risk.reset", crate::risk::VIDEO_BOARD_LIMIT, "ok");
+        Some(false) if crate::risk::reset(&app, crate::risk::VIDEO_BOARD_LIMIT, Some(board)) => {
+            audit(&app, &a.username, &ip, "risk.reset", &format!("{} {board}", crate::risk::VIDEO_BOARD_LIMIT), "ok");
             changed.push("video within the board's limits".to_string());
             limit_changed = true;
         }
@@ -580,14 +581,7 @@ pub(crate) async fn audit_forward_set(State(app): St, h: HeaderMap, m: Method, C
     }
     app.db.set_setting("audit.forward.target", &target)?;
     app.db.set_setting("audit.forward.tls_fingerprint", b.tls_fingerprint.trim())?;
-    let what = match &t {
-        None => "off".to_string(),
-        Some(crate::audit_forward::Target::Webhook(u)) => {
-            let host = u.trim_start_matches("https://").split(['/', '?', '#']).next().unwrap_or_default();
-            format!("https://{host}/…")
-        }
-        Some(_) => target.clone(),
-    };
+    let what = if t.is_none() { "off".to_string() } else { crate::lists::shown_address(&target) };
     audit(&app, &a.username, &ip_of(&addr), "audit.forward", &what, "ok");
     Ok(Json(json!({ "ok": true })))
 }
@@ -670,7 +664,7 @@ pub(crate) async fn alerts_set(
     }
     for (k, v) in writes {
         app.db.set_setting(&k, &v)?;
-        changed.push(if k.contains("password") { format!("{k}=***") } else { format!("{k}={v}") });
+        changed.push(if k.contains("password") { format!("{k}=***") } else { format!("{k}={}", crate::config_schema::shown(&k, &v)) });
     }
     if clear_pw {
         app.db.set_setting("alerts.smtp_password", "")?;
@@ -742,10 +736,15 @@ pub(crate) async fn backup_schedule(State(app): St, h: HeaderMap, m: Method, Con
 }
 
 pub(crate) async fn backup_run(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip) -> R {
-    let a = need(&app, &h, &m, Perm::SettingsManage)?;
+    // As a backup by hand: it writes to the storage, and it deletes old backups.
+    let a = need(&app, &h, &m, Perm::SystemManage)?;
     flush_events(&app);
     let r = crate::monitor::backup_now(&app, "scheduled").await;
-    audit(&app, &a.username, &ip_of(&addr), "backup.run", "", if r.is_ok() { "ok" } else { "failed" });
+    let (what, result) = match &r {
+        Ok(v) => (v["name"].as_str().unwrap_or_default(), "ok"),
+        Err(e) => (e.as_str(), "failed"),
+    };
+    audit(&app, &a.username, &ip_of(&addr), "backup.run", what, result);
     r.map(Json).map_err(ApiErr::bad)
 }
 

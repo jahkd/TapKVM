@@ -203,8 +203,14 @@ async fn the_port_closes_with_the_page() {
     let (p, _) = page().await;
     let at = p.addr();
     drop(p);
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    assert!(TcpStream::connect(at).await.is_err());
+    // Not a fixed wait: a busy computer needs longer to end the task of the port.
+    for _ in 0..100 {
+        if TcpStream::connect(at).await.is_err() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("the port is still open 5 s after the page closed");
 }
 
 /// An open terminal does not outlive the page it belongs to.

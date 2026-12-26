@@ -377,7 +377,7 @@ impl Netd {
             NetdRequest::SetLinuxPassword { name, password } => admin::respond(admin::set_linux_password(&name, &password).await),
             NetdRequest::SshKeys { user } => admin::respond(admin::ssh_keys(&user)),
             NetdRequest::AddSshKey { user, key } => admin::respond(admin::add_ssh_key(&user, &key)),
-            NetdRequest::RemoveSshKey { user, fingerprint } => admin::respond(admin::remove_ssh_key(&user, &fingerprint)),
+            NetdRequest::RemoveSshKey { user, fingerprint } => admin::respond(admin::remove_ssh_key(&user, &fingerprint).await),
             NetdRequest::SshKeygen { user, comment, authorize, key_type, passphrase } => {
                 admin::respond(admin::ssh_keygen(&user, &comment, authorize, &key_type, &passphrase).await)
             }

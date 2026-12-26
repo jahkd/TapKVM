@@ -182,7 +182,7 @@ impl Db {
 
     /// Delete a user, kept only when a user manager is left (D175).
     pub fn delete_user_keeping_a_manager(&self, id: i64) -> Result<bool> {
-        self.keeping_a_manager(|c| c.execute("DELETE FROM users WHERE id=?1", [id]).map(|_| ()))
+        self.keeping_a_manager(|c| remove_user(c, id))
     }
 
     /// [`Db::set_role`], kept only when a user manager is left (D175).
@@ -258,9 +258,28 @@ impl Db {
     }
 
     pub fn delete_user(&self, id: i64) -> Result<()> {
-        self.exec_critical("DELETE FROM users WHERE id=?1", [id])?;
+        {
+            let mut c = self.c();
+            let tx = c.transaction()?;
+            remove_user(&tx, id)?;
+            tx.commit()?;
+        }
+        self.mark_critical();
         Ok(())
     }
+}
+
+/// Delete `id` with what does not go by itself (`ON DELETE CASCADE`): the next account can get
+/// the same number or the same name. Its dismissed notices go, and its tasks keep the name with
+/// a mark that no user name can have, so that a new account does not see them as its own.
+fn remove_user(c: &Connection, id: i64) -> rusqlite::Result<()> {
+    c.execute("DELETE FROM notice_marks WHERE user_id=?1", [id])?;
+    c.execute(
+        "UPDATE notices SET actor = actor || ' (deleted)' WHERE kind='task' AND actor = (SELECT username FROM users WHERE id=?1)",
+        [id],
+    )?;
+    c.execute("DELETE FROM users WHERE id=?1", [id])?;
+    Ok(())
 }
 
 /// The groups and direct permissions of `id`, and its legacy role, in one go.
@@ -279,7 +298,7 @@ fn write_access(c: &Connection, id: i64, groups: &[i64], direct: &crate::perm::P
 
 /// Enabled users who hold `users.manage` (their groups' permissions or their
 /// own), read on `c` (inside a transaction too).
-fn managers_in(c: &Connection) -> Result<i64> {
+pub(super) fn managers_in(c: &Connection) -> Result<i64> {
     let ids: Vec<i64> = {
         let mut st = c.prepare("SELECT id FROM users WHERE disabled=0")?;
         st.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?

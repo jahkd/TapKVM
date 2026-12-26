@@ -9,6 +9,8 @@
 use super::*;
 use crate::netctl::{NetdRequest, Token};
 use crate::tunnel::{KEY_ENABLED, KEY_HOST};
+use sha2::{Digest, Sha256};
+use std::sync::{Mutex, Weak};
 
 pub(crate) async fn tunnel_get(State(app): St, h: HeaderMap, m: Method) -> R {
     need(&app, &h, &m, Perm::SettingsView).or_else(|_| need(&app, &h, &m, Perm::SecurityManage))?;
@@ -19,6 +21,15 @@ pub(crate) async fn tunnel_get(State(app): St, h: HeaderMap, m: Method) -> R {
         "helper": helper,
     })))
 }
+
+/// The "on" request that runs now. In memory only, never in the database or a log.
+struct Running {
+    app: Weak<App>,
+    task: i64,
+    /// A SHA-256 of the hostname and the token.
+    values: [u8; 32],
+}
+static RUNNING: Mutex<Vec<Running>> = Mutex::new(Vec::new());
 
 #[derive(Deserialize)]
 pub(crate) struct TunnelSet {
@@ -70,7 +81,9 @@ pub(crate) async fn tunnel_set(
     };
     // D161: cloudflared may download for minutes on a Pi Zero W, so this answers
     // at once with a task the bell follows; pressing again while it runs hands
-    // back the same task.
+    // back the same task. Another hostname or token is another request: refused, because
+    // the running task would drop it without a word.
+    let values: [u8; 32] = Sha256::digest(format!("{host}\n{token}")).into();
     let (app2, who) = (app.clone(), a.username.clone());
     let work = async move {
         let r = netd(&app2, NetdRequest::Tunnel { action: "on".into(), token: Some(Token(token.clone())) }).await;
@@ -86,8 +99,21 @@ pub(crate) async fn tunnel_set(
         audit(&app2, &who, &ip, "tunnel.on", &host, r.as_ref().map(|_| "ok").unwrap_or_else(|e| e));
         r
     };
-    let (id, _) =
+    let mut running = RUNNING.lock().unwrap_or_else(|e| e.into_inner());
+    let (id, new) =
         crate::bell::task(&app, &a.username, Perm::SecurityManage, "tunnel", "Remote access: turning on", "#settings/network", work)?;
+    let mine = Arc::downgrade(&app);
+    if new {
+        running.retain(|r| r.app.strong_count() > 0 && !r.app.ptr_eq(&mine));
+        running.push(Running { app: mine, task: id, values });
+    } else if !running.iter().any(|r| r.app.ptr_eq(&mine) && r.task == id && r.values == values) {
+        return Err(ApiErr(
+            StatusCode::CONFLICT,
+            "Remote access is being turned on with other values. Wait until it is done, then change them.".into(),
+            None,
+            None,
+        ));
+    }
     Ok((StatusCode::ACCEPTED, Json(json!({ "task": id }))))
 }
 

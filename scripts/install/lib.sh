@@ -104,6 +104,30 @@ UNIT
   info "Wi-Fi: turned on now and at every start (--no-wifi leaves it off)"
 }
 
+# Remote access (D159). Its token on the disk means that it is on: turning it off
+# deletes the token. tunnel_setup puts this version's unit there and enables it, also
+# after a removal that kept the data. tunnel_forget (--reset) removes both.
+TUNNEL_DIR=${TUNNEL_DIR:-/etc/tapkvm-tunnel}
+tunnel_setup() {
+  if ! systemctl is-enabled --quiet tapkvm-tunnel 2>/dev/null; then
+    [ -s "$TUNNEL_DIR/token" ] || return 0
+    getent passwd tapkvm-tunnel >/dev/null || return 0
+  fi
+  install_file "$REPO/deploy/tapkvm-tunnel.service" "$SYSTEMD_DIR/tapkvm-tunnel.service" 0644 || true
+  systemctl daemon-reload
+  # Again, so that it is also wanted by the server (an older unit stayed off after an
+  # update until the next boot).
+  systemctl reenable tapkvm-tunnel >/dev/null 2>&1 || warn "could not enable tapkvm-tunnel again"
+}
+tunnel_forget() {
+  [ -e "$SYSTEMD_DIR/tapkvm-tunnel.service" ] || [ -e "$TUNNEL_DIR" ] || return 0
+  systemctl disable --now tapkvm-tunnel >/dev/null 2>&1 || true
+  rm -f "$SYSTEMD_DIR/tapkvm-tunnel.service" "$SYSTEMD_DIR/tapkvm-tunnel.service.tapkvm-bak"
+  rm -rf --one-file-system "$TUNNEL_DIR"
+  if systemctl is-active --quiet tapkvm-tunnel 2>/dev/null; then warn "cloudflared did not stop. Restart the device to end the tunnel"; fi
+  info "remote access is off and the tunnel's token is deleted. Delete the tunnel in Cloudflare too if you no longer need it"
+}
+
 # smartd_setup: the packages bring smartctl, which TapKVM uses, and also the
 # service smartd. Without a disk that has SMART (only an SD card, for example),
 # smartd ends with status 17 and the system shows a failed unit. A drop-in asks

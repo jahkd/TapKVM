@@ -86,7 +86,8 @@ async fn storage_locations_usb_drives_and_shares() {
     app.db.delete_setting("backup.dir").unwrap();
     assert_eq!(a.req("DELETE", "/api/usb/1234abcd", None).await.status, S::OK);
     assert_eq!(a.req("DELETE", "/api/usb/dead", None).await.status, S::BAD_REQUEST);
-    assert_eq!(audit_of(&app, "usb.remove"), [("dead".into(), "failed".into()), ("1234abcd".into(), "ok".into())]);
+    let rows = [("dead", "failed"), ("1234abcd", "ok"), ("1234abcd", "failed")].map(|(t, r)| (t.to_string(), r.to_string()));
+    assert_eq!(audit_of(&app, "usb.remove"), rows, "newest first: the refusal while backups go there is the oldest");
     // Shares: a mount that fails now is kept (retried at boot); a refused one is not.
     let share = |name: &str| json!({ "share": { "name": name, "kind": "nfs", "server": "nas.lan", "path": "/export/tapkvm" } });
     assert_eq!(a.post("/api/shares", share("flaky")).await.status, S::BAD_REQUEST);
@@ -682,4 +683,70 @@ async fn the_remote_access_check_knows_the_authenticator_rule() {
     app.db.set_setting("auth.require_totp", "1").unwrap();
     let c = check().await;
     assert_eq!((c.status, c.fix), (crate::compliance::Status::Pass, None), "{}", c.detail);
+}
+
+/// A delete that is refused because the thing is in use is in the audit
+/// trail, like a delete that failed.
+#[tokio::test]
+async fn refused_deletes_are_audited() {
+    let n = helper("more-refused");
+    let (app, _rx, dir) = test_app_netd("more-refused", &n);
+    let a = elevated_admin(&app).await;
+    let one = |action: &str, target: &str, why: &str| {
+        let rows = audit_of(&app, action);
+        assert_eq!(rows.len(), 1, "{action}: {rows:?}");
+        assert!(rows[0].0 == target && rows[0].1.contains(why), "{action}: {rows:?}");
+    };
+    // A drive and a share that backups go to.
+    let backups = |at: String| app.db.set_setting("backup.dir", &format!("{at}/backups")).unwrap();
+    backups(crate::usb_storage::mount_point("1234abcd"));
+    assert_eq!(a.req("DELETE", "/api/usb/1234abcd", None).await.status, S::BAD_REQUEST);
+    one("usb.remove", "1234abcd", "failed");
+    let share = json!({ "share": { "name": "nas", "kind": "nfs", "server": "nas.example", "path": "/export" } });
+    assert_eq!(a.post("/api/shares", share).await.status, S::OK);
+    backups("/mnt/tapkvm/nas".into());
+    assert_eq!(a.req("DELETE", "/api/shares/nas", None).await.status, S::BAD_REQUEST);
+    one("share.remove", "nas", "failed");
+    assert!(n.sent("usb_remove").is_empty() && n.sent("share_remove").is_empty());
+    // The recording that runs.
+    app.recorder.status.lock().unwrap().file = Some("tapkvm-1.mkv".into());
+    assert_eq!(a.post("/api/recording/delete", json!({ "name": "tapkvm-1.mkv" })).await.status, S::BAD_REQUEST);
+    app.recorder.status.lock().unwrap().file = None;
+    one("recording.delete", "tapkvm-1.mkv", "stop the recording first");
+    // The image in the drive.
+    let media = crate::kvm::media::dir(&app.cfg);
+    std::fs::create_dir_all(&media).unwrap();
+    std::fs::write(media.join("a.iso"), b"iso").unwrap();
+    let gadget = dir.join("gadget");
+    let lun = gadget.join("functions").join(crate::kvm::media::FUNCTION).join("lun.0");
+    std::fs::create_dir_all(&lun).unwrap();
+    std::fs::write(lun.join("file"), format!("{}\n", media.join("a.iso").display())).unwrap();
+    crate::api::ops::TEST_GADGET.with(|t| *t.borrow_mut() = Some(gadget));
+    let r = a.req("DELETE", "/api/kvm/media/images/a.iso", None).await;
+    crate::api::ops::TEST_GADGET.with(|t| *t.borrow_mut() = None);
+    assert_eq!(r.status, S::BAD_REQUEST);
+    one("kvm.media_delete", "a.iso", "in the drive");
+    assert!(media.join("a.iso").exists());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The entry names the drive as the page does. A drive that the root helper
+/// did not answer for is audited too.
+#[tokio::test]
+async fn a_removed_usb_drive_is_named_in_the_audit_trail() {
+    let n = FakeNetd::start("more-usbname", |r| match r["id"].as_str() {
+        Some("1234abcd") => NetdResponse::ok(json!({ "removed": "1234abcd", "label": "FILMS", "uuid": "1234-ABCD" })),
+        _ => NetdResponse::ok(json!({ "removed": "x", "label": "", "uuid": "" })),
+    });
+    let (app, _rx, dir) = test_app_netd("more-usbname", &n);
+    let a = elevated_admin(&app).await;
+    assert_eq!(a.req("DELETE", "/api/usb/1234abcd", None).await.status, S::OK);
+    assert_eq!(a.req("DELETE", "/api/usb/beef", None).await.status, S::OK);
+    let rows = audit_of(&app, "usb.remove");
+    assert_eq!(rows, [("beef".into(), "ok".into()), ("FILMS (1234-ABCD)".into(), "ok".into())]);
+    let _ = std::fs::remove_dir_all(dir);
+    let (app, _rx) = test_app();
+    let a = elevated_admin(&app).await;
+    assert_eq!(a.req("DELETE", "/api/usb/beef", None).await.status, S::SERVICE_UNAVAILABLE);
+    assert_eq!(audit_of(&app, "usb.remove"), [("beef".into(), "failed".into())]);
 }

@@ -217,7 +217,7 @@ pub const SCHEMA: &[Key] = &[
         "copy every audit entry to udp://, tcp://, tls:// host:port or an https:// webhook (empty = off)",
     ),
     sec("audit.forward.tls_fingerprint", text("fingerprint"), "", "SHA-256 of a self-signed collector's certificate (tls://)"),
-    k("alerts.min_level", en(&["warn", "error"]), "warn", "lowest level that triggers an alert"),
+    k("alerts.min_level", en(&["warn", "error"]), "error", "lowest level that triggers an alert"),
     k("alerts.address_change", B, "0", "also send an alert when this device gets another network address"),
     sec("alerts.webhook_url", text("alert"), "", "POST alerts as JSON to this URL"),
     sec("alerts.ntfy_url", text("alert"), "", "ntfy topic URL"),
@@ -327,6 +327,36 @@ pub fn is_risk_record(key: &str) -> bool {
 
 pub fn find(key: &str) -> Option<&'static Key> {
     SCHEMA.iter().find(|k| k.key == key)
+}
+
+/// Settings that hold web addresses, one or more with commas between them. An
+/// address can hold a key (a webhook's path, for example).
+const ADDRESSES: &[&str] = &["alerts.webhook_url", "alerts.ntfy_url", "alerts.smtp_url", "audit.forward.target", "clock.https_sources"];
+
+/// The value of a setting for the audit trail and the log: without its secrets.
+pub fn shown(key: &str, value: &str) -> String {
+    if find(key).is_some_and(|s| s.secret) {
+        "(secret)".into()
+    } else if ADDRESSES.contains(&key) {
+        value.split(',').map(crate::lists::shown_address).collect::<Vec<_>>().join(",")
+    } else {
+        value.into()
+    }
+}
+
+/// The time from start to end of the system updates: at least
+/// [`crate::os_updates::SHORTEST_MINUTES`]. For a change of one of the two;
+/// `vals` are the settings after it (`None`: the default counts).
+pub fn check_update_window(vals: &dyn Fn(&str) -> Option<String>) -> Result<(), String> {
+    use crate::os_updates::{KEY_FROM, KEY_TO, SHORTEST_MINUTES, window};
+    let at = |k: &str| {
+        let default = find(k).map_or("", |s| s.default);
+        vals(k).as_deref().and_then(window::parse_time).or_else(|| window::parse_time(default)).unwrap_or(0)
+    };
+    if window::minutes(at(KEY_FROM), at(KEY_TO)) < SHORTEST_MINUTES {
+        return Err(format!("the time from start to end must be at least {SHORTEST_MINUTES} minutes"));
+    }
+    Ok(())
 }
 
 /// Check a value for `key` with the same rules as the admin page. Returns the
@@ -562,6 +592,27 @@ mod tests {
             ("kvm.serial_port", "/dev/ttyUSB0"),
         ];
         assert!(validate_together(&set(&GADGET), &[443]).is_ok(), "the USB gadget doesn't use the serial port");
+    }
+
+    /// A new setting that holds an address is shown without its key.
+    #[test]
+    fn every_setting_with_an_address_is_shown_without_its_key() {
+        for k in SCHEMA.iter().filter(|k| (k.help.contains("://") || k.help.contains("URL")) && k.key != "audit.forward.tls_fingerprint") {
+            assert_eq!(shown(k.key, "https://u:p@h.example:1/key"), "https://h.example:1/…", "{}", k.key);
+        }
+        assert_eq!(shown("alerts.smtp_password", "x"), "(secret)");
+        assert_eq!(shown("clock.ntp_servers", "a.lan,b.lan"), "a.lan,b.lan");
+        for (url, want) in [
+            ("https://h.example", "https://h.example"),
+            ("https://h.example/", "https://h.example"),
+            ("https://[fd00::1]:8443?key", "https://[fd00::1]:8443/…"),
+            ("https://u:pa/ss@h.example", "https://…"),
+            ("https://key$!", "https://…"),
+            ("udp://10.0.0.5:514", "udp://10.0.0.5:514"),
+            ("", ""),
+        ] {
+            assert_eq!(crate::lists::shown_address(url), want, "{url}");
+        }
     }
 
     #[test]

@@ -24,6 +24,7 @@ pub(crate) async fn compliance_facts(app: &App) -> crate::compliance::Facts {
     let times = crate::sessions_cfg::SessionTimes::load(app);
     let backup = crate::monitor::backup_status(app);
     let now = unix_now();
+    let health = crate::health::last(app);
     let security_admins = app
         .db
         .list_users()
@@ -132,7 +133,8 @@ pub(crate) async fn compliance_facts(app: &App) -> crate::compliance::Facts {
         },
         backup_error: backup["last_error"].as_str().map(str::to_string),
         flush_error: app.storage.lock().unwrap().last_error.clone(),
-        health_worst: crate::health::last(app).and_then(|v| v["worst"].as_str().map(String::from)),
+        health_worst: health.as_ref().and_then(|v| v["worst"].as_str().map(String::from)),
+        health_age_secs: health.as_ref().and_then(|v| Some(now - v["checked"].as_i64()?)),
         security_admins,
         init_password: crate::auth::init_password_unchanged(&app.db),
         root,

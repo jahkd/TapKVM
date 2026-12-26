@@ -25,7 +25,7 @@ grant a permission they do not hold or act on an account with more permissions (
 | GET | `/api/audit/verify` | audit.view |  |  | `audit_verify` |
 | GET | `/api/automations` | settings.view |  |  | `automations_get` |
 | POST | `/api/automations/{id}` | settings.manage, security.manage | for some changes |  | `automation_set` |
-| POST | `/api/backup/run` | settings.manage |  |  | `backup_run` |
+| POST | `/api/backup/run` | system.manage | yes |  | `backup_run` |
 | POST | `/api/backup/schedule` | settings.manage | yes |  | `backup_schedule` |
 | GET | `/api/backups` | settings.view |  |  | `backups_list` |
 | POST | `/api/backups` | system.manage | yes |  | `backups_create` |
