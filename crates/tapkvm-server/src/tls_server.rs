@@ -165,7 +165,10 @@ mod tests {
         tls12_only: bool,
         groups: Vec<&'static dyn rustls::crypto::SupportedKxGroup>,
     ) -> (CipherSuite, rustls::NamedGroup) {
-        let dir = crate::testtmp::dir(&format!("tls-{chacha_first}-{tls12_only}-{}", groups.len()));
+        // A folder of its own: two tests at the same time would mix their certificate and key.
+        static CALL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let call = CALL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = crate::testtmp::dir(&format!("tls-handshake-{call}"));
         std::fs::create_dir_all(&dir).unwrap();
         let files = crate::tls::ensure(&dir, "test").unwrap();
         let server = Arc::new(server_config_with(&files.cert, &files.key, chacha_first, chacha_first).unwrap());
