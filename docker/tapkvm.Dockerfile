@@ -52,8 +52,11 @@ CMD ["serve"]
 # Real third-party clients for the Home Assistant checks (D43): ffmpeg reads
 # the RTSP camera, mosquitto-clients talk to the MQTT broker.
 FROM runtime AS tester
-RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-      ffmpeg mosquitto-clients \
+# curl from backports: 7.88 of bookworm loses an HTTP/2 answer that comes before the server
+# read the body (exit 92, no status). 8.14 does not.
+RUN echo 'deb http://deb.debian.org/debian bookworm-backports main' > /etc/apt/sources.list.d/backports.list \
+ && apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      ffmpeg mosquitto-clients curl/bookworm-backports libcurl4/bookworm-backports \
  && rm -rf /var/lib/apt/lists/*
 
 # Default target: the plain runtime image (keeps the server image small).

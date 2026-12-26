@@ -75,7 +75,8 @@ if ls /prev/tapkvm-server-*."$ARCH".rpm >/dev/null 2>&1; then
   tapkvm-server --version | grep -q "$new" || fail "the new binary is not the one installed"
   grep -q 'name = "kept"' /etc/tapkvm/config.toml || fail "the upgrade changed the settings"
   [ "$(cat /var/lib/tapkvm/tapkvm.db)" = "database stand-in" ] || fail "the upgrade touched the data"
-  cmp -s /etc/systemd/system/tapkvm-tunnel.service /usr/share/tapkvm/deploy/tapkvm-tunnel.service || fail "the upgrade did not refresh the tunnel's unit: the old address rules stay (D196)"
+  # Not cmp: Rocky and Alma do not have it.
+  [ "$(cat /etc/systemd/system/tapkvm-tunnel.service)" = "$(cat /usr/share/tapkvm/deploy/tapkvm-tunnel.service)" ] || fail "the upgrade did not refresh the tunnel's unit: the old address rules stay (D196)"
   echo "   $old -> $new: settings and data kept"
   pm_remove tapkvm-server > /tmp/rm2.log 2>&1 || { cat /tmp/rm2.log; fail "remove after upgrade"; }
 fi

@@ -416,9 +416,13 @@ async fn the_log_hides_what_is_secret_and_is_kept_for_some_runs() {
 const WAITS: Waits = Waits { poll: std::time::Duration::ZERO, lock: std::time::Duration::from_millis(50) };
 
 async fn work(fk: &Fake, root: &Path, pm: &str) -> Run {
+    work_with(fk, root, pm, WAITS).await
+}
+
+async fn work_with(fk: &Fake, root: &Path, pm: &str, waits: Waits) -> Run {
     put_state(root, &Run { pm: pm.into(), ..running(5, Step::Start, now()) });
     put(root, &format!("{RECORDS}/run-5.log"), "");
-    with(fk.clone(), async { Runner::take(WAITS).unwrap().work().await }).await;
+    with(fk.clone(), async { Runner::take(waits).unwrap().work().await }).await;
     state(root)
 }
 
@@ -622,7 +626,9 @@ async fn a_lock_taken_in_between_is_waited_for() {
         Ok(String::new())
     });
     let (fk, _, root) = ready("run-lock2", s);
-    assert_eq!(work(&fk, &root, "apt").await.status, RunStatus::Done);
+    // Time that a busy computer does not use up: only the second try ends the wait.
+    let waits = Waits { lock: std::time::Duration::from_secs(60), ..WAITS };
+    assert_eq!(work_with(&fk, &root, "apt", waits).await.status, RunStatus::Done);
     assert_eq!(n.load(std::sync::atomic::Ordering::SeqCst), 2);
 }
 
