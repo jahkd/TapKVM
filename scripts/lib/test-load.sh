@@ -8,6 +8,8 @@
 # time limits: a job that hangs, or a Ctrl-C, ends the job and all its processes.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
+# What a person sets for the gate must not change what this test expects from it.
+unset TAPKVM_JOBS TAPKVM_MAX_LOAD TAPKVM_LIMIT_FACTOR TAPKVM_LOAD_GRACE TAPKVM_LOAD_WAIT TAPKVM_CPU_LIMIT TAPKVM_NO_FLOCK
 T=$(mktemp -d)
 end() { # also after a failure: nothing of hang.sh (below) stays
   local f
