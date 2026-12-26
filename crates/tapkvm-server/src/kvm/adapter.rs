@@ -89,6 +89,9 @@ pub fn valid_port(p: &str) -> bool {
         return name_ok(n);
     }
     match p.strip_prefix("/dev/") {
+        // A test's stand-in for the wire: a pseudo-terminal.
+        #[cfg(test)]
+        Some(n) if n.strip_prefix("pts/").is_some_and(|n| n.parse::<u32>().is_ok()) => true,
         Some(n) => name_ok(n) && UART_PREFIXES.iter().any(|pre| n.starts_with(pre)),
         None => false,
     }

@@ -54,6 +54,20 @@ run 'WIFI=1 SET_WIFI=1; wifi_radio_setup'
 called "rfkill unblock wifi" && called "nmcli radio wifi on" && called "systemctl enable $U" || fail "--wifi turns it on again"; ok
 unset UNIT_STATE
 
+# The whole step with a country set: raspi-config also turns the radio on, so
+# --no-wifi must not call it. "install" is a stand-in: nothing goes to /etc.
+for c in raspi-config iw install; do printf '#!/bin/sh\necho "%s $*" >> "$CALLS"\n' "$c" > "$T/bin/$c"; chmod +x "$T/bin/$c"; done
+step() { run "say() { :; }; wifi_report() { :; }; install_file() { return 1; }; WIFI_COUNTRY=de $1; source scripts/install/50-wifi.sh"; }
+fresh; step 'WIFI=0 SET_WIFI=1'
+called raspi-config && fail "--no-wifi: raspi-config turned the radio on"; ok
+called "rfkill unblock" && fail "--no-wifi: the step turned Wi-Fi on"; ok
+called "iw reg set DE" && called "tapkvm-wifi-country.conf" || fail "--no-wifi: the country is not kept"; ok
+grep -q "hotspot: SSID" "$T/out" && fail "--no-wifi promises a hotspot"; ok
+step 'WIFI=1 SET_WIFI=0'
+called "raspi-config nonint do_wifi_country DE" && called "rfkill unblock wifi" || fail "Wi-Fi on: the country step"; ok
+grep -q "hotspot: SSID" "$T/out" || fail "Wi-Fi on: the hotspot is not named"; ok
+rm "$T/bin/"{raspi-config,iw,install}
+
 # --- smartd
 for u in smartmontools smartd; do
   fresh; echo unit > "$T/vendor/$u.service"

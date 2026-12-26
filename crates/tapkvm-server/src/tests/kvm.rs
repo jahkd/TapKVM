@@ -845,3 +845,70 @@ async fn power_pins_wait_for_a_confirmation_on_another_board() {
     app.db.set_setting("power.pins_board", crate::boxid::this_board()).unwrap();
     assert!(Settings::load(&app).paused.is_none());
 }
+
+/// A serial line: the adapter's end, and the port that TapKVM opens. The port
+/// goes away with the adapter's end, as with a USB-serial adapter.
+fn serial_line() -> (std::fs::File, String) {
+    use std::os::fd::FromRawFd;
+    let (mut m, mut s, mut name) = (0, 0, [0 as libc::c_char; 128]);
+    // SAFETY: openpty fills two fds and the name buffer, all valid for the call.
+    assert_eq!(unsafe { libc::openpty(&mut m, &mut s, name.as_mut_ptr(), std::ptr::null(), std::ptr::null()) }, 0, "openpty");
+    // SAFETY: both fds were just returned by openpty and are owned here; openpty wrote a NUL-terminated path.
+    let (far, near, port) =
+        unsafe { (std::fs::File::from_raw_fd(m), std::fs::File::from_raw_fd(s), std::ffi::CStr::from_ptr(name.as_ptr())) };
+    std::mem::forget(near); // stays open: without it, the far end reports a hang-up
+    (far, port.to_string_lossy().into_owned())
+}
+
+/// One-way and two-way wiring as the page and the command line see them (D201):
+/// a silent line is "ready" with a plain note, an answer is "found", and an
+/// adapter that was unplugged leaves nothing of either behind.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_serial_adapter_from_silent_to_found_to_unplugged() {
+    use std::io::Write;
+    let rig = Rig::new("wiring").await;
+    let (mut far, port) = serial_line();
+    rig.enable("relative");
+    rig.app.db.set_setting("kvm.adapter", "bridge").unwrap();
+    rig.app.db.set_setting("kvm.serial_port", &port).unwrap();
+    let mut h = Http::new(&rig.app);
+    assert_eq!(h.login_web("admin", ADMIN_PW.as_str(), None).await.status, S::OK);
+    assert_eq!(h.post("/api/elevate", json!({ "password": ADMIN_PW.as_str() })).await.status, S::OK);
+
+    // One-way: nothing comes back.
+    let t = h.post("/api/kvm/test", json!({})).await;
+    assert_eq!((t.status, &t.json["silent"], &t.json["error"]), (S::OK, &json!(true), &json!(null)), "{:?}", t.json);
+    let g = h.get("/api/kvm").await.json;
+    assert_eq!((&g["available"], &g["unconfirmed"], &g["adapter_info"]["silent"]), (&json!(true), &json!(true), &json!(true)), "{g}");
+    let help = g["help"].as_str().unwrap();
+    assert!(help.contains("3.3 V") && help.contains("level shifter"), "{help}");
+    assert_eq!((&g["port_warning"], &g["board_usb_ports"].is_array()), (&json!(null), &true), "{g}");
+    let ctl = || crate::control::Ctl::Kvm { test: true };
+    let c = crate::control::execute(&rig.app.db, Some(&rig.app), ctl()).await.unwrap();
+    assert_eq!((&c["available"], &c["help"], &c["adapter_info"]["silent"]), (&json!(true), &g["help"], &json!(true)), "{c}");
+
+    // Two-way: the answer arrives, and the note goes.
+    let mut pong = [0; tapkvm_hid_proto::MAX_FRAME];
+    let n = tapkvm_hid_proto::encode(tapkvm_hid_proto::T_PONG, &[tapkvm_hid_proto::VERSION, 1], &mut pong);
+    let answer = std::thread::spawn(move || {
+        for _ in 0..40 {
+            far.write_all(&pong[..n]).unwrap();
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        far
+    });
+    let t = h.post("/api/kvm/test", json!({})).await.json;
+    assert_eq!((&t["ok"], &t["usb_connected"]), (&json!(true), &json!(true)), "{t}");
+    let g = h.get("/api/kvm").await.json;
+    assert_eq!((&g["unconfirmed"], &g["note"], &g["help"]), (&json!(false), &json!(null), &json!(null)), "{g}");
+    let far = tokio::task::spawn_blocking(|| answer.join().unwrap()).await.unwrap();
+
+    // Unplugged while the server runs.
+    let task = tokio::spawn(crate::kvm::run(rig.app.clone()));
+    drop(far);
+    eventually("the old answer is forgotten", 12, || rig.app.kvm.adapter_info().is_null()).await;
+    let g = h.get("/api/kvm").await.json;
+    assert_eq!((&g["available"], &g["unconfirmed"], &g["help"]), (&json!(false), &json!(false), &json!(null)), "{g}");
+    assert!(g["note"].as_str().unwrap().contains("not found"), "{g}");
+    task.abort();
+}
