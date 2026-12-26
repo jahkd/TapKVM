@@ -1,7 +1,7 @@
 //! Network side of the client: REST sign-in/pairing and the stream WebSocket
 //! (protocol: docs/PROTOCOL.md). Everything goes over pinned TLS (`tls.rs`).
 //!
-//! [`run_stream`] keeps a connection alive: it reconnects with backoff
+//! [`run_display`] keeps a connection alive: it reconnects with backoff
 //! (1, 2, 4 … 10 s) after network errors or server restarts, and stops only on
 //! an authentication error (revoked device, deleted user) or when asked to.
 
@@ -257,10 +257,22 @@ pub enum StreamEvent {
     Fatal(String),
 }
 
+/// [`run_display`] for the test client, which is no display. The parameters stay as they are:
+/// `scripts/test-compat.sh` compiles that client with the code of the last release too.
+#[cfg(feature = "test-tools")]
+pub async fn run_stream(
+    server: ServerEntry,
+    tx: mpsc::UnboundedSender<StreamEvent>,
+    outgoing: mpsc::UnboundedReceiver<Control>,
+    stop: watch::Receiver<bool>,
+) {
+    run_display(server, watch::channel(false).1, tx, outgoing, stop).await
+}
+
 /// Maintain a stream connection until `stop` becomes true or a fatal error.
 /// `display`: a full-screen display (see [`stream_url`]). A change connects again, because
 /// only the address says it.
-pub async fn run_stream(
+pub async fn run_display(
     server: ServerEntry,
     mut display: watch::Receiver<bool>,
     tx: mpsc::UnboundedSender<StreamEvent>,
@@ -664,7 +676,7 @@ pub(crate) mod server_tests {
         let (tx, ev) = mpsc::unbounded_channel();
         let (out, out_rx) = mpsc::unbounded_channel();
         let (stop, stop_rx) = watch::channel(false);
-        let task = tokio::spawn(run_stream(e, watch::channel(display).1, tx, out_rx, stop_rx));
+        let task = tokio::spawn(run_display(e, watch::channel(display).1, tx, out_rx, stop_rx));
         Run { ev, out, stop, task }
     }
 
@@ -683,7 +695,7 @@ pub(crate) mod server_tests {
             }
         }
         async fn finished(self) {
-            tokio::time::timeout(Duration::from_secs(10), self.task).await.expect("run_stream ends").unwrap();
+            tokio::time::timeout(Duration::from_secs(10), self.task).await.expect("run_display ends").unwrap();
         }
     }
 

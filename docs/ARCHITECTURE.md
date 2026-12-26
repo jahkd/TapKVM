@@ -163,7 +163,7 @@ HDMI source ──► │ C790 (TC358743) ─CSI─► /dev/video0              
 
 | Module | Responsibility |
 |---|---|
-| `net.rs` | `/api/info`, login, pairing, and `run_stream` with reconnect/backoff |
+| `net.rs` | `/api/info`, login, pairing, and `run_display` with reconnect/backoff |
 | `tls.rs` | Pinning verifier (TOFU) |
 | `gui.rs` | egui app, openh264 decode thread, Opus (pure Rust) → cpal, the picture screen and its overlays that keep the last frame |
 | `gui/actions.rs`, `gui/chrome.rs`, `gui/dialogs.rs` | The window around the picture (D124). It has the one list of actions and shortcuts, the menu bar, toolbar, status bar and server list. It also has the dialog boxes (preferences, a server's settings, connection details, questions) |

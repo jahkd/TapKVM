@@ -1,7 +1,7 @@
 //! Desktop GUI (feature `gui`): egui window + software decoding.
 //!
 //! Threads:
-//! * **tokio runtime** (background): networking (`net::run_stream`), sign-in, discovery.
+//! * **tokio runtime** (background): networking (`net::run_display`), sign-in, discovery.
 //! * **router** task: splits stream events: video → decoder thread, audio →
 //!   audio player, control/status → shared UI state.
 //! * **video decoder** thread: openh264 → RGBA frame → `Shared::frame` → repaint.
@@ -1183,7 +1183,7 @@ impl TapKvmApp {
             self.set_fullscreen(true, ctx);
         }
         self.as_display = watch::Sender::new(self.is_display());
-        self.rt.spawn(net::run_stream(server.clone(), self.as_display.subscribe(), tx, out_rx, stop_rx));
+        self.rt.spawn(net::run_display(server.clone(), self.as_display.subscribe(), tx, out_rx, stop_rx));
         let vtx = spawn_video_decoder(self.shared.clone(), ctx.clone());
         let shared = self.shared.clone();
         let ctx2 = ctx.clone();
