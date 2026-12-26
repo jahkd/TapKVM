@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 const FIXTURE_PW: &str = "fixture-pass-1";
 /// The release before this one: a step back goes there. `fixtures/make.py` makes its files.
-const LAST_RELEASE: &str = "1.4.0";
+const LAST_RELEASE: &str = "1.5.0";
 /// A setting that only a later version has.
 const LATER: &str = "later.setting";
 const FIXTURE_TOTP: &str = "JBSWY3DPEHPK3PXP";
@@ -32,7 +32,7 @@ fn copy_fixture(version: &str) -> PathBuf {
 /// still verifies and grows; and it survives a flush and reload.
 #[test]
 fn databases_of_older_releases_open_and_migrate() {
-    for v in ["1.0.0", "1.0.10", LAST_RELEASE] {
+    for v in ["1.0.0", "1.0.10", "1.4.0", LAST_RELEASE] {
         let path = copy_fixture(v);
         let db = Db::open(&path).unwrap_or_else(|e| panic!("{v}: {e:#}"));
         let users = db.list_users().unwrap();
