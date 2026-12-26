@@ -2,7 +2,7 @@
 
 **Read this first when you take over.** Keep it current. A person who changes the state, priorities or known issues updates this file in the same commit.
 
-*Last updated: 2026-12-26 (D1–D209, server release 1.5.0, client release 1.5.0: each program finds the releases of its own part (D179). The admin page (D180) and the Android app (D183) fit more screens, and the desktop client has a new look (D182). GitHub builds production only (D181). The admin page opens over the internet from the apps (D185), and Remote Desktop and VNC are gone (D186). Each part has its own version, changelog, tag and release (D190), and a joint release can have the files of both (D199).)*
+*Last updated: 2026-12-27 (D1–D209, server release 1.5.0, client release 1.5.0: each program finds the releases of its own part (D179). The admin page (D180) and the Android app (D183) fit more screens, and the desktop client has a new look (D182). GitHub builds production only (D181). The admin page opens over the internet from the apps (D185), and Remote Desktop and VNC are gone (D186). Each part has its own version, changelog, tag and release (D190), and a joint release can have the files of both (D199).)*
 
 ## Now (state in one screen)
 
@@ -69,7 +69,8 @@
 - **1.2.0 (D169–D178):** the summary is in `CHANGELOG.md`. GitHub gave no macOS runner in two tries, so the disk image was built on a MacBook from the commit of the tag. The other files are from CI.
 - **1.3.0 (D179–D189):** the summary is at the top of this file. It was "Latest" on GitHub until 1.4.0. The owner tried the draft on the devices before the publication. GitHub gave no macOS runner, so the disk image was built on a MacBook from the tag.
 - **1.4.0 (D191–D199), 2026-12-26:** the server, the clients and the first joint release. The two changelogs have the summary. GitHub gave no macOS runner in two tries, so the disk image was built on a MacBook from the tag. The other files are from CI.
-- **Published on GitHub:** 1.4.0 as `v1.4.0` ("Latest"), `server-v1.4.0` and `client-v1.4.0`. Before it: 1.3.0, the server 1.3.1 and 1.3.2, and the clients 1.3.2. The tag `client-v1.3.1` has no release. The owner removed all releases and tags before 1.3.0 one time, on 2026-12-23. Their commits are in `main`.
+- **1.5.0 (D200–D209), 2026-12-27:** the server, the clients and the joint release. The two changelogs have the summary. GitHub gave no macOS runner in two tries, so the disk image was built on a MacBook from the commit of the tag. The other files are from CI.
+- **Published on GitHub:** 1.5.0 as `v1.5.0` ("Latest"), `server-v1.5.0` and `client-v1.5.0`. Before it: 1.4.0 with the same three tags, 1.3.0, the server 1.3.1 and 1.3.2, and the clients 1.3.2. The tag `client-v1.3.1` has no release. The owner removed all releases and tags before 1.3.0 one time, on 2026-12-23. Their commits are in `main`.
 
 **Verification so far:**
 - **1856 Rust tests** in the gate run of 2026-12-23 (1428 server, 252 client, 35 remote access, 90 Android engine, 8 protocol, 4 keyboard-bridge protocol, 24 update packages, 15 tooling). These are unit tests plus in-process API, WebSocket, supervisor, permission, terminal and feature-interaction suites. Also property tests, upgrade fixtures of 1.0.0 and 1.0.10, and robustness tests. 10 fuzz targets (`fuzz/`, 30 s each in CI). Shell tests: update apply/roll-back, uninstall, attribution check. clippy `-D warnings` and cargo-deny pass with no advisory exceptions.
@@ -111,7 +112,9 @@ Before the reinstall, the 1.0.0 development build passed 21 feature checks on th
 - **Two streams at the same time, full and light:** studied, not built. The protocol and the tunnel permit it. Nobody measured a Raspberry Pi 3B+ that decodes, scales and encodes a second picture. Measure that first. With 1080p30, the encoder has no room for a second stream. A Zero 2 W as the server stays at one stream.
 
 ## Priorities (in order)
-0. **After 1.4.0:**
+0. **After 1.5.0:**
+   - The next step of each part of 1.5.0 and 1.4.0 is in the two lists above. Each one needs real hardware.
+   - The update from 1.4.0 on the devices: a box at night, a desktop client and the phone.
    - The update that installs by itself, on the Pi 3B screen and on the phone. Only a published release can show it. A full-screen client that comes from 1.3.2 can stay off one time, until the next sign-in on that computer (D198).
    - A box that restarts after system updates (D197), and a client that starts again by itself on a real Mac and on Windows (D198).
    - The USB connection between the Pi Zero W and the DVR. It ended at a daily restart on 2026-12-22, before the update of that day. The controller of the Pi waits, and the DVR does not answer. Examine the cable and the port of the DVR first.
