@@ -9,6 +9,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-26
+
 ### Changed
 - Each new installation has its own default device name, for example "office-pc (7f3a)" (D207). Two phones or computers with one name are now two devices, and you can revoke one of them. Devices that are signed in keep their name.
 - *Forget* says that the sign-in stays valid on the box until an administrator removes the device.
