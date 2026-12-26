@@ -90,12 +90,14 @@ mv "$w/SHA256SUMS" "$T/keep.sums"; expect "$w has no SHA256SUMS"; mv "$T/keep.su
   dist_clear_build prod dist/prod/bin/linux-armv7
   [ "$(find dist -mindepth 2 -type d | sort | tr '\n' ' ')" = "dist/dev/bin dist/dev/bin/linux-x86_64 dist/prod/bin dist/prod/bin/linux-armv7 dist/prod/packages " ]
 ) || fail "dist_clear_build"; ok
+# shellcheck disable=SC2016  # the pattern matches a literal $ in the script
 grep -q '^  dist_clear_build "$VARIANT"' "$REPO/scripts/build-all.sh" || fail "scripts/build-all.sh does not clear the old firmware"; ok
 
 # scripts/build-firmware.sh with a stand-in for cargo. The program that it "builds" has the real
 # folder of the project in it, unless the caller maps that folder away.
 B="$T/real/project"; mkdir -p "$B/scripts/lib" "$B/firmware/tapkvm-hid-bridge" "$B/bin"
 cp "$REPO/scripts/build-firmware.sh" "$B/scripts/"; cp "$REPO/scripts/lib/dist.sh" "$B/scripts/lib/"
+# shellcheck disable=SC2016  # the variable expands in the script that this writes
 printf 'export CARGO_HOME=/no/cargo CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-/no/target}"\n' > "$B/scripts/rust-env.sh"
 printf '#!/bin/sh\necho 1.0.14\n' > "$B/scripts/lib/version.sh"
 printf 'version = "1.0.14"\n' > "$B/firmware/tapkvm-hid-bridge/Cargo.toml"

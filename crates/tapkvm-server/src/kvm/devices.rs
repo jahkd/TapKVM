@@ -606,7 +606,12 @@ mod tests {
     #[test]
     #[ignore = "needs a real serial port"]
     fn a_real_uart_that_never_drains_closes_at_once() {
-        let mut f = open_serial(Path::new(&std::env::var("TAPKVM_TEST_UART").unwrap()), 115_200).unwrap();
+        // The coverage run starts the ignored tests too (scripts/check.sh --coverage).
+        let Ok(port) = std::env::var("TAPKVM_TEST_UART") else {
+            eprintln!("skipped: TAPKVM_TEST_UART names no serial port");
+            return;
+        };
+        let mut f = open_serial(Path::new(&port), 115_200).unwrap();
         // SAFETY: the fd is open and `t` is a valid termios. Hardware flow
         // control with no cable: nothing is ever sent.
         unsafe {

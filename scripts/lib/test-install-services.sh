@@ -3,6 +3,9 @@
 # the owner wants that, and smartd does not fail on a device without a disk
 # that it can monitor. rfkill, nmcli, systemctl and smartd are stand-ins that
 # write down their calls. No root needed, nothing outside a temporary folder changes.
+# The quoted commands run later, in the shell of the installer: they expand there.
+# `fail` ends the test, so `A && B || fail` is safe.
+# shellcheck disable=SC2016,SC2015
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT

@@ -69,7 +69,7 @@ fi
 elf() {
   local t=$1; shift
   fw build -q --locked --release --target "$t" "$@" \
-    --config "target.\"$t\".rustflags=[\"--remap-path-prefix=$ROOT=/tapkvm\", \"--remap-path-prefix=$CARGO_HOME=/cargo\"]"
+    --config "target.'$t'.rustflags=[\"--remap-path-prefix=$ROOT=/tapkvm\", \"--remap-path-prefix=$CARGO_HOME=/cargo\"]"
   cp "$CARGO_TARGET_DIR/$t/release/tapkvm-hid-bridge" "$T/bridge.elf"
   ! grep -aqF -e "$ROOT" -e "$CARGO_HOME" "$T/bridge.elf" || die "the firmware for $t has a folder name of this PC in it"
 }
