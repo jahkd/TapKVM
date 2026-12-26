@@ -386,12 +386,19 @@ check "recording switch OFF stops it" sh -c "curl -sk -b $CJ $B/api/recording | 
 check "wrong MQTT password is reported" sh -c "! mosquitto_pub -h mosquitto -u tapkvm -P nope -t x -m y 2>/dev/null"
 expect_eq "revoke Home Assistant login" "$(code -X DELETE -H "x-csrf-token: $CSRF" "$B/api/ha/logins/$HA_ID")" 200
 check "revoked login no longer works" sh -c "! timeout 20 ffprobe -v error -rtsp_transport tcp '$URL' 2>/dev/null"
-post /api/ha '{"rtsp_enabled":false,"mqtt_enabled":false,"clear_mqtt_password":true}' >/dev/null
+# A listener that is there when the card goes off hears the last word (D204).
+mosquitto_sub $M -t "tapkvm/$NODE/availability" -W 6 >"$TMP/availability" 2>/dev/null & SUB=$!
+sleep 1
+expect_eq "HA: camera and status card turned off" "$(code -H "$J" -H "x-csrf-token: $CSRF" -d '{"rtsp_enabled":false,"mqtt_enabled":false,"clear_mqtt_password":true}' "$B/api/ha")" 200
 check "HA: saved MQTT password removed" sh -c "curl -sk -b $CJ $B/api/ha | jq -e '.mqtt_password_set | not'"
 check "HA: the camera port is no longer served" sh -c "curl -sk -b $CJ $B/api/firewall | jq -e '.auto | map(select(.port == 8554)) | length == 0'"
 sleep 2
 check "camera port closed when turned off" sh -c "! timeout 5 bash -c 'exec 3<>/dev/tcp/$HOST/8554' 2>/dev/null"
-check "MQTT off: the connection ends (availability goes offline)" sh -c "[ \"\$(mosquitto_sub $M -t 'tapkvm/$NODE/availability' -C 1 -W 3)\" = offline ]"
+wait "$SUB"
+expect_eq "MQTT off: who listens hears online, then offline" "$(grep . "$TMP/availability" | paste -sd ' ')" "online offline"
+# 27: connected, and no message came before the time was over.
+LEFT=$(mosquitto_sub $M -t "tapkvm/$NODE/#" -t "homeassistant/+/$NODE/#" -W 3 -v 2>/dev/null); E=$?
+expect_eq "MQTT off: nothing of the box stays on the broker" "$E:$LEFT" "27:"
 check "MQTT off: status says disconnected" sh -c "curl -sk -b $CJ $B/api/ha | jq -e '.mqtt_status.connected | not'"
 
 # ----------------------------------------------------------------------------

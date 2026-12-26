@@ -457,6 +457,17 @@ mod account_tests {
         (d, u)
     }
 
+    /// The home folder of a person. Root writes the keys as that account, so
+    /// the folder is the account's, as on a box (the tests also run as root).
+    fn person(mut u: Passwd) -> Passwd {
+        u.uid = u.uid.max(1000);
+        std::fs::create_dir_all(&u.home).unwrap();
+        if unsafe { libc::geteuid() } == 0 {
+            std::os::unix::fs::chown(&u.home, Some(u.uid), Some(u.gid)).unwrap();
+        }
+        u
+    }
+
     async fn with<F: std::future::Future>(s: &std::sync::Arc<Script>, f: F) -> F::Output {
         crate::netd::nm::with_runner(s.clone(), f).await
     }
@@ -491,9 +502,7 @@ mod account_tests {
         const OTHER: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB second";
         let off = "passwordauthentication no\npermitrootlogin no\n";
         let fp = parse_key_line(KEY).unwrap().fingerprint;
-        let (_d, mut u) = home("lastkey");
-        let (_d2, mut v) = home("lastkey2");
-        (u.uid, v.uid) = (u.uid.max(1000), v.uid.max(1000));
+        let (u, mut v) = (person(home("lastkey").1), person(home("lastkey2").1));
         v.name = "v".into();
         let two = [u.clone(), v.clone()];
         let s = Script::new(&[("sshd -T", Ok(off)), ("userdel", Ok(""))]);
@@ -683,7 +692,7 @@ mod account_tests {
         let (d, u) = home("sshd-first");
         add_key_for(&u, KEY).unwrap();
         let root = Passwd { name: "root".into(), uid: 0, ..u.clone() };
-        let user = Passwd { name: "pi".into(), uid: u.uid.max(1000), home: d.join("other").to_string_lossy().into_owned(), ..u };
+        let user = person(Passwd { name: "pi".into(), home: d.join("other").to_string_lossy().into_owned(), ..u });
         let dropin = d.join("10-tapkvm.conf");
         let accounts = || vec![root.clone(), user.clone()];
         let now = "passwordauthentication no\npermitrootlogin no\n";
@@ -699,7 +708,6 @@ mod account_tests {
         }
         assert!(!s.calls().iter().any(|c| c.starts_with("systemctl")), "sshd was told: {:?}", s.calls());
         // The key of a person lets somebody in, whatever root may do.
-        std::fs::create_dir_all(&user.home).unwrap();
         add_key_for(&user, KEY).unwrap();
         with(&s, set_ssh_settings_in(&dropin, accounts, &d.join("none"), Some(false), Some("prohibit-password"))).await.unwrap();
     }
