@@ -94,6 +94,12 @@ Before the reinstall, the 1.0.0 development build passed 21 feature checks on th
   - The server writes a new address, a new hostname and another board to the audit trail. It connects its services again.
   - The power pins wait for a confirmation on another board.
 
+- **In 1.5.0 (D200–D209), with the next step for each:**
+  - Each delete, reset and restore was examined, and two copies of a server, a window, a box and a disk (D203–D207). The next step is a real copied card in a second box, and a real tunnel after a reset.
+  - An update or a step back that stops before its end (D208). The next step is a real power cut on a spare card.
+  - The bridge firmware for the Pico and the Pico 2 (D202). The next step is a real board.
+  - One-way and two-way wiring of an adapter (D201). The next step is the third wire with its two resistors.
+  - The gate compares the tests with those of the last release, and each stage has a time limit (D209).
 - **In 1.4.0, with the next step for each:**
   - ARMv6 is gone (D194): no server and no client for the Pi Zero, Zero W and Pi 1. A 32-bit Pi 2, 3, 4 or Zero 2 W with an older `.deb` needs one install by hand.
   - `setup-pi.sh --serial-adapter` for a Raspberry Pi 3B+ with an Arduino Micro (D195). The next step is the real board: 1080p30 and 720p60, sound, and the adapter.
