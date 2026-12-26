@@ -501,8 +501,8 @@ fn the_last_release_can_check_the_audit_trail_of_this_version() {
     }
     let (secret, pw): (String, String) =
         c.query_row("SELECT totp_secret, pw_hash FROM users WHERE username='ops'", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
-    assert!(secret.starts_with("enc1:"), "{secret}");
-    assert!(pw.starts_with("$argon2id$v=19$"), "{pw}");
+    assert!(secret.starts_with("enc1:"), "the authenticator secret is not sealed");
+    assert!(pw.starts_with("$argon2id$v=19$"), "the password hash has another form");
     let _ = std::fs::remove_dir_all(&d);
 }
 
