@@ -108,13 +108,14 @@ sudo HOTSPOT_PASSWORD='choose-a-good-one' ./scripts/setup-pi.sh  # or choose it 
 | `--reboot` | Reboot at the end without a question |
 | `--no-usb-gadget` / `--usb-gadget` | Pi Zero: keep the USB data port a host port / undo that |
 | `--serial-adapter` / `--no-serial-adapter` | Give the serial pins to a keyboard and mouse adapter ([HARDWARE.md](HARDWARE.md)) / forget that choice. The serial console and Bluetooth of a Raspberry Pi go off (D195). `--no-serial-adapter` does not change the boot files: the installer tells you which lines to delete |
+| `--no-wifi` / `--wifi` | Keep Wi-Fi off, for example on a box with a network cable / turn it on again (D200) |
 | `--no-zsh` | Do not change the login shells |
 | `--no-security-tools` | Do not install fail2ban, needrestart, apt-listbugs and libpam-tmpdir. By default, the installer installs the tools that this system supports one time, in the background. You then manage them on the admin page (D121) |
 | `--allow-brew` | Can take a tool from the newest Homebrew release if the package manager cannot supply it (x86-64 and 64-bit ARM, D86) |
 | `--force-os` | Install on an operating system marked "not supported" in `distros/` (at your own risk, see distros/README.md) |
 | `--reset` | Delete the data and settings of TapKVM, then install as new. It asks you to type `RESET` (docs/OPERATIONS.md § Reset a device) |
 
-The installer keeps `--no-usb-gadget`, `--serial-adapter`, `--pi5-port` and `--no-zsh` in `/etc/tapkvm/install.env`. It also keeps your answer about the change to NetworkManager there. Every later run and update uses them again (D134). To get the question again, delete its line there.
+The installer keeps `--no-usb-gadget`, `--serial-adapter`, `--no-wifi`, `--pi5-port` and `--no-zsh` in `/etc/tapkvm/install.env`. It also keeps your answer about the change to NetworkManager there. Every later run and update uses them again (D134). To get the question again, delete its line there.
 
 **Environment:**
 - `HOTSPOT_PASSWORD`: the setup hotspot password, 8–63 bytes. Plain letters count 1 byte, accented letters 2.
@@ -169,6 +170,7 @@ sudo cat /root/tapkvm-admin-credentials.txt     # url, username (random, six cha
    5. **System → Storage & backup → Backups**: make a backup, download it and keep it off the device.
 
 **Audio (optional):**
+- [WIRING.md](WIRING.md) shows each pin in large drawings.
 - Connect the I2S pins of the C790 to the PCM pins of the Pi:
   - **BCK → GPIO18 (pin 12)**
   - **LRCK/WFS → GPIO19 (pin 35)**

@@ -25,7 +25,7 @@ info "binary: $BINARY ($("$BINARY" --version))"
 # 60-files.sh saves it in config.toml so the services agree (audit C1).
 eval "$("$BINARY" board env)" || die "could not read the board profile from $BINARY"
 eval "$("$BINARY" os env)" || die "could not read the operating-system profile from $BINARY"
-info "board: $TAPKVM_BOARD_NAME ($TAPKVM_BOARD_ID, $TAPKVM_BOARD_STATUS)"
+info "board: $TAPKVM_BOARD_NAME ($TAPKVM_BOARD_ID)"
 info "OS profile: ${TAPKVM_OS_ID:-none} (${TAPKVM_OS_STATUS:-unknown})"
 if [ "$TAPKVM_OS_SUPPORTED" != 1 ]; then
   if [ "$FORCE_OS" = 1 ] && [ -n "$TAPKVM_OS_ID" ]; then
@@ -35,7 +35,7 @@ if [ "$TAPKVM_OS_SUPPORTED" != 1 ]; then
     die "$TAPKVM_OS_NAME is not supported yet. $TAPKVM_OS_MISSING"
   fi
 fi
-[ "$TAPKVM_BOARD_STATUS" = tested ] || warn "this board profile is untested on real hardware: please report what works (boards/README.md)"
+[ "$TAPKVM_BOARD_STATUS" = tested ] || info "the settings of this board come from its documentation. Reports of what works are welcome (boards/README.md)"
 # Boards without boot settings of their own (PCs, unlisted boards) skip step 3:
 # there TapKVM uses a USB HDMI grabber or the board's own HDMI input, found at start.
 # WPA counts bytes (an accented letter is 2), as the server does.

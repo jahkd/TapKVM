@@ -18,7 +18,6 @@
 *	Sound → Mute	the client app's menu
 *	File → Server settings	the client app's menu
 *	Preferences → ask before closing	the client app's preferences
-src/kvm/devices.rs	TX → board RX	wiring of a serial adapter
 docs/HARDWARE.md	GPIO 14 (TX) → source	wiring of a serial adapter
 docs/HARDWARE.md	board GPIO → 330 Ω	wiring of a power button
 docs/HARDWARE.md	Pi TX → Arduino RX	wiring of a serial adapter

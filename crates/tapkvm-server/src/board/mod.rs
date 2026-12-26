@@ -198,12 +198,12 @@ pub fn unverified(id: &str) -> usize {
     Files::get(&format!("{id}/board.toml")).map(|f| String::from_utf8_lossy(&f.data).matches("UNVERIFIED").count()).unwrap_or(0)
 }
 
-/// For the page: "tested", or "untested" with the number of unverified values.
+/// For the page: where the settings of this board come from, and how many are not confirmed.
 pub fn status_text(b: &Board) -> String {
     match (b.status.as_str(), unverified(&b.id)) {
         ("tested", _) => "tested on this board".into(),
-        (_, 0) => "untested: written from documentation".into(),
-        (_, n) => format!("untested: written from documentation, {n} value(s) marked UNVERIFIED"),
+        (_, 0) => "settings from the board's documentation".into(),
+        (_, n) => format!("settings from the board's documentation, {n} not confirmed on the board"),
     }
 }
 
@@ -464,7 +464,9 @@ mod tests {
                 assert_eq!(status_text(b), "tested on this board");
             } else {
                 untested += 1;
-                assert!(status_text(b).starts_with("untested"), "{}", b.id);
+                let t = status_text(b);
+                assert!(t.contains("documentation") && !t.contains("untested") && !t.contains("UNVERIFIED"), "{}: {t}", b.id);
+                assert_eq!(t.contains("not confirmed"), unverified(&b.id) > 0, "{}: {t}", b.id);
             }
         }
         assert!(untested >= 20, "most profiles are from documentation; the page must say so");

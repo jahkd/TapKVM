@@ -322,10 +322,12 @@ enough.
 | ESP32 boards without S2/S3 in the name | no USB in the chip (they could do Bluetooth, but a DVR cannot pair with it) |
 
 5 V Arduinos (Leonardo, Micro, 5 V Pro Micro): the RX pin of the Pi takes
-only 3.3 V. Connect only Pi TX → Arduino RX and GND, or put a level shifter on
-the return wire.
+only 3.3 V. Connect only Pi TX → Arduino RX and GND, or put a level shifter or
+two resistors on the return wire. [WIRING.md](WIRING.md#one-way-or-two-way-connection-of-the-micro) shows both options.
 
-The USB cable of the Arduino goes to the HDMI source. Do not put it in the TapKVM device.
+[WIRING.md](WIRING.md) shows the wires of an Arduino Micro and the C790 in large drawings.
+
+The USB cable of the Arduino goes to the HDMI source. Do not put it in the TapKVM device. The loop test in [WIRING.md](WIRING.md#loop-test) is the only exception.
 On a Raspberry Pi Zero 2 W, 3 or 4, run `setup-pi.sh --serial-adapter` one time. It gives the serial pins to the
 adapter: the serial console and Bluetooth go off (D195).
 
@@ -354,7 +356,11 @@ power to the adapter.
 - For basic operation, only TapKVM's TX → adapter's RX and GND are
   necessary. With the RX wire, TapKVM can ask the adapter whether it is there
   and whether the source recognises it. Without the RX wire, the page
-  shows "no answer" as a note.
+  shows "ready" and the note "adapter not confirmed" (D201). Then a key that
+  you type in **Live preview** is the test.
+- If the board that is the bridge is connected to TapKVM by USB, its USB port
+  is also in the list (for example `/dev/ttyACM0`). The page gives it a mark.
+  Do not select it: the bridge reads keys from its RX pin only.
 - The mouse type still applies. *Relative* works with all sources.
   *Absolute* (CH9329: 4096 × 4096 steps) goes to the exact point where you
   click, if the source supports an absolute pointer. The bridge always shows

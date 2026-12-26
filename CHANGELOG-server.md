@@ -9,6 +9,25 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ## [Unreleased]
 
+### Added
+- **`setup-pi.sh --no-wifi` keeps Wi-Fi off (D200).** Updates keep the choice. `--wifi` turns it on again.
+- [WIRING.md](docs/WIRING.md) shows each wire of a Raspberry Pi, a C790 and an Arduino Micro in large drawings. It has the safe wire for the answer of a 5 V Arduino.
+- The admin page and `admin kvm status` give the USB port of an Arduino a mark in the list of serial ports. The bridge sketch does not read keys from that port (D201).
+
+### Changed
+- An adapter with one-way wiring now shows "ready" and a plain note (D201). Before, "no answer" looked like a fault. A missing port, a failed write and a wrong answer are still errors.
+- The dashboard says where the settings of a board come from, and how many of them are not confirmed. Before, it said "untested".
+
+### Fixed
+- **The installer turned Wi-Fi on again** when an administrator had turned it off (D200). The Wi-Fi repair and the security check now also accept that choice.
+- **A failed service on boxes without a disk to monitor (D200).** `smartd` stops with an error when it finds only an SD card. It now does not start there.
+- **A change of the serial port stopped the keys for 30 seconds (D201).** The old port waited for bytes that its device did not read. The serial console had the same wait.
+- "The keyboard/mouse writer is busy" goes away when the writer continues.
+- "Not available on this hardware" about the board's own USB port no longer shows when an external adapter is selected.
+
+### Security
+- The page no longer tells you to connect the TX pin of an adapter directly to the board (D201). A 5 V adapter can damage the pins of the board, which take only 3.3 V.
+
 ## [1.4.0] - 2026-12-25
 
 ### Security

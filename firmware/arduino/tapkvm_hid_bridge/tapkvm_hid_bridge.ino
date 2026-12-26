@@ -3,7 +3,7 @@
 // The board's USB port plugs into the HDMI source and shows up there as a
 // keyboard, an absolute pointer and a relative mouse. TapKVM tells it what to
 // press over a serial line (115200 baud, 8N1) on the board's hardware serial
-// pins. Wiring and settings: docs/HARDWARE.md. Wire format:
+// pins. Wiring and settings: docs/WIRING.md. Wire format:
 // crates/tapkvm-hid-proto/src/lib.rs (this file is a second implementation of
 // it; the Rust firmware in ../../tapkvm-hid-bridge is the first).
 //
@@ -18,10 +18,12 @@
 // chip, not to the processor: Arduino Uno, Mega, classic Nano, Nano Every,
 // NodeMCU / Wemos D1 (ESP8266), and ESP32 boards without S2/S3 in the name.
 //
-// STATUS: written against the Arduino core APIs, NOT compiled or run by the
-// TapKVM project yet (ROADMAP Stage B7). Unlike the Pico firmware, the three
-// devices share one USB interface with report IDs, so a PC's BIOS setup
-// screen may not accept this keyboard; operating systems and DVRs do.
+// STATUS: compiled for and used on an Arduino Micro. Keys and relative mouse
+// moves arrive over the serial wire, with one-way wiring. Not tested yet: the
+// absolute mouse, two-way wiring (the board's TX to the RX of TapKVM), and
+// the other boards above. Unlike the Pico firmware, the three devices share
+// one USB interface with report IDs, so a PC's BIOS setup screen may not
+// accept this keyboard; operating systems and DVRs do.
 //
 // SPDX-License-Identifier: MIT
 

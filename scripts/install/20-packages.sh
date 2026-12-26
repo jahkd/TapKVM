@@ -124,6 +124,7 @@ else
   systemctl disable --now rpcbind.service rpcbind.socket >/dev/null 2>&1 || true
   systemctl mask rpcbind.service rpcbind.socket >/dev/null 2>&1 || true
 fi
+smartd_setup
 # TapKVM sets up Wi-Fi and the hotspot through NetworkManager. What to do when it
 # is not the one running the network depends on what is:
 #   dhcpcd (older Raspberry Pi OS)  switching is safe and well trodden: offered;

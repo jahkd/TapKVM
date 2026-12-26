@@ -57,7 +57,7 @@ as a device, and the modules to load again when capture or Wi-Fi hangs.
 
 A profile written from documentation says `status = "untested"`. Values
 that nobody saw on the board have `UNVERIFIED` in their comment. The page
-shows this (Dashboard → System, "Board profile"). A test refuses a profile
+shows "settings from the board's documentation" and the number of these values (Dashboard → System, "Board profile"). A test refuses a profile
 marked `tested` that still has an `UNVERIFIED` value. To verify a profile:
 
 1. Install TapKVM on the board (`scripts/setup.sh`). Then, on the board,

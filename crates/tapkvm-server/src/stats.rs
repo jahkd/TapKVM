@@ -264,7 +264,7 @@ pub async fn run(app: Arc<App>) {
 pub struct Info {
     pub model: Option<String>,
     pub board: String,
-    /// D136: tested, or untested with the number of UNVERIFIED values.
+    /// D136: tested on this board, or from documentation with the number of values not confirmed.
     pub board_status: String,
     pub os: Option<String>,
     pub kernel: Option<String>,

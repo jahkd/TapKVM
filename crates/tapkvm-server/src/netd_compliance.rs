@@ -865,7 +865,7 @@ pub async fn probe() -> Res {
             if std::fs::read_to_string(p.join("type")).map(|t| t.trim() == "wlan").unwrap_or(false) {
                 let soft = std::fs::read_to_string(p.join("soft")).map(|t| t.trim() == "1").unwrap_or(false);
                 let hard = std::fs::read_to_string(p.join("hard")).map(|t| t.trim() == "1").unwrap_or(false);
-                wifi_blocked = json!({ "soft": soft, "hard": hard });
+                wifi_blocked = json!({ "soft": soft, "hard": hard, "chosen": soft && wifi_not_wanted() });
             }
         }
     }
@@ -1343,6 +1343,21 @@ pub async fn start_lynis() -> Res {
         let _ = std::fs::remove_file(running);
     });
     Ok(json!({ "started": true }))
+}
+
+/// The owner installed with `--no-wifi` (`WIFI=0` in install.env).
+pub fn wifi_not_wanted() -> bool {
+    std::fs::read_to_string(host::path("/etc/tapkvm/install.env"))
+        .is_ok_and(|t| t.lines().rfind(|l| l.starts_with("WIFI=")) == Some("WIFI=0"))
+}
+
+/// Wi-Fi is off, and the owner wants it that way: no repair turns it on.
+pub fn wifi_kept_off() -> bool {
+    wifi_not_wanted()
+        && std::fs::read_dir(host::path("/sys/class/rfkill")).into_iter().flatten().flatten().any(|e| {
+            let is = |name: &str, want: &str| std::fs::read_to_string(e.path().join(name)).is_ok_and(|t| t.trim() == want);
+            is("type", "wlan") && is("soft", "1")
+        })
 }
 
 /// Unblock Wi-Fi (rfkill) now and on every boot (systemd-rfkill restores the

@@ -1367,10 +1367,13 @@ fn human(ctl: &Ctl, d: &Value, live: bool) -> String {
                     s(&info["description"]),
                     if info["usb_connected"] == true { "has recognised" } else { "has not recognised" }
                 );
-            } else if let Some(e) = info["error"].as_str() {
+            } else if let Some(e) = info["note"].as_str().or(info["error"].as_str()) {
                 p!("adapter: {e}");
             } else if *test && d["adapter"] == "gadget" {
                 p!("USB:     {}", d["usb_state"].as_str().unwrap_or("no USB device-mode port"));
+            }
+            if let Some(w) = d["port_warning"].as_str() {
+                p!("warning: {w}");
             }
             let ports: Vec<String> = d["ports"].as_array().map(|a| a.iter().map(s).collect()).unwrap_or_default();
             p!("serial ports here: {}", if ports.is_empty() { "none".into() } else { ports.join(", ") });
@@ -1883,6 +1886,21 @@ mod tests {
             "ready:   no (no answer)\n",
             "adapter: CH9329 v1.2. The source has not recognised it\n",
             "serial ports here: /dev/ttyUSB0, /dev/ttyAMA0\n",
+        ] {
+            assert!(t.contains(want), "{want:?} missing in:\n{t}");
+        }
+        // One-way wiring: ready, a note and what to do, and no word of an error (D201).
+        let mut silent = serial.clone();
+        silent["available"] = json!(true);
+        silent["note"] = json!("Keyboard/mouse adapter not confirmed");
+        silent["help"] = json!("Check two wires.");
+        silent["adapter_info"] = json!({ "ok": false, "silent": true, "note": "No answer on /dev/ttyUSB0." });
+        silent["port_warning"] = json!("/dev/ttyUSB0 is the USB port of a board.");
+        let t = human(&Ctl::Kvm { test: true }, &silent, true);
+        for want in [
+            "ready:   yes (Keyboard/mouse adapter not confirmed)\n         Check two wires.\n",
+            "adapter: No answer on /dev/ttyUSB0.\n",
+            "warning: /dev/ttyUSB0 is the USB port of a board.\n",
         ] {
             assert!(t.contains(want), "{want:?} missing in:\n{t}");
         }

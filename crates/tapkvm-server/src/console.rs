@@ -120,7 +120,7 @@ pub fn kvm_port(app: &App) -> Option<String> {
 
 /// An open serial port for async use (the fd is non-blocking).
 #[cfg(unix)]
-pub struct Port(tokio::io::unix::AsyncFd<std::fs::File>);
+pub struct Port(tokio::io::unix::AsyncFd<crate::kvm::devices::SerialPort>);
 
 #[cfg(unix)]
 impl Port {
@@ -136,7 +136,7 @@ impl Port {
         use std::io::Read;
         loop {
             let mut g = self.0.readable().await?;
-            if let Ok(r) = g.try_io(|f| f.get_ref().read(buf)) {
+            if let Ok(r) = g.try_io(|f| (&**f.get_ref()).read(buf)) {
                 return r;
             }
         }
@@ -146,7 +146,7 @@ impl Port {
         use std::io::Write;
         while !data.is_empty() {
             let mut g = self.0.writable().await?;
-            match g.try_io(|f| f.get_ref().write(data)) {
+            match g.try_io(|f| (&**f.get_ref()).write(data)) {
                 Ok(Ok(0)) => return Err(std::io::ErrorKind::WriteZero.into()),
                 Ok(Ok(n)) => data = &data[n..],
                 Ok(Err(e)) => return Err(e),

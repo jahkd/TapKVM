@@ -3226,3 +3226,33 @@ This changes three rows. "Latest" no longer stays on `v1.3.0` for good (D179, D1
 **Limit:** the box looks who uses it directly before the download. A person who connects during the download sees one restart.
 
 Tests: `scripts/lib/test-release.sh` (h, i, l), `scripts/lib/test-ci.sh` (q, dd), `every_copy_finds_its_update_with_all_three_releases_present`, `tests/e2e/split-updates.sh`, `src/tests/auto_update.rs` and `automatic_updates_show_as_on_until_an_administrator_turns_them_off`.
+
+## D200 — The installer respects a choice about Wi-Fi, and `smartd` starts only with a disk (2026-12-26)
+
+An installation on a box with a network cable showed two faults. The installer turned Wi-Fi on again after an administrator had turned it off, and it did this again at each start. It also installed `smartmontools` on a box that has only an SD card. There, `smartd` stops with an error, thus the box always showed a failed service.
+
+| Question | Options | Chosen | Why |
+|---|---|---|---|
+| How to know that Wi-Fi must stay off | see that it is off now; **an option of the installer, and the state of the service** | `--no-wifi` is kept in `install.env` (D134). A disabled `tapkvm-rfkill-unblock.service` counts as the same choice. `--wifi` cancels both | New images of Raspberry Pi OS also have Wi-Fi off. That is not a choice, and those boxes need it on |
+| The Wi-Fi repair and the security check | no change; **the same choice** | The repair does nothing, and the check passes and says why | If not, the repair turns Wi-Fi on again. If Wi-Fi is on in spite of the choice, the repair connects again but does not switch the radio off for that |
+| `smartd` without a disk | do not install it; disable it; **a start condition** | `ExecCondition` asks `smartd` itself. Only its exit code 17 ("no disk") stops the start | A disk that is added later gets its monitor at the next start. A wrong configuration still shows as a failure |
+
+**What this costs:** the condition asks the disks one more time at each start.
+
+Tests: `scripts/lib/test-install-services.sh`, `scripts/lib/test-install-env.sh`, `the_watchdog_leaves_wifi_off_that_the_owner_turned_off`. The start condition was also tried with the real systemd in a container.
+
+## D201 — One-way and two-way wiring of a serial keyboard and mouse adapter (2026-12-26)
+
+The first installation with an Arduino Micro used one-way wiring: TX and GND of the box only. The keys arrived, but the page showed "no answer" as a fault. Its advice was to connect the TX of the adapter to the box. The TX of a Micro has 5 V, and the pins of the box take only 3.3 V.
+
+| Question | Options | Chosen | Why |
+|---|---|---|---|
+| How the box knows the wiring | a setting; **the answer** | An adapter that answers is "detected". No answer on a good port is a plain note, and the state stays "ready" | The person who connects the wires has nothing more to set. A missing port, a failed write and a wrong answer are still errors |
+| The advice about the third wire | name the two pins; **name the voltage first** | The text says 3.3 V, and a level shifter or two resistors for 5 V. The drawings are in WIRING.md | Wrong advice can damage the box |
+| The USB port of the Arduino in the port list | hide it; **mark it** | The USB vendor identifies it. A warning comes when it is chosen for the bridge | USB-to-serial cables and debug probes have the same kind of name (`ttyACM`), and they are correct ports |
+| Closing a port | wait as the kernel does; **discard what does not leave** | A thread of its own waits while the port still sends. After 2 s without progress, the box discards the rest and closes the port | With 13 bytes that no device read, the close took 30 s. During that time no key could go out. The last bytes are the keys-up or a pasted command, so a slow port gets its time |
+| A "busy" result | keep it until the next test; **take the late answer** | The answer of the writer replaces it, and the page asks again for half a minute | "Busy" is true only for a moment |
+
+**Limits:** the resistor values in WIRING.md are calculated. The two-way wiring and the absolute mouse of the sketch have no test on the hardware.
+
+Tests: `probing_an_adapter`, `a_failed_write_is_a_fault`, `closing_a_port_that_never_drains_does_not_wait`, `the_usb_port_of_an_arduino_is_marked`, `no_answer_is_a_note_and_a_fault_stays_a_fault`, `a_busy_result_clears_when_the_writer_goes_on` and `src/tests/js_kvm.rs`. `a_real_uart_that_never_drains_closes_at_once` needs a serial port and runs by hand.

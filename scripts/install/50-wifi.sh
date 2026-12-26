@@ -9,29 +9,14 @@ say "5/8 Wi-Fi and setup hotspot"
 # waits for a hotspot this hardware can never start (scripts/preflight/wifi.sh).
 wifi_report
 # Some images start with Wi-Fi soft-blocked until a country is set (Raspberry
-# Pi OS), or after a radio was switched off: unblock now and at every boot.
-if command -v rfkill >/dev/null; then
-  rfkill unblock wifi 2>/dev/null || true
-  RFKILL_UNIT=$(mktemp)
-  cat > "$RFKILL_UNIT" <<'UNIT'
-[Unit]
-Description=TapKVM: make sure Wi-Fi isn't blocked (D61)
-Before=NetworkManager.service
-[Service]
-Type=oneshot
-ExecStart=/bin/sh -c 'rfkill unblock wifi || true'
-[Install]
-WantedBy=multi-user.target
-UNIT
-  install_file "$RFKILL_UNIT" /etc/systemd/system/tapkvm-rfkill-unblock.service 644 && systemctl daemon-reload || true
-  systemctl enable tapkvm-rfkill-unblock.service >/dev/null 2>&1 || true
-  rm -f "$RFKILL_UNIT"
-fi
+# Pi OS): unblock now and at every boot, unless the owner wants Wi-Fi off.
+wifi_radio_setup
 if [ -n "${WIFI_COUNTRY:-}" ]; then
   [[ "$WIFI_COUNTRY" =~ ^[A-Za-z]{2}$ ]] || die "WIFI_COUNTRY must be a two-letter code"
   WIFI_COUNTRY=${WIFI_COUNTRY^^}
   iw reg set "$WIFI_COUNTRY" 2>/dev/null || true
-  if command -v raspi-config >/dev/null; then raspi-config nonint do_wifi_country "$WIFI_COUNTRY" >/dev/null 2>&1 || true
+  # raspi-config also turns the radio on: not with --no-wifi.
+  if [ "$WIFI" = 1 ] && command -v raspi-config >/dev/null; then raspi-config nonint do_wifi_country "$WIFI_COUNTRY" >/dev/null 2>&1 || true
   else install -D -m 644 /dev/stdin /etc/modprobe.d/tapkvm-wifi-country.conf <<< "options cfg80211 ieee80211_regdom=$WIFI_COUNTRY"; fi
   info "Wi-Fi country: $WIFI_COUNTRY"
 elif [ "$(iw reg get 2>/dev/null | awk '/^global/{getline; print $2; exit}')" = "00:" ]; then
@@ -42,5 +27,5 @@ fi
 for u in ssh sshd; do systemctl enable --now "$u.service" >/dev/null 2>&1 && break; done
 install_file "$REPO/deploy/nm-wifi-powersave.conf" /etc/NetworkManager/conf.d/tapkvm-wifi-powersave.conf 0644 || true
 install_file "$REPO/deploy/nm-captive-portal.conf" /etc/NetworkManager/dnsmasq-shared.d/tapkvm-captive.conf 0644 || true
-info "hotspot: SSID TapKVM-Setup-XXXX (starts after 2 min without Wi-Fi); password set in step 7"
+[ "$WIFI" = 0 ] || info "hotspot: SSID TapKVM-Setup-XXXX (starts after 2 min without Wi-Fi); password set in step 7"
 systemctl is-active --quiet NetworkManager && nmcli general reload >/dev/null 2>&1 || true

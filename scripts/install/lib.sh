@@ -63,6 +63,72 @@ install_file() { # install_file src dest mode
   fi
   return 1
 }
+
+# wifi_radio_setup: turn Wi-Fi on now and at every start, because some images
+# start with a blocked radio. With --no-wifi (WIFI=0), or if the owner turned
+# the unit off by hand, leave the radio alone. Sets WIFI, which install.env keeps.
+SYSTEMD_DIR=${SYSTEMD_DIR:-/etc/systemd/system}
+wifi_choice_forget() {
+  systemctl disable tapkvm-rfkill-unblock.service >/dev/null 2>&1 || true
+  rm -f "$SYSTEMD_DIR/tapkvm-rfkill-unblock.service"
+}
+wifi_radio_setup() {
+  local unit=tapkvm-rfkill-unblock.service tmp
+  command -v rfkill >/dev/null || return 0
+  if [ "${SET_WIFI:-0}" != 1 ] && [ -e "$SYSTEMD_DIR/$unit" ] \
+     && [ "$(systemctl is-enabled "$unit" 2>/dev/null)" = disabled ]; then WIFI=0; fi
+  WIFI=${WIFI:-1}
+  if [ "$WIFI" = 0 ]; then
+    systemctl disable "$unit" >/dev/null 2>&1 || true
+    info "Wi-Fi: not turned on (--no-wifi; --wifi turns it on). The setup hotspot needs Wi-Fi: keep a network cable connected"
+    info "if Wi-Fi is on now, 'sudo nmcli radio wifi off' turns it off"
+    return 0
+  fi
+  rfkill unblock wifi 2>/dev/null || true
+  # A radio that NetworkManager keeps off needs its own switch; only when asked.
+  if [ "${SET_WIFI:-0}" = 1 ]; then nmcli radio wifi on >/dev/null 2>&1 || true; fi
+  tmp=$(mktemp)
+  cat > "$tmp" <<'UNIT'
+[Unit]
+Description=TapKVM: make sure Wi-Fi isn't blocked (D61)
+Before=NetworkManager.service
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'rfkill unblock wifi || true'
+[Install]
+WantedBy=multi-user.target
+UNIT
+  if install_file "$tmp" "$SYSTEMD_DIR/$unit" 644; then systemctl daemon-reload || true; fi
+  systemctl enable "$unit" >/dev/null 2>&1 || true
+  rm -f "$tmp"
+  info "Wi-Fi: turned on now and at every start (--no-wifi leaves it off)"
+}
+
+# smartd_setup: the packages bring smartctl, which TapKVM uses, and also the
+# service smartd. Without a disk that has SMART (only an SD card, for example),
+# smartd ends with status 17 and the system shows a failed unit. A drop-in asks
+# smartd first, and systemd skips the start for that one answer. Each other
+# error still shows as a failure.
+SYSTEMD_VENDOR_DIRS=${SYSTEMD_VENDOR_DIRS:-/usr/lib/systemd/system /lib/systemd/system}
+smartd_setup() {
+  local u d tmp
+  for u in smartmontools smartd; do
+    for d in $SYSTEMD_VENDOR_DIRS; do
+      [ -f "$d/$u.service" ] && [ ! -L "$d/$u.service" ] || continue
+      tmp=$(mktemp)
+      cat > "$tmp" <<'UNIT'
+# TapKVM: no failed unit on a device without a disk that smartd can monitor.
+[Service]
+ExecCondition=/bin/sh -c 'smartd -q onecheck $$smartd_opts >/dev/null 2>&1; [ $$? -ne 17 ]'
+UNIT
+      if install_file "$tmp" "$SYSTEMD_DIR/$u.service.d/tapkvm-no-disk.conf" 644; then systemctl daemon-reload || true; fi
+      rm -f "$tmp"
+      if systemctl is-failed --quiet "$u.service"; then systemctl restart "$u.service" >/dev/null 2>&1 || true; fi
+      break
+    done
+  done
+}
+
 # install_update_keys SRC DEST: shared with the .deb and .rpm scriptlets.
 # shellcheck source=update-keys.sh
 . "$(dirname "${BASH_SOURCE[0]}")/update-keys.sh"

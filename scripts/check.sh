@@ -209,6 +209,7 @@ st_parse() {
   echo "ok"
 }
 st_kiosk() { packaging/client/test-kiosk.sh; packaging/client/test-kiosk-unit.sh; echo "ok"; }
+st_install_services() { scripts/lib/test-install-services.sh; echo "ok"; }
 st_install_env() { scripts/lib/test-install-env.sh; echo "ok"; }
 st_update_apply() { scripts/lib/test-update-apply.sh; echo "ok"; }
 st_watchdog() { scripts/lib/test-watchdog.sh; }
@@ -271,6 +272,7 @@ fi
 if [ "$MODE" != quick ]; then
   add parse "shell scripts parse"
   add kiosk "full-screen launcher (packaging/client/test-kiosk.sh)"
+  add install_services "installer: Wi-Fi stays off when chosen, smartd without a disk (scripts/lib/test-install-services.sh)"
   add install_env "installer choices kept between runs (scripts/lib/test-install-env.sh)"
   add update_apply "update apply and roll-back with a mocked systemctl (scripts/lib/test-update-apply.sh)"
   add watchdog "hardware watchdog setup with a mocked systemctl (scripts/lib/test-watchdog.sh)"

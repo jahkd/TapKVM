@@ -70,10 +70,12 @@ for f in /usr/local/bin/tapkvm-server /usr/local/bin/tapkvm-client /usr/local/li
          /etc/NetworkManager/conf.d/tapkvm-wifi-powersave.conf /etc/NetworkManager/dnsmasq-shared.d/tapkvm-captive.conf \
          /etc/ssh/sshd_config.d/10-tapkvm.conf /etc/systemd/journald.conf.d/tapkvm-volatile.conf \
          /etc/systemd/journald.conf.d/tapkvm-zz-storage.conf /etc/systemd/timesyncd.conf.d/50-tapkvm.conf \
-         /etc/udev/rules.d/90-tapkvm-hidg.rules /etc/udev/rules.d/60-tapkvm-tpm.rules /etc/systemd/system.conf.d/tapkvm-watchdog.conf; do
+         /etc/udev/rules.d/90-tapkvm-hidg.rules /etc/udev/rules.d/60-tapkvm-tpm.rules /etc/systemd/system.conf.d/tapkvm-watchdog.conf \
+         /etc/systemd/system/smartmontools.service.d/tapkvm-no-disk.conf /etc/systemd/system/smartd.service.d/tapkvm-no-disk.conf; do
   [ -e "$f" ] || continue
   rm -rf "$f"; info "removed $f"
 done
+rmdir /etc/systemd/system/smartmontools.service.d /etc/systemd/system/smartd.service.d 2>/dev/null || true
 # TapKVM's own firewall table (D84); a reboot would drop it anyway.
 if command -v nft >/dev/null && nft list table inet tapkvm >/dev/null 2>&1; then nft delete table inet tapkvm && info "removed the TapKVM firewall table"; fi
 for t in iptables ip6tables; do

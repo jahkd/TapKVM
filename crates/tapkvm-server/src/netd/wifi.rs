@@ -148,7 +148,7 @@ impl Netd {
                     }
                     return;
                 }
-                if dev.ethernet_connected {
+                if dev.ethernet_connected || crate::netd_compliance::wifi_kept_off() {
                     self.st.lock().await.offline_since = None;
                     return;
                 }
@@ -172,7 +172,7 @@ impl Netd {
                     if let Err(e) = self.hotspot_up(&format!("no Wi-Fi for {} s", offline.as_secs())).await {
                         self.hotspot_failed("start", e).await;
                     }
-                } else if offline >= Duration::from_secs(60) && !tried_radio {
+                } else if offline >= Duration::from_secs(60) && !tried_radio && !crate::netd_compliance::wifi_not_wanted() {
                     self.st.lock().await.tried_radio = true;
                     self.audited("info", "wifi.radio_restart", "Wi-Fi still down after 60 s: restarting the radio".into()).await;
                     let _ = nmcli(&["radio", "wifi", "off"], 10).await;

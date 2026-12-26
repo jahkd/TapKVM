@@ -27,6 +27,12 @@ adapter() { bash -c "source scripts/lib/install-env.sh; SERIAL_ADAPTER=0; $1; in
 bash -c "source scripts/lib/install-env.sh; USB_GADGET=0 PI5_PORT=cam0 TAPKVM_ZSH=0 NETWORK_SWITCH=no SERIAL_ADAPTER=1 install_env_save"
 [ "$(adapter true)" = 1 ] || fail "adapter: remembered"; ok
 [ "$(adapter 'SERIAL_ADAPTER=0; SET_SERIAL_ADAPTER=1')" = 0 ] || fail "adapter: the command line wins"; ok
+# Wi-Fi off is remembered in the same way.
+wifi() { bash -c "source scripts/lib/install-env.sh; WIFI=1; $1; install_env_load; echo \$WIFI"; }
+[ "$(wifi true)" = 1 ] || fail "Wi-Fi: on unless asked"; ok
+bash -c "source scripts/lib/install-env.sh; WIFI=0 install_env_save"
+[ "$(wifi true)" = 0 ] || fail "Wi-Fi: the choice is remembered"; ok
+[ "$(wifi 'WIFI=1; SET_WIFI=1')" = 1 ] || fail "Wi-Fi: the command line wins"; ok
 # Junk and code in the file are ignored, never run.
 # shellcheck disable=SC2016 # the injection attempt must stay literal
 printf 'USB_GADGET=$(touch %s/pwned)\nPI5_PORT=cam9\nNETWORK_SWITCH=maybe\nZSH=1; rm -rf /\n' "$T" > "$INSTALL_ENV"

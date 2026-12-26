@@ -2891,7 +2891,8 @@ async function loadKvm() {
   f.adapter.innerHTML = kvmAdapters.map((a) => `<option value="${esc(a.id)}">${esc(a.label)}</option>`).join("");
   f.adapter.value = r.adapter || "gadget";
   const ports = [...new Set([...(r.ports || []), r.serial_port].filter(Boolean))];
-  f.serial_port.innerHTML = `<option value="">${ports.length ? "Choose a port" : "No serial port found: plug the adapter in"}</option>` + ports.map((p) => `<option value="${esc(p)}">${esc(p)}</option>`).join("");
+  f.serial_port.innerHTML = `<option value="">${ports.length ? "Choose a port" : "No serial port found: plug the adapter in"}</option>` + ports.map((p) => `<option value="${esc(p)}">${esc(p)}${(r.board_usb_ports || []).includes(p) ? " (USB port of an Arduino or similar)" : ""}</option>`).join("");
+  kvmBoardUsb = r.board_usb_ports || [];
   f.serial_port.value = r.serial_port || "";
   f.serial_baud.innerHTML = (r.bauds || []).map((b) => `<option value="${Number(b)}">${Number(b)}</option>`).join("");
   f.serial_baud.value = r.serial_baud;
@@ -2912,8 +2913,13 @@ async function loadKvm() {
   loadFirewall();
   loadTunnel();
   loadConsole().catch(() => {});
+  kvmShowStatus(r);
+}
+/** "ready" and what goes with it. An adapter that gives no answer is a plain note, not a warning (D201). */
+function kvmShowStatus(r) {
+  const plain = !!r.unconfirmed;
   $("#kvm-card-status").innerHTML = !r.enabled ? '<span class="muted">off</span>'
-    : r.available ? `<span class="chip ok">ready</span>${r.note ? ` <span class="chip warn">${esc(r.note)}</span>` : ""}${r.controller ? ` · ${esc(r.controller.user)} is controlling (${esc(fmtDur(r.controller.since_s))})` : ""}`
+    : r.available ? `<span class="chip ok">ready</span>${r.note ? ` <span class="chip${plain ? "" : " warn"}">${esc(r.note)}</span>` : ""}${r.controller ? ` · ${esc(r.controller.user)} is controlling (${esc(fmtDur(r.controller.since_s))})` : ""}`
     : `<span class="chip err">${esc(r.note || "not available")}</span>`;
   $("#kvm-help").textContent = r.enabled && r.help ? r.help : "";
   $("#kvm-end").disabled = !r.controller;
@@ -3146,16 +3152,40 @@ on("#kvm-macro-del", "click", guard(async () => {
   loadKvmMacros();
 }));
 // Show the settings that belong to the chosen kind of device only.
-let kvmAdapters = [];
+let kvmAdapters = [], kvmBoardUsb = [], kvmBusy = null;
 function kvmShowAdapter() {
   const f = $("#kvm-form");
   const a = kvmAdapters.find((x) => x.id === f.adapter.value);
   const kind = a && a.serial ? "serial" : "gadget";
   for (const el of f.querySelectorAll("[data-kvm]")) el.classList.toggle("hidden", el.dataset.kvm !== kind);
+  $("#kvm-usb-cap").classList.toggle("hidden", kind === "serial"); // that note is about the board's own port
+  kvmShowPort();
+}
+/** The bridge sketch reads its RX pin: the USB port of its own board is the wrong one. */
+function kvmShowPort() {
+  const f = $("#kvm-form"), p = f.serial_port.value;
+  const other = [...f.serial_port.options].some((o) => o.value === "/dev/serial0") ? "Select /dev/serial0." : "Select the serial port of the pins.";
+  $("#kvm-port-warning").textContent = f.adapter.value === "bridge" && kvmBoardUsb.includes(p)
+    ? `This is the USB port of an Arduino or a similar board. The bridge sketch reads keys from its RX pin and not from this port. ${other}` : "";
+}
+/** The writer was busy: its answer comes later, so ask the page's data again for a while. */
+function kvmAwaitWriter(tries = 15) {
+  clearTimeout(kvmBusy);
+  if (!tries) return;
+  kvmBusy = setTimeout(async () => {
+    let r;
+    try { r = await api("/api/kvm", BACKGROUND); } catch (e) { if (!signedOut(e)) kvmAwaitWriter(tries - 1); return; }
+    if (r.adapter_info?.busy) return kvmAwaitWriter(tries - 1);
+    kvmShowInfo(r.adapter_info);
+    kvmShowStatus(r);
+  }, 2000);
 }
 function kvmShowInfo(i) {
+  clearTimeout(kvmBusy);
+  if (i?.busy) kvmAwaitWriter();
   $("#kvm-test-result").innerHTML = !i ? ""
     : i.ok ? `<span class="chip ok">${esc(i.description)}</span> <span class="chip ${i.usb_connected ? "ok" : "warn"}">${i.usb_connected ? "the source has recognised it" : "not recognised by the source yet (its USB cable?)"}</span>`
+    : i.silent ? `<span class="muted">${esc(i.note)}</span>`
     : `<span class="chip warn">${esc(i.error || "no answer")}</span>`;
 }
 on("#kvm-form [name=adapter]", "change", () => {
@@ -3164,9 +3194,11 @@ on("#kvm-form [name=adapter]", "change", () => {
   if (a && a.serial) f.serial_baud.value = a.default_baud;
   kvmShowAdapter();
 });
+on("#kvm-form [name=serial_port]", "change", kvmShowPort);
 on("#kvm-test", "click", guard(async () => {
   $("#kvm-test-result").innerHTML = '<span class="muted">asking the adapter…</span>';
   kvmShowInfo(await post("/api/kvm/test"));
+  kvmShowStatus(await api("/api/kvm"));
 }));
 /** The KVM form as the API takes it (item 16 F10): an empty number is null,
  *  the server's default; the fields were checked by bindForm first. */

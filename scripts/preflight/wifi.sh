@@ -53,7 +53,7 @@ wifi_report() {
     esac
   fi
   if command -v rfkill >/dev/null && rfkill list wifi 2>/dev/null | grep -q 'Soft blocked: yes'; then
-    warn "Wi-Fi is blocked (rfkill): often no Wi-Fi country is set. The installer unblocks it; set a country with WIFI_COUNTRY=XX"
+    warn "Wi-Fi is blocked (rfkill): often no Wi-Fi country is set. The installer unblocks it (not with --no-wifi); set a country with WIFI_COUNTRY=XX"
   fi
 }
 

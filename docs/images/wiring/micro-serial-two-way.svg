@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2000 1130" width="2000" height="1130" font-family="Noto Sans, DejaVu Sans, Arial, sans-serif"><title>Serial wires of the Arduino Micro, two-way with a resistor divider</title>
+<rect width="2000" height="1130" fill="#fff"/>
+<text x="1000" y="66" font-size="50" fill="#111" text-anchor="middle" font-weight="700">Option 2: two-way, with two resistors</text>
+<text x="1000" y="116" font-size="30" fill="#444" text-anchor="middle" font-weight="400">TapKVM can detect the Micro and show when it stops</text>
+<rect x="90" y="180" width="420" height="720" rx="12" fill="#e6f6f7" stroke="#333" stroke-width="4"/>
+<text x="300" y="238" font-size="38" fill="#111" text-anchor="middle" font-weight="700">Arduino Micro</text>
+<rect x="1490" y="180" width="420" height="720" rx="12" fill="#eaf7ee" stroke="#333" stroke-width="4"/>
+<text x="1700" y="238" font-size="38" fill="#111" text-anchor="middle" font-weight="700">Raspberry Pi</text>
+<path d="M510 350 L1490 350" fill="none" stroke="#0F8F6B" stroke-width="10" stroke-linejoin="round" />
+<path d="M510 800 L1490 800" fill="none" stroke="#5b6470" stroke-width="10" stroke-linejoin="round" />
+<circle cx="510" cy="350" r="15" fill="#0F8F6B" stroke="none" stroke-width="0"/>
+<text x="478" y="362" font-size="34" fill="#111" text-anchor="end" font-weight="700">RX</text>
+<circle cx="1490" cy="350" r="15" fill="#0F8F6B" stroke="none" stroke-width="0"/>
+<text x="1522" y="362" font-size="34" fill="#111" text-anchor="start" font-weight="700">8 (TXD)</text>
+<circle cx="510" cy="800" r="15" fill="#5b6470" stroke="none" stroke-width="0"/>
+<text x="478" y="812" font-size="34" fill="#111" text-anchor="end" font-weight="700">GND</text>
+<circle cx="1490" cy="800" r="15" fill="#5b6470" stroke="none" stroke-width="0"/>
+<text x="1522" y="812" font-size="34" fill="#111" text-anchor="start" font-weight="700">6 (GND)</text>
+<circle cx="720" cy="350" r="30" fill="#fff" stroke="#0F8F6B" stroke-width="6"/>
+<text x="720" y="362" font-size="34" fill="#0F8F6B" text-anchor="middle" font-weight="700">F</text>
+<circle cx="720" cy="800" r="30" fill="#fff" stroke="#5b6470" stroke-width="6"/>
+<text x="720" y="812" font-size="34" fill="#5b6470" text-anchor="middle" font-weight="700">E</text>
+<text x="1240" y="325" font-size="28" fill="#444" text-anchor="middle" font-weight="400">keys and mouse</text>
+<path d="M510 540 L1490 540" fill="none" stroke="#D9730D" stroke-width="10" stroke-linejoin="round" />
+<path d="M1000 540 L1000 800" fill="none" stroke="#D9730D" stroke-width="10" stroke-linejoin="round" />
+<circle cx="510" cy="540" r="15" fill="#D9730D" stroke="none" stroke-width="0"/>
+<text x="478" y="552" font-size="34" fill="#111" text-anchor="end" font-weight="700">TX (5 V)</text>
+<circle cx="1490" cy="540" r="15" fill="#D9730D" stroke="none" stroke-width="0"/>
+<text x="1522" y="552" font-size="34" fill="#111" text-anchor="start" font-weight="700">10 (RXD)</text>
+<rect x="640" y="502" width="220" height="76" rx="12" fill="#fff3d6" stroke="#D9730D" stroke-width="5"/>
+<text x="750" y="553" font-size="38" fill="#111" text-anchor="middle" font-weight="700">1 kΩ</text>
+<rect x="925" y="620" width="150" height="110" rx="12" fill="#fff3d6" stroke="#D9730D" stroke-width="5"/>
+<text x="1000" y="688" font-size="38" fill="#111" text-anchor="middle" font-weight="700">2 kΩ</text>
+<circle cx="1000" cy="540" r="17" fill="#D9730D" stroke="none" stroke-width="0"/>
+<circle cx="1000" cy="800" r="17" fill="#5b6470" stroke="none" stroke-width="0"/>
+<text x="1240" y="512" font-size="28" fill="#444" text-anchor="middle" font-weight="400">answer, about 3.3 V</text>
+<text x="1000" y="455" font-size="28" fill="#444" text-anchor="middle" font-weight="400">one empty breadboard row</text>
+<text x="1000" y="970" font-size="34" fill="#111" text-anchor="middle" font-weight="700">Before you connect pin 10, measure from the empty row to GND: about 3.3 V.</text>
+<text x="1000" y="1026" font-size="30" fill="#444" text-anchor="middle" font-weight="400">Two equal resistors, 1 kΩ to 10 kΩ each, are also good. They give 2.5 V.</text>
+<text x="1000" y="1088" font-size="32" fill="#D92D20" text-anchor="middle" font-weight="700">Never connect TX of a 5 V Arduino directly to the Raspberry Pi. Its pins take only 3.3 V.</text>
+</svg>

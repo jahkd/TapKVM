@@ -854,20 +854,29 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
     if let Some(w) = root.and_then(|r| r.get("wifi_blocked")).filter(|w| !w.is_null()) {
         let hard = w["hard"].as_bool() == Some(true);
         let blocked = w["soft"].as_bool() == Some(true) || hard;
+        let chosen = w["chosen"].as_bool() == Some(true);
         let check = c(
             "wifi_blocked",
             "Wi-Fi radio not blocked",
             "A1.1",
-            if blocked { Fail } else { Pass },
-            if blocked { "Wi-Fi is blocked (rfkill): the box cannot join a network or start the setup hotspot" } else { "radio on" },
-            if hard {
+            if blocked && !chosen { Fail } else { Pass },
+            if chosen {
+                "off, as chosen at the installation (--no-wifi)"
+            } else if blocked {
+                "Wi-Fi is blocked (rfkill): the box cannot join a network or start the setup hotspot"
+            } else {
+                "radio on"
+            },
+            if chosen {
+                "The setup hotspot does not start either: keep the network cable connected. To turn Wi-Fi on, run setup-pi.sh --wifi."
+            } else if hard {
                 "Blocked in hardware (a switch or the firmware): software cannot remove this block."
             } else {
                 "Usually set by a fresh image without a Wi-Fi country."
             },
         );
         // Only a soft block can be cleared by software.
-        v.push(if hard { check } else { check.fix("wifi_unblock") });
+        v.push(if hard || chosen { check } else { check.fix("wifi_unblock") });
     }
     if let Some(e) = &f.flush_error {
         v.push(c(
@@ -1244,6 +1253,11 @@ mod tests {
         assert!(by(&v, "sudo_nopasswd").detail.contains("rpi"));
         assert_eq!(by(&v, "dev_build").status, Status::Fail);
         assert_eq!(by(&v, "hotspot_password").status, Status::Fail);
+        let wifi = |w: serde_json::Value| evaluate(&Facts { root: Some(json!({ "wifi_blocked": w })), ..Default::default() });
+        let g = wifi(json!({ "soft": true, "hard": false, "chosen": false }));
+        assert_eq!((by(&g, "wifi_blocked").status, by(&g, "wifi_blocked").fix), (Status::Fail, Some("wifi_unblock")));
+        let g = wifi(json!({ "soft": true, "hard": false, "chosen": true }));
+        assert_eq!((by(&g, "wifi_blocked").status, by(&g, "wifi_blocked").fix), (Status::Pass, None), "off by choice is no fault");
         assert_eq!(by(&v, "lynis").fix, Some("lynis_install"));
         assert_eq!(by(&v, "updates").fix, Some("updates_on"));
         assert!(v.iter().all(|c| c.fix.is_none_or(|f| FIXES.contains(&f))), "every offered fix is allowed");

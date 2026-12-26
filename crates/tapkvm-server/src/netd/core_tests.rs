@@ -632,6 +632,37 @@ async fn the_watchdog_climbs_the_ladder_then_starts_the_hotspot() {
     assert!(said(&n, "(no Wi-Fi for 12").await);
 }
 
+/// `setup-pi.sh --no-wifi`: without the network cable, the repair must not turn
+/// the radio on again. A radio that is on is repaired as always.
+#[tokio::test]
+async fn the_watchdog_leaves_wifi_off_that_the_owner_turned_off() {
+    use crate::netd_tools::host::script::{Script as HostScript, machine, put};
+    let (fk, _, root) = machine("wd-no-wifi", HostScript::new());
+    put(&root, "/etc/tapkvm/install.env", "USB_GADGET=1\nWIFI=0\n");
+    put(&root, "/sys/class/rfkill/rfkill0/type", "wlan\n");
+    put(&root, "/sys/class/rfkill/rfkill0/soft", "1\n");
+    let (n, _d) = setup("wd-no-wifi", true);
+    let s = base();
+    n.st.lock().await.first_check = false;
+    n.st.lock().await.offline_since = Some(ago(n.cfg.network.offline_timeout_s + 1));
+    crate::netd_tools::host::with(fk.clone(), with(&s, n.watchdog_tick())).await;
+    assert!(n.st.lock().await.offline_since.is_none());
+    assert_eq!((s.count("nmcli radio wifi on"), s.count("nmcli -w 20 device connect")), (0, 0));
+    assert_eq!(n.st.lock().await.mode, Mode::Client, "no hotspot");
+    put(&root, "/sys/class/rfkill/rfkill0/soft", "0\n");
+    n.st.lock().await.offline_since = Some(ago(61));
+    crate::netd_tools::host::with(fk.clone(), with(&s, n.watchdog_tick())).await;
+    // On, although the choice was "off": it still repairs the connection. It does not switch
+    // the radio off for that, because a block that stays would look like the owner's.
+    assert_eq!(s.count("nmcli radio wifi off"), 0);
+    n.st.lock().await.offline_since = Some(ago(31));
+    crate::netd_tools::host::with(fk.clone(), with(&s, n.watchdog_tick())).await;
+    assert_eq!(s.count("nmcli -w 20 device connect"), 1);
+    n.st.lock().await.offline_since = Some(ago(n.cfg.network.offline_timeout_s + 1));
+    crate::netd_tools::host::with(fk, with(&s, n.watchdog_tick())).await;
+    assert_eq!(n.st.lock().await.mode, Mode::Hotspot);
+}
+
 #[tokio::test]
 async fn the_watchdog_notices_a_return_ethernet_and_a_device_with_no_networks() {
     // Back online after a drop.

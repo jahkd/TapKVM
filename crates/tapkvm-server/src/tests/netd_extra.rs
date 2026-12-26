@@ -344,7 +344,7 @@ async fn the_probe_reports_updates_firewall_wifi_and_lynis() {
         json!({ "installed": true, "enabled": false, "pm": "apt", "fixable": true, "timers_off": ["apt-daily-upgrade.timer"] })
     );
     assert_eq!(p["firewall"], json!({ "nft": true, "backend": "nftables", "tapkvm": false, "has_input_filter": true }));
-    assert_eq!(p["wifi_blocked"], json!({ "soft": true, "hard": false }));
+    assert_eq!(p["wifi_blocked"], json!({ "soft": true, "hard": false, "chosen": false }));
     assert_eq!(p["lynis"]["report"]["hardening_index"], 70);
     assert_eq!(p["lynis"]["installed"], false);
     assert_eq!(p["busy"], json!(["hardening"]));

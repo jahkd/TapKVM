@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2400 1900" width="2400" height="1900" font-family="Noto Sans, DejaVu Sans, Arial, sans-serif"><title>C790: the five contacts of the sound connector</title>
+<rect width="2400" height="1900" fill="#fff"/>
+<text x="1200" y="64" font-size="50" fill="#111" text-anchor="middle" font-weight="700">C790 capture board: the sound connector</text>
+<text x="1200" y="112" font-size="30" fill="#444" text-anchor="middle" font-weight="400">Front side, with the HDMI socket on the left</text>
+<rect x="570" y="170" width="1260" height="840" rx="50" fill="#1b1b1d" stroke="#000" stroke-width="5"/>
+<circle cx="668" cy="268" r="38" fill="#fff" stroke="#d0a53c" stroke-width="22"/>
+<circle cx="1508" cy="268" r="38" fill="#fff" stroke="#d0a53c" stroke-width="22"/>
+<circle cx="668" cy="912" r="38" fill="#fff" stroke="#d0a53c" stroke-width="22"/>
+<circle cx="1508" cy="912" r="38" fill="#fff" stroke="#d0a53c" stroke-width="22"/>
+<rect x="475" y="366" width="330" height="448" rx="10" fill="#cfb98a" stroke="#6e5c33" stroke-width="4"/>
+<text x="640" y="590" font-size="38" fill="#111" text-anchor="middle" font-weight="700">HDMI in</text>
+<rect x="1620" y="282" width="128.8" height="616" rx="6" fill="#f4f4f4" stroke="#777" stroke-width="4"/>
+<text x="1684.4" y="590" font-size="32" fill="#111" text-anchor="middle" font-weight="700" transform="rotate(90 1684.4 590)">CSI: flat cable to the Pi</text>
+<rect x="1046" y="478" width="196" height="196" rx="6" fill="#333" stroke="#555" stroke-width="3"/>
+<text x="1144" y="408" font-size="38" fill="#fff" text-anchor="middle" font-weight="700">C790</text>
+<circle cx="757.6" cy="942.8" r="15" fill="#d8b04a" stroke="#fff" stroke-width="4"/>
+<circle cx="823.4" cy="942.8" r="15" fill="#d8b04a" stroke="#fff" stroke-width="4"/>
+<circle cx="889.2" cy="942.8" r="15" fill="#d8b04a" stroke="#fff" stroke-width="4"/>
+<circle cx="955" cy="942.8" r="15" fill="#d8b04a" stroke="#fff" stroke-width="4"/>
+<circle cx="1020.8" cy="942.8" r="15" fill="#d8b04a" stroke="#fff" stroke-width="4"/>
+<text x="889.2" y="886.8" font-size="27" fill="#ffb4ab" text-anchor="middle" font-weight="700">not these five holes</text>
+<rect x="1102" y="870" width="266" height="140" rx="6" fill="#f4f4f4" stroke="#0F8F6B" stroke-width="8"/>
+<text x="1235" y="954" font-size="32" fill="#111" text-anchor="middle" font-weight="700">sound</text>
+<path d="M1102 1010 L420 1290" fill="none" stroke="#0F8F6B" stroke-width="5" stroke-linejoin="round" stroke-dasharray="16 12"/>
+<path d="M1368 1010 L1980 1290" fill="none" stroke="#0F8F6B" stroke-width="5" stroke-linejoin="round" stroke-dasharray="16 12"/>
+<rect x="420" y="1290" width="1560" height="230" rx="20" fill="#f4f4f4" stroke="#0F8F6B" stroke-width="8"/>
+<rect x="480" y="1400" width="1440" height="120" rx="8" fill="#dcdcdc" stroke="#999" stroke-width="3"/>
+<rect x="596" y="1360" width="48" height="140" rx="6" fill="#111111" stroke="#333" stroke-width="3"/>
+<text x="620" y="1342" font-size="46" fill="#111" text-anchor="middle" font-weight="700">GND</text>
+<path d="M620 1500 L620 1590" fill="none" stroke="#111111" stroke-width="14" stroke-linejoin="round" />
+<rect x="495" y="1590" width="250" height="110" rx="20" fill="#111111" stroke="#111111" stroke-width="3"/>
+<circle cx="530" cy="1645" r="24" fill="#fff" stroke="none" stroke-width="0"/>
+<text x="530" y="1657" font-size="34" fill="#111111" text-anchor="middle" font-weight="700">D</text>
+<text x="648" y="1657" font-size="33" fill="#fff" text-anchor="middle" font-weight="700">Pi pin 39</text>
+<rect x="886" y="1360" width="48" height="140" rx="6" fill="#8a8f98" stroke="#333" stroke-width="3"/>
+<text x="910" y="1342" font-size="46" fill="#111" text-anchor="middle" font-weight="700">OSCK</text>
+<path d="M910 1500 L910 1590" fill="none" stroke="#8a8f98" stroke-width="6" stroke-linejoin="round" stroke-dasharray="10 10"/>
+<rect x="785" y="1590" width="250" height="110" rx="20" fill="#8a8f98" stroke="#8a8f98" stroke-width="3"/>
+<text x="910" y="1656" font-size="33" fill="#fff" text-anchor="middle" font-weight="700">leave empty</text>
+<rect x="1176" y="1360" width="48" height="140" rx="6" fill="#1F6FD0" stroke="#333" stroke-width="3"/>
+<text x="1200" y="1342" font-size="46" fill="#111" text-anchor="middle" font-weight="700">WFS</text>
+<path d="M1200 1500 L1200 1590" fill="none" stroke="#1F6FD0" stroke-width="14" stroke-linejoin="round" />
+<rect x="1075" y="1590" width="250" height="110" rx="20" fill="#1F6FD0" stroke="#1F6FD0" stroke-width="3"/>
+<circle cx="1110" cy="1645" r="24" fill="#fff" stroke="none" stroke-width="0"/>
+<text x="1110" y="1657" font-size="34" fill="#1F6FD0" text-anchor="middle" font-weight="700">C</text>
+<text x="1228" y="1657" font-size="33" fill="#fff" text-anchor="middle" font-weight="700">Pi pin 35</text>
+<rect x="1466" y="1360" width="48" height="140" rx="6" fill="#A63BD8" stroke="#333" stroke-width="3"/>
+<text x="1490" y="1342" font-size="46" fill="#111" text-anchor="middle" font-weight="700">SD</text>
+<path d="M1490 1500 L1490 1590" fill="none" stroke="#A63BD8" stroke-width="14" stroke-linejoin="round" />
+<rect x="1365" y="1590" width="250" height="110" rx="20" fill="#A63BD8" stroke="#A63BD8" stroke-width="3"/>
+<circle cx="1400" cy="1645" r="24" fill="#fff" stroke="none" stroke-width="0"/>
+<text x="1400" y="1657" font-size="34" fill="#A63BD8" text-anchor="middle" font-weight="700">A</text>
+<text x="1518" y="1657" font-size="33" fill="#fff" text-anchor="middle" font-weight="700">Pi pin 38</text>
+<rect x="1756" y="1360" width="48" height="140" rx="6" fill="#D9730D" stroke="#333" stroke-width="3"/>
+<text x="1780" y="1342" font-size="46" fill="#111" text-anchor="middle" font-weight="700">SCK</text>
+<path d="M1780 1500 L1780 1590" fill="none" stroke="#D9730D" stroke-width="14" stroke-linejoin="round" />
+<rect x="1655" y="1590" width="250" height="110" rx="20" fill="#D9730D" stroke="#D9730D" stroke-width="3"/>
+<circle cx="1690" cy="1645" r="24" fill="#fff" stroke="none" stroke-width="0"/>
+<text x="1690" y="1657" font-size="34" fill="#D9730D" text-anchor="middle" font-weight="700">B</text>
+<text x="1808" y="1657" font-size="33" fill="#fff" text-anchor="middle" font-weight="700">Pi pin 12</text>
+<text x="1200" y="1765" font-size="32" fill="#111" text-anchor="middle" font-weight="700">On the back of the board, the printed order is the other way round: SCK, SD, WFS, OSCK, GND.</text>
+<text x="1200" y="1815" font-size="30" fill="#D92D20" text-anchor="middle" font-weight="700">The cable colours have no fixed meaning. Find each wire with the beep mode of a meter before you connect it.</text>
+<text x="1200" y="1860" font-size="28" fill="#444" text-anchor="middle" font-weight="400">SCK is also called BCK. WFS is also called LRCK. SD is also called DATA.</text>
+</svg>

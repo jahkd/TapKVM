@@ -174,6 +174,8 @@ pub struct Kvm {
     output: Arc<Mutex<Output>>,
     /// What the serial adapter last said about itself (`None` = not asked yet).
     adapter_info: Mutex<Option<ProbeResult>>,
+    /// Where the answer of a busy writer arrives later: it replaces "busy" (D201).
+    late: Mutex<Option<std::sync::mpsc::Receiver<ProbeResult>>>,
     /// Number of the text/macro playback that may run; a newer playback or
     /// the end of a control session changes it, which stops the old one.
     playback: std::sync::atomic::AtomicU64,
@@ -194,6 +196,7 @@ impl Default for Kvm {
             last_error: Arc::new(Mutex::new(None)),
             output: Arc::new(Mutex::new(Output::Gadget { keyboard: "/dev/hidg0".into(), mouse: "/dev/hidg1".into() })),
             adapter_info: Mutex::new(None),
+            late: Mutex::new(None),
             playback: std::sync::atomic::AtomicU64::new(0),
         }
     }
@@ -310,6 +313,7 @@ impl Kvm {
         let mut cur = self.output.lock().unwrap();
         if *cur != want {
             *cur = want;
+            *self.late.lock().unwrap() = None;
             *self.adapter_info.lock().unwrap() = None;
             *self.last_error.lock().unwrap() = None;
         }
@@ -319,23 +323,44 @@ impl Kvm {
     /// seconds: call it from a blocking task.
     pub fn probe(&self, app: &App) -> ProbeResult {
         self.refresh_output(app);
+        let asked = self.output.lock().unwrap().clone();
         let (tx, rx) = channel();
+        let mut late = None;
         let res = match self.sender(app) {
-            Some(s) if s.send(Report::Probe(tx)).is_ok() => {
-                rx.recv_timeout(Duration::from_secs(3)).unwrap_or_else(|_| Err("the keyboard/mouse writer is busy. Try again".into()))
-            }
-            _ => Err("the keyboard/mouse writer is not running".into()),
+            Some(s) if s.send(Report::Probe(tx)).is_ok() => rx.recv_timeout(Duration::from_secs(3)).unwrap_or_else(|_| {
+                late = Some(rx);
+                Err(NoAnswer::Busy)
+            }),
+            _ => Err(NoAnswer::Fault("the keyboard/mouse writer is not running".into())),
         };
-        *self.adapter_info.lock().unwrap() = Some(res.clone());
+        // Another port was chosen in the meantime: this says nothing about it.
+        let now = self.output.lock().unwrap();
+        if *now == asked {
+            *self.late.lock().unwrap() = late;
+            *self.adapter_info.lock().unwrap() = Some(res.clone());
+        }
         res
+    }
+
+    /// The last probe result. "Busy" gives way to the answer when it arrives.
+    fn probed(&self) -> Option<ProbeResult> {
+        let mut late = self.late.lock().unwrap();
+        let mut info = self.adapter_info.lock().unwrap();
+        if let Some(Ok(answer)) = late.as_ref().map(|rx| rx.try_recv()) {
+            *late = None;
+            *info = Some(answer);
+        }
+        info.clone()
     }
 
     /// The last probe result for the admin page and the command line.
     pub fn adapter_info(&self) -> serde_json::Value {
-        match &*self.adapter_info.lock().unwrap() {
+        match self.probed() {
             None => serde_json::Value::Null,
             Some(Ok((what, usb))) => serde_json::json!({ "ok": true, "description": what, "usb_connected": usb }),
-            Some(Err(e)) => serde_json::json!({ "ok": false, "error": e }),
+            Some(Err(NoAnswer::Silent(note))) => serde_json::json!({ "ok": false, "silent": true, "note": note }),
+            Some(Err(e @ NoAnswer::Busy)) => serde_json::json!({ "ok": false, "busy": true, "error": e.text() }),
+            Some(Err(NoAnswer::Fault(e))) => serde_json::json!({ "ok": false, "error": e }),
         }
     }
 
@@ -360,16 +385,7 @@ impl Kvm {
             if !std::path::Path::new(&s.serial_port).exists() {
                 return (false, Some(format!("keyboard/mouse adapter not found on {} (unplugged?)", s.serial_port)));
             }
-            // A probe that got no answer is only a note: many adapters are
-            // wired one way (board TX → adapter RX) and still work.
-            let note = self.last_error.lock().unwrap().clone().or_else(|| match &*self.adapter_info.lock().unwrap() {
-                Some(Ok((_, false))) => Some(
-                    "the adapter answers, but the HDMI source has not recognised it (USB cable from the adapter to the source?)".into(),
-                ),
-                Some(Err(e)) => Some(e.clone()),
-                _ => None,
-            });
-            return (true, note);
+            return (true, self.adapter_note());
         }
         if !std::path::Path::new(&app.cfg.kvm.keyboard_dev).exists() || !std::path::Path::new(&app.cfg.kvm.mouse_dev).exists() {
             return (false, Some(NO_GADGET.into()));
@@ -381,11 +397,35 @@ impl Kvm {
         (true, note)
     }
 
-    /// What to do when [`Self::availability`] has a note about the USB link.
+    /// What there is to say about a serial adapter whose port is there.
+    fn adapter_note(&self) -> Option<String> {
+        self.last_error.lock().unwrap().clone().or_else(|| match self.probed() {
+            Some(Ok((_, false))) => {
+                Some("the adapter answers, but the HDMI source has not recognised it (USB cable from the adapter to the source?)".into())
+            }
+            Some(Err(NoAnswer::Silent(_))) => Some(NOT_CONFIRMED.into()),
+            Some(Err(e)) => Some(e.text().to_string()),
+            _ => None,
+        })
+    }
+
+    /// The only thing to say is that the adapter gave no answer: a plain note.
+    /// A failed write or a missing port comes first and is a fault.
+    pub fn unconfirmed(&self, app: &App) -> bool {
+        let port = KvmSettings::load(app).serial_port;
+        (port.is_empty() || std::path::Path::new(&port).exists())
+            && self.last_error.lock().unwrap().is_none()
+            && matches!(self.probed(), Some(Err(NoAnswer::Silent(_))))
+    }
+
+    /// What to do when [`Self::availability`] has a note about the USB link or the adapter.
     pub fn help(&self, app: &App) -> Option<&'static str> {
         let s = KvmSettings::load(app);
-        if !s.enabled || s.adapter.is_serial() {
+        if !s.enabled {
             return None;
+        }
+        if s.adapter.is_serial() {
+            return self.unconfirmed(app).then_some(ANSWER_WIRE);
         }
         if !std::path::Path::new(&app.cfg.kvm.keyboard_dev).exists() || !std::path::Path::new(&app.cfg.kvm.mouse_dev).exists() {
             return Some(NO_GADGET_HELP);
@@ -708,11 +748,17 @@ pub async fn run(app: Arc<App>) {
         // Serial adapter: ask it now and then whether it is there, but never
         // while somebody is controlling (a silent adapter costs 0.4 s).
         let s = KvmSettings::load(&app);
-        if s.enabled && s.adapter.is_serial() && std::path::Path::new(&s.serial_port).exists() && app.kvm.controller().is_none() {
+        let there = std::path::Path::new(&s.serial_port).exists();
+        if s.adapter.is_serial() && !there {
+            // Unplugged: what the adapter said before is no longer true.
+            *app.kvm.late.lock().unwrap() = None;
+            *app.kvm.adapter_info.lock().unwrap() = None;
+        }
+        if s.enabled && s.adapter.is_serial() && there && app.kvm.controller().is_none() {
             let a2 = app.clone();
             let res = tokio::task::spawn_blocking(move || a2.kvm.probe(&a2)).await;
             // Re-plugged adapters come back owned by root: ask the helper again.
-            if matches!(&res, Ok(Err(e)) if e.contains("ermission denied")) {
+            if matches!(&res, Ok(Err(e)) if e.text().contains("ermission denied")) {
                 let _ = apply_gadget(&app).await;
             }
         }
@@ -807,6 +853,26 @@ pub fn usb_help(state: &str) -> Option<&'static str> {
         "suspended" => Some("The port wakes when the source does."),
         _ => None,
     }
+}
+
+/// Stands beside the buttons of a phone, so it is short.
+const NOT_CONFIRMED: &str = "Keyboard/mouse adapter not confirmed";
+/// Safe for every adapter: the TX of a 5 V one must never go directly to the board.
+const ANSWER_WIRE: &str = "If the keys do not arrive, check the port, the speed and two wires: board TX to adapter RX, and GND to GND. \
+     TapKVM can confirm the adapter only with a third wire, from adapter TX to board RX. The board takes only 3.3 V there. \
+     An adapter with 5 V signals, such as an Arduino Micro, needs a level shifter or two resistors in that wire (docs/WIRING.md).";
+
+/// For the page and the command line, when the chosen port is the USB port of
+/// the adapter itself. Only the bridge firmware runs on such boards.
+pub fn port_warning(s: &KvmSettings, board_usb: &[String], ports: &[String]) -> Option<String> {
+    if s.adapter != Adapter::Bridge || !board_usb.contains(&s.serial_port) {
+        return None;
+    }
+    let header = if ports.iter().any(|p| p == "/dev/serial0") { "Select /dev/serial0" } else { "Select the serial port of the pins" };
+    Some(format!(
+        "{} is the USB port of an Arduino or a similar board. The bridge sketch reads keys from its RX pin and not from this port. {header}.",
+        s.serial_port
+    ))
 }
 
 const NO_GADGET: &str = "USB keyboard/mouse not set up on this device";
@@ -1175,13 +1241,102 @@ mod helper_tests {
         })
         .await
         .unwrap();
-        assert!(r.unwrap_err().contains("nothing to ask"));
+        assert!(r.unwrap_err().text().contains("nothing to ask"));
         assert_eq!(app.kvm.adapter_info()["ok"], false);
         *app.kvm.adapter_info.lock().unwrap() = Some(Ok(("CH9329".into(), true)));
         assert_eq!(app.kvm.adapter_info(), json!({ "ok": true, "description": "CH9329", "usb_connected": true }));
         // Another adapter: what was learned about the old one is forgotten.
         app.db.set_setting("kvm.adapter", "ch9329").unwrap();
         app.kvm.refresh_output(&app);
+        assert_eq!(app.kvm.adapter_info(), serde_json::Value::Null);
+    }
+
+    /// D201: what each result of a probe looks like to the page, the command
+    /// line and the apps. No answer is a note; the wiring advice is safe for a 5 V adapter.
+    #[tokio::test]
+    async fn no_answer_is_a_note_and_a_fault_stays_a_fault() {
+        let (app, _dir) = gadget_app("silent");
+        app.db.set_setting("kvm.adapter", "bridge").unwrap();
+        let set = |r: ProbeResult| *app.kvm.adapter_info.lock().unwrap() = Some(r);
+        set(Err(NoAnswer::Silent("No answer.".into())));
+        let note = app.kvm.adapter_note().expect("a note");
+        assert!(note.chars().count() <= 40, "short: it stands beside the buttons of a phone: {note}");
+        assert_eq!(app.kvm.adapter_info(), json!({ "ok": false, "silent": true, "note": "No answer." }));
+        let help = app.kvm.help(&app).expect("what to do");
+        for want in ["3.3 V", "5 V", "level shifter", "two resistors", "docs/WIRING.md"] {
+            assert!(help.contains(want), "{want}: {help}");
+        }
+        assert!(app.kvm.unconfirmed(&app));
+        // A key that could not be written stays a fault, also when a later probe finds a silent port.
+        *app.kvm.last_error.lock().unwrap() = Some("write failed".into());
+        assert_eq!((app.kvm.adapter_note().as_deref(), app.kvm.help(&app), app.kvm.unconfirmed(&app)), (Some("write failed"), None, false));
+        *app.kvm.last_error.lock().unwrap() = None;
+        // Unplugged: only "not found", and no advice about wires.
+        app.db.set_setting("kvm.serial_port", "/dev/ttyUSB250").unwrap();
+        assert_eq!((app.kvm.help(&app), app.kvm.unconfirmed(&app)), (None, false));
+        app.db.set_setting("kvm.serial_port", "").unwrap();
+        set(Ok(("TapKVM HID bridge".into(), true)));
+        assert_eq!((app.kvm.adapter_note(), app.kvm.help(&app)), (None, None), "detected: nothing to say");
+        // Every port that is there is ready, with or without an answer.
+        app.db.set_setting("kvm.serial_port", "/dev/ttyS0").unwrap();
+        assert_eq!(app.kvm.availability(&app).0, std::path::Path::new("/dev/ttyS0").exists());
+        set(Err(NoAnswer::Fault("port broken".into())));
+        assert_eq!(app.kvm.adapter_info(), json!({ "ok": false, "error": "port broken" }));
+        assert_eq!(app.kvm.adapter_info()["silent"], serde_json::Value::Null);
+        app.db.set_setting("kvm.serial_port", "/dev/ttyUSB250").unwrap();
+        let (ok, note) = app.kvm.availability(&app);
+        assert!(!ok && note.unwrap().contains("ttyUSB250"), "a missing port is still an error");
+    }
+
+    /// The wrong port is named, with the right one. Other kinds of adapter and other ports get no warning.
+    #[test]
+    fn the_adapters_own_usb_port_gets_a_warning() {
+        let (app, _dir) = gadget_app("ownport");
+        app.db.set_setting("kvm.serial_port", "/dev/ttyACM0").unwrap();
+        let (own, ports) = (vec!["/dev/ttyACM0".to_string()], vec!["/dev/serial0".to_string(), "/dev/ttyACM0".to_string()]);
+        app.db.set_setting("kvm.adapter", "ch9329").unwrap();
+        assert_eq!(port_warning(&KvmSettings::load(&app), &own, &ports), None);
+        app.db.set_setting("kvm.adapter", "bridge").unwrap();
+        let w = port_warning(&KvmSettings::load(&app), &own, &ports).unwrap();
+        assert!(w.contains("/dev/ttyACM0") && w.contains("Select /dev/serial0"), "{w}");
+        assert!(!port_warning(&KvmSettings::load(&app), &own, &own).unwrap().contains("serial0"), "only a port that is there");
+        app.db.set_setting("kvm.serial_port", "/dev/serial0").unwrap();
+        assert_eq!(port_warning(&KvmSettings::load(&app), &own, &ports), None);
+    }
+
+    /// The writer was busy when it was asked. Its answer comes later, and it
+    /// replaces "busy" without another test.
+    #[tokio::test]
+    async fn a_busy_result_clears_when_the_writer_goes_on() {
+        let (app, _dir) = gadget_app("busy");
+        app.db.set_setting("kvm.adapter", "bridge").unwrap();
+        let (tx, rx) = channel();
+        *app.kvm.tx.lock().unwrap() = Some(tx);
+        let a = app.clone();
+        let r = tokio::task::spawn_blocking(move || a.kvm.probe(&a)).await.unwrap();
+        assert_eq!(r, Err(NoAnswer::Busy));
+        assert_eq!(app.kvm.adapter_info()["busy"], true);
+        let Ok(Report::Probe(reply)) = rx.recv() else { panic!("the question is still in the queue") };
+        let _ = reply.send(Ok(("TapKVM HID bridge, protocol 1".into(), true)));
+        assert_eq!(app.kvm.adapter_info()["ok"], true, "{}", app.kvm.adapter_info());
+    }
+
+    /// The port is changed while the old one is still asked: its answer does not
+    /// become the state of the new port.
+    #[tokio::test]
+    async fn the_answer_of_an_old_port_is_not_kept_for_the_new_one() {
+        let (app, _dir) = gadget_app("oldport");
+        app.db.set_setting("kvm.adapter", "bridge").unwrap();
+        app.db.set_setting("kvm.serial_port", "/dev/ttyACM0").unwrap();
+        let (tx, rx) = channel();
+        *app.kvm.tx.lock().unwrap() = Some(tx);
+        let a = app.clone();
+        let asked = tokio::task::spawn_blocking(move || a.kvm.probe(&a));
+        let Ok(Report::Probe(reply)) = tokio::task::spawn_blocking(move || rx.recv()).await.unwrap() else { panic!("asked") };
+        app.db.set_setting("kvm.serial_port", "/dev/serial0").unwrap();
+        app.kvm.refresh_output(&app);
+        reply.send(Err(NoAnswer::Silent("No answer on /dev/ttyACM0".into()))).unwrap();
+        assert!(asked.await.unwrap().is_err());
         assert_eq!(app.kvm.adapter_info(), serde_json::Value::Null);
     }
 

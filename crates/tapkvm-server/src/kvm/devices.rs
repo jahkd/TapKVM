@@ -18,8 +18,29 @@ pub(crate) enum Report {
     Probe(Sender<ProbeResult>),
 }
 
-/// What an adapter said about itself, or why we couldn't ask.
-pub type ProbeResult = Result<(String, bool), String>;
+/// Why an adapter gave no answer about itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NoAnswer {
+    /// The port works, but nothing came back. That is normal with one-way
+    /// wiring (board TX → adapter RX), so it is a note and not a fault (D201).
+    Silent(String),
+    /// The writer still works on something else. Its answer comes later.
+    Busy,
+    /// Something is wrong: no port, a failed write, an answer from another kind of adapter.
+    Fault(String),
+}
+
+impl NoAnswer {
+    pub fn text(&self) -> &str {
+        match self {
+            Self::Silent(t) | Self::Fault(t) => t,
+            Self::Busy => "the keyboard/mouse writer is busy. Try again",
+        }
+    }
+}
+
+/// What an adapter said about itself, or why it did not.
+pub type ProbeResult = Result<(String, bool), NoAnswer>;
 
 /// Where the writer sends reports. Shared with the writer thread and replaced
 /// when the settings change, so a new adapter or port needs no restart.
@@ -42,14 +63,14 @@ pub(crate) const PROBE_WAIT: Duration = Duration::from_millis(400);
 /// re-plugged adapter is picked up.
 pub(crate) fn writer(output: Arc<Mutex<Output>>, rx: std::sync::mpsc::Receiver<Report>, last_error: Arc<Mutex<Option<String>>>) {
     let mut files: HashMap<PathBuf, std::fs::File> = HashMap::new();
-    let mut serial: Option<(Output, std::fs::File)> = None;
+    let mut serial: Option<(Output, SerialPort)> = None;
     let mut paused_until: Option<Instant> = None;
     while let Ok(r) = rx.recv() {
         let out = output.lock().unwrap().clone();
         if let Report::Probe(reply) = r {
             let _ = reply.send(match &out {
                 Output::Serial { adapter, .. } => probe(&mut serial, &out, *adapter),
-                Output::Gadget { .. } => Err("the board's own USB port has nothing to ask".into()),
+                Output::Gadget { .. } => Err(NoAnswer::Fault("the board's own USB port has nothing to ask".into())),
             });
             continue;
         }
@@ -119,7 +140,7 @@ pub(crate) fn open_nonblocking(path: &PathBuf) -> std::io::Result<std::fs::File>
 /// `baud`, 8 data bits, no parity, one stop bit. Something that isn't a
 /// terminal (a pipe or file in a test) is used as it is.
 #[cfg(unix)]
-pub(crate) fn open_serial(path: &Path, baud: u32) -> std::io::Result<std::fs::File> {
+pub(crate) fn open_serial(path: &Path, baud: u32) -> std::io::Result<SerialPort> {
     use std::os::fd::AsRawFd;
     use std::os::unix::fs::OpenOptionsExt;
     let f = std::fs::OpenOptions::new().read(true).write(true).custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY).open(path)?;
@@ -129,7 +150,7 @@ pub(crate) fn open_serial(path: &Path, baud: u32) -> std::io::Result<std::fs::Fi
     // SAFETY: fd is open for the whole block and `t` is a valid termios.
     unsafe {
         if libc::tcgetattr(fd, &mut t) != 0 {
-            return Ok(f);
+            return Ok(SerialPort(Some(f)));
         }
         libc::cfmakeraw(&mut t);
         t.c_cflag |= libc::CLOCAL | libc::CREAD;
@@ -148,15 +169,103 @@ pub(crate) fn open_serial(path: &Path, baud: u32) -> std::io::Result<std::fs::Fi
         }
         libc::tcflush(fd, libc::TCIOFLUSH);
     }
-    Ok(f)
+    Ok(SerialPort(Some(f)))
 }
 #[cfg(not(unix))]
-pub(crate) fn open_serial(path: &Path, _baud: u32) -> std::io::Result<std::fs::File> {
-    std::fs::OpenOptions::new().read(true).write(true).open(path)
+pub(crate) fn open_serial(path: &Path, _baud: u32) -> std::io::Result<SerialPort> {
+    std::fs::OpenOptions::new().read(true).write(true).open(path).map(|f| SerialPort(Some(f)))
+}
+
+/// An open serial port. The kernel holds a close back for up to 30 s while
+/// written bytes are not sent (`tty_wait_until_sent`), and an Arduino that
+/// ignores its USB port never takes them. So this closes without that wait (D201).
+pub(crate) struct SerialPort(Option<std::fs::File>);
+
+impl std::ops::Deref for SerialPort {
+    type Target = std::fs::File;
+    fn deref(&self) -> &std::fs::File {
+        self.0.as_ref().expect("open until dropped")
+    }
+}
+impl std::ops::DerefMut for SerialPort {
+    fn deref_mut(&mut self) -> &mut std::fs::File {
+        self.0.as_mut().expect("open until dropped")
+    }
+}
+#[cfg(unix)]
+impl std::os::fd::AsRawFd for SerialPort {
+    fn as_raw_fd(&self) -> std::os::fd::RawFd {
+        std::os::fd::AsRawFd::as_raw_fd(&**self)
+    }
+}
+impl Drop for SerialPort {
+    fn drop(&mut self) {
+        if let Some(f) = self.0.take() {
+            close_port(f, STALLED);
+        }
+    }
+}
+
+/// A closing port that sent nothing for this long never will. USB drivers count
+/// the unsent bytes in large steps, so it is not shorter.
+const STALLED: Duration = Duration::from_secs(2);
+/// The longest wait for a slow port, as in the kernel.
+const LAST_BYTES: Duration = Duration::from_secs(30);
+
+/// What closing a serial port needs to know. A trait, so that a test can use a
+/// port that never sends.
+trait Closing: Send + 'static {
+    /// Bytes that are written but not yet sent.
+    fn unsent(&self) -> usize;
+    fn discard(&self);
+}
+
+impl Closing for std::fs::File {
+    #[cfg(unix)]
+    fn unsent(&self) -> usize {
+        let mut n: libc::c_int = 0;
+        // SAFETY: the fd is open and the call fills one int.
+        let rc = unsafe { libc::ioctl(std::os::fd::AsRawFd::as_raw_fd(self), libc::TIOCOUTQ, &mut n) };
+        if rc == 0 { usize::try_from(n).unwrap_or(0) } else { 0 }
+    }
+    #[cfg(unix)]
+    fn discard(&self) {
+        // SAFETY: the fd is open.
+        unsafe { libc::tcflush(std::os::fd::AsRawFd::as_raw_fd(self), libc::TCOFLUSH) };
+    }
+    #[cfg(not(unix))]
+    fn unsent(&self) -> usize {
+        0
+    }
+    #[cfg(not(unix))]
+    fn discard(&self) {}
+}
+
+/// Close without holding up the caller. On a thread of its own, the port gets
+/// time while it still sends; what does not leave is discarded.
+fn close_port<P: Closing>(p: P, stalled: Duration) {
+    if p.unsent() == 0 {
+        return; // dropped here: nothing to wait for
+    }
+    let _ = std::thread::Builder::new().name("tapkvm-tty-close".into()).spawn(move || {
+        let (begin, mut moved, mut last) = (Instant::now(), Instant::now(), usize::MAX);
+        loop {
+            match p.unsent() {
+                0 => break,
+                n if n < last => (last, moved) = (n, Instant::now()),
+                _ if moved.elapsed() >= stalled || begin.elapsed() >= LAST_BYTES => {
+                    p.discard();
+                    break;
+                }
+                _ => {}
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    });
 }
 
 /// The open port for `out`, reopened when the settings changed or after an error.
-fn serial_port<'a>(slot: &'a mut Option<(Output, std::fs::File)>, out: &Output) -> std::io::Result<&'a mut std::fs::File> {
+fn serial_port<'a>(slot: &'a mut Option<(Output, SerialPort)>, out: &Output) -> std::io::Result<&'a mut std::fs::File> {
     if slot.as_ref().is_none_or(|(o, _)| o != out) {
         let Output::Serial { port, baud, .. } = out else {
             return Err(std::io::Error::other("not a serial adapter"));
@@ -177,7 +286,7 @@ fn drain(f: &mut std::fs::File) {
     }
 }
 
-fn serial_write(slot: &mut Option<(Output, std::fs::File)>, out: &Output, bytes: &[u8]) -> std::io::Result<()> {
+fn serial_write(slot: &mut Option<(Output, SerialPort)>, out: &Output, bytes: &[u8]) -> std::io::Result<()> {
     let f = serial_port(slot, out)?;
     let (mut sent, mut waits) = (0, 0);
     let mut failed = None;
@@ -212,22 +321,22 @@ fn serial_write(slot: &mut Option<(Output, std::fs::File)>, out: &Output, bytes:
 }
 
 /// Ask the adapter who it is and read the answer.
-fn probe(slot: &mut Option<(Output, std::fs::File)>, out: &Output, adapter: Adapter) -> ProbeResult {
+fn probe(slot: &mut Option<(Output, SerialPort)>, out: &Output, adapter: Adapter) -> ProbeResult {
     let Output::Serial { port, baud, .. } = out else {
-        return Err("not a serial adapter".into());
+        return Err(NoAnswer::Fault("not a serial adapter".into()));
     };
     let Some(request) = adapter::probe_request(adapter) else {
-        return Err("this adapter cannot be asked".into());
+        return Err(NoAnswer::Fault("this adapter cannot be asked".into()));
     };
     match serial_port(slot, out) {
         Ok(f) => drain(f),
-        Err(e) => return Err(format!("{}: {e}", port.display())),
+        Err(e) => return Err(NoAnswer::Fault(format!("{}: {e}", port.display()))),
     }
     // Not through serial_write: its drain would swallow a quick answer.
-    let f = &mut slot.as_mut().ok_or("port closed")?.1;
+    let f = &mut slot.as_mut().ok_or_else(|| NoAnswer::Fault("port closed".into()))?.1;
     if let Err(e) = f.write_all(&request) {
         *slot = None;
-        return Err(format!("{}: {e}", port.display()));
+        return Err(NoAnswer::Fault(format!("{}: {e}", port.display())));
     }
     let (mut got, mut buf, start) = (Vec::new(), [0u8; 256], Instant::now());
     while start.elapsed() < PROBE_WAIT {
@@ -242,13 +351,42 @@ fn probe(slot: &mut Option<(Output, std::fs::File)>, out: &Output, adapter: Adap
         }
     }
     Err(if got.is_empty() {
-        format!(
-            "no answer on {} at {baud} baud (check the wiring: adapter TX → board RX, RX → TX, GND → GND. Check the speed too)",
+        NoAnswer::Silent(format!(
+            "No answer on {} at {baud} baud. This is normal with one-way wiring: keys can still work, but TapKVM cannot confirm the adapter. To check it, take control in Live preview and type.",
             port.display()
-        )
+        ))
     } else {
-        format!("{} answered, but not like a {} (wrong adapter type or speed?)", port.display(), adapter.label())
+        NoAnswer::Fault(format!("{} answered, but not like a {} (wrong adapter type or speed?)", port.display(), adapter.label()))
     })
+}
+
+/// USB vendors of the boards that run the bridge sketch: Arduino (two), SparkFun,
+/// Adafruit and Espressif. The USB port of such a board goes to the source, and
+/// the sketch reads nothing from it.
+const BRIDGE_BOARD_VENDORS: [&str; 5] = ["2341", "2a03", "1b4f", "239a", "303a"];
+/// Arduino's own USB-to-serial converter: a good port for an adapter.
+const ARDUINO_CONVERTER: (&str, &str) = ("2341", "003b");
+
+/// The ports in `ports` that are the USB port of a board like an Arduino. They
+/// stay in the list: USB-to-serial cables and debug probes also have `ttyACM`
+/// names, and those are correct for an adapter (D201).
+pub fn board_usb_ports(ports: &[String]) -> Vec<String> {
+    board_usb_ports_in(ports, Path::new("/dev"), Path::new("/sys/class/tty"))
+}
+
+fn board_usb_ports_in(ports: &[String], dev: &Path, sys: &Path) -> Vec<String> {
+    let is_board = |port: &String| {
+        // A name under by-id is a link to the ttyACM device.
+        let real = std::fs::canonicalize(dev.join(port.strip_prefix("/dev/")?)).ok()?;
+        let name = real.file_name()?.to_str()?;
+        if !name.starts_with("ttyACM") {
+            return None;
+        }
+        let id = |f: &str| std::fs::read_to_string(sys.join(name).join("device/..").join(f)).map(|s| s.trim().to_string()).ok();
+        let (vendor, product) = (id("idVendor")?, id("idProduct").unwrap_or_default());
+        Some(BRIDGE_BOARD_VENDORS.contains(&vendor.as_str()) && (vendor.as_str(), product.as_str()) != ARDUINO_CONVERTER)
+    };
+    ports.iter().filter(|p| is_board(p) == Some(true)).cloned().collect()
 }
 
 /// Serial ports present on this machine, stable names first.
@@ -363,9 +501,12 @@ mod tests {
     fn probing_an_adapter() {
         let (mut far, port) = pty();
         let (tx, _, _) = start(Output::Serial { adapter: Adapter::Bridge, port, baud: 115_200 });
-        // Silent.
+        // Silent: normal with one-way wiring, so a note and not a fault.
         let e = ask(&tx).recv_timeout(Duration::from_secs(3)).unwrap().unwrap_err();
-        assert!(e.contains("no answer") && e.contains("115200"), "{e}");
+        assert!(matches!(e, NoAnswer::Silent(_)), "{e:?}");
+        let t = e.text();
+        assert!(t.contains("115200") && t.contains("one-way") && t.contains("Live preview"), "{t}");
+        assert!(!t.contains("adapter TX"), "a 5 V adapter must not get this advice: {t}");
         assert_eq!(read_n(&mut far, 5), [0x58, 0x56, 0x10, 0x00, 0xBE]);
         // Answers properly.
         let prx = ask(&tx);
@@ -377,7 +518,7 @@ mod tests {
         read_n(&mut far, 5);
         far.write_all(b"hello").unwrap();
         let e = prx.recv_timeout(Duration::from_secs(3)).unwrap().unwrap_err();
-        assert!(e.contains("not like a"), "{e}");
+        assert!(matches!(&e, NoAnswer::Fault(t) if t.contains("not like a")), "{e:?}");
     }
 
     /// Changing the settings moves the writer to the new place without a restart,
@@ -402,8 +543,108 @@ mod tests {
 
         *output.lock().unwrap() = Output::Serial { adapter: Adapter::Ch9329, port: dir.join("ttyUSB9"), baud: 9600 };
         tx.send(Report::Keyboard([0; 8])).unwrap();
-        assert!(ask(&tx).recv_timeout(Duration::from_secs(3)).unwrap().is_err());
+        let e = ask(&tx).recv_timeout(Duration::from_secs(3)).unwrap().unwrap_err();
+        assert!(matches!(&e, NoAnswer::Fault(t) if t.contains("ttyUSB9")), "{e:?}");
         assert!(err.lock().unwrap().as_deref().is_some_and(|e| e.contains("ttyUSB9")), "the missing port is named");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A port that takes no byte: the question cannot be written, and that is a fault.
+    #[test]
+    fn a_failed_write_is_a_fault() {
+        let out = Output::Serial { adapter: Adapter::Bridge, port: "/dev/full".into(), baud: 115_200 };
+        let e = probe(&mut None, &out, Adapter::Bridge).unwrap_err();
+        assert!(matches!(&e, NoAnswer::Fault(t) if t.contains("/dev/full")), "{e:?}");
+    }
+
+    /// A port whose other end never reads. Like the kernel, its close waits for
+    /// the bytes that were not sent, unless somebody discarded them.
+    struct Stuck {
+        unsent: std::sync::atomic::AtomicUsize,
+        drains: bool,
+        closed: Sender<&'static str>,
+    }
+    impl Closing for Stuck {
+        fn unsent(&self) -> usize {
+            use std::sync::atomic::Ordering::SeqCst;
+            if self.drains {
+                std::thread::sleep(Duration::from_millis(60)); // slower than the test's limit in total
+                let _ = self.unsent.try_update(SeqCst, SeqCst, |n| Some(n.saturating_sub(1)));
+            }
+            self.unsent.load(SeqCst)
+        }
+        fn discard(&self) {
+            self.unsent.store(0, std::sync::atomic::Ordering::SeqCst);
+            let _ = self.closed.send("discarded");
+        }
+    }
+    impl Drop for Stuck {
+        fn drop(&mut self) {
+            if self.unsent.load(std::sync::atomic::Ordering::SeqCst) > 0 {
+                std::thread::sleep(Duration::from_secs(3)); // 30 s on a real port
+            }
+            let _ = self.closed.send("closed");
+        }
+    }
+
+    /// Closing a port that never sends does not hold up the caller (the writer
+    /// thread, the console's worker). A slow port that does send gets the time it
+    /// needs: the last keys-up and a pasted command leave completely.
+    #[test]
+    fn closing_a_port_that_never_drains_does_not_wait() {
+        for (drains, want) in [(false, vec!["discarded", "closed"]), (true, vec!["closed"])] {
+            let (tx, rx) = channel();
+            let t = Instant::now();
+            close_port(Stuck { unsent: 8.into(), drains, closed: tx }, Duration::from_millis(200));
+            assert!(t.elapsed() < Duration::from_secs(1), "drains={drains}: the caller waited {:?}", t.elapsed());
+            assert_eq!(rx.iter().collect::<Vec<_>>(), want, "drains={drains}");
+        }
+    }
+
+    /// The real kernel behaviour. It needs a UART of this machine with nothing
+    /// connected: `TAPKVM_TEST_UART=/dev/ttyS0 cargo test … -- --ignored a_real_uart`.
+    #[test]
+    #[ignore = "needs a real serial port"]
+    fn a_real_uart_that_never_drains_closes_at_once() {
+        let mut f = open_serial(Path::new(&std::env::var("TAPKVM_TEST_UART").unwrap()), 115_200).unwrap();
+        // SAFETY: the fd is open and `t` is a valid termios. Hardware flow
+        // control with no cable: nothing is ever sent.
+        unsafe {
+            let mut t: libc::termios = std::mem::zeroed();
+            libc::tcgetattr(f.as_raw_fd(), &mut t);
+            t.c_cflag |= libc::CRTSCTS;
+            assert_eq!(libc::tcsetattr(f.as_raw_fd(), libc::TCSANOW, &t), 0);
+        }
+        f.write_all(&[0; 13]).unwrap();
+        let t = Instant::now();
+        drop(f);
+        assert!(t.elapsed() < Duration::from_secs(1), "the close waited {:?}", t.elapsed());
+    }
+
+    /// The Micro's own USB port gets a mark. A USB-to-serial cable and a debug
+    /// probe have the same kind of name and get none.
+    #[test]
+    fn the_usb_port_of_an_arduino_is_marked() {
+        let dir = crate::testtmp::dir("kvm-ports-own");
+        let (dev, sys) = (dir.join("dev"), dir.join("sys"));
+        std::fs::create_dir_all(dev.join("serial/by-id")).unwrap();
+        for (n, vendor, product) in [
+            ("ttyACM0", "2341", "8037"), // Micro
+            ("ttyACM1", "1a86", "55d4"), // CH9102 cable
+            ("ttyACM2", "2e8a", "000c"), // Pico debug probe
+            ("ttyACM3", "2341", "003b"), // Arduino USB-to-serial converter
+        ] {
+            std::fs::write(dev.join(n), b"").unwrap();
+            std::fs::create_dir_all(sys.join(n).join("device")).unwrap();
+            std::fs::write(sys.join(n).join("idVendor"), format!("{vendor}\n")).unwrap();
+            std::fs::write(sys.join(n).join("idProduct"), format!("{product}\n")).unwrap();
+        }
+        std::fs::write(dev.join("serial0"), b"").unwrap();
+        std::os::unix::fs::symlink("../../ttyACM0", dev.join("serial/by-id/usb-Arduino_LLC_Arduino_Micro-if00")).unwrap();
+        let ports = serial_ports_with(&dev, &sys);
+        assert_eq!(ports.len(), 6, "none is hidden: {ports:?}");
+        assert_eq!(board_usb_ports_in(&ports, &dev, &sys), ["/dev/serial/by-id/usb-Arduino_LLC_Arduino_Micro-if00", "/dev/ttyACM0"]);
+        assert_eq!(board_usb_ports_in(&["/dev/ttyACM9".into()], &dev, &sys), Vec::<String>::new(), "unplugged");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

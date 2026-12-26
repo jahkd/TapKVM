@@ -53,6 +53,8 @@ rmdir /mnt/tapkvm/* /mnt/tapkvm 2>/dev/null || true
 # removing them could open the device up; change them on the new install.
 rm -f /etc/systemd/journald.conf.d/tapkvm-zz-storage.conf /etc/modules-load.d/tapkvm-admin.conf \
       /etc/systemd/timesyncd.conf.d/50-tapkvm.conf
+# The Wi-Fi choice too: a unit that --no-wifi left turned off would look like a choice of the owner (D200).
+wifi_choice_forget
 systemctl daemon-reload 2>/dev/null || true
 systemctl restart systemd-journald 2>/dev/null || true
 systemctl try-restart systemd-timesyncd 2>/dev/null || true

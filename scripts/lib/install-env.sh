@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # Install choices kept between installer runs (D134). Updates re-run the
-# installer with only --yes, so a choice the owner made once (no USB gadget,
+# installer with only --yes, so a choice the owner made once (no USB gadget, no Wi-Fi,
 # the Pi 5 camera port, no zsh, whether to move the network to NetworkManager)
 # must come from somewhere: /etc/tapkvm/install.env, KEY=value lines.
 # The file is read as data, never sourced. A command-line option wins and is
@@ -12,12 +12,13 @@ install_env_get() { # install_env_get KEY -> value (letters, digits, _ and - onl
   sed -n "s/^$1=\([A-Za-z0-9_-]*\)\$/\1/p" "$INSTALL_ENV" 2>/dev/null | tail -1
 }
 
-# install_env_load: fill USB_GADGET, SERIAL_ADAPTER, PI5_PORT, TAPKVM_ZSH, NETWORK_SWITCH from
+# install_env_load: fill USB_GADGET, WIFI, SERIAL_ADAPTER, PI5_PORT, TAPKVM_ZSH, NETWORK_SWITCH from
 # the file unless the command line set them (SET_* = 1). Unknown values are ignored.
 install_env_load() {
   local v
   [ -f "$INSTALL_ENV" ] || return 0
   v=$(install_env_get USB_GADGET); [ "${SET_USB_GADGET:-0}" = 1 ] || case "$v" in 0|1) USB_GADGET=$v ;; esac
+  v=$(install_env_get WIFI); [ "${SET_WIFI:-0}" = 1 ] || case "$v" in 0|1) WIFI=$v ;; esac
   v=$(install_env_get SERIAL_ADAPTER); [ "${SET_SERIAL_ADAPTER:-0}" = 1 ] || case "$v" in 0|1) SERIAL_ADAPTER=$v ;; esac
   v=$(install_env_get PI5_PORT); [ "${SET_PI5_PORT:-0}" = 1 ] || case "$v" in cam0|cam1) PI5_PORT=$v ;; esac
   v=$(install_env_get ZSH); if [ "${SET_ZSH:-0}" != 1 ] && [ "$v" = 0 ]; then export TAPKVM_ZSH=0; fi
@@ -30,6 +31,7 @@ install_env_save() {
   {
     echo "# Choices this device was installed with (D134); later installer runs and updates use them again."
     echo "USB_GADGET=${USB_GADGET:-1}"
+    echo "WIFI=${WIFI:-1}"
     echo "SERIAL_ADAPTER=${SERIAL_ADAPTER:-0}"
     echo "PI5_PORT=${PI5_PORT:-cam1}"
     echo "ZSH=${TAPKVM_ZSH:-1}"

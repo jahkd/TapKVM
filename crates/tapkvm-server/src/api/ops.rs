@@ -937,7 +937,11 @@ fn kvm_json(app: &App) -> Value {
     let s = crate::kvm::KvmSettings::load(app);
     let (available, note) = app.kvm.availability(app);
     let c = app.kvm.controller();
+    let ports = crate::kvm::serial_ports();
+    let board_usb = crate::kvm::board_usb_ports(&ports);
     json!({
+        "port_warning": crate::kvm::port_warning(&s, &board_usb, &ports), "board_usb_ports": board_usb,
+        "unconfirmed": s.adapter.is_serial() && app.kvm.unconfirmed(app),
         "enabled": s.enabled, "mouse_mode": s.mode.as_str(), "rel_step": s.rel_step, "rel_scale": s.rel_scale,
         "usb_speed": s.usb_speed.as_str(), "usb_power": if s.bus_powered { "bus" } else { "self" }, "usb_ma": s.usb_ma,
         "media": s.media,
@@ -946,7 +950,7 @@ fn kvm_json(app: &App) -> Value {
         "layouts": crate::kvm::layout::LAYOUTS.iter().map(|l| json!({ "id": l.id, "name": l.name, "missing": l.missing_ascii() })).collect::<Vec<_>>(),
         "adapter": s.adapter.as_str(), "serial_port": s.serial_port, "serial_baud": s.serial_baud,
         "adapters": crate::kvm::Adapter::ALL.map(|a| json!({ "id": a.as_str(), "label": a.label(), "serial": a.is_serial(), "default_baud": a.default_baud() })),
-        "ports": crate::kvm::serial_ports(), "bauds": crate::kvm::adapter::BAUDS, "adapter_info": app.kvm.adapter_info(),
+        "ports": ports, "bauds": crate::kvm::adapter::BAUDS, "adapter_info": app.kvm.adapter_info(),
         "available": available, "note": note, "help": app.kvm.help(app), "usb_state": crate::kvm::usb_state(),
         "controller": c.map(|c| json!({"user": c.user, "ip": c.ip, "since_s": c.since.elapsed().as_secs()})),
     })

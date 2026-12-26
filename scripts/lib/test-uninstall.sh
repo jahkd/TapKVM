@@ -26,6 +26,7 @@ install_fake() {
   echo bin > /usr/local/bin/tapkvm-server; echo bin > /usr/local/bin/tapkvm-client
   echo unit > /etc/systemd/system/tapkvm-server.service; echo unit > /etc/systemd/system/tapkvm-netd.service
   echo conf > /etc/ssh/sshd_config.d/10-tapkvm.conf; echo conf > /etc/systemd/system.conf.d/tapkvm-watchdog.conf
+  mkdir -p /etc/systemd/system/smartmontools.service.d; echo conf > /etc/systemd/system/smartmontools.service.d/tapkvm-no-disk.conf
   echo cfg > /etc/tapkvm/config.toml; echo db > /var/lib/tapkvm/tapkvm.db
   getent passwd tapkvm >/dev/null || useradd --system --user-group tapkvm
   echo other > /etc/ssh/sshd_config.d/50-other.conf
@@ -37,7 +38,7 @@ out=$(bash /tapkvm/scripts/uninstall.sh --yes 2>&1) && fail "no installation acc
 install_fake
 # Normal: programs, units and drop-ins gone; data, user and other files kept.
 bash /tapkvm/scripts/uninstall.sh --yes >/tmp/out 2>&1 || { cat /tmp/out; fail "uninstall failed"; }
-for f in /usr/local/bin/tapkvm-server /usr/local/bin/tapkvm-client /etc/systemd/system/tapkvm-server.service /etc/systemd/system/tapkvm-netd.service /etc/ssh/sshd_config.d/10-tapkvm.conf /etc/systemd/system.conf.d/tapkvm-watchdog.conf; do
+for f in /usr/local/bin/tapkvm-server /usr/local/bin/tapkvm-client /etc/systemd/system/tapkvm-server.service /etc/systemd/system/tapkvm-netd.service /etc/ssh/sshd_config.d/10-tapkvm.conf /etc/systemd/system.conf.d/tapkvm-watchdog.conf /etc/systemd/system/smartmontools.service.d; do
   [ ! -e "$f" ] || fail "$f left"; ok
 done
 [ -f /var/lib/tapkvm/tapkvm.db ] && [ -f /etc/tapkvm/config.toml ] || fail "data deleted without --purge"; ok

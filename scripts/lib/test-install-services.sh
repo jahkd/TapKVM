@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# Test of two installer helpers (scripts/install/lib.sh): Wi-Fi stays off when
+# the owner wants that, and smartd does not fail on a device without a disk
+# that it can monitor. rfkill, nmcli, systemctl and smartd are stand-ins that
+# write down their calls. No root needed, nothing outside a temporary folder changes.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+fail() { echo "FAIL: $*" >&2; [ ! -f "$T/calls" ] || sed 's/^/  call: /' "$T/calls" >&2; exit 1; }
+n=0; ok() { n=$((n + 1)); }
+U=tapkvm-rfkill-unblock.service
+
+mkdir -p "$T/bin"
+for c in rfkill nmcli; do printf '#!/bin/sh\necho "%s $*" >> "$CALLS"\n' "$c" > "$T/bin/$c"; done
+cat > "$T/bin/systemctl" <<'EOS'
+#!/bin/sh
+echo "systemctl $*" >> "$CALLS"
+case "$1" in
+  is-enabled) echo "${UNIT_STATE:-enabled}" ;;
+  is-failed) [ "${SMARTD_FAILED:-0}" = 1 ] ;;
+esac
+EOS
+chmod +x "$T/bin/"*
+
+run() { # run 'assignments; function' in a new shell with the stand-ins
+  : > "$T/calls"
+  CALLS="$T/calls" PATH="$T/bin:$PATH" SYSTEMD_DIR="$T/etc" SYSTEMD_VENDOR_DIRS="$T/vendor" \
+    bash -c "set -euo pipefail; REPO=.; source scripts/install/lib.sh; $1" > "$T/out" 2>&1 || { cat "$T/out" >&2; fail "'$1' ended with an error"; }
+}
+called() { grep -qF -- "$1" "$T/calls"; }
+fresh() { rm -rf "${T:?}/etc" "${T:?}/vendor"; mkdir -p "$T/etc" "$T/vendor"; }
+
+# --- Wi-Fi
+fresh
+run 'wifi_radio_setup; echo "WIFI=$WIFI"'
+called "rfkill unblock wifi" && called "systemctl enable $U" || fail "a new device: Wi-Fi goes on"; ok
+grep -q "rfkill unblock wifi" "$T/etc/$U" || fail "the unit is missing"; ok
+grep -q -- "--no-wifi" "$T/out" || fail "the output does not name --no-wifi"; ok
+run 'WIFI=0 SET_WIFI=1; wifi_radio_setup'
+called "rfkill unblock" && fail "--no-wifi turned Wi-Fi on"; ok
+called "systemctl disable $U" || fail "--no-wifi leaves the unit on"; ok
+# The owner turned the unit off by hand: a later run or update keeps that.
+export UNIT_STATE=disabled
+run 'wifi_radio_setup; echo "WIFI=$WIFI"'
+called "rfkill unblock" && fail "an update turned Wi-Fi on again"; ok
+called "systemctl enable" && fail "an update turned the unit on again"; ok
+grep -qx "WIFI=0" "$T/out" || fail "the choice is not kept for install.env"; ok
+# A reset puts the device back to new: the unit that is off is no choice any more.
+echo unit > "$T/etc/$U"
+run 'wifi_choice_forget; [ ! -e "$SYSTEMD_DIR/'$U'" ]; wifi_radio_setup; echo "WIFI=$WIFI"'
+called "rfkill unblock wifi" && grep -qx "WIFI=1" "$T/out" || fail "--reset keeps Wi-Fi off"; ok
+grep -qx wifi_choice_forget scripts/install/12-reset.sh || fail "--reset does not forget the Wi-Fi choice"; ok
+run 'WIFI=1 SET_WIFI=1; wifi_radio_setup'
+called "rfkill unblock wifi" && called "nmcli radio wifi on" && called "systemctl enable $U" || fail "--wifi turns it on again"; ok
+unset UNIT_STATE
+
+# --- smartd
+for u in smartmontools smartd; do
+  fresh; echo unit > "$T/vendor/$u.service"
+  SMARTD_FAILED=1 run smartd_setup
+  D="$T/etc/$u.service.d/tapkvm-no-disk.conf"
+  [ -f "$D" ] || fail "$u: no drop-in"; ok
+  called "systemctl daemon-reload" && called "systemctl restart $u.service" || fail "$u: the failed state stays"; ok
+  run smartd_setup
+  called "systemctl restart" && fail "$u: restarted without need"; ok
+done
+[ ! -e "$T/etc/smartmontools.service.d" ] || fail "a drop-in for a unit that is not there"; ok
+fresh; run smartd_setup
+[ -z "$(ls -A "$T/etc")" ] || fail "no smartd here, but something was written"; ok
+
+# The condition itself, as systemd passes it to the shell ($$ is one $).
+fresh; echo unit > "$T/vendor/smartd.service"; run smartd_setup
+COND=$(sed -n "s/^ExecCondition=\/bin\/sh -c '\(.*\)'\$/\1/p" "$T/etc/smartd.service.d/tapkvm-no-disk.conf" | sed 's/\$\$/$/g')
+[ -n "$COND" ] || fail "no ExecCondition"; ok
+for c in 0:start 17:skip 16:start 2:start 1:start; do
+  printf '#!/bin/sh\nexit %s\n' "${c%%:*}" > "$T/bin/smartd"; chmod +x "$T/bin/smartd"
+  if PATH="$T/bin:$PATH" sh -c "$COND"; then got=start; else got=skip; fi
+  [ "$got" = "${c#*:}" ] || fail "smartd exit ${c%%:*}: $got, expected ${c#*:}"; ok
+done
+echo "install-services test: $n checks passed"

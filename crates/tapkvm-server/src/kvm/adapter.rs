@@ -14,10 +14,10 @@
 //! |---|---|---|
 //! | `gadget` | the board's own USB port in device mode (D44); no adapter | — |
 //! | `ch9329` | WCH CH9329 UART-to-USB-HID chip, sold as ready-made modules and cables | 9600 8N1 by default |
-//! | `bridge` | a microcontroller board running the TapKVM HID bridge firmware (`firmware/tapkvm-hid-bridge`: Raspberry Pi Pico) | 115200 8N1 |
+//! | `bridge` | a microcontroller board running the TapKVM HID bridge firmware (`firmware/tapkvm-hid-bridge`: Raspberry Pi Pico; `firmware/arduino`: Arduino Micro and similar) | 115200 8N1 |
 //!
 //! The CH9329 format follows WCH's "CH9329 serial communication protocol"
-//! document. Neither adapter kind has been tried on hardware yet (ROADMAP B7).
+//! document. The bridge works on an Arduino Micro with one-way wiring.
 
 use super::*;
 

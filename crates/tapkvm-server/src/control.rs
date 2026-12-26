@@ -604,11 +604,14 @@ pub async fn execute(db: &Db, app: Option<&App>, c: Ctl) -> anyhow::Result<Value
                 let _ = tokio::task::block_in_place(|| a.kvm.probe(a));
             }
             let (available, note) = a.kvm.availability(a);
+            let ports = crate::kvm::serial_ports();
             json!({
+                "help": a.kvm.help(a),
+                "port_warning": crate::kvm::port_warning(&s, &crate::kvm::board_usb_ports(&ports), &ports),
                 "enabled": s.enabled, "adapter": s.adapter.as_str(), "adapter_label": s.adapter.label(),
                 "serial_port": s.serial_port, "serial_baud": s.serial_baud, "mouse_mode": s.mode.as_str(),
                 "available": available, "note": note, "usb_state": crate::kvm::usb_state(),
-                "adapter_info": a.kvm.adapter_info(), "ports": crate::kvm::serial_ports(),
+                "adapter_info": a.kvm.adapter_info(), "ports": ports,
             })
         }
         Ctl::Tools { enable, once } => {
