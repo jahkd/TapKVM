@@ -118,7 +118,7 @@ pub fn probe(f: Feature, p: &Probe) -> Cap {
                 return Cap::yes("test pattern (no device)");
             }
             let nodes = crate::v4l2::list_video_nodes(&at("sys/class/video4linux"));
-            match nodes.iter().filter(|v| crate::v4l2::capture_rank(v).is_some()).max_by_key(|v| crate::v4l2::capture_rank(v)) {
+            match nodes.iter().filter(|v| crate::v4l2::selectable(v)).max_by_key(|v| crate::v4l2::capture_rank(v)) {
                 Some(v) => Cap::yes(format!("{} ({})", v.dev, if v.name.is_empty() { &v.driver } else { &v.name })),
                 None => Cap::no("no capture device: no video4linux node that captures (is the HDMI board or grabber connected?)"),
             }

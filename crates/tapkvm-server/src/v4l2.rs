@@ -123,8 +123,17 @@ pub struct VideoNode {
     pub index: u32,
     /// The bus of the device: `usb`, `pci`, `platform`.
     pub bus: String,
-    /// USB vendor number (four hex digits), empty for other buses.
+    /// USB vendor and product number (four hex digits), empty for other buses.
     pub vendor: String,
+    pub product: String,
+}
+
+impl VideoNode {
+    /// Is this the same device, perhaps under another `/dev/videoN`?
+    fn is_same(&self, o: &VideoNode) -> bool {
+        let id = |v: &VideoNode| (v.name.clone(), v.driver.clone(), v.bus.clone(), v.vendor.clone(), v.product.clone());
+        id(self) == id(o)
+    }
 }
 
 /// Drivers (and name parts) of nodes that are not HDMI capture: hardware
@@ -182,8 +191,14 @@ const NOT_CAPTURE: &[&str] = &[
 /// USB vendors that make capture chips: MacroSilicon (two numbers), Magewell.
 const CARD_VENDORS: &[&str] = &["534d", "345f", "2935"];
 /// Names of capture cards, and names of cameras.
-const CARD_NAMES: &[&str] = &["capture", "hdmi", "grabber", "cam link"];
-const CAMERA_NAMES: &[&str] = &["camera", "webcam", "facecam"];
+const CARD_NAMES: &[&str] = &["capture", "hdmi", "grabber", "cam link", "screen share"];
+const CAMERA_NAMES: &[&str] = &["camera", "webcam", "facecam", "facetime", "streamcam", "lifecam"];
+/// USB vendors that make webcams: Logitech, Microsoft, Apple, Chicony.
+const CAMERA_VENDORS: &[&str] = &["046d", "045e", "05ac", "04f2"];
+/// The rank of a camera ([`capture_rank`]). TapKVM never selects one by itself.
+const CAMERA: u8 = 0;
+/// From this rank on, a device is an HDMI capture device for sure.
+const KNOWN_CARD: u8 = 3;
 
 /// Names of CSI/HDMI receivers TapKVM captures from directly.
 const RECEIVERS: &[&str] =
@@ -211,6 +226,7 @@ pub fn list_video_nodes(sys_root: &Path) -> Vec<VideoNode> {
             index: read("index").parse().unwrap_or(0),
             bus: read_name("device/subsystem"),
             vendor: read("device/../idVendor"),
+            product: read("device/../idProduct"),
         });
     }
     out.sort_by_key(|v| v.dev[10..].parse::<u32>().unwrap_or(u32::MAX));
@@ -219,7 +235,7 @@ pub fn list_video_nodes(sys_root: &Path) -> Vec<VideoNode> {
 
 /// Can this node be an HDMI capture source? `None` = no; otherwise a rank
 /// (higher is better): a CSI/HDMI receiver, a PCIe card, a known USB capture
-/// card, another USB video device, anything else, and last a camera (D211): it
+/// card, another USB video device, anything else, and [`CAMERA`] (D211): it
 /// shows the room to the viewers.
 pub fn capture_rank(v: &VideoNode) -> Option<u8> {
     let name = v.name.to_ascii_lowercase();
@@ -238,9 +254,9 @@ pub fn capture_rank(v: &VideoNode) -> Option<u8> {
     } else if v.bus == "pci" {
         4
     } else if CARD_VENDORS.contains(&v.vendor.as_str()) || CARD_NAMES.iter().any(|x| name.contains(x)) {
-        3
-    } else if CAMERA_NAMES.iter().any(|x| name.contains(x)) {
-        0
+        KNOWN_CARD
+    } else if CAMERA_NAMES.iter().any(|x| name.contains(x)) || CAMERA_VENDORS.contains(&v.vendor.as_str()) {
+        CAMERA
     } else if drv == "uvcvideo" {
         2
     } else {
@@ -248,11 +264,34 @@ pub fn capture_rank(v: &VideoNode) -> Option<u8> {
     })
 }
 
+/// Can TapKVM select this node by itself? Not a camera (D211).
+pub fn selectable(v: &VideoNode) -> bool {
+    capture_rank(v).is_some_and(|r| r > CAMERA)
+}
+
+/// Is `/dev/videoN` a camera now (D211)? The number of a device changes, so it never
+/// selects a camera. A stable name (`/dev/v4l/by-id/...`) in the configuration does.
+pub fn is_camera(dev: &str) -> bool {
+    list_video_nodes(&sys_v4l()).iter().any(|v| v.dev == dev && capture_rank(v) == Some(CAMERA))
+}
+
+/// Is there a device for this configuration now that is not a camera?
+pub fn resolves(configured: &str) -> bool {
+    let dev = resolve_now(configured);
+    device_exists(&dev) && !is_camera(&dev)
+}
+
+/// Is a camera the only video device? For the message on the dashboard.
+pub fn only_a_camera() -> bool {
+    let nodes = list_video_nodes(&sys_v4l());
+    nodes.iter().any(|v| capture_rank(v) == Some(CAMERA)) && !nodes.iter().any(selectable)
+}
+
 /// The capture node to use, from the machine's video nodes (D134).
 pub fn pick_capture(nodes: &[VideoNode]) -> Option<String> {
     let mut best: Option<(u8, &VideoNode)> = None;
     for v in nodes {
-        if let Some(r) = capture_rank(v)
+        if let Some(r) = capture_rank(v).filter(|r| *r > CAMERA)
             && best.is_none_or(|(b, _)| r > b)
         {
             best = Some((r, v));
@@ -270,24 +309,27 @@ pub fn device_exists(dev: &str) -> bool {
 }
 
 /// The capture card to use now (D211): `current` while it is there, else the card
-/// under its new name. `rank` is the best rank seen: a device of a lower rank, such
-/// as a camera, never takes the place of a card that was unplugged.
-pub fn current_card(current: &str, rank: &mut Option<u8>) -> Option<String> {
-    let there = device_exists(current);
-    if !current.starts_with("/dev/video") {
-        return there.then(|| current.to_string());
+/// under its new name. `seen` is the card in use. After it is unplugged, only the same
+/// card or a known capture card takes its place, never a webcam with its old number.
+pub fn current_card(current: &str, seen: &mut Option<VideoNode>) -> Option<String> {
+    if current.starts_with('/') && !current.starts_with("/dev/video") {
+        return device_exists(current).then(|| current.to_string());
     }
     let mut nodes = list_video_nodes(&sys_v4l());
-    let least = rank.unwrap_or(0);
-    let good = |v: &VideoNode| capture_rank(v).is_some_and(|r| r >= least);
-    let known = nodes.iter().find(|v| v.dev == current);
-    if there && known.is_none_or(good) {
-        *rank = known.and_then(capture_rank).or(*rank);
+    let good = |v: &VideoNode| {
+        let known = capture_rank(v).is_some_and(|r| r >= KNOWN_CARD);
+        selectable(v) && seen.as_ref().is_none_or(|s| known || v.is_same(s))
+    };
+    let named = nodes.iter().find(|v| v.dev == current).cloned();
+    if device_exists(current) && named.as_ref().is_none_or(good) {
+        *seen = named.or(seen.take());
         return Some(current.to_string());
     }
     nodes.retain(good);
-    let found = pick_capture(&nodes).filter(|d| device_exists(d))?;
-    *rank = nodes.iter().find(|v| v.dev == found).and_then(capture_rank);
+    // The same card before another known one.
+    let same = nodes.iter().find(|v| seen.as_ref().is_some_and(|s| v.is_same(s))).map(|v| v.dev.clone());
+    let found = same.or_else(|| pick_capture(&nodes)).filter(|d| device_exists(d))?;
+    *seen = nodes.into_iter().find(|v| v.dev == found);
     Some(found)
 }
 
@@ -298,16 +340,17 @@ pub fn resolve_now(configured: &str) -> String {
 
 /// `video.device`: "auto" (or empty) finds the capture node; a configured
 /// node that is missing or is a codec/ISP node is replaced by the capture
-/// node found, when there is one (D134). Anything else is kept as written.
+/// node found, when there is one (D134). Anything else is kept as written, also
+/// "auto" when nothing is found: the supervisor searches again (D211).
 pub fn resolve_device(configured: &str, sys_root: &Path) -> String {
     let nodes = list_video_nodes(sys_root);
     let found = pick_capture(&nodes);
     let c = configured.trim();
     if c.is_empty() || c == "auto" {
-        return found.unwrap_or_else(|| "/dev/video0".into());
+        return found.unwrap_or_else(|| "auto".into());
     }
     let unusable = match nodes.iter().find(|v| v.dev == c) {
-        Some(v) => capture_rank(v).is_none(),
+        Some(v) => !selectable(v),
         None => c.starts_with("/dev/video") && !device_exists(c),
     };
     match found {
@@ -510,8 +553,9 @@ pub struct CardMode {
     pub height: u32,
     /// Rounded frame rate.
     pub fps: u32,
-    /// The exact rate is `fps * 1000 / 1001` (59.94, 29.97, 23.98).
-    pub ntsc: bool,
+    /// The rate in thousandths when it is not a whole number (59940, 7500). The driver
+    /// has a fraction for it that `v4l2-ctl` does not print.
+    pub milli: Option<u32>,
 }
 
 /// GStreamer's name of a V4L2 pixel format that the pipeline can take.
@@ -555,16 +599,16 @@ fn card_size(line: &str, want: (u32, u32)) -> Option<(u32, u32)> {
     Some((near(want.0, min.0, max.0, sw)?, near(want.1, min.1, max.1, sh)?))
 }
 
-/// The rates of one `Interval:` line, as (rounded, is it 1000/1001 of that).
-fn card_rates(line: &str, want: u32) -> Option<(u32, bool)> {
+/// The rate of one `Interval:` line: rounded, and [`CardMode::milli`].
+fn card_rates(line: &str, want: u32) -> Option<(u32, Option<u32>)> {
     let fps = line.rsplit_once('(')?.1.strip_suffix(" fps)")?;
     let rate: f64 = match fps.split_once('-') {
         Some((lo, hi)) => f64::from(want).clamp(lo.parse().ok()?, f64::max(lo.parse().ok()?, hi.parse().ok()?)),
         None => fps.parse().ok()?,
     };
     let whole = rate.round();
-    let ntsc = (rate - whole).abs() > 0.01 && (rate - whole * 1000.0 / 1001.0).abs() < 0.01;
-    (whole >= 1.0).then_some((whole as u32, ntsc))
+    let milli = ((rate - whole).abs() > 0.0015).then(|| (rate * 1000.0).round() as u32);
+    (whole >= 1.0).then_some((whole as u32, milli))
 }
 
 /// The mode to use, from `v4l2-ctl --list-formats-ext` (D134, D211). Only a mode
@@ -585,12 +629,12 @@ pub fn card_mode(list: &str, width: u32, height: u32, fps: u32) -> Option<CardMo
         } else if let Some(s) = l.strip_prefix("Size: ") {
             size = card_size(s, (width, height));
             if let (Some(format), Some((width, height))) = (format, size) {
-                modes.push((CardMode { format, width, height, fps, ntsc: false }, false));
+                modes.push((CardMode { format, width, height, fps, milli: None }, false));
             }
         } else if let Some(i) = l.strip_prefix("Interval: ")
-            && let (Some(format), Some((width, height)), Some((fps, ntsc))) = (format, size, card_rates(i, fps))
+            && let (Some(format), Some((width, height)), Some((fps, milli))) = (format, size, card_rates(i, fps))
         {
-            modes.push((CardMode { format, width, height, fps, ntsc }, true));
+            modes.push((CardMode { format, width, height, fps, milli }, true));
         }
     }
     let same = |a: &CardMode, b: &CardMode| (a.format, a.width, a.height) == (b.format, b.width, b.height);
@@ -601,7 +645,9 @@ pub fn card_mode(list: &str, width: u32, height: u32, fps: u32) -> Option<CardMo
     let best = listed.iter().filter(|m| fits(m)).max_by_key(|m| area(m)).or_else(|| listed.iter().min_by_key(|m| area(m)))?;
     let (w, h) = (best.width, best.height);
     // Lower is better: (below the wanted rate, no multiple of it, distance, a fraction, raw).
-    let order = |m: &CardMode| (m.fps < fps, m.fps >= fps && m.fps % fps != 0, m.fps.abs_diff(fps), m.ntsc, m.format != "MJPG");
+    let order = |m: &CardMode| {
+        (m.fps < fps, m.fps >= fps && !m.fps.is_multiple_of(fps), m.fps.abs_diff(fps), m.milli.is_some(), m.format != "MJPG")
+    };
     listed.into_iter().filter(|m| (m.width, m.height) == (w, h)).min_by_key(order)
 }
 
@@ -646,7 +692,7 @@ pub fn card_choices(list: &str) -> Vec<CardChoice> {
             let rates: Vec<u32> = if i.starts_with("Discrete") {
                 card_rates(i, 0).map(|r| r.0).into_iter().collect()
             } else {
-                USUAL_RATES.into_iter().filter(|r| card_rates(i, *r) == Some((*r, false))).collect()
+                USUAL_RATES.into_iter().filter(|r| card_rates(i, *r) == Some((*r, None))).collect()
             };
             out.extend(sizes.iter().flat_map(|(w, h)| rates.iter().map(|f| (*w, *h, *f))));
         }
@@ -772,7 +818,7 @@ mod tests {
     }
 
     fn mode(format: &'static str, width: u32, height: u32, fps: u32) -> Option<CardMode> {
-        Some(CardMode { format, width, height, fps, ntsc: false })
+        Some(CardMode { format, width, height, fps, milli: None })
     }
 
     /// D211: only a mode that the card lists is used. Another one gives no picture, for ever.
@@ -784,7 +830,9 @@ mod tests {
         assert_eq!(card_mode(MS2109, 1280, 720, 45), mode("MJPG", 1280, 720, 50), "the lowest rate above");
         assert_eq!(card_mode(MS2109, 1920, 1080, 5), mode("YUY2", 1920, 1080, 5), "the format that has the rate");
         // A rate of 59.94 is another rate than 60 to the driver.
-        assert_eq!(card_mode(NTSC, 1920, 1080, 60), Some(CardMode { ntsc: true, ..mode("NV12", 1920, 1080, 60).unwrap() }));
+        assert_eq!(card_mode(NTSC, 1920, 1080, 60), Some(CardMode { milli: Some(59940), ..mode("NV12", 1920, 1080, 60).unwrap() }));
+        let slow = NTSC.replace("59.940", "7.500");
+        assert_eq!(card_mode(&slow, 1920, 1080, 30), Some(CardMode { milli: Some(7500), ..mode("NV12", 1920, 1080, 8).unwrap() }));
         // Both: the whole number first, it needs no fraction.
         let both = NTSC.replace("(59.940 fps)\n", "(59.940 fps)\n\t\t\tInterval: Discrete 0.017s (60.000 fps)\n");
         assert_eq!(card_mode(&both, 1920, 1080, 60), mode("NV12", 1920, 1080, 60));
@@ -852,7 +900,11 @@ mod tests {
         let pci = VideoNode { bus: "pci".into(), ..node("/dev/video4", "00-00 Pro Capture HDMI", "ProCapture", 0) };
         assert_eq!(pick(&[&cam, &pci]).as_deref(), Some("/dev/video4"), "a PCIe card");
         assert_eq!(pick(&[&usb("/dev/video2", "USB Video", "534d"), &pci]).as_deref(), Some("/dev/video4"));
-        assert_eq!(pick(&[&cam]).as_deref(), Some("/dev/video0"), "the only device");
+        assert_eq!(pick(&[&cam]), None, "a camera is never selected, also when it is the only device");
+        let brio = usb("/dev/video0", "Logitech BRIO", "046d");
+        assert_eq!(pick(&[&brio]), None, "a maker of webcams");
+        let share = usb("/dev/video1", "Logitech Screen Share", "046d");
+        assert_eq!(pick(&[&brio, &share]).as_deref(), Some("/dev/video1"), "its capture device");
         // The camera of a laptop on the PCI bus is no capture card.
         let ipu = VideoNode { bus: "pci".into(), ..node("/dev/video1", "Intel IPU6 ISYS Capture 0", "intel-ipu6-isys", 0) };
         assert_eq!(pick(&[&ipu]), None);
@@ -866,6 +918,7 @@ mod tests {
             index,
             bus: if driver == "uvcvideo" { "usb".into() } else { "platform".into() },
             vendor: String::new(),
+            product: String::new(),
         }
     }
 
@@ -924,7 +977,7 @@ mod tests {
             "a stable link is kept"
         );
         let _ = std::fs::remove_dir_all(&d);
-        assert_eq!(resolve_device("auto", &d), "/dev/video0", "nothing found: the old default");
+        assert_eq!(resolve_device("auto", &d), "auto", "nothing found: the search goes on later");
     }
 
     #[test]

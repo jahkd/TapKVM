@@ -24,9 +24,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 - **Capture cards get only a mode that they have (D211).** Before, a card without the configured size or frame rate gave no picture.
 - **After you disconnect a capture card, the hardware encoder stays.** Before, TapKVM used the software encoder until the next restart.
-- **A capture card that comes back under another name is found.** A webcam never takes its place.
-- PCIe capture cards are found before webcams, and their sound comes from the same card, not from the microphone of the PC.
+- **A capture card that comes back under another name is found.** Only the same card or a known capture card takes its place.
+- PCIe capture cards are found, and their sound comes from the same card, not from the microphone of the PC.
+- Capture cards with rates such as 59.94 or 7.5 frames a second give a picture.
 - A JPEG capture card needs less processor time when the stream has fewer frames than the card. TapKVM drops the unwanted frames before it decodes them.
+
+### Security
+
+- **TapKVM never selects a webcam by itself (D211).** Before, a webcam was used when no capture card was there, and viewers saw the room. The sound comes only from the device that gives the picture. If your capture card has the name of a camera, set `[video] device` to its name in `/dev/v4l/by-id/`. The dashboard shows a message in this case.
 
 ## [1.5.0] - 2026-12-26
 

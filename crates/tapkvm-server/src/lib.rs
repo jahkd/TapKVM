@@ -775,16 +775,17 @@ async fn print_pipelines(mut cfg: Config, backend: Option<String>) -> anyhow::Re
     let e = pipeline::detect_encoder(&cfg).await;
     println!("# backend {}, encoder {}", b.as_str(), e.as_str());
     if pipeline::no_device(&cfg, b) {
-        println!("# no capture device at {}: the server waits for one", cfg.video.device);
+        println!("# no capture device ({}): the server waits for one", cfg.video.device);
         return Ok(());
     }
-    // The same choices as the supervisor makes (input.rs).
+    // As the supervisor does it (input.rs), but with the mode of the config file: the
+    // choice of the admin page (`video.card_mode`) is in the database.
     let v = &cfg.video;
     let card = if b == pipeline::Backend::Uvc { v4l2::read_card_mode(&v.device, v.width, v.height, v.fps).await } else { None };
     let timings = if b.uses_dv_timings() { v4l2::query_dv_timings(&v.device).await.ok().flatten() } else { None };
     let src = match timings {
         Some(t) => quality::SourceMode { width: t.width, height: t.height, fps: t.fps },
-        None => input::card_source(v, card),
+        None => input::card_source((v.width, v.height, v.fps), card),
     };
     let (pixel_format, colorimetry) = input::capture_formats(b, &v.device, card).await;
     let profile = edid::EdidProfile::parse(&v.edid_profile).unwrap_or(edid::EdidProfile::P1080p30);
@@ -801,7 +802,7 @@ async fn print_pipelines(mut cfg: Config, backend: Option<String>) -> anyhow::Re
             colorimetry,
             test_overlay: pipeline::element_exists(&cfg, "timeoverlay").await,
             pi_codec: crate::v4l2::pi_codec(),
-            ntsc: card.is_some_and(|m| m.ntsc),
+            milli: card.and_then(|m| m.milli),
         };
         println!(
             "\n# level {i}: {}x{}@{} {} kbps\n{}",

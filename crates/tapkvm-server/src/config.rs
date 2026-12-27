@@ -296,7 +296,7 @@ impl Default for VideoCfg {
     fn default() -> Self {
         Self {
             backend: "auto".into(),
-            device: "/dev/video0".into(),
+            device: "auto".into(),
             encoder: "auto".into(),
             edid_profile: crate::input::RATE_AUTO.into(),
             width: 1920,

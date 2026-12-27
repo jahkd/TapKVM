@@ -71,7 +71,7 @@ fn golden_video_pipelines() {
                         colorimetry: None,
                         test_overlay: true,
                         pi_codec: true,
-                        ntsc: false,
+                        milli: None,
                     };
                     out.push_str(&format!(
                         "[{} {} | {label} | zero_copy={zero_copy}]\n{}\n",
@@ -98,7 +98,7 @@ fn golden_video_pipelines() {
                 colorimetry: col,
                 test_overlay: false,
                 pi_codec: true,
-                ntsc: false,
+                milli: None,
             };
             out.push_str(&format!("[{} | format={fmt:?} colorimetry={col:?}]\n{}\n", b.as_str(), video_args(&p).join(" ")));
         }
@@ -117,7 +117,7 @@ fn golden_video_pipelines() {
             colorimetry: None,
             test_overlay: false,
             pi_codec: false,
-            ntsc: false,
+            milli: None,
         };
         out.push_str(&format!("[uvc v4l2 (not a Pi) | {label}]\n{}\n", video_args(&p).join(" ")));
     }

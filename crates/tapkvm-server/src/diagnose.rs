@@ -33,10 +33,32 @@ pub const NO_SIGNAL: &str = "No HDMI signal: check that the source is switched o
 /// D211: no capture card, or it was disconnected.
 pub const NO_CARD: &str = "No capture device: connect the USB capture card, or try another USB port. The picture starts by itself.";
 
+/// The same on a board with a camera connector: the HDMI board can be the cause.
+pub const NO_BOARD: &str =
+    "No capture device: check the flat cable of the HDMI capture board, or connect a USB capture card. The picture starts by itself.";
+
+/// D211: TapKVM never selects a camera by itself.
+pub const ONLY_CAMERA: &str = "Only a camera is connected, and TapKVM does not show it. Connect the capture card. If this device is the capture card, set [video] device to its name in /dev/v4l/by-id/ in the configuration file.";
+
+/// The device is there, but `v4l2-ctl` gives nothing.
+pub const NO_ANSWER: &str = "The capture device does not answer. Connect it again, and check that the package v4l-utils is installed.";
+
+/// Is `hint` about a missing capture device?
+pub fn is_no_device(hint: &str) -> bool {
+    [NO_CARD, NO_BOARD, ONLY_CAMERA, NO_ANSWER].contains(&hint)
+}
+
 /// Did the capture device itself fail? Then the encoder is not the cause.
 pub fn is_capture_failure(reason: &str) -> bool {
     // Not "Internal data stream error": the source says that too when the encoder refuses.
-    const CAUSES: [&str; 5] = ["Cannot identify device", "Could not open", "Could not read", "is not a capture device", "is busy"];
+    const CAUSES: [&str; 6] = [
+        "Cannot identify device",
+        "Could not open",
+        "Could not read",
+        "is not a capture device",
+        "is busy",
+        "Failed to allocate required memory", // no USB bandwidth left
+    ];
     reason.split(" | ").any(|l| l.contains("GstV4l2Src") && CAUSES.iter().any(|c| l.contains(c)))
 }
 

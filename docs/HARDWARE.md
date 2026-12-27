@@ -69,6 +69,8 @@ At every start, the video supervisor (`input.rs`) asks `pipeline/` (`backend.rs`
    - a CSI receiver of a different SoC with a TC358743 bridge (`rkcif`, Jetson,
      i.MX, Allwinner) → **`tc358743`**.
    - all other devices → **`uvc`** (USB grabber, MJPEG or raw).
+   - a webcam → never used by itself. To use one, set `[video] device` to its name
+     in `/dev/v4l/by-id/`.
    - no device → TapKVM waits for one, and the dashboard shows this. The `test`
      pattern is only for `backend = "test"`.
 

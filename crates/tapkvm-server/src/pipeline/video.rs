@@ -26,8 +26,8 @@ pub struct VideoParams {
     /// ISP scaler (`v4l2convert`) and the tuning below. Other SoCs' V4L2
     /// encoders get the standard controls only and software scaling (D134).
     pub pi_codec: bool,
-    /// The rate of the source is `fps * 1000 / 1001` (59.94), see `v4l2::CardMode`.
-    pub ntsc: bool,
+    /// The rate of the source when it is not a whole number, see `v4l2::CardMode`.
+    pub milli: Option<u32>,
 }
 
 /// Build `gst-launch-1.0` arguments for the video pipeline.
@@ -37,7 +37,8 @@ pub fn video_args(p: &VideoParams) -> Vec<String> {
     let l = p.level;
     let src = p.src;
     let pi_hw = p.encoder == Encoder::V4l2 && p.pi_codec;
-    let rate = if p.ntsc { format!("{}/1001", src.fps * 1000) } else { format!("{}/1", src.fps) };
+    // A narrow range takes the fraction that the driver has (60000/1001 and 7013/117 are both 59.94).
+    let rate = p.milli.map_or(format!("{}/1", src.fps), |m| format!("[{}/1000,{}/1000]", m - 10, m + 10));
     // Drop frames before the JPEG decoder: a slow board decodes only what it sends.
     let jpeg_drop = p.backend == Backend::Uvc && l.fps < src.fps && p.pixel_format.is_none_or(|f| f == "MJPG");
 
@@ -203,7 +204,7 @@ mod tests {
             colorimetry: None,
             test_overlay: true,
             pi_codec: true,
-            ntsc: false,
+            milli: None,
         }
     }
 
@@ -243,9 +244,9 @@ mod tests {
     fn capture_cards_with_other_rates_and_formats() {
         let l = Level { width: 1920, height: 1080, fps: 30, bitrate_kbps: 4000 };
         let mut p = params(Backend::Uvc, Encoder::Mpp, l);
-        (p.src.fps, p.ntsc, p.pixel_format) = (60, true, Some("NV12"));
+        (p.src.fps, p.milli, p.pixel_format) = (60, Some(59940), Some("NV12"));
         let a = video_args(&p).join(" ");
-        assert!(a.contains("height=1080,framerate=60000/1001 !") && !a.contains("videoconvert"), "{a}");
+        assert!(a.contains("height=1080,framerate=[59930/1000,59950/1000] !") && !a.contains("videoconvert"), "{a}");
         for (e, pi) in [(Encoder::Mpp, false), (Encoder::V4l2, true)] {
             (p.encoder, p.pi_codec, p.pixel_format) = (e, pi, Some("BGR"));
             let a = video_args(&p).join(" ");
@@ -325,7 +326,7 @@ mod gpu_tests {
             colorimetry: None,
             test_overlay: false,
             pi_codec: true,
-            ntsc: false,
+            milli: None,
         };
         video_args(&p).join(" ")
     }

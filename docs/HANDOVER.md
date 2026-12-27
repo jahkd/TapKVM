@@ -70,6 +70,7 @@
 - **1.3.0 (D179–D189):** the summary is at the top of this file. It was "Latest" on GitHub until 1.4.0. The owner tried the draft on the devices before the publication. GitHub gave no macOS runner, so the disk image was built on a MacBook from the tag.
 - **1.4.0 (D191–D199), 2026-12-26:** the server, the clients and the first joint release. The two changelogs have the summary. GitHub gave no macOS runner in two tries, so the disk image was built on a MacBook from the tag. The other files are from CI.
 - **1.5.0 (D200–D209), 2026-12-27:** the server, the clients and the joint release. The two changelogs have the summary. GitHub gave no macOS runner in two tries, so the disk image was built on a MacBook from the commit of the tag. The other files are from CI.
+- **1.5.1 (D210–D212):** capture cards get only a mode that they have, and have a setting for it. The keyboard adapter fits the voltage of the board. 74 boards have a profile (`docs/BOARDS.md`). The clients have no change. No capture card, Pico or new board was here for a test. The capture card test used the kernel module `vivid`.
 - **Published on GitHub:** 1.5.0 as `v1.5.0` ("Latest"), `server-v1.5.0` and `client-v1.5.0`. Before it: 1.4.0 with the same three tags. The owner removed the releases and tags before 1.3.0 on 2026-12-23, and those of 1.3.x on 2026-12-27. Their commits are in `main`.
 
 **Verification so far:**
@@ -95,6 +96,10 @@ Before the reinstall, the 1.0.0 development build passed 21 feature checks on th
   - The server writes a new address, a new hostname and another board to the audit trail. It connects its services again.
   - The power pins wait for a confirmation on another board.
 
+- **In 1.5.1 (D210–D212), with the next step for each:**
+  - Capture cards: connect a USB card and a PCIe card. Select a mode, disconnect the card and connect it again.
+  - Board profiles: each one needs a person with the board ([boards/README.md](../boards/README.md)).
+  - Pico and Pico 2: copy the UF2 file and do *Test the adapter*.
 - **In 1.5.0 (D200–D209), with the next step for each:**
   - Each delete, reset and restore was examined, and two copies of a server, a window, a box and a disk (D203–D207). The next step is a real copied card in a second box, and a real tunnel after a reset.
   - An update or a step back that stops before its end (D208). The next step is a real power cut on a spare card.

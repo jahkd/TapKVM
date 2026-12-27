@@ -115,6 +115,11 @@ pub async fn run(app: Arc<App>) {
         }
         let device = app.input.lock().unwrap().device.clone();
         let Some(src) = resolve_source(&app.cfg, backend, &device) else {
+            if backend == Backend::Uvc && device.is_empty() {
+                t.set(AudioState::Paused, Some("no capture card"));
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                continue;
+            }
             let why = if backend == Backend::Uvc {
                 "the capture card has no sound interface (set [audio] alsa_device to use another card)"
             } else {
@@ -130,7 +135,7 @@ pub async fn run(app: Arc<App>) {
             continue;
         }
         if backend == Backend::Tc358743
-            && let Some(0) = crate::v4l2::get_ctrl(&app.cfg.video.device, "audio_present").await
+            && let Some(0) = crate::v4l2::get_ctrl(&device, "audio_present").await
         {
             silent = 0;
             t.set(AudioState::Paused, Some("HDMI source is not sending audio"));
@@ -180,6 +185,9 @@ pub async fn run(app: Arc<App>) {
                             }
                         }
                         Ok(Ok(0)) | Ok(Err(_)) => break Some("audio pipeline exited"),
+                        // D211: the picture has another device now (or none), so this sound
+                        // can be from a webcam. Not one packet of it goes out.
+                        Ok(Ok(_)) if app.input.lock().unwrap().device != device => break None,
                         Ok(Ok(n)) => {
                             last_data = Some(Instant::now());
                             for ev in parser.push(&buf[..n]) {
@@ -202,11 +210,11 @@ pub async fn run(app: Arc<App>) {
                     }
                 }
                 _ = check.tick() => {
-                    if !app.audio_enabled() || app.sim.audio_off() {
+                    if !app.audio_enabled() || app.sim.audio_off() || app.input.lock().unwrap().device != device {
                         break None;
                     }
                     if backend == Backend::Tc358743
-                        && let Some(0) = crate::v4l2::get_ctrl(&app.cfg.video.device, "audio_present").await {
+                        && let Some(0) = crate::v4l2::get_ctrl(&device, "audio_present").await {
                             break None;
                         }
                 }
@@ -324,6 +332,40 @@ mod tests {
         crate::tests::eventually(what, secs, f).await;
     }
 
+    /// D211: sound comes only from the capture device in use. A webcam that gets the
+    /// old name of the card must not send the sound of the room.
+    #[tokio::test]
+    async fn sound_ends_with_the_capture_card_and_follows_it() {
+        use crate::netd::nm::script::Script;
+        let (app, dir) = rig("follow", MODES, Default::default());
+        let root = dir.join("root");
+        for (video, usb, card, id) in [("video0", "1-1", "card0", "Webcam"), ("video2", "1-2", "card1", "MS2109")] {
+            let dev = root.join("devices").join(usb).join(format!("{usb}:1.0"));
+            std::fs::create_dir_all(&dev).unwrap();
+            for (class, node) in [("video4linux", video), ("sound", card)] {
+                let c = root.join("sys/class").join(class).join(node);
+                std::fs::create_dir_all(&c).unwrap();
+                std::os::unix::fs::symlink(&dev, c.join("device")).unwrap();
+                std::fs::write(c.join("id"), id).unwrap();
+            }
+        }
+        {
+            let mut i = app.input.lock().unwrap();
+            (i.backend, i.device) = ("uvc".into(), "/dev/video0".into());
+        }
+        app.hub.update_status(|s| s.input = InputState::Locked);
+        let fake = crate::netd_tools::host::Fake { root, runner: Script::new(&[]), pm: "", os: "" };
+        let task = tokio::spawn(crate::netd_tools::host::with(fake, run(app.clone())));
+        let source = |app: &App| app.audio.lock().unwrap().source.clone().unwrap_or_default();
+        until("sound", 10, || app.hub.status().audio == AudioState::Active && source(&app).contains("Webcam")).await;
+        app.input.lock().unwrap().device.clear();
+        // At once: the check every 2 seconds is too late for a microphone.
+        until("no sound without a card", 1, || reason(&app).as_deref() == Some("no capture card")).await;
+        app.input.lock().unwrap().device = "/dev/video2".into();
+        until("the sound of the card", 10, || app.hub.status().audio == AudioState::Active && source(&app).contains("MS2109")).await;
+        task.abort();
+    }
+
     /// Sound plays while the picture is locked, pauses while it isn't,
     /// stops with a reason when the data stops or the pipeline exits, and
     /// follows the admin's switch.
@@ -439,6 +481,8 @@ mod tests {
         let (app, _rx) = test_app();
         app.input.lock().unwrap().backend = "uvc".into();
         let task = tokio::spawn(run(app.clone()));
+        until("no card", 10, || reason(&app).as_deref() == Some("no capture card")).await;
+        app.input.lock().unwrap().device = "/dev/video99".into();
         until("no USB sound", 10, || reason(&app).as_deref().is_some_and(|r| r.starts_with("the capture card has no sound interface")))
             .await;
         task.abort();

@@ -44,7 +44,11 @@ fn find_card_in(cards: &str) -> Option<String> {
 /// one USB device with a video and an audio interface. A PCIe card has its sound
 /// in the same slot. Found by the shared device in sysfs.
 pub fn usb_grabber_card(video: &str) -> Option<String> {
-    usb_grabber_card_in(video, std::path::Path::new("/sys/class/video4linux"), std::path::Path::new("/sys/class/sound"))
+    #[cfg(unix)]
+    let at = crate::netd_tools::host::path;
+    #[cfg(not(unix))]
+    let at = std::path::PathBuf::from;
+    usb_grabber_card_in(video, &at("/sys/class/video4linux"), &at("/sys/class/sound"))
 }
 
 /// The slot of a PCI address: `0000:03:00.0` gives `0000:03:00.`. `None`: a USB interface or another device.

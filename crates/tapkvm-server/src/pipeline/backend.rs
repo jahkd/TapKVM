@@ -65,6 +65,7 @@ pub async fn detect_backend(cfg: &Config) -> Backend {
         return Backend::Mf;
     }
     if crate::v4l2::device_exists(&cfg.video.device)
+        && !crate::v4l2::is_camera(&cfg.video.device)
         && let Some(info) = crate::v4l2::info(&cfg.video.device).await
     {
         let tc = || crate::v4l2::has_tc358743(std::path::Path::new("/sys/class/video4linux"));
