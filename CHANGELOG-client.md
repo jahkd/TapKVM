@@ -9,6 +9,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ## [Unreleased]
 
+## [1.5.1] - 2026-12-27
+
 ### Changed
 
 - This version has the same number as the server, so that one release has all the files. Only the Linux app has a change. The Windows, macOS and Android apps are built again without one.
