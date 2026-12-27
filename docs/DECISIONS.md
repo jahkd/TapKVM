@@ -3410,3 +3410,13 @@ Tests: `test-update-apply.sh`, `tests/upgrade.rs` and the tests of `src/update.r
 | The choices | a fixed list; **the list of the connected card** | Each size and rate once | A fixed list offers modes that give no picture |
 | The card does not have the saved mode | no picture; **the nearest mode** | The page shows that the card does not have it | Another card must work without a visit to the settings |
 | Who | each user; **the permission `settings.manage`** | The change is in the audit trail | It changes the picture of all viewers |
+
+## D213 — A patched copy of zbus 5 (2026-12-27)
+
+RUSTSEC-2026-0724: one D-Bus message with an unknown header field or flag stops the connection of a program. In TapKVM only the Linux desktop client has this library, for screen readers. The server and its root helper do not use it.
+
+| Question | Options | Chosen | Why |
+|---|---|---|---|
+| The correction | an exception in `deny.toml`; no screen reader support; zbus 6.9; **a patched copy** | `third_party/zbus`: version 5.19.0 with small changes, listed in `third_party/README.md` | egui needs zbus 5, and only 6.9 has the correction. An exception leaves the fault, and a person who uses a screen reader needs the support |
+| The check | trust the copy; **a test on real message bytes** | `crates/tapkvm-client/tests/dbus.rs` | It fails with the published version |
+| The end | keep it; **remove it when egui uses zbus 6.9 or later** | `third_party/README.md` has the steps | `cargo deny` does not check a copy |

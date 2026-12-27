@@ -28,7 +28,6 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - PCIe capture cards are found, and their sound comes from the same card, not from the microphone of the PC.
 - Capture cards with rates such as 59.94 or 7.5 frames a second give a picture.
 - A JPEG capture card needs less processor time when the stream has fewer frames than the card. TapKVM drops the unwanted frames before it decodes them.
-
 - The command line does not show *Wi-Fi interface "auto" not found* with each command. "auto" is a search and no fault.
 - With `--no-wifi`, the installer does not warn about a blocked Wi-Fi radio or a missing Wi-Fi country.
 

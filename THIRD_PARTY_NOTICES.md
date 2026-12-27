@@ -457,7 +457,7 @@ release, in `tapkvm-hid-bridge-<version>-licenses.txt`.
 | `xkbcommon-dl` | 0.4.2 | crates.io |
 | `xml-rs` | 0.8.29 | crates.io |
 | `yeslogic-fontconfig-sys` | 6.0.2 | crates.io |
-| `zbus` | 5.19.0 | crates.io |
+| `zbus` | 5.19.0 | patched copy in the repository |
 | `zbus-lockstep` | 0.5.2 | crates.io |
 | `zbus-lockstep-macros` | 0.5.2 | crates.io |
 | `zbus_macros` | 5.19.0 | crates.io |

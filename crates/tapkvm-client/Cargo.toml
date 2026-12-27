@@ -65,3 +65,7 @@ test = true
 
 [dev-dependencies]
 tapkvm-reach = { version = "1.3.0", path = "../tapkvm-reach", features = ["test-support"] }
+
+# Only for tests/dbus.rs: the patched copy that the screen reader support uses (D213).
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+zbus = { version = "5.19", default-features = false, features = ["async-io"] }

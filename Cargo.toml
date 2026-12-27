@@ -2,7 +2,7 @@
 resolver = "2"
 members = ["crates/tapkvm-proto", "crates/tapkvm-hid-proto", "crates/tapkvm-pkg", "crates/tapkvm-server", "crates/tapkvm-client", "crates/tapkvm-reach", "android", "xtask"]
 # cargo-fuzz crate (nightly only, own lockfile): docs/TESTING.md §1a
-exclude = ["fuzz", "firmware"]
+exclude = ["fuzz", "firmware", "third_party"]
 
 [workspace.package]
 version = "1.3.0"
@@ -30,3 +30,8 @@ inherits = "release"
 opt-level = "s"
 lto = "fat"
 codegen-units = 1
+
+# A patched copy of a published crate (DECISIONS.md D213).
+# third_party/README.md says how to update it, and when to remove it.
+[patch.crates-io]
+zbus = { path = "third_party/zbus" }

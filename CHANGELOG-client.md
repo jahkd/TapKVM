@@ -11,7 +11,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ### Changed
 
-- Nothing changed in the apps. This version has the same number as the server, so that one release has all the files. The Windows, macOS, Linux and Android apps are built again.
+- This version has the same number as the server, so that one release has all the files. Only the Linux app has a change. The Windows, macOS and Android apps are built again without one.
+
+### Security
+
+- **Linux: a message from another program cannot stop the screen reader support.** RUSTSEC-2026-0724, D213. Before, one D-Bus message of an unknown kind stopped it until a restart of the app. The server does not have this fault.
 
 ## [1.5.0] - 2026-12-26
 
