@@ -94,14 +94,14 @@ scripts/dev-server.sh           # local server; scripts/check.sh before committi
 
 ## Quality
 
-Measured by CI for the server 1.5.0 on 2026-12-26 ([docs/TESTING.md](docs/TESTING.md)):
+Measured by CI for the server 1.5.1 on 2026-12-27 ([docs/TESTING.md](docs/TESTING.md)):
 
 | Check | Result |
 |---|---|
-| Rust tests | **2269 passed, 0 skipped**: server 1697, client 339, Android engine 108, remote access 60, tooling 28, update packages 25, protocol 8, keyboard-bridge protocol 4. Unit tests, in-process API, WebSocket, supervisor and permission suites, property and robustness tests, upgrade fixtures from older releases. |
-| Line coverage | **93.6 %** (66 770 lines, 4 300 missed). The gate fails below 93 %. Per crate: server 93.9 %, client 93.0 %, Android engine 85.1 %, remote access 93.5 %, update packages 96.9 %, keyboard-bridge protocol 97.8 %, protocol 91.5 %. Only the thin hardware and display layers (`*_sys.rs`, 0.7 % of the code) are left out. |
+| Rust tests | **2296 passed, 0 skipped**: server 1721, client 342, Android engine 108, remote access 60, tooling 28, update packages 25, protocol 8, keyboard-bridge protocol 4. Unit tests, in-process API, WebSocket, supervisor and permission suites, property and robustness tests, upgrade fixtures from older releases. |
+| Line coverage | **93.6 %** (67 756 lines, 4 309 missed). The gate fails below 93 %. Per crate: server 94.0 %, client 93.0 %, Android engine 85.1 %, remote access 93.5 %, update packages 96.9 %, keyboard-bridge protocol 97.8 %, protocol 91.5 %. Only the thin hardware and display layers (`*_sys.rs`, 0.7 % of the code) are left out. |
 | End-to-end | **403 checks** against a real server in Docker: sign-in, TOTP, elevation, permissions, streams, Home Assistant, backups, uploads, the file manager, the setup page |
-| Distributions | **9 container images** (Debian 13 and 12, Ubuntu 26.04 and 24.04, Fedora 44, Rocky Linux 9, AlmaLinux 9 and 10, Arch). Each image has the unit tests (1508, none skipped), the package install, the upgrade from the previous release and the installer's package step |
+| Distributions | **9 container images** (Debian 13 and 12, Ubuntu 26.04 and 24.04, Fedora 44, Rocky Linux 9, AlmaLinux 9 and 10, Arch). Each image has the unit tests (1818, none skipped), the package install, the upgrade from the previous release and the installer's package step |
 | Static checks | clippy `-D warnings`, rustfmt, cargo-deny (licenses, advisories, bans, sources), shellcheck on every script, a Windows build |
 | Guards | Every API route has a permission check and an audit entry. Generated docs are current and help text names real pages. Forms validate in the page. No tool attribution, one version everywhere in each part. Docs name files and options that exist. |
 | Fuzzing | 10 cargo-fuzz targets for the parsers that read network or file input (`fuzz/`, 30 s each in CI) |

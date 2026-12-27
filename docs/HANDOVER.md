@@ -70,13 +70,13 @@
 - **1.3.0 (D179–D189):** the summary is at the top of this file. It was "Latest" on GitHub until 1.4.0. The owner tried the draft on the devices before the publication. GitHub gave no macOS runner, so the disk image was built on a MacBook from the tag.
 - **1.4.0 (D191–D199), 2026-12-26:** the server, the clients and the first joint release. The two changelogs have the summary. GitHub gave no macOS runner in two tries, so the disk image was built on a MacBook from the tag. The other files are from CI.
 - **1.5.0 (D200–D209), 2026-12-27:** the server, the clients and the joint release. The two changelogs have the summary. GitHub gave no macOS runner in two tries, so the disk image was built on a MacBook from the commit of the tag. The other files are from CI.
-- **1.5.1 (D210–D212):** capture cards get only a mode that they have, and have a setting for it. The keyboard adapter fits the voltage of the board. 74 boards have a profile (`docs/BOARDS.md`). The clients have no change. No capture card, Pico or new board was here for a test. The capture card test used the kernel module `vivid`.
-- **Published on GitHub:** 1.5.0 as `v1.5.0` ("Latest"), `server-v1.5.0` and `client-v1.5.0`. Before it: 1.4.0 with the same three tags. The owner removed the releases and tags before 1.3.0 on 2026-12-23, and those of 1.3.x on 2026-12-27. Their commits are in `main`.
+- **1.5.1 (D210–D213), 2026-12-27:** the server, the clients and the joint release. Capture cards get only a mode that they have, and have a setting for it. The keyboard adapter fits the voltage of the board. 74 boards have a profile (`docs/BOARDS.md`). Only the Linux client has a change: a corrected copy of `zbus` (D213). GitHub gave no macOS runner in two tries, so the disk image was built on a MacBook from the commit of the tag. No capture card, Pico or new board was here for a test. The capture card test used the kernel module `vivid`.
+- **Published on GitHub:** 1.5.1 as `v1.5.1` ("Latest"), `server-v1.5.1` and `client-v1.5.1`. Before it: 1.5.0 and 1.4.0, each with the same three tags. The owner removed the releases and tags before 1.3.0 on 2026-12-23, and those of 1.3.x on 2026-12-27. Their commits are in `main`.
 
 **Verification so far:**
-- **2269 Rust tests** in the CI run of 1.5.0 (1697 server, 339 client, 60 remote access, 108 Android engine, 8 protocol, 4 keyboard-bridge protocol, 25 update packages, 28 tooling). These are unit tests plus in-process API, WebSocket, supervisor, permission, terminal and feature-interaction suites. Also property tests, upgrade fixtures of 1.0.0 and 1.0.10, and robustness tests. 10 fuzz targets (`fuzz/`, 30 s each in CI). Shell tests: update apply/roll-back, uninstall, attribution check. clippy `-D warnings` and cargo-deny pass with no advisory exceptions.
+- **2296 Rust tests** in the CI run of 1.5.1 (1721 server, 342 client, 60 remote access, 108 Android engine, 8 protocol, 4 keyboard-bridge protocol, 25 update packages, 28 tooling). These are unit tests plus in-process API, WebSocket, supervisor, permission, terminal and feature-interaction suites. Also property tests, upgrade fixtures of 1.0.0 and 1.0.10, and robustness tests. 10 fuzz targets (`fuzz/`, 30 s each in CI). Shell tests: update apply/roll-back, uninstall, attribution check. clippy `-D warnings` and cargo-deny pass with no advisory exceptions.
 - **Drift tests** keep the docs correct. Every route has a guard and is in `docs/PROTOCOL.md` and `docs/ACCESS.md`. Every changing route is audited. Every decision cited in code exists.
-- **Docker e2e suite 403/403** (2026-12-26 for 1.5.0). It includes encrypted backups and restore preparation (D107, D108) and the newer features. It also includes a real shell through the web terminal under the policy of root (D113), and audit entries at a TCP syslog collector (D114). Also the access review (D115) and the RTSP and MQTT off-switches.
+- **Docker e2e suite 403/403** (2026-12-27 for 1.5.1). It includes encrypted backups and restore preparation (D107, D108) and the newer features. It also includes a real shell through the web terminal under the policy of root (D113), and audit entries at a TCP syslog collector (D114). Also the access review (D115) and the RTSP and MQTT off-switches.
 - **Every supported distribution** in clean containers, 9 images (`scripts/test-distros.sh`, list in `scripts/lib/distro-images.txt`). This covers unit tests, our packages, the upgrade from the previous release, the package step of the installer and the whole installer with systemd (D156).
 - **GPU encoders** on a PC: NVENC and AMD VA-API, 300/300 frames.
 
@@ -96,10 +96,12 @@ Before the reinstall, the 1.0.0 development build passed 21 feature checks on th
   - The server writes a new address, a new hostname and another board to the audit trail. It connects its services again.
   - The power pins wait for a confirmation on another board.
 
-- **In 1.5.1 (D210–D212), with the next step for each:**
+- **In 1.5.1 (D210–D213), with the next step for each:**
   - Capture cards: connect a USB card and a PCIe card. Select a mode, disconnect the card and connect it again.
   - Board profiles: each one needs a person with the board ([boards/README.md](../boards/README.md)).
   - Pico and Pico 2: copy the UF2 file and do *Test the adapter*.
+  - `zbus`: read its security notices before each release, because cargo-deny does not check a copy. Remove the copy when `accesskit_unix` uses `zbus` 6.9.0 or later (`third_party/README.md`).
+  - A USB card that is connected but gives no frames for about 2 minutes: the box changes to the software encoder until the next restart. A correction must tell a fault of the card from a fault of the encoder.
 - **In 1.5.0 (D200–D209), with the next step for each:**
   - Each delete, reset and restore was examined, and two copies of a server, a window, a box and a disk (D203–D207). The next step is a real copied card in a second box, and a real tunnel after a reset.
   - An update or a step back that stops before its end (D208). The next step is a real power cut on a spare card.
@@ -117,8 +119,8 @@ Before the reinstall, the 1.0.0 development build passed 21 feature checks on th
 - **Two streams at the same time, full and light:** studied, not built. The protocol and the tunnel permit it. Nobody measured a Raspberry Pi 3B+ that decodes, scales and encodes a second picture. Measure that first. With 1080p30, the encoder has no room for a second stream. A Zero 2 W as the server stays at one stream.
 
 ## Priorities (in order)
-0. **After 1.5.0:**
-   - The next step of each part of 1.5.0 and 1.4.0 is in the two lists above. Each one needs real hardware.
+0. **After 1.5.1:**
+   - The next step of each part of 1.5.1, 1.5.0 and 1.4.0 is in the lists above. Each one needs real hardware.
    - The update from 1.4.0 on the devices: a box at night, a desktop client and the phone.
    - The update that installs by itself, on the Pi 3B screen and on the phone. Only a published release can show it. A full-screen client that comes from 1.3.2 can stay off one time, until the next sign-in on that computer (D198).
    - A box that restarts after system updates (D197), and a client that starts again by itself on a real Mac and on Windows (D198).
