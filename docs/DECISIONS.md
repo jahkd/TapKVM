@@ -3397,7 +3397,7 @@ Tests: `test-update-apply.sh`, `tests/upgrade.rs` and the tests of `src/update.r
 | The card is unplugged | count it as a failure of the encoder; **a missing device** | TapKVM waits. The hardware encoder stays | After some failures, TapKVM used the software encoder until the next restart |
 | The card has another number after that | the first number for ever; **find it again** | The same device, or a known capture card | A webcam must never take the place of the card |
 | No card at the start | the test pattern; **wait for one** | A message on the dashboard. The test pattern is only for `backend = "test"` | The test pattern stayed until a restart, and looked like a working box |
-| Card or webcam | the first device; a card before a camera; **never a camera** | Receivers, PCIe cards, known USB cards, other devices. A camera only by its stable name in the config file | Viewers must not see a room by accident |
+| Card or webcam | the first device; a card before a camera; **no device that is recognized as a camera** | Receivers, PCIe cards, known USB cards, other devices. A camera only by its stable name in the config file | Viewers must not see a room by accident |
 | Sound after a card is gone | the same sound source; **only from the device of the picture** | The sound stops at once when the device changes | A webcam with the old number has a microphone |
 | A rate like 59.94 or 7.5 | the nearest whole number; `1000/1001`; **a narrow range** | GStreamer takes the fraction of the driver | Drivers write 59.94 in more than one way |
 | Sound of a PCIe card | the first sound card; **only the same slot** | No sound if the slot has none | The other sound card is the microphone of the PC |

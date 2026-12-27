@@ -66,6 +66,13 @@ called raspi-config && fail "--no-wifi: raspi-config turned the radio on"; ok
 called "rfkill unblock" && fail "--no-wifi: the step turned Wi-Fi on"; ok
 called "iw reg set DE" && called "tapkvm-wifi-country.conf" || fail "--no-wifi: the country is not kept"; ok
 grep -q "hotspot: SSID" "$T/out" && fail "--no-wifi promises a hotspot"; ok
+# Wi-Fi off is a choice, so nothing warns about it. With Wi-Fi on, both warnings stay.
+NOC='true; iw() { printf "global\ncountry 00: DFS-UNSET\n"; }; WIFI_COUNTRY='
+RFK='source scripts/preflight/wifi.sh; wifi_iface() { :; }; rfkill() { echo "Soft blocked: yes"; }; wifi_report'
+step "$NOC; WIFI=0 SET_WIFI=1"; grep -q "no Wi-Fi country" "$T/out" && fail "--no-wifi: a warning about the country"; ok
+step "$NOC; WIFI=1 SET_WIFI=0"; grep -q "no Wi-Fi country" "$T/out" || fail "Wi-Fi on: no warning about the country"; ok
+run "WIFI=0; $RFK"; grep -q "Wi-Fi is blocked" "$T/out" && fail "--no-wifi: a warning about the blocked radio"; ok
+run "WIFI=1; $RFK"; grep -q "Wi-Fi is blocked" "$T/out" || fail "Wi-Fi on: no warning about the blocked radio"; ok
 step 'WIFI=1 SET_WIFI=0'
 called "raspi-config nonint do_wifi_country DE" && called "rfkill unblock wifi" || fail "Wi-Fi on: the country step"; ok
 grep -q "hotspot: SSID" "$T/out" || fail "Wi-Fi on: the hotspot is not named"; ok

@@ -43,9 +43,12 @@ pub const ONLY_CAMERA: &str = "Only a camera is connected, and TapKVM does not s
 /// The device is there, but `v4l2-ctl` gives nothing.
 pub const NO_ANSWER: &str = "The capture device does not answer. Connect it again, and check that the package v4l-utils is installed.";
 
+/// The card is gone, and another device is there that is perhaps a webcam.
+pub const OTHER_DEVICE: &str = "The capture card is disconnected. Another video device is connected, and TapKVM does not use it by itself. If it is your new capture card, restart the TapKVM server.";
+
 /// Is `hint` about a missing capture device?
 pub fn is_no_device(hint: &str) -> bool {
-    [NO_CARD, NO_BOARD, ONLY_CAMERA, NO_ANSWER].contains(&hint)
+    [NO_CARD, NO_BOARD, ONLY_CAMERA, NO_ANSWER, OTHER_DEVICE].contains(&hint)
 }
 
 /// Did the capture device itself fail? Then the encoder is not the cause.

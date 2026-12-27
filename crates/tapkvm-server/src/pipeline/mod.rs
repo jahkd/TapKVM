@@ -91,7 +91,7 @@ pub fn command_line(cfg: &Config, args: &[String]) -> String {
     let mut s = cfg.video.gst_launch.clone();
     for a in args {
         s.push(' ');
-        if a.contains(['(', ')', ' ', ';', '&']) {
+        if a.contains(['(', ')', ' ', ';', '&', '[', ']']) {
             s.push_str(&format!("'{a}'"));
         } else {
             s.push_str(a);
@@ -213,9 +213,11 @@ mod detect_tests {
             let st = spawn(&cfg, &["-c".into(), format!("kill -{sig} $$")]).unwrap().wait().await.unwrap();
             assert!(describe_exit(&st).starts_with(&format!("crashed: {name}")), "{sig}: {}", describe_exit(&st));
         }
-        let line =
-            command_line(&cfg, &["-q".into(), "video/x-raw,framerate=(fraction)30/1".into(), "a b".into(), "x;y".into(), "!".into()]);
-        assert_eq!(line, "/bin/sh -q 'video/x-raw,framerate=(fraction)30/1' 'a b' 'x;y' !");
+        let line = command_line(
+            &cfg,
+            &["-q".into(), "video/x-raw,framerate=(fraction)30/1".into(), "a b".into(), "x;y".into(), "r=[1/2,3/4]".into(), "!".into()],
+        );
+        assert_eq!(line, "/bin/sh -q 'video/x-raw,framerate=(fraction)30/1' 'a b' 'x;y' 'r=[1/2,3/4]' !");
         assert_eq!(gst_inspect_path(&cfg), "/bin/sh");
     }
 }

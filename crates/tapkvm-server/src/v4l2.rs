@@ -192,7 +192,24 @@ const NOT_CAPTURE: &[&str] = &[
 const CARD_VENDORS: &[&str] = &["534d", "345f", "2935"];
 /// Names of capture cards, and names of cameras.
 const CARD_NAMES: &[&str] = &["capture", "hdmi", "grabber", "cam link", "screen share"];
-const CAMERA_NAMES: &[&str] = &["camera", "webcam", "facecam", "facetime", "streamcam", "lifecam"];
+const CAMERA_NAMES: &[&str] = &[
+    "camera",
+    "webcam",
+    "facecam",
+    "facetime",
+    "streamcam",
+    "lifecam",
+    "user facing",
+    "front facing",
+    "kiyo",
+    "brio",
+    "obsbot",
+    "insta360",
+    "c270",
+    "c920",
+    "c922",
+    "c930",
+];
 /// USB vendors that make webcams: Logitech, Microsoft, Apple, Chicony.
 const CAMERA_VENDORS: &[&str] = &["046d", "045e", "05ac", "04f2"];
 /// The rank of a camera ([`capture_rank`]). TapKVM never selects one by itself.
@@ -251,11 +268,15 @@ pub fn capture_rank(v: &VideoNode) -> Option<u8> {
     // Never a USB device: "Integrated Camera" has "tegra" in its name.
     Some(if drv != "uvcvideo" && RECEIVERS.iter().any(|x| name.contains(x) || drv.contains(x)) {
         5
+    } else if CARD_VENDORS.contains(&v.vendor.as_str()) {
+        KNOWN_CARD
+    } else if CAMERA_NAMES.iter().any(|x| name.contains(x) || drv.contains(x)) {
+        CAMERA
     } else if v.bus == "pci" {
         4
-    } else if CARD_VENDORS.contains(&v.vendor.as_str()) || CARD_NAMES.iter().any(|x| name.contains(x)) {
+    } else if CARD_NAMES.iter().any(|x| name.contains(x)) {
         KNOWN_CARD
-    } else if CAMERA_NAMES.iter().any(|x| name.contains(x)) || CAMERA_VENDORS.contains(&v.vendor.as_str()) {
+    } else if CAMERA_VENDORS.contains(&v.vendor.as_str()) {
         CAMERA
     } else if drv == "uvcvideo" {
         2
@@ -331,6 +352,13 @@ pub fn current_card(current: &str, seen: &mut Option<VideoNode>) -> Option<Strin
     let found = same.or_else(|| pick_capture(&nodes)).filter(|d| device_exists(d))?;
     *seen = nodes.into_iter().find(|v| v.dev == found);
     Some(found)
+}
+
+/// Has `current` another device now than the card in use (D211)? A USB hub that starts
+/// again can give the number of the card to a webcam.
+pub fn is_replaced(current: &str, seen: Option<&VideoNode>) -> bool {
+    let Some(seen) = seen else { return false };
+    list_video_nodes(&sys_v4l()).iter().any(|v| v.dev == current && !v.is_same(seen))
 }
 
 /// The capture node of this machine now, see [`resolve_device`].
@@ -903,6 +931,11 @@ mod tests {
         assert_eq!(pick(&[&cam]), None, "a camera is never selected, also when it is the only device");
         let brio = usb("/dev/video0", "Logitech BRIO", "046d");
         assert_eq!(pick(&[&brio]), None, "a maker of webcams");
+        for name in ["HD User Facing", "Razer Kiyo", "4K HDMI Camera", "Insta360 Link"] {
+            assert_eq!(pick(&[&usb("/dev/video0", name, "ffff")]), None, "{name}");
+        }
+        let mac = VideoNode { bus: "pci".into(), ..node("/dev/video0", "Apple Facetime HD", "facetimehd", 0) };
+        assert_eq!(pick(&[&mac]), None, "a camera on the PCI bus");
         let share = usb("/dev/video1", "Logitech Screen Share", "046d");
         assert_eq!(pick(&[&brio, &share]).as_deref(), Some("/dev/video1"), "its capture device");
         // The camera of a laptop on the PCI bus is no capture card.

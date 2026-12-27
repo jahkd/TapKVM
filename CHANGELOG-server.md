@@ -29,9 +29,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - Capture cards with rates such as 59.94 or 7.5 frames a second give a picture.
 - A JPEG capture card needs less processor time when the stream has fewer frames than the card. TapKVM drops the unwanted frames before it decodes them.
 
+- The command line does not show *Wi-Fi interface "auto" not found* with each command. "auto" is a search and no fault.
+- With `--no-wifi`, the installer does not warn about a blocked Wi-Fi radio or a missing Wi-Fi country.
+
 ### Security
 
-- **TapKVM never selects a webcam by itself (D211).** Before, a webcam was used when no capture card was there, and viewers saw the room. The sound comes only from the device that gives the picture. If your capture card has the name of a camera, set `[video] device` to its name in `/dev/v4l/by-id/`. The dashboard shows a message in this case.
+- **TapKVM does not select a webcam by itself (D211).** Before, a webcam was used when no capture card was there, and viewers saw the room. TapKVM recognizes a webcam by its name and its maker. A webcam without such a name can still be selected when no card is connected at the start. The sound comes only from the device that gives the picture. If your capture card has the name of a camera, set `[video] device` to its name in `/dev/v4l/by-id/`. The dashboard shows a message in this case.
 
 ## [1.5.0] - 2026-12-26
 

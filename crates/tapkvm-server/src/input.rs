@@ -274,6 +274,15 @@ impl Sup {
         let c = &app.cfg.video;
         match self.backend {
             Backend::Tc358743 | Backend::HdmiRx => {
+                // The driver was late: "auto" is still a search.
+                if self.device == "auto" {
+                    self.device = v4l2::resolve_now(&self.device);
+                    if self.device == "auto" {
+                        return Err("no capture device".into());
+                    }
+                    info!("capture device {}", self.device);
+                    self.app.input.lock().unwrap().device = self.device.clone();
+                }
                 // Only the TC358743 gets TapKVM's EDID (D45); other receivers keep
                 // the board's own, which already lists their capabilities.
                 if self.backend == Backend::Tc358743 && !self.edid_applied {
@@ -394,6 +403,9 @@ impl Sup {
             i.source = Some((src.width, src.height, src.fps));
             i.output = Some((level.width, level.height, level.fps, level.bitrate_kbps));
             i.zero_copy = self.zero_copy;
+        }
+        if self.backend == Backend::Uvc && v4l2::is_replaced(&self.device, self.card_seen.as_ref()) {
+            return Outcome::NoSignal;
         }
         let mut child = match pipeline::spawn(&app.cfg, &args) {
             Ok(c) => c,
@@ -563,6 +575,7 @@ impl Sup {
                             Err(e) => debug!("timing poll failed: {e}"),
                         },
                         Backend::Test if app.sim.input_dropped() => return Outcome::NoSignal,
+                        Backend::Uvc if v4l2::is_replaced(&self.device, self.card_seen.as_ref()) => return Outcome::NoSignal,
                         _ => {}
                     }
                 }
@@ -665,7 +678,12 @@ impl Sup {
     async fn on_no_signal(&mut self, reason: &str, cmds: &mut mpsc::Receiver<SupervisorCmd>) -> Option<Outcome> {
         self.mark_lost(reason);
         self.no_picture = 0;
-        let hint = if self.backend == Backend::Uvc { no_device_hint(&self.app.cfg) } else { crate::diagnose::NO_SIGNAL };
+        let hint = match self.backend {
+            Backend::Uvc if self.card_seen.is_some() && v4l2::resolves("auto") => crate::diagnose::OTHER_DEVICE,
+            Backend::Uvc => no_device_hint(&self.app.cfg),
+            _ if self.device == "auto" => no_device_hint(&self.app.cfg),
+            _ => crate::diagnose::NO_SIGNAL,
+        };
         self.set_hint(Some(hint.into()));
         // D94: a source is plugged in (5 V on the cable) but sends nothing:
         // offer the next 720p rate, giving each a few seconds to lock.
@@ -1413,10 +1431,14 @@ mod sup_tests {
         crate::netd_tools::host::with(fake, async {
             machine_with(&root, &[("video0", "USB Video", "uvcvideo", "usb")]);
             assert!(s.source_mode().await.is_ok());
-            machine_with(&root, &[("video0", "HD User Facing", "uvcvideo", "usb")]);
+            machine_with(&root, &[("video0", "HD Device", "uvcvideo", "usb")]);
             assert!(s.source_mode().await.is_err(), "another device under the old name");
             assert_eq!(app.input.lock().unwrap().device, "", "no sound from it either");
-            machine_with(&root, &[("video0", "HD User Facing", "uvcvideo", "usb"), ("video2", "USB Video", "uvcvideo", "usb")]);
+            let (tx, mut cmds) = mpsc::channel(1);
+            tx.send(SupervisorCmd::Restart).await.unwrap();
+            s.on_no_signal("no capture device", &mut cmds).await;
+            assert_eq!(hint(&app).as_deref(), Some(crate::diagnose::OTHER_DEVICE), "and what to do if it is the new card");
+            machine_with(&root, &[("video0", "HD Device", "uvcvideo", "usb"), ("video2", "USB Video", "uvcvideo", "usb")]);
             assert!(s.source_mode().await.is_ok());
             assert_eq!(app.input.lock().unwrap().device, "/dev/video2");
             machine_with(&root, &[("video1", "USB3.0 HDMI Capture", "uvcvideo", "usb")]);
@@ -1451,6 +1473,52 @@ mod sup_tests {
             assert_eq!(app.input.lock().unwrap().device, "/dev/video2", "{backend}");
             task.abort();
         }
+    }
+
+    /// D211: a USB hub starts again while the picture runs, and a webcam gets the number of
+    /// the card. The picture ends, also when the pipeline does not notice.
+    #[tokio::test]
+    async fn the_picture_ends_when_another_device_has_the_number_of_the_card() {
+        use crate::netd::nm::script::Script;
+        let (app, _tx, _rx, dir) = rig("swap", "while cat \"$D/au.bin\"; do sleep 0.2; done");
+        let root = dir.join("root");
+        machine_with(&root, &[("video0", "USB Video", "uvcvideo", "usb")]);
+        let mut cfg = app.cfg.clone();
+        cfg.video.device = "auto".into();
+        let (app, _old) = crate::tests::test_app_with(cfg);
+        let (_tx, rx) = mpsc::channel(16);
+        let fake = crate::netd_tools::host::Fake { root: root.clone(), runner: Script::new(&[("v4l2-ctl", Ok(CARD))]), pm: "", os: "" };
+        let task = tokio::spawn(crate::netd_tools::host::with(fake, run(app.clone(), rx)));
+        locked(&app).await;
+        machine_with(&root, &[("video0", "HD Webcam", "uvcvideo", "usb")]);
+        crate::tests::eventually("the picture ends", 5, || app.hub.status().input == InputState::Lost).await;
+        crate::tests::eventually("no device", 5, || app.input.lock().unwrap().device.is_empty()).await;
+        task.abort();
+    }
+
+    /// A forced HDMI receiver whose driver is late: it is found when it is there.
+    #[tokio::test]
+    async fn a_forced_receiver_is_found_when_its_driver_is_late() {
+        use crate::netd::nm::script::Script;
+        let (app, _tx, _rx, dir) = rig("late-csi", "exit 1");
+        let root = dir.join("root");
+        machine_with(&root, &[]);
+        let fake = crate::netd_tools::host::Fake { root: root.clone(), runner: Script::new(&[]), pm: "", os: "" };
+        let mut cfg = app.cfg.clone();
+        (cfg.video.device, cfg.video.backend) = ("auto".into(), "tc358743".into());
+        let (app, _old) = crate::tests::test_app_with(cfg);
+        let mut s = sup(&app, Backend::Tc358743, Encoder::X264);
+        crate::netd_tools::host::with(fake, async {
+            let why = s.source_mode().await.expect_err("no driver yet");
+            let (tx, mut cmds) = mpsc::channel(1);
+            tx.send(SupervisorCmd::Restart).await.unwrap();
+            s.on_no_signal(&why, &mut cmds).await;
+            assert!(hint(&app).is_some_and(|h| crate::diagnose::is_no_device(&h)), "not a word about the HDMI cable: {:?}", hint(&app));
+            machine_with(&root, &[("video0", "unicam-image", "unicam", "platform")]);
+            let _ = s.source_mode().await;
+            assert_eq!((s.device.as_str(), app.input.lock().unwrap().device.as_str()), ("/dev/video0", "/dev/video0"));
+        })
+        .await;
     }
 
     /// The message about a missing card goes away when the card is there, also without a picture.

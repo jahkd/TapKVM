@@ -338,6 +338,11 @@ fn parse_window(s: &Option<String>) -> anyhow::Result<Option<(Duration, Duration
     Ok(Some((Duration::from_secs_f64(p), Duration::from_secs_f64(d))))
 }
 
+/// Does this setting say "find it yourself"?
+fn is_auto(setting: &str) -> bool {
+    matches!(setting.trim(), "" | "auto")
+}
+
 fn load_config(cli: &Cli) -> anyhow::Result<Config> {
     let mut cfg = Config::load(&cli.config)?;
     if let Some(d) = &cli.data_dir {
@@ -349,7 +354,10 @@ fn load_config(cli: &Cli) -> anyhow::Result<Config> {
     // D134: the Wi-Fi interface this machine really has.
     let iface = config::resolve_wifi_iface(&cfg.network.wifi_iface, std::path::Path::new("/sys/class/net"));
     if iface != cfg.network.wifi_iface {
-        eprintln!("tapkvm: Wi-Fi interface {:?} not found, using {iface}", cfg.network.wifi_iface);
+        // "auto" is a search and no fault: each command would show it.
+        if !is_auto(&cfg.network.wifi_iface) {
+            eprintln!("tapkvm: Wi-Fi interface {:?} not found, using {iface}", cfg.network.wifi_iface);
+        }
         cfg.network.wifi_iface = iface;
     }
     // D134: the capture node this machine really has ("auto", or a codec node).
@@ -357,7 +365,9 @@ fn load_config(cli: &Cli) -> anyhow::Result<Config> {
     {
         let dev = crate::v4l2::resolve_device(&cfg.video.device, std::path::Path::new("/sys/class/video4linux"));
         if dev != cfg.video.device {
-            eprintln!("tapkvm: capture device {:?} -> {dev}", cfg.video.device);
+            if !is_auto(&cfg.video.device) {
+                eprintln!("tapkvm: capture device {:?} -> {dev}", cfg.video.device);
+            }
             cfg.video.device = dev;
         }
     }

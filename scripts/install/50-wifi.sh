@@ -19,7 +19,7 @@ if [ -n "${WIFI_COUNTRY:-}" ]; then
   if [ "$WIFI" = 1 ] && command -v raspi-config >/dev/null; then raspi-config nonint do_wifi_country "$WIFI_COUNTRY" >/dev/null 2>&1 || true
   else install -D -m 644 /dev/stdin /etc/modprobe.d/tapkvm-wifi-country.conf <<< "options cfg80211 ieee80211_regdom=$WIFI_COUNTRY"; fi
   info "Wi-Fi country: $WIFI_COUNTRY"
-elif [ "$(iw reg get 2>/dev/null | awk '/^global/{getline; print $2; exit}')" = "00:" ]; then
+elif [ "$WIFI" = 1 ] && [ "$(iw reg get 2>/dev/null | awk '/^global/{getline; print $2; exit}')" = "00:" ]; then
   warn "no Wi-Fi country set: some channels stay off; re-run with WIFI_COUNTRY=XX"
 fi
 # SSH: the way in for the admin CLI and recovery. Key login is set up by the

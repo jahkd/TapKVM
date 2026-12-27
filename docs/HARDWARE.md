@@ -59,7 +59,7 @@ the rate of the source, up to 60 fps. The board profile can set lower limits
 At every start, the video supervisor (`input.rs`) asks `pipeline/` (`backend.rs`, `encoder.rs`) for these items:
 
 1. **Capture backend** (`detect_backend`), from `v4l2-ctl --info` of
-   `[video] device` (default `/dev/video0`):
+   `[video] device` (default `auto`, the best device that TapKVM finds):
    - `unicam`, `rp1-cfe` or `tc358743` → **`tc358743`**: TapKVM writes its own
      EDID (D45), reads and sets the DV timings, and captures UYVY.
    - `hdmirx` (Rockchip `snps_hdmirx` mainline, `rk_hdmirx` vendor) →
@@ -69,8 +69,8 @@ At every start, the video supervisor (`input.rs`) asks `pipeline/` (`backend.rs`
    - a CSI receiver of a different SoC with a TC358743 bridge (`rkcif`, Jetson,
      i.MX, Allwinner) → **`tc358743`**.
    - all other devices → **`uvc`** (USB grabber, MJPEG or raw).
-   - a webcam → never used by itself. To use one, set `[video] device` to its name
-     in `/dev/v4l/by-id/`.
+   - a webcam → not used by itself. TapKVM recognizes it by its name and its maker.
+     To use one, set `[video] device` to its name in `/dev/v4l/by-id/`.
    - no device → TapKVM waits for one, and the dashboard shows this. The `test`
      pattern is only for `backend = "test"`.
 
