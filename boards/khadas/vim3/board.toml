@@ -8,7 +8,7 @@ arch = ["aarch64"]
 notes = "USB grabber, software x264. Mainline sets the USB-C port to device mode: remote keyboard/mouse without overlays."
 
 [match]
-# note: "Khadas VIM3L" contains this too (same USB-C setup)
+# "Khadas VIM3L" contains this too: khadas/vim3l has the longer text and wins
 model = ["Khadas VIM3"]
 dmi = []
 

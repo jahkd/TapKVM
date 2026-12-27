@@ -1,0 +1,44 @@
+# Radxa ROCK 5T (RK3588) — see boards/README.md for what each field means.
+# Written from the mainline device tree and vendor documentation (D134);
+# lines marked UNVERIFIED could not be confirmed. Please report what you see.
+id = "radxa/rock-5t"
+name = "Radxa ROCK 5T (RK3588)"
+status = "untested"
+arch = ["aarch64"]
+notes = "Built-in HDMI input, on in the mainline and vendor device trees. MPP encoder on vendor kernels."
+
+[match]
+# mainline and vendor 6.1 kernel
+model = ["Radxa ROCK 5T"]
+dmi = []
+
+[capture]
+# rockchip_hdmirx: vendor kernels; synopsys_hdmirx: mainline
+backend = "hdmirx"
+modules = ["rockchip_hdmirx", "synopsys_hdmirx"]
+
+[wifi]
+driver = ""
+
+[kernel]
+protected_modules = ["rockchip*", "hantro_vpu"]
+
+[power]
+monitor = "none"
+
+[video]
+# UNVERIFIED: the RK3588 hardware encoder with MPP (vendor kernels), not measured on this board
+max_fps_1080 = 60
+max_bitrate_kbps = 0
+max_fps = 0
+
+[usb_gadget]
+# Mainline turns the USB-C controller chip off and has power-role source. The vendor 6.1 tree has power-role dual.
+supported = false
+udc_module = ""
+port = "USB-C (OTG in the device tree, device mode not verified)"
+
+[install]
+boot_config = "armbian-env"
+overlays = []
+gpu_mem = 0

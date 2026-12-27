@@ -2911,6 +2911,8 @@ async function loadKvm() {
   const ports = [...new Set([...(r.ports || []), r.serial_port].filter(Boolean))];
   f.serial_port.innerHTML = `<option value="">${ports.length ? "Choose a port" : "No serial port found: plug the adapter in"}</option>` + ports.map((p) => `<option value="${esc(p)}">${esc(p)}${(r.board_usb_ports || []).includes(p) ? " (USB port of an Arduino or similar)" : ""}</option>`).join("");
   kvmBoardUsb = r.board_usb_ports || [];
+  kvmNeedsAdapter = !!r.adapter_needed;
+  $("#kvm-adapter-advice").textContent = r.adapter_advice || "";
   f.serial_port.value = r.serial_port || "";
   f.serial_baud.innerHTML = (r.bauds || []).map((b) => `<option value="${Number(b)}">${Number(b)}</option>`).join("");
   f.serial_baud.value = r.serial_baud;
@@ -3170,12 +3172,13 @@ on("#kvm-macro-del", "click", guard(async () => {
   loadKvmMacros();
 }));
 // Show the settings that belong to the chosen kind of device only.
-let kvmAdapters = [], kvmBoardUsb = [], kvmBusy = null;
+let kvmAdapters = [], kvmBoardUsb = [], kvmBusy = null, kvmNeedsAdapter = false;
 function kvmShowAdapter() {
   const f = $("#kvm-form");
   const a = kvmAdapters.find((x) => x.id === f.adapter.value);
   const kind = a && a.serial ? "serial" : "gadget";
   for (const el of f.querySelectorAll("[data-kvm]")) el.classList.toggle("hidden", el.dataset.kvm !== kind);
+  $("#kvm-adapter-advice").classList.toggle("hidden", kind !== "serial" && !kvmNeedsAdapter);
   $("#kvm-usb-cap").classList.toggle("hidden", kind === "serial"); // that note is about the board's own port
   kvmShowPort();
 }

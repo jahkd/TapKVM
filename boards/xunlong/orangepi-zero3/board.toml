@@ -8,7 +8,7 @@ arch = ["aarch64"]
 notes = "USB grabber, software x264 (no hardware encoder): 720p is the realistic mode. The USB-C port is power and USB device at once, like a Pi Zero."
 
 [match]
-# mainline (vendor kernel string UNVERIFIED)
+# mainline and the 6.1 kernel of the vendor (sun50iw9)
 model = ["OrangePi Zero3"]
 dmi = []
 
@@ -53,6 +53,7 @@ power_led = { chip = "300b000.pinctrl", line = 71, pin = "pin 22 (PC7)" }
 
 [serial]
 # The header UART for a keyboard/mouse adapter (D134).
+# UNVERIFIED: ttyS5 is the alias of the vendor kernel. Mainline has no alias for UART5: the number can differ.
 uart = "/dev/ttyS5"
 pins = "pins 8 (TX) and 10 (RX)"
 note = "enable the UART5 overlay"

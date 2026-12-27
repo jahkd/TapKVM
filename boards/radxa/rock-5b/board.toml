@@ -5,7 +5,7 @@ name = "Radxa ROCK 5B (RK3588)"
 # documentation, expected to work, please report.
 status = "untested"
 arch = ["aarch64"]
-notes = "Built-in HDMI input; MPP encoder on vendor images. Enable the hdmirx overlay with the vendor's tool."
+notes = "Built-in HDMI input, on in the mainline and vendor device trees. MPP encoder on vendor kernels."
 
 [match]
 # Substrings of /proc/device-tree/model (ARM, RISC-V). First board that matches wins;
@@ -37,16 +37,20 @@ monitor = "none"
 
 [video]
 # Highest frame rate at 1080p this board's own encoder sustains (0 = decide from the encoder).
+# UNVERIFIED: the RK3588 hardware encoder with MPP (vendor kernels), not measured on this board
 max_fps_1080 = 60
 
 [usb_gadget]
 # Can a USB port act as a keyboard/mouse for the HDMI source (D44)?
-supported = false
-udc_module = ""
-port = "USB-C OTG (not wired up by the installer yet)"
+# UNVERIFIED: device mode comes from the device trees (dr_mode otg, USB role switch), not checked on a board.
+# Mainline turns the USB-C controller chip off, and the dwc3 driver then starts in device mode.
+# Radxa OS can need the overlay "Set OTG port to Peripheral mode" (rsetup).
+supported = true
+udc_module = "dwc3"
+port = "USB-C (also the power input: use a power/data splitter)"
 
 [install]
 # How boot settings are applied: rpi-config-txt, armbian-env, extlinux, none.
-boot_config = "none"
+boot_config = "armbian-env"
 overlays = []
 gpu_mem = 0

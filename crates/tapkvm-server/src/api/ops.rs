@@ -948,6 +948,7 @@ fn kvm_json(app: &App) -> Value {
     let board_usb = crate::kvm::board_usb_ports(&ports);
     json!({
         "port_warning": crate::kvm::port_warning(&s, &board_usb, &ports), "board_usb_ports": board_usb,
+        "adapter_advice": crate::kvm::adapter_advice(crate::board::current()), "adapter_needed": !crate::board::current().usb_gadget.supported,
         "unconfirmed": s.adapter.is_serial() && app.kvm.unconfirmed(app),
         "enabled": s.enabled, "mouse_mode": s.mode.as_str(), "rel_step": s.rel_step, "rel_scale": s.rel_scale,
         "usb_speed": s.usb_speed.as_str(), "usb_power": if s.bus_powered { "bus" } else { "self" }, "usb_ma": s.usb_ma,

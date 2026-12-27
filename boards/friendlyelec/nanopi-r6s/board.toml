@@ -5,10 +5,10 @@ id = "friendlyelec/nanopi-r6s"
 name = "NanoPi R6S (RK3588S)"
 status = "untested"
 arch = ["aarch64"]
-notes = "Router board: no GPIO header, no Wi-Fi, no USB device port. A streamer with a USB grabber; MPP encoder on FriendlyElec images."
+notes = "Router board: no GPIO header, no Wi-Fi, no USB device port. A streamer with a USB grabber. MPP encoder on FriendlyElec images."
 
 [match]
-# mainline (vendor string UNVERIFIED)
+# mainline and vendor 6.1 kernel
 model = ["FriendlyElec NanoPi R6S"]
 dmi = []
 
@@ -26,6 +26,7 @@ protected_modules = ["rockchip*", "hantro_vpu"]
 monitor = "none"
 
 [video]
+# UNVERIFIED: the RK3588 hardware encoder with MPP (vendor kernels), not measured on this board
 max_fps_1080 = 60
 max_bitrate_kbps = 0
 max_fps = 0
@@ -36,6 +37,6 @@ udc_module = ""
 port = "none"
 
 [install]
-boot_config = "none"
+boot_config = "armbian-env"
 overlays = []
 gpu_mem = 0

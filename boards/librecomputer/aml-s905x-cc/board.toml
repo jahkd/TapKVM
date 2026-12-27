@@ -37,7 +37,8 @@ udc_module = ""
 port = "none (host-only in the device tree)"
 
 [install]
-boot_config = "none"
+# Armbian (lepotato) uses armbianEnv.txt
+boot_config = "armbian-env"
 overlays = []
 gpu_mem = 0
 
@@ -45,6 +46,7 @@ gpu_mem = 0
 # Suggested header pins for power control (D134): shown under Settings → Power,
 # used only after the admin saves them. Wire through an optocoupler (docs/HARDWARE.md).
 # UNVERIFIED: chip labels and lines from the device tree, not checked on a board.
+# The names come from the tree of the first board. The tree of the V2 has no pin names.
 power_button = { chip = "periphs-banks", line = 93, pin = "pin 16" }
 reset_button = { chip = "periphs-banks", line = 94, pin = "pin 18" }
 power_led = { chip = "periphs-banks", line = 79, pin = "pin 22" }

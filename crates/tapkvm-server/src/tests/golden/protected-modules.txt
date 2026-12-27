@@ -7,9 +7,16 @@ bcm2835_v4l2
 brcmfmac
 brcmfmac*
 brcmutil
+cdns
+cdns3
+cdns3_starfive
+cdns3_ti
+cdns_usb_common
 cfg80211
 configfs
 dwc2
+dwc3
+dwc3_am62
 hantro_vpu
 libcomposite
 mac80211
@@ -21,6 +28,7 @@ rfkill
 rockchip*
 rockchip_hdmirx
 rp1_cfe
+s5p_mfc
 snd
 snd_compress
 snd_pcm

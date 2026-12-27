@@ -1,0 +1,43 @@
+# ODROID-HC4 (S905X3) — see boards/README.md for what each field means.
+# Written from the mainline device tree and vendor documentation (D134);
+# lines marked UNVERIFIED could not be confirmed. Please report what you see.
+id = "hardkernel/odroid-hc4"
+name = "ODROID-HC4 (S905X3)"
+status = "untested"
+arch = ["aarch64"]
+notes = "USB grabber, software x264 (no encoder in mainline). The only USB port is a USB 2.0 host port: the grabber uses it."
+
+[match]
+# mainline device tree
+model = ["Hardkernel ODROID-HC4"]
+dmi = []
+
+[capture]
+backend = "uvc"
+modules = ["uvcvideo"]
+
+[wifi]
+driver = ""
+
+[kernel]
+protected_modules = []
+
+[power]
+monitor = "none"
+
+[video]
+# UNVERIFIED: software x264 on 4x Cortex-A55
+max_fps_1080 = 15
+max_bitrate_kbps = 6000
+max_fps = 30
+
+[usb_gadget]
+# one USB-A host port, no OTG connector
+supported = false
+udc_module = ""
+port = "none (one USB-A host port only)"
+
+[install]
+boot_config = "armbian-env"
+overlays = []
+gpu_mem = 0

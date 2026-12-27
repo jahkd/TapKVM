@@ -1,0 +1,43 @@
+# ODROID-N2L (S922X) — see boards/README.md for what each field means.
+# Written from the mainline device tree and vendor documentation (D134);
+# lines marked UNVERIFIED could not be confirmed. Please report what you see.
+id = "hardkernel/odroid-n2l"
+name = "ODROID-N2L (S922X)"
+status = "untested"
+arch = ["aarch64"]
+notes = "USB grabber, software x264 on six cores. It has no Ethernet: connect a USB network adapter to the USB 2.0 port (the USB 3.0 port is unreliable with some adapters)."
+
+[match]
+# mainline; longer than the text of hardkernel/odroid-n2, so this profile wins
+model = ["Hardkernel ODROID-N2L"]
+dmi = []
+
+[capture]
+backend = "uvc"
+modules = ["uvcvideo"]
+
+[wifi]
+driver = ""
+
+[kernel]
+protected_modules = []
+
+[power]
+monitor = "none"
+
+[video]
+# UNVERIFIED: software x264 on 4x Cortex-A73 and 2x Cortex-A53, as odroid-n2
+max_fps_1080 = 30
+max_bitrate_kbps = 8000
+max_fps = 0
+
+[usb_gadget]
+# Hardkernel removed the OTG port of the N2
+supported = false
+udc_module = ""
+port = "none (no OTG connector)"
+
+[install]
+boot_config = "armbian-env"
+overlays = []
+gpu_mem = 0

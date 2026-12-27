@@ -1,0 +1,44 @@
+# CM3588 NAS Kit (RK3588) — see boards/README.md for what each field means.
+# Written from the mainline device tree and vendor documentation (D134);
+# lines marked UNVERIFIED could not be confirmed. Please report what you see.
+id = "friendlyelec/cm3588-nas"
+name = "CM3588 NAS Kit (RK3588)"
+status = "untested"
+arch = ["aarch64"]
+notes = "The HDMI input is on the NAS carrier board. MPP encoder on vendor kernels."
+
+[match]
+# mainline; vendor 6.1 kernel
+model = ["FriendlyElec CM3588 NAS", "FriendlyElec CM3588"]
+dmi = []
+
+[capture]
+# rockchip_hdmirx: vendor kernels; synopsys_hdmirx: mainline
+backend = "hdmirx"
+modules = ["rockchip_hdmirx", "synopsys_hdmirx"]
+
+[wifi]
+driver = ""
+
+[kernel]
+protected_modules = ["rockchip*", "hantro_vpu"]
+
+[power]
+monitor = "none"
+
+[video]
+# UNVERIFIED: the RK3588 hardware encoder with MPP (vendor kernels), not measured on this board
+max_fps_1080 = 60
+max_bitrate_kbps = 0
+max_fps = 0
+
+[usb_gadget]
+# The mainline tree has power-role source: a PC cannot attach. The vendor 6.1 tree has power-role dual.
+supported = false
+udc_module = ""
+port = "USB-C (OTG in the device tree, device mode not verified)"
+
+[install]
+boot_config = "armbian-env"
+overlays = []
+gpu_mem = 0

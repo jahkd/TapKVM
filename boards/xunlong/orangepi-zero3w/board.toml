@@ -1,0 +1,57 @@
+# Orange Pi Zero 3W (A733) — see boards/README.md for what each field means.
+# Written from the vendor device tree (kernel 6.6) and vendor documentation (D134);
+# lines marked UNVERIFIED could not be confirmed. Please report what you see.
+id = "xunlong/orangepi-zero3w"
+name = "Orange Pi Zero 3W (A733)"
+status = "untested"
+arch = ["aarch64"]
+notes = "USB grabber, software x264. No Ethernet port. Orange Pi images do not give the board name: use Armbian or select the board by hand."
+
+[match]
+# Armbian vendor kernel 6.6. The image of Orange Pi says only "sun60iw2", which is the chip and not the board.
+# This text also matches "Orange Pi Zero 3W Pro", a different board (RK3576) that has no profile yet.
+model = ["Orange Pi Zero 3W"]
+dmi = []
+
+[capture]
+backend = "uvc"
+modules = ["uvcvideo"]
+
+[wifi]
+# AIC8800 module, on SDIO: asked from the kernel
+driver = ""
+
+[kernel]
+protected_modules = ["aic8800*"]
+
+[power]
+monitor = "none"
+
+[video]
+# UNVERIFIED: software x264 on 2x Cortex-A76 and 6x Cortex-A55, the value of the boards with 2x Cortex-A72.
+# The chip has a hardware encoder. Its GStreamer plugin is OpenMAX (omx), which TapKVM does not use.
+max_fps_1080 = 30
+max_bitrate_kbps = 8000
+max_fps = 0
+
+[usb_gadget]
+# Vendor sun60i-a733-orangepi-zero3w.dts: the USB 3 port is otg with a role switch, but starts as host.
+# Its Type-C connector is a dual power role with a 5 V supply. The USB 2.0 controller (usbc0) is OTG
+# without an ID pin, and the same setting fails to start on the Orange Pi 4 Pro (Armbian patch 0015).
+supported = false
+udc_module = ""
+port = "USB-C 3.1 (OTG, starts as host, device mode not verified)"
+
+[install]
+# Armbian: config/bootscripts/boot-sun60iw2.cmd reads armbianEnv.txt
+boot_config = "armbian-env"
+overlays = []
+gpu_mem = 0
+
+[gpio]
+# Suggested header pins for power control (D134): shown under Settings → Power,
+# used only after the admin saves them. Wire through an optocoupler (docs/HARDWARE.md).
+# UNVERIFIED: lines from the pin table of the vendor (wiringOP), not checked on a board.
+power_button = { chip = "2000000.pinctrl", line = 96, pin = "pin 22 (PD0)" }
+reset_button = { chip = "2000000.pinctrl", line = 97, pin = "pin 32 (PD1)" }
+power_led = { chip = "2000000.pinctrl", line = 98, pin = "pin 36 (PD2)" }

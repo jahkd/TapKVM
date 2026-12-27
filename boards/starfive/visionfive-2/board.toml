@@ -5,10 +5,10 @@ id = "starfive/visionfive-2"
 name = "StarFive VisionFive 2 (JH7110)"
 status = "untested"
 arch = ["riscv64"]
-notes = "No usable hardware encoder and x264 has no RISC-V vector code yet: keep the resolution and bitrate low. USB grabber."
+notes = "No usable hardware encoder and x264 has no RISC-V vector code yet: keep the resolution and bitrate low. The USB-C port is a USB device port and the power input."
 
 [match]
-# mainline "... v1.2A"/"... v1.3B"; vendor kernels (UNVERIFIED)
+# mainline "... v1.2A"/"... v1.3B"; the StarFive 5.15 kernel "... V2"
 model = ["StarFive VisionFive 2", "StarFive VisionFive V2"]
 dmi = []
 
@@ -20,7 +20,8 @@ modules = ["uvcvideo"]
 driver = ""
 
 [kernel]
-protected_modules = []
+# cdns3 and cdns_usb_common up to Linux 7.1; Linux 7.2 and later have one module, cdns
+protected_modules = ["cdns", "cdns3", "cdns3_starfive", "cdns_usb_common", "libcomposite", "usb_f_hid"]
 
 [power]
 monitor = "none"
@@ -32,9 +33,11 @@ max_bitrate_kbps = 2000
 max_fps = 15
 
 [usb_gadget]
-supported = false
-udc_module = ""
-port = "none"
+# mainline and the StarFive 5.15, 6.6 and 6.12 kernels set usb0 to peripheral mode; the datasheet: one USB device
+# port, on the USB-C connector. UNVERIFIED on a board.
+supported = true
+udc_module = "cdns3"
+port = "USB-C (also the power input: use a power/data splitter)"
 
 [install]
 boot_config = "extlinux"

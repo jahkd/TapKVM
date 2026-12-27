@@ -1,0 +1,43 @@
+# Libre Computer Renegade (ROC-RK3328-CC) — see boards/README.md for what each field means.
+# Written from the mainline device tree and vendor documentation (D134);
+# lines marked UNVERIFIED could not be confirmed. Please report what you see.
+id = "librecomputer/roc-rk3328-cc"
+name = "Libre Computer Renegade (ROC-RK3328-CC)"
+status = "untested"
+arch = ["aarch64"]
+notes = "USB grabber, software x264 (no H.264 encoder in mainline). All USB controllers are set to host."
+
+[match]
+# mainline "Firefly ROC-RK3328-CC", Linux 6.1 to 6.12 "Firefly roc-rk3328-cc";
+# "Libre Computer ROC-RK3328-CC" from Adafruit PlatformDetect (UNVERIFIED: in no device tree found)
+model = ["Firefly ROC-RK3328-CC", "Firefly roc-rk3328-cc", "Libre Computer ROC-RK3328-CC"]
+dmi = []
+
+[capture]
+backend = "uvc"
+modules = ["uvcvideo"]
+
+[wifi]
+driver = ""
+
+[kernel]
+protected_modules = ["rockchip*", "hantro_vpu"]
+
+[power]
+monitor = "none"
+
+[video]
+# UNVERIFIED: software x264 on 4x Cortex-A53 (the mainline hantro driver of the RK3328 has no encoder)
+max_fps_1080 = 15
+max_bitrate_kbps = 4000
+max_fps = 30
+
+[usb_gadget]
+supported = false
+udc_module = ""
+port = "none (host-only in the device tree)"
+
+[install]
+boot_config = "armbian-env"
+overlays = []
+gpu_mem = 0

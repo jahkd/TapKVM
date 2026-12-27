@@ -1,0 +1,48 @@
+# Radxa Dragon Q6A (QCS6490) — see boards/README.md for what each field means.
+# Written from the mainline device tree and vendor documentation (D134);
+# lines marked UNVERIFIED could not be confirmed. Please report what you see.
+id = "radxa/dragon-q6a"
+name = "Radxa Dragon Q6A (QCS6490)"
+status = "untested"
+arch = ["aarch64"]
+notes = "No HDMI input: USB grabber. Set Hypervisor Override to Enabled in the UEFI setup before you use the hardware encoder, or the board can restart."
+
+[match]
+# mainline qcs6490-radxa-dragon-q6a.dts and the vendor kernels (7.0, 7.3)
+model = ["Radxa Dragon Q6A"]
+dmi = []
+
+[capture]
+backend = "uvc"
+modules = ["uvcvideo"]
+
+[wifi]
+driver = ""
+
+[kernel]
+# The V4L2 encoder. Kernels built with iris (Armbian 7.0 and 7.3) use iris for this chip, others use venus.
+protected_modules = ["venus*", "qcom_iris"]
+
+[power]
+monitor = "none"
+
+[video]
+# UNVERIFIED: the vendor example encodes 1080p30 (H.265). Forum users report H.264
+# at 1080p with mixed results: it works for one, another gets a firmware error above 720p.
+max_fps_1080 = 30
+max_bitrate_kbps = 0
+max_fps = 0
+
+[usb_gadget]
+# The vendor lists OTG for the USB 3.1 Type-A port. The mainline and vendor trees set dr_mode = host.
+# The vendor overlay qcs6490-radxa-dragon-q6a-usb-peripheral sets device mode, but TapKVM does not apply it.
+# The device tree shows the 5 V supply of the port (vcc_5v_peri) as always on, also in device mode.
+supported = false
+udc_module = ""
+port = "USB 3.1 Type-A (host in the device tree)"
+
+[install]
+# UEFI and GRUB (Armbian: BOOTCONFIG none, grub-with-dtb)
+boot_config = "none"
+overlays = []
+gpu_mem = 0

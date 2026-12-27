@@ -5,12 +5,13 @@ name = "Raspberry Pi (other models)"
 # documentation, expected to work, please report.
 status = "untested"
 arch = ["armv7l", "aarch64"]
-notes = "Any Raspberry Pi without its own directory (2, CM3, future models): the common Pi settings, no USB gadget."
+notes = "Any Raspberry Pi without its own directory (2, CM0, CM3, CM4S, future models): the common Pi settings, no USB gadget."
 
 [match]
 # Substrings of /proc/device-tree/model (ARM, RISC-V). First board that matches wins;
 # more specific boards sort first (see board::detect).
-model = ["Raspberry Pi"]
+# The CM4S has one USB port, on the controller that device mode would take: not the Pi 4 profile.
+model = ["Raspberry Pi", "Raspberry Pi Compute Module 4S"]
 # Substrings of /sys/class/dmi/id/{sys_vendor,product_name} (PCs).
 dmi = []
 

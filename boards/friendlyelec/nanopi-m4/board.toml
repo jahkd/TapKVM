@@ -1,0 +1,43 @@
+# NanoPi M4 / M4V2 / M4B (RK3399) — see boards/README.md for what each field means.
+# Written from the mainline device tree and vendor documentation (D134);
+# lines marked UNVERIFIED could not be confirmed. Please report what you see.
+id = "friendlyelec/nanopi-m4"
+name = "NanoPi M4 / M4V2 / M4B (RK3399)"
+status = "untested"
+arch = ["aarch64"]
+notes = "USB grabber, software x264 (no H.264 encoder in mainline). The mainline device tree has no role switch for the USB-C port."
+
+[match]
+# mainline (M4, M4B), FriendlyElec kernels (M4), Armbian "FriendlyElec NanoPi M4 Ver2.0"
+model = ["FriendlyElec NanoPi M4"]
+dmi = []
+
+[capture]
+backend = "uvc"
+modules = ["uvcvideo"]
+
+[wifi]
+driver = ""
+
+[kernel]
+protected_modules = ["rockchip*", "hantro_vpu"]
+
+[power]
+monitor = "none"
+
+[video]
+# UNVERIFIED: software x264 on 2x Cortex-A72 and 4x Cortex-A53 (mainline hantro encodes JPEG only)
+max_fps_1080 = 30
+max_bitrate_kbps = 8000
+max_fps = 0
+
+[usb_gadget]
+# Mainline leaves the controller at dr_mode otg, but connects it to no extcon or role switch (fusb302 node).
+supported = false
+udc_module = ""
+port = "USB-C (OTG; no role switch in the mainline device tree)"
+
+[install]
+boot_config = "armbian-env"
+overlays = []
+gpu_mem = 0

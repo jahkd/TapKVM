@@ -860,7 +860,7 @@ const NOT_CONFIRMED: &str = "Keyboard/mouse adapter not confirmed";
 /// Safe for every adapter: the TX of a 5 V one must never go directly to the board.
 const ANSWER_WIRE: &str = "If the keys do not arrive, check the port, the speed and two wires: board TX to adapter RX, and GND to GND. \
      TapKVM can confirm the adapter only with a third wire, from adapter TX to board RX. The board takes only 3.3 V there. \
-     An adapter with 5 V signals, such as an Arduino Micro, needs a level shifter or two resistors in that wire (docs/WIRING.md).";
+     An adapter with 5 V signals, such as an Arduino Micro, needs a logic level converter in that wire (docs/WIRING.md).";
 
 /// For the page and the command line, when the chosen port is the USB port of
 /// the adapter itself. Only the bridge firmware runs on such boards.
@@ -873,6 +873,24 @@ pub fn port_warning(s: &KvmSettings, board_usb: &[String], ports: &[String]) -> 
         "{} is the USB port of an Arduino or a similar board. The bridge sketch reads keys from its RX pin and not from this port. {header}.",
         s.serial_port
     ))
+}
+
+/// Which adapter fits this board, for the page, the command line and the installer.
+pub fn adapter_advice(b: &crate::board::Board) -> String {
+    match (b.serial.uart.is_empty(), b.serial.level.as_str()) {
+        (false, "") => {
+            "Best for this board: a Raspberry Pi Pico or Pico 2. Its signals are 3.3 V, the same as the serial pins of the board, \
+             so three wires connect it directly. An Arduino Micro has 5 V signals: put a logic level converter in the wire from its TX."
+                .into()
+        }
+        (false, level) => format!(
+            "The serial pins of this board are {level}. Put a logic level converter in each signal wire, \
+             for a Raspberry Pi Pico or Pico 2 (3.3 V) and for an Arduino Micro (5 V)."
+        ),
+        (true, _) => "The voltage of the serial pins or of the USB-serial cable decides. For 3.3 V: a Raspberry Pi Pico or Pico 2. \
+             For 5 V: an Arduino Micro. With a logic level converter, you can use either one."
+            .into(),
+    }
 }
 
 const NO_GADGET: &str = "USB keyboard/mouse not set up on this device";
@@ -1251,6 +1269,42 @@ mod helper_tests {
         assert_eq!(app.kvm.adapter_info(), serde_json::Value::Null);
     }
 
+    /// The adapter that fits the voltage of the board comes first. A 5 V signal never goes to
+    /// a 3.3 V or a 1.8 V pin without a level converter, on any board.
+    #[test]
+    fn the_adapter_that_fits_the_board_is_suggested() {
+        let at = |t: &str, w: &str| t.find(w).unwrap_or_else(|| panic!("{w}: {t}"));
+        let pi3 = adapter_advice(crate::board::by_id("raspberrypi/pi-3").unwrap());
+        assert!(
+            at(&pi3, "Pico or Pico 2") < at(&pi3, "Arduino Micro") && at(&pi3, "Arduino Micro") < at(&pi3, "logic level converter"),
+            "{pi3}"
+        );
+        // Pins at 1.8 V: no adapter connects directly.
+        let mut low = crate::board::by_id("raspberrypi/pi-3").unwrap().clone();
+        low.serial.level = "1.8 V".into();
+        let t = adapter_advice(&low);
+        assert!(at(&t, "1.8 V") < at(&t, "logic level converter") && !t.contains("directly"), "{t}");
+        // A PC has no such pins: the voltage of the cable decides.
+        let pc = adapter_advice(crate::board::by_id("generic/x86-64").unwrap());
+        assert!(
+            at(&pc, "3.3 V") < at(&pc, "Pico or Pico 2")
+                && at(&pc, "Pico or Pico 2") < at(&pc, "5 V")
+                && at(&pc, "5 V") < at(&pc, "Arduino Micro"),
+            "{pc}"
+        );
+        for b in crate::board::all() {
+            let t = adapter_advice(b);
+            assert!(t.contains("logic level converter") && t.contains("Pico") && t.contains("Arduino Micro"), "{}: {t}", b.id);
+            assert!(
+                !t.contains(['\'', '"', '$', '`', '\\']) && t.len() < 420,
+                "{}: it goes through a shell and stands on a phone: {t}",
+                b.id
+            );
+            // Where the pins are 3.3 V, the words 5 V never stand without the converter.
+            assert_eq!(t.contains("directly"), !b.serial.uart.is_empty() && b.serial.level.is_empty(), "{}: {t}", b.id);
+        }
+    }
+
     /// D201: what each result of a probe looks like to the page, the command
     /// line and the apps. No answer is a note; the wiring advice is safe for a 5 V adapter.
     #[tokio::test]
@@ -1263,7 +1317,7 @@ mod helper_tests {
         assert!(note.chars().count() <= 40, "short: it stands beside the buttons of a phone: {note}");
         assert_eq!(app.kvm.adapter_info(), json!({ "ok": false, "silent": true, "note": "No answer." }));
         let help = app.kvm.help(&app).expect("what to do");
-        for want in ["3.3 V", "5 V", "level shifter", "two resistors", "docs/WIRING.md"] {
+        for want in ["3.3 V", "5 V", "logic level converter", "docs/WIRING.md"] {
             assert!(help.contains(want), "{want}: {help}");
         }
         assert!(app.kvm.unconfirmed(&app));

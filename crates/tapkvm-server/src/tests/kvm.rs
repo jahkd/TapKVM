@@ -881,11 +881,13 @@ async fn a_serial_adapter_from_silent_to_found_to_unplugged() {
     let g = h.get("/api/kvm").await.json;
     assert_eq!((&g["available"], &g["unconfirmed"], &g["adapter_info"]["silent"]), (&json!(true), &json!(true), &json!(true)), "{g}");
     let help = g["help"].as_str().unwrap();
-    assert!(help.contains("3.3 V") && help.contains("level shifter"), "{help}");
+    assert!(help.contains("3.3 V") && help.contains("logic level converter"), "{help}");
+    assert!(g["adapter_advice"].as_str().is_some_and(|t| t.contains("Pico")) && g["adapter_needed"].is_boolean(), "{g}");
     assert_eq!((&g["port_warning"], &g["board_usb_ports"].is_array()), (&json!(null), &true), "{g}");
     let ctl = || crate::control::Ctl::Kvm { test: true };
     let c = crate::control::execute(&rig.app.db, Some(&rig.app), ctl()).await.unwrap();
     assert_eq!((&c["available"], &c["help"], &c["adapter_info"]["silent"]), (&json!(true), &g["help"], &json!(true)), "{c}");
+    assert_eq!((&c["adapter_advice"], &c["adapter_needed"]), (&g["adapter_advice"], &g["adapter_needed"]), "{c}");
 
     // Two-way: the answer arrives, and the note goes.
     let mut pong = [0; tapkvm_hid_proto::MAX_FRAME];

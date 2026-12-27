@@ -1,0 +1,44 @@
+# Khadas VIM4 (A311D2) — see boards/README.md for what each field means.
+# Written from the mainline device tree and vendor documentation (D134);
+# lines marked UNVERIFIED could not be confirmed. Please report what you see.
+id = "khadas/vim4"
+name = "Khadas VIM4 (A311D2)"
+status = "untested"
+arch = ["aarch64"]
+notes = "TapKVM does not support the HDMI input or the encoder of the vendor kernel. Use a USB grabber with that kernel: the mainline device tree has no USB yet."
+
+[match]
+# mainline and Khadas kernels 5.4 and 5.15
+model = ["Khadas VIM4"]
+dmi = []
+
+[capture]
+backend = "uvc"
+modules = ["uvcvideo"]
+
+[wifi]
+# Broadcom chip, the driver differs between vendor and mainline kernels: asked from the kernel
+driver = ""
+
+[kernel]
+protected_modules = []
+
+[power]
+monitor = "none"
+
+[video]
+# UNVERIFIED: software x264 on 4x Cortex-A73 and 4x Cortex-A53
+max_fps_1080 = 30
+max_bitrate_kbps = 8000
+max_fps = 0
+
+[usb_gadget]
+# no USB node in mainline; device mode of the vendor kernel was not checked
+supported = false
+udc_module = ""
+port = "none (USB-C device mode not confirmed)"
+
+[install]
+boot_config = "armbian-env"
+overlays = []
+gpu_mem = 0

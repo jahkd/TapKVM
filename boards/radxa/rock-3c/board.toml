@@ -1,0 +1,42 @@
+# Radxa ROCK 3C (RK3566) — see boards/README.md for what each field means.
+# Written from the mainline device tree and vendor documentation (D134);
+# lines marked UNVERIFIED could not be confirmed. Please report what you see.
+id = "radxa/rock-3c"
+name = "Radxa ROCK 3C (RK3566)"
+status = "untested"
+arch = ["aarch64"]
+notes = "USB grabber. MPP encoder on vendor kernels. The mainline device tree sets the OTG controller to host."
+
+[match]
+# mainline "Radxa ROCK 3C"; Radxa kernels "Radxa ROCK3 Model C"
+model = ["Radxa ROCK 3C", "Radxa ROCK3 Model C"]
+dmi = []
+
+[capture]
+backend = "uvc"
+modules = ["uvcvideo"]
+
+[wifi]
+driver = ""
+
+[kernel]
+protected_modules = ["rockchip*", "hantro_vpu"]
+
+[power]
+monitor = "none"
+
+[video]
+# UNVERIFIED: H.264 needs Rockchip MPP and a vendor kernel (mainline hantro encodes JPEG only)
+max_fps_1080 = 30
+max_bitrate_kbps = 0
+max_fps = 0
+
+[usb_gadget]
+supported = false
+udc_module = ""
+port = "none (host-only in the mainline device tree)"
+
+[install]
+boot_config = "armbian-env"
+overlays = []
+gpu_mem = 0

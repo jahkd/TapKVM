@@ -24,7 +24,7 @@ Other names on some boards: SCK is also BCK, WFS is also LRCK, and SD is also DA
 
 **Never connect these pins:**
 - **Micro TX directly to the Raspberry Pi.** It sends 5 V. The pins of the Raspberry Pi take only 3.3 V. Option 2 below shows the safe connection.
-- **Micro 5V and VIN.** The USB cable supplies power to the Micro.
+- **Micro 5V and VIN to the Raspberry Pi.** The USB cable supplies power to the Micro.
 - **Raspberry Pi pins 2 and 4 (5V).**
 - **C790 OSCK.** TapKVM does not use it.
 
@@ -47,7 +47,7 @@ Wires E and F are necessary in both options. The other drawings in this guide sh
 | | Option 1: one-way | Option 2: two-way |
 |---|---|---|
 | Wires | E and F | E, F and the answer wire |
-| Parts | none | two resistors, or a level shifter |
+| Parts | none | a logic level converter, or two resistors |
 | Keys and mouse | yes | yes |
 | **Test the adapter** | shows a note: "No answer" | finds the Micro |
 | TapKVM knows that the Micro stopped | no | yes, when you test it |
@@ -57,6 +57,23 @@ Wires E and F are necessary in both options. The other drawings in this guide sh
 ![Pi pin 8 goes to Micro RX and Pi pin 6 goes to Micro GND. Micro TX has no wire](images/wiring/micro-serial-one-way.svg)
 
 ### Option 2: two-way
+
+**With a logic level converter (recommended).** Use a small board with the sides **LV** (3.3 V) and **HV** (5 V).
+
+![Micro TX goes to HV1 of the converter, and LV1 goes to Pi pin 10. LV gets 3.3 V from Pi pin 1, and HV gets 5 V from the Micro](images/wiring/micro-level-converter.svg)
+
+| Converter | Goes to |
+|---|---|
+| **LV** | Raspberry Pi pin 1 (3.3 V) |
+| **HV** | Micro **5V** |
+| **GND** (both sides) | Raspberry Pi pin 6 and Micro **GND** |
+| **HV1** | Micro **TX** |
+| **LV1** | Raspberry Pi pin 10 (GPIO15, RXD) |
+
+Wire F stays direct. This is the only case where you use the 5V pin of the Micro. It goes to HV and to nothing else.
+Before you connect pin 10, measure the voltage between LV1 and GND. It must be about 3.3 V.
+
+**With two resistors.** This does the same work without a converter.
 
 ![Micro TX goes through 1 kilo-ohm to an empty row. That row goes to Pi pin 10, and through 2 kilo-ohm to GND](images/wiring/micro-serial-two-way.svg)
 
@@ -75,7 +92,7 @@ Wires E and F are necessary in both options. The other drawings in this guide sh
 | about 1.7 V | The two resistors are in each other's place. |
 | 0 V | The 1 kΩ resistor is on the wrong pin, the Micro has no power, or it does not have the sketch. |
 
-These values are calculated, thus always measure first. Two equal resistors between 1 kΩ and 10 kΩ are also good. They give 2.5 V. A level shifter for 5 V and 3.3 V does the same work.
+These values are calculated, thus always measure first. Two equal resistors between 1 kΩ and 10 kΩ are also good. They give 2.5 V.
 
 An adapter with 3.3 V signals needs no resistors. The next section shows the Raspberry Pi Pico.
 

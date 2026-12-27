@@ -5,7 +5,7 @@ name = "Raspberry Pi 3 (B, B+, A+)"
 # documentation, expected to work, please report.
 status = "untested"
 arch = ["armv7l", "aarch64"]
-notes = "Has Ethernet. Remote keyboard/mouse needs an adapter on the serial pins (no device-capable USB port)."
+notes = "The B and B+ have Ethernet, the A+ has only Wi-Fi. Remote keyboard/mouse needs an adapter on the serial pins."
 
 [match]
 # Substrings of /proc/device-tree/model (ARM, RISC-V). First board that matches wins;
@@ -44,7 +44,9 @@ max_bitrate_kbps = 5000
 # Can a USB port act as a keyboard/mouse for the HDMI source (D44)?
 supported = false
 udc_module = ""
-port = "none: no USB port can act as a device"
+# Whitepaper RP-009276-WP: the hub of the B and B+ makes device mode impossible.
+# rpi-usb-gadget lists the A+, but this profile is also for the B and B+: not turned on.
+port = "none on the B and B+; the USB-A port of the A+ can be a device port, but TapKVM does not set it up"
 
 [install]
 # How boot settings are applied: rpi-config-txt, armbian-env, extlinux, none.

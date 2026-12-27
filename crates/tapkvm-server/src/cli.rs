@@ -1376,6 +1376,12 @@ fn human(ctl: &Ctl, d: &Value, live: bool) -> String {
             if let Some(w) = d["port_warning"].as_str() {
                 p!("warning: {w}");
             }
+            if d["adapter_needed"] == true
+                && info["ok"] != true
+                && let Some(t) = d["adapter_advice"].as_str()
+            {
+                p!("adapters: {t}");
+            }
             let ports: Vec<String> = d["ports"].as_array().map(|a| a.iter().map(s).collect()).unwrap_or_default();
             p!("serial ports here: {}", if ports.is_empty() { "none".into() } else { ports.join(", ") });
         }
@@ -1905,6 +1911,16 @@ mod tests {
         ] {
             assert!(t.contains(want), "{want:?} missing in:\n{t}");
         }
+        // Which adapter fits, only where the board needs one and none answers.
+        let mut advice = silent.clone();
+        advice["adapter_advice"] = json!("Use a Pico.");
+        advice["adapter_needed"] = json!(true);
+        assert!(human(&Ctl::Kvm { test: true }, &advice, true).contains("adapters: Use a Pico.\n"));
+        advice["adapter_info"] = json!({ "ok": true, "description": "TapKVM HID bridge", "usb_connected": true });
+        assert!(!human(&Ctl::Kvm { test: true }, &advice, true).contains("adapters:"), "it answers: nothing to buy");
+        advice["adapter_info"] = json!(null);
+        advice["adapter_needed"] = json!(false);
+        assert!(!human(&Ctl::Kvm { test: true }, &advice, true).contains("adapters:"), "the board has its own USB port");
         let mut no_port = serial.clone();
         no_port["serial_port"] = json!("");
         no_port["adapter_info"] = json!({ "ok": false, "error": "port busy" });

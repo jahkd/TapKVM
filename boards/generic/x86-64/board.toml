@@ -5,7 +5,7 @@ name = "PC (x86-64)"
 # documentation, expected to work, please report.
 status = "tested"
 arch = ["x86_64"]
-notes = "USB HDMI grabber; GPU encoders (NVENC, VA-API) or x264. Tested as a development machine (D48)."
+notes = "USB HDMI grabber. GPU encoders (NVENC, VA-API) or x264. Tested as a development machine (D48)."
 
 [match]
 # Substrings of /proc/device-tree/model (ARM, RISC-V). First board that matches wins;

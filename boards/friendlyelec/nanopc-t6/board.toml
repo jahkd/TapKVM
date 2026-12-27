@@ -1,0 +1,44 @@
+# NanoPC-T6, T6 LTS and T6 Plus (RK3588) — see boards/README.md for what each field means.
+# Written from the mainline device tree and vendor documentation (D134);
+# lines marked UNVERIFIED could not be confirmed. Please report what you see.
+id = "friendlyelec/nanopc-t6"
+name = "NanoPC-T6, T6 LTS and T6 Plus (RK3588)"
+status = "untested"
+arch = ["aarch64"]
+notes = "Built-in HDMI input, on in the mainline and vendor device trees. MPP encoder on vendor kernels."
+
+[match]
+# mainline and vendor 6.1 kernel; the LTS and Plus models add a suffix
+model = ["FriendlyElec NanoPC-T6"]
+dmi = []
+
+[capture]
+# rockchip_hdmirx: vendor kernels; synopsys_hdmirx: mainline
+backend = "hdmirx"
+modules = ["rockchip_hdmirx", "synopsys_hdmirx"]
+
+[wifi]
+driver = ""
+
+[kernel]
+protected_modules = ["rockchip*", "hantro_vpu"]
+
+[power]
+monitor = "none"
+
+[video]
+# UNVERIFIED: the RK3588 hardware encoder with MPP (vendor kernels), not measured on this board
+max_fps_1080 = 60
+max_bitrate_kbps = 0
+max_fps = 0
+
+[usb_gadget]
+# UNVERIFIED: device mode comes from the device trees (dr_mode otg, USB role switch), not checked on a board.
+supported = true
+udc_module = "dwc3"
+port = "USB-C (OTG)"
+
+[install]
+boot_config = "armbian-env"
+overlays = []
+gpu_mem = 0

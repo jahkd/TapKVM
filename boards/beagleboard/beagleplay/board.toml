@@ -1,0 +1,43 @@
+# BeaglePlay (AM625) — see boards/README.md for what each field means.
+# Written from the mainline device tree and vendor documentation (D134);
+# lines marked UNVERIFIED could not be confirmed. Please report what you see.
+id = "beagleboard/beagleplay"
+name = "BeaglePlay (AM625)"
+status = "untested"
+arch = ["aarch64"]
+notes = "Four Cortex-A53 cores and no video encoder: software x264. BeagleBoard images run their own USB gadget on the USB-C port. Disable it before turning on remote keyboard/mouse."
+
+[match]
+# mainline
+model = ["BeagleBoard.org BeaglePlay"]
+dmi = []
+
+[capture]
+backend = "uvc"
+modules = ["uvcvideo"]
+
+[wifi]
+driver = ""
+
+[kernel]
+protected_modules = ["dwc3", "dwc3_am62", "libcomposite", "usb_f_hid"]
+
+[power]
+monitor = "none"
+
+[video]
+# UNVERIFIED: software x264 on four Cortex-A53
+max_fps_1080 = 15
+max_bitrate_kbps = 4000
+max_fps = 30
+
+[usb_gadget]
+# mainline sets usb0 to peripheral mode; the vendor calls USB-C a power and device data port
+supported = true
+udc_module = "dwc3"
+port = "USB-C (also the power input: use a power/data splitter)"
+
+[install]
+boot_config = "none"
+overlays = []
+gpu_mem = 0

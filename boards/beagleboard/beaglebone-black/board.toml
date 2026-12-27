@@ -5,7 +5,7 @@ id = "beagleboard/beaglebone-black"
 name = "BeagleBone Black"
 status = "untested"
 arch = ["armv7l"]
-notes = "One Cortex-A8 core and no encoder: low resolution and frame rate only. BeagleBoard images run bb-usb-gadgets on the mini-USB port; disable it before turning on remote keyboard/mouse."
+notes = "One Cortex-A8 core and no encoder: low resolution and frame rate only. BeagleBoard images run bb-usb-gadgets on the USB client port. Disable it before turning on remote keyboard/mouse."
 
 [match]
 # also matches the Black Wireless
@@ -35,7 +35,7 @@ max_fps = 15
 # mainline am335x-bone-common.dtsi sets usb0 to peripheral mode
 supported = true
 udc_module = "musb_hdrc"
-port = "mini-USB (USB0, also a power input)"
+port = "mini-USB, or micro-USB on the Black Wireless (USB0, also a power input)"
 
 [install]
 boot_config = "none"

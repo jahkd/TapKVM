@@ -105,6 +105,9 @@ note = "setup-pi.sh --serial-adapter sets it up: no serial console, no Bluetooth
 boot = ["enable_uart=1", "dtoverlay=disable-bt"]
 ```
 
+`serial.level` is the voltage of the pins if it is not 3.3 V: `level = "1.8 V"`. The page then tells the person
+to put a logic level converter in each signal wire.
+
 `serial.boot` has the boot settings that `setup-pi.sh --serial-adapter` adds (D195). Leave it
 out if the installer cannot set up the port.
 

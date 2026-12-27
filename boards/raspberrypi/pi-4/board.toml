@@ -1,16 +1,16 @@
-# Raspberry Pi 4 / 400 / CM4 — see boards/README.md for what each field means.
+# Raspberry Pi 4 / CM4 — see boards/README.md for what each field means.
 id = "raspberrypi/pi-4"
-name = "Raspberry Pi 4 / 400 / CM4"
+name = "Raspberry Pi 4 / CM4"
 # tested = verified on real hardware by a maintainer; untested = written from
 # documentation, expected to work, please report.
 status = "untested"
 arch = ["armv7l", "aarch64"]
-notes = "4-lane CSI on the CM4 only; the Pi 4's camera port is 2-lane (1080p30)."
+notes = "4-lane CSI on the CM4 only. The Pi 4's camera port is 2-lane (1080p30)."
 
 [match]
 # Substrings of /proc/device-tree/model (ARM, RISC-V). First board that matches wins;
 # more specific boards sort first (see board::detect).
-# The Pi 400 has its own profile (no camera connector, D134).
+# The Pi 400 has its own profile (no camera connector, D134). The CM4S gets raspberrypi/other.
 model = ["Raspberry Pi 4", "Raspberry Pi Compute Module 4"]
 # Substrings of /sys/class/dmi/id/{sys_vendor,product_name} (PCs).
 dmi = []
@@ -43,7 +43,8 @@ max_fps_1080 = 30
 # Can a USB port act as a keyboard/mouse for the HDMI source (D44)?
 supported = true
 udc_module = "dwc2"
-port = "USB-C (also the power input: use a power/data splitter)"
+# CM4: Raspberry Pi whitepaper RP-009276-WP
+port = "USB-C (also the power input: use a power/data splitter); micro-USB on the CM4 IO Board"
 
 [install]
 # How boot settings are applied: rpi-config-txt, armbian-env, extlinux, none.

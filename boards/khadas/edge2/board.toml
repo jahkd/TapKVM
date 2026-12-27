@@ -1,0 +1,42 @@
+# Khadas Edge2 (RK3588S) — see boards/README.md for what each field means.
+# Written from the mainline device tree and vendor documentation (D134);
+# lines marked UNVERIFIED could not be confirmed. Please report what you see.
+id = "khadas/edge2"
+name = "Khadas Edge2 (RK3588S)"
+status = "untested"
+arch = ["aarch64"]
+notes = "No HDMI input: USB grabber. MPP encoder on vendor kernels."
+
+[match]
+# mainline and vendor 6.1 kernel
+model = ["Khadas Edge2"]
+dmi = []
+
+[capture]
+backend = "uvc"
+modules = ["uvcvideo"]
+
+[wifi]
+driver = ""
+
+[kernel]
+protected_modules = ["rockchip*", "hantro_vpu"]
+
+[power]
+monitor = "none"
+
+[video]
+# UNVERIFIED: the RK3588 hardware encoder with MPP (vendor kernels), not measured on this board
+max_fps_1080 = 60
+max_bitrate_kbps = 0
+max_fps = 0
+
+[usb_gadget]
+supported = false
+udc_module = ""
+port = "USB-C with DisplayPort (OTG on the vendor kernel only; off in the mainline device tree)"
+
+[install]
+boot_config = "armbian-env"
+overlays = []
+gpu_mem = 0

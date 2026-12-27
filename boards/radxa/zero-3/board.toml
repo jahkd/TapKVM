@@ -5,7 +5,7 @@ id = "radxa/zero-3"
 name = "Radxa ZERO 3W / 3E (RK3566)"
 status = "untested"
 arch = ["aarch64"]
-notes = "Pi Zero size. USB grabber; MPP encoder on Radxa OS. The OTG USB-C port needs Radxa's rk3568-dwc3-peripheral overlay (rsetup) for remote keyboard/mouse."
+notes = "Pi Zero size. USB grabber. MPP encoder on Radxa OS. The OTG USB-C port needs Radxa's rk3568-dwc3-peripheral overlay (rsetup) for remote keyboard/mouse."
 
 [match]
 # mainline "Radxa ZERO 3W"/"Radxa ZERO 3E"; Radxa kernels "Radxa ZERO 3"

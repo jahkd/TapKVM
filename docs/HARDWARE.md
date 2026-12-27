@@ -16,9 +16,8 @@ the drivers and GStreamer elements. Reports (pass or fail, with the output of
 
 | Board | CPU / build target | HDMI capture | H.264 encoder | Remote keyboard/mouse (D44) | Status |
 |---|---|---|---|---|---|
-| Pi Zero W (to 1.3.2 only, D194) | ARMv6 | C790 (TC358743, CSI) or USB grabber | Pi hardware (`v4l2h264enc`) | yes (USB data port) | **Tested** on Raspberry Pi OS Trixie (32-bit): 720p60 capture → hardware encode |
-| Pi Zero 2 W | ARMv7 / ARM64 · `armv7-…` on 32-bit OS, `aarch64-…` on 64-bit | C790 or USB grabber | Pi hardware | yes (USB data port) | Same encoder and capture path as the Zero W / Pi 3 |
-| Pi 2 / 3 / 3B+ | ARMv7 / ARM64 | C790 or USB grabber | Pi hardware | no (no device-mode port) | Same path as the Zero W |
+| Pi Zero 2 W | ARMv7 / ARM64 · `armv7-…` on 32-bit OS, `aarch64-…` on 64-bit | C790 or USB grabber | Pi hardware | yes (USB data port) | Same encoder and capture path as the Pi 3 |
+| Pi 2 / 3 / 3B+ | ARMv7 / ARM64 | C790 or USB grabber | Pi hardware | no (no device-mode port) | C790 capture and hardware encoding, as on the Zero 2 W |
 | Pi 4 | ARM64 / ARMv7 | C790 or USB grabber | Pi hardware | yes, on the USB-C power port (needs a USB-C power/data splitter) | From documentation |
 | Pi 5 | ARM64 | C790 (on cam0/cam1, media-controller capture, D42) or USB grabber | **software** x264 (the Pi 5 has no H.264 encoder) | no | From documentation |
 | Rockchip RK3588 / RK3568 / RK3566 (Radxa Rock 5B, Orange Pi 5 / 5 Plus, …) | ARM64 · `aarch64-unknown-linux-musl` | **built-in HDMI input** (`hdmirx`, RK3588 boards that have one) or USB grabber | Rockchip MPP (`mpph264enc`, vendor images with gstreamer-rockchip), else a V4L2 encoder, else software | yes on its USB OTG port once that is in peripheral/OTG mode (board device tree) | From documentation |
@@ -30,28 +29,9 @@ the drivers and GStreamer elements. Reports (pass or fail, with the output of
 | NVIDIA Jetson (ARM) | ARM64 | USB grabber or CSI bridge | `nvv4l2h264enc` (NVMM memory through `nvvidconv`) | depends on the carrier board | From documentation |
 | NXP i.MX 8M Plus boards | ARM64 | USB grabber | NXP VPU (`vpuenc_h264`) | depends on the board | From documentation |
 
-**Board profiles added in 1.0.11 (D134).** We wrote them from the mainline
-device trees, vendor kernels and vendor documentation. Reports
-are welcome ([boards/README.md](../boards/README.md)).
-
-| Board | CPU | HDMI capture | H.264 encoder | Remote keyboard/mouse | Suggested GPIO pins / UART |
-|---|---|---|---|---|---|
-| Orange Pi 5 / 5 Pro | RK3588S, ARM64 | USB grabber | MPP on vendor kernels, else x264 | adapter | 5: header pins 7/22/26, UART `/dev/ttyS0` |
-| Orange Pi 5 Plus | RK3588, ARM64 | **built-in HDMI input** (mainline, vendor kernels need the `rk3588-hdmirx` overlay) | MPP on vendor kernels | adapter | pins 11/13/15, `/dev/ttyS6` |
-| Orange Pi 3B | RK3566, ARM64 | USB grabber | MPP on vendor kernels | adapter | — |
-| Orange Pi Zero 3 | H618, ARM64 | USB grabber | x264 (no encoder) | **yes, USB-C** (also power) | pins 16/18/22, `/dev/ttyS5` |
-| Radxa ZERO 3W / 3E | RK3566, ARM64 | USB grabber | MPP on Radxa OS | with Radxa's `rk3568-dwc3-peripheral` overlay | pins 16/18/22 |
-| Radxa ROCK 5A / 5C | RK3588S, ARM64 | USB grabber | MPP on Radxa OS | adapter | pins 16/18/22 |
-| Libre Computer Le Potato / Sweet Potato | S905X, ARM64 or 32-bit | USB grabber | x264 | adapter | pins 16/18/22 |
-| NVIDIA Jetson Orin Nano (Super) | Tegra234, ARM64 | USB grabber | **x264: the Orin Nano has no encoder** | USB-C after disabling NVIDIA's own gadget service | pins 29/31/33, `/dev/ttyTHS1` |
-| BeagleBone Black | AM3358, ARMv7 (one core) | USB grabber | x264, low limits | **yes, mini-USB** | — |
-| BeagleY-AI | AM67A, ARM64 | USB grabber | x264 | adapter | — |
-| ODROID-C4 / N2 / N2+ | S905X3 / S922X, ARM64 | USB grabber | x264 | adapter | pins 16/18/22 |
-| Khadas VIM3 | A311D, ARM64 | USB grabber | x264 | **yes, USB-C** | — |
-| NanoPi R6S | RK3588S, ARM64 | USB grabber | MPP on FriendlyElec images | adapter (no GPIO header) | — |
-| StarFive VisionFive 2 | JH7110, RISC-V | USB grabber | x264, low limits | adapter | — |
-| Raspberry Pi 400 / 500 | Pi 4 / Pi 5 in a keyboard | **USB grabber only** (no camera connector) | Pi 400: Pi hardware, Pi 500: x264 | adapter | pins 11/13/15, `/dev/serial0` |
-| N100-class mini PCs | x86-64 | USB grabber | VA-API / Quick Sync | adapter | — |
+**All boards with a profile are in [BOARDS.md](BOARDS.md)** (D210). The list shows the
+HDMI capture, the keyboard and mouse, and the limits of each board. Boards with an ARMv6
+processor (Pi Zero, Zero W, Pi 1) are not supported.
 
 **Capture device `auto` (D134).** TapKVM selects the capture node itself. It
 tries a CSI or HDMI receiver first (unicam, rp1-cfe, hdmirx, rkcif, Jetson,
@@ -304,6 +284,16 @@ The tests of both paths use simulated adapters.
 | **CH9329** | a "CH9329 UART to USB HID" module or cable | 3 wires to the serial pins of the board, or a USB-serial cable | 9600 (factory setting) |
 | **TapKVM HID bridge** | a Raspberry Pi Pico, Pico 2 or Arduino Nano RP2040 Connect + the firmware in `firmware/tapkvm-hid-bridge`. Or an Arduino board with USB on its main chip + the sketch in `firmware/arduino` | 3 wires to the serial pins of the board, or a 3.3 V USB-serial cable | 115200 |
 
+**Which one to use: look at the voltage of the serial pins or of the USB-serial cable.**
+
+| TapKVM side | Best choice | Other choice |
+|---|---|---|
+| **3.3 V** (Raspberry Pi and almost all other boards, 3.3 V cables) | **Raspberry Pi Pico or Pico 2**: three wires, no other parts | Arduino Micro with a logic level converter |
+| **5 V** (5 V USB-serial cables and modules) | **Arduino Micro**: three wires, no other parts | Pico or Pico 2 with a logic level converter |
+| **1.8 V** (for example ODROID-XU4) | Pico or Pico 2 with a logic level converter | Arduino Micro with a logic level converter |
+
+*Settings → Remote control* and `sudo tapkvm-server admin kvm status` show the choice for your board.
+
 These small boards can be the bridge. The rule: the **main chip** of the
 board must have USB. A USB socket that goes to a USB-to-serial chip is not
 enough.
@@ -324,8 +314,8 @@ enough.
 | ESP32 boards without S2/S3 in the name | no USB in the chip (they could do Bluetooth, but a DVR cannot pair with it) |
 
 5 V Arduinos (Leonardo, Micro, 5 V Pro Micro): the RX pin of the Pi takes
-only 3.3 V. Connect only Pi TX → Arduino RX and GND, or put a level shifter or
-two resistors on the return wire. [WIRING.md](WIRING.md#one-way-or-two-way-connection-of-the-micro) shows both options.
+only 3.3 V. Connect only Pi TX → Arduino RX and GND, or put a logic level converter
+in the return wire. [WIRING.md](WIRING.md#one-way-or-two-way-connection-of-the-micro) shows both options.
 
 [WIRING.md](WIRING.md) shows the wires of an Arduino Micro, a Pico and the C790 in large drawings.
 

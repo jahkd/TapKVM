@@ -47,12 +47,14 @@ fi
 if [ "$TAPKVM_BOARD_USB_GADGET" = 1 ]; then
   [ "$USB_GADGET" != 1 ] || info "remote keyboard/mouse for the HDMI source uses: $TAPKVM_BOARD_USB_PORT (turn on in Settings → Remote control)"
 elif [ -n "$TAPKVM_BOARD_SERIAL" ]; then
-  info "remote keyboard/mouse for the HDMI source: with an adapter (an Arduino Micro, a Pico or a CH9329) on $TAPKVM_BOARD_SERIAL"
+  info "remote keyboard/mouse for the HDMI source: with an adapter on $TAPKVM_BOARD_SERIAL"
+  info "$TAPKVM_BOARD_ADAPTER"
   if [ "$SERIAL_ADAPTER" != 1 ] && [ "$TAPKVM_BOARD_SERIAL_SETUP" = 1 ] && ! adapter_port_set_up; then
     info "setup-pi.sh --serial-adapter gives that port to it (the serial console and Bluetooth go off)"
   fi
 else
-  info "remote keyboard/mouse for the HDMI source: with an adapter on a USB serial cable (docs/HARDWARE.md)"
+  info "remote keyboard/mouse for the HDMI source: with an adapter (docs/HARDWARE.md)"
+  info "$TAPKVM_BOARD_ADAPTER"
 fi
 # USB gadget support for remote keyboard/mouse on any board (D44, D47): the
 # kernel module and permissions for /dev/hidg*. Harmless without a device-mode

@@ -19,7 +19,7 @@ modules = ["uvcvideo"]
 driver = ""
 
 [kernel]
-protected_modules = []
+protected_modules = ["dwc2", "libcomposite", "usb_f_hid"]
 
 [power]
 monitor = "none"
@@ -31,9 +31,10 @@ max_bitrate_kbps = 6000
 max_fps = 30
 
 [usb_gadget]
-supported = false
-udc_module = ""
-port = "none"
+# mainline: &usb is on in otg mode, the driver reads the ID pin. Switch to device mode UNVERIFIED
+supported = true
+udc_module = "dwc2"
+port = "micro-USB (OTG, not the power input)"
 
 [install]
 boot_config = "armbian-env"

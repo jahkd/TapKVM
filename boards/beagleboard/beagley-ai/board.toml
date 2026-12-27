@@ -5,7 +5,7 @@ id = "beagleboard/beagley-ai"
 name = "BeagleY-AI (AM67A)"
 status = "untested"
 arch = ["aarch64"]
-notes = "Raspberry Pi style header. Its video encoder needs TI's kernel; expect software x264. USB grabber."
+notes = "Raspberry Pi style header. Its video encoder needs TI's kernel. Expect software x264. USB grabber."
 
 [match]
 model = ["BeagleBoard.org BeagleY-AI"]
@@ -31,9 +31,10 @@ max_bitrate_kbps = 4000
 max_fps = 0
 
 [usb_gadget]
+# mainline turns on no USB port; the BeagleBoard kernel has usb0 as otg with a role switch
 supported = false
 udc_module = ""
-port = "none"
+port = "USB-C (device mode not verified, and not in the mainline kernel)"
 
 [install]
 boot_config = "none"

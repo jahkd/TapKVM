@@ -5,7 +5,7 @@ id = "raspberrypi/pi-500"
 name = "Raspberry Pi 500 / 500+"
 status = "untested"
 arch = ["aarch64"]
-notes = "A Pi 5 in a keyboard: no camera connector, so a USB grabber; no hardware encoder."
+notes = "A Pi 5 in a keyboard: no camera connector, so a USB grabber. No hardware encoder."
 
 [match]
 # expected "Raspberry Pi 500 Rev 1.0" (UNVERIFIED); longer than the Pi 5 match, so it wins

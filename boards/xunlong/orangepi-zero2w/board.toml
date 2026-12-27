@@ -1,0 +1,52 @@
+# Orange Pi Zero 2W (H618) — see boards/README.md for what each field means.
+# Written from the mainline device tree and vendor documentation (D134);
+# lines marked UNVERIFIED could not be confirmed. Please report what you see.
+id = "xunlong/orangepi-zero2w"
+name = "Orange Pi Zero 2W (H618)"
+status = "untested"
+arch = ["aarch64"]
+notes = "USB grabber, software x264 (no hardware encoder): 720p is the realistic mode. One USB-C port is power and USB device at once. Connect the grabber to the other port."
+
+[match]
+# mainline, then the 6.1 kernel of the vendor (sun50iw9)
+model = ["OrangePi Zero 2W", "OrangePi Zero2 W"]
+dmi = []
+
+[capture]
+backend = "uvc"
+modules = ["uvcvideo"]
+
+[wifi]
+# UWE5622 module, out-of-tree driver: asked from the kernel
+driver = ""
+
+[kernel]
+protected_modules = ["musb_hdrc", "sunxi", "libcomposite", "usb_f_hid"]
+
+[power]
+monitor = "none"
+
+[video]
+# UNVERIFIED: software x264 on 4x Cortex-A53
+max_fps_1080 = 15
+max_bitrate_kbps = 4000
+max_fps = 30
+
+[usb_gadget]
+# mainline sun50i-h618-orangepi-zero2w.dts sets this USB-C port to peripheral mode
+supported = true
+udc_module = "musb_hdrc"
+port = "USB-C (USB0, also the power input)"
+
+[install]
+boot_config = "armbian-env"
+overlays = []
+gpu_mem = 0
+
+[gpio]
+# Suggested header pins for power control (D134): shown under Settings → Power,
+# used only after the admin saves them. Wire through an optocoupler (docs/HARDWARE.md).
+# UNVERIFIED: lines from the pin table of the vendor (wiringOP), not checked on a board.
+power_button = { chip = "300b000.pinctrl", line = 270, pin = "pin 16 (PI14)" }
+reset_button = { chip = "300b000.pinctrl", line = 228, pin = "pin 18 (PH4)" }
+power_led = { chip = "300b000.pinctrl", line = 262, pin = "pin 22 (PI6)" }

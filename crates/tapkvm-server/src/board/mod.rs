@@ -90,6 +90,9 @@ pub struct Serial {
     /// What has to be done first, e.g. "enable the uart6-m1 overlay".
     #[serde(default)]
     pub note: String,
+    /// The voltage of these pins when it is not 3.3 V: "1.8 V". Empty = 3.3 V.
+    #[serde(default)]
+    pub level: String,
     /// Boot settings that give this port to an adapter (`setup-pi.sh --serial-adapter`, D195).
     #[serde(default)]
     pub boot: Vec<String>,
@@ -390,6 +393,7 @@ pub fn env(b: &Board) -> String {
         ("TAPKVM_BOARD_USB_PORT", q(&b.usb_gadget.port)),
         ("TAPKVM_BOARD_CAPTURE", q(&b.capture.backend)),
         ("TAPKVM_BOARD_SERIAL", q(&if b.serial.uart.is_empty() { String::new() } else { format!("{}, {}", b.serial.uart, b.serial.pins) })),
+        ("TAPKVM_BOARD_ADAPTER", q(&crate::kvm::adapter_advice(b))),
         ("TAPKVM_BOARD_SERIAL_SETUP", if b.serial.boot.is_empty() { "0".into() } else { "1".into() }),
     ]
     .iter()
@@ -524,6 +528,8 @@ mod tests {
                 for (i, a) in pins.iter().enumerate() {
                     assert!(!pins[i + 1..].iter().any(|b| b.chip == a.chip && b.line == a.line), "{id}: one line suggested twice");
                 }
+                assert!(["", "1.8 V"].contains(&b.serial.level.as_str()), "{id}: serial.level {:?} (empty = 3.3 V)", b.serial.level);
+                assert!(b.serial.level.is_empty() || !b.serial.uart.is_empty(), "{id}: a level without a port");
                 if !b.serial.uart.is_empty() {
                     assert!(crate::kvm::adapter::valid_port(&b.serial.uart), "{id}: serial.uart {:?}", b.serial.uart);
                 }
@@ -578,6 +584,38 @@ mod tests {
         }
     }
 
+    /// The names are the `model` texts of the kernel's device trees. A name that contains the
+    /// name of a smaller board got that board's profile: an Orange Pi 5 Ultra has an HDMI input,
+    /// and it was taken for an Orange Pi 5, which has none.
+    #[test]
+    fn a_board_never_gets_the_profile_of_a_board_with_a_similar_name() {
+        let of = |m: &str| detect(&Facts { model: m.into(), dmi: None, arch: "aarch64".into() });
+        for m in [
+            "Xunlong Orange Pi 5 Plus",
+            "Xunlong Orange Pi 5 Ultra",
+            "Radxa ROCK 5B",
+            "Radxa ROCK 5B+",
+            "Radxa ROCK 5T",
+            "Radxa ROCK 5 ITX",
+            "FriendlyElec CM3588 NAS",
+        ] {
+            assert_eq!(of(m).capture.backend, "hdmirx", "{m} has an HDMI input, and its profile is {}", of(m).id);
+        }
+        for m in [
+            "Xunlong Orange Pi 5",
+            "Xunlong Orange Pi 5B",
+            "Xunlong Orange Pi 5 Max",
+            "Xunlong Orange Pi 5 Pro",
+            "Radxa ROCK 5A",
+            "Radxa ROCK 5C",
+        ] {
+            assert_eq!(of(m).capture.backend, "uvc", "{m} has no HDMI input, and its profile is {}", of(m).id);
+        }
+        for (m, not) in [("Khadas VIM3L", "khadas/vim3"), ("Xunlong Orange Pi 5 Max", "xunlong/orangepi-5")] {
+            assert_ne!(of(m).id, not, "{m}");
+        }
+    }
+
     #[test]
     fn pcs_and_unknown_machines() {
         let pc = detect(&Facts { model: String::new(), dmi: Some("ASUS System Product Name".into()), arch: String::new() });
@@ -596,7 +634,7 @@ mod tests {
         // D194: no profile is for ARMv6.
         assert!(all().iter().all(|b| b.arch.iter().all(|a| a != "armv6l")));
         assert!(arch_allows(&[], "riscv64") && arch_allows(&["x86_64".to_string()], ""));
-        assert_eq!(detect(&Facts { model: "Banana Pi BPI-F3".into(), dmi: None, arch: String::new() }).id, GENERIC, "an unlisted board");
+        assert_eq!(detect(&Facts { model: "Pine64 Star64".into(), dmi: None, arch: String::new() }).id, GENERIC, "an unlisted board");
         // A Pi without its own directory gets the common Pi profile, not another model's.
         assert_eq!(detect(&Facts { model: "Raspberry Pi 6 Model B".into(), dmi: None, arch: String::new() }).id, "raspberrypi/other");
         assert_eq!(

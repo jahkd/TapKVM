@@ -1,0 +1,58 @@
+# Orange Pi 5B (RK3588S) — see boards/README.md for what each field means.
+# Written from the mainline device tree and vendor documentation (D134);
+# lines marked UNVERIFIED could not be confirmed. Please report what you see.
+id = "xunlong/orangepi-5b"
+name = "Orange Pi 5B (RK3588S)"
+status = "untested"
+arch = ["aarch64"]
+notes = "Like the Orange Pi 5, with eMMC and on-board Wi-Fi. USB grabber. MPP encoder on vendor kernels."
+
+[match]
+# mainline; Armbian vendor 6.1 kernel. The kernels of Orange Pi say "Orange Pi 5":
+# there the board gets the xunlong/orangepi-5 profile, or run `tapkvm-server board set xunlong/orangepi-5b`.
+model = ["Xunlong Orange Pi 5B", "Orange Pi 5B"]
+dmi = []
+
+[capture]
+backend = "uvc"
+modules = ["uvcvideo"]
+
+[wifi]
+driver = ""
+
+[kernel]
+protected_modules = ["rockchip*", "hantro_vpu"]
+
+[power]
+monitor = "none"
+
+[video]
+# UNVERIFIED: the RK3588 hardware encoder with MPP (vendor kernels), not measured on this board
+max_fps_1080 = 60
+max_bitrate_kbps = 0
+max_fps = 0
+
+[usb_gadget]
+# UNVERIFIED: device mode comes from the device trees (dr_mode otg, USB role switch), not checked on a board.
+supported = true
+udc_module = "dwc3"
+port = "USB-C data port (not the power port)"
+
+[install]
+boot_config = "armbian-env"
+overlays = []
+gpu_mem = 0
+
+[gpio]
+# Suggested header pins for power control (D134): shown under Settings → Power,
+# used only after the admin saves them. Wire through an optocoupler (docs/HARDWARE.md).
+# UNVERIFIED: lines from the pin table of Orange Pi's wiringOP, not checked on a board.
+power_button = { chip = "gpio1", line = 22, pin = "pin 7" }
+reset_button = { chip = "gpio1", line = 3, pin = "pin 26" }
+power_led = { chip = "gpio4", line = 10, pin = "pin 11" }
+
+[serial]
+# The header UART for a keyboard/mouse adapter (D134). UNVERIFIED: same pins as the Orange Pi 5.
+uart = "/dev/ttyS0"
+pins = "pins 8 (TX) and 10 (RX)"
+note = "enable the uart0-m2 overlay"

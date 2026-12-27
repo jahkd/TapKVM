@@ -143,3 +143,32 @@ fn golden_protected_modules() {
     let list = crate::modules::protected_list();
     check("protected-modules.txt", &(list.join("\n") + "\n"));
 }
+
+/// docs/BOARDS.md lists every board profile. It is made from the profiles, so it cannot be out of date.
+#[test]
+fn golden_board_list() {
+    let mut rows: Vec<_> = crate::board::all().iter().filter(|b| !b.id.starts_with("generic/")).collect();
+    rows.sort_by_key(|b| b.name.to_lowercase());
+    let mut out = format!(
+        "# Supported boards\n\nTapKVM has a profile for each of these {} boards. It finds the board by itself. The\nvalues come from the device trees of Linux and from vendor documentation. Another Linux\nboard or a PC uses a general profile and works in the same way.\n\n\
+         - **HDMI capture:** *CSI* is a C790 board on the camera connector. *HDMI input* is a\n  connector on the board. All boards with USB can use a USB capture card.\n\
+         - **Keyboard and mouse:** a USB port that can act as a keyboard, or *adapter*: a small\n  extra board ([HARDWARE.md](HARDWARE.md)).\n\
+         - **1080p:** the most frames a second that TapKVM sends in 1080p.\n\nThis file is made from [boards/](../boards/README.md). To update it, run\n`TAPKVM_REGEN_GOLDEN=1 cargo test -p tapkvm-server golden`.\n\n\
+         | Board | HDMI capture | Keyboard and mouse | 1080p | Notes |\n|---|---|---|---|---|\n",
+        rows.len()
+    );
+    for b in rows {
+        let capture = match b.capture.backend.as_str() {
+            "tc358743" => "CSI or USB card",
+            "hdmirx" => "**HDMI input** or USB card",
+            _ => "USB card",
+        };
+        let hid = if b.usb_gadget.supported { b.usb_gadget.port.as_str() } else { "adapter" };
+        let fps = match b.video.max_fps_1080 {
+            0 => 30,
+            n => n.min(30), // the fixed limit of every encoder (quality.rs)
+        };
+        out += &format!("| {} | {capture} | {hid} | {fps} | {} |\n", b.name, b.notes.replace('|', "/"));
+    }
+    check("../../../../../docs/BOARDS.md", &out);
+}

@@ -1,0 +1,44 @@
+# Orange Pi 3 / 3 LTS (H6) — see boards/README.md for what each field means.
+# Written from the mainline device tree and vendor documentation (D134);
+# lines marked UNVERIFIED could not be confirmed. Please report what you see.
+id = "xunlong/orangepi-3-lts"
+name = "Orange Pi 3 / 3 LTS (H6)"
+status = "untested"
+arch = ["aarch64"]
+notes = "USB grabber, software x264. The kernel keeps USB0 in host mode, because the board cannot switch its 5 V: remote keyboard/mouse needs an adapter."
+
+[match]
+# mainline device tree
+model = ["OrangePi 3 LTS", "OrangePi 3"]
+dmi = []
+
+[capture]
+backend = "uvc"
+modules = ["uvcvideo"]
+
+[wifi]
+# 3: Broadcom, 3 LTS: AW859A with an out-of-tree driver. Asked from the kernel
+driver = ""
+
+[kernel]
+protected_modules = []
+
+[power]
+monitor = "none"
+
+[video]
+# UNVERIFIED: software x264 on 4x Cortex-A53
+max_fps_1080 = 15
+max_bitrate_kbps = 4000
+max_fps = 30
+
+[usb_gadget]
+# mainline sun50i-h6-orangepi.dtsi: usb2otg dr_mode = host, any other mode is unsafe
+supported = false
+udc_module = ""
+port = "none (USB0 is host only in the device tree)"
+
+[install]
+boot_config = "armbian-env"
+overlays = []
+gpu_mem = 0

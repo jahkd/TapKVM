@@ -5,11 +5,11 @@ id = "xunlong/orangepi-5-pro"
 name = "Orange Pi 5 Pro (RK3588S)"
 status = "untested"
 arch = ["aarch64"]
-notes = "Like the Orange Pi 5, with on-board Wi-Fi (AP6256). USB grabber; MPP encoder on vendor kernels."
+notes = "Like the Orange Pi 5, with on-board Wi-Fi (AP6256). USB grabber. MPP encoder on vendor kernels."
 
 [match]
-# mainline; vendor kernel
-model = ["Xunlong Orange Pi 5 Pro", "RK3588S OPi 5 Pro"]
+# mainline; Armbian vendor 6.1 kernel; Orange Pi kernels (5.10 and 6.1)
+model = ["Xunlong Orange Pi 5 Pro", "Orange Pi 5 Pro", "RK3588S OPi 5 Pro"]
 dmi = []
 
 [capture]
@@ -17,6 +17,7 @@ backend = "uvc"
 modules = ["uvcvideo"]
 
 [wifi]
+# mainline driver of the AP6256 (BCM43456)
 driver = "brcmfmac"
 
 [kernel]
@@ -26,6 +27,7 @@ protected_modules = ["rockchip*", "hantro_vpu", "brcmfmac*", "brcmutil"]
 monitor = "none"
 
 [video]
+# UNVERIFIED: the RK3588 hardware encoder with MPP (vendor kernels), not measured on this board
 max_fps_1080 = 60
 max_bitrate_kbps = 0
 max_fps = 0
@@ -40,4 +42,10 @@ boot_config = "armbian-env"
 overlays = []
 gpu_mem = 0
 
-# Header pins: UNVERIFIED (not researched yet)
+[gpio]
+# Suggested header pins for power control (D134): shown under Settings → Power,
+# used only after the admin saves them. Wire through an optocoupler (docs/HARDWARE.md).
+# UNVERIFIED: lines from the pin table of Orange Pi's wiringOP, not checked on a board.
+power_button = { chip = "gpio1", line = 14, pin = "pin 15" }
+reset_button = { chip = "gpio1", line = 8, pin = "pin 22" }
+power_led = { chip = "gpio1", line = 4, pin = "pin 29" }

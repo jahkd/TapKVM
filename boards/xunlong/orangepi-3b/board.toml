@@ -5,11 +5,11 @@ id = "xunlong/orangepi-3b"
 name = "Orange Pi 3B (RK3566)"
 status = "untested"
 arch = ["aarch64"]
-notes = "USB grabber; MPP encoder on vendor kernels."
+notes = "USB grabber. MPP encoder on vendor kernels."
 
 [match]
-# mainline v1.1 and v2.1
-model = ["Xunlong Orange Pi 3B"]
+# mainline v1.1 and v2.1; Xunlong 5.10 and 6.6 kernels "Rockchip RK3566 OPi 3B"
+model = ["Xunlong Orange Pi 3B", "Rockchip RK3566 OPi 3B"]
 dmi = []
 
 [capture]
@@ -34,7 +34,7 @@ max_fps = 0
 [usb_gadget]
 supported = false
 udc_module = ""
-port = "none (host-only in the device tree)"
+port = "none (host-only in the mainline device tree)"
 
 [install]
 boot_config = "armbian-env"

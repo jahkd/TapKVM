@@ -1,0 +1,47 @@
+# Radxa Cubie A7Z (A733) — see boards/README.md for what each field means.
+# Written from the vendor and mainline device trees and vendor documentation (D134);
+# lines marked UNVERIFIED could not be confirmed. Please report what you see.
+id = "radxa/cubie-a7z"
+name = "Radxa Cubie A7Z (A733)"
+status = "untested"
+arch = ["aarch64"]
+notes = "USB grabber, software x264. No Ethernet port. Mainline Linux has no USB for it yet."
+
+[match]
+# mainline, Radxa vendor kernel 6.6 and Armbian
+model = ["Radxa Cubie A7Z"]
+dmi = []
+
+[capture]
+backend = "uvc"
+modules = ["uvcvideo"]
+
+[wifi]
+# AIC8800 module, on USB: asked from the kernel
+driver = ""
+
+[kernel]
+protected_modules = ["aic8800*", "aic_load_fw*"]
+
+[power]
+monitor = "none"
+
+[video]
+# UNVERIFIED: software x264 on 2x Cortex-A76 and 6x Cortex-A55, the value of the boards with 2x Cortex-A72.
+# The chip has a hardware encoder. Its GStreamer plugin is OpenMAX (omx), which TapKVM does not use.
+max_fps_1080 = 30
+max_bitrate_kbps = 8000
+max_fps = 0
+
+[usb_gadget]
+# The trees disagree: Radxa sets the USB 2.0 USB-C port to device mode, Armbian sets it to host mode
+# (its patch 0005 says that OTG is broken).
+supported = false
+udc_module = ""
+port = "USB 2.0 USB-C, also the power input (device mode only on the image of Radxa, not verified)"
+
+[install]
+# Armbian: boot-sun60iw2.cmd reads armbianEnv.txt. The image of Radxa uses extlinux.conf.
+boot_config = "armbian-env"
+overlays = []
+gpu_mem = 0

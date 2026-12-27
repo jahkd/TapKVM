@@ -1,0 +1,42 @@
+# Radxa ROCK 4D (RK3576) — see boards/README.md for what each field means.
+# Written from the mainline device tree and vendor documentation (D134);
+# lines marked UNVERIFIED could not be confirmed. Please report what you see.
+id = "radxa/rock-4d"
+name = "Radxa ROCK 4D (RK3576)"
+status = "untested"
+arch = ["aarch64"]
+notes = "No HDMI input: USB grabber. MPP encoder on vendor kernels."
+
+[match]
+# mainline (the vendor SPI variant adds a suffix); vendor 6.1 kernel
+model = ["Radxa ROCK 4D", "ROCK 4D"]
+dmi = []
+
+[capture]
+backend = "uvc"
+modules = ["uvcvideo"]
+
+[wifi]
+driver = ""
+
+[kernel]
+protected_modules = ["rockchip*", "hantro_vpu"]
+
+[power]
+monitor = "none"
+
+[video]
+# UNVERIFIED: the RK3576 hardware encoder with MPP (vendor kernels), not measured on this board
+max_fps_1080 = 60
+max_bitrate_kbps = 0
+max_fps = 0
+
+[usb_gadget]
+supported = false
+udc_module = ""
+port = "USB 3 Type-A (host in the device tree)"
+
+[install]
+boot_config = "armbian-env"
+overlays = []
+gpu_mem = 0

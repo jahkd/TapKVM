@@ -1,0 +1,44 @@
+# NanoPi R76S (RK3576) — see boards/README.md for what each field means.
+# Written from the mainline device tree and vendor documentation (D134);
+# lines marked UNVERIFIED could not be confirmed. Please report what you see.
+id = "friendlyelec/nanopi-r76s"
+name = "NanoPi R76S (RK3576)"
+status = "untested"
+arch = ["aarch64"]
+notes = "No HDMI input: USB grabber on the only USB data port. A USB keyboard/mouse adapter also needs a hub. MPP encoder on vendor kernels."
+
+[match]
+# mainline, vendor 6.1 kernel and the Armbian vendor kernels
+model = ["FriendlyElec NanoPi R76S"]
+dmi = []
+
+[capture]
+backend = "uvc"
+modules = ["uvcvideo"]
+
+[wifi]
+driver = ""
+
+[kernel]
+protected_modules = ["rockchip*", "hantro_vpu"]
+
+[power]
+monitor = "none"
+
+[video]
+# UNVERIFIED: the RK3576 hardware encoder with MPP (vendor kernels), not measured on this board
+max_fps_1080 = 60
+max_bitrate_kbps = 0
+max_fps = 0
+
+[usb_gadget]
+# mainline: dr_mode = host. Vendor 6.1: otg, and the vendor wiki uses device mode for ADB on Android.
+# The USB grabber needs this port, because it is the only USB data port.
+supported = false
+udc_module = ""
+port = "USB 3 Type-A (host in the mainline device tree, needed for the grabber)"
+
+[install]
+boot_config = "armbian-env"
+overlays = []
+gpu_mem = 0

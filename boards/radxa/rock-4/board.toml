@@ -1,0 +1,42 @@
+# Radxa ROCK 4 family: ROCK Pi 4A / 4B / 4C, 4SE, 4C+ (RK3399) — see boards/README.md for what each field means.
+# Written from the mainline device tree and vendor documentation (D134);
+# lines marked UNVERIFIED could not be confirmed. Please report what you see.
+id = "radxa/rock-4"
+name = "Radxa ROCK 4 family: ROCK Pi 4A / 4B / 4C, 4SE, 4C+ (RK3399)"
+status = "untested"
+arch = ["aarch64"]
+notes = "USB grabber, software x264 (no H.264 encoder in mainline). The mainline device tree sets the USB 3.0 OTG port to host."
+
+[match]
+# mainline "Radxa ROCK Pi 4A", 4A+, 4B, 4B+, 4C, "Radxa ROCK 4SE", "Radxa ROCK 4C+"; Radxa 4.4 kernels "ROCK PI 4A"
+model = ["Radxa ROCK Pi 4", "ROCK PI 4", "Radxa ROCK 4SE", "Radxa ROCK 4C+"]
+dmi = []
+
+[capture]
+backend = "uvc"
+modules = ["uvcvideo"]
+
+[wifi]
+driver = ""
+
+[kernel]
+protected_modules = ["rockchip*", "hantro_vpu"]
+
+[power]
+monitor = "none"
+
+[video]
+# UNVERIFIED: software x264 on 2x Cortex-A72 and 4x Cortex-A53 (mainline hantro encodes JPEG only)
+max_fps_1080 = 30
+max_bitrate_kbps = 8000
+max_fps = 0
+
+[usb_gadget]
+supported = false
+udc_module = ""
+port = "USB 3.0 OTG (set to host in the mainline device tree)"
+
+[install]
+boot_config = "armbian-env"
+overlays = []
+gpu_mem = 0

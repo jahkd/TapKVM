@@ -8,7 +8,7 @@ arch = ["aarch64"]
 notes = "USB grabber, software x264 on six cores (no encoder in mainline)."
 
 [match]
-# also matches "Hardkernel ODROID-N2Plus"
+# also matches "Hardkernel ODROID-N2Plus"; the N2L has its own profile (no OTG port)
 model = ["Hardkernel ODROID-N2"]
 dmi = []
 
@@ -20,7 +20,7 @@ modules = ["uvcvideo"]
 driver = ""
 
 [kernel]
-protected_modules = []
+protected_modules = ["dwc2", "libcomposite", "usb_f_hid"]
 
 [power]
 monitor = "none"
@@ -32,9 +32,10 @@ max_bitrate_kbps = 8000
 max_fps = 0
 
 [usb_gadget]
-supported = false
-udc_module = ""
-port = "none"
+# mainline: &usb is on in otg mode, the driver reads the ID pin. Switch to device mode UNVERIFIED
+supported = true
+udc_module = "dwc2"
+port = "micro-USB (OTG, not the power input)"
 
 [install]
 boot_config = "armbian-env"

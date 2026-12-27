@@ -1,0 +1,42 @@
+# Pine64 ROCK64 (RK3328) — see boards/README.md for what each field means.
+# Written from the mainline device tree and vendor documentation (D134);
+# lines marked UNVERIFIED could not be confirmed. Please report what you see.
+id = "pine64/rock64"
+name = "Pine64 ROCK64 (RK3328)"
+status = "untested"
+arch = ["aarch64"]
+notes = "USB grabber, software x264 (no H.264 encoder in mainline). All USB controllers are set to host."
+
+[match]
+# mainline
+model = ["Pine64 Rock64"]
+dmi = []
+
+[capture]
+backend = "uvc"
+modules = ["uvcvideo"]
+
+[wifi]
+driver = ""
+
+[kernel]
+protected_modules = ["rockchip*", "hantro_vpu"]
+
+[power]
+monitor = "none"
+
+[video]
+# UNVERIFIED: software x264 on 4x Cortex-A53 (the mainline hantro driver of the RK3328 has no encoder)
+max_fps_1080 = 15
+max_bitrate_kbps = 4000
+max_fps = 30
+
+[usb_gadget]
+supported = false
+udc_module = ""
+port = "none (host-only in the device tree)"
+
+[install]
+boot_config = "armbian-env"
+overlays = []
+gpu_mem = 0

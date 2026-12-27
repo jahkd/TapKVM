@@ -1,0 +1,51 @@
+# Orange Pi 4A (T527) — see boards/README.md for what each field means.
+# Written from the mainline device tree and vendor documentation (D134);
+# lines marked UNVERIFIED could not be confirmed. Please report what you see.
+id = "xunlong/orangepi-4a"
+name = "Orange Pi 4A (T527)"
+status = "untested"
+arch = ["aarch64"]
+notes = "USB grabber, software x264 on eight cores. The OTG controller is on a USB-A port in host mode: remote keyboard/mouse needs an adapter."
+
+[match]
+# mainline device tree
+model = ["OrangePi 4A"]
+dmi = []
+
+[capture]
+backend = "uvc"
+modules = ["uvcvideo"]
+
+[wifi]
+driver = "brcmfmac"
+
+[kernel]
+protected_modules = ["brcmfmac*", "brcmutil"]
+
+[power]
+monitor = "none"
+
+[video]
+# UNVERIFIED: software x264 on 8x Cortex-A55, the value of the 4-core boards
+max_fps_1080 = 15
+max_bitrate_kbps = 6000
+max_fps = 30
+
+[usb_gadget]
+# mainline sun55i-t527-orangepi-4a.dts: dr_mode = host, no ID or CC pins
+supported = false
+udc_module = ""
+port = "none (the OTG controller is on a USB-A port, host only)"
+
+[install]
+boot_config = "armbian-env"
+overlays = []
+gpu_mem = 0
+
+[gpio]
+# Suggested header pins for power control (D134): shown under Settings → Power,
+# used only after the admin saves them. Wire through an optocoupler (docs/HARDWARE.md).
+# UNVERIFIED: lines from the pin table of the vendor (wiringOP), not checked on a board.
+power_button = { chip = "2000000.pinctrl", line = 269, pin = "pin 16 (PI13)" }
+reset_button = { chip = "2000000.pinctrl", line = 270, pin = "pin 18 (PI14)" }
+power_led = { chip = "2000000.pinctrl", line = 262, pin = "pin 22 (PI6)" }
