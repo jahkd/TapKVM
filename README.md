@@ -26,9 +26,31 @@ Server **1.5.0**, clients **1.5.0**. MIT licensed. No cloud service or account n
 
 ## Supported hardware and systems
 
+**What runs where**
+
+| Device | System | Server (the box) | Client (the screen) |
+|---|---|---|---|
+| **Raspberry Pi 3B, 3B+ and 4** | 64-bit (ARM64) | ✅ `arm64` | ✅ `arm64` |
+| **Raspberry Pi 3B, 3B+ and 4** | 32-bit (ARMv7) | ✅ `armhf` | ✅ `armhf` |
+| **Raspberry Pi 5** | 64-bit (ARM64) | ✅ `arm64` | ✅ `arm64` |
+| Raspberry Pi Zero 2 W | 64-bit or 32-bit | ✅ `arm64`, `armhf` | — |
+| Raspberry Pi 2 | 32-bit (ARMv7) | ✅ `armhf` | ✅ `armhf` |
+| Other ARM boards (Radxa, Orange Pi and more) | 64-bit Linux | ✅ `arm64` | ✅ `arm64` |
+| **PC or server with Linux** (Intel or AMD) | 64-bit (x86-64, x64) | ✅ `amd64` | ✅ `amd64` |
+| PC with Windows | x64 or ARM64 | ❌ | ✅ `.zip` |
+| Mac with Apple Silicon | macOS | ❌ | ✅ `.dmg` |
+| Phone or tablet | Android 13 or newer | ❌ | ✅ `.apk` |
+| RISC-V board | 64-bit Linux | ✅ `riscv64` | ❌ |
+| Old PC (32-bit x86, i386, i686) | any | ❌ | ❌ |
+| Raspberry Pi Zero, Zero W and 1 (ARMv6) | any | ❌ | ❌ |
+
+`arm64`, `armhf`, `amd64` and `riscv64` are the names in the package files. The Linux client needs a desktop. A ✅ means that each release has a package for the device. CI installs the `amd64` build on nine Linux distributions. It also tests the ARM packages on an imitated ARM processor. The file names are in [docs/PLATFORMS.md](docs/PLATFORMS.md).
+
+**Details**
+
 | | Details |
 |---|---|
-| Boards | 27 board profiles ([boards/README.md](boards/README.md)). Raspberry Pi: Zero 2 W, Pi 2 to Pi 5, and Pi 400/500. Also Rockchip (Radxa, Orange Pi, NanoPi), Amlogic (ODROID, Khadas, Libre Computer), BeagleBoard, StarFive VisionFive 2, NVIDIA Jetson, generic x86-64 and generic Linux. Tested on a device: the **Pi Zero W** and **x86-64 PCs** (NVIDIA, AMD encoders) as servers, the **Pi 3B** as a client. The other profiles are written from vendor documentation. |
+| Boards | 27 board profiles ([boards/README.md](boards/README.md)). Raspberry Pi: Zero 2 W, Pi 2 to Pi 5, and Pi 400/500. Also Rockchip (Radxa, Orange Pi, NanoPi), Amlogic (ODROID, Khadas, Libre Computer), BeagleBoard, StarFive VisionFive 2, NVIDIA Jetson, generic x86-64 and generic Linux. Tested on a device: the video encoders of **x86-64 PCs** (NVIDIA, AMD) and the **Pi 3B** as a client. The Pi Zero W was the test device up to 1.3.2 (D194). The other profiles are written from vendor documentation. |
 | CPUs | ARMv7, ARM64, x86-64, RISC-V 64 (static musl builds) |
 | Server systems | Raspberry Pi OS (tested on a device). Debian 13 and 12, Ubuntu 26.04 and 24.04, Fedora 44, Rocky Linux 9, AlmaLinux 9 and 10, Arch Linux. Each of these is tested in containers for every release. Armbian and other Debian or Ubuntu derivatives are detected. Alpine, DietPi and openSUSE (from 1.0.15) are refused by the installer, which says why. Details: [docs/PLATFORMS.md](docs/PLATFORMS.md), [distros/README.md](distros/README.md). |
 | Client | A window program for Windows (x64, ARM64), macOS (Apple Silicon, no Intel Macs from 1.0.15, D147) and Linux (x86-64, ARM64, ARMv7). Linux needs glibc 2.35 or newer. `tapkvm-client-compat` is for older systems such as Rocky Linux 8 and Ubuntu 18.04. A Pi 3B or newer on a TV can show the client full screen at login. No client for RISC-V (server only) ([docs/CLIENT.md](docs/CLIENT.md), [docs/PLATFORMS.md](docs/PLATFORMS.md)) |
@@ -72,13 +94,13 @@ scripts/dev-server.sh           # local server; scripts/check.sh before committi
 
 ## Quality
 
-Measured on 2026-12-23 for 1.3.0 with `scripts/check.sh --e2e --deny --coverage --distros`, the gate every release passes ([docs/TESTING.md](docs/TESTING.md)):
+Measured by CI for the server 1.5.0 on 2026-12-26 ([docs/TESTING.md](docs/TESTING.md)):
 
 | Check | Result |
 |---|---|
-| Rust tests | **1856 passed, 0 skipped**: server 1428, client 252, Android engine 90, remote access 35, update packages 24, tooling 15, protocol 8, keyboard-bridge protocol 4. Unit tests, in-process API, WebSocket, supervisor and permission suites, property and robustness tests, upgrade fixtures from older releases. |
-| Line coverage | **93.4 %** (57 952 lines, 3 800 missed). The gate fails below 93 %. Per crate: server 93.5 %, client 94.5 %, Android engine 83.4 %, remote access 92.8 %, update packages 96.9 %, keyboard-bridge protocol 97.8 %, protocol 91.3 %. Only the thin hardware and display layers (`*_sys.rs`, 0.7 % of the code) are left out. |
-| End-to-end | **401 checks** against a real server in Docker: sign-in, TOTP, elevation, permissions, streams, Home Assistant, backups, uploads, the file manager, the setup page |
+| Rust tests | **2269 passed, 0 skipped**: server 1697, client 339, Android engine 108, remote access 60, tooling 28, update packages 25, protocol 8, keyboard-bridge protocol 4. Unit tests, in-process API, WebSocket, supervisor and permission suites, property and robustness tests, upgrade fixtures from older releases. |
+| Line coverage | **93.6 %** (66 770 lines, 4 300 missed). The gate fails below 93 %. Per crate: server 93.9 %, client 93.0 %, Android engine 85.1 %, remote access 93.5 %, update packages 96.9 %, keyboard-bridge protocol 97.8 %, protocol 91.5 %. Only the thin hardware and display layers (`*_sys.rs`, 0.7 % of the code) are left out. |
+| End-to-end | **403 checks** against a real server in Docker: sign-in, TOTP, elevation, permissions, streams, Home Assistant, backups, uploads, the file manager, the setup page |
 | Distributions | **9 container images** (Debian 13 and 12, Ubuntu 26.04 and 24.04, Fedora 44, Rocky Linux 9, AlmaLinux 9 and 10, Arch). Each image has the unit tests (1508, none skipped), the package install, the upgrade from the previous release and the installer's package step |
 | Static checks | clippy `-D warnings`, rustfmt, cargo-deny (licenses, advisories, bans, sources), shellcheck on every script, a Windows build |
 | Guards | Every API route has a permission check and an audit entry. Generated docs are current and help text names real pages. Forms validate in the page. No tool attribution, one version everywhere in each part. Docs name files and options that exist. |

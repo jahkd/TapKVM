@@ -203,14 +203,14 @@ The desktop client and the Android app also install their updates from these rel
 
 ### "Latest" on GitHub is the newest joint release (D179, D199)
 
-Programs from before 1.3.0 look only at the release that GitHub marks "Latest". They need the files of both parts there. Thus "Latest" is always the newest public joint release. The first one that counts is `v1.3.0`. Newer programs find the releases of their part, and they look at "Latest" when their part has nothing newer. Thus:
+Programs from before 1.3.0 look only at the release that GitHub marks "Latest". They need the files of both parts there. Thus "Latest" is always the newest public joint release. Newer programs find the releases of their part, and they look at "Latest" when their part has nothing newer. Thus:
 
-- Never delete the release or the tag `v1.3.0`.
+- Never delete the newest joint release or its tag. The owner removed `v1.3.0` on 2026-12-27, after `v1.5.0` was public.
 - Never mark the release of one part "Latest". CI and `scripts/release.sh publish server` (or `client`) use `make_latest: false` and `--latest=false`. If such a release becomes "Latest", `publish` names the command that puts it right.
 - Only `scripts/release.sh publish joint` moves "Latest".
 - No workflow starts on a tag `v<version>`. `scripts/lib/test-ci.sh` checks this.
 
-A Raspberry Pi Zero, Zero W or 1 with a version from before 1.3.0 finds no package in a joint release after 1.3.2 (D194). Install 1.3.2 there by hand.
+A Raspberry Pi Zero, Zero W or 1 with a version from before 1.3.0 finds no package in a joint release after 1.3.2 (D194). GitHub has no files of 1.3.2 now. Its source is the commit `f5f29bb` in `main`.
 
 A 32-bit Pi 2, 3, 4 or Zero 2 W with the server `.deb` from before 1.3.0 also finds no package there. That `.deb` had the ARMv6 build, and such a build does not take an ARMv7 package. Install the new `tapkvm-server_<version>_armhf.deb` one time by hand. Then updates work again.
 

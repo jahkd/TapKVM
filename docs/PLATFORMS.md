@@ -7,7 +7,7 @@ Pick by device and operating system. `<v>` is the version of the part.
 
 Both are on the [releases page](https://github.com/jahkd/TapKVM/releases). A
 box and its clients can have different versions. The release that GitHub marks
-"Latest" (1.3.0) is the last one with both parts.
+"Latest" has the files of both parts.
 
 The column "Build folder" is for people who build TapKVM. A build on your
 computer has both parts: `dist/prod/bin/` for production and `dist/dev/bin/`
@@ -16,6 +16,26 @@ for development ([BUILD.md](https://github.com/jahkd/TapKVM/blob/main/docs/BUILD
 Names such as `scripts/…`, `distros/` and `docs/…` are files in the
 [TapKVM repository](https://github.com/jahkd/TapKVM). Numbers such as D143 are
 entries in [DECISIONS.md](https://github.com/jahkd/TapKVM/blob/main/docs/DECISIONS.md).
+
+## What runs where
+
+| Device | System | Server (the box) | Client (the screen) |
+|---|---|---|---|
+| **Raspberry Pi 3B, 3B+ and 4** | 64-bit (ARM64) | ✅ `arm64` | ✅ `arm64` |
+| **Raspberry Pi 3B, 3B+ and 4** | 32-bit (ARMv7) | ✅ `armhf` | ✅ `armhf` |
+| **Raspberry Pi 5** | 64-bit (ARM64) | ✅ `arm64` | ✅ `arm64` |
+| Raspberry Pi Zero 2 W | 64-bit or 32-bit | ✅ `arm64`, `armhf` | — |
+| Raspberry Pi 2 | 32-bit (ARMv7) | ✅ `armhf` | ✅ `armhf` |
+| Other ARM boards (Radxa, Orange Pi and more) | 64-bit Linux | ✅ `arm64` | ✅ `arm64` |
+| **PC or server with Linux** (Intel or AMD) | 64-bit (x86-64, x64) | ✅ `amd64` | ✅ `amd64` |
+| PC with Windows | x64 or ARM64 | ❌ | ✅ `.zip` |
+| Mac with Apple Silicon | macOS | ❌ | ✅ `.dmg` |
+| Phone or tablet | Android 13 or newer | ❌ | ✅ `.apk` |
+| RISC-V board | 64-bit Linux | ✅ `riscv64` | ❌ |
+| Old PC (32-bit x86, i386, i686) | any | ❌ | ❌ |
+| Raspberry Pi Zero, Zero W and 1 (ARMv6) | any | ❌ | ❌ |
+
+`arm64`, `armhf`, `amd64` and `riscv64` are the names in the package files. The Linux client needs a desktop. A ✅ means that each release has a package for the device. CI installs the `amd64` build on nine Linux distributions. It also tests the ARM packages on an imitated ARM processor.
 
 ## The box (server)
 
@@ -38,7 +58,7 @@ boards (D144).
 **32-bit systems need an ARMv7 processor or newer** (Pi 2, 3, 4, Zero 2 W). The
 Raspberry Pi Zero, Zero W and Pi 1 have an ARMv6 processor. From 1.4.0, the
 packages and the installer refuse these boards (D194). The last version for them
-is 1.3.2.
+is 1.3.2. GitHub has no files of it now. Its source is the commit `f5f29bb`.
 
 **A 32-bit Pi 2, 3, 4 or Zero 2 W with the `.deb` of 1.3.2 or older** does not find
 1.4.0 by itself. Install `tapkvm-server_<v>_armhf.deb` by hand one time. After
