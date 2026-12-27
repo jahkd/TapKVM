@@ -9,6 +9,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ## [Unreleased]
 
+## [1.5.1] - 2026-12-27
+
 ### Added
 
 - **More boards (D210).** 74 boards have a profile now. The new ones are from Orange Pi, Radxa, NanoPi, ODROID, Khadas, Libre Computer, NVIDIA, Pine64 and others. Only boards with current support from Armbian or the brand are in the list. The list is in `docs/BOARDS.md`.
