@@ -46,7 +46,7 @@ supported = false
 udc_module = ""
 # Whitepaper RP-009276-WP: the hub of the B and B+ makes device mode impossible.
 # rpi-usb-gadget lists the A+, but this profile is also for the B and B+: not turned on.
-port = "none on the B and B+; the USB-A port of the A+ can be a device port, but TapKVM does not set it up"
+port = "none on the B and B+, the USB-A port of the A+ can be a device port, but TapKVM does not set it up"
 
 [install]
 # How boot settings are applied: rpi-config-txt, armbian-env, extlinux, none.

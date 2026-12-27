@@ -34,7 +34,7 @@ max_fps = 0
 [usb_gadget]
 supported = false
 udc_module = ""
-port = "USB-C (taken by the nv-l4t-usb-device-mode service; disable it first)"
+port = "USB-C (taken by the nv-l4t-usb-device-mode service, disable it first)"
 
 [install]
 boot_config = "extlinux"

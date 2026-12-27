@@ -35,7 +35,7 @@ max_fps = 0
 # mainline: usb2-0 is otg with a role switch on one of the two USB-C connectors. NVIDIA's service uses it first, so not turned on here.
 supported = false
 udc_module = ""
-port = "USB-C recovery port (taken by the nv-l4t-usb-device-mode service; disable it first)"
+port = "USB-C recovery port (taken by the nv-l4t-usb-device-mode service, disable it first)"
 
 [install]
 # JetPack boots with extlinux.conf

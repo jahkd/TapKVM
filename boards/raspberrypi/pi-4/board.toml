@@ -44,7 +44,7 @@ max_fps_1080 = 30
 supported = true
 udc_module = "dwc2"
 # CM4: Raspberry Pi whitepaper RP-009276-WP
-port = "USB-C (also the power input: use a power/data splitter); micro-USB on the CM4 IO Board"
+port = "USB-C (also the power input: use a power/data splitter), micro-USB on the CM4 IO Board"
 
 [install]
 # How boot settings are applied: rpi-config-txt, armbian-env, extlinux, none.

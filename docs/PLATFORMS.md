@@ -24,7 +24,7 @@ entries in [DECISIONS.md](https://github.com/jahkd/TapKVM/blob/main/docs/DECISIO
 | **Raspberry Pi 3B, 3B+ and 4** | 64-bit (ARM64) | ✅ `arm64` | ✅ `arm64` |
 | **Raspberry Pi 3B, 3B+ and 4** | 32-bit (ARMv7) | ✅ `armhf` | ✅ `armhf` |
 | **Raspberry Pi 5** | 64-bit (ARM64) | ✅ `arm64` | ✅ `arm64` |
-| Raspberry Pi Zero 2 W | 64-bit or 32-bit | ✅ `arm64`, `armhf` | — |
+| **Raspberry Pi Zero 2 W** | 64-bit (ARM64) or 32-bit (ARMv7) | ✅ `arm64`, `armhf` | ✅ `arm64`, `armhf` (slow: it has only 512 MB of memory) |
 | Raspberry Pi 2 | 32-bit (ARMv7) | ✅ `armhf` | ✅ `armhf` |
 | Other ARM boards (Radxa, Orange Pi and more) | 64-bit Linux | ✅ `arm64` | ✅ `arm64` |
 | **PC or server with Linux** (Intel or AMD) | 64-bit (x86-64, x64) | ✅ `amd64` | ✅ `amd64` |

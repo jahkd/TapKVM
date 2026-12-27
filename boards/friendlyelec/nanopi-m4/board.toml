@@ -35,7 +35,7 @@ max_fps = 0
 # Mainline leaves the controller at dr_mode otg, but connects it to no extcon or role switch (fusb302 node).
 supported = false
 udc_module = ""
-port = "USB-C (OTG; no role switch in the mainline device tree)"
+port = "USB-C (OTG, no role switch in the mainline device tree)"
 
 [install]
 boot_config = "armbian-env"

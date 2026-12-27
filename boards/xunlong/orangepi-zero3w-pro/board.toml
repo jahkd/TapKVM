@@ -1,0 +1,42 @@
+# Orange Pi Zero 3W Pro (RK3576) — see boards/README.md for what each field means.
+# Written from the model text in the vendor kernel (branch orange-pi-7.3) (D134);
+# lines marked UNVERIFIED could not be confirmed. Please report what you see.
+id = "xunlong/orangepi-zero3w-pro"
+name = "Orange Pi Zero 3W Pro (RK3576)"
+status = "untested"
+arch = ["aarch64"]
+notes = "USB grabber. MPP encoder on vendor kernels. Remote keyboard/mouse needs an adapter."
+
+[match]
+# A longer text than the one of the Zero 3W, which is another board (A733)
+model = ["Orange Pi Zero 3W Pro"]
+dmi = []
+
+[capture]
+backend = "uvc"
+modules = ["uvcvideo"]
+
+[wifi]
+driver = ""
+
+[kernel]
+protected_modules = ["rockchip*", "hantro_vpu"]
+
+[power]
+monitor = "none"
+
+[video]
+# UNVERIFIED: the RK3576 hardware encoder with MPP (vendor kernels), not measured on this board
+max_fps_1080 = 60
+max_bitrate_kbps = 0
+max_fps = 0
+
+[usb_gadget]
+supported = false
+udc_module = ""
+port = ""
+
+[install]
+boot_config = "armbian-env"
+overlays = []
+gpu_mem = 0

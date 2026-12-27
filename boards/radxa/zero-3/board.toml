@@ -35,7 +35,7 @@ max_fps = 0
 [usb_gadget]
 supported = false
 udc_module = ""
-port = "USB-C 1 (OTG; needs the rk3568-dwc3-peripheral overlay)"
+port = "USB-C 1 (OTG, needs the rk3568-dwc3-peripheral overlay)"
 
 [install]
 boot_config = "extlinux"

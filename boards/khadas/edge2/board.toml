@@ -34,7 +34,7 @@ max_fps = 0
 [usb_gadget]
 supported = false
 udc_module = ""
-port = "USB-C with DisplayPort (OTG on the vendor kernel only; off in the mainline device tree)"
+port = "USB-C with DisplayPort (OTG on the vendor kernel only, off in the mainline device tree)"
 
 [install]
 boot_config = "armbian-env"

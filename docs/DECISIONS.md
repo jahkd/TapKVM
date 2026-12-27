@@ -3378,6 +3378,17 @@ Tests: `test-update-apply.sh`, `tests/upgrade.rs` and the tests of `src/update.r
 | Ctrl-C | end the script; **end the children too** | The gate sends the signal to each stage | They continued and used the computer |
 | Mutation tests by a tool | add it to the gate; **by hand for important fixes** | Break the fix, see the test fail, put it back | A tool makes each run much longer |
 
+## D210 — Board profiles only for boards with good support (2026-12-27)
+
+| Question | Options | Chosen | Why |
+|---|---|---|---|
+| Which boards get a new profile | every board that has a device tree; **boards that Armbian or the brand supports now** | A current system image and kernel, and a processor that can send a stream | A profile makes a promise. An old image or a slow board breaks it |
+| Boards that already had a profile | remove the weak ones; **keep them** | They stay | Installed boxes use them |
+| A board without a profile | refuse it; **the general profile** | It works in the same way, without suggestions for pins | The profile only gives better defaults |
+| The list for users | written by hand; **made from the profiles** | `docs/BOARDS.md`, and a test compares it | A list written by hand becomes wrong |
+| A USB port that possibly gives 5 V as a device | offer it; **suggest an adapter** | `supported = false` until a source shows that it is safe | Two power supplies against each other can damage both devices |
+| Which adapter | one for all; **by the voltage of the serial pins** | 3.3 V: a Pico or Pico 2. 5 V: an Arduino Micro. A logic level converter makes each one possible | A wrong voltage damages the pins of the board |
+
 ## D211 — Capture cards: only what the card lists, and no guess when it is missing (2026-12-27)
 
 | Question | Options | Chosen | Why |

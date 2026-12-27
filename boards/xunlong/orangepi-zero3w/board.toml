@@ -9,7 +9,7 @@ notes = "USB grabber, software x264. No Ethernet port. Orange Pi images do not g
 
 [match]
 # Armbian vendor kernel 6.6. The image of Orange Pi says only "sun60iw2", which is the chip and not the board.
-# This text also matches "Orange Pi Zero 3W Pro", a different board (RK3576) that has no profile yet.
+# "Orange Pi Zero 3W Pro" is a different board (RK3576) with its own profile and a longer text.
 model = ["Orange Pi Zero 3W"]
 dmi = []
 

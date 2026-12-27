@@ -9,6 +9,25 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ## [Unreleased]
 
+### Added
+
+- **More boards (D210).** 74 boards have a profile now. The new ones are from Orange Pi, Radxa, NanoPi, ODROID, Khadas, Libre Computer, NVIDIA, Pine64 and others. Only boards with current support from Armbian or the brand are in the list. The list is in `docs/BOARDS.md`.
+- **Capture card mode (D212).** *Settings → Video & audio* shows the sizes and frame rates of a connected USB or PCIe capture card. Select one, or keep *Automatic*. The command line has the same setting: `video.card_mode`.
+- **The right keyboard adapter.** For a board that cannot be a USB keyboard itself, the admin page and `admin kvm status` say which adapter fits. For 3.3 V pins this is a Raspberry Pi Pico or Pico 2, and for 5 V pins an Arduino Micro. With a logic level converter, you can use each of them. The wiring guide has a drawing for the converter.
+
+### Changed
+
+- **No capture card at the start:** TapKVM waits for the card, and the dashboard shows this. Before, it sent the test pattern until a restart.
+- *HDMI input mode* shows only for boards that use it. A capture card has *Capture card mode* in its place.
+
+### Fixed
+
+- **Capture cards get only a mode that they have (D211).** Before, a card without the configured size or frame rate gave no picture.
+- **After you disconnect a capture card, the hardware encoder stays.** Before, TapKVM used the software encoder until the next restart.
+- **A capture card that comes back under another name is found.** A webcam never takes its place.
+- PCIe capture cards are found before webcams, and their sound comes from the same card, not from the microphone of the PC.
+- A JPEG capture card needs less processor time when the stream has fewer frames than the card. TapKVM drops the unwanted frames before it decodes them.
+
 ## [1.5.0] - 2026-12-26
 
 This section also has the changes of 1.3.1, 1.3.2 and 1.4.0. The newest are first.

@@ -35,7 +35,7 @@ max_fps = 0
 # mainline (p3768 carrier): usb2-0, the recovery port, is otg with a role switch. NVIDIA's service uses it first, so not turned on here.
 supported = false
 udc_module = ""
-port = "USB-C (taken by the nv-l4t-usb-device-mode service; disable it first)"
+port = "USB-C (taken by the nv-l4t-usb-device-mode service, disable it first)"
 
 [install]
 # JetPack boots with extlinux.conf

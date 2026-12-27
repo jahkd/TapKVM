@@ -1,3 +1,5 @@
+aic8800*
+aic_load_fw*
 bcm2835_codec
 bcm2835_isp
 bcm2835_mmal_vchiq
@@ -10,7 +12,6 @@ brcmutil
 cdns
 cdns3
 cdns3_starfive
-cdns3_ti
 cdns_usb_common
 cfg80211
 configfs
@@ -24,17 +25,19 @@ mc
 musb_am335x
 musb_dsps
 musb_hdrc
+qcom_iris
 rfkill
 rockchip*
 rockchip_hdmirx
 rp1_cfe
-s5p_mfc
 snd
 snd_compress
 snd_pcm
 snd_soc*
 snd_timer
 sunxi
+sunxi_usb_udc
+sunxi_usbc
 synopsys_hdmirx
 tc358743
 tegra_xudc
@@ -44,5 +47,6 @@ uvcvideo
 v4l2*
 v4l2_mem2mem
 vc_sm_cma
+venus*
 videobuf2*
 videodev

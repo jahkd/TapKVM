@@ -38,7 +38,7 @@ max_fps = 0
 # Radxa OS can need the overlay "Set OTG port to Peripheral mode" (rsetup).
 supported = true
 udc_module = "dwc3"
-port = "front USB-C (OTG; the back USB-C is the power input)"
+port = "front USB-C (OTG, the back USB-C is the power input)"
 
 [install]
 boot_config = "armbian-env"
