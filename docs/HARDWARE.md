@@ -89,7 +89,8 @@ At every start, the video supervisor (`input.rs`) asks `pipeline/` (`backend.rs`
    - a CSI receiver of a different SoC with a TC358743 bridge (`rkcif`, Jetson,
      i.MX, Allwinner) → **`tc358743`**.
    - all other devices → **`uvc`** (USB grabber, MJPEG or raw).
-   - no device → `test` pattern.
+   - no device → TapKVM waits for one, and the dashboard shows this. The `test`
+     pattern is only for `backend = "test"`.
 
    To force one backend, use `[video] backend = "tc358743" | "hdmirx" | "uvc" | "test"`.
 2. **Encoder** (`detect_encoder`): the first one whose GStreamer element is

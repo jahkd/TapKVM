@@ -773,9 +773,22 @@ async fn print_pipelines(mut cfg: Config, backend: Option<String>) -> anyhow::Re
     }
     let b = pipeline::detect_backend(&cfg).await;
     let e = pipeline::detect_encoder(&cfg).await;
-    let src = quality::SourceMode { width: cfg.video.width, height: cfg.video.height, fps: cfg.video.fps };
     println!("# backend {}, encoder {}", b.as_str(), e.as_str());
-    for (i, l) in quality::board_ladder(src, 30, false).iter().enumerate() {
+    if pipeline::no_device(&cfg, b) {
+        println!("# no capture device at {}: the server waits for one", cfg.video.device);
+        return Ok(());
+    }
+    // The same choices as the supervisor makes (input.rs).
+    let v = &cfg.video;
+    let card = if b == pipeline::Backend::Uvc { v4l2::read_card_mode(&v.device, v.width, v.height, v.fps).await } else { None };
+    let timings = if b.uses_dv_timings() { v4l2::query_dv_timings(&v.device).await.ok().flatten() } else { None };
+    let src = match timings {
+        Some(t) => quality::SourceMode { width: t.width, height: t.height, fps: t.fps },
+        None => input::card_source(v, card),
+    };
+    let (pixel_format, colorimetry) = input::capture_formats(b, &v.device, card).await;
+    let profile = edid::EdidProfile::parse(&v.edid_profile).unwrap_or(edid::EdidProfile::P1080p30);
+    for (i, l) in quality::board_ladder(src, input::fps_cap_1080(b, e, profile), false).iter().enumerate() {
         let p = pipeline::VideoParams {
             backend: b,
             encoder: e,
@@ -784,10 +797,11 @@ async fn print_pipelines(mut cfg: Config, backend: Option<String>) -> anyhow::Re
             level: *l,
             keyframe_interval_s: cfg.video.keyframe_interval_s,
             zero_copy: cfg.video.zero_copy && e == pipeline::Encoder::V4l2 && crate::v4l2::pi_codec(),
-            pixel_format: None,
-            colorimetry: None,
+            pixel_format,
+            colorimetry,
             test_overlay: pipeline::element_exists(&cfg, "timeoverlay").await,
             pi_codec: crate::v4l2::pi_codec(),
+            ntsc: card.is_some_and(|m| m.ntsc),
         };
         println!(
             "\n# level {i}: {}x{}@{} {} kbps\n{}",
@@ -798,14 +812,10 @@ async fn print_pipelines(mut cfg: Config, backend: Option<String>) -> anyhow::Re
             pipeline::command_line(&cfg, &pipeline::video_args(&p))
         );
     }
-    let a = if b == pipeline::Backend::Test {
-        Some(pipeline::AudioSource::TestTone)
-    } else {
-        pipeline::find_hdmi_alsa_card().map(pipeline::AudioSource::Alsa)
-    };
+    let a = audio::resolve_source(&cfg, b, &cfg.video.device);
     match a {
         Some(a) => println!("\n# audio\n{}", pipeline::command_line(&cfg, &pipeline::audio_args(&a, cfg.audio.bitrate))),
-        None => println!("\n# audio: no HDMI audio capture card found"),
+        None => println!("\n# audio: no sound card of the capture device found"),
     }
     Ok(())
 }

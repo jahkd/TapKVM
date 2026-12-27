@@ -30,6 +30,16 @@ pub const FLAT_PICTURE: &str = "The source is connected but sends a completely b
 
 pub const NO_SIGNAL: &str = "No HDMI signal: check that the source is switched on and the cable is plugged in at both ends.";
 
+/// D211: no capture card, or it was disconnected.
+pub const NO_CARD: &str = "No capture device: connect the USB capture card, or try another USB port. The picture starts by itself.";
+
+/// Did the capture device itself fail? Then the encoder is not the cause.
+pub fn is_capture_failure(reason: &str) -> bool {
+    // Not "Internal data stream error": the source says that too when the encoder refuses.
+    const CAUSES: [&str; 5] = ["Cannot identify device", "Could not open", "Could not read", "is not a capture device", "is busy"];
+    reason.split(" | ").any(|l| l.contains("GstV4l2Src") && CAUSES.iter().any(|c| l.contains(c)))
+}
+
 /// Pixels a second of a mode.
 pub fn pixel_rate(width: u32, height: u32, fps: u32) -> u64 {
     width as u64 * height as u64 * fps as u64
@@ -123,6 +133,26 @@ mod tests {
         let h = no_picture_near_limit(1920, 1080, 50);
         assert!(h.contains("1920x1080@50") && h.contains("1280x720") && !h.contains("HDCP"));
         assert!(!is_mode_hint(&h), "it stays until frames arrive, like the HDCP hint");
+    }
+
+    #[test]
+    fn a_failed_capture_device_is_not_a_failed_encoder() {
+        for why in [
+            "ERROR: from element /GstPipeline:pipeline0/GstV4l2Src:v4l2src0: Cannot identify device '/dev/video7'.",
+            "ERROR: from element /GstPipeline:pipeline0/GstV4l2Src:v4l2src0: Could not open device '/dev/video7' for reading and writing.",
+            "ERROR: from element /GstPipeline:pipeline0/GstV4l2Src:v4l2src0: Could not read from resource.",
+            "ERROR: from element /GstPipeline:pipeline0/GstV4l2Src:v4l2src0: Device '/dev/video7' is busy",
+        ] {
+            assert!(is_capture_failure(&format!("video pipeline exited (exit status: 1): {why} | x")), "{why}");
+        }
+        for why in [
+            // The source stops with this when the encoder behind it refuses.
+            "ERROR: from element /GstPipeline:pipeline0/GstV4l2Src:v4l2src0: Internal data stream error. | streaming stopped, reason not-negotiated (-4)",
+            "ERROR: from element /GstPipeline:pipeline0/v4l2h264enc:v4l2h264enc0: Could not open device '/dev/video11'",
+            "no video frames within 8 s of start: ",
+        ] {
+            assert!(!is_capture_failure(why), "{why}");
+        }
     }
 
     #[test]

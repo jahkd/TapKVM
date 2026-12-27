@@ -579,6 +579,15 @@ own menu is set to. On these devices, set the same resolution in their menu.
 1080p at 50/60 Hz is not available on a Pi with the C790, because the board
 and the Pi Zero cannot capture or encode it.
 
+**Capture card mode** (*Settings → Video & audio*): with a USB or PCIe capture card, this
+replaces the HDMI input mode. The list shows the sizes and frame rates of your card.
+- *Automatic* is correct for most cards.
+- Select *1280×720, 60 Hz* for the smoothest mouse pointer.
+- Viewers get 1080p with at most 30 frames a second, and 720p with at most 60.
+- If you connect another card that does not have the saved mode, TapKVM uses the nearest one.
+
+If you disconnect the card, the dashboard shows it. The picture comes back when you connect the card again.
+
 **What the box accepts** (C790 and other TC358743 boards), whatever mode you select above:
 
 | The source sends | Result |

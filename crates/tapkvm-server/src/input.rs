@@ -81,6 +81,12 @@ where
 struct Sup {
     app: Arc<App>,
     backend: Backend,
+    /// The capture device in use now: a USB card can come back under another name (D211).
+    device: String,
+    /// The rank of that card (`v4l2::current_card`).
+    card_rank: Option<u8>,
+    /// The mode of the card that was chosen at this start.
+    card: Option<v4l2::CardMode>,
     encoder: Encoder,
     profile: EdidProfile,
     auto_edid: bool,
@@ -95,6 +101,8 @@ struct Sup {
     edid_applied: bool,
     generation: u16,
     fails: u32,
+    /// Those of `fails` that the capture device caused.
+    capture_fails: u32,
     lost_since: Option<Instant>,
     lost_error_logged: bool,
     last_rescan: Instant,
@@ -109,6 +117,13 @@ struct Sup {
     unsteady: bool,
     /// Mode changes at the start of the video since the last picture.
     renegotiated: u32,
+}
+
+/// What GStreamer said last, and its first error, which names the cause.
+fn error_text(lines: &VecDeque<String>) -> String {
+    let from = lines.len().saturating_sub(3);
+    let first = lines.iter().take(from).find(|l| l.starts_with("ERROR: from element"));
+    first.into_iter().chain(lines.iter().skip(from)).cloned().collect::<Vec<_>>().join(" | ")
 }
 
 fn edid_path(app: &App) -> std::path::PathBuf {
@@ -161,7 +176,7 @@ impl Sup {
             error!("cannot write EDID file {}: {e}", path.display());
             return;
         }
-        let dev = self.app.cfg.video.device.clone();
+        let dev = self.device.clone();
         let _ = v4l2::clear_edid(&dev).await;
         tokio::time::sleep(Duration::from_millis(500)).await;
         match v4l2::set_edid(&dev, &path).await {
@@ -206,7 +221,12 @@ impl Sup {
             && !self.lost_error_logged
         {
             self.lost_error_logged = true;
-            error!("HDMI input still unavailable after 60 s ({why}). Check the cable, the source and the C790 ribbon");
+            let check = match self.backend {
+                Backend::Tc358743 => "the cable, the source and the C790 ribbon",
+                Backend::Uvc => "the capture card, its USB port and the source",
+                _ => "the cable and the source",
+            };
+            error!("video input still unavailable after 60 s ({why}). Check {check}");
         }
     }
 
@@ -226,6 +246,7 @@ impl Sup {
             }
         }
         self.fails = 0;
+        self.capture_fails = 0;
         self.no_picture = 0;
         self.renegotiated = 0;
         self.rescans = 0;
@@ -258,7 +279,8 @@ impl Sup {
                 if self.backend == Backend::Tc358743 && !self.edid_applied {
                     self.write_edid().await;
                 }
-                let read = || v4l2::query_dv_timings(&c.device);
+                let device = self.device.clone();
+                let read = || v4l2::query_dv_timings(&device);
                 let mode = if std::mem::take(&mut self.unsteady) { steady_mode(read).await } else { read().await };
                 match mode {
                     Ok(Some(t)) => {
@@ -272,8 +294,8 @@ impl Sup {
                             None if self.hint_is_mode() => self.set_hint(None),
                             None => {}
                         }
-                        v4l2::set_dv_timings_from_query(&c.device).await.map_err(|e| e.to_string())?;
-                        v4l2::configure_media(&c.device, t.width, t.height).await;
+                        v4l2::set_dv_timings_from_query(&device).await.map_err(|e| e.to_string())?;
+                        v4l2::configure_media(&device, t.width, t.height).await;
                         Ok(SourceMode { width: t.width, height: t.height, fps: t.fps })
                     }
                     Ok(None) => Err("no HDMI signal".into()),
@@ -281,6 +303,25 @@ impl Sup {
                 }
             }
             Backend::Test if self.app.sim.input_dropped() => Err("simulated signal loss".into()),
+            Backend::Uvc => {
+                let Some(dev) = v4l2::current_card(&self.device, &mut self.card_rank) else {
+                    return Err(format!("no capture device at {}", self.device));
+                };
+                if dev != self.device {
+                    info!("capture device {} is now {dev}", self.device);
+                    self.device = dev;
+                }
+                self.app.input.lock().unwrap().device = self.device.clone();
+                let list = v4l2::read_card_list(&self.device).await.unwrap_or_default();
+                let (w, h, fps) = card_choice(&app).unwrap_or((c.width, c.height, c.fps));
+                let card = v4l2::card_mode(&list, w, h, fps);
+                self.app.input.lock().unwrap().card_choices = v4l2::card_choices(&list);
+                if let Some(m) = card.filter(|_| card != self.card) {
+                    info!("capture card mode: {} {}x{}@{}", m.format, m.width, m.height, m.fps);
+                }
+                self.card = card;
+                Ok(card_source(c, card))
+            }
             _ => Ok(SourceMode { width: c.width, height: c.height, fps: c.fps }),
         }
     }
@@ -319,33 +360,20 @@ impl Sup {
 
     async fn run_pipeline(&mut self, src: SourceMode, level: Level, level_idx: usize, cmds: &mut mpsc::Receiver<SupervisorCmd>) -> Outcome {
         let app = self.app.clone();
-        let cap = if self.backend.uses_dv_timings() {
-            crate::v4l2::capture_format(&app.cfg.video.device).await
-        } else {
-            crate::v4l2::CaptureFormat::default()
-        };
-        // D134: how the USB grabber offers this mode (MJPEG or raw).
-        let uvc_fmt =
-            if self.backend == Backend::Uvc { crate::v4l2::uvc_format(&app.cfg.video.device, src.width, src.height).await } else { None };
+        let (pixel_format, colorimetry) = capture_formats(self.backend, &self.device, self.card).await;
         let params = VideoParams {
             backend: self.backend,
             encoder: self.encoder,
-            device: app.cfg.video.device.clone(),
+            device: self.device.clone(),
             src,
             level,
             keyframe_interval_s: app.cfg.video.keyframe_interval_s,
             zero_copy: self.zero_copy,
-            // HDMI receivers insist on their own colorimetry (and, for HdmiRx,
-            // pixel format); pinning them avoids GStreamer negotiating something
-            // else and v4l2src failing ("Device wants bt601 colorimetry").
-            pixel_format: match self.backend {
-                Backend::HdmiRx => cap.pixel,
-                Backend::Uvc => uvc_fmt,
-                _ => None,
-            },
-            colorimetry: cap.colorimetry,
+            pixel_format,
+            colorimetry,
             test_overlay: self.test_overlay,
             pi_codec: crate::v4l2::pi_codec(),
+            ntsc: self.card.is_some_and(|m| m.ntsc),
         };
         let args = pipeline::video_args(&params);
         let cmdline = pipeline::command_line(&app.cfg, &args);
@@ -381,10 +409,7 @@ impl Sup {
                 }
             });
         }
-        let tail_text = |t: &Arc<Mutex<VecDeque<String>>>| {
-            let t = t.lock().unwrap();
-            t.iter().rev().take(3).rev().cloned().collect::<Vec<_>>().join(" | ")
-        };
+        let tail_text = |t: &Arc<Mutex<VecDeque<String>>>| error_text(&t.lock().unwrap());
 
         app.hub.clear_gop();
         let mut parser = crate::annexb::AnnexBParser::new();
@@ -522,7 +547,7 @@ impl Sup {
                 }
                 _ = ttick.tick() => {
                     match self.backend {
-                        Backend::Tc358743 | Backend::HdmiRx => match v4l2::query_dv_timings(&app.cfg.video.device).await {
+                        Backend::Tc358743 | Backend::HdmiRx => match v4l2::query_dv_timings(&self.device).await {
                             Ok(Some(t)) if (t.width, t.height, t.fps) != (src.width, src.height, src.fps) => {
                                 info!("HDMI source mode changed: {}x{}@{} -> {}x{}@{}", src.width, src.height, src.fps, t.width, t.height, t.fps);
                                 return Outcome::SourceChanged;
@@ -558,6 +583,9 @@ impl Sup {
 
     async fn on_failure(&mut self, reason: String, cmds: &mut mpsc::Receiver<SupervisorCmd>) -> Option<Outcome> {
         self.fails += 1;
+        // D211: a card that is unplugged or does not open says nothing about the encoder.
+        let capture = crate::diagnose::is_capture_failure(&reason) || (self.backend == Backend::Uvc && !v4l2::device_exists(&self.device));
+        self.capture_fails += u32::from(capture);
         let n = self.fails;
         {
             let mut i = self.app.input.lock().unwrap();
@@ -609,7 +637,7 @@ impl Sup {
         // the firmware refused CBR, for example). After two recovery rounds,
         // switch to a software encoder once: slower, but a picture. Cleared on
         // restart, so a fixed firmware/plugin is picked up again.
-        if n == SW_FALLBACK_AFTER && self.encoder.is_hardware() && !self.sw_fallback {
+        if !capture && n - self.capture_fails == SW_FALLBACK_AFTER && self.encoder.is_hardware() && !self.sw_fallback {
             self.sw_fallback = true;
             for e in [Encoder::X264, Encoder::OpenH264] {
                 if pipeline::element_exists(&self.app.cfg, e.element()).await {
@@ -631,11 +659,12 @@ impl Sup {
     async fn on_no_signal(&mut self, reason: &str, cmds: &mut mpsc::Receiver<SupervisorCmd>) -> Option<Outcome> {
         self.mark_lost(reason);
         self.no_picture = 0;
-        self.set_hint(Some(crate::diagnose::NO_SIGNAL.into()));
+        let hint = if self.backend == Backend::Uvc { crate::diagnose::NO_CARD } else { crate::diagnose::NO_SIGNAL };
+        self.set_hint(Some(hint.into()));
         // D94: a source is plugged in (5 V on the cable) but sends nothing:
         // offer the next 720p rate, giving each a few seconds to lock.
         if self.backend == Backend::Tc358743 && self.rate_search {
-            let dev = self.app.cfg.video.device.clone();
+            let dev = self.device.clone();
             match v4l2::get_ctrl(&dev, "power_present").await {
                 Some(0) => self.rates_tried.clear(),
                 Some(_) if self.last_rescan.elapsed() > RATE_WAIT => {
@@ -740,23 +769,95 @@ pub fn fps_cap_1080(backend: Backend, encoder: Encoder, profile: EdidProfile) ->
     }
 }
 
+/// The mode of a capture card, or the configured one when its list cannot be read.
+pub fn card_source(c: &crate::config::VideoCfg, card: Option<v4l2::CardMode>) -> SourceMode {
+    card.map_or(SourceMode { width: c.width, height: c.height, fps: c.fps }, |m| SourceMode {
+        width: m.width,
+        height: m.height,
+        fps: m.fps,
+    })
+}
+
+/// The mode that the admin chose for the capture card (D212). `None`: automatic.
+pub fn card_choice(app: &App) -> Option<v4l2::CardChoice> {
+    app.db.setting("video.card_mode").ok().flatten().and_then(|s| v4l2::parse_choice(&s))
+}
+
+/// The pixel format and the colorimetry for the capture caps. HDMI receivers
+/// insist on their own colorimetry (and, for HdmiRx, pixel format); pinning them
+/// avoids GStreamer negotiating something else and v4l2src failing ("Device wants
+/// bt601 colorimetry"). A capture card: the format of the mode it lists (D134).
+pub async fn capture_formats(backend: Backend, device: &str, card: Option<v4l2::CardMode>) -> (Option<&'static str>, Option<&'static str>) {
+    match backend {
+        Backend::Uvc => (card.map(|m| m.format), None),
+        Backend::Tc358743 | Backend::HdmiRx => {
+            let cap = v4l2::capture_format(device).await;
+            (cap.pixel.filter(|_| backend == Backend::HdmiRx), cap.colorimetry)
+        }
+        _ => (None, None),
+    }
+}
+
+/// D211: no capture device at the start. Wait until one is there: the backend
+/// for it and its name. `None`: the server stops.
+async fn wait_for_device(app: &App, cmds: &mut mpsc::Receiver<SupervisorCmd>) -> Option<(Backend, String)> {
+    warn!("no capture device at {}. Waiting for one", app.cfg.video.device);
+    {
+        let mut i = app.input.lock().unwrap();
+        i.backend = "none".into();
+        i.hint = Some(crate::diagnose::NO_CARD.into());
+        i.lost_since = Some(crate::db::unix_now());
+    }
+    app.hub.update_status(|s| {
+        s.input = InputState::Lost;
+        s.hint = Some(crate::diagnose::NO_CARD.into());
+    });
+    let mut cfg = app.cfg.clone();
+    loop {
+        let end = tokio::time::Instant::now() + Duration::from_secs(2);
+        while let Ok(c) = tokio::time::timeout_at(end, cmds.recv()).await {
+            c?; // the settings are read when the device is there
+        }
+        cfg.video.device = v4l2::resolve_now(&app.cfg.video.device);
+        let found = pipeline::detect_backend(&cfg).await;
+        if !pipeline::no_device(&cfg, found) {
+            let mut i = app.input.lock().unwrap();
+            (i.hint, i.lost_since) = (None, None);
+            drop(i);
+            app.hub.update_status(|s| (s.input, s.hint) = (InputState::Starting, None));
+            return Some((found, cfg.video.device));
+        }
+    }
+}
+
 pub async fn run(app: Arc<App>, mut cmds: mpsc::Receiver<SupervisorCmd>) {
-    let backend = pipeline::detect_backend(&app.cfg).await;
+    let mut device = app.cfg.video.device.clone();
+    let mut backend = pipeline::detect_backend(&app.cfg).await;
     let encoder = pipeline::detect_encoder(&app.cfg).await;
+    if pipeline::no_device(&app.cfg, backend) {
+        app.input.lock().unwrap().encoder = encoder.as_str().into();
+        match wait_for_device(&app, &mut cmds).await {
+            Some((b, d)) => (backend, device) = (b, d),
+            None => return,
+        }
+    }
     let (profile, auto_edid) = chosen_profile(&app);
     let zero_copy = app.cfg.video.zero_copy && backend == Backend::Tc358743 && encoder == Encoder::V4l2 && crate::v4l2::pi_codec();
-    info!("video backend {}, encoder {}, device {}", backend.as_str(), encoder.as_str(), app.cfg.video.device);
+    info!("video backend {}, encoder {}, device {}", backend.as_str(), encoder.as_str(), device);
     {
         let mut i = app.input.lock().unwrap();
         i.backend = backend.as_str().into();
         i.encoder = encoder.as_str().into();
-        i.device = app.cfg.video.device.clone();
+        i.device = device.clone();
         i.edid_profile = if backend == Backend::Tc358743 { profile.as_str().into() } else { "n/a".into() };
     }
     let long_ago = Instant::now() - Duration::from_secs(3600);
     let mut s = Sup {
         app: app.clone(),
         backend,
+        device,
+        card_rank: None,
+        card: None,
         encoder,
         profile,
         auto_edid,
@@ -768,6 +869,7 @@ pub async fn run(app: Arc<App>, mut cmds: mpsc::Receiver<SupervisorCmd>) {
         edid_applied: false,
         generation: 0,
         fails: 0,
+        capture_fails: 0,
         lost_since: None,
         lost_error_logged: false,
         last_rescan: long_ago,
@@ -922,6 +1024,9 @@ mod sup_tests {
         Sup {
             app: app.clone(),
             backend,
+            device: app.cfg.video.device.clone(),
+            card_rank: None,
+            card: None,
             encoder,
             profile: EdidProfile::P720p60,
             auto_edid: false,
@@ -933,6 +1038,7 @@ mod sup_tests {
             edid_applied: false,
             generation: 0,
             fails: 0,
+            capture_fails: 0,
             lost_since: None,
             lost_error_logged: false,
             last_rescan: Instant::now(),
@@ -1177,6 +1283,7 @@ mod sup_tests {
         assert!(s.source_mode().await.is_err());
         assert!(!dir.join("data/edid.txt").exists(), "other receivers keep their own EDID");
         let c = &app.cfg.video;
+        std::fs::write(&c.device, "").unwrap();
         let m = sup(&app, Backend::Uvc, Encoder::X264).source_mode().await.unwrap();
         assert_eq!((m.width, m.height, m.fps), (c.width, c.height, c.fps), "the configured mode");
 
@@ -1187,6 +1294,169 @@ mod sup_tests {
             ..Default::default()
         };
         assert_eq!(sup(&app, Backend::Test, Encoder::X264).source_mode().await.err().as_deref(), Some("simulated signal loss"));
+    }
+
+    /// D211: a capture card that is unplugged is a missing device. The hardware encoder
+    /// stays, and the picture comes back when the card does.
+    #[tokio::test]
+    async fn an_unplugged_capture_card_does_not_cost_the_encoder() {
+        let (app, tx, mut rx, dir) = rig("unplug", "exit 1");
+        let mut s = sup(&app, Backend::Uvc, Encoder::V4l2);
+        let why = s.source_mode().await.expect_err("no device");
+        tx.send(SupervisorCmd::Restart).await.unwrap();
+        s.on_no_signal(&why, &mut rx).await;
+        assert_eq!(hint(&app).as_deref(), Some(crate::diagnose::NO_CARD), "not a word about an HDMI cable");
+        assert_eq!(app.input.lock().unwrap().failures, 0);
+        // The card disappears between the check and the start, again and again.
+        for _ in 0..SW_FALLBACK_AFTER + 2 {
+            tx.send(SupervisorCmd::Restart).await.unwrap();
+            s.on_failure("video pipeline exited (exit status: 1): ERROR: pipeline doesn't want to preroll.".into(), &mut rx).await;
+        }
+        assert_eq!((s.encoder, s.sw_fallback), (Encoder::V4l2, false));
+        std::fs::write(dir.join("video0"), "").unwrap();
+        assert!(s.source_mode().await.is_ok());
+        for _ in 0..SW_FALLBACK_AFTER + 2 {
+            tx.send(SupervisorCmd::Restart).await.unwrap();
+            s.on_failure(
+                "video pipeline exited: ERROR: from element /GstPipeline:pipeline0/GstV4l2Src:v4l2src0: Could not read from resource."
+                    .into(),
+                &mut rx,
+            )
+            .await;
+        }
+        assert_eq!((s.encoder, s.sw_fallback), (Encoder::V4l2, false));
+        // A failure of the encoder still ends in the software encoder.
+        for _ in 0..SW_FALLBACK_AFTER {
+            tx.send(SupervisorCmd::Restart).await.unwrap();
+            s.on_failure("video pipeline exited: ERROR: from element v4l2h264enc0".into(), &mut rx).await;
+        }
+        assert_eq!((s.encoder, s.sw_fallback), (Encoder::X264, true));
+    }
+
+    /// A folder with the video devices of a machine: (node, name, driver, bus).
+    fn machine_with(root: &std::path::Path, nodes: &[(&str, &str, &str, &str)]) {
+        let class = root.join("sys/class/video4linux");
+        let _ = std::fs::remove_dir_all(&class);
+        let _ = std::fs::remove_dir_all(root.join("dev"));
+        std::fs::create_dir_all(root.join("dev")).unwrap();
+        for (n, name, driver, bus) in nodes {
+            let dev = class.join(n).join("device");
+            std::fs::create_dir_all(&dev).unwrap();
+            std::fs::write(class.join(n).join("name"), name).unwrap();
+            std::os::unix::fs::symlink(format!("/x/{driver}"), dev.join("driver")).unwrap();
+            std::os::unix::fs::symlink(format!("/x/{bus}"), dev.join("subsystem")).unwrap();
+            std::fs::write(root.join("dev").join(n), "").unwrap();
+        }
+    }
+
+    const CARD: &str =
+        "\t[0]: 'MJPG' (Motion-JPEG, compressed)\n\t\tSize: Discrete 1280x720\n\t\t\tInterval: Discrete 0.017s (59.940 fps)\n";
+
+    /// D211: the card comes back as another /dev/videoN, and a camera has its old name.
+    #[tokio::test]
+    async fn a_capture_card_is_found_again_under_another_name() {
+        use crate::netd::nm::script::Script;
+        let (app, _tx, _rx, dir) = rig("renumber", "exit 1");
+        let root = dir.join("root");
+        let card = ("USB3.0 HD Video Capture", "uvcvideo", "usb");
+        let camera = ("video0", "Integrated Camera", "uvcvideo", "usb");
+        let runner = Script::new(&[("v4l2-ctl", Ok(CARD))]);
+        let fake = crate::netd_tools::host::Fake { root: root.clone(), runner, pm: "", os: "" };
+        let mut cfg = app.cfg.clone();
+        cfg.video.device = "/dev/video0".into();
+        let (app, _old) = crate::tests::test_app_with(cfg);
+        let mut s = sup(&app, Backend::Uvc, Encoder::X264);
+        crate::netd_tools::host::with(fake, async {
+            machine_with(&root, &[("video0", card.0, card.1, card.2)]);
+            let m = s.source_mode().await.unwrap();
+            assert_eq!((m.width, m.height, m.fps), (1280, 720, 60), "the mode that the card lists, not the configured one");
+            machine_with(&root, &[camera]);
+            assert!(s.source_mode().await.is_err(), "the camera never takes the place of the card");
+            machine_with(&root, &[camera, ("video2", card.0, card.1, card.2)]);
+            assert!(s.source_mode().await.is_ok());
+            assert_eq!(app.input.lock().unwrap().device, "/dev/video2", "sound and the page use it too");
+        })
+        .await;
+    }
+
+    /// D212: the mode that the admin chose, and the nearest one when the card has no such mode.
+    #[tokio::test]
+    async fn the_chosen_mode_of_a_capture_card() {
+        use crate::netd::nm::script::Script;
+        let (app, _tx, _rx, dir) = rig("choice", "exit 1");
+        let root = dir.join("root");
+        machine_with(&root, &[("video0", "USB3.0 HD Video Capture", "uvcvideo", "usb")]);
+        let list = "[0]: 'MJPG' (Motion-JPEG, compressed)\n\tSize: Discrete 1920x1080\n\t\tInterval: Discrete 0.017s (60.000 fps)\n\t\tInterval: Discrete 0.033s (30.000 fps)\n\tSize: Discrete 1280x720\n\t\tInterval: Discrete 0.017s (60.000 fps)\n";
+        let fake = crate::netd_tools::host::Fake { root, runner: Script::new(&[("v4l2-ctl", Ok(list))]), pm: "", os: "" };
+        let mut cfg = app.cfg.clone();
+        cfg.video.device = "/dev/video0".into();
+        let (app, _old) = crate::tests::test_app_with(cfg);
+        let mut s = sup(&app, Backend::Uvc, Encoder::X264);
+        crate::netd_tools::host::with(fake, async {
+            for (set, want) in [
+                (None, (1920, 1080, 30)),
+                (Some("1920x1080@60"), (1920, 1080, 60)),
+                (Some("1280x720@60"), (1280, 720, 60)),
+                (Some("1280x720@25"), (1280, 720, 60)),
+                (Some("nonsense"), (1920, 1080, 30)),
+                (Some("auto"), (1920, 1080, 30)),
+            ] {
+                if let Some(v) = set {
+                    app.db.set_setting("video.card_mode", v).unwrap();
+                }
+                let m = s.source_mode().await.unwrap();
+                assert_eq!((m.width, m.height, m.fps), want, "{set:?}");
+            }
+        })
+        .await;
+        assert_eq!(app.input.lock().unwrap().card_choices, [(1920, 1080, 60), (1920, 1080, 30), (1280, 720, 60)], "for the page");
+    }
+
+    /// D211: a start without a capture device waits for one. It never shows the test pattern.
+    #[tokio::test]
+    async fn a_start_without_a_capture_card_waits_for_it() {
+        use crate::netd::nm::script::Script;
+        let (app, _tx, _rx, dir) = rig("late", STREAM);
+        let root = dir.join("root");
+        machine_with(&root, &[]);
+        let mut cfg = app.cfg.clone();
+        cfg.video.device = "/dev/video0".into();
+        let (app, _old) = crate::tests::test_app_with(cfg);
+        let (tx, rx) = mpsc::channel(16);
+        let runner = Script::new(&[("v4l2-ctl", Ok(CARD))]);
+        let fake = crate::netd_tools::host::Fake { root: root.clone(), runner, pm: "", os: "" };
+        let task = tokio::spawn(crate::netd_tools::host::with(fake, run(app.clone(), rx)));
+        crate::tests::eventually("the hint", 10, || hint(&app).as_deref() == Some(crate::diagnose::NO_CARD)).await;
+        assert_eq!(app.hub.status().input, InputState::Lost);
+        assert!(app.input.lock().unwrap().pipeline.is_empty(), "nothing is started");
+        machine_with(&root, &[("video1", "USB Video", "uvcvideo", "usb")]);
+        locked(&app).await;
+        let i = app.input.lock().unwrap().clone();
+        assert_eq!((i.backend.as_str(), i.device.as_str(), i.hint, i.lost_since), ("uvc", "/dev/video1", None, None));
+        assert!(i.pipeline.contains("device=/dev/video1") && i.pipeline.contains("framerate=60000/1001"), "{}", i.pipeline);
+        drop(tx);
+        task.abort();
+    }
+
+    /// The first error names the cause; GStreamer writes more lines after it.
+    #[test]
+    fn the_first_error_stays_in_the_text() {
+        let first = "ERROR: from element /GstPipeline:pipeline0/GstV4l2Src:v4l2src0: Cannot identify device '/dev/video7'.";
+        let lines = [
+            "Setting pipeline to PAUSED",
+            first,
+            "Additional debug info:",
+            "system error: No such file",
+            "ERROR: pipeline doesn't want to preroll.",
+            "Failed to set pipeline to PAUSED.",
+        ];
+        let t = error_text(&lines.map(String::from).into_iter().collect());
+        assert!(t.starts_with(first) && t.ends_with("PAUSED."), "{t}");
+        assert_eq!(
+            error_text(&["a", "ERROR: from element x", "b"].map(String::from).into_iter().collect()),
+            "a | ERROR: from element x | b",
+            "once"
+        );
     }
 
     /// Driver reloads go through the root helper; its answer decides

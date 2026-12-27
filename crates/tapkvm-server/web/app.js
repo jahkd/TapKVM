@@ -1251,7 +1251,12 @@ function edidNow() {
   kv($("#edid-kv"), [["Offered now", state.edidActive ? `${state.edidActive}${state.edidForce ? " (only this mode)" : " (and other modes the source may pick)"}` : null],
     ["Source is sending", src ? `${src[0]}×${src[1]} @ ${src[2]} Hz` : "no signal"], ["EDID fallback", state.edidFallback]]);
 }
+function cardNow() {
+  const src = state.status?.input?.source;
+  if ($("#card-kv")) kv($("#card-kv"), [["Card is sending", src ? `${src[0]}×${src[1]} @ ${src[2]} Hz` : "no picture"]]);
+}
 document.addEventListener("tapkvm-status", edidNow);
+document.addEventListener("tapkvm-status", cardNow);
 
 // ---- Web terminal (D66). xterm.js is loaded only when a terminal is opened.
 async function loadTerminal() {
@@ -2645,6 +2650,15 @@ async function loadAccount() {
   $("#totp-off").classList.toggle("hidden", !state.totp);
   $("#totp-codes").classList.toggle("hidden", !state.totp);
 }
+/** D212: a USB or PCIe capture card has its own list of modes. It takes no HDMI input mode. */
+function showCard(s) {
+  const c = s.card;
+  $("#card-mode-card").classList.toggle("hidden", !c);
+  $("#edid-card").classList.toggle("hidden", !!c);
+  if (!c) return;
+  $("#card-mode").innerHTML = cardOptions(c).map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join("");
+  $("#card-mode").value = c.mode;
+}
 /** The lines of the HDMI mode card that follow the box. */
 function showEdid(s) {
   state.edidForce = !!s.edid_force;
@@ -2684,6 +2698,7 @@ async function loadSettings() {
   $("#edid-profile").value = s.edid_profile;
   $("#edid-color").value = s.edid_color || "auto";
   $("#edid-force").checked = !!s.edid_force;
+  showCard(s);
   showEdid(s);
   guard(loadWifi)();
   guard(loadAlerts)();
@@ -3284,6 +3299,11 @@ bindForm("#edid-form", async (e) => {
   toast("HDMI mode saved. The source is detecting the input again.");
   // Only the lines: the forms may hold something typed since.
   setTimeout(guard(async () => showEdid(await api("/api/settings"))), 6000);
+});
+bindForm("#card-form", async (e) => {
+  e.preventDefault();
+  await post("/api/settings", { card_mode: $("#card-mode").value });
+  toast("Capture card mode saved. The picture starts again.");
 });
 on("#a-save", "click", guard(async () => { await post("/api/settings", { audio_enabled: $("#a-enabled").checked }); toast("Audio setting saved"); }));
 

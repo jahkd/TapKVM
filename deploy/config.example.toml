@@ -49,7 +49,9 @@ encoder = "auto"
 # fall back to 1080p25 if capture can't keep up) | 1080p30 | 1080p25 | 1080p24 (also 23.976 Hz) | 720p60 | 720p50. The admin GUI's choice
 # (Settings → HDMI input mode) overrides this.
 edid_profile = "720p-auto"
-# Used by backends that can't detect the source mode (uvc/test/avf/mf).
+# The wanted mode of a USB or PCIe capture card (uvc), and the mode of the test pattern.
+# TapKVM uses the nearest mode that the card lists. The admin page's choice
+# (Settings → Video & audio → Capture card mode) overrides this for a card.
 width = 1920
 height = 1080
 fps = 30

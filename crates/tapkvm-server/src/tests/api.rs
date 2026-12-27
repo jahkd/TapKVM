@@ -1214,6 +1214,48 @@ async fn hdmi_mode_picker() {
     assert_eq!(v.post("/api/settings", json!({ "edid_profile": "720p50" })).await.status, S::FORBIDDEN);
 }
 
+/// D212: the mode of a capture card, on the page and in the command line.
+#[tokio::test]
+async fn capture_card_mode_picker() {
+    use crate::app::SupervisorCmd as C;
+    let (app, mut sup) = test_app();
+    let a = admin(&app).await;
+    let restarts =
+        |sup: &mut tokio::sync::mpsc::Receiver<C>| std::iter::from_fn(|| sup.try_recv().ok()).filter(|c| matches!(c, C::Restart)).count();
+    app.input.lock().unwrap().backend = "tc358743".into();
+    assert_eq!(a.get("/api/settings").await.json["card"], json!(null), "not a capture card: the HDMI mode is chosen instead");
+    {
+        let mut i = app.input.lock().unwrap();
+        i.backend = "uvc".into();
+        i.card_choices = vec![(1920, 1080, 30), (1280, 720, 60)];
+    }
+    assert_eq!(a.get("/api/settings").await.json["card"], json!({ "mode": "auto", "modes": ["1920x1080@30", "1280x720@60"] }));
+    for bad in ["", "4k", "1920x1080", "1920x1080@30 ! filesink"] {
+        assert_eq!(a.post("/api/settings", json!({ "card_mode": bad, "audio_enabled": false })).await.status, S::BAD_REQUEST, "{bad}");
+    }
+    assert_eq!(app.db.setting("video.card_mode").unwrap(), None);
+    assert_ne!(app.db.setting("audio.enabled").unwrap().as_deref(), Some("0"), "a bad value changes nothing at all");
+    assert_eq!(restarts(&mut sup), 0);
+    assert_eq!(a.post("/api/settings", json!({ "card_mode": "1280x720@60" })).await.status, S::OK);
+    assert_eq!(restarts(&mut sup), 1, "the pipeline starts again with it");
+    assert_eq!(a.get("/api/settings").await.json["card"]["mode"], "1280x720@60");
+    assert!(
+        app.db
+            .audit_list(50, None, "")
+            .unwrap()
+            .iter()
+            .any(|r| r.action == "settings.change" && r.target.contains("video.card_mode=1280x720@60"))
+    );
+    // `admin config commit` has the same effect.
+    crate::settings_apply::apply(&app, &["video.card_mode".into()]).await.unwrap();
+    assert_eq!(restarts(&mut sup), 1);
+
+    let mut v = Http::from_ip(&app, "10.5.5.5");
+    v.login_device("viewer", VIEWER_PW.as_str(), "tv").await;
+    assert_eq!(v.post("/api/settings", json!({ "card_mode": "auto" })).await.status, S::FORBIDDEN);
+    assert_eq!(app.db.setting("video.card_mode").unwrap().as_deref(), Some("1280x720@60"));
+}
+
 /// D63: crawlers, AI agents, archives and self-identifying scanners get 403;
 /// every response says noindex/noarchive/noai; robots.txt, ai.txt and the
 /// icons are served.

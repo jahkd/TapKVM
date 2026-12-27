@@ -19,6 +19,8 @@ pub(crate) async fn get_settings(State(app): St, h: HeaderMap, m: Method) -> R {
         "edid_active": app.input.lock().unwrap().edid_profile.clone(),
         "edid_color": app.db.setting("video.edid_color")?.filter(|s| !s.is_empty()).unwrap_or_else(|| "auto".into()),
         "edid_force": app.setting_bool("video.edid_force", false),
+        // D212: only a USB or PCIe capture card has modes to choose from.
+        "card": card_modes(&app),
         "edid_learned": crate::input::learned_rate(&app).map(|p| p.as_str()),
         // D133/D142: the board's recommended video limits, and whether the admin went beyond them.
         "board_limit": {
@@ -37,6 +39,15 @@ pub(crate) async fn get_settings(State(app): St, h: HeaderMap, m: Method) -> R {
     })))
 }
 
+fn card_modes(app: &App) -> Value {
+    let i = app.input.lock().unwrap();
+    if i.backend != "uvc" {
+        return Value::Null;
+    }
+    let mode = crate::input::card_choice(app).map_or_else(|| "auto".into(), crate::v4l2::choice_text);
+    json!({ "mode": mode, "modes": i.card_choices.iter().copied().map(crate::v4l2::choice_text).collect::<Vec<_>>() })
+}
+
 #[derive(Deserialize)]
 pub(crate) struct SetSettings {
     quality_auto: Option<bool>,
@@ -47,6 +58,8 @@ pub(crate) struct SetSettings {
     edid_profile: Option<String>,
     /// D95: `auto` or `rgb`.
     edid_color: Option<String>,
+    /// D212: the mode of a capture card, `auto` or like `1920x1080@30`.
+    card_mode: Option<String>,
     /// D142: offer only the chosen mode.
     edid_force: Option<bool>,
     /// D142: video beyond the board profile's recommended limits (accepted risk).
@@ -93,6 +106,7 @@ pub(crate) async fn set_settings(State(app): St, h: HeaderMap, m: Method, Connec
     if b.edid_color.as_deref().is_some_and(|v| v != "auto" && v != "rgb") {
         return Err(ApiErr::bad("edid_color must be auto or rgb"));
     }
+    let card_mode = b.card_mode.map(|v| crate::config_schema::validate("video.card_mode", &v)).transpose().map_err(ApiErr::bad)?;
     let mut limit_changed = false;
     let board = crate::boxid::this_board();
     // Asked before anything is written: the question changes nothing.
@@ -153,11 +167,16 @@ pub(crate) async fn set_settings(State(app): St, h: HeaderMap, m: Method, Connec
         changed.push(format!("video.edid_force={}", u8::from(v)));
         rescan = true;
     }
+    let card_changed = card_mode.is_some();
+    if let Some(v) = card_mode {
+        app.db.set_setting("video.card_mode", &v)?;
+        changed.push(format!("video.card_mode={v}"));
+    }
     let _ = app.sup_tx.send(SupervisorCmd::ApplyQuality).await;
     if rescan {
         // Re-send the EDID: the source re-reads it and switches mode (a few seconds without picture).
         let _ = app.sup_tx.send(SupervisorCmd::Rescan).await;
-    } else if limit_changed {
+    } else if limit_changed || card_changed {
         // The pipeline reads the limit when it starts (a rescan starts it too).
         let _ = app.sup_tx.send(SupervisorCmd::Restart).await;
     }

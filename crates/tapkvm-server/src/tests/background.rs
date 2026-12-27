@@ -643,8 +643,9 @@ async fn an_mc_centric_receiver_is_driven_through_its_bridge_subdevice() {
         assert_eq!(v4l2::get_ctrl("/dev/video7", "audio_present").await, Some(1));
         assert_eq!(v4l2::get_ctrl("/dev/video7", "audio_sampling_rate").await, None);
         assert_eq!(v4l2::capture_format("/dev/video7").await, v4l2::CaptureFormat { pixel: Some("UYVY"), colorimetry: Some("bt709") });
-        assert_eq!(v4l2::uvc_format("/dev/video7", 1920, 1080).await, Some("MJPG"));
-        assert_eq!(v4l2::uvc_format("/dev/video7", 640, 480).await, None);
+        let mode = v4l2::read_card_mode("/dev/video7", 1920, 1080, 30).await.unwrap();
+        assert_eq!((mode.format, mode.width, mode.fps), ("MJPG", 1920, 30));
+        assert_eq!(v4l2::read_card_mode("/dev/video9", 1920, 1080, 30).await, None, "the list cannot be read");
         v4l2::configure_media("/dev/video7", 1920, 1080).await; // the receiver's pad fails: logged, not fatal
         // Controls given as a subdevice are used as they are.
         assert_eq!(v4l2::get_ctrl("/dev/v4l-subdev0", "audio_present").await, Some(1));

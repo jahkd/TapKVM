@@ -26,6 +26,8 @@ pub struct VideoParams {
     /// ISP scaler (`v4l2convert`) and the tuning below. Other SoCs' V4L2
     /// encoders get the standard controls only and software scaling (D134).
     pub pi_codec: bool,
+    /// The rate of the source is `fps * 1000 / 1001` (59.94), see `v4l2::CardMode`.
+    pub ntsc: bool,
 }
 
 /// Build `gst-launch-1.0` arguments for the video pipeline.
@@ -35,6 +37,9 @@ pub fn video_args(p: &VideoParams) -> Vec<String> {
     let l = p.level;
     let src = p.src;
     let pi_hw = p.encoder == Encoder::V4l2 && p.pi_codec;
+    let rate = if p.ntsc { format!("{}/1001", src.fps * 1000) } else { format!("{}/1", src.fps) };
+    // Drop frames before the JPEG decoder: a slow board decodes only what it sends.
+    let jpeg_drop = p.backend == Backend::Uvc && l.fps < src.fps && p.pixel_format.is_none_or(|f| f == "MJPG");
 
     // ---- source
     match p.backend {
@@ -67,12 +72,15 @@ pub fn video_args(p: &VideoParams) -> Vec<String> {
         // mode (`pixel_format`, read with --list-formats-ext at each start).
         Backend::Uvc => match p.pixel_format {
             Some(raw) if raw != "MJPG" => add(&format!(
-                "v4l2src device={} ! video/x-raw,format={raw},width={},height={},framerate={}/1",
-                p.device, src.width, src.height, src.fps
+                "v4l2src device={} ! video/x-raw,format={raw},width={},height={},framerate={rate}",
+                p.device, src.width, src.height
             )),
             _ => add(&format!(
-                "v4l2src device={} ! image/jpeg,width={},height={},framerate={}/1 ! jpegdec",
-                p.device, src.width, src.height, src.fps
+                "v4l2src device={} ! image/jpeg,width={},height={},framerate={rate}{} ! jpegdec",
+                p.device,
+                src.width,
+                src.height,
+                if jpeg_drop { format!(" ! videorate drop-only=true ! image/jpeg,framerate={}/1", l.fps) } else { String::new() }
             )),
         },
         Backend::Avf => add(&format!(
@@ -93,7 +101,7 @@ pub fn video_args(p: &VideoParams) -> Vec<String> {
 
     if p.backend != Backend::Test {
         // ---- frame rate reduction (cheap: just drops buffers)
-        if l.fps < src.fps {
+        if l.fps < src.fps && !jpeg_drop {
             add(&format!("! videorate drop-only=true ! video/x-raw,framerate={}/1", l.fps));
         }
         // ---- scaling
@@ -105,6 +113,13 @@ pub fn video_args(p: &VideoParams) -> Vec<String> {
                 add(&format!("! videoscale ! video/x-raw,width={},height={}", l.width, l.height));
             }
         }
+    }
+
+    // These two encoders have no conversion of their own below. The formats that
+    // they take come first in the list, the others of a capture card do not.
+    let plain = |f: &str| ["MJPG", "NV12", "I420", "YUY2", "UYVY"].contains(&f);
+    if p.backend == Backend::Uvc && (p.encoder == Encoder::Mpp || pi_hw) && !p.pixel_format.is_none_or(plain) {
+        add("! videoconvert ! video/x-raw,format=NV12");
     }
 
     // ---- encoder
@@ -188,6 +203,7 @@ mod tests {
             colorimetry: None,
             test_overlay: true,
             pi_codec: true,
+            ntsc: false,
         }
     }
 
@@ -203,6 +219,38 @@ mod tests {
         assert!(video_args(&p).join(" ").contains("image/jpeg"));
         p.pixel_format = None;
         assert!(video_args(&p).join(" ").contains("! jpegdec"));
+    }
+
+    /// D211: frames are dropped before the JPEG decoder. A slow board decodes only what it sends.
+    #[test]
+    fn jpeg_frames_are_dropped_before_the_decoder() {
+        let slow = Level { width: 1920, height: 1080, fps: 5, bitrate_kbps: 2000 };
+        let mut p = params(Backend::Uvc, Encoder::X264, slow);
+        let a = video_args(&p).join(" ");
+        assert!(a.contains("framerate=30/1 ! videorate drop-only=true ! image/jpeg,framerate=5/1 ! jpegdec !"), "{a}");
+        assert_eq!(a.matches("videorate").count(), 1, "{a}");
+        // Raw video has no decoder: as before.
+        p.pixel_format = Some("YUY2");
+        let a = video_args(&p).join(" ");
+        assert!(a.contains("framerate=30/1 ! videorate drop-only=true ! video/x-raw,framerate=5/1"), "{a}");
+        p.pixel_format = None;
+        p.level.fps = 30;
+        assert!(!video_args(&p).join(" ").contains("videorate"));
+    }
+
+    /// D211: 59.94 as the driver lists it, and a conversion where the encoder takes few formats.
+    #[test]
+    fn capture_cards_with_other_rates_and_formats() {
+        let l = Level { width: 1920, height: 1080, fps: 30, bitrate_kbps: 4000 };
+        let mut p = params(Backend::Uvc, Encoder::Mpp, l);
+        (p.src.fps, p.ntsc, p.pixel_format) = (60, true, Some("NV12"));
+        let a = video_args(&p).join(" ");
+        assert!(a.contains("height=1080,framerate=60000/1001 !") && !a.contains("videoconvert"), "{a}");
+        for (e, pi) in [(Encoder::Mpp, false), (Encoder::V4l2, true)] {
+            (p.encoder, p.pi_codec, p.pixel_format) = (e, pi, Some("BGR"));
+            let a = video_args(&p).join(" ");
+            assert!(a.contains("! videoconvert ! video/x-raw,format=NV12 !"), "{e:?}: {a}");
+        }
     }
 
     #[test]
@@ -254,7 +302,7 @@ mod tests {
         let mut p = params(Backend::Uvc, Encoder::X264, l);
         p.src.fps = 60;
         let a = video_args(&p).join(" ");
-        assert!(a.contains("videorate drop-only=true ! video/x-raw,framerate=30/1"));
+        assert!(a.contains("videorate drop-only=true ! image/jpeg,framerate=30/1 ! jpegdec"), "dropped before the decoder (D211): {a}");
         assert!(a.contains("videoscale"));
     }
 }
@@ -277,6 +325,7 @@ mod gpu_tests {
             colorimetry: None,
             test_overlay: false,
             pi_codec: true,
+            ntsc: false,
         };
         video_args(&p).join(" ")
     }

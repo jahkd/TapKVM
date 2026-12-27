@@ -319,9 +319,9 @@
 [uvc v4l2 | 1080p30 to 720p30 | zero_copy=false]
 -q v4l2src device=/dev/video0 ! image/jpeg,width=1920,height=1080,framerate=30/1 ! jpegdec ! v4l2convert ! video/x-raw,width=1280,height=720 ! v4l2h264enc extra-controls=controls,video_bitrate=3000000,h264_i_frame_period=30,repeat_sequence_header=1 ! video/x-h264,level=(string)4,profile=high ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false
 [uvc v4l2 | 720p60 to 720p30 | zero_copy=true]
--q v4l2src device=/dev/video0 ! image/jpeg,width=1280,height=720,framerate=60/1 ! jpegdec ! videorate drop-only=true ! video/x-raw,framerate=30/1 ! v4l2h264enc extra-controls=controls,video_bitrate=2500000,h264_i_frame_period=30,repeat_sequence_header=1 ! video/x-h264,level=(string)4,profile=high ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false
+-q v4l2src device=/dev/video0 ! image/jpeg,width=1280,height=720,framerate=60/1 ! videorate drop-only=true ! image/jpeg,framerate=30/1 ! jpegdec ! v4l2h264enc extra-controls=controls,video_bitrate=2500000,h264_i_frame_period=30,repeat_sequence_header=1 ! video/x-h264,level=(string)4,profile=high ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false
 [uvc v4l2 | 720p60 to 720p30 | zero_copy=false]
--q v4l2src device=/dev/video0 ! image/jpeg,width=1280,height=720,framerate=60/1 ! jpegdec ! videorate drop-only=true ! video/x-raw,framerate=30/1 ! v4l2h264enc extra-controls=controls,video_bitrate=2500000,h264_i_frame_period=30,repeat_sequence_header=1 ! video/x-h264,level=(string)4,profile=high ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false
+-q v4l2src device=/dev/video0 ! image/jpeg,width=1280,height=720,framerate=60/1 ! videorate drop-only=true ! image/jpeg,framerate=30/1 ! jpegdec ! v4l2h264enc extra-controls=controls,video_bitrate=2500000,h264_i_frame_period=30,repeat_sequence_header=1 ! video/x-h264,level=(string)4,profile=high ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false
 [uvc mpp | 1080p30 native | zero_copy=true]
 -q v4l2src device=/dev/video0 ! image/jpeg,width=1920,height=1080,framerate=30/1 ! jpegdec ! mpph264enc bps=6000000 gop=30 ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false
 [uvc mpp | 1080p30 native | zero_copy=false]
@@ -331,9 +331,9 @@
 [uvc mpp | 1080p30 to 720p30 | zero_copy=false]
 -q v4l2src device=/dev/video0 ! image/jpeg,width=1920,height=1080,framerate=30/1 ! jpegdec ! videoscale ! video/x-raw,width=1280,height=720 ! mpph264enc bps=3000000 gop=30 ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false
 [uvc mpp | 720p60 to 720p30 | zero_copy=true]
--q v4l2src device=/dev/video0 ! image/jpeg,width=1280,height=720,framerate=60/1 ! jpegdec ! videorate drop-only=true ! video/x-raw,framerate=30/1 ! mpph264enc bps=2500000 gop=30 ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false
+-q v4l2src device=/dev/video0 ! image/jpeg,width=1280,height=720,framerate=60/1 ! videorate drop-only=true ! image/jpeg,framerate=30/1 ! jpegdec ! mpph264enc bps=2500000 gop=30 ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false
 [uvc mpp | 720p60 to 720p30 | zero_copy=false]
--q v4l2src device=/dev/video0 ! image/jpeg,width=1280,height=720,framerate=60/1 ! jpegdec ! videorate drop-only=true ! video/x-raw,framerate=30/1 ! mpph264enc bps=2500000 gop=30 ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false
+-q v4l2src device=/dev/video0 ! image/jpeg,width=1280,height=720,framerate=60/1 ! videorate drop-only=true ! image/jpeg,framerate=30/1 ! jpegdec ! mpph264enc bps=2500000 gop=30 ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false
 [uvc jetson | 1080p30 native | zero_copy=true]
 -q v4l2src device=/dev/video0 ! image/jpeg,width=1920,height=1080,framerate=30/1 ! jpegdec ! nvvidconv ! video/x-raw(memory:NVMM),format=NV12 ! nvv4l2h264enc bitrate=6000000 iframeinterval=30 insert-sps-pps=true ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false
 [uvc jetson | 1080p30 native | zero_copy=false]
@@ -343,9 +343,9 @@
 [uvc jetson | 1080p30 to 720p30 | zero_copy=false]
 -q v4l2src device=/dev/video0 ! image/jpeg,width=1920,height=1080,framerate=30/1 ! jpegdec ! videoscale ! video/x-raw,width=1280,height=720 ! nvvidconv ! video/x-raw(memory:NVMM),format=NV12 ! nvv4l2h264enc bitrate=3000000 iframeinterval=30 insert-sps-pps=true ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false
 [uvc jetson | 720p60 to 720p30 | zero_copy=true]
--q v4l2src device=/dev/video0 ! image/jpeg,width=1280,height=720,framerate=60/1 ! jpegdec ! videorate drop-only=true ! video/x-raw,framerate=30/1 ! nvvidconv ! video/x-raw(memory:NVMM),format=NV12 ! nvv4l2h264enc bitrate=2500000 iframeinterval=30 insert-sps-pps=true ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false
+-q v4l2src device=/dev/video0 ! image/jpeg,width=1280,height=720,framerate=60/1 ! videorate drop-only=true ! image/jpeg,framerate=30/1 ! jpegdec ! nvvidconv ! video/x-raw(memory:NVMM),format=NV12 ! nvv4l2h264enc bitrate=2500000 iframeinterval=30 insert-sps-pps=true ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false
 [uvc jetson | 720p60 to 720p30 | zero_copy=false]
--q v4l2src device=/dev/video0 ! image/jpeg,width=1280,height=720,framerate=60/1 ! jpegdec ! videorate drop-only=true ! video/x-raw,framerate=30/1 ! nvvidconv ! video/x-raw(memory:NVMM),format=NV12 ! nvv4l2h264enc bitrate=2500000 iframeinterval=30 insert-sps-pps=true ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false
+-q v4l2src device=/dev/video0 ! image/jpeg,width=1280,height=720,framerate=60/1 ! videorate drop-only=true ! image/jpeg,framerate=30/1 ! jpegdec ! nvvidconv ! video/x-raw(memory:NVMM),format=NV12 ! nvv4l2h264enc bitrate=2500000 iframeinterval=30 insert-sps-pps=true ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false
 [uvc imx | 1080p30 native | zero_copy=true]
 -q v4l2src device=/dev/video0 ! image/jpeg,width=1920,height=1080,framerate=30/1 ! jpegdec ! videoconvert ! vpuenc_h264 bitrate=6000 gop-size=30 ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false
 [uvc imx | 1080p30 native | zero_copy=false]
@@ -355,9 +355,9 @@
 [uvc imx | 1080p30 to 720p30 | zero_copy=false]
 -q v4l2src device=/dev/video0 ! image/jpeg,width=1920,height=1080,framerate=30/1 ! jpegdec ! videoscale ! video/x-raw,width=1280,height=720 ! videoconvert ! vpuenc_h264 bitrate=3000 gop-size=30 ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false
 [uvc imx | 720p60 to 720p30 | zero_copy=true]
--q v4l2src device=/dev/video0 ! image/jpeg,width=1280,height=720,framerate=60/1 ! jpegdec ! videorate drop-only=true ! video/x-raw,framerate=30/1 ! videoconvert ! vpuenc_h264 bitrate=2500 gop-size=30 ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false
+-q v4l2src device=/dev/video0 ! image/jpeg,width=1280,height=720,framerate=60/1 ! videorate drop-only=true ! image/jpeg,framerate=30/1 ! jpegdec ! videoconvert ! vpuenc_h264 bitrate=2500 gop-size=30 ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false
 [uvc imx | 720p60 to 720p30 | zero_copy=false]
--q v4l2src device=/dev/video0 ! image/jpeg,width=1280,height=720,framerate=60/1 ! jpegdec ! videorate drop-only=true ! video/x-raw,framerate=30/1 ! videoconvert ! vpuenc_h264 bitrate=2500 gop-size=30 ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false
+-q v4l2src device=/dev/video0 ! image/jpeg,width=1280,height=720,framerate=60/1 ! videorate drop-only=true ! image/jpeg,framerate=30/1 ! jpegdec ! videoconvert ! vpuenc_h264 bitrate=2500 gop-size=30 ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false
 [uvc nvenc | 1080p30 native | zero_copy=true]
 -q v4l2src device=/dev/video0 ! image/jpeg,width=1920,height=1080,framerate=30/1 ! jpegdec ! videoconvert ! video/x-raw,format=NV12 ! nvh264enc bitrate=6000 gop-size=30 zerolatency=true ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false
 [uvc nvenc | 1080p30 native | zero_copy=false]
@@ -367,9 +367,9 @@
 [uvc nvenc | 1080p30 to 720p30 | zero_copy=false]
 -q v4l2src device=/dev/video0 ! image/jpeg,width=1920,height=1080,framerate=30/1 ! jpegdec ! videoscale ! video/x-raw,width=1280,height=720 ! videoconvert ! video/x-raw,format=NV12 ! nvh264enc bitrate=3000 gop-size=30 zerolatency=true ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false
 [uvc nvenc | 720p60 to 720p30 | zero_copy=true]
--q v4l2src device=/dev/video0 ! image/jpeg,width=1280,height=720,framerate=60/1 ! jpegdec ! videorate drop-only=true ! video/x-raw,framerate=30/1 ! videoconvert ! video/x-raw,format=NV12 ! nvh264enc bitrate=2500 gop-size=30 zerolatency=true ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false
+-q v4l2src device=/dev/video0 ! image/jpeg,width=1280,height=720,framerate=60/1 ! videorate drop-only=true ! image/jpeg,framerate=30/1 ! jpegdec ! videoconvert ! video/x-raw,format=NV12 ! nvh264enc bitrate=2500 gop-size=30 zerolatency=true ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false
 [uvc nvenc | 720p60 to 720p30 | zero_copy=false]
--q v4l2src device=/dev/video0 ! image/jpeg,width=1280,height=720,framerate=60/1 ! jpegdec ! videorate drop-only=true ! video/x-raw,framerate=30/1 ! videoconvert ! video/x-raw,format=NV12 ! nvh264enc bitrate=2500 gop-size=30 zerolatency=true ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false
+-q v4l2src device=/dev/video0 ! image/jpeg,width=1280,height=720,framerate=60/1 ! videorate drop-only=true ! image/jpeg,framerate=30/1 ! jpegdec ! videoconvert ! video/x-raw,format=NV12 ! nvh264enc bitrate=2500 gop-size=30 zerolatency=true ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false
 [uvc va | 1080p30 native | zero_copy=true]
 -q v4l2src device=/dev/video0 ! image/jpeg,width=1920,height=1080,framerate=30/1 ! jpegdec ! videoconvert ! video/x-raw,format=NV12 ! vah264enc bitrate=6000 key-int-max=30 b-frames=0 rate-control=vbr ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false
 [uvc va | 1080p30 native | zero_copy=false]
@@ -379,9 +379,9 @@
 [uvc va | 1080p30 to 720p30 | zero_copy=false]
 -q v4l2src device=/dev/video0 ! image/jpeg,width=1920,height=1080,framerate=30/1 ! jpegdec ! videoscale ! video/x-raw,width=1280,height=720 ! videoconvert ! video/x-raw,format=NV12 ! vah264enc bitrate=3000 key-int-max=30 b-frames=0 rate-control=vbr ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false
 [uvc va | 720p60 to 720p30 | zero_copy=true]
--q v4l2src device=/dev/video0 ! image/jpeg,width=1280,height=720,framerate=60/1 ! jpegdec ! videorate drop-only=true ! video/x-raw,framerate=30/1 ! videoconvert ! video/x-raw,format=NV12 ! vah264enc bitrate=2500 key-int-max=30 b-frames=0 rate-control=vbr ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false
+-q v4l2src device=/dev/video0 ! image/jpeg,width=1280,height=720,framerate=60/1 ! videorate drop-only=true ! image/jpeg,framerate=30/1 ! jpegdec ! videoconvert ! video/x-raw,format=NV12 ! vah264enc bitrate=2500 key-int-max=30 b-frames=0 rate-control=vbr ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false
 [uvc va | 720p60 to 720p30 | zero_copy=false]
--q v4l2src device=/dev/video0 ! image/jpeg,width=1280,height=720,framerate=60/1 ! jpegdec ! videorate drop-only=true ! video/x-raw,framerate=30/1 ! videoconvert ! video/x-raw,format=NV12 ! vah264enc bitrate=2500 key-int-max=30 b-frames=0 rate-control=vbr ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false
+-q v4l2src device=/dev/video0 ! image/jpeg,width=1280,height=720,framerate=60/1 ! videorate drop-only=true ! image/jpeg,framerate=30/1 ! jpegdec ! videoconvert ! video/x-raw,format=NV12 ! vah264enc bitrate=2500 key-int-max=30 b-frames=0 rate-control=vbr ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false
 [uvc valp | 1080p30 native | zero_copy=true]
 -q v4l2src device=/dev/video0 ! image/jpeg,width=1920,height=1080,framerate=30/1 ! jpegdec ! videoconvert ! video/x-raw,format=NV12 ! vah264lpenc bitrate=6000 key-int-max=30 b-frames=0 rate-control=vbr ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false
 [uvc valp | 1080p30 native | zero_copy=false]
@@ -391,9 +391,9 @@
 [uvc valp | 1080p30 to 720p30 | zero_copy=false]
 -q v4l2src device=/dev/video0 ! image/jpeg,width=1920,height=1080,framerate=30/1 ! jpegdec ! videoscale ! video/x-raw,width=1280,height=720 ! videoconvert ! video/x-raw,format=NV12 ! vah264lpenc bitrate=3000 key-int-max=30 b-frames=0 rate-control=vbr ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false
 [uvc valp | 720p60 to 720p30 | zero_copy=true]
--q v4l2src device=/dev/video0 ! image/jpeg,width=1280,height=720,framerate=60/1 ! jpegdec ! videorate drop-only=true ! video/x-raw,framerate=30/1 ! videoconvert ! video/x-raw,format=NV12 ! vah264lpenc bitrate=2500 key-int-max=30 b-frames=0 rate-control=vbr ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false
+-q v4l2src device=/dev/video0 ! image/jpeg,width=1280,height=720,framerate=60/1 ! videorate drop-only=true ! image/jpeg,framerate=30/1 ! jpegdec ! videoconvert ! video/x-raw,format=NV12 ! vah264lpenc bitrate=2500 key-int-max=30 b-frames=0 rate-control=vbr ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false
 [uvc valp | 720p60 to 720p30 | zero_copy=false]
--q v4l2src device=/dev/video0 ! image/jpeg,width=1280,height=720,framerate=60/1 ! jpegdec ! videorate drop-only=true ! video/x-raw,framerate=30/1 ! videoconvert ! video/x-raw,format=NV12 ! vah264lpenc bitrate=2500 key-int-max=30 b-frames=0 rate-control=vbr ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false
+-q v4l2src device=/dev/video0 ! image/jpeg,width=1280,height=720,framerate=60/1 ! videorate drop-only=true ! image/jpeg,framerate=30/1 ! jpegdec ! videoconvert ! video/x-raw,format=NV12 ! vah264lpenc bitrate=2500 key-int-max=30 b-frames=0 rate-control=vbr ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false
 [uvc qsv | 1080p30 native | zero_copy=true]
 -q v4l2src device=/dev/video0 ! image/jpeg,width=1920,height=1080,framerate=30/1 ! jpegdec ! videoconvert ! video/x-raw,format=NV12 ! qsvh264enc bitrate=6000 gop-size=30 ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false
 [uvc qsv | 1080p30 native | zero_copy=false]
@@ -403,9 +403,9 @@
 [uvc qsv | 1080p30 to 720p30 | zero_copy=false]
 -q v4l2src device=/dev/video0 ! image/jpeg,width=1920,height=1080,framerate=30/1 ! jpegdec ! videoscale ! video/x-raw,width=1280,height=720 ! videoconvert ! video/x-raw,format=NV12 ! qsvh264enc bitrate=3000 gop-size=30 ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false
 [uvc qsv | 720p60 to 720p30 | zero_copy=true]
--q v4l2src device=/dev/video0 ! image/jpeg,width=1280,height=720,framerate=60/1 ! jpegdec ! videorate drop-only=true ! video/x-raw,framerate=30/1 ! videoconvert ! video/x-raw,format=NV12 ! qsvh264enc bitrate=2500 gop-size=30 ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false
+-q v4l2src device=/dev/video0 ! image/jpeg,width=1280,height=720,framerate=60/1 ! videorate drop-only=true ! image/jpeg,framerate=30/1 ! jpegdec ! videoconvert ! video/x-raw,format=NV12 ! qsvh264enc bitrate=2500 gop-size=30 ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false
 [uvc qsv | 720p60 to 720p30 | zero_copy=false]
--q v4l2src device=/dev/video0 ! image/jpeg,width=1280,height=720,framerate=60/1 ! jpegdec ! videorate drop-only=true ! video/x-raw,framerate=30/1 ! videoconvert ! video/x-raw,format=NV12 ! qsvh264enc bitrate=2500 gop-size=30 ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false
+-q v4l2src device=/dev/video0 ! image/jpeg,width=1280,height=720,framerate=60/1 ! videorate drop-only=true ! image/jpeg,framerate=30/1 ! jpegdec ! videoconvert ! video/x-raw,format=NV12 ! qsvh264enc bitrate=2500 gop-size=30 ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false
 [uvc vulkan | 1080p30 native | zero_copy=true]
 -q v4l2src device=/dev/video0 ! image/jpeg,width=1920,height=1080,framerate=30/1 ! jpegdec ! videoconvert ! video/x-raw,format=NV12 ! vulkanupload ! vulkanh264enc bitrate=6000 idr-period=30 b-frames=0 rate-control=vbr ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false
 [uvc vulkan | 1080p30 native | zero_copy=false]
@@ -415,9 +415,9 @@
 [uvc vulkan | 1080p30 to 720p30 | zero_copy=false]
 -q v4l2src device=/dev/video0 ! image/jpeg,width=1920,height=1080,framerate=30/1 ! jpegdec ! videoscale ! video/x-raw,width=1280,height=720 ! videoconvert ! video/x-raw,format=NV12 ! vulkanupload ! vulkanh264enc bitrate=3000 idr-period=30 b-frames=0 rate-control=vbr ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false
 [uvc vulkan | 720p60 to 720p30 | zero_copy=true]
--q v4l2src device=/dev/video0 ! image/jpeg,width=1280,height=720,framerate=60/1 ! jpegdec ! videorate drop-only=true ! video/x-raw,framerate=30/1 ! videoconvert ! video/x-raw,format=NV12 ! vulkanupload ! vulkanh264enc bitrate=2500 idr-period=30 b-frames=0 rate-control=vbr ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false
+-q v4l2src device=/dev/video0 ! image/jpeg,width=1280,height=720,framerate=60/1 ! videorate drop-only=true ! image/jpeg,framerate=30/1 ! jpegdec ! videoconvert ! video/x-raw,format=NV12 ! vulkanupload ! vulkanh264enc bitrate=2500 idr-period=30 b-frames=0 rate-control=vbr ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false
 [uvc vulkan | 720p60 to 720p30 | zero_copy=false]
--q v4l2src device=/dev/video0 ! image/jpeg,width=1280,height=720,framerate=60/1 ! jpegdec ! videorate drop-only=true ! video/x-raw,framerate=30/1 ! videoconvert ! video/x-raw,format=NV12 ! vulkanupload ! vulkanh264enc bitrate=2500 idr-period=30 b-frames=0 rate-control=vbr ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false
+-q v4l2src device=/dev/video0 ! image/jpeg,width=1280,height=720,framerate=60/1 ! videorate drop-only=true ! image/jpeg,framerate=30/1 ! jpegdec ! videoconvert ! video/x-raw,format=NV12 ! vulkanupload ! vulkanh264enc bitrate=2500 idr-period=30 b-frames=0 rate-control=vbr ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false
 [uvc x264 | 1080p30 native | zero_copy=true]
 -q v4l2src device=/dev/video0 ! image/jpeg,width=1920,height=1080,framerate=30/1 ! jpegdec ! videoconvert ! video/x-raw,format=I420 ! x264enc tune=zerolatency speed-preset=ultrafast bitrate=6000 vbv-buf-capacity=500 key-int-max=30 bframes=0 byte-stream=true aud=true ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false
 [uvc x264 | 1080p30 native | zero_copy=false]
@@ -427,9 +427,9 @@
 [uvc x264 | 1080p30 to 720p30 | zero_copy=false]
 -q v4l2src device=/dev/video0 ! image/jpeg,width=1920,height=1080,framerate=30/1 ! jpegdec ! videoscale ! video/x-raw,width=1280,height=720 ! videoconvert ! video/x-raw,format=I420 ! x264enc tune=zerolatency speed-preset=ultrafast bitrate=3000 vbv-buf-capacity=500 key-int-max=30 bframes=0 byte-stream=true aud=true ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false
 [uvc x264 | 720p60 to 720p30 | zero_copy=true]
--q v4l2src device=/dev/video0 ! image/jpeg,width=1280,height=720,framerate=60/1 ! jpegdec ! videorate drop-only=true ! video/x-raw,framerate=30/1 ! videoconvert ! video/x-raw,format=I420 ! x264enc tune=zerolatency speed-preset=ultrafast bitrate=2500 vbv-buf-capacity=500 key-int-max=30 bframes=0 byte-stream=true aud=true ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false
+-q v4l2src device=/dev/video0 ! image/jpeg,width=1280,height=720,framerate=60/1 ! videorate drop-only=true ! image/jpeg,framerate=30/1 ! jpegdec ! videoconvert ! video/x-raw,format=I420 ! x264enc tune=zerolatency speed-preset=ultrafast bitrate=2500 vbv-buf-capacity=500 key-int-max=30 bframes=0 byte-stream=true aud=true ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false
 [uvc x264 | 720p60 to 720p30 | zero_copy=false]
--q v4l2src device=/dev/video0 ! image/jpeg,width=1280,height=720,framerate=60/1 ! jpegdec ! videorate drop-only=true ! video/x-raw,framerate=30/1 ! videoconvert ! video/x-raw,format=I420 ! x264enc tune=zerolatency speed-preset=ultrafast bitrate=2500 vbv-buf-capacity=500 key-int-max=30 bframes=0 byte-stream=true aud=true ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false
+-q v4l2src device=/dev/video0 ! image/jpeg,width=1280,height=720,framerate=60/1 ! videorate drop-only=true ! image/jpeg,framerate=30/1 ! jpegdec ! videoconvert ! video/x-raw,format=I420 ! x264enc tune=zerolatency speed-preset=ultrafast bitrate=2500 vbv-buf-capacity=500 key-int-max=30 bframes=0 byte-stream=true aud=true ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false
 [uvc openh264 | 1080p30 native | zero_copy=true]
 -q v4l2src device=/dev/video0 ! image/jpeg,width=1920,height=1080,framerate=30/1 ! jpegdec ! videoconvert ! video/x-raw,format=I420 ! openh264enc bitrate=6000000 gop-size=30 rate-control=bitrate complexity=low ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false
 [uvc openh264 | 1080p30 native | zero_copy=false]
@@ -439,9 +439,9 @@
 [uvc openh264 | 1080p30 to 720p30 | zero_copy=false]
 -q v4l2src device=/dev/video0 ! image/jpeg,width=1920,height=1080,framerate=30/1 ! jpegdec ! videoscale ! video/x-raw,width=1280,height=720 ! videoconvert ! video/x-raw,format=I420 ! openh264enc bitrate=3000000 gop-size=30 rate-control=bitrate complexity=low ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false
 [uvc openh264 | 720p60 to 720p30 | zero_copy=true]
--q v4l2src device=/dev/video0 ! image/jpeg,width=1280,height=720,framerate=60/1 ! jpegdec ! videorate drop-only=true ! video/x-raw,framerate=30/1 ! videoconvert ! video/x-raw,format=I420 ! openh264enc bitrate=2500000 gop-size=30 rate-control=bitrate complexity=low ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false
+-q v4l2src device=/dev/video0 ! image/jpeg,width=1280,height=720,framerate=60/1 ! videorate drop-only=true ! image/jpeg,framerate=30/1 ! jpegdec ! videoconvert ! video/x-raw,format=I420 ! openh264enc bitrate=2500000 gop-size=30 rate-control=bitrate complexity=low ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false
 [uvc openh264 | 720p60 to 720p30 | zero_copy=false]
--q v4l2src device=/dev/video0 ! image/jpeg,width=1280,height=720,framerate=60/1 ! jpegdec ! videorate drop-only=true ! video/x-raw,framerate=30/1 ! videoconvert ! video/x-raw,format=I420 ! openh264enc bitrate=2500000 gop-size=30 rate-control=bitrate complexity=low ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false
+-q v4l2src device=/dev/video0 ! image/jpeg,width=1280,height=720,framerate=60/1 ! videorate drop-only=true ! image/jpeg,framerate=30/1 ! jpegdec ! videoconvert ! video/x-raw,format=I420 ! openh264enc bitrate=2500000 gop-size=30 rate-control=bitrate complexity=low ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false
 [uvc vtenc | 1080p30 native | zero_copy=true]
 -q v4l2src device=/dev/video0 ! image/jpeg,width=1920,height=1080,framerate=30/1 ! jpegdec ! videoconvert ! vtenc_h264 realtime=true allow-frame-reordering=false bitrate=6000 max-keyframe-interval=30 ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false
 [uvc vtenc | 1080p30 native | zero_copy=false]
@@ -451,9 +451,9 @@
 [uvc vtenc | 1080p30 to 720p30 | zero_copy=false]
 -q v4l2src device=/dev/video0 ! image/jpeg,width=1920,height=1080,framerate=30/1 ! jpegdec ! videoscale ! video/x-raw,width=1280,height=720 ! videoconvert ! vtenc_h264 realtime=true allow-frame-reordering=false bitrate=3000 max-keyframe-interval=30 ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false
 [uvc vtenc | 720p60 to 720p30 | zero_copy=true]
--q v4l2src device=/dev/video0 ! image/jpeg,width=1280,height=720,framerate=60/1 ! jpegdec ! videorate drop-only=true ! video/x-raw,framerate=30/1 ! videoconvert ! vtenc_h264 realtime=true allow-frame-reordering=false bitrate=2500 max-keyframe-interval=30 ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false
+-q v4l2src device=/dev/video0 ! image/jpeg,width=1280,height=720,framerate=60/1 ! videorate drop-only=true ! image/jpeg,framerate=30/1 ! jpegdec ! videoconvert ! vtenc_h264 realtime=true allow-frame-reordering=false bitrate=2500 max-keyframe-interval=30 ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false
 [uvc vtenc | 720p60 to 720p30 | zero_copy=false]
--q v4l2src device=/dev/video0 ! image/jpeg,width=1280,height=720,framerate=60/1 ! jpegdec ! videorate drop-only=true ! video/x-raw,framerate=30/1 ! videoconvert ! vtenc_h264 realtime=true allow-frame-reordering=false bitrate=2500 max-keyframe-interval=30 ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false
+-q v4l2src device=/dev/video0 ! image/jpeg,width=1280,height=720,framerate=60/1 ! videorate drop-only=true ! image/jpeg,framerate=30/1 ! jpegdec ! videoconvert ! vtenc_h264 realtime=true allow-frame-reordering=false bitrate=2500 max-keyframe-interval=30 ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false
 [uvc mf | 1080p30 native | zero_copy=true]
 -q v4l2src device=/dev/video0 ! image/jpeg,width=1920,height=1080,framerate=30/1 ! jpegdec ! videoconvert ! mfh264enc low-latency=true bitrate=6000 gop-size=30 ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false
 [uvc mf | 1080p30 native | zero_copy=false]
@@ -463,9 +463,9 @@
 [uvc mf | 1080p30 to 720p30 | zero_copy=false]
 -q v4l2src device=/dev/video0 ! image/jpeg,width=1920,height=1080,framerate=30/1 ! jpegdec ! videoscale ! video/x-raw,width=1280,height=720 ! videoconvert ! mfh264enc low-latency=true bitrate=3000 gop-size=30 ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false
 [uvc mf | 720p60 to 720p30 | zero_copy=true]
--q v4l2src device=/dev/video0 ! image/jpeg,width=1280,height=720,framerate=60/1 ! jpegdec ! videorate drop-only=true ! video/x-raw,framerate=30/1 ! videoconvert ! mfh264enc low-latency=true bitrate=2500 gop-size=30 ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false
+-q v4l2src device=/dev/video0 ! image/jpeg,width=1280,height=720,framerate=60/1 ! videorate drop-only=true ! image/jpeg,framerate=30/1 ! jpegdec ! videoconvert ! mfh264enc low-latency=true bitrate=2500 gop-size=30 ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false
 [uvc mf | 720p60 to 720p30 | zero_copy=false]
--q v4l2src device=/dev/video0 ! image/jpeg,width=1280,height=720,framerate=60/1 ! jpegdec ! videorate drop-only=true ! video/x-raw,framerate=30/1 ! videoconvert ! mfh264enc low-latency=true bitrate=2500 gop-size=30 ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false
+-q v4l2src device=/dev/video0 ! image/jpeg,width=1280,height=720,framerate=60/1 ! videorate drop-only=true ! image/jpeg,framerate=30/1 ! jpegdec ! videoconvert ! mfh264enc low-latency=true bitrate=2500 gop-size=30 ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false
 [avf v4l2 | 1080p30 native | zero_copy=true]
 -q avfvideosrc device-index=0 ! video/x-raw,width=1920,height=1080,framerate=30/1 ! v4l2h264enc extra-controls=controls,video_bitrate=6000000,h264_i_frame_period=30,repeat_sequence_header=1 ! video/x-h264,level=(string)4,profile=high ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false
 [avf v4l2 | 1080p30 native | zero_copy=false]
@@ -951,4 +951,4 @@
 [uvc v4l2 (not a Pi) | 1080p30 to 720p30]
 -q v4l2src device=/dev/video0 ! image/jpeg,width=1920,height=1080,framerate=30/1 ! jpegdec ! videoscale ! video/x-raw,width=1280,height=720 ! videoconvert ! video/x-raw,format=NV12 ! v4l2h264enc extra-controls=controls,video_bitrate=3000000,h264_i_frame_period=30 ! video/x-h264,profile=main ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false
 [uvc v4l2 (not a Pi) | 720p60 to 720p30]
--q v4l2src device=/dev/video0 ! image/jpeg,width=1280,height=720,framerate=60/1 ! jpegdec ! videorate drop-only=true ! video/x-raw,framerate=30/1 ! videoconvert ! video/x-raw,format=NV12 ! v4l2h264enc extra-controls=controls,video_bitrate=2500000,h264_i_frame_period=30 ! video/x-h264,profile=main ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false
+-q v4l2src device=/dev/video0 ! image/jpeg,width=1280,height=720,framerate=60/1 ! videorate drop-only=true ! image/jpeg,framerate=30/1 ! jpegdec ! videoconvert ! video/x-raw,format=NV12 ! v4l2h264enc extra-controls=controls,video_bitrate=2500000,h264_i_frame_period=30 ! video/x-h264,profile=main ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false

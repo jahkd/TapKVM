@@ -3377,3 +3377,23 @@ Tests: `test-update-apply.sh`, `tests/upgrade.rs` and the tests of `src/update.r
 | A check that hangs | wait; **a limit for each stage** | The gate stops the stage with its children and names it. `TAPKVM_LIMIT_FACTOR` makes the limits longer on a slow computer | A gate without an end is stopped by hand, and then nobody knows the result |
 | Ctrl-C | end the script; **end the children too** | The gate sends the signal to each stage | They continued and used the computer |
 | Mutation tests by a tool | add it to the gate; **by hand for important fixes** | Break the fix, see the test fail, put it back | A tool makes each run much longer |
+
+## D211 — Capture cards: only what the card lists, and no guess when it is missing (2026-12-27)
+
+| Question | Options | Chosen | Why |
+|---|---|---|---|
+| The mode | the configured size and rate; **a mode from the list of the card** | The nearest listed size, then the rate or a multiple of it | GStreamer stops with an error for a mode that the card does not have |
+| The card is unplugged | count it as a failure of the encoder; **a missing device** | TapKVM waits. The hardware encoder stays | After some failures, TapKVM used the software encoder until the next restart |
+| The card has another number after that | the first number for ever; **find it again** | Only a device of the same kind or better | A webcam must never take the place of the card |
+| No card at the start | the test pattern; **wait for one** | A message on the dashboard. The test pattern is only for `backend = "test"` | The test pattern stayed until a restart, and looked like a working box |
+| Card or webcam | the first device; **a card before a camera** | Receivers, PCIe cards, known USB cards, other devices, cameras | Viewers must not see a room by accident |
+| Sound of a PCIe card | the first sound card; **only the same slot** | No sound if the slot has none | The other sound card is the microphone of the PC |
+
+## D212 — The mode of a capture card is a setting (2026-12-27)
+
+| Question | Options | Chosen | Why |
+|---|---|---|---|
+| Where | only the config file; **the admin page and `admin config`** | `video.card_mode`: `auto` or a mode like `1280x720@60` | The HDMI input mode has no effect on these cards |
+| The choices | a fixed list; **the list of the connected card** | Each size and rate once | A fixed list offers modes that give no picture |
+| The card does not have the saved mode | no picture; **the nearest mode** | The page shows that the card does not have it | Another card must work without a visit to the settings |
+| Who | each user; **the permission `settings.manage`** | The change is in the audit trail | It changes the picture of all viewers |

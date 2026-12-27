@@ -1026,6 +1026,8 @@ mod setting_tests {
         for (k, good, bad) in [
             ("video.edid_profile", "720p60", "1080p60"),
             ("video.edid_profile", "auto", "4k"),
+            ("video.card_mode", "1280x720@60", "4k"),
+            ("video.card_mode", "auto", "1280x720"),
             ("kvm.enabled", "1", "maybe"),
             ("kvm.mouse_mode", "relative", "tablet"),
             ("kvm.rel_step", "8", "0"),

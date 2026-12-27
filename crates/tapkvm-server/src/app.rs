@@ -67,6 +67,9 @@ pub struct InputInfo {
     pub source: Option<(u32, u32, u32)>,
     pub output: Option<(u32, u32, u32, u32)>,
     pub edid_profile: String,
+    /// The modes that the capture card lists (D212), for the settings page.
+    #[serde(skip)]
+    pub card_choices: Vec<crate::v4l2::CardChoice>,
     pub zero_copy: bool,
     pub generation: u16,
     pub restarts: u64,

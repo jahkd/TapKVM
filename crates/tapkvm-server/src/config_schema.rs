@@ -76,6 +76,12 @@ pub const SCHEMA: &[Key] = &[
         "HDMI-in mode offered to the source. 720p-auto finds the rate that the source sends",
     ),
     k("video.edid_color", en(&["auto", "rgb"]), "auto", "colour formats offered to the HDMI source: auto (RGB and YCbCr) or rgb only"),
+    k(
+        "video.card_mode",
+        text("card_mode"),
+        "auto",
+        "mode of a USB or PCIe capture card: auto, or a size and a frame rate like 1920x1080@30",
+    ),
     k("video.edid_force", B, "0", "offer only the chosen mode to the HDMI source, like a one-mode dummy plug"),
     k("quality.auto", B, "1", "adapt quality to viewers and Wi-Fi"),
     k("quality.pinned_level", int(0, 3), "0", "fixed quality level when quality.auto=0 (0 = best)"),
@@ -415,6 +421,13 @@ pub fn validate(key: &str, value: &str) -> Result<String, String> {
                     Some(m) => Ok(crate::power::format_mac(&m)),
                     None => Err(format!("{key}: not a network card address (like 00:1a:2b:3c:4d:5e)")),
                 },
+                "card_mode" => {
+                    if v == "auto" || crate::v4l2::parse_choice(v).is_some() {
+                        Ok(v.to_string())
+                    } else {
+                        Err(format!("{key}: auto, or a size and a frame rate like 1920x1080@30"))
+                    }
+                }
                 "ipv4" => {
                     if v.is_empty() || v.parse::<std::net::Ipv4Addr>().is_ok() {
                         Ok(v.to_string())

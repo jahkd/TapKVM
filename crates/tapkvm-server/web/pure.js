@@ -424,6 +424,7 @@ const ACTION_PERMS = [
   { sel: "#rt-update", route: "POST /api/tunnel/update", perm: "security.manage" },
   { sel: "#q-save", route: "POST /api/settings", perm: "settings.manage", body: { quality_auto: true } },
   { sel: "#edid-save", route: "POST /api/settings", perm: "settings.manage", body: { edid_color: "auto" } },
+  { sel: "#card-save", route: "POST /api/settings", perm: "settings.manage", body: { card_mode: "auto" } },
   { sel: "#a-save", route: "POST /api/settings", perm: "settings.manage", body: { audio_enabled: true } },
   { sel: "#kvm-save", route: "POST /api/kvm", perm: "security.manage", body: { jiggle_secs: 0 } },
   { sel: "#kvm-test", route: "POST /api/kvm/test", perm: "security.manage" },
@@ -1454,4 +1455,13 @@ function pairingLinkHtml(uri) {
   return `<p class="label">Pairing link (for the desktop client: paste it in Add by address)</p>
     <div class="row"><code class="secret select-all break-all font-mono flex-1" id="pair-link">${esc(uri)}</code>
     <button class="btn btn-sm" type="button" data-copy="pair-link">Copy</button></div>`;
+}
+
+/** D212: the choices for a capture card, as [value, text]. */
+function cardOptions(card) {
+  const text = (m) => m.replace("x", "×").replace("@", ", ") + " Hz";
+  const missing = card.mode !== "auto" && !card.modes.includes(card.mode);
+  return [["auto", "Automatic (recommended)"],
+    ...(missing ? [[card.mode, `${text(card.mode)} (this card does not have it)`]] : []),
+    ...card.modes.map((m) => [m, text(m)])];
 }

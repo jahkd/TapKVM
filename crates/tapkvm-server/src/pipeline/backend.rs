@@ -64,14 +64,19 @@ pub async fn detect_backend(cfg: &Config) -> Backend {
     if cfg!(target_os = "windows") {
         return Backend::Mf;
     }
-    if std::path::Path::new(&cfg.video.device).exists()
+    if crate::v4l2::device_exists(&cfg.video.device)
         && let Some(info) = crate::v4l2::info(&cfg.video.device).await
     {
         let tc = || crate::v4l2::has_tc358743(std::path::Path::new("/sys/class/video4linux"));
         return from_device_info(&info, tc);
     }
-    tracing::warn!("no capture device at {}. Using the test pattern backend", cfg.video.device);
     Backend::Test
+}
+
+/// No capture device was found: `auto` gives [`Backend::Test`] then. The
+/// supervisor waits for a device (D211), the pattern is only for `backend = "test"`.
+pub fn no_device(cfg: &Config, found: Backend) -> bool {
+    found == Backend::Test && Backend::parse(&cfg.video.backend).is_none()
 }
 
 /// The backend for a V4L2 device, from what `v4l2-ctl --info` says about it

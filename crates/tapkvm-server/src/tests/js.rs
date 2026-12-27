@@ -2441,3 +2441,17 @@ fn the_restart_banner_and_the_card_follow_the_server() {
         assert!(super::web_guards::action_perms().iter().any(|a| a.sel == sel), "{sel} is not in ACTION_PERMS");
     }
 }
+
+/// D212: the list of capture card modes. A saved mode that the card does not have stays visible.
+#[test]
+fn capture_card_modes_in_the_list() {
+    let mut c = page();
+    assert_eq!(
+        js(&mut c, "cardOptions({ mode: 'auto', modes: ['1920x1080@30', '1280x720@60'] })"),
+        r#"[["auto","Automatic (recommended)"],["1920x1080@30","1920×1080, 30 Hz"],["1280x720@60","1280×720, 60 Hz"]]"#
+    );
+    assert_eq!(
+        js(&mut c, "cardOptions({ mode: '1920x1080@60', modes: ['1280x720@60'] })"),
+        r#"[["auto","Automatic (recommended)"],["1920x1080@60","1920×1080, 60 Hz (this card does not have it)"],["1280x720@60","1280×720, 60 Hz"]]"#
+    );
+}

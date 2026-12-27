@@ -48,11 +48,12 @@ impl Tracker {
     }
 }
 
-fn resolve_source(app: &App, backend: Backend) -> Option<AudioSource> {
+/// Where the sound comes from. `device`: the capture device in use now.
+pub fn resolve_source(cfg: &crate::config::Config, backend: Backend, device: &str) -> Option<AudioSource> {
     if backend == Backend::Test {
         return Some(AudioSource::TestTone);
     }
-    let dev = &app.cfg.audio.alsa_device;
+    let dev = &cfg.audio.alsa_device;
     if dev != "auto" && !dev.is_empty() {
         return Some(AudioSource::Alsa(dev.clone()));
     }
@@ -63,7 +64,7 @@ fn resolve_source(app: &App, backend: Backend) -> Option<AudioSource> {
     }
     // D134: a USB grabber's own sound card (same USB device as the video).
     if backend == Backend::Uvc {
-        return pipeline::usb_grabber_card(&app.cfg.video.device).map(AudioSource::Alsa);
+        return pipeline::usb_grabber_card(device).map(AudioSource::Alsa);
     }
     None
 }
@@ -112,9 +113,10 @@ pub async fn run(app: Arc<App>) {
             tokio::time::sleep(Duration::from_secs(2)).await;
             continue;
         }
-        let Some(src) = resolve_source(&app, backend) else {
+        let device = app.input.lock().unwrap().device.clone();
+        let Some(src) = resolve_source(&app.cfg, backend, &device) else {
             let why = if backend == Backend::Uvc {
-                "the USB grabber has no sound interface (set [audio] alsa_device to use another card)"
+                "the capture card has no sound interface (set [audio] alsa_device to use another card)"
             } else {
                 "no HDMI audio capture device (I2S overlay not loaded?)"
             };
@@ -258,14 +260,20 @@ mod tests {
     #[test]
     fn audio_source_choice() {
         let (app, _rx) = test_app();
-        assert!(matches!(resolve_source(&app, Backend::Test), Some(AudioSource::TestTone)));
-        assert!(resolve_source(&app, Backend::Uvc).is_none(), "auto + a USB grabber without a sound interface: no sound source");
+        assert!(matches!(resolve_source(&app.cfg, Backend::Test, &app.cfg.video.device), Some(AudioSource::TestTone)));
+        assert!(
+            resolve_source(&app.cfg, Backend::Uvc, &app.cfg.video.device).is_none(),
+            "auto + a USB grabber without a sound interface: no sound source"
+        );
         let mut cfg = crate::config::Config::default();
         cfg.network.netd_socket.clear();
         cfg.audio.alsa_device = "hw:1,0".into();
         let (app, _rx) = test_app_with(cfg);
-        assert!(matches!(resolve_source(&app, Backend::Uvc), Some(AudioSource::Alsa(d)) if d == "hw:1,0"), "a named device always wins");
-        assert!(matches!(resolve_source(&app, Backend::Tc358743), Some(AudioSource::Alsa(d)) if d == "hw:1,0"));
+        assert!(
+            matches!(resolve_source(&app.cfg, Backend::Uvc, &app.cfg.video.device), Some(AudioSource::Alsa(d)) if d == "hw:1,0"),
+            "a named device always wins"
+        );
+        assert!(matches!(resolve_source(&app.cfg, Backend::Tc358743, &app.cfg.video.device), Some(AudioSource::Alsa(d)) if d == "hw:1,0"));
     }
 
     fn page(header_type: u8, packet: &[u8]) -> Vec<u8> {
@@ -431,7 +439,7 @@ mod tests {
         let (app, _rx) = test_app();
         app.input.lock().unwrap().backend = "uvc".into();
         let task = tokio::spawn(run(app.clone()));
-        until("no USB sound", 10, || reason(&app).as_deref().is_some_and(|r| r.starts_with("the USB grabber has no sound interface")))
+        until("no USB sound", 10, || reason(&app).as_deref().is_some_and(|r| r.starts_with("the capture card has no sound interface")))
             .await;
         task.abort();
     }
