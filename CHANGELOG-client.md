@@ -10,7 +10,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 ## [Unreleased]
 
 ### Added
-- **Android: the video hardware decodes the picture.** If the hardware has a fault, or is too slow, the app changes to software and tells you one time.
+- **Android: the video hardware decodes the picture.** If the hardware has a fault or is too slow, the app changes to software and tells you.
 - **Android: the setting *Video decoding*** (Automatic or Software), in Settings and in the More menu of the viewer. It takes effect at once.
 - Android: the app tells the box the largest picture that the device can play. The statistics show the decoder, its time for a picture, and the pictures that wait.
 

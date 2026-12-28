@@ -23,6 +23,8 @@
 set -euo pipefail
 # shellcheck source=scripts/lib/release-lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/release-lib.sh"
+# shellcheck source=scripts/paths.sh
+source scripts/paths.sh
 
 case "${1:-}" in
   ""|-h|--help) sed -n '2,/^set -euo/p' "$ROOT/scripts/release-macos.sh" | sed '$d'; exit 0 ;;
