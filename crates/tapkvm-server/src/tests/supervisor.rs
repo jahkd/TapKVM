@@ -243,6 +243,31 @@ async fn the_light_stream_starts_when_somebody_needs_it() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A recording starts while nobody watches, so the box makes 1080p30. The first file begins
+/// with the best level. There is no short file of the smaller picture before it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_recording_that_ends_the_rest_has_one_file() {
+    let (app, rx, dir) = setup_two("rest-recording");
+    app.quality.lock().unwrap().cfg.idle_after = Duration::from_secs(1);
+    tokio::spawn(crate::input::run(app.clone(), rx));
+    wait_for("the rest", 20, || app.hub.status().input == InputState::Locked && main_fps(&app) == Some(30)).await;
+    // Like a test of the encoders: on a busy computer, the fake one is not "too slow" then.
+    let _busy = app.encoders.try_start().unwrap();
+    let files = dir.join("recordings");
+    std::fs::create_dir_all(&files).unwrap();
+    crate::recording::start(&app, files.clone(), None, 30).unwrap();
+    let status = || app.recorder.status.lock().unwrap().clone();
+    wait_for("the best level in a file", 20, || main_fps(&app) == Some(60) && status().bytes > 2000).await;
+    let frames = || app.hub.frames.load(std::sync::atomic::Ordering::Relaxed);
+    let from = frames();
+    wait_for("some more pictures", 10, || frames() > from + 60).await;
+    assert_eq!(status().files, 1, "{:?}", status());
+    app.recorder.stop();
+    wait_for("the end of the recording", 10, || !status().active).await;
+    assert_eq!((crate::recording::list(&files).len(), status().last_error), (1, None));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The light stream ends when nobody watches any more, and when an admin sets it to Off.
 /// The main stream stays, with one restart.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

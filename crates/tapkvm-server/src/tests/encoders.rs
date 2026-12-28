@@ -294,9 +294,10 @@ async fn a_va_encoder_sends_baseline_where_the_driver_can() {
     for (about, run, configured, baseline, starts) in [
         (offers.as_str(), WORKS, "auto", true, 1),
         (VBR, WORKS, "auto", false, 1),
-        // The start tests a hardware encoder two times.
-        (offers.as_str(), refuses, "auto", false, 3),
-        (offers.as_str(), refuses, "va", false, 3),
+        // The start tests a hardware encoder two times. After the test without the profile, it
+        // gets one more with it.
+        (offers.as_str(), refuses, "auto", false, 4),
+        (offers.as_str(), refuses, "va", false, 4),
     ] {
         let (mut cfg, e, dir) = rig("baseline", &[("vah264enc", run, about), ("x264enc", WORKS, "")], "");
         cfg.video.encoder = configured.into();
@@ -313,6 +314,21 @@ async fn a_va_encoder_sends_baseline_where_the_driver_can() {
     let (cfg, e, dir) = rig("baseline-fails", &[("vah264enc", FAILS, &offers), ("x264enc", WORKS, "")], "");
     assert_eq!(e.choose(&cfg).await.encoder, Encoder::X264);
     assert!(reason(&e, "vah264enc").contains("Could not open the device"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// One short failure says nothing about the profile: the first test and the one without the
+/// profile are not enough to give it up.
+#[tokio::test]
+async fn a_busy_device_does_not_take_the_baseline_profile_away() {
+    let offers = format!("{VBR}\n                profile: {{ (string)constrained-baseline, (string)main }} (GstValueList)\n");
+    let once = "[ -e \"$D/was-busy\" ] || { : > \"$D/was-busy\"; echo 'ERROR: device busy' >&2; exit 1; }; cat \"$D/au.bin\"; exit 0";
+    let all = [("nvh264enc", WORKS, ""), ("vah264enc", once, offers.as_str()), ("x264enc", WORKS, "")];
+    let (cfg, e, dir) = rig("baseline-busy", &all, "");
+    let first = e.choose(&cfg).await;
+    e.rest(&cfg).await;
+    let second = e.fall_back(&cfg, &first, "video stalled").await.unwrap();
+    assert_eq!((second.encoder, second.va_baseline), (Encoder::Va, true));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1042,6 +1058,7 @@ async fn a_change_during_the_measurement_does_not_keep_the_video_small() {
         while true; do cat \"$D/au.bin\"; sleep 0.012; done";
     let (cfg, e, dir) = rig("save-in-test", &[("nvh264enc", run, ""), ("x264enc", WORKS, "")], "");
     std::fs::write(dir.join("many.bin"), std::fs::read(dir.join("au.bin")).unwrap().repeat(24)).unwrap();
+    let from = crate::db::unix_now();
     let app = streams_1080p60(cfg, e, &Encoder::Nvenc.into()).await;
     let restarts = || app.input.lock().unwrap().restarts;
     for (driver, during, starts) in [("1.28.2", (1080, 60, 12_000), 1), ("1.28.3", (1080, 30, 6000), 3)] {
@@ -1072,7 +1089,10 @@ async fn a_change_during_the_measurement_does_not_keep_the_video_small() {
         eventually("1080p60 after the test", 10, || output(&app) == Some((1080, 60, 12_000))).await;
         assert_eq!(restarts(), starts, "{driver}");
         let kept: Vec<Speed> = serde_json::from_str(&app.db.setting(KEY_SPEED).unwrap().unwrap()).unwrap();
-        assert_ne!(kept[0].p1080, 271, "{driver}: the new result is saved");
+        // The test starts with a time of 1. The speed itself says nothing: with the same driver,
+        // a slow result of a busy computer keeps the old one.
+        assert!(kept[0].at >= from, "{driver}: the new result is saved: {:?}", kept[0]);
+        assert_eq!(kept.len(), if driver == "1.28.2" { 1 } else { 2 }, "{driver}: a new driver has its own result");
     }
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -13,7 +13,8 @@
 //! With an encoder that can do more ([`Rates`], 1.6.0), level 0 is the picture of the
 //! source within that limit, at up to 20 Mbps, and level 1 is the old level 0. Then
 //! level 0 is used only while each viewer said that it can play it. After one minute
-//! without such a viewer and without a recording, level 1 saves work and power.
+//! without such a viewer and without a recording, level 1 saves work and power. If viewers
+//! end this level 0 again and again, it comes back later each time.
 //!
 //! Rules (all automatic unless an admin pins a level):
 //! * **Client joins:** if `bitrate × viewers` no longer fits the uplink budget,
@@ -262,6 +263,9 @@ pub struct QualityConfig {
     pub min_gap: Duration,
     /// How long a learned (lower) budget is kept before relaxing upward.
     pub learn_hold: Duration,
+    /// Nobody needs level 0 for this long: the encoder rests on level 1. A page that loads
+    /// again must not start the video again.
+    pub idle_after: Duration,
 }
 
 impl Default for QualityConfig {
@@ -274,6 +278,7 @@ impl Default for QualityConfig {
             up_after: Duration::from_secs(30),
             min_gap: Duration::from_secs(5),
             learn_hold: Duration::from_secs(120),
+            idle_after: Duration::from_secs(60),
         }
     }
 }
@@ -326,6 +331,8 @@ pub enum Reason {
     Decoder,
     /// Nobody needs level 0.
     Idle,
+    /// The end of the rest: somebody needs level 0 again.
+    Needed,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -335,13 +342,24 @@ pub struct Change {
     pub reason: Reason,
 }
 
-/// Without a weak viewer for this long, the wait for level 0 is short again.
+/// Why a level above 1080p30 is not in use, for the dashboard.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Held {
+    /// A viewer that is there cannot play it, or did not say that it can.
+    Viewer,
+    /// It ended because of a viewer a short time ago, see [`QualityController::wait`].
+    Wait,
+    /// Nobody needs it.
+    Rest,
+}
+
+/// Level 0 stayed for this long: the next wait for it is short again.
 const QUIET: Duration = Duration::from_secs(300);
-/// The longest wait for level 0 after a weak viewer.
-const WEAK_WAIT_MAX: Duration = Duration::from_secs(600);
-/// Nobody needs level 0 for this long: the encoder rests on level 1. A page that loads
-/// again must not start the video again.
-const IDLE_AFTER: Duration = Duration::from_secs(60);
+/// The longest wait for level 0.
+const WAIT_MAX: Duration = Duration::from_secs(600);
+/// The only viewer that can play level 0 left. After this time, that was a usual visit.
+const VISIT: Duration = Duration::from_secs(60);
 
 pub struct QualityController {
     pub cfg: QualityConfig,
@@ -354,14 +372,19 @@ pub struct QualityController {
     /// The viewers of the main stream and of the light one.
     last_viewers: (u32, u32),
     learned: Option<(u32, Instant)>,
-    /// Level 0 is not in use because of a viewer, or because nobody needs it.
-    held: bool,
-    /// The last time with a weak viewer. `None`: each viewer could play level 0 for `min_gap`,
-    /// or longer ([`QualityController::weak_wait`]).
+    /// `Decoder` or `Idle`: level 1 is in use only because of that.
+    held: Option<Reason>,
+    /// Is a viewer weak now, and when was the last time?
+    weak: bool,
     weak_until: Option<Instant>,
-    /// When `weak_until` became `None`, and how often it did not stay so for [`QUIET`].
-    good_since: Option<Instant>,
+    /// When a viewer ended level 0 ([`Self::wait`] counts from then).
+    ended: Option<Instant>,
+    /// When level 0 last began or ended. `None`: it did not end yet.
+    moved: Option<Instant>,
+    /// How often in a row a viewer ended level 0 before it stayed for [`QUIET`].
     repeats: u32,
+    /// Level 0 is not in use because nobody needs it.
+    rests: bool,
     /// Since when nobody needs level 0.
     idle_since: Option<Instant>,
 }
@@ -378,10 +401,13 @@ impl QualityController {
             last_change: now,
             last_viewers: (0, 0),
             learned: None,
-            held: false,
+            held: None,
+            weak: false,
             weak_until: None,
-            good_since: None,
+            ended: None,
+            moved: None,
             repeats: 0,
+            rests: false,
             idle_since: None,
         }
     }
@@ -402,12 +428,19 @@ impl QualityController {
     /// Replace the ladder (source mode changed). Keeps the level index.
     pub fn set_ladder(&mut self, ladder: Vec<Level>) {
         self.level = self.level.min(ladder.len() - 1);
+        if ladder[0] != self.ladder[0] {
+            (self.ended, self.moved, self.repeats) = (None, None, 0);
+        }
         self.ladder = ladder;
     }
 
     /// Pin a level (admin), or `None` for automatic.
     pub fn pin(&mut self, level: Option<usize>) {
-        self.pinned = level.map(|l| l.min(self.ladder.len() - 1));
+        let level = level.map(|l| l.min(self.ladder.len() - 1));
+        if level != self.pinned {
+            // The admin decides again, so the waits do not count any more.
+            (self.pinned, self.ended, self.repeats) = (level, None, 0);
+        }
     }
 
     /// The bitrate that fits for one viewer (kbit/s), with the configured budget. `None`:
@@ -451,47 +484,74 @@ impl QualityController {
             && (light == 0 || both as f64 <= budget as f64 * f64::from(self.cfg.headroom_both))
     }
 
-    /// How long each viewer must be able to play level 0 before it comes back: `min_gap`, and
-    /// twice as long each time that level 0 did not stay for [`QUIET`].
-    fn weak_wait(&self) -> Duration {
-        self.cfg.min_gap.saturating_mul(1 << self.repeats.saturating_sub(1).min(16)).min(WEAK_WAIT_MAX)
-    }
-
-    /// The best level that is of use: level 1 while a viewer is weak, or while nobody needs more.
+    /// The time from the end of level 0 to its return: `min_gap`, and twice as long each time
+    /// that a viewer ended it before it stayed for [`QUIET`].
     ///
     /// Each change starts the video again for everybody. A viewer that comes and goes, or that
-    /// changes its mind all the time, can do that only some times: then the wait is long
-    /// ([`Self::weak_wait`]). The state is here and not in the viewer, so a new connection
-    /// changes nothing.
+    /// changes its mind all the time, can do that only some times. It does not matter whether
+    /// its decoder, the uplink budget or a slow connection was the reason. The state is here
+    /// and not in the viewer, so a new connection changes nothing.
+    fn wait(&self) -> Duration {
+        self.cfg.min_gap.saturating_mul(1 << self.repeats.saturating_sub(1).min(16)).min(WAIT_MAX)
+    }
+
+    /// The rest of that time. After a weak viewer it is at least `min_gap`.
+    fn waits(&self, now: Instant) -> Option<Duration> {
+        let end = self.ended.map(|t| t + self.wait()).max(self.weak_until.map(|t| t + self.cfg.min_gap))?;
+        Some(end.saturating_duration_since(now)).filter(|d| !d.is_zero())
+    }
+
+    /// The best level that is of use: level 1 while a viewer is weak, for a time after that
+    /// ([`Self::wait`]), and while nobody needs more.
     fn floor(&mut self, now: Instant, s: &Sample) -> usize {
-        if s.weak > 0 {
-            if self.weak_until.is_none() {
-                let soon = self.good_since.is_some_and(|t| now.saturating_duration_since(t) < QUIET);
-                self.repeats = if soon { self.repeats + 1 } else { 0 };
-            }
+        self.weak = s.weak > 0;
+        if self.weak {
             self.weak_until = Some(now);
-        } else if self.weak_until.is_some_and(|t| now.saturating_duration_since(t) >= self.weak_wait()) {
-            (self.weak_until, self.good_since) = (None, Some(now));
+        }
+        // It stayed for a long time, or it did not come back when it could.
+        let calm = if self.level == 0 { QUIET } else { QUIET + self.wait() };
+        if self.moved.is_some_and(|t| now.saturating_duration_since(t) >= calm) {
+            self.repeats = 0;
         }
         let since = if s.idle { *self.idle_since.get_or_insert(now) } else { now };
         self.idle_since = s.idle.then_some(since);
+        let large = !self.ladder[0].is_basic();
         // A level that the admin selected has no rest.
-        let rests = self.pinned.is_none() && !self.ladder[0].is_basic() && now.saturating_duration_since(since) >= IDLE_AFTER;
-        usize::from(self.weak_until.is_some() || rests)
+        self.rests = large && self.pinned.is_none() && s.idle && now.saturating_duration_since(since) >= self.cfg.idle_after;
+        if self.held.is_some() && (self.weak || self.rests) {
+            self.held = Some(self.why_not());
+        }
+        usize::from(large && (self.weak || self.rests || self.waits(now).is_some()))
+    }
+
+    /// The reason for level 1 after [`Self::floor`].
+    fn why_not(&self) -> Reason {
+        if self.rests && !self.weak { Reason::Idle } else { Reason::Decoder }
     }
 
     /// Before the video starts with a new ladder: not level 0 while a viewer is weak, or while
     /// nobody needs it.
     pub fn hold(&mut self, now: Instant, s: &Sample) {
         if self.floor(now, s) > self.level {
-            self.level = 1;
-            self.held = true;
+            self.held = Some(self.why_not());
+            self.change(1, self.why_not(), now, s);
         }
     }
 
-    /// Is level 0 not used because of a viewer?
-    pub fn held(&self) -> bool {
-        self.weak_until.is_some()
+    /// Why is level 0 not in use, and for how long at least? `None`: it is, or the network or
+    /// the admin is the reason.
+    pub fn held(&self, now: Instant) -> Option<(Held, Duration)> {
+        if self.level == 0 || self.ladder[0].is_basic() || self.pinned.is_some_and(|p| p > 0) {
+            return None;
+        }
+        let wait = self.waits(now).unwrap_or_default();
+        if self.weak {
+            Some((Held::Viewer, wait))
+        } else if self.rests {
+            Some((Held::Rest, wait))
+        } else {
+            (!wait.is_zero()).then_some((Held::Wait, wait))
+        }
     }
 
     /// Best (lowest index) level that fits; the worst level if nothing fits.
@@ -499,16 +559,39 @@ impl QualityController {
         (0..self.ladder.len()).find(|&i| self.fits(i, s, budget)).unwrap_or(self.ladder.len() - 1)
     }
 
-    fn change(&mut self, to: usize, reason: Reason, now: Instant) -> Option<Change> {
+    /// Level 0 ends. Does the next return have to wait longer?
+    fn count_end(&mut self, reason: Reason, now: Instant, s: &Sample) {
+        let ran = self.moved.map(|t| now.saturating_duration_since(t));
+        // The last one that needs it left. That is no trouble, except in a very short time:
+        // each start is also one for the viewers that stay.
+        let visit = s.idle && (s.viewers == 0 || ran.is_none_or(|r| r >= VISIT));
+        if !matches!(reason, Reason::Pinned | Reason::Idle) && !visit {
+            self.repeats += u32::from(ran.is_some_and(|r| r < QUIET));
+            self.ended = Some(now);
+        }
+    }
+
+    fn change(&mut self, to: usize, reason: Reason, now: Instant, s: &Sample) -> Option<Change> {
         if to == self.level {
             return None;
         }
+        if !self.ladder[0].is_basic() && (to == 0 || self.level == 0) {
+            if to == 0 {
+                self.ended = None;
+            } else {
+                self.count_end(reason, now, s);
+            }
+            self.moved = Some(now);
+        }
+        // Fewer viewers can be on the main stream with the new level. If one of the others comes
+        // back to it, that is one more.
+        self.last_viewers.0 = self.last_viewers.0.min(s.main_at(to));
         let c = Change { from: self.level, to, reason };
         self.level = to;
         self.last_change = now;
         self.stable_since = now;
         self.over_since = None;
-        self.held &= to == 1;
+        self.held = self.held.filter(|_| to == 1);
         Some(c)
     }
 
@@ -529,14 +612,13 @@ impl QualityController {
 
         let floor = self.floor(now, &s);
         if let Some(p) = self.pinned {
-            let why = if p < floor || (self.held && p == 0) { Reason::Decoder } else { Reason::Pinned };
-            self.held = p < floor;
-            return self.change(p.max(floor), why, now);
+            let decoder = p < floor || (self.held == Some(Reason::Decoder) && p == 0);
+            self.held = (p < floor).then_some(Reason::Decoder);
+            return self.change(p.max(floor), if decoder { Reason::Decoder } else { Reason::Pinned }, now, &s);
         }
         if self.level < floor {
-            self.held = true;
-            let why = if self.held() { Reason::Decoder } else { Reason::Idle };
-            return self.change(floor, why, now);
+            self.held = Some(self.why_not());
+            return self.change(floor, self.why_not(), now, &s);
         }
         let budget = self.effective_budget(now);
         let last = self.ladder.len() - 1;
@@ -545,7 +627,7 @@ impl QualityController {
         if joined {
             let fit = self.best_fit(&s, budget);
             if fit > self.level {
-                return self.change(fit, Reason::ViewerJoined, now);
+                return self.change(fit, Reason::ViewerJoined, now, &s);
             }
         }
 
@@ -560,7 +642,7 @@ impl QualityController {
                     let learned = (s.sent_kbps as f32 * 0.9) as u32;
                     self.learned = Some((learned.min(budget), now));
                 }
-                return self.change(self.level + 1, Reason::Congestion, now);
+                return self.change(self.level + 1, Reason::Congestion, now, &s);
             }
             return None;
         }
@@ -574,16 +656,18 @@ impl QualityController {
         let better_fits = known && self.level > floor && self.fits(self.level - 1, &s, budget);
 
         // The last weak viewer is gone, or somebody needs level 0. The network was not the reason, so no long wait.
-        if self.held && floor == 0 && known {
-            self.held = false;
-            if self.level == 1 && better_fits {
-                return self.change(0, Reason::Decoder, now);
-            }
+        if floor == 0
+            && known
+            && let Some(why) = self.held.take()
+            && self.level == 1
+            && better_fits
+        {
+            return self.change(0, if why == Reason::Idle { Reason::Needed } else { why }, now, &s);
         }
 
         // 3. A viewer left: step up one level right away if it fits.
         if left && better_fits && now.duration_since(self.last_change) >= self.cfg.min_gap {
-            return self.change(self.level - 1, Reason::ViewerLeft, now);
+            return self.change(self.level - 1, Reason::ViewerLeft, now, &s);
         }
 
         // 4. Long-term stability: probe one level up.
@@ -591,7 +675,7 @@ impl QualityController {
             && now.duration_since(self.stable_since) >= self.cfg.up_after
             && now.duration_since(self.last_change) >= self.cfg.up_after
         {
-            return self.change(self.level - 1, Reason::Stable, now);
+            return self.change(self.level - 1, Reason::Stable, now, &s);
         }
         None
     }
@@ -1033,7 +1117,7 @@ mod tests {
         assert_eq!(c.evaluate(t0, s(0)), None);
         let ch = c.evaluate(at(t0, 1.0), s(1)).unwrap();
         assert_eq!((ch.to, ch.reason), (1, Reason::Decoder), "at once");
-        assert!(c.held());
+        assert_eq!(c.held(at(t0, 1.0)).map(|h| h.0), Some(Held::Viewer));
         // Not up while it is there, however long that is.
         for i in 2..200 {
             assert_eq!(c.evaluate(at(t0, i as f32), s(1)), None);
@@ -1045,7 +1129,7 @@ mod tests {
         assert_eq!(c.evaluate(at(t0, 243.0), s(0)), None);
         let ch = c.evaluate(at(t0, 244.1), s(0)).unwrap();
         assert_eq!((ch.to, ch.reason), (0, Reason::Decoder));
-        assert!(!c.held());
+        assert_eq!(c.held(at(t0, 244.1)), None);
         // Also a pinned level 0, and before the video starts.
         c.pin(Some(0));
         assert_eq!(c.evaluate(at(t0, 250.0), s(1)).map(|c| (c.to, c.reason)), Some((1, Reason::Decoder)));
@@ -1106,7 +1190,7 @@ mod tests {
             assert_eq!(c.evaluate(at(t0, i as f32), idle), None, "a page that loads again changes nothing");
         }
         assert_eq!(to(c.evaluate(at(t0, 60.0), idle)), Some((1, Reason::Idle)));
-        assert!(!c.held(), "no viewer is the reason");
+        assert_eq!(c.held(at(t0, 60.0)).map(|h| h.0), Some(Held::Rest), "no viewer is the reason");
         for i in 61..200 {
             assert_eq!(c.evaluate(at(t0, i as f32), idle), None);
         }
@@ -1116,7 +1200,7 @@ mod tests {
                 assert_eq!(c.evaluate(at(t0, i as f32), Sample { viewers: weak, weak, ..idle }), None, "{i}");
             }
         }
-        assert_eq!(to(c.evaluate(at(t0, 400.0), watched)), Some((0, Reason::Decoder)), "at once");
+        assert_eq!(to(c.evaluate(at(t0, 400.0), watched)), Some((0, Reason::Needed)), "at once");
         // A short break does not count.
         for i in 401..900 {
             assert_eq!(c.evaluate(at(t0, i as f32), if i % 50 == 0 { watched } else { idle }), None);
@@ -1133,6 +1217,73 @@ mod tests {
         let mut c = new(true);
         c.pin(Some(0));
         assert!((0..200).all(|i| c.evaluate(at(t0, i as f32), idle).is_none()));
+    }
+
+    /// What the dashboard says while level 0 is not in use, and for how long at least.
+    #[test]
+    fn the_reason_for_level_1_and_the_rest_of_the_wait() {
+        let src = SourceMode { width: 1920, height: 1080, fps: 60 };
+        let t0 = Instant::now();
+        let mut c = QualityController::new(QualityConfig::default(), with_top(ladder(src, 30), src, &FULL, None), t0);
+        let s = |viewers, weak| Sample { viewers, weak, ..Default::default() };
+        let mut see = |t: f32, s: Sample| {
+            c.evaluate(at(t0, t), s);
+            (c.level(), c.held(at(t0, t)).map(|(h, d)| (h, d.as_secs())))
+        };
+        assert_eq!(see(0.0, s(1, 0)), (0, None));
+        assert_eq!(see(1.0, s(2, 1)), (1, Some((Held::Viewer, 5))));
+        assert_eq!(see(3.0, s(1, 0)), (1, Some((Held::Wait, 3))));
+        assert_eq!(see(6.0, s(1, 0)), (0, None));
+        // Two viewers of 1080p60 are too much for the budget. Now the wait is longer.
+        assert_eq!(see(7.0, s(2, 0)), (1, Some((Held::Wait, 5))));
+        assert_eq!(see(12.0, s(1, 0)), (0, None));
+        assert_eq!(see(13.0, s(2, 0)), (1, Some((Held::Wait, 10))));
+        assert_eq!(see(22.0, s(1, 0)), (1, Some((Held::Wait, 1))));
+        // No wait any more, but the network has its 30 seconds.
+        assert_eq!(see(23.0, s(1, 0)), (1, None));
+        assert_eq!(see(43.0, s(1, 0)), (0, None));
+        let idle = Sample { idle: true, ..Default::default() };
+        assert_eq!(see(44.0, idle), (0, None));
+        assert_eq!(see(104.0, idle), (1, Some((Held::Rest, 0))));
+        assert_eq!(see(105.0, Sample { weak: 1, viewers: 1, ..idle }), (1, Some((Held::Viewer, 5))), "an old app");
+    }
+
+    /// An admin who selects level 0 gets it at once, also after many changes by a viewer.
+    /// An admin who selects another one sees no reason from a viewer.
+    #[test]
+    fn a_new_choice_of_the_admin_does_not_wait() {
+        let src = SourceMode { width: 1920, height: 1080, fps: 60 };
+        let t0 = Instant::now();
+        let mut c = QualityController::new(QualityConfig::default(), with_top(ladder(src, 30), src, &FULL, None), t0);
+        let mut t = 0;
+        while c.repeats < 8 {
+            c.evaluate(at(t0, t as f32), Sample { viewers: if c.level() == 0 { 2 } else { 1 }, ..Default::default() });
+            t += 1;
+        }
+        let one = Sample { viewers: 1, ..Default::default() };
+        assert_eq!(c.evaluate(at(t0, t as f32 + 40.0), one), None);
+        assert!(c.held(at(t0, t as f32 + 40.0)).is_some_and(|h| h.0 == Held::Wait));
+        c.pin(Some(2));
+        assert_eq!(c.evaluate(at(t0, t as f32 + 41.0), one).map(|c| (c.to, c.reason)), Some((2, Reason::Pinned)));
+        assert_eq!(c.held(at(t0, t as f32 + 41.0)), None);
+        c.pin(Some(0));
+        assert_eq!(c.evaluate(at(t0, t as f32 + 42.0), one).map(|c| (c.to, c.reason)), Some((0, Reason::Pinned)));
+    }
+
+    /// The old levels, as on each Raspberry Pi: the times of 1.5.1, however often viewers come
+    /// and go.
+    #[test]
+    fn the_old_levels_keep_their_times() {
+        let t0 = Instant::now();
+        let mut c = ctl(t0);
+        let mut changes = vec![];
+        for i in 0..70 {
+            let viewers = if i % 7 < 6 { 3 } else { 1 };
+            changes.extend(c.evaluate(at(t0, i as f32), Sample { viewers, idle: true, ..Default::default() }).map(|c| (i, c.to)));
+        }
+        let want: Vec<_> = (0..10).flat_map(|n| [(7 * n, 1), (7 * n + 6, 0)]).collect();
+        assert_eq!(changes, want);
+        assert_eq!((c.repeats, c.held(at(t0, 70.0))), (0, None));
     }
 
     /// A weak viewer and a slow network at the same time. When the viewer leaves, the network

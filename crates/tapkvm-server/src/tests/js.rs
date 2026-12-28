@@ -2583,8 +2583,13 @@ fn the_video_settings_say_what_is_possible() {
     assert!(text(&format!("budgetText({ladder}, 21200)")).contains("enough for 1 viewer."));
     assert!(text(&format!("budgetText({ladder}, 200000)")).contains("enough for 9 viewers."));
     assert_eq!(text("budgetText([], 16000)"), r#""""#);
-    assert_eq!(text("[levelNote({ held: false }, {}), levelNote({ held: true }, { slow: 'slow' })]"), r#"[null,"slow"]"#);
-    assert!(text("levelNote({ held: true }, {})").contains("A viewer cannot play"));
+    assert_eq!(text("[levelNote({ held: null }, {}), levelNote({ held: 'viewer' }, { slow: 'slow' })]"), r#"[null,"slow"]"#);
+    assert!(text("levelNote({ held: 'viewer', held_s: 5 }, {})").contains("A viewer cannot play"));
+    for (s, time) in [(1, "1 second."), (59, "59 seconds."), (60, "1 minute."), (61, "2 minutes."), (600, "10 minutes.")] {
+        let note = text(&format!("levelNote({{ held: 'wait', held_s: {s} }}, {{}})"));
+        assert!(note.contains("ended the best level a short time ago") && note.ends_with(&format!("in {time}\"")), "{note}");
+    }
+    assert!(text("levelNote({ held: 'rest', held_s: 0 }, {})").contains("Nobody watches the best level"));
 }
 
 /// Who gets which stream, and what the second stream does now.

@@ -303,7 +303,8 @@ impl Encoders {
     }
 
     /// A VA driver can offer Constrained Baseline and then refuse it. It gets one test more
-    /// with the text of 1.5.1, and `r` then has this text.
+    /// with the text of 1.5.1, and `r` then has this text. If that works, one last test with
+    /// the profile: a device that was busy for a moment says nothing about the profile.
     async fn test(&self, cfg: &Config, r: &mut Row, tries: u32) -> Result<(), String> {
         if !r.usable {
             return Err(HUC.into());
@@ -319,8 +320,18 @@ impl Encoders {
             result = trial::trial(cfg, &r.candidate, self.trial_limit, self.pc).await;
         }
         if result.is_err() && self.pc && r.candidate.va_baseline && start.elapsed() < self.trial_limit {
+            let with = r.candidate.clone();
             r.candidate.va_baseline = false;
             result = trial::trial(cfg, &r.candidate, self.trial_limit, self.pc).await;
+            if result.is_ok() {
+                match trial::trial(cfg, &with, self.trial_limit, self.pc).await {
+                    Ok(()) => r.candidate = with,
+                    Err(why) => warn!(
+                        "encoder {} works only without the profile Constrained Baseline: {why}. Apps before 1.6.0 lose pictures of this stream",
+                        with.element
+                    ),
+                }
+            }
         }
         result
     }

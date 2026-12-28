@@ -975,6 +975,148 @@ mod tests {
         assert_eq!(q.evaluate(Instant::now(), hub.sample(&BEST)).map(|c| c.to), Some(1));
     }
 
+    /// The hub and the controller with a simulated clock: one step is one second.
+    struct Clock {
+        hub: Arc<Hub>,
+        q: crate::quality::QualityController,
+        t0: Instant,
+        now: u64,
+        /// The encoder has room for the light stream.
+        room: bool,
+        changes: Vec<(u64, usize)>,
+    }
+
+    impl Clock {
+        fn new(room: bool) -> Self {
+            use crate::quality::{QualityConfig, QualityController};
+            let t0 = Instant::now();
+            let ladder = vec![BEST, BASIC, level(1280, 720, 30, 3000), level(1280, 720, 30, 2000)];
+            let q = QualityController::new(QualityConfig::default(), ladder, t0);
+            Self { hub: Hub::new(None), q, t0, now: 0, room, changes: vec![] }
+        }
+        fn step(&mut self) {
+            self.now += 1;
+            let now = self.t0 + Duration::from_secs(self.now);
+            let two = Two { top: self.room, now: self.room, other: false, light_kbps: 2000 };
+            let s = self.hub.sample_two(&BEST, &self.q.current(), &two, now);
+            self.changes.extend(self.q.evaluate(now, s).map(|c| (self.now, c.to)));
+        }
+        fn run(&mut self, secs: u64) {
+            (0..secs).for_each(|_| self.step());
+        }
+        /// The seconds until level 0 runs, at most `max`.
+        fn best_after(&mut self, max: u64) -> Option<u64> {
+            (0..=max).find(|_| {
+                let there = self.q.level() == 0;
+                if !there {
+                    self.step();
+                }
+                there
+            })
+        }
+        fn within(&self, from: u64, to: u64) -> usize {
+            self.changes.iter().filter(|(t, _)| (from..to).contains(t)).count()
+        }
+    }
+
+    /// The default uplink budget has room for one viewer of 1080p60. A second one that connects
+    /// and leaves all the time starts the video again for the first one only some times.
+    #[test]
+    fn a_viewer_that_comes_and_goes_does_not_start_the_video_again_and_again() {
+        for room in [true, false] {
+            let mut c = Clock::new(room);
+            viewer(&c.hub, "good", Some(BEST));
+            c.run(10);
+            while c.now < 3600 {
+                if c.q.level() == 0 {
+                    let h = viewer(&c.hub, "attacker", Some(level(3840, 2160, 60, 0)));
+                    c.run(6);
+                    c.hub.unregister(h.id);
+                }
+                c.step();
+            }
+            assert!(c.within(0, 60) >= 3, "one mistake costs only some seconds: {:?}", c.changes);
+            assert!(c.within(0, 600) <= 16 && c.within(1800, 3600) <= 8, "room {room}: {:?}", c.changes);
+        }
+    }
+
+    /// The same with one connection that only says "weak", then "good".
+    #[test]
+    fn a_viewer_that_changes_its_decoder_does_not_start_the_video_again_and_again() {
+        for waits in [1, 0] {
+            let mut c = Clock::new(true);
+            viewer(&c.hub, "good", Some(BEST));
+            let other = viewer(&c.hub, "attacker", Some(BASIC));
+            let (mut runs, mut too_much) = (0, 0);
+            while c.now < 3600 {
+                let l = if runs > waits { BEST } else { BASIC };
+                c.hub.note_decoder(other.id, &Decoder::new("d", true, l.width, l.height, l.fps));
+                c.step();
+                let best = c.q.level() == 0;
+                runs = if best { runs + 1 } else { 0 };
+                too_much = if best && l == BEST { too_much + 1 } else { 0 };
+                assert!(too_much < 2, "{} s: two viewers of 1080p60 need more than the budget", c.now);
+            }
+            assert!(c.within(0, 600) <= 16 && c.within(1800, 3600) <= 8, "{:?}", c.changes);
+        }
+    }
+
+    /// An old app is always connected, for example on a TV. A PC that visits gets 1080p60 after
+    /// some seconds, each time. The end of a visit is no reason to wait longer.
+    #[test]
+    fn each_visit_next_to_an_old_app_gets_the_best_level_soon() {
+        for (stays, gap) in [(180, 86_400), (240, 86_400), (180, 420), (180, 120), (60, 60)] {
+            let mut c = Clock::new(true);
+            viewer(&c.hub, "tv", None);
+            c.run(100);
+            for visit in 0..12 {
+                let pc = viewer(&c.hub, "pc", Some(BEST));
+                let after = c.best_after(stays);
+                assert!(after.is_some_and(|s| s <= 6), "visit {visit} of {stays} s each {gap} s: {after:?}, {:?}", c.changes);
+                c.run(stays);
+                c.hub.unregister(pc.id);
+                c.run(gap);
+            }
+        }
+        // Visits of some seconds, all the time: the TV is not started again without an end.
+        let mut c = Clock::new(true);
+        viewer(&c.hub, "tv", None);
+        c.run(100);
+        let from = c.now;
+        while c.now < from + 3600 {
+            let pc = viewer(&c.hub, "pc", Some(BEST));
+            if c.best_after(20).is_some() {
+                c.run(3);
+            }
+            c.hub.unregister(pc.id);
+            c.step();
+        }
+        assert!(c.within(from, from + 600) <= 16 && c.within(from + 1800, from + 3600) <= 12, "{:?}", c.changes);
+    }
+
+    /// While level 0 rests, a weak viewer that comes and goes starts nothing again. So the next
+    /// good viewer does not pay for it.
+    #[test]
+    fn a_weak_viewer_in_the_rest_costs_the_next_one_nothing() {
+        for room in [true, false] {
+            for (times, on, off) in [(10, 20, 220), (10, 60, 60), (8, 5, 25)] {
+                let mut c = Clock::new(room);
+                c.run(100);
+                assert_eq!(c.changes, [(61, 1)], "it rests");
+                for _ in 0..times {
+                    let phone = viewer(&c.hub, "phone", Some(BASIC));
+                    c.run(on);
+                    c.hub.unregister(phone.id);
+                    c.run(off);
+                }
+                assert_eq!(c.changes.len(), 1);
+                viewer(&c.hub, "pc", Some(BEST));
+                let after = c.best_after(700);
+                assert!(after.is_some_and(|s| s <= 2), "{times} times {on} s on, {off} s off: {after:?}");
+            }
+        }
+    }
+
     /// A slow viewer goes back only where it lowers the picture of nobody.
     #[test]
     fn a_slow_viewer_goes_back_if_there_is_room() {

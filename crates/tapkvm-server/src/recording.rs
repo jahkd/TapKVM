@@ -8,6 +8,8 @@
 //! * Costs no encoder time: frames are copied from the hub (see `mkv.rs`).
 //! * A new file starts on every pipeline restart (resolution/quality change),
 //!   after `segment_minutes`, or when the source comes back after a loss.
+//! * While nobody watches, the box makes at most 1080p30 (`quality.rs`). A recording ends that
+//!   rest, and the first file begins with the better picture ([`is_ready`]).
 //! * Stops on its own when the drive is nearly full (< 200 MB free, < 20 MB
 //!   in memory) or the optional time limit is reached.
 
@@ -250,6 +252,8 @@ pub fn start(app: &Arc<App>, dir: PathBuf, max_minutes: Option<u32>, segment_min
         };
         app.recorder.stop_asked.store(false, std::sync::atomic::Ordering::SeqCst);
     }
+    // The supervisor looks at once whether the recording needs a better picture.
+    app.hub.membership.notify_one();
     let app = app.clone();
     tokio::spawn(async move {
         let r = run(
@@ -306,6 +310,26 @@ enum Msg {
 /// Frames buffered between the hub and the writer thread (~8 s of video).
 const QUEUE: usize = 512;
 
+/// The first file waits at most this long for the better picture after a rest.
+const BEST_WAIT: Duration = Duration::from_secs(10);
+
+/// Can the first file begin with a picture of this `generation`? Not if the video starts again
+/// in a moment: that would be a file of some seconds, and then a second one.
+fn is_ready(app: &App, generation: u16, now: Instant) -> bool {
+    use crate::quality::Held;
+    let level = {
+        let q = app.quality.lock().unwrap();
+        // The supervisor did not look yet.
+        if q.held(now).is_some_and(|(why, wait)| why == Held::Rest && wait.is_zero()) {
+            return false;
+        }
+        q.current()
+    };
+    let i = app.input.lock().unwrap();
+    // The level changed and the old video still runs, or its last pictures are on the way.
+    i.output.is_none_or(|o| o == (level.width, level.height, level.fps, level.bitrate_kbps) && i.generation == generation)
+}
+
 /// Async side: forwards hub frames to the writer thread without ever blocking
 /// (a slow or stuck USB drive must not stall the tokio workers, which also
 /// serve viewers and the input supervisor). Full queue → frames dropped.
@@ -327,6 +351,16 @@ async fn run(app: &Arc<App>, dir: &Path, ram: bool, max: Option<Duration>, segme
     stopped.as_mut().enable(); // registered now, so a stop() before the first poll is not lost
     info!("recording to {}", dir.display());
     let mut gap = false;
+    let mut wait_until = Some(Instant::now() + BEST_WAIT);
+    let mut is_early = |m: &crate::hub::Media| {
+        let Some(until) = wait_until else { return false };
+        let (now, generation) = (Instant::now(), FrameHeader::decode(&m.msg).map_or(0, |(h, _)| h.generation));
+        if now < until && !is_ready(app, generation, now) {
+            return true;
+        }
+        wait_until = None;
+        false
+    };
     let forward = |m: Msg, gap: &mut bool| {
         use std::sync::mpsc::TrySendError;
         if *gap {
@@ -340,6 +374,9 @@ async fn run(app: &Arc<App>, dir: &Path, ram: bool, max: Option<Duration>, segme
         }
     };
     for m in gop {
+        if is_early(&m) {
+            continue;
+        }
         forward(Msg::Media(m), &mut gap);
     }
     let reason = loop {
@@ -350,6 +387,7 @@ async fn run(app: &Arc<App>, dir: &Path, ram: bool, max: Option<Duration>, segme
             _ = &mut stopped => break "stopped by admin",
             r = &mut done_rx => return r.unwrap_or(Err("recording thread ended unexpectedly".into())),
             r = rx.recv() => match r {
+                Ok(m) if is_early(&m) => {}
                 Ok(m) => forward(Msg::Media(m), &mut gap),
                 Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => {
                     warn!("recording fell behind ({n} frames dropped). Continuing at the next keyframe");
@@ -506,6 +544,37 @@ mod tests {
         assert_eq!(audio_ts(&mut n, 1_000_000, 20_000), 1_040_000);
         assert_eq!(audio_ts(&mut n, 1_150_000, 20_000), 1_060_000, "small jitter keeps the chain");
         assert_eq!(audio_ts(&mut n, 5_000_000, 20_000), 5_000_000, "gap: resync to arrival");
+    }
+
+    /// The steps from the rest to the best level: only a picture of the new video begins a file.
+    #[tokio::test]
+    async fn the_first_file_waits_for_the_end_of_the_rest() {
+        use crate::quality::{Level, Sample};
+        let (app, _rx) = crate::tests::test_app();
+        let now = Instant::now();
+        assert!(is_ready(&app, 7, now), "no video yet: nothing to wait for");
+        let l = |fps, bitrate_kbps| Level { width: 1920, height: 1080, fps, bitrate_kbps };
+        let runs = |l: Level, generation| {
+            let mut i = app.input.lock().unwrap();
+            (i.output, i.generation) = (Some((l.width, l.height, l.fps, l.bitrate_kbps)), generation);
+        };
+        let see = |s: Sample| {
+            app.quality.lock().unwrap().evaluate(now, s);
+        };
+        app.quality.lock().unwrap().set_ladder(vec![l(60, 12_000), l(30, 6000)]);
+        app.quality.lock().unwrap().cfg.idle_after = Duration::ZERO;
+        see(Sample { idle: true, ..Default::default() });
+        runs(l(30, 6000), 1);
+        assert!(!is_ready(&app, 1, now), "the rest");
+        see(Sample::default());
+        assert!(!is_ready(&app, 1, now), "the old video still runs");
+        runs(l(60, 12_000), 2);
+        assert!(!is_ready(&app, 1, now), "a last picture of the old video");
+        assert!(is_ready(&app, 2, now));
+        // An old app watches: level 1 stays, so there is nothing to wait for.
+        see(Sample { viewers: 1, weak: 1, ..Default::default() });
+        runs(l(30, 6000), 3);
+        assert!(is_ready(&app, 3, now));
     }
 
     /// `/run` is a fifth of the memory: about 86 MB with 512 MB. A recording

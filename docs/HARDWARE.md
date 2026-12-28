@@ -212,14 +212,25 @@ says nothing for 2 seconds counts as one that cannot. This is also true for
 apps older than 1.6.0 and for Home Assistant. Level 0 comes back when no such
 viewer was there for 5 seconds.
 
-If level 0 does not stay for 5 minutes, this time doubles from the second repeat on,
-to at most 10 minutes. So a viewer that comes and goes cannot start the video again
-and again.
+Each change between level 0 and a lower one starts the video again for all viewers. So a
+viewer that comes and goes must not cause this without an end. If a viewer ends
+level 0 before it was in use for 5 minutes, the wait until the next return is longer:
+5, 5, 10, 20 seconds, to at most 10 minutes. The wait counts from the end of level 0:
+
+- It does not matter if the decoder, the uplink budget or a slow connection was the reason.
+- The end of a visit does not count. For example, an old app is always connected, and a
+  PC that can play level 0 watches for 1 minute or longer. If it leaves before that, it counts.
+- The next wait is 5 seconds again after level 0 was in use for 5 minutes. It is also 5 seconds
+  if level 0 did not come back for 5 minutes after the end of the wait.
+- An admin who selects another level ends the wait.
+
+This rule is only for a level 0 above 1080p30. The base limit has no such wait.
 
 **Nobody watches.** The encoder works all the time, also without a viewer. Above
 1080p30, it then uses level 1 after 60 seconds without a recording and without a
 viewer that can play level 0. The first such viewer starts the video again with
-level 0, which takes about a second. A pinned level stays in use. On a PC with a
+level 0, which takes about a second. A recording does the same, and its first file
+waits for level 0 for at most 10 seconds. A pinned level stays in use. On a PC with a
 source of 1080p60, 1080p60 took two times the processor time of 1080p30:
 
 | Load of the video process, percent of one core | 1080p30 | Best level |

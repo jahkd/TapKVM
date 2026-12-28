@@ -23,10 +23,12 @@ pub(crate) async fn status(State(app): St, h: HeaderMap, m: Method) -> R {
     let q = {
         let q = app.quality.lock().unwrap();
         let now = std::time::Instant::now();
+        let held = q.held(now);
         json!({
             "level": q.level(),
-            // Level 0 is not in use because of a viewer.
-            "held": q.held(),
+            // Why level 0 is not in use, and for how many seconds at least.
+            "held": held.map(|h| h.0),
+            "held_s": held.map(|h| h.1.as_secs_f32().ceil() as u32),
             "pinned": q.pinned(),
             "budget_kbps": q.cfg.budget_kbps,
             "effective_budget_kbps": q.effective_budget(now),

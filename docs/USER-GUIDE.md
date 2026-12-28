@@ -579,8 +579,12 @@ For more than 1080p at 30, all of these must be true:
 - Each viewer of the main stream can play it. Home Assistant always gets the main stream, and it brings all viewers to 1080p at 30. An older app does the same if there is no second stream.
 - The uplink budget is high enough. The line below the budget shows what the best level needs.
 
-While nobody watches, the box makes at most 1080p at 30 to save power. The first viewer gets
-the larger picture after about a second. To keep it all the time, turn off *Automatic (recommended)* in *Video quality* and select level 0.
+While nobody watches, the box makes at most 1080p at 30 to save power. The first viewer that can
+play more gets the larger picture after about a second. A recording also brings it back. To keep it all the time, turn off *Automatic (recommended)* in *Video quality* and select level 0.
+
+Each change of the level stops the picture of all viewers for a moment. If viewers come and go
+often, the larger picture thus comes back later each time, after at most 10 minutes. The line *Note* in
+*Dashboard → Stream* shows the time.
 
 If the encoder is too slow in use, TapKVM goes back to 1080p at 30. It does the same
 if the capture card gives no picture in its better mode. A faster USB port can help. The line *Note* in
@@ -681,6 +685,9 @@ no quality loss).
 - TapKVM refuses a network share or USB drive that is not mounted ("nas is not
   mounted"), for recordings and for scheduled backups. It does not write to the
   empty folder on the system disk instead.
+- A new file starts after each change of the picture size or the quality. If nobody watches
+  when a recording starts, TapKVM first starts the video again with the best level. The first
+  file then starts about a second later.
 - *stop after … min* stops the recording automatically. Empty = until you push *Stop*.
 - Watch or download recordings from *Recordings…* or *Files*.
 - On a Pi Zero with remote control on, the USB port is in use. Use the RAM

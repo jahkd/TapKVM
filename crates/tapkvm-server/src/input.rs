@@ -104,6 +104,15 @@ struct Second {
 }
 
 impl Second {
+    /// The light stream ends or starts again. A long good time makes the next wait after a
+    /// failure short again.
+    fn end_run(&mut self) {
+        if self.ran() >= LIGHT_GOOD {
+            self.block = None;
+        }
+        self.sent = None;
+    }
+
     /// How long the light stream ran well.
     fn ran(&self) -> Duration {
         self.sent.map_or(Duration::ZERO, |(from, to)| to.saturating_duration_since(from))
@@ -225,6 +234,22 @@ pub fn max_mode(db: &Db) -> MaxMode {
 /// The setting for the second, lighter stream (`video.second_stream`).
 pub fn second_mode(db: &Db) -> SecondStream {
     db.setting(SecondStream::KEY).ok().flatten().map_or(SecondStream::Auto, |v| SecondStream::parse(&v))
+}
+
+/// Why the level changed, for the log.
+fn level_reason(ch: &quality::Change, recording: bool) -> &'static str {
+    match ch.reason {
+        Reason::ViewerJoined => "viewer joined",
+        Reason::ViewerLeft => "viewer left",
+        Reason::Congestion => "network congestion",
+        Reason::Stable => "network stable",
+        Reason::Pinned => "admin setting",
+        Reason::Decoder if ch.to > ch.from => "a viewer cannot play more",
+        Reason::Decoder => "each viewer of the main stream can play it",
+        Reason::Idle => "nobody needs more",
+        Reason::Needed if recording => "a recording needs it",
+        Reason::Needed => "a viewer can play more",
+    }
 }
 
 /// What GStreamer said last, and its first error, which names the cause.
@@ -543,14 +568,14 @@ impl Sup {
     /// The light stream failed. The main one goes on without it.
     fn block_light(&mut self, src: SourceMode, why: String, sure: bool) {
         let setup = ((src, self.chosen.clone(), max_mode(&self.app.db)), second_mode(&self.app.db));
-        let good = self.second.ran() >= LIGHT_GOOD;
-        let before = self.second.block.take().filter(|b| b.setup == setup && !good).map(|b| b.wait * 2);
+        self.second.end_run();
+        let before = self.second.block.take().filter(|b| b.setup == setup).map(|b| b.wait * 2);
         let wait = before.unwrap_or(BLOCK_FIRST).min(BLOCK_MAX);
         warn!(
             "the light stream failed: {why}. The main stream goes on alone, the next try is in {} min at the earliest",
             wait.as_secs() / 60
         );
-        (self.second.running, self.second.sent) = (None, None);
+        self.second.running = None;
         self.second.block = Some(Block { setup, why, sure, since: Instant::now(), wait });
     }
 
@@ -562,7 +587,8 @@ impl Sup {
             && self.second.tried_again.is_none_or(|t| t.elapsed() >= BLOCK_FIRST);
         if again {
             warn!("the video with both streams ended: {why}. Both start again");
-            (self.second.sent, self.second.tried_again) = (None, Some(Instant::now()));
+            self.second.end_run();
+            self.second.tried_again = Some(Instant::now());
         }
         again
     }
@@ -660,16 +686,7 @@ impl Sup {
         let sample = self.app.hub.sample_two(&q.ladder()[0], &q.current(), two, now);
         if let Some(ch) = q.evaluate(now, sample) {
             let l = q.ladder()[ch.to];
-            let why = match ch.reason {
-                Reason::ViewerJoined => "viewer joined",
-                Reason::ViewerLeft => "viewer left",
-                Reason::Congestion => "network congestion",
-                Reason::Stable => "network stable",
-                Reason::Pinned => "admin setting",
-                Reason::Decoder if ch.to > ch.from => "a viewer cannot play more",
-                Reason::Decoder => "each viewer can play it",
-                Reason::Idle => "nobody needs more",
-            };
+            let why = level_reason(&ch, self.app.recorder.status.lock().unwrap().active);
             info!(
                 "quality level {} -> {}: {}x{}@{} {} kbps ({why}, {} viewers, {} lagging, {} kbps sent, budget {} kbps)",
                 ch.from,
@@ -738,7 +755,7 @@ impl Sup {
         }
         self.second.running = light;
         if light.is_none() {
-            self.second.sent = None;
+            self.second.end_run();
         }
         if self.backend == Backend::Uvc && v4l2::is_replaced(&self.device, self.card_seen.as_ref()) {
             return Outcome::NoSignal;
@@ -1779,6 +1796,43 @@ mod sup_tests {
         };
         assert_eq!([0, 0, 90, 599].map(&mut fail), [10, 20, 40, 80]);
         assert_eq!([601, 0, 86_400, 5].map(&mut fail), [10, 20, 10, 20]);
+    }
+
+    /// The same when both streams ran well for a long time, and the second try after the end of
+    /// the program then fails. Also when the light stream ended before because nobody watched.
+    #[tokio::test]
+    async fn a_good_time_before_the_second_try_counts_too() {
+        let (app, _tx, mut rx, _dir) = rig("block-again", "exit 1");
+        let mut s = sup(&app, Backend::Test, Encoder::X264);
+        let src = SourceMode { width: 1920, height: 1080, fps: 60 };
+        let mut wait = vec![];
+        for (ran, ends) in [(7200, "killed"), (7200, "nobody"), (60, "killed"), (60, "nobody")] {
+            s.second = Second::default();
+            for _ in 0..3 {
+                s.block_light(src, "its encoder sends no picture".into(), true);
+            }
+            s.second.sent = Some((ago(ran), Instant::now()));
+            if ends == "killed" {
+                assert!(s.both_again("video pipeline exited (SIGKILL): "));
+            } else {
+                let (l, i) = level(&app);
+                s.run_pipeline(src, l, i, None, &mut rx).await;
+            }
+            s.second.sent = Some((ago(5), Instant::now()));
+            s.block_light(src, "video pipeline exited (SIGKILL): ".into(), false);
+            wait.push(s.second.block.as_ref().unwrap().wait.as_secs() / 60);
+        }
+        assert_eq!(wait, [10, 10, 80, 80]);
+    }
+
+    /// The log is the only place that explains a new start of the video.
+    #[test]
+    fn the_log_says_why_the_level_changed() {
+        let text = |from, to, reason, rec| level_reason(&quality::Change { from, to, reason }, rec);
+        assert_eq!(text(1, 0, Reason::Needed, true), "a recording needs it");
+        assert_eq!(text(1, 0, Reason::Needed, false), "a viewer can play more");
+        assert_eq!(text(1, 0, Reason::Decoder, true), "each viewer of the main stream can play it");
+        assert_eq!(text(0, 1, Reason::Decoder, false), "a viewer cannot play more");
     }
 
     /// The whole program ended. Only a light stream that has worked gets one more try, and

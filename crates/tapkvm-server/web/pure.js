@@ -1583,6 +1583,16 @@ function budgetText(ladder, budget) {
 /** Dashboard: why the best level is not in use. */
 function levelNote(quality, input) {
   if (input?.slow) return input.slow;
-  if (!quality?.held) return null;
-  return "A viewer cannot play the best level, or did not say that it can. All viewers get at most 1080p at 30 until it leaves.";
+  switch (quality?.held) {
+    case "viewer":
+      return "A viewer cannot play the best level, or did not say that it can. All viewers get at most 1080p at 30 until it leaves.";
+    case "wait": {
+      const s = quality.held_s, n = s < 60 ? s : Math.ceil(s / 60);
+      return `A viewer ended the best level a short time ago. It can come back in ${n} ${s < 60 ? "second" : "minute"}${n === 1 ? "" : "s"}.`;
+    }
+    case "rest":
+      return "Nobody watches the best level now, so the box makes at most 1080p at 30 to save power. The best level comes back with the first viewer that can play it.";
+    default:
+      return null;
+  }
 }
