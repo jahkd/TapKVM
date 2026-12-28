@@ -94,7 +94,7 @@ async fn sound_on_a_slow_link_does_not_freeze_the_picture() {
 }
 
 /// Signed-in RTSP over TCP, playing the video track.
-async fn rtsp_play(app: &Arc<App>) -> tokio::net::TcpStream {
+pub(super) async fn rtsp_play(app: &Arc<App>) -> tokio::net::TcpStream {
     let port = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap().local_addr().unwrap().port();
     app.db.set_setting("ha.rtsp_enabled", "1").unwrap();
     app.db.set_setting("ha.rtsp_port", &port.to_string()).unwrap();

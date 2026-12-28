@@ -391,4 +391,4 @@ async fn carry(socket: axum::extract::ws::WebSocket, inner: Router, ip: IpAddr, 
 
 #[cfg(test)]
 #[path = "tests/tunnel.rs"]
-mod tests;
+pub(crate) mod tests;

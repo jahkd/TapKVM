@@ -47,7 +47,7 @@ impl rustls::client::danger::ServerCertVerifier for Pin {
 
 /// The box's TLS settings made active, as `serve` does (once for every test:
 /// they are the process's); returns the fingerprint.
-fn active_tls() -> String {
+pub(crate) fn active_tls() -> String {
     static FP: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     FP.get_or_init(|| {
         let dir = crate::testtmp::dir("tunnel-tls");
@@ -61,7 +61,7 @@ fn active_tls() -> String {
     .clone()
 }
 
-async fn listener(app: Arc<App>) -> SocketAddr {
+pub(crate) async fn listener(app: Arc<App>) -> SocketAddr {
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let a = l.local_addr().unwrap();
     tokio::spawn(async move { axum::serve(l, relay(app)).await });
@@ -81,7 +81,7 @@ async fn through(addr: SocketAddr, cf_ip: Option<&str>, fp: &str, req: &str) -> 
 }
 
 /// The app's TLS connection through the tunnel, before any request.
-async fn dial(addr: SocketAddr, cf_ip: Option<&str>, fp: &str) -> Result<AppTls, String> {
+pub(crate) async fn dial(addr: SocketAddr, cf_ip: Option<&str>, fp: &str) -> Result<AppTls, String> {
     let mut r = format!("ws://{addr}{E2E_PATH}").into_client_request().unwrap();
     if let Some(ip) = cf_ip {
         r.headers_mut().insert("cf-connecting-ip", ip.parse().unwrap());
@@ -873,7 +873,7 @@ async fn the_lock_on_the_box_beats_every_administrator() {
     }
 }
 
-type AppTls = tokio_rustls::client::TlsStream<tokio::io::DuplexStream>;
+pub(crate) type AppTls = tokio_rustls::client::TlsStream<tokio::io::DuplexStream>;
 
 /// Limits that a test reaches in a moment.
 fn small(total: usize, each: usize) -> Limits {
