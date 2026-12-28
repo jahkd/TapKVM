@@ -462,10 +462,16 @@ fn verify_file(p: &Path) -> Result<bool> {
 /// that asks while the server runs or is stopped. A file that [`Db::open`] would not take
 /// is passed over for the generation before it. `None`: no database, or no such setting.
 pub fn setting_in_file(path: &Path, key: &str) -> Result<Option<String>> {
-    let read = |p: &Path| -> Result<Option<String>> {
+    Ok(settings_in_file(path)?.into_iter().find(|(k, _)| k == key).map(|(_, v)| v))
+}
+
+/// Each setting of the database file at `path`, as [`setting_in_file`].
+pub fn settings_in_file(path: &Path) -> Result<Vec<(String, String)>> {
+    let read = |p: &Path| -> Result<Vec<(String, String)>> {
         anyhow::ensure!(verify_file(p)?, "its checksum is wrong");
         let c = Connection::open_with_flags(p, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-        Ok(c.query_row("SELECT value FROM settings WHERE key=?1", [key], |r| r.get(0)).optional()?)
+        let mut all = c.prepare("SELECT key, value FROM settings")?;
+        Ok(all.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?)
     };
     let mut failed = None;
     for p in [path.to_path_buf(), with_suffix(path, ".prev")] {
@@ -478,7 +484,7 @@ pub fn setting_in_file(path: &Path, key: &str) -> Result<Option<String>> {
             Err(e) => failed = failed.or(Some(e.context(format!("cannot read {}", p.display())))),
         }
     }
-    failed.map_or(Ok(None), Err)
+    failed.map_or(Ok(vec![]), Err)
 }
 
 /// The SHA-256 in a sidecar file: 64 hex digits as the first word, else none.
@@ -580,7 +586,6 @@ impl Db {
         Ok(db)
     }
 
-    #[cfg(test)]
     pub fn open_in_memory() -> Result<Self> {
         Self::init(Connection::open_in_memory()?, None)
     }

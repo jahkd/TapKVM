@@ -7,7 +7,7 @@
 //!
 //! This keeps `tapkvm-server` a single static binary on every platform; what
 //! differs per platform is just the pipeline text built here. Run
-//! `tapkvm-server pipeline --print` to see the exact command for your machine.
+//! `tapkvm-server pipeline` to see the exact command for your machine.
 
 //!
 //! Layout (ROADMAP 3.2): `backend` = where the picture comes from, `encoder` =
@@ -145,7 +145,7 @@ pub fn describe_exit(status: &std::process::ExitStatus) -> String {
     status.to_string()
 }
 
-/// Shell-quoted command line, for logs and `tapkvm-server pipeline --print`.
+/// Shell-quoted command line, for logs and `tapkvm-server pipeline`.
 pub fn command_line(cfg: &Config, args: &[String]) -> String {
     let mut s = cfg.video.gst_launch.clone();
     for a in args {

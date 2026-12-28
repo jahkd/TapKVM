@@ -733,6 +733,7 @@ pub fn card_choices(list: &str) -> Vec<CardChoice> {
 }
 
 /// [`card_mode`] of the device. `None`: its list could not be read.
+#[cfg(test)]
 pub async fn read_card_mode(dev: &str, width: u32, height: u32, fps: u32) -> Option<CardMode> {
     card_mode(&read_card_list(dev).await?, width, height, fps)
 }

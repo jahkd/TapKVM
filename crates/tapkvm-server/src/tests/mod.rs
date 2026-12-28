@@ -36,6 +36,7 @@ mod netd_extra;
 mod notices;
 mod ops;
 pub(crate) mod perms;
+mod pipelines;
 mod plain;
 mod protocols;
 mod second_stream;

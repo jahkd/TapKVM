@@ -364,6 +364,7 @@ pub async fn execute(db: &Db, app: Option<&App>, c: Ctl) -> anyhow::Result<Value
                 v["video"] = json!(a.hub.video_config());
                 v["viewers"] = a.hub.viewer_count().into();
                 v["input"] = json!(*a.input.lock().unwrap());
+                v["audio"] = json!(*a.audio.lock().unwrap());
                 v["storage"] = json!(*a.storage.lock().unwrap());
                 v["fingerprint"] = crate::tls::pretty(&a.tls_fingerprint).into();
             }

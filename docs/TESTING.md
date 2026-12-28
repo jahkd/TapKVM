@@ -292,7 +292,7 @@ Then do these checks by hand, on each board type:
 |---|---|---|
 | Power | `vcgencmd get_throttled` while streaming | `0x0` |
 | Capture | Dashboard / `sudo tapkvm-server admin status` | input `locked`, 1920×1080 @ 30 (or 25 after the D3 fallback) |
-| Pipeline | `tapkvm-server pipeline` | `v4l2src … io-mode=dmabuf … v4l2h264enc` (Pi ≤ 4) |
+| Pipeline | `sudo tapkvm-server pipeline` | `v4l2src … io-mode=dmabuf … v4l2h264enc` (Pi ≤ 4) |
 | Unplug HDMI for 10 s, replug | viewers + log | "No HDMI signal" overlay, then recovery within ~2 s of replug |
 | Change source resolution | log | `HDMI source mode changed`, picture continues |
 | Audio | connect / disconnect I2S wires | "No audio" ↔ audio within about a minute after you connect the wires. When the HDMI picture returns, the box tries the sound again at once |

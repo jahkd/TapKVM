@@ -297,8 +297,8 @@ scripts/deploy-pi.sh <user>@<host> --check     # hardware check (C790, encoder, 
 ssh <user>@<host> sudo journalctl -u tapkvm-server -f
 ```
 
-- **See the exact pipeline:** `tapkvm-server pipeline` prints what this machine
-  would run. *Dashboard* (or `admin status --json` → `.input.pipeline`) shows
+- **See the exact pipeline:** `sudo tapkvm-server pipeline` prints what the
+  server runs now, or what it would run if it is stopped. *Dashboard* (or `admin status --json` → `.input.pipeline`) shows
   the running one, and `.input.last_error` shows the last failure.
 - **Debug a pipeline by hand:** stop the service (`sudo systemctl stop
   tapkvm-server`) and run the `gst-launch-1.0` line yourself. Add or remove one

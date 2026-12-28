@@ -29,10 +29,12 @@
 
 use crate::annexb::AccessUnit;
 use crate::app::{App, SupervisorCmd};
+use crate::config::Config;
+use crate::db::Db;
 use crate::edid::{self, EdidProfile};
 use crate::hub::Two;
 use crate::netctl::NetdRequest;
-use crate::pipeline::limit::{MaxMode, Rates};
+use crate::pipeline::limit::{EncoderLimit, MaxMode, Rates};
 use crate::pipeline::second::{self, SecondStream};
 use crate::pipeline::{self, Backend, Candidate, Encoder, VideoParams};
 use crate::quality::{self, Level, Reason, SourceMode};
@@ -176,13 +178,13 @@ struct Sup {
 type Setup = (SourceMode, Candidate, MaxMode);
 
 /// The largest video that the admin wants (`video.max_mode`).
-pub fn max_mode(app: &App) -> MaxMode {
-    app.db.setting("video.max_mode").ok().flatten().map_or(MaxMode::Auto, |v| MaxMode::parse(&v))
+pub fn max_mode(db: &Db) -> MaxMode {
+    db.setting("video.max_mode").ok().flatten().map_or(MaxMode::Auto, |v| MaxMode::parse(&v))
 }
 
 /// The setting for the second, lighter stream (`video.second_stream`).
-pub fn second_mode(app: &App) -> SecondStream {
-    app.db.setting(SecondStream::KEY).ok().flatten().map_or(SecondStream::Auto, |v| SecondStream::parse(&v))
+pub fn second_mode(db: &Db) -> SecondStream {
+    db.setting(SecondStream::KEY).ok().flatten().map_or(SecondStream::Auto, |v| SecondStream::parse(&v))
 }
 
 /// What GStreamer said last, and its first error, which names the cause.
@@ -223,14 +225,12 @@ impl Sup {
 
     /// Apply quality settings from the DB to the controller.
     fn apply_quality_settings(&self) {
-        let auto = self.app.setting_bool("quality.auto", self.app.cfg.quality.auto);
-        let pinned = self.app.setting_u32("quality.pinned_level", self.app.cfg.quality.pinned_level as u32) as usize;
-        let budget = self.app.setting_u32("quality.budget_kbps", self.app.cfg.quality.budget_kbps);
+        let (budget, pinned) = quality::settings(&self.app.cfg, &self.app.db);
         let mut q = self.app.quality.lock().unwrap();
-        q.cfg.budget_kbps = budget.max(1000);
-        q.pin(if auto { None } else { Some(pinned) });
+        q.cfg.budget_kbps = budget;
+        q.pin(pinned);
         drop(q);
-        self.app.hub.update_status(|s| s.auto_quality = auto);
+        self.app.hub.update_status(|s| s.auto_quality = pinned.is_none());
     }
 
     async fn write_edid(&mut self) {
@@ -357,33 +357,18 @@ impl Sup {
     /// The key for "this was too slow". A card on Automatic: its best mode, also while a
     /// smaller one is in use for that reason.
     fn setup(&self, src: SourceMode) -> Setup {
-        (self.card_best.unwrap_or(src), self.chosen.clone(), max_mode(&self.app))
+        (self.card_best.unwrap_or(src), self.chosen.clone(), max_mode(&self.app.db))
     }
 
     /// The mode of the capture card for the settings, the encoder and the uplink of now.
     fn pick_card(&mut self) -> (SourceMode, Option<v4l2::CardMode>) {
         let app = self.app.clone();
-        let c = &app.cfg.video;
-        let (choice, config) = (card_choice(&app), (c.width, c.height, c.fps));
-        let of = |list: &str, want: v4l2::CardChoice| {
-            let card = v4l2::card_mode(list, want.0, want.1, want.2);
-            (card_source(want, card), card)
-        };
-        let plain = of(&self.card_list, choice.unwrap_or(config));
-        self.card_best = None;
-        if choice.is_some() {
-            return plain;
-        }
-        let rates = max_mode(&app).rates(&app.encoders.limit_of(self.backend, &self.chosen));
-        let (cap, lifted) = (fps_cap_1080(self.backend, self.encoder, self.profile), quality::board_limit_lifted(&app.db));
+        let limit = app.encoders.limit_of(self.backend, &self.chosen);
         let room = app.quality.lock().unwrap().room_for_one();
-        let best =
-            of(&self.card_list, auto_card(&self.card_list, config, &rates, |src| quality::board_ladder(src, cap, lifted, &rates)[0], room));
-        if best.0 == plain.0 {
-            return plain;
-        }
-        self.card_best = Some(best.0);
-        if self.slow == Some(self.setup(best.0)) { plain } else { best }
+        let cap = fps_cap_1080(self.backend, self.encoder, self.profile);
+        let (plain, better) = card_modes(&app.cfg, &app.db, &self.card_list, &limit, cap, room);
+        self.card_best = better.map(|b| b.0);
+        better.filter(|b| self.slow != Some(self.setup(b.0))).unwrap_or(plain)
     }
 
     /// The levels for this source, encoder and settings.
@@ -400,8 +385,8 @@ impl Sup {
 
     /// Is there room for the light stream next to this main one? `Err`: why not.
     fn second_room(&mut self, src: SourceMode, main: Level, light: Level) -> Result<(), String> {
-        let mode = second_mode(&self.app);
-        let setup = ((src, self.chosen.clone(), max_mode(&self.app)), mode);
+        let mode = second_mode(&self.app.db);
+        let setup = ((src, self.chosen.clone(), max_mode(&self.app.db)), mode);
         if self.second.block.as_ref().is_some_and(|b| b.setup != setup) {
             self.second.block = None;
         }
@@ -430,7 +415,7 @@ impl Sup {
         {
             let mut i = self.app.input.lock().unwrap();
             i.second_ready = here.is_ok();
-            i.second_note = here.as_ref().err().filter(|_| second_mode(&self.app) != SecondStream::Off).cloned();
+            i.second_note = here.as_ref().err().filter(|_| second_mode(&self.app.db) != SecondStream::Off).cloned();
         }
         Two {
             top: self.second_room(src, ladder[0], light).is_ok(),
@@ -467,7 +452,7 @@ impl Sup {
 
     /// The light stream failed. The main one goes on without it.
     fn block_light(&mut self, src: SourceMode, why: String, sure: bool) {
-        let setup = ((src, self.chosen.clone(), max_mode(&self.app)), second_mode(&self.app));
+        let setup = ((src, self.chosen.clone(), max_mode(&self.app.db)), second_mode(&self.app.db));
         let before = self.second.block.take().filter(|b| b.setup == setup).map(|b| b.wait * 2);
         let wait = before.unwrap_or(BLOCK_FIRST).min(BLOCK_MAX);
         warn!(
@@ -635,6 +620,7 @@ impl Sup {
         {
             let mut i = app.input.lock().unwrap();
             i.pipeline = cmdline;
+            i.va_driver = self.chosen.va_driver.as_ref().map(|d| format!("{}={d}", pipeline::VA_DRIVER_VAR));
             i.generation = generation;
             i.restarts += 1;
             i.source = Some((src.width, src.height, src.fps));
@@ -1085,18 +1071,22 @@ const RATE_ORDER: [EdidProfile; 3] = [EdidProfile::P720p30, EdidProfile::P720p60
 /// How long a source gets to lock on an offered rate before the next one.
 const RATE_WAIT: Duration = Duration::from_secs(15);
 
-fn profile_setting(app: &App) -> String {
-    app.db.setting("video.edid_profile").ok().flatten().filter(|s| !s.is_empty()).unwrap_or_else(|| app.cfg.video.edid_profile.clone())
+fn profile_setting(cfg: &Config, db: &Db) -> String {
+    db.setting("video.edid_profile").ok().flatten().filter(|s| !s.is_empty()).unwrap_or_else(|| cfg.video.edid_profile.clone())
 }
 
 /// Is the 720p rate search on (`video.edid_profile = 720p-auto`)?
 pub fn rate_search(app: &App) -> bool {
-    profile_setting(app) == RATE_AUTO
+    profile_setting(&app.cfg, &app.db) == RATE_AUTO
 }
 
 /// The 720p rate the last source locked on.
 pub fn learned_rate(app: &App) -> Option<EdidProfile> {
-    app.db.setting("video.edid_learned").ok().flatten().and_then(|s| EdidProfile::parse(&s)).filter(|p| RATE_ORDER.contains(p))
+    learned(&app.db)
+}
+
+fn learned(db: &Db) -> Option<EdidProfile> {
+    db.setting("video.edid_learned").ok().flatten().and_then(|s| EdidProfile::parse(&s)).filter(|p| RATE_ORDER.contains(p))
 }
 
 /// The next rate to offer: the remembered one first, then the order above,
@@ -1114,13 +1104,17 @@ fn rescan_after(done: u32) -> Duration {
 /// to 1080p25) is on. The default is 720p30 (D58); `auto` is still available. The admin GUI's choice (`video.edid_profile`, D45) wins
 /// over the config file.
 pub fn chosen_profile(app: &App) -> (EdidProfile, bool) {
-    let choice = profile_setting(app);
+    profile_of(&app.cfg, &app.db)
+}
+
+pub fn profile_of(cfg: &Config, db: &Db) -> (EdidProfile, bool) {
+    let choice = profile_setting(cfg, db);
     if choice == RATE_AUTO {
-        return (learned_rate(app).unwrap_or(EdidProfile::P720p30), false);
+        return (learned(db).unwrap_or(EdidProfile::P720p30), false);
     }
     match EdidProfile::parse(&choice) {
         Some(p) => (p, false),
-        None if app.db.setting("video.edid_fallback").ok().flatten().as_deref() == Some("1080p25") => (EdidProfile::P1080p25, true),
+        None if db.setting("video.edid_fallback").ok().flatten().as_deref() == Some("1080p25") => (EdidProfile::P1080p25, true),
         None => (EdidProfile::P1080p30, true),
     }
 }
@@ -1180,9 +1174,36 @@ pub fn auto_card(
         .map_or(config, |(m, _)| m)
 }
 
+/// A mode of the capture card, as the source of the picture.
+pub type CardSource = (SourceMode, Option<v4l2::CardMode>);
+
+/// The mode of the capture card for these settings. Then the better one for Automatic, if
+/// there is one ([`auto_card`]). `list`: what the card lists.
+pub fn card_modes(
+    cfg: &Config,
+    db: &Db,
+    list: &str,
+    limit: &EncoderLimit,
+    cap_1080: u32,
+    room: Option<u32>,
+) -> (CardSource, Option<CardSource>) {
+    let (choice, config) = (card_choice(db), (cfg.video.width, cfg.video.height, cfg.video.fps));
+    let of = |want: v4l2::CardChoice| {
+        let card = v4l2::card_mode(list, want.0, want.1, want.2);
+        (card_source(want, card), card)
+    };
+    let plain = of(choice.unwrap_or(config));
+    if choice.is_some() {
+        return (plain, None);
+    }
+    let (rates, lifted) = (max_mode(db).rates(limit), quality::board_limit_lifted(db));
+    let best = of(auto_card(list, config, &rates, |src| quality::board_ladder(src, cap_1080, lifted, &rates)[0], room));
+    (plain, Some(best).filter(|b| b.0 != plain.0))
+}
+
 /// The mode that the admin chose for the capture card (D212). `None`: automatic.
-pub fn card_choice(app: &App) -> Option<v4l2::CardChoice> {
-    app.db.setting("video.card_mode").ok().flatten().and_then(|s| v4l2::parse_choice(&s))
+pub fn card_choice(db: &Db) -> Option<v4l2::CardChoice> {
+    db.setting("video.card_mode").ok().flatten().and_then(|s| v4l2::parse_choice(&s))
 }
 
 /// The pixel format and the colorimetry for the capture caps. HDMI receivers
@@ -1252,7 +1273,7 @@ async fn wait_for_device(app: &Arc<App>, cmds: &mut mpsc::Receiver<SupervisorCmd
 }
 
 /// Only the Raspberry Pi passes the picture from the camera connector to its encoder without a copy.
-fn zero_copy(cfg: &crate::config::Config, backend: Backend, encoder: Encoder, pi_codec: bool) -> bool {
+pub fn zero_copy(cfg: &Config, backend: Backend, encoder: Encoder, pi_codec: bool) -> bool {
     cfg.video.zero_copy && backend == Backend::Tc358743 && encoder == Encoder::V4l2 && pi_codec
 }
 
@@ -1453,7 +1474,6 @@ mod board_tests {
 #[cfg(test)]
 mod sup_tests {
     use super::*;
-    use crate::config::Config;
     use std::path::PathBuf;
 
     /// A private data dir with a fake `gst-launch-1.0` (prints `au.bin`, a

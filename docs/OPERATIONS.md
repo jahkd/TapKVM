@@ -84,7 +84,7 @@ sudo tapkvm-server admin config import tapkvm.conf         # stage them on this 
 
 **Other helpers:**
 ```bash
-tapkvm-server pipeline              # the exact GStreamer commands this device would run
+sudo tapkvm-server pipeline         # the GStreamer command that runs now, or the command for each level while the server is stopped
 tapkvm-server edid --profile 1080p30   # the EDID written to the C790
 tapkvm-server fingerprint           # TLS certificate fingerprint
 ```

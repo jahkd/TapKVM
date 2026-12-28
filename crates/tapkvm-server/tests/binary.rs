@@ -375,6 +375,13 @@ fn serve_starts_answers_and_saves_on_sigterm() {
     let st = b.ok(&["admin", "status"]);
     assert!(st.contains("server      running") && st.contains("audit chain VERIFIED"), "{st}");
     assert!(b.ok(&["admin", "pair", "boss"]).contains("pairing code for boss"));
+    // Without GStreamer the server has a command too, and no picture. No calculation: it has one level.
+    let ours =
+        |t: &str| t.contains("\n# the server runs this now\n") || t.contains("\n# there is no picture now. This was the last command\n");
+    wait_for("the video command", 60, || ours(&b.ok(&["pipeline"])));
+    let t = b.ok(&["pipeline"]);
+    assert!(t.starts_with("# backend test, encoder ") && t.matches("# level ").count() == 1, "{t}");
+    assert!(!ours(&b.ok(&["pipeline", "--backend", "test"])), "with a backend it is a calculation");
     assert!(b.ok(&["admin", "user", "list"]).contains("boss"));
     let fw: serde_json::Value = serde_json::from_str(&b.ok(&["admin", "--json", "firewall", "status"])).unwrap();
     assert_eq!(fw["available"], false, "no root helper: {fw}");

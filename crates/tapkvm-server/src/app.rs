@@ -89,6 +89,8 @@ pub struct InputInfo {
     pub last_error: Option<String>,
     pub lost_since: Option<i64>,
     pub pipeline: String,
+    /// The variable that the command needs for its VA-API driver.
+    pub va_driver: Option<String>,
     /// Plain-language diagnosis when there is no picture (G6).
     pub hint: Option<String>,
 }
@@ -230,14 +232,10 @@ impl App {
     }
 
     pub fn setting_bool(&self, key: &str, default: bool) -> bool {
-        match self.db.setting(key).ok().flatten().as_deref() {
-            Some("1") | Some("true") => true,
-            Some("0") | Some("false") => false,
-            _ => default,
-        }
+        self.db.setting_bool(key, default)
     }
     pub fn setting_u32(&self, key: &str, default: u32) -> u32 {
-        self.db.setting(key).ok().flatten().and_then(|v| v.parse().ok()).unwrap_or(default)
+        self.db.setting_u32(key, default)
     }
     pub fn audio_enabled(&self) -> bool {
         self.setting_bool("audio.enabled", self.cfg.audio.enabled)

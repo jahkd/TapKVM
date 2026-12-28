@@ -10,6 +10,18 @@ impl Db {
         Ok(self.c().query_row("SELECT value FROM settings WHERE key=?1", [key], |r| r.get(0)).optional()?)
     }
 
+    pub fn setting_bool(&self, key: &str, default: bool) -> bool {
+        match self.setting(key).ok().flatten().as_deref() {
+            Some("1") | Some("true") => true,
+            Some("0") | Some("false") => false,
+            _ => default,
+        }
+    }
+
+    pub fn setting_u32(&self, key: &str, default: u32) -> u32 {
+        self.setting(key).ok().flatten().and_then(|v| v.parse().ok()).unwrap_or(default)
+    }
+
     pub fn set_setting(&self, key: &str, value: &str) -> Result<()> {
         self.exec_critical(
             "INSERT INTO settings(key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",

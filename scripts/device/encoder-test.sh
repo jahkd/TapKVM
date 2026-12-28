@@ -49,7 +49,8 @@ FAILED=0
 printf "%-9s %-6s %-12s %-10s %s\n" encoder result frames kbit/s note
 for e in "${WANT[@]}"; do
   [ -n "${ELEMENT[$e]:-}" ] || { printf "%-9s %-6s unknown encoder name\n" "$e" SKIP; continue; }
-  printf '[video]\nencoder = "%s"\n' "$e" > "$TMP/$e.toml"
+  # An own data folder: the settings that are saved on this machine must not count here.
+  printf '[server]\ndata_dir = "%s"\n[video]\nencoder = "%s"\n' "$TMP/data" "$e" > "$TMP/$e.toml"
   OUT=$(TAPKVM_CONFIG="$TMP/$e.toml" "$BIN" pipeline --backend test 2>"$TMP/$e.cfgerr")
   # First line: "# backend test, encoder <name>"; must be what we asked for.
   GOT=$(sed -n '1s/.*encoder //p' <<<"$OUT")

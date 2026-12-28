@@ -54,7 +54,7 @@ fn card_modes(app: &App) -> Value {
     if i.backend != "uvc" {
         return Value::Null;
     }
-    let mode = crate::input::card_choice(app).map_or_else(|| "auto".into(), crate::v4l2::choice_text);
+    let mode = crate::input::card_choice(&app.db).map_or_else(|| "auto".into(), crate::v4l2::choice_text);
     json!({ "mode": mode, "modes": i.card_choices.iter().copied().map(crate::v4l2::choice_text).collect::<Vec<_>>() })
 }
 

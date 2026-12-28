@@ -209,6 +209,19 @@ pub fn board_limits(v: &crate::board::Video) -> bool {
     v.max_bitrate_kbps > 0 || v.max_fps > 0 || v.max_fps_1080 > 0
 }
 
+/// See [`QualityController::room_for_one`].
+pub fn room_for_one(budget_kbps: u32, headroom: f32, pinned: Option<usize>) -> Option<u32> {
+    (pinned != Some(0)).then_some((budget_kbps as f32 * headroom) as u32)
+}
+
+/// The uplink budget (kbit/s), and the pinned level if the automatic quality is off.
+pub fn settings(cfg: &crate::config::Config, db: &crate::db::Db) -> (u32, Option<usize>) {
+    let q = &cfg.quality;
+    let pinned = db.setting_u32("quality.pinned_level", q.pinned_level as u32) as usize;
+    let auto = db.setting_bool("quality.auto", q.auto);
+    (db.setting_u32("quality.budget_kbps", q.budget_kbps).max(1000), (!auto).then_some(pinned))
+}
+
 /// Has the admin accepted video beyond the limits of this board? The answer is
 /// for one board: the card in another board asks again.
 pub fn board_limit_lifted(db: &crate::db::Db) -> bool {
@@ -369,7 +382,7 @@ impl QualityController {
     /// The bitrate that fits for one viewer (kbit/s), with the configured budget. `None`:
     /// level 0 is pinned, so the budget does not count.
     pub fn room_for_one(&self) -> Option<u32> {
-        (self.pinned != Some(0)).then_some((self.cfg.budget_kbps as f32 * self.cfg.headroom) as u32)
+        room_for_one(self.cfg.budget_kbps, self.cfg.headroom, self.pinned)
     }
 
     /// The budget currently planned against (configured, or learned if lower).

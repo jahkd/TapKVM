@@ -266,6 +266,12 @@ shows the reason. If both streams are too slow for 10 seconds, TapKVM also stops
 
 `tapkvm-server pipeline --second-stream` prints the command lines with both streams.
 
+**The command line.** `sudo tapkvm-server pipeline` asks the server and prints the
+command that runs now. If the server is stopped, it prints the command for each
+level. It uses the config file, the saved settings and the measured speed. With
+`--backend <name>`, it prints the levels also while the server runs. In that case it
+tests the encoders, and a board with one encoder cannot test it while it is in use.
+
 **The check for a black picture.** On a Raspberry Pi, a picture with less than
 60 kbit/s for 20 seconds is black. For the other encoders, that number depends
 on the size. Thus TapKVM looks at each keyframe there. A black keyframe repeats

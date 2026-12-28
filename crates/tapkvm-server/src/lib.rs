@@ -124,6 +124,7 @@ mod selinux;
 mod sessions_cfg;
 mod settings_apply;
 mod shares;
+mod show_pipelines;
 mod stats;
 mod storage;
 mod storage_locations;
@@ -214,11 +215,13 @@ enum Cmd {
         #[arg(long, default_value = "1080p30")]
         profile: String,
     },
-    /// Print the GStreamer pipelines this machine would run.
+    /// Print the GStreamer command that the server runs now. If it is stopped: the command
+    /// for each quality level, with the saved settings.
     Pipeline {
+        /// Print the command for each level with this backend, also while the server runs.
         #[arg(long)]
         backend: Option<String>,
-        /// With the second, lighter stream, for each level where it helps.
+        /// Print each level where the second, lighter stream helps with both streams.
         #[arg(long)]
         second_stream: bool,
     },
@@ -495,7 +498,7 @@ async fn run_command(cfg: Config, cmd: Cmd) -> anyhow::Result<()> {
             print!("{}", edid::to_hex(&edid::generate(p)));
             Ok(())
         }
-        Cmd::Pipeline { backend, second_stream } => print_pipelines(cfg, backend, second_stream).await,
+        Cmd::Pipeline { backend, second_stream } => show_pipelines::command(cfg, backend, second_stream).await,
         Cmd::WritablePaths { install } => writable::command(&cfg, install),
         Cmd::Fingerprint => {
             let t = tls::ensure(&cfg.server.data_dir, &config::hostname())?;
@@ -779,75 +782,6 @@ fn write_boot_file(path: &std::path::Path, text: &str) -> anyhow::Result<()> {
     std::fs::rename(&tmp, path).with_context(|| format!("cannot write {}", path.display()))?;
     if let Some(folder) = path.parent() {
         let _ = std::fs::File::open(folder).and_then(|f| f.sync_all());
-    }
-    Ok(())
-}
-
-async fn print_pipelines(mut cfg: Config, backend: Option<String>, second_stream: bool) -> anyhow::Result<()> {
-    if let Some(b) = backend {
-        cfg.video.backend = b;
-    }
-    let b = pipeline::detect_backend(&cfg).await;
-    let encoders = encoders::Encoders::real();
-    let chosen = encoders.choose(&cfg).await;
-    let e = chosen.encoder;
-    println!("# backend {}, encoder {}", b.as_str(), e.as_str());
-    match &chosen.va_driver {
-        Some(d) => println!("# with {}={d}", pipeline::VA_DRIVER_VAR),
-        None if std::env::var_os(pipeline::VA_DRIVER_VAR).is_some() => println!("# without {}", pipeline::VA_DRIVER_VAR),
-        None => {}
-    }
-    if pipeline::no_device(&cfg, b) {
-        println!("# no capture device ({}): the server waits for one", cfg.video.device);
-        return Ok(());
-    }
-    // As the supervisor does it (input.rs), but with the mode of the config file: the
-    // choice of the admin page (`video.card_mode`) is in the database.
-    let v = &cfg.video;
-    let card = if b == pipeline::Backend::Uvc { v4l2::read_card_mode(&v.device, v.width, v.height, v.fps).await } else { None };
-    let timings = if b.uses_dv_timings() { v4l2::query_dv_timings(&v.device).await.ok().flatten() } else { None };
-    let src = match timings {
-        Some(t) => quality::SourceMode { width: t.width, height: t.height, fps: t.fps },
-        None => input::card_source((v.width, v.height, v.fps), card),
-    };
-    let (pixel_format, colorimetry) = input::capture_formats(b, &v.device, card).await;
-    let profile = edid::EdidProfile::parse(&v.edid_profile).unwrap_or(edid::EdidProfile::P1080p30);
-    // The speed that the server measured on a PC is in the database too.
-    let rates = encoders.limit(b).auto;
-    let ladder = quality::board_ladder(src, input::fps_cap_1080(b, e, profile), false, &rates);
-    let light = pipeline::second::light_of(&ladder);
-    for (i, l) in ladder.iter().enumerate() {
-        let p = pipeline::VideoParams {
-            backend: b,
-            encoder: e,
-            element: Some(chosen.element.clone()),
-            va_rate: chosen.va_rate,
-            device: cfg.video.device.clone(),
-            src,
-            level: *l,
-            keyframe_interval_s: cfg.video.keyframe_interval_s,
-            zero_copy: cfg.video.zero_copy && e == pipeline::Encoder::V4l2 && crate::v4l2::pi_codec(),
-            pixel_format,
-            colorimetry,
-            test_overlay: pipeline::element_exists(&cfg, "timeoverlay").await,
-            pi_codec: crate::v4l2::pi_codec(),
-            milli: card.and_then(|m| m.milli),
-            light: Some(light).filter(|light| second_stream && pipeline::second::helps(*l, *light)),
-            pc: encoders.is_pc(),
-        };
-        println!(
-            "\n# level {i}: {}x{}@{} {} kbps\n{}",
-            l.width,
-            l.height,
-            l.fps,
-            l.bitrate_kbps,
-            pipeline::command_line(&cfg, &pipeline::video_args(&p))
-        );
-    }
-    let a = audio::resolve_source(&cfg, b, &cfg.video.device);
-    match a {
-        Some(a) => println!("\n# audio\n{}", pipeline::command_line(&cfg, &pipeline::audio_args(&a, cfg.audio.bitrate))),
-        None => println!("\n# audio: no sound card of the capture device found"),
     }
     Ok(())
 }
