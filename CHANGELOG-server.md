@@ -12,6 +12,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 ### Fixed
 
 - **Remote access without internet:** the tunnel program tried again each 12 seconds and wrote about 70 log lines each time. The wait now grows to 2 minutes. This needs systemd 254 or later (Debian 13, Ubuntu 24.04).
+- **An update from the admin page renews the service of the tunnel for remote access.** Before, only a `.deb` or `.rpm` update did. A box that got remote access before 1.4.0 did not get the rule that limits the tunnel to Cloudflare's addresses.
 - The installer no longer promises a setup hotspot when Wi-Fi is off (`--no-wifi`).
 - The installer no longer lists security tools as scheduled when they are already installed.
 - On a new installation, udev knows the group for the USB keyboard and mouse device without a restart.

@@ -109,6 +109,15 @@ grep -q "turns on by itself" "$T/out" && fail "Wi-Fi off: the summary promises a
 grep -q "off, because Wi-Fi is off" "$T/out" || fail "Wi-Fi off: the summary does not say why there is no hotspot"; ok
 grep -q '^\$(hotspot_summary)$' scripts/install/80-services.sh || fail "the installer does not use hotspot_summary"; ok
 
+# --- an update from the admin page renews the unit of the tunnel (the packages did, the installer did not)
+fresh; run 'tunnel_unit_refresh'
+[ ! -e "$T/etc/tapkvm-tunnel.service" ] || fail "remote access is off, but its unit was made"; ok
+echo "# an old copy" > "$T/etc/tapkvm-tunnel.service"; run 'tunnel_unit_refresh'
+cmp -s "$T/etc/tapkvm-tunnel.service" deploy/tapkvm-tunnel.service || fail "the old unit of the tunnel stays after an update"; ok
+[ -z "$(find "$T/etc" -name '*.tapkvm-bak*')" ] || fail "a copy of the old, weaker unit stays"; ok
+awk '/^tunnel_unit_refresh$/ { t=NR } /^systemctl daemon-reload$/ { r=NR } END { exit !(t && r > t) }' scripts/install/60-files.sh ||
+  fail "the installer does not renew the unit before systemd reads it"; ok
+
 # --- the rule for /dev/hidg* names a group that a new system does not have yet
 awk '/useradd --system/ { u=NR } /udevadm control --reload/ { r=NR } END { exit !(u && r > u) }' scripts/install/60-files.sh ||
   fail "udev does not read its rules again after the group is made"; ok

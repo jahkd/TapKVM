@@ -213,3 +213,13 @@ hotspot_summary() {
     echo "                    (turns on by itself after 2 min without Wi-Fi)"
   fi
 }
+
+# The unit of the tunnel for remote access is only there while remote access is on (the root
+# helper writes it). An update must renew it: it holds the list of what the tunnel can reach.
+tunnel_unit_refresh() {
+  local u="${SYSTEMD_DIR:-/etc/systemd/system}/tapkvm-tunnel.service"
+  [ -f "$u" ] || return 0
+  cmp -s "$REPO/deploy/tapkvm-tunnel.service" "$u" && return 0
+  install -m 0644 "$REPO/deploy/tapkvm-tunnel.service" "$u"
+  info "installed $u"
+}

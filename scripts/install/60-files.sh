@@ -59,5 +59,6 @@ case "$(readlink -f "$REPO")" in
 esac
 install_file "$REPO/deploy/tapkvm-server.service" /etc/systemd/system/tapkvm-server.service 0644 || true
 install_file "$REPO/deploy/tapkvm-netd.service" /etc/systemd/system/tapkvm-netd.service 0644 || true
+tunnel_unit_refresh
 cp -r "$REPO/README.md" "$REPO/docs" /usr/local/share/doc/tapkvm/ 2>/dev/null || true
 systemctl daemon-reload
