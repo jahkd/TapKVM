@@ -458,6 +458,44 @@ fn the_choice_of_the_person_counts_in_an_open_stream() {
     assert!(r.hardware_told());
 }
 
+/// Another choice with the same decoder: each picture shows, also before the next keyframe.
+#[test]
+fn a_choice_that_keeps_the_decoder_loses_no_picture() {
+    use Choice::*;
+    for (automatic, changes, hardware) in [(false, [Automatic, Software, Automatic], false), (true, [Automatic, Hardware, Automatic], true)]
+    {
+        let mut r = rig(Phone::with(Plan::default()), CAPS);
+        let d = Arc::new(Decoding::with(automatic));
+        d.set_caps(CAPS);
+        r.p.decoding = d;
+        // A picture of the first stream again and again: it needs no other picture.
+        r.send(true, &key(64, 48));
+        for (n, c) in changes.into_iter().enumerate() {
+            r.p.decoding.choose(c);
+            r.p.tick();
+            assert!(!r.asks_for_key(), "{automatic} {c:?}");
+            r.send(false, &key(64, 48));
+            assert_eq!(r.stats().frames_decoded, n as u64 + 2, "{automatic} {c:?}");
+        }
+        assert_eq!((r.phone.opened(), r.phone.drawn()), if hardware { (1, 0) } else { (0, 4) });
+    }
+    // Hardware failed, so software plays. Software as the choice changes nothing at once, and the
+    // statistics forget the fault at the next keyframe.
+    let mut r = rig(Phone::with(Plan { open: Some("error -1010".into()), ..Default::default() }), CAPS);
+    r.send(true, &key(64, 48));
+    r.p.decoding.choose(Software);
+    r.p.tick();
+    assert!(!r.asks_for_key());
+    r.send(false, &key(64, 48));
+    r.send(true, &key(64, 48));
+    assert_eq!((r.phone.drawn(), r.stats().decoder), (3, "OpenH264 (software)".into()));
+    // Hardware again: it is tried one more time.
+    r.phone.s().plan = Plan::default();
+    r.p.decoding.choose(Hardware);
+    r.p.tick();
+    assert!(r.asks_for_key() && r.hardware_told());
+}
+
 /// The screen turned, or the app was away: the decoder goes on with the new surface.
 #[test]
 fn a_lost_surface_is_no_failure() {

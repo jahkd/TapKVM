@@ -213,15 +213,18 @@ impl Decoding {
         self.get().1.clone()
     }
 
-    /// The hardware to use, if the choice permits it.
-    fn hardware(&self) -> Option<Caps> {
-        let g = self.get();
-        let wanted = match g.0 {
+    fn permits_hardware(&self, c: Choice) -> bool {
+        match c {
             Choice::Automatic => self.automatic_uses_hardware,
             Choice::Hardware => true,
             Choice::Software => false,
-        };
-        if wanted { g.1.clone() } else { None }
+        }
+    }
+
+    /// The hardware to use, if the choice permits it.
+    fn hardware(&self) -> Option<Caps> {
+        let g = self.get();
+        if self.permits_hardware(g.0) { g.1.clone() } else { None }
     }
 
     /// What this phone can play, for the box, when hardware did not fail (`failed`).
@@ -520,11 +523,19 @@ impl Player {
     pub fn tick(&mut self) {
         let choice = self.decoding.choice();
         if choice != self.choice {
-            // The person changed it: the next keyframe uses it, thus ask for one now. This also
-            // tries hardware that failed before.
+            // The person changed it. This also tries hardware that failed before.
+            let before = self.decoding.permits_hardware(self.choice) && self.failed.is_none();
+            let now = self.decoding.hardware().is_some();
             self.choice = choice;
             self.failed = None;
-            self.wait_for_key();
+            if !now && !matches!(self.active, Active::Hardware(_)) {
+                // Software plays already, and goes on.
+                self.wants_surface = false;
+                self.sink.keep_for_hardware(false);
+            } else if now != before {
+                // Another decoder starts at a keyframe, thus ask for one now.
+                self.wait_for_key();
+            }
         }
         self.tell();
         if self.wants_surface && self.sink.place() == Place::Ready {

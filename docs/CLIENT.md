@@ -215,7 +215,7 @@ TapKVM does not install drivers. On other computers, and on 32-bit ARM, the clie
 - The colours follow the data in the stream: BT.601 or BT.709, limited or full range. A stream without this data is BT.601. The colours are the same with each decoder, and in the Android app.
 - If the box changes the size of the picture, the client continues with the same decoder. The mouse stays at the same place of the source.
 
-The statistics (**S**) show the decoder in use and the size of the picture. If the client uses software in *Automatic*, they also show the reason.
+The statistics (**S**) show the decoder in use and the size of the picture. If the client tries the graphics chip and then uses software, they also show the reason. On Windows, *Automatic* is software and does not try the chip, so there is no reason to show.
 
 ### Behaviour that you see (D8)
 
