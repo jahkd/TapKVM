@@ -59,7 +59,7 @@ pub fn too_slow(encoder: &str, l: crate::quality::Level, fps: f32) -> String {
 pub fn card_mode_failed(m: crate::quality::SourceMode) -> String {
     format!(
         "The capture card gave no stable picture at {}x{} at {}. TapKVM now uses its usual mode, until the encoder or the largest video changes. \
-         A faster USB port can help. Disconnect the card for 10 seconds, and TapKVM tries the better mode again.",
+         A faster USB port can help. Disconnect the capture card for 10 seconds, and TapKVM tries the better mode again.",
         m.width, m.height, m.fps
     )
 }
