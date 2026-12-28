@@ -118,15 +118,12 @@ You can always remove it safely. Older versions kept some folders in the project
 **Commits:** imperative subject (`server: retry EDID write on EBUSY`), with a body explaining *why*. Reference D-numbers when relevant.
 
 **Releases** (docs/RELEASING.md has the details):
-Each release is of one part, `server` or `client` (`PART` below).
-1. `scripts/release.sh bump PART X.Y.Z --no-tag`: sets the version, closes the
-   section in the changelog of the part and commits "Release PART X.Y.Z".
-2. `scripts/release.sh build PART --snapshot` and `scripts/test-distros.sh`: the
-   packages, the upgrade from the previous release and the installer on every
-   supported distribution.
-3. Push `main` and wait for code scanning. Then run
-   `scripts/release.sh tag PART` and push the tag. GitHub builds and signs a draft
-   release (D160). Check it on the devices, then publish it.
+A release is of the server, of the clients, or of both. `docs/RELEASING.md` has a
+list of commands for each kind, and a table that tells how to get each secret.
+- `scripts/release.sh`: the version, the changelog, the tag, the joint release, publish.
+- `scripts/release-check.sh`: the checks of CI on this PC, before the tag.
+- `scripts/release-github.sh`: push `main` and the tag, wait for the builds, check the draft.
+- `scripts/release-macos.sh`: the disk image on a Mac, only if GitHub made none.
 
 ## 5. Coding agents
 

@@ -23,6 +23,8 @@
 #                                          #   and make the draft vX.Y.Z with exactly their files
 #   scripts/release.sh publish joint       # make that draft public, as "Latest"
 #
+# The checks before the tag: scripts/release-check.sh. Main, the tags, the builds and the drafts
+# at GitHub: scripts/release-github.sh. They use the functions of this file.
 # Versioning rules (docs/RELEASING.md):
 #   - SemVer. Each part's version is set in its Cargo.toml (scripts/lib/version.sh);
 #     every binary, package, file name, tag and changelog section follows it.
@@ -51,7 +53,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"; cd "$ROOT"
 RELEASE_FORMAT=1
 die() { printf '\033[31merror:\033[0m %s\n' "$*" >&2; exit 1; }
 say() { printf '\033[1;36m==> %s\033[0m\n' "$*"; }
-usage() { sed -n '2,47p' "$0"; exit "${1:-0}"; }
+usage() { sed -n '2,50p' "$ROOT/scripts/release.sh"; exit "${1:-0}"; }
 SEMVER='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'
 LINUX_TARGETS=(armv7-unknown-linux-musleabihf aarch64-unknown-linux-musl riscv64gc-unknown-linux-musl x86_64-unknown-linux-musl)
 
@@ -71,11 +73,17 @@ newer() {
   fi
 }
 sha256() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
-# The section of version $1 in the part's changelog (without its heading).
+# The section of version $1 in the part's changelog, or in the file $2 (without its heading).
 notes_of() {
   awk -v v="$1" '
     /^## \[/ { if (on) exit; if (index($0, "## [" v "]") == 1) { on = 1; next } }
-    on { print }' "CHANGELOG-$PART.md"
+    on { print }' "${2:-CHANGELOG-$PART.md}"
+}
+# The notes of a joint release, from the RELEASE-NOTES.md of the server ($2) and the clients ($3).
+joint_notes() {
+  echo "# TapKVM $1"; echo; echo "The server and the clients in one release. The files are the same as in \`server-v$1\` and \`client-v$1\`."
+  printf '\n## Server\n'; sed 1d "$2"
+  printf '\n## Clients\n'; sed 1d "$3"
 }
 
 cmd_status() {
@@ -107,16 +115,25 @@ at_tag() { git tag --points-at HEAD 2>/dev/null | grep -qxF "$1"; }
 # key that exists only on a runner would sign updates no one can repeat.
 # Either way the key must match a committed public key, so a release is never
 # signed with a key devices don't trust.
+SECRETS_DOC='docs/RELEASING.md, "Secrets and logins"'
 release_key() { echo "${TAPKVM_RELEASE_KEY:-$HOME/.config/tapkvm/release-key.pk8}"; }
+# The key is there and only its owner can read it. For what must never make a new key:
+# devices would not trust it.
+need_key() {
+  local key; key=$(release_key)
+  [ -f "$key" ] || die "no release signing key at $key. See $SECRETS_DOC"
+  # shellcheck disable=SC2012  # one file, and `stat` is not the same on Linux and macOS
+  [ "$(ls -ln "$key" | cut -c5-10)" = "------" ] || die "other users can read the release signing key: chmod 600 $key"
+}
 ensure_key() {
   local key probe; key=$(release_key)
   if [ ! -f "$key" ]; then
-    [ -z "${CI:-}" ] || die "no release signing key in CI: set TAPKVM_RELEASE_KEY_B64 (docs/RELEASING.md)"
+    [ -z "${CI:-}" ] || die "no release signing key in CI: set TAPKVM_RELEASE_KEY_B64. See $SECRETS_DOC"
     say "no release signing key: making one at $key"
     cargo xtask release-key --key "$key"
     echo "  BACK UP $key NOW (offline, e.g. an encrypted USB stick). Whoever has it can"
     echo "  sign updates every device installs; without it, devices can't take updates"
-    echo "  from you until you ship a new key (docs/RELEASING.md \"Changing the key\")."
+    echo "  from you until you ship a new key. See $SECRETS_DOC."
   fi
   probe=$(mktemp); echo "tapkvm release key check" > "$probe"
   if ! { cargo xtask sign "$probe" --key "$key" >/dev/null 2>&1 && cargo xtask verify-sig "$probe" >/dev/null 2>&1; }; then
@@ -174,11 +191,11 @@ cmd_bump() {
   git add README.md deploy/update-keys Cargo.lock "$log" "${files[@]}" firmware/tapkvm-hid-bridge/Cargo.lock fuzz/Cargo.lock
   git commit -q -m "Release $PART $new"
   if [ "$notag" = 1 ]; then
-    echo "committed Release $PART $new, not tagged (nothing pushed). Next: scripts/release.sh build $PART --snapshot, scripts/test-distros.sh, then scripts/release.sh tag $PART"
+    echo "committed Release $PART $new, not tagged (nothing pushed). Next: scripts/release-check.sh $PART (or the other part's bump, then: full), scripts/release-github.sh push-main, then scripts/release.sh tag $PART"
     return
   fi
   git tag -a "$PART-v$new" -m "$(title) $new"
-  echo "committed and tagged $PART-v$new (nothing pushed). Next: push main, wait for code scanning, then push the tag; GitHub builds the draft release (docs/RELEASING.md, D160)"
+  echo "committed and tagged $PART-v$new (nothing pushed). Next: scripts/release-check.sh $PART, scripts/release-github.sh push-main, then push-tag $PART; GitHub builds the draft release (docs/RELEASING.md, D160)"
 }
 
 # Tag the release commit made by `bump --no-tag`, or a joint release.
@@ -187,7 +204,7 @@ cmd_tag() {
     local jv at; jv=$(joint_version); at=$(joint_commit "$jv")
     no_tag "v$jv"
     git tag -a "v$jv" -m "TapKVM $jv" "$at"
-    echo "tagged v$jv (nothing pushed). Next: git push origin v$jv (it starts no build), then scripts/release.sh joint $jv"
+    echo "tagged v$jv (nothing pushed). Next: scripts/release-github.sh push-tag joint (it starts no build), then scripts/release.sh joint $jv"
     return
   fi
   part "${1:-}"
@@ -197,10 +214,10 @@ cmd_tag() {
   # release commit. Any other commit there would be missing from the release.
   case "$(git log -1 --format=%s)" in "Release $other "*) at=HEAD^ ;; esac
   [ "$(git log -1 --format=%s "$at")" = "Release $PART $v" ] \
-    || die "HEAD is not the \"Release $PART $v\" commit. If work came after that commit: docs/RELEASING.md, \"Publication\""
+    || die "HEAD is not the \"Release $PART $v\" commit. If work came after that commit: docs/RELEASING.md, \"The release commit\""
   no_tag "$PART-v$v"
   git tag -a "$PART-v$v" -m "$(title) $v" "$at"
-  echo "tagged $PART-v$v (nothing pushed). Next: push the tag; GitHub builds the draft release (docs/RELEASING.md, D160)"
+  echo "tagged $PART-v$v (nothing pushed). Next: scripts/release-github.sh push-tag $PART; GitHub builds the draft release (docs/RELEASING.md, D160)"
 }
 
 # The files of each part, into $OUT. They use the variables of cmd_build.
@@ -443,7 +460,7 @@ newest_joint() {
 # The one version of a joint release (D199). A pre-release is refused: no program takes one.
 joint_version() {
   local s c; s=$(scripts/lib/version.sh server); c=$(scripts/lib/version.sh client)
-  [ "$s" = "$c" ] || die "a joint release needs one version: the server is $s, the clients are $c"
+  [ "$s" = "$c" ] || die "a joint release needs one version: the server is $s, the clients are $c in this checkout. See docs/RELEASING.md, \"Parts that were published at different times\""
   case "$s" in *-*) die "$s is a pre-release: no program takes one, so it gets no joint release" ;; esac
   echo "$s"
 }
@@ -457,15 +474,28 @@ joint_commit() {
   else die "server-v$1 and client-v$1 are on two branches: a joint release needs one line of commits"; fi
 }
 
+remote() { git remote | head -1; }
+# GitHub has the tag $1 on the same commit. The commit of an annotated tag is on the second
+# line, "<tag>^{}".
+tag_is_pushed() {
+  [ "$(git ls-remote "$(remote)" "refs/tags/$1" "refs/tags/$1^{}" | tail -1 | cut -f1)" = "$(git rev-parse "refs/tags/$1^{commit}")" ]
+}
+# manifest_is DIR PART VERSION TAG: RELEASE.json in DIR is of this release, built from its tag.
+manifest_is() {
+  local c
+  jq -e --arg p "$2" --arg v "$3" --arg t "$4" '.part == $p and .version == $v and .tag == $t and .snapshot == false' "$1/RELEASE.json" >/dev/null \
+    || die "$4: RELEASE.json is of another release"
+  c=$(jq -r .commit "$1/RELEASE.json")
+  [ "$(git rev-parse -q --verify "$c^{commit}")" = "$(git rev-parse "refs/tags/$4^{commit}")" ] || die "$4 was built from $c, not from its tag"
+}
+
 # The joint tag of version $1 is on $2, the commit of joint_commit, and GitHub has the same three tags.
 joint_tags() {
-  local t remote at; remote=$(git remote | head -1)
+  local t at
   at=$(git rev-parse -q --verify "refs/tags/v$1^{commit}") || die "there is no tag v$1 on $2: scripts/release.sh tag joint, then push it"
   [ "$at" = "$2" ] || die "the tag v$1 is on another commit than the newer part ($2). If a part was made again: docs/RELEASING.md, \"The joint release\""
   for t in "server-v$1" "client-v$1" "v$1"; do
-    # The commit of an annotated tag is on the second line, "<tag>^{}".
-    [ "$(git ls-remote "$remote" "refs/tags/$t" "refs/tags/$t^{}" | tail -1 | cut -f1)" = "$(git rev-parse "$t^{commit}")" ] \
-      || die "the tag $t at $remote is missing or on another commit (git push $remote $t)"
+    tag_is_pushed "$t" || die "the tag $t at $(remote) is missing or on another commit (scripts/release-github.sh push-tag)"
   done
 }
 # The joint release $1 at GitHub still has the files of the two parts there. A part that was
@@ -504,8 +534,7 @@ cmd_joint() {
   at=$(joint_commit "$v"); R=$(repo)
   joint_tags "$v" "$at"
   if is_draft "v$v" "$R" >/dev/null 2>&1; then die "the release v$v is at GitHub already"; fi
-  # Never make a key here: devices would not trust it.
-  [ -f "$(release_key)" ] || die "no release signing key at $(release_key)"
+  need_key
   # shellcheck disable=SC1091
   source scripts/rust-env.sh >/dev/null
   ensure_key
@@ -519,10 +548,7 @@ cmd_joint() {
     # Macs and Android look in the second list only.
     [ "$p" = server ] || [ -f "$W/$p/SHA256SUMS-desktop" ] || die "$t has no SHA256SUMS-desktop"
     cmd_verify "$W/$p"
-    jq -e --arg p "$p" --arg v "$v" --arg t "$t" '.part == $p and .version == $v and .tag == $t and .snapshot == false' "$W/$p/RELEASE.json" >/dev/null \
-      || die "$t: RELEASE.json is of another release"
-    f=$(jq -r .commit "$W/$p/RELEASE.json")
-    [ "$(git rev-parse -q --verify "$f^{commit}")" = "$(git rev-parse "$t^{commit}")" ] || die "$t was built from $f, not from its tag"
+    manifest_is "$W/$p" "$p" "$v" "$t"
     for f in "$W/$p"/*; do
       name=${f##*/}
       case "$name" in
@@ -536,12 +562,7 @@ cmd_joint() {
   done
 
   say "notes, manifest and signature"
-  { echo "# TapKVM $v"; echo; echo "The server and the clients in one release. The files are the same as in \`server-v$v\` and \`client-v$v\`."
-    for p in server client; do
-      if [ "$p" = server ]; then printf '\n## Server\n'; else printf '\n## Clients\n'; fi
-      sed 1d "$W/$p/RELEASE-NOTES.md"
-    done
-  } > "$W/joint/RELEASE-NOTES.md"
+  joint_notes "$v" "$W/server/RELEASE-NOTES.md" "$W/client/RELEASE-NOTES.md" > "$W/joint/RELEASE-NOTES.md"
   SOURCE_DATE_EPOCH=$(git log -1 --format=%ct "$at")
   jq -n --arg v "$v" --arg at "${at:0:12}" --slurpfile s "$W/server/RELEASE.json" --slurpfile c "$W/client/RELEASE.json" \
     '{part:"joint", version:$v, name:$v, tag:("v" + $v), commit:$at, snapshot:false,
@@ -549,15 +570,16 @@ cmd_joint() {
   mkdir -p dist/release; mv "$W/joint" "$OUT"
   cmd_verify "$OUT"
   say "draft v$v"
-  gh release create "v$v" -R "$R" --draft --latest=false --verify-tag --title "v$v" --notes-file "$OUT/RELEASE-NOTES.md" "$OUT"/*
-  echo "draft v$v from $OUT/. Next: download it, scripts/release.sh verify FOLDER, publish both parts, then scripts/release.sh publish joint"
+  gh release create "v$v" -R "$R" --draft --latest=false --verify-tag --title "TapKVM $v" --notes-file "$OUT/RELEASE-NOTES.md" "$OUT"/*
+  echo "draft v$v from $OUT/. Next: scripts/release-github.sh check-draft joint, publish both parts, then scripts/release.sh publish joint"
 }
 
 # Make a draft public (D160). GitHub marks a new release "Latest" by itself, so the command
 # says what must be "Latest", and the result is read back.
 cmd_publish() {
-  local v tag R p now want
-  if [ "${1:-}" = joint ]; then v=$(joint_version); tag="v$v"; else part "${1:-}"; v=$(version); tag="$PART-v$v"; fi
+  local v tag R p now want name
+  if [ "${1:-}" = joint ]; then v=$(joint_version); tag="v$v"; name="TapKVM $v"
+  else part "${1:-}"; v=$(version); tag="$PART-v$v"; name="$(title) $v"; fi
   R=$(repo)
   [ "$(is_draft "$tag" "$R")" = true ] || die "$tag is not a draft at $R"
   want=$(newest_joint "$R")
@@ -568,14 +590,17 @@ cmd_publish() {
     newer "$v" "${want#v}" || die "$want is public already, and $v is older"
     joint_is_current "$v" "$R"
     want=$tag
-    gh release edit "$tag" -R "$R" --draft=false --latest --verify-tag
+    gh release edit "$tag" -R "$R" --draft=false --latest --verify-tag --title "$name"
   else
-    gh release edit "$tag" -R "$R" --draft=false --latest=false --verify-tag
+    gh release edit "$tag" -R "$R" --draft=false --latest=false --verify-tag --title "$name"
   fi
   now=$(gh api "repos/$R/releases/latest" --jq .tag_name)
   [ "$now" = "$want" ] || die "GitHub's \"Latest\" is $now now, and it must be $want: copies from before 1.3.0 look only there. Put it right: gh release edit $want -R $R --latest"
   if [ "$tag" = "$want" ]; then echo "published $tag, and it is \"Latest\" now"; else echo "published $tag; \"Latest\" is still $want"; fi
 }
+
+# A script that sources this file gets the functions only.
+[ "${BASH_SOURCE[0]}" = "$0" ] || return 0
 
 case "${1:-}" in
   status) cmd_status ;;

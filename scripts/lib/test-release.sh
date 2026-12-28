@@ -475,7 +475,7 @@ cp "$REPO/scripts/release.sh" scripts/; cp "$REPO/scripts/lib/dist.sh" scripts/l
 # The real check-versions.sh is tested in h).
 # shellcheck disable=SC2016  # the $2 of the stand-in
 printf '#!/bin/sh\necho "versions checked: $2"\n' > scripts/lib/check-versions.sh; chmod +x scripts/lib/*.sh
-echo 'PROJECT_REPO=example/tapkvm' > packaging/project.env; echo the-key > deploy/update-keys/k.pub; cp deploy/update-keys/k.pub "$T/l/key"
+echo 'PROJECT_REPO=example/tapkvm' > packaging/project.env; echo the-key > deploy/update-keys/k.pub; cp deploy/update-keys/k.pub "$T/l/key"; chmod 600 "$T/l/key"
 git init -q . && echo dist/ > .git/info/exclude && g add -A && g commit -qm "Release server 2.0.0" && g tag -a server-v2.0.0 -m s
 echo x > more.txt && g add -A && g commit -qm "Release client 2.0.0" && g tag -a client-v2.0.0 -m c
 git init -q --bare "$T/l/origin.git" && git remote add origin "$T/l/origin.git" && git push -q origin HEAD --tags

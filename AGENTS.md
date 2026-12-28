@@ -49,6 +49,7 @@ At the start of a session, read "Now" and "Priorities" in `docs/HANDOVER.md`. Op
 | Android app | `android/`, docs/ANDROID.md, android/DESIGN.md |
 | Installer | `scripts/setup-pi.sh` with the steps in `scripts/install/` and `scripts/preflight/`. It asks the binary (`board env`, `os env`) |
 | Tools for a device | `scripts/device/`. `scripts/pi-check.sh`, `pi-smoke.sh`, `deploy-pi.sh` and `encoder-test.sh` start them |
+| A release: server, clients or both | docs/RELEASING.md has the commands for each kind, and how to get each secret. `scripts/release.sh`, `release-check.sh`, `release-github.sh`, `release-macos.sh`, with `scripts/lib/release-lib.sh`. After a release: `scripts/clean-stale.sh --after-release` |
 | A new board or operating system | `boards/README.md`, `distros/README.md` |
 | Steps for a new setting, route, card, message or client command | docs/DEV.md §8 |
 | The reason for a design | `docs/DECISIONS.md` (D1–D213). Search for the D-number in the code |
@@ -99,7 +100,7 @@ scripts/build-all.sh                # release builds in dist/prod/bin/<platform>
 8. **No tool or assistant attribution** in files, commit messages, authors or tags. No co-author or "generated with" lines, and no tool or model names as credit. `scripts/lib/check-attribution.sh` checks it (D139).
 9. **Do not quote the messages of the owner.** Say in plain words what was asked or decided.
 10. **Text for people follows ASD-STE100.** `scripts/lib/check-ste.sh` and `scripts/lib/check-docs.sh` check it. The state of tests on real devices has one place, the table in docs/TESTING.md §4.
-11. **Before a release tag, GitHub must analyse the commit** (D149). Push `main` without the tag, wait for CodeQL and Dependabot, and correct each alert in code. Dismiss no alert without the OK of the owner. Steps: docs/RELEASING.md.
+11. **Before a release tag, GitHub must analyse the commit** (D149). `scripts/release-github.sh push-main` pushes `main` without the tag, waits for CodeQL and lists the open alerts. Correct each alert in code, then tag. Dismiss no alert without the OK of the owner. Steps: docs/RELEASING.md.
 12. **The server and the clients have separate releases** (D179, D190), with the tags `server-v…` and `client-v…`. "Latest" on GitHub is always the newest joint release `v…` (D199), or old programs find no update. Keep the older tags and releases.
 
 ## Where to write what

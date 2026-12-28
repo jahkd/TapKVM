@@ -22,8 +22,9 @@
 #               universal build), TapKVM.app + .dmg, on macOS 27. macos-arm64-fallback
 #               runs the same steps on macOS 26 when that build did not succeed (D168).
 #               The job 'macos' is what the release waits for: it passes when one build
-#               did, or when the repository variable MACOS_BUILT_LOCALLY is 1 (the macOS
-#               files of that release are built on a Mac, docs/RELEASING.md)
+#               did, or when the repository variable MACOS_BUILT_LOCALLY is 1. No release
+#               uses that variable now: scripts/release-github.sh make-draft adds the disk
+#               image of a Mac when these builds end without one (docs/RELEASING.md)
 # - android:    the Android app (D157, D166) with the script a developer runs: clippy and
 #               the Kotlin app's JVM tests, then the APK (scripts/build-android.sh),
 #               kept as an artifact; signed with a test key, or a tag's with the release key
@@ -581,7 +582,7 @@ jobs:
           case "$MACOS_BUILT_LOCALLY/$MACOS_BUILD" in
             */success) echo "macOS built here" ;;
             1/skipped) echo "::notice::macOS files are built on a Mac for this release (MACOS_BUILT_LOCALLY=1): add them to the release, then delete the variable" ;;
-            */abandoned) echo "::error::GitHub gave the macOS build no runner (it ended: abandoned), so there is no Apple Silicon disk image. Re-run the failed jobs later, or, for a release whose macOS files are built on a Mac, follow docs/RELEASING.md (MACOS_BUILT_LOCALLY=1). Nothing is published without the disk image."; exit 1 ;;
+            */abandoned) echo "::error::GitHub gave the macOS build no runner (it ended: abandoned), so there is no Apple Silicon disk image. Re-run the failed jobs later, or use the disk image of a Mac: docs/RELEASING.md, The macOS disk image. Nothing is published without the disk image."; exit 1 ;;
             *) echo "the macOS build ended: $MACOS_BUILD"; exit 1 ;;
           esac
 
