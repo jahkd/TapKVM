@@ -17,11 +17,15 @@
 mod audio;
 mod backend;
 mod encoder;
+pub mod limit;
+pub mod trial;
 mod video;
 
 pub use audio::{AudioSource, audio_args, find_hdmi_alsa_card, usb_grabber_card};
 pub use backend::{Backend, detect_backend, no_device};
-pub use encoder::{Encoder, detect_encoder};
+#[cfg(test)]
+pub use encoder::LINUX_ORDER;
+pub use encoder::{Candidate, Encoder, VaRate, auto_order, encoder_of, more_elements, va_rate};
 pub use video::{VideoParams, video_args};
 
 use crate::config::Config;
@@ -32,16 +36,34 @@ pub fn gst_inspect_path(cfg: &Config) -> String {
     cfg.video.gst_launch.replace("gst-launch-1.0", "gst-inspect-1.0")
 }
 
+/// The variable that forces one VA driver on every GPU.
+pub const VA_DRIVER_VAR: &str = "LIBVA_DRIVER_NAME";
+
+/// A GStreamer program with its environment. With [`VA_DRIVER_VAR`] set, libva uses this
+/// one driver for each GPU, and the encoder of another GPU is not found. So the variable
+/// is taken away, unless `va_driver` names the driver that works.
+fn gst_command(program: &str, va_driver: Option<&str>) -> Command {
+    let mut c = Command::new(program);
+    match va_driver {
+        Some(d) => c.env(VA_DRIVER_VAR, d),
+        None => c.env_remove(VA_DRIVER_VAR),
+    };
+    c.stdin(Stdio::null()).kill_on_drop(true);
+    c
+}
+
+/// What `gst-inspect-1.0` prints. `None`: it failed, or it needed too long.
+pub async fn inspect(cfg: &Config, args: &[&str], va_driver: Option<&str>) -> Option<String> {
+    let mut c = gst_command(&gst_inspect_path(cfg), va_driver);
+    let run = c.args(args).env("LC_ALL", "C").stderr(Stdio::null()).output();
+    // The first run after an installation looks at each plugin: a minute on a slow board.
+    let out = tokio::time::timeout(std::time::Duration::from_secs(120), run).await.ok()?.ok()?;
+    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
 /// Is a GStreamer element installed?
 pub async fn element_exists(cfg: &Config, element: &str) -> bool {
-    Command::new(gst_inspect_path(cfg))
-        .args(["--exists", element])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .await
-        .map(|s| s.success())
-        .unwrap_or(false)
+    inspect(cfg, &["--exists", element], None).await.is_some()
 }
 
 /// Spawn `gst-launch-1.0` with stdout (media) and stderr (diagnostics) piped.
@@ -51,14 +73,23 @@ pub async fn element_exists(cfg: &Config, element: &str) -> bool {
 /// fill a small SD card. The crash is reported by [`describe_exit`] and counts
 /// as one failure towards the software fallback like any other.
 pub fn spawn(cfg: &Config, args: &[String]) -> std::io::Result<Child> {
-    let mut c = Command::new(&cfg.video.gst_launch);
-    c.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
+    spawn_with(cfg, args, None, false)
+}
+
+/// [`spawn`] with a VA driver ([`Candidate::va_driver`]). `background`: behind the
+/// other programs, so that a measurement does not take the processor from the video.
+pub fn spawn_with(cfg: &Config, args: &[String], va_driver: Option<&str>, background: bool) -> std::io::Result<Child> {
+    let mut c = gst_command(&cfg.video.gst_launch, va_driver);
+    c.args(args).stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(unix)]
-    // SAFETY: setrlimit is async-signal-safe; nothing else runs in the child before exec.
+    // SAFETY: setrlimit and nice are async-signal-safe; nothing else runs in the child before exec.
     unsafe {
-        c.pre_exec(|| {
+        c.pre_exec(move || {
             let none = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
             libc::setrlimit(libc::RLIMIT_CORE, &none);
+            if background {
+                libc::nice(10);
+            }
             Ok(())
         });
     }
@@ -120,6 +151,10 @@ mod tests {
 #[cfg(all(test, unix))]
 mod detect_tests {
     use super::*;
+
+    async fn detect_encoder(cfg: &Config) -> Encoder {
+        crate::encoders::Encoders::default().choose(cfg).await.encoder
+    }
 
     /// A config whose `gst-inspect-1.0` knows only `elements`.
     fn with_elements(name: &str, elements: &[&str]) -> Config {

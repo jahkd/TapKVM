@@ -28,6 +28,33 @@ pub const NO_PICTURE_THRESHOLD: u32 = 2;
 /// D95: locked, but every frame is the same flat (black) picture.
 pub const FLAT_PICTURE: &str = "The source is connected but sends a completely black picture. On the source, check that this display is switched on and shows something: on a Mac, System Settings → Displays (not mirroring a sleeping screen, with a window moved onto it). Through a USB-C adapter, try another adapter or port. Some adapters blank the picture for a screen without HDCP copy protection, and the capture chip does not have it.";
 
+/// The largest keyframe that can be black, before and after compression. A black picture
+/// repeats the same few bytes, so 75 to 290 bytes are left of it, whatever the size, the
+/// frame rate and the encoder (measured from 720p to 4K with x264enc, openh264enc,
+/// nvh264enc and vah264enc). The first one of x264enc has 780, with
+/// the text about its settings. A console that shows only a login prompt leaves 1990 or more.
+const FLAT_KEYFRAME: usize = 100_000;
+const FLAT_PACKED: usize = 1000;
+
+/// Is this keyframe a picture with one colour?
+pub fn is_flat(keyframe: &[u8]) -> bool {
+    use std::io::Write;
+    if keyframe.len() > FLAT_KEYFRAME {
+        return false;
+    }
+    let mut z = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::default());
+    z.write_all(keyframe).and_then(|_| z.finish()).is_ok_and(|v| v.len() <= FLAT_PACKED)
+}
+
+/// The encoder does not reach the frame rate above 1080p30.
+pub fn too_slow(encoder: &str, l: crate::quality::Level, fps: f32) -> String {
+    format!(
+        "Only {fps:.0} of {} frames a second arrived at {}x{} with {encoder}. The encoder or the capture device is too slow for it. \
+         TapKVM now sends at most 1080p at 30, until the source, the encoder or the largest video changes.",
+        l.fps, l.width, l.height
+    )
+}
+
 pub const NO_SIGNAL: &str = "No HDMI signal: check that the source is switched on and the cable is plugged in at both ends.";
 
 /// D211: no capture card, or it was disconnected.

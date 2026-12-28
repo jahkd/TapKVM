@@ -43,6 +43,33 @@ fn esc_makes_text_safe_for_html() {
 }
 
 #[test]
+fn video_encoders_show_their_state_the_reason_and_the_sizes() {
+    let mut c = page();
+    c.eval(Source::from_bytes(
+        r#"var V = { encoders: [
+            { name: "NVENC <b>", element: "nvh264enc", device: null, hardware: true, state: "works", reason: null, selected: true },
+            { name: "VA", element: "vah264enc", device: "/dev/dri/renderD128", hardware: true, state: "failed", reason: "<i>crashed", selected: false },
+            { name: "x264", element: "x264enc", hardware: false, state: "untested", selected: false }],
+          missing: [{ name: "AMD graphics", reason: "Install mesa & more" }],
+          limit: { auto: { p720: 60, p1080: 60, p1200: 0, p1440: 0, p2160: 0 }, on_request: { p720: 60, p1080: 60, p1200: 60, p1440: 60, p2160: 30 }, reason: "measured" } };"#,
+    ))
+    .unwrap();
+    let rows: Vec<String> = serde_json::from_str(&js(&mut c, "encoderRows(V)")).unwrap();
+    assert_eq!(rows.len(), 4);
+    assert!(rows[0].contains("NVENC &lt;b&gt;") && rows[0].contains(">works<") && rows[0].contains(">in use<"), "{}", rows[0]);
+    assert!(
+        rows[1].contains("does not work") && rows[1].contains("&lt;i&gt;crashed") && rows[1].contains("vah264enc, /dev/dri/renderD128")
+    );
+    assert!(!rows[1].contains("in use") && rows[2].contains("not tested") && rows[2].contains("on the processor"));
+    assert!(rows[3].contains("no encoder") && rows[3].contains("Install mesa &amp; more"));
+    assert_eq!(
+        js(&mut c, "encoderLimitText(V)"),
+        r#""The encoder in use can do these sizes (frames a second): 1080p at 60, 720p at 60. If you select it: 4K at 30, 1440p at 60, 1200p at 60, 1080p at 60, 720p at 60. Reason: measured.""#
+    );
+    assert_eq!(js(&mut c, "[encoderRows({}), encoderLimitText({})]"), r#"[[],""]"#, "before the first test");
+}
+
+#[test]
 fn sizes_and_durations() {
     let mut c = page();
     assert_eq!(
@@ -1120,7 +1147,7 @@ fn table_rows_render_twice_the_same_and_escape_every_field() {
     let device = format!(r#"{{ id: 3, name: {x}, platform: {x}, username: {x}, last_seen: 2, last_ip: {x}, revoked: false }}"#);
     let group = format!(r#"{{ id: 101, name: {x}, description: {x}, perms: [{x}], members: {x}, builtin: false }}"#);
     let viewer = format!(
-        r#"{{ id: {x}, user: {x}, device_name: {x}, platform: {x}, ip: {x}, connected_at: 3, bytes_sent: 10, rtt_ms: {x}, lagging: true, skipped: {x} }}"#
+        r#"{{ id: {x}, user: {x}, device_name: {x}, platform: {x}, ip: {x}, connected_at: 3, bytes_sent: 10, rtt_ms: {x}, lagging: true, skipped: {x}, decoder: {{ name: {x}, hardware: true, width: 1, height: 1, fps: 1 }} }}"#
     );
     let usb = format!(r#"{{ port: {x}, manufacturer: {x}, product: {x}, vendor_id: {x}, product_id: {x}, speed: {x} }}"#);
     let opts = format!(r#"{{ groupName: () => {x}, time: () => {x} }}"#);
@@ -2454,4 +2481,96 @@ fn capture_card_modes_in_the_list() {
         js(&mut c, "cardOptions({ mode: '1920x1080@60', modes: ['1280x720@60'] })"),
         r#"[["auto","Automatic (recommended)"],["1920x1080@60","1920×1080, 60 Hz (this card does not have it)"],["1280x720@60","1280×720, 60 Hz"]]"#
     );
+}
+
+/// The decoder is behind, so the preview leaves a frame out: every frame after it needs
+/// that one, and a broken picture stayed until the next keyframe (before 1.6.0).
+#[test]
+fn after_a_frame_that_is_left_out_the_preview_waits_for_a_keyframe() {
+    let mut c = page();
+    js(
+        &mut c,
+        "globalThis.play = (frames) => { let st = {}, out = ''; for (const [key, queue, gen, restart] of frames) { st = frameGate(st, { key, queue, gen: gen ?? 1, restart }); out += st.decode ? 'D' : '-'; } return out; }",
+    );
+    let mut play = |frames: &str| js(&mut c, &format!("play([{frames}])"));
+    assert_eq!(play("[false,0],[true,0],[false,0],[false,10]"), r#""-DDD""#, "starts with a keyframe");
+    assert_eq!(play("[true,0],[false,11],[false,3],[false,0],[true,0],[false,0]"), r#""D---DD""#);
+    assert_eq!(play("[true,0],[true,50],[false,0]"), r#""DDD""#, "a keyframe is never left out");
+    assert_eq!(play("[true,0],[false,0,2],[false,0,2],[true,0,2],[false,0,2,true],[false,0,2],[true,0,2]"), r#""D--D--D""#, "a new video");
+    let preview = include_str!("../../web/preview.js");
+    assert!(preview.contains("gate = frameGate(gate,") && !preview.contains("needKey = false"));
+}
+
+#[test]
+fn the_browser_says_what_it_can_play() {
+    let mut c = page();
+    js(&mut c, "globalThis.info = (a, sw) => { const m = decoderInfo(a, sw); return [m.type, m.hardware, m.width, m.height, m.fps]; }");
+    js(&mut c, "globalThis.yes = { supported: true, smooth: true, powerEfficient: true }");
+    js(&mut c, "globalThis.hw = { hardware: true, any: true, media: yes }");
+    let mut info = |a: &str| js(&mut c, &format!("info({a})"));
+    let old = r#"["decoder_info",false,1920,1080,30]"#;
+    assert_eq!(info("[hw, hw, hw, hw], false"), r#"["decoder_info",true,3840,2160,30]"#);
+    assert_eq!(info("[{ ...hw, media: { supported: true, smooth: false } }, hw, hw, hw], false"), r#"["decoder_info",true,2560,1440,60]"#);
+    assert_eq!(
+        info("[{}, {}, {}, { hardware: false, any: true, media: yes }], false"),
+        r#"["decoder_info",false,1920,1080,60]"#,
+        "a fast processor"
+    );
+    // An old browser without mediaCapabilities: only hardware is a clear yes.
+    assert_eq!(info("[{}, {}, {}, { hardware: true, any: true, media: null }], false"), r#"["decoder_info",true,1920,1080,60]"#);
+    assert_eq!(info("[{}, {}, {}, { hardware: false, any: true, media: null }], false"), old);
+    assert_eq!(info("[{ hardware: false, any: false, media: yes }], false"), old, "WebCodecs says no");
+    for nothing in ["[], false", "[null, undefined], false", "[hw, hw, hw, hw], true", "[], true"] {
+        assert_eq!(info(nothing), old, "{nothing}");
+    }
+    // The server's rule and the message agree, field by field.
+    let m: tapkvm_proto::Control = serde_json::from_str(&js(&mut c, "decoderInfo([hw], false)")).unwrap();
+    assert_eq!(m, tapkvm_proto::Control::DecoderInfo { decoder: "WebCodecs".into(), hardware: true, width: 3840, height: 2160, fps: 30 });
+    // The size goes to the browser too: without it, 1080p30 and 4K get the same answer.
+    let v = "{ codec: 'avc1.640033', width: 3840, height: 2160 }";
+    assert_eq!(
+        js(&mut c, &format!("decoderConfigs({v}, false).map((x) => [x.codec, x.codedWidth, x.codedHeight, x.hardwareAcceleration])")),
+        r#"[["avc1.640033",3840,2160,"prefer-hardware"],["avc1.640033",3840,2160,"no-preference"]]"#
+    );
+    assert_eq!(js(&mut c, &format!("decoderConfigs({v}, true).map((x) => x.hardwareAcceleration)")), r#"["prefer-software"]"#);
+}
+
+#[test]
+fn the_video_settings_say_what_is_possible() {
+    let mut c = page();
+    let mut text = |e: &str| js(&mut c, e);
+    assert_eq!(text("decoderText(null)"), r#""not known: at most 1080p at 30""#);
+    assert_eq!(
+        text("decoderText({ name: 'VAAPI', hardware: true, width: 3840, height: 2160, fps: 30 })"),
+        r#""3840×2160 at 30, hardware (VAAPI)""#
+    );
+    assert_eq!(text("decoderText({ name: '', hardware: false, width: 0, height: 8192, fps: 240 })"), r#""at most 1080p at 30, software""#);
+    assert_eq!(
+        text("maxModeOptions({ on_request: { p1080: 60, p1440: 0, p2160: 0 } }).map(([v, t]) => v + (t.includes('cannot') ? '-' : '+'))"),
+        r#"["auto+","1080p30+","1080p60+","1440p60-","2160p30-"]"#
+    );
+    assert_eq!(text("maxModeOptions(undefined).length"), "5");
+    let choices = "encoder_choices: [{ value: 'nvh264enc', label: 'NVENC' }, { value: 'x264enc', label: 'x264enc' }]";
+    assert_eq!(
+        text(&format!("encoderOptions({{ encoder_mode: 'auto', {choices} }}).map((o) => o[1])")),
+        r#"["Automatic (recommended)","Software only (processor)","NVENC (nvh264enc)","x264enc"]"#
+    );
+    assert_eq!(
+        text(&format!("encoderOptions({{ encoder_mode: '', encoder_config: 'va', {choices} }})[0]")),
+        r#"["","As in the config file (va)"]"#
+    );
+    assert_eq!(
+        text(&format!("encoderOptions({{ encoder_mode: 'qsvh264enc', {choices} }}).at(-1)")),
+        r#"["qsvh264enc","qsvh264enc (does not work now)"]"#
+    );
+    let ladder = "[{ width: 2560, height: 1440, fps: 60, bitrate_kbps: 18000 }]";
+    assert_eq!(
+        text(&format!("budgetText({ladder}, 16000)")),
+        r#""The best level, 2560×1440 at 60, needs 21200 kbit/s for each viewer. The saved budget is too low for it, so viewers get a lower level.""#
+    );
+    assert!(text(&format!("budgetText({ladder}, 21200)")).contains("enough for 1 viewer."));
+    assert!(text(&format!("budgetText({ladder}, 200000)")).contains("enough for 9 viewers."));
+    assert_eq!(text("budgetText([], 16000)"), r#""""#);
+    assert_eq!(text("[levelNote({ held: false }, {}), levelNote({ held: true }, { slow: 'slow' })]"), r#"[null,"slow"]"#);
+    assert!(text("levelNote({ held: true }, {})").contains("A viewer cannot play"));
 }

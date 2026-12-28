@@ -82,6 +82,18 @@ pub const SCHEMA: &[Key] = &[
         "auto",
         "mode of a USB or PCIe capture card: auto, or a size and a frame rate like 1920x1080@30",
     ),
+    k(
+        "video.max_mode",
+        en(crate::pipeline::limit::MaxMode::NAMES),
+        "auto",
+        "largest video that viewers get. auto is what the encoder can do. More than 1080p30 is used only while each viewer can play it",
+    ),
+    k(
+        "video.encoder_mode",
+        text("encoder_mode"),
+        "",
+        "video encoder: auto, software, or a GStreamer element like nvh264enc (empty = [video] encoder of the config file)",
+    ),
     k("video.edid_force", B, "0", "offer only the chosen mode to the HDMI source, like a one-mode dummy plug"),
     k("quality.auto", B, "1", "adapt quality to viewers and Wi-Fi"),
     k("quality.pinned_level", int(0, 3), "0", "fixed quality level when quality.auto=0 (0 = best)"),
@@ -292,6 +304,7 @@ pub const INTERNAL: &[(&str, &str)] = &[
     ("power.pins_board", "the board that the power pins were set for (confirm them in the power settings)"),
     ("network.last_addresses", "the private network addresses of this device at the last check, to notice a change"),
     ("video.edid_learned", "720p rate the last HDMI source locked on"),
+    ("video.encoder_speed", "how fast the video encoder of this computer is, measured once"),
     ("video.edid_fallback", "automatic 1080p25 fallback memory (reset: set video.edid_profile)"),
     ("backup.last", "time of the last backup, by hand or scheduled"),
     ("backup.last_scheduled", "time of the last scheduled backup (the schedule counts from it)"),
@@ -428,6 +441,10 @@ pub fn validate(key: &str, value: &str) -> Result<String, String> {
                         Err(format!("{key}: auto, or a size and a frame rate like 1920x1080@30"))
                     }
                 }
+                "encoder_mode" => match crate::encoders::Mode::parse(v) {
+                    Some(_) => Ok(v.to_string()),
+                    None => Err(format!("{key}: auto, software, or an encoder like nvh264enc (System → Hardware shows them)")),
+                },
                 "ipv4" => {
                     if v.is_empty() || v.parse::<std::net::Ipv4Addr>().is_ok() {
                         Ok(v.to_string())

@@ -360,6 +360,7 @@ const ACTION_PERMS = [
   { sel: "#btn-restart-pipe", route: "POST /api/input/restart", perm: "input.control" },
   { sel: "#rec-toggle", route: "POST /api/recording/stop", perm: "recording.manage" },
   { sel: "#btn-flush", route: "POST /api/system/flush", perm: "settings.manage" },
+  { sel: "#ve-test", route: "POST /api/system/encoders/test", perm: "settings.manage" },
 
   // Part B: System. `server`: the row's data-perm comes from that field of the
   // server's list (each job and switch says what it needs, P-B2); the route
@@ -546,10 +547,11 @@ function groupsRows(cat) {
 
 function viewerRows(viewers, { time = String } = {}) {
   if (!(viewers || []).length) return `<tr><td class="muted">No viewers connected.</td></tr>`;
-  return `<tr><th>User</th><th>Device</th><th>IP</th><th>Connected</th><th>Sent</th><th>RTT</th><th>State</th><th></th></tr>` +
+  return `<tr><th>User</th><th>Device</th><th>IP</th><th>Connected</th><th>Sent</th><th>RTT</th><th>Can play</th><th>State</th><th></th></tr>` +
     viewers.map((v) => `<tr><td>${esc(v.user)}</td><td>${esc(v.device_name)} <span class="muted">${esc(v.platform)}</span></td>
       <td class="mono">${esc(v.ip)}</td><td>${esc(time(v.connected_at))}</td><td>${esc(fmtBytes(v.bytes_sent))}</td>
       <td>${v.rtt_ms != null ? esc(v.rtt_ms + " ms") : "–"}</td>
+      <td class="small">${esc(decoderText(v.decoder))}</td>
       <td>${v.lagging ? '<span class="chip warn">lagging</span>' : '<span class="chip ok">ok</span>'}${v.skipped ? ` <span class="muted">${esc(v.skipped)} skipped</span>` : ""}</td>
       <td class="actions"><button class="btn btn-sm btn-danger" data-kick="${esc(v.id)}" data-perm="devices.manage">Disconnect</button></td></tr>`).join("");
 }
@@ -802,6 +804,7 @@ const SYSTEM_LOADS = [
   { load: "loadAutomations", get: "/api/automations", perm: "settings.view" },
   { load: "loadHealth", get: "/api/health", perm: "dashboard.view" },
   { load: "loadHardware", get: "/api/system/hardware", perm: "dashboard.view" },
+  { load: "loadEncoders", get: "/api/system/encoders", perm: "dashboard.view" },
   { load: "loadShares", get: "/api/shares", perm: "settings.view" },
   { load: "loadUsb", get: "/api/usb", perm: "settings.view" },
   { load: "loadUsb", get: "/api/storage/locations", perm: "settings.view|recording.manage" },
@@ -842,6 +845,7 @@ const SYSTEM_LISTS = {
   loadAutomations: ["au2-table"],
   loadHealth: ["hl-table"],
   loadHardware: ["hw-mem", "hw-net", "hw-disks", "hw-pci", "hw-usb", "hw-video", "hw-sound", "hw-power", "hw-sensors"],
+  loadEncoders: ["ve-table"],
   loadShares: ["sh-table"],
   loadUsb: ["usb-table"],
   loadRecording: ["rec-table"],
@@ -982,6 +986,27 @@ function automationRow(a) {
     <td><b>${esc(a.title)}</b><div class="muted small">${esc(a.what)}</div></td>
     <td><span class="chip ${a.on ? "ok" : ""}">${esc(a.state)}</span></td>
     <td class="actions">${a.switch ? `<label class="check"><input type="checkbox" data-au2="${esc(a.id)}" ${a.on ? "checked" : ""} data-perm="${esc(a.set_perm)}"> on</label>` : ""}${a.link ? ` <a class="btn btn-sm" href="${esc(a.link)}">Settings</a>` : ""}</td></tr>`;
+}
+/** System → Hardware → Video encoders: the rows of the table, then the hardware without an encoder. */
+function encoderRows(v) {
+  const STATE = { works: ["works", "ok"], failed: ["does not work", "err"], untested: ["not tested", ""] };
+  const row = (name, sub, [text, cls], used, why) => `<tr>
+    <td>${esc(name)}<div class="muted small font-mono">${esc(sub)}</div></td>
+    <td><span class="chip ${cls}">${text}</span>${used ? ' <span class="chip ok">in use</span>' : ""}</td><td class="small">${esc(why || "–")}</td></tr>`;
+  return [
+    ...(v.encoders || []).map((e) => row(e.name, [e.element, e.device].filter(Boolean).join(", "), STATE[e.state] || STATE.untested, e.selected,
+      e.reason || (e.hardware ? "" : "Encodes on the processor"))),
+    ...(v.missing || []).map((m) => row(m.name, "", ["no encoder", "warn"], false, m.reason)),
+  ];
+}
+/** The sizes that the encoder in use can do, in one sentence, and why. */
+function encoderLimitText(v) {
+  const names = [["p2160", "4K"], ["p1440", "1440p"], ["p1200", "1200p"], ["p1080", "1080p"], ["p720", "720p"]];
+  const list = (r) => names.filter(([k]) => r?.[k] > 0).map(([k, n]) => `${n} at ${Number(r[k])}`).join(", ");
+  const l = v.limit;
+  if (!l) return "";
+  const more = list(l.on_request) !== list(l.auto) ? ` If you select it: ${list(l.on_request)}.` : "";
+  return `The encoder in use can do these sizes (frames a second): ${list(l.auto)}.${more} Reason: ${l.reason}.`;
 }
 /** System → Storage & backup → Network shares: one share. */
 function shareRow(s) {
@@ -1464,4 +1489,80 @@ function cardOptions(card) {
   return [["auto", "Automatic (recommended)"],
     ...(missing ? [[card.mode, `${text(card.mode)} (this card does not have it)`]] : []),
     ...card.modes.map((m) => [m, text(m)])];
+}
+
+/** Which frames the preview decodes. Each frame needs the one before it, so after one
+ *  that is left out, everything waits for the next keyframe. `st` starts as {}.
+ *  `f`: key, gen (the video started again), restart, queue (frames that the decoder has). */
+function frameGate(st, f) {
+  const lost = st.needKey !== false || f.gen !== st.gen || !!f.restart;
+  // A decoder that is behind: leave frames out, or the picture gets older and older.
+  const decode = f.key || (!lost && f.queue <= 10);
+  return { gen: f.gen, needKey: !decode, decode };
+}
+
+/** The pictures above 1080p30 that a browser is asked for, the largest first. */
+const DECODER_SIZES = [
+  { width: 3840, height: 2160, fps: 30, codec: "avc1.640033" },
+  { width: 2560, height: 1440, fps: 60, codec: "avc1.640033" },
+  { width: 1920, height: 1200, fps: 60, codec: "avc1.640032" },
+  { width: 1920, height: 1080, fps: 60, codec: "avc1.64002a" },
+];
+
+/** The settings to try for a VideoDecoder, in this order. */
+function decoderConfigs(video, software) {
+  const base = { codec: video.codec, codedWidth: video.width, codedHeight: video.height, optimizeForLatency: true };
+  return (software ? ["prefer-software"] : ["prefer-hardware", "no-preference"]).map((h) => ({ ...base, hardwareAcceleration: h }));
+}
+
+/** The decoder_info message. `answers`, one for each of DECODER_SIZES: hardware and any
+ *  (isConfigSupported with and without hardware), media (mediaCapabilities, or null).
+ *  Without a clear yes, and for software, it is 1080p30: every viewer gets that. */
+function decoderInfo(answers, software) {
+  const can = (a) => a && (a.media ? (a.hardware || a.any) && a.media.supported && a.media.smooth : a.hardware);
+  const at = software ? -1 : DECODER_SIZES.findIndex((_, i) => can(answers[i]));
+  const size = DECODER_SIZES[at] || { width: 1920, height: 1080, fps: 30 };
+  return { type: "decoder_info", decoder: "WebCodecs", hardware: at >= 0 && !!answers[at].hardware, width: size.width, height: size.height, fps: size.fps };
+}
+
+/** A viewer's decoder, for the list of viewers. */
+function decoderText(d) {
+  if (!d) return "not known: at most 1080p at 30";
+  const how = `${d.hardware ? "hardware" : "software"}${d.name ? ` (${d.name})` : ""}`;
+  return d.width && d.height && d.fps ? `${d.width}×${d.height} at ${d.fps}, ${how}` : `at most 1080p at 30, ${how}`;
+}
+
+/** The largest video as [value, text], with what the encoder cannot do now. */
+function maxModeOptions(limit) {
+  const r = limit?.on_request || {};
+  const list = [["1080p30", "1080p at 30, 720p at 60", true], ["1080p60", "1080p at 60", r.p1080 >= 60], ["1440p60", "1440p at 60", r.p1440 >= 60], ["2160p30", "4K at 30", r.p2160 >= 30]];
+  return [["auto", "Automatic (recommended)"], ...list.map(([v, t, ok]) => [v, ok ? t : `${t} (the encoder in use cannot do it)`])];
+}
+
+/** The encoders as [value, text]: "" is the config file. */
+function encoderOptions(s) {
+  const list = [["auto", "Automatic (recommended)"], ["software", "Software only (processor)"],
+    ...(s.encoder_choices || []).map((c) => [c.value, c.label && c.label !== c.value ? `${c.label} (${c.value})` : c.value])];
+  // `encoder` of the config file counts until something is selected here.
+  const file = s.encoder_config || "auto";
+  if (!s.encoder_mode) list.unshift(["", file === "auto" ? "Automatic (not changed)" : `As in the config file (${file})`]);
+  else if (!list.some(([v]) => v === s.encoder_mode)) list.push([s.encoder_mode, `${s.encoder_mode} (does not work now)`]);
+  return list;
+}
+
+/** What the best level needs from the uplink. Automatic quality keeps 15 % free. */
+function budgetText(ladder, budget) {
+  const top = (ladder || [])[0];
+  if (!top) return "";
+  const need = Math.ceil(top.bitrate_kbps / 0.85 / 100) * 100;
+  const n = Math.floor((budget * 0.85) / top.bitrate_kbps);
+  return `The best level, ${top.width}×${top.height} at ${top.fps}, needs ${need} kbit/s for each viewer. ` +
+    (n ? `The saved budget is enough for ${n} viewer${n === 1 ? "" : "s"}.` : "The saved budget is too low for it, so viewers get a lower level.");
+}
+
+/** Dashboard: why the best level is not in use. */
+function levelNote(quality, input) {
+  if (input?.slow) return input.slow;
+  if (!quality?.held) return null;
+  return "A viewer cannot play the best level, or did not say that it can. All viewers get at most 1080p at 30 until it leaves.";
 }

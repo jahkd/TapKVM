@@ -1,6 +1,7 @@
 //! The video pipeline text: capture → (scale/rate) → encoder → byte stream.
 
-use super::{Backend, Encoder};
+use super::encoder::h264_level;
+use super::{Backend, Encoder, VaRate};
 use crate::quality::{Level, SourceMode};
 
 /// Everything needed to build one video pipeline.
@@ -8,6 +9,10 @@ use crate::quality::{Level, SourceMode};
 pub struct VideoParams {
     pub backend: Backend,
     pub encoder: Encoder,
+    /// The element of another GPU than the first one, else `None` ([`super::Candidate`]).
+    pub element: Option<String>,
+    /// How a VA encoder keeps the bitrate.
+    pub va_rate: VaRate,
     pub device: String,
     pub src: SourceMode,
     pub level: Level,
@@ -126,6 +131,7 @@ pub fn video_args(p: &VideoParams) -> Vec<String> {
     // ---- encoder
     let kf = (p.keyframe_interval_s.max(1) * l.fps.max(1)).max(1);
     let kbps = l.bitrate_kbps;
+    let element = p.element.as_deref().unwrap_or(p.encoder.element());
     match p.encoder {
         // Another SoC's V4L2 stateful encoder (i.MX 8M Plus, Amlogic/Allwinner
         // vendor kernels…): only standard controls, no Pi caps; h264parse
@@ -148,19 +154,27 @@ pub fn video_args(p: &VideoParams) -> Vec<String> {
         }
         // Only the essentials, so older gstreamer-rockchip builds accept it:
         // `bps` target, `gop` keyframe interval. h264parse below repeats SPS/PPS.
-        Encoder::Mpp => add(&format!("! mpph264enc bps={} gop={kf}", kbps * 1000)),
+        // An older plugin marks each stream as level 4.0, and a decoder can refuse a
+        // larger one. So the level is explicit where 4.0 is not enough.
+        Encoder::Mpp => {
+            add(&format!("! mpph264enc bps={} gop={kf}", kbps * 1000));
+            let level = h264_level(l.width, l.height, l.fps);
+            if level > 40 {
+                add(&format!("level={level}"));
+            }
+        }
         // PC GPU encoders take NV12; videoconvert turns UYVY/I420 into it on the CPU
         // (cheap next to the encode). Options are the ones verified on real
         // hardware or documented for the element; an unknown one would make
         // gst-launch fail, so nothing optional is set.
         Encoder::Nvenc => {
-            add(&format!("! videoconvert ! video/x-raw,format=NV12 ! nvh264enc bitrate={kbps} gop-size={kf} zerolatency=true"))
+            add(&format!("! videoconvert ! video/x-raw,format=NV12 ! {element} bitrate={kbps} gop-size={kf} zerolatency=true"))
         }
         Encoder::Va | Encoder::VaLp => add(&format!(
-            "! videoconvert ! video/x-raw,format=NV12 ! {} bitrate={kbps} key-int-max={kf} b-frames=0 rate-control=vbr",
-            p.encoder.element()
+            "! videoconvert ! video/x-raw,format=NV12 ! {element} bitrate={kbps} key-int-max={kf} b-frames=0 rate-control={}",
+            p.va_rate.as_str()
         )),
-        Encoder::Qsv => add(&format!("! videoconvert ! video/x-raw,format=NV12 ! qsvh264enc bitrate={kbps} gop-size={kf}")),
+        Encoder::Qsv => add(&format!("! videoconvert ! video/x-raw,format=NV12 ! {element} bitrate={kbps} gop-size={kf}")),
         Encoder::Vulkan => add(&format!(
             "! videoconvert ! video/x-raw,format=NV12 ! vulkanupload ! vulkanh264enc bitrate={kbps} idr-period={kf} b-frames=0 rate-control=vbr"
         )),
@@ -195,6 +209,8 @@ mod tests {
         VideoParams {
             backend,
             encoder,
+            element: None,
+            va_rate: VaRate::Vbr,
             device: "/dev/video0".into(),
             src: SourceMode { width: 1920, height: 1080, fps: 30 },
             level,
@@ -317,6 +333,8 @@ mod gpu_tests {
         let p = VideoParams {
             backend: Backend::Uvc,
             encoder: e,
+            element: None,
+            va_rate: VaRate::Vbr,
             device: "/dev/video0".into(),
             src: SourceMode { width: 1920, height: 1080, fps: 30 },
             level: l,
@@ -356,6 +374,52 @@ mod gpu_tests {
                 .contains("nvvidconv ! video/x-raw(memory:NVMM),format=NV12 ! nvv4l2h264enc bitrate=6000000 iframeinterval=30")
         );
         assert!(args(Encoder::Mpp).contains("mpph264enc bps=6000000 gop=30"));
+    }
+
+    /// Up to level 4.0 the text is that of 1.5.1. Above it, the level is explicit for MPP.
+    #[test]
+    fn a_large_picture_gets_its_level_and_another_gpu_its_element() {
+        use super::super::encoder::h264_level;
+        for (w, h, fps, level) in [
+            (1920, 1080, 30, 40),
+            (1280, 720, 60, 40),
+            (1920, 1080, 50, 42),
+            (1920, 1080, 60, 42),
+            (1920, 1200, 60, 50),
+            (2560, 1440, 60, 51),
+            (3840, 2160, 30, 51),
+            (4096, 2160, 60, 52),
+            (8192, 8192, 240, 52),
+        ] {
+            assert_eq!(h264_level(w, h, fps), level, "{w}x{h}@{fps}");
+        }
+        let text = |encoder, element: Option<&str>, fps| {
+            let l = Level { width: 1920, height: 1080, fps, bitrate_kbps: 6000 };
+            video_args(&VideoParams {
+                backend: Backend::Test,
+                encoder,
+                element: element.map(String::from),
+                va_rate: VaRate::Cbr,
+                device: String::new(),
+                src: SourceMode { width: 1920, height: 1080, fps },
+                level: l,
+                keyframe_interval_s: 1,
+                zero_copy: false,
+                pixel_format: None,
+                colorimetry: None,
+                test_overlay: false,
+                pi_codec: false,
+                milli: None,
+            })
+            .join(" ")
+        };
+        assert!(text(Encoder::Mpp, None, 30).contains("! mpph264enc bps=6000000 gop=30 ! h264parse"));
+        assert!(text(Encoder::Mpp, None, 60).contains("! mpph264enc bps=6000000 gop=60 level=42 ! h264parse"));
+        assert!(
+            text(Encoder::Va, Some("varenderD129h264enc"), 30)
+                .contains("! varenderD129h264enc bitrate=6000 key-int-max=30 b-frames=0 rate-control=cbr")
+        );
+        assert!(text(Encoder::Nvenc, Some("nvh264device1enc"), 30).contains("! nvh264device1enc bitrate=6000"));
     }
 
     #[test]

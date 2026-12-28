@@ -781,6 +781,7 @@ async function refresh(fromTimer) {
     ["Bitrate", v ? `${(v.bitrate_kbps / 1000).toFixed(1)} Mbps` : "–"],
     ["Codec", v?.codec],
     ["Quality", `level ${q.level} of ${q.ladder.length - 1} · ${s.stream.auto_quality ? "automatic" : "fixed"}`],
+    ["Note", levelNote(q, s.input)],
     ["Uplink budget", `${(q.effective_budget_kbps / 1000).toFixed(1)} Mbps` + (q.effective_budget_kbps < q.budget_kbps ? ` (learned, configured ${(q.budget_kbps / 1000).toFixed(1)})` : "")],
     ["Viewers", `${s.viewers} / ${s.max_viewers}`],
     ["Recording", s.recording?.active ? `${s.recording.file || "starting…"} · ${fmtBytes(s.recording.bytes)}` : null],
@@ -1677,7 +1678,7 @@ on("#hl-run", "click", guard(async () => {
 // P-B1: each card loads on its own, and only what this user may read
 // (pure.js SYSTEM_LOADS); nothing waits for another card, and opening the
 // page never asks for the authenticator code.
-const SYSTEM_LOADERS = { loadUpdate, loadOps, loadTerminal, loadModules, loadPackages, loadSystemTools, loadJobs, loadSysUpdates, loadAutomations, loadHealth, loadHardware, loadShares, loadUsb, loadRecording, loadLinuxUsers };
+const SYSTEM_LOADERS = { loadUpdate, loadOps, loadTerminal, loadModules, loadPackages, loadSystemTools, loadJobs, loadSysUpdates, loadAutomations, loadHealth, loadHardware, loadEncoders, loadShares, loadUsb, loadRecording, loadLinuxUsers };
 async function loadSystem() {
   const loads = systemLoads(state.perms, state.elevatedUntil > Date.now());
   for (const n of loads) guard(SYSTEM_LOADERS[n])();
@@ -2693,6 +2694,15 @@ async function loadSettings() {
     ? ladder.map((l, i) => `<option value="${Number(i)}">${Number(i)}: ${Number(l.width)}×${Number(l.height)} @ ${Number(l.fps)} fps, ${esc((l.bitrate_kbps / 1000).toFixed(0))} Mbps</option>`).join("")
     : `<option value="${Number(s.pinned_level)}" disabled>Levels appear once an HDMI source is connected</option>`;
   $("#q-level").value = s.pinned_level;
+  $("#q-budget-need").textContent = budgetText(ladder, s.budget_kbps);
+  const options = (sel, list, value) => {
+    $(sel).innerHTML = list.map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join("");
+    $(sel).value = value;
+  };
+  options("#q-max", maxModeOptions(s.encoder_limit), s.max_mode || "auto");
+  options("#q-encoder", encoderOptions(s), s.encoder_mode || "");
+  $("#q-encoder-note").textContent = s.encoder_instead ? `${s.encoder_instead} TapKVM selects the encoder automatically.` : "";
+  $("#q-encoder-note").classList.toggle("hidden", !s.encoder_instead);
   $("#a-enabled").checked = s.audio_enabled;
   $("#edid-profile").innerHTML = s.edid_choices.map((c) => `<option value="${esc(c.value)}">${esc(c.label)}</option>`).join("");
   $("#edid-profile").value = s.edid_profile;
@@ -3292,7 +3302,8 @@ on("#totp-codes", "click", guard(async () => {
 }));
 bindForm("#q-form", async (e) => {
   e.preventDefault();
-  await withRisk("/api/settings", { quality_auto: $("#q-auto").checked, pinned_level: +$("#q-level").value, budget_kbps: +$("#q-budget").value, beyond_board_limit: $("#q-beyond").checked }, RISK);
+  await withRisk("/api/settings", { quality_auto: $("#q-auto").checked, pinned_level: +$("#q-level").value, budget_kbps: +$("#q-budget").value, beyond_board_limit: $("#q-beyond").checked, max_mode: $("#q-max").value,
+    ...($("#q-encoder").value ? { encoder_mode: $("#q-encoder").value } : {}) }, RISK);
   guard(loadRisks)();
   toast("Quality settings saved");
 });
@@ -3916,6 +3927,21 @@ async function loadHardware() {
   renderHardware(state.hardware);
 }
 on("#hw-refresh", "click", guard(loadHardware));
+let vePoll = null;
+/** Which encoders work (1.6.0). It asks again while a test runs. */
+async function loadEncoders() {
+  clearTimeout(vePoll);
+  showEncoders(await api("/api/system/encoders"));
+}
+function showEncoders(v) {
+  hwTable($("#ve-table"), ["Encoder", "State", "Why"], encoderRows(v));
+  chip($("#ve-chip"), v.testing ? "testing…" : "", v.testing ? "warn" : "hidden");
+  $("#ve-limit").textContent = encoderLimitText(v);
+  $("#ve-notes").innerHTML = (v.notes || []).map((n) => `<li>${esc(n)}</li>`).join("");
+  $("#ve-test").disabled = !!v.testing;
+  if (v.testing && state.tab === "system") vePoll = setTimeout(guard(loadEncoders), 2000);
+}
+on("#ve-test", "click", guard(async () => { clearTimeout(vePoll); showEncoders(await post("/api/system/encoders/test", {})); }));
 // Through the server, so that taking the list away is in the audit trail.
 on("#hw-download", "click", () => download("/api/system/hardware/download"));
 /** Dashboard: the interfaces and disks at a glance. */

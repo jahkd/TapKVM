@@ -182,6 +182,8 @@ grant a permission they do not hold or act on an account with more permissions (
 | POST | `/api/stream/plain` | security.manage | yes |  | `plain_set` |
 | POST | `/api/stream/plain-token` | stream.view |  |  | `plain_token` |
 | GET | `/api/system/diagnostics` | logs.view | yes |  | `diagnostics` |
+| GET | `/api/system/encoders` | dashboard.view |  |  | `encoders_get` |
+| POST | `/api/system/encoders/test` | settings.manage |  |  | `encoders_test` |
 | POST | `/api/system/flush` | settings.manage |  |  | `flush_db` |
 | GET | `/api/system/hardware` | dashboard.view |  |  | `hardware_get` |
 | GET | `/api/system/hardware/download` | dashboard.view |  |  | `hardware_download` |

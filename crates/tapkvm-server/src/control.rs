@@ -850,6 +850,10 @@ pub async fn execute(db: &Db, app: Option<&App>, c: Ctl) -> anyhow::Result<Value
                 }
             };
             cs::validate_together(&after, &server_ports).map_err(|e| anyhow::anyhow!(e))?;
+            // Only the running server knows which encoders work.
+            if let (Some(a), Some((_, Some(v)))) = (app, norm.iter().rev().find(|(k, _)| k == crate::encoders::KEY_MODE)) {
+                a.encoders.check_mode(&a.cfg, v).await.map_err(|e| anyhow::anyhow!(e))?;
+            }
             if norm.iter().any(|(k, _)| [crate::os_updates::KEY_FROM, crate::os_updates::KEY_TO].contains(&k.as_str())) {
                 cs::check_update_window(&after).map_err(|e| anyhow::anyhow!(e))?;
             }
@@ -1029,6 +1033,10 @@ mod setting_tests {
             ("video.edid_profile", "auto", "4k"),
             ("video.card_mode", "1280x720@60", "4k"),
             ("video.card_mode", "auto", "1280x720"),
+            ("video.max_mode", "1440p60", "8k"),
+            ("video.max_mode", "auto", ""),
+            ("video.encoder_mode", "software", "filesink"),
+            ("video.encoder_mode", "varenderD129h264enc", "nvh264enc ! filesink"),
             ("kvm.enabled", "1", "maybe"),
             ("kvm.mouse_mode", "relative", "tablet"),
             ("kvm.rel_step", "8", "0"),

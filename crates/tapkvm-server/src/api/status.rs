@@ -25,6 +25,8 @@ pub(crate) async fn status(State(app): St, h: HeaderMap, m: Method) -> R {
         let now = std::time::Instant::now();
         json!({
             "level": q.level(),
+            // Level 0 is not in use because of a viewer.
+            "held": q.held(),
             "pinned": q.pinned(),
             "budget_kbps": q.cfg.budget_kbps,
             "effective_budget_kbps": q.effective_budget(now),

@@ -226,6 +226,11 @@ use one of these. The preview counts as one viewer.
 - **Fit**: the full picture, with bars.
 - **Fill**: no bars, the edges are cut off.
 
+*video decoding* is *Automatic* or *Software*. Select *Software* if the picture is
+green, broken or black only in this browser. The processor of your computer then
+decodes the video. All viewers get at most 1080p at 30 while this preview is open.
+If the browser has no software decoder, the page says so and uses *Automatic*.
+
 Clicks and the mouse follow the picture in every mode. *Full screen* also
 works while you only watch. In full screen, a bar stays at the top, above the
 picture. It has *Take control* / *Release control*, the picture mode, *Exit
@@ -559,6 +564,24 @@ together. Each board has a recommended top bitrate:
 - A Zero 2 W sends at most 4 Mbit/s, and a Pi 3 at most 5 Mbit/s.
 - A Pi 4 and newer have no limit. Some other boards have one, and the page shows it.
 
+*Largest video* is the largest picture that viewers can get. *Automatic* uses what
+the encoder of the box can do. On a Raspberry Pi, this is 1080p at 30 or 720p at 60.
+A PC with a good graphics card can send 1080p at 60, 1440p at 60 or 4K at 30.
+For more than 1080p at 30, all of these must be true:
+- The source sends it, and the capture card can capture it. Set the mode in *Capture card mode*.
+- Each connected viewer can play it. One older app or Home Assistant brings all viewers to 1080p at 30.
+- The uplink budget is high enough. The line below the budget shows what the best level needs.
+
+If the encoder is too slow in use, TapKVM goes back to 1080p at 30. The line *Note* in
+*Dashboard → Stream* shows the reason. *Dashboard → Connected viewers* shows what each viewer can play.
+
+*Video encoder* selects the part of the box that makes the video:
+- *Automatic* is correct for most boxes. It uses the first encoder that works.
+- *Software only* uses the processor. Try it if the picture is broken in all apps.
+- The other entries are the encoders that passed the test of TapKVM.
+
+The picture stops for a moment when you change it. The server does not restart.
+
 **HDMI input mode** (*Settings → Video & audio*): the resolution that the box asks the source for:
 
 | Mode | Best for |
@@ -585,7 +608,7 @@ and the Pi Zero cannot capture or encode it.
 replaces the HDMI input mode. The list shows the sizes and frame rates of your card.
 - *Automatic* is correct for most cards.
 - Select *1280×720, 60 Hz* for the smoothest mouse pointer.
-- Viewers get 1080p with at most 30 frames a second, and 720p with at most 60.
+- To send more than 1080p at 30, select a mode that has it. *Automatic* uses 1080p at 30.
 - If you connect another card that does not have the saved mode, TapKVM uses the nearest one.
 
 If you disconnect the card, the dashboard shows it. The picture comes back when you connect the card again.
@@ -936,6 +959,11 @@ This page shows the parts of the device, read from the system itself:
   model, size, serial number and mount point. *Health* shows their condition.
 - **Video and sound devices** (the capture board, its HDMI bridge chip, hardware
   encoders, sound cards) and **Power** (batteries, mains), if there are any.
+- **Video encoders:** each H.264 encoder, if it works, and the reason if it does
+  not. Also a graphics card without an encoder, and what it lacks. The line below
+  the table shows the sizes that the encoder in use can do. *Test again* repeats
+  the tests, for example after you install a driver. It needs the permission
+  *Settings*. The picture can stop for some seconds.
 - **Memory modules** on PCs: slot, size, kind, speed, maker and part number.
 - **PCI / PCIe devices**, **USB devices** and **Sensors** (temperatures, fans,
   voltages), if the system has them. A Raspberry Pi Zero has no PCI bus, and

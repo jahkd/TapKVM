@@ -410,3 +410,103 @@ async fn the_public_info_has_no_private_address() {
     let body = String::from_utf8_lossy(&r.body).into_owned();
     assert!(!body.contains("192.168.1.20") && !body.contains("fd00::20") && !body.contains("addresses"), "{body}");
 }
+
+fn picture(app: &App, width: u32, height: u32, fps: u32) {
+    let (codec, bitrate_kbps, level) = ("avc1.640033".into(), 18_000, 0);
+    app.hub.set_video_config(Some(tapkvm_proto::VideoConfig { codec, width, height, fps, bitrate_kbps, level }));
+}
+
+pub(super) fn can(width: u32, height: u32, fps: u32) -> Control {
+    Control::DecoderInfo { decoder: "test".into(), hardware: true, width, height, fps }
+}
+
+/// An app of 1.5.1 says nothing, and a small decoder says so: they get no picture above
+/// 1080p30. One that can play it gets it from the keyframe.
+#[tokio::test]
+async fn a_large_picture_goes_only_to_a_viewer_that_can_play_it() {
+    let (app, _rx) = test_app();
+    let addr = serve(app.clone()).await;
+    let t = device_token(&app, "tv").await;
+    picture(&app, 2560, 1440, 60);
+    app.hub.publish_video(b"idr", true, true, 1, false);
+    app.hub.publish_video(b"p1", false, false, 1, false);
+    let mut ws = authed(addr, &t).await;
+    let best = crate::quality::Level { width: 2560, height: 1440, fps: 60, bitrate_kbps: 18_000 };
+    assert_eq!(app.hub.weak_viewers(&best), 0, "it has a moment to say it");
+    eventually("a silent viewer counts as weak", 5, || app.hub.weak_viewers(&best) == 1).await;
+    send(&mut ws, can(1920, 1080, 60)).await;
+    eventually("the decoder is stored", 5, || app.hub.viewers_json()[0]["decoder"]["fps"] == 60).await;
+    assert_eq!(app.hub.weak_viewers(&best), 1);
+    app.hub.publish_video(b"p2", false, false, 1, false);
+    app.hub.publish_audio(b"opus", 1);
+    let kind = |b: &[u8]| FrameHeader::decode(b).unwrap().0.kind;
+    assert_eq!(kind(&next_bin(&mut ws).await), MediaKind::Audio, "the first thing that it gets is sound");
+    // The level for everyone became smaller: from the keyframe on.
+    picture(&app, 1920, 1080, 30);
+    app.hub.publish_video(b"late", false, false, 1, false);
+    app.hub.publish_video(b"small", true, true, 2, false);
+    let b = next_bin(&mut ws).await;
+    assert_eq!(FrameHeader::decode(&b).unwrap().1, b"small");
+    // Large again, and now it says that it can.
+    picture(&app, 2560, 1440, 60);
+    app.hub.publish_video(b"idr2", true, true, 3, true);
+    app.hub.publish_video(b"p3", false, false, 3, false);
+    app.hub.publish_audio(b"opus", 3);
+    assert_eq!(kind(&next_bin(&mut ws).await), MediaKind::Audio);
+    send(&mut ws, can(3840, 2160, 30)).await;
+    for want in [&b"idr2"[..], b"p3"] {
+        assert_eq!(FrameHeader::decode(&next_bin(&mut ws).await).unwrap().1, want);
+    }
+    assert_eq!(app.hub.weak_viewers(&best), 0);
+}
+
+/// Two viewers: the weak one decides for both, and its end gives the picture back.
+#[tokio::test]
+async fn one_weak_viewer_counts_until_it_leaves() {
+    let (app, _rx) = test_app();
+    let addr = serve(app.clone()).await;
+    let best = crate::quality::Level { width: 3840, height: 2160, fps: 30, bitrate_kbps: 20_000 };
+    let mut a = authed(addr, &device_token(&app, "pc").await).await;
+    let mut b = authed(addr, &device_token(&app, "old").await).await;
+    send(&mut a, can(3840, 2160, 60)).await;
+    send(&mut b, can(1920, 1080, 60)).await;
+    eventually("both said it", 5, || app.hub.viewers_json().iter().all(|v| !v["decoder"].is_null())).await;
+    assert_eq!(app.hub.weak_viewers(&best), 1);
+    assert_eq!(app.hub.sample(&best).weak, 1);
+    drop(b);
+    eventually("it left", 5, || app.hub.viewer_count() == 1).await;
+    assert_eq!(app.hub.weak_viewers(&best), 0);
+}
+
+/// The message comes from the network: nonsense and a flood change nothing for the others.
+#[tokio::test]
+async fn a_flood_of_decoder_messages_is_harmless() {
+    let (app, _rx) = test_app();
+    let addr = serve(app.clone()).await;
+    let mut ws = authed(addr, &device_token(&app, "odd").await).await;
+    for i in 0..3000u32 {
+        send(&mut ws, can(i % 2 * u32::MAX, u32::MAX, i)).await;
+    }
+    for bad in [r#"{"type":"decoder_info"}"#, r#"{"type":"decoder_info","decoder":1,"width":-5}"#] {
+        ws.send(Message::Text(bad.into())).await.unwrap();
+    }
+    let decoder = "<b>\n".repeat(1000);
+    send(&mut ws, Control::DecoderInfo { decoder, hardware: false, width: 0, height: u32::MAX, fps: u32::MAX }).await;
+    send(&mut ws, Control::Ping { t: 7 }).await;
+    while !matches!(next_ctl(&mut ws).await, Control::Pong { t: 7 }) {}
+    let v = &app.hub.viewers_json()[0]["decoder"];
+    assert_eq!((v["width"].as_u64(), v["height"].as_u64(), v["fps"].as_u64()), (Some(0), Some(8192), Some(240)), "{v}");
+    let name = v["name"].as_str().unwrap();
+    assert!(name.len() <= 32 && !name.contains('\n'), "{name:?}");
+}
+
+/// Before the sign-in it is refused like every other message.
+#[tokio::test]
+async fn decoder_info_before_the_sign_in_is_refused() {
+    let (app, _rx) = test_app();
+    let mut ws = connect(serve(app.clone()).await).await;
+    next_ctl(&mut ws).await;
+    send(&mut ws, can(3840, 2160, 60)).await;
+    assert!(matches!(next_ctl(&mut ws).await, Control::AuthError { .. }));
+    assert_eq!(app.hub.viewer_count(), 0);
+}

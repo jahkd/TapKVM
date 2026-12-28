@@ -30,7 +30,8 @@
 use crate::app::{App, SupervisorCmd};
 use crate::edid::{self, EdidProfile};
 use crate::netctl::NetdRequest;
-use crate::pipeline::{self, Backend, Encoder, VideoParams};
+use crate::pipeline::limit::{MaxMode, Rates};
+use crate::pipeline::{self, Backend, Candidate, Encoder, VideoParams};
 use crate::quality::{self, Level, Reason, SourceMode};
 use crate::v4l2;
 use std::collections::VecDeque;
@@ -88,6 +89,8 @@ struct Sup {
     /// The mode of the card that was chosen at this start.
     card: Option<v4l2::CardMode>,
     encoder: Encoder,
+    /// `encoder` with its GStreamer element (`encoders.rs`). Changed only by [`Sup::use_encoder`].
+    chosen: Candidate,
     profile: EdidProfile,
     auto_edid: bool,
     /// D94: "720p-auto": find the 720p rate this source sends.
@@ -95,8 +98,12 @@ struct Sup {
     /// Rates tried since the source was plugged in (cleared when it's unplugged or locks).
     rates_tried: Vec<EdidProfile>,
     zero_copy: bool,
+    /// The V4L2 encoder is the one of the Raspberry Pi.
+    pi_codec: bool,
     /// The hardware encoder was given up on for this run (see `on_failure`).
     sw_fallback: bool,
+    /// Failures before this encoder was in use: each one gets its own rounds.
+    fails_before: u32,
     test_overlay: bool,
     edid_applied: bool,
     generation: u16,
@@ -117,6 +124,16 @@ struct Sup {
     unsteady: bool,
     /// Mode changes at the start of the video since the last picture.
     renegotiated: u32,
+    /// The encoder was too slow for more than 1080p30 with this.
+    slow: Option<Setup>,
+}
+
+/// What decides how fast the video can be. Another one is worth a new try.
+type Setup = (SourceMode, Candidate, MaxMode);
+
+/// The largest video that the admin wants (`video.max_mode`).
+pub fn max_mode(app: &App) -> MaxMode {
+    app.db.setting("video.max_mode").ok().flatten().map_or(MaxMode::Auto, |v| MaxMode::parse(&v))
 }
 
 /// What GStreamer said last, and its first error, which names the cause.
@@ -247,6 +264,7 @@ impl Sup {
         }
         self.fails = 0;
         self.capture_fails = 0;
+        self.fails_before = 0;
         self.no_picture = 0;
         self.renegotiated = 0;
         self.rescans = 0;
@@ -263,10 +281,40 @@ impl Sup {
             c = cmds.recv() => match c {
                 None => Some(Outcome::Shutdown),
                 Some(SupervisorCmd::ApplyQuality) => { self.apply_quality_settings(); None }
+                Some(SupervisorCmd::Encoder) => { tokio::spawn(crate::encoders::follow_mode(self.app.clone())); None }
                 Some(SupervisorCmd::Restart) => Some(Outcome::Reconfigure),
                 Some(SupervisorCmd::Rescan) => Some(Outcome::Rescan),
             }
         }
+    }
+
+    fn use_encoder(&mut self, c: Candidate) {
+        self.encoder = c.encoder;
+        self.chosen = c;
+        self.fails_before = self.fails - self.capture_fails;
+    }
+
+    /// The encoders were tested again and another one is the best now.
+    fn follow_selection(&mut self) {
+        if let Some(c) = self.app.encoders.selected().filter(|c| *c != self.chosen) {
+            info!("video encoder {} instead of {}", c.element, self.chosen.element);
+            self.app.input.lock().unwrap().encoder = c.encoder.as_str().into();
+            self.use_encoder(c);
+            self.zero_copy = zero_copy(&self.app.cfg, self.backend, self.encoder, self.pi_codec);
+            self.sw_fallback = false;
+        }
+    }
+
+    /// The levels for this source, encoder and settings.
+    fn ladder(&mut self, src: SourceMode) -> Vec<Level> {
+        let app = self.app.clone();
+        let setup = (src, self.chosen.clone(), max_mode(&app));
+        if self.slow.as_ref().is_some_and(|s| *s != setup) {
+            self.slow = None;
+            app.input.lock().unwrap().slow = None;
+        }
+        let rates = if self.slow.is_some() { Rates::BASIC } else { setup.2.rates(&app.encoders.limit_of(self.backend, &self.chosen)) };
+        quality::board_ladder(src, fps_cap_1080(self.backend, self.encoder, self.profile), quality::board_limit_lifted(&app.db), &rates)
     }
 
     async fn source_mode(&mut self) -> Result<SourceMode, String> {
@@ -342,8 +390,8 @@ impl Sup {
     }
 
     fn evaluate_quality(&self, now: Instant) -> bool {
-        let sample = self.app.hub.sample();
         let mut q = self.app.quality.lock().unwrap();
+        let sample = self.app.hub.sample(&q.ladder()[0]);
         if let Some(ch) = q.evaluate(now, sample) {
             let l = q.ladder()[ch.to];
             let why = match ch.reason {
@@ -352,6 +400,8 @@ impl Sup {
                 Reason::Congestion => "network congestion",
                 Reason::Stable => "network stable",
                 Reason::Pinned => "admin setting",
+                Reason::Decoder if ch.to > ch.from => "a viewer cannot play more",
+                Reason::Decoder => "each viewer can play it",
             };
             info!(
                 "quality level {} -> {}: {}x{}@{} {} kbps ({why}, {} viewers, {} lagging, {} kbps sent, budget {} kbps)",
@@ -379,6 +429,8 @@ impl Sup {
         let params = VideoParams {
             backend: self.backend,
             encoder: self.encoder,
+            element: Some(self.chosen.element.clone()),
+            va_rate: self.chosen.va_rate,
             device: self.device.clone(),
             src,
             level,
@@ -387,7 +439,7 @@ impl Sup {
             pixel_format,
             colorimetry,
             test_overlay: self.test_overlay,
-            pi_codec: crate::v4l2::pi_codec(),
+            pi_codec: self.pi_codec,
             milli: self.card.and_then(|m| m.milli),
         };
         let args = pipeline::video_args(&params);
@@ -407,7 +459,7 @@ impl Sup {
         if self.backend == Backend::Uvc && v4l2::is_replaced(&self.device, self.card_seen.as_ref()) {
             return Outcome::NoSignal;
         }
-        let mut child = match pipeline::spawn(&app.cfg, &args) {
+        let mut child = match pipeline::spawn_with(&app.cfg, &args, self.chosen.va_driver.as_deref(), false) {
             Ok(c) => c,
             Err(e) => return Outcome::Failed(format!("cannot start {}: {e}", app.cfg.video.gst_launch)),
         };
@@ -442,7 +494,9 @@ impl Sup {
         let mut frames_prev = app.hub.frames.load(Ordering::Relaxed);
         let mut bytes_prev = app.hub.video_bytes.load(Ordering::Relaxed);
         let mut flat_secs = 0u32;
+        let mut flat_key = false;
         let mut fps_low_secs = 0u32;
+        let mut slow_secs = 0u32;
         let mut unstable_logged = false;
         let is_native = (level.width, level.height, level.fps) == (src.width, src.height, src.fps);
 
@@ -486,6 +540,9 @@ impl Sup {
                                     level: level_idx as u8,
                                 }));
                             }
+                        if au.keyframe && self.encoder != Encoder::V4l2 {
+                            flat_key = crate::diagnose::is_flat(&au.data);
+                        }
                         app.hub.publish_video(&au.data, au.keyframe, au.has_config, generation, first);
                         first = false;
                         last_frame = Some(Instant::now());
@@ -536,7 +593,8 @@ impl Sup {
                     bytes_prev = bytes;
                     // Switchable on System → Automations (D100).
                     let watch = self.app.setting_bool("auto.black_picture", true);
-                    flat_secs = if watch && self.input_state() == InputState::Locked && fps > 0.0 && kbps < FLAT_KBPS { flat_secs + 1 } else { 0 };
+                    let flat = looks_flat(self.encoder, kbps, flat_key);
+                    flat_secs = if watch && self.input_state() == InputState::Locked && fps > 0.0 && flat { flat_secs + 1 } else { 0 };
                     let flat_hint = crate::diagnose::FLAT_PICTURE.to_string();
                     if flat_secs == FLAT_AFTER {
                         info!("the source sends a flat (black) picture: {kbps} kbit/s for {FLAT_AFTER} s");
@@ -545,6 +603,17 @@ impl Sup {
                         self.set_hint(None);
                     }
                     if self.evaluate_quality(Instant::now()) {
+                        return Outcome::Reconfigure;
+                    }
+                    // More than 1080p30, and the encoder or the capture device is too slow for it.
+                    // Not while a test takes a part of the encoder. Once: the ladder keeps it in mind.
+                    let low = !level.is_basic() && self.input_state() == InputState::Locked && fps < level.fps as f32 * KEEPS_UP && !app.encoders.testing();
+                    slow_secs = if low { slow_secs + 1 } else { 0 };
+                    if slow_secs >= SLOW_AFTER {
+                        let text = crate::diagnose::too_slow(&self.chosen.element, level, fps);
+                        warn!("{text}");
+                        self.slow = Some((src, self.chosen.clone(), max_mode(&app)));
+                        app.input.lock().unwrap().slow = Some(text);
                         return Outcome::Reconfigure;
                     }
                     // D3: 1080p30 over a 2-lane CSI link may not keep up -> settle on 25.
@@ -581,8 +650,16 @@ impl Sup {
                 }
                 c = cmds.recv() => match c {
                     None => return Outcome::Shutdown,
+                    Some(SupervisorCmd::Encoder) => {
+                        tokio::spawn(crate::encoders::follow_mode(app.clone()));
+                    }
                     Some(SupervisorCmd::ApplyQuality) => {
                         self.apply_quality_settings();
+                        // Another largest video, or the encoder is measured now.
+                        let ladder = self.ladder(src);
+                        if app.quality.lock().unwrap().ladder() != ladder {
+                            return Outcome::Reconfigure;
+                        }
                         if self.evaluate_quality(Instant::now()) {
                             return Outcome::Reconfigure;
                         }
@@ -654,22 +731,20 @@ impl Sup {
         // Last resort on boards nobody has tested: hardware encoders depend on
         // the chip, its firmware and the GStreamer plugin version (on the Zero W
         // the firmware refused CBR, for example). After two recovery rounds,
-        // switch to a software encoder once: slower, but a picture. Cleared on
-        // restart, so a fixed firmware/plugin is picked up again.
-        if !capture && n - self.capture_fails == SW_FALLBACK_AFTER && self.encoder.is_hardware() && !self.sw_fallback {
-            self.sw_fallback = true;
-            for e in [Encoder::X264, Encoder::OpenH264] {
-                if pipeline::element_exists(&self.app.cfg, e.element()).await {
-                    error!(
-                        "hardware encoder {} keeps failing. Using software encoder {} until the next restart",
-                        self.encoder.as_str(),
-                        e.as_str()
-                    );
-                    self.encoder = e;
+        // use the next encoder that works: another GPU, or at the end software, which is
+        // slower, but a picture. Cleared on restart, so a fixed firmware/plugin is
+        // picked up again.
+        let own = n - self.capture_fails - self.fails_before;
+        if !capture && own == SW_FALLBACK_AFTER && self.encoder.is_hardware() && !self.sw_fallback {
+            match self.app.encoders.fall_back(&self.app.cfg, &self.chosen, &reason).await {
+                Some(c) => {
+                    error!("hardware encoder {} keeps failing. Using {} until the next restart", self.chosen.element, c.element);
+                    self.sw_fallback = !c.encoder.is_hardware();
+                    self.app.input.lock().unwrap().encoder = format!("{} (fallback)", c.encoder.as_str());
+                    self.use_encoder(c);
                     self.zero_copy = false;
-                    self.app.input.lock().unwrap().encoder = format!("{} (fallback)", e.as_str());
-                    break;
                 }
+                None => self.sw_fallback = true,
             }
         }
         self.wait(backoff, cmds).await
@@ -725,8 +800,21 @@ impl Sup {
 /// D95: below this many kbit/s the encoded picture is flat (a black frame
 /// at 720p is about 20 kbit/s; a still desktop with a keyframe every second
 /// is several hundred).
+///
+/// Only for the V4L2 encoder. The others need more for a larger black picture (nvh264enc
+/// 250 kbit/s in 4K), and less for a login prompt in 720p (openh264enc 50 kbit/s). So
+/// their keyframes tell it: `diagnose::is_flat`.
 const FLAT_KBPS: u32 = 60;
 const FLAT_AFTER: u32 = 20;
+
+fn looks_flat(e: Encoder, kbps: u32, flat_key: bool) -> bool {
+    if e == Encoder::V4l2 { kbps < FLAT_KBPS } else { flat_key }
+}
+
+/// The part of the frames that must come out. Below it for [`SLOW_AFTER`] seconds, the
+/// encoder is too slow.
+const KEEPS_UP: f32 = 0.85;
+const SLOW_AFTER: u32 = 10;
 
 /// D94: the setting value that searches the 720p rates.
 pub const RATE_AUTO: &str = "720p-auto";
@@ -835,7 +923,7 @@ fn no_device_hint(cfg: &crate::config::Config) -> &'static str {
 
 /// D211: no capture device at the start. Wait until one is there: the backend
 /// for it and its name. `None`: the server stops.
-async fn wait_for_device(app: &App, cmds: &mut mpsc::Receiver<SupervisorCmd>) -> Option<(Backend, String)> {
+async fn wait_for_device(app: &Arc<App>, cmds: &mut mpsc::Receiver<SupervisorCmd>) -> Option<(Backend, String)> {
     warn!("no capture device ({}). Waiting for one", app.cfg.video.device);
     let show = || {
         let hint = Some(no_device_hint(&app.cfg).to_string());
@@ -852,7 +940,10 @@ async fn wait_for_device(app: &App, cmds: &mut mpsc::Receiver<SupervisorCmd>) ->
     loop {
         let end = tokio::time::Instant::now() + Duration::from_secs(2);
         while let Ok(c) = tokio::time::timeout_at(end, cmds.recv()).await {
-            c?; // the settings are read when the device is there
+            // The other settings are read when the device is there.
+            if matches!(c?, SupervisorCmd::Encoder) {
+                tokio::spawn(crate::encoders::follow_mode(app.clone()));
+            }
         }
         cfg.video.device = v4l2::resolve_now(&app.cfg.video.device);
         let found = pipeline::detect_backend(&cfg).await;
@@ -867,19 +958,41 @@ async fn wait_for_device(app: &App, cmds: &mut mpsc::Receiver<SupervisorCmd>) ->
     }
 }
 
+/// Only the Raspberry Pi passes the picture from the camera connector to its encoder without a copy.
+fn zero_copy(cfg: &crate::config::Config, backend: Backend, encoder: Encoder, pi_codec: bool) -> bool {
+    cfg.video.zero_copy && backend == Backend::Tc358743 && encoder == Encoder::V4l2 && pi_codec
+}
+
 pub async fn run(app: Arc<App>, mut cmds: mpsc::Receiver<SupervisorCmd>) {
     let mut device = app.cfg.video.device.clone();
     let mut backend = pipeline::detect_backend(&app.cfg).await;
-    let encoder = pipeline::detect_encoder(&app.cfg).await;
+    app.encoders.load(&app.db);
+    // At the same time as the wait for a device: the tests of the encoders can take a while.
+    let choice = {
+        let app = app.clone();
+        tokio::spawn(async move {
+            let c = app.encoders.choose(&app.cfg).await;
+            app.input.lock().unwrap().encoder = c.encoder.as_str().into();
+            c
+        })
+    };
     if pipeline::no_device(&app.cfg, backend) {
-        app.input.lock().unwrap().encoder = encoder.as_str().into();
         match wait_for_device(&app, &mut cmds).await {
             Some((b, d)) => (backend, device) = (b, d),
             None => return,
         }
     }
+    let chosen = match choice.await {
+        Ok(c) => c,
+        Err(e) => {
+            error!("the test of the encoders stopped: {e}");
+            Encoder::X264.into()
+        }
+    };
+    let encoder = chosen.encoder;
     let (profile, auto_edid) = chosen_profile(&app);
-    let zero_copy = app.cfg.video.zero_copy && backend == Backend::Tc358743 && encoder == Encoder::V4l2 && crate::v4l2::pi_codec();
+    let pi_codec = v4l2::pi_codec();
+    let zero_copy = zero_copy(&app.cfg, backend, encoder, pi_codec);
     info!("video backend {}, encoder {}, device {}", backend.as_str(), encoder.as_str(), device);
     {
         let mut i = app.input.lock().unwrap();
@@ -896,12 +1009,15 @@ pub async fn run(app: Arc<App>, mut cmds: mpsc::Receiver<SupervisorCmd>) {
         card_seen: None,
         card: None,
         encoder,
+        chosen,
         profile,
         auto_edid,
         rate_search: rate_search(&app),
         rates_tried: vec![],
         zero_copy,
+        pi_codec,
         sw_fallback: false,
+        fails_before: 0,
         test_overlay: backend == Backend::Test && pipeline::element_exists(&app.cfg, "timeoverlay").await,
         edid_applied: false,
         generation: 0,
@@ -916,10 +1032,12 @@ pub async fn run(app: Arc<App>, mut cmds: mpsc::Receiver<SupervisorCmd>) {
         source: None,
         unsteady: false,
         renegotiated: 0,
+        slow: None,
     };
     s.apply_quality_settings();
 
     loop {
+        s.follow_selection();
         let src = match s.source_mode().await {
             Ok(m) => m,
             Err(why) => match s.on_no_signal(&why, &mut cmds).await {
@@ -935,8 +1053,11 @@ pub async fn run(app: Arc<App>, mut cmds: mpsc::Receiver<SupervisorCmd>) {
             },
         };
         let (level, idx) = {
+            let ladder = s.ladder(src);
             let mut q = app.quality.lock().unwrap();
-            q.set_ladder(quality::board_ladder(src, fps_cap_1080(s.backend, s.encoder, s.profile), quality::board_limit_lifted(&app.db)));
+            let weak = app.hub.weak_viewers(&ladder[0]);
+            q.set_ladder(ladder);
+            q.hold(Instant::now(), weak);
             (q.current(), q.level())
         };
         app.hub.update_status(|st| st.level = idx as u8);
@@ -1031,7 +1152,9 @@ mod sup_tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("data")).unwrap();
         let launch = dir.join("gst-launch-1.0");
-        std::fs::write(&launch, format!("#!/bin/sh\nD='{}'\n{script}\n", dir.display())).unwrap();
+        // Like the real one, a fake that sends pictures ends the short test of an encoder.
+        let short = if script.contains("au.bin") { "case \"$*\" in *num-buffers=5*) cat \"$D/au.bin\"; exit 0 ;; esac" } else { "" };
+        std::fs::write(&launch, format!("#!/bin/sh\nD='{}'\n{short}\n{script}\n", dir.display())).unwrap();
         std::fs::write(dir.join("gst-inspect-1.0"), "#!/bin/sh\nexit 0\n").unwrap();
         for f in ["gst-launch-1.0", "gst-inspect-1.0"] {
             use std::os::unix::fs::PermissionsExt;
@@ -1065,12 +1188,15 @@ mod sup_tests {
             card_seen: None,
             card: None,
             encoder,
+            chosen: encoder.into(),
             profile: EdidProfile::P720p60,
             auto_edid: false,
             rate_search: false,
             rates_tried: vec![],
             zero_copy: false,
+            pi_codec: false,
             sw_fallback: false,
+            fails_before: 0,
             test_overlay: false,
             edid_applied: false,
             generation: 0,
@@ -1085,6 +1211,7 @@ mod sup_tests {
             source: None,
             unsteady: false,
             renegotiated: 0,
+            slow: None,
         }
     }
 
@@ -1138,6 +1265,55 @@ mod sup_tests {
         tx.send(SupervisorCmd::Restart).await.unwrap();
         s.on_failure("video pipeline exited (status 1)".into(), &mut rx).await;
         assert!(!s.sw_fallback && s.encoder == Encoder::X264);
+    }
+
+    /// A second GPU takes over before the processor does, and it gets its own rounds.
+    #[tokio::test]
+    async fn another_hardware_encoder_takes_over_before_software() {
+        let (app, tx, mut rx, dir) = rig("next-gpu", "case \"$*\" in *qsvh264enc*|*x264enc*) cat \"$D/au.bin\"; exit 0 ;; esac; exit 1");
+        // The first line of the rig answers each short test: only these two work here.
+        let launch = dir.join("gst-launch-1.0");
+        let text = std::fs::read_to_string(&launch).unwrap();
+        std::fs::write(&launch, text.lines().filter(|l| !l.contains("num-buffers=5")).collect::<Vec<_>>().join("\n")).unwrap();
+        let mut s = sup(&app, Backend::Uvc, Encoder::Nvenc);
+        std::fs::write(dir.join("video0"), "").unwrap();
+        let mut seen = vec![];
+        for _ in 0..2 * SW_FALLBACK_AFTER {
+            tx.send(SupervisorCmd::Restart).await.unwrap();
+            s.on_failure("video pipeline exited (status 1): ERROR: from element enc".into(), &mut rx).await;
+            seen.push(s.encoder);
+        }
+        let n = SW_FALLBACK_AFTER as usize;
+        assert!(seen[..n - 1].iter().all(|e| *e == Encoder::Nvenc), "{seen:?}");
+        assert!(seen[n - 1..2 * n - 1].iter().all(|e| *e == Encoder::Qsv), "{seen:?}");
+        assert_eq!((s.encoder, s.sw_fallback), (Encoder::X264, true));
+        assert_eq!(app.input.lock().unwrap().encoder, "x264 (fallback)");
+        // The admin repairs the driver and tests again: the supervisor follows the new choice.
+        s.follow_selection();
+        assert_eq!(s.encoder, Encoder::X264, "nothing new");
+    }
+
+    /// Zero-copy capture is for the encoder of the Pi only: it ends with a change to
+    /// software (x264enc cannot read these buffers) and comes back with the Pi's encoder.
+    #[tokio::test]
+    async fn zero_copy_follows_the_encoder() {
+        let (mut app, _tx, mut rx, _dir) = rig("zero-copy", "exit 1");
+        Arc::get_mut(&mut app).unwrap().cfg.video.zero_copy = true;
+        let mut s = sup(&app, Backend::Tc358743, Encoder::V4l2);
+        (s.pi_codec, s.zero_copy) = (true, true);
+        let (l, i) = level(&app);
+        for (e, io) in [(Encoder::X264, "io-mode=auto"), (Encoder::V4l2, "io-mode=dmabuf"), (Encoder::OpenH264, "io-mode=auto")] {
+            app.encoders.select(e.into());
+            s.follow_selection();
+            s.run_pipeline(src(&app), l, i, &mut rx).await;
+            let line = app.input.lock().unwrap().pipeline.clone();
+            assert!(line.contains(io) && line.contains(e.element()), "{line}");
+        }
+        // Another board has no such encoder, also with the same names.
+        s.pi_codec = false;
+        app.encoders.select(Encoder::V4l2.into());
+        s.follow_selection();
+        assert!(!s.zero_copy);
     }
 
     /// G6 and D130: repeated "no frames" failures explain themselves: a mode
@@ -1739,6 +1915,18 @@ mod sup_tests {
         };
         let (out, ()) = tokio::join!(run, watch);
         assert!(matches!(out, Outcome::Reconfigure));
+    }
+
+    /// The Pi keeps the limit of 1.5.1. The others need more for a black 4K picture, and
+    /// less for a login prompt.
+    #[test]
+    fn only_the_pi_looks_at_the_bitrate_for_a_black_picture() {
+        for flat_key in [false, true] {
+            assert!(looks_flat(Encoder::V4l2, 59, flat_key) && !looks_flat(Encoder::V4l2, 60, flat_key));
+            for e in [Encoder::X264, Encoder::Nvenc, Encoder::Va] {
+                assert_eq!((looks_flat(e, 13, flat_key), looks_flat(e, 250, flat_key)), (flat_key, flat_key));
+            }
+        }
     }
 
     /// A simulated signal loss during the stream ends it as "no signal".

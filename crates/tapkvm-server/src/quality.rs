@@ -10,6 +10,10 @@
 //! | 2     | 720p (60 if source is 720p60, else ≤30)     | 3 Mbps  |
 //! | 3     | 720p30                                      | 2 Mbps  |
 //!
+//! With an encoder that can do more ([`Rates`], 1.6.0), level 0 is the picture of the
+//! source within that limit, at up to 20 Mbps, and level 1 is the old level 0. Then
+//! level 0 is used only while each viewer said that it can play it.
+//!
 //! Rules (all automatic unless an admin pins a level):
 //! * **Client joins:** if `bitrate × viewers` no longer fits the uplink budget,
 //!   jump straight to the best level that fits (no waiting, so we never lag first).
@@ -24,6 +28,7 @@
 //!
 //! This module is pure logic (no I/O, time is passed in) so it is unit-tested.
 
+use crate::pipeline::limit::{MAX_SIZE, Rates};
 use std::time::{Duration, Instant};
 
 /// Resolution/frame rate delivered by the HDMI source.
@@ -43,7 +48,47 @@ pub struct Level {
     pub bitrate_kbps: u32,
 }
 
+impl Level {
+    /// At most 1080p30 or 720p60: every viewer plays this, also one that says nothing.
+    pub fn is_basic(&self) -> bool {
+        self.width <= 1920 && self.height <= 1080 && self.fps <= if self.height > 720 { 30 } else { 60 }
+    }
+
+    /// Pixels a second.
+    fn rate(&self) -> u64 {
+        crate::diagnose::pixel_rate(self.width, self.height, self.fps)
+    }
+}
+
+/// What a viewer says about its decoder (`decoder_info`), within [`Decoder::new`]'s limits.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct Decoder {
+    pub name: String,
+    pub hardware: bool,
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
+}
+
+impl Decoder {
+    /// The message comes from the network: a short plain name, and sizes that exist.
+    pub fn new(name: &str, hardware: bool, width: u32, height: u32, fps: u32) -> Self {
+        let name = name.chars().filter(|c| !c.is_control()).take(32).collect::<String>().trim().to_string();
+        Self { name, hardware, width: width.min(8192), height: height.min(8192), fps: fps.min(240) }
+    }
+
+    /// The picture must fit, and its pixels a second. So 4K at 30 is also enough for
+    /// 1440p at 60, but 1080p at 240 is not enough for 4K.
+    pub fn plays(&self, l: &Level) -> bool {
+        l.is_basic()
+            || (l.width <= self.width
+                && l.height <= self.height
+                && l.rate() <= crate::diagnose::pixel_rate(self.width, self.height, self.fps))
+    }
+}
+
 /// Hard caps from the project brief: 1080p at most 30 fps, 720p at most 60 fps.
+/// [`with_top`] goes above them for an encoder that can do more.
 pub fn fps_cap_for_height(height: u32, cap_1080: u32) -> u32 {
     if height > 720 { cap_1080.min(30) } else { 60 }
 }
@@ -96,18 +141,64 @@ pub fn capped(mut l: Vec<Level>, max_kbps: u32, max_fps: u32) -> Vec<Level> {
     l
 }
 
+/// The bitrate for a level above the old limit, by its pixels a second: 1080p60 12,
+/// 1200p60 14, 1440p60 18 and 4K30 20 Mbit/s, and a line between these points.
+fn top_bitrate(l: &Level) -> u32 {
+    const POINTS: [(u64, u64); 5] =
+        [(62_208_000, 6000), (124_416_000, 12_000), (138_240_000, 14_000), (221_184_000, 18_000), (248_832_000, 20_000)];
+    let r = l.rate();
+    let kbps = POINTS.windows(2).find(|w| r <= w[1].0).map_or(20_000, |w| {
+        let ((r0, k0), (r1, k1)) = (w[0], w[1]);
+        k0 + (k1 - k0) * r.saturating_sub(r0) / (r1 - r0)
+    });
+    (kbps as u32 + 50) / 100 * 100
+}
+
+/// `base`, the ladder within the old limit, with a better level 0 where the encoder can
+/// do more than that. The old level 0 is then level 1, and levels 2 and 3 stay as they
+/// are, so a saved level keeps its meaning. `v`: the board's limits, `None` if lifted.
+pub fn with_top(base: Vec<Level>, src: SourceMode, r: &Rates, v: Option<&crate::board::Video>) -> Vec<Level> {
+    if *r == Rates::BASIC {
+        return base;
+    }
+    let mut top = [MAX_SIZE, (2560, 1440), (1920, 1200), (1920, 1080)]
+        .into_iter()
+        .find_map(|(w, h)| {
+            let (width, height) = fit(src.width.max(2), src.height.max(2), w, h);
+            let fps = r.fps(width, height);
+            (fps > 0).then(|| Level { width, height, fps: src.fps.min(fps).max(1), bitrate_kbps: 0 })
+        })
+        .unwrap_or(base[0]);
+    if let Some(v) = v {
+        for cap in [v.max_fps, if top.height > 720 { v.max_fps_1080 } else { 0 }] {
+            top.fps = if cap > 0 { top.fps.min(cap) } else { top.fps };
+        }
+    }
+    top.bitrate_kbps = top_bitrate(&top);
+    if let Some(max) = v.map(|v| v.max_bitrate_kbps).filter(|m| *m > 0) {
+        top.bitrate_kbps = top.bitrate_kbps.min(max);
+    }
+    if top.is_basic() {
+        return base;
+    }
+    vec![top, base[0], base[2], base[3]]
+}
+
 /// The ladder for this board: [`ladder`] within the board profile's limits,
 /// unless the admin accepted going beyond them (`lifted`, D142 accepted risk
 /// `video.board_limit`; the encoder's own 1080p limit still applies).
-pub fn board_ladder(src: SourceMode, cap_1080: u32, lifted: bool) -> Vec<Level> {
-    board_ladder_for(&crate::board::current().video, src, cap_1080, lifted)
+///
+/// `rates`: what the encoder can do. It counts also when the board's limits are lifted.
+pub fn board_ladder(src: SourceMode, cap_1080: u32, lifted: bool, rates: &Rates) -> Vec<Level> {
+    board_ladder_for(&crate::board::current().video, src, cap_1080, lifted, rates)
 }
 
-pub fn board_ladder_for(v: &crate::board::Video, src: SourceMode, cap_1080: u32, lifted: bool) -> Vec<Level> {
+pub fn board_ladder_for(v: &crate::board::Video, src: SourceMode, cap_1080: u32, lifted: bool, rates: &Rates) -> Vec<Level> {
     if lifted {
-        return ladder(src, cap_1080);
+        return with_top(ladder(src, cap_1080), src, rates, None);
     }
-    capped(ladder(src, board_cap_1080(cap_1080, v.max_fps_1080)), v.max_bitrate_kbps, v.max_fps)
+    let base = capped(ladder(src, board_cap_1080(cap_1080, v.max_fps_1080)), v.max_bitrate_kbps, v.max_fps);
+    with_top(base, src, rates, Some(v))
 }
 
 /// Does this board's profile limit the video at all?
@@ -174,6 +265,8 @@ pub struct Sample {
     pub lagging: u32,
     /// Measured total send rate to all viewers (kbit/s).
     pub sent_kbps: u32,
+    /// Viewers that cannot play level 0, or did not say that they can.
+    pub weak: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -183,6 +276,8 @@ pub enum Reason {
     Congestion,
     Stable,
     Pinned,
+    /// A viewer cannot play level 0, or the last such viewer is gone.
+    Decoder,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -202,11 +297,27 @@ pub struct QualityController {
     last_change: Instant,
     last_viewers: u32,
     learned: Option<(u32, Instant)>,
+    /// Since when level 0 is not in use because of a viewer. It stays until each viewer
+    /// can play it for `min_gap`.
+    held: bool,
+    weak_until: Option<Instant>,
 }
 
 impl QualityController {
     pub fn new(cfg: QualityConfig, ladder: Vec<Level>, now: Instant) -> Self {
-        Self { cfg, ladder, level: 0, pinned: None, over_since: None, stable_since: now, last_change: now, last_viewers: 0, learned: None }
+        Self {
+            cfg,
+            ladder,
+            level: 0,
+            pinned: None,
+            over_since: None,
+            stable_since: now,
+            last_change: now,
+            last_viewers: 0,
+            learned: None,
+            held: false,
+            weak_until: None,
+        }
     }
 
     pub fn level(&self) -> usize {
@@ -257,6 +368,31 @@ impl QualityController {
         need as f64 <= budget as f64 * self.cfg.headroom as f64
     }
 
+    /// The best level that every viewer can play: level 1 while one of them is weak.
+    /// Back to 0 only after `min_gap`, so that a viewer that comes and goes, or changes its
+    /// mind all the time, does not start the video again and again.
+    fn floor(&mut self, now: Instant, weak: u32) -> usize {
+        if weak > 0 {
+            self.weak_until = Some(now);
+        } else if self.weak_until.is_some_and(|t| now.saturating_duration_since(t) >= self.cfg.min_gap) {
+            self.weak_until = None;
+        }
+        usize::from(self.weak_until.is_some())
+    }
+
+    /// Before the video starts with a new ladder: not level 0 while a viewer is weak.
+    pub fn hold(&mut self, now: Instant, weak: u32) {
+        if self.floor(now, weak) > self.level {
+            self.level = 1;
+            self.held = true;
+        }
+    }
+
+    /// Is level 0 not used because of a viewer?
+    pub fn held(&self) -> bool {
+        self.weak_until.is_some()
+    }
+
     /// Best (lowest index) level that fits; the worst level if nothing fits.
     fn best_fit(&self, viewers: u32, budget: u32) -> usize {
         (0..self.ladder.len()).find(|&i| self.fits(i, viewers, budget)).unwrap_or(self.ladder.len() - 1)
@@ -271,6 +407,7 @@ impl QualityController {
         self.last_change = now;
         self.stable_since = now;
         self.over_since = None;
+        self.held &= to == 1;
         Some(c)
     }
 
@@ -286,8 +423,15 @@ impl QualityController {
             self.learned = None;
         }
 
+        let floor = self.floor(now, s.weak);
         if let Some(p) = self.pinned {
-            return self.change(p, Reason::Pinned, now);
+            let why = if p < floor || (self.held && p == 0) { Reason::Decoder } else { Reason::Pinned };
+            self.held = p < floor;
+            return self.change(p.max(floor), why, now);
+        }
+        if self.level < floor {
+            self.held = true;
+            return self.change(floor, Reason::Decoder, now);
         }
         let budget = self.effective_budget(now);
         let last = self.ladder.len() - 1;
@@ -320,7 +464,15 @@ impl QualityController {
         if self.level == 0 {
             return None;
         }
-        let better_fits = self.fits(self.level - 1, s.viewers, budget);
+        let better_fits = self.level > floor && self.fits(self.level - 1, s.viewers, budget);
+
+        // The last weak viewer is gone. The network was not the reason, so no long wait.
+        if self.held && floor == 0 {
+            self.held = false;
+            if self.level == 1 && better_fits {
+                return self.change(0, Reason::Decoder, now);
+            }
+        }
 
         // 3. A viewer left: step up one level right away if it fits.
         if left && better_fits && now.duration_since(self.last_change) >= self.cfg.min_gap {
@@ -409,11 +561,11 @@ mod tests {
         let zero = crate::board::by_id("raspberrypi/zero-2-w").unwrap().video.clone();
         assert!(board_limits(&zero));
         let src = SourceMode { width: 1920, height: 1080, fps: 30 };
-        let capped_z = board_ladder_for(&zero, src, 30, false);
+        let capped_z = board_ladder_for(&zero, src, 30, false, &Rates::BASIC);
         assert_eq!(capped_z, capped(ladder(src, board_cap_1080(30, zero.max_fps_1080)), zero.max_bitrate_kbps, zero.max_fps));
         assert!(capped_z[0].bitrate_kbps <= zero.max_bitrate_kbps);
-        assert_eq!(board_ladder_for(&zero, src, 30, true), ladder(src, 30));
-        assert_eq!(board_ladder_for(&zero, src, 30, true)[0].bitrate_kbps, 6000);
+        assert_eq!(board_ladder_for(&zero, src, 30, true, &Rates::BASIC), ladder(src, 30));
+        assert_eq!(board_ladder_for(&zero, src, 30, true, &Rates::BASIC)[0].bitrate_kbps, 6000);
     }
 
     #[test]
@@ -479,7 +631,7 @@ mod tests {
         let t0 = Instant::now();
         let mut c = ctl(t0);
         for v in 1..=2 {
-            assert_eq!(c.evaluate(at(t0, v as f32), Sample { viewers: v, lagging: 0, sent_kbps: 6000 * v }), None);
+            assert_eq!(c.evaluate(at(t0, v as f32), Sample { viewers: v, lagging: 0, sent_kbps: 6000 * v, ..Default::default() }), None);
         }
         assert_eq!(c.level(), 0);
     }
@@ -511,14 +663,14 @@ mod tests {
         let t0 = Instant::now();
         let mut c = ctl(t0);
         c.evaluate(t0, Sample { viewers: 2, ..Default::default() });
-        let lag = Sample { viewers: 2, lagging: 1, sent_kbps: 8000 };
+        let lag = Sample { viewers: 2, lagging: 1, sent_kbps: 8000, ..Default::default() };
         assert_eq!(c.evaluate(at(t0, 1.0), lag), None);
         assert_eq!(c.evaluate(at(t0, 2.0), lag), None);
         let ch = c.evaluate(at(t0, 4.1), lag).unwrap();
         assert_eq!((ch.to, ch.reason), (1, Reason::Congestion));
         assert_eq!(c.effective_budget(at(t0, 5.0)), 7200);
         // Budget stays learned: 4 Mbps * 2 = 8 > 7.2*0.85 -> no upward probe while held
-        assert_eq!(c.evaluate(at(t0, 40.0), Sample { viewers: 2, lagging: 0, sent_kbps: 7000 }), None);
+        assert_eq!(c.evaluate(at(t0, 40.0), Sample { viewers: 2, lagging: 0, sent_kbps: 7000, ..Default::default() }), None);
         // Much later the learned budget relaxes back to the configured one.
         assert_eq!(c.effective_budget(at(t0, 4.1 + 120.0 + 600.0)), 16_000);
     }
@@ -528,9 +680,9 @@ mod tests {
         let t0 = Instant::now();
         let mut c = ctl(t0);
         c.evaluate(t0, Sample { viewers: 1, ..Default::default() });
-        c.evaluate(at(t0, 1.0), Sample { viewers: 1, lagging: 1, sent_kbps: 3000 });
-        assert_eq!(c.evaluate(at(t0, 2.0), Sample { viewers: 1, lagging: 0, sent_kbps: 6000 }), None);
-        assert_eq!(c.evaluate(at(t0, 4.5), Sample { viewers: 1, lagging: 1, sent_kbps: 3000 }), None);
+        c.evaluate(at(t0, 1.0), Sample { viewers: 1, lagging: 1, sent_kbps: 3000, ..Default::default() });
+        assert_eq!(c.evaluate(at(t0, 2.0), Sample { viewers: 1, lagging: 0, sent_kbps: 6000, ..Default::default() }), None);
+        assert_eq!(c.evaluate(at(t0, 4.5), Sample { viewers: 1, lagging: 1, sent_kbps: 3000, ..Default::default() }), None);
         assert_eq!(c.level(), 0);
     }
 
@@ -544,5 +696,176 @@ mod tests {
         assert_eq!(c.evaluate(at(t0, 100.0), Sample { viewers: 1, ..Default::default() }), None);
         c.pin(None);
         assert_eq!(c.evaluate(at(t0, 101.0), Sample { viewers: 0, ..Default::default() }).map(|c| c.to), Some(1));
+    }
+
+    use crate::pipeline::limit::{EncoderLimit, MaxMode};
+
+    const FULL: Rates = Rates { p720: 60, p1080: 60, p1200: 60, p1440: 60, p2160: 30 };
+
+    fn full(width: u32, height: u32, fps: u32, r: &Rates) -> Vec<(u32, u32, u32, u32)> {
+        let src = SourceMode { width, height, fps };
+        with_top(ladder(src, 30), src, r, None).iter().map(|l| (l.width, l.height, l.fps, l.bitrate_kbps)).collect()
+    }
+
+    /// The fixed rule of 1.6.0: a Raspberry Pi gets exactly the levels of 1.5.1, whatever
+    /// the encoder, the source and `video.max_mode` are, also with the board's limits lifted.
+    #[test]
+    fn every_raspberry_pi_keeps_the_levels_of_1_5_1() {
+        use crate::pipeline::limit::{Machine, Speed, encoder_limit};
+        use crate::pipeline::{Backend, LINUX_ORDER};
+        let fast = Speed { p1080: 900, p1440: 900, p2160: 900, ..Default::default() };
+        let mut seen = 0;
+        for b in crate::board::all().iter().filter(|b| b.id.starts_with("raspberrypi/")) {
+            seen += 1;
+            let v = &b.video;
+            for (width, height, fps) in [
+                (1280, 720, 60),
+                (1920, 1080, 30),
+                (1920, 1080, 50),
+                (1920, 1080, 60),
+                (1920, 1200, 60),
+                (2560, 1440, 60),
+                (3840, 2160, 30),
+                (720, 400, 70),
+            ] {
+                let src = SourceMode { width, height, fps };
+                for backend in [Backend::Tc358743, Backend::Uvc, Backend::Test] {
+                    for e in LINUX_ORDER {
+                        let limit = encoder_limit(backend, e, &Machine { pc: false, board_fps_1080: v.max_fps_1080, speed: Some(&fast) });
+                        for m in MaxMode::NAMES {
+                            let r = MaxMode::parse(m).rates(&limit);
+                            for cap in [25, 30, 60] {
+                                let old = capped(ladder(src, board_cap_1080(cap, v.max_fps_1080)), v.max_bitrate_kbps, v.max_fps);
+                                assert_eq!(board_ladder_for(v, src, cap, false, &r), old, "{} {e:?} {m} {src:?}", b.id);
+                                assert_eq!(board_ladder_for(v, src, cap, true, &r), ladder(src, cap), "lifted: {} {e:?} {m} {src:?}", b.id);
+                                assert!(old.iter().all(Level::is_basic));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(seen >= 5, "only {seen} Raspberry Pi profiles");
+    }
+
+    #[test]
+    fn a_fast_encoder_gets_a_better_level_0_and_the_old_one_is_level_1() {
+        let rest = [(1920, 1080, 30, 6000), (1280, 720, 30, 3000), (1280, 720, 30, 2000)];
+        for (w, h, fps, kbps) in [(1920, 1080, 60, 12_000), (2560, 1440, 60, 18_000), (3840, 2160, 30, 20_000)] {
+            let l = full(w, h, fps, &FULL);
+            assert_eq!(l[0], (w, h, fps, kbps));
+            assert_eq!(l[1..], rest, "{w}x{h}@{fps}");
+        }
+        assert_eq!(full(1920, 1200, 60, &FULL)[0], (1920, 1200, 60, 14_000));
+        assert_eq!(full(1920, 1200, 60, &FULL)[1], (1728, 1080, 30, 6000));
+        assert_eq!(full(1920, 1080, 50, &FULL)[0], (1920, 1080, 50, 10_000));
+        // Not more than the source and the encoder.
+        assert_eq!(full(3840, 2160, 60, &FULL)[0], (3840, 2160, 30, 20_000));
+        assert_eq!(full(3840, 2160, 60, &Rates { p2160: 0, ..FULL })[0], (2560, 1440, 60, 18_000));
+        assert_eq!(full(2560, 1440, 60, &Rates { p2160: 0, p1440: 0, p1200: 0, ..FULL })[0], (1920, 1080, 60, 12_000));
+        // Within the old limit, and with an encoder that can do no more: the old levels.
+        for (w, h, fps) in [(1920, 1080, 30), (1280, 720, 60), (640, 480, 60), (1, 1, 0)] {
+            let src = SourceMode { width: w, height: h, fps };
+            assert_eq!(with_top(ladder(src, 30), src, &FULL, None), ladder(src, 30));
+        }
+        assert_eq!(full(3840, 2160, 60, &Rates::BASIC)[0], (1920, 1080, 30, 6000));
+        // The width limit of H.264.
+        assert_eq!(full(4096, 2160, 30, &FULL)[0].0, 4096);
+        assert!(full(4098, 2160, 30, &FULL)[0].0 <= 4096);
+        assert!(full(u32::MAX, 2160, 240, &FULL).iter().all(|l| l.0 <= 4096 && l.3 <= 20_000));
+    }
+
+    #[test]
+    fn a_board_limit_holds_for_level_0_and_does_not_scale_the_others_from_it() {
+        let mut v = crate::board::Video { max_bitrate_kbps: 8000, max_fps_1080: 60, ..Default::default() };
+        let src = SourceMode { width: 1920, height: 1080, fps: 60 };
+        let of = |v: &crate::board::Video, lifted| {
+            board_ladder_for(v, src, 60, lifted, &FULL).iter().map(|l| (l.fps, l.bitrate_kbps)).collect::<Vec<_>>()
+        };
+        assert_eq!(of(&v, false), [(60, 8000), (30, 6000), (30, 3000), (30, 2000)]);
+        assert_eq!(of(&v, true)[0], (60, 12_000));
+        v.max_fps = 50;
+        assert_eq!(of(&v, false)[0], (50, 8000));
+        v.max_fps_1080 = 30;
+        assert_eq!(of(&v, false), [(30, 6000), (30, 4000), (30, 3000), (30, 2000)], "the old levels");
+    }
+
+    #[test]
+    fn the_largest_video_never_goes_above_the_encoder() {
+        let limit = EncoderLimit { auto: Rates { p1080: 60, ..Rates::BASIC }, on_request: FULL, reason: String::new() };
+        let top = |m: &str, l: &EncoderLimit| full(3840, 2160, 60, &MaxMode::parse(m).rates(l))[0];
+        assert_eq!(top("auto", &limit), (1920, 1080, 60, 12_000));
+        assert_eq!(top("1080p30", &limit), (1920, 1080, 30, 6000));
+        assert_eq!(top("1080p60", &limit), (1920, 1080, 60, 12_000));
+        assert_eq!(top("1440p60", &limit), (2560, 1440, 60, 18_000));
+        assert_eq!(top("2160p30", &limit), (3840, 2160, 30, 20_000));
+        for m in MaxMode::NAMES.iter().chain(&["", "8k"]) {
+            assert_eq!(MaxMode::parse(m).rates(&EncoderLimit::basic("")), Rates::BASIC, "{m}");
+        }
+    }
+
+    #[test]
+    fn a_decoder_counts_only_for_what_it_says() {
+        let l = |width, height, fps| Level { width, height, fps, bitrate_kbps: 0 };
+        let d = |w, h, fps| Decoder::new("x", true, w, h, fps);
+        for old in [l(1920, 1080, 30), l(1280, 720, 60), l(640, 480, 60)] {
+            assert!(d(0, 0, 0).plays(&old), "each viewer plays {old:?}");
+        }
+        for (w, h, fps) in [(0, 0, 0), (1920, 1080, 0), (1920, 1080, 59), (1918, 1080, 60), (1920, 1078, 60)] {
+            assert!(!d(w, h, fps).plays(&l(1920, 1080, 60)), "{w}x{h}@{fps}");
+        }
+        assert!(d(1920, 1080, 60).plays(&l(1920, 1080, 60)));
+        assert!(d(3840, 2160, 30).plays(&l(2560, 1440, 60)), "enough pixels a second");
+        assert!(!d(1920, 1080, 240).plays(&l(3840, 2160, 30)), "the picture does not fit");
+        // From the network: huge numbers and a long name with control characters.
+        let huge = Decoder::new(&format!("a\n\u{1b}[31m{}", "b".repeat(500)), true, u32::MAX, u32::MAX, u32::MAX);
+        assert_eq!((huge.width, huge.height, huge.fps), (8192, 8192, 240));
+        assert_eq!(huge.name.len(), 32);
+        assert!(!huge.name.chars().any(char::is_control));
+        assert!(huge.plays(&l(4096, 2304, 60)));
+    }
+
+    #[test]
+    fn a_weak_viewer_keeps_level_1_and_level_0_comes_back_after_it() {
+        let src = SourceMode { width: 1920, height: 1080, fps: 60 };
+        let t0 = Instant::now();
+        let mut c = QualityController::new(QualityConfig::default(), with_top(ladder(src, 30), src, &FULL, None), t0);
+        let s = |weak| Sample { viewers: 1, weak, ..Default::default() };
+        assert_eq!(c.evaluate(t0, s(0)), None);
+        let ch = c.evaluate(at(t0, 1.0), s(1)).unwrap();
+        assert_eq!((ch.to, ch.reason), (1, Reason::Decoder), "at once");
+        assert!(c.held());
+        // Not up while it is there, however long that is.
+        for i in 2..200 {
+            assert_eq!(c.evaluate(at(t0, i as f32), s(1)), None);
+        }
+        // It comes and goes each second: no change.
+        for i in 200..240 {
+            assert_eq!(c.evaluate(at(t0, i as f32), s(i % 2)), None);
+        }
+        assert_eq!(c.evaluate(at(t0, 243.0), s(0)), None);
+        let ch = c.evaluate(at(t0, 244.1), s(0)).unwrap();
+        assert_eq!((ch.to, ch.reason), (0, Reason::Decoder));
+        assert!(!c.held());
+        // Also a pinned level 0, and before the video starts.
+        c.pin(Some(0));
+        assert_eq!(c.evaluate(at(t0, 250.0), s(1)).map(|c| (c.to, c.reason)), Some((1, Reason::Decoder)));
+        assert_eq!(c.evaluate(at(t0, 256.0), s(0)).map(|c| (c.to, c.reason)), Some((0, Reason::Decoder)));
+        c.hold(at(t0, 260.0), 1);
+        assert_eq!(c.level(), 1);
+        // A pinned lower level stays.
+        c.pin(Some(3));
+        assert_eq!(c.evaluate(at(t0, 261.0), s(1)).map(|c| (c.to, c.reason)), Some((3, Reason::Pinned)));
+        assert_eq!(c.evaluate(at(t0, 270.0), s(0)), None);
+    }
+
+    /// The bitrate of level 0 counts for the uplink like the others.
+    #[test]
+    fn the_budget_decides_for_level_0_too() {
+        let src = SourceMode { width: 2560, height: 1440, fps: 60 };
+        let t0 = Instant::now();
+        let mut c = QualityController::new(QualityConfig::default(), with_top(ladder(src, 30), src, &FULL, None), t0);
+        let ch = c.evaluate(t0, Sample { viewers: 1, ..Default::default() }).unwrap();
+        assert_eq!((ch.to, ch.reason), (1, Reason::ViewerJoined), "18 Mbit/s do not fit in 16");
     }
 }

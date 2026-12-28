@@ -149,7 +149,7 @@ The Security checks page shows the checks and has one-click fixes. TapKVM applie
 The audit trail is hash-chained, with verification and forwarding. Alerts tell admins about problems. An hourly health check includes the TPM and the hardware clock. Control of the source (keyboard, power, console, input) is audited, and so are server stops and board restarts. When the card runs in another board, the power pins stay off until an admin confirms them, and both events are audited.
 
 - **Code:** `db/logs.rs`, `audit_forward.rs`, `alerts.rs`, `health.rs`, `monitor.rs`, `kvm/`, `power.rs`, `console.rs`
-- **Tests:** `every_change_is_audited`, `reads_clocks_from_sysfs_boot_clock_first`, `a_new_board_is_noticed_once_and_says_what_to_check`, `power_pins_wait_for_a_confirmation_on_another_board`
+- **Tests:** `every_change_is_audited`, `reads_clocks_from_sysfs_boot_clock_first`, `a_new_board_is_noticed_once_and_says_what_to_check`, `power_pins_wait_for_a_confirmation_on_another_board`, `the_page_shows_the_list_and_only_a_settings_manager_tests_again`
 - **Security checks:**
   - `audit_chain`: Audit trail intact
   - `clock`: Clock synchronised
@@ -161,7 +161,7 @@ The audit trail is hash-chained, with verification and forwarding. Alerts tell a
   - `audit.download`, `audit.forward`, `audit.pruned`
   - `client.create`
   - `console.close`, `console.open`, `console.settings`
-  - `hardware.added`, `hardware.board_changed`, `hardware.detected`, `hardware.download`, `hardware.forgotten`, `hardware.removed`, `hardware.rtc_bound`, `hardware.rtc_problem`
+  - `hardware.added`, `hardware.board_changed`, `hardware.detected`, `hardware.download`, `hardware.encoder_test`, `hardware.forgotten`, `hardware.removed`, `hardware.rtc_bound`, `hardware.rtc_problem`
   - `hdmi.rate`
   - `input.rescan`, `input.restart`
   - `kvm.change`, `kvm.end`, `kvm.macro_delete`, `kvm.macro_run`, `kvm.macro_save`, `kvm.media_delete`, `kvm.media_eject`, `kvm.media_insert`, `kvm.media_upload`, `kvm.release`, `kvm.take`
@@ -204,7 +204,7 @@ Backups use AES-256-GCM encryption with the device key and the recovery passphra
 
 ## Access matrix (CC6.1, CC6.3)
 
-[ACCESS.md](ACCESS.md) lists 215 routes, each with the permission that guards it. 114 of them need an elevated session for all changes or for some changes. Tests fail on a route without a permission check, a changing route without an audit entry, or a stale ACCESS.md (`access_matrix`, `every_change_is_audited`).
+[ACCESS.md](ACCESS.md) lists 217 routes, each with the permission that guards it. 114 of them need an elevated session for all changes or for some changes. Tests fail on a route without a permission check, a changing route without an audit entry, or a stale ACCESS.md (`access_matrix`, `every_change_is_audited`).
 
 ## Command line (CC6.1, CC6.3, CC7.2)
 

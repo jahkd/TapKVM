@@ -65,6 +65,31 @@ async fn inventory(app: &App, s: &crate::db::Session) -> Result<Value, ApiErr> {
     Ok(v)
 }
 
+/// The video encoders: which of them work, why the others do not, and how fast the one
+/// in use is (`crate::encoders`).
+pub(crate) async fn encoders_get(State(app): St, h: HeaderMap, m: Method) -> R {
+    need(&app, &h, &m, Perm::DashboardView)?;
+    Ok(Json(encoders_json(&app)))
+}
+
+fn encoders_json(app: &App) -> Value {
+    let backend = app.input.lock().unwrap().backend.clone();
+    app.encoders.json(crate::pipeline::Backend::parse(&backend).unwrap_or(crate::pipeline::Backend::Uvc))
+}
+
+/// Test them again, after a new driver or on a computer that was busy. It answers at
+/// once. The list says `testing` until the end.
+pub(crate) async fn encoders_test(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip) -> R {
+    let a = need(&app, &h, &m, Perm::SettingsManage)?;
+    let Some(one) = app.encoders.try_start() else {
+        return Err(ApiErr(StatusCode::CONFLICT, "A test of the video encoders runs already. Wait until it ends.".into(), None, None));
+    };
+    audit(&app, &a.username, &ip_of(&addr), "hardware.encoder_test", "", "ok");
+    let v = encoders_json(&app);
+    tokio::spawn(crate::encoders::test_again(app, one));
+    Ok(Json(v))
+}
+
 // --------------------------------------------------- network shares (D55)
 
 pub(crate) fn shares_list(app: &App) -> Vec<crate::shares::Share> {

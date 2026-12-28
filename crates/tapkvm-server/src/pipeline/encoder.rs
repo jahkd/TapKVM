@@ -1,8 +1,5 @@
 //! H.264 encoders TapKVM knows how to drive, and the order they are tried in.
 
-use super::element_exists;
-use crate::config::Config;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Encoder {
     /// A V4L2 memory-to-memory H.264 encoder: the Raspberry Pi (Zero/1/2/3/4)
@@ -88,7 +85,7 @@ impl Encoder {
     pub fn does_1080p60(&self) -> bool {
         self.is_hardware() && *self != Self::V4l2
     }
-    /// GStreamer element name; `detect_encoder` checks it is installed.
+    /// GStreamer element name (`encoders.rs` checks that it is installed and works).
     pub fn element(&self) -> &'static str {
         match self {
             Self::V4l2 => "v4l2h264enc",
@@ -108,41 +105,120 @@ impl Encoder {
     }
 }
 
-pub async fn detect_encoder(cfg: &Config) -> Encoder {
-    if let Some(e) = Encoder::parse(&cfg.video.encoder) {
-        return e;
-    }
-    let mut order = vec![];
-    if cfg!(target_os = "macos") {
-        order.push(Encoder::VtEnc);
-    }
-    if cfg!(target_os = "windows") {
-        order.push(Encoder::Mf);
-    }
-    if cfg!(target_os = "linux") {
-        // Hardware first. GStreamer only registers these elements when a matching
-        // device exists (no `v4l2h264enc` on a Pi 5, which has no encoder), so
-        // "installed" also means "this board has one".
-        // SoC video engines first (only present on their boards), then PC GPUs:
-        // NVIDIA's dedicated encoder, then VA-API (AMD/Intel), then Quick Sync.
-        // Vulkan is left out on purpose (experimental, D48): set it explicitly.
-        order.extend([
-            Encoder::V4l2,
-            Encoder::Mpp,
-            Encoder::Jetson,
-            Encoder::ImxVpu,
-            Encoder::Nvenc,
-            Encoder::Va,
-            Encoder::VaLp,
-            Encoder::Qsv,
-        ]);
-    }
-    order.extend([Encoder::X264, Encoder::OpenH264]);
-    for e in order {
-        if element_exists(cfg, e.element()).await {
-            return e;
+/// The automatic order on Linux. This is the one list of encoders: the probes
+/// (`capabilities.rs`), the detection (`encoders.rs`) and `scripts/device/check.sh`
+/// use it (test `every_list_of_encoders_is_this_one`).
+///
+/// GStreamer only registers these elements when a matching device exists (no
+/// `v4l2h264enc` on a Pi 5). SoC video engines come first (only present on their
+/// boards), then PC GPUs: NVIDIA, VA-API (AMD and Intel), Quick Sync. Vulkan is
+/// left out on purpose (experimental, D48): it is used only if the admin sets it.
+pub const LINUX_ORDER: [Encoder; 10] = [
+    Encoder::V4l2,
+    Encoder::Mpp,
+    Encoder::Jetson,
+    Encoder::ImxVpu,
+    Encoder::Nvenc,
+    Encoder::Va,
+    Encoder::VaLp,
+    Encoder::Qsv,
+    Encoder::X264,
+    Encoder::OpenH264,
+];
+
+/// The automatic order on this system.
+pub fn auto_order() -> Vec<Encoder> {
+    let own: &[Encoder] = if cfg!(target_os = "macos") {
+        &[Encoder::VtEnc, Encoder::X264, Encoder::OpenH264]
+    } else if cfg!(target_os = "windows") {
+        &[Encoder::Mf, Encoder::X264, Encoder::OpenH264]
+    } else {
+        &LINUX_ORDER
+    };
+    own.to_vec()
+}
+
+/// How a VA encoder keeps the bitrate. The driver decides which modes there are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum VaRate {
+    #[default]
+    Vbr,
+    Cbr,
+}
+
+impl VaRate {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Vbr => "vbr",
+            Self::Cbr => "cbr",
         }
     }
-    tracing::error!("no H.264 encoder found (install gstreamer1.0-plugins-good/ugly/bad). Trying x264enc anyway");
-    Encoder::X264
+}
+
+/// One encoder that this machine can have: the kind, and the GStreamer element,
+/// which has another name for a second GPU (`varenderD129h264enc`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Candidate {
+    pub encoder: Encoder,
+    pub element: String,
+    pub va_rate: VaRate,
+    /// The value of `LIBVA_DRIVER_NAME` for its process. `None`: the variable is
+    /// taken away, so libva takes the driver that belongs to each render node.
+    pub va_driver: Option<String>,
+}
+
+impl From<Encoder> for Candidate {
+    fn from(encoder: Encoder) -> Self {
+        Self { encoder, element: encoder.element().into(), va_rate: VaRate::default(), va_driver: None }
+    }
+}
+
+/// The elements of more GPUs for `e` in the list of `gst-inspect-1.0`, by name.
+pub fn more_elements(list: &str, e: Encoder) -> Vec<String> {
+    let (before, after) = match e {
+        Encoder::Nvenc => ("nvh264device", "enc"),
+        Encoder::Va => ("varenderD", "h264enc"),
+        Encoder::VaLp => ("varenderD", "h264lpenc"),
+        Encoder::Qsv => ("qsvh264device", "enc"),
+        _ => return vec![],
+    };
+    let number = |n: &str| n.strip_prefix(before)?.strip_suffix(after)?.parse::<u16>().ok();
+    let mut found: Vec<(u16, &str)> =
+        list.lines().filter_map(|l| l.split(':').nth(1)).map(str::trim).filter_map(|n| Some((number(n)?, n))).collect();
+    found.sort();
+    found.dedup();
+    found.into_iter().map(|(_, n)| n.to_string()).collect()
+}
+
+/// The encoder with this GStreamer element, also of another GPU. `None`: TapKVM does not
+/// select it (an unknown name, or Vulkan).
+pub fn encoder_of(element: &str) -> Option<Encoder> {
+    auto_order().into_iter().find(|e| e.element() == element || more_elements(&format!("x:  {element}: x"), *e) == [element])
+}
+
+/// The rate control for a VA encoder, from the text of `gst-inspect-1.0 <element>`.
+/// `None`: the driver has only a constant quality, which ignores the bitrate.
+pub fn va_rate(inspect: &str) -> Option<VaRate> {
+    let mut lines = inspect.lines().skip_while(|l| !l.trim_start().starts_with("rate-control ")).skip(1);
+    // The next property ends the list. A text without a list tells nothing: as before.
+    let modes: Vec<&str> = lines
+        .by_ref()
+        .take_while(|l| !l.trim().is_empty())
+        .filter_map(|l| l.trim().strip_prefix('(')?.split_once("):").map(|(_, m)| m.trim()))
+        .filter_map(|m| m.split_whitespace().next())
+        .collect();
+    match () {
+        _ if modes.is_empty() || modes.contains(&"vbr") => Some(VaRate::Vbr),
+        _ if modes.contains(&"cbr") => Some(VaRate::Cbr),
+        _ => None,
+    }
+}
+
+/// The lowest H.264 level (times 10) for this size and rate, table A-1, from level 4 up.
+pub fn h264_level(width: u32, height: u32, fps: u32) -> u32 {
+    let blocks = width.div_ceil(16) * height.div_ceil(16);
+    let rate = blocks * fps;
+    const LEVELS: [(u32, u32, u32); 5] =
+        [(40, 8192, 245_760), (42, 8704, 522_240), (50, 22_080, 589_824), (51, 36_864, 983_040), (52, 36_864, 2_073_600)];
+    LEVELS.iter().find(|(_, size, speed)| blocks <= *size && rate <= *speed).map_or(52, |l| l.0)
 }

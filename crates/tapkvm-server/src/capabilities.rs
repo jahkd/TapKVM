@@ -84,20 +84,6 @@ pub struct Probe<'a> {
     pub test_backend: bool,
 }
 
-/// The H.264 encoder elements TapKVM can use, hardware first (pipeline/encoder.rs).
-pub const ENCODERS: &[&str] = &[
-    "v4l2h264enc",
-    "mpph264enc",
-    "nvv4l2h264enc",
-    "vpuenc_h264",
-    "nvh264enc",
-    "vah264enc",
-    "vah264lpenc",
-    "qsvh264enc",
-    "x264enc",
-    "openh264enc",
-];
-
 pub fn probe(f: Feature, p: &Probe) -> Cap {
     let at = |rel: &str| p.root.join(rel);
     match f {
@@ -123,7 +109,7 @@ pub fn probe(f: Feature, p: &Probe) -> Cap {
                 None => Cap::no("no capture device: no video4linux node that captures (is the HDMI board or grabber connected?)"),
             }
         }
-        Feature::Encoder => match ENCODERS.iter().find(|e| (p.has_element)(e)) {
+        Feature::Encoder => match crate::pipeline::auto_order().iter().map(|e| e.element()).find(|e| (p.has_element)(e)) {
             Some(e) => Cap::yes(format!("GStreamer {e}")),
             None => Cap::no("no H.264 encoder in GStreamer (x264enc, openh264enc or a hardware one): install the GStreamer plugins"),
         },
@@ -200,6 +186,7 @@ impl Capabilities {
             let has = |e: &str| {
                 std::process::Command::new("gst-inspect-1.0")
                     .args(["--exists", e])
+                    .env_remove(crate::pipeline::VA_DRIVER_VAR)
                     .stdout(std::process::Stdio::null())
                     .stderr(std::process::Stdio::null())
                     .status()
@@ -224,6 +211,10 @@ impl Capabilities {
         let c = (self.probe)(f);
         self.table.lock().unwrap().insert(f, c.clone());
         c
+    }
+    /// The encoder that passed its test (`encoders.rs`).
+    pub fn note_encoder(&self, element: &str) {
+        self.table.lock().unwrap().insert(Feature::Encoder, Cap::yes(format!("GStreamer {element}")));
     }
     /// The cheap probes again (a device plugged in or removed since).
     pub fn reprobe_cheap(&self) {

@@ -661,7 +661,8 @@ fn challenge(app: &App, req: &Request, stale: bool, ip: &str) -> Vec<u8> {
 
 async fn describe_sdp(app: &App, session_id: u64) -> String {
     // Wait briefly for a keyframe (SPS/PPS); without one the parameter sets
-    // still arrive in-band with every keyframe.
+    // still arrive in-band with every keyframe. A picture above 1080p30 says nothing:
+    // this session gets the smaller one that follows, so its sets stay out.
     let deadline = Instant::now() + Duration::from_secs(4);
     let (mut sps, mut pps) = (None, None);
     loop {
@@ -669,6 +670,9 @@ async fn describe_sdp(app: &App, session_id: u64) -> String {
         if let Some(k) = gop.first().filter(|m| m.kind == MediaKind::Video && m.keyframe)
             && let Ok((_, payload)) = FrameHeader::decode(&k.msg)
         {
+            if k.large.is_some() {
+                break;
+            }
             (sps, pps) = param_sets(payload);
         }
         if sps.is_some() || Instant::now() >= deadline {
@@ -934,6 +938,11 @@ async fn session(app: &Arc<App>, sock: TcpStream, peer: SocketAddr, authed: Arc<
         match m.kind {
             MediaKind::Video => {
                 let Some(t) = video.as_mut() else { continue };
+                // This viewer never says what it can decode. The level for everyone follows.
+                if m.large.is_some() {
+                    skip_to_key = true;
+                    continue;
+                }
                 if skip_to_key {
                     if !m.keyframe {
                         h.skipped.fetch_add(1, Ordering::Relaxed);
@@ -1105,6 +1114,30 @@ mod tests {
         assert!(s.contains("sprop-parameter-sets=Z2QAKKw=,aO4="));
         assert!(s.contains("a=rtpmap:97 opus/48000/2") && s.contains("sprop-stereo=1"));
         assert!(!sdp(None, None, None, 1).contains("m=audio"));
+    }
+
+    /// This session never gets a picture above 1080p30, so the SDP does not describe one.
+    #[tokio::test]
+    async fn the_sdp_never_describes_a_picture_that_is_not_sent() {
+        let (app, _rx) = crate::tests::test_app();
+        let show = |height, level: u8| {
+            let codec = "avc1".to_string();
+            let (width, fps, bitrate_kbps) = (height * 16 / 9, 30, 6000);
+            app.hub.set_video_config(Some(tapkvm_proto::VideoConfig { codec, width, height, fps, bitrate_kbps, level: 0 }));
+            let mut a = au();
+            assert_eq!(a[13], 0x28);
+            a[13] = level;
+            app.hub.publish_video(&a, true, true, 1, false);
+        };
+        let describe =
+            async || tokio::time::timeout(Duration::from_secs(2), describe_sdp(&app, 1)).await.expect("no wait: there is a picture");
+        show(2160, 0x33);
+        let s = describe().await;
+        assert!(!s.contains("sprop-parameter-sets") && !s.contains("640033"), "{s}");
+        assert!(s.contains("m=video 0 RTP/AVP 96") && s.contains("profile-level-id=640028"), "{s}");
+        show(1080, 0x28);
+        let s = describe().await;
+        assert!(s.contains("profile-level-id=640028;sprop-parameter-sets=Z2QAKKw=,"), "{s}");
     }
 
     #[test]

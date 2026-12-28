@@ -54,7 +54,8 @@ HDMI source ──► │ C790 (TC358743) ─CSI─► /dev/video0              
 | `httprange.rs` | Files shown in the browser: `Range` requests (206/416), the content type by extension (web pages only as text), the sandboxed answer headers. `/api/files/view` (through the root helper's `FileView`) and `/api/recording/view` use it |
 | `fsprobe.rs` | File-system calls on folders that may be dead network shares: on a blocking thread with a 3 s limit ("folder not answering") |
 | `distro/` | Operating-system profiles (D69): `distros/*/os.toml` embedded, detection from `/etc/os-release`, `os env` for the installer |
-| `pipeline/` | Capture backend and encoder detection (`detect_backend`, `detect_encoder`, docs/HARDWARE.md), GStreamer command lines per backend/encoder, ALSA card detection |
+| `encoders.rs`, `gpu.rs` | Which encoder works (a short real encode), the next one after a failure, the speed on a PC, *Test again*. The GPUs of the machine and what each one lacks |
+| `pipeline/` | Capture backend detection (`detect_backend`, docs/HARDWARE.md), the list of encoders, GStreamer command lines, ALSA card detection. The test encode is in `trial.rs`, the limit of an encoder in `limit.rs` |
 | `annexb.rs`, `ogg.rs` | Turn subprocess byte streams into access units / Opus packets |
 | `hub.rs` | Broadcast to viewers, GOP cache, viewer registry, throughput sampling, simulated uplink |
 | `quality.rs` | Auto-quality ladder (pure logic, unit-tested, D17) |

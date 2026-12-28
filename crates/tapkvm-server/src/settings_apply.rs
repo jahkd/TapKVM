@@ -19,6 +19,9 @@ pub async fn apply(a: &App, keys: &[String]) -> anyhow::Result<()> {
         db.set_setting("video.edid_fallback", "")?;
         let _ = a.sup_tx.send(crate::app::SupervisorCmd::Rescan).await;
     }
+    if has(crate::encoders::KEY_MODE) {
+        let _ = a.sup_tx.send(crate::app::SupervisorCmd::Encoder).await;
+    }
     if has("video.card_mode") {
         let _ = a.sup_tx.send(crate::app::SupervisorCmd::Restart).await;
     }

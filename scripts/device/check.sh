@@ -164,15 +164,25 @@ elif [ "$IS_PI" = 1 ]; then
     if gst-inspect-1.0 --exists v4l2h264enc; then ok "GStreamer v4l2h264enc"; else fail "GStreamer v4l2h264enc missing" "sudo apt install gstreamer1.0-plugins-good"; fi
   fi
 else
-  # Same order as pipeline.rs detect_encoder: hardware first, then software.
+  # The order of LINUX_ORDER in crates/tapkvm-server/src/pipeline/encoder.rs (a test compares
+  # them): hardware first, then software. The server also tests each one with a short video.
+  # Without LIBVA_DRIVER_NAME, as in the first test of the server: this variable can hide a GPU.
+  unset LIBVA_DRIVER_NAME
   PICK=""
   for e in v4l2h264enc mpph264enc nvv4l2h264enc vpuenc_h264 nvh264enc vah264enc vah264lpenc qsvh264enc x264enc openh264enc; do
     if have gst-inspect-1.0 && gst-inspect-1.0 --exists "$e"; then p "  found $e"; [ -z "$PICK" ] && PICK=$e; fi
   done
   case "$PICK" in
     x264enc|openh264enc) ok "TapKVM will use the software encoder $PICK (no hardware encoder found)" ;;
-    ?*) ok "TapKVM will use the hardware encoder $PICK" ;;
+    ?*) ok "TapKVM tries the hardware encoder $PICK first (System → Hardware shows if it works)" ;;
     *) fail "no H.264 encoder" "sudo apt install gstreamer1.0-plugins-ugly (x264); Rockchip vendor images: gstreamer1.0-rockchip1" ;;
+  esac
+  for n in /dev/dri/renderD*; do
+    [ -e "$n" ] && p "  GPU $n: driver $(basename "$(readlink -f "/sys/class/drm/$(basename "$n")/device/driver")")"
+  done
+  case "$(tr '\0' ' ' 2>/dev/null < /proc/device-tree/compatible)" in
+    *rockchip,*) if [ -e /dev/mpp_service ]; then ok "/dev/mpp_service (Rockchip video encoder)"
+                 else warn "/dev/mpp_service missing" "this kernel has no driver for the video encoder; the image of the board maker has one"; fi ;;
   esac
 fi
 

@@ -17,10 +17,11 @@
 # Needs: gst-launch-1.0, ffprobe (ffmpeg), and an tapkvm-server binary
 # (default: $CARGO_TARGET_DIR/debug/tapkvm-server, built by `cargo build -p tapkvm-server`).
 # Changes nothing: config and output go to a temporary directory.
-# AMD/Intel VA-API on a desktop where LIBVA_DRIVER_NAME=nvidia is set: run
-# with LIBVA_DRIVER_NAME=radeonsi (AMD) or iHD (Intel), see docs/HARDWARE.md.
+# It runs without LIBVA_DRIVER_NAME, as the first test of the server does: this
+# variable can hide a GPU (docs/HARDWARE.md).
 # =============================================================================
 set -u
+unset LIBVA_DRIVER_NAME
 cd "$(dirname "$0")/../.." || exit 1
 # shellcheck source=scripts/paths.sh
 source scripts/paths.sh

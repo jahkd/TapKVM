@@ -215,6 +215,9 @@
           <button class="btn btn-sm" id="pv-snap" disabled>Snapshot (PNG)</button>
           <label class="check" title="How the picture fills its space: Stretch uses all of it (the shape changes), Fit keeps the shape with bars, Fill keeps the shape and cuts the edges" aria-describedby="hd-42">picture
             <select class="field" id="pv-scale"><option value="stretch">Stretch</option><option value="fit">Fit</option><option value="fill">Fill (crop)</option></select></label><button type="button" class="hint-btn" data-hint="hd-42" aria-expanded="false" aria-label="More about this">?</button><div class="hint-detail hidden" id="hd-42">How the picture fills its space: <b>Stretch</b> uses all of it (the shape changes), <b>Fit</b> keeps the shape with bars, <b>Fill</b> keeps the shape and cuts the edges.</div>
+          <label class="check">video decoding
+            <select class="field" id="pv-dec" aria-describedby="hd-52"><option value="auto">Automatic</option><option value="software">Software</option></select></label><button type="button" class="hint-btn" data-hint="hd-52" aria-expanded="false" aria-label="More about this">?</button><div class="hint-detail hidden" id="hd-52">Select <b>Software</b> if the picture is green, broken or black only in this browser. It uses the processor of this computer. All viewers then get at most 1080p at 30 while this preview is open. The choice stays in this browser.</div>
+          <span class="muted small" id="pv-dec-note" role="status"></span>
           <button class="btn btn-sm" id="kvm-fs" title="Full screen. While you control the source, Chrome/Edge also capture keys like Ctrl+W and Alt+Tab for it (press Esc to leave)." aria-describedby="hd-43">Full screen</button><button type="button" class="hint-btn" data-hint="hd-43" aria-expanded="false" aria-label="More about this">?</button><div class="hint-detail hidden" id="hd-43">While you control the source, Chrome and Edge also capture keys like Ctrl+W and Alt+Tab for it in full screen. Press Esc to leave.</div>
           <span class="flex-1"></span>
           <span class="muted" id="pv-stats"></span>
@@ -513,6 +516,13 @@
           <p class="muted small">Capture boards, HDMI bridge chips, cameras, hardware encoders and sound cards.</p>
           <div class="overflow-x-auto"><table class="tbl" id="hw-video" data-empty="No video devices found."></table></div>
           <div class="overflow-x-auto mt-2"><table class="tbl" id="hw-sound" data-empty="No sound cards found."></table></div>
+        </div>
+        <div data-sub="hardware" class="card wide">
+          <div class="row flex-wrap"><h2 class="!m-0">Video encoders</h2><span class="flex-1"></span><span id="ve-chip" class="chip"></span><button class="btn btn-sm" id="ve-test" data-perm="settings.manage">Test again</button></div>
+          <p class="muted small mt-1">TapKVM tests each encoder with a short video and uses the first one that works. <button type="button" class="hint-btn" data-hint="hd-51" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-51">On a PC, TapKVM also measures once how fast the encoder is. A busy computer can give a result that is too low. Test again after you install a driver, or when the computer has less to do. The test can disturb the picture for some seconds. TapKVM does not install graphics drivers.</div>
+          <div class="overflow-x-auto"><table class="tbl" id="ve-table" data-empty="No encoder is tested yet."></table></div>
+          <p class="small mt-2" id="ve-limit"></p>
+          <ul class="small muted list-disc pl-5 mt-2" id="ve-notes"></ul>
         </div>
         <div data-sub="hardware" class="card wide">
           <h2>Power</h2>
@@ -982,6 +992,14 @@
             <label class="label" for="q-budget">Uplink budget for all viewers (kbit/s)</label>
             <input class="field w-full" id="q-budget" type="number" min="1000" max="200000" step="1" data-key="quality.budget_kbps" aria-describedby="q-budget-help" autocomplete="off" inputmode="numeric">
             <p class="muted small mt-1" id="q-budget-help">Upload speed shared by all viewers, 1000 to 200000 kbit/s (16000 unless the config file says otherwise). Lower it if the stream slows your network. <button type="button" class="hint-btn" data-hint="hd-47" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-47">Automatic quality keeps the stream under it, and lowers it by itself for a while when the connection cannot carry it: Dashboard → Stream shows the value in use. A fixed level ignores it.</div>
+            <p class="muted small mt-1" id="q-budget-need"></p>
+            <label class="label" for="q-max">Largest video</label>
+            <select class="field w-full" id="q-max"></select>
+            <p class="muted small mt-1">Automatic uses what the encoder of this device can do. <button type="button" class="hint-btn" data-hint="hd-53" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-53">More than 1080p at 30 is used only while each connected viewer can play it. One viewer that cannot play it brings all viewers to 1080p at 30. Apps older than 1.6.0 and Home Assistant count as such viewers. If the encoder is too slow in use, TapKVM goes back to 1080p at 30 and shows it on the Dashboard.</div>
+            <label class="label" for="q-encoder">Video encoder</label>
+            <select class="field w-full" id="q-encoder"></select>
+            <p class="muted small mt-1">The picture stops for a moment when the encoder changes. System → Hardware shows why an encoder does not work.</p>
+            <p class="banner warn hidden" id="q-encoder-note" role="status"></p>
             <div id="q-beyond-row" class="hidden mt-3">
               <label class="check"><input type="checkbox" id="q-beyond"> Go beyond this board's recommended limits</label>
               <p class="muted small mt-1" id="q-beyond-note"></p>
@@ -994,7 +1012,7 @@
           <form id="card-form" novalidate>
             <label class="label" for="card-mode">Size and frame rate</label>
             <select class="field w-full" id="card-mode"></select>
-            <p class="muted small mt-1">These are the modes that the connected capture card offers. <button type="button" class="hint-btn" data-hint="hd-50" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-50">If the capture card does not have the saved mode, TapKVM uses the nearest one. Viewers get 1080p with at most 30 frames a second, and 720p with at most 60.</div>
+            <p class="muted small mt-1">These are the modes that the connected capture card offers. <button type="button" class="hint-btn" data-hint="hd-50" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-50">If the capture card does not have the saved mode, TapKVM uses the nearest one. Select the size and the frame rate that viewers must get. Automatic uses 1080p at 30, or the mode of the config file. Video quality → Largest video is the limit for viewers.</div>
             <dl class="kv my-2" id="card-kv"></dl>
             <p class="mt-3"><button class="btn btn-primary" type="submit" id="card-save" data-perm="settings.manage">Save</button></p>
           </form>

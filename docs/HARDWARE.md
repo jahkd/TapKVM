@@ -49,10 +49,11 @@ select it with `[video] encoder = "vulkan"`. With GStreamer 1.28 on an RTX
 
 **Frame rate limits** (`input.rs`, `fps_cap_1080`): with the C790, 1080p has
 a limit of 30 fps (its two CSI lanes, D3/D45). The stream also
-has a fixed limit for all encoders (`fps_cap_for_height` in `quality.rs`).
+has a base limit for all encoders (`fps_cap_for_height` in `quality.rs`).
 Pictures higher than 720 lines have at most 30 fps. 720p and below can run at
 the rate of the source, up to 60 fps. The board profile can set lower limits
-(`max_fps_1080`, `max_fps`).
+(`max_fps_1080`, `max_fps`). Only an encoder that can do more goes above the
+base limit ([Quality levels](#quality-levels-d214)).
 
 ## How TapKVM picks the hardware
 
@@ -75,34 +76,137 @@ At every start, the video supervisor (`input.rs`) asks `pipeline/` (`backend.rs`
      pattern is only for `backend = "test"`.
 
    To force one backend, use `[video] backend = "tc358743" | "hdmirx" | "uvc" | "test"`.
-2. **Encoder** (`detect_encoder`): the first one whose GStreamer element is
-   available.
-   - The order: `v4l2h264enc` (Pi and other V4L2 stateful encoders) →
-     `mpph264enc` (Rockchip) → `nvv4l2h264enc` (Jetson) → `vpuenc_h264`
-     (i.MX) → `nvh264enc` (NVIDIA) → `vah264enc` / `vah264lpenc` (AMD,
-     Intel) → `qsvh264enc` (Intel) → `x264enc` → `openh264enc`.
-   - Vulkan only on request.
-   - GStreamer registers the V4L2 and GPU elements only when the hardware
-     (and its driver) is there. Thus "installed" means "this machine has one".
+2. **Encoder** (`encoders.rs`): the first one that passes a short real test.
+   - The order (`LINUX_ORDER` in `encoder.rs`): `v4l2h264enc` (Pi and other
+     V4L2 stateful encoders) → `mpph264enc` (Rockchip) → `nvv4l2h264enc`
+     (Jetson) → `vpuenc_h264` (i.MX) → `nvh264enc` (NVIDIA) → `vah264enc` /
+     `vah264lpenc` (AMD, Intel) → `qsvh264enc` (Intel) → `x264enc` →
+     `openh264enc`. Vulkan only on request.
+   - The test encodes 5 frames of 640×360 with the options of TapKVM. A
+     crash, an error, no picture, or no end in 15 seconds means that the
+     encoder does not work. TapKVM then tests the next one.
+   - TapKVM tests one encoder at a time. A hardware encoder that fails at the
+     start gets a second test, because its driver can be late.
+   - If no encoder passes, TapKVM uses the first one that GStreamer has.
+   - More than one GPU: GStreamer gives each other GPU its own element, for
+     example `varenderD129h264enc` or `nvh264device1enc`. TapKVM tests these too.
+   - VA-API uses a variable bitrate, or a constant bitrate if the driver has
+     no other. A driver with only a constant quality (`cqp`) is not used. On
+     Intel graphics, the HuC firmware is then probably not loaded.
    - To force one encoder, use `[video] encoder =` `"v4l2"`, `"mpp"`,
      `"jetson"`, `"imx"`, `"nvenc"`, `"va"`, `"valp"`, `"qsv"`, `"vulkan"`,
-     `"x264"` or `"openh264"`.
-   - VA-API hidden? If `LIBVA_DRIVER_NAME=nvidia` is set (the VA *decode*
-     driver of NVIDIA), GStreamer cannot see the AMD/Intel encoder. The
-     TapKVM service does not set it. Check `vainfo` as the `tapkvm` user.
-   - NVIDIA: install the proprietary driver (it supplies
-     `libnvidia-encode`). Nothing else is necessary.
+     `"x264"` or `"openh264"`. TapKVM uses it without a test. Only with
+     `LIBVA_DRIVER_NAME`, a test of a VA-API encoder finds the driver that it needs.
+   - The setting `video.encoder_mode` comes before the config file. The admin
+     page has it in *Settings → Video & audio → Video encoder*. The values are
+     `auto`, `software`, or the element of an encoder that passed its test.
+     The change needs no restart of the server.
+   - `software` uses `x264enc` or `openh264enc`. If neither is installed,
+     TapKVM refuses the change and names the package.
+   - If the selected encoder is missing later, TapKVM uses the automatic
+     choice, and the page shows why.
+   - `LIBVA_DRIVER_NAME` selects one VA-API driver for all GPUs. With
+     `nvidia`, GStreamer cannot see an AMD or Intel encoder. Thus TapKVM
+     removes this variable from the environment of its encoders. If a VA-API
+     encoder is missing or fails its test without the variable, TapKVM tests it
+     again with the value. If that works, this encoder uses the value.
+   - TapKVM never installs a graphics driver. *System → Hardware → Video
+     encoders* shows what is missing ([below](#what-the-encoder-can-do)).
 3. **Capture format**: for `tc358743`/`hdmirx`, TapKVM reads the colorimetry
    with `v4l2-ctl --get-fmt-video` after it sets the timings. For `hdmirx`,
    it also reads the pixel format. It pins them in the GStreamer caps.
 4. **Software fallback**: a *hardware* encoder can make the pipeline fail 8
-   times in a row (two full recovery rounds). TapKVM then changes to
-   `x264enc` (or `openh264enc`) until the next restart, and logs an error.
+   times in a row (two full recovery rounds). TapKVM then changes to the next
+   encoder that works: first other hardware, then `x264enc` (or
+   `openh264enc`). This stays until the next restart or *Test again*, and the
+   log has an error.
    The dashboard shows the encoder as e.g. `x264 (fallback)`. On a Zero 2 W,
    this gives a low frame rate, but a picture instead of none.
 
 `scripts/pi-check.sh` shows the same decisions on all boards. On non-Pi
 boards, it lists the capture devices and the encoder that TapKVM would use.
+
+### What the encoder can do
+
+The type `EncoderLimit` (`pipeline/limit.rs`) holds the limit of the encoder in
+use. It has the highest frame rate for each size, and the reason.
+`auto` is for the automatic choice. `on_request` is for a size that an admin selects.
+
+| Encoder | `auto` | `on_request` |
+|---|---|---|
+| Raspberry Pi, C790 capture, unknown boards, x264 on a board | 1080p30, 720p60 | the same |
+| Rockchip RK3588 / RK3576, Jetson Orin NX / AGX | 1080p60, 720p60 | also 1200p60, 1440p60, 4K30 |
+| PC | as measured | the same |
+
+**The measurement on a PC.** TapKVM encodes a moving test picture in 1080p,
+1440p and 4K. It does this one time, in the background, while nobody watches.
+A size is possible only if the encoder is 1.5 times as fast as the video.
+
+The database keeps the result. A new GPU, driver or GStreamer version starts a
+new measurement. A busy computer can give a low result. *Test again* repeats it.
+The old result stays in use until the new one is there.
+An ARM board never measures, because the test would stop its own picture.
+
+### Quality levels (D214)
+
+There are always four levels, so a saved level keeps its number. With an
+encoder that has the base limit, they are the same as in 1.5.1. A test compares
+them for each Raspberry Pi profile.
+
+| Level | Base limit | An encoder that can do more |
+|---|---|---|
+| 0 | at most 1080p30 or 720p60, 6 Mbit/s | the picture of the source, within the limit of the encoder |
+| 1 | the same picture, 4 Mbit/s | at most 1080p30 or 720p60, 6 Mbit/s |
+| 2 | at most 720p, 3 Mbit/s | the same |
+| 3 | at most 720p30, 2 Mbit/s | the same |
+
+The bitrate of a large level 0 depends on its pixels for each second:
+
+| Picture | Bitrate | Uplink budget for each viewer |
+|---|---|---|
+| 1080p60 | 12 Mbit/s | 14200 kbit/s |
+| 1200p60 | 14 Mbit/s | 16500 kbit/s |
+| 1440p60 | 18 Mbit/s | 21200 kbit/s |
+| 4K30 | 20 Mbit/s | 23600 kbit/s |
+
+The default budget is 16000 kbit/s. Thus 1440p60 and 4K30 need a higher budget.
+
+**The largest video.** `video.max_mode` is `auto`, `1080p30`, `1080p60`,
+`1440p60` or `2160p30`. `auto` uses the column `auto` of the table above. The
+other values can use `on_request`. The limit of the encoder always applies.
+
+**Viewers.** More than 1080p30 is in use only while each viewer can play it. A
+viewer says so with `decoder_info` ([PROTOCOL.md](PROTOCOL.md)). A viewer that
+says nothing for 2 seconds counts as one that cannot. This is also true for
+apps older than 1.6.0 and for Home Assistant. Level 0 comes back when no such
+viewer was there for 5 seconds.
+
+**An encoder that is too slow.** A picture above 1080p30 can get less than 85 %
+of its frames for 10 seconds. TapKVM then uses the levels of the base limit.
+This stays until the source, the encoder or `video.max_mode` changes. The
+dashboard shows it, and the log has one line.
+
+**The check for a black picture.** On a Raspberry Pi, a picture with less than
+60 kbit/s for 20 seconds is black. For the other encoders, that number depends
+on the size. Thus TapKVM looks at each keyframe there. A black keyframe repeats
+the same bytes, so it becomes very small when it is compressed:
+
+| Keyframe after compression | Black | Console with only a login prompt |
+|---|---|---|
+| 720p to 4K with `x264enc`, `openh264enc`, `nvh264enc`, `vah264enc` | 76 to 287 bytes (first keyframe of `x264enc`: 774) | 1991 to 6995 bytes |
+
+The limit is 1000 bytes. Nobody measured it with the encoders of ARM boards.
+
+**Reasons on the page.** Each encoder shows if it works, or the short error of
+GStreamer. Hardware without an encoder shows what it lacks:
+
+| Reason | What to do |
+|---|---|
+| The driver of the GPU is missing | Install the driver of the maker or of the distribution |
+| A GStreamer plugin or VA-API driver is missing | Install the package that the page names |
+| No permission for `/dev/dri/renderD…` | Put the account of the service in the group that owns it, usually `render` |
+| The driver offers only a constant quality | Install the Intel firmware, and start the kernel with `i915.enable_guc=2` |
+| `/dev/mpp_service` or `mpph264enc` is missing (Rockchip) | Use the image of the board maker |
 
 ### What this device can do (D142)
 
@@ -117,7 +221,8 @@ profile (`capabilities.rs`). It looks for these parts:
 It examines them at start-up, and again when a page asks
 (`GET /api/capabilities`). It also does this on kernel device events and every
 minute. Thus it finds a grabber or adapter that you connect later, without a
-restart. It examines the encoder only one time, in the background. The board
+restart. It looks for the encoder only one time, in the background. *Test again*
+tests it again. The board
 profile only selects defaults.
 
 A missing part has a reason. The card that needs the part does not hide the
@@ -162,6 +267,30 @@ test source. It wrote 300 frames to a file and decoded each output with
 | `va` (AMD, `LIBVA_DRIVER_NAME=radeonsi`) | 300/300 frames, real time |
 | `x264` | 300/300 frames, real time |
 | `vulkan` | 300/300 frames written, then **crash at end of stream** (`double free`). In a separate run, it ignored the bitrate (~20 Mbit/s for 6) |
+
+The same PC with the tests of 1.6.0. `LIBVA_DRIVER_NAME=nvidia` was set, and
+other programs used the processor at the same time. The numbers are frames a second:
+
+| Encoder | Short test | 1080p | 1440p | 4K |
+|---|---|---|---|---|
+| `nvh264enc` (NVIDIA) | works, selected | 293 to 357 | 140 to 216 | 76 to 101 |
+| `vah264enc` (AMD) | works | 48 to 52 | 31 | 17 to 18 |
+| `x264enc`, `openh264enc` | work | not measured | not measured | not measured |
+
+The levels above 1080p30, with the test picture of TapKVM and a real client for
+12 seconds. A decoder (FFmpeg) read each stream without an error:
+
+| Encoder | 1080p60 | 1440p60 | 4K30 |
+|---|---|---|---|
+| `nvh264enc` (NVIDIA) | in use, 60 fps | in use, 60 fps | in use, 28 to 30 fps |
+| `vah264enc` (AMD) | too slow, 48 fps | too slow, 28 fps | too slow, 13 fps |
+
+The measurement gives the AMD encoder 1080p30, so TapKVM does not use the other
+sizes with it. For this test, a false measurement was in the database. After
+10 seconds, TapKVM went back to 1080p30 each time.
+
+With the NVIDIA card hidden (`CUDA_VISIBLE_DEVICES=-1`), `nvh264enc` failed its
+test, and TapKVM used the AMD encoder.
 
 ## Remote keyboard/mouse on any board (D44)
 
@@ -383,7 +512,7 @@ capture path or encoder:
    go in `Backend::HdmiRx`.
 3. If GStreamer gives its hardware encoder a different element name, add an
    `Encoder` variant. It needs `element()`, `parse`, `as_str`, a branch in
-   `video_args`, and its place in `detect_encoder` (files in `pipeline/`).
+   `video_args`, and its place in `LINUX_ORDER` (files in `pipeline/`).
    Keep the encoder options to the essentials. Properties are different
    between plugin versions, and an unknown property makes `gst-launch-1.0`
    fail.

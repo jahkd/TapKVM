@@ -140,6 +140,7 @@ const CONTROLS: &[Control] = &[
             "reads_clocks_from_sysfs_boot_clock_first",
             "a_new_board_is_noticed_once_and_says_what_to_check",
             "power_pins_wait_for_a_confirmation_on_another_board",
+            "the_page_shows_the_list_and_only_a_settings_manager_tests_again",
         ],
         events: &["alerts", "audit", "hardware", "client", "viewer", "hdmi", "power", "console", "input", "kvm", "server"],
     },

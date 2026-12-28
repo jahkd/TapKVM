@@ -6,7 +6,7 @@
 //! here is a change in what runs on the device: read the diff, then regenerate:
 //!   `TAPKVM_REGEN_GOLDEN=1 cargo test -p tapkvm-server golden`
 
-use crate::pipeline::{AudioSource, Backend, Encoder, VideoParams, audio_args, video_args};
+use crate::pipeline::{AudioSource, Backend, Encoder, VaRate, VideoParams, audio_args, video_args};
 use crate::quality::{Level, SourceMode};
 
 const BACKENDS: [Backend; 6] = [Backend::Tc358743, Backend::HdmiRx, Backend::Uvc, Backend::Avf, Backend::Mf, Backend::Test];
@@ -62,6 +62,8 @@ fn golden_video_pipelines() {
                     let p = VideoParams {
                         backend: b,
                         encoder: e,
+                        element: None,
+                        va_rate: VaRate::Vbr,
                         device: "/dev/video0".into(),
                         src,
                         level,
@@ -89,6 +91,8 @@ fn golden_video_pipelines() {
             let p = VideoParams {
                 backend: b,
                 encoder: if b == Backend::HdmiRx { Encoder::Mpp } else { Encoder::V4l2 },
+                element: None,
+                va_rate: VaRate::Vbr,
                 device: "/dev/video0".into(),
                 src: SourceMode { width: 1920, height: 1080, fps: 60 },
                 level: Level { width: 1920, height: 1080, fps: 30, bitrate_kbps: 6000 },
@@ -108,6 +112,8 @@ fn golden_video_pipelines() {
         let p = VideoParams {
             backend: Backend::Uvc,
             encoder: Encoder::V4l2,
+            element: None,
+            va_rate: VaRate::Vbr,
             device: "/dev/video0".into(),
             src,
             level,
@@ -153,7 +159,7 @@ fn golden_board_list() {
         "# Supported boards\n\nTapKVM has a profile for each of these {} boards. It finds the board by itself. The\nvalues come from the device trees of Linux and from vendor documentation. Another Linux\nboard or a PC uses a general profile and works in the same way.\n\n\
          - **HDMI capture:** *CSI* is a C790 board on the camera connector. *HDMI input* is a\n  connector on the board. All boards with USB can use a USB capture card.\n\
          - **Keyboard and mouse:** a USB port that can act as a keyboard, or *adapter*: a small\n  extra board ([HARDWARE.md](HARDWARE.md)).\n\
-         - **1080p:** the most frames a second that TapKVM sends in 1080p.\n\nThis file is made from [boards/](../boards/README.md). To update it, run\n`TAPKVM_REGEN_GOLDEN=1 cargo test -p tapkvm-server golden`.\n\n\
+         - **1080p:** the most frames a second that TapKVM sends in 1080p. A board with\n  60 needs the encoder of its vendor kernel for it, else it has 30.\n\nThis file is made from [boards/](../boards/README.md). To update it, run\n`TAPKVM_REGEN_GOLDEN=1 cargo test -p tapkvm-server golden`.\n\n\
          | Board | HDMI capture | Keyboard and mouse | 1080p | Notes |\n|---|---|---|---|---|\n",
         rows.len()
     );
@@ -166,7 +172,12 @@ fn golden_board_list() {
         let hid = if b.usb_gadget.supported { b.usb_gadget.port.as_str() } else { "adapter" };
         let fps = match b.video.max_fps_1080 {
             0 => 30,
-            n => n.min(30), // the fixed limit of every encoder (quality.rs)
+            // The limit of the best encoder that the board can have (pipeline/limit.rs).
+            n => {
+                use crate::pipeline::{Backend, Encoder, limit};
+                let board = limit::Machine { pc: false, board_fps_1080: n, speed: None };
+                n.min(limit::encoder_limit(Backend::Uvc, Encoder::Mpp, &board).auto.p1080)
+            }
         };
         out += &format!("| {} | {capture} | {hid} | {fps} | {} |\n", b.name, b.notes.replace('|', "/"));
     }

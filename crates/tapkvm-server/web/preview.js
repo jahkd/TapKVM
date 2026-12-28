@@ -12,9 +12,8 @@
   const $ = (s) => document.querySelector(s);
   const HEADER = 16;
   let ws = null, vdec = null, adec = null, actx = null;
-  let wantAudio = true, needKey = true, vcfg = null, acfg = null, status = null, audioSt = null;
+  let wantAudio = true, gate = {}, vcfg = null, acfg = null, status = null, audioSt = null;
   let frames = 0, bytes = 0, lastStats = performance.now(), statsTimer = null;
-  let generation = -1;
 
   const canvas = () => $("#pv-canvas");
   // Stretch, fit or fill (D133): chosen above the picture, kept in this browser.
@@ -64,13 +63,34 @@
     else overlay(hint ? `<div>No picture</div><div class="mt-2 max-w-xl text-sm">${esc(hint)}</div>` : `<div class="spinner"></div><div>No HDMI signal: waiting for the source</div>`);
   }
 
+  // Video decoding (1.6.0): automatic, or software when the graphics driver shows a
+  // wrong picture. Kept in this browser.
+  let software = localStorage.getItem("tapkvm.pv.dec") === "software";
+  const supported = async (c) => { try { return (await VideoDecoder.isConfigSupported(c)).supported === true; } catch { return false; } };
   // Pick the first decoder config the browser supports (hardware if possible).
-  async function pickConfig(codec) {
-    for (const hw of ["prefer-hardware", "no-preference"]) {
-      const c = { codec, optimizeForLatency: true, hardwareAcceleration: hw };
-      try { if ((await VideoDecoder.isConfigSupported(c)).supported) return c; } catch { /* try next */ }
-    }
+  async function pickConfig(video) {
+    const note = $("#pv-dec-note"); if (note) note.textContent = "";
+    for (const c of decoderConfigs(video, software)) if (await supported(c)) return c;
+    if (!software) return null;
+    if (note) note.textContent = "This browser has no software decoder for this video. The preview uses Automatic.";
+    for (const c of decoderConfigs(video, false)) if (await supported(c)) return c;
     return null;
+  }
+  // What this browser can play: more than 1080p at 30 comes only after it says so.
+  async function askBrowser(v) {
+    const [hw, any] = decoderConfigs(v, false);
+    let media = null;
+    try {
+      const video = { contentType: `video/mp4; codecs="${v.codec}"`, width: v.width, height: v.height, framerate: v.fps, bitrate: 20000000 };
+      if (navigator.mediaCapabilities) media = await navigator.mediaCapabilities.decodingInfo({ type: "file", video });
+    } catch { /* an old browser: WebCodecs alone decides */ }
+    return { hardware: await supported(hw), any: await supported(any), media };
+  }
+  async function sendDecoder() {
+    const sock = ws;
+    if (!sock) return;
+    const answers = software ? [] : await Promise.all(DECODER_SIZES.map(askBrowser));
+    if (ws === sock) send(decoderInfo(answers, software));
   }
 
   let decErrors = [], gotFrame = false;
@@ -80,11 +100,14 @@
     gotFrame = true;
     const n = $("#pv-snap"); if (n) n.disabled = false;
   }
+  let setups = 0;
   async function setupVideo(cfg) {
     vcfg = cfg;
+    const mine = ++setups;
     if (vdec && vdec.state !== "closed") vdec.close();
     vdec = null;
-    const conf = await pickConfig(cfg.codec);
+    const conf = await pickConfig(cfg);
+    if (mine !== setups) return; // a newer picture size or setting came meanwhile
     if (!conf) { overlay(`<div>This browser cannot decode ${esc(cfg.codec)}</div>`); return; }
     const dec = new VideoDecoder({
       output: (frame) => {
@@ -102,14 +125,14 @@
         console.warn("video decoder error", e);
         const now = performance.now();
         decErrors = decErrors.filter((t) => now - t < 10000).concat(now);
-        needKey = true;
+        gate = {};
         if (decErrors.length > 5) { overlay(`<div>Video decoder keeps failing: ${esc(e)}</div>`); return; }
         setTimeout(() => { if (ws && vcfg) setupVideo(vcfg); }, 300 * decErrors.length);
       },
     });
     dec.configure(conf);
     vdec = dec;
-    needKey = true;
+    gate = {};
   }
 
   function setupAudio(cfg) {
@@ -158,11 +181,8 @@
     if (kind === 1) {
       if (!vdec || vdec.state !== "configured") return;
       const key = (flags & 1) !== 0;
-      if (gen !== generation || (flags & 4)) { generation = gen; needKey = true; }
-      if (needKey && !key) return;
-      needKey = false;
-      // Drop frames if the decoder backs up (keep latency low).
-      if (vdec.decodeQueueSize > 10 && !key) return;
+      gate = frameGate(gate, { key, gen, restart: (flags & 4) !== 0, queue: vdec.decodeQueueSize });
+      if (!gate.decode) return;
       vdec.decode(new EncodedVideoChunk({ type: key ? "key" : "delta", timestamp: pts, data }));
     } else if (kind === 2) {
       if (!adec || adec.state !== "configured" || !status || status.input !== "locked") return;
@@ -174,6 +194,9 @@
     switch (m.type) {
       case "hello":
         ws.send(JSON.stringify({ type: "auth", token: ws._token }));
+        break;
+      case "auth_ok":
+        sendDecoder();
         break;
       case "auth_error":
         ws._reason = `Authentication failed: ${m.reason}`;
@@ -536,6 +559,15 @@
       localStorage.setItem("tapkvm.pv.scale", scaleMode);
       applyScale(); fsSync();
     };
+    const dec = $("#pv-dec");
+    if (dec) dec.value = software ? "software" : "auto";
+    dec?.addEventListener("change", (e) => {
+      software = e.target.value === "software";
+      localStorage.setItem("tapkvm.pv.dec", e.target.value);
+      if (vcfg) setupVideo(vcfg);
+      sendDecoder();
+      e.target.blur();
+    });
     // Let go of the keyboard after picking, so keys go to the source, not the list.
     $("#pv-scale")?.addEventListener("change", (e) => { setScale(e.target.value); e.target.blur(); });
     $("#fs-scale")?.addEventListener("change", (e) => { setScale(e.target.value); e.target.blur(); });
@@ -626,7 +658,7 @@
     const w = ws; ws = null;
     if (w) { w.onclose = null; w.close(); }
     for (const d of [vdec, adec]) if (d && d.state !== "closed") d.close();
-    vdec = adec = null; vcfg = acfg = null; status = null; generation = -1; audioSt = null;
+    vdec = adec = null; vcfg = acfg = null; status = null; gate = {}; setups++; audioSt = null;
     if (actx) { actx.close(); actx = null; }
     const idle = previewIdle();
     kvmState(idle.kvm); // hides the control bar and touch keys, cursor back, pointer lock and gamepad off

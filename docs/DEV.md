@@ -159,7 +159,7 @@ through `app.netd` (`netctl.rs`, a JSON line over a Unix socket) to the root
 helper `netd/` / `netd_admin/`, which validates every request again.
 
 **Video.** `input.rs` (the supervisor) detects the board (`pipeline/`:
-`backend.rs::detect_backend`, `encoder.rs::detect_encoder`), sets the HDMI receiver up (`v4l2.rs`,
+`backend.rs::detect_backend`, `encoders.rs::Encoders::choose`), sets the HDMI receiver up (`v4l2.rs`,
 `edid.rs`), and runs `gst-launch-1.0` as a child process whose stdout is H.264.
 `input.rs` splits it into access units and `hub.rs` fans them out to every viewer
 (`stream.rs` WebSocket, `rtsp.rs`, `recording.rs`). Failures go up the recovery

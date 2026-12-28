@@ -44,11 +44,13 @@ mod devices;
 mod diagnose;
 mod distro;
 mod edid;
+mod encoders;
 mod events;
 mod firewall;
 mod fsprobe;
 #[cfg(any(fuzzing, test))]
 pub mod fuzz;
+mod gpu;
 mod ha;
 mod ha_mqtt;
 mod health;
@@ -782,8 +784,15 @@ async fn print_pipelines(mut cfg: Config, backend: Option<String>) -> anyhow::Re
         cfg.video.backend = b;
     }
     let b = pipeline::detect_backend(&cfg).await;
-    let e = pipeline::detect_encoder(&cfg).await;
+    let encoders = encoders::Encoders::real();
+    let chosen = encoders.choose(&cfg).await;
+    let e = chosen.encoder;
     println!("# backend {}, encoder {}", b.as_str(), e.as_str());
+    match &chosen.va_driver {
+        Some(d) => println!("# with {}={d}", pipeline::VA_DRIVER_VAR),
+        None if std::env::var_os(pipeline::VA_DRIVER_VAR).is_some() => println!("# without {}", pipeline::VA_DRIVER_VAR),
+        None => {}
+    }
     if pipeline::no_device(&cfg, b) {
         println!("# no capture device ({}): the server waits for one", cfg.video.device);
         return Ok(());
@@ -799,10 +808,14 @@ async fn print_pipelines(mut cfg: Config, backend: Option<String>) -> anyhow::Re
     };
     let (pixel_format, colorimetry) = input::capture_formats(b, &v.device, card).await;
     let profile = edid::EdidProfile::parse(&v.edid_profile).unwrap_or(edid::EdidProfile::P1080p30);
-    for (i, l) in quality::board_ladder(src, input::fps_cap_1080(b, e, profile), false).iter().enumerate() {
+    // The speed that the server measured on a PC is in the database too.
+    let rates = encoders.limit(b).auto;
+    for (i, l) in quality::board_ladder(src, input::fps_cap_1080(b, e, profile), false, &rates).iter().enumerate() {
         let p = pipeline::VideoParams {
             backend: b,
             encoder: e,
+            element: Some(chosen.element.clone()),
+            va_rate: chosen.va_rate,
             device: cfg.video.device.clone(),
             src,
             level: *l,
@@ -1109,7 +1122,11 @@ async fn serve(cfg: Config, sim: Simulation, uplink_kbps: Option<u32>, dev_http_
     }
     let qcfg = quality::QualityConfig { budget_kbps: cfg.quality.budget_kbps, ..Default::default() };
     let src = quality::SourceMode { width: cfg.video.width, height: cfg.video.height, fps: cfg.video.fps };
-    let qc = quality::QualityController::new(qcfg, quality::board_ladder(src, 30, quality::board_limit_lifted(&db)), Instant::now());
+    let qc = quality::QualityController::new(
+        qcfg,
+        quality::board_ladder(src, 30, quality::board_limit_lifted(&db), &pipeline::limit::Rates::BASIC),
+        Instant::now(),
+    );
     let (sup_tx, sup_rx) = tokio::sync::mpsc::channel(16);
     let app = Arc::new(App {
         name: std::sync::RwLock::new(cfg.server_name()),
@@ -1136,6 +1153,7 @@ async fn serve(cfg: Config, sim: Simulation, uplink_kbps: Option<u32>, dev_http_
         storage: Mutex::new(Default::default()),
         recorder: Default::default(),
         caps: capabilities::Capabilities::real(&cfg),
+        encoders: encoders::Encoders::real(),
         ha: Default::default(),
         kvm: Default::default(),
         clock: Default::default(),
@@ -1258,6 +1276,7 @@ async fn serve(cfg: Config, sim: Simulation, uplink_kbps: Option<u32>, dev_http_
     tokio::spawn(ha_mqtt::run(app.clone()));
     tokio::spawn(kvm::run(app.clone()));
     tokio::spawn(capabilities::run(app.clone()));
+    tokio::spawn(encoders::run(app.clone()));
     tokio::spawn(jobs::scheduler(app.clone()));
     if restored {
         os_updates::forget(&app);

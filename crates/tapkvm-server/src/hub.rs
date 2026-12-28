@@ -8,7 +8,7 @@
 //! * Viewers register here; the quality controller reads [`Hub::sample`] to
 //!   learn how many viewers there are, how many are lagging and how much we send.
 
-use crate::quality::Sample;
+use crate::quality::{Decoder, Level, Sample};
 use bytes::Bytes;
 use serde::Serialize;
 use std::collections::HashMap;
@@ -25,6 +25,8 @@ pub struct Media {
     pub keyframe: bool,
     /// When it was published ([`Hub::pts_us`]).
     pub pts_us: u64,
+    /// The size and rate of a picture above 1080p30, which not every viewer can play.
+    pub large: Option<Level>,
     pub msg: Bytes,
 }
 
@@ -68,6 +70,11 @@ pub struct ViewerInfo {
     pub display: bool,
     pub rtt_ms: Option<u32>,
     pub client_fps: Option<f32>,
+    /// What it can decode (`decoder_info`). `None`: it did not say, so 1080p30 at most.
+    pub decoder: Option<Decoder>,
+    /// It has until then to say it, before the picture for everyone becomes smaller.
+    #[serde(skip)]
+    pub silent_until: Option<Instant>,
 }
 
 /// Handle given to a viewer task.
@@ -80,6 +87,10 @@ pub struct ViewerHandle {
     pub last_heard: Arc<AtomicU64>,
     pub replaced: Arc<AtomicBool>,
 }
+
+/// A new viewer says within this time what it can decode. Until then it gets no picture
+/// above 1080p30, and the others keep theirs.
+pub const DECODER_WAIT: Duration = Duration::from_secs(2);
 
 /// A viewer with a heartbeat that has said nothing for this long is gone: the
 /// app answers the box's ping every 5 s (D132).
@@ -121,7 +132,8 @@ pub struct Hub {
     pub membership: Notify,
     /// Optional simulated uplink limit (testing congestion handling).
     pub throttle: Option<Arc<TokenBucket>>,
-    last_sample: Mutex<(Instant, u64)>,
+    /// When it was measured, the bytes until then, and the rate (kbit/s).
+    last_sample: Mutex<(Instant, u64, Option<u32>)>,
     /// App sign-ins (token hash) disconnected on the unencrypted link, and when
     /// ([`Hub::remember_kick`]). In RAM only.
     kicked_plain: Mutex<HashMap<String, Instant>>,
@@ -161,7 +173,7 @@ impl Hub {
             clock: Instant::now(),
             membership: Notify::new(),
             throttle: throttle_kbps.map(|k| Arc::new(TokenBucket::new(k as u64 * 1000 / 8))),
-            last_sample: Mutex::new((Instant::now(), 0)),
+            last_sample: Mutex::new((Instant::now(), 0, None)),
             kicked_plain: Default::default(),
             total_sent: AtomicU64::new(0),
             frames: AtomicU64::new(0),
@@ -186,9 +198,12 @@ impl Hub {
             f |= flags::DISCONTINUITY;
         }
         let h = FrameHeader { kind: MediaKind::Video, flags: f, generation, pts_us: self.pts_us() };
-        let m = Arc::new(Media { kind: MediaKind::Video, keyframe, pts_us: h.pts_us, msg: Bytes::from(h.encode(data)) });
+        let msg = Bytes::from(h.encode(data));
         self.frames.fetch_add(1, Ordering::Relaxed);
         let mut inner = self.inner.lock().unwrap();
+        let size = inner.video_cfg.as_ref().map(|c| Level { width: c.width, height: c.height, fps: c.fps, bitrate_kbps: c.bitrate_kbps });
+        let large = size.filter(|l| !l.is_basic());
+        let m = Arc::new(Media { kind: MediaKind::Video, keyframe, pts_us: h.pts_us, large, msg });
         if keyframe {
             inner.gop.clear();
         }
@@ -201,7 +216,8 @@ impl Hub {
 
     pub fn publish_audio(&self, packet: &[u8], generation: u16) {
         let h = FrameHeader { kind: MediaKind::Audio, flags: 0, generation, pts_us: self.pts_us() };
-        let m = Arc::new(Media { kind: MediaKind::Audio, keyframe: false, pts_us: h.pts_us, msg: Bytes::from(h.encode(packet)) });
+        let m =
+            Arc::new(Media { kind: MediaKind::Audio, keyframe: false, pts_us: h.pts_us, large: None, msg: Bytes::from(h.encode(packet)) });
         let _g = self.inner.lock().unwrap();
         let _ = self.tx.send(m);
     }
@@ -305,7 +321,21 @@ impl Hub {
         self.viewers.lock().unwrap().len() as u32
     }
 
+    /// A viewer of a kind that never says what it can decode.
     pub fn register(&self, user: String, device_id: Option<i64>, device_name: String, platform: String, ip: String) -> ViewerHandle {
+        self.register_as(user, device_id, device_name, platform, ip, None)
+    }
+
+    /// A viewer that has `wait` to say what it can decode.
+    pub fn register_as(
+        &self,
+        user: String,
+        device_id: Option<i64>,
+        device_name: String,
+        platform: String,
+        ip: String,
+        wait: Option<Duration>,
+    ) -> ViewerHandle {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let bytes_sent = Arc::new(AtomicU64::new(0));
         let lagging = Arc::new(AtomicBool::new(false));
@@ -332,6 +362,8 @@ impl Hub {
                 display: false,
                 rtt_ms: None,
                 client_fps: None,
+                decoder: None,
+                silent_until: wait.map(|d| Instant::now() + d),
             },
         );
         self.membership.notify_one();
@@ -412,6 +444,34 @@ impl Hub {
         }
     }
 
+    /// Viewer `id` says what it can decode. False: nothing new.
+    pub fn note_decoder(&self, id: u64, d: &Decoder) -> bool {
+        let changed = match self.viewers.lock().unwrap().get_mut(&id) {
+            Some(v) if v.decoder.as_ref() != Some(d) => {
+                v.decoder = Some(d.clone());
+                true
+            }
+            _ => false,
+        };
+        if changed {
+            self.membership.notify_one();
+        }
+        changed
+    }
+
+    /// How many viewers cannot play `l`. One that is new and did not say it yet does not count.
+    pub fn weak_viewers(&self, l: &Level) -> u32 {
+        if l.is_basic() {
+            return 0;
+        }
+        let now = Instant::now();
+        let weak = |v: &ViewerInfo| match &v.decoder {
+            Some(d) => !d.plays(l),
+            None => v.silent_until.is_none_or(|t| now >= t),
+        };
+        self.viewers.lock().unwrap().values().filter(|v| weak(v)).count() as u32
+    }
+
     pub fn add_sent(&self, n: u64) {
         self.total_sent.fetch_add(n, Ordering::Relaxed);
     }
@@ -481,18 +541,28 @@ impl Hub {
         n
     }
 
-    /// Measurement for the quality controller since the previous call.
-    pub fn sample(&self) -> Sample {
+    /// Measurement for the quality controller since the previous call. `best`: level 0.
+    pub fn sample(&self, best: &Level) -> Sample {
+        let weak = self.weak_viewers(best);
         let total = self.total_sent.load(Ordering::Relaxed);
         let mut last = self.last_sample.lock().unwrap();
         let dt = last.0.elapsed().as_secs_f64().max(0.001);
-        let kbps = ((total - last.1) as f64 * 8.0 / 1000.0 / dt) as u32;
-        *last = (Instant::now(), total);
+        // Viewers that come, go or change can ask many times a second. A rate over so short
+        // a time says nothing.
+        let kbps = match last.2 {
+            Some(k) if dt < 0.2 => k,
+            _ => {
+                let k = ((total - last.1) as f64 * 8.0 / 1000.0 / dt) as u32;
+                *last = (Instant::now(), total, Some(k));
+                k
+            }
+        };
         let v = self.viewers.lock().unwrap();
         Sample {
             viewers: v.len() as u32,
             lagging: v.values().filter(|x| x.lagging.load(Ordering::Relaxed)).count() as u32,
             sent_kbps: kbps,
+            weak,
         }
     }
 }
@@ -672,7 +742,7 @@ mod tests {
         let _b = hub.register("v".into(), None, "mac".into(), "macos".into(), "1.1.1.2".into());
         a.lagging.store(true, Ordering::Relaxed);
         hub.add_sent(125_000);
-        let s = hub.sample();
+        let s = hub.sample(&Level { width: 1920, height: 1080, fps: 30, bitrate_kbps: 6000 });
         assert_eq!((s.viewers, s.lagging), (2, 1));
         assert!(s.sent_kbps > 0);
         assert!(hub.kick(a.id));

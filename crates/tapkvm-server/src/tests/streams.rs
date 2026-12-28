@@ -179,6 +179,39 @@ async fn a_camera_stream_that_recovers_is_not_lagging_any_more() {
     reader.abort();
 }
 
+/// Home Assistant never says what it can decode: no picture above 1080p30, and the level
+/// for everyone goes down for it at once.
+#[tokio::test]
+async fn a_camera_stream_gets_no_large_picture() {
+    let (app, _rx) = test_app();
+    let config = |width, height, fps| {
+        let codec = "avc1.640033".into();
+        app.hub.set_video_config(Some(tapkvm_proto::VideoConfig { codec, width, height, fps, bitrate_kbps: 6000, level: 0 }));
+    };
+    let frame = |fill: u8| {
+        let mut f = vec![0, 0, 0, 1, 0x65];
+        f.resize(600, fill);
+        f
+    };
+    config(3840, 2160, 30);
+    app.hub.publish_video(&frame(0xaa), true, true, 1, false);
+    let mut s = rtsp_play(&app).await;
+    eventually("the camera is a viewer", 5, || app.hub.viewer_count() == 1).await;
+    let best = crate::quality::Level { width: 3840, height: 2160, fps: 30, bitrate_kbps: 20_000 };
+    assert_eq!(app.hub.weak_viewers(&best), 1);
+    app.hub.publish_video(&frame(0xaa), true, false, 1, false);
+    config(1920, 1080, 30);
+    app.hub.publish_video(&frame(0xbb), true, true, 2, false);
+    let mut got = vec![];
+    let mut buf = [0; 4096];
+    while !got.windows(100).any(|w| w == [0xbb; 100]) {
+        let n = tokio::time::timeout(Duration::from_secs(5), s.read(&mut buf)).await.expect("the small picture").unwrap();
+        assert!(n > 0, "closed");
+        got.extend_from_slice(&buf[..n]);
+    }
+    assert!(!got.windows(100).any(|w| w == [0xaa; 100]), "it got the 4K picture");
+}
+
 // ------------------------------------------------- activity and permissions
 
 /// A web session for `admin` that ends after an hour.

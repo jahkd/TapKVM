@@ -12,8 +12,11 @@
 //!    30 s is dropped.
 
 use crate::app::App;
+use crate::hub::{Media, ViewerHandle};
 use crate::perm::Perm;
+use crate::quality::Decoder;
 use axum::extract::ws::{Message, WebSocket};
+use futures_util::stream::SplitSink;
 use futures_util::{SinkExt, StreamExt};
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -185,6 +188,24 @@ impl StreamQuery {
     }
 }
 
+/// Can a viewer with this decoder play all of these?
+fn playable(media: &[Arc<Media>], decoder: Option<&Decoder>) -> bool {
+    media.iter().filter_map(|m| m.large).all(|l| decoder.is_some_and(|d| d.plays(&l)))
+}
+
+/// The pictures since the last keyframe, for a viewer that starts now.
+async fn send_gop(tx: &mut SplitSink<WebSocket, Message>, app: &App, h: &ViewerHandle, gop: Vec<Arc<Media>>) -> bool {
+    for m in gop {
+        let n = m.msg.len() as u64;
+        if !send_msg(tx, Message::Binary(m.msg.clone())).await {
+            return false;
+        }
+        h.bytes_sent.fetch_add(n, Ordering::Relaxed);
+        app.hub.add_sent(n);
+    }
+    true
+}
+
 pub async fn handle(socket: WebSocket, app: Arc<App>, addr: SocketAddr, display: bool) {
     handle_link(socket, app, addr, Link::Https, display).await
 }
@@ -284,7 +305,8 @@ pub async fn handle_link(socket: WebSocket, app: Arc<App>, addr: SocketAddr, lin
         }
         None => ("browser".to_string(), "web".to_string()),
     };
-    let h = app.hub.register(session.username.clone(), session.device_id, device_name.clone(), platform.clone(), ip.clone());
+    let wait = Some(crate::hub::DECODER_WAIT);
+    let h = app.hub.register_as(session.username.clone(), session.device_id, device_name.clone(), platform.clone(), ip.clone(), wait);
     // The preview of the admin page is a person who watches.
     if display && session.kind != "stream" {
         app.hub.mark_display(h.id);
@@ -321,20 +343,10 @@ pub async fn handle_link(socket: WebSocket, app: Arc<App>, addr: SocketAddr, lin
             None => true,
         };
 
-    let mut sent: u64 = 0;
-    let mut alive = ok;
-    if alive {
-        for m in gop {
-            let n = m.msg.len() as u64;
-            if !send_msg(&mut tx, Message::Binary(m.msg.clone())).await {
-                alive = false;
-                break;
-            }
-            sent += n;
-        }
-    }
-    h.bytes_sent.fetch_add(sent, Ordering::Relaxed);
-    app.hub.add_sent(sent);
+    // What this viewer can decode, and whether a picture is held back until it says so.
+    let mut decoder: Option<Decoder> = None;
+    let mut waiting = !playable(&gop, None);
+    let mut alive = ok && (waiting || send_gop(&mut tx, &app, &h, gop).await);
 
     let mut skip_to_key = false;
     let mut ping = tokio::time::interval(Duration::from_secs(5));
@@ -360,6 +372,16 @@ pub async fn handle_link(socket: WebSocket, app: Arc<App>, addr: SocketAddr, lin
                     }
                     Err(RecvError::Closed) => break,
                 };
+                // Above 1080p30 only for a viewer that can play it. The level for everyone
+                // follows within some seconds (quality.rs), with a new keyframe.
+                if !playable(std::slice::from_ref(&m), decoder.as_ref()) {
+                    waiting = true;
+                    continue;
+                }
+                if waiting && m.kind == MediaKind::Video {
+                    waiting = false;
+                    skip_to_key = true;
+                }
                 let age = app.hub.pts_us().saturating_sub(m.pts_us);
                 if age > LAG_US {
                     h.lagging.store(true, Ordering::Relaxed);
@@ -417,6 +439,19 @@ pub async fn handle_link(socket: WebSocket, app: Arc<App>, addr: SocketAddr, lin
                                 app.hub.note_rtt(h.id, now.saturating_sub(t) as u32);
                             }
                             Ok(Control::ClientStats { fps, .. }) => app.hub.note_client_fps(h.id, fps),
+                            Ok(Control::DecoderInfo { decoder: name, hardware, width, height, fps }) => {
+                                let d = Decoder::new(&name, hardware, width, height, fps);
+                                app.hub.note_decoder(h.id, &d);
+                                if waiting {
+                                    // The picture that was held back, from its last keyframe.
+                                    let (gop, live) = app.hub.subscribe();
+                                    if playable(&gop, Some(&d)) {
+                                        (media_rx, waiting) = (live, false);
+                                        alive = send_gop(&mut tx, &app, &h, gop).await;
+                                    }
+                                }
+                                decoder = Some(d);
+                            }
                             Ok(Control::RequestKeyframe) => {} // keyframes come every second anyway
                             Ok(
                                 m @ (Control::KvmTake

@@ -95,7 +95,15 @@ pub fn test_app_with_db(cfg: Config, db: db::Db) -> (Arc<App>, mpsc::Receiver<Su
 }
 
 /// The same with given hardware probes (`Capabilities::in_tree` over a temporary tree).
-pub fn test_app_with_caps(cfg: Config, db: db::Db, caps: crate::capabilities::Capabilities) -> (Arc<App>, mpsc::Receiver<SupervisorCmd>) {
+pub fn test_app_with_caps(
+    mut cfg: Config,
+    db: db::Db,
+    caps: crate::capabilities::Capabilities,
+) -> (Arc<App>, mpsc::Receiver<SupervisorCmd>) {
+    // The GStreamer of this computer is never part of a unit test.
+    if cfg.video.gst_launch == Config::default().video.gst_launch {
+        cfg.video.gst_launch = "/nonexistent/gst-launch-1.0".into();
+    }
     let db = Arc::new(db);
     // A database opened again (a restart, GC8) has them already.
     if db.user_by_name("admin").unwrap().is_none() {
@@ -134,6 +142,7 @@ pub fn test_app_with_caps(cfg: Config, db: db::Db, caps: crate::capabilities::Ca
         storage: Mutex::new(Default::default()),
         recorder: Default::default(),
         caps,
+        encoders: Default::default(),
         ha: Default::default(),
         kvm: Default::default(),
         clock: Default::default(),

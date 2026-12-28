@@ -21,6 +21,12 @@ pub(crate) async fn get_settings(State(app): St, h: HeaderMap, m: Method) -> R {
         "edid_force": app.setting_bool("video.edid_force", false),
         // D212: only a USB or PCIe capture card has modes to choose from.
         "card": card_modes(&app),
+        "max_mode": app.db.setting("video.max_mode")?.unwrap_or_else(|| "auto".into()),
+        "encoder_limit": app.encoders.limit(crate::pipeline::Backend::parse(&app.input.lock().unwrap().backend).unwrap_or(crate::pipeline::Backend::Uvc)),
+        "encoder_mode": app.db.setting(crate::encoders::KEY_MODE)?.unwrap_or_default(),
+        "encoder_config": app.cfg.video.encoder.clone(),
+        "encoder_instead": app.encoders.instead(),
+        "encoder_choices": app.encoders.working().into_iter().map(|(v, l)| json!({ "value": v, "label": l })).collect::<Vec<_>>(),
         "edid_learned": crate::input::learned_rate(&app).map(|p| p.as_str()),
         // D133/D142: the board's recommended video limits, and whether the admin went beyond them.
         "board_limit": {
@@ -60,6 +66,10 @@ pub(crate) struct SetSettings {
     edid_color: Option<String>,
     /// D212: the mode of a capture card, `auto` or like `1920x1080@30`.
     card_mode: Option<String>,
+    /// The largest video (`video.max_mode`).
+    max_mode: Option<String>,
+    /// The encoder (`video.encoder_mode`).
+    encoder_mode: Option<String>,
     /// D142: offer only the chosen mode.
     edid_force: Option<bool>,
     /// D142: video beyond the board profile's recommended limits (accepted risk).
@@ -107,6 +117,18 @@ pub(crate) async fn set_settings(State(app): St, h: HeaderMap, m: Method, Connec
         return Err(ApiErr::bad("edid_color must be auto or rgb"));
     }
     let card_mode = b.card_mode.map(|v| crate::config_schema::validate("video.card_mode", &v)).transpose().map_err(ApiErr::bad)?;
+    let mut hardware = vec![];
+    for (key, v) in [("video.max_mode", b.max_mode), (crate::encoders::KEY_MODE, b.encoder_mode)] {
+        let Some(v) = v else { continue };
+        let v = crate::config_schema::validate(key, &v).map_err(ApiErr::bad)?;
+        let old = app.db.setting(key)?.unwrap_or_default();
+        if v != old {
+            if key == crate::encoders::KEY_MODE {
+                app.encoders.check_mode(&app.cfg, &v).await.map_err(ApiErr::bad)?;
+            }
+            hardware.push((key, v, old));
+        }
+    }
     let mut limit_changed = false;
     let board = crate::boxid::this_board();
     // Asked before anything is written: the question changes nothing.
@@ -167,12 +189,22 @@ pub(crate) async fn set_settings(State(app): St, h: HeaderMap, m: Method, Connec
         changed.push(format!("video.edid_force={}", u8::from(v)));
         rescan = true;
     }
+    let mut encoder_changed = false;
+    for (key, v, old) in hardware {
+        app.db.set_setting(key, &v)?;
+        let name = |v: &str| if v.is_empty() { "not set".to_string() } else { v.to_string() };
+        changed.push(format!("{key}={} (was {})", name(&v), name(&old)));
+        encoder_changed |= key == crate::encoders::KEY_MODE;
+    }
     let card_changed = card_mode.is_some();
     if let Some(v) = card_mode {
         app.db.set_setting("video.card_mode", &v)?;
         changed.push(format!("video.card_mode={v}"));
     }
     let _ = app.sup_tx.send(SupervisorCmd::ApplyQuality).await;
+    if encoder_changed {
+        let _ = app.sup_tx.send(SupervisorCmd::Encoder).await;
+    }
     if rescan {
         // Re-send the EDID: the source re-reads it and switches mode (a few seconds without picture).
         let _ = app.sup_tx.send(SupervisorCmd::Rescan).await;

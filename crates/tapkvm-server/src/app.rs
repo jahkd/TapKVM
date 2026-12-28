@@ -21,6 +21,8 @@ pub enum SupervisorCmd {
     ApplyQuality,
     /// Restart the video pipeline.
     Restart,
+    /// The admin selected another encoder (`video.encoder_mode`).
+    Encoder,
     /// Force an HDMI rescan (re-apply EDID → source re-handshakes).
     Rescan,
 }
@@ -75,6 +77,8 @@ pub struct InputInfo {
     pub restarts: u64,
     pub failures: u32,
     pub delivered_fps: f32,
+    /// Why only 1080p30 is in use although the encoder should do more: it was too slow.
+    pub slow: Option<String>,
     pub last_error: Option<String>,
     pub lost_since: Option<i64>,
     pub pipeline: String,
@@ -192,6 +196,8 @@ pub struct App {
     pub recorder: crate::recording::Recorder,
     /// What the hardware can do, from real probes (D142).
     pub caps: crate::capabilities::Capabilities,
+    /// The H.264 encoders, their tests and the one in use (1.6.0).
+    pub encoders: crate::encoders::Encoders,
     /// Clock corrections and trust (D40).
     pub clock: crate::clock::ClockState,
     /// Home Assistant: RTSP camera + MQTT status card (D43).
