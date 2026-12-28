@@ -1,22 +1,25 @@
 # Dev log
 
-One file per working day, `YYYY-MM-DD.md`, newest at the bottom of the file. Humans and agents both write here. It's the narrative that makes handover possible: what was attempted, what was found, how it was verified, and what is still open.
+One file for each working day, `YYYY-MM-DD.md`, with the newest entry at the bottom. The log tells the next person what was tried, what was found, how it was checked and what is still open.
 
-Keep entries short and factual. Link D-numbers, files and commits instead of repeating them. Logs of individual script runs stay in `logs/` (not committed); summarise anything important here.
+- Keep an entry short and factual. Link D-numbers, files and commits, and do not repeat them.
+- Do not write names of tools or assistants, private data or quotes of messages (rules 8 and 9 in [AGENTS.md](../../AGENTS.md)).
+- The logs of the scripts are in `~/.cache/tapkvm/logs/`, outside the repository. Write the important results here.
+- An entry is a record. Do not change the entries of earlier days.
 
 ## Template
 
 ```markdown
-## <time or session title> — <who: name / agent>
+## <topic of the session>
 
 **Goal:** one line.
 
 **Done:**
 - …
 
-**Verified:** commands run and results (e.g. `scripts/check.sh` ✔, e2e 76/76).
+**Verified:** commands and results, for example `scripts/check.sh --e2e` passed.
 
-**Found / decided:** bugs, surprises, D-numbers added.
+**Found / decided:** faults, surprises, new D-numbers.
 
-**Open / next:** what the next person should pick up (also update docs/HANDOVER.md).
+**Open / next:** what the next person does (also update docs/HANDOVER.md).
 ```

@@ -1,8 +1,37 @@
-# OS profiles
+# Systems that the box runs on
 
-One directory per operating system: `distros/<id>/`. A device is a **board**
+One directory for each operating system: `distros/<id>/`. A device is a **board**
 ([`boards/`](../boards/README.md)) plus an **operating system**. Each has its own
-description, so that any pair works (DECISIONS.md D69).
+description, so that any pair works (D69).
+
+| OS | Support |
+|---|---|
+| Raspberry Pi OS | yes. The recommended system for a Raspberry Pi |
+| Debian 13 and 12, Ubuntu 26.04 and 24.04, Fedora 44 | yes |
+| Arch Linux (also Arch Linux ARM, Manjaro) | yes |
+| Rocky Linux 9, AlmaLinux 9 and 10 (also RHEL, CentOS Stream, Oracle Linux) | yes, with the profile `el`: dnf, with EPEL and CRB turned on |
+| Armbian | yes, with the package names of Debian and its own zram |
+| DietPi, Alpine, openSUSE | no: the installer stops and gives the reason |
+| FreeBSD and other BSDs | no: capture (V4L2), the USB gadget, systemd, NetworkManager and nftables are parts of Linux |
+
+`scripts/test-distros.sh` runs in containers of nine systems, from Debian to Arch, for
+each release. It does the unit tests, the package install, the upgrade and the full
+installer with systemd. [docs/PLATFORMS.md](../docs/PLATFORMS.md#linux-distributions-for-the-box)
+has the table for each system.
+
+Related systems match through `ID_LIKE`: Linux Mint is Ubuntu, EuroLinux is Enterprise
+Linux, Nobara is Fedora and EndeavourOS is Arch. If no profile matches, the installer
+names the system and installs nothing.
+
+## What TapKVM needs from a system
+
+- **systemd** (services, hardening, timers).
+- **NetworkManager** (Wi-Fi setup, the setup hotspot, self-repair).
+- **GStreamer 1.x** with the base, good, bad and ugly plugins, `v4l-utils` and ALSA.
+- A package manager that the installer knows: **apt, dnf (or yum) or pacman**. The
+  installer never trusts the key of a repository by itself.
+
+## Files of a profile
 
 ```
 distros/<id>/
@@ -12,51 +41,33 @@ distros/<id>/
   fixtures/files       marker files present on that OS (one path per line), if it has any
 ```
 
-`tapkvm-server os list` prints every profile, `tapkvm-server os show` the one this
-system matches, `tapkvm-server os env` the values the installer uses.
+`distros/debian/os.toml` explains each field. These commands show the profiles:
 
-| OS | State |
-|---|---|
-| Raspberry Pi OS | tested on a device |
-| Debian 13 and 12, Ubuntu 26.04 and 24.04, Fedora 44, Arch (and Arch Linux ARM, Manjaro) | tested in containers (`scripts/test-distros.sh`: unit tests, our packages, the upgrade from the previous release, the installer's package step, the whole installer with systemd running) |
-| Enterprise Linux: Rocky Linux 9, AlmaLinux 9 and 10 (also RHEL, CentOS Stream, Oracle Linux) | profile `el`, dnf (yum on version 7) with EPEL and CRB enabled from the repositories of the distribution. Tested in containers like the row above (status `packages-tested`: not yet installed on a device) |
-| openSUSE (Leap, Tumbleweed, MicroOS) | **not supported** from 1.0.15 (D145): the installer stops and names the systems to use |
-| Armbian | detected (Debian package names, its own zram) |
-| DietPi, Alpine | **not supported yet**: the installer stops and says what is missing |
-| FreeBSD and other BSDs | not possible for the device: capture (V4L2), the USB keyboard/mouse/drive gadget, systemd, NetworkManager and nftables are Linux-only. The client app could be built there later |
-
-Package managers the installer drives: apt, dnf (or yum where only that exists), pacman. Repository keys are never trusted automatically.
-
-Derivatives are matched through `ID_LIKE` (Linux Mint → Ubuntu, EuroLinux → Enterprise Linux, Nobara → Fedora,
-EndeavourOS → Arch). The installer refuses an OS with no match by name and installs nothing.
-
-## What TapKVM needs from an OS
-
-- **systemd** (services, hardening, timers).
-- **NetworkManager** (Wi-Fi setup, the setup hotspot, self-repair).
-- **GStreamer 1.x** with the base/good/bad/ugly plugin sets, `v4l-utils`, ALSA.
-- A package manager the installer drives: **apt, dnf (yum on old Enterprise Linux) or pacman** (not apk yet).
+```bash
+tapkvm-server os list      # every profile
+tapkvm-server os show      # the profile that this system matches
+tapkvm-server os env       # the values that the installer uses
+```
 
 ## Add an operating system
 
-1. `cp -r distros/debian distros/<id>` and edit `os.toml`. Copy `ids` and
+1. Run `cp -r distros/debian distros/<id>` and edit `os.toml`. Copy `ids` and
    `id_like` from `/etc/os-release` of the system. If the OS reports the `ID` of
    another system, use `files` (Raspberry Pi OS 64-bit says `debian`).
 2. Copy the real `/etc/os-release` to `fixtures/os-release`.
-3. Write `packages` in that OS's names, or set `packages = "debian"` in
-   `os.toml` to reuse another list.
-4. `cargo test -p tapkvm-server distro::` checks manifests, package-file syntax and
-   that every fixture detects its own directory.
-5. If the OS has a container image, add it to `scripts/lib/distro-images.txt` (the one list for
-   `scripts/test-installer.sh`, `scripts/test-distros.sh` and CI). Then run `scripts/test-distros.sh <image>`.
-   Set `status = "packages-tested"`. Set `tested` only after a full install on a device.
-6. For a new package manager (apk), change `scripts/install/20-packages.sh`
-   (`available`, install), `scripts/preflight/`
-   (`common.sh`, `sources.sh` refresh, `tools.sh` column, `shells.sh`) and the
-   server (`modules.rs`, `netd_compliance.rs`, `netd/handle.rs`). The pacman support shows each place.
-   `extra_repos` (only `epel` today) names repositories that the installer enables first.
-   An init system other than systemd needs its own service files in `deploy/`.
-   Until these files exist, keep `supported = false` and write the reason in `missing`.
+3. Write `packages` with the names of that OS. To use another list, delete the file and
+   set for example `packages = "debian"` in `os.toml`.
+4. Run `cargo test -p tapkvm-server distro::`. It checks the manifests, the package files,
+   and that each fixture finds its own directory.
+5. If the OS has a container image, add it to `scripts/lib/distro-images.txt`. Then run
+   `scripts/test-distros.sh <image>` and set `status = "packages-tested"`. Set `tested`
+   only after a full install on a device.
 
-`supported = false` is not a dead end: `--force-os` runs the installer anyway,
-for people working on the port.
+**A new package manager** (for example apk) needs more: `scripts/install/20-packages.sh`,
+`scripts/preflight/` (`common.sh`, `sources.sh`, `tools.sh`, `shells.sh`), and `modules.rs`,
+`netd_compliance.rs` and `netd/handle.rs` of the server. The support for pacman shows each place.
+`extra_repos` (only `epel` today) names repositories that the installer turns on first.
+Another init system needs its own service files in `deploy/`.
+
+Until all parts exist, keep `supported = false` and write the reason in `missing`.
+People who work on the port can run the installer with `--force-os`.

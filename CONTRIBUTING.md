@@ -1,18 +1,28 @@
 # How to contribute to TapKVM
 
-1. **Set up:** `scripts/bootstrap.sh` (Windows: `scripts\bootstrap.ps1`). See [docs/DEV.md](docs/DEV.md).
-2. **Read:** [AGENTS.md](AGENTS.md) (rules + gotchas, 2 minutes) and [docs/HANDOVER.md](docs/HANDOVER.md) (state + priorities).
-3. **Work on a branch:**
-   - Keep the video path non-blocking.
-   - Keep root work in `netd`.
-   - No part writes to the SD card directly.
-4. **Gate:** `scripts/check.sh` must pass. The pre-push hook and CI run it. If the CodeQL CLI is installed (`scripts/fetch-codeql.sh`), the hook also runs `scripts/check.sh --codeql`. For larger changes, run `scripts/check.sh --e2e`. For installer, packaging or distribution changes, also run `scripts/check.sh --distros` (every supported distribution in containers).
-5. **Records in the same change:**
-   - `[Unreleased]` in `CHANGELOG-server.md` or `CHANGELOG-client.md` (or both) for all changes that users can see.
-   - `docs/DECISIONS.md` for each design choice (all options + the one chosen).
-   - `docs/devlog/YYYY-MM-DD.md` for what you did and verified.
-   - `docs/HANDOVER.md` if the state or priorities changed.
-   - The doc of each part that you changed.
-6. **Commit messages:** `area: imperative summary`, with a body that tells why.
+Fault reports, board reports and code are welcome. Report a vulnerability privately, as [SECURITY.md](SECURITY.md) describes, and not in an issue.
 
-Dependencies: latest stable only (`cargo xtask upgrade-deps`). No OpenSSL, no Node/npm, no CDN. Avoid new C code (docs/DECISIONS.md D35).
+## Report a fault or a board
+
+Open an [issue](https://github.com/jahkd/TapKVM/issues) with these data:
+
+- the version of the box and of the app, the board and the operating system
+- what you did, what you expected and what occurred
+- for a problem with the picture or a new board, the output of `scripts/pi-check.sh`, which you run on the box.
+
+Remove passwords, addresses and names before you send a log.
+
+## Change the code
+
+1. **Set up your computer:** `scripts/bootstrap.sh` (Windows: `scripts\bootstrap.ps1`), then `source scripts/rust-env.sh` in each new shell. [docs/DEV.md](docs/DEV.md) has the details, the daily work and the steps for common changes.
+2. **Read the rules** in [AGENTS.md](AGENTS.md). They are the same for persons and coding agents. [docs/HANDOVER.md](docs/HANDOVER.md) has the current state and the priorities.
+3. **Make a branch** from `main`, with one topic.
+4. **Write the change with its test.** A corrected fault gets a test that fails without the correction.
+5. **Write the records** in the same change: the changelog, the document of the part, and `docs/DECISIONS.md` for a design choice. [AGENTS.md](AGENTS.md#where-to-write-what) has the list.
+6. **Run the gate:** `scripts/check.sh`. The pre-push hook and GitHub run it too. More checks for some changes:
+   - a larger change: `scripts/check.sh --e2e`
+   - the installer, the packages or a distribution: `scripts/check.sh --distros`
+   - code scanning, as on GitHub: `scripts/fetch-codeql.sh` one time, then `scripts/check.sh --codeql`.
+7. **Commit** as `area: what the change does`, with the reason in the body. Then open a pull request.
+
+To add a board, an operating system or an adapter, start with [boards/README.md](boards/README.md), [distros/README.md](distros/README.md) or [firmware/README.md](firmware/README.md).
