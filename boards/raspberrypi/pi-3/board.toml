@@ -1,9 +1,9 @@
 # Raspberry Pi 3 (B, B+, A+) — see boards/README.md for what each field means.
 id = "raspberrypi/pi-3"
 name = "Raspberry Pi 3 (B, B+, A+)"
-# tested = verified on real hardware by a maintainer; untested = written from
+# tested = verified on real hardware by a maintainer; from-docs = written from
 # documentation, expected to work, please report.
-status = "untested"
+status = "from-docs"
 arch = ["armv7l", "aarch64"]
 notes = "The B and B+ have Ethernet, the A+ has only Wi-Fi. Remote keyboard/mouse needs an adapter on the serial pins."
 

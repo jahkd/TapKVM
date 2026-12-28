@@ -1,9 +1,9 @@
 # Radxa Cubie A7Z (A733) — see boards/README.md for what each field means.
 # Written from the vendor and mainline device trees and vendor documentation (D134);
-# lines marked UNVERIFIED could not be confirmed. Please report what you see.
+# lines marked FROM-DOCS have their value from a document, not from the board. Please report what you see.
 id = "radxa/cubie-a7z"
 name = "Radxa Cubie A7Z (A733)"
-status = "untested"
+status = "from-docs"
 arch = ["aarch64"]
 notes = "USB grabber, software x264. No Ethernet port. Mainline Linux has no USB for it yet."
 
@@ -27,7 +27,7 @@ protected_modules = ["aic8800*", "aic_load_fw*"]
 monitor = "none"
 
 [video]
-# UNVERIFIED: software x264 on 2x Cortex-A76 and 6x Cortex-A55, the value of the boards with 2x Cortex-A72.
+# FROM-DOCS: software x264 on 2x Cortex-A76 and 6x Cortex-A55, the value of the boards with 2x Cortex-A72.
 # The chip has a hardware encoder. Its GStreamer plugin is OpenMAX (omx), which TapKVM does not use.
 max_fps_1080 = 30
 max_bitrate_kbps = 8000

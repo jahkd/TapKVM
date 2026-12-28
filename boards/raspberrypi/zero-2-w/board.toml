@@ -1,9 +1,9 @@
 # Raspberry Pi Zero 2 W — see boards/README.md for what each field means.
 id = "raspberrypi/zero-2-w"
 name = "Raspberry Pi Zero 2 W"
-# tested = verified on real hardware by a maintainer; untested = written from
+# tested = verified on real hardware by a maintainer; from-docs = written from
 # documentation, expected to work, please report.
-status = "untested"
+status = "from-docs"
 arch = ["armv7l", "aarch64"]
 notes = "512 MB RAM, four cores. The C790 connects to its 22-pin camera connector."
 

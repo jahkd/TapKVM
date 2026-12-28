@@ -1,9 +1,9 @@
 # Orange Pi 5 (RK3588S) — see boards/README.md for what each field means.
 # Written from the mainline device tree and vendor documentation (D134);
-# lines marked UNVERIFIED could not be confirmed. Please report what you see.
+# lines marked FROM-DOCS have their value from a document, not from the board. Please report what you see.
 id = "xunlong/orangepi-5"
 name = "Orange Pi 5 (RK3588S)"
-status = "untested"
+status = "from-docs"
 arch = ["aarch64"]
 notes = "No HDMI input: USB grabber. MPP encoder (mpph264enc) on Orange Pi OS / vendor kernels. Software x264 on mainline."
 
@@ -27,13 +27,13 @@ protected_modules = ["rockchip*", "hantro_vpu"]
 monitor = "none"
 
 [video]
-# UNVERIFIED: the RK3588 hardware encoder with MPP (vendor kernels), not measured on this board
+# FROM-DOCS: the RK3588 hardware encoder with MPP (vendor kernels), not measured on this board
 max_fps_1080 = 60
 max_bitrate_kbps = 0
 max_fps = 0
 
 [usb_gadget]
-# UNVERIFIED: device mode comes from the device trees (dr_mode otg, USB role switch), not checked on a board.
+# FROM-DOCS: device mode comes from the device trees (dr_mode otg, USB role switch), not checked on a board.
 supported = true
 udc_module = "dwc3"
 port = "USB-C data port (not the power port)"
@@ -46,7 +46,7 @@ gpu_mem = 0
 [gpio]
 # Suggested header pins for power control (D134): shown under Settings → Power,
 # used only after the admin saves them. Wire through an optocoupler (docs/HARDWARE.md).
-# UNVERIFIED: chip labels and lines from the device tree, not checked on a board.
+# FROM-DOCS: chip labels and lines from the device tree, not checked on a board.
 power_button = { chip = "gpio1", line = 22, pin = "pin 7" }
 # Not pin 22 (gpio2 line 28): on a 5B that line is an eMMC data line.
 reset_button = { chip = "gpio4", line = 10, pin = "pin 11" }
@@ -54,7 +54,7 @@ power_led = { chip = "gpio1", line = 3, pin = "pin 26" }
 
 [serial]
 # The header UART for a keyboard/mouse adapter (D134).
-# UNVERIFIED: port and pins from the device tree and the wiringOP pin table, not checked on a board.
+# FROM-DOCS: port and pins from the device tree and the wiringOP pin table, not checked on a board.
 uart = "/dev/ttyS0"
 pins = "pins 8 (TX) and 10 (RX)"
 note = "enable the uart0-m2 overlay"

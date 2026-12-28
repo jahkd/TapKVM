@@ -1,9 +1,9 @@
 # Radxa Cubie A7A (A733) — see boards/README.md for what each field means.
 # Written from the vendor and mainline device trees and vendor documentation (D134);
-# lines marked UNVERIFIED could not be confirmed. Please report what you see.
+# lines marked FROM-DOCS have their value from a document, not from the board. Please report what you see.
 id = "radxa/cubie-a7a"
 name = "Radxa Cubie A7A (A733)"
-status = "untested"
+status = "from-docs"
 arch = ["aarch64"]
 notes = "USB grabber, software x264. The USB-C port is power and USB device at once. Mainline Linux has no USB for it yet."
 
@@ -27,14 +27,14 @@ protected_modules = ["aic8800*", "aic_load_fw*", "sunxi_usb_udc", "sunxi_usbc", 
 monitor = "none"
 
 [video]
-# UNVERIFIED: software x264 on 2x Cortex-A76 and 6x Cortex-A55, the value of the boards with 2x Cortex-A72.
+# FROM-DOCS: software x264 on 2x Cortex-A76 and 6x Cortex-A55, the value of the boards with 2x Cortex-A72.
 # The chip has a hardware encoder. Its GStreamer plugin is OpenMAX (omx), which TapKVM does not use.
 max_fps_1080 = 30
 max_bitrate_kbps = 8000
 max_fps = 0
 
 [usb_gadget]
-# UNVERIFIED: vendor board.dts sets usbc0 to device mode (usb_port_type 0), and Radxa lists the port as OTG.
+# FROM-DOCS: vendor board.dts sets usbc0 to device mode (usb_port_type 0), and Radxa lists the port as OTG.
 # PL2 and PM5 switch 5 V for the USB-A ports (Armbian edge patch 0212), not for this port. The driver is built into the vendor kernel.
 # The Armbian edge kernel has only host mode on this port.
 supported = true

@@ -1,9 +1,9 @@
 # Orange Pi Zero 2W (H618) — see boards/README.md for what each field means.
 # Written from the mainline device tree and vendor documentation (D134);
-# lines marked UNVERIFIED could not be confirmed. Please report what you see.
+# lines marked FROM-DOCS have their value from a document, not from the board. Please report what you see.
 id = "xunlong/orangepi-zero2w"
 name = "Orange Pi Zero 2W (H618)"
-status = "untested"
+status = "from-docs"
 arch = ["aarch64"]
 notes = "USB grabber, software x264 (no hardware encoder): 720p is the realistic mode. One USB-C port is power and USB device at once. Connect the grabber to the other port."
 
@@ -27,7 +27,7 @@ protected_modules = ["musb_hdrc", "sunxi", "libcomposite", "usb_f_hid"]
 monitor = "none"
 
 [video]
-# UNVERIFIED: software x264 on 4x Cortex-A53
+# FROM-DOCS: software x264 on 4x Cortex-A53
 max_fps_1080 = 15
 max_bitrate_kbps = 4000
 max_fps = 30
@@ -46,7 +46,7 @@ gpu_mem = 0
 [gpio]
 # Suggested header pins for power control (D134): shown under Settings → Power,
 # used only after the admin saves them. Wire through an optocoupler (docs/HARDWARE.md).
-# UNVERIFIED: lines from the pin table of the vendor (wiringOP), not checked on a board.
+# FROM-DOCS: lines from the pin table of the vendor (wiringOP), not checked on a board.
 power_button = { chip = "300b000.pinctrl", line = 270, pin = "pin 16 (PI14)" }
 reset_button = { chip = "300b000.pinctrl", line = 228, pin = "pin 18 (PH4)" }
 power_led = { chip = "300b000.pinctrl", line = 262, pin = "pin 22 (PI6)" }

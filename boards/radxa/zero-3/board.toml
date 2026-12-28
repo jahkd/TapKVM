@@ -1,9 +1,9 @@
 # Radxa ZERO 3W / 3E (RK3566) — see boards/README.md for what each field means.
 # Written from the mainline device tree and vendor documentation (D134);
-# lines marked UNVERIFIED could not be confirmed. Please report what you see.
+# lines marked FROM-DOCS have their value from a document, not from the board. Please report what you see.
 id = "radxa/zero-3"
 name = "Radxa ZERO 3W / 3E (RK3566)"
-status = "untested"
+status = "from-docs"
 arch = ["aarch64"]
 notes = "Pi Zero size. USB grabber. MPP encoder on Radxa OS. The OTG USB-C port needs Radxa's rk3568-dwc3-peripheral overlay (rsetup) for remote keyboard/mouse."
 
@@ -27,7 +27,7 @@ protected_modules = ["rockchip*", "hantro_vpu"]
 monitor = "none"
 
 [video]
-# UNVERIFIED; the 3W streams over Wi-Fi
+# FROM-DOCS; the 3W streams over Wi-Fi
 max_fps_1080 = 30
 max_bitrate_kbps = 6000
 max_fps = 0
@@ -45,7 +45,7 @@ gpu_mem = 0
 [gpio]
 # Suggested header pins for power control (D134): shown under Settings → Power,
 # used only after the admin saves them. Wire through an optocoupler (docs/HARDWARE.md).
-# UNVERIFIED: chip labels and lines from the device tree, not checked on a board.
+# FROM-DOCS: chip labels and lines from the device tree, not checked on a board.
 power_button = { chip = "gpio3", line = 9, pin = "pin 16" }
 reset_button = { chip = "gpio3", line = 10, pin = "pin 18" }
 power_led = { chip = "gpio3", line = 17, pin = "pin 22" }

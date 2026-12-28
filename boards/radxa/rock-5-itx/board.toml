@@ -1,9 +1,9 @@
 # Radxa ROCK 5 ITX (RK3588) — see boards/README.md for what each field means.
 # Written from the mainline device tree and vendor documentation (D134);
-# lines marked UNVERIFIED could not be confirmed. Please report what you see.
+# lines marked FROM-DOCS have their value from a document, not from the board. Please report what you see.
 id = "radxa/rock-5-itx"
 name = "Radxa ROCK 5 ITX (RK3588)"
-status = "untested"
+status = "from-docs"
 arch = ["aarch64"]
 notes = "Mini-ITX board. Built-in HDMI input, on in the mainline and vendor device trees. MPP encoder on vendor kernels."
 
@@ -27,7 +27,7 @@ protected_modules = ["rockchip*", "hantro_vpu"]
 monitor = "none"
 
 [video]
-# UNVERIFIED: the RK3588 hardware encoder with MPP (vendor kernels), not measured on this board
+# FROM-DOCS: the RK3588 hardware encoder with MPP (vendor kernels), not measured on this board
 max_fps_1080 = 60
 max_bitrate_kbps = 0
 max_fps = 0

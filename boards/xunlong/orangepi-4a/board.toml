@@ -1,9 +1,9 @@
 # Orange Pi 4A (T527) — see boards/README.md for what each field means.
 # Written from the mainline device tree and vendor documentation (D134);
-# lines marked UNVERIFIED could not be confirmed. Please report what you see.
+# lines marked FROM-DOCS have their value from a document, not from the board. Please report what you see.
 id = "xunlong/orangepi-4a"
 name = "Orange Pi 4A (T527)"
-status = "untested"
+status = "from-docs"
 arch = ["aarch64"]
 notes = "USB grabber, software x264 on eight cores. The OTG controller is on a USB-A port in host mode: remote keyboard/mouse needs an adapter."
 
@@ -26,7 +26,7 @@ protected_modules = ["brcmfmac*", "brcmutil"]
 monitor = "none"
 
 [video]
-# UNVERIFIED: software x264 on 8x Cortex-A55, the value of the 4-core boards
+# FROM-DOCS: software x264 on 8x Cortex-A55, the value of the 4-core boards
 max_fps_1080 = 15
 max_bitrate_kbps = 6000
 max_fps = 30
@@ -45,7 +45,7 @@ gpu_mem = 0
 [gpio]
 # Suggested header pins for power control (D134): shown under Settings → Power,
 # used only after the admin saves them. Wire through an optocoupler (docs/HARDWARE.md).
-# UNVERIFIED: lines from the pin table of the vendor (wiringOP), not checked on a board.
+# FROM-DOCS: lines from the pin table of the vendor (wiringOP), not checked on a board.
 power_button = { chip = "2000000.pinctrl", line = 269, pin = "pin 16 (PI13)" }
 reset_button = { chip = "2000000.pinctrl", line = 270, pin = "pin 18 (PI14)" }
 power_led = { chip = "2000000.pinctrl", line = 262, pin = "pin 22 (PI6)" }

@@ -1,9 +1,9 @@
 # Radxa Dragon Q8B (SC8280XP) — see boards/README.md for what each field means.
 # Written from the vendor device tree and vendor documentation (D134);
-# lines marked UNVERIFIED could not be confirmed. Please report what you see.
+# lines marked FROM-DOCS have their value from a document, not from the board. Please report what you see.
 id = "radxa/dragon-q8b"
 name = "Radxa Dragon Q8B (SC8280XP)"
-status = "untested"
+status = "from-docs"
 arch = ["aarch64"]
 notes = "No HDMI input: USB grabber. Use the Radxa or Armbian image, because the mainline kernel has no device tree for this board."
 
@@ -27,7 +27,7 @@ protected_modules = ["qcom_iris"]
 monitor = "none"
 
 [video]
-# UNVERIFIED: the vendor example encodes 1080p30 (H.265), H.264 not measured on this board
+# FROM-DOCS: the vendor example encodes 1080p30 (H.265), H.264 not measured on this board
 max_fps_1080 = 30
 max_bitrate_kbps = 0
 max_fps = 0

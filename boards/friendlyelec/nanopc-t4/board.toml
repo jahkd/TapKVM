@@ -1,9 +1,9 @@
 # NanoPC-T4 (RK3399) — see boards/README.md for what each field means.
 # Written from the mainline device tree and vendor documentation (D134);
-# lines marked UNVERIFIED could not be confirmed. Please report what you see.
+# lines marked FROM-DOCS have their value from a document, not from the board. Please report what you see.
 id = "friendlyelec/nanopc-t4"
 name = "NanoPC-T4 (RK3399)"
-status = "untested"
+status = "from-docs"
 arch = ["aarch64"]
 notes = "USB grabber, software x264 (no H.264 encoder in mainline). The mainline device tree has no role switch for the USB-C port."
 
@@ -26,7 +26,7 @@ protected_modules = ["rockchip*", "hantro_vpu"]
 monitor = "none"
 
 [video]
-# UNVERIFIED: software x264 on 2x Cortex-A72 and 4x Cortex-A53 (mainline hantro encodes JPEG only)
+# FROM-DOCS: software x264 on 2x Cortex-A72 and 4x Cortex-A53 (mainline hantro encodes JPEG only)
 max_fps_1080 = 30
 max_bitrate_kbps = 8000
 max_fps = 0

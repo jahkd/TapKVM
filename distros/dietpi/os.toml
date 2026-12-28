@@ -2,8 +2,8 @@
 id = "dietpi"
 name = "DietPi"
 # tested = full install verified on a device; packages-tested = the package
-# step passes in a clean container (scripts/test-installer.sh); untested.
-status = "untested"
+# step passes in a clean container (scripts/test-installer.sh); from-docs.
+status = "from-docs"
 # false = the installer stops with `missing` instead of half-installing.
 supported = false
 missing = "DietPi manages networking with ifupdown and its own scripts; TapKVM needs NetworkManager for Wi-Fi setup and the hotspot. Not tested. To try anyway: install NetworkManager with dietpi-software, then run the installer with --force-os."

@@ -1,9 +1,9 @@
 # ODROID-HC4 (S905X3) — see boards/README.md for what each field means.
 # Written from the mainline device tree and vendor documentation (D134);
-# lines marked UNVERIFIED could not be confirmed. Please report what you see.
+# lines marked FROM-DOCS have their value from a document, not from the board. Please report what you see.
 id = "hardkernel/odroid-hc4"
 name = "ODROID-HC4 (S905X3)"
-status = "untested"
+status = "from-docs"
 arch = ["aarch64"]
 notes = "USB grabber, software x264 (no encoder in mainline). The only USB port is a USB 2.0 host port: the grabber uses it."
 
@@ -26,7 +26,7 @@ protected_modules = []
 monitor = "none"
 
 [video]
-# UNVERIFIED: software x264 on 4x Cortex-A55
+# FROM-DOCS: software x264 on 4x Cortex-A55
 max_fps_1080 = 15
 max_bitrate_kbps = 6000
 max_fps = 30

@@ -1,9 +1,9 @@
 # BeaglePlay (AM625) — see boards/README.md for what each field means.
 # Written from the mainline device tree and vendor documentation (D134);
-# lines marked UNVERIFIED could not be confirmed. Please report what you see.
+# lines marked FROM-DOCS have their value from a document, not from the board. Please report what you see.
 id = "beagleboard/beagleplay"
 name = "BeaglePlay (AM625)"
-status = "untested"
+status = "from-docs"
 arch = ["aarch64"]
 notes = "Four Cortex-A53 cores and no video encoder: software x264. BeagleBoard images run their own USB gadget on the USB-C port. Disable it before turning on remote keyboard/mouse."
 
@@ -26,7 +26,7 @@ protected_modules = ["dwc3", "dwc3_am62", "libcomposite", "usb_f_hid"]
 monitor = "none"
 
 [video]
-# UNVERIFIED: software x264 on four Cortex-A53
+# FROM-DOCS: software x264 on four Cortex-A53
 max_fps_1080 = 15
 max_bitrate_kbps = 4000
 max_fps = 30

@@ -1,9 +1,9 @@
 # TEMPLATE: copy this directory to boards/<vendor>/<board>/ and edit (boards/README.md).
 id = "vendor/board"
 name = "Board name as printed on it"
-# tested = verified on real hardware by a maintainer; untested = written from
+# tested = verified on real hardware by a maintainer; from-docs = written from
 # documentation, expected to work, please report.
-status = "untested"
+status = "from-docs"
 # CPU types it runs (`uname -m`): aarch64, armv7l, riscv64, x86_64.
 arch = ["aarch64"]
 notes = "One or two sentences: what is special, what is missing."

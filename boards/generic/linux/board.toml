@@ -1,9 +1,9 @@
 # Other Linux board — see boards/README.md for what each field means.
 id = "generic/linux"
 name = "Other Linux board"
-# tested = verified on real hardware by a maintainer; untested = written from
+# tested = verified on real hardware by a maintainer; from-docs = written from
 # documentation, expected to work, please report.
-status = "untested"
+status = "from-docs"
 arch = []
 notes = "Fallback when nothing else matches: USB grabber or whatever V4L2 device is configured, software or auto-detected encoder."
 

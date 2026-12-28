@@ -1,9 +1,9 @@
 # BeagleBone Black — see boards/README.md for what each field means.
 # Written from the mainline device tree and vendor documentation (D134);
-# lines marked UNVERIFIED could not be confirmed. Please report what you see.
+# lines marked FROM-DOCS have their value from a document, not from the board. Please report what you see.
 id = "beagleboard/beaglebone-black"
 name = "BeagleBone Black"
-status = "untested"
+status = "from-docs"
 arch = ["armv7l"]
 notes = "One Cortex-A8 core and no encoder: low resolution and frame rate only. BeagleBoard images run bb-usb-gadgets on the USB client port. Disable it before turning on remote keyboard/mouse."
 
@@ -26,7 +26,7 @@ protected_modules = ["musb_hdrc", "musb_dsps", "musb_am335x", "libcomposite", "u
 monitor = "none"
 
 [video]
-# UNVERIFIED: software x264 on one Cortex-A8
+# FROM-DOCS: software x264 on one Cortex-A8
 max_fps_1080 = 5
 max_bitrate_kbps = 1500
 max_fps = 15

@@ -267,6 +267,17 @@ scripts/encoder-test.sh nvenc va x264      # only these
 TAPKVM_BIN=/usr/local/bin/tapkvm-server scripts/encoder-test.sh   # on a device (needs ffprobe there)
 ```
 
+### What was tested on real devices
+
+This table is the only place for this information. Other documents do not repeat it. Add a row, or change it, after a test on a device.
+
+| Part | Tested on | Everything else |
+|---|---|---|
+| The box | Raspberry Pi 3B with a C790 board. Up to 1.3.2 also a Raspberry Pi Zero W | Profiles with `status = "from-docs"` have their values from the documents of the vendor |
+| Video encoders | A PC with NVIDIA and AMD graphics, and the encoder of the Raspberry Pi 3B | Each encoder is tested at the start on the device itself |
+| Keyboard and mouse adapter | Arduino Micro on a Raspberry Pi 3B | Pico and Pico 2: build, protocol and host tests |
+| Apps | Linux, Windows, macOS (Apple Silicon), Android phone and tablet | The tests of the apps also run on GitHub for each tag |
+
 Then do these checks by hand, on each board type:
 
 | Check | How | Expected |

@@ -49,16 +49,16 @@ as a device, and the modules to load again when capture or Wi-Fi hangs.
 6. If the board needs a capture path or encoder that TapKVM does not have yet,
    write code: `crates/tapkvm-server/src/pipeline/` (backend.rs, encoder.rs, video.rs)
    and the golden pipeline snapshot.
-7. Keep `status = "untested"` until a person runs `scripts/pi-check.sh` and
+7. Keep `status = "from-docs"` until a person runs `scripts/pi-check.sh` and
    `scripts/pi-smoke.sh` on the real board. Then set `tested`, and add what you
    learned to `QUIRKS.md` and the table in `docs/HARDWARE.md`.
 
-## Board verification (from `untested` to `tested`, D136)
+## Board verification (from `from-docs` to `tested`, D136)
 
-A profile written from documentation says `status = "untested"`. Values
-that nobody saw on the board have `UNVERIFIED` in their comment. The page
+A profile written from documentation says `status = "from-docs"`. Values
+that come from a document have `FROM-DOCS` in their comment. The page
 shows "settings from the board's documentation" and the number of these values (Dashboard → System, "Board profile"). A test refuses a profile
-marked `tested` that still has an `UNVERIFIED` value. To verify a profile:
+marked `tested` that still has an `FROM-DOCS` value. To verify a profile:
 
 1. Install TapKVM on the board (`scripts/setup.sh`). Then, on the board,
    `tapkvm-server board show` must print **this** profile (not `generic/*`).
@@ -70,13 +70,13 @@ marked `tested` that still has an `UNVERIFIED` value. To verify a profile:
 3. On the board, run `sudo scripts/pi-check.sh` (capture, encoder, sound,
    temperature, power). From the PC, run `scripts/pi-smoke.sh user@board` (a
    viewer receives and decodes video). Both must pass. Write down the frame rate and bitrate.
-4. Check each `UNVERIFIED` value on the board:
+4. Check each `FROM-DOCS` value on the board:
    - a GPIO line with a meter or an LED
    - the UART with a serial adapter
    - `max_fps_1080` with step 3 at 1080p
 
    Then correct the value and remove the mark. If you cannot check a value,
-   it keeps the mark and the profile stays `untested`.
+   it keeps the mark and the profile stays `from-docs`.
 5. Set `status = "tested"`, add what you learned to `QUIRKS.md`, update the
    row of the board in `docs/HARDWARE.md`, and run `cargo test -p tapkvm-server board::`.
 

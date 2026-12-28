@@ -1,9 +1,9 @@
 # Orange Pi 5B (RK3588S) — see boards/README.md for what each field means.
 # Written from the mainline device tree and vendor documentation (D134);
-# lines marked UNVERIFIED could not be confirmed. Please report what you see.
+# lines marked FROM-DOCS have their value from a document, not from the board. Please report what you see.
 id = "xunlong/orangepi-5b"
 name = "Orange Pi 5B (RK3588S)"
-status = "untested"
+status = "from-docs"
 arch = ["aarch64"]
 notes = "Like the Orange Pi 5, with eMMC and on-board Wi-Fi. USB grabber. MPP encoder on vendor kernels."
 
@@ -27,13 +27,13 @@ protected_modules = ["rockchip*", "hantro_vpu"]
 monitor = "none"
 
 [video]
-# UNVERIFIED: the RK3588 hardware encoder with MPP (vendor kernels), not measured on this board
+# FROM-DOCS: the RK3588 hardware encoder with MPP (vendor kernels), not measured on this board
 max_fps_1080 = 60
 max_bitrate_kbps = 0
 max_fps = 0
 
 [usb_gadget]
-# UNVERIFIED: device mode comes from the device trees (dr_mode otg, USB role switch), not checked on a board.
+# FROM-DOCS: device mode comes from the device trees (dr_mode otg, USB role switch), not checked on a board.
 supported = true
 udc_module = "dwc3"
 port = "USB-C data port (not the power port)"
@@ -46,13 +46,13 @@ gpu_mem = 0
 [gpio]
 # Suggested header pins for power control (D134): shown under Settings → Power,
 # used only after the admin saves them. Wire through an optocoupler (docs/HARDWARE.md).
-# UNVERIFIED: lines from the pin table of Orange Pi's wiringOP, not checked on a board.
+# FROM-DOCS: lines from the pin table of Orange Pi's wiringOP, not checked on a board.
 power_button = { chip = "gpio1", line = 22, pin = "pin 7" }
 reset_button = { chip = "gpio1", line = 3, pin = "pin 26" }
 power_led = { chip = "gpio4", line = 10, pin = "pin 11" }
 
 [serial]
-# The header UART for a keyboard/mouse adapter (D134). UNVERIFIED: same pins as the Orange Pi 5.
+# The header UART for a keyboard/mouse adapter (D134). FROM-DOCS: same pins as the Orange Pi 5.
 uart = "/dev/ttyS0"
 pins = "pins 8 (TX) and 10 (RX)"
 note = "enable the uart0-m2 overlay"

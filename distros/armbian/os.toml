@@ -2,8 +2,8 @@
 id = "armbian"
 name = "Armbian"
 # tested = full install verified on a device; packages-tested = the package
-# step passes in a clean container (scripts/test-installer.sh); untested.
-status = "untested"
+# step passes in a clean container (scripts/test-installer.sh); from-docs.
+status = "from-docs"
 # false = the installer stops with `missing` instead of half-installing.
 supported = true
 missing = ""

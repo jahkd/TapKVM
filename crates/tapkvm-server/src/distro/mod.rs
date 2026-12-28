@@ -45,7 +45,7 @@ pub struct Os {
     /// Must equal the directory name.
     pub id: String,
     pub name: String,
-    /// `tested`, `packages-tested` or `untested`.
+    /// `tested`, `packages-tested` or `from-docs`.
     pub status: String,
     pub supported: bool,
     /// Why not, and what would be needed (shown by the installer).
@@ -211,7 +211,7 @@ mod tests {
         for o in all() {
             let id = &o.id;
             assert!(dirs.contains(id), "{id}: id must equal its directory");
-            assert!(["tested", "packages-tested", "untested"].contains(&o.status.as_str()), "{id}: status");
+            assert!(["tested", "packages-tested", "from-docs"].contains(&o.status.as_str()), "{id}: status");
             assert!(["apt", "dnf", "pacman", "zypper", "apk"].contains(&o.system.package_manager.as_str()), "{id}: package_manager");
             assert!(["networkmanager", "ifupdown", "systemd-networkd", "connman"].contains(&o.system.network.as_str()), "{id}: network");
             assert!(["systemd", "openrc"].contains(&o.system.init.as_str()), "{id}: init");

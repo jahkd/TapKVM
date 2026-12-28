@@ -2,8 +2,8 @@
 id = "opensuse"
 name = "openSUSE"
 # tested = full install verified on a device; packages-tested = the package
-# step passes in a clean container (scripts/test-installer.sh); untested.
-status = "untested"
+# step passes in a clean container (scripts/test-installer.sh); from-docs.
+status = "from-docs"
 # false = the installer stops with `missing` instead of half-installing.
 supported = false
 missing = "openSUSE is not supported from TapKVM 1.0.15 (D145). Use Debian, Ubuntu, Raspberry Pi OS, Fedora, Enterprise Linux 9 or 10, or Arch."

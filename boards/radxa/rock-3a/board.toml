@@ -1,9 +1,9 @@
 # Radxa ROCK 3A (RK3568) — see boards/README.md for what each field means.
 # Written from the mainline device tree and vendor documentation (D134);
-# lines marked UNVERIFIED could not be confirmed. Please report what you see.
+# lines marked FROM-DOCS have their value from a document, not from the board. Please report what you see.
 id = "radxa/rock-3a"
 name = "Radxa ROCK 3A (RK3568)"
-status = "untested"
+status = "from-docs"
 arch = ["aarch64"]
 notes = "USB grabber. MPP encoder on vendor kernels. Remote keyboard/mouse needs an adapter."
 
@@ -26,13 +26,13 @@ protected_modules = ["rockchip*", "hantro_vpu", "dwc3", "libcomposite", "usb_f_h
 monitor = "none"
 
 [video]
-# UNVERIFIED: H.264 needs Rockchip MPP and a vendor kernel (mainline hantro encodes JPEG only)
+# FROM-DOCS: H.264 needs Rockchip MPP and a vendor kernel (mainline hantro encodes JPEG only)
 max_fps_1080 = 30
 max_bitrate_kbps = 0
 max_fps = 0
 
 [usb_gadget]
-# UNVERIFIED: mainline usb_host0_xhci is dr_mode otg with the ID signal of usb2phy0 as extcon.
+# FROM-DOCS: mainline usb_host0_xhci is dr_mode otg with the ID signal of usb2phy0 as extcon.
 # Radxa documentation: set the switch at the USB 3.0 socket to device, use a Type-A to Type-A cable.
 # Off on purpose: the device tree powers this port from the board's own 5 V switch, also in
 # device mode. The board and the PC could then drive 5 V against each other.

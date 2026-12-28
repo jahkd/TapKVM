@@ -35,8 +35,6 @@ The LED is on while the source recognises the Pico as a keyboard and mouse.
 does not use the wireless chip. The pins, the USB port and the size of the flash that it
 uses are the same as on the boards without wireless.
 
-The firmware has only passed tests on a computer. It was not tested on these boards.
-
 ### Build it
 
 ```bash

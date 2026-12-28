@@ -1,9 +1,9 @@
 # Orange Pi 4 Pro (A733) — see boards/README.md for what each field means.
 # Written from the vendor device tree (kernel 6.6) and vendor documentation (D134);
-# lines marked UNVERIFIED could not be confirmed. Please report what you see.
+# lines marked FROM-DOCS have their value from a document, not from the board. Please report what you see.
 id = "xunlong/orangepi-4-pro"
 name = "Orange Pi 4 Pro (A733)"
-status = "untested"
+status = "from-docs"
 arch = ["aarch64"]
 notes = "USB grabber, software x264. Orange Pi images do not give the board name: use Armbian or select the board by hand."
 
@@ -27,7 +27,7 @@ protected_modules = ["aic8800*"]
 monitor = "none"
 
 [video]
-# UNVERIFIED: software x264 on 2x Cortex-A76 and 6x Cortex-A55, the value of the boards with 2x Cortex-A72.
+# FROM-DOCS: software x264 on 2x Cortex-A76 and 6x Cortex-A55, the value of the boards with 2x Cortex-A72.
 # The chip has a hardware encoder. Its GStreamer plugin is OpenMAX (omx), which TapKVM does not use.
 max_fps_1080 = 30
 max_bitrate_kbps = 8000
@@ -49,7 +49,7 @@ gpu_mem = 0
 [gpio]
 # Suggested header pins for power control (D134): shown under Settings → Power,
 # used only after the admin saves them. Wire through an optocoupler (docs/HARDWARE.md).
-# UNVERIFIED: lines from the pin table of the vendor (wiringOP), not checked on a board.
+# FROM-DOCS: lines from the pin table of the vendor (wiringOP), not checked on a board.
 power_button = { chip = "2000000.pinctrl", line = 98, pin = "pin 33 (PD2)" }
 reset_button = { chip = "2000000.pinctrl", line = 99, pin = "pin 35 (PD3)" }
 power_led = { chip = "2000000.pinctrl", line = 100, pin = "pin 37 (PD4)" }

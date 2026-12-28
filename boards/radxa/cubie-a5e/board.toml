@@ -1,9 +1,9 @@
 # Radxa Cubie A5E (A527) — see boards/README.md for what each field means.
 # Written from the mainline device tree and vendor documentation (D134);
-# lines marked UNVERIFIED could not be confirmed. Please report what you see.
+# lines marked FROM-DOCS have their value from a document, not from the board. Please report what you see.
 id = "radxa/cubie-a5e"
 name = "Radxa Cubie A5E (A527)"
-status = "untested"
+status = "from-docs"
 arch = ["aarch64"]
 notes = "USB grabber, software x264 on eight cores. The USB-C port is power and USB device at once."
 
@@ -27,7 +27,7 @@ protected_modules = ["musb_hdrc", "sunxi", "libcomposite", "usb_f_hid"]
 monitor = "none"
 
 [video]
-# UNVERIFIED: software x264 on 8x Cortex-A55, the value of the 4-core boards
+# FROM-DOCS: software x264 on 8x Cortex-A55, the value of the 4-core boards
 max_fps_1080 = 15
 max_bitrate_kbps = 6000
 max_fps = 30

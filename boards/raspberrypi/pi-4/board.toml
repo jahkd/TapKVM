@@ -1,9 +1,9 @@
 # Raspberry Pi 4 / CM4 — see boards/README.md for what each field means.
 id = "raspberrypi/pi-4"
 name = "Raspberry Pi 4 / CM4"
-# tested = verified on real hardware by a maintainer; untested = written from
+# tested = verified on real hardware by a maintainer; from-docs = written from
 # documentation, expected to work, please report.
-status = "untested"
+status = "from-docs"
 arch = ["armv7l", "aarch64"]
 notes = "4-lane CSI on the CM4 only. The Pi 4's camera port is 2-lane (1080p30)."
 

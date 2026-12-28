@@ -1,9 +1,9 @@
 # Orange Pi 3 / 3 LTS (H6) — see boards/README.md for what each field means.
 # Written from the mainline device tree and vendor documentation (D134);
-# lines marked UNVERIFIED could not be confirmed. Please report what you see.
+# lines marked FROM-DOCS have their value from a document, not from the board. Please report what you see.
 id = "xunlong/orangepi-3-lts"
 name = "Orange Pi 3 / 3 LTS (H6)"
-status = "untested"
+status = "from-docs"
 arch = ["aarch64"]
 notes = "USB grabber, software x264. The kernel keeps USB0 in host mode, because the board cannot switch its 5 V: remote keyboard/mouse needs an adapter."
 
@@ -27,7 +27,7 @@ protected_modules = []
 monitor = "none"
 
 [video]
-# UNVERIFIED: software x264 on 4x Cortex-A53
+# FROM-DOCS: software x264 on 4x Cortex-A53
 max_fps_1080 = 15
 max_bitrate_kbps = 4000
 max_fps = 30

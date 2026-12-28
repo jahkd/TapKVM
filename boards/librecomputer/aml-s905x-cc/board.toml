@@ -1,9 +1,9 @@
 # Libre Computer Le Potato / Sweet Potato (AML-S905X-CC) — see boards/README.md for what each field means.
 # Written from the mainline device tree and vendor documentation (D134);
-# lines marked UNVERIFIED could not be confirmed. Please report what you see.
+# lines marked FROM-DOCS have their value from a document, not from the board. Please report what you see.
 id = "librecomputer/aml-s905x-cc"
 name = "Libre Computer Le Potato / Sweet Potato (AML-S905X-CC)"
-status = "untested"
+status = "from-docs"
 arch = ["aarch64", "armv7l"]
 notes = "USB grabber, software x264 (no encoder in mainline). Libre Computer ships 64-bit and 32-bit images."
 
@@ -26,7 +26,7 @@ protected_modules = []
 monitor = "none"
 
 [video]
-# UNVERIFIED: software x264 on 4x Cortex-A53
+# FROM-DOCS: software x264 on 4x Cortex-A53
 max_fps_1080 = 15
 max_bitrate_kbps = 4000
 max_fps = 30
@@ -45,7 +45,7 @@ gpu_mem = 0
 [gpio]
 # Suggested header pins for power control (D134): shown under Settings → Power,
 # used only after the admin saves them. Wire through an optocoupler (docs/HARDWARE.md).
-# UNVERIFIED: chip labels and lines from the device tree, not checked on a board.
+# FROM-DOCS: chip labels and lines from the device tree, not checked on a board.
 # The names come from the tree of the first board. The tree of the V2 has no pin names.
 power_button = { chip = "periphs-banks", line = 93, pin = "pin 16" }
 reset_button = { chip = "periphs-banks", line = 94, pin = "pin 18" }

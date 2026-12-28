@@ -1,9 +1,9 @@
 # Orange Pi 4 LTS (RK3399) — see boards/README.md for what each field means.
 # Written from the Armbian and vendor device trees, not from mainline (D134);
-# lines marked UNVERIFIED could not be confirmed. Please report what you see.
+# lines marked FROM-DOCS have their value from a document, not from the board. Please report what you see.
 id = "xunlong/orangepi-4-lts"
 name = "Orange Pi 4 LTS (RK3399)"
-status = "untested"
+status = "from-docs"
 arch = ["aarch64"]
 notes = "USB grabber, software x264 (no H.264 encoder in mainline). The device tree comes from Armbian or Xunlong, not from mainline."
 
@@ -26,13 +26,13 @@ protected_modules = ["rockchip*", "hantro_vpu", "dwc3", "libcomposite", "usb_f_h
 monitor = "none"
 
 [video]
-# UNVERIFIED: software x264 on 2x Cortex-A72 and 4x Cortex-A53 (mainline hantro encodes JPEG only)
+# FROM-DOCS: software x264 on 2x Cortex-A72 and 4x Cortex-A53 (mainline hantro encodes JPEG only)
 max_fps_1080 = 30
 max_bitrate_kbps = 8000
 max_fps = 0
 
 [usb_gadget]
-# UNVERIFIED: the Armbian device tree has dr_mode otg and a USB-C controller (fusb302, dual role)
+# FROM-DOCS: the Armbian device tree has dr_mode otg and a USB-C controller (fusb302, dual role)
 # that sets the role.
 supported = true
 udc_module = "dwc3"

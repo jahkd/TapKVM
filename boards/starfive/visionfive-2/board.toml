@@ -1,9 +1,9 @@
 # StarFive VisionFive 2 (JH7110) — see boards/README.md for what each field means.
 # Written from the mainline device tree and vendor documentation (D134);
-# lines marked UNVERIFIED could not be confirmed. Please report what you see.
+# lines marked FROM-DOCS have their value from a document, not from the board. Please report what you see.
 id = "starfive/visionfive-2"
 name = "StarFive VisionFive 2 (JH7110)"
-status = "untested"
+status = "from-docs"
 arch = ["riscv64"]
 notes = "No usable hardware encoder and x264 has no RISC-V vector code yet: keep the resolution and bitrate low. The USB-C port is a USB device port and the power input."
 
@@ -27,14 +27,14 @@ protected_modules = ["cdns", "cdns3", "cdns3_starfive", "cdns_usb_common", "libc
 monitor = "none"
 
 [video]
-# UNVERIFIED
+# FROM-DOCS
 max_fps_1080 = 5
 max_bitrate_kbps = 2000
 max_fps = 15
 
 [usb_gadget]
 # mainline and the StarFive 5.15, 6.6 and 6.12 kernels set usb0 to peripheral mode; the datasheet: one USB device
-# port, on the USB-C connector. UNVERIFIED on a board.
+# port, on the USB-C connector. FROM-DOCS on a board.
 supported = true
 udc_module = "cdns3"
 port = "USB-C (also the power input: use a power/data splitter)"

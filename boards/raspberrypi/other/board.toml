@@ -1,9 +1,9 @@
 # Raspberry Pi (other models) — see boards/README.md for what each field means.
 id = "raspberrypi/other"
 name = "Raspberry Pi (other models)"
-# tested = verified on real hardware by a maintainer; untested = written from
+# tested = verified on real hardware by a maintainer; from-docs = written from
 # documentation, expected to work, please report.
-status = "untested"
+status = "from-docs"
 arch = ["armv7l", "aarch64"]
 notes = "Any Raspberry Pi without its own directory (2, CM0, CM3, CM4S, future models): the common Pi settings, no USB gadget."
 

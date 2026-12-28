@@ -27,7 +27,7 @@ pub struct Board {
     /// `vendor/board`: must equal the directory.
     pub id: String,
     pub name: String,
-    /// `tested` (on real hardware) or `untested` (from documentation).
+    /// `tested` (on real hardware) or `from-docs` (from documentation; `untested` in files from before 1.6.0).
     pub status: String,
     #[serde(default)]
     pub arch: Vec<String>,
@@ -195,10 +195,10 @@ pub fn all() -> &'static [Board] {
     })
 }
 
-/// How many values in a profile's file are marked UNVERIFIED (taken from
+/// How many values in a profile's file are marked FROM-DOCS (taken from
 /// documentation, not seen on the board; D134, D136).
 pub fn unverified(id: &str) -> usize {
-    Files::get(&format!("{id}/board.toml")).map(|f| String::from_utf8_lossy(&f.data).matches("UNVERIFIED").count()).unwrap_or(0)
+    Files::get(&format!("{id}/board.toml")).map(|f| String::from_utf8_lossy(&f.data).matches("FROM-DOCS").count()).unwrap_or(0)
 }
 
 /// For the page: where the settings of this board come from, and how many are not confirmed.
@@ -456,25 +456,25 @@ mod tests {
 
     /// Every board directory has a manifest that parses, says where it lives,
     /// and uses only values the code understands.
-    /// D136: a profile marked tested has nothing UNVERIFIED in it, and the page
+    /// D136: a profile marked tested has nothing FROM-DOCS in it, and the page
     /// says which profiles are not tested.
     #[test]
     fn tested_profiles_carry_no_unverified_values() {
-        let mut untested = 0;
+        let mut from_docs = 0;
         for b in all() {
-            assert!(["tested", "untested"].contains(&b.status.as_str()), "{}: status {}", b.id, b.status);
+            assert!(["tested", "from-docs"].contains(&b.status.as_str()), "{}: status {}", b.id, b.status);
             if b.status == "tested" {
-                assert_eq!(unverified(&b.id), 0, "{} is marked tested but has UNVERIFIED values", b.id);
+                assert_eq!(unverified(&b.id), 0, "{} is marked tested but has FROM-DOCS values", b.id);
                 assert_eq!(status_text(b), "tested on this board");
             } else {
-                untested += 1;
+                from_docs += 1;
                 let t = status_text(b);
-                assert!(t.contains("documentation") && !t.contains("untested") && !t.contains("UNVERIFIED"), "{}: {t}", b.id);
+                assert!(t.contains("documentation") && !t.contains("untested") && !t.contains("FROM-DOCS"), "{}: {t}", b.id);
                 assert_eq!(t.contains("not confirmed"), unverified(&b.id) > 0, "{}: {t}", b.id);
             }
         }
-        assert!(untested >= 20, "most profiles are from documentation; the page must say so");
-        assert!(unverified("xunlong/orangepi-5") > 0, "research boards carry UNVERIFIED marks");
+        assert!(from_docs >= 20, "most profiles are from documentation; the page must say so");
+        assert!(unverified("xunlong/orangepi-5") > 0, "research boards carry FROM-DOCS marks");
     }
 
     #[test]
@@ -492,7 +492,7 @@ mod tests {
                 dirs += 1;
                 let id = format!("{vname}/{}", board.file_name().into_string().unwrap());
                 let b = by_id(&id).unwrap_or_else(|| panic!("boards/{id} has no (embedded) board.toml"));
-                assert!(["tested", "untested"].contains(&b.status.as_str()), "{id}: status");
+                assert!(["tested", "from-docs"].contains(&b.status.as_str()), "{id}: status");
                 assert!(
                     ["rpi-config-txt", "armbian-env", "extlinux", "none"].contains(&b.install.boot_config.as_str()),
                     "{id}: boot_config"

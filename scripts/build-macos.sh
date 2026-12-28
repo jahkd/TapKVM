@@ -98,7 +98,7 @@ echo "==> $T: client"
 cargo build --release --locked --target "$T" -p tapkvm-client
 PROGS=tapkvm-client
 if [ "$SERVER" = 1 ]; then
-  echo "==> $T: server (untested on macOS)"
+  echo "==> $T: server (for development on a Mac)"
   # Asked for, so a failure stops the build (1.0.15: it was skipped with a
   # note, and the server's macOS compile error went unnoticed).
   cargo build --release --locked --target "$T" -p tapkvm-server \

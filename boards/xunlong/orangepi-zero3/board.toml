@@ -1,9 +1,9 @@
 # Orange Pi Zero 3 (H618) — see boards/README.md for what each field means.
 # Written from the mainline device tree and vendor documentation (D134);
-# lines marked UNVERIFIED could not be confirmed. Please report what you see.
+# lines marked FROM-DOCS have their value from a document, not from the board. Please report what you see.
 id = "xunlong/orangepi-zero3"
 name = "Orange Pi Zero 3 (H618)"
-status = "untested"
+status = "from-docs"
 arch = ["aarch64"]
 notes = "USB grabber, software x264 (no hardware encoder): 720p is the realistic mode. The USB-C port is power and USB device at once, like a Pi Zero."
 
@@ -27,7 +27,7 @@ protected_modules = ["musb_hdrc", "sunxi", "libcomposite", "usb_f_hid"]
 monitor = "none"
 
 [video]
-# UNVERIFIED: software x264 on 4x Cortex-A53
+# FROM-DOCS: software x264 on 4x Cortex-A53
 max_fps_1080 = 15
 max_bitrate_kbps = 4000
 max_fps = 30
@@ -46,14 +46,14 @@ gpu_mem = 0
 [gpio]
 # Suggested header pins for power control (D134): shown under Settings → Power,
 # used only after the admin saves them. Wire through an optocoupler (docs/HARDWARE.md).
-# UNVERIFIED: chip labels and lines from the device tree, not checked on a board.
+# FROM-DOCS: chip labels and lines from the device tree, not checked on a board.
 power_button = { chip = "300b000.pinctrl", line = 79, pin = "pin 16 (PC15)" }
 reset_button = { chip = "300b000.pinctrl", line = 78, pin = "pin 18 (PC14)" }
 power_led = { chip = "300b000.pinctrl", line = 71, pin = "pin 22 (PC7)" }
 
 [serial]
 # The header UART for a keyboard/mouse adapter (D134).
-# UNVERIFIED: ttyS5 is the alias of the vendor kernel. Mainline has no alias for UART5: the number can differ.
+# FROM-DOCS: ttyS5 is the alias of the vendor kernel. Mainline has no alias for UART5: the number can differ.
 uart = "/dev/ttyS5"
 pins = "pins 8 (TX) and 10 (RX)"
 note = "enable the UART5 overlay"

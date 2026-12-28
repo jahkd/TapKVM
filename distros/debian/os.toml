@@ -2,7 +2,7 @@
 id = "debian"
 name = "Debian"
 # tested = full install verified on a device; packages-tested = the package
-# step passes in a clean container (scripts/test-installer.sh); untested.
+# step passes in a clean container (scripts/test-installer.sh); from-docs.
 status = "packages-tested"
 # false = the installer stops with `missing` instead of half-installing.
 supported = true

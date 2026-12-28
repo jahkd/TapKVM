@@ -1,9 +1,9 @@
 # NanoPi M6 (RK3588S) — see boards/README.md for what each field means.
 # Written from the mainline device tree and vendor documentation (D134);
-# lines marked UNVERIFIED could not be confirmed. Please report what you see.
+# lines marked FROM-DOCS have their value from a document, not from the board. Please report what you see.
 id = "friendlyelec/nanopi-m6"
 name = "NanoPi M6 (RK3588S)"
-status = "untested"
+status = "from-docs"
 arch = ["aarch64"]
 notes = "No HDMI input: USB grabber. MPP encoder on vendor kernels."
 
@@ -26,7 +26,7 @@ protected_modules = ["rockchip*", "hantro_vpu"]
 monitor = "none"
 
 [video]
-# UNVERIFIED: the RK3588 hardware encoder with MPP (vendor kernels), not measured on this board
+# FROM-DOCS: the RK3588 hardware encoder with MPP (vendor kernels), not measured on this board
 max_fps_1080 = 60
 max_bitrate_kbps = 0
 max_fps = 0

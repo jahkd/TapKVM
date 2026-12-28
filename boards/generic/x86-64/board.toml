@@ -1,7 +1,7 @@
 # PC (x86-64) — see boards/README.md for what each field means.
 id = "generic/x86-64"
 name = "PC (x86-64)"
-# tested = verified on real hardware by a maintainer; untested = written from
+# tested = verified on real hardware by a maintainer; from-docs = written from
 # documentation, expected to work, please report.
 status = "tested"
 arch = ["x86_64"]

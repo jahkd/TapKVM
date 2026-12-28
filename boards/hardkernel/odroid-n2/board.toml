@@ -1,9 +1,9 @@
 # ODROID-N2 / N2+ (S922X) — see boards/README.md for what each field means.
 # Written from the mainline device tree and vendor documentation (D134);
-# lines marked UNVERIFIED could not be confirmed. Please report what you see.
+# lines marked FROM-DOCS have their value from a document, not from the board. Please report what you see.
 id = "hardkernel/odroid-n2"
 name = "ODROID-N2 / N2+ (S922X)"
-status = "untested"
+status = "from-docs"
 arch = ["aarch64"]
 notes = "USB grabber, software x264 on six cores (no encoder in mainline)."
 
@@ -26,13 +26,13 @@ protected_modules = ["dwc2", "libcomposite", "usb_f_hid"]
 monitor = "none"
 
 [video]
-# UNVERIFIED
+# FROM-DOCS
 max_fps_1080 = 30
 max_bitrate_kbps = 8000
 max_fps = 0
 
 [usb_gadget]
-# mainline: &usb is on in otg mode, the driver reads the ID pin. Switch to device mode UNVERIFIED
+# mainline: &usb is on in otg mode, the driver reads the ID pin. Switch to device mode FROM-DOCS
 supported = true
 udc_module = "dwc2"
 port = "micro-USB (OTG, not the power input)"
@@ -42,12 +42,12 @@ boot_config = "armbian-env"
 overlays = []
 gpu_mem = 0
 
-# UART_A on pins 8/10 (device name UNVERIFIED). CPU sensor: cpu-thermal
+# UART_A on pins 8/10 (device name FROM-DOCS). CPU sensor: cpu-thermal
 
 [gpio]
 # Suggested header pins for power control (D134): shown under Settings → Power,
 # used only after the admin saves them. Wire through an optocoupler (docs/HARDWARE.md).
-# UNVERIFIED: chip labels and lines from the device tree, not checked on a board.
+# FROM-DOCS: chip labels and lines from the device tree, not checked on a board.
 power_button = { chip = "periphs-banks", line = 65, pin = "pin 16" }
 reset_button = { chip = "periphs-banks", line = 66, pin = "pin 18" }
 power_led = { chip = "periphs-banks", line = 67, pin = "pin 22" }
