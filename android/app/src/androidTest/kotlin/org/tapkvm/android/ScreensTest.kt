@@ -147,6 +147,32 @@ class ScreensTest {
         rule.runOnIdle { assertFalse(surfaceView(root)!!.keepScreenOn) }
     }
 
+    @Test
+    fun theDecodingOfAnOpenPictureChangesInTheMenuAndASurfaceIsMadeAgain() {
+        e.boxes = SIGNED_IN
+        m.poll()
+        m.open(m.boxes.single())
+        m.poll()
+        lateinit var root: View
+        show {
+            root = LocalView.current
+            ViewerScreen(m, m.screen as Screen.Viewer, {}) {}
+        }
+        rule.runOnIdle { m.open(Sheet.More) }
+        rule.onNodeWithText("Video decoding").performScrollTo().performClick()
+        rule.onNodeWithText("Software").performScrollTo().performClick()
+        rule.runOnIdle {
+            assertTrue("softwareDecoding true" in e.calls)
+            assertEquals(Decoding.Software, m.decoding)
+        }
+        lateinit var first: SurfaceView
+        rule.runOnIdle { first = surfaceView(root)!! }
+        // The engine asks for a new surface: this one belongs to the other decoder.
+        e.stream = e.stream.dropLast(1) + ""","surface":1}"""
+        rule.runOnIdle { m.poll() }
+        rule.runOnIdle { assertTrue(surfaceView(root)!! !== first) }
+    }
+
     private fun surfaceView(v: View): SurfaceView? =
         v as? SurfaceView ?: (v as? ViewGroup)?.let { g -> (0 until g.childCount).firstNotNullOfOrNull { surfaceView(g.getChildAt(it)) } }
 

@@ -86,7 +86,7 @@ These parts are not in the number: `xtask`, the fuzz targets and the test files 
 | `crates/tapkvm-server/src/hwtrust/tpm_sys.rs` | 31 | the TPM character device |
 | `crates/tapkvm-server/src/netd_gpio_sys.rs` | 121 | GPIO character-device ioctls |
 
-A new file can join this list only if it is hardware or display I/O with no logic of its own. The logic stays outside and has tests. `android/src/jni_sys.rs` is built only for Android, so the report never measures it.
+A new file can join this list only if it is hardware or display I/O with no logic of its own. The logic stays outside and has tests. `android/src/jni_sys.rs` and `android/src/codec_sys.rs` are built only for Android, so the report never measures them.
 
 | Area | What is covered |
 |---|---|
@@ -101,7 +101,7 @@ A new file can join this list only if it is hardware or display I/O with no logi
 | `control.rs` | Offline CLI commands, last-admin protection, audit entries |
 | `edid.rs`, `v4l2.rs`, `pipeline.rs` | EDID checksums and refresh rates, timing parsing, pipelines for each platform |
 | Client `config.rs`, `tls.rs`, `ogg.rs` | Address normalisation **incl. bare IPv6** (`tapkvm_proto::normalize_address`, shared with the Android app), server store, fingerprint formats, Ogg CRC/pages |
-| Android engine (D157, D158, D166): `android/src/engine_tests.rs`, `live_tests.rs`, `pairing_tests.rs`, `scan_tests.rs`, `update_tests.rs` | Built for the PC as well, so `cargo test` runs it. The saved boxes, their sealed tokens and names. The stream without a network (answers, what gets to the decoder after a lost packet, keyframe requests, the frame rate). **End to end against the stand-in box of the client**: sign-in, and the password only to the pinned certificate. Also a real H.264 picture decoded, and the reason from the box. Pairing: links read or refused with the reason, the code sent only to the certificate in the QR code. QR codes read from screens, turned camera frames and large photos. Updates: only a newer APK that the signed list names is used (D171) |
+| Android engine (D157, D158, D166): `android/src/engine_tests.rs`, `live_tests.rs`, `decoder_tests.rs`, `surface_tests.rs`, `sps_tests.rs`, `pairing_tests.rs`, `scan_tests.rs`, `update_tests.rs` | Built for the PC as well, so `cargo test` runs it. The choice of the video decoder with simulated hardware that fails, stops or is late, and the size and colours in the stream (D214). The app goes on while a simulated decoder hangs in a call, while it opens and while it closes. The saved boxes, their sealed tokens and names. The stream without a network (answers, what gets to the decoder after a lost packet, keyframe requests, the frame rate). **End to end against the stand-in box of the client**: sign-in, and the password only to the pinned certificate. Also a real H.264 picture decoded, and the reason from the box. Pairing: links read or refused with the reason, the code sent only to the certificate in the QR code. QR codes read from screens, turned camera frames and large photos. Updates: only a newer APK that the signed list names is used (D171) |
 | Android screens (D166): `android/app/src/test/`, `android/app/src/androidTest/` | Kotlin. The JVM tests drive the screen logic with a fake engine (`scripts/build-android.sh --lint`, also in `check.sh`). They cover the order of Back, landscape while watching, sticky keys, the full-screen dock, updates and the *Nearby devices* permission. The screen tests need an emulator or a phone (`--ui-tests`) |
 | Robustness (`robustness_tests` modules) | Deterministic "poor man's fuzzing" on stable Rust, see §1a |
 
@@ -115,6 +115,7 @@ A new file can join this list only if it is hardware or display I/O with no logi
 | `tapkvm-server` `annexb::robustness_tests` | Synthetic encoder streams (AUD/SPS/PPS/SEI, 1–3 slices, 3-/4-byte start codes), random bytes biased to `00`/`01`, mutations | One AU per picture. **Same output for any chunking** of the pipe. Every AU starts with a start code and contains a slice. `keyframe` ⇔ IDR slice present. ≤ 3 bytes buffered without a start code |
 | `tapkvm-server` `ogg::robustness_tests` | Valid Ogg/Opus streams paginated with 1–255 lacing values per page (packets spanning pages), garbage prefixes, random bytes with `OggS`, mutations | Packets round-trip exactly. Same output for any chunking. No empty packets. ≤ 3 bytes buffered without a capture pattern |
 | `tapkvm-client` `ogg::robustness_tests` | Random Opus packets around the 255-byte lacing boundaries | An independent strict reader validates every page CRC, sequence number, granule position and the packet bytes |
+| `tapkvm-android` `sps::tests` | Sequence parameter sets (SPS) with each optional part at random, several changes in one, cuts, and bytes that look like start codes | No panic. The size is in the limits. The changed SPS describes the same pictures, and a second change does nothing |
 | `tapkvm-server` `fuzz::tests` (D137) | The fuzz targets below, with valid seeds, every truncation of them, bit flips and random bytes (2 000–4 000 inputs each) | No panic. RTSP framing gives the same requests for any split. A refused backup writes nothing. No unsigned package opens. Adapter names are never empty. |
 
 Known bugs that these tests find are kept as `#[ignore]`d tests named `known_bug_*` (run them with `cargo test -- --ignored`). Remove the `#[ignore]` with the fix. There are none now.
@@ -132,6 +133,7 @@ Known bugs that these tests find are kept as `#[ignore]`d tests named `known_bug
 | `update_package_header` | `tapkvm_pkg::open` with a zero key | no panic, never opens |
 | `ch9329_reply` | `kvm::adapter::probe_reply` for CH9329, the bridge and the gadget | no panic, no empty adapter name |
 | `client_ogg` | the Ogg/Opus writer of the client, read back by the Ogg reader of the server | packets come back unchanged |
+| `sps` | `sps::examine` of the Android app: the SPS of five encoders with changes (1st byte = which one), or any bytes | no panic, the changed SPS keeps the size and the colours |
 | `api_json_bodies` | every admin API body type, setting validators, password and name rules | no panic |
 
 **Findings (2026-12-13, 60 s per target):**

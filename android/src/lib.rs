@@ -47,8 +47,25 @@ mod store;
 /// Whether each saved box answers (its chip on the list).
 mod status;
 
-/// Copying a picture into a window buffer.
+/// Which decoder plays the stream (D214).
+pub mod decoder;
+
+/// The size and the colours that an H.264 stream says it has.
+mod sps;
+
+/// The colours of a picture decoded in software.
+mod colour;
+
+/// The surface of the viewer: who may draw on it, and copying a picture into its buffer.
 mod window;
+
+/// The surface and its decoder between the threads: no call to video hardware stops the app.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+mod surface;
+
+/// The video hardware of Android and the surface: only the calls.
+#[cfg(target_os = "android")]
+mod codec_sys;
 
 /// JNI: the Kotlin `Engine` object's calls.
 #[cfg(target_os = "android")]

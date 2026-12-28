@@ -367,6 +367,20 @@ fn stand_in_box(input: mpsc::Sender<Control>) -> Server {
     })
 }
 
+/// The settings and the hardware of the phone are in the diagnostics (D214).
+#[test]
+fn diagnostics_name_the_video_decoder() {
+    let d = dir("decoder");
+    let e = engine(&d);
+    let has = |line: &str| assert!(e.diagnostics().lines().any(|l| l == line), "{line}: {}", e.diagnostics());
+    has("video decoding: automatic");
+    has("video hardware: none for H.264");
+    e.decoding.set_caps(crate::decoder::tests::CAPS);
+    e.decoding.set_software(true);
+    has("video decoding: software");
+    has("video hardware: c2.maker.avc.decoder, up to 640×480 at 60 fps, low latency");
+}
+
 /// The path the screens take: first contact shows the certificate, trust saves
 /// it, sign-in keeps the token, the stream plays, and the person's input
 /// reaches the box. Closing gives control back.
@@ -399,6 +413,13 @@ fn the_engine_takes_a_box_from_first_contact_to_input() {
     assert_eq!((st["height"].as_u64(), st["keyboard"].as_bool(), st["control"].as_bool()), (Some(48), Some(true), Some(false)));
     assert!(st["ended"].is_null(), "{st}");
     assert!(st["details"].as_str().unwrap().contains("video frames"), "{st}");
+    assert!(st["details"].as_str().unwrap().contains("\ndecoder OpenH264 (software): "), "{st}");
+    assert_eq!(st["surface"], 0, "no new surface is necessary");
+
+    assert!(st["say"].is_null(), "{st}");
+    e.live.as_ref().unwrap().1.stats.lock().unwrap().fell_back = true;
+    assert_eq!(stream_json(&mut e)["say"], FELL_BACK);
+    assert!(stream_json(&mut e)["say"].is_null(), "said once");
 
     e.control(true);
     wait_for("control", || stream_json(&mut e)["control"] == true);

@@ -61,6 +61,8 @@ class TapKvmActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Engine.start(filesDir.absolutePath, KeystoreSealer, Build.MODEL.orEmpty())
+        // The first list of the decoders takes a moment. A stream that is faster starts in software.
+        background.run({ runCatching { limits(hardwareDecoder(videoDecoders())) }.getOrDefault("") }) { Engine.videoHardware(it) }
         prefs = SharedPrefs(getSharedPreferences("tapkvm", MODE_PRIVATE))
         model = AppModel(Engine, background, prefs) { majorOf(WebView.getCurrentWebViewPackage()?.versionName) }
         model.askLocalNetwork = ::askLocalNetwork

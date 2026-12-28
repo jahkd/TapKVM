@@ -310,7 +310,7 @@ fn the_stream_plays_from_a_stand_in_box() {
             send(ws, &Control::Ping { t: 7 });
             frame(ws, MediaKind::Video, flags::KEYFRAME, 1, 0, &key);
             frame(ws, MediaKind::Audio, 0, 1, 0, &[1, 2, 3]);
-            for _ in 0..2 {
+            for _ in 0..3 {
                 if let Some(c) = recv(ws) {
                     got_tx.send(c).unwrap();
                 }
@@ -334,6 +334,7 @@ fn the_stream_plays_from_a_stand_in_box() {
         let f = f.as_ref().unwrap();
         assert_eq!((f.w, f.h, f.rgba.len(), f.seq), (64, 48, 64 * 48 * 4, 1));
     }
+    assert!(matches!(next(), Control::DecoderInfo { hardware: false, .. }), "what this phone decodes, right after auth_ok");
     assert_eq!(next(), Control::Pong { t: 7 });
     lv.control(Control::KvmTake);
     assert_eq!(next(), Control::KvmTake);
@@ -375,6 +376,7 @@ fn a_broken_picture_asks_the_box_for_a_keyframe() {
         let (got_tx, key) = (got_tx.clone(), key.clone());
         Reply::ws(move |ws| {
             greet(ws, "1.0.17");
+            assert!(matches!(recv(ws), Some(Control::DecoderInfo { .. })));
             // Before any keyframe: skipped. Then a picture, a restart, and a broken keyframe.
             frame(ws, MediaKind::Video, 0, 1, 0, &key);
             frame(ws, MediaKind::Video, flags::KEYFRAME, 1, 1, &key);
@@ -719,6 +721,7 @@ fn nothing_goes_to_the_box_before_auth_ok() {
             send(ws, &Control::AuthOk { user: "u".into(), role: "operator".into(), device_id: Some(1) });
             send(ws, &Control::Ping { t: 5 });
             let _ = got_tx.send(recv(ws));
+            let _ = got_tx.send(recv(ws));
             until_closed(ws);
         })
     });
@@ -728,6 +731,7 @@ fn nothing_goes_to_the_box_before_auth_ok() {
     let next = || got.recv_timeout(Duration::from_secs(15)).expect("a message at the box");
     assert_eq!(next(), Some(Control::Auth { token: "tok-early".into() }), "the token goes first");
     wait_for("the stream", || lv.stats.lock().unwrap().state == "Connected");
+    assert!(matches!(next(), Some(Control::DecoderInfo { .. })), "only after auth_ok");
     assert_eq!(next(), Some(Control::Pong { t: 5 }), "the input from before auth_ok is not sent");
     assert!(!lv.stats.lock().unwrap().ended);
 }
@@ -898,10 +902,57 @@ fn a_lost_connection_ends_the_countdown() {
             std::thread::sleep(Duration::from_millis(600));
         })
     });
-    let lv = start(&s.addr, &s.fingerprint, None, vec![], "t".into(), Arc::new(|_: &Frame| {}));
+    let lv = start(&s.addr, &s.fingerprint, None, vec![], "t".into(), crate::engine::no_sink());
     wait_for("the countdown", || lv.stats.lock().unwrap().restart.is_some());
     wait_for("the end of it", || {
         let s = lv.stats.lock().unwrap();
         s.state.starts_with("Connection lost") && s.restart.is_none()
     });
+}
+
+/// D214: right after `auth_ok`, the box hears what this phone can decode, and again when the
+/// video hardware does not work. Before `auth_ok`, it hears nothing of it.
+#[test]
+fn the_box_hears_what_this_phone_decodes() {
+    use crate::decoder::{Hardware, HwError, Place, Screen};
+    use crate::fake_server::{frame, recv, send, until_closed};
+    struct Broken;
+    impl Screen for Broken {
+        fn draw(&self, _: &Frame) {}
+        fn place(&self) -> Place {
+            Place::Ready
+        }
+        fn open(&self, _: &str, _: &crate::sps::Sps) -> Result<Box<dyn Hardware>, HwError> {
+            Err(HwError::Failed("no".into()))
+        }
+    }
+    let (got_tx, got) = std::sync::mpsc::channel::<Control>();
+    let key = h264_keyframe(64, 48);
+    let s = Server::start(move |r| {
+        if !r.is("GET", "/api/stream") {
+            return Reply::json(404, serde_json::json!({}));
+        }
+        let (got_tx, key) = (got_tx.clone(), key.clone());
+        Reply::ws(move |ws| {
+            crate::fake_server::greet(ws, "1.6.0");
+            got_tx.send(recv(ws).unwrap()).unwrap();
+            frame(ws, MediaKind::Video, flags::KEYFRAME, 1, 0, &key);
+            got_tx.send(recv(ws).unwrap()).unwrap();
+            send(ws, &Control::Ping { t: 7 });
+            got_tx.send(recv(ws).unwrap()).unwrap();
+            until_closed(ws);
+        })
+    });
+    let decoding = Arc::new(Decoding::default());
+    decoding.set_caps(crate::decoder::tests::CAPS);
+    let out = Output { sink: Arc::new(Broken), decoding };
+    let _lv = start(&s.addr, &s.fingerprint, None, vec![], "tok".into(), out);
+    let next = || got.recv_timeout(Duration::from_secs(15)).expect("a message at the box");
+    let info = |c| match c {
+        Control::DecoderInfo { decoder, hardware, width, height, fps } => (decoder, hardware, width, height, fps),
+        c => panic!("{c:?}"),
+    };
+    assert_eq!(info(next()), ("mediacodec".into(), true, 640, 480, 60));
+    assert_eq!(info(next()), ("openh264".into(), false, 1920, 1080, 30));
+    assert_eq!(next(), Control::Pong { t: 7 }, "told once");
 }

@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.outlined.FullscreenExit
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -393,6 +394,7 @@ private fun Ended(m: AppModel, modifier: Modifier) {
 private fun Picture(m: AppModel, surface: (Surface?) -> Unit, modifier: Modifier) {
     BoxWithConstraints(modifier.background(Color.Black).clipToBounds(), contentAlignment = Alignment.Center) {
         val density = LocalDensity.current
+        val current = remember(surface) { CurrentSurface(surface) }
         val (w, h) = pictureSize(m.fit, maxWidth, maxHeight, m.stream.width, m.stream.height, density.density)
         Box(
             Modifier.requiredSize(w, h)
@@ -416,20 +418,23 @@ private fun Picture(m: AppModel, surface: (Surface?) -> Unit, modifier: Modifier
                     }
                 },
         ) {
-            AndroidView(
-                factory = { ctx ->
-                    SurfaceView(ctx).apply {
-                        holder.addCallback(object : SurfaceHolder.Callback {
-                            override fun surfaceCreated(h: SurfaceHolder) = surface(h.surface)
-                            override fun surfaceChanged(h: SurfaceHolder, format: Int, width: Int, height: Int) = surface(h.surface)
-                            override fun surfaceDestroyed(h: SurfaceHolder) = surface(null)
-                        })
-                    }
-                },
-                modifier = Modifier.fillMaxSize(),
-                // Watching needs no touch: without this the phone locks, and the stream stops.
-                update = { it.keepScreenOn = keepScreenOn(m.stream) },
-            )
+            // Another number makes a new view, and with it a new surface (D214).
+            key(m.surface) {
+                AndroidView(
+                    factory = { ctx ->
+                        SurfaceView(ctx).apply {
+                            holder.addCallback(object : SurfaceHolder.Callback {
+                                override fun surfaceCreated(h: SurfaceHolder) = current.here(this, h.surface)
+                                override fun surfaceChanged(h: SurfaceHolder, format: Int, width: Int, height: Int) = current.here(this, h.surface)
+                                override fun surfaceDestroyed(h: SurfaceHolder) = current.gone(this)
+                            })
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                    // Watching needs no touch: without this the phone locks, and the stream stops.
+                    update = { it.keepScreenOn = keepScreenOn(m.stream) },
+                )
+            }
         }
     }
 }

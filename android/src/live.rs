@@ -1,11 +1,12 @@
 //! A box from the Android app: sign in (`POST /api/login`, the certificate
-//! pinned), then the stream WebSocket (docs/PROTOCOL.md §3), with H.264
-//! decoded by openh264 into RGBA. Each new picture goes to a [`Sink`] (the
-//! screen's surface, engine.rs and window.rs).
+//! pinned), then the stream WebSocket (docs/PROTOCOL.md §3). The packets go
+//! to the decoder (decoder.rs), and each new picture to a [`Sink`] (the
+//! screen's surface, window.rs).
 //!
 //! The device token lives in memory only; it is never logged or saved.
 
 use super::tls;
+use crate::decoder::{Decoding, Player, Screen};
 use futures_util::{SinkExt, StreamExt};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc as smpsc;
@@ -16,7 +17,19 @@ use tapkvm_reach::restart::Restart;
 use tokio_tungstenite::tungstenite::Message;
 
 /// Where each new picture goes: the screen's surface on a phone, nothing in tests.
-pub type Sink = Arc<dyn Fn(&Frame) + Send + Sync>;
+pub type Sink = Arc<dyn Screen>;
+
+/// The pictures of a stream: where they go, and how they are decoded (D214).
+pub struct Output {
+    pub sink: Sink,
+    pub decoding: Arc<Decoding>,
+}
+
+impl From<Sink> for Output {
+    fn from(sink: Sink) -> Self {
+        Self { sink, decoding: Default::default() }
+    }
+}
 
 #[cfg(test)]
 #[path = "live_tests.rs"]
@@ -111,6 +124,16 @@ pub struct Stats {
     pub frames_in: u64,
     pub frames_decoded: u64,
     pub decode_errors: u64,
+    /// The size of the last picture.
+    pub size: (usize, usize),
+    /// The decoder in use, and why it is not the hardware when that failed.
+    pub decoder: String,
+    /// Software took over from the hardware: said once.
+    pub fell_back: bool,
+    /// From a packet to its picture, in the mean.
+    pub decode_ms: f32,
+    /// Packets that the hardware has and that gave no picture yet.
+    pub waiting: usize,
     pub audio_packets: u64,
     pub bytes: u64,
     pub fps: f32,
@@ -345,77 +368,32 @@ async fn tunnel_of(addr: &str, fp: &str) -> Option<Option<String>> {
 /// answer there and the tunnel reaches it (D159); back to its own address in the
 /// background as soon as that answers again.
 /// `also`: the other private addresses where the box can be (D192).
-pub fn start(address: &str, fp: &str, tunnel: Option<String>, also: Vec<String>, token: String, sink: Sink) -> Live {
-    start_with(address, fp, tunnel, also, token, sink, SILENT)
+pub fn start(address: &str, fp: &str, tunnel: Option<String>, also: Vec<String>, token: String, out: impl Into<Output>) -> Live {
+    start_with(address, fp, tunnel, also, token, out, SILENT)
 }
 
 /// [`start`] with the longest silence of the box to accept (shorter in tests).
-fn start_with(address: &str, fp: &str, tunnel: Option<String>, also: Vec<String>, token: String, sink: Sink, silent: Duration) -> Live {
+fn start_with(
+    address: &str,
+    fp: &str,
+    tunnel: Option<String>,
+    also: Vec<String>,
+    token: String,
+    out: impl Into<Output>,
+    silent: Duration,
+) -> Live {
+    let Output { sink, decoding } = out.into();
     let frame = Arc::new(Mutex::new(None::<Frame>));
     let stats = Arc::new(Mutex::new(Stats { state: "Connecting…".into(), started: Some(Instant::now()), ..Default::default() }));
     let (send, mut recv) = tokio::sync::mpsc::unbounded_channel::<String>();
     // Decoder thread: drops frames until the next keyframe when it falls behind.
-    let (vtx, vrx) = smpsc::sync_channel::<(bool, bool, Vec<u8>)>(30);
-    // Set by the decoder when it could not decode a picture.
+    let (vtx, vrx) = smpsc::sync_channel::<Packet>(30);
+    // Set by the decoder when it needs a keyframe.
     let broken = Arc::new(AtomicBool::new(false));
-    {
-        let (frame, stats, broken) = (frame.clone(), stats.clone(), broken.clone());
-        std::thread::spawn(move || {
-            use openh264::formats::YUVSource;
-            let mut dec = match openh264::decoder::Decoder::new() {
-                Ok(d) => d,
-                Err(e) => {
-                    stats.lock().unwrap().state = format!("decoder failed: {e}");
-                    return;
-                }
-            };
-            let (mut need_key, mut seq, mut rgba) = (true, 0u64, Vec::new());
-            let mut window = (Instant::now(), 0u32);
-            while let Ok((key, reset, data)) = vrx.recv() {
-                if reset {
-                    if let Ok(d) = openh264::decoder::Decoder::new() {
-                        dec = d;
-                    }
-                    need_key = true;
-                }
-                if need_key && !key {
-                    continue;
-                }
-                need_key = false;
-                match dec.decode(&data) {
-                    Ok(Some(yuv)) => {
-                        let (w, h) = yuv.dimensions();
-                        rgba.resize(w * h * 4, 0);
-                        yuv.write_rgba8(&mut rgba);
-                        seq += 1;
-                        let f = Frame { w, h, rgba, seq };
-                        sink(&f);
-                        // The buffer of the picture before this one takes the next picture.
-                        rgba = frame.lock().unwrap().replace(f).map_or_else(Vec::new, |old| old.rgba);
-                        let mut s = stats.lock().unwrap();
-                        s.frames_decoded += 1;
-                        s.last_frame = Some(Instant::now());
-                        if s.first_frame_ms.is_none() {
-                            s.first_frame_ms = s.started.map(|t| t.elapsed().as_millis());
-                            log::info!("tapkvm-android: first picture {w}×{h} after {:?} ms", s.first_frame_ms);
-                        }
-                        window.1 += 1;
-                        if window.0.elapsed() >= Duration::from_secs(1) {
-                            s.fps = window.1 as f32 / window.0.elapsed().as_secs_f32();
-                            window = (Instant::now(), 0);
-                        }
-                        drop(s);
-                    }
-                    Ok(None) => {}
-                    Err(_) => {
-                        stats.lock().unwrap().decode_errors += 1;
-                        need_key = true;
-                        broken.store(true, Ordering::Relaxed);
-                    }
-                }
-            }
-        });
-    }
+    // What this phone can decode: for the box after `auth_ok`, and when it changes.
+    let (info_tx, mut info) = tokio::sync::watch::channel(decoding.info(false));
+    let player = Player::new(sink, decoding, frame.clone(), stats.clone(), broken.clone(), info_tx);
+    std::thread::spawn(move || player.run(vrx));
     let hp = host_port(address);
     let (mut tunnel, mut also) = (tunnel, also);
     let fp = fp.to_string();
@@ -492,9 +470,14 @@ fn start_with(address: &str, fp: &str, tunnel: Option<String>, also: Vec<String>
                                 match m.map_err(|e| e.to_string())? {
                                     Message::Text(t) => {
                                         // The lock is let go before anything is sent (the decoder thread shares it).
+                                        let before = session.authed();
                                         let reply = session.text(&mut st.lock().unwrap(), &t)?;
                                         if let Some(r) = reply {
                                             send_text(&mut sink, r, last_rx + silent, silent).await?;
+                                        }
+                                        if session.authed() && !before {
+                                            let i = info.borrow_and_update().to_json();
+                                            send_text(&mut sink, i, last_rx + silent, silent).await?;
                                         }
                                     }
                                     Message::Binary(b) => {
@@ -503,7 +486,7 @@ fn start_with(address: &str, fp: &str, tunnel: Option<String>, also: Vec<String>
                                         }
                                         let packet = session.binary(&mut st.lock().unwrap(), &b);
                                         if let Some(pk) = packet
-                                            && vtx.try_send((pk.key, pk.reset, pk.data)).is_err()
+                                            && vtx.try_send(pk).is_err()
                                         {
                                             session.lost();
                                         }
@@ -514,6 +497,11 @@ fn start_with(address: &str, fp: &str, tunnel: Option<String>, also: Vec<String>
                                     Message::Close(_) => return Err("the box closed the stream".into()),
                                     _ => {}
                                 }
+                            }
+                            // Only after `auth_ok`: the first one goes out with that.
+                            Ok(()) = info.changed(), if session.authed() => {
+                                let i = info.borrow_and_update().to_json();
+                                send_text(&mut sink, i, last_rx + silent, silent).await?;
                             }
                             out = recv.recv() => {
                                 let Some(out) = out else { return Ok(()) };

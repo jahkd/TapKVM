@@ -1,0 +1,94 @@
+package org.tapkvm.android
+
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** The video hardware that the engine gets, *Video decoding* in the settings, and a new surface for another decoder (D214). */
+class VideoTest {
+    private fun decoder(name: String, hardware: Boolean = true, lowLatency: Boolean = false, rate: (Int, Int) -> Int = { _, _ -> 60 }) =
+        VideoDecoder(name, hardware, lowLatency, 96..4096, 96..2304, rate)
+
+    @Test
+    fun aHardwareDecoderWithLowLatencyComesFirst() {
+        val soft = decoder("c2.android.avc.decoder", hardware = false, lowLatency = true)
+        val plain = decoder("c2.maker.avc.decoder")
+        val fast = decoder("c2.maker.avc.decoder.low_latency", lowLatency = true)
+        val secret = decoder("c2.maker.avc.decoder.secure", lowLatency = true)
+        assertEquals(fast, hardwareDecoder(listOf(soft, secret, plain, fast)))
+        assertEquals("the order of Android", plain, hardwareDecoder(listOf(soft, plain, decoder("c2.other"))))
+        assertNull(hardwareDecoder(listOf(soft, secret)))
+    }
+
+    @Test
+    fun theEngineGetsTheRealLimits() {
+        // 4K with 30 frames a second, nothing above, and one size that it does not take.
+        val d = decoder("c2.maker.avc.decoder", lowLatency = true) { w, h -> if (w == 1920 && h == 1200) 0 else 3840 * 2160 * 30 / (w * h) }
+        val o = JSONObject(limits(d))
+        assertEquals("c2.maker.avc.decoder", o.getString("name"))
+        assertTrue(o.getBoolean("lowLatency"))
+        assertEquals(listOf(96, 96, 4096, 2304), listOf("minWidth", "minHeight", "maxWidth", "maxHeight").map(o::getInt))
+        val modes = o.getJSONArray("modes").let { a -> (0 until a.length()).map { a.getJSONObject(it) } }.associate { it.getInt("width") to it.getInt("fps") }
+        assertEquals(30, modes[3840])
+        assertEquals(67, modes[2560])
+        assertEquals(listOf(3840, 2560, 1920, 1280), modes.keys.toList())
+        assertEquals("", limits(null))
+    }
+
+    @Test
+    fun theChoiceIsKeptAndTheEngineKnowsIt() {
+        val e = FakeEngine()
+        val prefs = MapPrefs()
+        val m = AppModel(e, AtOnce, prefs)
+        assertEquals(Decoding.Automatic, m.decoding)
+        m.chooseDecoding(Decoding.Software)
+        assertEquals("softwareDecoding true", e.calls.last())
+        m.open(Sheet.VideoDecoding)
+        m.chooseDecoding(Decoding.Software)
+        assertNull("the choice closes its sheet", m.sheet)
+        val next = FakeEngine()
+        assertEquals(Decoding.Software, AppModel(next, AtOnce, prefs).decoding)
+        assertEquals("a new start tells it too", listOf("softwareDecoding true"), next.calls)
+        m.chooseDecoding(Decoding.Automatic)
+        assertEquals("softwareDecoding false", e.calls.last())
+        prefs.put("decoding", "Quantum")
+        assertEquals(Decoding.Automatic, AppModel(FakeEngine(), AtOnce, prefs).decoding)
+    }
+
+    /** The number stays when another box opens: without a change, the viewer keeps its surface. */
+    @Test
+    fun anotherNumberMakesANewSurface() {
+        val e = FakeEngine()
+        val m = AppModel(e, AtOnce, MapPrefs())
+        e.boxes = """[{"name":"rack","address":"192.0.2.5:443","signedIn":true,"tunnel":false,"status":"online"}]"""
+        m.poll()
+        m.open(m.boxes.single())
+        e.stream = """{"state":"Connected","width":1280,"height":720,"surface":3}"""
+        m.poll()
+        assertEquals(3, m.surface)
+        m.back()
+        m.open(m.boxes.single())
+        assertEquals(3, m.surface)
+    }
+
+    /** The new view can have its surface before the old one says that its surface is gone. */
+    @Test
+    fun theEndOfAnOldSurfaceKeepsTheNewOne() {
+        val got = mutableListOf<String?>()
+        val now = CurrentSurface<String> { got += it }
+        val (a, b) = Any() to Any()
+        now.here(a, "one")
+        now.here(a, "one")
+        now.here(b, "two")
+        now.gone(a)
+        assertEquals(listOf("one", "one", "two"), got)
+        now.gone(b)
+        assertNull(got.last())
+        now.gone(b)
+        assertEquals(4, got.size)
+        assertFalse(got.isEmpty())
+    }
+}

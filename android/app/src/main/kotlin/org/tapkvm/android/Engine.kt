@@ -54,13 +54,19 @@ interface EngineApi {
     /** Remove a saved box and its token from this phone. */
     fun remove(address: String)
 
+    /** The hardware decoder of this phone and its limits, from [limits]; "" without one. */
+    fun videoHardware(limits: String)
+
+    /** *Video decoding*: Software (true) or Automatic. Also for the stream that is open. */
+    fun softwareDecoding(on: Boolean)
+
     /** Start the stream to a box: "" or the reason (for example, not signed in). */
     fun open(address: String): String
 
     /** Stop the stream. */
     fun close()
 
-    /** The stream: `{state, route, control, keyboard, width, height, fps, details, ended, restart: {text, reason, postpone}, say}`. */
+    /** The stream: `{state, route, control, keyboard, width, height, fps, details, ended, restart: {text, reason, postpone}, surface, say}`. */
     fun stream(): String
 
     /** The pointer on the picture: x and y from 0 to 1, the buttons held, the wheel. */
@@ -146,6 +152,8 @@ object Engine : EngineApi {
     external override fun pair(text: String, device: String, number: Int): String
     external override fun edit(address: String, name: String, tunnel: String): String
     external override fun remove(address: String)
+    external override fun videoHardware(limits: String)
+    external override fun softwareDecoding(on: Boolean)
     external override fun open(address: String): String
     external override fun close()
     external override fun stream(): String

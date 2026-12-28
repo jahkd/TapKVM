@@ -78,6 +78,7 @@ sealed interface Sheet {
     data object Keys : Sheet
     data object TypeText : Sheet
     data object PictureSize : Sheet
+    data object VideoDecoding : Sheet
 }
 
 /** The app's own update (D171). */
@@ -143,6 +144,12 @@ class AppModel(
         private set
     var fit: Fit by mutableStateOf(named(prefs.get("fit", ""), Fit.Stretch))
         private set
+    var decoding: Decoding by mutableStateOf(named(prefs.get("decoding", ""), Decoding.Automatic))
+        private set
+
+    /** The number of the surface of the viewer: with another number, the viewer makes a new one (D214). */
+    var surface: Int by mutableStateOf(0)
+        private set
     var statistics: Boolean by mutableStateOf(false)
         private set
     var fullScreen: Boolean by mutableStateOf(false)
@@ -159,6 +166,10 @@ class AppModel(
     var sticky: Set<String> by mutableStateOf(emptySet())
         private set
 
+    init {
+        engine.softwareDecoding(decoding == Decoding.Software)
+    }
+
     /** Read the saved boxes and the boxes found again (each second while the list shows). */
     fun poll() {
         boxes = Json.boxes(engine.boxes())
@@ -166,6 +177,7 @@ class AppModel(
         nearby = Json.found(engine.nearby()).filter { addressKey(it.address) !in saved }
         if (screen is Screen.Viewer) {
             stream = Json.stream(engine.stream())
+            surface = stream.surface
             if (stream.say.isNotEmpty()) note = stream.say
         }
         (sheet as? Sheet.Page)?.let(::followBox)
@@ -758,6 +770,14 @@ class AppModel(
     fun chooseTheme(t: Theme) {
         theme = t
         prefs.put("theme", t.name)
+    }
+
+    /** In Settings, and in *More* while a stream is open: it counts at once. */
+    fun chooseDecoding(d: Decoding) {
+        decoding = d
+        prefs.put("decoding", d.name)
+        engine.softwareDecoding(d == Decoding.Software)
+        sheet = null
     }
 
     /** The phone, for a fault report: its Android version and maker (set by the activity). */

@@ -1,0 +1,93 @@
+package org.tapkvm.android
+
+import android.media.MediaCodecInfo
+import android.media.MediaCodecInfo.CodecCapabilities.FEATURE_LowLatency
+import android.media.MediaCodecList
+import android.media.MediaFormat.MIMETYPE_VIDEO_AVC
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** How the picture is decoded (D214). */
+enum class Decoding(val label: String) { Automatic("Automatic"), Software("Software") }
+
+const val DECODING_HINT = "Automatic uses the video hardware of the phone. Select Software if the picture is wrong or late."
+
+/** An H.264 decoder of this phone. [rate]: the frames a second for a width and a height, 0 for a size that it does not take. */
+data class VideoDecoder(
+    val name: String,
+    val hardware: Boolean,
+    val lowLatency: Boolean,
+    val widths: IntRange,
+    val heights: IntRange,
+    val rate: (Int, Int) -> Int,
+)
+
+/** The sizes that a box can send, the largest first. */
+private val SIZES = listOf(3840 to 2160, 2560 to 1440, 1920 to 1200, 1920 to 1080, 1280 to 720)
+
+/** The decoder for the stream: hardware, with low latency when there is one, else the first in the order of Android. */
+fun hardwareDecoder(all: List<VideoDecoder>): VideoDecoder? {
+    // A secure decoder is for protected films only.
+    val hardware = all.filter { it.hardware && !it.name.endsWith(".secure") }
+    return hardware.firstOrNull { it.lowLatency } ?: hardware.firstOrNull()
+}
+
+/** The limits for the engine (android/src/decoder.rs), or "" without video hardware. */
+fun limits(d: VideoDecoder?): String {
+    if (d == null) return ""
+    val modes = JSONArray()
+    for ((w, h) in SIZES) {
+        val fps = d.rate(w, h)
+        if (fps > 0) modes.put(JSONObject().put("width", w).put("height", h).put("fps", fps))
+    }
+    return JSONObject()
+        .put("name", d.name)
+        .put("lowLatency", d.lowLatency)
+        .put("minWidth", d.widths.first)
+        .put("minHeight", d.heights.first)
+        .put("maxWidth", d.widths.last)
+        .put("maxHeight", d.heights.last)
+        .put("modes", modes)
+        .toString()
+}
+
+/** The H.264 decoders that Android lists. The first question takes a moment: call it off the main thread. */
+fun videoDecoders(): List<VideoDecoder> = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
+    .filter { !it.isEncoder && !it.isAlias && it.supportedTypes.any { t -> t.equals(MIMETYPE_VIDEO_AVC, ignoreCase = true) } }
+    .mapNotNull(::videoDecoder)
+
+private fun videoDecoder(i: MediaCodecInfo): VideoDecoder? {
+    val c = i.getCapabilitiesForType(MIMETYPE_VIDEO_AVC)
+    val v = c.videoCapabilities ?: return null
+    return VideoDecoder(
+        i.name,
+        i.isHardwareAccelerated,
+        c.isFeatureSupported(FEATURE_LowLatency),
+        v.supportedWidths.lower..v.supportedWidths.upper,
+        v.supportedHeights.lower..v.supportedHeights.upper,
+    ) { w, h ->
+        if (!v.isSizeSupported(w, h)) return@VideoDecoder 0
+        // What the maker measured counts too, when it is there: the format alone allows more.
+        val measured = v.getAchievableFrameRatesFor(w, h)?.upper ?: Double.MAX_VALUE
+        minOf(v.getSupportedFrameRatesFor(w, h).upper, measured).toInt()
+    }
+}
+
+/**
+ * Hands the surface of the newest view on. A new view can have its surface before the old one
+ * says that its surface is gone, and that must not take the new one away.
+ */
+class CurrentSurface<T>(private val give: (T?) -> Unit) {
+    private var owner: Any? = null
+
+    fun here(from: Any, surface: T) {
+        owner = from
+        give(surface)
+    }
+
+    fun gone(from: Any) {
+        if (owner !== from) return
+        owner = null
+        give(null)
+    }
+}

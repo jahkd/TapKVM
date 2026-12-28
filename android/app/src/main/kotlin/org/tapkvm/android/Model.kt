@@ -60,6 +60,8 @@ data class StreamInfo(
     val note: String = "",
     /** The box restarts soon, after system updates (D198). */
     val restart: Restart? = null,
+    /** Another number: the decoder needs a new surface (D214). */
+    val surface: Int = 0,
     /** A short message to show once. */
     val say: String = "",
 )
@@ -150,6 +152,7 @@ object Json {
             ended = if (o.isNull("ended")) null else o.optString("ended"),
             note = o.text("note"),
             restart = o.optJSONObject("restart")?.let(::restart),
+            surface = o.optInt("surface"),
             say = o.text("say"),
         )
     }

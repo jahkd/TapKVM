@@ -37,6 +37,8 @@ class FakeEngine : EngineApi {
     }
     override fun edit(address: String, name: String, tunnel: String) = "".also { calls += "edit $address $name $tunnel" }
     override fun remove(address: String) { calls += "remove $address" }
+    override fun videoHardware(limits: String) { calls += "videoHardware $limits" }
+    override fun softwareDecoding(on: Boolean) { calls += "softwareDecoding $on" }
     override fun open(address: String) = open.also { calls += "open $address" }
     override fun close() { calls += "close" }
     override fun stream() = stream

@@ -6,7 +6,7 @@
 
 use crate::engine::{self, Engine};
 use crate::store::Sealer;
-use crate::{admin_page, live, pairing, scan, window::Window};
+use crate::{admin_page, codec_sys::Window, live, pairing, scan};
 use jni::objects::{Global, JByteArray, JIntArray, JObject, JString, JValue};
 use jni::sys::{jboolean, jfloat, jint};
 use jni::{EnvUnowned, JavaVM};
@@ -85,7 +85,7 @@ export!(Java_org_tapkvm_android_Engine_start, |env, dir: JString<'l>, sealer: JO
     android_logger::init_once(android_logger::Config::default().with_max_level(log::LevelFilter::Info));
     let (dir, model) = (text(env, &dir)?, text(env, &model)?);
     let sealer = JniSealer { vm: env.get_java_vm()?, obj: env.new_global_ref(sealer)? };
-    let sink: live::Sink = std::sync::Arc::new(|f: &live::Frame| window().draw(f));
+    let sink: live::Sink = std::sync::Arc::new(window().clone());
     tapkvm_reach::route::set_finder(std::sync::Arc::new(|fp, full| crate::nearby::find(fp, full).unwrap_or_default()));
     ENGINE.get_or_init(|| {
         let mut e = Engine::new(Some(std::path::Path::new(&dir).join("boxes.json")), Box::new(sealer), sink);
@@ -104,6 +104,17 @@ export!(Java_org_tapkvm_android_Engine_surface, |env, surface: JObject<'l>| -> (
         unsafe { ndk::native_window::NativeWindow::from_surface(env.get_raw().cast(), surface.as_raw().cast()) }
     };
     window().set(w);
+    Ok(())
+});
+
+export!(Java_org_tapkvm_android_Engine_videoHardware, |env, limits: JString<'l>| -> () {
+    let t = text(env, &limits)?;
+    with(|e| e.decoding.set_caps(&t));
+    Ok(())
+});
+
+export!(Java_org_tapkvm_android_Engine_softwareDecoding, |_env, on: jboolean| -> () {
+    with(|e| e.decoding.set_software(on));
     Ok(())
 });
 

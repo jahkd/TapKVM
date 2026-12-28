@@ -13,6 +13,7 @@ import androidx.compose.material.icons.outlined.Fullscreen
 import androidx.compose.material.icons.outlined.KeyboardCommandKey
 import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.QrCodeScanner
+import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.QueryStats
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.TextFields
@@ -114,6 +115,7 @@ private fun OpenSheet(m: AppModel, s: Sheet, scanner: @Composable () -> Unit, di
                 Sheet.Keys -> Keys(m)
                 Sheet.TypeText -> TypeText(m)
                 Sheet.PictureSize -> PictureSize(m)
+                Sheet.VideoDecoding -> VideoDecoding(m)
             }
         }
     }
@@ -393,6 +395,7 @@ private fun More(m: AppModel) {
     MenuRow(Icons.Outlined.KeyboardCommandKey, "Send keys", "Ctrl+Alt+Del and other combinations") { m.open(Sheet.Keys) }
     MenuRow(Icons.Outlined.TextFields, "Type text", "The box types it on the source") { m.open(Sheet.TypeText) }
     MenuRow(Icons.Outlined.AspectRatio, "Picture size", m.fit.label) { m.open(Sheet.PictureSize) }
+    MenuRow(Icons.Outlined.Memory, "Video decoding", m.decoding.label) { m.open(Sheet.VideoDecoding) }
     MenuRow(Icons.Outlined.Refresh, "Refresh the picture") { m.newPicture() }
     Toggle(Icons.Outlined.Fullscreen, "Full screen", m.fullScreen) { m.toggleFullScreen() }
     Toggle(Icons.Outlined.QueryStats, "Statistics", m.statistics) { m.toggleStatistics() }
@@ -401,13 +404,26 @@ private fun More(m: AppModel) {
 @Composable
 private fun PictureSize(m: AppModel) {
     Title("Picture size")
+    Choice(Fit.entries, m.fit, { it.label }, m::chooseFit)
+}
+
+@Composable
+private fun VideoDecoding(m: AppModel) {
+    Title("Video decoding")
+    Small(DECODING_HINT)
+    Choice(Decoding.entries, m.decoding, { it.label }, m::chooseDecoding)
+}
+
+/** One of [all], as radio buttons. */
+@Composable
+private fun <T> Choice(all: List<T>, now: T, label: (T) -> String, choose: (T) -> Unit) {
     Column(Modifier.selectableGroup()) {
-        Fit.entries.forEach { f ->
+        all.forEach { c ->
             ListItem(
-                leadingContent = { RadioButton(selected = m.fit == f, onClick = null) },
+                leadingContent = { RadioButton(selected = now == c, onClick = null) },
                 colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                modifier = Modifier.selectable(selected = m.fit == f, role = Role.RadioButton, onClick = { m.chooseFit(f) }),
-            ) { Text(f.label) }
+                modifier = Modifier.selectable(selected = now == c, role = Role.RadioButton, onClick = { choose(c) }),
+            ) { Text(label(c)) }
         }
     }
 }

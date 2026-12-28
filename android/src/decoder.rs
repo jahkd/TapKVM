@@ -1,0 +1,538 @@
+//! Which decoder plays the stream (D214). The video hardware of the phone is
+//! tried at the first keyframe. After an error, no picture for one second, or
+//! a picture of the wrong size, OpenH264 goes on at the next keyframe, until
+//! the stream is opened again. The hardware itself (MediaCodec) is behind two
+//! traits, so that all the rules here have tests on a PC. codec_sys.rs has
+//! the calls of Android.
+
+use crate::live::{Frame, Packet, Stats};
+use crate::sps::{Colours, Sps};
+use crate::{colour, sps};
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tapkvm_proto::Control;
+use tokio::sync::watch;
+
+#[cfg(test)]
+#[path = "decoder_tests.rs"]
+pub(crate) mod tests;
+
+/// Hardware that takes nothing or shows nothing for this long does not work.
+const PATIENCE: Duration = Duration::from_secs(1);
+
+/// Hardware that keeps two or more pictures back for this long is slower than software.
+const HELD: Duration = Duration::from_secs(3);
+
+/// H.264 has no larger sizes at the levels that a box uses.
+const LARGEST: u32 = 4096;
+
+/// What a phone without video hardware is good for: 1080p30 (openh264).
+const SOFTWARE: (u32, u32, u32) = (1920, 1080, 30);
+
+/// Whether software keeps up with a stream of this size, in which `packets` came in `time`:
+/// 1080p30, or a smaller picture with as many pixels a second, as 720p60. The network does not
+/// bring the packets at an exact rate, thus a tenth more is the same rate.
+fn software_plays(w: u32, h: u32, packets: u64, time: Duration) -> bool {
+    let (width, height, fps) = SOFTWARE;
+    let most = f64::from(width * height * fps) * 1.1;
+    w * h <= width * height && f64::from(w * h) * packets as f64 <= most * time.as_secs_f64()
+}
+
+/// Whether the surface of the viewer can take the pictures of a hardware decoder.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    /// There is no surface now.
+    None,
+    Ready,
+    /// A software picture was drawn on it: Android then refuses a hardware decoder on it.
+    Used,
+}
+
+/// Why the hardware gave no picture.
+#[derive(Debug, PartialEq, Eq)]
+pub enum HwError {
+    /// The surface went away, as when the screen turns. The decoder itself is good.
+    Gone,
+    Failed(String),
+}
+
+/// The pictures that the hardware showed since the last question: the newest one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Shown {
+    pub w: u32,
+    pub h: u32,
+    /// The number of the newest packet that is done.
+    pub packet: u64,
+    /// How many packets are done.
+    pub count: u64,
+}
+
+/// A hardware decoder that puts its pictures on the surface.
+pub trait Hardware: Send {
+    /// Give it one access unit. `false`: it has no room now.
+    fn put(&mut self, data: &[u8], packet: u64) -> Result<bool, HwError>;
+    /// Show what is ready. Wait at most `wait` for it.
+    fn take(&mut self, wait: Duration) -> Result<Option<Shown>, HwError>;
+}
+
+/// Where the pictures go: the surface of the viewer on a phone, a function in the tests.
+pub trait Screen: Send + Sync {
+    /// Draw a picture that was decoded in software.
+    fn draw(&self, f: &Frame);
+    fn place(&self) -> Place {
+        Place::None
+    }
+    /// While on, software draws nothing on a new surface: the hardware takes it.
+    fn keep_for_hardware(&self, _on: bool) {}
+    /// Ask the screen for a new surface, once for each surface.
+    fn new_surface(&self) {}
+    /// How many times a new surface was necessary (the screen makes one when it changes).
+    fn surfaces_asked(&self) -> u32 {
+        0
+    }
+    fn open(&self, _name: &str, _s: &Sps) -> Result<Box<dyn Hardware>, HwError> {
+        Err(HwError::Failed("no video hardware here".into()))
+    }
+}
+
+impl<F: Fn(&Frame) + Send + Sync> Screen for F {
+    fn draw(&self, f: &Frame) {
+        self(f)
+    }
+}
+
+/// The hardware decoder of this phone and its limits, as Android gives them (Decoder.kt).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Caps {
+    pub name: String,
+    pub low_latency: bool,
+    min: (u32, u32),
+    max: (u32, u32),
+    /// The largest usual picture with at least 30 frames a second, and its frame rate.
+    best: (u32, u32, u32),
+}
+
+impl Caps {
+    /// `{name, lowLatency, minWidth, minHeight, maxWidth, maxHeight, modes: [{width, height, fps}]}`
+    pub fn parse(text: &str) -> Option<Self> {
+        let v: serde_json::Value = serde_json::from_str(text).ok()?;
+        let n = |v: &serde_json::Value, k: &str| v[k].as_u64().and_then(|n| u32::try_from(n).ok());
+        let name = v["name"].as_str().filter(|n| !n.is_empty() && n.len() <= 128 && n.bytes().all(|b| b.is_ascii_graphic()))?;
+        let modes = v["modes"].as_array()?.iter().filter_map(|m| Some((n(m, "width")?, n(m, "height")?, n(m, "fps")?)));
+        let modes = modes.filter(|(w, h, fps)| (16..=LARGEST).contains(w) && (16..=LARGEST).contains(h) && *fps >= 30);
+        let (w, h, fps) = modes.max_by_key(|(w, h, fps)| (w * h, *fps))?;
+        Some(Self {
+            name: name.to_string(),
+            low_latency: v["lowLatency"].as_bool().unwrap_or(false),
+            min: (n(&v, "minWidth")?, n(&v, "minHeight")?),
+            max: (n(&v, "maxWidth")?.min(LARGEST), n(&v, "maxHeight")?.min(LARGEST)),
+            best: (w, h, fps.min(240)),
+        })
+    }
+
+    fn plays(&self, s: &Sps) -> bool {
+        s.common && (self.min.0..=self.max.0).contains(&s.w) && (self.min.1..=self.max.1).contains(&s.h)
+    }
+
+    /// For the diagnostics.
+    pub fn words(&self) -> String {
+        let (w, h, fps) = self.best;
+        format!("{}, up to {w}×{h} at {fps} fps{}", self.name, if self.low_latency { ", low latency" } else { "" })
+    }
+}
+
+/// The choice of the person and the hardware of the phone. The engine and the stream share it.
+#[derive(Default)]
+pub struct Decoding(Mutex<(bool, Option<Caps>)>);
+
+impl Decoding {
+    fn get(&self) -> std::sync::MutexGuard<'_, (bool, Option<Caps>)> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// *Video decoding*: Software (true) or Automatic.
+    pub fn set_software(&self, on: bool) {
+        self.get().0 = on;
+    }
+
+    pub fn software(&self) -> bool {
+        self.get().0
+    }
+
+    /// The hardware decoder, or none for a text that is not one.
+    pub fn set_caps(&self, text: &str) {
+        self.get().1 = Caps::parse(text);
+    }
+
+    pub fn caps(&self) -> Option<Caps> {
+        self.get().1.clone()
+    }
+
+    /// The hardware to use: none when the person chose Software.
+    fn hardware(&self) -> Option<Caps> {
+        let g = self.get();
+        if g.0 { None } else { g.1.clone() }
+    }
+
+    /// What this phone can play, for the box, when hardware did not fail (`failed`).
+    pub fn info(&self, failed: bool) -> Control {
+        let caps = self.hardware().filter(|_| !failed);
+        let (width, height, fps) = caps.as_ref().map_or(SOFTWARE, |c| c.best);
+        let hardware = caps.is_some();
+        Control::DecoderInfo { decoder: if hardware { "mediacodec" } else { "openh264" }.into(), hardware, width, height, fps }
+    }
+}
+
+struct Playing {
+    dec: Box<dyn Hardware>,
+    sps: Sps,
+    /// The packets that gave no picture yet, with their time.
+    waiting: VecDeque<(u64, Instant)>,
+    /// It showed a picture.
+    shown: bool,
+}
+
+enum Active {
+    None,
+    Software(Box<openh264::decoder::Decoder>),
+    Hardware(Playing),
+}
+
+/// The decoder of one stream.
+pub struct Player {
+    pub sink: Arc<dyn Screen>,
+    pub decoding: Arc<Decoding>,
+    pub frame: Arc<Mutex<Option<Frame>>>,
+    pub stats: Arc<Mutex<Stats>>,
+    /// Set when only a keyframe helps: the stream then asks the box for one.
+    pub broken: Arc<AtomicBool>,
+    pub info: watch::Sender<Control>,
+    active: Active,
+    /// The choice of the person that the decoder follows now.
+    software: bool,
+    /// Why the hardware is not used any more in this stream.
+    failed: Option<String>,
+    /// The hardware waits for a surface.
+    wants_surface: bool,
+    need_key: bool,
+    colours: Colours,
+    packets: u64,
+    seq: u64,
+    rgba: Vec<u8>,
+    /// The pictures of this second, for the frame rate.
+    second: (Instant, u32),
+    patience: Duration,
+    /// Since when it keeps two or more pictures back, with the number of the packet then, and how
+    /// long it may.
+    held: Option<(Instant, u64)>,
+    held_limit: Duration,
+}
+
+impl Player {
+    pub fn new(
+        sink: Arc<dyn Screen>,
+        decoding: Arc<Decoding>,
+        frame: Arc<Mutex<Option<Frame>>>,
+        stats: Arc<Mutex<Stats>>,
+        broken: Arc<AtomicBool>,
+        info: watch::Sender<Control>,
+    ) -> Self {
+        // From the first picture on: software must not take the surface before the hardware.
+        sink.keep_for_hardware(decoding.hardware().is_some());
+        let software = decoding.software();
+        Self {
+            sink,
+            decoding,
+            frame,
+            stats,
+            broken,
+            info,
+            active: Active::None,
+            software,
+            failed: None,
+            wants_surface: false,
+            need_key: true,
+            colours: Default::default(),
+            packets: 0,
+            seq: 0,
+            rgba: Vec::new(),
+            second: (Instant::now(), 0),
+            patience: PATIENCE,
+            held: None,
+            held_limit: HELD,
+        }
+    }
+
+    /// Play the packets until the stream ends.
+    pub fn run(mut self, packets: Receiver<Packet>) {
+        loop {
+            let next = if self.waits() {
+                packets.try_recv().map_err(|e| e == TryRecvError::Disconnected)
+            } else {
+                packets.recv_timeout(Duration::from_millis(100)).map_err(|e| e == RecvTimeoutError::Disconnected)
+            };
+            match next {
+                Ok(p) => self.packet(&p),
+                Err(true) => return,
+                Err(false) => {}
+            }
+            self.tick();
+        }
+    }
+
+    fn stats(&self) -> std::sync::MutexGuard<'_, Stats> {
+        self.stats.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The hardware works on a packet now.
+    fn waits(&self) -> bool {
+        matches!(&self.active, Active::Hardware(p) if !p.waiting.is_empty())
+    }
+
+    /// Nothing can show before a keyframe: ask for one now.
+    fn wait_for_key(&mut self) {
+        self.need_key = true;
+        self.broken.store(true, Ordering::Relaxed);
+    }
+
+    /// The hardware does not work: software from now on.
+    fn fail(&mut self, why: String) {
+        log::warn!("tapkvm-android: the video hardware is not used any more in this stream: {why}");
+        self.failed = Some(why);
+        self.stats().fell_back = true;
+        self.active = Active::None;
+        self.wants_surface = false;
+        self.sink.keep_for_hardware(false);
+        self.tell();
+    }
+
+    /// Tell the box when the decoder changed.
+    fn tell(&self) {
+        let now = self.decoding.info(self.failed.is_some());
+        self.info.send_if_modified(|i| {
+            let changed = *i != now;
+            *i = now;
+            changed
+        });
+    }
+
+    pub fn packet(&mut self, p: &Packet) {
+        if p.reset {
+            self.active = Active::None;
+            self.need_key = true;
+        }
+        if self.need_key && !p.key {
+            return;
+        }
+        if p.key {
+            self.choose(&p.data);
+            self.need_key = false;
+        }
+        match self.active {
+            Active::None => self.need_key = true,
+            Active::Software(_) => self.software(&p.data),
+            Active::Hardware(_) => self.hardware(&p.data, p.key),
+        }
+    }
+
+    /// The decoder for a keyframe and the pictures after it.
+    fn choose(&mut self, data: &[u8]) {
+        let found = sps::find(data);
+        if let Some(s) = found {
+            self.colours = s.colours;
+        }
+        let caps = self.decoding.hardware().filter(|_| self.failed.is_none());
+        self.wants_surface = false;
+        if let (Active::Hardware(p), Some(c)) = (&self.active, &caps) {
+            // The same picture as before: the decoder goes on.
+            if found.is_none_or(|s| s == p.sps && c.plays(&s)) {
+                return;
+            }
+        }
+        if let (Some(c), Some(s)) = (caps.filter(|c| found.is_some_and(|s| c.plays(&s))), found) {
+            self.sink.keep_for_hardware(true);
+            match self.sink.place() {
+                Place::Ready => {
+                    // The old one leaves the surface first.
+                    self.active = Active::None;
+                    match self.sink.open(&c.name, &s) {
+                        Ok(dec) => {
+                            self.held = None;
+                            self.active = Active::Hardware(Playing { dec, sps: s, waiting: VecDeque::new(), shown: false });
+                            return self.name(format!("{} (hardware)", c.name));
+                        }
+                        Err(HwError::Gone) => self.wants_surface = true,
+                        Err(HwError::Failed(e)) => self.fail(e),
+                    }
+                }
+                place => {
+                    self.wants_surface = true;
+                    if place == Place::Used {
+                        self.sink.new_surface();
+                    }
+                }
+            }
+        } else if self.failed.is_none() && found.is_some() {
+            // Too large for the hardware, or the person wants software.
+            self.sink.keep_for_hardware(false);
+        }
+        if !matches!(self.active, Active::Software(_)) {
+            self.active = Active::None;
+            match openh264::decoder::Decoder::new() {
+                Ok(d) => self.active = Active::Software(Box::new(d)),
+                Err(e) => self.stats().state = format!("decoder failed: {e}"),
+            }
+        }
+        let why = self.failed.as_ref().map(|e| format!(". The hardware failed: {e}")).unwrap_or_default();
+        self.name(format!("OpenH264 (software){why}"));
+    }
+
+    /// The decoder in use, for the statistics.
+    fn name(&self, name: String) {
+        let mut s = self.stats();
+        if s.decoder != name {
+            log::info!("tapkvm-android: decoder {name}");
+            (s.decoder, s.decode_ms, s.waiting) = (name, 0.0, 0);
+        }
+    }
+
+    fn software(&mut self, data: &[u8]) {
+        let began = Instant::now();
+        let Active::Software(dec) = &mut self.active else { return };
+        match dec.decode(data) {
+            Ok(Some(yuv)) => {
+                use openh264::formats::YUVSource;
+                let (w, h) = yuv.dimensions();
+                let mut rgba = std::mem::take(&mut self.rgba);
+                rgba.resize(w * h * 4, 0);
+                colour::to_rgba(&yuv, self.colours, &mut rgba);
+                self.seq += 1;
+                let f = Frame { w, h, rgba, seq: self.seq };
+                self.sink.draw(&f);
+                // The buffer of the picture before this one takes the next picture.
+                let old = self.frame.lock().unwrap_or_else(|e| e.into_inner()).replace(f);
+                self.rgba = old.map_or_else(Vec::new, |old| old.rgba);
+                self.showed(w, h, 1, began.elapsed(), 0);
+            }
+            Ok(None) => {}
+            Err(_) => {
+                self.stats().decode_errors += 1;
+                self.wait_for_key();
+            }
+        }
+    }
+
+    fn hardware(&mut self, data: &[u8], key: bool) {
+        let began = Instant::now();
+        let changed = if key { sps::in_order(data) } else { None };
+        let data = changed.as_deref().unwrap_or(data);
+        self.packets += 1;
+        let n = self.packets;
+        while let Active::Hardware(p) = &mut self.active {
+            match p.dec.put(data, n) {
+                Ok(true) => {
+                    p.waiting.push_back((n, Instant::now()));
+                    return;
+                }
+                // It has room again when it showed a picture.
+                Ok(false) if began.elapsed() < self.patience => self.show(Duration::from_millis(2)),
+                Ok(false) => self.gave_up(HwError::Failed("it takes no data".into())),
+                Err(e) => self.gave_up(e),
+            }
+        }
+    }
+
+    /// The hardware stopped: its surface went away, or it does not work.
+    fn gave_up(&mut self, e: HwError) {
+        match e {
+            HwError::Gone => self.active = Active::None,
+            HwError::Failed(why) => self.fail(why),
+        }
+        self.wait_for_key();
+    }
+
+    /// Show what the hardware has, and see whether it still works.
+    pub fn tick(&mut self) {
+        let software = self.decoding.software();
+        if software != self.software {
+            // The person changed it: the next keyframe uses it, thus ask for one now. Automatic
+            // also tries hardware that failed before.
+            self.software = software;
+            self.failed = None;
+            self.wait_for_key();
+        }
+        self.tell();
+        if self.wants_surface && self.sink.place() == Place::Ready {
+            self.wants_surface = false;
+            self.wait_for_key();
+        }
+        if self.waits() {
+            self.show(Duration::from_millis(3));
+        }
+    }
+
+    fn show(&mut self, wait: Duration) {
+        let Active::Hardware(p) = &mut self.active else { return };
+        let shown = match p.dec.take(wait) {
+            Ok(Some(s)) => s,
+            Ok(None) => {
+                // One or two pictures kept back while the box sends nothing are no failure.
+                let late = p.waiting.front().is_some_and(|(_, t)| t.elapsed() > self.patience);
+                if late && (!p.shown || p.waiting.len() > 2) {
+                    self.gave_up(HwError::Failed("no picture came".into()));
+                }
+                return;
+            }
+            Err(e) => return self.gave_up(e),
+        };
+        if (shown.w, shown.h) != (p.sps.w, p.sps.h) {
+            let (w, h) = (p.sps.w, p.sps.h);
+            return self.gave_up(HwError::Failed(format!("a picture of {}×{} and not {w}×{h}", shown.w, shown.h)));
+        }
+        p.shown = true;
+        let mut took = Duration::ZERO;
+        while let Some((_, t)) = p.waiting.pop_front_if(|(n, _)| *n <= shown.packet) {
+            took = t.elapsed();
+        }
+        let waiting = p.waiting.len();
+        self.held = if waiting >= 2 { self.held.or(Some((Instant::now(), self.packets))) } else { None };
+        self.showed(shown.w as usize, shown.h as usize, shown.count, took, waiting);
+        let Some((since, first)) = self.held else { return };
+        let time = since.elapsed();
+        if time > self.held_limit {
+            if software_plays(shown.w, shown.h, self.packets - first, time) {
+                return self.gave_up(HwError::Failed(format!("it keeps {waiting} pictures back")));
+            }
+            // Software would be slower still. The box can go down to a lower rate: measure again.
+            self.held = Some((Instant::now(), self.packets));
+        }
+    }
+
+    /// Pictures came on the screen: the numbers for the statistics.
+    fn showed(&mut self, w: usize, h: usize, count: u64, took: Duration, waiting: usize) {
+        let now = Instant::now();
+        self.second.1 += count as u32;
+        let fps = (now - self.second.0 >= Duration::from_secs(1)).then(|| {
+            let fps = self.second.1 as f32 / (now - self.second.0).as_secs_f32();
+            self.second = (now, 0);
+            fps
+        });
+        let mut s = self.stats();
+        s.size = (w, h);
+        s.frames_decoded += count;
+        s.last_frame = Some(now);
+        let took = took.as_secs_f32() * 1000.0;
+        s.decode_ms = if s.decode_ms == 0.0 { took } else { s.decode_ms * 0.9 + took * 0.1 };
+        s.waiting = waiting;
+        if s.first_frame_ms.is_none() {
+            s.first_frame_ms = s.started.map(|t| t.elapsed().as_millis());
+            log::info!("tapkvm-android: first picture {w}×{h} after {:?} ms", s.first_frame_ms);
+        }
+        if let Some(fps) = fps {
+            s.fps = fps;
+        }
+    }
+}

@@ -95,3 +95,10 @@ path = "fuzz_targets/api_json_bodies.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "sps"
+path = "fuzz_targets/sps.rs"
+test = false
+doc = false
+bench = false

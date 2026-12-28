@@ -63,6 +63,22 @@ fun SettingsScreen(m: AppModel, version: String, snack: @Composable () -> Unit =
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
+    Heading("Video decoding")
+    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().testTag("decoding")) {
+        Decoding.entries.forEachIndexed { i, d ->
+            SegmentedButton(
+                selected = m.decoding == d,
+                onClick = { m.chooseDecoding(d) },
+                shape = SegmentedButtonDefaults.itemShape(i, Decoding.entries.size),
+                label = { Text(d.label) },
+            )
+        }
+    }
+    Text(
+        DECODING_HINT,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
     Heading("Updates")
     ListItem(
         supportingContent = { Text("Download and install new versions from GitHub. The release signature is checked.") },
@@ -126,7 +142,7 @@ fun AboutScreen(m: AppModel, version: String, repo: String, snack: @Composable (
         for ((name, value) in listOf(
             "Runs on" to "Android ${Build.VERSION.RELEASE} (${Build.SUPPORTED_ABIS.firstOrNull() ?: "unknown"})",
             "Licence" to "MIT. Open-source parts are listed in THIRD_PARTY_NOTICES.md.",
-            "Video" to "H.264, decoded in software (OpenH264 by Cisco)",
+            "Video" to "H.264, decoded by the video hardware or in software (OpenH264 by Cisco)",
             "Security" to "TLS to the box with its certificate pinned on first use",
         )) ListItem(supportingContent = { Text(value) }) { Text(name) }
         for ((name, url) in projectLinks(repo)) {

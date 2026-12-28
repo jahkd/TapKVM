@@ -107,9 +107,27 @@ These items work:
   pairing sheet. The app then does not add the box and keeps no sign-in. If the
   box answers, the app ends the new sign-in on the box. It tells you that the
   phone can be on the list of devices of the box.
-- **The live picture:** the stream WebSocket with H.264 decoded by openh264.
-  The decoder thread copies each frame straight into the surface of the
-  viewer (`window.rs`), with no copy through the JVM.
+- **The live picture (D214):** the stream WebSocket with H.264. The video
+  hardware of the phone decodes it (MediaCodec) and puts the pictures straight
+  on the surface of the viewer. If there is no usable hardware, OpenH264 decodes
+  in software, and the engine copies each picture into the surface.
+  - The app tells the box the largest picture that its decoder can play
+    (`decoder_info`). It says this after the sign-in, and again after a change.
+  - OpenH264 takes over when the hardware gives an error, gives no picture for
+    1 second, or gives a wrong size. It also takes over when the hardware
+    keeps two or more pictures back for 3 seconds. This occurs only for a stream
+    that software can play: up to 1080p30, or 720p60. The app says this one time.
+  - The app does not wait for the video hardware. A decoder that does not open
+    in 1 second counts as an error. When Android takes the surface away, the app
+    waits at most half a second for the decoder.
+  - *Video decoding* is in Settings and in the *More* menu of the viewer.
+    *Automatic* uses the hardware, and *Software* does not. It takes effect at
+    once, and the app keeps the choice. If you select *Automatic* again, the app
+    tries the hardware again.
+  - *Statistics* shows the decoder, its time for a picture, and how many
+    pictures wait in it.
+  - The colours follow the data in the stream (BT.601 or BT.709). A stream
+    without this data is BT.601.
 - **Control as on the desktop:** *Take control* asks the box, and the dock
   follows its answer (`kvm_state`). If the box refuses an account, the app
   tells the account why. In control, a tap is a click and a drag holds the
@@ -254,11 +272,11 @@ Install on a phone or emulator with `adb install -r dist/prod/bin/android/tapkvm
 ## Tests
 
 - **Rust** (on a PC, `cargo test -p tapkvm-android`): `admin_page_tests.rs`, `engine_tests.rs`,
-  `live_tests.rs`, `pairing_tests.rs`, `scan_tests.rs`, `update_tests.rs`,
-  and the tests in `keys.rs`, `lib.rs`, `status.rs`, `store.rs` and
+  `live_tests.rs`, `decoder_tests.rs`, `sps_tests.rs`, `surface_tests.rs`, `pairing_tests.rs`,
+  `scan_tests.rs`, `update_tests.rs`, and the tests in `colour.rs`, `keys.rs`, `lib.rs`, `status.rs`, `store.rs` and
   `window.rs`.
 - **Kotlin on the JVM** (`--lint`): the tests in `android/app/src/test`, for
-  example `AdminPageTest`, `AppModelTest`, `UpdateModelTest` and `ViewerModelTest`. The fake
+  example `AdminPageTest`, `AppModelTest`, `UpdateModelTest`, `VideoTest` and `ViewerModelTest`. The fake
   engine is in `android/app/src/sharedTest`.
 - **Compose screens** (`--ui-tests`): `ScreensTest`, `ScreenSizesTest`,
   `AdminPageScreenTest` and `JsonOnAndroidTest` in `android/app/src/androidTest`. They need a running emulator or phone.
@@ -276,7 +294,10 @@ Install on a phone or emulator with `adb install -r dist/prod/bin/android/tapkvm
 | `android/src/engine.rs` | what the screens call: saved boxes, first contact, sign-in, pairing, the stream, the keys |
 | `android/src/admin_page.rs` | the calls for the admin page, and its port on the phone |
 | `android/src/jni_sys.rs` | the JNI calls (Android only). The only JNI code. |
-| `android/src/live.rs`, `android/src/window.rs` | a real box: sign-in, stream, decoding. The picture into the surface of the viewer. |
+| `android/src/live.rs` | a real box: sign-in and stream. |
+| `android/src/decoder.rs`, `sps.rs`, `colour.rs`, `window.rs` | the choice of the decoder, the size and the colours in the stream, the picture in software. |
+| `android/src/surface.rs` | the surface and its decoder between the threads, with a limit for each wait. |
+| `android/src/codec_sys.rs` | MediaCodec and the surface (Android only). |
 | `android/src/pairing.rs`, `android/src/scan.rs` | pairing links and pairing. Reading QR codes from camera frames and pictures. |
 | `android/src/store.rs`, `android/src/nearby.rs`, `android/src/status.rs`, `android/src/keys.rs` | the kept boxes, the boxes on this network (mDNS), whether each box answers, keys and text for the box |
 | `android/src/update.rs` | finds, downloads and checks a new release (D171) |
@@ -315,3 +336,11 @@ D162). The native app (D166) resolves the items about text fields.
 7. **Launcher icon:** Android puts the plain icon on a white square. An
    adaptive icon fixes that (foreground from the same SVG, background colour
    from `DESIGN.md`).
+8. **One surface, one kind of decoder (D214):** a surface that the engine drew
+   on does not accept MediaCodec. The engine then asks for a new surface
+   (`surface` in its state), and `Viewer.kt` makes the `SurfaceView` again.
+9. **Pictures kept back (D214):** Android's own software decoder kept five
+   pictures back for a stream of `nvh264enc`. This encoder does not say that
+   all pictures are in order. The engine adds this to the stream for MediaCodec
+   (`sps.rs`). In the emulator, this decoder then kept two
+   pictures back. That is still too late, so OpenH264 takes over.

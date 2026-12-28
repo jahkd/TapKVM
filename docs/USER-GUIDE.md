@@ -272,6 +272,8 @@ There are these methods:
   `tapkvm-android-<version>.apk` from the release. Then select *Scan code* and
   scan the QR code of the admin page (§6). See [ANDROID.md](ANDROID.md).
   There is no app for iPhone and iPad.
+  The app uses the video hardware of the phone. If the picture is wrong or
+  late, open *More → Video decoding* in the viewer and select *Software*.
 - **Home Assistant app** (iOS/Android), if you use Home Assistant: §10.
 - **Any RTSP player** (VLC, for example) on your home network or VPN. Turn on
   the camera stream (§10), and give the player its own Home Assistant login.
