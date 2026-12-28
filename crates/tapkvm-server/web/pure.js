@@ -547,7 +547,7 @@ function groupsRows(cat) {
 
 function viewerRows(viewers, { time = String } = {}) {
   if (!(viewers || []).length) return `<tr><td class="muted">No viewers connected.</td></tr>`;
-  return `<tr><th>User</th><th>Device</th><th>IP</th><th>Connected</th><th>Sent</th><th>RTT</th><th>Can play</th><th>Stream</th><th>State</th><th></th></tr>` +
+  return `<tr><th class="min-w-20">User</th><th>Device</th><th class="min-w-28">IP</th><th>Connected</th><th>Sent</th><th>RTT</th><th>Can play</th><th>Stream</th><th>State</th><th></th></tr>` +
     viewers.map((v) => `<tr><td>${esc(v.user)}</td><td>${esc(v.device_name)} <span class="muted">${esc(v.platform)}</span></td>
       <td class="mono">${esc(v.ip)}</td><td>${esc(time(v.connected_at))}</td><td>${esc(fmtBytes(v.bytes_sent))}</td>
       <td>${v.rtt_ms != null ? esc(v.rtt_ms + " ms") : "–"}</td>
