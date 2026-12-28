@@ -242,6 +242,7 @@ st_css() {
 }
 st_uninstall() { scripts/lib/test-uninstall.sh; echo "ok"; }
 st_compat() { scripts/test-compat.sh; }
+st_soak() { scripts/test-soak.sh; }
 st_macos() { scripts/lib/check-macos.sh; }
 st_e2e() {
   # Its own compose project, so another check running at the same time (or a
@@ -308,6 +309,7 @@ if [ "$MODE" != quick ]; then
   add css "compiled CSS is up to date"
   # Needs GStreamer's "bad" and "ugly" plugins; once is enough, so not in the coverage run.
   [ "$COVERAGE" = 1 ] || add compat "each part works with the last release of the other (scripts/test-compat.sh, D190)"
+  [ "$COVERAGE" = 1 ] || add soak "one minute of normal use: memory, files and programs do not grow (scripts/test-soak.sh, D216)"
 fi
 # Seconds with the cross-build image at hand; without it only --e2e, which makes the image.
 if [ "$MODE" = e2e ] || { [ "$MODE" != quick ] && docker image inspect "$(sed -n 's/^IMAGE=//p' scripts/build-all.sh)" >/dev/null 2>&1; }; then
@@ -330,7 +332,7 @@ fi
 # another, as they compete for the same build folder, memory and disk) and light
 # lanes beside it for the one-thread checks. The lanes' threads add up to the
 # budget, about 90% of this machine; --jobs 1 runs everything in one lane.
-heavy() { case "$1" in rust|firmware|compat|e2e|moved|distros|client_floor|arm_pkgs|client_update|uninstall|deny|macos|codeql) return 0 ;; *) return 1 ;; esac; }
+heavy() { case "$1" in rust|firmware|compat|soak|e2e|moved|distros|client_floor|arm_pkgs|client_update|uninstall|deny|macos|codeql) return 0 ;; *) return 1 ;; esac; }
 # The time limit of a stage in seconds. A stage that hangs stops there, with a message that
 # names it. The limits are far above what a stage needs with an empty cache on a busy
 # computer. TAPKVM_LIMIT_FACTOR makes them longer.
@@ -339,7 +341,7 @@ stage_limit() {
     distros) echo 28800 ;;
     rust|arm_pkgs|client_update) echo 14400 ;;
     e2e|client_floor|codeql) echo 10800 ;;
-    firmware|compat|macos|moved|tunnel_unit) echo 7200 ;;
+    firmware|compat|soak|macos|moved|tunnel_unit) echo 7200 ;;
     deny|uninstall) echo 3600 ;;
     *) echo 1800 ;;
   esac

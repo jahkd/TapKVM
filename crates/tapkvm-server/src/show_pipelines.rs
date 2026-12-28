@@ -151,7 +151,7 @@ pub async fn calculated(cfg: &Config, db: &Db, encoders: &Encoders, with_light: 
             test_overlay,
             pi_codec,
             milli: card.and_then(|m| m.milli),
-            light: Some(light).filter(|_| with_light && helps),
+            light: (with_light && helps).then_some(light),
             pc: encoders.is_pc(),
         };
         let line = pipeline::command_line(cfg, &pipeline::video_args(&p));

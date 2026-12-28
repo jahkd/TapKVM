@@ -219,6 +219,21 @@ The server and the clients have separate releases, so a box and its clients can 
 - `scripts/check.sh` runs this test, on your computer and in CI.
 - The Android app is not in this test. It uses the same protocol code (`crates/tapkvm-proto`), and its own tests use a stand-in box.
 
+### One minute of normal use (D216)
+
+`scripts/test-soak.sh` starts a server with the test picture and uses it for about one minute, after a setup of the same length. In each round:
+
+- the video encoder changes (one hardware and one software encoder, as far as the computer has them)
+- two viewers join, and one of them can play only 720p. It gets the light stream, then says that it can play more, and goes to the main stream
+- three viewers join and leave at once.
+
+After each round, the script reads the memory, the open files, the threads and the child processes of the server. At the end they must be as after the first rounds. The limits are 12 MB, 3 files and 3 threads more, and one program each for the video and the sound.
+
+- `scripts/test-soak.sh 3600` does this for one hour, and `--all` uses each encoder of the computer.
+- `--keep` keeps the folder with the log of the server.
+- `scripts/check.sh` runs it for one minute.
+- `tests/e2e/viewer.py` is the viewer. It uses only the standard library of Python, so a new test can use it too.
+
 ## 3. Docker end-to-end suite (the main integration test)
 
 ```bash
