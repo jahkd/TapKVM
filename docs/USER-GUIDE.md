@@ -48,7 +48,7 @@ The box can also act as a **USB mouse and keyboard** for the device that it
 watches. Then you can operate that device remotely: open its menus, type its
 password, draw its unlock pattern (§7).
 
-All viewers share one encoded stream, so more viewers do not make the box work
+Viewers share an encoded stream, so more viewers do not make the box work
 harder. The quality adapts to what your Wi-Fi can carry.
 
 ## 2. Addresses and the first sign-in

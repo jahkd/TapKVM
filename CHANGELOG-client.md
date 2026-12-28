@@ -10,18 +10,20 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 ## [Unreleased]
 
 ### Added
-- **Windows, macOS and Linux: the graphics chip decodes the video.** Windows and Linux need a driver with Vulkan Video for H.264. A Mac needs nothing more. After a fault, the app decodes in software and tells you.
-- **Windows, macOS and Linux: the setting *Video decoding*** (Automatic or Software) in the preferences. The change starts about one second later, also while you watch.
-- The apps tell the box how large a picture they can play. The statistics show the decoder.
-- **Android: the video hardware decodes the picture.** If the hardware has a fault or is too slow, the app changes to software and tells you.
-- **Android: the setting *Video decoding*** (Automatic or Software), in Settings and in the More menu of the viewer. It takes effect at once.
-- Android: the app tells the box the largest picture that the device can play. The statistics show the decoder, its time for a picture, and the pictures that wait.
+
+- **The video hardware of your device can decode the picture (D215).** This needs less processor time, and large pictures play better. If the hardware has a fault, the app changes to software and tells you.
+- **The setting *Video decoding*: Automatic, Hardware or Software.** *Automatic* uses the hardware on Linux and macOS, and software on Windows and Android. Select *Hardware* there to use the graphics chip. The change works while you watch.
+- Windows and Linux need a graphics driver with Vulkan Video for H.264. A Mac with Apple Silicon needs nothing more.
+- **Larger and faster pictures:** each app tells the box what it can play. With a box of 1.6.0, that is up to 1080p60, 1440p60 or 4K at 30.
+- The statistics show the decoder, the size of the picture and the reason if the hardware is not in use.
 
 ### Fixed
-- All apps: at 60 pictures a second, the picture could stop for about half a second after the start. The queue before the decoder was too small for the pictures that the box sends at the start.
-- Streams of a box with an AMD encoder (VA-API) lost most of their pictures in the desktop app.
+
+- Streams of a box with an AMD encoder (VA-API) lost most of their pictures in the desktop app, and some in the Android app.
+- Wrong colours for streams with BT.709 or full range, for example 1080p from an NVIDIA encoder. All apps now show the same colours.
+- At 60 pictures a second, the picture could stop for about half a second after the start.
+- After damaged data, the picture comes back at the next keyframe.
 - The x64 apps for Windows and Linux decode faster in software. They were built without the assembly code of OpenH264.
-- Android: the software decoder showed wrong colours for streams with BT.709, for example 1080p from an NVIDIA encoder.
 
 ## [1.5.1] - 2026-12-27
 

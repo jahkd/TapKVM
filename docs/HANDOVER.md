@@ -2,7 +2,7 @@
 
 **Read this first when you take over.** Keep it current. A person who changes the state, priorities or known issues updates this file in the same commit.
 
-*Last updated: 2026-12-27 (D1–D216, server release 1.5.1, client release 1.5.1: each program finds the releases of its own part (D179). The admin page (D180) and the Android app (D183) fit more screens, and the desktop client has a new look (D182). GitHub builds production only (D181). The admin page opens over the internet from the apps (D185), and Remote Desktop and VNC are gone (D186). Each part has its own version, changelog, tag and release (D190), and a joint release can have the files of both (D199).)*
+*Last updated: 2026-12-27 (D1–D217, server release 1.5.1, client release 1.5.1: each program finds the releases of its own part (D179). The admin page (D180) and the Android app (D183) fit more screens, and the desktop client has a new look (D182). GitHub builds production only (D181). The admin page opens over the internet from the apps (D185), and Remote Desktop and VNC are gone (D186). Each part has its own version, changelog, tag and release (D190), and a joint release can have the files of both (D199).)*
 
 ## Now (state in one screen)
 
@@ -102,6 +102,11 @@ Before the reinstall, the 1.0.0 development build passed 21 feature checks on th
   - Pico and Pico 2: copy the UF2 file and do *Test the adapter*.
   - `zbus`: read its security notices before each release, because cargo-deny does not check a copy. Remove the copy when `accesskit_unix` uses `zbus` 6.9.0 or later (`third_party/README.md`).
   - A USB card that is connected but gives no frames for about 2 minutes: the box changes to the software encoder until the next restart. A correction must tell a fault of the card from a fault of the encoder.
+- **In 1.6.0 (D214–D217), with the next step for each:**
+  - Video above 1080p30 and the second stream. The next step is a real capture card with 1080p60 or 4K, and an RK3588 board.
+  - The video hardware in the apps (D215). The next step is a Windows computer and phones from different makers. If the picture is right there, change `HARDWARE_ON_WINDOWS` or `AUTOMATIC_USES_HARDWARE`, and the documents that name the default.
+  - The delay from the encoder to the viewer is one picture, because the server hands a picture on when the next one starts. An access unit delimiter can remove this.
+  - The release scripts for each kind of release (D214). `scripts/release-macos.sh` is for a release without a disk image from GitHub.
 - **In 1.5.0 (D200–D209), with the next step for each:**
   - Each delete, reset and restore was examined, and two copies of a server, a window, a box and a disk (D203–D207). The next step is a real copied card in a second box, and a real tunnel after a reset.
   - An update or a step back that stops before its end (D208). The next step is a real power cut on a spare card.
@@ -116,7 +121,7 @@ Before the reinstall, the 1.0.0 development build passed 21 feature checks on th
   - System updates in System → Jobs, with a restart that waits for people (D197). The next step is a real box: a restart after a new kernel, and the check after it.
   - The clients install an update and start again by themselves, also in full screen (D198). The next step is a real Mac and a real Windows computer.
   - The server installs its updates at night, on by default (D199).
-- **Two streams at the same time, full and light:** studied, not built. The protocol and the tunnel permit it. Nobody measured a Raspberry Pi 3B+ that decodes, scales and encodes a second picture. Measure that first. With 1080p30, the encoder has no room for a second stream. A Zero 2 W as the server stays at one stream.
+- **Two streams on a Raspberry Pi:** the second stream (D217) is off there, because the encoder has no room for a second picture at 1080p30.
 
 ## Priorities (in order)
 0. **After 1.5.1:**
@@ -214,7 +219,7 @@ scripts/pi-smoke.sh <user>@<host>             # health + a real viewer session o
 ```
 
 ## Where the knowledge is
-- Why: `docs/DECISIONS.md` (D1–D216).
+- Why: `docs/DECISIONS.md` (D1–D217).
 - Who can do what: `docs/ACCESS.md` (generated, checked by a test).
 - Use: `docs/USER-GUIDE.md`. Setup: `docs/SETUP.md`. Boards: `docs/HARDWARE.md`.
 - What changed: `CHANGELOG-server.md`, `CHANGELOG-client.md`, and `CHANGELOG.md` up to 1.3.0. History per session: `docs/devlog/`.

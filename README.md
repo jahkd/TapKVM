@@ -8,8 +8,8 @@ You need no cloud service and no online account: the box serves everything itsel
 
 ## What it does
 
-- **See the screen from anywhere in your network.** Watch in the app for Windows, macOS, Linux and Android, or in a browser. The stream has up to 1080p at 30 frames a second, or 720p at 60. H.264 hardware encoders do the work where the box has one.
-- **Several people can watch at the same time.** All viewers share one encoded stream. The quality adapts to the network.
+- **See the screen from anywhere in your network.** Watch in the app for Windows, macOS, Linux and Android, or in a browser. The stream has up to 1080p at 30 frames a second on a Raspberry Pi. A PC with a fast graphics card sends 1080p or 1440p at 60, or 4K at 30. TapKVM tests each H.264 hardware encoder with a short video and uses the first one that works.
+- **Several people can watch at the same time.** The quality adapts to the network. If the encoder has room for two streams, a slow or weak viewer gets a lighter one, and the others keep the full picture.
 - **Control the source as if you were there.** Use the keyboard, the mouse, touch or a gamepad. You can also send text in six keyboard layouts, macros and special keys.
 - **Repair a computer that does not start.** Push its power button through GPIO, start it with Wake-on-LAN, or open its serial console. A box with a USB device port can also show it a disk image as a USB drive.
 - **The picture comes back by itself.** The box restarts the capture, scans the HDMI input again and reloads the driver when a fault occurs. The apps keep the last picture with a message during that time.
@@ -84,6 +84,8 @@ On the admin page, open *Clients & users*, then *Add a client*. It gives a pairi
 
 Linux systems with a glibc older than 2.35, for example Rocky Linux 9, use the `tapkvm-client-compat` files ([list](docs/PLATFORMS.md#the-client-a-window)).
 
+The apps can use the video hardware of your device to decode the picture, and software takes over after a fault. *Video decoding* in the settings of each app selects it.
+
 The desktop app can also start full screen at login, for a TV or a wall screen. More: [docs/CLIENT.md](docs/CLIENT.md) and [docs/ANDROID.md](docs/ANDROID.md).
 
 The server and the apps also have separate [releases](https://github.com/jahkd/TapKVM/releases), with the tags `server-v…` and `client-v…`. A box and its apps can have different versions.
@@ -114,7 +116,7 @@ Read the [security model](docs/SECURITY.md). Report a vulnerability privately, a
 | Build it, or run it in Docker | [docs/BUILD.md](docs/BUILD.md) · [docs/DOCKER.md](docs/DOCKER.md) |
 | Test it | [docs/TESTING.md](docs/TESTING.md) · by hand: [docs/TEST-PLAN.md](docs/TEST-PLAN.md) |
 | Add a board, a system or an adapter | [boards/README.md](boards/README.md) · [distros/README.md](distros/README.md) · [firmware/README.md](firmware/README.md) |
-| Know how it works, and why | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · [docs/DECISIONS.md](docs/DECISIONS.md) (D1–D216) |
+| Know how it works, and why | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · [docs/DECISIONS.md](docs/DECISIONS.md) (D1–D217) |
 | Write a client | [docs/PROTOCOL.md](docs/PROTOCOL.md) |
 | Take over the project, make a release | [docs/HANDOVER.md](docs/HANDOVER.md) · [docs/RELEASING.md](docs/RELEASING.md) |
 

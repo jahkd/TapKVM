@@ -3447,12 +3447,15 @@ For 1.5.1, many steps were done with scripts that were not in the project. A new
 | Who may wait for the hardware | one lock for surface and codec; short calls with the lock; **no codec call with the lock** | To open has a limit of 1 second, to close 500 ms. Only the call that takes the surface away waits | A codec call can hang, and the app must not stop with it |
 | Delay with encoders that do not name the order of pictures | accept it; **write it into the SPS for MediaCodec** | The engine reads the SPS with limits on each value. A fuzz target covers it | TapKVM never sends B-frames |
 | Colours | always BT.601; **the colour data of the stream** | BT.601 stays for a stream without this data | 1080p of some encoders is BT.709 |
-| The setting | none; **Video decoding: Automatic or Software** | It takes effect at once and is kept for each device | A driver can have a fault that the app cannot see |
 
 **All apps**
 
 | Question | Options (chosen in bold) | Result | Reason |
 |---|---|---|---|
+| The setting | none; Automatic or Software; **Automatic, Hardware or Software** | It takes effect at once and is kept for each device | A driver can have a fault that the app cannot see |
+| What Automatic does | hardware on each system; **hardware on Linux and macOS, software on Windows and Android** | One constant for each: `HARDWARE_ON_WINDOWS` and `AUTOMATIC_USES_HARDWARE` | The drivers of Windows PCs and phones differ most. A person selects *Hardware* there |
+| Code for the parser and the colours | one for each app; **one in `tapkvm-proto`** | `h264.rs` and `yuv.rs`. Streams of real encoders with known colours test each decoder | The apps showed the same stream in different colours |
+| A keyframe that gives an error in OpenH264 | wait for the next one; **open a new decoder one time for the same keyframe** | The picture comes back at once | Damaged data can leave the decoder in a bad state |
 | Pictures that wait for the decoder | always 30, as in 1.5.1; always 120; **120 at a start, then 30** | A start is a new connection or a break in the stream. Both apps use `video_queue.rs` of `tapkvm-reach` | The box sends one second of pictures at once to a viewer that joins, so 60 at 60 a second. With 30, the picture stopped until the next keyframe. With 120 always, a slow decoder shows a picture that is 4 seconds old |
 
 **Windows, macOS and Linux**
@@ -3481,3 +3484,28 @@ For 1.5.1, many steps were done with scripts that were not in the project. A new
 | Hint about a black picture | a fixed bitrate; **how small the keyframe becomes when it is compressed** | The hardware encoder of the Raspberry Pi keeps the rule of 60 kbit/s | The bitrate of a black picture depends on its size |
 | NPU, H.265, Vulkan encoding | use them automatically; **do not** | They are not in the automatic choice | An NPU does not encode video. Some viewers cannot play H.265. The Vulkan element crashes at the end of the stream (D48) |
 | Permission for *Test again* | `input.control`; `system.manage`; **`settings.manage`** | Each test is in the audit trail | It changes no setting |
+| Colours of a stream on a PC | leave them to each encoder; **one conversion, and the server writes the colours into the SPS** | Matrix BT.601, primaries BT.709, transfer sRGB. An MJPEG card stays full range | Some encoders write no colours, and each viewer then guesses |
+| Colours of a stream on a board | convert; **name BT.709 if the HDMI receiver reports it and the encoder writes nothing** | The pipeline text of a board stays the same | A conversion costs too much there |
+| Capture card on *Automatic* | always 1080p30; the largest mode; **the 16:9 mode with the most pixels a second that the encoder, the largest video and the budget permit** | After two failures in a row, the card uses its usual mode | A USB port can have no bandwidth for a mode that the card lists |
+| A speed measurement that failed | save it as 0; **save nothing and try again later** | It also stops when a viewer connects | One failure kept the video small for ever |
+| What `tapkvm-server pipeline` prints | a calculation from the config file; **what the running server uses** | A stopped server uses the saved settings | The old text could differ from the real command |
+
+## D217 — A second, lighter stream for viewers that cannot follow the main one (2026-12-28)
+
+| Question | Options (chosen in bold) | Result | Reason |
+|---|---|---|---|
+| How to make two streams | two processes; **one process with a `tee` after the capture and two encoders** | The capture device opens one time | Most capture devices give their picture to one program only |
+| Size of the light stream | the admin selects it; **at most 720p30 and 2 Mbit/s** | It is level 3 of the quality levels | Each app since 1.0 can play it |
+| When the light encoder runs | always; **from the first viewer that needs it, until 10 seconds after the last viewer left** | The picture stops for 0.2 to 0.3 seconds on a PC with NVIDIA graphics when it starts | Always on costs about 10 % of a processor core and 1 to 2 % of the encoder. The old change of the level stopped the picture too |
+| Where Automatic uses it | each encoder; **a PC with 1.5 times the measured speed for both, and boards with `second_stream` in the profile** | RK3588, RK3588S, Orin NX and AGX Orin. Never on a Raspberry Pi | Its encoder has no room for two, and its pipeline text must not change |
+| On, but the encoder cannot do it | try it; **refuse it with the reason** | The check uses 1080p30. For a larger picture, the light stream stays off and the page shows why | The size of the source can change later |
+| When a viewer changes the stream | at once; **at a keyframe, after its `config`, with DISCONTINUITY** | Apps of 1.5.1 need no update | They already start a new decoder there |
+| Who gets the light stream | the viewer selects it; **the server decides: no decoder for the main stream, nothing said, or slow for 3 seconds (through the tunnel at the first lag)** | The list of viewers shows the reason | Older apps cannot select |
+| One slow viewer alone | the light stream; **the old rule: the level goes down** | It gets 1080p30 first | Nobody else needs the large picture |
+| The way back | at once; **after 5 or 30 seconds, doubled after each failed try, at most 10 minutes** | A bad connection does not change the stream all the time | Each change needs a new decoder |
+| Recording and Home Assistant | the light stream; **always the main stream** | Home Assistant still brings the main stream to 1080p30 | A recording must have the best picture |
+| Uplink budget | only the main stream; **both streams: at most 90 % for all, 85 % for the main stream** | 1080p60 for one viewer and one light viewer fit the default budget | The connection carries both |
+| The light encoder fails | stop the video; **start again without it, next try after 10 minutes, doubled to 24 hours** | The dashboard shows the reason | The main stream is more important |
+| Mouse movement in pixels | of the source; **of the picture that the viewer gets** | The server converts it and keeps the rest | The pointer must move the same way in both streams |
+| When a new viewer counts for the uplink budget | when it joins; **when its stream is known** | After `decoder_info`, or after 2 seconds | A viewer of the light stream must not lower the main one |
+| When a slow viewer goes back | after its wait; **after its wait, and only if the budget has room** | Without room it stays on the light stream while another viewer uses the main one | Each try lowered the picture of the others |

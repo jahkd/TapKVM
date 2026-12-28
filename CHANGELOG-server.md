@@ -10,29 +10,38 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 ## [Unreleased]
 
 ### Added
-- **Video above 1080p at 30:** 1080p60, 1200p60, 1440p60 and 4K at 30, if the source, the encoder and each connected viewer can do it. A Raspberry Pi keeps its levels.
-- **Each video encoder is tested with a short video.** An encoder that crashes, hangs or fails is skipped. *System → Hardware* shows each encoder and the reason, and *Test again* repeats the tests.
+
+- **Video above 1080p at 30 (D216):** 1080p60, 1200p60, 1440p60 and 4K at 30, if the source, the encoder and the viewers can do it. A Raspberry Pi keeps its levels. The largest sizes need a higher uplink budget, and the settings page shows how much.
+- **A second, lighter stream (D217):** a viewer with a weak device or a slow connection gets 720p at 30, also through the tunnel. The others keep the full picture. *Second stream* in Settings → Video & audio is on Automatic. It then runs only if the encoder has enough reserve, and never on a Raspberry Pi. Apps of 1.5.1 need no update.
+- **Each video encoder is tested with a short video.** An encoder that crashes, hangs or fails is skipped. *System → Hardware* shows each encoder and the reason, and *Test again* repeats the tests. A second graphics card can encode the video too.
 - **Settings → Video & audio → Video encoder:** Automatic, Software only, or one of the encoders that work. The server does not restart.
 - Settings → Video & audio → Largest video limits the picture for all viewers.
 - Live preview: *Video decoding*, Automatic or Software, for a browser that shows a broken picture.
-- A second graphics card can encode the video. On a PC, the server measures one time how fast the encoder is.
-- The list of connected viewers shows what each viewer can play.
+- The list of connected viewers shows what each viewer can play, which stream it gets, and why.
+- For developers: `scripts/test-soak.sh` and `scripts/test-streams.sh`, and release scripts for each kind of release (D214).
 
 ### Changed
+
+- **A capture card on *Automatic*** uses a larger or faster mode when the encoder, *Largest video* and the uplink budget permit it. If the card gives no picture in this mode, it goes back to its usual mode. To keep 1080p at 30, select it in *Capture card mode*.
 - If the encoder in use stops, the server uses other hardware first, and the processor last.
-- If the encoder is too slow for a large picture, TapKVM goes back to 1080p at 30 and shows the reason on the Dashboard.
-- An AMD or Intel encoder that has no variable bitrate uses a constant bitrate.
+- If the encoder is too slow for a large picture, TapKVM goes back to 1080p at 30 and shows the reason on the dashboard.
+- On a PC, the video stream names its colours, the same for each encoder.
+- `tapkvm-server pipeline` prints the command that the server runs now, with the settings of the admin page.
 
 ### Fixed
-- The variable `LIBVA_DRIVER_NAME` no longer hides an AMD or Intel encoder.
-- The live preview showed a broken picture after it left out a frame. It now waits for the next keyframe.
-- The hint about a black picture did not appear for large pictures, and could appear for a console with only a login prompt.
 
 - **Remote access without internet:** the tunnel program tried again each 12 seconds and wrote about 70 log lines each time. The wait now grows to 2 minutes. This needs systemd 254 or later (Debian 13, Ubuntu 24.04).
-- **An update from the admin page renews the service of the tunnel for remote access.** Before, only a `.deb` or `.rpm` update did. A box that got remote access before 1.4.0 did not get the rule that limits the tunnel to Cloudflare's addresses.
 - The installer no longer promises a setup hotspot when Wi-Fi is off (`--no-wifi`).
 - The installer no longer lists security tools as scheduled when they are already installed.
 - On a new installation, udev knows the group for the USB keyboard and mouse device without a restart.
+- The variable `LIBVA_DRIVER_NAME` no longer hides an AMD or Intel encoder.
+- HD video of the AMD, Intel and OpenH264 encoders had wrong colours if the source used BT.709.
+- The live preview showed a broken picture after it left out a frame. It now waits for the next keyframe.
+- The hint about a black picture did not appear for large pictures, and could appear for a console with only a login prompt.
+
+### Security
+
+- **An update from the admin page renews the service of the tunnel for remote access.** Before, only a `.deb` or `.rpm` update did. A box that got remote access before 1.4.0 did not get the rule that limits the tunnel to Cloudflare's addresses.
 
 ## [1.5.1] - 2026-12-27
 

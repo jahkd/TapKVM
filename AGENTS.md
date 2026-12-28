@@ -25,8 +25,9 @@ At the start of a session, read "Now" and "Priorities" in `docs/HANDOVER.md`. Op
 
 | Task | Go to |
 |---|---|
-| Video: supervisor, recovery, software fallback | `input.rs`, `quality.rs` (quality levels), `hub.rs`, `stream.rs` |
-| Capture devices, encoders, pipelines | `pipeline/`, docs/HARDWARE.md. `tests/golden/` pins each command |
+| Video: supervisor, recovery, software fallback | `input.rs`, `quality.rs` (quality levels), `hub.rs`, `stream.rs`, `viewer_stream.rs` (who gets the main or the light stream) |
+| Capture devices, encoders, pipelines | `pipeline/`, `encoders.rs` (tests and speed of each encoder), docs/HARDWARE.md. `tests/golden/` pins each command. The text for a Raspberry Pi must not change without a test on one |
+| H.264 parser, colours, mouse steps of all apps | `crates/tapkvm-proto/src/`: `h264.rs`, `yuv.rs`, `mouse.rs`. The queue before a decoder: `crates/tapkvm-reach/src/video_queue.rs` |
 | Sound | `audio.rs`, `pipeline/audio.rs` |
 | Sign-in, authenticator, permissions | `auth.rs`, `totp.rs`, `perm.rs`, and the guards `need()` and `need_elev()` in `api/` |
 | API and WebSocket protocol | `api/`, docs/PROTOCOL.md, `crates/tapkvm-proto/src/` |
@@ -45,14 +46,14 @@ At the start of a session, read "Now" and "Priorities" in `docs/HANDOVER.md`. Op
 | Tasks and alerts in the bell | `bell.rs`, `db/notices.rs`, `progress.rs` |
 | Updates of the box, the apps and the system | `update.rs`, `auto_update.rs`, `os_updates/`, `crates/tapkvm-client/src/auto_update.rs` |
 | Admin page | `web/`, plain JavaScript: `pure.js` (helpers without a page), `ui.js` (dialogs, forms), `preview.js` (player), `app.js` (pages), `src/app.css` (Tailwind source) |
-| Desktop client | `crates/tapkvm-client/src/`: `net.rs`, `gui.rs`, `gui/`, `config.rs`, docs/CLIENT.md |
+| Desktop client | `crates/tapkvm-client/src/`: `net.rs`, `gui.rs`, `gui/`, `decode.rs` and `decode/` (video hardware), `config.rs`, docs/CLIENT.md |
 | Android app | `android/`, docs/ANDROID.md, android/DESIGN.md |
 | Installer | `scripts/setup-pi.sh` with the steps in `scripts/install/` and `scripts/preflight/`. It asks the binary (`board env`, `os env`) |
 | Tools for a device | `scripts/device/`. `scripts/pi-check.sh`, `pi-smoke.sh`, `deploy-pi.sh` and `encoder-test.sh` start them |
 | A release: server, clients or both | docs/RELEASING.md has the commands for each kind, and how to get each secret. `scripts/release.sh`, `release-check.sh`, `release-github.sh`, `release-macos.sh`, with `scripts/lib/release-lib.sh`. After a release: `scripts/clean-stale.sh --after-release` |
 | A new board or operating system | `boards/README.md`, `distros/README.md` |
 | Steps for a new setting, route, card, message or client command | docs/DEV.md §8 |
-| The reason for a design | `docs/DECISIONS.md` (D1–D216). Search for the D-number in the code |
+| The reason for a design | `docs/DECISIONS.md` (D1–D217). Search for the D-number in the code |
 
 ## Commands
 
