@@ -582,14 +582,15 @@ if the capture card gives no picture in its better mode. A faster USB port can h
 *Dashboard → Stream* shows the reason. *Dashboard → Connected viewers* shows what each viewer can play.
 
 *Second stream* gives a light stream (720p at 30) to viewers that cannot follow the
-main one. The others keep the full picture.
+main one. The others keep the full picture, if the uplink budget is enough for both streams.
 - *Automatic* uses it if the encoder has enough reserve, for example on a PC with a
   good graphics card. It never does on a Raspberry Pi.
 - *On* also uses it with less reserve. If the encoder cannot do it, the page shows the reason.
 - *Off* gives all viewers the same stream. One weak viewer can then lower the picture for all.
 
 A viewer gets the light stream if it cannot play the main one. It also gets it if its
-connection is slow for 3 seconds while others keep up. Later it goes back by itself. The picture stops
+connection is slow for 3 seconds while others keep up. Later it goes back by itself, but only if
+the uplink budget has room for one more viewer of the main stream. The picture stops
 for a moment when the light stream starts. *Dashboard → Connected viewers* shows who gets
 which stream, and why. Recordings always use the main stream.
 

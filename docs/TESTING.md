@@ -222,7 +222,9 @@ The server and the clients have separate releases, so a box and its clients can 
 
 ### One minute of normal use (D216)
 
-`scripts/test-soak.sh` starts a server with the test picture and uses it for about one minute, after a setup of the same length. In each round:
+`scripts/test-soak.sh` first examines the default uplink budget: a weak and a silent viewer must not change the picture of another one.
+
+It starts a server with the test picture and uses it for about one minute, after a setup of the same length. In each round:
 
 - the video encoder changes (one hardware and one software encoder, as far as the computer has them)
 - two viewers join, and one of them can play only 720p. It gets the light stream, then says that it can play more, and goes to the main stream

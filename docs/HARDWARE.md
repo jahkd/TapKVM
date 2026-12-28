@@ -269,7 +269,14 @@ It also stops when the main stream needs less than two times the bitrate of the 
 A viewer that was slow tries the main stream again after 30 seconds without a delay. One that
 says that it can play the main stream gets it after 5 seconds. Each try that fails doubles the wait, to at most 10 minutes.
 
+A viewer that was slow goes back only if the uplink budget has room for it at the level in use.
+Without that room, it stays on the light stream while another viewer uses the main one. For example,
+1080p60 for two viewers needs a budget of 28300 kbit/s. A viewer that could not play the main stream,
+and says that it can now, always goes back. The level can then go down for all viewers.
+
 **The uplink budget** counts both streams. Each viewer counts with the bitrate of its stream.
+A new viewer counts when its stream is known: after `decoder_info`, or after 2 seconds. With the
+default budget, 1080p60 for one viewer and the light stream for another one fit. With two viewers of the light stream, the level goes down.
 
 **A failure.** If the light encoder fails or gives no picture, the video starts again
 without it. TapKVM tries it again after 10 minutes, then after 20, to at most 24 hours. The dashboard

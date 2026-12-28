@@ -105,8 +105,6 @@ try:
     box = Box(f"127.0.0.1:{port}", f"{work}/data/cert.pem")
     token = box.login("soak", password, "soak")
 
-    # Room for each viewer, so that only the decoders decide who gets which stream.
-    admin("settings", "set", "quality.budget_kbps", "100000")
     # The encoders of this computer. The server measures each one while nobody watches.
     encoders = []
     until("test of the encoders", 120, lambda: re.search(r"encoder \w+: \d+ frames a second", log()))
@@ -128,6 +126,39 @@ try:
         until("picture for a viewer", 30, lambda: v.video > 5 or v.error)
         return v
 
+    def default_budget():
+        """With the budget of a new box: a viewer that gets the light stream joins, one that says
+        what it can play and one that does not. The level stays for the other viewer."""
+        admin("settings", "set", "video.encoder_mode", encoders[0])
+        until("picture", 60, lambda: (i := locked()) and encoders[0] in i["pipeline"])
+        good = viewer(FULL)
+        until("full picture", 30, lambda: good.size() == FULL or not possible())
+        for plays in (WEAK, None):
+            if not possible():
+                return print("note: no room for two streams, so the default budget was not examined", flush=True)
+            before = len(log())
+            other = viewer(plays)
+            until("light stream", 30, lambda: other.size() == WEAK or not possible())
+            seen = good.video
+            until("picture for the good viewer", 30, lambda: good.video > seen + 60)
+            changed = [line for line in log()[before:].splitlines() if "quality level" in line]
+            if possible() and (changed or good.size() != FULL):
+                raise SystemExit(f"FAILED: a viewer that plays {plays} changed the picture of the other: {changed}")
+            other.close()
+            until("end of the viewer", 30, lambda: admin("status")["viewers"] == 1)
+        good.close()
+        until("end of the viewers", 30, lambda: admin("status")["viewers"] == 0)
+        print("default budget: a weak and a silent viewer change nothing for the other", flush=True)
+
+    def possible():
+        """A slow computer has no room for two streams, or it finds that out in use."""
+        i = locked()
+        return not i or (i["second_ready"] and not i["slow"])
+
+    default_budget()
+    # Room for each viewer, so that only the decoders decide who gets which stream.
+    admin("settings", "set", "quality.budget_kbps", "100000")
+
     def one_round(n):
         """One round of normal use. The number of the changes to another stream and back."""
         changes = 0
@@ -136,11 +167,6 @@ try:
             until(f"picture of {encoders[n % len(encoders)]}", 60, lambda: (i := locked()) and encoders[n % len(encoders)] in i["pipeline"])
         first = viewer(FULL)
         second = viewer(WEAK)
-
-        def possible():
-            """A slow computer has no room for two streams, or it finds that out in use."""
-            i = locked()
-            return not i or (i["second_ready"] and not i["slow"])
 
         if possible():
             until("light stream", 30, lambda: second.size() == WEAK or not possible())

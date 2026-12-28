@@ -623,6 +623,23 @@ impl Hub {
         self.viewers.lock().unwrap().values().any(|v| v.id != id && v.follows(l, now))
     }
 
+    /// May viewer `id`, which was slow, go back to the main stream `l`? `room(main, light)`: is
+    /// there room for one more viewer next to so many of each stream? If yes, it counts at
+    /// once as a viewer of the main stream, so two of them never take the same room.
+    pub fn may_return(&self, id: u64, l: &Level, room: impl FnOnce(u32, u32) -> bool) -> bool {
+        let now = Instant::now();
+        let mut v = self.viewers.lock().unwrap();
+        let others = || v.values().filter(|x| x.id != id);
+        // One with a short delay is still a viewer of the main stream.
+        let is_light = |x: &&ViewerInfo| !x.main_only && (x.weak(l, now) || x.stream_reason == Some(Why::Slow));
+        let light = others().filter(is_light).count();
+        let main = others().count() - light;
+        let yes = main == 0 || room(main as u32, light as u32);
+        let Some(me) = v.get_mut(&id).filter(|_| yes) else { return false };
+        me.stream_reason = None;
+        true
+    }
+
     /// Does a viewer follow the main stream with `l`?
     pub fn followed(&self, l: &Level) -> bool {
         self.others_follow(0, l)
@@ -741,6 +758,7 @@ impl Hub {
             light_top: if top { count(&|x| !x.main_only && (x.weak(best, now) || x.slow())) } else { 0 },
             light: if here { count(&|x| !x.main_only && x.slow()) } else { 0 },
             light_kbps: two.light_kbps,
+            undecided: if top { count(&|x| x.decoder.is_none() && x.silent_until.is_some_and(|t| now < t)) } else { 0 },
         }
     }
 }
@@ -861,6 +879,89 @@ mod tests {
         assert_eq!(s(&Two { other: true, ..two }), (2, 0, 0, 2, 1), "a recording needs the main stream");
         weak.lagging.store(true, Ordering::Relaxed);
         assert_eq!(s(&two).2, 1);
+    }
+
+    /// The default uplink budget: 1080p60 for one viewer and one light stream fit, two times
+    /// 1080p60 do not. A new viewer that then gets the light stream changes nothing.
+    #[test]
+    fn a_weak_or_silent_viewer_that_joins_does_not_change_the_level() {
+        use crate::quality::{QualityConfig, QualityController, Reason};
+        let hub = Hub::new(None);
+        let two = Two { top: true, now: true, other: false, light_kbps: 2000 };
+        let ladder = vec![BEST, BASIC, level(1280, 720, 30, 3000), level(1280, 720, 30, 2000)];
+        let mut q = QualityController::new(QualityConfig::default(), ladder, Instant::now());
+        let mut eval = |two: &Two| {
+            let s = hub.sample_two(&BEST, &q.current(), two);
+            q.evaluate(Instant::now(), s).map(|c| (c.to, c.reason))
+        };
+        let join = |n: &str| hub.register_as(n.into(), None, "d".into(), "x".into(), "10.0.0.1".into(), Some(Duration::from_secs(600)));
+        let good = Decoder::new("d", true, 1920, 1080, 60);
+        let first = join("good");
+        assert_eq!(eval(&two), None);
+        hub.note_decoder(first.id, &good);
+        assert_eq!(eval(&two), None);
+
+        let weak = join("weak");
+        assert_eq!(eval(&two), None, "nobody knows yet what it can play");
+        hub.note_decoder(weak.id, &Decoder::new("d", true, 1280, 720, 30));
+        assert_eq!(eval(&two), None);
+        hub.unregister(weak.id);
+        assert_eq!(eval(&two), None);
+
+        let silent = join("silent");
+        assert_eq!(eval(&two), None);
+        hub.viewers.lock().unwrap().get_mut(&silent.id).unwrap().silent_until = Some(Instant::now());
+        assert_eq!(eval(&two), None, "its time is over");
+        hub.unregister(silent.id);
+        assert_eq!(eval(&two), None);
+
+        let second = join("second");
+        assert_eq!(eval(&two), None);
+        hub.note_decoder(second.id, &good);
+        assert_eq!(eval(&two), Some((1, Reason::ViewerJoined)), "two that can play all do not fit");
+        // Without a second stream the new viewer is one of the main stream from the start.
+        hub.unregister(second.id);
+        let mut q = QualityController::new(QualityConfig::default(), vec![BEST, BASIC], Instant::now());
+        assert_eq!(q.evaluate(Instant::now(), hub.sample(&BEST)), None);
+        join("third");
+        assert_eq!(q.evaluate(Instant::now(), hub.sample(&BEST)).map(|c| c.to), Some(1));
+    }
+
+    /// A slow viewer goes back only where it lowers the picture of nobody.
+    #[test]
+    fn a_slow_viewer_goes_back_if_there_is_room() {
+        let hub = Hub::new(None);
+        let slow = |n: &str| {
+            let h = viewer(&hub, n, Some(BEST));
+            hub.note_need(h.id, Some(Why::Slow));
+            hub.note_stream(h.id, StreamId::Light);
+            h
+        };
+        let (a, b) = (slow("a"), slow("b"));
+        assert!(hub.may_return(a.id, &BEST, |_, _| panic!("alone, the level follows it")));
+        hub.note_need(a.id, Some(Why::Slow));
+        let good = viewer(&hub, "good", Some(BEST));
+        viewer(&hub, "weak", Some(BASIC));
+        let mut seen = vec![];
+        assert!(!hub.may_return(a.id, &BEST, |main, light| {
+            seen.push((main, light));
+            false
+        }));
+        assert_eq!(seen, [(1, 2)], "good, and then b and weak");
+        good.lagging.store(true, Ordering::Relaxed);
+        assert!(!hub.may_return(a.id, &BEST, |main, _| main < 1), "a short delay of the good one changes nothing");
+        good.lagging.store(false, Ordering::Relaxed);
+        assert_eq!(hub.viewers.lock().unwrap()[&a.id].stream_reason, Some(Why::Slow));
+        // Room for one more: the first gets it, the second does not.
+        let one = |main, _| main < 2;
+        assert!(hub.may_return(a.id, &BEST, one) && !hub.may_return(b.id, &BEST, one));
+        assert!(hub.may_return(b.id, &BASIC, |main, light| (main, light) == (3, 0)), "each viewer plays 1080p30");
+        hub.note_need(b.id, Some(Why::Slow));
+        // Nobody else follows the main stream any more.
+        hub.unregister(good.id);
+        hub.unregister(a.id);
+        assert!(hub.may_return(b.id, &BEST, |_, _| false));
+        assert!(!hub.may_return(9999, &BEST, |_, _| true), "it left");
     }
 
     /// Home Assistant always gets the main stream. So it still brings it to 1080p30.

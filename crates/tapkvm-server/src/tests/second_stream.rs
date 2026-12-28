@@ -270,6 +270,97 @@ async fn a_viewer_that_reads_too_slowly_gets_the_light_stream() {
     assert_eq!(reader.await.unwrap(), sent, "the other viewer got each picture");
 }
 
+/// The way back of a slow viewer after its wait: not while the others would get a smaller
+/// picture for it. With room, and also when nobody else follows the main stream, it goes back.
+#[tokio::test]
+async fn a_slow_viewer_goes_back_only_with_room() {
+    for (budget, room) in [(16_000, false), (100_000, true)] {
+        let (app, _rx) = test_app();
+        let addr = serve(app.clone()).await;
+        two_streams(&app);
+        {
+            let mut q = app.quality.lock().unwrap();
+            q.cfg.budget_kbps = budget;
+            let l = |width, height, fps, bitrate_kbps| crate::quality::Level { width, height, fps, bitrate_kbps };
+            q.set_ladder(vec![l(1920, 1080, 60, 12_000), l(1920, 1080, 30, 6000), l(1280, 720, 30, 3000), l(1280, 720, 30, 2000)]);
+        }
+        let mut good = authed(addr, &device_token(&app, "pc").await).await;
+        let slow = authed(addr, &device_token(&app, "phone").await).await;
+        send(&mut good, can(1920, 1080, 60)).await;
+        eventually("the PC said it", 5, || !viewer(&app, "pc")["decoder"].is_null()).await;
+        let id = viewer(&app, "phone")["id"].as_u64().unwrap();
+        app.hub.note_decoder(id, &crate::quality::Decoder::new("x", true, 1920, 1080, 60));
+        app.hub.note_need(id, Some(crate::viewer_stream::Why::Slow));
+        let may = || crate::stream::may_return(&app, id);
+        assert_eq!(may(), room, "{budget}");
+        assert_eq!(viewer(&app, "phone")["stream_reason"].is_null(), room);
+        app.hub.note_need(id, Some(crate::viewer_stream::Why::Slow));
+        drop(good);
+        eventually("the PC left", 5, || app.hub.viewer_count() == 1).await;
+        assert!(may());
+        drop(slow);
+    }
+}
+
+/// The same over a real connection: the wait of 30 s ends, and the viewer still stays on the
+/// light stream. The admin gives more budget, and it goes back.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_slow_viewer_stays_on_the_light_stream_until_there_is_room() {
+    let (app, _rx) = test_app();
+    let addr = serve(app.clone()).await;
+    two_streams(&app);
+    let l = |width, height, fps, bitrate_kbps| crate::quality::Level { width, height, fps, bitrate_kbps };
+    app.quality.lock().unwrap().set_ladder(vec![l(1920, 1080, 60, 12_000), l(1280, 720, 30, 2000)]);
+    let mut good = authed(addr, &device_token(&app, "pc").await).await;
+    let mut slow = authed(addr, &device_token(&app, "phone").await).await;
+    for ws in [&mut good, &mut slow] {
+        send(ws, can(1920, 1080, 60)).await;
+    }
+    eventually("both said it", 5, || app.hub.viewers_json().iter().all(|v| !v["decoder"].is_null())).await;
+    let (stop, video) = heavy(&app);
+    // The server ends a connection that says nothing for 30 seconds.
+    let alive = || Message::Text(Control::Ping { t: 1 }.to_json().into());
+    tokio::spawn(async move {
+        let mut said = Instant::now();
+        while let Some(Ok(_)) = good.next().await {
+            if said.elapsed() > Duration::from_secs(5) {
+                said = Instant::now();
+                good.send(alive()).await.unwrap();
+            }
+        }
+    });
+    let end = Instant::now() + Duration::from_secs(20);
+    while viewer(&app, "phone")["stream"] != "light" {
+        assert!(Instant::now() < end, "{}", viewer(&app, "phone"));
+        next(&mut slow).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    // From here on it reads as fast as it can. The wait counts from its last delay.
+    let (mut calm, mut said) = (None, Instant::now());
+    while calm.is_none_or(|t: Instant| t.elapsed() < Duration::from_secs(33)) {
+        next(&mut slow).await;
+        if said.elapsed() > Duration::from_secs(5) {
+            said = Instant::now();
+            slow.send(alive()).await.unwrap();
+        }
+        let v = viewer(&app, "phone");
+        assert_eq!((&v["stream"], &v["stream_reason"]), (&"light".into(), &"slow".into()));
+        if v["lagging"] == false {
+            calm.get_or_insert_with(Instant::now);
+        } else {
+            calm = None;
+        }
+    }
+    app.quality.lock().unwrap().cfg.budget_kbps = 100_000;
+    let end = Instant::now() + Duration::from_secs(10);
+    while viewer(&app, "phone")["stream"] != "main" {
+        assert!(Instant::now() < end, "{}", viewer(&app, "phone"));
+        next(&mut slow).await;
+    }
+    stop.store(true, Ordering::Relaxed);
+    video.await.unwrap();
+}
+
 /// Alone, a slow viewer stays on the main stream: that becomes smaller for it (quality.rs),
 /// which gives it more than the light stream.
 #[tokio::test(flavor = "multi_thread")]

@@ -295,12 +295,20 @@ pub struct Sample {
     pub light: u32,
     /// The bitrate of the light stream (kbit/s).
     pub light_kbps: u32,
+    /// New viewers that did not say yet what they can play, where they could get the light
+    /// stream. Until then they get no picture of level 0, so they need no room for it.
+    pub undecided: u32,
 }
 
 impl Sample {
     /// How many viewers use the light stream with this level.
     fn light_at(&self, idx: usize) -> u32 {
         if idx == 0 { self.light_top } else { self.light }.min(self.viewers)
+    }
+
+    /// How many use the main stream with this level.
+    fn main_at(&self, idx: usize) -> u32 {
+        (self.viewers - self.light_at(idx)).saturating_sub(if idx == 0 { self.undecided } else { 0 })
     }
 }
 
@@ -330,7 +338,8 @@ pub struct QualityController {
     over_since: Option<Instant>,
     stable_since: Instant,
     last_change: Instant,
-    last_viewers: u32,
+    /// The viewers of the main stream and of the light one.
+    last_viewers: (u32, u32),
     learned: Option<(u32, Instant)>,
     /// Since when level 0 is not in use because of a viewer. It stays until each viewer
     /// can play it for `min_gap`.
@@ -348,7 +357,7 @@ impl QualityController {
             over_since: None,
             stable_since: now,
             last_change: now,
-            last_viewers: 0,
+            last_viewers: (0, 0),
             learned: None,
             held: false,
             weak_until: None,
@@ -404,9 +413,17 @@ impl QualityController {
         }
     }
 
+    /// Can one more viewer follow the main stream, and the level stays?
+    /// `main` and `light`: the other viewers of each stream.
+    pub fn room_for_more(&self, now: Instant, main: u32, light: u32) -> bool {
+        let light_kbps = crate::pipeline::second::light_of(&self.ladder).bitrate_kbps;
+        let s = Sample { viewers: main + light + 1, light_top: light, light, light_kbps, ..Default::default() };
+        self.pinned.is_some() || self.fits(self.level, &s, self.effective_budget(now))
+    }
+
     fn fits(&self, idx: usize, s: &Sample, budget: u32) -> bool {
         let light = s.light_at(idx);
-        let main = u64::from(self.ladder[idx].bitrate_kbps) * u64::from((s.viewers - light).max(1));
+        let main = u64::from(self.ladder[idx].bitrate_kbps) * u64::from(s.main_at(idx).max(1));
         let both = main + u64::from(light) * u64::from(s.light_kbps);
         main as f64 <= budget as f64 * self.cfg.headroom as f64
             && (light == 0 || both as f64 <= budget as f64 * f64::from(self.cfg.headroom_both))
@@ -458,10 +475,11 @@ impl QualityController {
     /// Evaluate. Call on every viewer join/leave **and** periodically (~1 s).
     pub fn evaluate(&mut self, now: Instant, s: Sample) -> Option<Change> {
         // The viewers of the main stream. One that changes the stream joins or leaves it.
-        let main = s.viewers - s.light_at(self.level);
-        let joined = main > self.last_viewers;
-        let left = main < self.last_viewers;
-        self.last_viewers = main;
+        // One that gets the light stream needs room too.
+        let (main, light) = (s.main_at(self.level), s.light_at(self.level));
+        let joined = main > self.last_viewers.0 || light > self.last_viewers.1;
+        let left = main < self.last_viewers.0;
+        self.last_viewers = (main, light);
 
         if let Some((_, _)) = self.learned
             && self.effective_budget(now) >= self.cfg.budget_kbps
@@ -510,10 +528,12 @@ impl QualityController {
         if self.level == 0 {
             return None;
         }
-        let better_fits = self.level > floor && self.fits(self.level - 1, &s, budget);
+        // Not to level 0 while a new viewer can still need room for it.
+        let known = self.level > 1 || s.undecided == 0;
+        let better_fits = known && self.level > floor && self.fits(self.level - 1, &s, budget);
 
         // The last weak viewer is gone. The network was not the reason, so no long wait.
-        if self.held && floor == 0 {
+        if self.held && floor == 0 && known {
             self.held = false;
             if self.level == 1 && better_fits {
                 return self.change(0, Reason::Decoder, now);
@@ -904,6 +924,63 @@ mod tests {
         assert_eq!(c.evaluate(t0, s(1)), None);
         assert_eq!(c.evaluate(at(t0, 1.0), s(0)).map(|c| (c.to, c.reason)), Some((1, Reason::ViewerJoined)));
         assert_eq!(c.evaluate(at(t0, 7.0), s(1)).map(|c| (c.to, c.reason)), Some((0, Reason::ViewerLeft)));
+    }
+
+    /// A new viewer counts for level 0 when the server knows which stream it gets.
+    #[test]
+    fn a_new_viewer_counts_when_its_stream_is_known() {
+        let src = SourceMode { width: 1920, height: 1080, fps: 60 };
+        let t0 = Instant::now();
+        let new = || QualityController::new(QualityConfig::default(), with_top(ladder(src, 30), src, &FULL, None), t0);
+        let s = |viewers, light, undecided| Sample { viewers, light_top: light, light_kbps: 2000, undecided, ..Default::default() };
+        let to = |c: Option<Change>| c.map(|c| (c.to, c.reason));
+        // It gets the light stream, or it can play all: then there is no room for level 0.
+        for (known, want) in [(s(2, 1, 0), None), (s(2, 0, 0), Some((1, Reason::ViewerJoined)))] {
+            let mut c = new();
+            assert_eq!(c.evaluate(t0, s(1, 0, 0)), None);
+            assert_eq!(c.evaluate(at(t0, 1.0), s(2, 0, 1)), None);
+            assert_eq!(to(c.evaluate(at(t0, 1.1), known)), want);
+        }
+        // Each viewer of the light stream needs room too: 12 + 2 x 2 Mbit/s do not fit.
+        let mut c = new();
+        assert_eq!(c.evaluate(t0, s(2, 1, 0)), None);
+        assert_eq!(c.evaluate(at(t0, 1.0), s(3, 1, 1)), None);
+        // With 1080p30 all three use the main stream, and 3 x 6 Mbit/s do not fit either.
+        assert_eq!(to(c.evaluate(at(t0, 3.0), s(3, 2, 0))), Some((2, Reason::ViewerJoined)));
+        // Never up while one is new, and then at once if a decoder was the reason.
+        let mut c = new();
+        let weak = Sample { weak: 1, ..s(1, 0, 0) };
+        assert_eq!(to(c.evaluate(t0, weak)), Some((1, Reason::Decoder)));
+        assert_eq!(c.evaluate(at(t0, 40.0), s(2, 1, 1)), None);
+        assert_eq!(c.evaluate(at(t0, 80.0), s(2, 1, 1)), None);
+        assert_eq!(to(c.evaluate(at(t0, 81.0), s(2, 1, 0))), Some((0, Reason::Decoder)));
+        // More than there are viewers: a wrong number does no harm.
+        assert_eq!(new().evaluate(t0, s(1, 1, u32::MAX)), None);
+    }
+
+    /// May a viewer come back from the light stream?
+    #[test]
+    fn one_more_viewer_of_the_main_stream_must_fit() {
+        let src = SourceMode { width: 1920, height: 1080, fps: 60 };
+        let t0 = Instant::now();
+        let new = |budget_kbps| {
+            let cfg = QualityConfig { budget_kbps, ..Default::default() };
+            QualityController::new(cfg, with_top(ladder(src, 30), src, &FULL, None), t0)
+        };
+        assert!(new(16_000).room_for_more(t0, 0, 0), "alone");
+        assert!(!new(16_000).room_for_more(t0, 1, 0), "2 x 12 Mbit/s");
+        assert!(new(28_300).room_for_more(t0, 1, 0) && !new(28_200).room_for_more(t0, 1, 0), "the reserve of 15 %");
+        assert!(new(29_000).room_for_more(t0, 1, 1) && !new(28_800).room_for_more(t0, 1, 1), "26 Mbit/s with the light stream");
+        let mut c = new(16_000);
+        c.level = 1;
+        assert!(c.room_for_more(t0, 1, 0) && !c.room_for_more(t0, 2, 0), "the level in use: 6 Mbit/s");
+        c.level = 0;
+        c.pin(Some(0));
+        assert!(c.room_for_more(t0, 5, 0), "a pinned level never goes down");
+        // What the network really did counts more than the setting.
+        let mut c = new(30_000);
+        c.learned = Some((20_000, t0));
+        assert!(!c.room_for_more(t0, 1, 0));
     }
 
     #[test]
