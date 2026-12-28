@@ -179,6 +179,11 @@ impl Encoders {
         }
     }
 
+    /// Is this a PC, and not an ARM board?
+    pub fn is_pc(&self) -> bool {
+        self.pc
+    }
+
     /// The elements for `e` that GStreamer has, the first GPU first.
     async fn find(&self, cfg: &Config, e: Encoder, lists: &mut Lists) -> Vec<Row> {
         let va = matches!(e, Encoder::Va | Encoder::VaLp);
@@ -266,14 +271,14 @@ impl Encoders {
             return Err(HUC.into());
         }
         let start = std::time::Instant::now();
-        let mut result = trial::trial(cfg, &r.candidate, self.trial_limit).await;
+        let mut result = trial::trial(cfg, &r.candidate, self.trial_limit, self.pc).await;
         for _ in 1..tries {
             // An encoder that hangs costs the time only once.
             if result.is_ok() || start.elapsed() >= self.trial_limit {
                 break;
             }
             tokio::time::sleep(self.again_after).await;
-            result = trial::trial(cfg, &r.candidate, self.trial_limit).await;
+            result = trial::trial(cfg, &r.candidate, self.trial_limit, self.pc).await;
         }
         result
     }

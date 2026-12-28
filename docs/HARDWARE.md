@@ -115,6 +115,17 @@ At every start, the video supervisor (`input.rs`) asks `pipeline/` (`backend.rs`
 3. **Capture format**: for `tc358743`/`hdmirx`, TapKVM reads the colorimetry
    with `v4l2-ctl --get-fmt-video` after it sets the timings. For `hdmirx`,
    it also reads the pixel format. It pins them in the GStreamer caps.
+   - **Colours on a PC**: the SPS of each stream names its colours. They are
+     sRGB primaries (1) and transfer (13) with the BT.601 matrix (6). A USB
+     capture card reports the same, so its picture needs no conversion.
+     Another source is converted before the encoder.
+   - The range of the values is 16 to 235. A card with MJPEG has the range 0
+     to 255, and the stream says so.
+   - `nvh264enc` and `x264enc` write these values from the caps. `vah264enc`,
+     `openh264enc` and `vulkanh264enc` write none. Thus the server puts them
+     into the SPS (`h264::with_colours`).
+   - On an ARM board, the pipeline and the stream stay as the encoder makes
+     them. A Raspberry Pi names no colours, and a viewer then uses BT.601.
 4. **Software fallback**: a *hardware* encoder can make the pipeline fail 8
    times in a row (two full recovery rounds). TapKVM then changes to the next
    encoder that works: first other hardware, then `x264enc` (or

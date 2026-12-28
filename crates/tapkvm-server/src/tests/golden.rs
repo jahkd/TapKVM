@@ -75,6 +75,7 @@ fn golden_video_pipelines() {
                         pi_codec: true,
                         milli: None,
                         light: None,
+                        pc: false,
                     };
                     out.push_str(&format!(
                         "[{} {} | {label} | zero_copy={zero_copy}]\n{}\n",
@@ -105,6 +106,7 @@ fn golden_video_pipelines() {
                 pi_codec: true,
                 milli: None,
                 light: None,
+                pc: false,
             };
             out.push_str(&format!("[{} | format={fmt:?} colorimetry={col:?}]\n{}\n", b.as_str(), video_args(&p).join(" ")));
         }
@@ -127,10 +129,69 @@ fn golden_video_pipelines() {
             pi_codec: false,
             milli: None,
             light: None,
+            pc: false,
         };
         out.push_str(&format!("[uvc v4l2 (not a Pi) | {label}]\n{}\n", video_args(&p).join(" ")));
     }
     check("video-pipelines.txt", &out);
+}
+
+/// The pipelines of a PC name the colours of the stream. They have a file of their own: the
+/// one above shows that nothing changes on a board.
+#[test]
+fn golden_video_pipelines_of_a_pc() {
+    use Encoder::*;
+    let mut out = String::new();
+    let hd = Level { width: 1920, height: 1080, fps: 60, bitrate_kbps: 12_000 };
+    for (b, format, source) in [
+        (Backend::Test, None, None),
+        (Backend::Uvc, None, None),
+        (Backend::Uvc, Some("MJPG"), None),
+        (Backend::Uvc, Some("YUY2"), None),
+        (Backend::Uvc, Some("BGR"), None),
+        (Backend::HdmiRx, Some("NV12"), Some("bt709")),
+    ] {
+        for e in ENCODERS {
+            for light in [None, Some(crate::pipeline::second::LIGHT_MAX)] {
+                if light.is_some() && matches!(e, V4l2 | ImxVpu | Vulkan | VtEnc | Mf) {
+                    continue;
+                }
+                let mut p = VideoParams {
+                    backend: b,
+                    encoder: e,
+                    element: None,
+                    va_rate: VaRate::Vbr,
+                    device: "/dev/video0".into(),
+                    src: SourceMode { width: 1920, height: 1080, fps: 60 },
+                    level: hd,
+                    keyframe_interval_s: 1,
+                    zero_copy: false,
+                    pixel_format: format,
+                    colorimetry: source,
+                    test_overlay: false,
+                    pi_codec: false,
+                    milli: None,
+                    light,
+                    pc: false,
+                };
+                let board = video_args(&p).join(" ");
+                assert!(crate::pipeline::colours(&p).is_none(), "{e:?}: a board names nothing");
+                p.pc = true;
+                let text = video_args(&p).join(" ");
+                let Some(c) = crate::pipeline::colours(&p) else {
+                    assert_eq!(text, board, "{e:?} is not an encoder of a PC with Linux");
+                    continue;
+                };
+                assert_eq!(c.full_range, b == Backend::Uvc && format.is_none_or(|f| f == "MJPG"), "only JPEG has the full range");
+                // Only the colours are new, one time for each stream.
+                let name = if c.full_range { ",colorimetry=1:4:7:1" } else { ",colorimetry=2:4:7:1" };
+                assert_eq!(text.matches(name).count(), 1 + usize::from(light.is_some()), "{text}");
+                assert_eq!(text.replace(name, ""), board, "{e:?}");
+                out.push_str(&format!("[{} {format:?} {} | light={}]\n{text}\n", b.as_str(), e.as_str(), light.is_some()));
+            }
+        }
+    }
+    check("video-pipelines-pc.txt", &out);
 }
 
 /// The pipelines with the second, lighter stream. They have a file of their own: the one
@@ -163,6 +224,7 @@ fn golden_two_streams() {
                     pi_codec: false,
                     milli: None,
                     light,
+                    pc: false,
                 };
                 out.push_str(&format!(
                     "[{} {} {pixel_format:?} | {label}]\n{}\n",

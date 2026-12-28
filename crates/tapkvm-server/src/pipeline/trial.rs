@@ -28,7 +28,7 @@ pub const SPEED_LEVELS: [(Level, u32); 3] = [
 ];
 
 /// TapKVM's own pipeline for `c`, with `source` in place of the test picture.
-fn args(c: &Candidate, level: Level, source: &str) -> Vec<String> {
+fn args(c: &Candidate, level: Level, source: &str, pc: bool) -> Vec<String> {
     let all = video_args(&VideoParams {
         backend: Backend::Test,
         encoder: c.encoder,
@@ -45,18 +45,20 @@ fn args(c: &Candidate, level: Level, source: &str) -> Vec<String> {
         pi_codec: crate::v4l2::pi_codec(),
         milli: None,
         light: None,
+        pc,
     });
     // `-q videotestsrc … ! caps ! encoder …`: what follows the caps is the real pipeline.
     let second = all.iter().enumerate().filter(|(_, a)| *a == "!").nth(1).map_or(all.len(), |(i, _)| i);
     std::iter::once("-q").chain(source.split_whitespace()).map(String::from).chain(all[second..].iter().cloned()).collect()
 }
 
-pub fn trial_args(c: &Candidate) -> Vec<String> {
+pub fn trial_args(c: &Candidate, pc: bool) -> Vec<String> {
     let Level { width, height, fps, .. } = TRIAL;
-    args(c, TRIAL, &format!("videotestsrc is-live=true num-buffers=5 ! video/x-raw,width={width},height={height},framerate={fps}/1"))
+    let source = format!("videotestsrc is-live=true num-buffers=5 ! video/x-raw,width={width},height={height},framerate={fps}/1");
+    args(c, TRIAL, &source, pc)
 }
 
-/// A picture that moves, in the format of most capture cards, so that the conversion is
+/// Only on a PC. A picture that moves, in the format and the colours of most capture cards, so that the conversion is
 /// measured too. The queue gives the test picture a thread of its own: a real card
 /// does not use the processor for it.
 pub fn speed_args(c: &Candidate, level: Level, frames: u32) -> Vec<String> {
@@ -65,8 +67,9 @@ pub fn speed_args(c: &Candidate, level: Level, frames: u32) -> Vec<String> {
         c,
         level,
         &format!(
-            "videotestsrc num-buffers={frames} horizontal-speed=4 ! video/x-raw,format=YUY2,width={width},height={height},framerate={fps}/1 ! queue max-size-buffers=4"
+            "videotestsrc num-buffers={frames} horizontal-speed=4 ! video/x-raw,format=YUY2,width={width},height={height},framerate={fps}/1,colorimetry=2:4:7:1 ! queue max-size-buffers=4"
         ),
+        true,
     )
 }
 
@@ -141,8 +144,8 @@ fn failure(e: &Encoded) -> String {
 }
 
 /// Encode some frames. `Err`: why this encoder does not work.
-pub async fn trial(cfg: &Config, c: &Candidate, limit: Duration) -> Result<(), String> {
-    let e = encode(cfg, c, &trial_args(c), limit, false).await?;
+pub async fn trial(cfg: &Config, c: &Candidate, limit: Duration, pc: bool) -> Result<(), String> {
+    let e = encode(cfg, c, &trial_args(c, pc), limit, false).await?;
     match e.end {
         None => Err(format!("the encoder did not finish a short test in {} s", limit.as_secs_f32())),
         Some(s) if !s.success() => Err(failure(&e)),

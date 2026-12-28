@@ -131,7 +131,7 @@ Known bugs that these tests find are kept as `#[ignore]`d tests named `known_bug
 | `frame_header` | `FrameHeader::decode` | no panic, round-trip |
 | `control_json` | `Control::from_json` (pre-auth WebSocket text) | no panic, round-trip |
 | `annexb` | `AnnexBParser` (1st byte = pipe chunk size) | no panic, chunking-independent output, AU invariants |
-| `h264_parameter_sets` | `h264::info`, `nals` and `low_delay` (what the viewers read from a stream) | no panic, the size, level and range stay |
+| `h264_parameter_sets` | `h264::info`, `nals`, `low_delay` and `with_colours` (what the viewers read from a stream, and what the server writes) | no panic, the size and level stay, the colours are there after the change |
 | `ogg` | `OggParser` (1st byte = pipe chunk size) | no panic, chunking-independent output |
 | `rtsp_request_and_interleaved` | `rtsp::next_input` (requests and `$` packets, 1st byte = split size), then transport, Digest and nonce checks | no panic, same requests for any split |
 | `backup_header` | `backup_crypt::read_header` and `decrypt` with a key that does not fit | no panic, nothing written when refused |

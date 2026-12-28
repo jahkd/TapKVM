@@ -3,6 +3,7 @@
 use super::encoder::h264_level;
 use super::{Backend, Encoder, VaRate};
 use crate::quality::{Level, SourceMode};
+use tapkvm_proto::h264::Colours;
 
 /// Everything needed to build one video pipeline.
 #[derive(Debug, Clone)]
@@ -35,6 +36,26 @@ pub struct VideoParams {
     pub milli: Option<u32>,
     /// The second, lighter stream. `None`: the text is the one without it, byte for byte.
     pub light: Option<Level>,
+    /// A PC: the caps name the colours of the stream ([`colours`]). A board has its text of 1.5.1.
+    pub pc: bool,
+}
+
+/// The colours of the stream on a PC, which its SPS names for each encoder. `None`: they
+/// are not known, so nothing names them.
+///
+/// These are the colours that the V4L2 driver of a USB capture card reports, and that a
+/// computer sends: sRGB, as Y'CbCr of BT.601. So a card needs no conversion. A decoder that
+/// does not read the SPS uses BT.601 too. JPEG has the full range of values, and it stays:
+/// `videoconvert` of GStreamer 1.28 does not change the range if the matrix is the same.
+pub fn colours(p: &VideoParams) -> Option<Colours> {
+    use Encoder::*;
+    let jpeg = p.backend == Backend::Uvc && p.pixel_format.is_none_or(|f| f == "MJPG");
+    (p.pc && matches!(p.encoder, Nvenc | Va | VaLp | Qsv | Vulkan | X264 | OpenH264)).then_some(Colours {
+        full_range: jpeg,
+        primaries: 1,
+        transfer: 13,
+        matrix: 6,
+    })
 }
 
 /// The light stream goes to this file descriptor of `gst-launch-1.0`. It is its standard
@@ -191,6 +212,8 @@ fn encoder_text(p: &VideoParams, l: Level) -> String {
     let kf = (p.keyframe_interval_s.max(1) * l.fps.max(1)).max(1);
     let kbps = l.bitrate_kbps;
     let element = p.element.as_deref().unwrap_or(p.encoder.element());
+    // GStreamer has other numbers for the same colours: range, matrix, transfer, primaries.
+    let named = colours(p).map_or("", |c| if c.full_range { ",colorimetry=1:4:7:1" } else { ",colorimetry=2:4:7:1" });
     match p.encoder {
         // Another SoC's V4L2 stateful encoder (i.MX 8M Plus, Amlogic/Allwinner
         // vendor kernels…): only standard controls, no Pi caps; h264parse
@@ -227,15 +250,15 @@ fn encoder_text(p: &VideoParams, l: Level) -> String {
         // hardware or documented for the element; an unknown one would make
         // gst-launch fail, so nothing optional is set.
         Encoder::Nvenc => {
-            add(&format!("! videoconvert ! video/x-raw,format=NV12 ! {element} bitrate={kbps} gop-size={kf} zerolatency=true"))
+            add(&format!("! videoconvert ! video/x-raw,format=NV12{named} ! {element} bitrate={kbps} gop-size={kf} zerolatency=true"))
         }
         Encoder::Va | Encoder::VaLp => add(&format!(
-            "! videoconvert ! video/x-raw,format=NV12 ! {element} bitrate={kbps} key-int-max={kf} b-frames=0 rate-control={}",
+            "! videoconvert ! video/x-raw,format=NV12{named} ! {element} bitrate={kbps} key-int-max={kf} b-frames=0 rate-control={}",
             p.va_rate.as_str()
         )),
-        Encoder::Qsv => add(&format!("! videoconvert ! video/x-raw,format=NV12 ! {element} bitrate={kbps} gop-size={kf}")),
+        Encoder::Qsv => add(&format!("! videoconvert ! video/x-raw,format=NV12{named} ! {element} bitrate={kbps} gop-size={kf}")),
         Encoder::Vulkan => add(&format!(
-            "! videoconvert ! video/x-raw,format=NV12 ! vulkanupload ! vulkanh264enc bitrate={kbps} idr-period={kf} b-frames=0 rate-control=vbr"
+            "! videoconvert ! video/x-raw,format=NV12{named} ! vulkanupload ! vulkanh264enc bitrate={kbps} idr-period={kf} b-frames=0 rate-control=vbr"
         )),
         // Jetson: nvvidconv copies into NVMM (GPU) memory, which the encoder needs.
         Encoder::Jetson => add(&format!(
@@ -244,10 +267,10 @@ fn encoder_text(p: &VideoParams, l: Level) -> String {
         )),
         Encoder::ImxVpu => add(&format!("! videoconvert ! vpuenc_h264 bitrate={kbps} gop-size={kf}")),
         Encoder::X264 => add(&format!(
-            "! videoconvert ! video/x-raw,format=I420 ! x264enc tune=zerolatency speed-preset=ultrafast bitrate={kbps} vbv-buf-capacity=500 key-int-max={kf} bframes=0 byte-stream=true aud=true"
+            "! videoconvert ! video/x-raw,format=I420{named} ! x264enc tune=zerolatency speed-preset=ultrafast bitrate={kbps} vbv-buf-capacity=500 key-int-max={kf} bframes=0 byte-stream=true aud=true"
         )),
         Encoder::OpenH264 => add(&format!(
-            "! videoconvert ! video/x-raw,format=I420 ! openh264enc bitrate={} gop-size={kf} rate-control=bitrate complexity=low",
+            "! videoconvert ! video/x-raw,format=I420{named} ! openh264enc bitrate={} gop-size={kf} rate-control=bitrate complexity=low",
             kbps * 1000
         )),
         Encoder::VtEnc => add(&format!(
@@ -321,6 +344,7 @@ mod tests {
             pi_codec: true,
             milli: None,
             light: None,
+            pc: false,
         }
     }
 
@@ -446,6 +470,7 @@ mod gpu_tests {
             pi_codec: true,
             milli: None,
             light: None,
+            pc: false,
         };
         video_args(&p).join(" ")
     }
@@ -512,6 +537,7 @@ mod gpu_tests {
                 pi_codec: false,
                 milli: None,
                 light: None,
+                pc: false,
             })
             .join(" ")
         };

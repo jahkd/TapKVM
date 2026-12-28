@@ -833,6 +833,7 @@ async fn print_pipelines(mut cfg: Config, backend: Option<String>, second_stream
             pi_codec: crate::v4l2::pi_codec(),
             milli: card.and_then(|m| m.milli),
             light: Some(light).filter(|light| second_stream && pipeline::second::helps(*l, *light)),
+            pc: encoders.is_pc(),
         };
         println!(
             "\n# level {i}: {}x{}@{} {} kbps\n{}",

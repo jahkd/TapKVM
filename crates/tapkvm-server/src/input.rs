@@ -27,6 +27,7 @@
 //! second, rescan after 30 s, then less often (up to 10 minutes apart), and
 //! reload the drivers once after 5 minutes.
 
+use crate::annexb::AccessUnit;
 use crate::app::{App, SupervisorCmd};
 use crate::edid::{self, EdidProfile};
 use crate::hub::Two;
@@ -36,11 +37,12 @@ use crate::pipeline::second::{self, SecondStream};
 use crate::pipeline::{self, Backend, Candidate, Encoder, VideoParams};
 use crate::quality::{self, Level, Reason, SourceMode};
 use crate::v4l2;
+use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tapkvm_proto::{InputState, VideoConfig, avc_codec_string};
+use tapkvm_proto::{InputState, VideoConfig, avc_codec_string, h264};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::sync::mpsc;
 use tracing::{debug, error, info, warn};
@@ -582,8 +584,14 @@ impl Sup {
             pi_codec: self.pi_codec,
             milli: self.card.and_then(|m| m.milli),
             light,
+            pc: app.encoders.is_pc(),
         };
         let args = pipeline::video_args(&params);
+        // Not each encoder writes its colours into the stream.
+        let colours = pipeline::colours(&params);
+        fn named(au: &AccessUnit, c: Option<h264::Colours>) -> Cow<'_, [u8]> {
+            c.filter(|_| au.has_config).map_or(Cow::Borrowed(&au.data), |c| h264::with_colours(&au.data, c))
+        }
         let cmdline = pipeline::command_line(&app.cfg, &args);
         debug!("video pipeline: {cmdline}");
         self.generation = self.generation.wrapping_add(1);
@@ -700,7 +708,7 @@ impl Sup {
                         if au.keyframe && self.encoder != Encoder::V4l2 {
                             flat_key = crate::diagnose::is_flat(&au.data);
                         }
-                        app.hub.publish_video(&au.data, au.keyframe, au.has_config, generation, first);
+                        app.hub.publish_video(&named(&au, colours), au.keyframe, au.has_config, generation, first);
                         first = false;
                         last_frame = Some(Instant::now());
                     }
@@ -730,7 +738,7 @@ impl Sup {
                             let level = (app.quality.lock().unwrap().ladder().len() - 1) as u8;
                             app.hub.set_light_config(VideoConfig { codec, width, height, fps, bitrate_kbps, level });
                         }
-                        app.hub.publish_light(&au.data, au.keyframe, au.has_config, generation, last_light.is_none());
+                        app.hub.publish_light(&named(&au, colours), au.keyframe, au.has_config, generation, last_light.is_none());
                         last_light = Some(Instant::now());
                     }
                 }

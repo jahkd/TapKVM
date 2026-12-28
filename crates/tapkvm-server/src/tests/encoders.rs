@@ -214,7 +214,7 @@ async fn a_second_gpu_is_found() {
     let mut order = log(&dir);
     order.dedup();
     assert_eq!(order, ["nvh264enc", "nvh264device1enc", "vah264enc", "varenderD129h264enc"], "NVIDIA, then VA");
-    assert!(trial::trial_args(&c).contains(&"varenderD129h264enc".to_string()));
+    assert!(trial::trial_args(&c, true).contains(&"varenderD129h264enc".to_string()));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -297,7 +297,7 @@ async fn va_takes_vbr_else_cbr_and_never_a_constant_quality() {
     let (cfg, e, dir) = rig("rate", &[("vah264enc", WORKS, &cqp), ("vah264lpenc", WORKS, &cbr), ("x264enc", WORKS, "")], "");
     let c = e.choose(&cfg).await;
     assert_eq!((c.encoder, c.va_rate), (Encoder::VaLp, VaRate::Cbr));
-    assert!(trial::trial_args(&c).contains(&"rate-control=cbr".to_string()));
+    assert!(trial::trial_args(&c, true).contains(&"rate-control=cbr".to_string()));
     assert!(reason(&e, "vah264enc").contains("HuC"));
     assert_eq!(log(&dir), ["vah264lpenc"], "the other one is not even started");
     let _ = std::fs::remove_dir_all(&dir);
@@ -318,16 +318,18 @@ fn only_real_names_of_more_gpus_count() {
 #[test]
 fn the_test_uses_the_options_of_the_stream() {
     for e in LINUX_ORDER {
-        let a = trial::trial_args(&e.into()).join(" ");
+        let a = trial::trial_args(&e.into(), true).join(" ");
         assert!(a.starts_with("-q videotestsrc is-live=true num-buffers=5 ! video/x-raw,width=640,height=360,framerate=30/1 ! "), "{a}");
         assert!(a.contains(e.element()) && a.ends_with("fdsink fd=1 sync=false"), "{a}");
         let (level, frames) = trial::SPEED_LEVELS[2];
         let s = trial::speed_args(&e.into(), level, frames).join(" ");
         assert!(s.contains("num-buffers=120") && s.contains("format=YUY2,width=3840,height=2160") && !s.contains("is-live"), "{s}");
     }
-    let a = trial::trial_args(&Encoder::Nvenc.into()).join(" ");
+    let a = trial::trial_args(&Encoder::Nvenc.into(), true).join(" ");
     assert!(
-        a.contains("! videoconvert ! video/x-raw,format=NV12 ! nvh264enc bitrate=1000 gop-size=30 zerolatency=true ! h264parse"),
+        a.contains(
+            "! videoconvert ! video/x-raw,format=NV12,colorimetry=2:4:7:1 ! nvh264enc bitrate=1000 gop-size=30 zerolatency=true ! h264parse"
+        ),
         "{a}"
     );
 }
@@ -854,6 +856,45 @@ async fn the_stream_uses_the_selected_encoder_with_its_driver() {
         assert!(line.contains("rate-control=cbr"), "{line}");
         let driver = if needed { "driver=i965\n" } else { "driver=\n" };
         assert_eq!(std::fs::read_to_string(dir.join("stream")).unwrap(), driver);
+        task.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// Two encoders do not name the colours. On a PC the server writes them into each stream,
+/// as its pipeline makes them. A board sends what its encoder wrote.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn both_streams_of_a_pc_name_their_colours() {
+    use crate::viewer_stream::StreamId;
+    use tapkvm_proto::h264::{Colours, colours};
+    // The SPS of vah264enc on an AMD GPU.
+    let sps = "2764002aac72301e0089f97ff000100011000003000100000300789f08846480";
+    let sps: Vec<u8> = (0..sps.len()).step_by(2).map(|i| u8::from_str_radix(&sps[i..i + 2], 16).unwrap()).collect();
+    let au = [&[0, 0, 0, 1, 9, 0xf0, 0, 0, 0, 1][..], &sps, &[0, 0, 0, 1, 0x68, 0xee, 0x3c, 0x80, 0, 0, 0, 1, 0x65, 0x88, 0x84]].concat();
+    let run = "case \"$*\" in *num-buffers=5*) cat \"$D/au.bin\"; exit 0 ;; esac
+        while true; do cat \"$D/au.bin\"; case \"$*\" in *fd=0*) cat \"$D/au.bin\" >&0 ;; esac; sleep 0.03; done";
+    for pc in [true, false] {
+        let (mut cfg, mut e, dir) = rig("colours", &[("vah264enc", run, VBR), ("x264enc", WORKS, "")], "");
+        std::fs::write(dir.join("au.bin"), &au).unwrap();
+        e.pc = pc;
+        cfg.video.backend = "test".into();
+        let (app, rx) = app_with(cfg, e);
+        if pc {
+            app.encoders.pretend_speed(500);
+        }
+        let app_of =
+            |n: &str| app.hub.register_as(n.into(), None, n.into(), "linux".into(), "1.1.1.1".into(), Some(Duration::from_secs(60)));
+        let viewers = ["a", "b"].map(app_of);
+        if pc {
+            app.hub.note_need(viewers[1].id, Some(crate::viewer_stream::Why::Slow));
+        }
+        let task = tokio::spawn(crate::input::run(app.clone(), rx));
+        let keyframe = |s: StreamId| app.hub.subscribe_to(s).0.iter().find(|m| m.keyframe).map(|m| m.msg.clone());
+        for s in if pc { vec![StreamId::Main, StreamId::Light] } else { vec![StreamId::Main] } {
+            crate::tests::eventually(&format!("a keyframe, pc {pc} {s:?}"), 20, || keyframe(s).is_some()).await;
+            let want = Colours { full_range: false, primaries: 1, transfer: 13, matrix: 6 };
+            assert_eq!(colours(&keyframe(s).unwrap()), pc.then_some(want), "pc {pc}");
+        }
         task.abort();
         let _ = std::fs::remove_dir_all(&dir);
     }

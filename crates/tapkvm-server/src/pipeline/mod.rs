@@ -27,7 +27,7 @@ pub use backend::{Backend, detect_backend, no_device};
 #[cfg(test)]
 pub use encoder::LINUX_ORDER;
 pub use encoder::{Candidate, Encoder, VaRate, auto_order, encoder_of, more_elements, va_rate};
-pub use video::{VideoParams, is_light_failure, video_args};
+pub use video::{VideoParams, colours, is_light_failure, video_args};
 
 use crate::config::Config;
 use std::process::Stdio;
