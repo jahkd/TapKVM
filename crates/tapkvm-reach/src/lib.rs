@@ -20,6 +20,7 @@
 //! - `route` (feature `client`): which way to reach a box: the private network
 //!   first, the tunnel when that fails, and back to the private network as soon
 //!   as it answers again ([`schedule::Schedule`]).
+//! - `video_queue` (feature `client`): the pictures that wait for the video decoder of an app.
 
 pub mod device;
 pub mod pipe;
@@ -36,6 +37,8 @@ pub mod restart;
 #[cfg(feature = "client")]
 pub mod route;
 pub mod tls;
+#[cfg(feature = "client")]
+pub mod video_queue;
 
 /// The path on the box's tunnel listener; anything else is refused.
 pub const E2E_PATH: &str = "/e2e";

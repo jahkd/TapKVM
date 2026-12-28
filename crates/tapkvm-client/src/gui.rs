@@ -48,6 +48,7 @@ use std::sync::mpsc as smpsc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tapkvm_proto::{AudioState, Control, InputState, VideoConfig};
+use tapkvm_reach::video_queue;
 use tokio::sync::{mpsc, watch};
 
 pub use gui_sys::run;
@@ -278,10 +279,10 @@ fn spawn_video_decoder(
     ctx: egui::Context,
     open: crate::decode::Opener,
     setting: Arc<crate::decode::Setting>,
-) -> smpsc::SyncSender<VideoMsg> {
+) -> video_queue::Sender<VideoMsg> {
     use crate::decode::{Decoding, Step};
     // Bounded: if decoding falls behind we drop frames until the next keyframe.
-    let (tx, rx) = smpsc::sync_channel::<VideoMsg>(30);
+    let (tx, rx) = video_queue::queue();
     std::thread::Builder::new()
         .name("tapkvm-video".into())
         .spawn(move || {
@@ -541,7 +542,7 @@ fn record(shared: &Mutex<Shared>, write: impl FnOnce(&mut crate::record::Recorde
 fn route(
     mut rx: mpsc::UnboundedReceiver<StreamEvent>,
     shared: &Mutex<Shared>,
-    vtx: &smpsc::SyncSender<VideoMsg>,
+    vtx: &mut video_queue::Sender<VideoMsg>,
     mut audio: Option<AudioPlayer>,
     out_tx: &mpsc::UnboundedSender<Control>,
     ctx2: &egui::Context,
@@ -560,6 +561,7 @@ fn route(
             }
             StreamEvent::Connected { server_name, user, version, role, encrypted, tunnel } => {
                 told = None;
+                vtx.start();
                 let mut s = shared.lock().unwrap();
                 s.conn = ConnInfo { version, role, encrypted: Some(encrypted), tunnel };
                 joined(
@@ -650,6 +652,7 @@ fn route(
                 generation = Some(g);
                 record(shared, |r| r.video(keyframe, reset, &data));
                 if reset {
+                    vtx.start();
                     // Sync restarts with the first frame of the new stream.
                     shared.lock().unwrap().shown = None;
                 }
@@ -1291,7 +1294,7 @@ impl TapKvmApp {
         self.as_display = watch::Sender::new(self.is_display());
         self.pass_on_decoding();
         self.rt.spawn(net::run_display(server.clone(), self.as_display.subscribe(), tx, out_rx, stop_rx));
-        let vtx = spawn_video_decoder(self.shared.clone(), ctx.clone(), crate::decode::opener(), self.decoding.clone());
+        let mut vtx = spawn_video_decoder(self.shared.clone(), ctx.clone(), crate::decode::opener(), self.decoding.clone());
         let shared = self.shared.clone();
         let ctx2 = ctx.clone();
         let audio_on = self.audio_on;
@@ -1301,7 +1304,7 @@ impl TapKvmApp {
             .name("tapkvm-router".into())
             .spawn(move || {
                 let audio = if audio_on { Some(AudioPlayer::new(audio_ctl)) } else { None };
-                route(rx, &shared, &vtx, audio, &out_tx, &ctx2);
+                route(rx, &shared, &mut vtx, audio, &out_tx, &ctx2);
             })
             .expect("spawn router");
         self.stop = Some(stop_tx);

@@ -8,12 +8,13 @@
 use crate::live::{Frame, Packet, Stats};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError};
+use std::sync::mpsc::{RecvTimeoutError, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tapkvm_proto::Control;
 use tapkvm_proto::h264::{self, Info, Reader};
 use tapkvm_proto::yuv::{Chroma, Colours, Picture};
+use tapkvm_reach::video_queue::Receiver;
 use tokio::sync::watch;
 
 #[cfg(test)]

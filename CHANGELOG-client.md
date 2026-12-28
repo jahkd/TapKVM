@@ -18,6 +18,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - Android: the app tells the box the largest picture that the device can play. The statistics show the decoder, its time for a picture, and the pictures that wait.
 
 ### Fixed
+- All apps: at 60 pictures a second, the picture could stop for about half a second after the start. The queue before the decoder was too small for the pictures that the box sends at the start.
 - Streams of a box with an AMD encoder (VA-API) lost most of their pictures in the desktop app.
 - The x64 apps for Windows and Linux decode faster in software. They were built without the assembly code of OpenH264.
 - Android: the software decoder showed wrong colours for streams with BT.709, for example 1080p from an NVIDIA encoder.

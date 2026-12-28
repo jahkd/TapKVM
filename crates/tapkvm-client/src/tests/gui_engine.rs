@@ -21,17 +21,21 @@ struct Router {
     shared: Arc<Mutex<Shared>>,
     tx: mpsc::UnboundedSender<StreamEvent>,
     out: mpsc::UnboundedReceiver<Control>,
-    video: smpsc::Receiver<VideoMsg>,
+    video: video_queue::Receiver<VideoMsg>,
     thread: std::thread::JoinHandle<()>,
 }
 
 fn router(audio: Option<AudioPlayer>, video_slots: usize) -> Router {
+    let (vtx, video) = video_queue::with_limits(0, video_slots);
+    router_with(audio, vtx, video)
+}
+
+fn router_with(audio: Option<AudioPlayer>, mut vtx: video_queue::Sender<VideoMsg>, video: video_queue::Receiver<VideoMsg>) -> Router {
     let shared = Arc::new(Mutex::new(Shared::default()));
     let (tx, rx) = mpsc::unbounded_channel();
     let (out_tx, out) = mpsc::unbounded_channel();
-    let (vtx, video) = smpsc::sync_channel(video_slots);
     let s2 = shared.clone();
-    let thread = std::thread::spawn(move || route(rx, &s2, &vtx, audio, &out_tx, &egui::Context::default()));
+    let thread = std::thread::spawn(move || route(rx, &s2, &mut vtx, audio, &out_tx, &egui::Context::default()));
     Router { shared, tx, out, video, thread }
 }
 
@@ -168,10 +172,10 @@ fn a_changed_certificate_or_a_gone_decoder_ends_the_router() {
     let shared = Mutex::new(Shared::default());
     let (tx, rx) = mpsc::unbounded_channel();
     let (out_tx, _out) = mpsc::unbounded_channel();
-    let (vtx, vrx) = smpsc::sync_channel(1);
+    let (mut vtx, vrx) = video_queue::with_limits(0, 1);
     drop(vrx);
     tx.send(video(true, false, 1, 0)).unwrap();
-    route(rx, &shared, &vtx, None, &out_tx, &egui::Context::default());
+    route(rx, &shared, &mut vtx, None, &out_tx, &egui::Context::default());
 }
 
 #[test]
@@ -205,6 +209,50 @@ fn video_goes_to_the_decoder_and_a_full_decoder_skips_to_the_next_keyframe() {
     };
     assert!(matches!(stats, Control::ClientStats { dropped: 2, .. }), "{stats:?}");
     r.wait("rates", |s| s.fps > 0.0 && s.mbps > 0.0);
+    let Router { tx, .. } = r;
+    drop(tx);
+}
+
+/// The box starts each stream with many pictures at once: after a connection, and after a break
+/// in the stream. After the start, few may wait.
+#[test]
+fn each_start_of_a_stream_goes_to_the_decoder_whole() {
+    let connected = || StreamEvent::Connected {
+        server_name: "Rack".into(),
+        user: "ann".into(),
+        version: "1.6.0".into(),
+        role: "admin".into(),
+        encrypted: true,
+        tunnel: false,
+    };
+    let (vtx, video_rx) = video_queue::with_limits(6, 2);
+    let r = router_with(None, vtx, video_rx);
+    let take = |n: usize| {
+        for i in 0..n {
+            assert!(r.video.recv_timeout(Duration::from_secs(5)).is_ok(), "picture {i} of {n}");
+        }
+        assert!(r.video.try_recv().is_err(), "no more than {n}");
+    };
+    let put = |first: StreamEvent, skipped: u64| {
+        r.send(first);
+        for i in 1..8 {
+            r.send(video(false, false, 1, i));
+        }
+        r.wait("the end of the start", |s| s.skipped == skipped);
+    };
+    r.send(connected());
+    put(video(true, false, 1, 0), 2);
+    take(6);
+    // The same stream goes on: it is no start.
+    put(video(true, false, 1, 10), 8);
+    take(2);
+    // A new connection. The box did not start its encoder again.
+    r.send(connected());
+    put(video(true, false, 1, 20), 10);
+    take(6);
+    // A break in the stream, such as a change to the light stream.
+    put(video(true, true, 1, 30), 12);
+    take(6);
     let Router { tx, .. } = r;
     drop(tx);
 }
@@ -276,12 +324,12 @@ fn a_new_connection_opens_the_graphics_chip_again() {
         rx
     });
     let shared = Arc::new(Mutex::new(Shared::default()));
-    let tx = spawn_video_decoder(shared.clone(), egui::Context::default(), open, Arc::default());
+    let mut tx = spawn_video_decoder(shared.clone(), egui::Context::default(), open, Arc::default());
     let key = h264_keyframe(320, 240);
     let mut n = 0;
     let mut play = || {
         n += 1;
-        tx.send(VideoMsg::Au { keyframe: true, reset: true, pts_us: n, data: key.clone() }).unwrap();
+        tx.try_send(VideoMsg::Au { keyframe: true, reset: true, pts_us: n, data: key.clone() }).unwrap();
         wait(&shared, "a frame", |s| s.frame.as_ref().is_some_and(|f| f.seq == n));
         opened.load(Ordering::Relaxed)
     };
@@ -376,18 +424,18 @@ fn h264_keyframe(w: usize, h: usize) -> Vec<u8> {
 }
 
 /// The decoder thread, without a graphics chip.
-fn video_decoder(shared: &Arc<Mutex<Shared>>) -> smpsc::SyncSender<VideoMsg> {
+fn video_decoder(shared: &Arc<Mutex<Shared>>) -> video_queue::Sender<VideoMsg> {
     spawn_video_decoder(shared.clone(), egui::Context::default(), crate::decode::opener(), Arc::default())
 }
 
 #[test]
 fn the_decoder_thread_shows_frames_from_a_keyframe_and_recovers_from_errors() {
     let shared = Arc::new(Mutex::new(Shared::default()));
-    let tx = video_decoder(&shared);
+    let mut tx = video_decoder(&shared);
     let key = h264_keyframe(320, 240);
     // Before a keyframe nothing can be decoded: skipped.
-    tx.send(VideoMsg::Au { keyframe: false, reset: false, pts_us: 1, data: key.clone() }).unwrap();
-    tx.send(VideoMsg::Au { keyframe: true, reset: false, pts_us: 2, data: key.clone() }).unwrap();
+    tx.try_send(VideoMsg::Au { keyframe: false, reset: false, pts_us: 1, data: key.clone() }).unwrap();
+    tx.try_send(VideoMsg::Au { keyframe: true, reset: false, pts_us: 2, data: key.clone() }).unwrap();
     wait(&shared, "a frame", |s| s.frame.is_some());
     {
         let s = shared.lock().unwrap();
@@ -396,10 +444,28 @@ fn the_decoder_thread_shows_frames_from_a_keyframe_and_recovers_from_errors() {
         assert_eq!(s.shown.map(|(p, _)| p), Some(2));
     }
     // Garbage: counted, and the next keyframe starts over.
-    tx.send(VideoMsg::Au { keyframe: true, reset: false, pts_us: 3, data: vec![0, 0, 0, 1, 0x65, 0xff, 0x00, 0x13, 0x37] }).unwrap();
-    tx.send(VideoMsg::Au { keyframe: true, reset: true, pts_us: 4, data: key }).unwrap();
+    tx.try_send(VideoMsg::Au { keyframe: true, reset: false, pts_us: 3, data: vec![0, 0, 0, 1, 0x65, 0xff, 0x00, 0x13, 0x37] }).unwrap();
+    tx.try_send(VideoMsg::Au { keyframe: true, reset: true, pts_us: 4, data: key }).unwrap();
     wait(&shared, "the next frame", |s| s.frame.as_ref().is_some_and(|f| f.seq >= 2));
     drop(tx);
+}
+
+/// The box sends all pictures since its last keyframe at once to a viewer that joins: one second
+/// of them, so 60 at 60 a second. The decoder cannot show them all in that moment.
+#[test]
+fn the_pictures_since_the_last_keyframe_wait_for_the_decoder() {
+    let shared = Arc::new(Mutex::new(Shared::default()));
+    let mut tx = video_decoder(&shared);
+    let key = h264_keyframe(64, 48);
+    {
+        // The decoder needs this lock for each picture: it stands still.
+        let _still = shared.lock().unwrap();
+        for i in 0..60 {
+            let sent = tx.try_send(VideoMsg::Au { keyframe: true, reset: false, pts_us: i, data: key.clone() });
+            assert!(sent.is_ok(), "no room for picture {i} of the start");
+        }
+    }
+    wait(&shared, "each picture", |s| s.frame_seq == 60);
 }
 
 async fn eventually_connected(shared: &Mutex<Shared>) {
@@ -438,7 +504,7 @@ async fn a_real_box_moves_the_viewer_between_its_streams() {
         let server = ServerEntry { address: address.into(), fingerprint: fingerprint.into(), token: token.into(), ..Default::default() };
         let shared = Arc::new(Mutex::new(Shared::default()));
         let ctx = egui::Context::default();
-        let vtx = spawn_video_decoder(shared.clone(), ctx.clone(), open, setting);
+        let mut vtx = spawn_video_decoder(shared.clone(), ctx.clone(), open, setting);
         let (tx, mut from_net) = mpsc::unbounded_channel();
         let (to_route, events) = mpsc::unbounded_channel();
         let (say, says) = mpsc::unbounded_channel();
@@ -455,7 +521,7 @@ async fn a_real_box_moves_the_viewer_between_its_streams() {
                 let _ = to_route.send(e);
             }
         });
-        let router = std::thread::spawn(move || route(events, &s2, &vtx, None, &own, &ctx));
+        let router = std::thread::spawn(move || route(events, &s2, &mut vtx, None, &own, &ctx));
         let can = |(w, h): (usize, usize), fps| Control::DecoderInfo {
             decoder: "test".into(),
             hardware: true,
@@ -465,9 +531,6 @@ async fn a_real_box_moves_the_viewer_between_its_streams() {
         };
         eventually_connected(&shared).await;
         let (mut last, mut looked, mut sizes) = (0, 0, vec![]);
-        // The box starts with all pictures since its last keyframe at once. At 60 a second they
-        // can be more than the queue of the decoder takes: it then goes on at the next keyframe.
-        let mut at_start = None;
         for want in [main, (1280, 720), main, (1280, 720), main] {
             say.send(can(want, if want == main { fps } else { 30 })).unwrap();
             let (until, mut seen) = (Instant::now() + Duration::from_secs(60), 0);
@@ -488,7 +551,6 @@ async fn a_real_box_moves_the_viewer_between_its_streams() {
                 }
                 tokio::time::sleep(Duration::from_millis(4)).await;
             }
-            at_start.get_or_insert(shared.lock().unwrap().skipped);
         }
         stop.send(true).unwrap();
         net.await.unwrap();
@@ -504,8 +566,7 @@ async fn a_real_box_moves_the_viewer_between_its_streams() {
             "{path}: {all} pictures came, {} show, {looked} with their colours examined, sizes {sizes:?}, {}",
             s.frame_seq, state.label
         );
-        let skipped = at_start.unwrap();
-        assert_eq!((s.frame_seq, s.decode_errors, s.skipped), (all - skipped, 0, skipped), "{path}: each picture shows");
+        assert_eq!((s.frame_seq, s.decode_errors, s.skipped), (all, 0, 0), "{path}: each picture shows, also those of the start");
         assert_eq!((state.hardware, s.hardware_failed), (path != "OpenH264", false), "{path}: {:?}", state.why);
         assert_eq!(sizes, [main, (1280, 720), main, (1280, 720), main], "{path}: nothing between the two streams");
         assert!(ignored.try_recv().is_ok(), "the client says what it can play");
@@ -523,11 +584,11 @@ fn access_units(stream: &[u8]) -> Vec<&[u8]> {
 #[test]
 fn a_stream_of_an_amd_encoder_plays_whole_and_without_a_delay() {
     let shared = Arc::new(Mutex::new(Shared::default()));
-    let tx = video_decoder(&shared);
+    let mut tx = video_decoder(&shared);
     let aus = access_units(include_bytes!("fixtures/high-poc0-amd.h264"));
     assert_eq!(aus.len(), 20);
     for (i, au) in aus.iter().enumerate() {
-        tx.send(VideoMsg::Au { keyframe: i == 0, reset: false, pts_us: i as u64, data: au.to_vec() }).unwrap();
+        tx.try_send(VideoMsg::Au { keyframe: i == 0, reset: false, pts_us: i as u64, data: au.to_vec() }).unwrap();
         wait(&shared, "this picture, before the next one is sent", |s| s.shown.is_some_and(|(p, _)| p == i as u64));
     }
     assert_eq!(shared.lock().unwrap().decode_errors, 0);
@@ -1053,9 +1114,9 @@ fn the_sound_comes_back_with_the_device() {
 #[test]
 fn pictures_of_different_sizes_are_whole_and_opaque() {
     let shared = Arc::new(Mutex::new(Shared::default()));
-    let tx = video_decoder(&shared);
+    let mut tx = video_decoder(&shared);
     for (i, (w, h)) in [(320, 240), (160, 128), (640, 480)].into_iter().enumerate() {
-        tx.send(VideoMsg::Au { keyframe: true, reset: true, pts_us: i as u64, data: h264_keyframe(w, h) }).unwrap();
+        tx.try_send(VideoMsg::Au { keyframe: true, reset: true, pts_us: i as u64, data: h264_keyframe(w, h) }).unwrap();
         wait(&shared, "a frame", |s| s.frame.as_ref().is_some_and(|f| f.seq == i as u64 + 1));
         let s = shared.lock().unwrap();
         let f = s.frame.as_ref().unwrap();

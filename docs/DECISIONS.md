@@ -3449,6 +3449,12 @@ For 1.5.1, many steps were done with scripts that were not in the project. A new
 | Colours | always BT.601; **the colour data of the stream** | BT.601 stays for a stream without this data | 1080p of some encoders is BT.709 |
 | The setting | none; **Video decoding: Automatic or Software** | It takes effect at once and is kept for each device | A driver can have a fault that the app cannot see |
 
+**All apps**
+
+| Question | Options (chosen in bold) | Result | Reason |
+|---|---|---|---|
+| Pictures that wait for the decoder | always 30, as in 1.5.1; always 120; **120 at a start, then 30** | A start is a new connection or a break in the stream. Both apps use `video_queue.rs` of `tapkvm-reach` | The box sends one second of pictures at once to a viewer that joins, so 60 at 60 a second. With 30, the picture stopped until the next keyframe. With 120 always, a slow decoder shows a picture that is 4 seconds old |
+
 **Windows, macOS and Linux**
 
 | Question | Options (chosen in bold) | Result | Reason |

@@ -399,6 +399,56 @@ fn a_broken_picture_asks_the_box_for_a_keyframe() {
     assert!(st.decode_errors >= 1 && st.frames_decoded == 2, "{st:?}");
 }
 
+/// The box sends all pictures since its last keyframe at once to a viewer that joins, also after a
+/// lost connection and after a break in the stream. The decoder does not take them that fast. Each
+/// one shows, and nobody asks the box for a keyframe.
+#[test]
+fn the_pictures_since_the_last_keyframe_wait_for_the_decoder() {
+    use crate::fake_server::{frame, greet, recv, send, until_closed};
+    const START: u64 = 100;
+    const AFTER_A_BREAK: u64 = 50;
+    let (got_tx, got) = std::sync::mpsc::channel::<Option<Control>>();
+    let key = h264_keyframe(64, 48);
+    let n = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let s = Server::start(move |r| {
+        if !r.is("GET", "/api/stream") {
+            return Reply::json(404, serde_json::json!({}));
+        }
+        let (got_tx, key, n) = (got_tx.clone(), key.clone(), n.clone());
+        Reply::ws(move |ws| {
+            greet(ws, "1.6.0");
+            assert!(matches!(recv(ws), Some(Control::DecoderInfo { .. })));
+            for i in 0..START + AFTER_A_BREAK {
+                let again = if i == START { flags::DISCONTINUITY } else { 0 };
+                frame(ws, MediaKind::Video, flags::KEYFRAME | again, 1, i, &key);
+            }
+            send(ws, &Control::Ping { t: 1 });
+            // The answer comes after the last picture went to the queue.
+            got_tx.send(recv(ws)).unwrap();
+            if n.fetch_add(1, Ordering::SeqCst) > 0 {
+                until_closed(ws);
+            }
+        })
+    });
+    // The screen takes no picture while the test holds this lock.
+    let screen = Arc::new(Mutex::new(()));
+    let still = screen.lock().unwrap();
+    let sink: Sink = {
+        let screen = screen.clone();
+        Arc::new(move |_: &Frame| drop(screen.lock()))
+    };
+    let lv = start(&s.addr, &s.fingerprint, None, vec![], "tok".into(), sink);
+    let next = || got.recv_timeout(Duration::from_secs(15)).expect("an answer at the box");
+    let shown = |n: u64| wait_for("each picture", || lv.stats.lock().unwrap().frames_decoded == n);
+    assert_eq!(next(), Some(Control::Pong { t: 1 }), "no picture of the start was lost");
+    drop(still);
+    shown(START + AFTER_A_BREAK);
+    let still = screen.lock().unwrap();
+    assert_eq!(next(), Some(Control::Pong { t: 1 }), "none after a lost connection");
+    drop(still);
+    shown(2 * (START + AFTER_A_BREAK));
+}
+
 /// A WebSocket relay in Cloudflare's place: each WebSocket carried to `to` as bytes.
 pub(crate) async fn relay_to(to: String) -> String {
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

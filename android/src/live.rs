@@ -9,11 +9,11 @@ use super::tls;
 use crate::decoder::{Decoding, Player, Screen};
 use futures_util::{SinkExt, StreamExt};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc as smpsc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tapkvm_proto::{Control, FrameHeader, MediaKind, flags};
 use tapkvm_reach::restart::Restart;
+use tapkvm_reach::video_queue;
 use tokio_tungstenite::tungstenite::Message;
 
 /// Where each new picture goes: the screen's surface on a phone, nothing in tests.
@@ -387,7 +387,7 @@ fn start_with(
     let stats = Arc::new(Mutex::new(Stats { state: "Connecting…".into(), started: Some(Instant::now()), ..Default::default() }));
     let (send, mut recv) = tokio::sync::mpsc::unbounded_channel::<String>();
     // Decoder thread: drops frames until the next keyframe when it falls behind.
-    let (vtx, vrx) = smpsc::sync_channel::<Packet>(30);
+    let (mut vtx, vrx) = video_queue::queue::<Packet>();
     // Set by the decoder when it needs a keyframe.
     let broken = Arc::new(AtomicBool::new(false));
     // What this phone can decode: for the box after `auth_ok`, and when it changes.
@@ -449,6 +449,7 @@ fn start_with(
                         .map_err(|e| e.to_string())?;
                     let (mut sink, mut stream) = ws.split();
                     let mut session = Session::new(token.clone());
+                    vtx.start();
                     let back = async {
                         if way == tapkvm_reach::route::Way::Tunnel {
                             tapkvm_reach::route::wait_for_private(&hp).await
@@ -485,10 +486,13 @@ fn start_with(
                                             session.lost();
                                         }
                                         let packet = session.binary(&mut st.lock().unwrap(), &b);
-                                        if let Some(pk) = packet
-                                            && vtx.try_send(pk).is_err()
-                                        {
-                                            session.lost();
+                                        if let Some(pk) = packet {
+                                            if pk.reset {
+                                                vtx.start();
+                                            }
+                                            if vtx.try_send(pk).is_err() {
+                                                session.lost();
+                                            }
                                         }
                                         if let Some(r) = session.keyframe_request(Instant::now()) {
                                             send_text(&mut sink, r, last_rx + silent, silent).await?;

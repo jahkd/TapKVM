@@ -268,7 +268,7 @@ After each round, the script reads the memory, the open files, the threads and t
 
 ### The client with a server that changes its stream (D216)
 
-`scripts/test-streams.sh` starts a server with colour bars in 1080p at 60. The connection, the router and the decoder thread of the desktop client run as in the app. The server moves this client four times between the main and the light stream, while another viewer stays on the main one. Each picture must show, in the right size and with the right colours.
+`scripts/test-streams.sh` starts a server with colour bars in 1080p at 60. The connection, the router and the decoder thread of the desktop client run as in the app. The server moves this client four times between the main and the light stream, while another viewer stays on the main one. Each picture must show, also those that come at once at the start, in the right size and with the right colours.
 
 - It uses OpenH264 and each graphics chip that the client finds. The names after the rate select the encoders: `scripts/test-streams.sh 60 x264enc openh264enc`.
 - The encoder must have room for both streams. For this reason, the script is not part of `scripts/check.sh`.
