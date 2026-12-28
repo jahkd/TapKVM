@@ -53,7 +53,7 @@ has a base limit for all encoders (`fps_cap_for_height` in `quality.rs`).
 Pictures higher than 720 lines have at most 30 fps. 720p and below can run at
 the rate of the source, up to 60 fps. The board profile can set lower limits
 (`max_fps_1080`, `max_fps`). Only an encoder that can do more goes above the
-base limit ([Quality levels](#quality-levels-d214)).
+base limit ([Quality levels](#quality-levels-d216)).
 
 ## How TapKVM picks the hardware
 

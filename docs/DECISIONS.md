@@ -3448,3 +3448,30 @@ For 1.5.1, many steps were done with scripts that were not in the project. A new
 | Delay with encoders that do not name the order of pictures | accept it; **write it into the SPS for MediaCodec** | The engine reads the SPS with limits on each value. A fuzz target covers it | TapKVM never sends B-frames |
 | Colours | always BT.601; **the colour data of the stream** | BT.601 stays for a stream without this data | 1080p of some encoders is BT.709 |
 | The setting | none; **Video decoding: Automatic or Software** | It takes effect at once and is kept for each device | A driver can have a fault that the app cannot see |
+
+**Windows, macOS and Linux**
+
+| Question | Options (chosen in bold) | Result | Reason |
+|---|---|---|---|
+| Linux and Windows | VA-API and NVDEC; Media Foundation; **Vulkan Video with the crate `gpu-video`** | 64-bit systems use it if the graphics driver has Vulkan Video for H.264. The library is loaded at runtime | One code path for NVIDIA, AMD and Intel. It was as fast as VA-API and NVDEC in the test |
+| macOS | `gpu-video`; the `objc2` crates; **a small interface of our own to VideoToolbox, looked up at runtime** | Only the hardware decoder is accepted | The others link functions that macOS 11 does not have |
+| Where the driver runs | in the app; **in a second process of the same program** | A crash or a hang ends only that process | The video comes from the network, and a driver can stop without a limit |
+| When the hardware is used | always; **after test pictures that equal those of OpenH264** | A chip that is clearly slower than software is not used in Automatic | A wrong or slow picture is worse than software |
+| After a fault | software until the app starts again; **a new try at the next connection, with growing waits** | The app says it one time | A driver can recover, for example after a restart of the graphics |
+| x64 builds of OpenH264 | as before; **with its assembly code, and a check that stops the build** | Software decoding needs less processor time | The build was without it when `nasm` was missing |
+
+## D216 — The server tests each video encoder, and sends more than 1080p30 when all can use it (2026-12-28)
+
+| Question | Options (chosen in bold) | Result | Reason |
+|---|---|---|---|
+| How to know that an encoder works | the GStreamer element exists; a list of graphics cards; **a short real encode** | An encoder that crashes, hangs or fails is skipped, and the page shows the reason | An element can exist while its driver does not work |
+| No encoder passes | no video; software; **the first encoder that exists** | As in 1.5.1 | The test can be wrong on an unusual system |
+| `LIBVA_DRIVER_NAME` | always use it; never use it; **test without it, then with it** | Each graphics card gets its own driver | The variable hides the other cards |
+| Speed on a PC | a table; at each start; **one time, kept for this hardware and these versions** | With a margin of 1.5, and only while nobody watches | An ARM board has one video engine, so it does not measure |
+| Levels | scale all levels up; **one better level on top** | The other levels and all levels of a Raspberry Pi stay the same. A test compares them | A box that works must not change |
+| Who gets more than 1080p30 | each viewer; **viewers that said with `decoder_info` that they can play it** | An older app never gets a picture that it cannot play | Apps before 1.6.0 decode 1080p30 |
+| Encoder too slow | try again; **the levels of 1080p30 until the source, the encoder or the setting changes** | Less than 85 % of the frames for 10 seconds | Each try stops the picture |
+| The encoder that a person selects | each one; **one that passed its test, or software** | `video.encoder_mode`. If it is missing later, Automatic is used | A box must not stay without a picture |
+| Hint about a black picture | a fixed bitrate; **how small the keyframe becomes when it is compressed** | The hardware encoder of the Raspberry Pi keeps the rule of 60 kbit/s | The bitrate of a black picture depends on its size |
+| NPU, H.265, Vulkan encoding | use them automatically; **do not** | They are not in the automatic choice | An NPU does not encode video. Some viewers cannot play H.265. The Vulkan element crashes at the end of the stream (D48) |
+| Permission for *Test again* | `input.control`; `system.manage`; **`settings.manage`** | Each test is in the audit trail | It changes no setting |

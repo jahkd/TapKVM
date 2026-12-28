@@ -10,11 +10,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 ## [Unreleased]
 
 ### Added
+- **Windows, macOS and Linux: the graphics chip decodes the video.** Windows and Linux need a driver with Vulkan Video for H.264. A Mac needs nothing more. After a fault, the app decodes in software and tells you.
+- **Windows, macOS and Linux: the setting *Video decoding*** (Automatic or Software) in the preferences. The change starts about one second later, also while you watch.
+- The apps tell the box how large a picture they can play. The statistics show the decoder.
 - **Android: the video hardware decodes the picture.** If the hardware has a fault or is too slow, the app changes to software and tells you.
 - **Android: the setting *Video decoding*** (Automatic or Software), in Settings and in the More menu of the viewer. It takes effect at once.
 - Android: the app tells the box the largest picture that the device can play. The statistics show the decoder, its time for a picture, and the pictures that wait.
 
 ### Fixed
+- Streams of a box with an AMD encoder (VA-API) lost most of their pictures in the desktop app.
+- The x64 apps for Windows and Linux decode faster in software. They were built without the assembly code of OpenH264.
 - Android: the software decoder showed wrong colours for streams with BT.709, for example 1080p from an NVIDIA encoder.
 
 ## [1.5.1] - 2026-12-27

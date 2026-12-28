@@ -183,7 +183,7 @@ The client watches and controls. You manage the users, video settings, mouse typ
 
 ### Video decoding
 
-Preferences → Video → *Video decoding* selects what decodes the picture on this computer:
+*Video decoding*, in the *Video* part of the preferences, selects what decodes the picture on this computer:
 
 - **Automatic** (the default): the graphics chip decodes the video if it can. If not, the client decodes in software with OpenH264.
 - **Software:** the client always decodes in software. Select this if the picture is wrong or stops.
@@ -371,7 +371,7 @@ tapkvm-client-kiosk disable
   - By hand: `sudo nmcli connection modify <Wi-Fi name> 802-11-wireless.powersave 2`, then connect again.
 - **"The device was removed" or a refused sign-in:** the device or account was revoked on the box. Use *Sign in again…* in the server list.
 - **The certificate changed:** see [Add a server](#add-a-server). Before you accept the new fingerprint, compare it with the dashboard of the box.
-- **The picture is wrong, or *The hardware video decoder failed* comes back:** update the graphics driver. Or set Preferences → Video → *Video decoding* to *Software*.
+- **The picture is wrong, or *The hardware video decoder failed* comes back:** update the graphics driver. Or set *Video decoding* in the preferences to *Software*.
 - **No box under *On this network*:** this is normal over a VPN or a different subnet. Add the box by address.
 - **The armhf package refuses to install:** the board is ARMv6 (Pi Zero W, Pi 1). TapKVM does not run there (D194). Use a Zero 2 W, a Pi 3 or newer.
 - **apt or dnf refuses the package:** the C library of the system is too old (see [Install](#install)).

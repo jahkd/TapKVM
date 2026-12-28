@@ -265,7 +265,7 @@ window*, *Fill window (crop)*, *Actual size (1:1)*). *File → Server settings�
 (or *Settings…* in the server list) keeps the choice for that box.
 
 The graphics chip of your computer decodes the video if its driver can. If not,
-the app decodes in software. *Preferences → Video → Video decoding* changes it
+the app decodes in software. The setting *Video decoding* in the preferences changes it
 ([CLIENT.md](CLIENT.md#video-decoding)).
 
 If the input or the network fails, **the last picture stays on the screen**
@@ -1200,7 +1200,7 @@ asks you to allow the installation.
 | *No signal* | Is the source on and set to send HDMI? Disconnect and connect again the HDMI cable and the ribbon cable (power off first). *Rescan input*. Try *HDMI input mode → 720p 60 Hz* |
 | *No signal, probably HDCP* | The source encrypts its output (streaming boxes, Blu-ray). TapKVM cannot show copy-protected video. Many devices can turn off HDCP in their menu |
 | *Unsupported mode* | Set the source to 1080p or 720p (§8) |
-| The picture in the app is wrong, or the app says that the hardware video decoder failed | Set *Preferences → Video → Video decoding* to *Software*. Update the graphics driver of the computer |
+| The picture in the app is wrong, or the app says that the hardware video decoder failed | Set *Video decoding* in the preferences to *Software*. Update the graphics driver of the computer |
 | Picture stutters | Check the signal in *Dashboard → Network*. Move the box or the router. Decrease the *Uplink budget*. Use fewer viewers at the same time |
 | *No audio* | The audio wires are not connected (C790), or the source sends no sound |
 | App says the certificate changed | This is normal after a reinstall, a restored backup or a new certificate. Compare the new fingerprint with the dashboard, then *Accept new certificate* |
