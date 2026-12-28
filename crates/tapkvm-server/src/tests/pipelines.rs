@@ -139,13 +139,13 @@ fn the_saved_settings_are_only_read() {
     std::fs::create_dir_all(&cfg.server.data_dir).unwrap();
     let real = crate::db::Db::open(&cfg.db_path()).unwrap();
     real.set_setting("video.max_mode", "1080p60").unwrap();
-    real.set_setting("x.token", "secret").unwrap();
+    real.set_setting("metrics.token_hash", "secret").unwrap();
     real.flush().unwrap();
     drop(real);
     let before = std::fs::read(cfg.db_path()).unwrap();
     let (db, note) = saved_settings(&cfg);
     assert_eq!((db.setting("video.max_mode").unwrap().as_deref(), note), (Some("1080p60"), None));
-    assert_eq!(db.setting("x.token").unwrap(), None, "only what the video needs");
+    assert_eq!(db.setting("metrics.token_hash").unwrap(), None, "only what the video needs");
     assert_eq!(std::fs::read(cfg.db_path()).unwrap(), before);
     std::fs::write(cfg.db_path(), "damaged").unwrap();
     let _ = std::fs::remove_file(cfg.server.data_dir.join("tapkvm.db.prev"));
