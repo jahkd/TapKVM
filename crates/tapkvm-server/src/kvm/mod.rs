@@ -1290,10 +1290,10 @@ mod helper_tests {
                 crate::tests::eventually("the click", 5, || click(&std::fs::read(&file).unwrap())).await;
                 let b = std::fs::read(&file).unwrap();
                 results.push(if mode == "absolute" {
-                    let last = b.chunks_exact(6).last().unwrap();
+                    let last = b.as_chunks::<6>().0.iter().last().unwrap();
                     (i32::from(u16::from_le_bytes([last[1], last[2]])), i32::from(u16::from_le_bytes([last[3], last[4]])))
                 } else {
-                    b.chunks_exact(4).fold((0, 0), |a, c| (a.0 + i32::from(c[1] as i8), a.1 + i32::from(c[2] as i8)))
+                    b.as_chunks::<4>().0.iter().fold((0, 0), |a, c| (a.0 + i32::from(c[1] as i8), a.1 + i32::from(c[2] as i8)))
                 });
             }
             let (main, light) = (results[0], results[1]);
