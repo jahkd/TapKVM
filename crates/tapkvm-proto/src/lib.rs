@@ -206,6 +206,22 @@ pub enum Control {
         buffer_ms: u32,
     },
 
+    /// The largest picture that this viewer can play without a delay (D214), and
+    /// how it decodes. Sent after `auth_ok`, and again when the decoder changes
+    /// (hardware failed, software took over). It is a claim of the viewer: the
+    /// server uses it only to select a stream, never for a permission. A viewer
+    /// that sends nothing gets at most 1080p30 or 720p60. Ignored by older servers.
+    DecoderInfo {
+        /// A short name for the admin page, such as `vaapi` or `openh264`.
+        #[serde(default)]
+        decoder: String,
+        hardware: bool,
+        width: u32,
+        height: u32,
+        /// Frames a second at this size.
+        fps: u32,
+    },
+
     /// Remote keyboard/mouse (KVM, D44): ask to control the HDMI source through
     /// the server's USB keyboard/mouse. Admins only; one controller at a time,
     /// a new `kvm_take` takes over. Answered with `kvm_state`.
@@ -490,6 +506,15 @@ mod tests {
     }
 
     #[test]
+    fn decoder_info_message() {
+        let c = Control::DecoderInfo { decoder: "vaapi".into(), hardware: true, width: 3840, height: 2160, fps: 30 };
+        assert_eq!(c.to_json(), r#"{"type":"decoder_info","decoder":"vaapi","hardware":true,"width":3840,"height":2160,"fps":30}"#);
+        assert_eq!(Control::from_json(&c.to_json()).unwrap(), c);
+        assert!(Control::from_json(r#"{"type":"decoder_info","hardware":true}"#).is_err(), "a size is necessary");
+        assert!(Control::from_json(r#"{"type":"decoder_info","decoder":"x","hardware":true,"width":-1,"height":1,"fps":1}"#).is_err());
+    }
+
+    #[test]
     fn tune_messages() {
         let t = Control::Tune { mouse_mode: Some("relative".into()), quality: None };
         assert_eq!(t.to_json(), r#"{"type":"tune","mouse_mode":"relative"}"#);
@@ -584,6 +609,13 @@ mod robustness_tests {
             Control::Auth { token: s(rng) },
             Control::RequestKeyframe,
             Control::ClientStats { fps: f(rng), dropped: rng.next() as u32, buffer_ms: rng.next() as u32 },
+            Control::DecoderInfo {
+                decoder: s(rng),
+                hardware: rng.below(2) == 0,
+                width: rng.next() as u32,
+                height: rng.next() as u32,
+                fps: rng.next() as u32,
+            },
             Control::Hello { protocol: rng.next() as u8, server_name: s(rng), server_version: s(rng) },
             Control::AuthOk { user: s(rng), role: s(rng), device_id: (rng.below(2) == 0).then(|| rng.next() as i64) },
             Control::AuthError { reason: s(rng) },

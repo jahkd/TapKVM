@@ -105,6 +105,7 @@ If auth fails, the server sends `{"type":"auth_error","reason":"…"}` and close
 | `status` | S→C | `input, audio, viewers, level, auto_quality, hint?` | Sent whenever anything changes. `hint` is optional and was added without a version bump (ignore it if unknown). It is a plain-language diagnosis while there is no picture: no signal, unsupported source mode, or probable HDCP protection. Show it with the "no signal" overlay |
 | `ping` / `pong` | both | `t` (opaque u64) | Answer every `ping` with a `pong` echoing `t`. The server pings right after `auth_ok` and then every 5 s, and drops clients silent for 30 s. |
 | `client_stats` | C→S | `fps, dropped, buffer_ms` | Optional, about once a second. Shown to the admin |
+| `decoder_info` | C→S | `decoder, hardware, width, height, fps` | Optional (D214). The largest picture that the viewer can play without a delay. Send it after `auth_ok`, and again when the decoder changes. Without it, the server sends at most 1080p30 or 720p60. Older servers ignore it |
 | `request_keyframe` | C→S | — | Optional. Keyframes come every second anyway |
 | `kicked` | S→C | `reason` | Admin disconnect, revoked device, access removed, or server full (`"server full"`: retry later). On the unencrypted link, see *Reconnection* |
 | `kvm_take` / `kvm_release` | C→S | — | Remote keyboard/mouse (D44), only with `kvm.control`: take (or take over) / give back control. Answered by `kvm_state`. Refused on the unencrypted link: connect over TLS first |
