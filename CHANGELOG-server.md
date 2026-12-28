@@ -26,6 +26,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - If the encoder in use stops, the server uses other hardware first, and the processor last.
 - If the encoder is too slow for a large picture, TapKVM goes back to 1080p at 30 and shows the reason on the dashboard.
 - On a PC, the video stream names its colours, the same for each encoder.
+- While nobody watches for a minute, the box makes 1080p at 30 at most. The video starts again one time when a viewer can play more.
 - `tapkvm-server pipeline` prints the command that the server runs now, with the settings of the admin page.
 
 ### Fixed
@@ -34,6 +35,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - The installer no longer promises a setup hotspot when Wi-Fi is off (`--no-wifi`).
 - The installer no longer lists security tools as scheduled when they are already installed.
 - On a new installation, udev knows the group for the USB keyboard and mouse device without a restart.
+- Apps of 1.5.1 lost most pictures of a box with an AMD encoder (VA-API). The stream now has the Constrained Baseline profile if the driver offers it.
 - The variable `LIBVA_DRIVER_NAME` no longer hides an AMD or Intel encoder.
 - HD video of the AMD, Intel and OpenH264 encoders had wrong colours if the source used BT.709.
 - The live preview showed a broken picture after it left out a frame. It now waits for the next keyframe.

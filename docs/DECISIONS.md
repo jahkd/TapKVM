@@ -3489,6 +3489,10 @@ For 1.5.1, many steps were done with scripts that were not in the project. A new
 | Capture card on *Automatic* | always 1080p30; the largest mode; **the 16:9 mode with the most pixels a second that the encoder, the largest video and the budget permit** | After two failures in a row, the card uses its usual mode | A USB port can have no bandwidth for a mode that the card lists |
 | A speed measurement that failed | save it as 0; **save nothing and try again later** | It also stops when a viewer connects | One failure kept the video small for ever |
 | What `tapkvm-server pipeline` prints | a calculation from the config file; **what the running server uses** | A stopped server uses the saved settings | The old text could differ from the real command |
+| Profile of the VA encoder on a PC | High, as the driver selects it; **Constrained Baseline if the driver offers it** | A driver that refuses it gets the text of before. Boards keep their text | OpenH264 in the apps of 1.5.1 loses most pictures of the High stream. The price is somewhat more data for the same quality |
+| Level while nobody watches | the best level; **1080p30 after 60 seconds** | The first viewer that can play more starts the video again one time. A level that a person selected does not rest | The best level needed 2 to 3.5 times the processor time of 1.5.1 with nobody there |
+| Wait before the best level returns | always 5 seconds; **doubled each time, up to 10 minutes** | It starts again after 5 quiet minutes | A viewer that changes its claims could restart the video for everybody without end |
+| *Test again* gives a lower speed | save it; **keep the higher value of each size** | Only for the same encoder and driver | Another program can only make a measurement too low |
 
 ## D217 — A second, lighter stream for viewers that cannot follow the main one (2026-12-28)
 
@@ -3509,3 +3513,5 @@ For 1.5.1, many steps were done with scripts that were not in the project. A new
 | Mouse movement in pixels | of the source; **of the picture that the viewer gets** | The server converts it and keeps the rest | The pointer must move the same way in both streams |
 | When a new viewer counts for the uplink budget | when it joins; **when its stream is known** | After `decoder_info`, or after 2 seconds | A viewer of the light stream must not lower the main one |
 | When a slow viewer goes back | after its wait; **after its wait, and only if the budget has room** | Without room it stays on the light stream while another viewer uses the main one | Each try lowered the picture of the others |
+| When the whole video program ends | block the light stream at once; **start both one more time if the light one worked for 10 seconds** | The wait is short again after 10 good minutes | The end of the program does not show that the light stream is the cause |
+| The cached pictures for a viewer that changes its stream | each time; **one time for each keyframe** | After that, the viewer waits for the next keyframe, about one second | One viewer could cause 48 times the usual traffic |
