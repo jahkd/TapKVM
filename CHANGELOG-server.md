@@ -26,7 +26,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - If the encoder in use stops, the server uses other hardware first, and the processor last.
 - If the encoder is too slow for a large picture, TapKVM goes back to 1080p at 30 and shows the reason on the dashboard.
 - On a PC, the video stream names its colours, the same for each encoder.
-- While nobody watches for a minute, the box makes 1080p at 30 at most. The video starts again one time when a viewer can play more.
+- While nobody watches for a minute, the box makes 1080p at 30 at most. The best quality comes back with the first viewer that can play it, or with a recording.
+- Above 1080p at 30, viewers that come and go do not start the video again and again. Each time that a viewer ends the best quality soon after its return, the next return comes later, after at most 10 minutes. The dashboard shows the reason and the time.
 - `tapkvm-server pipeline` prints the command that the server runs now, with the settings of the admin page.
 
 ### Fixed
