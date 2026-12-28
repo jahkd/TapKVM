@@ -55,6 +55,15 @@ pub fn too_slow(encoder: &str, l: crate::quality::Level, fps: f32) -> String {
     )
 }
 
+/// The better mode of a capture card on Automatic does not work, for [`crate::app::InputInfo::slow`].
+pub fn card_mode_failed(m: crate::quality::SourceMode) -> String {
+    format!(
+        "The capture card gave no stable picture at {}x{} at {}. TapKVM now uses its usual mode, until the encoder or the largest video changes. \
+         A faster USB port can help. Disconnect the card for 10 seconds, and TapKVM tries the better mode again.",
+        m.width, m.height, m.fps
+    )
+}
+
 /// The same with two streams, for [`crate::app::InputInfo::second_note`].
 pub fn too_slow_for_two(encoder: &str, l: crate::quality::Level, fps: f32) -> String {
     format!("{encoder} is too slow for two streams: only {fps:.0} of {} frames a second arrived at {}x{}", l.fps, l.width, l.height)
@@ -94,6 +103,12 @@ pub fn is_capture_failure(reason: &str) -> bool {
         "is busy",
         "Failed to allocate required memory", // no USB bandwidth left
     ];
+    reason.split(" | ").any(|l| l.contains("GstV4l2Src") && CAUSES.iter().any(|c| l.contains(c)))
+}
+
+/// Can no mode of the capture device work now: another program has it, or it does not open?
+pub fn is_unavailable(reason: &str) -> bool {
+    const CAUSES: [&str; 4] = ["Cannot identify device", "Could not open", "is not a capture device", "is busy"];
     reason.split(" | ").any(|l| l.contains("GstV4l2Src") && CAUSES.iter().any(|c| l.contains(c)))
 }
 
@@ -199,8 +214,10 @@ mod tests {
             "ERROR: from element /GstPipeline:pipeline0/GstV4l2Src:v4l2src0: Could not open device '/dev/video7' for reading and writing.",
             "ERROR: from element /GstPipeline:pipeline0/GstV4l2Src:v4l2src0: Could not read from resource.",
             "ERROR: from element /GstPipeline:pipeline0/GstV4l2Src:v4l2src0: Device '/dev/video7' is busy",
+            "ERROR: from element /GstPipeline:pipeline0/GstV4l2Src:v4l2src0: Failed to allocate required memory.",
         ] {
             assert!(is_capture_failure(&format!("video pipeline exited (exit status: 1): {why} | x")), "{why}");
+            assert_eq!(is_unavailable(why), !why.contains("Could not read") && !why.contains("allocate"), "{why}");
         }
         for why in [
             // The source stops with this when the encoder behind it refuses.

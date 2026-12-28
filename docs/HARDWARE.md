@@ -217,6 +217,17 @@ TapKVM compares the modes again when a setting changes and when the measurement
 ends. If the encoder or the card is too slow for the better mode, the card goes
 back to the first one.
 
+The better mode can also fail, for example without enough USB bandwidth for it.
+After two failures in a row, the card goes back to the first mode, and the
+dashboard shows the reason. A card that is unplugged or in use by another program
+does not count.
+
+- If the first mode also fails two times, the mode was not the cause. The better
+  mode gets its turn again, also after the first mode ran for one minute.
+- If not, TapKVM tries the better mode again when the encoder or
+  `video.max_mode` changes, or when the server starts. It also does this after
+  the card was unplugged for more than 5 seconds.
+
 **An encoder that is too slow.** A picture above 1080p30 can get less than 85 %
 of its frames for 10 seconds. TapKVM then uses the levels of the base limit.
 This stays until the source, the encoder or `video.max_mode` changes. The

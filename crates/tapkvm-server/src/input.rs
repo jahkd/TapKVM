@@ -120,6 +120,30 @@ const LIGHT_SILENT: Duration = Duration::from_secs(5);
 const BLOCK_FIRST: Duration = Duration::from_secs(600);
 const BLOCK_MAX: Duration = Duration::from_secs(24 * 3600);
 
+/// The better mode of the capture card on Automatic ([`auto_card`]) can fail where the plain
+/// one works: no USB bandwidth for it, or a card that lists more than it can do.
+#[derive(Default)]
+struct BestMode {
+    /// Failures in a row of the mode in use.
+    fails: u32,
+    /// `Sup::slow` is set because the better mode failed.
+    failed: bool,
+    /// The plain mode failed too, so perhaps the mode is not the reason.
+    doubt: bool,
+    /// The plain mode worked where the better one failed.
+    sure: bool,
+    /// Since when the card is not connected.
+    gone: Option<Instant>,
+}
+
+/// So many failures in a row of one mode, then the other mode has its turn.
+const MODE_FAILS: u32 = 2;
+/// A mode with pictures for this long works.
+const MODE_GOOD: Duration = Duration::from_secs(60);
+/// A card that is away for this long can be in another USB port after that. A card that
+/// starts again by itself is faster.
+const CARD_GONE: Duration = Duration::from_secs(5);
+
 struct Sup {
     app: Arc<App>,
     backend: Backend,
@@ -169,8 +193,10 @@ struct Sup {
     unsteady: bool,
     /// Mode changes at the start of the video since the last picture.
     renegotiated: u32,
-    /// The encoder was too slow for more than 1080p30 with this.
+    /// The encoder was too slow for more than 1080p30 with this, or the better mode of the
+    /// capture card failed (`mode`).
     slow: Option<Setup>,
+    mode: BestMode,
     second: Second,
 }
 
@@ -371,13 +397,63 @@ impl Sup {
         better.filter(|b| self.slow != Some(self.setup(b.0))).unwrap_or(plain)
     }
 
+    /// The mode of the card runs for `ran`, with pictures. True: start again with the better mode.
+    fn settled(&mut self, ran: Duration) -> bool {
+        if ran < MODE_GOOD {
+            return false;
+        }
+        if self.mode.failed && !self.mode.doubt {
+            (self.mode.sure, self.mode.fails) = (true, 0);
+            return false;
+        }
+        let again = self.mode.failed;
+        if again {
+            info!("the capture card works again: one more try of its better mode");
+            self.forget_slow();
+        }
+        self.mode = BestMode::default();
+        again
+    }
+
+    fn forget_slow(&mut self) {
+        self.slow = None;
+        self.app.input.lock().unwrap().slow = None;
+    }
+
+    /// The capture card failed. After [`MODE_FAILS`] times with its better mode, the plain one
+    /// is used. If that fails as often, the mode was not the reason.
+    fn mode_failed(&mut self, reason: &str) {
+        let Some(best) = self.card_best else { return };
+        let on_best = self.slow != Some(self.setup(best));
+        if !(on_best || self.mode.failed && !self.mode.sure)
+            || !v4l2::device_exists(&self.device)
+            || crate::diagnose::is_unavailable(reason)
+        {
+            return;
+        }
+        self.mode.fails += 1;
+        if self.mode.fails < MODE_FAILS {
+            return;
+        }
+        (self.mode.fails, self.mode.failed, self.mode.sure) = (0, on_best, false);
+        if on_best {
+            let text = crate::diagnose::card_mode_failed(best);
+            warn!("{text}");
+            self.slow = Some(self.setup(best));
+            self.app.input.lock().unwrap().slow = Some(text);
+        } else {
+            self.mode.doubt = true;
+            self.forget_slow();
+        }
+    }
+
     /// The levels for this source, encoder and settings.
     fn ladder(&mut self, src: SourceMode) -> Vec<Level> {
         let app = self.app.clone();
         let setup = self.setup(src);
         if self.slow.as_ref().is_some_and(|s| *s != setup) {
-            self.slow = None;
-            app.input.lock().unwrap().slow = None;
+            self.forget_slow();
+            self.mode = BestMode::default();
         }
         let rates = if self.slow.is_some() { Rates::BASIC } else { setup.2.rates(&app.encoders.limit_of(self.backend, &self.chosen)) };
         quality::board_ladder(src, fps_cap_1080(self.backend, self.encoder, self.profile), quality::board_limit_lifted(&app.db), &rates)
@@ -510,8 +586,14 @@ impl Sup {
                 let Some(dev) = v4l2::current_card(&self.device, &mut self.card_seen) else {
                     // No sound either: another device can have this name now.
                     self.app.input.lock().unwrap().device.clear();
+                    let gone = *self.mode.gone.get_or_insert_with(Instant::now);
+                    if self.mode.failed && gone.elapsed() >= CARD_GONE {
+                        self.forget_slow();
+                        self.mode = BestMode { gone: Some(gone), ..Default::default() };
+                    }
                     return Err(format!("no capture device ({})", self.device));
                 };
+                self.mode.gone = None;
                 if dev != self.device {
                     info!("capture device {} is now {dev}", self.device);
                     self.device = dev;
@@ -827,6 +909,9 @@ impl Sup {
                     if self.evaluate(src, Instant::now()) {
                         return Outcome::Reconfigure;
                     }
+                    if fps > 0.0 && self.settled(started.elapsed()) {
+                        return Outcome::Reconfigure;
+                    }
                     // Not while a test takes a part of the encoder.
                     let sure = self.input_state() == InputState::Locked && !app.encoders.testing();
                     let few = sure && fps < level.fps as f32 * KEEPS_UP;
@@ -930,6 +1015,7 @@ impl Sup {
             self.second.block = None;
         }
         self.capture_fails += u32::from(capture);
+        self.mode_failed(&reason);
         let n = self.fails;
         {
             let mut i = self.app.input.lock().unwrap();
@@ -1349,6 +1435,7 @@ pub async fn run(app: Arc<App>, mut cmds: mpsc::Receiver<SupervisorCmd>) {
         unsteady: false,
         renegotiated: 0,
         slow: None,
+        mode: BestMode::default(),
         second: Second::default(),
     };
     s.apply_quality_settings();
@@ -1544,6 +1631,7 @@ mod sup_tests {
             unsteady: false,
             renegotiated: 0,
             slow: None,
+            mode: BestMode::default(),
             second: Second::default(),
             card_list: String::new(),
             card_best: None,
@@ -2246,6 +2334,158 @@ mod sup_tests {
         tx.send(SupervisorCmd::ApplyQuality).await.unwrap();
         crate::tests::eventually("1080p30 again", 20, || runs(30)).await;
         task.abort();
+    }
+
+    /// A capture card whose list has 1080p60 and 1080p30, on a fast PC. `script`: what the
+    /// video program does with 1080p60. Each start of it is a line in `sixty`.
+    fn two_modes(name: &str, script: &str) -> (Arc<App>, crate::netd_tools::host::Fake, PathBuf) {
+        use crate::netd::nm::script::Script;
+        let good = "while true; do cat \"$D/au.bin\"; sleep 0.01; done";
+        let text = format!("case \"$*\" in *framerate=60/1*) echo x >> \"$D/sixty\"\n{script} ;; esac\n{good}");
+        let (app, _tx, _rx, dir) = rig(name, &text);
+        let root = dir.join("root");
+        machine_with(&root, &[("video0", "USB3.0 HD Video Capture", "uvcvideo", "usb")]);
+        let list = sizes(&[(1920, 1080, &[60, 30])]);
+        let fake = crate::netd_tools::host::Fake { root, runner: Script::new(&[("v4l2-ctl", Ok(list.as_str()))]), pm: "", os: "" };
+        let mut cfg = app.cfg.clone();
+        (cfg.video.device, cfg.video.backend, cfg.video.encoder) = ("/dev/video0".into(), "uvc".into(), "nvenc".into());
+        (crate::tests::test_app_with(cfg).0, fake, dir)
+    }
+
+    const NO_BANDWIDTH: &str = "video pipeline exited (exit status: 1): ERROR: from element /GstPipeline:pipeline0/GstV4l2Src:v4l2src0: Failed to allocate required memory.";
+
+    /// The port has no bandwidth for the better mode, the card sends no picture in it, or it
+    /// stops after a moment: after two tries the mode of 1.5.1, and it stays.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+    async fn a_better_card_mode_that_fails_gives_way_to_the_plain_one() {
+        let refused = format!("echo '{}' >&2; exit 1", NO_BANDWIDTH.split_once(": ").unwrap().1);
+        let stalls = "for i in 1 2 3 4 5 6 7 8 9 10; do cat \"$D/au.bin\"; sleep 0.1; done; exec sleep 60";
+        let one = async |name: &str, script: &str| {
+            let (app, fake, dir) = two_modes(name, script);
+            let (tx, rx) = mpsc::channel(16);
+            let task = tokio::spawn(crate::netd_tools::host::with(fake, run(app.clone(), rx)));
+            let plain = || app.input.lock().unwrap().source == Some((1920, 1080, 30)) && app.hub.status().input == InputState::Locked;
+            let sixty = || std::fs::read_to_string(dir.join("sixty")).unwrap_or_default().lines().count();
+            crate::tests::eventually("1080p30", 20, plain).await;
+            app.encoders.pretend_speed(500);
+            tx.send(SupervisorCmd::ApplyQuality).await.unwrap();
+            crate::tests::eventually(&format!("{name}: 1080p30 again"), 60, || sixty() > 0 && plain()).await;
+            assert_eq!(sixty(), 2, "{name}");
+            let why = app.input.lock().unwrap().slow.clone().expect("the dashboard says why");
+            assert!(why.contains("1920x1080 at 60") && why.contains("USB port"), "{why}");
+            // Not again by itself.
+            let starts = app.input.lock().unwrap().restarts;
+            tx.send(SupervisorCmd::Restart).await.unwrap();
+            crate::tests::eventually("the restart", 20, || app.input.lock().unwrap().restarts > starts && plain()).await;
+            assert_eq!(sixty(), 2, "{name}");
+            // Another setting is a new try.
+            app.db.set_setting("video.max_mode", "1080p60").unwrap();
+            tx.send(SupervisorCmd::ApplyQuality).await.unwrap();
+            crate::tests::eventually("a new try", 20, || sixty() == 3 && app.input.lock().unwrap().slow.is_none()).await;
+            task.abort();
+        };
+        tokio::join!(one("mode-refused", &refused), one("mode-silent", "exec sleep 60"), one("mode-stalls", stalls));
+    }
+
+    /// What counts as a failure of the better mode, and what takes the result back.
+    #[tokio::test]
+    async fn only_the_mode_itself_costs_the_better_mode() {
+        let (app, fake, dir) = two_modes("mode-rules", "exit 1");
+        app.encoders.pretend_speed(500);
+        let mut s = sup(&app, Backend::Uvc, Encoder::Nvenc);
+        let (tx, mut rx) = mpsc::channel(4);
+        crate::netd_tools::host::with(fake, async {
+            // The rate of the card at the next start.
+            let fps = async |s: &mut Sup| {
+                let m = s.source_mode().await.unwrap();
+                s.ladder(m);
+                m.fps
+            };
+            let mut fail = async |s: &mut Sup, why: &str| {
+                tx.send(SupervisorCmd::Restart).await.unwrap();
+                s.on_failure(why.into(), &mut rx).await;
+            };
+            // Pictures for that time. The first one ends the count for the encoder.
+            let works = |s: &mut Sup, ran: Duration| {
+                s.mark_recovered();
+                s.settled(ran)
+            };
+            let slow = || app.input.lock().unwrap().slow.is_some();
+            let stall = "video stalled: no frames for 3.1 s";
+            let busy =
+                "video pipeline exited: ERROR: from element /GstPipeline:pipeline0/GstV4l2Src:v4l2src0: Device '/dev/video0' is busy";
+            assert_eq!(fps(&mut s).await, 60);
+
+            // Another program has the card, or it is unplugged.
+            let node = dir.join("root/dev/video0");
+            for _ in 0..4 {
+                fail(&mut s, busy).await;
+                std::fs::remove_file(&node).unwrap();
+                fail(&mut s, "video pipeline exited: Could not read from resource.").await;
+                std::fs::write(&node, "").unwrap();
+                assert_eq!(fps(&mut s).await, 60);
+            }
+            // Two failures with a long good time between them.
+            fail(&mut s, stall).await;
+            assert!(!works(&mut s, MODE_GOOD));
+            fail(&mut s, stall).await;
+            assert_eq!((fps(&mut s).await, slow()), (60, false));
+            // Two in a row, and a moment with a picture is no good time.
+            assert!(!works(&mut s, Duration::from_secs(5)));
+            fail(&mut s, NO_BANDWIDTH).await;
+            assert_eq!((fps(&mut s).await, slow()), (30, true));
+
+            // The plain mode fails too, so the source or the card was the reason.
+            fail(&mut s, stall).await;
+            assert_eq!(fps(&mut s).await, 30, "one failure can come from the try before");
+            fail(&mut s, stall).await;
+            assert_eq!((fps(&mut s).await, slow()), (60, false));
+            fail(&mut s, stall).await;
+            fail(&mut s, stall).await;
+            assert_eq!(fps(&mut s).await, 30);
+            // Now the plain mode works. That can be because the source is back: one more try.
+            assert!(!works(&mut s, Duration::from_secs(59)));
+            assert!(works(&mut s, MODE_GOOD), "the video starts again");
+            assert_eq!((fps(&mut s).await, slow()), (60, false));
+            fail(&mut s, stall).await;
+            fail(&mut s, stall).await;
+            assert_eq!(fps(&mut s).await, 30);
+            assert!(!works(&mut s, MODE_GOOD), "sure now");
+            // Later failures of the plain mode change nothing.
+            for _ in 0..4 {
+                works(&mut s, Duration::from_secs(1));
+                fail(&mut s, stall).await;
+                assert_eq!((fps(&mut s).await, slow()), (30, true));
+            }
+
+            // The card goes to another port. A short break is a card that starts again by itself.
+            std::fs::remove_file(&node).unwrap();
+            assert!(s.source_mode().await.is_err());
+            std::fs::write(&node, "").unwrap();
+            assert_eq!(fps(&mut s).await, 30);
+            std::fs::remove_file(&node).unwrap();
+            assert!(s.source_mode().await.is_err());
+            s.mode.gone = Some(ago(CARD_GONE.as_secs() + 1));
+            assert!(s.source_mode().await.is_err());
+            std::fs::write(&node, "").unwrap();
+            assert_eq!((fps(&mut s).await, slow()), (60, false));
+
+            // Too slow is another reason: failures of the plain mode say nothing about it.
+            s.slow = Some(s.setup(SourceMode { width: 1920, height: 1080, fps: 60 }));
+            for _ in 0..4 {
+                works(&mut s, Duration::from_secs(1));
+                fail(&mut s, stall).await;
+                assert_eq!(fps(&mut s).await, 30);
+            }
+            // A mode that a person selected stays, whatever happens.
+            app.db.set_setting("video.card_mode", "1920x1080@60").unwrap();
+            for _ in 0..4 {
+                works(&mut s, Duration::from_secs(1));
+                assert_eq!(fps(&mut s).await, 60);
+                fail(&mut s, stall).await;
+            }
+        })
+        .await;
     }
 
     /// D211: a start without a capture device waits for one. It never shows the test pattern.

@@ -98,6 +98,7 @@ tapkvm-server fingerprint           # TLS certificate fingerprint
 | Cable unplugged / source off | "No HDMI signal" on viewers. TapKVM checks every 1 s. It rescans after 30 s, then less often (at most 10 min apart). It reloads the drivers once, after 5 min | `warn HDMI input lost`, `error … still unavailable after 60 s` |
 | Source resolution changes | Pipeline restarts with new settings. Viewers reset their decoder | `info HDMI source mode changed` |
 | 1080p30 cannot be sustained on 2-lane CSI | Switches EDID to 1080p25 and remembers it (D3) | `warn … switching EDID to 1080p25` |
+| A capture card on *Automatic* fails two times in its better mode | The card goes back to its usual mode. TapKVM tries the better mode again when a setting for it changes, or after you disconnect the card for 10 seconds | `warn The capture card gave no stable picture at …` |
 | The light encoder of the second stream fails | The main stream starts again without it. The next try is after 10 minutes, then later | `warn the light stream failed: …` |
 | Many viewers / weak Wi-Fi | Bitrate, then 720p, then 720p30. Quality steps back up when viewers leave or Wi-Fi recovers | `info quality level a -> b (reason …)` |
 | Audio wires disconnected | "No audio" on viewers. TapKVM probes again after 5 s, then less often, at least once a minute | `info audio unavailable …` / `info audio started` |
