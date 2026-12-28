@@ -97,6 +97,17 @@ struct Second {
     watched: Option<Instant>,
     /// The encoder is fast enough for this main stream when it runs alone.
     kept_up: Option<Level>,
+    /// The first and the last picture of the light stream since it was last off or failed.
+    sent: Option<(Instant, Instant)>,
+    /// When both streams last had one more try after the end of the program.
+    tried_again: Option<Instant>,
+}
+
+impl Second {
+    /// How long the light stream ran well.
+    fn ran(&self) -> Duration {
+        self.sent.map_or(Duration::ZERO, |(from, to)| to.saturating_duration_since(from))
+    }
 }
 
 /// The light stream failed: not again for a while.
@@ -114,6 +125,11 @@ struct Block {
 const SECOND_KEEP: Duration = Duration::from_secs(10);
 /// The main stream sends pictures and the light one does not.
 const LIGHT_SILENT: Duration = Duration::from_secs(5);
+/// A light stream that sent pictures for this long works. If the whole program then ends, the
+/// light stream is not the first suspect.
+const LIGHT_WORKED: Duration = Duration::from_secs(10);
+/// A light stream that ran for this long before it failed: the waits start again.
+const LIGHT_GOOD: Duration = Duration::from_secs(600);
 /// The first wait after the light stream failed. The next one is twice as long.
 const BLOCK_FIRST: Duration = Duration::from_secs(600);
 const BLOCK_MAX: Duration = Duration::from_secs(24 * 3600);
@@ -527,14 +543,28 @@ impl Sup {
     /// The light stream failed. The main one goes on without it.
     fn block_light(&mut self, src: SourceMode, why: String, sure: bool) {
         let setup = ((src, self.chosen.clone(), max_mode(&self.app.db)), second_mode(&self.app.db));
-        let before = self.second.block.take().filter(|b| b.setup == setup).map(|b| b.wait * 2);
+        let good = self.second.ran() >= LIGHT_GOOD;
+        let before = self.second.block.take().filter(|b| b.setup == setup && !good).map(|b| b.wait * 2);
         let wait = before.unwrap_or(BLOCK_FIRST).min(BLOCK_MAX);
         warn!(
             "the light stream failed: {why}. The main stream goes on alone, the next try is in {} min at the earliest",
             wait.as_secs() / 60
         );
-        self.second.running = None;
+        (self.second.running, self.second.sent) = (None, None);
         self.second.block = Some(Block { setup, why, sure, since: Instant::now(), wait });
+    }
+
+    /// The program with both streams ended, and the error does not name the light stream. If that
+    /// one had worked, both get one more try before it has to wait ([`BLOCK_FIRST`]).
+    fn both_again(&mut self, why: &str) -> bool {
+        let again = self.second.ran() >= LIGHT_WORKED
+            && !pipeline::is_light_failure(why)
+            && self.second.tried_again.is_none_or(|t| t.elapsed() >= BLOCK_FIRST);
+        if again {
+            warn!("the video with both streams ended: {why}. Both start again");
+            (self.second.sent, self.second.tried_again) = (None, Some(Instant::now()));
+        }
+        again
     }
 
     async fn source_mode(&mut self) -> Result<SourceMode, String> {
@@ -627,7 +657,7 @@ impl Sup {
 
     fn evaluate_quality(&self, now: Instant, two: &Two) -> bool {
         let mut q = self.app.quality.lock().unwrap();
-        let sample = self.app.hub.sample_two(&q.ladder()[0], &q.current(), two);
+        let sample = self.app.hub.sample_two(&q.ladder()[0], &q.current(), two, now);
         if let Some(ch) = q.evaluate(now, sample) {
             let l = q.ladder()[ch.to];
             let why = match ch.reason {
@@ -638,6 +668,7 @@ impl Sup {
                 Reason::Pinned => "admin setting",
                 Reason::Decoder if ch.to > ch.from => "a viewer cannot play more",
                 Reason::Decoder => "each viewer can play it",
+                Reason::Idle => "nobody needs more",
             };
             info!(
                 "quality level {} -> {}: {}x{}@{} {} kbps ({why}, {} viewers, {} lagging, {} kbps sent, budget {} kbps)",
@@ -674,6 +705,7 @@ impl Sup {
             encoder: self.encoder,
             element: Some(self.chosen.element.clone()),
             va_rate: self.chosen.va_rate,
+            va_baseline: self.chosen.va_baseline,
             device: self.device.clone(),
             src,
             level,
@@ -705,6 +737,9 @@ impl Sup {
             i.light_fps = 0.0;
         }
         self.second.running = light;
+        if light.is_none() {
+            self.second.sent = None;
+        }
         if self.backend == Backend::Uvc && v4l2::is_replaced(&self.device, self.card_seen.as_ref()) {
             return Outcome::NoSignal;
         }
@@ -837,7 +872,9 @@ impl Sup {
                             app.hub.set_light_config(VideoConfig { codec, width, height, fps, bitrate_kbps, level });
                         }
                         app.hub.publish_light(&au.data, au.keyframe, au.has_config, generation, last_light.is_none());
-                        last_light = Some(Instant::now());
+                        let now = Instant::now();
+                        last_light = Some(now);
+                        self.second.sent = Some((self.second.sent.map_or(now, |s| s.0), now));
                     }
                 }
                 _ = tick.tick() => {
@@ -1454,9 +1491,10 @@ pub async fn run(app: Arc<App>, mut cmds: mpsc::Receiver<SupervisorCmd>) {
         let two = s.two(src, &ladder, ladder[0]);
         let (level, idx) = {
             let mut q = app.quality.lock().unwrap();
-            let weak = app.hub.sample_two(&ladder[0], &ladder[0], &two).weak;
+            let now = Instant::now();
+            let sample = app.hub.sample_two(&ladder[0], &ladder[0], &two, now);
             q.set_ladder(ladder.clone());
-            q.hold(Instant::now(), weak);
+            q.hold(now, &sample);
             (q.current(), q.level())
         };
         let two = s.two(src, &ladder, level);
@@ -1472,7 +1510,7 @@ pub async fn run(app: Arc<App>, mut cmds: mpsc::Receiver<SupervisorCmd>) {
             && light.is_some()
             && !s.is_capture(why)
         {
-            out = Outcome::LightFailed(why.clone());
+            out = if s.both_again(why) { Outcome::Reconfigure } else { Outcome::LightFailed(why.clone()) };
         }
         let follow = match out {
             Outcome::Reconfigure | Outcome::SourceChanged => None,
@@ -1708,6 +1746,59 @@ mod sup_tests {
         // The admin repairs the driver and tests again: the supervisor follows the new choice.
         s.follow_selection();
         assert_eq!(s.encoder, Encoder::X264, "nothing new");
+    }
+
+    /// No other encoder works: the one in use goes on, and it is not looked for again.
+    #[tokio::test]
+    async fn without_another_encoder_the_one_in_use_goes_on() {
+        let (app, tx, mut rx, dir) = rig("no-other", "exit 1");
+        std::fs::write(dir.join("gst-inspect-1.0"), "#!/bin/sh\necho x >> \"${0%/*}/asked\"\nexit 1\n").unwrap();
+        std::fs::write(dir.join("video0"), "").unwrap();
+        let mut s = sup(&app, Backend::Uvc, Encoder::Nvenc);
+        let mut asked = vec![];
+        for _ in 0..2 * SW_FALLBACK_AFTER {
+            tx.send(SupervisorCmd::Restart).await.unwrap();
+            s.on_failure("video pipeline exited (status 1): ERROR: from element enc".into(), &mut rx).await;
+            asked.push(std::fs::read_to_string(dir.join("asked")).map_or(0, |t| t.lines().count()));
+        }
+        assert_eq!((s.encoder, s.sw_fallback), (Encoder::Nvenc, true));
+        let n = SW_FALLBACK_AFTER as usize;
+        assert!(asked[n - 2] == 0 && asked[n - 1] > 0 && asked.last() == Some(&asked[n - 1]), "{asked:?}");
+    }
+
+    /// A failure of the light stream after a long good time is not the next one in a row.
+    #[tokio::test]
+    async fn a_good_time_makes_the_wait_of_the_light_stream_short_again() {
+        let (app, _tx, _rx, _dir) = rig("block", "exit 1");
+        let mut s = sup(&app, Backend::Test, Encoder::X264);
+        let src = SourceMode { width: 1920, height: 1080, fps: 60 };
+        let mut fail = |ran: u64| {
+            s.second.sent = Some((ago(ran), Instant::now()));
+            s.block_light(src, "its encoder sends no picture".into(), true);
+            s.second.block.as_ref().unwrap().wait.as_secs() / 60
+        };
+        assert_eq!([0, 0, 90, 599].map(&mut fail), [10, 20, 40, 80]);
+        assert_eq!([601, 0, 86_400, 5].map(&mut fail), [10, 20, 10, 20]);
+    }
+
+    /// The whole program ended. Only a light stream that has worked gets one more try, and
+    /// only one in a while.
+    #[tokio::test]
+    async fn both_streams_get_one_more_try_when_the_program_ends() {
+        let (app, _tx, _rx, _dir) = rig("again", "exit 1");
+        let mut s = sup(&app, Backend::Test, Encoder::X264);
+        let mut again = |ran: u64, last: Option<u64>, why: &str| {
+            s.second.sent = Some((ago(ran), Instant::now()));
+            s.second.tried_again = last.map(ago);
+            s.both_again(why)
+        };
+        let killed = "video pipeline exited (SIGKILL): ";
+        assert!(again(60, None, killed));
+        assert!(again(60, Some(700), killed), "the last try is long ago");
+        assert!(!again(60, Some(500), killed));
+        assert!(!again(3, None, killed), "it did not work yet");
+        let light = "video pipeline exited (1): ERROR: from element /GstPipeline:pipeline0/GstX264Enc:light: No memory";
+        assert!(!again(60, None, light), "the light stream is the reason");
     }
 
     /// Zero-copy capture is for the encoder of the Pi only: it ends with a change to
@@ -2066,6 +2157,32 @@ mod sup_tests {
             assert_eq!(app.input.lock().unwrap().device, "/dev/video2", "{backend}");
             task.abort();
         }
+    }
+
+    /// An admin selects "Software only" before the capture card is connected.
+    #[tokio::test]
+    async fn an_encoder_selected_without_a_card_is_used_with_it() {
+        use crate::netd::nm::script::Script;
+        let (app, _tx, _rx, dir) = rig("mode-no-card", STREAM);
+        let root = dir.join("root");
+        machine_with(&root, &[]);
+        let mut cfg = app.cfg.clone();
+        (cfg.video.device, cfg.video.backend, cfg.video.encoder) = ("auto".into(), "auto".into(), "auto".into());
+        let (app, _old) = crate::tests::test_app_with(cfg);
+        let (tx, rx) = mpsc::channel(16);
+        let runner = Script::new(&[("v4l2-ctl", Ok(CARD))]);
+        let fake = crate::netd_tools::host::Fake { root: root.clone(), runner, pm: "", os: "" };
+        let task = tokio::spawn(crate::netd_tools::host::with(fake, run(app.clone(), rx)));
+        let encoder = || app.encoders.selected().map(|c| c.encoder);
+        crate::tests::eventually("the automatic choice", 10, || hint(&app).is_some() && encoder() == Some(Encoder::V4l2)).await;
+        app.db.set_setting("video.encoder_mode", "software").unwrap();
+        tx.send(SupervisorCmd::Encoder).await.unwrap();
+        crate::tests::eventually("the encoder of the admin", 10, || encoder() == Some(Encoder::X264)).await;
+        machine_with(&root, &[("video0", "USB Video", "uvcvideo", "usb")]);
+        locked(&app).await;
+        let line = app.input.lock().unwrap().pipeline.clone();
+        assert!(line.contains(" x264enc ") && !line.contains("v4l2h264enc"), "{line}");
+        task.abort();
     }
 
     /// D211: a USB hub starts again while the picture runs, and a webcam gets the number of

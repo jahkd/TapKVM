@@ -30,6 +30,8 @@ pub(crate) async fn get_settings(State(app): St, h: HeaderMap, m: Method) -> R {
         "encoder_mode": app.db.setting(crate::encoders::KEY_MODE)?.unwrap_or_default(),
         "encoder_config": app.cfg.video.encoder.clone(),
         "encoder_instead": app.encoders.instead(),
+        // The list is not complete yet: a test runs, or it comes soon after the start.
+        "encoder_testing": !app.encoders.is_complete(),
         "encoder_choices": app.encoders.working().into_iter().map(|(v, l)| json!({ "value": v, "label": l })).collect::<Vec<_>>(),
         "edid_learned": crate::input::learned_rate(&app).map(|p| p.as_str()),
         // D133/D142: the board's recommended video limits, and whether the admin went beyond them.

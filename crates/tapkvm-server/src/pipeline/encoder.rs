@@ -162,6 +162,8 @@ pub struct Candidate {
     pub encoder: Encoder,
     pub element: String,
     pub va_rate: VaRate,
+    /// A VA encoder that can send the Constrained Baseline profile, see [`va_baseline`].
+    pub va_baseline: bool,
     /// The value of `LIBVA_DRIVER_NAME` for its process. `None`: the variable is
     /// taken away, so libva takes the driver that belongs to each render node.
     pub va_driver: Option<String>,
@@ -169,7 +171,7 @@ pub struct Candidate {
 
 impl From<Encoder> for Candidate {
     fn from(encoder: Encoder) -> Self {
-        Self { encoder, element: encoder.element().into(), va_rate: VaRate::default(), va_driver: None }
+        Self { encoder, element: encoder.element().into(), va_rate: VaRate::default(), va_baseline: false, va_driver: None }
     }
 }
 
@@ -212,6 +214,16 @@ pub fn va_rate(inspect: &str) -> Option<VaRate> {
         _ if modes.contains(&"cbr") => Some(VaRate::Cbr),
         _ => None,
     }
+}
+
+/// Does this VA encoder offer the Constrained Baseline profile? From the text of
+/// `gst-inspect-1.0 <element>`.
+///
+/// The drivers select High if nobody asks, and they do not say in the stream that the
+/// pictures come in order. OpenH264 then loses most pictures. The apps from 1.6.0 on change
+/// the stream before they decode it, the apps before them do not. OpenH264 plays Baseline as it is.
+pub fn va_baseline(inspect: &str) -> bool {
+    inspect.lines().any(|l| l.trim_start().starts_with("profile:") && l.contains("constrained-baseline"))
 }
 
 /// The lowest H.264 level (times 10) for this size and rate, table A-1, from level 4 up.

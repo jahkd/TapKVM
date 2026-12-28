@@ -139,6 +139,9 @@ pub struct Speed {
     pub at: i64,
 }
 
+/// What a person can do about a missing measurement.
+pub const HOW_TO_MEASURE: &str = "TapKVM measures it when nobody watches. Or press Test again on System → Hardware";
+
 impl Speed {
     pub fn is_complete(&self) -> bool {
         self.p1080 > 0 && self.p1440 > 0 && self.p2160 > 0
@@ -164,7 +167,7 @@ pub fn encoder_limit(backend: Backend, encoder: Encoder, m: &Machine) -> Encoder
         Vulkan | VtEnc | Mf => EncoderLimit::basic("TapKVM does not measure this encoder"),
         _ if m.pc => match m.speed {
             Some(s) => measured(s),
-            None => EncoderLimit::basic("the speed is not measured yet"),
+            None => EncoderLimit::basic(&format!("the speed is not measured yet. {HOW_TO_MEASURE}")),
         },
         Mpp | Jetson if m.board_fps_1080 >= 60 => {
             let auto = Rates { p1080: 60, ..Rates::BASIC };

@@ -137,6 +137,25 @@ mod tests {
         assert_eq!(put(&mut tx), 0);
     }
 
+    /// A picture that the full channel refuses does not count as one that waits.
+    #[test]
+    fn a_refused_picture_does_not_wait() {
+        let (mut tx, rx) = with_limits(4, 2);
+        for _ in 0..3 {
+            tx.start();
+            for i in 0..20 {
+                let _ = tx.try_send(i);
+            }
+        }
+        for _ in 0..2 {
+            while rx.try_recv().is_ok() {}
+            assert!(tx.try_send(1).is_ok(), "an empty queue takes a picture");
+            for i in 0..20 {
+                let _ = tx.try_send(i);
+            }
+        }
+    }
+
     #[test]
     fn both_ends_see_that_the_other_one_is_gone() {
         let (mut tx, rx) = with_limits(0, 1);

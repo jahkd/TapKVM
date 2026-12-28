@@ -23,7 +23,7 @@ the drivers and GStreamer elements. Reports (pass or fail, with the output of
 | Rockchip RK3588 / RK3568 / RK3566 (Radxa Rock 5B, Orange Pi 5 / 5 Plus, …) | ARM64 · `aarch64-unknown-linux-musl` | **built-in HDMI input** (`hdmirx`, RK3588 boards that have one) or USB grabber | Rockchip MPP (`mpph264enc`, vendor images with gstreamer-rockchip), else a V4L2 encoder, else software | yes on its USB OTG port once that is in peripheral/OTG mode (board device tree) | From documentation |
 | RISC-V (VisionFive 2, Milk-V, …) | RISC-V 64 · `riscv64gc-unknown-linux-musl` | USB grabber | V4L2 hardware encoder if the kernel exposes one, else software | only with a USB OTG/device port in peripheral mode | From documentation |
 | x86-64 PC with **NVIDIA** GPU | `x86_64-unknown-linux-musl` | USB grabber | **NVENC** (`nvh264enc`) | no | **Tested** (RTX 4070 SUPER, GStreamer 1.28): TapKVM's pipeline, 1080p30, every frame decodes |
-| x86-64 PC with **AMD** GPU / Ryzen graphics | same | USB grabber | **VA-API** (`vah264enc`, Mesa radeonsi) | no | **Tested** (Ryzen 7600 graphics, Mesa 26.2): TapKVM's pipeline, 1080p30, every frame decodes |
+| x86-64 PC with **AMD** GPU / Ryzen graphics | same | USB grabber | **VA-API** (`vah264enc`, Mesa radeonsi) | no | **Tested** (Ryzen 7600 graphics, Mesa 26.2): TapKVM's pipeline, 1080p30. The stream has the Constrained Baseline profile, and OpenH264 decodes every frame |
 | x86-64 PC with **Intel** graphics | same | USB grabber | VA-API (`vah264enc`, or `vah264lpenc` on newer chips), else Quick Sync (`qsvh264enc`) | no | From documentation |
 | x86-64 without a usable GPU | same | USB grabber | software x264 | no | Tested (Docker CI, and on the PC above) |
 | NVIDIA Jetson (ARM) | ARM64 | USB grabber or CSI bridge | `nvv4l2h264enc` (NVMM memory through `nvvidconv`) | depends on the carrier board | From documentation |
@@ -93,10 +93,14 @@ At every start, the video supervisor (`input.rs`) asks `pipeline/` (`backend.rs`
    - VA-API uses a variable bitrate, or a constant bitrate if the driver has
      no other. A driver with only a constant quality (`cqp`) is not used. On
      Intel graphics, the HuC firmware is then probably not loaded.
+   - On a PC, TapKVM asks a VA-API encoder for the Constrained Baseline
+     profile. The drivers select High, and OpenH264 loses most pictures of
+     such a stream. Apps older than 1.6.0 have no cure for that. If the driver
+     refuses the profile, TapKVM tests the encoder again without it.
    - To force one encoder, use `[video] encoder =` `"v4l2"`, `"mpp"`,
      `"jetson"`, `"imx"`, `"nvenc"`, `"va"`, `"valp"`, `"qsv"`, `"vulkan"`,
-     `"x264"` or `"openh264"`. TapKVM uses it without a test. Only with
-     `LIBVA_DRIVER_NAME`, a test of a VA-API encoder finds the driver that it needs.
+     `"x264"` or `"openh264"`. TapKVM uses it without a test. Only a VA-API
+     encoder gets one: it shows the driver and the profile that it needs.
    - The setting `video.encoder_mode` comes before the config file. The admin
      page has it in *Settings → Video & audio → Video encoder*. The values are
      `auto`, `software`, or the element of an encoder that passed its test.
@@ -128,7 +132,9 @@ At every start, the video supervisor (`input.rs`) asks `pipeline/` (`backend.rs`
      receiver reports Rec. 709, the server writes BT.709 into both streams of
      `mpph264enc`, `openh264enc` and `v4l2h264enc`. The stream of a Raspberry
      Pi stays as its encoder makes it.
-   - A viewer takes a stream without colour data as BT.601.
+   - The apps and the preview take a stream without colour data as BT.601.
+     Firefox selects these colours by its own rule, so they can be a little
+     different there. It shows each stream of a PC correctly.
 4. **Software fallback**: a *hardware* encoder can make the pipeline fail 8
    times in a row (two full recovery rounds). TapKVM then changes to the next
    encoder that works: first other hardware, then `x264enc` (or
@@ -157,8 +163,12 @@ use. It has the highest frame rate for each size, and the reason.
 A size is possible only if the encoder is 1.5 times as fast as the video.
 
 The database keeps the result. A new GPU, driver or GStreamer version starts a
-new measurement. A busy computer can give a low result. *Test again* repeats it.
-The old result stays in use until the new one is there.
+new measurement. A busy computer can give a low result. *Test again* repeats it
+and keeps the better result of each size.
+
+If a viewer is always connected, there is no time for the measurement. *Test again*
+also measures while somebody watches. The note about the second stream and the
+limit of the encoder say so.
 
 A size whose encode fails has no result, and its old one stays. TapKVM saves the
 sizes that worked and tries the others again. The first wait is 10 minutes,
@@ -201,6 +211,22 @@ viewer says so with `decoder_info` ([PROTOCOL.md](PROTOCOL.md)). A viewer that
 says nothing for 2 seconds counts as one that cannot. This is also true for
 apps older than 1.6.0 and for Home Assistant. Level 0 comes back when no such
 viewer was there for 5 seconds.
+
+If level 0 does not stay for 5 minutes, this time doubles from the second repeat on,
+to at most 10 minutes. So a viewer that comes and goes cannot start the video again
+and again.
+
+**Nobody watches.** The encoder works all the time, also without a viewer. Above
+1080p30, it then uses level 1 after 60 seconds without a recording and without a
+viewer that can play level 0. The first such viewer starts the video again with
+level 0, which takes about a second. A pinned level stays in use. On a PC with a
+source of 1080p60, 1080p60 took two times the processor time of 1080p30:
+
+| Load of the video process, percent of one core | 1080p30 | Best level |
+|---|---|---|
+| `nvh264enc`, 1080p60 | 31 | 61 |
+| `x264enc`, 1080p60 | 43 | 85 |
+| `nvh264enc`, 4K30 | 27 | 96 |
 
 Where a second stream is possible, such a viewer gets the light stream instead,
 and the level stays. Home Assistant always gets the main stream.
@@ -284,6 +310,10 @@ default budget, 1080p60 for one viewer and the light stream for another one fit.
 **A failure.** If the light encoder fails or gives no picture, the video starts again
 without it. TapKVM tries it again after 10 minutes, then after 20, to at most 24 hours. The dashboard
 shows the reason. If both streams are too slow for 10 seconds, TapKVM also stops the light one first.
+After 10 minutes without a fault, the next wait is 10 minutes again.
+
+If the whole GStreamer process ends and the light stream ran for 10 seconds or longer, both start again
+at once. TapKVM does this one time in 10 minutes.
 
 `tapkvm-server pipeline --second-stream` prints the command lines with both streams.
 

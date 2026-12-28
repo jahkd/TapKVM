@@ -71,6 +71,7 @@ async fn real_encoders_name_the_colours_that_they_have() {
                 encoder: e,
                 element: None,
                 va_rate: VaRate::Vbr,
+                va_baseline: pipeline::inspect(&cfg, &[e.element()], None).await.is_some_and(|t| pipeline::va_baseline(&t)),
                 device: "/dev/video0".into(),
                 src: SourceMode { width: w as u32, height: h as u32, fps: 30 },
                 level: Level { width: w as u32, height: h as u32, fps: 30, bitrate_kbps: 6000 },
@@ -119,4 +120,52 @@ async fn real_encoders_name_the_colours_that_they_have() {
     }
     let _ = std::fs::remove_file(source);
     assert!(seen > 0, "no encoder");
+}
+
+/// What a PC with a VA encoder sends to an app of 1.5.1: a profile that OpenH264 plays as it is.
+/// The client decodes the file with `TAPKVM_TEST_VA=/tmp/va cargo test -p tapkvm-client an_app_of_1_5_1`.
+///
+/// `TAPKVM_REAL_VA=/tmp/va cargo test -p tapkvm-server --lib -- --ignored a_real_va_encoder`
+#[tokio::test]
+#[ignore = "needs GStreamer and a VA encoder"]
+async fn a_real_va_encoder_sends_what_an_old_app_plays() {
+    let Some(dir) = std::env::var_os("TAPKVM_REAL_VA").map(PathBuf::from) else {
+        eprintln!("skipped: TAPKVM_REAL_VA names no folder");
+        return;
+    };
+    std::fs::create_dir_all(&dir).unwrap();
+    let cfg = Config::default();
+    let mut seen = 0;
+    for e in [Encoder::Va, Encoder::VaLp] {
+        let Some(about) = pipeline::inspect(&cfg, &[e.element()], None).await else { continue };
+        let p = VideoParams {
+            backend: Backend::Test,
+            encoder: e,
+            element: None,
+            va_rate: pipeline::va_rate(&about).expect("a mode that keeps the bitrate"),
+            va_baseline: pipeline::va_baseline(&about),
+            device: String::new(),
+            src: SourceMode { width: 320, height: 240, fps: 30 },
+            level: Level { width: 320, height: 240, fps: 30, bitrate_kbps: 200 },
+            keyframe_interval_s: 2,
+            zero_copy: false,
+            pixel_format: None,
+            colorimetry: None,
+            test_overlay: false,
+            pi_codec: false,
+            milli: None,
+            light: None,
+            pc: true,
+        };
+        let args: Vec<String> =
+            pipeline::video_args(&p).join(" ").replace("is-live=true", "num-buffers=90").split(' ').map(Into::into).collect();
+        let run = pipeline::spawn(&cfg, &args).unwrap().wait_with_output();
+        let out = tokio::time::timeout(std::time::Duration::from_secs(60), run).await.expect("it hangs").unwrap();
+        let file = dir.join(format!("{}.h264", e.as_str()));
+        write_stream(&file, &out.stdout, &mut AnnexBParser::naming(pipeline::colours(&p)));
+        let i = tapkvm_proto::h264::info(&std::fs::read(&file).unwrap()).unwrap();
+        assert_eq!((i.profile, i.width, i.height), (66, 320, 240), "{}: {}", e.as_str(), String::from_utf8_lossy(&out.stderr));
+        seen += 1;
+    }
+    assert!(seen > 0, "no VA encoder");
 }

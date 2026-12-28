@@ -209,6 +209,14 @@ cargo test -p tapkvm-android software_shows_the_colours
 
 `TAPKVM_REAL_COLOURS` is the folder for the streams. The sources are RGB, YUY2 of a capture card, YUY2 with BT.709, JPEG, and an HDMI receiver of a board. If the text of the encoders changes, copy the new streams to the samples.
 
+The apps before 1.6.0 give each picture to OpenH264 without a change. This shows that they play the stream of a VA-API encoder of this PC:
+
+```sh
+export TAPKVM_REAL_VA=/tmp/va TAPKVM_TEST_VA=/tmp/va
+cargo test -p tapkvm-server --lib -- --ignored a_real_va_encoder
+cargo test -p tapkvm-client --bin tapkvm-client an_app_of_1_5_1
+```
+
 ## 2. Local end-to-end (no Docker)
 
 ```bash

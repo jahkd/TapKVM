@@ -36,13 +36,17 @@ for e in encoders:
             i = t.until(f"picture of {e}", 60, lambda: (i := t.locked()) and e in i["pipeline"] and i)
             time.sleep(3)  # the new settings: a restart of the video, or none
             i = t.until(f"picture of {e}", 60, t.locked)
-            if not i["second_ready"] or i["output"][2] != int(fps):
-                print(f"note: {e} has no room for two streams at {fps}: {i['output']}, {i['second_note']}", flush=True)
-                continue
             box, token = t.sign_in()
-            # Somebody else keeps the main stream: a viewer alone gets a lower level instead.
+            # Somebody else keeps the main stream: a viewer alone gets a lower level instead. It also
+            # brings the full picture, which rests while nobody watches.
             other = Viewer(box, token, (1920, 1080, int(fps)))
             t.until("picture for the other viewer", 30, lambda: other.video > 5)
+            time.sleep(3)
+            i = t.until(f"picture of {e}", 60, t.locked)
+            if not i["second_ready"] or i["output"][2] != int(fps):
+                print(f"note: {e} has no room for two streams at {fps}: {i['output']}, {i['second_note']}", flush=True)
+                other.close()
+                continue
             with open(f"{folder}/data/cert.pem") as f:
                 pin = hashlib.sha256(ssl.PEM_cert_to_DER_cert(f.read())).hexdigest()
             env = {**os.environ, "TAPKVM_TEST_BOX": f"127.0.0.1:{t.port} {pin} {token} 1920 1080 {fps}"}

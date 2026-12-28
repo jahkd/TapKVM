@@ -34,6 +34,7 @@ fn args(c: &Candidate, level: Level, source: &str, pc: bool) -> Vec<String> {
         encoder: c.encoder,
         element: Some(c.element.clone()),
         va_rate: c.va_rate,
+        va_baseline: c.va_baseline,
         device: String::new(),
         src: SourceMode { width: level.width, height: level.height, fps: level.fps },
         level,

@@ -35,6 +35,23 @@ fn the_size_and_the_sorting_are_read() {
     assert_eq!(info(&[]), None);
 }
 
+/// A decoder goes on with another profile, level or order. It does not with another size,
+/// kind of picture or other colours.
+#[test]
+fn what_an_open_decoder_can_go_on_with() {
+    let a = said(None, 66, 40);
+    assert!(a.same_picture(&Info { reorder: Some(0), profile: 100, level: 42, ..a }));
+    for (what, b) in [
+        ("width", Info { width: 1280, ..a }),
+        ("height", Info { height: 1088, ..a }),
+        ("4:4:4", Info { common: false, ..a }),
+        ("BT.709", Info { colours: Colours { bt709: true, full: false }, ..a }),
+        ("the full range", Info { colours: Colours { bt709: false, full: true }, ..a }),
+    ] {
+        assert!(!a.same_picture(&b) && !b.same_picture(&a), "{what}");
+    }
+}
+
 /// A stream that does not say "no sorting" held 4 pictures back in the graphics hardware.
 #[test]
 fn a_missing_statement_is_written_and_the_rest_stays() {
@@ -346,6 +363,7 @@ fn the_limits_of_the_size() {
     assert_eq!(sized(1, 513, 0, [0; 4]), None, "fields are half as high");
     assert_eq!(sized(1, 1, 1, [1, 0, 0, 0]), None);
     assert_eq!(sized(2, 2, 1, [0, 1, 0, 1]), Some((30, 30)));
+    assert_eq!(sized(2, 2, 0, [0, 0, 0, 2]), Some((32, 56)), "with fields, a cut counts twice");
     assert_eq!(sized(2, 2, 1, [16, 1, 0, 0]), None, "more cut off than there is");
     assert_eq!(sized(2, 2, 1, [u32::MAX - 1, 9, 0, 0]), None);
     assert_eq!(sized(2, 2, 1, [1 << 31, 0, 0, 0]), None);

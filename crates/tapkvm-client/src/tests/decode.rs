@@ -224,6 +224,41 @@ fn each_fault_of_the_hardware_leads_to_software() {
     }
 }
 
+/// The graphics chip needs longer to open than to the next keyframe: software plays until a
+/// keyframe finds it open.
+#[test]
+fn software_plays_while_the_graphics_chip_opens() {
+    let (tx, rx) = mpsc::channel();
+    let rx = Mutex::new(Some(rx));
+    let open: Opener = Arc::new(move || rx.lock().unwrap().take().expect("opened once"));
+    let mut d = Decoding::new(open, Arc::default()).unwrap();
+    d.software.claim = Claim::default();
+    assert!(!plays(&mut d) && !plays(&mut d));
+    assert_eq!((d.state().why, d.state().failed), (None, false), "this is no fault");
+    tx.send(opens_with(Fault::None, 0)).unwrap();
+    assert_eq!(d.feed(aus()[4], false, false, &mut vec![]), Step::Picture(SIZE));
+    assert!(!d.state().hardware, "not between two keyframes");
+    assert!(plays(&mut d));
+}
+
+/// One picture kept back is no fault, and each keyframe starts the count again. After one
+/// second without a picture, it is one.
+#[test]
+fn no_picture_for_one_second_is_a_fault() {
+    let (mut d, _, _) = decoding(Fault::Nothing, 1);
+    let mut rgba = vec![];
+    let mut keyframe = |d: &mut Decoding| d.feed(aus()[0], true, false, &mut rgba);
+    assert_eq!(keyframe(&mut d), Step::Picture(SIZE));
+    for _ in 0..2 {
+        assert_eq!(keyframe(&mut d), Step::Nothing);
+        assert!(d.state().hardware);
+    }
+    d.waiting = d.waiting.map(|t| t - NO_PICTURE);
+    assert_eq!(keyframe(&mut d), Step::Picture(SIZE), "software shows this keyframe");
+    let s = d.state();
+    assert_eq!((s.hardware, s.failed, s.why.as_deref()), (false, true, Some("no picture for 1 second")));
+}
+
 /// The picture of a keyframe is not lost with the hardware.
 #[test]
 fn a_fault_at_a_keyframe_costs_no_picture() {
@@ -781,6 +816,30 @@ fn each_decoder_shows_each_picture_of_an_amd_encoder() {
             assert_eq!(d.feed(au, i == 0, false, &mut rgba), Step::Picture(SIZE), "{path}, picture {i}");
         }
     }
+}
+
+/// An app of 1.5.1 gives each access unit to OpenH264 as it comes. It plays what a server on a PC
+/// with a VA encoder sends. `TAPKVM_TEST_VA` is a folder with more streams of such a server.
+#[test]
+fn an_app_of_1_5_1_plays_the_va_stream_of_a_pc() {
+    let pictures = |data: &[u8]| {
+        let mut dec = Software::open().unwrap();
+        let units = samples::access_units(data);
+        (units.iter().filter(|au| matches!(dec.decode(au), Ok(Some(_)))).count(), units.len())
+    };
+    let mut streams = vec![("the sample".to_string(), samples::VA_PC.to_vec())];
+    if let Some(dir) = std::env::var_os("TAPKVM_TEST_VA") {
+        streams.extend(
+            std::fs::read_dir(dir).unwrap().map(|f| f.unwrap().path()).map(|p| (p.display().to_string(), std::fs::read(p).unwrap())),
+        );
+    }
+    for (name, data) in streams {
+        let (shown, sent) = pictures(&data);
+        assert!(sent >= 90 && shown == sent, "{name}: {shown} of {sent} pictures");
+    }
+    // The test finds the fault: a High stream of the same chip.
+    let (shown, sent) = pictures(samples::AMD_300);
+    assert!(shown < sent / 2, "{shown} of {sent}");
 }
 
 /// The kB of memory and the open handles of this process and of each process that it started.

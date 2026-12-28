@@ -78,7 +78,7 @@ pub fn room(mode: SecondStream, encoder: Encoder, m: &Room, main: Level, light: 
             Err("nothing shows that this board has room for two streams".into())
         };
     }
-    let Some(s) = m.speed else { return Err("the speed of the encoder is not measured yet".into()) };
+    let Some(s) = m.speed else { return Err(format!("the speed of the encoder is not measured yet. {}", super::limit::HOW_TO_MEASURE)) };
     // The speed for the size of the main stream, and the pixels of a picture in that test.
     let (speed, pixels) = match (main.width, main.height) {
         (w, h) if w <= 1920 && h <= 1200 => (s.p1080, 1920 * 1080),
@@ -86,7 +86,7 @@ pub fn room(mode: SecondStream, encoder: Encoder, m: &Room, main: Level, light: 
         _ => (s.p2160, 3840 * 2160),
     };
     if speed == 0 || s.p1080 == 0 {
-        return Err("the speed of the encoder is not measured for this size".into());
+        return Err(format!("the speed of the encoder is not measured for this size. {}", super::limit::HOW_TO_MEASURE));
     }
     let rate = |l: Level| u128::from(crate::diagnose::pixel_rate(l.width, l.height, l.fps));
     let (can, can_light) = (u128::from(speed) * pixels, u128::from(s.p1080) * 1920 * 1080);
@@ -134,6 +134,9 @@ mod tests {
         assert!(pc(Auto, Encoder::Va, &s, QHD60).is_err() && pc(On, Encoder::Va, &s, QHD60).is_ok());
         let why = pc(On, Encoder::Va, &s, UHD30).unwrap_err();
         assert!(why.contains("too slow") && why.contains("3840x2160"), "{why}");
+        // 1920x1200 is in the class of 1080p, and the light stream has the speed of 1080p.
+        assert_eq!(pc(Auto, Encoder::Va, &speed(200, 60, 20), level(1920, 1200, 60, 14_000)), Ok(()));
+        assert_eq!(pc(Auto, Encoder::Va, &speed(400, 100, 20), QHD60), Ok(()));
         // The NVIDIA card of a PC (measured) has room for all.
         for main in [FHD60, QHD60, UHD30] {
             assert_eq!(pc(Auto, Encoder::Nvenc, &speed(560, 350, 165), main), Ok(()));

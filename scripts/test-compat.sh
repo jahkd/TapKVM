@@ -55,7 +55,7 @@ pair() ( # pair DIR NAME SERVER CLIENT: in a subshell, so its server ends with i
   port=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
   printf '[server]\nname = "tapkvm-compat"\nbind = "127.0.0.1"\n[kvm]\nkeyboard_dev = "%s"\nmouse_dev = "%s"\n' "$d/keyboard" "$d/mouse" > "$d/config.toml"
   local -x TAPKVM_CONFIG="$d/config.toml" TAPKVM_DATA_DIR="$d/data" TAPKVM_RUNTIME_DIR="$d/run" TAPKVM_CLIENT_CONFIG="$d/client.toml"
-  pw=$(python3 -c 'import secrets; print(secrets.token_urlsafe(18))')
+  pw=$(python3 -c 'import secrets; print(secrets.token_hex(18))')
   { "$server" init --credentials-file "$d/credentials" \
     && "$server" admin --offline user add compat --role admin --password "$pw" \
     && "$server" admin --offline settings set kvm.enabled 1; } > "$d/setup.log" 2>&1 || { cat "$d/setup.log"; bad "set up the server"; exit 1; }

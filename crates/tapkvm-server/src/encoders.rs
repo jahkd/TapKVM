@@ -89,7 +89,13 @@ impl Row {
         Self {
             name: if long.is_empty() { element.clone() } else { long.chars().filter(|c| !c.is_control()).take(120).collect() },
             node: if va { default_of(inspect, "device-path ") } else { None },
-            candidate: Candidate { encoder, element, va_rate: rate.unwrap_or_default(), va_driver: va_driver.map(String::from) },
+            candidate: Candidate {
+                encoder,
+                element,
+                va_rate: rate.unwrap_or_default(),
+                va_baseline: va && pipeline::va_baseline(inspect),
+                va_driver: va_driver.map(String::from),
+            },
             usable: rate.is_some(),
             result: None,
         }
@@ -99,6 +105,8 @@ impl Row {
 #[derive(Default)]
 struct State {
     rows: Vec<Row>,
+    /// The rows from before "Test again", each one until its new result is there.
+    old: Vec<Row>,
     /// The kinds that GStreamer was asked for.
     looked: Vec<Encoder>,
     selected: Option<Candidate>,
@@ -114,6 +122,18 @@ struct State {
     later: Option<Later>,
     #[cfg(test)]
     pretend: Option<Speed>,
+}
+
+impl State {
+    /// What the page shows: each new result, and the old ones that have none yet.
+    fn shown(&self) -> Vec<&Row> {
+        let new = |r: &&Row| r.result.is_some() || !self.old.iter().any(|o| o.candidate.element == r.candidate.element);
+        let done = |o: &Row| {
+            let now = self.rows.iter().find(|r| r.candidate.element == o.candidate.element);
+            now.map_or(self.looked.contains(&o.candidate.encoder), |r| r.result.is_some())
+        };
+        self.rows.iter().filter(new).chain(self.old.iter().filter(|o| !done(o))).collect()
+    }
 }
 
 /// When the sizes that failed are measured again.
@@ -254,11 +274,11 @@ impl Encoders {
             return known.is_ok().then(|| r.candidate.clone());
         }
         let mut row = r.clone();
-        let mut result = self.test(cfg, r, tries).await;
+        let mut result = self.test(cfg, &mut row, tries).await;
         if let Err(why) = &mut result
-            && let Some(other) = self.with_the_variable(cfg, r).await
+            && let Some(mut other) = self.with_the_variable(cfg, r).await
         {
-            match self.test(cfg, &other, tries).await {
+            match self.test(cfg, &mut other, tries).await {
                 Ok(()) => (row, result) = (other, Ok(())),
                 Err(_) => {
                     *why += &format!(" (the same with {VA_DRIVER_VAR}={})", short(other.candidate.va_driver.as_deref().unwrap_or_default()))
@@ -282,7 +302,9 @@ impl Encoders {
         Some(Row::new(c.encoder, c.element.clone(), Some(d), &text))
     }
 
-    async fn test(&self, cfg: &Config, r: &Row, tries: u32) -> Result<(), String> {
+    /// A VA driver can offer Constrained Baseline and then refuse it. It gets one test more
+    /// with the text of 1.5.1, and `r` then has this text.
+    async fn test(&self, cfg: &Config, r: &mut Row, tries: u32) -> Result<(), String> {
         if !r.usable {
             return Err(HUC.into());
         }
@@ -294,6 +316,10 @@ impl Encoders {
                 break;
             }
             tokio::time::sleep(self.again_after).await;
+            result = trial::trial(cfg, &r.candidate, self.trial_limit, self.pc).await;
+        }
+        if result.is_err() && self.pc && r.candidate.va_baseline && start.elapsed() < self.trial_limit {
+            r.candidate.va_baseline = false;
             result = trial::trial(cfg, &r.candidate, self.trial_limit, self.pc).await;
         }
         result
@@ -381,14 +407,15 @@ impl Encoders {
         if let Some(e) = configured {
             // The admin knows it better: used without a test. The page shows the test later.
             let rows = self.rows_of(cfg, e, &mut lists).await;
-            if self.va_driver.is_some() && matches!(e, Encoder::Va | Encoder::VaLp) {
-                // Only a test tells which driver it needs.
+            if matches!(e, Encoder::Va | Encoder::VaLp) && (self.va_driver.is_some() || rows.iter().any(|r| r.candidate.va_baseline)) {
+                // Only a test tells which driver it needs, and if it takes the profile.
                 for r in &rows {
                     if let Some(c) = self.works(cfg, r, tries).await {
                         return self.select(c);
                     }
                 }
             }
+            let rows = self.rows_of(cfg, e, &mut lists).await;
             return self.select(rows.into_iter().map(|r| r.candidate).next().unwrap_or_else(|| e.into()));
         }
         for e in pipeline::auto_order() {
@@ -478,19 +505,29 @@ impl Encoders {
                     gpu::package(manager, "x264")
                 ))
             }
-            Mode::Element(n) => match self.state.lock().unwrap().rows.iter().find(|r| r.candidate.element == n).map(|r| &r.result) {
-                Some(Some(Ok(()))) => Ok(()),
-                Some(Some(Err(why))) => Err(format!("{n} does not work on this computer: {why}")),
-                Some(None) => Err(format!("{n} is not tested yet. Try again in a minute")),
-                None => Err(format!("This computer does not have the encoder {n}. System → Hardware shows the encoders")),
-            },
+            Mode::Element(n) => {
+                let s = self.state.lock().unwrap();
+                let looked = pipeline::encoder_of(&n).is_some_and(|e| s.looked.contains(&e));
+                match s.shown().into_iter().find(|r| r.candidate.element == n).map(|r| &r.result) {
+                    Some(Some(Ok(()))) => Ok(()),
+                    Some(Some(Err(why))) => Err(format!("{n} does not work on this computer: {why}")),
+                    None if looked => Err(format!("This computer does not have the encoder {n}. System → Hardware shows the encoders")),
+                    _ => Err(format!("{n} is not tested yet. Try again in a minute")),
+                }
+            }
         }
     }
 
     /// The encoders that work, for the list on the settings page: (element, name).
     pub fn working(&self) -> Vec<(String, String)> {
         let s = self.state.lock().unwrap();
-        s.rows.iter().filter(|r| r.result == Some(Ok(()))).map(|r| (r.candidate.element.clone(), r.name.clone())).collect()
+        s.shown().iter().filter(|r| r.result == Some(Ok(()))).map(|r| (r.candidate.element.clone(), r.name.clone())).collect()
+    }
+
+    /// Is there a result for each encoder? If not, the list on the page is not complete.
+    pub fn is_complete(&self) -> bool {
+        let s = self.state.lock().unwrap();
+        pipeline::auto_order().iter().all(|e| s.looked.contains(e)) && s.rows.iter().all(|r| r.result.is_some())
     }
 
     /// Why the selected encoder is not in use.
@@ -591,7 +628,9 @@ impl Encoders {
     }
 
     /// Measure `c`: each size (`all`), or those that are not known. It ends early with `stop`.
-    /// A size that fails keeps what is known about it. The speeds to save, if one is new.
+    /// A size that fails keeps what is known about it. One that is known keeps the better
+    /// result: another program that uses the computer now does not make the encoder slower.
+    /// The speeds to save, if one is new.
     async fn measure(&self, cfg: &Config, c: &Candidate, all: bool, stop: impl Future<Output = ()>) -> Option<Vec<Speed>> {
         let key = self.speed_key(c);
         let known = self.state.lock().unwrap().speeds.iter().find(|s| s.key == key).cloned();
@@ -611,7 +650,7 @@ impl Encoders {
                 fps = trial::speed(cfg, c, level, frames, trial::SPEED_LIMIT) => fps,
             };
             match fps.filter(|f| *f > 0) {
-                Some(f) => (*size, new) = (f, true),
+                Some(f) => (*size, new) = (f.max(*size), true),
                 None => failed = true,
             }
         }
@@ -679,7 +718,8 @@ impl Encoders {
     async fn again(&self, cfg: &Config, in_use: Option<&Candidate>) {
         {
             let mut s = self.state.lock().unwrap();
-            (s.rows, s.looked, s.missing) = Default::default();
+            s.old = std::mem::take(&mut s.rows);
+            s.looked.clear();
         }
         if let Some(c) = in_use {
             self.rows_of(cfg, c.encoder, &mut Lists::default()).await;
@@ -690,6 +730,7 @@ impl Encoders {
         }
         self.choose_now(cfg, 1).await;
         self.rest(cfg).await;
+        self.state.lock().unwrap().old.clear();
     }
 
     pub fn json(&self, backend: Backend) -> Value {
@@ -698,7 +739,7 @@ impl Encoders {
         let speed = self.selected().and_then(|c| self.speed_of(&c));
         let s = self.state.lock().unwrap();
         let order = pipeline::auto_order();
-        let mut rows: Vec<&Row> = s.rows.iter().collect();
+        let mut rows = s.shown();
         rows.sort_by_key(|r| order.iter().position(|e| *e == r.candidate.encoder).unwrap_or(usize::MAX));
         let list: Vec<Value> = rows
             .iter()
@@ -850,11 +891,16 @@ async fn measure_when_idle(app: &App) {
 /// Background: test the encoders that the start did not need, then measure the selected
 /// one on a PC while nobody watches. Also after a change of the encoder.
 pub async fn run(app: Arc<App>) {
-    let e = &app.encoders;
     // The picture first.
-    tokio::time::sleep(Duration::from_secs(5)).await;
+    run_with(app, Duration::from_secs(5), Duration::from_secs(30)).await;
+}
+
+/// [`run`] with its waits: before the tests, and between two looks for something to measure.
+async fn run_with(app: Arc<App>, first: Duration, every: Duration) {
+    let e = &app.encoders;
+    tokio::time::sleep(first).await;
     while e.selected().is_none() {
-        tokio::time::sleep(Duration::from_secs(1)).await;
+        tokio::time::sleep(every.min(Duration::from_secs(1))).await;
     }
     {
         let _one = e.busy.lock().await;
@@ -866,7 +912,7 @@ pub async fn run(app: Arc<App>) {
     }
     loop {
         measure_when_idle(&app).await;
-        tokio::time::sleep(Duration::from_secs(30)).await;
+        tokio::time::sleep(every).await;
     }
 }
 

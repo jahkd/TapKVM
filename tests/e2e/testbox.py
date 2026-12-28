@@ -18,7 +18,7 @@ class TestBox:
 
     def __init__(self, program, work, video="fps = 60"):
         self.program, self.work = program, work
-        self.password = secrets.token_urlsafe(18)
+        self.password = secrets.token_hex(18)  # never a "-" at the start: that is an option
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
             self.port = s.getsockname()[1]

@@ -579,6 +579,9 @@ For more than 1080p at 30, all of these must be true:
 - Each viewer of the main stream can play it. Home Assistant always gets the main stream, and it brings all viewers to 1080p at 30. An older app does the same if there is no second stream.
 - The uplink budget is high enough. The line below the budget shows what the best level needs.
 
+While nobody watches, the box makes at most 1080p at 30 to save power. The first viewer gets
+the larger picture after about a second. To keep it all the time, turn off *Automatic (recommended)* in *Video quality* and select level 0.
+
 If the encoder is too slow in use, TapKVM goes back to 1080p at 30. It does the same
 if the capture card gives no picture in its better mode. A faster USB port can help. The line *Note* in
 *Dashboard → Stream* shows the reason. *Dashboard → Connected viewers* shows what each viewer can play.

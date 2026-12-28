@@ -283,6 +283,39 @@ async fn the_va_driver_variable_does_not_hide_a_gpu() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The apps before 1.6.0 play a VA stream only with the Constrained Baseline profile. A
+/// driver that offers it and then refuses it gets the text of 1.5.1.
+#[tokio::test]
+async fn a_va_encoder_sends_baseline_where_the_driver_can() {
+    let offers =
+        format!("{VBR}\n      video/x-h264\n                profile: {{ (string)constrained-baseline, (string)main }} (GstValueList)\n");
+    assert!(pipeline::va_baseline(&offers) && !pipeline::va_baseline(VBR));
+    let refuses = "case \"$*\" in *constrained-baseline*) echo 'ERROR: not negotiated' >&2; exit 1 ;; esac; cat \"$D/au.bin\"; exit 0";
+    for (about, run, configured, baseline, starts) in [
+        (offers.as_str(), WORKS, "auto", true, 1),
+        (VBR, WORKS, "auto", false, 1),
+        // The start tests a hardware encoder two times.
+        (offers.as_str(), refuses, "auto", false, 3),
+        (offers.as_str(), refuses, "va", false, 3),
+    ] {
+        let (mut cfg, e, dir) = rig("baseline", &[("vah264enc", run, about), ("x264enc", WORKS, "")], "");
+        cfg.video.encoder = configured.into();
+        let c = e.choose(&cfg).await;
+        assert_eq!((c.encoder, c.va_baseline), (Encoder::Va, baseline), "{configured}: {run}");
+        assert_eq!(log(&dir), vec!["vah264enc"; starts], "{run}");
+        for (pc, asks) in [(true, baseline), (false, false)] {
+            let text = trial::trial_args(&c, pc).join(" ");
+            assert_eq!(text.contains(" rate-control=vbr ! video/x-h264,profile=constrained-baseline ! "), asks, "pc {pc}: {text}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    // It works in no way: the reason is the one of the text of 1.5.1, and the next one is used.
+    let (cfg, e, dir) = rig("baseline-fails", &[("vah264enc", FAILS, &offers), ("x264enc", WORKS, "")], "");
+    assert_eq!(e.choose(&cfg).await.encoder, Encoder::X264);
+    assert!(reason(&e, "vah264enc").contains("Could not open the device"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[tokio::test]
 async fn va_takes_vbr_else_cbr_and_never_a_constant_quality() {
     let without = |mode: &str| {
@@ -356,13 +389,23 @@ fn frames(n: u32, pause: &str) -> String {
 
 #[tokio::test]
 async fn the_speed_counts_pictures_and_a_failure_is_no_result() {
-    let slow = frames(1000, "0.02");
-    let all = [("nvh264enc", slow.as_str(), ""), ("vah264enc", FAILS, VBR), ("x264enc", SILENT, "")];
+    let slow = frames(60, "0.02");
+    // 60 pictures, then one more, and then it hangs.
+    let hangs = "cat \"$D/many.bin\"; sleep 0.02; cat \"$D/many.bin\"; exec sleep 600";
+    let all = [("nvh264enc", slow.as_str(), ""), ("qsvh264enc", hangs, ""), ("vah264enc", FAILS, VBR), ("x264enc", SILENT, "")];
     let (cfg, _, dir) = rig("speed", &all, "");
+    std::fs::write(dir.join("many.bin"), std::fs::read(dir.join("au.bin")).unwrap().repeat(60)).unwrap();
     let (level, n) = trial::SPEED_LEVELS[0];
-    // It is cut at the limit and counted until then: at most 50 a second.
-    let fps = trial::speed(&cfg, &Encoder::Nvenc.into(), level, n, Duration::from_secs(1)).await.unwrap();
-    assert!((3..=50).contains(&fps), "{fps}");
+    // 59 pauses of 20 ms at least, and the whole call needs longer than the pictures.
+    let start = Instant::now();
+    let fps = trial::speed(&cfg, &Encoder::Nvenc.into(), level, n, Duration::from_secs(60)).await.unwrap();
+    let least = (59.0 / start.elapsed().as_secs_f64()) as u32;
+    assert!((least..=50).contains(&fps), "{least} to 50: {fps}");
+    // It is cut at the limit and counted until then.
+    let limit = Duration::from_secs(3);
+    let start = Instant::now();
+    assert!(trial::speed(&cfg, &Encoder::Qsv.into(), level, n, limit).await.is_some());
+    assert!(start.elapsed() >= limit && start.elapsed() < Duration::from_secs(300), "{:?}", start.elapsed());
     assert_eq!(trial::speed(&cfg, &Encoder::Va.into(), level, n, Duration::from_secs(5)).await, None);
     assert_eq!(trial::speed(&cfg, &Encoder::X264.into(), level, n, Duration::from_secs(5)).await, None);
     let _ = std::fs::remove_dir_all(&dir);
@@ -422,7 +465,16 @@ async fn a_failed_measurement_is_no_result_and_comes_again_later() {
     script(&dir.join("gst-launch-1.0"), "exit 1");
     let c = e.selected().unwrap();
     e.measure(&app.cfg, &c, true, std::future::pending()).await;
-    assert_eq!(e.speed_of(&c), Some(now));
+    assert_eq!(e.speed_of(&c), Some(now.clone()));
+    // The same while the computer is busy: 12 pictures in 0.2 s or more. The better result of
+    // each size stays. A lower one of before does not.
+    let busy = "i=0; while [ $i -lt 12 ]; do cat \"$D/au.bin\"; sleep 0.02; i=$((i+1)); done";
+    script(&dir.join("gst-launch-1.0"), &format!("D='{}'\n{busy}", dir.display()));
+    e.state.lock().unwrap().speeds[0].p1440 = 1;
+    e.measure(&app.cfg, &c, true, std::future::pending()).await;
+    let after = e.speed_of(&c).unwrap();
+    assert_eq!((after.p1080, after.p2160), (now.p1080, now.p2160));
+    assert!(after.p1440 > 1 && after.p1440 <= 50, "{after:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -695,8 +747,10 @@ async fn only_an_encoder_that_works_can_be_selected() {
     let (cfg, e, dir) = rig("mode-check", &[("nvh264enc", WORKS, ""), ("vah264enc", FAILS, VBR)], "");
     e.choose(&cfg).await;
     let check = async |v: &str| e.check_mode(&cfg, v).await;
-    assert!(check("vah264enc").await.unwrap_err().contains("does not have"), "not looked for yet");
+    assert!(!e.is_complete());
+    assert!(check("vah264enc").await.unwrap_err().contains("not tested yet. Try again"), "nobody looked for it yet");
     e.rest(&cfg).await;
+    assert!(e.is_complete());
     for good in ["", "auto", "nvh264enc"] {
         assert_eq!(check(good).await, Ok(()), "{good}");
     }
@@ -709,6 +763,79 @@ async fn only_an_encoder_that_works_can_be_selected() {
         assert!(check(bad).await.is_err());
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// "Test again" takes a while. Until the new result is there, the page has the old one, and
+/// the encoder can be selected.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_old_results_stay_until_the_new_ones_are_there() {
+    // The first test of each encoder is fast. Then nvh264enc waits.
+    let waits = "[ ! -e \"$D/hold\" ] || : > \"$D/waits\"; while [ -e \"$D/hold\" ]; do sleep 0.02; done; cat \"$D/au.bin\"; exit 0";
+    let run = format!("[ ! -e \"$D/broken\" ] || exit 1; {WORKS}");
+    let all = [("nvh264enc", waits, ""), ("vah264enc", FAILS, VBR), ("x264enc", run.as_str(), "")];
+    let (cfg, e, dir) = rig("old-rows", &all, "");
+    let (app, _rx) = app_with(cfg, e);
+    let e = &app.encoders;
+    e.choose(&app.cfg).await;
+    e.rest(&app.cfg).await;
+    let names = || e.working().into_iter().map(|(n, _)| n).collect::<Vec<_>>();
+    let states = || {
+        let v = e.json(Backend::Uvc);
+        v["encoders"].as_array().unwrap().iter().map(|r| format!("{} {}", r["element"], r["state"]).replace('"', "")).collect::<Vec<_>>()
+    };
+    let before = (names(), states());
+    assert_eq!(before.0, ["nvh264enc", "x264enc"]);
+    std::fs::write(dir.join("hold"), "").unwrap();
+    std::fs::write(dir.join("broken"), "").unwrap();
+    let task = tokio::spawn(test_again(app.clone(), e.try_start().unwrap()));
+    crate::tests::eventually("the test", 20, || dir.join("waits").exists()).await;
+    assert_eq!((names(), states()), before);
+    assert!(!e.is_complete());
+    for good in ["nvh264enc", "x264enc"] {
+        assert_eq!(e.check_mode(&app.cfg, good).await, Ok(()), "{good}");
+    }
+    assert!(e.check_mode(&app.cfg, "vah264enc").await.unwrap_err().contains("Could not open"));
+    assert!(e.check_mode(&app.cfg, "qsvh264enc").await.unwrap_err().contains("not tested yet"));
+    std::fs::remove_file(dir.join("hold")).unwrap();
+    task.await.unwrap();
+    assert_eq!((names(), e.is_complete()), (vec!["nvh264enc".to_string()], true), "the new results");
+    assert!(e.check_mode(&app.cfg, "qsvh264enc").await.unwrap_err().contains("does not have"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The background task: it tests what the start left out. On a PC, it then measures as soon as
+/// nobody watches, and the supervisor gets to know it. On an ARM board, it ends.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_background_task_tests_and_measures_only_on_a_pc() {
+    use crate::tests::eventually;
+    for pc in [true, false] {
+        let (cfg, mut e, dir) = rig("task", &[("nvh264enc", &fast_in("*num-buffers=*"), ""), ("x264enc", WORKS, "")], "");
+        std::fs::write(dir.join("many.bin"), std::fs::read(dir.join("au.bin")).unwrap().repeat(60)).unwrap();
+        e.pc = pc;
+        let (app, mut rx) = app_with(cfg, e);
+        let viewer = app.hub.register("a".into(), None, "d".into(), "linux".into(), "1.1.1.1".into());
+        let task = tokio::spawn(run_with(app.clone(), Duration::ZERO, Duration::from_millis(10)));
+        // It waits for the first choice.
+        app.encoders.choose(&app.cfg).await;
+        eventually("the other encoder", 20, || app.encoders.is_complete()).await;
+        let saved = || app.db.setting(KEY_SPEED).unwrap();
+        if pc {
+            eventually("the capabilities", 20, || app.caps.get(crate::capabilities::Feature::Encoder).reason.contains("nvh264enc")).await;
+            assert_eq!((saved(), task.is_finished()), (None, false), "somebody watches");
+            app.hub.unregister(viewer.id);
+            let told = tokio::time::timeout(Duration::from_secs(20), rx.recv()).await;
+            assert!(matches!(told, Ok(Some(SupervisorCmd::ApplyQuality))));
+            assert!(saved().is_some() && !task.is_finished());
+            task.abort();
+        } else {
+            app.hub.unregister(viewer.id);
+            tokio::time::timeout(Duration::from_secs(20), task).await.expect("it ends").unwrap();
+            assert!(app.caps.get(crate::capabilities::Feature::Encoder).reason.contains("nvh264enc"));
+            assert!(saved().is_none() && rx.try_recv().is_err());
+            assert_eq!(log(&dir), ["nvh264enc", "x264enc"], "one short test of each");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
 /// The page: both settings, who may change them, and what the audit trail keeps.
@@ -793,7 +920,7 @@ async fn the_second_stream_is_a_setting() {
     };
     refused(set("on").await, "not selected yet");
     app.encoders.choose(&app.cfg).await;
-    refused(set("on").await, "not measured yet");
+    refused(set("on").await, "not measured yet. TapKVM measures it when nobody watches. Or press Test again on System → Hardware");
     app.encoders.pretend_speed(40);
     refused(set("on").await, "too slow for 1920x1080 at 30 and 1280x720 at 30 together");
     let why = execute(&app.db, Some(&app), commit("on")).await.unwrap_err().to_string();

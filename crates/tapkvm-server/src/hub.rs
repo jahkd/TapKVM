@@ -724,27 +724,26 @@ impl Hub {
     /// Measurement for the quality controller since the previous call. `best`: level 0.
     #[cfg(test)]
     pub fn sample(&self, best: &Level) -> Sample {
-        self.sample_two(best, best, &Two::default())
+        self.sample_two(best, best, &Two::default(), Instant::now())
     }
 
     /// [`Hub::sample`] with a second stream. A viewer that can use the light stream does not
     /// hold the main one down, as long as somebody else follows the main one. `level`: the
     /// one in use.
-    pub fn sample_two(&self, best: &Level, level: &Level, two: &Two) -> Sample {
+    pub fn sample_two(&self, best: &Level, level: &Level, two: &Two, now: Instant) -> Sample {
         let total = self.total_sent.load(Ordering::Relaxed);
         let mut last = self.last_sample.lock().unwrap();
-        let dt = last.0.elapsed().as_secs_f64().max(0.001);
+        let dt = now.saturating_duration_since(last.0).as_secs_f64().max(0.001);
         // Viewers that come, go or change can ask many times a second. A rate over so short
         // a time says nothing.
         let sent_kbps = match last.2 {
             Some(k) if dt < 0.2 => k,
             _ => {
                 let k = ((total - last.1) as f64 * 8.0 / 1000.0 / dt) as u32;
-                *last = (Instant::now(), total, Some(k));
+                *last = (now, total, Some(k));
                 k
             }
         };
-        let now = Instant::now();
         let v = self.viewers.lock().unwrap();
         let followed = |l: &Level| two.other || v.values().any(|x| x.follows(l, now));
         let (top, here) = (two.top && followed(best), two.now && followed(level));
@@ -758,6 +757,7 @@ impl Hub {
             light_top: if top { count(&|x| !x.main_only && (x.weak(best, now) || x.slow())) } else { 0 },
             light: if here { count(&|x| !x.main_only && x.slow()) } else { 0 },
             light_kbps: two.light_kbps,
+            idle: !two.other && !v.values().any(|x| x.decoder.as_ref().is_some_and(|d| d.plays(best))),
             undecided: if top { count(&|x| x.decoder.is_none() && x.silent_until.is_some_and(|t| now < t)) } else { 0 },
         }
     }
@@ -854,7 +854,7 @@ mod tests {
         let hub = Hub::new(None);
         let two = Two { top: true, now: true, other: false, light_kbps: 2000 };
         let s = |two: &Two| {
-            let s = hub.sample_two(&BEST, &BEST, two);
+            let s = hub.sample_two(&BEST, &BEST, two, Instant::now());
             (s.viewers, s.weak, s.lagging, s.light_top, s.light)
         };
         let good = viewer(&hub, "good", Some(BEST));
@@ -881,6 +881,53 @@ mod tests {
         assert_eq!(s(&two).2, 1);
     }
 
+    /// Level 0 is of use for a viewer that can play it, and for a recording.
+    #[test]
+    fn nobody_needs_level_0_without_a_viewer_that_plays_it() {
+        let hub = Hub::new(None);
+        let idle = |other| hub.sample_two(&BEST, &BEST, &Two { other, ..Two::default() }, Instant::now()).idle;
+        assert!(idle(false) && !idle(true));
+        viewer(&hub, "silent", None);
+        viewer(&hub, "weak", Some(BASIC));
+        assert!(idle(false));
+        let good = viewer(&hub, "good", Some(BEST));
+        assert!(!idle(false));
+        good.lagging.store(true, Ordering::Relaxed);
+        assert!(!idle(false), "a slow network is another reason");
+        hub.unregister(good.id);
+        assert!(idle(false));
+    }
+
+    /// Many viewers that come and go ask many times a second. A burst of data between two of
+    /// these questions is not the rate of the network.
+    #[test]
+    fn two_measurements_in_a_short_time_give_the_same_rate() {
+        let hub = Hub::new(None);
+        let t0 = Instant::now();
+        let sent = |ms| hub.sample_two(&BASIC, &BASIC, &Two::default(), t0 + Duration::from_millis(ms)).sent_kbps;
+        sent(0);
+        hub.add_sent(125_000);
+        let rate = sent(1000);
+        assert!((990..=1010).contains(&rate), "1 Mbit in 1 s: {rate}");
+        hub.add_sent(125_000);
+        assert_eq!((sent(1005), sent(1190)), (rate, rate));
+        hub.add_sent(125_000);
+        let next = sent(1500);
+        assert!((3990..=4010).contains(&next), "the burst counts in the next measurement: 2 Mbit in 0.5 s: {next}");
+    }
+
+    /// The video starts again: a viewer that joins either stream gets no picture from before.
+    #[test]
+    fn a_restart_forgets_the_pictures_of_both_streams() {
+        let hub = Hub::new(None);
+        hub.publish_video(b"M", true, true, 1, false);
+        hub.publish_light(b"L", true, true, 1, false);
+        let kept = || [StreamId::Main, StreamId::Light].map(|s| hub.subscribe_to(s).0.len());
+        assert_eq!(kept(), [1, 1]);
+        hub.clear_gop();
+        assert_eq!(kept(), [0, 0]);
+    }
+
     /// The default uplink budget: 1080p60 for one viewer and one light stream fit, two times
     /// 1080p60 do not. A new viewer that then gets the light stream changes nothing.
     #[test]
@@ -891,8 +938,9 @@ mod tests {
         let ladder = vec![BEST, BASIC, level(1280, 720, 30, 3000), level(1280, 720, 30, 2000)];
         let mut q = QualityController::new(QualityConfig::default(), ladder, Instant::now());
         let mut eval = |two: &Two| {
-            let s = hub.sample_two(&BEST, &q.current(), two);
-            q.evaluate(Instant::now(), s).map(|c| (c.to, c.reason))
+            let now = Instant::now();
+            let s = hub.sample_two(&BEST, &q.current(), two, now);
+            q.evaluate(now, s).map(|c| (c.to, c.reason))
         };
         let join = |n: &str| hub.register_as(n.into(), None, "d".into(), "x".into(), "10.0.0.1".into(), Some(Duration::from_secs(600)));
         let good = Decoder::new("d", true, 1920, 1080, 60);
@@ -972,10 +1020,10 @@ mod tests {
         viewer(&hub, "good", Some(BEST));
         let cam = hub.register("cam".into(), None, "HA".into(), crate::ha::PLATFORM.into(), "10.0.0.2".into());
         assert!(!hub.light_needed(&BEST));
-        let s = hub.sample_two(&BEST, &BEST, &two);
+        let s = hub.sample_two(&BEST, &BEST, &two, Instant::now());
         assert_eq!((s.weak, s.light_top), (1, 0));
         cam.lagging.store(true, Ordering::Relaxed);
-        let s = hub.sample_two(&BEST, &BASIC, &two);
+        let s = hub.sample_two(&BEST, &BASIC, &two, Instant::now());
         assert_eq!((s.lagging, s.light), (1, 0));
     }
 

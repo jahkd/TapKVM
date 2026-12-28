@@ -478,6 +478,43 @@ async fn one_weak_viewer_counts_until_it_leaves() {
     assert_eq!(app.hub.weak_viewers(&best), 0);
 }
 
+/// A viewer that says all the time that it can and cannot play the picture gets each group of
+/// pictures one time. After that, it waits for the next keyframe.
+#[tokio::test]
+async fn the_same_pictures_are_not_sent_again_and_again() {
+    let (app, _rx) = test_app();
+    let addr = serve(app.clone()).await;
+    picture(&app, 2560, 1440, 60);
+    let mut ws = authed(addr, &device_token(&app, "odd").await).await;
+    app.hub.publish_video(b"idr1", true, true, 1, false);
+    let mut got: Vec<String> = vec![];
+    // Everything up to this sound: the server looked at what came before it.
+    let mut until = async |ws: &mut Ws, name: String| {
+        app.hub.publish_audio(name.as_bytes(), 1);
+        loop {
+            let b = next_bin(ws).await;
+            let data = String::from_utf8_lossy(FrameHeader::decode(&b).unwrap().1).into_owned();
+            if data == name {
+                break;
+            }
+            got.push(data);
+        }
+        got.clone()
+    };
+    for i in 0..10 {
+        for (says, height) in [(can(1920, 1080, 30), 1080), (can(3840, 2160, 60), 2160)] {
+            send(&mut ws, says).await;
+            eventually("it said it", 5, || app.hub.viewers_json()[0]["decoder"]["height"] == height).await;
+            app.hub.publish_video(b"p", false, false, 1, false);
+            until(&mut ws, format!("sound {i} {height}")).await;
+        }
+    }
+    let all = until(&mut ws, "end".into()).await;
+    assert_eq!(all.iter().filter(|d| *d == "idr1").count(), 1, "{all:?}");
+    app.hub.publish_video(b"idr2", true, true, 1, false);
+    assert_eq!(until(&mut ws, "last".into()).await.last().map(String::as_str), Some("idr2"), "the picture goes on");
+}
+
 /// The message comes from the network: nonsense and a flood change nothing for the others.
 #[tokio::test]
 async fn a_flood_of_decoder_messages_is_harmless() {

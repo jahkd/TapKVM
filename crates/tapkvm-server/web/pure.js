@@ -1511,7 +1511,9 @@ const DECODER_SIZES = [
 ];
 
 /** The settings to try for a VideoDecoder, in this order. colorSpace is for a stream without
- *  colour data: BT.601, as in the apps. The data in a stream wins over it. */
+ *  colour data: BT.601, as in the apps. Firefox does not follow it and selects the colours of
+ *  such a stream itself. The data in a stream wins over it in each browser, and each encoder
+ *  of a PC has this data in its stream. */
 function decoderConfigs(video, software) {
   const colorSpace = { primaries: "smpte170m", transfer: "smpte170m", matrix: "smpte170m", fullRange: false };
   const base = { codec: video.codec, codedWidth: video.width, codedHeight: video.height, colorSpace, optimizeForLatency: true };
@@ -1564,7 +1566,7 @@ function encoderOptions(s) {
   // `encoder` of the config file counts until something is selected here.
   const file = s.encoder_config || "auto";
   if (!s.encoder_mode) list.unshift(["", file === "auto" ? "Automatic (not changed)" : `As in the config file (${file})`]);
-  else if (!list.some(([v]) => v === s.encoder_mode)) list.push([s.encoder_mode, `${s.encoder_mode} (does not work now)`]);
+  else if (!list.some(([v]) => v === s.encoder_mode)) list.push([s.encoder_mode, `${s.encoder_mode} (${s.encoder_testing ? "TapKVM tests it now" : "does not work now"})`]);
   return list;
 }
 

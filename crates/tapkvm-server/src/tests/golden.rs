@@ -64,6 +64,7 @@ fn golden_video_pipelines() {
                         encoder: e,
                         element: None,
                         va_rate: VaRate::Vbr,
+                        va_baseline: false,
                         device: "/dev/video0".into(),
                         src,
                         level,
@@ -95,6 +96,7 @@ fn golden_video_pipelines() {
                 encoder: if b == Backend::HdmiRx { Encoder::Mpp } else { Encoder::V4l2 },
                 element: None,
                 va_rate: VaRate::Vbr,
+                va_baseline: false,
                 device: "/dev/video0".into(),
                 src: SourceMode { width: 1920, height: 1080, fps: 60 },
                 level: Level { width: 1920, height: 1080, fps: 30, bitrate_kbps: 6000 },
@@ -118,6 +120,7 @@ fn golden_video_pipelines() {
             encoder: Encoder::V4l2,
             element: None,
             va_rate: VaRate::Vbr,
+            va_baseline: false,
             device: "/dev/video0".into(),
             src,
             level,
@@ -161,6 +164,7 @@ fn golden_video_pipelines_of_a_pc() {
                     encoder: e,
                     element: None,
                     va_rate: VaRate::Vbr,
+                    va_baseline: false,
                     device: "/dev/video0".into(),
                     src: SourceMode { width: 1920, height: 1080, fps: 60 },
                     level: hd,
@@ -179,6 +183,8 @@ fn golden_video_pipelines_of_a_pc() {
                 let silent = b == Backend::HdmiRx && matches!(e, V4l2 | Mpp | OpenH264);
                 assert_eq!(named.is_some(), silent, "{e:?}: a board names only what its HDMI receiver reports");
                 p.pc = true;
+                // What the drivers of AMD and Intel can do.
+                p.va_baseline = true;
                 let text = video_args(&p).join(" ");
                 let c = crate::pipeline::colours(&p);
                 let Some(c) = c.filter(|_| !matches!(e, V4l2 | Mpp | Jetson | ImxVpu | VtEnc | Mf)) else {
@@ -186,10 +192,14 @@ fn golden_video_pipelines_of_a_pc() {
                     continue;
                 };
                 assert_eq!(c.full_range, b == Backend::Uvc && format.is_none_or(|f| f == "MJPG"), "only JPEG has the full range");
-                // Only the colours are new, one time for each stream.
+                // The colours are new, one time for each stream.
                 let name = if c.full_range { ",colorimetry=1:4:7:1" } else { ",colorimetry=2:4:7:1" };
                 assert_eq!(text.matches(name).count(), 1 + usize::from(light.is_some()), "{text}");
-                assert_eq!(text.replace(name, ""), board, "{e:?}");
+                // And the profile that each decoder plays, for a VA encoder.
+                let baseline = " ! video/x-h264,profile=constrained-baseline";
+                let asks = if matches!(e, Va | VaLp) { 1 + usize::from(light.is_some()) } else { 0 };
+                assert_eq!(text.matches(baseline).count(), asks, "{text}");
+                assert_eq!(text.replace(name, "").replace(baseline, ""), board, "{e:?}");
                 out.push_str(&format!("[{} {format:?} {} | light={}]\n{text}\n", b.as_str(), e.as_str(), light.is_some()));
             }
         }
@@ -216,6 +226,7 @@ fn golden_two_streams() {
                     encoder,
                     element: None,
                     va_rate: VaRate::Vbr,
+                    va_baseline: false,
                     device: "/dev/video0".into(),
                     src: SourceMode { width, height, fps },
                     level: Level { width, height, fps, bitrate_kbps },

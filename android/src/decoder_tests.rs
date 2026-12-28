@@ -16,6 +16,8 @@ fn key(w: usize, h: usize) -> Vec<u8> {
 #[derive(Clone, Default)]
 struct Plan {
     open: Option<String>,
+    /// The surface goes away while the decoder opens.
+    gone: bool,
     put: Option<String>,
     /// It has no room, or it shows nothing.
     full: bool,
@@ -118,6 +120,10 @@ impl Screen for Phone {
         assert_eq!(st.place, Some(Place::Ready), "never on a surface that software used");
         if let Some(e) = &st.plan.open {
             return Err(HwError::Failed(e.clone()));
+        }
+        if std::mem::take(&mut st.plan.gone) {
+            st.place = None;
+            return Err(HwError::Gone);
         }
         st.opened.push((name.to_string(), s.width, s.height));
         st.open_now += 1;
@@ -389,22 +395,37 @@ fn the_hardware_gets_the_keyframe_with_the_order() {
     assert!(bytes == [better.clone(), unit, better], "{bytes:02x?}");
 }
 
+/// A keyframe of 64×48 in one colour: y, u and v. Red is 250 with BT.709 and 236 with BT.601.
+fn coloured(vui: openh264::encoder::VuiConfig) -> Vec<u8> {
+    use openh264::encoder::{Encoder, EncoderConfig};
+    let (w, h) = (64, 48);
+    let yuv = [vec![120; w * h], vec![90; w * h / 4], vec![200; w * h / 4]].concat();
+    let api = openh264::OpenH264API::from_source();
+    let mut e = Encoder::with_api_config(api, EncoderConfig::new().vui(vui)).unwrap();
+    e.encode(&YUVBuffer::from_vec(yuv, w, h)).unwrap().to_vec()
+}
+
+/// The box can change to an encoder with other colours. The hardware is open for the colours
+/// of the first keyframe, so it opens again.
+#[test]
+fn other_colours_open_the_hardware_again() {
+    use openh264::encoder::VuiConfig;
+    let mut r = rig(Phone::with(Plan::default()), CAPS);
+    for (vui, opened) in [(VuiConfig::bt601(), 1), (VuiConfig::bt601(), 1), (VuiConfig::bt709(), 2), (VuiConfig::bt709(), 2)] {
+        r.send(true, &coloured(vui));
+        assert_eq!((r.phone.opened(), r.phone.open_now()), (opened, 1));
+    }
+    assert!(r.hardware_told() && r.stats().frames_decoded == 4);
+}
+
 /// The colours that the stream names come on the screen, in software too.
 #[test]
 fn software_draws_the_colours_of_the_stream() {
-    use openh264::encoder::{Encoder, EncoderConfig, VuiConfig};
-    // One colour: y, u and v. Red is 250 with BT.709 and 236 with BT.601.
-    let (w, h) = (64, 48);
-    let yuv = [vec![120; w * h], vec![90; w * h / 4], vec![200; w * h / 4]].concat();
-    let picture = |vui: VuiConfig| {
-        let api = openh264::OpenH264API::from_source();
-        let mut e = Encoder::with_api_config(api, EncoderConfig::new().vui(vui)).unwrap();
-        e.encode(&YUVBuffer::from_vec(yuv.clone(), w, h)).unwrap().to_vec()
-    };
+    use openh264::encoder::VuiConfig;
     // By hand from the matrices of the two standards.
     for (name, vui, want) in [("BT.709", VuiConfig::bt709(), [250, 91, 41]), ("BT.601", VuiConfig::bt601(), [236, 77, 44])] {
         let mut r = rig(Phone::with(Plan::default()), "");
-        r.send(true, &picture(vui));
+        r.send(true, &coloured(vui));
         let got = r.phone.s().pixel;
         assert!(got.iter().zip(want).all(|(a, b): (&u8, u8)| a.abs_diff(b) <= 4), "{name}: {got:?}, not {want:?}");
     }
@@ -515,6 +536,46 @@ fn a_lost_surface_is_no_failure() {
     r.send(true, &key(64, 48));
     assert_eq!(r.phone.opened(), 2);
     assert!(r.stats().decoder.ends_with("(hardware)"));
+}
+
+/// The surface can also go away while the decoder opens, or while it gives a picture.
+#[test]
+fn a_surface_lost_at_a_bad_moment_is_no_failure() {
+    for while_open in [true, false] {
+        let mut r = rig(Phone::with(Plan { gone: while_open, holds: 1, ..Default::default() }), CAPS);
+        r.send(true, &key(64, 48));
+        if while_open {
+            assert_eq!((r.phone.opened(), r.phone.drawn()), (0, 1), "software shows this keyframe");
+            assert!(!r.asks_for_key(), "no surface yet");
+        } else {
+            // One picture is still in the hardware.
+            assert_eq!((r.phone.opened(), r.stats().waiting), (1, 0));
+        }
+        r.phone.fresh_surface();
+        r.p.tick();
+        assert!(r.asks_for_key() && r.hardware_told() && !r.stats().fell_back, "{while_open}");
+        r.send(true, &key(64, 48));
+        assert_eq!((r.phone.opened(), r.phone.open_now()), (if while_open { 1 } else { 2 }, 1));
+        assert!(r.stats().decoder.ends_with("(hardware)"), "{while_open}");
+    }
+}
+
+/// Software plays while the hardware waits for a surface. The person then selects software: it
+/// draws on the new surface too, and nobody waits for a keyframe.
+#[test]
+fn a_choice_of_software_ends_the_wait_for_a_surface() {
+    let mut r = rig(Phone::with(Plan::default()), CAPS);
+    r.phone.s().place = Some(Place::Used);
+    r.send(true, &key(64, 48));
+    assert_eq!((r.phone.asked(), r.phone.drawn(), r.phone.s().kept), (1, 1, true));
+    r.p.decoding.choose(Choice::Software);
+    r.p.tick();
+    assert!(!r.hardware_told());
+    r.phone.fresh_surface();
+    r.p.tick();
+    assert!(!r.asks_for_key(), "no hardware waits for it");
+    r.send(false, &key(64, 48));
+    assert_eq!((r.phone.opened(), r.phone.drawn()), (0, 2), "the next picture is on the new surface");
 }
 
 #[test]

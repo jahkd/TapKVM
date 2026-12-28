@@ -141,6 +141,7 @@ pub async fn calculated(cfg: &Config, db: &Db, encoders: &Encoders, with_light: 
             encoder: e,
             element: Some(chosen.element.clone()),
             va_rate: chosen.va_rate,
+            va_baseline: chosen.va_baseline,
             device: v.device.clone(),
             src,
             level: *l,

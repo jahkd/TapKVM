@@ -14,6 +14,8 @@ pub struct VideoParams {
     pub element: Option<String>,
     /// How a VA encoder keeps the bitrate.
     pub va_rate: VaRate,
+    /// On a PC, ask the VA encoder for Constrained Baseline ([`super::Candidate::va_baseline`]).
+    pub va_baseline: bool,
     pub device: String,
     pub src: SourceMode,
     pub level: Level,
@@ -266,8 +268,9 @@ fn encoder_text(p: &VideoParams, l: Level) -> String {
             add(&format!("! videoconvert ! video/x-raw,format=NV12{fixed} ! {element} bitrate={kbps} gop-size={kf} zerolatency=true"))
         }
         Encoder::Va | Encoder::VaLp => add(&format!(
-            "! videoconvert ! video/x-raw,format=NV12{fixed} ! {element} bitrate={kbps} key-int-max={kf} b-frames=0 rate-control={}",
-            p.va_rate.as_str()
+            "! videoconvert ! video/x-raw,format=NV12{fixed} ! {element} bitrate={kbps} key-int-max={kf} b-frames=0 rate-control={}{}",
+            p.va_rate.as_str(),
+            if p.pc && p.va_baseline { " ! video/x-h264,profile=constrained-baseline" } else { "" }
         )),
         Encoder::Qsv => add(&format!("! videoconvert ! video/x-raw,format=NV12{fixed} ! {element} bitrate={kbps} gop-size={kf}")),
         Encoder::Vulkan => add(&format!(
@@ -346,6 +349,7 @@ mod tests {
             encoder,
             element: None,
             va_rate: VaRate::Vbr,
+            va_baseline: false,
             device: "/dev/video0".into(),
             src: SourceMode { width: 1920, height: 1080, fps: 30 },
             level,
@@ -506,6 +510,7 @@ mod gpu_tests {
             encoder: e,
             element: None,
             va_rate: VaRate::Vbr,
+            va_baseline: false,
             device: "/dev/video0".into(),
             src: SourceMode { width: 1920, height: 1080, fps: 30 },
             level: l,
@@ -573,6 +578,7 @@ mod gpu_tests {
                 encoder,
                 element: element.map(String::from),
                 va_rate: VaRate::Cbr,
+                va_baseline: false,
                 device: String::new(),
                 src: SourceMode { width: 1920, height: 1080, fps },
                 level: l,

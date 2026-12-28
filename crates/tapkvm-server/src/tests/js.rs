@@ -2571,6 +2571,10 @@ fn the_video_settings_say_what_is_possible() {
         text(&format!("encoderOptions({{ encoder_mode: 'qsvh264enc', {choices} }}).at(-1)")),
         r#"["qsvh264enc","qsvh264enc (does not work now)"]"#
     );
+    assert_eq!(
+        text(&format!("encoderOptions({{ encoder_mode: 'qsvh264enc', encoder_testing: true, {choices} }}).at(-1)")),
+        r#"["qsvh264enc","qsvh264enc (TapKVM tests it now)"]"#
+    );
     let ladder = "[{ width: 2560, height: 1440, fps: 60, bitrate_kbps: 18000 }]";
     assert_eq!(
         text(&format!("budgetText({ladder}, 16000)")),

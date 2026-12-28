@@ -3,11 +3,12 @@
 //! The fake reads a `mode` file before every access unit:
 //! * `stream`: emits H.264 access units (~30 fps) built below,
 //! * `silent`: stays alive but sends nothing (a stalled capture),
-//! * `die`: exits with status 3 (a crashed pipeline).
+//! * `die`: exits with status 3 (a crashed pipeline),
+//! * `once`: the same, but the next start works.
 //!
 //! A pipeline with two streams writes the same pictures to the second one. The file `light`
-//! changes that: `broken` (its encoder fails), `silent` (it sends nothing) or `slow` (both
-//! streams get too few pictures).
+//! changes that: `broken` (its encoder fails), `silent` (it sends nothing), `slow` (both
+//! streams get too few pictures) or `ends` (it ends after 30 pictures).
 //!
 //! This exercises the real watchdog (unstable → lost), the recovery ladder,
 //! quality-triggered restarts and admin-pinned levels: without GStreamer.
@@ -43,7 +44,7 @@ fn fake_gst(dir: &Path) -> PathBuf {
     std::fs::write(
         &launch,
         format!(
-            "#!/bin/sh\n# fake gst-launch-1.0 for supervisor tests\nD='{}'\nW=0.033\ncase \"$*\" in\n  *name=light*) L=$(cat \"$D/light\") ;;\n  *framerate=60*) W=0.012 ;;\nesac\nif [ \"$L\" = broken ]; then\n  echo 'ERROR: from element /GstPipeline:pipeline0/GstX264Enc:light: Can not initialize the encoder.' >&2\n  exit 1\nfi\n[ -n \"$L\" ] && [ \"$L\" != slow ] && W=0.012\nwhile true; do\n  for f in \"$D\"/au/*.bin; do\n    case \"$L\" in ok|slow) cat \"$f\" >&0 ;; esac\n    case \"$(cat \"$D/mode\")\" in\n      die) exit 3 ;;\n      silent) sleep 0.2; continue ;;\n    esac\n    cat \"$f\"\n    sleep $W\n  done\ndone\n",
+            "#!/bin/sh\n# fake gst-launch-1.0 for supervisor tests\nD='{}'\nW=0.033\ncase \"$*\" in\n  *name=light*) L=$(cat \"$D/light\") ;;\n  *framerate=60*) W=0.012 ;;\nesac\nif [ \"$L\" = broken ]; then\n  echo 'ERROR: from element /GstPipeline:pipeline0/GstX264Enc:light: Can not initialize the encoder.' >&2\n  exit 1\nfi\n[ -n \"$L\" ] && [ \"$L\" != slow ] && W=0.012\nwhile true; do\n  for f in \"$D\"/au/*.bin; do\n    case \"$L\" in ok|slow|ends) cat \"$f\" >&0 ;; esac\n    case \"$(cat \"$D/mode\")\" in\n      die) exit 3 ;;\n      once) echo stream > \"$D/mode\"; exit 3 ;;\n      silent) sleep 0.2; continue ;;\n    esac\n    cat \"$f\"\n    sleep $W\n  done\n  [ \"$L\" = ends ] && L=over && exec 0>&-\ndone\n",
             dir.display()
         ),
     )
@@ -242,6 +243,67 @@ async fn the_light_stream_starts_when_somebody_needs_it() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The light stream ends when nobody watches any more, and when an admin sets it to Off.
+/// The main stream stays, with one restart.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_light_stream_ends_when_it_is_of_no_use() {
+    let (app, rx, dir) = setup_two("two-no-use");
+    let light = app.hub.watch_light();
+    let viewers = [watch(&app, "pc", 60), watch(&app, "tablet", 30)];
+    tokio::spawn(crate::input::run(app.clone(), rx));
+    let restarts = || app.input.lock().unwrap().restarts;
+    let both = || *light.borrow() && main_fps(&app) == Some(60);
+    let alone = || !*light.borrow() && app.input.lock().unwrap().light.is_none() && app.hub.status().input == InputState::Locked;
+    wait_for("both streams", 15, both).await;
+    // Like a test of the encoders: on a busy computer, the fake one is not "too slow" then.
+    let _busy = app.encoders.try_start().unwrap();
+    let n = restarts();
+    for id in viewers {
+        app.hub.unregister(id);
+    }
+    wait_for("the end of the light stream", 20, alone).await;
+    assert_eq!((restarts(), main_fps(&app)), (n + 1, Some(60)));
+    watch(&app, "pc", 60);
+    let weak = watch(&app, "tablet", 30);
+    wait_for("both again", 15, both).await;
+    // Nobody is left who needs it, so the level for all is no reason for a new start.
+    app.hub.unregister(weak);
+    let n = restarts();
+    app.db.set_setting("video.second_stream", "off").unwrap();
+    app.sup_tx.send(SupervisorCmd::ApplyQuality).await.unwrap();
+    wait_for("off", 10, alone).await;
+    assert_eq!((restarts(), main_fps(&app)), (n + 1, Some(60)), "the main stream stays");
+    assert!(!app.input.lock().unwrap().pipeline.contains("name=light"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The whole program ends after both streams ran for some time. That says nothing about the
+/// light stream, so both start again. The second time in a row, the light one waits.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn both_streams_come_back_after_one_crash() {
+    let (app, rx, dir) = setup_two("two-crash");
+    let light = app.hub.watch_light();
+    watch(&app, "pc", 60);
+    watch(&app, "tablet", 30);
+    tokio::spawn(crate::input::run(app.clone(), rx));
+    let restarts = || app.input.lock().unwrap().restarts;
+    let pictures = || app.hub.light_frames.load(std::sync::atomic::Ordering::Relaxed);
+    wait_for("both streams", 15, || *light.borrow() && main_fps(&app) == Some(60)).await;
+    // Like a test of the encoders: on a busy computer, the fake one is not "too slow" then.
+    let _busy = app.encoders.try_start().unwrap();
+    let from = Instant::now();
+    wait_for("a good time", 30, || from.elapsed() > Duration::from_secs(11) && pictures() > 100).await;
+    let (n, p) = (restarts(), pictures());
+    set_mode(&dir, "once");
+    wait_for("the next start", 10, || restarts() == n + 1 && pictures() > p + 5).await;
+    let i = app.input.lock().unwrap().clone();
+    assert!(i.light.is_some() && i.second_note.is_none() && main_fps(&app) == Some(60), "{i:?}");
+    set_mode(&dir, "once");
+    wait_for("the main stream alone", 10, || main_fps(&app) == Some(30)).await;
+    assert!(app.input.lock().unwrap().second_note.as_ref().is_some_and(|w| w.contains("exited")));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Off, or an encoder with no room: one weak viewer decides for all, as before.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn without_a_second_stream_one_weak_viewer_decides() {
@@ -265,7 +327,9 @@ async fn without_a_second_stream_one_weak_viewer_decides() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_light_stream_that_fails_does_not_stop_the_main_one() {
     let mut all = vec![];
-    for (what, why) in [("broken", "Can not initialize the encoder"), ("silent", "no picture"), ("slow", "too slow for two")] {
+    for (what, why) in
+        [("broken", "Can not initialize the encoder"), ("silent", "no picture"), ("slow", "too slow for two"), ("ends", "no picture")]
+    {
         all.push(async move {
             let (app, rx, dir) = setup_two(&format!("two-{what}"));
             std::fs::write(dir.join("light"), what).unwrap();

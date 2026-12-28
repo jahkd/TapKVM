@@ -77,6 +77,10 @@ pub fn all_colours() -> Vec<Sample> {
 /// picture order type 0. OpenH264 loses pictures of such a stream without `h264::low_delay`.
 pub const AMD_300: &[u8] = include_bytes!("samples/amd-high-300.h264");
 
+/// 90 pictures that the server of a PC with an AMD chip sends (`vah264enc`), 320×240. The test
+/// `a_real_va_encoder_sends_what_an_old_app_plays` of the server makes them.
+pub const VA_PC: &[u8] = include_bytes!("samples/va-pc.h264");
+
 /// The access units of a sample. Each one starts with a delimiter.
 pub fn access_units(data: &[u8]) -> Vec<&[u8]> {
     let starts: Vec<usize> = (0..data.len()).filter(|&i| data[i..].starts_with(&[0, 0, 0, 1, 9])).chain([data.len()]).collect();

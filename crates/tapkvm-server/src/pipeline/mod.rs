@@ -26,7 +26,7 @@ pub use audio::{AudioSource, audio_args, find_hdmi_alsa_card, usb_grabber_card};
 pub use backend::{Backend, detect_backend, no_device};
 #[cfg(test)]
 pub use encoder::LINUX_ORDER;
-pub use encoder::{Candidate, Encoder, VaRate, auto_order, encoder_of, more_elements, va_rate};
+pub use encoder::{Candidate, Encoder, VaRate, auto_order, encoder_of, more_elements, va_baseline, va_rate};
 pub use video::{VideoParams, colours, is_light_failure, video_args};
 
 use crate::config::Config;

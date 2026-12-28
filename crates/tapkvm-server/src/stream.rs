@@ -217,11 +217,13 @@ struct Out {
     sound_us: u64,
     /// Sound up to this time came through the other stream.
     sound_from: u64,
+    /// The time of the last keyframe that it has.
+    key_us: Option<u64>,
 }
 
 impl Out {
     fn new() -> Self {
-        Self { shown: StreamId::Main, switch: None, config: None, sound_us: 0, sound_from: 0 }
+        Self { shown: StreamId::Main, switch: None, config: None, sound_us: 0, sound_from: 0, key_us: None }
     }
 
     /// Send one message. At the first keyframe of another stream its configuration comes
@@ -235,6 +237,7 @@ impl Out {
             }
             self.sound_us = m.pts_us;
         } else if m.keyframe {
+            self.key_us = Some(m.pts_us);
             let switch = self.switch.take();
             let new = m.config.as_deref();
             // The main stream says it to everybody at once (`Hub::set_video_config`).
@@ -566,9 +569,12 @@ pub async fn handle_link(socket: WebSocket, app: Arc<App>, addr: SocketAddr, lin
                                 let d = Decoder::new(&name, hardware, width, height, fps);
                                 app.hub.note_decoder(h.id, &d);
                                 if waiting {
-                                    // The picture that was held back, from its last keyframe.
+                                    // The picture that was held back, from its last keyframe. A viewer
+                                    // that has this keyframe waits for the next one. Else its messages
+                                    // could bring the same pictures again and again.
                                     let (gop, live) = app.hub.subscribe();
-                                    if playable(&gop, Some(&d)) {
+                                    let new = gop.first().is_none_or(|m| Some(m.pts_us) != out.key_us);
+                                    if new && playable(&gop, Some(&d)) {
                                         (media_rx, waiting) = (live, false);
                                         alive = send_gop(&mut tx, &mut out, &app, &h, gop).await;
                                     }
