@@ -366,6 +366,12 @@ impl QualityController {
         self.pinned = level.map(|l| l.min(self.ladder.len() - 1));
     }
 
+    /// The bitrate that fits for one viewer (kbit/s), with the configured budget. `None`:
+    /// level 0 is pinned, so the budget does not count.
+    pub fn room_for_one(&self) -> Option<u32> {
+        (self.pinned != Some(0)).then_some((self.cfg.budget_kbps as f32 * self.cfg.headroom) as u32)
+    }
+
     /// The budget currently planned against (configured, or learned if lower).
     pub fn effective_budget(&self, now: Instant) -> u32 {
         let cfg = self.cfg.budget_kbps;

@@ -202,6 +202,21 @@ viewer was there for 5 seconds.
 Where a second stream is possible, such a viewer gets the light stream instead,
 and the level stays. Home Assistant always gets the main stream.
 
+**The mode of a capture card.** `video.card_mode` is `auto`, or a mode that the
+admin selected. `auto` starts with the mode of the config file. If that is the
+default (1080p30), TapKVM looks for a better one (`auto_card` in `input.rs`):
+
+- It must have the most pixels a second that the encoder and `video.max_mode`
+  permit. An encoder with the base limit keeps 1080p30.
+- Its bitrate must fit the uplink budget for one viewer. If level 0 is pinned,
+  the budget does not count.
+- It must have the shape 16:9, because a card stretches the picture to its mode.
+- It is never smaller or slower than the mode of the config file.
+
+TapKVM compares the modes again when a setting changes and when the measurement
+ends. If the encoder or the card is too slow for the better mode, the card goes
+back to the first one.
+
 **An encoder that is too slow.** A picture above 1080p30 can get less than 85 %
 of its frames for 10 seconds. TapKVM then uses the levels of the base limit.
 This stays until the source, the encoder or `video.max_mode` changes. The

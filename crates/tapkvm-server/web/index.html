@@ -1020,7 +1020,7 @@
           <form id="card-form" novalidate>
             <label class="label" for="card-mode">Size and frame rate</label>
             <select class="field w-full" id="card-mode"></select>
-            <p class="muted small mt-1">These are the modes that the connected capture card offers. <button type="button" class="hint-btn" data-hint="hd-50" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-50">If the capture card does not have the saved mode, TapKVM uses the nearest one. Select the size and the frame rate that viewers must get. Automatic uses 1080p at 30, or the mode of the config file. Video quality → Largest video is the limit for viewers.</div>
+            <p class="muted small mt-1">These are the modes that the connected capture card offers. <button type="button" class="hint-btn" data-hint="hd-50" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-50">If the capture card does not have the saved mode, TapKVM uses the nearest one. Select the size and the frame rate that viewers must get. Automatic uses 1080p at 30, or a larger or faster 16:9 mode if the encoder, Largest video and the uplink budget permit it. A mode in the config file stays. Video quality → Largest video is the limit for viewers.</div>
             <dl class="kv my-2" id="card-kv"></dl>
             <p class="mt-3"><button class="btn btn-primary" type="submit" id="card-save" data-perm="settings.manage">Save</button></p>
           </form>

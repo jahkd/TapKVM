@@ -625,7 +625,9 @@ and the Pi Zero cannot capture or encode it.
 replaces the HDMI input mode. The list shows the sizes and frame rates of your card.
 - *Automatic* is correct for most cards.
 - Select *1280×720, 60 Hz* for the smoothest mouse pointer.
-- To send more than 1080p at 30, select a mode that has it. *Automatic* uses 1080p at 30.
+- *Automatic* starts with 1080p at 30. It uses a larger or faster mode when three things permit it:
+  the video encoder, *Largest video* and the *Uplink budget*. It takes only modes with the shape 16:9.
+- With the default budget, *Automatic* uses 1080p at 60 on a fast PC. For 1440p at 60 or 4K at 30, increase the budget.
 - If you connect another card that does not have the saved mode, TapKVM uses the nearest one.
 
 If you disconnect the card, the dashboard shows it. The picture comes back when you connect the card again.

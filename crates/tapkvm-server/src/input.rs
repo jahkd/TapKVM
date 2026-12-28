@@ -127,6 +127,10 @@ struct Sup {
     card_seen: Option<v4l2::VideoNode>,
     /// The mode of the card that was chosen at this start.
     card: Option<v4l2::CardMode>,
+    /// What the card lists (`v4l2-ctl --list-formats-ext`).
+    card_list: String,
+    /// The best mode of the card on Automatic, if it is not the one of the config file.
+    card_best: Option<SourceMode>,
     encoder: Encoder,
     /// `encoder` with its GStreamer element (`encoders.rs`). Changed only by [`Sup::use_encoder`].
     chosen: Candidate,
@@ -350,10 +354,42 @@ impl Sup {
         }
     }
 
+    /// The key for "this was too slow". A card on Automatic: its best mode, also while a
+    /// smaller one is in use for that reason.
+    fn setup(&self, src: SourceMode) -> Setup {
+        (self.card_best.unwrap_or(src), self.chosen.clone(), max_mode(&self.app))
+    }
+
+    /// The mode of the capture card for the settings, the encoder and the uplink of now.
+    fn pick_card(&mut self) -> (SourceMode, Option<v4l2::CardMode>) {
+        let app = self.app.clone();
+        let c = &app.cfg.video;
+        let (choice, config) = (card_choice(&app), (c.width, c.height, c.fps));
+        let of = |list: &str, want: v4l2::CardChoice| {
+            let card = v4l2::card_mode(list, want.0, want.1, want.2);
+            (card_source(want, card), card)
+        };
+        let plain = of(&self.card_list, choice.unwrap_or(config));
+        self.card_best = None;
+        if choice.is_some() {
+            return plain;
+        }
+        let rates = max_mode(&app).rates(&app.encoders.limit_of(self.backend, &self.chosen));
+        let (cap, lifted) = (fps_cap_1080(self.backend, self.encoder, self.profile), quality::board_limit_lifted(&app.db));
+        let room = app.quality.lock().unwrap().room_for_one();
+        let best =
+            of(&self.card_list, auto_card(&self.card_list, config, &rates, |src| quality::board_ladder(src, cap, lifted, &rates)[0], room));
+        if best.0 == plain.0 {
+            return plain;
+        }
+        self.card_best = Some(best.0);
+        if self.slow == Some(self.setup(best.0)) { plain } else { best }
+    }
+
     /// The levels for this source, encoder and settings.
     fn ladder(&mut self, src: SourceMode) -> Vec<Level> {
         let app = self.app.clone();
-        let setup = (src, self.chosen.clone(), max_mode(&app));
+        let setup = self.setup(src);
         if self.slow.as_ref().is_some_and(|s| *s != setup) {
             self.slow = None;
             app.input.lock().unwrap().slow = None;
@@ -501,14 +537,14 @@ impl Sup {
                 if hint.is_some_and(|h| crate::diagnose::is_no_device(&h)) {
                     self.set_hint(None);
                 }
-                let want @ (w, h, fps) = card_choice(&app).unwrap_or((c.width, c.height, c.fps));
-                let card = v4l2::card_mode(&list, w, h, fps);
                 self.app.input.lock().unwrap().card_choices = v4l2::card_choices(&list);
+                self.card_list = list;
+                let (src, card) = self.pick_card();
                 if let Some(m) = card.filter(|_| card != self.card) {
                     info!("capture card mode: {} {}x{}@{}", m.format, m.width, m.height, m.fps);
                 }
                 self.card = card;
-                Ok(card_source(want, card))
+                Ok(src)
             }
             _ => Ok(SourceMode { width: c.width, height: c.height, fps: c.fps }),
         }
@@ -825,7 +861,7 @@ impl Sup {
                     if slow_secs >= SLOW_AFTER {
                         let text = crate::diagnose::too_slow(&self.chosen.element, level, fps);
                         warn!("{text}");
-                        self.slow = Some((src, self.chosen.clone(), max_mode(&app)));
+                        self.slow = Some(self.setup(src));
                         app.input.lock().unwrap().slow = Some(text);
                         return Outcome::Reconfigure;
                     }
@@ -868,6 +904,10 @@ impl Sup {
                     }
                     Some(SupervisorCmd::ApplyQuality) => {
                         self.apply_quality_settings();
+                        // The same for the mode of the capture card.
+                        if self.backend == Backend::Uvc && self.pick_card().0 != src {
+                            return Outcome::Reconfigure;
+                        }
                         // Another largest video, or the encoder is measured now.
                         let ladder = self.ladder(src);
                         if app.quality.lock().unwrap().ladder() != ladder {
@@ -1109,6 +1149,37 @@ pub fn card_source(want: v4l2::CardChoice, card: Option<v4l2::CardMode>) -> Sour
     SourceMode { width, height, fps }
 }
 
+/// The mode of a capture card on Automatic: the one with the most pixels a second that the
+/// encoder and the settings permit. `config`: the mode of the config file, which stays if it
+/// is not the default, or if nothing is better. An encoder with the base limit always has it.
+///
+/// `top` is level 0 for a source. `room`: the bitrate that the uplink has for one viewer
+/// (`None`: it does not matter). A mode whose level 0 does not fit is of no use. The shape
+/// must be the same: a card stretches the picture of the source to the mode that it gets.
+pub fn auto_card(
+    list: &str,
+    config: v4l2::CardChoice,
+    rates: &Rates,
+    top: impl Fn(SourceMode) -> Level,
+    room: Option<u32>,
+) -> v4l2::CardChoice {
+    if config != (1920, 1080, 30) || *rates == Rates::BASIC {
+        return config;
+    }
+    let rate = |l: &Level| crate::diagnose::pixel_rate(l.width, l.height, l.fps);
+    let now = top(card_source(config, v4l2::card_mode(list, config.0, config.1, config.2)));
+    v4l2::card_choices(list)
+        .into_iter()
+        .filter(|(w, h, _)| u64::from(*w) * u64::from(config.1) == u64::from(*h) * u64::from(config.0))
+        .filter_map(|m @ (width, height, fps)| {
+            let l = top(SourceMode { width, height, fps });
+            let whole = (l.width, l.height) == (width, height) && width >= now.width && l.fps >= now.fps.min(config.2);
+            (whole && rate(&l) > rate(&now) && room.is_none_or(|r| l.bitrate_kbps <= r)).then_some((m, rate(&l)))
+        })
+        .max_by_key(|(m, rate)| (*rate, std::cmp::Reverse(m.2)))
+        .map_or(config, |(m, _)| m)
+}
+
 /// The mode that the admin chose for the capture card (D212). `None`: automatic.
 pub fn card_choice(app: &App) -> Option<v4l2::CardChoice> {
     app.db.setting("video.card_mode").ok().flatten().and_then(|s| v4l2::parse_choice(&s))
@@ -1230,6 +1301,8 @@ pub async fn run(app: Arc<App>, mut cmds: mpsc::Receiver<SupervisorCmd>) {
         device,
         card_seen: None,
         card: None,
+        card_list: String::new(),
+        card_best: None,
         encoder,
         chosen,
         profile,
@@ -1452,6 +1525,8 @@ mod sup_tests {
             renegotiated: 0,
             slow: None,
             second: Second::default(),
+            card_list: String::new(),
+            card_best: None,
         }
     }
 
@@ -1984,6 +2059,173 @@ mod sup_tests {
         })
         .await;
         assert_eq!(app.input.lock().unwrap().card_choices, [(1920, 1080, 60), (1920, 1080, 30), (1280, 720, 60)], "for the page");
+    }
+
+    const MJPG: &str = "[0]: 'MJPG' (Motion-JPEG, compressed)\n";
+    fn sizes(modes: &[(u32, u32, &[u32])]) -> String {
+        let mut t = MJPG.to_string();
+        for (w, h, rates) in modes {
+            t += &format!("\tSize: Discrete {w}x{h}\n");
+            for r in *rates {
+                t += &format!("\t\tInterval: Discrete 0.017s ({r}.000 fps)\n");
+            }
+        }
+        t
+    }
+
+    /// Automatic takes the best mode of the card for the encoder, the settings and the
+    /// uplink. With the base limit it is the mode of 1.5.1.
+    #[test]
+    fn automatic_takes_the_best_mode_that_the_encoder_can_use() {
+        let all = sizes(&[
+            (3840, 2160, &[30, 60]),
+            (2560, 1440, &[60, 30]),
+            (1920, 1200, &[60]),
+            (1920, 1080, &[120, 60, 50, 30, 25]),
+            (1600, 1200, &[60]),
+            (1280, 720, &[60, 30]),
+        ]);
+        let no = Rates::BASIC;
+        let fhd = Rates { p1080: 60, ..no };
+        let qhd = Rates { p1200: 60, p1440: 60, ..fhd };
+        let uhd = Rates { p2160: 30, ..qhd };
+        let plenty = Some(100_000);
+        let config = (1920, 1080, 30);
+        let pick = |list: &str, want, rates: &Rates, room| {
+            let none = crate::board::Video::default();
+            auto_card(list, want, rates, |src| quality::board_ladder_for(&none, src, 60, false, rates)[0], room)
+        };
+        for (list, rates, room, want, why) in [
+            (&all, no, plenty, config, "the base limit: as in 1.5.1"),
+            (&all, fhd, plenty, (1920, 1080, 60), "not 120: only 60 of them are sent"),
+            (&all, qhd, plenty, (2560, 1440, 60), "not 1200 lines: a card would change the shape of the picture"),
+            (&all, uhd, plenty, (3840, 2160, 30), "the most pixels a second"),
+            (&all, uhd, None, (3840, 2160, 30), "a pinned level 0 does not look at the uplink"),
+            (&all, uhd, Some(13_600), (1920, 1080, 60), "18 and 20 Mbit/s do not fit, 12 do"),
+            (&all, uhd, Some(11_999), (2560, 1440, 30), "10.7 Mbit/s fit"),
+            (&all, uhd, Some(5000), config, "nothing fits: no change"),
+            (&sizes(&[(1920, 1080, &[30]), (1280, 720, &[60])]), uhd, plenty, config, "720p60 has fewer pixels"),
+            (&sizes(&[(1920, 1080, &[30]), (3840, 2160, &[15])]), uhd, plenty, config, "never slower than now"),
+            (&sizes(&[(1920, 1080, &[50, 30])]), fhd, plenty, (1920, 1080, 50), "50"),
+            (&sizes(&[(1280, 720, &[30, 60])]), fhd, plenty, (1280, 720, 60), "a small card: its higher rate"),
+            (&String::new(), uhd, plenty, config, "the list cannot be read"),
+        ] {
+            assert_eq!(pick(list, config, &rates, room), want, "{why}");
+        }
+        assert_eq!(pick(&all, (1280, 720, 30), &uhd, plenty), (1280, 720, 30), "the config file has another mode: it stays");
+    }
+
+    /// The fixed rule of 1.6.0: a Raspberry Pi and each board without a source for more keep
+    /// the mode of 1.5.1.
+    #[test]
+    fn automatic_does_not_change_on_a_pi_or_an_unknown_board() {
+        use crate::pipeline::limit::{Machine, encoder_limit};
+        let all = sizes(&[(3840, 2160, &[30]), (1920, 1080, &[60, 30]), (1280, 720, &[60])]);
+        let mut better = 0;
+        for b in crate::board::all() {
+            for e in pipeline::LINUX_ORDER {
+                let m = Machine { pc: false, board_fps_1080: b.video.max_fps_1080, speed: None };
+                let rates = MaxMode::Auto.rates(&encoder_limit(Backend::Uvc, e, &m));
+                let top =
+                    |src| quality::board_ladder_for(&b.video, src, fps_cap_1080(Backend::Uvc, e, EdidProfile::P1080p30), false, &rates)[0];
+                let got = auto_card(&all, (1920, 1080, 30), &rates, top, Some(100_000));
+                if b.id.starts_with("raspberrypi/") || b.video.max_fps_1080 < 60 {
+                    assert_eq!(got, (1920, 1080, 30), "{} {e:?}", b.id);
+                }
+                better += u32::from(got == (1920, 1080, 60));
+            }
+        }
+        assert!(better > 20, "RK3588 and Orin NX use 1080p60: {better}");
+    }
+
+    /// The settings and the measured speed decide, and an encoder that was too slow for the
+    /// better mode gets the old one until something changes. It does not go up and down.
+    #[tokio::test]
+    async fn the_automatic_mode_follows_the_settings_and_the_speed() {
+        use crate::netd::nm::script::Script;
+        let (app, _tx, _rx, dir) = rig("auto-card", "exit 1");
+        let root = dir.join("root");
+        machine_with(&root, &[("video0", "USB3.0 HD Video Capture", "uvcvideo", "usb")]);
+        let list = sizes(&[(3840, 2160, &[30]), (1920, 1080, &[60, 30])]);
+        let fake = crate::netd_tools::host::Fake { root, runner: Script::new(&[("v4l2-ctl", Ok(list.as_str()))]), pm: "", os: "" };
+        let mut cfg = app.cfg.clone();
+        cfg.video.device = "/dev/video0".into();
+        let (app, _old) = crate::tests::test_app_with(cfg);
+        let mut s = sup(&app, Backend::Uvc, Encoder::Nvenc);
+        crate::netd_tools::host::with(fake, async {
+            let set = |k: &str, v: &str| app.db.set_setting(k, v).unwrap();
+            let mode = async |s: &mut Sup| {
+                s.apply_quality_settings();
+                let m = s.source_mode().await.unwrap();
+                let top = s.ladder(m)[0];
+                ((m.width, m.height, m.fps), (top.height, top.fps))
+            };
+            let (basic, better) = (((1920, 1080, 30), (1080, 30)), ((1920, 1080, 60), (1080, 60)));
+            assert_eq!(mode(&mut s).await, basic, "the speed is not known yet");
+            app.encoders.pretend_speed(500);
+            assert_eq!(mode(&mut s).await, better, "4K needs more than the default uplink");
+            set("quality.budget_kbps", "30000");
+            assert_eq!(mode(&mut s).await, ((3840, 2160, 30), (2160, 30)));
+            set("video.max_mode", "1080p60");
+            assert_eq!(mode(&mut s).await, better);
+            set("video.max_mode", "1080p30");
+            assert_eq!(mode(&mut s).await, basic);
+            set("video.max_mode", "auto");
+            set("quality.budget_kbps", "16000");
+            let (src, _) = mode(&mut s).await;
+            assert_eq!(src, better.0);
+
+            // It was too slow: the old mode, also after the next starts.
+            s.slow = Some(s.setup(SourceMode { width: src.0, height: src.1, fps: src.2 }));
+            for _ in 0..3 {
+                assert_eq!(mode(&mut s).await, basic);
+                assert!(s.slow.is_some());
+            }
+            s.use_encoder(Encoder::Va.into());
+            assert_eq!((mode(&mut s).await, s.slow.is_none()), (better, true), "another encoder is a new try");
+
+            // A mode that the admin selected stays, also a small one.
+            set("video.card_mode", "1920x1080@30");
+            assert_eq!(mode(&mut s).await, basic);
+        })
+        .await;
+    }
+
+    /// The measurement ends, or somebody saves the settings: the card changes its mode at once.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_card_changes_its_mode_when_the_speed_is_known() {
+        use crate::netd::nm::script::Script;
+        let (app, _tx, _rx, dir) = rig("card-live", "while true; do cat \"$D/au.bin\"; sleep 0.01; done");
+        let root = dir.join("root");
+        machine_with(&root, &[("video0", "USB3.0 HD Video Capture", "uvcvideo", "usb")]);
+        let list = sizes(&[(1920, 1080, &[60, 30])]);
+        let fake = crate::netd_tools::host::Fake { root, runner: Script::new(&[("v4l2-ctl", Ok(list.as_str()))]), pm: "", os: "" };
+        let mut cfg = app.cfg.clone();
+        (cfg.video.device, cfg.video.backend, cfg.video.encoder) = ("/dev/video0".into(), "uvc".into(), "nvenc".into());
+        let (app, _old) = crate::tests::test_app_with(cfg);
+        let (tx, rx) = mpsc::channel(16);
+        let task = tokio::spawn(crate::netd_tools::host::with(fake, run(app.clone(), rx)));
+        let runs = |fps: u32| {
+            let i = app.input.lock().unwrap();
+            i.source == Some((1920, 1080, fps)) && i.pipeline.contains(&format!("image/jpeg,width=1920,height=1080,framerate={fps}/1"))
+        };
+        crate::tests::eventually("1080p30", 20, || runs(30) && app.hub.status().input == InputState::Locked).await;
+        app.encoders.pretend_speed(500);
+        tx.send(SupervisorCmd::ApplyQuality).await.unwrap();
+        crate::tests::eventually("1080p60", 20, || runs(60) && app.hub.status().input == InputState::Locked).await;
+        let starts = app.input.lock().unwrap().restarts;
+        // The settings again, with no change: the picture goes on.
+        for auto in ["0", "1"] {
+            app.db.set_setting("quality.auto", auto).unwrap();
+            tx.send(SupervisorCmd::ApplyQuality).await.unwrap();
+            crate::tests::eventually("the settings are read", 5, || app.hub.status().auto_quality == (auto == "1")).await;
+        }
+        assert!(runs(60));
+        assert_eq!(app.input.lock().unwrap().restarts, starts);
+        app.db.set_setting("video.max_mode", "1080p30").unwrap();
+        tx.send(SupervisorCmd::ApplyQuality).await.unwrap();
+        crate::tests::eventually("1080p30 again", 20, || runs(30)).await;
+        task.abort();
     }
 
     /// D211: a start without a capture device waits for one. It never shows the test pattern.
