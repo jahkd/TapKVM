@@ -147,7 +147,7 @@ new measurement. A busy computer can give a low result. *Test again* repeats it.
 The old result stays in use until the new one is there.
 An ARM board never measures, because the test would stop its own picture.
 
-### Quality levels (D214)
+### Quality levels (D216)
 
 There are always four levels, so a saved level keeps its number. With an
 encoder that has the base limit, they are the same as in 1.5.1. A test compares
@@ -195,7 +195,7 @@ the same bytes, so it becomes very small when it is compressed:
 |---|---|---|
 | 720p to 4K with `x264enc`, `openh264enc`, `nvh264enc`, `vah264enc` | 76 to 287 bytes (first keyframe of `x264enc`: 774) | 1991 to 6995 bytes |
 
-The limit is 1000 bytes. Nobody measured it with the encoders of ARM boards.
+The limit is 1000 bytes.
 
 **Reasons on the page.** Each encoder shows if it works, or the short error of
 GStreamer. Hardware without an encoder shows what it lacks:
@@ -291,6 +291,24 @@ sizes with it. For this test, a false measurement was in the database. After
 
 With the NVIDIA card hidden (`CUDA_VISIBLE_DEVICES=-1`), `nvh264enc` failed its
 test, and TapKVM used the AMD encoder.
+
+## Video decoding in the desktop client (1.6.0)
+
+Run with the Linux client on the same PC: Ryzen 5 7600 with Raphael graphics + GeForce RTX 4070 SUPER,
+Ubuntu 26.04, Mesa 26.2, NVIDIA driver 620.73. The streams came from the
+encoders `nvenc`, `va`, `x264` and `openh264`, with 300 frames each. They were
+1080p, 1440p and 2160p.
+
+| Decoder | Result |
+|---|---|
+| Vulkan Video, NVIDIA | 300/300 frames of each stream, no frame of delay |
+| Vulkan Video, AMD | 300/300 frames of each stream, no frame of delay |
+| OpenH264 (software) | 300/300 frames of each stream, no frame of delay |
+
+Colours differ from OpenH264 by at most 1 of 255. Up to 1.5.1, the client lost
+most frames of the AMD encoder (`va`) in software: 280 of 300. The Windows
+client uses Vulkan Video too, and the Mac client uses VideoToolbox. What a
+computer needs: [CLIENT.md](CLIENT.md#video-decoding).
 
 ## Remote keyboard/mouse on any board (D44)
 

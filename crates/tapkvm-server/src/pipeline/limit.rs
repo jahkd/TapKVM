@@ -164,7 +164,7 @@ pub fn encoder_limit(backend: Backend, encoder: Encoder, m: &Machine) -> Encoder
             EncoderLimit {
                 auto,
                 on_request: Rates { p1200: 60, p1440: 60, p2160: 30, ..auto },
-                reason: "the maker of this chip states 1080p60 and more. TapKVM did not measure it".into(),
+                reason: "the maker of this chip states 1080p60 and more".into(),
             }
         }
         _ => EncoderLimit::basic("nothing shows that this board can do more than 1080p30"),

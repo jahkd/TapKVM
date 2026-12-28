@@ -880,6 +880,54 @@ fn preferences_are_changed_and_saved() {
     assert_eq!(a.cfg.app.theme, Theme::Dark, "cancelled: unchanged");
 }
 
+/// Video decoding starts at once, also while a stream runs, and stays in the settings file.
+#[test]
+fn video_decoding_is_changed_while_a_stream_runs() {
+    use crate::config::VideoDecoding;
+    let (mut a, _rx) = playing(true);
+    let mut w = Win::new();
+    let software = |a: &TapKvmApp| a.only_software.load(Ordering::Relaxed);
+    w.frames(&mut a, 1);
+    assert!(!software(&a), "Automatic at first");
+    a.perform_now(Action::Preferences, &w.ctx.clone());
+    w.click(&mut a, "Software");
+    w.click(&mut a, "Save");
+    w.frames(&mut a, 1);
+    assert!(software(&a) && a.current.is_some(), "the stream goes on");
+    assert_eq!(ClientConfig::load().unwrap().app.video_decoding, VideoDecoding::Software);
+    a.perform_now(Action::Preferences, &w.ctx.clone());
+    w.click(&mut a, "Automatic");
+    w.click(&mut a, "Save");
+    w.frames(&mut a, 1);
+    assert!(!software(&a));
+}
+
+/// The statistics name the decoder and say why it is software. A fault is said once.
+#[test]
+fn the_decoder_is_in_the_statistics_and_a_fault_is_said_once() {
+    let (mut a, _rx) = playing(true);
+    let mut w = Win::new();
+    a.show_stats = true;
+    let state =
+        |label: &str, why: Option<&str>| Some(crate::decode::State { label: label.into(), why: why.map(Into::into), ..Default::default() });
+    let p = {
+        a.shared.lock().unwrap().decoder = state("Vulkan Video (Card)", None);
+        w.frames(&mut a, 2)
+    };
+    assert!(p.has("decoder  Vulkan Video (Card)") && !p.has("no hardware decoding"), "{}", p.all());
+    let p = {
+        let mut s = a.shared.lock().unwrap();
+        s.decoder = state("OpenH264 (software)", Some("no picture for 1 second"));
+        s.hardware_failed = true;
+        drop(s);
+        w.frames(&mut a, 2)
+    };
+    assert!(p.has("decoder  OpenH264 (software)") && p.has("no hardware decoding: no picture for 1 second"), "{}", p.all());
+    assert!(p.has("The hardware video decoder failed."), "{}", p.all());
+    a.toast = None;
+    assert!(!w.frames(&mut a, 2).has("The hardware video decoder failed."), "once");
+}
+
 #[test]
 fn a_servers_settings_dialog_page_by_page() {
     let (mut a, _rx) = playing(true);

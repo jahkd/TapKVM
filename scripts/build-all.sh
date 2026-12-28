@@ -86,7 +86,7 @@ if [ "$ANDROID" = 1 ] && [ "$ONLY_ANDROID" = 1 ]; then
   exec scripts/build-android.sh "$@"
 fi
 [ -n "$PLAN_ONLY" ] || scripts/clean-stale.sh || true
-IMAGE=tapkvm-cross:1.100.1-6
+IMAGE=tapkvm-cross:1.100.1-7
 [ -n "$PLAN_ONLY" ] || docker image inspect "$IMAGE" >/dev/null 2>&1 || docker build -f docker/cross.Dockerfile -t "$IMAGE" .
 
 # Variants (DECISIONS.md D104): production (default) or development.
@@ -252,6 +252,7 @@ build_target() { # build_target TARGET: the server (Linux) or the client (Window
     -e CARGO_TARGET_AARCH64_PC_WINDOWS_GNULLVM_RUSTFLAGS="-C link-arg=-lunwind" -e CARGO_BUILD_JOBS \
     -e CARGO_TARGET_DIR="/cache/target-cross/by-target/$T" --user "$(id -u):$(id -g)" -e HOME=/tmp "$IMAGE" \
     bash -c "$SERVER$CLIENT"
+  if [ "$T" = x86_64-pc-windows-gnu ]; then openh264_asm_check "$TDIR/by-target/$T/$T/release" || return 1; fi
   local B b; B=$(dist_bin "$VARIANT" "$T"); mkdir -p "$B"
   # Every binary this target makes must be there: a missing one fails the
   # build (it used to leave a folder with checksums and no binaries).
@@ -285,6 +286,7 @@ build_client() { # build_client TARGET:LIBARCH: tapkvm-client and tapkvm-client-
     cargo zigbuild --release --locked --target "$T.$CLIENT_GLIBC" -p tapkvm-client
   [ -f "$TDIR/by-target/$T/$T/release/tapkvm-client" ] || { echo "error: the client build for $T made no tapkvm-client" >&2; return 1; }
   client_glibc_check "$TDIR/by-target/$T/$T/release/tapkvm-client" "$CLIENT_GLIBC" || return 1
+  if [[ "$T" == x86_64-* ]]; then openh264_asm_check "$TDIR/by-target/$T/$T/release" || return 1; fi
   cp "$TDIR/by-target/$T/$T/release/tapkvm-client" "$G/tapkvm-client"
   file "$G/tapkvm-client" | sed 's/^/    /'
   # D153: the compat build for older systems, linked for glibc $CLIENT_COMPAT_GLIBC, in
@@ -300,6 +302,7 @@ build_client() { # build_client TARGET:LIBARCH: tapkvm-client and tapkvm-client-
     cargo zigbuild --release --locked --target "$T.$CLIENT_COMPAT_GLIBC" -p tapkvm-client
   [ -f "$TDIR/by-target/$T-compat/$T/release/tapkvm-client" ] || { echo "error: the compat client build for $T made no tapkvm-client" >&2; return 1; }
   client_glibc_check "$TDIR/by-target/$T-compat/$T/release/tapkvm-client" "$CLIENT_COMPAT_GLIBC" || return 1
+  if [[ "$T" == x86_64-* ]]; then openh264_asm_check "$TDIR/by-target/$T-compat/$T/release" || return 1; fi
   cp "$TDIR/by-target/$T-compat/$T/release/tapkvm-client" "$G/tapkvm-client-compat"
   file "$G/tapkvm-client-compat" | sed 's/^/    /'
 }

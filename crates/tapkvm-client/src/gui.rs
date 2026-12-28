@@ -4,7 +4,7 @@
 //! * **tokio runtime** (background): networking (`net::run_display`), sign-in, discovery.
 //! * **router** task: splits stream events: video → decoder thread, audio →
 //!   audio player, control/status → shared UI state.
-//! * **video decoder** thread: openh264 → RGBA frame → `Shared::frame` → repaint.
+//! * **video decoder** thread: `decode` (graphics chip or OpenH264) → RGBA frame → `Shared::frame` → repaint.
 //! * **audio**: pure-Rust Opus decoder → ring buffer → cpal output callback
 //!   (volume/mute applied there from lock-free atomics, [`AudioControl`]).
 //! * **UI** (main thread): eframe/egui.
@@ -99,6 +99,10 @@ struct Shared {
     also_learned: Option<Vec<String>>,
     fps: f32,
     mbps: f32,
+    /// The video decoder in use.
+    decoder: Option<crate::decode::State>,
+    /// Hardware decoding failed: to be said once.
+    hardware_failed: bool,
     decode_errors: u64,
     /// Frames skipped because the decoder fell behind (caught up at a keyframe).
     skipped: u64,
@@ -269,54 +273,62 @@ enum VideoMsg {
     Au { keyframe: bool, reset: bool, pts_us: u64, data: Vec<u8> },
 }
 
-fn spawn_video_decoder(shared: Arc<Mutex<Shared>>, ctx: egui::Context) -> smpsc::SyncSender<VideoMsg> {
+fn spawn_video_decoder(
+    shared: Arc<Mutex<Shared>>,
+    ctx: egui::Context,
+    open: crate::decode::Opener,
+    only_software: Arc<AtomicBool>,
+) -> smpsc::SyncSender<VideoMsg> {
+    use crate::decode::{Decoding, Step};
     // Bounded: if decoding falls behind we drop frames until the next keyframe.
     let (tx, rx) = smpsc::sync_channel::<VideoMsg>(30);
     std::thread::Builder::new()
         .name("tapkvm-video".into())
         .spawn(move || {
-            use openh264::formats::YUVSource;
-            let mut dec = match openh264::decoder::Decoder::new() {
+            let mut dec = match Decoding::new(open, only_software) {
                 Ok(d) => d,
                 Err(e) => {
                     shared.lock().unwrap().fatal = Some(format!("H.264 decoder init failed: {e}"));
                     return;
                 }
             };
+            let mut state = dec.state();
+            shared.lock().unwrap().decoder = Some(state.clone());
             let mut rgba = Vec::new();
-            let mut need_key = true;
+            let mut joins = 0;
             while let Ok(VideoMsg::Au { keyframe, reset, pts_us, data }) = rx.recv() {
-                if reset {
-                    if let Ok(d) = openh264::decoder::Decoder::new() {
-                        dec = d;
+                {
+                    let mut s = shared.lock().unwrap();
+                    if std::mem::replace(&mut joins, s.joins) != s.joins {
+                        dec.new_connection();
                     }
-                    need_key = true;
-                    shared.lock().unwrap().shown = None;
+                    if reset {
+                        s.shown = None;
+                    }
                 }
-                if need_key && !keyframe {
-                    continue;
-                }
-                need_key = false;
-                match dec.decode(&data) {
-                    Ok(Some(yuv)) => {
-                        let (w, h) = yuv.dimensions();
-                        rgba.resize(w * h * 4, 0);
-                        yuv.write_rgba8(&mut rgba);
-                        let mut s = shared.lock().unwrap();
+                let step = dec.feed(&data, keyframe, reset, &mut rgba);
+                let mut s = shared.lock().unwrap();
+                match step {
+                    Step::Picture((w, h)) => {
                         s.frame_seq += 1;
                         let seq = s.frame_seq;
                         let old = s.frame.replace(Frame { w, h, rgba: std::mem::take(&mut rgba), seq });
                         // The buffer of the replaced picture is used for the next one.
                         rgba = old.map(|f| f.rgba).unwrap_or_default();
                         s.shown = Some((pts_us, Instant::now()));
-                        drop(s);
-                        ctx.request_repaint();
                     }
-                    Ok(None) => {}
-                    Err(_) => {
-                        shared.lock().unwrap().decode_errors += 1;
-                        need_key = true;
-                    }
+                    Step::Nothing => {}
+                    Step::Error => s.decode_errors += 1,
+                }
+                let now = dec.state();
+                if now != state {
+                    s.hardware_failed |= now.failed && !state.failed;
+                    s.decoder = Some(now.clone());
+                    state = now;
+                }
+                drop(s);
+                if matches!(step, Step::Picture(_)) {
+                    ctx.request_repaint();
                 }
             }
         })
@@ -487,6 +499,9 @@ fn joined(s: &mut Shared, connection: String) {
     s.connected = true;
     s.connection = connection;
     s.joins += 1;
+    if let Some(d) = &mut s.decoder {
+        d.new_connection();
+    }
 }
 
 /// The link dropped: what the box said about this connection goes with it
@@ -534,6 +549,8 @@ fn route(
     let mut generation = None;
     let mut audio_generation = None;
     let mut dropping = false;
+    // What the box knows about the decoder.
+    let mut told: Option<Control> = None;
     let (mut frames, mut bytes, mut since) = (0u32, 0u64, Instant::now());
     while let Some(ev) = rx.blocking_recv() {
         match ev {
@@ -542,6 +559,7 @@ fn route(
                     if attempt == 1 { "connecting…".into() } else { format!("reconnecting (attempt {attempt})…") };
             }
             StreamEvent::Connected { server_name, user, version, role, encrypted, tunnel } => {
+                told = None;
                 let mut s = shared.lock().unwrap();
                 s.conn = ConnInfo { version, role, encrypted: Some(encrypted), tunnel };
                 joined(
@@ -662,6 +680,14 @@ fn route(
                 }
             }
             _ => {}
+        }
+        {
+            let s = shared.lock().unwrap();
+            let now = s.decoder.as_ref().filter(|_| s.connected).map(crate::decode::State::message);
+            if now.is_some() && now != told {
+                let _ = now.clone().map(|m| out_tx.send(m));
+                told = now;
+            }
         }
         if since.elapsed() >= Duration::from_secs(1) {
             let secs = since.elapsed().as_secs_f32();
@@ -891,6 +917,8 @@ pub struct TapKvmApp {
     /// Volume/mute changed and not yet saved (saved ~1 s after the last change).
     audio_prefs_dirty: Option<Instant>,
     show_stats: bool,
+    /// Video decoding: Software. The decoder thread looks at it before each keyframe.
+    only_software: Arc<AtomicBool>,
     /// Short message at the bottom of the video (snapshot saved, …) and its expiry.
     toast: Option<(String, Instant)>,
     /// The update checks of this run (D170).
@@ -1032,6 +1060,7 @@ impl TapKvmApp {
             audio_ctl,
             audio_prefs_dirty: None,
             show_stats: false,
+            only_software: Arc::default(),
             toast: None,
             schedule: crate::auto_update::Schedule::without_start(Instant::now()),
             update_notice: None,
@@ -1260,8 +1289,9 @@ impl TapKvmApp {
             self.set_fullscreen(true, ctx);
         }
         self.as_display = watch::Sender::new(self.is_display());
+        self.pass_on_decoding();
         self.rt.spawn(net::run_display(server.clone(), self.as_display.subscribe(), tx, out_rx, stop_rx));
-        let vtx = spawn_video_decoder(self.shared.clone(), ctx.clone());
+        let vtx = spawn_video_decoder(self.shared.clone(), ctx.clone(), crate::decode::opener(), self.only_software.clone());
         let shared = self.shared.clone();
         let ctx2 = ctx.clone();
         let audio_on = self.audio_on;
@@ -1277,6 +1307,11 @@ impl TapKvmApp {
         self.stop = Some(stop_tx);
         self.current = Some(server);
         self.screen = Screen::Player;
+    }
+
+    /// The setting Video decoding, for the decoder thread.
+    fn pass_on_decoding(&self) {
+        self.only_software.store(self.cfg.app.video_decoding == crate::config::VideoDecoding::Software, Ordering::Relaxed);
     }
 
     /// A display that nobody sits at. Out of full screen, a person uses the window.
@@ -2067,6 +2102,10 @@ impl TapKvmApp {
 impl TapKvmApp {
     /// One frame of the whole window.
     fn draw(&mut self, ui: &mut egui::Ui) {
+        self.pass_on_decoding();
+        if std::mem::take(&mut self.shared.lock().unwrap().hardware_failed) {
+            self.notify("The hardware video decoder failed. The app now decodes in software. View → Statistics shows the reason.".into());
+        }
         if let Some(e) = self.shared.lock().unwrap().record_error.take() {
             self.recording_since = None;
             self.dialog = Some(dialogs::Dialog::Message { title: "Recording stopped".into(), text: e });
@@ -2427,6 +2466,12 @@ impl TapKvmApp {
                 t += &format!("stream   {}×{} @ {} fps, {} kbit/s target\n", v.width, v.height, v.fps, v.bitrate_kbps);
             }
             t += &format!("received {fps:.1} fps · {mbps:.2} Mbit/s\n");
+            if let Some(d) = &s.decoder {
+                t += &format!("decoder  {}\n", d.label);
+                if let Some(why) = &d.why {
+                    t += &format!("         no hardware decoding: {why}\n");
+                }
+            }
             t += &format!("decode   {} errors · {} skipped\n", s.decode_errors, s.skipped);
             t += &format!(
                 "audio    {} ms queued (aims for {} ms, {} dropouts) · {}\n",

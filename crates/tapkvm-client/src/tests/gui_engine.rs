@@ -209,6 +209,88 @@ fn video_goes_to_the_decoder_and_a_full_decoder_skips_to_the_next_keyframe() {
     drop(tx);
 }
 
+/// The box hears about the decoder after each sign-in, and again when it changes.
+#[test]
+fn the_box_is_told_which_decoder_is_in_use() {
+    use crate::decode::{Claim, State};
+    let mut r = router(None, 4);
+    let connected = || StreamEvent::Connected {
+        server_name: "Rack".into(),
+        user: "ann".into(),
+        version: "1.6.0".into(),
+        role: "admin".into(),
+        encrypted: true,
+        tunnel: false,
+    };
+    let state = |hardware, width| {
+        Some(State {
+            id: if hardware { "vulkan" } else { "openh264" },
+            hardware,
+            claim: Claim { width, height: 2160, fps: 60 },
+            full_claim: Claim { width: width.max(1920), height: 2160, fps: 60 },
+            ..Default::default()
+        })
+    };
+    r.shared.lock().unwrap().decoder = state(false, 1920);
+    r.send(StreamEvent::Connecting { attempt: 1 });
+    r.wait("connecting", |s| s.connection == "connecting…");
+    assert!(r.out.try_recv().is_err(), "nothing before the sign-in");
+    let told = |r: &mut Router, what: &str| {
+        let until = Instant::now() + Duration::from_secs(5);
+        loop {
+            match r.out.try_recv() {
+                Ok(Control::DecoderInfo { decoder, hardware, width, .. }) => break (decoder, hardware, width),
+                _ => assert!(Instant::now() < until, "{what}"),
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    r.send(connected());
+    assert_eq!(told(&mut r, "after the sign-in"), ("openh264".into(), false, 1920));
+    r.shared.lock().unwrap().decoder = state(true, 3840);
+    r.send(video(true, false, 1, 0));
+    assert_eq!(told(&mut r, "after a change"), ("vulkan".into(), true, 3840));
+    r.send(video(false, false, 1, 100));
+    r.send(StreamEvent::Connecting { attempt: 2 });
+    r.wait("again", |s| s.connection.starts_with("reconnecting"));
+    assert!(!std::iter::from_fn(|| r.out.try_recv().ok()).any(|c| matches!(c, Control::DecoderInfo { .. })), "once");
+    r.send(connected());
+    assert_eq!(told(&mut r, "after a new sign-in"), ("vulkan".into(), true, 3840));
+    // A busy moment lowered the claim. The box of a new connection hears the full one, once.
+    r.shared.lock().unwrap().decoder = state(false, 1280);
+    r.send(video(false, false, 1, 200));
+    assert_eq!(told(&mut r, "the lower claim"), ("openh264".into(), false, 1280));
+    r.send(connected());
+    assert_eq!(told(&mut r, "the full claim"), ("openh264".into(), false, 1920));
+}
+
+/// The decoder thread hears of a new connection from the shared state.
+#[test]
+fn a_new_connection_opens_the_graphics_chip_again() {
+    let opened = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = opened.clone();
+    let open: crate::decode::Opener = Arc::new(move || {
+        count.fetch_add(1, Ordering::Relaxed);
+        let (tx, rx) = smpsc::channel();
+        tx.send(Err("no driver".into())).unwrap();
+        rx
+    });
+    let shared = Arc::new(Mutex::new(Shared::default()));
+    let tx = spawn_video_decoder(shared.clone(), egui::Context::default(), open, Arc::default());
+    let key = h264_keyframe(320, 240);
+    let mut n = 0;
+    let mut play = || {
+        n += 1;
+        tx.send(VideoMsg::Au { keyframe: true, reset: true, pts_us: n, data: key.clone() }).unwrap();
+        wait(&shared, "a frame", |s| s.frame.as_ref().is_some_and(|f| f.seq == n));
+        opened.load(Ordering::Relaxed)
+    };
+    joined(&mut shared.lock().unwrap(), "first".into());
+    assert_eq!((play(), play()), (1, 1));
+    joined(&mut shared.lock().unwrap(), "second".into());
+    assert_eq!((play(), play()), (2, 2), "one time for each connection");
+}
+
 fn playing_player() -> AudioPlayer {
     AudioPlayer { playing: true, ..AudioPlayer::silent() }
 }
@@ -293,10 +375,15 @@ fn h264_keyframe(w: usize, h: usize) -> Vec<u8> {
     enc.encode(&yuv).unwrap().to_vec()
 }
 
+/// The decoder thread, without a graphics chip.
+fn video_decoder(shared: &Arc<Mutex<Shared>>) -> smpsc::SyncSender<VideoMsg> {
+    spawn_video_decoder(shared.clone(), egui::Context::default(), crate::decode::opener(), Arc::default())
+}
+
 #[test]
 fn the_decoder_thread_shows_frames_from_a_keyframe_and_recovers_from_errors() {
     let shared = Arc::new(Mutex::new(Shared::default()));
-    let tx = spawn_video_decoder(shared.clone(), egui::Context::default());
+    let tx = video_decoder(&shared);
     let key = h264_keyframe(320, 240);
     // Before a keyframe nothing can be decoded: skipped.
     tx.send(VideoMsg::Au { keyframe: false, reset: false, pts_us: 1, data: key.clone() }).unwrap();
@@ -313,6 +400,27 @@ fn the_decoder_thread_shows_frames_from_a_keyframe_and_recovers_from_errors() {
     tx.send(VideoMsg::Au { keyframe: true, reset: true, pts_us: 4, data: key }).unwrap();
     wait(&shared, "the next frame", |s| s.frame.as_ref().is_some_and(|f| f.seq >= 2));
     drop(tx);
+}
+
+/// The access units of a test stream (each starts with an access unit delimiter).
+fn access_units(stream: &[u8]) -> Vec<&[u8]> {
+    let starts: Vec<usize> = (0..stream.len()).filter(|&i| stream[i..].starts_with(&[0, 0, 0, 1, 9])).chain([stream.len()]).collect();
+    starts.windows(2).map(|w| &stream[w[0]..w[1]]).collect()
+}
+
+/// The hardware encoder of an AMD PC sends High profile with picture order type 0. OpenH264
+/// lost a buffer with each picture of it: after 4 pictures it failed until the next keyframe.
+#[test]
+fn a_stream_of_an_amd_encoder_plays_whole_and_without_a_delay() {
+    let shared = Arc::new(Mutex::new(Shared::default()));
+    let tx = video_decoder(&shared);
+    let aus = access_units(include_bytes!("fixtures/high-poc0-amd.h264"));
+    assert_eq!(aus.len(), 20);
+    for (i, au) in aus.iter().enumerate() {
+        tx.send(VideoMsg::Au { keyframe: i == 0, reset: false, pts_us: i as u64, data: au.to_vec() }).unwrap();
+        wait(&shared, "this picture, before the next one is sent", |s| s.shown.is_some_and(|(p, _)| p == i as u64));
+    }
+    assert_eq!(shared.lock().unwrap().decode_errors, 0);
 }
 
 #[test]
@@ -835,7 +943,7 @@ fn the_sound_comes_back_with_the_device() {
 #[test]
 fn pictures_of_different_sizes_are_whole_and_opaque() {
     let shared = Arc::new(Mutex::new(Shared::default()));
-    let tx = spawn_video_decoder(shared.clone(), egui::Context::default());
+    let tx = video_decoder(&shared);
     for (i, (w, h)) in [(320, 240), (160, 128), (640, 480)].into_iter().enumerate() {
         tx.send(VideoMsg::Au { keyframe: true, reset: true, pts_us: i as u64, data: h264_keyframe(w, h) }).unwrap();
         wait(&shared, "a frame", |s| s.frame.as_ref().is_some_and(|f| f.seq == i as u64 + 1));

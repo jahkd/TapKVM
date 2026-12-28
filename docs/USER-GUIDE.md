@@ -254,7 +254,7 @@ While you watch:
 | **F** or double-click | Full screen. **Esc** always leaves it, also while you control the source. To send Esc to the source, leave full screen or use the window. In full screen, one bar stays at the top. It has the menu, the toolbar with *Take control* / *Release control*, *Exit full screen* and *Quit*, and the status line. While you control the source, only **Esc** and **Ctrl+Alt+R** go to the app. Every other key goes to the source. When you leave full screen, you give back the control that you took in full screen. Control that you took in the window stays. A screen set to *Preferences → Full screen at login* shows the same bar |
 | **M** / 🔊 | Mute / unmute |
 | **+** / **−** | Volume |
-| **S** | Statistics (frame rate, bitrate, errors, audio sync) |
+| **S** | Statistics (frame rate, bitrate, video decoder, errors, audio sync) |
 | **P** | Save a snapshot (PNG) to your Pictures folder |
 | **R** / *File → Start recording* | Record the picture (`.h264`) and sound (`.ogg`) to Videos/TapKVM, or to the snapshots folder set in Preferences. **R** again (*File → Stop recording*) stops |
 | **🖱 Take control** | For people with the remote-control permission: mouse and keyboard go to the source (§7). **Ctrl+Alt+R** gives back control |
@@ -263,6 +263,10 @@ By default, the app **stretches the picture to the window**. *View → Picture
 size* changes it for the box that you watch (*Stretch to window*, *Fit to
 window*, *Fill window (crop)*, *Actual size (1:1)*). *File → Server settings…*
 (or *Settings…* in the server list) keeps the choice for that box.
+
+The graphics chip of your computer decodes the video if its driver can. If not,
+the app decodes in software. *Preferences → Video → Video decoding* changes it
+([CLIENT.md](CLIENT.md#video-decoding)).
 
 If the input or the network fails, **the last picture stays on the screen**
 with a message (*No HDMI signal*, *Reconnecting…*). The app then continues
@@ -1196,6 +1200,7 @@ asks you to allow the installation.
 | *No signal* | Is the source on and set to send HDMI? Disconnect and connect again the HDMI cable and the ribbon cable (power off first). *Rescan input*. Try *HDMI input mode → 720p 60 Hz* |
 | *No signal, probably HDCP* | The source encrypts its output (streaming boxes, Blu-ray). TapKVM cannot show copy-protected video. Many devices can turn off HDCP in their menu |
 | *Unsupported mode* | Set the source to 1080p or 720p (§8) |
+| The picture in the app is wrong, or the app says that the hardware video decoder failed | Set *Preferences → Video → Video decoding* to *Software*. Update the graphics driver of the computer |
 | Picture stutters | Check the signal in *Dashboard → Network*. Move the box or the router. Decrease the *Uplink budget*. Use fewer viewers at the same time |
 | *No audio* | The audio wires are not connected (C790), or the source sends no sound |
 | App says the certificate changed | This is normal after a reinstall, a restored backup or a new certificate. Compare the new fingerprint with the dashboard, then *Accept new certificate* |

@@ -183,3 +183,17 @@ client_glibc_check() {
   echo "error: $1 needs glibc $g, newer than the $2 it is built for (D153)" >&2
   return 1
 }
+
+# openh264_asm_check DIR: every OpenH264 library that was built under DIR has its x64
+# assembly; else says so, returns 1. Without nasm, the crate's build goes on with no
+# assembly and the client decodes more slowly (up to 1.5.1).
+openh264_asm_check() {
+  local f n=0
+  while IFS= read -r f; do
+    n=$((n + 1))
+    LC_ALL=C grep -aqE '[A-Za-z0-9]_(sse2|ssse3|sse41|avx2)' "$f" && continue
+    echo "error: $f has no assembly: nasm was missing when it was built. Build with nasm, after you delete $1" >&2
+    return 1
+  done < <(find "$1" -name 'libopenh264*.a')
+  [ "$n" -gt 0 ] || { echo "error: no OpenH264 library under $1" >&2; return 1; }
+}

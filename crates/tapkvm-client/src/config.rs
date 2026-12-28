@@ -222,6 +222,16 @@ pub enum Theme {
     Light,
 }
 
+/// What decodes the video on this computer.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum VideoDecoding {
+    /// The graphics chip if it works, else software.
+    #[default]
+    Automatic,
+    Software,
+}
+
 /// App-wide settings (D124).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
@@ -249,6 +259,8 @@ pub struct AppPrefs {
     pub confirm_close: bool,
     pub show_toolbar: bool,
     pub show_status_bar: bool,
+    #[serde(deserialize_with = "known_or_default")]
+    pub video_decoding: VideoDecoding,
 }
 
 impl Default for AppPrefs {
@@ -265,6 +277,7 @@ impl Default for AppPrefs {
             confirm_close: true,
             show_toolbar: true,
             show_status_bar: true,
+            video_decoding: VideoDecoding::Automatic,
         }
     }
 }
@@ -283,7 +296,7 @@ impl AppPrefs {
     pub fn take_changes(&mut self, from: &Self, to: &Self) {
         take_changes!(self, from, to: Self {
             theme, ui_scale, snapshot_dir, check_updates, update_from_github, update_repo, install_updates,
-            connect_on_start, confirm_close, show_toolbar, show_status_bar
+            connect_on_start, confirm_close, show_toolbar, show_status_bar, video_decoding
         });
     }
 }
@@ -1363,6 +1376,20 @@ token = "t"
         a.name_device(&a.default_device_name());
         assert_eq!(a.device_name, None);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A file from before 1.6.0, and a value of a later version: Automatic.
+    #[test]
+    fn video_decoding_is_read_from_every_settings_file() {
+        let read = |t: &str| toml::from_str::<AppPrefs>(t).unwrap();
+        assert_eq!(read("theme = \"dark\"").video_decoding, VideoDecoding::Automatic);
+        assert_eq!(read("video_decoding = \"software\"").video_decoding, VideoDecoding::Software);
+        let later = read("video_decoding = \"quantum\"\ntheme = \"dark\"");
+        assert_eq!((later.video_decoding, later.theme), (VideoDecoding::Automatic, Theme::Dark));
+        let (was, now) = (AppPrefs::default(), AppPrefs { video_decoding: VideoDecoding::Software, ..Default::default() });
+        let mut other = AppPrefs { theme: Theme::Light, ..Default::default() };
+        other.take_changes(&was, &now);
+        assert_eq!((other.video_decoding, other.theme), (VideoDecoding::Software, Theme::Light));
     }
 
     #[test]

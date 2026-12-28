@@ -14,6 +14,7 @@
 use serde::{Deserialize, Serialize};
 
 pub mod api;
+pub mod h264;
 
 /// Bumped on any incompatible change to framing or control messages.
 pub const PROTOCOL_VERSION: u8 = 1;
@@ -206,7 +207,7 @@ pub enum Control {
         buffer_ms: u32,
     },
 
-    /// The largest picture that this viewer can play without a delay (D214), and
+    /// The largest picture that this viewer can play without a delay (D216), and
     /// how it decodes. Sent after `auth_ok`, and again when the decoder changes
     /// (hardware failed, software took over). It is a claim of the viewer: the
     /// server uses it only to select a stream, never for a permission. A viewer

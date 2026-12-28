@@ -4,7 +4,7 @@
 use super::TapKvmApp;
 use super::actions::{Action, shortcuts};
 use super::admin_page::{PageAsk, remote_words};
-use crate::config::{AppPrefs, LocalCursor, Profile, Scaling, Theme};
+use crate::config::{AppPrefs, LocalCursor, Profile, Scaling, Theme, VideoDecoding};
 use crate::tls;
 use eframe::egui;
 
@@ -398,7 +398,7 @@ impl TapKvmApp {
             row(ui, "Runs on", format!("{} ({})", std::env::consts::OS, std::env::consts::ARCH));
             row(ui, "Settings file", egui::RichText::new(crate::config::path().display().to_string()).monospace());
             row(ui, "Licence", "MIT. Open-source parts are listed in THIRD_PARTY_NOTICES.md.");
-            row(ui, "Video", "H.264, decoded in software (OpenH264 by Cisco)");
+            row(ui, "Video", "H.264, decoded by the graphics chip or in software (OpenH264 by Cisco)");
             row(ui, "Security", "TLS to the box with its certificate pinned on first use");
         });
         ui.add_space(4.0);
@@ -541,6 +541,17 @@ impl TapKvmApp {
                 ui.horizontal(|ui| {
                     ui.checkbox(&mut draft.show_toolbar, "Toolbar");
                     ui.checkbox(&mut draft.show_status_bar, "Status bar");
+                });
+                ui.end_row();
+            });
+            heading(ui, "Video");
+            egui::Grid::new("pref-video").num_columns(2).spacing([16.0, 6.0]).show(ui, |ui| {
+                ui.label("Video decoding");
+                ui.horizontal(|ui| {
+                    ui.radio_value(&mut draft.video_decoding, VideoDecoding::Automatic, "Automatic")
+                        .on_hover_text("The graphics chip decodes the video if it can. If not, the app does it in software.");
+                    ui.radio_value(&mut draft.video_decoding, VideoDecoding::Software, "Software")
+                        .on_hover_text("Select this if the picture is wrong or stops. The change starts at once.");
                 });
                 ui.end_row();
             });

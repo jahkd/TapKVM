@@ -1,0 +1,608 @@
+//! Tests of `decode.rs`: the choice between hardware and software, and the other process
+//! with a stand-in for the graphics chip. No real graphics chip.
+
+use super::worker::{Chip, Link, Pipes, open_with, serve};
+use super::*;
+use std::sync::atomic::AtomicUsize;
+
+const AMD: &[u8] = include_bytes!("fixtures/high-poc0-amd.h264");
+pub const SIZE: Size = (320, 240);
+
+pub fn aus() -> Vec<&'static [u8]> {
+    let starts: Vec<usize> = (0..AMD.len()).filter(|&i| AMD[i..].starts_with(&[0, 0, 0, 1, 9])).chain([AMD.len()]).collect();
+    starts.windows(2).map(|w| &AMD[w[0]..w[1]]).collect()
+}
+
+/// What the stand-in does instead of a picture.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Fault {
+    None,
+    Error,
+    Nothing,
+    WrongSize,
+    Hang,
+    Dies,
+    WrongPicture,
+}
+
+/// The picture of an access unit as NV12, from OpenH264.
+pub fn nv12_of(dec: &mut openh264::decoder::Decoder, au: &[u8]) -> Result<(Size, Vec<u8>), String> {
+    use openh264::formats::YUVSource;
+    let yuv = dec.decode(au).map_err(|e| e.to_string())?.ok_or("no picture")?;
+    let (w, h) = yuv.dimensions();
+    let (sy, su, _) = yuv.strides();
+    let mut out: Vec<u8> = yuv.y().chunks(sy).take(h).flat_map(|r| r[..w].to_vec()).collect();
+    for y in 0..h / 2 {
+        out.extend((0..w / 2).flat_map(|x| [yuv.u()[y * su + x], yuv.v()[y * su + x]]));
+    }
+    Ok(((w, h), out))
+}
+
+/// Decodes with OpenH264, until the fault starts with access unit `at` (the test pictures count too).
+struct StandIn {
+    api: &'static str,
+    dec: openh264::decoder::Decoder,
+    fault: Fault,
+    at: usize,
+    seen: usize,
+}
+
+impl Chip for StandIn {
+    fn api(&self) -> &'static str {
+        self.api
+    }
+    fn name(&self) -> String {
+        "Stand-in\nchip".into()
+    }
+    fn largest(&self) -> (u32, u32) {
+        (4096, 4096)
+    }
+    fn decode(&mut self, au: &[u8]) -> Result<Option<(Size, Vec<u8>)>, String> {
+        self.seen += 1;
+        let fault = if self.seen > self.at { self.fault } else { Fault::None };
+        match fault {
+            Fault::Error => return Err("lost the device".into()),
+            Fault::Nothing => return Ok(None),
+            Fault::Hang => std::thread::sleep(Duration::from_secs(3)),
+            Fault::Dies => panic!("the driver crashed (a part of the test)"),
+            _ => {}
+        }
+        let ((w, h), out) = nv12_of(&mut self.dec, &h264::low_delay(au, h264::Reader::OpenH264))?;
+        match fault {
+            Fault::WrongSize => Ok(Some(((w, h / 2), out[..w * h * 3 / 4].to_vec()))),
+            Fault::WrongPicture => Ok(Some(((w, h), vec![0; out.len()]))),
+            _ => Ok(Some(((w, h), out))),
+        }
+    }
+    fn reset(&mut self) -> Result<(), String> {
+        self.dec = openh264::decoder::Decoder::new().map_err(|e| e.to_string())?;
+        Ok(())
+    }
+}
+
+type AnyChip = Box<dyn FnOnce() -> Box<dyn Chip> + Send>;
+
+fn stand_in_chip(api: &'static str, fault: Fault, at: usize) -> AnyChip {
+    Box::new(move || Box::new(StandIn { api, dec: openh264::decoder::Decoder::new().unwrap(), fault, at, seen: 0 }))
+}
+
+/// The other process as a thread.
+fn serves(chip: Option<Result<AnyChip, String>>) -> std::io::Result<Pipes> {
+    let (their_in, to) = std::io::pipe()?;
+    let (from, their_out) = std::io::pipe()?;
+    std::thread::spawn(move || {
+        let _ = serve(chip.map(|c| c.map(|make| make())), their_in, their_out);
+    });
+    Ok(Pipes { to: Box::new(to), from: Box::new(from), end: Box::new(|| {}), reap: Box::new(|| {}) })
+}
+
+fn stand_in(chip: Option<Result<(Fault, usize), String>>) -> std::io::Result<Pipes> {
+    serves(chip.map(|c| c.map(|(fault, at)| stand_in_chip("vulkan", fault, at))))
+}
+
+/// The test pictures are 6, then 6 again for the time.
+const TESTED: usize = 12;
+
+fn opens_with(fault: Fault, at: usize) -> Result<Box<dyn Decoder>, String> {
+    open_with(&|n| stand_in((n == 0).then_some(Ok((fault, at)))), (320, 240))
+}
+
+/// A decoder with a claim that the test selects: the real one depends on the computer.
+struct Claims(Box<dyn Decoder>, Claim);
+
+impl Decoder for Claims {
+    fn id(&self) -> &'static str {
+        self.0.id()
+    }
+    fn label(&self) -> String {
+        self.0.label()
+    }
+    fn claim(&self) -> Claim {
+        self.1
+    }
+    fn decode(&mut self, au: &[u8], rgba: &mut Vec<u8>) -> Result<Option<Size>, String> {
+        self.0.decode(au, rgba)
+    }
+    fn reset(&mut self) -> Result<(), String> {
+        self.0.reset()
+    }
+}
+
+/// 2160p at this many pictures a second.
+fn uhd(fps: u32) -> Claim {
+    Claim { width: 3840, height: 2160, fps }
+}
+
+/// The decoding with a stand-in that is ready at once. Both claim the same.
+fn decoding(fault: Fault, good: usize) -> (Decoding, Arc<AtomicBool>, Arc<AtomicUsize>) {
+    decoding_with(fault, good, uhd(60), uhd(60))
+}
+
+fn decoding_with(fault: Fault, good: usize, chip: Claim, software: Claim) -> (Decoding, Arc<AtomicBool>, Arc<AtomicUsize>) {
+    let (setting, opened) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicUsize::new(0)));
+    let count = opened.clone();
+    let open: Opener = Arc::new(move || {
+        count.fetch_add(1, Ordering::Relaxed);
+        let (tx, rx) = mpsc::channel();
+        tx.send(opens_with(fault, TESTED + good).map(|d| Box::new(Claims(d, chip)) as Box<dyn Decoder>)).unwrap();
+        rx
+    });
+    let mut d = Decoding::new(open, setting.clone()).unwrap();
+    d.software.claim = software;
+    (d, setting, opened)
+}
+
+/// Some pictures from a keyframe on. Is the graphics chip in use after them?
+fn plays(d: &mut Decoding) -> bool {
+    let mut rgba = vec![];
+    for (i, au) in aus().iter().enumerate().take(4) {
+        assert_eq!(d.feed(au, i == 0, false, &mut rgba), Step::Picture(SIZE), "picture {i}");
+    }
+    d.state().hardware
+}
+
+/// What OpenH264 makes of the stream.
+fn reference() -> Vec<Vec<u8>> {
+    let mut sw = Software::new().unwrap();
+    aus()
+        .iter()
+        .map(|au| {
+            let mut rgba = vec![];
+            assert_eq!(sw.decode(au, &mut rgba), Ok(Some(SIZE)));
+            rgba
+        })
+        .collect()
+}
+
+#[test]
+fn the_graphics_chip_takes_over_at_a_keyframe_with_the_same_pictures() {
+    let (mut d, _, _) = decoding(Fault::None, 0);
+    let mut rgba = vec![];
+    assert_eq!(d.feed(aus()[1], false, false, &mut rgba), Step::Nothing, "nothing before a keyframe");
+    assert!(!d.state().hardware);
+    for (i, (au, right)) in aus().iter().zip(reference()).enumerate() {
+        assert_eq!(d.feed(au, i == 0, false, &mut rgba), Step::Picture(SIZE), "picture {i}, with no delay");
+        assert!(rgba.iter().zip(&right).all(|(a, b)| a.abs_diff(*b) <= 1), "the colours of picture {i}");
+    }
+    let s = d.state();
+    assert_eq!((s.label.as_str(), s.hardware, s.why, s.failed), ("Vulkan Video (Stand-in chip)", true, None, false));
+    assert!(s.claim.width >= 1280 && s.claim.fps >= 1);
+}
+
+#[test]
+fn each_fault_of_the_hardware_leads_to_software() {
+    for (fault, why) in [
+        (Fault::Error, "lost the device"),
+        (Fault::Nothing, "it holds pictures back"),
+        (Fault::WrongSize, "a picture of 320×120 in place of 320×240"),
+        (Fault::Hang, "the graphics driver does not answer"),
+        (Fault::Dies, "the graphics driver stopped"),
+    ] {
+        let (mut d, _, opened) = decoding(fault, 3);
+        let mut rgba = vec![];
+        let aus = aus();
+        for (i, au) in aus.iter().enumerate().take(3) {
+            assert_eq!(d.feed(au, i == 0, false, &mut rgba), Step::Picture(SIZE), "{fault:?}");
+        }
+        let start = Instant::now();
+        let mut steps = vec![];
+        while d.state().hardware {
+            steps.push(d.feed(aus[3 + steps.len()], false, false, &mut rgba));
+            assert!(steps.len() <= 2, "{fault:?}: {steps:?}");
+        }
+        assert!(start.elapsed() < Duration::from_millis(2500), "{fault:?} took {:?}", start.elapsed());
+        assert_eq!(steps.last(), Some(&Step::Error), "{fault:?}");
+        let s = d.state();
+        assert_eq!((s.label.as_str(), s.why.as_deref(), s.failed), ("OpenH264 (software)", Some(why), true));
+        // Only the next keyframe can be decoded, then all of them.
+        assert_eq!(d.feed(aus[6], false, false, &mut rgba), Step::Nothing);
+        for (i, au) in aus.iter().enumerate() {
+            assert_eq!(d.feed(au, i == 0, false, &mut rgba), Step::Picture(SIZE), "{fault:?}");
+        }
+        assert!(!d.state().hardware && opened.load(Ordering::Relaxed) == 1, "not tried again by itself");
+    }
+}
+
+/// The picture of a keyframe is not lost with the hardware.
+#[test]
+fn a_fault_at_a_keyframe_costs_no_picture() {
+    let (mut d, _, _) = decoding(Fault::Error, 0);
+    let mut rgba = vec![];
+    assert_eq!(d.feed(aus()[0], true, false, &mut rgba), Step::Picture(SIZE));
+    assert!(d.state().failed && !d.state().hardware);
+    assert_eq!(d.feed(aus()[1], false, false, &mut rgba), Step::Picture(SIZE));
+}
+
+#[test]
+fn the_setting_works_while_a_stream_runs() {
+    let (mut d, software, opened) = decoding(Fault::None, 0);
+    let mut rgba = vec![];
+    let mut play = |d: &mut Decoding| {
+        for (i, au) in aus().iter().enumerate().take(4) {
+            assert_eq!(d.feed(au, i == 0, false, &mut rgba), Step::Picture(SIZE));
+        }
+        d.state().hardware
+    };
+    assert!(play(&mut d));
+    software.store(true, Ordering::Relaxed);
+    assert!(!play(&mut d));
+    assert_eq!(d.state().why, None, "a choice is not a fault");
+    software.store(false, Ordering::Relaxed);
+    assert!(play(&mut d) && opened.load(Ordering::Relaxed) == 2);
+    // From the start: the graphics chip is not touched.
+    let open: Opener = Arc::new(|| panic!("not opened"));
+    let mut d = Decoding::new(open, Arc::new(AtomicBool::new(true))).unwrap();
+    assert!(!play(&mut d));
+}
+
+/// A chip that fails its test, crashes or gives an error is passed over.
+#[test]
+fn the_first_graphics_chip_that_passes_the_test_is_used() {
+    let tried = AtomicUsize::new(0);
+    let spawn = |n: usize| {
+        tried.fetch_add(1, Ordering::Relaxed);
+        stand_in(match n {
+            0 => Some(Err("no memory".into())),
+            1 => Some(Ok((Fault::WrongPicture, 2))),
+            2 => Some(Ok((Fault::Dies, 0))),
+            _ => Some(Ok((Fault::None, 0))),
+        })
+    };
+    assert!(open_with(&spawn, (320, 240)).is_ok_and(|d| d.label().contains("Stand-in")));
+    assert_eq!(tried.load(Ordering::Relaxed), 4);
+    let why = |r: Result<Box<dyn Decoder>, String>| r.err().unwrap();
+    assert_eq!(why(opens_with(Fault::WrongPicture, 3)), "Stand-in chip: its test pictures are wrong");
+    assert_eq!(why(opens_with(Fault::Nothing, 0)), "Stand-in chip: it gave no test picture");
+    assert!(why(open_with(&|_| stand_in(None), (320, 240))).contains("no graphics chip"));
+    assert!(why(open_with(&|_| Err(std::io::Error::other("no such file")), (320, 240))).contains("no such file"));
+}
+
+/// The statistics and the box name the way to the chip.
+#[test]
+fn the_way_to_the_chip_has_its_name() {
+    for (api, label) in [("vulkan", "Vulkan Video (Stand-in chip)"), ("videotoolbox", "VideoToolbox (Stand-in chip)")] {
+        let d = open_with(&|_| serves(Some(Ok(stand_in_chip(api, Fault::None, 0)))), (320, 240)).unwrap();
+        assert_eq!((d.id(), d.label().as_str()), (api, label));
+        let open: Opener = Arc::new(move || {
+            let (tx, rx) = mpsc::channel();
+            tx.send(open_with(&|_| serves(Some(Ok(stand_in_chip(api, Fault::None, 0)))), (320, 240))).unwrap();
+            rx
+        });
+        let mut d = Decoding::new(open, Arc::default()).unwrap();
+        // The claim of the stand-in is measured: software must not be better.
+        d.software.claim = Claim::default();
+        let said = |d: &Decoding| match d.state().message() {
+            tapkvm_proto::Control::DecoderInfo { decoder, hardware, .. } => (decoder, hardware),
+            m => panic!("{m:?}"),
+        };
+        assert_eq!(said(&d), ("openh264".into(), false));
+        assert_eq!(d.feed(aus()[0], true, false, &mut vec![]), Step::Picture(SIZE));
+        assert_eq!(said(&d), (api.into(), true));
+    }
+}
+
+/// A driver can hang while it closes: its process then stays after the end of its input.
+/// Ending it must work also while another thread waits for it.
+#[cfg(unix)]
+#[test]
+fn a_process_that_does_not_end_is_ended_while_another_thread_waits_for_it() {
+    use std::process::{Command, Stdio};
+    let child = Command::new("sleep").arg("20").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    let Pipes { to, from, mut end, reap } = super::worker::pipes_of(child).unwrap();
+    drop((to, from));
+    let (reaping, reaps) = mpsc::channel();
+    let (tell, done) = mpsc::channel();
+    let told = tell.clone();
+    std::thread::spawn(move || {
+        reaping.send(()).unwrap();
+        reap();
+        let _ = told.send("reaped");
+    });
+    reaps.recv().unwrap();
+    // Time for the other thread to wait for the process. Without it, the test finds less.
+    assert_eq!(done.recv_timeout(Duration::from_millis(200)), Err(mpsc::RecvTimeoutError::Timeout), "it still runs");
+    std::thread::spawn(move || {
+        end();
+        let _ = tell.send("ended");
+    });
+    let next = || done.recv_timeout(Duration::from_secs(5)).expect("the end of the process waits for the process");
+    let mut both = [next(), next()];
+    both.sort();
+    assert_eq!(both, ["ended", "reaped"]);
+}
+
+/// The process is ended before its input closes: it gets no chance to hang while it closes.
+#[test]
+fn the_process_is_ended_before_its_input_closes() {
+    struct Input(mpsc::Sender<()>);
+    impl std::io::Write for Input {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    impl Drop for Input {
+        fn drop(&mut self) {
+            let _ = self.0.send(());
+        }
+    }
+    let (close, closed) = mpsc::channel();
+    let (tell, order) = mpsc::channel();
+    let end = move || {
+        let _ = tell.send(closed.recv_timeout(Duration::from_millis(200)).is_err());
+    };
+    let first: &[u8] = b"n\x00\x00\x00\x00";
+    let p = Pipes { to: Box::new(Input(close)), from: Box::new(first), end: Box::new(end), reap: Box::new(|| {}) };
+    drop(Link::new(p).unwrap());
+    assert_eq!(order.try_recv(), Ok(true), "the input was open when the process was ended");
+}
+
+/// The app does not believe what comes through the pipe.
+#[test]
+fn answers_that_are_not_right_are_refused() {
+    let says = |bytes: &'static [u8]| {
+        let p = Pipes { to: Box::new(std::io::sink()), from: Box::new(bytes), end: Box::new(|| {}), reap: Box::new(|| {}) };
+        open_with(
+            &move |_| Ok(Pipes { from: Box::new(bytes), to: Box::new(std::io::sink()), end: Box::new(|| {}), reap: Box::new(|| {}) }),
+            (320, 240),
+        )
+        .err()
+        .map(|e| (drop(p), e).1)
+        .unwrap()
+    };
+    assert_eq!(says(b""), "the graphics driver stopped");
+    assert_eq!(says(b"libva info: a driver that prints"), "the graphics driver stopped", "a length of many megabytes");
+    assert_eq!(says(b"q\x00\x00\x00\x00"), "an answer that is not right");
+    assert_eq!(says(b"y\x0b\x00\x00\x00vulkan\nName"), "an answer that is not right", "no size");
+    assert_eq!(says(b"y\x11\x00\x00\x00other\nN\n4096\n4096"), "an answer that is not right", "an unknown way");
+    assert_eq!(
+        says(b"y\x12\x00\x00\x00vulkan\nN\n4096\n4096p\x09\x00\x00\x00\xff\xff\xff\xff\xff\xff\xff\xff\x01"),
+        "N: its test pictures are wrong"
+    );
+    assert_eq!(says(b"y\x12\x00\x00\x00vulkan\nN\n4096\n4096p\x01\x00\x00\x00\x00"), "N: an answer that is not right");
+}
+
+#[test]
+fn a_claim_follows_the_measured_time() {
+    let c = |ms, largest| {
+        let c = Claim::measured(ms, 1.5, largest);
+        (c.width, c.height, c.fps)
+    };
+    assert_eq!(c(0.6, (4096, 4096)), (4096, 2304, 117), "a graphics card");
+    assert_eq!(c(0.6, (1920, 1088)), (1920, 1080, 240), "the limit of the chip");
+    assert_eq!(c(2.2, (4096, 2304)), (4096, 2304, 32));
+    assert_eq!(c(5.0, (4096, 2304)), (2560, 1440, 36));
+    assert_eq!(c(100.0, (4096, 2304)), (1280, 720, 7), "a slow board says so");
+    assert_eq!(c(0.0, (4096, 2304)).2, 240);
+    let m = State { id: "openh264", hardware: false, claim: Claim { width: 1280, height: 720, fps: 60 }, ..Default::default() }.message();
+    assert_eq!(m.to_json(), r#"{"type":"decoder_info","decoder":"openh264","hardware":false,"width":1280,"height":720,"fps":60}"#);
+}
+
+const S: fn(u64) -> Duration = Duration::from_secs;
+const UHD: Size = (3840, 2160);
+
+/// 3 seconds of 2160p in which the decoder was busy for so many percent of the time.
+fn busy(d: &mut Decoding, percent: u32) {
+    let claim = d.current().claim();
+    d.load.window(S(3), S(3) * percent / 100, 72, UHD, claim);
+}
+
+/// So many seconds of low load.
+fn calm(d: &mut Decoding, seconds: u64) {
+    (0..seconds / 3).for_each(|_| busy(d, 40));
+}
+
+#[test]
+fn a_decoder_that_does_not_keep_up_lowers_its_claim() {
+    use super::load::overload;
+    assert_eq!(overload(S(3), Duration::from_millis(2600), 90, UHD), None);
+    assert_eq!(overload(S(3), Duration::from_millis(2900), 72, UHD), Some(uhd(19)));
+    assert_eq!(overload(S(3), S(3), 0, UHD), Some(uhd(1)));
+    let (mut d, _, _) = decoding(Fault::Error, 0);
+    assert_eq!(d.state().claim, uhd(60));
+    let ago = |ms| Instant::now().checked_sub(Duration::from_millis(ms)).unwrap();
+    (d.load.since, d.load.busy) = (ago(3100), Duration::from_millis(3050));
+    d.measured(SIZE, Instant::now());
+    let c = d.state().claim;
+    assert_eq!((c.width, c.height, c.fps), (320, 240, 1));
+    // A gap in the stream counts for nothing.
+    (d.load.since, d.load.busy) = (ago(60_000), Duration::from_millis(59_900));
+    d.measured(SIZE, Instant::now());
+    assert_eq!(d.state().claim, c);
+}
+
+/// Another program loads the computer for a moment: the claim comes back, and each time later.
+#[test]
+fn the_full_claim_comes_back_after_a_calm_time_and_later_each_time() {
+    let (mut d, _, _) = decoding(Fault::None, 0);
+    for rest in [30, 60, 120, 240, 480, 960, 960] {
+        busy(&mut d, 100);
+        assert_eq!((d.state().claim, d.state().full_claim), (uhd(19), uhd(60)));
+        calm(&mut d, rest - 3);
+        assert_eq!(d.state().claim, uhd(19), "not before {rest} s");
+        calm(&mut d, 3);
+        assert_eq!(d.state().claim, uhd(60), "after {rest} s");
+    }
+    // Ten good minutes: the next wait is short.
+    calm(&mut d, 600);
+    busy(&mut d, 100);
+    calm(&mut d, 30);
+    assert_eq!(d.state().claim, uhd(60));
+}
+
+#[test]
+fn a_load_near_the_limit_does_not_raise_the_claim() {
+    let (mut d, _, _) = decoding(Fault::None, 0);
+    busy(&mut d, 100);
+    calm(&mut d, 27);
+    for percent in [85, 76, 95] {
+        busy(&mut d, percent);
+        calm(&mut d, 27);
+        assert_eq!(d.state().claim, uhd(19), "{percent} % starts the calm time again");
+    }
+    calm(&mut d, 3);
+    assert_eq!(d.state().claim, uhd(60));
+}
+
+#[test]
+fn a_new_connection_starts_with_the_full_claim() {
+    let (mut d, _, _) = decoding(Fault::None, 0);
+    busy(&mut d, 100);
+    let mut shown = d.state();
+    assert_eq!(shown.claim, uhd(19));
+    shown.new_connection();
+    d.new_connection();
+    assert_eq!((shown.claim, d.state()), (uhd(60), shown), "the router and the decoder agree");
+}
+
+/// The PC slept, or its driver was updated: the graphics chip works again after a new connection.
+#[test]
+fn a_new_connection_opens_a_graphics_chip_again_that_failed() {
+    let (mut d, setting, opened) = decoding(Fault::None, 0);
+    let opens = || opened.load(Ordering::Relaxed);
+    assert!(plays(&mut d));
+    d.give_up("lost the device".into());
+    assert!(!plays(&mut d) && d.state().failed && opens() == 1, "not by itself");
+    d.new_connection();
+    assert!(plays(&mut d) && opens() == 2);
+    assert_eq!((d.state().why, d.state().failed), (None, false), "the next fault is said again");
+    // It fails again: not at once, but without another connection when the time is over.
+    d.give_up("lost the device".into());
+    d.new_connection();
+    assert!(!plays(&mut d) && opens() == 2);
+    d.retry.not_before = Instant::now();
+    assert!(plays(&mut d) && opens() == 3);
+    // The setting has the last word.
+    d.give_up("lost the device".into());
+    setting.store(true, Ordering::Relaxed);
+    d.new_connection();
+    d.retry.not_before = Instant::now();
+    assert!(!plays(&mut d) && opens() == 3);
+}
+
+/// A driver that always fails is not opened again and again on a bad network.
+#[test]
+fn a_broken_driver_is_opened_less_and_less() {
+    let (mut d, _, opened) = decoding(Fault::Error, 0);
+    let mut waits = vec![];
+    for n in 1..=9 {
+        assert!(!plays(&mut d) && d.state().failed);
+        assert_eq!(opened.load(Ordering::Relaxed), n);
+        waits.push(d.retry.not_before.saturating_duration_since(Instant::now()).as_secs_f32().round() as u32);
+        d.new_connection();
+        d.retry.not_before = Instant::now();
+    }
+    assert_eq!(waits, [0, 60, 120, 240, 480, 960, 1920, 3600, 3600]);
+    // One that worked for ten minutes gets a short wait again.
+    d.retry.used = Instant::now().checked_sub(S(600)).unwrap();
+    d.give_up("lost the device".into());
+    assert!(d.retry.not_before <= Instant::now());
+}
+
+/// The chip would lower what the box may send: software goes on, and the statistics say why.
+#[test]
+fn a_graphics_chip_that_is_slower_than_software_is_not_used() {
+    let (mut d, _, opened) = decoding_with(Fault::None, 0, uhd(24), uhd(36));
+    assert!(!plays(&mut d) && !plays(&mut d));
+    let s = d.state();
+    assert_eq!((s.claim, s.failed, s.id), (uhd(36), false, "openh264"));
+    assert_eq!(s.why.as_deref(), Some("the graphics chip is slower than software on this computer"));
+    assert_eq!(opened.load(Ordering::Relaxed), 1, "opened one time only");
+    // Nearly the same: the chip leaves the processor free.
+    let (mut d, _, _) = decoding_with(Fault::None, 0, uhd(29), uhd(36));
+    assert!(plays(&mut d));
+    // Software can not play this stream (320×240 at 30 is 2.3 million pixels a second).
+    let slow = |fps| Claim { width: 320, height: 240, fps };
+    let (mut d, _, _) = decoding_with(Fault::None, 0, slow(10), slow(29));
+    assert!(plays(&mut d));
+    let (mut d, _, _) = decoding_with(Fault::None, 0, slow(10), slow(30));
+    assert!(!plays(&mut d));
+}
+
+/// The computer is busy: the slower chip helps until there is time again.
+#[test]
+fn a_slower_graphics_chip_helps_while_software_does_not_keep_up() {
+    let (mut d, _, opened) = decoding_with(Fault::None, 0, uhd(24), uhd(36));
+    assert!(!plays(&mut d));
+    busy(&mut d, 100);
+    assert_eq!(d.state().claim, uhd(19));
+    assert!(plays(&mut d) && opened.load(Ordering::Relaxed) == 2);
+    assert_eq!(d.state().claim, uhd(24));
+    calm(&mut d, 27);
+    assert!(plays(&mut d));
+    calm(&mut d, 3);
+    assert!(!plays(&mut d) && d.state().claim == uhd(36));
+    // The next time it stays longer, but a new connection starts again.
+    busy(&mut d, 100);
+    assert!(plays(&mut d));
+    calm(&mut d, 30);
+    assert!(plays(&mut d));
+    d.new_connection();
+    assert!(!plays(&mut d));
+    // A chip that is slower than busy software does not help.
+    let (mut d, _, opened) = decoding_with(Fault::None, 0, uhd(12), uhd(36));
+    assert!(!plays(&mut d));
+    busy(&mut d, 100);
+    assert!(!plays(&mut d) && opened.load(Ordering::Relaxed) == 1);
+}
+
+/// The encoder must leave no picture out, in the sizes that the app uses.
+#[test]
+fn each_test_picture_is_there() {
+    for (w, h) in [(640, 360), (1920, 1080)] {
+        let c = TestClip::new(w, h).unwrap();
+        assert!(c.aus.iter().all(|a| !a.is_empty()), "{w}×{h}: {:?}", c.aus.iter().map(Vec::len).collect::<Vec<_>>());
+        assert_eq!(c.right().map(|r| r.len()), Ok(6), "{w}×{h}");
+    }
+}
+
+/// Another program that is busy during the test makes some pictures slow. The decoder is as
+/// fast as its fastest picture.
+#[test]
+fn a_busy_computer_does_not_lower_the_claim() {
+    struct Slow(usize);
+    impl Decoder for Slow {
+        fn id(&self) -> &'static str {
+            ""
+        }
+        fn label(&self) -> String {
+            String::new()
+        }
+        fn claim(&self) -> Claim {
+            Claim::default()
+        }
+        fn decode(&mut self, _: &[u8], _: &mut Vec<u8>) -> Result<Option<Size>, String> {
+            self.0 += 1;
+            // The fourth picture has the computer for itself. The first two do not count.
+            std::thread::sleep(Duration::from_millis(if self.0 == 4 || self.0 < 3 { 1 } else { 120 }));
+            Ok(Some(SIZE))
+        }
+        fn reset(&mut self) -> Result<(), String> {
+            Ok(())
+        }
+    }
+    let ms = TestClip::new(SIZE.0, SIZE.1).unwrap().time(&mut Slow(0)).unwrap() * (SIZE.0 * SIZE.1) as f32 / 1e6;
+    assert!((1.0..60.0).contains(&ms), "{ms} ms");
+}

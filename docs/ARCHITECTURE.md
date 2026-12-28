@@ -166,7 +166,8 @@ HDMI source ──► │ C790 (TC358743) ─CSI─► /dev/video0              
 |---|---|
 | `net.rs` | `/api/info`, login, pairing, and `run_display` with reconnect/backoff |
 | `tls.rs` | Pinning verifier (TOFU) |
-| `gui.rs` | egui app, openh264 decode thread, Opus (pure Rust) → cpal, the picture screen and its overlays that keep the last frame |
+| `decode.rs`, `decode/` | Video decoding: OpenH264, or the graphics chip in a process of its own (`worker.rs`, the same program with `video-decoder N`), the fallback, the colours (`colour.rs`). The ways to the chip: `vulkan_sys.rs` (Linux, Windows), `videotoolbox.rs` and `videotoolbox_sys.rs` (Mac) |
+| `gui.rs` | egui app, the decoder thread, Opus (pure Rust) → cpal, the picture screen and its overlays that keep the last frame |
 | `gui/actions.rs`, `gui/chrome.rs`, `gui/dialogs.rs` | The window around the picture (D124). It has the one list of actions and shortcuts, the menu bar, toolbar, status bar and server list. It also has the dialog boxes (preferences, a server's settings, connection details, questions) |
 | `gui/ui_tests.rs`, `gui/fixtures.rs`, `gui/shots.rs` | Tests draw every screen without a display and read its text back. Fixtures put the app in known states. Debug builds save a PNG of every screen (`TAPKVM_UI_SHOTS`) |
 | `gui/gui_sys.rs`, `gui/shots_sys.rs` | The only parts that need a real screen or sound device: the native window, the audio stream, the screenshot window (not counted in coverage, D142) |

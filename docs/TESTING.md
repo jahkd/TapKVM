@@ -80,6 +80,8 @@ These parts are not in the number: `xtask`, the fuzz targets and the test files 
 
 | File | Lines | What only real hardware runs |
 |---|---|---|
+| `crates/tapkvm-client/src/decode/vulkan_sys.rs` | about 67 | the graphics chip through Vulkan Video on Linux and Windows (from 1.6.0, not in the total above) |
+| `crates/tapkvm-client/src/decode/videotoolbox_sys.rs` | about 40 | the lookup of the functions of VideoToolbox. It is built only for macOS, so the report never measures it. What uses the functions is in `videotoolbox.rs`, with tests on each system |
 | `crates/tapkvm-client/src/gui/gui_sys.rs` | 140 | opening the native window, and the sound output stream (eframe, cpal) |
 | `crates/tapkvm-client/src/gui/shots_sys.rs` | 32 | the real window the documentation screenshots are drawn in (debug builds) |
 | `crates/tapkvm-server/src/capabilities_sys.rs` | 46 | the device-event socket of the kernel (netlink), which tells the hardware probes to look again |
@@ -101,6 +103,7 @@ A new file can join this list only if it is hardware or display I/O with no logi
 | `control.rs` | Offline CLI commands, last-admin protection, audit entries |
 | `edid.rs`, `v4l2.rs`, `pipeline.rs` | EDID checksums and refresh rates, timing parsing, pipelines for each platform |
 | Client `config.rs`, `tls.rs`, `ogg.rs` | Address normalisation **incl. bare IPv6** (`tapkvm_proto::normalize_address`, shared with the Android app), server store, fingerprint formats, Ogg CRC/pages |
+| Client `decode.rs`, `decode/` | The choice between hardware and software, and each fault of the hardware, with a stand-in in place of the graphics chip. **VideoToolbox of a Mac with stand-ins for its functions**: each picture, the references of each object, a missing function, errors, damaged streams. On a Mac, one more test uses the real functions |
 | Android engine (D157, D158, D166): `android/src/engine_tests.rs`, `live_tests.rs`, `decoder_tests.rs`, `surface_tests.rs`, `sps_tests.rs`, `pairing_tests.rs`, `scan_tests.rs`, `update_tests.rs` | Built for the PC as well, so `cargo test` runs it. The choice of the video decoder with simulated hardware that fails, stops or is late, and the size and colours in the stream (D215). The app goes on while a simulated decoder hangs in a call, while it opens and while it closes. The saved boxes, their sealed tokens and names. The stream without a network (answers, what gets to the decoder after a lost packet, keyframe requests, the frame rate). **End to end against the stand-in box of the client**: sign-in, and the password only to the pinned certificate. Also a real H.264 picture decoded, and the reason from the box. Pairing: links read or refused with the reason, the code sent only to the certificate in the QR code. QR codes read from screens, turned camera frames and large photos. Updates: only a newer APK that the signed list names is used (D171) |
 | Android screens (D166): `android/app/src/test/`, `android/app/src/androidTest/` | Kotlin. The JVM tests drive the screen logic with a fake engine (`scripts/build-android.sh --lint`, also in `check.sh`). They cover the order of Back, landscape while watching, sticky keys, the full-screen dock, updates and the *Nearby devices* permission. The screen tests need an emulator or a phone (`--ui-tests`) |
 | Robustness (`robustness_tests` modules) | Deterministic "poor man's fuzzing" on stable Rust, see §1a |
@@ -127,6 +130,7 @@ Known bugs that these tests find are kept as `#[ignore]`d tests named `known_bug
 | `frame_header` | `FrameHeader::decode` | no panic, round-trip |
 | `control_json` | `Control::from_json` (pre-auth WebSocket text) | no panic, round-trip |
 | `annexb` | `AnnexBParser` (1st byte = pipe chunk size) | no panic, chunking-independent output, AU invariants |
+| `h264_parameter_sets` | `h264::info`, `nals` and `low_delay` (what the viewers read from a stream) | no panic, the size, level and range stay |
 | `ogg` | `OggParser` (1st byte = pipe chunk size) | no panic, chunking-independent output |
 | `rtsp_request_and_interleaved` | `rtsp::next_input` (requests and `$` packets, 1st byte = split size), then transport, Digest and nonce checks | no panic, same requests for any split |
 | `backup_header` | `backup_crypt::read_header` and `decrypt` with a key that does not fit | no panic, nothing written when refused |

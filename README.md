@@ -125,7 +125,7 @@ Each release passes these checks ([docs/TESTING.md](docs/TESTING.md)):
 - More than 2200 Rust tests, with at least 93 % of the lines covered. The build fails below that value.
 - An end-to-end suite of about 400 checks against a real server in containers.
 - The unit tests, the package and the full installer in nine container images of six Linux distributions. The upgrade from the last release runs on all of them except Arch Linux.
-- Eleven fuzz targets for the code that reads data from the network or from files.
+- Twelve fuzz targets for the code that reads data from the network or from files.
 - Checks of code style, licences and known vulnerabilities of each dependency.
 
 ## Repository layout

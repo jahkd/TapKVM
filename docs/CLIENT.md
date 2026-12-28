@@ -116,7 +116,7 @@ Rules:
 | **Esc** | Leave full screen, also while you control the source (D142). In a window, while you control the source, Esc goes to the source. The web preview leaves full screen on one press |
 | **M** | Mute / unmute |
 | **+** / **−** | Volume ±10 % |
-| **S** | Statistics overlay: stream format, received fps/bitrate, decode errors and skipped frames, audio queue, A/V offset, and how the link is protected |
+| **S** | Statistics overlay: stream format, received fps/bitrate, the video decoder, decode errors and skipped frames, audio queue, A/V offset. It also shows how the link is protected |
 | **R** | Start or stop recording (File → Start recording, see [Record](#record)) |
 | **P** | Save a PNG snapshot of the picture (`tapkvm-YYYY-MM-DD_HH-MM-SS-mmm.png`, UTC) to the snapshots folder. This is Pictures, unless Preferences name a different folder |
 | **Ctrl+I** | Connection details: server, version, the account you are signed in as, and encryption. The route: this network, or over the internet through the tunnel of the box. Also the hostname of the tunnel, the fingerprint of the certificate (with *Copy*), picture, quality level, mouse type, and who controls |
@@ -175,10 +175,45 @@ File → Preferences has the settings of the app on this computer:
 - ask before closing while controlling a source
 - full screen at login (*Turn on* / *Turn off*, see [Full screen at login](#full-screen-at-login-kiosk))
 - the name of this device as the box shows it. The default is the name of the computer and a short mark, for example `office-pc (7f3a)`. Each installation makes its own mark one time. The box takes two devices of one user with the same name as one device, and revokes them together. Devices that are signed in keep the name that the box knows
+- video decoding: *Automatic* or *Software* (see [Video decoding](#video-decoding))
 - the snapshots folder (when you set it, recordings go there too)
 - updates (see [Updates](#updates)).
 
 The client watches and controls. You manage the users, video settings, mouse type and updates of the box on its admin page. To open it, use *Open the admin page* in the ⋯ menu of the box.
+
+### Video decoding
+
+Preferences → Video → *Video decoding* selects what decodes the picture on this computer:
+
+- **Automatic** (the default): the graphics chip decodes the video if it can. If not, the client decodes in software with OpenH264.
+- **Software:** the client always decodes in software. Select this if the picture is wrong or stops.
+
+The change starts at the next keyframe, about one second later, also while a stream runs. The setting stays after an update.
+
+**What the graphics chip needs:**
+
+| Computer | What it needs | Name in the statistics |
+|---|---|---|
+| Linux, x86-64 or 64-bit ARM | a graphics driver with Vulkan Video for H.264 | *Vulkan Video* |
+| Windows, x64 or ARM | a graphics driver with Vulkan Video for H.264, from the manufacturer of the chip | *Vulkan Video* |
+| Mac with Apple Silicon | macOS 11 or newer. The decoder (VideoToolbox) is a part of macOS | *VideoToolbox* |
+
+TapKVM does not install drivers. On other computers, and on 32-bit ARM, the client decodes in software. To see what the driver has on Linux, run `vulkaninfo | grep VK_KHR_video_decode_h264`.
+
+**How it works:**
+
+- The client starts itself a second time for the graphics driver. If the driver crashes or hangs, only that process ends.
+- The client looks for the Vulkan library or VideoToolbox when it opens the decoder. If one of them or one of its functions is missing, the client starts and decodes in software.
+- On a Mac, the client uses only the video hardware, not the software decoder of macOS.
+- Before the client uses a graphics chip, it decodes some test pictures. Each one must be equal to the picture of OpenH264. If a computer has more than one chip, a graphics card comes first.
+- The stream starts in software. The graphics chip takes over at the first keyframe after it is ready.
+- After an error, no picture for one second or a wrong size, the client goes back to software at the next keyframe. It says this one time.
+- It tries the graphics chip again at the next connection to the box, also when the connection comes back by itself. After more faults it waits before it tries again: first 1 minute, then up to 1 hour. A change of the setting tries it at once.
+- If software on this computer can play clearly more than the graphics chip, the client stays in software. The slower chip helps while software does not keep up.
+- The client tells the box what it can play. While the computer is too busy, it tells the box a lower value. The full value comes back after 30 seconds with low load, or at a new connection. If this occurs again, the wait becomes longer, up to 16 minutes.
+- The colours are the same with both decoders.
+
+The statistics (**S**) show the decoder in use. If the client uses software in *Automatic*, they also show the reason.
 
 ### Behaviour that you see (D8)
 
@@ -336,6 +371,7 @@ tapkvm-client-kiosk disable
   - By hand: `sudo nmcli connection modify <Wi-Fi name> 802-11-wireless.powersave 2`, then connect again.
 - **"The device was removed" or a refused sign-in:** the device or account was revoked on the box. Use *Sign in again…* in the server list.
 - **The certificate changed:** see [Add a server](#add-a-server). Before you accept the new fingerprint, compare it with the dashboard of the box.
+- **The picture is wrong, or *The hardware video decoder failed* comes back:** update the graphics driver. Or set Preferences → Video → *Video decoding* to *Software*.
 - **No box under *On this network*:** this is normal over a VPN or a different subnet. Add the box by address.
 - **The armhf package refuses to install:** the board is ARMv6 (Pi Zero W, Pi 1). TapKVM does not run there (D194). Use a Zero 2 W, a Pi 3 or newer.
 - **apt or dnf refuses the package:** the C library of the system is too old (see [Install](#install)).

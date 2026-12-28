@@ -86,7 +86,7 @@ scripts/build-all.sh armv7-unknown-linux-musleabihf    # one target
 scripts/build-all.sh --jobs 2                          # at most two builds at once (default: automatic)
 ```
 - `scripts/build-all.sh --help` lists the options: `--variant prod|dev`, `--no-gui`, `--image-only`, `--jobs N` and `--max-load F` (how much of the machine the builds can use, `scripts/lib/load.sh`, default about 90% of the threads).
-- This runs in `docker/cross.Dockerfile`: Rust 1.100.1, plus **zig 0.17.1** (checksum-pinned) as the C cross-compiler/linker, plus `cargo-zigbuild 0.24.1`.
+- This runs in `docker/cross.Dockerfile`: Rust 1.100.1, plus **zig 0.17.1** (checksum-pinned) as the C cross-compiler/linker, plus `cargo-zigbuild 0.24.1`, plus `nasm` for the x64 assembly of OpenH264. Without `nasm`, OpenH264 builds with no assembly and is slower. Thus the script stops if an x64 client has none (`openh264_asm_check` in `scripts/lib/dist.sh`).
 - The output is **static musl binaries**: copy them and run, with no shared-library mismatches.
 
 | Target | Devices |

@@ -26,7 +26,7 @@ release, in `tapkvm-hid-bridge-<version>-licenses.txt`.
 | Jetpack Compose, Material 3 and its icons, AndroidX Activity, Lifecycle and Core (Google) | Compose BOM 2026.12.00 (android/gradle/libs.versions.toml) | Apache-2.0 | the Android app's APK | the Android app's screens (D166) |
 | Kotlin standard library and kotlinx.coroutines (JetBrains) | Kotlin 2.5.0 | Apache-2.0 | the Android app's APK | the Android app's code (D166) |
 
-## Rust crates (814)
+## Rust crates (827)
 
 ### (MIT OR Apache-2.0) AND ISC (1)
 
@@ -109,7 +109,7 @@ release, in `tapkvm-hid-bridge-<version>-licenses.txt`.
 | `rustls` | 0.23.49 | crates.io |
 | `rustls-native-certs` | 0.8.5 | crates.io |
 
-### Apache-2.0 OR MIT (97)
+### Apache-2.0 OR MIT (98)
 
 | Crate | Version | From |
 |---|---|---|
@@ -182,6 +182,7 @@ release, in `tapkvm-hid-bridge-<version>-licenses.txt`.
 | `pin-project-lite` | 0.2.19 | crates.io |
 | `pkcs8` | 0.11.0 | crates.io |
 | `polling` | 3.12.0 | crates.io |
+| `pollster` | 0.3.0 | crates.io |
 | `poly1305` | 0.9.1 | crates.io |
 | `polyval` | 0.6.2 | crates.io |
 | `polyval` | 0.7.3 | crates.io |
@@ -295,7 +296,7 @@ release, in `tapkvm-hid-bridge-<version>-licenses.txt`.
 | `rustls-webpki` | 0.103.17 | crates.io |
 | `untrusted` | 0.9.0 | crates.io |
 
-### MIT (169)
+### MIT (171)
 
 | Crate | Version | From |
 |---|---|---|
@@ -336,8 +337,10 @@ release, in `tapkvm-hid-bridge-<version>-licenses.txt`.
 | `frunk_proc_macro_helpers` | 0.1.5 | crates.io |
 | `generic-array` | 0.14.7 | crates.io |
 | `glutin-winit` | 0.5.0 | crates.io |
+| `gpu-video` | 0.5.0 | crates.io |
 | `h2` | 0.4.21 | crates.io |
 | `harfrust` | 0.15.0 | crates.io |
+| `hex-slice` | 0.1.4 | crates.io |
 | `http-body` | 1.1.0 | crates.io |
 | `http-body-util` | 0.1.5 | crates.io |
 | `hyper` | 1.13.1 | crates.io |
@@ -475,7 +478,7 @@ release, in `tapkvm-hid-bridge-<version>-licenses.txt`.
 |---|---|---|
 | `matchit` | 0.8.4 | crates.io |
 
-### MIT OR Apache-2.0 (414)
+### MIT OR Apache-2.0 (421)
 
 | Crate | Version | From |
 |---|---|---|
@@ -525,6 +528,7 @@ release, in `tapkvm-hid-bridge-<version>-licenses.txt`.
 | `bitfield-macros` | 0.19.5 | crates.io |
 | `bitflags` | 1.3.2 | crates.io |
 | `bitflags` | 2.13.2 | crates.io |
+| `bitstream-io` | 2.6.0 | crates.io |
 | `blake2` | 0.11.0 | crates.io |
 | `block-buffer` | 0.10.4 | crates.io |
 | `block-buffer` | 0.12.3 | crates.io |
@@ -611,6 +615,7 @@ release, in `tapkvm-hid-bridge-<version>-licenses.txt`.
 | `foreign-types-macros` | 0.2.4 | crates.io |
 | `foreign-types-shared` | 0.3.1 | crates.io |
 | `form_urlencoded` | 1.2.3 | crates.io |
+| `four-cc` | 0.4.0 | crates.io |
 | `fs-err` | 3.3.3 | crates.io |
 | `fugit` | 0.3.9 | crates.io |
 | `futures-channel` | 0.3.34 | crates.io |
@@ -630,6 +635,7 @@ release, in `tapkvm-hid-bridge-<version>-licenses.txt`.
 | `getrandom` | 0.4.4 | crates.io |
 | `gpu-allocator` | 0.28.0 | crates.io |
 | `guillotiere` | 0.7.0 | crates.io |
+| `h264-reader` | 0.8.0 | crates.io |
 | `half` | 2.7.1 | crates.io |
 | `hash32` | 0.3.1 | crates.io |
 | `hashbrown` | 0.14.5 | crates.io |
@@ -676,6 +682,8 @@ release, in `tapkvm-hid-bridge-<version>-licenses.txt`.
 | `memmap2` | 0.9.12 | crates.io |
 | `mime` | 0.3.18 | crates.io |
 | `minimal-lexical` | 0.2.1 | crates.io |
+| `mp4ra-rust` | 0.3.0 | crates.io |
+| `mpeg4-audio-const` | 0.2.0 | crates.io |
 | `naga` | 30.0.2 | crates.io |
 | `naga-types` | 30.0.2 | crates.io |
 | `nasm-rs` | 0.3.2 | crates.io |
@@ -743,6 +751,7 @@ release, in `tapkvm-hid-bridge-<version>-licenses.txt`.
 | `regress` | 0.12.0 | crates.io |
 | `renderdoc-sys` | 1.1.0 | crates.io |
 | `reqwest` | 0.13.5 | crates.io |
+| `rfc6381-codec` | 0.2.0 | crates.io |
 | `riscv-rt-macros` | 0.2.2 | crates.io |
 | `roxmltree` | 0.21.3 | crates.io |
 | `rp-binary-info` | 0.1.2 | crates.io |
@@ -834,6 +843,7 @@ release, in `tapkvm-hid-bridge-<version>-licenses.txt`.
 | `vcell` | 0.1.3 | crates.io |
 | `vcpkg` | 0.2.15 | crates.io |
 | `version_check` | 0.9.5 | crates.io |
+| `vk-mem` | 0.4.0 | crates.io |
 | `volatile-register` | 0.2.2 | crates.io |
 | `wasm-bindgen` | 0.2.130 | crates.io |
 | `wasm-bindgen-futures` | 0.4.80 | crates.io |
@@ -986,7 +996,7 @@ release, in `tapkvm-hid-bridge-<version>-licenses.txt`.
 | `slotmap` | 1.1.1 | crates.io |
 | `zlib-rs` | 0.6.10 | crates.io |
 
-### Zlib OR Apache-2.0 OR MIT (16)
+### Zlib OR Apache-2.0 OR MIT (19)
 
 | Crate | Version | From |
 |---|---|---|
@@ -1000,9 +1010,12 @@ release, in `tapkvm-hid-bridge-<version>-licenses.txt`.
 | `objc2-core-audio-types` | 0.3.2 | crates.io |
 | `objc2-core-foundation` | 0.3.2 | crates.io |
 | `objc2-core-graphics` | 0.3.2 | crates.io |
+| `objc2-core-media` | 0.3.2 | crates.io |
 | `objc2-core-text` | 0.3.2 | crates.io |
+| `objc2-core-video` | 0.3.2 | crates.io |
 | `objc2-io-surface` | 0.3.2 | crates.io |
 | `objc2-metal` | 0.3.2 | crates.io |
 | `objc2-quartz-core` | 0.3.2 | crates.io |
 | `objc2-ui-kit` | 0.3.2 | crates.io |
+| `objc2-video-toolbox` | 0.3.2 | crates.io |
 | `wide` | 1.8.0 | crates.io |

@@ -102,3 +102,10 @@ path = "fuzz_targets/sps.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "h264_parameter_sets"
+path = "fuzz_targets/h264_parameter_sets.rs"
+test = false
+doc = false
+bench = false

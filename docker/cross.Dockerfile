@@ -7,11 +7,12 @@
 #  -3: the x64 sound library, so the x64 Linux viewer is built here too, D131;
 #  -4: zig owned by root and its ARM glibc header made here, so a build as any
 #  user works, 1.0.15; -5: the macOS target and zig wrappers, to check that
-#  macOS compiles, 1.0.15; -6: no ARMv6, D194.)
+#  macOS compiles, 1.0.15; -6: no ARMv6, D194; -7: nasm, without it openh264 is
+#  compiled for x64 with no assembly and is much slower, 1.6.0.)
 FROM rust:1.100.1-bookworm
 ARG ZIG_VERSION=0.17.1
 ARG ZIG_SHA256=3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
-RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends xz-utils file \
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends xz-utils file nasm \
  && rm -rf /var/lib/apt/lists/* \
  && curl -fsSL -o /tmp/zig.tar.xz "https://ziglang.org/download/${ZIG_VERSION}/zig-x86_64-linux-${ZIG_VERSION}.tar.xz" \
  && echo "${ZIG_SHA256}  /tmp/zig.tar.xz" | sha256sum -c - \

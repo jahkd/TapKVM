@@ -201,4 +201,16 @@ grep -qE '"\$P/linux-armv7/tapkvm-client-compat"( \\|; do)$' scripts/release.sh 
 grep -qF -- "-linux-\$H-compat.tar.gz" scripts/lib/check-versions.sh || fail "check-versions.sh does not check the compat client's version"
 got=$(plan pi-3); [ "$got" = "client aarch64-unknown-linux-gnu client armv7-unknown-linux-gnueabihf target aarch64-unknown-linux-musl target armv7-unknown-linux-musleabihf " ] \
   || fail "pi-3: the plan is unchanged by the second build (it is part of each client job), got: $got"; ok
+# The x64 clients have the assembly of OpenH264 (1.6.0): without nasm its build goes on
+# with no assembly, and only the speed says so.
+A=$(mktemp -d); mkdir -p "$A/full/x/out" "$A/part/x/out" "$A/part/y/out" "$A/none"
+printf 'sym IdctResAddPred_sse2 McHorVer20_avx2 ' | tee "$A/full/x/out/libopenh264_decoder.a" > "$A/part/x/out/libopenh264_decoder.a"
+printf 'sym IdctResAddPred_c ' > "$A/part/y/out/libopenh264_common.a"
+out=$(openh264_asm_check "$A/full" 2>&1) || fail "an OpenH264 with assembly was refused: $out"
+out=$(openh264_asm_check "$A/part" 2>&1) && fail "an OpenH264 without assembly passed"
+{ grep -q "libopenh264_common.a" <<<"$out" && grep -q "nasm" <<<"$out"; } || fail "the refusal names the file and nasm: $out"
+! openh264_asm_check "$A/none" 2>/dev/null || fail "a build with no OpenH264 passed"
+rm -rf "$A"
+[ "$(grep -c 'openh264_asm_check ' scripts/build-all.sh)" -ge 3 ] || fail "build-all.sh does not check the assembly of all three x64 clients"
+grep -qE '\bnasm\b' <(grep -v '^#' docker/cross.Dockerfile) || fail "the build image has no nasm"; ok
 echo "dist layout: $n checks passed"

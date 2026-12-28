@@ -26,6 +26,8 @@ mod audio_out;
 #[cfg(any(feature = "gui", test))]
 mod avsync;
 mod config;
+#[cfg(feature = "gui")]
+mod decode;
 mod discover;
 #[cfg(test)]
 #[path = "tests/fake_server.rs"]
@@ -104,6 +106,9 @@ enum Old {
     /// What the update service of a .deb or .rpm runs (D198).
     #[command(hide = true)]
     PackageUpdate { what: Vec<String> },
+    /// The graphics chip in a process of its own (`decode::worker`).
+    #[command(hide = true)]
+    VideoDecoder { pass_over: usize },
 }
 
 /// What to start.
@@ -112,6 +117,7 @@ enum Start {
     Window { server: Option<String>, fullscreen: bool },
     Kiosk { action: String, server: Option<String> },
     PackageUpdate(Vec<String>),
+    VideoDecoder(usize),
 }
 
 fn start_of(cli: Cli) -> Start {
@@ -119,6 +125,7 @@ fn start_of(cli: Cli) -> Start {
         Some(Old::Play { server, fullscreen }) => Start::Window { server: server.or(cli.server), fullscreen: fullscreen || cli.fullscreen },
         Some(Old::Kiosk { action, server }) => Start::Kiosk { action, server },
         Some(Old::PackageUpdate { what }) => Start::PackageUpdate(what),
+        Some(Old::VideoDecoder { pass_over }) => Start::VideoDecoder(pass_over),
         None => Start::Window { server: cli.server, fullscreen: cli.fullscreen },
     }
 }
@@ -171,6 +178,7 @@ fn run() -> anyhow::Result<()> {
         Start::PackageUpdate(what) => return package_update::run(&what),
         #[cfg(not(target_os = "linux"))]
         Start::PackageUpdate(_) => anyhow::bail!("only for the packages of Linux"),
+        Start::VideoDecoder(pass_over) => return Ok(decode::worker::run(pass_over)?),
         Start::Window { server, fullscreen } => (server, fullscreen),
     };
     let kept = kiosk::kept();
@@ -250,6 +258,14 @@ mod tests {
         assert!(!<Cli as clap::CommandFactory>::command().render_help().to_string().contains("resume"));
     }
 
+    /// The process for the graphics chip: the app starts it, and the help does not list it.
+    #[test]
+    fn the_video_decoder_is_a_hidden_command() {
+        assert_eq!(start(&["video-decoder", "1"]).unwrap(), Start::VideoDecoder(1));
+        assert!(start(&["video-decoder"]).is_err());
+        assert!(!<Cli as clap::CommandFactory>::command().render_help().to_string().contains("video-decoder"));
+    }
+
     /// Entries written by 1.0.14 and before keep working after an update:
     /// a Mac's LaunchAgent runs `play --fullscreen SERVER`, a Windows "Run"
     /// entry `kiosk run SERVER`.
@@ -296,7 +312,7 @@ mod tests {
     fn help_lists_only_what_people_use() {
         let help = <Cli as clap::CommandFactory>::command().render_help().to_string();
         assert!(help.contains("--fullscreen") && help.contains("[SERVER]"), "{help}");
-        for hidden in ["play", "kiosk", "package-update", "record", "update", "add"] {
+        for hidden in ["play", "kiosk", "package-update", "video-decoder", "record", "update", "add"] {
             assert!(!help.contains(&format!("  {hidden} ")), "{hidden} listed:\n{help}");
         }
     }
