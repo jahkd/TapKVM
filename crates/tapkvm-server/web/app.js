@@ -781,6 +781,7 @@ async function refresh(fromTimer) {
     ["Bitrate", v ? `${(v.bitrate_kbps / 1000).toFixed(1)} Mbps` : "–"],
     ["Codec", v?.codec],
     ["Quality", `level ${q.level} of ${q.ladder.length - 1} · ${s.stream.auto_quality ? "automatic" : "fixed"}`],
+    ["Light stream", secondText(s.input)],
     ["Note", levelNote(q, s.input)],
     ["Uplink budget", `${(q.effective_budget_kbps / 1000).toFixed(1)} Mbps` + (q.effective_budget_kbps < q.budget_kbps ? ` (learned, configured ${(q.budget_kbps / 1000).toFixed(1)})` : "")],
     ["Viewers", `${s.viewers} / ${s.max_viewers}`],
@@ -2700,6 +2701,9 @@ async function loadSettings() {
     $(sel).value = value;
   };
   options("#q-max", maxModeOptions(s.encoder_limit), s.max_mode || "auto");
+  $("#q-second").value = s.second_stream || "auto";
+  $("#q-second-note").textContent = s.second_note ? `Not possible now: ${s.second_note}.` : "";
+  $("#q-second-note").classList.toggle("hidden", !s.second_note);
   options("#q-encoder", encoderOptions(s), s.encoder_mode || "");
   $("#q-encoder-note").textContent = s.encoder_instead ? `${s.encoder_instead} TapKVM selects the encoder automatically.` : "";
   $("#q-encoder-note").classList.toggle("hidden", !s.encoder_instead);
@@ -3302,7 +3306,7 @@ on("#totp-codes", "click", guard(async () => {
 }));
 bindForm("#q-form", async (e) => {
   e.preventDefault();
-  await withRisk("/api/settings", { quality_auto: $("#q-auto").checked, pinned_level: +$("#q-level").value, budget_kbps: +$("#q-budget").value, beyond_board_limit: $("#q-beyond").checked, max_mode: $("#q-max").value,
+  await withRisk("/api/settings", { quality_auto: $("#q-auto").checked, pinned_level: +$("#q-level").value, budget_kbps: +$("#q-budget").value, beyond_board_limit: $("#q-beyond").checked, max_mode: $("#q-max").value, second_stream: $("#q-second").value,
     ...($("#q-encoder").value ? { encoder_mode: $("#q-encoder").value } : {}) }, RISK);
   guard(loadRisks)();
   toast("Quality settings saved");

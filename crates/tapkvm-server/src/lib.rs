@@ -218,6 +218,9 @@ enum Cmd {
     Pipeline {
         #[arg(long)]
         backend: Option<String>,
+        /// With the second, lighter stream, for each level where it helps.
+        #[arg(long)]
+        second_stream: bool,
     },
     /// Print the TLS certificate fingerprint (creating the certificate if needed).
     Fingerprint,
@@ -492,7 +495,7 @@ async fn run_command(cfg: Config, cmd: Cmd) -> anyhow::Result<()> {
             print!("{}", edid::to_hex(&edid::generate(p)));
             Ok(())
         }
-        Cmd::Pipeline { backend } => print_pipelines(cfg, backend).await,
+        Cmd::Pipeline { backend, second_stream } => print_pipelines(cfg, backend, second_stream).await,
         Cmd::WritablePaths { install } => writable::command(&cfg, install),
         Cmd::Fingerprint => {
             let t = tls::ensure(&cfg.server.data_dir, &config::hostname())?;
@@ -780,7 +783,7 @@ fn write_boot_file(path: &std::path::Path, text: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn print_pipelines(mut cfg: Config, backend: Option<String>) -> anyhow::Result<()> {
+async fn print_pipelines(mut cfg: Config, backend: Option<String>, second_stream: bool) -> anyhow::Result<()> {
     if let Some(b) = backend {
         cfg.video.backend = b;
     }
@@ -811,7 +814,9 @@ async fn print_pipelines(mut cfg: Config, backend: Option<String>) -> anyhow::Re
     let profile = edid::EdidProfile::parse(&v.edid_profile).unwrap_or(edid::EdidProfile::P1080p30);
     // The speed that the server measured on a PC is in the database too.
     let rates = encoders.limit(b).auto;
-    for (i, l) in quality::board_ladder(src, input::fps_cap_1080(b, e, profile), false, &rates).iter().enumerate() {
+    let ladder = quality::board_ladder(src, input::fps_cap_1080(b, e, profile), false, &rates);
+    let light = pipeline::second::light_of(&ladder);
+    for (i, l) in ladder.iter().enumerate() {
         let p = pipeline::VideoParams {
             backend: b,
             encoder: e,
@@ -827,7 +832,7 @@ async fn print_pipelines(mut cfg: Config, backend: Option<String>) -> anyhow::Re
             test_overlay: pipeline::element_exists(&cfg, "timeoverlay").await,
             pi_codec: crate::v4l2::pi_codec(),
             milli: card.and_then(|m| m.milli),
-            light: None,
+            light: Some(light).filter(|light| second_stream && pipeline::second::helps(*l, *light)),
         };
         println!(
             "\n# level {i}: {}x{}@{} {} kbps\n{}",

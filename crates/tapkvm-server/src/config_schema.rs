@@ -89,6 +89,12 @@ pub const SCHEMA: &[Key] = &[
         "largest video that viewers get. auto is what the encoder can do. More than 1080p30 is used only while each viewer can play it",
     ),
     k(
+        crate::pipeline::second::SecondStream::KEY,
+        en(crate::pipeline::second::SecondStream::NAMES),
+        "auto",
+        "a second, lighter stream (720p at 30) for viewers that cannot follow the main one. auto uses it where the encoder has room for both",
+    ),
+    k(
         "video.encoder_mode",
         text("encoder_mode"),
         "",

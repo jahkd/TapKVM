@@ -3,6 +3,7 @@
 //! Part of the REST API (`api/mod.rs` has the router, the guards and the error type).
 
 use super::*;
+use crate::pipeline::second::SecondStream;
 
 // ----------------------------------------------------------------- settings
 
@@ -22,6 +23,9 @@ pub(crate) async fn get_settings(State(app): St, h: HeaderMap, m: Method) -> R {
         // D212: only a USB or PCIe capture card has modes to choose from.
         "card": card_modes(&app),
         "max_mode": app.db.setting("video.max_mode")?.unwrap_or_else(|| "auto".into()),
+        "second_stream": app.db.setting(SecondStream::KEY)?.unwrap_or_else(|| "auto".into()),
+        // Why there is no light stream now, for the text under the setting.
+        "second_note": app.input.lock().unwrap().second_note.clone(),
         "encoder_limit": app.encoders.limit(crate::pipeline::Backend::parse(&app.input.lock().unwrap().backend).unwrap_or(crate::pipeline::Backend::Uvc)),
         "encoder_mode": app.db.setting(crate::encoders::KEY_MODE)?.unwrap_or_default(),
         "encoder_config": app.cfg.video.encoder.clone(),
@@ -68,6 +72,8 @@ pub(crate) struct SetSettings {
     card_mode: Option<String>,
     /// The largest video (`video.max_mode`).
     max_mode: Option<String>,
+    /// The second, lighter stream (`video.second_stream`).
+    second_stream: Option<String>,
     /// The encoder (`video.encoder_mode`).
     encoder_mode: Option<String>,
     /// D142: offer only the chosen mode.
@@ -118,13 +124,16 @@ pub(crate) async fn set_settings(State(app): St, h: HeaderMap, m: Method, Connec
     }
     let card_mode = b.card_mode.map(|v| crate::config_schema::validate("video.card_mode", &v)).transpose().map_err(ApiErr::bad)?;
     let mut hardware = vec![];
-    for (key, v) in [("video.max_mode", b.max_mode), (crate::encoders::KEY_MODE, b.encoder_mode)] {
+    for (key, v) in [("video.max_mode", b.max_mode), (SecondStream::KEY, b.second_stream), (crate::encoders::KEY_MODE, b.encoder_mode)] {
         let Some(v) = v else { continue };
         let v = crate::config_schema::validate(key, &v).map_err(ApiErr::bad)?;
         let old = app.db.setting(key)?.unwrap_or_default();
         if v != old {
             if key == crate::encoders::KEY_MODE {
                 app.encoders.check_mode(&app.cfg, &v).await.map_err(ApiErr::bad)?;
+            }
+            if key == SecondStream::KEY {
+                app.encoders.check_second(&v).map_err(ApiErr::bad)?;
             }
             hardware.push((key, v, old));
         }

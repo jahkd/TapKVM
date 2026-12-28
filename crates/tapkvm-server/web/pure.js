@@ -547,11 +547,12 @@ function groupsRows(cat) {
 
 function viewerRows(viewers, { time = String } = {}) {
   if (!(viewers || []).length) return `<tr><td class="muted">No viewers connected.</td></tr>`;
-  return `<tr><th>User</th><th>Device</th><th>IP</th><th>Connected</th><th>Sent</th><th>RTT</th><th>Can play</th><th>State</th><th></th></tr>` +
+  return `<tr><th>User</th><th>Device</th><th>IP</th><th>Connected</th><th>Sent</th><th>RTT</th><th>Can play</th><th>Stream</th><th>State</th><th></th></tr>` +
     viewers.map((v) => `<tr><td>${esc(v.user)}</td><td>${esc(v.device_name)} <span class="muted">${esc(v.platform)}</span></td>
       <td class="mono">${esc(v.ip)}</td><td>${esc(time(v.connected_at))}</td><td>${esc(fmtBytes(v.bytes_sent))}</td>
       <td>${v.rtt_ms != null ? esc(v.rtt_ms + " ms") : "–"}</td>
       <td class="small">${esc(decoderText(v.decoder))}</td>
+      <td class="small">${esc(streamText(v))}</td>
       <td>${v.lagging ? '<span class="chip warn">lagging</span>' : '<span class="chip ok">ok</span>'}${v.skipped ? ` <span class="muted">${esc(v.skipped)} skipped</span>` : ""}</td>
       <td class="actions"><button class="btn btn-sm btn-danger" data-kick="${esc(v.id)}" data-perm="devices.manage">Disconnect</button></td></tr>`).join("");
 }
@@ -1530,6 +1531,21 @@ function decoderText(d) {
   if (!d) return "not known: at most 1080p at 30";
   const how = `${d.hardware ? "hardware" : "software"}${d.name ? ` (${d.name})` : ""}`;
   return d.width && d.height && d.fps ? `${d.width}×${d.height} at ${d.fps}, ${how}` : `at most 1080p at 30, ${how}`;
+}
+
+/** The stream that a viewer gets, and why it is the light one. */
+function streamText(v) {
+  if (v?.stream !== "light") return "main";
+  const why = { decoder: "cannot play the main one", silent: "did not say what it can play", slow: "slow connection" };
+  return Object.hasOwn(why, v.stream_reason ?? "") ? `light (${why[v.stream_reason]})` : "light";
+}
+
+/** Dashboard: what the second stream does. `null`: it is off. */
+function secondText(input) {
+  const l = input?.light;
+  if (l) return `${l[0]}×${l[1]} at ${l[2]}, ${(l[3] / 1000).toFixed(1)} Mbps`;
+  if (input?.second_ready) return "ready, starts when a viewer needs it";
+  return input?.second_note ? `not possible: ${input.second_note}` : null;
 }
 
 /** The largest video as [value, text], with what the encoder cannot do now. */

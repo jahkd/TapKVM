@@ -586,9 +586,6 @@ impl Encoders {
     /// Can the admin select this value of `video.second_stream`? `On` must be possible for
     /// 1080p30 at least. Above that, TapKVM uses it only where there is room.
     pub fn check_second(&self, value: &str) -> Result<(), String> {
-        if !SecondStream::NAMES.contains(&value) {
-            return Err(format!("second_stream: {}", SecondStream::NAMES.join(", ")));
-        }
         let mode = SecondStream::parse(value);
         if mode != SecondStream::On {
             return Ok(());

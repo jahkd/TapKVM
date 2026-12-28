@@ -292,6 +292,8 @@ pub fn render_metrics(app: &App, sys: &crate::sysinfo::SysInfo) -> String {
         &states.iter().map(|s| (format!("{{state=\"{s}\"}}"), if cur == *s { 1.0 } else { 0.0 })).collect::<Vec<_>>(),
     );
     g("input_hint", "1 while a diagnosis hint (no signal / HDCP / mode) is shown", "gauge", &one(input.hint.is_some() as u8 as f64));
+    g("light_stream", "1 while the second, lighter stream runs", "gauge", &one(input.light.is_some() as u8 as f64));
+    g("light_fps", "Frames per second delivered by the encoder of the light stream", "gauge", &one(input.light_fps as f64));
     g("input_fps", "Frames per second delivered by the encoder", "gauge", &one(input.delivered_fps as f64));
     g("pipeline_restarts_total", "Video pipeline starts", "counter", &one(input.restarts as f64));
     g("input_failures", "Consecutive input failures", "gauge", &one(input.failures as f64));

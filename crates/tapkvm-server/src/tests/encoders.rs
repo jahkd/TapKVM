@@ -650,6 +650,61 @@ async fn the_settings_page_changes_the_encoder_and_the_largest_video() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The setting of the second stream: who may change it, what the audit log keeps, and that
+/// "on" is refused with the reason where the encoder cannot make two streams.
+#[tokio::test]
+async fn the_second_stream_is_a_setting() {
+    use crate::app::SupervisorCmd;
+    use crate::control::{Ctl, execute};
+    use crate::tests::Http;
+    use axum::http::StatusCode as S;
+    let (cfg, e, dir) = rig("second-api", &[("nvh264enc", WORKS, "  Long-name                NVENC H.264 Video Encoder")], "");
+    let (app, mut rx) = app_with(cfg, e);
+    const KEY: &str = "video.second_stream";
+    let commit = |v: &str| Ctl::ConfigCommit { changes: vec![(KEY.into(), Some(v.into()))] };
+    let a = crate::tests::perms::elevated_admin(&app).await;
+    let set = |v: &str| a.post("/api/settings", json!({ "second_stream": v }));
+    assert_eq!(a.get("/api/settings").await.json["second_stream"], "auto", "an old database and an old backup have no value");
+    // No encoder is selected yet, then it is not measured, then it is too slow.
+    let refused = |r: crate::tests::Resp, why: &str| {
+        assert_eq!(r.status, S::BAD_REQUEST);
+        assert!(r.json["error"].as_str().unwrap().contains(why), "{}", r.json);
+    };
+    refused(set("on").await, "not selected yet");
+    app.encoders.choose(&app.cfg).await;
+    refused(set("on").await, "not measured yet");
+    app.encoders.pretend_speed(40);
+    refused(set("on").await, "too slow for 1920x1080 at 30 and 1280x720 at 30 together");
+    let why = execute(&app.db, Some(&app), commit("on")).await.unwrap_err().to_string();
+    assert!(why.contains("too slow"), "{why}");
+    for bad in ["", "ON", "yes", "on ! filesink"] {
+        assert_eq!(set(bad).await.status, S::BAD_REQUEST, "{bad}");
+        assert!(execute(&app.db, Some(&app), commit(bad)).await.is_err(), "{bad}");
+    }
+    assert_eq!(app.db.setting(KEY).unwrap(), None);
+    // "auto" and "off" never need the encoder.
+    assert_eq!(set("off").await.status, S::OK);
+    app.encoders.pretend_speed(900);
+    while rx.try_recv().is_ok() {}
+    assert_eq!(set("on").await.status, S::OK);
+    assert!(matches!(rx.try_recv(), Ok(SupervisorCmd::ApplyQuality)), "the video follows");
+    assert_eq!(a.get("/api/settings").await.json["second_stream"], "on");
+    let rows = app.db.audit_list(50, None, "").unwrap();
+    let said = |t: &str| rows.iter().any(|r| r.action == "settings.change" && r.target.contains(t));
+    assert!(said("video.second_stream=off (was not set)") && said("video.second_stream=on (was off)"));
+    execute(&app.db, Some(&app), commit("auto")).await.unwrap();
+    assert_eq!(app.db.setting(KEY).unwrap().as_deref(), Some("auto"));
+
+    let user = json!({ "username": "looker", "password": "user-password-1", "role": "viewer" });
+    let id = a.post("/api/users", user).await.json["id"].as_i64().unwrap();
+    assert_eq!(a.post(&format!("/api/users/{id}"), json!({ "groups": [crate::perm::OPERATOR.id] })).await.status, S::OK);
+    let mut looker = Http::new(&app);
+    assert_eq!(looker.login_web("looker", "user-password-1", None).await.status, S::OK);
+    assert_eq!(looker.post("/api/settings", json!({ "second_stream": "off" })).await.status, S::FORBIDDEN);
+    assert_eq!(app.db.setting(KEY).unwrap().as_deref(), Some("auto"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The whole way: a measured encoder gives 1080p60, one viewer that does not say that it
 /// can play it brings 1080p30, and the largest video is a setting. Then the encoder is
 /// slower than it was in the measurement: 1080p30 until the setting changes.

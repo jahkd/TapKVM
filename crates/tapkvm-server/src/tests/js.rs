@@ -1147,7 +1147,7 @@ fn table_rows_render_twice_the_same_and_escape_every_field() {
     let device = format!(r#"{{ id: 3, name: {x}, platform: {x}, username: {x}, last_seen: 2, last_ip: {x}, revoked: false }}"#);
     let group = format!(r#"{{ id: 101, name: {x}, description: {x}, perms: [{x}], members: {x}, builtin: false }}"#);
     let viewer = format!(
-        r#"{{ id: {x}, user: {x}, device_name: {x}, platform: {x}, ip: {x}, connected_at: 3, bytes_sent: 10, rtt_ms: {x}, lagging: true, skipped: {x}, decoder: {{ name: {x}, hardware: true, width: 1, height: 1, fps: 1 }} }}"#
+        r#"{{ id: {x}, user: {x}, device_name: {x}, platform: {x}, ip: {x}, connected_at: 3, bytes_sent: 10, rtt_ms: {x}, lagging: true, skipped: {x}, stream: {x}, stream_reason: {x}, decoder: {{ name: {x}, hardware: true, width: 1, height: 1, fps: 1 }} }}"#
     );
     let usb = format!(r#"{{ port: {x}, manufacturer: {x}, product: {x}, vendor_id: {x}, product_id: {x}, speed: {x} }}"#);
     let opts = format!(r#"{{ groupName: () => {x}, time: () => {x} }}"#);
@@ -2573,4 +2573,28 @@ fn the_video_settings_say_what_is_possible() {
     assert_eq!(text("budgetText([], 16000)"), r#""""#);
     assert_eq!(text("[levelNote({ held: false }, {}), levelNote({ held: true }, { slow: 'slow' })]"), r#"[null,"slow"]"#);
     assert!(text("levelNote({ held: true }, {})").contains("A viewer cannot play"));
+}
+
+/// Who gets which stream, and what the second stream does now.
+#[test]
+fn the_second_stream_in_words() {
+    let mut c = page();
+    let mut text = |e: &str| js(&mut c, e);
+    for (v, want) in [
+        ("{ stream: 'main' }", "main"),
+        ("{ stream: 'light', stream_reason: 'decoder' }", "light (cannot play the main one)"),
+        ("{ stream: 'light', stream_reason: 'silent' }", "light (did not say what it can play)"),
+        ("{ stream: 'light', stream_reason: 'slow' }", "light (slow connection)"),
+        ("{ stream: 'light', stream_reason: null }", "light"),
+        ("{ stream: 'light', stream_reason: 'constructor' }", "light"),
+        ("{ stream: 'main', stream_reason: 'slow' }", "main"),
+        ("{}", "main"),
+    ] {
+        assert_eq!(text(&format!("streamText({v})")), format!("{want:?}"), "{v}");
+    }
+    let on = "{ light: [1280, 720, 30, 2000], light_fps: 29.6, second_ready: true }";
+    assert_eq!(text(&format!("secondText({on})")), r#""1280×720 at 30, 2.0 Mbps""#);
+    assert_eq!(text("secondText({ second_ready: true })"), r#""ready, starts when a viewer needs it""#);
+    assert_eq!(text("secondText({ second_ready: false, second_note: 'no room' })"), r#""not possible: no room""#);
+    assert_eq!(text("[secondText({ second_ready: false }), secondText(undefined)]"), "[null,null]", "off, or an older server");
 }
