@@ -471,12 +471,16 @@ async fn real_client<S: AsyncRead + AsyncWrite + Unpin>(
 /// one, one that cannot play the main stream, one that reads slowly, and a slow one through
 /// the tunnel. `TAPKVM_REAL_DIR` gets what each one received, to look at with ffmpeg.
 ///
-/// `cargo test -p tapkvm-server --lib -- --ignored --nocapture two_streams_on_a_real_encoder`
+/// `TAPKVM_REAL_DIR=/tmp/two cargo test -p tapkvm-server --lib -- --ignored --nocapture two_streams_on_a_real_encoder`
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs GStreamer and a fast encoder"]
 async fn two_streams_on_a_real_encoder() {
     use std::os::unix::fs::PermissionsExt;
-    let dir = std::env::var("TAPKVM_REAL_DIR").map_or_else(|_| crate::testtmp::dir("two-real"), PathBuf::from);
+    // The full run starts the ignored tests too (scripts/check.sh).
+    let Ok(dir) = std::env::var("TAPKVM_REAL_DIR").map(PathBuf::from) else {
+        eprintln!("skipped: TAPKVM_REAL_DIR names no folder");
+        return;
+    };
     std::fs::create_dir_all(&dir).unwrap();
     // Why the server changes something is in its log.
     let _ = tracing_subscriber::fmt().with_max_level(tracing::Level::INFO).with_test_writer().try_init();

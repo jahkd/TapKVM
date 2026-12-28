@@ -228,7 +228,8 @@ use one of these. The preview counts as one viewer.
 
 *video decoding* is *Automatic* or *Software*. Select *Software* if the picture is
 green, broken or black only in this browser. The processor of your computer then
-decodes the video. All viewers get at most 1080p at 30 while this preview is open.
+decodes the video. This preview then gets at most 1080p at 30. Without a second stream,
+all viewers get the same while it is open.
 If the browser has no software decoder, the page says so and uses *Automatic*.
 
 Clicks and the mouse follow the picture in every mode. *Full screen* also
@@ -573,11 +574,23 @@ the encoder of the box can do. On a Raspberry Pi, this is 1080p at 30 or 720p at
 A PC with a good graphics card can send 1080p at 60, 1440p at 60 or 4K at 30.
 For more than 1080p at 30, all of these must be true:
 - The source sends it, and the capture card can capture it. Set the mode in *Capture card mode*.
-- Each connected viewer can play it. One older app or Home Assistant brings all viewers to 1080p at 30.
+- Each viewer of the main stream can play it. Home Assistant always gets the main stream, and it brings all viewers to 1080p at 30. An older app does the same if there is no second stream.
 - The uplink budget is high enough. The line below the budget shows what the best level needs.
 
 If the encoder is too slow in use, TapKVM goes back to 1080p at 30. The line *Note* in
 *Dashboard → Stream* shows the reason. *Dashboard → Connected viewers* shows what each viewer can play.
+
+*Second stream* gives a light stream (720p at 30) to viewers that cannot follow the
+main one. The others keep the full picture.
+- *Automatic* uses it if the encoder has enough reserve, for example on a PC with a
+  good graphics card. It never does on a Raspberry Pi.
+- *On* also uses it with less reserve. If the encoder cannot do it, the page shows the reason.
+- *Off* gives all viewers the same stream. One weak viewer can then lower the picture for all.
+
+A viewer gets the light stream if it cannot play the main one. It also gets it if its
+connection is slow for 3 seconds while others keep up. Later it goes back by itself. The picture stops
+for a moment when the light stream starts. *Dashboard → Connected viewers* shows who gets
+which stream, and why. Recordings always use the main stream.
 
 *Video encoder* selects the part of the box that makes the video:
 - *Automatic* is correct for most boxes. It uses the first encoder that works.

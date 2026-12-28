@@ -181,10 +181,57 @@ says nothing for 2 seconds counts as one that cannot. This is also true for
 apps older than 1.6.0 and for Home Assistant. Level 0 comes back when no such
 viewer was there for 5 seconds.
 
+Where a second stream is possible, such a viewer gets the light stream instead,
+and the level stays. Home Assistant always gets the main stream.
+
 **An encoder that is too slow.** A picture above 1080p30 can get less than 85 %
 of its frames for 10 seconds. TapKVM then uses the levels of the base limit.
 This stays until the source, the encoder or `video.max_mode` changes. The
 dashboard shows it, and the log has one line.
+
+### The second stream
+
+`video.second_stream` is `auto` (default), `on` or `off`. The second stream is a
+light one, for viewers that cannot follow the main stream: at most 720p30 and
+2 Mbit/s. Recordings and Home Assistant always use the main stream.
+
+| Encoder | `auto` | `on` |
+|---|---|---|
+| `v4l2h264enc` (Raspberry Pi and unknown boards), i.MX, Vulkan, Mac, Windows | no | refused, with the reason |
+| `x264enc` and `openh264enc` on a board | no | yes |
+| Rockchip RK3588 / RK3588S, Jetson Orin NX / AGX (`second_stream` in the board profile) | yes | yes |
+| Other Rockchip and Jetson boards | no | yes |
+| PC | if the measured speed is 1.5 times what both streams need | if the measured speed is enough for both |
+
+One GStreamer process makes both streams, so the capture device opens one time.
+A `tee` after the capture feeds two encoders. The branch of the light stream has a
+queue for one picture that drops old pictures. Thus a slow light encoder cannot stop the main stream.
+
+**When it runs.** The light encoder starts when the first viewer needs it. The
+process must start again for this, and the picture stops for a moment. On a PC with
+an NVIDIA GPU, this is 0.2 to 0.3 seconds. A light encoder that always runs
+costs about 10 % of a processor core and 1 to 2 % of that GPU. It stops when the video
+starts again for another reason and no viewer needs it, or 10 seconds after the last viewer left.
+It also stops when the main stream needs less than two times the bitrate of the light stream.
+
+**Who gets it.** A viewer that:
+
+- cannot play the main stream, as it said with `decoder_info`
+- said nothing for 2 seconds, while the main stream is larger than 1080p30
+- did not keep up with the main stream for 3 seconds, or at all through the Cloudflare tunnel.
+  This applies only while another viewer or a recording uses the main stream. Without one, the
+  level goes down, which gives a better picture than the light stream.
+
+A viewer that was slow tries the main stream again after 30 seconds without a delay. One that
+says that it can play the main stream gets it after 5 seconds. Each try that fails doubles the wait, to at most 10 minutes.
+
+**The uplink budget** counts both streams. Each viewer counts with the bitrate of its stream.
+
+**A failure.** If the light encoder fails or gives no picture, the video starts again
+without it. TapKVM tries it again after 10 minutes, then after 20, to at most 24 hours. The dashboard
+shows the reason. If both streams are too slow for 10 seconds, TapKVM also stops the light one first.
+
+`tapkvm-server pipeline --second-stream` prints the command lines with both streams.
 
 **The check for a black picture.** On a Raspberry Pi, a picture with less than
 60 kbit/s for 20 seconds is black. For the other encoders, that number depends

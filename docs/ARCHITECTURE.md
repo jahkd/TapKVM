@@ -55,10 +55,11 @@ HDMI source ──► │ C790 (TC358743) ─CSI─► /dev/video0              
 | `fsprobe.rs` | File-system calls on folders that may be dead network shares: on a blocking thread with a 3 s limit ("folder not answering") |
 | `distro/` | Operating-system profiles (D69): `distros/*/os.toml` embedded, detection from `/etc/os-release`, `os env` for the installer |
 | `encoders.rs`, `gpu.rs` | Which encoder works (a short real encode), the next one after a failure, the speed on a PC, *Test again*. The GPUs of the machine and what each one lacks |
-| `pipeline/` | Capture backend detection (`detect_backend`, docs/HARDWARE.md), the list of encoders, GStreamer command lines, ALSA card detection. The test encode is in `trial.rs`, the limit of an encoder in `limit.rs` |
+| `pipeline/` | Capture backend detection (`detect_backend`, docs/HARDWARE.md), the list of encoders, GStreamer command lines, ALSA card detection. The test encode is in `trial.rs`, the limit of an encoder in `limit.rs`, the rules for the second stream in `second.rs` |
 | `annexb.rs`, `ogg.rs` | Turn subprocess byte streams into access units / Opus packets |
-| `hub.rs` | Broadcast to viewers, GOP cache, viewer registry, throughput sampling, simulated uplink |
+| `hub.rs` | Broadcast to viewers, one channel and GOP cache for each stream, viewer registry, throughput sampling, simulated uplink |
 | `quality.rs` | Auto-quality ladder (pure logic, unit-tested, D17) |
+| `viewer_stream.rs` | Which stream a viewer gets, main or light, and when it goes back (pure logic) |
 | `audio.rs` | Audio supervisor (hot-detect of I2S wires, pause on input loss, D1) |
 | `stream.rs` | One viewer WebSocket: auth, GOP, lag/skip control by the age of the picture (0.75 s and 3 s), ping, and input as activity of the admin-page sign-in |
 | `app.rs` | The shared state that each task and HTTP handler gets |

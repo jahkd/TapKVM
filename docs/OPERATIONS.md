@@ -98,6 +98,7 @@ tapkvm-server fingerprint           # TLS certificate fingerprint
 | Cable unplugged / source off | "No HDMI signal" on viewers. TapKVM checks every 1 s. It rescans after 30 s, then less often (at most 10 min apart). It reloads the drivers once, after 5 min | `warn HDMI input lost`, `error … still unavailable after 60 s` |
 | Source resolution changes | Pipeline restarts with new settings. Viewers reset their decoder | `info HDMI source mode changed` |
 | 1080p30 cannot be sustained on 2-lane CSI | Switches EDID to 1080p25 and remembers it (D3) | `warn … switching EDID to 1080p25` |
+| The light encoder of the second stream fails | The main stream starts again without it. The next try is after 10 minutes, then later | The reason, and `the main stream goes on` |
 | Many viewers / weak Wi-Fi | Bitrate, then 720p, then 720p30. Quality steps back up when viewers leave or Wi-Fi recovers | `info quality level a -> b (reason …)` |
 | Audio wires disconnected | "No audio" on viewers. TapKVM probes again after 5 s, then less often, at least once a minute | `info audio unavailable …` / `info audio started` |
 | Wi-Fi drop | Reconnect after 30 s, radio restart after 60 s, setup hotspot after 2 min | `netd: Wi-Fi disconnected …` |
@@ -169,7 +170,7 @@ Log lines: `warn system clock corrected by +N s (source: …)`. Audit action: `c
 
 - **Alerts (Settings → Integrations → Alerts & log forwarding):** webhook (JSON), ntfy topic, and/or e-mail through SMTP. TapKVM sends errors, and warnings about the Wi-Fi fallback, power and the clock. "All warnings" and "New network address" are optional. Alerts are batched for 10 s. Each message is sent at most once per 30 min, with at most 20 batches per hour. While offline, TapKVM tries again every minute. **Send test alert** shows per-channel results.
 - **Remote syslog:** `host[:port]` (UDP, RFC 5424, facility local0). Everything in the operational log, including audit lines, at the chosen level.
-- **Prometheus:** System → Maintenance → *Monitoring & client updates* → **New metrics token**, then scrape `https://<pi>/metrics` with `Authorization: Bearer <token>` (skip TLS verification or pin the certificate). Metrics: `tapkvm_up`, `tapkvm_input_state{state}`, `tapkvm_input_fps`, `tapkvm_viewers`, `tapkvm_quality_level`, `tapkvm_power_problem`, `tapkvm_temperature_celsius`, `tapkvm_db_flush_error`, `tapkvm_clock_ok`, `tapkvm_recording`, …
+- **Prometheus:** System → Maintenance → *Monitoring & client updates* → **New metrics token**, then scrape `https://<pi>/metrics` with `Authorization: Bearer <token>` (skip TLS verification or pin the certificate). Metrics: `tapkvm_up`, `tapkvm_input_state{state}`, `tapkvm_input_fps`, `tapkvm_light_stream`, `tapkvm_light_fps`, `tapkvm_viewers`, `tapkvm_quality_level`, `tapkvm_power_problem`, `tapkvm_temperature_celsius`, `tapkvm_db_flush_error`, `tapkvm_clock_ok`, `tapkvm_recording`, …
 
 ## Home Assistant
 
@@ -428,7 +429,7 @@ System → Maintenance → *TLS certificate*: paste a certificate chain and key 
 | Anything hardware | Run `sudo /opt/tapkvm/src/scripts/device/check.sh` on the device (read-only, `~/tapkvm/…` when it was deployed without passwordless sudo). It checks cable/overlay/driver, which control node is used (D42), HDMI mode, encoder, CMA, power, clock. `--capture` grabs 30 test frames (stop `tapkvm-server` first). |
 | *No signal* forever | `v4l2-ctl --query-dv-timings` (should print 1920/1080). Is the ribbon seated and oriented? `dmesg \| grep -i -e tc358743 -e unicam`. Is the overlay present in `config.txt`? Try another HDMI source. HDCP-protected content shows black (it cannot be captured). |
 | Low fps / stutter | `vcgencmd get_throttled` must be `0x0` (power supply!). Dashboard → CPU (temperature). Wi-Fi signal (dBm) on Dashboard. Lower Settings → Video & audio → Video quality → *Uplink budget for all viewers*. |
-| Viewers lagging | Dashboard → Connected viewers shows *lagging* / skipped frames. Quality steps down automatically after 3 s. |
+| Viewers lagging | Dashboard → Connected viewers shows *lagging* / skipped frames. After 3 s, the viewer gets the light stream if there is a second stream. If not, the quality goes down for all viewers. The column *Stream* shows the reason. |
 | Cannot reach the web GUI | `sudo systemctl status tapkvm-server`, `sudo tapkvm-server admin status`. If the Wi-Fi has a problem, the setup hotspot appears after 2 min. |
 | Lost admin password | `sudo tapkvm-server admin user passwd <name>` (`admin user list` shows the names) |
 | Authenticator code rejected, clock banner shown | The Pi's clock is off. Sign in again from a browser with the correct time: the code is checked at your browser's time and the clock is corrected (D40). |

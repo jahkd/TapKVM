@@ -95,6 +95,7 @@ A new file can join this list only if it is hardware or display I/O with no logi
 | `tapkvm-proto` | Frame header round-trip, error cases, JSON control shapes, codec strings |
 | `annexb.rs`, `ogg.rs` | Access-unit splitting (byte-by-byte = whole buffer), Ogg page/packet parsing incl. spanning pages |
 | `quality.rs` | Ladder caps (1080p30/720p60), **aspect ratio preserved for 16:10 / 5:4 / 4K**, no upscaling, even sizes. A viewer joins: the level drops at once. A viewer leaves: the level steps up. Sustained congestion, learned budget, blips ignored, pinned levels |
+| `viewer_stream.rs`, `pipeline/second.rs`, `tests/second_stream.rs` | The second stream: who gets it, the way back with growing waits, the room of each encoder. Over real WebSockets: a new configuration, then a keyframe with DISCONTINUITY. A weak, a silent and a slow viewer, one through the tunnel, a recording and Home Assistant |
 | `db/` | Users/devices/sessions, **user delete cascades devices and tokens**, TOTP columns, events. **Audit chain tamper detection**, audit pruning anchor. **flush, verify and reload, with a fall back to `.prev` on corruption**, data-dir lock |
 | `auth.rs`, `totp.rs` | argon2id, tokens, rate limiting, RAM sessions, elevation. **Idle timeout (refresh on activity, device tokens exempt)**, pairing single-use. **RFC 6238 test vectors**, window, replay |
 | `hub.rs` | GOP replay, keyframe resets the cache, **GOP cache bounded**, audio not cached, viewers/sampling, status de-duplication |
@@ -281,6 +282,7 @@ This table is the only place for this information. Other documents do not repeat
 |---|---|---|
 | The box | Raspberry Pi 3B with a C790 board. Up to 1.3.2 also a Raspberry Pi Zero W | Profiles with `status = "from-docs"` have their values from the documents of the vendor |
 | Video encoders | A PC with NVIDIA and AMD graphics, and the encoder of the Raspberry Pi 3B | Each encoder is tested at the start on the device itself |
+| Second stream | A PC with NVIDIA graphics: 1080p60, 1440p60 and 4K30 with the light stream, and four viewers | Simulated GStreamer programs, and the pipeline text of each board |
 | Keyboard and mouse adapter | Arduino Micro on a Raspberry Pi 3B | Pico and Pico 2: build, protocol and host tests |
 | Apps | Linux, Windows, macOS (Apple Silicon), Android phone and tablet | The tests of the apps also run on GitHub for each tag |
 
