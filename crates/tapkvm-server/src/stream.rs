@@ -8,6 +8,8 @@
 //!    the broadcast channel overflows, the stream is skipped until a keyframe younger
 //!    than 0.75 s, so a slow viewer never stalls anyone else, never builds unbounded
 //!    latency, and continues at the live picture.
+//!    With a second stream, a viewer that lags or cannot play the main one gets the
+//!    light one (`viewer_stream.rs`), from a keyframe on.
 //! 4. Server pings every 5 s (RTT shown in the admin GUI); a viewer silent for
 //!    30 s is dropped.
 
@@ -15,15 +17,17 @@ use crate::app::App;
 use crate::hub::{Media, ViewerHandle};
 use crate::perm::Perm;
 use crate::quality::Decoder;
+use crate::viewer_stream::{Facts, Follow, StreamId, Why};
 use axum::extract::ws::{Message, WebSocket};
+use futures_util::StreamExt;
 use futures_util::stream::SplitSink;
-use futures_util::{SinkExt, StreamExt};
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
-use tapkvm_proto::{Control, MediaKind, PROTOCOL_VERSION};
-use tokio::sync::broadcast::error::RecvError;
+use tapkvm_proto::{Control, FrameHeader, MediaKind, PROTOCOL_VERSION, VideoConfig};
+use tokio::sync::broadcast::{self, error::RecvError};
+use tokio::time::MissedTickBehavior;
 use tracing::{debug, info};
 
 /// Age of the next message (µs) above which a viewer counts as lagging. Time, not
@@ -51,8 +55,6 @@ async fn power_over_stream(app: &App, user: &str, ip: &str, plain: bool, allowed
     let _ = app.db.audit(user, ip, &format!("power.{}", a.as_str()), r.as_deref().unwrap_or(""), if r.is_ok() { "ok" } else { "failed" });
     r
 }
-
-use crate::ws_send::SEND_LIMIT;
 
 async fn send_ctl(ws: &mut futures_util::stream::SplitSink<WebSocket, Message>, c: &Control) -> bool {
     send_msg(ws, Message::Text(c.to_json().into())).await
@@ -194,16 +196,99 @@ fn playable(media: &[Arc<Media>], decoder: Option<&Decoder>) -> bool {
 }
 
 /// The pictures since the last keyframe, for a viewer that starts now.
-async fn send_gop(tx: &mut SplitSink<WebSocket, Message>, app: &App, h: &ViewerHandle, gop: Vec<Arc<Media>>) -> bool {
+async fn send_gop(tx: &mut SplitSink<WebSocket, Message>, out: &mut Out, app: &App, h: &ViewerHandle, gop: Vec<Arc<Media>>) -> bool {
     for m in gop {
-        let n = m.msg.len() as u64;
-        if !send_msg(tx, Message::Binary(m.msg.clone())).await {
+        if out.send(tx, app, h, &m).await.is_err() {
             return false;
+        }
+    }
+    true
+}
+
+/// What the viewer has, and the way to it.
+struct Out {
+    /// The stream of its picture.
+    shown: StreamId,
+    /// The next keyframe is the first one of another stream.
+    switch: Option<StreamId>,
+    /// The last configuration that came from a keyframe.
+    config: Option<VideoConfig>,
+    /// The time of the last sound that it has.
+    sound_us: u64,
+    /// Sound up to this time came through the other stream.
+    sound_from: u64,
+}
+
+impl Out {
+    fn new() -> Self {
+        Self { shown: StreamId::Main, switch: None, config: None, sound_us: 0, sound_from: 0 }
+    }
+
+    /// Send one message. At the first keyframe of another stream its configuration comes
+    /// before it, and DISCONTINUITY tells the decoder to start again. Every app since
+    /// protocol 1 does that. `Err`: the connection is gone.
+    async fn send(&mut self, tx: &mut SplitSink<WebSocket, Message>, app: &App, h: &ViewerHandle, m: &Media) -> Result<(), ()> {
+        let mut msg = m.msg.clone();
+        if m.kind == MediaKind::Audio {
+            if m.pts_us <= self.sound_from {
+                return Ok(());
+            }
+            self.sound_us = m.pts_us;
+        } else if m.keyframe {
+            let switch = self.switch.take();
+            let new = m.config.as_deref();
+            // The main stream says it to everybody at once (`Hub::set_video_config`).
+            if switch.is_some() || (self.shown == StreamId::Light && new != self.config.as_ref()) {
+                let c = Control::Config { video: new.cloned(), audio: app.hub.audio_config() };
+                if new.is_some() && !send_ctl(tx, &c).await {
+                    return Err(());
+                }
+                self.config = new.cloned();
+            }
+            if let Some(stream) = switch {
+                if let Ok((mut head, data)) = FrameHeader::decode(&m.msg) {
+                    head.flags |= tapkvm_proto::flags::DISCONTINUITY;
+                    msg = head.encode(data).into();
+                }
+                self.shown = stream;
+                app.hub.note_stream(h.id, stream);
+            }
+        }
+        let n = msg.len() as u64;
+        if let Some(tb) = &app.hub.throttle {
+            tb.acquire(n).await;
+        }
+        if !send_msg(tx, Message::Binary(msg)).await {
+            return Err(());
         }
         h.bytes_sent.fetch_add(n, Ordering::Relaxed);
         app.hub.add_sent(n);
+        Ok(())
     }
-    true
+
+    /// A control message for everybody, as this viewer must get it: a configuration has the
+    /// video of its own stream.
+    fn own(&self, c: Control) -> Control {
+        match c {
+            Control::Config { audio, .. } if self.shown == StreamId::Light => Control::Config { video: self.config.clone(), audio },
+            c => c,
+        }
+    }
+}
+
+/// Why this viewer cannot play the main stream that runs now.
+fn cannot_play(app: &App, decoder: Option<&Decoder>, since: Instant) -> Option<Why> {
+    let l = app.hub.main_level().filter(|l| !l.is_basic())?;
+    match decoder {
+        Some(d) => (!d.plays(&l)).then_some(Why::Decoder),
+        None => (since.elapsed() >= crate::hub::DECODER_WAIT).then_some(Why::Silent),
+    }
+}
+
+/// May this viewer use the light stream for this reason? A slow one only while somebody else
+/// follows the main stream. Alone, the main stream becomes smaller for it, which is better.
+fn light_allowed(app: &App, id: u64, why: Why) -> bool {
+    why != Why::Slow || app.recorder.status.lock().unwrap().active || app.hub.main_level().is_some_and(|l| app.hub.others_follow(id, &l))
 }
 
 pub async fn handle(socket: WebSocket, app: Arc<App>, addr: SocketAddr, display: bool) {
@@ -346,7 +431,21 @@ pub async fn handle_link(socket: WebSocket, app: Arc<App>, addr: SocketAddr, lin
     // What this viewer can decode, and whether a picture is held back until it says so.
     let mut decoder: Option<Decoder> = None;
     let mut waiting = !playable(&gop, None);
-    let mut alive = ok && (waiting || send_gop(&mut tx, &app, &h, gop).await);
+    let mut out = Out::new();
+    let mut alive = ok && (waiting || send_gop(&mut tx, &mut out, &app, &h, gop).await);
+
+    // Which stream it gets (`viewer_stream.rs`): what it needs, the one that it gets media
+    // from, and the main stream while it waits there for a keyframe.
+    let mut follow = Follow::default();
+    let mut need: Option<Why> = None;
+    let mut on = StreamId::Main;
+    let mut back: Option<broadcast::Receiver<Arc<Media>>> = None;
+    let mut light = app.hub.watch_light();
+    let mut choose = tokio::time::interval(Duration::from_millis(500));
+    choose.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    // Since when it is behind.
+    let mut behind: Option<Instant> = None;
+    let tunnel = matches!(link, Link::Tunnel | Link::TunnelPage);
 
     let mut skip_to_key = false;
     let mut ping = tokio::time::interval(Duration::from_secs(5));
@@ -360,12 +459,14 @@ pub async fn handle_link(socket: WebSocket, app: Arc<App>, addr: SocketAddr, lin
         if !alive {
             break; // the cached-GOP send above already failed
         }
+        let mut look = false;
         tokio::select! {
             m = media_rx.recv() => {
                 let m = match m {
                     Ok(m) => m,
                     Err(RecvError::Lagged(n)) => {
                         h.lagging.store(true, Ordering::Relaxed);
+                        behind.get_or_insert_with(|| Instant::now() - Duration::from_micros(SKIP_US));
                         h.skipped.fetch_add(n, Ordering::Relaxed);
                         skip_to_key = true;
                         continue;
@@ -385,10 +486,12 @@ pub async fn handle_link(socket: WebSocket, app: Arc<App>, addr: SocketAddr, lin
                 let age = app.hub.pts_us().saturating_sub(m.pts_us);
                 if age > LAG_US {
                     h.lagging.store(true, Ordering::Relaxed);
+                    behind.get_or_insert_with(|| Instant::now() - Duration::from_micros(age.min(SKIP_US)));
                     calm_since = None;
                 } else if media_rx.len() < 10 {
                     let c = *calm_since.get_or_insert(Instant::now());
                     if c.elapsed() > Duration::from_secs(2) {
+                        behind = None;
                         h.lagging.store(false, Ordering::Relaxed);
                     }
                 }
@@ -406,23 +509,35 @@ pub async fn handle_link(socket: WebSocket, app: Arc<App>, addr: SocketAddr, lin
                         skip_to_key = false;
                     }
                 }
-                let n = m.msg.len() as u64;
-                if let Some(tb) = &app.hub.throttle {
-                    tb.acquire(n).await;
+                if out.send(&mut tx, &app, &h, &m).await.is_err() {
+                    reason = "send failed/timeout";
+                    break;
                 }
-                match tokio::time::timeout(SEND_LIMIT, tx.send(Message::Binary(m.msg.clone()))).await {
-                    Ok(Ok(())) => {}
-                    _ => { reason = "send failed/timeout"; break; }
-                }
-                h.bytes_sent.fetch_add(n, Ordering::Relaxed);
-                app.hub.add_sent(n);
             }
+            // On the light stream, and the main one can come back: at its next keyframe.
+            m = async { back.as_mut()?.recv().await.ok() }, if back.is_some() => {
+                if let Some(m) = m.filter(|m| m.keyframe && playable(std::slice::from_ref(m), decoder.as_ref())) {
+                    // The sound that is still in the queue of the light stream.
+                    while let Ok(old) = media_rx.try_recv() {
+                        if old.kind == MediaKind::Audio && alive {
+                            alive = out.send(&mut tx, &app, &h, &old).await.is_ok();
+                        }
+                    }
+                    out.sound_from = out.sound_us;
+                    out.switch = Some(StreamId::Main);
+                    alive = alive && out.send(&mut tx, &app, &h, &m).await.is_ok();
+                    media_rx = back.take().expect("there is a way back");
+                    (on, waiting, skip_to_key) = (StreamId::Main, false, false);
+                }
+            }
+            _ = choose.tick() => look = true,
+            Ok(()) = light.changed() => look = true,
             c = ctl_rx.recv() => {
                 match c {
-                    Ok(c) => if !send_ctl(&mut tx, &c).await { break },
+                    Ok(c) => if !send_ctl(&mut tx, &out.own(c)).await { break },
                     Err(RecvError::Lagged(_)) => {
                         // Resync with current state.
-                        if !send_ctl(&mut tx, &app.hub.config_msg()).await || !send_ctl(&mut tx, &app.hub.status_msg()).await { break }
+                        if !send_ctl(&mut tx, &out.own(app.hub.config_msg())).await || !send_ctl(&mut tx, &app.hub.status_msg()).await { break }
                     }
                     Err(RecvError::Closed) => break,
                 }
@@ -447,10 +562,11 @@ pub async fn handle_link(socket: WebSocket, app: Arc<App>, addr: SocketAddr, lin
                                     let (gop, live) = app.hub.subscribe();
                                     if playable(&gop, Some(&d)) {
                                         (media_rx, waiting) = (live, false);
-                                        alive = send_gop(&mut tx, &app, &h, gop).await;
+                                        alive = send_gop(&mut tx, &mut out, &app, &h, gop).await;
                                     }
                                 }
                                 decoder = Some(d);
+                                look = true;
                             }
                             Ok(Control::RequestKeyframe) => {} // keyframes come every second anyway
                             Ok(
@@ -585,6 +701,44 @@ pub async fn handle_link(socket: WebSocket, app: Arc<App>, addr: SocketAddr, lin
                 }
                 break;
             }
+        }
+        if !look {
+            continue;
+        }
+        let now = Instant::now();
+        let facts = Facts { cannot_play: cannot_play(&app, decoder.as_ref(), started), behind_since: behind, tunnel };
+        let was = std::mem::replace(&mut need, follow.decide(now, &facts));
+        if need != was {
+            app.hub.note_need(h.id, need);
+        }
+        let there = *light.borrow_and_update();
+        match need {
+            Some(why) if there && on == StreamId::Main && light_allowed(&app, h.id, why) => {
+                debug!("viewer {} gets the light stream: {why:?}", session.username);
+                let (gop, live) = app.hub.subscribe_to(StreamId::Light);
+                (media_rx, on, out.switch) = (live, StreamId::Light, Some(StreamId::Light));
+                // What waits on the main stream is old. The light one starts at its next
+                // keyframe, or now for a viewer that has no picture.
+                (skip_to_key, behind, calm_since) = (true, None, None);
+                h.lagging.store(false, Ordering::Relaxed);
+                if std::mem::take(&mut waiting) && !gop.is_empty() {
+                    skip_to_key = false;
+                    alive = send_gop(&mut tx, &mut out, &app, &h, gop).await;
+                }
+            }
+            _ if on == StreamId::Light && !there => {
+                debug!("viewer {}: the light stream ended", session.username);
+                let (gop, live) = app.hub.subscribe();
+                (media_rx, on, back, out.switch) = (live, StreamId::Main, None, Some(StreamId::Main));
+                (skip_to_key, waiting) = (true, !playable(&gop, decoder.as_ref()));
+                if !waiting && !gop.is_empty() {
+                    skip_to_key = false;
+                    alive = send_gop(&mut tx, &mut out, &app, &h, gop).await;
+                }
+            }
+            None if on == StreamId::Light && back.is_none() => back = Some(app.hub.subscribe().1),
+            Some(_) => back = None,
+            None => {}
         }
     }
     send_close(&mut tx).await;

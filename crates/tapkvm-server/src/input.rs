@@ -391,7 +391,7 @@ impl Sup {
 
     fn evaluate_quality(&self, now: Instant) -> bool {
         let mut q = self.app.quality.lock().unwrap();
-        let sample = self.app.hub.sample(&q.ladder()[0]);
+        let sample = self.app.hub.sample_two(&q.ladder()[0], &q.current(), &crate::hub::Two::default());
         if let Some(ch) = q.evaluate(now, sample) {
             let l = q.ladder()[ch.to];
             let why = match ch.reason {

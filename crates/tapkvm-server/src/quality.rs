@@ -1,6 +1,6 @@
 //! Automatic quality controller (DECISIONS.md D17).
 //!
-//! There is one encode, shared by every viewer, so the only cost of an extra
+//! There is one main encode, shared by its viewers, so the only cost of an extra
 //! viewer is Wi-Fi uplink. The controller picks a level from a small ladder:
 //!
 //! | level | mode                                        | bitrate |
@@ -25,6 +25,9 @@
 //! * **Stable** for `up_after` (30 s) and the better level fits: step up one level.
 //! * A learned budget slowly relaxes back to the configured one so we probe
 //!   upward again after Wi-Fi conditions improve.
+//!
+//! With a second, lighter stream ([`crate::viewer_stream`]) these rules are only for the
+//! viewers of the main stream. The uplink budget counts both streams.
 //!
 //! This module is pure logic (no I/O, time is passed in) so it is unit-tested.
 
@@ -236,6 +239,9 @@ pub struct QualityConfig {
     pub budget_kbps: u32,
     /// Use at most this fraction of the budget when planning.
     pub headroom: f32,
+    /// The same for the main stream and the light one together. A little more: the light
+    /// stream is small and seldom has a peak at the same time.
+    pub headroom_both: f32,
     pub down_after: Duration,
     pub up_after: Duration,
     /// Minimum time between two *upward* changes or periodic down-steps.
@@ -249,6 +255,7 @@ impl Default for QualityConfig {
         Self {
             budget_kbps: 16_000,
             headroom: 0.85,
+            headroom_both: 0.9,
             down_after: Duration::from_secs(3),
             up_after: Duration::from_secs(30),
             min_gap: Duration::from_secs(5),
@@ -265,8 +272,23 @@ pub struct Sample {
     pub lagging: u32,
     /// Measured total send rate to all viewers (kbit/s).
     pub sent_kbps: u32,
-    /// Viewers that cannot play level 0, or did not say that they can.
+    /// Viewers that cannot play level 0, or did not say that they can. With a second
+    /// stream only those that cannot use it.
     pub weak: u32,
+    /// Viewers that use the light stream, or will use it, while level 0 runs. All others
+    /// use the main stream. 0 without a second stream.
+    pub light_top: u32,
+    /// The same for each other level.
+    pub light: u32,
+    /// The bitrate of the light stream (kbit/s).
+    pub light_kbps: u32,
+}
+
+impl Sample {
+    /// How many viewers use the light stream with this level.
+    fn light_at(&self, idx: usize) -> u32 {
+        if idx == 0 { self.light_top } else { self.light }.min(self.viewers)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -363,9 +385,12 @@ impl QualityController {
         }
     }
 
-    fn fits(&self, idx: usize, viewers: u32, budget: u32) -> bool {
-        let need = self.ladder[idx].bitrate_kbps as u64 * viewers.max(1) as u64;
-        need as f64 <= budget as f64 * self.cfg.headroom as f64
+    fn fits(&self, idx: usize, s: &Sample, budget: u32) -> bool {
+        let light = s.light_at(idx);
+        let main = u64::from(self.ladder[idx].bitrate_kbps) * u64::from((s.viewers - light).max(1));
+        let both = main + u64::from(light) * u64::from(s.light_kbps);
+        main as f64 <= budget as f64 * self.cfg.headroom as f64
+            && (light == 0 || both as f64 <= budget as f64 * f64::from(self.cfg.headroom_both))
     }
 
     /// The best level that every viewer can play: level 1 while one of them is weak.
@@ -394,8 +419,8 @@ impl QualityController {
     }
 
     /// Best (lowest index) level that fits; the worst level if nothing fits.
-    fn best_fit(&self, viewers: u32, budget: u32) -> usize {
-        (0..self.ladder.len()).find(|&i| self.fits(i, viewers, budget)).unwrap_or(self.ladder.len() - 1)
+    fn best_fit(&self, s: &Sample, budget: u32) -> usize {
+        (0..self.ladder.len()).find(|&i| self.fits(i, s, budget)).unwrap_or(self.ladder.len() - 1)
     }
 
     fn change(&mut self, to: usize, reason: Reason, now: Instant) -> Option<Change> {
@@ -413,9 +438,11 @@ impl QualityController {
 
     /// Evaluate. Call on every viewer join/leave **and** periodically (~1 s).
     pub fn evaluate(&mut self, now: Instant, s: Sample) -> Option<Change> {
-        let joined = s.viewers > self.last_viewers;
-        let left = s.viewers < self.last_viewers;
-        self.last_viewers = s.viewers;
+        // The viewers of the main stream. One that changes the stream joins or leaves it.
+        let main = s.viewers - s.light_at(self.level);
+        let joined = main > self.last_viewers;
+        let left = main < self.last_viewers;
+        self.last_viewers = main;
 
         if let Some((_, _)) = self.learned
             && self.effective_budget(now) >= self.cfg.budget_kbps
@@ -438,7 +465,7 @@ impl QualityController {
 
         // 1. A viewer joined: drop immediately if we no longer fit.
         if joined {
-            let fit = self.best_fit(s.viewers, budget);
+            let fit = self.best_fit(&s, budget);
             if fit > self.level {
                 return self.change(fit, Reason::ViewerJoined, now);
             }
@@ -464,7 +491,7 @@ impl QualityController {
         if self.level == 0 {
             return None;
         }
-        let better_fits = self.level > floor && self.fits(self.level - 1, s.viewers, budget);
+        let better_fits = self.level > floor && self.fits(self.level - 1, &s, budget);
 
         // The last weak viewer is gone. The network was not the reason, so no long wait.
         if self.held && floor == 0 {
@@ -823,6 +850,41 @@ mod tests {
         assert_eq!(huge.name.len(), 32);
         assert!(!huge.name.chars().any(char::is_control));
         assert!(huge.plays(&l(4096, 2304, 60)));
+    }
+
+    /// With a second stream, both count for the uplink. The light one has a small reserve
+    /// of its own, so 1080p60 with one weak viewer fits into the usual 16 Mbit/s.
+    #[test]
+    fn the_budget_counts_both_streams() {
+        let src = SourceMode { width: 1920, height: 1080, fps: 60 };
+        let t0 = Instant::now();
+        let new = |budget_kbps| {
+            let cfg = QualityConfig { budget_kbps, ..Default::default() };
+            QualityController::new(cfg, with_top(ladder(src, 30), src, &FULL, None), t0)
+        };
+        let s = |viewers, light| Sample { viewers, light_top: light, light, light_kbps: 2000, ..Default::default() };
+        assert_eq!(new(16_000).evaluate(t0, s(2, 1)), None, "12 + 2 Mbit/s");
+        let to = |c: Option<Change>| c.map(|c| (c.to, c.reason));
+        assert_eq!(to(new(15_500).evaluate(t0, s(2, 1))), Some((1, Reason::ViewerJoined)), "14 of 15.5: not enough reserve");
+        assert_eq!(to(new(16_000).evaluate(t0, s(3, 2))), Some((1, Reason::ViewerJoined)), "12 + 2 x 2");
+        assert_eq!(to(new(16_000).evaluate(t0, s(2, 0))), Some((1, Reason::ViewerJoined)), "two on the main stream");
+        assert_eq!(new(14_200).evaluate(t0, s(1, 0)), None, "one viewer: as before");
+        // Nobody on the main stream: it still runs for the next one.
+        assert_eq!(new(16_000).evaluate(t0, s(1, 1)), None);
+        // More on the light stream than there are viewers: a wrong number does no harm.
+        assert_eq!(new(16_000).evaluate(t0, Sample { light_top: u32::MAX, light: u32::MAX, ..s(1, 1) }), None);
+    }
+
+    /// A viewer that comes back from the light stream is one more on the main stream.
+    #[test]
+    fn a_viewer_that_comes_back_counts_at_once() {
+        let src = SourceMode { width: 1920, height: 1080, fps: 60 };
+        let t0 = Instant::now();
+        let mut c = QualityController::new(QualityConfig::default(), with_top(ladder(src, 30), src, &FULL, None), t0);
+        let s = |light| Sample { viewers: 2, light_top: light, light, light_kbps: 2000, ..Default::default() };
+        assert_eq!(c.evaluate(t0, s(1)), None);
+        assert_eq!(c.evaluate(at(t0, 1.0), s(0)).map(|c| (c.to, c.reason)), Some((1, Reason::ViewerJoined)));
+        assert_eq!(c.evaluate(at(t0, 7.0), s(1)).map(|c| (c.to, c.reason)), Some((0, Reason::ViewerLeft)));
     }
 
     #[test]

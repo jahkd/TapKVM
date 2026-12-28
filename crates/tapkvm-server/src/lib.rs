@@ -145,6 +145,7 @@ mod update_github;
 mod usb_storage;
 mod v4l2;
 mod viewer_builds;
+mod viewer_stream;
 mod web;
 mod wifi_cap;
 mod writable;

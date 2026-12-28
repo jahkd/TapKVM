@@ -38,6 +38,7 @@ mod ops;
 pub(crate) mod perms;
 mod plain;
 mod protocols;
+mod second_stream;
 mod shells;
 mod soc2;
 mod stream;

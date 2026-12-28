@@ -1,14 +1,17 @@
-//! The Hub: fan-out of the single encoded stream to every viewer.
+//! The Hub: fan-out of the encoded stream, or of both streams, to every viewer.
 //!
 //! * Media (video access units, Opus packets) is broadcast as pre-encoded wire
 //!   messages (`Arc<Media>`), so serialising happens once, not per viewer.
 //! * The current GOP (keyframe + following frames) is cached so a new viewer
 //!   starts with a decodable picture immediately.
+//! * The light stream (`viewer_stream.rs`) has a channel, a GOP and a configuration of its
+//!   own. The sound goes to both channels. [`Hub::subscribe`] is always the main stream.
 //! * Control messages (Config/Status/Kicked) go out on a separate channel.
 //! * Viewers register here; the quality controller reads [`Hub::sample`] to
 //!   learn how many viewers there are, how many are lagging and how much we send.
 
 use crate::quality::{Decoder, Level, Sample};
+use crate::viewer_stream::{StreamId, Why};
 use bytes::Bytes;
 use serde::Serialize;
 use std::collections::HashMap;
@@ -16,7 +19,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tapkvm_proto::{AudioConfig, AudioState, Control, FrameHeader, InputState, MediaKind, VideoConfig, flags};
-use tokio::sync::{Notify, broadcast};
+use tokio::sync::{Notify, broadcast, watch};
 
 /// One media unit, already serialised for the wire.
 #[derive(Debug)]
@@ -27,6 +30,8 @@ pub struct Media {
     pub pts_us: u64,
     /// The size and rate of a picture above 1080p30, which not every viewer can play.
     pub large: Option<Level>,
+    /// With a keyframe: what this stream is, for a viewer that comes from the other one.
+    pub config: Option<Arc<VideoConfig>>,
     pub msg: Bytes,
 }
 
@@ -75,6 +80,47 @@ pub struct ViewerInfo {
     /// It has until then to say it, before the picture for everyone becomes smaller.
     #[serde(skip)]
     pub silent_until: Option<Instant>,
+    /// The stream that it gets now.
+    pub stream: StreamId,
+    /// Why it needs the light stream.
+    pub stream_reason: Option<Why>,
+    /// It always gets the main stream (Home Assistant, RTSP).
+    #[serde(skip)]
+    pub main_only: bool,
+}
+
+impl ViewerInfo {
+    /// It cannot play `l`, or did not say that it can.
+    fn weak(&self, l: &Level, now: Instant) -> bool {
+        !l.is_basic()
+            && match &self.decoder {
+                Some(d) => !d.plays(l),
+                None => self.silent_until.is_none_or(|t| now >= t),
+            }
+    }
+
+    /// Its connection does not keep up with the main stream.
+    fn slow(&self) -> bool {
+        self.stream_reason == Some(Why::Slow) || (self.stream == StreamId::Main && self.lagging.load(Ordering::Relaxed))
+    }
+
+    /// It follows the main stream with `l`, and stays there.
+    fn follows(&self, l: &Level, now: Instant) -> bool {
+        !self.weak(l, now) && (self.main_only || !self.slow())
+    }
+}
+
+/// How the second stream can help now, for [`Hub::sample_two`].
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Two {
+    /// The encoder has room for it next to level 0.
+    pub top: bool,
+    /// The same for the level in use.
+    pub now: bool,
+    /// Somebody else needs the main stream: a recording.
+    pub other: bool,
+    /// The bitrate of the light stream (kbit/s).
+    pub light_kbps: u32,
 }
 
 /// Handle given to a viewer task.
@@ -110,6 +156,8 @@ impl ViewerHandle {
 struct Inner {
     gop: Vec<Arc<Media>>,
     video_cfg: Option<VideoConfig>,
+    light_gop: Vec<Arc<Media>>,
+    light_cfg: Option<VideoConfig>,
     audio_cfg: Option<AudioConfig>,
     status: StreamStatus,
 }
@@ -121,6 +169,9 @@ const KICKS_KEPT: usize = 64;
 
 pub struct Hub {
     tx: broadcast::Sender<Arc<Media>>,
+    light_tx: broadcast::Sender<Arc<Media>>,
+    /// Is there a light stream now?
+    light_on: watch::Sender<bool>,
     ctl: broadcast::Sender<Control>,
     /// Remote keyboard/mouse state changed (each connection builds its own `kvm_state`).
     kvm: broadcast::Sender<()>,
@@ -142,6 +193,8 @@ pub struct Hub {
     pub frames: AtomicU64,
     /// Encoded video bytes published (D95: a flat picture costs almost nothing).
     pub video_bytes: AtomicU64,
+    /// Frames of the light stream.
+    pub light_frames: AtomicU64,
 }
 
 /// Max frames kept in the GOP cache (bounded memory even if keyframes stop).
@@ -150,15 +203,20 @@ const GOP_MAX: usize = 300;
 impl Hub {
     pub fn new(throttle_kbps: Option<u32>) -> Arc<Self> {
         let (tx, _) = broadcast::channel(512);
+        let (light_tx, _) = broadcast::channel(512);
         let (ctl, _) = broadcast::channel(64);
         let (kvm, _) = broadcast::channel(16);
         Arc::new(Self {
             tx,
+            light_tx,
+            light_on: watch::channel(false).0,
             ctl,
             kvm,
             inner: Mutex::new(Inner {
                 gop: Vec::new(),
                 video_cfg: None,
+                light_gop: Vec::new(),
+                light_cfg: None,
                 audio_cfg: None,
                 status: StreamStatus {
                     input: InputState::Starting,
@@ -178,6 +236,7 @@ impl Hub {
             total_sent: AtomicU64::new(0),
             frames: AtomicU64::new(0),
             video_bytes: AtomicU64::new(0),
+            light_frames: AtomicU64::new(0),
         })
     }
 
@@ -187,6 +246,20 @@ impl Hub {
 
     pub fn publish_video(&self, data: &[u8], keyframe: bool, has_config: bool, generation: u16, discontinuity: bool) {
         self.video_bytes.fetch_add(data.len() as u64, Ordering::Relaxed);
+        self.frames.fetch_add(1, Ordering::Relaxed);
+        self.publish(StreamId::Main, data, keyframe, has_config, generation, discontinuity);
+    }
+
+    /// A picture of the light stream. The first keyframe says that this stream is there.
+    pub fn publish_light(&self, data: &[u8], keyframe: bool, has_config: bool, generation: u16, discontinuity: bool) {
+        self.light_frames.fetch_add(1, Ordering::Relaxed);
+        self.publish(StreamId::Light, data, keyframe, has_config, generation, discontinuity);
+        if keyframe {
+            self.light_on.send_if_modified(|on| !std::mem::replace(on, true));
+        }
+    }
+
+    fn publish(&self, stream: StreamId, data: &[u8], keyframe: bool, has_config: bool, generation: u16, discontinuity: bool) {
         let mut f = 0u8;
         if keyframe {
             f |= flags::KEYFRAME;
@@ -197,40 +270,76 @@ impl Hub {
         if discontinuity {
             f |= flags::DISCONTINUITY;
         }
+        let mut inner = self.inner.lock().unwrap();
+        // With the lock: the times of both streams and of the sound are in order.
         let h = FrameHeader { kind: MediaKind::Video, flags: f, generation, pts_us: self.pts_us() };
         let msg = Bytes::from(h.encode(data));
-        self.frames.fetch_add(1, Ordering::Relaxed);
-        let mut inner = self.inner.lock().unwrap();
-        let size = inner.video_cfg.as_ref().map(|c| Level { width: c.width, height: c.height, fps: c.fps, bitrate_kbps: c.bitrate_kbps });
+        let inner = &mut *inner;
+        let (cfg, gop, tx) = match stream {
+            StreamId::Main => (&inner.video_cfg, &mut inner.gop, &self.tx),
+            StreamId::Light => (&inner.light_cfg, &mut inner.light_gop, &self.light_tx),
+        };
+        let size = cfg.as_ref().map(|c| Level { width: c.width, height: c.height, fps: c.fps, bitrate_kbps: c.bitrate_kbps });
         let large = size.filter(|l| !l.is_basic());
-        let m = Arc::new(Media { kind: MediaKind::Video, keyframe, pts_us: h.pts_us, large, msg });
+        let config = cfg.clone().filter(|_| keyframe).map(Arc::new);
+        let m = Arc::new(Media { kind: MediaKind::Video, keyframe, pts_us: h.pts_us, large, config, msg });
         if keyframe {
-            inner.gop.clear();
+            gop.clear();
         }
-        if inner.gop.len() < GOP_MAX && (keyframe || !inner.gop.is_empty()) {
-            inner.gop.push(m.clone());
+        if gop.len() < GOP_MAX && (keyframe || !gop.is_empty()) {
+            gop.push(m.clone());
         }
         // Send while holding the lock so `subscribe` never misses or duplicates a frame.
-        let _ = self.tx.send(m);
+        let _ = tx.send(m);
     }
 
     pub fn publish_audio(&self, packet: &[u8], generation: u16) {
-        let h = FrameHeader { kind: MediaKind::Audio, flags: 0, generation, pts_us: self.pts_us() };
-        let m =
-            Arc::new(Media { kind: MediaKind::Audio, keyframe: false, pts_us: h.pts_us, large: None, msg: Bytes::from(h.encode(packet)) });
         let _g = self.inner.lock().unwrap();
+        let h = FrameHeader { kind: MediaKind::Audio, flags: 0, generation, pts_us: self.pts_us() };
+        let msg = Bytes::from(h.encode(packet));
+        let m = Arc::new(Media { kind: MediaKind::Audio, keyframe: false, pts_us: h.pts_us, large: None, config: None, msg });
+        let _ = self.light_tx.send(m.clone());
         let _ = self.tx.send(m);
     }
 
-    /// Drop the cached GOP (pipeline restarted; old frames are useless).
+    /// Drop the cached GOPs (pipeline restarted; old frames are useless).
     pub fn clear_gop(&self) {
-        self.inner.lock().unwrap().gop.clear();
+        let mut inner = self.inner.lock().unwrap();
+        inner.gop.clear();
+        inner.light_gop.clear();
     }
 
-    /// Subscribe to media: returns the cached GOP to send first, then the live receiver.
+    /// There is no light stream any more: its viewers go to the main one.
+    pub fn stop_light(&self) {
+        {
+            let mut inner = self.inner.lock().unwrap();
+            inner.light_gop.clear();
+            inner.light_cfg = None;
+        }
+        self.light_on.send_if_modified(|on| std::mem::replace(on, false));
+    }
+
+    /// Is there a light stream? The receiver says when that changes.
+    pub fn watch_light(&self) -> watch::Receiver<bool> {
+        self.light_on.subscribe()
+    }
+
+    /// What the light stream is. Its viewers get it with the next keyframe.
+    pub fn set_light_config(&self, cfg: VideoConfig) {
+        self.inner.lock().unwrap().light_cfg = Some(cfg);
+    }
+
+    /// Subscribe to the main stream: returns the cached GOP to send first, then the live receiver.
     pub fn subscribe(&self) -> (Vec<Arc<Media>>, broadcast::Receiver<Arc<Media>>) {
+        self.subscribe_to(StreamId::Main)
+    }
+
+    pub fn subscribe_to(&self, stream: StreamId) -> (Vec<Arc<Media>>, broadcast::Receiver<Arc<Media>>) {
         let inner = self.inner.lock().unwrap();
-        (inner.gop.clone(), self.tx.subscribe())
+        match stream {
+            StreamId::Main => (inner.gop.clone(), self.tx.subscribe()),
+            StreamId::Light => (inner.light_gop.clone(), self.light_tx.subscribe()),
+        }
     }
 
     pub fn subscribe_control(&self) -> broadcast::Receiver<Control> {
@@ -279,6 +388,12 @@ impl Hub {
 
     pub fn video_config(&self) -> Option<VideoConfig> {
         self.inner.lock().unwrap().video_cfg.clone()
+    }
+
+    /// The size, rate and bitrate of the main stream.
+    pub fn main_level(&self) -> Option<Level> {
+        let c = self.inner.lock().unwrap().video_cfg.clone()?;
+        Some(Level { width: c.width, height: c.height, fps: c.fps, bitrate_kbps: c.bitrate_kbps })
     }
 
     pub fn status(&self) -> StreamStatus {
@@ -364,6 +479,9 @@ impl Hub {
                 client_fps: None,
                 decoder: None,
                 silent_until: wait.map(|d| Instant::now() + d),
+                stream: StreamId::Main,
+                stream_reason: None,
+                main_only: wait.is_none(),
             },
         );
         self.membership.notify_one();
@@ -461,15 +579,45 @@ impl Hub {
 
     /// How many viewers cannot play `l`. One that is new and did not say it yet does not count.
     pub fn weak_viewers(&self, l: &Level) -> u32 {
-        if l.is_basic() {
-            return 0;
-        }
         let now = Instant::now();
-        let weak = |v: &ViewerInfo| match &v.decoder {
-            Some(d) => !d.plays(l),
-            None => v.silent_until.is_none_or(|t| now >= t),
-        };
-        self.viewers.lock().unwrap().values().filter(|v| weak(v)).count() as u32
+        self.viewers.lock().unwrap().values().filter(|v| v.weak(l, now)).count() as u32
+    }
+
+    /// Viewer `id` gets this stream now.
+    pub fn note_stream(&self, id: u64, stream: StreamId) {
+        if let Some(v) = self.viewers.lock().unwrap().get_mut(&id) {
+            v.stream = stream;
+        }
+        self.membership.notify_one();
+    }
+
+    /// Viewer `id` needs the light stream, or no longer.
+    pub fn note_need(&self, id: u64, why: Option<Why>) {
+        if let Some(v) = self.viewers.lock().unwrap().get_mut(&id) {
+            v.stream_reason = why;
+        }
+        self.membership.notify_one();
+    }
+
+    /// The size of the picture that viewer `id` gets.
+    pub fn picture_of(&self, id: u64) -> Option<(u32, u32)> {
+        let stream = self.viewers.lock().unwrap().get(&id).map_or(StreamId::Main, |v| v.stream);
+        let inner = self.inner.lock().unwrap();
+        let light = inner.light_cfg.as_ref().filter(|_| stream == StreamId::Light);
+        light.or(inner.video_cfg.as_ref()).map(|c| (c.width, c.height))
+    }
+
+    /// Does a viewer other than `id` follow the main stream with `l`?
+    pub fn others_follow(&self, id: u64, l: &Level) -> bool {
+        let now = Instant::now();
+        self.viewers.lock().unwrap().values().any(|v| v.id != id && v.follows(l, now))
+    }
+
+    /// Does a viewer need the light stream while `l` runs?
+    pub fn light_needed(&self, l: &Level) -> bool {
+        let now = Instant::now();
+        let v = self.viewers.lock().unwrap();
+        v.values().any(|v| !v.main_only && (v.weak(l, now) || v.stream_reason == Some(Why::Slow)))
     }
 
     pub fn add_sent(&self, n: u64) {
@@ -542,14 +690,21 @@ impl Hub {
     }
 
     /// Measurement for the quality controller since the previous call. `best`: level 0.
+    #[cfg(test)]
     pub fn sample(&self, best: &Level) -> Sample {
-        let weak = self.weak_viewers(best);
+        self.sample_two(best, best, &Two::default())
+    }
+
+    /// [`Hub::sample`] with a second stream. A viewer that can use the light stream does not
+    /// hold the main one down, as long as somebody else follows the main one. `level`: the
+    /// one in use.
+    pub fn sample_two(&self, best: &Level, level: &Level, two: &Two) -> Sample {
         let total = self.total_sent.load(Ordering::Relaxed);
         let mut last = self.last_sample.lock().unwrap();
         let dt = last.0.elapsed().as_secs_f64().max(0.001);
         // Viewers that come, go or change can ask many times a second. A rate over so short
         // a time says nothing.
-        let kbps = match last.2 {
+        let sent_kbps = match last.2 {
             Some(k) if dt < 0.2 => k,
             _ => {
                 let k = ((total - last.1) as f64 * 8.0 / 1000.0 / dt) as u32;
@@ -557,12 +712,20 @@ impl Hub {
                 k
             }
         };
+        let now = Instant::now();
         let v = self.viewers.lock().unwrap();
+        let followed = |l: &Level| two.other || v.values().any(|x| x.follows(l, now));
+        let (top, here) = (two.top && followed(best), two.now && followed(level));
+        let count = |f: &dyn Fn(&ViewerInfo) -> bool| v.values().filter(|x| f(x)).count() as u32;
+        let behind = |x: &ViewerInfo| x.stream == StreamId::Main && x.lagging.load(Ordering::Relaxed);
         Sample {
             viewers: v.len() as u32,
-            lagging: v.values().filter(|x| x.lagging.load(Ordering::Relaxed)).count() as u32,
-            sent_kbps: kbps,
-            weak,
+            lagging: count(&|x| behind(x) && !(here && !x.main_only)),
+            sent_kbps,
+            weak: count(&|x| x.weak(best, now) && !(top && !x.main_only)),
+            light_top: if top { count(&|x| !x.main_only && (x.weak(best, now) || x.slow())) } else { 0 },
+            light: if here { count(&|x| !x.main_only && x.slow()) } else { 0 },
+            light_kbps: two.light_kbps,
         }
     }
 }
@@ -595,6 +758,128 @@ impl TokenBucket {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const fn level(width: u32, height: u32, fps: u32, bitrate_kbps: u32) -> Level {
+        Level { width, height, fps, bitrate_kbps }
+    }
+    const BEST: Level = level(1920, 1080, 60, 12_000);
+    const BASIC: Level = level(1920, 1080, 30, 6000);
+
+    fn cfg(l: Level) -> VideoConfig {
+        VideoConfig { codec: "avc1.640028".into(), width: l.width, height: l.height, fps: l.fps, bitrate_kbps: l.bitrate_kbps, level: 0 }
+    }
+    fn viewer(hub: &Hub, name: &str, plays: Option<Level>) -> ViewerHandle {
+        let h = hub.register_as(name.into(), None, "d".into(), "x".into(), "10.0.0.1".into(), Some(Duration::ZERO));
+        if let Some(l) = plays {
+            hub.note_decoder(h.id, &Decoder::new("d", true, l.width, l.height, l.fps));
+        }
+        h
+    }
+
+    /// Each stream has its own pictures, GOP and configuration. The sound is in both, and
+    /// the main one is what everybody gets that asks for nothing.
+    #[test]
+    fn two_streams_do_not_mix() {
+        let hub = Hub::new(None);
+        hub.set_video_config(Some(cfg(BEST)));
+        hub.set_light_config(cfg(level(1280, 720, 30, 2000)));
+        let on = hub.watch_light();
+        assert!(!*on.borrow());
+        let (_, mut main) = hub.subscribe();
+        let (_, mut light) = hub.subscribe_to(StreamId::Light);
+        hub.publish_video(b"M", true, true, 1, false);
+        hub.publish_light(b"l", false, false, 1, false);
+        assert!(!*on.borrow(), "not before a keyframe");
+        hub.publish_light(b"L", true, true, 1, false);
+        assert!(*on.borrow());
+        hub.publish_audio(b"a", 1);
+        hub.publish_video(b"m", false, false, 1, false);
+        let all = |rx: &mut broadcast::Receiver<Arc<Media>>| {
+            let mut v = vec![];
+            while let Ok(m) = rx.try_recv() {
+                v.push((FrameHeader::decode(&m.msg).unwrap().1.to_vec(), m.large.is_some(), m.config.as_ref().map(|c| c.width)));
+            }
+            v
+        };
+        let is = |b: &[u8], large, w| (b.to_vec(), large, w);
+        assert_eq!(all(&mut main), [is(b"M", true, Some(1920)), is(b"a", false, None), is(b"m", true, None)]);
+        assert_eq!(all(&mut light), [is(b"l", false, None), is(b"L", false, Some(1280)), is(b"a", false, None)]);
+        assert_eq!((hub.subscribe().0.len(), hub.subscribe_to(StreamId::Light).0.len()), (2, 1));
+        assert_eq!((hub.frames.load(Ordering::Relaxed), hub.light_frames.load(Ordering::Relaxed)), (2, 2));
+        assert_eq!(hub.video_config().unwrap().width, 1920, "recording and RTSP");
+        for _ in 0..2 * GOP_MAX {
+            hub.publish_light(b"l", false, false, 1, false);
+        }
+        assert_eq!(hub.subscribe_to(StreamId::Light).0.len(), GOP_MAX);
+        hub.stop_light();
+        assert!(!*on.borrow() && hub.subscribe_to(StreamId::Light).0.is_empty());
+        assert_eq!(hub.subscribe().0.len(), 2, "the main stream goes on");
+    }
+
+    #[test]
+    fn with_a_second_stream_a_weak_viewer_holds_nobody_down() {
+        let hub = Hub::new(None);
+        let two = Two { top: true, now: true, other: false, light_kbps: 2000 };
+        let s = |two: &Two| {
+            let s = hub.sample_two(&BEST, &BEST, two);
+            (s.viewers, s.weak, s.lagging, s.light_top, s.light)
+        };
+        let good = viewer(&hub, "good", Some(BEST));
+        let silent = viewer(&hub, "silent", None);
+        let weak = viewer(&hub, "weak", Some(BASIC));
+        assert_eq!(s(&Two::default()), (3, 2, 0, 0, 0), "one stream: as before");
+        assert_eq!(s(&two), (3, 0, 0, 2, 0));
+        assert_eq!(s(&Two { top: false, ..two }), (3, 2, 0, 0, 0), "no room next to level 0");
+        assert!(hub.light_needed(&BEST) && !hub.light_needed(&BASIC));
+        // A slow one: for its first seconds it only has the mark.
+        silent.lagging.store(true, Ordering::Relaxed);
+        assert_eq!(s(&two), (3, 0, 0, 2, 1));
+        assert_eq!(s(&Two::default()).2, 1);
+        assert!(!hub.light_needed(&BASIC), "a short delay starts nothing");
+        hub.note_need(silent.id, Some(Why::Slow));
+        assert!(hub.light_needed(&BASIC));
+        hub.note_stream(silent.id, StreamId::Light);
+        assert_eq!(s(&two), (3, 0, 0, 2, 1), "slow on the light stream: the main one is not the reason");
+        // Nobody is left who follows the main stream: the old rules.
+        hub.unregister(good.id);
+        assert_eq!(s(&two), (2, 2, 0, 0, 0));
+        assert_eq!(s(&Two { other: true, ..two }), (2, 0, 0, 2, 1), "a recording needs the main stream");
+        weak.lagging.store(true, Ordering::Relaxed);
+        assert_eq!(s(&two).2, 1);
+    }
+
+    /// Home Assistant always gets the main stream. So it still brings it to 1080p30.
+    #[test]
+    fn a_camera_stream_never_moves() {
+        let hub = Hub::new(None);
+        let two = Two { top: true, now: true, other: false, light_kbps: 2000 };
+        viewer(&hub, "good", Some(BEST));
+        let cam = hub.register("cam".into(), None, "HA".into(), crate::ha::PLATFORM.into(), "10.0.0.2".into());
+        assert!(!hub.light_needed(&BEST));
+        let s = hub.sample_two(&BEST, &BEST, &two);
+        assert_eq!((s.weak, s.light_top), (1, 0));
+        cam.lagging.store(true, Ordering::Relaxed);
+        let s = hub.sample_two(&BEST, &BASIC, &two);
+        assert_eq!((s.lagging, s.light), (1, 0));
+    }
+
+    #[test]
+    fn the_picture_of_a_viewer_is_that_of_its_stream() {
+        let hub = Hub::new(None);
+        let (a, b) = (viewer(&hub, "a", Some(BEST)), viewer(&hub, "b", None));
+        assert_eq!(hub.picture_of(a.id), None);
+        hub.set_video_config(Some(cfg(BEST)));
+        hub.note_stream(b.id, StreamId::Light);
+        assert_eq!(hub.picture_of(b.id), Some((1920, 1080)), "no light stream yet");
+        hub.set_light_config(cfg(level(1280, 720, 30, 2000)));
+        assert_eq!((hub.picture_of(a.id), hub.picture_of(b.id)), (Some((1920, 1080)), Some((1280, 720))));
+        assert!(hub.others_follow(b.id, &BEST) && !hub.others_follow(a.id, &BEST));
+        let j = hub.viewers_json();
+        let of = |n: &str| j.iter().find(|v| v["user"] == n).unwrap().clone();
+        assert_eq!((of("a")["stream"].clone(), of("b")["stream"].clone()), ("main".into(), "light".into()));
+        hub.note_need(b.id, Some(Why::Silent));
+        assert_eq!(hub.viewers_json().iter().find(|v| v["user"] == "b").unwrap()["stream_reason"], "silent");
+    }
 
     /// Random joins, heartbeats (fresh, silent, none), leaves and reconnect
     /// sweeps, checked against a model of D132's rules: only silent viewers
