@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Rebuild the database fixtures of older releases (test plan group 2, D137).
 
-    python3 crates/tapkvm-server/src/tests/fixtures/make.py
+    python3 crates/tapkvm-server/src/tests/fixtures/make.py [<version>...]
+
+Name only the new version: the tags of old releases can be gone from git.
 
 For each release, the schema and column migrations are read from that
 release's own `db/mod.rs` in git (no old binary needed), and a small database
@@ -12,13 +14,14 @@ with an old **plain** authenticator secret, a paired device, a few
 settings and events, and a valid audit chain from GENESIS. The last release also
 has its `config.toml`: the tests of a step back read what it knows from there.
 """
-import hashlib, os, re, sqlite3, subprocess
+import hashlib, os, re, sqlite3, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '../../../../..'))
-RELEASES = {'1.0.0': '8beb1de', '1.0.10': 'v1.0.10', '1.4.0': 'v1.4.0', '1.5.0': 'v1.5.0'}
+RELEASES = {'1.0.0': '8beb1de', '1.0.10': 'v1.0.10', '1.4.0': 'v1.4.0', '1.5.0': 'v1.5.0',
+            '1.5.1': 'v1.5.1'}
 # The last release: its config.toml too, for the tests of a step back to it.
-LAST = '1.5.0'
+LAST = '1.5.1'
 # hash_password("fixture-pass-1") (argon2id, the server's parameters)
 PW = '$argon2id$v=19$m=8192,t=2,p=1$K7EGr8G7kUnBmDYSukSh9Q$nUfJ4tXZ9GYgWOzshQ/xgb7mDv4VJrNmOS3Uu07iesk'
 TOTP = 'JBSWY3DPEHPK3PXP'
@@ -72,7 +75,9 @@ def build(version, rev):
         f.write(f'{hashlib.sha256(data).hexdigest()}  tapkvm.db\n')
     print(f'{version}: {len(data)} bytes, admin={admin} ops={ops}')
 
-for v, r in RELEASES.items():
-    build(v, r)
-with open(os.path.join(HERE, LAST, 'config.toml'), 'w') as f:
-    f.write(source(RELEASES[LAST], 'deploy/config.example.toml'))
+names = sys.argv[1:] or list(RELEASES)
+for v in names:
+    build(v, RELEASES[v])
+if LAST in names:
+    with open(os.path.join(HERE, LAST, 'config.toml'), 'w') as f:
+        f.write(source(RELEASES[LAST], 'deploy/config.example.toml'))
