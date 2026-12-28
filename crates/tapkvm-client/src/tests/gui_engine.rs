@@ -402,6 +402,116 @@ fn the_decoder_thread_shows_frames_from_a_keyframe_and_recovers_from_errors() {
     drop(tx);
 }
 
+async fn eventually_connected(shared: &Mutex<Shared>) {
+    let until = Instant::now() + Duration::from_secs(20);
+    while !shared.lock().unwrap().connected {
+        assert!(Instant::now() < until, "no connection");
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+}
+
+/// A real box moves this viewer between its main and its light stream, and the whole client runs:
+/// the connection, the router and the decoder thread, with each decoder of this computer. Each
+/// picture shows, with the colours of the test picture. scripts/test-streams.sh starts the box:
+/// `TAPKVM_TEST_BOX` is its address, the fingerprint, the token, and the size and the rate of the
+/// main stream.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_real_box_moves_the_viewer_between_its_streams() {
+    let Ok(text) = std::env::var("TAPKVM_TEST_BOX") else {
+        eprintln!("skipped: TAPKVM_TEST_BOX names no box (scripts/test-streams.sh)");
+        return;
+    };
+    let [address, fingerprint, token, width, height, fps] = text.split(' ').collect::<Vec<_>>().try_into().expect("six parts");
+    let main = (width.parse::<usize>().unwrap(), height.parse::<usize>().unwrap());
+    let fps: u32 = fps.parse().unwrap();
+    // White, yellow, cyan, green, magenta, red and blue bars, from the left.
+    let wrong = |f: &Frame| {
+        (0..7usize).find_map(|i| {
+            let at = f.h / 2 * f.w + (2 * i + 1) * f.w / 14;
+            let got = &f.rgba[at * 4..][..3];
+            let want = [[255, 255, 255], [255, 255, 0], [0, 255, 255], [0, 255, 0], [255, 0, 255], [255, 0, 0], [0, 0, 255]][i];
+            (!got.iter().zip(want).all(|(a, b): (&u8, u8)| a.abs_diff(b) <= 8)).then(|| format!("bar {i} is {got:?}, not {want:?}"))
+        })
+    };
+    for (path, open) in crate::decode::tests::paths().into_iter().filter(|(p, _)| !p.contains("stand-in")) {
+        let (open, setting) = crate::decode::tests::in_background(&path, open);
+        let server = ServerEntry { address: address.into(), fingerprint: fingerprint.into(), token: token.into(), ..Default::default() };
+        let shared = Arc::new(Mutex::new(Shared::default()));
+        let ctx = egui::Context::default();
+        let vtx = spawn_video_decoder(shared.clone(), ctx.clone(), open, setting);
+        let (tx, mut from_net) = mpsc::unbounded_channel();
+        let (to_route, events) = mpsc::unbounded_channel();
+        let (say, says) = mpsc::unbounded_channel();
+        // What the client itself says stays here: the test decides which stream the box sends.
+        let (own, mut ignored) = mpsc::unbounded_channel();
+        let (stop, stopped) = tokio::sync::watch::channel(false);
+        let net = tokio::spawn(net::run_display(server, tokio::sync::watch::channel(false).1, tx, says, stopped));
+        let came = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let (count, s2) = (came.clone(), shared.clone());
+        let relay = tokio::spawn(async move {
+            while let Some(e) = from_net.recv().await {
+                assert!(!matches!(e, StreamEvent::Disconnected { .. } | StreamEvent::Fatal(_)), "{e:?}");
+                count.fetch_add(u64::from(matches!(e, StreamEvent::Video { .. })), Ordering::Relaxed);
+                let _ = to_route.send(e);
+            }
+        });
+        let router = std::thread::spawn(move || route(events, &s2, &vtx, None, &own, &ctx));
+        let can = |(w, h): (usize, usize), fps| Control::DecoderInfo {
+            decoder: "test".into(),
+            hardware: true,
+            width: w as u32,
+            height: h as u32,
+            fps,
+        };
+        eventually_connected(&shared).await;
+        let (mut last, mut looked, mut sizes) = (0, 0, vec![]);
+        // The box starts with all pictures since its last keyframe at once. At 60 a second they
+        // can be more than the queue of the decoder takes: it then goes on at the next keyframe.
+        let mut at_start = None;
+        for want in [main, (1280, 720), main, (1280, 720), main] {
+            say.send(can(want, if want == main { fps } else { 30 })).unwrap();
+            let (until, mut seen) = (Instant::now() + Duration::from_secs(60), 0);
+            // Sixty different pictures of this size.
+            while seen < 60 {
+                assert!(Instant::now() < until, "{path}: no {want:?} after {sizes:?}, {:?}", shared.lock().unwrap().video);
+                {
+                    let s = shared.lock().unwrap();
+                    if let Some(f) = s.frame.as_ref().filter(|f| f.seq != last) {
+                        last = f.seq;
+                        looked += 1;
+                        if sizes.last() != Some(&(f.w, f.h)) {
+                            sizes.push((f.w, f.h));
+                        }
+                        seen += u32::from((f.w, f.h) == want);
+                        assert_eq!(wrong(f), None, "{path}, picture {last} of {}×{}", f.w, f.h);
+                    }
+                }
+                tokio::time::sleep(Duration::from_millis(4)).await;
+            }
+            at_start.get_or_insert(shared.lock().unwrap().skipped);
+        }
+        stop.send(true).unwrap();
+        net.await.unwrap();
+        relay.await.unwrap();
+        while !router.is_finished() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let all = came.load(Ordering::Relaxed);
+        wait(&shared, "the last pictures", |s| s.frame_seq + (s.decode_errors + s.skipped) >= all);
+        let s = shared.lock().unwrap();
+        let state = s.decoder.clone().unwrap();
+        println!(
+            "{path}: {all} pictures came, {} show, {looked} with their colours examined, sizes {sizes:?}, {}",
+            s.frame_seq, state.label
+        );
+        let skipped = at_start.unwrap();
+        assert_eq!((s.frame_seq, s.decode_errors, s.skipped), (all - skipped, 0, skipped), "{path}: each picture shows");
+        assert_eq!((state.hardware, s.hardware_failed), (path != "OpenH264", false), "{path}: {:?}", state.why);
+        assert_eq!(sizes, [main, (1280, 720), main, (1280, 720), main], "{path}: nothing between the two streams");
+        assert!(ignored.try_recv().is_ok(), "the client says what it can play");
+    }
+}
+
 /// The access units of a test stream (each starts with an access unit delimiter).
 fn access_units(stream: &[u8]) -> Vec<&[u8]> {
     let starts: Vec<usize> = (0..stream.len()).filter(|&i| stream[i..].starts_with(&[0, 0, 0, 1, 9])).chain([stream.len()]).collect();

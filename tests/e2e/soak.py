@@ -8,10 +8,11 @@ encoder changes. After each round nobody watches, and the script reads the memor
 files, the threads and the child processes of the server. They must not grow.
 The program must be a debug build: only root can change settings of a release build.
 """
-import json, os, re, secrets, signal, socket, subprocess, sys, time
+import os, re, signal, sys, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from viewer import Box, Viewer
+from testbox import TestBox
+from viewer import Viewer
 
 # Above the first rounds. Rounds that are the same need the same, apart from the allocator.
 MORE_MEMORY_KB, MORE_FILES, MORE_THREADS = 12 * 1024, 3, 3
@@ -22,29 +23,6 @@ CHILDREN = 2
 
 program, seconds, work = sys.argv[1], float(sys.argv[2]), sys.argv[3]
 every = sys.argv[4:] == ["all"]
-
-
-def until(what, limit, f):
-    """Look until `f` is true. The limit is for a server that hangs, not for a slow computer."""
-    end = time.monotonic() + limit
-    while time.monotonic() < end:
-        r = f()
-        if r:
-            return r
-        time.sleep(0.05)
-    raise SystemExit(f"FAILED: no {what} after {limit} s\n{log()[-3000:]}")
-
-
-def log():
-    with open(f"{work}/server.log", errors="replace") as f:
-        return re.sub(r"\x1b\[[0-9;]*m", "", f.read())
-
-
-def admin(*args, offline=False, ok=True):
-    r = subprocess.run([program, "admin", "--json", *(["--offline"] if offline else []), *args], capture_output=True, text=True)
-    if ok and r.returncode:
-        raise SystemExit(f"FAILED: admin {args[0]}: {r.stderr}")
-    return json.loads(r.stdout) if r.returncode == 0 and r.stdout.strip() else None
 
 
 class Usage:
@@ -74,46 +52,20 @@ class Usage:
         return f"{self.memory / 1024:.1f} MB, {self.files} files, {self.threads} threads, {len(self.children)} children"
 
 
-def free_port():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
-
-
-port, password = free_port(), secrets.token_urlsafe(18)
-with open(f"{work}/config.toml", "w") as f:
-    f.write(
-        f'[server]\nname = "tapkvm-soak"\nbind = "127.0.0.1"\n[video]\nbackend = "test"\nfps = 60\n[network]\nnetd_socket = ""\nmanage_wifi = false\n'
-    )
-os.makedirs(f"{work}/run", exist_ok=True)
-os.environ.update(TAPKVM_CONFIG=f"{work}/config.toml", TAPKVM_DATA_DIR=f"{work}/data", TAPKVM_RUNTIME_DIR=f"{work}/run")
-subprocess.run([program, "init", "--credentials-file", f"{work}/credentials"], check=True, capture_output=True)
-admin("user", "add", "soak", "--role", "viewer", "--password", password, offline=True)
-with open(f"{work}/server.log", "w") as out:
-    server = subprocess.Popen(
-        [program, "serve", "--backend", "test", "--https-port", str(port), "--http-port", "0", "--no-netd"], stdout=out, stderr=out
-    )
+t = TestBox(program, work)
+until, log, admin, locked, server = t.until, t.log, t.admin, t.locked, t.server
 
 try:
-    def locked():
-        if server.poll() is not None:
-            raise SystemExit(f"FAILED: the server ended\n{log()[-3000:]}")
-        s = admin("status", ok=False)
-        return s and s["server"] == "running" and s["stream"]["input"] == "locked" and s["input"]
-
     until("picture", 60, locked)
-    box = Box(f"127.0.0.1:{port}", f"{work}/data/cert.pem")
-    token = box.login("soak", password, "soak")
+    box, token = t.sign_in("soak")
 
     # The encoders of this computer. The server measures each one while nobody watches.
     encoders = []
-    until("test of the encoders", 120, lambda: re.search(r"encoder \w+: \d+ frames a second", log()))
     # Two of them, because a measurement takes up to a minute. With "all": each one.
     for kind in (HARDWARE, SOFTWARE):
         for e in kind:
-            if admin("settings", "set", "video.encoder_mode", e, ok=False) is None:
+            if not t.use(e):
                 continue
-            until(f"measurement of {e}", 180, lambda: re.search(rf"encoder {e}: \d+ frames a second", log()))
             encoders.append(e)
             if not every:
                 break
@@ -230,6 +182,4 @@ try:
         raise SystemExit(f"FAILED: it grew or it failed: {', '.join(bad)}")
     print("soak: passed")
 finally:
-    if server.poll() is None:
-        server.kill()
-        server.wait()
+    t.kill()

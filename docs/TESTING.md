@@ -198,6 +198,17 @@ cargo test -p tapkvm-android a_long_run -- --nocapture
 - `each_decoder_…` checks the reference colours, 300 frames of an AMD encoder, and many changes of the size, with and without a restart of the stream.
 - `a_long_run_with_many_changes` also changes the decoder, damages data and makes new connections. It prints the memory and the open handles of the client and of its process for the graphics driver. It fails if they grow.
 
+The samples in `crates/tapkvm-proto/src/samples/` come from the encoders of a PC. The server makes them again, with its own command and its own parser, for each encoder that the computer has. The apps then decode each of them:
+
+```sh
+export TAPKVM_REAL_COLOURS=/tmp/colours TAPKVM_TEST_COLOURS=/tmp/colours
+cargo test -p tapkvm-server --lib -- --ignored real_encoders_name
+cargo test -p tapkvm-client --bin tapkvm-client each_decoder_shows_the_colours
+cargo test -p tapkvm-android software_shows_the_colours
+```
+
+`TAPKVM_REAL_COLOURS` is the folder for the streams. The sources are RGB, YUY2 of a capture card, YUY2 with BT.709, JPEG, and an HDMI receiver of a board. If the text of the encoders changes, copy the new streams to the samples.
+
 ## 2. Local end-to-end (no Docker)
 
 ```bash
@@ -253,7 +264,14 @@ After each round, the script reads the memory, the open files, the threads and t
 - `scripts/test-soak.sh 3600` does this for one hour, and `--all` uses each encoder of the computer.
 - `--keep` keeps the folder with the log of the server.
 - `scripts/check.sh` runs it for one minute.
-- `tests/e2e/viewer.py` is the viewer. It uses only the standard library of Python, so a new test can use it too.
+- `tests/e2e/viewer.py` is the viewer. It uses only the standard library of Python, so a new test can use it too. `tests/e2e/testbox.py` starts the server for it.
+
+### The client with a server that changes its stream (D216)
+
+`scripts/test-streams.sh` starts a server with colour bars in 1080p at 60. The connection, the router and the decoder thread of the desktop client run as in the app. The server moves this client four times between the main and the light stream, while another viewer stays on the main one. Each picture must show, in the right size and with the right colours.
+
+- It uses OpenH264 and each graphics chip that the client finds. The names after the rate select the encoders: `scripts/test-streams.sh 60 x264enc openh264enc`.
+- The encoder must have room for both streams. For this reason, the script is not part of `scripts/check.sh`.
 
 ## 3. Docker end-to-end suite (the main integration test)
 
@@ -320,6 +338,7 @@ This table is the only place for this information. Other documents do not repeat
 | Video encoders | A PC with NVIDIA and AMD graphics, and the encoder of the Raspberry Pi 3B | Each encoder is tested at the start on the device itself |
 | Second stream | A PC with NVIDIA graphics: 1080p60, 1440p60 and 4K30 with the light stream, and four viewers | Simulated GStreamer programs, and the pipeline text of each board |
 | Keyboard and mouse adapter | Arduino Micro on a Raspberry Pi 3B | Pico and Pico 2: build, protocol and host tests |
+| Video decoding in the client | Linux PC with NVIDIA GeForce RTX 4070 SUPER and AMD Raphael graphics (Vulkan Video), and OpenH264 | VideoToolbox and MediaCodec run with stand-ins in the tests |
 | Apps | Linux, Windows, macOS (Apple Silicon), Android phone and tablet | The tests of the apps also run on GitHub for each tag |
 
 Then do these checks by hand, on each board type:

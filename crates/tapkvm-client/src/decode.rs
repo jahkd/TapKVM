@@ -599,4 +599,4 @@ impl Decoding {
 
 #[cfg(test)]
 #[path = "tests/decode.rs"]
-mod tests;
+pub(crate) mod tests;

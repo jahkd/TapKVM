@@ -39,6 +39,7 @@ pub(crate) mod perms;
 mod pipelines;
 mod plain;
 mod protocols;
+mod real_colours;
 mod second_stream;
 mod shells;
 mod soc2;

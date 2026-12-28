@@ -655,7 +655,7 @@ fn a_busy_computer_does_not_lower_the_claim() {
 
 use tapkvm_proto::samples;
 
-type Open = Box<dyn Fn() -> Result<Box<dyn Decoder>, String> + Send>;
+pub type Open = Box<dyn Fn() -> Result<Box<dyn Decoder>, String> + Send>;
 
 /// The program `tapkvm-client` whose graphics chips the tests below use too. Without it, they use
 /// only software and stand-ins (docs/TESTING.md, "Decoders with real graphics chips").
@@ -671,7 +671,7 @@ fn real_chip(client: &std::path::Path, n: usize) -> std::io::Result<Pipes> {
 }
 
 /// Each way from an access unit to the picture on the screen.
-fn paths() -> Vec<(String, Open)> {
+pub fn paths() -> Vec<(String, Open)> {
     let first = |n: usize, p: fn() -> AnyChip| if n == 0 { serves(Some(Ok(p()))) } else { stand_in(None) };
     let mut all: Vec<(String, Open)> = vec![
         ("OpenH264".into(), Box::new(|| Ok(Box::new(Software::new()?)))),
@@ -706,13 +706,13 @@ fn each_decoder_shows_the_colours_of_the_source() {
     let mut wrong = vec![];
     for (path, open) in paths() {
         let mut d = open().unwrap();
-        for s in &samples::COLOURS {
+        for s in &samples::all_colours() {
             // Another stream starts, as after a change of the encoder.
             d.reset().unwrap();
             let mut rgba = vec![];
             for (i, au) in samples::access_units(s.data).iter().enumerate() {
                 assert_eq!(d.decode(au, &mut rgba), Ok(Some(s.size)), "{path}, {}, picture {i}", s.name);
-                wrong.extend(samples::wrong_patch(&rgba, s.size).map(|w| format!("{path}, {}, picture {i}: {w}", s.name)));
+                wrong.extend(s.wrong(&rgba).map(|w| format!("{path}, {}, picture {i}: {w}", s.name)));
             }
         }
     }
@@ -730,6 +730,19 @@ fn in_use(path: &str, open: Open) -> Decoding {
         rx
     });
     Decoding::new(open, Arc::new(setting)).unwrap()
+}
+
+/// The same for the thread of the window: the chip opens in the background, as in the app.
+pub fn in_background(path: &str, open: Open) -> (Opener, Arc<Setting>) {
+    let setting = Setting::default();
+    setting.set(if path == "OpenH264" { Want::Software } else { Want::Hardware });
+    let open = Arc::new(Mutex::new(open));
+    let open: Opener = Arc::new(move || {
+        let ((tx, rx), open) = (mpsc::channel(), open.clone());
+        std::thread::spawn(move || tx.send((open.lock().unwrap())()));
+        rx
+    });
+    (open, Arc::new(setting))
 }
 
 /// The pictures of a sample, all with the right size and colours, and none late.
@@ -806,7 +819,7 @@ fn a_long_run_with_many_changes() {
             let mut before = None;
             while seconds.map_or(streams < 20, |s| start.elapsed().as_secs_f64() < s) {
                 streams += 1;
-                let s = &samples::COLOURS[if seconds.is_none() { 3 + rnd(4) } else { rnd(7) }];
+                let s = &samples::COLOURS[if seconds.is_none() { 3 + rnd(4) } else { rnd(samples::COLOURS.len()) }];
                 match rnd(8) {
                     _ if calm => {}
                     // The next stream has another decoder.

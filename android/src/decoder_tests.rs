@@ -641,14 +641,14 @@ fn software_shows_the_colours_of_the_source() {
     use tapkvm_proto::samples;
     let mut r = rig(Phone::with(Plan::default()), "");
     let mut shown = 0;
-    for s in &samples::COLOURS {
+    for s in &samples::all_colours() {
         for (i, au) in samples::access_units(s.data).iter().enumerate() {
             r.send(i == 0, au);
             shown += 1;
             assert_eq!(r.stats().frames_decoded, shown, "{}, picture {i}", s.name);
             let f = r.p.frame.lock().unwrap().take().unwrap();
             assert_eq!((f.w, f.h), s.size, "{}", s.name);
-            assert_eq!(samples::wrong_patch(&f.rgba, s.size), None, "{}, picture {i}", s.name);
+            assert_eq!(s.wrong(&f.rgba), None, "{}, picture {i}", s.name);
         }
     }
 }
@@ -795,7 +795,7 @@ fn a_long_run_with_many_changes() {
     let mut before = None;
     while seconds.map_or(streams < 40, |s| start.elapsed().as_secs_f64() < s) {
         streams += 1;
-        let s = &samples::COLOURS[if seconds.is_none() { 3 + rnd(4) } else { rnd(7) }];
+        let s = &samples::COLOURS[if seconds.is_none() { 3 + rnd(4) } else { rnd(samples::COLOURS.len()) }];
         let aus = samples::access_units(s.data);
         match rnd(6) {
             0 => r.p.decoding.choose(Choice::ALL[rnd(3)]),
