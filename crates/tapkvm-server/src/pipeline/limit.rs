@@ -126,7 +126,8 @@ impl MaxMode {
     }
 }
 
-/// How fast an encoder is on this PC, in frames a second. Kept in the database.
+/// How fast an encoder is on this PC, in frames a second. Kept in the database. 0: not
+/// known, because the measurement of this size failed. It comes again later.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Speed {
     /// The GPU, its driver, the processor, GStreamer and the options. Another key: measure again.
@@ -136,6 +137,12 @@ pub struct Speed {
     pub p2160: u32,
     /// When it was measured (Unix time).
     pub at: i64,
+}
+
+impl Speed {
+    pub fn is_complete(&self) -> bool {
+        self.p1080 > 0 && self.p1440 > 0 && self.p2160 > 0
+    }
 }
 
 /// The machine, as far as the limit needs it.
@@ -173,6 +180,7 @@ pub fn encoder_limit(backend: Backend, encoder: Encoder, m: &Machine) -> Encoder
 
 fn measured(s: &Speed) -> EncoderLimit {
     let rate = |speed: u32| [60, 30].into_iter().find(|fps| speed.saturating_mul(100) >= fps * MARGIN).unwrap_or(0);
+    let frames = |speed: u32| if speed > 0 { format!("{speed} frames a second") } else { "not known".into() };
     let p1440 = rate(s.p1440);
     let auto = Rates {
         p1080: rate(s.p1080).max(Rates::BASIC.p1080),
@@ -186,8 +194,10 @@ fn measured(s: &Speed) -> EncoderLimit {
         auto,
         on_request: auto,
         reason: format!(
-            "measured on this computer: {} frames a second in 1080p, {} in 1440p and {} in 4K. TapKVM uses a size only if the encoder is 1.5 times as fast as the video",
-            s.p1080, s.p1440, s.p2160
+            "measured on this computer: {} in 1080p, {} in 1440p and {} in 4K. TapKVM uses a size only if the encoder is 1.5 times as fast as the video",
+            frames(s.p1080),
+            frames(s.p1440),
+            frames(s.p2160)
         ),
     }
 }

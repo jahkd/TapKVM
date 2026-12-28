@@ -156,6 +156,13 @@ A size is possible only if the encoder is 1.5 times as fast as the video.
 The database keeps the result. A new GPU, driver or GStreamer version starts a
 new measurement. A busy computer can give a low result. *Test again* repeats it.
 The old result stays in use until the new one is there.
+
+A size whose encode fails has no result, and its old one stays. TapKVM saves the
+sizes that worked and tries the others again. The first wait is 10 minutes,
+each next one is twice as long, up to one day.
+The measurement ends at once when a viewer connects or when the encoder changes.
+It goes on later with the sizes that are left.
+
 An ARM board never measures, because the test would stop its own picture.
 
 ### Quality levels (D216)

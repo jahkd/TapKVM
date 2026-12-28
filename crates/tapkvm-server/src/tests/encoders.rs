@@ -351,17 +351,131 @@ fn frames(n: u32, pause: &str) -> String {
 }
 
 #[tokio::test]
-async fn the_speed_counts_pictures_and_a_failure_is_zero() {
+async fn the_speed_counts_pictures_and_a_failure_is_no_result() {
     let slow = frames(1000, "0.02");
     let all = [("nvh264enc", slow.as_str(), ""), ("vah264enc", FAILS, VBR), ("x264enc", SILENT, "")];
     let (cfg, _, dir) = rig("speed", &all, "");
     let (level, n) = trial::SPEED_LEVELS[0];
     // It is cut at the limit and counted until then: at most 50 a second.
-    let fps = trial::speed(&cfg, &Encoder::Nvenc.into(), level, n, Duration::from_secs(1)).await;
+    let fps = trial::speed(&cfg, &Encoder::Nvenc.into(), level, n, Duration::from_secs(1)).await.unwrap();
     assert!((3..=50).contains(&fps), "{fps}");
-    assert_eq!(trial::speed(&cfg, &Encoder::Va.into(), level, n, Duration::from_secs(5)).await, 0);
-    assert_eq!(trial::speed(&cfg, &Encoder::X264.into(), level, n, Duration::from_secs(5)).await, 0);
+    assert_eq!(trial::speed(&cfg, &Encoder::Va.into(), level, n, Duration::from_secs(5)).await, None);
+    assert_eq!(trial::speed(&cfg, &Encoder::X264.into(), level, n, Duration::from_secs(5)).await, None);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 240 pictures at once for the sizes in `sizes`, and an error for the others.
+fn fast_in(sizes: &str) -> String {
+    format!(
+        "case \"$*\" in *num-buffers=5*) cat \"$D/au.bin\"; exit 0 ;; {sizes}) for i in 1 2 3 4; do cat \"$D/many.bin\"; sleep 0.02; done; exit 0 ;; esac; exit 1"
+    )
+}
+
+/// The encoder was busy for two sizes. What failed is not saved as a speed of 0, and only
+/// that is measured again, after a wait that grows.
+#[tokio::test]
+async fn a_failed_measurement_is_no_result_and_comes_again_later() {
+    let (cfg, e, dir) = rig("retry", &[("nvh264enc", &fast_in("*height=1080*"), ""), ("x264enc", WORKS, "")], "");
+    std::fs::write(dir.join("many.bin"), std::fs::read(dir.join("au.bin")).unwrap().repeat(60)).unwrap();
+    let (app, _rx) = app_with(cfg, e);
+    let e = &app.encoders;
+    e.choose(&app.cfg).await;
+    let saved = || -> Vec<Speed> { app.db.setting(KEY_SPEED).unwrap().map_or(vec![], |t| serde_json::from_str(&t).unwrap()) };
+    let kept_back = |ago: u64| {
+        let mut s = e.state.lock().unwrap();
+        let l = s.later.as_mut().expect("a failure");
+        l.since = tokio::time::Instant::now() - Duration::from_secs(ago);
+        l.wait
+    };
+    measure_when_idle(&app).await;
+    let first = saved().remove(0);
+    assert!(first.p1080 > 90 && (first.p1440, first.p2160) == (0, 0), "{first:?}");
+    let page = e.json(Backend::Uvc);
+    assert_eq!((&page["speed"]["p1440"], page["speed"]["p1080"].as_u64()), (&serde_json::Value::Null, Some(first.p1080.into())));
+    let reason = page["limit"]["reason"].as_str().unwrap();
+    assert!(reason.contains("in 1080p") && reason.contains("not known") && !reason.contains(" 0 frames"), "{reason}");
+    assert_eq!(e.limit(Backend::Uvc).auto.p1080, 60, "what worked counts");
+
+    // Not all the time: the next try is after the wait, then after twice the wait.
+    let runs = log(&dir).len();
+    measure_when_idle(&app).await;
+    assert_eq!(log(&dir).len(), runs, "not at once");
+    let wait = kept_back(RETRY_FIRST.as_secs());
+    assert_eq!(wait, RETRY_FIRST);
+    measure_when_idle(&app).await;
+    assert_eq!(log(&dir).len(), runs + 2, "only the two sizes that failed");
+    assert_eq!(kept_back(0), RETRY_FIRST * 2);
+
+    // The encoder is free now.
+    script(&dir.join("gst-launch-1.0"), &format!("D='{}'\necho x >> \"$D/log\"\n{}", dir.display(), fast_in("*num-buffers=*")));
+    kept_back(RETRY_FIRST.as_secs() * 2);
+    measure_when_idle(&app).await;
+    let now = saved().remove(0);
+    assert!(now.p1440 > 90 && now.p2160 > 45 && now.p1080 == first.p1080, "{now:?}");
+    assert_eq!((e.unmeasured(), e.state.lock().unwrap().later.is_none()), (None, true));
+
+    // "Test again" while the encoder is busy: the old speed stays.
+    script(&dir.join("gst-launch-1.0"), "exit 1");
+    let c = e.selected().unwrap();
+    e.measure(&app.cfg, &c, true, std::future::pending()).await;
+    assert_eq!(e.speed_of(&c), Some(now));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Nothing works in the measurement: nothing is saved, and the limit stays the basic one.
+#[tokio::test]
+async fn a_measurement_without_a_result_saves_nothing() {
+    let (cfg, e, dir) = rig("no-speed", &[("nvh264enc", &fast_in("nothing"), ""), ("x264enc", WORKS, "")], "");
+    let (app, _rx) = app_with(cfg, e);
+    app.encoders.choose(&app.cfg).await;
+    measure_when_idle(&app).await;
+    assert_eq!(app.db.setting(KEY_SPEED).unwrap(), None);
+    assert_eq!((app.encoders.limit(Backend::Uvc).auto, app.encoders.json(Backend::Uvc)["speed"].is_null()), (Rates::BASIC, true));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The measurement ends at once when a viewer comes, and when the encoder changes: by a
+/// person, or because the one in use failed. It saves nothing and comes again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_measurement_makes_way_for_a_viewer_and_another_encoder() {
+    use crate::tests::eventually;
+    let run = "case \"$*\" in *num-buffers=5*) cat \"$D/au.bin\"; exit 0 ;; esac; echo $$ > \"$D/pid.new\"; mv \"$D/pid.new\" \"$D/pid\"; exec sleep 60";
+    for what in ["viewer", "mode", "failure"] {
+        let (cfg, e, dir) = rig(&format!("way-{what}"), &[("nvh264enc", run, ""), ("x264enc", WORKS, "")], "");
+        let (app, _rx) = app_with(cfg, e);
+        let nv = app.encoders.choose(&app.cfg).await;
+        let task = tokio::spawn({
+            let app = app.clone();
+            async move { measure_when_idle(&app).await }
+        });
+        eventually("the measurement runs", 20, || dir.join("pid").exists()).await;
+        let pid: i32 = std::fs::read_to_string(dir.join("pid")).unwrap().trim().parse().unwrap();
+        // The measurement itself has 8 seconds for each size.
+        let soon = Duration::from_secs(5);
+        let viewer = (what == "viewer").then(|| app.hub.register("a".into(), None, "d".into(), "linux".into(), "1.1.1.1".into()));
+        match what {
+            "mode" => {
+                want(&app, "software");
+                tokio::time::timeout(soon, follow_mode(app.clone())).await.expect("the new encoder waits for the measurement");
+                assert_eq!(app.encoders.selected().unwrap().encoder, Encoder::X264);
+            }
+            "failure" => {
+                let next = tokio::time::timeout(soon, app.encoders.fall_back(&app.cfg, &nv, "it stopped")).await;
+                assert_eq!(next.expect("the fallback waits").unwrap().encoder, Encoder::X264);
+            }
+            _ => {}
+        }
+        tokio::time::timeout(soon, task).await.unwrap_or_else(|_| panic!("{what}: the measurement goes on")).unwrap();
+        // SAFETY: signal 0 only asks if the process is there.
+        eventually("its program ended", 5, || unsafe { libc::kill(pid, 0) } != 0).await;
+        assert_eq!(app.db.setting(KEY_SPEED).unwrap(), None, "{what}");
+        assert!(app.encoders.state.lock().unwrap().later.is_none(), "{what}: to stop is not to fail");
+        if let Some(v) = viewer {
+            assert_eq!(app.encoders.unmeasured(), Some(nv), "it comes again");
+            app.hub.unregister(v.id);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
 /// The measurement decides the limit on a PC. It belongs to one encoder and one set of
@@ -384,7 +498,7 @@ async fn a_measurement_belongs_to_its_hardware_and_never_runs_on_arm() {
     assert_eq!(e.json(Backend::Uvc)["speed"]["p1440"], 141);
 
     // A measurement of another encoder ends after the admin went back to this one.
-    e.measure(&cfg, &Encoder::X264.into()).await;
+    e.measure(&cfg, &Encoder::X264.into(), true, std::future::pending()).await;
     assert_eq!((e.limit(Backend::Uvc).auto.p1440, e.unmeasured()), (60, None), "the speed of the encoder in use stays");
 
     // Another encoder, then another driver.
@@ -408,8 +522,9 @@ fn app_with(cfg: Config, e: Encoders) -> (Arc<App>, tokio::sync::mpsc::Receiver<
 /// "Test again" after the admin repaired a driver: the better encoder takes over.
 #[tokio::test]
 async fn a_new_test_finds_a_repaired_encoder_and_restarts_the_video() {
-    let run = "[ -e \"$D/repaired\" ] || exit 1; cat \"$D/au.bin\"; exit 0";
-    let (cfg, e, dir) = rig("again", &[("nvh264enc", run, ""), ("x264enc", WORKS, "")], "");
+    let run = format!("[ -e \"$D/repaired\" ] || exit 1; {}", fast_in("*num-buffers=*"));
+    let (cfg, e, dir) = rig("again", &[("nvh264enc", &run, ""), ("x264enc", WORKS, "")], "");
+    std::fs::write(dir.join("many.bin"), std::fs::read(dir.join("au.bin")).unwrap().repeat(60)).unwrap();
     let (app, mut rx) = app_with(cfg, e);
     assert_eq!(app.encoders.choose(&app.cfg).await.encoder, Encoder::X264);
     test_again(app.clone(), app.encoders.try_start().unwrap()).await;
@@ -889,7 +1004,7 @@ async fn both_streams_of_a_pc_name_their_colours() {
             app.hub.note_need(viewers[1].id, Some(crate::viewer_stream::Why::Slow));
         }
         let task = tokio::spawn(crate::input::run(app.clone(), rx));
-        let keyframe = |s: StreamId| app.hub.subscribe_to(s).0.iter().find(|m| m.keyframe).map(|m| m.msg.clone());
+        let keyframe = |s: StreamId| app.hub.subscribe_to(s).0.iter().find(|m| m.keyframe).map(|m| m.msg.slice(tapkvm_proto::HEADER_LEN..));
         for s in if pc { vec![StreamId::Main, StreamId::Light] } else { vec![StreamId::Main] } {
             crate::tests::eventually(&format!("a keyframe, pc {pc} {s:?}"), 20, || keyframe(s).is_some()).await;
             let want = Colours { full_range: false, primaries: 1, transfer: 13, matrix: 6 };

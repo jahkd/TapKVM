@@ -154,15 +154,16 @@ pub async fn trial(cfg: &Config, c: &Candidate, limit: Duration, pc: bool) -> Re
     }
 }
 
-/// The frames a second that this encoder does at `level`. 0: it failed.
-pub async fn speed(cfg: &Config, c: &Candidate, level: Level, frames: u32, limit: Duration) -> u32 {
-    let Ok(e) = encode(cfg, c, &speed_args(c, level, frames), limit, true).await else { return 0 };
+/// The frames a second that this encoder does at `level`. `None`: it failed, which says
+/// nothing about its speed. Another program can have the encoder at this moment.
+pub async fn speed(cfg: &Config, c: &Candidate, level: Level, frames: u32, limit: Duration) -> Option<u32> {
+    let Ok(e) = encode(cfg, c, &speed_args(c, level, frames), limit, true).await else { return None };
     let failed = e.end.is_some_and(|s| !s.success());
     if failed {
         tracing::info!("encoder {} at {}x{}: {}", c.element, level.width, level.height, failure(&e));
     }
     if failed || e.keyframes == 0 || e.pictures < 10 || e.time.is_zero() {
-        return 0;
+        return None;
     }
-    (f64::from(e.pictures - 1) / e.time.as_secs_f64()) as u32
+    Some((f64::from(e.pictures - 1) / e.time.as_secs_f64()) as u32)
 }

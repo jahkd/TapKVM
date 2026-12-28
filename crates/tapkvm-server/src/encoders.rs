@@ -110,9 +110,22 @@ struct State {
     versions: String,
     /// The last ones, so that going back to an encoder needs no new measurement.
     speeds: Vec<Speed>,
+    /// The last measurement was not complete.
+    later: Option<Later>,
     #[cfg(test)]
     pretend: Option<Speed>,
 }
+
+/// When the sizes that failed are measured again.
+struct Later {
+    key: String,
+    since: tokio::time::Instant,
+    wait: Duration,
+}
+
+/// The first wait after a measurement that failed. The next one is twice as long.
+const RETRY_FIRST: Duration = Duration::from_secs(600);
+const RETRY_MAX: Duration = Duration::from_secs(24 * 3600);
 
 pub struct Encoders {
     /// `/`, or a tree that stands in for it.
@@ -127,6 +140,8 @@ pub struct Encoders {
     state: Mutex<State>,
     /// Held during each encode.
     busy: Arc<tokio::sync::Mutex<()>>,
+    /// How many wait for `busy` because the encoder changes. A measurement ends for them.
+    urgent: tokio::sync::watch::Sender<u32>,
 }
 
 /// For tests: a machine without `/sys` and without the variable.
@@ -140,6 +155,7 @@ impl Default for Encoders {
             again_after: Duration::ZERO,
             state: Default::default(),
             busy: Default::default(),
+            urgent: Default::default(),
         }
     }
 }
@@ -299,9 +315,28 @@ impl Encoders {
         self.state.lock().unwrap().selected.clone()
     }
 
+    /// The turn to test for a change of the encoder. A measurement makes way for it.
+    async fn turn(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        struct Waits<'a>(&'a tokio::sync::watch::Sender<u32>);
+        impl Drop for Waits<'_> {
+            fn drop(&mut self) {
+                self.0.send_modify(|n| *n -= 1);
+            }
+        }
+        self.urgent.send_modify(|n| *n += 1);
+        let _waits = Waits(&self.urgent);
+        self.busy.lock().await
+    }
+
+    /// Until a change of the encoder needs the turn.
+    async fn change_waits(&self) {
+        // The sender lives as long as `self`.
+        let _ = self.urgent.subscribe().wait_for(|n| *n > 0).await;
+    }
+
     /// The encoder for this machine: the one of the config file, else the first that works.
     pub async fn choose(&self, cfg: &Config) -> Candidate {
-        let _one = self.busy.lock().await;
+        let _one = self.turn().await;
         let c = self.choose_now(cfg, 2).await;
         if self.pc && !self.state.lock().unwrap().speeds.is_empty() {
             self.read_versions(cfg).await;
@@ -374,7 +409,7 @@ impl Encoders {
 
     /// The encoder in use gave up. The next one that works, hardware first. `None`: there is no other.
     pub async fn fall_back(&self, cfg: &Config, failed: &Candidate, why: &str) -> Option<Candidate> {
-        let _one = self.busy.lock().await;
+        let _one = self.turn().await;
         let mut lists = Lists::default();
         self.rows_of(cfg, failed.encoder, &mut lists).await;
         self.note(
@@ -531,9 +566,13 @@ impl Encoders {
             .filter(|c| self.pc && !matches!(c.encoder, Encoder::V4l2 | Encoder::ImxVpu | Encoder::Vulkan | Encoder::VtEnc | Encoder::Mf))
     }
 
-    /// The encoder whose speed is not known yet. `None`: nothing to measure.
+    /// The encoder whose speed is not known yet. `None`: nothing to measure now.
     fn unmeasured(&self) -> Option<Candidate> {
-        self.to_measure().filter(|c| self.speed_of(c).is_none())
+        self.to_measure().filter(|c| {
+            let key = self.speed_key(c);
+            let waits = |l: &Later| l.key == key && l.since.elapsed() < l.wait;
+            !self.speed_of(c).is_some_and(|s| s.is_complete()) && !self.state.lock().unwrap().later.as_ref().is_some_and(waits)
+        })
     }
 
     fn speed_of(&self, c: &Candidate) -> Option<Speed> {
@@ -551,19 +590,49 @@ impl Encoders {
         self.state.lock().unwrap().pretend = Some(Speed { p1080: fps, p1440: fps, p2160: fps, ..Default::default() });
     }
 
-    async fn measure(&self, cfg: &Config, c: &Candidate) -> Vec<Speed> {
-        let mut fps = [0; 3];
-        for (i, (level, frames)) in trial::SPEED_LEVELS.into_iter().enumerate() {
-            fps[i] = trial::speed(cfg, c, level, frames, trial::SPEED_LIMIT).await;
+    /// Measure `c`: each size (`all`), or those that are not known. It ends early with `stop`.
+    /// A size that fails keeps what is known about it. The speeds to save, if one is new.
+    async fn measure(&self, cfg: &Config, c: &Candidate, all: bool, stop: impl Future<Output = ()>) -> Option<Vec<Speed>> {
+        let key = self.speed_key(c);
+        let known = self.state.lock().unwrap().speeds.iter().find(|s| s.key == key).cloned();
+        let mut s = known.unwrap_or_else(|| Speed { key: key.clone(), ..Default::default() });
+        let (mut new, mut failed) = (false, false);
+        let mut stop = std::pin::pin!(stop);
+        for (size, (level, frames)) in [&mut s.p1080, &mut s.p1440, &mut s.p2160].into_iter().zip(trial::SPEED_LEVELS) {
+            if !all && *size > 0 {
+                continue;
+            }
+            let fps = tokio::select! {
+                biased;
+                () = &mut stop => {
+                    info!("the measurement of {} makes way", c.element);
+                    break;
+                }
+                fps = trial::speed(cfg, c, level, frames, trial::SPEED_LIMIT) => fps,
+            };
+            match fps.filter(|f| *f > 0) {
+                Some(f) => (*size, new) = (f, true),
+                None => failed = true,
+            }
         }
-        let [p1080, p1440, p2160] = fps;
-        info!("encoder {}: {p1080} frames a second in 1080p, {p1440} in 1440p, {p2160} in 4K", c.element);
-        let s = Speed { key: self.speed_key(c), p1080, p1440, p2160, at: crate::db::unix_now() };
         let mut state = self.state.lock().unwrap();
-        state.speeds.retain(|old| old.key != s.key);
+        if failed {
+            let before = state.later.take().filter(|l| l.key == key).map(|l| l.wait * 2);
+            let wait = before.unwrap_or(RETRY_FIRST).min(RETRY_MAX);
+            info!("the measurement of {} is not complete. The next try is in {} min at the earliest", c.element, wait.as_secs() / 60);
+            state.later = Some(Later { key: key.clone(), since: tokio::time::Instant::now(), wait });
+        } else if s.is_complete() {
+            state.later = None;
+        }
+        if !new {
+            return None;
+        }
+        info!("encoder {}: {} frames a second in 1080p, {} in 1440p, {} in 4K (0: not known)", c.element, s.p1080, s.p1440, s.p2160);
+        s.at = crate::db::unix_now();
+        state.speeds.retain(|old| old.key != key);
         state.speeds.insert(0, s);
         state.speeds.truncate(8);
-        state.speeds.clone()
+        Some(state.speeds.clone())
     }
 
     /// What the selected encoder can do with this capture backend. It changes when the
@@ -668,12 +737,13 @@ impl Encoders {
         if let Some(e) = s.configured {
             notes.push(format!("The config file selects the encoder {}. TapKVM uses it, also if its test fails.", e.as_str()));
         }
+        let fps = |n: u32| (n > 0).then_some(n);
         json!({
             "encoders": list,
             "missing": s.missing,
             "notes": notes,
             "testing": testing,
-            "speed": speed.map(|s| json!({ "p1080": s.p1080, "p1440": s.p1440, "p2160": s.p2160, "at": s.at })),
+            "speed": speed.map(|s| json!({ "p1080": fps(s.p1080), "p1440": fps(s.p1440), "p2160": fps(s.p2160), "at": s.at })),
             "limit": limit,
         })
     }
@@ -708,8 +778,10 @@ pub async fn test_again(app: Arc<App>, one: OwnedMutexGuard<()>) {
     e.again(&app.cfg, before.as_ref().filter(|_| locked)).await;
     let now = e.selected();
     let to_measure = e.to_measure();
-    if let Some(c) = &to_measure {
-        save(&app, &e.measure(&app.cfg, c).await);
+    if let Some(c) = &to_measure
+        && let Some(s) = e.measure(&app.cfg, c, true, e.change_waits()).await
+    {
+        save(&app, &s);
     }
     drop(one);
     tell_capabilities(&app);
@@ -737,7 +809,7 @@ pub async fn follow_mode(app: Arc<App>) {
         }
     }
     let (last, now) = {
-        let _one = e.busy.lock().await;
+        let _one = e.turn().await;
         // A test that began before the change can have selected the old one again.
         (e.selected(), e.choose_now(&app.cfg, 1).await)
     };
@@ -747,7 +819,8 @@ pub async fn follow_mode(app: Arc<App>) {
     }
 }
 
-/// Measure the selected encoder, if that is not done and nobody watches.
+/// Measure the selected encoder, if that is not done and nobody watches. It ends when
+/// somebody comes, or when the encoder changes.
 async fn measure_when_idle(app: &App) {
     let e = &app.encoders;
     let next = || if app.hub.viewer_count() == 0 { e.unmeasured() } else { None };
@@ -755,11 +828,23 @@ async fn measure_when_idle(app: &App) {
         return;
     }
     let one = e.busy.lock().await;
+    let mut viewers = app.hub.watch_viewers();
     // The wait can be long.
     let Some(c) = next() else { return };
-    save(app, &e.measure(&app.cfg, &c).await);
+    let stop = async {
+        tokio::select! {
+            _ = viewers.wait_for(|n| *n > 0) => {}
+            () = e.change_waits() => {}
+        }
+    };
+    let new = e.measure(&app.cfg, &c, false, stop).await;
+    if let Some(s) = &new {
+        save(app, s);
+    }
     drop(one);
-    let _ = app.sup_tx.send(SupervisorCmd::ApplyQuality).await;
+    if new.is_some() {
+        let _ = app.sup_tx.send(SupervisorCmd::ApplyQuality).await;
+    }
 }
 
 /// Background: test the encoders that the start did not need, then measure the selected

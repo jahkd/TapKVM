@@ -177,6 +177,8 @@ pub struct Hub {
     kvm: broadcast::Sender<()>,
     inner: Mutex<Inner>,
     viewers: Mutex<HashMap<u64, ViewerInfo>>,
+    /// How many there are, for a task that waits for that.
+    count: watch::Sender<u32>,
     next_id: AtomicU64,
     clock: Instant,
     /// Signalled on viewer join/leave so the quality controller re-evaluates at once.
@@ -227,6 +229,7 @@ impl Hub {
                 },
             }),
             viewers: Mutex::new(HashMap::new()),
+            count: Default::default(),
             next_id: AtomicU64::new(1), // 0 is no viewer
             clock: Instant::now(),
             membership: Notify::new(),
@@ -427,13 +430,20 @@ impl Hub {
         self.status_msg_locked(&s)
     }
 
+    /// After each change of the viewers.
     fn broadcast_status(&self) {
+        self.count.send_modify(|n| *n = self.viewer_count());
         let _ = self.ctl.send(self.status_msg());
     }
 
     // ---------------------------------------------------------------- viewers
     pub fn viewer_count(&self) -> u32 {
         self.viewers.lock().unwrap().len() as u32
+    }
+
+    /// The number of viewers. The receiver says when that changes.
+    pub fn watch_viewers(&self) -> watch::Receiver<u32> {
+        self.count.subscribe()
     }
 
     /// A viewer of a kind that never says what it can decode.
