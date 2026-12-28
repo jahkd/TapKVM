@@ -98,10 +98,11 @@ async fn real_encoders_name_the_colours_that_they_have() {
             let (mut a, mut b, mut said) = (vec![], vec![], String::new());
             let (mut out, mut err) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
             let all =
-                async { tokio::join!(out.read_to_end(&mut a), light.read_to_end(&mut b), err.read_to_string(&mut said), child.wait()) };
+                async { tokio::try_join!(out.read_to_end(&mut a), light.read_to_end(&mut b), err.read_to_string(&mut said), child.wait()) };
             tokio::time::timeout(std::time::Duration::from_secs(60), all)
                 .await
-                .unwrap_or_else(|_| panic!("{} {name}: it hangs", e.as_str()));
+                .unwrap_or_else(|_| panic!("{} {name}: it hangs", e.as_str()))
+                .unwrap();
             for (stream, bytes) in [("main", a), ("light", b)] {
                 let file = |kind: &str| dir.join(format!("{}-{name}-{stream}{kind}.h264", e.as_str()));
                 let raw = write_stream(&file("-raw"), &bytes, &mut AnnexBParser::new());
