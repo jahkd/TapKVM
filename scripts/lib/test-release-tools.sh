@@ -316,7 +316,7 @@ says() { grep -qE -- "$1" <<<"$out" || fail "$WHERE) not said: $1. It says: $out
 silent() { ! grep -qE -- "$1" <<<"$out" || fail "$WHERE) it says '$1': $out"; }
 latest() { [ "$(cat "$G/latest")" = "$1" ] || fail "$WHERE) \"Latest\" is $(cat "$G/latest"), not $1"; }
 # no_answer TEXT: GitHub does not answer the questions with TEXT, until "answers".
-no_answer() { printf '#!/bin/sh\ncase "$1" in *"%s"*) echo "gh: no connection" >&2; exit 1 ;; esac\n' "$1" > "$G/on-call"; chmod +x "$G/on-call"; }
+no_answer() { printf '%s\n' '#!/bin/sh' "case \"\$1\" in *\"$1\"*) echo \"gh: no connection\" >&2; exit 1 ;; esac" > "$G/on-call"; chmod +x "$G/on-call"; }
 answers() { rm "$G/on-call"; }
 mark() { MARKLINE=$(wc -l < "$ARGS"); }
 ran() { tail -n "+$((MARKLINE + 1))" "$ARGS" | grep -qE -- "$1"; }
