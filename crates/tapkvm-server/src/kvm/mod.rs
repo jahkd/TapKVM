@@ -86,6 +86,8 @@ struct Inner {
     rel: RelMouse,
     /// Last absolute position (absolute mode), so "buttons up" doesn't jump.
     abs_pos: (f32, f32),
+    /// Parts of a pixel that [`Inner::main_pixels`] still has to move.
+    rest: (f64, f64),
     last_input: Instant,
 }
 
@@ -94,6 +96,19 @@ struct Inner {
 pub const DRAG_STEP_PX: f64 = 8.0;
 
 impl Inner {
+    /// A movement in pixels of the picture that the viewer sees, in pixels of the main
+    /// stream. The light stream is smaller, so one of its pixels is more than one there.
+    fn main_pixels(&mut self, main: (f64, f64), seen: Option<(u32, u32)>, dx: i16, dy: i16) -> (i16, i16) {
+        let Some((w, h)) = seen.filter(|(w, h)| (f64::from(*w), f64::from(*h)) != main && *w > 0 && *h > 0) else {
+            self.rest = (0.0, 0.0);
+            return (dx, dy);
+        };
+        let x = f64::from(dx) * main.0 / f64::from(w) + self.rest.0;
+        let y = f64::from(dy) * main.1 / f64::from(h) + self.rest.1;
+        self.rest = (x - x.round(), y - y.round());
+        (x.round() as i16, y.round() as i16)
+    }
+
     /// Mouse reports for a pointer update, like a real mouse would produce:
     /// the pointer first travels to the new position with the buttons as they
     /// were, then the buttons change (so a press lands exactly where the user
@@ -190,6 +205,7 @@ impl Default for Kvm {
                 buttons: 0,
                 rel: RelMouse::new(8, 1.0),
                 abs_pos: (0.5, 0.5),
+                rest: (0.0, 0.0),
                 last_input: Instant::now(),
             }),
             tx: Mutex::new(None),
@@ -588,7 +604,11 @@ impl Kvm {
         }
         let mode = mouse_mode(app);
         let screen = app.hub.video_config().map(|v| (v.width as f64, v.height as f64)).unwrap_or((1920.0, 1080.0));
-        let reports = self.inner.lock().unwrap().move_reports(mode, screen, dx, dy, buttons, wheel);
+        let seen = app.hub.picture_of(viewer);
+        let mut inner = self.inner.lock().unwrap();
+        let (dx, dy) = inner.main_pixels(screen, seen, dx, dy);
+        let reports = inner.move_reports(mode, screen, dx, dy, buttons, wheel);
+        drop(inner);
         for r in reports {
             self.send(app, Report::Mouse(r));
         }
@@ -997,6 +1017,7 @@ mod tests {
             buttons: 0,
             rel: RelMouse::new(8, 1.0),
             abs_pos: (0.5, 0.5),
+            rest: (0.0, 0.0),
             last_input: Instant::now(),
         }
     }
@@ -1231,6 +1252,55 @@ mod helper_tests {
         app.db.set_setting("kvm.enabled", "0").unwrap();
         let s = handle(&app, 1, "admin", true, "10.0.0.1", &Control::KvmTake).unwrap();
         assert!(matches!(s, Control::KvmState { available: false, note: Some(ref n), .. } if n.contains("turned off")));
+    }
+
+    /// The same movement of a hand gives the same mouse reports on both streams: positions
+    /// are parts of the picture, and a direct movement counts pixels of the picture that the
+    /// viewer sees.
+    #[tokio::test]
+    async fn the_mouse_goes_to_the_same_place_on_both_streams() {
+        use crate::viewer_stream::StreamId;
+        let size = |width, height| tapkvm_proto::VideoConfig { codec: "avc1".into(), width, height, fps: 30, bitrate_kbps: 2000, level: 0 };
+        for mode in ["absolute", "relative"] {
+            let mut results = vec![];
+            for stream in [StreamId::Main, StreamId::Light] {
+                let (app, dir) = gadget_app(&format!("two-{mode}-{stream:?}"));
+                app.db.set_setting("kvm.mouse_mode", mode).unwrap();
+                app.hub.set_video_config(Some(size(1920, 1080)));
+                app.hub.set_light_config(size(1280, 720));
+                let v = app.hub.register("admin".into(), None, "pc".into(), "test".into(), "10.0.0.1".into());
+                app.hub.note_stream(v.id, stream);
+                let say = |c: Control| {
+                    let _ = handle(&app, v.id, "admin", true, "10.0.0.1", &c);
+                };
+                say(Control::KvmTake);
+                for (x, y) in [(0.25, 0.5), (0.5, 0.25), (1.0, 1.0), (0.1, 0.9)] {
+                    say(Control::KvmPointer { x, y, buttons: 0, wheel: 0 });
+                }
+                // 60 pixels of the main picture are 40 of the light one. In single steps too:
+                // the parts of a pixel are not lost.
+                let (big, small) = if stream == StreamId::Main { (60, vec![3; 20]) } else { (40, vec![1; 40]) };
+                say(Control::KvmMove { dx: big, dy: -big, buttons: 0, wheel: 0 });
+                for d in small {
+                    say(Control::KvmMove { dx: d, dy: -d, buttons: 0, wheel: 0 });
+                }
+                say(Control::KvmMove { dx: 0, dy: 0, buttons: 1, wheel: 0 });
+                let file = dir.join("hidg1");
+                let click = |b: &[u8]| b.chunks_exact(if mode == "absolute" { 6 } else { 4 }).last().is_some_and(|c| c[0] == 1);
+                crate::tests::eventually("the click", 5, || click(&std::fs::read(&file).unwrap())).await;
+                let b = std::fs::read(&file).unwrap();
+                results.push(if mode == "absolute" {
+                    let last = b.chunks_exact(6).last().unwrap();
+                    (i32::from(u16::from_le_bytes([last[1], last[2]])), i32::from(u16::from_le_bytes([last[3], last[4]])))
+                } else {
+                    b.chunks_exact(4).fold((0, 0), |a, c| (a.0 + i32::from(c[1] as i8), a.1 + i32::from(c[2] as i8)))
+                });
+            }
+            let (main, light) = (results[0], results[1]);
+            // In absolute mode a report has 32767 steps, 17 for each pixel.
+            let near = if mode == "absolute" { 18 } else { 1 };
+            assert!((main.0 - light.0).abs() <= near && (main.1 - light.1).abs() <= near, "{mode}: {main:?} {light:?}");
+        }
     }
 
     /// Keep-awake moves only while nobody controls; idle control is released.
