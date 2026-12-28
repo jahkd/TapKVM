@@ -175,7 +175,7 @@ File → Preferences has the settings of the app on this computer:
 - ask before closing while controlling a source
 - full screen at login (*Turn on* / *Turn off*, see [Full screen at login](#full-screen-at-login-kiosk))
 - the name of this device as the box shows it. The default is the name of the computer and a short mark, for example `office-pc (7f3a)`. Each installation makes its own mark one time. The box takes two devices of one user with the same name as one device, and revokes them together. Devices that are signed in keep the name that the box knows
-- video decoding: *Automatic* or *Software* (see [Video decoding](#video-decoding))
+- video decoding: *Automatic*, *Hardware* or *Software* (see [Video decoding](#video-decoding))
 - the snapshots folder (when you set it, recordings go there too)
 - updates (see [Updates](#updates)).
 
@@ -185,10 +185,11 @@ The client watches and controls. You manage the users, video settings, mouse typ
 
 *Video decoding*, in the *Video* part of the preferences, selects what decodes the picture on this computer:
 
-- **Automatic** (the default): the graphics chip decodes the video if it can. If not, the client decodes in software with OpenH264.
+- **Automatic** (the default): on Linux and macOS, the graphics chip decodes the video if it can. If not, the client decodes in software with OpenH264. On Windows, *Automatic* is software.
+- **Hardware:** the graphics chip decodes the video if it can, on each system. The client then uses the chip also if software is faster. After a fault, the client continues in software.
 - **Software:** the client always decodes in software. Select this if the picture is wrong or stops.
 
-The change starts at the next keyframe, about one second later, also while a stream runs. The setting stays after an update.
+The change starts at the next keyframe, about one second later, also while a stream runs. The setting stays after an update. The Android app has the same three values.
 
 **What the graphics chip needs:**
 
@@ -209,11 +210,12 @@ TapKVM does not install drivers. On other computers, and on 32-bit ARM, the clie
 - The stream starts in software. The graphics chip takes over at the first keyframe after it is ready.
 - After an error, no picture for one second or a wrong size, the client goes back to software at the next keyframe. It says this one time.
 - It tries the graphics chip again at the next connection to the box, also when the connection comes back by itself. After more faults it waits before it tries again: first 1 minute, then up to 1 hour. A change of the setting tries it at once.
-- If software on this computer can play clearly more than the graphics chip, the client stays in software. The slower chip helps while software does not keep up.
+- With *Automatic*, if software on this computer can play clearly more than the graphics chip, the client stays in software. The slower chip helps while software does not keep up.
 - The client tells the box what it can play. While the computer is too busy, it tells the box a lower value. The full value comes back after 30 seconds with low load, or at a new connection. If this occurs again, the wait becomes longer, up to 16 minutes.
-- The colours are the same with both decoders.
+- The colours follow the data in the stream: BT.601 or BT.709, limited or full range. A stream without this data is BT.601. The colours are the same with each decoder, and in the Android app.
+- If the box changes the size of the picture, the client continues with the same decoder. The mouse stays at the same place of the source.
 
-The statistics (**S**) show the decoder in use. If the client uses software in *Automatic*, they also show the reason.
+The statistics (**S**) show the decoder in use and the size of the picture. If the client uses software in *Automatic*, they also show the reason.
 
 ### Behaviour that you see (D8)
 

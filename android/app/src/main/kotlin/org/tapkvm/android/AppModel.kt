@@ -146,6 +146,7 @@ class AppModel(
         private set
     var decoding: Decoding by mutableStateOf(named(prefs.get("decoding", ""), Decoding.Automatic))
         private set
+    val decodingHint: String = decodingHint(engine.automaticUsesHardware())
 
     /** The number of the surface of the viewer: with another number, the viewer makes a new one (D215). */
     var surface: Int by mutableStateOf(0)
@@ -167,7 +168,7 @@ class AppModel(
         private set
 
     init {
-        engine.softwareDecoding(decoding == Decoding.Software)
+        engine.videoDecoding(decoding.name)
     }
 
     /** Read the saved boxes and the boxes found again (each second while the list shows). */
@@ -776,7 +777,7 @@ class AppModel(
     fun chooseDecoding(d: Decoding) {
         decoding = d
         prefs.put("decoding", d.name)
-        engine.softwareDecoding(d == Decoding.Software)
+        engine.videoDecoding(d.name)
         sheet = null
     }
 

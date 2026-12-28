@@ -162,7 +162,7 @@ class ScreensTest {
         rule.onNodeWithText("Video decoding").performScrollTo().performClick()
         rule.onNodeWithText("Software").performScrollTo().performClick()
         rule.runOnIdle {
-            assertTrue("softwareDecoding true" in e.calls)
+            assertTrue("videoDecoding Software" in e.calls)
             assertEquals(Decoding.Software, m.decoding)
         }
         lateinit var first: SurfaceView

@@ -886,20 +886,89 @@ fn video_decoding_is_changed_while_a_stream_runs() {
     use crate::config::VideoDecoding;
     let (mut a, _rx) = playing(true);
     let mut w = Win::new();
-    let software = |a: &TapKvmApp| a.only_software.load(Ordering::Relaxed);
+    use crate::decode::{AUTOMATIC_USES_HARDWARE, Want};
+    let automatic = Want::of(VideoDecoding::Automatic, AUTOMATIC_USES_HARDWARE);
     w.frames(&mut a, 1);
-    assert!(!software(&a), "Automatic at first");
+    assert_eq!(a.decoding.get(), automatic, "Automatic at first");
     a.perform_now(Action::Preferences, &w.ctx.clone());
     w.click(&mut a, "Software");
     w.click(&mut a, "Save");
     w.frames(&mut a, 1);
-    assert!(software(&a) && a.current.is_some(), "the stream goes on");
+    assert!(a.decoding.get() == Want::Software && a.current.is_some(), "the stream goes on");
     assert_eq!(ClientConfig::load().unwrap().app.video_decoding, VideoDecoding::Software);
-    a.perform_now(Action::Preferences, &w.ctx.clone());
-    w.click(&mut a, "Automatic");
-    w.click(&mut a, "Save");
-    w.frames(&mut a, 1);
-    assert!(!software(&a));
+    for (name, setting, want) in [("Hardware", VideoDecoding::Hardware, Want::Hardware), ("Automatic", VideoDecoding::Automatic, automatic)]
+    {
+        a.perform_now(Action::Preferences, &w.ctx.clone());
+        w.click(&mut a, name);
+        w.click(&mut a, "Save");
+        w.frames(&mut a, 1);
+        assert_eq!((a.decoding.get(), ClientConfig::load().unwrap().app.video_decoding), (want, setting));
+    }
+}
+
+/// The box moves a viewer to a smaller stream and back. The same place in the window stays the
+/// same place on the source. A movement is in pixels of the picture that shows, and the box
+/// makes pixels of the main stream of it (`Control::KvmMove`): together it stays as long.
+#[test]
+fn the_mouse_stays_right_when_the_picture_changes_its_size() {
+    use crate::config::Scaling;
+    let (mut a, mut rx) = playing(true);
+    let mut w = Win::new();
+    a.current.as_mut().unwrap().profile.scaling = Scaling::Fit;
+    a.shared.lock().unwrap().tune.as_mut().unwrap().levels[0] =
+        tapkvm_proto::QualityLevel { width: 1920, height: 1080, fps: 60, bitrate_kbps: 12000 };
+    kvm(&a, |k| k.you = true);
+    let mut seq = 1;
+    let mut size = |a: &mut TapKvmApp, w: &mut Win, (pw, ph): (usize, usize)| {
+        seq += 1;
+        a.shared.lock().unwrap().frame = Some(Frame { w: pw, h: ph, rgba: vec![255; pw * ph * 4], seq });
+        w.frames(a, 2);
+    };
+    let at = egui::pos2(400.0, 300.0);
+    let mut places = vec![];
+    for s in [(1920, 1080), (1280, 720), (1920, 1080), (640, 360), (1920, 1080)] {
+        size(&mut a, &mut w, s);
+        sent(&mut rx);
+        w.press(&mut a, at);
+        let down = sent(&mut rx).into_iter().find_map(|m| match m {
+            Control::KvmPointer { x, y, buttons: 1, .. } => Some((x, y)),
+            _ => None,
+        });
+        places.push(down.expect("a click"));
+    }
+    assert!(places.iter().all(|p| (p.0 - places[0].0).abs() < 0.001 && (p.1 - places[0].1).abs() < 0.001), "{places:?}");
+    kvm(&a, |k| k.mode = "relative".into());
+    let mut ways = vec![];
+    // The best quality level can be that of the source before this one: it must not count.
+    for (s, best) in [((1920, 1080), 1920), ((1280, 720), 1920), ((1280, 720), 1280), ((1920, 1080), 1920), ((640, 360), 1920)] {
+        a.shared.lock().unwrap().tune.as_mut().unwrap().levels[0].width = best;
+        size(&mut a, &mut w, s);
+        sent(&mut rx);
+        w.frame(&mut a, vec![egui::Event::PointerMoved(at), egui::Event::MouseMoved(egui::vec2(40.0, 0.0))]);
+        w.frames(&mut a, 2);
+        let dx: i32 = sent(&mut rx).iter().map(|m| if let Control::KvmMove { dx, .. } = m { i32::from(*dx) } else { 0 }).sum();
+        // The step of the box: main stream / picture of the viewer.
+        ways.push((dx, f64::from(dx) * 1920.0 / s.0 as f64));
+    }
+    assert!(
+        ways[1].0.abs_diff(ways[2].0) <= 1,
+        "the same picture, the same movement, the rest of a pixel goes into the next one: {ways:?}"
+    );
+    assert!(ways[1].0 < ways[0].0 && ways[4].0 < ways[1].0, "pixels of the picture that shows: {ways:?}");
+    // One pixel of the smallest picture is three of the main stream.
+    assert!(ways[0].0 > 40 && ways.iter().all(|x| (x.1 - ways[0].1).abs() <= 3.0), "{ways:?}");
+}
+
+/// The statistics name the size of the picture that shows: a box can send a smaller stream.
+#[test]
+fn the_statistics_name_the_size_of_the_picture() {
+    let (mut a, _rx) = playing(true);
+    let mut w = Win::new();
+    a.show_stats = true;
+    assert!(w.frames(&mut a, 2).has("picture  1280×720"));
+    a.shared.lock().unwrap().frame = Some(Frame { w: 640, h: 360, rgba: vec![255; 640 * 360 * 4], seq: 2 });
+    let p = w.frames(&mut a, 2);
+    assert!(p.has("picture  640×360") && !p.has("picture  1280×720"), "{}", p.all());
 }
 
 /// The statistics name the decoder and say why it is software. A fault is said once.

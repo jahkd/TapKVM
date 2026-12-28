@@ -4,7 +4,6 @@
 
 use crate::decoder::{Hardware, HwError, Place, Screen, Shown};
 use crate::live::Frame;
-use crate::sps::Sps;
 use crate::surface::{self, Lease, Surface};
 use crate::window::copy_rows;
 use ndk::hardware_buffer_format::HardwareBufferFormat;
@@ -12,6 +11,7 @@ use ndk::media::media_codec::{DequeuedInputBufferResult, DequeuedOutputBufferInf
 use ndk::media::media_format::MediaFormat;
 use ndk::native_window::NativeWindow;
 use std::time::Duration;
+use tapkvm_proto::h264::Info;
 
 struct Codec(MediaCodec);
 
@@ -73,7 +73,7 @@ impl Screen for Window {
         self.0.asked()
     }
 
-    fn open(&self, name: &str, s: &Sps) -> Result<Box<dyn Hardware>, HwError> {
+    fn open(&self, name: &str, s: &Info) -> Result<Box<dyn Hardware>, HwError> {
         let (name, s) = (name.to_string(), *s);
         let lease = self.0.open(move |win| {
             let codec = MediaCodec::from_codec_name(&name).ok_or_else(|| format!("{name} does not open"))?;
@@ -86,17 +86,17 @@ impl Screen for Window {
 }
 
 /// What the decoder needs to know before the first packet.
-fn format(s: &Sps) -> MediaFormat {
+fn format(s: &Info) -> MediaFormat {
     let mut f = MediaFormat::new();
     f.set_str("mime", "video/avc");
-    f.set_i32("width", s.w as i32);
-    f.set_i32("height", s.h as i32);
+    f.set_i32("width", s.width as i32);
+    f.set_i32("height", s.height as i32);
     // Each picture as soon as it is decoded, and before other work of the phone.
     f.set_i32("low-latency", 1);
     f.set_i32("priority", 0);
     // A keyframe of a full screen of text is large.
-    f.set_i32("max-input-size", (s.w * s.h).max(1 << 20) as i32);
-    // The colours as the software decoder reads them (colour.rs). A stream that names its own
+    f.set_i32("max-input-size", (s.width * s.height).max(1 << 20) as i32);
+    // The colours as the software decoder reads them (`tapkvm_proto::yuv`). A stream that names its own
     // colours has the last word: BT.709 is 1, BT.601 is 4. Full range is 1, limited is 2.
     f.set_i32("color-standard", if s.colours.bt709 { 1 } else { 4 });
     f.set_i32("color-range", if s.colours.full { 1 } else { 2 });

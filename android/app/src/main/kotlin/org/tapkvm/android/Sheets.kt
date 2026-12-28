@@ -410,7 +410,7 @@ private fun PictureSize(m: AppModel) {
 @Composable
 private fun VideoDecoding(m: AppModel) {
     Title("Video decoding")
-    Small(DECODING_HINT)
+    Small(m.decodingHint)
     Choice(Decoding.entries, m.decoding, { it.label }, m::chooseDecoding)
 }
 

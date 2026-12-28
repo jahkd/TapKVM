@@ -400,7 +400,7 @@ impl Engine {
         });
         let (w, h) = st.size;
         let details = format!(
-            "{} · {}{}\n{} · input {}\ndecoder {}: {:.0} ms a picture, {} waiting\nvideo frames {} in, {} shown ({:.1} fps) · errors {}\n{:.1} MB · first picture {} ms",
+            "{} · {}{}\n{} · input {}\ndecoder {}: {:.0} ms a picture, {} waiting\nvideo frames {} in, {} shown ({:.1} fps, {w}×{h}) · errors {}\n{:.1} MB · first picture {} ms",
             st.server.trim(),
             st.state,
             if st.route.is_empty() { String::new() } else { format!(" · {}", st.route) },
@@ -492,7 +492,7 @@ impl Engine {
     pub fn diagnostics(&self) -> String {
         [
             format!("TapKVM {} (protocol {})", env!("CARGO_PKG_VERSION"), tapkvm_proto::PROTOCOL_VERSION),
-            format!("video decoding: {}", if self.decoding.software() { "software" } else { "automatic" }),
+            format!("video decoding: {}", self.decoding.choice().name().to_lowercase()),
             format!("video hardware: {}", self.decoding.caps().map_or("none for H.264".into(), |c| c.words())),
             format!("openh264 decoder: {}", if openh264::decoder::Decoder::new().is_ok() { "ok" } else { "failed" }),
             format!("{} / {}", std::env::consts::OS, std::env::consts::ARCH),

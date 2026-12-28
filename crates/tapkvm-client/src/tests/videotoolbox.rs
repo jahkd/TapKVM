@@ -9,7 +9,7 @@ use tapkvm_proto::h264::{Reader, low_delay};
 
 /// What goes wrong.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
-enum Fault {
+pub enum Fault {
     #[default]
     None,
     /// An error of the function, by the first letters of its name in macOS.
@@ -426,7 +426,7 @@ fn find(name: &CStr, missing: &str) -> Option<NonNull<c_void>> {
     })
 }
 
-fn chip(fault: Fault) -> VideoToolbox {
+pub fn chip(fault: Fault) -> VideoToolbox {
     world(|w| w.fault.set(fault));
     let api = unsafe { Api::load(&|n| find(n, "")) }.unwrap();
     VideoToolbox::new(Box::leak(Box::new(api)), "Apple M0".into(), true)

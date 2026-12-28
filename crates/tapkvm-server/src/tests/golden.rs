@@ -175,11 +175,14 @@ fn golden_video_pipelines_of_a_pc() {
                     pc: false,
                 };
                 let board = video_args(&p).join(" ");
-                assert!(crate::pipeline::colours(&p).is_none(), "{e:?}: a board names nothing");
+                let named = crate::pipeline::colours(&p);
+                let silent = b == Backend::HdmiRx && matches!(e, V4l2 | Mpp | OpenH264);
+                assert_eq!(named.is_some(), silent, "{e:?}: a board names only what its HDMI receiver reports");
                 p.pc = true;
                 let text = video_args(&p).join(" ");
-                let Some(c) = crate::pipeline::colours(&p) else {
-                    assert_eq!(text, board, "{e:?} is not an encoder of a PC with Linux");
+                let c = crate::pipeline::colours(&p);
+                let Some(c) = c.filter(|_| !matches!(e, V4l2 | Mpp | Jetson | ImxVpu | VtEnc | Mf)) else {
+                    assert_eq!((text, c), (board, named), "{e:?} is not an encoder of a PC with Linux");
                     continue;
                 };
                 assert_eq!(c.full_range, b == Backend::Uvc && format.is_none_or(|f| f == "MJPG"), "only JPEG has the full range");

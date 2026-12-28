@@ -1,11 +1,10 @@
 //! Video decoding: one access unit in, one picture out.
 //!
-//! OpenH264 (software) always works. With Video decoding on Automatic, the graphics
+//! OpenH264 (software) always works. If the setting permits it ([`Want`]), the graphics
 //! chip takes over when it is ready, at a keyframe. It runs in a process of its own
 //! ([`worker`]): a driver that crashes or hangs ends only that process. After an
 //! error, no picture for one second or a wrong size, the app goes on with OpenH264.
 
-mod colour;
 mod load;
 // Also in the tests of the other systems, with stand-ins for the functions of macOS.
 #[cfg(any(target_os = "macos", test))]
@@ -16,10 +15,12 @@ mod videotoolbox_sys;
 mod vulkan_sys;
 pub mod worker;
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use crate::config::VideoDecoding;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 use tapkvm_proto::h264;
+use tapkvm_proto::yuv::{Chroma, Colours, Picture};
 
 /// The ways to a graphics chip, as the box gets to know them: Linux and Windows, and macOS.
 #[cfg_attr(target_os = "macos", allow(dead_code))]
@@ -27,10 +28,59 @@ const VULKAN: &str = "vulkan";
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 const VIDEO_TOOLBOX: &str = "videotoolbox";
 
+/// Video decoding on *Automatic*: does it use the graphics chip on Windows? `false`: software.
+/// *Hardware* in the preferences uses the chip in both cases.
+const HARDWARE_ON_WINDOWS: bool = false;
+/// The same for the system that this program is for. Linux and macOS use the graphics chip.
+pub const AUTOMATIC_USES_HARDWARE: bool = !cfg!(windows) || HARDWARE_ON_WINDOWS;
+
+/// Which decoder the setting permits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[repr(u8)]
+pub enum Want {
+    Software,
+    /// The graphics chip, if it is not slower than software.
+    #[default]
+    Best,
+    /// The graphics chip, as long as it works.
+    Hardware,
+}
+
+impl Want {
+    /// What the setting means where Automatic uses hardware, or does not.
+    pub fn of(setting: VideoDecoding, automatic_uses_hardware: bool) -> Self {
+        match setting {
+            VideoDecoding::Software => Self::Software,
+            VideoDecoding::Hardware => Self::Hardware,
+            VideoDecoding::Automatic if automatic_uses_hardware => Self::Best,
+            VideoDecoding::Automatic => Self::Software,
+        }
+    }
+}
+
+/// The setting, from the window to the decoder thread. The thread looks at it before each keyframe.
+pub struct Setting(AtomicU8);
+
+impl Default for Setting {
+    fn default() -> Self {
+        Self(AtomicU8::new(Want::default() as u8))
+    }
+}
+
+impl Setting {
+    pub fn set(&self, w: Want) {
+        self.0.store(w as u8, Ordering::Relaxed);
+    }
+    pub fn get(&self) -> Want {
+        [Want::Software, Want::Best, Want::Hardware].into_iter().find(|w| *w as u8 == self.0.load(Ordering::Relaxed)).unwrap_or_default()
+    }
+}
+
 /// The width and height of a picture.
 pub type Size = (usize, usize);
 
-/// A decoder. Each picture is RGBA, opaque, with the colours of OpenH264.
+/// A decoder. Each picture is RGBA, opaque. All decoders follow the colours of the stream by
+/// the same rule (`tapkvm_proto::yuv`).
 pub trait Decoder: Send {
     /// The name for the box: `openh264`, `vulkan` or `videotoolbox`.
     fn id(&self) -> &'static str;
@@ -79,12 +129,13 @@ impl Claim {
 pub struct Software {
     dec: openh264::decoder::Decoder,
     claim: Claim,
+    colours: Colours,
 }
 
 impl Software {
     /// With a short measurement of this computer.
     pub fn new() -> Result<Self, String> {
-        let mut s = Self { dec: Self::open()?, claim: Claim::default() };
+        let mut s = Self { dec: Self::open()?, claim: Claim::default(), colours: Colours::default() };
         // Test pictures are easy to decode: a large margin.
         s.claim = match TestClip::new(640, 360).and_then(|c| c.time(&mut s)) {
             Ok(ms) => Claim::measured(ms, 2.5, (4096, 2304)),
@@ -110,13 +161,14 @@ impl Decoder for Software {
     }
     fn decode(&mut self, au: &[u8], rgba: &mut Vec<u8>) -> Result<Option<Size>, String> {
         use openh264::formats::YUVSource;
+        self.colours = h264::info(au).map_or(self.colours, |i| i.colours);
         let Some(yuv) = self.dec.decode(&h264::low_delay(au, h264::Reader::OpenH264)).map_err(|e| e.to_string())? else {
             return Ok(None);
         };
-        let (w, h) = yuv.dimensions();
-        rgba.resize(w * h * 4, 0);
-        yuv.write_rgba8(rgba);
-        Ok(Some((w, h)))
+        let (size, (y_stride, u_stride, v_stride)) = (yuv.dimensions(), yuv.strides());
+        let chroma = Chroma::I420 { u: yuv.u(), v: yuv.v(), u_stride, v_stride };
+        let picture = Picture { size, y: yuv.y(), y_stride, chroma };
+        if picture.to_rgba(self.colours, rgba) { Ok(Some(size)) } else { Err("a picture of a wrong size".into()) }
     }
     fn reset(&mut self) -> Result<(), String> {
         self.dec = Self::open()?;
@@ -247,7 +299,7 @@ impl State {
 }
 
 enum Hardware {
-    /// The setting is Software.
+    /// The setting permits only software.
     Off,
     Opening(mpsc::Receiver<Result<Box<dyn Decoder>, String>>),
     Ready(Box<dyn Decoder>),
@@ -313,8 +365,9 @@ pub struct Decoding {
     software: Software,
     hardware: Hardware,
     open: Opener,
-    /// The setting: true = Software.
-    only_software: Arc<AtomicBool>,
+    setting: Arc<Setting>,
+    /// The setting that `hardware` follows.
+    want: Want,
     need_key: bool,
     /// The size that the last parameter set gives.
     expected: Option<(u32, u32)>,
@@ -327,13 +380,15 @@ pub struct Decoding {
 }
 
 impl Decoding {
-    pub fn new(open: Opener, only_software: Arc<AtomicBool>) -> Result<Self, String> {
-        let hardware = if only_software.load(Ordering::Relaxed) { Hardware::Off } else { Hardware::Opening(open()) };
+    pub fn new(open: Opener, setting: Arc<Setting>) -> Result<Self, String> {
+        let want = setting.get();
+        let hardware = if want == Want::Software { Hardware::Off } else { Hardware::Opening(open()) };
         Ok(Self {
             software: Software::new()?,
             hardware,
             open,
-            only_software,
+            setting,
+            want,
             need_key: true,
             expected: None,
             kept: 0,
@@ -373,6 +428,9 @@ impl Decoding {
 
     /// Does software stay in the place of a graphics chip with this claim?
     fn software_is_better(&self, chip: Claim) -> bool {
+        if self.want == Want::Hardware {
+            return false;
+        }
         let software = self.software.claim;
         let plays = |(w, h)| software.pixel_rate() >= Claim { width: w, height: h, fps: LEAST_FPS }.pixel_rate();
         chip.is_clearly_below(&software)
@@ -382,13 +440,18 @@ impl Decoding {
 
     /// The setting and the graphics chip, looked at before a keyframe.
     fn choose(&mut self) {
-        let only_software = self.only_software.load(Ordering::Relaxed);
-        if only_software != matches!(self.hardware, Hardware::Off) {
+        let want = self.setting.get();
+        // From one use of the graphics chip to the other, a chip that works goes on.
+        let goes_on = want != Want::Software && !matches!(self.hardware, Hardware::Off | Hardware::Gone(_));
+        let changed = std::mem::replace(&mut self.want, want) != want;
+        if changed {
+            self.load.software_busy = false;
+        }
+        if changed && !goes_on {
             // A change of the setting also tries a graphics chip again that failed.
-            self.hardware = if only_software { Hardware::Off } else { Hardware::Opening((self.open)()) };
+            self.hardware = if want == Want::Software { Hardware::Off } else { Hardware::Opening((self.open)()) };
             self.failed = false;
             self.retry = Retry::new();
-            self.load.software_busy = false;
             self.fresh();
             let _ = self.software.reset();
         }
@@ -488,6 +551,9 @@ impl Decoding {
             self.need_key = true;
             return if keyframe { self.feed(au, true, false, rgba) } else { Step::Error };
         }
+        // Damaged data before it can leave OpenH264 in a state in which it refuses a good keyframe:
+        // a new decoder gets it one more time.
+        let got = if keyframe && got.is_err() { self.current().reset().and_then(|()| self.current().decode(au, rgba)) } else { got };
         match got {
             Ok(Some(s)) => {
                 self.measured(s, start);

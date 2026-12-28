@@ -837,6 +837,8 @@ fn a_full_box_is_tried_again() {
 #[test]
 fn each_picture_has_its_own_size_and_pixels() {
     use crate::fake_server::{frame, greet, until_closed};
+    use openh264::formats::YUVSource;
+    use tapkvm_proto::yuv;
     const SIZES: [(usize, usize); 4] = [(64, 48), (128, 96), (32, 32), (64, 48)];
     let s = Server::start(|r| {
         if !r.is("GET", "/api/stream") {
@@ -865,7 +867,11 @@ fn each_picture_has_its_own_size_and_pixels() {
         let yuv = dec.decode(&data).unwrap().expect("a picture");
         let mut want = vec![0; w * h * 4];
         yuv.write_rgba8(&mut want);
-        assert!(*rgba == want, "the pixels of the {w}×{h} picture");
+        // The converter of the crate rounds down, ours to the nearest number.
+        assert!(rgba.len() == want.len() && rgba.iter().zip(&want).all(|(a, b)| a.abs_diff(*b) <= 1), "the pixels of the {w}×{h} picture");
+        let chroma = yuv::Chroma::I420 { u: yuv.u(), v: yuv.v(), u_stride: yuv.strides().1, v_stride: yuv.strides().2 };
+        assert!(yuv::Picture { size: (*w, *h), y: yuv.y(), y_stride: yuv.strides().0, chroma }.to_rgba(Default::default(), &mut want));
+        assert!(*rgba == want, "each pixel of the {w}×{h} picture");
     }
     assert!(lv.frame.lock().unwrap().as_ref().unwrap().rgba == drawn[3].2, "the kept picture is the one drawn last");
 }
@@ -922,7 +928,7 @@ fn the_box_hears_what_this_phone_decodes() {
         fn place(&self) -> Place {
             Place::Ready
         }
-        fn open(&self, _: &str, _: &crate::sps::Sps) -> Result<Box<dyn Hardware>, HwError> {
+        fn open(&self, _: &str, _: &tapkvm_proto::h264::Info) -> Result<Box<dyn Hardware>, HwError> {
             Err(HwError::Failed("no".into()))
         }
     }
@@ -943,7 +949,7 @@ fn the_box_hears_what_this_phone_decodes() {
             until_closed(ws);
         })
     });
-    let decoding = Arc::new(Decoding::default());
+    let decoding = Arc::new(Decoding::with(true));
     decoding.set_caps(crate::decoder::tests::CAPS);
     let out = Output { sink: Arc::new(Broken), decoding };
     let _lv = start(&s.addr, &s.fingerprint, None, vec![], "tok".into(), out);

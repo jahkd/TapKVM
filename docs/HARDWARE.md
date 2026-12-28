@@ -123,9 +123,12 @@ At every start, the video supervisor (`input.rs`) asks `pipeline/` (`backend.rs`
      to 255, and the stream says so.
    - `nvh264enc` and `x264enc` write these values from the caps. `vah264enc`,
      `openh264enc` and `vulkanh264enc` write none. Thus the server puts them
-     into the SPS (`h264::with_colours`).
-   - On an ARM board, the pipeline and the stream stay as the encoder makes
-     them. A Raspberry Pi names no colours, and a viewer then uses BT.601.
+     into the SPS (`h264::with_colours`) of the main and the light stream.
+   - **Colours on a board**: the pipeline has no such conversion. If the HDMI
+     receiver reports Rec. 709, the server writes BT.709 into both streams of
+     `mpph264enc`, `openh264enc` and `v4l2h264enc`. The stream of a Raspberry
+     Pi stays as its encoder makes it.
+   - A viewer takes a stream without colour data as BT.601.
 4. **Software fallback**: a *hardware* encoder can make the pipeline fail 8
    times in a row (two full recovery rounds). TapKVM then changes to the next
    encoder that works: first other hardware, then `x264enc` (or
@@ -409,10 +412,14 @@ encoders `nvenc`, `va`, `x264` and `openh264`, with 300 frames each. They were
 | Vulkan Video, AMD | 300/300 frames of each stream, no frame of delay |
 | OpenH264 (software) | 300/300 frames of each stream, no frame of delay |
 
-Colours differ from OpenH264 by at most 1 of 255. Up to 1.5.1, the client lost
-most frames of the AMD encoder (`va`) in software: 280 of 300. The Windows
-client uses Vulkan Video too, and the Mac client uses VideoToolbox. What a
-computer needs: [CLIENT.md](CLIENT.md#video-decoding).
+Colours differ from OpenH264 by at most 1 of 255, and from the source picture by
+at most 6. The decoders also played thousands of frames with many changes of the
+size, and the memory did not grow ([TESTING.md](TESTING.md#1c-decoders-with-real-graphics-chips)). Up to 1.5.1, the client lost
+most frames of the AMD encoder (`va`) in software: 280 of 300.
+
+The Windows
+client uses Vulkan Video too, and the Mac client uses VideoToolbox. On Windows,
+select *Hardware* to use it. What a computer needs: [CLIENT.md](CLIENT.md#video-decoding).
 
 ## Remote keyboard/mouse on any board (D44)
 

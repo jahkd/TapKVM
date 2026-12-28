@@ -75,7 +75,7 @@ fun SettingsScreen(m: AppModel, version: String, snack: @Composable () -> Unit =
         }
     }
     Text(
-        DECODING_HINT,
+        m.decodingHint,
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )

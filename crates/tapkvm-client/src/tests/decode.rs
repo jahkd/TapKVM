@@ -1,9 +1,10 @@
 //! Tests of `decode.rs`: the choice between hardware and software, and the other process
 //! with a stand-in for the graphics chip. No real graphics chip.
 
-use super::worker::{Chip, Link, Pipes, open_with, serve};
+use super::worker::{Chip, Link, Pipes, open_with, pipes_of, serve};
 use super::*;
-use std::sync::atomic::AtomicUsize;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 const AMD: &[u8] = include_bytes!("fixtures/high-poc0-amd.h264");
 pub const SIZE: Size = (320, 240);
@@ -134,12 +135,12 @@ fn uhd(fps: u32) -> Claim {
 }
 
 /// The decoding with a stand-in that is ready at once. Both claim the same.
-fn decoding(fault: Fault, good: usize) -> (Decoding, Arc<AtomicBool>, Arc<AtomicUsize>) {
+fn decoding(fault: Fault, good: usize) -> (Decoding, Arc<Setting>, Arc<AtomicUsize>) {
     decoding_with(fault, good, uhd(60), uhd(60))
 }
 
-fn decoding_with(fault: Fault, good: usize, chip: Claim, software: Claim) -> (Decoding, Arc<AtomicBool>, Arc<AtomicUsize>) {
-    let (setting, opened) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicUsize::new(0)));
+fn decoding_with(fault: Fault, good: usize, chip: Claim, software: Claim) -> (Decoding, Arc<Setting>, Arc<AtomicUsize>) {
+    let (setting, opened) = (Arc::new(Setting::default()), Arc::new(AtomicUsize::new(0)));
     let count = opened.clone();
     let open: Opener = Arc::new(move || {
         count.fetch_add(1, Ordering::Relaxed);
@@ -235,7 +236,7 @@ fn a_fault_at_a_keyframe_costs_no_picture() {
 
 #[test]
 fn the_setting_works_while_a_stream_runs() {
-    let (mut d, software, opened) = decoding(Fault::None, 0);
+    let (mut d, setting, opened) = decoding(Fault::None, 0);
     let mut rgba = vec![];
     let mut play = |d: &mut Decoding| {
         for (i, au) in aus().iter().enumerate().take(4) {
@@ -244,14 +245,16 @@ fn the_setting_works_while_a_stream_runs() {
         d.state().hardware
     };
     assert!(play(&mut d));
-    software.store(true, Ordering::Relaxed);
+    setting.set(Want::Software);
     assert!(!play(&mut d));
     assert_eq!(d.state().why, None, "a choice is not a fault");
-    software.store(false, Ordering::Relaxed);
+    setting.set(Want::Best);
     assert!(play(&mut d) && opened.load(Ordering::Relaxed) == 2);
     // From the start: the graphics chip is not touched.
     let open: Opener = Arc::new(|| panic!("not opened"));
-    let mut d = Decoding::new(open, Arc::new(AtomicBool::new(true))).unwrap();
+    let setting = Setting::default();
+    setting.set(Want::Software);
+    let mut d = Decoding::new(open, Arc::new(setting)).unwrap();
     assert!(!play(&mut d));
 }
 
@@ -308,7 +311,7 @@ fn the_way_to_the_chip_has_its_name() {
 fn a_process_that_does_not_end_is_ended_while_another_thread_waits_for_it() {
     use std::process::{Command, Stdio};
     let child = Command::new("sleep").arg("20").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
-    let Pipes { to, from, mut end, reap } = super::worker::pipes_of(child).unwrap();
+    let Pipes { to, from, mut end, reap } = pipes_of(child).unwrap();
     drop((to, from));
     let (reaping, reaps) = mpsc::channel();
     let (tell, done) = mpsc::channel();
@@ -496,7 +499,7 @@ fn a_new_connection_opens_a_graphics_chip_again_that_failed() {
     assert!(plays(&mut d) && opens() == 3);
     // The setting has the last word.
     d.give_up("lost the device".into());
-    setting.store(true, Ordering::Relaxed);
+    setting.set(Want::Software);
     d.new_connection();
     d.retry.not_before = Instant::now();
     assert!(!plays(&mut d) && opens() == 3);
@@ -539,6 +542,47 @@ fn a_graphics_chip_that_is_slower_than_software_is_not_used() {
     assert!(plays(&mut d));
     let (mut d, _, _) = decoding_with(Fault::None, 0, slow(10), slow(30));
     assert!(!plays(&mut d));
+}
+
+/// What a person selects, on a system where Automatic uses the graphics chip and on one where it
+/// does not. There is one constant for each.
+#[test]
+fn the_setting_means_the_same_on_each_system() {
+    use VideoDecoding::*;
+    for (setting, with, without) in
+        [(Automatic, Want::Best, Want::Software), (Hardware, Want::Hardware, Want::Hardware), (Software, Want::Software, Want::Software)]
+    {
+        assert_eq!((Want::of(setting, true), Want::of(setting, false)), (with, without), "{setting:?}");
+    }
+    assert_eq!(AUTOMATIC_USES_HARDWARE, cfg!(not(windows)), "off on Windows, on for Linux and macOS");
+    let s = Setting::default();
+    for w in [Want::Software, Want::Best, Want::Hardware] {
+        s.set(w);
+        assert_eq!(s.get(), w);
+    }
+}
+
+/// Automatic leaves out a chip that is slower than software. A person who selects Hardware gets it.
+#[test]
+fn hardware_uses_a_slower_graphics_chip_too() {
+    let (mut d, setting, opened) = decoding_with(Fault::None, 0, uhd(24), uhd(36));
+    let opens = || opened.load(Ordering::Relaxed);
+    assert!(!plays(&mut d));
+    setting.set(Want::Hardware);
+    assert!(plays(&mut d) && plays(&mut d) && opens() == 2);
+    assert_eq!((d.state().why, d.state().claim), (None, uhd(24)));
+    setting.set(Want::Best);
+    assert!(!plays(&mut d) && opens() == 2);
+    // A chip that is good for both goes on without a break.
+    let (mut d, setting, opened) = decoding(Fault::None, 0);
+    assert!(plays(&mut d));
+    setting.set(Want::Hardware);
+    assert!(plays(&mut d) && opened.load(Ordering::Relaxed) == 1);
+    // One that failed is tried again after a change.
+    d.give_up("lost the device".into());
+    assert!(!plays(&mut d));
+    setting.set(Want::Best);
+    assert!(plays(&mut d) && opened.load(Ordering::Relaxed) == 2);
 }
 
 /// The computer is busy: the slower chip helps until there is time again.
@@ -605,4 +649,225 @@ fn a_busy_computer_does_not_lower_the_claim() {
     }
     let ms = TestClip::new(SIZE.0, SIZE.1).unwrap().time(&mut Slow(0)).unwrap() * (SIZE.0 * SIZE.1) as f32 / 1e6;
     assert!((1.0..60.0).contains(&ms), "{ms} ms");
+}
+
+// ================================================================ each path, with real streams
+
+use tapkvm_proto::samples;
+
+type Open = Box<dyn Fn() -> Result<Box<dyn Decoder>, String> + Send>;
+
+/// The program `tapkvm-client` whose graphics chips the tests below use too. Without it, they use
+/// only software and stand-ins (docs/TESTING.md, "Decoders with real graphics chips").
+fn real_client() -> Option<std::path::PathBuf> {
+    std::env::var_os("TAPKVM_TEST_GPU_CLIENT").map(Into::into)
+}
+
+/// The graphics chip number `n` of this computer, through the process of its own.
+fn real_chip(client: &std::path::Path, n: usize) -> std::io::Result<Pipes> {
+    use std::process::{Command, Stdio};
+    let mut c = Command::new(client);
+    pipes_of(c.args(["video-decoder", &n.to_string()]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()?)
+}
+
+/// Each way from an access unit to the picture on the screen.
+fn paths() -> Vec<(String, Open)> {
+    let first = |n: usize, p: fn() -> AnyChip| if n == 0 { serves(Some(Ok(p()))) } else { stand_in(None) };
+    let mut all: Vec<(String, Open)> = vec![
+        ("OpenH264".into(), Box::new(|| Ok(Box::new(Software::new()?)))),
+        ("Vulkan (stand-in)".into(), Box::new(move || open_with(&|n| first(n, || stand_in_chip("vulkan", Fault::None, 0)), SIZE))),
+        (
+            "VideoToolbox (stand-in)".into(),
+            Box::new(move || {
+                let chip = || Box::new(|| Box::new(super::videotoolbox::tests::chip(Default::default())) as Box<dyn Chip>) as AnyChip;
+                open_with(&|n| first(n, chip), SIZE)
+            }),
+        ),
+    ];
+    if let Some(client) = real_client() {
+        for n in 0.. {
+            let client = client.clone();
+            let open: Open = Box::new(move || open_with(&|k| if k == 0 { real_chip(&client, n) } else { stand_in(None) }, (1920, 1080)));
+            match open() {
+                Ok(d) => all.push((d.label(), open)),
+                Err(e) if e.starts_with("no graphics chip") => break,
+                Err(e) => panic!("chip {n}: {e}"),
+            }
+        }
+        assert!(all.len() > 3, "no graphics chip");
+    }
+    all
+}
+
+/// The source pictures are known: each decoder shows their colours, whatever the encoder says or
+/// does not say. Before 1.6.0, the client showed 1080p of nvh264enc and x264enc in wrong colours.
+#[test]
+fn each_decoder_shows_the_colours_of_the_source() {
+    let mut wrong = vec![];
+    for (path, open) in paths() {
+        let mut d = open().unwrap();
+        for s in &samples::COLOURS {
+            // Another stream starts, as after a change of the encoder.
+            d.reset().unwrap();
+            let mut rgba = vec![];
+            for (i, au) in samples::access_units(s.data).iter().enumerate() {
+                assert_eq!(d.decode(au, &mut rgba), Ok(Some(s.size)), "{path}, {}, picture {i}", s.name);
+                wrong.extend(samples::wrong_patch(&rgba, s.size).map(|w| format!("{path}, {}, picture {i}: {w}", s.name)));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The way of `open` in the choice, as the app uses it. Software is selected for OpenH264.
+fn in_use(path: &str, open: Open) -> Decoding {
+    let setting = Setting::default();
+    setting.set(if path == "OpenH264" { Want::Software } else { Want::Hardware });
+    let open = Mutex::new(open);
+    let open: Opener = Arc::new(move || {
+        let (tx, rx) = mpsc::channel();
+        tx.send((open.lock().unwrap())()).unwrap();
+        rx
+    });
+    Decoding::new(open, Arc::new(setting)).unwrap()
+}
+
+/// The pictures of a sample, all with the right size and colours, and none late.
+fn shows(d: &mut Decoding, s: &samples::Sample, reset: bool, what: &str) {
+    let mut rgba = vec![];
+    for (k, au) in samples::access_units(s.data).iter().enumerate().take(2) {
+        assert_eq!(d.feed(au, k == 0, k == 0 && reset, &mut rgba), Step::Picture(s.size), "{what}, {}, picture {k}", s.name);
+        assert_eq!(samples::wrong_patch(&rgba, s.size), None, "{what}, {}, picture {k}", s.name);
+    }
+}
+
+/// The box moves a viewer between its main and its light stream at a keyframe, also many times.
+/// With and without a restart (DISCONTINUITY), the same decoder goes on and no picture is lost.
+#[test]
+fn each_decoder_follows_each_change_of_the_size() {
+    for (path, open) in paths() {
+        let mut d = in_use(&path, open);
+        for (n, i) in [3, 4, 0, 5, 3, 4, 5, 3, 6, 3, 1, 4].into_iter().enumerate() {
+            shows(&mut d, &samples::COLOURS[i], n % 2 == 1, &format!("{path}, change {n}"));
+            assert_eq!((d.state().hardware, d.state().failed), (path != "OpenH264", false), "{path}, change {n}");
+        }
+        // After a restart in the middle of a stream, the first keyframe is the next picture.
+        let aus = samples::access_units(samples::COLOURS[3].data);
+        assert_eq!(d.feed(aus[1], false, true, &mut vec![]), Step::Nothing, "{path}");
+        shows(&mut d, &samples::COLOURS[3], false, &path);
+    }
+}
+
+/// 300 pictures of an AMD encoder after one keyframe.
+#[test]
+fn each_decoder_shows_each_picture_of_an_amd_encoder() {
+    for (path, open) in paths() {
+        let mut d = in_use(&path, open);
+        let mut rgba = vec![];
+        for (i, au) in samples::access_units(samples::AMD_300).iter().enumerate() {
+            assert_eq!(d.feed(au, i == 0, false, &mut rgba), Step::Picture(SIZE), "{path}, picture {i}");
+        }
+    }
+}
+
+/// The kB of memory and the open handles of this process and of each process that it started.
+#[cfg(target_os = "linux")]
+fn holds() -> Vec<(u64, usize)> {
+    let of = |pid: &str| {
+        let status = std::fs::read_to_string(format!("/proc/{pid}/status")).unwrap_or_default();
+        let memory = status.lines().find_map(|l| l.strip_prefix("VmRSS:")?.trim().strip_suffix(" kB")?.parse().ok());
+        (memory.unwrap_or(0), std::fs::read_dir(format!("/proc/{pid}/fd")).map_or(0, |d| d.count()))
+    };
+    let tasks = std::fs::read_dir("/proc/self/task").unwrap().flatten();
+    let children: String = tasks.filter_map(|t| std::fs::read_to_string(t.path().join("children")).ok()).collect();
+    std::iter::once("self").chain(children.split_whitespace()).map(of).collect()
+}
+
+/// Many streams one after the other. First only other sizes and restarts, in the same decoder. Then
+/// also damaged data, other decoders and new connections. Each good stream shows.
+/// With TAPKVM_TEST_SOAK_SECONDS, each half takes this long for each decoder, and the memory and the
+/// handles must not grow (docs/TESTING.md, "Decoders with real graphics chips").
+#[test]
+fn a_long_run_with_many_changes() {
+    let seconds = std::env::var("TAPKVM_TEST_SOAK_SECONDS").ok().map(|s| s.parse::<f64>().unwrap());
+    let mut x = 0x9E37_79B9_7F4A_7C15u64;
+    let mut rnd = move |n: usize| {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        (x >> 8) as usize % n
+    };
+    for (path, open) in paths() {
+        let mut d = in_use(&path, open);
+        for calm in [true, false] {
+            let (start, mut streams, mut changes) = (Instant::now(), 0u32, 0u32);
+            // The first fifth warms up: then the largest picture and each buffer were there.
+            #[cfg(target_os = "linux")]
+            let mut before = None;
+            while seconds.map_or(streams < 20, |s| start.elapsed().as_secs_f64() < s) {
+                streams += 1;
+                let s = &samples::COLOURS[if seconds.is_none() { 3 + rnd(4) } else { rnd(7) }];
+                match rnd(8) {
+                    _ if calm => {}
+                    // The next stream has another decoder.
+                    0 => {
+                        d.setting.set(if d.want == Want::Software { Want::Hardware } else { Want::Software });
+                        changes += 1;
+                    }
+                    1 => d.new_connection(),
+                    2 => {
+                        let mut au = samples::access_units(s.data)[rnd(2)].to_vec();
+                        for _ in 0..1 + rnd(4) {
+                            let at = 5 + rnd(au.len() - 5);
+                            au[at] = rnd(256) as u8;
+                        }
+                        let _ = d.feed(&au, true, rnd(2) == 0, &mut vec![]);
+                    }
+                    _ => {}
+                }
+                shows(&mut d, s, rnd(2) == 0, &format!("{path}, stream {streams}"));
+                assert!(!calm || d.state().hardware == (path != "OpenH264"), "{path}: {:?}", d.state().why);
+                #[cfg(target_os = "linux")]
+                if seconds.is_some_and(|s| before.is_none() && start.elapsed().as_secs_f64() > s / 5.0) {
+                    before = Some(holds());
+                }
+            }
+            assert!(calm || changes > 0);
+            #[cfg(target_os = "linux")]
+            if let Some(b) = before {
+                let now = holds();
+                println!("{path}, calm {calm}: {} pictures, {changes} other decoders, (kB, handles) {b:?} → {now:?}", streams * 2);
+                assert!(now.len() <= 2, "{path}: a process stays");
+                // After a change, the second process is a new one: only this one compares.
+                for (b, n) in b.iter().zip(&now).take(if calm { 2 } else { 1 }) {
+                    assert!(n.0 < b.0 + 30_000 && n.1 <= b.1 + 8, "{path}: {b:?} → {n:?}");
+                }
+            }
+        }
+    }
+}
+
+/// Damaged data can leave OpenH264 in a state in which it refuses good data. A good keyframe
+/// after it shows at once, without another request to the box.
+#[test]
+fn software_shows_a_good_keyframe_after_damaged_data() {
+    let mut x = 0x9E37_79B9_7F4A_7C15u64;
+    let mut rnd = move |n: usize| {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        (x >> 8) as usize % n
+    };
+    let mut d = in_use("OpenH264", Box::new(|| Err("none".into())));
+    for round in 0..140 {
+        let s = &samples::COLOURS[3 + rnd(4)];
+        let mut au = samples::access_units(s.data)[0].to_vec();
+        for _ in 0..1 + rnd(4) {
+            // Most of them in the parameter sets and the first slice header.
+            let at = 5 + rnd(60);
+            au[at] = rnd(256) as u8;
+        }
+        let _ = d.feed(&au, true, false, &mut vec![]);
+        shows(&mut d, &samples::COLOURS[3 + rnd(4)], false, &format!("round {round}"));
+    }
 }

@@ -4,6 +4,7 @@
 //! network run their network part without the engine's lock, so the screen's
 //! quick calls never wait for them.
 
+use crate::decoder::{AUTOMATIC_USES_HARDWARE, Choice};
 use crate::engine::{self, Engine};
 use crate::store::Sealer;
 use crate::{admin_page, codec_sys::Window, live, pairing, scan};
@@ -113,10 +114,13 @@ export!(Java_org_tapkvm_android_Engine_videoHardware, |env, limits: JString<'l>|
     Ok(())
 });
 
-export!(Java_org_tapkvm_android_Engine_softwareDecoding, |_env, on: jboolean| -> () {
-    with(|e| e.decoding.set_software(on));
+export!(Java_org_tapkvm_android_Engine_videoDecoding, |env, choice: JString<'l>| -> () {
+    let c = Choice::named(&text(env, &choice)?);
+    with(|e| e.decoding.choose(c));
     Ok(())
 });
+
+export!(Java_org_tapkvm_android_Engine_automaticUsesHardware, |_env| -> jboolean { Ok(AUTOMATIC_USES_HARDWARE) });
 
 export!(Java_org_tapkvm_android_Engine_scanFrame, |env, luma: JByteArray<'l>, w: jint, h: jint, stride: jint, rot: jint| -> JString<'l> {
     let y = env.convert_byte_array(&luma)?;

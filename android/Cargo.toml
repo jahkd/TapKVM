@@ -51,10 +51,7 @@ ndk = { version = "0.9.0", default-features = false, features = ["nativewindow",
 samples = []
 
 [dev-dependencies]
+tapkvm-proto = { version = "1.3.0", path = "../crates/tapkvm-proto", features = ["test-support"] }
 tapkvm-reach = { version = "1.3.0", path = "../crates/tapkvm-reach", features = ["test-support"] }
 # Pairing codes for the scanner's tests.
 qrcode = { version = "0.15.0", default-features = false }
-
-[lints.rust]
-# cargo-fuzz builds src/sps.rs with --cfg fuzzing (fuzz/).
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }

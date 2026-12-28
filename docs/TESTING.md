@@ -105,8 +105,9 @@ A new file can join this list only if it is hardware or display I/O with no logi
 | `control.rs` | Offline CLI commands, last-admin protection, audit entries |
 | `edid.rs`, `v4l2.rs`, `pipeline.rs` | EDID checksums and refresh rates, timing parsing, pipelines for each platform |
 | Client `config.rs`, `tls.rs`, `ogg.rs` | Address normalisation **incl. bare IPv6** (`tapkvm_proto::normalize_address`, shared with the Android app), server store, fingerprint formats, Ogg CRC/pages |
+| `tapkvm-proto` `h264.rs`, `yuv.rs`, `samples.rs` | What a stream says about its size and colours, and the colours on the screen. The samples are short streams of real encoders with known colours. **Each decoder of each app must show the same reference colours** (feature `test-support`) |
 | Client `decode.rs`, `decode/` | The choice between hardware and software, and each fault of the hardware, with a stand-in in place of the graphics chip. **VideoToolbox of a Mac with stand-ins for its functions**: each picture, the references of each object, a missing function, errors, damaged streams. On a Mac, one more test uses the real functions |
-| Android engine (D157, D158, D166): `android/src/engine_tests.rs`, `live_tests.rs`, `decoder_tests.rs`, `surface_tests.rs`, `sps_tests.rs`, `pairing_tests.rs`, `scan_tests.rs`, `update_tests.rs` | Built for the PC as well, so `cargo test` runs it. The choice of the video decoder with simulated hardware that fails, stops or is late, and the size and colours in the stream (D215). The app goes on while a simulated decoder hangs in a call, while it opens and while it closes. The saved boxes, their sealed tokens and names. The stream without a network (answers, what gets to the decoder after a lost packet, keyframe requests, the frame rate). **End to end against the stand-in box of the client**: sign-in, and the password only to the pinned certificate. Also a real H.264 picture decoded, and the reason from the box. Pairing: links read or refused with the reason, the code sent only to the certificate in the QR code. QR codes read from screens, turned camera frames and large photos. Updates: only a newer APK that the signed list names is used (D171) |
+| Android engine (D157, D158, D166): `android/src/engine_tests.rs`, `live_tests.rs`, `decoder_tests.rs`, `surface_tests.rs`, `pairing_tests.rs`, `scan_tests.rs`, `update_tests.rs` | Built for the PC as well, so `cargo test` runs it. The choice of the video decoder with simulated hardware that fails, stops or is late, and the pictures of real streams (D215). The app goes on while a simulated decoder hangs in a call, while it opens and while it closes. The saved boxes, their sealed tokens and names. The stream without a network (answers, what gets to the decoder after a lost packet, keyframe requests, the frame rate). **End to end against the stand-in box of the client**: sign-in, and the password only to the pinned certificate. Also a real H.264 picture decoded, and the reason from the box. Pairing: links read or refused with the reason, the code sent only to the certificate in the QR code. QR codes read from screens, turned camera frames and large photos. Updates: only a newer APK that the signed list names is used (D171) |
 | Android screens (D166): `android/app/src/test/`, `android/app/src/androidTest/` | Kotlin. The JVM tests drive the screen logic with a fake engine (`scripts/build-android.sh --lint`, also in `check.sh`). They cover the order of Back, landscape while watching, sticky keys, the full-screen dock, updates and the *Nearby devices* permission. The screen tests need an emulator or a phone (`--ui-tests`) |
 | Robustness (`robustness_tests` modules) | Deterministic "poor man's fuzzing" on stable Rust, see §1a |
 
@@ -132,7 +133,7 @@ Known bugs that these tests find are kept as `#[ignore]`d tests named `known_bug
 | `frame_header` | `FrameHeader::decode` | no panic, round-trip |
 | `control_json` | `Control::from_json` (pre-auth WebSocket text) | no panic, round-trip |
 | `annexb` | `AnnexBParser` (1st byte = pipe chunk size) | no panic, chunking-independent output, AU invariants |
-| `h264_parameter_sets` | `h264::info`, `nals`, `low_delay` and `with_colours` (what the viewers read from a stream, and what the server writes) | no panic, the size and level stay, the colours are there after the change |
+| `h264_parameter_sets` | `h264::info`, `nals` and `low_delay` (what the viewers read from a stream), and `with_colours` (what the server writes) | no panic, the size and level stay, the colours are there after the change |
 | `ogg` | `OggParser` (1st byte = pipe chunk size) | no panic, chunking-independent output |
 | `rtsp_request_and_interleaved` | `rtsp::next_input` (requests and `$` packets, 1st byte = split size), then transport, Digest and nonce checks | no panic, same requests for any split |
 | `backup_header` | `backup_crypt::read_header` and `decrypt` with a key that does not fit | no panic, nothing written when refused |
@@ -179,6 +180,23 @@ A test can move or get another name if its body stays the same. Spaces and comme
 If a change is correct, add a line to `scripts/lib/test-exceptions.txt`. It has the text that the check prints, then `|` and the reason. A line without a reason fails. A line that is not needed fails too. For this reason, remove the lines after a release.
 
 The check needs the tags and the history. Without them it says `NOT CHECKED`, and in CI it fails. It does not see all weaker tests. For example, it does not see an assert that is gone from a Rust test. A person must still review each changed test.
+
+### 1c. Decoders with real graphics chips
+
+`cargo test` uses stand-ins for the hardware. On a PC with a graphics chip, the same tests of the client also use each chip that the client finds:
+
+```sh
+cargo build -p tapkvm-client
+export TAPKVM_TEST_GPU_CLIENT="$PWD/target/debug/tapkvm-client"    # or in $CARGO_TARGET_DIR
+cargo test -p tapkvm-client --bin tapkvm-client each_decoder
+# The long run: this many seconds for each half of each decoder. It needs a fast build.
+export TAPKVM_TEST_SOAK_SECONDS=120 CARGO_PROFILE_TEST_OPT_LEVEL=2
+cargo test -p tapkvm-client --bin tapkvm-client a_long_run -- --nocapture
+cargo test -p tapkvm-android a_long_run -- --nocapture
+```
+
+- `each_decoder_…` checks the reference colours, 300 frames of an AMD encoder, and many changes of the size, with and without a restart of the stream.
+- `a_long_run_with_many_changes` also changes the decoder, damages data and makes new connections. It prints the memory and the open handles of the client and of its process for the graphics driver. It fails if they grow.
 
 ## 2. Local end-to-end (no Docker)
 

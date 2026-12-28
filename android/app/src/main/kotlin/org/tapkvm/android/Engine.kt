@@ -57,8 +57,11 @@ interface EngineApi {
     /** The hardware decoder of this phone and its limits, from [limits]; "" without one. */
     fun videoHardware(limits: String)
 
-    /** *Video decoding*: Software (true) or Automatic. Also for the stream that is open. */
-    fun softwareDecoding(on: Boolean)
+    /** *Video decoding*: the name of a [Decoding]. Also for the stream that is open. */
+    fun videoDecoding(choice: String)
+
+    /** Whether *Automatic* uses the video hardware on Android (AUTOMATIC_USES_HARDWARE in android/src/decoder.rs). */
+    fun automaticUsesHardware(): Boolean
 
     /** Start the stream to a box: "" or the reason (for example, not signed in). */
     fun open(address: String): String
@@ -153,7 +156,8 @@ object Engine : EngineApi {
     external override fun edit(address: String, name: String, tunnel: String): String
     external override fun remove(address: String)
     external override fun videoHardware(limits: String)
-    external override fun softwareDecoding(on: Boolean)
+    external override fun videoDecoding(choice: String)
+    external override fun automaticUsesHardware(): Boolean
     external override fun open(address: String): String
     external override fun close()
     external override fun stream(): String

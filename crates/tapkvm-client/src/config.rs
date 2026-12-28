@@ -226,9 +226,11 @@ pub enum Theme {
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum VideoDecoding {
-    /// The graphics chip if it works, else software.
+    /// The app selects. It depends on the system (`decode::AUTOMATIC_USES_HARDWARE`).
     #[default]
     Automatic,
+    /// The graphics chip if it works, else software.
+    Hardware,
     Software,
 }
 
@@ -1384,6 +1386,8 @@ token = "t"
         let read = |t: &str| toml::from_str::<AppPrefs>(t).unwrap();
         assert_eq!(read("theme = \"dark\"").video_decoding, VideoDecoding::Automatic);
         assert_eq!(read("video_decoding = \"software\"").video_decoding, VideoDecoding::Software);
+        assert_eq!(read("video_decoding = \"automatic\"").video_decoding, VideoDecoding::Automatic);
+        assert_eq!(read("video_decoding = \"hardware\"").video_decoding, VideoDecoding::Hardware);
         let later = read("video_decoding = \"quantum\"\ntheme = \"dark\"");
         assert_eq!((later.video_decoding, later.theme), (VideoDecoding::Automatic, Theme::Dark));
         let (was, now) = (AppPrefs::default(), AppPrefs { video_decoding: VideoDecoding::Software, ..Default::default() });

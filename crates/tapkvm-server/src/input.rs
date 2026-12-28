@@ -27,7 +27,6 @@
 //! second, rescan after 30 s, then less often (up to 10 minutes apart), and
 //! reload the drivers once after 5 minutes.
 
-use crate::annexb::AccessUnit;
 use crate::app::{App, SupervisorCmd};
 use crate::config::Config;
 use crate::db::Db;
@@ -39,12 +38,11 @@ use crate::pipeline::second::{self, SecondStream};
 use crate::pipeline::{self, Backend, Candidate, Encoder, VideoParams};
 use crate::quality::{self, Level, Reason, SourceMode};
 use crate::v4l2;
-use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tapkvm_proto::{InputState, VideoConfig, avc_codec_string, h264};
+use tapkvm_proto::{InputState, VideoConfig, avc_codec_string};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::sync::mpsc;
 use tracing::{debug, error, info, warn};
@@ -690,11 +688,6 @@ impl Sup {
             pc: app.encoders.is_pc(),
         };
         let args = pipeline::video_args(&params);
-        // Not each encoder writes its colours into the stream.
-        let colours = pipeline::colours(&params);
-        fn named(au: &AccessUnit, c: Option<h264::Colours>) -> Cow<'_, [u8]> {
-            c.filter(|_| au.has_config).map_or(Cow::Borrowed(&au.data), |c| h264::with_colours(&au.data, c))
-        }
         let cmdline = pipeline::command_line(&app.cfg, &args);
         debug!("video pipeline: {cmdline}");
         self.generation = self.generation.wrapping_add(1);
@@ -746,12 +739,13 @@ impl Sup {
         if light.is_none() {
             app.hub.stop_light();
         }
-        let mut light_parser = crate::annexb::AnnexBParser::new();
+        let colours = pipeline::colours(&params);
+        let mut light_parser = crate::annexb::AnnexBParser::naming(colours);
         let mut light_buf = vec![0u8; if light.is_some() { 64 * 1024 } else { 0 }];
         let mut last_light: Option<Instant> = None;
         let mut light_prev = app.hub.light_frames.load(Ordering::Relaxed);
         let mut two_slow = 0u32;
-        let mut parser = crate::annexb::AnnexBParser::new();
+        let mut parser = crate::annexb::AnnexBParser::naming(colours);
         let started = Instant::now();
         let mut last_frame: Option<Instant> = None;
         let mut got_key = false;
@@ -812,7 +806,7 @@ impl Sup {
                         if au.keyframe && self.encoder != Encoder::V4l2 {
                             flat_key = crate::diagnose::is_flat(&au.data);
                         }
-                        app.hub.publish_video(&named(&au, colours), au.keyframe, au.has_config, generation, first);
+                        app.hub.publish_video(&au.data, au.keyframe, au.has_config, generation, first);
                         first = false;
                         last_frame = Some(Instant::now());
                     }
@@ -842,7 +836,7 @@ impl Sup {
                             let level = (app.quality.lock().unwrap().ladder().len() - 1) as u8;
                             app.hub.set_light_config(VideoConfig { codec, width, height, fps, bitrate_kbps, level });
                         }
-                        app.hub.publish_light(&named(&au, colours), au.keyframe, au.has_config, generation, last_light.is_none());
+                        app.hub.publish_light(&au.data, au.keyframe, au.has_config, generation, last_light.is_none());
                         last_light = Some(Instant::now());
                     }
                 }
@@ -2738,6 +2732,53 @@ mod sup_tests {
             assert!(matches!(s.run_pipeline(from, l, i, None, &mut rx).await, Outcome::SourceChanged), "counted again after a picture");
         })
         .await;
+    }
+
+    /// The HDMI receiver reports BT.709 and the encoder writes no colour data: the viewers
+    /// read BT.709 in both streams. With BT.601, the streams stay as the encoder made them.
+    #[tokio::test]
+    async fn the_viewers_read_the_colours_of_the_receiver() {
+        use crate::netd::nm::script::Script;
+        use crate::viewer_stream::StreamId;
+        for (reported, bt709) in [("Rec. 709", true), ("SMPTE 170M", false)] {
+            let (app, _tx, mut rx, dir) = rig(
+                &format!("colours-{bt709}"),
+                "while true; do cat \"$D/hd.bin\"; case \"$*\" in *fd=0*) cat \"$D/hd.bin\" >&0 ;; esac; sleep 0.03; done",
+            );
+            // Two pictures with an SPS of 1920x1080 without a VUI.
+            let sps = [0x67, 0x64, 0x00, 0x28, 0xac, 0xb4, 0x03, 0xc0, 0x11, 0x3f, 0x2a];
+            let au = [&[0, 0, 0, 1][..], &sps, &[0, 0, 0, 1, 0x68, 0xce, 0x3c, 0x80, 0, 0, 0, 1, 0x65, 0x88, 1, 2]].concat();
+            std::fs::write(dir.join("hd.bin"), au.repeat(2)).unwrap();
+            let format = format!("\tPixel Format      : 'NV12' (Y/UV 4:2:0)\n\tColorspace        : {reported}\n");
+            let mode = "Active width: 1920\nActive height: 1080\nPixelclock: 148500000 Hz (60.00 frames per second)\n";
+            let v = Script::new(&[
+                (format!("v4l2-ctl -d {} --get-fmt-video", app.cfg.video.device).as_str(), Ok(&format)),
+                ("v4l2-ctl", Ok(mode)),
+            ]);
+            let fake = crate::netd_tools::host::Fake { root: dir.join("root"), runner: v, pm: "", os: "" };
+            let mut s = sup(&app, Backend::HdmiRx, Encoder::Mpp);
+            let (l, i) = level(&app);
+            let from = SourceMode { width: 1920, height: 1080, fps: 60 };
+            let light = Some(second::LIGHT_MAX);
+            // Somebody watches, and the encoder has room for both.
+            let _viewer = app.hub.register("a".into(), None, "d".into(), "linux".into(), "1.1.1.1".into());
+            app.encoders.pretend_speed(500);
+            app.db.set_setting_quiet(SecondStream::KEY, "on").unwrap();
+            let first = |s| app.hub.subscribe_to(s).0.first().map(|m| m.msg.clone());
+            let both = crate::tests::eventually("a picture of both streams", 20, || {
+                first(StreamId::Main).is_some() && first(StreamId::Light).is_some()
+            });
+            tokio::select! {
+                out = crate::netd_tools::host::with(fake, s.run_pipeline(from, l, i, light, &mut rx)) => {
+                    panic!("the program goes on: {}", if let Outcome::Failed(e) = out { e } else { String::new() })
+                }
+                () = both => {}
+            }
+            for stream in [StreamId::Main, StreamId::Light] {
+                let read = tapkvm_proto::h264::info(&first(stream).unwrap()).expect("its SPS");
+                assert_eq!((read.width, read.height, read.colours.bt709), (1920, 1080, bt709), "{reported} {stream:?}");
+            }
+        }
     }
 
     /// Mode changes hours apart are not one fault: some seconds of video end the count,

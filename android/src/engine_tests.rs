@@ -370,14 +370,17 @@ fn stand_in_box(input: mpsc::Sender<Control>) -> Server {
 /// The settings and the hardware of the phone are in the diagnostics (D215).
 #[test]
 fn diagnostics_name_the_video_decoder() {
+    use crate::decoder::Choice;
     let d = dir("decoder");
     let e = engine(&d);
     let has = |line: &str| assert!(e.diagnostics().lines().any(|l| l == line), "{line}: {}", e.diagnostics());
     has("video decoding: automatic");
     has("video hardware: none for H.264");
     e.decoding.set_caps(crate::decoder::tests::CAPS);
-    e.decoding.set_software(true);
-    has("video decoding: software");
+    for (choice, line) in [(Choice::Software, "video decoding: software"), (Choice::Hardware, "video decoding: hardware")] {
+        e.decoding.choose(choice);
+        has(line);
+    }
     has("video hardware: c2.maker.avc.decoder, up to 640×480 at 60 fps, low latency");
 }
 

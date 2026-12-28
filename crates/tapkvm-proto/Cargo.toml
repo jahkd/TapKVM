@@ -10,3 +10,11 @@ rust-version.workspace = true
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 thiserror = "2.0.21"
+
+[features]
+# Streams of real encoders with the right answers, for the tests of the apps (samples.rs).
+test-support = []
+
+[lints.rust]
+# cargo-fuzz builds with --cfg fuzzing (fuzz/).
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }

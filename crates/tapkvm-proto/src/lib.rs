@@ -15,6 +15,9 @@ use serde::{Deserialize, Serialize};
 
 pub mod api;
 pub mod h264;
+#[cfg(feature = "test-support")]
+pub mod samples;
+pub mod yuv;
 
 /// Bumped on any incompatible change to framing or control messages.
 pub const PROTOCOL_VERSION: u8 = 1;
@@ -250,8 +253,10 @@ pub enum Control {
     /// Move the pointer to a known corner again (relative mouse mode).
     KvmRehome,
     /// Direct mouse movement, like a real mouse (pointer lock in the browser,
-    /// relative moves): `dx`/`dy` in screen pixels of the HDMI picture,
-    /// pressed buttons and wheel steps as in `kvm_pointer`. The host's own
+    /// relative moves). `dx`/`dy` are pixels of the picture that this viewer
+    /// gets (the last `config`). A viewer does not correct them for a smaller
+    /// stream: only the server does that. Pressed buttons and wheel steps are
+    /// as in `kvm_pointer`. The host's own
     /// pointer acceleration applies, so it feels like a plugged-in mouse.
     KvmMove {
         dx: i16,

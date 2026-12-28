@@ -97,8 +97,8 @@ doc = false
 bench = false
 
 [[bin]]
-name = "sps"
-path = "fuzz_targets/sps.rs"
+name = "picture_colours"
+path = "fuzz_targets/picture_colours.rs"
 test = false
 doc = false
 bench = false

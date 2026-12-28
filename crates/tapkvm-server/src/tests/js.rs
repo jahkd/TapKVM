@@ -2533,6 +2533,14 @@ fn the_browser_says_what_it_can_play() {
         r#"[["avc1.640033",3840,2160,"prefer-hardware"],["avc1.640033",3840,2160,"no-preference"]]"#
     );
     assert_eq!(js(&mut c, &format!("decoderConfigs({v}, true).map((x) => x.hardwareAcceleration)")), r#"["prefer-software"]"#);
+    // The apps take a stream without colour data as BT.601. A browser guesses BT.709 for HD, so
+    // the preview tells it. Data in the stream itself wins over this.
+    for software in [false, true] {
+        assert_eq!(
+            js(&mut c, &format!("decoderConfigs({v}, {software})[0].colorSpace")),
+            r#"{"primaries":"smpte170m","transfer":"smpte170m","matrix":"smpte170m","fullRange":false}"#
+        );
+    }
 }
 
 #[test]

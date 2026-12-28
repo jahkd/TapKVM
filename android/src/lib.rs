@@ -50,12 +50,6 @@ mod status;
 /// Which decoder plays the stream (D215).
 pub mod decoder;
 
-/// The size and the colours that an H.264 stream says it has.
-mod sps;
-
-/// The colours of a picture decoded in software.
-mod colour;
-
 /// The surface of the viewer: who may draw on it, and copying a picture into its buffer.
 mod window;
 

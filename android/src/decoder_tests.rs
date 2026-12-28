@@ -113,16 +113,16 @@ impl Screen for Phone {
     fn new_surface(&self) {
         self.0.lock().unwrap().asked += 1;
     }
-    fn open(&self, name: &str, s: &Sps) -> Result<Box<dyn Hardware>, HwError> {
+    fn open(&self, name: &str, s: &Info) -> Result<Box<dyn Hardware>, HwError> {
         let mut st = self.0.lock().unwrap();
         assert_eq!(st.place, Some(Place::Ready), "never on a surface that software used");
         if let Some(e) = &st.plan.open {
             return Err(HwError::Failed(e.clone()));
         }
-        st.opened.push((name.to_string(), s.w, s.h));
+        st.opened.push((name.to_string(), s.width, s.height));
         st.open_now += 1;
         assert_eq!(st.open_now, 1, "one decoder at a time");
-        Ok(Box::new(Fake { phone: self.clone(), surface: st.surface, size: (s.w, s.h), waiting: VecDeque::new() }))
+        Ok(Box::new(Fake { phone: self.clone(), surface: st.surface, size: (s.width, s.height), waiting: VecDeque::new() }))
     }
 }
 
@@ -168,7 +168,7 @@ struct Rig {
 }
 
 fn rig(phone: Phone, caps: &str) -> Rig {
-    let decoding = Arc::new(Decoding::default());
+    let decoding = Arc::new(Decoding::with(true));
     decoding.set_caps(caps);
     let (tx, info) = watch::channel(decoding.info(false));
     let mut p = Player::new(Arc::new(phone.clone()), decoding, Default::default(), Default::default(), Default::default(), tx);
@@ -215,7 +215,7 @@ fn the_hardware_plays_from_the_first_keyframe() {
 fn software_is_used_when_the_person_wants_it_or_there_is_no_hardware() {
     for (caps, software) in [(CAPS, true), ("", false), ("{}", false)] {
         let mut r = rig(Phone::with(Plan::default()), caps);
-        r.p.decoding.set_software(software);
+        r.p.decoding.choose(if software { Choice::Software } else { Choice::Automatic });
         r.send(true, &key(64, 48));
         assert!(r.phone.opened() == 0);
         assert_eq!(r.phone.s().drawn, [(64, 48)]);
@@ -261,7 +261,7 @@ fn choosing_automatic_again_tries_the_hardware_again() {
     r.send(true, &key(64, 48));
     r.phone.s().plan = Plan::default();
     for software in [true, false] {
-        r.p.decoding.set_software(software);
+        r.p.decoding.choose(if software { Choice::Software } else { Choice::Automatic });
         r.p.tick();
     }
     assert!(r.hardware_told());
@@ -373,13 +373,13 @@ fn what_software_can_play() {
 }
 
 /// nvh264enc does not say that no picture is out of order. The hardware gets a keyframe that
-/// says it (sps.rs), and the other packets as they came.
+/// says it (`h264::low_delay`), and the other packets as they came.
 #[test]
 fn the_hardware_gets_the_keyframe_with_the_order() {
     let caps = CAPS.replace("640,\"maxHeight\":480", "4096,\"maxHeight\":4096");
     let mut r = rig(Phone::with(Plan::default()), &caps);
-    let unit = crate::sps::tests::unit(&hex::decode(crate::sps::SEEDS[0]).unwrap());
-    let better = sps::in_order(&unit).expect("a changed keyframe");
+    let unit = tapkvm_proto::samples::access_units(tapkvm_proto::samples::COLOURS[0].data)[0].to_vec();
+    let better = h264::low_delay(&unit, Reader::Standard).into_owned();
     assert_ne!(better, unit);
     r.send(true, &unit);
     r.send(false, &unit);
@@ -441,7 +441,7 @@ fn a_change_from_software_to_hardware_needs_a_new_surface() {
 fn the_choice_of_the_person_counts_in_an_open_stream() {
     let mut r = rig(Phone::with(Plan::default()), CAPS);
     r.send(true, &key(64, 48));
-    r.p.decoding.set_software(true);
+    r.p.decoding.choose(Choice::Software);
     r.p.tick();
     assert!(r.asks_for_key(), "at once: it does not wait for the next keyframe of the box");
     r.p.tick();
@@ -450,7 +450,7 @@ fn the_choice_of_the_person_counts_in_an_open_stream() {
     assert_eq!((r.phone.open_now(), r.phone.drawn()), (0, 1));
     assert!(!r.hardware_told());
     assert!(!r.stats().fell_back, "the person chose it: no message");
-    r.p.decoding.set_software(false);
+    r.p.decoding.choose(Choice::Automatic);
     r.p.tick();
     assert!(r.asks_for_key());
     r.send(true, &key(64, 48));
@@ -508,7 +508,7 @@ fn a_keyframe_without_a_size() {
 
 #[test]
 fn the_box_hears_the_limits_of_the_decoder() {
-    let d = Decoding::default();
+    let d = Decoding::with(true);
     let info = |hardware, width, height, fps| Control::DecoderInfo {
         decoder: if hardware { "mediacodec" } else { "openh264" }.into(),
         hardware,
@@ -520,8 +520,44 @@ fn the_box_hears_the_limits_of_the_decoder() {
     d.set_caps(CAPS);
     assert_eq!(d.info(false), info(true, 640, 480, 60));
     assert_eq!(d.info(true), info(false, 1920, 1080, 30));
-    d.set_software(true);
+    d.choose(Choice::Software);
     assert_eq!(d.info(false), info(false, 1920, 1080, 30));
+}
+
+/// What a person selects, with each value of the constant for Android. The box gets the same.
+#[test]
+fn the_setting_with_hardware_in_automatic_and_without() {
+    for (automatic, choice, hardware) in [
+        (true, Choice::Automatic, true),
+        (true, Choice::Hardware, true),
+        (true, Choice::Software, false),
+        (false, Choice::Automatic, false),
+        (false, Choice::Hardware, true),
+        (false, Choice::Software, false),
+    ] {
+        let mut r = rig(Phone::with(Plan::default()), CAPS);
+        let d = Arc::new(Decoding::with(automatic));
+        d.set_caps(CAPS);
+        d.choose(choice);
+        r.p.decoding = d;
+        r.p.tick();
+        r.send(true, &key(64, 48));
+        assert_eq!((r.phone.opened(), r.phone.drawn()), if hardware { (1, 0) } else { (0, 1) }, "{automatic} {choice:?}");
+        assert_eq!(r.hardware_told(), hardware, "{automatic} {choice:?}");
+        assert!(!r.stats().fell_back, "a choice is no fault");
+    }
+    const { assert!(!AUTOMATIC_USES_HARDWARE, "Automatic is software on Android") };
+    let d = Decoding::default();
+    d.set_caps(CAPS);
+    assert!(matches!(d.info(false), Control::DecoderInfo { hardware: false, width: 1920, height: 1080, fps: 30, .. }));
+}
+
+#[test]
+fn a_choice_has_its_name() {
+    for c in Choice::ALL {
+        assert_eq!(Choice::named(c.name()), c);
+    }
+    assert_eq!((Choice::named("Quantum"), Choice::named("")), (Choice::Automatic, Choice::Automatic));
 }
 
 #[test]
@@ -542,5 +578,232 @@ fn only_sensible_limits_are_taken() {
         "x",
     ] {
         assert_eq!(Caps::parse(bad), None, "{bad}");
+    }
+}
+
+/// OpenH264 loses pictures of the encoder of AMD graphics (High profile, picture order type 0),
+/// unless the SPS says that nothing is to sort.
+#[test]
+fn software_shows_each_picture_of_an_amd_encoder() {
+    use tapkvm_proto::samples;
+    let mut r = rig(Phone::with(Plan::default()), "");
+    let units = samples::access_units(samples::AMD_300);
+    assert_eq!(units.len(), 300);
+    for (i, au) in units.iter().enumerate() {
+        r.send(i == 0, au);
+        assert_eq!((r.stats().frames_decoded, r.stats().decode_errors), (i as u64 + 1, 0), "picture {i}, with no delay");
+    }
+    assert!(!r.asks_for_key());
+}
+
+/// The source pictures are known: software shows their colours, whatever the encoder says or
+/// does not say. The desktop client has the same test for each of its decoders.
+#[test]
+fn software_shows_the_colours_of_the_source() {
+    use tapkvm_proto::samples;
+    let mut r = rig(Phone::with(Plan::default()), "");
+    let mut shown = 0;
+    for s in &samples::COLOURS {
+        for (i, au) in samples::access_units(s.data).iter().enumerate() {
+            r.send(i == 0, au);
+            shown += 1;
+            assert_eq!(r.stats().frames_decoded, shown, "{}, picture {i}", s.name);
+            let f = r.p.frame.lock().unwrap().take().unwrap();
+            assert_eq!((f.w, f.h), s.size, "{}", s.name);
+            assert_eq!(samples::wrong_patch(&f.rgba, s.size), None, "{}, picture {i}", s.name);
+        }
+    }
+}
+
+/// OpenH264 writes no colours: the SPS ends after the crop.
+#[test]
+fn the_encoder_of_the_tests() {
+    let s = h264::info(&key(66, 50)).expect("an SPS");
+    assert_eq!((s.width, s.height, s.common, s.colours), (66, 50, true, Colours::default()), "with the crop");
+}
+
+/// The changed SPS is a correct one: OpenH264 decodes the same picture with it.
+#[test]
+fn a_changed_sps_gives_the_same_picture() {
+    let picture = |data: &[u8]| {
+        let mut out = vec![0; 66 * 50 * 4];
+        openh264::decoder::Decoder::new().unwrap().decode(data).unwrap().expect("a picture").write_rgba8(&mut out);
+        out
+    };
+    let data = key(66, 50);
+    assert_eq!(h264::low_delay(&data, Reader::Standard), data, "OpenH264 says it");
+    // The same without the optional part, as some encoders of boards send it: the SPS ends with
+    // the first cut that still gives the size.
+    let sps = h264::nals(&data).next().unwrap();
+    let bits: Vec<u8> = data[sps.clone()].iter().flat_map(|b| (0..8).rev().map(move |i| b >> i & 1)).collect();
+    let cut = |n: usize| {
+        // No optional part, then the stop bit.
+        let bits = [&bits[..n], &[0, 1]].concat();
+        let nal: Vec<u8> = bits.chunks(8).map(|c| c.iter().enumerate().fold(0, |b, (i, x)| b | x << (7 - i))).collect();
+        [&data[..sps.start], &nal, &data[sps.end..]].concat()
+    };
+    let plain = |u: &Vec<u8>| h264::info(u).is_some_and(|i| (i.width, i.height, i.reorder) == (66, 50, None));
+    let data = (0..bits.len()).map(cut).find(plain).expect("a place for the end");
+    let changed = h264::low_delay(&data, Reader::Standard);
+    assert_ne!(changed, data);
+    assert!(picture(&changed) == picture(&data));
+}
+
+/// The converter of the apps and the one of the OpenH264 crate agree on BT.601. That one knows no
+/// other colours.
+#[test]
+fn a_whole_picture_is_as_the_crate_makes_it() {
+    let (w, h) = (66, 50);
+    let mut theirs = vec![0; w * h * 4];
+    let data = key(w, h);
+    openh264::decoder::Decoder::new().unwrap().decode(&data).unwrap().expect("a picture").write_rgba8(&mut theirs);
+    let mut r = rig(Phone::with(Plan::default()), "");
+    r.send(true, &data);
+    let ours = r.p.frame.lock().unwrap().take().unwrap().rgba;
+    assert!(ours.len() == theirs.len() && ours.iter().zip(&theirs).all(|(a, b)| a.abs_diff(*b) <= 2));
+}
+
+/// A box moves a viewer between its main and its light stream at a keyframe, also many times. With
+/// and without a restart (DISCONTINUITY), each picture shows, in its size and its colours.
+#[test]
+fn software_follows_each_change_of_the_size() {
+    use tapkvm_proto::samples;
+    let mut r = rig(Phone::with(Plan::default()), "");
+    let mut shown = 0;
+    for (n, i) in [3, 4, 0, 5, 3, 4, 5, 3, 6, 3, 1, 4].into_iter().enumerate() {
+        let s = &samples::COLOURS[i];
+        for (k, au) in samples::access_units(s.data).into_iter().enumerate().take(2) {
+            r.p.packet(&Packet { key: k == 0, reset: k == 0 && n % 2 == 1, data: au.to_vec() });
+            r.p.tick();
+            shown += 1;
+            assert_eq!((r.stats().frames_decoded, r.stats().size), (shown, s.size), "change {n}, picture {k}");
+            let f = r.p.frame.lock().unwrap().take().unwrap();
+            assert_eq!(samples::wrong_patch(&f.rgba, (f.w, f.h)), None, "change {n}, {}", s.name);
+        }
+    }
+    assert!(!r.asks_for_key() && r.stats().decode_errors == 0);
+}
+
+#[test]
+fn the_hardware_follows_each_change_of_the_size() {
+    let mut r = rig(Phone::with(Plan::default()), CAPS);
+    let (large, small) = (key(640, 480), key(320, 240));
+    for n in 0..100u32 {
+        let (data, size) = if n % 2 == 0 { (&large, (640, 480)) } else { (&small, (320, 240)) };
+        r.p.packet(&Packet { key: true, reset: n % 3 == 0, data: data.clone() });
+        r.p.tick();
+        r.send(false, &[0, 0, 1, 0x41, 1]);
+        assert_eq!((r.stats().frames_decoded, r.stats().size), (2 * u64::from(n) + 2, size), "change {n}");
+        assert_eq!((r.phone.opened(), r.phone.open_now()), (n as usize + 1, 1), "one decoder at a time");
+    }
+    assert!(r.hardware_told() && !r.asks_for_key() && !r.stats().fell_back);
+    assert_eq!((r.phone.drawn(), r.phone.asked()), (0, 0), "the surface stays with the hardware");
+}
+
+/// Damaged data can leave OpenH264 in a state in which it refuses good data. A good keyframe
+/// after it shows at once, without another request to the box.
+#[test]
+fn software_shows_a_good_keyframe_after_damaged_data() {
+    let mut x = 0x9E37_79B9_7F4A_7C15u64;
+    let mut rnd = move |n: usize| {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        (x >> 8) as usize % n
+    };
+    use tapkvm_proto::samples;
+    let mut r = rig(Phone::with(Plan::default()), "");
+    for round in 0..140 {
+        let s = &samples::COLOURS[3 + rnd(4)];
+        let mut au = samples::access_units(s.data)[0].to_vec();
+        for _ in 0..1 + rnd(4) {
+            // Most of them in the parameter sets and the first slice header.
+            let at = 5 + rnd(60);
+            au[at] = rnd(256) as u8;
+        }
+        r.p.packet(&Packet { key: true, reset: false, data: au });
+        let s = &samples::COLOURS[3 + rnd(4)];
+        let before = r.stats().frames_decoded;
+        r.p.packet(&Packet { key: true, reset: false, data: samples::access_units(s.data)[0].to_vec() });
+        assert_eq!(r.stats().frames_decoded, before + 1, "round {round}, {}", s.name);
+        let f = r.p.frame.lock().unwrap().take().unwrap();
+        assert_eq!((samples::wrong_patch(&f.rgba, (f.w, f.h)), (f.w, f.h)), (None, s.size), "round {round}, {}", s.name);
+    }
+}
+
+/// Many streams one after the other in one player: other sizes, restarts, damaged data and other
+/// choices. Each good stream shows. With TAPKVM_TEST_SOAK_SECONDS it takes this long, and the memory
+/// and the handles must not grow (docs/TESTING.md, "Decoders with real graphics chips").
+#[test]
+fn a_long_run_with_many_changes() {
+    use tapkvm_proto::samples;
+    #[cfg(target_os = "linux")]
+    let holds = || {
+        let status = std::fs::read_to_string("/proc/self/status").unwrap();
+        let memory = status.lines().find_map(|l| l.strip_prefix("VmRSS:")?.trim().strip_suffix(" kB")?.parse::<u64>().ok());
+        (memory.unwrap(), std::fs::read_dir("/proc/self/fd").unwrap().count())
+    };
+    let seconds = std::env::var("TAPKVM_TEST_SOAK_SECONDS").ok().map(|s| s.parse::<f64>().unwrap());
+    let mut x = 0x9E37_79B9_7F4A_7C15u64;
+    let mut rnd = move |n: usize| {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        (x >> 8) as usize % n
+    };
+    let mut r = rig(Phone::with(Plan::default()), &CAPS.replace("640", "1920").replace("480", "1088"));
+    let (start, mut streams, mut hardware) = (Instant::now(), 0u32, 0u32);
+    #[cfg(target_os = "linux")]
+    let mut before = None;
+    while seconds.map_or(streams < 40, |s| start.elapsed().as_secs_f64() < s) {
+        streams += 1;
+        let s = &samples::COLOURS[if seconds.is_none() { 3 + rnd(4) } else { rnd(7) }];
+        let aus = samples::access_units(s.data);
+        match rnd(6) {
+            0 => r.p.decoding.choose(Choice::ALL[rnd(3)]),
+            1 => {
+                let mut au = aus[rnd(2)].to_vec();
+                for _ in 0..1 + rnd(4) {
+                    let at = 5 + rnd(au.len() - 5);
+                    au[at] = rnd(256) as u8;
+                }
+                r.p.packet(&Packet { key: true, reset: rnd(2) == 0, data: au });
+            }
+            _ => {}
+        }
+        r.p.tick();
+        let (before_it, reset) = (r.stats().frames_decoded, rnd(2) == 0);
+        for (k, au) in aus.iter().enumerate().take(2) {
+            r.p.packet(&Packet { key: k == 0, reset: k == 0 && reset, data: au.to_vec() });
+            r.p.tick();
+        }
+        assert_eq!((r.stats().frames_decoded, r.stats().size), (before_it + 2, s.size), "stream {streams}, {}", s.name);
+        assert!(r.phone.open_now() <= 1, "one decoder at a time");
+        {
+            // The screen gives the surface that the app asked for. The notes of the stand-in must not grow.
+            let mut s = r.phone.s();
+            (s.opened, s.put, s.bytes, s.drawn) = Default::default();
+            if std::mem::take(&mut s.asked) > 0 {
+                s.surface += 1;
+                s.place = Some(Place::Ready);
+            }
+        }
+        if matches!(r.p.active, Active::Hardware(_)) {
+            hardware += 1;
+        } else {
+            let f = r.p.frame.lock().unwrap().take().unwrap();
+            assert_eq!(samples::wrong_patch(&f.rgba, (f.w, f.h)), None, "stream {streams}, {}", s.name);
+        }
+        #[cfg(target_os = "linux")]
+        if seconds.is_some_and(|s| before.is_none() && start.elapsed().as_secs_f64() > s / 5.0) {
+            before = Some(holds());
+        }
+    }
+    assert!(hardware > 0 && hardware < streams, "{hardware} of {streams}");
+    #[cfg(target_os = "linux")]
+    if let Some(b) = before {
+        let now = holds();
+        println!("{} pictures, {hardware} of {streams} streams in the hardware, (kB, handles) {b:?} → {now:?}", streams * 2);
+        assert!(now.0 < b.0 + 30_000 && now.1 <= b.1 + 8, "{b:?} → {now:?}");
     }
 }

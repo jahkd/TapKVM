@@ -69,6 +69,20 @@ pub struct ShownPrefs {
     pub default: Option<String>,
 }
 
+/// The values of *Video decoding* with their texts. Automatic depends on the system.
+fn decoding_choices(automatic_uses_hardware: bool) -> [(VideoDecoding, &'static str, &'static str); 3] {
+    let automatic = if automatic_uses_hardware {
+        "The app selects the decoder. On this system, it uses the graphics chip if it works and is fast enough."
+    } else {
+        "The app selects the decoder. On this system, it uses software."
+    };
+    [
+        (VideoDecoding::Automatic, "Automatic", automatic),
+        (VideoDecoding::Hardware, "Hardware", "The graphics chip decodes the video. If it fails, the app continues in software."),
+        (VideoDecoding::Software, "Software", "The processor decodes the video. Select this if the picture is wrong or stops."),
+    ]
+}
+
 impl Dialog {
     /// Preferences, with the settings of now.
     pub fn preferences(cfg: &crate::config::ClientConfig) -> Self {
@@ -548,10 +562,9 @@ impl TapKvmApp {
             egui::Grid::new("pref-video").num_columns(2).spacing([16.0, 6.0]).show(ui, |ui| {
                 ui.label("Video decoding");
                 ui.horizontal(|ui| {
-                    ui.radio_value(&mut draft.video_decoding, VideoDecoding::Automatic, "Automatic")
-                        .on_hover_text("The graphics chip decodes the video if it can. If not, the app does it in software.");
-                    ui.radio_value(&mut draft.video_decoding, VideoDecoding::Software, "Software")
-                        .on_hover_text("Select this if the picture is wrong or stops. The change starts at once.");
+                    for (value, name, text) in decoding_choices(crate::decode::AUTOMATIC_USES_HARDWARE) {
+                        ui.radio_value(&mut draft.video_decoding, value, name).on_hover_text(text);
+                    }
                 });
                 ui.end_row();
             });

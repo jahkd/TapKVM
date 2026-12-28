@@ -3,7 +3,7 @@
 use super::encoder::h264_level;
 use super::{Backend, Encoder, VaRate};
 use crate::quality::{Level, SourceMode};
-use tapkvm_proto::h264::Colours;
+use tapkvm_proto::h264::ColourDescription;
 
 /// Everything needed to build one video pipeline.
 #[derive(Debug, Clone)]
@@ -36,26 +36,39 @@ pub struct VideoParams {
     pub milli: Option<u32>,
     /// The second, lighter stream. `None`: the text is the one without it, byte for byte.
     pub light: Option<Level>,
-    /// A PC: the caps name the colours of the stream ([`colours`]). A board has its text of 1.5.1.
+    /// A PC: the caps fix the colours of the stream ([`colours`]). A board has its text of 1.5.1.
     pub pc: bool,
 }
 
-/// The colours of the stream on a PC, which its SPS names for each encoder. `None`: they
-/// are not known, so nothing names them.
+/// A PC, and an encoder that a PC with Linux can have: `videoconvert` makes these colours for it.
 ///
-/// These are the colours that the V4L2 driver of a USB capture card reports, and that a
+/// They are the colours that the V4L2 driver of a USB capture card reports, and that a
 /// computer sends: sRGB, as Y'CbCr of BT.601. So a card needs no conversion. A decoder that
 /// does not read the SPS uses BT.601 too. JPEG has the full range of values, and it stays:
 /// `videoconvert` of GStreamer 1.28 does not change the range if the matrix is the same.
-pub fn colours(p: &VideoParams) -> Option<Colours> {
+fn fixed(p: &VideoParams) -> Option<ColourDescription> {
     use Encoder::*;
     let jpeg = p.backend == Backend::Uvc && p.pixel_format.is_none_or(|f| f == "MJPG");
-    (p.pc && matches!(p.encoder, Nvenc | Va | VaLp | Qsv | Vulkan | X264 | OpenH264)).then_some(Colours {
-        full_range: jpeg,
-        primaries: 1,
-        transfer: 13,
-        matrix: 6,
-    })
+    let ours = p.pc && matches!(p.encoder, Nvenc | Va | VaLp | Qsv | Vulkan | X264 | OpenH264);
+    ours.then_some(ColourDescription { full_range: jpeg, primaries: 1, transfer: 13, matrix: 6 })
+}
+
+/// The colours that the server writes into the SPS of both streams, if the encoder does not
+/// do it. `None`: they are not known, and a viewer uses BT.601.
+///
+/// A board has no conversion, because it can cost too much there: the picture of an HDMI
+/// receiver goes to the encoder with its own colours. Some encoders keep quiet about them.
+/// The encoder of the Raspberry Pi does too, and its stream stays as it is.
+pub fn colours(p: &VideoParams) -> Option<ColourDescription> {
+    let quiet = match p.encoder {
+        Encoder::Mpp | Encoder::OpenH264 => true,
+        Encoder::V4l2 => !p.pi_codec,
+        _ => false,
+    };
+    // From RGB, the encoder makes the colours itself.
+    let rgb = p.pixel_format.is_some_and(|f| f.contains("BGR") || f.contains("RGB"));
+    let bt709 = quiet && !rgb && p.colorimetry == Some("bt709");
+    fixed(p).or(bt709.then_some(ColourDescription { full_range: false, primaries: 1, transfer: 1, matrix: 1 }))
 }
 
 /// The light stream goes to this file descriptor of `gst-launch-1.0`. It is its standard
@@ -213,7 +226,7 @@ fn encoder_text(p: &VideoParams, l: Level) -> String {
     let kbps = l.bitrate_kbps;
     let element = p.element.as_deref().unwrap_or(p.encoder.element());
     // GStreamer has other numbers for the same colours: range, matrix, transfer, primaries.
-    let named = colours(p).map_or("", |c| if c.full_range { ",colorimetry=1:4:7:1" } else { ",colorimetry=2:4:7:1" });
+    let fixed = fixed(p).map_or("", |c| if c.full_range { ",colorimetry=1:4:7:1" } else { ",colorimetry=2:4:7:1" });
     match p.encoder {
         // Another SoC's V4L2 stateful encoder (i.MX 8M Plus, Amlogic/Allwinner
         // vendor kernels…): only standard controls, no Pi caps; h264parse
@@ -250,15 +263,15 @@ fn encoder_text(p: &VideoParams, l: Level) -> String {
         // hardware or documented for the element; an unknown one would make
         // gst-launch fail, so nothing optional is set.
         Encoder::Nvenc => {
-            add(&format!("! videoconvert ! video/x-raw,format=NV12{named} ! {element} bitrate={kbps} gop-size={kf} zerolatency=true"))
+            add(&format!("! videoconvert ! video/x-raw,format=NV12{fixed} ! {element} bitrate={kbps} gop-size={kf} zerolatency=true"))
         }
         Encoder::Va | Encoder::VaLp => add(&format!(
-            "! videoconvert ! video/x-raw,format=NV12{named} ! {element} bitrate={kbps} key-int-max={kf} b-frames=0 rate-control={}",
+            "! videoconvert ! video/x-raw,format=NV12{fixed} ! {element} bitrate={kbps} key-int-max={kf} b-frames=0 rate-control={}",
             p.va_rate.as_str()
         )),
-        Encoder::Qsv => add(&format!("! videoconvert ! video/x-raw,format=NV12{named} ! {element} bitrate={kbps} gop-size={kf}")),
+        Encoder::Qsv => add(&format!("! videoconvert ! video/x-raw,format=NV12{fixed} ! {element} bitrate={kbps} gop-size={kf}")),
         Encoder::Vulkan => add(&format!(
-            "! videoconvert ! video/x-raw,format=NV12{named} ! vulkanupload ! vulkanh264enc bitrate={kbps} idr-period={kf} b-frames=0 rate-control=vbr"
+            "! videoconvert ! video/x-raw,format=NV12{fixed} ! vulkanupload ! vulkanh264enc bitrate={kbps} idr-period={kf} b-frames=0 rate-control=vbr"
         )),
         // Jetson: nvvidconv copies into NVMM (GPU) memory, which the encoder needs.
         Encoder::Jetson => add(&format!(
@@ -267,10 +280,10 @@ fn encoder_text(p: &VideoParams, l: Level) -> String {
         )),
         Encoder::ImxVpu => add(&format!("! videoconvert ! vpuenc_h264 bitrate={kbps} gop-size={kf}")),
         Encoder::X264 => add(&format!(
-            "! videoconvert ! video/x-raw,format=I420{named} ! x264enc tune=zerolatency speed-preset=ultrafast bitrate={kbps} vbv-buf-capacity=500 key-int-max={kf} bframes=0 byte-stream=true aud=true"
+            "! videoconvert ! video/x-raw,format=I420{fixed} ! x264enc tune=zerolatency speed-preset=ultrafast bitrate={kbps} vbv-buf-capacity=500 key-int-max={kf} bframes=0 byte-stream=true aud=true"
         )),
         Encoder::OpenH264 => add(&format!(
-            "! videoconvert ! video/x-raw,format=I420{named} ! openh264enc bitrate={} gop-size={kf} rate-control=bitrate complexity=low",
+            "! videoconvert ! video/x-raw,format=I420{fixed} ! openh264enc bitrate={} gop-size={kf} rate-control=bitrate complexity=low",
             kbps * 1000
         )),
         Encoder::VtEnc => add(&format!(
@@ -391,6 +404,40 @@ mod tests {
             (p.encoder, p.pi_codec, p.pixel_format) = (e, pi, Some("BGR"));
             let a = video_args(&p).join(" ");
             assert!(a.contains("! videoconvert ! video/x-raw,format=NV12 !"), "{e:?}: {a}");
+        }
+    }
+
+    /// A PC: the same colours for each encoder and each source. A board: BT.709, if the
+    /// receiver reports it and the encoder does not write it.
+    #[test]
+    fn the_server_names_the_colours_that_the_encoder_does_not() {
+        use Encoder::*;
+        let l = Level { width: 1920, height: 1080, fps: 30, bitrate_kbps: 6000 };
+        let c = |full_range, transfer, matrix| Some(ColourDescription { full_range, primaries: 1, transfer, matrix });
+        let (bt709, pc_colours, jpeg) = (c(false, 1, 1), c(false, 13, 6), c(true, 13, 6));
+        for (backend, e, pi, pc, pixel, source, want) in [
+            (Backend::HdmiRx, Mpp, false, false, Some("NV12"), Some("bt709"), bt709),
+            (Backend::HdmiRx, V4l2, false, false, Some("UYVY"), Some("bt709"), bt709),
+            (Backend::HdmiRx, OpenH264, false, false, None, Some("bt709"), bt709),
+            (Backend::HdmiRx, Mpp, false, false, Some("NV12"), Some("bt601"), None),
+            (Backend::HdmiRx, Mpp, false, false, Some("NV12"), None, None),
+            (Backend::HdmiRx, Mpp, false, false, Some("BGR"), Some("bt709"), None),
+            (Backend::HdmiRx, V4l2, true, false, Some("UYVY"), Some("bt709"), None),
+            (Backend::Tc358743, V4l2, true, false, None, Some("bt709"), None),
+            (Backend::HdmiRx, X264, false, false, None, Some("bt709"), None), // it writes them
+            (Backend::Uvc, OpenH264, false, false, None, None, None),
+            (Backend::HdmiRx, OpenH264, false, true, None, Some("bt709"), pc_colours), // converted
+            (Backend::HdmiRx, Nvenc, false, true, None, Some("bt709"), pc_colours),
+            (Backend::Uvc, Va, false, true, Some("YUY2"), None, pc_colours),
+            (Backend::Uvc, Va, false, true, Some("BGR"), None, pc_colours),
+            (Backend::Uvc, Va, false, true, Some("MJPG"), None, jpeg),
+            (Backend::Uvc, X264, false, true, None, None, jpeg),
+        ] {
+            let mut p = params(backend, e, l);
+            (p.pi_codec, p.pc, p.pixel_format, p.colorimetry) = (pi, pc, pixel, source);
+            assert_eq!(colours(&p), want, "{backend:?} {e:?} pi={pi} pc={pc} {pixel:?} {source:?}");
+            p.light = Some(LIGHT);
+            assert_eq!(colours(&p), want, "the light stream has the same");
         }
     }
 

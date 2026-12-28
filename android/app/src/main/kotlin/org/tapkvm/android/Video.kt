@@ -8,9 +8,12 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** How the picture is decoded (D215). */
-enum class Decoding(val label: String) { Automatic("Automatic"), Software("Software") }
+enum class Decoding(val label: String) { Automatic("Automatic"), Hardware("Hardware"), Software("Software") }
 
-const val DECODING_HINT = "Automatic uses the video hardware of the phone. Select Software if the picture is wrong or late."
+/** The text below the three values. */
+fun decodingHint(automaticUsesHardware: Boolean): String =
+    (if (automaticUsesHardware) "Automatic uses the video hardware of the device if it works." else "Automatic uses software on Android.") +
+        " Hardware uses less power. If it fails, the app continues in software. Select Software if the picture is wrong or late."
 
 /** An H.264 decoder of this phone. [rate]: the frames a second for a width and a height, 0 for a size that it does not take. */
 data class VideoDecoder(

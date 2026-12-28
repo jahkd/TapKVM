@@ -265,8 +265,9 @@ size* changes it for the box that you watch (*Stretch to window*, *Fit to
 window*, *Fill window (crop)*, *Actual size (1:1)*). *File → Server settings…*
 (or *Settings…* in the server list) keeps the choice for that box.
 
-The graphics chip of your computer decodes the video if its driver can. If not,
-the app decodes in software. The setting *Video decoding* in the preferences changes it
+On Linux and macOS, the graphics chip of your computer decodes the video if its driver
+can. If not, and on Windows, the app decodes in software. The setting *Video decoding* in
+the preferences changes it: *Automatic*, *Hardware* or *Software*
 ([CLIENT.md](CLIENT.md#video-decoding)).
 
 If the input or the network fails, **the last picture stays on the screen**
@@ -282,8 +283,9 @@ There are these methods:
   `tapkvm-android-<version>.apk` from the release. Then select *Scan code* and
   scan the QR code of the admin page (§6). See [ANDROID.md](ANDROID.md).
   There is no app for iPhone and iPad.
-  The app uses the video hardware of the phone. If the picture is wrong or
-  late, set *Video decoding* in the *More* menu of the viewer to *Software*.
+  The app decodes the video in software. To use the video hardware of the
+  phone, set *Video decoding* in the *More* menu of the viewer to *Hardware*.
+  If the picture is then wrong or late, select *Software*.
 - **Home Assistant app** (iOS/Android), if you use Home Assistant: §10.
 - **Any RTSP player** (VLC, for example) on your home network or VPN. Turn on
   the camera stream (§10), and give the player its own Home Assistant login.

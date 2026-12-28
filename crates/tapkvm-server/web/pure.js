@@ -1510,9 +1510,11 @@ const DECODER_SIZES = [
   { width: 1920, height: 1080, fps: 60, codec: "avc1.64002a" },
 ];
 
-/** The settings to try for a VideoDecoder, in this order. */
+/** The settings to try for a VideoDecoder, in this order. colorSpace is for a stream without
+ *  colour data: BT.601, as in the apps. The data in a stream wins over it. */
 function decoderConfigs(video, software) {
-  const base = { codec: video.codec, codedWidth: video.width, codedHeight: video.height, optimizeForLatency: true };
+  const colorSpace = { primaries: "smpte170m", transfer: "smpte170m", matrix: "smpte170m", fullRange: false };
+  const base = { codec: video.codec, codedWidth: video.width, codedHeight: video.height, colorSpace, optimizeForLatency: true };
   return (software ? ["prefer-software"] : ["prefer-hardware", "no-preference"]).map((h) => ({ ...base, hardwareAcceleration: h }));
 }
 

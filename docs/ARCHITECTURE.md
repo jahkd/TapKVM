@@ -167,7 +167,7 @@ HDMI source ──► │ C790 (TC358743) ─CSI─► /dev/video0              
 |---|---|
 | `net.rs` | `/api/info`, login, pairing, and `run_display` with reconnect/backoff |
 | `tls.rs` | Pinning verifier (TOFU) |
-| `decode.rs`, `decode/` | Video decoding: OpenH264, or the graphics chip in a process of its own (`worker.rs`, the same program with `video-decoder N`), the fallback, the colours (`colour.rs`). The ways to the chip: `vulkan_sys.rs` (Linux, Windows), `videotoolbox.rs` and `videotoolbox_sys.rs` (Mac) |
+| `decode.rs`, `decode/` | Video decoding: OpenH264, or the graphics chip in a process of its own (`worker.rs`, the same program with `video-decoder N`), the fallback. The ways to the chip: `vulkan_sys.rs` (Linux, Windows), `videotoolbox.rs` and `videotoolbox_sys.rs` (Mac) |
 | `gui.rs` | egui app, the decoder thread, Opus (pure Rust) → cpal, the picture screen and its overlays that keep the last frame |
 | `gui/actions.rs`, `gui/chrome.rs`, `gui/dialogs.rs` | The window around the picture (D124). It has the one list of actions and shortcuts, the menu bar, toolbar, status bar and server list. It also has the dialog boxes (preferences, a server's settings, connection details, questions) |
 | `gui/ui_tests.rs`, `gui/fixtures.rs`, `gui/shots.rs` | Tests draw every screen without a display and read its text back. Fixtures put the app in known states. Debug builds save a PNG of every screen (`TAPKVM_UI_SHOTS`) |
@@ -190,7 +190,7 @@ HDMI source ──► │ C790 (TC358743) ─CSI─► /dev/video0              
 
 **Other crates:**
 
-- `tapkvm-proto`: frame header and JSON control messages shared by server and clients, the Android app included.
+- `tapkvm-proto`: frame header and JSON control messages shared by server and clients, the Android app included. For the two apps: what a stream says about its pictures (`h264.rs`), and the way from the decoder to the colours of the screen (`yuv.rs`).
 - `tapkvm-pkg`: the signed update package format (manifest, signing, checks, unpacking). It also has the check of the signed checksum list of a release (`release.rs`). The server, the client, the Android app and `cargo xtask bundle` use it.
 - `tapkvm-reach`: the way to a box (D159). It has the private network first, then the Cloudflare tunnel (`route.rs`, `schedule.rs`). It also has the end of the tunnel in the app (`forward.rs`, `pipe.rs`) and the rules for a first contact (`first_contact.rs`). `page.rs` is the admin page in the apps: the calls to the box and the proxy on `127.0.0.1` (D185). The server, the client and the Android app use it. `restart.rs` is the countdown to a restart of the box, as both apps show it (D198).
 - `tapkvm-android` (`android/`): the Android app (D166). The screens are Kotlin and Jetpack Compose (`android/app/`). The Rust engine (`android/src/`) has connections, pairing, decoding and updates (docs/ANDROID.md).

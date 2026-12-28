@@ -45,17 +45,29 @@ class VideoTest {
         val m = AppModel(e, AtOnce, prefs)
         assertEquals(Decoding.Automatic, m.decoding)
         m.chooseDecoding(Decoding.Software)
-        assertEquals("softwareDecoding true", e.calls.last())
+        assertEquals("videoDecoding Software", e.calls.last())
+        assertEquals("the name from before the third value", "Software", prefs.get("decoding", ""))
         m.open(Sheet.VideoDecoding)
         m.chooseDecoding(Decoding.Software)
         assertNull("the choice closes its sheet", m.sheet)
         val next = FakeEngine()
         assertEquals(Decoding.Software, AppModel(next, AtOnce, prefs).decoding)
-        assertEquals("a new start tells it too", listOf("softwareDecoding true"), next.calls)
+        assertEquals("a new start tells it too", listOf("videoDecoding Software"), next.calls)
         m.chooseDecoding(Decoding.Automatic)
-        assertEquals("softwareDecoding false", e.calls.last())
+        assertEquals("videoDecoding Automatic", e.calls.last())
+        m.chooseDecoding(Decoding.Hardware)
+        assertEquals("videoDecoding Hardware", e.calls.last())
+        assertEquals(Decoding.Hardware, AppModel(FakeEngine(), AtOnce, prefs).decoding)
         prefs.put("decoding", "Quantum")
         assertEquals(Decoding.Automatic, AppModel(FakeEngine(), AtOnce, prefs).decoding)
+    }
+
+    @Test
+    fun theHintSaysWhatAutomaticDoes() {
+        assertEquals(listOf("Automatic", "Hardware", "Software"), Decoding.entries.map { it.label })
+        assertTrue(decodingHint(false).startsWith("Automatic uses software on Android."))
+        assertTrue(decodingHint(true).startsWith("Automatic uses the video hardware"))
+        assertEquals("the engine says which one it is", decodingHint(false), AppModel(FakeEngine(), AtOnce, MapPrefs()).decodingHint)
     }
 
     /** The number stays when another box opens: without a change, the viewer keeps its surface. */

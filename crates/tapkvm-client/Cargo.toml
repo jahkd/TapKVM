@@ -70,6 +70,7 @@ required-features = ["test-tools"]
 test = true
 
 [dev-dependencies]
+tapkvm-proto = { version = "1.3.0", path = "../tapkvm-proto", features = ["test-support"] }
 tapkvm-reach = { version = "1.3.0", path = "../tapkvm-reach", features = ["test-support"] }
 
 # Only for tests/dbus.rs: the patched copy that the screen reader support uses (D213).

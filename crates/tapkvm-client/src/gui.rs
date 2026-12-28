@@ -277,7 +277,7 @@ fn spawn_video_decoder(
     shared: Arc<Mutex<Shared>>,
     ctx: egui::Context,
     open: crate::decode::Opener,
-    only_software: Arc<AtomicBool>,
+    setting: Arc<crate::decode::Setting>,
 ) -> smpsc::SyncSender<VideoMsg> {
     use crate::decode::{Decoding, Step};
     // Bounded: if decoding falls behind we drop frames until the next keyframe.
@@ -285,7 +285,7 @@ fn spawn_video_decoder(
     std::thread::Builder::new()
         .name("tapkvm-video".into())
         .spawn(move || {
-            let mut dec = match Decoding::new(open, only_software) {
+            let mut dec = match Decoding::new(open, setting) {
                 Ok(d) => d,
                 Err(e) => {
                     shared.lock().unwrap().fatal = Some(format!("H.264 decoder init failed: {e}"));
@@ -917,8 +917,8 @@ pub struct TapKvmApp {
     /// Volume/mute changed and not yet saved (saved ~1 s after the last change).
     audio_prefs_dirty: Option<Instant>,
     show_stats: bool,
-    /// Video decoding: Software. The decoder thread looks at it before each keyframe.
-    only_software: Arc<AtomicBool>,
+    /// Video decoding, for the decoder thread.
+    decoding: Arc<crate::decode::Setting>,
     /// Short message at the bottom of the video (snapshot saved, …) and its expiry.
     toast: Option<(String, Instant)>,
     /// The update checks of this run (D170).
@@ -1060,7 +1060,7 @@ impl TapKvmApp {
             audio_ctl,
             audio_prefs_dirty: None,
             show_stats: false,
-            only_software: Arc::default(),
+            decoding: Arc::default(),
             toast: None,
             schedule: crate::auto_update::Schedule::without_start(Instant::now()),
             update_notice: None,
@@ -1291,7 +1291,7 @@ impl TapKvmApp {
         self.as_display = watch::Sender::new(self.is_display());
         self.pass_on_decoding();
         self.rt.spawn(net::run_display(server.clone(), self.as_display.subscribe(), tx, out_rx, stop_rx));
-        let vtx = spawn_video_decoder(self.shared.clone(), ctx.clone(), crate::decode::opener(), self.only_software.clone());
+        let vtx = spawn_video_decoder(self.shared.clone(), ctx.clone(), crate::decode::opener(), self.decoding.clone());
         let shared = self.shared.clone();
         let ctx2 = ctx.clone();
         let audio_on = self.audio_on;
@@ -1311,7 +1311,8 @@ impl TapKvmApp {
 
     /// The setting Video decoding, for the decoder thread.
     fn pass_on_decoding(&self) {
-        self.only_software.store(self.cfg.app.video_decoding == crate::config::VideoDecoding::Software, Ordering::Relaxed);
+        use crate::decode::{AUTOMATIC_USES_HARDWARE, Want};
+        self.decoding.set(Want::of(self.cfg.app.video_decoding, AUTOMATIC_USES_HARDWARE));
     }
 
     /// A display that nobody sits at. Out of full screen, a person uses the window.
@@ -2465,6 +2466,10 @@ impl TapKvmApp {
             if let Some(v) = &video {
                 t += &format!("stream   {}×{} @ {} fps, {} kbit/s target\n", v.width, v.height, v.fps, v.bitrate_kbps);
             }
+            // What shows now: the box can move this viewer to a smaller stream.
+            if let Some(f) = &s.frame {
+                t += &format!("picture  {}×{}\n", f.w, f.h);
+            }
             t += &format!("received {fps:.1} fps · {mbps:.2} Mbit/s\n");
             if let Some(d) = &s.decoder {
                 t += &format!("decoder  {}\n", d.label);
@@ -2526,6 +2531,8 @@ impl TapKvmApp {
             let mut source_w = 0.0;
             if let Some(t) = &self.texture {
                 let [w, h] = t.resolution();
+                // In pixels of this picture. The box knows which stream it sends to this viewer, and
+                // makes pixels of the main stream of a movement (`Control::KvmMove`).
                 source_w = w as f32;
                 let (pw, ph) = profile.scaling.size(w as f32, h as f32, avail.width(), avail.height(), ctx.pixels_per_point());
                 pic = egui::Rect::from_center_size(avail.center(), egui::vec2(pw, ph));

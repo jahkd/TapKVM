@@ -215,6 +215,10 @@ async fn a_second_gpu_is_found() {
     order.dedup();
     assert_eq!(order, ["nvh264enc", "nvh264device1enc", "vah264enc", "varenderD129h264enc"], "NVIDIA, then VA");
     assert!(trial::trial_args(&c, true).contains(&"varenderD129h264enc".to_string()));
+    for pc in [true, false] {
+        let colours = trial::trial_args(&c, pc).iter().any(|a| a.ends_with("format=NV12,colorimetry=2:4:7:1"));
+        assert_eq!(colours, pc, "the test has the text of the real pipeline");
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -981,7 +985,7 @@ async fn the_stream_uses_the_selected_encoder_with_its_driver() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn both_streams_of_a_pc_name_their_colours() {
     use crate::viewer_stream::StreamId;
-    use tapkvm_proto::h264::{Colours, colours};
+    use tapkvm_proto::h264::{ColourDescription, described};
     // The SPS of vah264enc on an AMD GPU.
     let sps = "2764002aac72301e0089f97ff000100011000003000100000300789f08846480";
     let sps: Vec<u8> = (0..sps.len()).step_by(2).map(|i| u8::from_str_radix(&sps[i..i + 2], 16).unwrap()).collect();
@@ -1007,8 +1011,8 @@ async fn both_streams_of_a_pc_name_their_colours() {
         let keyframe = |s: StreamId| app.hub.subscribe_to(s).0.iter().find(|m| m.keyframe).map(|m| m.msg.slice(tapkvm_proto::HEADER_LEN..));
         for s in if pc { vec![StreamId::Main, StreamId::Light] } else { vec![StreamId::Main] } {
             crate::tests::eventually(&format!("a keyframe, pc {pc} {s:?}"), 20, || keyframe(s).is_some()).await;
-            let want = Colours { full_range: false, primaries: 1, transfer: 13, matrix: 6 };
-            assert_eq!(colours(&keyframe(s).unwrap()), pc.then_some(want), "pc {pc}");
+            let want = ColourDescription { full_range: false, primaries: 1, transfer: 13, matrix: 6 };
+            assert_eq!(described(&keyframe(s).unwrap()), pc.then_some(want), "pc {pc}");
         }
         task.abort();
         let _ = std::fs::remove_dir_all(&dir);

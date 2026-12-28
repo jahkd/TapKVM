@@ -225,7 +225,7 @@ struct Sets {
 /// The parameter sets of an access unit, and its slices as VideoToolbox reads them: with the
 /// length in place of a start code. Other units (delimiters, extra information) are left out.
 fn split(au: &[u8]) -> Result<(Sets, Vec<u8>), String> {
-    let mut sets = Sets { full_range: h264::info(au).is_some_and(|i| i.full_range), ..Default::default() };
+    let mut sets = Sets { full_range: h264::info(au).is_some_and(|i| i.colours.full), ..Default::default() };
     let mut slices = Vec::with_capacity(au.len() + 64);
     for unit in h264::nals(au).map(|r| &au[r]) {
         let (list, most) = match unit.first().map(|b| b & 31) {
@@ -351,4 +351,4 @@ impl Chip for VideoToolbox {
 
 #[cfg(test)]
 #[path = "../tests/videotoolbox.rs"]
-mod tests;
+pub mod tests;

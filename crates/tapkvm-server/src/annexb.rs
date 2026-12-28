@@ -11,6 +11,8 @@
 //! A NAL is only known to be complete when the *next* start code arrives, so
 //! output lags input by at most one NAL (≈ one frame, 33 ms at 30 fps).
 
+use tapkvm_proto::h264::{self, ColourDescription};
+
 /// One complete access unit, re-emitted with 4-byte start codes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccessUnit {
@@ -35,11 +37,17 @@ pub struct AnnexBParser {
     cur_idr: bool,
     cur_sps: Option<Vec<u8>>,
     cur_pps: bool,
+    colours: Option<ColourDescription>,
 }
 
 impl AnnexBParser {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// `colours`: each SPS that does not name its colours gets these.
+    pub fn naming(colours: Option<ColourDescription>) -> Self {
+        Self { colours, ..Self::default() }
     }
 
     /// Feed bytes; returns every access unit completed by this input.
@@ -101,6 +109,8 @@ impl AnnexBParser {
     }
 
     fn on_nal(&mut self, nal: &[u8]) -> Option<AccessUnit> {
+        let named = self.colours.map(|c| h264::with_colours(nal, c));
+        let nal = named.as_deref().unwrap_or(nal);
         let t = nal[0] & 0x1f;
         let is_vcl = t == 1 || t == 5;
         let starts_new = if is_vcl {
@@ -225,6 +235,28 @@ mod tests {
         assert!(!aus[2].keyframe);
         // IDR AU contains both slices
         assert_eq!(aus[0].data.windows(4).filter(|w| *w == START).count(), 5);
+    }
+
+    /// An encoder that keeps quiet about its colours: the viewers and the recording read them.
+    #[test]
+    fn the_colours_are_written_into_each_sps() {
+        // vah264enc, 1920x1080, no colour data.
+        let sps = [
+            0x27, 0x64, 0x00, 0x2a, 0xac, 0x72, 0x30, 0x1e, 0x00, 0x89, 0xf9, 0x7f, 0xf0, 0x00, 0x10, 0x00, 0x11, 0x00, 0x00, 0x03, 0x00,
+            0x10, 0x00, 0x00, 0x03, 0x00, 0x78, 0x9f, 0x08, 0x84, 0x64, 0x80,
+        ];
+        let s = [&START[..], &[9, 0xf0], &START, &sps, &START, &[0x68, 0xce, 0x3c], &START, &[0x65, 0x88, 1, 2]].concat();
+        let bt709 = ColourDescription { full_range: false, primaries: 1, transfer: 1, matrix: 1 };
+        for colours in [None, Some(bt709), Some(ColourDescription { full_range: true, transfer: 13, matrix: 6, ..bt709 })] {
+            let mut p = AnnexBParser::naming(colours);
+            p.push(&s);
+            let au = p.flush().pop().unwrap();
+            assert_eq!(h264::info(&au.data).map(|i| (i.width, i.height)), Some((1920, 1080)));
+            assert_eq!(h264::described(&au.data), colours);
+            let sps = au.sps.unwrap();
+            assert!(au.data.windows(sps.len()).any(|w| w == sps), "the same SPS in both places");
+            assert!(colours.is_some() || au.data == s, "nothing else changes");
+        }
     }
 
     #[test]

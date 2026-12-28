@@ -8,11 +8,12 @@
 //!
 //! Each message is one byte (what it is), four bytes (length, little-endian) and the content.
 
-use super::{Claim, Decoder, Size, TestClip, VIDEO_TOOLBOX, VULKAN, colour};
+use super::{Claim, Decoder, Size, TestClip, VIDEO_TOOLBOX, VULKAN};
 use std::io::{Read, Write};
 use std::sync::mpsc;
 use std::time::Duration;
 use tapkvm_proto::h264;
+use tapkvm_proto::yuv::{Colours, Picture};
 
 const AU: u8 = b'A';
 const RESET: u8 = b'R';
@@ -226,6 +227,7 @@ struct Remote {
     name: String,
     largest: (u32, u32),
     claim: Claim,
+    colours: Colours,
 }
 
 impl Remote {
@@ -245,7 +247,7 @@ impl Remote {
                 let name = l.next().unwrap_or_default().to_string();
                 let mut size = || l.next().and_then(|n| n.parse().ok()).ok_or(wrong);
                 let largest = (size()?, size()?);
-                Ok(Some(Self { link, api, name, largest, claim: Claim::default() }))
+                Ok(Some(Self { link, api, name, largest, claim: Claim::default(), colours: Colours::default() }))
             }
             _ => Err("an answer that is not right".into()),
         }
@@ -292,9 +294,11 @@ impl Decoder for Remote {
         self.claim
     }
     fn decode(&mut self, au: &[u8], rgba: &mut Vec<u8>) -> Result<Option<Size>, String> {
+        self.colours = h264::info(au).map_or(self.colours, |i| i.colours);
         let Some((size, buf)) = self.nv12(au)? else { return Ok(None) };
         // The limits come before the sizes are multiplied.
-        let good = size.0 <= LARGEST.0 && size.1 <= LARGEST.1 && colour::nv12_to_rgba(&buf[8..], size, rgba);
+        let fits = size.0 <= LARGEST.0 && size.1 <= LARGEST.1;
+        let good = fits && Picture::nv12(&buf[8..], size).is_some_and(|p| p.to_rgba(self.colours, rgba));
         self.link.spare = buf;
         if good { Ok(Some(size)) } else { Err("a picture of a wrong size".into()) }
     }

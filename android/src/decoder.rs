@@ -6,19 +6,50 @@
 //! the calls of Android.
 
 use crate::live::{Frame, Packet, Stats};
-use crate::sps::{Colours, Sps};
-use crate::{colour, sps};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tapkvm_proto::Control;
+use tapkvm_proto::h264::{self, Info, Reader};
+use tapkvm_proto::yuv::{Chroma, Colours, Picture};
 use tokio::sync::watch;
 
 #[cfg(test)]
 #[path = "decoder_tests.rs"]
 pub(crate) mod tests;
+
+/// *Video decoding* on *Automatic*: does it use the video hardware on Android? `false`: software.
+/// *Hardware* in the settings uses it in both cases.
+pub const AUTOMATIC_USES_HARDWARE: bool = false;
+
+/// *Video decoding* in the settings. The screens and the diagnostics have the same names.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Choice {
+    /// The app selects ([`AUTOMATIC_USES_HARDWARE`]).
+    #[default]
+    Automatic,
+    Hardware,
+    Software,
+}
+
+impl Choice {
+    pub const ALL: [Choice; 3] = [Choice::Automatic, Choice::Hardware, Choice::Software];
+
+    /// The choice with this name, else Automatic.
+    pub fn named(name: &str) -> Self {
+        Self::ALL.into_iter().find(|c| c.name() == name).unwrap_or_default()
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Choice::Automatic => "Automatic",
+            Choice::Hardware => "Hardware",
+            Choice::Software => "Software",
+        }
+    }
+}
 
 /// Hardware that takes nothing or shows nothing for this long does not work.
 const PATIENCE: Duration = Duration::from_secs(1);
@@ -93,7 +124,7 @@ pub trait Screen: Send + Sync {
     fn surfaces_asked(&self) -> u32 {
         0
     }
-    fn open(&self, _name: &str, _s: &Sps) -> Result<Box<dyn Hardware>, HwError> {
+    fn open(&self, _name: &str, _s: &Info) -> Result<Box<dyn Hardware>, HwError> {
         Err(HwError::Failed("no video hardware here".into()))
     }
 }
@@ -133,8 +164,8 @@ impl Caps {
         })
     }
 
-    fn plays(&self, s: &Sps) -> bool {
-        s.common && (self.min.0..=self.max.0).contains(&s.w) && (self.min.1..=self.max.1).contains(&s.h)
+    fn plays(&self, s: &Info) -> bool {
+        s.common && (self.min.0..=self.max.0).contains(&s.width) && (self.min.1..=self.max.1).contains(&s.height)
     }
 
     /// For the diagnostics.
@@ -145,20 +176,31 @@ impl Caps {
 }
 
 /// The choice of the person and the hardware of the phone. The engine and the stream share it.
-#[derive(Default)]
-pub struct Decoding(Mutex<(bool, Option<Caps>)>);
+pub struct Decoding {
+    automatic_uses_hardware: bool,
+    now: Mutex<(Choice, Option<Caps>)>,
+}
+
+impl Default for Decoding {
+    fn default() -> Self {
+        Self::with(AUTOMATIC_USES_HARDWARE)
+    }
+}
 
 impl Decoding {
-    fn get(&self) -> std::sync::MutexGuard<'_, (bool, Option<Caps>)> {
-        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    pub fn with(automatic_uses_hardware: bool) -> Self {
+        Self { automatic_uses_hardware, now: Mutex::default() }
     }
 
-    /// *Video decoding*: Software (true) or Automatic.
-    pub fn set_software(&self, on: bool) {
-        self.get().0 = on;
+    fn get(&self) -> std::sync::MutexGuard<'_, (Choice, Option<Caps>)> {
+        self.now.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    pub fn software(&self) -> bool {
+    pub fn choose(&self, c: Choice) {
+        self.get().0 = c;
+    }
+
+    pub fn choice(&self) -> Choice {
         self.get().0
     }
 
@@ -171,10 +213,15 @@ impl Decoding {
         self.get().1.clone()
     }
 
-    /// The hardware to use: none when the person chose Software.
+    /// The hardware to use, if the choice permits it.
     fn hardware(&self) -> Option<Caps> {
         let g = self.get();
-        if g.0 { None } else { g.1.clone() }
+        let wanted = match g.0 {
+            Choice::Automatic => self.automatic_uses_hardware,
+            Choice::Hardware => true,
+            Choice::Software => false,
+        };
+        if wanted { g.1.clone() } else { None }
     }
 
     /// What this phone can play, for the box, when hardware did not fail (`failed`).
@@ -188,7 +235,7 @@ impl Decoding {
 
 struct Playing {
     dec: Box<dyn Hardware>,
-    sps: Sps,
+    sps: Info,
     /// The packets that gave no picture yet, with their time.
     waiting: VecDeque<(u64, Instant)>,
     /// It showed a picture.
@@ -212,7 +259,7 @@ pub struct Player {
     pub info: watch::Sender<Control>,
     active: Active,
     /// The choice of the person that the decoder follows now.
-    software: bool,
+    choice: Choice,
     /// Why the hardware is not used any more in this stream.
     failed: Option<String>,
     /// The hardware waits for a surface.
@@ -242,7 +289,7 @@ impl Player {
     ) -> Self {
         // From the first picture on: software must not take the surface before the hardware.
         sink.keep_for_hardware(decoding.hardware().is_some());
-        let software = decoding.software();
+        let choice = decoding.choice();
         Self {
             sink,
             decoding,
@@ -251,7 +298,7 @@ impl Player {
             broken,
             info,
             active: Active::None,
-            software,
+            choice,
             failed: None,
             wants_surface: false,
             need_key: true,
@@ -333,14 +380,14 @@ impl Player {
         }
         match self.active {
             Active::None => self.need_key = true,
-            Active::Software(_) => self.software(&p.data),
+            Active::Software(_) => self.software(&p.data, p.key),
             Active::Hardware(_) => self.hardware(&p.data, p.key),
         }
     }
 
     /// The decoder for a keyframe and the pictures after it.
     fn choose(&mut self, data: &[u8]) {
-        let found = sps::find(data);
+        let found = h264::info(data);
         if let Some(s) = found {
             self.colours = s.colours;
         }
@@ -348,7 +395,7 @@ impl Player {
         self.wants_surface = false;
         if let (Active::Hardware(p), Some(c)) = (&self.active, &caps) {
             // The same picture as before: the decoder goes on.
-            if found.is_none_or(|s| s == p.sps && c.plays(&s)) {
+            if found.is_none_or(|s| s.same_picture(&p.sps) && c.plays(&s)) {
                 return;
             }
         }
@@ -399,16 +446,31 @@ impl Player {
         }
     }
 
-    fn software(&mut self, data: &[u8]) {
+    fn software(&mut self, data: &[u8], key: bool) {
         let began = Instant::now();
         let Active::Software(dec) = &mut self.active else { return };
-        match dec.decode(data) {
+        let data = h264::low_delay(data, Reader::OpenH264);
+        // Damaged data before it can leave OpenH264 in a state in which it refuses a good keyframe:
+        // a new decoder gets it one more time.
+        let mut got = dec.decode(&data);
+        if key
+            && got.is_err()
+            && let Ok(new) = openh264::decoder::Decoder::new()
+        {
+            **dec = new;
+            got = dec.decode(&data);
+        }
+        match got {
             Ok(Some(yuv)) => {
                 use openh264::formats::YUVSource;
-                let (w, h) = yuv.dimensions();
+                let ((w, h), (y_stride, u_stride, v_stride)) = (yuv.dimensions(), yuv.strides());
+                let chroma = Chroma::I420 { u: yuv.u(), v: yuv.v(), u_stride, v_stride };
+                let picture = Picture { size: (w, h), y: yuv.y(), y_stride, chroma };
                 let mut rgba = std::mem::take(&mut self.rgba);
-                rgba.resize(w * h * 4, 0);
-                colour::to_rgba(&yuv, self.colours, &mut rgba);
+                if !picture.to_rgba(self.colours, &mut rgba) {
+                    self.stats().decode_errors += 1;
+                    return;
+                }
                 self.seq += 1;
                 let f = Frame { w, h, rgba, seq: self.seq };
                 self.sink.draw(&f);
@@ -427,8 +489,8 @@ impl Player {
 
     fn hardware(&mut self, data: &[u8], key: bool) {
         let began = Instant::now();
-        let changed = if key { sps::in_order(data) } else { None };
-        let data = changed.as_deref().unwrap_or(data);
+        let better = if key { h264::low_delay(data, Reader::Standard) } else { data.into() };
+        let data = &better[..];
         self.packets += 1;
         let n = self.packets;
         while let Active::Hardware(p) = &mut self.active {
@@ -456,11 +518,11 @@ impl Player {
 
     /// Show what the hardware has, and see whether it still works.
     pub fn tick(&mut self) {
-        let software = self.decoding.software();
-        if software != self.software {
-            // The person changed it: the next keyframe uses it, thus ask for one now. Automatic
-            // also tries hardware that failed before.
-            self.software = software;
+        let choice = self.decoding.choice();
+        if choice != self.choice {
+            // The person changed it: the next keyframe uses it, thus ask for one now. This also
+            // tries hardware that failed before.
+            self.choice = choice;
             self.failed = None;
             self.wait_for_key();
         }
@@ -488,8 +550,8 @@ impl Player {
             }
             Err(e) => return self.gave_up(e),
         };
-        if (shown.w, shown.h) != (p.sps.w, p.sps.h) {
-            let (w, h) = (p.sps.w, p.sps.h);
+        if (shown.w, shown.h) != (p.sps.width, p.sps.height) {
+            let (w, h) = (p.sps.width, p.sps.height);
             return self.gave_up(HwError::Failed(format!("a picture of {}×{} and not {w}×{h}", shown.w, shown.h)));
         }
         p.shown = true;
