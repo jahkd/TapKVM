@@ -118,7 +118,7 @@ These files are in the client releases (`client-v…`).
 | Older Linux (glibc 2.17 to 2.34: Rocky Linux and AlmaLinux 8 and 9, Ubuntu 18.04 and 20.04, Debian 10 and 11, Amazon Linux 2) | `linux-<arch>` (`tapkvm-client-compat`) | `tapkvm-client-compat_<v>_<arch>.deb`, `tapkvm-client-compat-<v>-1.<arch>.rpm`, `tapkvm-client-<v>-linux-<arch>-compat.tar.gz` (D153) |
 | Mac with Apple Silicon (M series) | `macos-apple-silicon`, built on a Mac with `scripts/build-macos.sh` | `TapKVM-<v>-macos-apple-silicon.dmg` |
 | Mac with an Intel processor | not supported from 1.0.15 (D147: macOS itself is dropping Intel Macs) | none |
-| Android 13 and newer (phones and tablets, a preview) | `android` (`tapkvm-android.apk`), built with `scripts/build-android.sh` (D157, [ANDROID.md](https://github.com/jahkd/TapKVM/blob/main/docs/ANDROID.md)) | `tapkvm-android-<v>.apk`, signed with the project's Android key (D160) |
+| Android 13 and newer (phones and tablets) | `android` (`tapkvm-android.apk`), built with `scripts/build-android.sh` (D157, [ANDROID.md](https://github.com/jahkd/TapKVM/blob/main/docs/ANDROID.md)) | `tapkvm-android-<v>.apk`, signed with the project's Android key (D160) |
 
 The Linux client needs glibc 2.35 or newer. Examples are Debian 12 (bookworm),
 Raspberry Pi OS bookworm, Ubuntu 22.04, Fedora 36 and newer versions of these. Older systems use `tapkvm-client-compat` (D153). There is no client for

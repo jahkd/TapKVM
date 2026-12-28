@@ -40,7 +40,7 @@ set-top box, a PC, a game console). The box sends the picture and sound over
 your network to these places:
 
 - the **TapKVM app** (the client) on Windows, macOS and Linux, also full screen on a Raspberry Pi 3B or newer with a desktop
-- the **Android app**, a preview ([ANDROID.md](ANDROID.md))
+- the **Android app** ([ANDROID.md](ANDROID.md))
 - the **Live preview** on the admin page (all modern browsers, also on phones)
 - **Home Assistant** and phone video players, if you turn that on (§10).
 
@@ -268,7 +268,7 @@ settings files): [CLIENT.md](CLIENT.md).
 
 ### Phones and tablets
 There are these methods:
-- The **TapKVM app for Android** (Android 13 or newer), a preview. Install
+- The **TapKVM app for Android** (Android 13 or newer). Install
   `tapkvm-android-<version>.apk` from the release. Then select *Scan code* and
   scan the QR code of the admin page (§6). See [ANDROID.md](ANDROID.md).
   There is no app for iPhone and iPad.
@@ -1116,7 +1116,7 @@ integrity*). *Access review (CSV)* lists every account and sign-in with its righ
 | Windows (app) | Unzip `tapkvm-client-<version>-windows-<arch>.zip`, run `install.ps1` | The app installs new versions automatically (below). Or run the `install.ps1` of the newer zip |
 | macOS (app) | Open `TapKVM-<version>-macos-apple-silicon.dmg`, drag TapKVM to Applications | The app downloads the newer .dmg and shows the last step (below). The app is not notarised, so for the first start, right-click the app and select Open |
 | Linux app without packages | `tapkvm-client-<version>-linux-<arch>.tar.gz` (x86_64, aarch64, armv7): unpack and run `tapkvm-client`. To keep it, copy it to `~/.local/bin` | The app installs new versions automatically (below) |
-| Android (app, preview) | Open `tapkvm-android-<version>.apk` on the phone ([ANDROID.md](ANDROID.md)) | The app installs new versions automatically (below) |
+| Android (app) | Open `tapkvm-android-<version>.apk` on the phone ([ANDROID.md](ANDROID.md)) | The app installs new versions automatically (below) |
 | Docker (server, test pattern only) | `docker compose -f docker/compose.server.yml up -d` (docs/DOCKER.md) | Build the image again and run `up -d` again |
 
 Every update keeps the settings and the database. The notes of each release

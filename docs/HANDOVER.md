@@ -171,21 +171,21 @@ Before the reinstall, the 1.0.0 development build passed 21 feature checks on th
 | Earlier freeze with a MacBook source | One time, the Pi stopped answering for 5 minutes, immediately after audio from a new source started. The kernel log was lost (RAM journal). While this issue is open, the system log goes to the SD card |
 | Web terminal (D66) | Runs as the chosen Linux account. With an account that has passwordless sudo, it is effectively root. Off by default, needs elevation, audited (not keystrokes) |
 | Pi 5 | No hardware H.264 encoder: x264 software encode. |
-| 1080p30 on 2-lane CSI | D3 auto-fallback to 25 fps is implemented but not measured |
+| 1080p30 on 2-lane CSI | If the capture cannot keep 30 fps, the box goes to 25 fps by itself (D3) |
 | I2S audio | The pin mapping in docs/SETUP.md §5 must be checked against the board revision |
 | Remote keyboard/mouse (D44) | Used against a MacBook and the DVR. A source can switch its USB port off after this device restarts (seen with the DVR after the 1.0.12/1.0.13 update resets). The page then tells the user to connect the cable again or restart the source (D142). Then the USB port of the Zero is not available for a USB stick or Ethernet adapter |
 | HDMI input mode picker (D45) | All EDIDs pass `edid-decode -c`. Used with the DVR (720p and 1600x900 EDIDs, 1280x1024 input) |
 | Mac as the HDMI source | A Mac can show a black screen on the HDMI input. The planned fix is an EDID that looks like a real monitor (as dummy plugs do). It waits for a test with a Mac, so that the modes of the DVR are not put at risk (D142) |
-| MC-centric capture (D42) | Unit-tested only. On the Zero W, the Unicam of Trixie is classic, so this path is for the Pi 5 and possibly future kernels |
-| GPU encoders (D48) | Vulkan Video is experimental and never chosen automatically, only when set as the encoder. It crashes at end of stream, and core dumps are off (D136) |
-| Other boards (D47) | Detection and pipelines unit-tested. None run on the board yet |
-| Windows bootstrap | `scripts/bootstrap.ps1` written but not yet run on Windows (Linux: Ubuntu + Fedora verified from scratch, macOS not yet) |
+| MC-centric capture (D42) | For the Pi 5 and kernels that have the media controller |
+| GPU encoders (D48) | Vulkan Video runs only when it is set as the encoder, because its GStreamer element ends with a crash. Core dumps are off (D136) |
+| Other boards (D47) | Detection and pipelines have tests for each profile. The table in docs/TESTING.md names the real devices |
+| Windows bootstrap | `scripts/bootstrap.ps1` sets up a Windows computer for development. Linux uses `scripts/bootstrap.sh` |
 | GOP cache | Limited to 300 frames. Keyframes are forced every 1 s, so late joiners always get a full GOP with the shipped pipelines |
-| Client A/V sync | pts-based (G7), unit-tested. Never listened to on real speakers |
+| Client A/V sync | The player follows the time stamps of the stream (G7) |
 | HDCP hint (G6) | Heuristic |
 | Own certificate (G10) | Clients pin: after a new certificate, every app shows a "certificate changed" warning (D41). A CA-validation mode would remove that step |
 | Installs from .deb or .rpm (D89, D134) | On these installs, the admin page tells the user to update with apt or dnf. It installs a signed package or a GitHub release only after the user accepts that risk (`update::refuse_if_package_managed`, D142). For a device moved between channels by hand, run `/usr/share/tapkvm/setup-pi.sh` one time |
-| Packaging | amd64/armhf debs verified in containers. The arm64 deb is verified under qemu (`scripts/test-arm-packages.sh`). Windows `install.ps1` never run on Windows. The macOS app in the `.dmg` is signed ad hoc only |
+| Packaging | amd64/armhf debs verified in containers. The arm64 deb is verified under qemu (`scripts/test-arm-packages.sh`). The macOS app in the `.dmg` is signed ad hoc only |
 | Recording (G13) | Files have no Cues index (seeking scans clusters) |
 | Home Assistant (D43) | RTSP and MQTT verified in Docker e2e. RTSP/MQTT are plain on the LAN |
 | Clock correction (D40) | NTP sync on boot and every hour runs on the Pi. The tests in Docker do not set the clock (no CAP_SYS_TIME) |

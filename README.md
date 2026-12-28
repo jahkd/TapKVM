@@ -80,7 +80,7 @@ On the admin page, open *Clients & users*, then *Add a client*. It gives a pairi
 | Windows (x64, ARM64) | `tapkvm-client-<version>-windows-x64.zip` or `-windows-arm64.zip`, then run `install.ps1` |
 | macOS (Apple Silicon) | `TapKVM-<version>-macos-apple-silicon.dmg` |
 | Linux (x86-64, ARM64, ARMv7), and a Raspberry Pi 3B or newer with a desktop | `.deb`, `.rpm` or `.tar.gz` |
-| Android 13 or newer (a preview) | `tapkvm-android-<version>.apk` |
+| Android 13 or newer | `tapkvm-android-<version>.apk` |
 
 Linux systems with a glibc older than 2.35, for example Rocky Linux 9, use the `tapkvm-client-compat` files ([list](docs/PLATFORMS.md#the-client-a-window)).
 
