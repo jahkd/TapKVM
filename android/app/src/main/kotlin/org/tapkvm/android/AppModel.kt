@@ -147,7 +147,7 @@ class AppModel(
     var decoding: Decoding by mutableStateOf(named(prefs.get("decoding", ""), Decoding.Automatic))
         private set
 
-    /** The number of the surface of the viewer: with another number, the viewer makes a new one (D214). */
+    /** The number of the surface of the viewer: with another number, the viewer makes a new one (D215). */
     var surface: Int by mutableStateOf(0)
         private set
     var statistics: Boolean by mutableStateOf(false)

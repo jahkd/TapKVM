@@ -60,7 +60,7 @@ data class StreamInfo(
     val note: String = "",
     /** The box restarts soon, after system updates (D198). */
     val restart: Restart? = null,
-    /** Another number: the decoder needs a new surface (D214). */
+    /** Another number: the decoder needs a new surface (D215). */
     val surface: Int = 0,
     /** A short message to show once. */
     val say: String = "",

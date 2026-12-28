@@ -910,7 +910,7 @@ fn a_lost_connection_ends_the_countdown() {
     });
 }
 
-/// D214: right after `auth_ok`, the box hears what this phone can decode, and again when the
+/// D215: right after `auth_ok`, the box hears what this phone can decode, and again when the
 /// video hardware does not work. Before `auth_ok`, it hears nothing of it.
 #[test]
 fn the_box_hears_what_this_phone_decodes() {

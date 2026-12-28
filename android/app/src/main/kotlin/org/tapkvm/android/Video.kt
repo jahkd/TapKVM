@@ -7,7 +7,7 @@ import android.media.MediaFormat.MIMETYPE_VIDEO_AVC
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** How the picture is decoded (D214). */
+/** How the picture is decoded (D215). */
 enum class Decoding(val label: String) { Automatic("Automatic"), Software("Software") }
 
 const val DECODING_HINT = "Automatic uses the video hardware of the phone. Select Software if the picture is wrong or late."

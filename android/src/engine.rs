@@ -15,7 +15,7 @@ use std::time::Instant;
 use tapkvm_proto::Control;
 use tapkvm_reach::restart::{CALLED_OFF, Postpone};
 
-/// Said once when software takes over from the video hardware (D214).
+/// Said once when software takes over from the video hardware (D215).
 const FELL_BACK: &str = "The video hardware did not work correctly. TapKVM now decodes the picture in software.";
 
 const NOT_LISTED: &str = "This box is not on the list.";
@@ -32,7 +32,7 @@ pub struct Engine {
     /// The open stream: the box's address and the stream.
     live: Option<(String, live::Live)>,
     sink: Sink,
-    /// The video hardware of this phone, and *Video decoding* in the settings (D214).
+    /// The video hardware of this phone, and *Video decoding* in the settings (D215).
     pub decoding: Arc<Decoding>,
     /// The dev build's sample boxes (D162).
     samples: bool,
@@ -430,7 +430,7 @@ impl Engine {
             "details": details,
             "ended": if st.ended { Some(st.state.clone()) } else { None },
             "restart": restart,
-            // Another number: the viewer makes a new surface (D214).
+            // Another number: the viewer makes a new surface (D215).
             "surface": self.sink.surfaces_asked(),
             // A short message to show once.
             "say": say,

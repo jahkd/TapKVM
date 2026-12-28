@@ -107,7 +107,7 @@ These items work:
   pairing sheet. The app then does not add the box and keeps no sign-in. If the
   box answers, the app ends the new sign-in on the box. It tells you that the
   phone can be on the list of devices of the box.
-- **The live picture (D214):** the stream WebSocket with H.264. The video
+- **The live picture (D215):** the stream WebSocket with H.264. The video
   hardware of the phone decodes it (MediaCodec) and puts the pictures straight
   on the surface of the viewer. If there is no usable hardware, OpenH264 decodes
   in software, and the engine copies each picture into the surface.
@@ -336,10 +336,10 @@ D162). The native app (D166) resolves the items about text fields.
 7. **Launcher icon:** Android puts the plain icon on a white square. An
    adaptive icon fixes that (foreground from the same SVG, background colour
    from `DESIGN.md`).
-8. **One surface, one kind of decoder (D214):** a surface that the engine drew
+8. **One surface, one kind of decoder (D215):** a surface that the engine drew
    on does not accept MediaCodec. The engine then asks for a new surface
    (`surface` in its state), and `Viewer.kt` makes the `SurfaceView` again.
-9. **Pictures kept back (D214):** Android's own software decoder kept five
+9. **Pictures kept back (D215):** Android's own software decoder kept five
    pictures back for a stream of `nvh264enc`. This encoder does not say that
    all pictures are in order. The engine adds this to the stream for MediaCodec
    (`sps.rs`). In the emulator, this decoder then kept two

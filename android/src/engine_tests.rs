@@ -367,7 +367,7 @@ fn stand_in_box(input: mpsc::Sender<Control>) -> Server {
     })
 }
 
-/// The settings and the hardware of the phone are in the diagnostics (D214).
+/// The settings and the hardware of the phone are in the diagnostics (D215).
 #[test]
 fn diagnostics_name_the_video_decoder() {
     let d = dir("decoder");

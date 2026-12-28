@@ -1,4 +1,4 @@
-//! Which decoder plays the stream (D214). The video hardware of the phone is
+//! Which decoder plays the stream (D215). The video hardware of the phone is
 //! tried at the first keyframe. After an error, no picture for one second, or
 //! a picture of the wrong size, OpenH264 goes on at the next keyframe, until
 //! the stream is opened again. The hardware itself (MediaCodec) is behind two

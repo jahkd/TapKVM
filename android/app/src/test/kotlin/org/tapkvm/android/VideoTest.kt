@@ -7,7 +7,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The video hardware that the engine gets, *Video decoding* in the settings, and a new surface for another decoder (D214). */
+/** The video hardware that the engine gets, *Video decoding* in the settings, and a new surface for another decoder (D215). */
 class VideoTest {
     private fun decoder(name: String, hardware: Boolean = true, lowLatency: Boolean = false, rate: (Int, Int) -> Int = { _, _ -> 60 }) =
         VideoDecoder(name, hardware, lowLatency, 96..4096, 96..2304, rate)

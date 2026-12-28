@@ -3435,3 +3435,16 @@ For 1.5.1, many steps were done with scripts that were not in the project. A new
 | Provenance of a file that CI built | trust the draft; **read the record at GitHub: workflow, tag, commit** | The signature of the record is not checked, because gh 2.46 has no `attestation` command | A newer gh can check it by hand |
 | Secrets | explain by word of mouth; **one table, and a command that shows no value** | A test puts false secrets in each place and looks for them in the output, the logs and the arguments | A new maintainer can start, and nothing leaks |
 | Free space after a release | `docker prune`; **a list of named things of TapKVM** | `clean-stale.sh --after-release`, and `--delete` | Prune also takes the images of other projects |
+
+## D215 — The apps decode with the video hardware, and software stays as the fallback (2026-12-28)
+
+**Android**
+
+| Question | Options (chosen in bold) | Result | Reason |
+|---|---|---|---|
+| How the app gets the hardware | **MediaCodec through the `ndk` crate, straight to the surface**; MediaCodec in Kotlin | OpenH264 stays as the fallback, and starts at the next keyframe | No copy of a picture, and the stream stays in the Rust engine |
+| When software takes over | by size; by delay in milliseconds; **by size and measured rate** | After an error, no picture for 1 second, a wrong size, or two or more pictures kept back for 3 seconds. The last rule applies only up to 1080p30 or 720p60 | OpenH264 drops pictures in a faster stream |
+| Who may wait for the hardware | one lock for surface and codec; short calls with the lock; **no codec call with the lock** | To open has a limit of 1 second, to close 500 ms. Only the call that takes the surface away waits | A codec call can hang, and the app must not stop with it |
+| Delay with encoders that do not name the order of pictures | accept it; **write it into the SPS for MediaCodec** | The engine reads the SPS with limits on each value. A fuzz target covers it | TapKVM never sends B-frames |
+| Colours | always BT.601; **the colour data of the stream** | BT.601 stays for a stream without this data | 1080p of some encoders is BT.709 |
+| The setting | none; **Video decoding: Automatic or Software** | It takes effect at once and is kept for each device | A driver can have a fault that the app cannot see |

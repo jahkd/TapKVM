@@ -19,7 +19,7 @@ use tokio_tungstenite::tungstenite::Message;
 /// Where each new picture goes: the screen's surface on a phone, nothing in tests.
 pub type Sink = Arc<dyn Screen>;
 
-/// The pictures of a stream: where they go, and how they are decoded (D214).
+/// The pictures of a stream: where they go, and how they are decoded (D215).
 pub struct Output {
     pub sink: Sink,
     pub decoding: Arc<Decoding>,

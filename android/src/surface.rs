@@ -1,4 +1,4 @@
-//! The surface of the viewer and the decoder on it, between the threads (D214). The decoder
+//! The surface of the viewer and the decoder on it, between the threads (D215). The decoder
 //! thread uses both, and the main thread of the app takes the surface away and asks for the
 //! state four times a second. Video hardware can be slow or hang in each call, thus no call to
 //! it is made with the mutex held: the mutex is only for the notes below. `busy` says which

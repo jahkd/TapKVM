@@ -47,7 +47,7 @@ mod store;
 /// Whether each saved box answers (its chip on the list).
 mod status;
 
-/// Which decoder plays the stream (D214).
+/// Which decoder plays the stream (D215).
 pub mod decoder;
 
 /// The size and the colours that an H.264 stream says it has.

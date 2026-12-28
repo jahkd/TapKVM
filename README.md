@@ -114,7 +114,7 @@ Read the [security model](docs/SECURITY.md). Report a vulnerability privately, a
 | Build it, or run it in Docker | [docs/BUILD.md](docs/BUILD.md) · [docs/DOCKER.md](docs/DOCKER.md) |
 | Test it | [docs/TESTING.md](docs/TESTING.md) · by hand: [docs/TEST-PLAN.md](docs/TEST-PLAN.md) |
 | Add a board, a system or an adapter | [boards/README.md](boards/README.md) · [distros/README.md](distros/README.md) · [firmware/README.md](firmware/README.md) |
-| Know how it works, and why | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · [docs/DECISIONS.md](docs/DECISIONS.md) (D1–D214) |
+| Know how it works, and why | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · [docs/DECISIONS.md](docs/DECISIONS.md) (D1–D215) |
 | Write a client | [docs/PROTOCOL.md](docs/PROTOCOL.md) |
 | Take over the project, make a release | [docs/HANDOVER.md](docs/HANDOVER.md) · [docs/RELEASING.md](docs/RELEASING.md) |
 
@@ -125,7 +125,7 @@ Each release passes these checks ([docs/TESTING.md](docs/TESTING.md)):
 - More than 2200 Rust tests, with at least 93 % of the lines covered. The build fails below that value.
 - An end-to-end suite of about 400 checks against a real server in containers.
 - The unit tests, the package and the full installer in nine container images of six Linux distributions. The upgrade from the last release runs on all of them except Arch Linux.
-- Ten fuzz targets for the code that reads data from the network or from files.
+- Eleven fuzz targets for the code that reads data from the network or from files.
 - Checks of code style, licences and known vulnerabilities of each dependency.
 
 ## Repository layout
