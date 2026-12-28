@@ -52,6 +52,8 @@ edid_profile = "720p-auto"
 # The wanted mode of a USB or PCIe capture card (uvc), and the mode of the test pattern.
 # TapKVM uses the nearest mode that the card lists. The admin page's choice
 # (Settings → Video & audio → Capture card mode) overrides this for a card.
+# With 1920x1080 at 30, TapKVM uses a larger or faster mode of the card if the encoder and
+# the uplink budget permit it. To keep 1080p30, select it on the admin page.
 width = 1920
 height = 1080
 fps = 30
