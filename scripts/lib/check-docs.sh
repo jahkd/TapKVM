@@ -33,10 +33,12 @@
 #      in Rust, JavaScript, Java, shell and HTML (the admin page, the clients,
 #      the messages of the scripts); code itself is left alone.
 #   9. no remark about the test state ("untested", "unverified", "not tested",
-#      "never tested"). docs/TESTING.md has the one table of what was tested on
+#      "never tested", "to be tested"), also with emphasis or up to two words
+#      in between. docs/TESTING.md has the one table of what was tested on
 #      real devices. Not checked: that file, the records (docs/DECISIONS.md,
 #      docs/devlog/, docs/EXTERNAL-AUDIT*), released changelog sections, the
-#      name [Unreleased], code, `quoted` and "quoted" words and quotes.
+#      name [Unreleased], code, `quoted` and "quoted" words. Text in > lines
+#      is checked, because GitHub notes use it.
 # History is left as it was written: the changelogs and docs/devlog/ get only the
 # link check, docs/DECISIONS.md (a record of what was decided, old paths
 # included) is spared check 3. The vendored crates under third_party/ (their folders) are not
@@ -350,8 +352,14 @@ for f in srcs:
             bad.append(f"{f}:{n}: an em dash in a comment or message: use a colon, a comma or brackets")
 
 # 9. remarks about the test state: docs/TESTING.md is the only place for them
-STATE_RE = re.compile(r"(?<![\w-])(untested|unverified|unreleased|may not work"
-                      r"|(?:not|never|nobody)(?: (?:yet|been|fully))* (?:tested|verified|tried))(?![\w-])", re.I)
+STATE_RE = re.compile(r"(?<![\w-])(untested|unverified|unreleased|may not work|to be (?:tested|verified)"
+                      r"|(?:not|never|nobody|no one|\w+n[\x27\u2019]t)(?:[ -]\w+){0,2}[ -](?:tested|verified|tried))(?![\w-])", re.I)
+def state_text(line):
+    # What a person reads: no code, quoted words, comments or link targets, and no
+    # Markdown marks between the words. A digit before the mark makes it inches (5").
+    line = re.sub(r"`[^`]*`|(?<!\d)\"[^\"]*\"|\u201c[^\u201d]*\u201d|<!--.*?-->|\[Unreleased\]|(?<=\])\([^)]*\)", "", line)
+    line = re.sub(r"^\s*(?:>\s*)+|[*\[\]()]|(?<!\w)_+|_+(?!\w)", "", line)
+    return re.sub(r"\s+", " ", line).strip()
 STATE_SKIP = ("docs/TESTING.md", "docs/DECISIONS.md", "docs/devlog/", "docs/EXTERNAL-AUDIT")
 for f in files:
     if f.startswith(STATE_SKIP):
@@ -364,10 +372,7 @@ for f in files:
             continue
         if f in CHANGELOGS and line.startswith("## "):
             skip = not line.startswith("## [Unreleased]")
-        if fence or skip or line.lstrip().startswith(">"):
-            prose.append("")
-            continue
-        prose.append(re.sub(r"`[^`]*`|\"[^\"]*\"|\u201c[^\u201d]*\u201d|<!--.*?-->|\[Unreleased\]", "", line).strip())
+        prose.append("" if fence or skip else state_text(line))
     for n, line in enumerate(prose, 1):
         # The words can be on two lines: a match counts for the line where it starts.
         both = line + " " + prose[n] if n < len(prose) else line

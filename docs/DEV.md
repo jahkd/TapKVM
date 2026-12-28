@@ -276,6 +276,7 @@ comments and string literals in the files of the server, the clients and the
 scripts. These are Rust, JavaScript, Kotlin, shell and HTML files.
 
 Rule 9 refuses remarks about the state of tests ("untested", "not tested") in Markdown.
+Emphasis, brackets and up to two words between do not hide them, and `>` lines count too.
 That information has one place, the table "What was tested on real devices" in
 docs/TESTING.md. The records and the released changelog sections stay as they are.
 

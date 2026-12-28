@@ -47,7 +47,9 @@ USB port that can act as a device, and the modules to load again when capture or
 **A new capture driver:** each module in `[capture] modules` must map to the `backend` of the
 profile. The test `every_board_profile_maps_to_a_pipeline` checks it. Add the driver to
 `DRIVERS` in `crates/tapkvm-server/src/pipeline/backend.rs`, with the name that
-`v4l2-ctl --info` shows on the board (D156). For a new capture path or encoder, see
+`v4l2-ctl --info` shows on the board (D156). The bridge `tc358743` is an exception and does
+not go in `DRIVERS`. The backend must also have a pipeline in
+`crates/tapkvm-server/src/tests/golden/video-pipelines.txt`. For a new capture path or encoder, see
 [docs/HARDWARE.md](../docs/HARDWARE.md#add-a-board-or-an-operating-system).
 
 **Protected modules:** TapKVM keeps the modules of *all* profiles loaded on every board. Thus
@@ -65,8 +67,8 @@ refuses a profile marked `tested` that still has a `FROM-DOCS` value. To verify 
    - `tapkvm-server hardware` shows the TPM, the clock and the crypto instructions.
 3. Copy the real `model` into `fixtures/`. Also copy the outputs that the profile uses:
    `lsmod`, `aplay -l`, `v4l2-ctl --list-devices`, and `gpioinfo` for `[gpio]`.
-4. On the board, run `sudo scripts/pi-check.sh` (capture, encoder, sound, temperature,
-   power). From the PC, run `scripts/pi-smoke.sh <user>@<board>` (a viewer gets and decodes
+4. On the board, run `sudo /usr/share/tapkvm/scripts/pi-check.sh` (capture, encoder, sound,
+   temperature, power). In a source copy, it is `sudo scripts/pi-check.sh`. From the PC, run `scripts/pi-smoke.sh <user>@<board>` (a viewer gets and decodes
    video). Both must pass. Write down the frame rate and the bitrate.
 5. Check each `FROM-DOCS` value, correct it and remove the mark:
    - a GPIO line with a meter or an LED

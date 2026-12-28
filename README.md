@@ -27,7 +27,8 @@ You need no cloud service and no online account: the box serves everything itsel
 |---|---|
 | **The box** | A Raspberry Pi: Zero 2 W, 2, 3, 4, 5, 400 or 500. Or another board: [74 boards have a profile](docs/BOARDS.md). Or an x86-64 PC with Linux |
 | **An HDMI input** | A C790 (TC358743) board on the camera connector, a USB HDMI capture card, or the HDMI input that some RK3588 boards have |
-| **Keyboard and mouse for the source** | Nothing more on a board with a USB port that can act as a device, for example the Zero 2 W and the Pi 4. Other boards and PCs use a small adapter: an Arduino Micro, a Raspberry Pi Pico or a CH9329 |
+| **Keyboard and mouse for the source** | A USB data cable on a Zero 2 W. A Pi 4 also needs a USB-C power/data splitter, because its device port is the power port. [Some other boards](docs/BOARDS.md) also have a device port. The Pi 2, 3, 5, 400 and 500, and PCs, use a small adapter: an Arduino Micro, a Raspberry Pi Pico or a CH9329 |
+| **Power and storage** | The power supply for your board, and a microSD card of 8 GB or more for a Raspberry Pi. A Pi 3 and a Zero 2 W need 5 V and 2.5 A, and a Pi 5 needs 5 V and 5 A |
 | **For sound with a C790** | Four wires from the C790 to the pins of the Pi |
 
 The box runs on Raspberry Pi OS, Debian, Ubuntu, Fedora, Rocky Linux, AlmaLinux and Arch Linux. It needs a processor with ARMv7, ARM64, x86-64 or RISC-V 64. The Raspberry Pi 1, Zero and Zero W (ARMv6) are not supported.
@@ -51,13 +52,16 @@ Open `https://localhost:8443` and sign in with the name and the password from th
 ### Set up a box
 
 1. Install Raspberry Pi OS Lite (64-bit) and connect the HDMI input.
-2. Download `tapkvm-server_<version>_arm64.deb` from the [newest release](https://github.com/jahkd/TapKVM/releases/latest) to the box. A 32-bit system uses the `armhf` file, and a PC uses the `amd64` file.
+2. Download `tapkvm-server_<version>_arm64.deb` from the [newest release](https://github.com/jahkd/TapKVM/releases/latest) to the box. A 32-bit system uses the `armhf` file, a PC the `amd64` file and a RISC-V board the `riscv64` file.
+   Fedora, Rocky Linux and AlmaLinux use the `.rpm` file. For Arch Linux, see [docs/PLATFORMS.md](docs/PLATFORMS.md).
 3. Install it, and run the setup:
 
    ```bash
    sudo apt install ./tapkvm-server_*_arm64.deb
    sudo /usr/share/tapkvm/setup-pi.sh
    ```
+
+   With an `.rpm` file, the first command is `sudo dnf install ./<file>`.
 4. Restart the box when the setup asks for it. Then read the address and the password of the admin page:
 
    ```bash
@@ -77,6 +81,8 @@ On the admin page, open *Clients & users*, then *Add a client*. It gives a pairi
 | macOS (Apple Silicon) | `TapKVM-<version>-macos-apple-silicon.dmg` |
 | Linux (x86-64, ARM64, ARMv7), and a Raspberry Pi 3B or newer with a desktop | `.deb`, `.rpm` or `.tar.gz` |
 | Android 13 or newer (a preview) | `tapkvm-android-<version>.apk` |
+
+Linux systems with a glibc older than 2.35, for example Rocky Linux 9, use the `tapkvm-client-compat` files ([list](docs/PLATFORMS.md#the-client-a-window)).
 
 The desktop app can also start full screen at login, for a TV or a wall screen. More: [docs/CLIENT.md](docs/CLIENT.md) and [docs/ANDROID.md](docs/ANDROID.md).
 
@@ -118,7 +124,7 @@ Each release passes these checks ([docs/TESTING.md](docs/TESTING.md)):
 
 - More than 2200 Rust tests, with at least 93 % of the lines covered. The build fails below that value.
 - An end-to-end suite of about 400 checks against a real server in containers.
-- The package, the upgrade from the last release and the full installer on nine Linux distributions.
+- The unit tests, the package and the full installer in nine container images of six Linux distributions. The upgrade from the last release runs on all of them except Arch Linux.
 - Ten fuzz targets for the code that reads data from the network or from files.
 - Checks of code style, licences and known vulnerabilities of each dependency.
 

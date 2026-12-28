@@ -90,6 +90,7 @@ scripts/build-all.sh                # release builds in dist/prod/bin/<platform>
    - Root work is only in `netd`, and `netd` checks each request again.
    - Serious actions use `need_elev()` and write `audit(...)`.
    - Escape all text on the page (`esc()` or `textContent`). No inline JavaScript (strict CSP).
+   - Clients pin the certificate of the box. `--trust` of `tapkvm-test-client` is only for tests.
    - Never turn off a check of a signature or a certificate (D71).
 4. **Nothing writes to the system disk directly.** Use the database in RAM, and `db.mark_critical()` for security data.
 5. **Nothing specific to a board or a system** in code or scripts. It goes in `boards/` or `distros/` (D69).
@@ -117,7 +118,7 @@ The records are part of the change (D37):
 
 - **Stream handshake:** a client sends nothing before `auth_ok`. The server sends a `ping` directly after it, so clients and test helpers must answer or skip pings.
 - **The admin page is in the binary.** Build the server again to see a change. After a change of classes, run `scripts/build-css.sh` and commit `web/app.css`. Add a new page file to `@source` in `web/src/app.css`.
-- **`web/pure.js`** must not use `document`, `window`, `fetch`, timers or the clock. Its cases are in `crates/tapkvm-server/src/tests/js.rs`, and `cargo test` runs them (D68).
+- **JavaScript that does not need a page goes in `web/pure.js`** and gets a case in `crates/tapkvm-server/src/tests/js.rs`. `cargo test` runs the cases (D68). The file loads before `preview.js` and `app.js`. It must not use `document`, `window`, `fetch`, timers or the clock.
 - **`authorized_keys`:** never write it again from parsed keys. Use `add_keys_to_text` and `remove_key_from_text`, which keep unknown lines.
 - **A running server owns its database** (`tapkvm.lock`). Change it with `tapkvm-server admin …`, not with `--offline` or `init`.
 - **Unix socket paths must be shorter than 108 bytes.** Keep `TAPKVM_RUNTIME_DIR` short (`/tmp/tapkvm-dev-$USER`).

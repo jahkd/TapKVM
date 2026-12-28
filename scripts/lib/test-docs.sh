@@ -164,6 +164,22 @@ expect docs/GUIDE.md "It may not work." "\"may not work\""
 expect docs/GUIDE.md "An unreleased function." "\"unreleased\""
 expect docs/GUIDE.md $'The sound was not\ntested on a board.' "docs/GUIDE.md:4: \"not tested\""
 expect docs/GUIDE.md "## Untested boards" "docs/GUIDE.md:4: \"Untested\""
+# Emphasis, brackets, spaces and a word between do not hide the remark.
+expect docs/GUIDE.md "It is **not** tested." "docs/GUIDE.md:4: \"not tested\""
+expect docs/GUIDE.md "Not *yet* tested." "\"Not yet tested\""
+expect docs/GUIDE.md "It is not (yet) tested." "\"not yet tested\""
+expect docs/GUIDE.md "It is _untested_." "\"untested\""
+expect docs/GUIDE.md "It is not  tested." "\"not tested\""
+expect docs/GUIDE.md "It is not-tested." "\"not-tested\""
+expect docs/GUIDE.md "It wasn't tested." "\"wasn't tested\""
+expect docs/GUIDE.md "It hasn’t been tested." "\"hasn’t been tested\""
+expect docs/GUIDE.md "It is not properly tested." "\"not properly tested\""
+expect docs/GUIDE.md "It is not actually tested." "\"not actually tested\""
+expect docs/GUIDE.md "No one has tested it." "\"No one has tested\""
+expect docs/GUIDE.md "Nobody has tested it." "\"Nobody has tested\""
+expect docs/GUIDE.md "The sound is to be tested." "\"to be tested\""
+expect docs/GUIDE.md 'A 5" screen is untested on a 7" screen.' "\"untested\""
+expect docs/GUIDE.md $'> [!NOTE]\n> The sound is untested.' "docs/GUIDE.md:5: \"untested\""
 expect CHANGELOG.md $'## [Unreleased]\n- The sound is untested.' "CHANGELOG.md:4: \"untested\""
 allowed CHANGELOG.md $'## [Unreleased]\n- The sound works.\n## [1.0.0]\n- The sound is untested.'
 allowed docs/devlog/2026-01-01.md "The sound was not tested."
@@ -172,6 +188,9 @@ allowed docs/GUIDE.md "Add a line under [Unreleased]."
 allowed docs/GUIDE.md 'The value `untested` and the word "untested" are names.'
 allowed docs/GUIDE.md $'```\nstate: untested\n```'
 allowed docs/GUIDE.md "The script does not test the sound. The boards that a person tested are in the table."
+allowed docs/GUIDE.md 'A 5" screen has the state "untested" in the list.'
+allowed docs/GUIDE.md "The link [state](https://example.invalid/untested) has a name."
+allowed docs/GUIDE.md "It does not start. Tested boards are in the table."
 for f in docs/TESTING.md docs/EXTERNAL-AUDIT.md docs/EXTERNAL-AUDIT-2.md; do
   printf '# Record\n' > "$f"; git add -A
   allowed "$f" "The sound was never tested."

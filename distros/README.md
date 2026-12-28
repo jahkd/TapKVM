@@ -14,9 +14,11 @@ description, so that any pair works (D69).
 | DietPi, Alpine, openSUSE | no: the installer stops and gives the reason |
 | FreeBSD and other BSDs | no: capture (V4L2), the USB gadget, systemd, NetworkManager and nftables are parts of Linux |
 
-`scripts/test-distros.sh` runs in containers of nine systems, from Debian to Arch, for
-each release. It does the unit tests, the package install, the upgrade and the full
-installer with systemd. [docs/PLATFORMS.md](../docs/PLATFORMS.md#linux-distributions-for-the-box)
+`scripts/test-distros.sh` runs in nine container images of six distributions, for each
+release. It does the unit tests, the package install and the full installer with
+systemd. It also does the upgrade from the last release, on all of them except Arch Linux.
+On Arch Linux, the package is the update package, which the test unpacks as a device does.
+[docs/PLATFORMS.md](../docs/PLATFORMS.md#linux-distributions-for-the-box)
 has the table for each system.
 
 Related systems match through `ID_LIKE`: Linux Mint is Ubuntu, EuroLinux is Enterprise

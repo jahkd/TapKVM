@@ -8,7 +8,7 @@ Open an [issue](https://github.com/jahkd/TapKVM/issues) with these data:
 
 - the version of the box and of the app, the board and the operating system
 - what you did, what you expected and what occurred
-- for a problem with the picture or a new board, the output of `scripts/pi-check.sh`, which you run on the box.
+- for a problem with the picture or a new board, the output of `sudo /usr/share/tapkvm/scripts/pi-check.sh` on the box. In a source copy, it is `sudo scripts/pi-check.sh`.
 
 Remove passwords, addresses and names before you send a log.
 

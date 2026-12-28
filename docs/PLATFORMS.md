@@ -35,7 +35,7 @@ entries in [DECISIONS.md](https://github.com/jahkd/TapKVM/blob/main/docs/DECISIO
 | Old PC (32-bit x86, i386, i686) | any | ❌ | ❌ |
 | Raspberry Pi Zero, Zero W and 1 (ARMv6) | any | ❌ | ❌ |
 
-`arm64`, `armhf`, `amd64` and `riscv64` are the names in the package files. The Linux client needs a desktop. A ✅ means that each release has a package for the device. CI installs the `amd64` build on nine Linux distributions. It also tests the ARM packages on an imitated ARM processor.
+`arm64`, `armhf`, `amd64` and `riscv64` are the names in the package files. The Linux client needs a desktop. A ✅ means that each release has a package for the device. CI installs the `amd64` build in nine container images of six Linux distributions. It also tests the ARM packages on an imitated ARM processor.
 
 ## The box (server)
 
