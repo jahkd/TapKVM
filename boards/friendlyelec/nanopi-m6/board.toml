@@ -28,6 +28,8 @@ monitor = "none"
 [video]
 # FROM-DOCS: the RK3588 hardware encoder with MPP (vendor kernels), not measured on this board
 max_fps_1080 = 60
+# FROM-DOCS: the RK3588 encodes 8K30 with MPP, 16 times the pixels of 1080p30
+second_stream = true
 max_bitrate_kbps = 0
 max_fps = 0
 

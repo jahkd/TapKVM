@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 /// H.264 hardware stops at this width. The height is the largest that level 5.1 has with it.
 pub const MAX_SIZE: (u32, u32) = (4096, 2304);
 /// An encoder must be this many percent as fast as the video.
-const MARGIN: u32 = 150;
+pub const MARGIN: u32 = 150;
 
 /// The highest frame rate for each size class. 0: pictures of this size are scaled down.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

@@ -44,6 +44,7 @@ fn args(c: &Candidate, level: Level, source: &str) -> Vec<String> {
         test_overlay: false,
         pi_codec: crate::v4l2::pi_codec(),
         milli: None,
+        light: None,
     });
     // `-q videotestsrc … ! caps ! encoder …`: what follows the caps is the real pipeline.
     let second = all.iter().enumerate().filter(|(_, a)| *a == "!").nth(1).map_or(all.len(), |(i, _)| i);

@@ -89,6 +89,7 @@ refuses a profile marked `tested` that still has a `FROM-DOCS` value. To verify 
 | `max_fps_1080` | Highest frame rate at 1080p that the board can do (0 = the limit of the encoder). It can only make the limit of the encoder lower (D134) |
 | `max_fps` | Highest frame rate at any size (0 or absent = the limit of the encoder) |
 | `max_bitrate_kbps` | Recommended top bitrate (D133). The quality levels scale down to it. 0 or absent = no limit. Set it for boards that are slow to encrypt and send the stream (Zero 2 W 4000, Pi 3 5000) |
+| `second_stream` | `true`: the encoder has room for the main stream and the light stream together. Only with a source for the chip. Absent = `false` |
 
 ### Suggested pins (`[gpio]`, `[serial]`, D134)
 

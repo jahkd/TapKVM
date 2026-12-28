@@ -74,6 +74,7 @@ fn golden_video_pipelines() {
                         test_overlay: true,
                         pi_codec: true,
                         milli: None,
+                        light: None,
                     };
                     out.push_str(&format!(
                         "[{} {} | {label} | zero_copy={zero_copy}]\n{}\n",
@@ -103,6 +104,7 @@ fn golden_video_pipelines() {
                 test_overlay: false,
                 pi_codec: true,
                 milli: None,
+                light: None,
             };
             out.push_str(&format!("[{} | format={fmt:?} colorimetry={col:?}]\n{}\n", b.as_str(), video_args(&p).join(" ")));
         }
@@ -124,10 +126,54 @@ fn golden_video_pipelines() {
             test_overlay: false,
             pi_codec: false,
             milli: None,
+            light: None,
         };
         out.push_str(&format!("[uvc v4l2 (not a Pi) | {label}]\n{}\n", video_args(&p).join(" ")));
     }
     check("video-pipelines.txt", &out);
+}
+
+/// The pipelines with the second, lighter stream. They have a file of their own: the one
+/// above shows that nothing changes without it.
+#[test]
+fn golden_two_streams() {
+    use Encoder::*;
+    let mut out = String::new();
+    let light = Some(Level { width: 1280, height: 720, fps: 30, bitrate_kbps: 2000 });
+    for (label, width, height, fps, bitrate_kbps) in
+        [("1080p60", 1920, 1080, 60, 12_000), ("1440p60", 2560, 1440, 60, 18_000), ("4K30", 3840, 2160, 30, 20_000)]
+    {
+        for encoder in [Mpp, Jetson, Nvenc, Va, VaLp, Qsv, X264, OpenH264] {
+            for (backend, pixel_format) in
+                [(Backend::HdmiRx, Some("NV12")), (Backend::Uvc, None), (Backend::Uvc, Some("BGR")), (Backend::Test, None)]
+            {
+                let p = VideoParams {
+                    backend,
+                    encoder,
+                    element: None,
+                    va_rate: VaRate::Vbr,
+                    device: "/dev/video0".into(),
+                    src: SourceMode { width, height, fps },
+                    level: Level { width, height, fps, bitrate_kbps },
+                    keyframe_interval_s: 1,
+                    zero_copy: false,
+                    pixel_format,
+                    colorimetry: None,
+                    test_overlay: false,
+                    pi_codec: false,
+                    milli: None,
+                    light,
+                };
+                out.push_str(&format!(
+                    "[{} {} {pixel_format:?} | {label}]\n{}\n",
+                    backend.as_str(),
+                    encoder.as_str(),
+                    video_args(&p).join(" ")
+                ));
+            }
+        }
+    }
+    check("video-pipelines-two.txt", &out);
 }
 
 #[test]

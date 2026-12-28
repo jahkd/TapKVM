@@ -28,6 +28,8 @@ monitor = "none"
 [video]
 # FROM-DOCS: NVENC through nvv4l2h264enc on JetPack; x264 (at most 30 fps) on a mainline kernel
 max_fps_1080 = 60
+# FROM-DOCS: NVENC of this module encodes several 1080p60 streams at once
+second_stream = true
 max_bitrate_kbps = 0
 max_fps = 0
 

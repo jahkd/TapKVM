@@ -441,6 +441,7 @@ impl Sup {
             test_overlay: self.test_overlay,
             pi_codec: self.pi_codec,
             milli: self.card.and_then(|m| m.milli),
+            light: None,
         };
         let args = pipeline::video_args(&params);
         let cmdline = pipeline::command_line(&app.cfg, &args);

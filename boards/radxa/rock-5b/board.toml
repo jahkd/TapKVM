@@ -39,6 +39,8 @@ monitor = "none"
 # Highest frame rate at 1080p this board's own encoder sustains (0 = decide from the encoder).
 # FROM-DOCS: the RK3588 hardware encoder with MPP (vendor kernels), not measured on this board
 max_fps_1080 = 60
+# FROM-DOCS: the RK3588 encodes 8K30 with MPP, 16 times the pixels of 1080p30
+second_stream = true
 
 [usb_gadget]
 # Can a USB port act as a keyboard/mouse for the HDMI source (D44)?

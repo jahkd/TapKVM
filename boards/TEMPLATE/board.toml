@@ -47,6 +47,9 @@ max_fps_1080 = 0
 max_bitrate_kbps = 0
 # Highest frame rate at any size (0 = the encoder's).
 max_fps = 0
+# The encoder has room for the main stream and a second one in 720p30. Set it only
+# with a source for the chip.
+second_stream = false
 
 [usb_gadget]
 # Can a USB port act as a keyboard/mouse for the HDMI source (D44)?

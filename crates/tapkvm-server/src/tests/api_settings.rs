@@ -333,7 +333,7 @@ async fn update_risks_ask_first_and_reach_the_helper_as_flags() {
 #[tokio::test]
 async fn video_beyond_the_board_limit_asks_first_and_is_kept() {
     crate::api::settings::TEST_BOARD_VIDEO
-        .with(|t| *t.borrow_mut() = Some(crate::board::Video { max_fps_1080: 0, max_bitrate_kbps: 2500, max_fps: 0 }));
+        .with(|t| *t.borrow_mut() = Some(crate::board::Video { max_fps_1080: 0, max_bitrate_kbps: 2500, ..Default::default() }));
     let (app, mut rx) = test_app();
     // The limit is read when the pipeline starts, so a change restarts it.
     let mut restarts = move || {

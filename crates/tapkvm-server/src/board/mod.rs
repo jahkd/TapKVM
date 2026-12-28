@@ -145,6 +145,10 @@ pub struct Video {
     /// Recommended highest frame rate (0 = no cap beyond the encoder's).
     #[serde(default)]
     pub max_fps: u32,
+    /// The chip encodes the main stream and the light one at the same time with much room
+    /// left. Only with a source for the chip (`pipeline/second.rs`).
+    #[serde(default)]
+    pub second_stream: bool,
 }
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]

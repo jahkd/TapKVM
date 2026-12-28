@@ -18,6 +18,7 @@ mod audio;
 mod backend;
 mod encoder;
 pub mod limit;
+pub mod second;
 pub mod trial;
 mod video;
 
@@ -26,7 +27,7 @@ pub use backend::{Backend, detect_backend, no_device};
 #[cfg(test)]
 pub use encoder::LINUX_ORDER;
 pub use encoder::{Candidate, Encoder, VaRate, auto_order, encoder_of, more_elements, va_rate};
-pub use video::{VideoParams, video_args};
+pub use video::{VideoParams, is_light_failure, video_args};
 
 use crate::config::Config;
 use std::process::Stdio;
@@ -79,7 +80,34 @@ pub fn spawn(cfg: &Config, args: &[String]) -> std::io::Result<Child> {
 /// [`spawn`] with a VA driver ([`Candidate::va_driver`]). `background`: behind the
 /// other programs, so that a measurement does not take the processor from the video.
 pub fn spawn_with(cfg: &Config, args: &[String], va_driver: Option<&str>, background: bool) -> std::io::Result<Child> {
-    let mut c = gst_command(&cfg.video.gst_launch, va_driver);
+    start(gst_command(&cfg.video.gst_launch, va_driver), args, background)
+}
+
+/// What the light stream sends.
+#[cfg(unix)]
+pub type LightOut = tokio::net::unix::pipe::Receiver;
+#[cfg(not(unix))]
+pub type LightOut = tokio::io::Empty;
+
+/// [`spawn_with`] for a pipeline with two streams: the light one comes out of the second
+/// value. The child writes to it through its standard input (`LIGHT_FD` in `video.rs`).
+pub fn spawn_two(cfg: &Config, args: &[String], va_driver: Option<&str>) -> std::io::Result<(Child, LightOut)> {
+    #[cfg(unix)]
+    {
+        let (tx, rx) = tokio::net::unix::pipe::pipe()?;
+        let mut c = gst_command(&cfg.video.gst_launch, va_driver);
+        // The command owns the write end and closes it here after the start.
+        c.stdin(Stdio::from(tx.into_blocking_fd()?));
+        Ok((start(c, args, false)?, rx))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (cfg, args, va_driver);
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
+}
+
+fn start(mut c: Command, args: &[String], background: bool) -> std::io::Result<Child> {
     c.args(args).stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(unix)]
     // SAFETY: setrlimit and nice are async-signal-safe; nothing else runs in the child before exec.
@@ -145,6 +173,21 @@ mod tests {
         assert!(describe_exit(&out.status).contains("SIGABRT"), "{}", describe_exit(&out.status));
         let ok = spawn(&cfg, &["-c".into(), "exit 3".into()]).unwrap().wait().await.unwrap();
         assert!(describe_exit(&ok).contains('3'));
+    }
+
+    /// The two streams of one process do not mix, and both end with it.
+    #[tokio::test]
+    async fn a_child_with_two_streams() {
+        use tokio::io::AsyncReadExt;
+        let mut cfg = crate::config::Config::default();
+        cfg.video.gst_launch = "/bin/sh".into();
+        let (child, mut light) = spawn_two(&cfg, &["-c".into(), "echo main; echo light >&0".into()], None).unwrap();
+        let mut text = String::new();
+        light.read_to_string(&mut text).await.unwrap();
+        assert_eq!(text, "light\n");
+        assert_eq!(String::from_utf8_lossy(&child.wait_with_output().await.unwrap().stdout), "main\n");
+        cfg.video.gst_launch = "/nonexistent/gst-launch-1.0".into();
+        assert!(spawn_two(&cfg, &[], None).is_err());
     }
 }
 

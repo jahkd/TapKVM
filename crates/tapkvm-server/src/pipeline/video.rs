@@ -33,7 +33,14 @@ pub struct VideoParams {
     pub pi_codec: bool,
     /// The rate of the source when it is not a whole number, see `v4l2::CardMode`.
     pub milli: Option<u32>,
+    /// The second, lighter stream. `None`: the text is the one without it, byte for byte.
+    pub light: Option<Level>,
 }
+
+/// The light stream goes to this file descriptor of `gst-launch-1.0`. It is its standard
+/// input, which it never reads: so [`super::spawn_two`] can give it a pipe with no code of
+/// its own in the child process.
+const LIGHT_FD: u32 = 0;
 
 /// Build `gst-launch-1.0` arguments for the video pipeline.
 pub fn video_args(p: &VideoParams) -> Vec<String> {
@@ -105,6 +112,9 @@ pub fn video_args(p: &VideoParams) -> Vec<String> {
         )),
     }
 
+    if p.light.is_some() {
+        add("! tee name=both");
+    }
     if p.backend != Backend::Test {
         // ---- frame rate reduction (cheap: just drops buffers)
         if l.fps < src.fps && !jpeg_drop {
@@ -121,6 +131,55 @@ pub fn video_args(p: &VideoParams) -> Vec<String> {
         }
     }
 
+    add(&encoder_text(p, l));
+    add("! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false");
+
+    if let Some(light) = p.light {
+        // What reaches the tee: the test picture has the size of the main stream, and a
+        // card with JPEG has lost frames before its decoder.
+        let (width, height) = if p.backend == Backend::Test { (l.width, l.height) } else { (src.width, src.height) };
+        let fps = if p.backend == Backend::Test || jpeg_drop { l.fps } else { src.fps };
+        add("both.");
+        if light.fps < fps {
+            add(&format!("! videorate drop-only=true ! video/x-raw,framerate={}/1", light.fps));
+        }
+        // The queue gives this stream a thread of its own. It drops pictures when the light
+        // stream is late, so the main stream never waits for it.
+        add("! queue name=light-queue leaky=downstream max-size-buffers=1 max-size-bytes=0 max-size-time=0");
+        let mut text = encoder_text(p, light);
+        let element = p.element.as_deref().unwrap_or(p.encoder.element());
+        // An error message has the name of its element: see `is_light_failure`.
+        text = text.replacen(&format!(" {element} "), &format!(" {element} name=light "), 1);
+        if (light.width, light.height) != (width, height) {
+            let size = format!("width={},height={}", light.width, light.height);
+            if p.encoder == Encoder::Jetson {
+                // The converter of the Jetson scales in its hardware.
+                text = text.replacen("format=NV12", &format!("format=NV12,{size}"), 1);
+            } else {
+                add(&format!("! videoscale ! video/x-raw,{size}"));
+            }
+        }
+        add(&text);
+        add(&format!(
+            "! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd={LIGHT_FD} sync=false async=false"
+        ));
+    }
+    a
+}
+
+/// Is this error message about the light stream only?
+pub fn is_light_failure(text: &str) -> bool {
+    [":light:", ":light-queue:"].iter().any(|n| text.contains(n))
+}
+
+/// The conversion for the encoder of `p` and the encoder itself, for one stream.
+fn encoder_text(p: &VideoParams, l: Level) -> String {
+    let mut text = String::new();
+    let mut add = |s: &str| {
+        text.push_str(s);
+        text.push(' ');
+    };
+    let pi_hw = p.encoder == Encoder::V4l2 && p.pi_codec;
     // These two encoders have no conversion of their own below. The formats that
     // they take come first in the list, the others of a capture card do not.
     let plain = |f: &str| ["MJPG", "NV12", "I420", "YUY2", "UYVY"].contains(&f);
@@ -196,14 +255,54 @@ pub fn video_args(p: &VideoParams) -> Vec<String> {
         )),
         Encoder::Mf => add(&format!("! videoconvert ! mfh264enc low-latency=true bitrate={kbps} gop-size={kf}")),
     }
-
-    add("! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false");
-    a
+    text
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const LIGHT: Level = Level { width: 1280, height: 720, fps: 30, bitrate_kbps: 2000 };
+
+    /// The text of the main stream stays the same with a second stream, apart from the tee.
+    #[test]
+    fn a_second_stream_changes_nothing_in_the_first() {
+        use Encoder::*;
+        for encoder in [Mpp, Jetson, Nvenc, Va, VaLp, Qsv, X264, OpenH264] {
+            for (src_fps, fps) in [(60, 60), (60, 30), (30, 30)] {
+                let l = Level { width: 1920, height: 1080, fps, bitrate_kbps: 12_000 };
+                let mut p = params(Backend::Uvc, encoder, l);
+                (p.src.fps, p.pi_codec) = (src_fps, false);
+                let one = video_args(&p).join(" ");
+                p.light = Some(LIGHT);
+                let two = video_args(&p).join(" ");
+                let (main, light) = two.split_once(" both. ! ").unwrap_or_else(|| panic!("{two}"));
+                assert_eq!(main.replacen(" ! tee name=both", "", 1), one, "{encoder:?}");
+                assert_eq!(two.matches("v4l2src").count(), 1, "one capture");
+                assert!(light.ends_with("! fdsink fd=0 sync=false async=false"), "{light}");
+                assert_eq!(light.contains("videorate drop-only=true ! video/x-raw,framerate=30/1"), fps == 60, "{src_fps} {fps}: {light}");
+                assert!(light.contains("width=1280,height=720"), "{light}");
+                assert!(light.contains(" name=light ") && light.contains("leaky=downstream max-size-buffers=1"), "{light}");
+            }
+        }
+    }
+
+    /// The test picture is made in the size of the main stream, and a source of 720p30
+    /// needs no scaler and no other frame rate.
+    #[test]
+    fn the_light_stream_scales_only_what_it_must() {
+        let l = Level { width: 3840, height: 2160, fps: 60, bitrate_kbps: 20_000 };
+        let mut p = params(Backend::Test, Encoder::Nvenc, l);
+        p.light = Some(LIGHT);
+        let a = video_args(&p).join(" ");
+        assert!(a.contains("both. ! videorate drop-only=true ! video/x-raw,framerate=30/1 ! queue"), "{a}");
+        assert!(a.contains("! videoscale ! video/x-raw,width=1280,height=720 ! videoconvert"), "{a}");
+        let mut p = params(Backend::Uvc, Encoder::Nvenc, Level { bitrate_kbps: 6000, ..LIGHT });
+        (p.src, p.light) = (SourceMode { width: 1280, height: 720, fps: 30 }, Some(LIGHT));
+        let a = video_args(&p).join(" ");
+        assert!(!a.contains("videorate") && !a.contains("videoscale"), "{a}");
+        assert!(a.contains("nvh264enc name=light bitrate=2000 gop-size=30"), "{a}");
+    }
 
     fn params(backend: Backend, encoder: Encoder, level: Level) -> VideoParams {
         VideoParams {
@@ -221,6 +320,7 @@ mod tests {
             test_overlay: true,
             pi_codec: true,
             milli: None,
+            light: None,
         }
     }
 
@@ -345,6 +445,7 @@ mod gpu_tests {
             test_overlay: false,
             pi_codec: true,
             milli: None,
+            light: None,
         };
         video_args(&p).join(" ")
     }
@@ -410,6 +511,7 @@ mod gpu_tests {
                 test_overlay: false,
                 pi_codec: false,
                 milli: None,
+                light: None,
             })
             .join(" ")
         };

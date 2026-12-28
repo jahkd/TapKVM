@@ -826,6 +826,7 @@ async fn print_pipelines(mut cfg: Config, backend: Option<String>) -> anyhow::Re
             test_overlay: pipeline::element_exists(&cfg, "timeoverlay").await,
             pi_codec: crate::v4l2::pi_codec(),
             milli: card.and_then(|m| m.milli),
+            light: None,
         };
         println!(
             "\n# level {i}: {}x{}@{} {} kbps\n{}",
