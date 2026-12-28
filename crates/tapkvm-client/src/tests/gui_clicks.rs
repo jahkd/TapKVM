@@ -80,6 +80,8 @@ impl Win {
             focused: true,
             time: Some(self.t),
             events,
+            // As graphics chips have it. The default of egui is too small for a 4K picture.
+            max_texture_side: Some(8192),
             ..Default::default()
         };
         if std::mem::take(&mut self.close) {
@@ -957,6 +959,60 @@ fn the_mouse_stays_right_when_the_picture_changes_its_size() {
     assert!(ways[1].0 < ways[0].0 && ways[4].0 < ways[1].0, "pixels of the picture that shows: {ways:?}");
     // One pixel of the smallest picture is three of the main stream.
     assert!(ways[0].0 > 40 && ways.iter().all(|x| (x.1 - ways[0].1).abs() <= 3.0), "{ways:?}");
+}
+
+/// The mouse of this window and the calculation of the box together: a hand that moves the
+/// same way moves the pointer the same way in the main and in the light stream, also in many
+/// small steps and when the stream changes in the middle.
+#[test]
+fn the_window_and_the_box_move_the_pointer_as_far_in_both_streams() {
+    use crate::config::Scaling;
+    use tapkvm_proto::mouse::MainPixels;
+    for (main, light) in
+        [((1920, 1080), (1280, 720)), ((2560, 1440), (1280, 720)), ((1920, 1200), (1152, 720)), ((3840, 2160), (1280, 720))]
+    {
+        let (mut a, mut rx) = playing(true);
+        let mut w = Win::new();
+        a.current.as_mut().unwrap().profile.scaling = Scaling::Fit;
+        kvm(&a, |k| (k.you, k.mode) = (true, "relative".into()));
+        let mut seq = 1;
+        // Where the pointer of the source is after `steps`, each with the stream at that time.
+        let mut hand = |steps: &[((usize, usize), egui::Vec2)]| {
+            let (mut boxed, mut at) = (MainPixels::default(), (0i32, 0i32));
+            let mut shows = (0, 0);
+            for (stream, step) in steps {
+                if shows != *stream {
+                    (shows, seq) = (*stream, seq + 1);
+                    let (pw, ph) = shows;
+                    a.shared.lock().unwrap().frame = Some(Frame { w: pw, h: ph, rgba: vec![255; pw * ph * 4], seq });
+                    w.frames(&mut a, 2);
+                    sent(&mut rx);
+                }
+                w.frame(&mut a, vec![egui::Event::PointerMoved(egui::pos2(400.0, 300.0)), egui::Event::MouseMoved(*step)]);
+                for m in sent(&mut rx) {
+                    if let Control::KvmMove { dx, dy, .. } = m {
+                        let seen = Some((shows.0 as u32, shows.1 as u32));
+                        let (x, y) = boxed.of((main.0 as f64, main.1 as f64), seen, dx, dy);
+                        at = (at.0 + i32::from(x), at.1 + i32::from(y));
+                    }
+                }
+            }
+            at
+        };
+        // One pixel of the picture is up to three of the main stream, and the rest of a movement waits.
+        let near = |a: (i32, i32), b: (i32, i32)| a.0.abs_diff(b.0) <= 4 && a.1.abs_diff(b.1) <= 4;
+        for steps in [vec![egui::vec2(120.0, -60.0)], vec![egui::vec2(0.7, -0.3); 200], vec![egui::vec2(-3.0, 5.0); 40]] {
+            let on = |s: (usize, usize)| steps.iter().map(|v| (s, *v)).collect::<Vec<_>>();
+            let want = hand(&on(main));
+            assert!(want.0.abs() > 100 && want.1.abs() > 50, "{want:?}");
+            let got = hand(&on(light));
+            assert!(near(got, want), "{main:?} {light:?}: {got:?}, not {want:?}");
+            let half = steps.len() / 2;
+            let mixed: Vec<_> = steps.iter().enumerate().map(|(i, v)| (if i < half { main } else { light }, *v)).collect();
+            let got = hand(&mixed);
+            assert!(near(got, want), "a change in the middle, {main:?}: {got:?}, not {want:?}");
+        }
+    }
 }
 
 /// The statistics name the size of the picture that shows: a box can send a smaller stream.

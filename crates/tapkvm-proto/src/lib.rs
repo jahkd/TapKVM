@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 
 pub mod api;
 pub mod h264;
+pub mod mouse;
 #[cfg(feature = "test-support")]
 pub mod samples;
 pub mod yuv;

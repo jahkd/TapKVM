@@ -25,6 +25,7 @@ use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tapkvm_proto::Control;
+use tapkvm_proto::mouse::MainPixels;
 use tracing::{info, warn};
 
 /// Absolute pointer range in the HID report descriptor (0..=32767).
@@ -86,8 +87,8 @@ struct Inner {
     rel: RelMouse,
     /// Last absolute position (absolute mode), so "buttons up" doesn't jump.
     abs_pos: (f32, f32),
-    /// Parts of a pixel that [`Inner::main_pixels`] still has to move.
-    rest: (f64, f64),
+    /// A movement of a viewer, in pixels of the main stream.
+    moved: MainPixels,
     last_input: Instant,
 }
 
@@ -96,19 +97,6 @@ struct Inner {
 pub const DRAG_STEP_PX: f64 = 8.0;
 
 impl Inner {
-    /// A movement in pixels of the picture that the viewer sees, in pixels of the main
-    /// stream. The light stream is smaller, so one of its pixels is more than one there.
-    fn main_pixels(&mut self, main: (f64, f64), seen: Option<(u32, u32)>, dx: i16, dy: i16) -> (i16, i16) {
-        let Some((w, h)) = seen.filter(|(w, h)| (f64::from(*w), f64::from(*h)) != main && *w > 0 && *h > 0) else {
-            self.rest = (0.0, 0.0);
-            return (dx, dy);
-        };
-        let x = f64::from(dx) * main.0 / f64::from(w) + self.rest.0;
-        let y = f64::from(dy) * main.1 / f64::from(h) + self.rest.1;
-        self.rest = (x - x.round(), y - y.round());
-        (x.round() as i16, y.round() as i16)
-    }
-
     /// Mouse reports for a pointer update, like a real mouse would produce:
     /// the pointer first travels to the new position with the buttons as they
     /// were, then the buttons change (so a press lands exactly where the user
@@ -205,7 +193,7 @@ impl Default for Kvm {
                 buttons: 0,
                 rel: RelMouse::new(8, 1.0),
                 abs_pos: (0.5, 0.5),
-                rest: (0.0, 0.0),
+                moved: MainPixels::default(),
                 last_input: Instant::now(),
             }),
             tx: Mutex::new(None),
@@ -606,7 +594,7 @@ impl Kvm {
         let screen = app.hub.video_config().map(|v| (v.width as f64, v.height as f64)).unwrap_or((1920.0, 1080.0));
         let seen = app.hub.picture_of(viewer);
         let mut inner = self.inner.lock().unwrap();
-        let (dx, dy) = inner.main_pixels(screen, seen, dx, dy);
+        let (dx, dy) = inner.moved.of(screen, seen, dx, dy);
         let reports = inner.move_reports(mode, screen, dx, dy, buttons, wheel);
         drop(inner);
         for r in reports {
@@ -1017,7 +1005,7 @@ mod tests {
             buttons: 0,
             rel: RelMouse::new(8, 1.0),
             abs_pos: (0.5, 0.5),
-            rest: (0.0, 0.0),
+            moved: MainPixels::default(),
             last_input: Instant::now(),
         }
     }
