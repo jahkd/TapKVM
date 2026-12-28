@@ -3420,3 +3420,18 @@ RUSTSEC-2026-0724: one D-Bus message with an unknown header field or flag stops 
 | The correction | an exception in `deny.toml`; no screen reader support; zbus 6.9; **a patched copy** | `third_party/zbus`: version 5.19.0 with small changes, listed in `third_party/README.md` | egui needs zbus 5, and only 6.9 has the correction. An exception leaves the fault, and a person who uses a screen reader needs the support |
 | The check | trust the copy; **a test on real message bytes** | `crates/tapkvm-client/tests/dbus.rs` | It fails with the published version |
 | The end | keep it; **remove it when egui uses zbus 6.9 or later** | `third_party/README.md` has the steps | `cargo deny` does not check a copy |
+
+## D214 — Each step of a release has a script, for each kind of release (2026-12-28)
+
+For 1.5.1, many steps were done with scripts that were not in the project. A new maintainer could not repeat them.
+
+| Question | Options (chosen in bold) | Result | Reason |
+|---|---|---|---|
+| Where the steps are | text only; one large script; **few scripts with subcommands** | `release.sh` (version, tag, joint release, publish), `release-check.sh`, `release-github.sh`, `release-macos.sh`, with shared functions in `lib/release-lib.sh` | Each step can be done again alone, and nothing is public before `publish` |
+| Kinds of release | full only; **server, clients, full** | One list of commands for each. Only the joint release moves "Latest" (D199) | The parts have separate releases (D190) |
+| Checks before the tag | a list in the document; **a script, compared with ci.yml by a test** | A new CI job without a step fails the gate | The list in the document could become old (D184) |
+| No disk image from GitHub | `MACOS_BUILT_LOCALLY=1`; add the file after the draft; **make the draft from the files of CI and the disk image of a Mac** | Only if the macOS build of GitHub ended without an image, and all other jobs are good | GitHub gets its try each time. The draft is complete when it is made |
+| Provenance of such a release | none is checked; **the two signed lists** | `release-client` did not run, so there is no provenance. `check-draft` says it | Only that job writes it |
+| Provenance of a file that CI built | trust the draft; **read the record at GitHub: workflow, tag, commit** | The signature of the record is not checked, because gh 2.46 has no `attestation` command | A newer gh can check it by hand |
+| Secrets | explain by word of mouth; **one table, and a command that shows no value** | A test puts false secrets in each place and looks for them in the output, the logs and the arguments | A new maintainer can start, and nothing leaks |
+| Free space after a release | `docker prune`; **a list of named things of TapKVM** | `clean-stale.sh --after-release`, and `--delete` | Prune also takes the images of other projects |
