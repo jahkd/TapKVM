@@ -566,3 +566,57 @@ fn a_database_of_a_later_version_opens_and_keeps_what_is_not_known() {
     assert_eq!(db.setting(LATER).unwrap().as_deref(), Some("kept"));
     let _ = std::fs::remove_dir_all(&d);
 }
+
+/// The video settings of 1.6.0 (D215, D216) in a backup, as the start after the restore reads it.
+/// A backup of 1.6.0 brings its own. An older one does not know them, so this box keeps what
+/// it has. One without a list of settings (before 1.0.12) brings the defaults and says so.
+#[test]
+fn a_restore_handles_the_video_settings_of_this_version() {
+    use crate::pipeline::{limit::MaxMode, second::SecondStream};
+    use crate::restore_sync::{KEY_KNOWN, KEY_VERSION, stamp};
+    let d = crate::testtmp::dir("restore-video");
+    let keys = ["video.encoder_mode", "video.max_mode", "video.second_stream"];
+    let here = ["software", "1080p60", "off"];
+    let of_backup = ["nvh264enc", "1440p60", "on"];
+    let set = |db: &Db, v: [&str; 3]| keys.iter().zip(v).for_each(|(k, v)| db.set_setting(k, v).unwrap());
+    for (case, want) in [("this version", of_backup.map(Some)), ("1.5.1", here.map(Some)), ("no list", [None; 3])] {
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let (path, replaced) = (d.join("tapkvm.db"), d.join("tapkvm.db.before-restore"));
+        {
+            let db = Db::open(&path).unwrap();
+            set(&db, here);
+            db.flush().unwrap();
+        }
+        // The root helper keeps the database of this box and puts that of the backup there.
+        std::fs::rename(&path, &replaced).unwrap();
+        std::fs::remove_file(d.join("tapkvm.db.sha256")).unwrap();
+        if case == "no list" {
+            std::fs::copy(copy_fixture("1.0.0"), &path).unwrap();
+        } else {
+            let db = Db::open(&path).unwrap();
+            stamp(&db).unwrap();
+            if case == "1.5.1" {
+                let known: Vec<String> = serde_json::from_str(&db.setting(KEY_KNOWN).unwrap().unwrap()).unwrap();
+                let old: Vec<&String> = known.iter().filter(|k| !keys.contains(&k.as_str())).collect();
+                assert_eq!(known.len() - old.len(), 3, "each one is in the list of this version");
+                db.set_setting(KEY_KNOWN, &serde_json::to_string(&old).unwrap()).unwrap();
+                db.set_setting(KEY_VERSION, case).unwrap();
+            } else {
+                set(&db, of_backup);
+            }
+            db.flush().unwrap();
+        }
+        std::fs::write(d.join("restore-result.json"), r#"{"state":"applied","identity":"backup"}"#).unwrap();
+        let db = Db::open(&path).unwrap();
+        assert!(crate::restore_start::finish(&db, &d, &replaced), "{case}");
+        assert_eq!(keys.map(|k| db.setting(k).unwrap()).each_ref().map(|v| v.as_deref()), want, "{case}");
+        let said = &db.audit_list(0, None, "restore.merge").unwrap()[0].target;
+        assert_eq!(said.contains("video.max_mode"), case != "this version", "{case}: {said}");
+        // What the video uses then. Values that are not there are the automatic ones.
+        let used = (crate::input::max_mode(&db), crate::input::second_mode(&db));
+        let auto = (MaxMode::Auto, SecondStream::Auto);
+        assert_eq!(used == auto, case == "no list", "{case}: {used:?}");
+    }
+    let _ = std::fs::remove_dir_all(&d);
+}
