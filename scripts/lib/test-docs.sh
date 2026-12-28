@@ -14,7 +14,9 @@
 # and "Rust X.Y.Z" in docs (not the records) equal Cargo.toml and
 # rust-toolchain.toml, a "D1–Dn" range ends at the newest decision in
 # docs/DECISIONS.md, and the README's list of the server's commands is the
-# commands of tapkvm-server (enum Cmd in crates/tapkvm-server/src/lib.rs).
+# commands of tapkvm-server (enum Cmd in crates/tapkvm-server/src/lib.rs);
+# a remark about the test state ("untested", "not tested") is refused outside
+# docs/TESTING.md, the records and the released changelog sections.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 REPO=$PWD
@@ -150,6 +152,30 @@ allowed src/main.rs 'ensure!(n > 0, "the count must be positive");'
 allowed src/main.rs '//! | `usb` | none | — |'
 allowed src/main.rs 'let robust = 1;'
 allowed src/main.rs '// Names such as `robust` in backquotes.'
+# Test state (9): only docs/TESTING.md, the records and released changelog sections have it.
+expect README.md "The adapter is untested." "README.md:22: \"untested\""
+expect docs/GUIDE.md "| Pi 5 | Unverified |" "docs/GUIDE.md:4: \"Unverified\""
+expect AGENTS.md "Sound was not tested here." "AGENTS.md:2: \"not tested\""
+expect docs/HANDOVER.md "This was never tested." "docs/HANDOVER.md:3: \"never tested\""
+expect docs/GUIDE.md "It is not yet tested." "\"not yet tested\""
+expect docs/GUIDE.md "It has never been verified." "\"never been verified\""
+expect docs/GUIDE.md "Nobody tried it." "\"Nobody tried\""
+expect docs/GUIDE.md "It may not work." "\"may not work\""
+expect docs/GUIDE.md "An unreleased function." "\"unreleased\""
+expect docs/GUIDE.md $'The sound was not\ntested on a board.' "docs/GUIDE.md:4: \"not tested\""
+expect docs/GUIDE.md "## Untested boards" "docs/GUIDE.md:4: \"Untested\""
+expect CHANGELOG.md $'## [Unreleased]\n- The sound is untested.' "CHANGELOG.md:4: \"untested\""
+allowed CHANGELOG.md $'## [Unreleased]\n- The sound works.\n## [1.0.0]\n- The sound is untested.'
+allowed docs/devlog/2026-01-01.md "The sound was not tested."
+allowed docs/DECISIONS.md "The encoder is untested."
+allowed docs/GUIDE.md "Add a line under [Unreleased]."
+allowed docs/GUIDE.md 'The value `untested` and the word "untested" are names.'
+allowed docs/GUIDE.md $'```\nstate: untested\n```'
+allowed docs/GUIDE.md "The script does not test the sound. The boards that a person tested are in the table."
+for f in docs/TESTING.md docs/EXTERNAL-AUDIT.md docs/EXTERNAL-AUDIT-2.md; do
+  printf '# Record\n' > "$f"; git add -A
+  allowed "$f" "The sound was never tested."
+done
 # History gets the link check all the same.
 expect CHANGELOG.md "See [old notes](docs/OLD.md)." "CHANGELOG.md:3: link to docs/OLD.md"
 expect docs/devlog/2026-01-01.md "[day before](2025-12-31.md)" "link to 2025-12-31.md"

@@ -20,7 +20,7 @@ For humans. Agents read `AGENTS.md` first (same rules, shorter). To take over th
 
 The full transcript goes to `~/.cache/tapkvm/logs/bootstrap-<host>-<time>.log`. You can run it again at any time.
 
-**Verified from scratch** on clean Ubuntu 24.04 and Fedora 43 (about 5 minutes including the first build). Not yet run on macOS or Windows. On a Mac, the same scripts must work (`check.sh`, `build-all.sh`, `release.sh`, deploy to a device). `scripts/build-macos.sh` makes the macOS apps (docs/BUILD.md). Report what stops.
+**Verified from scratch** on clean Ubuntu 24.04 and Fedora 43 (about 5 minutes including the first build). The state for macOS and Windows is in docs/HANDOVER.md, "Known issues / risks". On a Mac, the same scripts are for all work (`check.sh`, `build-all.sh`, `release.sh`, deploy to a device). `scripts/build-macos.sh` makes the macOS apps (docs/BUILD.md).
 
 **Check a machine later:** `scripts/doctor.sh` prints OK/FAIL per tool with the exact fix, and writes `~/.cache/tapkvm/logs/doctor-<host>.log`.
 
@@ -143,6 +143,8 @@ Each release is of one part, `server` or `client` (`PART` below).
 | GUI client fails to link (`-lasound`, X11) | Install the headers listed by `scripts/doctor.sh` |
 | `control socket unavailable … SUN_LEN` | `TAPKVM_RUNTIME_DIR` too long. Use `/tmp/tapkvm-dev-$USER` |
 | `another tapkvm-server is already using …` | A dev server is running on that data dir (`~/.cache/tapkvm/dev/`). Stop it |
+| Builds fail after you moved the project folder | The old builds contain the old path. Run `cargo clean -p xtask -p tapkvm-server -p tapkvm-client -p tapkvm-proto -p tapkvm-hid-proto -p tapkvm-pkg -p tapkvm-reach -p tapkvm-android` one time |
+| `--coverage` or `--e2e` uses too much memory | Set a limit: `systemd-run --user --scope -p MemoryMax=12G scripts/check.sh --e2e` |
 | Docker permission denied | Add your user to the `docker` group, or use Docker Desktop |
 | Cross build `Permission denied` in the cargo cache | Fixed: the containers' cache is `~/.cache/tapkvm/cargo-docker` (owned by you) |
 
@@ -240,7 +242,22 @@ bubble of the browser.
 
 Add a `data-empty="…"` message on every list or table that the card fills. The page shows it when the list
 has no rows. Use `data-idle="…"` for lists that wait for a click (a test enforces it).
+A card in Settings or System also needs a `data-sub`, the sub-page that shows it (a test enforces it).
 Run `scripts/build-css.sh`, and add a line in `docs/USER-GUIDE.md`.
+
+**A secret in a new place on the disk**: add the path to `Sealed::for_config`
+(`netd_admin/files.rs`). The file manager then refuses it (D81).
+
+**A keyboard layout for typed text**: one `Layout` in `kvm/layout.rs`, its line in the
+tests, and the name in `kvm.layout` of `config_schema.rs` (D73).
+
+**A new kind of device in the hardware inventory**: one function in `hwinfo.rs` that
+reads `/sys` or `/proc`, with a fixture test. Never a branch for one board or CPU (D122).
+
+**A command of the desktop client**: one `Action` in `gui/actions.rs` and its menu
+entry. **A setting for each server**: a field with a default in `Profile` (`config.rs`).
+To see all screens, run `TAPKVM_UI_SHOTS=<folder> cargo run -p tapkvm-client`.
+`TAPKVM_RENDERER` (`glow` or `wgpu`) selects how the window is drawn.
 
 **Help text**: a label, one visible help line (`<p class="muted small">`, at
 most 160 characters) and the detail behind a "?" (`data-hint` → a
@@ -257,6 +274,10 @@ and em dashes in running text of every current Markdown file. History is not
 checked. In the changelogs, only [Unreleased] is checked. Rule 8 does the same for
 comments and string literals in the files of the server, the clients and the
 scripts. These are Rust, JavaScript, Kotlin, shell and HTML files.
+
+Rule 9 refuses remarks about the state of tests ("untested", "not tested") in Markdown.
+That information has one place, the table "What was tested on real devices" in
+docs/TESTING.md. The records and the released changelog sections stay as they are.
 
 `src/tests/help_text.rs` checks every text that a person reads. This includes
 pages, scripts, server messages, the help of the settings and the page references in the docs (allowlist:

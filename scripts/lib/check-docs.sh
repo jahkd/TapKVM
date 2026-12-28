@@ -32,6 +32,11 @@
 #   8. the same wording in the code people read: comments and string literals
 #      in Rust, JavaScript, Java, shell and HTML (the admin page, the clients,
 #      the messages of the scripts); code itself is left alone.
+#   9. no remark about the test state ("untested", "unverified", "not tested",
+#      "never tested"). docs/TESTING.md has the one table of what was tested on
+#      real devices. Not checked: that file, the records (docs/DECISIONS.md,
+#      docs/devlog/, docs/EXTERNAL-AUDIT*), released changelog sections, the
+#      name [Unreleased], code, `quoted` and "quoted" words and quotes.
 # History is left as it was written: the changelogs and docs/devlog/ get only the
 # link check, docs/DECISIONS.md (a record of what was decided, old paths
 # included) is spared check 3. The vendored crates under third_party/ (their folders) are not
@@ -343,6 +348,32 @@ for f in srcs:
             bad.append(f"{f}:{n}: filler \"{m.group(1)}\": say what happens instead")
         if "\u2014" in prose and not re.fullmatch(r"\s*\u2014\s*", prose):
             bad.append(f"{f}:{n}: an em dash in a comment or message: use a colon, a comma or brackets")
+
+# 9. remarks about the test state: docs/TESTING.md is the only place for them
+STATE_RE = re.compile(r"(?<![\w-])(untested|unverified|unreleased|may not work"
+                      r"|(?:not|never|nobody)(?: (?:yet|been|fully))* (?:tested|verified|tried))(?![\w-])", re.I)
+STATE_SKIP = ("docs/TESTING.md", "docs/DECISIONS.md", "docs/devlog/", "docs/EXTERNAL-AUDIT")
+for f in files:
+    if f.startswith(STATE_SKIP):
+        continue
+    fence, skip, prose = False, f in CHANGELOGS, []
+    for line in open(f, encoding="utf-8").read().split("\n"):
+        if line.lstrip().startswith(("```", "~~~")):
+            fence = not fence
+            prose.append("")
+            continue
+        if f in CHANGELOGS and line.startswith("## "):
+            skip = not line.startswith("## [Unreleased]")
+        if fence or skip or line.lstrip().startswith(">"):
+            prose.append("")
+            continue
+        prose.append(re.sub(r"`[^`]*`|\"[^\"]*\"|\u201c[^\u201d]*\u201d|<!--.*?-->|\[Unreleased\]", "", line).strip())
+    for n, line in enumerate(prose, 1):
+        # The words can be on two lines: a match counts for the line where it starts.
+        both = line + " " + prose[n] if n < len(prose) else line
+        for m in STATE_RE.finditer(both):
+            if m.start() < len(line):
+                bad.append(f"{f}:{n}: \"{m.group(1)}\": say what the part does and which hardware it needs. The state of tests is in docs/TESTING.md, \"What was tested on real devices\"")
 
 for b in bad:
     print(b)

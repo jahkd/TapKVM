@@ -89,7 +89,7 @@ The code handles the conflicts between them:
 - **Clock (G2):** TOTP, certificate validity and audit times need a correct clock. The dashboard warns while the kernel says NTP is not synchronised or the time is implausible. TOTP errors mention it.
 - **Clock correction (D40):**
   - Only netd (root) sets the clock, and never while NTP is synchronised.
-  - HTTPS time needs ≥ 2 agreeing sources (unverified TLS only forward).
+  - HTTPS time needs ≥ 2 agreeing sources (without a certificate check, they move the clock only forward).
   - An admin's browser time is used only after a correct password, only for admin web sign-ins, and only while the server clock is untrusted.
   - Automatic corrections only move the clock **forward**, never below the last trusted time. They move it by at most ~a year, unless a TOTP code checked at the browser's time vouches for the time.
   - A TOTP code valid at the server's own time proves the server clock, and then the browser is ignored.
