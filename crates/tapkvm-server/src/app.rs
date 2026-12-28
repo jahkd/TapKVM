@@ -79,6 +79,13 @@ pub struct InputInfo {
     pub delivered_fps: f32,
     /// Why only 1080p30 is in use although the encoder should do more: it was too slow.
     pub slow: Option<String>,
+    /// The light stream that runs now: width, height, frames a second, kbit/s.
+    pub light: Option<(u32, u32, u32, u32)>,
+    pub light_fps: f32,
+    /// A second stream can start when a viewer needs it.
+    pub second_ready: bool,
+    /// Why there is no second stream, if it is not off.
+    pub second_note: Option<String>,
     pub last_error: Option<String>,
     pub lost_since: Option<i64>,
     pub pipeline: String,

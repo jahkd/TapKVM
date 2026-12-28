@@ -5,6 +5,10 @@
 //! * `silent`: stays alive but sends nothing (a stalled capture),
 //! * `die`: exits with status 3 (a crashed pipeline).
 //!
+//! A pipeline with two streams writes the same pictures to the second one. The file `light`
+//! changes that: `broken` (its encoder fails), `silent` (it sends nothing) or `slow` (both
+//! streams get too few pictures).
+//!
 //! This exercises the real watchdog (unstable → lost), the recovery ladder,
 //! quality-triggered restarts and admin-pinned levels: without GStreamer.
 
@@ -34,11 +38,12 @@ fn fake_gst(dir: &Path) -> PathBuf {
         std::fs::write(dir.join("au").join(format!("{i:02}.bin")), au).unwrap();
     }
     std::fs::write(dir.join("mode"), "stream").unwrap();
+    std::fs::write(dir.join("light"), "ok").unwrap();
     let launch = dir.join("gst-launch-1.0");
     std::fs::write(
         &launch,
         format!(
-            "#!/bin/sh\n# fake gst-launch-1.0 for supervisor tests\nD='{}'\nwhile true; do\n  for f in \"$D\"/au/*.bin; do\n    case \"$(cat \"$D/mode\")\" in\n      die) exit 3 ;;\n      silent) sleep 0.2; continue ;;\n    esac\n    cat \"$f\"\n    sleep 0.033\n  done\ndone\n",
+            "#!/bin/sh\n# fake gst-launch-1.0 for supervisor tests\nD='{}'\nW=0.033\ncase \"$*\" in\n  *name=light*) L=$(cat \"$D/light\") ;;\n  *framerate=60*) W=0.012 ;;\nesac\nif [ \"$L\" = broken ]; then\n  echo 'ERROR: from element /GstPipeline:pipeline0/GstX264Enc:light: Can not initialize the encoder.' >&2\n  exit 1\nfi\n[ -n \"$L\" ] && [ \"$L\" != slow ] && W=0.012\nwhile true; do\n  for f in \"$D\"/au/*.bin; do\n    case \"$L\" in ok|slow) cat \"$f\" >&0 ;; esac\n    case \"$(cat \"$D/mode\")\" in\n      die) exit 3 ;;\n      silent) sleep 0.2; continue ;;\n    esac\n    cat \"$f\"\n    sleep $W\n  done\ndone\n",
             dir.display()
         ),
     )
@@ -184,4 +189,103 @@ async fn repeated_no_picture_failures_produce_a_hint_that_clears_on_recovery() {
     wait_for("recovered", 15, || app.hub.status().input == InputState::Locked).await;
     assert!(app.hub.status().hint.is_none(), "hint cleared once frames flow");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A PC with a fast encoder and a source of 1080p60.
+fn setup_two(name: &str) -> (Arc<App>, tokio::sync::mpsc::Receiver<SupervisorCmd>, PathBuf) {
+    let (app, rx, dir) = setup(name, Default::default());
+    let mut cfg = app.cfg.clone();
+    cfg.video.fps = 60;
+    let (app, rx2) = test_app_with(cfg);
+    drop(rx);
+    app.encoders.pretend_speed(900);
+    (app, rx2, dir)
+}
+
+/// A viewer that says at once what it can play.
+fn watch(app: &App, name: &str, fps: u32) -> u64 {
+    let wait = Some(Duration::from_secs(60));
+    let h = app.hub.register_as(name.into(), None, name.into(), "test".into(), "10.0.0.1".into(), wait);
+    app.hub.note_decoder(h.id, &crate::quality::Decoder::new("test", true, 1920, 1080, fps));
+    h.id
+}
+
+fn main_fps(app: &App) -> Option<u32> {
+    app.hub.video_config().map(|v| v.fps)
+}
+
+/// The light encoder starts when a viewer needs it. The main stream stays as it is. When
+/// nobody follows the main stream any more, it becomes smaller instead.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_light_stream_starts_when_somebody_needs_it() {
+    let (app, rx, dir) = setup_two("two");
+    let light = app.hub.watch_light();
+    let good = watch(&app, "pc", 60);
+    tokio::spawn(crate::input::run(app.clone(), rx));
+    wait_for("1080p60", 15, || app.hub.status().input == InputState::Locked && main_fps(&app) == Some(60)).await;
+    let i = app.input.lock().unwrap().clone();
+    assert!(!i.pipeline.contains("name=light") && i.light.is_none() && i.second_ready, "{i:?}");
+    watch(&app, "tablet", 30);
+    wait_for("the light stream", 5, || *light.borrow()).await;
+    let i = app.input.lock().unwrap().clone();
+    assert_eq!((i.restarts, i.light), (2, Some((1280, 720, 30, 2000))), "one restart");
+    assert_eq!((main_fps(&app), app.quality.lock().unwrap().level()), (Some(60), 0));
+    let (gop, _) = app.hub.subscribe_to(crate::viewer_stream::StreamId::Light);
+    let c = gop.first().and_then(|m| m.config.clone()).expect("a keyframe with its configuration");
+    assert_eq!((c.width, c.height, c.fps, c.codec.as_str()), (1280, 720, 30, "avc1.640028"));
+    // It stays without a new start for the next one.
+    watch(&app, "old", 30);
+    app.hub.unregister(good);
+    wait_for("the old rule for those who are left", 20, || main_fps(&app) == Some(30)).await;
+    assert!(!*light.borrow() && app.input.lock().unwrap().light.is_none());
+    assert_eq!((app.input.lock().unwrap().restarts, app.quality.lock().unwrap().level()), (3, 1));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Off, or an encoder with no room: one weak viewer decides for all, as before.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn without_a_second_stream_one_weak_viewer_decides() {
+    for (name, setting, fps, note) in [("two-off", "off", 900, None), ("two-room", "auto", 100, Some("reserve"))] {
+        let (app, rx, dir) = setup_two(name);
+        app.encoders.pretend_speed(fps);
+        app.db.set_setting("video.second_stream", setting).unwrap();
+        watch(&app, "pc", 60);
+        tokio::spawn(crate::input::run(app.clone(), rx));
+        wait_for("1080p60", 15, || app.hub.status().input == InputState::Locked && main_fps(&app) == Some(60)).await;
+        assert_eq!(app.input.lock().unwrap().second_note.as_deref().map(|n| note.is_some_and(|w| n.contains(w))), note.map(|_| true));
+        watch(&app, "tablet", 30);
+        wait_for("1080p30 for all", 5, || main_fps(&app) == Some(30)).await;
+        assert!(!app.input.lock().unwrap().pipeline.contains("name=light"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// The light encoder fails, sends nothing, or takes too much from the main stream: the main
+/// stream goes on alone, with no failure of the input, and the page says why.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_light_stream_that_fails_does_not_stop_the_main_one() {
+    let mut all = vec![];
+    for (what, why) in [("broken", "Can not initialize the encoder"), ("silent", "no picture"), ("slow", "too slow for two")] {
+        all.push(async move {
+            let (app, rx, dir) = setup_two(&format!("two-{what}"));
+            std::fs::write(dir.join("light"), what).unwrap();
+            watch(&app, "pc", 60);
+            tokio::spawn(crate::input::run(app.clone(), rx));
+            wait_for("1080p60", 15, || app.hub.status().input == InputState::Locked && main_fps(&app) == Some(60)).await;
+            watch(&app, "tablet", 30);
+            wait_for(what, 25, || app.input.lock().unwrap().second_note.as_ref().is_some_and(|n| n.contains(why))).await;
+            // Alone again, with the old rule for the weak viewer.
+            wait_for("the picture is back", 10, || app.hub.status().input == InputState::Locked && main_fps(&app) == Some(30)).await;
+            let i = app.input.lock().unwrap().clone();
+            assert!(i.failures == 0 && i.last_error.is_none() && i.light.is_none(), "{i:?}");
+            assert!(!*app.hub.watch_light().borrow());
+            // Not again at once.
+            let n = i.restarts;
+            app.sup_tx.send(SupervisorCmd::ApplyQuality).await.unwrap();
+            wait_for("a second of video", 5, || app.input.lock().unwrap().delivered_fps > 0.0).await;
+            assert_eq!(app.input.lock().unwrap().restarts, n);
+            let _ = std::fs::remove_dir_all(&dir);
+        });
+    }
+    futures_util::future::join_all(all).await;
 }

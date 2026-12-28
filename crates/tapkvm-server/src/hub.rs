@@ -227,7 +227,7 @@ impl Hub {
                 },
             }),
             viewers: Mutex::new(HashMap::new()),
-            next_id: AtomicU64::new(1),
+            next_id: AtomicU64::new(1), // 0 is no viewer
             clock: Instant::now(),
             membership: Notify::new(),
             throttle: throttle_kbps.map(|k| Arc::new(TokenBucket::new(k as u64 * 1000 / 8))),
@@ -611,6 +611,11 @@ impl Hub {
     pub fn others_follow(&self, id: u64, l: &Level) -> bool {
         let now = Instant::now();
         self.viewers.lock().unwrap().values().any(|v| v.id != id && v.follows(l, now))
+    }
+
+    /// Does a viewer follow the main stream with `l`?
+    pub fn followed(&self, l: &Level) -> bool {
+        self.others_follow(0, l)
     }
 
     /// Does a viewer need the light stream while `l` runs?

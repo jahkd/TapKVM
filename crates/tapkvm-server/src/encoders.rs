@@ -15,7 +15,9 @@ use crate::app::{App, SupervisorCmd};
 use crate::config::Config;
 use crate::gpu;
 use crate::pipeline::limit::{EncoderLimit, Machine, Speed, encoder_limit};
+use crate::pipeline::second::{self, SecondStream};
 use crate::pipeline::{self, Backend, Candidate, Encoder, VA_DRIVER_VAR, trial};
+use crate::quality::Level;
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -108,6 +110,8 @@ struct State {
     versions: String,
     /// The last ones, so that going back to an encoder needs no new measurement.
     speeds: Vec<Speed>,
+    #[cfg(test)]
+    pretend: Option<Speed>,
 }
 
 pub struct Encoders {
@@ -528,8 +532,18 @@ impl Encoders {
     }
 
     fn speed_of(&self, c: &Candidate) -> Option<Speed> {
+        #[cfg(test)]
+        if let Some(s) = self.state.lock().unwrap().pretend.clone() {
+            return Some(s);
+        }
         let key = self.speed_key(c);
         self.state.lock().unwrap().speeds.iter().find(|s| s.key == key).cloned()
+    }
+
+    /// Tests: every encoder of this PC has this speed.
+    #[cfg(test)]
+    pub fn pretend_speed(&self, fps: u32) {
+        self.state.lock().unwrap().pretend = Some(Speed { p1080: fps, p1440: fps, p2160: fps, ..Default::default() });
     }
 
     async fn measure(&self, cfg: &Config, c: &Candidate) -> Vec<Speed> {
@@ -560,6 +574,28 @@ impl Encoders {
         let speed = self.speed_of(c);
         let board_fps_1080 = crate::board::current().video.max_fps_1080;
         encoder_limit(backend, c.encoder, &Machine { pc: self.pc, board_fps_1080, speed: speed.as_ref() })
+    }
+
+    /// Can this encoder make both streams at the same time? `Err`: why not.
+    pub fn second_room(&self, c: &Candidate, mode: SecondStream, main: Level, light: Level) -> Result<(), String> {
+        let speed = self.speed_of(c);
+        let board = crate::board::current().video.second_stream;
+        second::room(mode, c.encoder, &second::Room { pc: self.pc, board, speed: speed.as_ref() }, main, light)
+    }
+
+    /// Can the admin select this value of `video.second_stream`? `On` must be possible for
+    /// 1080p30 at least. Above that, TapKVM uses it only where there is room.
+    pub fn check_second(&self, value: &str) -> Result<(), String> {
+        if !SecondStream::NAMES.contains(&value) {
+            return Err(format!("second_stream: {}", SecondStream::NAMES.join(", ")));
+        }
+        let mode = SecondStream::parse(value);
+        if mode != SecondStream::On {
+            return Ok(());
+        }
+        let c = self.selected().ok_or("The encoder is not selected yet. Try again in a minute")?;
+        let main = Level { width: 1920, height: 1080, fps: 30, bitrate_kbps: 6000 };
+        self.second_room(&c, mode, main, second::LIGHT_MAX).map_err(|why| format!("The second stream is not possible: {why}"))
     }
 
     /// The right to test. `None`: a test runs already.

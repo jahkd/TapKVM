@@ -55,6 +55,11 @@ pub fn too_slow(encoder: &str, l: crate::quality::Level, fps: f32) -> String {
     )
 }
 
+/// The same with two streams, for [`crate::app::InputInfo::second_note`].
+pub fn too_slow_for_two(encoder: &str, l: crate::quality::Level, fps: f32) -> String {
+    format!("{encoder} is too slow for two streams: only {fps:.0} of {} frames a second arrived at {}x{}", l.fps, l.width, l.height)
+}
+
 pub const NO_SIGNAL: &str = "No HDMI signal: check that the source is switched on and the cable is plugged in at both ends.";
 
 /// D211: no capture card, or it was disconnected.
