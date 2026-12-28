@@ -15,6 +15,8 @@ if ! id "$TAPKVM_USER" >/dev/null 2>&1; then
   useradd --system --uid "$TAPKVM_ID" --gid "$TAPKVM_USER" --home-dir /var/lib/tapkvm --no-create-home \
     --shell "$(nologin_shell)" --comment "TapKVM service account (no login)" "$TAPKVM_USER"
   info "service account $TAPKVM_USER created (id $TAPKVM_ID)"
+  # The rule for /dev/hidg* (30-boot-config.sh) names this group: udev read it before the group was there.
+  udevadm control --reload >/dev/null 2>&1 || true
 fi
 # No way in: no password (locked), no shell, no SSH keys of its own.
 usermod --lock --shell "$(nologin_shell)" "$TAPKVM_USER" 2>/dev/null || true

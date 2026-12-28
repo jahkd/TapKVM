@@ -532,6 +532,21 @@ fn the_tunnel_starts_again_with_the_server() {
     assert!(wanted.contains(&"multi-user.target"), "still started at boot: {wanted:?}");
 }
 
+/// Without internet, cloudflared ends after some seconds and writes about 70 log lines.
+/// A fixed wait of 10 s filled the log of a box that was offline for one hour with 12 000 lines.
+/// The wait must grow, but remote access must also come back soon after the network.
+#[test]
+fn without_internet_the_tunnel_tries_less_often() {
+    let secs = |key: &str| -> u64 {
+        let v = UNIT_TEXT.lines().find_map(|l| l.strip_prefix(key)).unwrap_or_else(|| panic!("no {key}"));
+        v.parse().unwrap_or_else(|_| panic!("{key}{v}: seconds without a unit"))
+    };
+    assert!(UNIT_TEXT.contains("\nRestart=on-failure\n"));
+    assert!(secs("RestartSec=") <= 10, "a short fault: soon again");
+    assert!((60..=180).contains(&secs("RestartMaxDelaySec=")), "the longest wait");
+    assert!((2..=8).contains(&secs("RestartSteps=")), "steps up to the longest wait");
+}
+
 fn unit_nets(key: &str) -> Vec<(std::net::IpAddr, u32)> {
     let vals = UNIT_TEXT.lines().filter_map(|l| l.strip_prefix(key)).flat_map(|v| v.split_whitespace());
     vals.map(|v| {

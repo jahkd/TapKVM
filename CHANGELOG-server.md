@@ -9,6 +9,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ## [Unreleased]
 
+### Fixed
+
+- **Remote access without internet:** the tunnel program tried again each 12 seconds and wrote about 70 log lines each time. The wait now grows to 2 minutes. This needs systemd 254 or later (Debian 13, Ubuntu 24.04).
+- The installer no longer promises a setup hotspot when Wi-Fi is off (`--no-wifi`).
+- The installer no longer lists security tools as scheduled when they are already installed.
+- On a new installation, udev knows the group for the USB keyboard and mouse device without a restart.
+
 ## [1.5.1] - 2026-12-27
 
 ### Added

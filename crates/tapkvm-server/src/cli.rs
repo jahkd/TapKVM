@@ -1479,10 +1479,14 @@ fn human(ctl: &Ctl, d: &Value, live: bool) -> String {
                 p!("nothing scheduled: {why}");
             } else if let Some(on) = d["enabled"].as_array() {
                 let list = |v: &Value| v.as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join(", ");
+                let missing = |n: &&str| d["tools"][*n]["installed"] != true;
+                let coming = on.iter().filter_map(Value::as_str).filter(missing).collect::<Vec<_>>().join(", ");
                 if on.is_empty() {
                     p!("nothing to install on this system");
+                } else if coming.is_empty() {
+                    p!("nothing to install: all of them are there");
                 } else {
-                    p!("scheduled: {} (installed in the background within a few minutes, see Security checks)", list(&d["enabled"]));
+                    p!("scheduled: {coming} (installed in the background within a few minutes, see Security checks)");
                 }
                 if d["unsupported"].as_array().is_some_and(|u| !u.is_empty()) {
                     p!("not available on this system: {}", list(&d["unsupported"]));
@@ -1968,6 +1972,15 @@ mod tests {
         let t = human(&tools, &on, true);
         assert!(t.contains("scheduled: needrestart, libpam-tmpdir (installed in the background"), "{t}");
         assert!(t.ends_with("not available on this system: apt-listbugs\n"), "{t}");
+        // What is already there is not announced as if it still had to come.
+        let mut both = st.clone();
+        both["enabled"] = json!(["fail2ban", "needrestart"]);
+        let t = human(&tools, &both, true);
+        assert!(t.contains("scheduled: needrestart (installed in the background"), "{t}");
+        let mut there = st.clone();
+        there["enabled"] = json!(["fail2ban"]);
+        let t = human(&tools, &there, true);
+        assert!(t.ends_with("nothing to install: all of them are there\n"), "{t}");
         let mut none = st;
         none["enabled"] = json!([]);
         none["unsupported"] = json!([]);

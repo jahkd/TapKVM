@@ -203,3 +203,13 @@ nologin_shell() {
   for s in /usr/sbin/nologin /sbin/nologin /usr/bin/nologin /bin/false; do [ -x "$s" ] && { echo "$s"; return; }; done
   echo /bin/false
 }
+
+# The hotspot in the summary at the end. It needs Wi-Fi, so with --no-wifi nothing promises it.
+hotspot_summary() {
+  if [ "$WIFI" = 0 ]; then
+    echo "  Setup hotspot:    off, because Wi-Fi is off (setup-pi.sh --wifi turns Wi-Fi on)"
+  else
+    echo "  Setup hotspot:    TapKVM-Setup-XXXX, password: $HOTSPOT_NOTE"
+    echo "                    (turns on by itself after 2 min without Wi-Fi)"
+  fi
+}

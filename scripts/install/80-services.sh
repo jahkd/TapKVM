@@ -96,8 +96,7 @@ $(printf '\033[1;32m')TapKVM is installed.$(printf '\033[0m')
   Admin login:      sudo cat /root/tapkvm-admin-credentials.txt
   TLS fingerprint:  $FP
   Manage from SSH:  sudo tapkvm-server admin --help
-  Setup hotspot:    TapKVM-Setup-XXXX, password: $HOTSPOT_NOTE
-                    (turns on by itself after 2 min without Wi-Fi)
+$(hotspot_summary)
   Docs:             /usr/local/share/doc/tapkvm/docs/
 EOF
 if [ "$NEED_REBOOT" = 1 ]; then

@@ -101,4 +101,15 @@ for c in 0:start 17:skip 16:start 2:start 1:start; do
   if PATH="$T/bin:$PATH" sh -c "$COND"; then got=start; else got=skip; fi
   [ "$got" = "${c#*:}" ] || fail "smartd exit ${c%%:*}: $got, expected ${c#*:}"; ok
 done
+# --- the summary at the end: the hotspot needs Wi-Fi
+run 'WIFI=1; HOTSPOT_NOTE=unchanged; hotspot_summary'
+grep -q "TapKVM-Setup-XXXX, password: unchanged" "$T/out" && grep -q "turns on by itself" "$T/out" || fail "Wi-Fi on: the summary names the hotspot"; ok
+run 'WIFI=0; HOTSPOT_NOTE=unchanged; hotspot_summary'
+grep -q "turns on by itself" "$T/out" && fail "Wi-Fi off: the summary promises a hotspot"; ok
+grep -q "off, because Wi-Fi is off" "$T/out" || fail "Wi-Fi off: the summary does not say why there is no hotspot"; ok
+grep -q '^\$(hotspot_summary)$' scripts/install/80-services.sh || fail "the installer does not use hotspot_summary"; ok
+
+# --- the rule for /dev/hidg* names a group that a new system does not have yet
+awk '/useradd --system/ { u=NR } /udevadm control --reload/ { r=NR } END { exit !(u && r > u) }' scripts/install/60-files.sh ||
+  fail "udev does not read its rules again after the group is made"; ok
 echo "install-services test: $n checks passed"
