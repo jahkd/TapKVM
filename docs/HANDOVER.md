@@ -102,7 +102,11 @@ Before the reinstall, the 1.0.0 development build passed 21 feature checks on th
   - Pico and Pico 2: copy the UF2 file and do *Test the adapter*.
   - `zbus`: read its security notices before each release, because cargo-deny does not check a copy. Remove the copy when `accesskit_unix` uses `zbus` 6.9.0 or later (`third_party/README.md`).
   - A USB card that is connected but gives no frames for about 2 minutes: the box changes to the software encoder until the next restart. A correction must tell a fault of the card from a fault of the encoder.
-- **In 1.6.0 (D214–D217), with the next step for each:**
+- **In 1.6.0 (D214–D221), with the next step for each:**
+  - The restore of a backup, also from another device or with another port (D218). `scripts/test-restore.sh` does it with two real versions in containers.
+  - The setup program for Windows (D219). GitHub tests it on Windows. The next step is an update from a published 1.5.1.
+  - Wi-Fi only for the setup hotspot, and Bluetooth on or off (D220). The next step is a real box with a network cable.
+  - Swap only in memory on Raspberry Pi OS 13, and a low-voltage warning that the owner can turn off (D221). A box gets the swap setting when `setup-pi.sh` runs again.
   - Video above 1080p30 and the second stream. The next step is a real capture card with 1080p60 or 4K, and an RK3588 board.
   - The video hardware in the apps (D215). The next step is a Windows computer and phones from different makers. If the picture is right there, change `HARDWARE_ON_WINDOWS` or `AUTOMATIC_USES_HARDWARE`, and the documents that name the default.
   - The delay from the encoder to the viewer is one picture, because the server hands a picture on when the next one starts. An access unit delimiter can remove this.
@@ -124,12 +128,11 @@ Before the reinstall, the 1.0.0 development build passed 21 feature checks on th
 - **Two streams on a Raspberry Pi:** the second stream (D217) is off there, because the encoder has no room for a second picture at 1080p30.
 
 ## Priorities (in order)
-0. **After 1.5.1:**
-   - The next step of each part of 1.5.1, 1.5.0 and 1.4.0 is in the lists above. Each one needs real hardware.
+0. **After 1.6.0:**
+   - The next step of each part of 1.6.0, 1.5.1, 1.5.0 and 1.4.0 is in the lists above. Each one needs real hardware.
    - The update from 1.4.0 on the devices: a box at night, a desktop client and the phone.
    - The update that installs by itself, on the Pi 3B screen and on the phone. Only a published release can show it. A full-screen client that comes from 1.3.2 can stay off one time, until the next sign-in on that computer (D198).
    - A box that restarts after system updates (D197), and a client that starts again by itself on a real Mac and on Windows (D198).
-   - The USB connection between the Pi Zero W and the DVR. It ended at a daily restart on 2026-12-22, before the update of that day. The controller of the Pi waits, and the DVR does not answer. Examine the cable and the port of the DVR first.
    - The video restarts with "not-negotiated" (D189). None occurred in the first 14 hours with 1.3.0. Look in the log again after some days.
    - The separate releases (D179, D190) reach the devices. On 2026-12-24 the box found its own server update on the admin page and installed it. On 2026-12-25 the Pi 3B screen and a Windows client had the client release 1.3.2. The server release 1.3.2 has the correction for the tunnel (D191). Install it on a box with the tunnel on, and make sure that the apps connect from the internet. <!-- history -->
 1. **Watch the Wi-Fi drops of the Pi.** The Pi often disappears from the LAN for long periods. On 2026-12-11 its log showed that it was *not* frozen (it renewed DHCP and synced NTP the whole time). Thus the cause is possibly the router/access point (ARP, client isolation, band steering) or power through the USB hub. Self-repair (D61) and the SD-card system log are now on. After the next drop, examine `journalctl -b -1`.
@@ -158,7 +161,7 @@ Before the reinstall, the 1.0.0 development build passed 21 feature checks on th
 - **Windows:** the `.exe` files are not Authenticode-signed (needs a code-signing certificate).
 - **Open hardware checks:**
   - TPM 2.0 sealing and a real hardware clock (D135)
-  - boards other than the Pi Zero W and Pi 3B, and the C790 port of the Pi 5 (`cam0/cam1`)
+  - boards other than the Pi 3B, and the C790 port of the Pi 5 (`cam0/cam1`)
   - sound end to end over the I2S of the C790
   - a keyboard and mouse adapter, power control, the serial console
   - the encoders of Intel, Jetson and i.MX

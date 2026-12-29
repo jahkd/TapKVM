@@ -37,7 +37,7 @@ At the start of a session, read "Now" and "Priorities" in `docs/HANDOVER.md`. Op
 | Remote keyboard and mouse, adapters, typed text, virtual media | `kvm/`, `netd_kvm.rs`, `firmware/`, `web/preview.js` |
 | Power control, serial console | `power.rs`, `netd_gpio.rs`, `console.rs` |
 | Web terminal, kernel modules, packages | `terminal.rs`, `netd_term.rs`, `modules.rs`, `netd_packages/` |
-| Wi-Fi and hotspot | `netd/nm.rs`, `netd/wifi.rs`, `netd_repair.rs` |
+| Wi-Fi and hotspot | `netd/nm.rs`, `netd/wifi.rs`, `netd/radio.rs` (Wi-Fi and Bluetooth on or off), `netd_repair.rs` |
 | Dashboard and hardware inventory | `stats.rs`, `hwinfo.rs`, `api/status.rs`, `api/hardware.rs` |
 | Security checks | `compliance.rs`, `netd_compliance.rs`, `netd_hardening.rs` |
 | Recording, alerts, clock, metrics | `recording.rs`, `alerts.rs`, `timefix.rs`, `api/ops.rs` |

@@ -31,7 +31,7 @@ HDMI source ──► │ C790 (TC358743) ─CSI─► /dev/video0              
                                                      │ Wi-Fi / LAN / VPN — WSS (pinned TLS)
                     ┌────────────────────────────────┼─────────────────────────────────┐
              tapkvm-client (window)             Android app                          browser (admins)
-             egui · openh264 · opus · cpal      Compose · openh264                   WebCodecs preview
+             egui · GPU or openh264 · opus      Compose · MediaCodec or openh264     WebCodecs preview
 ```
 
 ## Processes
@@ -74,7 +74,7 @@ HDMI source ──► │ C790 (TC358743) ─CSI─► /dev/video0              
 | `backup_crypt.rs`, `restore_sync.rs` | Encrypted backups (D107). The merge of settings, accounts and later audit entries after a restore (D92, D108) |
 | `events.rs` | `tracing` → log stream → RAM DB |
 | `control.rs`, `cli.rs` | Admin CLI and its socket |
-| `netd/`, `netd_admin/`, `netd_host.rs`, `netctl.rs` | Root helper and its protocol. `netd/` has Wi-Fi, the hotspot and shutdown. `netd_admin/` has backup, restore, files, SSH, Linux users and safe file writes (`safe.rs`) |
+| `netd/`, `netd_admin/`, `netd_host.rs`, `netctl.rs` | Root helper and its protocol. `netd/` has Wi-Fi, the hotspot, the switches for Wi-Fi and Bluetooth (`radio.rs`) and shutdown. `netd_admin/` has backup, restore, files, SSH, Linux users and safe file writes (`safe.rs`) |
 | `v4l2.rs`, `edid.rs` | TC358743 control, generated EDID |
 | `tls.rs`, `mdns.rs`, `localname.rs`, `sysinfo.rs`, `thermal.rs`, `wifi_cap.rs`, `selinux.rs`, `lists.rs`, `config.rs` | Support (`tls.rs` also installs/reverts an admin-provided certificate, G10) |
 | `stats.rs` | Dashboard statistics (D78), sampled only while someone looks |

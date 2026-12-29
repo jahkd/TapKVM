@@ -118,13 +118,14 @@ Read the [security model](docs/SECURITY.md). Report a vulnerability privately, a
 | Add a board, a system or an adapter | [boards/README.md](boards/README.md) · [distros/README.md](distros/README.md) · [firmware/README.md](firmware/README.md) |
 | Know how it works, and why | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · [docs/DECISIONS.md](docs/DECISIONS.md) (D1–D221) |
 | Write a client | [docs/PROTOCOL.md](docs/PROTOCOL.md) |
+| Know who makes it | [docs/MAINTAINER.md](docs/MAINTAINER.md) |
 | Take over the project, make a release | [docs/HANDOVER.md](docs/HANDOVER.md) · [docs/RELEASING.md](docs/RELEASING.md) |
 
 ## Quality
 
 Each release passes these checks ([docs/TESTING.md](docs/TESTING.md)):
 
-- More than 2200 Rust tests, with at least 93 % of the lines covered. The build fails below that value.
+- More than 2600 Rust tests, with at least 93 % of the lines covered. The build fails below that value.
 - An end-to-end suite of about 400 checks against a real server in containers.
 - The unit tests, the package and the full installer in nine container images of six Linux distributions. The upgrade from the last release runs on all of them except Arch Linux.
 - Twelve fuzz targets for the code that reads data from the network or from files.
@@ -144,6 +145,10 @@ deploy/, packaging/     systemd units, packages, icons
 docker/, tests/, fuzz/  containers, end-to-end tests, fuzz targets
 docs/                   the documents in the table above
 ```
+
+## Maintainer
+
+[Jahanzaib Durrani](docs/MAINTAINER.md) plans and maintains TapKVM. Jahanzaib is co-founder of a stealth startup, and head of planning and development there. The work covers system architecture, forward deployed engineering, security, embedded systems, and the direction of coding agents. [The page about the maintainer](docs/MAINTAINER.md) has the evidence for each role.
 
 ## Licence
 
