@@ -49,6 +49,10 @@ impl Netd {
             anyhow::bail!("{NO_HOTSPOT}{why}");
         }
         let iface = self.iface().to_string();
+        // Off, or only for the hotspot (D220): the radio goes on for it.
+        if crate::netd_compliance::wifi_not_wanted() {
+            self.wifi_radio_on().await;
+        }
         // Cache a scan first: with one radio we cannot scan while the AP is up.
         let saved = saved_wifi().await;
         if let Ok(n) = scan(&iface, &saved).await {
@@ -133,6 +137,9 @@ impl Netd {
         let Ok(_op) = self.op.try_lock() else { return };
         let iface = self.iface().to_string();
         let dev = device_state(&iface).await;
+        if self.watch_without_wifi(&dev).await {
+            return;
+        }
         let (mode, first) = {
             let mut st = self.st.lock().await;
             let f = st.first_check;
@@ -241,6 +248,8 @@ impl Netd {
             "hotspot_available": cap.as_ref().map(|c| c.hotspot_ok()),
             "hotspot_unavailable": cap.as_ref().and_then(|c| c.hotspot_unavailable.clone()),
             "mode": if st.mode == Mode::Hotspot { "hotspot" } else { "client" },
+            "wifi_choice": crate::netd_compliance::wifi_choice(),
+            "bluetooth": super::radio::radio_on("bluetooth"),
             "connected": dev.wifi_connected,
             "ethernet": dev.ethernet_connected,
             "ethernet_link": dev.ethernet_link,
@@ -268,6 +277,11 @@ impl Netd {
             self.pause(Duration::from_secs(1)).await;
         }
         self.event("info", format!("connecting to Wi-Fi '{ssid}'")).await;
+        // Who joins a network wants Wi-Fi: it stays on if that works (D220).
+        let not_used = crate::netd_compliance::wifi_not_wanted();
+        if not_used {
+            self.wifi_radio_on().await;
+        }
         let security = self.st.lock().await.networks.iter().find(|n| n.ssid == ssid).map(|n| n.security.clone());
         // `ours` = the profile this join created from a file (D81); on failure
         // only that one is removed, never an older working profile of the
@@ -314,6 +328,9 @@ impl Netd {
                     }
                 }
                 self.st.lock().await.last_error = None;
+                if not_used && let Err(e) = self.keep_wifi_choice(crate::netd_compliance::WifiChoice::On).await {
+                    self.event("warn", format!("Wi-Fi is on, but not for the next start: {e}")).await;
+                }
                 self.enter_client_mode(Some(ssid)).await;
             }
             other => {
@@ -341,6 +358,9 @@ impl Netd {
                     && let Err(e) = self.hotspot_up("joining the chosen network failed").await
                 {
                     self.hotspot_failed("restart", e).await;
+                }
+                if self.st.lock().await.mode != Mode::Hotspot {
+                    self.wifi_radio_rest().await;
                 }
             }
         }

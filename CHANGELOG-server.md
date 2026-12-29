@@ -15,6 +15,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - **A second, lighter stream (D217):** a viewer with a weak device or a slow connection gets 720p at 30, also through the tunnel. The others keep the full picture. *Second stream* in Settings → Video & audio is on Automatic. It then runs only if the encoder has enough reserve, and never on a Raspberry Pi. Apps of 1.5.1 need no update.
 - **Each video encoder is tested with a short video.** An encoder that crashes, hangs or fails is skipped. *System → Hardware* shows each encoder and the reason, and *Test again* repeats the tests. A second graphics card can encode the video too.
 - **Settings → Video & audio → Video encoder:** Automatic, Software only, or one of the encoders that work. The server does not restart.
+- **Wi-Fi and Bluetooth can be turned off (D220):** Settings → Network → Wi-Fi and Bluetooth. Wi-Fi is on, off, or *Only for the setup hotspot*. The last one is for a box with a network cable: the radio is off, and goes on for the hotspot if the box has no network for 2 minutes. `setup-pi.sh --wifi-hotspot-only` does the same.
 - Settings → Video & audio → Largest video limits the picture for all viewers.
 - Live preview: *Video decoding*, Automatic or Software, for a browser that shows a broken picture.
 - The list of connected viewers shows what each viewer can play, which stream it gets, and why.
@@ -48,6 +49,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - Two streams that need exactly 90 % of the uplink budget fit.
 - After another source or another *Largest video*, the video starts one time with the correct level, and not two times.
 - **Remote access without internet:** the tunnel program tried again each 12 seconds and wrote about 70 log lines each time. The wait now grows to 2 minutes. This needs systemd 254 or later (Debian 13, Ubuntu 24.04).
+- *Start now* for the setup hotspot also works if Wi-Fi is off. The radio goes off again after it.
 - The installer no longer promises a setup hotspot when Wi-Fi is off (`--no-wifi`).
 - The installer no longer lists security tools as scheduled when they are already installed.
 - On a new installation, udev knows the group for the USB keyboard and mouse device without a restart.

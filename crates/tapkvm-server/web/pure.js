@@ -419,6 +419,8 @@ const ACTION_PERMS = [
   { sel: "[data-forget]", route: "POST /api/wifi/forget", perm: "network.manage", body: { ssid: "Matrix" } },
   { sel: "#h-form", route: "POST /api/hotspot", perm: "network.manage", body: { ssid: "MatrixSpot" } },
   { sel: "#h-start", route: "POST /api/hotspot/start", perm: "network.manage" },
+  { sel: "#wr-form", route: "POST /api/network/radio", perm: "network.manage", body: { wifi: "on" } },
+  { sel: "#bt-toggle", route: "POST /api/network/radio", perm: "network.manage", body: { bluetooth: false } },
   { sel: "#h-stop", route: "POST /api/hotspot/stop", perm: "network.manage" },
   { sel: "#rt-form", route: "POST /api/tunnel", perm: "security.manage", body: { enabled: false } },
   { sel: "#rt-off", route: "POST /api/tunnel", perm: "security.manage", body: { enabled: false } },

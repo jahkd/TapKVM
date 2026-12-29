@@ -18,7 +18,7 @@ install_env_load() {
   local v
   [ -f "$INSTALL_ENV" ] || return 0
   v=$(install_env_get USB_GADGET); [ "${SET_USB_GADGET:-0}" = 1 ] || case "$v" in 0|1) USB_GADGET=$v ;; esac
-  v=$(install_env_get WIFI); [ "${SET_WIFI:-0}" = 1 ] || case "$v" in 0|1) WIFI=$v ;; esac
+  v=$(install_env_get WIFI); [ "${SET_WIFI:-0}" = 1 ] || case "$v" in 0|1|hotspot) WIFI=$v ;; esac
   v=$(install_env_get SERIAL_ADAPTER); [ "${SET_SERIAL_ADAPTER:-0}" = 1 ] || case "$v" in 0|1) SERIAL_ADAPTER=$v ;; esac
   v=$(install_env_get PI5_PORT); [ "${SET_PI5_PORT:-0}" = 1 ] || case "$v" in cam0|cam1) PI5_PORT=$v ;; esac
   v=$(install_env_get ZSH); if [ "${SET_ZSH:-0}" != 1 ] && [ "$v" = 0 ]; then export TAPKVM_ZSH=0; fi

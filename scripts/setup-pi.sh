@@ -52,7 +52,9 @@
 #   --no-serial-adapter  forget an earlier --serial-adapter
 #   --no-wifi         do not turn Wi-Fi on, now or at a start. The setup hotspot
 #                     then does not start either: keep a network cable connected
-#   --wifi            undo an earlier --no-wifi, and turn Wi-Fi on
+#   --wifi-hotspot-only  Wi-Fi is off, and goes on only for the setup hotspot: with a
+#                     network cable, this keeps a way in if the cable has no network
+#   --wifi            undo one of these two, and turn Wi-Fi on
 #   (--no-usb-gadget, --no-wifi, --serial-adapter, --pi5-port and --no-zsh are remembered in
 #    /etc/tapkvm/install.env; later runs and updates keep them, D134)
 #   --no-security-tools  don't install fail2ban, needrestart, apt-listbugs and
@@ -118,6 +120,7 @@ while [ $# -gt 0 ]; do
     --serial-adapter) SERIAL_ADAPTER=1; SET_SERIAL_ADAPTER=1; shift ;;
     --no-serial-adapter) SERIAL_ADAPTER=0; SET_SERIAL_ADAPTER=1; shift ;;
     --no-wifi) WIFI=0; SET_WIFI=1; shift ;;
+    --wifi-hotspot-only) WIFI=hotspot; SET_WIFI=1; shift ;;
     --wifi) WIFI=1; SET_WIFI=1; shift ;;
     --force-os) FORCE_OS=1; shift ;;
     --reset) RESET=1; shift ;;

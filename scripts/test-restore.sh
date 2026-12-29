@@ -27,11 +27,13 @@ LIST=scripts/lib/distro-images.txt
 NEW=$(realpath "${TAPKVM_SYSTEMD_BINARY:-dist/prod/bin/linux-x86_64/tapkvm-server}")
 W=$(mktemp -d "${TMPDIR:-/tmp}/tapkvm-restore.XXXXXX"); A=tapkvm-restore-old-$$; B=tapkvm-restore-new-$$
 case "$OLD" in *.deb) dpkg-deb -x "$OLD" "$W/old"; OLD=$(find "$W/old" -name tapkvm-server -type f -perm -100 | head -1) ;; esac
+# shellcheck disable=SC2329  # the trap calls it
 cleanup() { docker rm -f "$A" "$B" >/dev/null 2>&1 || true; rm -rf "$W"; }
 trap cleanup EXIT
 fail=0
 ok() { printf '  \033[32m✔\033[0m %s\n' "$1"; }
 bad() { printf '  \033[31m✘ %s\033[0m\n' "$1"; fail=1; }
+yes() { local good=$1 not=$2; shift 2; if "$@"; then ok "$good"; else bad "$not"; fi; }   # yes GOOD BAD COMMAND...
 expect() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1: got \"$2\", want \"$3\""; fi; }
 PW="restore-test-$RANDOM-$RANDOM-Aa"; PASS="a passphrase of the restore test"
 
@@ -111,14 +113,14 @@ restore() {  # restore URL USER IDENTITY: sign in, check the backup, apply it; p
   prepare "$W/old.tapkvmbak" "$PASS" > "$W/r"
   T0=$(date +%s); apply "$(jq -r .token "$W/r")" "$3"
 }
-signs_in() { login "$1" "$2" && ok "$2 signs in" || bad "$2 cannot sign in"; }
+signs_in() { yes "$2 signs in" "$2 cannot sign in" login "$1" "$2"; }
 
 echo "== a service that cannot start with the restored files"
 docker exec "$B" sh -c 'mkdir -p /etc/systemd/system/tapkvm-server.service.d
   printf "[Service]\nExecStartPre=/bin/sh -c \"! grep -q ^https_port.*8443 /etc/tapkvm/config.toml\"\n" > /etc/systemd/system/tapkvm-server.service.d/test.conf; systemctl daemon-reload'
 end=$(restore "https://$NEWIP" tester-new backup)
 case "$end" in "restore failed"*) ok "it ends with: $(cut -c1-150 <<<"$end")" ;; *) bad "the restore ended with \"$end\"" ;; esac
-answers "https://$NEWIP" 60 && ok "the box answers again on its own port" || bad "the box does not answer on its own port"
+yes "the box answers again on its own port" "the box does not answer on its own port" answers "https://$NEWIP" 60
 expect "its certificate is back" "$(fp "$B")" "$FP0"
 expect "its host name is back" "$(docker exec "$B" cat /etc/hostname)" new-box
 signs_in "https://$NEWIP" tester-new
@@ -126,21 +128,21 @@ docker exec "$B" sh -c 'rm /etc/systemd/system/tapkvm-server.service.d/test.conf
 
 echo "== the settings of the backup, with the accounts of this box"
 expect "the restore ends well" "$(restore "https://$NEWIP" tester-new keep)" "restore applied"
-answers "https://$NEWIP:8443" 20 && ok "it answers on the port of the backup" || bad "no answer on the port of the backup"
+yes "it answers on the port of the backup" "no answer on the port of the backup" answers "https://$NEWIP:8443" 20
 expect "the certificate is the backup's" "$(fp "$B")" "$(fp "$A")"
-grep -q "the certificate changes to that of the backup" "$W/r" && ok "the check said so" || bad "the check did not name the other certificate"
+yes "the check said so" "the check did not name the other certificate" grep -q "the certificate changes to that of the backup" "$W/r"
 signs_in "https://$NEWIP:8443" tester-new
 if login "https://$NEWIP:8443" tester-old; then bad "a user of the backup came along"; else ok "no user of the backup came along"; fi
 
 echo "== everything of the older box"
 expect "the restore ends well" "$(restore "https://$NEWIP:8443" tester-new backup)" "restore applied"
 jq -c '.report | {version, board, host, kept_settings, warnings}' "$W/r"
-answers "https://$NEWIP:8443" 20 && ok "it answers on the port of the backup" || bad "no answer on the port of the backup"
+yes "it answers on the port of the backup" "no answer on the port of the backup" answers "https://$NEWIP:8443" 20
 expect "the certificate is the older box's" "$(fp "$B")" "$(fp "$A")"
 expect "the host name is the older box's" "$(docker exec "$B" cat /etc/hostname)" old-box
 expect "the board setting is this box's" "$(conf "$B" id)" '"auto"'
 expect "the installer's choices are this box's" "$(docker exec "$B" cat /etc/tapkvm/install.env)" "$ENV0"
 signs_in "https://$NEWIP:8443" tester-old
-docker exec "$B" systemctl is-active --quiet tapkvm-netd tapkvm-server && ok "both services run" || bad "a service does not run"
+yes "both services run" "a service does not run" docker exec "$B" systemctl is-active --quiet tapkvm-netd tapkvm-server
 [ "$fail" = 0 ] || docker exec "$B" journalctl -u tapkvm-server -u tapkvm-netd -p warning --no-pager -o cat | sed 's/\x1b\[[0-9;]*m//g' | cut -c1-220 | sort | uniq -c | head -25
 exit $fail

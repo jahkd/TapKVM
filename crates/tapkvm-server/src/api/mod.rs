@@ -525,6 +525,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/hotspot", post(hotspot_set))
         .route("/api/hotspot/start", post(hotspot_start))
         .route("/api/hotspot/stop", post(hotspot_stop))
+        .route("/api/network/radio", post(radio_set))
         .route("/api/system/reboot", post(reboot))
         .route("/api/system/restart", post(restart))
         .route("/api/system/flush", post(flush_db))

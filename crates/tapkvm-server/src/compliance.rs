@@ -872,14 +872,14 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
             "A1.1",
             if blocked && !chosen { Fail } else { Pass },
             if chosen {
-                "off, as chosen at the installation (--no-wifi)"
+                "off, as chosen (Settings → Network, or --no-wifi)"
             } else if blocked {
                 "Wi-Fi is blocked (rfkill): the box cannot join a network or start the setup hotspot"
             } else {
                 "radio on"
             },
             if chosen {
-                "The setup hotspot does not start either: keep the network cable connected. To turn Wi-Fi on, run setup-pi.sh --wifi."
+                "Keep the network cable connected. Without a network, the setup hotspot starts only if Settings → Network → Wi-Fi is not Off."
             } else if hard {
                 "Blocked in hardware (a switch or the firmware): software cannot remove this block."
             } else {

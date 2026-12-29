@@ -55,6 +55,12 @@ called "rfkill unblock wifi" && grep -qx "WIFI=1" "$T/out" || fail "--reset keep
 grep -qx wifi_choice_forget scripts/install/12-reset.sh || fail "--reset does not forget the Wi-Fi choice"; ok
 run 'WIFI=1 SET_WIFI=1; wifi_radio_setup'
 called "rfkill unblock wifi" && called "nmcli radio wifi on" && called "systemctl enable $U" || fail "--wifi turns it on again"; ok
+# Only for the hotspot (D220): the unit that is off is not "Wi-Fi off", and the radio is not turned on.
+run 'WIFI=hotspot SET_WIFI=0; wifi_radio_setup; echo "WIFI=$WIFI"; HOTSPOT_NOTE=x; hotspot_summary'
+grep -qx "WIFI=hotspot" "$T/out" || fail "an update forgets --wifi-hotspot-only"; ok
+called "rfkill unblock" && fail "--wifi-hotspot-only turned Wi-Fi on"; ok
+called "systemctl disable $U" || fail "--wifi-hotspot-only leaves the unit on"; ok
+grep -q "TapKVM-Setup-XXXX" "$T/out" || fail "--wifi-hotspot-only: the summary does not name the hotspot"; ok
 unset UNIT_STATE
 
 # The whole step with a country set: raspi-config also turns the radio on, so

@@ -42,6 +42,7 @@ pub const HOTSPOT_PASS_LEN: (usize, usize) = (8, 63);
 mod core_tests;
 mod handle;
 pub(crate) mod nm;
+mod radio;
 pub(crate) mod shutdown;
 mod wifi;
 

@@ -79,6 +79,25 @@ pub(crate) async fn hotspot_start(State(app): St, h: HeaderMap, m: Method, Conne
     netd_audited(&app, &a.username, &ip_of(&addr), "hotspot.start", "", NetdRequest::StartHotspot).await
 }
 
+/// Exactly one of the two.
+#[derive(Deserialize)]
+pub(crate) struct Radio {
+    wifi: Option<crate::netd_compliance::WifiChoice>,
+    bluetooth: Option<bool>,
+}
+
+/// Wi-Fi: on, only for the setup hotspot, or off. Bluetooth: on or off (D220).
+pub(crate) async fn radio_set(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<Radio>) -> R {
+    let a = need(&app, &h, &m, Perm::NetworkManage)?;
+    let target = match (b.wifi, b.bluetooth) {
+        (Some(w), None) => format!("wifi: {}", w.label()),
+        (None, Some(on)) => format!("bluetooth: {}", if on { "on" } else { "off" }),
+        _ => return Err(ApiErr::bad("send either wifi or bluetooth")),
+    };
+    let req = NetdRequest::SetRadio { wifi: b.wifi, bluetooth: b.bluetooth };
+    netd_audited(&app, &a.username, &ip_of(&addr), "wifi.radio", &target, req).await
+}
+
 pub(crate) async fn hotspot_stop(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip) -> R {
     let a = need(&app, &h, &m, Perm::NetworkManage)?;
     netd_audited(&app, &a.username, &ip_of(&addr), "hotspot.stop", "", NetdRequest::StopHotspot).await

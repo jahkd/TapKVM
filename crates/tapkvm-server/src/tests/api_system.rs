@@ -92,6 +92,16 @@ async fn wifi_and_hotspot_go_to_the_helper_and_are_audited() {
     assert_eq!(a.post("/api/hotspot/start", json!({})).await.status, S::OK);
     assert_eq!(a.post("/api/hotspot/stop", json!({})).await.status, S::OK);
     assert_eq!((n.sent("start_hotspot").len(), n.sent("stop_hotspot").len()), (1, 1));
+    // D220: the radios.
+    assert_eq!(a.post("/api/network/radio", json!({ "wifi": "hotspot" })).await.status, S::OK);
+    assert_eq!(a.post("/api/network/radio", json!({ "bluetooth": false })).await.status, S::OK);
+    let sent = n.sent("set_radio");
+    assert_eq!((sent[0]["wifi"].clone(), sent[1]["bluetooth"].clone()), (json!("hotspot"), json!(false)));
+    for wrong in [json!({}), json!({ "wifi": "off", "bluetooth": true }), json!({ "wifi": "maybe" })] {
+        assert!(a.post("/api/network/radio", wrong).await.status.is_client_error());
+    }
+    let trail = audit_of(&app, "wifi.radio");
+    assert_eq!(trail, [("bluetooth: off".into(), "ok".into()), ("wifi: only for the setup hotspot".into(), "ok".into())]);
     for act in ["wifi.forget", "hotspot.settings", "hotspot.start", "hotspot.stop"] {
         assert_eq!(audit_of(&app, act).len(), 1, "{act}");
     }

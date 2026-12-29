@@ -1345,10 +1345,48 @@ pub async fn start_lynis() -> Res {
     Ok(json!({ "started": true }))
 }
 
-/// The owner installed with `--no-wifi` (`WIFI=0` in install.env).
+/// What the owner wants from Wi-Fi: `WIFI` in install.env (D200, D220).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WifiChoice {
+    On,
+    /// The radio is off, and only the setup hotspot turns it on.
+    Hotspot,
+    /// The radio stays off, also without a network (`--no-wifi`).
+    Off,
+}
+
+impl WifiChoice {
+    /// The value in install.env.
+    pub fn saved(self) -> &'static str {
+        match self {
+            WifiChoice::On => "1",
+            WifiChoice::Hotspot => "hotspot",
+            WifiChoice::Off => "0",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            WifiChoice::On => "on",
+            WifiChoice::Hotspot => "only for the setup hotspot",
+            WifiChoice::Off => "off",
+        }
+    }
+}
+
+pub fn wifi_choice() -> WifiChoice {
+    let text = std::fs::read_to_string(host::path("/etc/tapkvm/install.env")).unwrap_or_default();
+    match text.lines().rev().find_map(|l| l.strip_prefix("WIFI=")) {
+        Some("0") => WifiChoice::Off,
+        Some("hotspot") => WifiChoice::Hotspot,
+        _ => WifiChoice::On,
+    }
+}
+
+/// The owner does not use Wi-Fi for the network.
 pub fn wifi_not_wanted() -> bool {
-    std::fs::read_to_string(host::path("/etc/tapkvm/install.env"))
-        .is_ok_and(|t| t.lines().rfind(|l| l.starts_with("WIFI=")) == Some("WIFI=0"))
+    wifi_choice() != WifiChoice::On
 }
 
 /// Wi-Fi is off, and the owner wants it that way: no repair turns it on.

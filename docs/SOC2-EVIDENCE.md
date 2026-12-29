@@ -97,7 +97,7 @@ A firewall change needs a confirmation, or the firewall rolls it back. Every opt
   - `tls.ciphers`, `tls.install`, `tls.self_signed`
   - `tunnel.off`, `tunnel.on`, `tunnel.update`
   - `usb.add`, `usb.remove`
-  - `wifi.connect`, `wifi.driver_reload`, `wifi.forget`, `wifi.radio_restart`, `wifi.reconnect`
+  - `wifi.connect`, `wifi.driver_reload`, `wifi.forget`, `wifi.radio`, `wifi.radio_restart`, `wifi.reconnect`
 
 ## CC6.7 — Data in transit and data leaving the device
 
@@ -204,7 +204,7 @@ Backups use AES-256-GCM encryption with the device key and the recovery passphra
 
 ## Access matrix (CC6.1, CC6.3)
 
-[ACCESS.md](ACCESS.md) lists 217 routes, each with the permission that guards it. 114 of them need an elevated session for all changes or for some changes. Tests fail on a route without a permission check, a changing route without an audit entry, or a stale ACCESS.md (`access_matrix`, `every_change_is_audited`).
+[ACCESS.md](ACCESS.md) lists 218 routes, each with the permission that guards it. 115 of them need an elevated session for all changes or for some changes. Tests fail on a route without a permission check, a changing route without an audit entry, or a stale ACCESS.md (`access_matrix`, `every_change_is_audited`).
 
 ## Command line (CC6.1, CC6.3, CC7.2)
 

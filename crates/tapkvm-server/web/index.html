@@ -1094,10 +1094,19 @@
             <div class="row mt-2"><button class="btn hidden" type="button" id="rt-page-set" data-state-hidden="1"></button></div>
           </div>
         </div>
+        <div data-sub="network" class="card" id="radio-card">
+          <h2>Wi-Fi and Bluetooth</h2>
+          <p class="muted small mt-1">With a network cable, this device does not need Wi-Fi. <em>Only for the setup hotspot</em> keeps the radio off until the device has no network.</p>
+          <form id="wr-form" class="mt-2 hidden" data-perm="network.manage" data-state-hidden="1" novalidate>
+            <label class="label" for="wr-choice">Wi-Fi</label>
+            <div class="row"><select class="field flex-1" id="wr-choice" name="wifi" autocomplete="off"><option value="on">On</option><option value="hotspot">Only for the setup hotspot</option><option value="off">Off, also without a network</option></select><button class="btn btn-primary" type="submit" id="wr-save">Save</button></div>
+          </form>
+          <div class="row mt-3"><span class="flex-1" id="bt-state"></span><button class="btn hidden" type="button" id="bt-toggle" data-perm="network.manage" data-state-hidden="1"></button></div>
+        </div>
         <div data-sub="network" class="card">
           <h2>Setup hotspot</h2>
           <p class="banner warn hidden" id="h-unavailable"></p>
-          <p class="muted small" id="h-intro">Starts automatically when Wi-Fi is down for 2 minutes (or no network is configured). Join it and open <code>http://10.42.0.1</code>.</p>
+          <p class="muted small" id="h-intro">Starts automatically when the device has no network for 2 minutes (or no network is configured). Join it and open <code>http://10.42.0.1</code>.</p>
           <form id="h-form" data-perm="network.manage" novalidate>
             <label class="label" for="h-ssid">Hotspot name (empty keeps the current one)</label>
             <div class="row"><input class="field flex-1" id="h-ssid" maxlength="32" name="hotspot_ssid" data-maxbytes="32" aria-describedby="h-bytes" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false"><button class="btn btn-sm" type="button" id="h-ssid-reset">Reset to default</button></div>

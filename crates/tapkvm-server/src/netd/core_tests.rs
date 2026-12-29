@@ -663,6 +663,116 @@ async fn the_watchdog_leaves_wifi_off_that_the_owner_turned_off() {
     assert_eq!(n.st.lock().await.mode, Mode::Hotspot);
 }
 
+/// A box whose Wi-Fi is off, or only for the hotspot (D220). `cable`: with a network.
+fn radio_box(tag: &str, choice: &str, cable: bool) -> (Arc<Netd>, Arc<Script>, crate::netd_tools::host::Fake, PathBuf) {
+    use crate::netd_tools::host::script::{Script as HostScript, machine, put};
+    let (fk, _, root) = machine(tag, HostScript::new());
+    put(&root, "/etc/tapkvm/install.env", &format!("SERIAL_ADAPTER=1\nWIFI={choice}\n"));
+    for (n, kind) in ["wlan", "bluetooth"].iter().enumerate() {
+        put(&root, &format!("/sys/class/rfkill/rfkill{n}/type"), &format!("{kind}\n"));
+        put(&root, &format!("/sys/class/rfkill/rfkill{n}/soft"), "0\n");
+    }
+    let (n, _d) = setup(tag, true);
+    let s = base();
+    if cable {
+        s.set(DEV, Ok("wlan0:wifi:unavailable:\neth0:ethernet:connected:Wired\n"));
+        s.set("nmcli -g IP4.GATEWAY,IP6.GATEWAY device show eth0", Ok("10.0.0.1\n"));
+    }
+    (n, s, fk, root)
+}
+
+/// Only for the hotspot: with the cable the radio is off, and without a network
+/// the hotspot starts. After the return of the cable it ends when nobody uses it.
+#[tokio::test]
+async fn wifi_only_for_the_hotspot_turns_the_radio_on_and_off() {
+    use crate::netd_tools::host::with as on;
+    let (n, s, fk, _root) = radio_box("radio-hotspot", "hotspot", true);
+    on(fk.clone(), with(&s, n.watchdog_tick())).await;
+    assert_eq!((s.count("nmcli radio wifi off"), s.count("nmcli radio wifi on")), (1, 0));
+    // The cable goes: a warning, then the hotspot. No search for a Wi-Fi network.
+    s.set(DEV, Ok(DEV_DOWN));
+    on(fk.clone(), with(&s, n.watchdog_tick())).await;
+    assert!(said(&n, "the setup hotspot starts in").await);
+    n.st.lock().await.offline_since = Some(ago(61));
+    on(fk.clone(), with(&s, n.watchdog_tick())).await;
+    assert_eq!((n.st.lock().await.mode, s.count("nmcli -w 20 device connect")), (Mode::Client, 0));
+    n.st.lock().await.offline_since = Some(ago(n.cfg.network.offline_timeout_s + 1));
+    on(fk.clone(), with(&s, n.watchdog_tick())).await;
+    assert_eq!((n.st.lock().await.mode, s.count("rfkill unblock wifi"), s.count("nmcli radio wifi on")), (Mode::Hotspot, 1, 1));
+    // The cable is back, but the hotspot has just started: it stays.
+    s.set(DEV, Ok("wlan0:wifi:connected:tapkvm-hotspot\neth0:ethernet:connected:Wired\n"));
+    on(fk.clone(), with(&s, n.watchdog_tick())).await;
+    assert_eq!(n.st.lock().await.mode, Mode::Hotspot);
+    // A phone uses it: it stays. The phone goes: it ends, and the radio is off.
+    n.st.lock().await.hotspot_since = Some(ago(601));
+    s.set(STATIONS, Ok("Station 02:00:00:00:00:01 (on wlan0)\n"));
+    on(fk.clone(), with(&s, n.watchdog_tick())).await;
+    assert_eq!(n.st.lock().await.mode, Mode::Hotspot);
+    s.set(STATIONS, Ok(""));
+    on(fk, with(&s, n.watchdog_tick())).await;
+    assert_eq!((n.st.lock().await.mode, s.count("nmcli radio wifi off")), (Mode::Client, 2));
+    assert_eq!(s.count("nmcli -w 40 device connect"), 0, "it joins no saved network");
+}
+
+/// The administrator starts and stops the hotspot, also on a box with Wi-Fi off.
+#[tokio::test]
+async fn the_hotspot_by_hand_works_with_wifi_off() {
+    use crate::netd_tools::host::with as on;
+    let (n, s, fk, _root) = radio_box("radio-by-hand", "0", true);
+    let r = on(fk.clone(), with(&s, n.clone().serve(NetdRequest::StartHotspot))).await;
+    assert!(r.ok, "{:?}", r.error);
+    assert_eq!((n.st.lock().await.mode, s.count("nmcli radio wifi on")), (Mode::Hotspot, 1));
+    let r = on(fk, with(&s, n.clone().serve(NetdRequest::StopHotspot))).await;
+    assert!(r.ok, "{:?}", r.error);
+    assert_eq!((n.st.lock().await.mode, s.count("nmcli radio wifi off")), (Mode::Client, 1));
+}
+
+#[tokio::test]
+async fn the_radio_choice_is_kept_and_never_cuts_the_box_off() {
+    use crate::netd_compliance::WifiChoice::*;
+    use crate::netd_tools::host::with as on;
+    let env = |root: &Path| std::fs::read_to_string(root.join("etc/tapkvm/install.env")).unwrap();
+    let set = |w, b| NetdRequest::SetRadio { wifi: w, bluetooth: b };
+    // No cable: Wi-Fi is the only network, so it stays on.
+    let (n, s, fk, root) = radio_box("radio-no-cable", "1", false);
+    let r = on(fk, with(&s, n.clone().serve(set(Some(Hotspot), None)))).await;
+    assert!(r.error.unwrap().contains("connect a network cable first"));
+    assert_eq!((env(&root).as_str(), s.count("nmcli radio wifi off")), ("SERIAL_ADAPTER=1\nWIFI=1\n", 0));
+
+    let (n, s, fk, root) = radio_box("radio-keep", "1", true);
+    for (choice, saved, unit) in [(Hotspot, "hotspot", "disable"), (Off, "0", "disable"), (On, "1", "enable")] {
+        s.clear();
+        let r = on(fk.clone(), with(&s, n.clone().serve(set(Some(choice), None)))).await;
+        assert!(r.ok, "{choice:?}: {:?}", r.error);
+        assert_eq!(env(&root), format!("SERIAL_ADAPTER=1\nWIFI={saved}\n"));
+        assert_eq!(s.count(&format!("systemctl {unit} tapkvm-rfkill-unblock.service")), 1, "{:?}", s.calls());
+        assert_eq!(s.count("nmcli radio wifi on") == 1, choice == On);
+        assert_eq!(s.count("nmcli radio wifi off") == 1, choice != On);
+    }
+    // Bluetooth: the state is read again, so a switch that does nothing is an error.
+    s.set("rfkill block bluetooth", Ok(""));
+    let r = on(fk.clone(), with(&s, n.clone().serve(set(None, Some(false))))).await;
+    assert!(r.error.unwrap().contains("did not change"));
+    std::fs::write(root.join("sys/class/rfkill/rfkill1/soft"), "1\n").unwrap();
+    assert!(on(fk.clone(), with(&s, n.clone().serve(set(None, Some(false))))).await.ok);
+    assert_eq!(s.count("rfkill block bluetooth"), 2);
+    let st = on(fk.clone(), with(&s, n.status())).await;
+    assert_eq!((st["bluetooth"].clone(), st["wifi_choice"].clone()), (json!(false), json!("on")));
+    std::fs::remove_dir_all(root.join("sys/class/rfkill/rfkill1")).unwrap();
+    assert!(on(fk, with(&s, n.clone().serve(set(None, Some(true))))).await.error.unwrap().contains("no Bluetooth"));
+}
+
+/// Joining a network from the hotspot: Wi-Fi is then on, also after a restart.
+#[tokio::test]
+async fn joining_a_network_turns_wifi_on_for_good() {
+    let (n, s, fk, root) = radio_box("radio-join", "hotspot", false);
+    s.set("nmcli -w 45 device wifi connect Cafe ifname wlan0", Ok(""));
+    s.set(DEV, Ok(DEV_UP));
+    crate::netd_tools::host::with(fk, with(&s, n.clone().connect("Cafe".into(), None, false))).await;
+    assert_eq!(std::fs::read_to_string(root.join("etc/tapkvm/install.env")).unwrap(), "SERIAL_ADAPTER=1\nWIFI=1\n");
+    assert_eq!((s.count("nmcli radio wifi on"), s.count("nmcli radio wifi off")), (1, 0));
+}
+
 #[tokio::test]
 async fn the_watchdog_notices_a_return_ethernet_and_a_device_with_no_networks() {
     // Back online after a drop.

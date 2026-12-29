@@ -32,6 +32,8 @@ wifi() { bash -c "source scripts/lib/install-env.sh; WIFI=1; $1; install_env_loa
 [ "$(wifi true)" = 1 ] || fail "Wi-Fi: on unless asked"; ok
 bash -c "source scripts/lib/install-env.sh; WIFI=0 install_env_save"
 [ "$(wifi true)" = 0 ] || fail "Wi-Fi: the choice is remembered"; ok
+bash -c "source scripts/lib/install-env.sh; WIFI=hotspot install_env_save"
+[ "$(wifi true)" = hotspot ] || fail "Wi-Fi only for the hotspot: the choice is remembered"; ok
 [ "$(wifi 'WIFI=1; SET_WIFI=1')" = 1 ] || fail "Wi-Fi: the command line wins"; ok
 # Junk and code in the file are ignored, never run.
 # shellcheck disable=SC2016 # the injection attempt must stay literal

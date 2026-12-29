@@ -794,6 +794,17 @@ router, changed password, new house). It then opens its own Wi-Fi network
 3. While nobody uses the hotspot, the box tries the saved networks again every 5 minutes.
    Thus it also recovers automatically after a router failure.
 
+**Turn Wi-Fi or Bluetooth off:** *Settings → Network → Wi-Fi and Bluetooth*. For Wi-Fi:
+- *On*: the box uses Wi-Fi as described above.
+- *Only for the setup hotspot*: for a box with a network cable. The radio is off. If the box
+  has no network for 2 minutes, the radio and the hotspot go on. When the cable works again
+  and nobody uses the hotspot, both go off after 10 minutes.
+- *Off, also without a network*: the radio stays off. Only *Start now* for the hotspot turns it on.
+
+You can turn Wi-Fi off only while a network cable works. If you connect to a network from the
+hotspot, Wi-Fi is then *On*. A Raspberry Pi with a serial adapter has no Bluetooth, because the
+adapter uses its port.
+
 *Settings → Network → Setup hotspot*: change its name or password, or start or
 stop it by hand.
 - An empty name keeps the current name. *Reset to default* goes back to the

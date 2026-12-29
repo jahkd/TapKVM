@@ -3552,3 +3552,20 @@ Tests: `the_service_is_expected_where_the_restored_configuration_puts_it`, `the_
 | What it is made from | a separate build; **the signed zip of the release** | Both files have the same program | A person and an update get the same file |
 
 `packaging/windows/test/test-setup.ps1` tests it on Windows (x64 and ARM64): over an installation of `install.ps1`, over itself while a client runs, after an update of the app, and the uninstall. The release waits for it.
+
+## D220 — Wi-Fi only for the setup hotspot, and Bluetooth off (2026-12-29)
+
+With `--no-wifi` (D200), a box with a bad cable had no way in. The hotspot could not start, because
+the radio was off.
+
+| Question | Options (chosen in bold) | Result | Reason |
+|---|---|---|---|
+| Wi-Fi of a box with a network cable | on or off; **a third choice: only for the setup hotspot** | The radio is off while the cable has a network | *Off* stays off in each case, because some owners do not want a radio at all |
+| Where the choice is | a new setting in the database; **`WIFI` in `install.env`: `1`, `hotspot` or `0`** | The page and the installer change the same value | An update runs the installer, which must not undo the choice |
+| When the hotspot starts | at once; **after 2 minutes without a network, as before** | A short fault of the network starts nothing | The hotspot is a way in, and must be rare |
+| When it ends | with the cable; **if the cable works, nobody uses the hotspot, and 10 minutes have passed** | A person who sets up the box is not cut off | The hotspot can also be started by hand while the cable works |
+| Turn Wi-Fi off without a cable | with a warning; **refused** | The page says to connect a cable first | Nobody could reach the box again |
+| Joining a network from the hotspot | keep the choice; **Wi-Fi is then on** | It is also on after a restart | Who joins a network wants to use it |
+| Bluetooth | leave it; **on or off, kept by the system** (`systemd-rfkill`) | TapKVM does not use Bluetooth. The hotspot does not need it | One radio less that others can see |
+
+On a Raspberry Pi with a serial adapter, `config.txt` turns Bluetooth off, because the adapter needs its port (D195). The page says so.

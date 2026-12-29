@@ -75,13 +75,19 @@ wifi_choice_forget() {
 wifi_radio_setup() {
   local unit=tapkvm-rfkill-unblock.service tmp
   command -v rfkill >/dev/null || return 0
-  if [ "${SET_WIFI:-0}" != 1 ] && [ -e "$SYSTEMD_DIR/$unit" ] \
+  if [ "${SET_WIFI:-0}" != 1 ] && [ "${WIFI:-1}" != hotspot ] && [ -e "$SYSTEMD_DIR/$unit" ] \
      && [ "$(systemctl is-enabled "$unit" 2>/dev/null)" = disabled ]; then WIFI=0; fi
   WIFI=${WIFI:-1}
   if [ "$WIFI" = 0 ]; then
     systemctl disable "$unit" >/dev/null 2>&1 || true
     info "Wi-Fi: not turned on (--no-wifi; --wifi turns it on). The setup hotspot needs Wi-Fi: keep a network cable connected"
     info "if Wi-Fi is on now, 'sudo nmcli radio wifi off' turns it off"
+    return 0
+  fi
+  if [ "$WIFI" = hotspot ]; then
+    # The root helper turns the radio on for the hotspot, and off again (D220).
+    systemctl disable "$unit" >/dev/null 2>&1 || true
+    info "Wi-Fi: only for the setup hotspot, which starts after 2 min without a network"
     return 0
   fi
   rfkill unblock wifi 2>/dev/null || true
@@ -210,7 +216,7 @@ hotspot_summary() {
     echo "  Setup hotspot:    off, because Wi-Fi is off (setup-pi.sh --wifi turns Wi-Fi on)"
   else
     echo "  Setup hotspot:    TapKVM-Setup-XXXX, password: $HOTSPOT_NOTE"
-    echo "                    (turns on by itself after 2 min without Wi-Fi)"
+    echo "                    (turns on by itself after 2 min without a network)"
   fi
 }
 

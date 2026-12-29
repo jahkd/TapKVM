@@ -224,6 +224,13 @@ pub enum NetdRequest {
         sync_minutes: u32,
         max_mb: u32,
     },
+    /// Wi-Fi on, only for the setup hotspot, or off. Bluetooth on or off (D220).
+    SetRadio {
+        #[serde(default)]
+        wifi: Option<crate::netd_compliance::WifiChoice>,
+        #[serde(default)]
+        bluetooth: Option<bool>,
+    },
     /// Leave hotspot mode and try saved networks now.
     StopHotspot,
     /// Unload/reload the CSI capture kernel modules (input recovery last resort).

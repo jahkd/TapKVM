@@ -131,6 +131,7 @@ grant a permission they do not hold or act on an account with more permissions (
 | GET | `/api/needrestart` | dashboard.view |  |  | `needrestart_get` |
 | POST | `/api/needrestart/mode` | system.manage | yes |  | `needrestart_mode` |
 | POST | `/api/needrestart/restart` | system.manage | yes |  | `needrestart_restart` |
+| POST | `/api/network/radio` | network.manage | yes |  | `radio_set` |
 | GET | `/api/notices` | your own account (admin-page sign-in) |  |  | `notices_get` |
 | POST | `/api/notices/dismiss` | your own account (admin-page sign-in) |  |  | `notices_dismiss` |
 | POST | `/api/notices/read` | your own account (admin-page sign-in) |  |  | `notices_read` |

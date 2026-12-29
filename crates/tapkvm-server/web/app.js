@@ -3367,6 +3367,14 @@ async function loadWifi() {
     await post("/api/wifi/forget", { ssid: b.dataset.forget }); loadWifi();
   })));
   $("#h-ssid").placeholder = w.hotspot_ssid || "";
+  // D220: the radios. An older root helper names no choice.
+  showIf("#wr-form", !!w.wifi_choice && w.wifi_present !== false);
+  if (w.wifi_choice && document.activeElement !== $("#wr-choice")) $("#wr-choice").value = w.wifi_choice;
+  const bt = w.bluetooth;
+  $("#bt-state").textContent = bt === true ? "Bluetooth is on." : bt === false ? "Bluetooth is off." : "No Bluetooth on this device, or a serial adapter uses its port.";
+  showIf("#bt-toggle", typeof bt === "boolean");
+  $("#bt-toggle").textContent = bt ? "Turn Bluetooth off" : "Turn Bluetooth on";
+  state.bluetooth = bt;
   state.wifiMode = w.mode;
   // No Wi-Fi, or Wi-Fi that can't be an access point: say why and switch the form off.
   const why = w.hotspot_available === false ? (w.hotspot_unavailable || "not available on this device") : "";
@@ -3430,6 +3438,18 @@ on("#h-ssid-reset", "click", guard(async () => {
 on("#h-start", "click", guard(async () => {
   if (!await confirmDialog("Start the setup hotspot now? The device leaves your Wi-Fi network.", { title: "Start the setup hotspot", action: "Start hotspot" })) return;
   await post("/api/hotspot/start"); toast("Hotspot starting");
+}));
+bindForm("#wr-form", async () => {
+  const wifi = $("#wr-choice").value;
+  if (wifi !== "on" && !await confirmDialog(wifi === "off"
+    ? "Turn Wi-Fi off? Without the network cable, nobody can then reach this device: the setup hotspot does not start either."
+    : "Use Wi-Fi only for the setup hotspot? The device then uses only the network cable. Without a network for 2 minutes, the hotspot starts.",
+  { title: "Wi-Fi", action: wifi === "off" ? "Turn off" : "Save", danger: wifi === "off" })) return;
+  await post("/api/network/radio", { wifi }); toast("Wi-Fi setting saved"); loadWifi();
+});
+on("#bt-toggle", "click", guard(async () => {
+  const on = !state.bluetooth;
+  await post("/api/network/radio", { bluetooth: on }); toast(on ? "Bluetooth is on" : "Bluetooth is off"); loadWifi();
 }));
 on("#h-stop", "click", guard(async () => { await post("/api/hotspot/stop"); toast("Rejoining saved Wi-Fi…"); }));
 

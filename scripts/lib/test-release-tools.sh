@@ -483,7 +483,7 @@ github_builds server; github_builds client ok
 r 0 release-github.sh wait full; says "server +ok +cross"; says "client +ok +macos-arm64"
 r 1 release-macos.sh client me@mac.example; says "GitHub made the disk image"
 r 1 release-github.sh make-draft client "$dmg"; says "GitHub made the disk image"
-r 0 release-github.sh check-draft server; r 0 release-github.sh check-draft client; says "provenance: 7"
+r 0 release-github.sh check-draft server; r 0 release-github.sh check-draft client; says "provenance: 9"
 r 0 release.sh tag joint; r 0 release-github.sh push-tag joint; r 0 release.sh joint 2.1.0
 ok
 

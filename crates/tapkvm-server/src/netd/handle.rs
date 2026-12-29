@@ -118,8 +118,16 @@ impl Netd {
                     self.hotspot_down().await;
                     self.pause(Duration::from_secs(2)).await;
                 }
+                let asleep = !in_hotspot && crate::netd_compliance::wifi_not_wanted();
+                if asleep {
+                    self.wifi_radio_on().await;
+                    self.pause(Duration::from_secs(3)).await;
+                }
                 let saved = saved_wifi().await;
                 let res = scan(&iface, &saved).await;
+                if asleep {
+                    self.wifi_radio_rest().await;
+                }
                 if in_hotspot && let Err(e) = self.hotspot_up("rescan finished").await {
                     return NetdResponse::err(format!("hotspot restart failed: {e}"));
                 }
@@ -178,8 +186,26 @@ impl Netd {
                     Err(e) => NetdResponse::err(e.to_string().trim_start_matches(NO_HOTSPOT)),
                 }
             }
+            NetdRequest::SetRadio { wifi, bluetooth } => {
+                let mut r = Ok(());
+                if let Some(choice) = wifi {
+                    r = self.set_wifi(choice).await;
+                }
+                if let (Ok(()), Some(on)) = (&r, bluetooth) {
+                    r = self.set_bluetooth(on).await;
+                }
+                match r {
+                    Ok(()) => NetdResponse::ok(json!({})),
+                    Err(e) => NetdResponse::err(e),
+                }
+            }
             NetdRequest::StopHotspot => {
                 let _op = self.op.lock().await;
+                // A box that does not use Wi-Fi has nothing to join (D220).
+                if crate::netd_compliance::wifi_not_wanted() {
+                    self.hotspot_leave("stopped by admin").await;
+                    return NetdResponse::ok(json!({}));
+                }
                 self.hotspot_down().await;
                 if self.try_saved().await {
                     let d = device_state(self.iface()).await;

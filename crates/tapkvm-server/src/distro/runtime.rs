@@ -89,7 +89,9 @@ pub fn problems(r: &Runtime) -> Vec<String> {
 pub fn needs(req: &crate::netctl::NetdRequest) -> Option<&'static str> {
     use crate::netctl::NetdRequest as N;
     match req {
-        N::Scan | N::Connect { .. } | N::Forget { .. } | N::SetHotspot { .. } | N::StartHotspot | N::StopHotspot => Some("network_manager"),
+        N::Scan | N::Connect { .. } | N::Forget { .. } | N::SetHotspot { .. } | N::SetRadio { .. } | N::StartHotspot | N::StopHotspot => {
+            Some("network_manager")
+        }
         N::BackupToDir { .. } | N::Restore { .. } | N::RestoreApply { .. } | N::BackupRestoreFile { .. } | N::Diagnostics { .. } => {
             Some("gnu_tar")
         }
