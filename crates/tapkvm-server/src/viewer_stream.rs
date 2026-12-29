@@ -253,6 +253,21 @@ mod tests {
         assert_eq!(t.slow(10.0, 10.0, true), Some(Why::Slow));
     }
 
+    /// Only the tunnel moves a viewer at once. On the local network, a short delay is
+    /// no reason, also when there is a light stream.
+    #[test]
+    fn on_the_local_network_a_light_stream_changes_nothing_for_a_short_delay() {
+        let mut t = T::new();
+        let f =
+            |t: &T, tunnel| Facts { behind_since: Some(t.at(10.0)), light: true, tunnel, main_kbps: Some(12_000), ..Default::default() };
+        let (near, far) = (f(&t, false), f(&t, true));
+        // It watches the main stream for some time before the delay.
+        let fine = Facts { behind_since: None, ..f(&t, false) };
+        assert_eq!(t.1.decide(t.at(0.0), &fine, || true), None);
+        assert_eq!((t.1.decide(t.at(12.9), &near, || true), t.1.limit()), (None, Limit::default()));
+        assert_eq!(t.1.decide(t.at(12.9), &far, || true), Some(Why::Slow));
+    }
+
     #[test]
     fn a_viewer_that_cannot_play_it_goes_back_soon_after_it_can() {
         for why in [Why::Decoder, Why::Silent] {
