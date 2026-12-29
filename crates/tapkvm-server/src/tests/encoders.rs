@@ -6,6 +6,7 @@ use super::*;
 use crate::pipeline::limit::Rates;
 use crate::pipeline::{LINUX_ORDER, VaRate};
 use std::path::Path;
+use std::sync::atomic::Ordering;
 use std::time::Instant;
 
 /// One element of the fake GStreamer: its name, what `gst-launch-1.0` does with it (a
@@ -1043,6 +1044,34 @@ async fn streams_1080p60(mut cfg: Config, e: Encoders, c: &Candidate) -> Arc<App
 
 fn output(app: &App) -> Option<(u32, u32, u32)> {
     app.input.lock().unwrap().output.map(|(_, h, fps, kbps)| (h, fps, kbps))
+}
+
+/// Two viewers of 1080p60 need more than the uplink budget. With another largest video, the
+/// video starts one time, and at once with the level that fits.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn another_largest_video_starts_the_video_one_time() {
+    let (cfg, e, dir) = rig("one-start", &[("nvh264enc", &streams("0.012"), ""), ("x264enc", WORKS, "")], "");
+    let app = streams_1080p60(cfg, e, &Encoder::Nvenc.into()).await;
+    let set = async |mode: &str| {
+        app.db.set_setting("video.max_mode", mode).unwrap();
+        app.sup_tx.send(SupervisorCmd::ApplyQuality).await.unwrap();
+    };
+    let levels = || (output(&app), app.hub.status().level);
+    set("1080p30").await;
+    crate::tests::eventually("the setting", 10, || levels() == (Some((1080, 30, 6000)), 0)).await;
+    for n in ["a", "b"] {
+        let wait = Some(Duration::from_secs(60));
+        let h = app.hub.register_as(n.into(), None, n.into(), "linux".into(), "1.1.1.1".into(), wait);
+        app.hub.note_decoder(h.id, &crate::quality::Decoder::new("d", true, 3840, 2160, 60));
+    }
+    let starts = || app.input.lock().unwrap().restarts;
+    let before = starts();
+    set("auto").await;
+    crate::tests::eventually("1080p30 is level 1 now", 10, || levels() == (Some((1080, 30, 6000)), 1)).await;
+    let frames = app.hub.frames.load(Ordering::Relaxed);
+    crate::tests::eventually("the video runs", 10, || app.hub.frames.load(Ordering::Relaxed) > frames + 100).await;
+    assert_eq!((starts() - before, levels().1), (1, 1));
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// "Test again" while 1080p60 runs, and somebody saves the settings during the measurement.

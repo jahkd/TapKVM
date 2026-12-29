@@ -24,6 +24,7 @@ mod ha;
 /// Fixes from the 1.2.0 audit (D175).
 mod hardening;
 mod help_text;
+mod households;
 mod interactions;
 mod jobs;
 pub(crate) mod js;

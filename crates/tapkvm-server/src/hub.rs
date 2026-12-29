@@ -10,8 +10,8 @@
 //! * Viewers register here; the quality controller reads [`Hub::sample`] to
 //!   learn how many viewers there are, how many are lagging and how much we send.
 
-use crate::quality::{Decoder, Level, Sample};
-use crate::viewer_stream::{StreamId, Why};
+use crate::quality::{Decoder, LEVELS, Level, Sample};
+use crate::viewer_stream::{Facts, Follow, StreamId, Why};
 use bytes::Bytes;
 use serde::Serialize;
 use std::collections::HashMap;
@@ -84,9 +84,18 @@ pub struct ViewerInfo {
     pub stream: StreamId,
     /// Why it needs the light stream.
     pub stream_reason: Option<Why>,
+    /// The smallest bitrate of the main stream that was too much for its connection
+    /// ([`Follow::slow_at`]).
+    #[serde(skip)]
+    pub slow_at: Option<u32>,
     /// It always gets the main stream (Home Assistant, RTSP).
     #[serde(skip)]
     pub main_only: bool,
+    /// For such a viewer: since when it is behind, and its memory. The others have their own.
+    #[serde(skip)]
+    behind: Option<Instant>,
+    #[serde(skip)]
+    follow: Follow,
 }
 
 impl ViewerInfo {
@@ -99,14 +108,33 @@ impl ViewerInfo {
             }
     }
 
-    /// Its connection does not keep up with the main stream.
-    fn slow(&self) -> bool {
-        self.stream_reason == Some(Why::Slow) || (self.stream == StreamId::Main && self.lagging.load(Ordering::Relaxed))
+    /// Its connection was too slow for the main stream `l`.
+    fn slow(&self, l: &Level) -> bool {
+        self.slow_at.is_some_and(|k| l.bitrate_kbps >= k)
+    }
+
+    /// The same, or it is behind now, and `l` needs no less than the stream that runs (`main_kbps`).
+    fn behind(&self, l: &Level, main_kbps: u32) -> bool {
+        self.slow(l) || (self.stream == StreamId::Main && self.lagging.load(Ordering::Relaxed) && l.bitrate_kbps >= main_kbps)
+    }
+
+    /// The memory of a viewer that always gets the main stream.
+    fn remember(&mut self, now: Instant, main_kbps: u32, levels: &[Level; LEVELS]) {
+        self.behind = self.lagging.load(Ordering::Relaxed).then(|| self.behind.unwrap_or(now));
+        let levels = levels.map(|l| l.bitrate_kbps);
+        let f = Facts { behind_since: self.behind, main_kbps: Some(main_kbps), levels, ..Default::default() };
+        self.follow.decide(now, &f, || true);
+        self.slow_at = self.follow.slow_at();
     }
 
     /// It follows the main stream with `l`, and stays there.
-    fn follows(&self, l: &Level, now: Instant) -> bool {
-        !self.weak(l, now) && (self.main_only || !self.slow())
+    fn follows(&self, l: &Level, main_kbps: u32, now: Instant) -> bool {
+        !self.weak(l, now) && (self.main_only || !self.behind(l, main_kbps))
+    }
+
+    /// It needs the light stream while `l` runs.
+    fn needs_light(&self, l: &Level, now: Instant) -> bool {
+        !self.main_only && (self.weak(l, now) || self.slow(l))
     }
 }
 
@@ -115,12 +143,19 @@ impl ViewerInfo {
 pub struct Two {
     /// The encoder has room for it next to level 0.
     pub top: bool,
+    /// The same for level 1.
+    pub next: bool,
     /// The same for the level in use.
     pub now: bool,
     /// Somebody else needs the main stream: a recording.
     pub other: bool,
+    /// The light stream runs, and somebody followed the level in use a short time ago. So a
+    /// short gap changes nothing for everybody.
+    pub lately: bool,
     /// The bitrate of the light stream (kbit/s).
     pub light_kbps: u32,
+    /// The levels, if the memory of slow viewers selects between them ([`Sample::slow`]).
+    pub levels: Option<[Level; LEVELS]>,
 }
 
 /// Handle given to a viewer task.
@@ -187,6 +222,8 @@ pub struct Hub {
     pub throttle: Option<Arc<TokenBucket>>,
     /// When it was measured, the bytes until then, and the rate (kbit/s).
     last_sample: Mutex<(Instant, u64, Option<u32>)>,
+    /// Level 0 and what the second stream could do then.
+    last_two: Mutex<Option<(Level, Two)>>,
     /// App sign-ins (token hash) disconnected on the unencrypted link, and when
     /// ([`Hub::remember_kick`]). In RAM only.
     kicked_plain: Mutex<HashMap<String, Instant>>,
@@ -197,6 +234,9 @@ pub struct Hub {
     pub video_bytes: AtomicU64,
     /// Frames of the light stream.
     pub light_frames: AtomicU64,
+    /// Tests: this time instead of the real one ([`Hub::now`]).
+    #[cfg(test)]
+    pub pretend_now: Mutex<Option<Instant>>,
 }
 
 /// Max frames kept in the GOP cache (bounded memory even if keyframes stop).
@@ -235,12 +275,24 @@ impl Hub {
             membership: Notify::new(),
             throttle: throttle_kbps.map(|k| Arc::new(TokenBucket::new(k as u64 * 1000 / 8))),
             last_sample: Mutex::new((Instant::now(), 0, None)),
+            last_two: Default::default(),
             kicked_plain: Default::default(),
             total_sent: AtomicU64::new(0),
             frames: AtomicU64::new(0),
             video_bytes: AtomicU64::new(0),
             light_frames: AtomicU64::new(0),
+            #[cfg(test)]
+            pretend_now: Default::default(),
         })
+    }
+
+    /// The time for the rules of the streams.
+    fn now(&self) -> Instant {
+        #[cfg(test)]
+        if let Some(t) = *self.pretend_now.lock().unwrap() {
+            return t;
+        }
+        Instant::now()
     }
 
     pub fn pts_us(&self) -> u64 {
@@ -488,10 +540,13 @@ impl Hub {
                 rtt_ms: None,
                 client_fps: None,
                 decoder: None,
-                silent_until: wait.map(|d| Instant::now() + d),
+                silent_until: wait.map(|d| self.now() + d),
                 stream: StreamId::Main,
                 stream_reason: None,
+                slow_at: None,
                 main_only: wait.is_none(),
+                behind: None,
+                follow: Follow::default(),
             },
         );
         self.membership.notify_one();
@@ -589,7 +644,7 @@ impl Hub {
 
     /// How many viewers cannot play `l`. One that is new and did not say it yet does not count.
     pub fn weak_viewers(&self, l: &Level) -> u32 {
-        let now = Instant::now();
+        let now = self.now();
         self.viewers.lock().unwrap().values().filter(|v| v.weak(l, now)).count() as u32
     }
 
@@ -601,12 +656,23 @@ impl Hub {
         self.membership.notify_one();
     }
 
-    /// Viewer `id` needs the light stream, or no longer.
-    pub fn note_need(&self, id: u64, why: Option<Why>) {
+    /// Viewer `id` needs the light stream, or no longer. `slow_at`: see [`Follow::slow_at`].
+    pub fn note_follow(&self, id: u64, why: Option<Why>, slow_at: Option<u32>) {
         if let Some(v) = self.viewers.lock().unwrap().get_mut(&id) {
-            v.stream_reason = why;
+            (v.stream_reason, v.slow_at) = (why, slow_at);
         }
         self.membership.notify_one();
+    }
+
+    /// Tests: the same, and a slow viewer is too slow for the main stream that runs now.
+    #[cfg(test)]
+    pub fn note_need(&self, id: u64, why: Option<Why>) {
+        self.note_follow(id, why, (why == Some(Why::Slow)).then(|| self.main_kbps()));
+    }
+
+    /// The bitrate of the main stream, 0 before the first one.
+    fn main_kbps(&self) -> u32 {
+        self.main_level().map_or(0, |l| l.bitrate_kbps)
     }
 
     /// The size of the picture that viewer `id` gets.
@@ -619,25 +685,47 @@ impl Hub {
 
     /// Does a viewer other than `id` follow the main stream with `l`?
     pub fn others_follow(&self, id: u64, l: &Level) -> bool {
-        let now = Instant::now();
-        self.viewers.lock().unwrap().values().any(|v| v.id != id && v.follows(l, now))
+        let (now, main_kbps) = (self.now(), self.main_kbps());
+        self.viewers.lock().unwrap().values().any(|v| v.id != id && v.follows(l, main_kbps, now))
     }
 
     /// May viewer `id`, which was slow, go back to the main stream `l`? `room(main, light)`: is
     /// there room for one more viewer next to so many of each stream? If yes, it counts at
     /// once as a viewer of the main stream, so two of them never take the same room.
     pub fn may_return(&self, id: u64, l: &Level, room: impl FnOnce(u32, u32) -> bool) -> bool {
-        let now = Instant::now();
+        let now = self.now();
         let mut v = self.viewers.lock().unwrap();
         let others = || v.values().filter(|x| x.id != id);
         // One with a short delay is still a viewer of the main stream.
-        let is_light = |x: &&ViewerInfo| !x.main_only && (x.weak(l, now) || x.stream_reason == Some(Why::Slow));
-        let light = others().filter(is_light).count();
+        let light = others().filter(|x| x.needs_light(l, now)).count();
         let main = others().count() - light;
         let yes = main == 0 || room(main as u32, light as u32);
         let Some(me) = v.get_mut(&id).filter(|_| yes) else { return false };
-        me.stream_reason = None;
+        (me.stream_reason, me.slow_at) = (None, None);
         true
+    }
+
+    /// May viewer `id`, which was slow, try the next better level, and not only the one that it
+    /// can follow for sure? Not if that makes the picture of the others smaller: the light stream
+    /// of a slow viewer can be the reason that a level fits. `l`: the level in use.
+    pub fn may_try(&self, id: u64, l: &Level, q: &crate::quality::QualityController, now: Instant) -> bool {
+        let slow_at = self.viewers.lock().unwrap().get(&id).and_then(|v| v.slow_at);
+        let next = |k: u32| q.bitrates().into_iter().filter(|b| *b > k).min();
+        if slow_at.is_some_and(|k| l.bitrate_kbps >= k && next(k).is_none_or(|n| l.bitrate_kbps < n)) {
+            return self.may_return(id, l, |main, light| q.room_for_more(now, main, light));
+        }
+        let Some((best, two)) = *self.last_two.lock().unwrap() else { return true };
+        let main_kbps = self.main_kbps();
+        let mut v = self.viewers.lock().unwrap();
+        let Some(k) = v.get(&id).and_then(|v| v.slow_at) else { return true };
+        let mut with = |slow_at| {
+            if let Some(me) = v.get_mut(&id) {
+                me.slow_at = slow_at;
+            }
+            q.best_for(now, &count(&v, &best, l, &two, main_kbps, now))
+        };
+        let (tried, kept) = (with(next(k)), with(Some(k)));
+        tried <= kept
     }
 
     /// Does a viewer follow the main stream with `l`?
@@ -647,9 +735,8 @@ impl Hub {
 
     /// Does a viewer need the light stream while `l` runs?
     pub fn light_needed(&self, l: &Level) -> bool {
-        let now = Instant::now();
-        let v = self.viewers.lock().unwrap();
-        v.values().any(|v| !v.main_only && (v.weak(l, now) || v.stream_reason == Some(Why::Slow)))
+        let now = self.now();
+        self.viewers.lock().unwrap().values().any(|v| v.needs_light(l, now))
     }
 
     pub fn add_sent(&self, n: u64) {
@@ -744,22 +831,38 @@ impl Hub {
                 k
             }
         };
-        let v = self.viewers.lock().unwrap();
-        let followed = |l: &Level| two.other || v.values().any(|x| x.follows(l, now));
-        let (top, here) = (two.top && followed(best), two.now && followed(level));
-        let count = |f: &dyn Fn(&ViewerInfo) -> bool| v.values().filter(|x| f(x)).count() as u32;
-        let behind = |x: &ViewerInfo| x.stream == StreamId::Main && x.lagging.load(Ordering::Relaxed);
-        Sample {
-            viewers: v.len() as u32,
-            lagging: count(&|x| behind(x) && !(here && !x.main_only)),
-            sent_kbps,
-            weak: count(&|x| x.weak(best, now) && !(top && !x.main_only)),
-            light_top: if top { count(&|x| !x.main_only && (x.weak(best, now) || x.slow())) } else { 0 },
-            light: if here { count(&|x| !x.main_only && x.slow()) } else { 0 },
-            light_kbps: two.light_kbps,
-            idle: !two.other && !v.values().any(|x| x.decoder.as_ref().is_some_and(|d| d.plays(best))),
-            undecided: if top { count(&|x| x.decoder.is_none() && x.silent_until.is_some_and(|t| now < t)) } else { 0 },
+        let main_kbps = self.main_kbps();
+        let mut v = self.viewers.lock().unwrap();
+        if let Some(levels) = &two.levels {
+            v.values_mut().filter(|x| x.main_only).for_each(|x| x.remember(now, main_kbps, levels));
         }
+        *self.last_two.lock().unwrap() = Some((*best, *two));
+        Sample { sent_kbps, ..count(&v, best, level, two, main_kbps, now) }
+    }
+}
+
+/// The viewers of each stream, for [`Hub::sample_two`].
+fn count(v: &HashMap<u64, ViewerInfo>, best: &Level, level: &Level, two: &Two, main_kbps: u32, now: Instant) -> Sample {
+    let followed = |l: &Level| two.other || (two.lately && l == level) || v.values().any(|x| x.follows(l, main_kbps, now));
+    let (top, here) = (two.top && followed(best), two.now && followed(level));
+    let second = two.levels.as_ref().map_or(level, |l| &l[1]);
+    let next = two.next && followed(second);
+    let count = |f: &dyn Fn(&ViewerInfo) -> bool| v.values().filter(|x| f(x)).count() as u32;
+    let behind = |x: &ViewerInfo| x.stream == StreamId::Main && x.lagging.load(Ordering::Relaxed);
+    Sample {
+        viewers: v.len() as u32,
+        lagging: count(&|x| behind(x) && !(here && !x.main_only)),
+        sent_kbps: 0,
+        weak: count(&|x| x.weak(best, now) && !(top && !x.main_only)),
+        light_top: if top { count(&|x| !x.main_only && (x.weak(best, now) || x.behind(best, main_kbps))) } else { 0 },
+        light: if next { count(&|x| !x.main_only && x.behind(second, main_kbps)) } else { 0 },
+        light_kbps: two.light_kbps,
+        idle: !two.other && !v.values().any(|x| x.decoder.as_ref().is_some_and(|d| d.plays(best))),
+        undecided: if top { count(&|x| x.decoder.is_none() && x.silent_until.is_some_and(|t| now < t)) } else { 0 },
+        slow: two.levels.map(|levels| {
+            let light = [top, next, false, false];
+            std::array::from_fn(|i| count(&|x| x.slow(&levels[i]) && !(light[i] && !x.main_only)))
+        }),
     }
 }
 
@@ -852,7 +955,7 @@ mod tests {
     #[test]
     fn with_a_second_stream_a_weak_viewer_holds_nobody_down() {
         let hub = Hub::new(None);
-        let two = Two { top: true, now: true, other: false, light_kbps: 2000 };
+        let two = Two { top: true, next: true, now: true, light_kbps: 2000, ..Two::default() };
         let s = |two: &Two| {
             let s = hub.sample_two(&BEST, &BEST, two, Instant::now());
             (s.viewers, s.weak, s.lagging, s.light_top, s.light)
@@ -934,7 +1037,7 @@ mod tests {
     fn a_weak_or_silent_viewer_that_joins_does_not_change_the_level() {
         use crate::quality::{QualityConfig, QualityController, Reason};
         let hub = Hub::new(None);
-        let two = Two { top: true, now: true, other: false, light_kbps: 2000 };
+        let two = Two { top: true, next: true, now: true, light_kbps: 2000, ..Two::default() };
         let ladder = vec![BEST, BASIC, level(1280, 720, 30, 3000), level(1280, 720, 30, 2000)];
         let mut q = QualityController::new(QualityConfig::default(), ladder, Instant::now());
         let mut eval = |two: &Two| {
@@ -1000,7 +1103,8 @@ mod tests {
         fn step(&mut self) {
             self.now += 1;
             let now = self.t0 + Duration::from_secs(self.now);
-            let two = Two { top: self.room, now: self.room, other: false, light_kbps: 2000 };
+            let levels = self.q.ladder().try_into().ok();
+            let two = Two { top: self.room, next: self.room, now: self.room, light_kbps: 2000, levels, ..Two::default() };
             let s = self.hub.sample_two(&self.q.ladder()[0], &self.q.current(), &two, now);
             self.changes.extend(self.q.evaluate(now, s).map(|c| (self.now, c.to)));
         }
@@ -1268,7 +1372,7 @@ mod tests {
             let fits = |i: usize| {
                 let l = if i == 0 { light } else { 0 };
                 let main = (all - l).max(1) * c.q.ladder()[i].bitrate_kbps;
-                main * 100 <= budget * 85 && (l == 0 || (main + l * 2000) * 10 < budget * 9)
+                main * 100 <= budget * 85 && (l == 0 || (main + l * 2000) * 10 <= budget * 9)
             };
             let top = usize::from(good == 0 || good + light < all);
             let want = (top..4).find(|&i| fits(i)).unwrap_or(3);
@@ -1317,7 +1421,7 @@ mod tests {
     #[test]
     fn a_camera_stream_never_moves() {
         let hub = Hub::new(None);
-        let two = Two { top: true, now: true, other: false, light_kbps: 2000 };
+        let two = Two { top: true, next: true, now: true, light_kbps: 2000, ..Two::default() };
         viewer(&hub, "good", Some(BEST));
         let cam = hub.register("cam".into(), None, "HA".into(), crate::ha::PLATFORM.into(), "10.0.0.2".into());
         assert!(!hub.light_needed(&BEST));

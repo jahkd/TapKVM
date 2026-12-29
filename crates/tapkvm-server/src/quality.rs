@@ -33,6 +33,10 @@
 //! the light stream next to level 0 than next to level 1, so level 0 can fit where level 1
 //! does not.
 //!
+//! With such a stream, or above 1080p30, the server also knows the bitrate that was too much for
+//! each viewer ([`Sample::slow`]). Then one rule replaces the one for a viewer that lags: the level
+//! is the best one where each viewer has a stream that it can follow, and all streams fit.
+//!
 //! This module is pure logic (no I/O, time is passed in) so it is unit-tested.
 
 use crate::pipeline::limit::{MAX_SIZE, Rates};
@@ -45,6 +49,9 @@ pub struct SourceMode {
     pub height: u32,
     pub fps: u32,
 }
+
+/// How many levels there are.
+pub const LEVELS: usize = 4;
 
 /// One rung of the ladder: what the encoder is asked to produce.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -256,9 +263,9 @@ pub struct QualityConfig {
     pub budget_kbps: u32,
     /// Use at most this fraction of the budget when planning.
     pub headroom: f32,
-    /// The same for the main stream and the light one together. A little more: the light
-    /// stream is small and seldom has a peak at the same time.
-    pub headroom_both: f32,
+    /// The same for the main stream and the light one together, in percent. A little more: the
+    /// light stream is small and seldom has a peak at the same time.
+    pub both_percent: u32,
     pub down_after: Duration,
     pub up_after: Duration,
     /// Minimum time between two *upward* changes or periodic down-steps.
@@ -275,7 +282,7 @@ impl Default for QualityConfig {
         Self {
             budget_kbps: 16_000,
             headroom: 0.85,
-            headroom_both: 0.9,
+            both_percent: 90,
             down_after: Duration::from_secs(3),
             up_after: Duration::from_secs(30),
             min_gap: Duration::from_secs(5),
@@ -299,7 +306,8 @@ pub struct Sample {
     /// Viewers that use the light stream, or will use it, while level 0 runs. All others
     /// use the main stream. 0 without a second stream.
     pub light_top: u32,
-    /// The same for each other level.
+    /// The same for level 1. The main stream of the levels below it is small, so there is no
+    /// light one next to it.
     pub light: u32,
     /// The bitrate of the light stream (kbit/s).
     pub light_kbps: u32,
@@ -308,12 +316,21 @@ pub struct Sample {
     /// New viewers that did not say yet what they can play, where they could get the light
     /// stream. Until then they get no picture of level 0, so they need no room for it.
     pub undecided: u32,
+    /// For each level: the viewers whose connection is too slow for its main stream, and that
+    /// cannot get the light one next to it. `None`: the levels of 1.5.1 and one stream, where
+    /// only `lagging` counts.
+    pub slow: Option<[u32; LEVELS]>,
 }
 
 impl Sample {
     /// How many viewers use the light stream with this level.
     fn light_at(&self, idx: usize) -> u32 {
-        if idx == 0 { self.light_top } else { self.light }.min(self.viewers)
+        [self.light_top, self.light].get(idx).map_or(0, |n| (*n).min(self.viewers))
+    }
+
+    /// Can each viewer follow one of the streams of this level, as far as its connection is known?
+    fn followed_at(&self, idx: usize) -> bool {
+        self.slow.is_none_or(|n| n.get(idx).is_none_or(|n| *n == 0))
     }
 
     /// How many use the main stream with this level.
@@ -423,6 +440,10 @@ impl QualityController {
     pub fn ladder(&self) -> &[Level] {
         &self.ladder
     }
+    /// The bitrate of each level (kbit/s).
+    pub fn bitrates(&self) -> [u32; LEVELS] {
+        std::array::from_fn(|i| self.ladder.get(i).map_or(0, |l| l.bitrate_kbps))
+    }
     pub fn pinned(&self) -> Option<usize> {
         self.pinned
     }
@@ -487,7 +508,7 @@ impl QualityController {
         let main = u64::from(self.ladder[idx].bitrate_kbps) * u64::from(s.main_at(idx).max(1));
         let both = main + u64::from(light) * u64::from(s.light_kbps);
         main as f64 <= budget as f64 * self.cfg.headroom as f64
-            && (light == 0 || both as f64 <= budget as f64 * f64::from(self.cfg.headroom_both))
+            && (light == 0 || both * 100 <= u64::from(budget) * u64::from(self.cfg.both_percent))
     }
 
     /// The time from the end of level 0 to its return: `min_gap`, and twice as long each time
@@ -536,11 +557,18 @@ impl QualityController {
     }
 
     /// Before the video starts with a new ladder: not level 0 while a viewer is weak, or while
-    /// nobody needs it.
+    /// nobody needs it. A ladder with more than 1080p30 starts with a level that fits the
+    /// viewers, so the video does not start two times.
     pub fn hold(&mut self, now: Instant, s: &Sample) {
-        if self.floor(now, s) > self.level {
+        let floor = self.floor(now, s);
+        let from = floor.max(self.level);
+        let fits = self.pinned.is_some() || self.ladder[0].is_basic();
+        let to = if fits { from } else { self.best_fit(from, s, self.effective_budget(now)) };
+        if floor > self.level {
             self.held = Some(self.why_not());
-            self.change(1, self.why_not(), now, s);
+            self.change(to, self.why_not(), now, s);
+        } else {
+            self.change(to, Reason::ViewerJoined, now, s);
         }
     }
 
@@ -560,9 +588,15 @@ impl QualityController {
         }
     }
 
-    /// The best level that fits, from level `from` down. The worst level if nothing fits.
+    /// The best level from level `from` down where each viewer has a stream that it can follow,
+    /// and all of them fit. The worst level if there is none.
     fn best_fit(&self, from: usize, s: &Sample, budget: u32) -> usize {
-        (from..self.ladder.len()).find(|&i| self.fits(i, s, budget)).unwrap_or(self.ladder.len() - 1)
+        (from..self.ladder.len()).find(|&i| s.followed_at(i) && self.fits(i, s, budget)).unwrap_or(self.ladder.len() - 1)
+    }
+
+    /// The best level for these viewers, without the waits.
+    pub fn best_for(&self, now: Instant, s: &Sample) -> usize {
+        self.best_fit(usize::from(s.weak > 0 && !self.ladder[0].is_basic()), s, self.effective_budget(now))
     }
 
     /// Level 0 ends. Does the next return have to wait longer?
@@ -638,13 +672,22 @@ impl QualityController {
             }
         }
 
-        // 2. Congestion handling.
-        let over = s.lagging > 0 || (s.viewers > 0 && s.sent_kbps > budget);
+        // A viewer is too slow for this level. Another one can be better: next to level 0 it can
+        // have the light stream, and next to a small main stream it cannot.
+        let from = if floor == 0 && s.undecided > 0 { 1 } else { floor };
+        if !s.followed_at(self.level) {
+            return self.change(self.best_fit(from, &s, budget), Reason::Congestion, now, &s);
+        }
+
+        // 2. Congestion handling. With `slow`, the server knows which viewer is behind, and at
+        // which bitrate. So it does not lower the budget of all for it.
+        let lagging = if s.slow.is_some() { 0 } else { s.lagging };
+        let over = lagging > 0 || (s.viewers > 0 && s.sent_kbps > budget);
         if over {
             self.stable_since = now;
             let since = *self.over_since.get_or_insert(now);
             if now.duration_since(since) >= self.cfg.down_after && self.level < last {
-                if s.lagging > 0 && s.sent_kbps > 500 {
+                if lagging > 0 && s.sent_kbps > 500 {
                     // Learn what the link actually managed.
                     let learned = (s.sent_kbps as f32 * 0.9) as u32;
                     self.learned = Some((learned.min(budget), now));
@@ -660,7 +703,7 @@ impl QualityController {
         }
         // Not to level 0 while a new viewer can still need room for it.
         let known = s.undecided == 0;
-        let fits = |i: usize| (i > 0 || known) && self.fits(i, &s, budget);
+        let fits = |i: usize| (i > 0 || known) && s.followed_at(i) && self.fits(i, &s, budget);
         // The next better level that fits. With a second stream, level 1 can need more than
         // level 0, because only level 0 has viewers on the light stream. Then it is level 0.
         let up = (floor..self.level).rev().find(|&i| fits(i));
@@ -1041,6 +1084,8 @@ mod tests {
         assert_eq!(to(new(16_000).evaluate(t0, s(3, 2))), Some((1, Reason::ViewerJoined)), "12 + 2 x 2");
         assert_eq!(to(new(16_000).evaluate(t0, s(2, 0))), Some((1, Reason::ViewerJoined)), "two on the main stream");
         assert_eq!(new(14_200).evaluate(t0, s(1, 0)), None, "one viewer: as before");
+        assert_eq!(new(20_000).evaluate(t0, s(4, 3)), None, "18 of 20 Mbit/s: exactly 90 %");
+        assert_eq!(to(new(19_999).evaluate(t0, s(4, 3))).map(|c| c.1), Some(Reason::ViewerJoined), "one kbit/s less");
         // Nobody on the main stream: it still runs for the next one.
         assert_eq!(new(16_000).evaluate(t0, s(1, 1)), None);
         // More on the light stream than there are viewers: a wrong number does no harm.
@@ -1331,6 +1376,7 @@ mod tests {
             assert_eq!(c.level(), before);
             c.set_ladder(top.clone());
             c.hold(at(t0, 1.0), &s);
+            assert_eq!(c.level(), after, "{viewers} viewers: before the video starts");
             c.evaluate(at(t0, 2.0), s);
             assert_eq!(c.level(), after, "{viewers} viewers");
         }

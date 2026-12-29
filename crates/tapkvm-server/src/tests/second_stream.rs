@@ -270,6 +270,34 @@ async fn a_viewer_that_reads_too_slowly_gets_the_light_stream() {
     assert_eq!(reader.await.unwrap(), sent, "the other viewer got each picture");
 }
 
+/// Too slow for 12 Mbit/s: when the main stream becomes smaller, the viewer gets it at once, and
+/// not after a wait of 30 seconds.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_slow_viewer_gets_a_smaller_main_stream_at_once() {
+    let (app, _rx) = test_app();
+    let addr = serve(app.clone()).await;
+    two_streams(&app);
+    let mut good = authed(addr, &device_token(&app, "pc").await).await;
+    let mut slow = authed(addr, &device_token(&app, "phone").await).await;
+    for ws in [&mut good, &mut slow] {
+        send(ws, can(1920, 1080, 60)).await;
+    }
+    eventually("both said it", 5, || app.hub.viewers_json().iter().all(|v| !v["decoder"].is_null())).await;
+    let (stop, video) = heavy(&app);
+    tokio::spawn(async move { while let Some(Ok(_)) = good.next().await {} });
+    let end = Instant::now() + Duration::from_secs(20);
+    while viewer(&app, "phone")["stream"] != "light" {
+        assert!(Instant::now() < end, "{}", viewer(&app, "phone"));
+        next(&mut slow).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    app.hub.set_video_config(Some(cfg(1920, 1080, 30, 6000)));
+    tokio::spawn(async move { while let Some(Ok(_)) = slow.next().await {} });
+    eventually("the main stream", 10, || viewer(&app, "phone")["stream"] == "main").await;
+    stop.store(true, Ordering::Relaxed);
+    video.await.unwrap();
+}
+
 /// The way back of a slow viewer after its wait: not while the others would get a smaller
 /// picture for it. With room, and also when nobody else follows the main stream, it goes back.
 #[tokio::test]

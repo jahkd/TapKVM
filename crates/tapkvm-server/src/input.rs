@@ -532,11 +532,16 @@ impl Sup {
             i.second_ready = here.is_ok();
             i.second_note = here.as_ref().err().filter(|_| second_mode(&self.app.db) != SecondStream::Off).cloned();
         }
+        let top = self.second_room(src, ladder[0], light).is_ok();
+        let next = ladder.get(1).is_some_and(|l| self.second_room(src, *l, light).is_ok());
         Two {
-            top: self.second_room(src, ladder[0], light).is_ok(),
+            top,
+            next,
             now: here.is_ok(),
-            // With the light stream on, a short gap changes nothing for everybody.
-            other: recording || (self.second.running.is_some() && lately(self.second.followed)),
+            // The levels of 1.5.1 with one stream keep the rules of 1.5.1.
+            levels: ladder.try_into().ok().filter(|_| top || next || !ladder[0].is_basic()),
+            other: recording,
+            lately: self.second.running.is_some() && lately(self.second.followed),
             light_kbps: light.bitrate_kbps,
         }
     }
@@ -545,7 +550,7 @@ impl Sup {
     /// It starts only then, because an encoder that nobody watches costs power all the time.
     fn light_for(&mut self, two: &Two, ladder: &[Level], level: Level) -> Option<Level> {
         let hub = &self.app.hub;
-        (two.now && (two.other || hub.followed(&level)) && hub.light_needed(&level)).then(|| second::light_of(ladder))
+        (two.now && (two.other || two.lately || hub.followed(&level)) && hub.light_needed(&level)).then(|| second::light_of(ladder))
     }
 
     /// Does the second stream need another start of the video?

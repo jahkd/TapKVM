@@ -5,12 +5,18 @@
 //! * is behind for [`SLOW_FOR`]. Through the Cloudflare tunnel at once: each byte of that
 //!   way costs more time, and a short delay there seldom goes away by itself.
 //!
-//! It goes back to the main stream after a stable time. When that was too early, the next
-//! wait is twice as long, so a weak link does not change the stream again and again. One that
+//! One rule keeps the memory of a slow connection: the server notes the smallest bitrate of the
+//! main stream that was too much for the viewer. A smaller main stream is right for it, so it
+//! gets that one at once. The levels use the same number (`quality.rs`).
+//!
+//! After a stable time, the viewer may try the next better level. When that was too early, the
+//! next wait is twice as long, so a weak link does not change the stream again and again. One that
 //! was slow also waits until the uplink has room for it, so it lowers the picture of nobody.
 //!
-//! This module is pure logic (no I/O, time is passed in). `stream.rs` does the change.
+//! This module is pure logic (no I/O, time is passed in). `stream.rs` does the change, and
+//! `hub.rs` keeps the memory of a viewer that always gets the main stream.
 
+use crate::quality::LEVELS;
 use serde::Serialize;
 use std::time::{Duration, Instant};
 
@@ -53,43 +59,111 @@ pub struct Facts {
     /// Since when it is behind.
     pub behind_since: Option<Instant>,
     pub tunnel: bool,
+    /// It has the light stream, so a delay says nothing about the main one.
+    pub on_light: bool,
+    /// The bitrate of the main stream. `None`: it starts now.
+    pub main_kbps: Option<u32>,
+    /// The bitrates of the levels.
+    pub levels: [u32; LEVELS],
+}
+
+/// One reason, and the memory of it.
+#[derive(Debug, Default)]
+struct Trouble {
+    /// When it was last there.
+    last: Option<Instant>,
+    /// When the viewer last tried more after it.
+    tried: Option<Instant>,
+    /// How long there must be no trouble before that.
+    wait: Duration,
+}
+
+impl Trouble {
+    /// The trouble is there now. `new`: this is not only the rest of an earlier one.
+    fn note(&mut self, now: Instant, new: bool, first: Duration) {
+        if new {
+            self.wait = match self.tried.take().map(|t| now.saturating_duration_since(t) < GOOD_FOR) {
+                Some(true) => (self.wait * 2).min(WAIT_MAX),
+                Some(false) => first,
+                None => self.wait.max(first),
+            };
+        }
+        self.last = Some(now);
+    }
+
+    /// It is away for long enough.
+    fn over(&self, now: Instant) -> bool {
+        self.last.is_some_and(|t| now.saturating_duration_since(t) >= self.wait)
+    }
+
+    /// The last try was good for long enough.
+    fn good(&self, now: Instant) -> bool {
+        self.tried.is_some_and(|t| now.saturating_duration_since(t) >= GOOD_FOR)
+    }
 }
 
 /// The memory of one viewer.
 #[derive(Debug, Default)]
 pub struct Follow {
-    /// It needs the light stream, and when it last had trouble.
-    need: Option<(Why, Instant)>,
-    /// When it last went back to the main stream.
-    back: Option<Instant>,
-    /// How long it must have no trouble before it goes back.
-    wait: Duration,
+    /// It cannot play the main stream, and why.
+    decoder: Trouble,
+    why: Option<Why>,
+    /// Its connection was slow.
+    slow: Trouble,
+    /// The smallest bitrate that was too much for its connection.
+    slow_at: Option<u32>,
+    /// The main stream, and since when it runs with this bitrate.
+    main: Option<(u32, Instant)>,
 }
 
 impl Follow {
-    /// `Some`: this viewer needs the light stream. `room`: may a viewer that was slow go back
-    /// to the main stream now, without a smaller picture for the others?
+    /// `Some`: this viewer needs the light stream. `room`: may a viewer that was slow try
+    /// the next better level now, without a smaller picture for the others?
     pub fn decide(&mut self, now: Instant, f: &Facts, room: impl FnOnce() -> bool) -> Option<Why> {
-        let slow_for = if f.tunnel { Duration::ZERO } else { SLOW_FOR };
-        let slow = f.behind_since.is_some_and(|t| now.saturating_duration_since(t) >= slow_for);
-        if let Some(why) = f.cannot_play.or(slow.then_some(Why::Slow)) {
-            if self.need.is_none() {
-                let soon = self.back.is_some_and(|t| now.saturating_duration_since(t) < GOOD_FOR);
-                self.wait = if soon { (self.wait * 2).min(WAIT_MAX) } else { Duration::ZERO };
+        let kbps = f.main_kbps.or(self.main.map(|m| m.0)).unwrap_or(0);
+        let before = self.main;
+        let since = self.main.filter(|m| m.0 == kbps).get_or_insert((kbps, now)).1;
+        self.main = Some((kbps, since));
+
+        if let Some(why) = f.cannot_play {
+            self.decoder.note(now, self.why.is_none(), WAIT_DECODER);
+            self.why = Some(why);
+        } else if before.is_some_and(|m| m.0 != kbps) {
+            // Another main stream, which it can play. Only one that changes its mind waits.
+            self.why = None;
+        } else if self.decoder.over(now) && self.why.take().is_some() {
+            self.decoder.tried = Some(now);
+        }
+
+        // Nothing is smaller than the last level. So a delay there must not keep the server from a
+        // try of a better one, which can also have a light stream next to it.
+        let last = !f.on_light && kbps > 0 && f.levels.iter().min() == Some(&kbps);
+        let behind = f.behind_since.filter(|_| !last);
+        // A delay from before this main stream is not its fault.
+        let slow = behind.is_some_and(|t| {
+            let wait = if f.tunnel && (before.is_none() || t >= since) { Duration::ZERO } else { SLOW_FOR };
+            now.saturating_duration_since(if before.is_none() { t } else { t.max(since) }) >= wait
+        });
+        if slow && !f.on_light && self.slow_at.is_none_or(|k| kbps < k || self.slow.tried.is_some()) {
+            self.slow.note(now, true, WAIT_SLOW);
+            self.slow_at = Some(self.slow_at.map_or(kbps, |k| k.min(kbps)));
+        } else if self.slow_at.is_some() && (behind.is_some() || f.cannot_play.is_some()) {
+            self.slow.last = Some(now);
+        } else if let Some(k) = self.slow_at.filter(|_| self.slow.over(now) || self.slow.good(now))
+            && room()
+        {
+            if self.slow.good(now) {
+                self.slow.wait = WAIT_SLOW;
             }
-            self.wait = self.wait.max(if why == Why::Slow { WAIT_SLOW } else { WAIT_DECODER });
-            self.need = Some((why, now));
-            return Some(why);
+            self.slow_at = f.levels.iter().copied().filter(|l| *l > k).min();
+            (self.slow.tried, self.slow.last) = (Some(now), Some(now));
         }
-        let (why, trouble) = self.need.as_mut()?;
-        if f.behind_since.is_some() {
-            *trouble = now;
-        }
-        if now.saturating_duration_since(*trouble) >= self.wait && (*why != Why::Slow || room()) {
-            (self.need, self.back) = (None, Some(now));
-            return None;
-        }
-        Some(*why)
+        self.why.or(self.slow_at.filter(|k| kbps >= *k).map(|_| Why::Slow))
+    }
+
+    /// The smallest bitrate of the main stream that was too much for its connection.
+    pub fn slow_at(&self) -> Option<u32> {
+        self.slow_at
     }
 }
 
@@ -209,6 +283,44 @@ mod tests {
         assert_eq!(t.back_after(5010), 60);
         t.cannot(6000.0, Why::Decoder);
         assert_eq!(full(&mut t, 7000.0), None);
+    }
+
+    /// Too slow for 12 Mbit/s says nothing about 6 Mbit/s. And a delay from before the change is
+    /// not the fault of the new stream.
+    #[test]
+    fn a_smaller_main_stream_is_right_for_a_slow_viewer_at_once() {
+        const LEVELS: [u32; 4] = [12_000, 6000, 3000, 2000];
+        for tunnel in [false, true] {
+            let mut t = T::new();
+            let mut see = |now: f64, main_kbps: u32, behind: Option<f64>| {
+                let behind_since = behind.map(|b| t.at(b));
+                let f = Facts { main_kbps: Some(main_kbps), levels: LEVELS, behind_since, tunnel, ..Default::default() };
+                let at = t.at(now);
+                (t.1.decide(at, &f, || true), t.1.slow_at())
+            };
+            assert_eq!(see(0.0, 12_000, None), (None, None));
+            assert_eq!(see(13.0, 12_000, Some(10.0)), (Some(Why::Slow), Some(12_000)));
+            assert_eq!(see(13.5, 6000, Some(10.0)), (None, Some(12_000)));
+            assert_eq!(see(16.4, 6000, Some(10.0)), (None, Some(12_000)), "2.9 s with the new stream");
+            assert_eq!(see(16.5, 6000, Some(10.0)), (Some(Why::Slow), Some(6000)));
+            assert_eq!(see(17.0, 3000, None), (None, Some(6000)));
+            // Then it tries one level more at a time.
+            assert_eq!(see(46.4, 3000, None), (None, Some(6000)));
+            assert_eq!(see(46.5, 3000, None), (None, Some(12_000)));
+            assert_eq!(see(47.0, 6000, None), (None, Some(12_000)));
+            assert_eq!(see(60.0, 6000, Some(57.0)), (Some(Why::Slow), Some(6000)), "that try failed");
+            assert_eq!(see(119.9, 3000, None), (None, Some(6000)), "60 s now");
+            assert_eq!(see(120.0, 3000, None), (None, Some(12_000)));
+            assert_eq!(see(180.0, 6000, None), (None, None));
+        }
+    }
+
+    /// A delay of the light stream is no measurement of the main one.
+    #[test]
+    fn a_delay_on_the_light_stream_makes_no_new_limit() {
+        let mut t = T::new();
+        let f = Facts { behind_since: Some(t.at(0.0)), on_light: true, main_kbps: Some(12_000), ..Default::default() };
+        assert_eq!((t.1.decide(t.at(9.0), &f, || true), t.1.slow_at()), (None, None));
     }
 
     /// The first reason that is there counts: a viewer that is slow and cannot play it.

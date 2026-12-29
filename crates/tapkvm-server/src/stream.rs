@@ -294,12 +294,12 @@ fn light_allowed(app: &App, id: u64, why: Why) -> bool {
     why != Why::Slow || app.recorder.status.lock().unwrap().active || app.hub.main_level().is_some_and(|l| app.hub.others_follow(id, &l))
 }
 
-/// May viewer `id`, which was slow, go back to the main stream? Only if the level in use fits
-/// the uplink budget with it too, or if nobody else follows that stream. Else its return
-/// lowers the picture for all.
+/// May viewer `id`, which was slow, try more, for example the main stream? Only if the level in
+/// use fits the uplink budget with it too, or if nobody else follows that stream. Else its
+/// return lowers the picture for all.
 pub(crate) fn may_return(app: &App, id: u64) -> bool {
     let q = app.quality.lock().unwrap();
-    app.hub.may_return(id, &q.current(), |main, light| q.room_for_more(Instant::now(), main, light))
+    app.hub.may_try(id, &q.current(), &q, Instant::now())
 }
 
 pub async fn handle(socket: WebSocket, app: Arc<App>, addr: SocketAddr, display: bool) {
@@ -720,10 +720,18 @@ pub async fn handle_link(socket: WebSocket, app: Arc<App>, addr: SocketAddr, lin
             continue;
         }
         let now = Instant::now();
-        let facts = Facts { cannot_play: cannot_play(&app, decoder.as_ref(), started), behind_since: behind, tunnel };
-        let was = std::mem::replace(&mut need, follow.decide(now, &facts, || may_return(&app, h.id)));
-        if need != was {
-            app.hub.note_need(h.id, need);
+        let facts = Facts {
+            cannot_play: cannot_play(&app, decoder.as_ref(), started),
+            behind_since: behind,
+            tunnel,
+            on_light: on == StreamId::Light,
+            main_kbps: app.hub.main_level().map(|l| l.bitrate_kbps),
+            levels: app.quality.lock().unwrap().bitrates(),
+        };
+        let was = (need, follow.slow_at());
+        need = follow.decide(now, &facts, || may_return(&app, h.id));
+        if (need, follow.slow_at()) != was {
+            app.hub.note_follow(h.id, need, follow.slow_at());
         }
         let there = *light.borrow_and_update();
         match need {
