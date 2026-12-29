@@ -30,28 +30,23 @@ function Start-Piped([string]$arguments) {
     $i.UseShellExecute = $false; $i.RedirectStandardOutput = $true; $i.RedirectStandardError = $true
     [Diagnostics.Process]::Start($i)
 }
-# A process that Windows made and that never runs. Its program file is in use all the same.
 Add-Type -TypeDefinition @'
-using System; using System.ComponentModel; using System.Runtime.InteropServices; using System.Text;
-public static class Paused {
-    [StructLayout(LayoutKind.Sequential)] struct Info { public IntPtr Process, Thread; public int Id, ThreadId; }
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    static extern bool CreateProcessW(string app, StringBuilder line, IntPtr pa, IntPtr ta, bool inherit, uint flags, IntPtr env, string dir, byte[] startup, out Info info);
-    public static int Start(string exe) {
-        byte[] startup = new byte[104];
-        BitConverter.GetBytes(104).CopyTo(startup, 0);
-        Info info;
-        if (!CreateProcessW(exe, null, IntPtr.Zero, IntPtr.Zero, false, 4, IntPtr.Zero, null, startup, out info)) throw new Win32Exception();
-        return info.Id;
-    }
+using System; using System.Runtime.InteropServices;
+public static class Freeze {
+    [DllImport("ntdll.dll")] public static extern int NtSuspendProcess(IntPtr process);
 }
 '@
-# A client that runs: its window. A computer of GitHub may have no graphics for it.
+# A client that runs: its window. A computer of GitHub may have no graphics for it. Then a client
+# that has started and is stopped in the middle: its program file is in use, and Windows knows it.
 function Start-Client {
     $p = Start-Piped ''
     if ($p.WaitForExit(8000)) {
         Write-Host "  no window here ($($p.ExitCode)): $($p.StandardError.ReadToEnd().Trim())"
-        $p = [Diagnostics.Process]::GetProcessById([Paused]::Start($exe))
+        $p = Start-Piped ''
+        $path = $null
+        while (-not $path -and -not $p.HasExited) { try { $p.Refresh(); $path = $p.MainModule.FileName } catch { $path = $null } }
+        $r = [Freeze]::NtSuspendProcess($p.Handle)
+        Write-Host "  a client stopped in the middle ($r): $path"
     }
     Check 'a client runs' (-not $p.HasExited)
     $p
@@ -106,7 +101,9 @@ $run = Start-Client
 $un = (Get-ItemProperty $key).UninstallString.Trim('"')
 Start-Process -Wait $un -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'
 foreach ($i in 1..30) { if (-not (Test-Path $app)) { break }; Start-Sleep 1 }
+Check 'the client that ran is closed by the uninstall' ($run.WaitForExit(5000))
 Check 'the folder is gone' (-not (Test-Path $app))
+if (Test-Path $app) { Get-ChildItem -Force $app | ForEach-Object { Write-Host "        left: $($_.Name)" } }
 Check 'the entry in the list of apps is gone' (-not (Test-Path $key))
 Check 'the shortcut is gone' (-not (Test-Path $link))
 Check 'the PATH is as before' ([Environment]::GetEnvironmentVariable('Path', 'User').TrimEnd(';') -eq "$pathBefore".TrimEnd(';'))
