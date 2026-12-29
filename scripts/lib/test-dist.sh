@@ -213,4 +213,13 @@ out=$(openh264_asm_check "$A/part" 2>&1) && fail "an OpenH264 without assembly p
 rm -rf "$A"
 [ "$(grep -c 'openh264_asm_check ' scripts/build-all.sh)" -ge 3 ] || fail "build-all.sh does not check the assembly of all three x64 clients"
 grep -qE '\bnasm\b' <(grep -v '^#' docker/cross.Dockerfile) || fail "the build image has no nasm"; ok
+# The Windows setup program takes its files from the zip (D219). Windows builds that zip without
+# scripts/build-all.sh, so the list of parts (SBOM) can be absent before.
+W=$(mktemp -d); echo program > "$W/client.exe"
+out=$(scripts/package.sh windows --exe "$W/client.exe" --arch x64 --out "$W/out" 2>&1) || fail "scripts/package.sh windows: $out"
+files=$(python3 -I -c 'import sys, zipfile; print("\n".join(n.split("/", 1)[1] for n in zipfile.ZipFile(sys.argv[1]).namelist()))' "$W"/out/tapkvm-client-*-windows-x64.zip)
+needs=$(sed -n 's/^Source: "{#SourceDir}\\\([^"]*\)".*/\1/p' packaging/windows/tapkvm.iss)
+rm -rf "$W"
+[ "$(grep -c . <<<"$needs")" -ge 4 ] || fail "no Source lines found in tapkvm.iss"
+while IFS= read -r f; do grep -qxF "$f" <<<"$files" || fail "the setup program needs $f, and the Windows zip does not have it"; done <<<"$needs"; ok
 echo "dist layout: $n checks passed"

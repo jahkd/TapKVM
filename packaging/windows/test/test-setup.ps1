@@ -13,10 +13,16 @@ $link = Join-Path ([Environment]::GetFolderPath('Programs')) 'TapKVM.lnk'
 $apps = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall'
 $key = "$apps\{6B0C2F3E-7D0B-4E57-9A43-2C1F5B8E7A60}_is1"
 $version = ([IO.Path]::GetFileName($Setup) -replace '^tapkvm-client-(.+)-windows-.*$', '$1')
-function Check([string]$what, [bool]$ok) { if ($ok) { Write-Host "  ok    $what" } else { throw "FAILED: $what" } }
+# One run shows each check that fails, because a run on GitHub is slow.
+$script:failed = @()
+function Check([string]$what, [bool]$ok) {
+    if ($ok) { Write-Host "  ok    $what" } else { Write-Host "  FAILED  $what"; $script:failed += $what }
+}
 function Install([string[]]$more) {
-    $p = Start-Process -Wait -PassThru $Setup -ArgumentList (@('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART') + $more)
+    $log = Join-Path ([IO.Path]::GetTempPath()) 'tapkvm-setup.log'
+    $p = Start-Process -Wait -PassThru $Setup -ArgumentList (@('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=$log") + $more)
     Check "the setup program ends well ($($p.ExitCode))" ($p.ExitCode -eq 0)
+    if ($p.ExitCode -ne 0) { Get-Content $log | Select-Object -Last 40 | Write-Host; throw 'nothing more to test' }
 }
 # A client that runs until its input ends: the program file is in use, as with an open window.
 function Start-Client {
@@ -77,4 +83,5 @@ Check 'the PATH is as before' ([Environment]::GetEnvironmentVariable('Path', 'Us
 Check 'the saved boxes stay' (Test-Path (Join-Path $settings 'setup-test.txt'))
 Remove-Item (Join-Path $settings 'setup-test.txt')
 Remove-Item -Recurse -Force $work
+if ($script:failed) { throw "$($script:failed.Count) checks failed: $($script:failed -join '; ')" }
 Write-Host 'setup program: all checks passed'

@@ -493,6 +493,8 @@ cmd_windows() {
     "To install it with a Start menu entry, use the setup program of the release:" \
     "  tapkvm-client-$VERSION-windows-$WINARCH-setup.exe" > "$d/README.txt"
   part_sbom client "$d/sbom.cdx.json"
+  # On Windows, no build-all.sh ran before. The setup program needs the list (tapkvm.iss).
+  [ -f "$d/sbom.cdx.json" ] || cargo xtask sbom -o "$d/sbom.cdx.json"
   sed 's/$/\r/' THIRD_PARTY_NOTICES.md > "$d/THIRD_PARTY_NOTICES.txt"
   sed 's/$/\r/' LICENSE > "$d/LICENSE.txt"
   (cd "$d" && sha256 tapkvm-client.exe tapkvm.ico > SHA256SUMS)
