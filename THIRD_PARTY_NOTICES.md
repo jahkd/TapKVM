@@ -468,9 +468,9 @@ release, in `tapkvm-hid-bridge-<version>-licenses.txt`.
 | `zbus_xml` | 5.2.1 | crates.io |
 | `zcheapstr` | 1.4.0 | crates.io |
 | `zmij` | 1.0.23 | crates.io |
-| `zvariant` | 5.15.1 | crates.io |
+| `zvariant` | 5.15.2 | crates.io |
 | `zvariant_derive` | 5.15.1 | crates.io |
-| `zvariant_utils` | 4.2.0 | crates.io |
+| `zvariant_utils` | 4.2.1 | crates.io |
 
 ### MIT AND BSD-3-Clause (1)
 

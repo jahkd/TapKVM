@@ -32,6 +32,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - After damaged data, the picture comes back at the next keyframe.
 - The x64 apps for Windows and Linux decode faster in software. They were built without the assembly code of OpenH264.
 
+### Security
+
+- Linux: an update of `zvariant`, which the client uses for screen readers on the same computer (RUSTSEC-2026-0741).
+
 ## [1.5.1] - 2026-12-27
 
 ### Changed
