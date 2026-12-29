@@ -9,7 +9,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ## [Unreleased]
 
-## [1.6.0] - 2026-12-29
+## [1.6.0] - 2026-12-30
 
 ### Added
 
