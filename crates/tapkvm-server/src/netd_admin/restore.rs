@@ -394,6 +394,11 @@ pub(crate) async fn prepare_in(
             }
         }
     }
+    if let Ok(now) = std::fs::read_to_string(data_dir.join("cert.pem"))
+        && ["tapkvm-data", "var/lib/tapkvm"].iter().any(|f| std::fs::read_to_string(x.join(f).join("cert.pem")).is_ok_and(|c| c != now))
+    {
+        warnings.push("the certificate changes to that of the backup. Apps that know this device then ask you to accept it.".into());
+    }
     let files = (std::fs::read_to_string(x.join("etc/tapkvm/config.toml")), std::fs::read_to_string(current_config));
     if let (Ok(r), c) = &files {
         // The configuration as it will be. The server could not start with a damaged one.
@@ -1349,6 +1354,29 @@ mod flow_tests {
             let good = tag == "good" || tag == "conf";
             assert_eq!((pair, there("etc/tapkvm/config.toml")), ((good, good), tag != "conf"), "{tag}");
             assert_eq!(want.is_empty(), !warnings.contains("damaged") && !warnings.contains("cannot be used"), "{tag}: {warnings}");
+        }
+    }
+
+    /// The certificate comes with the backup, also with identity = keep. The apps
+    /// that know this device by its present one ask the user to accept the new one.
+    #[tokio::test]
+    async fn the_check_names_another_certificate() {
+        let pem = || {
+            let p = rcgen::generate_simple_self_signed(vec!["box".into()]).unwrap();
+            (p.cert.pem(), p.signing_key.serialize_pem())
+        };
+        let (ours, theirs) = (pem(), pem());
+        for (tag, of_backup, want) in [("same", &ours, false), ("other", &theirs, true)] {
+            let d = fresh(&format!("other-cert-{tag}"));
+            let (src, data) = (d.join("src"), d.join("data"));
+            db_file(&src.join("tapkvm-data/tapkvm.db"), Some("0.0.1"));
+            put(&src, "tapkvm-data/cert.pem", of_backup.0.as_bytes());
+            put(&src, "tapkvm-data/key.pem", of_backup.1.as_bytes());
+            let upload = seal_backup(&src, &data, "", "");
+            put(&data, "cert.pem", ours.0.as_bytes());
+            let v = prepare_in(upload, None, &data, "", &d.join("none.toml")).await.unwrap();
+            let warnings = v["report"]["warnings"].to_string();
+            assert_eq!(warnings.contains("the certificate changes to that of the backup"), want, "{tag}: {warnings}");
         }
     }
 

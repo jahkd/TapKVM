@@ -124,10 +124,11 @@ expect "its host name is back" "$(docker exec "$B" cat /etc/hostname)" new-box
 signs_in "https://$NEWIP" tester-new
 docker exec "$B" sh -c 'rm /etc/systemd/system/tapkvm-server.service.d/test.conf; systemctl daemon-reload'
 
-echo "== the settings of the backup, with the accounts and the certificate of this box"
+echo "== the settings of the backup, with the accounts of this box"
 expect "the restore ends well" "$(restore "https://$NEWIP" tester-new keep)" "restore applied"
 answers "https://$NEWIP:8443" 20 && ok "it answers on the port of the backup" || bad "no answer on the port of the backup"
-expect "the certificate stays" "$(fp "$B")" "$FP0"
+expect "the certificate is the backup's" "$(fp "$B")" "$(fp "$A")"
+grep -q "the certificate changes to that of the backup" "$W/r" && ok "the check said so" || bad "the check did not name the other certificate"
 signs_in "https://$NEWIP:8443" tester-new
 if login "https://$NEWIP:8443" tester-old; then bad "a user of the backup came along"; else ok "no user of the backup came along"; fi
 

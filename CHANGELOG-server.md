@@ -40,6 +40,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
   adapter, Wi-Fi) came from the backup. They now stay as they are on this device.
 - A backup with a damaged certificate or configuration file can be restored. This device keeps its
   own file, and the check says so.
+- The check before a restore says if the certificate changes, because the apps then ask you to accept it.
 - After a restore from another device, the earlier backups of this device still open without a
   passphrase.
 - A viewer with a slow connection no longer keeps the picture of the others small. Before, a short visit of Home Assistant or of a second PC could leave everybody at 720p at 30.

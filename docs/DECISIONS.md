@@ -3535,6 +3535,7 @@ faults. The tests before it always used one port.
 | The HTTPS port | of this device; **of the backup, as before** | The check names the new port. TapKVM opens it in firewalld or ufw if it is blocked there | The addresses saved in the apps have the port of the backup |
 | The board setting and `install.env` | of the backup; **of this device** | They are not restored | They describe the hardware |
 | A damaged certificate or configuration in the backup | put everything back; refuse the backup; **leave out only this file** | The page shows a warning | The database is good, and a card that lost data must not make a backup useless |
+| The certificate, if this device keeps its accounts | of this device; **of the backup, as before, and the check says so** | Apps that know this device ask the user to accept it | The usual backup is of the same device, and has the same certificate |
 | The key for backups | of the backup; **of this device, and the one of the backup is kept beside it** (`backup-device.older`, only for root) | The backups of both devices open | Before, the earlier backups of this device needed a passphrase |
 
 Tests: `the_service_is_expected_where_the_restored_configuration_puts_it`, `the_board_and_the_choices_of_the_installer_stay`, `damaged_files_in_a_backup_do_not_stop_the_restore`, `the_backups_of_both_devices_open_after_a_restore` and `scripts/test-restore.sh`.
