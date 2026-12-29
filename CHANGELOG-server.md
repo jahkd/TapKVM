@@ -9,6 +9,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-29
+
 ### Added
 
 - **Video above 1080p at 30 (D216):** 1080p60, 1200p60, 1440p60 and 4K at 30, if the source, the encoder and the viewers can do it. A Raspberry Pi keeps its levels. The largest sizes need a higher uplink budget, and the settings page shows how much.
