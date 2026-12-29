@@ -33,6 +33,8 @@ pub const RESET_FILES: &[&str] = &[
     "key.self.pem",
     "cert.pem.new",
     "key.pem.new",
+    "cert.pem.damaged",
+    "key.pem.damaged",
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

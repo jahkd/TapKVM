@@ -29,6 +29,7 @@ pub fn alert_for(e: &Event) -> Option<(Perm, &'static str)> {
     let has = |words: &[&str]| words.iter().any(|w| s.contains(w));
     let perm = if s.contains("tunnel")
         || m.starts_with("remote access")
+        || m.starts_with("audit trail")
         || has(&["firewall", "fail2ban", "lynis", "compliance", "harden", "tls", "cert", "auth", "security"])
     {
         Perm::SecurityManage
@@ -69,11 +70,12 @@ pub fn alert(app: &App, e: &Event) {
     }
 }
 
-/// At start: tasks a restart cut off are marked so; then alerts from the event
-/// stream, and finished items pruned hourly.
-pub fn start(app: Arc<App>) {
+/// At start: tasks a restart cut off are marked so; then alerts from what the start
+/// `found` before the bell listened, and from the event stream, and finished items pruned hourly.
+pub fn start(app: Arc<App>, found: &[Event]) {
     let _ = app.db.notices_interrupted();
     let mut rx = app.events.subscribe();
+    found.iter().for_each(|e| alert(&app, e));
     let a = app.clone();
     tokio::spawn(async move {
         loop {

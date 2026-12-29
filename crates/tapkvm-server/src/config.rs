@@ -12,6 +12,9 @@ use std::path::{Path, PathBuf};
 #[serde(default)]
 #[derive(Default)]
 pub struct Config {
+    /// The file is there, but has nothing in it, or only zeros (a card that lost data).
+    #[serde(skip)]
+    pub blank: bool,
     pub server: ServerCfg,
     pub video: VideoCfg,
     pub audio: AudioCfg,
@@ -345,6 +348,7 @@ impl Config {
     /// Load from `path`; a missing file yields defaults.
     pub fn load(path: &Path) -> anyhow::Result<Self> {
         match std::fs::read_to_string(path) {
+            Ok(s) if blank(&s) => Ok(Self { blank: true, ..Self::default() }),
             Ok(s) => Ok(toml::from_str(&s).map_err(|e| anyhow::anyhow!("{}: {e}", path.display()))?),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
             Err(e) => Err(anyhow::anyhow!("{}: {e}", path.display())),
@@ -369,6 +373,10 @@ impl Config {
     pub fn db_path(&self) -> PathBuf {
         self.server.data_dir.join("tapkvm.db")
     }
+}
+
+fn blank(text: &str) -> bool {
+    text.chars().all(|c| c == '\0' || c.is_whitespace())
 }
 
 /// The Wi-Fi interface to manage (D134). `auto` (or empty) means this
@@ -419,6 +427,25 @@ mod tests {
     use super::*;
 
     /// D113: what the root-owned policy allows.
+    /// Zeros or nothing in the file (a card that lost data) are the defaults, so that the
+    /// admin page still opens. A mistake in the file still stops the server.
+    #[test]
+    fn a_configuration_of_zeros_gives_the_defaults() {
+        let d = crate::testtmp::dir("config-zeros");
+        std::fs::create_dir_all(&d).unwrap();
+        let p = d.join("config.toml");
+        for (text, blank) in [("", true), ("\0\0\0\0", true), ("\n \0", true), ("# mine\n", false)] {
+            std::fs::write(&p, text).unwrap();
+            let c = Config::load(&p).unwrap();
+            assert_eq!((c.server.https_port, c.blank), (Config::default().server.https_port, blank), "{text:?}");
+        }
+        std::fs::write(&p, "[server]\nhttps_port = \"x").unwrap();
+        assert!(Config::load(&p).is_err());
+        std::fs::remove_file(&p).unwrap();
+        assert!(!Config::load(&p).unwrap().blank);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     #[test]
     fn the_terminal_policy_decides_who_gets_a_shell() {
         let off = TerminalCfg::default();

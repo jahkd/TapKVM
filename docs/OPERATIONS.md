@@ -123,7 +123,11 @@ tapkvm-server fingerprint           # TLS certificate fingerprint
   - on `admin flush` / **Save to disk now** (Dashboard → Storage & integrity).
 - Each write is **hash-verified**, and the previous file is kept as `tapkvm.db.prev`.
 - A power cut loses at most ~10 s of account changes or ~10 min of log lines.
-- **Corrupted file?** On start, TapKVM loads `tapkvm.db.prev`, keeps the damaged file as `tapkvm.db.corrupt-<time>`, and logs an error.
+- **Corrupted file?** On start, TapKVM loads `tapkvm.db.prev`, and keeps the damaged file as `tapkvm.db.corrupt-<time>`. The bell, the alert channels and the audit trail (`db.recovered`) say so. If both saves are damaged, TapKVM starts empty (`db.lost`).
+- **Both saves are on the same card.** They help after a power cut or a damaged file, but not if the card fails. For this, use a scheduled backup to a USB drive or a network share (§ Backups below).
+- **Damaged certificate:** TapKVM starts with the self-signed certificate from before, or with a new one (`tls.replaced`). Each app asks once to accept it. The damaged files stay as `cert.pem.damaged` and `key.pem.damaged`.
+- **Empty or zeroed `config.toml`:** TapKVM uses the defaults, and the bell shows an error. A mistake in the file still stops the server.
+- **Damaged device key (`secrets.key`):** the server does not start, because it cannot read the authenticator secrets. Install again and restore a backup.
 - **Retention:** the log keeps 90 days (max 100,000 events) and the audit trail keeps 1 year (`[logging]` in the config).
 - **SSD or NVMe instead of an SD card (D134):** the installer does not change the journal, `/tmp` and swap of the system. Only the write schedule of the database above applies.
 - **Before a reboot (D142):** *Reboot device* and *Restart service* on the admin page first write the request to the audit trail. Then they save the database and event log to disk. If that save fails, they say why and ask you to accept the loss (asked every time). If systemd stops the server for any reason, the server records `server.stop` and saves again. Its log then says `saved to the system disk before stopping`.

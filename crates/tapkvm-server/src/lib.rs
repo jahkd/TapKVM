@@ -1015,6 +1015,9 @@ async fn listen_http(app: Arc<App>, addr: SocketAddr, retry: Duration) {
     });
 }
 
+/// The bell sends it to the people who manage security (`bell::alert_for`).
+const AUDIT_BROKEN: &str = "audit trail: the chain of entries is broken. Somebody changed or removed an entry, or the storage lost data";
+
 async fn serve(cfg: Config, sim: Simulation, uplink_kbps: Option<u32>, dev_http_port: Option<u16>) -> anyhow::Result<()> {
     let events = events::EventLog::new();
     let filter =
@@ -1024,6 +1027,11 @@ async fn serve(cfg: Config, sim: Simulation, uplink_kbps: Option<u32>, dev_http_
         .with(events::EventLayer { log: events.clone() })
         .init();
 
+    if cfg.blank {
+        error!(
+            "the configuration file is empty or was damaged, so TapKVM uses the defaults. Check the storage of this device, then write the file again or restore a backup"
+        );
+    }
     let _lock = db::DataLock::try_acquire(&cfg.server.data_dir)?
         .ok_or_else(|| anyhow::anyhow!("another tapkvm-server is already using {}", cfg.server.data_dir.display()))?;
     #[cfg(unix)]
@@ -1050,11 +1058,14 @@ async fn serve(cfg: Config, sim: Simulation, uplink_kbps: Option<u32>, dev_http_
     }
     match db.audit_verify() {
         Ok(c) if c.ok => info!("audit trail verified ({} rows)", c.rows),
-        Ok(c) => error!("AUDIT TRAIL INTEGRITY FAILURE: hash chain broken at row {:?}", c.first_bad_id),
+        Ok(c) => error!("{AUDIT_BROKEN} (entry {})", c.first_bad_id.unwrap_or_default()),
         Err(e) => error!("audit verification failed: {e}"),
     }
     let host = config::hostname();
     let tlsf = tls::ensure(&cfg.server.data_dir, &host)?;
+    if let Some(why) = &tlsf.replaced {
+        db.audit("system", "", "tls.replaced", why, "ok")?;
+    }
     let hub = hub::Hub::new(uplink_kbps);
     if let Some(k) = uplink_kbps {
         warn!("SIMULATION: uplink limited to {k} kbit/s");
@@ -1213,8 +1224,9 @@ async fn serve(cfg: Config, sim: Simulation, uplink_kbps: Option<u32>, dev_http_
     tokio::spawn(hwtrust::rtc_loop(app.clone()));
     tokio::spawn(monitor::power(app.clone()));
     tokio::spawn(monitor::backups(app.clone()));
-    tokio::spawn(alerts::run(app.clone()));
-    bell::start(app.clone());
+    let found = app.events.take_start_errors();
+    tokio::spawn(alerts::run(app.clone(), found.clone()));
+    bell::start(app.clone(), &found);
     tokio::spawn(rtsp::run(app.clone()));
     tokio::spawn(ha_mqtt::run(app.clone()));
     tokio::spawn(kvm::run(app.clone()));

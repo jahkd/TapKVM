@@ -353,9 +353,11 @@ pub async fn deliver(cfg: &AlertCfg, server: &str, events: &[Event]) -> Vec<(Cha
     out
 }
 
-/// Background task: watch the log, batch, filter, deliver, retry.
-pub async fn run(app: Arc<App>) {
+/// Background task: watch the log, batch, filter, deliver, retry. `found`: errors of the
+/// start, from before this task listened.
+pub async fn run(app: Arc<App>, found: Vec<Event>) {
     let mut rx = app.events.subscribe();
+    let mut found = found.into_iter();
     let mut filter = Filter::default();
     let mut queue: Vec<Event> = vec![];
     let mut first_at: Option<Instant> = None;
@@ -364,7 +366,7 @@ pub async fn run(app: Arc<App>) {
     let mut tick = tokio::time::interval(Duration::from_secs(1));
     loop {
         tokio::select! {
-            r = rx.recv() => match r {
+            r = async { match found.next() { Some(e) => Ok(e), None => rx.recv().await } } => match r {
                 Ok(e) => {
                     let cfg = AlertCfg::load(&app);
                     if cfg.channels().is_empty() || !cfg.wants(&e) || filter.is_dup(&e, Instant::now()) {

@@ -164,8 +164,16 @@ const CONTROLS: &[Control] = &[
     Control {
         id: "A1.2",
         title: "Backup and recovery",
-        how: "Backups use AES-256-GCM encryption with the device key and the recovery passphrase. Backups run on a schedule with rotation. A restore is staged: it checks first, keeps the device identity and rolls back on failure. The TPM-sealed device key travels inside the encrypted backup",
-        code: &["backup_crypt.rs", "netd_admin/backup.rs", "netd_admin/restore.rs", "restore_sync.rs"],
+        how: "Backups use AES-256-GCM encryption with the device key and the recovery passphrase. Backups run on a schedule with rotation. A restore is staged: it checks first, keeps the device identity and rolls back on failure. The TPM-sealed device key travels inside the encrypted backup. The database is saved with a checksum and keeps the save before it. If a file is damaged at the start, TapKVM uses the older save or a new certificate, and tells the administrators",
+        code: &[
+            "db/mod.rs",
+            "db/persistence.rs",
+            "tls.rs",
+            "backup_crypt.rs",
+            "netd_admin/backup.rs",
+            "netd_admin/restore.rs",
+            "restore_sync.rs",
+        ],
         tests: &[
             "a_restore_on_hardware_without_a_tpm_unbinds_openly",
             "a_backup_is_checked_and_described_before_anything_changes",
@@ -173,8 +181,13 @@ const CONTROLS: &[Control] = &[
             "a_restore_whose_service_does_not_come_back_is_rolled_back",
             "a_restore_never_opens_the_admin_page_to_the_internet",
             "accounts_kept_in_a_restore_keep_their_own_groups",
+            "damaged_database_files_fall_back_and_are_kept",
+            "random_power_cuts_never_lose_more_than_the_interrupted_save",
+            "a_start_with_an_older_save_or_with_none_is_audited",
+            "a_damaged_certificate_or_key_is_replaced_at_the_start",
+            "errors_of_the_start_reach_the_bell",
         ],
-        events: &["backup", "restore"],
+        events: &["backup", "restore", "db", "tls"],
     },
 ];
 

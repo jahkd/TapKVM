@@ -541,6 +541,7 @@ impl Db {
         let mut conn = Connection::open_in_memory()?;
         let prev = with_suffix(path, ".prev");
         let mut loaded = false;
+        let mut damaged = vec![];
         for cand in [path.to_path_buf(), prev.clone()] {
             if !cand.exists() {
                 continue;
@@ -555,7 +556,7 @@ impl Db {
             if good {
                 if cand != path {
                     tracing::error!(
-                        "database {} failed verification, so TapKVM loaded the previous generation {}",
+                        "database {} failed verification, so TapKVM loaded the previous generation {}. The last changes can be missing. Check the storage of this device",
                         path.display(),
                         cand.display()
                     );
@@ -566,12 +567,21 @@ impl Db {
             let bad = with_suffix(&cand, &format!(".corrupt-{}", unix_now()));
             tracing::error!("database file {} failed verification, kept as {}", cand.display(), bad.display());
             let _ = std::fs::rename(&cand, &bad);
+            damaged.push(bad.file_name().unwrap_or_default().to_string_lossy().into_owned());
             conn = Connection::open_in_memory()?;
         }
-        if !loaded && (path.exists() || prev.exists()) {
-            tracing::error!("no valid database found. Starting with an empty one");
+        if !loaded && !damaged.is_empty() {
+            tracing::error!("no valid database found, so TapKVM starts with an empty one: no accounts and no settings. Restore a backup");
         }
         let db = Self::init(conn, Some(path.to_path_buf()))?;
+        // Accounts and settings changed, and nobody did that (CC7.2, A1.2).
+        if !damaged.is_empty() {
+            let kept = format!("damaged: {}", damaged.join(", "));
+            let _ = match loaded {
+                true => db.audit("system", "", "db.recovered", &format!("the previous save is in use, {kept}"), "ok"),
+                false => db.audit("system", "", "db.lost", &format!("started empty, {kept}"), "failed"),
+            };
+        }
         for e in crate::hwtrust::take_events() {
             let _ = db.audit("system", "", e.action, &e.detail, e.result);
         }

@@ -129,6 +129,37 @@ fn damaged_database_files_fall_back_and_are_kept() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
+/// A start with an older save, or with no save at all, is in the audit trail: accounts and
+/// settings can have changed, and nobody did that.
+#[test]
+fn a_start_with_an_older_save_or_with_none_is_audited() {
+    let entry = |db: &Db, action: &str| db.audit_list(0, None, "").unwrap().into_iter().filter(|r| r.action == action).count();
+    let (d, path) = two_generations("dbaudit");
+    let db = Db::open(&path).unwrap();
+    assert_eq!((entry(&db, "db.recovered"), entry(&db, "db.lost")), (0, 0), "a good database");
+    drop(db);
+    std::fs::write(&path, [0u8; 4096]).unwrap();
+    let db = Db::open(&path).unwrap();
+    assert_eq!((entry(&db, "db.recovered"), entry(&db, "db.lost")), (1, 0));
+    assert!(db.audit_verify().unwrap().ok);
+    db.flush().unwrap();
+    drop(db);
+    let db = Db::open(&path).unwrap();
+    assert_eq!(entry(&db, "db.recovered"), 1, "once, not at each start");
+    drop(db);
+    std::fs::write(&path, [0u8; 4096]).unwrap();
+    std::fs::write(d.join("tapkvm.db.prev"), [0u8; 4096]).unwrap();
+    let db = Db::open(&path).unwrap();
+    assert_eq!((entry(&db, "db.recovered"), entry(&db, "db.lost")), (0, 1));
+    assert!(db.audit_verify().unwrap().ok);
+    let _ = std::fs::remove_dir_all(&d);
+    // The first start of a new box is no loss.
+    let d = crate::testtmp::dir("dbaudit-new");
+    let _ = std::fs::remove_dir_all(&d);
+    assert_eq!(entry(&Db::open(&d.join("tapkvm.db")).unwrap(), "db.lost"), 0);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
 /// Audit entries appended from many threads at once form one valid chain.
 #[test]
 fn concurrent_audit_appends_keep_one_chain() {

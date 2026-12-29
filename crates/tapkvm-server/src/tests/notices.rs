@@ -189,7 +189,7 @@ async fn important_events_become_alerts_for_those_who_handle_them() {
         source: source.into(),
         message: message.into(),
     };
-    crate::bell::start(app.clone());
+    crate::bell::start(app.clone(), &[]);
     tokio::time::sleep(Duration::from_millis(100)).await;
     app.events.push(ev("WARN", "monitor", "input unstable: no frame for 805 ms. Clients hold the last frame"));
     app.events.push(ev("WARN", "tunnel", "remote access: the tunnel lost its connection to Cloudflare"));
@@ -210,6 +210,36 @@ async fn important_events_become_alerts_for_those_who_handle_them() {
     let disk = bell(&sec).await.into_iter().find(|n| n["title"].as_str().unwrap().contains("Storage")).unwrap();
     assert_eq!((disk["kind"].clone(), disk["state"].clone(), disk["count"].clone()), (json!("alert"), json!("warn"), json!(2)), "{disk}");
     assert!(disk["title"].as_str().unwrap().contains("96%"), "the newest wording is kept: {disk}");
+}
+
+/// The database and the audit trail are checked before the bell listens. What this start
+/// found reaches the bell all the same, for the people who handle it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn errors_of_the_start_reach_the_bell() {
+    let (app, _rx) = test_app();
+    let a = elevated_admin(&app).await;
+    user_in(&app, &a, "sec", &[SECURITY_OFFICER.id]).await;
+    user_in(&app, &a, "sys", &[SYSTEM_ADMIN.id]).await;
+    let ev = |level: &str, source: &str, message: &str| Event {
+        ts: crate::events::now_ms(),
+        level: level.into(),
+        source: source.into(),
+        message: message.into(),
+    };
+    app.events.push(ev("error", "db", "database tapkvm.db failed verification"));
+    app.events.push(ev("error", "tapkvm_server", crate::AUDIT_BROKEN));
+    app.events.push(ev("warn", "tls", "a warning of each start stays in the log"));
+    let start = app.events.take_start_errors();
+    assert_eq!(start.len(), 2);
+    crate::bell::start(app.clone(), &start);
+    app.events.push(ev("error", "db", "later"));
+    assert!(app.events.take_start_errors().is_empty(), "only the start");
+    let titles = |v: Vec<Value>| v.into_iter().map(|n| n["title"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    let sys = titles(bell(&web(&app, "sys", PW).await).await);
+    let sec = titles(bell(&web(&app, "sec", PW).await).await);
+    assert!(sys.iter().any(|t| t.contains("failed verification")), "{sys:?}");
+    assert!(sec.iter().any(|t| t.starts_with("audit trail")), "{sec:?}");
+    assert!(!sec.iter().any(|t| t.contains("failed verification")), "{sec:?}");
 }
 
 /// A scheduled job that fails is an alert for whoever may run that job; a job

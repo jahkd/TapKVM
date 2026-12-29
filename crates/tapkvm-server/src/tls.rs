@@ -12,11 +12,14 @@ pub struct TlsFiles {
     pub key: PathBuf,
     /// Hex SHA-256 of the DER certificate, colon-free lowercase.
     pub fingerprint: String,
+    /// The files were damaged, and this start replaced them: why.
+    pub replaced: Option<String>,
 }
 
 pub fn ensure(data_dir: &Path, hostname: &str) -> anyhow::Result<TlsFiles> {
     let cert = data_dir.join("cert.pem");
     let key = data_dir.join("key.pem");
+    let replaced = set_aside_damaged(data_dir)?;
     if !cert.exists() || !key.exists() {
         std::fs::create_dir_all(data_dir)?;
         // Names browsers may use: the bare host, mDNS, and the name under the
@@ -46,7 +49,37 @@ pub fn ensure(data_dir: &Path, hostname: &str) -> anyhow::Result<TlsFiles> {
         std::os::unix::fs::fchown(f, Some(uid), Some(gid))
     });
     let fingerprint = fingerprint_of_pem(&std::fs::read_to_string(&cert)?)?;
-    Ok(TlsFiles { cert, key, fingerprint })
+    Ok(TlsFiles { cert, key, fingerprint, replaced })
+}
+
+/// A certificate or key that no program can use (a card that lost data): without this, the
+/// server did not start again. Both files are kept as `*.damaged`. The self-signed pair
+/// behind an uploaded one takes their place. If there is none, [`ensure`] makes a new one.
+/// The apps then ask the user to compare the fingerprint, as for each new certificate.
+/// A file that cannot be read is an error, and stays.
+fn set_aside_damaged(data_dir: &Path) -> anyhow::Result<Option<String>> {
+    let read = |name: &str| std::fs::read(data_dir.join(name));
+    let usable = |c: &[u8], k: &[u8]| validate_pair(&String::from_utf8_lossy(c), &String::from_utf8_lossy(k)).map(|_| ());
+    if !data_dir.join("cert.pem").exists() || !data_dir.join("key.pem").exists() {
+        return Ok(None);
+    }
+    let Err(why) = usable(&read("cert.pem")?, &read("key.pem")?) else { return Ok(None) };
+    for name in ["cert.pem", "key.pem"] {
+        std::fs::rename(data_dir.join(name), data_dir.join(format!("{name}.damaged")))?;
+    }
+    let kept = matches!((read("cert.self.pem"), read("key.self.pem")), (Ok(c), Ok(k)) if usable(&c, &k).is_ok());
+    if kept {
+        std::fs::rename(data_dir.join("key.self.pem"), data_dir.join("key.pem"))?;
+        std::fs::rename(data_dir.join("cert.self.pem"), data_dir.join("cert.pem"))?;
+    } else {
+        let _ = std::fs::remove_file(data_dir.join("cert.self.pem"));
+        let _ = std::fs::remove_file(data_dir.join("key.self.pem"));
+    }
+    let now = if kept { "the self-signed certificate from before is back" } else { "TapKVM made a new one" };
+    tracing::error!(
+        "the TLS certificate was damaged ({why}), and {now}. Each app asks once to accept it: compare the fingerprint first. Check the storage of this device"
+    );
+    Ok(Some(format!("{now}: {why}")))
 }
 
 /// A new file for the owner of the folder, in place of what is at `path`.
@@ -202,6 +235,46 @@ mod tests {
         // A new file does not follow the link either.
         write_file(&dir.join("cert.pem"), b"new", 0o644).unwrap();
         assert_eq!(std::fs::read_to_string(&other).unwrap(), "mine");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A card that loses data can leave zeros in the certificate or its key. The server
+    /// starts then with another certificate: the self-signed one that was kept, or a new one.
+    #[test]
+    fn a_damaged_certificate_or_key_is_replaced_at_the_start() {
+        for file in ["cert.pem", "key.pem"] {
+            for damage in [vec![], vec![0u8; 700], b"-----BEGIN CERTIFICATE-----\nnot base64".to_vec()] {
+                let dir = crate::testtmp::dir("tls-damaged");
+                let _ = std::fs::remove_dir_all(&dir);
+                let own = ensure(&dir, "pi").unwrap();
+                assert!(own.replaced.is_none());
+                std::fs::write(dir.join(file), &damage).unwrap();
+                let t = ensure(&dir, "pi").unwrap_or_else(|e| panic!("{file} {damage:?}: {e}"));
+                assert_ne!(t.fingerprint, own.fingerprint);
+                assert!(t.replaced.is_some(), "{file}: said, because the apps ask again");
+                crate::tls_server::server_config(&t.cert, &t.key, crate::tls_server::CipherOrder::Auto).unwrap();
+                assert_eq!(std::fs::read(dir.join(format!("{file}.damaged"))).unwrap(), damage, "kept beside it");
+                let again = ensure(&dir, "pi").unwrap();
+                assert!(again.fingerprint == t.fingerprint && again.replaced.is_none(), "once");
+                let _ = std::fs::remove_dir_all(&dir);
+            }
+        }
+        // An uploaded certificate: back to the one that the apps saw before.
+        let dir = crate::testtmp::dir("tls-damaged-custom");
+        let _ = std::fs::remove_dir_all(&dir);
+        let own = ensure(&dir, "pi").unwrap().fingerprint;
+        let kp = rcgen::KeyPair::generate().unwrap();
+        let c = rcgen::CertificateParams::new(vec!["kvm.example.com".into()]).unwrap().self_signed(&kp).unwrap();
+        install_custom(&dir, &c.pem(), &kp.serialize_pem()).unwrap();
+        std::fs::write(dir.join("key.pem"), [0u8; 200]).unwrap();
+        let t = ensure(&dir, "pi").unwrap();
+        assert_eq!(t.fingerprint, own);
+        assert!(t.replaced.is_some() && !is_custom(&dir));
+        // A file that cannot be read is no damage: nothing is replaced.
+        std::fs::remove_file(dir.join("key.pem")).unwrap();
+        std::fs::create_dir(dir.join("key.pem")).unwrap();
+        assert!(ensure(&dir, "pi").is_err());
+        assert!(dir.join("key.pem").is_dir());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -30,12 +30,16 @@ const MAX_PENDING: usize = 20_000;
 pub struct EventLog {
     tx: broadcast::Sender<Event>,
     pending: Mutex<Vec<Event>>,
+    /// Errors until [`Self::take_start_errors`]; then `None`.
+    start: Mutex<Option<Vec<Event>>>,
 }
+
+const MAX_START_ERRORS: usize = 50;
 
 impl EventLog {
     pub fn new() -> Arc<Self> {
         let (tx, _) = broadcast::channel(512);
-        Arc::new(Self { tx, pending: Mutex::new(Vec::new()) })
+        Arc::new(Self { tx, pending: Mutex::new(Vec::new()), start: Mutex::new(Some(vec![])) })
     }
 
     pub fn push(&self, e: Event) {
@@ -46,11 +50,23 @@ impl EventLog {
             }
             p.push(e.clone());
         }
+        if e.level == "error"
+            && let Some(v) = self.start.lock().unwrap().as_mut()
+            && v.len() < MAX_START_ERRORS
+        {
+            v.push(e.clone());
+        }
         let _ = self.tx.send(e);
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<Event> {
         self.tx.subscribe()
+    }
+
+    /// The errors since the program started, once: what the database and the audit trail
+    /// said before the bell and the alert channels listened.
+    pub fn take_start_errors(&self) -> Vec<Event> {
+        self.start.lock().unwrap().take().unwrap_or_default()
     }
 
     /// Take events not yet stored in the database.

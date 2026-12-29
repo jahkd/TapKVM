@@ -382,14 +382,15 @@ async fn alerts_loop_batches_and_deduplicates() {
     });
     let (app, _rx) = test_app();
     app.db.set_setting("alerts.webhook_url", &format!("http://127.0.0.1:{port}/h")).unwrap();
-    tokio::spawn(crate::alerts::run(app.clone()));
-    tokio::time::sleep(Duration::from_millis(100)).await;
     let ev = |level: &str, msg: &str| crate::events::Event {
         ts: crate::events::now_ms(),
         level: level.into(),
         source: "input".into(),
         message: msg.into(),
     };
+    // One from the start of the server, before the channels listened.
+    tokio::spawn(crate::alerts::run(app.clone(), vec![ev("error", "database file failed verification"), ev("info", "started")]));
+    tokio::time::sleep(Duration::from_millis(100)).await;
     app.events.push(ev("error", "video input failure #5 after 12 s"));
     app.events.push(ev("error", "video input failure #6 after 14 s")); // duplicate (digits ignored)
     app.events.push(ev("info", "quality level 0 -> 1")); // not important
@@ -400,8 +401,8 @@ async fn alerts_loop_batches_and_deduplicates() {
     assert_eq!(all.len(), 1, "one batch: {all:?}");
     let v: Value = serde_json::from_str(&all[0]).unwrap();
     let msgs: Vec<&str> = v["events"].as_array().unwrap().iter().map(|e| e["message"].as_str().unwrap()).collect();
-    assert_eq!(msgs.len(), 2, "{msgs:?}");
-    assert!(msgs[0].contains("#5") && msgs[1].contains("setup hotspot"));
+    assert_eq!(msgs.len(), 3, "{msgs:?}");
+    assert!(msgs[0].contains("database file") && msgs[1].contains("#5") && msgs[2].contains("setup hotspot"));
     assert_eq!(v["level"], "error");
 }
 

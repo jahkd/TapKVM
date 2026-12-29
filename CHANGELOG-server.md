@@ -33,6 +33,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ### Fixed
 
+- **Damaged files at the start (for example, a failing SD card):**
+  - The bell and the alert channels now say when TapKVM used the older save of the database, or
+    started with an empty one. The audit trail has it too. Before, only the log had it.
+  - A damaged certificate no longer stops the server. The earlier self-signed certificate comes
+    back, or TapKVM makes a new one, and each app asks once to accept it.
+  - A `config.toml` that has only zeros no longer stops the server. The defaults apply.
+  - A broken audit trail is now also an alert.
 - **Restore of a backup with another HTTPS port:** the service ran on the port of the backup.
   But the root helper waited on the old one, and put everything back. A server that listens on one
   address only had the same fault. The check now names the new port, and TapKVM opens it in

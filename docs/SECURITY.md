@@ -164,7 +164,7 @@ The code handles the conflicts between them:
 
 ## Integrity and availability
 
-- The DB is flushed with read-back hash verification and keeps one previous generation (D31).
+- The DB is flushed with read-back hash verification and keeps one previous generation (D31). A start with the older save, with an empty database or with another certificate is audited and shown in the bell (D222).
 - Updates (D89) are signed packages. TapKVM checks:
   - the Ed25519 signature against `/etc/tapkvm/update-keys/`, before anything is read. The installer makes this folder hold exactly the keys that the release ships. It removes a key that the release does not ship.
   - the SHA-256 of every file

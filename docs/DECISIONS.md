@@ -3580,3 +3580,17 @@ The command line has the same switches: `admin radio status`, `wifi` and `blueto
 | A swap that the owner selected | change it; **leave it** | A `Mechanism` line in `/etc/rpi` stays | The owner decides |
 | A Raspberry Pi whose sensor reports a low voltage without a cause | a TapKVM setting; **`avoid_warnings=2` in `config.txt`** | No alert, no refusal of the system updates. The dashboard says *low voltage ignored* | The firmware has this switch already, and one switch is enough |
 | Heat | ignore it too; **still warn** | Only the low voltage, and the slower clock because of it, are ignored | The switch is about the voltage |
+
+## D222 — Damaged files at the start are repaired and reported (2026-12-30)
+
+A failing SD card left files with only zeros on a device. The database had its older save, but
+only the log said so. A damaged certificate stopped the server at each start.
+
+| Question | Options (chosen in bold) | Result | Reason |
+|---|---|---|---|
+| Who learns that an older save is in use | the log; **the bell, the alert channels and the audit trail** (`db.recovered`, `db.lost`) | An administrator checks the storage in time | Accounts or settings can be missing, and nobody changed them |
+| Errors from before the bell listens | an alert at each place; **all errors of the start go to the bell and the channels** | A broken audit trail is an alert too | The next check at the start needs no extra code |
+| Damaged certificate or key | stop; **the kept self-signed pair, else a new one** (`tls.replaced`) | The admin page opens. Each app asks once to accept the certificate | An app never trusts it without the user. A stopped server needs SSH or a new installation |
+| Certificate file that cannot be read | replace it; **stop, as before** | Nothing is replaced | Wrong rights are no damage |
+| `config.toml` with only zeros | stop; **the defaults, with an error** | The same as an empty file, which already gave the defaults | A mistake in the text still stops the server, because the owner must correct it |
+| Damaged device key | a new key; **stop, as before** (D135) | Restore a backup | A new key cannot read the authenticator secrets |
