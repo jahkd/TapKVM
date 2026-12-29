@@ -318,6 +318,10 @@ and says that it can now, always goes back. The level can then go down for all v
 A new viewer counts when its stream is known: after `decoder_info`, or after 2 seconds. With the
 default budget, 1080p60 for one viewer and the light stream for another one fit. With two viewers of the light stream, the level goes down.
 
+Below level 0, old apps use the main stream, because they can play it. So level 1 can need more
+of the budget than level 0. For example, with one PC and two old apps, a source of 1080p50 needs
+14 Mbit/s at level 0 and 18 Mbit/s at level 1. With the default budget, TapKVM then uses level 0 or level 2.
+
 **A failure.** If the light encoder fails or gives no picture, the video starts again
 without it. TapKVM tries it again after 10 minutes, then after 20, to at most 24 hours. The dashboard
 shows the reason. If both streams are too slow for 10 seconds, TapKVM also stops the light one first.

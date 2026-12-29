@@ -988,21 +988,37 @@ mod tests {
 
     impl Clock {
         fn new(room: bool) -> Self {
+            Self::with(room, BEST, 16_000)
+        }
+        fn with(room: bool, best: Level, budget_kbps: u32) -> Self {
             use crate::quality::{QualityConfig, QualityController};
             let t0 = Instant::now();
-            let ladder = vec![BEST, BASIC, level(1280, 720, 30, 3000), level(1280, 720, 30, 2000)];
-            let q = QualityController::new(QualityConfig::default(), ladder, t0);
+            let ladder = vec![best, BASIC, level(1280, 720, 30, 3000), level(1280, 720, 30, 2000)];
+            let q = QualityController::new(QualityConfig { budget_kbps, ..Default::default() }, ladder, t0);
             Self { hub: Hub::new(None), q, t0, now: 0, room, changes: vec![] }
         }
         fn step(&mut self) {
             self.now += 1;
             let now = self.t0 + Duration::from_secs(self.now);
             let two = Two { top: self.room, now: self.room, other: false, light_kbps: 2000 };
-            let s = self.hub.sample_two(&BEST, &self.q.current(), &two, now);
+            let s = self.hub.sample_two(&self.q.ladder()[0], &self.q.current(), &two, now);
             self.changes.extend(self.q.evaluate(now, s).map(|c| (self.now, c.to)));
         }
         fn run(&mut self, secs: u64) {
             (0..secs).for_each(|_| self.step());
+        }
+        /// A new viewer that did not say yet what it can play. It has two seconds for that.
+        fn join(&self, name: &str) -> ViewerHandle {
+            let h = viewer(&self.hub, name, None);
+            let until = self.t0 + Duration::from_secs(self.now) + DECODER_WAIT;
+            self.hub.viewers.lock().unwrap().get_mut(&h.id).unwrap().silent_until = Some(until);
+            h
+        }
+        fn camera(&self) -> ViewerHandle {
+            self.hub.register("cam".into(), None, "HA".into(), crate::ha::PLATFORM.into(), "10.0.0.2".into())
+        }
+        fn says(&self, h: &ViewerHandle, l: &Level) {
+            self.hub.note_decoder(h.id, &Decoder::new("d", true, l.width, l.height, l.fps));
         }
         /// The seconds until level 0 runs, at most `max`.
         fn best_after(&mut self, max: u64) -> Option<u64> {
@@ -1114,6 +1130,149 @@ mod tests {
                 let after = c.best_after(700);
                 assert!(after.is_some_and(|s| s <= 2), "{times} times {on} s on, {off} s off: {after:?}");
             }
+        }
+    }
+
+    const BEST50: Level = level(1920, 1080, 50, 10_000);
+
+    /// Old apps use the light stream only next to level 0. So level 1 can need more of the uplink
+    /// than level 0. That must not keep level 0 away.
+    #[test]
+    fn level_0_comes_back_also_if_level_1_does_not_fit() {
+        for (best, budget, old) in [(BEST50, 16_000, 2), (BEST, 18_000, 2), (BEST, 21_000, 3), (BEST, 25_000, 4), (BEST, 30_000, 5)] {
+            for pc_first in [true, false] {
+                let what = format!("{best:?}, budget {budget}, {old} old apps, PC first: {pc_first}");
+                let mut c = Clock::with(true, best, budget);
+                let pc = |c: &mut Clock| {
+                    let h = c.join("pc");
+                    c.step();
+                    c.says(&h, &best);
+                };
+                if pc_first {
+                    pc(&mut c);
+                }
+                for _ in 0..old {
+                    c.join("old");
+                    c.step();
+                }
+                if !pc_first {
+                    pc(&mut c);
+                }
+                assert!(c.best_after(10).is_some(), "{what}: {:?}", c.changes);
+                c.run(400);
+                assert_eq!(c.q.level(), 0, "{what}");
+                // Home Assistant brings all viewers to 1080p30 or less, and only for its visit.
+                let cam = c.camera();
+                let from = c.now;
+                c.run(20);
+                assert_ne!(c.q.level(), 0, "{what}");
+                assert_eq!(c.within(from, c.now + 1), 1, "{what}, one new start: {:?}", c.changes);
+                c.hub.unregister(cam.id);
+                assert!(c.best_after(10).is_some(), "{what}: {:?}", c.changes);
+                // After too much traffic, the network still has its 30 seconds.
+                c.run(400);
+                for _ in 0..5 {
+                    c.hub.add_sent(u64::from(budget) * 150);
+                    c.step();
+                }
+                assert!(c.q.level() >= 2, "{what}: {:?}", c.changes);
+                let after = c.best_after(100);
+                assert!(after.is_some_and(|s| s >= 25), "{what}: {after:?}, {:?}", c.changes);
+            }
+        }
+    }
+
+    /// Three viewers of 1080p30 are too much for these budgets. The level goes down at once,
+    /// also while nobody knows what the viewers can play, and with a second stream too.
+    #[test]
+    fn viewers_that_connect_together_lower_the_level_at_once() {
+        for room in [true, false] {
+            for budget in [16_000, 18_000, 21_000] {
+                let mut c = Clock::with(room, BEST, budget);
+                c.run(100);
+                assert_eq!(c.changes, [(61, 1)], "it rests");
+                let all = [c.join("a"), c.join("b"), c.join("c")];
+                c.step();
+                assert_eq!(c.q.level(), 2, "budget {budget}, second stream {room}");
+                all.iter().for_each(|h| c.says(h, &BEST));
+                c.run(600);
+                assert_eq!(c.changes.len(), 2, "budget {budget}, second stream {room}: {:?}", c.changes);
+            }
+        }
+    }
+
+    /// Three old apps connect before the rest begins. With the end of level 0, the level must
+    /// fit too.
+    #[test]
+    fn the_level_after_a_weak_viewer_fits_the_uplink() {
+        for room in [true, false] {
+            let mut c = Clock::new(room);
+            c.run(5);
+            for _ in 0..3 {
+                viewer(&c.hub, "old", None);
+            }
+            c.run(2);
+            assert_eq!((c.q.level(), c.changes.len()), (2, 1), "second stream {room}: {:?}", c.changes);
+        }
+    }
+
+    /// Random viewers that come, go, speak late or have a slow connection for a time. After a
+    /// quiet time, the level is the best one that fits, whatever was before.
+    #[test]
+    fn after_a_quiet_time_the_level_is_the_best_one_that_fits() {
+        let mut x: u64 = 0x9E37_79B9_7F4A_7C15;
+        let mut r = |n: u64| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x % n
+        };
+        for round in 0..1500 {
+            let best = [BEST, BEST50, level(2560, 1440, 60, 18_000)][r(3) as usize];
+            let budget = [16_000, 18_000, 21_000, 25_000, 30_000, 40_000, 100_000][r(7) as usize];
+            let room = r(4) > 0;
+            let mut c = Clock::with(room, best, budget);
+            let mut there: Vec<(ViewerHandle, u64)> = vec![];
+            for _ in 0..25 {
+                for _ in 0..1 + r(3) {
+                    match r(6) {
+                        0..=2 if there.len() < 7 => {
+                            let kind = r(4);
+                            there.push((if kind == 0 { c.camera() } else { c.join("v") }, kind));
+                        }
+                        3 | 4 if !there.is_empty() => {
+                            let i = r(there.len() as u64) as usize;
+                            c.hub.unregister(there.swap_remove(i).0.id);
+                        }
+                        5 if !there.is_empty() => {
+                            let i = r(there.len() as u64) as usize;
+                            there[i].0.lagging.store(r(2) == 0, Ordering::Relaxed);
+                        }
+                        _ => {}
+                    }
+                }
+                if r(2) == 0 {
+                    there.iter().filter(|v| v.1 > 1).for_each(|v| c.says(&v.0, &best));
+                }
+                c.run([1, 3, 10, 70, 400][r(5) as usize]);
+            }
+            for v in &there {
+                v.0.lagging.store(false, Ordering::Relaxed);
+                if v.1 > 1 {
+                    c.says(&v.0, &best);
+                }
+            }
+            c.run(2000);
+            let (good, all) = (there.iter().filter(|v| v.1 > 1).count() as u32, there.len() as u32);
+            let light = if room && good > 0 { there.iter().filter(|v| v.1 == 1).count() as u32 } else { 0 };
+            let fits = |i: usize| {
+                let l = if i == 0 { light } else { 0 };
+                let main = (all - l).max(1) * c.q.ladder()[i].bitrate_kbps;
+                main * 100 <= budget * 85 && (l == 0 || (main + l * 2000) * 10 < budget * 9)
+            };
+            let top = usize::from(good == 0 || good + light < all);
+            let want = (top..4).find(|&i| fits(i)).unwrap_or(3);
+            assert_eq!(c.q.level(), want, "round {round}: {best:?}, budget {budget}, second stream {room}, {good} of {all} good");
         }
     }
 

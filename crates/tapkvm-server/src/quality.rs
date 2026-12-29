@@ -22,14 +22,16 @@
 //! * **Sustained trouble** (any viewer lagging, or measured send rate above the
 //!   budget) for `down_after` (3 s): step down one level and *learn* a lower
 //!   budget from the throughput we actually achieved.
-//! * **Client leaves:** re-evaluate at once; step **up** one level if the better
-//!   level fits for the remaining viewers.
-//! * **Stable** for `up_after` (30 s) and the better level fits: step up one level.
+//! * **Client leaves:** re-evaluate at once; step **up** to the next better level
+//!   that fits for the remaining viewers.
+//! * **Stable** for `up_after` (30 s): the same step up.
 //! * A learned budget slowly relaxes back to the configured one so we probe
 //!   upward again after Wi-Fi conditions improve.
 //!
 //! With a second, lighter stream ([`crate::viewer_stream`]) these rules are only for the
-//! viewers of the main stream. The uplink budget counts both streams.
+//! viewers of the main stream. The uplink budget counts both streams. More viewers can use
+//! the light stream next to level 0 than next to level 1, so level 0 can fit where level 1
+//! does not.
 //!
 //! This module is pure logic (no I/O, time is passed in) so it is unit-tested.
 
@@ -372,7 +374,7 @@ pub struct QualityController {
     /// The viewers of the main stream and of the light one.
     last_viewers: (u32, u32),
     learned: Option<(u32, Instant)>,
-    /// `Decoder` or `Idle`: level 1 is in use only because of that.
+    /// `Decoder` or `Idle`: level 0 is not in use only because of that. The network was not slow.
     held: Option<Reason>,
     /// Is a viewer weak now, and when was the last time?
     weak: bool,
@@ -430,6 +432,10 @@ impl QualityController {
         self.level = self.level.min(ladder.len() - 1);
         if ladder[0] != self.ladder[0] {
             (self.ended, self.moved, self.repeats) = (None, None, 0);
+        }
+        if !ladder[0].is_basic() && ladder != self.ladder {
+            // The viewers that are there need other bitrates now, so they count as new.
+            self.last_viewers = (0, 0);
         }
         self.ladder = ladder;
     }
@@ -554,9 +560,9 @@ impl QualityController {
         }
     }
 
-    /// Best (lowest index) level that fits; the worst level if nothing fits.
-    fn best_fit(&self, s: &Sample, budget: u32) -> usize {
-        (0..self.ladder.len()).find(|&i| self.fits(i, s, budget)).unwrap_or(self.ladder.len() - 1)
+    /// The best level that fits, from level `from` down. The worst level if nothing fits.
+    fn best_fit(&self, from: usize, s: &Sample, budget: u32) -> usize {
+        (from..self.ladder.len()).find(|&i| self.fits(i, s, budget)).unwrap_or(self.ladder.len() - 1)
     }
 
     /// Level 0 ends. Does the next return have to wait longer?
@@ -591,7 +597,7 @@ impl QualityController {
         self.last_change = now;
         self.stable_since = now;
         self.over_since = None;
-        self.held = self.held.filter(|_| to == 1);
+        self.held = self.held.filter(|_| to > 0 && reason != Reason::Congestion);
         Some(c)
     }
 
@@ -616,16 +622,17 @@ impl QualityController {
             self.held = (p < floor).then_some(Reason::Decoder);
             return self.change(p.max(floor), if decoder { Reason::Decoder } else { Reason::Pinned }, now, &s);
         }
+        let budget = self.effective_budget(now);
         if self.level < floor {
             self.held = Some(self.why_not());
-            return self.change(floor, self.why_not(), now, &s);
+            return self.change(self.best_fit(floor, &s, budget), self.why_not(), now, &s);
         }
-        let budget = self.effective_budget(now);
         let last = self.ladder.len() - 1;
 
-        // 1. A viewer joined: drop immediately if we no longer fit.
+        // 1. A viewer joined: drop immediately if we no longer fit. Level 0 can need less than
+        // the level in use, but it is not the answer here: new viewers do not count for it yet.
         if joined {
-            let fit = self.best_fit(&s, budget);
+            let fit = self.best_fit(self.level, &s, budget);
             if fit > self.level {
                 return self.change(fit, Reason::ViewerJoined, now, &s);
             }
@@ -652,30 +659,31 @@ impl QualityController {
             return None;
         }
         // Not to level 0 while a new viewer can still need room for it.
-        let known = self.level > 1 || s.undecided == 0;
-        let better_fits = known && self.level > floor && self.fits(self.level - 1, &s, budget);
+        let known = s.undecided == 0;
+        let fits = |i: usize| (i > 0 || known) && self.fits(i, &s, budget);
+        // The next better level that fits. With a second stream, level 1 can need more than
+        // level 0, because only level 0 has viewers on the light stream. Then it is level 0.
+        let up = (floor..self.level).rev().find(|&i| fits(i));
 
         // The last weak viewer is gone, or somebody needs level 0. The network was not the reason, so no long wait.
+        let back = fits(0);
         if floor == 0
             && known
             && let Some(why) = self.held.take()
-            && self.level == 1
-            && better_fits
+            && back
         {
             return self.change(0, if why == Reason::Idle { Reason::Needed } else { why }, now, &s);
         }
+        let up = up?;
 
-        // 3. A viewer left: step up one level right away if it fits.
-        if left && better_fits && now.duration_since(self.last_change) >= self.cfg.min_gap {
-            return self.change(self.level - 1, Reason::ViewerLeft, now, &s);
+        // 3. A viewer left: step up right away if it fits.
+        if left && now.duration_since(self.last_change) >= self.cfg.min_gap {
+            return self.change(up, Reason::ViewerLeft, now, &s);
         }
 
-        // 4. Long-term stability: probe one level up.
-        if better_fits
-            && now.duration_since(self.stable_since) >= self.cfg.up_after
-            && now.duration_since(self.last_change) >= self.cfg.up_after
-        {
-            return self.change(self.level - 1, Reason::Stable, now, &s);
+        // 4. Long-term stability: probe the next level.
+        if now.duration_since(self.stable_since) >= self.cfg.up_after && now.duration_since(self.last_change) >= self.cfg.up_after {
+            return self.change(up, Reason::Stable, now, &s);
         }
         None
     }
@@ -1308,6 +1316,24 @@ mod tests {
         use Reason::*;
         let want = [(0, 1, Decoder), (4, 2, Congestion), (34, 1, Stable), (64, 0, Stable)];
         assert_eq!(changes, want, "level 0 waits 30 s after level 1, and not only 5 s");
+    }
+
+    /// Another source or another largest video, and the same viewers: the new bitrates must fit.
+    #[test]
+    fn a_new_ladder_must_fit_the_viewers_that_are_there() {
+        let t0 = Instant::now();
+        let src = SourceMode { width: 1920, height: 1080, fps: 60 };
+        let top = with_top(ladder(src, 30), src, &FULL, None);
+        for (viewers, before, after) in [(2, 0, 1), (3, 1, 2)] {
+            let s = Sample { viewers, ..Default::default() };
+            let mut c = ctl(t0);
+            c.evaluate(t0, s);
+            assert_eq!(c.level(), before);
+            c.set_ladder(top.clone());
+            c.hold(at(t0, 1.0), &s);
+            c.evaluate(at(t0, 2.0), s);
+            assert_eq!(c.level(), after, "{viewers} viewers");
+        }
     }
 
     /// The bitrate of level 0 counts for the uplink like the others.
