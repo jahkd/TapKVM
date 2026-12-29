@@ -879,6 +879,10 @@ async fn the_check_after_the_restart() {
     r.helper.lock().unwrap().status.run.as_mut().unwrap().id += 1;
     job::follow(&r.app, &r.env(r.w.end)).await;
     r.port = None;
+    // Bound and not listening: it refuses, and no other test can take the number and answer.
+    let closed = tokio::net::TcpSocket::new_v4().unwrap();
+    closed.set_reuseaddr(true).unwrap();
+    closed.bind(([127, 0, 0, 1], r.app.cfg.server.https_port).into()).unwrap();
     r.app.db.set_setting(crate::tunnel::KEY_ENABLED, "1").unwrap();
     restart::after_start(&r.app, &three, Duration::ZERO).await;
     let c = job::state(&r.app).checked.unwrap();
