@@ -87,6 +87,8 @@ try:
         until("full picture", 30, lambda: good.size() == FULL or not possible())
         for plays in (WEAK, None):
             if not possible():
+                good.close()
+                until("end of the viewers", 30, lambda: admin("status")["viewers"] == 0)
                 return print("note: no room for two streams, so the default budget was not examined", flush=True)
             before = len(log())
             other = viewer(plays)
