@@ -402,7 +402,8 @@ async fn a_recording_and_the_camera_path_keep_the_main_stream() {
         f.resize(f.len() + 600, fill);
         f
     };
-    let dir = crate::testtmp::dir("two-recording");
+    // In memory: a recording on a system disk that wears needs the consent of an admin.
+    let dir = crate::app::runtime_dir().join(format!("two-recording-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     crate::recording::start(&app, dir.clone(), None, 30).unwrap();
     let mut camera = super::streams::rtsp_play(&app).await;

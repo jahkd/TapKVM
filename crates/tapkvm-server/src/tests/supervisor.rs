@@ -253,7 +253,8 @@ async fn a_recording_that_ends_the_rest_has_one_file() {
     wait_for("the rest", 20, || app.hub.status().input == InputState::Locked && main_fps(&app) == Some(30)).await;
     // Like a test of the encoders: on a busy computer, the fake one is not "too slow" then.
     let _busy = app.encoders.try_start().unwrap();
-    let files = dir.join("recordings");
+    // In memory: a recording on a system disk that wears needs the consent of an admin.
+    let files = crate::app::runtime_dir().join(format!("rest-recording-{}", std::process::id()));
     std::fs::create_dir_all(&files).unwrap();
     crate::recording::start(&app, files.clone(), None, 30).unwrap();
     let status = || app.recorder.status.lock().unwrap().clone();
@@ -265,6 +266,7 @@ async fn a_recording_that_ends_the_rest_has_one_file() {
     app.recorder.stop();
     wait_for("the end of the recording", 10, || !status().active).await;
     assert_eq!((crate::recording::list(&files).len(), status().last_error), (1, None));
+    let _ = std::fs::remove_dir_all(&files);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
