@@ -154,6 +154,48 @@ async fn a_failing_disk_shows_on_the_health_page_and_in_the_security_checks() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// The read test of the system disk: the result is on the Health page beside the other checks,
+/// stays there after the hourly check, and the next run goes on where this one ended.
+#[tokio::test]
+async fn the_read_test_shows_on_the_health_page() {
+    let from = Arc::new(std::sync::Mutex::new(vec![]));
+    let seen = from.clone();
+    let n = FakeNetd::start("diskread", move |r| match r["cmd"].as_str() {
+        Some("health_probe") => NetdResponse::ok(json!({ "disks": [], "readonly_mounts": [], "ext4_errors": 0, "oom_kills": 0 })),
+        Some("disk_read_test") => {
+            seen.lock().unwrap().push(r["from"].as_u64().unwrap());
+            // A part, the rest, and later the whole disk again.
+            let (good, bad, next) = match seen.lock().unwrap().len() {
+                1 => (20_000_000_000u64, json!([8_388_608]), 20_004_194_304u64),
+                2 => (11_995_805_696, json!([]), 0),
+                _ => (32_000_000_000, json!([]), 0),
+            };
+            NetdResponse::ok(json!({ "disk": "/dev/mmcblk0p2", "size": 32_000_000_000u64, "good": good, "bad": bad, "next": next }))
+        }
+        _ => NetdResponse::ok(json!({})),
+    });
+    let (app, _rx, dir) = test_app_netd("diskread", &n);
+    let a = admin(&app).await;
+    let row = |h: &Value| h["items"].as_array().unwrap().iter().find(|i| i["id"] == "disk_read").cloned();
+    crate::jobs::run(&app, "health", "test").await.unwrap();
+    assert!(row(&a.get("/api/health").await.json).is_none(), "not before it ran");
+    let text = crate::jobs::run(&app, "disk_read", "test").await.unwrap();
+    assert!(text.contains("1 place"), "{text}");
+    let h = a.get("/api/health").await.json;
+    let r = row(&h).expect("a row");
+    assert_eq!((r["status"].as_str(), h["worst"].as_str()), (Some("fail"), Some("fail")), "{h}");
+    crate::jobs::run(&app, "health", "test").await.unwrap();
+    assert_eq!(row(&a.get("/api/health").await.json).unwrap()["status"], "fail", "kept by the hourly check");
+    crate::jobs::run(&app, "disk_read", "test").await.unwrap();
+    let h = a.get("/api/health").await.json;
+    assert_eq!(row(&h).unwrap()["status"], "fail", "the bad place is in the other part: {h}");
+    crate::jobs::run(&app, "disk_read", "test").await.unwrap();
+    assert_eq!(*from.lock().unwrap(), [0, 20_004_194_304, 0]);
+    let h = a.get("/api/health").await.json;
+    assert_eq!(row(&h).unwrap()["status"], "ok", "read again, and good: {h}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// G27: a Fix button that changes settings has the same effect as the page
 /// and the command line. "Camera stream: local network only" must wake the
 /// camera stream and the MQTT task, which wait for that signal.

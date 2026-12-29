@@ -168,17 +168,24 @@ async fn too_little_space_is_refused_and_named() {
 /// A lock as another program holds it (an open-file lock: this process may hold it too).
 #[cfg(target_os = "linux")]
 fn lock(root: &Path, p: &str) -> std::fs::File {
-    use std::os::fd::AsRawFd;
     put(root, p, "");
     let f = std::fs::OpenOptions::new().write(true).open(root.join(p.trim_start_matches('/'))).unwrap();
+    set_lock(&f, libc::F_WRLCK);
+    f
+}
+
+/// To close the file is not enough: a program that another test starts at this moment has a
+/// copy of it for an instant, and so the lock.
+#[cfg(target_os = "linux")]
+fn set_lock(f: &std::fs::File, kind: libc::c_int) {
+    use std::os::fd::AsRawFd;
     // SAFETY: a zeroed flock is valid, and the descriptor is open.
     let r = unsafe {
         let mut l: libc::flock = std::mem::zeroed();
-        l.l_type = libc::F_WRLCK as _;
+        l.l_type = kind as _;
         libc::fcntl(f.as_raw_fd(), libc::F_OFD_SETLK, &l)
     };
     assert_eq!(r, 0, "{}", std::io::Error::last_os_error());
-    f
 }
 
 #[cfg(target_os = "linux")]
@@ -195,7 +202,7 @@ async fn a_busy_package_manager_is_refused() {
         put(&root, "/usr/bin/dnf", "");
         let held = lock(&root, p);
         refused(&fk, &s, &root, "pm_busy").await;
-        drop(held);
+        set_lock(&held, libc::F_UNLCK);
         assert_eq!(with(fk, check(data())).await.refused, None, "{p}: free again");
     }
     // dnf reads its lists without a lock that another program can see: its process counts.

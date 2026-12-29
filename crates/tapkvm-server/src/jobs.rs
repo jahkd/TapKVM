@@ -89,10 +89,19 @@ pub const JOBS: &[Job] = &[
     Job {
         id: "health",
         title: "Check system health",
-        what: "Reads disk health (SMART, eMMC wear, SD card errors), read-only file systems, file system errors and out-of-memory kills. Warns (and alerts) when something gets worse.",
+        what: "Reads disk health (SMART, eMMC wear, SD card errors), read-only file systems, errors of the file systems (ext4, btrfs, XFS, F2FS, FAT) and out-of-memory kills. Compares the saved database with its checksums, and writes it again if it changed on the disk. Warns (and alerts) when something gets worse.",
         choices: &["off", "hourly", "daily"],
         default: "hourly",
         run_perm: Perm::DashboardView,
+        link: Some("#system/health"),
+    },
+    Job {
+        id: "disk_read",
+        title: "Read test of the system disk",
+        what: "Reads the disk with the system on it, to find places that cannot be read. It works with each distribution and file system, and changes nothing. It reads slowly in the background, for one hour at most, and the next test goes on from there.",
+        choices: &["off", "weekly", "monthly"],
+        default: "monthly",
+        run_perm: Perm::SystemManage,
         link: Some("#system/health"),
     },
     Job {
@@ -502,6 +511,7 @@ pub async fn run(app: &Arc<App>, id: &str, by: &str) -> Result<String, String> {
         "restarts" => restarts(app).await,
         "hardware" => crate::hwinfo::watch(app).await,
         "health" => crate::health::check(app).await,
+        "disk_read" => crate::health::read_disk(app).await,
         "lynis_scan" => netd_text(app, crate::netctl::NetdRequest::ComplianceFix { id: "lynis_scan".into() }).await,
         "backup" => crate::monitor::backup_now(app, "scheduled").await.map(|v| crate::monitor::backup_text(&v)),
         "time_sync" => crate::timefix::sync_now(app, "run from the Jobs page").await,
@@ -657,6 +667,7 @@ pub fn can_run(id: &str) -> bool {
             | "lynis_scan"
             | "hardening"
             | "health"
+            | "disk_read"
             | "restarts"
             | "hardware"
             | "backup"
@@ -1115,6 +1126,10 @@ mod clock_jumps {
         }
         let mut ran = false;
         for _ in 0..2000 {
+            // Another test can have started this job: then it is not due for a day.
+            if let Some(m) = super::STARTED.lock().unwrap().as_mut() {
+                m.remove("reboot_daily");
+            }
             for h in tick(&app, now, true, |_| async {}).await {
                 h.await.unwrap();
                 ran = true;

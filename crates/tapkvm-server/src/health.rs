@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 use tracing::{info, warn};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Status {
     Ok,
@@ -19,6 +19,7 @@ pub enum Status {
     Fail,
 }
 
+#[derive(serde::Deserialize)]
 pub struct Item {
     pub id: String,
     pub title: String,
@@ -110,7 +111,21 @@ pub fn evaluate(p: &Value) -> Vec<Item> {
         )
     });
     let e = p["ext4_errors"].as_u64().unwrap_or(0);
-    v.push(if e == 0 {
+    let log: Vec<String> = p["fs_log"]
+        .as_array()
+        .map(|a| a.iter().map(|x| format!("{} {}", x["count"].as_u64().unwrap_or(0), x["fs"].as_str().unwrap_or("?"))).collect())
+        .unwrap_or_default();
+    v.push(if e == 0 && !log.is_empty() {
+        item(
+            "fs_errors",
+            "File system errors",
+            Warn,
+            format!(
+                "{} error message(s) in the kernel log since the start: check the file system (fsck), and make a backup to another drive",
+                log.join(", ")
+            ),
+        )
+    } else if e == 0 {
         item("fs_errors", "File system errors", Ok, "none recorded")
     } else {
         item("fs_errors", "File system errors", Warn, format!("{e} error(s) recorded by ext4: a check (fsck) at the next boot is advised"))
@@ -123,6 +138,28 @@ pub fn evaluate(p: &Value) -> Vec<Item> {
     v
 }
 
+/// The database saves and the certificate on the disk: what the check of the hour found.
+fn saved_items(saves: anyhow::Result<Vec<String>>, cert: anyhow::Result<()>) -> Vec<Item> {
+    use Status::*;
+    let (title, cert_title) = ("Saved database", "Certificate file");
+    vec![
+        match saves {
+            Result::Ok(v) if v.is_empty() => item("saves", title, Ok, "both saves match their checksums"),
+            Result::Ok(v) => item("saves", title, Ok, format!("{} did not match the checksum. Written again, and good now", v.join(", "))),
+            Err(e) => item("saves", title, Fail, format!("{e:#}. Make a backup to another drive now")),
+        },
+        match cert {
+            Result::Ok(()) => item("certificate", cert_title, Ok, "the certificate and its key are good"),
+            Err(e) => item(
+                "certificate",
+                cert_title,
+                Fail,
+                format!("damaged ({e:#}). The next start uses another certificate, and the apps ask to accept it"),
+            ),
+        },
+    ]
+}
+
 pub fn to_json(items: &[Item]) -> Value {
     Value::Array(items.iter().map(|i| json!({ "id": i.id, "title": i.title, "status": i.status, "detail": i.detail })).collect())
 }
@@ -132,13 +169,71 @@ pub fn last(app: &App) -> Option<Value> {
     app.db.setting("job.health.data").ok().flatten().and_then(|t| serde_json::from_str(&t).ok())
 }
 
+const DISK_READ: &str = "disk_read";
+
+fn disk_read_item(r: &Value) -> Item {
+    let gb = |k: &str| r[k].as_u64().unwrap_or(0) as f64 / 1e9;
+    let (disk, bad) = (r["disk"].as_str().unwrap_or("?"), r["bad"].as_array().map_or(0, Vec::len));
+    let read = format!("{:.1} of {:.1} GB of {disk} read", gb("good"), gb("size"));
+    if bad > 0 {
+        let text =
+            format!("{read}. {bad} place(s) cannot be read: the storage is failing. Make a backup to another drive now, and replace it");
+        return item(DISK_READ, "Read test of the system disk", Status::Fail, text);
+    }
+    let more = if r["next"].as_u64().unwrap_or(0) > 0 { ". The next test reads the rest" } else { "" };
+    item(DISK_READ, "Read test of the system disk", Status::Ok, format!("{read} without an error{more}"))
+}
+
+/// The job of the month (D223): read the disk with the system on it, and put the result
+/// beside the other checks.
+pub async fn read_disk(app: &Arc<App>) -> Result<String, String> {
+    // Where the next test goes on, and the bad places of the parts before.
+    const DATA: &str = "job.disk_read.data";
+    let before: Value = app.db.setting(DATA).ok().flatten().and_then(|v| serde_json::from_str(&v).ok()).unwrap_or_default();
+    let from = before["next"].as_u64().unwrap_or(0);
+    let mut r = app.netd.request(&crate::netctl::NetdRequest::DiskReadTest { from }).await.map_err(|e| e.to_string())?;
+    if !r.ok {
+        return Err(r.error.unwrap_or_else(|| "failed".into()));
+    }
+    // A place counts until a later test reads it: a good part says nothing about another one.
+    let next = r.data["next"].as_u64().unwrap_or(0);
+    let places = |v: &Value| v["bad"].as_array().map(|a| a.iter().filter_map(Value::as_u64).collect::<Vec<_>>()).unwrap_or_default();
+    let mut bad = places(&before);
+    bad.retain(|p| *p < from || (next > 0 && *p >= next));
+    bad.extend(places(&r.data));
+    r.data["bad"] = json!(bad);
+    let _ = app.db.set_setting_quiet(DATA, &json!({ "next": next, "bad": bad }).to_string());
+    let i = disk_read_item(&r.data);
+    let text = i.detail.clone();
+    if i.status == Status::Fail {
+        warn!("health: {}: {}", i.title, i.detail);
+    }
+    let mut v = last(app).unwrap_or_else(|| json!({ "checked": crate::db::unix_now(), "items": [], "raw": {} }));
+    let mut items: Vec<Item> = serde_json::from_value(v["items"].take()).unwrap_or_default();
+    items.retain(|x| x.id != DISK_READ);
+    items.push(i);
+    v["worst"] = json!(items.iter().map(|i| i.status).max());
+    v["items"] = to_json(&items);
+    let _ = app.db.set_setting_quiet("job.health.data", &v.to_string());
+    Ok(text)
+}
+
 /// The hourly job: probe, evaluate, keep, and warn about what got worse.
 pub async fn check(app: &Arc<App>) -> Result<String, String> {
+    // First, because it needs no helper.
+    let a = app.clone();
+    let saved = tokio::task::spawn_blocking(move || saved_items(a.db.check_saved(), crate::tls::check_files(&a.cfg.server.data_dir)))
+        .await
+        .map_err(|e| e.to_string())?;
     let r = app.netd.request(&crate::netctl::NetdRequest::HealthProbe).await.map_err(|e| e.to_string())?;
     if !r.ok {
         return Err(r.error.unwrap_or_else(|| "failed".into()));
     }
     let mut items = evaluate(&r.data);
+    items.extend(saved);
+    // The result of the last read test stays until the next one.
+    let kept = last(app).and_then(|v| v["items"].as_array()?.iter().find(|i| i["id"] == DISK_READ).cloned());
+    items.extend(kept.and_then(|i| serde_json::from_value(i).ok()));
     items.extend(crate::hwtrust::health_items());
     let before: std::collections::HashMap<String, String> = last(app)
         .and_then(|v| v["items"].as_array().cloned())
@@ -194,6 +289,17 @@ mod tests {
         assert_eq!(by(&v, "disk:mmcblk1").status, Status::Ok);
         assert_eq!(by(&v, "readonly").status, Status::Fail);
         assert_eq!(by(&v, "oom").status, Status::Warn);
+    }
+
+    #[test]
+    fn saved_files_that_changed_are_a_problem_only_until_they_are_good_again() {
+        let good = saved_items(Ok(vec![]), Ok(()));
+        assert!(good.iter().all(|i| i.status == Status::Ok));
+        let v = saved_items(Ok(vec!["tapkvm.db".into()]), Err(anyhow::anyhow!("private key: none")));
+        assert_eq!(by(&v, "saves").status, Status::Ok, "written again");
+        assert!(by(&v, "saves").detail.contains("tapkvm.db"));
+        assert_eq!(by(&v, "certificate").status, Status::Fail);
+        assert_eq!(by(&saved_items(Err(anyhow::anyhow!("no space")), Ok(())), "saves").status, Status::Fail);
     }
 
     #[test]

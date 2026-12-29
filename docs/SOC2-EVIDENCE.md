@@ -134,7 +134,7 @@ The Security checks page shows the checks and has one-click fixes. TapKVM applie
   - `automation.set`
   - `clock.set`, `clock.settings`, `clock.sync`
   - `compliance.fix`, `compliance.fix.result`
-  - `db.flush`, `db.lost`, `db.recovered`, `db.restored`
+  - `db.flush`, `db.lost`, `db.recovered`, `db.repaired`, `db.restored`
   - `hardening.reapply`
   - `job.run`, `job.schedule`
   - `listbugs.check`
@@ -187,10 +187,10 @@ Update packages are signed. TapKVM checks the version, CPU and signature before 
 
 ## A1.2 — Backup and recovery
 
-Backups use AES-256-GCM encryption with the device key and the recovery passphrase. Backups run on a schedule with rotation. A restore is staged: it checks first, keeps the device identity and rolls back on failure. The TPM-sealed device key travels inside the encrypted backup. The database is saved with a checksum and keeps the save before it. If a file is damaged at the start, TapKVM uses the older save or a new certificate, and tells the administrators.
+Backups use AES-256-GCM encryption with the device key and the recovery passphrase, and carry the TPM-sealed device key. Backups run on a schedule with rotation. A restore is staged: it checks first, keeps the device identity and rolls back on failure. The database is saved with a checksum and keeps the save before it. An hourly check writes a damaged save again. At the start, TapKVM uses the older save or a new certificate if a file is damaged, and tells the administrators.
 
 - **Code:** `db/mod.rs`, `db/persistence.rs`, `tls.rs`, `backup_crypt.rs`, `netd_admin/backup.rs`, `netd_admin/restore.rs`, `restore_sync.rs`
-- **Tests:** `a_restore_on_hardware_without_a_tpm_unbinds_openly`, `a_backup_is_checked_and_described_before_anything_changes`, `a_backup_that_is_wrong_in_any_way_is_refused_and_nothing_stays_staged`, `a_restore_whose_service_does_not_come_back_is_rolled_back`, `a_restore_never_opens_the_admin_page_to_the_internet`, `accounts_kept_in_a_restore_keep_their_own_groups`, `damaged_database_files_fall_back_and_are_kept`, `random_power_cuts_never_lose_more_than_the_interrupted_save`, `a_start_with_an_older_save_or_with_none_is_audited`, `a_damaged_certificate_or_key_is_replaced_at_the_start`, `errors_of_the_start_reach_the_bell`
+- **Tests:** `a_restore_on_hardware_without_a_tpm_unbinds_openly`, `a_backup_is_checked_and_described_before_anything_changes`, `a_backup_that_is_wrong_in_any_way_is_refused_and_nothing_stays_staged`, `a_restore_whose_service_does_not_come_back_is_rolled_back`, `a_restore_never_opens_the_admin_page_to_the_internet`, `accounts_kept_in_a_restore_keep_their_own_groups`, `damaged_database_files_fall_back_and_are_kept`, `random_power_cuts_never_lose_more_than_the_interrupted_save`, `a_start_with_an_older_save_or_with_none_is_audited`, `a_save_that_changes_on_the_disk_is_found_and_written_again`, `the_read_test_shows_on_the_health_page`, `a_damaged_certificate_or_key_is_replaced_at_the_start`, `errors_of_the_start_reach_the_bell`
 - **Security checks:**
   - `backup_recovery`: Backups can be restored on a new device
   - `backups`: Scheduled backups
@@ -200,7 +200,7 @@ Backups use AES-256-GCM encryption with the device key and the recovery passphra
   - `setup_hotspot`: Setup hotspot (way back in without a network)
 - **Audit events:**
   - `backup.accounts_changed`, `backup.create`, `backup.created`, `backup.delete`, `backup.download`, `backup.recovery_removed`, `backup.recovery_set`, `backup.restore`, `backup.restore_applied`, `backup.restore_failed`, `backup.restore_prepare`, `backup.run`, `backup.schedule`, `backup.upload`
-  - `db.flush`, `db.lost`, `db.recovered`, `db.restored`
+  - `db.flush`, `db.lost`, `db.recovered`, `db.repaired`, `db.restored`
   - `restore.merge`, `restore.sync`
   - `tls.ciphers`, `tls.install`, `tls.replaced`, `tls.self_signed`
 

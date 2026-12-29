@@ -442,7 +442,7 @@ fn with_suffix(p: &Path, suffix: &str) -> PathBuf {
 
 /// Check a DB file against its sidecar hash. `Ok(false)` = mismatch.
 fn verify_file(p: &Path) -> Result<bool> {
-    let bytes = std::fs::read(p)?;
+    let bytes = persistence::read_from_disk(p)?;
     let recorded = std::fs::read_to_string(sidecar(p)).ok();
     match recorded.as_deref().and_then(parse_sidecar) {
         Some(h) => Ok(h == sha256_hex(&bytes)),

@@ -164,7 +164,7 @@ const CONTROLS: &[Control] = &[
     Control {
         id: "A1.2",
         title: "Backup and recovery",
-        how: "Backups use AES-256-GCM encryption with the device key and the recovery passphrase. Backups run on a schedule with rotation. A restore is staged: it checks first, keeps the device identity and rolls back on failure. The TPM-sealed device key travels inside the encrypted backup. The database is saved with a checksum and keeps the save before it. If a file is damaged at the start, TapKVM uses the older save or a new certificate, and tells the administrators",
+        how: "Backups use AES-256-GCM encryption with the device key and the recovery passphrase, and carry the TPM-sealed device key. Backups run on a schedule with rotation. A restore is staged: it checks first, keeps the device identity and rolls back on failure. The database is saved with a checksum and keeps the save before it. An hourly check writes a damaged save again. At the start, TapKVM uses the older save or a new certificate if a file is damaged, and tells the administrators",
         code: &[
             "db/mod.rs",
             "db/persistence.rs",
@@ -184,6 +184,8 @@ const CONTROLS: &[Control] = &[
             "damaged_database_files_fall_back_and_are_kept",
             "random_power_cuts_never_lose_more_than_the_interrupted_save",
             "a_start_with_an_older_save_or_with_none_is_audited",
+            "a_save_that_changes_on_the_disk_is_found_and_written_again",
+            "the_read_test_shows_on_the_health_page",
             "a_damaged_certificate_or_key_is_replaced_at_the_start",
             "errors_of_the_start_reach_the_bell",
         ],
@@ -372,6 +374,7 @@ const NOT_EVENTS: &[&str] = &[
     "init.password_mark",
     "job.hardening.last",
     "job.hardware.data",
+    "job.disk_read.data",
     "job.health.data",
     "job.packages.data",
     "lynis.accepted",

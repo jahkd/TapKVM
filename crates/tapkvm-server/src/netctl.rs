@@ -134,6 +134,10 @@ pub enum NetdRequest {
     },
     /// Disk and system health: SMART, eMMC wear, I/O errors, read-only mounts (D103).
     HealthProbe,
+    /// Read the disk with the system on it, slowly, from byte `from` (D223).
+    DiskReadTest {
+        from: u64,
+    },
     /// Write the (NTP-synchronised) system time to a hardware clock, `rtcN` (D135).
     RtcWrite {
         device: String,
@@ -536,6 +540,9 @@ pub struct NetdClient {
     path: String,
 }
 
+/// The read test of the system disk stops after this time, and the next one goes on there.
+pub const DISK_READ_SECS: u64 = 3600;
+
 /// Time limits of slow programs in the helper, in seconds. The helper runs the
 /// programs with them, and [`NetdClient::timeout_for`] waits longer than that:
 /// with two separate numbers, the server stopped waiting for work that the
@@ -581,6 +588,7 @@ impl NetdClient {
             NetdRequest::UpdateGithubInstall { .. } => Duration::from_secs(1900),
             // cloudflared (about 40 MB) over a slow link, then a minute to connect and one to roll back (D159).
             NetdRequest::Tunnel { .. } => Duration::from_secs(1200),
+            NetdRequest::DiskReadTest { .. } => Duration::from_secs(DISK_READ_SECS + 300),
             _ => Duration::from_secs(90),
         }
     }

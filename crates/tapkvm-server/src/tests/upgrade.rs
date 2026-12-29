@@ -160,6 +160,43 @@ fn a_start_with_an_older_save_or_with_none_is_audited() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
+/// A save that changes on the disk while the server runs is found and written again from
+/// the database in RAM. Both saves are good afterwards, and the audit trail says so.
+#[test]
+fn a_save_that_changes_on_the_disk_is_found_and_written_again() {
+    for which in [&["tapkvm.db"][..], &["tapkvm.db.prev"], &["tapkvm.db", "tapkvm.db.prev"], &["gone"]] {
+        let (d, path) = two_generations("dbrest");
+        let db = Db::open(&path).unwrap();
+        db.create_user("three", "h", "viewer", "").unwrap();
+        db.flush().unwrap();
+        assert!(db.check_saved().unwrap().is_empty(), "good saves");
+        for f in which {
+            if *f == "gone" {
+                std::fs::remove_file(&path).unwrap();
+                continue;
+            }
+            // One byte, as from a bad cell. The size and the date say nothing.
+            let mut b = std::fs::read(d.join(f)).unwrap();
+            let i = b.len() / 2;
+            b[i] ^= 0x10;
+            std::fs::write(d.join(f), b).unwrap();
+        }
+        let found = db.check_saved().unwrap();
+        assert_eq!(found.len(), which.len(), "{which:?}: {found:?}");
+        assert!(db.check_saved().unwrap().is_empty(), "{which:?}: repaired");
+        assert_eq!(db.audit_list(0, None, "").unwrap().iter().filter(|r| r.action == "db.repaired").count(), 1, "{which:?}");
+        drop(db);
+        assert_eq!(corrupt_files(&d), 0, "nothing piles up on a bad card");
+        for f in ["tapkvm.db", "tapkvm.db.prev"] {
+            let sum = std::fs::read_to_string(d.join(format!("{f}.sha256"))).unwrap();
+            assert!(sum.starts_with(&crate::db::sha256_file_hex(&d.join(f))), "{which:?}: {f}");
+        }
+        assert_eq!(Db::open(&path).unwrap().list_users().unwrap().len(), 3, "{which:?}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+    assert!(Db::open_in_memory().unwrap().check_saved().unwrap().is_empty());
+}
+
 /// Audit entries appended from many threads at once form one valid chain.
 #[test]
 fn concurrent_audit_appends_keep_one_chain() {

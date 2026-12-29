@@ -1508,6 +1508,22 @@ async fn implausible_or_ntp_overriding_clock_changes_are_refused() {
 
 // ------------------------------------------------------------------ disk health (D103)
 
+/// The read test opens the disk with the system on it, reads all of it, and says so when
+/// there is no such disk.
+#[tokio::test]
+async fn the_read_test_reads_the_whole_system_disk() {
+    let (fk, _, root) = machine("disk-read", Script::new());
+    put(&root, "/proc/self/mountinfo", "26 1 179:2 / / rw,noatime shared:1 - ext4 /dev/mmcblk0p2 rw\n");
+    std::fs::create_dir_all(root.join("dev")).unwrap();
+    std::fs::write(root.join("dev/mmcblk0p2"), vec![7u8; 9_000_000]).unwrap();
+    let r = with(fk, crate::netd_health::disk_read_test(0)).await.unwrap();
+    assert_eq!(r, json!({ "disk": "/dev/mmcblk0p2", "size": 9_000_000, "good": 9_000_000, "bad": [], "next": 0 }));
+    let (fk, _, root) = machine("disk-read-none", Script::new());
+    put(&root, "/proc/self/mountinfo", "26 1 0:50 / / rw - overlay overlay rw\n");
+    let e = with(fk, crate::netd_health::disk_read_test(0)).await.unwrap_err().to_string();
+    assert!(e.contains("not on a disk"), "{e}");
+}
+
 #[tokio::test]
 async fn the_health_probe_reads_every_disk_kind() {
     let smart = r#"{"smart_status":{"passed":true},"model_name":"Some SSD","temperature":{"current":40}}"#;

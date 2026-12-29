@@ -59,7 +59,7 @@ impl Db {
                 f.write_all(&bytes)?;
                 f.sync_all()?;
             }
-            if sha256_hex(&std::fs::read(&tmp)?) == hash {
+            if sha256_hex(&read_from_disk(&tmp)?) == hash {
                 ok = true;
                 break;
             }
@@ -97,12 +97,66 @@ impl Db {
         Ok(FlushResult::Written { bytes: bytes.len(), sha256: hash })
     }
 
+    /// Compare both saves with their checksums while the server runs, read from the disk and
+    /// not from memory. The database in RAM is the good one: a save that changed on the disk
+    /// is written again, so that the next start does not find the damage.
+    pub fn check_saved(&self) -> Result<Vec<String>> {
+        let Some(path) = self.path.clone() else { return Ok(vec![]) };
+        let prev = with_suffix(&path, ".prev");
+        let mut found = vec![];
+        {
+            let _no_save_now = self.flush_lock.lock().unwrap();
+            let saved_before = self.flushed_changes.load(Ordering::Relaxed) != u64::MAX;
+            for p in [&path, &prev] {
+                let bad = if p.exists() { !verify_file(p).unwrap_or(false) } else { p == &path && saved_before };
+                if bad {
+                    found.push(p.file_name().unwrap_or_default().to_string_lossy().into_owned());
+                    // Not kept: RAM has the good data, and a bad card must not fill up.
+                    let _ = std::fs::remove_file(p);
+                }
+            }
+        }
+        if found.is_empty() {
+            return Ok(found);
+        }
+        let names = found.join(", ");
+        tracing::error!(
+            "the saved database no longer matched its checksum ({names}). TapKVM writes it again. The storage of this device can be failing: make a backup to another drive"
+        );
+        self.audit("system", "", "db.repaired", &format!("did not match the checksum: {names}"), "ok")?;
+        // Twice: the first save becomes the older one.
+        for _ in 0..2 {
+            self.flushed_changes.store(u64::MAX, Ordering::Relaxed);
+            self.flush()?;
+        }
+        for p in [&path, &prev] {
+            anyhow::ensure!(verify_file(p).unwrap_or(false), "{} is damaged again after a new save", p.display());
+        }
+        Ok(found)
+    }
+
     /// Consistent copy of the RAM DB (for backups).
     pub fn snapshot_to(&self, dest: &Path) -> Result<()> {
         let bytes = self.c().serialize(MAIN_DB)?.to_vec();
         std::fs::write(dest, bytes)?;
         Ok(())
     }
+}
+
+/// What the disk has. Without this, Linux answers from its memory, and a bad write or a
+/// cell that changed stays unseen. Best effort: data that is not on the disk yet stays in memory.
+pub(super) fn read_from_disk(p: &Path) -> std::io::Result<Vec<u8>> {
+    use std::io::Read;
+    let mut f = std::fs::File::open(p)?;
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::fd::AsRawFd;
+        // SAFETY: a valid open file. The call only drops clean pages of this file.
+        unsafe { libc::posix_fadvise(f.as_raw_fd(), 0, 0, libc::POSIX_FADV_DONTNEED) };
+    }
+    let mut b = vec![];
+    f.read_to_end(&mut b)?;
+    Ok(b)
 }
 
 /// Who gets a new file at `p` when the user `euid` makes it.

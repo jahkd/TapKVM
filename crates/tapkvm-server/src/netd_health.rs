@@ -15,7 +15,7 @@
 //!   Many USB bridges hide SMART; that is reported as "not available", not
 //!   as a problem.
 //!
-//! Plus, for the whole system: ext4 error counts, read-only mounts, OOM kills
+//! Plus, for the whole system: ext4 error counts, errors of each file system in the kernel log, read-only mounts, OOM kills
 //! since boot. Everything is best effort: a part that can't be read is
 //! `null`, never an error for the whole probe. Parsers are pure functions over
 //! the text they read, tested with fixtures.
@@ -23,6 +23,7 @@
 use crate::netd_tools::host;
 use serde_json::{Value, json};
 use std::path::Path;
+use std::time::Duration;
 
 fn read(p: impl AsRef<Path>) -> String {
     std::fs::read_to_string(p).unwrap_or_default().trim().to_string()
@@ -174,14 +175,203 @@ pub async fn probe() -> Value {
         "smartctl": have_smartctl,
         "readonly_mounts": readonly_mounts(&read(host::path("/proc/mounts"))),
         "ext4_errors": ext4_errors,
+        "fs_log": fs_log_errors(&klog).into_iter().map(|(fs, n)| json!({ "fs": fs, "count": n })).collect::<Vec<_>>(),
         "oom_kills": oom_kills(&read(host::path("/proc/vmstat"))),
         "uptime_s": read(host::path("/proc/uptime")).split_whitespace().next().and_then(|s| s.parse::<f64>().ok()).map(|s| s as u64),
     })
 }
 
+/// File systems that reported an error since the start, by kind, with the number of messages.
+/// The words are those of the kernel, so this works on each distribution and processor.
+/// ext4 also counts in sysfs, and keeps that number over a restart.
+pub fn fs_log_errors(log: &str) -> Vec<(&'static str, usize)> {
+    const KINDS: &[(&str, &str, &[&str])] = &[
+        ("ext4", "ext4-fs", &["ext4-fs error", "mounting fs with errors"]),
+        ("btrfs", "btrfs", &["btrfs error", "btrfs critical", "csum failed"]),
+        ("xfs", "xfs (", &["corruption", "metadata i/o error", "shutting down filesystem"]),
+        ("f2fs", "f2fs-fs", &["inconsistent", "corrupted", "f2fs-fs error"]),
+        ("fat", "fat-fs", &["error,"]),
+    ];
+    let lines: Vec<String> = log.lines().map(str::to_ascii_lowercase).collect();
+    let count = |start: &str, words: &[&str]| lines.iter().filter(|l| l.contains(start) && words.iter().any(|w| l.contains(w))).count();
+    KINDS.iter().map(|(kind, start, words)| (*kind, count(start, words))).filter(|(_, n)| *n > 0).collect()
+}
+
+/// The disk or partition with the system on it, from `/proc/self/mountinfo`. `None`: there is
+/// no such device (a container, ZFS).
+pub fn system_disk(mountinfo: &str) -> Option<String> {
+    let line = mountinfo.lines().rfind(|l| l.split(' ').nth(4) == Some("/"))?;
+    let source = line.split_once(" - ")?.1.split(' ').nth(1)?;
+    match source {
+        // The name of a kernel that mounted it without an initramfs. No such file exists.
+        "/dev/root" => Some(format!("/dev/block/{}", line.split(' ').nth(2)?)),
+        s => s.starts_with("/dev/").then(|| s.to_string()),
+    }
+}
+
+/// What a read test found.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct ReadTest {
+    pub size: u64,
+    /// Read without an error in this run.
+    pub good: u64,
+    /// Places of [`CHUNK`] bytes that gave an error.
+    pub bad: Vec<u64>,
+    /// Where the next run goes on. 0: this one reached the end.
+    pub next: u64,
+}
+
+const CHUNK: usize = 4 << 20;
+/// Then the test ends: the disk is bad, or gone.
+const MAX_BAD: usize = 20;
+
+/// Read `f` from `from` to the end, or until `limit` is over. `after` gets the end of each
+/// place that was read (to pause, and to empty the memory of Linux).
+pub fn read_test(
+    f: &mut (impl std::io::Read + std::io::Seek),
+    from: u64,
+    limit: Duration,
+    after: &dyn Fn(u64),
+) -> std::io::Result<ReadTest> {
+    use std::io::SeekFrom;
+    let started = std::time::Instant::now();
+    let size = f.seek(SeekFrom::End(0))?;
+    let mut t = ReadTest { size, ..Default::default() };
+    let mut at = if from < size { from } else { 0 };
+    let mut buf = vec![0u8; CHUNK];
+    while at < size {
+        let n = (size - at).min(CHUNK as u64);
+        f.seek(SeekFrom::Start(at))?;
+        match f.read_exact(&mut buf[..n as usize]) {
+            Ok(()) => t.good += n,
+            Err(_) => t.bad.push(at),
+        }
+        at += n;
+        after(at);
+        if at < size && (started.elapsed() >= limit || t.bad.len() >= MAX_BAD) {
+            t.next = at;
+            break;
+        }
+    }
+    Ok(t)
+}
+
+/// Read the disk with the system on it, to find places that cannot be read before the system
+/// needs them (D223). It only reads. It has the lowest priority and pauses as long as it reads,
+/// so that the video and the sound are not disturbed.
+pub async fn disk_read_test(from: u64) -> anyhow::Result<Value> {
+    let mountinfo = read(host::path("/proc/self/mountinfo"));
+    let disk = system_disk(&mountinfo).ok_or_else(|| anyhow::anyhow!("this system is not on a disk that can be tested"))?;
+    let mut f = std::fs::File::open(host::path(&disk)).map_err(|e| anyhow::anyhow!("{disk}: {e}"))?;
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    // A thread of its own, because the low priority stays with the thread.
+    std::thread::Builder::new().name("disk-read".into()).spawn(move || {
+        #[cfg(target_os = "linux")]
+        // SAFETY: plain numbers. Class 3 (idle) for this thread. A refusal changes nothing.
+        unsafe {
+            libc::syscall(libc::SYS_ioprio_set, 1, 0, 3 << 13);
+        }
+        #[cfg(target_os = "linux")]
+        let fd = std::os::fd::AsRawFd::as_raw_fd(&f);
+        let last = std::cell::Cell::new(std::time::Instant::now());
+        let after = |_at: u64| {
+            // SAFETY: `f` is open while the test runs. The call only drops clean pages.
+            #[cfg(target_os = "linux")]
+            unsafe {
+                libc::posix_fadvise(fd, 0, 0, libc::POSIX_FADV_DONTNEED);
+            }
+            std::thread::sleep(last.get().elapsed().min(Duration::from_secs(5)));
+            last.set(std::time::Instant::now());
+        };
+        let _ = tx.send(read_test(&mut f, from, Duration::from_secs(crate::netctl::DISK_READ_SECS), &after));
+    })?;
+    let t = rx.await??;
+    Ok(json!({ "disk": disk, "size": t.size, "good": t.good, "bad": t.bad, "next": t.next }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A disk of `size` bytes with places that cannot be read.
+    struct Disk {
+        size: u64,
+        at: u64,
+        bad: Vec<u64>,
+    }
+    impl std::io::Seek for Disk {
+        fn seek(&mut self, to: std::io::SeekFrom) -> std::io::Result<u64> {
+            self.at = match to {
+                std::io::SeekFrom::Start(n) => n,
+                std::io::SeekFrom::End(n) => self.size.checked_add_signed(n).unwrap(),
+                std::io::SeekFrom::Current(n) => self.at.checked_add_signed(n).unwrap(),
+            };
+            Ok(self.at)
+        }
+    }
+    impl std::io::Read for Disk {
+        fn read(&mut self, b: &mut [u8]) -> std::io::Result<usize> {
+            let n = (b.len() as u64).min(self.size - self.at).min(1 << 20);
+            if self.bad.iter().any(|p| (self.at..self.at + n).contains(p)) {
+                return Err(std::io::Error::from_raw_os_error(5));
+            }
+            self.at += n;
+            Ok(n as usize)
+        }
+    }
+
+    #[test]
+    fn the_read_test_finds_each_bad_place_and_goes_on_behind_it() {
+        let c = CHUNK as u64;
+        let long = Duration::from_secs(60);
+        let mut d = Disk { size: 5 * c + 77, at: 0, bad: vec![] };
+        assert_eq!(read_test(&mut d, 0, long, &|_| ()).unwrap(), ReadTest { size: 5 * c + 77, good: 5 * c + 77, bad: vec![], next: 0 });
+        let mut d = Disk { size: 5 * c + 77, at: 0, bad: vec![c + 5, 5 * c + 1] };
+        assert_eq!(read_test(&mut d, 0, long, &|_| ()).unwrap(), ReadTest { size: 5 * c + 77, good: 4 * c, bad: vec![c, 5 * c], next: 0 });
+        // No time left: the next run goes on there, and a disk that became smaller starts again.
+        let mut d = Disk { size: 5 * c, at: 0, bad: vec![] };
+        let r = read_test(&mut d, 0, Duration::ZERO, &|_| ()).unwrap();
+        assert_eq!((r.good, r.next), (c, c), "at least one place in each run");
+        let r = read_test(&mut d, 4 * c, long, &|_| ()).unwrap();
+        assert_eq!((r.good, r.next), (c, 0));
+        assert_eq!(read_test(&mut d, 99 * c, long, &|_| ()).unwrap().good, 5 * c);
+        // A disk that is gone gives an error everywhere: the test ends soon.
+        let mut d = Disk { size: 900 * c, at: 0, bad: (0..900).map(|i| i * c).collect() };
+        let r = read_test(&mut d, 0, long, &|_| ()).unwrap();
+        assert_eq!((r.good, r.bad.len()), (0, MAX_BAD));
+    }
+
+    #[test]
+    fn errors_of_each_file_system_are_counted() {
+        let log = "EXT4-fs error (device mmcblk0p2): ext4_lookup:1855: inode #1: comm x: deleted inode referenced\n\
+            EXT4-fs (mmcblk0p2): warning: mounting fs with errors, running e2fsck is recommended\n\
+            BTRFS error (device sda2): bdev /dev/sda2 errs: wr 0, rd 0, flush 0, corrupt 3, gen 0\n\
+            BTRFS warning (device sda2): csum failed root 5 ino 257 off 0\n\
+            XFS (sda3): Metadata corruption detected at xfs_agf_read_verify\n\
+            F2FS-fs (mmcblk0p3): inconsistent node block\n\
+            FAT-fs (mmcblk0p1): error, fat_get_cluster: invalid cluster chain\n";
+        assert_eq!(fs_log_errors(log), [("ext4", 2), ("btrfs", 2), ("xfs", 1), ("f2fs", 1), ("fat", 1)]);
+        let quiet = "EXT4-fs (mmcblk0p2): mounted filesystem with ordered data mode. Quota mode: none.\n\
+            EXT4-fs (mmcblk0p2): re-mounted. Opts: errors=remount-ro\n\
+            FAT-fs (mmcblk0p1): Volume was not properly unmounted. Some data may be corrupt. Please run fsck.\n\
+            BTRFS info (device sda2): using crc32c checksum algorithm\nXFS (sda3): Ending clean mount\n";
+        assert_eq!(fs_log_errors(quiet), [], "a normal start");
+    }
+
+    #[test]
+    fn the_system_disk_is_found_on_each_kind_of_system() {
+        let mi = |src: &str, id: &str, fs: &str| {
+            format!(
+                "21 26 0:19 / /sys rw - sysfs sysfs rw\n26 1 {id} / / rw,noatime shared:1 - {fs} {src} rw\n30 26 8:1 / /boot rw - vfat /dev/sda1 rw\n"
+            )
+        };
+        assert_eq!(system_disk(&mi("/dev/mmcblk0p2", "179:2", "ext4")).as_deref(), Some("/dev/mmcblk0p2"));
+        assert_eq!(system_disk(&mi("/dev/mapper/vg-root", "253:0", "xfs")).as_deref(), Some("/dev/mapper/vg-root"));
+        assert_eq!(system_disk(&mi("/dev/nvme0n1p3", "0:31", "btrfs")).as_deref(), Some("/dev/nvme0n1p3"));
+        assert_eq!(system_disk(&mi("/dev/root", "179:2", "ext4")).as_deref(), Some("/dev/block/179:2"), "a kernel that mounted it itself");
+        assert_eq!(system_disk(&mi("overlay", "0:50", "overlay")), None, "a container");
+        assert_eq!(system_disk(&mi("rpool/ROOT/debian", "0:25", "zfs")), None);
+    }
 
     #[test]
     fn disks_partitions_and_virtual_devices_are_told_apart() {

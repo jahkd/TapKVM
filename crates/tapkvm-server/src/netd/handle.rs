@@ -298,6 +298,7 @@ impl Netd {
                 admin::respond(r)
             }
             NetdRequest::HealthProbe => NetdResponse::ok(crate::netd_health::probe().await),
+            NetdRequest::DiskReadTest { from } => admin::respond(crate::netd_health::disk_read_test(from).await),
             NetdRequest::RtcWrite { device } => match crate::hwtrust::rtc::write_system_time(&device) {
                 Ok(()) => NetdResponse::ok(serde_json::json!({ "device": device })),
                 Err(e) => NetdResponse::err(e.to_string()),

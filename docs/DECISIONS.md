@@ -3590,7 +3590,17 @@ only the log said so. A damaged certificate stopped the server at each start.
 |---|---|---|---|
 | Who learns that an older save is in use | the log; **the bell, the alert channels and the audit trail** (`db.recovered`, `db.lost`) | An administrator checks the storage in time | Accounts or settings can be missing, and nobody changed them |
 | Errors from before the bell listens | an alert at each place; **all errors of the start go to the bell and the channels** | A broken audit trail is an alert too | The next check at the start needs no extra code |
+| A save that changes on the disk while the server runs | find it at the next start; **compare it each hour, and write it again from RAM** (`db.repaired`) | The next start finds two good saves | A card that loses data does so at rest, and RAM still has the good data |
+| Where the check after a save reads | as before, maybe from memory; **from the disk** (`posix_fadvise`) | A bad write is found at once | Linux keeps the written data in memory and answers from there |
 | Damaged certificate or key | stop; **the kept self-signed pair, else a new one** (`tls.replaced`) | The admin page opens. Each app asks once to accept the certificate | An app never trusts it without the user. A stopped server needs SSH or a new installation |
 | Certificate file that cannot be read | replace it; **stop, as before** | Nothing is replaced | Wrong rights are no damage |
 | `config.toml` with only zeros | stop; **the defaults, with an error** | The same as an empty file, which already gave the defaults | A mistake in the text still stops the server, because the owner must correct it |
 | Damaged device key | a new key; **stop, as before** (D135) | Restore a backup | A new key cannot read the authenticator secrets |
+
+## D223 — Watching the disk on each distribution (2026-12-30)
+
+| Question | Options (chosen in bold) | Result | Reason |
+|---|---|---|---|
+| How to find damage on the system disk | compare the files with the packages; **errors of the file systems each hour, and a read test of the disk each month** (`disk_read`) | One check for all distributions, processors and file systems | Package checks differ for each distribution. They also report files that the owner changed |
+| Load of the read test | full speed; **lowest priority, a pause after each part, one hour at most** | The next test goes on from there | The video must not stop |
+| Repair | `fsck` from the page; **only say that it is needed** | The guide has the steps | A file system in use cannot be repaired |

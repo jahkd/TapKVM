@@ -19,6 +19,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - Settings → Video & audio → Largest video limits the picture for all viewers.
 - Live preview: *Video decoding*, Automatic or Software, for a browser that shows a broken picture.
 - The list of connected viewers shows what each viewer can play, which stream it gets, and why.
+- **Disk check for each distribution:** System → Health now shows errors of ext4, btrfs, XFS, F2FS and
+  FAT. The new job *Read test of the system disk* reads the whole disk once a month, slowly, and
+  finds places that cannot be read.
 - For developers: `scripts/test-soak.sh` and `scripts/test-streams.sh`, and release scripts for each kind of release (D214).
 
 ### Changed
@@ -40,6 +43,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
     back, or TapKVM makes a new one, and each app asks once to accept it.
   - A `config.toml` that has only zeros no longer stops the server. The defaults apply.
   - A broken audit trail is now also an alert.
+  - Each hour, TapKVM compares both saves of the database on the disk with their checksums. If one
+    changed, it writes the save again and tells you.
+  - The check after each save now reads the disk, and not the memory of Linux.
 - **Restore of a backup with another HTTPS port:** the service ran on the port of the backup.
   But the root helper waited on the old one, and put everything back. A server that listens on one
   address only had the same fault. The check now names the new port, and TapKVM opens it in

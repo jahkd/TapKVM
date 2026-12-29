@@ -115,6 +115,12 @@ fn repair_owner(data_dir: &Path, owner: Option<(u32, u32)>, chown: &dyn Fn(&std:
     }
 }
 
+/// Can the server start with the certificate and key on the disk?
+pub fn check_files(data_dir: &Path) -> anyhow::Result<()> {
+    let read = |name: &str| std::fs::read(data_dir.join(name)).map(|b| String::from_utf8_lossy(&b).into_owned());
+    validate_pair(&read("cert.pem")?, &read("key.pem")?).map(|_| ())
+}
+
 pub fn fingerprint_of_pem(pem: &str) -> anyhow::Result<String> {
     use base64::Engine;
     let b64: String = pem.lines().filter(|l| !l.starts_with("-----")).collect();
@@ -248,7 +254,9 @@ mod tests {
                 let _ = std::fs::remove_dir_all(&dir);
                 let own = ensure(&dir, "pi").unwrap();
                 assert!(own.replaced.is_none());
+                check_files(&dir).unwrap();
                 std::fs::write(dir.join(file), &damage).unwrap();
+                assert!(check_files(&dir).is_err(), "{file}: the hourly check says it before the next start");
                 let t = ensure(&dir, "pi").unwrap_or_else(|e| panic!("{file} {damage:?}: {e}"));
                 assert_ne!(t.fingerprint, own.fingerprint);
                 assert!(t.replaced.is_some(), "{file}: said, because the apps ask again");

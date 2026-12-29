@@ -257,6 +257,7 @@ pub const SCHEMA: &[Key] = &[
     sec("job.tunnel_update.every", en(&["off", "daily", "weekly"]), "daily", "install Cloudflare's newest cloudflared for remote access"),
     sec("job.lynis_scan.every", en(&["off", "daily", "weekly", "monthly"]), "weekly", "run a Lynis security scan"),
     sec("job.health.every", en(&["off", "hourly", "daily"]), "hourly", "disk and system health check"),
+    sec("job.disk_read.every", en(&["off", "weekly", "monthly"]), "monthly", "read test of the system disk"),
     sec("job.restarts.every", en(&["off", "daily", "weekly"]), "daily", "list services still running replaced libraries (needrestart)"),
     sec("job.hardware.every", en(&["off", "hourly", "daily"]), "hourly", "audit hardware that appeared or went"),
     sec(
@@ -335,6 +336,7 @@ pub const INTERNAL: &[(&str, &str)] = &[
     ("version.running", "the version that ran last, to notice an install from outside the admin page"),
     ("version.history", "the last 10 version changes and what installed them"),
     ("job.health.data", "the last health check's result"),
+    ("job.disk_read.data", "where the next read test of the system disk goes on, and the places it could not read"),
     ("job.hardware.data", "the hardware parts seen at the last watch, to compare with"),
     ("job.packages.data", "the last package-update check"),
     ("sysupdates.state", "the last run of the system updates and the restart that it needs"),
