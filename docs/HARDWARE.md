@@ -306,13 +306,25 @@ It also stops when the main stream needs less than two times the bitrate of the 
   This applies only while another viewer or a recording uses the main stream. Without one, the
   level goes down, which gives a better picture than the light stream.
 
-A viewer that was slow tries the main stream again after 30 seconds without a delay. One that
-says that it can play the main stream gets it after 5 seconds. Each try that fails doubles the wait, to at most 10 minutes.
+**A slow connection.** For each viewer, TapKVM keeps the smallest bitrate of the main stream that was
+too much for its connection for 3 seconds. The level is then the best one where each viewer has
+a stream that it can follow, and where all streams fit the uplink budget:
 
-A viewer that was slow goes back only if the uplink budget has room for it at the level in use.
-Without that room, it stays on the light stream while another viewer uses the main one. For example,
-1080p60 for two viewers needs a budget of 28300 kbit/s. A viewer that could not play the main stream,
-and says that it can now, always goes back. The level can then go down for all viewers.
+- A main stream with a smaller bitrate is correct for this viewer, and it gets it at once. For example,
+  a PC that is too slow only for 1080p60 gets 1080p30 at level 1, and not the light stream.
+- Levels 2 and 3 have no light stream. If a viewer is too slow for level 2, level 0 or level 1
+  with the light stream can be better. TapKVM then selects that one, and not level 3.
+- After 30 seconds without a delay, the viewer can try the next higher bitrate. Each try that fails
+  doubles the wait, to at most 10 minutes. The wait is 30 seconds again after 5 good minutes.
+- It does not try this if the picture of the other viewers becomes smaller. For example, 1080p60 for
+  two viewers needs a budget of 28300 kbit/s. With less, a viewer that was slow stays on the
+  light stream while another one uses the main stream. This is also true if its connection is fast again.
+
+These rules apply above 1080p30, and where a second stream is possible. All other boxes, and thus each
+Raspberry Pi, use the rules of 1.5.1.
+
+A viewer that says that it can play the main stream now gets it after 5 seconds. If it changes this
+again and again, the wait doubles in the same way. The level can then go down for all viewers.
 
 **The uplink budget** counts both streams. Each viewer counts with the bitrate of its stream.
 A new viewer counts when its stream is known: after `decoder_info`, or after 2 seconds. With the

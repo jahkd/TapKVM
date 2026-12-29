@@ -598,10 +598,11 @@ main one. The others keep the full picture, if the uplink budget is enough for b
 - *Off* gives all viewers the same stream. One weak viewer can then lower the picture for all.
 
 A viewer gets the light stream if it cannot play the main one. It also gets it if its
-connection is slow for 3 seconds while others keep up. Later it goes back by itself, but only if
-the uplink budget has room for one more viewer of the main stream. The picture stops
-for a moment when the light stream starts. *Dashboard → Connected viewers* shows who gets
-which stream, and why. Recordings always use the main stream.
+connection is slow for 3 seconds while others keep up. It gets a smaller main stream at once.
+It tries the larger one again later, but only if the uplink budget has room for it.
+
+The picture stops for a moment when the light stream starts. *Dashboard → Connected viewers*
+shows who gets which stream, and why. Recordings always use the main stream.
 
 *Video encoder* selects the part of the box that makes the video:
 - *Automatic* is correct for most boxes. It uses the first encoder that works.
