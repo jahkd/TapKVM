@@ -158,7 +158,7 @@ The code scanning of GitHub also runs here, with `scripts/check.sh --codeql` (D1
 
 ### The GitHub analysis of the commit (D149)
 
-The code scanning of GitHub and Dependabot see the code differently from the gate on the PC. Thus a release gets its tag only after they examined its commit. `scripts/release-github.sh push-main` does these steps:
+The code scanning of GitHub and Dependabot see the code differently from the gate on the PC. Thus a release gets its tag only after they examined its commit. GitHub accepts no merge commit on `main`, and the script examines that before the gate. `scripts/release-github.sh push-main` does these steps:
 
 1. It pushes `main` without a tag, and never with force.
 2. It waits for the result of code scanning for that commit.

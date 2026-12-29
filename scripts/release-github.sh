@@ -76,11 +76,17 @@ cmd_alerts() {
 }
 
 cmd_push_main() {
-  local commit scan="" end
+  local commit there merges scan="" end
   [ "$(git symbolic-ref -q --short HEAD)" = main ] || die "check out main first: only main is pushed here"
   need_clean_tree
   commit=$(git rev-parse HEAD)
-  if [ "$(git ls-remote "$(remote)" refs/heads/main | cut -f1)" = "$commit" ]; then echo "GitHub has this commit of main already"
+  there=$(git ls-remote "$(remote)" refs/heads/main | cut -f1)
+  # GitHub accepts no merge commit on main, and says so only after the gate of the hook.
+  if [ -n "$there" ] && git cat-file -e "$there^{commit}" 2>/dev/null; then
+    merges=$(git log --merges --format='%h %s' "$there..$commit")
+    [ -z "$merges" ] || die "main has a merge commit, and GitHub refuses it. Make the history linear first (git rebase): $merges"
+  fi
+  if [ "$there" = "$commit" ]; then echo "GitHub has this commit of main already"
   else git_push "$TAPKVM_LOGS/push-main-$(date +%Y%m%d-%H%M%S).log" refs/heads/main; fi
   echo "$(now) main is ${commit:0:12}. Waiting for code scanning (codeql.yml)"
   end=$((SECONDS + 5400))

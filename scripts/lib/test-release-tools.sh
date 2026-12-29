@@ -378,6 +378,11 @@ rm -rf "$CACHE/release/previous"; r 1 release-check.sh server --only distros; sa
 rm -rf "$G/rel/server-v1.9.0"; mv "$T/keep" "$G/rel/server-v1.9.0"; mv "$T/keep.deb" "$G/rel/v1.9.0/tapkvm-server_1.9.0_amd64.deb"
 r 0 release.sh tag server
 r 1 release-github.sh push-tag server; says "push-main"
+# GitHub refuses merge commits on main. That shows before the long gate, not after it.
+q checkout -q -b side HEAD~1; q commit -q --allow-empty -m "Side"; q checkout -q main; before=$(q rev-parse HEAD)
+q merge -q --no-ff -m "A merge" side; mark; r 1 release-github.sh push-main; says "merge commit"; says "A merge"
+ran '^git.* push ' && fail "c) a push started with a merge commit in main"
+q reset -q --hard "$before"; q branch -q -D side
 scan; mark; r 0 release-github.sh push-main; says "code scanning.*success"
 [ "$(q ls-remote origin refs/heads/main | cut -f1)" = "$(q rev-parse HEAD)" ] || fail "c) main is not at GitHub"
 [ -z "$(q ls-remote origin refs/tags/server-v2.0.0)" ] || fail "c) push-main pushed a tag"
