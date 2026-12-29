@@ -9,6 +9,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-29
+
 ### Added
 
 - **The video hardware of your device can decode the picture (D215).** This needs less processor time, and large pictures play better. If the hardware has a fault, the app changes to software and tells you.
