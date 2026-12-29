@@ -762,6 +762,19 @@ async fn the_radio_choice_is_kept_and_never_cuts_the_box_off() {
     assert!(on(fk, with(&s, n.clone().serve(set(None, Some(true))))).await.error.unwrap().contains("no Bluetooth"));
 }
 
+/// A network that cannot be joined: Wi-Fi stays on if the owner chose "On".
+/// With "only for the hotspot", the radio goes off again.
+#[tokio::test]
+async fn a_failed_join_turns_wifi_off_only_if_the_owner_does_not_use_it() {
+    for (choice, off) in [("1", 0), ("hotspot", 1)] {
+        let (n, s, fk, _root) = radio_box(&format!("radio-join-fails-{choice}"), choice, true);
+        s.set("nmcli -w 45 device wifi connect Cafe ifname wlan0", Err("wrong password"));
+        crate::netd_tools::host::with(fk, with(&s, n.clone().connect("Cafe".into(), None, false))).await;
+        assert!(said(&n, "could not join Wi-Fi 'Cafe'").await);
+        assert_eq!(s.count("nmcli radio wifi off"), off, "WIFI={choice}: {:?}", s.calls());
+    }
+}
+
 /// Joining a network from the hotspot: Wi-Fi is then on, also after a restart.
 #[tokio::test]
 async fn joining_a_network_turns_wifi_on_for_good() {
