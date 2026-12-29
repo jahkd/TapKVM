@@ -329,7 +329,10 @@ impl Sps {
         let info = Info { width, height, profile, level, reorder: None, colours: Colours::default(), common };
         let mut s = Self { info, refs, after_id, vui, unnamed: None, described: None, restriction: None, broken_vui: false };
         if b.bit()? {
-            s.broken_vui = s.read_vui(&mut b).is_none();
+            // A value that goes over the stop bit is also damage: it depends on the zeros behind it.
+            if s.read_vui(&mut b).is_none() || b.pos > stop_bit(nal)? {
+                (s.broken_vui, s.info.reorder) = (true, None);
+            }
         }
         Some(s)
     }

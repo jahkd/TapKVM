@@ -533,3 +533,16 @@ fn a_long_sps_is_read_up_to_the_limit() {
         assert_eq!(in_order(&au).is_some(), changed, "{space}");
     }
 }
+
+/// The last value of this VUI goes over the end of the data. It was right by chance, with the
+/// zeros of the last byte, and not after a change before it. (Found by the fuzz target.)
+#[test]
+fn a_statement_that_goes_over_the_end_is_damaged() {
+    let sps = hex("0700bdbdee07bd81818181818181000e20");
+    let read = Sps::parse(&sps).unwrap();
+    assert!(read.broken_vui);
+    assert_eq!((read.info.width, read.info.height, read.info.reorder), (976, 16, None));
+    let c = ColourDescription { full_range: false, primaries: 1, transfer: 1, matrix: 1 };
+    assert!(matches!(with_colours(&sps, c), Cow::Borrowed(_)));
+    examine(&[&[61, 0, 0, 1], &sps[..], &[0, 0, 1, 0x65, 0x88]].concat());
+}
