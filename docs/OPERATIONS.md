@@ -35,6 +35,9 @@ sudo tapkvm-server admin config set console.enabled=1 console.port=/dev/ttyUSB0 
 sudo tapkvm-server admin firewall status                    # on/off, which ports are open and why
 sudo tapkvm-server admin firewall on                        # also: off; asks you to press Enter to keep it (without a terminal: --yes)
 sudo tapkvm-server admin firewall allow 8080/tcp --from 192.168.1.0/24 --note "my service"   # deny 8080/tcp closes it
+sudo tapkvm-server admin radio status                       # Wi-Fi and Bluetooth: on or off (D220)
+sudo tapkvm-server admin radio wifi hotspot                 # Wi-Fi only for the setup hotspot; or: on, off
+sudo tapkvm-server admin radio bluetooth off                # or: on
 sudo tapkvm-server admin tunnel status                      # remote access: on/off, hostname, state of cloudflared (D159)
 sudo tapkvm-server admin tunnel off                         # turn remote access off; turn it on in the admin page
 sudo tapkvm-server remote-access                            # prints on or off from the saved settings, also while the server is stopped

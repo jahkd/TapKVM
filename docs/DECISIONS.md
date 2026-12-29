@@ -3569,3 +3569,14 @@ the radio was off.
 | Bluetooth | leave it; **on or off, kept by the system** (`systemd-rfkill`) | TapKVM does not use Bluetooth. The hotspot does not need it | One radio less that others can see |
 
 On a Raspberry Pi with a serial adapter, `config.txt` turns Bluetooth off, because the adapter needs its port (D195). The page says so.
+
+The command line has the same switches: `admin radio status`, `wifi` and `bluetooth`. A change needs root and gets an audit entry. It is the way back over SSH if the admin page does not open.
+
+## D221 — Swap only in memory, and a low-voltage warning that the owner can turn off (2026-12-29)
+
+| Question | Options (chosen in bold) | Result | Reason |
+|---|---|---|---|
+| Swap on Raspberry Pi OS 13 | leave `rpi-swap` as it is; **`Mechanism=zram` in a drop-in** | No swap file on the card. Only on an SD card or eMMC | The default, `zram+file`, writes the swap in memory to `/var/swap`. This is not the card protection that the installer promises (D21) |
+| A swap that the owner selected | change it; **leave it** | A `Mechanism` line in `/etc/rpi` stays | The owner decides |
+| A Raspberry Pi whose sensor reports a low voltage without a cause | a TapKVM setting; **`avoid_warnings=2` in `config.txt`** | No alert, no refusal of the system updates. The dashboard says *low voltage ignored* | The firmware has this switch already, and one switch is enough |
+| Heat | ignore it too; **still warn** | Only the low voltage, and the slower clock because of it, are ignored | The switch is about the voltage |

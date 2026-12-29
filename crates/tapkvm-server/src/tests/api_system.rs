@@ -102,6 +102,15 @@ async fn wifi_and_hotspot_go_to_the_helper_and_are_audited() {
     }
     let trail = audit_of(&app, "wifi.radio");
     assert_eq!(trail, [("bluetooth: off".into(), "ok".into()), ("wifi: only for the setup hotspot".into(), "ok".into())]);
+    // The same from the command line (`admin radio`), with its own entries. A look changes nothing.
+    use crate::control::{Ctl, execute};
+    let cli = |wifi, bluetooth| execute(&app.db, Some(&app), Ctl::Radio { wifi, bluetooth });
+    cli(None, None).await.unwrap();
+    assert_eq!(n.sent("set_radio").len(), 2);
+    cli(Some(crate::netd_compliance::WifiChoice::On), None).await.unwrap();
+    assert!(cli(Some(crate::netd_compliance::WifiChoice::Off), Some(true)).await.is_err(), "one at a time");
+    assert_eq!(n.sent("set_radio").last().unwrap()["wifi"], "on");
+    assert_eq!(audit_of(&app, "wifi.radio").len(), 3);
     for act in ["wifi.forget", "hotspot.settings", "hotspot.start", "hotspot.stop"] {
         assert_eq!(audit_of(&app, act).len(), 1, "{act}");
     }

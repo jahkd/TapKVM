@@ -12,7 +12,7 @@ This guide is for a Raspberry Pi with the C790 board. For other boards (Pi 5, Ro
 |---|---|
 | Raspberry Pi + microSD (8 GB+) | A good-quality card. TapKVM writes to it as little as possible (D21/D31). |
 | C790 HDMI-to-CSI board | Ribbon cables: 15-pin for Pi 3/4, 15→22-pin for Zero / Zero 2 / Pi 5 |
-| Power supply | 5.1 V, 2.5 A for Pi 3. 5 V, 2.5 A for Zero 2 W. 5 V, 5 A for Pi 5. **Check with `vcgencmd get_throttled` → `0x0`.** Undervoltage causes dropped frames. |
+| Power supply | 5.1 V, 2.5 A for Pi 3. 5 V, 2.5 A for Zero 2 W. 5 V, 5 A for Pi 5. **Check with `vcgencmd get_throttled` → `0x0`.** Undervoltage causes dropped frames. If you measured the voltage and the sensor of the board is wrong, `avoid_warnings=2` in `config.txt` turns the warning off, in TapKVM too. |
 | Optional: I2S audio wires | C790 audio header → Pi GPIO (see §5). Without them, viewers see "No audio". |
 
 **Remote keyboard/mouse (Pi Zero):** on a Zero, the installer turns the micro-USB **USB** port into a keyboard and mouse for the HDMI source (§10). This is the data port, not PWR IN. The HDMI source is, for example, your DVR. The port then cannot take a USB stick or a USB Ethernet adapter. Thus, in that setup the Zero uses **Wi-Fi only**, and the options below do not apply. If you want to keep the port for a USB device, install with `--no-usb-gadget`.
@@ -48,7 +48,7 @@ sudo nmcli con add type ethernet ifname eth0 con-name dvr-link ipv4.method manua
 3. Start the Pi and connect with SSH: `ssh <user>@tapkvm.local`.
    - **Trixie (Raspberry Pi OS 13)** is supported, and it is the default image. cloud-init applies the Imager settings on the first boot. On a slow board, the first boot takes **5–10 minutes** (filesystem resize + cloud-init). The green LED flickers during this time. Wait before you decide that it failed.
    - If SSH never answers, the settings were probably not applied. Flash the card again. Make sure that you filled in the customisation step of Imager (hostname, user, Wi-Fi, SSH). `/var/log/cloud-init-output.log` on the card shows what ran.
-   - Trixie already uses zram swap (`rpi-swap`). The installer keeps it, and it adds its own zram configuration only on older images.
+   - Trixie already has compressed swap in memory (`rpi-swap`), but it also writes it to a file on the card. The installer turns the file off (`/etc/rpi/swap.conf.d/50-tapkvm.conf`). If you select another swap in `/etc/rpi`, your choice stays. Older images get the zram configuration of TapKVM.
 
 ## 3. Get TapKVM onto the Pi
 

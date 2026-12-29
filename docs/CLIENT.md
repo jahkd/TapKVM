@@ -12,7 +12,7 @@ From 1.0.15 (D144), there is one client, and it has no command-line commands. Ad
 
 ## Install
 
-**Windows:** run `tapkvm-client-<v>-windows-x64-setup.exe` (or `-arm64-setup.exe`). It installs for your user, without administrator rights, to `%LOCALAPPDATA%\Programs\TapKVM`, and adds *TapKVM* to the Start menu. A desktop shortcut and the PATH are optional.
+**Windows:** run `tapkvm-client-<v>-windows-x64-setup.exe` (or `-arm64-setup.exe`). It installs for your user, without administrator rights, to `%LOCALAPPDATA%\Programs\TapKVM`, and adds *TapKVM* to the Start menu. A desktop shortcut and the PATH are optional. The file has no paid Windows certificate, so Windows can show *Windows protected your PC*. Compare its SHA-256 with `SHA256SUMS-desktop` in the release, then select *More info* and *Run anyway*.
 
 The setup program replaces an earlier installation, also one from `install.ps1`, and keeps your boxes and settings. To remove it, open the list of apps in the Windows settings and select *TapKVM client*. For a script: `/VERYSILENT /SUPPRESSMSGBOXES`. The file `tapkvm-client-<v>-windows-<arch>.zip` has the app without an installation.
 

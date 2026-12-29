@@ -15,6 +15,23 @@ have_zram_swap() {
   dpkg -s rpi-swap >/dev/null 2>&1 || swapon --show=NAME --noheadings 2>/dev/null | grep -q zram \
     || [ -e /etc/default/armbian-zram-config ]
 }
+# swap_in_ram_only: rpi-swap (Raspberry Pi OS 13) has swap in memory, but also writes it
+# to /var/swap on the card. Keep it in memory only, unless the owner selected something.
+swap_in_ram_only() {
+  local dir=${RPI_SWAP_DIR:-/etc/rpi} f
+  [ -d "$dir" ] || return 0
+  [ ! -e "$dir/swap.conf.d/50-tapkvm.conf" ] || return 0
+  for f in "$dir/swap.conf" "$dir"/swap.conf.d/*.conf; do
+    if [ -f "$f" ] && grep -qE '^[[:space:]]*Mechanism[[:space:]]*=' "$f"; then
+      info "swap: left as $f sets it"
+      return 0
+    fi
+  done
+  mkdir -p "$dir/swap.conf.d"
+  printf '# Written by TapKVM: swap in memory only, so that nothing goes to the SD card.\n[Main]\nMechanism=zram\n' > "$dir/swap.conf.d/50-tapkvm.conf"
+  info "swap: in memory only (zram). The swap file on the SD card goes away at the restart"
+  NEED_REBOOT=1
+}
 # root_medium [sys dir] -> "flash" (SD card or eMMC: mmcblk*, or anything
 # unknown) or "disk" (NVMe, SATA/USB SSD or hard disk) (D134). The SD-card
 # protections (journal and /tmp in RAM, zram instead of a swap file) only

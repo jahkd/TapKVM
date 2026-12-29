@@ -232,6 +232,8 @@ Each command that changes the box needs root and leaves an audit entry. The acto
 | `admin pair x` | `pairing.create` |
 | `admin login-code` | `login_code.create` |
 | `admin tunnel off` | `tunnel.off` |
+| `admin radio bluetooth off` | `wifi.radio` |
+| `admin radio wifi off` | `wifi.radio` |
 | `admin tunnel page-off` | `admin_page.locked` |
 | `admin tunnel page-on` | `admin_page.unlocked` |
 | `admin firewall on` | `firewall.change`, `firewall.confirm` |

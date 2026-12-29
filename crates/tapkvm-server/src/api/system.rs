@@ -86,14 +86,19 @@ pub(crate) struct Radio {
     bluetooth: Option<bool>,
 }
 
+/// The change, for the audit trail. `None`: not exactly one of the two.
+pub(crate) fn radio_target(wifi: Option<crate::netd_compliance::WifiChoice>, bluetooth: Option<bool>) -> Option<String> {
+    match (wifi, bluetooth) {
+        (Some(w), None) => Some(format!("wifi: {}", w.label())),
+        (None, Some(on)) => Some(format!("bluetooth: {}", if on { "on" } else { "off" })),
+        _ => None,
+    }
+}
+
 /// Wi-Fi: on, only for the setup hotspot, or off. Bluetooth: on or off (D220).
 pub(crate) async fn radio_set(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<Radio>) -> R {
     let a = need(&app, &h, &m, Perm::NetworkManage)?;
-    let target = match (b.wifi, b.bluetooth) {
-        (Some(w), None) => format!("wifi: {}", w.label()),
-        (None, Some(on)) => format!("bluetooth: {}", if on { "on" } else { "off" }),
-        _ => return Err(ApiErr::bad("send either wifi or bluetooth")),
-    };
+    let target = radio_target(b.wifi, b.bluetooth).ok_or_else(|| ApiErr::bad("send either wifi or bluetooth"))?;
     let req = NetdRequest::SetRadio { wifi: b.wifi, bluetooth: b.bluetooth };
     netd_audited(&app, &a.username, &ip_of(&addr), "wifi.radio", &target, req).await
 }

@@ -188,6 +188,13 @@ pub enum Ctl {
         #[serde(default)]
         off: bool,
     },
+    /// Wi-Fi and Bluetooth (D220): status, or change one of them.
+    Radio {
+        #[serde(default)]
+        wifi: Option<crate::netd_compliance::WifiChoice>,
+        #[serde(default)]
+        bluetooth: Option<bool>,
+    },
     /// The monthly system updates (D197): schedule, last run, waiting restart.
     UpdatesStatus,
     /// The log of a run (its id), or of the last one.
@@ -243,6 +250,7 @@ pub fn root_only(c: &Ctl) -> bool {
             | Ctl::SettingsList
             | Ctl::ConfigShow
             | Ctl::Tunnel { off: false }
+            | Ctl::Radio { wifi: None, bluetooth: None }
             | Ctl::UpdatesStatus
             | Ctl::UpdatesLog { .. }
     )
@@ -260,6 +268,7 @@ pub fn needs_server(c: &Ctl) -> bool {
         c,
         Ctl::Pair { .. }
             | Ctl::Tunnel { .. }
+            | Ctl::Radio { .. }
             | Ctl::LoginCode { .. }
             | Ctl::Tools { .. }
             | Ctl::Kvm { .. }
@@ -745,6 +754,25 @@ pub async fn execute(db: &Db, app: Option<&App>, c: Ctl) -> anyhow::Result<Value
                 "helper": helper.ok().filter(|r| r.ok).map(|r| r.data),
             })
         }
+        Ctl::Radio { wifi, bluetooth } => {
+            use crate::netctl::NetdRequest;
+            let a = app.ok_or_else(|| anyhow::anyhow!("Wi-Fi and Bluetooth need the running server"))?;
+            if wifi.is_some() || bluetooth.is_some() {
+                let target = crate::api::radio_target(wifi, bluetooth).ok_or_else(|| anyhow::anyhow!("change one of the two at a time"))?;
+                let r = match a.netd.request(&NetdRequest::SetRadio { wifi, bluetooth }).await {
+                    Ok(r) if r.ok => Ok(()),
+                    Ok(r) => Err(r.error.unwrap_or_else(|| "failed".into())),
+                    Err(e) => Err(e.to_string()),
+                };
+                let _ = db.audit(&actor(), IP, "wifi.radio", &target, r.as_ref().map(|_| "ok").unwrap_or_else(|e| e));
+                r.map_err(|e| anyhow::anyhow!("{e}"))?;
+            }
+            let st = a.netd.request(&NetdRequest::Status).await?;
+            anyhow::ensure!(st.ok, "the system helper did not answer: {}", st.error.unwrap_or_default());
+            let of = |k: &str| st.data[k].clone();
+            json!({ "wifi": of("wifi_choice"), "wifi_present": of("wifi_present"), "bluetooth": of("bluetooth"),
+                    "hotspot": st.data["mode"] == "hotspot" })
+        }
         c @ (Ctl::UpdatesStatus
         | Ctl::UpdatesLog { .. }
         | Ctl::UpdatesSchedule { .. }
@@ -1176,6 +1204,8 @@ mod peer_tests {
             Ctl::Page { on: true },
             Ctl::Page { on: false },
             Ctl::Tunnel { off: true },
+            Ctl::Radio { wifi: Some(crate::netd_compliance::WifiChoice::Off), bluetooth: None },
+            Ctl::Radio { wifi: None, bluetooth: Some(false) },
         ];
         for c in changes {
             assert!(root_only(&c), "{c:?}");
@@ -1186,6 +1216,7 @@ mod peer_tests {
             Ctl::KvmMacros { name: None },
             Ctl::KvmMedia { insert: None, eject: false, cdrom: false, read_only: false },
             Ctl::Tunnel { off: false },
+            Ctl::Radio { wifi: None, bluetooth: None },
             Ctl::AuditVerify,
         ];
         for c in reads {

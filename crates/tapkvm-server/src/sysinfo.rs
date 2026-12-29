@@ -19,6 +19,9 @@ pub struct SysInfo {
     pub throttled: Option<String>,
     /// Decoded throttling flags (empty = all good).
     pub throttled_flags: Vec<String>,
+    /// The owner turned the low-voltage warning off (`avoid_warnings=2` in config.txt),
+    /// for example for a board with a faulty sensor. Its flags are then not in the list.
+    pub voltage_ignored: bool,
     pub wifi_signal_dbm: Option<i32>,
     pub uptime_s: Option<u64>,
     pub load1: Option<f32>,
@@ -73,6 +76,28 @@ pub fn decode_throttled(v: u32) -> Vec<String> {
     bits.iter().filter(|(b, _)| v & (1 << b) != 0).map(|(_, s)| s.to_string()).collect()
 }
 
+/// Does this config.txt turn the low-voltage warning off? Only `avoid_warnings=2` does, and
+/// only for all models: a line under a filter such as `[pi4]` can be for another board.
+fn voltage_warning_off(config: &str) -> bool {
+    let (mut all, mut off) = (true, false);
+    for l in config.lines().map(|l| l.split('#').next().unwrap_or_default().trim()) {
+        if l.starts_with('[') {
+            all = l.eq_ignore_ascii_case("[all]");
+        } else if let Some(v) = l.strip_prefix("avoid_warnings=").filter(|_| all) {
+            off = v.trim() == "2";
+        }
+    }
+    off
+}
+
+/// The bits of `get_throttled` without a low voltage, and without the slower clock that the
+/// firmware sets because of it. Heat alone still counts.
+fn without_voltage(v: u32) -> u32 {
+    let now = if v & 1 != 0 { 0b111 } else { 0 };
+    let before = if v & (1 << 16) != 0 { 0b111 << 16 } else { 0 };
+    v & !(now | before)
+}
+
 pub async fn collect(wifi_iface: &str) -> SysInfo {
     let (used, total) = meminfo();
     let mut s = SysInfo {
@@ -97,7 +122,9 @@ pub async fn collect(wifi_iface: &str) -> SysInfo {
         if let Some(v) = text.trim().strip_prefix("throttled=") {
             s.throttled = Some(v.to_string());
             if let Ok(n) = u32::from_str_radix(v.trim_start_matches("0x"), 16) {
-                s.throttled_flags = decode_throttled(n);
+                s.voltage_ignored =
+                    ["/boot/firmware/config.txt", "/boot/config.txt"].iter().find_map(|p| read(p)).is_some_and(|t| voltage_warning_off(&t));
+                s.throttled_flags = decode_throttled(if s.voltage_ignored { without_voltage(n) } else { n });
             }
         }
     }
@@ -122,5 +149,21 @@ mod tests {
         assert!(f.contains(&"under-voltage now".to_string()));
         assert!(f.contains(&"throttling occurred".to_string()));
         assert_eq!(f.len(), 4);
+    }
+
+    /// A faulty sensor must not send alerts or stop the system updates, if the owner says so.
+    #[test]
+    fn the_owner_can_turn_the_low_voltage_warning_off() {
+        use super::{decode_throttled, voltage_warning_off as off, without_voltage as rest};
+        assert!(off("arm_64bit=1\n[pi4]\narm_boost=1\n[all]\navoid_warnings=2 # faulty sensor\n"));
+        assert!(!off("avoid_warnings=1\n"), "1 hides only the picture on the screen");
+        assert!(!off("[pi4]\navoid_warnings=2\n"), "a filter: for another model");
+        assert!(!off("#avoid_warnings=2\n") && !off(""));
+        assert!(!off("avoid_warnings=2\navoid_warnings=0\n"), "the last line counts");
+
+        assert!(decode_throttled(rest(0x50005)).is_empty(), "low voltage, and the slower clock because of it");
+        assert_eq!(decode_throttled(rest(0x4)), ["throttled now"], "slower without a low voltage: heat");
+        assert_eq!(decode_throttled(rest(0x8 | 0x50005)), ["soft temperature limit now"]);
+        assert_eq!(decode_throttled(rest(0x50004)), ["throttled now"], "the low voltage was before, the heat is now");
     }
 }

@@ -149,6 +149,11 @@ enum AdminCmd {
         #[command(subcommand)]
         cmd: TunnelCmd,
     },
+    /// Wi-Fi and Bluetooth (D220): are they on, or change one of them (root). Needs the running server.
+    Radio {
+        #[command(subcommand)]
+        cmd: RadioCmd,
+    },
     /// One-time sign-in link for the admin page (10 min, single use, signs in
     /// elevated). Root over SSH only: for a lost password/authenticator, or to
     /// let a helper test without your password. Needs the running server.
@@ -573,6 +578,29 @@ enum TunnelCmd {
 }
 
 #[derive(Subcommand)]
+enum RadioCmd {
+    /// The choice for Wi-Fi, and if Bluetooth is on.
+    Status,
+    /// `on`, `hotspot` (only for the setup hotspot) or `off`. The last two need a network cable that works.
+    Wifi { choice: RadioChoice },
+    /// `on` or `off`.
+    Bluetooth { state: OnOff },
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum RadioChoice {
+    On,
+    Hotspot,
+    Off,
+}
+
+#[derive(Clone, Copy, PartialEq, clap::ValueEnum)]
+enum OnOff {
+    On,
+    Off,
+}
+
+#[derive(Subcommand)]
 enum FirewallCmd {
     /// Is it on, and which ports are open.
     Status,
@@ -856,6 +884,17 @@ fn to_ctl(c: AdminCmd) -> Ctl {
             TunnelCmd::PageOn => Ctl::Page { on: true },
             c => Ctl::Tunnel { off: matches!(c, TunnelCmd::Off) },
         },
+        AdminCmd::Radio { cmd } => {
+            use crate::netd_compliance::WifiChoice;
+            let (wifi, bluetooth) = match cmd {
+                RadioCmd::Status => (None, None),
+                RadioCmd::Wifi { choice: RadioChoice::On } => (Some(WifiChoice::On), None),
+                RadioCmd::Wifi { choice: RadioChoice::Hotspot } => (Some(WifiChoice::Hotspot), None),
+                RadioCmd::Wifi { choice: RadioChoice::Off } => (Some(WifiChoice::Off), None),
+                RadioCmd::Bluetooth { state } => (None, Some(state == OnOff::On)),
+            };
+            Ctl::Radio { wifi, bluetooth }
+        }
         AdminCmd::Updates { cmd } => match cmd {
             UpdatesCmd::Status => Ctl::UpdatesStatus,
             UpdatesCmd::Schedule { every, day, from, to, restart } => {
@@ -1416,6 +1455,20 @@ fn human(ctl: &Ctl, d: &Value, live: bool) -> String {
                 None => p!("cloudflared:   unknown (the system helper did not answer)"),
             }
         }
+        Ctl::Radio { .. } => {
+            let wifi = match d["wifi"].as_str() {
+                _ if d["wifi_present"] == false => "this device has none",
+                Some("on") => "on",
+                Some("hotspot") => "only for the setup hotspot",
+                Some("off") => "off",
+                _ => "unknown",
+            };
+            p!("Wi-Fi:         {wifi}{}", if d["hotspot"] == true { " (the setup hotspot runs now)" } else { "" });
+            p!(
+                "Bluetooth:     {}",
+                d["bluetooth"].as_bool().map_or("none, or a serial adapter uses its port", |b| if b { "on" } else { "off" })
+            );
+        }
         Ctl::UpdatesStatus | Ctl::UpdatesSchedule { .. } => w!("{}", system_updates_text(d)),
         Ctl::UpdatesRun => p!("the system updates started. See: tapkvm-server admin updates status"),
         Ctl::UpdatesRestart { .. } => p!("the device restarts now"),
@@ -1659,6 +1712,13 @@ mod tests {
         ] {
             assert_eq!(ctl(&["power", sub]), json!({ "cmd": "power", "action": action }), "power {sub}");
         }
+        let radio = |wifi: Value, bluetooth: Value| json!({ "cmd": "radio", "wifi": wifi, "bluetooth": bluetooth });
+        assert_eq!(ctl(&["radio", "status"]), radio(json!(null), json!(null)));
+        for w in ["on", "hotspot", "off"] {
+            assert_eq!(ctl(&["radio", "wifi", w]), radio(json!(w), json!(null)));
+        }
+        assert_eq!(ctl(&["radio", "bluetooth", "on"]), radio(json!(null), json!(true)));
+        assert_eq!(ctl(&["radio", "bluetooth", "off"]), radio(json!(null), json!(false)));
         assert_eq!(ctl(&["kvm", "status"]), json!({ "cmd": "kvm", "test": false }));
         assert_eq!(ctl(&["kvm", "test"]), json!({ "cmd": "kvm", "test": true }));
         assert_eq!(ctl(&["kvm", "macros"]), json!({ "cmd": "kvm_macros", "name": null }));
@@ -1713,6 +1773,15 @@ mod tests {
             a: AdminArgs,
         }
         T::try_parse_from(std::iter::once("admin").chain(args.iter().copied())).is_err()
+    }
+
+    #[test]
+    fn the_radios_for_people() {
+        let st = Ctl::Radio { wifi: None, bluetooth: None };
+        let t = human(&st, &json!({ "wifi": "hotspot", "wifi_present": true, "bluetooth": false, "hotspot": true }), true);
+        assert_eq!(t, "Wi-Fi:         only for the setup hotspot (the setup hotspot runs now)\nBluetooth:     off\n");
+        let none = human(&st, &json!({ "wifi": "on", "wifi_present": false, "bluetooth": null, "hotspot": false }), true);
+        assert_eq!(none, "Wi-Fi:         this device has none\nBluetooth:     none, or a serial adapter uses its port\n");
     }
 
     #[test]

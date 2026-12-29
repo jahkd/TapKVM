@@ -193,7 +193,8 @@ MEM=$(awk '/MemTotal/{print int($2/1024)}' /proc/meminfo)
 p "  RAM ${MEM} MB, CMA ${CMA:-?} MB"
 if [ "$IS_PI" = 0 ]; then :; elif [ -n "$CMA" ] && [ "$CMA" -lt 96 ]; then warn "CMA ${CMA} MB is small for 1080p capture + encode" "the installer sets dtoverlay=vc4-kms-v3d,cma-128"; else ok "CMA ${CMA} MB"; fi
 SWAP=$(swapon --show=NAME --noheadings 2>/dev/null | tr '\n' ' ')
-case "$SWAP" in *zram*) ok "swap in RAM (zram): $SWAP" ;; "") warn "no swap" "fine for TapKVM; zram is set up by rpi-swap or the installer" ;; *) warn "swap on $SWAP" "swap on flash storage (SD card, eMMC) wears it out; the installer switches to zram" ;; esac
+ZBACK=$(cat /sys/block/zram0/backing_dev 2>/dev/null || true)
+case "$SWAP" in *zram*) if [ -n "$ZBACK" ] && [ "$ZBACK" != none ]; then warn "swap in RAM, but also written to $ZBACK" "run the installer again: it keeps the swap in memory only"; else ok "swap in RAM (zram): $SWAP"; fi ;; "") warn "no swap" "fine for TapKVM; zram is set up by rpi-swap or the installer" ;; *) warn "swap on $SWAP" "swap on flash storage (SD card, eMMC) wears it out; the installer switches to zram" ;; esac
 
 # ------------------------------------------------------- USB keyboard/mouse
 head_ "Remote keyboard/mouse (USB gadget, D44)"

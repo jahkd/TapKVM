@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Test of two installer helpers (scripts/install/lib.sh): Wi-Fi stays off when
-# the owner wants that, and smartd does not fail on a device without a disk
+# Test of installer helpers (scripts/install/lib.sh): swap stays off the SD card,
+# Wi-Fi stays off when the owner wants that, and smartd does not fail on a device without a disk
 # that it can monitor. rfkill, nmcli, systemctl and smartd are stand-ins that
 # write down their calls. No root needed, nothing outside a temporary folder changes.
 # The quoted commands run later, in the shell of the installer: they expand there.
@@ -8,7 +8,7 @@
 # shellcheck disable=SC2016,SC2015
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+T=$(mktemp -d); export T; trap 'rm -rf "$T"' EXIT
 fail() { echo "FAIL: $*" >&2; [ ! -f "$T/calls" ] || sed 's/^/  call: /' "$T/calls" >&2; exit 1; }
 n=0; ok() { n=$((n + 1)); }
 U=tapkvm-rfkill-unblock.service
@@ -32,6 +32,24 @@ run() { # run 'assignments; function' in a new shell with the stand-ins
 }
 called() { grep -qF -- "$1" "$T/calls"; }
 fresh() { rm -rf "${T:?}/etc" "${T:?}/vendor"; mkdir -p "$T/etc" "$T/vendor"; }
+
+# --- Swap. rpi-swap (Raspberry Pi OS 13) also writes the swap in memory to a file on the card.
+rm -rf "$T/rpi"; mkdir -p "$T/rpi/swap.conf.d"; printf '[Main]\n#Mechanism=auto\n' > "$T/rpi/swap.conf"
+run 'NEED_REBOOT=0; RPI_SWAP_DIR=$T/rpi swap_in_ram_only; echo "reboot=$NEED_REBOOT"'
+grep -qx "Mechanism=zram" "$T/rpi/swap.conf.d/50-tapkvm.conf" || fail "swap still goes to the SD card"; ok
+grep -qx "reboot=1" "$T/out" || fail "the new swap setting needs a restart"; ok
+run 'NEED_REBOOT=0; RPI_SWAP_DIR=$T/rpi swap_in_ram_only; echo "reboot=$NEED_REBOOT"'
+grep -qx "reboot=0" "$T/out" || fail "a second run changes the swap again"; ok
+# A choice of the owner stays, in the file or in a drop-in.
+rm "$T/rpi/swap.conf.d/50-tapkvm.conf"; printf '[Main]\nMechanism = swapfile\n' > "$T/rpi/swap.conf.d/90-mine.conf"
+run 'NEED_REBOOT=0; RPI_SWAP_DIR=$T/rpi swap_in_ram_only'
+[ ! -e "$T/rpi/swap.conf.d/50-tapkvm.conf" ] || fail "the swap choice of the owner was changed"; ok
+rm "$T/rpi/swap.conf.d/90-mine.conf"; printf '[Main]\nMechanism=none\n' > "$T/rpi/swap.conf"
+run 'NEED_REBOOT=0; RPI_SWAP_DIR=$T/rpi swap_in_ram_only'
+[ ! -e "$T/rpi/swap.conf.d/50-tapkvm.conf" ] || fail "the swap choice in swap.conf was changed"; ok
+# A system without rpi-swap (Armbian, Debian) gets no such file.
+run 'NEED_REBOOT=0; RPI_SWAP_DIR=$T/none swap_in_ram_only'
+[ ! -e "$T/none" ] || fail "a folder for rpi-swap on a system without it"; ok
 
 # --- Wi-Fi
 fresh

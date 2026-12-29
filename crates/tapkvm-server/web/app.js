@@ -799,7 +799,7 @@ async function refresh(fromTimer) {
     loadStats().catch(() => {});
   }
   kv($("#d-sys-kv"), [
-    ["Power", y.throttled ? (y.throttled_flags.length ? `${y.throttled} – ${y.throttled_flags.join(", ")}` : `${y.throttled} (OK)`) : null],
+    ["Power", y.throttled ? `${y.throttled} ${y.throttled_flags.length ? `– ${y.throttled_flags.join(", ")}` : "(OK)"}${y.voltage_ignored ? ", low voltage ignored (config.txt)" : ""}` : null],
     ["Uptime", y.uptime_s ? fmtDur(y.uptime_s) : null],
     ["Server uptime", fmtDur(s.server.uptime_s)],
     ["TLS fingerprint", s.server.fingerprint + (s.server.custom_tls ? " (custom certificate)" : "")],

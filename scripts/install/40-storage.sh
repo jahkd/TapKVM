@@ -17,9 +17,10 @@ if [ "$MEDIUM" = disk ]; then
 else
 install_file "$REPO/deploy/journald-volatile.conf" /etc/systemd/journald.conf.d/tapkvm-volatile.conf 0644 && systemctl restart systemd-journald || true
 # Trixie and newer ship rpi-swap, which already sets up zram swap (sized from RAM):
-# leave it alone instead of adding a second zram config. Older images get ours.
+# no second zram config, but its file on the card goes. Older images get ours.
 if have_zram_swap; then
   info "zram swap: already provided by the OS (rpi-swap on Raspberry Pi OS Trixie, Armbian's zram)"
+  swap_in_ram_only
 else
   install_file "$REPO/deploy/zram-generator.conf" /etc/systemd/zram-generator.conf 0644 && NEED_REBOOT=1 || true
 fi
