@@ -42,6 +42,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
   own file, and the check says so.
 - After a restore from another device, the earlier backups of this device still open without a
   passphrase.
+- A viewer with a slow connection no longer keeps the picture of the others small. Before, a short visit of Home Assistant or of a second PC could leave everybody at 720p at 30.
+- A viewer that is too slow only for the best level gets 1080p at 30, and not the light stream.
+- Two streams that need exactly 90 % of the uplink budget fit.
+- After another source or another *Largest video*, the video starts one time with the correct level, and not two times.
 - **Remote access without internet:** the tunnel program tried again each 12 seconds and wrote about 70 log lines each time. The wait now grows to 2 minutes. This needs systemd 254 or later (Debian 13, Ubuntu 24.04).
 - The installer no longer promises a setup hotspot when Wi-Fi is off (`--no-wifi`).
 - The installer no longer lists security tools as scheduled when they are already installed.
