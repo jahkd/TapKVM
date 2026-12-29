@@ -17,12 +17,15 @@ const fn level(width: u32, height: u32, fps: u32, bitrate_kbps: u32) -> Level {
 const P60: Level = level(1920, 1080, 60, 12_000);
 const P50: Level = level(1920, 1080, 50, 10_000);
 const Q60: Level = level(2560, 1440, 60, 18_000);
+/// A source of 1080p30 on a PC: nothing above the old limit, but a second stream is possible.
+const P30: Level = level(1920, 1080, 30, 6000);
 const LIGHT: u32 = 2000;
 /// A connection that is never the limit.
 const FAST: u32 = 1_000_000;
 
 fn levels(top: Level) -> Vec<Level> {
-    vec![top, level(1920, 1080, 30, 6000), level(1280, 720, 30, 3000), level(1280, 720, 30, LIGHT)]
+    let next = if top == P30 { 4000 } else { 6000 };
+    vec![top, level(1920, 1080, 30, next), level(1280, 720, 30, 3000), level(1280, 720, 30, LIGHT)]
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,6 +44,10 @@ struct Viewer {
     kind: Kind,
     /// What its connection carries (kbit/s).
     link: u32,
+    /// Through the Cloudflare tunnel.
+    tunnel: bool,
+    /// Its next picture is late one time, for about a second.
+    late: bool,
     /// Its connection was ever too slow for a stream.
     was_slow: bool,
     joined: u64,
@@ -58,6 +65,8 @@ struct House {
     now: u64,
     /// The encoder has room for the light stream.
     room: bool,
+    /// What the uplink of the box really carries (kbit/s).
+    uplink: u32,
     recording: bool,
     /// The light stream runs.
     running: bool,
@@ -79,6 +88,7 @@ impl House {
             t0,
             now: 0,
             room,
+            uplink: FAST,
             recording: false,
             running: false,
             followed: None,
@@ -96,13 +106,18 @@ impl House {
     }
 
     fn join(&mut self, kind: Kind, link: u32) {
+        self.join_by(kind, link, false);
+    }
+
+    fn join_by(&mut self, kind: Kind, link: u32, tunnel: bool) {
         let wait = (kind != Camera).then_some(DECODER_WAIT);
         let h = self.hub.register_as("v".into(), None, "d".into(), "x".into(), "10.0.0.1".into(), wait);
         if kind == Pc {
             self.hub.note_decoder(h.id, &Decoder::new("d", true, 3840, 2160, 60));
         }
         let (was_slow, joined, follow) = (false, self.now, Follow::default());
-        self.viewers.push(Viewer { h, kind, link, was_slow, joined, follow, need: None, light: false, behind: None, calm: 0 });
+        let (need, light, behind, calm, late) = (None, false, None, 0, false);
+        self.viewers.push(Viewer { h, kind, link, tunnel, late, was_slow, joined, follow, need, light, behind, calm });
     }
 
     fn leave(&mut self, i: usize) {
@@ -126,7 +141,8 @@ impl House {
             other: self.recording,
             lately: self.running && lately,
             light_kbps: LIGHT,
-            levels: ladder[..].try_into().ok(),
+            // As in `Sup::two`: one stream and at most 1080p30 use the levels of 1.5.1.
+            levels: ladder[..].try_into().ok().filter(|_| self.room || !ladder[0].is_basic()),
         }
     }
 
@@ -176,11 +192,15 @@ impl House {
 
     /// A viewer is behind while its stream needs more than its connection carries.
     fn traffic(&mut self, now: Instant, l: Level) {
+        let rate = |v: &Viewer| if v.light { LIGHT } else { l.bitrate_kbps * u32::from(l.is_basic() || v.kind == Pc) };
+        let all = self.viewers.iter().map(rate).sum::<u32>().max(1);
         for v in &mut self.viewers {
-            let plays = l.is_basic() || v.kind == Pc;
-            let rate = if v.light { LIGHT } else { l.bitrate_kbps * u32::from(plays) };
-            self.hub.add_sent(u64::from(rate.min(v.link)) * 125);
-            if rate > v.link {
+            let rate = rate(v);
+            // An uplink that is too small is so for each viewer.
+            let share = if all > self.uplink { (u64::from(rate) * u64::from(self.uplink) / u64::from(all)) as u32 } else { rate };
+            let carries = v.link.min(share);
+            self.hub.add_sent(u64::from(rate.min(carries)) * 125);
+            if rate > carries || std::mem::take(&mut v.late) {
                 (v.calm, v.was_slow) = (0, true);
                 v.behind.get_or_insert(now);
                 v.h.lagging.store(true, Ordering::Relaxed);
@@ -204,16 +224,17 @@ impl House {
         let facts = Facts {
             cannot_play: silent.then_some(Why::Silent),
             behind_since: v.behind,
-            tunnel: false,
+            tunnel: v.tunnel,
             on_light: v.light,
+            light: self.hub.light_helps(v.h.id, &l),
             main_kbps: Some(l.bitrate_kbps),
             levels: self.q.bitrates(),
         };
-        let (hub, q, id, was) = (&self.hub, &self.q, v.h.id, v.follow.slow_at());
+        let (hub, q, id, was) = (&self.hub, &self.q, v.h.id, v.follow.limit());
         let room = || hub.may_try(id, &l, q, now);
         let need = v.follow.decide(now, &facts, room);
-        if (need, v.follow.slow_at()) != (v.need, was) {
-            hub.note_follow(id, need, v.follow.slow_at());
+        if (need, v.follow.limit()) != (v.need, was) {
+            hub.note_follow(id, need, v.follow.limit());
         }
         v.need = need;
         let light = match need {
@@ -237,7 +258,10 @@ impl House {
     }
 
     fn who(&self) -> String {
-        let of = |v: &Viewer| format!("{:?}/{}{}", v.kind, v.link, if v.light { " light" } else { "" });
+        let of = |v: &Viewer| {
+            let tunnel = if v.tunnel { " tunnel" } else { "" };
+            format!("{:?}/{}{tunnel}{}", v.kind, v.link, if v.light { " light" } else { "" })
+        };
         let last = &self.changes[self.changes.len().saturating_sub(12)..];
         let (top, budget) = (self.q.ladder()[0], self.q.cfg.budget_kbps);
         let viewers = self.viewers.iter().map(of).collect::<Vec<_>>().join(", ");
@@ -259,7 +283,7 @@ impl House {
         let rates: Vec<u32> = self.q.ladder().iter().map(|l| l.bitrate_kbps).collect();
         loop {
             let at = |i: usize| -> Option<State> {
-                let follows = |k: usize| (i > 0 || self.viewers[k].kind == Pc) && slow[k] > rates[i];
+                let follows = |k: usize| (self.q.ladder()[i].is_basic() || self.viewers[k].kind == Pc) && slow[k] > rates[i];
                 let light: Vec<bool> = (0..slow.len()).map(|k| !follows(k)).collect();
                 let small = light.iter().filter(|l| **l).count() as u64;
                 let main = light.len() as u64 - small;
@@ -293,7 +317,7 @@ impl House {
         let rate = self.q.ladder()[state.0].bitrate_kbps;
         let mut slow = none;
         for (k, v) in self.viewers.iter().enumerate().filter(|(k, _)| state.1[*k]) {
-            if state.0 > 0 || v.kind == Pc {
+            if self.q.ladder()[state.0].is_basic() || v.kind == Pc {
                 slow[k] = rate;
                 let small = state.1.iter().filter(|l| **l).count() as u32;
                 let main = (state.1.len() as u32 - small + 1) * rate;
@@ -357,9 +381,112 @@ fn a_viewer_that_is_too_slow_for_the_best_level_gets_the_next_one() {
     }
 }
 
-/// Random households: viewers that come and go, with connections that are fast, slow or change.
-/// Then nothing happens for some hours. Each viewer has the best stream that it can have,
-/// whatever was before, and the video does not start again and again.
+/// One late picture through the tunnel gives that viewer the light stream, if there is one for it.
+/// It never lowers the level, and it starts the video at most one time, for the light stream.
+#[test]
+fn one_late_picture_through_the_tunnel_does_not_change_the_level() {
+    for (top, room) in [(P60, false), (P60, true), (P30, true)] {
+        for others in [vec![], vec![Pc], vec![Old], vec![Pc, Old]] {
+            if others.contains(&Old) && !room {
+                continue; // Then the old app needs level 1.
+            }
+            for every in [20, 60, 400] {
+                let mut h = House::new(top, 100_000, room);
+                h.join_by(Pc, FAST, true);
+                others.iter().for_each(|k| h.join(*k, FAST));
+                h.run(100);
+                // Somebody else follows the main stream. An old app does that at 1080p30.
+                let light = room && (others.contains(&Pc) || (top == P30 && others.contains(&Old)));
+                let (before, helps) = (h.starts.len(), light && !h.running);
+                for _ in 0..3600 / every {
+                    h.viewers[0].late = true;
+                    // One step to start the light stream, and one to change to it.
+                    h.run(2);
+                    assert_eq!(h.viewers[0].light, light, "at once: {}", h.who());
+                    h.run(every - 2);
+                }
+                assert!(h.changes.is_empty(), "every {every} s: {}", h.who());
+                assert_eq!(h.starts.len() - before, usize::from(helps), "every {every} s: {}", h.who());
+                // It stays alone, or with the old app. One late picture says nothing about the level.
+                h.viewers[0].late = true;
+                h.run(2);
+                if others.first() == Some(&Pc) {
+                    h.leave(1);
+                }
+                h.run(1200);
+                assert!(h.changes.is_empty() && !h.viewers[0].light, "every {every} s: {}", h.who());
+                assert_eq!(h.starts.len() - before, usize::from(helps), "every {every} s: {}", h.who());
+            }
+        }
+    }
+}
+
+/// A viewer that is behind at each level, or an uplink that is too small for all of them: a better
+/// level cannot help, so the server does not try it.
+#[test]
+fn no_tries_while_a_viewer_is_behind_at_the_last_level() {
+    let run = |mut h: House, others: &[Kind], link: u32| {
+        h.join(Pc, link);
+        others.iter().for_each(|k| h.join(*k, FAST));
+        h.run(120);
+        let (state, starts) = (h.state(), h.starts.len());
+        h.run(7200);
+        assert_eq!((h.state(), h.starts.len()), (state, starts), "{}", h.who());
+        h.q.level()
+    };
+    for others in [&[][..], &[Pc], &[Old], &[Pc, Camera]] {
+        for link in [500, 1000, 1900] {
+            assert_eq!(run(House::new(P60, 40_000, false), others, link), 3);
+        }
+    }
+    // The light stream is the best for it, also if it is behind there.
+    for others in [&[Pc][..], &[Pc, Pc]] {
+        assert_eq!(run(House::new(P60, 40_000, true), others, 1000), 0);
+        assert_eq!(run(House::new(P30, 40_000, true), others, 1000), 0);
+    }
+    for (top, room) in [(P60, false), (P60, true), (P30, true)] {
+        let mut h = House::new(top, 16_000, room);
+        h.uplink = 3500;
+        assert_eq!(run(h, &[Pc], FAST), 3);
+    }
+}
+
+/// The connection is good again: the first try comes after 10 minutes or sooner, and then 30
+/// seconds for each level are enough.
+#[test]
+fn the_best_level_is_back_soon_after_a_long_slow_time() {
+    let mut longest = 0;
+    for (top, room) in [(P60, false), (P60, true), (P30, true)] {
+        for link in [1000, 1500, 2500, 3500, 5000, 8000] {
+            for slow in [60, 540, 1000, 7200, 7400] {
+                for others in [&[][..], &[Pc]] {
+                    let mut h = House::new(top, 100_000, room);
+                    h.join(Pc, link);
+                    others.iter().for_each(|k| h.join(*k, FAST));
+                    h.run(slow);
+                    h.viewers[0].link = FAST;
+                    let best = (0, vec![false; h.viewers.len()]);
+                    let time = (1..3600).find(|_| {
+                        h.step();
+                        h.state() == best
+                    });
+                    longest = longest.max(time.unwrap_or(3600));
+                    let starts = h.starts.len();
+                    h.run(3600);
+                    assert_eq!((h.state(), h.starts.len()), (best, starts), "{}", h.who());
+                    assert!(time.is_some_and(|t| t <= 700), "{time:?} s: {}", h.who());
+                    assert!(slow > 60 || time.is_some_and(|t| t <= 250), "{time:?} s: {}", h.who());
+                }
+            }
+        }
+    }
+    assert!(longest > 500, "the test sees long waits: {longest}");
+}
+
+/// Random households: viewers that come and go, with connections that are fast, slow or change,
+/// and with late pictures. Then nothing happens for some hours. Each viewer has the best stream that
+/// it can have, whatever was before, and the video does not start again and again. At the end all
+/// connections are fast, and the best streams are back.
 #[test]
 fn after_a_quiet_time_each_viewer_has_the_best_stream() {
     let rounds = std::env::var("TAPKVM_HOUSEHOLDS").ok().and_then(|n| n.parse().ok()).unwrap_or(120);
@@ -372,17 +499,24 @@ fn after_a_quiet_time_each_viewer_has_the_best_stream() {
     };
     let mut bad = vec![];
     for round in 0..rounds {
-        let top = [P60, P50, Q60][r(3) as usize];
+        let top = [P60, P50, Q60, P30][r(4) as usize];
         let budget = [8000, 16_000, 18_000, 20_000, 22_000, 25_000, 30_000, 40_000, 100_000][r(9) as usize];
-        let mut h = House::new(top, budget, r(4) > 0);
+        let mut h = House::new(top, budget, top == P30 || r(4) > 0);
         // No viewer is slow in each third household.
         let slow = round % 3 > 0;
         for _ in 0..12 {
             for _ in 0..1 + r(3) {
-                let link = if slow && r(3) == 0 { [1500, 2500, 3500, 5000, 8000, 11_000][r(6) as usize] } else { FAST };
-                match r(7) {
+                let link = if slow && r(3) == 0 { [1000, 1500, 2500, 3500, 5000, 8000, 11_000][r(7) as usize] } else { FAST };
+                match r(9) {
+                    7 | 8 if !h.viewers.is_empty() => {
+                        let i = r(h.viewers.len() as u64) as usize;
+                        (h.viewers[i].late, h.viewers[i].was_slow) = (true, h.viewers[i].was_slow || h.viewers[i].tunnel);
+                    }
                     6 => h.recording = !h.recording,
-                    0..=2 if h.viewers.len() < 6 => h.join([Pc, Pc, Old, Old, Camera][r(5) as usize], link),
+                    0..=2 if h.viewers.len() < 6 => {
+                        let kind = [Pc, Pc, Old, Old, Camera][r(5) as usize];
+                        h.join_by(kind, link, kind != Camera && r(4) == 0);
+                    }
                     3 if !h.viewers.is_empty() => h.leave(r(h.viewers.len() as u64) as usize),
                     4 | 5 if !h.viewers.is_empty() => {
                         let i = r(h.viewers.len() as u64) as usize;
@@ -403,12 +537,22 @@ fn after_a_quiet_time_each_viewer_has_the_best_stream() {
             h.step();
             good += u32::from(h.is_best(&h.state()));
         }
-        // A slow viewer tries a better stream at most each 10 minutes.
-        let slow = h.viewers.iter().filter(|v| v.link < top.bitrate_kbps).count();
+        // A slow viewer tries a better stream at most each 10 minutes. One that is too slow for
+        // each stream does not try.
+        let slow = h.viewers.iter().filter(|v| (LIGHT..top.bitrate_kbps).contains(&v.link)).count();
         let (starts, most) = (h.starts.len() - starts, 14 * slow);
         if starts > most || good < if slow > 0 { 3300 } else { 3600 } {
             let want = h.best(vec![u32::MAX; h.viewers.len()]);
             bad.push(format!("round {round}: {good} s right, {starts} starts, best {want:?}: {}", h.who()));
+            continue;
+        }
+        h.viewers.iter_mut().for_each(|v| v.link = FAST);
+        h.run(900);
+        let starts = h.starts.len();
+        h.run(1800);
+        if h.starts.len() > starts || !h.is_best(&h.state()) {
+            let want = h.best(vec![u32::MAX; h.viewers.len()]);
+            bad.push(format!("round {round}, all fast: {} starts, best {want:?}: {}", h.starts.len() - starts, h.who()));
         }
     }
     assert!(bad.is_empty(), "{} of {rounds} households:\n{}", bad.len(), bad[..bad.len().min(12)].join("\n"));

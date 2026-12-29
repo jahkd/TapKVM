@@ -720,18 +720,20 @@ pub async fn handle_link(socket: WebSocket, app: Arc<App>, addr: SocketAddr, lin
             continue;
         }
         let now = Instant::now();
+        let main = app.hub.main_level();
         let facts = Facts {
             cannot_play: cannot_play(&app, decoder.as_ref(), started),
             behind_since: behind,
             tunnel,
             on_light: on == StreamId::Light,
-            main_kbps: app.hub.main_level().map(|l| l.bitrate_kbps),
+            light: main.is_some_and(|l| app.hub.light_helps(h.id, &l)),
+            main_kbps: main.map(|l| l.bitrate_kbps),
             levels: app.quality.lock().unwrap().bitrates(),
         };
-        let was = (need, follow.slow_at());
+        let was = (need, follow.limit());
         need = follow.decide(now, &facts, || may_return(&app, h.id));
-        if (need, follow.slow_at()) != was {
-            app.hub.note_follow(h.id, need, follow.slow_at());
+        if (need, follow.limit()) != was {
+            app.hub.note_follow(h.id, need, follow.limit());
         }
         let there = *light.borrow_and_update();
         match need {
