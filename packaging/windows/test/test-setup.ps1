@@ -24,15 +24,45 @@ function Install([string[]]$more) {
     Check "the setup program ends well ($($p.ExitCode))" ($p.ExitCode -eq 0)
     if ($p.ExitCode -ne 0) { Get-Content $log | Select-Object -Last 40 | Write-Host; throw 'nothing more to test' }
 }
-# A client that runs until its input ends: the program file is in use, as with an open window.
+# Start a program and read what it writes, as the updater of the client does (update.rs).
+function Start-Piped([string]$arguments) {
+    $i = New-Object Diagnostics.ProcessStartInfo $exe, $arguments
+    $i.UseShellExecute = $false; $i.RedirectStandardOutput = $true; $i.RedirectStandardError = $true
+    [Diagnostics.Process]::Start($i)
+}
+# A process that Windows made and that never runs. Its program file is in use all the same.
+Add-Type -TypeDefinition @'
+using System; using System.ComponentModel; using System.Runtime.InteropServices; using System.Text;
+public static class Paused {
+    [StructLayout(LayoutKind.Sequential)] struct Info { public IntPtr Process, Thread; public int Id, ThreadId; }
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern bool CreateProcessW(string app, StringBuilder line, IntPtr pa, IntPtr ta, bool inherit, uint flags, IntPtr env, string dir, byte[] startup, out Info info);
+    public static int Start(string exe) {
+        byte[] startup = new byte[104];
+        BitConverter.GetBytes(104).CopyTo(startup, 0);
+        Info info;
+        if (!CreateProcessW(exe, null, IntPtr.Zero, IntPtr.Zero, false, 4, IntPtr.Zero, null, startup, out info)) throw new Win32Exception();
+        return info.Id;
+    }
+}
+'@
+# A client that runs: its window. A computer of GitHub may have no graphics for it.
 function Start-Client {
-    $i = New-Object Diagnostics.ProcessStartInfo $exe, 'video-decoder 0'
-    $i.UseShellExecute = $false; $i.RedirectStandardInput = $true; $i.RedirectStandardOutput = $true
-    $p = [Diagnostics.Process]::Start($i); Start-Sleep 3
+    $p = Start-Piped ''
+    if ($p.WaitForExit(8000)) {
+        Write-Host "  no window here ($($p.ExitCode)): $($p.StandardError.ReadToEnd().Trim())"
+        $p = [Diagnostics.Process]::GetProcessById([Paused]::Start($exe))
+    }
     Check 'a client runs' (-not $p.HasExited)
     $p
 }
-function Version { (& cmd /c "`"$exe`" --version" | Out-String).Trim() -replace '^tapkvm-client\s*', '' }
+function Check-Version([string]$what) {
+    $p = Start-Piped '--version'
+    $out = $p.StandardOutput.ReadToEnd().Trim(); $err = $p.StandardError.ReadToEnd().Trim()
+    $p.WaitForExit()
+    Check "$what runs and is $version" (($p.ExitCode -eq 0) -and ($out -eq "tapkvm-client $version"))
+    if ($out -ne "tapkvm-client $version") { Write-Host "        it says '$out' '$err' ($($p.ExitCode))" }
+}
 if (Test-Path $app) { throw "$app exists: this test is for a computer without TapKVM" }
 
 $work = Join-Path ([IO.Path]::GetTempPath()) "tapkvm-test-$PID"
@@ -48,7 +78,7 @@ Copy-Item (Join-Path $PSScriptRoot 'install-1.5.ps1') (Join-Path $from 'install.
 powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $from 'install.ps1') -AddToPath | Out-Null
 Check 'the script installed the client' ((Test-Path $exe) -and (Test-Path "$apps\TapKVM"))
 Install @('/TASKS=addtopath,desktopicon')
-Check "the program runs and is $version" ((Version) -eq $version)
+Check-Version 'the program'
 Check 'the entry of the script is gone from the list of apps' (-not (Test-Path "$apps\TapKVM"))
 Check 'its script is gone' (-not (Test-Path (Join-Path $app 'install.ps1')))
 Check 'one entry with the version' ((Get-ItemProperty $key).DisplayVersion -eq $version)
@@ -59,15 +89,15 @@ Check 'the folder is in the PATH one time' (@($path | Where-Object { $_ -eq $app
 Write-Host '== over itself, while a client runs'
 $run = Start-Client
 Install @()
-Check "the program still runs and is $version" ((Version) -eq $version)
-Check 'the client that ran is closed' ($run.HasExited)
+Check-Version 'the program over itself'
+Check 'the client that ran is closed' ($run.WaitForExit(5000))
 
 Write-Host "== after the client's own update"
 # As the update does it (update.rs): the program goes aside, the new one takes its name.
 Move-Item -Force $exe "$exe.old"
 Copy-Item "$exe.old" $exe
 Set-ItemProperty $key DisplayVersion '0.0.1'
-Check 'the program runs' ((Version) -eq $version)
+Check-Version 'the program after its update'
 Check 'the list of apps shows the new version' ((Get-ItemProperty $key).DisplayVersion -eq $version)
 New-Item -ItemType File -Force (Join-Path $app '.tapkvm-client.exe.lock') | Out-Null
 
