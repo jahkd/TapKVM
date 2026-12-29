@@ -3534,3 +3534,16 @@ faults. The tests before it always used one port.
 | The key for backups | of the backup; **of this device, and the one of the backup is kept beside it** (`backup-device.older`, only for root) | The backups of both devices open | Before, the earlier backups of this device needed a passphrase |
 
 Tests: `the_service_is_expected_where_the_restored_configuration_puts_it`, `the_board_and_the_choices_of_the_installer_stay`, `damaged_files_in_a_backup_do_not_stop_the_restore`, `the_backups_of_both_devices_open_after_a_restore` and `scripts/test-restore.sh`.
+
+## D219 — A setup program for the Windows client (2026-12-29)
+
+| Question | Options (chosen in bold) | Result | Reason |
+|---|---|---|---|
+| How the app is installed on Windows | a PowerShell script in the zip; an MSI; **a setup program made with Inno Setup 6** | One file to start, with an entry in *Settings → Apps* | Windows blocks a script by default. An MSI for one user gives nothing more here |
+| For whom | all users; **the current user** | No administrator rights | The app can replace its own program file only where its user can write |
+| How an installed app updates itself | run the new setup program; **replace the program file, as before (D198)** | The previous version stays for a minute and comes back if the new one does not start | A setup program has no such way back |
+| The version in *Settings → Apps* | that of the setup program; **the app corrects it at its start** (`wininstall.rs`) | It is correct after each update | Only the setup program wrote it |
+| The folder | a new one; **that of `install.ps1`** | One app, one shortcut, one entry | An installation of `install.ps1` is taken over |
+| What it is made from | a separate build; **the signed zip of the release** | Both files have the same program | A person and an update get the same file |
+
+`packaging/windows/test/test-setup.ps1` tests it on Windows (x64 and ARM64): over an installation of `install.ps1`, over itself while a client runs, after an update of the app, and the uninstall. The release waits for it.

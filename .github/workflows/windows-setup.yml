@@ -1,0 +1,38 @@
+# The setup program for Windows (D219), started by hand: builds the client on Windows, makes the
+# setup program and runs its test there. Use it before a tag, if a change touches the setup
+# program. ci.yml does the same with the signed zip of a release.
+name: Windows setup
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  setup:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-2022, target: x86_64-pc-windows-msvc, arch: x64 }
+          - { os: windows-11-arm, target: aarch64-pc-windows-msvc, arch: arm64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - name: Check out (SHA-256)
+        shell: bash
+        run: |
+          # GitHub's checkout action makes a SHA-1 repository and cannot fetch these commits.
+          git init -q --object-format=sha256 .
+          git config core.autocrlf false
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          git fetch -q --no-tags --depth=1 origin "$GITHUB_SHA" || git fetch -q --no-tags --depth=1 origin "$GITHUB_REF"
+          git checkout -q --detach "$GITHUB_SHA" 2>/dev/null || git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA" || { echo "checked out $(git rev-parse HEAD), not $GITHUB_SHA"; exit 1; }
+      - run: rustup target add ${{ matrix.target }}
+      - run: cargo build --release --locked --target ${{ matrix.target }} -p tapkvm-client
+      - shell: bash
+        run: scripts/package.sh windows --exe target/${{ matrix.target }}/release/tapkvm-client.exe --arch ${{ matrix.arch }} --out in
+      - shell: pwsh
+        run: |
+          $zip = (Get-ChildItem in/*.zip).FullName
+          packaging\windows\setup.ps1 -Zip $zip -Out out
+          packaging\windows\test\test-setup.ps1 -Setup (Get-ChildItem out/*-setup.exe).FullName -Zip $zip

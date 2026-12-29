@@ -1,0 +1,80 @@
+# The setup program on a real Windows, as a user has it (D219): over an installation of
+# install.ps1 (up to 1.5.1), again over itself while the client runs, after the client replaced
+# its own program, and the uninstall. For CI: it changes the programs of the current user.
+#   packaging\windows\test\test-setup.ps1 -Setup <setup.exe> -Zip <the zip it was made from>
+param(
+    [Parameter(Mandatory)][string]$Setup,
+    [Parameter(Mandatory)][string]$Zip
+)
+$ErrorActionPreference = 'Stop'
+$app = Join-Path $env:LOCALAPPDATA 'Programs\TapKVM'
+$exe = Join-Path $app 'tapkvm-client.exe'
+$link = Join-Path ([Environment]::GetFolderPath('Programs')) 'TapKVM.lnk'
+$apps = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall'
+$key = "$apps\{6B0C2F3E-7D0B-4E57-9A43-2C1F5B8E7A60}_is1"
+$version = ([IO.Path]::GetFileName($Setup) -replace '^tapkvm-client-(.+)-windows-.*$', '$1')
+function Check([string]$what, [bool]$ok) { if ($ok) { Write-Host "  ok    $what" } else { throw "FAILED: $what" } }
+function Install([string[]]$more) {
+    $p = Start-Process -Wait -PassThru $Setup -ArgumentList (@('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART') + $more)
+    Check "the setup program ends well ($($p.ExitCode))" ($p.ExitCode -eq 0)
+}
+# A client that runs until its input ends: the program file is in use, as with an open window.
+function Start-Client {
+    $i = New-Object Diagnostics.ProcessStartInfo $exe, 'video-decoder 0'
+    $i.UseShellExecute = $false; $i.RedirectStandardInput = $true; $i.RedirectStandardOutput = $true
+    $p = [Diagnostics.Process]::Start($i); Start-Sleep 3
+    Check 'a client runs' (-not $p.HasExited)
+    $p
+}
+function Version { (& cmd /c "`"$exe`" --version" | Out-String).Trim() -replace '^tapkvm-client\s*', '' }
+if (Test-Path $app) { throw "$app exists: this test is for a computer without TapKVM" }
+
+$work = Join-Path ([IO.Path]::GetTempPath()) "tapkvm-test-$PID"
+Expand-Archive -Path $Zip -DestinationPath $work
+$from = (Get-ChildItem $work)[0].FullName
+$settings = Join-Path $env:APPDATA 'tapkvm'
+New-Item -ItemType Directory -Force $settings | Out-Null
+Set-Content (Join-Path $settings 'setup-test.txt') 'stays'
+$pathBefore = [Environment]::GetEnvironmentVariable('Path', 'User')
+
+Write-Host '== over an installation of install.ps1'
+Copy-Item (Join-Path $PSScriptRoot 'install-1.5.ps1') (Join-Path $from 'install.ps1')
+powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $from 'install.ps1') -AddToPath | Out-Null
+Check 'the script installed the client' ((Test-Path $exe) -and (Test-Path "$apps\TapKVM"))
+Install @('/TASKS=addtopath,desktopicon')
+Check "the program runs and is $version" ((Version) -eq $version)
+Check 'the entry of the script is gone from the list of apps' (-not (Test-Path "$apps\TapKVM"))
+Check 'its script is gone' (-not (Test-Path (Join-Path $app 'install.ps1')))
+Check 'one entry with the version' ((Get-ItemProperty $key).DisplayVersion -eq $version)
+Check 'the shortcut is there' (Test-Path $link)
+$path = [Environment]::GetEnvironmentVariable('Path', 'User').Split(';')
+Check 'the folder is in the PATH one time' (@($path | Where-Object { $_ -eq $app }).Count -eq 1)
+
+Write-Host '== over itself, while a client runs'
+$run = Start-Client
+Install @()
+Check "the program still runs and is $version" ((Version) -eq $version)
+Check 'the client that ran is closed' ($run.HasExited)
+
+Write-Host "== after the client's own update"
+# As the update does it (update.rs): the program goes aside, the new one takes its name.
+Move-Item -Force $exe "$exe.old"
+Copy-Item "$exe.old" $exe
+Set-ItemProperty $key DisplayVersion '0.0.1'
+Check 'the program runs' ((Version) -eq $version)
+Check 'the list of apps shows the new version' ((Get-ItemProperty $key).DisplayVersion -eq $version)
+New-Item -ItemType File -Force (Join-Path $app '.tapkvm-client.exe.lock') | Out-Null
+
+Write-Host '== uninstall'
+$run = Start-Client
+$un = (Get-ItemProperty $key).UninstallString.Trim('"')
+Start-Process -Wait $un -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'
+foreach ($i in 1..30) { if (-not (Test-Path $app)) { break }; Start-Sleep 1 }
+Check 'the folder is gone' (-not (Test-Path $app))
+Check 'the entry in the list of apps is gone' (-not (Test-Path $key))
+Check 'the shortcut is gone' (-not (Test-Path $link))
+Check 'the PATH is as before' ([Environment]::GetEnvironmentVariable('Path', 'User').TrimEnd(';') -eq "$pathBefore".TrimEnd(';'))
+Check 'the saved boxes stay' (Test-Path (Join-Path $settings 'setup-test.txt'))
+Remove-Item (Join-Path $settings 'setup-test.txt')
+Remove-Item -Recurse -Force $work
+Write-Host 'setup program: all checks passed'

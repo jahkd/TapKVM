@@ -299,7 +299,8 @@ The update packages and the `tapkvm-server` files are in a server release. The o
 | `tapkvm-hid-bridge-<v>-licenses.txt` | The licence texts of the parts in the bridge firmware. The UF2 files must have it with them |
 | `tapkvm-client_<v>_<arch>.deb`, `tapkvm-client-<v>-1.<arch>.rpm` | The client (a window program, D144) as a package, with the full-screen launcher `tapkvm-client-kiosk` (D131). The deb is for amd64, arm64, armhf, the rpm for x86_64, aarch64, armv7hl. Needs glibc 2.35 or newer (Debian 12, Ubuntu 22.04 or newer). `tapkvm-client-compat_<v>_<arch>.deb` and `tapkvm-client-compat-<v>-1.<arch>.rpm` are the same client linked for glibc 2.17, for older systems. These are Rocky Linux 8, Ubuntu 18.04, Debian 10 and newer (D153). Each of the two replaces the other. It replaces the `tapkvm-viewer` package of 1.0.14 and keeps its settings. No client for ARMv6 or RISC-V |
 | `tapkvm-client-<v>-linux-x86_64.tar.gz`, `…-linux-aarch64.tar.gz`, `…-linux-armv7.tar.gz` | The Linux client alone, no install (folder `tapkvm-client-<v>-linux-<arch>/`). x64 and ARM are cross-built in the build container (glibc 2.35 or newer). `…-linux-<arch>-compat.tar.gz` is the same, linked for glibc 2.17 (D153) |
-| `tapkvm-client-<v>-windows-x64.zip`, `…-windows-arm64.zip` | The Windows client: `tapkvm-client.exe`, `install.ps1`, icon, notices (D126). From 1.0.8 to 1.0.14 the name was `tapkvm-viewer-…` |
+| `tapkvm-client-<v>-windows-x64.zip`, `…-windows-arm64.zip` | The Windows client without an installation. The apps update themselves from it (D126). From 1.0.8 to 1.0.14 the name was `tapkvm-viewer-…` |
+| `tapkvm-client-<v>-windows-x64-setup.exe`, `…-windows-arm64-setup.exe` | The setup program for Windows (D219). GitHub makes it from the signed zip and tests it on Windows. To test it before the tag, start the workflow *Windows setup* on `main`: `gh workflow run windows-setup.yml` |
 | `TapKVM-<v>-macos-apple-silicon.dmg` | The macOS client app, Apple Silicon only (D147: no Intel or universal build). `release.sh` and `macos-release-files.sh` stop on such a folder. GitHub builds it, or a Mac ("The macOS disk image", below) |
 | `PLATFORMS.md` | Which file is for which device |
 | `tapkvm-<part>-<v>-sbom.cdx.json` | CycloneDX list of every crate |
@@ -309,7 +310,7 @@ The update packages and the `tapkvm-server` files are in a server release. The o
 
 All three package kinds have the same files. The server packages install the complete installer tree into `/usr/share/tapkvm/`. This tree has the scripts with their steps, `deploy/`, the board and OS profiles, the update keys and the docs (`cargo xtask release-tree`). So `sudo /usr/share/tapkvm/setup-pi.sh` works the same from a .deb, an .rpm or a checkout. For a client, CI adds the macOS disk image and the Android APK next to the folder: `tapkvm-android-<v>.apk` (D160).
 
-A second signed list, `SHA256SUMS-desktop`, covers these files and the Windows zips.
+A second signed list, `SHA256SUMS-desktop`, covers these files, the Windows zips and the Windows setup programs.
 
 ## Local builds of a release folder
 

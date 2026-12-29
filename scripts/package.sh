@@ -6,7 +6,7 @@
 #                                        #   ARCH: amd64 arm64 armhf riscv64 (default: every one built)
 #   scripts/package.sh rpm [ARCH…]       # .rpm, same contents (rpmbuild, or Rocky Linux 9 in Docker, D91)
 #   scripts/package.sh macos --binary PATH        # TapKVM.app (+ .dmg and ad-hoc signature on macOS)
-#   scripts/package.sh windows --exe PATH [--arch x64|arm64]   # zip: exe + install.ps1
+#   scripts/package.sh windows --exe PATH [--arch x64|arm64]   # portable zip
 #   scripts/package.sh all               # deb and rpm for every built arch + SBOM copy
 #   scripts/package.sh verify-deb [ARCH]  # install/purge test of built debs in a clean
 #                                        #   debian:stable-slim container (default amd64)
@@ -487,19 +487,15 @@ cmd_windows() {
   say "$name.zip"
   install -d "$d"
   install -m 0755 "$EXE" "$d/tapkvm-client.exe"
-  install -m 0644 packaging/icons/tapkvm.ico "$d/tapkvm.ico"   # Start menu and Apps list icon
-  # PowerShell 5.1 needs a BOM to read non-ASCII scripts; ours is ASCII, CRLF for Notepad users.
-  sed 's/$/\r/' packaging/windows/install.ps1 > "$d/install.ps1"
-  printf '%s\r\n' "TapKVM client $VERSION for Windows ($WINARCH)" "" \
-    "Install for this user (no admin rights needed):" \
-    "  right-click install.ps1 > Run with PowerShell, or" \
-    "  powershell -ExecutionPolicy Bypass -File .\\install.ps1 [-AddToPath]" "" \
-    "Uninstall: Settings > Apps > TapKVM client, or install.ps1 -Uninstall" "" \
-    "Or just run tapkvm-client.exe from this folder." > "$d/README.txt"
+  install -m 0644 packaging/icons/tapkvm.ico "$d/tapkvm.ico"   # for the setup program (packaging/windows/tapkvm.iss)
+  printf '%s\r\n' "TapKVM client $VERSION for Windows ($WINARCH), portable" "" \
+    "Start tapkvm-client.exe from this folder. The app updates itself here." "" \
+    "To install it with a Start menu entry, use the setup program of the release:" \
+    "  tapkvm-client-$VERSION-windows-$WINARCH-setup.exe" > "$d/README.txt"
   part_sbom client "$d/sbom.cdx.json"
   sed 's/$/\r/' THIRD_PARTY_NOTICES.md > "$d/THIRD_PARTY_NOTICES.txt"
   sed 's/$/\r/' LICENSE > "$d/LICENSE.txt"
-  (cd "$d" && sha256 tapkvm-client.exe install.ps1 tapkvm.ico > SHA256SUMS)
+  (cd "$d" && sha256 tapkvm-client.exe tapkvm.ico > SHA256SUMS)
   clamp_times "$d"
   rm -f "$OUT/$name.zip"
   cargo xtask zip "$OUT/$name.zip" "$WORK/$name"   # reproducible (SOURCE_DATE_EPOCH)

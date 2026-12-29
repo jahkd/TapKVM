@@ -149,7 +149,7 @@ scripts/package.sh verify-deb amd64          # install → check → purge in a 
 scripts/package.sh rpm amd64                 # .rpm (rpmbuild, or the docker/rpm.Dockerfile image)
 scripts/package.sh verify-rpm amd64          # the same install test in a clean rockylinux:9 container
 scripts/package.sh macos --binary dist/prod/bin/macos-apple-silicon/tapkvm-client   # TapKVM.app (+ .dmg on macOS)
-scripts/package.sh windows --exe tapkvm-client.exe --arch x64 # zip with install.ps1
+scripts/package.sh windows --exe tapkvm-client.exe --arch x64 # portable zip
 ```
 
 | Package | From | Contents |
@@ -180,7 +180,7 @@ The package replaces the `tapkvm-viewer` package of 1.0.14 (deb: Conflicts, Repl
 
 **macOS:** `TapKVM.app` (Info.plist with local-network/Bonjour usage strings for mDNS discovery, the binary in `Contents/MacOS`). On macOS the script also signs ad hoc (`codesign -s -`). The app is not notarized, so Gatekeeper asks one time. The script builds `TapKVM-<ver>.dmg` with `diskutil image create from` (compressed, UDZO, the volume named with `--volumeName`). The build Mac needs a macOS whose `diskutil image create from` accepts `--volumeName`. macOS 15 does not accept it, and `scripts/lib/macos-dmg.sh` tries it before the build (D152). On Linux, the script makes only the `.app` folder.
 
-**Windows:** `tapkvm-client-<ver>-windows-<arch>.zip` with `tapkvm-client.exe`, `install.ps1`, `tapkvm.ico`, `README.txt`, the licence, the third-party notices, the SBOM and `SHA256SUMS`. `install.ps1` installs per user (no admin) to `%LOCALAPPDATA%\Programs\TapKVM`, and adds a Start-menu shortcut and an *Apps* entry. `-AddToPath` puts it on PATH, and `-Uninstall` removes it all.
+**Windows:** `tapkvm-client-<ver>-windows-<arch>.zip` is the portable client: `tapkvm-client.exe`, `tapkvm.ico`, `README.txt`, the licence, the third-party notices, the SBOM and `SHA256SUMS`. The apps update themselves from it. On Windows, `packaging\windows\setup.ps1 -Zip <zip> -Out <folder>` makes the setup program from it with Inno Setup 6 (`packaging/windows/tapkvm.iss`, D219), and `packaging\windows\test\test-setup.ps1` tests that. GitHub does both for a client release. The workflow *Windows setup* does it by hand.
 
 **`.rpm`:** the same files as the `.deb` (one shared file tree in `package.sh`). `%post`/`%preun`/`%postun` do what the Debian maintainer scripts do. `rpmbuild` builds it from the prebuilt root (no stripping, no debug package). Without `rpmbuild` on the host, it runs in the `tapkvm-rpm:el9` image (Rocky Linux 9, `docker/rpm.Dockerfile`, built once). Arches for the server: x86_64, aarch64, armv7hl (the ARMv6 build), riscv64. Arches for the client: x86_64, aarch64, armv7hl.
 

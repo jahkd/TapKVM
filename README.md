@@ -77,7 +77,7 @@ On the admin page, open *Clients & users*, then *Add a client*. It gives a pairi
 
 | Device | File in the release |
 |---|---|
-| Windows (x64, ARM64) | `tapkvm-client-<version>-windows-x64.zip` or `-windows-arm64.zip`, then run `install.ps1` |
+| Windows (x64, ARM64) | `tapkvm-client-<version>-windows-x64-setup.exe` or `-windows-arm64-setup.exe` |
 | macOS (Apple Silicon) | `TapKVM-<version>-macos-apple-silicon.dmg` |
 | Linux (x86-64, ARM64, ARMv7), and a Raspberry Pi 3B or newer with a desktop | `.deb`, `.rpm` or `.tar.gz` |
 | Android 13 or newer | `tapkvm-android-<version>.apk` |
@@ -116,7 +116,7 @@ Read the [security model](docs/SECURITY.md). Report a vulnerability privately, a
 | Build it, or run it in Docker | [docs/BUILD.md](docs/BUILD.md) · [docs/DOCKER.md](docs/DOCKER.md) |
 | Test it | [docs/TESTING.md](docs/TESTING.md) · by hand: [docs/TEST-PLAN.md](docs/TEST-PLAN.md) |
 | Add a board, a system or an adapter | [boards/README.md](boards/README.md) · [distros/README.md](distros/README.md) · [firmware/README.md](firmware/README.md) |
-| Know how it works, and why | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · [docs/DECISIONS.md](docs/DECISIONS.md) (D1–D218) |
+| Know how it works, and why | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · [docs/DECISIONS.md](docs/DECISIONS.md) (D1–D219) |
 | Write a client | [docs/PROTOCOL.md](docs/PROTOCOL.md) |
 | Take over the project, make a release | [docs/HANDOVER.md](docs/HANDOVER.md) · [docs/RELEASING.md](docs/RELEASING.md) |
 

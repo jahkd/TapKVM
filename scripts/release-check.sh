@@ -52,6 +52,7 @@ arm-packages | server client | arm-packages
 fuzz | server client | fuzz'
 # name | parts | jobs | why
 CANNOT='desktop | client | desktop | the tests of the client on Windows need Windows, and Linux on ARM needs that processor
+windows-setup | client | windows-setup | the setup program needs Windows, and its test installs it there
 macos | client | macos-arm64 macos-arm64-fallback macos | the app for macOS needs a Mac
 release-server | server | release-server | it makes the draft at GitHub
 release-client | client | release-client | it makes the draft at GitHub'

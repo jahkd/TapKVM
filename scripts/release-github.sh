@@ -251,7 +251,7 @@ check_provenance() { # DIR KIND VERSION
     name=${f##*/}
     case "$name" in
       *.tapkvmpkg|*.uf2|tapkvm-server*.deb|tapkvm-server*.rpm) part=server ;;
-      *.deb|*.rpm|*.tar.gz|*.zip|*.dmg|*.apk) part=client ;;
+      *.deb|*.rpm|*.tar.gz|*.zip|*-setup.exe|*.dmg|*.apk) part=client ;;
       *) continue ;;
     esac
     if [ "$part" = client ] && [ "$clients" = 0 ]; then skipped=$((skipped + 1)); continue; fi
@@ -324,7 +324,7 @@ cmd_make_draft() {
   source scripts/rust-env.sh >/dev/null
   ensure_key
   d="$WORK/out"; mkdir "$d"
-  for name in linux-and-pi android windows-x64 windows-arm64; do
+  for name in linux-and-pi android windows-x64 windows-arm64 windows-setup-x64 windows-setup-arm64; do
     say "$name: download from build $RUN"
     gh run download "$RUN" -R "$R" -n "$name" -D "$WORK/in/$name" || die "build $RUN has no files $name any more"
   done
@@ -332,8 +332,11 @@ cmd_make_draft() {
   [ -f "$WORK/in/android/$apk" ] || die "build $RUN has no $apk"
   cp "$WORK/in/android/$apk" "$dmg" "$d/"
   # The zips of the signed folder win over those of the same name that Windows built.
-  while IFS= read -r f; do [ -e "$d/${f##*/}" ] || cp "$f" "$d/"; done < <(find "$WORK/in"/windows-* -type f -name '*.zip')
-  (cd "$d" && sha256 -- *.zip "$want" "$apk" > SHA256SUMS-desktop)
+  while IFS= read -r f; do [ -e "$d/${f##*/}" ] || cp "$f" "$d/"; done < <(find "$WORK/in/windows-x64" "$WORK/in/windows-arm64" -type f -name '*.zip')
+  for f in x64 arm64; do
+    cp "$WORK/in/windows-setup-$f/tapkvm-client-$v-windows-$f-setup.exe" "$d/" || die "build $RUN has no setup program for Windows ($f)"
+  done
+  (cd "$d" && sha256 -- *.zip *-setup.exe "$want" "$apk" > SHA256SUMS-desktop)
   cargo xtask sign "$d/SHA256SUMS-desktop" --key "$(release_key)" >/dev/null
   cmd_verify "$d"
   manifest_is "$d" client "$v" "$tag"

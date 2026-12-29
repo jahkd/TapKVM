@@ -15,7 +15,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - **The setting *Video decoding*: Automatic, Hardware or Software.** *Automatic* uses the hardware on Linux and macOS, and software on Windows and Android. Select *Hardware* there to use the graphics chip. The change works while you watch.
 - Windows and Linux need a graphics driver with Vulkan Video for H.264. A Mac with Apple Silicon needs nothing more.
 - **Larger and faster pictures:** each app tells the box what it can play. With a box of 1.6.0, that is up to 1080p60, 1440p60 or 4K at 30.
+- **Windows: a setup program (D219).** `tapkvm-client-<version>-windows-x64-setup.exe` or `-arm64-setup.exe` installs the app without administrator rights. It takes over an installation of `install.ps1`, and your boxes and settings stay. The app then updates itself as before, and *Settings → Apps* shows the correct version.
 - The statistics show the decoder, the size of the picture and the reason if the hardware is not in use.
+
+### Changed
+
+- Windows: the zip has the app without an installation. `install.ps1` is not in it any more. An app that was installed with it updates itself as before.
 
 ### Fixed
 

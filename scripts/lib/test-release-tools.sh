@@ -255,7 +255,7 @@ folder() { # folder DIR server|client VERSION COMMIT: the signed folder that the
   sums "$1"
 }
 sums() { (cd "$1" && for f in *; do case "$f" in SHA256SUMS*|*.dmg|*.apk) ;; *) sha256sum -- "$f" ;; esac; done > SHA256SUMS); cargo xtask sign "$1/SHA256SUMS"; }
-desktop_sums() { (cd "$1" && sha256sum -- *.zip *.dmg *.apk > SHA256SUMS-desktop); cargo xtask sign "$1/SHA256SUMS-desktop"; }
+desktop_sums() { (cd "$1" && for f in *.zip *-setup.exe *.dmg *.apk; do [ ! -e "$f" ] || sha256sum -- "$f"; done > SHA256SUMS-desktop); cargo xtask sign "$1/SHA256SUMS-desktop"; }
 attest() { # attest FILE TAG COMMIT
   local s; s=$(sha256sum < "$1" | cut -d' ' -f1); mkdir -p "$G/attest"
   jq -n --arg s "$s" --arg t "refs/tags/$2" --arg c "$3" '{subject:[{digest:{sha256:$s}}],predicate:{buildDefinition:{externalParameters:{workflow:{ref:$t,path:".github/workflows/ci.yml",repository:"https://github.com/example/tapkvm"}},resolvedDependencies:[{digest:{gitCommit:$c}}]}}} | @base64' \
@@ -289,20 +289,22 @@ github_builds() {
   run ci "$t" "$c" completed "$end"
   d="$T/build-$RUN"; folder "$d" "$p" "$v" "$c"
   if [ "$p" = client ]; then
-    local a="$G/artifacts/$RUN"; mkdir -p "$a"/{linux-and-pi/release,linux-and-pi/prod,android,windows-x64/p,windows-arm64/p}
+    local a="$G/artifacts/$RUN"; mkdir -p "$a"/{linux-and-pi/release,linux-and-pi/prod,android,windows-x64/p,windows-arm64/p,windows-setup-x64,windows-setup-arm64}
     cp -r "$d" "$a/linux-and-pi/release/client-$v"; echo "apk $v" > "$a/android/tapkvm-android-$v.apk"; echo test > "$a/android/tapkvm-android.apk"
     echo native > "$a/windows-x64/p/tapkvm-client-$v-windows-x64.zip"
+    for j in x64 arm64; do echo "setup $j" > "$a/windows-setup-$j/tapkvm-client-$v-windows-$j-setup.exe"; done
     [ "$mac" = ok ] || return 0
+    cp "$a"/windows-setup-*/* "$d/"
     cp "$a/android/tapkvm-android-$v.apk" "$d/"; echo "disk image of $c" > "$d/TapKVM-$v-macos-apple-silicon.dmg"; desktop_sums "$d"
   fi
-  for j in "$d"/*.{deb,rpm,tapkvmpkg,uf2,tar.gz,zip,dmg,apk}; do [ ! -e "$j" ] || attest "$j" "$t" "$c"; done
+  for j in "$d"/*.{deb,rpm,tapkvmpkg,uf2,tar.gz,zip,exe,dmg,apk}; do [ ! -e "$j" ] || attest "$j" "$t" "$c"; done
   draft "$d" "$t"
 }
 scan() { RUN=$((RUN + 1)); run codeql main "$(q rev-parse main)" completed "${1:-success}"; }
 printf '%s\n' TAPKVM_RELEASE_KEY_B64 TAPKVM_ANDROID_KEYSTORE_B64 TAPKVM_ANDROID_KEYSTORE_PASS > "$G/secrets"; : > "$G/variables"
 for k in code-scanning dependabot secret-scanning; do echo '[]' > "$G/alerts-$k.json"; done
 echo v1.9.0 > "$G/latest"
-for p in server client; do d="$T/old-$p"; folder "$d" "$p" 1.9.0 "$(q rev-parse HEAD)"; [ "$p" = server ] || { echo a > "$d/tapkvm-android-1.9.0.apk"; echo d > "$d/TapKVM-1.9.0-macos-apple-silicon.dmg"; desktop_sums "$d"; }; draft "$d" "$p-v1.9.0"; echo false > "$G/rel/$p-v1.9.0.draft"; done
+for p in server client; do d="$T/old-$p"; folder "$d" "$p" 1.9.0 "$(q rev-parse HEAD)"; [ "$p" = server ] || { echo a > "$d/tapkvm-android-1.9.0.apk"; echo d > "$d/TapKVM-1.9.0-macos-apple-silicon.dmg"; for j in x64 arm64; do echo s > "$d/tapkvm-client-1.9.0-windows-$j-setup.exe"; done; desktop_sums "$d"; }; draft "$d" "$p-v1.9.0"; echo false > "$G/rel/$p-v1.9.0.draft"; done
 mkdir "$G/rel/v1.9.0"; for p in server client; do cp "$G/rel/$p-v1.9.0"/* "$G/rel/v1.9.0/"; done; sums "$G/rel/v1.9.0"; echo false > "$G/rel/v1.9.0.draft"; echo x > "$G/rel/v1.9.0.body"
 
 # r WANTED-EXIT-STATUS SCRIPT ARGS…: run it, keep what it says for l), and put it in $out.
@@ -452,6 +454,7 @@ mv "$T/apk" "$G/artifacts/$RUN/android/tapkvm-android-2.0.0.apk"
 r 0 release-github.sh make-draft client "$dmg"; says "check-draft client"
 [ "$(cat "$G/rel/client-v2.0.0.draft")" = true ] || fail "d) not a draft"
 cmp -s "$dmg" "$G/rel/client-v2.0.0/${dmg##*/}" || fail "d) the disk image is not in the draft"
+grep -q windows-arm64-setup.exe "$G/rel/client-v2.0.0/SHA256SUMS-desktop" || fail "d) the setup programs for Windows are not in the signed list"
 [ "$(cat "$G/rel/client-v2.0.0/tapkvm-client-2.0.0-windows-x64.zip")" = tapkvm-client-2.0.0-windows-x64.zip ] || fail "d) the zip of the signed folder must win"
 [ ! -e "$G/rel/client-v2.0.0/tapkvm-android.apk" ] || fail "d) the test copy of the Android app is in the draft"
 r 1 release-github.sh make-draft client "$dmg"; says "already"

@@ -12,7 +12,9 @@ From 1.0.15 (D144), there is one client, and it has no command-line commands. Ad
 
 ## Install
 
-**Windows:** unzip `tapkvm-client-<v>-windows-x64.zip` (or `-arm64`) and run `install.ps1` in it (`powershell -ExecutionPolicy Bypass -File .\install.ps1`). The script installs for your user, without admin rights, to `%LOCALAPPDATA%\Programs\TapKVM`. It adds a Start-menu shortcut *TapKVM* and an *Apps* entry *TapKVM client*. `-AddToPath` also puts `tapkvm-client` on PATH. `-Uninstall` removes it all.
+**Windows:** run `tapkvm-client-<v>-windows-x64-setup.exe` (or `-arm64-setup.exe`). It installs for your user, without administrator rights, to `%LOCALAPPDATA%\Programs\TapKVM`, and adds *TapKVM* to the Start menu. A desktop shortcut and the PATH are optional.
+
+The setup program replaces an earlier installation, also one from `install.ps1`, and keeps your boxes and settings. To remove it: *Settings → Apps → TapKVM client*. For a script: `/VERYSILENT /SUPPRESSMSGBOXES`. The file `tapkvm-client-<v>-windows-<arch>.zip` has the app without an installation.
 
 **macOS:** open `TapKVM-<v>-macos-apple-silicon.dmg` and drag TapKVM to Applications. The app is signed ad hoc, not notarized. Thus, for the first start, right-click the app and select Open. There is no build for Macs with an Intel processor (D147). If you build a copy for one by hand, the copy says so when it checks for updates.
 

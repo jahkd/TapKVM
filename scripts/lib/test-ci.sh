@@ -112,7 +112,7 @@ def closure(job):
 needs, server_needs = closure("release-client"), closure("release-server")
 # bb) Two kinds of release (D190). The client's waits for every job; the server's for
 # every job but those that make or test only the clients, and these do not run on its tag.
-client_only = {"desktop", "android", "macos", "macos-arm64", "macos-arm64-fallback", "client-floor"}
+client_only = {"desktop", "windows-setup", "android", "macos", "macos-arm64", "macos-arm64-fallback", "client-floor"}
 for j in sorted(set(jobs) - helpers - needs):
     bad.append(f"c) the client release does not wait for job '{j}'")
 for j in sorted(set(jobs) - helpers - client_only - server_needs):
@@ -149,7 +149,7 @@ for part, other in (("server", "client"), ("client", "server")):
             if got != f"prerelease={want}":
                 bad.append(f"bb) release-{part}: {tag} gives '{got}', want prerelease={want}")
     files = str(pub[0].get("files", ""))
-    for pat, owner in (("*.tapkvmpkg", "server"), ("*.uf2", "server"), ("tapkvm-hid-bridge-*.txt", "server"), ("*.zip", "client"), ("*.dmg", "client"), ("tapkvm-android-*.apk", "client"), ("tapkvm-client-*.tar.gz", "client"), ("SHA256SUMS-desktop", "client")):
+    for pat, owner in (("*.tapkvmpkg", "server"), ("*.uf2", "server"), ("tapkvm-hid-bridge-*.txt", "server"), ("*.zip", "client"), ("*-setup.exe", "client"), ("*.dmg", "client"), ("tapkvm-android-*.apk", "client"), ("tapkvm-client-*.tar.gz", "client"), ("SHA256SUMS-desktop", "client")):
         if (pat in files.split()) != (owner == part):
             bad.append(f"bb) release-{part}: {pat} is a file of the {owner}")
     for pat in ("*.deb", "*.rpm", "PLATFORMS.md", "RELEASE-NOTES.md", "*sbom.cdx.json", "RELEASE.json", "SHA256SUMS", "SHA256SUMS.sig"):

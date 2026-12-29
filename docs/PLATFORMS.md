@@ -134,7 +134,7 @@ package also installs `tapkvm-viewer` (the name up to 1.0.14) as a link to it.
 | | Windows | macOS | Linux PC | Raspberry Pi 3B and up |
 |---|---|---|---|---|
 | Client window: picture, sound, remote keyboard and mouse, recording, per-server settings | yes | yes | yes | yes |
-| Installer | `install.ps1` in the zip | disk image | `.deb`, `.rpm` | `.deb`, or `scripts/deploy-client.sh` over SSH |
+| Installer | setup program, or a zip without installation | disk image | `.deb`, `.rpm` | `.deb`, or `scripts/deploy-client.sh` over SSH |
 | Screen that only shows the box (Preferences → Full screen at login) | yes | yes | yes | yes |
 | Built on the release machine | yes | no: on a Mac, `scripts/build-macos.sh` | yes | yes |
 
