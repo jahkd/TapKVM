@@ -1099,7 +1099,8 @@
           <p class="muted small mt-1">With a network cable, this device does not need Wi-Fi. <em>Only for the setup hotspot</em> keeps the radio off until the device has no network.</p>
           <form id="wr-form" class="mt-2 hidden" data-perm="network.manage" data-state-hidden="1" novalidate>
             <label class="label" for="wr-choice">Wi-Fi</label>
-            <div class="row"><select class="field flex-1" id="wr-choice" name="wifi" autocomplete="off"><option value="on">On</option><option value="hotspot">Only for the setup hotspot</option><option value="off">Off, also without a network</option></select><button class="btn btn-primary" type="submit" id="wr-save">Save</button></div>
+            <select class="field" id="wr-choice" name="wifi" autocomplete="off"><option value="on">On</option><option value="hotspot">Only for the setup hotspot</option><option value="off">Off, also without a network</option></select>
+            <div class="row mt-2"><button class="btn btn-primary" type="submit" id="wr-save">Save</button></div>
           </form>
           <div class="row mt-3"><span class="flex-1" id="bt-state"></span><button class="btn hidden" type="button" id="bt-toggle" data-perm="network.manage" data-state-hidden="1"></button></div>
         </div>
