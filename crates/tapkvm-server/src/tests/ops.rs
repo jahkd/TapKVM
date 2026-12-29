@@ -199,7 +199,7 @@ async fn a_manual_backup_does_not_move_the_scheduled_one() {
     let a = admin(&app).await;
     assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW.as_str() })).await.status, S::OK);
     assert_eq!(a.post("/api/backups", json!({})).await.status, S::OK);
-    eventually("the manual backup", 10, || n.sent("backup_to_dir").len() == 2 && crate::monitor::backup_running().is_none()).await;
+    eventually("the manual backup", 10, || n.sent("backup_to_dir").len() == 2 && crate::monitor::backup_running(&app).is_none()).await;
     assert_eq!(n.sent("backup_to_dir")[1]["kind"], "manual");
     assert_eq!(next(), Some(t + 86_400), "the next scheduled backup stays where it was");
     let st = a.get("/api/status").await.json;
@@ -282,7 +282,7 @@ async fn the_backup_list_is_guarded_and_audited() {
     // Made by hand, in the background.
     assert_eq!(a.post("/api/backups", json!({})).await.status, S::OK);
     for _ in 0..50 {
-        if crate::monitor::backup_running().is_none() && !n.sent("backup_to_dir").is_empty() {
+        if crate::monitor::backup_running(&app).is_none() && !n.sent("backup_to_dir").is_empty() {
             break;
         }
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;

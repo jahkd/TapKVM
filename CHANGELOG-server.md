@@ -32,6 +32,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ### Fixed
 
+- **Restore of a backup with another HTTPS port:** the service ran on the port of the backup.
+  But the root helper waited on the old one, and put everything back. A server that listens on one
+  address only had the same fault. The check now names the new port, and TapKVM opens it in
+  firewalld or ufw.
+- **Restore on other hardware:** the board setting and the choices of the installer (USB, serial
+  adapter, Wi-Fi) came from the backup. They now stay as they are on this device.
+- A backup with a damaged certificate or configuration file can be restored. This device keeps its
+  own file, and the check says so.
+- After a restore from another device, the earlier backups of this device still open without a
+  passphrase.
 - **Remote access without internet:** the tunnel program tried again each 12 seconds and wrote about 70 log lines each time. The wait now grows to 2 minutes. This needs systemd 254 or later (Debian 13, Ubuntu 24.04).
 - The installer no longer promises a setup hotspot when Wi-Fi is off (`--no-wifi`).
 - The installer no longer lists security tools as scheduled when they are already installed.

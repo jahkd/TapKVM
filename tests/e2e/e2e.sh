@@ -263,7 +263,7 @@ post /api/backups/recovery '{"passphrase":"e2e recovery passphrase"}' >/dev/null
 check "recovery passphrase set" sh -c "curl -sk -b $CJ $B/api/backups | jq -e '.recovery_set == true'"
 check "never a path as a name" sh -c "curl -sk -b $CJ -H '$J' -H 'x-csrf-token: $CSRF' -d '{\"name\":\"../../../etc/shadow\"}' $B/api/backups/delete | jq -e '.error'"
 # D108: a restore is checked first, with nothing changed. The apply step
-# (service stop, swap, start, roll back) needs systemd: tested on a device.
+# (service stop, swap, start, roll back) needs systemd: scripts/test-restore.sh.
 R=$(post /api/backups/restore "{\"name\":\"$MB\"}")
 check "restore from the list is checked first (token and report)" sh -c "echo '$R' | jq -e '(.token | length == 32) and .report.encrypted == true and .report.version != null and (.report.entries > 3) and (.default_identity | IN(\"keep\", \"backup\"))'"
 R=$(c -H "x-csrf-token: $CSRF" -H 'content-type: application/octet-stream' --data-binary @"$TMP/manual.tapkvmbak" "$B/api/system/restore")

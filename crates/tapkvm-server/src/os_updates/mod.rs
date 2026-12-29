@@ -92,7 +92,7 @@ impl Env {
             trusted: app.clock.trusted(now),
             boot: std::fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap_or_default().trim().into(),
             uptime: crate::jobs::uptime_secs(),
-            backup: crate::monitor::backup_running().map(|(kind, _)| format!("a {kind} backup is being made")),
+            backup: crate::monitor::backup_running(app).map(|(kind, _)| format!("a {kind} backup is being made")),
             jobs: crate::jobs::any_running(),
             power: None,
         }

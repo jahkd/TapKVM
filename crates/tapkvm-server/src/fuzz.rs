@@ -63,7 +63,7 @@ pub fn rtsp_request_and_interleaved(data: &[u8]) {
 pub fn backup_header(data: &[u8]) {
     let mut r = Cursor::new(data);
     let _ = crate::backup_crypt::read_header(&mut r);
-    let keys = crate::backup_crypt::Keys { device: rand::random(), recovery: None };
+    let keys = crate::backup_crypt::Keys { device: rand::random(), recovery: None, older: vec![] };
     let mut out = Vec::new();
     // No passphrase: the header's key-derivation settings come from the file,
     // and the decryption must refuse before spending memory on them.

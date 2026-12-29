@@ -693,7 +693,7 @@ pub async fn scheduler(app: Arc<App>) {
 /// root helper knows the first two. Only the scheduled restart asks: a person
 /// who restarts the device decides for themselves.
 pub(crate) async fn restart_waits_for(app: &App) -> Option<String> {
-    if let Some((kind, _)) = crate::monitor::backup_running() {
+    if let Some((kind, _)) = crate::monitor::backup_running(app) {
         return Some(format!("a {kind} backup is being made"));
     }
     helper_works(app).await

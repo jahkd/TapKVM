@@ -1101,6 +1101,7 @@ async fn serve(cfg: Config, sim: Simulation, uplink_kbps: Option<u32>, dev_http_
         clock: Default::default(),
         addresses: Default::default(),
         os_updates: Default::default(),
+        backup_running: Default::default(),
         cfg,
     });
     info!("tapkvm-server {} starting as '{}'", env!("CARGO_PKG_VERSION"), app.server_name());

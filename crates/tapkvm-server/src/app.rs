@@ -217,6 +217,8 @@ pub struct App {
     pub addresses: crate::addrwatch::Addresses,
     /// The job for system updates and the restart after it (D197).
     pub os_updates: crate::os_updates::Runtime,
+    /// The backup that is made now: (kind, started).
+    pub backup_running: Mutex<Option<(String, i64)>>,
 }
 
 impl App {

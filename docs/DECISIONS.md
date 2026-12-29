@@ -3519,3 +3519,18 @@ For 1.5.1, many steps were done with scripts that were not in the project. A new
 | The next better level, if level 1 does not fit | wait for level 1; **the next better level that fits** | With a second stream this can be level 0 | Old apps use the light stream only next to level 0, so level 1 can need more of the uplink than level 0 |
 | When the whole video program ends | block the light stream at once; **start both one more time if the light one worked for 10 seconds** | The wait is short again after 10 good minutes | The end of the program does not show that the light stream is the cause |
 | The cached pictures for a viewer that changes its stream | each time; **one time for each keyframe** | After that, the viewer waits for the next keyframe, about one second | One viewer could cause 48 times the usual traffic |
+
+## D218 — What a restore takes from the backup, and how it checks the service (2026-12-29)
+
+A restore with real services, from a box with another port and another board setting, showed these
+faults. The tests before it always used one port.
+
+| Question | Options (chosen in bold) | Result | Reason |
+|---|---|---|---|
+| Where the helper expects the service | the port that it read at its start; **the address and the port of the restored configuration** | A backup with another HTTPS port, or a server on one address, is not put back | The service was correct, and only the check was wrong |
+| The HTTPS port | of this device; **of the backup, as before** | The check names the new port. TapKVM opens it in firewalld or ufw if it is blocked there | The addresses saved in the apps have the port of the backup |
+| The board setting and `install.env` | of the backup; **of this device** | They are not restored | They describe the hardware |
+| A damaged certificate or configuration in the backup | put everything back; refuse the backup; **leave out only this file** | The page shows a warning | The database is good, and a card that lost data must not make a backup useless |
+| The key for backups | of the backup; **of this device, and the one of the backup is kept beside it** (`backup-device.older`, only for root) | The backups of both devices open | Before, the earlier backups of this device needed a passphrase |
+
+Tests: `the_service_is_expected_where_the_restored_configuration_puts_it`, `the_board_and_the_choices_of_the_installer_stay`, `damaged_files_in_a_backup_do_not_stop_the_restore`, `the_backups_of_both_devices_open_after_a_restore` and `scripts/test-restore.sh`.

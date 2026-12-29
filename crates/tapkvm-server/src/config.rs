@@ -351,6 +351,14 @@ impl Config {
         }
     }
 
+    /// Where a check on this device reaches the HTTPS port: the address that the
+    /// server is bound to, or the loopback address when it listens on all.
+    pub fn local_https(&self) -> (std::net::IpAddr, u16) {
+        let bind = self.server.bind.trim_matches(['[', ']']).parse::<std::net::IpAddr>();
+        let ip = bind.ok().filter(|ip| !ip.is_unspecified()).unwrap_or(std::net::Ipv4Addr::LOCALHOST.into());
+        (ip, self.server.https_port)
+    }
+
     pub fn server_name(&self) -> String {
         if !self.server.name.is_empty() {
             return self.server.name.clone();

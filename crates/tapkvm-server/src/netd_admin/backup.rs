@@ -430,7 +430,7 @@ pub async fn create_backup(db_snapshot: &str, dir: &str, kind: &str, keep: usize
 pub async fn list_backups(dir: &str, data_dir: &Path) -> Res {
     use crate::backup_crypt::{WrappedKey, key_id, read_header};
     let keys = backup_keys().ok();
-    let mine = keys.as_ref().map(|k| key_id(&k.device));
+    let mine: Vec<String> = keys.iter().flat_map(|k| k.opening()).map(key_id).collect();
     let mut items = vec![];
     if !dir.is_empty() && Path::new(dir).is_dir() {
         crate::storage_locations::root_of(Path::new(dir), data_dir).map_err(anyhow::Error::msg)?;
@@ -454,8 +454,7 @@ pub async fn list_backups(dir: &str, data_dir: &Path) -> Res {
                         item["board"] = json!(h.board);
                         item["host"] = json!(h.host);
                         item["recovery"] = json!(h.keys.iter().any(|k| matches!(k, WrappedKey::Recovery { .. })));
-                        item["this_device"] =
-                            json!(h.keys.iter().any(|k| matches!(k, WrappedKey::Device { id, .. } if Some(id) == mine.as_ref())));
+                        item["this_device"] = json!(h.keys.iter().any(|k| matches!(k, WrappedKey::Device { id, .. } if mine.contains(id))));
                     }
                     _ => item["damaged"] = json!(true),
                 }

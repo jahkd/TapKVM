@@ -197,7 +197,7 @@ cp "$REPO"/scripts/lib/{version,prev-release,dist,release-lib}.sh scripts/lib/
 cp "$REPO/.github/workflows/ci.yml" .github/workflows/
 : > scripts/rust-env.sh
 # What the checks run: each stand-in writes its name. FAIL_STEP names one that fails.
-for s in check test-compat test-distros test-client-floor test-arm-packages test-tunnel-unit test-client-update-unit build-android lib/check-macos lib/check-attribution lib/check-versions lib/check-docs ../tests/e2e/split-updates ../tests/e2e/moved-box; do
+for s in check test-compat test-distros test-client-floor test-arm-packages test-tunnel-unit test-restore test-client-update-unit build-android lib/check-macos lib/check-attribution lib/check-versions lib/check-docs ../tests/e2e/split-updates ../tests/e2e/moved-box; do
   # shellcheck disable=SC2016  # for the stand-in
   printf '#!/usr/bin/env bash\necho "${0##*/} $*" >> "$ARGS"; echo "${0##*/} $*"\n[ "${FAIL_STEP:-}" != "${0##*/}" ] || { echo "this check failed" >&2; exit 1; }\n' > "scripts/$s.sh"
 done
@@ -343,7 +343,7 @@ ok
 WHERE=c
 r 0 release.sh bump server 2.0.0 --no-tag
 mark; r 0 release-check.sh server
-for x in coverage attribution compat deny firmware-check build packages snapshot e2e split-updates distros arm-packages fuzz; do says "ok +[0-9]+s +$x"; done
+for x in coverage attribution compat deny firmware-check build packages snapshot e2e split-updates restore distros arm-packages fuzz; do says "ok +[0-9]+s +$x"; done
 silent "(ok|FAIL).*(android|client-floor)"; says "release-server"; silent "desktop"
 ran '^check.sh --coverage --no-deny' || fail "c) the coverage run did not start"
 ran '^build-android.sh|^test-client-floor.sh' && fail "c) a check of the clients ran for a server release"

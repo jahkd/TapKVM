@@ -151,6 +151,7 @@ pub fn test_app_with_caps(
         clock: Default::default(),
         addresses: Default::default(),
         os_updates: Default::default(),
+        backup_running: Default::default(),
         cfg,
     });
     (app, sup_rx)

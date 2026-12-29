@@ -200,7 +200,7 @@ pub(crate) async fn backups_list(State(app): St, h: HeaderMap, m: Method) -> R {
     for (k, x) in r.data.as_object().cloned().unwrap_or_default() {
         v[k.as_str()] = x;
     }
-    v["running"] = json!(crate::monitor::backup_running().map(|(k, t)| json!({ "kind": k, "started": t })));
+    v["running"] = json!(crate::monitor::backup_running(&app).map(|(k, t)| json!({ "kind": k, "started": t })));
     #[cfg(unix)]
     {
         v["max_age_days"] = json!(crate::netd_admin::SCHEDULED_MAX_AGE_DAYS);
@@ -211,7 +211,7 @@ pub(crate) async fn backups_list(State(app): St, h: HeaderMap, m: Method) -> R {
 /// Make a backup by hand, in the background (kept until deleted). Elevated.
 pub(crate) async fn backups_create(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip) -> R {
     let a = need(&app, &h, &m, Perm::SystemManage)?;
-    if let Some((k, _)) = crate::monitor::backup_running() {
+    if let Some((k, _)) = crate::monitor::backup_running(&app) {
         return Err(ApiErr::bad(format!("a {k} backup is being made already")));
     }
     flush_events(&app);

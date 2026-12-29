@@ -157,6 +157,16 @@ pub struct Recovery {
 pub struct Keys {
     pub device: [u8; 32],
     pub recovery: Option<Recovery>,
+    /// Keys of other devices whose backups were restored here: they only open backups.
+    pub older: Vec<[u8; 32]>,
+}
+
+#[cfg(unix)]
+impl Keys {
+    /// Every device key that can open a backup here, the own one first.
+    pub fn opening(&self) -> impl Iterator<Item = &[u8; 32]> {
+        std::iter::once(&self.device).chain(&self.older)
+    }
 }
 
 #[cfg(unix)]
@@ -311,7 +321,7 @@ fn data_key(h: &Header, keys: Option<&Keys>, pass: Option<&str>) -> anyhow::Resu
     if let Some(k) = keys {
         for w in &h.keys {
             if let WrappedKey::Device { wrapped, .. } = w
-                && let Some(d) = unwrap_key(&k.device, wrapped)
+                && let Some(d) = k.opening().find_map(|key| unwrap_key(key, wrapped))
             {
                 return Ok(d);
             }
@@ -414,7 +424,33 @@ pub fn load_keys(device_file: &Path, recovery_file: &Path) -> anyhow::Result<Key
         Ok(t) => Some(serde_json::from_str(&t).context("the backup recovery key is damaged")?),
         Err(_) => None,
     };
-    Ok(Keys { device, recovery })
+    Ok(Keys { device, recovery, older: older_keys(device_file) })
+}
+
+/// The keys in the file beside the device key, one on each line.
+#[cfg(unix)]
+fn older_keys(device_file: &Path) -> Vec<[u8; 32]> {
+    let text = std::fs::read_to_string(device_file.with_extension("older")).unwrap_or_default();
+    text.lines().filter_map(|l| hex32(l.trim())).collect()
+}
+
+/// After a restore: the device key at `mine` stays, and the keys of the backup
+/// (at `theirs`, and the file beside it) are added to the older ones.
+#[cfg(unix)]
+pub fn keep_older(mine: &Path, theirs: &Path) -> anyhow::Result<()> {
+    let device = |p: &Path| std::fs::read_to_string(p).ok().and_then(|t| hex32(t.trim()));
+    let own = device(mine);
+    let before = older_keys(mine);
+    let mut all = before.clone();
+    for k in device(theirs).into_iter().chain(older_keys(theirs)) {
+        if Some(k) != own && !all.contains(&k) {
+            all.push(k);
+        }
+    }
+    if all.len() > before.len() {
+        write_private(&mine.with_extension("older"), &all.iter().map(|k| format!("{}\n", hex::encode(k))).collect::<String>())?;
+    }
+    Ok(())
 }
 
 #[cfg(unix)]
@@ -505,7 +541,7 @@ mod tests {
             let salt: [u8; 16] = rand::random();
             Recovery { salt: hex::encode(salt), m_kib: 64, t: 1, p: 1, key: hex::encode(derive(p, &salt, 64, 1, 1).unwrap()) }
         });
-        Keys { device: rand::random(), recovery }
+        Keys { device: rand::random(), recovery, older: vec![] }
     }
 
     fn sealed(data: &[u8], k: &Keys) -> Vec<u8> {

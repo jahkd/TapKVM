@@ -93,6 +93,7 @@ pub fn clear_leftovers(data_dir: &Path) {
 /// `config.toml` keys that describe this device's hardware and installation,
 /// kept from the device being restored onto (BKP-8, PORT-1).
 pub const HOST_KEYS: &[(&str, &str)] = &[
+    ("board", "id"),
     ("server", "data_dir"),
     ("server", "bind"),
     ("video", "backend"),
@@ -135,6 +136,10 @@ pub fn target_of(entry: &str, data_dir: &Path, identity_backup: bool) -> Option<
     match e {
         "etc/ssh/sshd_config.d/10-tapkvm.conf" | "etc/modules-load.d/tapkvm-admin.conf" => plain(e),
         "etc/hostname" if identity_backup => plain(e),
+        // The keys for backups: [`crate::backup_crypt::keep_older`] adds those of the backup.
+        "etc/tapkvm/backup-device.key" | "etc/tapkvm/backup-device.older" => None,
+        // How this device was installed: its USB, serial and Wi-Fi choices.
+        "etc/tapkvm/install.env" => None,
         // The keys that sign updates come from this device's installer only
         // (1.2.0 audit): a backup can't add a key that root then trusts.
         _ if e.starts_with("etc/tapkvm/update-keys/") => None,
@@ -375,7 +380,42 @@ pub(crate) async fn prepare_in(
     }
     // What differs because it describes the hardware (kept from this device).
     let mut host_diffs = vec![];
-    if let (Ok(r), Ok(c)) = (std::fs::read_to_string(x.join("etc/tapkvm/config.toml")), std::fs::read_to_string(current_config)) {
+    let mut warnings = vec![];
+    // The same for the certificate: with a damaged one, each restore would be rolled back.
+    for folder in ["tapkvm-data", "var/lib/tapkvm"] {
+        for (c, k) in [("cert.pem", "key.pem"), ("cert.self.pem", "key.self.pem")] {
+            let (c, k) = (x.join(folder).join(c), x.join(folder).join(k));
+            let text = |p: &Path| std::fs::read(p).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
+            if (c.exists() || k.exists())
+                && let Err(e) = crate::tls::validate_pair(&text(&c), &text(&k))
+            {
+                let _ = (std::fs::remove_file(&c), std::fs::remove_file(&k));
+                warnings.push(format!("the certificate in the backup is damaged, so this device keeps its own ({e})"));
+            }
+        }
+    }
+    let files = (std::fs::read_to_string(x.join("etc/tapkvm/config.toml")), std::fs::read_to_string(current_config));
+    if let (Ok(r), c) = &files {
+        // The configuration as it will be. The server could not start with a damaged one.
+        let c = c.as_deref().unwrap_or_default();
+        let now = toml::from_str::<crate::config::Config>(c).unwrap_or_default();
+        let will = merge_config(r, c).and_then(|m| Ok(toml::from_str::<crate::config::Config>(&m)?));
+        if let Err(e) = &will {
+            std::fs::remove_file(x.join("etc/tapkvm/config.toml")).map_err(|e| fail(e.into()))?;
+            let why = format!("{e:#}");
+            let why = why.lines().next().unwrap_or_default();
+            warnings.push(format!("the configuration in the backup cannot be used, so this device keeps its own ({why})"));
+        }
+        if let Ok(will) = will
+            && will.server.https_port != now.server.https_port
+        {
+            warnings.push(format!(
+                "the admin page moves from port {} to port {}. After the restore, open https://<address>:{}.",
+                now.server.https_port, will.server.https_port, will.server.https_port
+            ));
+        }
+    }
+    if let (Ok(r), Ok(c)) = files {
         let (r, c): (toml_edit::DocumentMut, toml_edit::DocumentMut) = (r.parse().unwrap_or_default(), c.parse().unwrap_or_default());
         for (t, k) in HOST_KEYS {
             let get = |d: &toml_edit::DocumentMut| d.get(t).and_then(|x| x.get(k)).map(|v| v.to_string().trim().to_string());
@@ -385,7 +425,6 @@ pub(crate) async fn prepare_in(
             }
         }
     }
-    let mut warnings = vec![];
     // D111: an unencrypted archive is not authenticated, so anyone can write
     // one. Its account list would create Linux accounts with sudo and SSH keys
     // on "identity = backup", which is a way in. Plain archives come from
@@ -468,7 +507,7 @@ pub fn make_staging(data_dir: &Path, size: u64) -> anyhow::Result<PathBuf> {
 
 /// Start applying a prepared restore. Answers at once; the work runs on (the
 /// server is stopped and started), and its result is in [`MARKER`].
-pub async fn apply(token: &str, identity: &str, data_dir: &Path, https_port: u16, wifi_iface: &str) -> Res {
+pub async fn apply(token: &str, identity: &str, data_dir: &Path, wifi_iface: &str) -> Res {
     anyhow::ensure!(["keep", "backup"].contains(&identity), "identity must be keep or backup");
     let one = claim(data_dir)?;
     let st = staging(data_dir);
@@ -481,7 +520,7 @@ pub async fn apply(token: &str, identity: &str, data_dir: &Path, https_port: u16
     crate::netd::nm::spawn(async move {
         let _one = one;
         tokio::time::sleep(Duration::from_secs(1)).await;
-        let r = apply_now(&Target::system(), &d, &id, https_port, &w).await;
+        let r = apply_now(&Target::system(), &d, &id, &w).await;
         match &r {
             Ok(()) => tracing::warn!("restore applied (identity: {id})"),
             Err(e) => tracing::error!("restore failed and was rolled back: {e:#}"),
@@ -535,7 +574,7 @@ impl Target {
     }
 }
 
-async fn apply_now(target: &Target, data_dir: &Path, identity: &str, https_port: u16, wifi_iface: &str) -> anyhow::Result<()> {
+async fn apply_now(target: &Target, data_dir: &Path, identity: &str, wifi_iface: &str) -> anyhow::Result<()> {
     let st = staging(data_dir);
     let x = st.join("x");
     let rollback = st.join("rollback");
@@ -570,8 +609,17 @@ async fn apply_now(target: &Target, data_dir: &Path, identity: &str, https_port:
             return Err(e.into());
         }
     };
+    let config = target.place(Path::new("/etc/tapkvm/config.toml"), data_dir);
+    let port_before = crate::config::Config::load(&config).map(|c| c.server.https_port).ok();
     let result: anyhow::Result<()> = async {
-        write_plan(&plan, &target.place(Path::new("/etc/tapkvm/config.toml"), data_dir), wifi_iface)?;
+        write_plan(&plan, &config, wifi_iface)?;
+        let key = |root: &Path| root.join("etc/tapkvm/backup-device.key");
+        let mine = target.place(Path::new("/etc/tapkvm/backup-device.key"), data_dir);
+        if let Err(e) = crate::backup_crypt::keep_older(&mine, &key(&x)) {
+            tracing::error!("restore: the backup key of the other device could not be kept: {e:#}");
+        }
+        // The address and the port of the restored configuration.
+        let at = crate::config::Config::load(&config)?.local_https();
         if db.exists() {
             crate::db::forget_generations(&db);
         }
@@ -607,7 +655,10 @@ async fn apply_now(target: &Target, data_dir: &Path, identity: &str, https_port:
         }
         marker("applied", None);
         run("systemctl", &["start", "tapkvm-server"], 30).await?;
-        anyhow::ensure!(answering(https_port, target.wait_s).await, "the service did not come back within {} s", target.wait_s);
+        anyhow::ensure!(answering(at, target.wait_s).await, "the service did not come back within {} s", target.wait_s);
+        if port_before != Some(at.1) {
+            open_port(at.1).await;
+        }
         Ok(())
     }
     .await;
@@ -765,12 +816,21 @@ fn walk(dir: &Path) -> Vec<PathBuf> {
     out
 }
 
-/// Is the server accepting connections on its HTTPS port? Waits up to `secs`.
-async fn answering(port: u16, secs: u64) -> bool {
+/// The installer opened the old port in firewalld or ufw. The new one too, if it is blocked.
+async fn open_port(port: u16) {
+    let ports = [(port, "tcp".to_string())];
+    let blocked = crate::netd_firewall::others_blocking(&ports).await.is_ok_and(|v| v["blocked"].as_array().is_some_and(|b| !b.is_empty()));
+    if blocked && let Err(e) = crate::netd_firewall::others_open(&ports).await {
+        tracing::error!("restore: port {port} of the admin page could not be opened in the firewall: {e}");
+    }
+}
+
+/// Is the server accepting connections there? Waits up to `secs`.
+async fn answering(at: (std::net::IpAddr, u16), secs: u64) -> bool {
     for _ in 0..secs / 2 {
         tokio::time::sleep(Duration::from_secs(2)).await;
         let active = run("systemctl", &["is-active", "--quiet", "tapkvm-server"], 10).await.is_ok();
-        if active && tokio::net::TcpStream::connect(("127.0.0.1", port)).await.is_ok() {
+        if active && tokio::net::TcpStream::connect(at).await.is_ok() {
             return true;
         }
     }
@@ -931,6 +991,19 @@ mod tests {
         // A key this device leaves at its default isn't taken from the backup.
         let m = merge_config(backup, "").unwrap();
         assert!(!m.contains("wifi_iface") && !m.contains("/dev/video0"), "{m}");
+    }
+
+    #[test]
+    fn the_board_and_the_choices_of_the_installer_stay() {
+        // A backup of a Pi 4 with a fixed board, restored on another device.
+        let m = merge_config("[board]\nid = \"raspberrypi/pi-4\"\n", "[board]\nid = \"auto\"\n").unwrap();
+        assert_eq!(crate::board::configured_id(&m), None, "{m}");
+        let m = merge_config("[board]\nid = \"raspberrypi/pi-4\"\n", "").unwrap();
+        assert_eq!(crate::board::configured_id(&m), None, "{m}");
+        let m = merge_config("[board]\nid = \"auto\"\n", "[board]\nid = \"raspberrypi/pi-3\"\n").unwrap();
+        assert_eq!(crate::board::configured_id(&m).as_deref(), Some("raspberrypi/pi-3"), "{m}");
+        let d = Path::new("/data/tapkvm");
+        assert_eq!(target_of("etc/tapkvm/install.env", d, true), None, "the USB, serial and Wi-Fi choices of this device");
     }
 
     /// Re-audit: an inline table or dotted keys in the backup's file do not
@@ -1154,8 +1227,14 @@ mod flow_tests {
         let d = fresh("good");
         let (src, data) = (d.join("src"), d.join("data"));
         db_file(&src.join("tapkvm-data/tapkvm.db"), Some("0.0.1"));
-        put(&src, "tapkvm-data/cert.pem", b"CERT");
-        put(&src, "etc/tapkvm/config.toml", b"[video]\ndevice = \"/dev/video0\"\nfps = 25\n[network]\nwifi_iface = \"wlan0\"\n");
+        let pair = rcgen::generate_simple_self_signed(vec!["oldbox".into()]).unwrap();
+        put(&src, "tapkvm-data/cert.pem", pair.cert.pem().as_bytes());
+        put(&src, "tapkvm-data/key.pem", pair.signing_key.serialize_pem().as_bytes());
+        put(
+            &src,
+            "etc/tapkvm/config.toml",
+            b"[server]\nhttps_port = 8443\n[video]\ndevice = \"/dev/video0\"\nfps = 25\n[network]\nwifi_iface = \"wlan0\"\n",
+        );
         put(&src, "etc/NetworkManager/system-connections/home.nmconnection", b"[connection]\nid=Home\ninterface-name=wlan0\n");
         put(&src, "etc/hostname", b"oldbox\n");
         put(
@@ -1181,6 +1260,7 @@ mod flow_tests {
         let warnings: Vec<&str> = r["warnings"].as_array().unwrap().iter().map(|w| w.as_str().unwrap()).collect();
         assert!(warnings.iter().any(|w| w.starts_with("made on a different board (some-other-board)")), "{warnings:?}");
         assert!(warnings.iter().any(|w| w.contains("1 Wi-Fi profile(s) attach to any Wi-Fi interface. The hotspot uses wlp2s0")));
+        assert!(warnings.iter().any(|w| w.starts_with("the admin page moves from port 443 to port 8443.")), "{warnings:?}");
         if crate::distro::current().is_some() {
             assert!(warnings.contains(&"made on another operating system (plan9)"), "{warnings:?}");
         }
@@ -1239,6 +1319,62 @@ mod flow_tests {
         assert!(nothing_staged(&data));
     }
 
+    /// A card that lost data can put empty files in a backup. The database is good,
+    /// so the restore must work: these files stay as they are on this device.
+    #[tokio::test]
+    async fn damaged_files_in_a_backup_do_not_stop_the_restore() {
+        let pair = rcgen::generate_simple_self_signed(vec!["box".into()]).unwrap();
+        let (cert, key) = (pair.cert.pem(), pair.signing_key.serialize_pem());
+        for (tag, c, k, conf, want) in [
+            ("good", cert.as_bytes(), key.as_bytes(), &b"[server]\nname = \"b\"\n"[..], &[][..]),
+            ("cert", &[0u8; 700][..], key.as_bytes(), &b"[server]\n"[..], &["the certificate in the backup is damaged"][..]),
+            ("key", cert.as_bytes(), &[0u8; 200][..], &b"[server]\n"[..], &["the certificate in the backup is damaged"][..]),
+            ("conf", cert.as_bytes(), key.as_bytes(), &[0u8; 900][..], &["the configuration in the backup cannot be used"][..]),
+        ] {
+            let d = fresh(&format!("damaged-{tag}"));
+            let (src, data) = (d.join("src"), d.join("data"));
+            db_file(&src.join("tapkvm-data/tapkvm.db"), Some("0.0.1"));
+            put(&src, "tapkvm-data/cert.pem", c);
+            put(&src, "tapkvm-data/key.pem", k);
+            put(&src, "etc/tapkvm/config.toml", conf);
+            let upload = seal_backup(&src, &data, "", "");
+            let v = prepare_in(upload, None, &data, "", &d.join("none.toml")).await.unwrap();
+            let warnings = v["report"]["warnings"].to_string();
+            for w in want {
+                assert!(warnings.contains(w), "{tag}: {warnings}");
+            }
+            let x = staging(&data).join("x");
+            let there = |f: &str| x.join(f).exists();
+            let pair = (there("tapkvm-data/cert.pem"), there("tapkvm-data/key.pem"));
+            let good = tag == "good" || tag == "conf";
+            assert_eq!((pair, there("etc/tapkvm/config.toml")), ((good, good), tag != "conf"), "{tag}");
+            assert_eq!(want.is_empty(), !warnings.contains("damaged") && !warnings.contains("cannot be used"), "{tag}: {warnings}");
+        }
+    }
+
+    /// The key of this device stays, so its own earlier backups still open. The
+    /// key of the backup is kept beside it, for the other backups of that device.
+    #[tokio::test]
+    async fn the_backups_of_both_devices_open_after_a_restore() {
+        let d = fresh("both-keys");
+        let (data, root) = staged_restore(&d);
+        let (mine, theirs, older) = ("11".repeat(32), "22".repeat(32), "33".repeat(32));
+        let x = staging(&data).join("x");
+        put(&root, "etc/tapkvm/backup-device.key", format!("{mine}\n").as_bytes());
+        put(&x, "etc/tapkvm/backup-device.key", format!("{theirs}\n").as_bytes());
+        put(&x, "etc/tapkvm/backup-device.older", format!("{older}\n{mine}\nnot a key\n").as_bytes());
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let t = Target { root: root.clone(), wait_s: 2, accounts: Some(vec![]) };
+        crate::netd::nm::with_runner(Script::new(&[("", Ok(""))]), apply_at(&t, &data, "backup", port)).await.unwrap();
+        let keys = crate::backup_crypt::load_keys(&root.join("etc/tapkvm/backup-device.key"), &root.join("none")).unwrap();
+        assert_eq!(hex::encode(keys.device), mine);
+        assert_eq!(keys.older.iter().map(hex::encode).collect::<Vec<_>>(), [theirs, older]);
+        use std::os::unix::fs::PermissionsExt;
+        let m = std::fs::metadata(root.join("etc/tapkvm/backup-device.older")).unwrap();
+        assert_eq!(m.permissions().mode() & 0o777, 0o600);
+    }
+
     /// Re-audit: two entries for one target (the newer and the older name of
     /// the data folder) are refused: only one of them is the checked database.
     #[tokio::test]
@@ -1264,7 +1400,7 @@ mod flow_tests {
         put(&data, ".restore/staged.json", &serde_json::to_vec(&s).unwrap());
         put(&data, ".restore/x/etc/tapkvm/config.toml", b"[server]\n");
         let s = Script::new(&[("", Ok(""))]);
-        let r = crate::netd::nm::with_runner(s, apply("tok", "keep", &data, 1, "wlan0")).await;
+        let r = crate::netd::nm::with_runner(s, apply("tok", "keep", &data, "wlan0")).await;
         assert_eq!(r.map_err(|e| e.to_string()).unwrap_err(), "no restore is prepared");
     }
 
@@ -1291,7 +1427,7 @@ mod flow_tests {
             let s = Script::new(&[("", Ok(""))]);
             s.set("systemctl start", start);
             let t = Target { root, wait_s, accounts: Some(vec![]) };
-            let r = crate::netd::nm::with_runner(s, apply_now(&t, &data, "keep", port, "wlan0")).await;
+            let r = crate::netd::nm::with_runner(s, apply_at(&t, &data, "keep", port)).await;
             assert_eq!(r.is_ok(), tag == "ok", "{r:?}");
             for v in ["marker", "before", "tmp", "cert"] {
                 assert_eq!(std::fs::read_to_string(victims.join(v)).unwrap(), format!("ROOT {v}"), "{tag}: root wrote through a link");
@@ -1321,7 +1457,7 @@ mod flow_tests {
         symlink(d.join("shadow"), data.join("tapkvm.db")).unwrap();
         let s = Script::new(&[("", Ok(""))]);
         let t = Target { root, wait_s: 0, accounts: Some(vec![]) };
-        let _ = crate::netd::nm::with_runner(s, apply_now(&t, &data, "keep", 1, "wlan0")).await;
+        let _ = crate::netd::nm::with_runner(s, apply_at(&t, &data, "keep", 1)).await;
         for e in std::fs::read_dir(&data).unwrap().flatten().filter(|e| e.file_type().unwrap().is_file()) {
             assert_ne!(std::fs::read(e.path()).unwrap(), b"SECRET", "{:?} shows a root file", e.file_name());
         }
@@ -1333,22 +1469,22 @@ mod flow_tests {
         let d = fresh("apply-checks");
         let data = d.join("data");
         let st = make_staging(&data, 0).unwrap();
-        let e = apply("t", "keep", &data, 1, "wlan0").await.unwrap_err().to_string();
+        let e = apply("t", "keep", &data, "wlan0").await.unwrap_err().to_string();
         assert_eq!(e, "no restore is prepared");
         let write = |created: i64| {
             let s = Staged { token: "tok".into(), created, report: json!({}) };
             std::fs::write(st.join("staged.json"), serde_json::to_vec(&s).unwrap()).unwrap();
         };
         write(crate::db::unix_now());
-        assert!(apply("other", "keep", &data, 1, "wlan0").await.unwrap_err().to_string().contains("prepared again after this check"));
-        assert!(apply("tok", "everything", &data, 1, "wlan0").await.unwrap_err().to_string().contains("identity must be"));
+        assert!(apply("other", "keep", &data, "wlan0").await.unwrap_err().to_string().contains("prepared again after this check"));
+        assert!(apply("tok", "everything", &data, "wlan0").await.unwrap_err().to_string().contains("identity must be"));
         write(crate::db::unix_now() - 4000);
-        assert!(apply("tok", "keep", &data, 1, "wlan0").await.unwrap_err().to_string().contains("over an hour ago"));
+        assert!(apply("tok", "keep", &data, "wlan0").await.unwrap_err().to_string().contains("over an hour ago"));
         // Accepted: answered at once (the work starts a moment later; the
         // test is over by then and its tools are scripted anyway).
         write(crate::db::unix_now());
         let s = Script::new(&[("", Ok(""))]);
-        let v = crate::netd::nm::with_runner(s, apply("tok", "backup", &data, 1, "wlan0")).await.unwrap();
+        let v = crate::netd::nm::with_runner(s, apply("tok", "backup", &data, "wlan0")).await.unwrap();
         assert_eq!(v, json!({ "applying": true, "identity": "backup" }));
     }
 
@@ -1377,6 +1513,15 @@ mod flow_tests {
         (data, root)
     }
 
+    /// [`apply_now`] of a backup whose server listens on `port`.
+    async fn apply_at(t: &Target, data: &Path, identity: &str, port: u16) -> anyhow::Result<()> {
+        let f = staging(data).join("x/etc/tapkvm/config.toml");
+        let mut c: toml_edit::DocumentMut = std::fs::read_to_string(&f).unwrap().parse().unwrap();
+        c["server"]["https_port"] = toml_edit::value(i64::from(port));
+        std::fs::write(&f, c.to_string()).unwrap();
+        apply_now(t, data, identity, "wlan0").await
+    }
+
     #[tokio::test]
     async fn an_applied_restore_installs_merged_files_and_replays_accounts() {
         let d = fresh("apply-ok");
@@ -1385,7 +1530,7 @@ mod flow_tests {
         let port = listener.local_addr().unwrap().port();
         let s = Script::new(&[("", Ok(""))]);
         let t = Target { root: root.clone(), wait_s: 2, accounts: Some(vec![]) };
-        crate::netd::nm::with_runner(s.clone(), apply_now(&t, &data, "backup", port, "wlan0")).await.unwrap();
+        crate::netd::nm::with_runner(s.clone(), apply_at(&t, &data, "backup", port)).await.unwrap();
         assert_eq!(std::fs::read(data.join("tapkvm.db")).unwrap(), b"NEW DB");
         assert_eq!(std::fs::read(data.join("tapkvm.db.before-restore")).unwrap(), b"OLD DB", "kept for the server's audit entries");
         assert!(!data.join("notes.bin").exists());
@@ -1436,10 +1581,10 @@ mod flow_tests {
         std::fs::write(st.join("staged.json"), serde_json::to_vec(&s).unwrap()).unwrap();
         {
             let _held = claim(&data).unwrap();
-            assert!(apply("tok", "keep", &data, 1, "wlan0").await.unwrap_err().to_string().contains("another restore is in progress"));
+            assert!(apply("tok", "keep", &data, "wlan0").await.unwrap_err().to_string().contains("another restore is in progress"));
         }
         std::fs::set_permissions(&st, std::fs::Permissions::from_mode(0o777)).unwrap();
-        assert_eq!(apply("tok", "keep", &data, 1, "wlan0").await.unwrap_err().to_string(), "no restore is prepared");
+        assert_eq!(apply("tok", "keep", &data, "wlan0").await.unwrap_err().to_string(), "no restore is prepared");
         // The start of the helper: a recent preparation stays, an old one goes,
         // the copies of an interrupted restore stay.
         std::fs::create_dir_all(data.join(".restore/x")).unwrap();
@@ -1453,6 +1598,28 @@ mod flow_tests {
         std::fs::remove_dir(st.join("rollback")).unwrap();
         clear_leftovers(&data);
         assert!(!st.exists());
+    }
+
+    /// The port and the address come from the restored configuration, not from
+    /// the one that the helper read at its start: a backup with another HTTPS
+    /// port was rolled back although the service ran.
+    #[tokio::test]
+    async fn the_service_is_expected_where_the_restored_configuration_puts_it() {
+        for (bind, ip) in [("0.0.0.0", "127.0.0.1"), ("127.0.0.7", "127.0.0.7"), ("[::]", "127.0.0.1")] {
+            let d = fresh("apply-port");
+            let (data, root) = staged_restore(&d);
+            let listener = std::net::TcpListener::bind((ip, 0)).unwrap();
+            let port = listener.local_addr().unwrap().port();
+            put(&staging(&data).join("x"), "etc/tapkvm/config.toml", format!("[server]\nhttps_port = {port}\n").as_bytes());
+            put(&root, "etc/tapkvm/config.toml", format!("[server]\nbind = \"{bind}\"\nhttps_port = 1\n").as_bytes());
+            let s = Script::new(&[("systemctl is-active firewalld", Ok("active")), ("firewall-cmd --query-port", Ok("no")), ("", Ok(""))]);
+            let t = Target { root, wait_s: 2, accounts: Some(vec![]) };
+            let r = crate::netd::nm::with_runner(s.clone(), apply_now(&t, &data, "keep", "wlan0")).await;
+            assert!(r.is_ok(), "{bind}: {r:?}");
+            let want = format!("firewall-cmd --permanent --add-port {port}/tcp");
+            assert!(s.calls().contains(&want), "the new port is opened: {:?}", s.calls());
+            assert_eq!(std::fs::read(data.join("tapkvm.db")).unwrap(), b"NEW DB", "{bind}");
+        }
     }
 
     /// The key of root does not keep SSH open while root may not sign in with it.
@@ -1469,7 +1636,7 @@ mod flow_tests {
             let sshd = format!("passwordauthentication no\npermitrootlogin {root_login}\n");
             let s = Script::new(&[("sshd -T", Ok(sshd.as_str())), ("", Ok(""))]);
             let t = Target { root: root.clone(), wait_s: 2, accounts: Some(vec![admin]) };
-            crate::netd::nm::with_runner(s, apply_now(&t, &data, "keep", port, "wlan0")).await.unwrap();
+            crate::netd::nm::with_runner(s, apply_at(&t, &data, "keep", port)).await.unwrap();
             let dropin = std::fs::read_to_string(root.join("etc/ssh/sshd_config.d/10-tapkvm.conf")).unwrap();
             assert_eq!(dropin.lines().any(|l| l == "PasswordAuthentication no"), off, "{root_login}: {dropin}");
         }
@@ -1482,7 +1649,7 @@ mod flow_tests {
         let s = Script::new(&[("", Ok(""))]);
         s.set("systemctl start", Err("Job for tapkvm-server.service failed"));
         let t = Target { root: root.clone(), wait_s: 0, accounts: Some(vec![]) };
-        let e = crate::netd::nm::with_runner(s.clone(), apply_now(&t, &data, "keep", 1, "wlan0")).await.unwrap_err().to_string();
+        let e = crate::netd::nm::with_runner(s.clone(), apply_at(&t, &data, "keep", 1)).await.unwrap_err().to_string();
         assert!(e.contains("Job for tapkvm-server.service failed"), "{e}");
         assert_eq!(std::fs::read(data.join("tapkvm.db")).unwrap(), b"OLD DB", "put back");
         assert!(!data.join("tapkvm.db.before-restore").exists());
@@ -1499,7 +1666,7 @@ mod flow_tests {
         let (data, root) = staged_restore(&d);
         let s = Script::new(&[("", Ok(""))]);
         let t = Target { root, wait_s: 0, accounts: Some(vec![]) };
-        let e = crate::netd::nm::with_runner(s, apply_now(&t, &data, "keep", 1, "wlan0")).await.unwrap_err().to_string();
+        let e = crate::netd::nm::with_runner(s, apply_at(&t, &data, "keep", 1)).await.unwrap_err().to_string();
         assert_eq!(e, "the service did not come back within 0 s");
         assert_eq!(std::fs::read(data.join("tapkvm.db")).unwrap(), b"OLD DB");
     }

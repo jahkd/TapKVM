@@ -311,7 +311,9 @@ impl Netd {
         };
         if self.cfg.network.manage_wifi {
             plan.hotspot_iface = self.cfg.network.wifi_iface.clone();
-            plan.portal_port = self.cfg.server.http_port;
+            // Read again: a restore can change the port while the helper runs.
+            let now = std::env::var_os("TAPKVM_CONFIG").and_then(|p| crate::config::Config::load(std::path::Path::new(&p)).ok());
+            plan.portal_port = now.map_or(self.cfg.server.http_port, |c| c.server.http_port);
         }
         plan
     }

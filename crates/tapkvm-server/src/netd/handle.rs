@@ -580,16 +580,9 @@ impl Netd {
             NetdRequest::BackupRestoreFile { dir, name, passphrase } => admin::respond(
                 admin::restore_from_list(&dir, &name, passphrase, &self.cfg.server.data_dir, &self.cfg.network.wifi_iface).await,
             ),
-            NetdRequest::RestoreApply { token, identity } => admin::respond(
-                admin::restore::apply(
-                    &token,
-                    &identity,
-                    &self.cfg.server.data_dir,
-                    self.cfg.server.https_port,
-                    &self.cfg.network.wifi_iface,
-                )
-                .await,
-            ),
+            NetdRequest::RestoreApply { token, identity } => {
+                admin::respond(admin::restore::apply(&token, &identity, &self.cfg.server.data_dir, &self.cfg.network.wifi_iface).await)
+            }
             NetdRequest::BackupRecovery { passphrase } => admin::respond(admin::backup_recovery(passphrase).await),
             NetdRequest::ListDir { path } => admin::respond(admin::list_dir(&path)),
             NetdRequest::Mkdir { path } => admin::respond(admin::mkdir(&path)),

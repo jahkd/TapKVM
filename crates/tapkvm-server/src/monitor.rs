@@ -128,17 +128,15 @@ pub async fn backup_dir(app: &App) -> Result<String, String> {
 }
 
 /// A backup being made in the background: (kind, started).
-static RUNNING: std::sync::Mutex<Option<(String, i64)>> = std::sync::Mutex::new(None);
-
-pub fn backup_running() -> Option<(String, i64)> {
-    RUNNING.lock().ok().and_then(|r| r.clone())
+pub fn backup_running(app: &App) -> Option<(String, i64)> {
+    app.backup_running.lock().ok().and_then(|r| r.clone())
 }
 
 /// Make one encrypted backup now (D107): `scheduled` (old scheduled ones are
 /// pruned) or `manual` (kept until deleted). One at a time.
 pub async fn backup_now(app: &App, kind: &str) -> Result<Value, String> {
     {
-        let mut r = RUNNING.lock().map_err(|_| "busy".to_string())?;
+        let mut r = app.backup_running.lock().map_err(|_| "busy".to_string())?;
         if let Some((k, _)) = r.as_ref() {
             return Err(format!("a {k} backup is being made already"));
         }
@@ -149,7 +147,7 @@ pub async fn backup_now(app: &App, kind: &str) -> Result<Value, String> {
     if kind == "scheduled" && res.is_ok() {
         crate::jobs::note_start("backup");
     }
-    if let Ok(mut r) = RUNNING.lock() {
+    if let Ok(mut r) = app.backup_running.lock() {
         *r = None;
     }
     res

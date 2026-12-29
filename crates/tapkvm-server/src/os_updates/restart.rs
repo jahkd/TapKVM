@@ -424,9 +424,7 @@ pub fn view(app: &App, s: &Schedule, st: &State, env: &Env) -> Value {
 /// What does not work now.
 async fn faults(app: &App) -> Vec<String> {
     let mut out = vec![];
-    let bind = app.cfg.server.bind.trim_matches(['[', ']']).parse::<std::net::IpAddr>();
-    let ip = bind.ok().filter(|ip| !ip.is_unspecified()).unwrap_or(std::net::Ipv4Addr::LOCALHOST.into());
-    let port = tokio::net::TcpStream::connect((ip, app.cfg.server.https_port));
+    let port = tokio::net::TcpStream::connect(app.cfg.local_https());
     if !matches!(tokio::time::timeout(Duration::from_secs(5), port).await, Ok(Ok(_))) {
         out.push("the admin page does not answer".into());
     }

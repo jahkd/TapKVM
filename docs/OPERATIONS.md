@@ -233,6 +233,8 @@ Backups are **encrypted** files (`.tapkvmbak`, AES-256-GCM, D107). They contain 
    It checks every file and the database.
    The page shows what the backup holds: when and where it was made, its Linux accounts and its Wi-Fi profiles.
    It also shows the hardware settings that this device keeps.
+   The HTTPS port comes from the backup. If it is a different one, the page shows the port to use after the restore.
+   If the certificate or the configuration in the backup is damaged, this device keeps its own. The page says so.
 
    A backup from an older TapKVM is fine (settings of features added since keep the values of this device, D92).
    TapKVM refuses a backup from a *newer* TapKVM: update first.
@@ -247,7 +249,9 @@ Backups are **encrypted** files (`.tapkvmbak`, AES-256-GCM, D107). They contain 
    Then it installs the files of the backup one by one, and the service starts.
    If the service does not answer within 90 s, TapKVM puts everything back and the audit trail says why.
 
-With either choice, TapKVM signs everyone out and every paired app must pair again. Wi-Fi networks from the backup work on any Wi-Fi interface (the hotspot uses the interface of this device). These always stay as they are on this device: the data folder, the capture, audio and USB devices, and the Wi-Fi interface. If you do not apply a prepared restore within an hour, TapKVM deletes it.
+With either choice, TapKVM signs everyone out and every paired app must pair again. Wi-Fi networks from the backup work on any Wi-Fi interface (the hotspot uses the interface of this device).
+
+The hardware settings of this device always stay: the board, the capture, audio and USB devices, and the Wi-Fi interface. The data folder and the choices of the installer stay too. This device also keeps its own backup key, so its earlier backups still open. TapKVM adds the key of the backup, and then the other backups from that device open here too. If you do not apply a prepared restore within an hour, TapKVM deletes it.
 
 What the restore did with the accounts:
 

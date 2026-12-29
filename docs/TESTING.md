@@ -160,7 +160,7 @@ cargo +nightly fuzz run annexb artifacts/annexb/crash-…   # reproduce a findin
 - CI runs each target for 30 s (`fuzz` job) on a dated nightly (`FUZZ_TOOLCHAIN` in `.github/workflows/ci.yml`). Every run uses the same compiler, so a failure there is a finding (D142).
 
 **What has no unit tests (and how other tests cover it):**
-- `netd` Wi-Fi/hotspot and restore need systemd and NetworkManager, so the tests for them run on a Pi (§4). `scripts/test-systemd-install.sh` tests the update with systemd in a container.
+- `netd` Wi-Fi/hotspot needs systemd and NetworkManager, so the tests for it run on a Pi (§4). In containers with systemd, `scripts/test-systemd-install.sh` tests the update and `scripts/test-restore.sh` the restore.
 - netd admin operations run for real in the Docker e2e suite (§3).
 - egui's test harness tests the window of the client without a screen (menus, toolbar, dialogs, clicks). Only the native window itself (`gui_sys.rs`) gets a manual check.
 
@@ -390,6 +390,7 @@ If you run the script by hand without `--pkgs`, it takes the newest folder of ea
 - `scripts/test-arm-packages.sh` installs the ARM server and client packages under qemu: Debian 13 arm64 and armhf, Fedora 44 arm64, and Raspberry Pi OS as the installer sees it (D156). It also checks that the packages refuse ARMv6 (D194). The `arm-packages` job of CI does the same before each release.
 - `scripts/test-client-update-unit.sh` checks the update service of the client packages in containers with systemd and without a network (D198). Debian 13 and Fedora 44 use their real package managers. A folder stands in for GitHub, with a key made for this run. Only a build with `--features test-tools` takes that key, and `scripts/package.sh` refuses such a build.
 - `scripts/test-tunnel-unit.sh` checks what cloudflared can reach under `deploy/tapkvm-tunnel.service` (D159).
+- `scripts/test-restore.sh` restores a backup of the previous release on a new box, with systemd in two containers (D218). `scripts/release-check.sh` runs it.
 
 **The Linux client on older systems (D153):** `scripts/test-client-floor.sh` (also `scripts/check.sh --distros` and the `client-floor` job of CI) runs on systems older than the supported list. The list is in `scripts/lib/client-floor-images.txt`: Amazon Linux 2, Ubuntu 18.04 and 20.04, Rocky Linux 8 (x86-64 and ARM64), Debian 10 (ARM64 and ARMv7). On each system, the main client package must be refused. Then `tapkvm-client-compat` (linked for glibc 2.17) installs, reports the version under both names, runs the full-screen launcher and is removed (`packaging/client/test-old-system.sh`). The glibc of the system must be older than 2.35.
 
