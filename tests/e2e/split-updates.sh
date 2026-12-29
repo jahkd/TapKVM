@@ -20,9 +20,13 @@ cd "$(dirname "$0")/../.."
 [ $# -ge 1 ] || { sed -n '2,21p' "$0"; exit 2; }
 DEB=$(realpath "$1"); IMAGE=${2:-tapkvm:e2e}; HERE=$PWD/tests/e2e
 # Any image with Python: one of the distribution tests, else the official one.
-PY=$(docker images --format '{{.Repository}}:{{.Tag}}' | grep -m1 '^tapkvm-unit-debian-13:' || echo python:3-slim)
+# It gets a name of this run: the distribution tests, which can run at the same time, delete
+# their old image when they make a new one.
+PY=tapkvm-split-python:$$
+unit=$(docker images --format '{{.Repository}}:{{.Tag}}' | grep -m1 '^tapkvm-unit-debian-13:' || true)
+[ -n "$unit" ] && docker tag "$unit" "$PY" 2>/dev/null || { docker pull -q python:3-slim >/dev/null && docker tag python:3-slim "$PY"; }
 W=$(mktemp -d); NET=tapkvm-split-$$; NAMES=()
-cleanup() { docker rm -f "${NAMES[@]}" >/dev/null 2>&1 || true; docker network rm "$NET" >/dev/null 2>&1 || true; rm -rf "$W"; }
+cleanup() { docker rm -f "${NAMES[@]}" >/dev/null 2>&1 || true; docker network rm "$NET" >/dev/null 2>&1 || true; docker rmi "$PY" >/dev/null 2>&1 || true; rm -rf "$W"; }
 trap cleanup EXIT
 # The releases of the stand-in: the next minor version of each part.
 next() { scripts/lib/version.sh "$1" | awk -F'[.-]' '{print $1 "." $2 + 1 ".0"}'; }
