@@ -464,6 +464,7 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: { name: "windows-${{ matrix.arch }}", path: in/native }
       - shell: pwsh
+        timeout-minutes: 10
         run: |
           # The signed folder exists on a tag only. A pull request tests with the zip that Windows built.
           $name = 'tapkvm-client-*-windows-${{ matrix.arch }}.zip'

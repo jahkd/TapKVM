@@ -32,6 +32,7 @@ jobs:
       - shell: bash
         run: scripts/package.sh windows --exe target/${{ matrix.target }}/release/tapkvm-client.exe --arch ${{ matrix.arch }} --out in
       - shell: pwsh
+        timeout-minutes: 10
         run: |
           $zip = (Get-ChildItem in/*.zip).FullName
           packaging\windows\setup.ps1 -Zip $zip -Out out

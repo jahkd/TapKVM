@@ -30,25 +30,14 @@ function Start-Piped([string]$arguments) {
     $i.UseShellExecute = $false; $i.RedirectStandardOutput = $true; $i.RedirectStandardError = $true
     [Diagnostics.Process]::Start($i)
 }
-Add-Type -TypeDefinition @'
-using System; using System.Runtime.InteropServices;
-public static class Freeze {
-    [DllImport("ntdll.dll")] public static extern int NtSuspendProcess(IntPtr process);
-}
-'@
-# A client that runs: its window. A computer of GitHub may have no graphics for it. Then a client
-# that has started and is stopped in the middle: its program file is in use, and Windows knows it.
+# A client that runs. A computer of GitHub may have no graphics for its window, and then it ends.
+# But it cannot end here: it writes a long log, and nobody reads it, thus it waits for a reader.
 function Start-Client {
-    $p = Start-Piped ''
-    if ($p.WaitForExit(8000)) {
-        Write-Host "  no window here ($($p.ExitCode)): $($p.StandardError.ReadToEnd().Trim())"
-        $p = Start-Piped ''
-        $path = $null
-        while (-not $path -and -not $p.HasExited) { try { $p.Refresh(); $path = $p.MainModule.FileName } catch { $path = $null } }
-        $r = [Freeze]::NtSuspendProcess($p.Handle)
-        Write-Host "  a client stopped in the middle ($r): $path"
-    }
-    Check 'a client runs' (-not $p.HasExited)
+    $env:RUST_LOG = 'trace'
+    try { $p = Start-Piped '' } finally { Remove-Item Env:RUST_LOG }
+    $ended = $p.WaitForExit(5000)
+    Check 'a client runs' (-not $ended)
+    if ($ended) { Write-Host "        it ended ($($p.ExitCode)) after $($p.StandardError.ReadToEnd().Length) characters" }
     $p
 }
 function Check-Version([string]$what) {
