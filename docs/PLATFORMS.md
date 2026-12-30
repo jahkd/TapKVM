@@ -138,6 +138,10 @@ package also installs `tapkvm-viewer` (the name up to 1.0.14) as a link to it.
 | Screen that only shows the box (Preferences → Full screen at login) | yes | yes | yes | yes |
 | Built on the release machine | yes | no: on a Mac, `scripts/build-macos.sh` | yes | yes |
 
+**What the Android app has:** picture, sound, remote keyboard and mouse, snapshots
+and recording, with a volume and a picture size of its own. It has no macros and no
+power actions ([ANDROID.md](ANDROID.md)).
+
 ## What a Raspberry Pi 3B and up changes for the box
 
 - The HDMI capture board plugs into the camera connector, which has two lanes

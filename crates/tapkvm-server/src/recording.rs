@@ -14,7 +14,7 @@
 //!   in memory) or the optional time limit is reached.
 
 use crate::app::App;
-use crate::mkv::{self, MkvWriter};
+use crate::mkv::{self, MkvWriter, audio_ts};
 use serde::Serialize;
 use std::io::BufWriter;
 use std::path::{Path, PathBuf};
@@ -287,18 +287,6 @@ struct Open {
     audio_next_us: Option<u64>,
 }
 
-/// Audio timestamp: packets arrive in bursts (one Ogg page holds several), so
-/// they are laid end to end by their durations; we resync to the arrival time
-/// only after a real gap or drift (> 200 ms), e.g. when audio resumes.
-pub fn audio_ts(next: &mut Option<u64>, arrival_us: u64, dur_us: u64) -> u64 {
-    let ts = match *next {
-        Some(n) if arrival_us.abs_diff(n) <= 200_000 => n,
-        _ => arrival_us,
-    };
-    *next = Some(ts + dur_us.max(1000));
-    ts
-}
-
 /// Messages from the async forwarder to the writer thread.
 enum Msg {
     Media(Arc<crate::hub::Media>),
@@ -511,7 +499,12 @@ fn open(app: &App, dir: &Path, key_au: &[u8], h: &FrameHeader) -> std::io::Resul
     let name = file_name(&app.server_name());
     let path = dir.join(&name);
     let f = std::fs::OpenOptions::new().write(true).create_new(true).open(&path)?;
-    let w = MkvWriter::new(BufWriter::with_capacity(256 * 1024, f), &mkv::VideoTrack { width, height, avcc }, audio)?;
+    let w = MkvWriter::new(
+        BufWriter::with_capacity(256 * 1024, f),
+        concat!("tapkvm-server ", env!("CARGO_PKG_VERSION")),
+        &mkv::VideoTrack { width, height, avcc },
+        audio,
+    )?;
     {
         let mut st = app.recorder.status.lock().unwrap();
         st.file = Some(name.clone());

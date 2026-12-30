@@ -83,6 +83,7 @@ fun SettingsScreen(m: AppModel, version: String, snack: @Composable () -> Unit =
         Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
     Heading("This app")
+    PageRow("Permissions", if (m.permits.values.any { !it }) "Something is off" else "All allowed") { m.show(Screen.Permissions(first = false)) }
     PageRow("About", "Version $version, licence and project page") { m.show(Screen.About) }
     PageRow("Diagnostics", "What runs on this phone, for a fault report") { m.show(Screen.Diagnostics) }
 }
@@ -136,8 +137,8 @@ private fun PageRow(title: String, detail: String, open: () -> Unit) {
 
 /** Settings and its pages: a top bar and a column that scrolls. On a wide window it keeps a readable width in the middle. */
 @Composable
-private fun SettingsPage(m: AppModel, title: String, backLabel: String, snack: @Composable () -> Unit, content: @Composable ColumnScope.() -> Unit) {
-    Scaffold(topBar = { TopBar(title, back = { m.back() }, backLabel = backLabel) }, snackbarHost = snack) { pad ->
+fun SettingsPage(m: AppModel, title: String, backLabel: String, snack: @Composable () -> Unit, back: Boolean = true, content: @Composable ColumnScope.() -> Unit) {
+    Scaffold(topBar = { TopBar(title, back = if (back) ({ m.back() }) else null, backLabel = backLabel) }, snackbarHost = snack) { pad ->
         Box(Modifier.padding(pad).fillMaxSize(), contentAlignment = Alignment.TopCenter) {
             Column(
                 Modifier.widthIn(max = 640.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
@@ -195,7 +196,7 @@ fun DiagnosticsScreen(m: AppModel, snack: @Composable () -> Unit = {}) = Setting
     OutlinedButton(onClick = { scope.launch { clip.setClipEntry(ClipEntry(ClipData.newPlainText("TapKVM diagnostics", text))) } }) { Text("Copy") }
 }
 
-private const val BACK_TO_SETTINGS = "Back to settings"
+const val BACK_TO_SETTINGS = "Back to settings"
 
 /** What the update is doing, in words, or null when nothing happened yet. */
 fun updateText(u: UpdateState): String? = when (u) {

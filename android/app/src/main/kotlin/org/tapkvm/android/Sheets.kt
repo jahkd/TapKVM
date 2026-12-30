@@ -1,5 +1,9 @@
 package org.tapkvm.android
 
+import kotlin.math.roundToInt
+import androidx.compose.material3.rememberSliderState
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.material3.Slider
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Spacer
@@ -12,6 +16,9 @@ import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Fullscreen
 import androidx.compose.material.icons.outlined.KeyboardCommandKey
 import androidx.compose.material.icons.outlined.LockOpen
+import androidx.compose.material.icons.outlined.FiberManualRecord
+import androidx.compose.material.icons.outlined.PhotoCamera
+import androidx.compose.material.icons.outlined.StopCircle
 import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.QueryStats
@@ -38,6 +45,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.VolumeOff
+import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Button
@@ -116,6 +125,7 @@ private fun OpenSheet(m: AppModel, s: Sheet, scanner: @Composable () -> Unit, di
                 Sheet.TypeText -> TypeText(m)
                 Sheet.PictureSize -> PictureSize(m)
                 Sheet.VideoDecoding -> VideoDecoding(m)
+                Sheet.Sound -> SoundOfBox(m)
             }
         }
     }
@@ -369,12 +379,12 @@ private fun Remove(m: AppModel, s: Sheet.Remove) {
 }
 
 @Composable
-private fun Toggle(icon: ImageVector, label: String, on: Boolean, change: () -> Unit) {
+private fun Toggle(icon: ImageVector, label: String, on: Boolean, enabled: Boolean = true, change: () -> Unit) {
     ListItem(
         leadingContent = { Icon(icon, null) },
-        trailingContent = { Switch(checked = on, onCheckedChange = null) },
+        trailingContent = { Switch(checked = on, onCheckedChange = null, enabled = enabled) },
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-        modifier = Modifier.toggleable(value = on, role = Role.Switch, onValueChange = { change() }),
+        modifier = Modifier.toggleable(value = on, enabled = enabled, role = Role.Switch, onValueChange = { change() }),
     ) { Text(label) }
 }
 
@@ -397,6 +407,10 @@ private fun More(m: AppModel) {
     MenuRow(Icons.Outlined.AspectRatio, "Picture size", m.fit.label) { m.open(Sheet.PictureSize) }
     MenuRow(Icons.Outlined.Memory, "Video decoding", m.decoding.label) { m.open(Sheet.VideoDecoding) }
     MenuRow(Icons.Outlined.Refresh, "Refresh the picture") { m.newPicture() }
+    MenuRow(Icons.Outlined.PhotoCamera, "Save snapshot", "Saved in $PICTURES") { m.snapshot() }
+    val time = m.stream.recording
+    MenuRow(if (time == null) Icons.Outlined.FiberManualRecord else Icons.Outlined.StopCircle, if (time == null) "Start recording" else "Stop recording", if (time == null) "Picture and sound, saved in $MOVIES" else clock(time)) { m.toggleRecording() }
+    MenuRow(speaker(m.muted), "Sound", soundLine(m)) { m.open(Sheet.Sound) }
     Toggle(Icons.Outlined.Fullscreen, "Full screen", m.fullScreen) { m.toggleFullScreen() }
     Toggle(Icons.Outlined.QueryStats, "Statistics", m.statistics) { m.toggleStatistics() }
 }
@@ -412,6 +426,42 @@ private fun VideoDecoding(m: AppModel) {
     Title("Video decoding")
     Small(m.decodingHint)
     Choice(Decoding.entries, m.decoding, { it.label }, m::chooseDecoding)
+}
+
+/** The speaker, with or without the line through it. */
+fun speaker(muted: Boolean): ImageVector = if (muted) Icons.AutoMirrored.Outlined.VolumeOff else Icons.AutoMirrored.Outlined.VolumeUp
+
+/** The sound of the open box in a few words. */
+fun soundLine(m: AppModel): String = when {
+    !m.stream.sound -> "This box sends no sound"
+    m.muted -> "Muted"
+    else -> "Volume ${m.volume} %"
+}
+
+/** Volume and mute of the open box. They work only while the box sends sound, as in the desktop client. */
+@Composable
+private fun SoundOfBox(m: AppModel) {
+    val works = m.stream.sound
+    val shown = if (m.muted) 0 else m.volume
+    val slider = rememberSliderState(shown.toFloat(), 0, 0f..100f)
+    // The mute switch moves the slider too.
+    LaunchedEffect(shown) { if (slider.value.roundToInt() != shown) slider.value = shown.toFloat() }
+    Title("Sound")
+    Small(if (works) "For ${(m.screen as? Screen.Viewer)?.name ?: "this box"} only. The volume keys of the phone change the volume of all apps." else "This box sends no sound.")
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Slider(
+            state = slider,
+            onValueChange = {
+                slider.value = it
+                m.changeVolume(it.roundToInt(), false)
+            },
+            onValueChangeFinished = { m.changeVolume(m.volume, true) },
+            enabled = works,
+            modifier = Modifier.weight(1f).testTag("volume").semantics { contentDescription = "Volume" },
+        )
+        Text("$shown %", style = MaterialTheme.typography.bodyMedium)
+    }
+    Toggle(speaker(true), "Mute", m.muted, works) { m.toggleMute() }
 }
 
 /** One of [all], as radio buttons. */

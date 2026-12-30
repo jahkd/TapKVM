@@ -120,7 +120,7 @@ Rules:
 | **+** / **−** | Volume ±10 % |
 | **S** | Statistics overlay: stream format, received fps/bitrate, the video decoder, decode errors and skipped frames, audio queue, A/V offset. It also shows how the link is protected |
 | **R** | Start or stop recording (File → Start recording, see [Record](#record)) |
-| **P** | Save a PNG snapshot of the picture (`tapkvm-YYYY-MM-DD_HH-MM-SS-mmm.png`, UTC) to the snapshots folder. This is Pictures, unless Preferences name a different folder |
+| **P** | Save a PNG snapshot of the picture (`tapkvm-YYYY-MM-DD_HH-MM-SS-mmm.png`, local time) to the snapshots folder. This is Pictures, unless Preferences name a different folder |
 | **Ctrl+I** | Connection details: server, version, the account you are signed in as, and encryption. The route: this network, or over the internet through the tunnel of the box. Also the hostname of the tunnel, the fingerprint of the certificate (with *Copy*), picture, quality level, mouse type, and who controls |
 | **Ctrl+,** | Preferences |
 | **Ctrl+W** / **Ctrl+Q** | Back to the server list / quit. While you control the source, Quit (and closing the window) first asks for confirmation (*Quit while controlling the source?*). To stop this question, turn off Preferences → *ask before closing while controlling a source* (on by default) |
@@ -236,7 +236,12 @@ The statistics (**S**) show the decoder in use and the size of the picture. If t
 
 ## Record
 
-File → Start recording, the *Record* button on the toolbar, or **R** records what the window shows. The picture is saved as H.264 (`.h264`) and the sound as Ogg/Opus (`.ogg`). File → Stop recording (or **R** again) stops and saves. The files go to `Videos/TapKVM` in your home folder, or to the snapshots folder if Preferences name one. To join them into one file: `ffmpeg -i clip.h264 -i clip.ogg -c copy clip.mkv`.
+File → Start recording, the *Record* button on the toolbar, or **R** records what the window shows. File → Stop recording (or **R** again) stops and saves. The recording is one Matroska file (`.mkv`) with the picture and the sound, as the box sends them (D227). VLC and other video players open it.
+
+- **Folder:** `Videos/TapKVM` in your home folder, or the snapshots folder if Preferences name one.
+- **Name:** the local date and time, for example `tapkvm-2026-12-31_00-09-34-446.mkv`. A snapshot has the same name with `.png`.
+- **Sound:** the box sends sound only while its source plays sound. If none came, the message after the stop says it.
+- **Another picture size:** the recording continues in a second file, with `-2` in its name.
 
 The box itself can also record to Matroska on a USB drive or network share (docs/OPERATIONS.md).
 

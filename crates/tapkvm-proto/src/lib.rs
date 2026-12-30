@@ -14,9 +14,12 @@
 use serde::{Deserialize, Serialize};
 
 pub mod api;
+pub mod audio_out;
 pub mod h264;
+pub mod mkv;
 pub mod mouse;
-#[cfg(feature = "test-support")]
+pub mod record;
+#[cfg(any(test, feature = "test-support"))]
 pub mod samples;
 pub mod yuv;
 

@@ -85,7 +85,7 @@ HDMI source ──► │ C790 (TC358743) ─CSI─► /dev/video0              
 | `clock.rs`, `sdnotify.rs`, `monitor.rs` | Clock sanity (G2), systemd ready/watchdog (G1), monitors: clock, power/throttling, scheduled backups (G9) |
 | `alerts.rs`, `syslog.rs` | Outgoing alerts through `curl` (webhook/ntfy/SMTP, G8). RFC 5424 UDP syslog (G18). Both subscribe to the event log |
 | `audit_forward.rs` | A copy of each audit entry to a syslog server or webhook (D114) |
-| `recording.rs`, `mkv.rs` | Server-side recording: hub subscriber → Matroska writer (G13) |
+| `recording.rs`, `mkv.rs` | Server-side recording: hub subscriber → Matroska writer (G13, in `tapkvm-proto`) |
 | `ha.rs`, `rtsp.rs`, `mqtt.rs`, `ha_mqtt.rs` | Home Assistant (D43): RTSP camera (hub subscriber → RTP over TCP or UDP, Digest auth against `ha_logins`) and MQTT discovery status card |
 | `kvm/`, `netd_kvm.rs` | Remote keyboard/mouse (D44): `kvm_*` stream messages from connections with `kvm.control` → HID reports on `/dev/hidg0`/`hidg1`. Or the reports go to the serial port of an external adapter (D72) that netd grants (writer thread, one controller, auto release). netd creates the USB gadget in configfs. `kvm/` also has typed text and macros (D73) and virtual media (D74) |
 | `console.rs` | Serial console of the source (D76) |
@@ -178,19 +178,18 @@ HDMI source ──► │ C790 (TC358743) ─CSI─► /dev/video0              
 | `gui/look.rs` | The look of the window (D182): colours, sizes, cards, the main button |
 | `gui/admin_page.rs` | The admin page of the box from this window (D185). It opens the page in the browser through a local proxy (`tapkvm-reach`). It also has the switch for the admin page over the internet |
 | `touch_theme.rs` | The colours of the desktop client and the Android app (android/DESIGN.md). Tests check their contrast |
-| `record.rs` | File → Start recording: the stream to H.264 and Ogg/Opus files. `tapkvm-test-client record` also uses it (files + JSON summary). That is the stream client of the tests (`bin/tapkvm-test-client.rs`, feature `test-tools`, never released, D144) |
+| `local_time.rs` | The names of snapshots and recordings, in local time. The recorder is in `tapkvm-proto` |
+| `ogg.rs` | The Ogg/Opus files of `tapkvm-test-client record` (files + JSON summary). That is the stream client of the tests (`bin/tapkvm-test-client.rs`, feature `test-tools`, never released, D144) |
 | `discover.rs` | mDNS browse |
 | `avsync.rs` | Audio slaved to the shown video pts (G7) |
 | `png.rs` | Dependency-free PNG encoder for snapshots (G5) |
 | `auto_update.rs`, `update.rs`, `github_update.rs`, `mac_bundle.rs`, `package_update.rs` | Updates (G12, D170). `auto_update.rs` decides when to check and what to install without a question. `github_update.rs` gets a signed release from GitHub. `update.rs` gets a build from the box over the pinned connection, only after a click. `mac_bundle.rs` replaces a Mac app as a whole. `package_update.rs` is the root service of a .deb or .rpm, and the wish that a client gives it (D198) |
-| `ogg.rs` | Ogg/Opus writer |
-| `audio_out.rs` | Smooth sound over a jittery link: an adaptive buffer between the network and the sound device (D134) |
 | `kiosk.rs` | Preferences → Full screen at login: a screen that only shows the box (D131, D144). It works on Windows (a "Run" entry), macOS (a LaunchAgent) and Linux (it hands over to `tapkvm-client-kiosk`, a user service) |
 | `winconsole.rs` | Windows: the client is a window program, yet borrows the terminal it was started from for its messages (D130) |
 
 **Other crates:**
 
-- `tapkvm-proto`: frame header and JSON control messages shared by server and clients, the Android app included. For the two apps: what a stream says about its pictures (`h264.rs`), and the way from the decoder to the colours of the screen (`yuv.rs`).
+- `tapkvm-proto`: frame header and JSON control messages shared by server and clients, the Android app included. For the two apps: what a stream says about its pictures (`h264.rs`), and the way from the decoder to the colours of the screen (`yuv.rs`). Also the buffer between the network and the sound device (`audio_out.rs`, D134). The recorder of the apps (`record.rs`, D227) and the Matroska writer that the box uses too (`mkv.rs`).
 - `tapkvm-pkg`: the signed update package format (manifest, signing, checks, unpacking). It also has the check of the signed checksum list of a release (`release.rs`). The server, the client, the Android app and `cargo xtask bundle` use it.
 - `tapkvm-reach`: the way to a box (D159). It has the private network first, then the Cloudflare tunnel (`route.rs`, `schedule.rs`). It also has the end of the tunnel in the app (`forward.rs`, `pipe.rs`) and the rules for a first contact (`first_contact.rs`). `page.rs` is the admin page in the apps: the calls to the box and the proxy on `127.0.0.1` (D185). The server, the client and the Android app use it. `restart.rs` is the countdown to a restart of the box, as both apps show it (D198). `video_queue.rs` is the queue between the stream and the video decoder in both apps (D215).
 - `tapkvm-android` (`android/`): the Android app (D166). The screens are Kotlin and Jetpack Compose (`android/app/`). The Rust engine (`android/src/`) has connections, pairing, decoding and updates (docs/ANDROID.md).

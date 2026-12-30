@@ -4,6 +4,7 @@ import android.content.pm.ActivityInfo
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import java.time.LocalDateTime
 
 /** Runs network work off the main thread and hands the result back on it. Tests run it at once. */
 interface Runner {
@@ -35,6 +36,9 @@ sealed interface Screen {
     data object Settings : Screen
     data object About : Screen
     data object Diagnostics : Screen
+
+    /** What Android allows the app (D228). [first]: before the first use, with the reasons. */
+    data class Permissions(val first: Boolean) : Screen
 
     /** The admin page of a box; [from]: the screen it was opened on. */
     data class AdminPage(val address: String, val name: String, val link: String, val from: Screen) : Screen {
@@ -79,6 +83,7 @@ sealed interface Sheet {
     data object TypeText : Sheet
     data object PictureSize : Sheet
     data object VideoDecoding : Sheet
+    data object Sound : Sheet
 }
 
 /** The app's own update (D171). */
@@ -93,6 +98,9 @@ sealed interface UpdateState {
     data class Installing(val version: String) : UpdateState
     data class Failed(val reason: String) : UpdateState
 }
+
+/** The setting that says that the page of the first start was shown. */
+const val PERMISSIONS_SEEN = "permissions-seen"
 
 const val DAY_MS = 24L * 60 * 60 * 1000
 
@@ -160,6 +168,33 @@ class AppModel(
     var localNetwork: LocalNetwork by mutableStateOf(LocalNetwork.Allowed)
         private set
 
+    /** The permissions that this Android has a question for, and whether each is allowed. */
+    var permits: Map<Permit, Boolean> by mutableStateOf(emptyMap())
+        private set
+
+    /** Shows Android's question, or its settings when Android shows none (set by the activity). */
+    var askPermit: (Permit) -> Unit = {}
+
+    /** Opens the page of the app in Android's settings (set by the activity). */
+    var androidSettings: () -> Unit = {}
+
+    /** The permissions as Android has them now: at the start, and each time the app comes back. */
+    fun permits(now: Map<Permit, Boolean>) {
+        permits = now
+        localNetwork(if (now[Permit.Nearby] == false) LocalNetwork.Off else LocalNetwork.Allowed)
+    }
+
+    /** The first start: say what the permissions are for, before Android asks (D228). */
+    fun firstStart() {
+        if (screen == Screen.Boxes && firstPageNeeded(prefs.get(PERMISSIONS_SEEN, "") == "yes", permits)) screen = Screen.Permissions(first = true)
+    }
+
+    fun permissionsSeen() {
+        prefs.put(PERMISSIONS_SEEN, "yes")
+        screen = Screen.Boxes
+        engine.watch(true)
+    }
+
     /** Shows Android's question, or its settings, for Nearby devices (set by the activity). */
     var askLocalNetwork: () -> Unit = {}
 
@@ -167,8 +202,133 @@ class AppModel(
     var sticky: Set<String> by mutableStateOf(emptySet())
         private set
 
+    /** The sound of the open stream. Each box keeps its own volume and mute (D226). */
+    var muted: Boolean by mutableStateOf(false)
+        private set
+    var volume: Int by mutableStateOf(100)
+        private set
+
+    /** Ask Android for the speaker, and give it back (set by the activity). */
+    var takeSpeaker: () -> Boolean = { true }
+    var leaveSpeaker: () -> Unit = {}
+    private var hasSpeaker = false
+
     init {
         engine.videoDecoding(decoding.name)
+    }
+
+    private fun soundKey(address: String) = "sound ${addressKey(address)}"
+
+    /** The volume and the mute of the box, before its stream opens. */
+    private fun soundOf(address: String) {
+        val kept = prefs.get(soundKey(address), "").split(' ')
+        volume = kept[0].toIntOrNull()?.coerceIn(0, 100) ?: 100
+        muted = "muted" in kept
+        playSound()
+    }
+
+    private fun keepSound() {
+        val v = screen as? Screen.Viewer ?: return
+        prefs.put(soundKey(v.address), if (muted) "$volume muted" else "$volume")
+    }
+
+    private fun playSound() = engine.sound(!muted && volume > 0, volume)
+
+    fun toggleMute() {
+        muted = !muted
+        // Sound at volume 0 is no sound.
+        if (!muted && volume == 0) volume = 50
+        if (muted) giveSpeakerBack()
+        playSound()
+        keepSound()
+    }
+
+    /** The slider. While it moves ([done] is false), the choice is not saved. */
+    fun changeVolume(to: Int, done: Boolean) {
+        volume = to.coerceIn(0, 100)
+        muted = false
+        playSound()
+        if (done) keepSound()
+    }
+
+    /** Android changed who can play. */
+    fun focus(f: Focus) {
+        if (!hasSpeaker) return
+        when (f) {
+            Focus.Gained -> playSound()
+            Focus.Paused -> engine.sound(false, volume)
+            Focus.Lost -> quiet("Another app plays now. The sound of the box is muted.")
+            Focus.Unplugged -> quiet("The headphones are out. The sound of the box is muted.")
+        }
+    }
+
+    /** Muted for this stream only: the choice of the user is not changed. */
+    private fun quiet(why: String) {
+        giveSpeakerBack()
+        muted = true
+        playSound()
+        note = why
+    }
+
+    private fun giveSpeakerBack() {
+        if (hasSpeaker) leaveSpeaker()
+        hasSpeaker = false
+    }
+
+    /** The app takes the speaker only when the box really sends sound: a silent stream does not stop music. */
+    private fun followSound() {
+        if (stream.playing && !muted && !hasSpeaker) {
+            hasSpeaker = takeSpeaker()
+            if (!hasSpeaker) quiet("The phone is in use for a call. The sound of the box is muted.")
+        }
+    }
+
+    /** Copies a complete recording to the gallery (set by the activity). Throws when that does not work. */
+    var keepVideo: (String) -> Unit = {}
+
+    /** Saves what the viewer shows: its width, its height, a name, and then the reason or null (set by the activity). */
+    var keepPicture: (Int, Int, String, (String?) -> Unit) -> Unit = { _, _, _, _ -> }
+
+    /** The time of this phone, for the names of files. */
+    var now: () -> LocalDateTime = LocalDateTime::now
+
+    /** The picture of the box as a file (D227). */
+    fun snapshot() {
+        sheet = null
+        if (stream.width == 0 || stream.height == 0) {
+            note = "No picture to save yet."
+            return
+        }
+        keepPicture(stream.width, stream.height, captureName(now())) { why ->
+            note = why?.let { "The snapshot is not saved: $it" } ?: "Snapshot saved in $PICTURES."
+        }
+    }
+
+    fun toggleRecording() {
+        sheet = null
+        if (stream.recording != null) {
+            keepRecordings()
+            return
+        }
+        val err = engine.record(captureName(now()))
+        if (err.isNotEmpty()) note = err else poll()
+    }
+
+    /** End the recording, and copy what is complete to the gallery. What does not go there stays for the next time.
+     *  [why]: it ended by itself. */
+    private fun keepRecordings(why: String = "") {
+        stream = stream.copy(recording = null)
+        runner.run({
+            val r = Json.recorded(engine.stopRecording())
+            r to r.files.mapNotNull { f -> runCatching { keepVideo(f) }.exceptionOrNull() }.firstOrNull()
+        }) { (r, failed) ->
+            val quiet = if (r.sound == false) " (no sound came)" else ""
+            when {
+                failed != null -> note = "The recording is not in the gallery yet: ${failed.message ?: failed.javaClass.simpleName}. TapKVM tries again at its next start."
+                r.error.isNotEmpty() -> note = r.error
+                r.files.isNotEmpty() -> note = "$why Recording saved in $MOVIES$quiet.".trim()
+            }
+        }
     }
 
     /** Read the saved boxes and the boxes found again (each second while the list shows). */
@@ -177,9 +337,13 @@ class AppModel(
         val saved = boxes.map { addressKey(it.address) }.toSet()
         nearby = Json.found(engine.nearby()).filter { addressKey(it.address) !in saved }
         if (screen is Screen.Viewer) {
+            val recorded = stream.recording != null
             stream = Json.stream(engine.stream())
             surface = stream.surface
             if (stream.say.isNotEmpty()) note = stream.say
+            // It ended by itself, for example on a full phone: the message says why, and what is there is kept.
+            if (recorded && stream.recording == null) keepRecordings(stream.say)
+            followSound()
         }
         (sheet as? Sheet.Page)?.let(::followBox)
         installReady()
@@ -399,14 +563,19 @@ class AppModel(
         val v = screen as? Screen.Viewer ?: return
         if (stream.control) engine.control(false)
         engine.close()
+        giveSpeakerBack()
+        if (stream.recording != null) keepRecordings()
         reopen = v
     }
 
     /** The app comes back: the stream that was open starts again. */
     fun started() {
+        // A recording that Android cut off when it ended the app.
+        keepRecordings()
         val v = reopen ?: return
         reopen = null
         if (screen != v) return
+        soundOf(v.address)
         val err = engine.open(v.address)
         if (err.isNotEmpty()) {
             note = why(v.address, err)
@@ -491,6 +660,7 @@ class AppModel(
     fun remove() {
         val r = sheet as? Sheet.Remove ?: return
         engine.remove(r.address)
+        prefs.put(soundKey(r.address), "")
         sheet = null
         note = "Removed ${r.name}."
         poll()
@@ -503,6 +673,7 @@ class AppModel(
             sheet = Sheet.SignIn(b.address, b.name)
             return
         }
+        soundOf(b.address)
         val err = engine.open(b.address)
         if (err.isNotEmpty()) {
             note = why(b.address, err)
@@ -832,6 +1003,8 @@ class AppModel(
             }
             screen is Screen.Viewer -> {
                 engine.close()
+                giveSpeakerBack()
+                if (stream.recording != null) keepRecordings()
                 screen = Screen.Boxes
                 engine.watch(true)
                 poll()
@@ -841,7 +1014,8 @@ class AppModel(
                 screen = Screen.Boxes
                 engine.watch(true)
             }
-            screen == Screen.About || screen == Screen.Diagnostics -> screen = Screen.Settings
+            screen == Screen.Permissions(first = true) -> permissionsSeen()
+            screen == Screen.About || screen == Screen.Diagnostics || screen is Screen.Permissions -> screen = Screen.Settings
             else -> return false
         }
         return true

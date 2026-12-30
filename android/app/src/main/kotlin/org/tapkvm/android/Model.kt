@@ -1,5 +1,6 @@
 package org.tapkvm.android
 
+import java.util.Locale
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -64,7 +65,23 @@ data class StreamInfo(
     val surface: Int = 0,
     /** A short message to show once. */
     val say: String = "",
+    /** The box can send sound. */
+    val sound: Boolean = true,
+    /** The sound device of the phone is open for this stream. */
+    val playing: Boolean = false,
+    /** The seconds of the recording, while one runs (D227). */
+    val recording: Int? = null,
 )
+
+/** The recordings that wait for the gallery, and how the last one ended. */
+data class Recorded(val files: List<String>, val sound: Boolean?, val error: String)
+
+/** `0:07`, `12:34` or `1:02:03`. */
+fun clock(seconds: Int): String {
+    val s = "%02d".format(Locale.ROOT, seconds % 60)
+    val m = seconds / 60
+    return if (m < 60) "$m:$s" else "${m / 60}:${"%02d".format(Locale.ROOT, m % 60)}:$s"
+}
 
 /** The button on the card of a restart. [Asked]: the box has not answered yet. */
 enum class Postpone { No, Offer, Asked }
@@ -154,6 +171,9 @@ object Json {
             restart = o.optJSONObject("restart")?.let(::restart),
             surface = o.optInt("surface"),
             say = o.text("say"),
+            sound = o.optBoolean("sound", true),
+            playing = o.optBoolean("playing"),
+            recording = if (o.isNull("recording")) null else o.optInt("recording"),
         )
     }
 
@@ -169,6 +189,11 @@ object Json {
 
     /** A string value, empty when the engine left it out. Android's org.json reads null as "null". */
     private fun JSONObject.text(key: String): String = if (isNull(key)) "" else optString(key)
+
+    fun recorded(s: String): Recorded {
+        val o = JSONObject(s)
+        return Recorded(strings(o.getJSONArray("files").toString()), if (o.isNull("sound")) null else o.optBoolean("sound"), o.text("error"))
+    }
 
     fun strings(s: String): List<String> {
         val a = JSONArray(s)

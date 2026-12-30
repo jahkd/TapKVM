@@ -91,6 +91,7 @@ export!(Java_org_tapkvm_android_Engine_start, |env, dir: JString<'l>, sealer: JO
     ENGINE.get_or_init(|| {
         let mut e = Engine::new(Some(std::path::Path::new(&dir).join("boxes.json")), Box::new(sealer), sink);
         e.name_device(&model);
+        e.sound = std::sync::Arc::new(crate::sound::Sound::new(Box::new(crate::sound_sys::Android)));
         Mutex::new(e)
     });
     Ok(())
@@ -111,6 +112,11 @@ export!(Java_org_tapkvm_android_Engine_surface, |env, surface: JObject<'l>| -> (
 export!(Java_org_tapkvm_android_Engine_videoHardware, |env, limits: JString<'l>| -> () {
     let t = text(env, &limits)?;
     with(|e| e.decoding.set_caps(&t));
+    Ok(())
+});
+
+export!(Java_org_tapkvm_android_Engine_sound, |_env, on: jboolean, volume: jint| -> () {
+    with(|e| e.sound.set(on, u32::try_from(volume).unwrap_or(0)));
     Ok(())
 });
 
@@ -239,6 +245,18 @@ export!(Java_org_tapkvm_android_Engine_close, |_env| -> () {
     with(|e| e.close());
     Ok(())
 });
+
+export!(Java_org_tapkvm_android_Engine_record, |env, name: JString<'l>| -> JString<'l> {
+    let n = text(env, &name)?;
+    let r = with(|e| e.record(&n));
+    out(env, r)
+});
+
+export!(Java_org_tapkvm_android_Engine_stopRecording, |env| -> JString<'l> {
+    let r = with(|e| e.stop_recording());
+    out(env, r)
+});
+
 export!(Java_org_tapkvm_android_Engine_stream, |env| -> JString<'l> {
     let s = with(|e| e.stream());
     out(env, s)

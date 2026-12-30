@@ -22,7 +22,7 @@
 #![cfg_attr(all(windows, feature = "gui"), windows_subsystem = "windows")]
 
 #[cfg(feature = "gui")]
-mod audio_out;
+use tapkvm_proto::audio_out;
 #[cfg(any(feature = "gui", test))]
 mod avsync;
 mod config;
@@ -42,11 +42,11 @@ mod kvm_input;
 /// Key combinations with no window system (shared with the Android engine).
 mod kvm_keys;
 // The Mac app replaced as a whole from its disk image (D198).
+mod local_time;
 mod mac_bundle;
 #[cfg(test)]
 mod moved_tests;
 mod net;
-mod ogg;
 // The update of a .deb or .rpm by the root service of the package (D198).
 #[cfg(all(target_os = "linux", feature = "gui"))]
 mod package_update;
@@ -55,7 +55,6 @@ mod package_update;
 mod pairing;
 #[cfg(feature = "gui")]
 mod png;
-mod record;
 mod tls;
 // The colours of the clients (android/DESIGN.md), tested here on the host.
 #[cfg(feature = "gui")]

@@ -12,8 +12,9 @@
 #   scripts/build-android.sh --lint      # clippy for Android and the app's JVM tests;
 #                                        # warnings fail it (check.sh); exits 3 when
 #                                        # the tools are not installed
-#   scripts/build-android.sh --ui-tests  # the app's screen tests on a running emulator
-#                                        # or phone (adb); exits 3 when none is there
+#   scripts/build-android.sh --ui-tests  # the sound tests of the engine and the app's screen
+#                                        # tests on a running emulator or phone (adb);
+#                                        # exits 3 when none is there
 #   scripts/build-all.sh android         # the same, through the build script
 #
 # Needs, found in this order:
@@ -148,6 +149,24 @@ fi
 if [ "$UI" = 1 ]; then
   ADB="$ANDROID_HOME/platform-tools/adb"
   if [ ! -x "$ADB" ] || ! "$ADB" get-state >/dev/null 2>&1; then echo "skipped: no emulator or phone on adb"; exit 3; fi
+  # The engine's tests that need Android itself: its Opus decoder and its sound device (android/src/sound_sys.rs).
+  abi=$("$ADB" shell getprop ro.product.cpu.abi | tr -d '\r')
+  case "$abi" in
+    arm64-v8a) triple=aarch64-linux-android ;;
+    x86_64) triple=x86_64-linux-android ;;
+    *) echo "error: the ABI $abi is not supported" >&2; exit 1 ;;
+  esac
+  made=$(cargo ndk-test --target "$abi" --platform "$API" --link-cxx-shared --locked --lib --no-run -p tapkvm-android 2>&1) || { printf '%s\n' "$made" >&2; exit 1; }
+  bin=$(sed -nE 's/.*Executable unittests [^(]*\((.*)\).*/\1/p' <<<"$made" | tail -1)
+  [ -x "$bin" ] || { echo "error: no engine tests for $abi" >&2; exit 1; }
+  on=/data/local/tmp/tapkvm-tests
+  "$ADB" shell "rm -rf $on; mkdir $on"
+  "$ADB" push -q "$bin" "$on/tests"
+  "$ADB" push -q "$(find "$ANDROID_NDK_HOME/toolchains" -path "*/$triple/libc++_shared.so" | head -1)" "$on/"
+  engine=$("$ADB" shell "cd $on && chmod 755 tests && LD_LIBRARY_PATH=. ./tests --nocapture --test-threads=1 sound_sys 2>&1; echo rc=\$?") || true
+  "$ADB" shell "rm -rf $on"
+  printf '%s\n' "$engine" | grep -E '^test |packets,|panicked|assert' || true
+  grep -q '^rc=0' <<<"$engine" && grep -qE '^test result: ok\. [1-9]' <<<"$engine" || { printf '%s\n' "$engine" >&2; echo "error: the engine tests on Android failed" >&2; exit 1; }
   # The screen tests use the fake engine (no native library); the dev flavour installs beside the released app.
   # Gradle also reports success when it could not install the app: count the tests that ran.
   RESULTS="$APP_OUT/outputs/androidTest-results/connected"; rm -rf "$RESULTS"

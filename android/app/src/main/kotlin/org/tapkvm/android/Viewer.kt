@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -44,11 +45,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Keyboard
+import androidx.compose.material.icons.outlined.FiberManualRecord
 import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.PhotoCamera
+import androidx.compose.material.icons.outlined.StopCircle
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -251,6 +256,8 @@ private fun ViewerBar(m: AppModel, v: Screen.Viewer, keyboard: Boolean, restart:
         colors = colors,
         insets = if (overlay) WindowInsets(0) else TopAppBarDefaults.windowInsets,
         actions = {
+            // An upright window has no room for a fourth button: there it is in More.
+            if (overlay) MuteButton(m)
             IconToggleButton(checked = keyboard, onCheckedChange = { toggleKeyboard() }, modifier = Modifier.testTag("keyboard-toggle")) {
                 Icon(if (keyboard) Icons.Filled.Keyboard else Icons.Outlined.Keyboard, if (keyboard) "Hide keys" else "Show keys")
             }
@@ -258,6 +265,16 @@ private fun ViewerBar(m: AppModel, v: Screen.Viewer, keyboard: Boolean, restart:
             IconButton(onClick = { m.open(Sheet.More) }) { Icon(Icons.Outlined.MoreVert, "More") }
         },
     )
+}
+
+/** Mutes the box. Not shown while the box sends no sound. */
+@Composable
+private fun MuteButton(m: AppModel) {
+    if (!m.stream.sound) return
+    IconButton(onClick = {
+        m.touchDock()
+        m.toggleMute()
+    }, modifier = Modifier.testTag("mute")) { Icon(speaker(m.muted), if (m.muted) "Unmute" else "Mute") }
 }
 
 /** Take or release the keyboard and mouse, with what the box said. */
@@ -306,24 +323,44 @@ private fun Messages(m: AppModel, modifier: Modifier) {
     val direction = LocalLayoutDirection.current
     val safe = WindowInsets.safeDrawing
     val side = with(density) { maxOf(safe.getLeft(this, direction), safe.getRight(this, direction)).toDp() }
-    Box(modifier.padding(horizontal = side)) {
-        textOverPicture(m.stream, m.statistics)?.let { text ->
-            Text(
-                text,
-                color = OnPicture,
-                fontFamily = if (m.statistics) FontFamily.Monospace else FontFamily.Default,
-                style = if (m.statistics) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium,
-                textAlign = if (m.statistics) TextAlign.Start else TextAlign.Center,
-                modifier = Modifier.align(if (m.statistics) Alignment.TopStart else Alignment.Center)
-                    .padding(horizontal = if (m.statistics) 8.dp else 16.dp, vertical = 8.dp)
-                    .widthIn(max = MESSAGE_WIDTH)
-                    .background(Color.Black.copy(alpha = 0.66f), MaterialTheme.shapes.small)
-                    .verticalScroll(rememberScrollState())
-                    .padding(8.dp),
-            )
-        }
-        if (m.stream.ended != null) Ended(m, Modifier.align(Alignment.Center))
+    Column(modifier.padding(horizontal = side)) {
+        m.stream.recording?.let { Recording(it, Modifier.align(Alignment.End)) }
+        Box(Modifier.weight(1f).fillMaxWidth()) { MessagesInTheMiddle(m) }
     }
+}
+
+/** The time of the recording. It takes no touches: *More* stops it. */
+@Composable
+private fun Recording(seconds: Int, modifier: Modifier) {
+    Row(
+        modifier.padding(8.dp).background(Color.Black.copy(alpha = 0.66f), MaterialTheme.shapes.small).padding(horizontal = 8.dp, vertical = 4.dp)
+            .testTag("recording"),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(10.dp).background(Color(0xFFE53935), CircleShape))
+        Text("Recording ${clock(seconds)}", color = OnPicture, style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+@Composable
+private fun BoxScope.MessagesInTheMiddle(m: AppModel) {
+    textOverPicture(m.stream, m.statistics)?.let { text ->
+        Text(
+            text,
+            color = OnPicture,
+            fontFamily = if (m.statistics) FontFamily.Monospace else FontFamily.Default,
+            style = if (m.statistics) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium,
+            textAlign = if (m.statistics) TextAlign.Start else TextAlign.Center,
+            modifier = Modifier.align(if (m.statistics) Alignment.TopStart else Alignment.Center)
+                .padding(horizontal = if (m.statistics) 8.dp else 16.dp, vertical = 8.dp)
+                .widthIn(max = MESSAGE_WIDTH)
+                .background(Color.Black.copy(alpha = 0.66f), MaterialTheme.shapes.small)
+                .verticalScroll(rememberScrollState())
+                .padding(8.dp),
+        )
+    }
+    if (m.stream.ended != null) Ended(m, Modifier.align(Alignment.Center))
 }
 
 /** The widest a message over the picture gets. */
@@ -562,6 +599,16 @@ private fun FullScreenDock(m: AppModel, keyboard: Boolean, toggleKeyboard: () ->
                 AssistChip(onClick = { m.open(Sheet.Keys) }, label = { Text("Keys") })
             }
             FilterChip(selected = m.statistics, onClick = m::toggleStatistics, label = { Text("Statistics") })
+            IconButton(onClick = {
+                m.touchDock()
+                m.snapshot()
+            }) { Icon(Icons.Outlined.PhotoCamera, "Save snapshot") }
+            val recording = m.stream.recording != null
+            IconButton(onClick = {
+                m.touchDock()
+                m.toggleRecording()
+            }) { Icon(if (recording) Icons.Outlined.StopCircle else Icons.Outlined.FiberManualRecord, if (recording) "Stop recording" else "Start recording") }
+            MuteButton(m)
             IconButton(onClick = m::toggleFullScreen, modifier = Modifier.testTag("dock-exit")) { Icon(Icons.Outlined.FullscreenExit, "Exit full screen") }
             IconButton(onClick = { m.open(Sheet.More) }) { Icon(Icons.Outlined.MoreVert, "More") }
         }

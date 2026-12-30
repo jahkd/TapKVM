@@ -14,7 +14,7 @@ You need no cloud service and no online account: the box serves everything itsel
 - **Repair a computer that does not start.** Push its power button through GPIO, start it with Wake-on-LAN, or open its serial console. A box with a USB device port can also show it a disk image as a USB drive.
 - **The picture comes back by itself.** The box restarts the capture, scans the HDMI input again and reloads the driver when a fault occurs. The apps keep the last picture with a message during that time.
 - **Reach it over the internet, if you want.** Your own Cloudflare tunnel carries the connection, encrypted from the app to the box.
-- **Record and connect.** Record to a USB drive or a network share. Send alerts to a webhook, ntfy or e-mail. Use the picture and the status in Home Assistant through RTSP and MQTT.
+- **Record and connect.** Record to a USB drive or a network share, or in the apps to your computer or phone. Send alerts to a webhook, ntfy or e-mail. Use the picture and the status in Home Assistant through RTSP and MQTT.
 - **Manage all of it on one admin page.** It has users, Wi-Fi, backups, signed updates with rollback, logs, files, a terminal and security checks.
 
 ![Example: a Raspberry Pi 3B with a C790 capture board and a Raspberry Pi Pico controls an HDMI source](docs/images/wiring/system-normal.svg)
@@ -116,7 +116,7 @@ Read the [security model](docs/SECURITY.md). Report a vulnerability privately, a
 | Build it, or run it in Docker | [docs/BUILD.md](docs/BUILD.md) · [docs/DOCKER.md](docs/DOCKER.md) |
 | Test it | [docs/TESTING.md](docs/TESTING.md) · by hand: [docs/TEST-PLAN.md](docs/TEST-PLAN.md) |
 | Add a board, a system or an adapter | [boards/README.md](boards/README.md) · [distros/README.md](distros/README.md) · [firmware/README.md](firmware/README.md) |
-| Know how it works, and why | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · [docs/DECISIONS.md](docs/DECISIONS.md) (D1–D225) |
+| Know how it works, and why | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · [docs/DECISIONS.md](docs/DECISIONS.md) (D1–D228) |
 | Write a client | [docs/PROTOCOL.md](docs/PROTOCOL.md) |
 | Know who makes it | [docs/MAINTAINER.md](docs/MAINTAINER.md) |
 | Take over the project, make a release | [docs/HANDOVER.md](docs/HANDOVER.md) · [docs/RELEASING.md](docs/RELEASING.md) |

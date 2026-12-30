@@ -60,16 +60,28 @@ interface EngineApi {
     /** *Video decoding*: the name of a [Decoding]. Also for the stream that is open. */
     fun videoDecoding(choice: String)
 
+    /** The sound of the stream on this phone: on or off, and the volume from 0 to 100 (D226). */
+    fun sound(on: Boolean, volume: Int)
+
     /** Whether *Automatic* uses the video hardware on Android (AUTOMATIC_USES_HARDWARE in android/src/decoder.rs). */
     fun automaticUsesHardware(): Boolean
 
     /** Start the stream to a box: "" or the reason (for example, not signed in). */
     fun open(address: String): String
 
-    /** Stop the stream. */
+    /** Stop the stream. A recording ends too. */
     fun close()
 
-    /** The stream: `{state, route, control, keyboard, width, height, fps, details, ended, restart: {text, reason, postpone}, surface, say}`. */
+    /** Record the open stream into a file with this name (D227): "" or the reason. */
+    fun record(name: String): String
+
+    /**
+     * End the recording, if there is one: `{files, sound, error}`. `files` are all complete
+     * recordings that are not in the gallery yet, also of a run before.
+     */
+    fun stopRecording(): String
+
+    /** The stream: `{state, route, control, keyboard, width, height, fps, details, ended, restart: {text, reason, postpone}, surface, say, sound, playing, recording}`. */
     fun stream(): String
 
     /** The pointer on the picture: x and y from 0 to 1, the buttons held, the wheel. */
@@ -157,9 +169,12 @@ object Engine : EngineApi {
     external override fun remove(address: String)
     external override fun videoHardware(limits: String)
     external override fun videoDecoding(choice: String)
+    external override fun sound(on: Boolean, volume: Int)
     external override fun automaticUsesHardware(): Boolean
     external override fun open(address: String): String
     external override fun close()
+    external override fun record(name: String): String
+    external override fun stopRecording(): String
     external override fun stream(): String
     external override fun pointer(x: Float, y: Float, buttons: Int, wheel: Int)
     external override fun control(take: Boolean)

@@ -45,7 +45,7 @@ These items work:
   exclude every file. A token sealed on one phone cannot open on another.
 - **Nearby devices on Android 17 (D167):** Android 17 blocks the local
   network for apps that target it until the user allows *Nearby devices*.
-  The app asks at the first start. While the permission is off, the list
+  The page of the first start asks for it. While the permission is off, the list
   shows a card with *Allow*, and an error for a box on this network says why.
   If Android shows no question, *Allow* opens the settings page of the app.
   Boxes reached through the internet work without it. Android 16 and older
@@ -160,9 +160,18 @@ These items work:
 - **Picture size:** four sizes (Stretch to window, Fit to window, Fill window,
   Actual size). Stretch is the default, as in the other clients. The app keeps the
   choice.
+- **Sound (D226):** the app plays the sound of the box on the speaker or the
+  headphones, as Android selects. *More → Sound* has the volume and *Mute*. Each
+  box keeps its own values. In landscape and in full screen, a speaker button
+  mutes the box. The volume keys of the phone change the volume of all apps.
+  - While the box sends no sound, the app says it, and the volume and *Mute* do not work.
+  - A call pauses the sound. The sound comes back after the call.
+  - If another app starts to play, or if you pull out the headphones, the app
+    mutes the box and says why. Your choice for the box does not change.
+  - The app stops the music of the phone only when the box sends sound.
 - **Full screen (D177):** a double tap on the picture, or the full screen
   button, hides the bars of the app and the system bars. A tap shows a
-  floating bar with *Take control* or *Release*, *Statistics*, *Exit full
+  floating bar with *Take control* or *Release*, *Statistics*, *Mute*, *Exit full
   screen* and *More*. In control, it also has the keys. It hides after 4 seconds. A
   swipe from the edge shows the system bars for a short time. A double tap or
   Back leaves full screen.
@@ -195,10 +204,28 @@ These items work:
   - The daily check runs also with the switch off. The app then only tells you
     about a new version. It does the same while Android does not allow
     installs from TapKVM. *Check for updates* installs the version.
-  - The app asks one time for the notification permission. It asks when you
-    select *Check for updates*, or before it installs an update. If Android must ask you to
+  - If you did not answer for notifications before, the app asks one time. It asks
+    when you select *Check for updates*, or before it installs an update. If Android must ask you to
     confirm while the app is in the background, a notification opens the
     question.
+- **Snapshots and recording (D227):** *More → Save snapshot* saves the
+  picture of the box to `Pictures/TapKVM` (PNG). *More → Start recording* saves
+  picture and sound to `Movies/TapKVM` (`.mkv`).
+  - Full screen has a button for each in its bar.
+  - The time of the recording shows over the picture. *More → Stop recording*
+    ends it.
+  - A recording also ends when you leave the box or the app. The app keeps it.
+  - The gallery and other video players of the phone show the files. The app
+    needs no permission for this.
+- **Permissions (D228):** at the first start, a page shows what the app asks
+  Android for, with the reason and *Allow*. *Continue* closes the page, also
+  when you allow nothing.
+  - *Notifications* is on the page, and *Nearby devices* on Android 17.
+  - The scanner asks for the camera when you open it the first time.
+  - Later starts do not ask again. *Settings → Permissions* shows each permission
+    and has *Allow*. If Android shows no question, the settings page of Android opens.
+  - Snapshots and recordings need no permission on Android 13 to 17. The app can
+    add its own files. It cannot see your other photos and videos.
 - **Any screen size:** the list is one column on a phone held upright. It
   becomes a grid on wider windows (cards at least 270 dp wide). In landscape,
   the top bar of the viewer floats over the picture. The viewer is always landscape, also
@@ -213,8 +240,7 @@ These items work:
 
 These items do not work yet:
 
-- Sound, recording, snapshots, the clipboard of the box, macros, power and
-  Wake-on-LAN. No build lists them. The admin page of the box has its settings
+- The clipboard of the box, macros, power and Wake-on-LAN. No build lists them. The admin page of the box has its settings
   and its updates.
 - Gestures other than a tap and a drag (for example, a right click or a
   scroll).
@@ -275,11 +301,13 @@ Install on a phone or emulator with `adb install -r dist/prod/bin/android/tapkvm
 
 - **Rust** (on a PC, `cargo test -p tapkvm-android`): `admin_page_tests.rs`, `engine_tests.rs`,
   `live_tests.rs`, `decoder_tests.rs`, `surface_tests.rs`, `pairing_tests.rs`,
-  `scan_tests.rs`, `update_tests.rs`, and the tests in `keys.rs`, `lib.rs`, `status.rs`, `store.rs` and
+  `scan_tests.rs`, `sound_tests.rs`, `update_tests.rs`, and the tests in `keys.rs`, `lib.rs`, `status.rs`, `store.rs` and
   `window.rs`.
 - **Kotlin on the JVM** (`--lint`): the tests in `android/app/src/test`, for
-  example `AdminPageTest`, `AppModelTest`, `UpdateModelTest`, `VideoTest` and `ViewerModelTest`. The fake
+  example `AdminPageTest`, `AppModelTest`, `SoundTest`, `UpdateModelTest`, `VideoTest` and `ViewerModelTest`. The fake
   engine is in `android/app/src/sharedTest`.
+- **On Android** (`--ui-tests`): the tests in `android/src/sound_sys.rs`, with the Opus decoder and the
+  sound device of Android. They need a running emulator or phone, as do the Compose screens.
 - **Compose screens** (`--ui-tests`): `ScreensTest`, `ScreenSizesTest`,
   `AdminPageScreenTest` and `JsonOnAndroidTest` in `android/app/src/androidTest`. They need a running emulator or phone.
 
@@ -288,7 +316,7 @@ Install on a phone or emulator with `adb install -r dist/prod/bin/android/tapkvm
 | Path | What |
 |---|---|
 | `android/settings.gradle.kts`, `android/app/build.gradle.kts` | the Gradle project. The versions are in `android/gradle/libs.versions.toml`. |
-| `android/app/src/main/kotlin/org/tapkvm/android/` | the app. `TapKvmActivity.kt` (the activity: links, shares, Back, full screen), `AppModel.kt` (the state of the screens), `BoxesScreen.kt`, `Viewer.kt`, `Sheets.kt`, `SettingsScreen.kt` (also About and Diagnostics), `TopBar.kt` (the one top bar), `AdminPage.kt` (the admin page of a box in a web view), `Scanner.kt` (Camera2 and the photo picker), `Preview.kt` (the shape of the camera picture), `LocalNetwork.kt` (*Nearby devices*), `WifiRoute.kt` (Wi-Fi beside mobile data), `Updater.kt` (the installer of Android and the notifications), `Theme.kt`. |
+| `android/app/src/main/kotlin/org/tapkvm/android/` | the app. `TapKvmActivity.kt` (the activity: links, shares, Back, full screen), `AppModel.kt` (the state of the screens), `BoxesScreen.kt`, `Viewer.kt`, `Sheets.kt`, `SettingsScreen.kt` (also About and Diagnostics), `TopBar.kt` (the one top bar), `AdminPage.kt` (the admin page of a box in a web view), `Scanner.kt` (Camera2 and the photo picker). `Preview.kt` (the shape of the camera picture), `LocalNetwork.kt` (*Nearby devices*), `Permissions.kt` (the page of the permissions), `Gallery.kt` (snapshots and recordings in the gallery), `WifiRoute.kt` (Wi-Fi beside mobile data), `Updater.kt` (the installer of Android and the notifications), `Theme.kt`. `SoundFocus.kt` gives the sound room for calls and other apps. |
 | `android/app/src/main/kotlin/org/tapkvm/android/Engine.kt`, `Model.kt` | the calls to the Rust engine and the data that comes back (JSON) |
 | `android/app/src/main/kotlin/org/tapkvm/android/KeystoreSealer.kt` | seals the device tokens with a key in the Android Keystore |
 | `android/app/src/main/AndroidManifest.xml`, `android/app/src/main/res/` | the manifest, the themes, the launcher icons, the backup rules, the network rules (plain HTTP to this phone only) |
@@ -300,6 +328,9 @@ Install on a phone or emulator with `adb install -r dist/prod/bin/android/tapkvm
 | `android/src/decoder.rs`, `window.rs` | the choice of the decoder, the picture in software. The size and the colours in the stream are in `tapkvm-proto` (`h264.rs`, `yuv.rs`). |
 | `android/src/surface.rs` | the surface and its decoder between the threads, with a limit for each wait. |
 | `android/src/codec_sys.rs` | MediaCodec and the surface (Android only). |
+| `android/src/recording.rs` | the recording of a stream, and its folder in the app. The writer is in `tapkvm-proto` (`record.rs`, `mkv.rs`). |
+| `android/src/sound.rs` | the sound of a stream: the thread, the volume, when the device opens and closes. The buffer is in `tapkvm-proto` (`audio_out.rs`). |
+| `android/src/sound_sys.rs` | the sound device (AAudio) and the Opus decoder (MediaCodec) of Android (Android only). |
 | `android/src/pairing.rs`, `android/src/scan.rs` | pairing links and pairing. Reading QR codes from camera frames and pictures. |
 | `android/src/store.rs`, `android/src/nearby.rs`, `android/src/status.rs`, `android/src/keys.rs` | the kept boxes, the boxes on this network (mDNS), whether each box answers, keys and text for the box |
 | `android/src/update.rs` | finds, downloads and checks a new release (D171) |

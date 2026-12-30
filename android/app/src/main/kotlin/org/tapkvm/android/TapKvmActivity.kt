@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.database.ContentObserver
 import android.graphics.drawable.ColorDrawable
+import android.media.AudioManager
 import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.Build
@@ -15,6 +16,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
+import android.view.Surface
 import android.webkit.WebView
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -46,15 +48,26 @@ class TapKvmActivity : ComponentActivity() {
     private var multicast: WifiManager.MulticastLock? = null
     private lateinit var prefs: SharedPrefs
     private var route: WifiRoute? = null
+    private var speaker: SoundFocus? = null
 
-    /** Android's question for notifications. Only an answer counts as asked: an install can
-     *  close the app while the question shows. */
-    private val askNotify = registerForActivityResult(ActivityResultContracts.RequestPermission()) { prefs.put(ASKED_NOTIFY, "yes") }
+    /** The surface of the viewer: the engine draws on it, and a snapshot copies it. */
+    private var shown: Surface? = null
+    private val toSurface: (Surface?) -> Unit = {
+        shown = it
+        Engine.surface(it)
+    }
 
-    /** Android's question for Nearby devices (ACCESS_LOCAL_NETWORK, Android 17 and newer). */
-    private val askLocal = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+    /** Android's question for a permission of the person's choice. If Android shows none (denied twice), the answer opens its settings. */
+    private val askOne = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (sawNoQuestion(granted, SystemClock.elapsedRealtime() - askedAt)) openAppSettings()
-        checkLocalNetwork()
+        checkPermits()
+    }
+
+    /** The same for notifications, before an update. Only an answer counts as asked: an install can
+     *  close the app while the question shows. */
+    private val askNotify = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        prefs.put(ASKED_NOTIFY, "yes")
+        checkPermits()
     }
     private var askedAt = 0L
 
@@ -65,13 +78,33 @@ class TapKvmActivity : ComponentActivity() {
         background.run({ runCatching { limits(hardwareDecoder(videoDecoders())) }.getOrDefault("") }) { Engine.videoHardware(it) }
         prefs = SharedPrefs(getSharedPreferences("tapkvm", MODE_PRIVATE))
         model = AppModel(Engine, background, prefs) { majorOf(WebView.getCurrentWebViewPackage()?.versionName) }
-        model.askLocalNetwork = ::askLocalNetwork
+        model.askLocalNetwork = { ask(Permit.Nearby) }
+        model.askPermit = ::ask
+        model.androidSettings = ::openAppSettings
         // The app's own update (D171): the APK goes to the cache, then to Android's installer.
         model.updateDir = File(cacheDir, "updates").absolutePath
         model.mayInstall = { packageManager.canRequestPackageInstalls() }
         model.installApk = { apk -> ApkInstaller.install(this, apk) }
         ApkInstaller.failed = { why -> runOnUiThread { model.installFailed(why) } }
         model.askNotifications = ::askNotifications
+        // The sound of a stream: its volume keys, and room for calls and other apps (D226).
+        volumeControlStream = AudioManager.STREAM_MUSIC
+        speaker = SoundFocus(applicationContext) { f -> runOnUiThread { model.focus(f) } }.also {
+            model.takeSpeaker = it::take
+            model.leaveSpeaker = it::leave
+        }
+        // Snapshots and recordings of the viewer, in the gallery (D227).
+        val gallery = Gallery(applicationContext)
+        model.keepVideo = { gallery.keepVideo(File(it)) }
+        model.keepPicture = { w, h, name, done ->
+            copyOf(shown, w, h) { picture ->
+                if (picture == null) {
+                    done("Android gave no picture.")
+                } else {
+                    background.run({ runCatching { gallery.keepPicture(picture, name) }.exceptionOrNull() }) { e -> done(e?.let { it.message ?: it.javaClass.simpleName }) }
+                }
+            }
+        }
         failed = model::failed
         route = WifiRoute(this) { line -> runOnUiThread { model.network = line } }.also { it.start() }
         model.phone = "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}), ${Build.MANUFACTURER} ${Build.MODEL}"
@@ -79,12 +112,8 @@ class TapKvmActivity : ComponentActivity() {
         // comes back with the activity: it was handled the first time.
         val fromHistory = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
         if (savedInstanceState == null && !fromHistory) handle(intent)
-        // The boxes on this network need it: ask at the first start, not at the first failure.
-        checkLocalNetwork()
-        if (savedInstanceState == null && model.localNetwork == LocalNetwork.Off && prefs.get(ASKED_LOCAL, "") != "yes") {
-            prefs.put(ASKED_LOCAL, "yes")
-            askLocalNetwork()
-        }
+        checkPermits()
+        if (savedInstanceState == null) model.firstStart()
         val version = packageManager.getPackageInfo(packageName, 0).versionName ?: ""
         setContent {
             val dark = dark(model.theme, isSystemInDarkTheme())
@@ -103,6 +132,8 @@ class TapKvmActivity : ComponentActivity() {
     override fun onDestroy() {
         route?.stop()
         route = null
+        speaker?.leave()
+        speaker = null
         super.onDestroy()
     }
 
@@ -118,8 +149,8 @@ class TapKvmActivity : ComponentActivity() {
             multicast = getSystemService(WifiManager::class.java)?.createMulticastLock("tapkvm-nearby")?.apply { setReferenceCounted(false) }
         }
         multicast?.acquire()
-        // The user can change the permission in Android's settings while the app is away.
-        checkLocalNetwork()
+        // The user can change the permissions in Android's settings while the app is away.
+        checkPermits()
         model.showing(true)
     }
 
@@ -150,16 +181,21 @@ class TapKvmActivity : ComponentActivity() {
         super.onPause()
     }
 
-    private fun checkLocalNetwork() {
-        val sdk = Build.VERSION.SDK_INT
-        model.localNetwork(localNetwork(sdk, sdk < LOCAL_NETWORK_SDK || checkSelfPermission(LOCAL_PERMISSION) == PackageManager.PERMISSION_GRANTED))
+    /** What Android allows now. Nearby devices is a question from Android 17 only. */
+    private fun checkPermits() {
+        val asked = Permit.entries.filter { it != Permit.Nearby || localNetwork(Build.VERSION.SDK_INT, granted = false) == LocalNetwork.Off }
+        model.permits(asked.associateWith { checkSelfPermission(nameOf(it)) == PackageManager.PERMISSION_GRANTED })
     }
 
-    /** Android's question. If Android shows none (denied twice), the answer opens its settings. */
-    private fun askLocalNetwork() {
-        if (Build.VERSION.SDK_INT < LOCAL_NETWORK_SDK) return
+    private fun ask(p: Permit) {
         askedAt = SystemClock.elapsedRealtime()
-        askLocal.launch(LOCAL_PERMISSION)
+        askOne.launch(nameOf(p))
+    }
+
+    private fun nameOf(p: Permit): String = when (p) {
+        Permit.Nearby -> LOCAL_PERMISSION
+        Permit.Notifications -> Manifest.permission.POST_NOTIFICATIONS
+        Permit.Camera -> Manifest.permission.CAMERA
     }
 
     private fun openAppSettings() {
@@ -220,10 +256,11 @@ class TapKvmActivity : ComponentActivity() {
         setRecentsScreenshotEnabled(recentsPictureAllowed(m.screen, m.sheet))
         when (val s = m.screen) {
             Screen.Boxes -> BoxesScreen(m, snack)
-            is Screen.Viewer -> ViewerScreen(m, s, Engine::surface, snack)
+            is Screen.Viewer -> ViewerScreen(m, s, toSurface, snack)
             Screen.Settings -> SettingsScreen(m, version, snack)
             Screen.About -> AboutScreen(m, version, getString(R.string.project_repo), snack)
             Screen.Diagnostics -> DiagnosticsScreen(m, snack)
+            is Screen.Permissions -> PermissionsScreen(m, s, snack)
             is Screen.AdminPage -> AdminPageScreen(m, s, snack)
         }
         SheetHost(m) { ScannerSheet(m) }
@@ -249,7 +286,6 @@ class TapKvmActivity : ComponentActivity() {
 
     private companion object {
         const val LOCAL_PERMISSION = Manifest.permission.ACCESS_LOCAL_NETWORK
-        const val ASKED_LOCAL = "asked-local-network"
         const val ASKED_NOTIFY = "asked-notifications"
         private val pool = Executors.newCachedThreadPool()
         private val main = Handler(Looper.getMainLooper())

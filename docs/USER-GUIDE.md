@@ -256,7 +256,7 @@ While you watch:
 | **+** / **−** | Volume |
 | **S** | Statistics (frame rate, bitrate, video decoder, errors, audio sync) |
 | **P** | Save a snapshot (PNG) to your Pictures folder |
-| **R** / *File → Start recording* | Record the picture (`.h264`) and sound (`.ogg`) to Videos/TapKVM, or to the snapshots folder set in Preferences. **R** again (*File → Stop recording*) stops |
+| **R** / *File → Start recording* | Record the picture and sound into one video file (`.mkv`) in Videos/TapKVM, or to the snapshots folder set in Preferences. **R** again (*File → Stop recording*) stops |
 | **🖱 Take control** | For people with the remote-control permission: mouse and keyboard go to the source (§7). **Ctrl+Alt+R** gives back control |
 
 By default, the app **stretches the picture to the window**. *View → Picture
@@ -285,6 +285,11 @@ There are these methods:
   The app decodes the video in software. To use the video hardware of the
   phone, set *Video decoding* in the *More* menu of the viewer to *Hardware*.
   If the picture is then wrong or late, select *Software*.
+  The app plays the sound of the box. *More* in the viewer has the volume, *Mute*,
+  *Save snapshot* and *Start recording*. The files are in Pictures/TapKVM and
+  Movies/TapKVM.
+  At the first start, a page shows the permissions of Android with the reason for
+  each. *Settings → Permissions* shows them later.
 - **Home Assistant app** (iOS/Android), if you use Home Assistant: §10.
 - **Any RTSP player** (VLC, for example) on your home network or VPN. Turn on
   the camera stream (§10), and give the player its own Home Assistant login.
@@ -455,7 +460,8 @@ an empty number field means the default, which shows greyed in the field.
 
 **Screenshots:** *Snapshot (PNG)* under the live picture on the admin page,
 or *Snapshot* in the desktop app (**P**). The app saves it to your Pictures
-folder, or to the *Snapshots folder* set in the preferences.
+folder, or to the *Snapshots folder* set in the preferences. In the Android app, it
+is *More → Save snapshot*.
 
 **Serial console** (*Settings → Remote control → Serial console*). For devices
 that have a serial port, this page shows their text console (boot messages,

@@ -32,8 +32,17 @@ pub mod live;
 /// Pairing links and pairing.
 pub mod pairing;
 
+/// Recording the open stream (D227).
+pub mod recording;
+
 /// QR codes from the camera or a picture.
 pub mod scan;
+
+/// The sound of a stream (D226).
+pub mod sound;
+
+#[cfg(target_os = "android")]
+mod sound_sys;
 
 /// The app's own update from GitHub (D171).
 pub mod update;

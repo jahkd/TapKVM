@@ -557,3 +557,57 @@ fn a_restart_of_the_box_shows_and_can_be_postponed() {
     e.postpone_restart();
     assert!(out.try_recv().is_err(), "not without the right");
 }
+
+/// D227: the person records the open stream, from the full picture that the app asks for, and
+/// the file is complete after the stop. Leaving the box ends a recording and keeps it.
+#[test]
+fn the_open_stream_is_recorded() {
+    use crate::fake_server::{frame, greet, recv, send};
+    use tapkvm_proto::{MediaKind, flags, samples::COLOURS};
+    let s = Server::start(|r| {
+        if !r.is("GET", "/api/stream") {
+            return Reply::json(404, json!({}));
+        }
+        Reply::ws(|ws| {
+            greet(ws, "1.7.0");
+            let mut pts = 0;
+            while let Some(c) = recv(ws) {
+                if c == Control::RequestKeyframe {
+                    frame(ws, MediaKind::Video, flags::KEYFRAME, 1, pts, COLOURS[4].data);
+                    frame(ws, MediaKind::Audio, 0, 1, pts + 5_000, &[0xfc, 0xff, 0xfe]);
+                    send(ws, &Control::Ping { t: 1 });
+                    pts += 100_000;
+                }
+            }
+        })
+    });
+    let d = dir("record");
+    let mut e = engine(&d);
+    assert_eq!(e.record("tapkvm-1"), "Open a box to record it.");
+    let done = |e: &mut Engine| serde_json::from_str::<Value>(&e.stop_recording()).unwrap();
+    assert_eq!(done(&mut e), json!({ "files": [], "sound": null, "error": null }));
+    e.trust(&s.addr, "Rack", &s.fingerprint);
+    let b = e.saved(&s.addr).unwrap();
+    assert_eq!(e.signed_in(b, "tok".into()), "");
+    assert_eq!(e.open(&s.addr), "");
+    wait_for("the stream", || stream_json(&mut e)["state"] == "Connected");
+    assert!(stream_json(&mut e)["recording"].is_null());
+
+    assert_eq!(e.record("tapkvm-1"), "");
+    assert_eq!(e.record("tapkvm-2"), "", "one at a time");
+    assert_eq!(stream_json(&mut e)["recording"], 0);
+    let sounds = |e: &Engine| e.live.as_ref().unwrap().1.stats.lock().unwrap().audio_packets;
+    wait_for("the sound", || sounds(&e) == 1);
+    let first = d.join("recordings/done/tapkvm-1.mkv");
+    // The network thread counts a packet after it is in the recording.
+    assert_eq!(done(&mut e), json!({ "files": [first], "sound": true, "error": null }));
+    assert!(std::fs::read(&first).unwrap().windows(6).any(|w| w == b"A_OPUS"));
+    std::fs::remove_file(&first).unwrap(); // the screens copied it
+
+    assert_eq!(e.record("tapkvm-3"), "");
+    wait_for("the sound", || sounds(&e) == 2);
+    e.close();
+    assert_eq!(done(&mut e), json!({ "files": [d.join("recordings/done/tapkvm-3.mkv")], "sound": true, "error": null }));
+    assert_eq!(done(&mut e)["sound"], Value::Null, "told once");
+    let _ = std::fs::remove_dir_all(&d);
+}

@@ -52,7 +52,7 @@ class VideoTest {
         assertNull("the choice closes its sheet", m.sheet)
         val next = FakeEngine()
         assertEquals(Decoding.Software, AppModel(next, AtOnce, prefs).decoding)
-        assertEquals("a new start tells it too", listOf("videoDecoding Software"), next.calls)
+        assertEquals("a new start tells it too", listOf("videoDecoding Software"), next.calls.filter { "video" in it })
         m.chooseDecoding(Decoding.Automatic)
         assertEquals("videoDecoding Automatic", e.calls.last())
         m.chooseDecoding(Decoding.Hardware)

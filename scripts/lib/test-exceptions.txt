@@ -117,3 +117,8 @@ removed crates/tapkvm-server/src/tests/web_guards.rs::number_fields_carry_the_ta
 removed crates/tapkvm-server/src/tests/web_guards.rs::long_tooltips_have_a_visible_twin | D225: portal/src/guards/forms.test.ts: shows the text of a long tooltip on the page too
 removed crates/tapkvm-server/src/tests/web_guards.rs::wifi_fields_count_bytes | D225: portal/src/guards/forms.test.ts: counts the bytes of Wi-Fi names and passwords
 removed scripts/check.sh::st_css | D225: st_portal compares the built page, with its styles, in place of it
+removed crates/tapkvm-client/src/gui.rs::tests::snapshot_names_are_utc_dates | D227: crates/tapkvm-client/src/local_time.rs: snapshot_names_are_dates, with the local time
+removed crates/tapkvm-client/src/record.rs::tests::a_recording_starts_at_a_keyframe_and_keeps_picture_and_sound | D227: crates/tapkvm-proto/src/record_tests.rs, the same name
+removed crates/tapkvm-client/src/record.rs::tests::no_sound_leaves_no_sound_file_and_names_are_not_reused | D227: crates/tapkvm-proto/src/record_tests.rs, the same name
+removed crates/tapkvm-client/src/record.rs::tests::a_folder_that_cannot_be_written_is_named | D227: crates/tapkvm-proto/src/record_tests.rs, the same name
+removed crates/tapkvm-server/src/mkv.rs::tests::file_structure | D227: crates/tapkvm-proto/src/mkv.rs, the same name

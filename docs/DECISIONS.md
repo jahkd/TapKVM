@@ -3642,3 +3642,44 @@ replaces the parts of D14 and D25 about no framework and no build step. The rest
 | The rules that the server has too | write them again; **keep `pure.js`** | `cargo test` still compares it with the server (D68) | One rule in two places must stay equal |
 | Tests | the source as text; **components, rules for all pages, and Chrome with a real server** | Three levels (docs/TESTING.md) | Each level finds other errors |
 | Animations | none; **short, and off when the user asks for less motion** | Pages and dialogs appear smoothly | They show what changed |
+
+## D226 — The Android app plays the sound of the box (2026-12-31)
+
+The Android app counted the sound packets and played none. The desktop client had the buffer and the rules for sound (D134).
+
+| Question | Options (chosen in bold) | Result | Reason |
+|---|---|---|---|
+| Buffer and resampler | write them again; **move `audio_out.rs` to `tapkvm-proto`** | The desktop client and the app use the same code | One place for its rules and tests |
+| Opus decoder | the Rust library of the desktop client; **the decoder of Android (MediaCodec)** | 0.24 ms for a packet of 20 ms in the emulator. The library needs 5.2 ms on the same PC | A phone is slower than a PC. Each Android from 13 has this decoder |
+| Output | a library for all systems; **AAudio directly** | One small file with calls | The `ndk` crate is already in the app |
+| When the device is open | for the whole stream; **only while sound comes and the box is not muted** | It closes 5 s after the last packet | The battery, and the music of the phone |
+| Calls and other apps | play over them; **follow the audio focus of Android** | A call pauses the sound. Another app or pulled headphones mute the box for this stream | An app that plays from the speaker in a quiet room is a fault |
+| Volume and mute | one value for all boxes; **a value for each box, only while its stream is open** | *More → Sound*, and a speaker button where the window is wide | A server room and a media player need different volumes |
+| Picture and sound together | the correction of the desktop client; **none** | The sound is late by the time in its buffer | The app shows each picture when it is decoded. The desktop client permits the same delay |
+
+## D227 — A recording of the apps is one Matroska file (2026-12-31)
+
+The desktop client saved the picture as raw H.264 (`.h264`) and the sound as a second file (`.ogg`) (D144). Raw H.264 has no times and no type that a system knows. VLC 3.0.23 took such a file for an MPEG program stream and showed nothing. The Android app had no recording and no snapshots.
+
+| Question | Options (chosen in bold) | Result | Reason |
+|---|---|---|---|
+| File | raw streams; MP4; **Matroska (`.mkv`)** | One file with picture and sound, without a new encoding. VLC, FFmpeg and Android play it | The box records the same format (G13). A Matroska file that was cut off still plays. An MP4 file without its end does not |
+| Code | a writer for each app; **`mkv.rs` and `record.rs` in `tapkvm-proto`** | The box, the desktop client and the Android app use one writer | One place for its rules and tests |
+| Times | the time of arrival; **the times of the box** | Picture and sound stay together. After a restart of the box, whose clock starts again, the recording goes on | The network changes the time of arrival |
+| A picture of another size | the same file; **a new file (`-2`)** | Each file has one size | Players read the size at the start |
+| Names | UTC; **local time** | `tapkvm-2026-12-31_00-09-34-446.mkv` | The person looks for the time on the clock |
+| Place on Android | write to the gallery directly; **a folder of the app first, then Movies/TapKVM** | A recording that Android cut off goes to the gallery at the next start of the app | The recorder needs normal files. The gallery shows only complete files. No permission is necessary |
+| Snapshot on Android | the picture of the decoder; **a copy of the surface (PixelCopy)** | A PNG in the size of the stream | The video hardware gives its pictures only to the surface |
+
+## D228 — The Android app says what its permissions are for (2026-12-31)
+
+The app asked for *Nearby devices* at the first start without a word of its own (D167), and for notifications before the first update (D171). Snapshots and recordings (D227) brought the question of access to the gallery.
+
+| Question | Options (chosen in bold) | Result | Reason |
+|---|---|---|---|
+| Access to photos and videos | the media permissions; **none** | The app adds files through MediaStore. It cannot read files of other apps | Android 10 and newer need no permission for the files of an app. A test on the emulator checks that the app has none |
+| First start | the questions of Android only; **a page with the reasons first** | The page shows one time. It lists only what this Android has a question for and what is still off | A person who knows the reason can decide |
+| *Continue* without an answer | not possible; **possible** | The app opens | Only the boxes on this network need *Nearby devices*. Nothing needs notifications |
+| Camera | on the first page; **when the scanner opens** | As before (D158) | Many people type the address or choose a box from the list |
+| Later starts | the page again; **a quiet check** | *Settings → Permissions* shows the state. The list of boxes shows a card only while *Nearby devices* is off | A refusal is an answer |
+| A permission refused two times | nothing; **the settings of Android** | *Allow* opens them | Android shows no question then (D167) |

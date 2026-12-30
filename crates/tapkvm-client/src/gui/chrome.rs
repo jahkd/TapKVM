@@ -700,7 +700,7 @@ impl TapKvmApp {
             let (label, tip) = if self.recording_since.is_some() {
                 ("Stop recording", "Stop and save the recording (R)")
             } else {
-                ("Record", "Record the picture (H.264) and sound (Ogg/Opus) into the recordings folder (R)")
+                ("Record", "Record the picture and the sound into one video file (R)")
             };
             if ui.button(label).on_hover_text(tip).clicked() {
                 act = Some(Action::Record);

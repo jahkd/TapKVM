@@ -255,6 +255,18 @@ class ScreenSizesTest {
     fun theSettings() = everywhere("settings", DEVICES + TIGHT) { SettingsScreen(m, "1.3.0") }
 
     @Test
+    fun thePermissionsAtTheFirstStart() {
+        m.permits(mapOf(Permit.Nearby to false, Permit.Notifications to false, Permit.Camera to false))
+        everywhere("permissions-first", DEVICES + TIGHT) { PermissionsScreen(m, Screen.Permissions(first = true)) }
+    }
+
+    @Test
+    fun thePermissionsPage() {
+        m.permits(mapOf(Permit.Nearby to true, Permit.Notifications to false, Permit.Camera to true))
+        everywhere("permissions", DEVICES + TIGHT) { PermissionsScreen(m, Screen.Permissions(first = false)) }
+    }
+
+    @Test
     fun theAboutPage() = everywhere("about", DEVICES + TIGHT) { AboutScreen(m, "1.3.0", "owner/name") }
 
     @Test
@@ -341,6 +353,21 @@ class ScreenSizesTest {
                 picture("message-${if (full) "full-" else ""}${text.length}-${d.w}x${d.h}-${d.font}")
                 messageFaults(d, text, full)
             }
+        }) { ViewerScreen(m, m.screen as Screen.Viewer, {}) {} }
+    }
+
+    /** The time of a recording is over the picture, on one line, and it covers no button (D227). */
+    @Test
+    fun theTimeOfARecordingFits() {
+        watch(control = false)
+        e.stream = """{"state":"Connected","keyboard":true,"width":1280,"height":720,"recording":3723}"""
+        m.poll()
+        everywhere("recording", DEVICES + TIGHT, also = { d ->
+            val time = rule.onNodeWithTag("recording").fetchSemanticsNode()
+            val scale = time.layoutInfo.density.density
+            val h = time.boundsInRoot.height / scale
+            // A line of 16 sp, with 4 dp above and below.
+            if (h < 14 || h > 10 + 24 * d.font) listOf("recording on ${d.name}: $h dp high") else emptyList()
         }) { ViewerScreen(m, m.screen as Screen.Viewer, {}) {} }
     }
 
@@ -444,7 +471,8 @@ class ScreenSizesTest {
         val edges = screen().fetchSemanticsNode().boundsInRoot
         return buildList {
             if (b.height + 1 < card.size.height || words.boundsInRoot.height + 1 < words.size.height) add("$who: it is cut, ${b.height} of ${card.size.height}")
-            if (b.left < 16 * scale || b.right > edges.right - 16 * scale) add("$who: ${b.left}..${b.right} is too near the side")
+            // Android rounds 16 dp to whole pixels, up or down.
+            if (b.left + 1 < 16 * scale || b.right - 1 > edges.right - 16 * scale) add("$who: ${b.left}..${b.right} is too near the side")
             if (b.width > 430 * scale) add("$who: ${b.width / scale} dp wide")
             for (tag in listOf("control", "keyboard-toggle", "keyboard-bar", "dock")) {
                 val other = at(tag)?.boundsInRoot ?: continue

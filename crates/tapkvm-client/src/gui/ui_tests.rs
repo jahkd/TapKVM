@@ -856,21 +856,37 @@ fn recording_is_started_and_stopped_from_the_window() {
     assert!(text.contains("Recording") && text.contains("Stop recording"), "{text}");
     // What the stream brings while recording.
     if let Some(r) = a.shared.lock().unwrap().recorder.as_mut() {
-        r.video(true, false, b"KEY").unwrap();
-        r.audio(&[0xfc, 0, 0]).unwrap();
+        r.video(true, false, 1_000, tapkvm_proto::samples::COLOURS[4].data).unwrap();
+        r.audio(2_000, &[0xfc, 0, 0]).unwrap();
     }
     a.perform_now(Action::Record, &ctx);
     assert!(a.shared.lock().unwrap().recorder.is_none(), "stopped");
     let toast = a.toast.as_ref().map(|t| t.0.clone()).unwrap_or_default();
-    assert!(toast.starts_with("Recording saved: ") && toast.contains(".h264") && toast.contains(".ogg"), "{toast}");
+    assert!(toast.starts_with("Recording saved: ") && toast.ends_with(".mkv"), "{toast}");
     let files: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).collect();
-    let video = files.iter().find(|p| p.extension().is_some_and(|e| e == "h264")).expect("the picture file");
-    assert_eq!(std::fs::read(video).unwrap(), b"KEY");
+    let video = files.iter().find(|p| p.extension().is_some_and(|e| e == "mkv")).expect("the video file");
+    assert_eq!(files.len(), 1, "picture and sound in one file");
+    let data = std::fs::read(video).unwrap();
+    assert!(data.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]) && data.windows(6).any(|w| w == b"A_OPUS"), "Matroska with sound");
     assert!(video.file_name().unwrap().to_string_lossy().starts_with("tapkvm-"), "{}", video.display());
     // Disconnecting ends a recording and keeps it.
     a.perform_now(Action::Record, &ctx);
+    if let Some(r) = a.shared.lock().unwrap().recorder.as_mut() {
+        r.video(true, false, 1_000, tapkvm_proto::samples::COLOURS[4].data).unwrap();
+    }
     a.perform_now(Action::Disconnect, &ctx);
-    assert!(a.toast.as_ref().is_some_and(|t| t.0.starts_with("Recording saved: ")), "kept on disconnect");
+    let toast = a.toast.as_ref().map(|t| t.0.clone()).unwrap_or_default();
+    assert!(toast.starts_with("Recording saved: ") && toast.ends_with(" (no sound came)"), "kept on disconnect: {toast}");
+    // A recording that got no picture says so, and leaves no empty file.
+    let (mut a, _rx) = playing(true);
+    a.cfg.app.snapshot_dir = dir.display().to_string();
+    let before = std::fs::read_dir(&dir).unwrap().count();
+    a.perform_now(Action::Record, &ctx);
+    a.perform_now(Action::Record, &ctx);
+    assert!(matches!(&a.dialog, Some(Dialog::Message { text, .. }) if text.contains("No picture came")));
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), before);
+    a.dialog = None;
+    a.perform_now(Action::Disconnect, &ctx);
     // Nothing to record without a box.
     a.perform_now(Action::Record, &ctx);
     assert!(a.shared.lock().unwrap().recorder.is_none());
@@ -1082,7 +1098,7 @@ fn an_update_asked_for_does_not_end_control_or_a_recording() {
     let control: fn(&mut TapKvmApp) = |a| a.shared.lock().unwrap().kvm.as_mut().unwrap().you = true;
     let recording: fn(&mut TapKvmApp) = |a| {
         let d = crate::fake_server::tmp("asked-rec");
-        a.shared.lock().unwrap().recorder = Some(crate::record::Recorder::start(&d, "x").unwrap());
+        a.shared.lock().unwrap().recorder = Some(tapkvm_proto::record::Recorder::start(&d, "x", "test", true).unwrap());
     };
     for use_it in [control, recording] {
         let (mut a, _rx, ctx) = installed(use_it);
@@ -1154,7 +1170,7 @@ fn a_full_screen_display_restarts_by_itself_after_a_notice() {
         |a| a.shared.lock().unwrap().kvm.as_mut().unwrap().you = true,
         |a| {
             let d = crate::fake_server::tmp("restart-rec");
-            a.shared.lock().unwrap().recorder = Some(crate::record::Recorder::start(&d, "x").unwrap());
+            a.shared.lock().unwrap().recorder = Some(tapkvm_proto::record::Recorder::start(&d, "x", "test", true).unwrap());
         },
         |a| a.dialog = Some(Dialog::TypeText { text: "x".into() }),
     ];

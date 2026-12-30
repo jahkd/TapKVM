@@ -2,7 +2,7 @@
 
 **Read this first when you take over.** Keep it current. A person who changes the state, priorities or known issues updates this file in the same commit.
 
-*Last updated: 2026-12-30 (D1–D225, server release 1.7.0, client release 1.7.0: each program finds the releases of its own part (D179). The admin page (D180) and the Android app (D183) fit more screens, and the desktop client has a new look (D182). GitHub builds production only (D181). The admin page opens over the internet from the apps (D185), and Remote Desktop and VNC are gone (D186). Each part has its own version, changelog, tag and release (D190), and a joint release can have the files of both (D199).)*
+*Last updated: 2026-12-30 (D1–D228, server release 1.7.0, client release 1.7.0: each program finds the releases of its own part (D179). The admin page (D180) and the Android app (D183) fit more screens, and the desktop client has a new look (D182). GitHub builds production only (D181). The admin page opens over the internet from the apps (D185), and Remote Desktop and VNC are gone (D186). Each part has its own version, changelog, tag and release (D190), and a joint release can have the files of both (D199).)*
 
 ## Now (state in one screen)
 
@@ -71,7 +71,7 @@
 - **1.4.0 (D191–D199), 2026-12-26:** the server, the clients and the first joint release. The two changelogs have the summary. GitHub gave no macOS runner in two tries, so the disk image was built on a MacBook from the tag. The other files are from CI.
 - **1.5.0 (D200–D209), 2026-12-27:** the server, the clients and the joint release. The two changelogs have the summary. GitHub gave no macOS runner in two tries, so the disk image was built on a MacBook from the commit of the tag. The other files are from CI.
 - **1.5.1 (D210–D213), 2026-12-27:** the server, the clients and the joint release. Capture cards get only a mode that they have, and have a setting for it. The keyboard adapter fits the voltage of the board. 74 boards have a profile (`docs/BOARDS.md`). Only the Linux client has a change: a corrected copy of `zbus` (D213). GitHub gave no macOS runner in two tries, so the disk image was built on a MacBook from the commit of the tag. No capture card, Pico or new board was here for a test. The capture card test used the kernel module `vivid`.
-- **1.7.0 (D224, D225), 2026-12-31:** the server, the clients and the joint release. The admin page is a Vue project now, apt and dnf follow each update package, and the clients keep their layout with large text. The two changelogs have the summary.
+- **1.7.0 (D224–D228), 2026-12-31:** the server, the clients and the joint release. The admin page is a Vue project now, and apt and dnf follow each update package. The Android app plays the sound of the box. It takes snapshots and records, and a page shows its permissions. A recording of the apps is one video file. The clients keep their layout with large text. The two changelogs have the summary.
 - **1.6.1 (D214–D223), 2026-12-30:** the server, the clients and the joint release. The two changelogs have the summary. The tags of 1.6.0 never had a public release, so 1.6.1 has all its changes. GitHub gave no macOS runner in two tries, so the disk image was built on a MacBook from the commit of the tag.
 - **Published on GitHub:** 1.6.1 as `v1.6.1` ("Latest"), `server-v1.6.1` and `client-v1.6.1`. Before it: 1.5.1, 1.5.0 and 1.4.0, each with the same three tags. The owner removed the releases and tags before 1.3.0 on 2026-12-23, and those of 1.3.x on 2026-12-27. Their commits are in `main`.
 
@@ -104,10 +104,13 @@ Before the reinstall, the 1.0.0 development build passed 21 feature checks on th
   - Pico 2: copy the UF2 file and do *Test the adapter*. The Pico passed with 1.7.0.
   - `zbus`: read its security notices before each release, because cargo-deny does not check a copy. Remove the copy when `accesskit_unix` uses `zbus` 6.9.0 or later (`third_party/README.md`).
   - A USB card that is connected but gives no frames for about 2 minutes: the box changes to the software encoder until the next restart. A correction must tell a fault of the card from a fault of the encoder.
-- **In 1.7.0 (D224, D225), with the next step for each:**
+- **In 1.7.0 (D224–D228), with the next step for each:**
   - The admin page (`portal/`): open each System page on a real box, with the root helper. The browser tests use a server without it.
   - The package record (D224): update a `.deb` box from its admin page, then run `apt list --installed tapkvm-server`.
   - The Android layout: open the empty list on a phone with large text.
+  - The sound on Android (D226) plays on a real phone. Next: call the phone while it plays, and pull out the headphones.
+  - The permissions page (D228): open the app the first time on a phone with Android 17.
+  - Recording on Android (D227): record on a phone with hardware decoding, and play the file there.
   - The Pico and the Pico 2 are first in the wiring guide. The loop test with a Pico, a Raspberry Pi 3B and a C790 passed: keys, mouse, picture and sound. Do the same with a Pico 2, then change the table in docs/TESTING.md §4.
 - **In 1.6.1 (D214–D223), with the next step for each:**
   - The restore of a backup, also from another device or with another port (D218). `scripts/test-restore.sh` does it with two real versions in containers.
@@ -153,7 +156,9 @@ Before the reinstall, the 1.0.0 development build passed 21 feature checks on th
 
    The engine's tests run with the workspace tests. The app's JVM tests run in `--lint`, its screen tests on an emulator (`--ui-tests`). It pairs from the QR code of the box (D158). It keeps its tokens sealed with the Android Keystore. Away from home it uses the tunnel of the box (D159). It installs its updates from GitHub (D171).
 
-   Next: sound, the other desktop actions, and a test with the camera of a real phone. iOS: not planned.
+   It plays the sound of the box, with a volume and a mute for each box (D226). It saves snapshots and recordings in the gallery of the phone (D227).
+
+   Next: the other desktop actions, and a test with the camera of a real phone. iOS: not planned.
 
 ## Publication: what is decided
 
@@ -171,7 +176,6 @@ Before the reinstall, the 1.0.0 development build passed 21 feature checks on th
 - **Open hardware checks:**
   - TPM 2.0 sealing and a real hardware clock (D135)
   - boards other than the Pi 3B, and the C790 port of the Pi 5 (`cam0/cam1`)
-  - sound end to end over the I2S of the C790
   - a keyboard and mouse adapter, power control, the serial console
   - the encoders of Intel, Jetson and i.MX
   - a source with HDCP, and a real Home Assistant
@@ -231,7 +235,7 @@ scripts/pi-smoke.sh <user>@<host>             # health + a real viewer session o
 ```
 
 ## Where the knowledge is
-- Why: `docs/DECISIONS.md` (D1–D225).
+- Why: `docs/DECISIONS.md` (D1–D228).
 - Who can do what: `docs/ACCESS.md` (generated, checked by a test).
 - Use: `docs/USER-GUIDE.md`. Setup: `docs/SETUP.md`. Boards: `docs/HARDWARE.md`.
 - What changed: `CHANGELOG-server.md`, `CHANGELOG-client.md`, and `CHANGELOG.md` up to 1.3.0. History per session: `docs/devlog/`.

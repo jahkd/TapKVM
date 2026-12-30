@@ -1001,7 +1001,7 @@ fn the_box_hears_what_this_phone_decodes() {
     });
     let decoding = Arc::new(Decoding::with(true));
     decoding.set_caps(crate::decoder::tests::CAPS);
-    let out = Output { sink: Arc::new(Broken), decoding };
+    let out = Output { sink: Arc::new(Broken), decoding, sound: Default::default(), recording: Default::default() };
     let _lv = start(&s.addr, &s.fingerprint, None, vec![], "tok".into(), out);
     let next = || got.recv_timeout(Duration::from_secs(15)).expect("a message at the box");
     let info = |c| match c {
@@ -1011,4 +1011,44 @@ fn the_box_hears_what_this_phone_decodes() {
     assert_eq!(info(next()), ("mediacodec".into(), true, 640, 480, 60));
     assert_eq!(info(next()), ("openh264".into(), false, 1920, 1080, 30));
     assert_eq!(next(), Control::Pong { t: 7 }, "told once");
+}
+
+/// The sound of the box comes out of this phone (D226), and the app knows if the box has any.
+#[test]
+fn the_sound_of_the_stream_is_played() {
+    use crate::fake_server::{frame, greet, until_closed};
+    use crate::sound::tests::{Bench, level, tone};
+    let s = Server::start(move |r| {
+        if !r.is("GET", "/api/stream") {
+            return Reply::json(404, serde_json::json!({}));
+        }
+        Reply::ws(move |ws| {
+            greet(ws, "1.7.0");
+            for p in &tone()[..12] {
+                frame(ws, MediaKind::Audio, 0, 1, 0, p.as_slice());
+            }
+            until_closed(ws);
+        })
+    });
+    let bench = Arc::new(Bench::default());
+    let sink: Sink = Arc::new(|_: &Frame| ());
+    let out = Output { sink, decoding: Default::default(), sound: bench.sound(), recording: Default::default() };
+    let lv = start(&s.addr, &s.fingerprint, None, vec![], "tok".into(), out);
+    wait_for("the sound", || lv.stats.lock().unwrap().sound.starts_with("2"));
+    bench.heard(48 * 60);
+    let x = bench.heard(48 * 100);
+    assert!((level(&x, 1000.0) - 0.5).abs() < 0.08, "{}", level(&x, 1000.0));
+}
+
+#[test]
+fn the_box_says_if_it_has_sound() {
+    let mut s = Session::new("t".into());
+    let mut st = Stats::default();
+    for (audio, has) in
+        [(AudioState::Active, true), (AudioState::Paused, true), (AudioState::Unavailable, false), (AudioState::Disabled, false)]
+    {
+        let c = Control::Status { input: tapkvm_proto::InputState::Locked, audio, viewers: 1, level: 0, auto_quality: true, hint: None };
+        s.text(&mut st, &c.to_json()).unwrap();
+        assert_eq!(st.sends_sound, Some(has), "{audio:?}");
+    }
 }

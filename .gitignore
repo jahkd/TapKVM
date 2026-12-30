@@ -26,6 +26,7 @@
 /_temp/
 # Gradle's own files if it runs without scripts/build-android.sh (that keeps them in the cache).
 /android/.gradle/
+/android/.kotlin/
 /android/build/
 /android/app/build/
 /android/local.properties

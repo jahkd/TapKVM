@@ -17,6 +17,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertTextContains
@@ -171,6 +172,59 @@ class ScreensTest {
         e.stream = e.stream.dropLast(1) + ""","surface":1}"""
         rule.runOnIdle { m.poll() }
         rule.runOnIdle { assertTrue(surfaceView(root)!! !== first) }
+    }
+
+    @Test
+    fun theOpenBoxHasItsVolumeAndMute() {
+        e.boxes = SIGNED_IN
+        m.poll()
+        m.open(m.boxes.single())
+        m.poll()
+        show { ViewerScreen(m, m.screen as Screen.Viewer, {}) {} }
+        rule.runOnIdle { m.open(Sheet.More) }
+        rule.onNodeWithText("Volume 100 %").performScrollTo().performClick()
+        rule.onNodeWithTag("volume").performSemanticsAction(SemanticsActions.SetProgress) { set -> assertTrue(set(40f)) }
+        rule.onNodeWithText("40 %").assertIsDisplayed()
+        rule.runOnIdle { assertEquals("sound 40", e.calls.last { it.startsWith("sound") }) }
+        rule.onNodeWithText("Mute").performScrollTo().assertIsOff().performClick().assertIsOn()
+        rule.runOnIdle { assertEquals("sound off", e.calls.last { it.startsWith("sound") }) }
+        e.stream = e.stream.dropLast(1) + ""","sound":false}"""
+        rule.runOnIdle { m.poll() }
+        rule.onNodeWithText("This box sends no sound.").assertIsDisplayed()
+        rule.onNodeWithTag("volume").assertIsNotEnabled()
+        rule.onNodeWithTag("mute").assertDoesNotExist()
+    }
+
+    @Test
+    fun aRecordingStartsAndStopsInTheMenuAndItsTimeShows() {
+        e.boxes = SIGNED_IN
+        m.poll()
+        m.open(m.boxes.single())
+        m.poll()
+        val shots = mutableListOf<Pair<Int, Int>>()
+        m.keepPicture = { w, h, _, done -> shots += w to h; done(null) }
+        show { ViewerScreen(m, m.screen as Screen.Viewer, {}) {} }
+        rule.onNodeWithTag("recording").assertDoesNotExist()
+        rule.runOnIdle { m.open(Sheet.More) }
+        rule.onNodeWithText("Save snapshot").performScrollTo().performClick()
+        rule.runOnIdle { assertEquals(listOf(1280 to 720), shots) }
+        rule.runOnIdle { m.open(Sheet.More) }
+        rule.onNodeWithText("Start recording").performScrollTo().performClick()
+        rule.runOnIdle { assertTrue(e.calls.any { it.startsWith("record tapkvm-") }) }
+        e.stream = e.stream.dropLast(1) + ""","recording":75}"""
+        rule.runOnIdle { m.poll() }
+        rule.onNodeWithText("Recording 1:15", useUnmergedTree = true).assertIsDisplayed()
+        rule.runOnIdle { m.open(Sheet.More) }
+        rule.onNodeWithText("Stop recording").performScrollTo().performClick()
+        rule.runOnIdle { assertTrue("stopRecording" in e.calls) }
+        // The same two buttons are in the bar of full screen, as on the desktop.
+        rule.runOnIdle { m.toggleFullScreen() }
+        rule.onNodeWithContentDescription("Save snapshot").performScrollTo().performClick()
+        rule.runOnIdle { assertEquals(2, shots.size) }
+        rule.runOnIdle { m.poll() }
+        val stops = e.calls.count { it == "stopRecording" }
+        rule.onNodeWithContentDescription("Stop recording").performScrollTo().performClick()
+        rule.runOnIdle { assertEquals(stops + 1, e.calls.count { it == "stopRecording" }) }
     }
 
     private fun surfaceView(v: View): SurfaceView? =

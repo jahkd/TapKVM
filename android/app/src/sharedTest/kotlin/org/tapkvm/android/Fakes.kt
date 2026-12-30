@@ -1,5 +1,7 @@
 package org.tapkvm.android
 
+const val NOTHING_RECORDED = """{"files":[],"sound":null,"error":null}"""
+
 /** The engine as the screens see it, with what each call did written down. */
 class FakeEngine : EngineApi {
     val calls = mutableListOf<String>()
@@ -39,10 +41,19 @@ class FakeEngine : EngineApi {
     override fun remove(address: String) { calls += "remove $address" }
     override fun videoHardware(limits: String) { calls += "videoHardware $limits" }
     override fun videoDecoding(choice: String) { calls += "videoDecoding $choice" }
+    override fun sound(on: Boolean, volume: Int) { calls += if (on) "sound $volume" else "sound off" }
     override fun automaticUsesHardware() = false
     override fun open(address: String) = open.also { calls += "open $address" }
     override fun close() { calls += "close" }
     override fun stream() = stream
+    var record = ""
+    /** What the next [stopRecording] answers; then there is nothing more. */
+    var recorded = NOTHING_RECORDED
+    override fun record(name: String) = record.also { calls += "record $name" }
+    override fun stopRecording() = recorded.also {
+        calls += "stopRecording"
+        recorded = NOTHING_RECORDED
+    }
     override fun pointer(x: Float, y: Float, buttons: Int, wheel: Int) { calls += "pointer $x $y $buttons" }
     override fun control(take: Boolean) { calls += "control $take" }
     override fun specialKeys() = """["Ctrl+Alt+Del","Alt+Tab"]"""

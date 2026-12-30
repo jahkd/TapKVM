@@ -7,11 +7,13 @@
 
 use super::tls;
 use crate::decoder::{Decoding, Player, Screen};
+use crate::recording::Recording;
+use crate::sound::{self, Sound};
 use futures_util::{SinkExt, StreamExt};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tapkvm_proto::{Control, FrameHeader, MediaKind, flags};
+use tapkvm_proto::{AudioState, Control, FrameHeader, MediaKind, flags};
 use tapkvm_reach::restart::Restart;
 use tapkvm_reach::video_queue;
 use tokio_tungstenite::tungstenite::Message;
@@ -19,15 +21,18 @@ use tokio_tungstenite::tungstenite::Message;
 /// Where each new picture goes: the screen's surface on a phone, nothing in tests.
 pub type Sink = Arc<dyn Screen>;
 
-/// The pictures of a stream: where they go, and how they are decoded (D215).
+/// The pictures of a stream: where they go, and how they are decoded (D215). Its sound (D226),
+/// and its recording (D227).
 pub struct Output {
     pub sink: Sink,
     pub decoding: Arc<Decoding>,
+    pub sound: Arc<Sound>,
+    pub recording: Arc<Recording>,
 }
 
 impl From<Sink> for Output {
     fn from(sink: Sink) -> Self {
-        Self { sink, decoding: Default::default() }
+        Self { sink, decoding: Default::default(), sound: Default::default(), recording: Default::default() }
     }
 }
 
@@ -135,6 +140,12 @@ pub struct Stats {
     /// Packets that the hardware has and that gave no picture yet.
     pub waiting: usize,
     pub audio_packets: u64,
+    /// The box has sound to send, as it says: none before its first status.
+    pub sends_sound: Option<bool>,
+    /// The sound on this phone, for the statistics.
+    pub sound: String,
+    /// The sound device is open.
+    pub playing: bool,
     pub bytes: u64,
     pub fps: f32,
     pub started: Option<Instant>,
@@ -231,7 +242,8 @@ impl Session {
                 (s.said, s.also_learned) = (Some(a.clone()), Some(a));
                 None
             }
-            Control::Status { input, .. } => {
+            Control::Status { input, audio, .. } => {
+                s.sends_sound = Some(!matches!(audio, AudioState::Disabled | AudioState::Unavailable));
                 s.input = serde_json::to_value(input).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
                 None
             }
@@ -382,7 +394,7 @@ fn start_with(
     out: impl Into<Output>,
     silent: Duration,
 ) -> Live {
-    let Output { sink, decoding } = out.into();
+    let Output { sink, decoding, sound, recording } = out.into();
     let frame = Arc::new(Mutex::new(None::<Frame>));
     let stats = Arc::new(Mutex::new(Stats { state: "Connecting…".into(), started: Some(Instant::now()), ..Default::default() }));
     let (send, mut recv) = tokio::sync::mpsc::unbounded_channel::<String>();
@@ -394,6 +406,7 @@ fn start_with(
     let (info_tx, mut info) = tokio::sync::watch::channel(decoding.info(false));
     let player = Player::new(sink, decoding, frame.clone(), stats.clone(), broken.clone(), info_tx);
     std::thread::spawn(move || player.run(vrx));
+    let sound = sound.play(stats.clone());
     let hp = host_port(address);
     let (mut tunnel, mut also) = (tunnel, also);
     let fp = fp.to_string();
@@ -450,6 +463,7 @@ fn start_with(
                     let (mut sink, mut stream) = ws.split();
                     let mut session = Session::new(token.clone());
                     vtx.start();
+                    recording.connected();
                     let back = async {
                         if way == tapkvm_reach::route::Way::Tunnel {
                             tapkvm_reach::route::wait_for_private(&hp).await
@@ -482,6 +496,11 @@ fn start_with(
                                         }
                                     }
                                     Message::Binary(b) => {
+                                        // A full queue: the sound thread waits for its device.
+                                        if let Some(p) = sound::packet(&b) {
+                                            let _ = sound.try_send(p);
+                                        }
+                                        recording.packet(&b);
                                         if broken.swap(false, Ordering::Relaxed) {
                                             session.lost();
                                         }

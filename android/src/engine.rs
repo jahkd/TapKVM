@@ -5,6 +5,8 @@
 
 use crate::decoder::Decoding;
 use crate::live::{self, Frame, Output, Sink};
+use crate::recording::{self, Recording};
+use crate::sound::Sound;
 use crate::status::{Checker, Status, Target};
 use crate::store::{Saved, Sealer};
 use crate::{keys, nearby::Nearby, pairing, store, tls};
@@ -13,6 +15,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
 use tapkvm_proto::Control;
+use tapkvm_proto::record::Saved as Recorded;
 use tapkvm_reach::restart::{CALLED_OFF, Postpone};
 
 /// Said once when software takes over from the video hardware (D215).
@@ -34,6 +37,11 @@ pub struct Engine {
     sink: Sink,
     /// The video hardware of this phone, and *Video decoding* in the settings (D215).
     pub decoding: Arc<Decoding>,
+    /// *Sound* in the viewer (D226).
+    pub sound: Arc<Sound>,
+    /// The recording of the open stream, and how the last one ended (D227).
+    recording: Arc<Recording>,
+    recorded: Option<Result<Recorded, String>>,
     /// The dev build's sample boxes (D162).
     samples: bool,
     /// The number of the last pairing ([`Engine::new_pairing`]).
@@ -68,6 +76,9 @@ impl Engine {
             live: None,
             sink,
             decoding: Default::default(),
+            sound: Default::default(),
+            recording: Default::default(),
+            recorded: None,
             samples: cfg!(feature = "samples"),
             pairing: 0,
         }
@@ -344,13 +355,55 @@ impl Engine {
         let Some(b) = self.shown(address).cloned() else { return NOT_LISTED.into() };
         let Some(token) = b.token.clone() else { return "Sign in to this box first.".into() };
         self.close();
-        let out = Output { sink: self.sink.clone(), decoding: self.decoding.clone() };
+        self.recording = Default::default();
+        let out = Output {
+            sink: self.sink.clone(),
+            decoding: self.decoding.clone(),
+            sound: self.sound.clone(),
+            recording: self.recording.clone(),
+        };
         self.live = Some((b.addr.clone(), live::start(&b.addr, &b.fp, b.tunnel.clone(), b.elsewhere(), token, out)));
         String::new()
     }
 
+    /// The folder of the recordings that the screens did not copy yet.
+    fn recordings(&self) -> Option<PathBuf> {
+        Some(self.path.as_ref()?.with_file_name("recordings"))
+    }
+
+    /// Record the open stream into a file with this name: "" or the reason.
+    pub fn record(&mut self, name: &str) -> String {
+        let (Some((_, lv)), Some(folder)) = (&self.live, self.recordings()) else { return "Open a box to record it.".into() };
+        if self.recording.seconds().is_some() {
+            return String::new();
+        }
+        let sound = lv.stats.lock().unwrap_or_else(|e| e.into_inner()).sends_sound != Some(false);
+        if let Err(e) = self.recording.start(&recording::growing(&folder), name, sound) {
+            return e;
+        }
+        // The file starts with a full picture: do not wait for the next one.
+        self.keyframe();
+        String::new()
+    }
+
+    /// End the recording, if there is one. The complete files, also of a run before that Android
+    /// ended: `{files, sound, error}`, `sound` and `error` for the recording that ended last.
+    pub fn stop_recording(&mut self) -> String {
+        let ended = self.recording.finish().or(self.recorded.take());
+        let files = self.recordings().map(|f| recording::complete(&f)).unwrap_or_default();
+        let (sound, error) = match ended {
+            Some(Ok(s)) => (Some(s.audio_packets > 0), None),
+            Some(Err(e)) => (None, Some(e)),
+            None => (None, None),
+        };
+        json!({ "files": files, "sound": sound, "error": error }).to_string()
+    }
+
     /// Stop the stream. Control goes back to the box first.
     pub fn close(&mut self) {
+        if let Some(r) = self.recording.finish() {
+            self.recorded = Some(r);
+        }
         self.keep_learned_tunnel();
         if let Some((_, lv)) = self.live.take()
             && lv.stats.lock().unwrap_or_else(|e| e.into_inner()).you
@@ -385,8 +438,13 @@ impl Engine {
         let (st, say) = {
             let mut s = lv.stats.lock().unwrap_or_else(|e| e.into_inner());
             // One at a time: the other one waits for the next question.
-            let say =
-                if std::mem::take(&mut s.restart_off) { Some(CALLED_OFF) } else { std::mem::take(&mut s.fell_back).then_some(FELL_BACK) };
+            let say = if std::mem::take(&mut s.restart_off) {
+                Some(CALLED_OFF.to_string())
+            } else if std::mem::take(&mut s.fell_back) {
+                Some(FELL_BACK.to_string())
+            } else {
+                self.recording.failed()
+            };
             (s.clone(), say)
         };
         let now = Instant::now();
@@ -400,7 +458,7 @@ impl Engine {
         });
         let (w, h) = st.size;
         let details = format!(
-            "{} · {}{}\n{} · input {}\ndecoder {}: {:.0} ms a picture, {} waiting\nvideo frames {} in, {} shown ({:.1} fps, {w}×{h}) · errors {}\n{:.1} MB · first picture {} ms",
+            "{} · {}{}\n{} · input {}\ndecoder {}: {:.0} ms a picture, {} waiting\nvideo frames {} in, {} shown ({:.1} fps, {w}×{h}) · errors {}\nsound {}\n{:.1} MB · first picture {} ms",
             st.server.trim(),
             st.state,
             if st.route.is_empty() { String::new() } else { format!(" · {}", st.route) },
@@ -413,6 +471,7 @@ impl Engine {
             st.frames_decoded,
             st.fps_now(now),
             st.decode_errors,
+            if st.sound.is_empty() { "none" } else { &st.sound },
             st.bytes as f64 / 1e6,
             st.first_frame_ms.map_or("–".into(), |v| v.to_string())
         );
@@ -430,6 +489,11 @@ impl Engine {
             "details": details,
             "ended": if st.ended { Some(st.state.clone()) } else { None },
             "restart": restart,
+            // False only when the box says that it has no sound.
+            "sound": st.sends_sound != Some(false),
+            "playing": st.playing,
+            // The seconds of the recording, while one runs.
+            "recording": self.recording.seconds(),
             // Another number: the viewer makes a new surface (D215).
             "surface": self.sink.surfaces_asked(),
             // A short message to show once.

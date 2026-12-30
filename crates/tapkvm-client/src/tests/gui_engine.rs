@@ -579,6 +579,29 @@ fn access_units(stream: &[u8]) -> Vec<&[u8]> {
     starts.windows(2).map(|w| &stream[w[0]..w[1]]).collect()
 }
 
+/// What the box sends goes into the recording with the times of the box, picture and sound (D227).
+#[test]
+fn the_router_records_the_stream() {
+    let dir = fake::tmp("router-rec");
+    let r = router(None, 64);
+    r.shared.lock().unwrap().recorder = Some(Recorder::start(&dir, "x", "test", true).unwrap());
+    let key = tapkvm_proto::samples::COLOURS[4].data.to_vec();
+    let picture = |discontinuity, generation, ms: u64| StreamEvent::Video {
+        keyframe: true,
+        discontinuity,
+        generation,
+        pts_us: ms * 1000,
+        data: key.clone(),
+    };
+    r.send(picture(false, 1, 50_000));
+    r.send(StreamEvent::Audio { generation: 1, pts_us: 50_010_000, data: vec![0xfc, 0xff, 0xfe] });
+    r.send(picture(false, 2, 50_100));
+    wait(&r.shared, "the last picture", |s| s.recorder.as_ref().is_some_and(|r| r.counted() == (2, 1)));
+    let saved = r.shared.lock().unwrap().recorder.take().unwrap().finish().unwrap();
+    assert_eq!((saved.files, saved.frames, saved.audio_packets), (vec![dir.join("x.mkv")], 2, 1));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The hardware encoder of an AMD PC sends High profile with picture order type 0. OpenH264
 /// lost a buffer with each picture of it: after 4 pictures it failed until the next keyframe.
 #[test]

@@ -43,14 +43,16 @@ tokio-tungstenite = { version = "0.30.0", default-features = false, features = [
 [target.'cfg(target_os = "android")'.dependencies]
 android_logger = { version = "0.15.1", default-features = false }
 jni = "0.22.5"
-# The surface of the viewer and the video hardware, MediaCodec (codec_sys.rs).
-ndk = { version = "0.9.0", default-features = false, features = ["nativewindow", "jni", "media", "api-level-28"] }
+# The surface of the viewer, the video hardware, MediaCodec (codec_sys.rs), and the sound device (sound_sys.rs).
+ndk = { version = "0.9.0", default-features = false, features = ["nativewindow", "jni", "media", "audio", "api-level-28"] }
 
 [features]
 # The dev build: sample boxes and answers for trying the screens (D162).
 samples = []
 
 [dev-dependencies]
+# Real sound in the tests. The app uses the Opus decoder of Android: this one is too slow for a phone (D226).
+opus-decoder = "0.1.1"
 tapkvm-proto = { version = "1.3.0", path = "../crates/tapkvm-proto", features = ["test-support"] }
 tapkvm-reach = { version = "1.3.0", path = "../crates/tapkvm-reach", features = ["test-support"] }
 # Pairing codes for the scanner's tests.

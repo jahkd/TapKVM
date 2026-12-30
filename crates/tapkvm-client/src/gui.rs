@@ -47,6 +47,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc as smpsc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use tapkvm_proto::record::Recorder;
 use tapkvm_proto::{AudioState, Control, InputState, VideoConfig};
 use tapkvm_reach::video_queue;
 use tokio::sync::{mpsc, watch};
@@ -126,7 +127,7 @@ struct Shared {
     /// Connections the box accepted since the player started (reconnects too).
     joins: u64,
     /// The recording in progress (D144): the router writes what comes.
-    recorder: Option<crate::record::Recorder>,
+    recorder: Option<Recorder>,
     /// Why the recording stopped by itself (a full disk).
     record_error: Option<String>,
     /// The box restarts soon, after system updates (D198).
@@ -524,13 +525,16 @@ fn lost(s: &mut Shared, reason: String, retry_in: Duration) {
 
 /// Write to the recording in progress, if any; a failed write ends it and
 /// says why.
-fn record(shared: &Mutex<Shared>, write: impl FnOnce(&mut crate::record::Recorder) -> std::io::Result<()>) {
+fn record(shared: &Mutex<Shared>, write: impl FnOnce(&mut Recorder) -> std::io::Result<()>) {
     let mut s = shared.lock().unwrap();
     let Some(r) = s.recorder.as_mut() else { return };
     if let Err(e) = write(r) {
         let kept = s.recorder.take().map(|r| r.finish());
         s.record_error = Some(match kept {
-            Some(Ok(saved)) => format!("Recording stopped: {e}. What was recorded is in {}.", saved.video.display()),
+            Some(Ok(saved)) => format!(
+                "Recording stopped: {e}. What was recorded is in {}.",
+                saved.files.last().map(|f| f.display().to_string()).unwrap_or_default()
+            ),
             _ => format!("Recording stopped: {e}."),
         });
     }
@@ -650,7 +654,7 @@ fn route(
                 bytes += data.len() as u64;
                 let reset = discontinuity || generation.is_some_and(|x| x != g);
                 generation = Some(g);
-                record(shared, |r| r.video(keyframe, reset, &data));
+                record(shared, |r| r.video(keyframe, reset, pts_us, &data));
                 if reset {
                     vtx.start();
                     // Sync restarts with the first frame of the new stream.
@@ -672,7 +676,7 @@ fn route(
                 }
             }
             StreamEvent::Audio { generation: g, pts_us, data } => {
-                record(shared, |r| r.audio(&data));
+                record(shared, |r| r.audio(pts_us, &data));
                 if let Some(a) = audio.as_mut() {
                     if audio_generation.is_some_and(|x| x != g) {
                         a.pause(); // audio encoder restarted: start over
@@ -1665,11 +1669,12 @@ impl TapKvmApp {
         }
         let d = self.cfg.app.snapshot_dir.trim();
         let dir = if d.is_empty() { default_recording_dir() } else { PathBuf::from(d) };
-        let name = snapshot_name(std::time::SystemTime::now());
-        let name = name.strip_suffix(".png").unwrap_or(&name);
-        match crate::record::Recorder::start(&dir, name) {
+        let sound = !self.box_silent();
+        match Recorder::start(&dir, &crate::local_time::file_name(), concat!("tapkvm-client ", env!("CARGO_PKG_VERSION")), sound) {
             Ok(r) => {
                 self.shared.lock().unwrap().recorder = Some(r);
+                // The file starts with a full picture: do not wait for the next one.
+                self.kvm_send(Control::RequestKeyframe);
                 self.recording_since = Some(Instant::now());
                 self.notify(format!("Recording into {}", dir.display()));
             }
@@ -1682,10 +1687,11 @@ impl TapKvmApp {
         self.recording_since = None;
         let Some(r) = r else { return };
         match r.finish() {
-            Ok(s) => self.notify(match s.audio {
-                Some(a) => format!("Recording saved: {} and {}", s.video.display(), a.display()),
-                None => format!("Recording saved: {} (no sound came)", s.video.display()),
-            }),
+            Ok(s) => {
+                let files: Vec<_> = s.files.iter().map(|f| f.display().to_string()).collect();
+                let quiet = if s.audio_packets == 0 { " (no sound came)" } else { "" };
+                self.notify(format!("Recording saved: {}{quiet}", files.join(" and ")));
+            }
             Err(e) => self.dialog = Some(dialogs::Dialog::Message { title: "Recording not saved".into(), text: format!("{e:#}") }),
         }
     }
@@ -1708,7 +1714,7 @@ impl TapKvmApp {
         let dir = self.snapshot_dir();
         std::thread::spawn(move || {
             let _ = std::fs::create_dir_all(&dir);
-            let path = dir.join(snapshot_name(std::time::SystemTime::now()));
+            let path = dir.join(crate::local_time::file_name() + ".png");
             let r = crate::png::encode_rgba(w, h, &rgba).and_then(|png| {
                 std::fs::write(&path, png).map_err(|e| anyhow::anyhow!("{}: {e}", path.display()))?;
                 Ok(path)
@@ -2796,24 +2802,6 @@ fn boxed_text(p: &egui::Painter, room: egui::Rect, anchor: egui::Align2, text: S
     p.galley(rect.min + pad, galley, egui::Color32::WHITE);
 }
 
-/// `tapkvm-YYYY-MM-DD_HH-MM-SS.png` (UTC) for a snapshot taken at `t`.
-fn snapshot_name(t: std::time::SystemTime) -> String {
-    let d = t.duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
-    let secs = d.as_secs();
-    let (days, rem) = ((secs / 86_400) as i64, secs % 86_400);
-    // Civil date from days since 1970-01-01 (H. Hinnant's algorithm).
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = yoe + era * 400 + i64::from(month <= 2);
-    format!("tapkvm-{year:04}-{month:02}-{day:02}_{:02}-{:02}-{:02}-{:03}.png", rem / 3600, rem / 60 % 60, rem % 60, d.subsec_millis())
-}
-
 /// The TapKVM logo for the window and task bar (the admin page's 192 px icon,
 /// rendered from `logo.svg` by `cargo xtask icons`).
 fn window_icon() -> Option<egui::IconData> {
@@ -2853,14 +2841,6 @@ mod tests {
         assert_eq!(i.rgba.len(), 192 * 192 * 4);
         let mid = ((96 * 192 + 4) * 4) as usize;
         assert_eq!(&i.rgba[mid..mid + 4], &[0x0b, 0x8b, 0xc4, 255], "brand blue at the left edge");
-    }
-
-    #[test]
-    fn snapshot_names_are_utc_dates() {
-        let at = |s: u64| snapshot_name(std::time::UNIX_EPOCH + Duration::from_secs(s));
-        assert_eq!(at(0), "tapkvm-1970-01-01_00-00-00-000.png");
-        assert_eq!(at(951_782_400), "tapkvm-2000-02-29_00-00-00-000.png");
-        assert_eq!(at(1_796_212_983), "tapkvm-2026-12-02_12-03-03-000.png");
     }
 
     #[test]

@@ -25,8 +25,6 @@ mod fake_server;
 mod net;
 #[path = "../ogg.rs"]
 mod ogg;
-#[path = "../record.rs"]
-mod record;
 #[path = "../tls.rs"]
 mod tls;
 
