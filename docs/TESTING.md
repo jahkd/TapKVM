@@ -73,7 +73,7 @@ xdg-open ~/.cache/tapkvm/logs/coverage/html/index.html    # per-line report; tab
 ```
 The report measures the unit and in-process suites only. **The gate (D142): at least 93 % of lines**. `check.sh --coverage` and the `coverage` job of CI fail below the gate.
 
-2026-12-27, 1.5.1: **93.6 % of lines** (67 756 lines, 4 309 missed), 91.8 % of functions. For each crate: server 94.0 %, client 93.0 %, Android engine 85.1 %, reach 93.5 %, pkg 96.9 %, hid-proto 97.8 %, proto 91.5 %. Earlier numbers: 93.4 % in 1.2.0 and in 1.0.15, 93.8 % in 1.0.14, 74 % in 1.0.13, 73 % in 1.0.12, 68 % on 2026-12-11.
+2026-12-30, 1.6.1: **94.0 % of lines** (75 611 lines, 4 485 missed), 92.4 % of functions. For each crate: server 94.4 %, client 93.2 %, Android engine 87.6 %, reach 93.9 %, pkg 96.9 %, hid-proto 97.8 %, proto 95.0 %. Earlier numbers: 93.6 % in 1.5.1, 93.4 % in 1.2.0 and in 1.0.15, 93.8 % in 1.0.14, 74 % in 1.0.13, 73 % in 1.0.12, 68 % on 2026-12-11.
 
 The increase came from tests through seams, not from exclusions. The root helper runs its commands through a scripted runner. The command line and `serve` run in-process. The client talks to an in-process fake server.
 
