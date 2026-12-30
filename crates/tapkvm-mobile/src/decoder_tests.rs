@@ -906,3 +906,9 @@ fn a_long_run_with_many_changes() {
         assert!(now.0 < b.0 + 30_000 && now.1 <= b.1 + 8, "{b:?} → {now:?}");
     }
 }
+
+#[test]
+fn automatic_uses_the_hardware_of_ios() {
+    assert!(automatic_uses_hardware("iOS"));
+    assert_eq!(automatic_uses_hardware("Android"), AUTOMATIC_USES_HARDWARE);
+}

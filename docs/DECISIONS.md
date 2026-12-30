@@ -3721,6 +3721,6 @@ The Android app had its engine and the Java interface in one crate. An iOS app n
 | Systems | the newest only; **iOS and iPadOS 18 and later** | iPhone and iPad in one app | No upper limit: a later iOS runs it too |
 | Search for boxes | the search of the engine; **Bonjour of iOS** | Swift gives the results to the engine | Multicast in an app needs a permission from Apple |
 | Recordings in Photos | Matroska; **MP4 with a copy of the picture and AAC sound** | The app deletes its own file only when Photos has the movie | Photos and the players of iOS do not take Matroska |
-| Video | software only; **VideoToolbox, then software** | The same switch in the settings (D215) | Less heat, and the battery lasts longer |
+| Video | software only; **VideoToolbox, then software** | *Automatic* uses the hardware, as the desktop client on a Mac. The same switch in the settings (D215) | Less heat, and the battery lasts longer |
 | Release | an unsigned file on GitHub; **only the source and the build** | docs/IOS.md tells how to build, sign and send the app to Apple | No iPhone starts an app without a signature |
 | CI | a job of its own; **steps in the job of the macOS app** | GitHub tests the app in the simulator and builds it for devices | One Mac from GitHub is sufficient. The release waits for that job already |

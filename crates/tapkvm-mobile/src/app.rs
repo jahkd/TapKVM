@@ -11,6 +11,13 @@ pub struct App {
     pub version: &'static str,
 }
 
+impl App {
+    /// The name in docs/PROTOCOL.md. The box shows it in its list of devices.
+    pub fn platform(self) -> &'static str {
+        if self.system == "iOS" { "ios" } else { "android" }
+    }
+}
+
 static APP: OnceLock<App> = OnceLock::new();
 
 /// Set by the app at its start. A second call changes nothing.
@@ -30,6 +37,12 @@ pub fn agent() -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_box_sees_the_platform() {
+        let of = |system| super::App { system, version: "1.0.0" }.platform();
+        assert_eq!((of("iOS"), of("Android")), ("ios", "android"));
+    }
+
     #[test]
     fn github_sees_the_app_and_its_version() {
         assert_eq!(super::agent(), concat!("TapKVM-Android/", env!("CARGO_PKG_VERSION")));

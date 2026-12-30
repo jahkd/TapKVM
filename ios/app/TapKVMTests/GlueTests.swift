@@ -4,6 +4,28 @@ import Testing
 @testable import TapKVM
 
 struct GlueTests {
+    /// The engine has its own threads. A function that belongs to the main thread ends the app there.
+    @Test func theEngineCallsTheAppFromItsOwnThread() async {
+        let answers = await withCheckedContinuation { (c: CheckedContinuation<[Int], Never>) in
+            Thread.detachNewThread {
+                let app = engineCalls
+                var out = [UInt8](repeating: 0, count: 64)
+                app.log("from another thread")
+                app.picture(nil, 4, 2)   // another test looks at the picture
+                let sealed = app.seal(false, [1, 2, 3], 3, &out, 64)
+                let opus = app.opus_new()
+                let sound = app.opus_decode(opus, [0xFF], 1, nil, 0)
+                app.opus_free(opus)
+                let video = app.video_open()
+                let picture = app.video_decode(video, [0, 0, 1, 0x65, 1], 5)
+                app.video_close(video)
+                app.sound_close()
+                c.resume(returning: [sealed, Int(sound), Int(picture)])
+            }
+        }
+        #expect(answers == [31, -1, -1])
+    }
+
     @Test func whatIsSealedOpensOnThisDeviceOnly() throws {
         let token = Data("a token".utf8)
         let sealed = try #require(Seal.seal(token))

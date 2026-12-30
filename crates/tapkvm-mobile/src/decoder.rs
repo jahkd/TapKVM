@@ -25,6 +25,12 @@ pub(crate) mod tests;
 /// *Hardware* in the settings uses it in both cases.
 pub const AUTOMATIC_USES_HARDWARE: bool = false;
 
+/// The same for the system of this app. iOS has one video decoder for all its devices, and the
+/// desktop client uses it on a Mac too (D231).
+fn automatic_uses_hardware(system: &str) -> bool {
+    AUTOMATIC_USES_HARDWARE || system == "iOS"
+}
+
 /// *Video decoding* in the settings. The screens and the diagnostics have the same names.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Choice {
@@ -184,7 +190,7 @@ pub struct Decoding {
 
 impl Default for Decoding {
     fn default() -> Self {
-        Self::with(AUTOMATIC_USES_HARDWARE)
+        Self::with(automatic_uses_hardware(crate::app::get().system))
     }
 }
 

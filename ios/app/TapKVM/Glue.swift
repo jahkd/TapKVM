@@ -21,40 +21,44 @@ func startEngine() {
     var values = URLResourceValues()
     values.isExcludedFromBackup = true
     try? folder.setResourceValues(values)
-    tapkvm_start(folder.path(percentEncoded: false), UIDevice.current.model, TapkvmApp(
-        seal: { open, data, len, out, room in
-            guard let data, let out else { return -1 }
-            let input = Data(bytes: data, count: len)
-            guard let answer = open ? Seal.open(input) : Seal.seal(input), answer.count <= room else { return -1 }
-            answer.copyBytes(to: out, count: answer.count)
-            return answer.count
-        },
-        picture: { rgba, w, h in
-            if let rgba { Pictures.shared.show(Data(bytes: rgba, count: w * h * 4), w, h) }
-        },
-        log: { line in
-            if let line { logger.info("\(String(cString: line), privacy: .private)") }
-        },
-        sound_open: { SoundDevice.shared.open() },
-        sound_close: { SoundDevice.shared.close() },
-        opus_new: { OpusDecoder().map { Unmanaged.passRetained($0).toOpaque() } },
-        opus_decode: { decoder, packet, len, out, room in
-            guard let decoder, let packet, let out else { return -1 }
-            return Unmanaged<OpusDecoder>.fromOpaque(decoder).takeUnretainedValue().decode(packet, len, out, room)
-        },
-        opus_free: { decoder in
-            if let decoder { Unmanaged<OpusDecoder>.fromOpaque(decoder).release() }
-        },
-        video_open: { Unmanaged.passRetained(VideoHardware { Pictures.shared.show($0) }).toOpaque() },
-        video_decode: { decoder, unit, len in
-            guard let decoder, let unit else { return -1 }
-            return Unmanaged<VideoHardware>.fromOpaque(decoder).takeUnretainedValue().decode(UnsafeBufferPointer(start: unit, count: len))
-        },
-        video_close: { decoder in
-            if let decoder { Unmanaged<VideoHardware>.fromOpaque(decoder).release() }
-        }))
+    tapkvm_start(folder.path(percentEncoded: false), UIDevice.current.model, engineCalls)
     Engine.shared.ask("videoHardware", ["limits": VideoHardware.limits])
 }
+
+/// What the engine calls, from its own threads. Not inside a function of the main thread: Swift
+/// then ties these functions to that thread too, and ends the app at the first call.
+nonisolated let engineCalls = TapkvmApp(
+    seal: { open, data, len, out, room in
+        guard let data, let out else { return -1 }
+        let input = Data(bytes: data, count: len)
+        guard let answer = open ? Seal.open(input) : Seal.seal(input), answer.count <= room else { return -1 }
+        answer.copyBytes(to: out, count: answer.count)
+        return answer.count
+    },
+    picture: { rgba, w, h in
+        if let rgba { Pictures.shared.show(Data(bytes: rgba, count: w * h * 4), w, h) }
+    },
+    log: { line in
+        if let line { logger.info("\(String(cString: line), privacy: .private)") }
+    },
+    sound_open: { SoundDevice.shared.open() },
+    sound_close: { SoundDevice.shared.close() },
+    opus_new: { OpusDecoder().map { Unmanaged.passRetained($0).toOpaque() } },
+    opus_decode: { decoder, packet, len, out, room in
+        guard let decoder, let packet, let out else { return -1 }
+        return Unmanaged<OpusDecoder>.fromOpaque(decoder).takeUnretainedValue().decode(packet, len, out, room)
+    },
+    opus_free: { decoder in
+        if let decoder { Unmanaged<OpusDecoder>.fromOpaque(decoder).release() }
+    },
+    video_open: { Unmanaged.passRetained(VideoHardware { Pictures.shared.show($0) }).toOpaque() },
+    video_decode: { decoder, unit, len in
+        guard let decoder, let unit else { return -1 }
+        return Unmanaged<VideoHardware>.fromOpaque(decoder).takeUnretainedValue().decode(UnsafeBufferPointer(start: unit, count: len))
+    },
+    video_close: { decoder in
+        if let decoder { Unmanaged<VideoHardware>.fromOpaque(decoder).release() }
+    })
 
 /// Seals the sign-ins with a key that never leaves the keychain of this device.
 enum Seal {

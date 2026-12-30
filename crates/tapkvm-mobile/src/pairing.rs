@@ -120,7 +120,7 @@ pub fn pair(link: &PairLink, device: &str) -> Result<Paired, String> {
         let info: serde_json::Value =
             c.get(format!("https://{at}/api/info")).send().await.map_err(refused)?.json().await.unwrap_or_default();
         let name = info["name"].as_str().filter(|n| !n.is_empty()).unwrap_or(&link.host).to_string();
-        let body = serde_json::json!({"code": link.code, "device": {"name": device, "platform": "android"}});
+        let body = serde_json::json!({"code": link.code, "device": {"name": device, "platform": crate::app::get().platform()}});
         let r = c.post(format!("https://{at}/api/pair")).json(&body).send().await.map_err(refused)?;
         let status = r.status().as_u16();
         let v: serde_json::Value = r.json().await.unwrap_or_default();

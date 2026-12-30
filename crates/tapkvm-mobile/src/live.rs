@@ -87,7 +87,7 @@ pub fn sign_in(address: &str, fp: &str, user: &str, password: &str, totp: &str, 
         let mut body = serde_json::json!({
             "username": user,
             "password": password,
-            "device": { "name": device, "platform": "android" },
+            "device": { "name": device, "platform": crate::app::get().platform() },
         });
         if !totp.trim().is_empty() {
             body["totp"] = totp.trim().into();
