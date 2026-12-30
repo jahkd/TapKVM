@@ -81,6 +81,7 @@ On the admin page, open *Clients & users*, then *Add a client*. It gives a pairi
 | macOS (Apple Silicon) | `TapKVM-<version>-macos-apple-silicon.dmg` |
 | Linux (x86-64, ARM64, ARMv7), and a Raspberry Pi 3B or newer with a desktop | `.deb`, `.rpm` or `.tar.gz` |
 | Android 13 or newer | `tapkvm-android-<version>.apk` |
+| iPhone or iPad, iOS 18 or newer | No file: Apple lets only signed apps start. [Build it on a Mac](docs/IOS.md) |
 
 Linux systems with a glibc older than 2.35, for example Rocky Linux 9, use the `tapkvm-client-compat` files ([list](docs/PLATFORMS.md#the-client-a-window)).
 
@@ -116,7 +117,7 @@ Read the [security model](docs/SECURITY.md). Report a vulnerability privately, a
 | Build it, or run it in Docker | [docs/BUILD.md](docs/BUILD.md) · [docs/DOCKER.md](docs/DOCKER.md) |
 | Test it | [docs/TESTING.md](docs/TESTING.md) · by hand: [docs/TEST-PLAN.md](docs/TEST-PLAN.md) |
 | Add a board, a system or an adapter | [boards/README.md](boards/README.md) · [distros/README.md](distros/README.md) · [firmware/README.md](firmware/README.md) |
-| Know how it works, and why | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · [docs/DECISIONS.md](docs/DECISIONS.md) (D1–D230) |
+| Know how it works, and why | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · [docs/DECISIONS.md](docs/DECISIONS.md) (D1–D231) |
 | Write a client | [docs/PROTOCOL.md](docs/PROTOCOL.md) |
 | Know who makes it | [docs/MAINTAINER.md](docs/MAINTAINER.md) |
 | Take over the project, make a release | [docs/HANDOVER.md](docs/HANDOVER.md) · [docs/RELEASING.md](docs/RELEASING.md) |
@@ -138,6 +139,7 @@ crates/tapkvm-server    server: serve | netd | system-updates-run | init | admin
 crates/tapkvm-client    the desktop app (Windows, macOS, Linux)
 crates/tapkvm-*         shared parts: protocol, remote access, update packages, keyboard adapter
 android/                the Android app (Kotlin screens, Rust engine)
+ios/                    the iPhone and iPad app (SwiftUI screens, the same engine)
 boards/, distros/       one directory for each board and each operating system
 firmware/               keyboard and mouse adapter for the Pico and Arduino boards
 scripts/, xtask/        setup, checks, builds and releases

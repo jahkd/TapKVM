@@ -23,9 +23,9 @@ W=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 [ -n "$W" ] || { echo "no workspace version in Cargo.toml" >&2; exit 1; }
 
 # The shared crates have the workspace's version, and the dependencies on them name it.
-for f in crates/*/Cargo.toml xtask/Cargo.toml android/Cargo.toml; do
+for f in crates/*/Cargo.toml xtask/Cargo.toml android/Cargo.toml ios/Cargo.toml; do
   case "$f" in
-    crates/tapkvm-server/*|crates/tapkvm-client/*|android/*) ;;   # their own (version.sh)
+    crates/tapkvm-server/*|crates/tapkvm-client/*|android/*|ios/*) ;;   # their own (version.sh)
     *) if grep -qE '^version = "' "$f"; then bad "$f sets its own version (use version.workspace = true)"; else ok; fi ;;
   esac
   while IFS= read -r line; do
@@ -37,7 +37,7 @@ done
 fw=$(sed -n 's/^version = "\(.*\)"/\1/p' firmware/tapkvm-hid-bridge/Cargo.toml | head -1)
 if [ "$fw" = "$SV" ]; then ok; else bad "firmware/tapkvm-hid-bridge/Cargo.toml is $fw, the server is $SV"; fi
 # Every lock file has the versions of the sources.
-for l in "Cargo.lock tapkvm-server $SV" "Cargo.lock tapkvm-client $CV" "Cargo.lock tapkvm-android $CV" \
+for l in "Cargo.lock tapkvm-server $SV" "Cargo.lock tapkvm-client $CV" "Cargo.lock tapkvm-android $CV" "Cargo.lock tapkvm-ios $CV" \
          "fuzz/Cargo.lock tapkvm-server $SV" "firmware/tapkvm-hid-bridge/Cargo.lock tapkvm-hid-bridge $SV"; do
   read -r f name want <<<"$l"
   got=$({ grep -A1 -x "name = \"$name\"" "$f" || true; } | sed -n 's/^version = "\(.*\)"/\1/p')

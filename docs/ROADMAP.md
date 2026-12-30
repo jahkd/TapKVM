@@ -234,4 +234,4 @@ Owner decisions (2026-12-12):
 - What needs the owner or hardware: docs/HANDOVER.md § Open items.
 
 ## Not in this roadmap
-Hardware checks that need the hands of the owner are in `docs/HANDOVER.md` → Priorities (Wi-Fi drops, the DVR, other boards). The Android app is published ([ANDROID.md](ANDROID.md)). An iOS app is not planned. Remote Desktop and VNC were removed in 1.3.0 (D186).
+Hardware checks that need the hands of the owner are in `docs/HANDOVER.md` → Priorities (Wi-Fi drops, the DVR, other boards). The Android app is published ([ANDROID.md](ANDROID.md)). The app for iPhone and iPad builds from the source ([IOS.md](IOS.md)). Remote Desktop and VNC were removed in 1.3.0 (D186).

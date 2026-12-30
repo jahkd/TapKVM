@@ -3708,3 +3708,19 @@ The box sends no sound while its source is silent. In a recording, the sound tra
 | Silence | sound made by an encoder; **the Opus packet without data (3 bytes)** | 9 bytes in the file for 20 ms, 1.6 MB for one hour | No encoder is necessary |
 | Sound that comes late | silence at once; **silence after one second** | Sound can be one second later than its picture and keeps its time | Packets of sound come in groups |
 | A very long hole | fill all of it; **no silence for a hole of more than one hour** | A time that makes no sense does not fill the disk | A box can send any time |
+
+## D231 — An app for iPhone and iPad, with the engine of the Android app (2026-12-31)
+
+The Android app had its engine and the Java interface in one crate. An iOS app needs the same rules for boxes, certificates, the stream and the fingers.
+
+| Question | Options (chosen in bold) | Result | Reason |
+|---|---|---|---|
+| Engine | a copy; a new one in Swift; **one crate for both** | `crates/tapkvm-mobile`. `android/` and `ios/` have only the way to the system | A correction comes to both apps, and the tests run on each computer |
+| Screens | one toolkit for all; **SwiftUI** | The names, the order and the functions of the Android app (D229) | Text fields, sheets and VoiceOver come from iOS (as D166 for Android) |
+| From Swift to Rust | a generated interface; **five C functions** | One of them takes the name of a call and JSON | No generator in the build. A test compares the header with the code |
+| Systems | the newest only; **iOS and iPadOS 18 and later** | iPhone and iPad in one app | No upper limit: a later iOS runs it too |
+| Search for boxes | the search of the engine; **Bonjour of iOS** | Swift gives the results to the engine | Multicast in an app needs a permission from Apple |
+| Recordings in Photos | Matroska; **MP4 with a copy of the picture and AAC sound** | The app deletes its own file only when Photos has the movie | Photos and the players of iOS do not take Matroska |
+| Video | software only; **VideoToolbox, then software** | The same switch in the settings (D215) | Less heat, and the battery lasts longer |
+| Release | an unsigned file on GitHub; **only the source and the build** | docs/IOS.md tells how to build, sign and send the app to Apple | No iPhone starts an app without a signature |
+| CI | a job of its own; **steps in the job of the macOS app** | GitHub tests the app in the simulator and builds it for devices | One Mac from GitHub is sufficient. The release waits for that job already |

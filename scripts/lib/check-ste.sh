@@ -258,6 +258,37 @@ def kotlin_strings(t):
         i += 1
     return out
 
+# "\\(value)" is a value in Swift, also with strings and brackets inside. #"..."# is JSON or another code.
+def swift_strings(t):
+    out, i, n, line = [], 0, len(t), 1
+    while i < n:
+        c = t[i]
+        if c == "\n":
+            line += 1; i += 1; continue
+        if t.startswith("//", i):
+            j = t.find("\n", i); i = n if j < 0 else j; continue
+        if t.startswith("/*", i):
+            j = t.find("*/", i + 2); line += t[i:j].count("\n"); i = n if j < 0 else j + 2; continue
+        if t.startswith('#"', i):
+            j = t.find('"#', i + 2); line += t[i:j].count("\n"); i = n if j < 0 else j + 2; continue
+        if c == '"':
+            end = '"""' if t.startswith('"""', i) else '"'
+            j, buf = i + len(end), []
+            while j < n and not t.startswith(end, j):
+                if t.startswith("\\(", j):
+                    d, j, quoted = 1, j + 2, False
+                    while j < n and d:
+                        if t[j] == '"': quoted = not quoted
+                        elif not quoted: d += {"(": 1, ")": -1}.get(t[j], 0)
+                        j += 1
+                    buf.append(" X "); continue
+                if t[j] == "\\":
+                    buf.append(t[j:j + 2]); j += 2; continue
+                buf.append(t[j]); j += 1
+            out.append((line, "".join(buf))); line += t[i:j].count("\n"); i = j + len(end); continue
+        i += 1
+    return out
+
 def html_text(t):
     out, line = [], 1
     for part in re.split(r"(<script.*?</script>|<style.*?</style>|<[^>]*>)", t, flags=re.S):
@@ -297,10 +328,10 @@ CODE_RE = re.compile(r"^\s*(SELECT|INSERT|UPDATE|DELETE|CREATE|PRAGMA|ALTER|WITH
 # the line before it) marks a string as code where no sign shows it.
 SIGNS_RE = re.compile(r";.*(=|\$|(^|\s)'[^'\s]+'|\s--?[A-Za-z]|>|;;|\b[a-z]+_[a-z_]+\b)|(=|\$|(^|\s)'[^'\s]+'|\s--?[A-Za-z]|>|\b[a-z]+_[a-z_]+\b).*;")
 srcs = [f for f in subprocess.run(["git", "ls-files", "crates/*.rs", "android/*.rs", "xtask/*.rs", "crates/*.js",
-                                    "crates/*.html", "android/*.kt", "portal/*.vue", "portal/*.ts", "portal/*.js",
+                                    "crates/*.html", "android/*.kt", "ios/*.rs", "ios/*.swift", "portal/*.vue", "portal/*.ts", "portal/*.js",
                                     "portal/*.html"], capture_output=True, text=True).stdout.split()
         if wanted(f) and "/tests/" not in f and "tapkvm-server/web/" not in f and "/fuzz/" not in f
-        and "/src/test/" not in f and "/src/androidTest/" not in f and "/src/sharedTest/" not in f
+        and "/TapKVMTests/" not in f and "/src/test/" not in f and "/src/androidTest/" not in f and "/src/sharedTest/" not in f
         and not f.endswith(("_tests.rs", "/tests.rs", ".min.js", ".test.ts", ".config.ts", "/guards/templates.ts"))]
 for f in srcs:
     t = open(f, encoding="utf-8").read()
@@ -313,6 +344,8 @@ for f in srcs:
         found = js_strings(t)
     elif f.endswith(".kt"):
         found = kotlin_strings(t)
+    elif f.endswith(".swift"):
+        found = swift_strings(t)
     else:
         # In Rust, the test modules at the end of a file are not checked.
         m = re.search(r"^#\[cfg\(test\)\]\s*\n(?:\s*#\[[^\n]*\]\s*\n)*\s*(?:pub(?:\([^)]*\))? )?mod \w+ \{", t, re.M)

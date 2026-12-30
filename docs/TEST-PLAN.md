@@ -129,6 +129,9 @@ Then deploy a **development** build to the device:
 - [ ] Android app: a snapshot and a recording are in the gallery. The recording plays with sound (D227).
 - [ ] Desktop app: a recording is one `.mkv` file, and opens in VLC with a double-click, with sound (D227).
 - [ ] Android 17: without *Nearby devices*, the box list says so and asks for it (D167).
+- [ ] iPhone and iPad: pair with the QR code, watch, take control and type. Sound plays, and a call pauses it (D231).
+- [ ] iPhone and iPad: a snapshot and a recording are in Photos. The recording plays from the start, with sound (D231).
+- [ ] iPhone and iPad: without *Local Network*, the list of boxes says so (D231).
 - [ ] Remote access on (Settings → Network): with the phone on mobile data, a paired box plays through the tunnel (D159).
   On another network, the pairing link adds the box to the desktop client. The address alone does not (D176).
 - [ ] Admin page over the internet (D185): off by default. When it is on, an administrator opens the page from the Android app and the desktop client on another network.

@@ -210,6 +210,8 @@ Home Assistant itself has no per-camera permissions: every HA account sees the c
 
 **Client updates (G12, D170, D171):** the apps get releases from GitHub. They check each file against the checksum list of the release, which a release key built into the app must have signed. The desktop client installs such a release by itself by default, on a Mac as a whole app from the disk image (D198). The Android app gives it to the installer of Android.
 
+**The app for iPhone and iPad (D231):** it uses the engine of the Android app, with the same check of the certificate. The tokens are in a file with AES-256-GCM encryption. The key is in the Keychain, only for this device. The app can add to Photos and cannot read them. iOS asks for the local network after the page that gives the reason.
+
 **Permissions of the Android app (D228):** the app asks for notifications, for the camera when the scanner opens, and for *Nearby devices* on Android 17. It has no access to the photos, videos or files of the phone. It only adds its own snapshots and recordings. Other apps that may read the photos and videos of the phone can also read those.
 
 **Restart of the box from the apps (D198):** *Postpone* goes only over TLS. The box checks the right again for each request (D197).

@@ -190,7 +190,7 @@ GitHub builds and signs every file of a release (D160). It builds the production
 
 **The rule of the owner:** let the macOS job of GitHub run, each time. Only if it fails, use the disk image of a Mac.
 
-CI builds the disk image on a GitHub runner (job `macos-arm64`, Apple Silicon, macOS 27). If that build does not succeed, the job `macos-arm64-fallback` runs the same steps on macOS 26 (D168). Often GitHub gives no runner to either of them (D151). GitHub shows such a job as cancelled, and no step of it ran. This occurred before 1.0.15 and for each tag with macOS files from 1.1.3 to `client-v1.5.1`.
+CI builds the disk image on a GitHub runner (job `macos-arm64`, Apple Silicon, macOS 27). The same job tests and builds the app for iPhone and iPad, which is not a file of the release ([IOS.md](IOS.md)). If that build does not succeed, the job `macos-arm64-fallback` runs the same steps on macOS 26 (D168). Often GitHub gives no runner to either of them (D151). GitHub shows such a job as cancelled, and no step of it ran. This occurred before 1.0.15 and for each tag with macOS files from 1.1.3 to `client-v1.5.1`.
 
 Then the build has no draft, but its other files are good. Two commands finish the release:
 

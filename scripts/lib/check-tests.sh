@@ -84,7 +84,7 @@ def is_shell_test(f):
 def wanted(f):
     if re.search(r"(^|/)(third_party|vendor)/", f):
         return False
-    return f.endswith((".rs", ".kt")) or is_shell_test(f) or f in {x[1] for x in LIMITS}
+    return f.endswith((".rs", ".kt", ".swift")) or is_shell_test(f) or f in {x[1] for x in LIMITS}
 
 
 def tree_of(tag):
@@ -232,6 +232,29 @@ def kotlin(files):
     return tests
 
 
+SWIFT = re.compile(r'''(//[^\n]*|/\*.*?\*/)|(""").*?"""|#".*?"#|"(?:\\.|[^"\\\n])*"''', re.S)
+S_FUN = re.compile(r"((?:@\w+(?:\((?:[^()]|\([^()]*\))*\))?\s*)*)(?:(?:private|static|mutating|nonisolated)\s+)*func\s+(\w+)\s*\(")
+S_TYPE = re.compile(r"((?:@\w+(?:\((?:[^()]|\([^()]*\))*\))?\s*)*)(?:(?:private|final)\s+)*(?:struct|class|enum|extension|actor)\s+(\w+)")
+S_OFF = re.compile(r"\.(?:disabled|enabled)\b|@available")
+
+
+def swift(files):
+    tests = {}
+    for f, text in files.items():
+        if not f.endswith(".swift"):
+            continue
+        clean, code = views(text, SWIFT)
+        off = lambda m: {squeeze(x) for x in S_OFF.findall(clean[m.start(1):m.end(1)])}
+        types = [(m.start(), block_end(code, m.end()), m[2], off(m)) for m in S_TYPE.finditer(code)]
+        for m in S_FUN.finditer(code):
+            if not re.search(r"@Test\b", m[1]):
+                continue
+            around = [x for x in types if x[0] < m.start() < x[1]]
+            conds = off(m).union(*[x[3] for x in around])
+            add(tests, "::".join([f] + [x[2] for x in around] + [m[2]]), f, conds, clean[m.end():block_end(code, m.end())])
+    return tests
+
+
 def stages(files):
     tests, text = {}, files.get(GATE, "")
     for name in re.findall(r"^STAGES=\((\w+)\)", text, re.M) + re.findall(r"\badd (\w+) \"", text):
@@ -265,10 +288,11 @@ problems = {}   # what an exception names -> what is wrong
 tag = last_release()
 old, new = tree_of(tag), tree_now()
 found = []
-for kind, read in (("Rust", rust), ("Kotlin", kotlin), ("stages", stages)):
+for kind, read in (("Rust", rust), ("Kotlin", kotlin), ("Swift", swift), ("stages", stages)):
     a, b = read(old), read(new)
     for which, t in ((tag, a), ("this tree", b)):
-        if not t:
+        # The iOS app is newer than some releases: those have no Swift file at all.
+        if not t and not (kind == "Swift" and which == tag and not any(f.endswith(".swift") for f in old)):
             stop("found no %s tests in %s: this check does not read them any more" % (kind, which))
     found.append("%d %s (%d in %s)" % (len(b), kind, len(a), tag))
     pairs = [(k, k) for k in a if k in b]

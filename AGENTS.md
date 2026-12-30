@@ -3,7 +3,7 @@
 TapKVM shows an HDMI source over the network and controls it (KVM over IP). There are two products, and each has its own version:
 
 - **Server (the box):** `tapkvm-server`, Rust, Linux only. It captures and encodes through `gst-launch-1.0`, and has the accounts, the database in RAM, the admin page and the API. `tapkvm-server netd` is the root helper.
-- **Clients:** `tapkvm-client` (a window program for Windows, macOS and Linux) and the Android app. The tests use `tapkvm-test-client`.
+- **Clients:** `tapkvm-client` (a window program for Windows, macOS and Linux) the Android app, and the app for iPhone and iPad. The tests use `tapkvm-test-client`.
 
 At the start of a session, read "Now" and "Priorities" in `docs/HANDOVER.md`. Open the other documents only when the task needs them.
 
@@ -16,6 +16,7 @@ At the start of a session, read "Now" and "Priorities" in `docs/HANDOVER.md`. Op
 | `crates/tapkvm-client/` | desktop client, and the test client in `src/bin/` |
 | `crates/tapkvm-mobile/` | engine of the apps for phones and tablets |
 | `android/` | Android app: Kotlin screens (`app/`), the calls of Android (`src/`) |
+| `ios/` | iPhone and iPad app: SwiftUI screens (`app/`), the C functions for Swift (`src/`) |
 | `crates/tapkvm-proto/`, `tapkvm-reach/`, `tapkvm-pkg/`, `tapkvm-hid-proto/` | shared: wire protocol, way to a box (address or tunnel), signed update packages, keyboard adapter protocol |
 | `boards/`, `distros/` | one directory for each board and each operating system |
 | `firmware/` | keyboard and mouse adapter (Pico, Arduino), not in the workspace |
@@ -50,12 +51,13 @@ At the start of a session, read "Now" and "Priorities" in `docs/HANDOVER.md`. Op
 | Admin page | `portal/src/`: `pages/` (one file for each address), `cards/`, `components/`, `lib/` (`pure.js`: helpers without a page), `guards/` (rules for all pages), docs/DEV.md |
 | Desktop client | `crates/tapkvm-client/src/`: `net.rs`, `gui.rs`, `gui/`, `decode.rs` and `decode/` (video hardware), `config.rs`, docs/CLIENT.md |
 | Android app | `android/`, docs/ANDROID.md, android/DESIGN.md |
+| iPhone and iPad app | `ios/`, docs/IOS.md. Both phone apps: `crates/tapkvm-mobile` |
 | Installer | `scripts/setup-pi.sh` with the steps in `scripts/install/` and `scripts/preflight/`. It asks the binary (`board env`, `os env`) |
 | Tools for a device | `scripts/device/`. `scripts/pi-check.sh`, `pi-smoke.sh`, `deploy-pi.sh` and `encoder-test.sh` start them |
 | A release: server, clients or both | docs/RELEASING.md has the commands for each kind, and how to get each secret. `scripts/release.sh`, `release-check.sh`, `release-github.sh`, `release-macos.sh`, with `scripts/lib/release-lib.sh`. After a release: `scripts/clean-stale.sh --after-release` |
 | A new board or operating system | `boards/README.md`, `distros/README.md` |
 | Steps for a new setting, route, card, message or client command | docs/DEV.md §8 |
-| The reason for a design | `docs/DECISIONS.md` (D1–D230). Search for the D-number in the code |
+| The reason for a design | `docs/DECISIONS.md` (D1–D231). Search for the D-number in the code |
 
 ## Commands
 

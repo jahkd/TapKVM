@@ -191,7 +191,7 @@ chmod +x "$B"/* "$MAC"/bin/*
 
 # --- the repository, with 1.9.0 of both parts public ----------------------------------------
 cd "$W"
-mkdir -p scripts/lib crates/tapkvm-{server,client,pkg} android packaging deploy/update-keys docs firmware/tapkvm-hid-bridge fuzz docker tests/e2e .github/workflows
+mkdir -p scripts/lib crates/tapkvm-{server,client,pkg} android ios packaging deploy/update-keys docs firmware/tapkvm-hid-bridge fuzz docker tests/e2e .github/workflows
 cp "$REPO"/scripts/{release,release-check,release-github,release-macos,clean-stale,paths,macos-release-files}.sh scripts/
 cp "$REPO"/scripts/lib/{version,prev-release,dist,release-lib}.sh scripts/lib/
 cp "$REPO/.github/workflows/ci.yml" .github/workflows/
@@ -230,7 +230,7 @@ d=dist/prod/bin/macos-apple-silicon; mkdir -p "$d"; echo "disk image of $(git re
 STUB
 chmod +x scripts/*.sh scripts/lib/*.sh tests/e2e/*.sh
 printf '[workspace.package]\nversion = "1.3.0"\n' > Cargo.toml; : > Cargo.lock
-for p in crates/tapkvm-server crates/tapkvm-client android firmware/tapkvm-hid-bridge; do printf '[package]\nname = "%s"\nversion = "1.9.0"\n' "${p##*/}" > "$p/Cargo.toml"; done
+for p in crates/tapkvm-server crates/tapkvm-client android ios firmware/tapkvm-hid-bridge; do printf '[package]\nname = "%s"\nversion = "1.9.0"\n' "${p##*/}" > "$p/Cargo.toml"; done
 printf 'name = "tapkvm-hid-bridge"\nversion = "1.9.0"\n' > firmware/tapkvm-hid-bridge/Cargo.lock; printf 'name = "tapkvm-server"\nversion = "1.9.0"\n' > fuzz/Cargo.lock
 echo 'PROJECT_REPO=example/tapkvm' > packaging/project.env; echo guide > docs/PLATFORMS.md; echo x | tee README.md LICENSE > THIRD_PARTY_NOTICES.md
 sha256sum < "$H/.config/tapkvm/release-key.pk8" | cut -d' ' -f1 > deploy/update-keys/k.pub

@@ -56,9 +56,9 @@ OLD=$(scripts/lib/version.sh client)
 packages() {
   local v=$1 out=$2 t; t="$WORK/tree-$1"
   mkdir -p "$t" "$out"
-  git ls-files -z -- Cargo.toml LICENSE THIRD_PARTY_NOTICES.md crates/*/Cargo.toml crates/tapkvm-server/web android/Cargo.toml docs/CLIENT.md packaging scripts |
+  git ls-files -z -- Cargo.toml LICENSE THIRD_PARTY_NOTICES.md crates/*/Cargo.toml crates/tapkvm-server/web android/Cargo.toml ios/Cargo.toml docs/CLIENT.md packaging scripts |
     xargs -0 cp --parents -t "$t"
-  sed -i "s/^version = \"$OLD\"/version = \"$v\"/" "$t/crates/tapkvm-client/Cargo.toml" "$t/android/Cargo.toml"
+  sed -i "s/^version = \"$OLD\"/version = \"$v\"/" "$t/crates/tapkvm-client/Cargo.toml" "$t/android/Cargo.toml" "$t/ios/Cargo.toml"
   if [ "$v" = $NEW ]; then
     sed -i 's/^exit 0$/sleep 8; exit 0/' "$t/packaging/deb/tapkvm-client/postinst"
     echo 'sleep 8' >> "$t/packaging/rpm/tapkvm-client.spec.in"

@@ -170,7 +170,7 @@ cmd_bump() {
     NEW="$new" perl -0pi -e 's/(name = "tapkvm-hid-bridge"\nversion = )"[^"]+"/$1"$ENV{NEW}"/g' firmware/tapkvm-hid-bridge/Cargo.lock
     NEW="$new" perl -0pi -e 's/(name = "tapkvm-server"\nversion = )"[^"]+"/$1"$ENV{NEW}"/g' fuzz/Cargo.lock
   else
-    files=(crates/tapkvm-client/Cargo.toml android/Cargo.toml)
+    files=(crates/tapkvm-client/Cargo.toml android/Cargo.toml ios/Cargo.toml)
   fi
   NEW="$new" perl -0pi -e 's/^version = "[^"]*"$/version = "$ENV{NEW}"/m' "${files[@]}"
   [ "$(version)" = "$new" ] || die "the version of the $PART was not set"

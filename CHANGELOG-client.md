@@ -13,6 +13,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ### Added
 
+- **An app for iPhone and iPad (D231).** It has the screens and the functions of the Android app, for iOS and iPadOS 18 and later. You build it on a Mac with Xcode, because Apple lets only signed apps start: [docs/IOS.md](docs/IOS.md).
 - **Android: the app plays the sound of the box.** Each box keeps its own volume and mute. They are in *More → Sound* while its stream is open. In landscape and in full screen, a speaker button mutes the box.
   - A call pauses the sound. It comes back after the call.
   - If another app starts to play, or you pull out the headphones, the app mutes the box.

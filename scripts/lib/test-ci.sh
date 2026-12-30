@@ -330,6 +330,9 @@ if not any(o.startswith("windows") for o in oses) or not tests_client(dsk.get("s
 mac = jobs.get("macos-arm64", {})
 if not tests_client(mac.get("steps", [])):
     bad.append("s) the macOS job does not run the client's tests")
+ios = [r.strip() for r in runs("macos-arm64") if "scripts/build-ios.sh" in r]
+if ios != ["scripts/build-ios.sh --test", "scripts/build-ios.sh"]:
+    bad.append(f"cc) the macOS job does not test and then build the iOS app: {ios}")
 apk = [n for n in jobs if any("scripts/build-android.sh" in r and "--setup" not in r and "--lint" not in r for r in runs(n))]
 if not apk:
     bad.append("t) no job builds the Android app (scripts/build-android.sh)")

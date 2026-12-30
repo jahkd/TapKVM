@@ -31,12 +31,13 @@ n=0; ok() { n=$((n + 1)); }
 
 # parts DIR: a tree whose server is 9.8.7 and whose clients are 5.4.3 (D190).
 parts() {
-  mkdir -p "$1"/scripts/lib "$1"/crates/tapkvm-{server,client,pkg} "$1"/{android,xtask}
+  mkdir -p "$1"/scripts/lib "$1"/crates/tapkvm-{server,client,pkg} "$1"/{android,ios,xtask}
   cp "$REPO/scripts/lib/version.sh" "$1/scripts/lib/"
   printf '[workspace.package]\nversion = "1.3.0"\n' > "$1/Cargo.toml"
   printf '[package]\nname = "tapkvm-server"\nversion = "9.8.7"\n' > "$1/crates/tapkvm-server/Cargo.toml"
   printf '[package]\nname = "tapkvm-client"\nversion = "5.4.3"\n' > "$1/crates/tapkvm-client/Cargo.toml"
   printf '[package]\nname = "tapkvm-android"\nversion = "5.4.3"\n' > "$1/android/Cargo.toml"
+  printf '[package]\nname = "tapkvm-ios"\nversion = "5.4.3"\n' > "$1/ios/Cargo.toml"
   printf '[package]\nname = "tapkvm-pkg"\nversion.workspace = true\n' > "$1/crates/tapkvm-pkg/Cargo.toml"
 }
 parts "$T/r"
@@ -248,7 +249,7 @@ grep -q '^## \[9.8.8\]' CHANGELOG-server.md || fail "g) the server's changelog h
 out=$(bump bump client 5.5.0) || fail "g) the client's bump failed: $out"
 [ "$(git log -1 --format=%s)" = "Release client 5.5.0" ] || fail "g) the commit: $(git log -1 --format=%s)"
 git rev-parse -q --verify refs/tags/client-v5.5.0 >/dev/null || fail "g) no client tag"
-[ "$(git show --format= --name-only HEAD | LC_ALL=C sort | tr '\n' ' ')" = "CHANGELOG-client.md README.md android/Cargo.toml crates/tapkvm-client/Cargo.toml " ] \
+[ "$(git show --format= --name-only HEAD | LC_ALL=C sort | tr '\n' ' ')" = "CHANGELOG-client.md README.md android/Cargo.toml crates/tapkvm-client/Cargo.toml ios/Cargo.toml " ] \
   || fail "g) the client's bump changed: $(git show --format= --name-only HEAD | tr '\n' ' ')"
 grep -qx 'Server \*\*9.8.8\*\*, clients \*\*5.5.0\*\*.' README.md || fail "g) README: $(cat README.md)"
 ok
@@ -469,7 +470,7 @@ esac
 STUB
 chmod +x "$T/l/gh" "$T/l/cargo"
 parts "$T/l/r" && cd "$T/l/r"
-perl -pi -e 's/9\.8\.7|5\.4\.3/2.0.0/' crates/*/Cargo.toml android/Cargo.toml
+perl -pi -e 's/9\.8\.7|5\.4\.3/2.0.0/' crates/*/Cargo.toml android/Cargo.toml ios/Cargo.toml
 mkdir -p packaging deploy/update-keys
 cp "$REPO/scripts/release.sh" scripts/; cp "$REPO/scripts/lib/dist.sh" scripts/lib/; : > scripts/rust-env.sh
 # The real check-versions.sh is tested in h).

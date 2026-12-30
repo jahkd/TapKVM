@@ -7,6 +7,21 @@ It must be possible to build TapKVM for a long time. This is a design goal (DECI
 - a pinned build image
 - no Node.js or npm for the server. Only a change of the admin page needs them ("Admin page").
 
+## Which command builds what
+
+| Part | Build it on | Command | Output |
+|---|---|---|---|
+| Server, for all boards and PCs | Linux with Docker | `scripts/build-all.sh`, then `scripts/package.sh all` | `dist/prod/bin/linux-*`, `dist/prod/packages/` |
+| Client for Linux | Linux with Docker | the same two commands | the same folders |
+| Client for Windows | Linux with Docker, or Windows | `scripts/build-all.sh`. The setup program: `packaging\windows\setup.ps1` on Windows | `dist/prod/bin/windows-*` |
+| Client for macOS | a Mac with Apple Silicon | `scripts/build-macos.sh --check`, then `scripts/build-macos.sh` | `dist/prod/bin/macos-apple-silicon/` |
+| Android app | Linux or a Mac | `scripts/build-android.sh --setup` one time, then `scripts/build-all.sh android` | `dist/prod/bin/android/` |
+| iPhone and iPad app | a Mac with Apple Silicon and Xcode | `scripts/build-ios.sh --check`, then `scripts/build-ios.sh` ([IOS.md](IOS.md)) | `~/.cache/tapkvm/ios-build/` |
+| Firmware for the Pico and Pico 2 | Linux | `scripts/build-firmware.sh` | `dist/prod/firmware/` |
+| Admin page | Linux or a Mac with Node.js | `scripts/build-portal.sh` | `crates/tapkvm-server/web/`, a part of the server |
+
+GitHub builds all of these for a release (`.github/workflows/ci.yml`). The sections below have the details of each part.
+
 ## Production and development builds (D104)
 
 ```bash
@@ -76,6 +91,12 @@ sudo apt install pkg-config libasound2-dev libx11-dev libxkbcommon-dev libwaylan
 scripts/build-android.sh --setup     # once: Rust targets, cargo-ndk, Android SDK parts, NDK and Gradle's files (you accept Google's licences)
 scripts/build-all.sh android         # -> dist/prod/bin/android/tapkvm-android.apk
 scripts/build-android.sh --ui-tests  # the screen tests, on a running emulator or phone
+```
+
+**The iPhone and iPad app** (D231, [IOS.md](IOS.md)) uses the same engine. It builds only on a Mac with Xcode.
+```bash
+scripts/build-ios.sh --test          # the tests, on one iPhone and one iPad in the simulator
+scripts/build-ios.sh                 # the app for devices. DEVELOPMENT_TEAM=<team ID> signs it
 ```
 
 ## Cross-compiling for the Pis, Linux and Windows

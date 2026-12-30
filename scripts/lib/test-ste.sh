@@ -74,7 +74,7 @@ const note = 'Save the file and restart.'
   <p v-if="a > b" title="Open the page now.">Push the button {{ on ? 'to stop the box' : 'to start the box' }}.</p>
 </template>
 VUE
-mkdir -p android/app/src/main/kotlin android/app/src/test/kotlin
+mkdir -p android/app/src/main/kotlin android/app/src/test/kotlin ios/app/TapKVM ios/app/TapKVMTests
 cat > android/app/src/main/kotlin/Screen.kt <<'KT'
 // A comment; not text for people.
 val title = "Add a box. Type its ${name.trim()} address."
@@ -82,6 +82,15 @@ val raw = """Scan the code. Then sign in."""
 val mark = '\u200B'
 KT
 printf 'val t = "a test string; it is not checked"\n' > android/app/src/test/kotlin/T.kt
+cat > ios/app/TapKVM/Screen.swift <<'SW'
+// A comment; not text for people.
+let title = "Add a box. Type its \(names.first(where: { $0 == ")" }) ?? "old; name") address."
+let json = #"{"text":"not for people; it is code"}"#
+let long = """
+Scan the code. Then sign in.
+"""
+SW
+printf 'let t = "a test string; it is not checked"\n' > ios/app/TapKVMTests/T.swift
 git add -A
 "$CHECK" "$T" >/dev/null 2>&1 || { "$CHECK" "$T" || true; fail "the clean files were refused"; }
 ok
@@ -129,6 +138,14 @@ sed -i 's/Add a box. Type/Add a box; type/' android/app/src/main/kotlin/Screen.k
 expect semi android/app/src/main/kotlin/Screen.kt; restore
 sed -i 's/Scan the code. Then sign in./Don'"'"'t scan the code./' android/app/src/main/kotlin/Screen.kt
 expect contr android/app/src/main/kotlin/Screen.kt; restore
+
+sed -i 's/Add a box. Type/Add a box; type/' ios/app/TapKVM/Screen.swift
+expect semi ios/app/TapKVM/Screen.swift; restore
+sed -i 's/Scan the code. Then sign in./Don'"'"'t scan the code./' ios/app/TapKVM/Screen.swift
+expect contr ios/app/TapKVM/Screen.swift; restore
+# The text after a value in the string is checked too.
+sed -i 's/ address."$/ address; now."/' ios/app/TapKVM/Screen.swift
+expect semi ios/app/TapKVM/Screen.swift; restore
 
 # Generated code in a string is not text. Each line of a usage text is
 # checked on its own, but a sentence that wraps in an HTML page is one sentence.

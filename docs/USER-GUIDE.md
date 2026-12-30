@@ -281,7 +281,7 @@ There are these methods:
 - The **TapKVM app for Android** (Android 13 or newer). Install
   `tapkvm-android-<version>.apk` from the release. Then select *Scan code* and
   scan the QR code of the admin page (§6). See [ANDROID.md](ANDROID.md).
-  There is no app for iPhone and iPad.
+  The app for iPhone and iPad has the same functions. You build it on a Mac: [IOS.md](IOS.md).
   The app decodes the video in software. To use the video hardware of the
   phone, set *Video decoding* in the *More* menu of the viewer to *Hardware*.
   If the picture is then wrong or late, select *Software*.

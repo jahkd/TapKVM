@@ -15,8 +15,8 @@ unset CI
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
 mkdir "$T/r"; cd "$T/r"
 git init -q .
-S=crates/a/src K=android/app/src/test/ATest.kt G=scripts/check.sh E=scripts/lib/test-exceptions.txt
-mkdir -p $S/deep crates/a/tests scripts/lib android/app/src/test
+S=crates/a/src K=android/app/src/test/ATest.kt W=ios/app/TapKVMTests/ATests.swift G=scripts/check.sh E=scripts/lib/test-exceptions.txt
+mkdir -p $S/deep crates/a/tests scripts/lib android/app/src/test ios/app/TapKVMTests
 cat > $S/lib.rs <<'RS'
 mod deep;
 mod other;
@@ -54,6 +54,17 @@ class ATest {
     @Test fun short() { assertTrue(a()) }
 }
 KT
+cat > $W <<'SW'
+struct ATests {
+    // @Test func inAComment() {}
+    @Test func opens() throws {
+        #expect(open("\(name) {") == 1)
+    }
+
+    @Test @MainActor func closes() async { #expect(closed()) }
+    private func help() {}
+}
+SW
 cat > $G <<'SH'
 #!/bin/bash
 st_attribution() { a; }
@@ -164,9 +175,15 @@ git tag -a -m r server-v1.5.0; git tag -a -m r client-v1.5.0-rc.1 HEAD~1; git ta
 run || fail "with a tag on HEAD"; grep -q "against client-v1.4.1:" "$T/out" || fail "the base: $(cat "$T/out")"; ok
 
 # No tests found, on either side.
+edit $W 's/@Test func opens/func opens/'; expect "a Swift test" "removed $W::ATests::opens"; back
+edit $W 's/@Test @MainActor/@Test(.disabled("later")) @MainActor/'; expect "a disabled Swift test" "ignored $W::ATests::closes"; back
 edit $K 's/@Test/@Check/'; expect "no tests at all" "found no Kotlin tests in this tree"; back
 (cd "$T/r" && edit $K 's/@Test/@Check/' && git commit -qam none && git tag -a -m r v1.6.0 && git revert --no-edit HEAD >/dev/null)
 expect "no tests in the release" "found no Kotlin tests in v1.6.0"
+(cd "$T/r" && edit $W 's/@Test/@Check/' && git commit -qam none && git tag -a -m r v1.6.1 && git revert --no-edit HEAD >/dev/null)
+expect "Swift files without tests in the release" "found no Swift tests in v1.6.1"
+(cd "$T/r" && git rm -q $W && git commit -qm none && git tag -a -m r v1.6.2 && git revert --no-edit HEAD >/dev/null)
+run || fail "a release from before the iOS app: $(cat "$T/out")"; ok
 
 # No tags, or no history: said on a computer, a failure in CI.
 git clone -q --no-tags "$T/r" "$T/bare"; git clone -q --depth 1 --no-tags "file://$T/r" "$T/shallow"
