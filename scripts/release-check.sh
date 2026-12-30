@@ -35,6 +35,7 @@ attribution | server client | attribution
 compat | server client | test
 deny | server client | supply-chain
 firmware-check | server client | test
+windows-check | server client | test
 build | server client | cross
 packages | server client | cross
 snapshot | server client | cross
@@ -66,6 +67,7 @@ do_deny() {
   cargo xtask sbom -o "$LOGS/sbom.cdx.json"; cargo xtask sbom --check "$LOGS/sbom.cdx.json"
 }
 do_firmware-check() { scripts/build-firmware.sh --check; }
+do_windows-check() { scripts/lib/check-windows.sh --ubuntu; }
 do_build() {
   rm -rf dist/prod   # nothing of an older commit is tested
   scripts/build-all.sh
@@ -280,7 +282,7 @@ trap stop INT TERM
 lane coverage attribution & wait $!
 ! failed coverage || summary 1
 lane deny & deny=$!
-lane compat firmware-check build & wait $!
+lane compat firmware-check windows-check build & wait $!
 failed build || { lane packages & wait $!; }
 if failed build || failed packages; then wait "$deny"; summary 1; fi
 lane snapshot & wait $!
