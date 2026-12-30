@@ -40,7 +40,7 @@ struct SettingsScreen: View {
     }
 }
 
-let decodingHint = "Automatic uses software on iOS. Hardware uses less power. If it fails, the app continues in software. Select Software if the picture is wrong or late."
+let decodingHint = "Automatic and Hardware use the video hardware. If it fails, the app continues in software. Select Software if the picture is wrong or late."
 let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
 
 /// A page with a title, on an iPad with a width that is easy to read.

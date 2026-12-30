@@ -64,7 +64,9 @@ private struct Icon: View {
     init(_ name: String, _ icon: String, tap: @escaping () -> Void) { (self.name, self.icon, self.tap) = (name, icon, tap) }
 
     var body: some View {
-        Button(action: tap) { Image(systemName: icon).font(.title3).frame(width: 44, height: 44).contentShape(.rect) }.accessibilityLabel(name)
+        // A bar has room for this size. With larger text, a long touch shows the name in large letters.
+        Button(action: tap) { Image(systemName: icon).font(.title3).dynamicTypeSize(...DynamicTypeSize.xLarge).frame(width: 44, height: 44).contentShape(.rect) }
+            .accessibilityLabel(name).accessibilityShowsLargeContentViewer { Label(name, systemImage: icon) }
     }
 }
 
@@ -98,7 +100,7 @@ private struct ControlButton: View {
 
     var body: some View {
         if m.stream.control {
-            Button { m.toggleControl() } label: { Label("Release", systemImage: "lock.open") }.buttonStyle(Filled(tonal: true))
+            Button { m.toggleControl() } label: { Label("Release", systemImage: "lock.open").lineLimit(1) }.buttonStyle(Filled(tonal: true))
         } else {
             Button { m.toggleControl() } label: { Label(takeLabel(m.stream), systemImage: "hand.tap").lineLimit(1) }.buttonStyle(Filled()).disabled(!m.stream.keyboard)
         }
@@ -108,15 +110,17 @@ private struct ControlButton: View {
 /// Take or release the keyboard and mouse, with what the box said.
 private struct ControlBar: View {
     let m: AppModel
+    @Environment(\.dynamicTypeSize) private var text
 
     var body: some View {
-        HStack(spacing: 12) {
+        // With large text, the words go under the button.
+        (text.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6)) : AnyLayout(HStackLayout(spacing: 12))) {
             ControlButton(m: m)
             Text(m.stream.control ? "You control the keyboard and mouse."
                 : m.stream.note.isEmpty ? "You watch. Take control to use the keyboard and mouse." : m.stream.note)
                 .font(.footnote).foregroundStyle(Look.quiet).lineLimit(2)
-            Spacer(minLength: 0)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 16).padding(.vertical, 8).background(Look.card)
     }
 }

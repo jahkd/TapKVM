@@ -6,13 +6,15 @@ struct SheetBody: View {
     let m: AppModel
     let s: Sheet
 
+    @Environment(\.dynamicTypeSize) private var text
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) { content }
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20).padding(.top, 28).padding(.bottom, 20)
         }
         .background(Look.background)
-        .presentationDetents(tall ? [.large] : [.medium, .large])
+        .presentationDetents(tall || text.isAccessibilitySize ? [.large] : [.medium, .large])
         .presentationDragIndicator(.visible)
     }
 
