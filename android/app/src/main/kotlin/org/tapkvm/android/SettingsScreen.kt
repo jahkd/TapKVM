@@ -1,79 +1,68 @@
 package org.tapkvm.android
 
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.ui.Alignment
-import androidx.compose.material3.Switch
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Button
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.Row
+import android.content.ClipData
+import android.os.Build
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Modifier
-import android.os.Build
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.outlined.OpenInNew
-import androidx.compose.ui.platform.LocalUriHandler
-import androidx.compose.ui.semantics.Role
-import android.content.ClipData
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
-import kotlinx.coroutines.launch
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 
 @Composable
 fun SettingsScreen(m: AppModel, version: String, snack: @Composable () -> Unit = {}) = SettingsPage(m, "Settings", "Boxes", snack) {
     Heading("Appearance")
-    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().testTag("theme")) {
-        Theme.entries.forEachIndexed { i, t ->
-            SegmentedButton(
-                selected = m.theme == t,
-                onClick = { m.chooseTheme(t) },
-                shape = SegmentedButtonDefaults.itemShape(i, Theme.entries.size),
-                label = { Text(t.label) },
-            )
-        }
-    }
+    Choice(Theme.entries, m.theme, { it.label }, m::chooseTheme, Modifier.testTag("theme"))
     Text(
         "Auto follows the phone's dark theme setting.",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
     Heading("Video decoding")
-    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().testTag("decoding")) {
-        Decoding.entries.forEachIndexed { i, d ->
-            SegmentedButton(
-                selected = m.decoding == d,
-                onClick = { m.chooseDecoding(d) },
-                shape = SegmentedButtonDefaults.itemShape(i, Decoding.entries.size),
-                label = { Text(d.label) },
-            )
-        }
-    }
+    Choice(Decoding.entries, m.decoding, { it.label }, m::chooseDecoding, Modifier.testTag("decoding"))
     Text(
         m.decodingHint,
         style = MaterialTheme.typography.bodySmall,
@@ -97,6 +86,44 @@ fun SettingsScreen(m: AppModel, version: String, snack: @Composable () -> Unit =
     PageRow("About", "Version $version, licence and project page") { m.show(Screen.About) }
     PageRow("Diagnostics", "What runs on this phone, for a fault report") { m.show(Screen.Diagnostics) }
 }
+
+/** One of a few values: buttons side by side, or a list when the labels need more room than that. */
+@Composable
+private fun <T> Choice(values: List<T>, chosen: T, label: (T) -> String, choose: (T) -> Unit, modifier: Modifier) {
+    val measurer = rememberTextMeasurer()
+    val style = MaterialTheme.typography.labelLarge
+    val widest = with(LocalDensity.current) { values.maxOf { measurer.measure(label(it), style, maxLines = 1).size.width }.toDp() }
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        if (maxWidth / values.size >= widest + SEGMENT_REST) {
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                values.forEachIndexed { i, v ->
+                    SegmentedButton(
+                        selected = chosen == v,
+                        onClick = { choose(v) },
+                        shape = SegmentedButtonDefaults.itemShape(i, values.size),
+                        label = { Text(label(v), maxLines = 1) },
+                    )
+                }
+            }
+        } else {
+            Column(Modifier.selectableGroup()) {
+                for (v in values) {
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(chosen == v, role = Role.RadioButton) { choose(v) },
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(selected = chosen == v, onClick = null)
+                        Text(label(v))
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** What a segment needs beside its label: the tick with its space (26 dp) and the sides (12 dp each). */
+private val SEGMENT_REST = 51.dp
 
 @Composable
 private fun PageRow(title: String, detail: String, open: () -> Unit) {

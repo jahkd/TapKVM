@@ -12,6 +12,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -34,6 +35,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.then
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.Insets
@@ -57,6 +59,8 @@ val DEVICES = listOf(
     Device("small phone, large text", 320, 640, 1.3f),
     Device("Galaxy S24, S26", 360, 780),
     Device("Galaxy A06, A07, Hot 60, S24 FE", 384, 832),
+    Device("Galaxy A06, A07, Hot 60, larger text", 384, 832, 1.15f),
+    Device("Galaxy A06, A07, Hot 60, large text", 384, 832, 1.3f),
     Device("Note 60", 412, 892),
     Device("small phone held wide, large text", 640, 320, 1.3f),
     Device("phone held wide", 780, 360),
@@ -152,6 +156,14 @@ class ScreenSizesTest {
             if (!scrolls && b.width + 1 < n.size.width) out += "$what on ${d.name}: '${name(n)}' is cut, ${b.width / density} of ${n.size.width / density} dp"
             if (!scrolls && b.height + 1 < n.size.height) out += "$what on ${d.name}: '${name(n)}' is cut, ${b.height / density} of ${n.size.height / density} dp high"
         }
+        // A label stays on one line in its button, if the narrowest phone has the room for it at this text size.
+        for (n in rule.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.GetTextLayoutResult), useUnmergedTree = true).fetchSemanticsNodes()) {
+            val label = n.config.getOrNull(SemanticsProperties.Text)?.joinToString().orEmpty()
+            val role = generateSequence(n.parent) { it.parent }.firstOrNull { it.config.contains(SemanticsActions.OnClick) }?.config?.getOrNull(SemanticsProperties.Role)
+            if (label.length * d.font > 35 || (role != Role.Button && role != Role.RadioButton)) continue
+            val lines = mutableListOf<TextLayoutResult>().also { n.config[SemanticsActions.GetTextLayoutResult].action?.invoke(it) }.firstOrNull()?.lineCount ?: 1
+            if (lines > 1) out += "$what on ${d.name} (text ${d.font}): the button '$label' has $lines lines"
+        }
         val apart = taps.filter { it.boundsInRoot.width > 0 }
         for ((i, a) in apart.withIndex()) for (b in apart.drop(i + 1)) {
             val nested = generateSequence(a) { it.parent }.any { it.id == b.id } || generateSequence(b) { it.parent }.any { it.id == a.id }
@@ -183,6 +195,19 @@ class ScreenSizesTest {
     fun theListOfBoxes() {
         m.poll()
         everywhere("list", also = ::listFaults) { BoxesScreen(m) {} }
+    }
+
+    /** A new installation: no box is saved, and none is near (1.7.0). */
+    @Test
+    fun theEmptyList() {
+        e.boxes = "[]"
+        e.nearby = "[]"
+        m.poll()
+        everywhere("empty", DEVICES + TIGHT, also = { d ->
+            // The page has its own button for an address: *Add box* would only cover it.
+            if (rule.onAllNodesWithTag("add-box").fetchSemanticsNodes().isEmpty()) emptyList() else listOf("empty on ${d.name}: 'Add box' covers the page")
+        }) { BoxesScreen(m) {} }
+        rule.onNodeWithText("Type address").assertExists()
     }
 
     /** Before any scrolling: *Add box* does not cover the first box, and a tablet has two boxes in a row. */
@@ -227,7 +252,7 @@ class ScreenSizesTest {
     }
 
     @Test
-    fun theSettings() = everywhere("settings") { SettingsScreen(m, "1.3.0") }
+    fun theSettings() = everywhere("settings", DEVICES + TIGHT) { SettingsScreen(m, "1.3.0") }
 
     @Test
     fun theAboutPage() = everywhere("about", DEVICES + TIGHT) { AboutScreen(m, "1.3.0", "owner/name") }

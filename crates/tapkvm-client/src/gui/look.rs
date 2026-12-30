@@ -81,6 +81,35 @@ pub(super) fn bar(ui: &mut egui::Ui) {
     sp.item_spacing.y = 3.0;
 }
 
+/// A window narrower than this has no room for two columns: a small window, or large text.
+const TWO_COLUMNS: f32 = 720.0;
+
+pub(super) fn narrow(ui: &egui::Ui) -> bool {
+    ui.ctx().content_rect().width() < TWO_COLUMNS
+}
+
+/// The rows of a form: the names and the fields in two columns. In a narrow window each field
+/// is under its name, where a long text wraps. (Outside a grid, `end_row` does nothing.)
+pub(super) fn form(ui: &mut egui::Ui, id: &str, gap: f32, add: impl FnOnce(&mut egui::Ui)) {
+    if narrow(ui) {
+        ui.vertical(add);
+    } else {
+        egui::Grid::new(id).num_columns(2).spacing([16.0, gap]).show(ui, add);
+    }
+}
+
+/// The empty name of a form's row. In a narrow window there is no first column to fill.
+pub(super) fn no_name(ui: &mut egui::Ui) {
+    if !narrow(ui) {
+        ui.label("");
+    }
+}
+
+/// Fields side by side. In a narrow window they continue on the next row.
+pub(super) fn line<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    if narrow(ui) { ui.horizontal_wrapped(add).inner } else { ui.horizontal(add).inner }
+}
+
 /// The one main action of a screen or a dialog. It shows the pointer, the press and the keyboard
 /// focus as the other buttons do (egui draws a button with the focus as `active`).
 pub(super) fn primary(text: impl Into<String>) -> impl egui::Widget {

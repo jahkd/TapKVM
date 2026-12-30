@@ -73,6 +73,19 @@ fn tick(ui: &mut egui::Ui, on: bool, text: &str, a: &Action) -> bool {
     r
 }
 
+/// The width that all buttons of the toolbar need beside each other.
+const ONE_ROW: f32 = 840.0;
+
+/// A text of the status bar: cut with "…" when the room ends, and whole when the mouse is on it.
+fn status_text(ui: &mut egui::Ui, text: impl Into<egui::RichText>) -> Option<egui::Response> {
+    let text = text.into();
+    if ui.available_width() < 40.0 {
+        return None;
+    }
+    let whole = text.text().to_string();
+    Some(ui.add(egui::Label::new(text).truncate()).on_hover_text(whole))
+}
+
 impl TapKvmApp {
     pub(super) fn view(&self) -> View {
         let s = self.shared.lock().unwrap();
@@ -634,7 +647,9 @@ impl TapKvmApp {
         } else {
             format!("Disconnect and go back to the list ({})", keys(&Action::Disconnect))
         };
-        ui.horizontal(|ui| {
+        // A small window or large text: the buttons continue on a second row.
+        let wraps = ui.available_width() < ONE_ROW;
+        let row = |ui: &mut egui::Ui| {
             if ui.button("⏴ Servers").on_hover_text(servers_tip).clicked() {
                 act = Some(Action::Disconnect);
             }
@@ -690,7 +705,7 @@ impl TapKvmApp {
             if ui.button(label).on_hover_text(tip).clicked() {
                 act = Some(Action::Record);
             }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let mut end = |ui: &mut egui::Ui| {
                 if self.fullscreen {
                     let quit_tip = if controlling { "Quit TapKVM".to_string() } else { format!("Quit TapKVM ({})", keys(&Action::Quit)) };
                     if ui.button("Quit").on_hover_text(quit_tip).clicked() {
@@ -705,7 +720,7 @@ impl TapKvmApp {
                 }
                 // A small window, or large text: the slider gives its place to the buttons.
                 // The + and − keys and the Sound menu change the volume.
-                let slider = ui.available_width() > 230.0;
+                let slider = !wraps && ui.available_width() > 230.0;
                 // D134: no sound from the box: the controls show muted, unusable
                 // (the saved volume and mute stay as they are for when it returns).
                 if self.box_silent() {
@@ -732,8 +747,18 @@ impl TapKvmApp {
                 {
                     self.dialog = Some(Dialog::Update);
                 }
-            });
-        });
+            };
+            if wraps {
+                end(ui);
+            } else {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), end);
+            }
+        };
+        if wraps {
+            ui.horizontal_wrapped(row);
+        } else {
+            ui.horizontal(row);
+        }
         if let Some(a) = act {
             self.perform(a, ctx);
         }
@@ -786,15 +811,20 @@ impl TapKvmApp {
                     if v.on_player {
                         ui.separator();
                         let enc = super::encryption_words(v.encrypted);
-                        let r = ui.label(if v.encrypted == Some(false) {
-                            egui::RichText::new(format!("🔓 {enc}")).color(egui::Color32::from_rgb(230, 170, 40))
-                        } else {
-                            egui::RichText::new(format!("🔒 {enc}"))
-                        });
-                        r.on_hover_text("File → Connection details shows the certificate");
+                        let r = status_text(
+                            ui,
+                            if v.encrypted == Some(false) {
+                                egui::RichText::new(format!("🔓 {enc}")).color(egui::Color32::from_rgb(230, 170, 40))
+                            } else {
+                                egui::RichText::new(format!("🔒 {enc}"))
+                            },
+                        );
+                        if let Some(r) = r {
+                            r.on_hover_text("File → Connection details shows the certificate");
+                        }
                         if let Some(vc) = &v.video {
                             ui.separator();
-                            ui.label(format!("{}×{} @ {} · {:.0} fps · {:.1} Mbit/s", vc.width, vc.height, vc.fps, v.fps, v.mbps));
+                            status_text(ui, format!("{}×{} @ {} · {:.0} fps · {:.1} Mbit/s", vc.width, vc.height, vc.fps, v.fps, v.mbps));
                         }
                         if v.kvm.available || v.kvm.you || v.kvm.controller.is_some() {
                             ui.separator();
@@ -803,7 +833,7 @@ impl TapKvmApp {
                                 (Some(c), _) => format!("Controlled by {c}"),
                                 _ => format!("Control free · {}", super::mouse_words(&v.kvm.mode)),
                             };
-                            ui.add(egui::Label::new(t).truncate());
+                            status_text(ui, t);
                         }
                     }
                 });

@@ -3,6 +3,8 @@ package org.tapkvm.android
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -70,6 +72,7 @@ private val CARD_MIN = 270.dp
 @Composable
 fun BoxesScreen(m: AppModel, snack: @Composable () -> Unit) {
     val bar = TopAppBarDefaults.pinnedScrollBehavior()
+    val empty = m.boxes.isEmpty() && m.nearby.isEmpty()
     Scaffold(
         modifier = Modifier.nestedScroll(bar.nestedScrollConnection),
         topBar = {
@@ -83,12 +86,15 @@ fun BoxesScreen(m: AppModel, snack: @Composable () -> Unit) {
             )
         },
         floatingActionButton = {
-            ExtendedFloatingActionButton(
-                onClick = { m.open(Sheet.Add) },
-                icon = { Icon(Icons.Outlined.Add, null) },
-                text = { Text("Add box") },
-                modifier = Modifier.testTag("add-box"),
-            )
+            // The empty page has *Type address* for this, and with large text the button would cover it.
+            if (!empty) {
+                ExtendedFloatingActionButton(
+                    onClick = { m.open(Sheet.Add) },
+                    icon = { Icon(Icons.Outlined.Add, null) },
+                    text = { Text("Add box") },
+                    modifier = Modifier.testTag("add-box"),
+                )
+            }
         },
         snackbarHost = snack,
     ) { pad ->
@@ -104,7 +110,7 @@ fun BoxesScreen(m: AppModel, snack: @Composable () -> Unit) {
                 if (m.localNetwork != LocalNetwork.Allowed) {
                     item(span = full) { LocalNetworkOff(m) }
                 }
-                if (m.boxes.isEmpty() && m.nearby.isEmpty()) {
+                if (empty) {
                     item(span = full) { Empty(m) }
                 }
                 if (m.boxes.isNotEmpty()) {
@@ -161,6 +167,7 @@ fun Badge(icon: ImageVector, size: Int = 44, tint: Color = MaterialTheme.colorSc
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun Empty(m: AppModel) {
     Column(
@@ -177,7 +184,8 @@ private fun Empty(m: AppModel) {
             textAlign = TextAlign.Center,
             modifier = Modifier.widthIn(max = 420.dp),
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        // With large text the second button goes to the next row.
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
             FilledTonalButton(onClick = m::scan) {
                 Icon(Icons.Outlined.QrCodeScanner, null, Modifier.size(18.dp))
                 Spacer(Modifier.size(8.dp))

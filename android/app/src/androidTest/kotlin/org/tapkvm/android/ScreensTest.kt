@@ -181,7 +181,7 @@ class ScreensTest {
         show { BoxesScreen(m) {} }
         rule.onNodeWithText("No boxes yet").assertIsDisplayed()
         rule.onNodeWithText("Scan code").assertIsDisplayed()
-        rule.onNodeWithTag("add-box").performClick()
+        rule.onNodeWithText("Type address").assertIsDisplayed().performClick()
         rule.onNodeWithTag("address").assertIsDisplayed()
     }
 

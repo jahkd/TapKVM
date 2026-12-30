@@ -9,6 +9,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ## [Unreleased]
 
+### Fixed
+
+- **Android: buttons keep their text on one line with large text.** On the empty list, *Type address* was broken over two lines beside *Scan code*. Now it goes to the next row. In Settings, *Video decoding* becomes a list when its three buttons have no room.
+- Android: *Add box* does not cover the buttons of the empty list. *Type address* does the same there.
+- **Desktop: each dialog stays inside a small window, also with large text.** Before, the left side of some dialogs was cut, for example of Preferences. In a narrow window, each field is now under its name.
+- Desktop: in a narrow window, the toolbar continues on a second row. Before, its buttons covered each other. The status bar ends a long text with "…" and shows all of it under the mouse.
+
 ## [1.6.1] - 2026-12-30
 
 This is the first public release of the 1.6 series. Text that names 1.6.0 means this version.

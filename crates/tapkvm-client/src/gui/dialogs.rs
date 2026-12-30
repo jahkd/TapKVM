@@ -301,7 +301,8 @@ impl TapKvmApp {
         let mut out = None;
         let frame = egui::Frame::window(&ctx.global_style()).inner_margin(egui::Margin::same(20));
         let resp = egui::Modal::new(id).frame(frame).show(ctx, |ui| {
-            ui.set_max_width(560.0);
+            // The margins of the frame, and a border of the window that stays in view.
+            ui.set_max_width((ctx.content_rect().width() - 56.0).min(560.0));
             out = Some(match d {
                 Dialog::About => self.about_ui(ui),
                 Dialog::Shortcuts => Self::shortcuts_ui(ui),
@@ -408,7 +409,7 @@ impl TapKvmApp {
             "Watch a TapKVM box's HDMI picture with sound and, when the box allows it, use this window as the source's keyboard and mouse.",
         );
         ui.add_space(6.0);
-        egui::Grid::new("about").num_columns(2).spacing([16.0, 4.0]).show(ui, |ui| {
+        super::look::form(ui, "about", 4.0, |ui| {
             row(ui, "Runs on", format!("{} ({})", std::env::consts::OS, std::env::consts::ARCH));
             row(ui, "Settings file", egui::RichText::new(crate::config::path().display().to_string()).monospace());
             row(ui, "Licence", "MIT. Open-source parts are listed in THIRD_PARTY_NOTICES.md.");
@@ -429,6 +430,13 @@ impl TapKvmApp {
         );
         ui.add_space(4.0);
         scrolling(ui, |ui| {
+            if super::look::narrow(ui) {
+                for s in shortcuts().into_iter().filter(|s| s.listed) {
+                    ui.monospace(if s.in_control { format!("{} ●", s.label()) } else { s.label() });
+                    ui.label(s.what);
+                }
+                return;
+            }
             egui::Grid::new("keys").num_columns(3).min_row_height(20.0).spacing([16.0, 4.0]).striped(true).show(ui, |ui| {
                 ui.spacing_mut().interact_size.y = 20.0;
                 for s in shortcuts().into_iter().filter(|s| s.listed) {
@@ -452,7 +460,7 @@ impl TapKvmApp {
         };
         let mut copy = false;
         scrolling(ui, |ui| {
-            egui::Grid::new("conn").num_columns(2).spacing([16.0, 4.0]).show(ui, |ui| {
+            super::look::form(ui, "conn", 4.0, |ui| {
                 row(ui, "Server", server.name.as_str());
                 row(ui, "Address", egui::RichText::new(server.host_port()).monospace());
                 if !s.conn.version.is_empty() {
@@ -477,7 +485,7 @@ impl TapKvmApp {
                 ui.horizontal(|ui| {
                     // It wraps: on one line it is wider than a small window.
                     ui.scope(|ui| {
-                        ui.set_max_width(400.0);
+                        ui.set_max_width((ui.available_width() - 60.0).min(400.0));
                         ui.add(egui::Label::new(egui::RichText::new(tls::pretty(&server.fingerprint)).monospace()).wrap());
                     });
                     copy = ui.small_button("Copy").clicked();
@@ -538,9 +546,9 @@ impl TapKvmApp {
         // Large text in a small window: the settings scroll, the buttons stay.
         scrolling(ui, |ui| {
             heading(ui, "Appearance");
-            egui::Grid::new("pref-look").num_columns(2).spacing([16.0, 6.0]).show(ui, |ui| {
+            super::look::form(ui, "pref-look", 6.0, |ui| {
                 ui.label("Theme");
-                ui.horizontal(|ui| {
+                super::look::line(ui, |ui| {
                     ui.radio_value(&mut draft.theme, Theme::System, "As the system");
                     ui.radio_value(&mut draft.theme, Theme::Light, "Light");
                     ui.radio_value(&mut draft.theme, Theme::Dark, "Dark");
@@ -552,16 +560,16 @@ impl TapKvmApp {
                 );
                 ui.end_row();
                 ui.label("Show");
-                ui.horizontal(|ui| {
+                super::look::line(ui, |ui| {
                     ui.checkbox(&mut draft.show_toolbar, "Toolbar");
                     ui.checkbox(&mut draft.show_status_bar, "Status bar");
                 });
                 ui.end_row();
             });
             heading(ui, "Video");
-            egui::Grid::new("pref-video").num_columns(2).spacing([16.0, 6.0]).show(ui, |ui| {
+            super::look::form(ui, "pref-video", 6.0, |ui| {
                 ui.label("Video decoding");
-                ui.horizontal(|ui| {
+                super::look::line(ui, |ui| {
                     for (value, name, text) in decoding_choices(crate::decode::AUTOMATIC_USES_HARDWARE) {
                         ui.radio_value(&mut draft.video_decoding, value, name).on_hover_text(text);
                     }
@@ -569,7 +577,7 @@ impl TapKvmApp {
                 ui.end_row();
             });
             heading(ui, "Starting and closing");
-            egui::Grid::new("pref-start").num_columns(2).spacing([16.0, 6.0]).show(ui, |ui| {
+            super::look::form(ui, "pref-start", 6.0, |ui| {
                 ui.label("Default server");
                 egui::ComboBox::from_id_salt("pref-default").selected_text(default.clone().unwrap_or_else(|| "none".into())).show_ui(
                     ui,
@@ -581,14 +589,14 @@ impl TapKvmApp {
                     },
                 );
                 ui.end_row();
-                ui.label("");
+                super::look::no_name(ui);
                 ui.add_enabled(default.is_some(), egui::Checkbox::new(&mut draft.connect_on_start, "Connect to it when the app starts"));
                 ui.end_row();
-                ui.label("");
+                super::look::no_name(ui);
                 ui.checkbox(&mut draft.confirm_close, "Ask before closing while controlling a source");
                 ui.end_row();
                 ui.label("Full screen at login");
-                ui.horizontal(|ui| {
+                super::look::line(ui, |ui| {
                     let tip = "Plays the default server full screen whenever you log in, and starts it again if it stops";
                     if ui
                         .add_enabled(default.is_some() || self.cfg.servers.len() == 1, egui::Button::new("Turn on"))
@@ -604,55 +612,58 @@ impl TapKvmApp {
                 ui.end_row();
             });
             heading(ui, "This device");
-            egui::Grid::new("pref-dev").num_columns(2).spacing([16.0, 6.0]).show(ui, |ui| {
-            ui.label("Name shown on the box");
-            ui.add(egui::TextEdit::singleline(&mut device).char_limit(64).hint_text(self.cfg.default_device_name()));
-            ui.end_row();
-            ui.label("Snapshots folder");
-            ui.horizontal(|ui| {
-                ui.add(
-                    egui::TextEdit::singleline(&mut draft.snapshot_dir)
-                        .hint_text(super::default_snapshot_dir().display().to_string())
-                        .desired_width(300.0),
-                );
-                if ui.small_button("Default").clicked() {
-                    draft.snapshot_dir.clear();
-                }
-            });
-            ui.end_row();
-            ui.label("Updates");
-            ui.checkbox(&mut draft.check_updates, "After connecting, ask the box for a newer version of this app");
-            ui.end_row();
-            ui.label("");
-            ui.checkbox(&mut draft.update_from_github, "Ask GitHub for a newer version (the client checks the signature of the release)");
-            ui.end_row();
-            ui.label("");
-            ui.checkbox(&mut draft.install_updates, "Install updates automatically")
-                .on_hover_text("The client installs a new version when it finds one on GitHub. It never installs the program of a box by itself. It then starts again when nobody uses the window. For a .deb or .rpm, the update service of the package installs it. Without this service, the client downloads the package and shows the last step.");
-            ui.end_row();
-            ui.label("GitHub repository");
-            ui.vertical(|ui| {
-                ui.horizontal(|ui| {
-                    let builtin = crate::github_update::BUILT_IN_REPO;
-                    ui.add_enabled(
-                        draft.update_from_github,
-                        egui::TextEdit::singleline(&mut draft.update_repo)
-                            .hint_text(if builtin.is_empty() { "owner/name" } else { builtin })
-                            .desired_width(220.0),
+            super::look::form(ui, "pref-dev", 6.0, |ui| {
+                ui.label("Name shown on the box");
+                ui.add(egui::TextEdit::singleline(&mut device).char_limit(64).hint_text(self.cfg.default_device_name()));
+                ui.end_row();
+                ui.label("Snapshots folder");
+                super::look::line(ui, |ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut draft.snapshot_dir)
+                            .hint_text(super::default_snapshot_dir().display().to_string())
+                            .desired_width(300.0),
                     );
-                    if ui.small_button("Built in").clicked() {
-                        draft.update_repo.clear();
+                    if ui.small_button("Default").clicked() {
+                        draft.snapshot_dir.clear();
                     }
                 });
-                let r = draft.update_repo.trim();
-                if draft.update_from_github && !r.is_empty() && !crate::github_update::valid_repo(r) {
-                    ui.colored_label(ui.visuals().error_fg_color, "Must look like owner/name (a GitHub repository).");
-                } else {
-                    ui.weak("Empty: the repository built into this client. Only releases signed with TapKVM's release key are used.");
-                }
+                ui.end_row();
+                ui.label("Updates");
+                ui.checkbox(&mut draft.check_updates, "After connecting, ask the box for a newer version of this app");
+                ui.end_row();
+                super::look::no_name(ui);
+                ui.checkbox(
+                    &mut draft.update_from_github,
+                    "Ask GitHub for a newer version (the client checks the signature of the release)",
+                );
+                ui.end_row();
+                super::look::no_name(ui);
+                ui.checkbox(&mut draft.install_updates, "Install updates automatically")
+                .on_hover_text("The client installs a new version when it finds one on GitHub. It never installs the program of a box by itself. It then starts again when nobody uses the window. For a .deb or .rpm, the update service of the package installs it. Without this service, the client downloads the package and shows the last step.");
+                ui.end_row();
+                ui.label("GitHub repository");
+                ui.vertical(|ui| {
+                    super::look::line(ui, |ui| {
+                        let builtin = crate::github_update::BUILT_IN_REPO;
+                        ui.add_enabled(
+                            draft.update_from_github,
+                            egui::TextEdit::singleline(&mut draft.update_repo)
+                                .hint_text(if builtin.is_empty() { "owner/name" } else { builtin })
+                                .desired_width(220.0),
+                        );
+                        if ui.small_button("Built in").clicked() {
+                            draft.update_repo.clear();
+                        }
+                    });
+                    let r = draft.update_repo.trim();
+                    if draft.update_from_github && !r.is_empty() && !crate::github_update::valid_repo(r) {
+                        ui.colored_label(ui.visuals().error_fg_color, "Must look like owner/name (a GitHub repository).");
+                    } else {
+                        ui.weak("Empty: the repository built into this client. Only releases signed with TapKVM's release key are used.");
+                    }
+                });
+                ui.end_row();
             });
-            ui.end_row();
-        });
         });
         if let Some(on) = kiosk {
             // The address: a name can have a space, and a rename does not change the address.
@@ -694,18 +705,18 @@ impl TapKvmApp {
         if let Some(e) = &error {
             ui.colored_label(ui.visuals().error_fg_color, e);
         }
-        ui.horizontal(|ui| {
+        super::look::line(ui, |ui| {
             for (i, t) in SERVER_TABS.iter().enumerate() {
                 ui.selectable_value(&mut tab, i, *t);
             }
         });
         ui.separator();
-        ui.set_min_width(520.0);
+        ui.set_min_width(ui.available_width().min(520.0));
         ui.vertical(|ui| {
             // Every page is at least this tall, so the buttons don't jump about.
             ui.set_min_height(190.0);
             if tab == 0 {
-            egui::Grid::new("srv-id").num_columns(2).spacing([16.0, 6.0]).show(ui, |ui| {
+            super::look::form(ui, "srv-id", 6.0, |ui| {
                 ui.label("Name");
                 ui.add(egui::TextEdit::singleline(&mut name).char_limit(64));
                 ui.end_row();
@@ -715,7 +726,7 @@ impl TapKvmApp {
                     // Private: hidden like a password until Show is ticked.
                     let shown_id = tunnel_id.with("shown");
                     let mut shown = ui.data(|d| d.get_temp::<bool>(shown_id)).unwrap_or(false);
-                    ui.horizontal(|ui| {
+                    super::look::line(ui, |ui| {
                         ui.add(
                             egui::TextEdit::singleline(&mut tunnel)
                                 .password(!shown)
@@ -757,7 +768,7 @@ impl TapKvmApp {
             ui.weak("An admin can let the box send the picture unencrypted on the local network to save its processor. Sign-in is always encrypted, and keyboard, mouse and power are not available on such a link. Untick to always use the encrypted connection.");
             }
             if tab == 2 {
-            egui::Grid::new("srv-pic").num_columns(2).spacing([16.0, 6.0]).show(ui, |ui| {
+            super::look::form(ui, "srv-pic", 6.0, |ui| {
                 ui.label("Size");
                 egui::ComboBox::from_id_salt("srv-scaling").selected_text(draft.scaling.label()).show_ui(ui, |ui| {
                     for (s, l) in Scaling::ALL {
@@ -765,13 +776,13 @@ impl TapKvmApp {
                     }
                 });
                 ui.end_row();
-                ui.label("");
+                super::look::no_name(ui);
                 ui.checkbox(&mut draft.smooth, "Smooth the picture when it is resized (off: sharp pixels)");
                 ui.end_row();
-                ui.label("");
+                super::look::no_name(ui);
                 ui.checkbox(&mut draft.start_fullscreen, "Start in full screen");
                 ui.end_row();
-                ui.label("");
+                super::look::no_name(ui);
                 ui.checkbox(&mut draft.show_stats, "Show statistics over the picture");
                 ui.end_row();
             });
@@ -792,7 +803,7 @@ impl TapKvmApp {
             ui.add_enabled(draft.audio, egui::Checkbox::new(&mut own, "Its own volume (otherwise the app's)"));
             if own {
                 let mut pct = (draft.volume.unwrap_or(self.cfg.volume) * 100.0).round();
-                ui.horizontal(|ui| {
+                super::look::line(ui, |ui| {
                     ui.add_enabled(draft.audio, egui::Slider::new(&mut pct, 0.0..=100.0).suffix(" %"));
                     let mut muted = draft.muted.unwrap_or(false);
                     ui.add_enabled(draft.audio, egui::Checkbox::new(&mut muted, "Muted"));
@@ -806,7 +817,7 @@ impl TapKvmApp {
             }
             if tab == 4 {
             ui.checkbox(&mut draft.take_control_on_connect, "Take control as soon as the picture is there (when nobody else has it)");
-            egui::Grid::new("srv-kvm").num_columns(2).spacing([16.0, 6.0]).show(ui, |ui| {
+            super::look::form(ui, "srv-kvm", 6.0, |ui| {
                 ui.label("Pointer over the picture");
                 egui::ComboBox::from_id_salt("srv-cursor").selected_text(draft.cursor.label()).show_ui(ui, |ui| {
                     for (c, l) in LocalCursor::ALL {
@@ -815,12 +826,12 @@ impl TapKvmApp {
                 });
                 ui.end_row();
                 ui.label("Scroll wheel");
-                ui.horizontal(|ui| {
+                super::look::line(ui, |ui| {
                     ui.add(egui::Slider::new(&mut draft.scroll_speed, 0.25..=4.0).step_by(0.25).suffix("×"));
                     ui.checkbox(&mut draft.invert_scroll, "Reversed");
                 });
                 ui.end_row();
-                ui.label("");
+                super::look::no_name(ui);
                 ui.checkbox(&mut draft.confirm_power, "Ask before a power action or Ctrl+Alt+Del");
                 ui.end_row();
             });
@@ -828,7 +839,7 @@ impl TapKvmApp {
             }
             if tab == 0 && entry.is_some() {
                 ui.add_space(8.0);
-                ui.horizontal(|ui| {
+                super::look::line(ui, |ui| {
                     if ui.button("Forget this server…").clicked() {
                         next = Some(forget_question(&name, &address));
                     }
@@ -1040,5 +1051,114 @@ mod tests {
                 assert!(screen.contains_rect(r), "{label} at {r:?} in {size:?}");
             }
         }
+    }
+
+    /// Each painted line of text, from its first letter to its last, and where it is.
+    fn lines(shape: &egui::Shape, out: &mut Vec<(String, egui::Rect)>) {
+        match shape {
+            egui::Shape::Text(t) => {
+                for r in &t.galley.rows {
+                    let (Some(first), Some(last)) = (r.glyphs.first(), r.glyphs.last()) else { continue };
+                    let at = r.rect().translate(t.pos.to_vec2());
+                    let x = t.pos.x + r.pos.x;
+                    out.push((r.text(), egui::Rect::from_x_y_ranges(x + first.pos.x..=x + last.max_x(), at.y_range())));
+                }
+            }
+            egui::Shape::Vec(v) => v.iter().for_each(|s| lines(s, out)),
+            _ => {}
+        }
+    }
+
+    /// The questions before a connection, which the screenshots do not have.
+    fn first_contact(a: &mut TapKvmApp, sign_in: bool) {
+        let info = crate::net::ServerInfo {
+            name: "a box with a long name in the server room".into(),
+            version: "1.6.2".into(),
+            fingerprint: "cd".repeat(32),
+            tunnel: None,
+        };
+        let address = "a-long-name-of-a-box.example.com:8443".to_string();
+        a.screen = if sign_in {
+            super::super::Screen::Login { address, fingerprint: info.fingerprint.clone(), info }
+        } else {
+            super::super::Screen::Trust { address, info }
+        };
+    }
+
+    /// 1.7.0: each screen and each dialog, in small and narrow windows and with large text. No text is cut at
+    /// the side of its place, and no two texts of one layer cover each other.
+    #[test]
+    fn every_screen_fits_small_windows_and_large_text() {
+        ui_tests::lock_settings();
+        let opens = egui::vec2(1280.0, 760.0);
+        let sizes = [opens, opens / 1.5, opens / 2.0, egui::vec2(960.0, 540.0), egui::vec2(480.0, 720.0), egui::vec2(1920.0, 1010.0)];
+        let mut bad = vec![];
+        let more: [super::super::shots::Scene; 3] = [
+            ("trust", || {
+                let mut a = fixtures::listing();
+                first_contact(&mut a, false);
+                a
+            }),
+            ("sign-in", || {
+                let mut a = fixtures::listing();
+                first_contact(&mut a, true);
+                a
+            }),
+            ("certificate-changed", || {
+                let mut a = fixtures::listing();
+                let server = a.cfg.servers[0].clone().into();
+                a.screen = super::super::Screen::CertChanged { server, presented: "cd".repeat(32), tunnel: false, sign_in: None };
+                a
+            }),
+        ];
+        for (name, scene) in super::super::shots::SCENES.iter().chain(&more) {
+            for size in sizes {
+                let mut a = scene();
+                let ctx = egui::Context::default();
+                super::super::apply_prefs(&ctx, &Default::default());
+                let mut shapes = vec![];
+                for _ in 0..5 {
+                    let input = egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                        focused: true,
+                        ..Default::default()
+                    };
+                    let mut out = ctx.run_ui(input, |ui| a.draw(ui));
+                    out.textures_delta.clear();
+                    shapes = out.shapes;
+                }
+                let mut seen: Vec<(String, egui::Rect)> = vec![];
+                for c in &shapes {
+                    let mut texts = vec![];
+                    lines(&c.shape, &mut texts);
+                    for (t, r) in texts {
+                        if t.trim().is_empty() || !c.clip_rect.intersects(r) {
+                            continue; // scrolled away
+                        }
+                        if r.left() < c.clip_rect.left() - 1.0 || r.right() > c.clip_rect.right() + 1.0 {
+                            bad.push(format!(
+                                "{name} at {size:?}: {t:?} is cut, {:.0}..{:.0} in {:.0}..{:.0}",
+                                r.left(),
+                                r.right(),
+                                c.clip_rect.left(),
+                                c.clip_rect.right()
+                            ));
+                        }
+                        let r = r.intersect(c.clip_rect);
+                        // A dialog lies over the screen, which it covers on purpose.
+                        if a.dialog.is_none() {
+                            for (other, q) in &seen {
+                                let both = r.intersect(*q);
+                                if both.width() > 3.0 && both.height() > 4.0 {
+                                    bad.push(format!("{name} at {size:?}: {t:?} and {other:?} cover each other"));
+                                }
+                            }
+                        }
+                        seen.push((t, r));
+                    }
+                }
+            }
+        }
+        assert!(bad.is_empty(), "{} faults:\n{}", bad.len(), bad.join("\n"));
     }
 }

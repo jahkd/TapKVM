@@ -13,7 +13,7 @@ use eframe::egui;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-type Scene = (&'static str, fn() -> TapKvmApp);
+pub(super) type Scene = (&'static str, fn() -> TapKvmApp);
 
 fn with(d: Dialog) -> TapKvmApp {
     let (mut a, _) = fixtures::playing(true);
