@@ -4,6 +4,8 @@ import WebKit
 @main
 struct TapKVMApp: App {
     @State private var model: AppModel
+    /// Not with the sample boxes.
+    private var search: Search?
 
     init() {
         #if DEBUG
@@ -13,14 +15,21 @@ struct TapKVMApp: App {
         }
         #endif
         startEngine()
-        _model = State(initialValue: AppModel(engine: Engine.shared, prefs: DevicePrefs(), system: .device))
+        let (m, s) = (AppModel(engine: Engine.shared, prefs: DevicePrefs(), system: .device), Search())
+        s.found = { Engine.shared.ask("found", ["boxes": $0]) }
+        s.refused = m.localNetwork
+        m.system.lookAgain = s.again
+        followSpeaker(m)
+        _model = State(initialValue: m)
+        search = s
     }
 
-    var body: some Scene { WindowGroup { Root(m: model) } }
+    var body: some Scene { WindowGroup { Root(m: model, search: search) } }
 }
 
 struct Root: View {
     let m: AppModel
+    let search: Search?
     @Environment(\.scenePhase) private var phase
     /// The sheet that shows. It stays while the sheet slides away.
     @State private var last: Sheet?
@@ -46,6 +55,7 @@ struct Root: View {
             if let link = m.pageLink.flatMap(URL.init) { AdminPage(m: m, link: link).tint(Look.primary) }
         }
         .preferredColorScheme(scheme)
+        .onChange(of: m.screen) { look() }
         .onOpenURL { m.code($0.absoluteString, fromOtherApp: true) }
         .onChange(of: phase, initial: true) { _, now in
             Task {
@@ -53,9 +63,11 @@ struct Root: View {
                 case .active:
                     m.firstStart()
                     m.watch(true)
+                    look()
                     await m.started()
                 case .background:
                     m.watch(false)
+                    search?.stop()
                     await inBackground { await m.stopped() }
                 default: break
                 }
@@ -68,6 +80,9 @@ struct Root: View {
             }
         }
     }
+
+    /// iOS asks for the local network at the first search: not before the page that says why.
+    private func look() { if m.screen != .permissions(first: true) { search?.start() } }
 
     private var scheme: ColorScheme? {
         switch m.theme {

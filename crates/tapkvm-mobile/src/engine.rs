@@ -197,6 +197,16 @@ impl Engine {
     }
 
     /// Boxes on this network that are not saved yet.
+    /// The boxes that the system found (D231).
+    pub fn found(&self, json: &str) {
+        self.nearby.offer(json);
+    }
+
+    /// See [`Nearby::finder`].
+    pub fn finder(&self) -> impl Fn(&str) -> Vec<String> + Send + Sync + 'static {
+        self.nearby.finder()
+    }
+
     pub fn nearby(&self) -> String {
         let known = self.saved.iter().map(|b| crate::nearby::Known { address: &b.addr, fingerprint: &b.fp });
         let found = crate::nearby::unsaved(&self.nearby.get(), known);

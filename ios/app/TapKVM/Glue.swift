@@ -4,6 +4,7 @@ import Foundation
 import QuartzCore
 import Security
 import UIKit
+import VideoToolbox
 import os
 
 /// What the engine needs from iOS (`TapkvmApp` in tapkvm.h). The engine calls these functions
@@ -43,7 +44,16 @@ func startEngine() {
         },
         opus_free: { decoder in
             if let decoder { Unmanaged<OpusDecoder>.fromOpaque(decoder).release() }
+        },
+        video_open: { Unmanaged.passRetained(VideoHardware { Pictures.shared.show($0) }).toOpaque() },
+        video_decode: { decoder, unit, len in
+            guard let decoder, let unit else { return -1 }
+            return Unmanaged<VideoHardware>.fromOpaque(decoder).takeUnretainedValue().decode(UnsafeBufferPointer(start: unit, count: len))
+        },
+        video_close: { decoder in
+            if let decoder { Unmanaged<VideoHardware>.fromOpaque(decoder).release() }
         }))
+    Engine.shared.ask("videoHardware", ["limits": VideoHardware.limits])
 }
 
 /// Seals the sign-ins with a key that never leaves the keychain of this device.
@@ -91,13 +101,36 @@ enum Seal {
 final class Pictures: @unchecked Sendable {
     static let shared = Pictures()
     private let lock = NSLock()
-    private var image: CGImage?
+    /// From software, or from the video hardware.
+    private enum Picture {
+        case image(CGImage)
+        case buffer(CVPixelBuffer)
+
+        var contents: Any {
+            switch self {
+            case .image(let i): i
+            case .buffer(let b): CVPixelBufferGetIOSurface(b)?.takeUnretainedValue() ?? b
+            }
+        }
+    }
+
+    private var picture: Picture?
     private var waiting = false
-    @MainActor weak var layer: CALayer? { didSet { layer?.contents = newest } }
+    @MainActor weak var layer: CALayer? { didSet { layer?.contents = lock.withLock { picture }?.contents } }
 
     init() {}
 
-    var newest: CGImage? { lock.withLock { image } }
+    /// The picture for a snapshot.
+    var newest: CGImage? {
+        switch lock.withLock({ picture }) {
+        case nil: return nil
+        case .image(let i): return i
+        case .buffer(let b):
+            var made: CGImage?
+            VTCreateCGImageFromCVPixelBuffer(b, options: nil, imageOut: &made)
+            return made
+        }
+    }
 
     /// From the engine's thread. A slow main thread gets the newest picture, not a queue of old ones.
     func show(_ rgba: Data, _ w: Int, _ h: Int) {
@@ -105,8 +138,14 @@ final class Pictures: @unchecked Sendable {
             width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: w * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
             bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue), provider: from, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
         else { return }
+        show(.image(made))
+    }
+
+    func show(_ b: CVPixelBuffer) { show(.buffer(b)) }
+
+    private func show(_ new: Picture) {
         let first = lock.withLock {
-            image = made
+            picture = new
             defer { waiting = true }
             return !waiting
         }
@@ -116,17 +155,17 @@ final class Pictures: @unchecked Sendable {
     @MainActor private func draw() {
         let now = lock.withLock {
             waiting = false
-            return image
+            return picture
         }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        layer?.contents = now
+        layer?.contents = now?.contents
         CATransaction.commit()
     }
 
     /// A new stream does not show the last picture of the one before.
     @MainActor func clear() {
-        lock.withLock { image = nil }
+        lock.withLock { picture = nil }
         layer?.contents = nil
     }
 }

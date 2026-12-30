@@ -123,6 +123,8 @@ struct System {
     /// Save what the viewer shows under this name. The answer is the reason why not, or nil.
     var keepPicture: (String) async -> String? = { _ in nil }
     var now: () -> Date = { Date() }
+    /// Look for boxes on this network again.
+    var lookAgain: () -> Void = {}
 }
 
 let takeControlFirst = "Take control first."
@@ -160,6 +162,7 @@ final class AppModel {
     /// The admin page that the app shows now.
     private(set) var pageLink: String?
     private(set) var dockTouches = 0
+    private(set) var networkOff = false
 
     @ObservationIgnored private var hasSpeaker = false
     @ObservationIgnored private var reopen: Screen?
@@ -218,7 +221,13 @@ final class AppModel {
     }
 
     func watch(_ on: Bool) { engine.ask("watch", ["on": on && screen == .boxes]) }
-    func refresh() { engine.ask("refresh") }
+    func refresh() {
+        engine.ask("refresh")
+        system.lookAgain()
+    }
+
+    /// iOS refuses the local network: the list says so, because no box there can be reached.
+    func localNetwork(refused: Bool) { networkOff = refused }
     func say(_ text: String) { note = text }
     func noteSeen() { note = nil }
     func open(_ s: Sheet) { show(s) }

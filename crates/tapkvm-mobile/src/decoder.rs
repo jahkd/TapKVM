@@ -233,7 +233,8 @@ impl Decoding {
         let caps = self.hardware().filter(|_| !failed);
         let (width, height, fps) = caps.as_ref().map_or(SOFTWARE, |c| c.best);
         let hardware = caps.is_some();
-        Control::DecoderInfo { decoder: if hardware { "mediacodec" } else { "openh264" }.into(), hardware, width, height, fps }
+        let chip = if crate::app::get().system == "iOS" { "videotoolbox" } else { "mediacodec" };
+        Control::DecoderInfo { decoder: if hardware { chip } else { "openh264" }.into(), hardware, width, height, fps }
     }
 }
 

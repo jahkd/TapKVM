@@ -53,3 +53,22 @@ fn wrong_calls_do_nothing() {
     }
     ask(&e, "watch", json!({ "on": false }));
 }
+
+#[test]
+fn what_ios_found_shows_and_is_found_again_by_its_certificate() {
+    let e = engine();
+    let list = json!([
+        { "name": "rack", "address": "192.0.2.5:443", "fingerprint": "AB:CD" },
+        { "name": "other", "address": "192.0.2.6:443", "fingerprint": "" },
+        { "name": "no address" }
+    ]);
+    call(&e, "found", &json!({ "boxes": list.to_string() }).to_string());
+    let shown = call(&e, "nearby", "{}").unwrap();
+    assert!(shown.contains("192.0.2.5:443") && shown.contains("other") && !shown.contains("no address"), "{shown}");
+    let at = e.lock().unwrap().finder();
+    assert_eq!(at("abcd"), ["192.0.2.5:443"]);
+    assert!(at("").is_empty(), "a box without a certificate is no answer");
+    // The finder of a running stream sees the newest results.
+    call(&e, "found", &json!({ "boxes": "damaged" }).to_string());
+    assert!(at("abcd").is_empty());
+}

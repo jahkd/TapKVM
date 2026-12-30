@@ -29,3 +29,4 @@ INFOPLIST_KEY_NSCameraUsageDescription = To scan the pairing code of a box.
 INFOPLIST_KEY_NSLocalNetworkUsageDescription = To find and reach the boxes on your network.
 INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = To save the snapshots and recordings that you make. TapKVM cannot see your other photos and videos.
 INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO
+ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon

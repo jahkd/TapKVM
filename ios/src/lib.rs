@@ -13,7 +13,7 @@ use std::ffi::{CStr, CString, c_char};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
-use tapkvm_mobile::{calls, engine::Engine, pairing, scan, sound::Sound};
+use tapkvm_mobile::{calls, engine::Engine, sound::Sound};
 
 static ENGINE: OnceLock<Mutex<Engine>> = OnceLock::new();
 
@@ -45,10 +45,12 @@ pub unsafe extern "C" fn tapkvm_start(folder: *const c_char, model: *const c_cha
         ENGINE.get_or_init(|| {
             app::log_to(app);
             tapkvm_mobile::app::set(tapkvm_mobile::app::App { system: "iOS", version: env!("CARGO_PKG_VERSION") });
-            tapkvm_reach::route::set_finder(Arc::new(|fp, full| tapkvm_mobile::nearby::find(fp, full).unwrap_or_default()));
             let mut e = Engine::new(Some(Path::new(&folder).join("boxes.json")), Box::new(Keychain(app)), Arc::new(Pictures(app)));
             e.name_device(&model);
             e.sound = Arc::new(Sound::new(Box::new(Speaker(app))));
+            // A box with a new address: what Bonjour found (Search.swift).
+            let at = e.finder();
+            tapkvm_reach::route::set_finder(Arc::new(move |fp, _| at(fp)));
             Mutex::new(e)
         });
     });
@@ -97,23 +99,6 @@ pub unsafe extern "C" fn tapkvm_sound(out: *mut f32, frames: usize) {
 #[unsafe(no_mangle)]
 pub extern "C" fn tapkvm_sound_lost() {
     app::lost();
-}
-
-/// The pairing link in a picture of the camera, or NULL.
-///
-/// # Safety
-/// `luma` has `h` rows of `stride` bytes, valid during the call.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn tapkvm_scan(luma: *const u8, w: usize, h: usize, stride: usize) -> *mut c_char {
-    let Some(len) = stride.checked_mul(h).filter(|n| *n > 0 && *n <= 1 << 28) else { return std::ptr::null_mut() };
-    if luma.is_null() || w > stride {
-        return std::ptr::null_mut();
-    }
-    // SAFETY: as the caller says.
-    let y = unsafe { std::slice::from_raw_parts(luma, len) };
-    let code =
-        catch_unwind(|| scan::camera_frame(y, w, h, stride, 0).and_then(|(_, codes)| codes.into_iter().find(|c| pairing::is_link(c))));
-    give(code.ok().flatten())
 }
 
 #[cfg(test)]

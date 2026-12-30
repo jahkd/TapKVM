@@ -52,7 +52,27 @@ extern "C" fn opus_free(d: *mut c_void) {
     drop(unsafe { Box::from_raw(d.cast::<u8>()) });
 }
 
-const APP: TapkvmApp = TapkvmApp { seal, picture, log: log_line, sound_open, sound_close, opus_new, opus_decode, opus_free };
+extern "C" fn video_open() -> *mut c_void {
+    std::ptr::null_mut()
+}
+extern "C" fn video_decode(_: *mut c_void, _: *const u8, _: usize) -> i32 {
+    -1
+}
+extern "C" fn video_close(_: *mut c_void) {}
+
+const APP: TapkvmApp = TapkvmApp {
+    seal,
+    picture,
+    log: log_line,
+    sound_open,
+    sound_close,
+    opus_new,
+    opus_decode,
+    opus_free,
+    video_open,
+    video_decode,
+    video_close,
+};
 
 fn ask(name: &str, args: serde_json::Value) -> Option<String> {
     let (n, a) = (CString::new(name).unwrap(), CString::new(args.to_string()).unwrap());
@@ -144,12 +164,32 @@ fn sound_goes_from_a_packet_to_the_device() {
 }
 
 #[test]
-fn a_camera_picture_without_a_code_or_with_a_wrong_size_gives_nothing() {
-    let y = vec![128u8; 64 * 64];
-    for (w, h, stride) in [(64, 64, 64), (65, 64, 64), (0, 0, 0), (1, usize::MAX, 2)] {
-        assert!(unsafe { tapkvm_scan(y.as_ptr(), w, h, stride) }.is_null());
+fn the_video_hardware_shows_or_fails() {
+    use tapkvm_mobile::decoder::{HwError, Screen, Shown};
+    static OPENED: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+    extern "C" fn open() -> *mut c_void {
+        OPENED.fetch_add(1, Ordering::Relaxed);
+        std::ptr::dangling_mut()
     }
-    assert!(unsafe { tapkvm_scan(std::ptr::null(), 64, 64, 64) }.is_null());
+    // The first byte of the unit says what the hardware does.
+    extern "C" fn decode(_: *mut c_void, unit: *const u8, _: usize) -> i32 {
+        i32::from(unsafe { *unit }) - 1
+    }
+    extern "C" fn close(_: *mut c_void) {
+        OPENED.fetch_sub(1, Ordering::Relaxed);
+    }
+    let info = tapkvm_proto::h264::info(tapkvm_proto::samples::AMD_300).unwrap();
+    let app = TapkvmApp { video_open: open, video_decode: decode, video_close: close, ..APP };
+    let wait = std::time::Duration::ZERO;
+    let mut v = Pictures(app).open("VideoToolbox", &info).unwrap();
+    assert_eq!((v.put(&[1], 1), v.take(wait)), (Ok(true), Ok(None)), "no picture yet");
+    assert_eq!((v.put(&[2], 2), v.put(&[2], 3)), (Ok(true), Ok(true)));
+    assert_eq!(v.take(wait), Ok(Some(Shown { w: info.width, h: info.height, packet: 3, count: 2 })));
+    assert_eq!(v.take(wait), Ok(None), "each picture counts once");
+    assert!(matches!(v.put(&[0], 4), Err(HwError::Failed(_))));
+    drop(v);
+    assert_eq!(OPENED.load(Ordering::Relaxed), 0);
+    assert!(Pictures(APP).open("VideoToolbox", &info).is_err(), "a device without it");
 }
 
 /// Swift reads the header, Rust the code: both must have the same functions, in the same order.
@@ -158,7 +198,7 @@ fn the_header_has_the_functions_of_this_library() {
     let h = include_str!("../tapkvm.h");
     let lib = include_str!("lib.rs");
     let ours: Vec<&str> = lib.split("extern \"C\" fn ").skip(1).map(|s| s.split('(').next().unwrap()).collect();
-    assert_eq!(ours.len(), 6);
+    assert_eq!(ours.len(), 5);
     for f in ours {
         assert!(h.contains(&format!("{f}(")), "{f} is not in tapkvm.h");
     }

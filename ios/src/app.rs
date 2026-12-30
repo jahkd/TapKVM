@@ -4,11 +4,13 @@ use std::any::Any;
 use std::ffi::{CString, c_char, c_void};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-use tapkvm_mobile::decoder::Screen;
+use std::time::Duration;
+use tapkvm_mobile::decoder::{Hardware, HwError, Place, Screen, Shown};
 use tapkvm_mobile::live::Frame;
 use tapkvm_mobile::sound::{Decoder, Device, Phone};
 use tapkvm_mobile::store::Sealer;
 use tapkvm_proto::audio_out::Jitter;
+use tapkvm_proto::h264::Info;
 
 /// As in `ios/tapkvm.h`, which says what each function does.
 #[repr(C)]
@@ -22,6 +24,9 @@ pub struct TapkvmApp {
     pub opus_new: extern "C" fn() -> *mut c_void,
     pub opus_decode: extern "C" fn(decoder: *mut c_void, packet: *const u8, len: usize, out: *mut f32, room: usize) -> isize,
     pub opus_free: extern "C" fn(decoder: *mut c_void),
+    pub video_open: extern "C" fn() -> *mut c_void,
+    pub video_decode: extern "C" fn(decoder: *mut c_void, unit: *const u8, len: usize) -> i32,
+    pub video_close: extern "C" fn(decoder: *mut c_void),
 }
 
 /// The token of a box, sealed with a key in the keychain of the device.
@@ -55,6 +60,55 @@ impl Screen for Pictures {
         if f.w > 0 && f.h > 0 && f.w.checked_mul(f.h).and_then(|n| n.checked_mul(4)) == Some(f.rgba.len()) {
             (self.0.picture)(f.rgba.as_ptr(), f.w, f.h);
         }
+    }
+    /// The layer of the viewer takes pictures from software and from hardware, in any order.
+    fn place(&self) -> Place {
+        Place::Ready
+    }
+    fn open(&self, _name: &str, s: &Info) -> Result<Box<dyn Hardware>, HwError> {
+        let d = (self.0.video_open)();
+        if d.is_null() {
+            return Err(HwError::Failed("iOS has no video hardware".into()));
+        }
+        Ok(Box::new(Video { app: self.0, decoder: d, size: (s.width, s.height), shown: None }))
+    }
+}
+
+/// The video hardware. Swift shows its pictures itself.
+struct Video {
+    app: TapkvmApp,
+    decoder: *mut c_void,
+    size: (u32, u32),
+    shown: Option<Shown>,
+}
+
+// SAFETY: one thread at a time uses the decoder, and Swift does not tie it to a thread.
+unsafe impl Send for Video {}
+
+impl Hardware for Video {
+    fn put(&mut self, data: &[u8], packet: u64) -> Result<bool, HwError> {
+        match (self.app.video_decode)(self.decoder, data.as_ptr(), data.len()) {
+            1 => {
+                let count = self.shown.map_or(0, |s| s.count) + 1;
+                self.shown = Some(Shown { w: self.size.0, h: self.size.1, packet, count });
+                Ok(true)
+            }
+            0 => Ok(true),
+            _ => Err(HwError::Failed("VideoToolbox cannot decode this video".into())),
+        }
+    }
+    fn take(&mut self, wait: Duration) -> Result<Option<Shown>, HwError> {
+        // The picture comes during `put`: there is nothing to wait for, but for the next packet.
+        if self.shown.is_none() {
+            std::thread::sleep(wait.min(Duration::from_millis(2)));
+        }
+        Ok(self.shown.take())
+    }
+}
+
+impl Drop for Video {
+    fn drop(&mut self) {
+        (self.app.video_close)(self.decoder);
     }
 }
 

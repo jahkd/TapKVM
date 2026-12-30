@@ -21,6 +21,11 @@ typedef struct {
     // Decode a packet into at most `room` samples. The answer is how many samples, or -1.
     intptr_t (*opus_decode)(void *decoder, const uint8_t *packet, size_t len, float *out, size_t room);
     void (*opus_free)(void *decoder);
+    // Open the video hardware, or NULL.
+    void *(*video_open)(void);
+    // Decode one access unit and show its picture. 1: it shows. 0: none came yet. -1: the hardware failed.
+    int32_t (*video_decode)(void *decoder, const uint8_t *unit, size_t len);
+    void (*video_close)(void *decoder);
 } TapkvmApp;
 
 // Start the engine, once. `folder`: where the boxes are kept. `model`: the name of the device.
@@ -32,6 +37,4 @@ void tapkvm_free(char *answer);
 void tapkvm_sound(float *out, size_t frames);
 // The sound device is gone: the engine opens the new one.
 void tapkvm_sound_lost(void);
-// The pairing link in a picture of the camera (brightness, one byte a pixel), or NULL.
-char *tapkvm_scan(const uint8_t *luma, size_t w, size_t h, size_t stride);
 #endif

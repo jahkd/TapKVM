@@ -42,6 +42,29 @@ impl Nearby {
         *self.found.lock().unwrap_or_else(|e| e.into_inner()) = v;
     }
 
+    /// What the system found, as `[{name, address, fingerprint}]`: iOS searches itself (D231).
+    pub fn offer(&self, json: &str) {
+        let all: Vec<serde_json::Value> = serde_json::from_str(json).unwrap_or_default();
+        let text = |v: &serde_json::Value, k: &str| v[k].as_str().unwrap_or("").to_string();
+        let found = all.iter().map(|v| Found {
+            name: text(v, "name"),
+            address: text(v, "address"),
+            fingerprint: text(v, "fingerprint"),
+            ips: Vec::new(),
+        });
+        *self.found.lock().unwrap_or_else(|e| e.into_inner()) = found.filter(|f| !f.address.is_empty()).collect();
+    }
+
+    /// Gives the addresses in the last results that announce a certificate, for `set_finder` (D192).
+    pub fn finder(&self) -> impl Fn(&str) -> Vec<String> + Send + Sync + 'static {
+        let found = self.found.clone();
+        move |fp| {
+            let found = found.lock().unwrap_or_else(|e| e.into_inner());
+            let same = |f: &&Found| !f.fingerprint.is_empty() && f.fingerprint.replace(':', "").eq_ignore_ascii_case(fp);
+            found.iter().filter(same).map(|f| f.address.clone()).collect()
+        }
+    }
+
     /// Look again now (pull to refresh).
     pub fn refresh(&self) {
         self.kick.store(true, Ordering::Relaxed);
@@ -53,10 +76,10 @@ impl Nearby {
     }
 
     /// Search while `on` (the list of boxes shows). Tests never search: unit
-    /// tests do not touch the network.
+    /// tests do not touch the network. On iOS, the app searches ([`offer`](Self::offer)).
     pub fn watch(&mut self, on: bool) {
         self.wanted.store(on, Ordering::Relaxed);
-        if cfg!(test) || !on || self.started {
+        if cfg!(any(test, target_os = "ios")) || !on || self.started {
             return;
         }
         self.started = true;

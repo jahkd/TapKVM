@@ -68,6 +68,8 @@ pub fn call(engine: &Mutex<Engine>, name: &str, args: &str) -> Option<String> {
     match name {
         "watch" => lock().watch(a.on("on")),
         "refresh" => lock().refresh(),
+        // Only iOS: there the app searches (D231).
+        "found" => lock().found(a.text("boxes")),
         "remove" => lock().remove(a.text("address")),
         "videoHardware" => lock().decoding.set_caps(a.text("limits")),
         "videoDecoding" => lock().decoding.choose(Choice::named(a.text("choice"))),

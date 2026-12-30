@@ -8,6 +8,7 @@ struct BoxesScreen: View {
     var body: some View {
         NavigationStack {
             ScrollView {
+                if m.networkOff { NetworkOff() }
                 // One column on a phone held upright, more on an iPad.
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 270), spacing: 12)], alignment: .leading, spacing: 12) {
                     if !m.boxes.isEmpty {
@@ -17,7 +18,7 @@ struct BoxesScreen: View {
                         Section { ForEach(m.nearby) { f in NearbyCard(f: f) { Task { await m.add(f.address) } } } } header: { heading("On this network") }
                     }
                 }
-                .padding(.horizontal, 16).padding(.bottom, 96)
+                .padding(.horizontal, 16).padding(.bottom, empty ? 0 : 96)
                 if empty { EmptyList(m: m) }
             }
             .refreshable {
@@ -45,6 +46,21 @@ struct BoxesScreen: View {
     private func heading(_ t: String) -> some View {
         Text(t).font(.subheadline.weight(.semibold)).foregroundStyle(Look.primary).padding(.top, 12).padding(.leading, 4)
             .frame(maxWidth: .infinity, alignment: .leading).accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// iOS blocks this network until the person allows it: say so, with the way to allow it.
+private struct NetworkOff: View {
+    @Environment(\.openURL) private var open
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("Local network is off", systemImage: "wifi.slash").font(.headline)
+            Small("iOS blocks the boxes on this network until you allow Local Network for TapKVM. Boxes with internet access still work.")
+            Button("Open the iOS settings") { if let u = URL(string: UIApplication.openSettingsURLString) { open(u) } }.buttonStyle(Filled(tonal: true))
+        }
+        .padding(16).frame(maxWidth: .infinity, alignment: .leading)
+        .background(Look.error.opacity(0.12), in: .rect(cornerRadius: 16)).padding(.horizontal, 16).padding(.top, 8)
     }
 }
 

@@ -7680,6 +7680,7 @@ dependencies = [
  "crc32fast",
  "flate2",
  "hex",
+ "png",
  "resvg",
  "serde_json",
  "sha1 0.11.0",

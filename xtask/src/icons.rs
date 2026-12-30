@@ -23,6 +23,25 @@ const ANDROID: &[(&str, u32)] =
     &[("mipmap-mdpi", 48), ("mipmap-hdpi", 72), ("mipmap-xhdpi", 96), ("mipmap-xxhdpi", 144), ("mipmap-xxxhdpi", 192)];
 const ANDROID_RES: &str = "android/app/src/main/res";
 
+/// The icon of the iPhone and iPad app. iOS cuts the corners itself.
+const IOS_ICON: &str = "ios/app/TapKVM/Assets.xcassets/AppIcon.appiconset/icon.png";
+const IOS_PX: u32 = 1024;
+
+/// The logo on its own blue to the edges, without transparency: the App Store refuses an icon with it.
+fn full(tree: &resvg::usvg::Tree, px: u32) -> Result<Vec<u8>, String> {
+    let mut map = resvg::tiny_skia::Pixmap::new(px, px).ok_or("pixmap")?;
+    map.fill(resvg::tiny_skia::Color::from_rgba8(0x0b, 0x8b, 0xc4, 255));
+    let s = px as f32 / tree.size().width();
+    resvg::render(tree, resvg::tiny_skia::Transform::from_scale(s, s), &mut map.as_mut());
+    let rgb: Vec<u8> = map.data().as_chunks::<4>().0.iter().flat_map(|p| [p[0], p[1], p[2]]).collect();
+    let mut out = Vec::new();
+    let mut e = png::Encoder::new(&mut out, px, px);
+    e.set_color(png::ColorType::Rgb);
+    e.set_depth(png::BitDepth::Eight);
+    e.write_header().and_then(|mut w| w.write_image_data(&rgb)).map_err(|e| e.to_string())?;
+    Ok(out)
+}
+
 fn render(tree: &resvg::usvg::Tree, px: u32) -> Result<Vec<u8>, String> {
     let mut map = resvg::tiny_skia::Pixmap::new(px, px).ok_or("pixmap")?;
     let s = px as f32 / tree.size().width();
@@ -93,6 +112,9 @@ pub fn cli(_args: &[String]) -> Result<(), String> {
         std::fs::write(d.join("ic_launcher.png"), &png).map_err(|e| format!("{dir}: {e}"))?;
         println!("wrote {ANDROID_RES}/{dir}/ic_launcher.png ({px}×{px}, {} bytes)", png.len());
     }
+    let png = full(&tree, IOS_PX)?;
+    std::fs::write(root.join(IOS_ICON), &png).map_err(|e| format!("{IOS_ICON}: {e}"))?;
+    println!("wrote {IOS_ICON} ({IOS_PX}×{IOS_PX}, {} bytes)", png.len());
     let f = server_ico(&root)?;
     std::fs::write(pkg.join("tapkvm-server.ico"), &f).map_err(|e| e.to_string())?;
     println!("wrote packaging/icons/tapkvm-server.ico ({} bytes)", f.len());
@@ -111,6 +133,18 @@ fn server_ico(root: &Path) -> Result<Vec<u8>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_ios_icon_has_no_transparency() {
+        let svg = include_bytes!("../../portal/public/logo.svg");
+        let tree = resvg::usvg::Tree::from_data(svg, &resvg::usvg::Options::default(), &resvg::usvg::Resolvers::default()).unwrap();
+        let icon = full(&tree, 64).unwrap();
+        let mut r = png::Decoder::new(std::io::Cursor::new(icon)).read_info().unwrap();
+        let mut px = vec![0; r.output_buffer_size().unwrap()];
+        let i = r.next_frame(&mut px).unwrap();
+        assert_eq!((i.color_type, i.width, i.height), (png::ColorType::Rgb, 64, 64));
+        assert_eq!(px[..3], [0x0b, 0x8b, 0xc4], "blue to the corner");
+    }
 
     #[test]
     fn icns_layout() {
