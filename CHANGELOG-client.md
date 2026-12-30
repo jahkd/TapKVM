@@ -9,6 +9,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-30
+
 ### Fixed
 
 - **Android: buttons keep their text on one line with large text.** On the empty list, *Type address* was broken over two lines beside *Scan code*. Now it goes to the next row. In Settings, *Video decoding* becomes a list when its three buttons have no room.
