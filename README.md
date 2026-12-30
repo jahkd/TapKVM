@@ -17,7 +17,7 @@ You need no cloud service and no online account: the box serves everything itsel
 - **Record and connect.** Record to a USB drive or a network share. Send alerts to a webhook, ntfy or e-mail. Use the picture and the status in Home Assistant through RTSP and MQTT.
 - **Manage all of it on one admin page.** It has users, Wi-Fi, backups, signed updates with rollback, logs, files, a terminal and security checks.
 
-![Example: a Raspberry Pi 3B with a C790 capture board and an Arduino Micro controls an HDMI source](docs/images/wiring/system-normal.svg)
+![Example: a Raspberry Pi 3B with a C790 capture board and a Raspberry Pi Pico controls an HDMI source](docs/images/wiring/system-normal.svg)
 
 *An example with a Raspberry Pi 3B. [docs/WIRING.md](docs/WIRING.md) shows each wire.*
 
@@ -27,7 +27,7 @@ You need no cloud service and no online account: the box serves everything itsel
 |---|---|
 | **The box** | A Raspberry Pi: Zero 2 W, 2, 3, 4, 5, 400 or 500. Or another board: [74 boards have a profile](docs/BOARDS.md). Or an x86-64 PC with Linux |
 | **An HDMI input** | A C790 (TC358743) board on the camera connector, a USB HDMI capture card, or the HDMI input that some RK3588 boards have |
-| **Keyboard and mouse for the source** | A USB data cable on a Zero 2 W. A Pi 4 also needs a USB-C power/data splitter, because its device port is the power port. [Some other boards](docs/BOARDS.md) also have a device port. The Pi 2, 3, 5, 400 and 500, and PCs, use a small adapter: an Arduino Micro, a Raspberry Pi Pico or a CH9329 |
+| **Keyboard and mouse for the source** | A USB data cable on a Zero 2 W. A Pi 4 also needs a USB-C power/data splitter, because its device port is the power port. [Some other boards](docs/BOARDS.md) also have a device port. The Pi 2, 3, 5, 400 and 500, and PCs, use a small adapter. It is a Raspberry Pi Pico or Pico 2, an Arduino Micro or a CH9329 |
 | **Power and storage** | The power supply for your board, and a microSD card of 8 GB or more for a Raspberry Pi. A Pi 3 and a Zero 2 W need 5 V and 2.5 A, and a Pi 5 needs 5 V and 5 A |
 | **For sound with a C790** | Four wires from the C790 to the pins of the Pi |
 

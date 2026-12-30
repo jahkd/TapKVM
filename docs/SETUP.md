@@ -171,7 +171,7 @@ sudo cat /root/tapkvm-admin-credentials.txt     # url, username (random, six cha
    5. **System → Storage & backup → Backups**: make a backup, download it and keep it off the device.
 
 **Audio (optional):**
-- [WIRING.md](WIRING.md) shows each pin in large drawings.
+- [WIRING.md](WIRING.md) shows each pin in large drawings, together with the wires of a Raspberry Pi Pico.
 - Connect the I2S pins of the C790 to the PCM pins of the Pi:
   - **BCK → GPIO18 (pin 12)**
   - **LRCK/WFS → GPIO19 (pin 35)**
@@ -243,7 +243,7 @@ Then set System → Storage & backup → *Backups* → *Schedule* (e.g. `/media/
 
 ## 10. Optional: control the HDMI source with keyboard and mouse (Pi Zero)
 
-On a Zero 2 W, a person with the *remote control* permission (`kvm.control`, D49) can click and type on the **Live preview**. The HDMI source (for example the on-screen menu of a DVR) gets the input as if a USB keyboard and mouse were connected. Boards without a USB device-mode port use an external adapter instead (CH9329, a Pico or an Arduino bridge, D72, docs/HARDWARE.md). Decision D44.
+On a Zero 2 W, a person with the *remote control* permission (`kvm.control`, D49) can click and type on the **Live preview**. The HDMI source (for example the on-screen menu of a DVR) gets the input as if a USB keyboard and mouse were connected. Boards without a USB device-mode port use an external adapter instead: a Raspberry Pi Pico or Pico 2, an Arduino Micro or a CH9329 (D72). [WIRING.md](WIRING.md) shows its wires on a Raspberry Pi 3 or 4. Decision D44.
 
 **Connection: choose one:**
 

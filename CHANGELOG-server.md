@@ -20,6 +20,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 - **The admin page is built with Vue (D225).** It has all functions of the old page, and the same look. Each page and each card has its own address, for example `/system/jobs#updates`. The address follows when you scroll. Old addresses still work. Pages load only when you open them, and the files stay in the browser until an update. Pages and dialogs have short animations, and none if your system asks for less motion.
 - **Tests in a real browser** open each page at three screen sizes. They also check the live preview, the terminal and the Wi-Fi setup page.
+- **The [wiring guide](docs/WIRING.md) starts with the Raspberry Pi Pico and Pico 2.** Seven wires go directly to the header of the Raspberry Pi, without an extension board. The Arduino Micro has its own section at the end.
 - **No warning before an update of a .deb or .rpm install.** The update buttons work without a question. Such installs also update by themselves at night. To keep a version, use `apt-mark hold tapkvm-server`, or turn off the automatic updates in System → Maintenance. The Update card has a new line, *Package record*.
 
 ### Added

@@ -141,7 +141,7 @@ Then deploy a **development** build to the device:
 - [ ] Mouse capture in the browser and its release key. A gamepad if one is available.
 - [ ] Paste as typing and a macro on a source with each keyboard layout that is available. A non-US layout types the right characters.
 - [ ] A second admin takes over: the first admin gets a message, and the keys are released.
-- [ ] Each external adapter that you have (CH9329, Pico bridge, an Arduino with native USB): *Test the adapter* answers, and the checks above pass through it.
+- [ ] Each external adapter that you have (Pico, Pico 2, an Arduino with native USB, CH9329): *Test the adapter* answers, and the checks above pass through it.
 - [ ] USB speed *full* and *high*, and each current setting: the source still accepts the device.
 - [ ] Keep-awake: the source does not blank while nobody controls, and nothing moves while somebody does.
 - [ ] The DVR as the source, at its real resolution, with its own menus.

@@ -50,7 +50,7 @@
 <rect x="1547.5" y="355" width="510" height="54" rx="27" fill="#5b6470" stroke="#fff" stroke-width="2"/>
 <circle cx="1581.5" cy="382" r="22" fill="#fff" stroke="none" stroke-width="0"/>
 <text x="1581.5" y="393" font-size="32" fill="#5b6470" text-anchor="middle" font-weight="700">E</text>
-<text x="1613.5" y="394" font-size="30" fill="#fff" text-anchor="start" font-weight="700">pin 6 = GND, to Micro GND</text>
+<text x="1613.5" y="394" font-size="30" fill="#fff" text-anchor="start" font-weight="700">pin 6 = GND, to Pico pin 3</text>
 <circle cx="1400" cy="443" r="20" fill="#d8b04a" stroke="none" stroke-width="4"/>
 <text x="1400" y="452" font-size="22" fill="#222" text-anchor="middle" font-weight="700">7</text>
 <text x="1354" y="452" font-size="27" fill="#e6f5ea" text-anchor="end" font-weight="700">GPIO4</text>
@@ -60,13 +60,11 @@
 <rect x="1547.5" y="416" width="644.4" height="54" rx="27" fill="#0F8F6B" stroke="#fff" stroke-width="2"/>
 <circle cx="1581.5" cy="443" r="22" fill="#fff" stroke="none" stroke-width="0"/>
 <text x="1581.5" y="454" font-size="32" fill="#0F8F6B" text-anchor="middle" font-weight="700">F</text>
-<text x="1613.5" y="455" font-size="30" fill="#fff" text-anchor="start" font-weight="700">pin 8 = GPIO14 (TXD), to Micro RX</text>
+<text x="1613.5" y="455" font-size="30" fill="#fff" text-anchor="start" font-weight="700">pin 8 = GPIO14 (TXD), to Pico pin 2</text>
 <circle cx="1400" cy="504" r="20" fill="#d8b04a" stroke="none" stroke-width="4"/>
 <text x="1400" y="513" font-size="22" fill="#222" text-anchor="middle" font-weight="700">9</text>
 <text x="1354" y="513" font-size="27" fill="#e6f5ea" text-anchor="end" font-weight="700">GND</text>
 <circle cx="1467.5" cy="504" r="20" fill="#d8b04a" stroke="none" stroke-width="4"/>
-<text x="1467.5" y="513" font-size="22" fill="#222" text-anchor="middle" font-weight="700">10</text>
-<text x="1547.5" y="513" font-size="27" fill="#555" text-anchor="start" font-weight="700">GPIO15 (RXD)</text>
 <circle cx="1400" cy="565" r="20" fill="#d8b04a" stroke="none" stroke-width="4"/>
 <text x="1400" y="574" font-size="22" fill="#222" text-anchor="middle" font-weight="700">11</text>
 <text x="1354" y="574" font-size="27" fill="#e6f5ea" text-anchor="end" font-weight="700">GPIO17</text>
@@ -180,8 +178,15 @@
 <text x="1670" y="1660" font-size="28" fill="#222" text-anchor="start" font-weight="400">Right row: even numbers, 2 to 40.</text>
 <text x="1670" y="1706" font-size="28" fill="#222" text-anchor="start" font-weight="400">The right row is at the board edge.</text>
 <text x="1670" y="1752" font-size="28" fill="#222" text-anchor="start" font-weight="400"></text>
-<text x="1670" y="1798" font-size="28" fill="#222" text-anchor="start" font-weight="400">An extension board has the same</text>
-<text x="1670" y="1844" font-size="28" fill="#222" text-anchor="start" font-weight="400">pins. Use the names on that board.</text>
+<text x="1670" y="1798" font-size="28" fill="#222" text-anchor="start" font-weight="400">You need no extension board:</text>
+<text x="1670" y="1844" font-size="28" fill="#222" text-anchor="start" font-weight="400">connect the wires to these pins.</text>
 <text x="1670" y="1890" font-size="28" fill="#D92D20" text-anchor="start" font-weight="700">A 5 V pin on the wrong place can</text>
 <text x="1670" y="1936" font-size="28" fill="#D92D20" text-anchor="start" font-weight="700">destroy the Pi. Switch off first.</text>
+<circle cx="1467.5" cy="504" r="24" fill="#B58900" stroke="#fff" stroke-width="4"/>
+<text x="1467.5" y="513" font-size="25" fill="#fff" text-anchor="middle" font-weight="700">10</text>
+<path d="M1501.5 504 L1547.5 504" fill="none" stroke="#B58900" stroke-width="8" stroke-linejoin="round" />
+<rect x="1547.5" y="477" width="644.4" height="54" rx="27" fill="#B58900" stroke="#fff" stroke-width="2"/>
+<circle cx="1581.5" cy="504" r="22" fill="#fff"/>
+<text x="1581.5" y="515" font-size="32" fill="#B58900" text-anchor="middle" font-weight="700">G</text>
+<text x="1613.5" y="516" font-size="30" fill="#fff" text-anchor="start" font-weight="700">pin 10 = GPIO15 (RXD), to Pico pin 1</text>
 </svg>

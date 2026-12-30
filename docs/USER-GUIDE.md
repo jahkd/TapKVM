@@ -395,7 +395,9 @@ Details: [SETUP.md §10](SETUP.md).
 keyboard and mouse, the card shows *ready*.
 - If this machine has no USB device controller, the card says "Not available
   on this hardware" with the reason. TapKVM refuses the switch. Use an
-  external adapter (*What plays keyboard and mouse*).
+  external adapter (*What plays keyboard and mouse*). A Raspberry Pi Pico or
+  Pico 2 is a good one: three wires and one file. [WIRING.md](WIRING.md) shows
+  the wires.
 - The same kind of note shows on *Video quality* (no capture device or
   encoder) and *Audio* (no sound card).
 - TapKVM looks again each time the page opens. Thus it finds a device that you

@@ -148,6 +148,6 @@ package also installs `tapkvm-viewer` (the name up to 1.0.14) as a link to it.
 - The faster processor mostly helps the admin page, still pictures, and
   several people who watch at the same time.
 - A Pi 3B and 3B+ cannot act as a USB keyboard and mouse: their USB ports
-  only work as hosts. Remote control there needs a serial adapter
-  (Settings → Remote control). A Pi 5 also needs the adapter. The
+  only work as hosts. Remote control there needs a serial adapter,
+  for example a Raspberry Pi Pico ([WIRING.md](WIRING.md)). A Pi 5 also needs the adapter. The
   Zero 2 W, and the Pi 4 through its USB-C port, can do it themselves.

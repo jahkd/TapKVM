@@ -617,7 +617,7 @@ enough.
 
 | Board | Firmware |
 |---|---|
-| **Raspberry Pi Pico** and **Pico 2** (3.3 V, no resistors) | a UF2 file from the server release: copy it to the board. [Wires](WIRING.md#raspberry-pi-pico-or-pico-2-instead-of-the-micro) |
+| **Raspberry Pi Pico** and **Pico 2** (3.3 V, no resistors) | a UF2 file from the server release: copy it to the board. [Wires](WIRING.md#raspberry-pi-pico-or-pico-2) |
 | Other RP2040 boards with the pins of a Pico | the UF2 file for the Pico |
 | Arduino Nano RP2040 Connect | `firmware/tapkvm-hid-bridge`, built with `--features nano-rp2040-connect` |
 | Arduino Leonardo, Micro, Pro Micro (ATmega32U4) | `firmware/arduino` (C++ sketch for the Arduino IDE) |
@@ -634,9 +634,9 @@ enough.
 only 3.3 V. Connect only Pi TX → Arduino RX and GND, or put a logic level converter
 in the return wire. [WIRING.md](WIRING.md#one-way-or-two-way-connection-of-the-micro) shows both options.
 
-[WIRING.md](WIRING.md) shows the wires of an Arduino Micro, a Pico and the C790 in large drawings.
+[WIRING.md](WIRING.md) shows the wires of a Pico, an Arduino Micro and the C790 in large drawings.
 
-The USB cable of the Arduino goes to the HDMI source. Do not put it in the TapKVM device. The loop test in [WIRING.md](WIRING.md#loop-test) is the only exception.
+The USB cable of the adapter goes to the HDMI source. Do not put it in the TapKVM device. The loop test in [WIRING.md](WIRING.md#loop-test) is the only exception.
 On a Raspberry Pi Zero 2 W, 3 or 4, run `setup-pi.sh --serial-adapter` one time. It gives the serial pins to the
 adapter: the serial console and Bluetooth go off (D195).
 

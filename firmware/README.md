@@ -12,7 +12,7 @@ the box. You do not need this folder to build or run TapKVM itself.
 | Arduino Nano RP2040 Connect | [your own build](#arduino-nano-rp2040-connect) |
 | Arduino Uno, Mega, classic Nano, Nano Every, NodeMCU or Wemos (ESP8266), plain ESP32 | not possible: their USB socket goes to a serial chip |
 
-- Wires and pins: [docs/WIRING.md](../docs/WIRING.md#raspberry-pi-pico-or-pico-2-instead-of-the-micro).
+- Wires and pins: [docs/WIRING.md](../docs/WIRING.md#raspberry-pi-pico-or-pico-2).
 - Settings, and all adapters: [docs/HARDWARE.md](../docs/HARDWARE.md#boards-without-a-usb-device-port-an-external-keyboardmouse-adapter-d72).
 
 ## Pico and Pico 2

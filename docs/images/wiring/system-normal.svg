@@ -1,14 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2400 1640" width="2400" height="1640" font-family="Noto Sans, DejaVu Sans, sans-serif"><rect width="2400" height="1640" fill="#fff"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2400 1640" width="2400" height="1640" font-family="Noto Sans, DejaVu Sans, sans-serif"><title>Normal setup with a Raspberry Pi 3B, a C790 and a Pico</title><rect width="2400" height="1640" fill="#fff"/>
 <text x="1200" y="56" font-size="38" fill="#111" text-anchor="middle" font-weight="600">Normal setup: the Raspberry Pi controls another machine</text>
-<rect x="760" y="130" width="1290" height="520" rx="14" fill="#f6f4ee" stroke="#b9b29c" stroke-width="3"/>
-<text x="870" y="632" font-size="22" fill="#6d664f" text-anchor="middle" font-weight="600">Breadboard</text>
-<path d="M790 565H2020" stroke="#D33" stroke-width="3"/><path d="M790 590H2020" stroke="#36C" stroke-width="3"/>
-<text x="1640" y="632" font-size="20" fill="#B3261E" text-anchor="middle" font-weight="400">Long red rail: never put the Micro 5V on it</text>
-<rect x="780" y="352" width="1250" height="10" fill="#ddd7c4"/>
-<path d="M1000 880V448H1130V880Z" fill="#c9ccd1" stroke="#8b9097" stroke-width="2"/><path d="M1006 880V448" stroke="#D33" stroke-width="6"/>
-<rect x="800" y="262" width="745" height="186" rx="8" fill="#1f3b5c" stroke="#12263d" stroke-width="3"/>
-<text x="1172" y="345" font-size="24" fill="#fff" text-anchor="middle" font-weight="600">Extension board (40 pins, same as the Pi)</text>
-<text x="1172" y="378" font-size="18" fill="#c8d6e6" text-anchor="middle" font-weight="400">pin 1 / 2 end is on the left here</text>
+<path d="M938 880L800 448M1350 880L1545 448" fill="none" stroke="#9aa1ab" stroke-width="3" stroke-dasharray="12 9"/>
+<path d="M938 880L800 448H1545L1350 880Z" fill="#eef0f3" fill-opacity="0.6"/>
+<rect x="800" y="262" width="745" height="186" rx="8" fill="#111" stroke="#000" stroke-width="3"/>
+<text x="1172" y="345" font-size="24" fill="#fff" text-anchor="middle" font-weight="600">40-pin header of the Raspberry Pi, enlarged</text>
+<text x="1172" y="378" font-size="18" fill="#c8d6e6" text-anchor="middle" font-weight="400">pins 1 and 2 are at the end with the microSD card</text>
 <circle cx="830" cy="436" r="6" fill="#8fa3b8"/>
 <text x="830" y="423" font-size="13" fill="#9fb3c8" text-anchor="middle" font-weight="400">1</text>
 <circle cx="830" cy="274" r="6" fill="#8fa3b8"/>
@@ -27,8 +23,8 @@
 <text x="938" y="300" font-size="17" fill="#fff" text-anchor="middle" font-weight="600">8</text>
 <circle cx="974" cy="436" r="6" fill="#8fa3b8"/>
 <text x="974" y="423" font-size="13" fill="#9fb3c8" text-anchor="middle" font-weight="400">9</text>
-<circle cx="974" cy="274" r="6" fill="#8fa3b8"/>
-<text x="974" y="300" font-size="13" fill="#9fb3c8" text-anchor="middle" font-weight="400">10</text>
+<circle cx="974" cy="274" r="9" fill="#B58900"/>
+<text x="974" y="300" font-size="17" fill="#fff" text-anchor="middle" font-weight="600">10</text>
 <circle cx="1010" cy="436" r="6" fill="#8fa3b8"/>
 <text x="1010" y="423" font-size="13" fill="#9fb3c8" text-anchor="middle" font-weight="400">11</text>
 <circle cx="1010" cy="274" r="9" fill="#D9730D"/>
@@ -91,49 +87,54 @@
 <text x="1514" y="300" font-size="13" fill="#9fb3c8" text-anchor="middle" font-weight="400">40</text>
 <circle cx="830" cy="274" r="9" fill="#E03131"/>
 <circle cx="866" cy="274" r="9" fill="#E03131"/>
-<rect x="1596" y="270" width="410" height="170" rx="8" fill="#0d6e75" stroke="#07474c" stroke-width="3"/>
-<text x="1800" y="350" font-size="25" fill="#fff" text-anchor="middle" font-weight="600">Arduino Micro</text>
+<rect x="1616" y="270" width="390" height="170" rx="8" fill="#0b6b4b" stroke="#064231" stroke-width="3"/>
+<text x="1800" y="352" font-size="25" fill="#fff" text-anchor="middle" font-weight="600">Raspberry Pi Pico or Pico 2</text>
 <rect x="1975" y="330" width="50" height="50" rx="4" fill="#d0d4d9" stroke="#555" stroke-width="3"/>
-<circle cx="1620" cy="282" r="6" fill="#9a9a9a"/>
-<circle cx="1620" cy="428" r="6" fill="#9a9a9a"/>
-<circle cx="1642" cy="282" r="6" fill="#9a9a9a"/>
-<circle cx="1642" cy="428" r="6" fill="#9a9a9a"/>
-<circle cx="1664" cy="282" r="6" fill="#9a9a9a"/>
-<circle cx="1664" cy="428" r="6" fill="#9a9a9a"/>
-<circle cx="1686" cy="282" r="6" fill="#9a9a9a"/>
-<circle cx="1686" cy="428" r="6" fill="#9a9a9a"/>
-<circle cx="1708" cy="282" r="6" fill="#9a9a9a"/>
-<circle cx="1708" cy="428" r="6" fill="#9a9a9a"/>
-<circle cx="1730" cy="282" r="6" fill="#9a9a9a"/>
-<circle cx="1730" cy="428" r="6" fill="#9a9a9a"/>
-<circle cx="1752" cy="282" r="6" fill="#9a9a9a"/>
-<circle cx="1752" cy="428" r="6" fill="#9a9a9a"/>
-<circle cx="1774" cy="282" r="6" fill="#9a9a9a"/>
-<circle cx="1774" cy="428" r="6" fill="#9a9a9a"/>
-<circle cx="1796" cy="282" r="6" fill="#9a9a9a"/>
-<circle cx="1796" cy="428" r="6" fill="#9a9a9a"/>
-<circle cx="1818" cy="282" r="6" fill="#9a9a9a"/>
-<circle cx="1818" cy="428" r="6" fill="#9a9a9a"/>
-<circle cx="1840" cy="282" r="6" fill="#9a9a9a"/>
-<circle cx="1840" cy="428" r="6" fill="#9a9a9a"/>
-<circle cx="1862" cy="282" r="6" fill="#9a9a9a"/>
-<circle cx="1862" cy="428" r="6" fill="#9a9a9a"/>
-<circle cx="1884" cy="282" r="6" fill="#9a9a9a"/>
-<circle cx="1884" cy="428" r="6" fill="#9a9a9a"/>
-<circle cx="1906" cy="282" r="6" fill="#9a9a9a"/>
-<circle cx="1906" cy="428" r="6" fill="#9a9a9a"/>
-<circle cx="1928" cy="282" r="6" fill="#9a9a9a"/>
-<circle cx="1928" cy="428" r="6" fill="#9a9a9a"/>
-<circle cx="1950" cy="282" r="6" fill="#9a9a9a"/>
-<circle cx="1950" cy="428" r="6" fill="#9a9a9a"/>
-<circle cx="1972" cy="282" r="6" fill="#9a9a9a"/>
-<circle cx="1972" cy="428" r="6" fill="#9a9a9a"/>
-<circle cx="1664" cy="428" r="8" fill="#E03131"/>
-<circle cx="1686" cy="428" r="9" fill="#0F8F6B"/>
-<circle cx="1730" cy="428" r="9" fill="#000"/>
-<text x="1661" y="410" font-size="16" fill="#fff" text-anchor="middle" font-weight="600">TX</text>
-<text x="1689" y="410" font-size="16" fill="#fff" text-anchor="middle" font-weight="600">RX</text>
-<text x="1732" y="410" font-size="16" fill="#fff" text-anchor="middle" font-weight="600">GND</text>
+<circle cx="1978" cy="284" r="8" fill="#B58900"/>
+<circle cx="1978" cy="426" r="8" fill="#E03131"/>
+<circle cx="1960" cy="284" r="8" fill="#0F8F6B"/>
+<circle cx="1960" cy="426" r="8" fill="#E03131"/>
+<circle cx="1942" cy="284" r="8" fill="#555"/>
+<circle cx="1942" cy="426" r="6" fill="#9a9a9a"/>
+<circle cx="1924" cy="284" r="6" fill="#9a9a9a"/>
+<circle cx="1924" cy="426" r="6" fill="#9a9a9a"/>
+<circle cx="1906" cy="284" r="6" fill="#9a9a9a"/>
+<circle cx="1906" cy="426" r="6" fill="#9a9a9a"/>
+<circle cx="1888" cy="284" r="6" fill="#9a9a9a"/>
+<circle cx="1888" cy="426" r="6" fill="#9a9a9a"/>
+<circle cx="1870" cy="284" r="6" fill="#9a9a9a"/>
+<circle cx="1870" cy="426" r="6" fill="#9a9a9a"/>
+<circle cx="1852" cy="284" r="6" fill="#9a9a9a"/>
+<circle cx="1852" cy="426" r="6" fill="#9a9a9a"/>
+<circle cx="1834" cy="284" r="6" fill="#9a9a9a"/>
+<circle cx="1834" cy="426" r="6" fill="#9a9a9a"/>
+<circle cx="1816" cy="284" r="6" fill="#9a9a9a"/>
+<circle cx="1816" cy="426" r="6" fill="#9a9a9a"/>
+<circle cx="1798" cy="284" r="6" fill="#9a9a9a"/>
+<circle cx="1798" cy="426" r="6" fill="#9a9a9a"/>
+<circle cx="1780" cy="284" r="6" fill="#9a9a9a"/>
+<circle cx="1780" cy="426" r="6" fill="#9a9a9a"/>
+<circle cx="1762" cy="284" r="6" fill="#9a9a9a"/>
+<circle cx="1762" cy="426" r="6" fill="#9a9a9a"/>
+<circle cx="1744" cy="284" r="6" fill="#9a9a9a"/>
+<circle cx="1744" cy="426" r="6" fill="#9a9a9a"/>
+<circle cx="1726" cy="284" r="6" fill="#9a9a9a"/>
+<circle cx="1726" cy="426" r="6" fill="#9a9a9a"/>
+<circle cx="1708" cy="284" r="6" fill="#9a9a9a"/>
+<circle cx="1708" cy="426" r="6" fill="#9a9a9a"/>
+<circle cx="1690" cy="284" r="6" fill="#9a9a9a"/>
+<circle cx="1690" cy="426" r="6" fill="#9a9a9a"/>
+<circle cx="1672" cy="284" r="6" fill="#9a9a9a"/>
+<circle cx="1672" cy="426" r="6" fill="#9a9a9a"/>
+<circle cx="1654" cy="284" r="6" fill="#9a9a9a"/>
+<circle cx="1654" cy="426" r="6" fill="#9a9a9a"/>
+<circle cx="1636" cy="284" r="6" fill="#9a9a9a"/>
+<circle cx="1636" cy="426" r="6" fill="#9a9a9a"/>
+<text x="1978" y="310" font-size="15" fill="#fff" text-anchor="middle" font-weight="600">1</text>
+<text x="1960" y="310" font-size="15" fill="#fff" text-anchor="middle" font-weight="600">2</text>
+<text x="1942" y="310" font-size="15" fill="#fff" text-anchor="middle" font-weight="600">3</text>
+<text x="1980" y="411" font-size="14" fill="#fff" text-anchor="middle" font-weight="600">40</text>
+<text x="1959" y="411" font-size="14" fill="#fff" text-anchor="middle" font-weight="600">39</text>
 <rect x="900" y="870" width="680" height="440" rx="18" fill="#1d7a3e" stroke="#0e4a24" stroke-width="3"/>
 <text x="1160" y="1070" font-size="32" fill="#fff" text-anchor="middle" font-weight="600">Raspberry Pi 3B</text>
 <text x="1160" y="1102" font-size="22" fill="#d6f0de" text-anchor="middle" font-weight="400">TapKVM server</text>
@@ -253,25 +254,29 @@
 <path d="M2025 355 L2090 355 L2090 95 L345 95 L345 290" fill="none" stroke="#fff" stroke-width="16" stroke-linejoin="round"/>
 <path d="M2025 355 L2090 355 L2090 95 L345 95 L345 290" fill="none" stroke="#6b7280" stroke-width="9" stroke-linejoin="round" />
 <rect x="788.8" y="78" width="822.4" height="34" rx="17" fill="#fff" stroke="#6b7280" stroke-width="2.5"/>
-<text x="1200" y="102" font-size="20" fill="#6b7280" text-anchor="middle" font-weight="600">USB cable: Micro to the source (keys, mouse, and power for the Micro)</text>
+<text x="1200" y="102" font-size="20" fill="#6b7280" text-anchor="middle" font-weight="600">USB cable: Pico to the source (keys, mouse, and power for the Pico)</text>
 <path d="M1478 274 L1478 160 L668 160 L668 768 L385 768 L385 904" fill="none" stroke="#fff" stroke-width="14" stroke-linejoin="round"/>
 <path d="M1478 274 L1478 160 L668 160 L668 768 L385 768 L385 904" fill="none" stroke="#A63BD8" stroke-width="7" stroke-linejoin="round" />
-<path d="M1010 274 L1010 238 L640 238 L640 740 L330 740 L330 904" fill="none" stroke="#fff" stroke-width="14" stroke-linejoin="round"/>
-<path d="M1010 274 L1010 238 L640 238 L640 740 L330 740 L330 904" fill="none" stroke="#D9730D" stroke-width="7" stroke-linejoin="round" />
+<path d="M1010 274 L1010 250 L640 250 L640 740 L330 740 L330 904" fill="none" stroke="#fff" stroke-width="14" stroke-linejoin="round"/>
+<path d="M1010 274 L1010 250 L640 250 L640 740 L330 740 L330 904" fill="none" stroke="#D9730D" stroke-width="7" stroke-linejoin="round" />
 <path d="M1442 436 L1442 482 L696 482 L696 796 L440 796 L440 904" fill="none" stroke="#fff" stroke-width="14" stroke-linejoin="round"/>
 <path d="M1442 436 L1442 482 L696 482 L696 796 L440 796 L440 904" fill="none" stroke="#1F6FD0" stroke-width="7" stroke-linejoin="round" />
 <path d="M1514 436 L1514 512 L724 512 L724 824 L550 824 L550 904" fill="none" stroke="#fff" stroke-width="14" stroke-linejoin="round"/>
 <path d="M1514 436 L1514 512 L724 512 L724 824 L550 824 L550 904" fill="none" stroke="#111111" stroke-width="7" stroke-linejoin="round" />
-<path d="M902 274 L902 188 L1582 188 L1582 512 L1730 512 L1730 438" fill="none" stroke="#fff" stroke-width="14" stroke-linejoin="round"/>
-<path d="M902 274 L902 188 L1582 188 L1582 512 L1730 512 L1730 438" fill="none" stroke="#555" stroke-width="7" stroke-linejoin="round" />
-<path d="M938 274 L938 212 L1562 212 L1562 482 L1686 482 L1686 438" fill="none" stroke="#fff" stroke-width="14" stroke-linejoin="round"/>
-<path d="M938 274 L938 212 L1562 212 L1562 482 L1686 482 L1686 438" fill="none" stroke="#0F8F6B" stroke-width="7" stroke-linejoin="round" />
+<path d="M902 274 L902 186 L1942 186 L1942 284" fill="none" stroke="#fff" stroke-width="14" stroke-linejoin="round"/>
+<path d="M902 274 L902 186 L1942 186 L1942 284" fill="none" stroke="#555" stroke-width="7" stroke-linejoin="round" />
+<path d="M938 274 L938 206 L1960 206 L1960 284" fill="none" stroke="#fff" stroke-width="14" stroke-linejoin="round"/>
+<path d="M938 274 L938 206 L1960 206 L1960 284" fill="none" stroke="#0F8F6B" stroke-width="7" stroke-linejoin="round" />
+<path d="M974 274 L974 226 L1978 226 L1978 284" fill="none" stroke="#fff" stroke-width="14" stroke-linejoin="round"/>
+<path d="M974 274 L974 226 L1978 226 L1978 284" fill="none" stroke="#B58900" stroke-width="7" stroke-linejoin="round" />
 <circle cx="1478" cy="274" r="11" fill="#fff"/>
 <circle cx="1478" cy="274" r="8" fill="#A63BD8"/>
 <circle cx="1010" cy="274" r="11" fill="#fff"/>
 <circle cx="1010" cy="274" r="8" fill="#D9730D"/>
 <circle cx="938" cy="274" r="11" fill="#fff"/>
 <circle cx="938" cy="274" r="8" fill="#0F8F6B"/>
+<circle cx="974" cy="274" r="11" fill="#fff"/>
+<circle cx="974" cy="274" r="8" fill="#B58900"/>
 <circle cx="902" cy="274" r="11" fill="#fff"/>
 <circle cx="902" cy="274" r="8" fill="#555"/>
 <circle cx="1442" cy="436" r="11" fill="#fff"/>
@@ -280,19 +285,19 @@
 <circle cx="1514" cy="436" r="8" fill="#111111"/>
 <circle cx="1300" cy="160" r="17" fill="#fff" stroke="#A63BD8" stroke-width="4"/>
 <text x="1300" y="168" font-size="22" fill="#A63BD8" text-anchor="middle" font-weight="600">A</text>
-<circle cx="740" cy="238" r="17" fill="#fff" stroke="#D9730D" stroke-width="4"/>
-<text x="740" y="246" font-size="22" fill="#D9730D" text-anchor="middle" font-weight="600">B</text>
+<circle cx="740" cy="250" r="17" fill="#fff" stroke="#D9730D" stroke-width="4"/>
+<text x="740" y="258" font-size="22" fill="#D9730D" text-anchor="middle" font-weight="600">B</text>
 <circle cx="860" cy="482" r="17" fill="#fff" stroke="#1F6FD0" stroke-width="4"/>
 <text x="860" y="490" font-size="22" fill="#1F6FD0" text-anchor="middle" font-weight="600">C</text>
 <circle cx="930" cy="512" r="17" fill="#fff" stroke="#111111" stroke-width="4"/>
 <text x="930" y="520" font-size="22" fill="#111111" text-anchor="middle" font-weight="600">D</text>
-<circle cx="1400" cy="188" r="17" fill="#fff" stroke="#555" stroke-width="4"/>
-<text x="1400" y="196" font-size="22" fill="#555" text-anchor="middle" font-weight="600">E</text>
-<circle cx="1250" cy="212" r="17" fill="#fff" stroke="#0F8F6B" stroke-width="4"/>
-<text x="1250" y="220" font-size="22" fill="#0F8F6B" text-anchor="middle" font-weight="600">F</text>
-<rect x="886.96" y="753" width="356.08" height="34" rx="17" fill="#fff" stroke="#6b7280" stroke-width="2.5"/>
-<text x="1065" y="777" font-size="18" fill="#6b7280" text-anchor="middle" font-weight="600">40-wire ribbon, red edge = pin 1</text>
-<rect x="1290" y="1385" width="1085" height="225" rx="12" fill="#fafafa" stroke="#999" stroke-width="2"/>
+<circle cx="1600" cy="186" r="17" fill="#fff" stroke="#555" stroke-width="4"/>
+<text x="1600" y="194" font-size="22" fill="#555" text-anchor="middle" font-weight="600">E</text>
+<circle cx="1690" cy="206" r="17" fill="#fff" stroke="#0F8F6B" stroke-width="4"/>
+<text x="1690" y="214" font-size="22" fill="#0F8F6B" text-anchor="middle" font-weight="600">F</text>
+<circle cx="1780" cy="226" r="17" fill="#fff" stroke="#B58900" stroke-width="4"/>
+<text x="1780" y="234" font-size="22" fill="#B58900" text-anchor="middle" font-weight="600">G</text>
+<rect x="1290" y="1385" width="1085" height="245" rx="12" fill="#fafafa" stroke="#999" stroke-width="2"/>
 <circle cx="1330" cy="1425" r="17" fill="#fff" stroke="#A63BD8" stroke-width="4"/>
 <text x="1330" y="1433" font-size="22" fill="#A63BD8" text-anchor="middle" font-weight="600">A</text>
 <text x="1360" y="1433" font-size="22" fill="#111" text-anchor="start" font-weight="400">pin 38 (GPIO20) to C790 SD</text>
@@ -307,9 +312,12 @@
 <text x="1920" y="1433" font-size="22" fill="#111" text-anchor="start" font-weight="400">pin 39 (GND) to C790 GND</text>
 <circle cx="1890" cy="1471" r="17" fill="#fff" stroke="#555" stroke-width="4"/>
 <text x="1890" y="1479" font-size="22" fill="#555" text-anchor="middle" font-weight="600">E</text>
-<text x="1920" y="1479" font-size="22" fill="#111" text-anchor="start" font-weight="400">pin 6 (GND) to Micro GND</text>
+<text x="1920" y="1479" font-size="22" fill="#111" text-anchor="start" font-weight="400">pin 6 (GND) to Pico pin 3 (GND)</text>
 <circle cx="1890" cy="1517" r="17" fill="#fff" stroke="#0F8F6B" stroke-width="4"/>
 <text x="1890" y="1525" font-size="22" fill="#0F8F6B" text-anchor="middle" font-weight="600">F</text>
-<text x="1920" y="1525" font-size="22" fill="#111" text-anchor="start" font-weight="400">pin 8 (TXD) to Micro RX</text>
-<circle cx="1330" cy="1577" r="10" fill="#E03131"/>
-<text x="1360" y="1585" font-size="21" fill="#B3261E" text-anchor="start" font-weight="600">Leave empty: pins 2 and 4 (5V), and the Micro TX and 5V pins (TX sends 5 V, too much for the Pi)</text></svg>
+<text x="1920" y="1525" font-size="22" fill="#111" text-anchor="start" font-weight="400">pin 8 (TXD) to Pico pin 2 (GP1)</text>
+<circle cx="1330" cy="1605" r="10" fill="#E03131"/>
+<circle cx="1330" cy="1563" r="17" fill="#fff" stroke="#B58900" stroke-width="4"/>
+<text x="1330" y="1571" font-size="22" fill="#B58900" text-anchor="middle" font-weight="600">G</text>
+<text x="1360" y="1571" font-size="22" fill="#111" text-anchor="start" font-weight="400">pin 10 (RXD) to Pico pin 1 (GP0)</text>
+<text x="1360" y="1612" font-size="21" fill="#B3261E" text-anchor="start" font-weight="600">Leave empty: pins 2 and 4 (5V) of the Raspberry Pi, and pins 39 and 40 (5 V) of the Pico</text></svg>
