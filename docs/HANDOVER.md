@@ -102,7 +102,7 @@ Before the reinstall, the 1.0.0 development build passed 21 feature checks on th
   - Pico and Pico 2: copy the UF2 file and do *Test the adapter*.
   - `zbus`: read its security notices before each release, because cargo-deny does not check a copy. Remove the copy when `accesskit_unix` uses `zbus` 6.9.0 or later (`third_party/README.md`).
   - A USB card that is connected but gives no frames for about 2 minutes: the box changes to the software encoder until the next restart. A correction must tell a fault of the card from a fault of the encoder.
-- **In 1.6.0 (D214–D221), with the next step for each:**
+- **In 1.6.1 (D214–D221), with the next step for each:**
   - The restore of a backup, also from another device or with another port (D218). `scripts/test-restore.sh` does it with two real versions in containers.
   - The setup program for Windows (D219). GitHub tests it on Windows. The next step is an update from a published 1.5.1.
   - Wi-Fi only for the setup hotspot, and Bluetooth on or off (D220). The next step is a real box with a network cable.
@@ -128,8 +128,8 @@ Before the reinstall, the 1.0.0 development build passed 21 feature checks on th
 - **Two streams on a Raspberry Pi:** the second stream (D217) is off there, because the encoder has no room for a second picture at 1080p30.
 
 ## Priorities (in order)
-0. **After 1.6.0:**
-   - The next step of each part of 1.6.0, 1.5.1, 1.5.0 and 1.4.0 is in the lists above. Each one needs real hardware.
+0. **After 1.6.1:**
+   - The next step of each part of 1.6.1, 1.5.1, 1.5.0 and 1.4.0 is in the lists above. Each one needs real hardware.
    - The update from 1.4.0 on the devices: a box at night, a desktop client and the phone.
    - The update that installs by itself, on the Pi 3B screen and on the phone. Only a published release can show it. A full-screen client that comes from 1.3.2 can stay off one time, until the next sign-in on that computer (D198).
    - A box that restarts after system updates (D197), and a client that starts again by itself on a real Mac and on Windows (D198).

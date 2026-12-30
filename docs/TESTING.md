@@ -81,7 +81,7 @@ These parts are not in the number: `xtask`, the fuzz targets and the test files 
 
 | File | Lines | What only real hardware runs |
 |---|---|---|
-| `crates/tapkvm-client/src/decode/vulkan_sys.rs` | about 67 | the graphics chip through Vulkan Video on Linux and Windows (from 1.6.0, not in the total above) |
+| `crates/tapkvm-client/src/decode/vulkan_sys.rs` | about 67 | the graphics chip through Vulkan Video on Linux and Windows (from 1.6.1, not in the total above) |
 | `crates/tapkvm-client/src/decode/videotoolbox_sys.rs` | about 40 | the lookup of the functions of VideoToolbox. It is built only for macOS, so the report never measures it. What uses the functions is in `videotoolbox.rs`, with tests on each system |
 | `crates/tapkvm-client/src/gui/gui_sys.rs` | 140 | opening the native window, and the sound output stream (eframe, cpal) |
 | `crates/tapkvm-client/src/gui/shots_sys.rs` | 32 | the real window the documentation screenshots are drawn in (debug builds) |
@@ -209,7 +209,7 @@ cargo test -p tapkvm-android software_shows_the_colours
 
 `TAPKVM_REAL_COLOURS` is the folder for the streams. The sources are RGB, YUY2 of a capture card, YUY2 with BT.709, JPEG, and an HDMI receiver of a board. If the text of the encoders changes, copy the new streams to the samples.
 
-The apps before 1.6.0 give each picture to OpenH264 without a change. This shows that they play the stream of a VA-API encoder of this PC:
+The apps before 1.6.1 give each picture to OpenH264 without a change. This shows that they play the stream of a VA-API encoder of this PC:
 
 ```sh
 export TAPKVM_REAL_VA=/tmp/va TAPKVM_TEST_VA=/tmp/va

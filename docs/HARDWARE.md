@@ -95,7 +95,7 @@ At every start, the video supervisor (`input.rs`) asks `pipeline/` (`backend.rs`
      Intel graphics, the HuC firmware is then probably not loaded.
    - On a PC, TapKVM asks a VA-API encoder for the Constrained Baseline
      profile. The drivers select High, and OpenH264 loses most pictures of
-     such a stream. Apps older than 1.6.0 have no cure for that. If the driver
+     such a stream. Apps older than 1.6.1 have no cure for that. If the driver
      refuses the profile, TapKVM tests the encoder again without it.
    - To force one encoder, use `[video] encoder =` `"v4l2"`, `"mpp"`,
      `"jetson"`, `"imx"`, `"nvenc"`, `"va"`, `"valp"`, `"qsv"`, `"vulkan"`,
@@ -209,7 +209,7 @@ other values can use `on_request`. The limit of the encoder always applies.
 **Viewers.** More than 1080p30 is in use only while each viewer can play it. A
 viewer says so with `decoder_info` ([PROTOCOL.md](PROTOCOL.md)). A viewer that
 says nothing for 2 seconds counts as one that cannot. This is also true for
-apps older than 1.6.0 and for Home Assistant. Level 0 comes back when no such
+apps older than 1.6.1 and for Home Assistant. Level 0 comes back when no such
 viewer was there for 5 seconds.
 
 Each change between level 0 and a lower one starts the video again for all viewers. So a
@@ -432,7 +432,7 @@ test source. It wrote 300 frames to a file and decoded each output with
 | `x264` | 300/300 frames, real time |
 | `vulkan` | 300/300 frames written, then **crash at end of stream** (`double free`). In a separate run, it ignored the bitrate (~20 Mbit/s for 6) |
 
-The same PC with the tests of 1.6.0. `LIBVA_DRIVER_NAME=nvidia` was set, and
+The same PC with the tests of 1.6.1. `LIBVA_DRIVER_NAME=nvidia` was set, and
 other programs used the processor at the same time. The numbers are frames a second:
 
 | Encoder | Short test | 1080p | 1440p | 4K |
@@ -456,7 +456,7 @@ sizes with it. For this test, a false measurement was in the database. After
 With the NVIDIA card hidden (`CUDA_VISIBLE_DEVICES=-1`), `nvh264enc` failed its
 test, and TapKVM used the AMD encoder.
 
-## Video decoding in the desktop client (1.6.0)
+## Video decoding in the desktop client (1.6.1)
 
 Run with the Linux client on the same PC: Ryzen 5 7600 with Raphael graphics + GeForce RTX 4070 SUPER,
 Ubuntu 26.04, Mesa 26.2, NVIDIA driver 620.73. The streams came from the
