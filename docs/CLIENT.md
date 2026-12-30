@@ -240,7 +240,7 @@ File → Start recording, the *Record* button on the toolbar, or **R** records w
 
 - **Folder:** `Videos/TapKVM` in your home folder, or the snapshots folder if Preferences name one.
 - **Name:** the local date and time, for example `tapkvm-2026-12-31_00-09-34-446.mkv`. A snapshot has the same name with `.png`.
-- **Sound:** the box sends sound only while its source plays sound. If none came, the message after the stop says it.
+- **Sound:** the box sends sound only while its source plays sound. The file has silence for the other times, so that each player starts at the first picture (D230). If none came, the message after the stop says it.
 - **Another picture size:** the recording continues in a second file, with `-2` in its name.
 
 The box itself can also record to Matroska on a USB drive or network share (docs/OPERATIONS.md).

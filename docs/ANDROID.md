@@ -222,7 +222,8 @@ These items work:
     question.
 - **Snapshots and recording (D227):** *More*, *Save snapshot* saves the
   picture of the box to `Pictures/TapKVM` (PNG). *More*, *Start recording* saves
-  picture and sound to `Movies/TapKVM` (`.mkv`).
+  picture and sound to `Movies/TapKVM` (`.mkv`). Where the box sends no sound, the
+  file has silence (D230).
   - Full screen has a button for each in its bar.
   - The time of the recording shows over the picture. *More*, *Stop recording*
     ends it.

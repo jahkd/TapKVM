@@ -40,6 +40,8 @@ mod tests {
             w.frame(AUDIO, i * 20, false, &opus).unwrap();
         }
         w.finish_seekable().unwrap();
+        // The picture ends at 297 ms, the sound at 200 ms: four packets of silence (D230).
+        audio_bytes += 4 * 3;
         // A format that doesn't match stalls the pipeline instead of ending it:
         // a time limit turns that into a failure.
         let log = p.with_extension("log");

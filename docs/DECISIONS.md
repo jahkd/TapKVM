@@ -3696,3 +3696,15 @@ The app could click and drag, but not right-click, scroll or double-click. A dou
 | Relative mouse type | a tap moves the pointer there; **the picture is a touchpad** | One finger moves the pointer, a long press and a move drags | The source changes the length of each step. After some steps, the box cannot know the place of the pointer |
 | Forced power-off and reset | in the app; **only on the admin page** | The engine sends only `wake` and `press` | As on the desktop (D75) |
 | Picture size | one for the app; **one for each box** | The old choice stays the default | As the profiles of the desktop client |
+
+## D230 — The sound track of a recording has no holes (2026-12-31)
+
+The box sends no sound while its source is silent. In a recording, the sound track then started at the first sound. Players take the time from the sound. The MediaPlayer of Android 15 went to the first sound at once: with sound from 12 seconds on, its position after one second was 12.9 seconds. The pictures before that did not show.
+
+| Question | Options (chosen in bold) | Result | Reason |
+|---|---|---|---|
+| Fix | a player with its own clock; sound that the box always sends; **silence in the file where no sound comes** | The same file plays from its first picture (0.9 seconds after one second) | The person selects the player. Constant sound costs the network and the processor of the box |
+| Place | the recorder of the apps; **the writer (`mkv.rs`)** | The Android app, the desktop client and the recordings of the box have it | All three use one writer (D227) |
+| Silence | sound made by an encoder; **the Opus packet without data (3 bytes)** | 9 bytes in the file for 20 ms, 1.6 MB for one hour | No encoder is necessary |
+| Sound that comes late | silence at once; **silence after one second** | Sound can be one second later than its picture and keeps its time | Packets of sound come in groups |
+| A very long hole | fill all of it; **no silence for a hole of more than one hour** | A time that makes no sense does not fill the disk | A box can send any time |

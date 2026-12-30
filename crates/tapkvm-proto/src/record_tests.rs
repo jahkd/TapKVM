@@ -8,7 +8,8 @@ fn small() -> &'static [u8] {
 fn large() -> &'static [u8] {
     COLOURS[3].data
 }
-const OPUS: [u8; 3] = [0xfc, 0xff, 0xfe];
+/// A packet of the box: longer than the silence of the writer (3 bytes).
+const OPUS: [u8; 4] = [0xfc, 1, 2, 3];
 
 fn dir(name: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("tapkvm-record-{name}-{}", std::process::id()));
@@ -50,9 +51,14 @@ fn blocks(file: &Path) -> Vec<(u8, i64, bool, usize)> {
     all
 }
 
-/// Track and time only.
+/// The blocks that the box sent: without the silence of the writer.
+fn sent(file: &Path) -> Vec<(u8, i64, bool, usize)> {
+    blocks(file).into_iter().filter(|b| b.0 == 1 || b.3 != 3).collect()
+}
+
+/// Track and time only, without the silence.
 fn times(file: &Path) -> Vec<(u8, i64)> {
-    blocks(file).iter().map(|b| (b.0, b.1)).collect()
+    sent(file).iter().map(|b| (b.0, b.1)).collect()
 }
 
 fn has(file: &Path, text: &str) -> bool {
@@ -80,7 +86,7 @@ fn a_recording_starts_at_a_keyframe_and_keeps_picture_and_sound() {
     assert_eq!((saved.frames, saved.audio_packets), (3, 2));
     let key = mkv::to_length_prefixed(small()).len();
     // The sound is laid end to end: 10 ms, then 30.
-    assert_eq!(blocks(&file), [(1, 0, true, key), (2, 10, true, 3), (2, 30, true, 3), (1, 33, false, 7), (1, 99, true, key)]);
+    assert_eq!(sent(&file), [(1, 0, true, key), (2, 10, true, 4), (2, 30, true, 4), (1, 33, false, 7), (1, 99, true, key)]);
     assert!(has(&file, "matroska") && has(&file, "A_OPUS") && has(&file, "test 1.0"));
     assert!(std::fs::read(&file).unwrap().windows(8).any(|w| w == [0xb0, 0x82, 2, 0x80, 0xba, 0x82, 1, 0xe0]), "640×480");
     let _ = std::fs::remove_dir_all(&d);
@@ -191,4 +197,78 @@ fn any_stream_is_recorded_without_a_panic() {
         }
     }
     let _ = std::fs::remove_dir_all(&d);
+}
+
+/// Players take the time from the sound. A sound track that starts late or has a hole makes the
+/// player of Android go there at once: the pictures before it do not show.
+#[test]
+fn the_sound_track_has_no_holes_when_the_box_sends_no_sound() {
+    let d = dir("holes");
+    let mut r = start(&d, true);
+    let delta = [0, 0, 1, 0x41, 0x9a, 1];
+    // 20 s of picture. The sound: from 12 s to 13 s, and again from 15 s to 15.5 s.
+    let mut sound = (600..650u64).chain(750..775).map(|n| n * 20_000).peekable();
+    for i in 0..600u64 {
+        let t = i * 33_333;
+        r.video(i % 60 == 0, false, t, if i % 60 == 0 { small() } else { &delta }).unwrap();
+        while let Some(a) = sound.next_if(|a| *a <= t) {
+            r.audio(a, &[0xfc, 7, 7, 7, 7]).unwrap();
+        }
+    }
+    let saved = r.finish().unwrap();
+    assert_eq!((saved.frames, saved.audio_packets), (600, 75), "only the packets of the box count");
+    let all = blocks(&saved.files[0]);
+    let sound: Vec<_> = all.iter().filter(|b| b.0 == 2).collect();
+    assert_eq!(sound[0].1, 0, "the sound starts with the picture");
+    for w in sound.windows(2) {
+        assert_eq!(w[1].1 - w[0].1, 20, "after {} ms", w[0].1);
+    }
+    let last = all.iter().filter(|b| b.0 == 1).map(|b| b.1).max().unwrap();
+    let end = sound.last().unwrap().1 + 20;
+    assert!((0..20).contains(&(last - end)), "the sound ends at {end}, with the picture at {last}");
+    let real: Vec<i64> = sound.iter().filter(|b| b.3 == 5).map(|b| b.1).collect();
+    assert_eq!(real, (600..650).chain(750..775).map(|n| n * 20).collect::<Vec<i64>>(), "each packet at its time");
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+/// Sound comes a moment after the picture of the same time. The silence must not take its place.
+#[test]
+fn late_sound_keeps_its_time() {
+    let d = dir("late");
+    let mut r = start(&d, true);
+    for i in 0..100u64 {
+        r.video(i == 0 || i == 50, false, i * 40_000, small()).unwrap();
+        if i >= 20 {
+            // 400 ms late, two packets for each picture
+            r.audio((i - 10) * 40_000, &[0xfc, 7, 7, 7, 7]).unwrap();
+            r.audio((i - 10) * 40_000 + 20_000, &[0xfc, 7, 7, 7, 7]).unwrap();
+        }
+    }
+    let saved = r.finish().unwrap();
+    let all = blocks(&saved.files[0]);
+    let real: Vec<i64> = all.iter().filter(|b| b.0 == 2 && b.3 == 5).map(|b| b.1).collect();
+    assert_eq!(real, (20..180).map(|n| n * 20).collect::<Vec<i64>>());
+    let keys = all.iter().filter(|b| b.0 == 1 && b.2).count();
+    assert_eq!(keys, 2);
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+/// A file without sound has no silence, and a time that makes no sense does not fill the disk.
+#[test]
+fn silence_only_where_it_belongs() {
+    let d = dir("no-sound");
+    let mut r = start(&d, false);
+    r.video(true, false, 0, small()).unwrap();
+    r.video(true, false, 5_000_000, small()).unwrap();
+    let saved = r.finish().unwrap();
+    assert_eq!(times(&saved.files[0]), [(1, 0), (1, 5000)]);
+    std::fs::remove_dir_all(d).unwrap();
+
+    let info = crate::h264::info(small()).unwrap();
+    let (sps, pps) = mkv::parameter_sets(small()).unwrap();
+    let track = VideoTrack { width: info.width, height: info.height, avcc: mkv::avcc(&sps, &pps).unwrap() };
+    let mut w = MkvWriter::new(Vec::new(), "test", &track, Some(2)).unwrap();
+    w.frame(mkv::VIDEO, 0, true, &[1]).unwrap();
+    w.frame(mkv::VIDEO, 1 << 50, true, &[1]).unwrap();
+    assert!(w.finish().unwrap().len() < 5_000);
 }

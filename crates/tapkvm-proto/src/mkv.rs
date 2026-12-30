@@ -10,6 +10,11 @@
 //! survives a power cut up to the last cluster) · Info · Tracks · Clusters.
 //! A cluster starts at every video keyframe (and at least every 30 s); each
 //! cluster is buffered in RAM and written with its exact size.
+//!
+//! The sound track has no holes: where the box sends no sound, the file gets
+//! silence (9 bytes for 20 ms). Players take the time from the sound. With a
+//! late first packet, the player of Android starts there and shows none of the
+//! pictures before it (D230).
 
 use std::io::Write;
 
@@ -185,13 +190,22 @@ pub struct MkvWriter<W: Write> {
     cluster_ts: Option<u64>,
     /// Bytes written so far (for size limits).
     pub written: u64,
-    has_audio: bool,
+    /// The silence for the sound track. `None` without a sound track.
+    silence: Option<[u8; 3]>,
+    /// Where the sound track ends, in ms.
+    audio_end: u64,
     /// File offset of the Duration value (patched by [`MkvWriter::finish_seekable`]).
     duration_at: u64,
     last_ts: u64,
 }
 
 const CLUSTER_MAX_MS: u64 = 30_000;
+/// The length of a packet of silence.
+const SILENCE_MS: u64 = 20;
+/// Sound can come this much later than the picture of the same time. Until then, no silence takes its place.
+const LATE_MS: u64 = 1_000;
+/// A longer hole stays: a time that makes no sense does not fill the disk.
+const HOLE_MAX_MS: u64 = 3_600_000;
 
 impl<W: Write> MkvWriter<W> {
     /// Write the headers. `app`: the program that writes the file. `audio_channels` = None for a video-only file.
@@ -256,7 +270,9 @@ impl<W: Write> MkvWriter<W> {
             cluster: vec![],
             cluster_ts: None,
             written: head.len() as u64,
-            has_audio: audio_channels.is_some(),
+            // Opus, full band, 20 ms, one frame without data (as libopus writes it). Bit 2 is stereo.
+            silence: audio_channels.map(|n| [if n == 1 { 0xf8 } else { 0xfc }, 0xff, 0xfe]),
+            audio_end: 0,
             duration_at,
             last_ts: 0,
         })
@@ -276,19 +292,43 @@ impl<W: Write> MkvWriter<W> {
 
     /// Add one frame. `ts_ms` = milliseconds since the start of the recording.
     pub fn frame(&mut self, track: u64, ts_ms: u64, keyframe: bool, data: &[u8]) -> std::io::Result<()> {
-        if track == AUDIO && !self.has_audio {
-            return Ok(());
+        if track == AUDIO {
+            if self.silence.is_none() {
+                return Ok(());
+            }
+            self.fill(ts_ms)?;
+            self.audio_end = ts_ms + opus_duration_us(data) / 1000;
+        } else {
+            self.fill(ts_ms.saturating_sub(LATE_MS))?;
         }
+        self.block(track, ts_ms, keyframe, data)
+    }
+
+    /// Silence from the end of the sound track until `to`.
+    fn fill(&mut self, to: u64) -> std::io::Result<()> {
+        let Some(silence) = self.silence else { return Ok(()) };
+        if to.saturating_sub(self.audio_end) > HOLE_MAX_MS {
+            self.audio_end = to;
+        }
+        while self.audio_end + SILENCE_MS <= to {
+            self.block(AUDIO, self.audio_end, true, &silence)?;
+            self.audio_end += SILENCE_MS;
+        }
+        Ok(())
+    }
+
+    fn block(&mut self, track: u64, ts_ms: u64, keyframe: bool, data: &[u8]) -> std::io::Result<()> {
+        // Late sound stays in the cluster of the picture: a block can be before the start of its cluster.
         let need_new = match self.cluster_ts {
             None => true,
-            Some(c) => (track == VIDEO && keyframe) || ts_ms < c || ts_ms - c >= CLUSTER_MAX_MS,
+            Some(c) => (track == VIDEO && keyframe) || ts_ms + 2 * LATE_MS < c || ts_ms >= c + CLUSTER_MAX_MS,
         };
         if need_new {
             self.flush_cluster()?;
             self.cluster_ts = Some(ts_ms);
         }
         self.last_ts = self.last_ts.max(ts_ms);
-        let rel = (ts_ms - self.cluster_ts.unwrap_or(ts_ms)) as i16;
+        let rel = (ts_ms as i64 - self.cluster_ts.unwrap_or(ts_ms) as i64) as i16;
         let mut b = vec![0x80 | track as u8];
         b.extend(rel.to_be_bytes());
         b.push(if keyframe || track == AUDIO { 0x80 } else { 0 });
@@ -299,6 +339,7 @@ impl<W: Write> MkvWriter<W> {
 
     /// Write the last cluster and return the output (non-seekable outputs).
     pub fn finish(mut self) -> std::io::Result<W> {
+        self.fill(self.last_ts)?;
         self.flush_cluster()?;
         Ok(self.out)
     }
@@ -308,6 +349,7 @@ impl<W: Write + std::io::Seek> MkvWriter<W> {
     /// Like [`finish`](Self::finish), and also fill in the file's duration.
     pub fn finish_seekable(mut self) -> std::io::Result<W> {
         use std::io::SeekFrom;
+        self.fill(self.last_ts)?;
         self.flush_cluster()?;
         let end = self.out.stream_position()?;
         self.out.seek(SeekFrom::Start(self.duration_at))?;
