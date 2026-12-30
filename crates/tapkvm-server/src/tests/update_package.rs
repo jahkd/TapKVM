@@ -109,7 +109,9 @@ async fn apt_gets_the_version_that_an_update_package_installed() {
 
 #[tokio::test]
 async fn dnf_gets_it_too_and_an_older_version_is_a_downgrade() {
-    for (had, verb) in [("9.9.8", "dnf -y upgrade "), ("9.9.10", "dnf -y downgrade ")] {
+    for (had, verb) in
+        [("9.9.8", "dnf -y --setopt=*.skip_if_unavailable=1 upgrade "), ("9.9.10", "dnf -y --setopt=*.skip_if_unavailable=1 downgrade ")]
+    {
         let b = device(&format!("rec-rpm-{had}"), true, had, "", Ok(()));
         assert_eq!(b.sync().await.unwrap(), Some((had.into(), "9.9.9".into())));
         let c = b.changes();
@@ -119,7 +121,7 @@ async fn dnf_gets_it_too_and_an_older_version_is_a_downgrade() {
     let b = device("rec-yum", true, "9.9.8", "", Ok(()));
     std::fs::remove_file(b.root.join("usr/bin/dnf")).unwrap();
     b.sync().await.unwrap();
-    assert!(b.changes()[0].starts_with("yum -y localupdate "), "{:?}", b.changes());
+    assert!(b.changes()[0].starts_with("yum -y --setopt=*.skip_if_unavailable=1 localupdate "), "{:?}", b.changes());
     let b = device("rec-deb-back", false, "9.9.10", "install installed", Ok(()));
     b.sync().await.unwrap();
     assert!(b.changes()[0].contains(" --allow-downgrades "), "{:?}", b.changes());

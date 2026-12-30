@@ -69,6 +69,8 @@ if [ $deb = 1 ]; then
 else
   put() { rpm -U --oldpackage --replacepkgs --nodeps "/in/$1"/tapkvm-server-*.rpm; }
   has() { rpm -q --qf '%{VERSION}' tapkvm-server; }
+  # No lists of the repositories, as on a device that was never online or has old lists.
+  dnf clean all > /tmp/log 2>&1
 fi
 sync() { "${P:-/in/program}" admin update sync-package --from "/in/releases/$1" > /tmp/log 2>&1; }
 update() { rm -f "$L"; install -m 755 "$1" "$L"; }   # what an update package leaves

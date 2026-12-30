@@ -226,11 +226,14 @@ fn install(r: &Record, version: &str, path: &str) -> Result<()> {
         return change("rpm", &["-U", "--replacepkgs", "--oldpackage", path]);
     }
     let dnf = sys_path("/usr/bin/dnf").exists();
+    // Without the internet, dnf stops when its lists of the repositories are old or missing.
+    // The package is a file, so a repository that does not answer is no reason to stop.
+    let offline = "--setopt=*.skip_if_unavailable=1";
     match (dnf, older) {
-        (true, false) => change("dnf", &["-y", "upgrade", path]),
-        (true, true) => change("dnf", &["-y", "downgrade", path]),
-        (false, false) => change("yum", &["-y", "localupdate", path]),
-        (false, true) => change("yum", &["-y", "downgrade", path]),
+        (true, false) => change("dnf", &["-y", offline, "upgrade", path]),
+        (true, true) => change("dnf", &["-y", offline, "downgrade", path]),
+        (false, false) => change("yum", &["-y", offline, "localupdate", path]),
+        (false, true) => change("yum", &["-y", offline, "downgrade", path]),
     }
 }
 
