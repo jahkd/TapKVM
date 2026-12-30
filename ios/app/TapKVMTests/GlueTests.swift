@@ -1,0 +1,70 @@
+import AVFoundation
+import Foundation
+import Testing
+@testable import TapKVM
+
+struct GlueTests {
+    @Test func whatIsSealedOpensOnThisDeviceOnly() throws {
+        let token = Data("a token".utf8)
+        let sealed = try #require(Seal.seal(token))
+        #expect(sealed.count == token.count + 28, "the engine gives room for this")
+        #expect(sealed.range(of: token) == nil)
+        #expect(Seal.open(sealed) == token)
+        var other = sealed
+        other[other.count - 1] ^= 1
+        #expect(Seal.open(other) == nil)
+    }
+
+    @Test func theLengthOfAnOpusPacket() {
+        // 20 ms full band, the same twice in one packet, 60 ms, 6 parts of 20 ms, too long, damaged.
+        let packets: [([UInt8], Int)] = [([0xFC], 960), ([0xFD], 1920), ([0x18], 2880), ([0xFF, 6], 5760), ([0xFF, 7], 0), ([0xFF], 0), ([], 0)]
+        for (p, frames) in packets { #expect(p.withUnsafeBufferPointer(opusFrames) == frames) }
+    }
+
+    @Test func iosDecodesTheSoundThatItMadeItself() throws {
+        // A tone of 1 kHz, to Opus and back.
+        let pcm = try #require(AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000, channels: 2, interleaved: true))
+        var d = AudioStreamBasicDescription(mSampleRate: 48_000, mFormatID: kAudioFormatOpus, mFormatFlags: 0, mBytesPerPacket: 0, mFramesPerPacket: 960,
+                                            mBytesPerFrame: 0, mChannelsPerFrame: 2, mBitsPerChannel: 0, mReserved: 0)
+        let opus = try #require(AVAudioFormat(streamDescription: &d))
+        let encoder = try #require(AVAudioConverter(from: pcm, to: opus))
+        let decoder = try #require(OpusDecoder())
+        var heard: [Float] = []
+        for k in 0..<25 {
+            let from = try #require(AVAudioPCMBuffer(pcmFormat: pcm, frameCapacity: 960))
+            from.frameLength = 960
+            let samples = try #require(from.floatChannelData?[0])
+            for i in 0..<960 {
+                let s = Float(0.5 * sin(2 * Double.pi * 1000 * Double(k * 960 + i) / 48_000))
+                samples[i * 2] = s
+                samples[i * 2 + 1] = s
+            }
+            let packet = AVAudioCompressedBuffer(format: opus, packetCapacity: 1, maximumPacketSize: max(encoder.maximumOutputPacketSize, 1500))
+            nonisolated(unsafe) var given = false
+            nonisolated(unsafe) let input = from
+            encoder.convert(to: packet, error: nil) { _, state in
+                state.pointee = given ? .noDataNow : .haveData
+                defer { given = true }
+                return given ? nil : input
+            }
+            if packet.byteLength == 0 { continue }
+            var out = [Float](repeating: 0, count: 5760 * 2)
+            let n = decoder.decode(packet.data.assumingMemoryBound(to: UInt8.self), Int(packet.byteLength), &out, out.count)
+            #expect(n >= 0)
+            heard += out.prefix(max(n, 0))
+        }
+        #expect(heard.count > 30_000)
+        let loud = heard.suffix(20_000).map(abs).max() ?? 0
+        #expect(loud > 0.4 && loud < 0.65, "the loudest sample is \(loud)")
+    }
+
+    @Test @MainActor func aPictureReachesTheLayer() async throws {
+        let layer = CALayer()
+        Pictures.shared.layer = layer
+        Pictures.shared.show(Data(repeating: 255, count: 16), 2, 2)
+        for _ in 0..<50 where layer.contents == nil { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(Pictures.shared.newest?.width == 2 && layer.contents != nil)
+        Pictures.shared.clear()
+        #expect(Pictures.shared.newest == nil && layer.contents == nil)
+    }
+}
