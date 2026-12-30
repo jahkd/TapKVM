@@ -58,6 +58,17 @@ This table lists the work of each role in this project. It is not a list of empl
 
 The two projects use the same rules: signed commits, checks before each release, a security policy, and documents in Simplified Technical English.
 
+## Private work: an industrial electronics product
+
+Jahanzaib also leads the design of an electronics product for industry, from the requirement to the files for the factory. It is private and in the design stage, so this page gives only the type of work.
+
+- **Electronics as a system:** several circuit boards, an embedded Linux computer, microcontrollers and industrial interfaces in one mechanical design.
+- **Design for real conditions:** power, heat, signal quality, insulation and safety are requirements with limits, not late corrections.
+- **Automatic checks for hardware:** each board must pass the same electrical, layout and mechanical checks before it is accepted. A check with an error put in on purpose shows that the tool finds errors.
+- **Secure by design:** a verified start of the system, signed updates, and separate versions for development and production.
+- **From design to production:** choice of parts, variants from one design, and files for the factory. Then an incoming inspection and a test plan for the first boards.
+- **Several coding agents on one design:** written rules, shared status, claims on files, and steps that wait for the approval of the owner.
+
 ## Contact
 
 For a fault or a wish, open an [issue](https://github.com/jahkd/TapKVM/issues). For a vulnerability, use the private way in [SECURITY.md](../SECURITY.md). For other subjects, use LinkedIn.

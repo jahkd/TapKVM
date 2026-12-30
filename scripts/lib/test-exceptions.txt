@@ -3,3 +3,5 @@
 #   removed crates/x/src/y.rs::tests::name | why nothing needs this test any more
 # Each line needs a reason. After the next release a line is not needed: the check fails until
 # it is removed.
+removed crates/tapkvm-server/src/tests/auto_update.rs::it_never_installs_when_off_from_a_package_or_after_a_failure | D224: a .deb or .rpm install updates at night too. The rest of it is it_never_installs_when_off_on_hold_or_after_a_failure
+removed crates/tapkvm-server/src/tests/background.rs::a_package_managed_install_refuses_tapkvm_update_packages | D224: that refusal is gone. tests/update_package.rs tests what replaced it, and a_running_update_job_blocks_a_new_update has the second half
