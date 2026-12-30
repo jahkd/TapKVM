@@ -71,7 +71,7 @@
 - **1.4.0 (D191–D199), 2026-12-26:** the server, the clients and the first joint release. The two changelogs have the summary. GitHub gave no macOS runner in two tries, so the disk image was built on a MacBook from the tag. The other files are from CI.
 - **1.5.0 (D200–D209), 2026-12-27:** the server, the clients and the joint release. The two changelogs have the summary. GitHub gave no macOS runner in two tries, so the disk image was built on a MacBook from the commit of the tag. The other files are from CI.
 - **1.5.1 (D210–D213), 2026-12-27:** the server, the clients and the joint release. Capture cards get only a mode that they have, and have a setting for it. The keyboard adapter fits the voltage of the board. 74 boards have a profile (`docs/BOARDS.md`). Only the Linux client has a change: a corrected copy of `zbus` (D213). GitHub gave no macOS runner in two tries, so the disk image was built on a MacBook from the commit of the tag. No capture card, Pico or new board was here for a test. The capture card test used the kernel module `vivid`.
-- **1.7.0 (D224, D225), 2026-12-30:** the server, the clients and the joint release. The admin page is a Vue project now, apt and dnf follow each update package, and the clients keep their layout with large text. The two changelogs have the summary.
+- **1.7.0 (D224, D225), 2026-12-31:** the server, the clients and the joint release. The admin page is a Vue project now, apt and dnf follow each update package, and the clients keep their layout with large text. The two changelogs have the summary.
 - **1.6.1 (D214–D223), 2026-12-30:** the server, the clients and the joint release. The two changelogs have the summary. The tags of 1.6.0 never had a public release, so 1.6.1 has all its changes. GitHub gave no macOS runner in two tries, so the disk image was built on a MacBook from the commit of the tag.
 - **Published on GitHub:** 1.6.1 as `v1.6.1` ("Latest"), `server-v1.6.1` and `client-v1.6.1`. Before it: 1.5.1, 1.5.0 and 1.4.0, each with the same three tags. The owner removed the releases and tags before 1.3.0 on 2026-12-23, and those of 1.3.x on 2026-12-27. Their commits are in `main`.
 
@@ -101,14 +101,14 @@ Before the reinstall, the 1.0.0 development build passed 21 feature checks on th
 - **In 1.5.1 (D210–D213), with the next step for each:**
   - Capture cards: connect a USB card and a PCIe card. Select a mode, disconnect the card and connect it again.
   - Board profiles: each one needs a person with the board ([boards/README.md](../boards/README.md)).
-  - Pico and Pico 2: copy the UF2 file and do *Test the adapter*.
+  - Pico 2: copy the UF2 file and do *Test the adapter*. The Pico passed with 1.7.0.
   - `zbus`: read its security notices before each release, because cargo-deny does not check a copy. Remove the copy when `accesskit_unix` uses `zbus` 6.9.0 or later (`third_party/README.md`).
   - A USB card that is connected but gives no frames for about 2 minutes: the box changes to the software encoder until the next restart. A correction must tell a fault of the card from a fault of the encoder.
 - **In 1.7.0 (D224, D225), with the next step for each:**
   - The admin page (`portal/`): open each System page on a real box, with the root helper. The browser tests use a server without it.
   - The package record (D224): update a `.deb` box from its admin page, then run `apt list --installed tapkvm-server`.
   - The Android layout: open the empty list on a phone with large text.
-  - The Pico and the Pico 2 are first in the wiring guide. Connect each one to a Raspberry Pi 3B with a C790. Do *Test the adapter* and the loop test, then change the table in docs/TESTING.md §4.
+  - The Pico and the Pico 2 are first in the wiring guide. The loop test with a Pico, a Raspberry Pi 3B and a C790 passed: keys, mouse, picture and sound. Do the same with a Pico 2, then change the table in docs/TESTING.md §4.
 - **In 1.6.1 (D214–D223), with the next step for each:**
   - The restore of a backup, also from another device or with another port (D218). `scripts/test-restore.sh` does it with two real versions in containers.
   - The setup program for Windows (D219). GitHub tests it on Windows. The next step is an update from a published 1.5.1.
@@ -123,7 +123,7 @@ Before the reinstall, the 1.0.0 development build passed 21 feature checks on th
 - **In 1.5.0 (D200–D209), with the next step for each:**
   - Each delete, reset and restore was examined, and two copies of a server, a window, a box and a disk (D203–D207). The next step is a real copied card in a second box, and a real tunnel after a reset.
   - An update or a step back that stops before its end (D208). The next step is a real power cut on a spare card.
-  - The bridge firmware for the Pico and the Pico 2 (D202). The next step is a real board.
+  - The bridge firmware for the Pico and the Pico 2 (D202). The Pico works on a real box (1.7.0). The next step is a real Pico 2.
   - One-way and two-way wiring of an adapter (D201). The next step is the third wire with its two resistors.
   - The gate compares the tests with those of the last release, and each stage has a time limit (D209).
 - **In 1.4.0, with the next step for each:**
