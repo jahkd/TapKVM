@@ -16,12 +16,10 @@
 //! The allowlists hold the known exceptions, each with a reason; an entry
 //! that matches nothing fails, so they only shrink.
 
-use super::consistency::visible_text;
+use super::portal_src::{places, texts};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-const INDEX_HTML: &str = include_str!("../../web/index.html");
-const SETUP_HTML: &str = include_str!("../../web/setup.html");
 const ROOT: &str = env!("CARGO_MANIFEST_DIR");
 
 /// One text a person may read, and where it is.
@@ -38,62 +36,11 @@ impl Text {
     }
 }
 
-fn line_of(src: &str, at: usize) -> usize {
+pub(crate) fn line_of(src: &str, at: usize) -> usize {
     src[..at].matches('\n').count() + 1
 }
 
 // ------------------------------------------------------------- scanners
-
-/// The visible text of an HTML page, line by line (tags and comments left
-/// out, entities decoded), plus the attributes a person reads.
-pub(crate) fn html_texts(file: &str, src: &str) -> Vec<Text> {
-    let mut out = vec![];
-    let (mut in_tag, mut in_comment) = (false, false);
-    for (n, line) in src.lines().enumerate() {
-        let mut text = String::new();
-        let mut i = 0;
-        let b = line.as_bytes();
-        while i < b.len() {
-            if in_comment {
-                if line[i..].starts_with("-->") {
-                    in_comment = false;
-                    i += 3;
-                } else {
-                    i += line[i..].chars().next().unwrap().len_utf8();
-                }
-                continue;
-            }
-            if line[i..].starts_with("<!--") {
-                in_comment = true;
-                i += 4;
-                continue;
-            }
-            let c = line[i..].chars().next().unwrap();
-            match c {
-                '<' if !in_tag => {
-                    in_tag = true;
-                    text.push(' ');
-                }
-                '>' if in_tag => in_tag = false,
-                c if !in_tag => text.push(c),
-                _ => {}
-            }
-            i += c.len_utf8();
-        }
-        let t = visible_text(&text);
-        if !t.is_empty() {
-            out.push(Text { file: file.into(), line: n + 1, text: t });
-        }
-    }
-    for t in super::web_guards::form_fields().into_iter().filter(|t| t.file == file) {
-        for a in ["title", "placeholder", "aria-label", "data-desc", "data-empty"] {
-            if let Some(v) = t.attr(a).filter(|v| !v.is_empty()) {
-                out.push(Text { file: file.into(), line: t.line, text: visible_text(v) });
-            }
-        }
-    }
-    out
-}
 
 /// The string literals of a script (strings and templates; a template's
 /// `${…}` holes become "…" and their own strings are listed too). Comments
@@ -102,13 +49,13 @@ pub(crate) fn html_texts(file: &str, src: &str) -> Vec<Text> {
 pub(crate) fn js_texts(file: &str, src: &str) -> Vec<Text> {
     let mut out = vec![];
     js_strings(src, 0, &mut |at, s| {
-        let text = if s.contains('<') { visible_text(&s) } else { s };
+        let text = if s.contains('<') { super::consistency::visible_text(&s) } else { s };
         out.push(Text { file: file.into(), line: line_of(src, at), text });
     });
     out
 }
 
-fn js_strings(src: &str, base: usize, f: &mut dyn FnMut(usize, String)) {
+pub(crate) fn js_strings(src: &str, base: usize, f: &mut dyn FnMut(usize, String)) {
     let b = src.as_bytes();
     let mut i = 0;
     let mut prev = b'\n';
@@ -329,14 +276,9 @@ fn rs_files() -> Vec<PathBuf> {
 }
 
 /// Every text a person may read: the pages, the scripts, the server's
-/// strings (file names relative to the crate, `web/…` and `src/…`).
+/// strings (files as `portal/…` and `src/…`).
 pub(crate) fn all_texts() -> Vec<Text> {
-    let mut v = html_texts("index.html", INDEX_HTML);
-    v.extend(html_texts("setup.html", SETUP_HTML));
-    for name in ["app.js", "preview.js", "setup.js", "pure.js", "ui.js"] {
-        let src = std::fs::read_to_string(Path::new(ROOT).join("web").join(name)).unwrap();
-        v.extend(js_texts(name, &src));
-    }
+    let mut v = texts();
     for p in rs_files() {
         let rel = p.strip_prefix(ROOT).unwrap().to_string_lossy().replace('\\', "/");
         v.extend(rs_texts(&rel, &std::fs::read_to_string(&p).unwrap()));
@@ -352,12 +294,9 @@ fn the_text_scanners_read_strings_not_code() {
     let rs = "#[cfg(test)]\nmod core_tests;\n// \"no\"\nfn a<'a>(x: &'a str) { let c = '\"'; f(\"one \\\n    two\"); g(r#\"raw \"q\"\"#); }\n#[cfg(test)]\nmod tests {\n    \"gone\"\n}";
     let got: Vec<String> = rs_texts("t.rs", rs).into_iter().map(|t| t.text).collect();
     assert_eq!(got, ["one two", "raw \"q\""]);
-    let html = "<p class=\"muted\">One &amp; <b>two</b></p><!-- \"hidden\"\n still --> <span>three</span>";
-    let got: Vec<String> = html_texts("x.html", html).into_iter().map(|t| t.text).collect();
-    assert_eq!(got, ["One & two", "three"]);
     let all = all_texts();
     assert!(all.iter().any(|t| t.file == "src/config_schema.rs"), "the settings' help is read");
-    assert!(all.iter().any(|t| t.file == "index.html" && t.text.contains("Live preview")), "the page is read");
+    assert!(all.iter().any(|t| t.file == "portal/lib/pages.ts" && t.text == "Live preview"), "the page is read");
     assert!(all.len() > 3000, "{}", all.len());
 }
 
@@ -372,76 +311,6 @@ pub(crate) struct Tab {
     pub subs: Vec<String>,
     /// (sub-page or "", headings and the labels of buttons and fields)
     pub items: Vec<(String, String)>,
-}
-
-/// The tabs, sub-pages and cards of index.html.
-pub(crate) fn places() -> Vec<Tab> {
-    let h = INDEX_HTML;
-    let mut tabs = vec![];
-    for part in h.split("data-tab=\"").skip(1) {
-        let id = &part[..part.find('"').unwrap()];
-        let span = &part[part.find("<span>").unwrap() + 6..];
-        let label = visible_text(&span[..span.find("</span>").unwrap()]);
-        let mut subs = vec![];
-        if let Some(n) = h.find(&format!("<div class=\"subnav\" data-for=\"{id}\">")) {
-            let nav = &h[n..n + h[n..].find("</div>").unwrap()];
-            for a in nav.split("data-sub=").skip(1) {
-                let t = &a[a.find('>').unwrap() + 1..];
-                subs.push(visible_text(&t[..t.find('<').unwrap()]));
-            }
-        }
-        let sec_at = h.find(&format!("<section data-page=\"{id}\"")).unwrap_or_else(|| panic!("section {id}"));
-        let sec = &h[sec_at..sec_at + h[sec_at..].find("</section>").unwrap()];
-        let sub_ids: Vec<(String, String)> = h
-            .find(&format!("<div class=\"subnav\" data-for=\"{id}\">"))
-            .map(|n| {
-                let nav = &h[n..n + h[n..].find("</div>").unwrap()];
-                nav.split("data-sub=\"")
-                    .skip(1)
-                    .map(|a| {
-                        let t = &a[a.find('>').unwrap() + 1..];
-                        (a[..a.find('"').unwrap()].to_string(), visible_text(&t[..t.find('<').unwrap()]))
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        let mut items = vec![];
-        // Which sub-page each piece of the section is on: the last data-sub before it.
-        let sub_at = |at: usize| -> String {
-            let before = &sec[..at];
-            before
-                .rfind("data-sub=\"")
-                .map(|i| {
-                    let s = &before[i + 10..];
-                    let sid = &s[..s.find('"').unwrap()];
-                    sub_ids.iter().find(|(k, _)| k == sid).map(|(_, l)| l.clone()).unwrap_or_default()
-                })
-                .unwrap_or_default()
-        };
-        for tag in ["h2", "h3", "h4", "button", "label", "legend", "summary", "a", "b"] {
-            for (at, _) in sec.match_indices(&format!("<{tag}")) {
-                let after = &sec[at + 1 + tag.len()..];
-                if !after.starts_with([' ', '>']) {
-                    continue;
-                }
-                let close = format!("</{tag}>");
-                let Some(end) = sec[at..].find(&close) else { continue };
-                let inner = &sec[at..at + end];
-                // A "?" and its detail inside the element are not its label.
-                let inner = inner.split("<button type=\"button\" class=\"hint-btn\"").next().unwrap();
-                // "Add user…" is named "Add user" in a reference.
-                let text = visible_text(&format!("{inner}>")).trim_end_matches('…').to_string();
-                if text.is_empty() {
-                    continue;
-                }
-                let sub = sub_at(at);
-                items.push((sub, text));
-            }
-        }
-        // Other ids may be section-less (the login form): skip a tab with nothing.
-        tabs.push(Tab { label, subs, items });
-    }
-    tabs
 }
 
 /// Does `rest` start with `label` as whole words?
@@ -616,7 +485,7 @@ fn the_page_reference_parser_knows_the_page() {
 }
 
 /// G-H2 (extends P-A9's check to every text a person reads): every
-/// "Tab → Sub-page → Card" names places that exist in index.html.
+/// "Tab → Sub-page → Card" names places that exist in the portal.
 #[test]
 fn page_references_name_real_places() {
     let tabs = places();
@@ -756,7 +625,7 @@ const FILLER_ALLOW: &[(&str, &str, &str)] = &[];
 fn help_text_has_no_filler() {
     let mut bad = vec![];
     for t in all_texts() {
-        let allowed = |w: &str| FILLER_ALLOW.iter().any(|(f, a, _)| *f == t.file && t.text.contains(a) && w == *a);
+        let allowed = |w: &str| FILLER_ALLOW.iter().any(|(f, a, _)| t.file.starts_with(f) && t.text.contains(a) && w == *a);
         for w in FILLER {
             if has_words(&t.text, w) && !allowed(w) {
                 bad.push(format!("{}: \"{w}\" in: {}", t.at(), t.text));
@@ -772,73 +641,14 @@ fn help_text_has_no_filler() {
     assert!(bad.is_empty(), "filler in help text ({} places):\n{}", bad.len(), bad.join("\n"));
 }
 
-/// The "?" details of a page: (line, id, visible text, the visible text of
-/// the help line right before it, if there is one).
-fn hint_details(src: &str) -> Vec<(usize, String, String, Option<String>)> {
-    let mut v = vec![];
-    for (at, _) in src.match_indices("<div class=\"hint-detail hidden\" id=\"") {
-        let id_at = at + "<div class=\"hint-detail hidden\" id=\"".len();
-        let id = &src[id_at..id_at + src[id_at..].find('"').unwrap()];
-        let body = &src[id_at..];
-        let end = body.find("</div>").unwrap();
-        let line = src[..at].strip_suffix("</p>").and_then(|b| b.rfind("<p ").map(|p| visible_text(&b[p..])));
-        v.push((line_of(src, at), id.to_string(), visible_text(&format!("<{}", &body[..end])), line));
-    }
-    v
-}
-
-/// G-H3 (with item 10's `no_help_paragraph_runs_long` and
-/// `help_details_are_wired`): a "?" detail is short, says something the
-/// line above it doesn't, and no help is there twice; the setup page's help
-/// lines are as short as the admin page's.
-#[test]
-fn help_length_and_duplicates() {
-    let mut bad = vec![];
-    let details = hint_details(INDEX_HTML);
-    assert!(details.len() >= 40, "found the details");
-    let paragraphs = super::consistency::help_paragraphs();
-    let mut seen = std::collections::HashMap::new();
-    for (line, id, text, help) in &details {
-        if text.chars().count() > 400 {
-            bad.push(format!("index.html:{line} {id}: {} characters (at most 400: say less, or link the docs)", text.chars().count()));
-        }
-        if let Some(first) = seen.insert(text.clone(), *line) {
-            bad.push(format!("index.html:{line} {id}: the same detail as line {first}"));
-        }
-        // The help line it belongs to.
-        if let Some(p) = help {
-            let p = p.trim_end_matches('?').trim();
-            for sentence in p.split(['.', ';', ':']).map(str::trim).filter(|s| s.len() > 25) {
-                if text.contains(sentence) {
-                    bad.push(format!("index.html:{line} {id}: repeats its help line: \"{sentence}\""));
-                }
-            }
-        }
-    }
-    for (line, t) in &paragraphs {
-        if t.len() > 25 && details.iter().any(|(_, _, d, _)| d == t) {
-            bad.push(format!("index.html:{line}: a help line that is also a \"?\" detail: {t}"));
-        }
-    }
-    // The setup page's help lines: as short as the admin page's.
-    for (at, _) in SETUP_HTML.match_indices("<p class=\"muted") {
-        let body = &SETUP_HTML[at..at + SETUP_HTML[at..].find("</p>").unwrap()];
-        let t = visible_text(&format!("{body}>"));
-        if t.chars().count() > 160 {
-            bad.push(format!("setup.html:{}: {} characters: {t}", line_of(SETUP_HTML, at), t.chars().count()));
-        }
-    }
-    assert!(bad.is_empty(), "help length and repeats:\n{}", bad.join("\n"));
-}
-
 /// Where "SD card" is the subject, not the system disk: (file, words, reason).
 const SD_ALLOW: &[(&str, &str, &str)] = &[
-    ("index.html", "SD card errors", "what the Health page reads from SD cards"),
+    ("portal/", "SD card errors", "what the Health page reads from SD cards"),
     ("src/jobs.rs", "SD card errors", "what the health job reads from SD cards"),
-    ("index.html", "On an SD card or eMMC, or an unknown disk", "the disks a recording asks about first"),
+    ("portal/", "On an SD card or eMMC, or an unknown disk", "the disks a recording asks about first"),
     ("src/risk.rs", "On an SD card, eMMC or a disk of unknown kind", "the disks a recording asks about first"),
     ("src/recording.rs", "simulated SD card", "the development build's simulated disk"),
-    ("index.html", "Fewer saves spare flash storage (SD card, eMMC)", "the kinds of disk that wear out"),
+    ("portal/", "Fewer saves spare flash storage (SD card, eMMC)", "the kinds of disk that wear out"),
 ];
 
 /// G-H4: the system disk is whatever the device has (an SD card, eMMC, an
@@ -866,7 +676,7 @@ fn storage_wording_follows_hardware() {
         if hits == 0 {
             continue;
         }
-        match SD_ALLOW.iter().position(|(f, w, _)| *f == t.file && t.text.contains(w)) {
+        match SD_ALLOW.iter().position(|(f, w, _)| t.file.starts_with(f) && t.text.contains(w)) {
             Some(n) => {
                 used.insert(n);
             }
@@ -907,54 +717,27 @@ fn config_help_has_no_decision_numbers() {
     assert!(bad.is_empty(), "decision numbers in what admins read:\n{}", bad.join("\n"));
 }
 
-/// A "?" is its own button next to what it explains: a button inside a
-/// button is closed by the browser at the inner one, which left the outer
-/// one empty (Full screen, Access review, Send break had no text).
-#[test]
-fn no_button_inside_a_button() {
-    let mut bad = vec![];
-    let mut open: Option<String> = None;
-    let mut unit = usize::MAX;
-    for t in super::web_guards::form_fields() {
-        if t.unit != unit {
-            unit = t.unit;
-            open = None;
-        }
-        match t.tag.as_str() {
-            "button" => {
-                if let Some(o) = &open {
-                    bad.push(format!("{}:{} a <button> inside <button {o}>", t.file, t.line));
-                }
-                open = Some(t.key());
-            }
-            "/button" => open = None,
-            _ => {}
-        }
-    }
-    assert!(bad.is_empty(), "buttons inside buttons (put the \"?\" after the button):\n{}", bad.join("\n"));
-}
-
 /// Item 17, H1-H58: each text that was wrong, vague or filler says what the
 /// code does now: (file, the old words that must be gone, the new words).
 /// The class-wide guards above keep them from coming back in new places.
 const REWRITTEN: &[(&str, &str, &str)] = &[
     // H1: the unlock lasts session.elevated_minutes (5-60, default 20), not always 20.
-    ("web/app.js", "unlock these actions for 20 minutes", "to unlock serious actions for ${esc(state.elevatedMinutes)} minutes"),
-    ("web/index.html", "very serious actions are unlocked", "Elevated: serious actions are unlocked for now"),
+    ("portal", "unlock these actions for 20 minutes", "to unlock serious actions for {{ minutes }} minutes"),
+    ("portal", "very serious actions are unlocked", "Elevated: serious actions are unlocked for now"),
     ("src/api/sessions.rs", "", "\"elevated_minutes\": crate::sessions_cfg::SessionTimes::load(&app).elevated_minutes"),
     // H5, H6
     (
-        "web/index.html",
+        "portal",
         "plugged into this box or talked to it",
         "USB devices plugged into this device, and other devices seen on the network recently.",
     ),
-    ("web/index.html", "Keys your browser or computer keeps for itself", "Your browser and computer keep some keys for themselves"),
+    ("portal", "Keys your browser or computer keeps for itself", "Your browser and computer keep some keys for themselves"),
     // H12, H13: nosuid/nodev in plain words.
-    ("web/index.html", "without program or device files", "Nothing on it can run as a program"),
-    ("web/index.html", "Mounted without program", "Nothing on them can run as a program."),
+    ("portal", "without program or device files", "Nothing on it can run as a program"),
+    ("portal", "Mounted without program", "Nothing on them can run as a program."),
     // H14, H16
-    ("web/index.html", "on a new SD card or another device", "on a new system disk or another device"),
-    ("web/index.html", "Add public key(s)", "Add public keys: paste them or choose a .pub file"),
+    ("portal", "on a new SD card or another device", "on a new system disk or another device"),
+    ("portal", "Add public key(s)", "Add public keys: paste them or choose a .pub file"),
     // H18
     ("src/jobs.rs", "Save logs and settings to the SD card", "Save logs and settings to disk"),
     // H19: System → Maintenance → Update TapKVM.
@@ -962,11 +745,11 @@ const REWRITTEN: &[(&str, &str, &str)] = &[
     ("src/api/update.rs", "System → Update", "(System → Maintenance → Update TapKVM)"),
     ("src/netd_admin/restore.rs", "System → Update)", "update TapKVM first (System → Maintenance → Update TapKVM)"),
     // H20: the job's schedule can be off, daily or weekly.
-    ("web/index.html", "checks daily.", "checks on its schedule, daily by default."),
+    ("portal", "checks daily.", "checks on its schedule, daily by default."),
     // H21
-    ("web/index.html", "", "View shows text, images, PDF and recordings."),
+    ("portal", "", "View shows text, images, PDF and recordings."),
     // H22
-    ("web/app.js", "Security checks → Firewall", "(Security checks → Checks) installs nftables."),
+    ("portal", "Security checks → Firewall", "(Security checks → Checks) installs nftables."),
     ("src/netd_firewall.rs", "Security checks → Firewall", "Security checks → Checks, installs nftables"),
     // H23-H32: compliance advice names real places.
     ("src/compliance.rs", "Clients & users → Linux users", "under System → Linux users & SSH"),
@@ -982,24 +765,24 @@ const REWRITTEN: &[(&str, &str, &str)] = &[
     ("src/compliance.rs", "check the SD card", "check the system disk (Dashboard → Storage & integrity)."),
     ("src/compliance.rs", "encrypted: Storage & backup", "System → Storage & backup → Network shares → Edit → Encrypt."),
     // H34, H35: the system disk, whatever it is.
-    ("web/index.html", "saves them to the card", "saves them to the system disk with a check"),
-    ("web/index.html", "spare the card", "Fewer saves spare flash storage (SD card, eMMC)"),
-    ("web/index.html", "system log on the SD card", "Keep the Linux system log on the system disk (survives reboots)"),
+    ("portal", "saves them to the card", "saves them to the system disk with a check"),
+    ("portal", "spare the card", "Fewer saves spare flash storage (SD card, eMMC)"),
+    ("portal", "system log on the SD card", "Keep the Linux system log on the system disk (survives reboots)"),
     ("src/config_schema.rs", "system log on the SD card", "keep the system log on the system disk (survives reboots)"),
     // H36: the budget's range, default and effect (and no "measured" that never was).
-    ("web/index.html", "", "Upload speed shared by all viewers, 1000 to 200000 kbit/s"),
+    ("portal", "", "Upload speed shared by all viewers, 1000 to 200000 kbit/s"),
     ("src/config_schema.rs", "(empty = measured)", "16000 by default"),
     // H37, H38, H39
-    ("web/index.html", "", "Defaults: 12 hours, 30 minutes, 20 minutes and 90 days."),
-    ("web/index.html", "", "0 or empty records until you press Stop. The maximum is 1440 min (24 h)."),
-    ("web/index.html", "drops to 720p only if Wi-Fi", "the bitrate drops first, then the picture goes to 720p"),
+    ("portal", "", "Defaults: 12 hours, 30 minutes, 20 minutes and 90 days."),
+    ("portal", "", "0 or empty records until you press Stop. The maximum is 1440 min (24 h)."),
+    ("portal", "drops to 720p only if Wi-Fi", "the bitrate drops first, then the picture goes to 720p"),
     // H43-H53: server messages name the sub-page.
     ("src/power.rs", "(Settings → Power)", "(Settings → Remote control → Power)"),
     ("src/console.rs", "(Settings → Serial console)", "(Settings → Remote control → Serial console)"),
     ("src/api/settings.rs", "(Settings → Web terminal)", "(System → Terminal & packages → Web terminal)"),
     ("src/api/settings.rs", "(Security page)", "(Security checks → Checks). Undo that fix first"),
     ("src/diagnose.rs", "(Settings → HDMI input mode", "(Settings → Video & audio → HDMI input mode"),
-    ("web/pure.js", "on this box (Settings → Video & audio)", "off on this device (Settings → Video & audio → Audio)"),
+    ("portal", "on this box (Settings → Video & audio)", "off on this device (Settings → Video & audio → Audio)"),
     ("src/api/public.rs", "use Settings → Time", "use Settings → Device → Time"),
     ("src/api/public.rs", "see Status for", "see Settings → Security → Hardware trust for the recovery steps"),
     ("src/hwtrust/mod.rs", "(Settings → Backups", "(System → Storage & backup → Backups, or the root command line)"),
@@ -1010,17 +793,21 @@ const REWRITTEN: &[(&str, &str, &str)] = &[
     ("src/ha_mqtt.rs", "(Settings → Home Assistant)", "(Settings → Integrations → Home Assistant)"),
     // H54, H57
     ("src/config_schema.rs", "an TapKVM", "or a TapKVM HID bridge"),
-    ("web/app.js", "Authenticator enabled —", "Authenticator enabled. You need a code at sign-in."),
+    ("portal", "Authenticator enabled —", "Authenticator enabled. You need a code at sign-in."),
     // One wording for the full-screen button, as in the viewer and the docs.
-    ("web/index.html", "Exit fullscreen", "<button class=\"btn btn-sm\" id=\"fs-exit\">Exit full screen</button>"),
-    ("web/preview.js", "\"Exit fullscreen\"", "\"Exit full screen\" : \"Full screen\""),
+    ("portal", "Exit fullscreen", ">Exit full screen</button>"),
+    ("portal", "Exit fullscreen", ">Full screen</button>"),
 ];
 
 #[test]
 fn item_17_texts_say_what_the_code_does() {
     let mut bad = vec![];
     for (file, old, new) in REWRITTEN {
-        let text = std::fs::read_to_string(Path::new(ROOT).join(file)).unwrap_or_else(|e| panic!("{file}: {e}"));
+        let text = if *file == "portal" {
+            super::portal_src::all()
+        } else {
+            std::fs::read_to_string(Path::new(ROOT).join(file)).unwrap_or_else(|e| panic!("{file}: {e}"))
+        };
         if !old.is_empty() && text.contains(old) {
             bad.push(format!("{file}: still says \"{old}\""));
         }

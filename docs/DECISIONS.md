@@ -244,9 +244,11 @@ Also, selected by default:
 | ✅ | **Tailwind CSS 4 compiled at build time with the standalone CLI → one CSS file embedded in the binary; plain JavaScript (see update below)** | Works fully air-gapped; nothing is fetched from a CDN, ever |
 | ◻️ | @tailwindcss/browser runtime | |
 
-**Selected by: user** (Tailwind build-time). The compiled CSS (`web/app.css`) is committed, so `cargo build` needs no network or Node. `scripts/build-css.sh` regenerates it.
+**Selected by: user** (Tailwind build-time). The compiled CSS (`web/app.css`) is committed, so `cargo build` needs no network or Node. `scripts/build-css.sh` regenerates it. <!-- history -->
 
-**Update (default, revisable):** Alpine.js was evaluated and **not used**. Its standard build evaluates expressions with `new Function`, which our Content-Security-Policy forbids. Allowing it would need `'unsafe-eval'` on a page that has root powers (D23/D24). The GUI uses plain JavaScript instead: no framework, strict CSP, nothing to break over the years (D35). `scripts/build-css.sh --fetch-alpine` remains if this is ever revisited.
+**Update (default, revisable):** Alpine.js was evaluated and **not used**. Its standard build evaluates expressions with `new Function`, which our Content-Security-Policy forbids. Allowing it would need `'unsafe-eval'` on a page that has root powers (D23/D24). The GUI uses plain JavaScript instead: no framework, strict CSP, nothing to break over the years (D35). `scripts/build-css.sh --fetch-alpine` remains if this is ever revisited. <!-- history -->
+
+**Update (2026-12-30):** D225 replaces the parts about plain JavaScript and `web/app.css`. The CSS is still made at build time, and nothing comes from a CDN.
 
 **Build hygiene (default):** Tailwind runs with `source(none)` and explicit `@source` lines, so only the GUI's own files are scanned. With automatic detection, words in Rust code or docs leaked into the CSS and made the build depend on unrelated files.
 
@@ -3621,3 +3623,22 @@ that risk (D134, D142), and such installs did not update at night (D199). This d
 | An upgrade by hand over a program from an update package | leave the program; **take over, but never with an older version** | `apt install ./file.deb` has effect | A user expects it |
 | A hold (`apt-mark hold`) | ignore it; **keep it** | No update at night. The record stays | The owner set it |
 | Pacman | - | Nothing to do | There is no package of TapKVM for it |
+
+## D225 — The admin page is a Vue project (2026-12-30)
+
+The page was one HTML file and four scripts without a build (D14, D25, D35). It had about 5,000 lines of
+script. A name that hid another name stopped *Run now*, and no test opened that page. This decision
+replaces the parts of D14 and D25 about no framework and no build step. The rest stays: one program, no CDN, a strict content policy.
+
+| Question | Options (chosen in bold) | Result | Reason |
+|---|---|---|---|
+| Framework | none, as before; **Vue 3 with TypeScript** | Components with their own tests | Types and tests find such errors before a release |
+| Where the page is made | on the box (server-side rendering); **a static build in the server program** | Node.js is a tool for developers only | A box with 512 MB must not run Node.js |
+| The output of the build | make it in each build; **commit it and compare it in `scripts/check.sh`** | `cargo build` works offline and without Node.js | As before with the Tailwind output |
+| Addresses | `#system/jobs`; **`/system/jobs#updates`** | Each card has an address. It follows the scroll position | A link in a document or a message opens the right card. Old addresses still work |
+| Size | one file; **one file for each page, and the terminal only when it opens** | The first page loads less than before | A slow Wi-Fi or tunnel |
+| Cache | ask each time; **files with a hash in the name stay in the browser** | A visit loads only what changed | The name changes with the contents |
+| More packages (state, UI kit) | Pinia, a component library; **neither** | Four packages in the page | Less to update and to trust |
+| The rules that the server has too | write them again; **keep `pure.js`** | `cargo test` still compares it with the server (D68) | One rule in two places must stay equal |
+| Tests | the source as text; **components, rules for all pages, and Chrome with a real server** | Three levels (docs/TESTING.md) | Each level finds other errors |
+| Animations | none; **short, and off when the user asks for less motion** | Pages and dialogs appear smoothly | They show what changed |

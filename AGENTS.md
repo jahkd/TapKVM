@@ -11,7 +11,8 @@ At the start of a session, read "Now" and "Priorities" in `docs/HANDOVER.md`. Op
 
 | Folder | What |
 |---|---|
-| `crates/tapkvm-server/` | server, root helper, admin command line. `web/` is the admin page |
+| `crates/tapkvm-server/` | server, root helper, admin command line. `web/` is the built admin page |
+| `portal/` | admin page: Vue and TypeScript. `scripts/build-portal.sh` builds it into the server |
 | `crates/tapkvm-client/` | desktop client, and the test client in `src/bin/` |
 | `android/` | Android app: Kotlin screens (`app/`), Rust engine (`src/`) |
 | `crates/tapkvm-proto/`, `tapkvm-reach/`, `tapkvm-pkg/`, `tapkvm-hid-proto/` | shared: wire protocol, way to a box (address or tunnel), signed update packages, keyboard adapter protocol |
@@ -34,7 +35,7 @@ At the start of a session, read "Now" and "Priorities" in `docs/HANDOVER.md`. Op
 | Database, flush, audit chain | `db/` |
 | Root work | `netctl.rs` (requests), `netd/`, `netd_admin/`, `netd_*.rs` |
 | Admin command line and settings | `cli.rs`, `control.rs`, `config_schema.rs` |
-| Remote keyboard and mouse, adapters, typed text, virtual media | `kvm/`, `netd_kvm.rs`, `firmware/`, `web/preview.js` |
+| Remote keyboard and mouse, adapters, typed text, virtual media | `kvm/`, `netd_kvm.rs`, `firmware/`, `portal/src/pages/preview.vue` |
 | Power control, serial console | `power.rs`, `netd_gpio.rs`, `console.rs` |
 | Web terminal, kernel modules, packages | `terminal.rs`, `netd_term.rs`, `modules.rs`, `netd_packages/` |
 | Wi-Fi and hotspot | `netd/nm.rs`, `netd/wifi.rs`, `netd/radio.rs` (Wi-Fi and Bluetooth on or off), `netd_repair.rs` |
@@ -45,7 +46,7 @@ At the start of a session, read "Now" and "Priorities" in `docs/HANDOVER.md`. Op
 | Remote access | `tunnel.rs`, `netd_tunnel.rs`, `crates/tapkvm-reach/`, docs/REMOTE-ACCESS.md |
 | Tasks and alerts in the bell | `bell.rs`, `db/notices.rs`, `progress.rs` |
 | Updates of the box, the apps and the system | `update.rs`, `auto_update.rs`, `os_updates/`, `crates/tapkvm-client/src/auto_update.rs` |
-| Admin page | `web/`, plain JavaScript: `pure.js` (helpers without a page), `ui.js` (dialogs, forms), `preview.js` (player), `app.js` (pages), `src/app.css` (Tailwind source) |
+| Admin page | `portal/src/`: `pages/` (one file for each address), `cards/`, `components/`, `lib/` (`pure.js`: helpers without a page), `guards/` (rules for all pages), docs/DEV.md |
 | Desktop client | `crates/tapkvm-client/src/`: `net.rs`, `gui.rs`, `gui/`, `decode.rs` and `decode/` (video hardware), `config.rs`, docs/CLIENT.md |
 | Android app | `android/`, docs/ANDROID.md, android/DESIGN.md |
 | Installer | `scripts/setup-pi.sh` with the steps in `scripts/install/` and `scripts/preflight/`. It asks the binary (`board env`, `os env`) |
@@ -53,7 +54,7 @@ At the start of a session, read "Now" and "Priorities" in `docs/HANDOVER.md`. Op
 | A release: server, clients or both | docs/RELEASING.md has the commands for each kind, and how to get each secret. `scripts/release.sh`, `release-check.sh`, `release-github.sh`, `release-macos.sh`, with `scripts/lib/release-lib.sh`. After a release: `scripts/clean-stale.sh --after-release` |
 | A new board or operating system | `boards/README.md`, `distros/README.md` |
 | Steps for a new setting, route, card, message or client command | docs/DEV.md §8 |
-| The reason for a design | `docs/DECISIONS.md` (D1–D224). Search for the D-number in the code |
+| The reason for a design | `docs/DECISIONS.md` (D1–D225). Search for the D-number in the code |
 
 ## Commands
 
@@ -96,7 +97,7 @@ scripts/build-all.sh                # release builds in dist/prod/bin/<platform>
    - Never turn off a check of a signature or a certificate (D71).
 4. **Nothing writes to the system disk directly.** Use the database in RAM, and `db.mark_critical()` for security data.
 5. **Nothing specific to a board or a system** in code or scripts. It goes in `boards/` or `distros/` (D69).
-6. **Dependencies:** the latest stable versions, through `cargo xtask upgrade-deps`. No OpenSSL, no Node, no CDN, and no new C code if you can avoid it (D35). Project tools are Rust (`xtask/`), not Python.
+6. **Dependencies:** the latest stable versions, through `cargo xtask upgrade-deps`. No OpenSSL, no Node.js on the box, no CDN, and no new C code if you can avoid it (D35). Project tools are Rust (`xtask/`), not Python.
 7. **The project folder has only the project.** Build output, tools, logs and test data go to `~/.cache/tapkvm/` (`scripts/paths.sh`, D105). Do not commit `dist/`.
 8. **No tool or assistant attribution** in files, commit messages, authors or tags. No co-author or "generated with" lines, and no tool or model names as credit. `scripts/lib/check-attribution.sh` checks it (D139).
 9. **Do not quote the messages of the owner.** Say in plain words what was asked or decided.
@@ -119,8 +120,8 @@ The records are part of the change (D37):
 ## Gotchas (lessons from failures)
 
 - **Stream handshake:** a client sends nothing before `auth_ok`. The server sends a `ping` directly after it, so clients and test helpers must answer or skip pings.
-- **The admin page is in the binary.** Build the server again to see a change. After a change of classes, run `scripts/build-css.sh` and commit `web/app.css`. Add a new page file to `@source` in `web/src/app.css`.
-- **JavaScript that does not need a page goes in `web/pure.js`** and gets a case in `crates/tapkvm-server/src/tests/js.rs`. `cargo test` runs the cases (D68). The file loads before `preview.js` and `app.js`. It must not use `document`, `window`, `fetch`, timers or the clock.
+- **The admin page is in the binary.** After a change in `portal/`, run `scripts/build-portal.sh` and commit `crates/tapkvm-server/web/` too. Never edit the files in `web/`. Then build the server again.
+- **A rule that the server also has goes in `portal/src/lib/pure.js`** and gets a case in `crates/tapkvm-server/src/tests/js.rs`. `cargo test` runs the cases (D68). It must not use `document`, `window`, `fetch`, timers or the clock.
 - **`authorized_keys`:** never write it again from parsed keys. Use `add_keys_to_text` and `remove_key_from_text`, which keep unknown lines.
 - **A running server owns its database** (`tapkvm.lock`). Change it with `tapkvm-server admin …`, not with `--offline` or `init`.
 - **Unix socket paths must be shorter than 108 bytes.** Keep `TAPKVM_RUNTIME_DIR` short (`/tmp/tapkvm-dev-$USER`).

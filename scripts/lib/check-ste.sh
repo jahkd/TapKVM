@@ -10,7 +10,7 @@
 #     entries of released versions, and the vendored third_party/ folders;
 #   - the strings of the programs (Rust, JavaScript, Kotlin and HTML in crates/,
 #     android/ and xtask/): the admin page, the clients, the messages and the
-#     logs. Tests, vendored libraries (web/lib/) and strings that are code
+#     logs. Tests, the built admin page (web/) and strings that are code
 #     (SQL, CSS, shell) are not checked.
 #
 # The rules:
@@ -269,6 +269,25 @@ def html_text(t):
         line += part.count("\n")
     return out
 
+def vue_text(t):
+    # The script, then the template: its text, plain attributes, and the strings in expressions.
+    at = t.find("\n<template>") + 1 or len(t)
+    out, line = js_strings(t[:at]), t.count("\n", 0, at) + 1
+    inner = lambda code: [(line + n - 1, s) for n, s in js_strings(code)]
+    for part in re.split(r"(<!--.*?-->|<(?:[^>\"]|\"[^\"]*\")*>|\{\{.*?\}\})", t[at:], flags=re.S):
+        if part.startswith("{{"):
+            out += inner(part[2:-2])
+        elif not part.startswith("<"):
+            out.append((line, part))
+        elif not part.startswith("<!--"):
+            for k, v in re.findall(r"\s([:@#\w.-]+)=\"([^\"]*)\"", part):
+                if k[0] in ":@#" or k.startswith("v-"):
+                    out += inner(v)
+                elif k in ("title", "placeholder", "aria-label", "alt", "label"):
+                    out.append((line, v))
+        line += part.count("\n")
+    return out
+
 CODE_RE = re.compile(r"^\s*(SELECT|INSERT|UPDATE|DELETE|CREATE|PRAGMA|ALTER|WITH|DROP|BEGIN)\b|[a-z-]+:\s*[^;\s{}]+;\s*[a-z-]+:\s*[^;\s{}]+|"
                      r"\b(?:pub |const |static |let )[\w: &\[\]]*=|"
                      r"\bset -[eu]|&&|\|\||=>|\$\(|\bfn\b|^\s*[#.][\w-]+\s*\{|^[\w.-]+=|\bif \[|;\s*(then|do|fi|done)\b")
@@ -278,16 +297,19 @@ CODE_RE = re.compile(r"^\s*(SELECT|INSERT|UPDATE|DELETE|CREATE|PRAGMA|ALTER|WITH
 # the line before it) marks a string as code where no sign shows it.
 SIGNS_RE = re.compile(r";.*(=|\$|(^|\s)'[^'\s]+'|\s--?[A-Za-z]|>|;;|\b[a-z]+_[a-z_]+\b)|(=|\$|(^|\s)'[^'\s]+'|\s--?[A-Za-z]|>|\b[a-z]+_[a-z_]+\b).*;")
 srcs = [f for f in subprocess.run(["git", "ls-files", "crates/*.rs", "android/*.rs", "xtask/*.rs", "crates/*.js",
-                                    "crates/*.html", "android/*.kt"], capture_output=True, text=True).stdout.split()
-        if wanted(f) and "/tests/" not in f and "/web/lib/" not in f and "/fuzz/" not in f
+                                    "crates/*.html", "android/*.kt", "portal/*.vue", "portal/*.ts", "portal/*.js",
+                                    "portal/*.html"], capture_output=True, text=True).stdout.split()
+        if wanted(f) and "/tests/" not in f and "tapkvm-server/web/" not in f and "/fuzz/" not in f
         and "/src/test/" not in f and "/src/androidTest/" not in f and "/src/sharedTest/" not in f
-        and not f.endswith(("_tests.rs", "/tests.rs", ".min.js"))]
+        and not f.endswith(("_tests.rs", "/tests.rs", ".min.js", ".test.ts", ".config.ts", "/guards/templates.ts"))]
 for f in srcs:
     t = open(f, encoding="utf-8").read()
     src_lines = t.split("\n")
     if f.endswith(".html"):
         found = html_text(t)
-    elif f.endswith(".js"):
+    elif f.endswith(".vue"):
+        found = vue_text(t)
+    elif f.endswith((".js", ".ts")):
         found = js_strings(t)
     elif f.endswith(".kt"):
         found = kotlin_strings(t)

@@ -1,0 +1,1 @@
+var e={autocomplete:`off`,autocapitalize:`none`,autocorrect:`off`,spellcheck:`false`},t={type:`number`,step:`1`,autocomplete:`off`,inputmode:`numeric`},n=(e,t)=>({min:e?.[t]?.[0],max:e?.[t]?.[1]}),r={autocomplete:`one-time-code`,autocapitalize:`none`,autocorrect:`off`,spellcheck:`false`};export{n as i,t as n,e as r,r as t};

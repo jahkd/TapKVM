@@ -22,8 +22,8 @@ fmt:             ## format all code
 	bash -c 'source scripts/rust-env.sh >/dev/null && cargo fmt --all'
 run:             ## local server with test pattern (see docs/DEV.md)
 	scripts/dev-server.sh
-css:             ## rebuild the GUI stylesheet (Tailwind)
-	scripts/build-css.sh
+portal:          ## build the admin page (Vue, portal/) into the server
+	scripts/build-portal.sh
 cross:           ## static release builds for all Pi/Linux targets -> dist/prod/bin/
 	scripts/build-all.sh
 package:         ## .deb and .rpm packages (server and client) from dist/prod/bin/ -> dist/prod/packages/

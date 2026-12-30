@@ -178,9 +178,9 @@ if [ "$WITH_COVERAGE" = 1 ]; then
   fi
 fi
 
-# --------------------------------------------------------------- 4. Tailwind
-say "4/7 Tailwind CSS standalone CLI (only needed to change GUI styles)"
-if scripts/build-css.sh --fetch; then info "ok"; else warn "Tailwind CLI unavailable (offline?): only needed when editing GUI classes"; fi
+# --------------------------------------------------------- 4. the admin page
+say "4/7 Packages of the admin page (only needed to change it, and for scripts/check.sh)"
+if scripts/build-portal.sh --setup; then info "ok"; else warn "no Node.js, or no network: only needed to change the admin page and for scripts/check.sh"; fi
 # The secret scanner CI runs, so scripts/check.sh runs it before every commit too.
 if scripts/fetch-gitleaks.sh >/dev/null; then info "gitleaks ok"; else warn "gitleaks unavailable: the secret scan then runs only on GitHub"; fi
 

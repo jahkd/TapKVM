@@ -1,0 +1,1 @@
+var e=e=>e>75?4:e>50?3:e>25?2:1;export{e as t};

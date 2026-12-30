@@ -99,7 +99,8 @@ jobs:
       - run: rustup show   # installs the pinned toolchain from rust-toolchain.toml
       - run: rustup target add x86_64-pc-windows-gnu   # check.sh's "Windows build compiles"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: scripts/build-css.sh --fetch
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 26.15.1, cache: npm, cache-dependency-path: portal/package-lock.json }
       - run: scripts/check.sh --no-deny  # same gate as developers and the pre-push hook (deny: own job)
 
   # D142: every supported distribution (scripts/lib/distro-images.txt), each in
@@ -292,6 +293,9 @@ jobs:
       - run: cargo install --locked cargo-deny@0.22.3
       - run: cargo deny --locked check
       - run: cargo deny --locked --manifest-path firmware/tapkvm-hid-bridge/Cargo.toml --config deny.toml check   # the firmware has its own lock file
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 26.15.1, cache: npm, cache-dependency-path: portal/package-lock.json }
+      - run: scripts/build-portal.sh --audit  # known vulnerabilities in the npm packages of the admin page
       - run: cargo xtask sbom -o sbom.cdx.json && cargo xtask sbom --check sbom.cdx.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: sbom, path: sbom.cdx.json }
@@ -657,7 +661,8 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       # Pinned like scripts/bootstrap.sh --with-coverage.
       - run: cargo install --locked "cargo-llvm-cov@$(sed -n 's/^CARGO_LLVM_COV_VERSION=//p' scripts/bootstrap.sh)"
-      - run: scripts/build-css.sh --fetch
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 26.15.1, cache: npm, cache-dependency-path: portal/package-lock.json }
       - run: scripts/check.sh --coverage --no-deny   # fails under 93 % of lines; report in ~/.cache/tapkvm/logs/coverage (scripts/paths.sh)
       - if: always()
         run: |

@@ -1,0 +1,1 @@
+function e(e){if(!e)return[`not checked yet`,``];let t=(e.services??[]).length;return t?[`${t} to restart`,`warn`]:e.kernel?.reboot||e.microcode_reboot?[`restart the device`,`warn`]:[`all current`,`ok`]}export{e as t};

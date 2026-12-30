@@ -1,16 +1,23 @@
-//! The admin page's DOM-free helpers (`web/pure.js`), run in a JavaScript
-//! engine written in Rust (boa, a dev-dependency only): no Node, no browser
-//! (docs/DECISIONS.md D25, D35). What needs a page is checked by the static
-//! tests in `consistency.rs` and by hand against the test server.
+//! The admin page's helpers that need no page (`portal/src/lib/pure.js`), run in a
+//! JavaScript engine written in Rust (boa, a dev-dependency only). `cargo test` compares
+//! them with the server's own rules without Node (docs/DECISIONS.md D68, D225). The pages
+//! themselves have their tests in `portal/src`.
 
 use boa_engine::{Context, Source};
 
-const PURE_JS: &str = include_str!("../../web/pure.js");
+/// The file is a module: the engine gets it as a plain script.
+pub(super) fn pure_js() -> String {
+    include_str!("../../../../portal/src/lib/pure.js")
+        .lines()
+        .map(|l| l.strip_prefix("export ").unwrap_or(l))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
 
 /// A context with pure.js loaded.
 pub(super) fn page() -> Context {
     let mut ctx = Context::default();
-    ctx.eval(Source::from_bytes(PURE_JS)).unwrap_or_else(|e| panic!("pure.js does not load: {e}"));
+    ctx.eval(Source::from_bytes(&pure_js())).unwrap_or_else(|e| panic!("pure.js does not load: {e}"));
     ctx
 }
 
@@ -25,21 +32,9 @@ fn pure_js_uses_nothing_from_the_browser() {
     // The engine has no document/window/fetch: loading proves the file's promise.
     page();
     for banned in ["document.", "window.", "fetch(", "location.", "setTimeout", "Date.now"] {
-        let code: String = PURE_JS.lines().filter(|l| !l.trim_start().starts_with("//") && !l.trim_start().starts_with('*')).collect();
+        let code: String = pure_js().lines().filter(|l| !l.trim_start().starts_with("//") && !l.trim_start().starts_with('*')).collect();
         assert!(!code.contains(banned), "pure.js must not use {banned}");
     }
-}
-
-#[test]
-fn esc_makes_text_safe_for_html() {
-    let mut c = page();
-    assert_eq!(
-        js(&mut c, r#"esc("<img src=x onerror='a(1)'> & \"q\"")"#),
-        r#""&lt;img src=x onerror=&#39;a(1)&#39;&gt; &amp; &quot;q&quot;""#
-    );
-    assert_eq!(js(&mut c, "[esc(null), esc(undefined), esc(0), esc(false)]"), r#"["","","0","false"]"#);
-    // Nothing that could open a tag or leave an attribute survives.
-    assert_eq!(js(&mut c, r#"/[<>"']/.test(esc("\"><script>alert(1)</script>"))"#), "false");
 }
 
 #[test]
@@ -54,19 +49,10 @@ fn video_encoders_show_their_state_the_reason_and_the_sizes() {
           limit: { auto: { p720: 60, p1080: 60, p1200: 0, p1440: 0, p2160: 0 }, on_request: { p720: 60, p1080: 60, p1200: 60, p1440: 60, p2160: 30 }, reason: "measured" } };"#,
     ))
     .unwrap();
-    let rows: Vec<String> = serde_json::from_str(&js(&mut c, "encoderRows(V)")).unwrap();
-    assert_eq!(rows.len(), 4);
-    assert!(rows[0].contains("NVENC &lt;b&gt;") && rows[0].contains(">works<") && rows[0].contains(">in use<"), "{}", rows[0]);
-    assert!(
-        rows[1].contains("does not work") && rows[1].contains("&lt;i&gt;crashed") && rows[1].contains("vah264enc, /dev/dri/renderD128")
-    );
-    assert!(!rows[1].contains("in use") && rows[2].contains("not tested") && rows[2].contains("on the processor"));
-    assert!(rows[3].contains("no encoder") && rows[3].contains("Install mesa &amp; more"));
     assert_eq!(
         js(&mut c, "encoderLimitText(V)"),
         r#""The encoder in use can do these sizes (frames a second): 1080p at 60, 720p at 60. If you select it: 4K at 30, 1440p at 60, 1200p at 60, 1080p at 60, 720p at 60. Reason: measured.""#
     );
-    assert_eq!(js(&mut c, "[encoderRows({}), encoderLimitText({})]"), r#"[[],""]"#, "before the first test");
 }
 
 #[test]
@@ -94,14 +80,6 @@ fn package_names_cannot_carry_shell_syntax() {
         assert_eq!(js(&mut c, &format!("PKG_RE.test({bad:?})")), "false", "{bad:?}");
     }
     assert_eq!(js(&mut c, r#"PKG_RE.test("a".repeat(100)) && !PKG_RE.test("a".repeat(101))"#), "true");
-}
-
-#[test]
-fn permission_picker_values() {
-    let mut c = page();
-    let form = r#"{ "g:2": true, "g:104": true, "g:4": false, "p:kvm.control": true, "p:audit.view": false, name: "x" }"#;
-    assert_eq!(js(&mut c, &format!("pickedGroups({form})")), "[2,104]");
-    assert_eq!(js(&mut c, &format!("pickedPerms({form})")), r#"["kvm.control"]"#);
 }
 
 /// Remote control (D44): what the page sends must be the key the server's
@@ -167,27 +145,6 @@ fn graph_helpers() {
     assert_eq!(js(&mut c, "sparkPoints([null, 250, -5], 300, 60, 100)"), r#""150.0,0.0 300.0,60.0""#);
     assert_eq!(js(&mut c, "sparkPoints([0, 0], 10, 10, 0)"), r#""0.0,10.0 10.0,10.0""#);
     assert_eq!(js(&mut c, "sparkPoints([], 10, 10, 1)"), r#""""#);
-}
-
-/// Every page script must at least parse: a syntax error stops the whole
-/// page (it happened: an edit left garbage in app.js and Take control,
-/// settings and everything else stopped working). Parsing doesn't run them,
-/// so the browser objects they use don't matter.
-#[test]
-fn every_page_script_parses() {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("web");
-    let mut n = 0;
-    for e in std::fs::read_dir(&dir).unwrap().flatten() {
-        let p = e.path();
-        if p.extension().is_some_and(|x| x == "js") && !p.file_name().unwrap().to_string_lossy().contains(".min.") {
-            let code = std::fs::read_to_string(&p).unwrap();
-            let mut ctx = Context::default();
-            let parsed = boa_engine::Script::parse(Source::from_bytes(code.as_bytes()), None, &mut ctx);
-            assert!(parsed.is_ok(), "{} does not parse: {:?}", p.display(), parsed.err());
-            n += 1;
-        }
-    }
-    assert!(n >= 3, "found only {n} scripts in {}", dir.display());
 }
 
 /// D133: the preview is stretched by default; clicks follow the picture in
@@ -265,20 +222,6 @@ fn pointer_positions_follow_the_letterboxed_picture() {
         js(&mut c, "JSON.stringify(pictureBox({left:1,top:2,width:3,height:4},0,0))"),
         serde_json::to_string(r#"{"left":1,"top":2,"width":3,"height":4}"#).unwrap()
     );
-}
-
-/// The card-grid balancer must only change a card whose state differs, and
-/// its change watcher must ignore those changes. An earlier version removed
-/// and re-added the "solo" mark on every run, which the watcher saw as a new
-/// change: an endless loop that froze every page with a lone card.
-#[test]
-fn the_grid_balancer_cannot_retrigger_itself() {
-    let app = include_str!("../../web/app.js");
-    let start = app.find("function balanceGrids()").expect("balancer");
-    let body = &app[start..start + app[start..].find("\n}\n").expect("end of balancer")];
-    assert!(!body.contains("classList.remove(\"solo\")") && !body.contains("classList.add(\"solo\")"), "toggle only on change");
-    assert!(body.contains("!== want.has(c)"), "compares before changing");
-    assert!(app.contains("withoutSolo(m.oldValue) !== withoutSolo("), "the watcher ignores its own solo changes");
 }
 
 /// D134: the browser preview's audio jitter buffer starts at 60 ms, grows by
@@ -447,19 +390,6 @@ fn the_full_screen_key_lock_follows_control() {
     assert_eq!(step(&mut c, true, true), r#"[["refused"],true]"#);
     js(&mut c, "(globalThis.k = fullScreenKeys(undefined), 0)");
     assert_eq!(step(&mut c, true, true), r#"[[],false]"#);
-
-    // The page asks on every change of control and of full screen, and when the stream stops.
-    let preview = include_str!("../../web/preview.js");
-    let body = |name: &str| {
-        let i = preview.find(name).unwrap_or_else(|| panic!("{name}"));
-        &preview[i..i + preview[i..].find("\n  }\n").unwrap()]
-    };
-    for f in ["function kvmState(", "function stop()"] {
-        assert!(body(f).contains("fsKeys.update("), "{f} must update the key lock");
-    }
-    let fsc = &preview[preview.find(r#"addEventListener("fullscreenchange""#).unwrap()..];
-    assert!(fsc[..fsc.find("});").unwrap()].contains("fsKeys.update("), "fullscreenchange must update the key lock");
-    assert!(!preview.contains("navigator.keyboard.lock(") && !preview.contains("navigator.keyboard?.unlock"), "one place locks");
 }
 
 /// D133, D142: leaving the admin page's full screen gives back control taken
@@ -484,14 +414,6 @@ fn leaving_full_screen_releases_only_control_taken_there() {
     assert_eq!(step(&mut c, true, true), "1");
     assert_eq!(step(&mut c, true, false), "1");
     assert_eq!(step(&mut c, false, false), "1");
-
-    // The page releases on leaving only through this rule.
-    let preview = include_str!("../../web/preview.js");
-    let fsc = &preview[preview.find(r#"addEventListener("fullscreenchange""#).unwrap()..];
-    let fsc = &fsc[..fsc.find("});").unwrap()];
-    assert!(fsc.contains("fsControl.update(") && !fsc.contains("kvm_release"), "{fsc}");
-    let ks = &preview[preview.find("function kvmState(").unwrap()..];
-    assert!(ks[..ks.find("\n  }\n").unwrap()].contains("fsControl.update("), "control changes must be told");
 }
 
 /// D142: Remove (device) and Delete (group) ask first like every other
@@ -534,28 +456,6 @@ fn device_removal_and_group_deletion_ask_before_any_request() {
     assert!(no.contains(r#""Delete group","Delete group",true"#), "danger styling: {no}");
     let yes = go(&format!("deleteGroup({grp}, deps(true))"));
     assert!(yes.contains(r#"["send","/api/groups/12","DELETE"],["done",true]"#), "{yes}");
-
-    // The page goes through these, and has no unguarded request left for them.
-    let app = include_str!("../../web/app.js");
-    assert!(app.contains("removeDevice(d, { ask: confirmDialog, request: api })"));
-    assert!(app.contains("deleteGroup(g, { ask: confirmDialog, request: api })"));
-    for raw in ["api(`/api/devices/${b.dataset.ddel}`", "api(`/api/groups/${b.dataset.gdel}`"] {
-        assert!(!app.contains(raw), "a removal without asking: {raw}");
-    }
-}
-
-/// D142: one Esc press leaves full screen (Esc is not locked), so no page
-/// text may still say to hold it.
-#[test]
-fn no_page_text_says_to_hold_esc() {
-    for (name, text) in [
-        ("index.html", include_str!("../../web/index.html")),
-        ("app.js", include_str!("../../web/app.js")),
-        ("preview.js", include_str!("../../web/preview.js")),
-    ] {
-        assert!(!text.to_lowercase().contains("hold esc"), "{name} still says to hold Esc");
-    }
-    assert!(include_str!("../../web/index.html").contains("press Esc to leave"));
 }
 
 /// D142 accepted risks in the page: a 409 risk_required shows the reason in the
@@ -613,29 +513,6 @@ fn a_risk_question_is_asked_once_and_the_request_resent_with_the_ack() {
         r#"((d) => riskRetry((extra) => d.request("/api/update" + (extra.risk_ack ? "?risk_ack=" + extra.risk_ack : ""), {{ method: "POST", body: null }}), d))(deps(true, [{risk}]))"#
     ));
     assert!(up.contains(r#""/api/update?risk_ack=recording.wear""#), "{up}");
-    // Confirm stays disabled until the box is ticked.
-    assert_eq!(js(&mut c, "[riskConfirmEnabled(false), riskConfirmEnabled(true)]"), "[false,true]");
-
-    // The page: one dialog (#confirm) with the box and a Confirm button disabled in the markup.
-    let html = include_str!("../../web/index.html");
-    assert!(html.contains(r#"<input type="checkbox" id="confirm-check">"#));
-    assert!(html.contains(r#"id="confirm-check-text""#));
-    assert!(html.contains(r#"value="ok" id="confirm-ok" disabled"#), "Confirm disabled in the markup");
-    // Every converted action goes through withRisk.
-    let app = include_str!("../../web/app.js");
-    for needle in [
-        "withRisk(\"/api/recording/start\"",
-        "withRisk(\"/api/system/reboot\"",
-        "withRisk(\"/api/system/restart\"",
-        "withRisk(\"/api/me/password\"",
-        "withRisk(\"/api/users\"",
-        "withRisk(\"/api/settings\"",
-        "withRisk(\"/api/update/github\"",
-        "riskRetry((extra) =>",
-    ] {
-        assert!(app.contains(needle), "not through withRisk: {needle}");
-    }
-    assert_eq!(app.matches("withRisk(\"/api/recording/start\"").count(), 2, "the recording card and the dashboard button");
 }
 
 /// D142: a feature this machine lacks gets a note with the probe's reason, not a
@@ -767,33 +644,6 @@ fn integration_status_is_polled_while_it_settles() {
     assert_eq!(t(r#"afPollNeeded({ target: "tcp://x:1", status: { sent: 0, queued: 0 } }, 0)"#), "true", "nothing sent yet");
     assert_eq!(t(r#"afPollNeeded({ target: "tcp://x:1", status: { sent: 0, queued: 3 } }, POLL_FOR_MS)"#), "false");
     assert_eq!(t(r#"afPollNeeded({ target: "", status: { sent: 0, queued: 0 } }, 0)"#), "false");
-}
-
-/// Section 14 shared helpers: one pending follow-up per poll, the newest
-/// answer only, and "a|b" permissions.
-#[test]
-fn poll_slot_latest_only_and_any_of_permissions() {
-    let mut c = page();
-    let mut t = |e: &str| js(&mut c, e);
-    let r = t(r#"(() => { const s = pollSlot(); let done = null; const out = [];
-        out.push(s.schedule((d) => { done = d; return 7; }));
-        out.push(s.schedule(() => 8));
-        out.push(s.pending);
-        done();
-        out.push(s.pending, s.schedule(() => 9));
-        let stopped = null; s.cancel((h) => { stopped = h; });
-        out.push(stopped, s.pending);
-        return out; })()"#);
-    assert_eq!(r, "[true,false,true,false,true,9,false]");
-    let r = t(r#"(() => { const l = latestOnly(); const a = l.next(), b = l.next(); return [l.isLatest(a), l.isLatest(b)]; })()"#);
-    assert_eq!(r, "[false,true]", "an older answer arriving last is dropped");
-    assert_eq!(
-        t(r#"[permAllows(["a"], "a"), permAllows(["b"], "a|b"), permAllows(["c"], "a|b"), permAllows([], ""), permAllows(null, "a")]"#),
-        "[true,true,false,false,false]"
-    );
-    let entries =
-        t("ACTION_PERMS.every((a) => typeof a.sel === 'string' && /^(GET|POST|DELETE|PUT) \\/api\\//.test(a.route) && a.perm.length > 0)");
-    assert_eq!(entries, "true");
 }
 
 /// Item 16 F1/F2: a dialog's values are read like a form submits them (one
@@ -932,80 +782,6 @@ fn client_names_become_the_shown_user_name() {
     }
 }
 
-/// P-A2/GA6: a page's lists are loaded on entering it; moving between its
-/// sub-pages doesn't load them again, and after a sign-out (routed reset to
-/// false) everything loads again, also the tab that was open.
-#[test]
-fn a_page_loads_on_entry_and_again_after_sign_in() {
-    let mut c = page();
-    let r = js(
-        &mut c,
-        r#"[routeLoads("dashboard", false, "dashboard"), routeLoads("dashboard", true, "dashboard"),
-            routeLoads("settings", true, "clients"), routeLoads("clients", false, "clients"), routeLoads(undefined, undefined, "files")]"#,
-    );
-    assert_eq!(r, r#"[{"load":true},{"load":false},{"load":true},{"load":true},{"load":true}]"#);
-}
-
-/// 1.0.15: on a slow box the first page is routed before /api/status has
-/// brought the user's permissions, so the loaders skipped everything and
-/// the cards kept "Loading…". The open page loads again once the
-/// permissions it was loaded with change; the same set (in any order) doesn't.
-#[test]
-fn the_open_page_loads_again_when_the_permissions_arrive() {
-    let mut c = page();
-    let r = js(
-        &mut c,
-        r#"[routeLoads("system", true, "system", [], ["system.manage"]),
-            routeLoads("system", true, "system", ["a", "b"], ["b", "a"]),
-            routeLoads("system", true, "system", ["a"], ["a"]),
-            routeLoads("system", true, "system", ["a", "b"], ["a"])]"#,
-    );
-    assert_eq!(r, r#"[{"load":true},{"load":false},{"load":false},{"load":true}]"#);
-}
-
-/// 1.0.15: a System list whose loader the user's permissions skip says so
-/// instead of "Loading…" for good; every System list is filled by a loader
-/// named in SYSTEM_LISTS, so a new card can't be left out.
-#[test]
-fn system_lists_the_user_may_not_load_say_so() {
-    let mut c = page();
-    let denied = |c: &mut boa_engine::Context, perms: &str, elevated: bool| js(c, &format!("systemDenied({perms}, {elevated}).sort()"));
-    let all = r#"["settings.view","system.manage","dashboard.view","recording.manage","ssh.manage"]"#;
-    assert_eq!(denied(&mut c, all, true), "[]");
-    assert_eq!(denied(&mut c, all, false), "[]", "not unlocked: the Linux users card offers to unlock");
-    let some = r#"["system.manage","dashboard.view"]"#;
-    let r = denied(&mut c, some, true);
-    for id in [
-        "pkg-list",
-        "mod-table",
-        "jb-table",
-        "au2-table",
-        "sh-table",
-        "usb-table",
-        "bk-table",
-        "cb-list",
-        "lx-table",
-        "lb-list",
-        "nr-table",
-    ] {
-        assert!(r.contains(&format!("\"{id}\"")), "{id} missing from {r}");
-    }
-    for id in ["upd-log", "hl-table", "hw-mem"] {
-        assert!(!r.contains(&format!("\"{id}\"")), "{id} is allowed: {r}");
-    }
-    // Every list on the System page belongs to a loader (keys-table opens with its own card).
-    let html = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/web/index.html")).unwrap();
-    let sys = &html[html.find(r#"data-page="system""#).unwrap()..html.find(r#"data-page="files""#).unwrap()];
-    let listed = js(&mut c, "Object.values(SYSTEM_LISTS).flat()");
-    for part in sys.split("<").filter(|t| t.contains("data-empty")) {
-        let id = part.split(r#"id=""#).nth(1).map(|r| &r[..r.find('"').unwrap()]).expect("System list without an id");
-        if id == "keys-table" {
-            continue;
-        }
-        assert!(listed.contains(&format!("\"{id}\"")), "System list #{id} has no loader in SYSTEM_LISTS");
-    }
-}
-
 /// 1.0.15: the top bar always offers the elevation step that fits: "Elevate"
 /// while serious actions are locked, the time left and "Lock" while unlocked.
 #[test]
@@ -1015,19 +791,6 @@ fn the_top_bar_offers_elevate_or_lock() {
     assert_eq!(js(&mut c, "elevationView(-3)"), r#"{"badge":"","lock":false,"elevate":true}"#);
     assert_eq!(js(&mut c, "elevationView(605)"), r#"{"badge":"elevated 10:05","lock":true,"elevate":false}"#);
     assert_eq!(js(&mut c, "elevationView(9)"), r#"{"badge":"elevated 0:09","lock":true,"elevate":false}"#);
-}
-
-/// 1.0.15: Firewall, Power and Media hide their card only when the account
-/// may not read them (403). A timeout or a busy box (503, no answer) used to
-/// hide the card with no message until Settings was opened again.
-#[test]
-fn only_a_missing_permission_hides_a_card() {
-    let mut c = page();
-    assert_eq!(
-        js(&mut c, "[403, 401, 404, 500, 503, 0, undefined].map((status) => noPermission({ status }))"),
-        "[true,false,false,false,false,false,false]"
-    );
-    assert_eq!(js(&mut c, "noPermission(undefined)"), "false");
 }
 
 /// 1.0.15: Logs → live says when it is not live: reconnecting by itself
@@ -1074,14 +837,9 @@ fn add_user_offers_admin_only_to_full_holders() {
 #[test]
 fn a_closed_preview_is_idle_and_lets_keys_go() {
     let mut c = page();
-    assert_eq!(
-        js(&mut c, "previewIdle()"),
-        r#"{"kvm":{"you":false,"mode":"absolute","available":false,"controller":null},"disabled":{"start":false,"stop":true,"snap":true}}"#
-    );
     let t = |c: &mut boa_engine::Context, e: &str| js(c, e);
     assert_eq!(t(&mut c, r#"shouldForwardKey({ you: true }, false, "CANVAS")"#), "true");
     assert_eq!(t(&mut c, r#"shouldForwardKey({ you: true }, false, "BODY")"#), "true");
-    assert_eq!(t(&mut c, r#"shouldForwardKey(previewIdle().kvm, false, "BODY")"#), "false", "after the socket closed");
     assert_eq!(t(&mut c, r#"shouldForwardKey({ you: true }, true, "BODY")"#), "false", "preview page hidden");
     for tag in ["INPUT", "TEXTAREA", "SELECT"] {
         assert_eq!(t(&mut c, &format!(r#"shouldForwardKey({{ you: true }}, false, "{tag}")"#)), "false", "{tag}");
@@ -1089,7 +847,6 @@ fn a_closed_preview_is_idle_and_lets_keys_go() {
     assert_eq!(t(&mut c, r#"shouldForwardKey(null, false, "BODY")"#), "false");
     // A question over the picture, such as the one of a power button.
     assert_eq!(t(&mut c, r#"shouldForwardKey({ you: true }, false, "BUTTON", true)"#), "false", "a dialog is open");
-    assert!(include_str!("../../web/preview.js").contains(r#"document.querySelector("dialog[open]")"#));
 }
 
 /// P-A5: a status reply older than the one already shown is dropped (a slow
@@ -1132,87 +889,6 @@ fn the_save_button_names_the_detected_disk() {
             r#"{"button":"Save to disk now","db":"in RAM, verified saves to the system disk"}"#
         );
     }
-}
-
-/// GA2: the dashboard and Clients tables. Each builder gives the same HTML
-/// twice for the same list, one row per entry (plus the heading), and markup
-/// in any field never reaches the page as markup.
-#[test]
-fn table_rows_render_twice_the_same_and_escape_every_field() {
-    let mut c = page();
-    let x = r#""<x>""#;
-    let user = format!(
-        r#"{{ id: 7, username: {x}, note: {x}, created: 1, disabled: true, totp_enabled: true, groups: [1, 2], direct_perms: [{x}] }}"#
-    );
-    let device = format!(r#"{{ id: 3, name: {x}, platform: {x}, username: {x}, last_seen: 2, last_ip: {x}, revoked: false }}"#);
-    let group = format!(r#"{{ id: 101, name: {x}, description: {x}, perms: [{x}], members: {x}, builtin: false }}"#);
-    let viewer = format!(
-        r#"{{ id: {x}, user: {x}, device_name: {x}, platform: {x}, ip: {x}, connected_at: 3, bytes_sent: 10, rtt_ms: {x}, lagging: true, skipped: {x}, stream: {x}, stream_reason: {x}, decoder: {{ name: {x}, hardware: true, width: 1, height: 1, fps: 1 }} }}"#
-    );
-    let usb = format!(r#"{{ port: {x}, manufacturer: {x}, product: {x}, vendor_id: {x}, product_id: {x}, speed: {x} }}"#);
-    let opts = format!(r#"{{ groupName: () => {x}, time: () => {x} }}"#);
-    let cases = [
-        format!("usersRows([{user}, {user}, {user}], {opts})"),
-        format!("devicesRows([{device}, {device}], {opts})"),
-        format!(r#"groupsRows({{ perms: [{{ key: "a" }}, {{ key: "b" }}], groups: [{group}, {group}, {group}, {group}] }})"#),
-        format!("viewerRows([{viewer}], {opts})"),
-        format!("usbRows([{usb}, {usb}])"),
-    ];
-    let rows = [3, 2, 4, 1, 2];
-    for (expr, n) in cases.iter().zip(rows) {
-        let once = js(&mut c, expr);
-        assert_eq!(once, js(&mut c, expr), "{expr}: not the same twice");
-        let html: String = serde_json::from_str(&once).unwrap();
-        assert_eq!(html.matches("<tr>").count() + html.matches("<tr ").count(), n + 1, "{expr}: rows\n{html}");
-        assert!(!html.contains("<x>"), "{expr}: markup let through\n{html}");
-        assert!(html.contains("&lt;x&gt;"), "{expr}: the text is still shown\n{html}");
-    }
-    // Ids are numbers in attributes, whatever the list holds.
-    let odd = js(&mut c, r#"usersRows([{ id: "1\" onclick=\"x", username: "a" }])"#);
-    assert!(odd.contains(r#"data-reset=\"NaN\""#) && !odd.contains("onclick"), "{odd}");
-    // Empty lists say so.
-    for (f, msg) in [("devicesRows", "No devices yet"), ("viewerRows", "No viewers connected."), ("usbRows", "No USB devices.")] {
-        assert!(js(&mut c, &format!("{f}([])")).contains(msg), "{f}");
-    }
-    // The permission picker escapes too.
-    let pick = js(
-        &mut c,
-        &format!(r#"permPicker({{ groups: [{group}], perms: [{{ key: {x}, label: {x}, category: {x} }}] }}, [101], [], false)"#),
-    );
-    assert!(!pick.contains("<x>") && pick.contains("checked"), "{pick}");
-}
-
-/// GA3: what the page's one 2-second timer asks for: nothing while the tab
-/// is hidden, only the status off the dashboard, the viewers list only with
-/// users.view, statistics every 5 s and connected devices every 30 s.
-#[test]
-fn the_timer_polls_only_what_the_page_shows() {
-    let mut c = page();
-    let all = r#"["dashboard.view", "users.view"]"#;
-    let p = |c: &mut boa_engine::Context, args: &str| js(c, &format!("pollsFor({args})"));
-    assert_eq!(p(&mut c, &format!(r#"{{ tab: "dashboard", perms: {all}, hidden: true }}"#)), "[]");
-    assert_eq!(
-        p(&mut c, &format!(r#"{{ tab: "dashboard", perms: {all}, hidden: false }}"#)),
-        r#"["status","stats","viewers","connected"]"#
-    );
-    for tab in ["clients", "preview", "settings", "system"] {
-        assert_eq!(p(&mut c, &format!(r#"{{ tab: "{tab}", perms: {all}, hidden: false }}"#)), r#"["status"]"#, "{tab}");
-    }
-    assert_eq!(
-        p(&mut c, r#"{ tab: "dashboard", perms: ["dashboard.view"], hidden: false }"#),
-        r#"["status","stats","connected"]"#,
-        "no users.view"
-    );
-    assert_eq!(p(&mut c, r#"{ tab: "dashboard", perms: ["users.view"], hidden: false }"#), r#"["status"]"#, "no dashboard.view");
-    assert_eq!(
-        p(&mut c, &format!(r#"{{ tab: "dashboard", perms: {all}, hidden: false, statsAge: 4999, connectedAge: 30000 }}"#)),
-        r#"["status","viewers"]"#
-    );
-    assert_eq!(
-        p(&mut c, &format!(r#"{{ tab: "dashboard", perms: {all}, hidden: false, statsAge: 5000, connectedAge: 30001 }}"#)),
-        r#"["status","stats","viewers","connected"]"#
-    );
-    assert_eq!(p(&mut c, "{}"), r#"["status"]"#);
 }
 
 // ------------------------------------------------- portal audit, part C
@@ -1315,63 +991,10 @@ fn the_upload_plan_knows_which_names_exist() {
     assert_eq!(js(&mut c, r#"uploadPlan(null, [{ name: "x" }], "/")[0].dest"#), r#""/x""#, "the root folder, no listing yet");
 }
 
-/// GC3: the row builders of the part C pages draw the same rows twice from
-/// the same data (no state carried between calls), one row per item.
+/// The Lynis page names each check as Security checks does.
 #[test]
-fn row_builders_render_the_same_twice() {
+fn lynis_names_are_titles_of_the_checks() {
     let mut c = page();
-    // The page's own date formatters (app.js), fixed here.
-    js(&mut c, "(globalThis.fmtTime = (t) => t ? `T${t}` : '–', globalThis.fmtMs = (t) => `M${t}`, 0)");
-    let rows = |html: &str| html.matches("<tr").count();
-    for (expr, n, head) in [
-        (
-            r#"fileRows({ path: "/srv", entries: [{ name: "a.txt", kind: "file", size: 5, mtime: 1, mode: "644", owner: "root" }, { name: "d", kind: "dir", mtime: 2, mode: "755", owner: "root", link: "/x" }, { name: "<b>.log", kind: "file", size: 9, mtime: 3, mode: "600", owner: "u" }] })"#,
-            3,
-            1,
-        ),
-        (
-            r#"auditRows([{ ts: 1, actor: "a", ip: "1.2.3.4", action: "x", target: "<t>", result: "ok" }, { ts: 2, actor: "b", ip: "", action: "y", target: "", result: "failed" }], true)"#,
-            2,
-            1,
-        ),
-        (r#"auditRows([{ ts: 1, actor: "a", ip: "", action: "x", target: "", result: "ok" }])"#, 1, 0),
-        (
-            r#"fwRows({ ssh_port: 22, auto: [{ port: 443, proto: "tcp", from: "", note: "Admin page" }], custom: [{ port: 8080, proto: "tcp", from: "10.0.0.0/8", note: "lab" }, { port: 53, proto: "udp", from: "", note: "" }] })"#,
-            4,
-            0,
-        ),
-        (
-            r#"lynisScanRows([{ id: 1800000000, hardening: 70, warnings: 2, suggestions: 9, version: "3.1" }, { id: 1700000000, warnings: 0, suggestions: 1 }], 1800000000)"#,
-            2,
-            1,
-        ),
-        (
-            r#"lynisRows([{ id: "SSH-7408", text: "x", details: "", solution: "" }, { id: "AUTH-9286", text: "<y>", details: "d", solution: "s" }], { "SSH-7408": { by: "admin", at: 1, note: "LAN only" } })"#,
-            2,
-            1,
-        ),
-        (
-            r#"sessionRows([{ id: "ab", user_id: 2, username: "u", ip: "", agent: "Firefox", created: 1, idle_secs: 60 }], 1, ["devices.manage"])"#,
-            1,
-            1,
-        ),
-    ] {
-        let a = js(&mut c, expr);
-        let b = js(&mut c, expr);
-        assert_eq!(a, b, "{expr}");
-        let html: String = serde_json::from_str(&a).unwrap();
-        assert_eq!(rows(&html), n + head, "{expr}: {html}");
-        assert!(!html.contains("<b>") && !html.contains("<t>") && !html.contains("<y>"), "escaped: {html}");
-    }
-    assert_eq!(js(&mut c, r#"lynisRows([], {})"#), r#""""#, "no findings: no table");
-    // A finding that a Fix of TapKVM answers names the check.
-    let row = |c: &mut Context, id: &str, details: &str| {
-        js(c, &format!(r#"lynisRows([{{ id: "{id}", text: "x", details: "{details}", solution: "" }}], {{}})"#))
-    };
-    let r = row(&mut c, "SSH-7408", "X11Forwarding (set YES to NO)");
-    assert!(r.contains("SSH server hardened") && r.contains("#compliance/checks"), "{r}");
-    assert!(!row(&mut c, "SSH-7408", "Port (set 22 to )").contains("#compliance/checks"), "the Fix does not change the port");
-    assert!(!row(&mut c, "FILE-6310", "").contains("#compliance/checks"));
     let titles: Vec<String> = serde_json::from_str(&js(&mut c, "Object.values(LYNIS_CHECKS)")).unwrap();
     let checks = include_str!("../compliance.rs");
     assert!(titles.len() > 8);
@@ -1391,110 +1014,6 @@ fn fail2ban_limits_are_checked_before_sending() {
     assert!(t(r#"f2bError({ maxretry: 5, findtime_min: 10, bantime_min: 0, ignoreip: [] })"#).contains("10080"));
     assert!(t(r#"f2bError({ maxretry: 5.5, findtime_min: 10, bantime_min: 60, ignoreip: [] })"#).contains("Failed logins"));
     assert!(t(r#"f2bError({ maxretry: 5, findtime_min: 10, bantime_min: 60, ignoreip: Array(21).fill("10.0.0.1") })"#).contains("20"));
-}
-
-/// P-B1: what the System page loads on entry. Linux users only with
-/// ssh.manage *and* elevation (never an automatic code prompt on page entry);
-/// a card whose reads the user may not do is not asked for at all.
-#[test]
-fn the_system_page_loads_only_what_the_user_may_read() {
-    let mut c = page();
-    let mut t = |e: &str| js(&mut c, e);
-    let all = t("[...new Set(SYSTEM_LOADS.map((x) => x.load))]");
-    assert!(all.contains("\"loadLinuxUsers\"") && all.contains("\"loadUpdate\"") && all.contains("\"loadJobs\""), "{all}");
-    let admin = t("systemLoads(['settings.view','dashboard.view','ssh.manage','system.manage','recording.manage'], false)");
-    assert!(!admin.contains("loadLinuxUsers"), "not elevated: no Linux users (no code prompt): {admin}");
-    assert!(admin.contains("loadJobs") && admin.contains("loadUpdate"), "{admin}");
-    let elevated = t("systemLoads(['settings.view','dashboard.view','ssh.manage','system.manage'], true)");
-    assert!(elevated.contains("loadLinuxUsers"), "{elevated}");
-    assert!(!t("systemLoads(['settings.view','dashboard.view'], true)").contains("loadLinuxUsers"), "no ssh.manage");
-    // An Operator: dashboard and recordings, nothing that needs the settings.
-    let op = t("systemLoads(['dashboard.view','recording.manage','logs.view'], false)");
-    assert!(op.contains("loadRecording") && op.contains("loadHealth") && !op.contains("loadJobs") && !op.contains("loadShares"), "{op}");
-    // Every entry: a GET route, a permission, a loader.
-    assert_eq!(t("SYSTEM_LOADS.every((x) => /^\\/api\\//.test(x.get) && x.perm && /^load[A-Z]/.test(x.load))"), "true");
-}
-
-/// GB6: the System tables' rows. Each built twice from the same data is the
-/// same row (nothing kept between renders), hostile text comes out escaped,
-/// and every control carries the permission the page hides it by.
-#[test]
-fn system_rows_render_the_same_twice_and_escape_everything() {
-    let mut c = page();
-    let x = r#""<img src=x onerror=alert(1)>""#;
-    let setup = format!(
-        r##"var X = {x}; var T = (t) => "t" + t;
-        var JOB = {{ id: X, title: X, what: X, choices: ["off", "daily"], schedule: "daily", set_perm: "security.manage", run_perm: "system.manage",
-          last: 5, ok: false, result: X, next: 99, running: false, can_run: true, history: [{{ t: 4, ok: true, by: X, ms: 3, result: X }}] }};
-        var AUTO = {{ id: X, title: X, what: X, on: true, state: X, switch: true, set_perm: "settings.manage", link: "#x" }};
-        var SHARE = {{ name: X, kind: "smb", server: X, path: X, mount_point: X, status: {{ mounted: true, free_bytes: 2e9, total_bytes: 4e9 }} }};
-        var USB = {{ uuid: X, label: X, model: X, dev: "sda1", fs: X, size_bytes: 8e9, added: true, mounted_at: "/m", free_bytes: 1e9 }};
-        var BK = {{ name: X, created: 7, kind: X, version: X, size: 1234, encrypted: true, this_device: true, recovery: false }};
-        var REC = {{ name: X, size: 2048, modified: 9 }};"##
-    );
-    c.eval(boa_engine::Source::from_bytes(&setup)).unwrap();
-    for (call, controls) in [
-        ("jobRow(JOB, 50, T)", vec![("data-jbe", "security.manage"), ("data-jbrun", "system.manage")]),
-        ("automationRow(AUTO)", vec![("data-au2", "settings.manage")]),
-        ("shareRow(SHARE)", vec![("data-shedit", "system.manage"), ("data-shdel", "system.manage")]),
-        ("usbRow(USB)", vec![("data-usbrm", "system.manage")]),
-        ("backupRow(BK, T)", vec![("data-bkget", "system.manage"), ("data-bkrestore", "system.manage"), ("data-bkdel", "system.manage")]),
-        (
-            "recordingRow(REC, T)",
-            vec![("data-rview", "recording.manage"), ("data-rdl", "recording.manage"), ("data-rdel", "recording.manage")],
-        ),
-    ] {
-        let once = js(&mut c, call);
-        assert_eq!(once, js(&mut c, call), "{call}: a second render differs");
-        let html: String = serde_json::from_str(&once).unwrap();
-        assert!(!html.contains("<img") && html.contains("&lt;img"), "{call}: not escaped: {html}");
-        for (attr, perm) in controls {
-            let at = html.find(&format!("{attr}=")).unwrap_or_else(|| panic!("{call}: no {attr}"));
-            let tag = &html[html[..at].rfind('<').unwrap()..at + html[at..].find('>').unwrap()];
-            assert!(tag.contains(&format!("data-perm=\"{perm}\"")), "{call}: {tag}");
-        }
-    }
-    // What the rows say.
-    let job: String = serde_json::from_str(&js(&mut c, "jobRow(JOB, 50, T)")).unwrap();
-    assert!(job.contains("<option selected>daily</option>") && job.contains("t99") && job.contains("failed"), "{job}");
-    assert!(js(&mut c, "jobRow({ ...JOB, next: 10 }, 50, T)").contains("soon"));
-    assert!(js(&mut c, "jobRow({ ...JOB, running: true }, 50, T)").contains("running…"));
-    assert!(js(&mut c, "shareRow(SHARE)").contains("2.0 GB free of 4.0 GB"));
-    assert!(js(&mut c, "shareRow({ ...SHARE, status: null })").contains("not mounted"));
-    assert!(js(&mut c, "usbRow({ ...USB, dev: null })").contains("unplugged"));
-    assert!(js(&mut c, "backupRow({ ...BK, kind: 'manual' }, T)").contains("by hand"));
-    assert!(js(&mut c, "recordingRow(REC, T)").contains("2 kB"));
-}
-
-/// Security checks → Lynis → Findings → "Handled by TapKVM": the findings
-/// TapKVM's own setup already answers (`report.handled`), each with the
-/// reason, escaped, without Accept risk (there is nothing to accept).
-#[test]
-fn lynis_handled_findings_show_why_without_actions() {
-    let mut c = page();
-    let expr = r#"lynisHandledRows([{ id: "DEB-0880", text: "Copy <jail.conf> to jail.local", why: "TapKVM's <jail> file" }])"#;
-    let a = js(&mut c, expr);
-    assert_eq!(a, js(&mut c, expr), "renders the same twice");
-    let html: String = serde_json::from_str(&a).unwrap();
-    assert_eq!(html.matches("<tr").count(), 2, "heading and one row: {html}");
-    assert!(html.contains("DEB-0880") && html.contains("&lt;jail&gt; file") && !html.contains("<jail"), "{html}");
-    assert!(!html.contains("data-lyacc") && !html.contains("data-lyun"), "no actions: {html}");
-    assert_eq!(js(&mut c, "lynisHandledRows([])"), r#""""#, "nothing handled: no table");
-    assert_eq!(js(&mut c, "lynisHandledRows(undefined)"), r#""""#);
-}
-
-/// Exactly one sub-page link is marked in the whole sidebar: the shown one.
-/// Before, each section kept its own mark, so after System → Linux users &
-/// SSH and then Settings → Video & audio both items were bold (found on the
-/// device after the 1.0.14 deploy). An unknown sub-page shows the first one.
-#[test]
-fn one_sub_page_is_marked_in_the_whole_sidebar() {
-    let mut c = page();
-    let links = r#"[["system","shell"],["system","access"],["settings","security"],["settings","video"]]"#;
-    assert_eq!(js(&mut c, &format!("subMarks({links}, 'settings', 'video')")), "[false,false,false,true]");
-    assert_eq!(js(&mut c, &format!("subMarks({links}, 'system', 'access')")), "[false,true,false,false]");
-    assert_eq!(js(&mut c, &format!("subMarks({links}, 'settings', 'nope')")), "[false,false,true,false]", "unknown: the first");
-    assert_eq!(js(&mut c, &format!("subMarks({links}, 'dashboard', undefined)")), "[false,false,false,false]", "no sub-pages: none");
 }
 
 /// Item 16 F15: forms are checked by the page, never by the browser's own
@@ -1567,28 +1086,6 @@ fn js_str(c: &mut Context, e: &str) -> String {
     serde_json::from_str(&js(c, e)).unwrap()
 }
 
-/// Item 16 F10: a number field's value for the API: blank is null (the
-/// server's default), the rest checked like the form does.
-#[test]
-fn number_fields_send_null_for_the_default() {
-    let mut c = page();
-    let cases: &[(&str, &str, &str)] = &[
-        ("\"\"", "{ min: 0, max: 3600 }", r#"{"value":null,"error":""}"#),
-        ("\"  \"", "{ min: 0, max: 3600 }", r#"{"value":null,"error":""}"#),
-        ("\"45\"", "{ min: 0, max: 3600 }", r#"{"value":45,"error":""}"#),
-        ("\"0\"", "{ min: 0, max: 3600 }", r#"{"value":0,"error":""}"#),
-        ("\"3601\"", "{ min: 0, max: 3600 }", r#"{"error":"At most 3600"}"#),
-        ("\"-1\"", "{ min: 0, max: 3600 }", r#"{"error":"At least 0"}"#),
-        ("\"4.5\"", "{ min: 0, max: 3600 }", r#"{"error":"Enter a whole number"}"#),
-        ("\"0.15\"", "{ min: 0.1, max: 10, whole: false }", r#"{"value":0.15,"error":""}"#),
-        ("\"abc\"", "{}", r#"{"error":"Enter a number"}"#),
-        ("\"1e3\"", "{}", r#"{"error":"Enter a number"}"#),
-    ];
-    for (v, spec, want) in cases {
-        assert_eq!(js(&mut c, &format!("numField({v}, {spec})")), *want, "{v} {spec}");
-    }
-}
-
 /// Item 16 F5, GF8: how the page cleans what it sends is how the server
 /// stores it: user names trimmed, Wi-Fi names and secrets as typed.
 #[test]
@@ -1643,10 +1140,15 @@ fn listening_ports_may_not_clash() {
 #[test]
 fn field_rules_match_the_server() {
     let mut c = page();
-    let html = include_str!("../../web/index.html");
+    let html = super::portal_src::all();
     let attr = |marker: &str, a: &str| -> String {
         let at = html.find(marker).unwrap_or_else(|| panic!("{marker}"));
         let tag = &html[html[..at].rfind('<').unwrap()..at + html[at..].find('>').unwrap()];
+        if tag.contains("v-bind=\"FOLDER\"") {
+            // The shared rule of the folder fields (pages/system/storage.vue), written in a script.
+            let rule = html.split("FOLDER = {").nth(1).and_then(|x| x.split(&format!("'{a}': '")).nth(1)).unwrap();
+            return rule.split('\'').next().unwrap().replace("\\\\", "\\");
+        }
         tag.split(&format!(" {a}=\""))
             .nth(1)
             .and_then(|x| x.split('"').next())
@@ -1781,16 +1283,6 @@ fn the_update_card_offers_an_update_or_a_reinstall() {
         r#""{\"install\":false,\"reinstall\":false}""#
     );
     assert_eq!(js(&mut c, "JSON.stringify(ghButtons(undefined, false))"), r#""{\"install\":false,\"reinstall\":false}""#);
-    let html = include_str!("../../web/index.html");
-    assert!(html.contains(r#"id="upd-gh-re" data-perm="system.manage""#), "the button and its permission");
-    let app = include_str!("../../web/app.js");
-    let at = app.find("on(\"#upd-gh-re\"").expect("a handler");
-    let body = &app[at..at + 900];
-    assert!(body.find("confirmDialog").unwrap() < body.find("ghInstall({ reinstall: true })").unwrap(), "asks first");
-    // 1.3.0: both buttons go through one request, which keeps them off while the box downloads.
-    assert_eq!(app.matches("withRisk(\"/api/update/github\"").count(), 1, "one request");
-    let at = app.find("async function ghInstall").expect("the request");
-    assert!(app[at..at + 400].contains("b.disabled = true") && app[at..at + 400].contains("finally"));
 }
 
 /// D224: what the Update card says about the record of apt or dnf.
@@ -1835,11 +1327,6 @@ fn a_page_from_the_app_asks_for_the_app_again() {
     ] {
         assert_eq!(js(&mut c, &format!("fromApp({cookies})")), want, "{cookies}");
     }
-    let app = include_str!("../../web/app.js");
-    let login = &app[app.find("function showLogin").unwrap()..];
-    let login = &login[..login.find("\n}\n").unwrap()];
-    let (closed, form) = (login.find("fromApp(document.cookie)"), login.find(r##"$("#login-view").classList.remove"##));
-    assert!(closed.is_some() && closed < form, "the closed page comes before the form");
 }
 
 /// D159: the remote access form. Off, it turns remote access on; on, the same
@@ -1861,14 +1348,6 @@ fn the_remote_access_form_follows_its_state() {
     );
     assert!(form(&mut c, "{ enabled: false, helper: { available: false } }").contains(r#"\"show\":false"#));
     assert!(form(&mut c, "{ enabled: true, helper: null }").contains(r#"\"show\":false"#));
-    let app = include_str!("../../web/app.js");
-    let at = app.find("async function loadTunnel").expect("loadTunnel");
-    assert!(app[at..at + 2000].contains("tunnelForm(r)"), "the page uses tunnelForm");
-    assert!(app[at..at + 2000].contains("tunnelState(r)") && app[at..at + 2000].contains("st.off"), "the page uses tunnelState");
-    assert!(
-        app[at..at + 2000].contains("rtPoll = setTimeout(guard(() => loadTunnel(true))"),
-        "a page that opens while remote access is turned on looks again"
-    );
     // The state. A token that is left while the setting is off (a reset, a restore) shows,
     // and "Turn remote access off" is there for it.
     for (r, want) in [
@@ -1893,9 +1372,6 @@ fn the_remote_access_form_follows_its_state() {
         let got = js(&mut c, &format!("(() => {{ const s = tunnelState({r}); return [s.cls, s.text, s.off].join('|'); }})()"));
         assert_eq!(got, format!("{want:?}"), "{r}");
     }
-    let html = include_str!("../../web/index.html");
-    assert!(html.contains("Each device needs its own tunnel and its own token"), "one token for two devices breaks both");
-    assert!(html.contains(r#"<pre class="upd-log hidden" id="rt-log">"#), "the log scrolls and wraps in its box");
 }
 
 /// D161: the bell's count, and how a task or alert reads: a running task shows
@@ -1920,15 +1396,6 @@ fn the_bell_shows_tasks_and_alerts() {
     );
     assert_eq!(js(&mut c, &format!("taskButton({run}, \"Turn on\")")), r#""Downloading cloudflared 2026.12.2 (25%)""#);
     assert_eq!(js(&mut c, r#"taskButton({ state: "running", step: "", progress: null }, "Turn on")"#), r#""Turn on: working…""#);
-    let html = include_str!("../../web/index.html");
-    for id in
-        [r#"id="btn-bell""#, r#"id="bell-count""#, r#"id="bell-dlg""#, r#"id="bell-list""#, r#"id="bell-read-all""#, r#"id="bell-clear""#]
-    {
-        assert!(html.contains(id), "{id}");
-    }
-    let app = include_str!("../../web/app.js");
-    assert!(app.contains("followTask("), "the remote-access button follows its task");
-    assert!(app.contains("\"/api/notices\""));
 }
 
 /// D175: a control the page's state hides stays hidden when permissions are
@@ -1944,223 +1411,6 @@ fn state_hidden_controls_stay_hidden_when_permissions_are_marked() {
         ),
         "[false,true,false,true,true,false]"
     );
-}
-
-/// D176: the pairing card shows the pairing link as text (escaped) with a Copy button.
-#[test]
-fn the_pairing_link_is_shown_escaped_with_a_copy_button() {
-    let mut c = page();
-    let h = js(&mut c, r#"pairingLinkHtml("tapkvm://pair?host=kvm.lan&code=123456&fp=ab&tunnel=kvm.example.com")"#);
-    assert!(h.contains("tapkvm://pair?host=kvm.lan&amp;code=123456&amp;fp=ab&amp;tunnel=kvm.example.com"), "{h}");
-    assert!(h.contains(r#"data-copy=\"pair-link\""#) && h.contains(r#"id=\"pair-link\""#), "{h}");
-    assert!(h.contains("Add by address"), "{h}");
-    assert!(!js(&mut c, r#"pairingLinkHtml("<img src=x onerror=a()>")"#).contains("<img"));
-    assert_eq!(js(&mut c, "pairingLinkHtml(undefined)"), r#""""#);
-}
-
-/// The part of app.js that signs in and out, asks the server and runs the bell, with a
-/// page, timers and a server that the test controls: `timers` (id → {f, ms}), `sent`
-/// (open requests, answered with `answer(i, status, body)`), `toasts`.
-fn session_page() -> Context {
-    let mut c = page();
-    let app = include_str!("../../web/app.js");
-    let from = app.find("const state = {").unwrap();
-    let to = app.find("function renderElevation()").unwrap();
-    let stubs = r##"
-        globalThis.els = {};
-        globalThis.document = { cookie: "" };
-        const el = () => { const s = new Set(); return { open: false, value: "", textContent: "", innerHTML: "", dataset: {}, focused: 0,
-            classList: { add: (x) => s.add(x), remove: (x) => s.delete(x), contains: (x) => s.has(x),
-                toggle: (x, on = !s.has(x)) => (on ? s.add(x) : s.delete(x)) },
-            focus() { this.focused++; }, close() { this.open = false; }, showModal() { this.open = true; }, setAttribute() {} }; };
-        const $ = (q) => (els[q] ??= el());
-        const $$ = () => [];
-        let nextTimer = 0;
-        globalThis.timers = new Map();
-        globalThis.setTimeout = (f, ms) => { timers.set(++nextTimer, { f, ms }); return nextTimer; };
-        globalThis.clearTimeout = (id) => { timers.delete(id); };
-        globalThis.setInterval = () => ++nextTimer;
-        globalThis.clearInterval = () => {};
-        globalThis.fire = () => { const all = [...timers.values()]; timers.clear(); all.forEach((t) => t.f()); return all.length; };
-        globalThis.sent = [];
-        globalThis.fetch = (path, o) => new Promise((resolve) => { sent.push({ path, method: o.method, headers: o.headers, resolve }); });
-        globalThis.answer = (status, body) => { const all = sent.splice(0);
-            all.forEach((r) => r.resolve({ ok: status < 400, status, statusText: "", json: () => Promise.resolve(body) })); return all.length; };
-        globalThis.toasts = [];
-        const toast = (m) => { toasts.push(m); };
-        const handlers = {};
-        const on = (q, ev, f) => { handlers[q] = f; };
-        const window = {};
-        const [route, refresh, renderElevation, stopLogLive, loadingNotes, listsFailed] = Array(6).fill(() => {});
-        const emptyWatch = { takeRecords() {} }, lyPoll = { cancel() {} };
-        let jbPoll = null, lbPoll = null, suPoll = null, rtPoll = null, bkPoll = null, toolsTimer = null;
-        const ask = () => Promise.resolve({ password: "x" });
-        $("#login-view").classList.add("hidden");
-        globalThis.loginShown = () => !$("#login-view").classList.contains("hidden");
-        globalThis.signIn = () => { applySession({ user: "ann", csrf: "c", elevated_minutes: 20 }); showApp(); return 0; };
-    "##;
-    for src in [stubs, &app[from..to]] {
-        c.eval(Source::from_bytes(src)).unwrap_or_else(|e| panic!("{e}"));
-    }
-    c
-}
-
-/// Run `expr`, then everything that waits for it; its JSON.
-fn step(c: &mut Context, expr: &str) -> String {
-    let r = js(c, expr);
-    c.run_jobs().unwrap();
-    r
-}
-
-const NOTICES: &str =
-    r#"{ unread: 1, items: [{ id: 5, kind: "task", state: "running", title: "t", actor: "ann", read: false, updated: 0, created: 0 }] }"#;
-
-/// The bell's poll stops at the sign-out, also when its answer comes later, and starts
-/// again after the sign-in. The next user does not see the items of the previous one.
-#[test]
-fn the_bell_stops_at_the_sign_out_and_starts_at_the_sign_in() {
-    let mut c = session_page();
-    step(&mut c, "signIn()");
-    assert_eq!(step(&mut c, &format!("answer(200, {NOTICES})")), "1", "asked at the sign-in");
-    assert_eq!(step(&mut c, "timers.size"), "1", "asks again later");
-    step(&mut c, "(showLogin(), 0)");
-    assert_eq!(step(&mut c, "timers.size"), "0", "the sign-out stops the poll");
-    assert_eq!(js(&mut c, "[bellItems.length, $('#bell-count').classList.contains('hidden')]"), "[0,true]");
-
-    // A poll on its way at the sign-out: its answer changes nothing.
-    for (status, body) in [("401", r#"{ error: "login required" }"#), ("200", NOTICES)] {
-        step(&mut c, "signIn()");
-        step(&mut c, &format!("answer(200, {NOTICES})"));
-        assert_eq!(step(&mut c, "fire()"), "1", "polls again after the sign-in");
-        step(&mut c, "($('#bell-dlg').open = true, showLogin(), 0)");
-        assert_eq!(js(&mut c, "$('#bell-dlg').open"), "false", "the list does not cover the sign-in form");
-        let focused = js(&mut c, "$('#lu').focused");
-        assert_eq!(step(&mut c, &format!("answer({status}, {body})")), "1");
-        assert_eq!(js(&mut c, "$('#lu').focused"), focused, "{status}: the focus stays where the person types");
-        assert_eq!(js(&mut c, "[timers.size, bellItems.length]"), "[0,0]", "{status}: no new poll");
-    }
-}
-
-/// Each request that finds no session while the sign-in form is open (a follow-up poll,
-/// a request on its way at the sign-out) leaves the form alone. One of an earlier
-/// session does not end the new one.
-#[test]
-fn a_late_401_does_not_touch_the_sign_in_form() {
-    let mut c = session_page();
-    step(&mut c, "signIn()");
-    step(&mut c, "answer(200, { items: [] })");
-    step(&mut c, "(guard(() => api('/api/backups'))(), guard(() => post('/api/firewall/confirm'))(), 0)");
-    step(&mut c, "(showLogin(), $('#dlg').open = true, 0)");
-    let focused = js(&mut c, "$('#lu').focused");
-    assert_eq!(step(&mut c, "answer(401, { error: 'login required' })"), "2");
-    step(&mut c, "(guard(() => api('/api/update'))(), 0)");
-    assert_eq!(step(&mut c, "answer(401, { error: 'login required' })"), "1");
-    assert_eq!(js(&mut c, "[$('#lu').focused, $('#dlg').open, toasts.length]"), format!("[{focused},true,0]"));
-    // The answer to a request of the earlier session comes after the new sign-in.
-    step(&mut c, "(guard(() => api('/api/update'))(), signIn())");
-    assert_eq!(step(&mut c, "answer(401, { error: 'login required' })"), "2");
-    // Of the two, the bell's request belongs to the new session.
-    assert_eq!(js(&mut c, "loginShown()"), "true");
-    step(&mut c, "(guard(() => api('/api/update'))(), 0)");
-    step(&mut c, "(globalThis.late = sent.splice(0), signIn())");
-    step(&mut c, "answer(200, { items: [] })");
-    step(&mut c, "(sent.push(...late), answer(401, { error: 'login required' }))");
-    assert_eq!(js(&mut c, "loginShown()"), "false", "the new session stays");
-}
-
-/// A button that follows a task stops at the sign-out: it does not ask on and on.
-#[test]
-fn following_a_task_ends_at_the_sign_out() {
-    let mut c = session_page();
-    step(&mut c, "signIn()");
-    step(&mut c, &format!("answer(200, {NOTICES})"));
-    step(&mut c, "(timers.clear(), followTask(5, null, '').then(() => 0, (e) => { globalThis.ended = e.message; }), 0)");
-    step(&mut c, "(showLogin(), 0)");
-    for _ in 0..3 {
-        step(&mut c, "fire()");
-        step(&mut c, "answer(401, { error: 'login required' })");
-    }
-    assert_eq!(js(&mut c, "[globalThis.ended, timers.size, sent.length]"), r#"["cancelled",0,0]"#);
-}
-
-/// A wrong password or code answers 401 with a code: the page shows the error and stays.
-/// A 401 without a code is a session that ended: the sign-in, without an error.
-#[test]
-fn a_wrong_password_shows_its_error_and_keeps_the_page() {
-    let mut c = session_page();
-    step(&mut c, "signIn()");
-    step(&mut c, "answer(200, { items: [] })");
-    for (call, code) in [
-        ("post('/api/me/password', { old: 'x', new: 'y' })", "wrong_password"),
-        ("post('/api/me/totp/enable', { code: '1' })", "totp_invalid"),
-        ("elevate()", "wrong_password"),
-    ] {
-        step(&mut c, &format!("(toasts.length = 0, guard(() => {call})(), 0)"));
-        assert_eq!(step(&mut c, &format!("answer(401, {{ error: 'that is wrong', code: '{code}' }})")), "1");
-        assert_eq!(js(&mut c, "[toasts, loginShown()]"), r#"[["that is wrong"],false]"#, "{call}");
-    }
-    for call in ["post('/api/me/password', {})", "api('/api/users')", "elevate()"] {
-        step(&mut c, &format!("(signIn(), sent.length = 0, toasts.length = 0, guard(() => {call})(), 0)"));
-        step(&mut c, "answer(401, { error: 'login required' })");
-        assert_eq!(js(&mut c, "[toasts, loginShown()]"), "[[],true]", "{call}");
-    }
-    // One rule for each place of the page (pure.js signedOut).
-    for (name, src) in [("app.js", include_str!("../../web/app.js")), ("ui.js", include_str!("../../web/ui.js"))] {
-        assert!(!src.contains("status === 401") && !src.contains("status !== 401"), "{name}: a 401 is read with signedOut()");
-    }
-    assert_eq!(
-        js(&mut c, "[signedOut({ status: 401 }), signedOut({ status: 401, code: 'totp_invalid' }), signedOut({ status: 403 })]"),
-        "[true,false,false]"
-    );
-}
-
-const APP_JS: &str = include_str!("../../web/app.js");
-const INDEX_HTML: &str = include_str!("../../web/index.html");
-
-/// The bell asks on its own, so an open tab still signs out after the idle limit.
-#[test]
-fn the_bell_poll_is_a_background_request() {
-    let mut c = session_page();
-    step(&mut c, "signIn()");
-    assert_eq!(js(&mut c, "sent.map((r) => [r.path, r.headers['X-TapKVM-Background']])"), r#"[["/api/notices","1"]]"#);
-}
-
-/// The same bell list again is not written: the keyboard focus stays on its button.
-/// After a sign-out the next list is written again.
-#[test]
-fn the_same_bell_list_is_not_written_again() {
-    let mut c = session_page();
-    js(
-        &mut c,
-        "(globalThis.writes = 0, Object.defineProperty($('#bell-list'), 'innerHTML', { set() { writes++; }, get() { return ''; } }), 0)",
-    );
-    step(&mut c, "signIn()");
-    js(&mut c, "($('#bell-dlg').open = true, 0)");
-    step(&mut c, &format!("answer(200, {NOTICES})"));
-    assert_eq!(js(&mut c, "writes"), "1");
-    js(&mut c, "(renderBell(), renderBell(), 0)");
-    assert_eq!(js(&mut c, "writes"), "1", "nothing changed");
-    step(&mut c, "(showLogin(), signIn())");
-    js(&mut c, "($('#bell-dlg').open = true, 0)");
-    step(&mut c, &format!("answer(200, {NOTICES})"));
-    assert_eq!(js(&mut c, "writes"), "2", "a new sign-in");
-}
-
-/// A card with the same labels gets only its changed values, so a poll does not
-/// end a selection in the others.
-#[test]
-fn a_card_writes_only_the_values_that_changed() {
-    let mut c = session_page();
-    js(
-        &mut c,
-        r#"(globalThis.card = { html: 0, children: [], set innerHTML(h) { this.html++;
-            this.children = [...h.matchAll(/<d[td]>(.*?)<\/d[td]>/g)].map((m) => ({ t: m[1], n: 0, get textContent() { return this.t; }, set textContent(v) { this.t = String(v); this.n++; } })); } }, 0)"#,
-    );
-    js(&mut c, r#"(kv(card, [["Uptime", 1], ["Fingerprint", "AB"], ["Gone", null]]), 0)"#);
-    js(&mut c, r#"(kv(card, [["Uptime", 2], ["Fingerprint", "AB"]]), 0)"#);
-    assert_eq!(js(&mut c, "[card.html, card.children.map((x) => [x.t, x.n])]"), r#"[1,[["Uptime",0],["2",1],["Fingerprint",0],["AB",0]]]"#);
-    js(&mut c, r#"(kv(card, [["Uptime", 2], ["Version", "1"]]), 0)"#);
-    assert_eq!(js(&mut c, "[card.html, card.children.length]"), "[2,4]", "other labels: written new");
 }
 
 /// The page says that the box does not answer after more than 10 s of silence and a
@@ -2203,282 +1453,6 @@ fn every_account_has_the_settings_tab() {
         assert_eq!(js(&mut c, &format!("Object.keys(TAB_PERMS).filter((t) => tabShown(t, {perms}))")), want, "group {group}");
     }
     assert_eq!(js(&mut c, r#"[tabShown("toString", []), tabShown("none", [])]"#), "[false,false]");
-    // Without settings.view only these two cards are left.
-    let from = INDEX_HTML.find(r#"<section data-page="settings""#).unwrap();
-    let own: Vec<&str> = INDEX_HTML[from..]
-        .split("\n        <div ")
-        .skip(1)
-        .filter(|x| x.starts_with("data-sub=\"security\"") && !x.split('>').next().unwrap().contains("data-perm="))
-        .map(|x| x.split("<h2").nth(1).unwrap().split(['>', '<']).nth(1).unwrap())
-        .collect();
-    assert_eq!(own, ["Security", "Signed-in sessions"]);
-}
-
-/// A control with a permission is shown and hidden with `showIf`: a plain class change
-/// is undone by the next permission mark, or shows what the server refuses.
-#[test]
-fn a_control_with_a_permission_is_not_toggled_by_class() {
-    let mut bad = vec![];
-    for a in super::web_guards::action_perms() {
-        for q in [format!(r#"$("{}").classList.toggle("hidden""#, a.sel), format!(r#"$("{}").className"#, a.sel)] {
-            if APP_JS.contains(&q) {
-                bad.push(q);
-            }
-        }
-    }
-    assert!(bad.is_empty(), "{bad:#?}");
-    let table: Vec<String> = super::web_guards::action_perms().into_iter().map(|a| a.sel).collect();
-    for sel in [
-        "#tls-form",
-        "#tls-revert",
-        "#mon-token",
-        "#mon-off",
-        "#upd-go",
-        "#upd-back",
-        "#upd-gh-go",
-        "#s-restart",
-        "#s-reboot",
-        "#al-save",
-        "#al-test",
-        "#ha-add",
-        "#ha-rtsp-save",
-        "#ha-mqtt-save",
-        "#tm-save",
-        "#tm-sync",
-        "#tm-browser",
-        "#pkg-refresh",
-        "#bk-save",
-        "#fw-toggle",
-        "#fw-add",
-        "[data-fwdel]",
-        "#fm-mkdir",
-        "#fm-upload-btn",
-        "[data-mv]",
-        "[data-rm]",
-    ] {
-        assert!(table.iter().any(|t| t == sel), "{sel} is not in ACTION_PERMS");
-    }
-}
-
-/// The self-signed certificate returns only after a question.
-#[test]
-fn the_custom_certificate_is_removed_after_a_question() {
-    let from = APP_JS.find(r##"on("#tls-revert", "click""##).unwrap();
-    let body = &APP_JS[from..from + APP_JS[from..].find("\n}));").unwrap()];
-    assert!(body.find("confirmDialog(").is_some_and(|q| q < body.find("post(").unwrap()), "{body}");
-    assert!(APP_JS.contains(r##"showIf("#tls-revert", s.server.custom_tls)"##));
-}
-
-/// One question resets a password: Cancel sends nothing, a box signs out the apps too.
-#[test]
-fn a_password_reset_asks_once() {
-    let from = APP_JS.find("reset_password: true").unwrap();
-    let start = APP_JS[..from].rfind("Number(b.dataset.reset)").unwrap();
-    let body = &APP_JS[start..from];
-    assert_eq!(body.matches("confirmDialog(").count(), 1, "{body}");
-    assert!(body.contains("option:") && body.contains("if (!yes) return;"), "{body}");
-}
-
-/// A follow-up poll of the status leaves the fields, where a person may type.
-#[test]
-fn a_status_poll_leaves_the_form_fields() {
-    for f in ["loadHa", "loadAuditForward"] {
-        let body = super::consistency::js_fn_body(APP_JS, f);
-        assert!(body.contains(&format!("{f}(since, true)")) && body.contains("poll"), "{f}");
-    }
-    let from = APP_JS.find(r##"bindForm("#edid-form""##).unwrap();
-    let body = &APP_JS[from..from + APP_JS[from..].find("\n});").unwrap()];
-    assert!(!body.contains("setTimeout(guard(loadSettings)"), "the other forms keep what is typed: {body}");
-}
-
-/// Each large file goes out with a progress bar.
-#[test]
-fn uploads_show_their_progress() {
-    assert!(!APP_JS.contains("{ raw: "), "an upload without progress");
-    for id in ["fm-progress", "bk-restore-progress"] {
-        assert!(INDEX_HTML.contains(&format!(r#"<progress id="{id}""#)), "{id}");
-    }
-}
-
-/// The keyboard reaches each link: a link without an address takes no focus.
-#[test]
-fn every_link_takes_the_keyboard_focus() {
-    let mut bad = vec![];
-    for (name, src) in [("index.html", INDEX_HTML), ("app.js", APP_JS), ("pure.js", PURE_JS)] {
-        for part in src.split("<a ").skip(1) {
-            let tag = part.split('>').next().unwrap();
-            if !tag.contains("href=") {
-                bad.push(format!("{name}: <a {tag}>"));
-            }
-        }
-    }
-    assert!(bad.is_empty(), "{bad:#?}");
-    assert!(!INDEX_HTML.contains(r#"id="fm-upload" class="hidden""#), "a hidden file field takes no focus");
-    let mut c = page();
-    js(&mut c, "(globalThis.fmtTime = String, 0)");
-    let rows = js(&mut c, r#"fileRows({ path: "/", entries: [{ name: "<d>", kind: "dir" }, { name: "f", kind: "file" }] })"#);
-    assert_eq!(rows.matches("<a href").count(), 1, "the folder is a link: {rows}");
-    assert!(rows.contains("&lt;d&gt;</a>") && !rows.contains("<d>"), "{rows}");
-}
-
-/// A browser that shows no PDF in a closed frame: the viewer says what to do.
-#[test]
-fn a_pdf_has_a_download_note() {
-    let body = super::consistency::js_fn_body(APP_JS, "openViewer");
-    assert!(body.contains("do not show a PDF here. Download it instead."));
-}
-
-/// Live preview has the power buttons, for accounts without the Settings card.
-#[test]
-fn the_preview_has_the_power_buttons() {
-    let from = INDEX_HTML.find(r#"<section data-page="preview""#).unwrap();
-    let page = &INDEX_HTML[from..from + INDEX_HTML[from..].find("</section>").unwrap()];
-    assert!(page.contains(r#"id="pv-power" data-perm="power.control""#));
-    assert!(APP_JS.contains("preview: loadPvPower"));
-}
-
-/// Messages stack in one place; a phone has Sign out in the menu.
-#[test]
-fn messages_stack_and_a_phone_can_sign_out() {
-    assert!(super::consistency::js_fn_body(include_str!("../../web/ui.js"), "toast").contains(r#"box.id = "toasts""#));
-    let css = include_str!("../../web/src/app.css");
-    let line = |sel: &str| css.lines().find(|l| l.trim_start().starts_with(sel)).unwrap_or_else(|| panic!("{sel}"));
-    assert!(line("#toasts {").contains("fixed") && !line(".toast {").contains("fixed"));
-    assert!(INDEX_HTML.contains(r#"<button class="sidebar-link lg:hidden" type="button" id="btn-logout2">Sign out</button>"#));
-}
-
-/// New recovery codes are shown once and kept nowhere: the dialog that shows them
-/// runs here, with stand-ins for the page.
-#[test]
-fn the_recovery_codes_are_shown() {
-    let mut c = page();
-    let app = include_str!("../../web/app.js");
-    let whole = |name: &str| {
-        let f = &app[app.find(&format!("function {name}(")).unwrap()..];
-        &f[..f.find("\n}\n").unwrap() + 2]
-    };
-    let (body, text) = (whole("showRecoveryCodes"), whole("recoveryCodesText"));
-    let stand_ins = r##"
-        var shown = "", state = { user: "admin" }, location = { hostname: "tapkvm.local", host: "tapkvm.local" };
-        var Blob = function () {}, fileUrl = (b, name) => "blob:" + name, dropFile = () => {};
-        var dialog = (html) => { shown = html; }, $ = () => ({ addEventListener() {} });
-    "##;
-    c.eval(Source::from_bytes(&format!("{stand_ins}\n{text}\n{body}\nshowRecoveryCodes(['aaaaa-bbbbb', 'ccccc-ddddd']);")))
-        .unwrap_or_else(|e| panic!("the dialog does not open: {e}"));
-    assert_eq!(js(&mut c, "shown.includes('aaaaa-bbbbb') && shown.includes('ccccc-ddddd') && shown.includes('.txt')"), "true");
-}
-
-// ------------------------------------------------------------------ system updates (D197)
-
-/// The page as it is while an answer of `GET /api/jobs/system_updates` is shown.
-const SU: &str = r#"var SU = { job: { schedule: "monthly" }, day: "first-sunday", from: "03:00", to: "05:00",
-    when: "the first Sunday of the month, 03:00 to 05:00", next: 99, clock_trusted: true, refused: null,
-    helper: { pm: "apt", running: false, run: { id: 5, status: "done", step: "finish", message: "2 packages updated", notes: [],
-      changes: [{ name: "openssl", old: "3.5.1", new: "3.5.2" }, { name: "new", new: "1" }, { name: "gone", old: "2" }] } },
-    restart: { mode: "ask", countdown: null, pending: null, checked: null } };
-  var W = { run: 5, reason: "a new kernel is installed", automatic: false, after: null, postpones_left: 3, blocked: null, requested: false };
-  var su = (o) => ({ ...SU, ...o }); var T = (t) => "t" + t;
-  var wait = (p, r) => su({ restart: { ...SU.restart, ...r, pending: { ...W, ...p } } });"#;
-
-fn su_page() -> Context {
-    let mut c = page();
-    c.eval(Source::from_bytes(SU)).unwrap();
-    c
-}
-
-#[test]
-fn the_day_of_the_system_updates_fits_the_form() {
-    let mut c = su_page();
-    assert_eq!(js(&mut c, r#"suDay("last-friday")"#), r#"{"nth":"last","weekday":"friday","date":1}"#);
-    assert_eq!(js(&mut c, r#"suDay("15")"#), r#"{"nth":"date","weekday":"sunday","date":15}"#);
-    for d in ["first-sunday", "fourth-monday", "1", "31"] {
-        assert_eq!(js(&mut c, &format!("suDayKey(suDay('{d}'))")), format!("\"{d}\""));
-        assert!(crate::os_updates::window::Day::parse(d).is_some());
-    }
-}
-
-#[test]
-fn the_system_updates_card_says_how_it_stands() {
-    let mut c = su_page();
-    let mut t = |e: &str| js(&mut c, e);
-    assert_eq!(t("suChip(SU)"), r#"["monthly","ok"]"#);
-    assert_eq!(t("suChip(su({ job: { schedule: 'off' } }))"), r#"["off",""]"#);
-    assert_eq!(t("suChip(wait({}))"), r#"["restart needed","warn"]"#);
-    assert_eq!(t("suChip(su({ helper: { unsupported: 'no package manager' } }))"), r#"["not available",""]"#);
-    assert_eq!(t("suChip(su({ helper: { error: 'no answer' } }))"), r#"["unknown","warn"]"#);
-    assert_eq!(t("suChip(su({ helper: { running: true, run: { step: 'install' } } }))"), r#"["running…",""]"#);
-    assert_eq!(t("suChip(su({ helper: { running: false, run: { status: 'failed' } } }))"), r#"["last run failed","err"]"#);
-    let rows = t("suRows(SU, T)");
-    assert!(rows.contains("t99") && rows.contains("t5: done. 2 packages updated"), "{rows}");
-    assert!(t("suRows(su({ helper: { running: true, run: { step: 'install' } } }), T)").contains("installing the updates"));
-    assert!(t("suRows(su({ refused: { at: 7, text: 'a recording runs' } }), T)").contains("t7: a recording runs"));
-    assert!(!t("suRows(su({ job: { schedule: 'off' }, next: null }), T)").contains("\"Next\",\"t"));
-    // Without an answer of the helper, the card says only what the server recorded.
-    let r = t("suRows(su({ helper: { error: 'no answer' } }), T)");
-    assert!(!r.contains("never") && r.contains("no answer"), "{r}");
-    let r = t("suRows(su({ helper: { error: 'no answer' }, job: { schedule: 'monthly', last: 6, result: '2 packages updated' } }), T)");
-    assert!(r.contains(r#"["Last run","t6: 2 packages updated"]"#), "{r}");
-    assert!(t("suRows(su({ helper: { running: false } }), T)").contains(r#"["Last run","never"]"#));
-    // The page and the program use the same words for a step.
-    for s in ["start", "lock", "repair", "lists", "install", "autoremove", "clean", "finish"] {
-        let step: crate::system_updates::Step = serde_json::from_value(serde_json::json!(s)).unwrap();
-        assert_eq!(t(&format!("SU_STEPS.{s}")), format!("\"{}\"", step.text()));
-    }
-}
-
-#[test]
-fn the_package_list_shows_both_versions_escaped() {
-    let mut c = su_page();
-    let html = js(&mut c, "suChanges(SU.helper.run.changes)");
-    assert!(html.contains("3.5.1") && html.contains("3.5.2") && html.contains("new package") && html.contains("removed"), "{html}");
-    assert_eq!(js(&mut c, "suChanges([])"), r#""""#, "the page says that there is nothing");
-    let html = js(&mut c, r#"suChanges([{ name: "<img src=x>", old: "<b>", new: "<i>" }])"#);
-    assert!(!html.contains("<img") && !html.contains("<b>") && !html.contains("<i>"), "{html}");
-}
-
-#[test]
-fn a_waiting_restart_offers_now_and_later() {
-    let mut c = su_page();
-    let mut t = |e: &str| js(&mut c, e);
-    assert_eq!(t("suWaiting(SU, T)"), "null");
-    let w = t("suWaiting(wait({}), T)");
-    assert!(w.contains("a new kernel is installed") && w.contains(r#""now":true,"later":true"#), "{w}");
-    let w = t("suWaiting(wait({ after: 50, blocked: 'postponed by anna' }), T)");
-    assert!(w.contains("Postponed to t50") && w.contains(r#""later":false"#) && !w.contains("by anna"), "{w}");
-    let w = t("suWaiting(wait({ automatic: true, blocked: 'anna watches' }, { mode: 'needed' }), T)");
-    assert!(w.contains("In the window, the device restarts by itself") && w.contains("anna watches"), "{w}");
-    assert!(t("suWaiting(wait({}, { countdown: 125 }), T)").contains("in 2:05"));
-    let w = t("suWaiting(wait({}, { mode: 'never' }), T)");
-    assert!(w.contains(r#""now":true,"later":false"#), "nothing to postpone: {w}");
-    let w = t("suWaiting(wait({ requested: true }), T)");
-    assert!(w.contains(r#""now":false,"later":false"#), "{w}");
-}
-
-#[test]
-fn the_restart_banner_counts_down_and_offers_an_hour() {
-    let mut c = su_page();
-    let mut t = |e: &str| js(&mut c, e);
-    assert_eq!(t("restartNote(null)"), "null");
-    assert_eq!(t("restartNote({ reason: 'x', can_postpone: false })"), "null", "called off");
-    let n = t("restartNote({ seconds: 299, reason: 'a new kernel is installed', can_postpone: true })");
-    assert!(n.contains("4:59") && n.contains("a new kernel is installed") && n.contains(r#""hour":true"#), "{n}");
-    assert!(t("restartNote({ seconds: 0, reason: 'x', can_postpone: false })").contains("0:00"));
-}
-
-/// The countdown is on every page and for every sign-in: before `refresh` ends without
-/// `dashboard.view`. A poll of the card leaves the form fields alone (js_jobs.rs runs it).
-#[test]
-fn the_restart_banner_and_the_card_follow_the_server() {
-    let body = super::consistency::js_fn_body(APP_JS, "refresh");
-    let note = body.find("renderRestartNote(s.restart_notice)").expect("refresh shows the countdown");
-    assert!(note < body.find("if (!s.stream) return").unwrap());
-    let card = super::consistency::js_fn_body(APP_JS, "loadSysUpdates");
-    assert!(card.contains("if (first || !poll && !suEdited) fillSysUpdates(") && card.contains("BACKGROUND)"), "{card}");
-    let at = INDEX_HTML.find(r#"id="restart-note""#).unwrap();
-    assert!(at < INDEX_HTML.find(r#"<main class="page">"#).unwrap(), "above every page");
-    for sel in ["#su-form", "#su-run", "#su-restart", "#su-later", "#rn-hour", "#rn-window"] {
-        assert!(super::web_guards::action_perms().iter().any(|a| a.sel == sel), "{sel} is not in ACTION_PERMS");
-    }
 }
 
 /// D212: the list of capture card modes. A saved mode that the card does not have stays visible.
@@ -2509,8 +1483,6 @@ fn after_a_frame_that_is_left_out_the_preview_waits_for_a_keyframe() {
     assert_eq!(play("[true,0],[false,11],[false,3],[false,0],[true,0],[false,0]"), r#""D---DD""#);
     assert_eq!(play("[true,0],[true,50],[false,0]"), r#""DDD""#, "a keyframe is never left out");
     assert_eq!(play("[true,0],[false,0,2],[false,0,2],[true,0,2],[false,0,2,true],[false,0,2],[true,0,2]"), r#""D--D--D""#, "a new video");
-    let preview = include_str!("../../web/preview.js");
-    assert!(preview.contains("gate = frameGate(gate,") && !preview.contains("needKey = false"));
 }
 
 #[test]
@@ -2626,4 +1598,91 @@ fn the_second_stream_in_words() {
     assert_eq!(text("secondText({ second_ready: true })"), r#""ready, starts when a viewer needs it""#);
     assert_eq!(text("secondText({ second_ready: false, second_note: 'no room' })"), r#""not possible: no room""#);
     assert_eq!(text("[secondText({ second_ready: false }), secondText(undefined)]"), "[null,null]", "off, or an older server");
+}
+
+// ------------------------------------------------------------------ system updates (D197)
+
+/// The page as it is while an answer of `GET /api/jobs/system_updates` is shown.
+const SU: &str = r#"var SU = { job: { schedule: "monthly" }, day: "first-sunday", from: "03:00", to: "05:00",
+    when: "the first Sunday of the month, 03:00 to 05:00", next: 99, clock_trusted: true, refused: null,
+    helper: { pm: "apt", running: false, run: { id: 5, status: "done", step: "finish", message: "2 packages updated", notes: [],
+      changes: [{ name: "openssl", old: "3.5.1", new: "3.5.2" }, { name: "new", new: "1" }, { name: "gone", old: "2" }] } },
+    restart: { mode: "ask", countdown: null, pending: null, checked: null } };
+  var W = { run: 5, reason: "a new kernel is installed", automatic: false, after: null, postpones_left: 3, blocked: null, requested: false };
+  var su = (o) => ({ ...SU, ...o }); var T = (t) => "t" + t;
+  var wait = (p, r) => su({ restart: { ...SU.restart, ...r, pending: { ...W, ...p } } });"#;
+
+fn su_page() -> Context {
+    let mut c = page();
+    c.eval(Source::from_bytes(SU)).unwrap();
+    c
+}
+
+#[test]
+fn the_day_of_the_system_updates_fits_the_form() {
+    let mut c = su_page();
+    assert_eq!(js(&mut c, r#"suDay("last-friday")"#), r#"{"nth":"last","weekday":"friday","date":1}"#);
+    assert_eq!(js(&mut c, r#"suDay("15")"#), r#"{"nth":"date","weekday":"sunday","date":15}"#);
+    for d in ["first-sunday", "fourth-monday", "1", "31"] {
+        assert_eq!(js(&mut c, &format!("suDayKey(suDay('{d}'))")), format!("\"{d}\""));
+        assert!(crate::os_updates::window::Day::parse(d).is_some());
+    }
+}
+
+#[test]
+fn the_system_updates_card_says_how_it_stands() {
+    let mut c = su_page();
+    let mut t = |e: &str| js(&mut c, e);
+    assert_eq!(t("suChip(SU)"), r#"["monthly","ok"]"#);
+    assert_eq!(t("suChip(su({ job: { schedule: 'off' } }))"), r#"["off",""]"#);
+    assert_eq!(t("suChip(wait({}))"), r#"["restart needed","warn"]"#);
+    assert_eq!(t("suChip(su({ helper: { unsupported: 'no package manager' } }))"), r#"["not available",""]"#);
+    assert_eq!(t("suChip(su({ helper: { error: 'no answer' } }))"), r#"["unknown","warn"]"#);
+    assert_eq!(t("suChip(su({ helper: { running: true, run: { step: 'install' } } }))"), r#"["running…",""]"#);
+    assert_eq!(t("suChip(su({ helper: { running: false, run: { status: 'failed' } } }))"), r#"["last run failed","err"]"#);
+    let rows = t("suRows(SU, T)");
+    assert!(rows.contains("t99") && rows.contains("t5: done. 2 packages updated"), "{rows}");
+    assert!(t("suRows(su({ helper: { running: true, run: { step: 'install' } } }), T)").contains("installing the updates"));
+    assert!(t("suRows(su({ refused: { at: 7, text: 'a recording runs' } }), T)").contains("t7: a recording runs"));
+    assert!(!t("suRows(su({ job: { schedule: 'off' }, next: null }), T)").contains("\"Next\",\"t"));
+    // Without an answer of the helper, the card says only what the server recorded.
+    let r = t("suRows(su({ helper: { error: 'no answer' } }), T)");
+    assert!(!r.contains("never") && r.contains("no answer"), "{r}");
+    let r = t("suRows(su({ helper: { error: 'no answer' }, job: { schedule: 'monthly', last: 6, result: '2 packages updated' } }), T)");
+    assert!(r.contains(r#"["Last run","t6: 2 packages updated"]"#), "{r}");
+    assert!(t("suRows(su({ helper: { running: false } }), T)").contains(r#"["Last run","never"]"#));
+    // The page and the program use the same words for a step.
+    for s in ["start", "lock", "repair", "lists", "install", "autoremove", "clean", "finish"] {
+        let step: crate::system_updates::Step = serde_json::from_value(serde_json::json!(s)).unwrap();
+        assert_eq!(t(&format!("SU_STEPS.{s}")), format!("\"{}\"", step.text()));
+    }
+}
+
+#[test]
+fn a_waiting_restart_offers_now_and_later() {
+    let mut c = su_page();
+    let mut t = |e: &str| js(&mut c, e);
+    assert_eq!(t("suWaiting(SU, T)"), "null");
+    let w = t("suWaiting(wait({}), T)");
+    assert!(w.contains("a new kernel is installed") && w.contains(r#""now":true,"later":true"#), "{w}");
+    let w = t("suWaiting(wait({ after: 50, blocked: 'postponed by anna' }), T)");
+    assert!(w.contains("Postponed to t50") && w.contains(r#""later":false"#) && !w.contains("by anna"), "{w}");
+    let w = t("suWaiting(wait({ automatic: true, blocked: 'anna watches' }, { mode: 'needed' }), T)");
+    assert!(w.contains("In the window, the device restarts by itself") && w.contains("anna watches"), "{w}");
+    assert!(t("suWaiting(wait({}, { countdown: 125 }), T)").contains("in 2:05"));
+    let w = t("suWaiting(wait({}, { mode: 'never' }), T)");
+    assert!(w.contains(r#""now":true,"later":false"#), "nothing to postpone: {w}");
+    let w = t("suWaiting(wait({ requested: true }), T)");
+    assert!(w.contains(r#""now":false,"later":false"#), "{w}");
+}
+
+#[test]
+fn the_restart_banner_counts_down_and_offers_an_hour() {
+    let mut c = su_page();
+    let mut t = |e: &str| js(&mut c, e);
+    assert_eq!(t("restartNote(null)"), "null");
+    assert_eq!(t("restartNote({ reason: 'x', can_postpone: false })"), "null", "called off");
+    let n = t("restartNote({ seconds: 299, reason: 'a new kernel is installed', can_postpone: true })");
+    assert!(n.contains("4:59") && n.contains("a new kernel is installed") && n.contains(r#""hour":true"#), "{n}");
+    assert!(t("restartNote({ seconds: 0, reason: 'x', can_postpone: false })").contains("0:00"));
 }

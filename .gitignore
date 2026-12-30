@@ -7,7 +7,6 @@
 /dist
 /vendor
 *.corrupt-*
-/tools/tailwindcss-*
 /.cache
 /target-cross
 /target-cross-dev

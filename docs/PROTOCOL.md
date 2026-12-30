@@ -3,7 +3,7 @@
 This is everything a new client (iOS, Android, another desktop app) needs.
 The reference implementations are:
 - `crates/tapkvm-client/src/net.rs` (Rust)
-- `crates/tapkvm-server/web/preview.js` (browser, WebCodecs)
+- `portal/src/lib/stream.ts` (browser, WebCodecs)
 
 The wire types live in `crates/tapkvm-proto`.
 
@@ -439,7 +439,7 @@ Both parts are off by default and configured in Settings → Integrations → Ho
 - `tapkvm/<id>/state` (retained, every 30 s and within 2 s of a change): `{signal, input, resolution, viewers, audio, temperature, power_problem, power_flags, wifi_dbm, recording, source_power}`.
 - Commands (only with "Allow control"): `tapkvm/<id>/recording/set` `ON`/`OFF`, `tapkvm/<id>/rescan/press` `PRESS`, `tapkvm/<id>/power_wake/press` `PRESS`, `tapkvm/<id>/power_button/press` `PRESS`. Audited as actor `homeassistant`. Refused commands are audited once in 10 minutes.
 
-The plain-HTTP port (80) only redirects to HTTPS. On the setup hotspot (10.42.0.0/24) it serves the Wi-Fi setup page: `GET /` (with `/app.css`, `/setup.js` and the shared `/ui.js` and `/pure.js`), `GET /api/setup/status`, `POST /api/setup/scan`, `POST /api/setup/connect {ssid,password}`. If the port is not free at the start, the server tries again each 30 s. `GET /api/setup/status` answers only `{networks: [{ssid, signal, security}], last_error, connecting, mode, server_name}` (no saved networks, addresses or events: the page has no sign-in). After Connect the page asks for it every 5 s and shows `last_error` and the form again when the join failed.
+The plain-HTTP port (80) only redirects to HTTPS. On the setup hotspot (10.42.0.0/24) it serves the Wi-Fi setup page: `GET /` (with its files in `/assets/`), `GET /api/setup/status`, `POST /api/setup/scan`, `POST /api/setup/connect {ssid,password}`. If the port is not free at the start, the server tries again each 30 s. `GET /api/setup/status` answers only `{networks: [{ssid, signal, security}], last_error, connecting, mode, server_name}` (no saved networks, addresses or events: the page has no sign-in). After Connect the page asks for it every 5 s and shows `last_error` and the form again when the join failed.
 
 ## Through the tunnel (D174)
 

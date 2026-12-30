@@ -5,7 +5,7 @@ It must be possible to build TapKVM for a long time. This is a design goal (DECI
 - committed `Cargo.lock`
 - optional fully vendored sources
 - a pinned build image
-- no Node/npm.
+- no Node.js or npm for the server. Only a change of the admin page needs them ("Admin page").
 
 ## Production and development builds (D104)
 
@@ -218,17 +218,28 @@ cargo xtask sbom --check dist/prod/sbom.cdx.json # structural self-check
 ```
 It lists all crates of all platforms and features, so it is a superset of any single binary. Same `Cargo.lock` + `SOURCE_DATE_EPOCH` → same file.
 
-## Web GUI stylesheet (Tailwind CSS 4, no Node)
+## Admin page (Vue, `portal/`)
 
-- The GUI's CSS is compiled from `crates/tapkvm-server/web/src/app.css` into `crates/tapkvm-server/web/app.css`. That output is **committed and embedded into the binary**, so normal builds never need this step.
-- After changing classes in `index.html`, `setup.html` or `*.js`, run:
+The admin page and the Wi-Fi setup page are a Vue project in `portal/` (D225). The build writes
+static files into `crates/tapkvm-server/web/`. These files are **committed and compiled into the
+server**, so a build of the server needs no Node.js, no npm and no network.
+
+To change the page, you need the LTS version of Node.js (26.15 or later) with its npm. For the
+browser tests, you also need Google Chrome.
+
 ```bash
-scripts/build-css.sh            # or --watch while editing
+brew install node@26                 # or the package from nodejs.org
+scripts/build-portal.sh              # types, then the build into crates/tapkvm-server/web
+scripts/build-portal.sh --check      # types, lint, tests, and the committed build is up to date
+scripts/test-portal.sh               # the page in Chrome, from a test server
+scripts/build-portal.sh --audit      # known vulnerabilities in the packages
 ```
-- Only the files listed with `@source` in `web/src/app.css` are scanned (`source(none)`). Add new GUI files there.
-- It downloads the official **standalone** Tailwind CLI (v4.3.5) once.
-  - The binary's SHA-256 is recorded in `tools/tailwind.sha256` on first use, and later runs refuse a changed binary.
-  - Commit `tools/tailwind.sha256`. The binary itself is in `~/.cache/tapkvm/tools/`.
+
+- **To see a change immediately:** start `scripts/dev-server.sh`. Then run `TAPKVM_BOX=http://127.0.0.1:8081 npm run dev` in `portal/`.
+- **Commit the output** in `crates/tapkvm-server/web/` together with the change in `portal/`. `scripts/check.sh` builds the page again and compares the files.
+- **Packages:** `package.json` has exact versions, and `package-lock.json` has the hash of each package. No package can run a program at its installation (`portal/.npmrc`).
+- **To update the packages:** run `npm outdated` and `npm install <name>@latest` in `portal/`. Then run the three scripts above. TypeScript stays at version 6 until `vue-tsc` and `typescript-eslint` can use version 7.
+- **Licences:** the build collects the licence texts of all that the page contains. The box shows them at `/licenses.txt`.
 
 ## Dependency updates
 

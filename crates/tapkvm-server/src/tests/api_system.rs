@@ -632,14 +632,6 @@ async fn an_auditor_reads_the_update_status_but_not_the_linux_users() {
     let aud = web(&app, "aud", "user-password-1").await;
     assert_eq!(aud.get("/api/update").await.status, S::OK);
     assert_eq!(aud.get("/api/ssh/users").await.status, S::FORBIDDEN);
-    let body = super::consistency::js_fn_body(include_str!("../../web/app.js"), "loadSystem");
-    assert!(body.contains("systemLoads(") && !body.contains("await "), "each card on its own, nothing awaited: {body}");
-    let mut c = super::js::page();
-    assert_eq!(super::js::js(&mut c, "SYSTEM_LOADS[0].load"), "\"loadUpdate\"", "the update card first");
-    assert!(include_str!("../../web/app.js").contains("const SYSTEM_LOADERS = { loadUpdate,"));
-    assert!(!body.contains("/api/ssh/users"), "Linux users load in their own function: {body}");
-    let lx = super::consistency::js_fn_body(include_str!("../../web/app.js"), "loadLinuxUsers");
-    assert!(lx.contains("Unlock") && lx.contains("can(\"ssh.manage\")"), "{lx}");
     let _ = std::fs::remove_dir_all(dir);
 }
 

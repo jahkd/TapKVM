@@ -2,14 +2,14 @@
 
 **Read this first when you take over.** Keep it current. A person who changes the state, priorities or known issues updates this file in the same commit.
 
-*Last updated: 2026-12-30 (D1–D224, server release 1.6.1, client release 1.6.1: each program finds the releases of its own part (D179). The admin page (D180) and the Android app (D183) fit more screens, and the desktop client has a new look (D182). GitHub builds production only (D181). The admin page opens over the internet from the apps (D185), and Remote Desktop and VNC are gone (D186). Each part has its own version, changelog, tag and release (D190), and a joint release can have the files of both (D199).)*
+*Last updated: 2026-12-30 (D1–D225, server release 1.6.1, client release 1.6.1: each program finds the releases of its own part (D179). The admin page (D180) and the Android app (D183) fit more screens, and the desktop client has a new look (D182). GitHub builds production only (D181). The admin page opens over the internet from the apps (D185), and Remote Desktop and VNC are gone (D186). Each part has its own version, changelog, tag and release (D190), and a joint release can have the files of both (D199).)*
 
 ## Now (state in one screen)
 
 **Built and verified in software:**
 - **Server:** capture supervisor with recovery ladder and software fallback, quality ladder, HDMI-in mode picker (default 720p at the rate of the source, D45, D94). Also audio, RAM database with verified flush, hash-chained audit trail, root helper `netd`.
 - **Accounts and security:** argon2id passwords, TOTP with downloadable recovery codes, elevation, granular permissions with seeded groups and no privilege escalation (D49, D60). One-time sign-in link for root in each build (D188). Security checks page with Lynis (D53), crawler and AI-agent blocking (D63), stream cipher choice (D59), optional unencrypted LAN video (D62).
-- **Admin web page** (Tailwind 4, offline): dashboard, live preview with remote keyboard/mouse/touch/gamepad, users and groups, Wi-Fi and hotspot, SSH keys and key generator. Also Linux users and sudoers, file manager, network shares (D55), connected devices (D54), session times (D56), web terminal (D66). Also kernel modules and packages (D67), backup/restore, self-update.
+- **Admin web page** (Vue and Tailwind 4 in `portal/`, offline): dashboard, live preview with remote keyboard/mouse/touch/gamepad, users and groups, Wi-Fi and hotspot, SSH keys and key generator. Also Linux users and sudoers, file manager, network shares (D55), connected devices (D54), session times (D56), web terminal (D66). Also kernel modules and packages (D67), backup/restore, self-update.
 - **Other ways in:** native Rust client, a window program (D144 removed the headless client and its TV box service). RTSP and MQTT for Home Assistant (D43). Also a uci-style settings command line (D64).
 - **Remote keyboard and mouse** through the USB gadget (D44): relative or absolute mouse, mouse capture, USB speed and current options.
 - **Boards and GPUs:** Pi Zero 2 W/3/4/5, Rockchip, Jetson, i.MX, RISC-V, x86 with NVENC/VA-API (D47, D48). One installer for apt, dnf/yum and pacman (D91, openSUSE dropped in 1.0.15, D145).
@@ -225,7 +225,7 @@ scripts/pi-smoke.sh <user>@<host>             # health + a real viewer session o
 ```
 
 ## Where the knowledge is
-- Why: `docs/DECISIONS.md` (D1–D224).
+- Why: `docs/DECISIONS.md` (D1–D225).
 - Who can do what: `docs/ACCESS.md` (generated, checked by a test).
 - Use: `docs/USER-GUIDE.md`. Setup: `docs/SETUP.md`. Boards: `docs/HARDWARE.md`.
 - What changed: `CHANGELOG-server.md`, `CHANGELOG-client.md`, and `CHANGELOG.md` up to 1.3.0. History per session: `docs/devlog/`.

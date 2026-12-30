@@ -31,20 +31,40 @@ const FIRMWARE_TARGETS: [&str; 2] = ["thumbv6m-none-eabi", "thumbv8m.main-none-e
 
 /// Components that aren't Rust crates: (name, version, licence, where, what for).
 const OTHER: &[(&str, &str, &str, &str, &str)] = &[
-    ("xterm.js (`@xterm/xterm`)", "6.0.0", "MIT", "`crates/tapkvm-server/web/lib/xterm/` (with its LICENSE)", "the web terminal (D66)"),
-    ("xterm.js fit add-on (`@xterm/addon-fit`)", "0.11.0", "MIT", "`crates/tapkvm-server/web/lib/xterm/`", "the web terminal (D66)"),
+    ("Vue (`vue`)", "3.5.48", "MIT", "the server program, built from `portal/` (licence text in `/licenses.txt`)", "the admin page (D225)"),
+    (
+        "Vue Router (`vue-router`)",
+        "5.7.7",
+        "MIT",
+        "the server program, built from `portal/` (licence text in `/licenses.txt`)",
+        "the addresses of the admin page (D225)",
+    ),
+    (
+        "xterm.js (`@xterm/xterm`)",
+        "6.0.0",
+        "MIT",
+        "the server program, built from `portal/` (licence text in `/licenses.txt`)",
+        "the web terminal (D66)",
+    ),
+    (
+        "xterm.js fit add-on (`@xterm/addon-fit`)",
+        "0.11.0",
+        "MIT",
+        "the server program, built from `portal/` (licence text in `/licenses.txt`)",
+        "the web terminal (D66)",
+    ),
     (
         "Inter typeface",
         "4.x (variable)",
         "OFL-1.1",
-        "`crates/tapkvm-server/web/fonts/` (with Inter-LICENSE.txt)",
+        "the server program, built from `portal/` (licence text in `/licenses.txt`)",
         "the admin page's font (D96)",
     ),
     (
         "Tailwind CSS",
-        "v4.3.5",
+        "4.3.5",
         "MIT",
-        "generated `crates/tapkvm-server/web/app.css` (the CLI is a build tool, not shipped)",
+        "the server program, built from `portal/` (licence text in `/licenses.txt`)",
         "the admin page's styles",
     ),
     (

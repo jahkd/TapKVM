@@ -307,7 +307,7 @@ Install on a phone or emulator with `adb install -r dist/prod/bin/android/tapkvm
 | `android/DESIGN.md` | colours, type, spacing and motion (Google's DESIGN.md format) |
 | `crates/tapkvm-client/src/touch_theme.rs` | the colours, tested for contrast on the host. `Theme.kt` uses the same values. |
 
-The launcher icons are rendered from `crates/tapkvm-server/web/logo.svg` by
+The launcher icons are rendered from `portal/public/logo.svg` by
 `cargo xtask icons`, like every other TapKVM icon.
 
 ## Found on Android

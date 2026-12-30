@@ -240,7 +240,7 @@ Then deploy a **development** build to the device:
 - [ ] The slide-in menu by touch and by keyboard (Tab, Enter, Escape).
 - [ ] The hotspot setup page on a phone, in both themes.
 - [ ] No errors in the browser console on any page.
-- [ ] Then split `app.js` into modules page by page (ROADMAP 4.4), and check each page again. Make the style policy stricter with the terminal open (4.7).
+- [ ] Make the style policy stricter with the terminal open (4.7).
 
 ## B16 — Other boards and architectures
 

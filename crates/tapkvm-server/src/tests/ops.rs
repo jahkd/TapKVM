@@ -469,17 +469,25 @@ async fn setup_portal_serves_the_shared_scripts() {
         _ => NetdResponse::err("unexpected"),
     });
     let (app, _rx, dir) = test_app_netd("portal-js", &n);
-    for (path, has) in [("/ui.js", "function bindForm("), ("/pure.js", "function validateForm("), ("/setup.js", "bindForm(")] {
-        let (st, h, body) = portal_req(&app, "10.42.0.7", "GET", path, None).await;
+    let (st, _, page) = portal_req(&app, "10.42.0.7", "GET", "/", None).await;
+    let page = String::from_utf8_lossy(&page).into_owned();
+    assert!(st == S::OK && page.contains("TapKVM Wi-Fi setup"), "{st}: {page}");
+    // Each script and style that the page names is there, without a sign-in.
+    let files: Vec<&str> = page.split(['"', '\'']).filter(|p| p.starts_with("/assets/") || *p == "/theme.js").collect();
+    assert!(files.iter().any(|f| f.ends_with(".css")) && files.iter().filter(|f| f.ends_with(".js")).count() >= 2, "{files:?}");
+    for path in files {
+        let (st, h, _) = portal_req(&app, "10.42.0.7", "GET", path, None).await;
         assert_eq!(st, S::OK, "{path}");
-        assert!(h["content-type"].to_str().unwrap().contains("javascript"), "{path}: {h:?}");
-        assert!(String::from_utf8_lossy(&body).contains(has), "{path} lacks {has}");
+        let kind = h["content-type"].to_str().unwrap();
+        assert!(kind.contains(if path.ends_with(".css") { "css" } else { "javascript" }), "{path}: {kind}");
     }
-    // The admin page's own scripts stay off the hotspot.
-    for path in ["/app.js", "/preview.js", "/index.html"] {
+    // The admin page stays off the hotspot.
+    for path in ["/index.html", "/system/jobs", "/manifest.webmanifest"] {
         let (st, h, _) = portal_req(&app, "10.42.0.7", "GET", path, None).await;
         assert!(st.is_redirection() && h["location"] == "http://10.42.0.1/", "{path}: {st}");
     }
+    let (st, _, _) = portal_req(&app, "10.42.0.7", "GET", "/assets/none.js", None).await;
+    assert_eq!(st, S::NOT_FOUND);
     let _ = std::fs::remove_dir_all(dir);
 }
 

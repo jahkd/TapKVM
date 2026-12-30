@@ -50,13 +50,23 @@ The Docker suite gets the wear question from `serve --simulate-disk-wear` (devel
 | `tests::api_more` (17), `tests::api_settings` (25), `tests::api_system` (15) | Router + fake root helper | Storage locations, USB drives and shares, Security checks fixes, status, logs and the audit export. Settings pages and updates. The root-helper pages (Wi-Fi, hotspot, reboot and save, diagnostics, restore, SSH, Linux users, files). The tests cover success, what gets to the helper, the audit trail and each refusal |
 | `tests::background` (26), `tests::netd_extra` (51) | Fake root helper, scripted programs, local TCP/UDP/TLS collectors, a temporary root for system files | Background jobs. **Updates**: a job that was killed gets an end, and a slow job is not taken for a dead one. A damaged release is never the way back. Each end that is not "installed" gives one audit entry and one alert. The checks and fixes of the root helper, which never touch the real system |
 | `tests::protocols` (3), `tests::shells` (3), `tests::viewer` (5) | Real TCP listeners | RTSP in every session state. Web terminal and serial console sessions. Power control, preview sign-in and the end of control over the viewer WebSocket |
-| `tests::web_guards` (18) | The source of the page | Admin page guards for each class of problem (1.0.14). Inserted text is escaped. Timers are named and cleared. Destructive actions ask first. Elevated downloads unlock first. Every control carries the permission that its route needs. Handlers on static elements are added once |
 | `tests::notices` (8) | Router + fake root helper | The bell (D161). A long action is a task that only permitted users see. Read and dismiss are for each user. Important events and jobs become alerts |
 | `tests::hardening` (32) | Router, control socket, stream | The audit fixes of 1.2.0 (D175). Open codes end with the account, the password or the access. One user manager always stays. Rate limits for each IPv6 /64 network and for the tunnel. The command line for remote access. An action or an upload stays in the audit trail when the browser disconnects |
 | `tunnel::tests` (34), `netd_tunnel::tests` (24), `tests::api_tunnel` (3) | The tunnel listener, the root helper with fake downloads, the router | Remote access (D159, D174) and the admin page over the internet (D185). Only the routes of the apps answer, and the admin page while its switch is on. The settings page and its refusals |
 | `tests::help_text` (11) | The source of the page and the command line as text | The rules for the text that a user reads (D165) |
 
-**The JavaScript of the admin page** (`tests::js`, 89 tests, some of them property tests over thousands of random layouts and arrivals). `web/pure.js` holds the helpers that touch neither the page nor the network (HTML escaping, formatters, the package-name rule, the keyboard mapping for remote control). `cargo test` runs that file in a JavaScript engine written in Rust, so there is still no Node anywhere (D68). For each new helper, add a new case in `src/tests/js.rs`. For code that needs a page, the static checks in `tests::consistency` and manual tests against the test server (§2) give the coverage.
+**The admin page** has three levels of tests (D225):
+
+| Tests | How | What |
+|---|---|---|
+| `portal/src/**/*.test.ts` | Vitest, each page or component on its own with a box that the test plays | What a person sees, what the page sends, and what it does after a failure |
+| `portal/src/guards/` | the source of all pages | One rule for each class of problem. A destructive action asks first. Each action has the permission that its route needs. Each field has a label, limits and marks for password managers. No text goes into the page as HTML |
+| `portal/e2e/` (`scripts/test-portal.sh`) | Chrome, with the page from a real server and its content policy | Each page at three screen sizes, the addresses, the live preview with real video, the terminal and the Wi-Fi setup page |
+
+`portal/src/lib/pure.js` has the helpers that touch neither the page nor the network. `cargo test`
+runs that file in a JavaScript engine written in Rust and compares it with the rules of the server
+(`tests::js`, D68). `tests::help_text` reads the texts of the pages, and compares the names of
+pages and cards with those in the documents.
 
 **Unit tests next to the code** also cover these parts:
 - the command line (`cli.rs`: assignments, staging, argument shapes)

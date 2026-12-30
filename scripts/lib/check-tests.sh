@@ -42,8 +42,8 @@ LIMITS = [
     ("ste-words", STE, r"\b(?:limit, lone = \[\], 0,|limit = 20 if .* else) (\d+)", "higher"),
     ("ste-words-step", STE, r"\blimit = (\d+) if", "higher"),
     ("ste-sentences", STE, r"len\(sentences\(text\)\) > (\d+)", "higher"),
-    ("help-characters", SERVER_TESTS + "help_text.rs", r"\bt\.chars\(\)\.count\(\) > (\d+)", "higher"),
-    ("details-characters", SERVER_TESTS + "help_text.rs", r"\btext\.chars\(\)\.count\(\) > (\d+)", "higher"),
+    ("help-characters", "portal/src/guards/texts.test.ts", r"\bl\.text\.length > (\d+)", "higher"),
+    ("details-characters", "portal/src/guards/texts.test.ts", r"\bd\.text\.length > (\d+)", "higher"),
 ] + [("warnings-" + posixpath.basename(f)[:-3], f, r"-D warnings", "count") for f in
      (GATE, "scripts/build-android.sh", "scripts/build-firmware.sh", "scripts/lib/check-windows.sh", "scripts/lib/check-macos.sh")]
 

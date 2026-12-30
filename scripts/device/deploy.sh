@@ -70,7 +70,7 @@ fi
 # neither the login account nor the service account can change it. That needs
 # sudo without a password over SSH; without it, the old place in the home
 # folder is used and said so.
-EXCLUDES=(--exclude /dist --exclude target --exclude target-cross --exclude .rust --exclude .dev --exclude .git --exclude .cache --exclude tools --exclude vendor --exclude logs)
+EXCLUDES=(--exclude /dist --exclude node_modules --exclude target --exclude target-cross --exclude .rust --exclude .dev --exclude .git --exclude .cache --exclude tools --exclude vendor --exclude logs)
 if "${SSH[@]}" "$HOST" 'sudo -n true' 2>/dev/null; then
   RDIR=/opt/tapkvm/src
   say "Copying the project to $HOST:$RDIR (owned by root)"

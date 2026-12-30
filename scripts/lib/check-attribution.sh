@@ -26,7 +26,7 @@ CURSOR='\bCursor\b([^:<;(a-zA-Z]|$)'
 # Files that list crawler user agents (D63).
 # File names: the names above, and tools' rule or settings files (.cursorrules …).
 FILE_NAMES="$NAMES|(^|/)\\.(cursor|windsurf|aider|continue)[a-z]*(/|\\.|$)"
-CRAWLER_FILES='^(crates/tapkvm-server/src/web\.rs|crates/tapkvm-server/web/robots\.txt|crates/tapkvm-server/src/tests/api\.rs)$'
+CRAWLER_FILES='^(crates/tapkvm-server/src/web\.rs|(crates/tapkvm-server/web|portal/public)/robots\.txt|crates/tapkvm-server/src/tests/api\.rs)$'
 SELF='scripts/lib/check-attribution.sh'
 
 bad=0

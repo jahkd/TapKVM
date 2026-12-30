@@ -797,8 +797,8 @@ fn schema_limits(page: &serde_json::Value) -> serde_json::Value {
     serde_json::Value::Object(out)
 }
 
-/// GC9: the limits the page checks (pure.js `FORM_LIMITS`, and the fields'
-/// min/max in index.html) are the server's: fail2ban, the shortest
+/// GC9: the limits the page checks (pure.js `FORM_LIMITS`; the portal's forms.test.ts
+/// compares each field with it) are the server's: fail2ban, the shortest
 /// password, the hotspot password, the accept-risk reason, the uplink budget.
 #[tokio::test]
 async fn the_page_and_the_server_check_the_same_limits() {
@@ -823,24 +823,6 @@ async fn the_page_and_the_server_check_the_same_limits() {
         "schema": schema_limits(&page["schema"]),
     });
     assert_eq!(page, want, "pure.js FORM_LIMITS");
-    // The fields say the same (the browser's own limits on typing).
-    let html = include_str!("../../web/index.html");
-    let field = |sel: &str| -> (i64, i64) {
-        let at = html.find(sel).unwrap_or_else(|| panic!("{sel}"));
-        let tag = &html[html[..at].rfind('<').unwrap()..at + html[at..].find('>').unwrap()];
-        let attr =
-            |n: &str| tag.split(&format!(" {n}=\"")).nth(1).and_then(|x| x.split('"').next()).and_then(|x| x.parse().ok()).unwrap_or(-1);
-        (attr("min"), attr("max"))
-    };
-    for (sel, (lo, hi)) in [
-        ("name=\"maxretry\"", f2b.maxretry),
-        ("name=\"findtime_min\"", f2b.findtime_min),
-        ("name=\"bantime_min\"", f2b.bantime_min),
-        ("id=\"q-budget\"", crate::api::BUDGET_KBPS),
-    ] {
-        assert_eq!(field(sel), (i64::from(lo), i64::from(hi)), "{sel}");
-    }
-    assert_eq!(field("id=\"sr-min\""), (min, max));
 }
 
 /// Item 16 GF3 (3): every number limit of pure.js FORM_LIMITS.schema at its

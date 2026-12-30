@@ -19,8 +19,8 @@
     4. git hooks (.githooks)
     5. verify: cargo build + cargo test
   The project folder holds only the project: builds, toolchain and logs live in
-  the cache folder. The web styles (app.css) are committed, so Windows needs no
-  Tailwind; changing them needs scripts/build-css.sh (Linux/macOS or WSL).
+  the cache folder. The built admin page is committed, so Windows needs no
+  Node.js. To change the page, use scripts/build-portal.sh (Linux, macOS or WSL).
 #>
 param(
   [switch]$Yes,

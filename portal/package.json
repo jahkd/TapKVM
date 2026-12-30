@@ -1,0 +1,49 @@
+{
+  "name": "tapkvm-portal",
+  "version": "0.0.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vue-tsc --build && vite build",
+    "type-check": "vue-tsc --build",
+    "test": "vitest run",
+    "e2e": "playwright test",
+    "lint": "eslint ."
+  },
+  "engines": {
+    "node": ">=26.15.0"
+  },
+  "dependencies": {
+    "@xterm/addon-fit": "0.11.0",
+    "@xterm/xterm": "6.0.0",
+    "vue": "3.5.48",
+    "vue-router": "5.7.7"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1",
+    "@tailwindcss/vite": "4.3.5",
+    "@tsconfig/node26": "26.0.2",
+    "@types/jsdom": "30.0.0",
+    "@types/node": "26.6.12",
+    "@vitejs/plugin-vue": "6.1.2",
+    "@vitest/eslint-plugin": "1.6.30",
+    "@vue/eslint-config-typescript": "14.9.0",
+    "@vue/test-utils": "2.6.0",
+    "@vue/tsconfig": "0.9.1",
+    "eslint": "10.17.0",
+    "eslint-plugin-vue": "10.14.0",
+    "jiti": "2.7.0",
+    "jsdom": "31.3.0",
+    "tailwindcss": "4.3.5",
+    "typescript": "6.0.3",
+    "vite": "8.4.6",
+    "vitest": "5.1.2",
+    "vue-tsc": "3.4.5"
+  },
+  "overrides": {
+    "glob": "15.0.20",
+    "minimatch": "11.0.31"
+  }
+}

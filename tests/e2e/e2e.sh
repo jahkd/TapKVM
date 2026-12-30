@@ -528,9 +528,21 @@ check "package manager detected" sh -c "curl -sk -b $CJ -m 120 $B/api/system/pac
 # D53/D55: security checks and shares answer with the root helper's facts
 check "security checks: summary and root facts" sh -c "curl -sk -b $CJ $B/api/compliance | jq -e '(.summary.pass + .summary.warn + .summary.fail) >= 15 and ([.checks[].id] | index(\"ssh_password\") != null and index(\"session_limits\") != null and index(\"db_flush\") != null)'"
 expect_eq "unknown fix refused" "$(code -H "$J" -H "x-csrf-token: $CSRF" -d '{"id":"rm -rf"}' "$B/api/compliance/fix")" 400
-# Item 17: the help text names real places and the system disk. "SD card"
-# stays only where SD cards are the subject (Health, the disk list, wear).
-expect_eq "admin page: SD card only where it is the subject" "$(curl -sk "$B/" | grep -o 'SD card' | wc -l | tr -d ' ')" 5
+# Item 17: the help text names real places and the system disk. The guards in
+# portal/src/guards/texts.test.ts keep "SD card" to the pages about disks.
+# D225: the box itself serves the admin page: each file that the page names,
+# and the page again at the address of a card.
+page_files() {
+  local f n=0
+  for f in $(curl -sk "$B/" | grep -oE '(src|href)="/[^"]+"' | cut -d'"' -f2); do
+    n=$((n + 1))
+    [ "$(code "$B$f")" = 200 ] || { echo "$f does not load"; return 1; }
+  done
+  [ "$n" -ge 6 ] || { echo "the page names $n files"; return 1; }
+}
+check "admin page: each file that it names loads" page_files
+expect_eq "admin page: the address of a page gives the admin page" "$(curl -sk "$B/system/jobs" | cksum)" "$(curl -sk "$B/" | cksum)"
+expect_eq "admin page: a script that does not exist is not the page" "$(code "$B/assets/none.js")" 404
 expect_eq "security checks: no page names that don't exist" "$(get /api/compliance | grep -c -e 'System → Backup' -e 'Settings → Setup hotspot' -e 'Clients & users → Linux users' -e 'SD card')" 0
 check "shares list" sh -c "curl -sk -b $CJ $B/api/shares | jq -e '.shares | type == \"array\"'"
 expect_eq "share with a bad name refused" "$(code -H "$J" -H "x-csrf-token: $CSRF" -d '{"share":{"name":"../x","kind":"nfs","server":"10.0.0.1","path":"/a"}}' "$B/api/shares")" 400

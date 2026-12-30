@@ -143,11 +143,12 @@ allowed docs/devlog/2026-01-01.md 'Old and seamless — fine.'
 allowed CHANGELOG.md '- Released long ago, seamlessly.'
 expect CHANGELOG.md $'## [Unreleased]\n- Works seamlessly now.' "CHANGELOG.md:4: filler \"seamlessly\""
 # Wording (8): the same in comments and messages of the code; code itself is left alone.
-mkdir -p src tools web; : > src/main.rs; : > tools/run.sh; : > web/page.html; : > web/app.js; git add -A
+mkdir -p src tools web; : > src/main.rs; : > tools/run.sh; : > web/page.html; : > web/app.js; : > web/page.vue; git add -A
 expect src/main.rs "// Reconnects seamlessly." "src/main.rs:1: filler \"seamlessly\""
 expect tools/run.sh 'echo "Done — restart it."' "tools/run.sh:1: an em dash in a comment or message"
 expect web/page.html "<p>Simply press Start.</p>" "web/page.html:1: filler \"Simply\""
 expect web/app.js 'toast("Saved — reload")' "web/app.js:1: an em dash"
+expect web/page.vue "<p>Simply press Start.</p>" "web/page.vue:1: filler \"Simply\""
 allowed src/main.rs 'ensure!(n > 0, "the count must be positive");'
 allowed src/main.rs '//! | `usb` | none | — |'
 allowed src/main.rs 'let robust = 1;'

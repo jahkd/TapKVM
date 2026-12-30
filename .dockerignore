@@ -2,7 +2,6 @@
 target
 target-*
 .rust
-tools/tailwindcss-*
 dist
 vendor
 **/*.corrupt-*
@@ -12,3 +11,5 @@ target-cross
 .dev
 logs
 firmware/*/target
+portal/node_modules
+portal/dist

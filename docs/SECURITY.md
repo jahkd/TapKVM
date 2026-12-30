@@ -347,7 +347,7 @@ Opening needs `terminal.use` (Administrator, System administrator) and an elevat
 
 When elevation runs out, an open shell does not end (that would cut a package upgrade in half). The idle limit covers a forgotten shell. At most two terminals are open at once. A wrong, expired or reused token is audited and counts against the sign-in rate limit.
 
-Audited: open, close, duration, byte counts. Keystrokes are deliberately not recorded (passwords). The terminal library (xterm.js) is served from the device, pinned and hash-checked (`web/lib/xterm/README.md`).
+Audited: open, close, duration, byte counts. Keystrokes are deliberately not recorded (passwords). The terminal library (xterm.js) is served from the device. Its version and hash are in `portal/package-lock.json`.
 
 ## Web terminal for several accounts (D120)
 
@@ -454,7 +454,8 @@ adds it.
 ## Web hardening
 
 - Strict CSP: `default-src 'self'` (no inline scripts, no `eval`, no CDN), `frame-ancestors 'none'`, `nosniff`, `no-referrer`.
-- All GUI text is escaped, and there is no framework (D25).
+- Vue escapes all text on the page. A test forbids `v-html` and each other way to put text into the page as HTML (D225).
+- The page has four packages (Vue, Vue Router, xterm.js and its fit add-on). `package-lock.json` has their hashes, and no package runs a program at its installation. The box loads nothing from another server.
 - The plain-HTTP port only redirects. It serves the unauthenticated Wi-Fi setup page **only to clients of the WPA2-protected setup hotspot**.
 
 ## Operator checklist

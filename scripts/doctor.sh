@@ -69,12 +69,12 @@ line ""
 line "Project"
 left=""; for d in .rust target target-cross target-cross-dev .dev .cache logs; do if [ -e "$d" ]; then left+="$d "; fi; done
 if [ -z "$left" ]; then ok "project folder" "only project files (cache: $TAPKVM_CACHE)"; else opt "old folders in the project: $left" "scripts/cache-migrate.sh"; fi
-tw=no; for t in "$TAPKVM_TOOLS/tailwindcss-$(sed -n 's/^TAILWIND_VERSION="\(.*\)"/\1/p' scripts/build-css.sh)-"*; do if [ -x "$t" ]; then tw=yes; fi; done
-if [ "$tw" = yes ]; then ok "Tailwind CLI"; else opt "Tailwind CLI" "scripts/build-css.sh --fetch (only to change GUI styles)"; fi
+PATH="$PATH:/home/linuxbrew/.linuxbrew/bin:/opt/homebrew/bin"
+if command -v node >/dev/null; then ok "Node.js" "$(node --version)"; else opt "Node.js" "the LTS version (only to change the admin page and for scripts/check.sh, docs/BUILD.md)"; fi
 gl="$TAPKVM_TOOLS/gitleaks-$(sed -n 's/^GITLEAKS_VERSION="\(.*\)"/\1/p' scripts/fetch-gitleaks.sh)"
 if [ -x "$gl" ] || command -v gitleaks >/dev/null; then ok "gitleaks (secret scan in check.sh)"; else opt "gitleaks" "scripts/fetch-gitleaks.sh (the secret scan CI runs)"; fi
 if [ "$(git config core.hooksPath 2>/dev/null)" = ".githooks" ]; then ok "git hooks" ".githooks"; else opt "git hooks" "scripts/install-hooks.sh"; fi
-if [ -f crates/tapkvm-server/web/app.css ]; then ok "compiled GUI CSS"; else req "crates/tapkvm-server/web/app.css" "scripts/build-css.sh"; fi
+if [ -f crates/tapkvm-server/web/index.html ]; then ok "built admin page"; else req "crates/tapkvm-server/web/index.html" "scripts/build-portal.sh"; fi
 line ""
 if [ "$FAILS" -eq 0 ]; then line "doctor: all required tools present (report: $OUT)"; else line "doctor: $FAILS required item(s) missing (report: $OUT)"; fi
 [ "$FAILS" -eq 0 ]

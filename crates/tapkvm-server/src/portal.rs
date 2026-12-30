@@ -80,13 +80,10 @@ async fn fallback(State(app): State<Arc<App>>, ConnectInfo(addr): ConnectInfo<So
         return https_redirect(&app, &headers, &uri);
     }
     match uri.path() {
-        "/" | "/setup" | "/setup.html" => crate::web::serve("setup.html"),
-        "/app.css" => crate::web::serve("app.css"),
-        "/setup.js" => crate::web::serve("setup.js"),
-        // The shared page components and field checks (item 16 F16).
-        "/ui.js" => crate::web::serve("ui.js"),
-        "/pure.js" => crate::web::serve("pure.js"),
-        "/robots.txt" | "/ai.txt" | "/logo.svg" | "/favicon-32.png" => crate::web::serve(uri.path().trim_start_matches('/')),
+        "/" | "/setup" | "/setup.html" => crate::web::serve_page("setup.html", &headers).await,
+        // The scripts, styles and fonts of the build (D225).
+        p if p.starts_with("/assets/") => crate::web::serve_page(p.trim_start_matches('/'), &headers).await,
+        "/theme.js" | "/robots.txt" | "/ai.txt" | "/logo.svg" | "/favicon-32.png" => crate::web::serve(uri.path().trim_start_matches('/')),
         "/favicon.ico" => crate::web::serve("favicon-32.png"),
         // Captive-portal probes and anything else: send them to the setup page.
         _ => Redirect::temporary("http://10.42.0.1/").into_response(),

@@ -25,7 +25,7 @@ mv .cargo/config.toml.new .cargo/config.toml
 echo "vendored $(find vendor -mindepth 1 -maxdepth 1 -type d | wc -l) crates into vendor/ ($(du -sh vendor | cut -f1)); .cargo/config.toml points cargo at it"
 if [ "${1:-}" = "--archive" ]; then
   V=$(scripts/lib/version.sh server)
-  tar --exclude=target --exclude='target-*' --exclude=.rust --exclude=dist --exclude=tools/tailwindcss-* \
+  tar --exclude=target --exclude='target-*' --exclude=.rust --exclude=dist --exclude=node_modules \
       -czf "tapkvm-src-vendored-$V.tar.gz" .
   echo "wrote tapkvm-src-vendored-$V.tar.gz"
 fi

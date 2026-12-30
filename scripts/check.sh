@@ -200,6 +200,7 @@ st_deny() {
     cargo deny --locked --log-level error check --hide-inclusion-graph
     # The keyboard-bridge firmware has its own lock file.
     cargo deny --locked --manifest-path firmware/tapkvm-hid-bridge/Cargo.toml --config deny.toml --log-level error check --hide-inclusion-graph
+    scripts/build-portal.sh --audit  # the npm packages of the admin page
   elif [ "$DENY" = require ]; then
     echo "cargo-deny is not installed (--deny given): scripts/bootstrap.sh --with-deny"; return 1
   else
@@ -236,10 +237,8 @@ st_docs_check() { scripts/lib/test-docs.sh; echo "ok"; }
 st_ste_check() { scripts/lib/test-ste.sh; }
 st_tests_check() { scripts/lib/test-check-tests.sh; }
 st_load() { scripts/lib/test-load.sh; }
-st_css() {
-  if ls "$TAPKVM_TOOLS"/tailwindcss-* >/dev/null 2>&1; then scripts/build-css.sh --check
-  else echo "skipped (Tailwind CLI not installed: scripts/build-css.sh --fetch)"; fi
-}
+st_portal() { scripts/build-portal.sh --check; }
+st_portal_browser() { scripts/test-portal.sh; }
 st_uninstall() { scripts/lib/test-uninstall.sh; echo "ok"; }
 st_compat() { scripts/test-compat.sh; }
 st_soak() { scripts/test-soak.sh; }
@@ -307,9 +306,10 @@ if [ "$MODE" != quick ]; then
   add ste_check "the STE check itself (scripts/lib/test-ste.sh)"
   add tests_check "the check of the tests itself (scripts/lib/test-check-tests.sh)"
   add load "the load helper with fake hardware (scripts/lib/test-load.sh)"
-  add css "compiled CSS is up to date"
+  add portal "admin page: types, lint, tests, and the committed build is up to date (scripts/build-portal.sh, D225)"
   # Needs GStreamer's "bad" and "ugly" plugins; once is enough, so not in the coverage run.
   [ "$COVERAGE" = 1 ] || add compat "each part works with the last release of the other (scripts/test-compat.sh, D190)"
+  [ "$COVERAGE" = 1 ] || add portal_browser "the admin page in Chrome, from a test server (scripts/test-portal.sh, D225)"
   [ "$COVERAGE" = 1 ] || add soak "one minute of normal use: memory, files and programs do not grow (scripts/test-soak.sh, D216)"
 fi
 # Seconds with the cross-build image at hand; without it only --e2e, which makes the image.
@@ -334,7 +334,7 @@ fi
 # another, as they compete for the same build folder, memory and disk) and light
 # lanes beside it for the one-thread checks. The lanes' threads add up to the
 # budget, about 90% of this machine; --jobs 1 runs everything in one lane.
-heavy() { case "$1" in rust|firmware|compat|soak|e2e|moved|distros|client_floor|arm_pkgs|client_update|package_record|uninstall|deny|macos|codeql) return 0 ;; *) return 1 ;; esac; }
+heavy() { case "$1" in rust|firmware|compat|portal_browser|soak|e2e|moved|distros|client_floor|arm_pkgs|client_update|package_record|uninstall|deny|macos|codeql) return 0 ;; *) return 1 ;; esac; }
 # The time limit of a stage in seconds. A stage that hangs stops there, with a message that
 # names it. The limits are far above what a stage needs with an empty cache on a busy
 # computer. TAPKVM_LIMIT_FACTOR makes them longer.
@@ -343,7 +343,7 @@ stage_limit() {
     distros) echo 28800 ;;
     rust|arm_pkgs|client_update) echo 14400 ;;
     e2e|client_floor|codeql) echo 10800 ;;
-    firmware|compat|soak|macos|moved|tunnel_unit|package_record) echo 7200 ;;
+    firmware|compat|portal_browser|soak|macos|moved|tunnel_unit|package_record) echo 7200 ;;
     deny|uninstall) echo 3600 ;;
     *) echo 1800 ;;
   esac

@@ -122,7 +122,7 @@ async fn the_tunnel_serves_the_apps_api_end_to_end() {
     let (st, body) = through(addr, Some("203.0.113.7"), &fp, &get("/api/info")).await.unwrap();
     assert_eq!(st, 200, "{body}");
     assert!(body.contains("\"name\":\"test\""), "the box's own info: {body}");
-    for page in ["/", "/index.html", "/admin", "/app.js"] {
+    for page in ["/", "/index.html", "/admin", "/theme.js"] {
         assert_eq!(through(addr, Some("203.0.113.7"), &fp, &get(page)).await.unwrap().0, 404, "{page}: the admin pages are not served");
     }
     for bad in [None, Some("192.168.1.20"), Some("127.0.0.1"), Some("not an address"), Some("0.0.0.0")] {
@@ -715,7 +715,10 @@ async fn the_admin_page_works_from_the_app_through_the_tunnel() {
     let me = format!("Cookie: tapkvm_page_{cookie}\r\n");
     assert_eq!(browser(at, "GET", &path, "", b"").await.0, 403, "the link works once");
     let (st, _, html) = browser(at, "GET", "/", &me, b"").await;
-    assert!(st == 200 && html.contains("rt-page-set"), "the page");
+    assert!(st == 200 && html.contains("<div id=\"app\">"), "{st}: {html}");
+    let script = html.split('"').find(|p| p.starts_with("/assets/") && p.ends_with(".js")).expect("the page's script");
+    let (st, head, _) = browser(at, "GET", script, &me, b"").await;
+    assert!(st == 200 && head.contains("javascript"), "{script}: {st} {head}");
     let (st, _, b) = browser(at, "GET", "/api/session", &me, b"").await;
     assert_eq!(st, 200, "{b}");
     let csrf = serde_json::from_str::<serde_json::Value>(&b).unwrap()["csrf"].as_str().unwrap().to_string();

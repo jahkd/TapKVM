@@ -19,10 +19,12 @@ release, in `tapkvm-hid-bridge-<version>-licenses.txt`.
 
 | Component | Version | Licence | In TapKVM | Used for |
 |---|---|---|---|---|
-| xterm.js (`@xterm/xterm`) | 6.0.0 | MIT | `crates/tapkvm-server/web/lib/xterm/` (with its LICENSE) | the web terminal (D66) |
-| xterm.js fit add-on (`@xterm/addon-fit`) | 0.11.0 | MIT | `crates/tapkvm-server/web/lib/xterm/` | the web terminal (D66) |
-| Inter typeface | 4.x (variable) | OFL-1.1 | `crates/tapkvm-server/web/fonts/` (with Inter-LICENSE.txt) | the admin page's font (D96) |
-| Tailwind CSS | v4.3.5 | MIT | generated `crates/tapkvm-server/web/app.css` (the CLI is a build tool, not shipped) | the admin page's styles |
+| Vue (`vue`) | 3.5.48 | MIT | the server program, built from `portal/` (licence text in `/licenses.txt`) | the admin page (D225) |
+| Vue Router (`vue-router`) | 5.7.7 | MIT | the server program, built from `portal/` (licence text in `/licenses.txt`) | the addresses of the admin page (D225) |
+| xterm.js (`@xterm/xterm`) | 6.0.0 | MIT | the server program, built from `portal/` (licence text in `/licenses.txt`) | the web terminal (D66) |
+| xterm.js fit add-on (`@xterm/addon-fit`) | 0.11.0 | MIT | the server program, built from `portal/` (licence text in `/licenses.txt`) | the web terminal (D66) |
+| Inter typeface | 4.x (variable) | OFL-1.1 | the server program, built from `portal/` (licence text in `/licenses.txt`) | the admin page's font (D96) |
+| Tailwind CSS | 4.3.5 | MIT | the server program, built from `portal/` (licence text in `/licenses.txt`) | the admin page's styles |
 | Jetpack Compose, Material 3 and its icons, AndroidX Activity, Lifecycle and Core (Google) | Compose BOM 2026.12.00 (android/gradle/libs.versions.toml) | Apache-2.0 | the Android app's APK | the Android app's screens (D166) |
 | Kotlin standard library and kotlinx.coroutines (JetBrains) | Kotlin 2.5.0 | Apache-2.0 | the Android app's APK | the Android app's code (D166) |
 

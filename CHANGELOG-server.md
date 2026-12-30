@@ -14,14 +14,18 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - **System → Jobs → *Run now* starts the job again.** The button in the table of jobs showed "Cannot access 'r' before initialization" and started nothing. Scheduled runs and the *Run now…* button of the system updates card were not affected.
 - **apt and dnf know the version that runs after each update.** Before, an update from the admin page left them with the old version. Now TapKVM installs the signed package of the new version right after the update, without a second restart. Going back to the previous version does this too. A device that is already behind follows at the next daily look for updates.
 - **An upgrade with apt or dnf has effect again** after an earlier update from the admin page. The older program stayed in use before.
+- **System → Jobs says that the clock is right** when it is. The page always said that the clock was not trusted.
 
 ### Changed
 
+- **The admin page is built with Vue (D225).** It has all functions of the old page, and the same look. Each page and each card has its own address, for example `/system/jobs#updates`. The address follows when you scroll. Old addresses still work. Pages load only when you open them, and the files stay in the browser until an update. Pages and dialogs have short animations, and none if your system asks for less motion.
+- **Tests in a real browser** open each page at three screen sizes. They also check the live preview, the terminal and the Wi-Fi setup page.
 - **No warning before an update of a .deb or .rpm install.** The update buttons work without a question. Such installs also update by themselves at night. To keep a version, use `apt-mark hold tapkvm-server`, or turn off the automatic updates in System → Maintenance. The Update card has a new line, *Package record*.
 
 ### Added
 
 - **`tapkvm-server admin update sync-package`** gives apt or dnf the package of the installed version, also from a folder on a device without internet.
+- The licence texts of the parts of the admin page are on the device at `/licenses.txt`.
 
 ## [1.6.1] - 2026-12-30
 

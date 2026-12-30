@@ -30,7 +30,7 @@
 #      code, `quoted` and "quoted" words, a lone "—" table cell (none), quotes
 #      (> lines) and diagrams are left alone.
 #   8. the same wording in the code people read: comments and string literals
-#      in Rust, JavaScript, Java, shell and HTML (the admin page, the clients,
+#      in Rust, TypeScript, Kotlin, shell and HTML (the admin page, the clients,
 #      the messages of the scripts); code itself is left alone.
 #   9. no remark about the test state ("untested", "unverified", "not tested",
 #      "never tested", "to be tested"), also with emphasis or up to two words
@@ -307,19 +307,19 @@ for f in files:
             bad.append(f"{f}:{n}: an em dash in running text: use a colon, a comma or brackets")
 
 # 8. the same wording in the code people read: comments and string literals in
-#    Rust, JavaScript, Java, shell and the HTML pages (the admin page, the
+#    Rust, TypeScript, Kotlin, shell and the HTML pages (the admin page, the
 #    clients, the messages of the scripts). Code itself (ensure! of anyhow, names) is
 #    left alone, as are `quoted` words and this check and its tests.
 import subprocess
 SRC_SKIP = ("third_party/", "fuzz/corpus", "scripts/lib/check-docs.sh", "scripts/lib/test-docs.sh",
             "scripts/lib/check-ste.sh", "scripts/lib/test-ste.sh",  # their word lists name the words
             "crates/tapkvm-server/src/tests/help_text.rs")
-srcs = [f for f in subprocess.run(["git", "ls-files", "-z", "*.rs", "*.js", "*.kt", "*.kts", "*.sh", "*.html"],
+srcs = [f for f in subprocess.run(["git", "ls-files", "-z", "*.rs", "*.js", "*.kt", "*.kts", "*.sh", "*.html", "*.vue", "*.ts"],
                                   capture_output=True, text=True).stdout.split("\0")
-        if f and not f.startswith(SRC_SKIP) and not f.endswith(".min.js") and "/lib/" not in f.replace("scripts/lib/", "")]
+        if f and not f.startswith(SRC_SKIP) and not f.endswith((".min.js", ".test.ts")) and not f.startswith("crates/tapkvm-server/web/") and "/lib/" not in f.replace("scripts/lib/", "")]
 STR_RE = re.compile(r"\"((?:[^\"\\]|\\.)*)\"")
 def prose_of(f, line):
-    if f.endswith(".html"):
+    if f.endswith((".html", ".vue")):
         t = re.sub(r"<script.*?</script>|<style.*?</style>", "", line)
         return re.sub(r"<[^>]*>", " ", t)
     out = []

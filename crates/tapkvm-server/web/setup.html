@@ -16,49 +16,14 @@
 <link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <title>TapKVM Wi-Fi setup</title>
-<link rel="stylesheet" href="/app.css">
-<script src="/pure.js" defer></script>
-<script src="/ui.js" defer></script>
-<script src="/setup.js" defer></script>
+<script src="/theme.js"></script>
+  <script type="module" crossorigin src="/assets/setup-BGu7U3Fk.js"></script>
+  <link rel="modulepreload" crossorigin href="/assets/app-BAlEmiZV.js">
+  <link rel="modulepreload" crossorigin href="/assets/field-DJVTkhGI.js">
+  <link rel="modulepreload" crossorigin href="/assets/signal-DNwvLpla.js">
+  <link rel="stylesheet" crossorigin href="/assets/app-CI6__kXv.css">
 </head>
 <body>
-<main class="mx-auto max-w-lg p-5">
-  <div class="card">
-    <h1>Wi-Fi setup</h1>
-    <p class="muted" id="srv">Connect this TapKVM box to your Wi-Fi network.</p>
-    <div class="row"><h3 class="!my-2 flex-1">Networks</h3><button class="btn btn-sm" id="rescan">Rescan</button></div>
-    <p class="muted small">Rescanning turns the hotspot off for about 10 s. Your phone may need to join it again.</p>
-    <div id="nets"><p class="muted">Loading…</p></div>
-    <form id="f" class="hidden" novalidate>
-      <label class="label" for="ssid">Network</label>
-      <input class="field w-full" id="ssid" name="wifi_ssid" required maxlength="32" data-check="ssid" aria-describedby="bytes" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false">
-      <label class="label" for="pw">Password</label>
-      <input class="field w-full" id="pw" name="wifi_psk" type="password" maxlength="63" data-check="psk" aria-describedby="bytes" placeholder="leave empty for an open network" autocomplete="new-password" data-lpignore="true" data-1p-ignore>
-      <label class="check"><input type="checkbox" data-show="pw"> Show the password</label>
-      <p class="muted small" id="bytes">The name: up to 32 bytes. The password: 8 to 63 bytes. Plain letters count 1, accented letters and emoji 2 to 4.</p>
-      <p><button class="btn btn-primary" type="submit">Connect</button></p>
-    </form>
-    <p><a href="#" id="manual">Network not listed? Enter it manually</a></p>
-  </div>
-  <div class="card hidden mt-4" id="done">
-    <h2>Connecting…</h2>
-    <p>The hotspot is turning off while the box joins <b id="done-ssid"></b>.</p>
-    <ol class="list-decimal pl-5">
-      <li>Reconnect your phone/computer to your normal Wi-Fi.</li>
-      <li>Open <b>https://<span id="done-host">tapkvm</span></b> followed by your router's domain (often <b>.lan</b> or <b>.home</b>), or <b>https://<span id="done-host2">tapkvm</span>.local</b>, and sign in with your admin account. If neither name works, use the address your router shows for this device.</li>
-    </ol>
-    <p class="muted">If the password is wrong or the network is out of range, the hotspot comes back in about a minute. This page then shows the error.</p>
-  </div>
-</main>
-<!-- The page's own dialogs (web/ui.js), the same as the admin page's. -->
-<dialog id="dlg"><div id="dlg-body"></div><div class="row mt-4 justify-end"><button class="btn" type="button" id="dlg-close">Close</button></div></dialog>
-<dialog id="confirm" class="confirm" aria-labelledby="confirm-title" aria-describedby="confirm-msg">
-  <form method="dialog">
-    <h2 id="confirm-title" class="confirm-title"></h2>
-    <p id="confirm-msg" class="confirm-msg"></p>
-    <label class="check hidden mt-4" id="confirm-check-row"><input type="checkbox" id="confirm-check"> <span id="confirm-check-text">I understand</span></label>
-    <div class="confirm-actions"><button class="btn" type="submit" value="cancel" id="confirm-cancel">Cancel</button><button class="btn btn-primary" type="submit" value="ok" id="confirm-ok" disabled>OK</button></div>
-  </form>
-</dialog>
+<div id="app"></div>
 </body>
 </html>

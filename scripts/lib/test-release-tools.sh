@@ -61,7 +61,7 @@ bad += [f"the job '{j}' is in no release: add it to the 'needs' of release-serve
 # Each script that a covered job runs is called here, or by the gate (check.sh).
 ours = open("scripts/release-check.sh").read() + open("scripts/check.sh").read()
 # These prepare the computer of GitHub, or give a value to another script.
-other = {"scripts/build-css.sh", "scripts/bootstrap.sh", "scripts/lib/version.sh", "scripts/lib/prev-release.sh"}
+other = {"scripts/bootstrap.sh", "scripts/lib/version.sh", "scripts/lib/prev-release.sh"}
 for j in sorted(set().union(*here.values())):
     for st in jobs[j].get("steps", []):
         for s in re.findall(r"scripts/[\w/.-]+\.sh", re.sub(r"(?m)^\s*#.*$|\s#\s.*$", "", str(st.get("run", "")))):

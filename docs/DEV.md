@@ -13,7 +13,7 @@ For humans. Agents read `AGENTS.md` first (same rules, shorter). To take over th
 **What bootstrap does:**
 1. Installs system packages. It asks before it uses `sudo` (`--yes` for unattended runs, `--skip-system` to leave the system alone).
 2. Installs **Rust 1.100.1** pinned by `rust-toolchain.toml` into `~/.cache/tapkvm/rust` (like a Python venv, outside the project), plus rust-analyzer.
-3. Installs the Tailwind CLI and gitleaks, the secret scanner that CI runs (`scripts/fetch-gitleaks.sh`, same version and checksum as CI). Thus `scripts/check.sh` scans for committed secrets before every commit. The pre-push hook installs gitleaks if it is not there, and stops the push if it cannot. Code scanning is optional. `scripts/fetch-codeql.sh` installs the CodeQL CLI that the pinned CI action uses (about 530 MB, checksum-checked). Then the pre-push hook runs `scripts/check.sh --codeql` (CodeQL for Rust, JavaScript and the workflows, about 8 minutes). A result that is not listed with its reason in `.codeql-accepted` fails.
+3. Installs the packages of the admin page (if Node.js is there) and gitleaks, the secret scanner that CI runs (`scripts/fetch-gitleaks.sh`, same version and checksum as CI). Thus `scripts/check.sh` scans for committed secrets before every commit. The pre-push hook installs gitleaks if it is not there, and stops the push if it cannot. Code scanning is optional. `scripts/fetch-codeql.sh` installs the CodeQL CLI that the pinned CI action uses (about 530 MB, checksum-checked). Then the pre-push hook runs `scripts/check.sh --codeql` (CodeQL for Rust, JavaScript and the workflows, about 8 minutes). A result that is not listed with its reason in `.codeql-accepted` fails.
 4. Activates the git hooks.
 5. **Builds and tests** everything.
 6. Prints an environment report.
@@ -64,7 +64,7 @@ runs everything one after another. It also runs `scripts/lib/check-docs.sh`
 | `quick` | `scripts/check.sh --quick` |
 | `e2e` | `scripts/check.sh --e2e` |
 | `run` | `scripts/dev-server.sh` |
-| `css` | `scripts/build-css.sh` |
+| `portal` | `scripts/build-portal.sh` |
 | `cross` | `scripts/build-all.sh` |
 | `vendor` | `scripts/vendor.sh` |
 | `test`, `fmt`, `package`, `sbom`, `deny`, `fuzz` | unit tests, formatting, .deb/.rpm packages, SBOM, supply-chain check, fuzzing (see `make help`) |
@@ -78,7 +78,7 @@ runs everything one after another. It also runs `scripts/lib/check-docs.sh`
 | `rust/rustup`, `rust/cargo` | pinned toolchain, crate download cache, cargo tools |
 | `target/`, `target-cross/`, `target-docker/`, `target-fuzz/` | build output (host, cross builds, dev container, fuzzing) |
 | `cargo-docker/` | the build containers' crate cache |
-| `tools/` | downloaded tools (Tailwind CLI, gitleaks, CodeQL). The checksum of Tailwind is in `tools/` of the repository, the others in their `scripts/fetch-*.sh` |
+| `tools/` | downloaded tools (gitleaks, CodeQL). The checksums are in `scripts/fetch-*.sh` |
 | `android/`, `gradle/`, `target-android/` | the Android SDK and test key, the files of Gradle, and the build of the Rust engine (`scripts/build-android.sh`) |
 | `dev/` | the local dev server's database and test sign-in |
 | `logs/` | bootstrap, doctor and check logs, coverage report |
@@ -95,7 +95,7 @@ You can always remove it safely. Older versions kept some folders in the project
 - **A second server on one computer:** each server needs its own data folder, its own `TAPKVM_RUNTIME_DIR` and other ports. Use `--no-netd` for the second one. With the same runtime folder it does not start. It would take the sockets of the first one and change the settings of its root helper.
 - **Fresh dev database:** `TAPKVM_DEV_RESET=1 scripts/dev-server.sh`.
 - **Verbose logs:** `RUST_LOG=tapkvm_server=debug scripts/dev-server.sh`.
-- **GUI styles:** edit classes in `crates/tapkvm-server/web/*.html|*.js`, run `scripts/build-css.sh` (or `--watch`), restart the server (assets are embedded), and commit `web/app.css`.
+- **Admin page:** `TAPKVM_BOX=http://127.0.0.1:8081 npm run dev` in `portal/` shows each change immediately, with the data of this server. Before a commit, run `scripts/build-portal.sh` (docs/BUILD.md, "Admin page").
 
 ## 4. Workflow and records
 
@@ -149,7 +149,7 @@ list of commands for each kind, and a table that tells how to get each secret.
 
 Most changes need only these three paths.
 
-**Admin page → server.** `web/app.js` calls `api("/api/…")`. This adds the CSRF
+**Admin page → server.** a page in `portal/src/pages/` calls `api('/api/…')` (`portal/src/lib/api.ts`). This adds the CSRF
 header. On `403 elevation_required`, it asks for the authenticator code, calls
 `/api/elevate` and tries again. `api/` routes the call (`router()`), and the handler first
 calls a guard (`need()` for a permission, `need_elev()` for root-level actions).
@@ -183,15 +183,15 @@ Every recipe ends the same way: tests, `scripts/check.sh`, and the records in
 §4. These records are the CHANGELOG, a DECISIONS entry if you chose between
 options, the devlog and the doc of what you changed. `src/tests/consistency.rs` fails the build when the
 docs do not agree with the code. Examples: undocumented API routes, and config keys missing from
-`deploy/config.example.toml`. Also GUI ids used in JS but missing in HTML, and D-numbers
+`deploy/config.example.toml`. Also D-numbers
 cited in code but not in DECISIONS.md.
 
 **A runtime setting (admin page + CLI)**
 1. Read it where it is used: `app.setting_bool("area.key", default)`.
 2. API: add the field to `get_settings` / `set_settings` in `api/` (validate,
    `set_setting`, `audit`), or a dedicated endpoint for a group of settings.
-3. GUI: a control in the right card of `web/index.html`, load/save in
-   `web/app.js`. If you used new Tailwind classes, run `scripts/build-css.sh`.
+3. Admin page: a control in the right card of `portal/src/`, with a test for what it
+   sends. Then run `scripts/build-portal.sh`.
 4. CLI: add the key to `SCHEMA` in `config_schema.rs`, with its type, limits,
    default and help (`tapkvm-server admin config set area.key=value`).
 5. Tests: an API test in `src/tests/api.rs` (`Http` helper: `login_web`, `get`,
@@ -227,20 +227,21 @@ still restore. `src/tests/upgrade.rs` opens the databases of 1.0.0 and 1.0.10.
 Test it with `scripts/encoder-test.sh` and `scripts/pi-check.sh` on the
 hardware.
 
-**A GUI card:** markup in `web/index.html` (unique ids, and no
-inline `onclick`/`<script>` because of the strict CSP). Behaviour in `web/app.js` (`guard()` around
-handlers, `esc()` or `textContent` for every value from the server).
-Questions go through `confirmDialog()` or `ask()`, never through `alert`/`confirm`/`prompt`
-of the browser (a test enforces it). Forms are `novalidate` and
-submit through `bindForm()` (`web/ui.js`). The page checks each field with the
-rules in `pure.js` (`validateForm`, `FORM_LIMITS`, the same limits that the server
-uses). It shows the message under the field, never the validation
-bubble of the browser.
+**A card of the admin page:** a page is `portal/src/pages/<tab>/<page>.vue`, and `lib/pages.ts` has
+the menu. A long card is a component in `cards/`. Write the test first
+(`*.test.ts`, next to the file). It mounts the page and looks at what a person sees and at what the page sends.
 
-Add a `data-empty="…"` message on every list or table that the card fills. The page shows it when the list
-has no rows. Use `data-idle="…"` for lists that wait for a click (a test enforces it).
-A card in Settings or System also needs a `data-sub`, the sub-page that shows it (a test enforces it).
-Run `scripts/build-css.sh`, and add a line in `docs/USER-GUIDE.md`.
+- **Load** with `useLoad()`. It asks for the permission and shows a failure in the list.
+- **Actions** go through `guard()`, which shows the error. Use `can()` for the permission.
+- **Questions** go through `confirmDialog()` or `ask()`, never through the dialogs of the browser.
+- **Forms** are a `PageForm`. It checks each field with the rules in `lib/pure.js` (`validateForm`, `FORM_LIMITS`, the same limits that the server uses). The message is under the field.
+- **Lists** are a `DataTable` with a text for an empty list.
+- **An address for the card:** `data-section="name"` gives `/system/jobs#name`.
+- **Never** use `v-html`, an inline script or a style from another server. The content policy blocks them.
+
+The guards in `portal/src/guards/` look at the source of all pages for these rules. Add a new
+action to `guards/permissions.json`. The server tests use the same table to try each action with each group.
+Add a line in `docs/USER-GUIDE.md`.
 
 **A secret in a new place on the disk**: add the path to `Sealed::for_config`
 (`netd_admin/files.rs`). The file manager then refuses it (D81).
@@ -256,12 +257,12 @@ entry. **A setting for each server**: a field with a default in `Profile` (`conf
 To see all screens, run `TAPKVM_UI_SHOTS=<folder> cargo run -p tapkvm-client`.
 `TAPKVM_RENDERER` (`glow` or `wgpu`) selects how the window is drawn.
 
-**Help text**: a label, one visible help line (`<p class="muted small">`, at
-most 160 characters) and the detail behind a "?" (`data-hint` → a
-`hint-detail`, next to the control, never inside a button). Say what occurs
+**Help text**: a label, one visible help line (`HintText`, at
+most 160 characters) and the detail behind a "?" (its `more` slot, never
+inside a button). Say what occurs
 when the setting changes, with the default, the unit and what can go wrong.
 Check the numbers in the code (`config_schema.rs`, the limits of the API). Name
-places by tab, sub-page and card with the labels in `index.html` (*Settings →
+places by tab, sub-page and card with the labels in `portal/src/lib/pages.ts` (*Settings →
 Network → Setup hotspot*). Call the system disk "the system disk" (or use the
 detected kind). Do not use filler ("simply", "ensure", "robust"…), em dashes
 or decision numbers.

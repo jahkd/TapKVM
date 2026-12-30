@@ -42,7 +42,7 @@ The phases below are the Stage A backlog, in this order:
 | 2.3 | `scripts/check.sh --coverage`: `cargo-llvm-cov`, HTML report in `logs/coverage/`, summary printed. Opt-in (heavy). First run: 66 % of lines from the unit and in-process suites. 1.0.14: 93.5 %, and the `coverage` job of CI fails below the gate in docs/TESTING.md (D142) | ✅ |
 | 2.4 | End-to-end sections for D59–D67: cipher order, groups and no-escalation, unencrypted video, crawler blocking, `admin config`, terminal, modules. Also RDP sign-in with FreeRDP, security checks, shares, session times | ✅ 61 new checks, 183 in all. The RDP checks went away with Remote Desktop in 1.3.0 (D186) |
 | 2.5 | Unit tests where there are few: `cli.rs`, `netctl.rs`, `netd.rs`, RDP sign-in, `netd_shares.rs`, `audio.rs` | ✅ (`input.rs` and `recording.rs` were already at 69 % and 77 % through the supervisor and ops suites, and stay as they are) |
-| 2.6 | JavaScript tests without Node: pure helpers in one file, run from `cargo test` with a Rust JS engine (dev-dependency only) | ✅ `web/pure.js` + `src/tests/js.rs` (D68) |
+| 2.6 | JavaScript tests without Node: pure helpers in one file, run from `cargo test` with a Rust JS engine (dev-dependency only) | ✅ `portal/src/lib/pure.js` + `src/tests/js.rs` (D68) |
 
 ## Phase 3 — Boards as first-class, one directory each
 
@@ -81,14 +81,14 @@ crates/tapkvm-server/src/pipeline/   (backend, encoder, video, audio)
 
 ## Phase 4 — System dashboard and the new admin page
 
-The layout idea follows NAS dashboards (dark top bar, grouped left navigation, a grid of widgets), with the own styling, colours and logo of TapKVM. The constraints stay: no framework, no Node, no CDN, strict script CSP, works on phones.
+The layout idea follows NAS dashboards (dark top bar, grouped left navigation, a grid of widgets), with the own styling, colours and logo of TapKVM. The constraints stay: no CDN, no Node on the box (since D225 the page is built with Vue), strict script CSP, works on phones.
 
 | # | Step | State |
 |---|---|---|
 | 4.1 | Server: one background sampler (3 s ticks only while someone is looking, 60-point RAM history, no SD writes). `GET /api/system/stats`: board, SoC, cores, arch, kernel, OS, uptime. CPU total and for each core, load. Memory and swap. Every thermal zone. Storage for each mount. Network interfaces with rates and Wi-Fi signal. Power flags. Services. Portable sources only (`/proc`, `/sys`), Pi tools as extras. Fixes the shared CPU counter and the `vcgencmd` spawn every 2 s | ◐ **written** (D78: 5 s ticks, 144 points). Not yet compared against a real board |
 | 4.2 | CSS: semantic colour tokens, light/dark switch. No markup change | ◐ light/dark/automatic switch **written** (D80). The colours themselves are unchanged |
 | 4.3 | Shell: top bar and left navigation (drawer on phones), same pages and ids | ◐ **written**, examined in a browser at desktop and phone width (D79) |
-| 4.4 | `app.js` → ES modules for each page, shared render helpers. Consistency tests and Tailwind sources extended | ☐ moved to the browser test pass (B15), see D80 |
+| 4.4 | `app.js` → ES modules for each page, shared render helpers. Consistency tests and Tailwind sources extended | ✅ replaced by the Vue project in `portal/` (D225) |
 | 4.5 | Dashboard widgets with hand-drawn SVG sparklines and meters | ◐ **written**, examined against the local test server (D79) |
 | 4.6 | Settings and System divided into sub-pages for each navigation group | ◐ **written**, examined in a browser at three widths (D80) |
 | 4.7 | No inline styles. `style-src` without `'unsafe-inline'`. ETag for assets | ◐ our inline styles removed. The policy change waits for the terminal component, see D80 |

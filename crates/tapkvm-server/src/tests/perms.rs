@@ -428,6 +428,27 @@ async fn recording_operators_see_the_locations_and_record_to_memory() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// The table that the portal's own tests read too (portal/src/guards/actions.test.ts).
+fn portal_table() -> serde_json::Value {
+    serde_json::from_str(include_str!("../../../../portal/src/guards/permissions.json")).unwrap()
+}
+
+#[derive(serde::Deserialize)]
+struct Action {
+    route: String,
+    perm: String,
+    /// A body that the route accepts, so that a refusal is about the permission.
+    body: Option<serde_json::Value>,
+}
+
+/// The portal asks for the code before a download of one of these.
+#[test]
+fn the_portal_knows_the_downloads_that_need_the_code() {
+    let mut routes = super::access::elevated_get_routes();
+    routes.sort();
+    assert_eq!(portal_table()["elevated_downloads"], json!(routes));
+}
+
 /// The role matrix (portal audit GA4/GB5/GC7): for every built-in group that
 /// can open the admin page, every control in pure.js `ACTION_PERMS` is
 /// refused (403) exactly when the group lacks its permission. The page hides
@@ -445,7 +466,8 @@ async fn every_group_is_refused_exactly_the_actions_it_lacks() {
     // Settings changes queue supervisor commands; nobody else reads them here.
     tokio::spawn(async move { while rx.recv().await.is_some() {} });
     let admin = elevated_admin(&app).await;
-    let table = super::web_guards::action_perms();
+    let table = &portal_table()["actions"];
+    let table: Vec<Action> = serde_json::from_value(table.clone()).unwrap();
     // Real targets for routes with `{user}` / `{group}`, so a refusal can't
     // hide behind "not found".
     let target = user_in(&app, &admin, "matrix-target", &[crate::perm::VIEWER.id]).await.to_string();
@@ -462,7 +484,7 @@ async fn every_group_is_refused_exactly_the_actions_it_lacks() {
         // Elevated, so a refusal can only be the permission.
         let _ = h.post("/api/elevate", json!({ "password": "user-password-1" })).await;
         let has = crate::perm::builtin_perms(g.id);
-        for super::web_guards::Action { sel, route, perm, body, .. } in &table {
+        for Action { route, perm, body } in &table {
             let (method, path) = route.split_once(' ').unwrap();
             let path = path.replace("{user}", &target).replace("{group}", &group);
             let path = path.as_str();
@@ -470,9 +492,9 @@ async fn every_group_is_refused_exactly_the_actions_it_lacks() {
             let body = if method == "GET" { None } else { Some(body.clone().unwrap_or_else(|| json!({}))) };
             let r = h.req(method, path, body).await;
             if allowed {
-                assert_ne!(r.status, S::FORBIDDEN, "{} may use {sel} ({route}, {perm}) but is refused: {}", g.name, r.json);
+                assert_ne!(r.status, S::FORBIDDEN, "{} may use {route} ({perm}) but is refused: {}", g.name, r.json);
             } else {
-                assert_eq!(r.status, S::FORBIDDEN, "{} lacks {perm} but {sel} ({route}) was allowed: {}", g.name, r.json);
+                assert_eq!(r.status, S::FORBIDDEN, "{} lacks {perm} but {route} was allowed: {}", g.name, r.json);
             }
             checked += 1;
         }
@@ -701,10 +723,9 @@ async fn the_system_page_reads_are_allowed_exactly_by_their_permission() {
     });
     let (app, _rx, dir) = test_app_netd("sys-loads", &n);
     let admin = elevated_admin(&app).await;
-    let mut c = super::js::page();
-    let loads: Vec<serde_json::Value> = serde_json::from_str(&super::js::js(&mut c, "SYSTEM_LOADS")).unwrap();
+    let loads = portal_table()["loads"].as_array().unwrap().clone();
     let tab: Vec<String> = ["system.manage", "ssh.manage", "logs.view"].map(String::from).to_vec();
-    let pure = include_str!("../../web/pure.js");
+    let pure = super::js::pure_js();
     assert!(pure.contains(r#"system: ["system.manage", "ssh.manage", "logs.view"]"#), "TAB_PERMS.system changed: update this test");
     let mut checked = 0;
     for g in crate::perm::BUILTINS {

@@ -1,8 +1,8 @@
 //! `cargo xtask icons`: render every TapKVM icon from
-//! `crates/tapkvm-server/web/logo.svg` (the single source), so no image editor,
+//! `portal/public/logo.svg` (the single source), so no image editor,
 //! ImageMagick or iconutil is needed. Output (committed):
 //!
-//! * admin page: `web/favicon-32.png`, `apple-touch-icon.png` (180),
+//! * admin page: `portal/public/favicon-32.png`, `apple-touch-icon.png` (180),
 //!   `icon-192.png` (also the desktop app's window icon), `icon-512.png`;
 //! * desktop app packages: `packaging/icons/tapkvm.icns` (macOS: 16–1024 px)
 //!   and `packaging/icons/tapkvm.ico` (Windows: 16–256 px), both holding PNGs;
@@ -67,7 +67,7 @@ pub fn ico(images: &[(u32, Vec<u8>)]) -> Vec<u8> {
 
 pub fn cli(_args: &[String]) -> Result<(), String> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-    let web = root.join("crates/tapkvm-server/web");
+    let web = root.join("portal/public");
     let pkg = root.join("packaging/icons");
     let svg = std::fs::read(web.join("logo.svg")).map_err(|e| format!("logo.svg: {e}"))?;
     let tree = resvg::usvg::Tree::from_data(&svg, &resvg::usvg::Options::default(), &resvg::usvg::Resolvers::default())
@@ -75,7 +75,7 @@ pub fn cli(_args: &[String]) -> Result<(), String> {
     for (name, px) in WEB {
         let png = render(&tree, *px)?;
         std::fs::write(web.join(name), &png).map_err(|e| format!("{name}: {e}"))?;
-        println!("wrote web/{name} ({px}×{px}, {} bytes)", png.len());
+        println!("wrote portal/public/{name} ({px}×{px}, {} bytes)", png.len());
     }
     std::fs::create_dir_all(&pkg).map_err(|e| e.to_string())?;
     let mac: Vec<_> = ICNS.iter().map(|(t, px)| render(&tree, *px).map(|p| (*t, p))).collect::<Result<_, _>>()?;
@@ -140,11 +140,11 @@ mod tests {
     #[test]
     fn committed_icons_match_the_logo() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-        let svg = std::fs::read(root.join("crates/tapkvm-server/web/logo.svg")).unwrap();
+        let svg = std::fs::read(root.join("portal/public/logo.svg")).unwrap();
         let tree = resvg::usvg::Tree::from_data(&svg, &resvg::usvg::Options::default(), &resvg::usvg::Resolvers::default()).unwrap();
         for (name, px) in WEB {
-            let on_disk = std::fs::read(root.join("crates/tapkvm-server/web").join(name)).unwrap();
-            assert!(on_disk == render(&tree, *px).unwrap(), "web/{name} is out of date: run cargo xtask icons");
+            let on_disk = std::fs::read(root.join("portal/public").join(name)).unwrap();
+            assert!(on_disk == render(&tree, *px).unwrap(), "portal/public/{name} is out of date: run cargo xtask icons");
         }
         let mac: Vec<_> = ICNS.iter().map(|(t, px)| (*t, render(&tree, *px).unwrap())).collect();
         assert!(std::fs::read(root.join("packaging/icons/tapkvm.icns")).unwrap() == icns(&mac), "tapkvm.icns is out of date");

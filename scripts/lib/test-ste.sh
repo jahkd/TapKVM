@@ -64,6 +64,16 @@ RS
 printf 'const T: &str = "a test file; it is not checked";\n' > crates/app/src/tests/t.rs
 printf 'const m = "Save the file and restart.";\nconst css = "color: red; display: none";\n' > crates/app/web/app.js
 printf '<p>Open the page. Push <b>Save</b>.</p>\n<style>p { color: red; }</style>\n' > crates/app/web/index.html
+mkdir -p portal/src
+cat > portal/src/Card.vue <<'VUE'
+<script setup lang="ts">
+const note = 'Save the file and restart.'
+</script>
+
+<template>
+  <p v-if="a > b" title="Open the page now.">Push the button {{ on ? 'to stop the box' : 'to start the box' }}.</p>
+</template>
+VUE
 mkdir -p android/app/src/main/kotlin android/app/src/test/kotlin
 cat > android/app/src/main/kotlin/Screen.kt <<'KT'
 // A comment; not text for people.
@@ -107,6 +117,14 @@ sed -i 's/Save the file and restart./Don'"'"'t save the file./' crates/app/web/a
 expect contr crates/app/web/app.js; restore
 sed -i 's/Open the page. Push/Open the page; push/' crates/app/web/index.html
 expect semi crates/app/web/index.html; restore
+sed -i "s/'Save the file and restart.'/\"Don't save the file.\"/" portal/src/Card.vue
+expect contr portal/src/Card.vue; restore
+sed -i 's/Push the button/Push the button; now/' portal/src/Card.vue
+expect semi portal/src/Card.vue; restore
+sed -i "s/to stop the box/to stop; now start the box/" portal/src/Card.vue
+expect semi portal/src/Card.vue; restore
+sed -i 's/Open the page now./Open the page; now go./' portal/src/Card.vue
+expect semi portal/src/Card.vue; restore
 sed -i 's/Add a box. Type/Add a box; type/' android/app/src/main/kotlin/Screen.kt
 expect semi android/app/src/main/kotlin/Screen.kt; restore
 sed -i 's/Scan the code. Then sign in./Don'"'"'t scan the code./' android/app/src/main/kotlin/Screen.kt
