@@ -187,6 +187,15 @@ pub struct QualityLevel {
     pub bitrate_kbps: u32,
 }
 
+impl QualityLevel {
+    /// As the apps show it: `1280×720 at 60 fps, 6 Mbit/s`.
+    pub fn words(&self) -> String {
+        let mbit = self.bitrate_kbps as f32 / 1000.0;
+        let rate = if self.bitrate_kbps.is_multiple_of(1000) { format!("{mbit:.0}") } else { format!("{mbit:.1}") };
+        format!("{}×{} at {} fps, {rate} Mbit/s", self.width, self.height, self.fps)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AudioConfig {
     /// Always `opus` in protocol v1.

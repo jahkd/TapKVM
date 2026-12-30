@@ -84,6 +84,15 @@ sealed interface Sheet {
     data object PictureSize : Sheet
     data object VideoDecoding : Sheet
     data object Sound : Sheet
+    data object StreamQuality : Sheet
+    data object MouseType : Sheet
+    data object Macros : Sheet
+    data object Power : Sheet
+    data object Details : Sheet
+    data object Gestures : Sheet
+
+    /** A question before something that the source feels at once. */
+    data class Ask(val title: String, val text: String, val ok: String, val then: () -> Unit) : Sheet
 }
 
 /** The app's own update (D171). */
@@ -217,6 +226,7 @@ class AppModel(
         engine.videoDecoding(decoding.name)
     }
 
+    private fun fitKey(address: String) = "fit ${addressKey(address)}"
     private fun soundKey(address: String) = "sound ${addressKey(address)}"
 
     /** The volume and the mute of the box, before its stream opens. */
@@ -661,6 +671,7 @@ class AppModel(
         val r = sheet as? Sheet.Remove ?: return
         engine.remove(r.address)
         prefs.put(soundKey(r.address), "")
+        prefs.put(fitKey(r.address), "")
         sheet = null
         note = "Removed ${r.name}."
         poll()
@@ -674,6 +685,7 @@ class AppModel(
             return
         }
         soundOf(b.address)
+        fit = named(prefs.get(fitKey(b.address), prefs.get("fit", "")), Fit.Stretch)
         val err = engine.open(b.address)
         if (err.isNotEmpty()) {
             note = why(b.address, err)
@@ -690,28 +702,52 @@ class AppModel(
         sheet = null
     }
 
+    /** A tap while watching. In control, the fingers are the mouse ([mouse]). */
     fun tap(x: Float, y: Float) {
-        if (fullScreen && !stream.control) {
+        if (stream.control) return mouse.click(x, y, LEFT)
+        if (fullScreen) {
             // While watching in full screen, a tap shows or hides the controls.
             dock = !dock
             touchDock()
             return
         }
-        if (!stream.control) {
-            note = "Take control first."
-            return
-        }
-        // In full screen, a click also brings the controls back.
-        if (fullScreen) {
-            dock = true
-            touchDock()
-        }
-        engine.pointer(x, y, 1, 0)
-        engine.pointer(x, y, 0, 0)
+        note = "Take control first."
     }
 
-    fun drag(x: Float, y: Float, held: Boolean) {
-        if (stream.control) engine.pointer(x, y, if (held) 1 else 0, 0)
+    /** What the fingers do on the source while this phone controls it (D229). */
+    val mouse = object : MouseOut {
+        private var restX = 0f
+        private var restY = 0f
+
+        override fun click(x: Float, y: Float, button: Int) {
+            if (!stream.control) return
+            // In full screen, a click also brings the controls back.
+            if (fullScreen) {
+                dock = true
+                touchDock()
+            }
+            for (b in listOf(button, 0)) if (stream.relative) engine.moved(0, 0, b, 0) else engine.pointer(x, y, b, 0)
+        }
+
+        override fun drag(x: Float, y: Float, held: Boolean) {
+            if (stream.control) engine.pointer(x, y, if (held) LEFT else 0, 0)
+        }
+
+        override fun moveBy(dx: Float, dy: Float, held: Boolean) {
+            if (!stream.control) return
+            // Whole pixels go out, and the rest waits: a slow finger moves the pointer too.
+            restX += dx * stream.width
+            restY += dy * stream.height
+            val (px, py) = restX.toInt() to restY.toInt()
+            restX -= px
+            restY -= py
+            engine.moved(px, py, if (held) LEFT else 0, 0)
+        }
+
+        override fun wheel(x: Float, y: Float, steps: Int) {
+            if (!stream.control) return
+            if (stream.relative) engine.moved(0, 0, 0, steps) else engine.pointer(x, y, 0, steps)
+        }
     }
 
     fun toggleSticky(code: String) {
@@ -755,7 +791,79 @@ class AppModel(
             note = "Take control first."
             return
         }
-        engine.sendSpecial(i)
+        if (specialKeys().getOrNull(i) == "Ctrl+Alt+Del") {
+            sheet = Sheet.Ask("Send Ctrl+Alt+Del?", "On a PC at the firmware screen or a Linux console this restarts it at once.", "Send") { engine.sendSpecial(i) }
+        } else {
+            engine.sendSpecial(i)
+        }
+    }
+
+    /** *Yes* to the question of [Sheet.Ask]. */
+    fun confirmed() {
+        val a = sheet as? Sheet.Ask ?: return
+        sheet = null
+        a.then()
+    }
+
+    fun playMacro(name: String) {
+        sheet = null
+        if (stream.control) engine.playMacro(name) else note = "Take control first."
+    }
+
+    fun rehome() {
+        sheet = null
+        engine.rehome()
+    }
+
+    fun wake() {
+        sheet = null
+        engine.power("wake")
+    }
+
+    fun askPowerButton() {
+        sheet = Sheet.Ask(
+            "Press the power button?",
+            "The box presses the source's power button briefly: a running computer usually shuts down or sleeps, one that is off starts.",
+            "Press it",
+        ) { engine.power("press") }
+    }
+
+    /** Null: *Automatic*. */
+    fun chooseQuality(level: Int?) {
+        sheet = null
+        engine.tune("", level?.toString() ?: "auto")
+    }
+
+    fun askMouseType(relative: Boolean) {
+        if (relative == stream.relative) return closeSheet()
+        sheet = if (relative) {
+            Sheet.Ask(
+                "Present a relative mouse?",
+                "For sources that ignore an absolute pointer (DVRs, some phones, consoles and firmware screens). The source sees the keyboard and mouse unplugged and plugged in again, and you take control again. The picture is then a touchpad. It changes the box for everyone.",
+                "Change",
+            ) { engine.tune("relative", "") }
+        } else {
+            Sheet.Ask(
+                "Present an absolute mouse?",
+                "The pointer lands exactly where you point. The source sees the keyboard and mouse unplugged and plugged in again, and you take control again. It changes the box for everyone.",
+                "Change",
+            ) { engine.tune("absolute", "") }
+        }
+    }
+
+    fun details(): List<Pair<String, String>> = Json.details(engine.details())
+
+    /** Close the stream and open it again. A recording ends and is kept. */
+    fun reconnect() {
+        val v = screen as? Screen.Viewer ?: return
+        sheet = null
+        val recorded = stream.recording != null
+        val err = engine.open(v.address)
+        if (recorded) keepRecordings()
+        stream = StreamInfo()
+        sticky = emptySet()
+        if (err.isNotEmpty()) note = why(v.address, err)
+        poll()
     }
 
     fun sendText(t: String) {
@@ -781,7 +889,8 @@ class AppModel(
 
     fun chooseFit(f: Fit) {
         fit = f
-        prefs.put("fit", f.name)
+        // Each box keeps its own, as in the desktop client.
+        prefs.put((screen as? Screen.Viewer)?.let { fitKey(it.address) } ?: "fit", f.name)
         sheet = null
     }
 

@@ -143,7 +143,7 @@ fn the_router_puts_what_the_box_says_where_the_window_reads_it() {
     r.wait("power failed", |s| s.power_msg.as_deref() == Some("Power: no GPIO"));
     for (typed, skipped, error, want) in [
         (5, "", None, "Typed 5 characters"),
-        (4, "ä", None, "Typed 4 characters; no key on the source's keyboard layout for: ä"),
+        (4, "ä", None, "Typed 4 characters. The source's keyboard layout has no key for: ä"),
         (0, "", Some("not in control"), "Not typed: not in control"),
     ] {
         r.control(Control::KvmTyped { typed, skipped: skipped.into(), error: error.map(Into::into) });

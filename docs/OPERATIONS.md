@@ -221,7 +221,7 @@ Settings → Integrations → **Home Assistant** (D43). Both parts are off until
 - Dashboard → **Start recording**, or System → Storage & backup → *Recordings* (where, sub-folder, optional time limit).
 - Files are Matroska (`.mkv`, H.264 + Opus, copied without re-encoding, plays in VLC, mpv, ffmpeg). A new file starts on every pipeline restart (resolution or quality change) and every 30 min. If nobody watches at the start, the first file waits up to 10 s for the best level.
 - **Not on a disk that wears without asking:** the system disk can be an SD card, eMMC or of unknown kind. Then a folder on it asks the admin to accept the wear risk first. TapKVM remembers the answer per folder until you reset it under Settings → Security → *Accepted risks* (D142). Use another drive, a network share or the RAM folder if you can. For a USB stick under `/media` or `/mnt`, mount it so that user `tapkvm` can write (e.g. `uid=tapkvm` for FAT/exFAT). The RAM folder is `/run/tapkvm-server/recordings` (max 100 MB unless a larger cap is accepted, lost at reboot). Recording stops when less than 200 MB are free (20 MB for the RAM folder).
-- Snapshots: **Snapshot (PNG)** in Live preview, **P** in the desktop client, or *More → Save snapshot* in the Android app.
+- Snapshots: **Snapshot (PNG)** in Live preview, **P** in the desktop client, or *More*, *Save snapshot* in the Android app.
 
 ## Backups and moving to a new SD card
 

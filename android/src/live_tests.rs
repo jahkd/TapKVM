@@ -103,6 +103,57 @@ fn stats_and_control_follow_the_box() {
     assert_eq!(st.kvm_note.as_deref(), Some("Remote control is off"));
 }
 
+/// What the box says about control, quality and macros, and its answers (D125, D75, D73).
+#[test]
+fn the_box_says_what_this_account_may_change() {
+    let mut s = Session::new("t".into());
+    let mut st = Stats::default();
+    let mut say = |st: &mut Stats, c: Control| s.text(st, &c.to_json()).unwrap();
+    let level = tapkvm_proto::QualityLevel { width: 1280, height: 720, fps: 60, bitrate_kbps: 2500 };
+    let options = Control::TuneOptions {
+        quality: true,
+        mouse: false,
+        quality_auto: true,
+        level: 0,
+        levels: vec![level.clone()],
+        mouse_mode: "relative".into(),
+    };
+    say(&mut st, options);
+    let t = st.tune.clone().unwrap();
+    assert!(t.may_quality && !t.may_mouse && t.auto);
+    assert_eq!(t.levels[0].words(), "1280×720 at 60 fps, 2.5 Mbit/s");
+    let state = Control::KvmState {
+        available: true,
+        note: None,
+        controller: Some("ann".into()),
+        you: false,
+        mode: "relative".into(),
+        macros: vec!["Open menu".into()],
+    };
+    say(&mut st, state);
+    assert_eq!((st.controller.as_deref(), st.mouse.as_str(), st.macros.len()), (Some("ann"), "relative", 1));
+    say(&mut st, Control::PowerResult { ok: false, message: "not wired".into() });
+    say(&mut st, Control::TuneResult { ok: true, message: "Quality changed".into() });
+    say(&mut st, Control::KvmTyped { typed: 3, skipped: "ö".into(), error: None });
+    say(&mut st, Control::KvmTyped { typed: 0, skipped: String::new(), error: Some("take control first".into()) });
+    let words: Vec<_> = st.answers.iter().map(String::as_str).collect();
+    assert_eq!(
+        words,
+        [
+            "Power: not wired",
+            "Quality changed",
+            "Typed 3 characters. The source's keyboard layout has no key for: ö",
+            "Not typed: take control first"
+        ]
+    );
+    for _ in 0..50 {
+        say(&mut st, Control::PowerResult { ok: true, message: "pressed".into() });
+    }
+    assert_eq!(st.answers.len(), 4, "a box that sends many does not fill the memory");
+    say(&mut st, Control::Hello { protocol: 1, server_name: "r".into(), server_version: "1.7.0".into() });
+    assert!(st.tune.is_none() && st.macros.is_empty(), "the next connection says its own");
+}
+
 /// A new generation (the pipeline restarted) or a discontinuity starts the decoder again.
 #[test]
 fn a_new_generation_or_a_discontinuity_restarts_the_decoder() {

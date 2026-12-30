@@ -267,6 +267,39 @@ export!(Java_org_tapkvm_android_Engine_pointer, |_env, x: jfloat, y: jfloat, but
     Ok(())
 });
 
+export!(Java_org_tapkvm_android_Engine_moved, |_env, dx: jint, dy: jint, buttons: jint, wheel: jint| -> () {
+    with(|e| e.moved(dx, dy, buttons.clamp(0, 255) as u8, wheel.clamp(-127, 127) as i8));
+    Ok(())
+});
+
+export!(Java_org_tapkvm_android_Engine_playMacro, |env, name: JString<'l>| -> () {
+    let name = text(env, &name)?;
+    with(|e| e.play_macro(&name));
+    Ok(())
+});
+
+export!(Java_org_tapkvm_android_Engine_rehome, |_env| -> () {
+    with(|e| e.rehome());
+    Ok(())
+});
+
+export!(Java_org_tapkvm_android_Engine_power, |env, action: JString<'l>| -> () {
+    let action = text(env, &action)?;
+    with(|e| e.power(&action));
+    Ok(())
+});
+
+export!(Java_org_tapkvm_android_Engine_tune, |env, mouse: JString<'l>, quality: JString<'l>| -> () {
+    let (mouse, quality) = (text(env, &mouse)?, text(env, &quality)?);
+    with(|e| e.tune(&mouse, &quality));
+    Ok(())
+});
+
+export!(Java_org_tapkvm_android_Engine_details, |env| -> JString<'l> {
+    let s = with(|e| e.details());
+    out(env, s)
+});
+
 export!(Java_org_tapkvm_android_Engine_control, |_env, take: jboolean| -> () {
     with(|e| e.control(take));
     Ok(())

@@ -157,6 +157,18 @@ pub struct Stats {
     pub kvm_available: bool,
     pub you: bool,
     pub kvm_note: Option<String>,
+    /// Who holds control, `absolute` or `relative`, and the names of the macros.
+    pub controller: Option<String>,
+    pub mouse: String,
+    pub macros: Vec<String>,
+    /// What this account may change on the box for everyone, and the values now (D125).
+    pub tune: Option<Tune>,
+    /// The version of the box, and the account.
+    pub version: String,
+    pub user: String,
+    pub viewers: u32,
+    /// Answers of the box to a power action, a change or a text: each is said once.
+    pub answers: std::collections::VecDeque<String>,
     /// The stream's thread has ended (`ended`).
     pub ended: bool,
     /// Which way the stream goes: this network, or the box's tunnel (D159).
@@ -174,7 +186,25 @@ pub struct Stats {
     pub restart_off: bool,
 }
 
+/// `tune_options` of the box.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Tune {
+    pub may_quality: bool,
+    pub may_mouse: bool,
+    pub auto: bool,
+    pub level: u8,
+    pub levels: Vec<tapkvm_proto::QualityLevel>,
+}
+
 impl Stats {
+    /// An answer to show. A box that sends many keeps only the last ones.
+    fn answer(&mut self, text: String) {
+        if self.answers.len() >= 4 {
+            self.answers.pop_front();
+        }
+        self.answers.push_back(text);
+    }
+
     /// Pictures a second, as shown now: none when no picture came for 2 s.
     pub fn fps_now(&self, now: Instant) -> f32 {
         match self.last_frame {
@@ -222,11 +252,14 @@ impl Session {
         let reply = match c {
             Control::Hello { server_name, server_version, .. } => {
                 s.server = format!("{server_name} {server_version}");
+                s.version = server_version;
+                // Of the connection before: this one says its own.
+                (s.tune, s.controller, s.macros) = (None, None, vec![]);
                 s.state = "Signing in…".into();
                 Some(Control::Auth { token: self.token.clone() })
             }
-            Control::AuthOk { role, .. } => {
-                s.role = role;
+            Control::AuthOk { user, role, .. } => {
+                (s.user, s.role) = (user, role);
                 s.state = "Connected".into();
                 self.authed = true;
                 log::info!("tapkvm-android: stream auth_ok, role {}", s.role);
@@ -242,7 +275,8 @@ impl Session {
                 (s.said, s.also_learned) = (Some(a.clone()), Some(a));
                 None
             }
-            Control::Status { input, audio, .. } => {
+            Control::Status { input, audio, viewers, .. } => {
+                s.viewers = viewers;
                 s.sends_sound = Some(!matches!(audio, AudioState::Disabled | AudioState::Unavailable));
                 s.input = serde_json::to_value(input).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
                 None
@@ -258,9 +292,30 @@ impl Session {
                 log::info!("tapkvm-android: config {}", s.video);
                 None
             }
-            Control::KvmState { available, note, you, mode, .. } => {
+            Control::KvmState { available, note, controller, you, mode, macros } => {
                 s.kvm = format!("available {available} you {you} mode {mode}");
                 (s.kvm_available, s.you, s.kvm_note) = (available, you, note);
+                (s.controller, s.mouse, s.macros) = (controller, mode, macros);
+                None
+            }
+            Control::TuneOptions { quality, mouse, quality_auto, level, levels, .. } => {
+                s.tune = Some(Tune { may_quality: quality, may_mouse: mouse, auto: quality_auto, level, levels });
+                None
+            }
+            Control::TuneResult { message, .. } => {
+                s.answer(message);
+                None
+            }
+            Control::PowerResult { ok, message } => {
+                s.answer(if ok { message } else { format!("Power: {message}") });
+                None
+            }
+            Control::KvmTyped { typed, skipped, error } => {
+                s.answer(match error {
+                    Some(e) => format!("Not typed: {e}"),
+                    None if skipped.is_empty() => format!("Typed {typed} characters"),
+                    None => format!("Typed {typed} characters. The source's keyboard layout has no key for: {skipped}"),
+                });
                 None
             }
             _ => None,

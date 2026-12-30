@@ -3683,3 +3683,16 @@ The app asked for *Nearby devices* at the first start without a word of its own 
 | Camera | on the first page; **when the scanner opens** | As before (D158) | Many people type the address or choose a box from the list |
 | Later starts | the page again; **a quiet check** | *Settings → Permissions* shows the state. The list of boxes shows a card only while *Nearby devices* is off | A refusal is an answer |
 | A permission refused two times | nothing; **the settings of Android** | *Allow* opens them | Android shows no question then (D167) |
+
+## D229 — The Android app has the functions of the desktop client (2026-12-31)
+
+The app could click and drag, but not right-click, scroll or double-click. A double tap was always full screen (D177). Macros, power, the mouse type and the quality were only in the desktop client and on the admin page.
+
+| Question | Options (chosen in bold) | Result | Reason |
+|---|---|---|---|
+| Names and rules | those of a phone app; **those of the desktop client** | The same names, questions and answers. `QualityLevel::words` in `tapkvm-proto` gives the same text in both | A person who knows one app knows the other |
+| Right click | a button for the next click; **a long press, and a tap with two fingers** | No mode to forget | The admin page has the long press too |
+| Double tap in control | full screen (D177); **a double click** | Full screen has its button | Many sources open things only with a double click. The desktop client gives its double-click to the source too |
+| Relative mouse type | a tap moves the pointer there; **the picture is a touchpad** | One finger moves the pointer, a long press and a move drags | The source changes the length of each step. After some steps, the box cannot know the place of the pointer |
+| Forced power-off and reset | in the app; **only on the admin page** | The engine sends only `wake` and `press` | As on the desktop (D75) |
+| Picture size | one for the app; **one for each box** | The old choice stays the default | As the profiles of the desktop client |

@@ -358,6 +358,11 @@ fn stand_in_box(input: mpsc::Sender<Control>) -> Server {
                         | Control::KvmPointer { .. }
                         | Control::KvmKey { .. }
                         | Control::KvmText { .. }
+                        | Control::KvmMove { .. }
+                        | Control::KvmMacro { .. }
+                        | Control::KvmRehome
+                        | Control::Power { .. }
+                        | Control::Tune { .. }
                         | Control::RequestKeyframe
                 ) {
                     let _ = input.send(c);
@@ -456,6 +461,47 @@ fn the_engine_takes_a_box_from_first_contact_to_input() {
     want.extend([Control::RequestKeyframe, Control::KvmRelease]);
     let tail = &got[got.len().saturating_sub(want.len())..];
     assert_eq!(tail, &want[..], "the input, in order, clamped to the picture; empty text sends nothing");
+}
+
+/// The functions that the desktop client has too (D229): each sends its message, and nothing else does.
+#[test]
+fn the_functions_of_the_desktop_client_reach_the_box() {
+    let (tx, input) = mpsc::channel();
+    let s = stand_in_box(tx);
+    let mut e = engine(&dir("same-functions"));
+    let pw = format!("test-{}", std::process::id());
+    assert_eq!(e.details(), "[]", "no stream");
+    e.trust(&s.addr, "Rack", &s.fingerprint);
+    assert_eq!(e.sign_in(&s.addr, "ann", &pw, ""), "");
+    assert_eq!(e.open(&s.addr), "");
+    wait_for("the picture", || stream_json(&mut e)["width"] == 64);
+    e.moved(12, -70000, 1, 0);
+    e.play_macro("Open menu");
+    e.rehome();
+    e.power("wake");
+    e.power("press");
+    e.power("force-off");
+    e.tune("relative", "");
+    e.tune("", "auto");
+    let next = || input.recv_timeout(Duration::from_secs(15)).expect("a message at the box");
+    let tune = |m: Option<&str>, q: Option<&str>| Control::Tune { mouse_mode: m.map(Into::into), quality: q.map(Into::into) };
+    for want in [
+        Control::KvmMove { dx: 12, dy: -2000, buttons: 1, wheel: 0 },
+        Control::KvmMacro { name: "Open menu".into() },
+        Control::KvmRehome,
+        Control::Power { action: "wake".into() },
+        Control::Power { action: "press".into() },
+        tune(Some("relative"), None),
+        tune(None, Some("auto")),
+    ] {
+        assert_eq!(next(), want, "the forced power-off is only on the admin page");
+    }
+    let rows: Vec<(String, String)> = serde_json::from_str(&e.details()).unwrap();
+    let value = |k: &str| rows.iter().find(|r| r.0 == k).map(|r| r.1.as_str());
+    assert_eq!((value("Server"), value("Server version")), (Some("Rack"), Some("1.1.1")));
+    assert_eq!(value("Certificate"), Some(s.fingerprint.as_str()));
+    assert_eq!((value("Remote control"), value("Mouse type")), (Some("free"), Some("absolute mouse")));
+    assert!(!e.details().contains("engine-token"), "no token on the screen");
 }
 
 /// A box nobody answers: first contact gives the reason, not a hang.

@@ -81,11 +81,29 @@ interface EngineApi {
      */
     fun stopRecording(): String
 
-    /** The stream: `{state, route, control, keyboard, width, height, fps, details, ended, restart: {text, reason, postpone}, surface, say, sound, playing, recording}`. */
+    /** The stream: `{state, route, control, keyboard, width, height, fps, details, ended, restart: {text, reason, postpone}, surface, say, sound, playing, recording, controller, mouse, mayMouse, macros, quality: {may, auto, level, levels}}`. */
     fun stream(): String
 
     /** The pointer on the picture: x and y from 0 to 1, the buttons held, the wheel. */
     fun pointer(x: Float, y: Float, buttons: Int, wheel: Int)
+
+    /** The pointer by this many pixels of the picture, for the relative mouse type. */
+    fun moved(dx: Int, dy: Int, buttons: Int, wheel: Int)
+
+    /** Play a macro of the box by its name. */
+    fun playMacro(name: String)
+
+    /** Relative mouse type: put the pointer back to a known place. */
+    fun rehome()
+
+    /** "wake" (over the network) or "press" (the power button). The answer comes in `say` of [stream]. */
+    fun power(action: String)
+
+    /** Change the box for everyone: the mouse type, or the quality ("auto" or a level). "" leaves one as it is. */
+    fun tune(mouse: String, quality: String)
+
+    /** Connection details: `[[name, value]]`. */
+    fun details(): String
 
     /** Take (true) or release (false) the keyboard and mouse. */
     fun control(take: Boolean)
@@ -177,6 +195,12 @@ object Engine : EngineApi {
     external override fun stopRecording(): String
     external override fun stream(): String
     external override fun pointer(x: Float, y: Float, buttons: Int, wheel: Int)
+    external override fun moved(dx: Int, dy: Int, buttons: Int, wheel: Int)
+    external override fun playMacro(name: String)
+    external override fun rehome()
+    external override fun power(action: String)
+    external override fun tune(mouse: String, quality: String)
+    external override fun details(): String
     external override fun control(take: Boolean)
     external override fun specialKeys(): String
     external override fun sendSpecial(index: Int)

@@ -1,5 +1,10 @@
 package org.tapkvm.android
 
+import androidx.compose.ui.test.swipe
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.doubleClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.geometry.Offset
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.view.KeyEvent
@@ -225,6 +230,78 @@ class ScreensTest {
         val stops = e.calls.count { it == "stopRecording" }
         rule.onNodeWithContentDescription("Stop recording").performScrollTo().performClick()
         rule.runOnIdle { assertEquals(stops + 1, e.calls.count { it == "stopRecording" }) }
+    }
+
+    /** Real touches on the picture (D229): the box gets the mouse, and no touch leaves a button pressed. */
+    @Test
+    fun theFingersAreTheMouseOfTheSource() {
+        e.boxes = SIGNED_IN
+        e.stream = e.stream.replace("\"control\":false", "\"control\":true")
+        m.poll()
+        m.open(m.boxes.single())
+        m.poll()
+        show { ViewerScreen(m, m.screen as Screen.Viewer, {}) {} }
+        val picture = rule.onNodeWithTag("picture")
+        fun buttons() = e.calls.filter { it.startsWith("pointer") }.map { it.split(' ')[3] }.also { e.calls.clear() }
+        e.calls.clear()
+        picture.performTouchInput { doubleClick() }
+        rule.runOnIdle {
+            assertEquals("a double click", listOf("1", "0", "1", "0"), buttons())
+            assertFalse(m.fullScreen)
+        }
+        picture.performTouchInput { longClick() }
+        rule.runOnIdle { assertEquals("a right click", listOf("2", "0"), buttons()) }
+        picture.performTouchInput { swipe(center, center + Offset(200f, 0f)) }
+        rule.runOnIdle { buttons().let { assertTrue("$it", it.first() == "1" && it.last() == "0" && it.dropLast(1).all { b -> b == "1" }) } }
+        picture.performTouchInput {
+            down(0, center)
+            down(1, center + Offset(150f, 0f))
+            repeat(6) {
+                updatePointerBy(0, Offset(0f, 40f))
+                updatePointerBy(1, Offset(0f, 40f))
+                move()
+            }
+            up(0)
+            up(1)
+        }
+        rule.runOnIdle {
+            val all = e.calls.filter { it.startsWith("pointer") }
+            assertTrue("only the wheel, upwards: $all", all.isNotEmpty() && all.all { " 0 wheel " in it && "-" !in it.substringAfter("wheel") })
+        }
+    }
+
+    @Test
+    fun theMenuHasTheFunctionsOfTheDesktopClient() {
+        e.boxes = SIGNED_IN
+        e.stream = e.stream.replace("\"control\":false", "\"control\":true").dropLast(1) +
+            ""","mouse":"relative","mayMouse":true,"macros":["Open menu"],"quality":{"may":true,"auto":true,"level":0,"levels":["1280×720 at 60 fps, 6 Mbit/s","640×360 at 30 fps, 1 Mbit/s"]}}"""
+        m.poll()
+        m.open(m.boxes.single())
+        m.poll()
+        show { ViewerScreen(m, m.screen as Screen.Viewer, {}) {} }
+        fun choose(row: String) {
+            rule.runOnIdle { m.open(Sheet.More) }
+            rule.onNodeWithText(row).performScrollTo().performClick()
+        }
+        choose("Macros")
+        rule.onNodeWithText("Open menu").performClick()
+        choose("Reset the pointer position")
+        choose("Stream quality")
+        rule.onNodeWithText("640×360 at 30 fps, 1 Mbit/s").performClick()
+        choose("Mouse type")
+        rule.onNodeWithText("Absolute (lands where you point)").performClick()
+        rule.onNodeWithTag("confirm").performClick()
+        choose("Power")
+        rule.onNodeWithText("Press the power button…").performClick()
+        rule.onNodeWithTag("confirm").performClick()
+        choose("Connection details")
+        rule.onNodeWithText("held by ann").performScrollTo().assertIsDisplayed()
+        choose("Reconnect")
+        rule.runOnIdle {
+            val want = listOf("macro Open menu", "rehome", "tune /1", "tune absolute/", "power press")
+            assertEquals(want, e.calls.filter { c -> want.any { it.substringBefore(' ') == c.substringBefore(' ') } })
+            assertEquals(2, e.calls.count { it.startsWith("open ") })
+        }
     }
 
     private fun surfaceView(v: View): SurfaceView? =

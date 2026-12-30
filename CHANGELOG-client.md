@@ -18,11 +18,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
   - If another app starts to play, or you pull out the headphones, the app mutes the box.
   - The music of the phone stops only when the box really sends sound.
 - **Android: snapshots and recording.** In *More*, *Save snapshot* saves the picture of the box to Pictures/TapKVM. *Start recording* saves picture and sound to Movies/TapKVM. The time of the recording shows over the picture. A recording also ends when you leave the box or the app, and the app keeps it. Full screen has a button for each in its bar.
+- **Android: the functions of the desktop client.** *More* has *Type the clipboard*, *Macros*, *Mouse type*, *Power*, *Stream quality*, *Connection details* and *Reconnect*. The app shows the answer of the box.
+- **Android: the whole mouse.** While you control the source, a long press is a right click, two fingers turn the wheel, and a double tap is a double click. With the relative mouse type (for DVRs), the picture works as a touchpad. *More → Gestures* shows all of them.
 - **Android: a page for the permissions.** At the first start, it shows what the app asks Android for, and why. Later, it is in *Settings → Permissions*. Snapshots and recordings need no permission, and the app cannot see your other photos and videos.
 
 ### Changed
 
 - **Desktop: a recording is one video file (`.mkv`) with picture and sound.** VLC and other players open it with a double-click. Before, the picture was a raw `.h264` file that VLC did not play, and the sound was in a second file.
+- Android: each box keeps its own picture size. A double tap changes full screen only while you watch.
 - Desktop: the names of snapshots and recordings have the local time. Before, they had UTC.
 
 ### Fixed

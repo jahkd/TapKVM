@@ -166,7 +166,11 @@ if [ "$UI" = 1 ]; then
   engine=$("$ADB" shell "cd $on && chmod 755 tests && LD_LIBRARY_PATH=. ./tests --nocapture --test-threads=1 sound_sys 2>&1; echo rc=\$?") || true
   "$ADB" shell "rm -rf $on"
   printf '%s\n' "$engine" | grep -E '^test |packets,|panicked|assert' || true
-  grep -q '^rc=0' <<<"$engine" && grep -qE '^test result: ok\. [1-9]' <<<"$engine" || { printf '%s\n' "$engine" >&2; echo "error: the engine tests on Android failed" >&2; exit 1; }
+  if ! grep -q '^rc=0' <<<"$engine" || ! grep -qE '^test result: ok\. [1-9]' <<<"$engine"; then
+    printf '%s\n' "$engine" >&2
+    echo "error: the engine tests on Android failed" >&2
+    exit 1
+  fi
   # The screen tests use the fake engine (no native library); the dev flavour installs beside the released app.
   # Gradle also reports success when it could not install the app: count the tests that ran.
   RESULTS="$APP_OUT/outputs/androidTest-results/connected"; rm -rf "$RESULTS"

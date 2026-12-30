@@ -54,7 +54,14 @@ class FakeEngine : EngineApi {
         calls += "stopRecording"
         recorded = NOTHING_RECORDED
     }
-    override fun pointer(x: Float, y: Float, buttons: Int, wheel: Int) { calls += "pointer $x $y $buttons" }
+    override fun pointer(x: Float, y: Float, buttons: Int, wheel: Int) { calls += "pointer $x $y $buttons" + if (wheel == 0) "" else " wheel $wheel" }
+    override fun moved(dx: Int, dy: Int, buttons: Int, wheel: Int) { calls += "moved $dx $dy $buttons $wheel" }
+    override fun playMacro(name: String) { calls += "macro $name" }
+    override fun rehome() { calls += "rehome" }
+    override fun power(action: String) { calls += "power $action" }
+    override fun tune(mouse: String, quality: String) { calls += "tune $mouse/$quality" }
+    var details = """[["Server","rack"],["Address","192.0.2.5:443"],["Certificate","${"ab".repeat(32)}"],["Remote control","held by ann"]]"""
+    override fun details() = details
     override fun control(take: Boolean) { calls += "control $take" }
     override fun specialKeys() = """["Ctrl+Alt+Del","Alt+Tab"]"""
     override fun sendSpecial(index: Int) { calls += "special $index" }

@@ -443,7 +443,7 @@ impl Engine {
             } else if std::mem::take(&mut s.fell_back) {
                 Some(FELL_BACK.to_string())
             } else {
-                self.recording.failed()
+                self.recording.failed().or_else(|| s.answers.pop_front())
             };
             (s.clone(), say)
         };
@@ -475,6 +475,10 @@ impl Engine {
             st.bytes as f64 / 1e6,
             st.first_frame_ms.map_or("–".into(), |v| v.to_string())
         );
+        let quality = st.tune.as_ref().filter(|t| !t.levels.is_empty()).map(|t| {
+            let levels: Vec<String> = t.levels.iter().map(|l| l.words()).collect();
+            json!({ "may": t.may_quality, "auto": t.auto, "level": t.level, "levels": levels })
+        });
         // Only while connected: after a lost connection the input is an old answer.
         let state = if st.state == "Connected" && st.input == "lost" { "No HDMI signal" } else { &st.state };
         json!({
@@ -483,6 +487,11 @@ impl Engine {
             "control": st.you,
             "keyboard": st.kvm_available,
             "note": st.kvm_note,
+            "controller": st.controller,
+            "mouse": st.mouse,
+            "mayMouse": st.tune.as_ref().is_some_and(|t| t.may_mouse),
+            "macros": st.macros,
+            "quality": quality,
             "width": w,
             "height": h,
             "fps": st.fps_now(now),
@@ -511,6 +520,81 @@ impl Engine {
     /// The pointer on the picture: x and y from 0 to 1.
     pub fn pointer(&self, x: f32, y: f32, buttons: u8, wheel: i8) {
         self.send(vec![Control::KvmPointer { x: x.clamp(0.0, 1.0), y: y.clamp(0.0, 1.0), buttons, wheel }]);
+    }
+
+    /// The pointer by this many pixels of the picture, as a plugged-in mouse (the relative mouse type).
+    pub fn moved(&self, dx: i32, dy: i32, buttons: u8, wheel: i8) {
+        let px = |v: i32| v.clamp(-2000, 2000) as i16;
+        self.send(vec![Control::KvmMove { dx: px(dx), dy: px(dy), buttons, wheel }]);
+    }
+
+    pub fn play_macro(&self, name: &str) {
+        self.send(vec![Control::KvmMacro { name: name.into() }]);
+    }
+
+    /// Put the pointer of the relative mouse type back to a known place.
+    pub fn rehome(&self) {
+        self.send(vec![Control::KvmRehome]);
+    }
+
+    /// `wake` or `press`: other actions are only on the admin page (D75).
+    pub fn power(&self, action: &str) {
+        if matches!(action, "wake" | "press") {
+            self.send(vec![Control::Power { action: action.into() }]);
+        }
+    }
+
+    /// For everyone who watches the box (D125): the mouse type, or the quality (`auto` or a level). "" leaves one as it is.
+    pub fn tune(&self, mouse: &str, quality: &str) {
+        let some = |s: &str| (!s.is_empty()).then(|| s.to_string());
+        self.send(vec![Control::Tune { mouse_mode: some(mouse), quality: some(quality) }]);
+    }
+
+    /// *Connection details*: `[[name, value]]`, as in the desktop client.
+    pub fn details(&self) -> String {
+        let Some((addr, lv)) = &self.live else { return "[]".into() };
+        let s = lv.stats.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let saved = self.shown(addr);
+        let mut rows = vec![("Server", saved.map_or(String::new(), |b| b.name.clone())), ("Address", addr.clone())];
+        let connected = s.state == "Connected";
+        rows.push(("Server version", s.version.clone()));
+        rows.push(("Signed in as", if s.role.is_empty() { s.user.clone() } else { format!("{} ({})", s.user, s.role) }));
+        rows.push(("This device", self.device_name()));
+        rows.push(("State", s.state.clone()));
+        rows.push(("Encryption", "Encrypted (TLS, certificate pinned)".into()));
+        if connected {
+            rows.push(("Route", s.route.clone()));
+        }
+        rows.push(("Certificate", saved.map_or(String::new(), |b| b.fp.clone())));
+        rows.push(("Picture", s.video.clone()));
+        rows.push(("Received", format!("{:.1} fps", s.fps_now(Instant::now()))));
+        if let Some(t) = &s.tune
+            && let Some(l) = t.levels.get(t.level as usize)
+        {
+            rows.push(("Quality", format!("level {} ({}), {}", t.level, l.words(), if t.auto { "chosen by the box" } else { "fixed" })));
+        }
+        rows.push((
+            "Mouse type",
+            match s.mouse.as_str() {
+                "relative" => "relative mouse".into(),
+                "" => String::new(),
+                _ => "absolute mouse".into(),
+            },
+        ));
+        rows.push((
+            "Remote control",
+            match (&s.controller, s.you, s.kvm_available) {
+                (_, true, _) => "this phone".to_string(),
+                (Some(c), ..) => format!("held by {c}"),
+                (None, _, true) => "free".to_string(),
+                (None, _, false) => s.kvm_note.clone().unwrap_or_else(|| "not available".into()),
+            },
+        ));
+        if s.viewers > 0 {
+            rows.push(("Viewers", s.viewers.to_string()));
+        }
+        rows.retain(|(_, v)| !v.is_empty());
+        json!(rows).to_string()
     }
 
     pub fn control(&self, take: bool) {

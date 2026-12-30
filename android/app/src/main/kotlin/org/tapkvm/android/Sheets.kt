@@ -1,6 +1,22 @@
 package org.tapkvm.android
 
 import kotlin.math.roundToInt
+import android.content.ClipData
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material.icons.outlined.ContentPaste
+import androidx.compose.material.icons.outlined.FilterCenterFocus
+import androidx.compose.material.icons.outlined.HighQuality
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Mouse
+import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.PowerSettingsNew
+import androidx.compose.material.icons.outlined.Sync
+import androidx.compose.material.icons.outlined.Wifi
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.launch
 import androidx.compose.material3.rememberSliderState
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.material3.Slider
@@ -126,6 +142,13 @@ private fun OpenSheet(m: AppModel, s: Sheet, scanner: @Composable () -> Unit, di
                 Sheet.PictureSize -> PictureSize(m)
                 Sheet.VideoDecoding -> VideoDecoding(m)
                 Sheet.Sound -> SoundOfBox(m)
+                Sheet.StreamQuality -> StreamQuality(m)
+                Sheet.MouseType -> MouseType(m)
+                Sheet.Macros -> Macros(m)
+                Sheet.Power -> Power(m)
+                Sheet.Details -> Details(m)
+                Sheet.Gestures -> Gestures(m)
+                is Sheet.Ask -> Ask(m, s)
             }
         }
     }
@@ -401,10 +424,25 @@ private fun MenuRow(icon: ImageVector?, label: String, detail: String? = null, c
 @Composable
 private fun More(m: AppModel) {
     Title("More")
-    MenuRow(if (m.stream.control) Icons.Outlined.LockOpen else Icons.Outlined.TouchApp, if (m.stream.control) "Release control" else "Take control") { m.toggleControl() }
+    MenuRow(if (m.stream.control) Icons.Outlined.LockOpen else Icons.Outlined.TouchApp, if (m.stream.control) "Release control" else takeLabel(m.stream)) { m.toggleControl() }
     MenuRow(Icons.Outlined.KeyboardCommandKey, "Send keys", "Ctrl+Alt+Del and other combinations") { m.open(Sheet.Keys) }
+    val clipboard = LocalClipboard.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    MenuRow(Icons.Outlined.ContentPaste, "Type the clipboard", "The box types it on the source") {
+        scope.launch {
+            val text = clipboard.getClipEntry()?.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+            if (text.isEmpty()) m.say("The clipboard of this phone has no text.") else m.sendText(text)
+        }
+    }
     MenuRow(Icons.Outlined.TextFields, "Type text", "The box types it on the source") { m.open(Sheet.TypeText) }
+    if (m.stream.macros.isNotEmpty()) MenuRow(Icons.Outlined.PlayArrow, "Macros", "Saved on the box") { m.open(Sheet.Macros) }
+    if (m.stream.control && m.stream.relative) MenuRow(Icons.Outlined.FilterCenterFocus, "Reset the pointer position") { m.rehome() }
+    MenuRow(Icons.Outlined.Mouse, "Mouse type", if (m.stream.relative) "Relative" else "Absolute") { m.open(Sheet.MouseType) }
+    MenuRow(Icons.Outlined.TouchApp, "Gestures", "Right click, wheel and more") { m.open(Sheet.Gestures) }
+    MenuRow(Icons.Outlined.PowerSettingsNew, "Power", "Wake the source or press its power button") { m.open(Sheet.Power) }
     MenuRow(Icons.Outlined.AspectRatio, "Picture size", m.fit.label) { m.open(Sheet.PictureSize) }
+    MenuRow(Icons.Outlined.HighQuality, "Stream quality", m.stream.quality?.let { if (it.auto) "Automatic" else it.levels.getOrNull(it.level) } ?: "Chosen by the box") { m.open(Sheet.StreamQuality) }
     MenuRow(Icons.Outlined.Memory, "Video decoding", m.decoding.label) { m.open(Sheet.VideoDecoding) }
     MenuRow(Icons.Outlined.Refresh, "Refresh the picture") { m.newPicture() }
     MenuRow(Icons.Outlined.PhotoCamera, "Save snapshot", "Saved in $PICTURES") { m.snapshot() }
@@ -413,6 +451,105 @@ private fun More(m: AppModel) {
     MenuRow(speaker(m.muted), "Sound", soundLine(m)) { m.open(Sheet.Sound) }
     Toggle(Icons.Outlined.Fullscreen, "Full screen", m.fullScreen) { m.toggleFullScreen() }
     Toggle(Icons.Outlined.QueryStats, "Statistics", m.statistics) { m.toggleStatistics() }
+    MenuRow(Icons.Outlined.Info, "Connection details") { m.open(Sheet.Details) }
+    MenuRow(Icons.Outlined.Sync, "Reconnect") { m.reconnect() }
+}
+
+/** The button that takes control, also from someone else. */
+fun takeLabel(s: StreamInfo): String = if (s.controller.isEmpty()) "Take control" else "Take over from ${s.controller}"
+
+/** What the box sends to everyone who watches (D125). */
+@Composable
+private fun StreamQuality(m: AppModel) {
+    val q = m.stream.quality
+    Title("Stream quality")
+    Small(
+        when {
+            q == null -> "The box chooses it."
+            q.may -> "For everyone watching this box. The size of the HDMI signal itself is set on the source."
+            else -> "Your account may not change it (it needs the permission to change settings)."
+        },
+    )
+    if (q == null) return
+    val now = q.levels.getOrNull(q.level)
+    Choice(listOf<Int?>(null) + q.levels.indices, if (q.auto) null else q.level, { i ->
+        if (i != null) q.levels[i] else if (q.auto && now != null) "Automatic (now $now)" else "Automatic"
+    }, m::chooseQuality, enabled = q.may)
+}
+
+/** The mouse that the box presents to the source (D125). */
+@Composable
+private fun MouseType(m: AppModel) {
+    val may = m.stream.control && m.stream.mayMouse
+    Title("Mouse type")
+    Small(
+        when {
+            may -> "Changes the box for everyone. The source sees the mouse unplugged and plugged in again."
+            !m.stream.control -> "Take control first to change it."
+            else -> "Your account may not change it."
+        },
+    )
+    Choice(listOf(false, true), m.stream.relative, { if (it) "Relative (like a plugged-in mouse, for DVRs)" else "Absolute (lands where you point)" }, m::askMouseType, enabled = may)
+}
+
+@Composable
+private fun Macros(m: AppModel) {
+    Title("Macros")
+    m.stream.macros.forEach { name -> MenuRow(null, name) { m.playMacro(name) } }
+}
+
+@Composable
+private fun Power(m: AppModel) {
+    Title("Power")
+    MenuRow(Icons.Outlined.Wifi, "Wake over the network", "Starts a computer with Wake-on-LAN") { m.wake() }
+    MenuRow(Icons.Outlined.PowerSettingsNew, "Press the power button…", "The button must be wired to the box") { m.askPowerButton() }
+}
+
+/** The names and values of the desktop client. The fingerprint can be copied. */
+@Composable
+private fun Details(m: AppModel) {
+    val rows = remember { m.details() }
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
+    Title("Connection details")
+    SelectionContainer {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            for ((name, value) in rows) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                    Text(name, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (name == "Certificate") Fingerprint(value) else Text(value, style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+        }
+    }
+    val fp = rows.firstOrNull { it.first == "Certificate" }?.second
+    if (fp != null) {
+        Small("The fingerprint of the certificate must match the one on the dashboard of the box.")
+        Buttons { OutlinedButton(onClick = { scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("Fingerprint", pretty(fp)))) } }) { Text("Copy fingerprint") } }
+    }
+}
+
+/** What the fingers do on the picture ([TouchMouse]). */
+@Composable
+private fun Gestures(m: AppModel) {
+    Title("Gestures")
+    Small("While you control the source:")
+    val rows = listOf("Tap" to "Click", "Double tap" to "Double click", "Long press, or tap with two fingers" to "Right click", "Tap with three fingers" to "Middle click", "Move two fingers up or down" to "Turn the wheel") +
+        if (m.stream.relative) listOf("Move one finger" to "Move the pointer, as on a touchpad", "Long press, then move" to "Drag") else listOf("Move one finger" to "Drag")
+    Column {
+        for ((what, does) in rows) ListItem(supportingContent = { Text(does) }, colors = ListItemDefaults.colors(containerColor = Color.Transparent)) { Text(what) }
+    }
+    Small("While you watch, a double tap turns full screen on or off.")
+}
+
+@Composable
+private fun Ask(m: AppModel, s: Sheet.Ask) {
+    Title(s.title)
+    Small(s.text)
+    Buttons {
+        Button(onClick = m::confirmed, modifier = Modifier.testTag("confirm")) { Text(s.ok) }
+        OutlinedButton(onClick = m::closeSheet) { Text("Cancel") }
+    }
 }
 
 @Composable
@@ -466,13 +603,13 @@ private fun SoundOfBox(m: AppModel) {
 
 /** One of [all], as radio buttons. */
 @Composable
-private fun <T> Choice(all: List<T>, now: T, label: (T) -> String, choose: (T) -> Unit) {
+private fun <T> Choice(all: List<T>, now: T, label: (T) -> String, choose: (T) -> Unit, enabled: Boolean = true) {
     Column(Modifier.selectableGroup()) {
         all.forEach { c ->
             ListItem(
-                leadingContent = { RadioButton(selected = now == c, onClick = null) },
+                leadingContent = { RadioButton(selected = now == c, onClick = null, enabled = enabled) },
                 colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                modifier = Modifier.selectable(selected = now == c, role = Role.RadioButton, onClick = { choose(c) }),
+                modifier = Modifier.selectable(selected = now == c, enabled = enabled, role = Role.RadioButton, onClick = { choose(c) }),
             ) { Text(label(c)) }
         }
     }

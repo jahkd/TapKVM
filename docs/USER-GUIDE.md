@@ -289,7 +289,7 @@ There are these methods:
   *Save snapshot* and *Start recording*. The files are in Pictures/TapKVM and
   Movies/TapKVM.
   At the first start, a page shows the permissions of Android with the reason for
-  each. *Settings → Permissions* shows them later.
+  each. *Settings*, *Permissions* shows them later.
 - **Home Assistant app** (iOS/Android), if you use Home Assistant: §10.
 - **Any RTSP player** (VLC, for example) on your home network or VPN. Turn on
   the camera stream (§10), and give the player its own Home Assistant login.
@@ -414,6 +414,7 @@ keyboard and mouse, the card shows *ready*.
 2. **Mouse:** move, click, right-click, scroll and drag on the picture.
 3. **Touch (phone/tablet):** tap = click. Touch and move = drag (**draw an unlock pattern** this way).
    Touch and hold still = right-click (menu).
+   In the Android app, two fingers also turn the wheel, and *More*, *Gestures* shows all of them.
 4. **Keyboard:** while you control the device, your typing goes to it.
    For phone keyboards, or to send a password in one step, type it in *Type text to send*.
    Tick *show* to check it, then push *Send text*.
@@ -461,7 +462,7 @@ an empty number field means the default, which shows greyed in the field.
 **Screenshots:** *Snapshot (PNG)* under the live picture on the admin page,
 or *Snapshot* in the desktop app (**P**). The app saves it to your Pictures
 folder, or to the *Snapshots folder* set in the preferences. In the Android app, it
-is *More → Save snapshot*.
+is *More*, *Save snapshot*.
 
 **Serial console** (*Settings → Remote control → Serial console*). For devices
 that have a serial port, this page shows their text console (boot messages,

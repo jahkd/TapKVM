@@ -132,9 +132,21 @@ These items work:
     same code (`tapkvm-proto`).
 - **Control as on the desktop:** *Take control* asks the box, and the dock
   follows its answer (`kvm_state`). If the box refuses an account, the app
-  tells the account why. In control, a tap is a click and a drag holds the
-  button. When you leave a box, the app gives back control and stops the
+  tells the account why. When you leave a box, the app gives back control and stops the
   stream. When a stream stops by itself, the app also gives back control.
+- **The fingers as the mouse (D229),** in control. *More*, *Gestures* shows this list:
+  - Tap: click. Double tap: double click.
+  - Long press, or a tap with two fingers: right click.
+  - Tap with three fingers: middle click.
+  - Two fingers up or down: the wheel.
+  - One finger that moves: drag.
+  - With the *Relative* mouse type (for DVRs), the picture is a touchpad. One finger
+    moves the pointer. A long press and then a move is a drag.
+- **The functions of the desktop client (D229)** are in *More*, with the same names:
+  *Type the clipboard*, *Macros*, *Mouse type*, *Reset the pointer position*, *Power*
+  (*Wake over the network* and *Press the power button*), *Stream quality*, *Connection
+  details* and *Reconnect*. The box answers each action, and the app shows the answer.
+  The app asks before Ctrl+Alt+Del, the power button and a change of the mouse type.
 - **Typing (D162, D166, D177):** the keyboard button opens a bar with special
   keys (Esc, Tab, arrows, Del, F1, F2, F5, F12) and sticky Ctrl, Alt, Shift
   and Win, and the phone keyboard. Above the keys is a typing field. When the phone keyboard
@@ -158,10 +170,10 @@ These items work:
 - **Messages in place:** a short message shows at the bottom of the screen
   (a snackbar), or in the sheet that is open. There are no pop-ups.
 - **Picture size:** four sizes (Stretch to window, Fit to window, Fill window,
-  Actual size). Stretch is the default, as in the other clients. The app keeps the
-  choice.
+  Actual size). Stretch is the default, as in the other clients. Each box keeps its
+  own choice.
 - **Sound (D226):** the app plays the sound of the box on the speaker or the
-  headphones, as Android selects. *More → Sound* has the volume and *Mute*. Each
+  headphones, as Android selects. *More*, *Sound* has the volume and *Mute*. Each
   box keeps its own values. In landscape and in full screen, a speaker button
   mutes the box. The volume keys of the phone change the volume of all apps.
   - While the box sends no sound, the app says it, and the volume and *Mute* do not work.
@@ -169,12 +181,12 @@ These items work:
   - If another app starts to play, or if you pull out the headphones, the app
     mutes the box and says why. Your choice for the box does not change.
   - The app stops the music of the phone only when the box sends sound.
-- **Full screen (D177):** a double tap on the picture, or the full screen
-  button, hides the bars of the app and the system bars. A tap shows a
+- **Full screen (D177):** the full screen button hides the bars of the app and the
+  system bars. A double tap on the picture does the same while you watch. A tap shows a
   floating bar with *Take control* or *Release*, *Statistics*, *Mute*, *Exit full
   screen* and *More*. In control, it also has the keys. It hides after 4 seconds. A
-  swipe from the edge shows the system bars for a short time. A double tap or
-  Back leaves full screen.
+  swipe from the edge shows the system bars for a short time. *Exit full
+  screen* or Back leaves it. So does a double tap while you watch.
 - **Screen on:** while a stream is open, the screen of the phone stays on. It
   can go off again when the stream stops or you leave the viewer.
 - **Lost connection:** if no data comes from the box for 20 s, the app connects
@@ -208,11 +220,11 @@ These items work:
     when you select *Check for updates*, or before it installs an update. If Android must ask you to
     confirm while the app is in the background, a notification opens the
     question.
-- **Snapshots and recording (D227):** *More → Save snapshot* saves the
-  picture of the box to `Pictures/TapKVM` (PNG). *More → Start recording* saves
+- **Snapshots and recording (D227):** *More*, *Save snapshot* saves the
+  picture of the box to `Pictures/TapKVM` (PNG). *More*, *Start recording* saves
   picture and sound to `Movies/TapKVM` (`.mkv`).
   - Full screen has a button for each in its bar.
-  - The time of the recording shows over the picture. *More → Stop recording*
+  - The time of the recording shows over the picture. *More*, *Stop recording*
     ends it.
   - A recording also ends when you leave the box or the app. The app keeps it.
   - The gallery and other video players of the phone show the files. The app
@@ -222,7 +234,7 @@ These items work:
   when you allow nothing.
   - *Notifications* is on the page, and *Nearby devices* on Android 17.
   - The scanner asks for the camera when you open it the first time.
-  - Later starts do not ask again. *Settings → Permissions* shows each permission
+  - Later starts do not ask again. *Settings*, *Permissions* shows each permission
     and has *Allow*. If Android shows no question, the settings page of Android opens.
   - Snapshots and recordings need no permission on Android 13 to 17. The app can
     add its own files. It cannot see your other photos and videos.
@@ -237,13 +249,6 @@ These items work:
   open-source notices.
 - **Diagnostics:** Settings, *Diagnostics* opens a page that shows what runs on
   the phone, for a fault report, with no addresses. *Copy* puts it on the clipboard.
-
-These items do not work yet:
-
-- The clipboard of the box, macros, power and Wake-on-LAN. No build lists them. The admin page of the box has its settings
-  and its updates.
-- Gestures other than a tap and a drag (for example, a right click or a
-  scroll).
 
 **Two builds (D162):** the app (`org.tapkvm.android`, "TapKVM") starts with an
 empty list. The dev build (`--variant dev`: the `samples` feature,
@@ -316,7 +321,7 @@ Install on a phone or emulator with `adb install -r dist/prod/bin/android/tapkvm
 | Path | What |
 |---|---|
 | `android/settings.gradle.kts`, `android/app/build.gradle.kts` | the Gradle project. The versions are in `android/gradle/libs.versions.toml`. |
-| `android/app/src/main/kotlin/org/tapkvm/android/` | the app. `TapKvmActivity.kt` (the activity: links, shares, Back, full screen), `AppModel.kt` (the state of the screens), `BoxesScreen.kt`, `Viewer.kt`, `Sheets.kt`, `SettingsScreen.kt` (also About and Diagnostics), `TopBar.kt` (the one top bar), `AdminPage.kt` (the admin page of a box in a web view), `Scanner.kt` (Camera2 and the photo picker). `Preview.kt` (the shape of the camera picture), `LocalNetwork.kt` (*Nearby devices*), `Permissions.kt` (the page of the permissions), `Gallery.kt` (snapshots and recordings in the gallery), `WifiRoute.kt` (Wi-Fi beside mobile data), `Updater.kt` (the installer of Android and the notifications), `Theme.kt`. `SoundFocus.kt` gives the sound room for calls and other apps. |
+| `android/app/src/main/kotlin/org/tapkvm/android/` | the app. `TapKvmActivity.kt` (the activity: links, shares, Back, full screen), `AppModel.kt` (the state of the screens), `BoxesScreen.kt`, `Viewer.kt`, `TouchMouse.kt` (the fingers as the mouse), `Sheets.kt`, `SettingsScreen.kt` (also About and Diagnostics), `TopBar.kt` (the one top bar), `AdminPage.kt` (the admin page of a box in a web view), `Scanner.kt` (Camera2 and the photo picker). `Preview.kt` (the shape of the camera picture), `LocalNetwork.kt` (*Nearby devices*), `Permissions.kt` (the page of the permissions), `Gallery.kt` (snapshots and recordings in the gallery), `WifiRoute.kt` (Wi-Fi beside mobile data), `Updater.kt` (the installer of Android and the notifications), `Theme.kt`. `SoundFocus.kt` gives the sound room for calls and other apps. |
 | `android/app/src/main/kotlin/org/tapkvm/android/Engine.kt`, `Model.kt` | the calls to the Rust engine and the data that comes back (JSON) |
 | `android/app/src/main/kotlin/org/tapkvm/android/KeystoreSealer.kt` | seals the device tokens with a key in the Android Keystore |
 | `android/app/src/main/AndroidManifest.xml`, `android/app/src/main/res/` | the manifest, the themes, the launcher icons, the backup rules, the network rules (plain HTTP to this phone only) |

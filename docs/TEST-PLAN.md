@@ -122,8 +122,10 @@ Then deploy a **development** build to the device:
 - [ ] On a Pi 3B with a desktop, the client window draws with OpenGL (`journalctl --user -u tapkvm-client` or the terminal says "drawing with OpenGL"). The processor stays mostly idle.
 - [ ] Android app: pair with the QR code of the box, watch, take control and type. The viewer is landscape (D169).
   A double tap turns full screen on and off, and the dock comes back with a tap (D177).
-- [ ] Android app, first start: the page of the permissions shows one time. *Continue* without an answer opens the list. *Settings → Permissions* shows the state (D228).
+- [ ] Android app, first start: the page of the permissions shows one time. *Continue* without an answer opens the list. *Settings*, *Permissions* shows the state (D228).
 - [ ] Android app: the sound of the box plays, and a call pauses it. The volume and *Mute* stay with the box (D226).
+- [ ] Android app: right click, wheel, drag and double click on the source, then the same with the relative mouse type (D229).
+- [ ] Android app: a macro, a text from the clipboard, *Wake over the network* and *Stream quality*. The app shows the answer of the box (D229).
 - [ ] Android app: a snapshot and a recording are in the gallery. The recording plays with sound (D227).
 - [ ] Desktop app: a recording is one `.mkv` file, and opens in VLC with a double-click, with sound (D227).
 - [ ] Android 17: without *Nearby devices*, the box list says so and asks for it (D167).

@@ -24,7 +24,6 @@ import android.view.SurfaceHolder
 import android.view.SurfaceView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -36,6 +35,7 @@ import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -75,7 +75,8 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -101,6 +102,7 @@ import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.TouchApp
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -296,7 +298,7 @@ private fun ControlDock(m: AppModel) {
                 Button(onClick = m::toggleControl, enabled = m.stream.keyboard, modifier = Modifier.testTag("control")) {
                     Icon(Icons.Outlined.TouchApp, null, Modifier.size(18.dp))
                     Spacer(Modifier.size(8.dp))
-                    Text("Take control")
+                    Text(takeLabel(m.stream), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
             Text(
@@ -421,37 +423,37 @@ private fun Ended(m: AppModel, modifier: Modifier) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("The stream stopped", style = MaterialTheme.typography.titleLarge)
             Text(m.stream.ended ?: "", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Button(onClick = { m.back() }, modifier = Modifier.align(Alignment.End)) { Text("Back to boxes") }
+            FlowRow(Modifier.align(Alignment.End), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = m::reconnect) { Text("Reconnect") }
+                Button(onClick = { m.back() }) { Text("Back to boxes") }
+            }
         }
     }
 }
 
-/** The picture at its size for the chosen fit, with taps and drags as the mouse. */
+/** Two fingers that move this far turn the wheel by one step. */
+private val WHEEL_STEP = 24.dp
+
+/** The picture at its size for the chosen fit. The fingers are the mouse ([TouchMouse]). */
 @Composable
 private fun Picture(m: AppModel, surface: (Surface?) -> Unit, modifier: Modifier) {
     BoxWithConstraints(modifier.background(Color.Black).clipToBounds(), contentAlignment = Alignment.Center) {
         val density = LocalDensity.current
+        val felt = LocalHapticFeedback.current
         val current = remember(surface) { CurrentSurface(surface) }
         val (w, h) = pictureSize(m.fit, maxWidth, maxHeight, m.stream.width, m.stream.height, density.density)
         Box(
             Modifier.requiredSize(w, h)
                 .border(if (m.stream.control) 2.dp else 0.dp, if (m.stream.control) MaterialTheme.colorScheme.primary else Color.Transparent)
                 .testTag("picture")
-                .pointerInput(m.stream.control) {
-                    detectTapGestures(
-                        onDoubleTap = { m.doubleTap() },
-                        onTap = { p -> m.tap(p.x / size.width, p.y / size.height) },
-                    )
-                }
-                .pointerInput(m.stream.control) {
-                    var at = Offset.Zero
-                    detectDragGestures(
-                        onDragStart = { at = it; m.drag(it.x / size.width, it.y / size.height, true) },
-                        onDragEnd = { m.drag(at.x / size.width, at.y / size.height, false) },
-                        onDragCancel = { m.drag(at.x / size.width, at.y / size.height, false) },
-                    ) { change, _ ->
-                        at = change.position
-                        m.drag(at.x / size.width, at.y / size.height, true)
+                .pointerInput(m.stream.control, m.stream.relative) {
+                    if (m.stream.control) {
+                        touchMouse(m.mouse, m.stream.relative, WHEEL_STEP.toPx()) { felt.performHapticFeedback(HapticFeedbackType.LongPress) }
+                    } else {
+                        detectTapGestures(
+                            onDoubleTap = { m.doubleTap() },
+                            onTap = { p -> m.tap(p.x / size.width, p.y / size.height) },
+                        )
                     }
                 },
         ) {
@@ -587,7 +589,7 @@ private fun FullScreenDock(m: AppModel, keyboard: Boolean, toggleKeyboard: () ->
             if (m.stream.control) {
                 FilledTonalButton(onClick = m::toggleControl, modifier = Modifier.testTag("dock-control")) { Text("Release") }
             } else {
-                Button(onClick = m::toggleControl, enabled = m.stream.keyboard, modifier = Modifier.testTag("dock-control")) { Text("Take control") }
+                Button(onClick = m::toggleControl, enabled = m.stream.keyboard, modifier = Modifier.testTag("dock-control")) { Text(takeLabel(m.stream)) }
             }
             if (m.stream.control) {
                 IconToggleButton(checked = keyboard, onCheckedChange = {

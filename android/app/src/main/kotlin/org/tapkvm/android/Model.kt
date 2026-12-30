@@ -71,7 +71,19 @@ data class StreamInfo(
     val playing: Boolean = false,
     /** The seconds of the recording, while one runs (D227). */
     val recording: Int? = null,
+    /** Who holds control, "" for nobody. */
+    val controller: String = "",
+    /** The box shows the source a mouse that moves by steps, as a plugged-in one (for DVRs). */
+    val relative: Boolean = false,
+    /** This account may change the mouse type, while it is in control. */
+    val mayMouse: Boolean = false,
+    val macros: List<String> = emptyList(),
+    /** Null: the box says nothing about it (an older one). */
+    val quality: Quality? = null,
 )
+
+/** The picture that the box sends to everyone (D125): the [level] of [levels], chosen by the box when [auto]. */
+data class Quality(val may: Boolean, val auto: Boolean, val level: Int, val levels: List<String>)
 
 /** The recordings that wait for the gallery, and how the last one ended. */
 data class Recorded(val files: List<String>, val sound: Boolean?, val error: String)
@@ -174,6 +186,13 @@ object Json {
             sound = o.optBoolean("sound", true),
             playing = o.optBoolean("playing"),
             recording = if (o.isNull("recording")) null else o.optInt("recording"),
+            controller = o.text("controller"),
+            relative = o.optString("mouse") == "relative",
+            mayMouse = o.optBoolean("mayMouse"),
+            macros = o.optJSONArray("macros")?.let { strings(it.toString()) } ?: emptyList(),
+            quality = o.optJSONObject("quality")?.let { q ->
+                Quality(q.optBoolean("may"), q.optBoolean("auto"), q.optInt("level"), strings(q.getJSONArray("levels").toString()))
+            },
         )
     }
 
@@ -193,6 +212,11 @@ object Json {
     fun recorded(s: String): Recorded {
         val o = JSONObject(s)
         return Recorded(strings(o.getJSONArray("files").toString()), if (o.isNull("sound")) null else o.optBoolean("sound"), o.text("error"))
+    }
+
+    fun details(s: String): List<Pair<String, String>> {
+        val a = JSONArray(s)
+        return (0 until a.length()).map { a.getJSONArray(it).let { r -> r.getString(0) to r.getString(1) } }
     }
 
     fun strings(s: String): List<String> {

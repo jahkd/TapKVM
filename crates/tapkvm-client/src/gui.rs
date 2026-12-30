@@ -148,9 +148,7 @@ struct TuneView {
 
 /// One quality level in words: "1280×720 at 60 fps, 6 Mbit/s".
 fn level_words(l: &tapkvm_proto::QualityLevel) -> String {
-    let mbit = l.bitrate_kbps as f32 / 1000.0;
-    let rate = if l.bitrate_kbps.is_multiple_of(1000) { format!("{mbit:.0}") } else { format!("{mbit:.1}") };
-    format!("{}×{} at {} fps, {rate} Mbit/s", l.width, l.height, l.fps)
+    l.words()
 }
 
 /// Facts about the connection, for the status bar and Connection details.
@@ -642,7 +640,7 @@ fn route(
                 shared.lock().unwrap().kvm_typed = Some(match error {
                     Some(e) => format!("Not typed: {e}"),
                     None if skipped.is_empty() => format!("Typed {typed} characters"),
-                    None => format!("Typed {typed} characters; no key on the source's keyboard layout for: {skipped}"),
+                    None => format!("Typed {typed} characters. The source's keyboard layout has no key for: {skipped}"),
                 });
                 ctx2.request_repaint();
             }
