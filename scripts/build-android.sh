@@ -140,7 +140,7 @@ done
 export CARGO_TARGET_DIR="$TAPKVM_CACHE/target-android"
 if [ "$LINT" = 1 ]; then
   # Our crate's lints only (cargo caps those of dependencies), as on Linux.
-  cargo ndk -t arm64-v8a -P "$API" clippy --locked -p tapkvm-android -- -D warnings
+  cargo ndk -t arm64-v8a -P "$API" clippy --locked -p tapkvm-mobile -p tapkvm-android -- -D warnings
   # The app: Kotlin warnings fail the build (allWarningsAsErrors), and its JVM tests.
   "${GRADLE[@]}" -q :app:testProdDebugUnitTest :app:testDevDebugUnitTest
   echo "ok"; exit 0

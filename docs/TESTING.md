@@ -118,7 +118,7 @@ A new file can join this list only if it is hardware or display I/O with no logi
 | Client `config.rs`, `tls.rs`, `ogg.rs` | Address normalisation **incl. bare IPv6** (`tapkvm_proto::normalize_address`, shared with the Android app), server store, fingerprint formats, Ogg CRC/pages |
 | `tapkvm-proto` `h264.rs`, `yuv.rs`, `samples.rs` | What a stream says about its size and colours, and the colours on the screen. The samples are short streams of real encoders with known colours. **Each decoder of each app must show the same reference colours** (feature `test-support`) |
 | Client `decode.rs`, `decode/` | The choice between hardware and software, and each fault of the hardware, with a stand-in in place of the graphics chip. **VideoToolbox of a Mac with stand-ins for its functions**: each picture, the references of each object, a missing function, errors, damaged streams. On a Mac, one more test uses the real functions |
-| Android engine (D157, D158, D166): `android/src/engine_tests.rs`, `live_tests.rs`, `decoder_tests.rs`, `surface_tests.rs`, `pairing_tests.rs`, `scan_tests.rs`, `update_tests.rs`, `recording.rs` | Built for the PC as well, so `cargo test` runs it. The choice of the video decoder with simulated hardware that fails, stops or is late, and the pictures of real streams (D215). The app goes on while a simulated decoder hangs in a call, while it opens and while it closes. The saved boxes, their sealed tokens and names. The stream without a network (answers, what gets to the decoder after a lost packet, keyframe requests, the frame rate). **End to end against the stand-in box of the client**: sign-in, and the password only to the pinned certificate. Also a real H.264 picture decoded, and the reason from the box. Pairing: links read or refused with the reason, the code sent only to the certificate in the QR code. QR codes read from screens, turned camera frames and large photos. Updates: only a newer APK that the signed list names is used (D171) |
+| Android engine (D157, D158, D166): `crates/tapkvm-mobile/src/engine_tests.rs`, `live_tests.rs`, `decoder_tests.rs`, `surface_tests.rs`, `pairing_tests.rs`, `scan_tests.rs`, `update_tests.rs`, `recording.rs` | Built for the PC as well, so `cargo test` runs it. The choice of the video decoder with simulated hardware that fails, stops or is late, and the pictures of real streams (D215). The app goes on while a simulated decoder hangs in a call, while it opens and while it closes. The saved boxes, their sealed tokens and names. The stream without a network (answers, what gets to the decoder after a lost packet, keyframe requests, the frame rate). **End to end against the stand-in box of the client**: sign-in, and the password only to the pinned certificate. Also a real H.264 picture decoded, and the reason from the box. Pairing: links read or refused with the reason, the code sent only to the certificate in the QR code. QR codes read from screens, turned camera frames and large photos. Updates: only a newer APK that the signed list names is used (D171) |
 | Android screens (D166): `android/app/src/test/`, `android/app/src/androidTest/` | Kotlin. The JVM tests drive the screen logic with a fake engine (`scripts/build-android.sh --lint`, also in `check.sh`). They cover the order of Back, landscape while watching, sticky keys, the full-screen dock and updates. They also cover sound, snapshots, recordings, the fingers as the mouse (`TouchMouseTest`), the functions of the desktop client and the page of the permissions. The screen tests need an emulator or a phone (`--ui-tests`) |
 | Robustness (`robustness_tests` modules) | Deterministic "poor man's fuzzing" on stable Rust, see §1a |
 
@@ -132,7 +132,7 @@ A new file can join this list only if it is hardware or display I/O with no logi
 | `tapkvm-server` `annexb::robustness_tests` | Synthetic encoder streams (AUD/SPS/PPS/SEI, 1–3 slices, 3-/4-byte start codes), random bytes biased to `00`/`01`, mutations | One AU per picture. **Same output for any chunking** of the pipe. Every AU starts with a start code and contains a slice. `keyframe` ⇔ IDR slice present. ≤ 3 bytes buffered without a start code |
 | `tapkvm-server` `ogg::robustness_tests` | Valid Ogg/Opus streams paginated with 1–255 lacing values per page (packets spanning pages), garbage prefixes, random bytes with `OggS`, mutations | Packets round-trip exactly. Same output for any chunking. No empty packets. ≤ 3 bytes buffered without a capture pattern |
 | `tapkvm-client` `ogg::robustness_tests` | Random Opus packets around the 255-byte lacing boundaries | An independent strict reader validates every page CRC, sequence number, granule position and the packet bytes |
-| `tapkvm-android` `sps::tests` | Sequence parameter sets (SPS) with each optional part at random, several changes in one, cuts, and bytes that look like start codes | No panic. The size is in the limits. The changed SPS describes the same pictures, and a second change does nothing |
+| `tapkvm-mobile` `sps::tests` | Sequence parameter sets (SPS) with each optional part at random, several changes in one, cuts, and bytes that look like start codes | No panic. The size is in the limits. The changed SPS describes the same pictures, and a second change does nothing |
 | `tapkvm-server` `fuzz::tests` (D137) | The fuzz targets below, with valid seeds, every truncation of them, bit flips and random bytes (2 000–4 000 inputs each) | No panic. RTSP framing gives the same requests for any split. A refused backup writes nothing. No unsigned package opens. Adapter names are never empty. |
 
 Known bugs that these tests find are kept as `#[ignore]`d tests named `known_bug_*` (run them with `cargo test -- --ignored`). Remove the `#[ignore]` with the fix. There are none now.
@@ -203,7 +203,7 @@ cargo test -p tapkvm-client --bin tapkvm-client each_decoder
 # The long run: this many seconds for each half of each decoder. It needs a fast build.
 export TAPKVM_TEST_SOAK_SECONDS=120 CARGO_PROFILE_TEST_OPT_LEVEL=2
 cargo test -p tapkvm-client --bin tapkvm-client a_long_run -- --nocapture
-cargo test -p tapkvm-android a_long_run -- --nocapture
+cargo test -p tapkvm-mobile a_long_run -- --nocapture
 ```
 
 - `each_decoder_…` checks the reference colours, 300 frames of an AMD encoder, and many changes of the size, with and without a restart of the stream.
@@ -215,7 +215,7 @@ The samples in `crates/tapkvm-proto/src/samples/` come from the encoders of a PC
 export TAPKVM_REAL_COLOURS=/tmp/colours TAPKVM_TEST_COLOURS=/tmp/colours
 cargo test -p tapkvm-server --lib -- --ignored real_encoders_name
 cargo test -p tapkvm-client --bin tapkvm-client each_decoder_shows_the_colours
-cargo test -p tapkvm-android software_shows_the_colours
+cargo test -p tapkvm-mobile software_shows_the_colours
 ```
 
 `TAPKVM_REAL_COLOURS` is the folder for the streams. The sources are RGB, YUY2 of a capture card, YUY2 with BT.709, JPEG, and an HDMI receiver of a board. If the text of the encoders changes, copy the new streams to the samples.

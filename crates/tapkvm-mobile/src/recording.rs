@@ -28,8 +28,9 @@ impl Recording {
     }
 
     pub fn start(&self, dir: &Path, name: &str, sound: bool) -> Result<(), String> {
-        let app = concat!("tapkvm-android ", env!("CARGO_PKG_VERSION"));
-        let r = Recorder::start(dir, name, app, sound).map_err(|e| e.to_string())?;
+        let app = crate::app::get();
+        let app = format!("tapkvm-{} {}", app.system.to_lowercase(), app.version);
+        let r = Recorder::start(dir, name, &app, sound).map_err(|e| e.to_string())?;
         self.state().on = Some((r, Instant::now()));
         Ok(())
     }
@@ -57,7 +58,7 @@ impl Recording {
         let Some((r, _)) = &mut s.on else { return };
         let wrote = if video { r.video(h.is_keyframe(), gap, h.pts_us, data) } else { r.audio(h.pts_us, data) };
         if let Err(e) = wrote {
-            log::warn!("tapkvm-android: the recording stopped: {e}");
+            log::warn!("tapkvm: the recording stopped: {e}");
             s.failed = Some(format!("The recording stopped: {e}."));
             let _ = s.on.take().map(|(r, _)| r.finish());
         }
@@ -89,7 +90,7 @@ pub fn complete(folder: &Path) -> Vec<PathBuf> {
     };
     let done = folder.join("done");
     if let Err(e) = std::fs::create_dir_all(&done) {
-        log::warn!("tapkvm-android: no folder for recordings: {e}");
+        log::warn!("tapkvm: no folder for recordings: {e}");
     }
     for f in files(&growing(folder)) {
         // The app ended before the first picture: nothing is in it.
@@ -99,7 +100,7 @@ pub fn complete(folder: &Path) -> Vec<PathBuf> {
             _ => std::fs::remove_file(&f),
         };
         if let Err(e) = r {
-            log::warn!("tapkvm-android: a recording stays where it is: {e}");
+            log::warn!("tapkvm: a recording stays where it is: {e}");
         }
     }
     files(&done)
@@ -111,7 +112,7 @@ pub(crate) mod tests {
     use tapkvm_proto::samples::COLOURS;
 
     pub fn folder(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("tapkvm-android-rec-{name}-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("tapkvm-mobile-rec-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         d
     }

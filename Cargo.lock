@@ -5842,27 +5842,13 @@ name = "tapkvm-android"
 version = "1.7.0"
 dependencies = [
  "android_logger",
- "anyhow",
- "futures-util",
- "hex",
  "jni 0.22.5",
  "log",
- "mdns-sd",
  "ndk",
- "openh264",
- "opus-decoder",
- "qrcode",
- "reqwest",
- "rqrr",
- "rustls",
  "serde_json",
- "sha2",
- "tapkvm-pkg",
+ "tapkvm-mobile",
  "tapkvm-proto",
  "tapkvm-reach",
- "tokio",
- "tokio-tungstenite 0.30.0",
- "webpki-roots",
 ]
 
 [[package]]
@@ -5902,6 +5888,31 @@ dependencies = [
 [[package]]
 name = "tapkvm-hid-proto"
 version = "1.3.0"
+
+[[package]]
+name = "tapkvm-mobile"
+version = "1.3.0"
+dependencies = [
+ "anyhow",
+ "futures-util",
+ "hex",
+ "log",
+ "mdns-sd",
+ "openh264",
+ "opus-decoder",
+ "qrcode",
+ "reqwest",
+ "rqrr",
+ "rustls",
+ "serde_json",
+ "sha2",
+ "tapkvm-pkg",
+ "tapkvm-proto",
+ "tapkvm-reach",
+ "tokio",
+ "tokio-tungstenite 0.30.0",
+ "webpki-roots",
+]
 
 [[package]]
 name = "tapkvm-pkg"

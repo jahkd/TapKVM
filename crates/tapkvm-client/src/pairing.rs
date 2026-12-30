@@ -3,7 +3,7 @@
 //! `&tunnel=<hostname>` while its remote access is on (D176). The fingerprint
 //! comes with the code, so the certificate is pinned at once, and the one-time
 //! code goes only to that certificate, on the own network of the box or through
-//! its tunnel. The same rules as the Android app (`android/src/pairing.rs`).
+//! its tunnel. The same rules as the Android app (`crates/tapkvm-mobile/src/pairing.rs`).
 
 use crate::config::ServerEntry;
 

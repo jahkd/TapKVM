@@ -1,0 +1,37 @@
+//! Which app runs this engine. The app says it one time, before all other calls. The engine
+//! names it to the boxes, to github.com, in the diagnostics and in the recordings.
+
+use std::sync::OnceLock;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct App {
+    /// `Android`, or `iOS` for iPhone and iPad.
+    pub system: &'static str,
+    /// The version of the app (its own Cargo.toml, not the one of this crate).
+    pub version: &'static str,
+}
+
+static APP: OnceLock<App> = OnceLock::new();
+
+/// Set by the app at its start. A second call changes nothing.
+pub fn set(app: App) {
+    APP.get_or_init(|| app);
+}
+
+pub fn get() -> App {
+    APP.get().copied().unwrap_or(App { system: "Android", version: env!("CARGO_PKG_VERSION") })
+}
+
+/// `TapKVM-Android/1.2.3`, as github.com sees it.
+pub fn agent() -> String {
+    let a = get();
+    format!("TapKVM-{}/{}", a.system, a.version)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn github_sees_the_app_and_its_version() {
+        assert_eq!(super::agent(), concat!("TapKVM-Android/", env!("CARGO_PKG_VERSION")));
+    }
+}

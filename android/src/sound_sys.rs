@@ -1,13 +1,13 @@
 //! The sound device and the Opus decoder of Android (AAudio and MediaCodec, through the `ndk` crate). The rules are in sound.rs.
 //! This file only makes the calls, thus it has no tests on a PC (docs/TESTING.md).
 
-use crate::sound::{Decoder, Device, Phone};
 use ndk::audio::{AudioCallbackResult, AudioContentType, AudioDirection, AudioFormat, AudioSharingMode, AudioStreamBuilder, AudioUsage};
 use ndk::media::media_codec::{DequeuedInputBufferResult, DequeuedOutputBufferInfoResult, MediaCodec, MediaCodecDirection};
 use ndk::media::media_format::MediaFormat;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use tapkvm_mobile::sound::{Decoder, Device, Phone};
 use tapkvm_proto::audio_out::Jitter;
 
 pub struct Android;
@@ -115,7 +115,7 @@ fn device() -> Result<Device, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sound::tests::{level, tone};
+    use crate::tone::{level, tone};
 
     #[test]
     fn android_decodes_the_sound_of_the_box() {

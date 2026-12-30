@@ -1,5 +1,5 @@
 //! Key combinations for the box that need no window system: the desktop's
-//! Send keys menu and the Android app's (android/src/keys.rs). Kept apart from
+//! Send keys menu and the Android app's (crates/tapkvm-mobile/src/keys.rs). Kept apart from
 //! kvm_input.rs so the Android engine builds without egui.
 
 use tapkvm_proto::Control;

@@ -60,7 +60,7 @@ impl Saved {
 pub fn load(path: &Path, sealer: &dyn Sealer) -> Vec<Saved> {
     let Ok(text) = std::fs::read_to_string(path) else { return Vec::new() };
     let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) else {
-        log::warn!("tapkvm-android: cannot read {}, so the list of boxes is empty", path.display());
+        log::warn!("tapkvm: cannot read {}, so the list of boxes is empty", path.display());
         return Vec::new();
     };
     let s = |b: &serde_json::Value, k: &str| b[k].as_str().map(str::to_string);
@@ -98,7 +98,7 @@ pub fn save(path: &Path, boxes: &[Saved], sealer: &dyn Sealer) -> std::io::Resul
         .map(|b| {
             let sealed = b.token.as_ref().and_then(|t| sealer.seal(t.as_bytes())).map(hex::encode);
             if b.token.is_some() && sealed.is_none() {
-                log::warn!("tapkvm-android: cannot seal the token of a box, so the phone does not keep it");
+                log::warn!("tapkvm: cannot seal the token of a box, so the phone does not keep it");
             }
             let mut v = serde_json::json!({"name": b.name, "addr": b.addr, "fp": b.fp, "tunnel": b.tunnel, "also": b.also, "was": b.was});
             if let Some(h) = sealed {

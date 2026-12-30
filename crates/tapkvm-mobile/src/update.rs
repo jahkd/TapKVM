@@ -108,7 +108,7 @@ fn github() -> Result<reqwest::Client, String> {
         .with_no_client_auth();
     reqwest::Client::builder()
         .tls_backend_preconfigured(cfg)
-        .user_agent(concat!("TapKVM-Android/", env!("CARGO_PKG_VERSION")))
+        .user_agent(crate::app::agent())
         .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(300))
         .build()
@@ -176,7 +176,7 @@ pub fn download(o: &Offer, dir: &Path) -> Result<PathBuf, String> {
         let part = dir.join("update.apk.part");
         std::fs::write(&part, &apk).map_err(|e| e.to_string())?;
         std::fs::rename(&part, &path).map_err(|e| e.to_string())?;
-        log::info!("tapkvm-android: update {} downloaded and checked", o.version);
+        log::info!("tapkvm: update {} downloaded and checked", o.version);
         Ok(path)
     })
 }

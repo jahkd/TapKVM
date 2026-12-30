@@ -107,7 +107,7 @@ impl<W: Clone + PartialEq + Send + 'static, C: Codec> Surface<W, C> {
             let _ = tx.send(());
         });
         if started.is_err() || rx.recv_timeout(self.0.limits.close).is_err() {
-            log::warn!("tapkvm-android: the video hardware does not close");
+            log::warn!("tapkvm: the video hardware does not close");
         }
     }
 

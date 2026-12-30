@@ -6,7 +6,7 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-env-changed=TAPKVM_REPO");
     let dir = std::path::PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default());
-    let env_file = dir.join("../packaging/project.env");
+    let env_file = dir.join("../../packaging/project.env");
     println!("cargo:rerun-if-changed={}", env_file.display());
     let repo = match std::env::var("TAPKVM_REPO") {
         Ok(r) => r,
@@ -25,7 +25,7 @@ fn main() {
         "TAPKVM_REPO / PROJECT_REPO must be owner/name of a GitHub repository, got {repo:?}"
     );
     println!("cargo:rustc-env=TAPKVM_REPO={repo}");
-    let keys_dir = dir.join("../deploy/update-keys");
+    let keys_dir = dir.join("../../deploy/update-keys");
     println!("cargo:rerun-if-changed={}", keys_dir.display());
     let mut keys: Vec<String> = std::fs::read_dir(&keys_dir)
         .into_iter()

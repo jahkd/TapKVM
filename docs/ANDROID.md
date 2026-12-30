@@ -1,8 +1,9 @@
 # TapKVM for Android (D157, D162, D166)
 
 The Android app is in `android/`. Its screens are Kotlin and Jetpack Compose
-(Material 3) in `android/app`. A Rust engine (the `tapkvm-android` crate in
-`android/src`) does the work behind them (D166). `scripts/build-android.sh`
+(Material 3) in `android/app`. A Rust engine
+(`crates/tapkvm-mobile`, shared by all mobile apps) does the work behind them. The
+`tapkvm-android` crate in `android/src` has only the calls of Android (D166, D231). `scripts/build-android.sh`
 builds both into one APK. It needs Android 13 or newer on 64-bit ARM phones
 and tablets, or on x86-64 (emulators, Chromebooks).
 
@@ -122,7 +123,7 @@ These items work:
     waits at most half a second for the decoder.
   - *Video decoding* is in Settings and in the *More* menu of the viewer.
     *Automatic* is software on Android (`AUTOMATIC_USES_HARDWARE` in
-    `android/src/decoder.rs`). *Hardware* uses the hardware, and *Software* does
+    `crates/tapkvm-mobile/src/decoder.rs`). *Hardware* uses the hardware, and *Software* does
     not. It takes effect at once, and the app keeps the choice. After a fault of
     the hardware, a new choice tries it again.
   - *Statistics* shows the decoder, its time for a picture, how many
@@ -305,7 +306,7 @@ Install on a phone or emulator with `adb install -r dist/prod/bin/android/tapkvm
 
 ## Tests
 
-- **Rust** (on a PC, `cargo test -p tapkvm-android`): `admin_page_tests.rs`, `engine_tests.rs`,
+- **Rust** (on a PC, `cargo test -p tapkvm-mobile`): `admin_page_tests.rs`, `engine_tests.rs`,
   `live_tests.rs`, `decoder_tests.rs`, `surface_tests.rs`, `pairing_tests.rs`,
   `scan_tests.rs`, `sound_tests.rs`, `update_tests.rs`, and the tests in `keys.rs`, `lib.rs`, `status.rs`, `store.rs` and
   `window.rs`.
@@ -327,19 +328,19 @@ Install on a phone or emulator with `adb install -r dist/prod/bin/android/tapkvm
 | `android/app/src/main/kotlin/org/tapkvm/android/KeystoreSealer.kt` | seals the device tokens with a key in the Android Keystore |
 | `android/app/src/main/AndroidManifest.xml`, `android/app/src/main/res/` | the manifest, the themes, the launcher icons, the backup rules, the network rules (plain HTTP to this phone only) |
 | `android/Cargo.toml`, `android/src/lib.rs` | the engine crate. All but the JNI layer and the window drawing also builds on a PC for the tests. |
-| `android/src/engine.rs` | what the screens call: saved boxes, first contact, sign-in, pairing, the stream, the keys |
-| `android/src/admin_page.rs` | the calls for the admin page, and its port on the phone |
+| `crates/tapkvm-mobile/src/engine.rs` | what the screens call: saved boxes, first contact, sign-in, pairing, the stream, the keys |
+| `crates/tapkvm-mobile/src/admin_page.rs` | the calls for the admin page, and its port on the phone |
 | `android/src/jni_sys.rs` | the JNI calls (Android only). The only JNI code. |
-| `android/src/live.rs` | a real box: sign-in and stream. |
-| `android/src/decoder.rs`, `window.rs` | the choice of the decoder, the picture in software. The size and the colours in the stream are in `tapkvm-proto` (`h264.rs`, `yuv.rs`). |
-| `android/src/surface.rs` | the surface and its decoder between the threads, with a limit for each wait. |
+| `crates/tapkvm-mobile/src/live.rs` | a real box: sign-in and stream. |
+| `crates/tapkvm-mobile/src/decoder.rs`, `window.rs` | the choice of the decoder, the picture in software. The size and the colours in the stream are in `tapkvm-proto` (`h264.rs`, `yuv.rs`). |
+| `crates/tapkvm-mobile/src/surface.rs` | the surface and its decoder between the threads, with a limit for each wait. |
 | `android/src/codec_sys.rs` | MediaCodec and the surface (Android only). |
-| `android/src/recording.rs` | the recording of a stream, and its folder in the app. The writer is in `tapkvm-proto` (`record.rs`, `mkv.rs`). |
-| `android/src/sound.rs` | the sound of a stream: the thread, the volume, when the device opens and closes. The buffer is in `tapkvm-proto` (`audio_out.rs`). |
+| `crates/tapkvm-mobile/src/recording.rs` | the recording of a stream, and its folder in the app. The writer is in `tapkvm-proto` (`record.rs`, `mkv.rs`). |
+| `crates/tapkvm-mobile/src/sound.rs` | the sound of a stream: the thread, the volume, when the device opens and closes. The buffer is in `tapkvm-proto` (`audio_out.rs`). |
 | `android/src/sound_sys.rs` | the sound device (AAudio) and the Opus decoder (MediaCodec) of Android (Android only). |
-| `android/src/pairing.rs`, `android/src/scan.rs` | pairing links and pairing. Reading QR codes from camera frames and pictures. |
-| `android/src/store.rs`, `android/src/nearby.rs`, `android/src/status.rs`, `android/src/keys.rs` | the kept boxes, the boxes on this network (mDNS), whether each box answers, keys and text for the box |
-| `android/src/update.rs` | finds, downloads and checks a new release (D171) |
+| `crates/tapkvm-mobile/src/pairing.rs`, `crates/tapkvm-mobile/src/scan.rs` | pairing links and pairing. Reading QR codes from camera frames and pictures. |
+| `crates/tapkvm-mobile/src/store.rs`, `crates/tapkvm-mobile/src/nearby.rs`, `crates/tapkvm-mobile/src/status.rs`, `crates/tapkvm-mobile/src/keys.rs` | the kept boxes, the boxes on this network (mDNS), whether each box answers, keys and text for the box |
+| `crates/tapkvm-mobile/src/update.rs` | finds, downloads and checks a new release (D171) |
 | `android/src/*_tests.rs` | their tests (run on a PC) |
 | `android/DESIGN.md` | colours, type, spacing and motion (Google's DESIGN.md format) |
 | `crates/tapkvm-client/src/touch_theme.rs` | the colours, tested for contrast on the host. `Theme.kt` uses the same values. |

@@ -14,7 +14,8 @@ At the start of a session, read "Now" and "Priorities" in `docs/HANDOVER.md`. Op
 | `crates/tapkvm-server/` | server, root helper, admin command line. `web/` is the built admin page |
 | `portal/` | admin page: Vue and TypeScript. `scripts/build-portal.sh` builds it into the server |
 | `crates/tapkvm-client/` | desktop client, and the test client in `src/bin/` |
-| `android/` | Android app: Kotlin screens (`app/`), Rust engine (`src/`) |
+| `crates/tapkvm-mobile/` | engine of the apps for phones and tablets |
+| `android/` | Android app: Kotlin screens (`app/`), the calls of Android (`src/`) |
 | `crates/tapkvm-proto/`, `tapkvm-reach/`, `tapkvm-pkg/`, `tapkvm-hid-proto/` | shared: wire protocol, way to a box (address or tunnel), signed update packages, keyboard adapter protocol |
 | `boards/`, `distros/` | one directory for each board and each operating system |
 | `firmware/` | keyboard and mouse adapter (Pico, Arduino), not in the workspace |

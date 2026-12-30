@@ -140,7 +140,7 @@ list of commands for each kind, and a table that tells how to get each secret.
 | GUI client fails to link (`-lasound`, X11) | Install the headers listed by `scripts/doctor.sh` |
 | `control socket unavailable … SUN_LEN` | `TAPKVM_RUNTIME_DIR` too long. Use `/tmp/tapkvm-dev-$USER` |
 | `another tapkvm-server is already using …` | A dev server is running on that data dir (`~/.cache/tapkvm/dev/`). Stop it |
-| Builds fail after you moved the project folder | The old builds contain the old path. Run `cargo clean -p xtask -p tapkvm-server -p tapkvm-client -p tapkvm-proto -p tapkvm-hid-proto -p tapkvm-pkg -p tapkvm-reach -p tapkvm-android` one time |
+| Builds fail after you moved the project folder | The old builds contain the old path. Run `cargo clean -p xtask -p tapkvm-server -p tapkvm-client -p tapkvm-proto -p tapkvm-hid-proto -p tapkvm-pkg -p tapkvm-reach -p tapkvm-mobile` one time |
 | `--coverage` or `--e2e` uses too much memory | Set a limit: `systemd-run --user --scope -p MemoryMax=12G scripts/check.sh --e2e` |
 | Docker permission denied | Add your user to the `docker` group, or use Docker Desktop |
 | Cross build `Permission denied` in the cargo cache | Fixed: the containers' cache is `~/.cache/tapkvm/cargo-docker` (owned by you) |

@@ -4,11 +4,9 @@
 //! activity holds Android's multicast lock meanwhile, without which Wi-Fi
 //! drops the replies.
 
-#[path = "../../crates/tapkvm-client/src/discover.rs"]
+#[path = "../../tapkvm-client/src/discover.rs"]
 mod discover;
-#[cfg(target_os = "android")]
-pub use discover::find;
-pub use discover::{Found, Known, unsaved};
+pub use discover::{Found, Known, find, unsaved};
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -68,7 +66,7 @@ impl Nearby {
                 if wanted.load(Ordering::Relaxed) {
                     match discover::browse(std::time::Duration::from_secs(3)) {
                         Ok(v) => *found.lock().unwrap_or_else(|e| e.into_inner()) = v,
-                        Err(e) => log::warn!("tapkvm-android: looking for boxes: {e:#}"),
+                        Err(e) => log::warn!("tapkvm: looking for boxes: {e:#}"),
                     }
                     rest(12, &kick);
                 } else {

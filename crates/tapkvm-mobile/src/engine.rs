@@ -67,7 +67,7 @@ impl Engine {
         let saved = path.as_deref().map(|p| store::load(p, sealer.as_ref())).unwrap_or_default();
         Engine {
             path,
-            device: "Android".into(),
+            device: crate::app::get().system.into(),
             sealer,
             saved,
             checker: Checker::default(),
@@ -92,11 +92,11 @@ impl Engine {
         let mark = kept.filter(|m| m.len() == 4 && m.bytes().all(|b| b.is_ascii_hexdigit())).unwrap_or_else(|| {
             let m = tapkvm_reach::device::new_mark();
             if let Some(Err(e)) = file.as_ref().map(|f| std::fs::write(f, &m)) {
-                log::warn!("tapkvm-android: the name of this phone is only for this run: {e}");
+                log::warn!("tapkvm: the name of this phone is only for this run: {e}");
             }
             m
         });
-        let model = Some(model.trim()).filter(|m| !m.is_empty()).unwrap_or("Android");
+        let model = Some(model.trim()).filter(|m| !m.is_empty()).unwrap_or(crate::app::get().system);
         self.device = tapkvm_reach::device::marked(model, &mark);
     }
 
@@ -109,7 +109,7 @@ impl Engine {
         if let Some(p) = &self.path
             && let Err(e) = store::save(p, &self.saved, self.sealer.as_ref())
         {
-            log::warn!("tapkvm-android: keeping the boxes in {}: {e}", p.display());
+            log::warn!("tapkvm: keeping the boxes in {}: {e}", p.display());
         }
         self.retarget();
     }
@@ -232,7 +232,7 @@ impl Engine {
         let fp = tls::normalize_fp(fp);
         let b = match self.find(address) {
             Some(b) if tls::normalize_fp(&b.fp) != fp => {
-                log::warn!("tapkvm-android: refused to trust a saved box with another certificate");
+                log::warn!("tapkvm: refused to trust a saved box with another certificate");
                 return format!("{} is on the list with another certificate. Remove the box first to trust this certificate.", b.name);
             }
             Some(b) => Saved { name: name.to_string(), ..b.clone() },
@@ -284,7 +284,7 @@ impl Engine {
         if tls::normalize_fp(&b.fp) == tls::normalize_fp(&l.fp) {
             return None;
         }
-        log::warn!("tapkvm-android: refused a pairing code for a saved box: it names another certificate");
+        log::warn!("tapkvm: refused a pairing code for a saved box: it names another certificate");
         Some(error(format!(
             "The certificate in this pairing code is not the one this phone trusts for {}. This phone sends nothing to it.",
             b.name
@@ -639,7 +639,7 @@ impl Engine {
     /// What runs on this phone, for a fault report. No addresses, names or tokens.
     pub fn diagnostics(&self) -> String {
         [
-            format!("TapKVM {} (protocol {})", env!("CARGO_PKG_VERSION"), tapkvm_proto::PROTOCOL_VERSION),
+            format!("TapKVM {} (protocol {})", crate::app::get().version, tapkvm_proto::PROTOCOL_VERSION),
             format!("video decoding: {}", self.decoding.choice().name().to_lowercase()),
             format!("video hardware: {}", self.decoding.caps().map_or("none for H.264".into(), |c| c.words())),
             format!("openh264 decoder: {}", if openh264::decoder::Decoder::new().is_ok() { "ok" } else { "failed" }),
@@ -673,7 +673,7 @@ pub fn pair(engine: &Mutex<Engine>, text: &str, device: &str, no: i32) -> String
     let kept = lock().paired(&l, done, no);
     kept.unwrap_or_else(|not_kept| {
         if let Err(e) = live::sign_out(&l.host, &l.fp, &token) {
-            log::warn!("tapkvm-android: a pairing that is not kept is not ended on the box: {e}");
+            log::warn!("tapkvm: a pairing that is not kept is not ended on the box: {e}");
         }
         not_kept
     })

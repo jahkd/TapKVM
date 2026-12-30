@@ -203,7 +203,7 @@ impl Player {
         }
         self.closing = None;
         if self.device.as_ref().is_some_and(|d| d.lost.load(Ordering::Relaxed)) {
-            log::info!("tapkvm-android: the sound device is gone, open the new one");
+            log::info!("tapkvm: the sound device is gone, open the new one");
             self.device = None;
             self.retry_at = None;
         }
@@ -219,7 +219,7 @@ impl Player {
             return;
         }
         if let Err(e) = self.play(p) {
-            log::warn!("tapkvm-android: no sound: {e}");
+            log::warn!("tapkvm: no sound: {e}");
             self.decoder = None;
             self.say(format!("failed ({e})"));
             self.retry_at = Some(now + self.wait);

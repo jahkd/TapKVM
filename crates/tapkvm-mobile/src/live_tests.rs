@@ -1068,7 +1068,8 @@ fn the_box_hears_what_this_phone_decodes() {
 #[test]
 fn the_sound_of_the_stream_is_played() {
     use crate::fake_server::{frame, greet, until_closed};
-    use crate::sound::tests::{Bench, level, tone};
+    use crate::sound::tests::Bench;
+    use crate::tone::{level, tone};
     let s = Server::start(move |r| {
         if !r.is("GET", "/api/stream") {
             return Reply::json(404, serde_json::json!({}));

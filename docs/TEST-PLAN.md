@@ -104,7 +104,7 @@ Then deploy a **development** build to the device:
 
 ## B6 — Apps
 
-**Automated:** `cargo test -p tapkvm-client -p tapkvm-proto -p tapkvm-reach -p tapkvm-android`, and `scripts/build-android.sh --lint`. Also `cargo test -p tapkvm-server -- tests::stream tests::plain`.
+**Automated:** `cargo test -p tapkvm-client -p tapkvm-proto -p tapkvm-reach -p tapkvm-mobile`, and `scripts/build-android.sh --lint`. Also `cargo test -p tapkvm-server -- tests::stream tests::plain`.
 
 **Hands-on:**
 - [ ] Desktop app, first connection: the warning for the self-signed certificate shows the fingerprint. *Reject* connects nothing. *Accept* remembers it. A changed certificate gives the warning again.

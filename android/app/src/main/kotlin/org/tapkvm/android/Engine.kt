@@ -3,7 +3,7 @@ package org.tapkvm.android
 import android.view.Surface
 
 /**
- * The Rust engine (android/src/engine.rs): connections, pinned certificates, the
+ * The Rust engine (crates/tapkvm-mobile/src/engine.rs): connections, pinned certificates, the
  * tunnel, the saved boxes, pairing, QR codes and the picture. The calls marked
  * "network" wait for the box: call them off the main thread. The others return
  * at once. Results come as JSON text; [Model] reads them.
@@ -63,7 +63,7 @@ interface EngineApi {
     /** The sound of the stream on this phone: on or off, and the volume from 0 to 100 (D226). */
     fun sound(on: Boolean, volume: Int)
 
-    /** Whether *Automatic* uses the video hardware on Android (AUTOMATIC_USES_HARDWARE in android/src/decoder.rs). */
+    /** Whether *Automatic* uses the video hardware on Android (AUTOMATIC_USES_HARDWARE in crates/tapkvm-mobile/src/decoder.rs). */
     fun automaticUsesHardware(): Boolean
 
     /** Start the stream to a box: "" or the reason (for example, not signed in). */

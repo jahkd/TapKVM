@@ -2,15 +2,15 @@
 //! surface of the viewer. The rules are in decoder.rs, window.rs and surface.rs.
 //! This file only makes the calls, thus it has no tests on a PC (docs/TESTING.md).
 
-use crate::decoder::{Hardware, HwError, Place, Screen, Shown};
-use crate::live::Frame;
-use crate::surface::{self, Lease, Surface};
-use crate::window::copy_rows;
 use ndk::hardware_buffer_format::HardwareBufferFormat;
 use ndk::media::media_codec::{DequeuedInputBufferResult, DequeuedOutputBufferInfoResult, MediaCodec, MediaCodecDirection};
 use ndk::media::media_format::MediaFormat;
 use ndk::native_window::NativeWindow;
 use std::time::Duration;
+use tapkvm_mobile::decoder::{Hardware, HwError, Place, Screen, Shown};
+use tapkvm_mobile::live::Frame;
+use tapkvm_mobile::surface::{self, Lease, Surface};
+use tapkvm_mobile::window::copy_rows;
 use tapkvm_proto::h264::Info;
 
 struct Codec(MediaCodec);

@@ -30,7 +30,7 @@ fn write_stream(file: &Path, bytes: &[u8], parser: &mut AnnexBParser) -> Option<
 }
 
 /// Both streams name the colours that they have. The apps read the files with
-/// `TAPKVM_TEST_COLOURS=/tmp/colours cargo test -p tapkvm-client -p tapkvm-android colours`.
+/// `TAPKVM_TEST_COLOURS=/tmp/colours cargo test -p tapkvm-client -p tapkvm-mobile colours`.
 ///
 /// `TAPKVM_REAL_COLOURS=/tmp/colours cargo test -p tapkvm-server --lib -- --ignored real_encoders_name`
 #[tokio::test]

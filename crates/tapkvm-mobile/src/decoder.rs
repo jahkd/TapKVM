@@ -351,7 +351,7 @@ impl Player {
 
     /// The hardware does not work: software from now on.
     fn fail(&mut self, why: String) {
-        log::warn!("tapkvm-android: the video hardware is not used any more in this stream: {why}");
+        log::warn!("tapkvm: the video hardware is not used any more in this stream: {why}");
         self.failed = Some(why);
         self.stats().fell_back = true;
         self.active = Active::None;
@@ -445,7 +445,7 @@ impl Player {
     fn name(&self, name: String) {
         let mut s = self.stats();
         if s.decoder != name {
-            log::info!("tapkvm-android: decoder {name}");
+            log::info!("tapkvm: decoder {name}");
             (s.decoder, s.decode_ms, s.waiting) = (name, 0.0, 0);
         }
     }
@@ -603,7 +603,7 @@ impl Player {
         s.waiting = waiting;
         if s.first_frame_ms.is_none() {
             s.first_frame_ms = s.started.map(|t| t.elapsed().as_millis());
-            log::info!("tapkvm-android: first picture {w}×{h} after {:?} ms", s.first_frame_ms);
+            log::info!("tapkvm: first picture {w}×{h} after {:?} ms", s.first_frame_ms);
         }
         if let Some(fps) = fps {
             s.fps = fps;

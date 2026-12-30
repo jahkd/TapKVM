@@ -35,7 +35,7 @@ fun hardwareDecoder(all: List<VideoDecoder>): VideoDecoder? {
     return hardware.firstOrNull { it.lowLatency } ?: hardware.firstOrNull()
 }
 
-/** The limits for the engine (android/src/decoder.rs), or "" without video hardware. */
+/** The limits for the engine (crates/tapkvm-mobile/src/decoder.rs), or "" without video hardware. */
 fun limits(d: VideoDecoder?): String {
     if (d == null) return ""
     val modes = JSONArray()

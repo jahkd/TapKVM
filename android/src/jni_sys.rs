@@ -4,14 +4,15 @@
 //! network run their network part without the engine's lock, so the screen's
 //! quick calls never wait for them.
 
-use crate::decoder::{AUTOMATIC_USES_HARDWARE, Choice};
-use crate::engine::{self, Engine};
-use crate::store::Sealer;
-use crate::{admin_page, codec_sys::Window, live, pairing, scan};
+use crate::codec_sys::Window;
 use jni::objects::{Global, JByteArray, JIntArray, JObject, JString, JValue};
 use jni::sys::{jboolean, jfloat, jint};
 use jni::{EnvUnowned, JavaVM};
 use std::sync::{Mutex, OnceLock};
+use tapkvm_mobile::decoder::{AUTOMATIC_USES_HARDWARE, Choice};
+use tapkvm_mobile::engine::{self, Engine};
+use tapkvm_mobile::store::Sealer;
+use tapkvm_mobile::{admin_page, live, pairing, scan};
 
 type Policy = jni::errors::ThrowRuntimeExAndDefault;
 
@@ -84,14 +85,15 @@ fn text(env: &mut jni::Env, s: &JString) -> jni::errors::Result<String> {
 
 export!(Java_org_tapkvm_android_Engine_start, |env, dir: JString<'l>, sealer: JObject<'l>, model: JString<'l>| -> () {
     android_logger::init_once(android_logger::Config::default().with_max_level(log::LevelFilter::Info));
+    tapkvm_mobile::app::set(tapkvm_mobile::app::App { system: "Android", version: env!("CARGO_PKG_VERSION") });
     let (dir, model) = (text(env, &dir)?, text(env, &model)?);
     let sealer = JniSealer { vm: env.get_java_vm()?, obj: env.new_global_ref(sealer)? };
     let sink: live::Sink = std::sync::Arc::new(window().clone());
-    tapkvm_reach::route::set_finder(std::sync::Arc::new(|fp, full| crate::nearby::find(fp, full).unwrap_or_default()));
+    tapkvm_reach::route::set_finder(std::sync::Arc::new(|fp, full| tapkvm_mobile::nearby::find(fp, full).unwrap_or_default()));
     ENGINE.get_or_init(|| {
         let mut e = Engine::new(Some(std::path::Path::new(&dir).join("boxes.json")), Box::new(sealer), sink);
         e.name_device(&model);
-        e.sound = std::sync::Arc::new(crate::sound::Sound::new(Box::new(crate::sound_sys::Android)));
+        e.sound = std::sync::Arc::new(tapkvm_mobile::sound::Sound::new(Box::new(crate::sound_sys::Android)));
         Mutex::new(e)
     });
     Ok(())
@@ -377,14 +379,14 @@ export!(Java_org_tapkvm_android_Engine_adminPageClose, |_env| -> () {
 
 // The app's own update (D171). Network: call them off the main thread.
 
-static OFFER: std::sync::Mutex<Option<crate::update::Offer>> = std::sync::Mutex::new(None);
+static OFFER: std::sync::Mutex<Option<tapkvm_mobile::update::Offer>> = std::sync::Mutex::new(None);
 
 export!(Java_org_tapkvm_android_Engine_updateFind, |env| -> JString<'l> {
     let dev = cfg!(feature = "samples");
     let found = if dev {
-        Err(crate::update::NO_DEV_UPDATES.to_string())
+        Err(tapkvm_mobile::update::NO_DEV_UPDATES.to_string())
     } else {
-        crate::update::find(crate::update::BUILT_IN_REPO, env!("CARGO_PKG_VERSION"), dev)
+        tapkvm_mobile::update::find(tapkvm_mobile::update::BUILT_IN_REPO, env!("CARGO_PKG_VERSION"), dev)
     };
     let r = match found {
         Ok(Some(o)) => {
@@ -403,7 +405,7 @@ export!(Java_org_tapkvm_android_Engine_updateDownload, |env, dir: JString<'l>| -
     let offer = OFFER.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let r = match offer {
         None => serde_json::json!({ "error": "No update was found." }).to_string(),
-        Some(o) => match crate::update::download(&o, std::path::Path::new(&dir)) {
+        Some(o) => match tapkvm_mobile::update::download(&o, std::path::Path::new(&dir)) {
             Ok(p) => serde_json::json!({ "path": p.to_string_lossy(), "version": o.version }).to_string(),
             Err(e) => serde_json::json!({ "error": e }).to_string(),
         },

@@ -134,7 +134,7 @@ pub fn pair(link: &PairLink, device: &str) -> Result<Paired, String> {
             _ => return Err(format!("{} ({status})", v["error"].as_str().unwrap_or("pairing refused"))),
         }
         let token = v["token"].as_str().filter(|t| !t.is_empty()).ok_or("The box sent no token.")?.to_string();
-        log::info!("tapkvm-android: paired (role {})", v["role"].as_str().unwrap_or("?"));
+        log::info!("tapkvm: paired (role {})", v["role"].as_str().unwrap_or("?"));
         let tunnel =
             info["tunnel"].as_str().filter(|t| tapkvm_reach::tunnel_url(t).is_some()).map(str::to_string).or_else(|| link.tunnel.clone());
         Ok(Paired { name, token, role: v["role"].as_str().unwrap_or("").to_string(), tunnel })

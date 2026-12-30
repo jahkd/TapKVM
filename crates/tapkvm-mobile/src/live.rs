@@ -103,7 +103,7 @@ pub fn sign_in(address: &str, fp: &str, user: &str, password: &str, totp: &str, 
                 _ => format!("{} ({status})", v["error"].as_str().unwrap_or("sign-in refused")),
             });
         }
-        log::info!("tapkvm-android: signed in (role {})", v["role"].as_str().unwrap_or("?"));
+        log::info!("tapkvm: signed in (role {})", v["role"].as_str().unwrap_or("?"));
         v["token"].as_str().map(str::to_string).ok_or_else(|| "no token in the answer".into())
     })
 }
@@ -262,7 +262,7 @@ impl Session {
                 (s.user, s.role) = (user, role);
                 s.state = "Connected".into();
                 self.authed = true;
-                log::info!("tapkvm-android: stream auth_ok, role {}", s.role);
+                log::info!("tapkvm: stream auth_ok, role {}", s.role);
                 None
             }
             Control::AuthError { reason } => return Err(format!("sign-in refused: {reason}")),
@@ -289,7 +289,7 @@ impl Session {
             }
             Control::Config { video: Some(c), .. } => {
                 s.video = format!("{} {}×{} {} fps {} kbit/s", c.codec, c.width, c.height, c.fps, c.bitrate_kbps);
-                log::info!("tapkvm-android: config {}", s.video);
+                log::info!("tapkvm: config {}", s.video);
                 None
             }
             Control::KvmState { available, note, controller, you, mode, macros } => {
@@ -598,7 +598,7 @@ fn start_with(
                 st.lock().unwrap().restart = None;
                 match one {
                     Err(e) if e == MOVED_BACK => {
-                        log::info!("tapkvm-android: back on the box's own network");
+                        log::info!("tapkvm: back on the box's own network");
                         st.lock().unwrap().state = "Connecting…".into();
                     }
                     Err(e) if gives_up(&e) => {
@@ -614,7 +614,7 @@ fn start_with(
                         }
                         attempt += 1;
                         let wait = retry_in(attempt);
-                        log::info!("tapkvm-android: stream lost ({e}). Trying again in {}s", wait.as_secs());
+                        log::info!("tapkvm: stream lost ({e}). Trying again in {}s", wait.as_secs());
                         {
                             let mut s = st.lock().unwrap();
                             s.state = format!("Connection lost ({e}): trying again in {} s", wait.as_secs());
@@ -639,7 +639,7 @@ fn start_with(
             Err(e) => e,
             Ok(()) => "The box ended the stream".into(),
         };
-        log::info!("tapkvm-android: stream ended: {why}");
+        log::info!("tapkvm: stream ended: {why}");
         ended(&mut st.lock().unwrap_or_else(|e| e.into_inner()), why);
     });
     Live { frame, stats, send }
