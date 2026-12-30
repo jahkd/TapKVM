@@ -41,6 +41,6 @@ const toggleBluetooth = guard(async () => {
       <select id="wr-choice" v-model="choice" class="field" name="wifi" autocomplete="off" @focus="field = true" @blur="field = false"><option value="on">On</option><option value="hotspot">Only for the setup hotspot</option><option value="off">Off, also without a network</option></select>
       <div class="row mt-2"><button id="wr-save" class="btn btn-primary" type="submit">Save</button></div>
     </PageForm>
-    <div v-if="w" class="row mt-3"><span id="bt-state" class="flex-1">{{ bt === true ? 'Bluetooth is on.' : bt === false ? 'Bluetooth is off.' : 'No Bluetooth on this device, or a serial adapter uses its port.' }}</span><button v-if="manage && typeof bt === 'boolean'" id="bt-toggle" class="btn" type="button" @click="toggleBluetooth">{{ bt ? 'Turn Bluetooth off' : 'Turn Bluetooth on' }}</button></div>
+    <div v-if="w" class="row mt-3"><span id="bt-state" class="flex-1">{{ bt === true ? 'Bluetooth is on.' : bt === false ? 'Bluetooth is off.' : `Bluetooth is not available: ${w.bluetooth_unavailable || 'no radio'}.` }}</span><button v-if="manage && typeof bt === 'boolean'" id="bt-toggle" class="btn" type="button" @click="toggleBluetooth">{{ bt ? 'Turn Bluetooth off' : 'Turn Bluetooth on' }}</button></div>
   </div>
 </template>

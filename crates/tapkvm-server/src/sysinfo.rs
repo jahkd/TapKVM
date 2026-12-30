@@ -76,18 +76,22 @@ pub fn decode_throttled(v: u32) -> Vec<String> {
     bits.iter().filter(|(b, _)| v & (1 << b) != 0).map(|(_, s)| s.to_string()).collect()
 }
 
-/// Does this config.txt turn the low-voltage warning off? Only `avoid_warnings=2` does, and
-/// only for all models: a line under a filter such as `[pi4]` can be for another board.
-fn voltage_warning_off(config: &str) -> bool {
-    let (mut all, mut off) = (true, false);
-    for l in config.lines().map(|l| l.split('#').next().unwrap_or_default().trim()) {
+/// The lines of a config.txt that are for all models, without comments: a line under a
+/// filter such as `[pi4]` can be for another board.
+pub(crate) fn config_txt_lines(config: &str) -> impl Iterator<Item = &str> {
+    let mut all = true;
+    config.lines().map(|l| l.split('#').next().unwrap_or_default().trim()).filter(move |l| {
         if l.starts_with('[') {
             all = l.eq_ignore_ascii_case("[all]");
-        } else if let Some(v) = l.strip_prefix("avoid_warnings=").filter(|_| all) {
-            off = v.trim() == "2";
+            return false;
         }
-    }
-    off
+        all
+    })
+}
+
+/// Does this config.txt turn the low-voltage warning off? Only `avoid_warnings=2` does.
+fn voltage_warning_off(config: &str) -> bool {
+    config_txt_lines(config).filter_map(|l| l.strip_prefix("avoid_warnings=")).last().is_some_and(|v| v.trim() == "2")
 }
 
 /// The bits of `get_throttled` without a low voltage, and without the slower clock that the

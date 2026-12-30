@@ -762,6 +762,28 @@ async fn the_radio_choice_is_kept_and_never_cuts_the_box_off() {
     assert!(on(fk, with(&s, n.clone().serve(set(None, Some(true))))).await.error.unwrap().contains("no Bluetooth"));
 }
 
+/// Without a Bluetooth radio, the status and the error give the one reason that applies.
+#[tokio::test]
+async fn a_missing_bluetooth_has_its_real_reason() {
+    use crate::netd_tools::host::{script::put, with as on};
+    let (n, s, fk, root) = radio_box("radio-bt-reason", "1", true);
+    let why = async || on(fk.clone(), with(&s, n.status())).await["bluetooth_unavailable"].clone();
+    assert_eq!(why().await, json!(null), "there is a radio");
+    std::fs::remove_dir_all(root.join("sys/class/rfkill/rfkill1")).unwrap();
+    assert_eq!(why().await, json!("this device has no Bluetooth"));
+    // The line of --serial-adapter. A comment and a filter for another model do not count.
+    for text in ["#dtoverlay=disable-bt\n", "[pi4]\ndtoverlay=disable-bt\n"] {
+        put(&root, "/boot/firmware/config.txt", text);
+        assert_eq!(why().await, json!("this device has no Bluetooth"), "{text}");
+    }
+    put(&root, "/boot/firmware/config.txt", "[pi4]\nx=1\n[all]\ndtoverlay=disable-bt\r\n");
+    assert_eq!(why().await, json!("the serial port of Bluetooth is in use for the keyboard and mouse adapter"));
+    let r = on(fk.clone(), with(&s, n.clone().serve(NetdRequest::SetRadio { wifi: None, bluetooth: Some(true) }))).await;
+    assert!(r.error.unwrap().contains("in use for the keyboard and mouse adapter"));
+    put(&root, "/etc/tapkvm/install.env", "SERIAL_ADAPTER=0\n");
+    assert_eq!(why().await, json!("config.txt turns Bluetooth off (dtoverlay=disable-bt)"));
+}
+
 /// A network that cannot be joined: Wi-Fi stays on if the owner chose "On".
 /// With "only for the hotspot", the radio goes off again.
 #[tokio::test]

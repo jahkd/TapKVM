@@ -771,7 +771,7 @@ pub async fn execute(db: &Db, app: Option<&App>, c: Ctl) -> anyhow::Result<Value
             anyhow::ensure!(st.ok, "the system helper did not answer: {}", st.error.unwrap_or_default());
             let of = |k: &str| st.data[k].clone();
             json!({ "wifi": of("wifi_choice"), "wifi_present": of("wifi_present"), "bluetooth": of("bluetooth"),
-                    "hotspot": st.data["mode"] == "hotspot" })
+                    "bluetooth_unavailable": of("bluetooth_unavailable"), "hotspot": st.data["mode"] == "hotspot" })
         }
         c @ (Ctl::UpdatesStatus
         | Ctl::UpdatesLog { .. }

@@ -1494,10 +1494,10 @@ fn human(ctl: &Ctl, d: &Value, live: bool) -> String {
                 _ => "unknown",
             };
             p!("Wi-Fi:         {wifi}{}", if d["hotspot"] == true { " (the setup hotspot runs now)" } else { "" });
-            p!(
-                "Bluetooth:     {}",
-                d["bluetooth"].as_bool().map_or("none, or a serial adapter uses its port", |b| if b { "on" } else { "off" })
-            );
+            match (d["bluetooth"].as_bool(), d["bluetooth_unavailable"].as_str()) {
+                (Some(on), _) => p!("Bluetooth:     {}", if on { "on" } else { "off" }),
+                (None, why) => p!("Bluetooth:     not available: {}", why.unwrap_or("no radio")),
+            }
         }
         Ctl::UpdatesStatus | Ctl::UpdatesSchedule { .. } => w!("{}", system_updates_text(d)),
         Ctl::UpdatesRun => p!("the system updates started. See: tapkvm-server admin updates status"),
@@ -1810,8 +1810,13 @@ mod tests {
         let st = Ctl::Radio { wifi: None, bluetooth: None };
         let t = human(&st, &json!({ "wifi": "hotspot", "wifi_present": true, "bluetooth": false, "hotspot": true }), true);
         assert_eq!(t, "Wi-Fi:         only for the setup hotspot (the setup hotspot runs now)\nBluetooth:     off\n");
-        let none = human(&st, &json!({ "wifi": "on", "wifi_present": false, "bluetooth": null, "hotspot": false }), true);
-        assert_eq!(none, "Wi-Fi:         this device has none\nBluetooth:     none, or a serial adapter uses its port\n");
+        let none = human(
+            &st,
+            &json!({ "wifi": "on", "wifi_present": false, "bluetooth": null,
+            "bluetooth_unavailable": "this device has no Bluetooth", "hotspot": false }),
+            true,
+        );
+        assert_eq!(none, "Wi-Fi:         this device has none\nBluetooth:     not available: this device has no Bluetooth\n");
     }
 
     #[test]

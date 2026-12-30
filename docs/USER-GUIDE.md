@@ -805,8 +805,10 @@ router, changed password, new house). It then opens its own Wi-Fi network
 On the command line: `sudo tapkvm-server admin radio wifi hotspot` (or `on`, `off`).
 
 You can turn Wi-Fi off only while a network cable works. If you connect to a network from the
-hotspot, Wi-Fi is then *On*. A Raspberry Pi with a serial adapter has no Bluetooth, because the
-adapter uses its port.
+hotspot, Wi-Fi is then *On*.
+
+On a Raspberry Pi, a keyboard and mouse adapter on the serial pins uses the port of the Bluetooth
+radio. Bluetooth is then not available, and the card tells you so. Wi-Fi continues to work.
 
 *Settings → Network → Setup hotspot*: change its name or password, or start or
 stop it by hand.

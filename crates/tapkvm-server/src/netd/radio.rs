@@ -22,6 +22,23 @@ pub(super) fn radio_on(kind: &str) -> Option<bool> {
     (!blocked.is_empty()).then(|| blocked.iter().any(|b| !b))
 }
 
+/// Why there is no Bluetooth radio, for people: `None` if there is one. On a Raspberry Pi,
+/// `--serial-adapter` gives the serial port of Bluetooth to the adapter (D195).
+pub(super) fn bluetooth_unavailable() -> Option<&'static str> {
+    if radio_on("bluetooth").is_some() {
+        return None;
+    }
+    let read = |p: &str| std::fs::read_to_string(host::path(p)).ok();
+    let config = crate::board::bootcfg::default_paths("rpi-config-txt").iter().find_map(|p| read(p)).unwrap_or_default();
+    let off = crate::sysinfo::config_txt_lines(&config).any(|l| l == "dtoverlay=disable-bt");
+    let adapter = read("/etc/tapkvm/install.env").is_some_and(|t| t.lines().any(|l| l.trim() == "SERIAL_ADAPTER=1"));
+    Some(match (off, adapter) {
+        (true, true) => "the serial port of Bluetooth is in use for the keyboard and mouse adapter",
+        (true, false) => "config.txt turns Bluetooth off (dtoverlay=disable-bt)",
+        _ => "this device has no Bluetooth",
+    })
+}
+
 /// `text` with `WIFI` set. The other choices of the installer stay as they are.
 fn with_choice(text: &str, choice: WifiChoice) -> String {
     let mut lines: Vec<&str> = text.lines().filter(|l| !l.starts_with("WIFI=")).collect();
@@ -150,10 +167,9 @@ impl Netd {
     }
 
     pub(super) async fn set_bluetooth(&self, on: bool) -> anyhow::Result<()> {
-        anyhow::ensure!(
-            radio_on("bluetooth").is_some(),
-            "this device has no Bluetooth, or config.txt turns it off (a Raspberry Pi with a serial adapter needs its port)"
-        );
+        if let Some(why) = bluetooth_unavailable() {
+            anyhow::bail!("Bluetooth is not available: {why}");
+        }
         cmd("rfkill", &[if on { "unblock" } else { "block" }, "bluetooth"], 10).await?;
         anyhow::ensure!(radio_on("bluetooth") == Some(on), "Bluetooth did not change: check for a hardware switch");
         self.event("info", format!("Bluetooth turned {}", if on { "on" } else { "off" })).await;

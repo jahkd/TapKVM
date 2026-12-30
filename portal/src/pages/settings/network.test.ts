@@ -43,6 +43,14 @@ describe('network settings', () => {
     expect(bodies('POST /api/firewall')).toEqual([{ enabled: true, rules: [{ ...rule, note: 'other' }] }])
     expect(bodies('POST /api/firewall/confirm')).toHaveLength(1)
   })
+  it('gives the one reason why Bluetooth is not available', async () => {
+    const why = 'the serial port of Bluetooth is in use for the keyboard and mouse adapter'
+    const a = answers()
+    box = fakeBox({ ...a, 'GET /api/wifi': { ...a['GET /api/wifi'], bluetooth: null, bluetooth_unavailable: why } }, ['settings.view', 'network.manage'])
+    const w = await openPage(Network)
+    expect(w.get('#bt-state').text()).toBe(`Bluetooth is not available: ${why}.`)
+    expect(w.find('#bt-toggle').exists()).toBe(false)
+  })
   it('joins a network from the list, also with the keyboard', async () => {
     const w = await openPage(Network)
     const net = w.get('#w-list .net')

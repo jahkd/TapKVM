@@ -14,9 +14,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 ### Fixed
 
 - **System → Jobs → *Run now* starts the job again.** The button in the table of jobs showed "Cannot access 'r' before initialization" and started nothing. Scheduled runs and the *Run now…* button of the system updates card were not affected.
-- **apt and dnf know the version that runs after each update.** Before, an update from the admin page left them with the old version. Now TapKVM installs the signed package of the new version right after the update, without a second restart. Going back to the previous version does this too. A device that is already behind follows at the next daily look for updates.
+- **apt and dnf know the version that runs after each update.** Before, an update from the admin page left them with the old version. Now TapKVM installs the signed package of the new version right after the update, without a second restart. Going back to the previous version does this too. A device that is already behind follows at the next daily look for updates. On Fedora and the RHEL family this also works without the internet.
 - **An upgrade with apt or dnf has effect again** after an earlier update from the admin page. The older program stayed in use before.
 - **System → Jobs says that the clock is right** when it is. The page always said that the clock was not trusted.
+- **Settings → Network gives the real reason when Bluetooth is not available.** Before, it said "No Bluetooth on this device, or a serial adapter uses its port", also when the device has Bluetooth. `admin radio` gives the reason too.
 
 ### Changed
 

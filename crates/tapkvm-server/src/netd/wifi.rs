@@ -250,6 +250,7 @@ impl Netd {
             "mode": if st.mode == Mode::Hotspot { "hotspot" } else { "client" },
             "wifi_choice": crate::netd_compliance::wifi_choice(),
             "bluetooth": super::radio::radio_on("bluetooth"),
+            "bluetooth_unavailable": super::radio::bluetooth_unavailable(),
             "connected": dev.wifi_connected,
             "ethernet": dev.ethernet_connected,
             "ethernet_link": dev.ethernet_link,
