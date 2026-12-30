@@ -5890,6 +5890,17 @@ name = "tapkvm-hid-proto"
 version = "1.3.0"
 
 [[package]]
+name = "tapkvm-ios"
+version = "1.7.0"
+dependencies = [
+ "log",
+ "serde_json",
+ "tapkvm-mobile",
+ "tapkvm-proto",
+ "tapkvm-reach",
+]
+
+[[package]]
 name = "tapkvm-mobile"
 version = "1.3.0"
 dependencies = [

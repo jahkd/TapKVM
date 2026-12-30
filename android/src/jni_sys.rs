@@ -187,22 +187,7 @@ export!(Java_org_tapkvm_android_Engine_signIn, |env,
                                                 code: JString<'l>|
  -> JString<'l> {
     let (a, u, p, c) = (text(env, &address)?, text(env, &user)?, text(env, &password)?, text(env, &code)?);
-    let (saved, device) = with(|e| (e.saved(&a), e.device_name()));
-    let r = match saved {
-        None => "This box is not on the list.".to_string(),
-        Some(b) => match live::sign_in(&b.addr, &b.fp, &u, &p, &c, &device) {
-            Ok(token) => {
-                let not_kept = with(|e| e.signed_in(b.clone(), token.clone()));
-                if !not_kept.is_empty()
-                    && let Err(e) = live::sign_out(&b.addr, &b.fp, &token)
-                {
-                    log::warn!("tapkvm-android: a sign-in that is not kept is not ended on the box: {e}");
-                }
-                not_kept
-            }
-            Err(e) => e,
-        },
-    };
+    let r = ENGINE.get().map(|e| tapkvm_mobile::calls::sign_in(e, &a, &u, &p, &c)).unwrap_or_default();
     out(env, r)
 });
 

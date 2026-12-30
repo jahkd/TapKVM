@@ -24,6 +24,9 @@ pub mod admin_page;
 /// What the screens call.
 pub mod engine;
 
+/// The calls by name, for an app that reaches the engine through C.
+pub mod calls;
+
 /// Keys and text for the box.
 pub mod keys;
 
