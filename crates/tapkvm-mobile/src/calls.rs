@@ -16,7 +16,7 @@ struct Args(Value);
 
 impl Args {
     fn text(&self, name: &str) -> &str {
-        self.0[name].as_str().unwrap_or("")
+        self.0[name].as_str().unwrap_or_default()
     }
     fn on(&self, name: &str) -> bool {
         self.0[name].as_bool().unwrap_or(false)
