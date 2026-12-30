@@ -1,0 +1,26 @@
+// The settings of the app. scripts/build-ios.sh gives TAPKVM_LIB (the folder of the Rust library),
+// the version and, for a signed build, DEVELOPMENT_TEAM.
+PRODUCT_NAME = TapKVM
+PRODUCT_BUNDLE_IDENTIFIER = org.tapkvm.ios
+SDKROOT = iphoneos
+SUPPORTED_PLATFORMS = iphoneos iphonesimulator
+SUPPORTS_MACCATALYST = NO
+// iPhone and iPad.
+TARGETED_DEVICE_FAMILY = 1,2
+IPHONEOS_DEPLOYMENT_TARGET = 18.0
+ARCHS = arm64
+SWIFT_VERSION = 6.0
+SWIFT_TREAT_WARNINGS_AS_ERRORS = YES
+SWIFT_OBJC_BRIDGING_HEADER = $(SRCROOT)/../tapkvm.h
+MARKETING_VERSION = 0.0.0
+CURRENT_PROJECT_VERSION = 1
+CODE_SIGN_STYLE = Automatic
+LIBRARY_SEARCH_PATHS = $(TAPKVM_LIB)
+OTHER_LDFLAGS = -ltapkvm_ios -lc++
+GENERATE_INFOPLIST_FILE = YES
+INFOPLIST_KEY_CFBundleDisplayName = TapKVM
+INFOPLIST_KEY_UILaunchScreen_Generation = YES
+INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES
+INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
+INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
+ALWAYS_SEARCH_USER_PATHS = NO

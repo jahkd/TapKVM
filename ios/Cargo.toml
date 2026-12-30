@@ -12,7 +12,8 @@ publish = false
 # that Swift calls, and the functions of the app that the engine calls: they build and
 # have tests on every system. The app around it: ios/app (SwiftUI).
 [lib]
-crate-type = ["staticlib", "rlib"]
+# Only this type: with an rlib beside it, the code stays in a format that Apple's linker does not read.
+crate-type = ["staticlib"]
 path = "src/lib.rs"
 
 [dependencies]

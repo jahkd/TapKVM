@@ -24,6 +24,11 @@ panic = "abort"
 inherits = "release"
 panic = "unwind"
 
+# The library of the iPhone and iPad app: the same at the C functions (ios/src/lib.rs).
+[profile.release-ios]
+inherits = "release"
+panic = "unwind"
+
 # Small, fast-ish builds for the Pi Zero W
 [profile.release-small]
 inherits = "release"

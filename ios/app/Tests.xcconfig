@@ -1,0 +1,13 @@
+// The settings of the tests. They run inside the app, in the simulator.
+PRODUCT_NAME = TapKVMTests
+PRODUCT_BUNDLE_IDENTIFIER = org.tapkvm.ios.tests
+SDKROOT = iphoneos
+SUPPORTED_PLATFORMS = iphoneos iphonesimulator
+TARGETED_DEVICE_FAMILY = 1,2
+IPHONEOS_DEPLOYMENT_TARGET = 18.0
+ARCHS = arm64
+SWIFT_VERSION = 6.0
+GENERATE_INFOPLIST_FILE = YES
+TEST_HOST = $(BUILT_PRODUCTS_DIR)/TapKVM.app/TapKVM
+BUNDLE_LOADER = $(TEST_HOST)
+ALWAYS_SEARCH_USER_PATHS = NO
