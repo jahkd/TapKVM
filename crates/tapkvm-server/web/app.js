@@ -1507,11 +1507,11 @@ async function loadJobs(poll = false) {
     if (j.id === SU_JOB && !await askSysUpdates()) return;
     b.disabled = true;
     // A restart saves to the system disk first; if that fails it asks to accept the risk (P-B4).
-    const r = await withRisk(`/api/jobs/${encodeURIComponent(b.dataset.jbrun)}/run`, {}, RISK);
+    const started = await withRisk(`/api/jobs/${encodeURIComponent(b.dataset.jbrun)}/run`, {}, RISK);
     toast("Started. The bell shows when it ends.");
     await loadJobs();
     if (j.id === SU_JOB) await showSysUpdates();
-    if (r?.task) followTask(r.task, null, "").then(() => loadJobs(true)).catch(() => {});
+    if (started?.task) followTask(started.task, null, "").then(() => loadJobs(true)).catch(() => {});
   })));
   applyPerms(state.perms, state.devBuild);
   jbNext = jobsPoll(r.jobs, waiting);

@@ -9,6 +9,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ## [Unreleased]
 
+### Fixed
+
+- **System → Jobs → *Run now* starts the job again.** The button in the table of jobs showed "Cannot access 'r' before initialization" and started nothing. Scheduled runs and the *Run now…* button of the system updates card were not affected.
+
 ## [1.6.1] - 2026-12-30
 
 This is the first public release of the 1.6 series. Text that names 1.6.0 means this version.

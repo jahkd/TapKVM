@@ -1467,3 +1467,80 @@ fn wifi_fields_count_bytes() {
     }
     assert!(bad.is_empty(), "Wi-Fi limits (item 16 F8):\n{}", bad.join("\n"));
 }
+
+// ------------------------------------------------------------ names used before their declaration
+
+/// The code at the top level of a block: nested blocks, strings and comments
+/// are blank, the expressions in templates stay.
+fn top_level(s: &str) -> String {
+    let b = s.as_bytes();
+    let (mut out, mut j) = (String::new(), 0);
+    while j < b.len() {
+        let end = match b[j] {
+            b'{' | b'"' | b'\'' => skip(b, j),
+            b'`' => {
+                holes(s, j).into_iter().for_each(|h| out.push_str(&format!(" ({}) ", top_level(h))));
+                skip(b, j)
+            }
+            b'/' if b.get(j + 1) == Some(&b'/') => s[j..].find('\n').map_or(b.len(), |p| j + p),
+            b'/' if b.get(j + 1) == Some(&b'*') => s[j..].find("*/").map_or(b.len(), |p| j + p + 2),
+            c => {
+                out.push(if c.is_ascii() { c as char } else { ' ' });
+                j += 1;
+                continue;
+            }
+        };
+        out.push(' ');
+        j = end;
+    }
+    out
+}
+
+/// Names that a block reads before its own `const` or `let` declares them. The
+/// browser throws "Cannot access 'x' before initialization" there, also if an
+/// outer block has the same name.
+fn used_before_declared(src: &str) -> Vec<(usize, String)> {
+    let word = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '$';
+    let mut bad = vec![];
+    for (at, _) in src.match_indices('{') {
+        let end = skip(src.as_bytes(), at);
+        let Some(body) = src.get(at + 1..end - 1) else { continue };
+        let code = top_level(body);
+        for (d, kw) in code.match_indices("const ").chain(code.match_indices("let ")) {
+            if code[..d].ends_with(word) || code[..d].trim_end().ends_with('(') {
+                continue; // a part of a longer word, or the variable of a loop
+            }
+            let name: String = code[d + kw.len()..].trim_start().chars().take_while(|c| word(*c)).collect();
+            let before = &code[..d];
+            let used = !name.is_empty()
+                && before.match_indices(&name).any(|(u, _)| {
+                    let (l, r) = (&before[..u], &before[u + name.len()..]);
+                    // In a small function (`() => name(…)`) it runs later.
+                    let later = l.rsplit(';').next().is_some_and(|statement| statement.contains("=>"));
+                    !later && !l.ends_with(|c| word(c) || c == '.' || c == '\\') && !r.starts_with(word) && !r.trim_start().starts_with(':')
+                });
+            // The parameter of a small function has the same name: another variable.
+            let param = before.split("=>").any(|p| {
+                let p = p.trim_end();
+                let list =
+                    p.strip_suffix(')').map_or_else(|| p.rsplit(|c| !word(c)).next().unwrap_or(""), |p| p.rsplit('(').next().unwrap_or(""));
+                list.split(',').any(|x| x.trim() == name)
+            });
+            if used && !param {
+                bad.push((src[..at].lines().count(), name));
+            }
+        }
+    }
+    bad
+}
+
+#[test]
+fn no_block_uses_a_name_before_it_declares_it() {
+    let bad = "on(async () => {\n  const j = r.jobs.find((x) => x.id) || {};\n  const r = await post(`/x/${j.id}`);\n});";
+    assert_eq!(used_before_declared(bad), [(1, "r".to_string())]);
+    let good = "f(() => { const v = `${a.map((r) => `${r.x}`)}`; const later = () => { r.y; }; const short = f(() => r.z); const s = \"r\"; const line = /[\\r]/; const r = 1; });";
+    assert_eq!(used_before_declared(good), []);
+    for (file, src) in FILES {
+        assert_eq!(used_before_declared(src), [], "{file}: (line of the block, name)");
+    }
+}

@@ -206,6 +206,32 @@ fn unsaved_entries_of_the_schedule_stay() {
     assert_eq!(js(&mut c, "$('#su-from').value"), r#""02:00""#, "saved: the stored values again");
 }
 
+/// The button in the table starts its job, and the two dangerous ones ask first.
+#[test]
+fn run_now_in_the_table_starts_the_job() {
+    let mut c = jobs_page();
+    js(
+        &mut c,
+        r##"(answers[CARD] = card({ running: false }),
+        answers["/api/jobs"] = { clock_trusted: true, jobs: [JOB("clock"), JOB("system_updates"), JOB("restart", { reboot: true })] },
+        buttons = ["clock", "system_updates", "restart"].map((id) => ({ dataset: { jbrun: id }, addEventListener(ev, fn) { this.click = fn; } })),
+        $$ = (sel) => sel === "[data-jbrun]" ? buttons : [],
+        RISK.request = post, asked = 0, answer = true, confirmDialog = async () => { asked++; return answer; }, 0)"##,
+    );
+    go(&mut c, "loadJobs()");
+    for (i, id, asks) in [(0, "clock", 0), (1, "system_updates", 1), (2, "restart", 1)] {
+        js(&mut c, "(asked = 0, answer = true, 0)");
+        let log = go(&mut c, &format!("buttons[{i}].click()"));
+        assert!(log.contains(&format!("post /api/jobs/{id}/run")), "{id}: {log}");
+        assert!(!log.contains("toast "), "{id}: {log}");
+        assert_eq!(js(&mut c, "asked"), asks.to_string(), "{id}");
+    }
+    js(&mut c, "(answer = false, 0)");
+    for i in [1, 2] {
+        assert_eq!(go(&mut c, &format!("buttons[{i}].click()")), "[]", "a refusal starts nothing");
+    }
+}
+
 /// A card that could not load must not store its empty fields.
 #[test]
 fn the_update_source_is_locked_until_it_is_loaded() {
