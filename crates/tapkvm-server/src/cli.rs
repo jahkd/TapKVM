@@ -55,6 +55,14 @@ enum UpdateCmd {
         #[arg(long)]
         yes: bool,
     },
+    /// Bring the record of apt or dnf to the installed version. Each update does this
+    /// by itself. It is for an install from a .deb or .rpm.
+    SyncPackage {
+        /// A folder with SHA256SUMS, SHA256SUMS.sig and the package, for a device
+        /// that cannot reach GitHub.
+        #[arg(long, value_name = "FOLDER")]
+        from: Option<std::path::PathBuf>,
+    },
     /// The keys packages must be signed with (/etc/tapkvm/update-keys).
     Keys,
 }
@@ -795,7 +803,7 @@ async fn terminal_cli(cfg: &Config, sock: &std::path::Path, offline: bool, json:
 #[cfg(test)]
 pub(crate) fn root_command(a: AdminArgs) -> bool {
     match a.cmd {
-        AdminCmd::Update { cmd } => matches!(cmd, UpdateCmd::Apply { .. } | UpdateCmd::Rollback { .. }),
+        AdminCmd::Update { cmd } => matches!(cmd, UpdateCmd::Apply { .. } | UpdateCmd::Rollback { .. } | UpdateCmd::SyncPackage { .. }),
         AdminCmd::Terminal { cmd } => !matches!(cmd, TerminalCmd::Status),
         AdminCmd::Config { cmd } => matches!(cmd, Some(ConfigCmd::Commit)) && control::root_only(&Ctl::ConfigCommit { changes: vec![] }),
         c => control::root_only(&to_ctl(c)),
@@ -1049,6 +1057,22 @@ Follow it with: sudo tapkvm-server admin update status   (log: {})",
                 st.to, st.log
             );
         }
+        UpdateCmd::SyncPackage { from } => {
+            let setting = crate::db::setting_in_file(&cfg.db_path(), "update.github_repo").ok().flatten().unwrap_or_default();
+            let repo = crate::api::effective_repo(&setting, crate::update_github::BUILT_IN_REPO);
+            let r = crate::update_package::sync(&repo, from.as_deref()).await;
+            let (target, result) = match &r {
+                Ok(None) => {
+                    println!("the package record is right: nothing to do");
+                    return Ok(());
+                }
+                Ok(Some((old, new))) => (format!("from {old} to {new}"), "ok".to_string()),
+                Err(e) => (format!("to {}", env!("CARGO_PKG_VERSION")), format!("{e:#}")),
+            };
+            let _ = exec(cfg, sock, offline, true, note("update.package_record", target.clone(), result)).await;
+            r?;
+            println!("the package manager now has the installed version on record ({target})");
+        }
         UpdateCmd::Rollback { yes } => {
             if !yes {
                 eprintln!(
@@ -1094,6 +1118,12 @@ fn update_status_text(v: &Value) -> String {
                 if v[k]["db_copy"] == true { ", database copy kept" } else { "" }
             );
         }
+    }
+    let pk = &v["package"];
+    if pk.is_object() {
+        let why = pk["note"].as_str().filter(|n| !n.is_empty()).map(|n| format!(" ({n})")).unwrap_or_default();
+        let state = if pk["in_step"] == true { "up to date".to_string() } else { format!("not up to date{why}") };
+        p!("package:  {} has {} on record, {state}", s(&pk["manager"]), s(&pk["version"]));
     }
     if st.is_object() {
         p!("last:     {}: {} ({} → {})", s(&st["status"]), s(&st["message"]), s(&st["from"]), s(&st["to"]));

@@ -1793,6 +1793,18 @@ fn the_update_card_offers_an_update_or_a_reinstall() {
     assert!(app[at..at + 400].contains("b.disabled = true") && app[at..at + 400].contains("finally"));
 }
 
+/// D224: what the Update card says about the record of apt or dnf.
+#[test]
+fn the_package_record_is_said_in_one_calm_line() {
+    let mut c = page();
+    let mut say = |p: &str| js(&mut c, &format!("packageRecord({p}, '1.7.0')"));
+    assert_eq!(say("{ manager: 'apt', version: '1.7.0', in_step: true }"), r#""apt has 1.7.0 on record: up to date""#);
+    let behind = say("{ manager: 'dnf', version: '1.6.1', in_step: false, note: 'curl: no network' }");
+    assert!(behind.contains("dnf has 1.6.1 on record") && behind.contains("daily look") && behind.contains("curl: no network"), "{behind}");
+    assert!(say("{ manager: 'apt', version: '1.6.1', in_step: false, running: true }").contains("on its way"));
+    assert!(say("{ manager: 'apt', version: '1.6.1', in_step: false, held: true }").contains("on hold"));
+}
+
 /// D185: the switch for the admin page over the internet: only with remote access on,
 /// a button only for who may change it.
 #[test]

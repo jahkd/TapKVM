@@ -139,8 +139,7 @@ can go wrong. *Go ahead* works only after you tick *I understand the risk*.
 These actions ask, and TapKVM keeps your answer (for recordings, for each folder):
 - recordings on a system disk that wears out (an SD card, eMMC or an unknown disk)
 - more than 100 MB of recordings in memory
-- video above what the board can do
-- updating a package-managed install from the admin page.
+- video above what the board can do.
 
 These actions ask each time:
 - a restart that could not save first

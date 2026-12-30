@@ -143,6 +143,8 @@ mod tune;
 mod tunnel;
 mod update;
 mod update_github;
+#[cfg(unix)]
+mod update_package;
 mod usb_storage;
 mod v4l2;
 mod viewer_builds;

@@ -69,6 +69,18 @@ grep -q "https://127.0.0.1:8443/api/info" "$T/calls" || fail "health not asked o
 [ "$(cat "$T/db")" = "live database" ] || fail "a good update touched the database"; ok
 grep -q '"from":"1.0.10","to":"1.0.11"' "$T/state" || fail "state names the versions"; ok
 
+# 1b. The package record follows (D224): the program of the newer release does it, when the
+#     result is already written. If it fails, the result and the installed version stay.
+for mode in apply rollback; do
+  reset
+  A=$(release 1.0.10 1.0.10 "old db"); B=$(release 1.0.11 1.0.11)
+  # shellcheck disable=SC2016 # the stand-in expands these
+  printf '#!/bin/sh\necho 1.0.11\n[ "$1" != admin ] || { echo "$* $(sed -n "s/.*\\"status\\":\\"\\([^\\"]*\\)\\".*/\\1/p" "%s")" >> "%s"; exit 1; }\n' "$T/state" "$T/calls" > "$B/bin/tapkvm-server"
+  if [ $mode = apply ]; then run apply "$B" "$A"; want="done" v=1.0.11; else run rollback "$A" "$B"; want=rolled-back v=1.0.10; fi
+  [ "$(tail -1 "$T/calls")" = "admin update sync-package $want" ] || fail "$mode: the package record: $(tail -1 "$T/calls")"; ok
+  [ "$(status)" = "$want" ] && [ "$("$T/bin/tapkvm-server" | head -1)" = $v ] || fail "$mode: a failed package record changed the result: $(status)"; ok
+done
+
 # 2. The new version never answers: the database copy kept in OLD is put back
 #    (the replaced one kept, its checksum files dropped) and OLD reinstalled.
 reset

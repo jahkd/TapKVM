@@ -2123,7 +2123,8 @@ async function loadUpdate() {
   const instText = (i) => `${i.version}${i.from ? ` from ${i.from}` : ""}, ${i.how} (${fmtTime(i.at)})`;
   kv($("#upd-kv"), [
     ["Running version", r.running_version],
-    ["Installed by", { deb: "a .deb package: update with apt", rpm: "an .rpm package: update with dnf", installer: "the TapKVM installer: update packages and GitHub releases work here" }[r.channel] || "–"],
+    ["Installed by", { deb: "a .deb package", rpm: "an .rpm package", installer: "the TapKVM installer" }[r.channel] || "–"],
+    ...(r.package ? [["Package record", packageRecord(r.package, r.running_version)]] : []),
     ["Installed release", rel(r.current)],
     ["Previous release", rel(r.previous)],
     ["Last update", st ? `${updStatusText[st.status] || st.status}${st.message ? `: ${st.message}` : ""} (${fmtTime(st.started)})` : "none from this page"],
@@ -2134,7 +2135,6 @@ async function loadUpdate() {
   $("#upd-log").textContent = [(r.log || []).join("\n"), hist].filter(Boolean).join("\n\n") || "No update has run on this device yet.";
   showIf("#upd-back", r.previous && !r.busy);
   ghShow(r.github || {}, r.busy);
-  // A package-managed install: the button stays, and asks about that risk first (D142).
   $("#upd-go").disabled = !!r.busy;
   return r;
 }

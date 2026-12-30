@@ -195,7 +195,7 @@ The code handles the conflicts between them:
 | Metrics (G14) | Pulled by your Prometheus | Bearer token (hash stored, shown once) or an admin session |
 | Scheduled backups (G9) | A directory on the Pi (USB recommended) | Backups contain secrets (password hashes, TLS key, Wi-Fi PSKs). They are encrypted (D107) and written as root with mode 0600 |
 | Recordings (G13) | USB drive or RAM folder | Admin-only download/delete. They contain whatever the HDMI source shows |
-| Update check (D133, D138) | `api.github.com` and GitHub's release downloads: daily when the build names its repository (`PROJECT_REPO` / `TAPKVM_REPO`, D138) or an admin set one. A newer signed release installs by itself at night (D199, on by default, not on package-managed installs). Turn off the check with the repository `off` or the job "Look for updates on GitHub" | HTTPS only. Nothing about the device is sent beyond the request itself (user agent `tapkvm/<version>`) |
+| Update check (D133, D138) | `api.github.com` and GitHub's release downloads: daily when the build names its repository (`PROJECT_REPO` / `TAPKVM_REPO`, D138) or an admin set one. A newer signed release installs by itself at night (D199, on by default). On an install from a .deb or .rpm, the package of the version that runs is downloaded after each update (D224). Turn off the check with the repository `off` or the job "Look for updates on GitHub" | HTTPS only. Nothing about the device is sent beyond the request itself (user agent `tapkvm/<version>`) |
 
 **Home Assistant (D43), both off by default:**
 
@@ -302,7 +302,6 @@ Some actions that can do harm ask first instead of being refused. The server ans
 |---|---|
 | Recordings in a folder on a system disk that is an SD card, eMMC or of unknown kind (flash wear) | per folder, until reset |
 | Recordings in memory above 100 MB | until reset |
-| Updating a package-managed install from the admin page | until reset |
 | Video above the board's known limit | until reset |
 | Restarting during system updates, during use or without a save, an older version, a weak password, or alerts, syslog or audit to an unencrypted destination | asked every time |
 
@@ -385,7 +384,7 @@ Rule text is built only from typed or filtered values and reaches the tool on st
 
 **Remote access (D187):** the check fails while *Admin page over the internet* is on and an account with admin-page access has no authenticator. Its *Fix* turns that switch off and ends the open pages. The apps keep their remote access.
 
-The default-password check knows the images of every board with a profile (DietPi, FriendlyElec, BeagleBoard, Pine64, StarFive, Milk-V, NVIDIA). On package-managed installs, an admin must accept a risk before an update from the admin page. An update package must fit the CPU. Only one update runs at a time. The automatic job never tries a failed GitHub release again.
+The default-password check knows the images of every board with a profile (DietPi, FriendlyElec, BeagleBoard, Pine64, StarFive, Milk-V, NVIDIA). After an update of an install from a .deb or .rpm, root installs the package of the same version (D224). A trusted key must have signed its checksum, and its name, version and CPU must be right. An update package must fit the CPU. Only one update runs at a time. The automatic job never tries a failed GitHub release again.
 
 Reading the GPIO lines for the wiring form and the LED test needs the security permission. Saving the wiring stays elevated and audited.
 

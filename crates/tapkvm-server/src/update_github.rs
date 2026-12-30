@@ -151,7 +151,7 @@ fn why(stderr: &[u8]) -> String {
 }
 
 /// [`curl`] that gives the HTTP status; `out` then holds the answer's body.
-async fn curl_status(url: &str, out: &Path, max: u64, secs: u32) -> Result<u16> {
+pub(crate) async fn curl_status(url: &str, out: &Path, max: u64, secs: u32) -> Result<u16> {
     let o = out.to_string_lossy();
     let (max, secs) = (max.to_string(), secs.to_string());
     let r = tokio::process::Command::new("curl")

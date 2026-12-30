@@ -171,10 +171,10 @@ The audit trail is hash-chained, with verification and forwarding. Alerts tell a
 
 ## CC8.1 — Change management: software updates
 
-Update packages are signed. TapKVM checks the version, CPU and signature before it replaces anything. After the update, a health check runs, and if it fails, the update rolls back automatically, with an audit entry and an alert. Signed releases install by themselves at night, unless an admin turned that off. A package-managed install never updates by itself, and from the admin page only after an admin accepts a risk. Update checks, the installation of the security tools, the versions that viewers report, viewer downloads and the viewer builds that the box gets are audited.
+Update packages are signed. TapKVM checks the version, CPU and signature before it replaces anything. After the update, a health check runs, and if it fails, the update rolls back automatically, with an audit entry and an alert. Signed releases install by themselves at night, unless an admin turned that off. After an update of a .deb or .rpm install, the package manager gets the signed package of the same version (`update.package_record`). Update checks, the installation of the security tools, the versions that viewers report, viewer downloads and the viewer builds that the box gets are audited.
 
 - **Code:** `update.rs`, `update_github.rs`, `auto_update.rs`, `api/update.rs`, `viewer_builds.rs`, `netd_tools.rs`, `netd_lynis.rs`
-- **Tests:** `failed_releases_are_remembered_once`, `a_bad_release_tag_is_an_error_not_a_panic`, `it_installs_only_at_night_when_nothing_would_be_interrupted`, `it_never_installs_when_off_from_a_package_or_after_a_failure`, `viewer_updates_leave_an_audit_trail`, `an_update_that_went_back_or_failed_is_audited_and_alerts`, `a_killed_update_job_gets_an_end_and_the_next_update_starts`, `the_last_release_can_use_the_database_of_this_version`
+- **Tests:** `failed_releases_are_remembered_once`, `a_bad_release_tag_is_an_error_not_a_panic`, `it_installs_only_at_night_when_nothing_would_be_interrupted`, `it_never_installs_when_off_on_hold_or_after_a_failure`, `viewer_updates_leave_an_audit_trail`, `an_update_that_went_back_or_failed_is_audited_and_alerts`, `a_killed_update_job_gets_an_end_and_the_next_update_starts`, `the_last_release_can_use_the_database_of_this_version`
 - **Security checks:**
   - `dev_build`: Production build (no test switches)
   - `self_update`: TapKVM installs its own updates
@@ -182,7 +182,7 @@ Update packages are signed. TapKVM checks the version, CPU and signature before 
 - **Audit events:**
   - `lynis.accept`, `lynis.report_delete`, `lynis.unaccept`
   - `tools.enable`, `tools.remove`
-  - `update.apply`, `update.check`, `update.finished`, `update.github`, `update.github.reinstall`, `update.github_settings`, `update.rollback`, `update.rolled_back`, `update.viewer_download`, `update.viewer_fetch`, `update.viewer_version`
+  - `update.apply`, `update.check`, `update.finished`, `update.github`, `update.github.reinstall`, `update.github_settings`, `update.package_record`, `update.rollback`, `update.rolled_back`, `update.viewer_download`, `update.viewer_fetch`, `update.viewer_version`
   - `version.installed`
 
 ## A1.2 — Backup and recovery
@@ -263,6 +263,7 @@ Each command that changes the box needs root and leaves an audit entry. The acto
 | `admin updates postpone` | `system.restart_postponed` |
 | `admin update apply x` | `update.apply` |
 | `admin update rollback` | `update.rollback` |
+| `admin update sync-package` | `update.package_record` |
 
 ## Hardware trust lifecycle (CC6.1, C1.1)
 

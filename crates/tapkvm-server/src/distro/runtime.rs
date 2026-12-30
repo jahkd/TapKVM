@@ -99,6 +99,7 @@ pub fn needs(req: &crate::netctl::NetdRequest) -> Option<&'static str> {
         | N::RebootDuringUpdates
         | N::RestartServer
         | N::UpdateApply { .. }
+        | N::UpdatePackageRecord
         | N::UpdateRollback
         | N::UpdateGithubInstall { .. } => Some("systemd"),
         _ => None,

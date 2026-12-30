@@ -14,15 +14,10 @@ impl Netd {
         size: u64,
         db_snapshot: &str,
         allow_downgrade: bool,
-        allow_package_managed: bool,
     ) -> admin::Res {
         if size > tapkvm_pkg::MAX_TOTAL {
             admin::drain(r, size).await;
             anyhow::bail!("file too large for an update package");
-        }
-        if let Err(e) = crate::update::refuse_if_package_managed(allow_package_managed) {
-            admin::drain(r, size).await;
-            return Err(e);
         }
         let snap = match admin::handed_over(db_snapshot, ".db") {
             Ok(p) => p,
@@ -51,14 +46,7 @@ impl Netd {
     /// D133: the newest GitHub release's package, then exactly the uploaded
     /// package's path: staged (signature, checksums, CPU, version) and applied
     /// by its own job with rollback.
-    async fn update_github(
-        &self,
-        repo: &str,
-        db_snapshot: &str,
-        allow_package_managed: bool,
-        reinstall: bool,
-    ) -> anyhow::Result<serde_json::Value> {
-        crate::update::refuse_if_package_managed(allow_package_managed)?;
+    async fn update_github(&self, repo: &str, db_snapshot: &str, reinstall: bool) -> anyhow::Result<serde_json::Value> {
         let snap = admin::handed_over(db_snapshot, ".db")?;
         let dir = std::path::Path::new(crate::update::BASE).join("releases");
         let (pkg, name) = crate::update_github::download(repo, &dir, reinstall).await?;
@@ -555,8 +543,8 @@ impl Netd {
             NetdRequest::UpdateGithubCheck { repo } => {
                 admin::respond(crate::update_github::latest(&repo, &std::path::Path::new(crate::update::BASE).join("releases")).await)
             }
-            NetdRequest::UpdateGithubInstall { repo, db_snapshot, allow_package_managed, reinstall } => {
-                admin::respond(self.update_github(&repo, &db_snapshot, allow_package_managed, reinstall).await)
+            NetdRequest::UpdateGithubInstall { repo, db_snapshot, reinstall } => {
+                admin::respond(self.update_github(&repo, &db_snapshot, reinstall).await)
             }
             NetdRequest::Progress => NetdResponse::ok(match crate::progress::get() {
                 Some((step, progress)) => serde_json::json!({ "step": step, "progress": progress }),
@@ -570,6 +558,9 @@ impl Netd {
                     NetdResponse::ok(v)
                 }
             }
+            NetdRequest::UpdatePackageRecord => admin::respond(
+                crate::netd_tools::host::spawn_blocking(crate::update_package::start).await.unwrap_or_else(|e| Err(anyhow::anyhow!("{e}"))),
+            ),
             NetdRequest::UpdateRollback => {
                 let db = self.cfg.db_path();
                 let r = crate::netd_tools::host::spawn_blocking(move || crate::update::rollback_for_server(&db)).await;

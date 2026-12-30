@@ -24,8 +24,8 @@ pub fn on(app: &App) -> bool {
 /// What is known when a newer release with a package for this box was found.
 pub struct Facts {
     pub on: bool,
-    /// Installed from a `.deb` or `.rpm`: the package manager owns the files.
-    pub packaged: bool,
+    /// The administrator told apt to keep the installed version (`apt-mark hold`).
+    pub held: bool,
     /// This version was installed here before, and it went back.
     pub failed: bool,
     pub clock_trusted: bool,
@@ -39,7 +39,7 @@ pub struct Facts {
 pub enum Step {
     /// Only say that the version is there.
     Tell,
-    Packaged,
+    Held,
     Failed,
     /// Install it later, for this reason.
     Wait(String),
@@ -49,8 +49,8 @@ pub enum Step {
 pub fn decide(f: Facts) -> Step {
     if !f.on {
         Step::Tell
-    } else if f.packaged {
-        Step::Packaged
+    } else if f.held {
+        Step::Held
     } else if f.failed {
         Step::Failed
     } else if !f.clock_trusted {
@@ -95,14 +95,13 @@ pub fn waits_long(app: &App, now: i64) -> bool {
 pub async fn step(app: &App, version: &str) -> Step {
     let now = crate::db::unix_now();
     let status = app.netd.request(&crate::netctl::NetdRequest::UpdateStatus).await.ok().filter(|r| r.ok).map(|r| r.data);
-    let channel = status.as_ref().and_then(|v| v["channel"].as_str()).unwrap_or("");
     let mut busy = in_use(app).or_else(|| crate::jobs::other_running("update_check"));
     if busy.is_none() {
         busy = crate::jobs::restart_waits_for(app).await;
     }
     let step = decide(Facts {
         on: on(app),
-        packaged: matches!(channel, "deb" | "rpm"),
+        held: status.as_ref().is_some_and(|v| v["package"]["held"] == true),
         failed: crate::api::failed_releases(app).iter().any(|v| v == version),
         clock_trusted: app.clock.trusted(now),
         hour: crate::jobs::local_hour(now),

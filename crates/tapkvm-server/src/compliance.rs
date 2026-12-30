@@ -819,7 +819,7 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
                     (true, _) => "on: signed releases install between 03:00 and 05:00, while nobody uses the box",
                     (false, _) => "off: an administrator installs each release by hand",
                 },
-                "System → Maintenance → Update TapKVM. An install from a .deb or .rpm only says that a version is there: update it with the package manager.",
+                "System → Maintenance → Update TapKVM. On an install from a .deb or .rpm, the record of the package manager follows each update.",
             )
             .link("system/update"),
         );

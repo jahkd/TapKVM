@@ -197,7 +197,7 @@ cp "$REPO"/scripts/lib/{version,prev-release,dist,release-lib}.sh scripts/lib/
 cp "$REPO/.github/workflows/ci.yml" .github/workflows/
 : > scripts/rust-env.sh
 # What the checks run: each stand-in writes its name. FAIL_STEP names one that fails.
-for s in check test-compat test-distros test-client-floor test-arm-packages test-tunnel-unit test-restore test-client-update-unit build-android lib/check-macos lib/check-windows lib/check-attribution lib/check-versions lib/check-docs ../tests/e2e/split-updates ../tests/e2e/moved-box; do
+for s in check test-compat test-distros test-client-floor test-arm-packages test-tunnel-unit test-restore test-client-update-unit test-package-record build-android lib/check-macos lib/check-windows lib/check-attribution lib/check-versions lib/check-docs ../tests/e2e/split-updates ../tests/e2e/moved-box; do
   # shellcheck disable=SC2016  # for the stand-in
   printf '#!/usr/bin/env bash\necho "${0##*/} $*" >> "$ARGS"; echo "${0##*/} $*"\n[ "${FAIL_STEP:-}" != "${0##*/}" ] || { echo "this check failed" >&2; exit 1; }\n' > "scripts/$s.sh"
 done

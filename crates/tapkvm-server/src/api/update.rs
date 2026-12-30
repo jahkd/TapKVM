@@ -112,22 +112,14 @@ pub(crate) async fn update_github_install(State(app): St, h: HeaderMap, m: Metho
     let a = need_elev(&app, &h, &m, Perm::SystemManage)?;
     let ip = ip_of(&addr);
     let ack = ack_of(&b);
-    let (_, allow_pm) = update_risks(&app, ack.risk_ack.as_deref(), (&a.username, &ip))?;
-    github_install(&app, &a.username, &ip, allow_pm, ack.reinstall)
+    github_install(&app, &a.username, &ip, ack.reinstall)
         .await
         .map(Json)
         .map_err(|e| crate::risk::from_helper(&e).unwrap_or(ApiErr(StatusCode::BAD_GATEWAY, e, None, None)))
 }
 
-/// Download and install the newest release; `allow_package_managed`: the admin
-/// accepted updating a package-managed install from here (the job never does).
-pub(crate) async fn github_install(
-    app: &Arc<App>,
-    who: &str,
-    ip: &str,
-    allow_package_managed: bool,
-    reinstall: bool,
-) -> Result<serde_json::Value, String> {
+/// Download and install the newest release.
+pub(crate) async fn github_install(app: &Arc<App>, who: &str, ip: &str, reinstall: bool) -> Result<serde_json::Value, String> {
     let repo = github_repo(app);
     if repo.is_empty() {
         return Err("no GitHub repository is set (System → Maintenance → Update TapKVM)".into());
@@ -137,12 +129,7 @@ pub(crate) async fn github_install(
     app.db.snapshot_to(&snap).map_err(|e| e.to_string())?;
     let r = app
         .netd
-        .request(&NetdRequest::UpdateGithubInstall {
-            repo: repo.clone(),
-            db_snapshot: snap.to_string_lossy().into_owned(),
-            allow_package_managed,
-            reinstall,
-        })
+        .request(&NetdRequest::UpdateGithubInstall { repo: repo.clone(), db_snapshot: snap.to_string_lossy().into_owned(), reinstall })
         .await;
     let _ = std::fs::remove_file(&snap);
     let r = match r {
@@ -251,17 +238,14 @@ fn ack_of(b: &[u8]) -> UpdateAck {
     crate::bounded_json::parse(b, crate::bounded_json::SMALL_BODY, "body").unwrap_or_default()
 }
 
-/// D142: the risks an update may ask about. An acknowledgement in this request
-/// is recorded now; a saved one for a package-managed install counts too.
-fn update_risks(app: &App, ack: Option<&str>, who: (&str, &str)) -> Result<(bool, bool), ApiErr> {
-    use crate::risk::{UPDATE_DOWNGRADE, UPDATE_PACKAGED};
-    for code in [UPDATE_DOWNGRADE, UPDATE_PACKAGED] {
-        if crate::risk::acked(ack, code) {
-            crate::risk::check(app, code, None, ack, "", who)?;
-        }
+/// D142: an older version is asked about each time. An acknowledgement in this
+/// request is recorded now.
+fn downgrade_risk(app: &App, ack: Option<&str>, who: (&str, &str)) -> Result<bool, ApiErr> {
+    let acked = crate::risk::acked(ack, crate::risk::UPDATE_DOWNGRADE);
+    if acked {
+        crate::risk::check(app, crate::risk::UPDATE_DOWNGRADE, None, ack, "", who)?;
     }
-    let acked = |code| crate::risk::acked(ack, code);
-    Ok((acked(UPDATE_DOWNGRADE), crate::risk::accepted(app, UPDATE_PACKAGED, None) || acked(UPDATE_PACKAGED)))
+    Ok(acked)
 }
 
 /// A helper refusal that names a risk is the question (409); the rest unchanged.
@@ -272,14 +256,14 @@ fn risk_or<T>(r: Result<T, ApiErr>) -> Result<T, ApiErr> {
 pub(crate) async fn update_apply(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, q: Query<UpdateAck>, body: Body) -> R {
     let a = need_elev(&app, &h, &m, Perm::SystemManage)?;
     let ip = ip_of(&addr);
-    let (allow_downgrade, allow_package_managed) = update_risks(&app, q.risk_ack.as_deref(), (&a.username, &ip))?;
+    let allow_downgrade = downgrade_risk(&app, q.risk_ack.as_deref(), (&a.username, &ip))?;
     let size = content_length(&h)?;
     flush_events(&app);
     // A copy of the database as it is now, kept with the release we leave so a
     // failed update can put it back.
     let snap = crate::app::runtime_dir().join(format!("update-{:016x}.db", rand::random::<u64>()));
     app.db.snapshot_to(&snap)?;
-    let req = NetdRequest::UpdateApply { size, db_snapshot: snap.to_string_lossy().into_owned(), allow_downgrade, allow_package_managed };
+    let req = NetdRequest::UpdateApply { size, db_snapshot: snap.to_string_lossy().into_owned(), allow_downgrade };
     let r = risk_or(netd_upload(&app, req, body).await);
     let _ = std::fs::remove_file(&snap);
     let to = r.as_ref().ok().and_then(|j| j.0["release"].as_str().map(String::from)).unwrap_or_default();

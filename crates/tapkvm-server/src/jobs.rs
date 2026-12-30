@@ -447,30 +447,54 @@ async fn reboot(app: &Arc<App>, id: &str, by: &str) -> Result<String, String> {
 
 /// D133: look for a newer release on GitHub. `auto_update` decides if it is installed now (D199).
 pub(crate) async fn update_check(app: &Arc<App>, by: &str) -> Result<String, String> {
+    let (text, installs) = update_look(app, by).await?;
+    if installs {
+        return Ok(text);
+    }
+    // The record of apt or dnf did not follow the last update (D224): GitHub answers now.
+    let status = app.netd.request(&crate::netctl::NetdRequest::UpdateStatus).await.ok().filter(|r| r.ok).map(|r| r.data);
+    let behind = status.is_some_and(|s| s["busy"] != true && s["package"]["in_step"] == false && s["package"]["held"] != true);
+    if !behind {
+        return Ok(text);
+    }
+    Ok(match netd_text(app, crate::netctl::NetdRequest::UpdatePackageRecord).await {
+        Ok(_) => format!("{text}. The package record of this system is brought up to date"),
+        Err(e) => {
+            warn!("the package record of this system could not be brought up to date: {e}");
+            format!("{text}. The package record of this system is not up to date: {e}")
+        }
+    })
+}
+
+/// What the look at GitHub found, and whether it starts an installation.
+async fn update_look(app: &Arc<App>, by: &str) -> Result<(String, bool), String> {
+    let told = |t: String| Ok((t, false));
     if crate::api::github_repo(app).is_empty() {
-        return Ok("no GitHub repository set: nothing to check".into());
+        return told("no GitHub repository set: nothing to check".into());
     }
     let o = crate::api::github_check(app, if by == "schedule" { "system" } else { by }, "-").await?;
     let latest = o["latest"].as_str().unwrap_or("?").to_string();
     if !o["newer"].as_bool().unwrap_or(false) {
-        return Ok(format!("up to date (newest release {latest})"));
+        return told(format!("up to date (newest release {latest})"));
     }
     if !o["installable"].as_bool().unwrap_or(false) {
-        return Ok(format!("TapKVM {latest} is out, but has no package for this device"));
+        return told(format!("TapKVM {latest} is out, but has no package for this device"));
     }
     use crate::auto_update::Step;
     match crate::auto_update::step(app, &latest).await {
         Step::Tell => {
             warn!("TapKVM {latest} is available: System → Maintenance → Update TapKVM installs it");
-            Ok(format!("TapKVM {latest} is available (System → Maintenance → Update TapKVM)"))
+            told(format!("TapKVM {latest} is available (System → Maintenance → Update TapKVM)"))
         }
-        Step::Packaged => {
-            warn!("TapKVM {latest} is available: update it with the package manager of this system");
-            Ok(format!("TapKVM {latest} is available. This install came from a .deb or .rpm: update it with the package manager"))
+        Step::Held => {
+            warn!("TapKVM {latest} is available, but apt keeps the installed version (apt-mark hold)");
+            told(format!(
+                "TapKVM {latest} is available. It does not install by itself, because apt keeps the installed version (apt-mark hold)"
+            ))
         }
         Step::Failed => {
             warn!("TapKVM {latest} failed to install here before: not retrying by itself (System → Maintenance → Update TapKVM can)");
-            Ok(format!("TapKVM {latest} failed here before: install it by hand from System → Maintenance → Update TapKVM"))
+            told(format!("TapKVM {latest} failed here before: install it by hand from System → Maintenance → Update TapKVM"))
         }
         Step::Wait(why) => {
             if by == "schedule" && crate::auto_update::waits_long(app, crate::db::unix_now()) {
@@ -478,12 +502,11 @@ pub(crate) async fn update_check(app: &Arc<App>, by: &str) -> Result<String, Str
                     "TapKVM {latest} waits for days, because the box is in use each night: System → Maintenance → Update TapKVM installs it"
                 );
             }
-            Ok(format!("TapKVM {latest} is available and waits for a quiet moment at night: {why}"))
+            told(format!("TapKVM {latest} is available and waits for a quiet moment at night: {why}"))
         }
-        // A package-managed install is never updated from here without a person.
-        Step::Install => crate::api::github_install(app, if by == "schedule" { "system" } else { by }, "-", false, false)
+        Step::Install => crate::api::github_install(app, if by == "schedule" { "system" } else { by }, "-", false)
             .await
-            .map(|_| format!("installing TapKVM {latest}")),
+            .map(|_| (format!("installing TapKVM {latest}"), true)),
     }
 }
 

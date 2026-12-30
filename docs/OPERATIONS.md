@@ -294,7 +294,10 @@ Updates come as one signed file per CPU type, `tapkvm-<version>-<target>.tapkvmp
   - *Run now* on the job obeys the same rules. *Download and install* installs at once.
   - An install from a `.deb` or `.rpm` never updates itself. The job only says that a version is there.
   - Turn it off on the card, or with `sudo tapkvm-server admin config set update.github_auto 0`. If the job is off, nothing installs by itself.
-- **Installed from a `.deb` or `.rpm` (D134):** update with apt or dnf. The Update card says how TapKVM was installed. On such an install, an update package or a GitHub install asks you to accept a risk first, because the package manager owns the files.
+- **Installed from a `.deb` or `.rpm` (D224):** use the Update card, the updates at night, or apt or dnf with a downloaded package. After an update from the page, TapKVM downloads the signed package of the same version and installs it with apt or dnf. Thus the package manager always knows the version that runs. The Update card shows this in the line *Package record*.
+  - If GitHub cannot be reached, the update is still complete. The daily job *Look for updates on GitHub* tries again. To start it now, click **Run now** in System → Jobs.
+  - Without an internet connection, copy `SHA256SUMS`, `SHA256SUMS.sig` and the package of the release to a folder. Then run `sudo tapkvm-server admin update sync-package --from <folder>`.
+  - `apt-mark hold tapkvm-server` keeps the installed version. TapKVM then does not update by itself at night.
 - **Safety (D134):**
   - A package must match the CPU exactly (D194: there is no package for ARMv6).
   - Only one update job runs at a time.

@@ -45,6 +45,7 @@ moved-box | server client | -
 tunnel-unit | server | -
 restore | server | -
 client-update | client | -
+package-record | server | -
 distros | server client | distro-list distro-tests-build distros
 client-floor | client | client-floor
 android-lint | client | android
@@ -96,6 +97,7 @@ do_moved-box() { tests/e2e/moved-box.sh; }
 do_tunnel-unit() { scripts/test-tunnel-unit.sh; }
 do_restore() { scripts/test-restore.sh "$(previous_deb)"; }
 do_client-update() { scripts/test-client-update-unit.sh; }
+do_package-record() { scripts/test-package-record.sh; }
 do_distros() { scripts/test-distros.sh --pkgs dist/prod/packages --prev "$PREV"; }
 do_client-floor() { scripts/test-client-floor.sh --pkgs dist/prod/packages; }
 do_android-lint() { scripts/build-android.sh --lint; }
@@ -131,7 +133,7 @@ need_built() {
   if wants distros || wants client-floor || wants arm-packages; then
     wants packages || { ! wants build && is_of_commit packages; } || add=packages
   fi
-  if [ -n "$add" ] || wants packages || wants snapshot || wants client-update || wants restore; then
+  if [ -n "$add" ] || wants packages || wants snapshot || wants client-update || wants package-record || wants restore; then
     wants build || is_of_commit build || add="build${add:+,$add}"
   fi
   [ -z "$add" ] || die "--only $ONLY tests files in dist/prod, and they are not of commit ${COMMIT:0:12}. Use: --only $add,$ONLY"
@@ -287,7 +289,7 @@ failed build || { lane packages & wait $!; }
 if failed build || failed packages; then wait "$deny"; summary 1; fi
 lane snapshot & wait $!
 wait "$deny"
-lane e2e split-updates moved-box tunnel-unit restore client-update & a=$!
+lane e2e split-updates moved-box tunnel-unit restore client-update package-record & a=$!
 lane distros client-floor & b=$!
 lane android-lint android-apk & c=$!
 wait "$a"; wait "$b"; wait "$c"

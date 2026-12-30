@@ -389,6 +389,7 @@ If you run the script by hand without `--pkgs`, it takes the newest folder of ea
 `scripts/check.sh --distros` also runs two tests that are not steps of this script:
 - `scripts/test-arm-packages.sh` installs the ARM server and client packages under qemu: Debian 13 arm64 and armhf, Fedora 44 arm64, and Raspberry Pi OS as the installer sees it (D156). It also checks that the packages refuse ARMv6 (D194). The `arm-packages` job of CI does the same before each release.
 - `scripts/test-client-update-unit.sh` checks the update service of the client packages in containers with systemd and without a network (D198). Debian 13 and Fedora 44 use their real package managers. A folder stands in for GitHub, with a key made for this run. Only a build with `--features test-tools` takes that key, and `scripts/package.sh` refuses such a build.
+- `scripts/test-package-record.sh` checks the record of the package manager after an update package, with the real apt, dnf and rpm (D224). Debian 13, Fedora 44 and Rocky Linux 9 run without a network. A folder with a key made for this run stands in for the release.
 - `scripts/test-tunnel-unit.sh` checks what cloudflared can reach under `deploy/tapkvm-tunnel.service` (D159).
 - `scripts/test-restore.sh` restores a backup of the previous release on a new box, with systemd in two containers (D218). `scripts/release-check.sh` runs it.
 

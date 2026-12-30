@@ -8,7 +8,7 @@ use serde_json::json;
 use std::sync::Arc;
 
 fn night() -> Facts {
-    Facts { on: true, packaged: false, failed: false, clock_trusted: true, hour: 3, busy: None }
+    Facts { on: true, held: false, failed: false, clock_trusted: true, hour: 3, busy: None }
 }
 
 #[test]
@@ -23,12 +23,12 @@ fn it_installs_only_at_night_when_nothing_would_be_interrupted() {
 }
 
 #[test]
-fn it_never_installs_when_off_from_a_package_or_after_a_failure() {
+fn it_never_installs_when_off_on_hold_or_after_a_failure() {
     assert_eq!(decide(Facts { on: false, ..night() }), Step::Tell);
-    assert_eq!(decide(Facts { packaged: true, ..night() }), Step::Packaged);
+    assert_eq!(decide(Facts { held: true, ..night() }), Step::Held);
     assert_eq!(decide(Facts { failed: true, ..night() }), Step::Failed);
     // Also by day: it must not promise an installation that never comes.
-    assert_eq!(decide(Facts { packaged: true, hour: 12, ..night() }), Step::Packaged);
+    assert_eq!(decide(Facts { held: true, hour: 12, ..night() }), Step::Held);
     assert_eq!(decide(Facts { failed: true, hour: 12, ..night() }), Step::Failed);
 }
 
@@ -114,15 +114,14 @@ async fn a_version_waits_for_the_night_and_for_the_people_who_use_the_box() {
 /// The whole job against a stand-in for the root helper, at the hour of this computer.
 #[tokio::test]
 async fn the_job_asks_the_helper_to_install_only_when_the_decision_says_so() {
-    let (app, n, _d) = box_with("auto-deb", json!({ "channel": "deb", "busy": false, "work": [] }));
-    // An accepted risk is for the button, not for the job.
-    app.db.set_setting("risk.update.package_managed", "1").unwrap();
+    let held = json!({ "channel": "deb", "busy": false, "work": [], "package": { "held": true, "in_step": true } });
+    let (app, n, _d) = box_with("auto-deb", held);
     for by in ["schedule", "admin"] {
         let said = crate::jobs::update_check(&app, by).await.unwrap();
-        assert!(said.contains("99.0.0") && said.contains("package manager"), "{said}");
+        assert!(said.contains("99.0.0") && said.contains("hold"), "{said}");
     }
     assert!(n.sent("update_github_install").is_empty());
-    assert_eq!(app.db.setting(WAITING).unwrap().unwrap_or_default(), "", "a package install waits for nothing");
+    assert_eq!(app.db.setting(WAITING).unwrap().unwrap_or_default(), "", "a version on hold waits for nothing");
 
     let (app, n, _d) = box_with("auto-seen", json!({ "channel": "installer", "busy": false, "work": [] }));
     let _v = app.hub.register("ann".into(), None, "laptop".into(), "linux".into(), "192.0.2.7".into());
@@ -175,4 +174,29 @@ async fn the_scheduler_comes_back_in_the_night() {
     assert!(started(at(true)).await);
     app.db.set_setting("job.update_check.every", "off").unwrap();
     assert!(!started(at(true)).await, "without the check, nothing installs by itself");
+}
+
+/// D224: apt or dnf did not get the last version, for example because GitHub was not there.
+#[tokio::test]
+async fn the_daily_look_also_brings_the_package_record_up_to_date() {
+    let package = |in_step: bool, held: bool, busy: bool| json!({ "channel": "rpm", "busy": busy, "work": [], "package": { "in_step": in_step, "held": held } });
+    for (name, status, tries) in [
+        ("rec-behind", package(false, false, false), 1),
+        ("rec-right", package(true, false, false), 0),
+        ("rec-held", package(false, true, false), 0),
+        ("rec-works", package(false, false, true), 0),
+        ("rec-none", json!({ "channel": "installer", "busy": false, "work": [], "package": null }), 0),
+    ] {
+        let n = FakeNetd::start(name, move |r| match r["cmd"].as_str() {
+            Some("update_status") => NetdResponse::ok(status.clone()),
+            Some("update_github_check") => NetdResponse::ok(json!({ "newer": false, "latest": "1.0.0" })),
+            Some("update_package_record") => NetdResponse::ok(json!({ "started": true })),
+            _ => NetdResponse::err("unexpected"),
+        });
+        let (app, _rx, _d) = test_app_netd(name, &n);
+        app.db.set_setting("update.github_repo", "acme/kvm").unwrap();
+        let said = crate::jobs::update_check(&app, "admin").await.unwrap();
+        assert_eq!(n.sent("update_package_record").len(), tries, "{name}: {said}");
+        assert!(said.starts_with("up to date") && said.contains("package record") == (tries == 1), "{name}: {said}");
+    }
 }

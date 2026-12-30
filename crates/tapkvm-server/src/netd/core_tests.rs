@@ -1331,15 +1331,7 @@ async fn the_request_table_answers_checks_and_reads() {
             "no such user",
         ),
         (N::SshKeys { user: "no-such-user-x".into() }, "no such user"),
-        (
-            N::UpdateGithubInstall {
-                repo: "a/b".into(),
-                db_snapshot: "/etc/passwd".into(),
-                allow_package_managed: false,
-                reinstall: false,
-            },
-            "",
-        ),
+        (N::UpdateGithubInstall { repo: "a/b".into(), db_snapshot: "/etc/passwd".into(), reinstall: false }, ""),
         (N::LynisDelete { id: -1 }, "no such report"),
         (
             N::BackupToDir {
@@ -1397,14 +1389,12 @@ async fn an_update_package_is_checked_before_it_is_received() {
     let (n, _d) = setup("update", true);
     let big = tapkvm_pkg::MAX_TOTAL + 1;
     let mut r: &[u8] = b"leftover bytes";
-    let e = n.update_apply(&mut r, big, "/x.db", false, false).await.unwrap_err().to_string();
+    let e = n.update_apply(&mut r, big, "/x.db", false).await.unwrap_err().to_string();
     assert!(e.contains("too large"), "{e}");
     assert!(r.is_empty(), "the refused upload is read to the end");
     let mut r: &[u8] = b"pkg";
-    let e = n.update_apply(&mut r, 3, "/etc/passwd.db", false, false).await.unwrap_err().to_string();
-    if crate::update::refuse_if_package_managed(false).is_ok() {
-        assert!(e.contains("not in the server's runtime folder"), "{e}");
-    }
+    let e = n.update_apply(&mut r, 3, "/etc/passwd.db", false).await.unwrap_err().to_string();
+    assert!(e.contains("not in the server's runtime folder"), "{e}");
     assert!(r.is_empty());
 }
 

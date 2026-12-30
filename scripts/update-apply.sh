@@ -192,6 +192,13 @@ prune() {
   done
 }
 
+# On an install from a .deb or .rpm, the package manager gets the version that now runs
+# too (D224). The program of the newer release does it. TapKVM runs already: if this
+# fails, the update still counts, and the server tries again each day.
+package_record() { # package_record RELEASE
+  "$1/bin/tapkvm-server" admin update sync-package || echo "== the package record did not follow: see above"
+}
+
 echo "== $(date -Is) $MODE: $(basename "$OLD") -> $(basename "$NEW")"
 case "$MODE" in
   apply)
@@ -202,6 +209,7 @@ case "$MODE" in
       mark "$NEW" "$OLD"
       prune
       state "done" "TapKVM $(version "$NEW") is running"
+      package_record "$NEW"
       exit 0
     fi
     echo "== the update failed: going back to $(basename "$OLD")"
@@ -247,6 +255,7 @@ case "$MODE" in
     if install_release "$NEW" && restore_db "$NEW" && systemctl start tapkvm-server && healthy; then
       mark "$NEW" "$OLD"
       state rolled-back "back on TapKVM $(version "$NEW")"
+      package_record "$OLD"
       exit 0
     fi
     echo "== going back failed: $(basename "$OLD") comes back"

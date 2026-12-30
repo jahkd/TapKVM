@@ -43,7 +43,6 @@ pub const REBOOT_UNSAVED: &str = "reboot.unsaved";
 pub const REBOOT_UPDATES: &str = "reboot.updates";
 pub const REBOOT_IN_USE: &str = "reboot.in_use";
 pub const UPDATE_DOWNGRADE: &str = "update.downgrade";
-pub const UPDATE_PACKAGED: &str = "update.package_managed";
 pub const PASSWORD_WEAK: &str = "password.weak";
 pub const VIDEO_BOARD_LIMIT: &str = "video.board_limit";
 pub const FORWARD_CLEARTEXT: &str = "forward.cleartext";
@@ -89,13 +88,6 @@ pub const ALL: &[Risk] = &[
         reason: "An older version may not read the settings and database of the newer one, and brings back fixed bugs \
                  and security holes.",
         remember: Remember::Once,
-    },
-    Risk {
-        code: UPDATE_PACKAGED,
-        title: "Update a package-managed install from the admin page",
-        reason: "TapKVM was installed with the system's package manager. Updating it here leaves the package manager \
-                 with an out-of-date record: its next upgrade can overwrite or remove these files.",
-        remember: Remember::Saved,
     },
     Risk {
         code: PASSWORD_WEAK,
@@ -267,8 +259,8 @@ mod tests {
     #[test]
     fn the_setting_key_is_the_code_and_the_target() {
         assert_eq!(key("recording.wear", Some("/mnt/x")), "risk.recording.wear./mnt/x");
-        assert_eq!(key("update.package_managed", None), "risk.update.package_managed");
-        assert_eq!(key("update.package_managed", Some("")), "risk.update.package_managed");
+        assert_eq!(key("recording.ram_cap", None), "risk.recording.ram_cap");
+        assert_eq!(key("recording.ram_cap", Some("")), "risk.recording.ram_cap");
     }
 
     #[test]

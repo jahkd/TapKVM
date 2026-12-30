@@ -223,7 +223,7 @@ st_kiosk() { packaging/client/test-kiosk.sh; packaging/client/test-kiosk-unit.sh
 st_install_services() { scripts/lib/test-install-services.sh; scripts/lib/test-tunnel-scripts.sh; echo "ok"; }
 st_reset_record() { scripts/lib/test-reset-record.sh; echo "ok"; }
 st_install_env() { scripts/lib/test-install-env.sh; echo "ok"; }
-st_update_apply() { scripts/lib/test-update-apply.sh; echo "ok"; }
+st_update_apply() { scripts/lib/test-update-apply.sh; scripts/lib/test-package-program.sh; echo "ok"; }
 st_watchdog() { scripts/lib/test-watchdog.sh; }
 st_shells() { scripts/lib/test-shells.sh; }
 st_ci() { scripts/lib/test-ci.sh; echo "ok"; }
@@ -260,6 +260,7 @@ st_client_floor() { scripts/test-client-floor.sh --pkgs build; }
 st_arm_pkgs() { scripts/test-arm-packages.sh --pkgs build; }
 st_tunnel_unit() { scripts/test-tunnel-unit.sh; }
 st_client_update() { scripts/test-client-update-unit.sh; }
+st_package_record() { scripts/test-package-record.sh; }
 st_distros() { TAPKVM_CPU_LIMIT=$LOAD_SLOT_THREADS TAPKVM_LOAD_NESTED=1 scripts/test-distros.sh --pkgs build --jobs "$LOAD_JOBS" --max-load 1; }
 
 # Which stages this mode runs, in the order the summary lists them, and their titles.
@@ -293,7 +294,7 @@ if [ "$MODE" != quick ]; then
   add install_services "installer: Wi-Fi stays off when chosen, smartd without a disk (scripts/lib/test-install-services.sh), the tunnel's token and unit (test-tunnel-scripts.sh)"
   add reset_record "reset keeps the audit trail (scripts/lib/test-reset-record.sh)"
   add install_env "installer choices kept between runs (scripts/lib/test-install-env.sh)"
-  add update_apply "update apply and roll-back with a mocked systemctl (scripts/lib/test-update-apply.sh)"
+  add update_apply "update apply and roll-back with a mocked systemctl (scripts/lib/test-update-apply.sh), the program at a package upgrade (scripts/lib/test-package-program.sh, D224)"
   add watchdog "hardware watchdog setup with a mocked systemctl (scripts/lib/test-watchdog.sh)"
   add shells "Oh My Zsh and plugins follow upstream, local repositories (scripts/lib/test-shells.sh)"
   add ci "GitHub workflows: the test job tests, the release waits for every job, limits and pins (scripts/lib/test-ci.sh)"
@@ -326,13 +327,14 @@ if [ "$DISTROS" = 1 ]; then
   add arm_pkgs "the ARM server and client packages and the Raspberry Pi OS profile, under qemu (scripts/test-arm-packages.sh, D156)"
   add tunnel_unit "what cloudflared can reach under its locked-down unit, in a systemd container (scripts/test-tunnel-unit.sh, D159)"
   add client_update "the update service of the client packages, in systemd containers (scripts/test-client-update-unit.sh, D198)"
+  add package_record "the record of apt and dnf after an update package, in containers (scripts/test-package-record.sh, D224)"
 fi
 
 # One heavy lane (cargo, Docker: rust, deny, e2e, uninstall, distros, one after
 # another, as they compete for the same build folder, memory and disk) and light
 # lanes beside it for the one-thread checks. The lanes' threads add up to the
 # budget, about 90% of this machine; --jobs 1 runs everything in one lane.
-heavy() { case "$1" in rust|firmware|compat|soak|e2e|moved|distros|client_floor|arm_pkgs|client_update|uninstall|deny|macos|codeql) return 0 ;; *) return 1 ;; esac; }
+heavy() { case "$1" in rust|firmware|compat|soak|e2e|moved|distros|client_floor|arm_pkgs|client_update|package_record|uninstall|deny|macos|codeql) return 0 ;; *) return 1 ;; esac; }
 # The time limit of a stage in seconds. A stage that hangs stops there, with a message that
 # names it. The limits are far above what a stage needs with an empty cache on a busy
 # computer. TAPKVM_LIMIT_FACTOR makes them longer.
@@ -341,7 +343,7 @@ stage_limit() {
     distros) echo 28800 ;;
     rust|arm_pkgs|client_update) echo 14400 ;;
     e2e|client_floor|codeql) echo 10800 ;;
-    firmware|compat|soak|macos|moved|tunnel_unit) echo 7200 ;;
+    firmware|compat|soak|macos|moved|tunnel_unit|package_record) echo 7200 ;;
     deny|uninstall) echo 3600 ;;
     *) echo 1800 ;;
   esac

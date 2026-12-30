@@ -1390,6 +1390,16 @@ function ghButtons(last, busy) {
   return { install: !busy && !!last?.installable, reinstall: !busy && !last?.installable && !!last?.reinstallable };
 }
 
+// D224: does apt or dnf know the version that runs? After an update package, TapKVM
+// installs the package of that version too.
+function packageRecord(p, running) {
+  const has = `${p.manager} has ${p.version || "?"} on record`;
+  if (p.in_step) return `${has}: up to date`;
+  if (p.running) return `${has}. TapKVM ${running} is on its way to ${p.manager} now`;
+  if (p.held) return `${has}, on hold (apt-mark hold). TapKVM ${running} runs`;
+  return `${has}. TapKVM ${running} runs, and its package follows at the next daily look for updates${p.note ? ` (last try: ${p.note})` : ""}`;
+}
+
 // D159: the remote access form. Off, it turns remote access on; on, it replaces
 // the token. No form without the helper or where cloudflared can't run.
 function tunnelForm(r) {

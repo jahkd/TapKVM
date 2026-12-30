@@ -43,7 +43,7 @@ const JOB_STARTS_SECS: u64 = 60;
 /// The job ended without a result: a power cut, or somebody stopped it ([`settle`]).
 pub const INTERRUPTED: &str = "interrupted";
 
-fn base() -> PathBuf {
+pub(crate) fn base() -> PathBuf {
     #[cfg(unix)]
     if let Some(p) = crate::netd_tools::host::fake_path(BASE) {
         return p;
@@ -52,7 +52,7 @@ fn base() -> PathBuf {
 }
 
 /// A system path, under a test's root (`netd_tools::host`) when there is one.
-fn sys_path(p: &str) -> PathBuf {
+pub(crate) fn sys_path(p: &str) -> PathBuf {
     #[cfg(unix)]
     return crate::netd_tools::host::path(p);
     #[cfg(not(unix))]
@@ -60,7 +60,7 @@ fn sys_path(p: &str) -> PathBuf {
 }
 
 /// Run a program and wait: did it succeed, and its standard output.
-fn run_sync(prog: &str, args: &[&str]) -> Option<(bool, String)> {
+pub(crate) fn run_sync(prog: &str, args: &[&str]) -> Option<(bool, String)> {
     #[cfg(unix)]
     return crate::netd_tools::host::output_sync(prog, args).map(|o| (o.ok, o.stdout));
     #[cfg(not(unix))]
@@ -72,7 +72,7 @@ fn releases() -> PathBuf {
 fn state_path() -> PathBuf {
     base().join("update-state.json")
 }
-fn now() -> u64 {
+pub(crate) fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
@@ -412,13 +412,17 @@ fn start_job(mode: &str, new: &Path, old: &Path, db: &Path) -> Result<State> {
 }
 
 /// Is an update job unit still active (D134)? `None`: systemd did not answer.
-fn update_job() -> Option<bool> {
+pub(crate) fn update_job() -> Option<bool> {
     run_sync("systemctl", &["list-units", "--no-legend", "--plain", "--state=active,activating,deactivating", "tapkvm-update-*"])
         .and_then(|(ok, out)| ok.then(|| out.lines().any(|l| l.trim_start().starts_with("tapkvm-update-"))))
 }
 
-/// Does an update of TapKVM, or the way back, run now?
+/// Does an update of TapKVM, or the way back, run now? The package record after it too (D224).
 pub fn busy() -> bool {
+    #[cfg(unix)]
+    if crate::update_package::running() {
+        return true;
+    }
     read_state().is_some_and(|s| s.unfinished() && s.alive(update_job()))
 }
 
@@ -544,11 +548,9 @@ fn tail(path: &str, n: usize) -> Vec<String> {
         .collect()
 }
 
-/// How TapKVM was installed (D134): "deb" or "rpm" (a package manager owns
-/// the program, so it must update it too: a signed package or a GitHub
-/// download would replace files apt/dnf then believe are theirs, and their
-/// next upgrade would silently do nothing), or "installer" (the installer
-/// script; signed packages are the update path).
+/// How TapKVM was installed (D134): "deb" or "rpm", or "installer" (the installer
+/// script). On the first two, a package manager has a record of the program, and
+/// `update_package.rs` brings that record up to date after each update (D224).
 pub fn channel() -> &'static str {
     channel_in(&sys_path("/"), |c| run_sync(c[0], &c[1..]).is_some_and(|(ok, _)| ok))
 }
@@ -563,31 +565,16 @@ pub fn channel_in(root: &Path, run: impl Fn(&[&str]) -> bool) -> &'static str {
     "installer"
 }
 
-#[cfg(unix)]
-/// Refuse a signed-package or GitHub update from the admin page on a device
-/// a package manager looks after (D134), unless the admin accepted that risk
-/// (`allow`; D142). The refusal starts with the risk's code in brackets, so
-/// the server turns it into the question (`risk::from_helper`).
-pub fn refuse_if_package_managed(allow: bool) -> Result<()> {
-    if allow {
-        return Ok(());
-    }
-    match channel() {
-        "deb" => bail!(
-            "[update.package_managed] TapKVM was installed from a .deb here: update it with apt (sudo apt install ./tapkvm-server_<version>_<arch>.deb), not a TapKVM update package"
-        ),
-        "rpm" => bail!(
-            "[update.package_managed] TapKVM was installed from an .rpm here: update it with dnf (sudo dnf install ./tapkvm-server-<version>.rpm), not a TapKVM update package"
-        ),
-        _ => Ok(()),
-    }
-}
-
 pub fn status() -> Value {
     let st = settle();
+    #[cfg(unix)]
+    let package = crate::update_package::status(env!("CARGO_PKG_VERSION"));
+    #[cfg(not(unix))]
+    let package = Value::Null;
     json!({
         "running_version": env!("CARGO_PKG_VERSION"),
         "channel": channel(),
+        "package": package,
         "state": st,
         "busy": busy(),
         "log": st.as_ref().map(|s| tail(&s.log, 200)).unwrap_or_default(),

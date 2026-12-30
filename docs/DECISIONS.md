@@ -3604,3 +3604,20 @@ only the log said so. A damaged certificate stopped the server at each start.
 | How to find damage on the system disk | compare the files with the packages; **errors of the file systems each hour, and a read test of the disk each month** (`disk_read`) | One check for all distributions, processors and file systems | Package checks differ for each distribution. They also report files that the owner changed |
 | Load of the read test | full speed; **lowest priority, a pause after each part, one hour at most** | The next test goes on from there | The video must not stop |
 | Repair | `fsck` from the page; **only say that it is needed** | The guide has the steps | A file system in use cannot be repaired |
+
+## D224 — The package manager follows each update (2026-12-30)
+
+An update package (D89) replaces the program of an install from a .deb or .rpm. The package manager
+kept the old version on record, and its next upgrade had no effect. The page asked the user to accept
+that risk (D134, D142), and such installs did not update at night (D199). This decision replaces those parts.
+
+| Question | Options (chosen in bold) | Result | Reason |
+|---|---|---|---|
+| How to keep the record right | the warning; only apt or dnf for these installs; edit the package database; **install the package of the same version after the update** | The update package still does the health check and the way back. Then apt or dnf gets the same version | Two safe steps with known tools. A package manager alone has no health check and no way back |
+| When | before the restart; **after the new version answers, in the same job** | TapKVM runs during the installation. A failure there never undoes a good update | The update is what the user asked for |
+| Which file to trust | the package manager's own check; **the signed `SHA256SUMS` of the release, then name, version and CPU in the package** | Root installs only what a key in `/etc/tapkvm/update-keys` signed | The same trust as for each other update |
+| A second restart by the package | always, as before; **only if the program that runs is not the one of the package** | The video stops one time | The two files are the same |
+| No connection to GitHub | fail the update; **try again each day** | The page shows the state in one line | A device in a closed network can use `--from <folder>` |
+| An upgrade by hand over a program from an update package | leave the program; **take over, but never with an older version** | `apt install ./file.deb` has effect | A user expects it |
+| A hold (`apt-mark hold`) | ignore it; **keep it** | No update at night. The record stays | The owner set it |
+| Pacman | - | Nothing to do | There is no package of TapKVM for it |

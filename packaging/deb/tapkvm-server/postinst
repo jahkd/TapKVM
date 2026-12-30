@@ -34,6 +34,8 @@ MSG
     fi
     # D140: the service can open the TPM.
     if [ -f /usr/share/tapkvm/scripts/lib/tpm-access.sh ]; then sh /usr/share/tapkvm/scripts/lib/tpm-access.sh /usr/share/tapkvm || true; fi
+    # D224: an update package left its own program in /usr/local/bin. This package takes over again.
+    if [ -f /usr/share/tapkvm/scripts/lib/package-program.sh ]; then sh /usr/share/tapkvm/scripts/lib/package-program.sh link || true; fi
     for u in tapkvm-server.service tapkvm-netd.service tapkvm-tunnel.service; do
       if [ -f "/etc/systemd/system/$u" ] && [ -f "/usr/share/tapkvm/deploy/$u" ]; then
         install -m 0644 "/usr/share/tapkvm/deploy/$u" "/etc/systemd/system/$u"
@@ -51,7 +53,10 @@ MSG
     systemctl daemon-reload >/dev/null 2>&1 || true
     # Restart what is running so the new binary is used.
     for u in tapkvm-netd tapkvm-server; do
-      if systemctl is-active --quiet "$u"; then systemctl restart "$u" || true; fi
+      if systemctl is-active --quiet "$u"; then
+        # It runs this program already (D224).
+        sh /usr/share/tapkvm/scripts/lib/package-program.sh runs "$u" || systemctl restart "$u" || true
+      fi
     done
   fi
 fi

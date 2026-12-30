@@ -12,6 +12,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 ### Fixed
 
 - **System → Jobs → *Run now* starts the job again.** The button in the table of jobs showed "Cannot access 'r' before initialization" and started nothing. Scheduled runs and the *Run now…* button of the system updates card were not affected.
+- **apt and dnf know the version that runs after each update.** Before, an update from the admin page left them with the old version. Now TapKVM installs the signed package of the new version right after the update, without a second restart. Going back to the previous version does this too. A device that is already behind follows at the next daily look for updates.
+- **An upgrade with apt or dnf has effect again** after an earlier update from the admin page. The older program stayed in use before.
+
+### Changed
+
+- **No warning before an update of a .deb or .rpm install.** The update buttons work without a question. Such installs also update by themselves at night. To keep a version, use `apt-mark hold tapkvm-server`, or turn off the automatic updates in System → Maintenance. The Update card has a new line, *Package record*.
+
+### Added
+
+- **`tapkvm-server admin update sync-package`** gives apt or dnf the package of the installed version, also from a folder on a device without internet.
 
 ## [1.6.1] - 2026-12-30
 
