@@ -2,7 +2,7 @@
 
 **Read this first when you take over.** Keep it current. A person who changes the state, priorities or known issues updates this file in the same commit.
 
-*Last updated: 2026-12-30 (D1–D231, server release 1.7.0, client release 1.7.0: each program finds the releases of its own part (D179). The admin page (D180) and the Android app (D183) fit more screens, and the desktop client has a new look (D182). GitHub builds production only (D181). The admin page opens over the internet from the apps (D185), and Remote Desktop and VNC are gone (D186). Each part has its own version, changelog, tag and release (D190), and a joint release can have the files of both (D199).)*
+*Last updated: 2026-12-31 (D1–D231, server release 1.7.0, client release 1.7.0: each program finds the releases of its own part (D179). The admin page (D180) and the Android app (D183) fit more screens, and the desktop client has a new look (D182). GitHub builds production only (D181). The admin page opens over the internet from the apps (D185), and Remote Desktop and VNC are gone (D186). Each part has its own version, changelog, tag and release (D190), and a joint release can have the files of both (D199).)*
 
 ## Now (state in one screen)
 
@@ -71,14 +71,14 @@
 - **1.4.0 (D191–D199), 2026-12-26:** the server, the clients and the first joint release. The two changelogs have the summary. GitHub gave no macOS runner in two tries, so the disk image was built on a MacBook from the tag. The other files are from CI.
 - **1.5.0 (D200–D209), 2026-12-27:** the server, the clients and the joint release. The two changelogs have the summary. GitHub gave no macOS runner in two tries, so the disk image was built on a MacBook from the commit of the tag. The other files are from CI.
 - **1.5.1 (D210–D213), 2026-12-27:** the server, the clients and the joint release. Capture cards get only a mode that they have, and have a setting for it. The keyboard adapter fits the voltage of the board. 74 boards have a profile (`docs/BOARDS.md`). Only the Linux client has a change: a corrected copy of `zbus` (D213). GitHub gave no macOS runner in two tries, so the disk image was built on a MacBook from the commit of the tag. No capture card, Pico or new board was here for a test. The capture card test used the kernel module `vivid`.
-- **1.7.0 (D224–D231), 2026-12-31:** the server, the clients and the joint release. The admin page is a Vue project now, and apt and dnf follow each update package. The Android app plays the sound of the box. It takes snapshots and records, and a page shows its permissions. It has the functions of the desktop client. A recording of the apps is one video file. The clients keep their layout with large text. The two changelogs have the summary.
+- **1.7.0 (D224–D231), 2026-12-31:** the server, the clients and the joint release. The admin page is a Vue project now, and apt and dnf follow each update package. The Android app plays the sound of the box. It takes snapshots and records, and a page shows its permissions. It has the functions of the desktop client. A recording of the apps is one video file. An app for iPhone and iPad uses the same engine, and it builds from the source. The clients keep their layout with large text. The two changelogs have the summary.
 - **1.6.1 (D214–D223), 2026-12-30:** the server, the clients and the joint release. The two changelogs have the summary. The tags of 1.6.0 never had a public release, so 1.6.1 has all its changes. GitHub gave no macOS runner in two tries, so the disk image was built on a MacBook from the commit of the tag.
 - **Published on GitHub:** 1.6.1 as `v1.6.1` ("Latest"), `server-v1.6.1` and `client-v1.6.1`. Before it: 1.5.1, 1.5.0 and 1.4.0, each with the same three tags. The owner removed the releases and tags before 1.3.0 on 2026-12-23, and those of 1.3.x on 2026-12-27. Their commits are in `main`.
 
 **Verification so far:**
-- **2618 Rust tests** in the CI run of 1.6.1 (1918 server, 388 client, 65 remote access, 156 Android engine, 34 protocol, 4 keyboard-bridge protocol, 25 update packages, 28 tooling). These are unit tests plus in-process API, WebSocket, supervisor, permission, terminal and feature-interaction suites. Also property tests, upgrade fixtures of 1.0.0 and 1.0.10, and robustness tests. 12 fuzz targets (`fuzz/`, 30 s each in CI). Shell tests: update apply/roll-back, uninstall, attribution check. clippy `-D warnings` and cargo-deny pass with no advisory exceptions.
+- **2559 Rust tests** in 1.7.0 (1816 server, 379 client, 65 remote access, 180 engine of the phone apps, 1 Android library, 6 iOS library, 54 protocol, 4 keyboard-bridge protocol, 25 update packages, 29 tooling). The admin page has its own 196 tests in `portal/`. They replace part of the Rust tests of the old page. The iOS app has 56 tests for the simulator. These are unit tests plus in-process API, WebSocket, supervisor, permission, terminal and feature-interaction suites. Also property tests, upgrade fixtures of 1.0.0 and 1.0.10, and robustness tests. 12 fuzz targets (`fuzz/`, 30 s each in CI). Shell tests: update apply/roll-back, uninstall, attribution check. clippy `-D warnings` and cargo-deny pass with no advisory exceptions.
 - **Drift tests** keep the docs correct. Every route has a guard and is in `docs/PROTOCOL.md` and `docs/ACCESS.md`. Every changing route is audited. Every decision cited in code exists.
-- **Docker e2e suite 403/403** (2026-12-30 for 1.6.1). It includes encrypted backups and restore preparation (D107, D108) and the newer features. It also includes a real shell through the web terminal under the policy of root (D113), and audit entries at a TCP syslog collector (D114). Also the access review (D115) and the RTSP and MQTT off-switches.
+- **Docker e2e suite 405/405** (2026-12-31 for 1.7.0). It includes encrypted backups and restore preparation (D107, D108) and the newer features. It also includes a real shell through the web terminal under the policy of root (D113), and audit entries at a TCP syslog collector (D114). Also the access review (D115) and the RTSP and MQTT off-switches.
 - **Every supported distribution** in clean containers, 9 images (`scripts/test-distros.sh`, list in `scripts/lib/distro-images.txt`). This covers unit tests, our packages, the upgrade from the previous release, the package step of the installer and the whole installer with systemd (D156).
 - **GPU encoders** on a PC: NVENC and AMD VA-API, 300/300 frames.
 
@@ -112,6 +112,7 @@ Before the reinstall, the 1.0.0 development build passed 21 feature checks on th
   - The gestures (D229): on a phone, control a source with the absolute and the relative mouse type.
   - The permissions page (D228): open the app the first time on a phone with Android 17.
   - Recording on Android (D227): record on a phone with hardware decoding, and play the file there.
+  - The app for iPhone and iPad (D231): its tests run in the simulator. There, the app paired with a server, played picture and sound, and made a recording. The next step is a real iPhone: the camera, the search for boxes, Photos, and control of a source. For TestFlight, the account needs the paid developer program of Apple. Register the name `org.tapkvm.ios` only with that account.
   - The Pico and the Pico 2 are first in the wiring guide. The loop test with a Pico, a Raspberry Pi 3B and a C790 passed: keys, mouse, picture and sound. Do the same with a Pico 2, then change the table in docs/TESTING.md §4.
 - **In 1.6.1 (D214–D223), with the next step for each:**
   - The restore of a backup, also from another device or with another port (D218). `scripts/test-restore.sh` does it with two real versions in containers.
@@ -220,7 +221,7 @@ Before the reinstall, the 1.0.0 development build passed 21 feature checks on th
 - G7 A/V sync · G8 alerts · G9 scheduled backups · G10 own certificate · G11 packaging · G12 client self-update
 - G13 recording · G14 metrics · G15 supply-chain checks · G16 fuzzing · G18 remote syslog
 
-**G17 iOS / Android apps:** the Android app is published (D157, docs/ANDROID.md). The app for iPhone and iPad builds from the source (D231, docs/IOS.md). Next: a developer account signs it for TestFlight.
+**G17 iOS / Android apps:** the Android app is published (D157, docs/ANDROID.md). The app for iPhone and iPad builds from the source (D231, docs/IOS.md). Next: an account of the paid developer program signs it for TestFlight.
 
 Not gaps, by design: per-client simulcast (one encoder on the Zero W, D7), web clients for viewers (D27), read-only root by default (D16).
 
