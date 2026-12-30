@@ -9,6 +9,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ## [Unreleased]
 
+## [1.6.1] - 2026-12-30
+
 This is the first public release of the 1.6 series. Text that names 1.6.0 means this version.
 
 ### Added
