@@ -220,6 +220,9 @@ fn main_fps(app: &App) -> Option<u32> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_light_stream_starts_when_somebody_needs_it() {
     let (app, rx, dir) = setup_two("two");
+    // Room for one viewer of 1080p60 and two of the light stream. With the default budget, the
+    // three get a smaller picture for the short time that they are there together.
+    app.db.set_setting("quality.budget_kbps", "20000").unwrap();
     let light = app.hub.watch_light();
     let good = watch(&app, "pc", 60);
     tokio::spawn(crate::input::run(app.clone(), rx));
@@ -236,6 +239,9 @@ async fn the_light_stream_starts_when_somebody_needs_it() {
     assert_eq!((c.width, c.height, c.fps, c.codec.as_str()), (1280, 720, 30, "avc1.640028"));
     // It stays without a new start for the next one.
     watch(&app, "old", 30);
+    // Longer than the supervisor waits between two looks at the viewers.
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert_eq!((app.input.lock().unwrap().restarts, app.quality.lock().unwrap().level(), *light.borrow()), (2, 0, true));
     app.hub.unregister(good);
     wait_for("the old rule for those who are left", 20, || main_fps(&app) == Some(30)).await;
     assert!(!*light.borrow() && app.input.lock().unwrap().light.is_none());
