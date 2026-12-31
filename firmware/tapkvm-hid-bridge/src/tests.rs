@@ -545,6 +545,37 @@ fn a_wish_for_another_layout_starts_the_device_again() {
     assert_eq!(c.status.leave, Some(Leave::Restart(proto::LAYOUT_DEVICE)), "also before the source sets it up");
 }
 
+/// D254: Linux before 4.18 makes one input device of each USB interface. With two mice on it, the
+/// left button of the second one gets another number, and a DVR ignores the click.
+#[test]
+fn the_relative_layout_has_one_mouse_on_each_interface() {
+    bench!(b, proto::LAYOUT_RELATIVE);
+    let config = b.control([0x80, 6, 0, 2, 0, 0, 255, 0]).concat();
+    assert_eq!(config[4], 3, "the number of interfaces");
+    let descs = [proto::KEYBOARD_DESC, proto::MOUSE_ABS_DESC, proto::MOUSE_REL_DESC];
+    assert_eq!(u16::from_le_bytes([config[2], config[3]]) as usize, 9 + 3 * 25, "three times a HID interface with one endpoint");
+    for (n, desc) in descs.into_iter().enumerate() {
+        // The first packet comes here.
+        let got = b.control([0x81, 6, 0, 0x22, n as u8, 0, desc.len() as u8, 0]).concat();
+        assert!(got.len() >= 50.min(desc.len()) && desc.starts_with(&got), "interface {n}");
+        assert!(desc.windows(4).filter(|w| *w == [0x05, 0x01, 0x09, 0x02]).count() <= 1, "one mouse at most");
+    }
+    b.configure();
+    b.serial(&frame(proto::T_KEYBOARD, &KEYS));
+    b.serial(&frame(proto::T_MOUSE_REL, &[1, 0, 0, 0]));
+    b.serial(&frame(proto::T_MOUSE_REL, &[0, 5, 6, 0]));
+    b.serial(&frame(proto::T_MOUSE_ABS, &[0, 1, 2, 3, 4, 0]));
+    b.serial(&frame(proto::T_MEDIA, &[0xE9, 0]));
+    let want = [(1, KEYS.to_vec()), (3, vec![1, 0, 0, 0]), (3, vec![0, 5, 6, 0]), (2, vec![0, 1, 2, 3, 4, 0])];
+    assert_eq!(b.sent(), want, "no report numbers, and no media keys");
+    // The other mouse type needs the other layout.
+    b.serial(&frame(proto::T_ALIVE, &[proto::LAYOUT_RELATIVE]));
+    assert_eq!(b.status.leave, None);
+    b.serial(&frame(proto::T_ALIVE, &[proto::LAYOUT_DEVICE]));
+    b.wait(GOODBYE_MS);
+    assert_eq!(b.status.leave, Some(Leave::Restart(proto::LAYOUT_DEVICE)));
+}
+
 /// A BIOS takes only a keyboard with the boot protocol, on an interface with nothing else.
 #[test]
 fn the_computer_layout_has_a_boot_keyboard_and_media_keys() {
@@ -575,7 +606,9 @@ fn the_computer_layout_has_a_boot_keyboard_and_media_keys() {
 
 #[test]
 fn the_answer_has_the_lock_lights_of_the_source() {
-    for (layout, data) in [(proto::LAYOUT_DEVICE, vec![1, 0b010]), (proto::LAYOUT_COMPUTER, vec![0b010])] {
+    for (layout, data) in
+        [(proto::LAYOUT_DEVICE, vec![1, 0b010]), (proto::LAYOUT_COMPUTER, vec![0b010]), (proto::LAYOUT_RELATIVE, vec![0b010])]
+    {
         bench!(b, layout);
         b.configure();
         // SET_REPORT (output), then its data.
@@ -705,7 +738,7 @@ fn the_usb_drive_needs_the_value_that_only_usb_showed() {
 /// unknown, with and without data, and the frames of the serial line as USB data.
 #[test]
 fn nothing_from_usb_leads_out_of_the_firmware() {
-    for layout in [proto::LAYOUT_DEVICE, proto::LAYOUT_COMPUTER] {
+    for layout in [proto::LAYOUT_DEVICE, proto::LAYOUT_COMPUTER, proto::LAYOUT_RELATIVE] {
         let host = FakeUsb::default();
         let bus = UsbBusAllocator::new(host.clone());
         let mut b = Bench::with(&bus, host, setup(layout, Some([5; 8])));

@@ -116,7 +116,8 @@ fn main() -> ! {
         usb
     };
     let bus = UsbBusAllocator::new(usb);
-    let layout = watchdog.read_scratch(ScratchRegister::Scratch0) as u8;
+    // 0 after power-on: the layout for the default mouse type.
+    let layout = (watchdog.read_scratch(ScratchRegister::Scratch0) as u8).checked_sub(1).unwrap_or(tapkvm_hid_proto::LAYOUT_RELATIVE);
     let shown = (watchdog.read_scratch(ScratchRegister::Scratch1) == update::SHOW).then(|| {
         // One time only: the next start is a normal one.
         watchdog.write_scratch(ScratchRegister::Scratch1, 0);
@@ -141,7 +142,7 @@ fn main() -> ! {
         let Some(leave) = status.leave else { continue };
         let (sign, value) = match leave {
             Leave::Restart(layout) => {
-                watchdog.write_scratch(ScratchRegister::Scratch0, layout.into());
+                watchdog.write_scratch(ScratchRegister::Scratch0, u32::from(layout) + 1);
                 (0, 0)
             }
             Leave::Show(value) => (update::SHOW, u64::from_le_bytes(value)),

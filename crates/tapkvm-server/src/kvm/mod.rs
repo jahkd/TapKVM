@@ -297,6 +297,7 @@ impl KvmSettings {
             shape: Shape {
                 computer: app.db.setting("kvm.usb_layout").ok().flatten().as_deref() == Some("computer"),
                 split: app.setting_bool("kvm.split_clicks", false),
+                relative: mouse_mode(app) == MouseMode::Relative,
             },
             media: app.setting_bool("kvm.media", false),
             serial_port: app.db.setting("kvm.serial_port").ok().flatten().filter(|p| adapter::valid_port(p)).unwrap_or_default(),

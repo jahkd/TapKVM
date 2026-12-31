@@ -78,6 +78,8 @@ pub struct Shape {
     /// `kvm.split_clicks`: with an absolute mouse, the buttons and the wheel come from the
     /// relative one. Some Linux computers take only the movement of the absolute mouse.
     pub split: bool,
+    /// `kvm.mouse_mode` = relative. A bridge then has each mouse on its own interface (D254).
+    pub relative: bool,
 }
 
 impl Shape {
@@ -283,7 +285,8 @@ pub mod bridge {
     //! format is defined once, in the `tapkvm-hid-proto` crate, which the
     //! firmware builds from too; the frame data is the HID report unchanged.
     pub use tapkvm_hid_proto::{
-        LAYOUT_COMPUTER, LAYOUT_DEVICE, Parser, T_ALIVE, T_KEYBOARD, T_MEDIA, T_MOUSE_ABS, T_MOUSE_REL, T_PING, T_PONG, VERSION,
+        LAYOUT_COMPUTER, LAYOUT_DEVICE, LAYOUT_RELATIVE, Parser, T_ALIVE, T_KEYBOARD, T_MEDIA, T_MOUSE_ABS, T_MOUSE_REL, T_PING, T_PONG,
+        VERSION,
     };
 
     pub fn frame(kind: u8, data: &[u8]) -> Vec<u8> {
@@ -543,7 +546,7 @@ mod tests {
                 .collect()
         };
         let all = |a: Adapter, computer: bool| {
-            let s = Shape { computer, split: false };
+            let s = Shape { computer, ..Shape::default() };
             let mut last = None;
             [Report::Keyboard([0, 0, 4, 0x68, 0, 0, 0, 0]), Report::Mouse(vec![0x1F, 1, 2, 3]), Report::Media(0xE9)]
                 .into_iter()
@@ -561,7 +564,7 @@ mod tests {
 
     #[test]
     fn split_clicks_come_from_the_relative_mouse() {
-        let s = Shape { computer: false, split: true };
+        let s = Shape { split: true, ..Shape::default() };
         let mut last = None;
         let mut run = |a: Adapter, x: u8, b: u8, w: u8| -> Vec<Vec<u8>> {
             s.fit(a, Report::Mouse(vec![b, x, 0, 0, 0, w]), &mut last)

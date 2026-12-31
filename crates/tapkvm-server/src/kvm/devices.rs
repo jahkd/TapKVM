@@ -299,7 +299,11 @@ fn keep_alive(slot: &mut Option<(Output, SerialPort)>, output: &Mutex<Output>, n
     }
     if Instant::now() >= *next {
         *next = Instant::now() + ALIVE_EVERY;
-        let layout = if shape.computer { adapter::bridge::LAYOUT_COMPUTER } else { adapter::bridge::LAYOUT_DEVICE };
+        let layout = match (shape.computer, shape.relative) {
+            (true, _) => adapter::bridge::LAYOUT_COMPUTER,
+            (_, true) => adapter::bridge::LAYOUT_RELATIVE,
+            _ => adapter::bridge::LAYOUT_DEVICE,
+        };
         // A failure closes the port, and the next report or question tells about it.
         return serial_write(slot, &out, &adapter::bridge::frame(adapter::bridge::T_ALIVE, &[layout])).is_ok();
     }
@@ -836,12 +840,15 @@ mod tests {
     /// by a report or a question, never for this.
     #[test]
     fn a_bridge_gets_a_sign_of_life_and_the_layout() {
-        for computer in [false, true] {
+        use adapter::bridge::{LAYOUT_COMPUTER, LAYOUT_DEVICE, LAYOUT_RELATIVE};
+        let cases =
+            [(false, false, LAYOUT_DEVICE), (false, true, LAYOUT_RELATIVE), (true, false, LAYOUT_COMPUTER), (true, true, LAYOUT_COMPUTER)];
+        for (computer, relative, layout) in cases {
             let (mut far, port) = pty();
-            let shape = Shape { computer, split: false };
+            let shape = Shape { computer, relative, split: false };
             let (tx, _, _) = start(Output::Serial { adapter: Adapter::Bridge, port, baud: 115_200, shape });
             let keys = adapter::bridge::frame(adapter::bridge::T_KEYBOARD, &[0; 8]);
-            let alive = adapter::bridge::frame(adapter::bridge::T_ALIVE, &[computer as u8]);
+            let alive = adapter::bridge::frame(adapter::bridge::T_ALIVE, &[layout]);
             tx.send(Report::Keyboard([0; 8])).unwrap();
             assert_eq!(read_n(&mut far, keys.len()), keys);
             assert_eq!(read_n(&mut far, alive.len()), alive, "at once after the port is open");

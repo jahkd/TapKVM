@@ -1270,6 +1270,7 @@ asks you to allow the installation.
 | Card says *USB not connected to the source*, but the cable is connected | The source turned off its USB port after the box restarted. Disconnect and connect the cable again, or restart the source |
 | The box restarted by itself during an update | Older versions (1.0.13 and before) could do this. From 1.0.14, the update asks for a reboot instead. See OPERATIONS.md § Fault isolation |
 | Pointer does not move during remote control | *Mouse type → Relative*. Check the USB data cable, and check that it is in the *USB* port of the Zero. The card must show *ready* |
+| Pointer moves, but clicks do nothing | Update the firmware of the Pico in *Settings → Remote control*. With an Arduino, set *Mouse type → Absolute* |
 | Pointer goes to the wrong place or moves slowly | Click the picture to capture the mouse (relative mode). Or use *Re-home pointer* and adjust *Pixels per mouse step*. Or try *Absolute* |
 | Dashboard shows undervoltage | Use a 5 V 2.5 A supply and a short, thick cable |
 | Something else | *System → Maintenance → Diagnostics & power → Download diagnostics*, and look in *Logs & audit*. See [OPERATIONS.md § Fault isolation](OPERATIONS.md) |

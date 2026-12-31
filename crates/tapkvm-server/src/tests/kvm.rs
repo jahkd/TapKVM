@@ -880,7 +880,13 @@ async fn the_computer_device_and_the_module_speed_over_the_api() {
     let r = h.post("/api/kvm", on).await;
     assert_eq!((r.status, &r.json["usb_layout"], &r.json["split_clicks"]), (S::OK, &json!("computer"), &json!(true)), "{:?}", r.json);
     let s = crate::kvm::KvmSettings::load(&rig.app);
-    assert!(matches!(s.output(&rig.app), crate::kvm::Output::Serial { shape, .. } if shape.computer && shape.split));
+    assert!(matches!(s.output(&rig.app), crate::kvm::Output::Serial { shape, .. } if shape.computer && shape.split && shape.relative));
+    rig.app.db.set_setting("kvm.mouse_mode", "absolute").unwrap();
+    let s = crate::kvm::KvmSettings::load(&rig.app);
+    assert!(
+        matches!(s.output(&rig.app), crate::kvm::Output::Serial { shape, .. } if !shape.relative),
+        "a change of the type reaches the adapter"
+    );
     assert_eq!(h.post("/api/kvm/speed", json!({ "baud": 1200 })).await.status, S::BAD_REQUEST);
     // A module that says nothing: TapKVM changes nothing, and says what to do.
     let r = h.post("/api/kvm/speed", json!({ "baud": 57600 })).await;

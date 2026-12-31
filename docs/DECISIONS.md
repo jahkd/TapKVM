@@ -3989,3 +3989,15 @@ A phone asks known addresses to find out if a network has a sign-in page. The na
 | An adapter that answered before | one-way wiring; **a fault** | The page says that the adapter was there and is silent now | A wire came off |
 | Control without an answer | refuse; **permit** | Keys and mouse still go out | One-way wiring is a correct setup (D201) |
 | The serial pins of a Raspberry Pi 5 and 500 | by hand; **`setup-pi.sh --serial-adapter`** | It switches on the port on pins 8 and 10. Bluetooth stays on | These models have a different port |
+
+## D254 — The relative mouse of a Pico has its own USB interface (2027-01-01)
+
+With the one interface of D241, a DVR took the movement of the relative mouse and ignored its clicks. Linux before 4.18 makes one input device of each interface. Two mice on it have the left button two times, and the second one gets another number (`BTN_SIDE`). The relative mouse is the second one.
+
+| Question | Options (chosen in bold) | Result | Reason |
+|---|---|---|---|
+| The USB side for *Relative* | the relative mouse first in the list; **three interfaces, as before D241** | `LAYOUT_RELATIVE` | The clicks and the movement worked with it on that DVR |
+| The USB side for *Absolute* | the same; **one interface (D241)** | `LAYOUT_DEVICE`, no change | A DVR took the absolute movement only like this |
+| Who selects it | a setting; **the mouse type** | The server says the layout each second (D246). After a change, the Pico starts again | Nobody has to know what an interface is |
+| After power-on | the layout for *Absolute*; **for *Relative*** | No second start with the default type | D240 |
+| The Arduino | the same change; **no change** | With such a DVR, select *Absolute* | Its USB side is fixed when it starts |

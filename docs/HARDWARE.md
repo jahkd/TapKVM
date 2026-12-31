@@ -672,8 +672,11 @@ power to the adapter.
   Do not select it: the bridge reads keys from its RX pin only.
 - The mouse type still applies. *Relative* works with all sources.
   *Absolute* (CH9329: 4096 × 4096 steps) goes to the exact point where you
-  click, if the source supports an absolute pointer. The bridge always shows
-  as both, on one USB interface with the keyboard (D241).
+  click, if the source supports an absolute pointer. An Arduino always shows
+  as both, on one USB interface with the keyboard (D241). A Pico does this for
+  *Absolute* only. For *Relative*, each mouse has its own interface (D254).
+- If the pointer moves and the clicks do nothing: a Pico needs firmware 1.7.1
+  or later. With an Arduino, select *Absolute*.
 - *The source is*: select *A computer* for a PC. The BIOS then accepts the keyboard. A key wakes a PC
   that sleeps. The back and forward buttons, F13 to F24, media keys, and Japanese and Korean keys also work (D246). A Pico does this, and an Arduino has only the plain keyboard and mouse.
 - A CH9329 is slow at 9600 baud. *New speed of the module* stores a faster speed in it (D247).

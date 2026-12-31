@@ -23,7 +23,7 @@ const VID_PID: UsbVidPid = UsbVidPid(0x1209, 0x0001);
 const POLL_MS: u8 = 1;
 /// The version of the USB side, for each layout. Another number makes a source read the
 /// descriptors again.
-const USB_RELEASE: [u16; 2] = [0x0200, 0x0300];
+const USB_RELEASE: [u16; 3] = [0x0200, 0x0300, 0x0400];
 /// The longest report: its number and the data of the keyboard.
 const MAX_REPORT: usize = 1 + 8;
 /// Reports that can wait for the source. A long movement of the mouse is some hundred.
@@ -40,7 +40,7 @@ pub const SHOWN_MS: u32 = 30_000;
 
 /// What the firmware is, for this start of the chip.
 pub struct Setup<'a> {
-    /// [`proto::LAYOUT_DEVICE`] after power-on, or what [`Leave::Restart`] said.
+    /// [`proto::LAYOUT_RELATIVE`] after power-on, or what [`Leave::Restart`] said.
     pub layout: u8,
     pub chip: u8,
     /// [`update::version_number`] of this firmware.
@@ -92,10 +92,18 @@ pub fn action(kind: u8, data: &[u8], layout: u8) -> Action {
     }
 }
 
-/// One report as the source gets it. `keys`: for the interface of the boot keyboard.
+/// The interface for a report.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum To {
+    Hid,
+    Keyboard,
+    Relative,
+}
+
+/// One report as the source gets it.
 #[derive(Clone, Copy)]
 struct Report {
-    keys: bool,
+    to: To,
     len: u8,
     bytes: [u8; MAX_REPORT],
 }
@@ -109,7 +117,7 @@ struct Queue {
 
 impl Queue {
     const fn new() -> Self {
-        Self { list: [Report { keys: false, len: 0, bytes: [0; MAX_REPORT] }; WAITING], first: 0, len: 0 }
+        Self { list: [Report { to: To::Hid, len: 0, bytes: [0; MAX_REPORT] }; WAITING], first: 0, len: 0 }
     }
     fn push(&mut self, r: Report) -> bool {
         let room = self.len < WAITING;
@@ -176,12 +184,17 @@ pub struct Status {
 /// The USB device, and the parser of the serial line.
 ///
 /// With [`proto::LAYOUT_DEVICE`], the keyboard and both mice are on one HID interface, as on the
-/// Arduino: some DVRs ignore the movement of a mouse that has its own (D241).
+/// Arduino: some DVRs ignore the movement of an absolute mouse that has its own (D241). With
+/// [`proto::LAYOUT_RELATIVE`], each has its own: some DVRs ignore the clicks of the second mouse of
+/// an interface (D254).
 pub struct Bridge<'a, B: UsbBus> {
     dev: UsbDevice<'a, B>,
-    /// The boot keyboard of [`proto::LAYOUT_COMPUTER`].
+    /// The keyboard, if it has its own interface.
     keyboard: Option<HIDClass<'a, B>>,
+    /// All reports that have no interface of their own.
     hid: HIDClass<'a, B>,
+    /// The relative mouse of [`proto::LAYOUT_RELATIVE`].
+    relative: Option<HIDClass<'a, B>>,
     layout: u8,
     parser: proto::Parser,
     queue: Queue,
@@ -205,7 +218,9 @@ pub struct Bridge<'a, B: UsbBus> {
 
 impl<'a, B: UsbBus> Bridge<'a, B> {
     pub fn new(bus: &'a UsbBusAllocator<B>, setup: Setup<'a>) -> Self {
-        let computer = setup.layout == proto::LAYOUT_COMPUTER;
+        let layout = if setup.layout <= proto::LAYOUT_RELATIVE { setup.layout } else { proto::LAYOUT_RELATIVE };
+        let computer = layout == proto::LAYOUT_COMPUTER;
+        let alone = layout == proto::LAYOUT_RELATIVE;
         // Always the boot protocol: its report has the same 8 bytes as the normal one.
         let boot = HidClassSettings {
             subclass: HidSubClass::Boot,
@@ -213,12 +228,20 @@ impl<'a, B: UsbBus> Bridge<'a, B> {
             config: ProtocolModeConfig::ForceBoot,
             locale: HidCountryCode::NotSupported,
         };
-        let keyboard = computer.then(|| HIDClass::new_ep_in_with_settings(bus, proto::BOOT_KEYBOARD_DESC, POLL_MS, boot));
-        let hid = HIDClass::new_ep_in(bus, if computer { proto::POINTERS_DESC } else { proto::BRIDGE_DESC }, POLL_MS);
+        // The order gives the numbers of the interfaces.
+        let (keyboard, desc) = match layout {
+            proto::LAYOUT_COMPUTER => {
+                (Some(HIDClass::new_ep_in_with_settings(bus, proto::BOOT_KEYBOARD_DESC, POLL_MS, boot)), proto::POINTERS_DESC)
+            }
+            proto::LAYOUT_RELATIVE => (Some(HIDClass::new_ep_in(bus, proto::KEYBOARD_DESC, POLL_MS)), proto::MOUSE_ABS_DESC),
+            _ => (None, proto::BRIDGE_DESC),
+        };
+        let hid = HIDClass::new_ep_in(bus, desc, POLL_MS);
+        let relative = alone.then(|| HIDClass::new_ep_in(bus, proto::MOUSE_REL_DESC, POLL_MS));
         let dev = UsbDeviceBuilder::new(bus, VID_PID)
             .strings(&[StringDescriptors::default().manufacturer("TapKVM").product("TapKVM HID bridge").serial_number(setup.serial)])
             .unwrap()
-            .device_release(USB_RELEASE[computer as usize])
+            .device_release(USB_RELEASE[usize::from(layout)])
             .supports_remote_wakeup(computer)
             .max_power(100)
             .unwrap()
@@ -232,7 +255,8 @@ impl<'a, B: UsbBus> Bridge<'a, B> {
             dev,
             keyboard,
             hid,
-            layout: computer as u8,
+            relative,
+            layout,
             parser: proto::Parser::new(),
             queue: Queue::new(),
             held: Held::default(),
@@ -264,9 +288,10 @@ impl<'a, B: UsbBus> Bridge<'a, B> {
         mut write: impl FnMut(&[u8]),
         mut random: impl FnMut() -> Nonce,
     ) -> Status {
-        match &mut self.keyboard {
-            Some(k) => self.dev.poll(&mut [k, &mut self.hid]),
-            None => self.dev.poll(&mut [&mut self.hid]),
+        match (&mut self.keyboard, &mut self.relative) {
+            (Some(k), Some(r)) => self.dev.poll(&mut [k, &mut self.hid, r]),
+            (Some(k), None) => self.dev.poll(&mut [k, &mut self.hid]),
+            _ => self.dev.poll(&mut [&mut self.hid]),
         };
         let mut status = Status { configured: self.dev.state() == UsbDeviceState::Configured, ..Status::default() };
         let asleep = self.dev.state() == UsbDeviceState::Suspend;
@@ -292,7 +317,7 @@ impl<'a, B: UsbBus> Bridge<'a, B> {
                 Action::Report(_) if self.leaving.is_some() => {}
                 Action::Alive(layout) => {
                     self.link_ms = Some(now);
-                    if layout != self.layout && layout <= proto::LAYOUT_COMPUTER {
+                    if layout != self.layout && layout <= proto::LAYOUT_RELATIVE {
                         self.go(Leave::Restart(layout), now);
                     }
                 }
@@ -418,7 +443,12 @@ impl<'a, B: UsbBus> Bridge<'a, B> {
             self.moved_ms = now;
         }
         while let Some(r) = self.queue.front() {
-            let class = if r.keys { self.keyboard.as_ref().unwrap_or(&self.hid) } else { &self.hid };
+            let own = match r.to {
+                To::Hid => None,
+                To::Keyboard => self.keyboard.as_ref(),
+                To::Relative => self.relative.as_ref(),
+            };
+            let class = own.unwrap_or(&self.hid);
             if let Err(UsbError::WouldBlock) = class.push_raw_input(&r.bytes[..r.len as usize]) {
                 if now.wrapping_sub(self.moved_ms) >= STALLED_MS {
                     self.lost = self.lost.saturating_add(self.queue.len.min(255) as u8);
@@ -434,9 +464,15 @@ impl<'a, B: UsbBus> Bridge<'a, B> {
 
 /// The report for the data of a frame.
 fn report(layout: u8, kind: u8, data: &[u8]) -> Report {
-    let keys = layout == proto::LAYOUT_COMPUTER && kind == proto::T_KEYBOARD;
-    let mut r = Report { keys, len: 0, bytes: [0; MAX_REPORT] };
-    let at = if let (false, Some(id)) = (keys, proto::report_id(kind)) {
+    let to = match (layout, kind) {
+        (proto::LAYOUT_COMPUTER | proto::LAYOUT_RELATIVE, proto::T_KEYBOARD) => To::Keyboard,
+        (proto::LAYOUT_RELATIVE, proto::T_MOUSE_REL) => To::Relative,
+        _ => To::Hid,
+    };
+    let mut r = Report { to, len: 0, bytes: [0; MAX_REPORT] };
+    // An interface with one kind of report has no numbers.
+    let numbered = to == To::Hid && layout != proto::LAYOUT_RELATIVE;
+    let at = if let (true, Some(id)) = (numbered, proto::report_id(kind)) {
         r.bytes[0] = id;
         1
     } else {

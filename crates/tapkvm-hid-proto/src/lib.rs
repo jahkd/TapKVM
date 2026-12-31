@@ -45,6 +45,9 @@ pub const T_PONG: u8 = 0x90;
 pub const VERSION: u8 = 1;
 /// One interface with [`BRIDGE_DESC`]: for a DVR and all other devices. A bridge starts with it.
 pub const LAYOUT_DEVICE: u8 = 0;
+/// The keyboard and each mouse on their own interface. An old Linux makes one mouse of the two on
+/// [`LAYOUT_DEVICE`], and the clicks of the relative one get lost (D254).
+pub const LAYOUT_RELATIVE: u8 = 2;
 /// A boot keyboard on its own interface (a BIOS needs that), and [`POINTERS_DESC`] on a second one.
 pub const LAYOUT_COMPUTER: u8 = 1;
 /// Line speed of a bridge wired to serial pins (8 data bits, no parity, 1 stop bit).

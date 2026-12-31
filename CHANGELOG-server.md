@@ -28,6 +28,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 - **Sound had a wrong pitch and gaps with some sources (D251).** A DVR with 32000 samples a second was recorded as 48000. Now the box records at the rate of the source and converts it.
 - **The setup hotspot opens its page on phones that did not show it (D252).** If it does not open, `http://tapkvm.setup` is the address.
+- **Clicks of the relative mouse work on a DVR with an old Linux (D254).** With the Pico firmware of 1.7.0, the pointer moved and the clicks did nothing. Copy the new firmware to the Pico.
 - **Fast movements of the relative mouse arrive completely (D245).** A Pico lost a part of them. With a CH9329, the pointer no longer comes after the hand.
 - **No key stays down when an adapter loses its connection (D246).** With the new firmware, a Pico or Arduino releases all keys after 3 seconds.
 
