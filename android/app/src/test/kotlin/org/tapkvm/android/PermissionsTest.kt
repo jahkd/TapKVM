@@ -44,6 +44,12 @@ class PermissionsTest {
     }
 
     @Test
+    fun theFirstPageAlsoAsksToInstallUpdates() {
+        assertEquals(Screen.Permissions(first = true), start(mapOf(Permit.Updates to false)).screen)
+        assertEquals(Screen.Boxes, start(mapOf(Permit.Updates to true)).screen)
+    }
+
+    @Test
     fun anAnswerShowsAtOnceAndTheSearchStartsAgain() {
         val m = start(android17)
         val asked = mutableListOf<Permit>()

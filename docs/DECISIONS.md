@@ -3858,3 +3858,13 @@ The self-repair (D61) restarted the device when the Wi-Fi chip gave no answer fo
 | Which networks count | the cables of NetworkManager; **each default route that is not on the Wi-Fi interface** | IPv4 and IPv6, also from other programs | Some systems set up the cable without NetworkManager |
 
 The same check decides if the setup hotspot starts. Before, a cable that another program managed did not count.
+
+## D243 — The Android app asks to install its updates before it needs to (2026-12-31)
+
+Android lets an app install an APK only when a person turned on *Install unknown apps* for it. The app opened that page only from *Check for updates* (D171), and the person then had to select the button again. The permissions page (D228) did not show it, and automatic updates did not start.
+
+| Question | Options (chosen in bold) | Result | Reason |
+|---|---|---|---|
+| Where to ask | only at an update; **on the permissions page too** | *Install updates* is on the page of the first start and in *Settings → Permissions* | Automatic updates are on by default, and they need it |
+| After the answer | the person selects *Check for updates* again; **the update continues** | The downloaded APK stays until then | A second press looks like a fault |
+| An update that the app found by itself | open the page of Android; **only a message** | It says where to allow the installs | A page that opens by itself looks like an attack |

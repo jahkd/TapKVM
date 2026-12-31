@@ -165,8 +165,43 @@ class UpdateModelTest {
         assertTrue(installed.isEmpty())
         assertEquals(UpdateState.Found("1.1.8"), m.update)
         assertTrue(m.note.orEmpty().contains("1.1.8"))
+    }
+
+    @Test
+    fun theButtonAsksAndroidAndTheUpdateContinuesAfterTheAnswer() {
+        var allowed = false
+        val questions = mutableListOf<Permit>()
+        m.mayInstall = { allowed }
+        m.askPermit = { questions += it }
+        e.updateFind = """{"version":"1.1.8"}"""
         m.checkForUpdate(asked = true)
-        assertEquals("the button goes on to Android's question", 1, installed.size)
+        assertEquals(listOf(Permit.Updates), questions)
+        repeat(3) { m.poll() }
+        assertEquals("one question for each press", 1, questions.size)
+        m.permits(mapOf(Permit.Updates to false))
+        assertTrue("came back without an answer", installed.isEmpty())
+        allowed = true
+        m.permits(mapOf(Permit.Updates to true))
+        assertEquals("no second press", listOf("/cache/updates/update.apk"), installed)
+        assertEquals("one download", 1, e.calls.count { it.startsWith("updateDownload") })
+    }
+
+    @Test
+    fun anUpdateThatWasOnlyFoundInstallsAfterThePermission() {
+        var allowed = false
+        m.mayInstall = { allowed }
+        e.updateFind = """{"version":"1.1.8"}"""
+        m.checkForUpdate(asked = false)
+        assertTrue(m.note.orEmpty(), m.note.orEmpty().contains("Permissions"))
+        allowed = true
+        m.permits(mapOf(Permit.Updates to true))
+        assertEquals(1, installed.size)
+        // With automatic installs off, the permission starts nothing by itself.
+        val other = AppModel(e, AtOnce, MapPrefs()).also { it.installApk = { installed += "other" } }
+        other.chooseAutoUpdate(false)
+        other.checkForUpdate(asked = false)
+        other.permits(mapOf(Permit.Updates to true))
+        assertEquals(1, installed.size)
     }
 
     @Test

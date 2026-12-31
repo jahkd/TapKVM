@@ -200,6 +200,7 @@ class AppModel(
     fun permits(now: Map<Permit, Boolean>) {
         permits = now
         localNetwork(if (now[Permit.Nearby] == false) LocalNetwork.Off else LocalNetwork.Allowed)
+        if (now[Permit.Updates] == true) installAllowed()
     }
 
     /** The first start: say what the permissions are for, before Android asks (D228). */
@@ -614,6 +615,7 @@ class AppModel(
 
     private fun check(asked: Boolean, answered: () -> Unit) {
         if (update == UpdateState.Checking || update is UpdateState.Downloading) return
+        askInstall = asked
         // An update that waits for the viewer or a sheet to close needs no second download.
         if (ready != null) return installReady()
         if (asked) askNotifications()
@@ -636,12 +638,28 @@ class AppModel(
                         // Android's own settings page opens only after the button.
                         !asked && (!autoUpdate || !mayInstall()) -> {
                             update = UpdateState.Found(version)
-                            note = "TapKVM $version is available. To install it, open Settings and select Check for updates."
+                            note = if (autoUpdate) {
+                                "TapKVM $version is available. Android does not let TapKVM install it: open Settings, then Permissions, and allow Install updates."
+                            } else {
+                                "TapKVM $version is available. To install it, open Settings and select Check for updates."
+                            }
                         }
                         else -> download(version)
                     }
                 },
             )
+        }
+    }
+
+    /** The next [installReady] may open Android's page for the permission: a person selected the button. */
+    private var askInstall = false
+
+    /** Android lets the app install updates now: go on with the one that waited for it (D243). */
+    private fun installAllowed() {
+        val found = update as? UpdateState.Found
+        when {
+            ready != null -> installReady()
+            found != null && autoUpdate -> download(found.version)
         }
     }
 
@@ -672,6 +690,14 @@ class AppModel(
         // A kiosk always shows a box: it installs at night.
         val night = kiosk && screen is Screen.Viewer && now().hour in 3..4 && stream.recording == null
         if (!night && (screen is Screen.Viewer || screen is Screen.AdminPage) || sheet != null) return
+        if (!mayInstall()) {
+            if (askInstall) {
+                askInstall = false
+                note = "Allow TapKVM to install updates. The update then continues by itself."
+                askPermit(Permit.Updates)
+            }
+            return
+        }
         // The notice after the install needs the permission; the activity asks once.
         askNotifications()
         ready = null

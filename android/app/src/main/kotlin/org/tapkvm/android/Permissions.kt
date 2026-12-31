@@ -22,6 +22,8 @@ import androidx.compose.ui.unit.dp
 /** The permissions that the app asks Android for, and what each one is for (D228). */
 enum class Permit(val label: String, val why: String, val atFirst: Boolean) {
     Nearby("Nearby devices", "To find and reach the boxes on your network.", true),
+    /** Android's switch "Install unknown apps": a page of its settings, not a question. */
+    Updates("Install updates", "To install new versions of TapKVM. In the Android settings, turn on the switch for TapKVM (“Allow from this source”).", true),
     Notifications("Notifications", "To tell you when an update of TapKVM is installed.", true),
 
     /** Asked when the scanner opens: not on the page of the first start. */

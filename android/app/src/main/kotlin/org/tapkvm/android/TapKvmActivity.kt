@@ -233,10 +233,16 @@ class TapKvmActivity : ComponentActivity() {
     /** What Android allows now. Nearby devices is a question from Android 17 only. */
     private fun checkPermits() {
         val asked = Permit.entries.filter { it != Permit.Nearby || localNetwork(Build.VERSION.SDK_INT, granted = false) == LocalNetwork.Off }
-        model.permits(asked.associateWith { checkSelfPermission(nameOf(it)) == PackageManager.PERMISSION_GRANTED })
+        model.permits(asked.associateWith { if (it == Permit.Updates) packageManager.canRequestPackageInstalls() else checkSelfPermission(nameOf(it)) == PackageManager.PERMISSION_GRANTED })
     }
 
     private fun ask(p: Permit) {
+        if (p == Permit.Updates) {
+            // The switch is on a page of Android's settings. onResume reads the answer.
+            val page = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.fromParts("package", packageName, null))
+            runCatching { startActivity(page) }.onFailure { openAppSettings() }
+            return
+        }
         askedAt = SystemClock.elapsedRealtime()
         askOne.launch(nameOf(p))
     }
@@ -245,6 +251,7 @@ class TapKvmActivity : ComponentActivity() {
         Permit.Nearby -> LOCAL_PERMISSION
         Permit.Notifications -> Manifest.permission.POST_NOTIFICATIONS
         Permit.Camera -> Manifest.permission.CAMERA
+        Permit.Updates -> Manifest.permission.REQUEST_INSTALL_PACKAGES
     }
 
     private fun openAppSettings() {

@@ -212,7 +212,7 @@ Home Assistant itself has no per-camera permissions: every HA account sees the c
 
 **The app for iPhone and iPad (D231):** it uses the engine of the Android app, with the same check of the certificate. The tokens are in a file with AES-256-GCM encryption. The key is in the Keychain, only for this device. The app can add to Photos and cannot read them. iOS asks for the local network after the page that gives the reason.
 
-**Permissions of the Android app (D228):** the app asks for notifications, for the camera when the scanner opens, and for *Nearby devices* on Android 17. It has no access to the photos, videos or files of the phone. It only adds its own snapshots and recordings. Other apps that may read the photos and videos of the phone can also read those.
+**Permissions of the Android app (D228):** the app asks for notifications and to install its own updates. It asks for the camera when the scanner opens, and for *Nearby devices* on Android 17. It has no access to the photos, videos or files of the phone. It only adds its own snapshots and recordings. Other apps that may read the photos and videos of the phone can also read those.
 
 **Start after boot and kiosk mode (D232):** both are off until you turn them on. *Start after boot* needs *Display over other apps*. TapKVM uses it only to open its window after a boot, and draws nothing over other apps. Other apps cannot send the message that starts it.
 

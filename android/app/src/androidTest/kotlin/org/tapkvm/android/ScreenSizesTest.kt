@@ -258,13 +258,13 @@ class ScreenSizesTest {
 
     @Test
     fun thePermissionsAtTheFirstStart() {
-        m.permits(mapOf(Permit.Nearby to false, Permit.Notifications to false, Permit.Camera to false))
+        m.permits(mapOf(Permit.Nearby to false, Permit.Updates to false, Permit.Notifications to false, Permit.Camera to false))
         everywhere("permissions-first", DEVICES + TIGHT) { PermissionsScreen(m, Screen.Permissions(first = true)) }
     }
 
     @Test
     fun thePermissionsPage() {
-        m.permits(mapOf(Permit.Nearby to true, Permit.Notifications to false, Permit.Camera to true))
+        m.permits(mapOf(Permit.Nearby to true, Permit.Updates to false, Permit.Notifications to false, Permit.Camera to true))
         everywhere("permissions", DEVICES + TIGHT) { PermissionsScreen(m, Screen.Permissions(first = false)) }
     }
 

@@ -57,7 +57,7 @@ At the start of a session, read "Now" and "Priorities" in `docs/HANDOVER.md`. Op
 | A release: server, clients or both | docs/RELEASING.md has the commands for each kind, and how to get each secret. `scripts/release.sh`, `release-check.sh`, `release-github.sh`, `release-macos.sh`, with `scripts/lib/release-lib.sh`. After a release: `scripts/clean-stale.sh --after-release` |
 | A new board or operating system | `boards/README.md`, `distros/README.md` |
 | Steps for a new setting, route, card, message or client command | docs/DEV.md §8 |
-| The reason for a design | `docs/DECISIONS.md` (D1–D242). Search for the D-number in the code |
+| The reason for a design | `docs/DECISIONS.md` (D1–D243). Search for the D-number in the code |
 
 ## Commands
 

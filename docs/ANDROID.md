@@ -251,11 +251,14 @@ These items work:
     the release, and gives it to the installer of Android. The install waits
     while a box or a form is open.
   - Android closes the app while it installs, then a notification opens the
-    new version. The first time, Android asks you to allow installs from
-    TapKVM and to confirm the update.
+    new version. The first time, Android asks you to confirm the update.
+  - Android installs an update only if you allow installs from TapKVM (D243).
+    *Install updates* on the permissions page opens the switch of Android. If the
+    switch is off when you select *Check for updates*, the app opens the same page.
+    The update continues when you come back.
   - The daily check runs also with the switch off. The app then only tells you
     about a new version. It does the same while Android does not allow
-    installs from TapKVM. *Check for updates* installs the version.
+    installs from TapKVM, and it tells you where to allow them. *Check for updates* installs the version.
   - If you did not answer for notifications before, the app asks one time. It asks
     when you select *Check for updates*, or before it installs an update. If Android must ask you to
     confirm while the app is in the background, a notification opens the
@@ -273,7 +276,7 @@ These items work:
 - **Permissions (D228):** at the first start, a page shows what the app asks
   Android for, with the reason and *Allow*. *Continue* closes the page, also
   when you allow nothing.
-  - *Notifications* is on the page, and *Nearby devices* on Android 17.
+  - *Install updates* and *Notifications* are on the page, and *Nearby devices* on Android 17.
   - The scanner asks for the camera when you open it the first time.
   - Later starts do not ask again. *Settings*, *Permissions* shows each permission
     and has *Allow*. If Android shows no question, the settings page of Android opens.
