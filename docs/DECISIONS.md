@@ -3845,3 +3845,16 @@ With the absolute mouse type, a DVR took the movement from an Arduino Micro. Fro
 | The USB release number | the same; **2.00** | The source reads the descriptors again | Some systems keep the descriptors of a device that they know |
 
 The own USB port of a board (D44) keeps its two interfaces.
+
+## D242 — The Wi-Fi repair restarts only a box that needs Wi-Fi (2026-12-31)
+
+The self-repair (D61) restarted the device when the Wi-Fi chip gave no answer for 5 minutes. It did this also on a box that has no Wi-Fi, and on a box that works through a cable. Such a box could restart three times a day.
+
+| Question | Options (chosen in bold) | Result | Reason |
+|---|---|---|---|
+| A box without Wi-Fi | repair it; **leave it alone** | The repair starts only after the chip answered one time on this box | There is nothing to repair |
+| How the box knows it | the board profile; **a mark on the disk** (`netd-wifi-seen`) | It stays after a restart | A chip that is dead after a start is repaired too |
+| The chip is dead, but another network works | restart; **no restart** | One message in the log | A restart cuts off the persons who use the box |
+| Which networks count | the cables of NetworkManager; **each default route that is not on the Wi-Fi interface** | IPv4 and IPv6, also from other programs | Some systems set up the cable without NetworkManager |
+
+The same check decides if the setup hotspot starts. Before, a cable that another program managed did not count.

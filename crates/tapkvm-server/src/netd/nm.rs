@@ -264,6 +264,27 @@ pub(super) fn has_gateway(out: &str) -> bool {
     out.lines().map(str::trim).any(|l| !l.is_empty() && l != "--")
 }
 
+/// A default route of a cable that is plugged in.
+fn live_routes(out: &str) -> impl Iterator<Item = &str> {
+    out.lines().filter(|l| l.starts_with("default") && !l.split_whitespace().any(|w| w == "linkdown"))
+}
+
+/// Does the kernel have a default route through `dev`?
+async fn has_route(family: &str, dev: &str) -> bool {
+    cmd("ip", &[family, "route", "show", "default", "dev", dev], 5).await.is_ok_and(|o| live_routes(&o).next().is_some())
+}
+
+/// Does the box reach a network without the Wi-Fi interface `wifi`?
+pub(super) async fn other_network(wifi: &str) -> bool {
+    for family in ["-4", "-6"] {
+        let out = cmd("ip", &[family, "route", "show", "default"], 5).await.unwrap_or_default();
+        if live_routes(&out).any(|l| !l.split_whitespace().any(|w| w == wifi)) {
+            return true;
+        }
+    }
+    false
+}
+
 pub(super) async fn device_state(iface: &str) -> DevState {
     let mut s = DevState { wifi_connected: false, wifi_connection: None, ethernet_connected: false, ethernet_link: false };
     if let Ok(out) = nmcli(&["-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device"], 10).await {
@@ -272,7 +293,8 @@ pub(super) async fn device_state(iface: &str) -> DevState {
             if f.len() < 4 {
                 continue;
             }
-            let connected = f[2] == "connected";
+            // "connected (externally)": another program set the interface up.
+            let connected = f[2].starts_with("connected");
             if f[0] == iface && connected && f[3] != HOTSPOT_CON {
                 s.wifi_connected = true;
                 s.wifi_connection = Some(f[3].clone());
@@ -282,6 +304,8 @@ pub(super) async fn device_state(iface: &str) -> DevState {
                 if nmcli(&["-g", "IP4.GATEWAY,IP6.GATEWAY", "device", "show", &f[0]], 10).await.is_ok_and(|o| has_gateway(&o)) {
                     s.ethernet_connected = true;
                 }
+            } else if f[1] == "ethernet" && f[2] == "unmanaged" && (has_route("-4", &f[0]).await || has_route("-6", &f[0]).await) {
+                (s.ethernet_link, s.ethernet_connected) = (true, true);
             }
         }
     }

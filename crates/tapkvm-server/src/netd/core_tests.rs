@@ -943,6 +943,7 @@ async fn a_healthy_link_is_checked_every_30_s_and_nothing_else_happens() {
 #[tokio::test]
 async fn a_silent_wifi_chip_gets_its_own_driver_reloaded() {
     let (n, d) = setup("repair-reload", true);
+    wifi_worked_before(&d);
     driver_link(&d, "rtw88_8821cu");
     let s = repair_script(false);
     n.st.lock().await.repair.broken_since = Some(ago(40));
@@ -958,6 +959,7 @@ async fn a_silent_wifi_chip_gets_its_own_driver_reloaded() {
 
     // The reload itself fails: said as an error.
     let (n, d) = setup("repair-reload-fail", true);
+    wifi_worked_before(&d);
     driver_link(&d, "brcmfmac");
     let s = repair_script(false);
     s.set("modprobe -- brcmfmac", Err("Module brcmfmac not found"));
@@ -968,7 +970,8 @@ async fn a_silent_wifi_chip_gets_its_own_driver_reloaded() {
 
 #[tokio::test]
 async fn without_a_known_driver_the_reload_is_skipped_or_uses_the_board_profile() {
-    let (n, _d) = setup("repair-nodrv", true);
+    let (n, d) = setup("repair-nodrv", true);
+    wifi_worked_before(&d);
     let s = repair_script(false);
     n.st.lock().await.repair.broken_since = Some(ago(40));
     with(&s, n.repair_tick()).await;
@@ -985,6 +988,7 @@ async fn without_a_known_driver_the_reload_is_skipped_or_uses_the_board_profile(
 async fn a_wifi_that_stays_broken_reboots_at_most_three_times_a_day() {
     let now = crate::db::unix_now();
     let (n, d) = setup("repair-reboot", true);
+    wifi_worked_before(&d);
     std::fs::create_dir_all(d.join("repair")).unwrap();
     std::fs::write(d.join("repair/netd-reboots"), format!("{}\n{}\n", now - 200_000, now - 3600)).unwrap();
     let s = repair_script(false);
@@ -1010,6 +1014,7 @@ async fn a_wifi_that_stays_broken_reboots_at_most_three_times_a_day() {
 
     // Three in 24 h already: refused once, said, and no reboot.
     let (n, d) = setup("repair-refused", true);
+    wifi_worked_before(&d);
     std::fs::create_dir_all(d.join("repair")).unwrap();
     std::fs::write(d.join("repair/netd-reboots"), format!("{}\n{}\n{}\n", now - 30, now - 60, now - 90)).unwrap();
     let s = repair_script(false);
@@ -1021,6 +1026,76 @@ async fn a_wifi_that_stays_broken_reboots_at_most_three_times_a_day() {
     with(&s, n.repair_tick()).await;
     assert_eq!(last_event(&n).await["audit"], "system.auto_reboot_refused");
     assert_eq!(s.count("systemctl reboot"), 0);
+}
+
+/// The Wi-Fi of this box worked before (D242).
+fn wifi_worked_before(d: &Path) {
+    std::fs::create_dir_all(d.join("repair")).unwrap();
+    std::fs::write(d.join("repair/netd-wifi-seen"), "").unwrap();
+}
+
+#[tokio::test]
+async fn a_box_that_never_had_wifi_is_not_repaired_and_not_restarted() {
+    let (n, d) = setup("repair-never", true);
+    let s = repair_script(false);
+    for broken in [40, 301, 90_000] {
+        n.st.lock().await.repair = crate::netd_repair::Repair { broken_since: Some(ago(broken)), ..Default::default() };
+        with(&s, n.repair_tick()).await;
+    }
+    assert_eq!(s.count("systemctl reboot") + s.count("modprobe"), 0, "{:?}", s.calls());
+    assert!(events(&n).await.is_empty(), "nothing to say about a chip that is not there");
+    assert!(!d.join("repair/netd-reboots").exists());
+    // A chip that answers once is known from then on, also after a restart of the helper.
+    n.st.lock().await.repair = Default::default();
+    with(&repair_script(true), n.repair_tick()).await;
+    assert!(d.join("repair/netd-wifi-seen").exists());
+}
+
+#[tokio::test]
+async fn a_dead_wifi_chip_does_not_restart_a_box_with_another_network() {
+    for (name, v4, v6) in [
+        ("cable", "default via 192.0.2.1 dev eth0 proto dhcp metric 100\ndefault via 192.0.2.1 dev wlan0 metric 600\n", ""),
+        ("cable6", "", "default via fe80::1 dev enp3s0 proto ra metric 100\n"),
+    ] {
+        let (n, d) = setup(&format!("repair-{name}"), true);
+        wifi_worked_before(&d);
+        let s = repair_script(false);
+        s.set("ip -4 route show default", Ok(v4));
+        s.set("ip -6 route show default", Ok(v6));
+        for _ in 0..3 {
+            n.st.lock().await.repair.broken_since = Some(ago(301));
+            n.st.lock().await.repair.reloaded = true;
+            n.st.lock().await.repair.last_check = None;
+            with(&s, n.repair_tick()).await;
+        }
+        assert_eq!(s.count("systemctl reboot"), 0, "{name}");
+        assert_eq!(events(&n).await.len(), 1, "{name}: said once");
+        assert!(said(&n, "another network works").await, "{name}");
+        // The cable is pulled out: now the restart is the last way back.
+        s.set("ip -4 route show default", Ok("default via 192.0.2.1 dev eth0 metric 100 linkdown\n"));
+        s.set("ip -6 route show default", Ok(""));
+        n.st.lock().await.repair.last_check = None;
+        with(&s, n.repair_tick()).await;
+        assert_eq!(s.count("systemctl reboot"), 1, "{name}");
+    }
+}
+
+#[tokio::test]
+async fn a_cable_that_another_program_manages_counts_as_a_network() {
+    let dev = "nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device";
+    let s = Script::new(&[
+        (dev, Ok("eth0:ethernet:connected (externally):eth0\nwlan0:wifi:disconnected:\n")),
+        ("nmcli -g IP4.GATEWAY,IP6.GATEWAY device show eth0", Ok("192.0.2.1\n\n")),
+    ]);
+    assert!(with(&s, nm::device_state("wlan0")).await.ethernet_connected);
+    // ifupdown or systemd-networkd: NetworkManager knows no address, the kernel knows the route.
+    s.set(dev, Ok("eth0:ethernet:unmanaged:\nwlan0:wifi:disconnected:\n"));
+    assert!(!with(&s, nm::device_state("wlan0")).await.ethernet_connected, "no route: no network");
+    s.set("ip -4 route show default dev eth0", Ok("default via 192.0.2.1 proto static\n"));
+    let got = with(&s, nm::device_state("wlan0")).await;
+    assert!(got.ethernet_connected && got.ethernet_link && !got.wifi_connected);
+    s.set("ip -4 route show default dev eth0", Ok("default via 192.0.2.1 proto static linkdown\n"));
+    assert!(!with(&s, nm::device_state("wlan0")).await.ethernet_connected, "the cable is out");
 }
 
 // ------------------------------------------------------------------ the request table
@@ -1212,6 +1287,7 @@ fn during_updates(name: &str) -> crate::netd_tools::host::Fake {
 #[tokio::test]
 async fn the_wifi_repair_does_not_restart_during_system_updates() {
     let (n, d) = setup("repair-updates", true);
+    wifi_worked_before(&d);
     let s = repair_script(false);
     let fk = during_updates("repair-updates-host");
     n.st.lock().await.repair.broken_since = Some(ago(301));

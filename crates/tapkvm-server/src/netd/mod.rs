@@ -197,6 +197,22 @@ impl Netd {
         crate::netd_packages::restart_blocked(&self.cfg.server.data_dir)
     }
 
+    /// Did the Wi-Fi chip answer on this box before? A box that never had Wi-Fi has nothing to
+    /// repair (D242). The mark stays, so that a chip that is dead after a start is repaired too.
+    fn wifi_known(&self, chip_ok: bool) -> bool {
+        let mark = self.host.reboot_log.with_file_name("netd-wifi-seen");
+        if mark.exists() {
+            return true;
+        }
+        if chip_ok {
+            if let Some(d) = mark.parent() {
+                let _ = std::fs::create_dir_all(d);
+            }
+            let _ = std::fs::write(&mark, "");
+        }
+        chip_ok
+    }
+
     /// Wi-Fi self-repair tick (D61): gateway ping, driver reload, rate-limited reboot.
     pub(super) async fn repair_tick(&self) {
         use crate::netd_repair::{Action, MAX_REBOOTS_PER_DAY, recent_reboots};
@@ -206,6 +222,10 @@ impl Netd {
         }
         let iface = self.iface().to_string();
         let chip_ok = cmd("iw", &["dev", &iface, "info"], 5).await.is_ok();
+        if !self.wifi_known(chip_ok) {
+            self.st.lock().await.repair = crate::netd_repair::Repair { last_check: Some(now), ..Default::default() };
+            return;
+        }
         let link_ok = if self.st.lock().await.mode == Mode::Client && device_state(&iface).await.wifi_connected {
             let routes = cmd("ip", &["-4", "route", "show", "default"], 5).await.unwrap_or_default();
             match crate::netd_time::parse_gateway(&routes) {
@@ -221,6 +241,12 @@ impl Netd {
         let action = self.st.lock().await.repair.observe(now, link_ok, chip_ok, recent.len());
         match action {
             Action::None => {}
+            // The box works without Wi-Fi: a restart only cuts off the people who use it (D242).
+            Action::Reboot | Action::RebootRefused if nm::other_network(&iface).await => {
+                if !std::mem::replace(&mut self.st.lock().await.repair.reboot_waits, true) {
+                    self.event("warn", "Wi-Fi is still broken. The device does not restart, because another network works".into()).await;
+                }
+            }
             Action::ReloadDriver => {
                 self.audited(
                     "warn",

@@ -13,6 +13,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ### Fixed
 
+- **A box without Wi-Fi does not restart by itself (D242).** The Wi-Fi repair restarted a device up to three times a day when it found no Wi-Fi chip, also when the network cable worked. Now it repairs only a chip that worked before, and it restarts the device only if no other network works.
+- **A network cable that NetworkManager does not manage counts as a network.** Before, the setup hotspot could start although the cable worked.
+- **Settings → Remote control opens without a question for your password.** It reads the GPIO lines after you confirm.
+- **Files says how to continue** after you close the question for the code or password. Before, it stayed on "Loading…".
 - **A tap in the phone apps is a click of 40 ms on the source (D238).** Before, the button was down for about 1 ms, and a DVR could miss it.
 - **Recordings play from the first picture when the sound starts later (D230).** The sound track now has silence where the source has no sound. Before, some players, as the one of Android, went to the first sound at once.
 - **System → Jobs → *Run now* starts the job again.** The button in the table of jobs showed "Cannot access 'r' before initialization" and started nothing. Scheduled runs and the *Run now…* button of the system updates card were not affected.
