@@ -107,7 +107,11 @@ impl Netd {
             st.hotspot_since = Some(Instant::now());
             st.last_retry = Some(Instant::now());
         }
-        self.event("warn", format!("setup hotspot '{ssid}' started ({reason}). Join it and open http://10.42.0.1")).await;
+        self.event(
+            "warn",
+            format!("setup hotspot '{ssid}' started ({reason}). Join it: the setup page opens by itself, or open http://tapkvm.setup"),
+        )
+        .await;
         Ok(())
     }
 

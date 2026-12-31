@@ -1460,6 +1460,12 @@ fn human(ctl: &Ctl, d: &Value, live: bool) -> String {
             } else if *test && d["adapter"] == "gadget" {
                 p!("USB:     {}", d["usb_state"].as_str().unwrap_or("no USB device-mode port"));
             }
+            if let Some(n) = d["firmware"]["pico"]["note"].as_str() {
+                p!("firmware: {n}");
+                if d["firmware"]["pico"]["current"] == false {
+                    p!("         Install it with: admin kvm firmware --update");
+                }
+            }
             if let Some(w) = d["port_warning"].as_str() {
                 p!("warning: {w}");
             }

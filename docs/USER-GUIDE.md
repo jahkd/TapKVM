@@ -796,7 +796,7 @@ order.
 **Setup hotspot.** The box can fail to reach a saved Wi-Fi for 2 minutes (new
 router, changed password, new house). It then opens its own Wi-Fi network
 (*TapKVM-Setup-…*, with the password that you chose at install):
-1. Connect a phone or laptop to it. A sign-in page opens automatically. If it does not, open `http://10.42.0.1`.
+1. Connect a phone or laptop to it. A sign-in page opens automatically. If it does not, open `http://tapkvm.setup` in its browser.
 2. Select your network, enter its password, then *Connect*. The hotspot closes while the box connects.
    - If the connection fails, the hotspot comes back within a minute.
      Connect to it again. The open page shows the cause in a dialog, and shows the form again.

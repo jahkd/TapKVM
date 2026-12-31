@@ -232,6 +232,7 @@ st_ci() { scripts/lib/test-ci.sh; echo "ok"; }
 st_brew() { scripts/lib/test-brew.sh; }
 st_release() { scripts/lib/test-version.sh && scripts/lib/test-release.sh; }
 st_release_tools() { scripts/lib/test-release-tools.sh; }
+st_captive() { scripts/lib/test-captive.sh; }
 st_dist_rules() { scripts/lib/test-dist.sh; }
 st_qemu() { scripts/lib/test-qemu.sh; }
 st_docs_check() { scripts/lib/test-docs.sh; echo "ok"; }
@@ -301,6 +302,7 @@ if [ "$MODE" != quick ]; then
   add brew "Homebrew's newest release is picked, local repository (scripts/lib/test-brew.sh)"
   add release "versions of the two parts and the release script (scripts/lib/test-version.sh, test-release.sh)"
   add release_tools "the steps of each kind of release with stand-ins, and no secret in their output (scripts/lib/test-release-tools.sh)"
+  add captive "setup hotspot: each question of a phone gets an answer at once (scripts/lib/test-captive.sh)"
   add dist_rules "dist/ layout rules, what each build-all.sh name builds (scripts/lib/test-dist.sh)"
   add qemu "ARM containers need qemu, checked first (scripts/lib/test-qemu.sh)"
   add docs_check "the docs check itself (scripts/lib/test-docs.sh)"

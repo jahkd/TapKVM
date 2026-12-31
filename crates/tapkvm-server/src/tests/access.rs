@@ -271,6 +271,7 @@ const AUDIT_EXEMPT: &[(&str, &str)] = &[
     ("notices_read", "marks bell items read for the caller only; others see no change (D161)"),
     ("notices_dismiss", "hides bell items for the caller only; the items and the audit trail stay (D161)"),
     ("kvm_test", "asks the keyboard/mouse adapter whether it is there; changes nothing and sends the source no input"),
+    ("kvm_firmware", "kvm::firmware_job_now writes the entry, also when the browser that asked goes away (tests/kvm.rs checks it)"),
     ("totp_setup", "starts enrolment; turning the authenticator on is audited"),
     ("wifi_scan", "lists nearby networks; changes nothing"),
     ("power_test_led", "reads a GPIO input before the wiring is saved; drives nothing (D134)"),

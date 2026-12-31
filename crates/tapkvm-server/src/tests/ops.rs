@@ -441,6 +441,7 @@ async fn setup_portal_only_serves_hotspot_clients_and_hides_events() {
     let (st, h, _) = portal_req(&app, "192.168.1.50", "GET", "/login?x=1", None).await;
     assert!(st.is_redirection());
     assert!(h["location"].to_str().unwrap().starts_with("https://tapkvm.local"), "{h:?}");
+    assert_eq!(st, S::PERMANENT_REDIRECT);
     // Hotspot client.
     let (st, _, body) = portal_req(&app, "10.42.0.7", "GET", "/api/setup/status", None).await;
     assert_eq!(st, S::OK);
@@ -457,6 +458,24 @@ async fn setup_portal_only_serves_hotspot_clients_and_hides_events() {
     let (st, _, body) = portal_req(&app, "10.42.0.7", "GET", "/", None).await;
     assert_eq!(st, S::OK);
     assert!(String::from_utf8_lossy(&body).contains("<html"), "setup page served");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// D252: a phone that is on the hotspot before this server knows about it gets an answer that it
+/// does not remember, so its next check opens the setup page.
+#[tokio::test]
+async fn a_phone_that_comes_early_does_not_remember_the_redirect() {
+    let up = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let now = up.clone();
+    let n = FakeNetd::start("portal-early", move |_| {
+        NetdResponse::ok(json!({ "mode": if now.load(std::sync::atomic::Ordering::SeqCst) { "hotspot" } else { "client" } }))
+    });
+    let (app, _rx, dir) = test_app_netd("portal-early", &n);
+    let (st, h, _) = portal_req(&app, "10.42.0.7", "GET", "/generate_204", None).await;
+    assert!(st == S::TEMPORARY_REDIRECT && h["location"].to_str().unwrap().starts_with("https://"), "{st} {h:?}");
+    up.store(true, std::sync::atomic::Ordering::SeqCst);
+    let (st, h, _) = portal_req(&app, "10.42.0.7", "GET", "/generate_204", None).await;
+    assert!(st == S::TEMPORARY_REDIRECT && h["location"] == "http://10.42.0.1/", "{st} {h:?}");
     let _ = std::fs::remove_dir_all(dir);
 }
 

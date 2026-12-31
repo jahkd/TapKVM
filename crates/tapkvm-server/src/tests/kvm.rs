@@ -889,6 +889,68 @@ async fn the_computer_device_and_the_module_speed_over_the_api() {
     assert_eq!(h.get("/api/kvm").await.json["serial_baud"], 9600);
 }
 
+/// D248 over the API: only the packaged firmware, only with elevation, never while somebody has
+/// control. The version on the Pico shows without a question from a person.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_firmware_of_a_pico_over_the_api() {
+    use crate::kvm::firmware::packaged;
+    use tapkvm_hid_proto::{Parser, T_PING, T_PONG, encode, update::*};
+    let rig = Rig::new("firmware").await;
+    let (mut far, port) = serial_line();
+    rig.enable("relative");
+    rig.app.db.set_setting("kvm.adapter", "bridge").unwrap();
+    rig.app.db.set_setting("kvm.serial_port", &port).unwrap();
+    let mut h = Http::new(&rig.app);
+    assert_eq!(h.login_web("admin", ADMIN_PW.as_str(), None).await.status, S::OK);
+    let path = "/api/kvm/firmware";
+    assert_eq!(h.post(path, json!({ "action": "update" })).await.status, S::FORBIDDEN, "not elevated");
+    assert_eq!(h.post("/api/elevate", json!({ "password": ADMIN_PW.as_str() })).await.status, S::OK);
+    for bad in [json!({}), json!({ "action": "flash" }), json!({ "file": "/tmp/a.uf2" })] {
+        assert!(h.post(path, bad).await.status.is_client_error());
+    }
+    // One-way wiring: a clear message, and the attempt is in the audit trail.
+    let r = h.post(path, json!({ "action": "update" })).await;
+    assert!(r.status == S::BAD_REQUEST && r.json["error"].as_str().unwrap().contains("return wire"), "{:?}", r.json);
+    assert_eq!(
+        h.get("/api/kvm").await.json["firmware"],
+        json!({ "packaged": packaged(), "busy": false, "percent": null, "asked": false, "pico": null })
+    );
+
+    // The return wire is there now, with firmware 1.0.0.
+    std::thread::spawn(move || {
+        use std::io::{Read, Write};
+        let (mut p, mut b) = (Parser::new(), [0u8; 1]);
+        while far.read_exact(&mut b).is_ok() {
+            let answer = match p.push(b[0]) {
+                Some((T_PING, _)) => (T_PONG, vec![1, 1, 0]),
+                Some((T_ASK, d)) => {
+                    let version = version_number("1.0.0").unwrap();
+                    let h = Here { yours: d.try_into().unwrap(), mine: [7; 8], who: WHO_FIRMWARE, chip: CHIP_RP2040, version };
+                    (T_HERE, h.write().to_vec())
+                }
+                _ => continue,
+            };
+            let mut f = [0; tapkvm_hid_proto::MAX_FRAME];
+            let n = encode(answer.0, &answer.1, &mut f);
+            far.write_all(&f[..n]).unwrap();
+        }
+    });
+    assert_eq!(h.post("/api/kvm/test", json!({})).await.json["ok"], true);
+    let f = h.get("/api/kvm").await.json["firmware"].clone();
+    assert_eq!((&f["asked"], &f["pico"]["version"], &f["pico"]["current"]), (&json!(true), &json!("1.0.0"), &json!(false)), "{f}");
+    let r = h.post(path, json!({ "action": "check" })).await;
+    assert_eq!((r.status, &r.json["board"], &r.json["packaged"]), (S::OK, &json!("Pico"), &json!(packaged())));
+
+    // Somebody has control: nothing starts.
+    rig.app.kvm.take(&rig.app, 1, "admin", "192.0.2.7").unwrap();
+    let r = h.post(path, json!({ "action": "update" })).await;
+    assert!(r.status == S::BAD_REQUEST && r.json["error"].as_str().unwrap().contains("Release control first"), "{:?}", r.json);
+    rig.app.kvm.release(&rig.app, None, "test");
+    let log = rig.app.db.audit_list(50, None, "").unwrap();
+    let mine: Vec<_> = log.iter().filter(|e| e.action == "kvm.firmware_update").collect();
+    assert!(mine.len() == 2 && mine.iter().all(|e| e.result != "ok"), "both refusals are in the trail");
+}
+
 /// One-way and two-way wiring as the page and the command line see them (D201):
 /// a silent line is "ready" with a plain note, an answer is "found", and an
 /// adapter that was unplugged leaves nothing of either behind.

@@ -183,6 +183,9 @@ pub struct Kvm {
     /// What runs now about the firmware of a Pico. Set only with `inner` locked and no controller,
     /// so nobody can have control at the same time.
     firmware: Mutex<Option<Job>>,
+    /// Which firmware is on the Pico, asked one time after it answered. `Some(None)`: it does not
+    /// say (older firmware, or an Arduino). `None`: not asked yet, as with one-way wiring.
+    pico: Mutex<Option<Option<Programs>>>,
     /// Where the writer thread sends reports now (gadget files or a serial adapter, D72).
     output: Arc<Mutex<Output>>,
     /// What the serial adapter last said about itself (`None` = not asked yet).
@@ -211,6 +214,7 @@ impl Default for Kvm {
             last_error: Arc::new(Mutex::new(None)),
             percent: Arc::default(),
             firmware: Mutex::new(None),
+            pico: Mutex::new(None),
             output: Arc::new(Mutex::new(Output::Gadget {
                 keyboard: "/dev/hidg0".into(),
                 mouse: "/dev/hidg1".into(),
@@ -346,6 +350,7 @@ impl Kvm {
         let mut cur = self.output.lock().unwrap();
         if *cur != want {
             *cur = want;
+            *self.pico.lock().unwrap() = None;
             *self.late.lock().unwrap() = None;
             *self.adapter_info.lock().unwrap() = None;
             *self.last_error.lock().unwrap() = None;
@@ -366,6 +371,12 @@ impl Kvm {
             }),
             _ => Err(NoAnswer::Fault("the keyboard/mouse writer is not running".into())),
         };
+        if res.is_err() {
+            *self.pico.lock().unwrap() = None; // the next one that answers can be another Pico
+        } else if matches!(asked, Output::Serial { adapter: Adapter::Bridge, .. }) && self.pico.lock().unwrap().is_none() {
+            let programs = self.ask_firmware(app, Job::Check).ok();
+            *self.pico.lock().unwrap() = Some(programs);
+        }
         // Another port was chosen in the meantime: this says nothing about it.
         let now = self.output.lock().unwrap();
         if *now == asked {
@@ -411,24 +422,34 @@ impl Kvm {
         self.percent.store(0, Ordering::Relaxed);
         self.broadcast(app);
         self.refresh_output(app);
-        let (tx, rx) = channel();
-        let r = match self.sender(app) {
-            Some(w) if w.send(Report::Firmware(job, tx)).is_ok() => {
-                // The writer always answers: each step of the conversation has its own limit.
-                rx.recv().unwrap_or_else(|_| Err("the keyboard/mouse writer stopped".into()))
-            }
-            _ => Err("the keyboard/mouse writer is not running".into()),
-        };
+        let r = self.ask_firmware(app, job);
+        if job != Job::Bootsel {
+            *self.pico.lock().unwrap() = r.as_ref().ok().cloned().map(Some);
+        }
         *self.firmware.lock().unwrap() = None;
         self.broadcast(app);
         r
     }
 
-    /// For the admin page: the packaged firmware, and how far an update is.
+    fn ask_firmware(&self, app: &App, job: Job) -> Result<Programs, String> {
+        let (tx, rx) = channel();
+        match self.sender(app) {
+            Some(w) if w.send(Report::Firmware(job, tx)).is_ok() => {
+                // The writer always answers: each step of the conversation has its own limit.
+                rx.recv().unwrap_or_else(|_| Err("the keyboard/mouse writer stopped".into()))
+            }
+            _ => Err("the keyboard/mouse writer is not running".into()),
+        }
+    }
+
+    /// For the admin page: the packaged firmware, the one on the Pico, and how far an update is.
     pub fn firmware_json(&self) -> serde_json::Value {
+        let pico = self.pico.lock().unwrap().clone();
+        let known = pico.is_some();
+        let on = pico.flatten().map(|p| firmware_answer(Job::Check, &p));
         let job = *self.firmware.lock().unwrap();
         let percent = (job == Some(Job::Update)).then(|| self.percent.load(Ordering::Relaxed));
-        serde_json::json!({ "packaged": firmware::packaged(), "busy": job.is_some(), "percent": percent })
+        serde_json::json!({ "packaged": firmware::packaged(), "busy": job.is_some(), "percent": percent, "asked": known, "pico": on })
     }
 
     /// The last probe result. "Busy" gives way to the answer when it arrives.
@@ -868,6 +889,7 @@ pub async fn run(app: Arc<App>) {
         if s.adapter.is_serial() && !there {
             // Unplugged: what the adapter said before is no longer true.
             *app.kvm.late.lock().unwrap() = None;
+            *app.kvm.pico.lock().unwrap() = None;
             *app.kvm.adapter_info.lock().unwrap() = None;
         }
         if s.enabled && s.adapter.is_serial() && there && app.kvm.controller().is_none() {

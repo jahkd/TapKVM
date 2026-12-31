@@ -188,7 +188,7 @@ The Pi starts the setup hotspot if it has no saved Wi-Fi, or if it cannot reach 
    - the password that you chose at install
    - the random password that the installer showed (`sudo cat /etc/tapkvm/hotspot.psk`)
    - the password set later in Settings.
-2. Connect a phone to the hotspot. The setup page opens automatically. If it does not, go to `http://10.42.0.1`.
+2. Connect a phone to the hotspot. The setup page opens automatically. If it does not, open `http://tapkvm.setup` in its browser. No address is necessary.
 3. Select your network, enter its password, then push **Connect**. The hotspot closes while the Pi connects.
    - If the connection fails (wrong password or out of range), the hotspot comes back within about a minute and shows the error.
 4. While the hotspot is on and nobody uses it, the Pi tries the saved networks again every 5 minutes.

@@ -185,9 +185,11 @@ pub fn join_argv<'a>(ssid: &'a str, iface: &'a str, password: Option<&'a str>, h
 /// Keyfile of the setup hotspot: an access point on 2.4 GHz, WPA2 (AES) only,
 /// NetworkManager's shared mode for addresses (10.42.0.1), never started by
 /// itself.
+/// The address is fixed: the setup page and the DNS answers name it, and with another shared
+/// connection NetworkManager would take the next range (D252).
 pub fn hotspot_keyfile(uuid: &str, ssid: &str, iface: &str, psk: &str) -> String {
     format!(
-        "[connection]\nid={HOTSPOT_CON}\nuuid={uuid}\ntype=wifi\ninterface-name={}\nautoconnect=false\n\n[wifi]\nmode=ap\nband=bg\nssid={}\n\n[wifi-security]\nkey-mgmt=wpa-psk\nproto=rsn;\npairwise=ccmp;\ngroup=ccmp;\npsk={}\n\n[ipv4]\nmethod=shared\n\n[ipv6]\nmethod=ignore\n",
+        "[connection]\nid={HOTSPOT_CON}\nuuid={uuid}\ntype=wifi\ninterface-name={}\nautoconnect=false\n\n[wifi]\nmode=ap\nband=bg\nssid={}\n\n[wifi-security]\nkey-mgmt=wpa-psk\nproto=rsn;\npairwise=ccmp;\ngroup=ccmp;\npsk={}\n\n[ipv4]\nmethod=shared\naddress1=10.42.0.1/24\n\n[ipv6]\nmethod=ignore\n",
         keyfile_escape(iface),
         keyfile_ssid(ssid),
         keyfile_escape(psk),

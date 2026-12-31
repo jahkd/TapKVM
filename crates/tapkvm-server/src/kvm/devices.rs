@@ -931,6 +931,45 @@ mod tests {
         }
     }
 
+    /// Three wires (power, ground, TX) and the firmware of 1.7.0: keys and the mouse still work.
+    /// What is new on the line is a type that this firmware skips, and no longer than it can hold.
+    #[test]
+    fn one_way_wiring_with_older_firmware_still_types_and_moves() {
+        use adapter::bridge::*;
+        const OLD_ROOM: usize = 8;
+        let (mut far, port) = pty();
+        let (tx, _, err) = start(Output::Serial { adapter: Adapter::Bridge, port, baud: 115_200, shape: Shape::default() });
+        assert!(matches!(ask(&tx).recv_timeout(Duration::from_secs(3)), Ok(Err(NoAnswer::Silent(_)))));
+        let sent = [
+            Report::Keyboard([2, 0, 4, 0, 0, 0, 0, 0]),
+            Report::Keyboard([0; 8]),
+            Report::Moved([0, 5, 251, 0]),
+            Report::Mouse(vec![1, 0, 0, 0]),
+            Report::Mouse(vec![0, 0, 0, 0]),
+        ];
+        let want: Vec<(u8, Vec<u8>)> = vec![
+            (T_KEYBOARD, vec![2, 0, 4, 0, 0, 0, 0, 0]),
+            (T_KEYBOARD, vec![0; 8]),
+            (T_MOUSE_REL, vec![0, 5, 251, 0]),
+            (T_MOUSE_REL, vec![1, 0, 0, 0]),
+            (T_MOUSE_REL, vec![0, 0, 0, 0]),
+        ];
+        sent.into_iter().for_each(|r| tx.send(r).unwrap());
+        let (mut parser, mut reports, mut byte) = (Parser::new(), vec![], [0]);
+        while reports.len() < want.len() {
+            far.read_exact(&mut byte).unwrap();
+            if let Some((kind, data)) = parser.push(byte[0]) {
+                assert!(data.len() <= OLD_ROOM, "{kind}: {}", data.len());
+                match kind {
+                    T_PING | T_ALIVE => {}
+                    _ => reports.push((kind, data.to_vec())),
+                }
+            }
+        }
+        assert_eq!(reports, want);
+        assert_eq!(*err.lock().unwrap(), None, "no fault");
+    }
+
     /// The probe is answered by a pretend bridge; a silent port and a port
     /// that answers nonsense each get their own explanation.
     #[test]

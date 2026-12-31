@@ -101,6 +101,7 @@ grant a permission they do not hold or act on an account with more permissions (
 | POST | `/api/jobs/{id}/run` | settings.view |  |  | `job_run` |
 | GET | `/api/kvm` | settings.view |  |  | `kvm_get` |
 | POST | `/api/kvm` | security.manage | yes |  | `kvm_set` |
+| POST | `/api/kvm/firmware` | security.manage | yes |  | `kvm_firmware` |
 | GET | `/api/kvm/macros` | kvm.control |  | security.manage | `kvm_macros` |
 | POST | `/api/kvm/macros` | security.manage | yes |  | `kvm_macro_save` |
 | DELETE | `/api/kvm/macros/{name}` | security.manage | yes |  | `kvm_macro_delete` |

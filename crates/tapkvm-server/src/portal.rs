@@ -53,11 +53,12 @@ pub fn host_without_port(h: &str) -> Option<String> {
     ok.then_some(host)
 }
 
-fn https_redirect(app: &App, headers: &HeaderMap, uri: &Uri) -> Response {
+fn https_redirect(app: &App, headers: &HeaderMap, uri: &Uri, keep: bool) -> Response {
     let host = headers.get(header::HOST).and_then(|h| h.to_str().ok()).and_then(host_without_port).unwrap_or_else(|| "tapkvm.local".into());
     let port = if app.cfg.server.https_port == 443 { String::new() } else { format!(":{}", app.cfg.server.https_port) };
     let pq = uri.path_and_query().map(|p| p.as_str()).unwrap_or("/");
-    Redirect::permanent(&format!("https://{host}{port}{pq}")).into_response()
+    let to = format!("https://{host}{port}{pq}");
+    if keep { Redirect::permanent(&to) } else { Redirect::temporary(&to) }.into_response()
 }
 
 /// The setup page is only for a phone on the **running** setup hotspot. The
@@ -77,7 +78,9 @@ async fn on_setup_hotspot(app: &App, addr: &SocketAddr) -> bool {
 
 async fn fallback(State(app): State<Arc<App>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, headers: HeaderMap, uri: Uri) -> Response {
     if !on_setup_hotspot(&app, &addr).await {
-        return https_redirect(&app, &headers, &uri);
+        // A phone can be on the hotspot a moment before this server knows that it runs. It must not
+        // remember this answer: its next check has to reach the setup page (D252).
+        return https_redirect(&app, &headers, &uri, !is_hotspot_client(&addr.ip()));
     }
     match uri.path() {
         "/" | "/setup" | "/setup.html" => crate::web::serve_page("setup.html", &headers).await,

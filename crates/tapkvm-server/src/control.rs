@@ -646,7 +646,7 @@ pub async fn execute(db: &Db, app: Option<&App>, c: Ctl) -> anyhow::Result<Value
                 "enabled": s.enabled, "adapter": s.adapter.as_str(), "adapter_label": s.adapter.label(),
                 "serial_port": s.serial_port, "serial_baud": s.serial_baud, "mouse_mode": s.mode.as_str(),
                 "available": available, "note": note, "usb_state": crate::kvm::usb_state(),
-                "adapter_info": a.kvm.adapter_info(), "ports": ports,
+                "adapter_info": a.kvm.adapter_info(), "ports": ports, "firmware": a.kvm.firmware_json(),
             })
         }
         Ctl::Tools { enable, once } => {

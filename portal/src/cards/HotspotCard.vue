@@ -46,7 +46,7 @@ const stop = guard(async () => { await post('/api/hotspot/stop'); toast('Rejoini
   <div class="card" data-section="hotspot">
     <h2>Setup hotspot</h2>
     <p v-if="why" id="h-unavailable" class="banner warn">Not available: {{ why }}.</p>
-    <p v-else class="muted small">Starts automatically when the device has no network for 2 minutes (or no network is configured). Join it and open <code>http://10.42.0.1</code>.</p>
+    <p v-else class="muted small">Starts automatically when the device has no network for 2 minutes (or no network is configured). Join it with a phone: the setup page opens by itself. If it does not, open <code>http://tapkvm.setup</code> there.</p>
     <PageForm v-if="can('network.manage')" id="h-form" :submit="save" :check="check">
       <fieldset :disabled="!!why">
         <label class="label" for="h-ssid">Hotspot name (empty keeps the current one)</label>
