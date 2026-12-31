@@ -284,6 +284,7 @@ _load_reserved() { # memory promised to running jobs beyond what they use now
   for i in "${!LOAD_PIDS[@]}"; do
     [ -n "${LOAD_PIDS[$i]}" ] || continue
     peak=$(load_peak "${LOAD_TYPES[$i]}"); now=$(cat "${LOAD_PEAKF[$i]}.now" 2>/dev/null || echo 0)
+    peak=${peak:-0} now=${now:-0}   # the file is empty for a moment while the job writes it
     [ "$peak" -gt "$now" ] && r=$((r + peak - now))
   done
   echo "$r"

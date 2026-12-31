@@ -93,6 +93,16 @@ mv "$w/SHA256SUMS" "$T/keep.sums"; expect "$w has no SHA256SUMS"; mv "$T/keep.su
 # shellcheck disable=SC2016  # the pattern matches a literal $ in the script
 grep -q '^  dist_clear_build "$VARIANT"' "$REPO/scripts/build-all.sh" || fail "scripts/build-all.sh does not clear the old firmware"; ok
 
+# scripts/paths.sh: a script can go to another folder and still find the programs, also with the
+# relative target folder that GitHub sets (.github/workflows/ci.yml).
+# shellcheck disable=SC2016  # the shell that this starts expands the variables
+target_dir() { env CARGO_TARGET_DIR="$1" "$2" -c 'cd / && . "$0/scripts/paths.sh" && echo "$CARGO_TARGET_DIR"' "$REPO"; }
+SHELLS=(bash); if command -v zsh >/dev/null; then SHELLS+=(zsh); fi
+for s in "${SHELLS[@]}"; do
+  [ "$(target_dir target "$s")" = "$REPO/target" ] || fail "a relative target folder in $s: $(target_dir target "$s")"
+  [ "$(target_dir /some/where "$s")" = /some/where ] || fail "a full target folder in $s: $(target_dir /some/where "$s")"
+done; ok
+
 # scripts/build-firmware.sh with a stand-in for cargo. The program that it "builds" has the real
 # folder of the project in it, unless the caller maps that folder away.
 B="$T/real/project"; mkdir -p "$B/scripts/lib" "$B/firmware/tapkvm-hid-bridge" "$B/bin"

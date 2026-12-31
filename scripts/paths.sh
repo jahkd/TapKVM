@@ -33,3 +33,5 @@ export TAPKVM_DEV="$TAPKVM_CACHE/dev"
 export TAPKVM_TOOLS="$TAPKVM_CACHE/tools"
 # A target dir someone set on purpose (CI, an IDE) wins.
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$TAPKVM_CACHE/target}"
+# A relative one (CI sets "target") starts at the project, for a script that goes to another folder.
+case "$CARGO_TARGET_DIR" in /*|[A-Za-z]:*) ;; *) export CARGO_TARGET_DIR="$TAPKVM_ROOT/$CARGO_TARGET_DIR" ;; esac
