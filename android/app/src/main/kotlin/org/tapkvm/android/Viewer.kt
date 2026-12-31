@@ -1,6 +1,6 @@
 package org.tapkvm.android
 
-import androidx.compose.ui.platform.LocalView
+import android.view.View
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.clearText
@@ -443,8 +443,8 @@ private fun Picture(m: AppModel, surface: (Surface?) -> Unit, modifier: Modifier
         val density = LocalDensity.current
         val felt = LocalHapticFeedback.current
         val current = remember(surface) { CurrentSurface(surface) }
-        val root = LocalView.current
-        val captured = remember(root) { CapturedMouse(root, m.realMouse) { m.stream.width to m.stream.height } }
+        val shown = remember { arrayOfNulls<View>(1) }
+        val captured = remember { CapturedMouse({ shown[0] }, m.realMouse) { m.stream.width to m.stream.height } }
         val holds = m.stream.control && m.stream.relative && m.sheet == null
         DisposableEffect(captured, holds) { onDispose { captured.leave() } }
         val (w, h) = pictureSize(m.fit, maxWidth, maxHeight, m.stream.width, m.stream.height, density.density)
@@ -472,6 +472,7 @@ private fun Picture(m: AppModel, surface: (Surface?) -> Unit, modifier: Modifier
                 AndroidView(
                     factory = { ctx ->
                         SurfaceView(ctx).apply {
+                            shown[0] = this
                             holder.addCallback(object : SurfaceHolder.Callback {
                                 override fun surfaceCreated(h: SurfaceHolder) = current.here(this, h.surface)
                                 override fun surfaceChanged(h: SurfaceHolder, format: Int, width: Int, height: Int) = current.here(this, h.surface)

@@ -102,20 +102,30 @@ private val COMPUTERS = listOf("org.chromium.arc", "org.chromium.arc.device_mana
  * gives each movement to [out], also at the edge of the screen. It ends with control. Only with
  * a real keyboard: Ctrl+Alt+R must be there to get the mouse back.
  */
-class CapturedMouse(private val view: View, private val out: RealMouseOut, private val size: () -> Pair<Int, Int>) {
+class CapturedMouse(private val shown: () -> View?, private val out: RealMouseOut, private val size: () -> Pair<Int, Int>) {
     private var rest = 0f
 
+    private var taken: View? = null
+
+    /** Android gives the movements to the view with the focus: this is the picture itself. */
     fun take() {
+        val view = shown() ?: return
         if (view.hasPointerCapture() || view.resources.configuration.keyboard != Configuration.KEYBOARD_QWERTY) return
+        taken = view
         view.isFocusableInTouchMode = true
+        view.defaultFocusHighlightEnabled = false
         view.requestFocus()
         view.setOnCapturedPointerListener { _, e -> event(e) }
         view.requestPointerCapture()
     }
 
     fun leave() {
+        val view = taken ?: return
+        taken = null
         view.setOnCapturedPointerListener(null)
         view.releasePointerCapture()
+        view.isFocusableInTouchMode = false
+        view.isFocusable = false
     }
 
     private fun event(e: MotionEvent): Boolean {

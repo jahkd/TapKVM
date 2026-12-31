@@ -1,5 +1,9 @@
 package org.tapkvm.android
 
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.doubleClick
@@ -167,23 +171,26 @@ class ScreensTest {
             override fun turn(x: Float, y: Float, buttons: Int, steps: Int) { said += "turn $buttons $steps" }
         }
         lateinit var v: View
-        rule.setContent { v = LocalView.current }
+        rule.setContent { AndroidView({ c -> View(c).also { v = it } }, Modifier.size(100.dp)) }
         fun event(action: Int, dx: Float, dy: Float, buttons: Int, wheel: Float, source: Int): MotionEvent {
             val at = MotionEvent.PointerCoords().apply { x = dx; y = dy; setAxisValue(MotionEvent.AXIS_VSCROLL, wheel) }
             val p = MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_MOUSE }
             return MotionEvent.obtain(0, 0, action, 1, arrayOf(p), arrayOf(at), 0, buttons, 1f, 1f, 0, 0, source, 0)
         }
+        rule.waitUntil(5000) { v.hasWindowFocus() }
+        rule.runOnIdle { CapturedMouse({ v }, out) { 1000 to 500 }.take() }
+        rule.waitUntil("Android gives the mouse to the app", 5000) { v.hasPointerCapture() }
         rule.runOnIdle {
-            val c = CapturedMouse(v, out) { 1000 to 500 }
-            c.take()
+            // From the window down, as Android sends them.
             val mouse = InputDevice.SOURCE_MOUSE_RELATIVE
-            v.dispatchCapturedPointerEvent(event(MotionEvent.ACTION_MOVE, 20f, -10f, 0, 0f, mouse).apply { addBatch(1, arrayOf(MotionEvent.PointerCoords().apply { x = 5f; y = 0f }), 0) })
-            v.dispatchCapturedPointerEvent(event(MotionEvent.ACTION_MOVE, 0f, 0f, MotionEvent.BUTTON_SECONDARY, 0f, mouse))
-            v.dispatchCapturedPointerEvent(event(MotionEvent.ACTION_SCROLL, 0f, 0f, 0, -1f, mouse))
+            v.rootView.dispatchCapturedPointerEvent(event(MotionEvent.ACTION_MOVE, 20f, -10f, 0, 0f, mouse).apply { addBatch(1, arrayOf(MotionEvent.PointerCoords().apply { x = 5f; y = 0f }), 0) })
+            v.rootView.dispatchCapturedPointerEvent(event(MotionEvent.ACTION_MOVE, 0f, 0f, MotionEvent.BUTTON_SECONDARY, 0f, mouse))
+            v.rootView.dispatchCapturedPointerEvent(event(MotionEvent.ACTION_SCROLL, 0f, 0f, 0, -1f, mouse))
             assertEquals(listOf("by 25.0 -10.0 0", "by 0.0 0.0 2", "turn 0 -1"), said)
-            v.dispatchCapturedPointerEvent(event(MotionEvent.ACTION_MOVE, 300f, 200f, 0, 0f, InputDevice.SOURCE_TOUCHPAD))
+            v.rootView.dispatchCapturedPointerEvent(event(MotionEvent.ACTION_MOVE, 300f, 200f, 0, 0f, InputDevice.SOURCE_TOUCHPAD))
             assertEquals("the place of a finger is no movement", 3, said.size)
         }
+        rule.waitUntil("a touchpad gives the mouse back", 5000) { !v.hasPointerCapture() }
     }
 
     @Test
