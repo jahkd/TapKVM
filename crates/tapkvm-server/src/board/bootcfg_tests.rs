@@ -239,7 +239,7 @@ fn leaving_the_usb_port_a_host_port_adds_no_section() {
 /// UART belongs to that; the other one also makes the video core slower.
 #[test]
 fn the_serial_port_goes_to_the_adapter_only_when_asked() {
-    for id in ["raspberrypi/pi-3", "raspberrypi/pi-4", "raspberrypi/zero-2-w"] {
+    for id in ["raspberrypi/pi-3", "raspberrypi/pi-4", "raspberrypi/pi-400", "raspberrypi/zero-2-w"] {
         let b = crate::board::by_id(id).unwrap();
         let plain = twice(&b.install, &opts(), "").text;
         assert!(!plain.contains("enable_uart") && !plain.contains("disable-bt"), "{id}: Bluetooth and the console stay");
@@ -249,6 +249,13 @@ fn the_serial_port_goes_to_the_adapter_only_when_asked() {
         let all = &a[a.rfind("[all]").or(a.find("[all]")).unwrap()..];
         let first_all = &a[a.find("[all]").unwrap()..];
         assert!(first_all.contains("\nenable_uart=1\n") && first_all.contains("\ndtoverlay=disable-bt\n"), "{id}: {a} {all}");
+    }
+    // On a Pi 5 the header has a UART of its own, and /dev/serial0 is another connector.
+    for id in ["raspberrypi/pi-5", "raspberrypi/pi-500"] {
+        let b = crate::board::by_id(id).unwrap();
+        assert_eq!(b.serial.uart, "/dev/ttyAMA0", "{id}");
+        let a = twice(&b.install, &Options { serial: b.serial.boot.clone(), ..opts() }, "dtparam=uart0=off\n").text;
+        assert!(a.rfind("dtparam=uart0=on") > a.rfind("dtparam=uart0=off") && !a.contains("disable-bt"), "{id}: {a}");
     }
     // A value cannot add a line of its own.
     let o = Options { serial: vec!["a=1\nb=2".into()], ..opts() };

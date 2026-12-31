@@ -1161,8 +1161,7 @@ pub async fn kvm_test(axum::extract::State(app): St, h: HeaderMap, m: Method) ->
         return Err(ApiErr::bad("choose the adapter's serial port first"));
     }
     let a = app.clone();
-    let _ = tokio::task::spawn_blocking(move || a.kvm.probe(&a)).await;
-    let mut out = app.kvm.adapter_info();
+    let mut out = tokio::task::spawn_blocking(move || a.kvm.test(&a)).await.map_err(|e| ApiErr::bad(e.to_string()))?;
     out["adapter"] = json!(s.adapter.as_str());
     out["serial_port"] = json!(s.serial_port);
     Ok(Json(out))

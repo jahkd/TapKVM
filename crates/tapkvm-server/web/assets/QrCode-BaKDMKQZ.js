@@ -1,1 +1,0 @@
-import{Dn as e,Gn as t,On as n,Pn as r,jn as i}from"./app-BAlEmiZV.js";var a={class:`qr`},o=[`src`,`alt`],s=r({__name:`QrCode`,props:{svg:{},label:{}},setup(r){let s=e(()=>`data:image/svg+xml,${encodeURIComponent(r.svg)}`);return(e,c)=>(t(),i(`div`,a,[n(`img`,{src:s.value,alt:r.label},null,8,o)]))}});export{s as t};

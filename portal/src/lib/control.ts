@@ -71,7 +71,7 @@ export function useControl({ canvas, kvm, scale, send }: Options) {
   }
   function lockedPointer(e: PointerEvent | WheelEvent, wheel: number) {
     sum.dx += e.movementX || 0; sum.dy += e.movementY || 0
-    const b = e.type === 'pointercancel' ? 0 : e.buttons & 7
+    const b = e.type === 'pointercancel' ? 0 : e.buttons & 31
     if (e.type === 'pointermove' && !wheel && b === buttons) {
       sumFrame ||= requestAnimationFrame(() => sendMove(buttons | padButtons))
       return
@@ -127,7 +127,7 @@ export function useControl({ canvas, kvm, scale, send }: Options) {
       if (e.type === 'pointerdown') { lock(); return }
     }
     if (e.type === 'pointerdown') capture(e as PointerEvent)
-    buttons = e.type === 'pointercancel' ? 0 : e.buttons & 7
+    buttons = e.type === 'pointercancel' ? 0 : e.buttons & 31
     const m = at(placeOf(e), buttons | padButtons, wheel)
     if (e.type === 'pointermove') move(m)
     else now(m)
@@ -232,10 +232,12 @@ export function useControl({ canvas, kvm, scale, send }: Options) {
     locked.value = !!canvas.value && document.pointerLockElement === canvas.value
     if (!locked.value && buttons && you.value) { buttons = 0; sendMove(padButtons) }
   }
+  /** The back and forward buttons are for the source while a person controls it, and not for the history of this browser. */
+  const history = (e: Event) => { if (you.value && (e as MouseEvent).button >= 3 && (locked.value || e.target === canvas.value)) e.preventDefault() }
   const hidden = () => { if (document.hidden) allUp() }
   const listeners: [EventTarget, string, EventListener][] = [
     [window, 'keydown', onKey as EventListener], [window, 'keyup', onKey as EventListener], [window, 'blur', allUp], [document, 'visibilitychange', hidden],
-    [document, 'pointerlockchange', lockChange], [window, 'gamepadconnected', padWatch], [window, 'gamepaddisconnected', padWatch],
+    [document, 'pointerlockchange', lockChange], [window, 'mousedown', history], [window, 'mouseup', history], [window, 'gamepadconnected', padWatch], [window, 'gamepaddisconnected', padWatch],
   ]
   onMounted(() => { listeners.forEach(([t, name, f]) => t.addEventListener(name, f)); padWatch() })
   onBeforeUnmount(() => {

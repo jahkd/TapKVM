@@ -889,6 +889,63 @@ async fn the_computer_device_and_the_module_speed_over_the_api() {
     assert_eq!(h.get("/api/kvm").await.json["serial_baud"], 9600);
 }
 
+/// What the test of an adapter says about wires and settings that are wrong. Control stays
+/// available each time: typing needs only the wire to the adapter.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_adapter_test_tells_what_is_wrong() {
+    use std::io::{Read, Write};
+    use std::sync::atomic::{AtomicU8, Ordering::SeqCst};
+    const SILENT: u8 = 0;
+    const ECHO: u8 = 1;
+    const CHIP: u8 = 2;
+    const PICO: u8 = 3;
+    const PICO_LOSES_ONE: u8 = 4;
+    let rig = Rig::new("detect").await;
+    let (mut far, port) = serial_line();
+    rig.enable("relative");
+    rig.app.db.set_setting("kvm.adapter", "bridge").unwrap();
+    rig.app.db.set_setting("kvm.serial_port", &port).unwrap();
+    let what = Arc::new(AtomicU8::new(SILENT));
+    let line = what.clone();
+    std::thread::spawn(move || {
+        let mut b = [0u8; 256];
+        while let Ok(n) = far.read(&mut b) {
+            let got = &b[..n];
+            let question = crate::kvm::adapter::bridge::frame(tapkvm_hid_proto::T_PING, &[]);
+            let ping = got.windows(question.len()).any(|w| w == question);
+            let answer = match line.load(SeqCst) {
+                ECHO => got.to_vec(),
+                CHIP if got.starts_with(&[0x57, 0xAB, 0, 1]) => vec![0x57, 0xAB, 0, 0x81, 8, 0x31, 1, 0, 0, 0, 0, 0, 0, 0xBD],
+                PICO if ping => crate::kvm::adapter::bridge::frame(tapkvm_hid_proto::T_PONG, &[1, 1]),
+                PICO_LOSES_ONE if ping => {
+                    line.store(PICO, SeqCst);
+                    vec![]
+                }
+                _ => vec![],
+            };
+            far.write_all(&answer).unwrap();
+        }
+    });
+    let mut h = Http::new(&rig.app);
+    assert_eq!(h.login_web("admin", ADMIN_PW.as_str(), None).await.status, S::OK);
+    assert_eq!(h.post("/api/elevate", json!({ "password": ADMIN_PW.as_str() })).await.status, S::OK);
+    let cases = [
+        (SILENT, "silent", "one-way wiring"),
+        (ECHO, "error", "touch each other"),
+        (CHIP, "error", "CH9329 serial-to-USB module answers here at 9600 baud"),
+        (PICO_LOSES_ONE, "ok", "TapKVM HID bridge"),
+        // It answered before, so the wires are there: silence is a fault now.
+        (SILENT, "error", "is silent now"),
+    ];
+    for (kind, key, text) in cases {
+        what.store(kind, SeqCst);
+        let r = h.post("/api/kvm/test", json!({})).await.json;
+        assert!(r[key] != Value::Null && r[key] != false && r.to_string().contains(text), "{kind}: {r}");
+        let g = h.get("/api/kvm").await.json;
+        assert_eq!((&g["available"], &g["adapter"]), (&json!(true), &json!("bridge")), "{kind}: {g}");
+    }
+}
+
 /// D248 over the API: only the packaged firmware, only with elevation, never while somebody has
 /// control. The version on the Pico shows without a question from a person.
 #[tokio::test(flavor = "multi_thread")]

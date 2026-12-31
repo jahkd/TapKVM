@@ -40,8 +40,9 @@ else
   done <<<"$BOOT_OUT"
 fi
 # The boot files as an earlier --serial-adapter left them (a line can end in CR).
-adapter_port_set_up() { grep -qsE '^[[:space:]]*dtoverlay=disable-bt[[:space:]]*$' /boot/firmware/config.txt /boot/config.txt; }
-if [ "$SERIAL_ADAPTER" != 1 ] && [ "$TAPKVM_BOARD_SERIAL_SETUP" = 1 ] && adapter_port_set_up; then
+config_has() { grep -qsE "^[[:space:]]*($1)[[:space:]]*\$" /boot/firmware/config.txt /boot/config.txt; }
+adapter_port_set_up() { config_has 'dtoverlay=disable-bt|dtparam=uart0=on'; }
+if [ "$SERIAL_ADAPTER" != 1 ] && [ "$TAPKVM_BOARD_SERIAL_SETUP" = 1 ] && config_has dtoverlay=disable-bt; then
   info "Bluetooth is off in config.txt. If --serial-adapter did that and you want Bluetooth and the serial console back: delete enable_uart=1 and dtoverlay=disable-bt there, and copy the console= part from cmdline.txt.tapkvm-bak to cmdline.txt"
 fi
 if [ "$TAPKVM_BOARD_USB_GADGET" = 1 ]; then
@@ -50,7 +51,7 @@ elif [ -n "$TAPKVM_BOARD_SERIAL" ]; then
   info "remote keyboard/mouse for the HDMI source: with an adapter on $TAPKVM_BOARD_SERIAL"
   info "$TAPKVM_BOARD_ADAPTER"
   if [ "$SERIAL_ADAPTER" != 1 ] && [ "$TAPKVM_BOARD_SERIAL_SETUP" = 1 ] && ! adapter_port_set_up; then
-    info "setup-pi.sh --serial-adapter gives that port to it (the serial console and Bluetooth go off)"
+    info "setup-pi.sh --serial-adapter gives that port to it (the serial console goes off, and Bluetooth too on a Pi 4 and older)"
   fi
 else
   info "remote keyboard/mouse for the HDMI source: with an adapter (docs/HARDWARE.md)"

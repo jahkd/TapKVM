@@ -4,7 +4,7 @@ import HintText from '@/components/HintText.vue'
 import MacroEditor from '@/components/MacroEditor.vue'
 import PageForm from '@/components/PageForm.vue'
 import { BACKGROUND, api, post } from '@/lib/api'
-import { toast } from '@/lib/dialogs'
+import { confirmDialog, toast } from '@/lib/dialogs'
 import { NUMBER } from '@/lib/field'
 import { guard } from '@/lib/guard'
 import { useLoad } from '@/lib/load'
@@ -21,7 +21,7 @@ const info = shallowRef<any>(null)
 const caps = useLoad(() => api('/api/capabilities'), { perm: 'dashboard.view' })
 const usbNote = computed(() => capabilityNote(caps.data.value?.usb))
 
-const EMPTY = { enabled: false, adapter: 'gadget', serial_port: '', serial_baud: 0, mouse_mode: 'relative', rel_scale: '' as number | '', layout: 'us', jiggle_secs: '' as number | '', type_delay_ms: '' as number | '', media: false, usb_speed: 'full', usb_power: 'self', usb_ma: '' as number | '' }
+const EMPTY = { enabled: false, adapter: 'gadget', serial_port: '', serial_baud: 0, mouse_mode: 'relative', rel_scale: '' as number | '', layout: 'us', jiggle_secs: '' as number | '', type_delay_ms: '' as number | '', media: false, usb_speed: 'full', usb_power: 'self', usb_ma: '' as number | '', usb_layout: 'device', split_clicks: false }
 const form = reactive({ ...EMPTY })
 
 // While the writer is busy, its answer comes later: the card asks again for 30 seconds.
@@ -51,9 +51,10 @@ const adapter = computed(() => r.value?.adapters?.find((a: any) => a.id === form
 const serial = computed(() => !!adapter.value?.serial)
 const boardUsb = computed<string[]>(() => r.value?.board_usb_ports ?? [])
 const ports = computed<string[]>(() => [...new Set<string>([...(r.value?.ports ?? []), r.value?.serial_port])].filter(Boolean))
+const pinsPort = computed(() => [serialPins?.uart, '/dev/serial0'].find((p) => p && ports.value.includes(p)))
 /** The sketch of the bridge reads its RX pin: the USB port of its own board is the wrong port. */
 const portWarning = computed(() => (form.adapter === 'bridge' && boardUsb.value.includes(form.serial_port)
-  ? `This is the USB port of an Arduino or a similar board. The bridge sketch reads keys from its RX pin and not from this port. ${ports.value.includes('/dev/serial0') ? 'Select /dev/serial0.' : 'Select the serial port of the pins.'}` : ''))
+  ? `This is the USB port of an Arduino or a similar board. The bridge sketch reads keys from its RX pin and not from this port. ${pinsPort.value ? `Select ${pinsPort.value}.` : 'Select the serial port of the pins.'}` : ''))
 const layoutNote = computed(() => {
   const missing = r.value?.layouts?.find((l: any) => l.id === form.layout)?.missing
   return missing ? ` This layout has no key for: ${[...missing].join(' ')}` : ''
@@ -79,6 +80,34 @@ const test = guard(async () => {
     showInfo(await post('/api/kvm/test'))
     now.value = await api('/api/kvm')
   } finally { testing.value = false }
+})
+/** Only for what is saved: the box speaks with the adapter of its settings. */
+const saved = computed(() => r.value?.adapter === form.adapter && r.value?.serial_port === form.serial_port)
+const firmware = computed(() => now.value?.firmware)
+const working = shallowRef('')
+const percent = shallowRef<number | null>(null)
+async function firmwareJob(action: 'check' | 'update' | 'bootsel') {
+  working.value = action
+  const poll = action === 'update' ? window.setInterval(async () => { try { percent.value = (await api('/api/kvm', BACKGROUND)).firmware?.percent ?? percent.value } catch { /* the next one */ } }, 1000) : 0
+  try { toast((await post('/api/kvm/firmware', { action })).note) } finally {
+    clearInterval(poll)
+    working.value = ''
+    percent.value = null
+    now.value = await api('/api/kvm')
+  }
+}
+const check = guard(() => firmwareJob('check'))
+const update = guard(async () => {
+  if (await confirmDialog(`TapKVM sends firmware ${firmware.value?.packaged} over the serial wires. The keyboard and mouse stop for about half a minute. The Pico stays plugged into the source, and keeps its old firmware if something goes wrong.`, { title: 'Update the Pico?', action: 'Update' })) await firmwareJob('update')
+})
+const drive = guard(async () => {
+  if (await confirmDialog('Do this only to copy a .uf2 file by hand. First plug the USB cable of the Pico into a USB port of this TapKVM board. The serial wires stay connected. A Pico in the source stays as it is.', { title: 'Open the USB drive of the Pico?', action: 'Open the drive' })) await firmwareJob('bootsel')
+})
+const newSpeed = shallowRef(115200)
+const setSpeed = guard(async () => {
+  if (!await confirmDialog('The module stores this speed. It needs the wire from its TX pin to this board. At 115200 baud, use short wires.', { title: `Set the module to ${newSpeed.value} baud?`, action: 'Set the speed' })) return
+  toast((await post('/api/kvm/speed', { baud: newSpeed.value })).note)
+  await kvm.load()
 })
 const end = guard(async () => {
   toast((await post('/api/kvm/release')).released ? 'Control session ended' : 'Nobody was controlling')
@@ -109,6 +138,17 @@ const end = guard(async () => {
         <div><label for="kvm-serial_baud" class="label">Serial speed</label><select id="kvm-serial_baud" v-model="form.serial_baud" class="field w-full" name="serial_baud"><option v-for="b in r?.bauds" :key="b" :value="b">{{ b }}</option></select></div>
         <div class="row @xl:col-span-2"><button v-if="manage" id="kvm-test" class="btn btn-sm" type="button" :disabled="testing" @click="test">Test the adapter</button><span id="kvm-test-result" class="small" role="status"><span v-if="testing" class="muted">asking the adapter…</span><template v-else-if="info?.ok"><span class="chip ok">{{ info.description }}</span> <span class="chip" :class="info.usb_connected ? 'ok' : 'warn'">{{ info.usb_connected ? 'the source has recognised it' : 'not recognised by the source yet (its USB cable?)' }}</span></template><span v-else-if="info?.silent" class="muted">{{ info.note }}</span><span v-else-if="info" class="chip warn">{{ info.error || 'no answer' }}</span></span></div>
       </template>
+      <div v-if="serial && form.adapter === 'bridge' && saved" id="kvm-firmware" class="@xl:col-span-2">
+        <div class="row">
+          <b class="small">Firmware of the Pico</b>
+          <span class="small" role="status"><span v-if="working || firmware?.busy" class="muted">{{ working === 'update' || firmware?.percent != null ? `updating… ${percent ?? firmware?.percent ?? 0} %` : 'asking the Pico…' }}</span><span v-else-if="firmware?.pico" class="chip" :class="firmware.pico.current ? 'ok' : 'warn'">{{ firmware.pico.note }}</span><span v-else class="muted">{{ firmware?.asked ? 'This adapter does not say its version. A Pico says it from firmware 1.7.1 on.' : 'No answer yet. The version needs the wire from the Pico to this board.' }}</span></span>
+          <template v-if="manage"><button id="kvm-fw-check" class="btn btn-sm" type="button" :disabled="!!working" @click="check">Check</button><button v-if="firmware?.pico && !firmware.pico.current" id="kvm-fw-update" class="btn btn-sm btn-primary" type="button" :disabled="!!working || !!now?.controller" @click="update">Update to {{ firmware.packaged }}</button><button v-if="firmware?.pico" id="kvm-fw-drive" class="btn btn-sm" type="button" :disabled="!!working || !!now?.controller" @click="drive">Open its USB drive</button></template>
+        </div>
+        <HintText>For a Raspberry Pi Pico, Pico W, Pico 2 or Pico 2 W. An update goes over the serial wires.<template #more>The Pico takes only firmware that the TapKVM project signed, and never an older version. The source cannot change it over USB. The first install of 1.7.1 needs the BOOTSEL button one time: docs/WIRING.md.</template></HintText>
+      </div>
+      <div v-if="form.adapter === 'ch9329' && saved && manage" id="kvm-speed" class="row @xl:col-span-2"><span class="small">A faster line makes the mouse smoother.</span><label for="kvm-new-speed" class="small">New speed of the module</label><select id="kvm-new-speed" v-model="newSpeed" class="field"><option v-for="b in r?.bauds" :key="b" :value="b">{{ b }}</option></select><button id="kvm-speed-set" class="btn btn-sm" type="button" @click="setSpeed">Set the module's speed</button></div>
+      <div><label for="kvm-usb_layout" class="label">The source is</label><select id="kvm-usb_layout" v-model="form.usb_layout" class="field w-full" name="usb_layout"><option value="device">A DVR, or not sure: a plain keyboard and mouse (default)</option><option value="computer">A computer: also media keys, F13 to F24 and five mouse buttons, and it can wake from sleep</option></select><p class="muted small mt-1">After a change, the source sees the keyboard and mouse as newly plugged in.</p></div>
+      <label class="check"><input v-model="form.split_clicks" type="checkbox" name="split_clicks"> <span>With the absolute mouse, send clicks through a second, relative mouse. For Linux computers that move the pointer but ignore the clicks</span></label>
       <div><label for="kvm-mouse_mode" class="label">Mouse type</label><select id="kvm-mouse_mode" v-model="form.mouse_mode" class="field w-full" name="mouse_mode"><option value="relative">Relative: a plain USB mouse, works with almost every device, also DVRs and firmware screens (default)</option><option value="absolute">Absolute: clicks land exactly where you point, for a computer. Many DVRs take the clicks and ignore the movement</option></select></div>
       <div><label for="kvm-rel_scale" class="label">Relative mouse: pixels per mouse step (empty = 1.0)</label><input id="kvm-rel_scale" v-model="form.rel_scale" class="field w-full" name="rel_scale" type="number" step="any" min="0.1" max="10" data-setting="kvm.rel_scale" placeholder="1.0" autocomplete="off" inputmode="decimal"></div>
       <div><label for="kvm-layout" class="label">Keyboard layout of the source</label><select id="kvm-layout" v-model="form.layout" class="field w-full" name="layout"><option v-for="l in r?.layouts" :key="l.id" :value="l.id">{{ l.name }}</option></select><p id="kvm-layout-note" class="muted small mt-1">Used when TapKVM types for you (Send text, paste, macros). Keys you press yourself are passed on as they are.{{ layoutNote }}</p></div>

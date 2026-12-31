@@ -22,6 +22,8 @@ pub(crate) enum Report {
     Speed(u32, Sender<Result<SpeedChange, String>>),
     /// The firmware of a Pico (D248).
     Firmware(Job, Sender<Result<Programs, String>>),
+    /// Which other kind of adapter or speed answers on this port?
+    Find(Sender<Option<(Adapter, u32)>>),
     /// "Are you there?" for a serial adapter. The answer (what it is, and
     /// whether the HDMI source has recognised it) comes back on the channel.
     Probe(Sender<ProbeResult>),
@@ -111,7 +113,7 @@ impl Waiting {
         let bytes: &[u8] = match &r {
             Report::Mouse(b) => b,
             Report::Moved(b) => b,
-            Report::Keyboard(_) | Report::Media(_) | Report::Speed(..) | Report::Firmware(..) | Report::Probe(_) => &[],
+            Report::Keyboard(_) | Report::Media(_) | Report::Speed(..) | Report::Firmware(..) | Report::Find(_) | Report::Probe(_) => &[],
         };
         let (Some(&buttons), Some(&wheel)) = (bytes.first(), bytes.last()) else {
             return self.list.push_back((r, false));
@@ -196,6 +198,10 @@ pub(crate) fn writer(
             });
             continue;
         }
+        if let Report::Find(reply) = r {
+            let _ = reply.send(find_adapter(&mut serial, &out));
+            continue;
+        }
         if let Report::Speed(baud, reply) = r {
             let _ = reply.send(set_speed(&mut serial, &out, baud));
             continue;
@@ -246,6 +252,21 @@ pub(crate) fn writer(
     }
 }
 
+/// The kinds and speeds that adapters have when they come out of the box.
+const USUAL: [(Adapter, u32); 3] = [(Adapter::Bridge, 115_200), (Adapter::Ch9329, 9600), (Adapter::Ch9329, 115_200)];
+
+/// Ask on this port as if another adapter was there. A question types nothing.
+fn find_adapter(slot: &mut Option<(Output, SerialPort)>, out: &Output) -> Option<(Adapter, u32)> {
+    let Output::Serial { adapter, port, baud, shape } = out else { return None };
+    let found = USUAL.into_iter().filter(|k| *k != (*adapter, *baud)).find(|(kind, speed)| {
+        let other = Output::Serial { adapter: *kind, port: port.clone(), baud: *speed, shape: *shape };
+        *slot = None;
+        probe(slot, &other, *kind).is_ok()
+    });
+    *slot = None;
+    found
+}
+
 /// Speak with a Pico about its firmware (D248).
 fn firmware_job(slot: &mut Option<(Output, SerialPort)>, out: &Output, job: Job, percent: &AtomicU8) -> Result<Programs, String> {
     let Output::Serial { adapter: Adapter::Bridge, port, .. } = out else {
@@ -293,7 +314,7 @@ fn gadget_report(r: &Report, computer: bool) -> Option<(bool, Vec<u8>)> {
         Report::Keyboard(b) => return Some((true, b.to_vec())),
         Report::Mouse(b) => (if b.len() == 6 { T_MOUSE_ABS } else { T_MOUSE_REL }, b.clone()),
         Report::Media(u) => (T_MEDIA, u.to_le_bytes().to_vec()),
-        Report::Moved(_) | Report::Speed(..) | Report::Firmware(..) | Report::Probe(_) => return None,
+        Report::Moved(_) | Report::Speed(..) | Report::Firmware(..) | Report::Find(_) | Report::Probe(_) => return None,
     };
     Some((false, if computer { [vec![report_id(kind)?], data].concat() } else { data }))
 }
@@ -593,6 +614,12 @@ fn probe(slot: &mut Option<(Output, SerialPort)>, out: &Output, adapter: Adapter
             return Err(NoAnswer::Fault(format!("{}: {e}", port.display())));
         }
     };
+    if got.windows(request.len()).any(|w| w == request) {
+        return Err(NoAnswer::Fault(format!(
+            "{} hears its own question. Do the wires on the TX and RX pins of this board touch each other?",
+            port.display()
+        )));
+    }
     Err(if got.is_empty() {
         NoAnswer::Silent(format!(
             "No answer on {} at {baud} baud. This is normal with one-way wiring: keys can still work, but TapKVM cannot confirm the adapter. To check it, take control in Live preview and type.",

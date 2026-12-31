@@ -18,7 +18,8 @@ export function fakeBox(answers: Record<string, Answer>, perms: string[]) {
     sent.push({ what, body })
     if (!(what in answers)) return new Response(JSON.stringify({ error: `no answer for ${what}` }), { status: 404 })
     const a = answers[what]
-    const v = typeof a === 'function' ? a(body) : a
+    let v = typeof a === 'function' ? a(body) : a
+    if (v instanceof Promise) v = await v
     return v instanceof Response ? v : new Response(JSON.stringify(v))
   }))
   // jsdom has no layout: each field counts as visible.

@@ -67,7 +67,7 @@ export const tapkvmKeys = (() => {
     if (/^[a-z]$/i.test(k)) return `Key${k.toUpperCase()}`;
     if (/^[0-9]$/.test(k)) return `Digit${k}`;
     if (NAMED[k]) return NAMED[k];
-    if (/^(Enter|Escape|Backspace|Tab|Delete|Insert|Home|End|PageUp|PageDown|Arrow(Up|Down|Left|Right)|F([1-9]|1[0-2]))$/.test(k)) return k;
+    if (/^(Enter|Escape|Backspace|Tab|Delete|Insert|Home|End|PageUp|PageDown|Arrow(Up|Down|Left|Right)|F([1-9]|1[0-9]|2[0-4])|Media(PlayPause|TrackNext|TrackPrevious|Stop)|AudioVolume(Mute|Up|Down))$/.test(k)) return k;
     return "";
   }
 

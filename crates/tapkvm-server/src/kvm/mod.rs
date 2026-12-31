@@ -186,6 +186,8 @@ pub struct Kvm {
     /// Which firmware is on the Pico, asked one time after it answered. `Some(None)`: it does not
     /// say (older firmware, or an Arduino). `None`: not asked yet, as with one-way wiring.
     pico: Mutex<Option<Option<Programs>>>,
+    /// The adapter gave an answer since these settings are in use, so both data wires are there.
+    answered: std::sync::atomic::AtomicBool,
     /// Where the writer thread sends reports now (gadget files or a serial adapter, D72).
     output: Arc<Mutex<Output>>,
     /// What the serial adapter last said about itself (`None` = not asked yet).
@@ -215,6 +217,7 @@ impl Default for Kvm {
             percent: Arc::default(),
             firmware: Mutex::new(None),
             pico: Mutex::new(None),
+            answered: Default::default(),
             output: Arc::new(Mutex::new(Output::Gadget {
                 keyboard: "/dev/hidg0".into(),
                 mouse: "/dev/hidg1".into(),
@@ -351,6 +354,7 @@ impl Kvm {
         if *cur != want {
             *cur = want;
             *self.pico.lock().unwrap() = None;
+            self.answered.store(false, Ordering::Relaxed);
             *self.late.lock().unwrap() = None;
             *self.adapter_info.lock().unwrap() = None;
             *self.last_error.lock().unwrap() = None;
@@ -360,17 +364,34 @@ impl Kvm {
     /// Ask the serial adapter whether it is there. Blocks for up to a few
     /// seconds: call it from a blocking task.
     pub fn probe(&self, app: &App) -> ProbeResult {
+        self.probe_with(app, false)
+    }
+
+    /// `sure`: ask a silent adapter a second time. The question that TapKVM asks by itself does
+    /// that only after an earlier answer: with one-way wiring it would only hold up the keys.
+    fn probe_with(&self, app: &App, sure: bool) -> ProbeResult {
         self.refresh_output(app);
         let asked = self.output.lock().unwrap().clone();
-        let (tx, rx) = channel();
         let mut late = None;
-        let res = match self.sender(app) {
-            Some(s) if s.send(Report::Probe(tx)).is_ok() => rx.recv_timeout(Duration::from_secs(3)).unwrap_or_else(|_| {
-                late = Some(rx);
-                Err(NoAnswer::Busy)
-            }),
-            _ => Err(NoAnswer::Fault("the keyboard/mouse writer is not running".into())),
+        let mut question = || {
+            let (tx, rx) = channel();
+            match self.sender(app) {
+                Some(s) if s.send(Report::Probe(tx)).is_ok() => rx.recv_timeout(Duration::from_secs(3)).unwrap_or_else(|_| {
+                    late = Some(rx);
+                    Err(NoAnswer::Busy)
+                }),
+                _ => Err(NoAnswer::Fault("the keyboard/mouse writer is not running".into())),
+            }
         };
+        let mut res = question();
+        if matches!(res, Err(NoAnswer::Silent(_))) && (sure || self.answered.load(Ordering::Relaxed)) {
+            res = question(); // one lost byte is no silence
+        }
+        match &res {
+            Ok(_) => self.answered.store(true, Ordering::Relaxed),
+            Err(NoAnswer::Silent(_)) if self.answered.load(Ordering::Relaxed) => res = Err(NoAnswer::Fault(NOW_SILENT.into())),
+            _ => {}
+        }
         if res.is_err() {
             *self.pico.lock().unwrap() = None; // the next one that answers can be another Pico
         } else if matches!(asked, Output::Serial { adapter: Adapter::Bridge, .. }) && self.pico.lock().unwrap().is_none() {
@@ -384,6 +405,27 @@ impl Kvm {
             *self.adapter_info.lock().unwrap() = Some(res.clone());
         }
         res
+    }
+
+    /// The test that a person starts: [`Self::probe`], and without a good answer also the other
+    /// kinds of adapter and speeds. Blocks for some seconds.
+    pub fn test(&self, app: &App) -> serde_json::Value {
+        let r = self.probe_with(app, true);
+        let mut out = self.adapter_info();
+        if matches!(r, Err(NoAnswer::Silent(_) | NoAnswer::Fault(_))) && self.controller().is_none() {
+            let (tx, rx) = channel();
+            let found = self
+                .sender(app)
+                .filter(|s| s.send(Report::Find(tx)).is_ok())
+                .and_then(|_| rx.recv_timeout(Duration::from_secs(10)).ok()?);
+            if let Some((kind, baud)) = found {
+                out = serde_json::json!({
+                    "ok": false, "found": { "adapter": kind.as_str(), "baud": baud },
+                    "error": format!("A {} answers here at {baud} baud. Select this adapter and speed, and save.", kind.label()),
+                });
+            }
+        }
+        out
     }
 
     /// Store another line speed in a CH9329 module. Blocks for some seconds.
@@ -1028,6 +1070,8 @@ pub fn usb_help(state: &str) -> Option<&'static str> {
 
 /// Stands beside the buttons of a phone, so it is short.
 const FIRMWARE_BUSY: &str = "TapKVM works on the firmware of the keyboard/mouse adapter now. Wait until it is done";
+/// Keys can still arrive, so control stays available.
+const NOW_SILENT: &str = "The keyboard/mouse adapter gave answers before, and is silent now. Keys can still work. Check its power, its USB cable and the wire from its TX pin to the RX pin of this board";
 const NOT_CONFIRMED: &str = "Keyboard/mouse adapter not confirmed";
 /// Safe for every adapter: the TX of a 5 V one must never go directly to the board.
 const ANSWER_WIRE: &str = "If the keys do not arrive, check the port, the speed and two wires: board TX to adapter RX, and GND to GND. \
@@ -1040,7 +1084,8 @@ pub fn port_warning(s: &KvmSettings, board_usb: &[String], ports: &[String]) -> 
     if s.adapter != Adapter::Bridge || !board_usb.contains(&s.serial_port) {
         return None;
     }
-    let header = if ports.iter().any(|p| p == "/dev/serial0") { "Select /dev/serial0" } else { "Select the serial port of the pins" };
+    let pins = ports.iter().find(|p| **p == crate::board::current().serial.uart).or_else(|| ports.iter().find(|p| *p == "/dev/serial0"));
+    let header = pins.map_or_else(|| "Select the serial port of the pins".to_string(), |p| format!("Select {p}"));
     Some(format!(
         "{} is the USB port of an Arduino or a similar board. The bridge sketch reads keys from its RX pin and not from this port. {header}.",
         s.serial_port

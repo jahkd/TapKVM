@@ -49,6 +49,8 @@ power_led = { chip = "pinctrl-rp1", line = 22, pin = "pin 15 (GPIO22)" }
 
 [serial]
 # The header UART for a keyboard/mouse adapter (D134).
-uart = "/dev/serial0"
+# /dev/serial0 is the small debug connector here. raspi-config also uses uart0 for the header.
+uart = "/dev/ttyAMA0"
 pins = "pins 8 (TX) and 10 (RX)"
-note = "enable_uart=1 and no serial console (raspi-config)"
+note = "setup-pi.sh --serial-adapter sets it up"
+boot = ["dtparam=uart0=on"]

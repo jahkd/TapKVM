@@ -38,6 +38,20 @@ it('sends nothing for a password that is too short', async () => {
   w.unmount()
 })
 
+it('starts no timer for an answer that comes after the page is gone', async () => {
+  vi.useFakeTimers()
+  let answer: (state: unknown) => void = () => {}
+  let late = false
+  const { w } = await join({ 'GET /api/setup/status': () => (late ? new Promise((r) => { answer = r }) : STATE) })
+  late = true
+  await vi.advanceTimersByTimeAsync(5000)
+  w.unmount()
+  answer(STATE)
+  await vi.advanceTimersByTimeAsync(0)
+  await flushPromises()
+  expect(vi.getTimerCount()).toBe(0)
+})
+
 it('shows the form again with the reason when the join fails', async () => {
   vi.useFakeTimers()
   let state: any = STATE

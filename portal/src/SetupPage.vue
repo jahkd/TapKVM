@@ -54,11 +54,15 @@ async function rescan() {
 // joins, so a request without an answer is not an error. When the join fails, the hotspot
 // comes back with the reason, and the form shows again.
 let timer: ReturnType<typeof setTimeout> | undefined
+/** The join that the page follows. An answer that comes late, for an older one, changes nothing. */
+let current = 0
+const stop = () => { clearTimeout(timer); return ++current }
 function follow() {
-  clearTimeout(timer)
+  const mine = stop()
   let away = false
   const look = async () => {
     const s = await rawApi('/api/setup/status').catch(() => null)
+    if (mine !== current) return
     if (!s || s.connecting) away = true
     else if (away && s.mode === 'hotspot' && s.last_error) {
       failed.value = s.last_error
@@ -70,7 +74,7 @@ function follow() {
   }
   timer = setTimeout(look, 5000)
 }
-onUnmounted(() => clearTimeout(timer))
+onUnmounted(stop)
 async function connect() {
   await rawApi('/api/setup/connect', { body: { ssid: form.ssid, password: form.password || null } })
   joining.value = form.ssid

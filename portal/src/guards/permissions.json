@@ -79,6 +79,8 @@
     {"route":"POST /api/settings","perm":"settings.manage","body":{"audio_enabled":true}},
     {"route":"POST /api/kvm","perm":"security.manage","body":{"jiggle_secs":0}},
     {"route":"POST /api/kvm/test","perm":"security.manage"},
+    {"route":"POST /api/kvm/speed","perm":"security.manage","body":{"baud":9600}},
+    {"route":"POST /api/kvm/firmware","perm":"security.manage","body":{"action":"check"}},
     {"route":"POST /api/kvm/release","perm":"kvm.control"},
     {"route":"POST /api/jobs/lynis_scan","perm":"security.manage","body":{"every":"weekly"}},
     {"route":"POST /api/jobs/lynis_update","perm":"security.manage","body":{"every":"weekly"}},

@@ -633,10 +633,8 @@ pub async fn execute(db: &Db, app: Option<&App>, c: Ctl) -> anyhow::Result<Value
         Ctl::Kvm { test } => {
             let a = app.ok_or_else(|| anyhow::anyhow!("this needs the running server"))?;
             let s = crate::kvm::KvmSettings::load(a);
-            if test && s.adapter.is_serial() && !s.serial_port.is_empty() {
-                // Waits for the adapter (under half a second) on this worker thread.
-                let _ = tokio::task::block_in_place(|| a.kvm.probe(a));
-            }
+            // Waits for the adapter (some seconds at most) on this worker thread.
+            let asked = (test && s.adapter.is_serial() && !s.serial_port.is_empty()).then(|| tokio::task::block_in_place(|| a.kvm.test(a)));
             let (available, note) = a.kvm.availability(a);
             let ports = crate::kvm::serial_ports();
             json!({
@@ -646,7 +644,7 @@ pub async fn execute(db: &Db, app: Option<&App>, c: Ctl) -> anyhow::Result<Value
                 "enabled": s.enabled, "adapter": s.adapter.as_str(), "adapter_label": s.adapter.label(),
                 "serial_port": s.serial_port, "serial_baud": s.serial_baud, "mouse_mode": s.mode.as_str(),
                 "available": available, "note": note, "usb_state": crate::kvm::usb_state(),
-                "adapter_info": a.kvm.adapter_info(), "ports": ports, "firmware": a.kvm.firmware_json(),
+                "adapter_info": asked.unwrap_or_else(|| a.kvm.adapter_info()), "ports": ports, "firmware": a.kvm.firmware_json(),
             })
         }
         Ctl::Tools { enable, once } => {

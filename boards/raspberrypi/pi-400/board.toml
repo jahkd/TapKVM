@@ -51,4 +51,6 @@ power_led = { chip = "pinctrl-bcm2711", line = 22, pin = "pin 15 (GPIO22)" }
 # The header UART for a keyboard/mouse adapter (D134).
 uart = "/dev/serial0"
 pins = "pins 8 (TX) and 10 (RX)"
-note = "enable_uart=1 and no serial console (raspi-config)"
+note = "setup-pi.sh --serial-adapter sets it up: no serial console, no Bluetooth"
+# As on the Pi 4 (D195).
+boot = ["enable_uart=1", "dtoverlay=disable-bt"]

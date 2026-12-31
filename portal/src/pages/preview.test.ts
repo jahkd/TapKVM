@@ -152,6 +152,19 @@ describe('control', () => {
     await w.get('#pv-canvas').trigger('pointerdown', { clientX: 320, clientY: 90, buttons: 1, pointerType: 'mouse' })
     expect(s.sent.at(-1)).toMatchObject({ type: 'kvm_pointer', x: 0.5, y: 0.25, buttons: 1 })
   })
+  it('sends the back and forward buttons to the source, and not to the history of the browser', async () => {
+    const s = await playing()
+    const canvas = w.get('canvas').element
+    const down = () => { const e = new MouseEvent('mousedown', { button: 3, buttons: 8, bubbles: true, cancelable: true }); canvas.dispatchEvent(e); return e.defaultPrevented }
+    expect(down(), 'only while the person has control').toBe(false)
+    s.tell(mine)
+    await flushPromises()
+    expect(down()).toBe(true)
+    for (const buttons of [8, 16, 31]) {
+      canvas.dispatchEvent(new PointerEvent('pointerdown', { clientX: 320, clientY: 90, buttons, bubbles: true, cancelable: true }))
+      expect(s.sent.at(-1)).toMatchObject({ type: 'kvm_pointer', buttons })
+    }
+  })
   it('turns a tap into a click, and a touch that moves into a drag from its start', async () => {
     const s = await playing()
     s.tell(mine)

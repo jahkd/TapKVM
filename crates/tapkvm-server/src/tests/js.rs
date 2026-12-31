@@ -95,7 +95,10 @@ fn keyboard_events_become_physical_key_codes() {
     assert_eq!(k(&mut c, r#"{ key: " " }"#), r#""Space""#);
     assert_eq!(k(&mut c, r#"{ key: "ArrowLeft" }"#), r#""ArrowLeft""#);
     assert_eq!(k(&mut c, r#"{ key: "F12" }"#), r#""F12""#);
-    assert_eq!(k(&mut c, r#"{ key: "F13" }"#), r#""""#);
+    assert_eq!(k(&mut c, r#"{ key: "F13" }"#), r#""F13""#);
+    assert_eq!(k(&mut c, r#"{ key: "F24" }"#), r#""F24""#);
+    assert_eq!(k(&mut c, r#"{ key: "MediaPlayPause" }"#), r#""MediaPlayPause""#);
+    assert_eq!(k(&mut c, r#"{ key: "F25" }"#), r#""""#);
     assert_eq!(k(&mut c, r#"{ key: "é" }"#), r#""""#, "unknown keys send nothing");
     assert_eq!(k(&mut c, "{}"), r#""""#);
 }

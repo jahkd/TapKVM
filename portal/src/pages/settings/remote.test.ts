@@ -90,6 +90,45 @@ describe('keyboard and mouse', () => {
       expect(w.get('#kvm-layout-note').text()).toContain('no key for: ñ')
     } finally { vi.useRealTimers() }
   })
+  it('offers new firmware for a Pico only after its answer, and installs it after a yes', async () => {
+    const fw = { packaged: '1.7.1', busy: false, percent: null, asked: false, pico: null as any }
+    box.answers['GET /api/kvm'] = { ...kvm, firmware: fw }
+    let w = await openPage(Remote)
+    expect(w.get('#kvm-firmware').text()).toContain('No answer yet')
+    expect(w.find('#kvm-fw-update, #kvm-fw-drive').exists()).toBe(false)
+    w.unmount()
+    box.answers['GET /api/kvm'] = { ...kvm, firmware: { ...fw, asked: true, pico: { version: '1.7.0', current: false, note: 'The Pico has firmware 1.7.0.' } } }
+    box.answers['POST /api/kvm/firmware'] = { note: 'The Pico now runs firmware 1.7.1.' }
+    w = await openPage(Remote)
+    await w.get('#kvm-fw-update').trigger('click')
+    await answerConfirm(false)
+    expect(bodies('POST /api/kvm/firmware')).toEqual([])
+    await w.get('#kvm-fw-update').trigger('click')
+    await answerConfirm(true)
+    await flushPromises()
+    expect(bodies('POST /api/kvm/firmware')).toEqual([{ action: 'update' }])
+    // Another adapter in the form, not saved yet: nothing about a Pico.
+    await w.get('#kvm-adapter').setValue('ch9329')
+    expect(w.find('#kvm-firmware, #kvm-speed').exists()).toBe(false)
+  })
+  it('blocks the update while somebody has control', async () => {
+    box.answers['GET /api/kvm'] = { ...kvm, controller: { user: 'ann', since_s: 5 }, firmware: { packaged: '1.7.1', pico: { version: '1.7.0', current: false, note: 'old' } } }
+    const w = await openPage(Remote)
+    expect(w.get('#kvm-fw-update').attributes('disabled')).toBeDefined()
+    expect(w.get('#kvm-fw-drive').attributes('disabled')).toBeDefined()
+  })
+  it('sets the speed of a CH9329, and sends the kind of source', async () => {
+    box.answers['GET /api/kvm'] = { ...kvm, adapter: 'ch9329', serial_baud: 9600, usb_layout: 'computer', split_clicks: true }
+    box.answers['POST /api/kvm/speed'] = { note: 'done' }
+    const w = await openPage(Remote)
+    await w.get('#kvm-speed-set').trigger('click')
+    await answerConfirm(true)
+    await flushPromises()
+    expect(bodies('POST /api/kvm/speed')).toEqual([{ baud: 115200 }])
+    await w.get('#kvm-form').trigger('submit')
+    await flushPromises()
+    expect(bodies('POST /api/kvm')[0]).toMatchObject({ usb_layout: 'computer', split_clicks: true })
+  })
   it('hides the macro editor from an account that cannot change macros', async () => {
     box.answers['GET /api/kvm/macros'] = { can_edit: false, macros: [] }
     expect((await openPage(Remote)).find('#kvm-macros').exists()).toBe(false)
