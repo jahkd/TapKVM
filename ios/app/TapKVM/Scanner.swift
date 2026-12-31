@@ -13,7 +13,7 @@ struct ScanSheet: View {
 
     var body: some View {
         Title("Scan pairing code")
-        Small("On the box's admin page, open Clients and add a client. Then point the camera at the code.")
+        Small("On the box's admin page, open Clients & users and add a client. Then point the camera at the code.")
         switch allowed {
         case .authorized where AVCaptureDevice.default(for: .video) != nil:
             CameraView { m.code($0) }.aspectRatio(1, contentMode: .fit).frame(maxWidth: 420).clipShape(.rect(cornerRadius: 16)).frame(maxWidth: .infinity)

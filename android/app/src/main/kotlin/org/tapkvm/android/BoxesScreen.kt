@@ -179,7 +179,7 @@ private fun Empty(m: AppModel) {
         Badge(Icons.Outlined.Dns, size = 88)
         Text("No boxes yet", style = MaterialTheme.typography.headlineSmall)
         Text(
-            "On the box's admin page, open Clients and add a client. Then scan the pairing code that it shows.",
+            "On the box's admin page, open Clients & users and add a client. Then scan the pairing code that the page shows.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,

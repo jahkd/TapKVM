@@ -241,7 +241,7 @@ private fun PairingCode(m: AppModel, s: Sheet.SignIn, password: () -> Unit) {
     var code by remember(s.address) { mutableStateOf("") }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
-    Small("On the admin page of the box, open Clients & users and make a pairing code. It is valid for 10 minutes.")
+    Small("The box makes the code: on its admin page, open Clients & users and select Pairing code. It is valid for 10 minutes.")
     OutlinedTextField(
         value = code,
         onValueChange = { new ->
@@ -385,7 +385,7 @@ private fun Pair(m: AppModel, s: Sheet.Pair) {
     Fingerprint(s.link.fingerprint)
     if (s.fromOtherApp) {
         // A link from another app or a web page can come from anyone (Android audit, D177).
-        Small("This code comes from another app. Pair only if your box's admin page shows this code now.", error = true)
+        Small("Another app opened this pairing link. Pair only if the admin page of your box shows the same code now.", error = true)
     } else {
         Small("The code gives the certificate, so there is nothing to compare.")
     }

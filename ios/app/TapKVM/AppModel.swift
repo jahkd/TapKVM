@@ -128,7 +128,7 @@ struct System {
 }
 
 let takeControlFirst = "Take control first."
-let usePairingCode = "To add a box over the internet, scan its pairing code."
+let usePairingCode = "To add a box over the internet, scan its pairing code from the box's admin page."
 
 /// The state of the app and what each tap does, as AppModel.kt of the Android app. The
 /// screens draw this. The tests use it with a stand-in for the engine.

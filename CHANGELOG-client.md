@@ -33,6 +33,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ### Changed
 
+- **The texts about the pairing code say where it comes from.** The admin page of the box makes the code, and each app only takes it.
 - **Desktop: a recording is one video file (`.mkv`) with picture and sound.** VLC and other players open it with a double-click. Before, the picture was a raw `.h264` file that VLC did not play, and the sound was in a second file. Where the source has no sound, the file has silence, so that each player starts at the first picture (D230).
 - Android: each box keeps its own picture size. A double tap changes full screen only while you watch.
 - Desktop: the names of snapshots and recordings have the local time. Before, they had UTC.

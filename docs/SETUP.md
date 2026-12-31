@@ -222,7 +222,7 @@ Install the client on each computer that must show the box ([CLIENT.md](CLIENT.m
 
 1. Select the box under *On this network*, or type its address under *Add by address*. Then push **Add…**.
 2. Compare the fingerprint of the certificate with the one on the dashboard of the box, then accept it.
-3. Sign in with a user name and password. Or tick *Use a 6-digit pairing code from the admin*. Then enter the code from **Clients & users → Add a client** (valid 10 minutes).
+3. Sign in with a user name and password. Or tick *Use a 6-digit pairing code from the admin page*. Then enter the code from **Clients & users → Add a client** (valid 10 minutes).
 
 A screen that only shows the box can be a TV on a Pi 3B or newer with a desktop. For such a screen, turn on **Preferences → Full screen at login** ([CLIENT.md](CLIENT.md#full-screen-at-login-kiosk)).
 

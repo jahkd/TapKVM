@@ -71,7 +71,7 @@ private struct EmptyList: View {
         VStack(spacing: 16) {
             Badge(icon: "server.rack", size: 88)
             Text("No boxes yet").font(.title2)
-            Small("On the box's admin page, open Clients and add a client. Then scan the pairing code that it shows.").multilineTextAlignment(.center)
+            Small("On the box's admin page, open Clients & users and add a client. Then scan the pairing code that the page shows.").multilineTextAlignment(.center)
             ViewThatFits {
                 HStack { buttons }
                 VStack { buttons }

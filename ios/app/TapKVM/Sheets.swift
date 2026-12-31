@@ -144,7 +144,7 @@ private struct PairingCode: View {
     @FocusState private var typing: Bool
 
     var body: some View {
-        Small("On the admin page of the box, open Clients & users and make a pairing code. It is valid for 10 minutes.")
+        Small("The box makes the code: on its admin page, open Clients & users and select Pairing code. It is valid for 10 minutes.")
         TextField("Pairing code (6 digits)", text: $code).keyboardType(.numberPad).font(.title2.monospaced()).modifier(Framed())
             .focused($typing).disabled(s.busy).onAppear { typing = true }
             .onChange(of: code) { before, now in
@@ -170,7 +170,7 @@ private struct PairSheet: View {
         Fingerprint(of: s.link.fingerprint)
         if s.fromOtherApp {
             // A link from another app or a web page can come from anyone (D177).
-            Small("This code comes from another app. Pair only if your box's admin page shows this code now.", error: true)
+            Small("Another app opened this pairing link. Pair only if the admin page of your box shows the same code now.", error: true)
         } else {
             Small("The code gives the certificate, so there is nothing to compare.")
         }

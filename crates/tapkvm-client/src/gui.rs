@@ -2379,7 +2379,7 @@ impl TapKvmApp {
     fn login_ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, address: String, info: net::ServerInfo, fingerprint: String) {
         ui.heading(format!("Sign in to \"{}\"", info.name));
         ui.weak(&address);
-        ui.checkbox(&mut self.use_pairing, "Use a 6-digit pairing code from the admin");
+        ui.checkbox(&mut self.use_pairing, "Use a 6-digit pairing code from the admin page");
         let mut enter = false;
         let entered = |ui: &egui::Ui, r: egui::Response| r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         egui::Grid::new("login").num_columns(2).spacing([16.0, 10.0]).show(ui, |ui| {

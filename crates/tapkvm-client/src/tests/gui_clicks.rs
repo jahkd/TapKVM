@@ -585,7 +585,7 @@ fn the_certificate_and_sign_in_screens() {
     assert!(matches!(&a.screen, Screen::Login { fingerprint, .. } if *fingerprint == "cd".repeat(32)));
     let p = w.frames(&mut a, 2);
     assert!(p.has("Sign in to \"New box\"") && p.has("Username") && p.has("Authenticator code"), "{}", p.all());
-    w.click(&mut a, "Use a 6-digit pairing code from the admin");
+    w.click(&mut a, "Use a 6-digit pairing code from the admin page");
     assert!(a.use_pairing);
     let p = w.frames(&mut a, 2);
     assert!(p.has("Pairing code") && !p.has("Username"), "{}", p.all());
