@@ -58,7 +58,8 @@ pair() ( # pair DIR NAME SERVER CLIENT: in a subshell, so its server ends with i
   pw=$(python3 -c 'import secrets; print(secrets.token_hex(18))')
   { "$server" init --credentials-file "$d/credentials" \
     && "$server" admin --offline user add compat --role admin --password "$pw" \
-    && "$server" admin --offline settings set kvm.enabled 1; } > "$d/setup.log" 2>&1 || { cat "$d/setup.log"; bad "set up the server"; exit 1; }
+    && "$server" admin --offline settings set kvm.enabled 1 \
+    && "$server" admin --offline settings set kvm.mouse_mode absolute; } > "$d/setup.log" 2>&1 || { cat "$d/setup.log"; bad "set up the server"; exit 1; }
   "$server" serve --backend test --https-port "$port" --http-port 0 --no-netd > "$d/server.log" 2>&1 & pid=$!
   for _ in $(seq 60); do curl -skf "https://127.0.0.1:$port/api/info" > "$d/info" 2>/dev/null && break; sleep 0.5; done
   [ -s "$d/info" ] || { tail -20 "$d/server.log"; bad "the server does not answer"; exit 1; }
@@ -75,7 +76,8 @@ pair() ( # pair DIR NAME SERVER CLIENT: in a subshell, so its server ends with i
   # An A is usage 0x04, in the first key place of the 8-byte keyboard report.
   if python3 -c 'import sys; b = open(sys.argv[1], "rb").read(); sys.exit(not any(b[i + 2] == 4 for i in range(0, len(b) - 7, 8)))' "$d/keyboard"; then ok "the key arrived at the USB keyboard"; else bad "no A at the USB keyboard"; fi
   # Taking control writes reports too, so look for the position that the client sent
-  # (0.25, 0.75 of 32767, in the 6-byte report: buttons, x, y, wheel).
+  # (0.25, 0.75 of 32767, in the 6-byte report: buttons, x, y, wheel). The absolute type is
+  # set above, because the default is relative from 1.7.0 (D240).
   if python3 -c 'import struct, sys; b = open(sys.argv[1], "rb").read(); r = [struct.unpack("<BHHb", b[i:i + 6]) for i in range(0, len(b) - 5, 6)]; sys.exit(not any(abs(x - 8192) < 3 and abs(y - 24575) < 3 for _, x, y, _ in r))' "$d/mouse"; then ok "the pointer arrived at the USB mouse"; else bad "the pointer did not arrive at the USB mouse"; fi
   [ "$fail" = 0 ] || tail -20 "$d/server.log"
   exit "$fail"
