@@ -10,7 +10,9 @@ import androidx.compose.ui.test.MouseButton
 import androidx.compose.ui.geometry.Offset
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.view.InputDevice
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.SurfaceView
 import android.view.View
 import android.view.ViewGroup
@@ -154,6 +156,53 @@ class ScreensTest {
         rule.runOnIdle { assertEquals(null, m.defaultBox) }
         rule.onNodeWithTag("start-after-boot").performScrollTo().assertIsOff()
         rule.onNodeWithTag("kiosk").performScrollTo().assertIsOff()
+    }
+
+    @Test
+    fun aCapturedMouseGivesItsMovementsButtonsAndWheel() {
+        val said = mutableListOf<String>()
+        val out = object : RealMouseOut {
+            override fun at(x: Float, y: Float, buttons: Int) { said += "at" }
+            override fun by(dx: Float, dy: Float, buttons: Int) { said += "by ${dx * 1000} ${dy * 500} $buttons" }
+            override fun turn(x: Float, y: Float, buttons: Int, steps: Int) { said += "turn $buttons $steps" }
+        }
+        lateinit var v: View
+        rule.setContent { v = LocalView.current }
+        fun event(action: Int, dx: Float, dy: Float, buttons: Int, wheel: Float, source: Int): MotionEvent {
+            val at = MotionEvent.PointerCoords().apply { x = dx; y = dy; setAxisValue(MotionEvent.AXIS_VSCROLL, wheel) }
+            val p = MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_MOUSE }
+            return MotionEvent.obtain(0, 0, action, 1, arrayOf(p), arrayOf(at), 0, buttons, 1f, 1f, 0, 0, source, 0)
+        }
+        rule.runOnIdle {
+            val c = CapturedMouse(v, out) { 1000 to 500 }
+            c.take()
+            val mouse = InputDevice.SOURCE_MOUSE_RELATIVE
+            v.dispatchCapturedPointerEvent(event(MotionEvent.ACTION_MOVE, 20f, -10f, 0, 0f, mouse).apply { addBatch(1, arrayOf(MotionEvent.PointerCoords().apply { x = 5f; y = 0f }), 0) })
+            v.dispatchCapturedPointerEvent(event(MotionEvent.ACTION_MOVE, 0f, 0f, MotionEvent.BUTTON_SECONDARY, 0f, mouse))
+            v.dispatchCapturedPointerEvent(event(MotionEvent.ACTION_SCROLL, 0f, 0f, 0, -1f, mouse))
+            assertEquals(listOf("by 25.0 -10.0 0", "by 0.0 0.0 2", "turn 0 -1"), said)
+            v.dispatchCapturedPointerEvent(event(MotionEvent.ACTION_MOVE, 300f, 200f, 0, 0f, InputDevice.SOURCE_TOUCHPAD))
+            assertEquals("the place of a finger is no movement", 3, said.size)
+        }
+    }
+
+    @Test
+    fun theTextGoesToTheSourceWithSend() {
+        e.boxes = SIGNED_IN
+        e.stream = e.stream.replace("\"control\":false", "\"control\":true")
+        m.poll()
+        m.open(m.boxes.single())
+        m.poll()
+        show { ViewerScreen(m, m.screen as Screen.Viewer, {}) {} }
+        rule.onNodeWithContentDescription("Show keys").performClick()
+        rule.onNodeWithTag("send").assertIsNotEnabled()
+        rule.onNodeWithTag("typing").performTextInput("admin 12")
+        rule.runOnIdle { assertFalse(e.calls.any { it.startsWith("typed") }) }
+        rule.onNodeWithTag("send").performClick()
+        rule.runOnIdle { assertEquals(listOf("typed admin 12 []"), e.calls.filter { it.startsWith("typed") }) }
+        rule.onNodeWithTag("send").assertIsNotEnabled()
+        rule.onNodeWithTag("key-Enter").performClick()
+        rule.runOnIdle { assertEquals("key Enter []", e.calls.last { it.startsWith("key") }) }
     }
 
     @OptIn(ExperimentalTestApi::class)

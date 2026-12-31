@@ -128,8 +128,7 @@ struct ViewerTests {
         m.moveBy(0.5, 0.5, held: true)
         m.wheel(0.5, 0.5, 1)
         m.key("Enter")
-        m.typing("", "a")
-        m.backspace()
+        #expect(!m.sendTyped("a"), "the field keeps the text")
         m.sendText("abc")
         m.sendSpecial(1)
         m.playMacro("Open menu")
@@ -158,14 +157,15 @@ struct ViewerTests {
         })
     }
 
-    @Test func typingSendsWhatChanged() async {
+    @Test func aTypedTextGoesOnlyWithSend() async {
         await b.watching()
         await b.inControl()
         m.toggleHeld("ShiftLeft")
-        m.typing("helo", "hello")
-        #expect(b.e.calls("key").count == 1, "one Backspace takes the o away")
-        #expect(b.e.calls("typed") == [#"typed held=["ShiftLeft"] text=lo"#])
-        #expect(m.held.isEmpty, "a held key counts for one key")
+        #expect(m.sendTyped("hello"))
+        #expect(b.e.calls("typed") == [#"typed held=["ShiftLeft"] text=hello"#])
+        #expect(m.held.isEmpty, "a held key counts for one text")
+        #expect(m.sendTyped(""))
+        #expect(b.e.calls("key") == ["key code=Enter held=[]"], "Send in an empty field is Enter")
     }
 
     @Test func whatTheSourceFeelsAtOnceIsAskedFirst() async {

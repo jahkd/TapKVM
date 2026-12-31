@@ -307,7 +307,7 @@ class TapKvmActivity : ComponentActivity() {
         }
         lastScreen[0] = m.screen
         val locked = rotationLocked()
-        requestedOrientation = orientationFor(m.screen, locked, portraitBefore[0])
+        requestedOrientation = orientationFor(m.screen, locked, portraitBefore[0], isComputer(this) || isInMultiWindowMode)
         // No picture of the remote screen or the sign-in in Recents (Android audit, D177).
         setRecentsScreenshotEnabled(recentsPictureAllowed(m.screen, m.sheet))
         when (val s = m.screen) {

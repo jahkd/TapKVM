@@ -167,10 +167,11 @@ These items work:
   details* and *Reconnect*. The box answers each action, and the app shows the answer.
   The app asks before Ctrl+Alt+Del, the power button and a change of the mouse type.
 - **Typing (D162, D166, D177):** the keyboard button opens a bar with special
-  keys (Esc, Tab, arrows, Del, F1, F2, F5, F12) and sticky Ctrl, Alt, Shift
+  keys (Esc, Enter, Tab, Backspace, arrows, Del, F1, F2, F5, F12) and sticky Ctrl, Alt, Shift
   and Win, and the phone keyboard. Above the keys is a typing field. When the phone keyboard
-  leaves little room, the field and the keys are in one row. The text goes to
-  the source while you type, with Enter and Backspace. The phone keyboard
+  leaves little room, the field and the keys are in one row. Type the text, then
+  select *Send* (D235). With an empty field, *Send* on the phone keyboard is Enter.
+  Without control, the field keeps the text. The phone keyboard
   learns nothing from this field. Without control, the app says "Take control
   first." *More keys* sends Ctrl+Alt+Del and other combinations.
   *Type text* sends a longer text key by key.
@@ -207,6 +208,14 @@ These items work:
   - Ctrl+Alt+C takes control. Ctrl+Alt+R gives it back.
   - The keys for volume, Back, Home and media stay with Android.
   - In full screen, move the mouse to the lower edge to show the controls.
+- **Chromebooks and computers with Android apps, such as FydeOS (D236):** the
+  app runs in a window of any size and in full screen. The mouse, the touchpad
+  and the keyboard work as on a computer. The app needs no camera and no
+  touchscreen. The APK has the code for 64-bit Intel, AMD and ARM processors.
+  - With the relative mouse type, click the picture to give the mouse to the
+    source. Ctrl+Alt+R gives it back.
+  - Kiosk mode needs a system with a Home app that can change. If the system
+    has none, the app says so.
 - **Green picture (D234):** if the video hardware shows only green, the app
   changes to *Software* after some seconds and says so.
 - **Full screen (D177):** the full screen button hides the bars of the app and the

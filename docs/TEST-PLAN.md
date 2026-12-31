@@ -129,6 +129,7 @@ Then deploy a **development** build to the device:
 - [ ] Phone or tablet: sign in to a saved box with a typed pairing code (D232).
 - [ ] Android app: a default box with *Start after boot*, then with *Kiosk mode*. Start the device again. The box opens in full screen without control (D232).
 - [ ] Tablet with a real keyboard and mouse: move, right click, wheel, *Esc*, a held key, Ctrl+Alt+R (D233).
+- [ ] Chromebook or FydeOS: change the size of the window while a box is open, then use the mouse, the touchpad and the keyboard. Do the same with the relative mouse type (D236).
 - [ ] Android app: a snapshot and a recording are in the gallery. The recording plays with sound (D227).
 - [ ] Desktop app: a recording is one `.mkv` file, and opens in VLC with a double-click, with sound (D227).
 - [ ] Android 17: without *Nearby devices*, the box list says so and asks for it (D167).

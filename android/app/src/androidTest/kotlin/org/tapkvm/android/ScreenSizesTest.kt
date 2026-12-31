@@ -67,6 +67,8 @@ val DEVICES = listOf(
     Device("8-inch tablet", 600, 960),
     Device("11-inch tablet", 800, 1280),
     Device("11-inch tablet held wide", 1280, 800),
+    Device("Chromebook, full window", 1366, 688),
+    Device("small window on a computer", 480, 420),
 )
 
 /** The tightest places for a message and a top bar: the smallest phones, with the largest text of Android too. */

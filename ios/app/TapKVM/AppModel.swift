@@ -508,21 +508,13 @@ final class AppModel {
         if let i = held.firstIndex(of: code) { held.remove(at: i) } else { held.append(code) }
     }
 
-    /// What the keyboard of the device added to the typing field since the last change.
-    func typing(_ before: String, _ after: String) {
-        if before == after { return }
-        inControl {
-            let same = before.commonPrefix(with: after, options: .literal)
-            for _ in 0..<(before.count - same.count) { engine.ask("key", ["code": "Backspace", "held": [String]()]) }
-            let added = String(after.dropFirst(same.count))
-            if !added.isEmpty {
-                engine.ask("typed", ["text": added, "held": held])
-                held = []
-            }
-        }
+    /// *Send* beside the typing field: the whole text goes to the source. `false`: it did not go, and the field keeps it.
+    func sendTyped(_ text: String) -> Bool {
+        // *Send* on the keyboard in an empty field is Enter, as in a console.
+        inControl { if text.isEmpty { engine.ask("key", ["code": "Enter", "held": held]) } else { engine.ask("typed", ["text": text, "held": held]) } }
+        if stream.control { held = [] }
+        return stream.control
     }
-
-    func backspace() { inControl { engine.ask("key", ["code": "Backspace", "held": [String]()]) } }
 
     func sendText(_ t: String) {
         show(nil)

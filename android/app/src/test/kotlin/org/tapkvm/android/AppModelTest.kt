@@ -126,14 +126,16 @@ class AppModelTest {
     }
 
     @Test
-    fun typingSendsTheTextAddedAndBackspacesForTheTextRemoved() {
+    fun aTypedTextGoesOnlyWithSend() {
         m.open(signedIn())
         e.stream = e.stream.replace("\"control\":false", "\"control\":true")
         m.poll()
-        m.typing("", "hi")
-        m.typing("hi", "ho")
-        m.backspace()
-        assertEquals(listOf("typed hi []", "key Backspace []", "typed o []", "key Backspace []"), e.calls.filter { it.startsWith("typed") || it.startsWith("key") })
+        assertTrue(m.sendTyped("hello"))
+        m.toggleSticky("ControlLeft")
+        assertTrue(m.sendTyped("c"))
+        assertTrue(m.sticky.isEmpty())
+        assertTrue("Send in an empty field is Enter", m.sendTyped(""))
+        assertEquals(listOf("typed hello []", "typed c [ControlLeft]", "key Enter []"), e.calls.filter { it.startsWith("typed") || it.startsWith("key") })
     }
 
     @Test

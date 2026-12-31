@@ -90,7 +90,7 @@ class ViewerModelTest {
     @Test
     fun typingWithoutControlSaysWhy() {
         watching()
-        m.typing("", "a")
+        assertFalse("the field keeps the text", m.sendTyped("a"))
         assertEquals("Take control first.", m.note)
         assertTrue(e.calls.none { it.startsWith("typed") })
     }

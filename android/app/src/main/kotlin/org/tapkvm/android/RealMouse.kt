@@ -1,5 +1,10 @@
 package org.tapkvm.android
 
+import android.content.Context
+import android.content.res.Configuration
+import android.view.InputDevice
+import android.view.MotionEvent
+import android.view.View
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerButtons
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -66,7 +71,7 @@ fun buttonsOf(b: PointerButtons): Int =
     (if (b.isPrimaryPressed) LEFT else 0) or (if (b.isSecondaryPressed) RIGHT else 0) or (if (b.isTertiaryPressed) MIDDLE else 0)
 
 /** Feeds a real mouse to [RealMouse], before the fingers see its events. [bottom]: the pointer is at the lower edge. */
-suspend fun PointerInputScope.realMouse(out: RealMouseOut, relative: Boolean, bottom: () -> Unit) {
+suspend fun PointerInputScope.realMouse(out: RealMouseOut, relative: Boolean, bottom: () -> Unit, pressed: () -> Unit = {}) {
     val mouse = RealMouse(out, relative)
     try {
         awaitPointerEventScope {
@@ -76,6 +81,7 @@ suspend fun PointerInputScope.realMouse(out: RealMouseOut, relative: Boolean, bo
                 val (w, h) = size.width.toFloat() to size.height.toFloat()
                 if (w <= 0f || h <= 0f) continue
                 if (e.type == PointerEventType.Exit && buttonsOf(e.buttons) == 0) mouse.gone() else mouse.move(c.position.x / w, c.position.y / h, buttonsOf(e.buttons))
+                if (e.type == PointerEventType.Press) pressed()
                 if (e.type == PointerEventType.Scroll) mouse.wheel(c.scrollDelta.y)
                 if (c.position.y >= h - 2) bottom()
                 e.changes.forEach { it.consume() }
@@ -83,5 +89,60 @@ suspend fun PointerInputScope.realMouse(out: RealMouseOut, relative: Boolean, bo
         }
     } finally {
         mouse.gone()
+    }
+}
+
+/** A Chromebook, or another computer that runs Android apps in windows. */
+fun isComputer(ctx: Context): Boolean = COMPUTERS.any { ctx.packageManager.hasSystemFeature(it) }
+
+private val COMPUTERS = listOf("org.chromium.arc", "org.chromium.arc.device_management", "android.hardware.type.pc")
+
+/**
+ * The relative mouse type (for DVRs) with a real mouse: after a click on the picture, Android
+ * gives each movement to [out], also at the edge of the screen. It ends with control. Only with
+ * a real keyboard: Ctrl+Alt+R must be there to get the mouse back.
+ */
+class CapturedMouse(private val view: View, private val out: RealMouseOut, private val size: () -> Pair<Int, Int>) {
+    private var rest = 0f
+
+    fun take() {
+        if (view.hasPointerCapture() || view.resources.configuration.keyboard != Configuration.KEYBOARD_QWERTY) return
+        view.isFocusableInTouchMode = true
+        view.requestFocus()
+        view.setOnCapturedPointerListener { _, e -> event(e) }
+        view.requestPointerCapture()
+    }
+
+    fun leave() {
+        view.setOnCapturedPointerListener(null)
+        view.releasePointerCapture()
+    }
+
+    private fun event(e: MotionEvent): Boolean {
+        // A touchpad tells the places of the fingers here, not movements: without capture, Android makes a pointer of them.
+        if (!e.isFromSource(InputDevice.SOURCE_MOUSE_RELATIVE)) {
+            leave()
+            return true
+        }
+        val (w, h) = size()
+        if (w <= 0 || h <= 0) return true
+        val b = (if (e.isButtonPressed(MotionEvent.BUTTON_PRIMARY)) LEFT else 0) or
+            (if (e.isButtonPressed(MotionEvent.BUTTON_SECONDARY)) RIGHT else 0) or
+            (if (e.isButtonPressed(MotionEvent.BUTTON_TERTIARY)) MIDDLE else 0)
+        if (e.actionMasked == MotionEvent.ACTION_SCROLL) {
+            rest += e.getAxisValue(MotionEvent.AXIS_VSCROLL)
+            val steps = rest.toInt()
+            rest -= steps
+            if (steps != 0) out.turn(0f, 0f, b, steps)
+            return true
+        }
+        // One event can have some movements.
+        var (dx, dy) = e.x to e.y
+        for (i in 0 until e.historySize) {
+            dx += e.getHistoricalX(i)
+            dy += e.getHistoricalY(i)
+        }
+        out.by(dx / w, dy / h, b)
+        return true
     }
 }

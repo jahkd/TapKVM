@@ -73,6 +73,16 @@ class HardKeysTest {
     }
 
     @Test
+    fun aRealKeyboardTypesIntoTheOpenField() {
+        watching(control = true)
+        m.typing = true
+        assertFalse("the letter is for the field", m.hardKey("KeyA", true))
+        assertTrue("Esc is for the source", m.hardKey("Escape", true))
+        assertTrue(m.hardKey("Escape", false))
+        assertEquals(listOf("key Escape []"), e.calls)
+    }
+
+    @Test
     fun withoutControlTheKeysStayWithTheApp() {
         watching(control = false)
         assertFalse(m.hardKey("KeyA", true))

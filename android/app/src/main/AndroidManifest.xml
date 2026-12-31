@@ -15,6 +15,16 @@
     <!-- Asked for when the scanner first opens; without it a picture of the code works. -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
+    <!-- The camera permission means these two as well, and a Chromebook has none of them. -->
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
+    <!-- Chromebooks and computers with Android apps (D236). With "type.pc", ChromeOS gives the mouse
+         and the touchpad to the app as they are. Without it, ChromeOS makes a finger of them. -->
+    <uses-feature android:name="android.hardware.type.pc" android:required="false" />
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+    <uses-feature android:name="android.hardware.wifi" android:required="false" />
+    <uses-feature android:name="android.hardware.screen.landscape" android:required="false" />
+    <uses-feature android:name="android.hardware.screen.portrait" android:required="false" />
     <!-- The app's own update (D171): Android's installer, and a notification when the new
          version is in. Android asks the person once for each (Install unknown apps, notifications). -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />

@@ -3,11 +3,28 @@ package org.tapkvm.android
 import android.content.pm.ActivityInfo
 import java.io.File
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertFalse
 import org.junit.Test
 
 class OrientationTest {
     private val viewer = Screen.Viewer("192.0.2.10", "Desk")
+
+    @Test
+    fun aWindowOfAComputerKeepsItsShape() {
+        for (s in listOf(Screen.Viewer("192.0.2.5:443", "rack"), Screen.Boxes)) {
+            assertEquals(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED, orientationFor(s, rotationLocked = true, portraitBefore = true, window = true))
+        }
+    }
+
+    /** What ChromeOS needs to install the app and to leave the mouse as it is (D236). */
+    @Test
+    fun theManifestNeedsNothingThatAComputerDoesNotHave() {
+        val manifest = java.io.File("src/main/AndroidManifest.xml").readText()
+        for (f in listOf("type.pc", "touchscreen", "camera", "camera.autofocus", "wifi", "screen.landscape")) {
+            assertTrue(f, manifest.contains("""android:name="android.hardware.$f" android:required="false""""))
+        }
+    }
 
     @Test
     fun theViewerTurnsToLandscapeAlsoWhenRotationIsLocked() {
@@ -40,7 +57,7 @@ class OrientationTest {
         val code = File("src/main/kotlin").walkTopDown().filter { it.isFile && it.extension == "kt" }
             .associate { it.name to it.readText() }
         val sets = code.flatMap { (name, text) -> Regex("""requestedOrientation\s*=\s*(.*)""").findAll(text).map { name to it.groupValues[1].trim() }.toList() }
-        assertEquals(listOf("TapKvmActivity.kt" to "orientationFor(m.screen, locked, portraitBefore[0])"), sets)
+        assertEquals(listOf("TapKvmActivity.kt" to "orientationFor(m.screen, locked, portraitBefore[0], isComputer(this) || isInMultiWindowMode)"), sets)
         val constants = code.filter { (_, text) -> text.contains("SCREEN_ORIENTATION_") }.keys
         assertEquals(setOf("AppModel.kt"), constants)
         assertEquals(emptyList<String>(), code.filter { (_, text) -> text.contains("setRequestedOrientation") }.keys.toList())

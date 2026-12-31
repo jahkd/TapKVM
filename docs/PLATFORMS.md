@@ -31,6 +31,7 @@ entries in [DECISIONS.md](https://github.com/jahkd/TapKVM/blob/main/docs/DECISIO
 | PC with Windows | x64 or ARM64 | ❌ | ✅ `.zip` |
 | Mac with Apple Silicon | macOS | ❌ | ✅ `.dmg` |
 | Phone or tablet | Android 13 or newer | ❌ | ✅ `.apk` |
+| Chromebook, or a PC with FydeOS | ChromeOS or FydeOS with Android apps (Android 13 or newer) | ❌ | ✅ `.apk` |
 | iPhone or iPad | iOS or iPadOS 18 or newer | ❌ | ✅ built on a Mac ([IOS.md](https://github.com/jahkd/TapKVM/blob/main/docs/IOS.md)) |
 | RISC-V board | 64-bit Linux | ✅ `riscv64` | ❌ |
 | Old PC (32-bit x86, i386, i686) | any | ❌ | ❌ |

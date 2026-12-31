@@ -3762,3 +3762,28 @@ On a computer that runs Android apps, the video hardware reported no error and s
 | How to know it | a list of devices; the first pictures; **what the screen shows** | In the first seconds, the app looks at a copy of 32 × 18 pixels | A list is never complete. The decoder itself says that all is well |
 | When to change | at the first look; **after two looks one second apart, when all pixels have this one green** | The app says it, and keeps *Software* | A real green picture has other pixels too, or another green |
 | Privacy | keep the copy; **only compare it** | The copy stays in memory for that moment | The picture belongs to the source |
+
+## D235 — In the apps, typed text goes out with *Send* (2026-12-31)
+
+The typing field sent each letter while the person typed (D162). On a slow connection, the picture showed the letters late, and the person could not see or correct the text. Suggestions of the phone keyboard change whole words, which made many Backspace keys.
+
+| Question | Options (chosen in bold) | Result | Reason |
+|---|---|---|---|
+| When the text goes out | each letter at once; **the whole text with *Send*** | One message to the box | The person sees and corrects the text on the phone first |
+| *Send* in an empty field | nothing; **Enter** | The usual second step after a text | A console and a sign-in need it |
+| Without control | clear the field; **keep the text** | The app says "Take control first." | Nothing must be typed again |
+| Backspace on the source | from the empty field; **a key in the bar** | *Backspace* and *Enter* are beside *Tab* | The field is a usual text field now |
+| A real keyboard while the field is open | to the source; **into the field** | *Esc* still goes to the source | The person opened the field to type there |
+
+## D236 — The Android app on Chromebooks and computers with Android apps (2026-12-31)
+
+ChromeOS and FydeOS run Android apps in windows, with a keyboard and a mouse or a touchpad. The app was made for phones and tablets.
+
+| Question | Options (chosen in bold) | Result | Reason |
+|---|---|---|---|
+| The mouse | as ChromeOS changes it; **as it is** | `android.hardware.type.pc` in the manifest, not required | Without it, ChromeOS makes a finger of the mouse and the touchpad before the app gets them |
+| Hardware that is missing | the defaults of Android; **no hardware is required** | The camera with autofocus, the touchscreen and Wi-Fi are optional | The camera permission alone means that a camera is required, and the app does not install |
+| Side of the viewer | always landscape (D169); **in a window, the shape of the window** | On a phone or tablet in full size, nothing changes | A new side changes the size of the window |
+| Relative mouse type with a real mouse | the pointer stops at the edge; **the app captures the mouse** | A click on the picture starts it. Ctrl+Alt+R ends it | A pointer that moves by steps needs movements without an end |
+| When it captures | always; **only with a real keyboard** | A tablet with only a mouse keeps the pointer of Android | The shortcut must be there to get the mouse back |
+| A touchpad while the app has the mouse | calculate movements from the places of the fingers; **give the capture back** | The pointer of the system moves it | Then its speed and its gestures are those of the system |

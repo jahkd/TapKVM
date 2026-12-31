@@ -54,8 +54,10 @@ enum class PageAsk { Open, TurnOn, TurnOff }
  * The viewer is always landscape, also when the rotation lock is on; the sensor picks which side is up.
  * The other screens follow the phone. With the rotation lock on they keep the side they had before the
  * viewer ([portraitBefore]): Android moves the locked rotation to landscape while the viewer shows.
+ * In a window of a computer ([window]), the app asks for nothing: a new side changes the size of the window (D236).
  */
-fun orientationFor(screen: Screen, rotationLocked: Boolean, portraitBefore: Boolean): Int = when {
+fun orientationFor(screen: Screen, rotationLocked: Boolean, portraitBefore: Boolean, window: Boolean = false): Int = when {
+    window -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
     screen is Screen.Viewer -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
     !rotationLocked -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
     portraitBefore -> ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT
@@ -916,6 +918,12 @@ class AppModel(
      */
     fun hardKey(code: String, pressed: Boolean): Boolean {
         if (screen !is Screen.Viewer || sheet != null) return false
+        if (typing) {
+            // Esc closes nothing here: it goes to the source.
+            if (code != "Escape" || !stream.control) return false
+            if (pressed) key(code)
+            return true
+        }
         val again = code in down
         if (pressed) down += code else down -= code
         val ctrlAlt = down.any { it.startsWith("Control") } && down.any { it.startsWith("Alt") }
@@ -962,25 +970,20 @@ class AppModel(
         sticky = emptySet()
     }
 
-    /** What the phone's keyboard added to the typing field since the last change. */
-    fun typing(before: String, after: String) {
+    /** *Send* beside the typing field: the whole text goes to the source. False: it did not go, and the field keeps it. */
+    fun sendTyped(text: String): Boolean {
         if (!stream.control) {
-            if (before != after) note = "Take control first."
-            return
+            note = "Take control first."
+            return false
         }
-        val same = before.commonPrefixWith(after).length
-        repeat(before.length - same) { engine.key("Backspace", emptyList()) }
-        val added = after.substring(same)
-        if (added.isNotEmpty()) {
-            engine.typed(added, sticky.toList())
-            sticky = emptySet()
-        }
+        // *Send* on the phone's keyboard in an empty field is Enter, as in a console.
+        if (text.isEmpty()) key("Enter") else engine.typed(text, sticky.toList())
+        sticky = emptySet()
+        return true
     }
 
-    /** Backspace in the empty typing field: the box gets one Backspace. */
-    fun backspace() {
-        if (stream.control) engine.key("Backspace", emptyList()) else note = "Take control first."
-    }
+    /** The typing field is open: a real keyboard types into it, and *Send* sends the text. */
+    var typing = false
 
     fun specialKeys(): List<String> = Json.strings(engine.specialKeys())
 

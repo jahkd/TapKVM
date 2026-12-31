@@ -3,13 +3,10 @@ import UIKit
 
 /// The keys that the keyboard of the device has none of: label, key code, and whether it is held for the next key.
 let barKeys: [(label: String, code: String, holds: Bool)] = [
-    ("Esc", "Escape", false), ("Enter", "Enter", false), ("Tab", "Tab", false), ("Ctrl", "ControlLeft", true), ("Alt", "AltLeft", true), ("Shift", "ShiftLeft", true),
+    ("Esc", "Escape", false), ("Enter", "Enter", false), ("Tab", "Tab", false), ("⌫", "Backspace", false), ("Ctrl", "ControlLeft", true), ("Alt", "AltLeft", true), ("Shift", "ShiftLeft", true),
     ("Win", "MetaLeft", true), ("←", "ArrowLeft", false), ("↑", "ArrowUp", false), ("↓", "ArrowDown", false), ("→", "ArrowRight", false),
     ("Del", "Delete", false), ("F1", "F1", false), ("F2", "F2", false), ("F5", "F5", false), ("F12", "F12", false),
 ]
-
-/// The typing field starts with this, so that Backspace in an empty field still reaches the box.
-let typingStart = "\u{200B}"
 
 /// The picture of a box with its controls, as Viewer.kt of the Android app.
 struct ViewerScreen: View {
@@ -232,19 +229,17 @@ private struct RestartCard: View {
 /// Special keys, held keys and a field that the keyboard of the device types into.
 private struct KeyboardBar: View {
     let m: AppModel
-    @State private var field = typingStart
+    @State private var field = ""
     @FocusState private var typing: Bool
 
     var body: some View {
         VStack(spacing: 8) {
-            // What is typed to the box, a password too, is not corrected or learned.
-            TextField("Type to the box", text: $field).focused($typing).autocorrectionDisabled().textInputAutocapitalization(.never)
-                .keyboardType(.asciiCapable).submitLabel(.send).modifier(Framed()).accessibilityLabel("Type to the box")
-                .onSubmit {
-                    m.key("Enter")
-                    typing = true
-                }
-                .onChange(of: field, changed)
+            HStack(spacing: 8) {
+                // What is typed to the box, a password too, is not corrected or learned.
+                TextField("Type to the box", text: $field).focused($typing).autocorrectionDisabled().textInputAutocapitalization(.never)
+                    .keyboardType(.asciiCapable).submitLabel(.send).modifier(Framed()).accessibilityLabel("Type to the box").onSubmit(send)
+                Button("Send", action: send).buttonStyle(Filled()).disabled(field.isEmpty)
+            }
             ScrollView(.horizontal) {
                 HStack(spacing: 6) {
                     ForEach(barKeys, id: \.code) { k in
@@ -261,17 +256,9 @@ private struct KeyboardBar: View {
         .onAppear { typing = true }
     }
 
-    private func changed(_ before: String, _ after: String) {
-        if after == typingStart { return }
-        if after.hasPrefix(typingStart) {
-            let old = before.hasPrefix(typingStart) ? String(before.dropFirst(typingStart.count)) : ""
-            m.typing(old, String(after.dropFirst(typingStart.count)))
-            if after.count > 64 { field = typingStart }
-        } else {
-            // The start mark went: Backspace in an empty field.
-            m.backspace()
-            field = typingStart
-        }
+    private func send() {
+        if m.sendTyped(field) { field = "" }
+        typing = true
     }
 
     private struct Key: ButtonStyle {

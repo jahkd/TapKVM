@@ -1,5 +1,11 @@
 package org.tapkvm.android
 
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
 import android.view.Surface
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
@@ -46,7 +52,6 @@ import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Keyboard
@@ -81,10 +86,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -113,6 +116,7 @@ val BAR_KEYS = listOf(
     Triple("Esc", "Escape", false),
     Triple("Enter", "Enter", false),
     Triple("Tab", "Tab", false),
+    Triple("⌫", "Backspace", false),
     Triple("Ctrl", "ControlLeft", true),
     Triple("Alt", "AltLeft", true),
     Triple("Shift", "ShiftLeft", true),
@@ -151,9 +155,6 @@ fun restartCardFits(roomDp: Float, keyboard: Boolean, fullScreen: Boolean): Bool
 
 /** Whether *Postpone* goes under the text of the card: beside it, a large text has too little width. */
 fun restartCardStacked(widthDp: Float, fontScale: Float, low: Boolean): Boolean = !low && widthDp / fontScale < 300f
-
-/** Starts the typing field with this, so that Backspace in an empty field still reaches the box. */
-const val TYPING_START = "\u200B"
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -442,6 +443,10 @@ private fun Picture(m: AppModel, surface: (Surface?) -> Unit, modifier: Modifier
         val density = LocalDensity.current
         val felt = LocalHapticFeedback.current
         val current = remember(surface) { CurrentSurface(surface) }
+        val root = LocalView.current
+        val captured = remember(root) { CapturedMouse(root, m.realMouse) { m.stream.width to m.stream.height } }
+        val holds = m.stream.control && m.stream.relative && m.sheet == null
+        DisposableEffect(captured, holds) { onDispose { captured.leave() } }
         val (w, h) = pictureSize(m.fit, maxWidth, maxHeight, m.stream.width, m.stream.height, density.density)
         Box(
             Modifier.requiredSize(w, h)
@@ -449,7 +454,7 @@ private fun Picture(m: AppModel, surface: (Surface?) -> Unit, modifier: Modifier
                 .testTag("picture")
                 // Before the fingers: a real mouse at a tablet or a computer with Android apps (D233).
                 .pointerInput(m.stream.control, m.stream.relative) {
-                    if (m.stream.control) realMouse(m.realMouse, m.stream.relative) { m.edge() }
+                    if (m.stream.control) realMouse(m.realMouse, m.stream.relative, { m.edge() }) { if (m.stream.relative) captured.take() }
                 }
                 .pointerInput(m.stream.control, m.stream.relative) {
                     if (m.stream.control) {
@@ -502,13 +507,19 @@ fun pictureSize(fit: Fit, placeW: Dp, placeH: Dp, picW: Int, picH: Int, density:
 /** Special keys, sticky modifiers and a field the phone's keyboard types into. */
 @Composable
 private fun KeyboardBar(m: AppModel, oneRow: Boolean) {
-    var field by remember { mutableStateOf(TextFieldValue(TYPING_START, TextRange(1))) }
+    val field = rememberTextFieldState()
+    val send = { if (m.sendTyped(field.text.toString())) field.clearText() }
     val focus = remember { FocusRequester() }
     val ime = LocalSoftwareKeyboardController.current
     // The Keyboard button opens the phone's keyboard at once: the field takes the focus.
     LaunchedEffect(Unit) {
         focus.requestFocus()
         ime?.show()
+    }
+    DisposableEffect(Unit) {
+        m.keyboardLost()
+        m.typing = true
+        onDispose { m.typing = false }
     }
     val keys: @Composable () -> Unit = {
         BAR_KEYS.forEach { (label, code, sticky) ->
@@ -521,13 +532,14 @@ private fun KeyboardBar(m: AppModel, oneRow: Boolean) {
         }
         AssistChip(onClick = { m.open(Sheet.Keys) }, label = { Text("More keys") })
     }
-    val typingField: @Composable (Modifier) -> Unit = { mod -> TypingField(m, field, { field = it }, mod.focusRequester(focus)) }
+    val typingField: @Composable (Modifier) -> Unit = { mod -> TypingField(field, send, mod.focusRequester(focus)) }
     Column(Modifier.testTag("keyboard-bar").fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer).padding(horizontal = 12.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         // The field keeps its place in both layouts, so it keeps the focus and the phone's
         // keyboard stays up when the bar changes from two rows to one.
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             typingField(if (oneRow) Modifier.width(220.dp) else Modifier.weight(1f))
             // One row, when the phone's keyboard leaves little room: the keys beside the field.
+            Button(onClick = send, enabled = field.text.isNotEmpty(), modifier = Modifier.testTag("send")) { Text("Send") }
             if (oneRow) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) { keys() }
         }
         if (!oneRow) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) { keys() }
@@ -535,10 +547,10 @@ private fun KeyboardBar(m: AppModel, oneRow: Boolean) {
     }
 }
 
-/** The field the phone's keyboard types into: each change goes to the box, and the field empties again. */
+/** The field for the text to the box. *Send* sends it. */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-private fun TypingField(m: AppModel, field: TextFieldValue, set: (TextFieldValue) -> Unit, modifier: Modifier) {
+private fun TypingField(field: TextFieldState, send: () -> Unit, modifier: Modifier) {
     // What is typed to the box (a password, too) does not go into the phone keyboard's
     // dictionary: IME_FLAG_NO_PERSONALIZED_LEARNING (Android audit, D177).
     InterceptPlatformTextInput(interceptor = { request, next ->
@@ -551,22 +563,11 @@ private fun TypingField(m: AppModel, field: TextFieldValue, set: (TextFieldValue
         })
     }) {
         OutlinedTextField(
-            value = field,
-            onValueChange = { new ->
-                val before = field.text.removePrefix(TYPING_START)
-                if (new.text.startsWith(TYPING_START)) {
-                    m.typing(before, new.text.removePrefix(TYPING_START))
-                } else {
-                    // The start mark went: Backspace in an empty field.
-                    m.backspace()
-                }
-                val kept = if (new.text.startsWith(TYPING_START) && new.text.length <= 64) new.text else TYPING_START
-                set(TextFieldValue(kept, TextRange(kept.length)))
-            },
+            state = field,
             label = { Text("Type to the box") },
-            singleLine = true,
+            lineLimits = TextFieldLineLimits.SingleLine,
             keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Send),
-            keyboardActions = KeyboardActions(onSend = { m.key("Enter") }),
+            onKeyboardAction = { send() },
             modifier = modifier.testTag("typing"),
         )
     }
