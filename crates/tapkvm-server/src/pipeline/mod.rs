@@ -22,7 +22,7 @@ pub mod second;
 pub mod trial;
 mod video;
 
-pub use audio::{AudioSource, audio_args, find_hdmi_alsa_card, usb_grabber_card};
+pub use audio::{AudioSource, audio_args, find_hdmi_alsa_card, is_receiver_card, usb_grabber_card};
 pub use backend::{Backend, detect_backend, no_device};
 #[cfg(test)]
 pub use encoder::LINUX_ORDER;

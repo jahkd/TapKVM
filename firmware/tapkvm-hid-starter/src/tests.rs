@@ -62,7 +62,7 @@ impl Flash for Fake {
         }
     }
     fn write(&mut self, slot: Slot, at: usize, data: &[u8]) {
-        assert!(at % PAGE == 0 && data.len() % PAGE == 0 && at + data.len() <= SLOT_LEN, "{at} {}", data.len());
+        assert!(at.is_multiple_of(PAGE) && data.len().is_multiple_of(PAGE) && at + data.len() <= SLOT_LEN, "{at} {}", data.len());
         for (n, p) in data.chunks(PAGE).enumerate() {
             let at = at + n * PAGE;
             assert!(

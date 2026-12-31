@@ -31,11 +31,16 @@ pub fn find_hdmi_alsa_card() -> Option<String> {
     find_card_in(&cards)
 }
 
+/// Is this the sound card of an HDMI receiver, by its name? C790 I2S, Rockchip vendor
+/// "rockchip,hdmiin", mainline RK3588 "hdmirx" (D134).
+pub fn is_receiver_card(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    ["tc358743", "hdmi-in", "hdmiin", "hdmirx", "c790"].iter().any(|x| n.contains(x))
+}
+
 fn find_card_in(cards: &str) -> Option<String> {
     for line in cards.lines() {
-        let l = line.to_ascii_lowercase();
-        // C790 I2S, Rockchip vendor "rockchip,hdmiin", mainline RK3588 "hdmirx" (D134).
-        if l.contains("tc358743") || l.contains("hdmi-in") || l.contains("hdmiin") || l.contains("hdmirx") || l.contains("c790") {
+        if is_receiver_card(line) {
             // " 1 [tc358743       ]: simple-card - tc358743"
             let id = line.split('[').nth(1)?.split(']').next()?.trim();
             return Some(format!("hw:CARD={id},DEV=0"));

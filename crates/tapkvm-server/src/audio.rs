@@ -23,6 +23,7 @@ use tracing::{debug, info, warn};
 /// An Opus packet of digital silence has 3 or 6 bytes, whatever the bit rate. Sound that is hard to
 /// hear already has more than 300 at 96 kbit/s.
 const SILENCE: usize = 8;
+const EXITED: &str = "audio pipeline exited";
 /// Silence for this long is worth a line on the dashboard.
 const SILENT_AFTER: Duration = Duration::from_secs(5);
 
@@ -77,10 +78,10 @@ pub fn resolve_source(cfg: &crate::config::Config, backend: Backend, device: &st
 
 /// The samples a second that the source sends, where the capture card cannot know it: the I2S
 /// input of a board takes the rate that it is told, and a wrong one loses sound or changes its
-/// pitch (D251). `None`: the sound card knows its rate, or the receiver has no rate yet.
+/// pitch (D251). `None`: the sound card knows its rate, or the receiver does not tell one.
 async fn rate_of_source(backend: Backend, src: &AudioSource, device: &str) -> Option<u32> {
-    let i2s = matches!(src, AudioSource::Alsa(card) if card.to_ascii_lowercase().contains("tc358743"));
-    if backend != Backend::Tc358743 || !i2s {
+    let i2s = matches!(src, AudioSource::Alsa(card) if pipeline::is_receiver_card(card));
+    if !backend.uses_dv_timings() || !i2s {
         return None;
     }
     let rate = crate::v4l2::get_ctrl(device, "audio_sampling_rate").await?;
@@ -124,6 +125,8 @@ pub async fn run(app: Arc<App>) {
     let mut generation: u16 = 0;
     // Runs in a row without any data (no I2S wires).
     let mut silent = 0u32;
+    // A rate that the sound card did not take. It then runs as it does without a known rate.
+    let mut refused: Option<u32> = None;
 
     loop {
         if !app.audio_enabled() {
@@ -162,13 +165,14 @@ pub async fn run(app: Arc<App>) {
             continue;
         }
 
-        let rate = rate_of_source(backend, &src, &device).await;
+        let known = rate_of_source(backend, &src, &device).await;
+        let rate = known.filter(|r| refused != Some(*r));
         let args = pipeline::audio_args(&src, rate, app.cfg.audio.bitrate);
         let line = pipeline::command_line(&app.cfg, &args);
         debug!("audio pipeline: {line}");
         {
             let mut a = app.audio.lock().unwrap();
-            (a.rate, a.silent) = (rate, false);
+            (a.rate, a.silent) = (known, false);
             a.pipeline = line;
             a.source = Some(match &src {
                 AudioSource::Alsa(d) => d.clone(),
@@ -207,7 +211,7 @@ pub async fn run(app: Arc<App>) {
                                 break Some("audio data stopped");
                             }
                         }
-                        Ok(Ok(0)) | Ok(Err(_)) => break Some("audio pipeline exited"),
+                        Ok(Ok(0)) | Ok(Err(_)) => break Some(EXITED),
                         // D211: the picture has another device now (or none), so this sound
                         // can be from a webcam. Not one packet of it goes out.
                         Ok(Ok(_)) if app.input.lock().unwrap().device != device => break None,
@@ -250,7 +254,7 @@ pub async fn run(app: Arc<App>) {
                             break None;
                         }
                     if let Some(now) = rate_of_source(backend, &src, &device).await
-                        && rate != Some(now) {
+                        && known != Some(now) {
                             info!("the source sends sound with {now} samples a second now");
                             break None;
                         }
@@ -260,6 +264,10 @@ pub async fn run(app: Arc<App>) {
         let _ = child.kill().await;
         if let Some(r) = reason {
             t.set(AudioState::Unavailable, Some(r));
+            // Not for "no audio clock": there the wires are the cause, and the rate is right.
+            if last_data.is_none() && r == EXITED {
+                refused = rate;
+            }
             silent = if last_data.is_some() { 0 } else { silent.saturating_add(1) };
             if wait_retry(&app, silent, no_picture).await {
                 silent = 0;
@@ -465,6 +473,37 @@ mod tests {
         assert!(line(&app).contains("rate=32000 !"));
         std::fs::write(&file, "44100").unwrap();
         until("44100", 10, || app.hub.status().audio == AudioState::Active && line(&app).contains("rate=44100 !")).await;
+        task.abort();
+    }
+
+    /// A board with its own HDMI input tells the rate too. When its sound card does not take it,
+    /// the sound runs without it, as before 1.7.1, and a new rate gets a new try.
+    #[tokio::test]
+    async fn a_rate_that_the_sound_card_refuses_does_not_cost_the_sound() {
+        use crate::netd_tools::host::{script, with};
+        let refuse = format!("case \"$*\" in *rate=44100*) exit 1 ;; esac\n{MODES}");
+        let (mut app, dir) = rig("refused", &refuse, Default::default());
+        Arc::get_mut(&mut app).unwrap().cfg.audio.alsa_device = "hw:CARD=rockchiphdmiin,DEV=0".into();
+        {
+            let mut i = app.input.lock().unwrap();
+            (i.backend, i.device) = ("hdmirx".into(), "/dev/video0".into());
+        }
+        app.hub.update_status(|s| s.input = InputState::Locked);
+        let file = dir.join("rate-of-the-source");
+        std::fs::write(&file, "44100").unwrap();
+        let answer = file.clone();
+        let s = script::Script::new().on_fn("v4l2-ctl -d /dev/video0 --get-ctrl=audio_sampling_rate", move |_| {
+            Ok(format!("audio_sampling_rate: {}\n", std::fs::read_to_string(&answer).unwrap()))
+        });
+        let (fake, ..) = script::machine("audio-refused-root", s);
+        let task = tokio::spawn(with(fake, run(app.clone())));
+        let line = |app: &App| app.audio.lock().unwrap().pipeline.clone();
+        until("sound without the rate", 15, || app.hub.status().audio == AudioState::Active).await;
+        assert!(!line(&app).contains("rate=44100"), "{}", line(&app));
+        tokio::time::sleep(Duration::from_millis(2500)).await;
+        assert_eq!(app.hub.status().audio, AudioState::Active, "it stays");
+        std::fs::write(&file, "32000").unwrap();
+        until("the new rate", 10, || app.hub.status().audio == AudioState::Active && line(&app).contains("rate=32000 !")).await;
         task.abort();
     }
 

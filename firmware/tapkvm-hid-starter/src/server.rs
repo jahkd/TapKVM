@@ -89,7 +89,7 @@ impl Write for Pico {
     fn write(&mut self, bytes: &[u8]) -> Io<usize> {
         for b in bytes {
             self.bytes += 1;
-            self.byte(if self.bytes % self.noise == 0 { b ^ 0x10 } else { *b });
+            self.byte(if self.bytes.is_multiple_of(self.noise) { b ^ 0x10 } else { *b });
         }
         Ok(bytes.len())
     }
