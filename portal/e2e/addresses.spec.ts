@@ -34,3 +34,14 @@ test('a reload stays on the page and signed in', async ({ page }) => {
   await expect(page).toHaveURL(/\/settings\/video/)
   await expect(page.locator('main .card').first()).toBeVisible()
 })
+
+// The apps give the page only to requests with their cookie (D185). The browser asks for the
+// manifest without cookies, unless the link says otherwise.
+test('the browser asks for the manifest with the cookies of the page', async ({ page, context, baseURL }) => {
+  await context.addCookies([{ name: 'tapkvm_page_test', value: 'secret', url: baseURL!, httpOnly: true, sameSite: 'Strict' }])
+  const asked = page.waitForRequest('**/manifest.webmanifest')
+  await page.goto('/')
+  const cdp = await context.newCDPSession(page)
+  await cdp.send('Page.getAppManifest')
+  expect((await (await asked).allHeaders()).cookie ?? '').toContain('tapkvm_page_test=secret')
+})

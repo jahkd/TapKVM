@@ -9,6 +9,8 @@ export const signInLink = (user?: string) => {
 export async function signIn(page: Page, user?: string) {
   await page.goto(signInLink(user))
   await expect(page.locator('#btn-bell')).toBeVisible()
+  // The page goes from "/" to its first page by itself. An address opened before that would lose.
+  await expect(page).not.toHaveURL((u) => u.pathname === '/')
 }
 /** The link also unlocks the serious actions. A person who signs in with a password starts without that. */
 export async function lock(page: Page) {
