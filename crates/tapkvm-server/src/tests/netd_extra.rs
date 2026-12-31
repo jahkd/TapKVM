@@ -1550,7 +1550,7 @@ async fn the_health_probe_reads_every_disk_kind() {
     std::fs::create_dir_all(root.join("sys/block/loop0")).unwrap();
     put(&root, "/sys/fs/ext4/mmcblk0p2/errors_count", "3\n");
     put(&root, "/sys/fs/ext4/sda1/errors_count", "x\n");
-    put(&root, "/proc/mounts", "/dev/mmcblk0p2 / ext4 ro,relatime 0 0\n");
+    put(&root, "/proc/self/mountinfo", "26 1 179:2 / / ro,relatime - ext4 /dev/mmcblk0p2 ro\n");
     put(&root, "/proc/vmstat", "oom_kill 4\n");
     put(&root, "/proc/uptime", "3600.5 100.0\n");
     let p = with(fk, crate::netd_health::probe()).await;

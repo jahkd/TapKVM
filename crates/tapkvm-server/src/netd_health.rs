@@ -95,17 +95,29 @@ pub fn io_errors(log: &str, disk: &str) -> usize {
         .count()
 }
 
-/// Mount points mounted read-only that should be writable (from /proc/mounts).
-pub fn readonly_mounts(mounts: &str) -> Vec<String> {
-    mounts
+/// Mount points of file systems that turned read-only, from `/proc/self/mountinfo`. After an
+/// error, the file system itself is read-only. A read-only mount of a writable file system, or
+/// one that `/etc/fstab` asks for, is the owner's choice.
+pub fn readonly_mounts(mountinfo: &str, fstab: &str) -> Vec<String> {
+    let wanted = |mp: &str| {
+        fstab.lines().map(|l| l.split_whitespace().collect::<Vec<_>>()).any(|f| {
+            f.first().is_some_and(|d| !d.starts_with('#'))
+                && f.get(1) == Some(&mp)
+                && f.get(3).is_some_and(|o| o.split(',').any(|o| o == "ro"))
+        })
+    };
+    mountinfo
         .lines()
         .filter_map(|l| {
-            let f: Vec<&str> = l.split_whitespace().collect();
-            let (dev, mp, fs, opts) = (*f.first()?, *f.get(1)?, *f.get(2)?, *f.get(3)?);
+            let (mount, system) = l.split_once(" - ")?;
+            let mp = mount.split_whitespace().nth(4)?;
+            let f: Vec<&str> = system.split_whitespace().collect();
+            let (fs, dev, opts) = (*f.first()?, *f.get(1)?, *f.get(2)?);
             let real = dev.starts_with("/dev/")
                 && !dev.starts_with("/dev/loop")
                 && matches!(fs, "ext4" | "ext3" | "f2fs" | "btrfs" | "xfs" | "vfat");
-            (real && opts.split(',').next() == Some("ro") && !mp.starts_with("/media/")).then(|| mp.to_string())
+            let read_only = opts.split(',').any(|o| matches!(o, "ro" | "emergency_ro"));
+            (real && read_only && !mp.starts_with("/media/") && !wanted(mp)).then(|| mp.to_string())
         })
         .collect()
 }
@@ -173,7 +185,7 @@ pub async fn probe() -> Value {
     json!({
         "disks": disks,
         "smartctl": have_smartctl,
-        "readonly_mounts": readonly_mounts(&read(host::path("/proc/mounts"))),
+        "readonly_mounts": readonly_mounts(&read(host::path("/proc/self/mountinfo")), &read(host::path("/etc/fstab"))),
         "ext4_errors": ext4_errors,
         "fs_log": fs_log_errors(&klog).into_iter().map(|(fs, n)| json!({ "fs": fs, "count": n })).collect::<Vec<_>>(),
         "oom_kills": oom_kills(&read(host::path("/proc/vmstat"))),
@@ -423,8 +435,19 @@ mod tests {
         assert_eq!(io_errors(log, "mmcblk0"), 3);
         assert_eq!(io_errors(log, "sda"), 1);
         assert_eq!(io_errors(log, "sdb"), 0);
-        let mounts = "/dev/mmcblk0p2 / ext4 ro,relatime 0 0\n/dev/mmcblk0p1 /boot/firmware vfat rw 0 0\n/dev/sda1 /media/usb ext4 ro 0 0\nproc /proc proc rw 0 0\n";
-        assert_eq!(readonly_mounts(mounts), vec!["/".to_string()], "a read-only USB stick under /media is the owner's choice");
+        let mounts = "26 1 179:2 / / ro,relatime shared:1 - ext4 /dev/mmcblk0p2 ro\n\
+            27 26 179:1 / /boot/firmware rw - vfat /dev/mmcblk0p1 rw,errors=remount-ro\n\
+            28 26 8:1 / /media/usb ro - ext4 /dev/sda1 ro\n\
+            29 26 0:5 / /proc rw - proc proc rw\n";
+        assert_eq!(readonly_mounts(mounts, ""), vec!["/".to_string()], "a read-only USB stick under /media is the owner's choice");
+        // Only this mount is read-only, the file system is not: somebody wanted it, as Docker for `:ro`.
+        assert!(readonly_mounts("30 26 8:1 /conf /etc/tapkvm ro,relatime - ext4 /dev/sda1 rw\n", "").is_empty());
+        // Newer kernels keep "rw" after an error and add this option.
+        assert_eq!(readonly_mounts("26 1 179:2 / / rw,relatime - ext4 /dev/mmcblk0p2 rw,emergency_ro\n", ""), ["/"]);
+        // /etc/fstab asks for it.
+        let boot = "27 26 179:1 / /boot ro - ext4 /dev/mmcblk0p1 ro\n";
+        assert!(readonly_mounts(boot, "# the card\nUUID=1 /boot ext4 defaults,ro 0 2\n").is_empty());
+        assert_eq!(readonly_mounts(boot, "UUID=1 /boot ext4 defaults,errors=remount-ro 0 2\n"), ["/boot"]);
         assert_eq!(oom_kills("pgfault 9\noom_kill 2\n"), Some(2));
     }
 }
