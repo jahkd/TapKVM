@@ -112,7 +112,8 @@ struct ListTests {
         let again = AppModel(engine: b.e, prefs: b.prefs)
         #expect(again.theme == .dark && again.decoding == .software)
         #expect(inUse(StreamInfo()) == nil)
-        let failed = Json.stream(#"{"decoder":"OpenH264 (software). The hardware failed: no picture came"}"#)
+        var failed = StreamInfo()
+        failed.decoder = "OpenH264 (software). The hardware failed: no picture came"
         #expect(inUse(failed) == "In use now: OpenH264 (software). The hardware failed: no picture came")
         #expect(b.e.calls("videoDecoding").last == "videoDecoding choice=Software")
     }
