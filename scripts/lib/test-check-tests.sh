@@ -174,6 +174,15 @@ expect "an exception for another number" "limit coverage=80"; back
 git tag -a -m r server-v1.5.0; git tag -a -m r client-v1.5.0-rc.1 HEAD~1; git tag other HEAD~1
 run || fail "with a tag on HEAD"; grep -q "against client-v1.4.1:" "$T/out" || fail "the base: $(cat "$T/out")"; ok
 
+# A release of both parts: the tag of one part is on the commit below. It is this release too.
+git tag -d server-v1.5.0 >/dev/null
+git commit -q --allow-empty -m "Release server 1.5.0"; git tag -a -m r server-v1.5.0
+git commit -q --allow-empty -m "Release client 1.5.0"; git tag -a -m r client-v1.5.0
+run || fail "a release of both parts"; grep -q "against client-v1.4.1:" "$T/out" || fail "the base of a release of both parts: $(cat "$T/out")"; ok
+git commit -q --allow-empty -m "Work after the release"
+run || fail "after the release"; grep -q "against client-v1.5.0:" "$T/out" || fail "the base after the release: $(cat "$T/out")"; ok
+git tag -d server-v1.5.0 client-v1.5.0 >/dev/null; git reset -q --hard HEAD~3; git tag -a -m r server-v1.5.0
+
 # No tests found, on either side.
 edit $W 's/@Test func opens/func opens/'; expect "a Swift test" "removed $W::ATests::opens"; back
 edit $W 's/@Test @MainActor/@Test(.disabled("later")) @MainActor/'; expect "a disabled Swift test" "ignored $W::ATests::closes"; back

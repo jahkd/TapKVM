@@ -178,7 +178,7 @@ cargo +nightly fuzz run annexb artifacts/annexb/crash-…   # reproduce a findin
 
 ### 1b. Protection of the tests
 
-`scripts/lib/check-tests.sh` is a stage of `scripts/check.sh`, also with `--quick`. It compares the files that you have now with the last release: the nearest tag `server-v*`, `client-v*` or `v*` before the current commit. It takes a few seconds and compiles nothing. It fails in these cases:
+`scripts/lib/check-tests.sh` is a stage of `scripts/check.sh`, also with `--quick`. It compares the files that you have now with the last release: the nearest tag `server-v*`, `client-v*` or `v*` before the current commit. The two commits of a release of both parts count as one. It takes a few seconds and compiles nothing. It fails in these cases:
 
 | It prints | What is weaker |
 |---|---|

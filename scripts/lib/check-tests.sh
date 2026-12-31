@@ -5,6 +5,8 @@
 #
 # The last release is the nearest tag server-v*, client-v* or v* before HEAD. A tag on HEAD
 # itself does not count: it is the release that is made now, and it has the same tests.
+# A release of both parts has two commits, "Release server X" and "Release client X", so then
+# a tag on the commit below does not count either.
 # The check reads the files as they are now, also what is not committed. It fails when:
 #   removed   a test is gone: a Rust #[test] or #[tokio::test], a Kotlin @Test, or a stage of
 #             scripts/check.sh. A Rust file that no `mod` line names does not count: the
@@ -67,7 +69,9 @@ def last_release():
         name, *ids = l.split()
         if re.fullmatch(r"(?:server-|client-)?v\d+\.\d+\.\d+", name):
             tags.setdefault(ids[-1], name)
-    for c in git("rev-list", "--topo-order", "HEAD").decode().split()[1:]:
+    made = [re.match(r"Release (server|client) \d", s) for s in git("log", "-2", "--topo-order", "--format=%s", "HEAD").decode().splitlines()]
+    both = len(made) == 2 and all(made) and made[0][1] != made[1][1]
+    for c in git("rev-list", "--topo-order", "HEAD").decode().split()[2 if both else 1:]:
         if c in tags:
             return tags[c]
     why, fix = ("this is a shallow clone", "--unshallow --tags") if git("rev-parse", "--is-shallow-repository").strip() == b"true" else \

@@ -23,7 +23,10 @@ ok()  { printf '  \033[32m✔\033[0m %s\n' "$1"; }
 bad() { printf '  \033[31m✘ %s\033[0m\n' "$1"; fail=1; }
 
 last_tag() { # last_tag PART: its newest release tag before this commit
-  git tag --merged HEAD --no-contains HEAD | scripts/lib/prev-release.sh "$1" 999999.0.0
+  # A release of both parts has two commits, each with a tag. Neither is an earlier release.
+  local first=HEAD
+  case "$(git log -2 --format=%s | cut -d' ' -f1,2 | sort | paste -sd,)" in "Release client,Release server") first=HEAD^ ;; esac
+  git tag --merged HEAD --no-contains "$first" | scripts/lib/prev-release.sh "$1" 999999.0.0
 }
 build() { # build PART FROM-DIR TARGET-DIR
   local what=(-p tapkvm-server --bin tapkvm-server)
