@@ -493,26 +493,29 @@ impl Netd {
                 };
                 admin::respond(r.map(|_| serde_json::json!({ "inserted": image })))
             }
-            NetdRequest::HidGadget { enable, mouse, speed, bus_powered, max_ma, media } => match crate::kvm::MouseMode::parse(&mouse) {
-                None => NetdResponse::err("mouse must be absolute or relative"),
-                Some(m) => {
-                    let r = crate::netd_kvm::apply(enable, m, crate::netd_kvm::UsbOpts { speed, bus_powered, max_ma }, media).await;
-                    match &r {
-                        Ok(_) => {
-                            self.event(
-                                "info",
-                                format!(
-                                    "USB keyboard/mouse gadget {}",
-                                    if enable { format!("ready ({mouse} mouse)") } else { "removed".into() }
-                                ),
-                            )
-                            .await
+            NetdRequest::HidGadget { enable, mouse, speed, bus_powered, max_ma, media, computer } => {
+                match crate::kvm::MouseMode::parse(&mouse) {
+                    None => NetdResponse::err("mouse must be absolute or relative"),
+                    Some(m) => {
+                        let r = crate::netd_kvm::apply(enable, m, crate::netd_kvm::UsbOpts { speed, bus_powered, max_ma, computer }, media)
+                            .await;
+                        match &r {
+                            Ok(_) => {
+                                self.event(
+                                    "info",
+                                    format!(
+                                        "USB keyboard/mouse gadget {}",
+                                        if enable { format!("ready ({mouse} mouse)") } else { "removed".into() }
+                                    ),
+                                )
+                                .await
+                            }
+                            Err(e) => self.event("warn", format!("USB keyboard/mouse gadget: {e:#}")).await,
                         }
-                        Err(e) => self.event("warn", format!("USB keyboard/mouse gadget: {e:#}")).await,
+                        admin::respond(r)
                     }
-                    admin::respond(r)
                 }
-            },
+            }
             NetdRequest::SerialGrant { port } => admin::respond(serial_grant(&port)),
             NetdRequest::GpioPulse { chip, line, active_low, ms } => {
                 // Blocks for the length of the press: off the async threads.

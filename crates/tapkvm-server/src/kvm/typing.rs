@@ -125,7 +125,7 @@ pub fn key_code(name: &str) -> Option<String> {
         format!("Key{}", lower.to_ascii_uppercase())
     } else if lower.len() == 1 && lower.as_bytes()[0].is_ascii_digit() {
         format!("Digit{lower}")
-    } else if lower.len() >= 2 && lower.starts_with('f') && lower[1..].parse::<u8>().is_ok_and(|n| (1..=12).contains(&n)) {
+    } else if lower.len() >= 2 && lower.starts_with('f') && lower[1..].parse::<u8>().is_ok_and(|n| (1..=24).contains(&n)) {
         lower.to_ascii_uppercase()
     } else {
         // A key code as the browser names it (`Minus`, `NumpadEnter`, `ControlRight`…).
@@ -438,13 +438,15 @@ mod tests {
             ("Z", "KeyZ"),
             ("7", "Digit7"),
             ("f12", "F12"),
+            ("F13", "F13"),
+            ("f24", "F24"),
             ("PgDn", "PageDown"),
             ("Esc", "Escape"),
             ("Minus", "Minus"),
         ] {
             assert_eq!(key_code(name).as_deref(), Some(code), "{name}");
         }
-        for bad in ["", "F13", "f0", "ab", "é", "type", "Ctrl+"] {
+        for bad in ["", "F25", "f0", "ab", "é", "type", "Ctrl+"] {
             assert_eq!(key_code(bad), None, "{bad:?}");
         }
     }

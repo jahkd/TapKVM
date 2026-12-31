@@ -144,6 +144,18 @@ pub const SCHEMA: &[Key] = &[
         "relative",
         "mouse type presented to the source: relative (a plain USB mouse, the default) or absolute (exact, for a computer that takes it)",
     ),
+    k(
+        "kvm.usb_layout",
+        en(&["device", "computer"]),
+        "device",
+        "USB device shown to the source: device (for a DVR and all others) or computer (BIOS keyboard, side buttons, all keys, media keys)",
+    ),
+    k(
+        "kvm.split_clicks",
+        B,
+        "0",
+        "absolute mouse: send the buttons and the wheel from a relative mouse, for a Linux source that ignores them",
+    ),
     k("kvm.rel_step", int(1, 127), "8", "relative mouse: largest step per report"),
     Key { kind: Kind::Float { min: 0.1, max: 10.0 }, ..k("kvm.rel_scale", B, "1.0", "relative mouse: speed factor") },
     k("kvm.usb_speed", en(&["full", "high", "super"]), "full", "USB speed of the gadget (full = USB 1.1, most tolerant)"),

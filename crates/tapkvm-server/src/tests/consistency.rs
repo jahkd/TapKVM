@@ -105,6 +105,7 @@ fn netd_protocol_round_trips() {
             bus_powered: true,
             max_ma: 500,
             media: true,
+            computer: true,
         },
         N::MediaSet { image: Some("debian 13.iso".into()), cdrom: true, read_only: true },
         N::GpioPulse { chip: "gpiochip0".into(), line: 17, active_low: true, ms: 300 },

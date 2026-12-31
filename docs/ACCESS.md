@@ -110,6 +110,7 @@ grant a permission they do not hold or act on an account with more permissions (
 | POST | `/api/kvm/media/insert` | kvm.media | yes |  | `kvm_media_insert` |
 | POST | `/api/kvm/media/upload` | kvm.media | yes |  | `kvm_media_upload` |
 | POST | `/api/kvm/release` | kvm.control |  |  | `kvm_release` |
+| POST | `/api/kvm/speed` | security.manage | yes |  | `kvm_speed` |
 | POST | `/api/kvm/test` | security.manage | yes |  | `kvm_test` |
 | POST | `/api/linux-users` | ssh.manage | yes |  | `linux_user_create` |
 | POST | `/api/linux-users/delete` | ssh.manage | yes |  | `linux_user_delete` |

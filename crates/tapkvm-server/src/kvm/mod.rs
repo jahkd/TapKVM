@@ -21,7 +21,7 @@ use crate::app::App;
 use std::collections::{HashMap, VecDeque};
 use std::io::Write;
 use std::path::PathBuf;
-use std::sync::mpsc::{Sender, channel};
+use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tapkvm_proto::Control;
@@ -64,7 +64,7 @@ pub mod media;
 mod mouse;
 pub mod typing;
 
-pub use adapter::Adapter;
+pub use adapter::{Adapter, Shape};
 pub(crate) use devices::*;
 pub(crate) use keyboard::*;
 pub(crate) use mouse::*;
@@ -83,6 +83,8 @@ pub struct Controller {
 struct Inner {
     controller: Option<Controller>,
     keyboard: Keyboard,
+    /// The media key that is down (usage), or 0.
+    media: u16,
     buttons: u8,
     rel: RelMouse,
     /// Last absolute position (absolute mode), so "buttons up" doesn't jump.
@@ -108,7 +110,7 @@ impl Inner {
     /// unknown amount; the next click on the picture parks it again).
     /// Absolute mode: the position moves by that many pixels.
     fn move_reports(&mut self, mode: MouseMode, screen: (f64, f64), dx: i16, dy: i16, buttons: u8, wheel: i8) -> Vec<Vec<u8>> {
-        let now = buttons & 7;
+        let now = buttons & ALL_BUTTONS;
         let mut v = vec![];
         match mode {
             MouseMode::Relative => {
@@ -138,7 +140,7 @@ impl Inner {
 
     fn pointer_reports(&mut self, mode: MouseMode, screen: (f64, f64), x: f32, y: f32, buttons: u8, wheel: i8) -> Vec<Vec<u8>> {
         let (x, y) = (x.clamp(0.0, 1.0), y.clamp(0.0, 1.0));
-        let (prev, now) = (self.buttons, buttons & 7);
+        let (prev, now) = (self.buttons, buttons & ALL_BUTTONS);
         self.buttons = now;
         let mut v: Vec<Vec<u8>> = vec![];
         match mode {
@@ -190,6 +192,7 @@ impl Default for Kvm {
             inner: Mutex::new(Inner {
                 controller: None,
                 keyboard: Keyboard::default(),
+                media: 0,
                 buttons: 0,
                 rel: RelMouse::new(8, 1.0),
                 abs_pos: (0.5, 0.5),
@@ -198,7 +201,11 @@ impl Default for Kvm {
             }),
             tx: Mutex::new(None),
             last_error: Arc::new(Mutex::new(None)),
-            output: Arc::new(Mutex::new(Output::Gadget { keyboard: "/dev/hidg0".into(), mouse: "/dev/hidg1".into() })),
+            output: Arc::new(Mutex::new(Output::Gadget {
+                keyboard: "/dev/hidg0".into(),
+                mouse: "/dev/hidg1".into(),
+                shape: Shape::default(),
+            })),
             adapter_info: Mutex::new(None),
             late: Mutex::new(None),
             playback: std::sync::atomic::AtomicU64::new(0),
@@ -231,6 +238,8 @@ pub struct KvmSettings {
     pub serial_port: String,
     /// `kvm.serial_baud`: unset = the adapter's usual speed.
     pub serial_baud: u32,
+    /// `kvm.usb_layout` and `kvm.split_clicks` (D246).
+    pub shape: Shape,
     /// `kvm.media`: the gadget also has a virtual USB drive (D74).
     pub media: bool,
 }
@@ -268,6 +277,10 @@ impl KvmSettings {
             bus_powered,
             usb_ma: app.setting_u32("kvm.usb_ma", if bus_powered { 500 } else { 100 }).clamp(2, 900) as u16,
             adapter,
+            shape: Shape {
+                computer: app.db.setting("kvm.usb_layout").ok().flatten().as_deref() == Some("computer"),
+                split: app.setting_bool("kvm.split_clicks", false),
+            },
             media: app.setting_bool("kvm.media", false),
             serial_port: app.db.setting("kvm.serial_port").ok().flatten().filter(|p| adapter::valid_port(p)).unwrap_or_default(),
             serial_baud: Some(app.setting_u32("kvm.serial_baud", 0))
@@ -279,9 +292,13 @@ impl KvmSettings {
     /// Where reports go with these settings.
     pub fn output(&self, app: &App) -> Output {
         if self.adapter.is_serial() {
-            Output::Serial { adapter: self.adapter, port: self.serial_port.clone().into(), baud: self.serial_baud }
+            Output::Serial { adapter: self.adapter, port: self.serial_port.clone().into(), baud: self.serial_baud, shape: self.shape }
         } else {
-            Output::Gadget { keyboard: app.cfg.kvm.keyboard_dev.clone().into(), mouse: app.cfg.kvm.mouse_dev.clone().into() }
+            Output::Gadget {
+                keyboard: app.cfg.kvm.keyboard_dev.clone().into(),
+                mouse: app.cfg.kvm.mouse_dev.clone().into(),
+                shape: self.shape,
+            }
         }
     }
 }
@@ -345,6 +362,18 @@ impl Kvm {
             *self.adapter_info.lock().unwrap() = Some(res.clone());
         }
         res
+    }
+
+    /// Store another line speed in a CH9329 module. Blocks for some seconds.
+    pub fn set_speed(&self, app: &App, baud: u32) -> Result<SpeedChange, String> {
+        self.refresh_output(app);
+        let (tx, rx) = channel();
+        match self.sender(app) {
+            Some(s) if s.send(Report::Speed(baud, tx)).is_ok() => {
+                rx.recv_timeout(Duration::from_secs(10)).map_err(|_| NoAnswer::Busy.text().to_string())?
+            }
+            _ => Err("the keyboard/mouse writer is not running".into()),
+        }
     }
 
     /// The last probe result. "Busy" gives way to the answer when it arrives.
@@ -527,13 +556,16 @@ impl Kvm {
     pub fn all_up(&self, app: &App) {
         // Always sent, even if nothing is down here: the host may still hold
         // a key from before a restart or a lost report.
-        let pos = {
+        let (pos, media) = {
             let mut g = self.inner.lock().unwrap();
             g.keyboard.release_all();
             g.buttons = 0;
-            g.abs_pos
+            (g.abs_pos, std::mem::take(&mut g.media))
         };
         self.send(app, Report::Keyboard([0; 8]));
+        if media != 0 {
+            self.send(app, Report::Media(0));
+        }
         let m = match mouse_mode(app) {
             MouseMode::Absolute => abs_report(pos.0, pos.1, 0, 0).to_vec(),
             MouseMode::Relative => rel_report(0, 0, 0, 0).to_vec(),
@@ -543,6 +575,13 @@ impl Kvm {
 
     pub fn key(&self, app: &App, viewer: u64, code: &str, down: bool) {
         if !self.is_controller(viewer) {
+            return;
+        }
+        if let Some(usage) = media_usage(code) {
+            let usage = if down { usage } else { 0 };
+            if std::mem::replace(&mut self.inner.lock().unwrap().media, usage) != usage {
+                self.send(app, Report::Media(usage));
+            }
             return;
         }
         let r = self.inner.lock().unwrap().keyboard.key(code, down);
@@ -568,7 +607,10 @@ impl Kvm {
 
     /// Release the keys that are down, if there are any.
     pub fn held_keys_up(&self, app: &App, viewer: u64) {
-        let held = self.inner.lock().unwrap().keyboard.any_down();
+        let held = {
+            let g = self.inner.lock().unwrap();
+            g.keyboard.any_down() || g.media != 0
+        };
         if held {
             self.keys_up(app, viewer);
         }
@@ -680,6 +722,7 @@ pub async fn apply_gadget(app: &App) -> Result<serde_json::Value, String> {
             speed: s.usb_speed,
             bus_powered: s.bus_powered,
             max_ma: s.usb_ma,
+            computer: s.shape.computer,
         })
         .await
         .map_err(|e| e.to_string())?;
@@ -944,7 +987,8 @@ mod tests {
         assert_eq!(usage("Numpad0"), Some(98));
         assert_eq!(usage("Numpad9"), Some(97));
         assert_eq!(usage("Keya"), None);
-        assert_eq!(usage("F13"), None);
+        assert_eq!((usage("F13"), usage("F24"), usage("F25")), (Some(0x68), Some(0x73), None));
+        assert_eq!((usage("IntlRo"), usage("IntlYen"), usage("Lang1")), (Some(0x87), Some(0x89), Some(0x90)));
         assert_eq!(usage("Nonsense"), None);
         assert_eq!(modifier_bit("ShiftRight"), Some(0x20));
     }
@@ -971,7 +1015,7 @@ mod tests {
     fn absolute_and_relative_reports() {
         assert_eq!(abs_report(0.0, 0.0, 1, 0), [1, 0, 0, 0, 0, 0]);
         assert_eq!(abs_report(1.0, 1.0, 0, 0), [0, 0xff, 0x7f, 0xff, 0x7f, 0]);
-        assert_eq!(abs_report(2.0, -1.0, 0xff, -1), [7, 0xff, 0x7f, 0, 0, 0xff], "clamped; only 3 buttons");
+        assert_eq!(abs_report(2.0, -1.0, 0xff, -1), [31, 0xff, 0x7f, 0, 0, 0xff], "clamped; only 5 buttons");
         assert_eq!(rel_report(2, -5, 7, 1), [2, 0xfb, 7, 1]);
     }
 
@@ -1001,6 +1045,7 @@ mod tests {
 
     fn inner() -> Inner {
         Inner {
+            media: 0,
             controller: None,
             keyboard: Keyboard::default(),
             buttons: 0,

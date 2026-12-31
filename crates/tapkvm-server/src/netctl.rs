@@ -420,6 +420,9 @@ pub enum NetdRequest {
         /// The board is powered through this USB cable (bus-powered).
         #[serde(default)]
         bus_powered: bool,
+        /// The device for a computer (D246, absent from older servers = the one for a DVR).
+        #[serde(default)]
+        computer: bool,
         /// Current to request from the host, mA (absent = 100).
         #[serde(default = "default_max_ma")]
         max_ma: u16,

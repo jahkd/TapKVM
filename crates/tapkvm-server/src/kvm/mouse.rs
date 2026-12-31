@@ -6,16 +6,19 @@ use super::*;
 
 // --------------------------------------------------------------------- mouse
 
+/// Left, right, middle, back and forward. [`Shape::fit`] takes out what a device does not have.
+pub const ALL_BUTTONS: u8 = 0x1F;
+
 /// Absolute report: buttons, X (u16 LE), Y (u16 LE), wheel.
 pub fn abs_report(x: f32, y: f32, buttons: u8, wheel: i8) -> [u8; 6] {
     let s = |v: f32| ((v.clamp(0.0, 1.0) * ABS_MAX as f32).round() as u16).to_le_bytes();
     let (xb, yb) = (s(x), s(y));
-    [buttons & 7, xb[0], xb[1], yb[0], yb[1], wheel as u8]
+    [buttons & ALL_BUTTONS, xb[0], xb[1], yb[0], yb[1], wheel as u8]
 }
 
 /// Relative report: buttons, dx, dy, wheel.
 pub fn rel_report(buttons: u8, dx: i8, dy: i8, wheel: i8) -> [u8; 4] {
-    [buttons & 7, dx as u8, dy as u8, wheel as u8]
+    [buttons & ALL_BUTTONS, dx as u8, dy as u8, wheel as u8]
 }
 
 /// Pointer tracking for relative mode. Positions are in screen pixels of the

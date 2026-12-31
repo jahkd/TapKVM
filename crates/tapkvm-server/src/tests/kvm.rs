@@ -860,6 +860,35 @@ fn serial_line() -> (std::fs::File, String) {
     (far, port.to_string_lossy().into_owned())
 }
 
+/// D246: the USB device for a computer, clicks from the second mouse, and the speed of a CH9329.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_computer_device_and_the_module_speed_over_the_api() {
+    let rig = Rig::new("computer").await;
+    let (_far, port) = serial_line();
+    rig.enable("relative");
+    let mut h = Http::new(&rig.app);
+    assert_eq!(h.login_web("admin", ADMIN_PW.as_str(), None).await.status, S::OK);
+    assert_eq!(h.post("/api/elevate", json!({ "password": ADMIN_PW.as_str() })).await.status, S::OK);
+    let g = h.get("/api/kvm").await.json;
+    assert_eq!((&g["usb_layout"], &g["split_clicks"]), (&json!("device"), &json!(false)), "nothing changes for a DVR");
+    for bad in [json!({ "usb_layout": "pc" }), json!({ "split_clicks": 1 })] {
+        assert_eq!(h.post("/api/kvm", bad).await.status, S::BAD_REQUEST);
+    }
+    // Only a CH9329 has a speed that TapKVM can change.
+    assert_eq!(h.post("/api/kvm/speed", json!({ "baud": 57600 })).await.status, S::BAD_REQUEST);
+    let on = json!({ "adapter": "ch9329", "serial_port": port, "serial_baud": 9600, "usb_layout": "computer", "split_clicks": true });
+    let r = h.post("/api/kvm", on).await;
+    assert_eq!((r.status, &r.json["usb_layout"], &r.json["split_clicks"]), (S::OK, &json!("computer"), &json!(true)), "{:?}", r.json);
+    let s = crate::kvm::KvmSettings::load(&rig.app);
+    assert!(matches!(s.output(&rig.app), crate::kvm::Output::Serial { shape, .. } if shape.computer && shape.split));
+    assert_eq!(h.post("/api/kvm/speed", json!({ "baud": 1200 })).await.status, S::BAD_REQUEST);
+    // A module that says nothing: TapKVM changes nothing, and says what to do.
+    let r = h.post("/api/kvm/speed", json!({ "baud": 57600 })).await;
+    assert_eq!(r.status, S::BAD_REQUEST);
+    assert!(r.json["error"].as_str().is_some_and(|e| e.contains("changed nothing")), "{:?}", r.json);
+    assert_eq!(h.get("/api/kvm").await.json["serial_baud"], 9600);
+}
+
 /// One-way and two-way wiring as the page and the command line see them (D201):
 /// a silent line is "ready" with a plain note, an answer is "found", and an
 /// adapter that was unplugged leaves nothing of either behind.

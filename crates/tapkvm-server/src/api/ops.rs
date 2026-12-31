@@ -953,6 +953,7 @@ fn kvm_json(app: &App) -> Value {
         "adapter_advice": crate::kvm::adapter_advice(crate::board::current()), "adapter_needed": !crate::board::current().usb_gadget.supported,
         "unconfirmed": s.adapter.is_serial() && app.kvm.unconfirmed(app),
         "enabled": s.enabled, "mouse_mode": s.mode.as_str(), "rel_step": s.rel_step, "rel_scale": s.rel_scale,
+        "usb_layout": if s.shape.computer { "computer" } else { "device" }, "split_clicks": s.shape.split,
         "usb_speed": s.usb_speed.as_str(), "usb_power": if s.bus_powered { "bus" } else { "self" }, "usb_ma": s.usb_ma,
         "media": s.media,
         "layout": crate::kvm::typing::layout(app).id, "type_delay_ms": crate::kvm::typing::delay(app).as_millis() as u64,
@@ -1166,6 +1167,47 @@ pub async fn kvm_test(axum::extract::State(app): St, h: HeaderMap, m: Method) ->
     Ok(Json(out))
 }
 
+#[derive(Deserialize)]
+pub struct SpeedBody {
+    baud: u32,
+}
+
+/// Store another line speed in a CH9329 module, and use it here as soon as the module does.
+pub async fn kvm_speed(
+    axum::extract::State(app): St,
+    h: HeaderMap,
+    m: Method,
+    axum::extract::ConnectInfo(addr): Ip,
+    Json(b): Json<SpeedBody>,
+) -> R {
+    let a = need(&app, &h, &m, Perm::SecurityManage)?;
+    if !crate::kvm::adapter::BAUDS.contains(&b.baud) {
+        return Err(ApiErr::bad("baud: expected 9600/19200/38400/57600/115200"));
+    }
+    if crate::kvm::KvmSettings::load(&app).adapter != crate::kvm::Adapter::Ch9329 {
+        return Err(ApiErr::bad("Only a CH9329 module has a speed to change. Select it and save first."));
+    }
+    app.kvm.release(&app, None, "the adapter's speed changes");
+    let a2 = app.clone();
+    let r = tokio::task::spawn_blocking(move || a2.kvm.set_speed(&a2, b.baud)).await.unwrap_or_else(|e| Err(e.to_string()));
+    let what = r.as_ref().map_or_else(|e| e.clone(), |c| if *c == crate::kvm::SpeedChange::Done { "ok" } else { "after power-on" }.into());
+    audit(&app, &a.username, &ip_of(&addr), "kvm.adapter_speed", &b.baud.to_string(), &what);
+    let done = r.map_err(ApiErr::bad)? == crate::kvm::SpeedChange::Done;
+    if done {
+        app.db.set_setting("kvm.serial_baud", &b.baud.to_string())?;
+        app.kvm.refresh_output(&app);
+    }
+    let note = if done {
+        format!("The module now uses {} baud.", b.baud)
+    } else {
+        format!(
+            "The module stored {} baud and uses it after its next power-on. Unplug it for a moment, then select {} here and save.",
+            b.baud, b.baud
+        )
+    };
+    Ok(Json(json!({ "done": done, "baud": b.baud, "note": note })))
+}
+
 /// Change remote keyboard/mouse settings. Elevated: it hands the HDMI source's
 /// own admin menus to whoever controls. Re-creates the USB gadget.
 pub async fn kvm_set(
@@ -1187,6 +1229,11 @@ pub async fn kvm_set(
         let val = match (k.as_str(), v) {
             ("enabled", Value::Bool(x)) => (if *x { "1" } else { "0" }).to_string(),
             ("mouse_mode", Value::String(x)) if crate::kvm::MouseMode::parse(x).is_some() => x.clone(),
+            ("usb_layout", Value::String(x)) if x == "device" || x == "computer" => x.clone(),
+            ("split_clicks", Value::Bool(x)) => (if *x { "1" } else { "0" }).to_string(),
+            ("usb_layout" | "split_clicks", _) => {
+                return Err(ApiErr::bad(format!("{k}: expected usb_layout device/computer, split_clicks true/false")));
+            }
             ("rel_step", Value::Number(n)) if n.as_u64().is_some_and(|x| (1..=127).contains(&x)) => n.to_string(),
             ("rel_scale", Value::Number(n)) if n.as_f64().is_some_and(|x| (0.1..=10.0).contains(&x)) => n.to_string(),
             ("usb_speed", Value::String(x)) if crate::netd_kvm::UsbSpeed::parse(x).is_some() => x.clone(),
@@ -1256,7 +1303,7 @@ pub async fn kvm_set(
     // the USB device), or another adapter, port or serial speed.
     let mut gadget = Value::Null;
     let usb = |s: &crate::kvm::KvmSettings| {
-        (s.enabled, s.mode, s.usb_speed, s.bus_powered, s.usb_ma, s.media, s.adapter, s.serial_port.clone(), s.serial_baud)
+        (s.enabled, s.mode, s.usb_speed, s.bus_powered, s.usb_ma, s.media, s.adapter, s.serial_port.clone(), s.serial_baud, s.shape)
     };
     if usb(&before) != usb(&after) {
         app.kvm.release(&app, None, "settings changed");

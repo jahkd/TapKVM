@@ -475,6 +475,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/kvm", get(ops::kvm_get).post(ops::kvm_set))
         .route("/api/kvm/release", post(ops::kvm_release))
         .route("/api/kvm/test", post(ops::kvm_test))
+        .route("/api/kvm/speed", post(ops::kvm_speed))
         .route("/api/console", get(ops::console_get).post(ops::console_set))
         .route("/api/console/token", post(ops::console_token))
         .route("/api/console/ws", get(ops::console_ws))

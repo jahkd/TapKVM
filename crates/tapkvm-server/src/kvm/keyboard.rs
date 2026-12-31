@@ -36,9 +36,9 @@ pub fn usage(code: &str) -> Option<u8> {
     }
     if let Some(f) = code.strip_prefix('F')
         && let Ok(n) = f.parse::<u8>()
-        && (1..=12).contains(&n)
+        && (1..=24).contains(&n)
     {
-        return Some(57 + n);
+        return Some(if n <= 12 { 57 + n } else { 91 + n });
     }
     if let Some(d) = code.strip_prefix("Numpad")
         && d.len() == 1
@@ -87,6 +87,30 @@ pub fn usage(code: &str) -> Option<u8> {
         "NumpadDecimal" => 99,
         "IntlBackslash" => 100,
         "ContextMenu" => 101,
+        "NumpadEqual" => 103,
+        "NumpadComma" => 133,
+        // Japanese and Korean keyboards.
+        "IntlRo" => 135,
+        "KanaMode" => 136,
+        "IntlYen" => 137,
+        "Convert" => 138,
+        "NonConvert" => 139,
+        "Lang1" => 144,
+        "Lang2" => 145,
+        _ => return None,
+    })
+}
+
+/// HID consumer usage (page 0x0C) for the DOM `code` of a media key.
+pub fn media_usage(code: &str) -> Option<u16> {
+    Some(match code {
+        "AudioVolumeUp" => 0xE9,
+        "AudioVolumeDown" => 0xEA,
+        "AudioVolumeMute" => 0xE2,
+        "MediaPlayPause" => 0xCD,
+        "MediaTrackNext" => 0xB5,
+        "MediaTrackPrevious" => 0xB6,
+        "MediaStop" => 0xB7,
         _ => return None,
     })
 }

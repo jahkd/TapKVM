@@ -16,6 +16,10 @@ pub(crate) enum Report {
     /// A relative movement straight from a person's mouse. Two of them make one longer movement.
     /// (A [`Report::Mouse`] step has its size for a reason: the pointer acceleration of the source.)
     Moved([u8; 4]),
+    /// A media key by its usage on the consumer page, 0 = released.
+    Media(u16),
+    /// Store another line speed in a CH9329.
+    Speed(u32, Sender<Result<SpeedChange, String>>),
     /// "Are you there?" for a serial adapter. The answer (what it is, and
     /// whether the HDMI source has recognised it) comes back on the channel.
     Probe(Sender<ProbeResult>),
@@ -45,12 +49,21 @@ impl NoAnswer {
 /// What an adapter said about itself, or why it did not.
 pub type ProbeResult = Result<(String, bool), NoAnswer>;
 
+/// What came of [`Report::Speed`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpeedChange {
+    /// The module answers at the new speed.
+    Done,
+    /// The module stored it, and uses it after its next power-on.
+    AfterPowerOn,
+}
+
 /// Where the writer sends reports. Shared with the writer thread and replaced
 /// when the settings change, so a new adapter or port needs no restart.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Output {
-    Gadget { keyboard: PathBuf, mouse: PathBuf },
-    Serial { adapter: Adapter, port: PathBuf, baud: u32 },
+    Gadget { keyboard: PathBuf, mouse: PathBuf, shape: Shape },
+    Serial { adapter: Adapter, port: PathBuf, baud: u32, shape: Shape },
 }
 
 /// How long to drop reports after the host stopped reading (cable unplugged,
@@ -96,7 +109,7 @@ impl Waiting {
         let bytes: &[u8] = match &r {
             Report::Mouse(b) => b,
             Report::Moved(b) => b,
-            Report::Keyboard(_) | Report::Probe(_) => &[],
+            Report::Keyboard(_) | Report::Media(_) | Report::Speed(..) | Report::Probe(_) => &[],
         };
         let (Some(&buttons), Some(&wheel)) = (bytes.first(), bytes.last()) else {
             return self.list.push_back((r, false));
@@ -144,10 +157,20 @@ pub(crate) fn writer(output: Arc<Mutex<Output>>, rx: std::sync::mpsc::Receiver<R
     let mut buttons = Buttons::default();
     let mut waiting = Waiting::default();
     let mut ready: Option<Instant> = None;
+    // The buttons of the second mouse on the source (`Shape::split`).
+    let mut second: Option<u8> = None;
+    let mut alive = Instant::now();
+    // What a CH9329 answered and is not read yet, and why it refused the last command.
+    let (mut answers, mut refused): (Vec<u8>, Option<String>) = (Vec::new(), None);
     loop {
+        let bridge = keep_alive(&mut serial, &output, &mut alive);
         if waiting.list.is_empty() {
-            let Ok(r) = rx.recv() else { return };
-            waiting.push(r);
+            let r = if bridge { rx.recv_timeout(ALIVE_EVERY) } else { rx.recv().map_err(|_| RecvTimeoutError::Disconnected) };
+            match r {
+                Ok(r) => waiting.push(r),
+                Err(RecvTimeoutError::Timeout) => continue,
+                Err(RecvTimeoutError::Disconnected) => return,
+            }
         }
         // What arrives during this wait can still take the place of an older movement.
         if let Some(t) = ready.take() {
@@ -166,6 +189,10 @@ pub(crate) fn writer(output: Arc<Mutex<Output>>, rx: std::sync::mpsc::Receiver<R
             });
             continue;
         }
+        if let Report::Speed(baud, reply) = r {
+            let _ = reply.send(set_speed(&mut serial, &out, baud));
+            continue;
+        }
         if paused_until.is_some_and(|t| Instant::now() < t) {
             continue;
         }
@@ -173,29 +200,72 @@ pub(crate) fn writer(output: Arc<Mutex<Output>>, rx: std::sync::mpsc::Receiver<R
             std::thread::sleep(buttons.wait(b.first().copied().unwrap_or(0), Instant::now()));
         }
         let res = match &out {
-            Output::Gadget { keyboard, mouse } => {
+            Output::Gadget { keyboard, mouse, shape } => {
                 serial = None;
-                let (path, bytes) = match &r {
-                    Report::Keyboard(b) => (keyboard, b.to_vec()),
-                    Report::Mouse(b) => (mouse, b.clone()),
-                    Report::Moved(_) | Report::Probe(_) => unreachable!("handled above"),
-                };
-                write_report(&mut files, path, &bytes).map_err(|e| format!("{}: {e}", path.display()))
+                shape.fit(Adapter::Gadget, r, &mut second).iter().try_for_each(|r| {
+                    let Some((keys, bytes)) = gadget_report(r, shape.computer) else { return Ok(()) };
+                    let path = if keys { keyboard } else { mouse };
+                    write_report(&mut files, path, &bytes).map_err(|e| format!("{}: {e}", path.display()))
+                })
             }
-            Output::Serial { adapter, port, baud } => {
+            Output::Serial { adapter, port, baud, shape } => {
                 files.clear();
-                match adapter::encode(*adapter, &r) {
-                    Some(bytes) => {
-                        ready = Some(Instant::now() + frame_time(*adapter, *baud, bytes.len()));
-                        serial_write(&mut serial, &out, &bytes).map_err(|e| format!("{}: {e}", port.display()))
+                let frames: Vec<Vec<u8>> =
+                    shape.fit(*adapter, r, &mut second).iter().filter_map(|r| adapter::encode(*adapter, r)).collect();
+                ready = Some(Instant::now() + frames.iter().map(|f| frame_time(*adapter, *baud, f.len())).sum::<Duration>());
+                let sent = if frames.is_empty() { Ok(vec![]) } else { serial_write(&mut serial, &out, &frames.concat()) };
+                sent.map(|got| {
+                    if *adapter == Adapter::Ch9329 {
+                        answers.extend(got);
+                        while let Some((cmd, data)) = adapter::ch9329::take_reply(&mut answers) {
+                            refused = adapter::ch9329::refused(cmd, &data).map(|why| format!("the CH9329 refused: {why}"));
+                        }
+                        answers.drain(..answers.len().saturating_sub(64));
                     }
-                    None => Ok(()),
-                }
+                })
+                .map_err(|e| format!("{}: {e}", port.display()))
             }
         };
+        if res.is_err() || !matches!(out, Output::Serial { adapter: Adapter::Ch9329, .. }) {
+            refused = None;
+            answers.clear();
+        }
         paused_until = res.is_err().then(|| Instant::now() + HOST_GONE_PAUSE);
-        *last_error.lock().unwrap() = res.err();
+        *last_error.lock().unwrap() = res.err().or_else(|| refused.clone());
     }
+}
+
+/// How often a bridge hears from the server, so that it can release the keys when that stops.
+const ALIVE_EVERY: Duration = Duration::from_secs(1);
+
+/// Tell a bridge on the open port that the server is there, and which USB layout it wants (D246).
+/// `false`: there is no such port. This never opens one: the question every 5 seconds does that.
+fn keep_alive(slot: &mut Option<(Output, SerialPort)>, output: &Mutex<Output>, next: &mut Instant) -> bool {
+    let out = output.lock().unwrap().clone();
+    let Output::Serial { adapter: Adapter::Bridge, shape, .. } = &out else { return false };
+    if slot.as_ref().is_none_or(|(open, _)| *open != out) {
+        return false;
+    }
+    if Instant::now() >= *next {
+        *next = Instant::now() + ALIVE_EVERY;
+        let layout = if shape.computer { adapter::bridge::LAYOUT_COMPUTER } else { adapter::bridge::LAYOUT_DEVICE };
+        // A failure closes the port, and the next report or question tells about it.
+        return serial_write(slot, &out, &adapter::bridge::frame(adapter::bridge::T_ALIVE, &[layout])).is_ok();
+    }
+    true
+}
+
+/// The bytes for the board's own USB port, and if they are for the keyboard. In the computer
+/// layout, both mice and the media keys share one device, so each report has its number.
+fn gadget_report(r: &Report, computer: bool) -> Option<(bool, Vec<u8>)> {
+    use tapkvm_hid_proto::{T_MEDIA, T_MOUSE_ABS, T_MOUSE_REL, report_id};
+    let (kind, data) = match r {
+        Report::Keyboard(b) => return Some((true, b.to_vec())),
+        Report::Mouse(b) => (if b.len() == 6 { T_MOUSE_ABS } else { T_MOUSE_REL }, b.clone()),
+        Report::Media(u) => (T_MEDIA, u.to_le_bytes().to_vec()),
+        Report::Moved(_) | Report::Speed(..) | Report::Probe(_) => return None,
+    };
+    Some((false, if computer { [vec![report_id(kind)?], data].concat() } else { data }))
 }
 
 pub(crate) fn write_report(files: &mut HashMap<PathBuf, std::fs::File>, path: &PathBuf, bytes: &[u8]) -> std::io::Result<()> {
@@ -373,18 +443,79 @@ fn serial_port<'a>(slot: &'a mut Option<(Output, SerialPort)>, out: &Output) -> 
     Ok(&mut slot.as_mut().unwrap().1)
 }
 
-/// Throw away what the adapter sent (a CH9329 acknowledges every command).
-fn drain(f: &mut std::fs::File) {
-    let mut buf = [0u8; 256];
+/// What the adapter sent since the last time (a CH9329 answers every command).
+fn drain(f: &mut std::fs::File) -> Vec<u8> {
+    let (mut got, mut buf) = (Vec::new(), [0u8; 256]);
     for _ in 0..8 {
         match f.read(&mut buf) {
-            Ok(n) if n > 0 => {}
+            Ok(n) if n > 0 => got.extend_from_slice(&buf[..n]),
             _ => break,
         }
     }
+    got
 }
 
-fn serial_write(slot: &mut Option<(Output, SerialPort)>, out: &Output, bytes: &[u8]) -> std::io::Result<()> {
+/// Send a question and read until `done` finds the answer. `Err`: the bytes that came.
+fn ask<T>(f: &mut std::fs::File, request: &[u8], done: impl Fn(&[u8]) -> Option<T>) -> std::io::Result<Result<T, Vec<u8>>> {
+    drain(f);
+    f.write_all(request)?;
+    let (mut got, start) = (Vec::new(), Instant::now());
+    while start.elapsed() < PROBE_WAIT {
+        let new = drain(f);
+        if new.is_empty() {
+            std::thread::sleep(Duration::from_millis(10));
+            continue;
+        }
+        got.extend(new);
+        if let Some(answer) = done(&got) {
+            return Ok(Ok(answer));
+        }
+    }
+    Ok(Err(got))
+}
+
+/// Store another line speed in a CH9329. Its notes do not agree on when it uses that: after a
+/// reset, or after the next power-on. So this resets it and asks at the new speed.
+fn set_speed(slot: &mut Option<(Output, SerialPort)>, out: &Output, baud: u32) -> Result<SpeedChange, String> {
+    use adapter::ch9329::*;
+    let Output::Serial { adapter: Adapter::Ch9329, port, shape, .. } = out else {
+        return Err("only a CH9329 module has a speed to change".into());
+    };
+    let fault = |e: std::io::Error| format!("{}: {e}", port.display());
+    let reply = |want: u8| {
+        move |got: &[u8]| {
+            let mut got = got.to_vec();
+            std::iter::from_fn(|| take_reply(&mut got)).find(|(cmd, _)| cmd & 0x3F == want)
+        }
+    };
+    let f = serial_port(slot, out).map_err(fault)?;
+    let config = ask(f, &frame(CMD_GET_CONFIG, &[]), reply(CMD_GET_CONFIG)).map_err(fault)?;
+    let Some(new) = config.ok().and_then(|(_, data)| with_speed(&data, baud)) else {
+        return Err("The module did not tell its settings, so TapKVM changed nothing. Connect its TX wire to the RX pin of this board, and set the speed that it has now.".into());
+    };
+    match ask(f, &frame(CMD_SET_CONFIG, &new), reply(CMD_SET_CONFIG)).map_err(fault)? {
+        Ok((cmd, data)) => {
+            if let Some(why) = refused(cmd, &data) {
+                return Err(format!("the CH9329 refused: {why}"));
+            }
+        }
+        Err(_) => {
+            return Err("The module did not confirm the new speed. Unplug it for a moment, then test the adapter at both speeds.".into());
+        }
+    }
+    let _ = f.write_all(&frame(CMD_RESET, &[]));
+    std::thread::sleep(RESET_WAIT);
+    *slot = None;
+    let there = Output::Serial { adapter: Adapter::Ch9329, port: port.clone(), baud, shape: *shape };
+    let answers = probe(slot, &there, Adapter::Ch9329).is_ok();
+    *slot = None;
+    Ok(if answers { SpeedChange::Done } else { SpeedChange::AfterPowerOn })
+}
+
+/// How long a CH9329 gets to start again.
+const RESET_WAIT: Duration = Duration::from_millis(1_000);
+
+fn serial_write(slot: &mut Option<(Output, SerialPort)>, out: &Output, bytes: &[u8]) -> std::io::Result<Vec<u8>> {
     let f = serial_port(slot, out)?;
     let (mut sent, mut waits) = (0, 0);
     let mut failed = None;
@@ -411,10 +542,7 @@ fn serial_write(slot: &mut Option<(Output, SerialPort)>, out: &Output, bytes: &[
             *slot = None;
             Err(e)
         }
-        None => {
-            drain(f);
-            Ok(())
-        }
+        None => Ok(drain(f)),
     }
 }
 
@@ -426,28 +554,15 @@ fn probe(slot: &mut Option<(Output, SerialPort)>, out: &Output, adapter: Adapter
     let Some(request) = adapter::probe_request(adapter) else {
         return Err(NoAnswer::Fault("this adapter cannot be asked".into()));
     };
-    match serial_port(slot, out) {
-        Ok(f) => drain(f),
-        Err(e) => return Err(NoAnswer::Fault(format!("{}: {e}", port.display()))),
-    }
-    // Not through serial_write: its drain would swallow a quick answer.
-    let f = &mut slot.as_mut().ok_or_else(|| NoAnswer::Fault("port closed".into()))?.1;
-    if let Err(e) = f.write_all(&request) {
-        *slot = None;
-        return Err(NoAnswer::Fault(format!("{}: {e}", port.display())));
-    }
-    let (mut got, mut buf, start) = (Vec::new(), [0u8; 256], Instant::now());
-    while start.elapsed() < PROBE_WAIT {
-        match f.read(&mut buf) {
-            Ok(n) if n > 0 => {
-                got.extend_from_slice(&buf[..n]);
-                if let Some(info) = adapter::probe_reply(adapter, &got) {
-                    return Ok(info);
-                }
-            }
-            _ => std::thread::sleep(Duration::from_millis(10)),
+    let f = serial_port(slot, out).map_err(|e| NoAnswer::Fault(format!("{}: {e}", port.display())))?;
+    let got = match ask(f, &request, |got| adapter::probe_reply(adapter, got)) {
+        Ok(Ok(info)) => return Ok(info),
+        Ok(Err(got)) => got,
+        Err(e) => {
+            *slot = None;
+            return Err(NoAnswer::Fault(format!("{}: {e}", port.display())));
         }
-    }
+    };
     Err(if got.is_empty() {
         NoAnswer::Silent(format!(
             "No answer on {} at {baud} baud. This is normal with one-way wiring: keys can still work, but TapKVM cannot confirm the adapter. To check it, take control in Live preview and type.",
@@ -581,7 +696,7 @@ mod tests {
     #[test]
     fn ch9329_frames_arrive_in_order_over_a_tty() {
         let (mut far, port) = pty();
-        let (tx, _, err) = start(Output::Serial { adapter: Adapter::Ch9329, port, baud: 9600 });
+        let (tx, _, err) = start(Output::Serial { adapter: Adapter::Ch9329, port, baud: 9600, shape: Shape::default() });
         tx.send(Report::Keyboard([0, 0, 0x04, 0, 0, 0, 0, 0])).unwrap();
         tx.send(Report::Mouse(rel_report(1, 3, -2, 0).to_vec())).unwrap();
         // 0x0A/0x0D/0x11/0x13 would be changed or swallowed by a non-raw tty.
@@ -598,7 +713,7 @@ mod tests {
     #[test]
     fn a_tap_holds_the_button_long_enough_for_a_slow_source() {
         let (mut far, port) = pty();
-        let (tx, _, _err) = start(Output::Serial { adapter: Adapter::Ch9329, port, baud: 9600 });
+        let (tx, _, _err) = start(Output::Serial { adapter: Adapter::Ch9329, port, baud: 9600, shape: Shape::default() });
         for b in [1, 0, 1, 0] {
             tx.send(Report::Mouse(rel_report(b, 0, 0, 0).to_vec())).unwrap();
         }
@@ -625,7 +740,7 @@ mod tests {
     #[test]
     fn a_long_movement_is_no_faster_than_usb() {
         let (mut far, port) = pty();
-        let (tx, _, _err) = start(Output::Serial { adapter: Adapter::Bridge, port, baud: 115_200 });
+        let (tx, _, _err) = start(Output::Serial { adapter: Adapter::Bridge, port, baud: 115_200, shape: Shape::default() });
         const N: usize = 100;
         for _ in 0..N {
             tx.send(Report::Mouse(rel_report(0, 8, 0, 0).to_vec())).unwrap();
@@ -640,7 +755,7 @@ mod tests {
     #[test]
     fn a_slow_adapter_gets_the_newest_position() {
         let (mut far, port) = pty();
-        let (tx, _, _err) = start(Output::Serial { adapter: Adapter::Ch9329, port, baud: 9600 });
+        let (tx, _, _err) = start(Output::Serial { adapter: Adapter::Ch9329, port, baud: 9600, shape: Shape::default() });
         const N: usize = 200;
         for i in 0..=N {
             tx.send(Report::Mouse(abs_report(i as f32 / N as f32, 0.5, 0, 0).to_vec())).unwrap();
@@ -660,6 +775,89 @@ mod tests {
         assert!(frames <= 10 && begin.elapsed() < Duration::from_millis(400), "{frames} frames in {:?}", begin.elapsed());
     }
 
+    /// D246: a bridge hears from the server each second, also when nobody types. The port is opened
+    /// by a report or a question, never for this.
+    #[test]
+    fn a_bridge_gets_a_sign_of_life_and_the_layout() {
+        for computer in [false, true] {
+            let (mut far, port) = pty();
+            let shape = Shape { computer, split: false };
+            let (tx, _, _) = start(Output::Serial { adapter: Adapter::Bridge, port, baud: 115_200, shape });
+            let keys = adapter::bridge::frame(adapter::bridge::T_KEYBOARD, &[0; 8]);
+            let alive = adapter::bridge::frame(adapter::bridge::T_ALIVE, &[computer as u8]);
+            tx.send(Report::Keyboard([0; 8])).unwrap();
+            assert_eq!(read_n(&mut far, keys.len()), keys);
+            assert_eq!(read_n(&mut far, alive.len()), alive, "at once after the port is open");
+            let begin = Instant::now();
+            assert_eq!(read_n(&mut far, 2 * alive.len()), alive.repeat(2));
+            let t = begin.elapsed();
+            assert!((Duration::from_millis(1500)..Duration::from_millis(2900)).contains(&t), "{t:?}: the bridge waits 3 s");
+        }
+    }
+
+    #[test]
+    fn the_own_usb_port_numbers_the_reports_for_a_computer() {
+        let rel = Report::Mouse(vec![0x10, 1, 2, 3]);
+        assert_eq!(gadget_report(&rel, true), Some((false, vec![3, 0x10, 1, 2, 3])));
+        assert_eq!(gadget_report(&rel, false), Some((false, vec![0x10, 1, 2, 3])));
+        assert_eq!(gadget_report(&Report::Mouse(vec![0; 6]), true).unwrap().1, [2, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(gadget_report(&Report::Media(0xCD), true), Some((false, vec![4, 0xCD, 0])));
+        assert_eq!(gadget_report(&Report::Keyboard([1; 8]), true), Some((true, vec![1; 8])), "a BIOS wants no number");
+    }
+
+    #[test]
+    fn what_a_ch9329_refuses_is_shown_until_it_takes_a_command() {
+        let (mut far, port) = pty();
+        let (tx, _, err) = start(Output::Serial { adapter: Adapter::Ch9329, port, baud: 9600, shape: Shape::default() });
+        let mut say = |answer: Vec<u8>| {
+            far.write_all(&answer).unwrap();
+            for _ in 0..2 {
+                tx.send(Report::Keyboard([0; 8])).unwrap();
+                read_n(&mut far, 14);
+                std::thread::sleep(Duration::from_millis(60));
+            }
+            err.lock().unwrap().clone()
+        };
+        assert_eq!(say(vec![]), None, "one-way wiring brings no answer, and that is no fault");
+        let bad = say(adapter::ch9329::frame(0xC2, &[0xE4]));
+        assert!(bad.as_deref().is_some_and(|e| e.contains("refused") && e.contains("damaged")), "{bad:?}");
+        assert!(say(vec![]).is_some());
+        assert_eq!(say(adapter::ch9329::frame(0x82, &[0])), None);
+    }
+
+    /// A pretend module: it stores the speed, and answers after the reset if `at_once`.
+    #[test]
+    fn a_ch9329_gets_another_speed() {
+        for (mute, at_once, want) in
+            [(false, true, Ok(SpeedChange::Done)), (false, false, Ok(SpeedChange::AfterPowerOn)), (true, true, Err(()))]
+        {
+            let (mut far, port) = pty();
+            let (tx, _, _) = start(Output::Serial { adapter: Adapter::Ch9329, port, baud: 9600, shape: Shape::default() });
+            let (reply, answer) = channel();
+            tx.send(Report::Speed(57_600, reply)).unwrap();
+            let get = adapter::ch9329::frame(8, &[]);
+            assert_eq!(read_n(&mut far, get.len()), get);
+            if !mute {
+                let mut config = vec![0u8; 50];
+                config[3..7].copy_from_slice(&9600u32.to_be_bytes());
+                far.write_all(&adapter::ch9329::frame(0x88, &config)).unwrap();
+                config[3..7].copy_from_slice(&57_600u32.to_be_bytes());
+                assert_eq!(read_n(&mut far, 56), adapter::ch9329::frame(9, &config));
+                far.write_all(&adapter::ch9329::frame(0x89, &[0])).unwrap();
+                assert_eq!(read_n(&mut far, 6), adapter::ch9329::frame(0x0F, &[]));
+                assert_eq!(read_n(&mut far, 6), adapter::ch9329::frame(1, &[]), "it asks again at the new speed");
+                if at_once {
+                    far.write_all(&adapter::ch9329::frame(0x81, &[0x31, 1, 0, 0, 0, 0, 0, 0])).unwrap();
+                }
+            }
+            let got = answer.recv_timeout(Duration::from_secs(5)).unwrap();
+            assert_eq!(got.clone().map_err(|_| ()), want, "{got:?}");
+        }
+        let (_far, port) = pty();
+        let bridge = Output::Serial { adapter: Adapter::Bridge, port, baud: 115_200, shape: Shape::default() };
+        assert!(set_speed(&mut None, &bridge, 9600).unwrap_err().contains("only a CH9329"));
+    }
+
     /// Only movement with no button gives way. A drag, a press, a release, the wheel and keys stay.
     #[test]
     fn what_waits_loses_only_places_on_the_way() {
@@ -671,7 +869,7 @@ mod tests {
                     Report::Mouse(b) => b,
                     Report::Moved(b) => [&[99], &b[..]].concat(),
                     Report::Keyboard(b) => b.to_vec(),
-                    Report::Probe(_) => unreachable!(),
+                    _ => unreachable!(),
                 })
                 .collect()
         };
@@ -692,27 +890,38 @@ mod tests {
         assert_eq!(run(vec![step(), step(), step()]).len(), 3);
     }
 
+    /// The next frame that is not the sign of life of each second.
+    fn question(far: &mut std::fs::File) -> Vec<u8> {
+        loop {
+            let f = read_n(far, 5);
+            if f[2] != adapter::bridge::T_ALIVE {
+                return f;
+            }
+            read_n(far, 1);
+        }
+    }
+
     /// The probe is answered by a pretend bridge; a silent port and a port
     /// that answers nonsense each get their own explanation.
     #[test]
     fn probing_an_adapter() {
         let (mut far, port) = pty();
-        let (tx, _, _) = start(Output::Serial { adapter: Adapter::Bridge, port, baud: 115_200 });
+        let (tx, _, _) = start(Output::Serial { adapter: Adapter::Bridge, port, baud: 115_200, shape: Shape::default() });
         // Silent: normal with one-way wiring, so a note and not a fault.
         let e = ask(&tx).recv_timeout(Duration::from_secs(3)).unwrap().unwrap_err();
         assert!(matches!(e, NoAnswer::Silent(_)), "{e:?}");
         let t = e.text();
         assert!(t.contains("115200") && t.contains("one-way") && t.contains("Live preview"), "{t}");
         assert!(!t.contains("adapter TX"), "a 5 V adapter must not get this advice: {t}");
-        assert_eq!(read_n(&mut far, 5), [0x58, 0x56, 0x10, 0x00, 0xBE]);
+        assert_eq!(question(&mut far), [0x58, 0x56, 0x10, 0x00, 0xBE]);
         // Answers properly.
         let prx = ask(&tx);
-        assert_eq!(read_n(&mut far, 5), [0x58, 0x56, 0x10, 0x00, 0xBE]);
-        far.write_all(&adapter::bridge::frame(adapter::bridge::T_PONG, &[1, 1])).unwrap();
+        assert_eq!(question(&mut far), [0x58, 0x56, 0x10, 0x00, 0xBE]);
+        far.write_all(&adapter::bridge::frame(adapter::bridge::T_PONG, &[1, 1, 0, 0, 0])).unwrap();
         assert_eq!(prx.recv_timeout(Duration::from_secs(3)).unwrap(), Ok(("TapKVM HID bridge, protocol 1".into(), true)));
         // Answers, but not as a bridge.
         let prx = ask(&tx);
-        read_n(&mut far, 5);
+        question(&mut far);
         far.write_all(b"hello").unwrap();
         let e = prx.recv_timeout(Duration::from_secs(3)).unwrap().unwrap_err();
         assert!(matches!(&e, NoAnswer::Fault(t) if t.contains("not like a")), "{e:?}");
@@ -727,18 +936,19 @@ mod tests {
         let (kb, mouse) = (dir.join("hidg0"), dir.join("hidg1"));
         std::fs::write(&kb, b"").unwrap();
         std::fs::write(&mouse, b"").unwrap();
-        let (tx, output, err) = start(Output::Gadget { keyboard: kb.clone(), mouse });
+        let (tx, output, err) = start(Output::Gadget { keyboard: kb.clone(), mouse, shape: Shape::default() });
         tx.send(Report::Keyboard([0, 0, 4, 0, 0, 0, 0, 0])).unwrap();
         assert!(ask(&tx).recv_timeout(Duration::from_secs(3)).unwrap().is_err(), "nothing to probe on the gadget");
         assert_eq!(std::fs::read(&kb).unwrap(), [0, 0, 4, 0, 0, 0, 0, 0], "raw report to the gadget file");
 
         let (mut far, port) = pty();
-        *output.lock().unwrap() = Output::Serial { adapter: Adapter::Bridge, port, baud: 115_200 };
+        *output.lock().unwrap() = Output::Serial { adapter: Adapter::Bridge, port, baud: 115_200, shape: Shape::default() };
         tx.send(Report::Keyboard([0; 8])).unwrap();
         assert_eq!(read_n(&mut far, 13), adapter::bridge::frame(adapter::bridge::T_KEYBOARD, &[0; 8]));
         assert_eq!(std::fs::read(&kb).unwrap().len(), 8, "nothing more went to the gadget");
 
-        *output.lock().unwrap() = Output::Serial { adapter: Adapter::Ch9329, port: dir.join("ttyUSB9"), baud: 9600 };
+        *output.lock().unwrap() =
+            Output::Serial { adapter: Adapter::Ch9329, port: dir.join("ttyUSB9"), baud: 9600, shape: Shape::default() };
         tx.send(Report::Keyboard([0; 8])).unwrap();
         let e = ask(&tx).recv_timeout(Duration::from_secs(3)).unwrap().unwrap_err();
         assert!(matches!(&e, NoAnswer::Fault(t) if t.contains("ttyUSB9")), "{e:?}");
@@ -749,7 +959,7 @@ mod tests {
     /// A port that takes no byte: the question cannot be written, and that is a fault.
     #[test]
     fn a_failed_write_is_a_fault() {
-        let out = Output::Serial { adapter: Adapter::Bridge, port: "/dev/full".into(), baud: 115_200 };
+        let out = Output::Serial { adapter: Adapter::Bridge, port: "/dev/full".into(), baud: 115_200, shape: Shape::default() };
         let e = probe(&mut None, &out, Adapter::Bridge).unwrap_err();
         assert!(matches!(&e, NoAnswer::Fault(t) if t.contains("/dev/full")), "{e:?}");
     }

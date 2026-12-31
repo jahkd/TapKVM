@@ -31,7 +31,7 @@ const UDC_DIR: &str = "/sys/class/udc";
 #[cfg(unix)]
 /// The report descriptors (boot keyboard, relative mouse, absolute pointer)
 /// live in `tapkvm-hid-proto`, shared with the HID bridge firmware (D72).
-pub use tapkvm_hid_proto::{KEYBOARD_DESC, MOUSE_ABS_DESC, MOUSE_REL_DESC};
+pub use tapkvm_hid_proto::{BOOT_KEYBOARD_DESC, KEYBOARD_DESC, MOUSE_ABS_DESC, MOUSE_REL_DESC, POINTERS_DESC};
 
 #[cfg(unix)]
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -57,12 +57,14 @@ pub struct UsbOpts {
     /// Current to request from the host, mA (USB limit: 500 at full/high
     /// speed, 900 at super speed; clamped).
     pub max_ma: u16,
+    /// The device for a computer (`kvm.usb_layout`, D246).
+    pub computer: bool,
 }
 
 #[cfg(unix)]
 impl Default for UsbOpts {
     fn default() -> Self {
-        Self { speed: UsbSpeed::Full, bus_powered: false, max_ma: 100 }
+        Self { speed: UsbSpeed::Full, bus_powered: false, max_ma: 100, computer: false }
     }
 }
 
@@ -129,6 +131,8 @@ pub fn plan_with(mode: MouseMode, serial: &str, usb: UsbOpts, media: bool) -> Ve
     }
     let w = |path: &str, v: &str| Write(PathBuf::from(path), v.as_bytes().to_vec());
     let (mouse_desc, mouse_len, mouse_proto, mouse_sub) = match mode {
+        // Both mice and the media keys on one interface; each report has its number.
+        _ if usb.computer => (POINTERS_DESC, "7", "0", "0"),
         MouseMode::Absolute => (MOUSE_ABS_DESC, "6", "0", "0"),
         MouseMode::Relative => (MOUSE_REL_DESC, "4", "2", "1"),
     };
@@ -136,7 +140,7 @@ pub fn plan_with(mode: MouseMode, serial: &str, usb: UsbOpts, media: bool) -> Ve
         // Linux Foundation "Multifunction Composite Gadget".
         w("idVendor", "0x1d6b"),
         w("idProduct", "0x0104"),
-        w("bcdDevice", "0x0100"),
+        w("bcdDevice", if usb.computer { "0x0200" } else { "0x0100" }),
         w("bcdUSB", "0x0200"),
         // Full speed (12 Mbit/s), like real keyboards and mice. At high speed
         // (480 Mbit/s, the Zero's default) a host reset the link every few
@@ -166,7 +170,7 @@ pub fn plan_with(mode: MouseMode, serial: &str, usb: UsbOpts, media: bool) -> Ve
         // pointer that keeps up with the hand. Kernels without the
         // attribute keep their default.
         TryWrite(p("functions/hid.usb0/interval"), b"1".to_vec()),
-        Write(p("functions/hid.usb0/report_desc"), KEYBOARD_DESC.to_vec()),
+        Write(p("functions/hid.usb0/report_desc"), if usb.computer { BOOT_KEYBOARD_DESC } else { KEYBOARD_DESC }.to_vec()),
         Mkdir(p("functions/hid.usb1")),
         w("functions/hid.usb1/protocol", mouse_proto),
         w("functions/hid.usb1/subclass", mouse_sub),
@@ -388,13 +392,13 @@ mod tests {
         assert_eq!(val(&a, "max_speed"), b"full-speed", "full speed, like a real keyboard (link resets at high speed)");
         assert_eq!(val(&a, "configs/c.1/MaxPower"), b"100");
         assert_eq!(val(&a, "configs/c.1/bmAttributes"), b"0xc0", "self-powered");
-        let b = plan(MouseMode::Relative, "x", UsbOpts { speed: UsbSpeed::High, bus_powered: true, max_ma: 500 });
+        let b = plan(MouseMode::Relative, "x", UsbOpts { speed: UsbSpeed::High, bus_powered: true, max_ma: 500, computer: false });
         assert_eq!(val(&b, "max_speed"), b"high-speed");
         assert_eq!(val(&b, "configs/c.1/MaxPower"), b"500", "powered from the host: ask for 500 mA");
         // USB 2.0 caps a request at 500 mA, USB 3 at 900 mA.
-        let c = plan(MouseMode::Relative, "x", UsbOpts { speed: UsbSpeed::Full, bus_powered: true, max_ma: 900 });
+        let c = plan(MouseMode::Relative, "x", UsbOpts { speed: UsbSpeed::Full, bus_powered: true, max_ma: 900, computer: false });
         assert_eq!(val(&c, "configs/c.1/MaxPower"), b"500");
-        let d = plan(MouseMode::Relative, "x", UsbOpts { speed: UsbSpeed::Super, bus_powered: true, max_ma: 900 });
+        let d = plan(MouseMode::Relative, "x", UsbOpts { speed: UsbSpeed::Super, bus_powered: true, max_ma: 900, computer: false });
         assert_eq!(val(&d, "max_speed"), b"super-speed");
         assert_eq!(val(&d, "configs/c.1/MaxPower"), b"900");
         for s in ["full", "high", "super"] {
@@ -413,6 +417,15 @@ mod tests {
 
     #[test]
     fn report_descriptors_are_balanced_and_match_report_sizes() {
+        // For a computer: the same in both mouse modes, and the keyboard is still one for a BIOS.
+        for mode in [MouseMode::Relative, MouseMode::Absolute] {
+            let c = plan(mode, "x", UsbOpts { computer: true, ..Default::default() });
+            assert_eq!(val(&c, "functions/hid.usb0/report_desc"), BOOT_KEYBOARD_DESC);
+            assert_eq!((val(&c, "functions/hid.usb0/protocol"), val(&c, "functions/hid.usb0/subclass")), (b"1".to_vec(), b"1".to_vec()));
+            assert_eq!(val(&c, "functions/hid.usb1/report_desc"), POINTERS_DESC);
+            assert_eq!(val(&c, "functions/hid.usb1/report_length"), b"7", "the number and the absolute report");
+            assert_eq!(val(&c, "bcdDevice"), b"0x0200", "another device for a source that remembers the first");
+        }
         for (d, bits) in [(KEYBOARD_DESC, 64), (MOUSE_REL_DESC, 32), (MOUSE_ABS_DESC, 48)] {
             // Walk short items: count collections and input bits (size × count).
             let (mut i, mut depth, mut size, mut count, mut input_bits) = (0usize, 0i32, 0u32, 0u32, 0u32);

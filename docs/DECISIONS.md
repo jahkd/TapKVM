@@ -3882,3 +3882,36 @@ On a computer with FydeOS, the picture of the video hardware was sharp, but gree
 | Later starts | check each time; **remember it for this version of Android** | The setting has the build of Android | An update can repair the decoder |
 | The known decoder | wait for the check; **start in memory** | `c2.mojo-legacy.avc.decoder` | No green in the first seconds |
 | iPhone, iPad and Mac | the same check; **none** | VideoToolbox gives finished colours, or the address of each part | The fault cannot occur there |
+
+## D245 — The remote mouse goes no faster than the source takes it (2027-01-01)
+
+A Pico has room for 32 bytes from the serial line, and USB takes one report each millisecond. The server sent a long movement faster, thus a part of it was lost. A CH9329 at 9600 baud takes about 74 movements each second. The older ones waited in a line, and the pointer came after the hand.
+
+| Question | Options (chosen in bold) | Result | Reason |
+|---|---|---|---|
+| Speed to a bridge | as fast as the line; **one report each millisecond** | The server waits between the reports | The firmware of 1.7.0 and before also gets each movement |
+| Speed in the bridge | wait in the loop; **a queue of 256 reports** | The program reads the serial line in each round | Nothing gets lost while the source is busy |
+| A slow adapter | all positions; **the newest one** | A movement that waits gives way to the next one. Direct movements add up | The pointer stays with the hand |
+| Drags and clicks | the same; **each report stays** | A pressed button, a release, the wheel and keys are never left out | A drawn pattern needs each point |
+
+## D246 — A bridge that knows the server, and a USB device for computers (2027-01-01)
+
+| Question | Options (chosen in bold) | Result | Reason |
+|---|---|---|---|
+| A broken link | the key stays down; **the bridge releases it** | The server says each second that it is there (`0x11`). After 3 seconds without a frame, the bridge releases all keys and buttons | A key that stays down can do harm on a DVR |
+| Older parts | protocol version 2; **version 1** | An older bridge ignores the new frame. A new bridge without that frame waits as before | Each side can be updated alone |
+| One-way wiring | ask for an answer; **no answer necessary** | The server only sends | Many adapters have no wire back |
+| The keyboard for a BIOS | for all; **a setting, off by default** (`kvm.usb_layout`) | *Computer* has a boot keyboard, 5 mouse buttons, all keys and media keys. *Device* has the same bytes as before | Some DVRs ignore the movement of a mouse on its own interface (D241) |
+| Where the setting is | in the bridge; **in the server** | The bridge starts again with the layout that the server wants | One place, and one firmware file for each board |
+| A source that sleeps | nothing; **a key or a button wakes it** (*Computer*) | The source must permit it. The key that wakes it is not typed | A person expects that from a keyboard |
+| A program that hangs | nothing; **the watchdog of the chip** | The board starts again after 1 second | Nobody is there to unplug it |
+| Clicks that a Linux computer ignores | another adapter; **a setting** (`kvm.split_clicks`) | With an absolute mouse, the buttons and the wheel come from the relative one | The movement stays exact |
+
+## D247 — TapKVM listens to a CH9329 (2027-01-01)
+
+| Question | Options (chosen in bold) | Result | Reason |
+|---|---|---|---|
+| The answers of the module | thrown away; **read** | A refused command shows its reason, until the module takes the next one | A wrong speed or a bad wire is easy to see |
+| The speed | a tool of the manufacturer; **TapKVM changes it** | It reads the 50 bytes of settings, changes only the speed, and starts the module again | 57600 baud is six times as fast as 9600 |
+| When the speed counts | after the reset; **ask the module** | TapKVM asks at the new speed. With no answer, it says to unplug the module | The documents do not agree on this |
+| 115200 baud | hide it; **a warning** | The page says that the module needs 5 V for it | The data sheet does not permit it at 3.3 V |
