@@ -132,6 +132,7 @@ No script deletes a release or a tag.
 
 - `scripts/release.sh status` shows both parts: version, tag, changelog section and public key.
 - `bump` changes only its part: the version, the lock files and the changelog. It makes the commit "Release PART X.Y.Z". It refuses a version that is not newer, an empty `[Unreleased]` section, uncommitted changes, or a tag that exists.
+- `bump server` also signs the firmware of the Pico again with the release key (`firmware/signed/`, D248). The release refuses a signed file that does not come from these sources.
 - `bump` updates the bold version marks in README itself. If another line of the documents still names the old version, it stops before the commit and names the line. Correct the line. Then do `git commit -am "Release PART X.Y.Z"`.
 - `tag` refuses if other work came after the release commit, because the release would not have it. Do these steps:
   1. Move the entries from `[Unreleased]` into the section of the version, and correct its date.

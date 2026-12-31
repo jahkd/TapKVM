@@ -59,7 +59,7 @@ impl From<Here> for Programs {
     }
 }
 
-const NO_ANSWER: &str = "The Pico gave no answer, so TapKVM changed nothing. An update needs the return wire too: connect GP0 of the Pico (pin 1) to the RX pin of this board, on a Raspberry Pi GPIO15 (pin 10). Then try again.";
+const NO_ANSWER: &str = "The Pico gave no answer, so TapKVM changed nothing. An update needs the return wire too: connect GP0 of the Pico (pin 1) to the RX pin of this board. On a Raspberry Pi, this is GPIO15 (pin 10). Then try again.";
 const NO_STARTER: &str = "The adapter answers, but its firmware is from before 1.7.1 or is not for a Pico, and it cannot take an update over the wires. For a Pico, copy the .uf2 file of the release to it one time with the BOOTSEL button. After that, TapKVM can update it.";
 const NOT_HERE: &str = "TapKVM cannot see this Pico on a USB port of this board, so it did not open the USB drive. Unplug the USB cable of the Pico from the source, plug it into this board, and try again. The Pico works as before after 30 seconds.";
 

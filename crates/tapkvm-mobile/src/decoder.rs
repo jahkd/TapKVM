@@ -612,7 +612,7 @@ impl Player {
             return true;
         }
         let why = match self.before.take() {
-            Some(first) => format!("{first}; {}: {why}", way.name()),
+            Some(first) => format!("{first}, {}: {why}", way.name()),
             None => why,
         };
         self.fail(why);

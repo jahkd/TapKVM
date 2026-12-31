@@ -9,6 +9,30 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ## [Unreleased]
 
+### Added
+
+- **TapKVM updates a Pico over the serial wires (D248).** The Pico stays in the source, and nobody presses a button. *Settings → Remote control* shows the version on the board. A power cut does no harm, because the old firmware stays until the new one is checked. The first installation of 1.7.1 on a Pico needs the button one more time ([firmware](firmware/README.md)).
+- **A setting for a source that is a computer (D246).** *The source is: A computer* gives a Pico a keyboard that a BIOS accepts, five mouse buttons, F13 to F24, Japanese and Korean keys, and media keys. A key wakes a computer that sleeps.
+- **TapKVM changes the speed of a CH9329 (D247)**, and it says why the module refused a command.
+- **Pico W and Pico 2 W** use the files of the Pico and the Pico 2.
+- **`setup-pi.sh --serial-adapter` sets up a Raspberry Pi 5, 400 and 500 (D253).**
+- **The dashboard shows the sound rate of the source, and silence (D251).** With a C790, it also says if the source protects its video (HDCP).
+
+### Changed
+
+- **The test of the adapter names the fault (D253).** It finds wires that touch each other, a wrong speed and the other kind of adapter. It also finds an adapter that answered before and is silent now. One-way wiring works as before.
+
+### Fixed
+
+- **Sound had a wrong pitch and gaps with some sources (D251).** A DVR with 32000 samples a second was recorded as 48000. Now the box records at the rate of the source and converts it.
+- **The setup hotspot opens its page on phones that did not show it (D252).** If it does not open, `http://tapkvm.setup` is the address.
+- **Fast movements of the relative mouse arrive completely (D245).** A Pico lost a part of them. With a CH9329, the pointer no longer comes after the hand.
+- **No key stays down when an adapter loses its connection (D246).** With the new firmware, a Pico or Arduino releases all keys after 3 seconds.
+
+### Security
+
+- **A Pico runs only signed firmware (D248).** The HDMI source cannot change its program through USB, and the Pico refuses older firmware.
+
 ## [1.7.0] - 2026-12-31
 
 ### Fixed

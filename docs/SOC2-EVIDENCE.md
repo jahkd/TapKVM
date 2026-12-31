@@ -164,7 +164,7 @@ The audit trail is hash-chained, with verification and forwarding. Alerts tell a
   - `hardware.added`, `hardware.board_changed`, `hardware.detected`, `hardware.download`, `hardware.encoder_test`, `hardware.forgotten`, `hardware.removed`, `hardware.rtc_bound`, `hardware.rtc_problem`
   - `hdmi.rate`
   - `input.rescan`, `input.restart`
-  - `kvm.change`, `kvm.end`, `kvm.macro_delete`, `kvm.macro_run`, `kvm.macro_save`, `kvm.media_delete`, `kvm.media_eject`, `kvm.media_insert`, `kvm.media_upload`, `kvm.release`, `kvm.take`
+  - `kvm.adapter_speed`, `kvm.change`, `kvm.end`, `kvm.firmware_bootsel`, `kvm.firmware_update`, `kvm.macro_delete`, `kvm.macro_run`, `kvm.macro_save`, `kvm.media_delete`, `kvm.media_eject`, `kvm.media_insert`, `kvm.media_upload`, `kvm.release`, `kvm.take`
   - `power.force_off`, `power.pins_confirmed`, `power.press`, `power.reset`, `power.settings`, `power.wake`
   - `server.stop`
   - `viewer.kick`
@@ -206,7 +206,7 @@ Backups use AES-256-GCM encryption with the device key and the recovery passphra
 
 ## Access matrix (CC6.1, CC6.3)
 
-[ACCESS.md](ACCESS.md) lists 218 routes, each with the permission that guards it. 115 of them need an elevated session for all changes or for some changes. Tests fail on a route without a permission check, a changing route without an audit entry, or a stale ACCESS.md (`access_matrix`, `every_change_is_audited`).
+[ACCESS.md](ACCESS.md) lists 220 routes, each with the permission that guards it. 117 of them need an elevated session for all changes or for some changes. Tests fail on a route without a permission check, a changing route without an audit entry, or a stale ACCESS.md (`access_matrix`, `every_change_is_audited`).
 
 ## Command line (CC6.1, CC6.3, CC7.2)
 
@@ -249,6 +249,8 @@ Each command that changes the box needs root and leaves an audit entry. The acto
 | `admin power confirm-pins` | `power.pins_confirmed` |
 | `admin kvm macro-set x /dev/null` | `kvm.macro_save` |
 | `admin kvm macro-rm x` | `kvm.macro_delete` |
+| `admin kvm firmware --update` | `kvm.firmware_update` |
+| `admin kvm firmware --bootsel` | `kvm.firmware_bootsel` |
 | `admin kvm media-insert x.iso` | `kvm.media_insert` |
 | `admin kvm media-eject` | `kvm.media_eject` |
 | `admin flush` | `db.flush` |

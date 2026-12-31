@@ -357,7 +357,7 @@ This table is the only place for this information. Other documents do not repeat
 | The box | Raspberry Pi 3B with a C790 board. Up to 1.3.2 also a Raspberry Pi Zero W | Profiles with `status = "from-docs"` have their values from the documents of the vendor |
 | Video encoders | A PC with NVIDIA and AMD graphics, and the encoder of the Raspberry Pi 3B | Each encoder is tested at the start on the device itself |
 | Second stream | A PC with NVIDIA graphics: 1080p60, 1440p60 and 4K30 with the light stream, and four viewers | Simulated GStreamer programs, and the pipeline text of each board |
-| Keyboard and mouse adapter | Raspberry Pi Pico (three wires, answers in both directions) and Arduino Micro, on a Raspberry Pi 3B with a C790. The Pico also on a DVR, with the relative mouse type | Pico 2: build, protocol and host tests |
+| Keyboard and mouse adapter | Raspberry Pi Pico (three wires, answers in both directions) and Arduino Micro, on a Raspberry Pi 3B with a C790. The Pico also on a DVR, with the relative mouse type | Pico 2, Pico W and Pico 2 W: build, protocol and host tests |
 | Video decoding in the apps | Linux PC with NVIDIA GeForce RTX 4070 SUPER and AMD Raphael graphics (Vulkan Video), a Mac with an M1 (VideoToolbox), and OpenH264 | MediaCodec runs in the Android emulator (13 and 15), on the surface and through memory, and with stand-ins. Vulkan Video on Windows ran in Wine |
 | Apps | Linux, Windows, macOS (Apple Silicon), Android phone and tablet | The tests of the apps also run on GitHub for each tag |
 | App for iPhone and iPad | iPhone 17 and iPad mini in the simulator (iOS 26.2) | A build for devices, without a signature |
@@ -420,7 +420,9 @@ Each test runs in `scripts/check.sh` and on its own. The uninstaller test runs o
 |---|---|
 | `scripts/lib/check-attribution.sh` | No tool or assistant attribution in tracked files, commit messages, authors or tags (D139, also CI and the `commit-msg` hook) |
 | `scripts/lib/test-install-env.sh` | Installer choices are kept between runs, the command line wins, and the file is read as data. SD-card protections apply only on flash (D134) |
-| `scripts/build-firmware.sh --check` | The bridge firmware (D202): format, lint and build for the Pico, the Pico 2 and the Arduino Nano RP2040 Connect. The tests of its shared part run on this computer with a pretend USB bus. `cargo xtask uf2` checks each file |
+| `scripts/build-firmware.sh --check` | The bridge firmware (D202): format, lint and build for the Pico, the Pico 2 and the Arduino Nano RP2040 Connect. The tests of its shared part run on this computer with a pretend USB bus. The starter program (D248) is tested with power cuts at each step, and with the real updater of the server. `cargo xtask uf2` checks each file |
+| `firmware/arduino/test/run.sh` | The rules of the Arduino sketch, with a pretend board |
+| `scripts/lib/test-captive.sh` | The name service of the setup hotspot (D252): the questions of phones and computers to a real dnsmasq |
 | `scripts/lib/test-install-services.sh` | The installer keeps Wi-Fi off when an administrator chose that, and turns it on in the other cases. `smartd` does not start on a box without a disk to monitor, and a wrong configuration of it still shows as a failure (D200) |
 | `scripts/lib/test-tunnel-scripts.sh` | The token and the unit of the tunnel in `--reset`, `uninstall.sh`, the scripts of the `.deb` and the scriptlets of the `.rpm`. Each script runs as a copy with its system paths in a temporary folder. Remote access that is on stays on after an update, and after a removal and a new install, also from 1.4.0. A token that is only left over turns nothing on. A reset and a purge leave no token |
 | `scripts/lib/test-reset-record.sh` | `setup-pi.sh --reset` records the reset and keeps the audit trail in `/root` before the data goes. A failure of that does not stop the reset (D140). The person gets a warning, also when the program ends well and saves no file |

@@ -2,7 +2,7 @@
 
 **Read this first when you take over.** Keep it current. A person who changes the state, priorities or known issues updates this file in the same commit.
 
-*Last updated: 2027-01-01 (D1–D247, server release 1.7.0, client release 1.7.0: each program finds the releases of its own part (D179). The admin page (D180) and the Android app (D183) fit more screens, and the desktop client has a new look (D182). GitHub builds production only (D181). The admin page opens over the internet from the apps (D185), and Remote Desktop and VNC are gone (D186). Each part has its own version, changelog, tag and release (D190), and a joint release can have the files of both (D199).)*
+*Last updated: 2027-01-01 (D1–D253, server release 1.7.0, client release 1.7.0: each program finds the releases of its own part (D179). The admin page (D180) and the Android app (D183) fit more screens, and the desktop client has a new look (D182). GitHub builds production only (D181). The admin page opens over the internet from the apps (D185), and Remote Desktop and VNC are gone (D186). Each part has its own version, changelog, tag and release (D190), and a joint release can have the files of both (D199).)*
 
 ## Now (state in one screen)
 
@@ -104,6 +104,14 @@ Before the reinstall, the 1.0.0 development build passed 21 feature checks on th
   - Pico 2: copy the UF2 file and do *Test the adapter*. The Pico passed with 1.7.0.
   - `zbus`: read its security notices before each release, because cargo-deny does not check a copy. Remove the copy when `accesskit_unix` uses `zbus` 6.9.0 or later (`third_party/README.md`).
   - A USB card that is connected but gives no frames for about 2 minutes: the box changes to the software encoder until the next restart. A correction must tell a fault of the card from a fault of the encoder.
+- **In 1.7.1 (D245–D253), with the next step for each:**
+  - The update of a Pico over the serial wires (D248). The tests use the real starter program and the signed firmware. The next step is a Pico 2.
+  - The USB device for computers (D246): use it in the setup screen of a PC, and wake a PC that sleeps.
+  - The speed of a CH9329 (D247). The next step is a real module.
+  - The search for boxes on FydeOS (D250).
+  - The setup hotspot (D252): join it with phones of different makers.
+  - Sound with 32000 and 44100 samples a second (D251). A board with its own HDMI input is the next step.
+  - The serial pins of a Raspberry Pi 5 (D253).
 - **In 1.7.0 (D224–D244), with the next step for each:**
   - The admin page (`portal/`): open each System page on a real box, with the root helper. The browser tests use a server without it.
   - The package record (D224): update a `.deb` box from its admin page, then run `apt list --installed tapkvm-server`.
@@ -240,7 +248,7 @@ scripts/pi-smoke.sh <user>@<host>             # health + a real viewer session o
 ```
 
 ## Where the knowledge is
-- Why: `docs/DECISIONS.md` (D1–D247).
+- Why: `docs/DECISIONS.md` (D1–D253).
 - Who can do what: `docs/ACCESS.md` (generated, checked by a test).
 - Use: `docs/USER-GUIDE.md`. Setup: `docs/SETUP.md`. Boards: `docs/HARDWARE.md`.
 - What changed: `CHANGELOG-server.md`, `CHANGELOG-client.md`, and `CHANGELOG.md` up to 1.3.0. History per session: `docs/devlog/`.

@@ -107,7 +107,7 @@ sudo HOTSPOT_PASSWORD='choose-a-good-one' ./scripts/setup-pi.sh  # or choose it 
 | `--pi5-port cam0` | C790 on the CAM0 port of the Pi 5 |
 | `--reboot` | Reboot at the end without a question |
 | `--no-usb-gadget` / `--usb-gadget` | Pi Zero: keep the USB data port a host port / undo that |
-| `--serial-adapter` / `--no-serial-adapter` | Give the serial pins to a keyboard and mouse adapter ([HARDWARE.md](HARDWARE.md)) / forget that choice. The serial console and Bluetooth of a Raspberry Pi go off (D195). `--no-serial-adapter` does not change the boot files: the installer tells you which lines to delete |
+| `--serial-adapter` / `--no-serial-adapter` | Give the serial pins to a keyboard and mouse adapter ([HARDWARE.md](HARDWARE.md)) / forget that choice. The serial console of a Raspberry Pi goes off, and Bluetooth too, except on a Pi 5 or 500 (D195, D253). `--no-serial-adapter` does not change the boot files: the installer tells you which lines to delete |
 | `--no-wifi` / `--wifi` | Keep Wi-Fi off, for example on a box with a network cable / turn it on again (D200) |
 | `--wifi-hotspot-only` | Keep Wi-Fi off, but let the setup hotspot turn it on if the box has no network for 2 minutes (D220) |
 | `--no-zsh` | Do not change the login shells |

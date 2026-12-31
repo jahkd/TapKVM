@@ -195,4 +195,4 @@ HDMI source ──► │ C790 (TC358743) ─CSI─► /dev/video0              
 - `tapkvm-mobile`: the engine of the apps for phones and tablets (D231). It has the connections, pairing, the saved boxes, decoding, sound, recording and updates.
 - `tapkvm-android` (`android/`): the Android app (D166). The screens are Kotlin and Jetpack Compose (`android/app/`). `android/src/` connects them to `tapkvm-mobile` and has the calls of Android: video hardware and sound (docs/ANDROID.md).
 - `tapkvm-ios` (`ios/`): the app for iPhone and iPad (D231). The screens are SwiftUI (`ios/app/`). `ios/src/` has the C functions between Swift and `tapkvm-mobile` (docs/IOS.md).
-- `tapkvm-hid-proto` (`no_std`): the keyboard/mouse bridge protocol and HID descriptors, shared with `firmware/tapkvm-hid-bridge`.
+- `tapkvm-hid-proto` (`no_std`): the keyboard/mouse bridge protocol and HID descriptors, shared with `firmware/tapkvm-hid-bridge` and `firmware/tapkvm-hid-starter`. `update.rs` has the frames of a firmware update (D248).

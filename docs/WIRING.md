@@ -48,7 +48,7 @@ A Pico and a Pico 2 use 3.3 V, the same as the Raspberry Pi. Thus wires E, F and
 
 The drawing shows the front of the Pico, with the USB socket at the top. Pin 1 is at the top left. Pin 40, at the top right, has 5 V.
 
-Install the firmware before you connect the wires:
+Install the firmware before you connect the wires. You do this one time. After that, [TapKVM updates the Pico over wires F and G](../firmware/README.md#update-from-tapkvm):
 
 1. Download the UF2 file for your board from the [releases](https://github.com/jahkd/TapKVM/releases). The name of the server release starts with `server-v`.
 
@@ -100,6 +100,8 @@ The LED of a Pico and a Pico 2 is on while the source recognises the keyboard an
 |---|---|
 | The Pico answers | Correct. |
 | "No answer" | Wires F and G are in each other's place, or a wire is missing. Or the Pico has no power or no firmware. |
+| The two signal wires touch each other | Wires F and G have contact, or both are on one pin. |
+| The adapter answered before and is silent now | A wire came off, or the source has no power on its USB port. |
 
 ## Loop test
 

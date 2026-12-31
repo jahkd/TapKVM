@@ -3915,3 +3915,76 @@ A Pico has room for 32 bytes from the serial line, and USB takes one report each
 | The speed | a tool of the manufacturer; **TapKVM changes it** | It reads the 50 bytes of settings, changes only the speed, and starts the module again | 57600 baud is six times as fast as 9600 |
 | When the speed counts | after the reset; **ask the module** | TapKVM asks at the new speed. With no answer, it says to unplug the module | The documents do not agree on this |
 | 115200 baud | hide it; **a warning** | The page says that the module needs 5 V for it | The data sheet does not permit it at 3.3 V |
+
+## D248 — A Pico gets its firmware from the box, and only signed firmware (2027-01-01)
+
+The Pico is in the USB port of the HDMI source, which nobody has to trust. An update must not need the BOOTSEL button. The source must never be able to change the program of the Pico.
+
+| Question | Options (chosen in bold) | Result | Reason |
+|---|---|---|---|
+| Way of the update | USB; **the serial wires** | The Pico takes no update, reset or BOOTSEL command from USB. The tests send wrong and unknown USB requests | The source has the USB port |
+| Who checks the firmware | the server; **a starter program on the Pico** | The first 128 kB of the flash have the starter. It runs only firmware with a signature of the release key, for its chip. No update writes to this part | Without a valid start of the flash, the chip shows its USB drive to the source |
+| USB in an update | stays on; **off** | The firmware releases all keys and buttons, then the board starts again. The starter never switches USB on | The source sees only a device that goes away |
+| Older firmware | allowed; **refused** | The starter compares the versions | An old signature must not bring back an old fault |
+| A power cut or a broken transfer | write over the old firmware; **two places** | The new firmware goes to the free place. The old one goes only after the new one is read back and checked | One of the two always runs |
+| The transfer | as it comes; **a handshake with random values, and numbered blocks** | The board confirms each block. A recording of an earlier update does nothing | Wires can have faults |
+| One-way wiring | send without an answer; **refuse** | A message names the wire that is necessary | Without an answer, nobody knows if it works |
+| Where the firmware comes from | upload; **the server package** | No file, path or address. It needs `security.manage` and a confirmed session, and it goes to the audit trail | One source that the release signs |
+| When it starts | by itself; **only after a click** | Not while somebody has control | The keyboard of the source goes away for some seconds |
+| The version on the Pico | ask each time; **one time after the board answers** | The page then says if an update is there | The question does nothing to the source |
+| BOOTSEL without the button | a fixed USB ID; **a new random value** | The Pico shows a random value on its USB port. The server reads the value from its own USB port and sends it over the serial wires, in 30 seconds | A Pico in the source shows the value to the source, and not to the box |
+
+**The limit of the BOOTSEL proof:** it proves that this box sees the value. A second device that reads the value from the Pico, and shows it to the box at the same time, can copy it. This needs hands on both devices, and a person there can also press the button.
+
+The fuses of the Pico 2 are not used. They are permanent, and a person with the board can always load another program with the button.
+
+## D249 — A second way for the pictures of the video hardware (2027-01-01)
+
+On a computer that runs Android apps, the video hardware worked with its pictures in memory, and gave none to the surface. The app changed to software after 1 second.
+
+| Question | Options (chosen in bold) | Result | Reason |
+|---|---|---|---|
+| No picture on the surface | software; **the pictures from memory first** | Software comes only after both ways fail. The app remembers the way that works | The hardware is not the fault |
+| What the user sees | only the choice; **also the decoder in use** | *Video decoding* has the line *In use now*, with the reason, in each app | After a fault, *Hardware* stays selected |
+
+## D250 — The apps also ask for an answer to themselves (2027-01-01)
+
+Some systems do not give the apps the answers that go to the whole network (multicast). FydeOS is one of them. The list *On this network* stayed empty.
+
+| Question | Options (chosen in bold) | Result | Reason |
+|---|---|---|---|
+| The question | a different protocol; **mDNS with an answer to one device** | The app sends the same question from a normal port. A box then answers to that port (RFC 6762, section 6.7) | Each box already answers so, also an older one |
+| The search as before | replace it; **keep it, and add this one** | Both lists become one | No change where the search works |
+
+## D251 — Sound at the rate of the source (2027-01-01)
+
+A DVR sent sound with 32000 samples a second. The box recorded it as 48000. A third of the sound was missing, and the rest was too high.
+
+| Question | Options (chosen in bold) | Result | Reason |
+|---|---|---|---|
+| The rate | always 48000; **ask the HDMI receiver** | The box records at 32000 to 192000 and converts to 48000. It follows a change of the source | The sound card of the receiver cannot know it |
+| A rate that the sound card refuses | no sound; **continue without the rate** | It works as before this decision, until the source has another rate | A wrong answer of a driver must not cost the sound |
+| Silence | "active"; **say it** | The dashboard tells sound from silence after 5 seconds, and shows the rate | "Active" does not tell why it is quiet |
+| Protected video (HDCP) | a guess; **the answer of the receiver** | A C790 says if the video is protected. TapKVM shows the reason and does not remove the protection | The capture boards do not have the keys, and a copy protection is not ours to open |
+
+## D252 — The setup hotspot opens its page on each phone (2027-01-01)
+
+A phone asks known addresses to find out if a network has a sign-in page. The name service of the hotspot refused some of these questions (IPv6 and HTTPS records), and some phones then stopped.
+
+| Question | Options (chosen in bold) | Result | Reason |
+|---|---|---|---|
+| Questions that are not for an IPv4 address | refuse; **an empty answer** | Each question gets an answer at once, without a name server behind it | A phone takes "no such record" and goes on |
+| The redirect to the page | permanent; **temporary** | The phone does not remember it after the setup | The same address must work on the internet later |
+| The address in the texts | an IP address; **`http://tapkvm.setup`** | A person reads a name if the page does not open by itself | Nobody remembers an IP address |
+
+`scripts/lib/test-captive.sh` asks a real dnsmasq the questions of phones and computers.
+
+## D253 — The test of the adapter names the fault (2027-01-01)
+
+| Question | Options (chosen in bold) | Result | Reason |
+|---|---|---|---|
+| No answer | "no answer"; **look for the cause** | The test asks two times. It also tries the other adapter and the usual speeds, and says which one answers | Most faults are a wrong choice on the page |
+| The own question comes back | noise; **a fault** | The message says that the two signal wires touch each other | The page can name this fault for sure |
+| An adapter that answered before | one-way wiring; **a fault** | The page says that the adapter was there and is silent now | A wire came off |
+| Control without an answer | refuse; **permit** | Keys and mouse still go out | One-way wiring is a correct setup (D201) |
+| The serial pins of a Raspberry Pi 5 and 500 | by hand; **`setup-pi.sh --serial-adapter`** | It switches on the port on pins 8 and 10. Bluetooth stays on | These models have a different port |

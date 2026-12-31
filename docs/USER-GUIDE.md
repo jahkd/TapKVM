@@ -403,6 +403,8 @@ keyboard and mouse, the card shows *ready*.
   external adapter (*What plays keyboard and mouse*). A Raspberry Pi Pico or
   Pico 2 is a good one: three wires and one file. [WIRING.md](WIRING.md) shows
   the wires.
+- *Firmware of the Pico* shows its version. *Update* installs the version of
+  this box over the wires, and nobody touches the Pico ([firmware](../firmware/README.md#update-from-tapkvm)).
 - The same kind of note shows on *Video quality* (no capture device or
   encoder) and *Audio* (no sound card).
 - TapKVM looks again each time the page opens. Thus it finds a device that you

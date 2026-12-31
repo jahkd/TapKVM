@@ -3,3 +3,4 @@
 #   removed crates/x/src/y.rs::tests::name | why nothing needs this test any more
 # Each line needs a reason. After the next release a line is not needed: the check fails until
 # it is removed.
+removed crates/tapkvm-client/src/kvm_input.rs::tests::a_relative_mouse_ignores_odd_buttons_and_releases_without_a_position | renamed to a_relative_mouse_sends_each_button_and_releases_without_a_position: the back and forward buttons go to the source now (D246)

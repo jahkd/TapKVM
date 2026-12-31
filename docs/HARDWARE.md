@@ -617,9 +617,9 @@ enough.
 
 | Board | Firmware |
 |---|---|
-| **Raspberry Pi Pico** and **Pico 2** (3.3 V, no resistors) | a UF2 file from the server release: copy it to the board. [Wires](WIRING.md#raspberry-pi-pico-or-pico-2) |
+| **Raspberry Pi Pico**, **Pico W**, **Pico 2** and **Pico 2 W** (3.3 V, no resistors) | a UF2 file from the server release: copy it to the board one time. After that, [TapKVM updates it](../firmware/README.md#update-from-tapkvm). The LED of a W board stays off, and its radio is not used. [Wires](WIRING.md#raspberry-pi-pico-or-pico-2) |
 | Other RP2040 boards with the pins of a Pico | the UF2 file for the Pico |
-| Arduino Nano RP2040 Connect | `firmware/tapkvm-hid-bridge`, built with `--features nano-rp2040-connect` |
+| Arduino Nano RP2040 Connect | [its own build](../firmware/README.md#arduino-nano-rp2040-connect) |
 | Arduino Leonardo, Micro, Pro Micro (ATmega32U4) | `firmware/arduino` (C++ sketch for the Arduino IDE) |
 | Arduino Zero, MKR boards, Nano 33 IoT (SAMD21) | `firmware/arduino` (C++ sketch for the Arduino IDE) |
 | ESP32-**S2** / ESP32-**S3** boards, Arduino Nano ESP32 | `firmware/arduino` (C++ sketch for the Arduino IDE) |
@@ -637,8 +637,8 @@ in the return wire. [WIRING.md](WIRING.md#one-way-or-two-way-connection-of-the-m
 [WIRING.md](WIRING.md) shows the wires of a Pico, an Arduino Micro and the C790 in large drawings.
 
 The USB cable of the adapter goes to the HDMI source. Do not put it in the TapKVM device. The loop test in [WIRING.md](WIRING.md#loop-test) is the only exception.
-On a Raspberry Pi Zero 2 W, 3 or 4, run `setup-pi.sh --serial-adapter` one time. It gives the serial pins to the
-adapter: the serial console and Bluetooth go off (D195).
+On a Raspberry Pi Zero 2 W, 3, 4, 400, 5 or 500, run `setup-pi.sh --serial-adapter` one time. It gives the serial
+pins to the adapter. The serial console goes off, and Bluetooth too, except on a Pi 5 or 500 (D195, D253).
 
 Connection to the 40-pin header of a Raspberry Pi (3.3 V logic). **Never
 connect the 5 V pins of the two boards**: the USB port of the source supplies
@@ -656,7 +656,7 @@ power to the adapter.
   `uart6-m1` overlay. TapKVM accepts the serial names of every SoC (`ttyS`,
   `ttyAMA`, `ttyAML`, `ttyTHS`, `ttymxc`, `ttyLP`, `ttySAC`, `ttyO`). It hides
   the phantom `ttyS` ports of a PC (D134).
-- On another Raspberry Pi (2, 400, 5, 500), the serial pins must be free: `sudo raspi-config` → *Interface
+- On another Raspberry Pi (for example a Pi 2), the serial pins must be free: `sudo raspi-config` → *Interface
   Options* → *Serial Port* → login shell **No**, hardware **Yes**. The port is
   then `/dev/serial0`.
 - With a USB-serial cable, the port is under `/dev/serial/by-id/…`. This name
@@ -674,6 +674,9 @@ power to the adapter.
   *Absolute* (CH9329: 4096 × 4096 steps) goes to the exact point where you
   click, if the source supports an absolute pointer. The bridge always shows
   as both, on one USB interface with the keyboard (D241).
+- *The source is*: select *A computer* for a PC. The BIOS then accepts the keyboard. A key wakes a PC
+  that sleeps. The back and forward buttons, F13 to F24, media keys, and Japanese and Korean keys also work (D246). A Pico does this, and an Arduino has only the plain keyboard and mouse.
+- A CH9329 is slow at 9600 baud. *New speed of the module* stores a faster speed in it (D247).
 - Command line: `sudo tapkvm-server admin kvm status`, `… admin kvm test`, and
   `… admin config set kvm.adapter=ch9329 kvm.serial_port=/dev/serial0` then
   `… admin config commit`.

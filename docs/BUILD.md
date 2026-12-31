@@ -148,7 +148,7 @@ Locally on a Linux PC, `scripts/build-all.sh` makes all of them except macOS. On
 
 ## Bridge firmware (D202)
 
-`scripts/build-firmware.sh` builds the keyboard and mouse bridge for the Raspberry Pi Pico and Pico 2 into `dist/prod/firmware/`. The firmware is not in the workspace and has its own `Cargo.lock`. `--check` tests it and keeps no file. See [firmware/README.md](../firmware/README.md).
+`scripts/build-firmware.sh` builds the keyboard and mouse bridge for the Raspberry Pi Pico and Pico 2 into `dist/prod/firmware/`. The firmware is not in the workspace and has its own `Cargo.lock`. `--check` tests it and keeps no file. Each file also has the starter program (`firmware/tapkvm-hid-starter`, D248), which runs only the signed firmware of `firmware/signed/`. See [firmware/README.md](../firmware/README.md).
 
 ## Releases (D90)
 

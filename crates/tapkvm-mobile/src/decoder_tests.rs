@@ -1002,7 +1002,7 @@ fn a_way_without_pictures_gives_the_turn_to_the_other_one() {
     wait(&mut r);
     assert!(r.stats().fell_back && !r.hardware_told());
     assert_eq!(r.phone.s().ways, [Way::Images, Way::Buffers]);
-    assert_eq!(r.stats().decoder, "OpenH264 (software). The hardware failed: as images: no picture came; in memory: no picture came");
+    assert_eq!(r.stats().decoder, "OpenH264 (software). The hardware failed: as images: no picture came, in memory: no picture came");
     // Hardware, selected again, begins again.
     r.phone.s().plan = Plan::default();
     r.phone.fresh_surface();
@@ -1020,5 +1020,5 @@ fn a_way_that_does_not_open_loses_no_picture() {
     let mut r = rig(Phone::with(Plan { open: Some("error -1010".into()), ..Default::default() }), &mojo);
     r.send(true, &key(64, 48));
     assert_eq!(r.phone.s().drawn, [(64, 48)], "software shows the same keyframe");
-    assert!(r.stats().decoder.contains("as images: error -1010; in memory: error -1010"), "{}", r.stats().decoder);
+    assert!(r.stats().decoder.contains("as images: error -1010, in memory: error -1010"), "{}", r.stats().decoder);
 }

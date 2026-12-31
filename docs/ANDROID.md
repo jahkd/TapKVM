@@ -78,7 +78,8 @@ These items work:
   clients do (`_tapkvm._tcp.local.`). During this time, the activity holds the
   multicast lock of Android. *Add* checks the certificate as for a typed
   address. Pull the list down to look again and to check the saved boxes
-  again immediately.
+  again immediately. The app also asks each box for an answer to itself, because some
+  systems, for example FydeOS, drop the answers to the whole network (D250).
 - **A box with a new address (D192):** sometimes a saved box does not
   answer at its address. The app then looks for its certificate on the network. It also tries the
   other private addresses that the box told it. It uses a new address only if
@@ -132,8 +133,10 @@ These items work:
   (MediaCodec) and puts the pictures straight on the surface.
   - The app tells the box the largest picture that its decoder can play
     (`decoder_info`). It says this after the sign-in, and again after a change.
+  - If the hardware shows no picture on the surface, the app takes the pictures
+    from its memory (D249).
   - OpenH264 takes over when the hardware gives an error, gives no picture for
-    1 second, or gives a wrong size. It also takes over when the hardware
+    1 second on both ways, or gives a wrong size. It also takes over when the hardware
     keeps two or more pictures back for 3 seconds. This occurs only for a stream
     that software can play: up to 1080p30, or 720p60. The app says this one time.
   - The app does not wait for the video hardware. A decoder that does not open
@@ -144,6 +147,7 @@ These items work:
     `crates/tapkvm-mobile/src/decoder.rs`). *Hardware* uses the hardware, and *Software* does
     not. It takes effect at once, and the app keeps the choice. After a fault of
     the hardware, a new choice tries it again.
+    The line *In use now* shows what decodes, and why.
   - *Statistics* shows the decoder, its time for a picture, how many
     pictures wait in it, and the size of the picture.
   - The colours follow the data in the stream (BT.601 or BT.709, limited or full
@@ -203,11 +207,11 @@ These items work:
     mutes the box and says why. Your choice for the box does not change.
   - The app stops the music of the phone only when the box sends sound.
 - **A real keyboard and mouse (D233):** in control, the mouse moves the pointer
-  of the source, with its three buttons and its wheel. The keys go to the source
+  of the source, with its five buttons and its wheel. The keys go to the source
   by their places, so the keyboard layout of the source applies. A held key stays
   down.
   - Ctrl+Alt+C takes control. Ctrl+Alt+R gives it back.
-  - The keys for volume, Back, Home and media stay with Android.
+  - The media keys go to the source too. The keys for volume, Back and Home stay with Android.
   - In full screen, move the mouse to the lower edge to show the controls.
 - **Chromebooks and computers with Android apps, such as FydeOS (D236):** the
   app runs in a window of any size and in full screen. The mouse, the touchpad
