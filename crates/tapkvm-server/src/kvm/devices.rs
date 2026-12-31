@@ -13,6 +13,9 @@ use std::path::Path;
 pub(crate) enum Report {
     Keyboard([u8; 8]),
     Mouse(Vec<u8>),
+    /// A relative movement straight from a person's mouse. Two of them make one longer movement.
+    /// (A [`Report::Mouse`] step has its size for a reason: the pointer acceleration of the source.)
+    Moved([u8; 4]),
     /// "Are you there?" for a serial adapter. The answer (what it is, and
     /// whether the HDMI source has recognised it) comes back on the channel.
     Probe(Sender<ProbeResult>),
@@ -77,9 +80,61 @@ impl Buttons {
     }
 }
 
-/// Writer thread: owns the device files and writes every report **in order,
-/// none skipped**: a lost relative move would leave the pointer in the wrong
-/// place, and a drawn unlock pattern needs every point. Files are reopened
+/// The reports that wait for the device, oldest first. A slow device gets the newest place of the
+/// pointer and not each place on the way (D245). Only movement without a button gives way: a
+/// drawn pattern needs each point, and a press or a release stays where it was made.
+#[derive(Default)]
+struct Waiting {
+    /// With each report: does it only move the pointer, with no button down?
+    list: VecDeque<(Report, bool)>,
+    /// The buttons after the last report in the list.
+    buttons: u8,
+}
+
+impl Waiting {
+    fn push(&mut self, r: Report) {
+        let bytes: &[u8] = match &r {
+            Report::Mouse(b) => b,
+            Report::Moved(b) => b,
+            Report::Keyboard(_) | Report::Probe(_) => &[],
+        };
+        let (Some(&buttons), Some(&wheel)) = (bytes.first(), bytes.last()) else {
+            return self.list.push_back((r, false));
+        };
+        let moves = buttons == 0 && self.buttons == 0 && wheel == 0;
+        self.buttons = buttons;
+        if moves && let Some((last, true)) = self.list.back_mut() {
+            match (last, &r) {
+                (Report::Mouse(old), Report::Mouse(new)) if old.len() == 6 && new.len() == 6 => {
+                    old.clone_from(new);
+                    return;
+                }
+                (Report::Moved(old), Report::Moved(new)) => {
+                    let sum = |i: usize| (old[i] as i8).checked_add(new[i] as i8).filter(|v| *v != i8::MIN);
+                    if let (Some(dx), Some(dy)) = (sum(1), sum(2)) {
+                        (old[1], old[2]) = (dx as u8, dy as u8);
+                        return;
+                    }
+                }
+                _ => {}
+            }
+        }
+        self.list.push_back((r, moves));
+    }
+    fn pop(&mut self) -> Option<Report> {
+        self.list.pop_front().map(|(r, _)| r)
+    }
+}
+
+/// How long a serial adapter needs for a frame: the time on the wire, and for a bridge at least
+/// the 1 ms between two reports on USB. Its chip has room for 32 bytes only.
+fn frame_time(adapter: Adapter, baud: u32, bytes: usize) -> Duration {
+    let wire = Duration::from_micros(bytes as u64 * 10_000_000 / u64::from(baud.max(1)));
+    if adapter == Adapter::Bridge { wire.max(Duration::from_millis(1)) } else { wire }
+}
+
+/// Writer thread: owns the device files and writes the reports **in order**.
+/// It leaves out only what [`Waiting`] says. Files are reopened
 /// after an error, so a re-created gadget (mode change, replug) or a
 /// re-plugged adapter is picked up.
 pub(crate) fn writer(output: Arc<Mutex<Output>>, rx: std::sync::mpsc::Receiver<Report>, last_error: Arc<Mutex<Option<String>>>) {
@@ -87,7 +142,22 @@ pub(crate) fn writer(output: Arc<Mutex<Output>>, rx: std::sync::mpsc::Receiver<R
     let mut serial: Option<(Output, SerialPort)> = None;
     let mut paused_until: Option<Instant> = None;
     let mut buttons = Buttons::default();
-    while let Ok(r) = rx.recv() {
+    let mut waiting = Waiting::default();
+    let mut ready: Option<Instant> = None;
+    loop {
+        if waiting.list.is_empty() {
+            let Ok(r) = rx.recv() else { return };
+            waiting.push(r);
+        }
+        // What arrives during this wait can still take the place of an older movement.
+        if let Some(t) = ready.take() {
+            std::thread::sleep(t.saturating_duration_since(Instant::now()));
+        }
+        while let Ok(r) = rx.try_recv() {
+            waiting.push(r);
+        }
+        let Some(r) = waiting.pop() else { continue };
+        let r = if let Report::Moved(b) = r { Report::Mouse(b.to_vec()) } else { r };
         let out = output.lock().unwrap().clone();
         if let Report::Probe(reply) = r {
             let _ = reply.send(match &out {
@@ -108,14 +178,17 @@ pub(crate) fn writer(output: Arc<Mutex<Output>>, rx: std::sync::mpsc::Receiver<R
                 let (path, bytes) = match &r {
                     Report::Keyboard(b) => (keyboard, b.to_vec()),
                     Report::Mouse(b) => (mouse, b.clone()),
-                    Report::Probe(_) => unreachable!("handled above"),
+                    Report::Moved(_) | Report::Probe(_) => unreachable!("handled above"),
                 };
                 write_report(&mut files, path, &bytes).map_err(|e| format!("{}: {e}", path.display()))
             }
-            Output::Serial { adapter, port, .. } => {
+            Output::Serial { adapter, port, baud } => {
                 files.clear();
                 match adapter::encode(*adapter, &r) {
-                    Some(bytes) => serial_write(&mut serial, &out, &bytes).map_err(|e| format!("{}: {e}", port.display())),
+                    Some(bytes) => {
+                        ready = Some(Instant::now() + frame_time(*adapter, *baud, bytes.len()));
+                        serial_write(&mut serial, &out, &bytes).map_err(|e| format!("{}: {e}", port.display()))
+                    }
                     None => Ok(()),
                 }
             }
@@ -545,6 +618,78 @@ mod tests {
         assert_eq!(b.wait(0, now + Duration::from_millis(10)), CLICK - Duration::from_millis(10));
         assert_eq!(b.wait(1, now + Duration::from_secs(1)), Duration::ZERO, "a real click has its own length");
         assert_eq!(b.wait(0, now + Duration::from_secs(2)), Duration::ZERO);
+    }
+
+    /// D245: a bridge has room for 32 bytes, and USB takes one report each millisecond. A long
+    /// movement comes no faster than that, or the bridge loses a part of it.
+    #[test]
+    fn a_long_movement_is_no_faster_than_usb() {
+        let (mut far, port) = pty();
+        let (tx, _, _err) = start(Output::Serial { adapter: Adapter::Bridge, port, baud: 115_200 });
+        const N: usize = 100;
+        for _ in 0..N {
+            tx.send(Report::Mouse(rel_report(0, 8, 0, 0).to_vec())).unwrap();
+        }
+        let begin = Instant::now();
+        read_n(&mut far, 9 * N);
+        assert!(begin.elapsed() >= Duration::from_millis(N as u64 - 5), "{:?}", begin.elapsed());
+    }
+
+    /// D245: at 9600 baud, a CH9329 takes about 74 movements each second. Older positions that
+    /// still wait give way to the newest one, so the pointer does not come after the hand.
+    #[test]
+    fn a_slow_adapter_gets_the_newest_position() {
+        let (mut far, port) = pty();
+        let (tx, _, _err) = start(Output::Serial { adapter: Adapter::Ch9329, port, baud: 9600 });
+        const N: usize = 200;
+        for i in 0..=N {
+            tx.send(Report::Mouse(abs_report(i as f32 / N as f32, 0.5, 0, 0).to_vec())).unwrap();
+        }
+        tx.send(Report::Mouse(abs_report(1.0, 0.5, 1, 0).to_vec())).unwrap();
+        let begin = Instant::now();
+        let (mut frames, press) = (0, adapter::ch9329::mouse_abs(&abs_report(1.0, 0.5, 1, 0)));
+        let mut before = Vec::new();
+        loop {
+            let f = read_n(&mut far, 13);
+            if f == press {
+                break;
+            }
+            (frames, before) = (frames + 1, f);
+        }
+        assert_eq!(before, adapter::ch9329::mouse_abs(&abs_report(1.0, 0.5, 0, 0)), "the press comes at the last position");
+        assert!(frames <= 10 && begin.elapsed() < Duration::from_millis(400), "{frames} frames in {:?}", begin.elapsed());
+    }
+
+    /// Only movement with no button gives way. A drag, a press, a release, the wheel and keys stay.
+    #[test]
+    fn what_waits_loses_only_places_on_the_way() {
+        let run = |reports: Vec<Report>| -> Vec<Vec<u8>> {
+            let mut w = Waiting::default();
+            reports.into_iter().for_each(|r| w.push(r));
+            std::iter::from_fn(|| w.pop())
+                .map(|r| match r {
+                    Report::Mouse(b) => b,
+                    Report::Moved(b) => [&[99], &b[..]].concat(),
+                    Report::Keyboard(b) => b.to_vec(),
+                    Report::Probe(_) => unreachable!(),
+                })
+                .collect()
+        };
+        let abs = |x: f32, b: u8, w: i8| Report::Mouse(abs_report(x, 0.5, b, w).to_vec());
+        let raw = |x: f32, b: u8, w: i8| abs_report(x, 0.5, b, w).to_vec();
+        assert_eq!(run(vec![abs(0.1, 0, 0), abs(0.2, 0, 0), abs(0.3, 0, 0)]), [raw(0.3, 0, 0)]);
+        let drag = [(0.1, 1, 0), (0.2, 1, 0), (0.3, 1, 0), (0.3, 0, 0), (0.4, 0, 0), (0.5, 0, 0), (0.5, 0, 1), (0.6, 0, 0)];
+        let got = run(drag.iter().map(|(x, b, w)| abs(*x, *b, *w)).collect());
+        let keep = [0, 1, 2, 3, 5, 6, 7].map(|i| raw(drag[i].0, drag[i].1, drag[i].2));
+        assert_eq!(got, keep, "the release stays at 0.3");
+        let key = Report::Keyboard([0, 0, 4, 0, 0, 0, 0, 0]);
+        assert_eq!(run(vec![abs(0.1, 0, 0), key, abs(0.2, 0, 0)]).len(), 3, "a key goes to the place before it");
+        // Relative: a direct movement adds up, and no count is lost. Small steps stay as they are.
+        let moved = |dx: i8, dy: i8| Report::Moved(rel_report(0, dx, dy, 0));
+        assert_eq!(run(vec![moved(100, -5), moved(20, -5), moved(20, 0)]), [[99, 0, 120, 246, 0], [99, 0, 20, 0, 0]]);
+        assert_eq!(run(vec![moved(-100, 0), moved(-28, 0)]).len(), 2, "-128 is no valid count");
+        let step = || Report::Mouse(rel_report(0, 8, 0, 0).to_vec());
+        assert_eq!(run(vec![step(), step(), step()]).len(), 3);
     }
 
     /// The probe is answered by a pretend bridge; a silent port and a port

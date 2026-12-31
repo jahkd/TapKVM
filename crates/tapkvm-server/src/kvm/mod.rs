@@ -18,7 +18,7 @@
 //!   are dropped (moves) or retried briefly (keys) when the host isn't reading.
 
 use crate::app::App;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::mpsc::{Sender, channel};
@@ -599,7 +599,7 @@ impl Kvm {
         let reports = inner.move_reports(mode, screen, dx, dy, buttons, wheel);
         drop(inner);
         for r in reports {
-            self.send(app, Report::Mouse(r));
+            self.send(app, <[u8; 4]>::try_from(&r[..]).map_or_else(|_| Report::Mouse(r), Report::Moved));
         }
     }
 
