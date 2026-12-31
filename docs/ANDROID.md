@@ -219,8 +219,12 @@ These items work:
     right click (D239).
   - Kiosk mode needs a system with a Home app that can change. If the system
     has none, the app says so.
-- **Green picture (D234):** if the video hardware shows only green, the app
-  changes to *Software* after some seconds and says so.
+- **Wrong colours (D244):** some video hardware reports no error and shows a
+  picture that is green and magenta. In the first seconds of a stream, the app
+  compares the colours on the screen with the stream.
+  - If they are wrong, the app takes the pictures from the decoder itself and draws
+    them. The video hardware still decodes. The app remembers this for the device.
+  - If they stay wrong, the app changes to *Software* and says so.
 - **Full screen (D177):** the full screen button hides the bars of the app and the
   system bars. A double tap on the picture does the same while you watch. A tap shows a
   floating bar with *Take control* or *Release*, *Statistics*, *Mute*, *Exit full

@@ -43,6 +43,8 @@ class FakeEngine : EngineApi {
     }
     override fun edit(address: String, name: String, tunnel: String) = "".also { calls += "edit $address $name $tunnel" }
     override fun remove(address: String) { calls += "remove $address" }
+    var look: (IntArray) -> String = { "" }
+    override fun look(screen: IntArray) = look.invoke(screen)
     override fun videoHardware(limits: String) { calls += "videoHardware $limits" }
     override fun videoDecoding(choice: String) { calls += "videoDecoding $choice" }
     override fun sound(on: Boolean, volume: Int) { calls += if (on) "sound $volume" else "sound off" }

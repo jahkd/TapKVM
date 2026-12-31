@@ -35,8 +35,8 @@ fun hardwareDecoder(all: List<VideoDecoder>): VideoDecoder? {
     return hardware.firstOrNull { it.lowLatency } ?: hardware.firstOrNull()
 }
 
-/** The limits for the engine (crates/tapkvm-mobile/src/decoder.rs), or "" without video hardware. */
-fun limits(d: VideoDecoder?): String {
+/** The limits for the engine. [memory]: its colours were wrong on the screen of this device (D244) (crates/tapkvm-mobile/src/decoder.rs), or "" without video hardware. */
+fun limits(d: VideoDecoder?, memory: Boolean = false): String {
     if (d == null) return ""
     val modes = JSONArray()
     for ((w, h) in SIZES) {
@@ -46,6 +46,7 @@ fun limits(d: VideoDecoder?): String {
     return JSONObject()
         .put("name", d.name)
         .put("lowLatency", d.lowLatency)
+        .put("memory", memory)
         .put("minWidth", d.widths.first)
         .put("minHeight", d.heights.first)
         .put("maxWidth", d.widths.last)

@@ -171,42 +171,4 @@ class StartTest {
         assertEquals("Signed in to rack.", m.note)
         assertEquals("pairCode 192.0.2.5", e.calls.last { it.startsWith("pairCode") })
     }
-
-    @Test
-    fun aGreenPictureOfTheHardwareChangesToSoftware() {
-        boxes()
-        m.chooseDecoding(Decoding.Hardware)
-        m.open(m.boxes[0])
-        var green = true
-        var asked = 0
-        m.isGreen = { done -> asked++; done(green) }
-        val hardware = """{"state":"Connected","width":1280,"height":720,"hardware":true}"""
-        e.stream = hardware.replace("true}", "false}")
-        repeat(20) { m.poll() }
-        assertEquals("software is not checked", 0, asked)
-        e.stream = hardware
-        repeat(20) { m.poll() }
-        assertEquals(Decoding.Software, m.decoding)
-        assertEquals("Software", prefs.map["decoding"])
-        assertTrue(m.note!!.contains("green"))
-        // A good picture: a few looks, then no more.
-        green = false
-        asked = 0
-        m.chooseDecoding(Decoding.Hardware)
-        m.open(m.boxes[0])
-        repeat(200) { m.poll() }
-        assertEquals(Decoding.Hardware, m.decoding)
-        assertTrue("$asked", asked in 2..5)
-    }
-
-    @Test
-    fun onlyTheGreenOfAnEmptyPictureCounts() {
-        fun all(c: Long) = IntArray(64) { c.toInt() }
-        assertTrue(emptyGreen(all(0xFF008700)))
-        assertTrue(emptyGreen(all(0xFF004D00)))
-        assertFalse(emptyGreen(all(0xFF000000)))
-        assertFalse(emptyGreen(all(0xFF00FF00)))
-        assertFalse(emptyGreen(all(0xFF008700).also { it[9] = 0xFFFFFFFF.toInt() }))
-        assertFalse(emptyGreen(IntArray(0)))
-    }
 }

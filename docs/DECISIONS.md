@@ -3868,3 +3868,17 @@ Android lets an app install an APK only when a person turned on *Install unknown
 | Where to ask | only at an update; **on the permissions page too** | *Install updates* is on the page of the first start and in *Settings → Permissions* | Automatic updates are on by default, and they need it |
 | After the answer | the person selects *Check for updates* again; **the update continues** | The downloaded APK stays until then | A second press looks like a fault |
 | An update that the app found by itself | open the page of Android; **only a message** | It says where to allow the installs | A page that opens by itself looks like an attack |
+
+## D244 — The Android app sees wrong colours and keeps the video hardware (2026-12-31)
+
+On a computer with FydeOS, the picture of the video hardware was sharp, but green and magenta. The brightness was right. The colours came from the start of the picture, where the brightness is: the system did not use the place that the decoder gave. D234 looked for one green on the full screen, thus it did not see this. This decision replaces D234.
+
+| Question | Options (chosen in bold) | Result | Reason |
+|---|---|---|---|
+| How to know it | a list of decoders; **compare the screen with the stream** | The app decodes a keyframe in software and compares its colours with 32 × 18 pixels of the screen | It works for each decoder, graphics chip and version of Android, also for later ones |
+| When it counts | one look; **two looks, each with a new keyframe** | One new scene between the two changes nothing | The picture moves on while the app looks |
+| What then | software; **the picture from the memory of the decoder** | Android says where each part of the picture is (`image-data`). The app converts and draws it. If the colours stay wrong, software | The video hardware does the most work still |
+| Other devices | memory for all; **only where the colours are wrong** | All others keep the direct way to the screen | It costs no copy. A wrong answer of the check costs only one copy of each picture |
+| Later starts | check each time; **remember it for this version of Android** | The setting has the build of Android | An update can repair the decoder |
+| The known decoder | wait for the check; **start in memory** | `c2.mojo-legacy.avc.decoder` | No green in the first seconds |
+| iPhone, iPad and Mac | the same check; **none** | VideoToolbox gives finished colours, or the address of each part | The fault cannot occur there |

@@ -53,16 +53,4 @@ class HomeApp(private val a: Activity) {
 
 fun overlaySettings(ctx: Context): Intent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.fromParts("package", ctx.packageName, null))
 
-/**
- * Whether these pixels are the green of an empty picture: video hardware that gives only zeros
- * shows it (0, 0, 0 in YUV). A real picture has other pixels too.
- */
-fun emptyGreen(pixels: IntArray): Boolean {
-    if (pixels.isEmpty()) return false
-    val first = pixels[0]
-    val (r, g, b) = Triple(first shr 16 and 255, first shr 8 and 255, first and 255)
-    if (r > 8 || b > 8 || g !in 60..170) return false
-    return pixels.all { p -> kotlin.math.abs((p shr 16 and 255) - r) <= 4 && kotlin.math.abs((p shr 8 and 255) - g) <= 4 && kotlin.math.abs((p and 255) - b) <= 4 }
-}
-
 fun pixelsOf(b: Bitmap): IntArray = IntArray(b.width * b.height).also { b.getPixels(it, 0, b.width, 0, 0, b.width, b.height) }

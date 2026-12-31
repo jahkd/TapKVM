@@ -92,17 +92,19 @@ class TapKvmActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Engine.start(filesDir.absolutePath, KeystoreSealer, Build.MODEL.orEmpty())
-        // The first list of the decoders takes a moment. A stream that is faster starts in software.
-        background.run({ runCatching { limits(hardwareDecoder(videoDecoders())) }.getOrDefault("") }) { Engine.videoHardware(it) }
         prefs = SharedPrefs(getSharedPreferences("tapkvm", MODE_PRIVATE))
         model = AppModel(Engine, background, prefs) { majorOf(WebView.getCurrentWebViewPackage()?.versionName) }
+        // The first list of the decoders takes a moment. A stream that is faster starts in software.
+        // Another version of Android can have a better decoder: the app then looks again.
+        model.system = Build.FINGERPRINT
+        background.run({ runCatching { limits(hardwareDecoder(videoDecoders()), model.wrongColours) }.getOrDefault("") }) { Engine.videoHardware(it) }
         model.askLocalNetwork = { ask(Permit.Nearby) }
         model.askPermit = ::ask
         model.androidSettings = ::openAppSettings
         model.askOverlay = { runCatching { startActivity(overlaySettings(this)) }.onFailure { model.say("This device has no page for this permission.") } }
         model.setKiosk = ::setKiosk
-        // A small copy is sufficient to see that all of it is green.
-        model.isGreen = { done -> copyOf(shown, 32, 18) { b -> done(b != null && emptyGreen(pixelsOf(b))) } }
+        // A small copy is sufficient to see its colours.
+        model.lookAt = { done -> copyOf(shown, 32, 18) { b -> if (b != null) done(pixelsOf(b)) } }
         // The app's own update (D171): the APK goes to the cache, then to Android's installer.
         model.updateDir = File(cacheDir, "updates").absolutePath
         model.mayInstall = { packageManager.canRequestPackageInstalls() }

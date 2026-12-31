@@ -358,7 +358,7 @@ This table is the only place for this information. Other documents do not repeat
 | Video encoders | A PC with NVIDIA and AMD graphics, and the encoder of the Raspberry Pi 3B | Each encoder is tested at the start on the device itself |
 | Second stream | A PC with NVIDIA graphics: 1080p60, 1440p60 and 4K30 with the light stream, and four viewers | Simulated GStreamer programs, and the pipeline text of each board |
 | Keyboard and mouse adapter | Raspberry Pi Pico (three wires, answers in both directions) and Arduino Micro, on a Raspberry Pi 3B with a C790. The Pico also on a DVR, with the relative mouse type | Pico 2: build, protocol and host tests |
-| Video decoding in the apps | Linux PC with NVIDIA GeForce RTX 4070 SUPER and AMD Raphael graphics (Vulkan Video), a Mac with an M1 (VideoToolbox), and OpenH264 | MediaCodec runs in the Android emulator and with stand-ins. Vulkan Video on Windows ran in Wine |
+| Video decoding in the apps | Linux PC with NVIDIA GeForce RTX 4070 SUPER and AMD Raphael graphics (Vulkan Video), a Mac with an M1 (VideoToolbox), and OpenH264 | MediaCodec runs in the Android emulator (13 and 15), on the surface and through memory, and with stand-ins. Vulkan Video on Windows ran in Wine |
 | Apps | Linux, Windows, macOS (Apple Silicon), Android phone and tablet | The tests of the apps also run on GitHub for each tag |
 | App for iPhone and iPad | iPhone 17 and iPad mini in the simulator (iOS 26.2) | A build for devices, without a signature |
 

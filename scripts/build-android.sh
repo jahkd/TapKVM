@@ -177,7 +177,18 @@ if [ "$UI" = 1 ]; then
   "${GRADLE[@]}" -q :app:connectedDevDebugAndroidTest
   ran=$(find "$RESULTS" -name 'TEST-*.xml' -exec grep -h '<testcase' {} + 2>/dev/null | wc -l)
   if [ "$ran" -lt 1 ]; then echo "error: no screen test ran (see the lines above)" >&2; exit 1; fi
-  echo "ok: $ran screen tests"; exit 0
+  # The finished app with its engine: it opens and stays open. The tests above make the parts one by one.
+  scripts/build-android.sh --variant dev >/dev/null
+  "$ADB" install -r "$(dist_bin dev android)/tapkvm-android.apk" >/dev/null
+  "$ADB" logcat -b crash -c
+  "$ADB" shell am start -W -S -n org.tapkvm.android.dev/org.tapkvm.android.TapKvmActivity >/dev/null
+  sleep 3
+  if ! "$ADB" shell pidof org.tapkvm.android.dev >/dev/null || "$ADB" logcat -b crash -d | grep -q 'Process: org.tapkvm.android.dev'; then
+    "$ADB" logcat -b crash -d | grep -E 'FATAL|Caused|at org.tapkvm' >&2 || true
+    echo "error: the app does not stay open" >&2
+    exit 1
+  fi
+  echo "ok: $ran screen tests, and the app opens"; exit 0
 fi
 
 # The version: the workspace's (versionName), and as a number Android compares

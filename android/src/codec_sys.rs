@@ -9,11 +9,17 @@ use ndk::native_window::NativeWindow;
 use std::time::Duration;
 use tapkvm_mobile::decoder::{Hardware, HwError, Place, Screen, Shown};
 use tapkvm_mobile::live::Frame;
+use tapkvm_mobile::memory::{self, Layout};
 use tapkvm_mobile::surface::{self, Lease, Surface};
 use tapkvm_mobile::window::copy_rows;
 use tapkvm_proto::h264::Info;
+use tapkvm_proto::yuv::Colours;
 
-struct Codec(MediaCodec);
+struct Codec {
+    codec: MediaCodec,
+    /// For a decoder that gives its pictures in memory (memory.rs): the window to draw them on.
+    window: Option<NativeWindow>,
+}
 
 // SAFETY: AMediaCodec has a lock and a thread of its own, and takes calls from each thread.
 // Here one thread at a time has it: surface.rs gives it from one to the next.
@@ -21,7 +27,7 @@ unsafe impl Send for Codec {}
 
 impl surface::Codec for Codec {
     fn close(self) {
-        let _ = self.0.stop();
+        let _ = self.codec.stop();
     }
 }
 
@@ -36,25 +42,28 @@ impl Window {
     }
 }
 
+/// Copy a picture (RGBA) to the window. False: the window does not take it.
+fn draw(win: &NativeWindow, rgba: &[u8], w: usize, h: usize) -> bool {
+    if win.set_buffers_geometry(w as i32, h as i32, Some(HardwareBufferFormat::R8G8B8A8_UNORM)).is_err() {
+        return false;
+    }
+    let Ok(mut buf) = win.lock(None) else { return false };
+    if buf.width() != w || buf.height() != h {
+        return true;
+    }
+    let stride = buf.stride();
+    let len = stride * h * 4;
+    // SAFETY: the locked buffer holds `stride` × `height` pixels of 4 bytes
+    // (R8G8B8A8, set above), and stays locked while the guard lives.
+    let dst = unsafe { std::slice::from_raw_parts_mut(buf.bits().cast::<u8>(), len) };
+    copy_rows(rgba, w, h, dst, stride);
+    true
+}
+
 impl Screen for Window {
     /// Draw one picture. The window scales the buffer to the view's size.
     fn draw(&self, f: &Frame) {
-        self.0.draw(|win| {
-            if win.set_buffers_geometry(f.w as i32, f.h as i32, Some(HardwareBufferFormat::R8G8B8A8_UNORM)).is_err() {
-                return false;
-            }
-            let Ok(mut buf) = win.lock(None) else { return false };
-            if buf.width() != f.w || buf.height() != f.h {
-                return true;
-            }
-            let stride = buf.stride();
-            let len = stride * f.h * 4;
-            // SAFETY: the locked buffer holds `stride` × `height` pixels of 4 bytes
-            // (R8G8B8A8, set above), and stays locked while the guard lives.
-            let dst = unsafe { std::slice::from_raw_parts_mut(buf.bits().cast::<u8>(), len) };
-            copy_rows(&f.rgba, f.w, f.h, dst, stride);
-            true
-        });
+        self.0.draw(|win| draw(win, &f.rgba, f.w, f.h));
     }
 
     fn place(&self) -> Place {
@@ -73,15 +82,19 @@ impl Screen for Window {
         self.0.asked()
     }
 
-    fn open(&self, name: &str, s: &Info) -> Result<Box<dyn Hardware>, HwError> {
+    fn open(&self, name: &str, s: &Info, memory: bool) -> Result<Box<dyn Hardware>, HwError> {
         let (name, s) = (name.to_string(), *s);
         let lease = self.0.open(move |win| {
             let codec = MediaCodec::from_codec_name(&name).ok_or_else(|| format!("{name} does not open"))?;
-            codec.configure(&format(&s), Some(win), MediaCodecDirection::Decoder).map_err(|e| format!("{name}, configure: {e:?}"))?;
+            let mut f = format(&s);
+            if memory {
+                f.set_i32("color-format", memory::FLEXIBLE);
+            }
+            codec.configure(&f, (!memory).then_some(win), MediaCodecDirection::Decoder).map_err(|e| format!("{name}, configure: {e:?}"))?;
             codec.start().map_err(|e| format!("{name}, start: {e:?}"))?;
-            Ok(Codec(codec))
+            Ok(Codec { codec, window: memory.then(|| win.clone()) })
         })?;
-        Ok(Box::new(OnSurface { lease, size: None }))
+        Ok(Box::new(OnSurface { lease, size: None, colours: s.colours, rgba: Vec::new(), way: None }))
     }
 }
 
@@ -108,6 +121,10 @@ fn format(s: &Info) -> MediaFormat {
 struct OnSurface {
     lease: Lease<NativeWindow, Codec>,
     size: Option<(u32, u32)>,
+    colours: Colours,
+    /// The last picture from memory, and how it came.
+    rgba: Vec<u8>,
+    way: Option<String>,
 }
 
 fn error(what: &str) -> impl Fn(ndk::media_error::MediaError) -> HwError + '_ {
@@ -116,7 +133,7 @@ fn error(what: &str) -> impl Fn(ndk::media_error::MediaError) -> HwError + '_ {
 
 impl Hardware for OnSurface {
     fn put(&mut self, data: &[u8], packet: u64) -> Result<bool, HwError> {
-        self.lease.with(|Codec(c)| {
+        self.lease.with(|Codec { codec: c, .. }| {
             let mut buf = match c.dequeue_input_buffer(Duration::from_millis(5)).map_err(error("input"))? {
                 DequeuedInputBufferResult::Buffer(b) => b,
                 DequeuedInputBufferResult::TryAgainLater => return Ok(false),
@@ -133,8 +150,8 @@ impl Hardware for OnSurface {
     }
 
     fn take(&mut self, wait: Duration) -> Result<Option<Shown>, HwError> {
-        let mut size = self.size;
-        let shown = self.lease.with(|Codec(c)| {
+        let Self { lease, size, colours, rgba, way } = self;
+        lease.with(|Codec { codec: c, window }| {
             let (mut wait, mut newest, mut count) = (wait, None, 0);
             loop {
                 match c.dequeue_output_buffer(wait).map_err(error("output"))? {
@@ -146,7 +163,7 @@ impl Hardware for OnSurface {
                         count += 1;
                         wait = Duration::ZERO;
                     }
-                    DequeuedOutputBufferInfoResult::OutputFormatChanged => size = Some(picture_size(&c.output_format())),
+                    DequeuedOutputBufferInfoResult::OutputFormatChanged => *size = Some(picture_size(&c.output_format())),
                     DequeuedOutputBufferInfoResult::OutputBuffersChanged => {}
                     DequeuedOutputBufferInfoResult::TryAgainLater => break,
                 }
@@ -154,11 +171,44 @@ impl Hardware for OnSurface {
             let Some(b) = newest else { return Ok(None) };
             let packet = b.info().presentation_time_us().max(0) as u64;
             let (w, h) = *size.get_or_insert_with(|| picture_size(&c.output_format()));
-            c.release_output_buffer(b, true).map_err(error("show"))?;
-            Ok(Some(Shown { w, h, packet, count }))
-        });
-        self.size = size;
-        shown
+            let Some(win) = window else {
+                c.release_output_buffer(b, true).map_err(error("show"))?;
+                return Ok(Some(Shown { w, h, packet, count }));
+            };
+            let l = layout(&b.format());
+            let (at, len) = (b.info().offset().max(0) as usize, b.info().size().max(0) as usize);
+            let data = b.buffer();
+            let data = data.get(at..at.saturating_add(len).min(data.len())).unwrap_or_default();
+            if !l.picture(data).map_err(HwError::Failed)?.to_rgba(*colours, rgba) {
+                return Err(HwError::Failed(format!("a picture of only {} bytes, {}", data.len(), l.words())));
+            }
+            way.get_or_insert_with(|| l.words());
+            c.release_output_buffer(b, false).map_err(error("output"))?;
+            match draw(win, rgba, l.size.0, l.size.1) {
+                true => Ok(Some(Shown { w, h, packet, count })),
+                false => Err(HwError::Failed("the window takes no picture".into())),
+            }
+        })
+    }
+
+    fn way(&self) -> Option<String> {
+        self.way.clone()
+    }
+}
+
+/// Where the parts of a picture in memory are.
+fn layout(f: &MediaFormat) -> Layout {
+    let n = |k: &str| f.i32(k).and_then(|n| usize::try_from(n).ok()).filter(|n| *n > 0);
+    let (w, h) = picture_size(f);
+    let (left, top) = f.rect("crop").map_or((0, 0), |(l, t, ..)| (l.max(0) as usize, t.max(0) as usize));
+    Layout {
+        size: (w as usize, h as usize),
+        left,
+        top,
+        stride: n("stride").or(n("width")).unwrap_or(0),
+        rows: n("slice-height").or(n("height")).unwrap_or(0),
+        format: f.i32("color-format").unwrap_or(0),
+        image: f.buffer("image-data").map(<[u8]>::to_vec),
     }
 }
 

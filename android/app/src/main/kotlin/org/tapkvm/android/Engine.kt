@@ -63,6 +63,12 @@ interface EngineApi {
     /** *Video decoding*: the name of a [Decoding]. Also for the stream that is open. */
     fun videoDecoding(choice: String)
 
+    /**
+     * The screen in the first seconds of a stream, in 32 × 18 pixels (D244): are the colours right?
+     * "" for yes, "memory" if the engine takes the pictures another way now, "software" if that is wrong too.
+     */
+    fun look(screen: IntArray): String
+
     /** The sound of the stream on this phone: on or off, and the volume from 0 to 100 (D226). */
     fun sound(on: Boolean, volume: Int)
 
@@ -198,6 +204,7 @@ object Engine : EngineApi {
     external override fun edit(address: String, name: String, tunnel: String): String
     external override fun remove(address: String)
     external override fun videoHardware(limits: String)
+    external override fun look(screen: IntArray): String
     external override fun videoDecoding(choice: String)
     external override fun sound(on: Boolean, volume: Int)
     external override fun automaticUsesHardware(): Boolean

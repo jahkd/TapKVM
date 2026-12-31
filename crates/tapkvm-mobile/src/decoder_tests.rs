@@ -30,6 +30,8 @@ struct Plan {
 #[derive(Default)]
 struct State {
     place: Option<Place>,
+    /// For each decoder that opened: its pictures come in memory.
+    memory: Vec<bool>,
     kept: bool,
     asked: u32,
     plan: Plan,
@@ -115,7 +117,7 @@ impl Screen for Phone {
     fn new_surface(&self) {
         self.0.lock().unwrap().asked += 1;
     }
-    fn open(&self, name: &str, s: &Info) -> Result<Box<dyn Hardware>, HwError> {
+    fn open(&self, name: &str, s: &Info, memory: bool) -> Result<Box<dyn Hardware>, HwError> {
         let mut st = self.0.lock().unwrap();
         assert_eq!(st.place, Some(Place::Ready), "never on a surface that software used");
         if let Some(e) = &st.plan.open {
@@ -127,6 +129,7 @@ impl Screen for Phone {
         }
         st.opened.push((name.to_string(), s.width, s.height));
         st.open_now += 1;
+        st.memory.push(memory);
         assert_eq!(st.open_now, 1, "one decoder at a time");
         Ok(Box::new(Fake { phone: self.clone(), surface: st.surface, size: (s.width, s.height), waiting: VecDeque::new() }))
     }
@@ -911,4 +914,51 @@ fn a_long_run_with_many_changes() {
 fn automatic_uses_the_hardware_of_ios() {
     assert!(automatic_uses_hardware("iOS"));
     assert_eq!(automatic_uses_hardware("Android"), AUTOMATIC_USES_HARDWARE);
+}
+
+/// What the screen shows, in small: the right colours of `key(64, 48)`, or the green of the fault.
+fn small(green: bool) -> Vec<i32> {
+    let (w, h) = crate::memory::CELLS;
+    let cell = |n: usize| {
+        let (x, y) = (n % w * 64 / w, n / w * 48 / h);
+        if green { 0x00FF_8700u32 as i32 & 0xFF00 } else { i32::from_be_bytes([255, ((y * 64 + x) % 251) as u8, 90, 200]) }
+    };
+    (0..w * h).map(cell).collect()
+}
+
+#[test]
+fn wrong_colours_on_the_screen_change_the_way_and_then_the_decoder() {
+    let mut r = rig(Phone::with(Plan::default()), CAPS);
+    let memory = |r: &Rig| r.phone.0.lock().unwrap().memory.clone();
+    r.send(true, &key(64, 48));
+    assert_eq!(memory(&r), [false], "on the surface first");
+    // Right colours change nothing.
+    assert_eq!(r.p.decoding.look(&small(false)), "");
+    r.p.tick();
+    assert!(!r.asks_for_key());
+    for (answer, ways) in [("memory", vec![false, true]), ("software", vec![false, true])] {
+        assert_eq!(r.p.decoding.look(&small(true)), "");
+        r.p.tick();
+        assert!(r.asks_for_key(), "a second picture to compare with");
+        r.send(true, &key(64, 48));
+        assert_eq!(r.p.decoding.look(&small(true)), answer);
+        r.p.tick();
+        assert!(r.asks_for_key());
+        r.send(true, &key(64, 48));
+        assert_eq!(memory(&r), ways, "{answer}");
+    }
+    assert!(r.hardware_told(), "the app says Software itself, and the setting shows it");
+}
+
+#[test]
+fn a_device_that_had_wrong_colours_starts_in_memory() {
+    for (caps, memory) in [
+        (CAPS.replace("\"lowLatency\"", "\"memory\":true,\"lowLatency\""), true),
+        (CAPS.replace("c2.maker.avc.decoder", "c2.mojo-legacy.avc.decoder"), true),
+        (CAPS.to_string(), false),
+    ] {
+        let mut r = rig(Phone::with(Plan::default()), &caps);
+        r.send(true, &key(64, 48));
+        assert_eq!(r.phone.0.lock().unwrap().memory, [memory], "{caps}");
+    }
 }

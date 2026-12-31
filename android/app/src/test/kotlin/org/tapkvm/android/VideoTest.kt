@@ -39,6 +39,48 @@ class VideoTest {
     }
 
     @Test
+    fun wrongColoursAreRememberedForThisAndroid() {
+        val e = FakeEngine().apply { boxes = """[{"name":"rack","address":"192.0.2.5:443","signedIn":true,"tunnel":false,"status":"online"}]""" }
+        val prefs = MapPrefs()
+        fun app(android: String) = AppModel(e, AtOnce, prefs).also { it.system = android }
+        val m = app("fydeos/13")
+        var asked = 0
+        m.lookAt = { done -> asked++; done(IntArray(32 * 18)) }
+        m.chooseDecoding(Decoding.Hardware)
+        m.poll()
+        m.open(m.boxes[0])
+        val hardware = """{"state":"Connected","width":1280,"height":720,"hardware":true}"""
+        e.stream = hardware.replace("true}", "false}")
+        repeat(20) { m.poll() }
+        assertEquals("software is not checked", 0, asked)
+        e.stream = hardware
+        repeat(8) { m.poll() }
+        assertFalse("right colours", m.wrongColours)
+        e.look = { "memory" }
+        repeat(4) { m.poll() }
+        assertTrue(m.wrongColours)
+        assertEquals("still the hardware", Decoding.Hardware, m.decoding)
+        assertNull("nothing for the person to do", m.note)
+        assertTrue("a new start knows it", app("fydeos/13").wrongColours)
+        assertFalse("another Android gets a new try", app("fydeos/14").wrongColours)
+        assertFalse(app("").wrongColours)
+        assertTrue(JSONObject(limits(decoder("c2.maker.avc.decoder"), memory = true)).getBoolean("memory"))
+        // Wrong in memory too.
+        e.look = { "software" }
+        repeat(4) { m.poll() }
+        assertEquals(Decoding.Software, m.decoding)
+        assertEquals("Software", prefs.map["decoding"])
+        assertTrue(m.note!!.contains("wrong colours"))
+        // A few looks for each stream, then no more.
+        e.look = { "" }
+        asked = 0
+        m.chooseDecoding(Decoding.Hardware)
+        m.open(m.boxes[0])
+        repeat(200) { m.poll() }
+        assertTrue("$asked", asked in 8..16)
+    }
+
+    @Test
     fun theChoiceIsKeptAndTheEngineKnowsIt() {
         val e = FakeEngine()
         val prefs = MapPrefs()

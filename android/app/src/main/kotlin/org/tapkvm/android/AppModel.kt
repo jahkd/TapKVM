@@ -119,7 +119,7 @@ const val PERMISSIONS_SEEN = "permissions-seen"
 const val DAY_MS = 24L * 60 * 60 * 1000
 
 /** How often the app looks at the first pictures of the video hardware, and after how many polls (4 a second) each. */
-const val LOOKS = 5
+const val LOOKS = 16
 const val LOOK_EACH = 4
 
 /** After an automatic check that failed (no network), the next one waits this long. */
@@ -540,22 +540,29 @@ class AppModel(
         reconnect()
     }
 
-    // ------------------------------------------------------------ a picture that is only green (D215)
+    // ------------------------------------------------------------ wrong colours of the video hardware (D244)
 
-    /** Whether the viewer shows only the green of an empty picture (set by the activity). */
-    var isGreen: ((Boolean) -> Unit) -> Unit = {}
+    /** Gives a small copy of the picture in the viewer (set by the activity). */
+    var lookAt: ((IntArray) -> Unit) -> Unit = {}
+
+    /** This Android, exactly (set by the activity). */
+    var system = ""
     private var looks = 0
-    private var green = 0
 
-    /** Some video hardware says that all is well and shows green. The first seconds of a stream show it. */
+    /** The hardware showed wrong colours on this Android before: its pictures come through memory. */
+    val wrongColours: Boolean get() = system.isNotEmpty() && prefs.get("video-memory", "") == system
+
+    /** Some video hardware says that all is well and shows wrong colours. The first seconds of a stream show it. */
     private fun lookAtPicture() {
         if (!stream.hardware || looks >= LOOKS * LOOK_EACH) return
         if (++looks % LOOK_EACH != 0) return
-        isGreen { yes ->
-            green = if (yes) green + 1 else 0
-            if (green >= 2 && decoding != Decoding.Software) {
-                chooseDecoding(Decoding.Software)
-                note = "The video hardware of this device shows only green. TapKVM now decodes the picture in software. You can change it in Settings."
+        lookAt { screen ->
+            when (engine.look(screen)) {
+                "memory" -> prefs.put("video-memory", system)
+                "software" -> if (decoding != Decoding.Software) {
+                    chooseDecoding(Decoding.Software)
+                    note = "The video hardware of this device shows wrong colours. TapKVM now decodes the picture in software. You can change it in Settings."
+                }
             }
         }
     }
@@ -844,7 +851,6 @@ class AppModel(
         stream = StreamInfo()
         sticky = emptySet()
         looks = 0
-        green = 0
         screen = Screen.Viewer(b.address, b.name)
     }
 

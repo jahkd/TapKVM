@@ -66,6 +66,9 @@ pub mod window;
 /// The surface and its decoder between the threads: no call to video hardware stops the app.
 pub mod surface;
 
+/// Pictures of a hardware decoder that come in memory: where their colours are (D244).
+pub mod memory;
+
 /// The desktop client's stand-in box (HTTPS and the stream WebSocket, played from a script).
 #[cfg(test)]
 #[path = "../../tapkvm-client/src/tests/fake_server.rs"]

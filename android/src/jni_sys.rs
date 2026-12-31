@@ -128,6 +128,13 @@ export!(Java_org_tapkvm_android_Engine_videoDecoding, |env, choice: JString<'l>|
     Ok(())
 });
 
+export!(Java_org_tapkvm_android_Engine_look, |env, screen: JIntArray<'l>| -> JString<'l> {
+    // The app sends 32 × 18 pixels.
+    let mut px = vec![0i32; screen.len(env)?.min(4096)];
+    screen.get_region(env, 0, &mut px)?;
+    out(env, with(|e| e.decoding.look(&px)).into())
+});
+
 export!(Java_org_tapkvm_android_Engine_automaticUsesHardware, |_env| -> jboolean { Ok(AUTOMATIC_USES_HARDWARE) });
 
 export!(Java_org_tapkvm_android_Engine_scanFrame, |env, luma: JByteArray<'l>, w: jint, h: jint, stride: jint, rot: jint| -> JString<'l> {

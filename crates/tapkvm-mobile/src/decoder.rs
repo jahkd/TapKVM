@@ -6,6 +6,7 @@
 //! the calls of Android.
 
 use crate::live::{Frame, Packet, Stats};
+use crate::memory::Check;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, TryRecvError};
@@ -114,6 +115,10 @@ pub trait Hardware: Send {
     fn put(&mut self, data: &[u8], packet: u64) -> Result<bool, HwError>;
     /// Show what is ready. Wait at most `wait` for it.
     fn take(&mut self, wait: Duration) -> Result<Option<Shown>, HwError>;
+    /// How its pictures come, when they do not go to the surface directly (memory.rs).
+    fn way(&self) -> Option<String> {
+        None
+    }
 }
 
 /// Where the pictures go: the surface of the viewer on a phone, a function in the tests.
@@ -131,7 +136,8 @@ pub trait Screen: Send + Sync {
     fn surfaces_asked(&self) -> u32 {
         0
     }
-    fn open(&self, _name: &str, _s: &Info) -> Result<Box<dyn Hardware>, HwError> {
+    /// `memory`: the decoder gives its pictures in memory, and the screen draws them (memory.rs).
+    fn open(&self, _name: &str, _s: &Info, _memory: bool) -> Result<Box<dyn Hardware>, HwError> {
         Err(HwError::Failed("no video hardware here".into()))
     }
 }
@@ -151,6 +157,8 @@ pub struct Caps {
     max: (u32, u32),
     /// The largest usual picture with at least 30 frames a second, and its frame rate.
     best: (u32, u32, u32),
+    /// On the surface, its colours are wrong: seen before on this device, or known.
+    pub memory: bool,
 }
 
 impl Caps {
@@ -168,6 +176,7 @@ impl Caps {
             min: (n(&v, "minWidth")?, n(&v, "minHeight")?),
             max: (n(&v, "maxWidth")?.min(LARGEST), n(&v, "maxHeight")?.min(LARGEST)),
             best: (w, h, fps.min(240)),
+            memory: v["memory"].as_bool().unwrap_or(false) || crate::memory::known(name),
         })
     }
 
@@ -186,6 +195,8 @@ impl Caps {
 pub struct Decoding {
     automatic_uses_hardware: bool,
     now: Mutex<(Choice, Option<Caps>)>,
+    /// Are the colours on the screen those of the stream?
+    pub check: Mutex<Check>,
 }
 
 impl Default for Decoding {
@@ -196,7 +207,7 @@ impl Default for Decoding {
 
 impl Decoding {
     pub fn with(automatic_uses_hardware: bool) -> Self {
-        Self { automatic_uses_hardware, now: Mutex::default() }
+        Self { automatic_uses_hardware, now: Mutex::default(), check: Mutex::default() }
     }
 
     fn get(&self) -> std::sync::MutexGuard<'_, (Choice, Option<Caps>)> {
@@ -214,6 +225,23 @@ impl Decoding {
     /// The hardware decoder, or none for a text that is not one.
     pub fn set_caps(&self, text: &str) {
         self.get().1 = Caps::parse(text);
+    }
+
+    /// The colours on the screen, small, in rows (0xAARRGGBB). The app calls this in the first
+    /// seconds of a stream. The answer is what it has to remember: "", "memory" or "software".
+    pub fn look(&self, screen: &[i32]) -> &'static str {
+        let mut check = self.check.lock().unwrap_or_else(|e| e.into_inner());
+        if !check.look(screen) {
+            return "";
+        }
+        let mut now = self.get();
+        match &mut now.1 {
+            Some(c) if !c.memory => {
+                c.memory = true;
+                "memory"
+            }
+            _ => "software",
+        }
     }
 
     pub fn caps(&self) -> Option<Caps> {
@@ -251,6 +279,8 @@ struct Playing {
     waiting: VecDeque<(u64, Instant)>,
     /// It showed a picture.
     shown: bool,
+    /// Its pictures come in memory.
+    memory: bool,
 }
 
 enum Active {
@@ -301,6 +331,7 @@ impl Player {
         // From the first picture on: software must not take the surface before the hardware.
         sink.keep_for_hardware(decoding.hardware().is_some());
         let choice = decoding.choice();
+        decoding.check.lock().unwrap_or_else(|e| e.into_inner()).start();
         Self {
             sink,
             decoding,
@@ -406,8 +437,8 @@ impl Player {
         self.wants_surface = false;
         if let (Active::Hardware(p), Some(c)) = (&self.active, &caps) {
             // The same picture as before: the decoder goes on.
-            if found.is_none_or(|s| s.same_picture(&p.sps) && c.plays(&s)) {
-                return;
+            if p.memory == c.memory && found.is_none_or(|s| s.same_picture(&p.sps) && c.plays(&s)) {
+                return self.keep_colours(data);
             }
         }
         if let (Some(c), Some(s)) = (caps.filter(|c| found.is_some_and(|s| c.plays(&s))), found) {
@@ -416,11 +447,13 @@ impl Player {
                 Place::Ready => {
                     // The old one leaves the surface first.
                     self.active = Active::None;
-                    match self.sink.open(&c.name, &s) {
+                    match self.sink.open(&c.name, &s, c.memory) {
                         Ok(dec) => {
                             self.held = None;
-                            self.active = Active::Hardware(Playing { dec, sps: s, waiting: VecDeque::new(), shown: false });
-                            return self.name(format!("{} (hardware)", c.name));
+                            self.active =
+                                Active::Hardware(Playing { dec, sps: s, waiting: VecDeque::new(), shown: false, memory: c.memory });
+                            self.name(format!("{} (hardware)", c.name));
+                            return self.keep_colours(data);
                         }
                         Err(HwError::Gone) => self.wants_surface = true,
                         Err(HwError::Failed(e)) => self.fail(e),
@@ -446,6 +479,24 @@ impl Player {
         }
         let why = self.failed.as_ref().map(|e| format!(". The hardware failed: {e}")).unwrap_or_default();
         self.name(format!("OpenH264 (software){why}"));
+    }
+
+    /// What the screen must show soon: this keyframe, decoded in software. Only while the app looks.
+    fn keep_colours(&self, data: &[u8]) {
+        let wanted = self.decoding.check.lock().unwrap_or_else(|e| e.into_inner()).wanted();
+        if !wanted {
+            return;
+        }
+        let data = h264::low_delay(data, Reader::OpenH264);
+        let Ok(mut dec) = openh264::decoder::Decoder::new() else { return };
+        let Ok(Some(yuv)) = dec.decode(&data) else { return };
+        use openh264::formats::YUVSource;
+        let (size, (y_stride, u_stride, v_stride)) = (yuv.dimensions(), yuv.strides());
+        let chroma = Chroma::I420 { u: yuv.u(), v: yuv.v(), u_stride, v_stride };
+        let mut rgba = Vec::new();
+        if (Picture { size, y: yuv.y(), y_stride, chroma }).to_rgba(self.colours, &mut rgba) {
+            self.decoding.check.lock().unwrap_or_else(|e| e.into_inner()).right(&rgba, size);
+        }
     }
 
     /// The decoder in use, for the statistics.
@@ -546,6 +597,16 @@ impl Player {
             }
         }
         self.tell();
+        let way = self.decoding.hardware().map(|c| c.memory);
+        let other = matches!(&self.active, Active::Hardware(p) if way.is_some_and(|w| w != p.memory));
+        if other && !self.need_key {
+            // The colours were wrong: the other way starts at a keyframe.
+            self.wait_for_key();
+        }
+        if std::mem::take(&mut self.decoding.check.lock().unwrap_or_else(|e| e.into_inner()).again) {
+            // Compare with a new picture. The stream goes on meanwhile.
+            self.broken.store(true, Ordering::Relaxed);
+        }
         if self.wants_surface && self.sink.place() == Place::Ready {
             self.wants_surface = false;
             self.wait_for_key();
@@ -572,6 +633,13 @@ impl Player {
         if (shown.w, shown.h) != (p.sps.width, p.sps.height) {
             let (w, h) = (p.sps.width, p.sps.height);
             return self.gave_up(HwError::Failed(format!("a picture of {}×{} and not {w}×{h}", shown.w, shown.h)));
+        }
+        if !p.shown
+            && let Some(way) = p.dec.way()
+        {
+            let mut s = self.stats.lock().unwrap_or_else(|e| e.into_inner());
+            s.decoder = format!("{}, {way}", s.decoder);
+            log::info!("tapkvm: decoder {}", s.decoder);
         }
         p.shown = true;
         let mut took = Duration::ZERO;
