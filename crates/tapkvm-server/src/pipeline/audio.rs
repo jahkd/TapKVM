@@ -8,12 +8,16 @@ pub enum AudioSource {
     TestTone,
 }
 
-pub fn audio_args(src: &AudioSource, bitrate: u32) -> Vec<String> {
+/// `rate`: the samples a second of the source, if the sound card cannot tell it.
+pub fn audio_args(src: &AudioSource, rate: Option<u32>, bitrate: u32) -> Vec<String> {
     let mut a: Vec<String> = vec!["-q".into()];
     let mut add = |s: &str| a.extend(s.split(' ').filter(|x| !x.is_empty()).map(String::from));
     match src {
         AudioSource::Alsa(dev) => add(&format!("alsasrc device={dev} buffer-time=200000 latency-time=20000 do-timestamp=true")),
         AudioSource::TestTone => add("audiotestsrc is-live=true wave=sine freq=440 volume=0.1"),
+    }
+    if let Some(rate) = rate {
+        add(&format!("! audio/x-raw,rate={rate}"));
     }
     add(&format!(
         "! audioconvert ! audioresample ! audio/x-raw,rate=48000,channels=2 ! opusenc bitrate={bitrate} frame-size=20 ! oggmux max-delay=20000000 max-page-delay=20000000 ! fdsink fd=1 sync=false"
@@ -143,7 +147,7 @@ mod tests {
 
     #[test]
     fn audio_and_cards() {
-        let a = audio_args(&AudioSource::Alsa("hw:CARD=tc358743,DEV=0".into()), 96000).join(" ");
+        let a = audio_args(&AudioSource::Alsa("hw:CARD=tc358743,DEV=0".into()), None, 96000).join(" ");
         assert!(a.contains("alsasrc device=hw:CARD=tc358743,DEV=0"));
         assert!(a.contains("opusenc bitrate=96000"));
         let cards = " 0 [vc4hdmi        ]: vc4-hdmi - vc4-hdmi\n 1 [tc358743       ]: simple-card - tc358743\n";

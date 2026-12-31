@@ -69,6 +69,19 @@ pub fn resolve_source(cfg: &crate::config::Config, backend: Backend, device: &st
     None
 }
 
+/// The samples a second that the source sends, where the capture card cannot know it: the I2S
+/// input of a board takes the rate that it is told, and a wrong one loses sound or changes its
+/// pitch (D251). `None`: the sound card knows its rate, or the receiver has no rate yet.
+async fn rate_of_source(backend: Backend, src: &AudioSource, device: &str) -> Option<u32> {
+    let i2s = matches!(src, AudioSource::Alsa(card) if card.to_ascii_lowercase().contains("tc358743"));
+    if backend != Backend::Tc358743 || !i2s {
+        return None;
+    }
+    let rate = crate::v4l2::get_ctrl(device, "audio_sampling_rate").await?;
+    // The rates of HDMI.
+    [32_000, 44_100, 48_000, 88_200, 96_000, 176_400, 192_000].into_iter().find(|r| i64::from(*r) == rate)
+}
+
 /// How long to wait after a run that ended, with `silent` runs in a row that
 /// gave no data at all.
 fn retry_after(silent: u32) -> Duration {
@@ -143,7 +156,8 @@ pub async fn run(app: Arc<App>) {
             continue;
         }
 
-        let args = pipeline::audio_args(&src, app.cfg.audio.bitrate);
+        let rate = rate_of_source(backend, &src, &device).await;
+        let args = pipeline::audio_args(&src, rate, app.cfg.audio.bitrate);
         let line = pipeline::command_line(&app.cfg, &args);
         debug!("audio pipeline: {line}");
         {
@@ -215,6 +229,11 @@ pub async fn run(app: Arc<App>) {
                     }
                     if backend == Backend::Tc358743
                         && let Some(0) = crate::v4l2::get_ctrl(&device, "audio_present").await {
+                            break None;
+                        }
+                    if let Some(now) = rate_of_source(backend, &src, &device).await
+                        && rate != Some(now) {
+                            info!("the source sends sound with {now} samples a second now");
                             break None;
                         }
                 }
@@ -390,6 +409,43 @@ mod tests {
         std::fs::write(dir.join("mode"), "exit").unwrap();
         app.db.set_setting("audio.enabled", "1").unwrap();
         until("the pipeline exited", 10, || reason(&app).as_deref() == Some("audio pipeline exited")).await;
+        task.abort();
+    }
+
+    /// 1.7.1: a source with 32000 samples a second was recorded as 48000. A third of the sound was
+    /// missing, and the rest was too high. A source can change its rate at any time.
+    #[tokio::test]
+    async fn sound_has_the_rate_of_the_source() {
+        use crate::netd_tools::host::{script, with};
+        let (mut app, dir) = rig("rate", MODES, Default::default());
+        Arc::get_mut(&mut app).unwrap().cfg.audio.alsa_device = "hw:CARD=tc358743,DEV=0".into();
+        {
+            let mut i = app.input.lock().unwrap();
+            (i.backend, i.device) = ("tc358743".into(), "/dev/video0".into());
+        }
+        app.hub.update_status(|s| s.input = InputState::Locked);
+        let file = dir.join("rate-of-the-source");
+        std::fs::write(&file, "32000").unwrap();
+        let answer = file.clone();
+        let s = script::Script::new()
+            .on("v4l2-ctl -d /dev/video0 --get-ctrl=audio_present", Ok("audio_present: 1\n"))
+            .on_fn("v4l2-ctl -d /dev/video0 --get-ctrl=audio_sampling_rate", move |_| {
+                Ok(format!("audio_sampling_rate: {}\n", std::fs::read_to_string(&answer).unwrap()))
+            });
+        let (fake, ..) = script::machine("audio-rate-root", s);
+        let task = tokio::spawn(with(fake, run(app.clone())));
+        let line = |app: &App| app.audio.lock().unwrap().pipeline.clone();
+        until("32000", 10, || {
+            app.hub.status().audio == AudioState::Active && line(&app).contains("! audio/x-raw,rate=32000 ! audioconvert")
+        })
+        .await;
+        assert!(line(&app).contains("rate=48000,channels=2 ! opusenc"), "Opus gets 48000: {}", line(&app));
+        // A value that no source has, for a moment while the signal comes back: the sound goes on.
+        std::fs::write(&file, "0").unwrap();
+        tokio::time::sleep(Duration::from_millis(2500)).await;
+        assert!(line(&app).contains("rate=32000 !"));
+        std::fs::write(&file, "44100").unwrap();
+        until("44100", 10, || app.hub.status().audio == AudioState::Active && line(&app).contains("rate=44100 !")).await;
         task.abort();
     }
 

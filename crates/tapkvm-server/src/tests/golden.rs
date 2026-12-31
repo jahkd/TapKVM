@@ -257,7 +257,7 @@ fn golden_audio_pipelines() {
     let mut out = String::new();
     for (label, src) in [("test tone", AudioSource::TestTone), ("alsa", AudioSource::Alsa("hw:CARD=tc358743,DEV=0".into()))] {
         for kbps in [64_000, 96_000] {
-            out.push_str(&format!("[{label} | {kbps}]\n{}\n", audio_args(&src, kbps).join(" ")));
+            out.push_str(&format!("[{label} | {kbps}]\n{}\n", audio_args(&src, None, kbps).join(" ")));
         }
     }
     check("audio-pipelines.txt", &out);

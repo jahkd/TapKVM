@@ -174,7 +174,7 @@ pub async fn calculated(cfg: &Config, db: &Db, encoders: &Encoders, with_light: 
     };
     let _ = match audio::resolve_source(cfg, b, &v.device) {
         _ if !db.setting_bool("audio.enabled", cfg.audio.enabled) => writeln!(t, "\n# audio: off in the settings"),
-        Some(a) => writeln!(t, "\n# audio\n{}", pipeline::command_line(cfg, &pipeline::audio_args(&a, cfg.audio.bitrate))),
+        Some(a) => writeln!(t, "\n# audio\n{}", pipeline::command_line(cfg, &pipeline::audio_args(&a, None, cfg.audio.bitrate))),
         None => writeln!(t, "\n# audio: no sound card of the capture device found"),
     };
     t
