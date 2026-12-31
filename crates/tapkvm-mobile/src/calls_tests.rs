@@ -20,8 +20,9 @@ fn each_function_of_the_android_app_has_a_call() {
     let api = kt.split("interface EngineApi {").nth(1).unwrap().split("\n}").next().unwrap();
     let names: Vec<&str> = api.lines().filter_map(|l| l.strip_prefix("    fun ")).map(|l| l.split('(').next().unwrap()).collect();
     assert!(names.len() > 35, "{names:?}");
-    // The surface, the camera and the APK are Android's own.
-    let own = ["surface", "scanFrame", "scanPicture", "updateFind", "updateDownload"];
+    // The surface, the camera and the APK are Android's own. So is the look at the colours of the
+    // screen: iOS gives finished colours (D244).
+    let own = ["surface", "look", "scanFrame", "scanPicture", "updateFind", "updateDownload"];
     let source = include_str!("calls.rs");
     let without: Vec<_> = names.iter().filter(|n| !own.contains(n) && !source.contains(&format!("\"{n}\""))).collect();
     assert!(without.is_empty(), "no call for {without:?}");

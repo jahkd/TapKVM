@@ -914,6 +914,7 @@ fn a_long_run_with_many_changes() {
 fn automatic_uses_the_hardware_of_ios() {
     assert!(automatic_uses_hardware("iOS"));
     assert_eq!(automatic_uses_hardware("Android"), AUTOMATIC_USES_HARDWARE);
+    assert!(looks_at_colours("Android") && !looks_at_colours("iOS"), "no second decoder for nothing");
 }
 
 /// What the screen shows, in small: the right colours of `key(64, 48)`, or the green of the fault.

@@ -32,6 +32,11 @@ fn automatic_uses_hardware(system: &str) -> bool {
     AUTOMATIC_USES_HARDWARE || system == "iOS"
 }
 
+/// Does the app look at the colours on the screen (D244)? VideoToolbox of iOS gives finished colours.
+fn looks_at_colours(system: &str) -> bool {
+    system != "iOS"
+}
+
 /// *Video decoding* in the settings. The screens and the diagnostics have the same names.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Choice {
@@ -484,7 +489,7 @@ impl Player {
     /// What the screen must show soon: this keyframe, decoded in software. Only while the app looks.
     fn keep_colours(&self, data: &[u8]) {
         let wanted = self.decoding.check.lock().unwrap_or_else(|e| e.into_inner()).wanted();
-        if !wanted {
+        if !wanted || !looks_at_colours(crate::app::get().system) {
             return;
         }
         let data = h264::low_delay(data, Reader::OpenH264);
