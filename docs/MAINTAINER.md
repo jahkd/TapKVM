@@ -3,7 +3,7 @@
 Jahanzaib Durrani is the owner and maintainer of TapKVM. Jahanzaib sets the requirements, decides the architecture and the security rules, tests on real hardware, and approves each release.
 
 - **Work:** co-founder, and head of planning and development, at a stealth startup.
-- **GitHub:** [jahkd](https://github.com/jahkd) · **LinkedIn:** [jakd](https://www.linkedin.com/in/jakd) · **Website:** [jahanzaibdurrani.com](https://jahanzaibdurrani.com)
+- **GitHub:** [jahkd](https://github.com/jahkd) · **LinkedIn:** [jakd](https://www.linkedin.com/in/jakd) · **Website:** [jahanzaibdurrani.com](https://jahanzaibdurrani.com) · **Email:** [me@jahanzaibdurrani.com](mailto:me@jahanzaibdurrani.com)
 
 ## What this project shows
 
@@ -71,4 +71,4 @@ Jahanzaib also leads the design of an electronics product for industry, from the
 
 ## Contact
 
-For a fault or a wish, open an [issue](https://github.com/jahkd/TapKVM/issues). For a vulnerability, use the private way in [SECURITY.md](../SECURITY.md). For other subjects, use LinkedIn.
+For a fault or a wish, open an [issue](https://github.com/jahkd/TapKVM/issues). For a vulnerability, use the private way in [SECURITY.md](../SECURITY.md). For other subjects, use email or LinkedIn.

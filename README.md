@@ -152,8 +152,8 @@ docs/                   the documents in the table above
 
 [Jahanzaib Durrani](docs/MAINTAINER.md) plans and maintains TapKVM. Jahanzaib is co-founder of a stealth startup, and head of planning and development there. The work covers system architecture, forward deployed engineering, security, embedded systems, and the direction of coding agents. [The page about the maintainer](docs/MAINTAINER.md) has the evidence for each role.
 
+Website: [jahanzaibdurrani.com](https://jahanzaibdurrani.com). Email: [me@jahanzaibdurrani.com](mailto:me@jahanzaibdurrani.com).
+
 ## Licence
 
 TapKVM has the [MIT License](LICENSE). [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) lists the licences of the third-party parts. Each release has a software bill of materials (`tapkvm-<part>-<version>-sbom.cdx.json`).
-
-The contact address of the maintainer is in [packaging/project.env](packaging/project.env).
