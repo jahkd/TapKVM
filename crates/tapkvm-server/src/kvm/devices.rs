@@ -20,6 +20,8 @@ pub(crate) enum Report {
     Media(u16),
     /// Store another line speed in a CH9329.
     Speed(u32, Sender<Result<SpeedChange, String>>),
+    /// The firmware of a Pico (D248).
+    Firmware(Job, Sender<Result<Programs, String>>),
     /// "Are you there?" for a serial adapter. The answer (what it is, and
     /// whether the HDMI source has recognised it) comes back on the channel.
     Probe(Sender<ProbeResult>),
@@ -109,7 +111,7 @@ impl Waiting {
         let bytes: &[u8] = match &r {
             Report::Mouse(b) => b,
             Report::Moved(b) => b,
-            Report::Keyboard(_) | Report::Media(_) | Report::Speed(..) | Report::Probe(_) => &[],
+            Report::Keyboard(_) | Report::Media(_) | Report::Speed(..) | Report::Firmware(..) | Report::Probe(_) => &[],
         };
         let (Some(&buttons), Some(&wheel)) = (bytes.first(), bytes.last()) else {
             return self.list.push_back((r, false));
@@ -150,7 +152,12 @@ fn frame_time(adapter: Adapter, baud: u32, bytes: usize) -> Duration {
 /// It leaves out only what [`Waiting`] says. Files are reopened
 /// after an error, so a re-created gadget (mode change, replug) or a
 /// re-plugged adapter is picked up.
-pub(crate) fn writer(output: Arc<Mutex<Output>>, rx: std::sync::mpsc::Receiver<Report>, last_error: Arc<Mutex<Option<String>>>) {
+pub(crate) fn writer(
+    output: Arc<Mutex<Output>>,
+    rx: std::sync::mpsc::Receiver<Report>,
+    last_error: Arc<Mutex<Option<String>>>,
+    percent: Arc<AtomicU8>,
+) {
     let mut files: HashMap<PathBuf, std::fs::File> = HashMap::new();
     let mut serial: Option<(Output, SerialPort)> = None;
     let mut paused_until: Option<Instant> = None;
@@ -191,6 +198,10 @@ pub(crate) fn writer(output: Arc<Mutex<Output>>, rx: std::sync::mpsc::Receiver<R
         }
         if let Report::Speed(baud, reply) = r {
             let _ = reply.send(set_speed(&mut serial, &out, baud));
+            continue;
+        }
+        if let Report::Firmware(job, reply) = r {
+            let _ = reply.send(firmware_job(&mut serial, &out, job, &percent));
             continue;
         }
         if paused_until.is_some_and(|t| Instant::now() < t) {
@@ -235,6 +246,25 @@ pub(crate) fn writer(output: Arc<Mutex<Output>>, rx: std::sync::mpsc::Receiver<R
     }
 }
 
+/// Speak with a Pico about its firmware (D248).
+fn firmware_job(slot: &mut Option<(Output, SerialPort)>, out: &Output, job: Job, percent: &AtomicU8) -> Result<Programs, String> {
+    let Output::Serial { adapter: Adapter::Bridge, port, .. } = out else {
+        return Err("only a Pico with the TapKVM HID bridge has firmware to update".into());
+    };
+    let f = serial_port(slot, out).map_err(|e| format!("{}: {e}", port.display()))?;
+    drain(f);
+    let mut talk = Talk::new(f, rand::random);
+    let r = match job {
+        Job::Check => talk.programs(),
+        Job::Update => talk.update(percent),
+        Job::Bootsel => talk.bootsel(Path::new("/sys/bus/usb/devices")),
+    };
+    if r.is_err() {
+        *slot = None; // the next question opens the port again
+    }
+    r
+}
+
 /// How often a bridge hears from the server, so that it can release the keys when that stops.
 const ALIVE_EVERY: Duration = Duration::from_secs(1);
 
@@ -263,7 +293,7 @@ fn gadget_report(r: &Report, computer: bool) -> Option<(bool, Vec<u8>)> {
         Report::Keyboard(b) => return Some((true, b.to_vec())),
         Report::Mouse(b) => (if b.len() == 6 { T_MOUSE_ABS } else { T_MOUSE_REL }, b.clone()),
         Report::Media(u) => (T_MEDIA, u.to_le_bytes().to_vec()),
-        Report::Moved(_) | Report::Speed(..) | Report::Probe(_) => return None,
+        Report::Moved(_) | Report::Speed(..) | Report::Firmware(..) | Report::Probe(_) => return None,
     };
     Some((false, if computer { [vec![report_id(kind)?], data].concat() } else { data }))
 }
@@ -681,7 +711,7 @@ mod tests {
         let (tx, rx) = channel();
         let (output, err) = (Arc::new(Mutex::new(out)), Arc::new(Mutex::new(None)));
         let (o, e) = (output.clone(), err.clone());
-        std::thread::spawn(move || writer(o, rx, e));
+        std::thread::spawn(move || writer(o, rx, e, Arc::default()));
         (tx, output, err)
     }
 

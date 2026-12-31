@@ -21,6 +21,7 @@ use crate::app::App;
 use std::collections::{HashMap, VecDeque};
 use std::io::Write;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -58,6 +59,7 @@ impl MouseMode {
 // One file per area (ROADMAP 3.8); everything is re-exported under the old names.
 pub mod adapter;
 pub(crate) mod devices;
+pub mod firmware;
 mod keyboard;
 pub mod layout;
 pub mod media;
@@ -66,6 +68,7 @@ pub mod typing;
 
 pub use adapter::{Adapter, Shape};
 pub(crate) use devices::*;
+use firmware::{Job, Programs, Talk};
 pub(crate) use keyboard::*;
 pub(crate) use mouse::*;
 
@@ -175,6 +178,11 @@ pub struct Kvm {
     inner: Mutex<Inner>,
     tx: Mutex<Option<Sender<Report>>>,
     last_error: Arc<Mutex<Option<String>>>,
+    /// How far an update of a Pico's firmware is.
+    percent: Arc<AtomicU8>,
+    /// What runs now about the firmware of a Pico. Set only with `inner` locked and no controller,
+    /// so nobody can have control at the same time.
+    firmware: Mutex<Option<Job>>,
     /// Where the writer thread sends reports now (gadget files or a serial adapter, D72).
     output: Arc<Mutex<Output>>,
     /// What the serial adapter last said about itself (`None` = not asked yet).
@@ -201,6 +209,8 @@ impl Default for Kvm {
             }),
             tx: Mutex::new(None),
             last_error: Arc::new(Mutex::new(None)),
+            percent: Arc::default(),
+            firmware: Mutex::new(None),
             output: Arc::new(Mutex::new(Output::Gadget {
                 keyboard: "/dev/hidg0".into(),
                 mouse: "/dev/hidg1".into(),
@@ -322,7 +332,8 @@ impl Kvm {
             let (tx, rx) = channel();
             self.refresh_output(app);
             let (out, err) = (self.output.clone(), self.last_error.clone());
-            std::thread::Builder::new().name("tapkvm-kvm".into()).spawn(move || writer(out, rx, err)).ok()?;
+            let percent = self.percent.clone();
+            std::thread::Builder::new().name("tapkvm-kvm".into()).spawn(move || writer(out, rx, err, percent)).ok()?;
             *g = Some(tx);
         }
         g.clone()
@@ -376,6 +387,50 @@ impl Kvm {
         }
     }
 
+    /// Speak with a Pico about its firmware (D248). Refused while somebody has control, and nobody
+    /// gets control before it ends. Blocks for up to a minute or two.
+    pub fn firmware(&self, app: &App, job: Job) -> Result<Programs, String> {
+        let s = KvmSettings::load(app);
+        if s.adapter != Adapter::Bridge {
+            return Err("Only the TapKVM HID bridge on a Pico has firmware that TapKVM can update. Select it and save first.".into());
+        }
+        if !s.enabled || s.serial_port.is_empty() {
+            return Err("Turn remote keyboard and mouse on, select the serial port, and save first.".into());
+        }
+        {
+            let g = self.inner.lock().unwrap();
+            if let Some(c) = &g.controller {
+                return Err(format!("{} has control now. Release control first.", c.user));
+            }
+            let mut now = self.firmware.lock().unwrap();
+            if now.is_some() {
+                return Err(FIRMWARE_BUSY.into());
+            }
+            *now = Some(job);
+        }
+        self.percent.store(0, Ordering::Relaxed);
+        self.broadcast(app);
+        self.refresh_output(app);
+        let (tx, rx) = channel();
+        let r = match self.sender(app) {
+            Some(w) if w.send(Report::Firmware(job, tx)).is_ok() => {
+                // The writer always answers: each step of the conversation has its own limit.
+                rx.recv().unwrap_or_else(|_| Err("the keyboard/mouse writer stopped".into()))
+            }
+            _ => Err("the keyboard/mouse writer is not running".into()),
+        };
+        *self.firmware.lock().unwrap() = None;
+        self.broadcast(app);
+        r
+    }
+
+    /// For the admin page: the packaged firmware, and how far an update is.
+    pub fn firmware_json(&self) -> serde_json::Value {
+        let job = *self.firmware.lock().unwrap();
+        let percent = (job == Some(Job::Update)).then(|| self.percent.load(Ordering::Relaxed));
+        serde_json::json!({ "packaged": firmware::packaged(), "busy": job.is_some(), "percent": percent })
+    }
+
     /// The last probe result. "Busy" gives way to the answer when it arrives.
     fn probed(&self) -> Option<ProbeResult> {
         let mut late = self.late.lock().unwrap();
@@ -401,6 +456,9 @@ impl Kvm {
     /// Queue a report. Unbounded and ordered: the writer drops reports itself
     /// while the host is not reading, so this never grows without limit for long.
     fn send(&self, app: &App, r: Report) {
+        if self.firmware.lock().unwrap().is_some() {
+            return; // nothing for the source may come after the update
+        }
         if let Some(tx) = self.sender(app) {
             let _ = tx.send(r);
         }
@@ -411,6 +469,9 @@ impl Kvm {
         let s = KvmSettings::load(app);
         if !s.enabled {
             return (false, Some("remote keyboard/mouse is turned off (Settings → Remote control)".into()));
+        }
+        if self.firmware.lock().unwrap().is_some() {
+            return (false, Some(FIRMWARE_BUSY.into()));
         }
         if s.adapter.is_serial() {
             if s.serial_port.is_empty() {
@@ -493,6 +554,9 @@ impl Kvm {
         }
         let prev = {
             let mut g = self.inner.lock().unwrap();
+            if self.firmware.lock().unwrap().is_some() {
+                return Err(FIRMWARE_BUSY.into()); // it started after the look above
+            }
             let prev = g.controller.take().filter(|c| c.viewer != viewer);
             g.controller = Some(Controller { viewer, user: user.into(), ip: ip.into(), since: Instant::now() });
             g.last_input = Instant::now();
@@ -824,6 +888,39 @@ pub async fn run(app: Arc<App>) {
     }
 }
 
+/// Run a [`Job`] to its end and write the audit entry, also when the browser that asked goes away.
+pub async fn firmware_job(app: &Arc<App>, job: Job, user: &str, ip: &str) -> Result<serde_json::Value, String> {
+    let (app, user, ip) = (app.clone(), user.to_string(), ip.to_string());
+    tokio::task::spawn_blocking(move || firmware_job_now(&app, job, &user, &ip)).await.unwrap_or_else(|e| Err(e.to_string()))
+}
+
+/// The same for a thread that may wait.
+pub fn firmware_job_now(app: &App, job: Job, user: &str, ip: &str) -> Result<serde_json::Value, String> {
+    let r = app.kvm.firmware(app, job);
+    let entry = match job {
+        Job::Check => None,
+        Job::Update => Some(("kvm.firmware_update", firmware::packaged())),
+        Job::Bootsel => Some(("kvm.firmware_bootsel", String::new())),
+    };
+    if let Some((what, target)) = entry {
+        crate::api::audit(app, user, ip, what, &target, r.as_ref().err().map_or("ok", String::as_str));
+    }
+    r.map(|p| firmware_answer(job, &p))
+}
+
+fn firmware_answer(job: Job, p: &Programs) -> serde_json::Value {
+    let packaged = firmware::packaged();
+    let version = p.version.as_deref();
+    let note = match (job, version) {
+        (Job::Bootsel, _) => format!("The USB drive of the {} opens on this board now.", p.board),
+        (Job::Update, _) => format!("The {} now runs firmware {packaged}.", p.board),
+        (Job::Check, Some(v)) if v == packaged => format!("The {} has firmware {v}. This is the newest one that TapKVM has.", p.board),
+        (Job::Check, Some(v)) => format!("The {} has firmware {v}. TapKVM has {packaged}.", p.board),
+        (Job::Check, None) => format!("The {} has no firmware that it can run. Update it.", p.board),
+    };
+    serde_json::json!({ "board": p.board, "version": version, "packaged": packaged, "current": version == Some(&packaged), "note": note })
+}
+
 /// The state for a connection without the remote-control permission.
 pub fn not_allowed(app: &App) -> Control {
     Control::KvmState {
@@ -908,6 +1005,7 @@ pub fn usb_help(state: &str) -> Option<&'static str> {
 }
 
 /// Stands beside the buttons of a phone, so it is short.
+const FIRMWARE_BUSY: &str = "TapKVM works on the firmware of the keyboard/mouse adapter now. Wait until it is done";
 const NOT_CONFIRMED: &str = "Keyboard/mouse adapter not confirmed";
 /// Safe for every adapter: the TX of a 5 V one must never go directly to the board.
 const ANSWER_WIRE: &str = "If the keys do not arrive, check the port, the speed and two wires: board TX to adapter RX, and GND to GND. \

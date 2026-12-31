@@ -963,6 +963,7 @@ fn kvm_json(app: &App) -> Value {
         "adapters": crate::kvm::Adapter::ALL.map(|a| json!({ "id": a.as_str(), "label": a.label(), "serial": a.is_serial(), "default_baud": a.default_baud() })),
         "ports": ports, "bauds": crate::kvm::adapter::BAUDS, "adapter_info": app.kvm.adapter_info(),
         "available": available, "note": note, "help": app.kvm.help(app), "usb_state": crate::kvm::usb_state(),
+        "firmware": app.kvm.firmware_json(),
         "controller": c.map(|c| json!({"user": c.user, "ip": c.ip, "since_s": c.since.elapsed().as_secs()})),
     })
 }
@@ -1206,6 +1207,24 @@ pub async fn kvm_speed(
         )
     };
     Ok(Json(json!({ "done": done, "baud": b.baud, "note": note })))
+}
+
+#[derive(Deserialize)]
+pub struct FirmwareBody {
+    action: crate::kvm::firmware::Job,
+}
+
+/// The firmware of a Pico (D248): look, install the packaged one, or open its USB drive.
+/// Elevated: it changes the keyboard that the source trusts. There is no way to give a file.
+pub async fn kvm_firmware(
+    axum::extract::State(app): St,
+    h: HeaderMap,
+    m: Method,
+    axum::extract::ConnectInfo(addr): Ip,
+    Json(b): Json<FirmwareBody>,
+) -> R {
+    let a = need_elev(&app, &h, &m, Perm::SecurityManage)?;
+    crate::kvm::firmware_job(&app, b.action, &a.username, &ip_of(&addr)).await.map(Json).map_err(ApiErr::bad)
 }
 
 /// Change remote keyboard/mouse settings. Elevated: it hands the HDMI source's

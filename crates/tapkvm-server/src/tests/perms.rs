@@ -676,6 +676,7 @@ async fn settings_viewers_are_refused_the_settings_actions() {
         ("/api/kvm", json!({ "jiggle_secs": 0 })),
         ("/api/kvm/test", json!({})),
         ("/api/kvm/speed", json!({ "baud": 9600 })),
+        ("/api/kvm/firmware", json!({ "action": "check" })),
         ("/api/kvm/release", json!({})),
         ("/api/jobs/lynis_scan", json!({ "every": "weekly" })),
     ] {

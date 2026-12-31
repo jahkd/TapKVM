@@ -147,6 +147,10 @@ pub enum Ctl {
         #[serde(default)]
         test: bool,
     },
+    /// The firmware of a Pico on the serial line (D248).
+    KvmFirmware {
+        action: crate::kvm::firmware::Job,
+    },
     LoginCode {
         name: String,
     },
@@ -272,6 +276,7 @@ pub fn needs_server(c: &Ctl) -> bool {
             | Ctl::LoginCode { .. }
             | Ctl::Tools { .. }
             | Ctl::Kvm { .. }
+            | Ctl::KvmFirmware { .. }
             | Ctl::KvmMedia { .. }
             | Ctl::Power { .. }
             | Ctl::Firewall { .. }
@@ -620,6 +625,10 @@ pub async fn execute(db: &Db, app: Option<&App>, c: Ctl) -> anyhow::Result<Value
             anyhow::ensure!(crate::kvm::typing::delete_macro(db, &name).map_err(|e| anyhow::anyhow!(e))?, "no macro called \"{name}\"");
             audit("kvm.macro_delete", &name);
             json!({ "deleted": name })
+        }
+        Ctl::KvmFirmware { action } => {
+            let a = app.ok_or_else(|| anyhow::anyhow!("this needs the running server"))?;
+            tokio::task::block_in_place(|| crate::kvm::firmware_job_now(a, action, &actor(), "")).map_err(|e| anyhow::anyhow!(e))?
         }
         Ctl::Kvm { test } => {
             let a = app.ok_or_else(|| anyhow::anyhow!("this needs the running server"))?;
@@ -1198,6 +1207,8 @@ mod peer_tests {
             Ctl::KvmMedia { insert: None, eject: true, cdrom: false, read_only: false },
             Ctl::KvmMacroSet { name: "x".into(), script: String::new() },
             Ctl::KvmMacroRm { name: "x".into() },
+            Ctl::KvmFirmware { action: crate::kvm::firmware::Job::Check },
+            Ctl::KvmFirmware { action: crate::kvm::firmware::Job::Update },
             Ctl::Power { action: Some("press".into()) },
             Ctl::Power { action: Some("confirm_pins".into()) },
             Ctl::SettingSet { key: "quality.auto".into(), value: "0".into() },

@@ -17,6 +17,7 @@
 
 use crate::config::Config;
 use crate::control::{self, Ctl};
+use crate::kvm::firmware::Job;
 use clap::{Args, Subcommand};
 use serde_json::Value;
 
@@ -666,6 +667,15 @@ enum KvmCmd {
     Status,
     /// Ask the adapter who it is and whether the source has recognised it.
     Test,
+    /// The firmware of a Pico on the serial line: which version is on it. With
+    /// `--update`, install the one that comes with TapKVM. Needs both data wires.
+    Firmware {
+        #[arg(long)]
+        update: bool,
+        /// Open the USB drive of a Pico that is plugged into a USB port of this board.
+        #[arg(long, conflicts_with = "update")]
+        bootsel: bool,
+    },
     /// Saved macros: names, or one macro's lines with a name.
     Macros { name: Option<String> },
     /// Add or replace a macro from a text file (`-` = standard input). Lines:
@@ -868,6 +878,13 @@ fn to_ctl(c: AdminCmd) -> Ctl {
         AdminCmd::Kvm { cmd } => match cmd {
             KvmCmd::Status => Ctl::Kvm { test: false },
             KvmCmd::Test => Ctl::Kvm { test: true },
+            KvmCmd::Firmware { update, bootsel } => Ctl::KvmFirmware {
+                action: match (update, bootsel) {
+                    (true, _) => Job::Update,
+                    (_, true) => Job::Bootsel,
+                    _ => Job::Check,
+                },
+            },
             KvmCmd::Macros { name } => Ctl::KvmMacros { name },
             KvmCmd::MacroSet { name, file } => {
                 // Read here, on the caller's side: the server may not see the file.
@@ -1410,6 +1427,7 @@ fn human(ctl: &Ctl, d: &Value, live: bool) -> String {
         }
         Ctl::KvmMacroSet { name, .. } => p!("macro \"{name}\" saved"),
         Ctl::KvmMacroRm { name } => p!("macro \"{name}\" deleted"),
+        Ctl::KvmFirmware { .. } => p!("{}", s(&d["note"])),
         Ctl::Kvm { test } => {
             p!("remote keyboard/mouse: {}", if d["enabled"] == true { "on" } else { "off (admin config set kvm.enabled=1)" });
             p!("device:  {}", s(&d["adapter_label"]));
@@ -1668,6 +1686,8 @@ mod tests {
                 && !ok(&["kvm", "media-insert"])
         );
         assert!(ok(&["power", "status"]) && ok(&["power", "wake"]) && ok(&["power", "force-off"]) && !ok(&["power", "explode"]));
+        assert!(ok(&["kvm", "firmware"]) && ok(&["kvm", "firmware", "--update"]) && ok(&["kvm", "firmware", "--bootsel"]));
+        assert!(!ok(&["kvm", "firmware", "--update", "--bootsel"]) && !ok(&["kvm", "firmware", "--update", "/tmp/a.uf2"]), "no file");
         assert!(ok(&["kvm", "status"]) && ok(&["kvm", "test"]) && !ok(&["kvm"]));
         assert!(
             ok(&["kvm", "macros"])
