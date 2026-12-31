@@ -1,14 +1,8 @@
-/* RP2040 (Raspberry Pi Pico): 2 MB flash, 264 kB RAM. build.rs copies this file to memory.x. */
+/* RP2040 (Raspberry Pi Pico). The firmware runs from the RAM: the starter program
+   (firmware/tapkvm-hid-starter) copies it from the flash, checks its signature there, and starts it.
+   "FLASH" is thus the part of the RAM for the image, after its header of 256 bytes. build.rs copies
+   this file to memory.x. */
 MEMORY {
-    BOOT2 : ORIGIN = 0x10000000, LENGTH = 0x100
-    FLASH : ORIGIN = 0x10000100, LENGTH = 2048K - 0x100
-    RAM   : ORIGIN = 0x20000000, LENGTH = 264K
+    FLASH : ORIGIN = 0x20001000, LENGTH = 128K - 256
+    RAM   : ORIGIN = 0x20021000, LENGTH = 264K - 0x21000
 }
-
-EXTERN(BOOT2_FIRMWARE)
-
-SECTIONS {
-    .boot2 ORIGIN(BOOT2) : {
-        KEEP(*(.boot2));
-    } > BOOT2
-} INSERT BEFORE .text;

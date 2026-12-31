@@ -27,7 +27,9 @@ usb-device = "0.3.3"
 usbd-hid = "0.10.2"
 
 [target.'cfg(target_os = "none")'.dependencies]
+cortex-m = "0.7.7"
 cortex-m-rt = "0.7.7"
+sha2 = { version = "0.11.0", default-features = false }
 panic-halt = "1.0.0"
 embedded-hal = "1.0.0"
 
@@ -35,7 +37,6 @@ embedded-hal = "1.0.0"
 # do not connect behind a busy USB hub). It uses GPIO15 for about 1 ms after a USB reset.
 [target.thumbv6m-none-eabi.dependencies]
 rp2040-hal = { version = "0.12.0", features = ["rt", "critical-section-impl", "rp2040-e5"] }
-rp2040-boot2 = "0.3.0"
 
 # Raspberry Pi Pico 2, Arm cores.
 [target."thumbv8m.main-none-eabihf".dependencies]
@@ -45,7 +46,7 @@ rp235x-hal = { version = "0.4.0", features = ["rt", "critical-section-impl"] }
 # Which board. Default: Raspberry Pi Pico (and the many Pico-shaped RP2040 boards), or a
 # Pico 2 with its target.
 default = []
-# Arduino Nano RP2040 Connect: another flash chip and LED pin (GPIO6).
+# Arduino Nano RP2040 Connect: another LED pin (GPIO6).
 nano-rp2040-connect = []
 
 [profile.release]

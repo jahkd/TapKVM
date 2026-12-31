@@ -1164,6 +1164,7 @@ dependencies = [
  "rp2040-boot2",
  "rp2040-hal",
  "rp235x-hal",
+ "sha2",
  "tapkvm-hid-proto",
 ]
 

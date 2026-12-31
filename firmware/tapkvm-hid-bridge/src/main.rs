@@ -22,6 +22,10 @@
 //! layout: the source then sees a new device. The layout is in a register that keeps its
 //! value in such a restart, and that is 0 after power-on.
 //!
+//! The starter program (`firmware/tapkvm-hid-starter`, D248) checks the signature of this firmware
+//! and runs it from the RAM. The ways back to the starter and to the boot ROM are in
+//! [`tapkvm_hid_bridge::Leave`].
+//!
 //! This file is the setup of the chip only. What the bridge does is in
 //! `lib.rs`, the same for every chip.
 //!
@@ -42,31 +46,24 @@ use hal::Clock;
 use hal::fugit::{ExtU32, RateExtU32};
 use hal::gpio::{FunctionUart, PullUp};
 use hal::pac;
+use hal::rosc::{Enabled, RingOscillator};
 use hal::uart::{DataBits, StopBits, UartConfig, UartPeripheral};
 use hal::usb::UsbBus;
 use hal::watchdog::ScratchRegister;
-use tapkvm_hid_bridge::{BAUD, Bridge};
+use sha2::{Digest, Sha256};
+use tapkvm_hid_bridge::{BAUD, Bridge, Leave, Setup};
+use tapkvm_hid_proto::update;
 use usb_device::class_prelude::UsbBusAllocator;
 
 #[cfg(all(chip = "rp2350", feature = "nano-rp2040-connect"))]
 compile_error!("the Arduino Nano RP2040 Connect has an RP2040: build it for thumbv6m-none-eabi");
 
-/// Second-stage bootloader for the board's flash chip.
-#[cfg(all(chip = "rp2040", not(feature = "nano-rp2040-connect")))]
-#[unsafe(link_section = ".boot2")]
-#[used]
-pub static BOOT2_FIRMWARE: [u8; 256] = rp2040_boot2::BOOT_LOADER_W25Q080;
-/// Arduino Nano RP2040 Connect: the generic loader works with its flash chip.
-#[cfg(all(chip = "rp2040", feature = "nano-rp2040-connect"))]
-#[unsafe(link_section = ".boot2")]
-#[used]
-pub static BOOT2_FIRMWARE: [u8; 256] = rp2040_boot2::BOOT_LOADER_GENERIC_03H;
-/// The RP2350 has no second-stage bootloader. Its boot ROM reads this block: a
-/// program for the Arm cores, in the Secure state.
+#[cfg(chip = "rp2040")]
+const CHIP: u8 = update::CHIP_RP2040;
 #[cfg(chip = "rp2350")]
-#[unsafe(link_section = ".start_block")]
-#[used]
-pub static IMAGE_DEF: hal::block::ImageDef = hal::block::ImageDef::secure_exe();
+const CHIP: u8 = update::CHIP_RP2350;
+/// The version in the signed header is the same (`cargo xtask firmware`).
+const VERSION: u32 = update::version_number(env!("CARGO_PKG_VERSION")).unwrap();
 
 /// Crystal on both Pico boards.
 const XTAL_HZ: u32 = 12_000_000;
@@ -120,22 +117,68 @@ fn main() -> ! {
     };
     let bus = UsbBusAllocator::new(usb);
     let layout = watchdog.read_scratch(ScratchRegister::Scratch0) as u8;
-    let mut bridge = Bridge::new(&bus, layout);
+    let shown = (watchdog.read_scratch(ScratchRegister::Scratch1) == update::SHOW).then(|| {
+        // One time only: the next start is a normal one.
+        watchdog.write_scratch(ScratchRegister::Scratch1, 0);
+        let (a, b) = (watchdog.read_scratch(ScratchRegister::Scratch2), watchdog.read_scratch(ScratchRegister::Scratch3));
+        (u64::from(a) | u64::from(b) << 32).to_le_bytes()
+    });
+    let text = shown.as_ref().map(update::shown_serial);
+    let serial = text.as_ref().and_then(|t| core::str::from_utf8(t).ok()).unwrap_or("1");
+    let mut bridge = Bridge::new(&bus, Setup { layout, chip: CHIP, version: VERSION, serial, shown });
+    let rosc = RingOscillator::new(pac.ROSC).initialize();
     watchdog.start(HANG_MS.millis());
     loop {
         watchdog.feed();
         let now = (timer.get_counter().ticks() / 1000) as u32;
-        let status = bridge.poll(now, |buf| uart.read_raw(buf).unwrap_or(0), |frame| uart.write_full_blocking(frame));
+        let time = timer.get_counter().ticks();
+        let status =
+            bridge.poll(now, |buf| uart.read_raw(buf).unwrap_or(0), |frame| uart.write_full_blocking(frame), || random(&rosc, time));
         let _ = led.set_state(status.configured.into()); // can't fail on these chips
         if status.wake {
             bridge.bus().remote_wakeup();
         }
-        if let Some(layout) = status.restart {
-            watchdog.write_scratch(ScratchRegister::Scratch0, layout.into());
-            watchdog.start(1.millis());
-            loop {
-                core::hint::spin_loop();
+        let Some(leave) = status.leave else { continue };
+        let (sign, value) = match leave {
+            Leave::Restart(layout) => {
+                watchdog.write_scratch(ScratchRegister::Scratch0, layout.into());
+                (0, 0)
             }
+            Leave::Show(value) => (update::SHOW, u64::from_le_bytes(value)),
+            Leave::Starter => (update::STAY, 0),
+            Leave::Bootsel => {
+                #[cfg(chip = "rp2040")]
+                hal::rom_data::reset_to_usb_boot(0, 0);
+                // To BOOTSEL, and do not return (datasheet of the RP2350, 5.4.8.24).
+                #[cfg(chip = "rp2350")]
+                hal::rom_data::reboot(0x0102, 10, 0, 0);
+                #[cfg(chip = "rp2350")]
+                (0, 0)
+            }
+        };
+        watchdog.write_scratch(ScratchRegister::Scratch1, sign);
+        watchdog.write_scratch(ScratchRegister::Scratch2, value as u32);
+        watchdog.write_scratch(ScratchRegister::Scratch3, (value >> 32) as u32);
+        // The restart switches the USB controller off: the source sees that the device is gone.
+        watchdog.start(1.millis());
+        loop {
+            core::hint::spin_loop();
         }
     }
+}
+
+/// A random value: many bits of an oscillator that runs free, and the time, mixed.
+fn random(rosc: &RingOscillator<Enabled>, time: u64) -> update::Nonce {
+    let mut mix = Sha256::new();
+    mix.update(time.to_le_bytes());
+    for _ in 0..64 {
+        let mut byte = 0u8;
+        for _ in 0..8 {
+            cortex_m::asm::delay(40);
+            byte = byte << 1 | u8::from(rosc.get_random_bit());
+        }
+        mix.update([byte]);
+    }
+    let all = mix.finalize();
+    core::array::from_fn(|i| all[i])
 }

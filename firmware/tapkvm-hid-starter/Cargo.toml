@@ -1,4 +1,4 @@
-# The starter program of the TapKVM HID bridge (DECISIONS.md D248): the first 64 kB of the flash of
+# The starter program of the TapKVM HID bridge (DECISIONS.md D248): the first 128 kB of the flash of
 # a Raspberry Pi Pico (RP2040) or Pico 2 (RP2350). It runs only signed firmware and receives new
 # firmware from the serial line. No update changes it. Not part of the workspace (other targets,
 # its own lockfile): scripts/build-firmware.sh builds it, see firmware/README.md.
@@ -31,6 +31,7 @@ cortex-m = "0.7.7"
 cortex-m-rt = "0.7.7"
 panic-halt = "1.0.0"
 embedded-hal = "1.0.0"
+sha2 = { version = "0.11.0", default-features = false }
 
 [target.thumbv6m-none-eabi.dependencies]
 rp2040-hal = { version = "0.12.0", features = ["rt", "critical-section-impl"] }

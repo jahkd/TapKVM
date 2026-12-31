@@ -15,13 +15,22 @@ use tapkvm_hid_proto as proto;
 use tapkvm_hid_proto::update::*;
 
 /// The size of the starter's part of the flash.
-pub const STARTER_LEN: usize = 64 * 1024;
+pub const STARTER_LEN: usize = 128 * 1024;
 /// The size of each of the two places for firmware. They come after the starter.
 pub const SLOT_LEN: usize = 256 * 1024;
 /// After this time without a good frame, the starter runs the firmware, ms.
 pub const IDLE_MS: u32 = 30_000;
 
 const _: () = assert!(MAX_IMAGE <= SLOT_LEN);
+
+include!(concat!(env!("OUT_DIR"), "/keys.rs"));
+
+/// Where the image is in the RAM. Its program is at the next multiple of 4096: a vector table
+/// needs a multiple of 512.
+pub const IMAGE_AT: usize = 0x2000_1000 - BODY;
+/// The first RAM address that is not for the image (memory-*.x).
+pub const IMAGE_END: usize = 0x2002_1000;
+const _: () = assert!(IMAGE_AT + MAX_IMAGE <= IMAGE_END);
 
 /// The two places for firmware.
 pub trait Flash {

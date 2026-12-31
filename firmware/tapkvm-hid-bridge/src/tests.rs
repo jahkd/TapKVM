@@ -66,7 +66,8 @@ impl UsbBus for FakeUsb {
             Some(p) => p.to_vec(),
             None => host.data.pop_front().ok_or(UsbError::WouldBlock)?,
         };
-        buf[..packet.len()].copy_from_slice(&packet);
+        // As the USB controller of both chips: a packet that does not fit is an error.
+        buf.get_mut(..packet.len()).ok_or(UsbError::BufferOverflow)?.copy_from_slice(&packet);
         Ok(packet.len())
     }
     fn set_stalled(&self, _: EndpointAddress, _: bool) {}
@@ -98,12 +99,21 @@ struct Bench<'a> {
     now: u32,
     /// What the last round said.
     status: Status,
+    /// Random values so far: the next one is this number + 1, eight times.
+    values: u8,
+}
+
+fn setup(layout: u8, shown: Option<Nonce>) -> Setup<'static> {
+    Setup { layout, chip: update::CHIP_RP2040, version: 0x0107_0001, serial: "1", shown }
 }
 
 impl<'a> Bench<'a> {
     fn new(bus: &'a UsbBusAllocator<FakeUsb>, host: FakeUsb, layout: u8) -> Self {
         // The clock of the chip starts again at 0 in the middle of each test.
-        Self { host, bridge: Bridge::new(bus, layout), now: u32::MAX - 1_000, status: Status::default() }
+        Self::with(bus, host, setup(layout, None))
+    }
+    fn with(bus: &'a UsbBusAllocator<FakeUsb>, host: FakeUsb, setup: Setup<'a>) -> Self {
+        Self { host, bridge: Bridge::new(bus, setup), now: u32::MAX - 1_000, status: Status::default(), values: 0 }
     }
     fn host(&self) -> std::sync::MutexGuard<'_, Host> {
         self.host.0.lock().unwrap()
@@ -137,7 +147,15 @@ impl<'a> Bench<'a> {
                 buf[..piece.len()].copy_from_slice(piece);
                 piece.len()
             };
-            self.status = self.bridge.poll(self.now, read, |f| answer.extend_from_slice(f));
+            self.status = self.bridge.poll(
+                self.now,
+                read,
+                |f| answer.extend_from_slice(f),
+                || {
+                    self.values += 1;
+                    [self.values; 8]
+                },
+            );
         }
         answer
     }
@@ -511,18 +529,20 @@ fn a_wish_for_another_layout_starts_the_device_again() {
     bench!(b);
     b.configure();
     b.serial(&frame(proto::T_ALIVE, &[proto::LAYOUT_DEVICE]));
-    assert_eq!(b.status.restart, None);
+    assert_eq!(b.status.leave, None);
     b.serial(&frame(proto::T_ALIVE, &[7]));
-    assert_eq!(b.status.restart, None, "a layout that this firmware does not know");
+    assert_eq!(b.status.leave, None, "a layout that this firmware does not know");
     b.serial(&frame(proto::T_ALIVE, &[]));
-    assert_eq!(b.status.restart, None);
+    assert_eq!(b.status.leave, None);
     b.serial(&frame(proto::T_ALIVE, &[proto::LAYOUT_COMPUTER]));
-    assert_eq!(b.status.restart, Some(proto::LAYOUT_COMPUTER));
+    b.wait(GOODBYE_MS);
+    assert_eq!(b.status.leave, Some(Leave::Restart(proto::LAYOUT_COMPUTER)));
     bench!(c, proto::LAYOUT_COMPUTER);
     c.serial(&frame(proto::T_ALIVE, &[proto::LAYOUT_COMPUTER]));
-    assert_eq!(c.status.restart, None);
+    assert_eq!(c.status.leave, None);
     c.serial(&frame(proto::T_ALIVE, &[proto::LAYOUT_DEVICE]));
-    assert_eq!(c.status.restart, Some(proto::LAYOUT_DEVICE), "also before the source sets it up");
+    c.wait(GOODBYE_MS);
+    assert_eq!(c.status.leave, Some(Leave::Restart(proto::LAYOUT_DEVICE)), "also before the source sets it up");
 }
 
 /// A BIOS takes only a keyboard with the boot protocol, on an interface with nothing else.
@@ -588,4 +608,133 @@ fn the_source_sees_the_same_reports_as_from_the_arduino() {
         })
         .collect();
     assert_eq!(bytes, proto::BRIDGE_DESC);
+}
+
+/// The answer to a frame about the firmware: its type and data.
+fn reply(b: &mut Bench, kind: u8, data: &[u8]) -> Option<(u8, Vec<u8>)> {
+    let mut p = proto::Parser::new();
+    b.serial(&frame(kind, data)).into_iter().find_map(|byte| p.push(byte).map(|(k, d)| (k, d.to_vec())))
+}
+fn ask(b: &mut Bench) -> update::Here {
+    let (kind, data) = reply(b, update::T_ASK, &[7; 8]).unwrap();
+    assert_eq!(kind, update::T_HERE);
+    update::Here::read(&data).unwrap()
+}
+fn result(kind: u8, status: u8) -> Option<(u8, Vec<u8>)> {
+    Some((update::T_RESULT, vec![kind, status, 0, 0, 0, 0]))
+}
+
+#[test]
+fn the_way_to_the_starter_needs_the_random_value_and_releases_everything_first() {
+    bench!(b);
+    b.configure();
+    let here = ask(&mut b);
+    assert_eq!((here.yours, here.who, here.chip, here.version), ([7; 8], update::WHO_FIRMWARE, update::CHIP_RP2040, 0x0107_0001));
+    // Wrong, too short, and a value that was used already.
+    for value in [&[0; 8][..], &here.mine] {
+        assert_eq!(reply(&mut b, update::T_GO, value), result(update::T_GO, update::E_NONCE));
+    }
+    assert_eq!(reply(&mut b, update::T_GO, &[0; 7]), None);
+    b.wait(1_000);
+    assert_eq!(b.status.leave, None);
+    let mine = ask(&mut b).mine;
+    assert_ne!(mine, here.mine);
+    b.serial(&frame(proto::T_KEYBOARD, &KEYS));
+    b.serial(&frame(proto::T_MOUSE_REL, &[1, 5, 5, 0]));
+    b.sent();
+    assert_eq!(reply(&mut b, update::T_GO, &mine), result(update::T_GO, update::OK));
+    assert_eq!(b.status.leave, None, "not before the source has the releases");
+    assert_eq!(b.sent(), [(1, report(1, &[0; 8])), (1, report(3, &[0; 4]))]);
+    b.serial(&frame(proto::T_KEYBOARD, &KEYS));
+    assert_eq!(b.sent(), [], "nothing is pressed again");
+    b.wait(GOODBYE_MS);
+    assert_eq!(b.status.leave, Some(Leave::Starter));
+}
+
+#[test]
+fn a_source_that_takes_nothing_does_not_stop_the_way_out() {
+    bench!(b);
+    b.configure();
+    b.host().room = Some(0);
+    let mine = ask(&mut b).mine;
+    reply(&mut b, update::T_GO, &mine);
+    b.wait(STALLED_MS - 1);
+    assert_eq!(b.status.leave, None);
+    b.wait(1);
+    assert_eq!(b.status.leave, Some(Leave::Starter));
+    // And with no source at all.
+    bench!(b);
+    let mine = ask(&mut b).mine;
+    reply(&mut b, update::T_GO, &mine);
+    b.wait(GOODBYE_MS);
+    assert_eq!(b.status.leave, Some(Leave::Starter));
+}
+
+#[test]
+fn the_usb_drive_needs_the_value_that_only_usb_showed() {
+    bench!(b);
+    b.configure();
+    let mine = ask(&mut b).mine;
+    assert_eq!(reply(&mut b, update::T_BOOTSEL, &mine), result(update::T_BOOTSEL, update::E_NONCE), "nothing is shown now");
+    let mine = ask(&mut b).mine;
+    let answer = b.serial(&frame(update::T_SHOW, &mine));
+    b.wait(GOODBYE_MS);
+    let Some(Leave::Show(value)) = b.status.leave else { panic!("{:?}", b.status) };
+    assert!(value != mine && !answer.windows(4).any(|w| w == &value[..4]), "the serial line never has the value");
+    // The next start shows it.
+    for (sent, leave) in [(value, Leave::Bootsel), ([0; 8], Leave::Restart(0))] {
+        let host = FakeUsb::default();
+        let bus = UsbBusAllocator::new(host.clone());
+        let mut b = Bench::with(&bus, host, setup(0, Some(value)));
+        let status = if leave == Leave::Bootsel { update::OK } else { update::E_NONCE };
+        assert_eq!(reply(&mut b, update::T_BOOTSEL, &sent), result(update::T_BOOTSEL, status));
+        assert_eq!(reply(&mut b, update::T_BOOTSEL, &value), result(update::T_BOOTSEL, update::E_NONCE), "one try only");
+        b.wait(GOODBYE_MS);
+        assert_eq!(b.status.leave, Some(leave));
+    }
+    let host = FakeUsb::default();
+    let bus = UsbBusAllocator::new(host.clone());
+    let mut b = Bench::with(&bus, host, setup(0, Some(value)));
+    b.wait(SHOWN_MS - 1);
+    assert_eq!(b.status.leave, None);
+    b.wait(2 + GOODBYE_MS);
+    assert_eq!(b.status.leave, Some(Leave::Restart(0)), "the value is too old");
+}
+
+/// The source must have no way to change what this chip runs: each kind of request, known and
+/// unknown, with and without data, and the frames of the serial line as USB data.
+#[test]
+fn nothing_from_usb_leads_out_of_the_firmware() {
+    for layout in [proto::LAYOUT_DEVICE, proto::LAYOUT_COMPUTER] {
+        let host = FakeUsb::default();
+        let bus = UsbBusAllocator::new(host.clone());
+        let mut b = Bench::with(&bus, host, setup(layout, Some([5; 8])));
+        b.configure();
+        b.sent();
+        let commands = [update::T_ASK, update::T_GO, update::T_SHOW, update::T_BOOTSEL].map(|k| frame(k, &[5; 8]));
+        let mut answers = 0;
+        for kind in 0..=255u8 {
+            for request in 0..=255u8 {
+                for (value, index, len) in [(0u16, 0u16, 0u16), (0x0301, 0x0409, 255), (0xFFFF, 0xFFFF, 12), (0x0200, 1, 12)] {
+                    let [v, i, l] = [value, index, len].map(u16::to_le_bytes);
+                    b.host().setup.push_back([kind, request, v[0], v[1], i[0], i[1], l[0], l[1]]);
+                    // Data to the device: a command, as it would come on the serial line.
+                    if kind & 0x80 == 0 && len > 0 {
+                        b.host().data.push_back(commands[usize::from(request) % 4].clone());
+                    }
+                    for _ in 0..2 {
+                        answers += b.serial(&[]).len();
+                        assert_eq!(b.status.leave, None, "request {kind:#x} {request:#x} {value:#x}");
+                    }
+                    b.host().data.clear();
+                    b.host().setup.clear();
+                }
+            }
+            b.sent();
+        }
+        assert_eq!(answers, 0, "USB makes nothing on the serial line");
+        assert!(b.bridge.nonce.is_none() && b.bridge.leaving.is_none());
+        // The serial line still works after all this.
+        assert_eq!(ask(&mut b).yours, [7; 8]);
+    }
 }

@@ -9,6 +9,7 @@
 #![cfg_attr(not(test), no_std)]
 
 use tapkvm_hid_proto as proto;
+use tapkvm_hid_proto::update::{self, Nonce};
 use usb_device::UsbError;
 use usb_device::bus::{UsbBus, UsbBusAllocator};
 use usb_device::device::{StringDescriptors, UsbDevice, UsbDeviceBuilder, UsbDeviceState, UsbVidPid};
@@ -32,6 +33,38 @@ pub const STALLED_MS: u32 = 500;
 /// `alive` comes each second. After this time without any frame, the server or the wire is gone.
 pub const LINK_MS: u32 = 3_000;
 
+/// The last reports have this long to arrive before the chip leaves the firmware.
+const GOODBYE_MS: u32 = 20;
+/// The random value on USB counts for this long.
+pub const SHOWN_MS: u32 = 30_000;
+
+/// What the firmware is, for this start of the chip.
+pub struct Setup<'a> {
+    /// [`proto::LAYOUT_DEVICE`] after power-on, or what [`Leave::Restart`] said.
+    pub layout: u8,
+    pub chip: u8,
+    /// [`update::version_number`] of this firmware.
+    pub version: u32,
+    /// The USB serial number.
+    pub serial: &'a str,
+    /// The random value that the serial number shows, if it shows one.
+    pub shown: Option<Nonce>,
+}
+
+/// Why the chip leaves the firmware. Only frames from the serial line lead to it, never the USB
+/// side (D248): the source must not have a way to change what this chip runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Leave {
+    /// Start again with this USB layout.
+    Restart(u8),
+    /// Start again, and show this value as the USB serial number.
+    Show(Nonce),
+    /// Go to the starter program, which receives new firmware.
+    Starter,
+    /// Go to the USB drive of the boot ROM.
+    Bootsel,
+}
+
 /// What to do with a frame from the serial line.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Action {
@@ -43,12 +76,15 @@ pub enum Action {
     Alive(u8),
     /// Say who this is.
     Answer,
+    /// About the firmware itself.
+    Update,
 }
 
 /// Decide about one valid frame.
 pub fn action(kind: u8, data: &[u8], layout: u8) -> Action {
     match kind {
         proto::T_PING => Action::Answer,
+        update::T_ASK | update::T_GO | update::T_SHOW | update::T_BOOTSEL => Action::Update,
         proto::T_ALIVE => Action::Alive(data.first().copied().unwrap_or(layout)),
         proto::T_MEDIA if layout != proto::LAYOUT_COMPUTER => Action::Ignore,
         _ if proto::report_len(kind) == Some(data.len()) => Action::Report(kind),
@@ -133,8 +169,8 @@ pub struct Status {
     pub configured: bool,
     /// The source sleeps, and a person pressed something: wake it.
     pub wake: bool,
-    /// Start again with this USB layout.
-    pub restart: Option<u8>,
+    /// Leave the firmware now. The source got the release of all keys and buttons.
+    pub leave: Option<Leave>,
 }
 
 /// The USB device, and the parser of the serial line.
@@ -158,12 +194,18 @@ pub struct Bridge<'a, B: UsbBus> {
     link_ms: Option<u32>,
     lights: u8,
     lost: u8,
+    setup: Setup<'a>,
+    /// The random value of the last question. It counts for one command.
+    nonce: Option<Nonce>,
+    /// When the chip started, for `Setup::shown`.
+    since: Option<u32>,
+    /// The firmware ends: why, since when, and since when nothing waits for the source.
+    leaving: Option<(Leave, u32, Option<u32>)>,
 }
 
 impl<'a, B: UsbBus> Bridge<'a, B> {
-    /// `layout`: [`proto::LAYOUT_DEVICE`] after power-on, or what [`Status::restart`] said.
-    pub fn new(bus: &'a UsbBusAllocator<B>, layout: u8) -> Self {
-        let computer = layout == proto::LAYOUT_COMPUTER;
+    pub fn new(bus: &'a UsbBusAllocator<B>, setup: Setup<'a>) -> Self {
+        let computer = setup.layout == proto::LAYOUT_COMPUTER;
         // Always the boot protocol: its report has the same 8 bytes as the normal one.
         let boot = HidClassSettings {
             subclass: HidSubClass::Boot,
@@ -174,7 +216,7 @@ impl<'a, B: UsbBus> Bridge<'a, B> {
         let keyboard = computer.then(|| HIDClass::new_ep_in_with_settings(bus, proto::BOOT_KEYBOARD_DESC, POLL_MS, boot));
         let hid = HIDClass::new_ep_in(bus, if computer { proto::POINTERS_DESC } else { proto::BRIDGE_DESC }, POLL_MS);
         let dev = UsbDeviceBuilder::new(bus, VID_PID)
-            .strings(&[StringDescriptors::default().manufacturer("TapKVM").product("TapKVM HID bridge").serial_number("1")])
+            .strings(&[StringDescriptors::default().manufacturer("TapKVM").product("TapKVM HID bridge").serial_number(setup.serial)])
             .unwrap()
             .device_release(USB_RELEASE[computer as usize])
             .supports_remote_wakeup(computer)
@@ -199,6 +241,10 @@ impl<'a, B: UsbBus> Bridge<'a, B> {
             link_ms: None,
             lights: 0,
             lost: 0,
+            setup,
+            nonce: None,
+            since: None,
+            leaving: None,
         }
     }
 
@@ -210,8 +256,14 @@ impl<'a, B: UsbBus> Bridge<'a, B> {
     /// One round: serve USB, handle the bytes that came in on the serial line, and give the
     /// source the next reports. `now` is a clock in ms that may start again at 0.
     /// `read` fills a buffer and returns the number of bytes, 0 if there are none.
-    /// `write` sends a whole frame.
-    pub fn poll(&mut self, now: u32, read: impl FnOnce(&mut [u8]) -> usize, mut write: impl FnMut(&[u8])) -> Status {
+    /// `write` sends a whole frame. `random` gives a new random value.
+    pub fn poll(
+        &mut self,
+        now: u32,
+        read: impl FnOnce(&mut [u8]) -> usize,
+        mut write: impl FnMut(&[u8]),
+        mut random: impl FnMut() -> Nonce,
+    ) -> Status {
         match &mut self.keyboard {
             Some(k) => self.dev.poll(&mut [k, &mut self.hid]),
             None => self.dev.poll(&mut [&mut self.hid]),
@@ -229,12 +281,20 @@ impl<'a, B: UsbBus> Bridge<'a, B> {
         let n = read(&mut buf);
         for b in &buf[..n] {
             let Some((kind, data)) = self.parser.push(*b) else { continue };
+            let mut copy = [0; proto::MAX_DATA];
+            copy[..data.len()].copy_from_slice(data);
+            let data = &copy[..data.len()];
             self.link_ms = self.link_ms.map(|_| now);
             match action(kind, data, self.layout) {
                 Action::Ignore => {}
+                Action::Update => self.update(now, kind, data, &mut write, &mut random),
+                // The end is near, and everything is released: nothing is pressed again.
+                Action::Report(_) if self.leaving.is_some() => {}
                 Action::Alive(layout) => {
                     self.link_ms = Some(now);
-                    status.restart = (layout != self.layout && layout <= proto::LAYOUT_COMPUTER).then_some(layout);
+                    if layout != self.layout && layout <= proto::LAYOUT_COMPUTER {
+                        self.go(Leave::Restart(layout), now);
+                    }
                 }
                 Action::Answer => {
                     let pong = [proto::VERSION, status.configured as u8, self.lights, self.layout, self.lost];
@@ -267,7 +327,63 @@ impl<'a, B: UsbBus> Bridge<'a, B> {
         if status.configured {
             self.send(now);
         }
+        if self.setup.shown.is_some() && now.wrapping_sub(*self.since.get_or_insert(now)) >= SHOWN_MS {
+            self.go(Leave::Restart(self.layout), now);
+        }
+        status.leave = self.left(now, status.configured);
         status
+    }
+
+    /// A question or a command about the firmware itself (`tapkvm_hid_proto::update`).
+    fn update(&mut self, now: u32, kind: u8, data: &[u8], write: &mut impl FnMut(&[u8]), random: &mut impl FnMut() -> Nonce) {
+        let Ok(value) = Nonce::try_from(data) else { return };
+        let mut frame = [0u8; proto::MAX_FRAME];
+        let len = if kind == update::T_ASK {
+            let mine = random();
+            self.nonce = Some(mine);
+            let (chip, version) = (self.setup.chip, self.setup.version);
+            let here = update::Here { yours: value, mine, who: update::WHO_FIRMWARE, chip, version };
+            proto::encode(update::T_HERE, &here.write(), &mut frame)
+        } else {
+            // Each value counts one time, right or wrong.
+            let wanted = if kind == update::T_BOOTSEL { self.setup.shown.take() } else { self.nonce.take() };
+            let good = wanted == Some(value) && self.leaving.is_none();
+            let leave = match kind {
+                update::T_GO => Leave::Starter,
+                update::T_SHOW => Leave::Show(random()),
+                _ => Leave::Bootsel,
+            };
+            if good {
+                self.go(leave, now);
+            } else if kind == update::T_BOOTSEL && wanted.is_some() {
+                self.go(Leave::Restart(self.layout), now);
+            }
+            let status = if good { update::OK } else { update::E_NONCE };
+            proto::encode(update::T_RESULT, &[kind, status, 0, 0, 0, 0], &mut frame)
+        };
+        write(&frame[..len]);
+    }
+
+    /// Release everything, and then leave the firmware.
+    fn go(&mut self, why: Leave, now: u32) {
+        if self.leaving.is_none() {
+            self.leaving = Some((why, now, None));
+            self.held.release();
+            (self.queue.len, self.repeat) = (0, true);
+        }
+    }
+
+    /// Is it time to leave? The source gets the releases first, if it still takes reports.
+    fn left(&mut self, now: u32, configured: bool) -> Option<Leave> {
+        let empty = !configured || (self.queue.len == 0 && !self.repeat);
+        let (why, since, done) = self.leaving.as_mut()?;
+        if empty {
+            done.get_or_insert(now);
+        } else {
+            *done = None;
+        }
+        let over = done.is_some_and(|t| now.wrapping_sub(t) >= GOODBYE_MS) || now.wrapping_sub(*since) >= STALLED_MS;
+        over.then_some(*why)
     }
 
     /// The lock lights that the source set.

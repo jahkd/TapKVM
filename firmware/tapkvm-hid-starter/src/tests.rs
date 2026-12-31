@@ -65,7 +65,11 @@ impl Flash for Fake {
         assert!(at % PAGE == 0 && data.len() % PAGE == 0 && at + data.len() <= SLOT_LEN, "{at} {}", data.len());
         for (n, p) in data.chunks(PAGE).enumerate() {
             let at = at + n * PAGE;
-            assert!(self.0.borrow().done > self.0.borrow().power || self.0.borrow().slots[slot as usize][at..at + PAGE].iter().all(|b| *b == 0xFF), "not erased");
+            assert!(
+                self.0.borrow().done > self.0.borrow().power
+                    || self.0.borrow().slots[slot as usize][at..at + PAGE].iter().all(|b| *b == 0xFF),
+                "not erased"
+            );
             self.page(slot, at, p);
         }
     }
@@ -93,13 +97,18 @@ impl Talk<'_> {
         for b in bytes {
             self.count = self.count.wrapping_add(1);
             let random = [self.count; 8];
-            let next = self.r.byte(0, *b, || random, |frame| {
-                for b in frame {
-                    if let Some((k, d)) = parser.push(*b) {
-                        got.push((k, d.to_vec()));
+            let next = self.r.byte(
+                0,
+                *b,
+                || random,
+                |frame| {
+                    for b in frame {
+                        if let Some((k, d)) = parser.push(*b) {
+                            got.push((k, d.to_vec()));
+                        }
                     }
-                }
-            });
+                },
+            );
             self.restart |= next.restart;
         }
         got
@@ -186,7 +195,9 @@ fn what_runs_is_what_was_checked() {
 fn an_update_goes_to_the_other_place_and_runs() {
     let f = Fake::new(&image(&key(1), CHIP, "1.7.1", 5000, 1), &[]);
     // Sizes around a page, and the largest one.
-    for (version, size, slot) in [("1.7.2", 5000, Slot::B), ("1.7.3", 4096, Slot::A), ("1.7.4", 4097, Slot::B), ("1.7.5", MAX_IMAGE - BODY, Slot::A)] {
+    for (version, size, slot) in
+        [("1.7.2", 5000, Slot::B), ("1.7.3", 4096, Slot::A), ("1.7.4", 4097, Slot::B), ("1.7.5", MAX_IMAGE - BODY, Slot::A)]
+    {
         with(&f, |t| {
             assert_eq!(t.update(&image(&key(1), CHIP, version, size, 7)), OK, "{version}");
             assert_eq!(t.ask().version, v(version));

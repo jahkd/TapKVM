@@ -51,6 +51,11 @@ pub const WHO_STARTER: u8 = 1;
 pub const CHIP_RP2040: u8 = 1;
 pub const CHIP_RP2350: u8 = 2;
 
+/// In the scratch register 1 of the watchdog, for the next start: stay in the starter.
+pub const STAY: u32 = 0x5354_4159;
+/// In the same register: show the value of the registers 2 and 3 on USB (firmware only).
+pub const SHOW: u32 = 0x5348_4F57;
+
 pub type Nonce = [u8; 8];
 /// Bytes of the image in one BLOCK: number (2), data, CRC-32 (4) in one frame.
 pub const BLOCK_LEN: usize = 26;
@@ -94,10 +99,24 @@ impl Header {
 }
 
 /// `1.7.1` as a number that grows with the version. `None`: not three numbers up to 255, 255, 65535.
-pub fn version_number(v: &str) -> Option<u32> {
-    let mut parts = v.split('.').map(|p| p.parse::<u32>().ok());
-    let (a, b, c) = (parts.next()??, parts.next()??, parts.next()??);
-    (parts.next().is_none() && a < 256 && b < 256 && c < 65_536).then_some(a << 24 | b << 16 | c)
+pub const fn version_number(v: &str) -> Option<u32> {
+    let (text, mut at, mut part, mut digits) = (v.as_bytes(), 0, 0, 0);
+    let mut n = [0u32; 3];
+    while at < text.len() {
+        match text[at] {
+            d @ b'0'..=b'9' if digits < 5 => {
+                n[part] = n[part] * 10 + (d - b'0') as u32;
+                digits += 1;
+            }
+            b'.' if part < 2 && digits > 0 => (part, digits) = (part + 1, 0),
+            _ => return None,
+        }
+        at += 1;
+    }
+    if part != 2 || digits == 0 || n[0] > 255 || n[1] > 255 || n[2] > 65_535 {
+        return None;
+    }
+    Some(n[0] << 24 | n[1] << 16 | n[2])
 }
 /// The three numbers of [`version_number`].
 pub fn version_parts(n: u32) -> (u32, u32, u32) {
@@ -107,6 +126,31 @@ pub fn version_parts(n: u32) -> (u32, u32, u32) {
 /// CRC-32 as in zip files, bit by bit: small, and fast enough for one block.
 pub fn crc32(parts: [&[u8]; 2]) -> u32 {
     !parts.into_iter().flatten().fold(!0u32, |crc, b| (0..8).fold(crc ^ *b as u32, |c, _| c >> 1 ^ (0xEDB8_8320 & (c & 1).wrapping_neg())))
+}
+
+/// The USB serial number that shows a random value ([`T_SHOW`]).
+pub fn shown_serial(n: &Nonce) -> [u8; 19] {
+    let mut s = *b"TK-0000000000000000";
+    for (at, b) in n.iter().enumerate() {
+        for (i, digit) in [b >> 4, b & 15].into_iter().enumerate() {
+            s[3 + at * 2 + i] = b"0123456789ABCDEF"[digit as usize];
+        }
+    }
+    s
+}
+/// The random value of [`shown_serial`].
+pub fn read_serial(s: &str) -> Option<Nonce> {
+    let digits = s.strip_prefix("TK-")?.as_bytes();
+    let digit = |b: u8| b"0123456789ABCDEF".iter().position(|d| *d == b).map(|n| n as u8);
+    let (pairs, rest) = digits.as_chunks::<2>();
+    let mut n = Nonce::default();
+    if pairs.len() != n.len() || !rest.is_empty() {
+        return None;
+    }
+    for (out, [high, low]) in n.iter_mut().zip(pairs) {
+        *out = digit(*high)? << 4 | digit(*low)?;
+    }
+    Some(n)
 }
 
 /// The data of a BLOCK frame. Returns its length.
@@ -202,6 +246,26 @@ mod tests {
         }
         assert_eq!(read_block(&b[..6]), None);
         assert_eq!(read_block(&[]), None);
+    }
+
+    #[test]
+    fn the_usb_serial_number_has_the_random_value() {
+        let n = [0, 1, 0x9A, 0xBC, 0xDE, 0xF0, 0x7F, 0xFF];
+        let s = shown_serial(&n);
+        let s = core::str::from_utf8(&s).unwrap();
+        assert_eq!((s, read_serial(s)), ("TK-00019ABCDEF07FFF", Some(n)));
+        for bad in [
+            "1",
+            "",
+            "TK-",
+            "TK-00019ABCDEF07FF",
+            "TK-00019ABCDEF07FFF0",
+            "TK-00019abcdef07fff",
+            "XX-00019ABCDEF07FFF",
+            "TK-00019ABCDEF07FÄ",
+        ] {
+            assert_eq!(read_serial(bad), None, "{bad}");
+        }
     }
 
     #[test]
