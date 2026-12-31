@@ -1082,11 +1082,13 @@ impl Sup {
             // An unsupported-mode diagnosis is more specific than the HDCP guess.
             let tc = self.backend == Backend::Tc358743;
             let fast = self.source.filter(|&(w, h, f)| tc && crate::diagnose::near_limit(w, h, f));
-            if let Some((w, h, f)) = fast.filter(|_| self.no_picture >= crate::diagnose::NO_PICTURE_THRESHOLD) {
+            let enough = self.no_picture >= crate::diagnose::NO_PICTURE_THRESHOLD;
+            let protected = if tc && enough { v4l2::protected(&self.device).await } else { None };
+            if let Some((w, h, f)) = fast.filter(|_| enough && protected != Some(true)) {
                 // D130: a mode at the board's limit explains a missing picture better than HDCP.
                 self.set_hint(Some(crate::diagnose::no_picture_near_limit(w, h, f)));
             } else if !self.hint_is_mode()
-                && let Some(h) = crate::diagnose::no_picture(tc, self.no_picture)
+                && let Some(h) = crate::diagnose::no_picture(tc, self.no_picture, protected)
             {
                 self.set_hint(Some(h));
             }
@@ -1903,7 +1905,7 @@ mod sup_tests {
             s.on_failure("video stalled: no frames for 3.2 s".into(), &mut rx).await;
             assert_eq!(s.no_picture, n);
         }
-        assert_eq!(hint(&app), crate::diagnose::no_picture(false, 2));
+        assert_eq!(hint(&app), crate::diagnose::no_picture(false, 2, None));
         tx.send(SupervisorCmd::Restart).await.unwrap();
         s.on_failure("video pipeline exited (status 3)".into(), &mut rx).await;
         assert_eq!(s.no_picture, 0);

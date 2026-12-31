@@ -152,11 +152,20 @@ pub fn is_no_picture_failure(reason: &str) -> bool {
 }
 
 /// Hint after `n` consecutive no-picture failures while a signal is present.
-pub fn no_picture(hdmi_bridge: bool, n: u32) -> Option<String> {
+/// `protected`: what the capture board says about HDCP, if it can.
+pub fn no_picture(hdmi_bridge: bool, n: u32, protected: Option<bool>) -> Option<String> {
     if n < NO_PICTURE_THRESHOLD {
         return None;
     }
-    Some(if hdmi_bridge {
+    Some(if protected == Some(true) {
+        "The source protects its picture with HDCP, so TapKVM cannot show it. \
+         Turn HDCP off on the source, or use a source without copy protection."
+            .into()
+    } else if protected == Some(false) {
+        "HDMI signal detected but no picture arrives. The source does not use copy protection (HDCP). \
+         Check the HDMI cable, then restart the source."
+            .into()
+    } else if hdmi_bridge {
         "HDMI signal detected but no picture arrives. The source is probably HDCP-protected \
          (streaming apps, Blu-ray, some consoles and set-top boxes): turn HDCP off on the source \
          or use a source without copy protection. TapKVM cannot capture protected content."
@@ -234,9 +243,13 @@ mod tests {
         assert!(is_no_picture_failure("no video frames within 8 s of start: x"));
         assert!(is_no_picture_failure("video stalled: no frames for 3.1 s"));
         assert!(!is_no_picture_failure("video pipeline exited (exit status: 1): x"));
-        assert_eq!(no_picture(true, 1), None);
-        assert!(no_picture(true, 2).unwrap().contains("HDCP"));
-        assert!(!no_picture(false, 5).unwrap().contains("HDCP"));
-        assert!(!is_mode_hint(&no_picture(true, 2).unwrap()) && !is_mode_hint(NO_SIGNAL));
+        assert_eq!(no_picture(true, 1, None), None);
+        assert!(no_picture(true, 2, None).unwrap().contains("probably HDCP"));
+        // The capture board knows it: no guess.
+        assert!(no_picture(true, 2, Some(true)).unwrap().starts_with("The source protects its picture with HDCP"));
+        assert!(no_picture(true, 2, Some(false)).unwrap().contains("does not use copy protection"));
+        assert_eq!(no_picture(true, 1, Some(true)), None);
+        assert!(!no_picture(false, 5, None).unwrap().contains("HDCP"));
+        assert!(!is_mode_hint(&no_picture(true, 2, None).unwrap()) && !is_mode_hint(NO_SIGNAL));
     }
 }

@@ -20,6 +20,12 @@ use tapkvm_proto::{AudioConfig, AudioState, InputState};
 use tokio::io::AsyncReadExt;
 use tracing::{debug, info, warn};
 
+/// An Opus packet of digital silence has 3 or 6 bytes, whatever the bit rate. Sound that is hard to
+/// hear already has more than 300 at 96 kbit/s.
+const SILENCE: usize = 8;
+/// Silence for this long is worth a line on the dashboard.
+const SILENT_AFTER: Duration = Duration::from_secs(5);
+
 struct Tracker {
     app: Arc<App>,
     last: Option<AudioState>,
@@ -162,6 +168,7 @@ pub async fn run(app: Arc<App>) {
         debug!("audio pipeline: {line}");
         {
             let mut a = app.audio.lock().unwrap();
+            (a.rate, a.silent) = (rate, false);
             a.pipeline = line;
             a.source = Some(match &src {
                 AudioSource::Alsa(d) => d.clone(),
@@ -182,6 +189,8 @@ pub async fn run(app: Arc<App>) {
         let mut buf = vec![0u8; 16 * 1024];
         let started = Instant::now();
         let mut last_data: Option<Instant> = None;
+        // Since when each packet is silent.
+        let mut quiet: Option<Instant> = None;
         let no_picture = app.hub.status().input == InputState::Lost;
         let mut check = tokio::time::interval(Duration::from_secs(2));
 
@@ -211,6 +220,15 @@ pub async fn run(app: Arc<App>) {
                                         app.hub.set_audio_config(Some(AudioConfig { codec: "opus".into(), sample_rate: 48_000, channels }));
                                     }
                                     OggEvent::Packet(p) => {
+                                        if p.len() > SILENCE {
+                                            quiet = None;
+                                        }
+                                        let silent = p.len() <= SILENCE && quiet.get_or_insert_with(Instant::now).elapsed() >= SILENT_AFTER;
+                                        let mut a = app.audio.lock().unwrap();
+                                        if a.silent != silent {
+                                            a.silent = silent;
+                                        }
+                                        drop(a);
                                         if app.hub.status().input == InputState::Locked {
                                             app.hub.publish_audio(&p, generation);
                                             t.set(AudioState::Active, None);
@@ -439,6 +457,7 @@ mod tests {
             app.hub.status().audio == AudioState::Active && line(&app).contains("! audio/x-raw,rate=32000 ! audioconvert")
         })
         .await;
+        assert_eq!(app.audio.lock().unwrap().rate, Some(32_000));
         assert!(line(&app).contains("rate=48000,channels=2 ! opusenc"), "Opus gets 48000: {}", line(&app));
         // A value that no source has, for a moment while the signal comes back: the sound goes on.
         std::fs::write(&file, "0").unwrap();
@@ -446,6 +465,26 @@ mod tests {
         assert!(line(&app).contains("rate=32000 !"));
         std::fs::write(&file, "44100").unwrap();
         until("44100", 10, || app.hub.status().audio == AudioState::Active && line(&app).contains("rate=44100 !")).await;
+        task.abort();
+    }
+
+    /// The DVR of a user sent sound without any sound in it: "Active" told nobody why it is quiet.
+    #[tokio::test]
+    async fn silence_is_told_from_sound() {
+        let script = MODES.replace("silent) sleep 0.2", "silence) cat \"$D/quiet.ogg\"; sleep 0.05");
+        let (app, dir) = rig("silence", &script, Default::default());
+        std::fs::write(dir.join("pkt.ogg"), page(0, &[0xfc; 200])).unwrap();
+        std::fs::write(dir.join("quiet.ogg"), page(0, &[0xfc, 0xff, 0xfe, 0, 0, 0])).unwrap();
+        app.hub.update_status(|s| s.input = InputState::Locked);
+        let task = tokio::spawn(run(app.clone()));
+        until("sound plays", 10, || app.hub.status().audio == AudioState::Active).await;
+        std::fs::write(dir.join("mode"), "silence").unwrap();
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert!(!app.audio.lock().unwrap().silent, "a pause in the sound");
+        until("silence", 6, || app.audio.lock().unwrap().silent).await;
+        assert_eq!(app.hub.status().audio, AudioState::Active, "the sound still runs");
+        std::fs::write(dir.join("mode"), "stream").unwrap();
+        until("sound again", 2, || !app.audio.lock().unwrap().silent).await;
         task.abort();
     }
 

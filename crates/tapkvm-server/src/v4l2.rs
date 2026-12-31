@@ -801,6 +801,19 @@ pub async fn get_ctrl(dev: &str, name: &str) -> Option<i64> {
     text.split(':').nth(1)?.trim().parse().ok()
 }
 
+/// Does the source protect its picture with HDCP? The TC358743 says it in its status report, which
+/// the driver writes to the kernel log. `None`: another receiver, or the log cannot be read.
+pub async fn protected(dev: &str) -> Option<bool> {
+    let dev = control(dev).await;
+    let (_, text) = run(&["-d", &dev, "--log-status"], Duration::from_secs(3)).await.ok()?;
+    // The log can have older reports: the last one counts.
+    match text.rsplit_once("HDCP encrypted content:")?.1.split_whitespace().next()? {
+        "yes" => Some(true),
+        "no" => Some(false),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

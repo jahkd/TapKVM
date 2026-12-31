@@ -625,6 +625,7 @@ async fn an_mc_centric_receiver_is_driven_through_its_bridge_subdevice() {
         .on("v4l2-ctl -d /dev/v4l-subdev0 --get-ctrl", Err("unknown control"))
         .on("v4l2-ctl -d /dev/video7 --get-fmt-video", Ok("\tPixel Format      : 'UYVY' (UYVY 4:2:2)\n\tColorspace        : Rec. 709\n"))
         .on("v4l2-ctl -d /dev/video7 --list-formats-ext", Ok("\t[0]: 'MJPG' (Motion-JPEG, compressed)\n\t\tSize: Discrete 1920x1080\n"))
+        .on("v4l2-ctl -d /dev/v4l-subdev0 --log-status", Ok("Status Log:\n   [1.0] tc358743 10-000f: HDCP encrypted content: no\n   [9.0] tc358743 10-000f: HDCP encrypted content: yes\n   [9.1] tc358743 10-000f: AV Mute: off\n"))
         .on("media-ctl -d /dev/media3 -V 'tc358743 10-000f':0", Ok(""))
         .on("media-ctl", Err("Unable to parse link"));
     let (fk, s, root) = machine("v4l2-mc", s);
@@ -642,6 +643,8 @@ async fn an_mc_centric_receiver_is_driven_through_its_bridge_subdevice() {
         v4l2::clear_edid("/dev/video7").await.unwrap();
         assert_eq!(v4l2::get_ctrl("/dev/video7", "audio_present").await, Some(1));
         assert_eq!(v4l2::get_ctrl("/dev/video7", "audio_sampling_rate").await, None);
+        assert_eq!(v4l2::protected("/dev/video7").await, Some(true), "the last report counts");
+        assert_eq!(v4l2::protected("/dev/v4l-subdev1").await, None, "no report");
         assert_eq!(v4l2::capture_format("/dev/video7").await, v4l2::CaptureFormat { pixel: Some("UYVY"), colorimetry: Some("bt709") });
         let mode = v4l2::read_card_mode("/dev/video7", 1920, 1080, 30).await.unwrap();
         assert_eq!((mode.format, mode.width, mode.fps), ("MJPG", 1920, 30));

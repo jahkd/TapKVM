@@ -100,6 +100,10 @@ pub struct AudioInfo {
     pub source: Option<String>,
     pub reason: Option<String>,
     pub channels: Option<u8>,
+    /// Samples a second that the source sends, if the receiver tells it (D251).
+    pub rate: Option<u32>,
+    /// The source sends sound, but it is silent.
+    pub silent: bool,
     pub pipeline: String,
 }
 
