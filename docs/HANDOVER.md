@@ -102,16 +102,16 @@ Before the reinstall, the 1.0.0 development build passed 21 feature checks on th
 - **In 1.5.1 (D210–D213), with the next step for each:**
   - Capture cards: connect a USB card and a PCIe card. Select a mode, disconnect the card and connect it again.
   - Board profiles: each one needs a person with the board ([boards/README.md](../boards/README.md)).
-  - Pico 2: copy the UF2 file and do *Test the adapter*. The Pico passed with 1.7.0.
+  - Pico 2: copy the UF2 file and do *Test the adapter*. The Pico passed with 1.7.1.
   - `zbus`: read its security notices before each release, because cargo-deny does not check a copy. Remove the copy when `accesskit_unix` uses `zbus` 6.9.0 or later (`third_party/README.md`).
   - A USB card that is connected but gives no frames for about 2 minutes: the box changes to the software encoder until the next restart. A correction must tell a fault of the card from a fault of the encoder.
 - **In 1.7.1 (D245–D254), with the next step for each:**
-  - The update of a Pico over the serial wires (D248). The tests use the real starter program and the signed firmware. The next step is a Pico 2.
+  - The update of a Pico over the serial wires (D248). A Pico in a DVR got four updates, and the DVR takes its movement, clicks and keys (D254). The next step is a Pico 2.
   - The USB device for computers (D246): use it in the setup screen of a PC, and wake a PC that sleeps.
   - The speed of a CH9329 (D247). The next step is a real module.
   - The search for boxes on FydeOS (D250).
   - The setup hotspot (D252): join it with phones of different makers.
-  - Sound with 32000 and 44100 samples a second (D251). A board with its own HDMI input is the next step.
+  - Sound at the rate of the source (D251). A DVR with 32000 samples a second passed on a C790. A board with its own HDMI input is the next step.
   - The serial pins of a Raspberry Pi 5 (D253).
 - **In 1.7.0 (D224–D244), with the next step for each:**
   - The admin page (`portal/`): open each System page on a real box, with the root helper. The browser tests use a server without it.
