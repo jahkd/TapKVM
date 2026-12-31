@@ -9,7 +9,7 @@ import HintText from './HintText.vue'
 import PageForm from './PageForm.vue'
 
 // The editor shows only when the box says that this account can change macros.
-const macros = useLoad(() => api('/api/kvm/macros').catch(() => ({ can_edit: false, macros: [] })))
+const macros = useLoad(() => api('/api/kvm/macros').catch(() => ({ can_edit: false, macros: [] })), { perm: 'kvm.control' })
 const picked = shallowRef('')
 const form = reactive({ name: '', script: '' })
 const nameField = useTemplateRef<HTMLInputElement>('nameField')

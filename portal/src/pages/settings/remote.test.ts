@@ -1,5 +1,7 @@
 import { flushPromises } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { openDialogs } from '@/lib/ask'
+import { session } from '@/lib/session'
 import { answerConfirm, fakeBox, openPage } from '@/test/box'
 import Remote from './remote.vue'
 
@@ -26,6 +28,12 @@ beforeEach(() => { box = fakeBox(answers(), ALL) })
 const bodies = (what: string) => box.sent.filter((s) => s.what === what).map((s) => s.body)
 
 describe('keyboard and mouse', () => {
+  it('does not ask for the macros of a person who cannot use them', async () => {
+    box = fakeBox(answers(), ['settings.view'])
+    const w = await openPage(Remote)
+    expect(w.find('#kvm-adapter').exists()).toBe(true)
+    expect(box.sent.map((s) => s.what)).not.toContain('GET /api/kvm/macros')
+  })
   it('shows only the settings of the selected adapter, and brings its usual speed', async () => {
     const w = await openPage(Remote)
     expect(w.find('#kvm-serial_port').exists()).toBe(true)
@@ -107,6 +115,17 @@ describe('power', () => {
     await wake!.trigger('click')
     await flushPromises()
     expect(bodies('POST /api/power/action')).toEqual([{ action: 'wake' }])
+  })
+  it('opens without a question, and reads the lines after the unlock', async () => {
+    let unlocked = false
+    box.answers['GET /api/power/gpio'] = () => (unlocked ? { chips: [{ chip: 'gpiochip0', label: 'pins', lines }] } : new Response(JSON.stringify({ code: 'elevation_required', error: 'locked' }), { status: 403 }))
+    const w = await openPage(Remote)
+    expect(openDialogs.value).toHaveLength(0)
+    expect(w.text()).not.toContain('in use by fan')
+    unlocked = true
+    session.elevatedUntil = Date.now() + 60_000
+    await flushPromises()
+    expect(w.text()).toContain('in use by fan')
   })
   it('says which line is free, in use or missing', async () => {
     const w = await openPage(Remote)

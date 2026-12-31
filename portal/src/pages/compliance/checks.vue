@@ -53,7 +53,7 @@ const fix = guard(async (id: string) => {
     </div>
     <p id="cp-note" class="muted small">{{ report.data.value?.note }}</p>
     <div id="cp-list" class="cp-list">
-      <p v-if="!checks.length" class="muted">{{ { loading: 'Loading…', ready: 'No checks to show.', denied: "Your account's permissions do not include this list.", failed: `Could not load this list: ${report.error.value}` }[report.state.value] }}</p>
+      <p v-if="!checks.length" class="muted">{{ { loading: 'Loading…', locked: 'This list is locked. Refresh, then confirm with your code or password.', ready: 'No checks to show.', denied: "Your account's permissions do not include this list.", failed: `Could not load this list: ${report.error.value}` }[report.state.value] }}</p>
       <div v-for="c in checks" :key="c.id ?? c.title" class="cp-item">
         <span class="chip cp-status" :class="look(c.status).chip">{{ look(c.status).word }}</span>
         <div class="min-w-0 flex-1">

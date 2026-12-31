@@ -8,6 +8,7 @@ const note = computed(() => ({
   loading: 'Loading…',
   failed: `Could not load this list${error ? `: ${error}` : '.'}`,
   denied: "Your account's permissions do not include this list. An admin can add them on the Clients & users page.",
+  locked: 'This list is locked. Refresh, then confirm with your code or password.',
   ready: empty,
 })[state])
 

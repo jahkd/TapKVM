@@ -2,7 +2,8 @@ import { onScopeDispose, shallowRef } from 'vue'
 import { guard, isQuiet } from './guard'
 import { can, session } from './session'
 
-export type LoadState = 'loading' | 'ready' | 'failed' | 'denied'
+/** `locked`: a person closed the question for the code. */
+export type LoadState = 'loading' | 'ready' | 'failed' | 'denied' | 'locked'
 interface Options<T> {
   /** Without this permission the page does not ask the box. */
   perm?: string
@@ -46,7 +47,10 @@ export function useLoad<T = any>(get: (poll: boolean) => Promise<T>, { perm, eve
     } catch (e) {
       if (gone || era !== session.era) return
       stale.value = true
-      if (data.value === undefined && !isQuiet(e)) { state.value = 'failed'; error.value = (e as Error).message }
+      if (data.value === undefined) {
+        if (!isQuiet(e)) { state.value = 'failed'; error.value = (e as Error).message }
+        else if ((e as Error).message === 'cancelled') state.value = 'locked'
+      }
       if (!poll) throw e
     } finally {
       again()

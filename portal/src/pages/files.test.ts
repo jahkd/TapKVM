@@ -30,6 +30,17 @@ async function pick(...names: string[]) {
 }
 const sentTo = () => upload.mock.calls.map((c) => c[0])
 
+it('says how to go on after the question for the code was closed', async () => {
+  const box = fakeBox({ 'GET /api/files/list?path=%2F': () => { throw new Error('cancelled') } }, ['files.read'])
+  w = await openPage(Files)
+  expect(w.get('#fm-table').text()).not.toContain('Loading')
+  expect(w.get('#fm-table').text()).toContain('locked')
+  box.answers['GET /api/files/list?path=%2F'] = answers['GET /api/files/list?path=%2F']
+  await w.get('#fm-refresh').trigger('click')
+  await flushPromises()
+  expect(w.get('#fm-table').text()).toContain('a.txt')
+})
+
 it('opens a folder and goes up again', async () => {
   await open()
   await w.findAll('#fm-table tbody tr')[0]!.trigger('click')

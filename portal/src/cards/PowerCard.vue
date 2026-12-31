@@ -3,12 +3,13 @@ import { computed, reactive, shallowRef, watch } from 'vue'
 import HintText from '@/components/HintText.vue'
 import PageForm from '@/components/PageForm.vue'
 import PowerActions from '@/components/PowerActions.vue'
-import { api, post } from '@/lib/api'
+import { api, post, rawApi } from '@/lib/api'
 import { confirmDialog, toast } from '@/lib/dialogs'
 import { NUMBER, PLAIN } from '@/lib/field'
 import { guard } from '@/lib/guard'
 import { useLoad } from '@/lib/load'
 import { PINS_NOTE, powerChip } from '@/lib/power'
+import { session } from '@/lib/session'
 
 /** `board`: the serial pins of the board, for the keyboard and mouse card. */
 const emit = defineEmits<{ board: [serial: any] }>()
@@ -16,8 +17,9 @@ type Pin = 'button' | 'reset' | 'led'
 const PINS: { key: Pin; label: string; short: string }[] = [{ key: 'button', label: 'Power button', short: 'power' }, { key: 'reset', label: 'Reset button', short: 'reset' }, { key: 'led', label: 'Power LED (input)', short: 'LED' }]
 const power = useLoad(() => api('/api/power'), { perm: 'settings.view|power.control' })
 const r = power.data
-/** The chips and the lines of the board (D134): the names, and which lines another program uses. Without them, a person types the line. */
-const gpio = useLoad(() => api('/api/power/gpio').catch(() => ({ chips: [] })), { perm: 'security.manage' })
+/** The chips and the lines of the board (D134): the names, and which lines another program uses. Without them, a person types the line. The box gives them only after an unlock, and opening the page never asks for one. */
+const gpio = useLoad(() => rawApi('/api/power/gpio').catch(() => ({ chips: [] })), { perm: 'security.manage' })
+watch(() => session.elevatedUntil, (t) => { if (t > Date.now()) void gpio.load() })
 const chips = computed<any[]>(() => gpio.data.value?.chips ?? [])
 const defaults = computed(() => r.value?.board_defaults)
 const suggested = computed(() => PINS.filter((p) => defaults.value?.[p.key]))

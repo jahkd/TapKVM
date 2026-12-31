@@ -112,8 +112,8 @@ const input = useTemplateRef<HTMLInputElement>('input')
 const progress = shallowRef<number | null>(null)
 const install = guard(async () => {
   const f = input.value?.files?.[0]
-  if (!f) throw new Error('choose an .tapkvmpkg update package first')
-  if (!/\.tapkvmpkg$/i.test(f.name)) throw new Error('that is not an update package (.tapkvmpkg)')
+  if (!f) throw new Error('Choose a .tapkvmpkg update package first')
+  if (!/\.tapkvmpkg$/i.test(f.name)) throw new Error('That is not an update package (.tapkvmpkg)')
   if (!(await confirmDialog(`Install "${f.name}" (${fmtBytes(f.size)})? ${RESTARTS}`, { title: 'Update TapKVM', action: 'Check and install' }))) return
   await ensureElevated() // before the bytes go out
   try {

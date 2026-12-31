@@ -2,13 +2,26 @@ import { execFileSync } from 'node:child_process'
 import { expect, test as base, type Page } from '@playwright/test'
 
 /** A one-time sign-in link of the test server, as `tapkvm-server admin login-code` gives it. */
-export const signInLink = () => {
-  const out = execFileSync(process.env.TAPKVM_BIN!, ['admin', 'login-code'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
+export const signInLink = (user?: string) => {
+  const out = execFileSync(process.env.TAPKVM_BIN!, ['admin', 'login-code', ...(user ? [user] : [])], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
   return `/#login-code=${/login-code=([\w-]+)/.exec(out)![1]}`
 }
-export async function signIn(page: Page) {
-  await page.goto(signInLink())
+export async function signIn(page: Page, user?: string) {
+  await page.goto(signInLink(user))
   await expect(page.locator('#btn-bell')).toBeVisible()
+}
+/** The link also unlocks the serious actions. A person who signs in with a password starts without that. */
+export async function lock(page: Page) {
+  await page.locator('#btn-elev-drop').click()
+  await expect(page.locator('#btn-elev-drop')).toHaveCount(0)
+}
+/** A new account that is only in this permission group. */
+export function newAccount(group: string) {
+  const name = `e2e-${group.toLowerCase().replaceAll(' ', '-')}`
+  const admin = (...args: string[]) => execFileSync(process.env.TAPKVM_BIN!, ['admin', 'user', ...args], { stdio: 'ignore' })
+  admin('add', name, '--role', 'viewer')
+  admin('groups', name, group)
+  return name
 }
 
 /** Each test also fails for an error of the page, or for something that the content policy stops. */

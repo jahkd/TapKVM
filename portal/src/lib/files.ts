@@ -40,7 +40,7 @@ export function upload(url: string, file: Blob, progress: (percent: number) => v
       if (x.status >= 200 && x.status < 300) resolve(d)
       else reject(new ApiError(d?.error || `${x.status} ${x.statusText}`, x.status, d))
     }
-    x.onerror = () => reject(new ApiError('the upload was interrupted', 0))
+    x.onerror = () => reject(new ApiError('The upload was interrupted', 0))
     x.send(file)
   })
 }

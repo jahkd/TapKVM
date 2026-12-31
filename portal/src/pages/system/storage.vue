@@ -120,8 +120,8 @@ const adding = shallowRef<number | null>(null)
 const restoring = shallowRef<number | null>(null)
 const addFile = guard(async () => {
   const f = addInput.value?.files?.[0]
-  if (!f) throw new Error('choose a .tapkvmbak file first')
-  if (!/\.tapkvmbak$/i.test(f.name)) throw new Error('only .tapkvmbak backups can be added')
+  if (!f) throw new Error('Choose a .tapkvmbak file first')
+  if (!/\.tapkvmbak$/i.test(f.name)) throw new Error('Only .tapkvmbak backups can be added')
   await ensureElevated() // before the bytes go out
   adding.value = 0
   try {
@@ -133,7 +133,7 @@ const addFile = guard(async () => {
 })
 const restoreFile = guard(async () => {
   const f = restoreInput.value?.files?.[0]
-  if (!f) throw new Error('choose a backup file first')
+  if (!f) throw new Error('Choose a backup file first')
   await ensureElevated()
   toast('Uploading and checking the backup…')
   const send = (headers = {}) => { restoring.value = 0; return upload('/api/system/restore', f, (p) => { restoring.value = p }, headers) }
