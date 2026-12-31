@@ -13,6 +13,10 @@ impl eframe::App for TapKvmApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.draw(ui);
     }
+
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, input: &mut egui::RawInput) {
+        self.hold_input(input);
+    }
 }
 
 impl TapKvmApp {

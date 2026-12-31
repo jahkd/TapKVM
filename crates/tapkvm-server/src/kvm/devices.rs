@@ -56,6 +56,27 @@ pub(crate) const HOST_GONE_PAUSE: Duration = Duration::from_secs(2);
 /// How long an adapter gets to answer a probe.
 pub(crate) const PROBE_WAIT: Duration = Duration::from_millis(400);
 
+/// The shortest time a mouse button stays down, and up again. A tap on a phone sends both at
+/// once, and a source that looks at its mouse some ten times a second never sees it (D238).
+pub(crate) const CLICK: Duration = Duration::from_millis(40);
+
+/// The mouse buttons on the source now, and since when.
+#[derive(Default)]
+struct Buttons(u8, Option<Instant>);
+
+impl Buttons {
+    /// How long a report with these buttons waits, so that each change lasts at least [`CLICK`].
+    /// Movement never waits.
+    fn wait(&mut self, buttons: u8, now: Instant) -> Duration {
+        if buttons == self.0 {
+            return Duration::ZERO;
+        }
+        let wait = self.1.map_or(Duration::ZERO, |t| (t + CLICK).saturating_duration_since(now));
+        *self = Self(buttons, Some(now + wait));
+        wait
+    }
+}
+
 /// Writer thread: owns the device files and writes every report **in order,
 /// none skipped**: a lost relative move would leave the pointer in the wrong
 /// place, and a drawn unlock pattern needs every point. Files are reopened
@@ -65,6 +86,7 @@ pub(crate) fn writer(output: Arc<Mutex<Output>>, rx: std::sync::mpsc::Receiver<R
     let mut files: HashMap<PathBuf, std::fs::File> = HashMap::new();
     let mut serial: Option<(Output, SerialPort)> = None;
     let mut paused_until: Option<Instant> = None;
+    let mut buttons = Buttons::default();
     while let Ok(r) = rx.recv() {
         let out = output.lock().unwrap().clone();
         if let Report::Probe(reply) = r {
@@ -76,6 +98,9 @@ pub(crate) fn writer(output: Arc<Mutex<Output>>, rx: std::sync::mpsc::Receiver<R
         }
         if paused_until.is_some_and(|t| Instant::now() < t) {
             continue;
+        }
+        if let Report::Mouse(b) = &r {
+            std::thread::sleep(buttons.wait(b.first().copied().unwrap_or(0), Instant::now()));
         }
         let res = match &out {
             Output::Gadget { keyboard, mouse } => {
@@ -493,6 +518,33 @@ mod tests {
         assert_eq!(read_n(&mut far, 14), adapter::ch9329::keyboard(&[0, 0, 0x0A, 0x0D, 0x11, 0x13, 0, 0]));
         assert!(ask(&tx).recv_timeout(Duration::from_secs(3)).is_ok(), "the writer got through all three");
         assert_eq!(*err.lock().unwrap(), None);
+    }
+
+    /// D238: a tap in an app is a press and a release at the same moment. On the wire, the press
+    /// lasts long enough for a slow source, also in a double tap. Movement does not wait.
+    #[test]
+    fn a_tap_holds_the_button_long_enough_for_a_slow_source() {
+        let (mut far, port) = pty();
+        let (tx, _, _err) = start(Output::Serial { adapter: Adapter::Ch9329, port, baud: 9600 });
+        for b in [1, 0, 1, 0] {
+            tx.send(Report::Mouse(rel_report(b, 0, 0, 0).to_vec())).unwrap();
+        }
+        let mut at = vec![];
+        for b in [1, 0, 1, 0] {
+            assert_eq!(read_n(&mut far, 11), adapter::ch9329::mouse_rel(&rel_report(b, 0, 0, 0)));
+            at.push(Instant::now());
+        }
+        for t in at.windows(2) {
+            assert!(t[1] - t[0] >= Duration::from_millis(30), "{:?}", t[1] - t[0]);
+        }
+        let now = Instant::now();
+        let mut b = Buttons::default();
+        assert_eq!(b.wait(0, now), Duration::ZERO, "movement without a button");
+        assert_eq!(b.wait(1, now), Duration::ZERO, "the press goes out at once");
+        assert_eq!(b.wait(1, now), Duration::ZERO, "a drag moves without a wait");
+        assert_eq!(b.wait(0, now + Duration::from_millis(10)), CLICK - Duration::from_millis(10));
+        assert_eq!(b.wait(1, now + Duration::from_secs(1)), Duration::ZERO, "a real click has its own length");
+        assert_eq!(b.wait(0, now + Duration::from_secs(2)), Duration::ZERO);
     }
 
     /// The probe is answered by a pretend bridge; a silent port and a port

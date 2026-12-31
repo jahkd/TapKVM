@@ -126,8 +126,9 @@ Rules:
 | **Ctrl+W** / **Ctrl+Q** | Back to the server list / quit. While you control the source, Quit (and closing the window) first asks for confirmation (*Quit while controlling the source?*). To stop this question, turn off Preferences → *ask before closing while controlling a source* (on by default) |
 | **F1** | The list of shortcuts |
 | **Ctrl+Alt+C** / **Ctrl+Alt+R** | Take / release remote control (on a Mac: Control+Option+C / Control+Option+R) |
+| **Ctrl+Alt+M** | With a relative mouse: free the pointer for the menus, or hold it again. Control stays (on a Mac: Control+Option+M) |
 
-While the window controls the source, every key goes to the source. Only Ctrl+Alt+R, and Esc in full screen, stay with the client. The other shortcuts work again after you release control.
+While the window controls the source, every key goes to the source. Only Ctrl+Alt+R, Ctrl+Alt+M with a relative mouse, and Esc in full screen stay with the client. The other shortcuts work again after you release control.
 
 ### Remote control
 
@@ -138,7 +139,7 @@ You need the *remote control* permission, and remote control must be on (D44, D4
 - **Mouse type:** the box presents an *absolute* mouse or a *relative* mouse. The absolute mouse is the default: the pointer goes to the exact point. The relative mouse is for sources that ignore absolute pointers. The mouse type is a setting of the box, and the status bar shows it.
   - While you hold remote control, you can change it in **Control → Mouse type** (D125). The client asks first, because the source sees the keyboard and mouse disconnected and connected again. The change also applies to everyone on the box. After the change, take control again.
   - You can also set it on the admin page (Settings → Remote control → Remote control (keyboard/mouse)).
-  - With a relative mouse, the window holds the pointer while you are in control. It sends movement as a connected mouse does. Ctrl+Alt+R releases the pointer. *Control → Reset the pointer position* moves it to a known corner again.
+  - With a relative mouse, the window holds the pointer while you are in control. It sends movement as a connected mouse does. Your clicks go to the source only (D237). Ctrl+Alt+M frees the pointer for the menus, and a click on the picture holds it again. Ctrl+Alt+R releases control. *Control → Reset the pointer position* moves it to a known corner again.
 - On the unencrypted local-network video link, keyboard, mouse and power are not available, because they never go unencrypted. The Control menu says so. To always use the encrypted connection, untick *Use unencrypted video* in the settings of the server.
 
 ### Stream quality

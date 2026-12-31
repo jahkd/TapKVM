@@ -89,12 +89,14 @@ impl Win {
                 .viewports
                 .insert(egui::ViewportId::ROOT, egui::ViewportInfo { events: vec![egui::ViewportEvent::Close], ..Default::default() });
         }
+        a.hold_input(&mut input); // as eframe does (gui_sys.rs)
         let mut out = self.ctx.run_ui(input, |ui| a.draw(ui));
         let mut sh = Shapes::default();
         out.shapes.iter().for_each(|c| collect(&c.shape, &mut sh));
         let Shapes { texts, fills, marks, pictures } = sh;
         let asked = format!(
-            "{:?} {:?}",
+            "{:?} {:?} {:?}",
+            out.platform_output.cursor_icon,
             out.viewport_output.values().flat_map(|v| v.commands.clone()).collect::<Vec<_>>(),
             out.platform_output.commands
         );
@@ -382,10 +384,17 @@ fn the_control_menu_while_watching_and_while_controlling() {
     kvm(&a, |k| k.mode = "relative".into());
     w.frames(&mut a, 2);
     sent(&mut rx);
+    a.perform(Action::FreePointer, &w.ctx.clone()); // the window holds the pointer: free it for the menus
+    w.frames(&mut a, 2);
     w.menu(&mut a, "Control", &["Reset the pointer position"]);
-    assert!(sent(&mut rx).contains(&Control::KvmRehome), "(the clicks themselves went to the source as mouse buttons)");
+    assert_eq!(sent(&mut rx), vec![Control::KvmRehome], "and no click went to the source");
     a.shared.lock().unwrap().tune = None;
     assert!(w.peek(&mut a, "Control", &["Mouse type"]).has("This box is older"));
+    if a.grabbed {
+        // A menu closed with a click on the picture: the window holds the pointer again.
+        a.perform(Action::FreePointer, &w.ctx.clone());
+        w.frames(&mut a, 2);
+    }
     w.menu(&mut a, "Control", &["Release control"]);
     assert!(sent(&mut rx).contains(&Control::KvmRelease));
     kvm(&a, |k| k.you = false);
@@ -1143,6 +1152,65 @@ fn the_screenshot_run_draws_every_scene_and_saves_each() {
     }
     assert_eq!(names.iter().filter(|n| n.ends_with(".png")).count(), super::shots::SCENES.len());
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// D237: the hidden pointer stays on the button that took control, which is "Release
+/// control" then. A click for the source gave control back, on each click there.
+#[test]
+fn a_click_with_the_held_mouse_goes_to_the_source_only() {
+    let (mut a, mut rx) = playing(true);
+    let mut w = Win::new();
+    kvm(&a, |k| k.mode = "relative".into());
+    w.click(&mut a, "🖱 Take control");
+    kvm(&a, |k| k.you = true);
+    let p = w.frames(&mut a, 3);
+    assert!(a.grabbed && p.asked.starts_with("None "), "held and hidden: {}", p.asked);
+    // Everywhere in the window: the toolbar, the menus and the picture.
+    let places: Vec<_> = p.texts.iter().map(|(_, r)| r.center()).collect();
+    assert!(places.len() > 8, "{}", p.all());
+    for at in places {
+        sent(&mut rx);
+        w.press(&mut a, at);
+        let button = |buttons| Control::KvmMove { dx: 0, dy: 0, buttons, wheel: 0 };
+        assert_eq!(sent(&mut rx), vec![button(1), button(0)], "at {at:?}");
+        assert!(a.grabbed && a.dialog.is_none());
+    }
+    // Free the pointer with the keys: the menus and the buttons work, and control stays.
+    let m = egui::Modifiers { ctrl: true, alt: true, ..Default::default() };
+    let key = egui::Event::Key { key: egui::Key::M, physical_key: Some(egui::Key::M), pressed: true, repeat: false, modifiers: m };
+    let p = w.frame(&mut a, vec![key]);
+    assert!(!a.grabbed && p.asked.contains("CursorGrab(None)") && p.asked.contains("CursorVisible(true)"), "{}", p.asked);
+    assert!(!format!("{:?}", sent(&mut rx)).contains("KeyM"), "the shortcut is not a key for the source");
+    w.click(&mut a, "🔊");
+    assert!(a.audio_ctl.muted());
+    assert!(!sent(&mut rx).iter().any(|c| matches!(c, Control::KvmMove { .. } | Control::KvmRelease)));
+    // A click on the picture holds it again, and is not a click for the source.
+    let on = w.frames(&mut a, 2).pictures.last().map_or(egui::pos2(640.0, 400.0), |r| r.center());
+    w.press(&mut a, on);
+    assert!(a.grabbed && !sent(&mut rx).iter().any(|c| matches!(c, Control::KvmMove { .. })));
+    // Free, then the button gives control back.
+    a.perform(Action::FreePointer, &w.ctx.clone());
+    w.frames(&mut a, 2);
+    w.click(&mut a, "Release control");
+    assert!(sent(&mut rx).contains(&Control::KvmRelease));
+}
+
+/// The end of the connection gives the pointer back: its message needs a click.
+#[test]
+fn a_held_mouse_is_free_when_the_connection_ends() {
+    let (mut a, _rx) = playing(true);
+    let mut w = Win::new();
+    kvm(&a, |k| {
+        k.mode = "relative".into();
+        k.you = true;
+    });
+    w.frames(&mut a, 2);
+    assert!(a.grabbed);
+    a.shared.lock().unwrap().fatal = Some("disconnected by server: device removed".into());
+    w.frames(&mut a, 2);
+    assert!(!a.grabbed);
+    w.press(&mut a, egui::pos2(640.0, 400.0));
+    assert!(matches!(a.screen, Screen::Servers));
 }
 
 #[test]

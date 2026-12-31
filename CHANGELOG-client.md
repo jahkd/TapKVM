@@ -38,6 +38,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ### Fixed
 
+- **Desktop: a click no longer ends control (D237).** With the relative mouse type, the hidden pointer could stand on *Release control*, and a click for the source pressed it. The mouse now belongs to the source only. **Ctrl+Alt+M** frees the pointer for the menus, and control stays.
 - **Android: a green picture (D234).** On some devices, the video hardware showed only green and reported no error. The app now sees this, changes to software and says so.
 - **Android: buttons keep their text on one line with large text.** On the empty list, *Type address* was broken over two lines beside *Scan code*. Now it goes to the next row. In Settings, *Video decoding* becomes a list when its three buttons have no room.
 - Android: *Add box* does not cover the buttons of the empty list. *Type address* does the same there.

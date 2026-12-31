@@ -971,6 +971,12 @@ pub struct TapKvmApp {
     auto_joins: u64,
     /// The window holds the pointer (relative mouse while in control).
     grabbed: bool,
+    /// The hold began: egui must forget where the pointer is, or what is there stays lit.
+    pointer_gone: bool,
+    /// The events of this frame while the pointer is held, the clicks too (`hold_input`).
+    held: Option<Vec<egui::Event>>,
+    /// The user freed the pointer for the menus and is still in control (D237).
+    pointer_free: bool,
     /// Take control once the encrypted link is up: Take control was asked for
     /// on the unencrypted video link, which carries video only (D62, D133).
     take_when_secure: bool,
@@ -1092,6 +1098,9 @@ impl TapKvmApp {
             auto_took: false,
             auto_joins: 0,
             grabbed: false,
+            pointer_gone: false,
+            held: None,
+            pointer_free: false,
             take_when_secure: false,
         }
     }
@@ -2129,7 +2138,7 @@ impl TapKvmApp {
             self.notify(tapkvm_reach::restart::CALLED_OFF.into());
         }
         let ctx = ui.ctx().clone();
-        if ctx.input(|i| i.events.iter().any(by_a_person)) {
+        if ctx.input(|i| i.events.iter().any(by_a_person)) || self.held.iter().flatten().any(by_a_person) {
             self.last_touch = Instant::now();
         }
         self.poll_results();
@@ -2242,6 +2251,24 @@ impl TapKvmApp {
         if let Some((t, until)) = &self.toast {
             boxed_text(p, room, egui::Align2::LEFT_BOTTOM, t.clone(), egui::FontId::proportional(15.0));
             p.ctx().request_repaint_after(until.saturating_duration_since(Instant::now()));
+        }
+    }
+
+    /// Before each frame. While the window holds the pointer, the mouse is that of the source (D237).
+    /// The hidden pointer stays where it was, often on "Release control": without this, a click
+    /// for the source is a click on that button too.
+    fn hold_input(&mut self, input: &mut egui::RawInput) {
+        self.held = None;
+        if !self.grabbed || self.dialog.is_some() || !matches!(self.screen, Screen::Player) {
+            return;
+        }
+        self.held = Some(input.events.clone());
+        // A button can be down since before the hold: its release passes.
+        input.events.retain(|e| {
+            !matches!(e, egui::Event::PointerMoved(_) | egui::Event::PointerButton { pressed: true, .. } | egui::Event::MouseWheel { .. })
+        });
+        if std::mem::take(&mut self.pointer_gone) {
+            input.events.push(egui::Event::PointerGone);
         }
     }
 
@@ -2404,11 +2431,13 @@ impl TapKvmApp {
         if kvm.you != self.kvm_was_you {
             self.kvm_in.reset();
             self.kvm_was_you = kvm.you;
+            self.pointer_free = false;
             self.kvm_taken_in_fullscreen = kvm.you && self.fullscreen;
             if kvm.you {
                 self.notify(if kvm.mode == "relative" {
                     format!(
-                        "Remote control on. The box presents a relative mouse, so this window holds the pointer. {} releases.",
+                        "Remote control on. The box presents a relative mouse, so this window holds the pointer. {} frees it for the menus. {} gives control back.",
+                        actions::keys(&Action::FreePointer),
                         actions::keys(&Action::ReleaseControl)
                     )
                 } else {
@@ -2547,7 +2576,13 @@ impl TapKvmApp {
             // Keyboard and mouse for the source. With a relative mouse the
             // window holds the pointer and sends movement, like a real mouse.
             let relative = kvm.you && kvm.mode == "relative";
-            let capture = relative && self.dialog.is_none() && ctx.input(|i| i.focused);
+            // A click on the picture holds the pointer again. This click is not for the source.
+            let free = self.pointer_free;
+            if free && resp.clicked() {
+                self.pointer_free = false;
+            }
+            let capture =
+                relative && !self.pointer_free && connected && fatal.is_none() && self.dialog.is_none() && ctx.input(|i| i.focused);
             if capture != self.grabbed {
                 if capture {
                     // Not every system can lock the pointer in place; keeping it inside the window always works.
@@ -2555,6 +2590,7 @@ impl TapKvmApp {
                     ctx.send_viewport_cmd(egui::ViewportCommand::CursorGrab(egui::CursorGrab::Locked));
                     ctx.send_viewport_cmd(egui::ViewportCommand::CursorVisible(false));
                     self.grabbed = true;
+                    self.pointer_gone = true;
                 } else {
                     self.release_pointer(ctx);
                 }
@@ -2569,8 +2605,13 @@ impl TapKvmApp {
             if kvm.you && self.dialog.is_none() {
                 self.kvm_in.opts.relative = relative;
                 self.kvm_in.opts.source_px_per_point = if pic.width() > 0.0 && source_w > 0.0 { source_w / pic.width() } else { 1.0 };
-                let events = ctx.input(|i| i.events.clone());
-                let hovered = resp.hovered() || resp.dragged() || self.grabbed;
+                let mut events = ctx.input(|i| i.events.clone());
+                if let Some(mut held) = self.held.take() {
+                    // Without the keys that a shortcut of the client took.
+                    held.retain(|e| !matches!(e, egui::Event::Key { .. }) || events.contains(e));
+                    events = held;
+                }
+                let hovered = (resp.hovered() || resp.dragged() || self.grabbed) && !(relative && free);
                 for m in self.kvm_in.frame(&events, pic, hovered) {
                     self.kvm_send(m);
                 }
@@ -2580,9 +2621,12 @@ impl TapKvmApp {
                 if std::mem::take(&mut self.kvm_in.no_text) {
                     self.notify("The clipboard has no text".into());
                 }
-                if resp.hovered() {
+                if self.grabbed {
+                    // Always: any other icon makes the system show the pointer again.
+                    ctx.set_cursor_icon(egui::CursorIcon::None);
+                } else if resp.hovered() {
                     ctx.set_cursor_icon(match profile.cursor {
-                        _ if self.grabbed => egui::CursorIcon::None,
+                        _ if self.pointer_free => egui::CursorIcon::Default,
                         LocalCursor::Crosshair => egui::CursorIcon::Crosshair,
                         LocalCursor::Arrow => egui::CursorIcon::Default,
                         LocalCursor::Hidden => egui::CursorIcon::None,

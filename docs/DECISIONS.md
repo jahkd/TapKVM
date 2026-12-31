@@ -3787,3 +3787,24 @@ ChromeOS and FydeOS run Android apps in windows, with a keyboard and a mouse or 
 | Relative mouse type with a real mouse | the pointer stops at the edge; **the app captures the mouse** | A click on the picture starts it. Ctrl+Alt+R ends it | A pointer that moves by steps needs movements without an end |
 | When it captures | always; **only with a real keyboard** | A tablet with only a mouse keeps the pointer of Android | The shortcut must be there to get the mouse back |
 | A touchpad while the app has the mouse | calculate movements from the places of the fingers; **give the capture back** | The pointer of the system moves it | Then its speed and its gestures are those of the system |
+
+## D237 — A held mouse belongs to the source only (2026-12-31)
+
+With the relative mouse type, the window of the desktop client holds the pointer and hides it. The pointer stays where it was, and that is often the button that took control. This button is then *Release control*. A click for the source was a click on this button too, and control ended.
+
+| Question | Options (chosen in bold) | Result | Reason |
+|---|---|---|---|
+| Clicks while the window holds the pointer | to the window and the source; **to the source only** | `hold_input` takes the pointer events before egui gets them | No button of the window can react to a pointer that nobody sees |
+| The menus in control | release control first; **keys that free the pointer** | Ctrl+Alt+M frees the pointer, and control stays. A click on the picture holds it again | *Mouse type*, *Macros* and *Power* need control |
+| The same keys with an absolute mouse | the client takes them; **they go to the source** | Nothing changes with the absolute type | There is no pointer to free |
+| The end of the connection | the pointer stays held; **it is free** | The message needs a click | The window must not ignore this click |
+
+## D238 — The box gives each click a length (2026-12-31)
+
+A tap in the phone apps sends the press and the release of the button at the same moment. On the wire, the press lasts about 1 ms. A source that looks at its mouse less frequently can miss the click.
+
+| Question | Options (chosen in bold) | Result | Reason |
+|---|---|---|---|
+| Where the length comes from | each app; **the box, before the USB port or the adapter** | `Buttons` in the writer thread | It works for each app and for the admin page, also for older apps |
+| The length | 10 ms; **40 ms**; 100 ms | A press and a release last 40 ms or more | It is shorter than a click of a hand, and two taps are still a double click |
+| What waits | each report; **only a change of the buttons** | Movement and drags have no delay | A drawn pattern must stay smooth |

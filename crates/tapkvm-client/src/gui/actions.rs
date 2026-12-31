@@ -31,6 +31,8 @@ pub enum Action {
     // ---- remote control
     TakeControl,
     ReleaseControl,
+    /// Relative mouse: the pointer comes back for the menus, and control stays (D237).
+    FreePointer,
     TypeClipboard,
     TypeText,
     /// An entry of `kvm_input::SPECIAL_KEYS`.
@@ -103,6 +105,10 @@ pub fn shortcuts() -> Vec<Shortcut> {
         Shortcut {
             in_control: true,
             ..s(CTRL_ALT, Key::R, Action::ReleaseControl, "Ctrl+Alt+R", "Give control back (works while controlling)")
+        },
+        Shortcut {
+            in_control: true,
+            ..s(CTRL_ALT, Key::M, Action::FreePointer, "Ctrl+Alt+M", "Relative mouse: free the pointer for the menus, or hold it again")
         },
     ]
 }

@@ -300,6 +300,15 @@ impl TapKvmApp {
                 }
             }
             Action::ReleaseControl => self.kvm_send(Control::KvmRelease),
+            Action::FreePointer => {
+                self.pointer_free = !self.pointer_free;
+                for m in self.kvm_in.all_up() {
+                    self.kvm_send(m);
+                }
+                if self.pointer_free {
+                    self.notify("The mouse is free for the menus. Click the picture to control the source again.".into());
+                }
+            }
             Action::TypeClipboard => {
                 self.kvm_in.type_next_paste = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
@@ -377,7 +386,10 @@ impl TapKvmApp {
                 // Esc leaves full screen even while controlling (D142); in a
                 // window it goes to the source.
                 let esc_out = self.fullscreen && matches!(s.action, Action::LeaveFullscreen);
+                // With an absolute mouse there is no pointer to free: these keys go to the source.
+                let nothing_held = matches!(s.action, Action::FreePointer) && !self.grabbed && !self.pointer_free;
                 if (in_control && !s.in_control && !esc_out)
+                    || nothing_held
                     || (typing && s.mods == egui::Modifiers::NONE)
                     || (self.dialog.is_some() && s.key != egui::Key::Escape)
                 {

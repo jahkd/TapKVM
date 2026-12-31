@@ -123,3 +123,4 @@ removed crates/tapkvm-client/src/record.rs::tests::no_sound_leaves_no_sound_file
 removed crates/tapkvm-client/src/record.rs::tests::a_folder_that_cannot_be_written_is_named | D227: crates/tapkvm-proto/src/record_tests.rs, the same name
 removed crates/tapkvm-server/src/mkv.rs::tests::file_structure | D227: crates/tapkvm-proto/src/mkv.rs, the same name
 removed android/src/live_tests.rs::the_box_hears_what_this_phone_decodes | D231: crates/tapkvm-mobile/src/live_tests.rs, the same name (its output also has the sound and the recording, D226 and D227)
+removed android/app/src/test/kotlin/org/tapkvm/android/AppModelTest.kt::AppModelTest::typingSendsTheTextAddedAndBackspacesForTheTextRemoved | D235: the text goes out with Send: ScreensTest.theTextGoesToTheSourceWithSend

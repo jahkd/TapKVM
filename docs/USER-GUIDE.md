@@ -257,7 +257,7 @@ While you watch:
 | **S** | Statistics (frame rate, bitrate, video decoder, errors, audio sync) |
 | **P** | Save a snapshot (PNG) to your Pictures folder |
 | **R** / *File → Start recording* | Record the picture and sound into one video file (`.mkv`) in Videos/TapKVM, or to the snapshots folder set in Preferences. **R** again (*File → Stop recording*) stops |
-| **🖱 Take control** | For people with the remote-control permission: mouse and keyboard go to the source (§7). **Ctrl+Alt+R** gives back control |
+| **🖱 Take control** | For people with the remote-control permission: mouse and keyboard go to the source (§7). **Ctrl+Alt+R** gives back control. With a relative mouse, **Ctrl+Alt+M** frees the pointer for the menus |
 
 By default, the app **stretches the picture to the window**. *View → Picture
 size* changes it for the box that you watch (*Stretch to window*, *Fit to
