@@ -570,7 +570,7 @@ private fun Gestures(m: AppModel) {
     Title("Gestures")
     Small("While you control the source:")
     val rows = listOf("Tap" to "Click", "Double tap" to "Double click", "Long press, or tap with two fingers" to "Right click", "Tap with three fingers" to "Middle click", "Move two fingers up or down" to "Turn the wheel") +
-        if (m.stream.relative) listOf("Move one finger" to "Move the pointer, as on a touchpad", "Long press, then move" to "Drag") else listOf("Move one finger" to "Drag")
+        if (m.stream.relative) listOf("Move one finger" to "Move the pointer, as on a touchpad", "Tap, then touch again and move" to "Drag", "Long press, then move" to "Drag") else listOf("Move one finger" to "Drag")
     Column {
         for ((what, does) in rows) ListItem(supportingContent = { Text(does) }, colors = ListItemDefaults.colors(containerColor = Color.Transparent)) { Text(what) }
     }

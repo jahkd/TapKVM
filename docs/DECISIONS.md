@@ -3808,3 +3808,16 @@ A tap in the phone apps sends the press and the release of the button at the sam
 | Where the length comes from | each app; **the box, before the USB port or the adapter** | `Buttons` in the writer thread | It works for each app and for the admin page, also for older apps |
 | The length | 10 ms; **40 ms**; 100 ms | A press and a release last 40 ms or more | It is shorter than a click of a hand, and two taps are still a double click |
 | What waits | each report; **only a change of the buttons** | Movement and drags have no delay | A drawn pattern must stay smooth |
+
+## D239 — The same gestures in each app (2026-12-31)
+
+The phone apps have gestures for the mouse of the source (D229). A touchpad and the touchscreen of a computer did not have all of them.
+
+| Question | Options (chosen in bold) | Result | Reason |
+|---|---|---|---|
+| Drag with the relative type | after a long press; **also directly after a tap** | Tap, touch again and move | The touchpads of laptops work like this |
+| Two fingers on a touchpad, from Android 14 | ignore them; **turn the wheel** | The app reads the movement that Android reports | Android does not report it as a wheel |
+| A click of a touchpad that asks for the capture | the capture takes the release; **the release goes to the source** | No button stays down | The touchpad reports places of fingers while it is captured |
+| Touchscreens in the desktop client | the first finger is the left button; **the gestures of the phone apps** | `touch.rs`, with the same rules | A tap with two fingers was a left click, and the relative type did not move |
+| A touch while the window holds the pointer | to the source only; **to what is under the finger** | *Release control* works with a finger | A screen on a wall can have no keyboard |
+| Touchpads in the desktop client | own gestures; **those of the system** | No change | macOS, Windows and Linux make the right button and the wheel of them |

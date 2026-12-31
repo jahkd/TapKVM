@@ -9,11 +9,15 @@ import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.TrackpadButton
+import androidx.compose.ui.test.performTrackpadInput
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.MouseButton
 import androidx.compose.ui.geometry.Offset
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.os.Build
+import android.os.SystemClock
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -188,7 +192,8 @@ class ScreensTest {
             v.rootView.dispatchCapturedPointerEvent(event(MotionEvent.ACTION_SCROLL, 0f, 0f, 0, -1f, mouse))
             assertEquals(listOf("by 25.0 -10.0 0", "by 0.0 0.0 2", "turn 0 -1"), said)
             v.rootView.dispatchCapturedPointerEvent(event(MotionEvent.ACTION_MOVE, 300f, 200f, 0, 0f, InputDevice.SOURCE_TOUCHPAD))
-            assertEquals("the place of a finger is no movement", 3, said.size)
+            assertEquals("the place of a finger is no movement, and no button stays down", "by 0.0 0.0 0", said.last())
+            assertEquals(4, said.size)
         }
         rule.waitUntil("a touchpad gives the mouse back", 5000) { !v.hasPointerCapture() }
     }
@@ -235,6 +240,92 @@ class ScreensTest {
         rule.runOnIdle { assertEquals("one click", listOf("1", "0"), said()) }
         picture.performMouseInput { scroll(1f) }
         rule.runOnIdle { said().let { assertEquals("down, one time: $it", listOf("0 wheel -1"), it.filter { s -> "wheel" in s }) } }
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun twoFingersOnATouchpadAreTheWheelAndTheRightButton() {
+        e.boxes = SIGNED_IN
+        e.stream = e.stream.replace("\"control\":false", "\"control\":true")
+        m.poll()
+        m.open(m.boxes.single())
+        m.poll()
+        lateinit var root: View
+        show {
+            root = LocalView.current
+            ViewerScreen(m, m.screen as Screen.Viewer, {}) {}
+        }
+        val picture = rule.onNodeWithTag("picture")
+        fun said() = e.calls.filter { it.startsWith("pointer") }.map { it.split(' ', limit = 4)[3] }.also { e.calls.clear() }
+        // Two fingers on a touchpad (D239): the wheel, never a drag. A tap with two is the right button.
+        rule.runOnIdle { e.calls.clear() }
+        // The fingers move down, and the content goes with them: the wheel turns up.
+        val step = 24 * root.resources.displayMetrics.density
+        if (Build.VERSION.SDK_INT >= 34) {
+            picture.performTrackpadInput {
+                moveTo(center)
+                panStart()
+                repeat(4) { panMoveBy(Offset(0f, step)) }
+                panEnd()
+            }
+        } else {
+            // What Android 13 makes of them: the mouse, as a finger, without a button.
+            val c = picture.fetchSemanticsNode().boundsInRoot.center
+            val began = SystemClock.uptimeMillis()
+            fun raw(action: Int, y: Float) {
+                val prop = MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_FINGER }
+                val at = MotionEvent.PointerCoords().apply { x = c.x; this.y = y; pressure = 1f }
+                val now = SystemClock.uptimeMillis()
+                rule.runOnUiThread { root.dispatchTouchEvent(MotionEvent.obtain(began, now, action, 1, arrayOf(prop), arrayOf(at), 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_MOUSE, 0)) }
+            }
+            raw(MotionEvent.ACTION_DOWN, c.y)
+            repeat(4) { raw(MotionEvent.ACTION_MOVE, c.y + (it + 1) * step + 0.5f) }
+            raw(MotionEvent.ACTION_UP, c.y + 4 * step + 0.5f)
+        }
+        rule.runOnIdle {
+            said().let {
+                assertEquals("$it", 4, it.count { s -> s.endsWith("wheel 1") })
+                assertTrue("no button: $it", it.all { s -> s.startsWith("0") })
+            }
+        }
+        picture.performTrackpadInput { moveTo(center + Offset(5f, 5f)) }
+        rule.runOnIdle { said() }
+        picture.performTrackpadInput { press(TrackpadButton.Secondary) }
+        picture.performTrackpadInput { release(TrackpadButton.Secondary) }
+        rule.runOnIdle { assertEquals(listOf("2", "0"), said()) }
+    }
+
+    @Test
+    fun theRelativeTypeClicksAndDragsWithTheFingers() {
+        // On the screen, as a hand does it, with the source of a DVR (D238, D239).
+        e.boxes = SIGNED_IN
+        e.stream = e.stream.replace("\"control\":false", "\"control\":true,\"mouse\":\"relative\"")
+        m.poll()
+        m.open(m.boxes.single())
+        m.poll()
+        show { ViewerScreen(m, m.screen as Screen.Viewer, {}) {} }
+        val picture = rule.onNodeWithTag("picture")
+        fun buttons() = e.calls.filter { it.startsWith("moved") }.map { it.split(' ')[3] }.also { e.calls.clear() }
+        rule.runOnIdle { e.calls.clear() }
+        picture.performTouchInput { down(center); up() }
+        rule.runOnIdle { assertEquals("a tap", listOf("1", "0"), buttons()) }
+        rule.mainClock.advanceTimeBy(1000)
+        picture.performTouchInput {
+            advanceEventTime(1000)
+            down(0, center); down(1, center + Offset(60f, 0f)); up(0); up(1)
+        }
+        rule.runOnIdle { assertEquals("a tap with two fingers", listOf("2", "0"), buttons()) }
+        picture.performTouchInput {
+            advanceEventTime(1000)
+            down(center); up()
+            advanceEventTime(80)
+            down(center)
+            repeat(5) { moveBy(Offset(30f, 0f)) }
+            up()
+        }
+        rule.runOnIdle {
+            buttons().let { assertTrue("a tap, then a drag: $it", it.take(2) == listOf("1", "0") && it.last() == "0" && it.drop(2).dropLast(1).let { d -> d.isNotEmpty() && d.all { b -> b == "1" } }) }
+        }
     }
 
     @Test

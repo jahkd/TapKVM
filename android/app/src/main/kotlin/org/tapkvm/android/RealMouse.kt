@@ -71,18 +71,34 @@ fun buttonsOf(b: PointerButtons): Int =
     (if (b.isPrimaryPressed) LEFT else 0) or (if (b.isSecondaryPressed) RIGHT else 0) or (if (b.isTertiaryPressed) MIDDLE else 0)
 
 /** Feeds a real mouse to [RealMouse], before the fingers see its events. [bottom]: the pointer is at the lower edge. */
-suspend fun PointerInputScope.realMouse(out: RealMouseOut, relative: Boolean, bottom: () -> Unit, pressed: () -> Unit = {}) {
+/** [pan]: two fingers on a touchpad that move this far are one step of the wheel. */
+suspend fun PointerInputScope.realMouse(out: RealMouseOut, relative: Boolean, pan: Float, bottom: () -> Unit, pressed: () -> Unit = {}) {
     val mouse = RealMouse(out, relative)
     try {
         awaitPointerEventScope {
+            // Where two fingers on a touchpad were (before Android 14).
+            var swipe: Float? = null
             while (true) {
                 val e = awaitPointerEvent(PointerEventPass.Initial)
-                val c = e.changes.firstOrNull { it.type == PointerType.Mouse } ?: continue
+                // A touchpad can say that it is a finger. A touchscreen has another source.
+                val pad = e.motionEvent?.isFromSource(InputDevice.SOURCE_MOUSE) == true
+                val c = e.changes.firstOrNull { pad || it.type == PointerType.Mouse } ?: continue
                 val (w, h) = size.width.toFloat() to size.height.toFloat()
                 if (w <= 0f || h <= 0f) continue
+                // Before Android 14, two fingers on a touchpad are a press without a button. The
+                // place moves with the content, so it is the wheel and not a drag (D239).
+                if (e.type == PointerEventType.Press && e.motionEvent?.buttonState == 0) swipe = c.position.y
+                swipe?.let {
+                    mouse.wheel((it - c.position.y) / pan)
+                    swipe = if (c.pressed) c.position.y else null
+                    e.changes.forEach { c -> c.consume() }
+                }
+                if (swipe != null || e.type == PointerEventType.Release && e.changes.all { it.isConsumed }) continue
                 if (e.type == PointerEventType.Exit && buttonsOf(e.buttons) == 0) mouse.gone() else mouse.move(c.position.x / w, c.position.y / h, buttonsOf(e.buttons))
                 if (e.type == PointerEventType.Press) pressed()
                 if (e.type == PointerEventType.Scroll) mouse.wheel(c.scrollDelta.y)
+                // Two fingers on a touchpad, from Android 14 (D239): pixels, not steps of a wheel.
+                if (e.type == PointerEventType.PanMove) mouse.wheel(c.panOffset.y / pan)
                 if (c.position.y >= h - 2) bottom()
                 e.changes.forEach { it.consume() }
             }
@@ -106,11 +122,12 @@ class CapturedMouse(private val shown: () -> View?, private val out: RealMouseOu
     private var rest = 0f
 
     private var taken: View? = null
+    private var touchpad = false
 
     /** Android gives the movements to the view with the focus: this is the picture itself. */
     fun take() {
         val view = shown() ?: return
-        if (view.hasPointerCapture() || view.resources.configuration.keyboard != Configuration.KEYBOARD_QWERTY) return
+        if (touchpad || view.hasPointerCapture() || view.resources.configuration.keyboard != Configuration.KEYBOARD_QWERTY) return
         taken = view
         view.isFocusableInTouchMode = true
         view.defaultFocusHighlightEnabled = false
@@ -130,15 +147,18 @@ class CapturedMouse(private val shown: () -> View?, private val out: RealMouseOu
 
     private fun event(e: MotionEvent): Boolean {
         // A touchpad tells the places of the fingers here, not movements: without capture, Android makes a pointer of them.
+        val b = (if (e.isButtonPressed(MotionEvent.BUTTON_PRIMARY)) LEFT else 0) or
+            (if (e.isButtonPressed(MotionEvent.BUTTON_SECONDARY)) RIGHT else 0) or
+            (if (e.isButtonPressed(MotionEvent.BUTTON_TERTIARY)) MIDDLE else 0)
         if (!e.isFromSource(InputDevice.SOURCE_MOUSE_RELATIVE)) {
+            touchpad = true
             leave()
+            // The click that asked for the capture can end here: the button must not stay down.
+            out.by(0f, 0f, b)
             return true
         }
         val (w, h) = size()
         if (w <= 0 || h <= 0) return true
-        val b = (if (e.isButtonPressed(MotionEvent.BUTTON_PRIMARY)) LEFT else 0) or
-            (if (e.isButtonPressed(MotionEvent.BUTTON_SECONDARY)) RIGHT else 0) or
-            (if (e.isButtonPressed(MotionEvent.BUTTON_TERTIARY)) MIDDLE else 0)
         if (e.actionMasked == MotionEvent.ACTION_SCROLL) {
             rest += e.getAxisValue(MotionEvent.AXIS_VSCROLL)
             val steps = rest.toInt()

@@ -454,7 +454,7 @@ private fun Picture(m: AppModel, surface: (Surface?) -> Unit, modifier: Modifier
                 .testTag("picture")
                 // Before the fingers: a real mouse at a tablet or a computer with Android apps (D233).
                 .pointerInput(m.stream.control, m.stream.relative) {
-                    if (m.stream.control) realMouse(m.realMouse, m.stream.relative, { m.edge() }) { if (m.stream.relative) captured.take() }
+                    if (m.stream.control) realMouse(m.realMouse, m.stream.relative, WHEEL_STEP.toPx(), { m.edge() }) { if (m.stream.relative) captured.take() }
                 }
                 .pointerInput(m.stream.control, m.stream.relative) {
                     if (m.stream.control) {

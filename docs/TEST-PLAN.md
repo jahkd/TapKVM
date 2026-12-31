@@ -129,6 +129,7 @@ Then deploy a **development** build to the device:
 - [ ] Phone or tablet: sign in to a saved box with a typed pairing code (D232).
 - [ ] Android app: a default box with *Start after boot*, then with *Kiosk mode*. Start the device again. The box opens in full screen without control (D232).
 - [ ] Tablet with a real keyboard and mouse: move, right click, wheel, *Esc*, a held key, Ctrl+Alt+R (D233).
+- [ ] Gestures (D239) on a phone, on the touchpad of a Chromebook and on the touchscreen of a computer. Do each one: tap, tap with two fingers, two fingers up and down, tap then drag. Use both mouse types.
 - [ ] Desktop client with the relative mouse type: click *Take control*, then click many times. Control stays. Ctrl+Alt+M frees the pointer, and a click on the picture holds it again (D237).
 - [ ] Chromebook or FydeOS: change the size of the window while a box is open, then use the mouse, the touchpad and the keyboard. Do the same with the relative mouse type (D236).
 - [ ] Android app: a snapshot and a recording are in the gallery. The recording plays with sound (D227).

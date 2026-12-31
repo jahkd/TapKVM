@@ -21,7 +21,7 @@ extension AppModel: MouseOut {}
 /// - a tap clicks, a long press is a right click, a tap with three fingers is a middle click;
 /// - two fingers turn the wheel, a tap with two is a right click;
 /// - one finger drags with the left button. With the `relative` mouse type it moves the pointer
-///   as on a touchpad, and drags after a long press.
+///   as on a touchpad, and drags after a long press or directly after a tap (`again`, D239).
 @MainActor
 final class TouchMouse {
     private let out: MouseOut
@@ -29,6 +29,7 @@ final class TouchMouse {
     private let size: CGSize
     private let slop: CGFloat
     private let step: CGFloat
+    private let again: Bool
     private var start = CGPoint.zero
     private var at = CGPoint.zero
     private var last = 0
@@ -38,8 +39,8 @@ final class TouchMouse {
     private var held = false
     private var rest: CGFloat = 0
 
-    init(_ out: MouseOut, relative: Bool, size: CGSize, slop: CGFloat = 10, step: CGFloat = 24) {
-        (self.out, self.relative, self.size, self.slop, self.step) = (out, relative, size, slop, step)
+    init(_ out: MouseOut, relative: Bool, size: CGSize, slop: CGFloat = 10, step: CGFloat = 24, again: Bool = false) {
+        (self.out, self.relative, self.size, self.slop, self.step, self.again) = (out, relative, size, slop, step, again)
     }
 
     /// Whether a long press can still come.
@@ -75,7 +76,7 @@ final class TouchMouse {
                 if steps != 0 { out.wheel(sx, sy, Int(steps)) }
             }
         } else if relative {
-            held = long
+            held = long || again
             let (dx, dy) = part(CGPoint(x: c.x - at.x, y: c.y - at.y))
             out.moveBy(dx, dy, held: held)
         } else {
@@ -89,12 +90,18 @@ final class TouchMouse {
 
     func longPress() { long = true }
 
-    /// The last finger is up. `cancelled`: iOS took the touch away, so it is no click.
-    func end(cancelled: Bool = false) {
-        if held { return release() }
-        if cancelled || moved || most == 0 { return }
+    /// The last finger is up. `cancelled`: iOS took the touch away, so it is no click. True: it was a tap.
+    @discardableResult
+    func end(cancelled: Bool = false) -> Bool {
+        if held {
+            release()
+            return false
+        }
+        if cancelled || moved || most == 0 { return false }
         let (x, y) = part(start)
-        out.click(x, y, most > 2 ? MouseButton.middle : most == 2 || long ? MouseButton.right : MouseButton.left)
+        let button = most > 2 ? MouseButton.middle : most == 2 || long ? MouseButton.right : MouseButton.left
+        out.click(x, y, button)
+        return button == MouseButton.left
     }
 
     private func release() {

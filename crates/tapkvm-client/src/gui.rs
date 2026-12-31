@@ -2262,6 +2262,10 @@ impl TapKvmApp {
         if !self.grabbed || self.dialog.is_some() || !matches!(self.screen, Screen::Player) {
             return;
         }
+        // A finger is not the hidden pointer: it can reach the buttons of the window.
+        if self.kvm_in.touch.active() || input.events.iter().any(|e| matches!(e, egui::Event::Touch { .. })) {
+            return;
+        }
         self.held = Some(input.events.clone());
         // A button can be down since before the hold: its release passes.
         input.events.retain(|e| {
@@ -2612,8 +2616,14 @@ impl TapKvmApp {
                     events = held;
                 }
                 let hovered = (resp.hovered() || resp.dragged() || self.grabbed) && !(relative && free);
-                for m in self.kvm_in.frame(&events, pic, hovered) {
+                let on_picture = (resp.hovered() || resp.dragged()) && !(relative && free);
+                let mut said = self.kvm_in.touches(&mut events, pic, on_picture, ctx.input(|i| i.time));
+                said.extend(self.kvm_in.frame(&events, pic, hovered));
+                for m in said {
                     self.kvm_send(m);
+                }
+                if self.kvm_in.touch.waits() {
+                    ctx.request_repaint_after(Duration::from_millis(50)); // a long press gives no event
                 }
                 if self.kvm_in.type_next_paste {
                     ctx.request_repaint(); // the wait is counted in frames

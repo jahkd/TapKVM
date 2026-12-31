@@ -1195,6 +1195,57 @@ fn a_click_with_the_held_mouse_goes_to_the_source_only() {
     assert!(sent(&mut rx).contains(&Control::KvmRelease));
 }
 
+/// D239: a touchscreen, for example a screen on a wall without a keyboard. egui-winit sends a
+/// touch and, for the first finger, the events of a mouse.
+#[test]
+fn the_fingers_are_the_mouse_and_still_reach_the_buttons_of_the_window() {
+    let (mut a, mut rx) = playing(true);
+    let mut w = Win::new();
+    let touch = |id, phase, pos| egui::Event::Touch { device_id: egui::TouchDeviceId(1), id: egui::TouchId(id), phase, pos, force: None };
+    let b = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+    let tap = |w: &mut Win, a: &mut TapKvmApp, at: egui::Pos2, fingers: u64| {
+        let mut down = vec![touch(1, egui::TouchPhase::Start, at), egui::Event::PointerMoved(at), b(at, true)];
+        down.extend((2..=fingers).map(|i| touch(i, egui::TouchPhase::Start, at + egui::vec2(40.0, 0.0))));
+        w.frame(a, down);
+        let mut up: Vec<_> = (2..=fingers).map(|i| touch(i, egui::TouchPhase::End, at + egui::vec2(40.0, 0.0))).collect();
+        up.extend([touch(1, egui::TouchPhase::End, at), b(at, false), egui::Event::PointerGone]);
+        w.frame(a, up);
+        w.frames(a, 40);
+    };
+    let place = |p: &Painted, t: &str| p.texts.iter().rev().find(|(s, _)| s == t).unwrap().1.center();
+    kvm(&a, |k| k.you = true);
+    let p = w.frames(&mut a, 2);
+    let mid = p.pictures.last().map_or(egui::pos2(640.0, 400.0), |r| r.center());
+    sent(&mut rx);
+    let buttons = |v: Vec<Control>| -> Vec<u8> {
+        v.iter()
+            .map(|c| match c {
+                Control::KvmPointer { buttons, .. } | Control::KvmMove { buttons, .. } => *buttons,
+                c => panic!("{c:?}"),
+            })
+            .collect()
+    };
+    tap(&mut w, &mut a, mid, 1);
+    assert_eq!(buttons(sent(&mut rx)), [1, 0]);
+    tap(&mut w, &mut a, mid, 2);
+    assert_eq!(buttons(sent(&mut rx)), [2, 0], "two fingers: the right button only");
+    // The relative type: one finger moves the pointer, and a button of the window still works.
+    kvm(&a, |k| k.mode = "relative".into());
+    w.frames(&mut a, 2);
+    assert!(a.grabbed);
+    sent(&mut rx);
+    let to = mid + egui::vec2(60.0, 0.0);
+    w.frame(&mut a, vec![touch(1, egui::TouchPhase::Start, mid), egui::Event::PointerMoved(mid), b(mid, true)]);
+    w.frame(&mut a, vec![touch(1, egui::TouchPhase::Move, to), egui::Event::PointerMoved(to)]);
+    w.frame(&mut a, vec![touch(1, egui::TouchPhase::End, to), b(to, false), egui::Event::PointerGone]);
+    let v = sent(&mut rx);
+    assert!(v.iter().any(|c| matches!(c, Control::KvmMove { dx, .. } if *dx > 0)), "{v:?}");
+    assert!(buttons(v).iter().all(|b| *b == 0));
+    let p = w.frames(&mut a, 40);
+    tap(&mut w, &mut a, place(&p, "Release control"), 1);
+    assert_eq!(sent(&mut rx), vec![Control::KvmRelease], "and the tap is no click for the source");
+}
+
 /// The end of the connection gives the pointer back: its message needs a click.
 #[test]
 fn a_held_mouse_is_free_when_the_connection_ends() {

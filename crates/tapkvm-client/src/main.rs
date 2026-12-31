@@ -63,6 +63,7 @@ mod update;
 // When the window client checks for updates and installs them by itself (D170).
 #[cfg(feature = "gui")]
 mod auto_update;
+mod touch;
 #[cfg(all(windows, feature = "gui"))]
 mod winconsole;
 #[cfg(windows)]

@@ -308,6 +308,7 @@ private struct PictureView: UIViewRepresentable {
         private var control = false
         private var relative = false
         private var touch: TouchMouse?
+        private var lastTap = -1.0
         private var down: Set<UITouch> = []
         private var long: Task<Void, Never>?
         private var mouse: RealMouse?
@@ -412,7 +413,8 @@ private struct PictureView: UIViewRepresentable {
             let touches = fingers(touches, event)
             if touches.isEmpty { return }
             if touch == nil {
-                touch = TouchMouse(m, relative: relative, size: bounds.size)
+                let now = event?.timestamp ?? 0
+                touch = TouchMouse(m, relative: relative, size: bounds.size, again: lastTap >= 0 && now - lastTap < 0.3)
                 long = Task { [weak self] in
                     try? await Task.sleep(for: .milliseconds(500))
                     guard let self, !Task.isCancelled, let t = self.touch, t.waits else { return }
@@ -430,7 +432,7 @@ private struct PictureView: UIViewRepresentable {
             let touches = fingers(touches, event, up: true)
             if touches.isEmpty { return }
             down.subtract(touches)
-            if down.isEmpty { finish(cancelled: false) } else { tell() }
+            if down.isEmpty { finish(cancelled: false, at: event?.timestamp ?? 0) } else { tell() }
         }
 
         override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
@@ -452,9 +454,9 @@ private struct PictureView: UIViewRepresentable {
 
         private func tell() { touch?.fingers(down.map { $0.location(in: self) }) }
 
-        private func finish(cancelled: Bool) {
+        private func finish(cancelled: Bool, at: Double = 0) {
             long?.cancel()
-            touch?.end(cancelled: cancelled)
+            lastTap = touch?.end(cancelled: cancelled) == true ? at : -1
             touch = nil
             down = []
         }

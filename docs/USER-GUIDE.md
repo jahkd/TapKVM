@@ -414,7 +414,9 @@ keyboard and mouse, the card shows *ready*.
 2. **Mouse:** move, click, right-click, scroll and drag on the picture.
 3. **Touch (phone/tablet):** tap = click. Touch and move = drag (**draw an unlock pattern** this way).
    Touch and hold still = right-click (menu).
-   In the Android app, two fingers also turn the wheel, and *More*, *Gestures* shows all of them.
+   In the apps, a tap with two fingers is a right click, and two fingers turn the wheel.
+   *More*, *Gestures* on a phone or tablet shows all of them. A touchscreen of a computer has the same gestures.
+   With a relative mouse, one finger moves the pointer. To drag, tap, then touch again and move.
    A real mouse at a tablet works as a mouse, with its right button and its wheel.
 4. **Keyboard:** while you control the device, your typing goes to it.
    A real keyboard at a tablet works too. In the apps, Ctrl+Alt+R gives control back.

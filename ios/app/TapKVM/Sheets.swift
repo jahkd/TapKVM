@@ -467,7 +467,7 @@ private struct GesturesSheet: View {
     private var rows: [(String, String)] {
         [("Tap", "Click"), ("Double tap", "Double click"), ("Long press, or tap with two fingers", "Right click"),
          ("Tap with three fingers", "Middle click"), ("Move two fingers up or down", "Turn the wheel")]
-            + (m.stream.relative ? [("Move one finger", "Move the pointer, as on a touchpad"), ("Long press, then move", "Drag")] : [("Move one finger", "Drag")])
+            + (m.stream.relative ? [("Move one finger", "Move the pointer, as on a touchpad"), ("Tap, then touch again and move", "Drag"), ("Long press, then move", "Drag")] : [("Move one finger", "Drag")])
     }
 
     var body: some View {

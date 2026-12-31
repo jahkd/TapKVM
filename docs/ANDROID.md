@@ -160,7 +160,8 @@ These items work:
   - Two fingers up or down: the wheel.
   - One finger that moves: drag.
   - With the *Relative* mouse type (for DVRs), the picture is a touchpad. One finger
-    moves the pointer. A long press and then a move is a drag.
+    moves the pointer. To drag, tap, then touch again and move (D239). A long press
+    and then a move is a drag too.
 - **The functions of the desktop client (D229)** are in *More*, with the same names:
   *Type the clipboard*, *Macros*, *Mouse type*, *Reset the pointer position*, *Power*
   (*Wake over the network* and *Press the power button*), *Stream quality*, *Connection
@@ -214,6 +215,8 @@ These items work:
   touchscreen. The APK has the code for 64-bit Intel, AMD and ARM processors.
   - With the relative mouse type, click the picture to give the mouse to the
     source. Ctrl+Alt+R gives it back.
+  - On a touchpad, two fingers turn the wheel, and a tap with two fingers is a
+    right click (D239).
   - Kiosk mode needs a system with a Home app that can change. If the system
     has none, the app says so.
 - **Green picture (D234):** if the video hardware shows only green, the app

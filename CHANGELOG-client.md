@@ -25,6 +25,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - **Android: start after boot, and kiosk mode (D232).** Two switches in *Settings → Start*. With *Kiosk mode*, TapKVM is the Home app of a tablet that only shows a box. It connects again by itself and installs updates at night.
 - **Phones and tablets: sign in with the 6 digits of a pairing code.** This is the first form now. The sixth digit signs you in. *Use a password* opens the old form.
 - **Phones and tablets: a real keyboard and mouse (D233).** Movement, right click, wheel and held keys go to the source. *Esc* does not close the viewer. Ctrl+Alt+C takes control and Ctrl+Alt+R gives it back, as in the desktop client.
+- **The same gestures in each app (D239).** A touchscreen of a computer now has the gestures of the phone apps: a tap with two fingers is a right click, and two fingers turn the wheel. With the relative mouse type, a tap and then a touch that moves is a drag. On a touchpad with Android 14 or newer, two fingers turn the wheel.
 - **Chromebooks and computers with Android apps, such as FydeOS (D236).** The mouse and the touchpad work as on a computer, also with the relative mouse type. The window keeps its size when you open a box. The app installs on devices without a camera or a touchscreen.
 - **Phones and tablets: type first, then *Send* (D235).** The text goes to the source as a whole when you select *Send*. Before, each letter went out while you typed.
 - Phones and tablets: *Enter* and *Backspace* keys in the bar with the special keys.

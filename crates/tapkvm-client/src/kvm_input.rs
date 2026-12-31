@@ -121,6 +121,8 @@ pub struct KvmInput {
     pub opts: InputOptions,
     /// Relative mouse: movement not yet sent, in source pixels.
     rel: (f32, f32),
+    /// The fingers on a touchscreen (D239).
+    pub touch: crate::touch::Touch,
 }
 
 /// What the profile and the box's mouse type say about sending input.
@@ -189,6 +191,56 @@ impl KvmInput {
         self.hover = None;
         self.last = Some(at);
         out.push(Control::KvmPointer { x: at.0, y: at.1, buttons: self.buttons, wheel });
+    }
+
+    /// The fingers of a frame. The window makes a mouse of the first finger: these events of the
+    /// pointer leave `events`, or a tap with two fingers is a left click too.
+    pub fn touches(&mut self, events: &mut Vec<Event>, pic: Rect, on_picture: bool, now: f64) -> Vec<Control> {
+        use crate::touch::Act;
+        let any = events.iter().any(|e| matches!(e, Event::Touch { .. }));
+        if !any && !self.touch.active() {
+            return vec![];
+        }
+        let acts = self.touch.frame(events, pic, on_picture, self.opts.relative, now);
+        events.retain(|e| !matches!(e, Event::Touch { .. } | Event::PointerMoved(_) | Event::PointerButton { .. } | Event::PointerGone));
+        let mut out = vec![];
+        for a in acts {
+            let (at, buttons, wheel) = match a {
+                Act::Click(p, b) => {
+                    for buttons in [b, 0] {
+                        self.buttons = buttons;
+                        self.put(&mut out, frac(p, pic), 0);
+                    }
+                    continue;
+                }
+                Act::By(d, held) => {
+                    let k = self.opts.source_px_per_point.clamp(0.05, 20.0);
+                    self.rel.0 += d.x * k;
+                    self.rel.1 += d.y * k;
+                    let held = held as u8;
+                    if held != self.buttons {
+                        self.buttons = held;
+                        out.push(Control::KvmMove { dx: 0, dy: 0, buttons: held, wheel: 0 });
+                    }
+                    self.flush_rel(&mut out, 0);
+                    continue;
+                }
+                Act::Drag(p, held) => (p, held as u8, 0),
+                Act::Wheel(p, steps) => (p, 0, if self.opts.invert_scroll { -steps } else { steps }),
+            };
+            self.buttons = buttons;
+            self.put(&mut out, frac(at, pic), wheel);
+        }
+        out
+    }
+
+    /// The buttons and the wheel, at this place or, with a relative mouse, where the pointer is.
+    fn put(&mut self, out: &mut Vec<Control>, at: (f32, f32), wheel: i8) {
+        if self.opts.relative {
+            out.push(Control::KvmMove { dx: 0, dy: 0, buttons: self.buttons, wheel });
+        } else {
+            self.ptr(out, at, wheel);
+        }
     }
 
     /// Translate one frame's input events. `pic` is the picture's rectangle on
@@ -334,6 +386,7 @@ impl KvmInput {
     /// Release everything (focus lost, control ended).
     pub fn all_up(&mut self) -> Vec<Control> {
         let mut out = vec![];
+        self.touch = Default::default();
         if self.buttons != 0 {
             self.buttons = 0;
             if self.opts.relative {

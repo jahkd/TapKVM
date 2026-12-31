@@ -74,6 +74,29 @@ struct TouchMouseTests {
         #expect(said.log == ["move 0.0 0.25 true", "move 0.0 0.0 false"])
     }
 
+    @Test func aTapAndThenATouchThatMovesIsADragOfTheTouchpad() {
+        func again(_ relative: Bool) -> TouchMouse {
+            TouchMouse(said, relative: relative, size: CGSize(width: 100, height: 100), slop: 10, step: 20, again: true)
+        }
+        let tap = touch(relative: true)
+        tap.fingers(fingers(1))
+        #expect(tap.end(), "a tap with one finger")
+        let two = touch(relative: true)
+        two.fingers(fingers(2))
+        #expect(!two.end())
+        said.log = []
+        let d = again(true)
+        d.fingers(fingers(1))
+        d.fingers(fingers(1, 75))
+        #expect(!d.end())
+        #expect(said.log == ["move 0.0 0.25 true", "move 0.0 0.0 false"])
+        said.log = []
+        let double = again(true)
+        double.fingers(fingers(1))
+        double.end()
+        #expect(said.log.count == 1 && said.log[0].hasPrefix("click"))
+    }
+
     @Test func aTouchThatIOSTakesAwayIsNoClickAndHoldsNoButton() {
         let t = touch()
         t.fingers(fingers(1))

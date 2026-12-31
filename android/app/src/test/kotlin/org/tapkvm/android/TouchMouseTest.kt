@@ -75,4 +75,22 @@ class TouchMouseTest {
         assertEquals(1, did.size)
         assertTrue(did.single().startsWith("click") && did.single().endsWith("1"))
     }
+
+    @Test
+    fun aTapAndThenATouchThatMovesIsADragOfTheTouchpad() {
+        // As on the touchpad of a laptop (D239). Only a tap with one finger starts it.
+        fun again(relative: Boolean) = TouchMouse(out, relative, 1000f, 500f, slop = 10f, step = 50f, again = true)
+        assertTrue(touch(relative = true).run { at(100 to 100); end() })
+        assertFalse(touch(relative = true).run { at(100 to 100); at(100 to 100, 200 to 100); end() })
+        assertFalse(touch(relative = true).run { at(100 to 100); at(200 to 100); end() })
+        did.clear()
+        assertFalse(again(relative = true).run { at(100 to 100); at(200 to 100); end() })
+        assertEquals(listOf("move 0.1 0.0 true", "move 0.0 0.0 false"), did)
+        did.clear()
+        again(relative = true).run { at(100 to 100); end() }
+        assertEquals("a double tap", listOf("click 0.1 0.2 1"), did)
+        did.clear()
+        again(relative = false).run { at(100 to 100); at(200 to 100); end() }
+        assertEquals("the absolute type drags with one finger, as before", listOf("drag 0.1 0.2 true", "drag 0.2 0.2 true", "drag 0.2 0.2 false"), did)
+    }
 }

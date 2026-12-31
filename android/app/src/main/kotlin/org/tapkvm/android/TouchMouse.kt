@@ -31,9 +31,17 @@ interface MouseOut {
  * - a tap clicks, a long press is a right click, a tap with three fingers is a middle click;
  * - two fingers turn the wheel, a tap with two is a right click;
  * - one finger drags with the left button. With the [relative] mouse type it moves the pointer
- *   as on a touchpad, and drags after a long press.
+ *   as on a touchpad, and drags after a long press or directly after a tap ([again], D239).
  */
-class TouchMouse(private val out: MouseOut, private val relative: Boolean, private val w: Float, private val h: Float, private val slop: Float, private val step: Float) {
+class TouchMouse(
+    private val out: MouseOut,
+    private val relative: Boolean,
+    private val w: Float,
+    private val h: Float,
+    private val slop: Float,
+    private val step: Float,
+    private val again: Boolean = false,
+) {
     private var start = Offset.Zero
     private var at = Offset.Zero
     private var last = 0
@@ -73,7 +81,7 @@ class TouchMouse(private val out: MouseOut, private val relative: Boolean, priva
             // The last finger of a scroll leaves the glass: no drag.
             most > 1 -> Unit
             relative -> {
-                held = long
+                held = long || again
                 out.moveBy((c.x - at.x) / w, (c.y - at.y) / h, held)
             }
             else -> {
@@ -89,16 +97,17 @@ class TouchMouse(private val out: MouseOut, private val relative: Boolean, priva
         long = true
     }
 
-    /** The last finger is up. [cancelled]: Android took the touch away, so it is no click. */
-    fun end(cancelled: Boolean = false) {
-        if (held) return release()
-        if (cancelled || moved || most == 0) return
+    /** The last finger is up. [cancelled]: Android took the touch away, so it is no click. True: it was a tap. */
+    fun end(cancelled: Boolean = false): Boolean {
+        if (held) release().also { return false }
+        if (cancelled || moved || most == 0) return false
         val button = when {
             most > 2 -> MIDDLE
             most == 2 || long -> RIGHT
             else -> LEFT
         }
         out.click(start.x / w, start.y / h, button)
+        return button == LEFT
     }
 
     private fun release() {
@@ -109,31 +118,35 @@ class TouchMouse(private val out: MouseOut, private val relative: Boolean, priva
 }
 
 /** Feeds the touches of the picture to a [TouchMouse]. [felt]: the long press counts now. */
-suspend fun PointerInputScope.touchMouse(out: MouseOut, relative: Boolean, step: Float, felt: () -> Unit) = awaitEachGesture {
-    val first = awaitFirstDown()
-    first.consume()
-    val t = TouchMouse(out, relative, size.width.toFloat(), size.height.toFloat(), viewConfiguration.touchSlop, step)
-    t.fingers(listOf(first.position))
-    var now = first.uptimeMillis
-    var ended = false
-    try {
-        while (true) {
-            val wait = first.uptimeMillis + viewConfiguration.longPressTimeoutMillis - now
-            val e = if (!t.waits) awaitPointerEvent() else withTimeoutOrNull(wait.coerceAtLeast(1)) { awaitPointerEvent() }
-            if (e == null) {
-                t.longPress()
-                felt()
-                continue
+suspend fun PointerInputScope.touchMouse(out: MouseOut, relative: Boolean, step: Float, felt: () -> Unit) {
+    var tapped = Long.MIN_VALUE / 2
+    awaitEachGesture {
+        val first = awaitFirstDown()
+        first.consume()
+        val again = first.uptimeMillis - tapped < viewConfiguration.doubleTapTimeoutMillis
+        val t = TouchMouse(out, relative, size.width.toFloat(), size.height.toFloat(), viewConfiguration.touchSlop, step, again)
+        t.fingers(listOf(first.position))
+        var now = first.uptimeMillis
+        var ended = false
+        try {
+            while (true) {
+                val wait = first.uptimeMillis + viewConfiguration.longPressTimeoutMillis - now
+                val e = if (!t.waits) awaitPointerEvent() else withTimeoutOrNull(wait.coerceAtLeast(1)) { awaitPointerEvent() }
+                if (e == null) {
+                    t.longPress()
+                    felt()
+                    continue
+                }
+                e.changes.firstOrNull()?.let { now = it.uptimeMillis }
+                val down = e.changes.filter { it.pressed }
+                e.changes.forEach { it.consume() }
+                if (down.isEmpty()) break
+                t.fingers(down.map { it.position })
             }
-            e.changes.firstOrNull()?.let { now = it.uptimeMillis }
-            val down = e.changes.filter { it.pressed }
-            e.changes.forEach { it.consume() }
-            if (down.isEmpty()) break
-            t.fingers(down.map { it.position })
+            ended = true
+        } finally {
+            // Also when the viewer closes or control ends: no button stays pressed.
+            tapped = if (t.end(cancelled = !ended)) now else Long.MIN_VALUE / 2
         }
-        ended = true
-    } finally {
-        // Also when the viewer closes or control ends: no button stays pressed.
-        t.end(cancelled = !ended)
     }
 }
