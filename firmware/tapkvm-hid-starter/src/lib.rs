@@ -20,6 +20,9 @@ pub const STARTER_LEN: usize = 128 * 1024;
 pub const SLOT_LEN: usize = 256 * 1024;
 /// After this time without a good frame, the starter runs the firmware, ms.
 pub const IDLE_MS: u32 = 30_000;
+/// A start listens this long for a server before it runs the firmware, ms. A question in this time
+/// keeps the starter here.
+pub const LISTEN_MS: u32 = 100;
 
 const _: () = assert!(MAX_IMAGE <= SLOT_LEN);
 

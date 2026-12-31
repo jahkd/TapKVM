@@ -25,6 +25,8 @@ struct Pico {
     chip: u8,
     flash: Fake,
     starter: Option<Receiver<'static, Fake>>,
+    /// The starter started by itself: with no question, the firmware runs after [`LISTEN_MS`].
+    starts: Option<std::time::Instant>,
     parser: proto::Parser,
     asked: u8,
     back: Vec<u8>,
@@ -38,6 +40,7 @@ impl Pico {
             chip,
             flash: flash.clone(),
             starter: None,
+            starts: None,
             parser: proto::Parser::new(),
             asked: 0,
             back: vec![],
@@ -51,10 +54,15 @@ impl Pico {
     fn byte(&mut self, b: u8) {
         self.asked = self.asked.wrapping_add(1);
         let nonce = [self.asked; 8];
+        let over = self.starts.is_some_and(|t| t.elapsed().as_millis() >= LISTEN_MS.into());
+        if over && self.starter.as_ref().is_some_and(|s| !s.asked()) {
+            (self.starter, self.starts) = (None, None);
+        }
         if let Some(s) = &mut self.starter {
             let back = &mut self.back;
             if s.byte(0, b, || nonce, |f| back.extend(f)).restart {
-                self.starter = None;
+                self.receive();
+                self.starts = Some(std::time::Instant::now());
             }
             return;
         }
@@ -67,11 +75,15 @@ impl Pico {
             }
             T_GO => {
                 self.back.extend(adapter::bridge::frame(T_RESULT, &[T_GO, OK, 0, 0, 0, 0]));
-                let ram = Box::leak(vec![0; MAX_IMAGE].into_boxed_slice());
-                self.starter = Some(Receiver::new(self.flash.clone(), ram, self.chip, &KEYS, self.newest(), 0));
+                self.receive();
             }
+            proto::T_PING => self.back.extend(adapter::bridge::frame(proto::T_PONG, &[1, 1, 0])),
             _ => {}
         }
+    }
+    fn receive(&mut self) {
+        let ram = Box::leak(vec![0; MAX_IMAGE].into_boxed_slice());
+        self.starter = Some(Receiver::new(self.flash.clone(), ram, self.chip, &KEYS, self.newest(), 0));
     }
 }
 impl Read for Pico {

@@ -3932,6 +3932,7 @@ The Pico is in the USB port of the HDMI source, which nobody has to trust. An up
 | Where the firmware comes from | upload; **the server package** | No file, path or address. It needs `security.manage` and a confirmed session, and it goes to the audit trail | One source that the release signs |
 | When it starts | by itself; **only after a click** | Not while somebody has control | The keyboard of the source goes away for some seconds |
 | The version on the Pico | ask each time; **one time after the board answers** | The page then says if an update is there | The question does nothing to the source |
+| The end of an update | ask for the version at once; **a ping until the firmware answers** | After a start, the starter listens for 0.1 seconds, and a question holds it for 30 seconds. It ignores a ping | Found on a real Pico: the update was complete, and the server reported a failure |
 | BOOTSEL without the button | a fixed USB ID; **a new random value** | The Pico shows a random value on its USB port. The server reads the value from its own USB port and sends it over the serial wires, in 30 seconds | A Pico in the source shows the value to the source, and not to the box |
 
 **The limit of the BOOTSEL proof:** it proves that this box sees the value. A second device that reads the value from the Pico, and shows it to the box at the same time, can copy it. This needs hands on both devices, and a person there can also press the button.

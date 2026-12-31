@@ -24,7 +24,7 @@ use hal::uart::{DataBits, StopBits, UartConfig, UartPeripheral};
 use hal::watchdog::ScratchRegister;
 use sha2::{Digest, Sha256};
 use tapkvm_hid_proto::{BAUD, update};
-use tapkvm_hid_starter::{Flash, IMAGE_AT, KEYS, PAGE, Receiver, SLOT_LEN, Slot, load};
+use tapkvm_hid_starter::{Flash, IMAGE_AT, KEYS, LISTEN_MS, PAGE, Receiver, SLOT_LEN, Slot, load};
 
 #[cfg(all(chip = "rp2350", feature = "nano-rp2040-connect"))]
 compile_error!("the Arduino Nano RP2040 Connect has an RP2040: build it for thumbv6m-none-eabi");
@@ -53,8 +53,6 @@ const XTAL_HZ: u32 = 12_000_000;
 /// The flash as the processor reads it.
 const FLASH_AT: usize = 0x1000_0000;
 const SECTOR: usize = 4096;
-/// A server that waits for the starter speaks in this time after the start, ms.
-const LISTEN_MS: u32 = 100;
 /// A starter that hangs for this long starts again. The longest work without a pause is the
 /// write of one place for firmware, and `Chip` feeds the watchdog in it.
 const HANG_MS: u32 = 8_000;

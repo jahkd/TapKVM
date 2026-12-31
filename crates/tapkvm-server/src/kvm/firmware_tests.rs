@@ -39,6 +39,9 @@ impl<P: FnMut(u8, &[u8]) -> Vec<(u8, Vec<u8>)>> Write for Line<P> {
     }
 }
 
+/// `LISTEN_MS` of the starter.
+const LISTEN: Duration = Duration::from_millis(100);
+
 /// A Pico that does what the protocol says. The firmware and the starter have the same questions.
 struct Pico {
     who: u8,
@@ -47,17 +50,26 @@ struct Pico {
     nonce: Nonce,
     got: Vec<u8>,
     coming: u32,
+    /// The starter just started. It listens for a moment, and a question holds it there (D248).
+    starts: Option<Instant>,
     /// All commands that arrived.
     log: Vec<u8>,
 }
 impl Pico {
     fn new(version: &str) -> Self {
         let version = version_number(version).unwrap();
-        Self { who: WHO_FIRMWARE, version, count: 0, nonce: [0; 8], got: vec![], coming: 0, log: vec![] }
+        Self { who: WHO_FIRMWARE, version, count: 0, nonce: [0; 8], got: vec![], coming: 0, starts: None, log: vec![] }
     }
     fn take(&mut self, kind: u8, d: &[u8]) -> Vec<(u8, Vec<u8>)> {
         self.log.push(kind);
+        if self.starts.is_some_and(|t| t.elapsed() >= LISTEN) {
+            (self.starts, self.who) = (None, WHO_FIRMWARE);
+        }
+        if kind == T_PING {
+            return if self.who == WHO_FIRMWARE { vec![(T_PONG, vec![1, 1, 0])] } else { vec![] };
+        }
         if kind == T_ASK {
+            self.starts = None;
             self.count += 1;
             self.nonce = [self.count; 8];
             let h = Here { yours: d.try_into().unwrap(), mine: self.nonce, who: self.who, chip: CHIP_RP2040, version: self.version };
@@ -88,7 +100,7 @@ impl Pico {
             }
             (T_END, WHO_STARTER) => self.version = self.coming,
             (T_FORGET, WHO_STARTER) => {}
-            (T_RUN, WHO_STARTER) => self.who = WHO_FIRMWARE,
+            (T_RUN, WHO_STARTER) => self.starts = Some(Instant::now()),
             _ => return vec![],
         }
         result(OK, 0)
@@ -121,7 +133,7 @@ fn an_update_sends_the_packaged_firmware_and_ends_in_the_firmware() {
     let (r, percent) = update(&mut Line::new(|k, d: &[u8]| pico.take(k, d)));
     assert_eq!((r, percent), (Ok(Programs { board: "Pico", version: Some(packaged()) }), 100));
     assert!(pico.got == image(CHIP_RP2040).unwrap().1, "each byte arrived");
-    let order: Vec<u8> = pico.log.iter().copied().filter(|k| ![T_ASK, T_BLOCK].contains(k)).collect();
+    let order: Vec<u8> = pico.log.iter().copied().filter(|k| ![T_ASK, T_BLOCK, T_PING].contains(k)).collect();
     assert_eq!(order, [T_GO, T_BEGIN, T_END, T_FORGET, T_RUN], "the old one goes only after the new one is checked");
 }
 
@@ -197,8 +209,25 @@ fn a_refused_image_is_a_failure_and_the_firmware_runs_again() {
         },
     ));
     assert!(r.unwrap_err().contains("refused the firmware"));
-    assert_eq!((pico.who, text(pico.version).as_str()), (WHO_FIRMWARE, "1.0.0"));
+    assert!(pico.starts.is_some(), "it starts again, and nothing holds the starter");
+    assert_eq!(text(pico.version), "1.0.0");
     assert!(!pico.log.contains(&T_FORGET));
+}
+
+/// A question of an earlier server can hold the starter. *Check* lets the firmware run again.
+#[test]
+fn a_starter_that_waits_is_let_go() {
+    let mut pico = Pico::new("1.7.1");
+    pico.who = WHO_STARTER;
+    let r = Talk::new(&mut Line::new(|k, d: &[u8]| pico.take(k, d)), some).programs();
+    assert_eq!(r.unwrap().version.as_deref(), Some("1.7.1"));
+    assert_eq!(pico.who, WHO_FIRMWARE);
+    // Without firmware there is nothing to run: it stays, and says so.
+    let mut empty = Pico::new("0.0.0");
+    empty.who = WHO_STARTER;
+    let r = Talk::new(&mut Line::new(|k, d: &[u8]| empty.take(k, d)), some).programs();
+    assert_eq!(r.unwrap().version, None);
+    assert_eq!(empty.log, [T_ASK]);
 }
 
 /// A USB device as sysfs shows it.

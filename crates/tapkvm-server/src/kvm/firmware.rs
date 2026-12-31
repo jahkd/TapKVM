@@ -159,7 +159,30 @@ impl<'a, P: Read + Write> Talk<'a, P> {
 
     /// The programs on the Pico.
     pub fn programs(&mut self) -> Result<Programs, String> {
-        self.first_answer().map(Programs::from)
+        self.let_go().map(Programs::from)
+    }
+
+    /// Wait until the firmware runs. Only the firmware answers a ping, and the starter ignores it.
+    fn firmware_runs(&mut self) -> Result<bool, String> {
+        let start = Instant::now();
+        while start.elapsed() < RESTART {
+            self.send(T_PING, &[]).map_err(fault)?;
+            if self.wait(ANSWER, |k, _| (k == T_PONG).then_some(())).map_err(fault)?.is_some() {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// [`Talk::first_answer`]. If the starter answers and has a firmware, that one runs again.
+    fn let_go(&mut self) -> Result<Here, String> {
+        let here = self.first_answer()?;
+        if here.who == WHO_FIRMWARE || here.version == 0 {
+            return Ok(here);
+        }
+        let _ = self.command(T_RUN, &[], ANSWER);
+        self.firmware_runs()?;
+        self.first_answer()
     }
 
     fn first_answer(&mut self) -> Result<Here, String> {
@@ -205,7 +228,9 @@ impl<'a, P: Read + Write> Talk<'a, P> {
         }
         let _ = self.command(T_RUN, &[], ANSWER);
         r?;
-        let new = self.ask_until(RESTART, |n| n.who == WHO_FIRMWARE && n.version == h.version).map_err(fault)?;
+        // Not a question at once: it would hold the starter, which listens for a moment first.
+        self.firmware_runs()?;
+        let new = self.ask_until(ANSWER * 3, |n| n.who == WHO_FIRMWARE && n.version == h.version).map_err(fault)?;
         percent.store(100, Ordering::Relaxed);
         new.map(Programs::from).ok_or_else(|| {
             "The new firmware is on the Pico, but it gives no answer. Unplug the USB cable of the Pico for a moment, then test the adapter.".into()
@@ -268,7 +293,7 @@ impl<'a, P: Read + Write> Talk<'a, P> {
     /// the source shows it to the source, which has no serial line. `usb`: the USB devices of
     /// this board (`/sys/bus/usb/devices`).
     pub fn bootsel(&mut self, usb: &Path) -> Result<Programs, String> {
-        let here = self.first_answer()?;
+        let here = self.let_go()?;
         if here.who != WHO_FIRMWARE {
             return Err("The Pico has no firmware that runs. Update its firmware first.".into());
         }
