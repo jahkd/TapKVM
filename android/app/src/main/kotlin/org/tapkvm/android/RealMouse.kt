@@ -11,6 +11,8 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.isBackPressed
+import androidx.compose.ui.input.pointer.isForwardPressed
 import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.isTertiaryPressed
@@ -68,7 +70,8 @@ class RealMouse(private val out: RealMouseOut, private val relative: Boolean) {
 
 /** The buttons as in the messages to the box. */
 fun buttonsOf(b: PointerButtons): Int =
-    (if (b.isPrimaryPressed) LEFT else 0) or (if (b.isSecondaryPressed) RIGHT else 0) or (if (b.isTertiaryPressed) MIDDLE else 0)
+    (if (b.isPrimaryPressed) LEFT else 0) or (if (b.isSecondaryPressed) RIGHT else 0) or (if (b.isTertiaryPressed) MIDDLE else 0) or
+        (if (b.isBackPressed) BACK else 0) or (if (b.isForwardPressed) FORWARD else 0)
 
 /** Feeds a real mouse to [RealMouse], before the fingers see its events. [bottom]: the pointer is at the lower edge. */
 /** [pan]: two fingers on a touchpad that move this far are one step of the wheel. */
@@ -149,7 +152,9 @@ class CapturedMouse(private val shown: () -> View?, private val out: RealMouseOu
         // A touchpad tells the places of the fingers here, not movements: without capture, Android makes a pointer of them.
         val b = (if (e.isButtonPressed(MotionEvent.BUTTON_PRIMARY)) LEFT else 0) or
             (if (e.isButtonPressed(MotionEvent.BUTTON_SECONDARY)) RIGHT else 0) or
-            (if (e.isButtonPressed(MotionEvent.BUTTON_TERTIARY)) MIDDLE else 0)
+            (if (e.isButtonPressed(MotionEvent.BUTTON_TERTIARY)) MIDDLE else 0) or
+            (if (e.isButtonPressed(MotionEvent.BUTTON_BACK)) BACK else 0) or
+            (if (e.isButtonPressed(MotionEvent.BUTTON_FORWARD)) FORWARD else 0)
         if (!e.isFromSource(InputDevice.SOURCE_MOUSE_RELATIVE)) {
             touchpad = true
             leave()

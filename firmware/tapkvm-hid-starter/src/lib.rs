@@ -241,4 +241,6 @@ impl<'a, F: Flash> Receiver<'a, F> {
 }
 
 #[cfg(test)]
+mod server;
+#[cfg(test)]
 mod tests;

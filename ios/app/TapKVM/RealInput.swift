@@ -23,6 +23,11 @@ private let hardKeys: [UIKeyboardHIDUsage: String] = {
     row(.keyboardA, "ABCDEFGHIJKLMNOPQRSTUVWXYZ".map { "Key\($0)" })
     row(.keyboard1, "1234567890".map { "Digit\($0)" })
     row(.keyboardF1, (1...12).map { "F\($0)" })
+    row(.keyboardF13, (13...24).map { "F\($0)" })
+    // Japanese and Korean keyboards.
+    row(.keyboardInternational1, ["IntlRo", "KanaMode", "IntlYen", "Convert", "NonConvert"])
+    row(.keyboardLANG1, ["Lang1", "Lang2"])
+    all[.keyboardNonUSBackslash] = "IntlBackslash"
     row(.keypad1, "1234567890".map { "Numpad\($0)" })
     return all
 }()
@@ -81,4 +86,5 @@ final class RealMouse {
 /// The buttons as in the messages to the box.
 func buttons(_ mask: UIEvent.ButtonMask) -> Int {
     (mask.contains(.primary) ? MouseButton.left : 0) | (mask.contains(.secondary) ? MouseButton.right : 0) | (mask.contains(.button(3)) ? MouseButton.middle : 0)
+        | (mask.contains(.button(4)) ? MouseButton.back : 0) | (mask.contains(.button(5)) ? MouseButton.forward : 0)
 }

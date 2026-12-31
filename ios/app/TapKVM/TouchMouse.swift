@@ -2,7 +2,7 @@ import CoreGraphics
 
 /// The buttons of the mouse, as in the messages to the box.
 enum MouseButton {
-    static let left = 1, right = 2, middle = 4
+    static let left = 1, right = 2, middle = 4, back = 8, forward = 16
 }
 
 /// What the fingers do on the source. Places are from 0 to 1 on the picture.

@@ -246,8 +246,9 @@ pub enum Control {
     /// Give control back (keys and buttons are released first).
     KvmRelease,
     /// Pointer position as a fraction of the video frame (0.0–1.0 from the
-    /// top-left), pressed buttons (bit 0 left, 1 right, 2 middle: the same
-    /// bits as the DOM `buttons` property) and wheel steps (+ = up).
+    /// top-left), pressed buttons (bit 0 left, 1 right, 2 middle,
+    /// 3 back, 4 forward: the same bits as the DOM `buttons` property) and
+    /// wheel steps (+ = up).
     KvmPointer {
         x: f32,
         y: f32,

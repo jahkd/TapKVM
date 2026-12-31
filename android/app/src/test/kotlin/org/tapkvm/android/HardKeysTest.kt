@@ -153,4 +153,25 @@ class HardKeysTest {
         r.gone()
         assertEquals(listOf("moved 0 0 0 0", "moved 10 -10 0 0", "moved 0 0 1 0", "moved 0 0 1 2", "moved 0 0 0 0"), e.calls)
     }
+
+    @Test
+    fun keysWithoutANameInAndroidCountByTheirPlace() {
+        assertEquals("F13", hardKey(KeyEvent.KEYCODE_UNKNOWN, 183))
+        assertEquals("F24", hardKey(KeyEvent.KEYCODE_UNKNOWN, 194))
+        assertEquals("IntlRo", hardKey(KeyEvent.KEYCODE_RO, 89))
+        assertEquals("IntlYen", hardKey(KeyEvent.KEYCODE_YEN, 124))
+        assertEquals("Lang1", hardKey(KeyEvent.KEYCODE_UNKNOWN, 122))
+        assertEquals("IntlBackslash", hardKey(KeyEvent.KEYCODE_BACKSLASH, 86))
+        assertEquals("Backslash", hardKey(KeyEvent.KEYCODE_BACKSLASH, 43))
+        assertEquals("MediaPlayPause", hardKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, 164))
+        assertEquals("the volume stays with Android", null, hardKey(KeyEvent.KEYCODE_VOLUME_UP, 115))
+        assertEquals(null, hardKey(KeyEvent.KEYCODE_BACK, 158))
+    }
+
+    @Test
+    fun eachButtonOfAMouseHasItsBit() {
+        val b = { bits: Int -> buttonsOf(androidx.compose.ui.input.pointer.PointerButtons(bits)) }
+        assertEquals(listOf(1, 2, 4, 8, 16), listOf(1, 2, 4, 8, 16).map(b))
+        assertEquals(17, b(17))
+    }
 }

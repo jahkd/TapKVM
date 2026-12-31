@@ -68,6 +68,18 @@ pub fn dom_code(k: Key) -> Option<&'static str> {
         F10 => "F10",
         F11 => "F11",
         F12 => "F12",
+        F13 => "F13",
+        F14 => "F14",
+        F15 => "F15",
+        F16 => "F16",
+        F17 => "F17",
+        F18 => "F18",
+        F19 => "F19",
+        F20 => "F20",
+        F21 => "F21",
+        F22 => "F22",
+        F23 => "F23",
+        F24 => "F24",
         Enter => "Enter",
         Escape => "Escape",
         Backspace => "Backspace",
@@ -164,7 +176,8 @@ fn bit(b: PointerButton) -> u8 {
         PointerButton::Primary => 1,
         PointerButton::Secondary => 2,
         PointerButton::Middle => 4,
-        _ => 0,
+        PointerButton::Extra1 => 8,
+        PointerButton::Extra2 => 16,
     }
 }
 
@@ -619,7 +632,7 @@ mod tests {
         let mut k = KvmInput::default();
         let rep = Event::Key { key: Key::B, physical_key: Some(Key::B), pressed: true, repeat: true, modifiers: Modifiers::NONE };
         assert!(k.frame(&[rep], pic(), true).is_empty());
-        assert!(k.frame(&[key(Key::F20, true, Modifiers::NONE)], pic(), true).is_empty());
+        assert!(k.frame(&[key(Key::F25, true, Modifiers::NONE)], pic(), true).is_empty());
         assert_eq!(dom_code(Key::Num7), Some("Digit7"));
     }
 
@@ -667,8 +680,8 @@ mod tests {
         }
         assert_eq!(
             mapped,
-            26 + 10 + 12 + 5 + 18 + 6 + 4,
-            "letters, digits, F1–F12, Enter/Esc/Backspace/Tab/Space, punctuation, editing, arrows"
+            26 + 10 + 24 + 5 + 18 + 6 + 4,
+            "letters, digits, F1–F24, Enter/Esc/Backspace/Tab/Space, punctuation, editing, arrows"
         );
         // Shifted symbols are the same physical key as their plain one.
         for (a, b) in [(Key::Plus, Key::Equals), (Key::Colon, Key::Semicolon), (Key::Pipe, Key::Backslash), (Key::Questionmark, Key::Slash)]
@@ -677,7 +690,7 @@ mod tests {
         }
         assert_eq!(dom_code(Key::OpenCurlyBracket), Some("BracketLeft"));
         assert_eq!(dom_code(Key::CloseCurlyBracket), Some("BracketRight"));
-        for unmapped in [Key::F13, Key::Copy, Key::Exclamationmark] {
+        for unmapped in [Key::F25, Key::Copy, Key::Exclamationmark] {
             assert_eq!(dom_code(unmapped), None, "{unmapped:?}");
         }
     }
@@ -685,19 +698,14 @@ mod tests {
     #[test]
     fn odd_buttons_page_scrolling_and_logical_keys() {
         let mut k = KvmInput::default();
-        let extra = |pressed| Event::PointerButton {
-            pos: egui::pos2(500.0, 275.0),
-            button: PointerButton::Extra1,
-            pressed,
-            modifiers: Modifiers::NONE,
-        };
-        // Back/forward buttons have no bit in the report: nothing is sent for them.
-        assert!(ptrs(&k.frame(&[extra(true), extra(false)], pic(), true)).is_empty());
-        // Middle and right buttons have their own bits.
+        // Each button has its own bit, also back and forward.
         let b = |button, pressed| Event::PointerButton { pos: egui::pos2(500.0, 275.0), button, pressed, modifiers: Modifiers::NONE };
         let v = k.frame(&[b(PointerButton::Secondary, true), b(PointerButton::Middle, true)], pic(), true);
         assert_eq!(ptrs(&v), vec![(0.5, 0.5, 2), (0.5, 0.5, 6)]);
         k.frame(&[b(PointerButton::Secondary, false), b(PointerButton::Middle, false)], pic(), true);
+        let v = k.frame(&[b(PointerButton::Extra1, true), b(PointerButton::Extra2, true), b(PointerButton::Extra1, false)], pic(), true);
+        assert_eq!(ptrs(&v), vec![(0.5, 0.5, 8), (0.5, 0.5, 24), (0.5, 0.5, 16)]);
+        k.frame(&[b(PointerButton::Extra2, false)], pic(), true);
         // A page of scrolling is ten wheel clicks; the sum is capped.
         let page = Event::MouseWheel {
             unit: egui::MouseWheelUnit::Page,
@@ -726,10 +734,11 @@ mod tests {
     }
 
     #[test]
-    fn a_relative_mouse_ignores_odd_buttons_and_releases_without_a_position() {
+    fn a_relative_mouse_sends_each_button_and_releases_without_a_position() {
         let mut k = KvmInput { opts: InputOptions { relative: true, ..Default::default() }, ..Default::default() };
         let b = |button, pressed| Event::PointerButton { pos: egui::pos2(0.0, 0.0), button, pressed, modifiers: Modifiers::NONE };
-        assert!(k.frame(&[b(PointerButton::Extra2, true)], pic(), true).is_empty());
+        let v = k.frame(&[b(PointerButton::Extra2, true), b(PointerButton::Extra2, false)], pic(), true);
+        assert_eq!(v, [16, 0].map(|buttons| Control::KvmMove { dx: 0, dy: 0, buttons, wheel: 0 }));
         // Not over the picture and no button held: buttons are not sent either.
         assert!(k.frame(&[b(PointerButton::Primary, true)], pic(), false).is_empty());
         k.frame(&[b(PointerButton::Secondary, true)], pic(), true);

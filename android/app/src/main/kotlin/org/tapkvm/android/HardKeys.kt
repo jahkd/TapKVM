@@ -62,7 +62,18 @@ private val KEYS: List<HardKey> = buildList {
     k(KEYCODE_NUMPAD_ADD, 0, "NumpadAdd")
     k(KEYCODE_NUMPAD_DOT, 0, "NumpadDecimal")
     k(KEYCODE_NUMPAD_ENTER, 0, "NumpadEnter")
+    k(KEYCODE_MEDIA_PLAY_PAUSE, 0, "MediaPlayPause")
+    k(KEYCODE_MEDIA_NEXT, 0, "MediaTrackNext")
+    k(KEYCODE_MEDIA_PREVIOUS, 0, "MediaTrackPrevious")
+    k(KEYCODE_MEDIA_STOP, 0, "MediaStop")
 }
+
+/**
+ * Keys that Android has no name for, or another name in each version: F13 to F24, and the keys
+ * of Japanese and Korean keyboards. They count only by their place.
+ */
+private val ONLY_PLACE: Map<Int, String> = (13..24).associate { 170 + it to "F$it" } +
+    mapOf(86 to "IntlBackslash", 89 to "IntlRo", 92 to "Convert", 93 to "KanaMode", 94 to "NonConvert", 122 to "Lang1", 123 to "Lang2", 124 to "IntlYen")
 
 private val BY_PLACE = KEYS.filter { it.place > 0 }.associate { it.place to it.code }
 private val BY_KEY = KEYS.associateBy { it.android }
@@ -73,6 +84,7 @@ private val BY_KEY = KEYS.associateBy { it.android }
  * has another letter there. An event without a place counts by its letter.
  */
 fun hardKey(keyCode: Int, place: Int): String? {
+    ONLY_PLACE[place]?.let { return it }
     val k = BY_KEY[keyCode] ?: return null
     return if (k.place > 0) BY_PLACE[place] ?: k.code else k.code
 }

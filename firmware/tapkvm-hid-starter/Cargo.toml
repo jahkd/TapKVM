@@ -26,6 +26,10 @@ test = false
 tapkvm-hid-proto = { path = "../../crates/tapkvm-hid-proto" }
 ed25519-dalek = { version = "3.0.0", default-features = false }
 
+# Only for the test with the updater of the server.
+[dev-dependencies]
+serde = { version = "1", features = ["derive"] }
+
 [target.'cfg(target_os = "none")'.dependencies]
 cortex-m = "0.7.7"
 cortex-m-rt = "0.7.7"

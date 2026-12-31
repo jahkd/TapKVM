@@ -5,7 +5,7 @@ use std::{cell::RefCell, rc::Rc};
 
 const CHIP: u8 = CHIP_RP2040;
 
-fn key(n: u8) -> SigningKey {
+pub fn key(n: u8) -> SigningKey {
     SigningKey::from_bytes(&[n; 32])
 }
 fn trusted() -> [[u8; 32]; 1] {
@@ -15,7 +15,7 @@ fn v(s: &str) -> u32 {
     version_number(s).unwrap()
 }
 /// A signed image. Its program is `fill`.
-fn image(signer: &SigningKey, chip: u8, version: &str, size: usize, fill: u8) -> Vec<u8> {
+pub fn image(signer: &SigningKey, chip: u8, version: &str, size: usize, fill: u8) -> Vec<u8> {
     let mut b = Header { chip, version: v(version), len: BODY + size }.write().to_vec();
     b.resize(BODY + size, fill);
     let s = signer.sign(&b[SIGNATURE..]).to_bytes();
@@ -30,9 +30,9 @@ struct Chip {
     done: usize,
 }
 #[derive(Clone)]
-struct Fake(Rc<RefCell<Chip>>);
+pub struct Fake(Rc<RefCell<Chip>>);
 impl Fake {
-    fn new(a: &[u8], b: &[u8]) -> Self {
+    pub fn new(a: &[u8], b: &[u8]) -> Self {
         let place = |i: &[u8]| {
             let mut p = i.to_vec();
             p.resize(SLOT_LEN, 0xFF);

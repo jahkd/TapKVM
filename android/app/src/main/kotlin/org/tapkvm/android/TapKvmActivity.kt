@@ -16,6 +16,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
+import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.Surface
 import android.webkit.WebView
@@ -220,6 +221,8 @@ class TapKvmActivity : ComponentActivity() {
 
     /** The keys of a real keyboard go to the source while this device controls it (D233). The phone's keyboard types into its field. */
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        // Android also makes a key of these buttons of a mouse. The source has the button already.
+        if (event.isFromSource(InputDevice.SOURCE_MOUSE) && (event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_FORWARD) && model.stream.control) return true
         val soft = event.flags and KeyEvent.FLAG_SOFT_KEYBOARD != 0
         val pressed = event.action == KeyEvent.ACTION_DOWN
         val code = if (soft || !pressed && event.action != KeyEvent.ACTION_UP) null else hardKey(event.keyCode, event.scanCode)

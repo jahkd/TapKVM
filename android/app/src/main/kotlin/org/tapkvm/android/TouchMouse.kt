@@ -9,6 +9,8 @@ import androidx.compose.ui.input.pointer.PointerInputScope
 const val LEFT = 1
 const val RIGHT = 2
 const val MIDDLE = 4
+const val BACK = 8
+const val FORWARD = 16
 
 /** What the fingers do on the source. Places are from 0 to 1 on the picture. */
 interface MouseOut {
