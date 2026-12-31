@@ -214,6 +214,10 @@ Home Assistant itself has no per-camera permissions: every HA account sees the c
 
 **Permissions of the Android app (D228):** the app asks for notifications, for the camera when the scanner opens, and for *Nearby devices* on Android 17. It has no access to the photos, videos or files of the phone. It only adds its own snapshots and recordings. Other apps that may read the photos and videos of the phone can also read those.
 
+**Start after boot and kiosk mode (D232):** both are off until you turn them on. *Start after boot* needs *Display over other apps*. TapKVM uses it only to open its window after a boot, and draws nothing over other apps. Other apps cannot send the message that starts it.
+
+In kiosk mode, TapKVM is the Home app. This is not a lock: a person at the tablet can open the settings of Android and other apps. A tablet without a screen lock shows the default box to each person near it. Sign it in with an account that can only do what the tablet needs.
+
 **Restart of the box from the apps (D198):** *Postpone* goes only over TLS. The box checks the right again for each request (D197).
 
 **Update service of the client packages (D198):** a .deb or .rpm of the desktop client has a root service, `tapkvm-client-update`, for updates without a password. A user can only ask, and the service trusts nothing from a user:

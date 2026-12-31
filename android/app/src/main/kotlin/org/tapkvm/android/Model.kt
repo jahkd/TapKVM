@@ -14,7 +14,7 @@ enum class Status(val label: String) {
 }
 
 /** A saved box. Its address shows on the list; its internet address never shows. */
-data class SavedBox(val name: String, val address: String, val signedIn: Boolean, val tunnel: Boolean, val status: Status)
+data class SavedBox(val name: String, val address: String, val signedIn: Boolean, val tunnel: Boolean, val status: Status, val id: String = "")
 
 /** A box on this network that is not saved. */
 data class Found(val name: String, val address: String)
@@ -80,6 +80,8 @@ data class StreamInfo(
     val macros: List<String> = emptyList(),
     /** Null: the box says nothing about it (an older one). */
     val quality: Quality? = null,
+    /** The video hardware shows the picture (D215). */
+    val hardware: Boolean = false,
 )
 
 /** The picture that the box sends to everyone (D125): the [level] of [levels], chosen by the box when [auto]. */
@@ -130,6 +132,7 @@ object Json {
                 "other" -> Status.OtherBox
                 else -> Status.Unknown
             },
+            it.optString("id"),
         )
     }
 
@@ -190,6 +193,7 @@ object Json {
             relative = o.optString("mouse") == "relative",
             mayMouse = o.optBoolean("mayMouse"),
             macros = o.optJSONArray("macros")?.let { strings(it.toString()) } ?: emptyList(),
+            hardware = o.optBoolean("hardware"),
             quality = o.optJSONObject("quality")?.let { q ->
                 Quality(q.optBoolean("may"), q.optBoolean("auto"), q.optInt("level"), strings(q.getJSONArray("levels").toString()))
             },

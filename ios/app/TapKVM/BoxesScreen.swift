@@ -106,7 +106,7 @@ private struct BoxCard: View {
                         Text(b.name).font(.headline).lineLimit(1)
                         HStack(spacing: 6) {
                             Circle().fill(dot).frame(width: 8, height: 8)
-                            Text(b.status.label + (b.signedIn ? "" : " · Not signed in")).font(.footnote).foregroundStyle(Look.quiet)
+                            Text(b.status.label + (b.signedIn ? "" : " · Not signed in") + (m.defaultBox == b ? " · Opens at start" : "")).font(.footnote).foregroundStyle(Look.quiet)
                             if b.tunnel { Image(systemName: "globe").font(.caption).foregroundStyle(Look.quiet).accessibilityLabel("Internet access") }
                         }
                     }
@@ -122,6 +122,8 @@ private struct BoxCard: View {
                 if b.signedIn {
                     Button { Task { await m.pageOptions(b) } } label: { Label("Admin page", systemImage: "slider.horizontal.3") }
                 }
+                let opens = m.defaultBox == b
+                Button { m.chooseDefault(opens ? nil : b) } label: { Label(opens ? "Do not open at start" : "Open at start", systemImage: "play.rectangle") }
                 Button { m.edit(b) } label: { Label("Edit", systemImage: "pencil") }
                 Button(role: .destructive) { m.open(.remove(address: b.address, name: b.name)) } label: { Label("Remove", systemImage: "trash") }
             } label: {

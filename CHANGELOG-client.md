@@ -21,6 +21,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - **Android: snapshots and recording.** In *More*, *Save snapshot* saves the picture of the box to Pictures/TapKVM. *Start recording* saves picture and sound to Movies/TapKVM. The time of the recording shows over the picture. A recording also ends when you leave the box or the app, and the app keeps it. Full screen has a button for each in its bar.
 - **Android: the functions of the desktop client.** *More* has *Type the clipboard*, *Macros*, *Mouse type*, *Power*, *Stream quality*, *Connection details* and *Reconnect*. The app shows the answer of the box.
 - **Android: the whole mouse.** While you control the source, a long press is a right click, two fingers turn the wheel, and a double tap is a double click. With the relative mouse type (for DVRs), the picture works as a touchpad. *More → Gestures* shows all of them.
+- **Phones and tablets: a default box (D232).** Select *Open at start* in the menu of a box, or *Settings → Default box*. The box opens in full screen when the app starts. The app only shows it until you tap *Take control*.
+- **Android: start after boot, and kiosk mode (D232).** Two switches in *Settings → Start*. With *Kiosk mode*, TapKVM is the Home app of a tablet that only shows a box. It connects again by itself and installs updates at night.
+- **Phones and tablets: sign in with the 6 digits of a pairing code.** This is the first form now. The sixth digit signs you in. *Use a password* opens the old form.
+- **Phones and tablets: a real keyboard and mouse (D233).** Movement, right click, wheel and held keys go to the source. *Esc* does not close the viewer. Ctrl+Alt+C takes control and Ctrl+Alt+R gives it back, as in the desktop client.
+- Phones and tablets: an *Enter* key in the bar with the special keys.
 - **Android: a page for the permissions.** At the first start, it shows what the app asks Android for, and why. Later, it is in *Settings → Permissions*. Snapshots and recordings need no permission, and the app cannot see your other photos and videos.
 
 ### Changed
@@ -31,6 +36,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ### Fixed
 
+- **Android: a green picture (D234).** On some devices, the video hardware showed only green and reported no error. The app now sees this, changes to software and says so.
 - **Android: buttons keep their text on one line with large text.** On the empty list, *Type address* was broken over two lines beside *Scan code*. Now it goes to the next row. In Settings, *Video decoding* becomes a list when its three buttons have no room.
 - Android: *Add box* does not cover the buttons of the empty list. *Type address* does the same there.
 - **Desktop: each dialog stays inside a small window, also with large text.** Before, the left side of some dialogs was cut, for example of Preferences. In a narrow window, each field is now under its name.

@@ -126,6 +126,9 @@ Then deploy a **development** build to the device:
 - [ ] Android app: the sound of the box plays, and a call pauses it. The volume and *Mute* stay with the box (D226).
 - [ ] Android app: right click, wheel, drag and double click on the source, then the same with the relative mouse type (D229).
 - [ ] Android app: a macro, a text from the clipboard, *Wake over the network* and *Stream quality*. The app shows the answer of the box (D229).
+- [ ] Phone or tablet: sign in to a saved box with a typed pairing code (D232).
+- [ ] Android app: a default box with *Start after boot*, then with *Kiosk mode*. Start the device again. The box opens in full screen without control (D232).
+- [ ] Tablet with a real keyboard and mouse: move, right click, wheel, *Esc*, a held key, Ctrl+Alt+R (D233).
 - [ ] Android app: a snapshot and a recording are in the gallery. The recording plays with sound (D227).
 - [ ] Desktop app: a recording is one `.mkv` file, and opens in VLC with a double-click, with sound (D227).
 - [ ] Android 17: without *Nearby devices*, the box list says so and asks for it (D167).

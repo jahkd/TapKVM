@@ -54,6 +54,10 @@ import kotlinx.coroutines.launch
 
 @Composable
 fun SettingsScreen(m: AppModel, version: String, snack: @Composable () -> Unit = {}) = SettingsPage(m, "Settings", "Boxes", snack) {
+    Heading("Start")
+    PageRow("Default box", m.defaultBox?.let { "${it.name} opens when TapKVM starts" } ?: "None. TapKVM starts with the list") { m.open(Sheet.DefaultBox) }
+    OnOff("Start after boot", "TapKVM opens after this device starts. Android asks you to allow \u201CDisplay over other apps\u201D.", m.startsAfterBoot, "start-after-boot", m::chooseStartAfterBoot)
+    OnOff("Kiosk mode", "For a screen that only shows a box. TapKVM becomes the Home app: it opens after a boot and with the Home button. Turn it off here.", m.kiosk, "kiosk", m::chooseKiosk)
     Heading("Appearance")
     Choice(Theme.entries, m.theme, { it.label }, m::chooseTheme, Modifier.testTag("theme"))
     Text(
@@ -69,11 +73,7 @@ fun SettingsScreen(m: AppModel, version: String, snack: @Composable () -> Unit =
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
     Heading("Updates")
-    ListItem(
-        supportingContent = { Text("Download and install new versions from GitHub. The release signature is checked.") },
-        trailingContent = { Switch(checked = m.autoUpdate, onCheckedChange = null) },
-        modifier = Modifier.toggleable(m.autoUpdate, role = Role.Switch, onValueChange = m::chooseAutoUpdate).testTag("auto-update"),
-    ) { Text("Install updates automatically") }
+    OnOff("Install updates automatically", "Download and install new versions from GitHub. The release signature is checked.", m.autoUpdate, "auto-update", m::chooseAutoUpdate)
     val busy = m.update == UpdateState.Checking || m.update is UpdateState.Downloading
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Button(onClick = { m.checkForUpdate(asked = true) }, enabled = !busy, modifier = Modifier.testTag("check-update")) { Text("Check for updates") }
@@ -86,6 +86,15 @@ fun SettingsScreen(m: AppModel, version: String, snack: @Composable () -> Unit =
     PageRow("Permissions", if (m.permits.values.any { !it }) "Something is off" else "All allowed") { m.show(Screen.Permissions(first = false)) }
     PageRow("About", "Version $version, licence and project page") { m.show(Screen.About) }
     PageRow("Diagnostics", "What runs on this phone, for a fault report") { m.show(Screen.Diagnostics) }
+}
+
+@Composable
+private fun OnOff(title: String, detail: String, on: Boolean, tag: String, choose: (Boolean) -> Unit) {
+    ListItem(
+        supportingContent = { Text(detail) },
+        trailingContent = { Switch(checked = on, onCheckedChange = null) },
+        modifier = Modifier.toggleable(on, role = Role.Switch, onValueChange = choose).testTag(tag),
+    ) { Text(title) }
 }
 
 /** One of a few values: buttons side by side, or a list when the labels need more room than that. */

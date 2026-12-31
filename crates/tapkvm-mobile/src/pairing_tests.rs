@@ -68,7 +68,7 @@ fn a_pairing_link_is_told_from_an_address() {
     }
 }
 
-fn pair_box() -> Server {
+pub(super) fn pair_box() -> Server {
     Server::start(|r| {
         if r.is("GET", "/api/info") {
             return Reply::json(200, serde_json::json!({"name": "Rack Pi", "protocol": 1}));

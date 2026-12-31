@@ -3,7 +3,7 @@ import UIKit
 
 /// The keys that the keyboard of the device has none of: label, key code, and whether it is held for the next key.
 let barKeys: [(label: String, code: String, holds: Bool)] = [
-    ("Esc", "Escape", false), ("Tab", "Tab", false), ("Ctrl", "ControlLeft", true), ("Alt", "AltLeft", true), ("Shift", "ShiftLeft", true),
+    ("Esc", "Escape", false), ("Enter", "Enter", false), ("Tab", "Tab", false), ("Ctrl", "ControlLeft", true), ("Alt", "AltLeft", true), ("Shift", "ShiftLeft", true),
     ("Win", "MetaLeft", true), ("←", "ArrowLeft", false), ("↑", "ArrowUp", false), ("↓", "ArrowDown", false), ("→", "ArrowRight", false),
     ("Del", "Delete", false), ("F1", "F1", false), ("F2", "F2", false), ("F5", "F5", false), ("F12", "F12", false),
 ]
@@ -26,7 +26,7 @@ struct ViewerScreen: View {
                 if bars && !wide { TopBar(m: m, name: name, keyboard: $keyboard, over: false) }
                 ZStack {
                     Color.black.ignoresSafeArea(edges: wide || !bars ? .all : .horizontal)
-                    PicturePlace(m: m).ignoresSafeArea(edges: wide || !bars ? .all : .horizontal)
+                    PicturePlace(m: m, typing: keyboard).ignoresSafeArea(edges: wide || !bars ? .all : .horizontal)
                     VStack(spacing: 0) {
                         if bars && wide { TopBar(m: m, name: name, keyboard: $keyboard, over: true) }
                         if let r = m.stream.restart { RestartCard(r: r) { Task { await m.postponeRestart() } } }
@@ -288,12 +288,14 @@ private struct KeyboardBar: View {
 /// The picture at its size for the chosen fit. The fingers are the mouse.
 private struct PicturePlace: View {
     let m: AppModel
+    /// The typing field is open: it has the keyboard.
+    let typing: Bool
     @Environment(\.displayScale) private var scale
 
     var body: some View {
         GeometryReader { g in
             let s = pictureSize(m.fit, place: g.size, picture: CGSize(width: m.stream.width, height: m.stream.height), scale: scale)
-            PictureView(m: m, control: m.stream.control, relative: m.stream.relative)
+            PictureView(m: m, control: m.stream.control, relative: m.stream.relative, takesKeys: !typing && m.sheet == nil)
                 .border(m.stream.control ? Look.primary : .clear, width: 2)
                 .frame(width: s.width, height: s.height)
                 .position(x: g.size.width / 2, y: g.size.height / 2)
@@ -307,10 +309,11 @@ private struct PictureView: UIViewRepresentable {
     let m: AppModel
     let control: Bool
     let relative: Bool
+    let takesKeys: Bool
 
     func makeUIView(context: Context) -> Glass { Glass(m) }
 
-    func updateUIView(_ v: Glass, context: Context) { v.use(control: control, relative: relative) }
+    func updateUIView(_ v: Glass, context: Context) { v.use(control: control, relative: relative, takesKeys: takesKeys) }
 
     /// The layer with the picture, and the touches on it.
     final class Glass: UIView {
@@ -320,6 +323,9 @@ private struct PictureView: UIViewRepresentable {
         private var touch: TouchMouse?
         private var down: Set<UITouch> = []
         private var long: Task<Void, Never>?
+        private var mouse: RealMouse?
+        private lazy var hover = UIHoverGestureRecognizer(target: self, action: #selector(hovered))
+        private lazy var wheel = UIPanGestureRecognizer(target: self, action: #selector(turned))
         private lazy var watching = [UITapGestureRecognizer(target: self, action: #selector(tapped)), UITapGestureRecognizer(target: self, action: #selector(twice))]
 
         init(_ m: AppModel) {
@@ -330,15 +336,81 @@ private struct PictureView: UIViewRepresentable {
             watching[1].numberOfTapsRequired = 2
             watching[0].require(toFail: watching[1])
             watching.forEach(addGestureRecognizer)
+            // The wheel only: a finger or a button never starts this one.
+            wheel.allowedScrollTypesMask = .all
+            wheel.allowedTouchTypes = []
+            for g in [hover, wheel] as [UIGestureRecognizer] {
+                g.isEnabled = false
+                addGestureRecognizer(g)
+            }
             Pictures.shared.layer = layer
         }
 
         required init?(coder: NSCoder) { nil }
 
-        func use(control: Bool, relative: Bool) {
-            if (control, relative) != (self.control, self.relative) { finish(cancelled: true) }
+        func use(control: Bool, relative: Bool, takesKeys: Bool) {
+            if (control, relative) != (self.control, self.relative) {
+                finish(cancelled: true)
+                mouse?.gone()
+                mouse = nil
+            }
             (self.control, self.relative) = (control, relative)
             watching.forEach { $0.isEnabled = !control }
+            (hover.isEnabled, wheel.isEnabled) = (control, control)
+            if !control { mouse = nil } else if mouse == nil { mouse = RealMouse(m, relative: relative) }
+            // The keys of a real keyboard come here, but not while a field has them.
+            if takesKeys, window != nil, !isFirstResponder { becomeFirstResponder() }
+        }
+
+        override var canBecomeFirstResponder: Bool { true }
+
+        override func resignFirstResponder() -> Bool {
+            m.keyboardLost()
+            return super.resignFirstResponder()
+        }
+
+        private func keys(_ presses: Set<UIPress>, _ down: Bool) -> Set<UIPress> {
+            presses.filter { p in
+                guard let k = p.key.flatMap({ TapKVM.hardKey($0.keyCode) }) else { return true }
+                return !m.hardKey(k, down)
+            }
+        }
+
+        override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+            let rest = keys(presses, true)
+            if !rest.isEmpty { super.pressesBegan(rest, with: event) }
+        }
+
+        override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+            let rest = keys(presses, false)
+            if !rest.isEmpty { super.pressesEnded(rest, with: event) }
+        }
+
+        override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+            m.keyboardLost()
+            super.pressesCancelled(presses, with: event)
+        }
+
+        private func moveMouse(_ p: CGPoint, _ held: Int) {
+            mouse?.move(p.x / max(bounds.width, 1), p.y / max(bounds.height, 1), held)
+            if p.y >= bounds.height - 2 { m.edge() }
+        }
+
+        @objc private func hovered(_ g: UIHoverGestureRecognizer) {
+            if g.state == .ended || g.state == .cancelled { mouse?.gone() } else { moveMouse(g.location(in: self), 0) }
+        }
+
+        @objc private func turned(_ g: UIPanGestureRecognizer) {
+            mouse?.wheel(g.translation(in: self).y / 24)
+            g.setTranslation(.zero, in: self)
+        }
+
+        /// The touches of a real mouse go to `RealMouse`; the answer is those of fingers.
+        private func fingers(_ touches: Set<UITouch>, _ event: UIEvent?, up: Bool = false) -> Set<UITouch> {
+            if let t = touches.first(where: { $0.type == .indirectPointer }) {
+                moveMouse(t.location(in: self), up ? 0 : buttons(event?.buttonMask ?? .primary))
+            }
+            return touches.filter { $0.type != .indirectPointer }
         }
 
         @objc private func tapped(_ g: UITapGestureRecognizer) {
@@ -350,6 +422,8 @@ private struct PictureView: UIViewRepresentable {
 
         override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
             if !control { return super.touchesBegan(touches, with: event) }
+            let touches = fingers(touches, event)
+            if touches.isEmpty { return }
             if touch == nil {
                 touch = TouchMouse(m, relative: relative, size: bounds.size)
                 long = Task { [weak self] in
@@ -363,14 +437,18 @@ private struct PictureView: UIViewRepresentable {
             tell()
         }
 
-        override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) { if control { tell() } }
+        override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) { if control, !fingers(touches, event).isEmpty { tell() } }
 
         override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+            let touches = fingers(touches, event, up: true)
+            if touches.isEmpty { return }
             down.subtract(touches)
             if down.isEmpty { finish(cancelled: false) } else { tell() }
         }
 
         override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+            let touches = fingers(touches, event, up: true)
+            if touches.isEmpty { return }
             down.subtract(touches)
             if down.isEmpty { finish(cancelled: true) }
         }
@@ -378,7 +456,11 @@ private struct PictureView: UIViewRepresentable {
         /// Also when the viewer closes or control ends: no button stays pressed.
         override func willMove(toWindow w: UIWindow?) {
             super.willMove(toWindow: w)
-            if w == nil { finish(cancelled: true) }
+            if w == nil {
+                finish(cancelled: true)
+                mouse?.gone()
+                m.keyboardLost()
+            }
         }
 
         private func tell() { touch?.fingers(down.map { $0.location(in: self) }) }

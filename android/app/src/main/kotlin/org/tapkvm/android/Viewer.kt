@@ -111,6 +111,7 @@ import androidx.compose.ui.text.style.TextOverflow
 /** The keys a phone keyboard has none of: label, key code, sticky (a modifier held for the next key). */
 val BAR_KEYS = listOf(
     Triple("Esc", "Escape", false),
+    Triple("Enter", "Enter", false),
     Triple("Tab", "Tab", false),
     Triple("Ctrl", "ControlLeft", true),
     Triple("Alt", "AltLeft", true),
@@ -446,6 +447,10 @@ private fun Picture(m: AppModel, surface: (Surface?) -> Unit, modifier: Modifier
             Modifier.requiredSize(w, h)
                 .border(if (m.stream.control) 2.dp else 0.dp, if (m.stream.control) MaterialTheme.colorScheme.primary else Color.Transparent)
                 .testTag("picture")
+                // Before the fingers: a real mouse at a tablet or a computer with Android apps (D233).
+                .pointerInput(m.stream.control, m.stream.relative) {
+                    if (m.stream.control) realMouse(m.realMouse, m.stream.relative) { m.edge() }
+                }
                 .pointerInput(m.stream.control, m.stream.relative) {
                     if (m.stream.control) {
                         touchMouse(m.mouse, m.stream.relative, WHEEL_STEP.toPx()) { felt.performHapticFeedback(HapticFeedbackType.LongPress) }

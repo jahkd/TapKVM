@@ -109,9 +109,14 @@ private struct SignInSheet: View {
     @State private var user = ""
     @State private var password = ""
     @State private var code = ""
+    @State private var withPassword = false
 
     var body: some View {
         Title("Sign in to \(s.name)")
+        if withPassword { passwordForm } else { PairingCode(m: m, s: s) { withPassword = true } }
+    }
+
+    @ViewBuilder private var passwordForm: some View {
         Small("This device does not keep the password. The box gives it a device token.")
         TextField("Username", text: $user).textContentType(.username).textInputAutocapitalization(.never).autocorrectionDisabled().modifier(Framed())
         SecretField(label: "Password", text: $password, type: .password)
@@ -125,6 +130,31 @@ private struct SignInSheet: View {
             Button(s.busy ? "Signing in…" : "Sign in") { Task { await m.signIn(user: user, password: password, code: code) } }
                 .buttonStyle(Filled()).disabled(s.busy || user.trimmingCharacters(in: .whitespaces).isEmpty || password.isEmpty)
             Button("Later") { m.closeSheet() }.buttonStyle(Outlined())
+            Button("Use a pairing code") { withPassword = false }.buttonStyle(Outlined()).disabled(s.busy)
+        }
+    }
+}
+
+/// The first way to sign in: 6 digits from the admin page. The sixth digit sends them.
+private struct PairingCode: View {
+    let m: AppModel
+    let s: SignIn
+    let password: () -> Void
+    @State private var code = ""
+    @FocusState private var typing: Bool
+
+    var body: some View {
+        Small("On the admin page of the box, open Clients & users and make a pairing code. It is valid for 10 minutes.")
+        TextField("Pairing code (6 digits)", text: $code).keyboardType(.numberPad).font(.title2.monospaced()).modifier(Framed())
+            .focused($typing).disabled(s.busy).onAppear { typing = true }
+            .onChange(of: code) { before, now in
+                let digits = String(now.filter { $0.isASCII && $0.isNumber }.prefix(6))
+                if digits != now { code = digits } else if digits.count == 6, before != digits { Task { await m.pairCode(digits) } }
+            }
+        if let e = s.error { Small(e, error: true) }
+        Flow {
+            Button(s.busy ? "Signing in…" : "Sign in") { Task { await m.pairCode(code) } }.buttonStyle(Filled()).disabled(s.busy || code.count != 6)
+            Button("Use a password", action: password).buttonStyle(Outlined()).disabled(s.busy)
         }
     }
 }

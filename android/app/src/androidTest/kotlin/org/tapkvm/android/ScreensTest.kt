@@ -4,6 +4,9 @@ import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.MouseButton
 import androidx.compose.ui.geometry.Offset
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -83,6 +86,7 @@ class ScreensTest {
         rule.runOnIdle { m.signInLater("192.0.2.5", "rack") }
         val hidden = SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Text hidden")
         val shown = SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Text shown")
+        rule.onNodeWithTag("with-password").performClick()
         rule.onNodeWithTag("password").performTextInput("secret12")
         rule.onNodeWithTag("password").assert(hidden)
         // The keyboard opens and the sheet moves up with it. A tap by position can
@@ -112,12 +116,69 @@ class ScreensTest {
     fun signingInSendsTheFieldsAndClosesTheSheet() {
         show { BoxesScreen(m) {} }
         rule.runOnIdle { m.signInLater("192.0.2.5", "rack") }
+        rule.onNodeWithTag("with-password").performClick()
         rule.onNodeWithTag("user").performTextInput("admin")
         rule.onNodeWithTag("password").performTextInput("pw")
         rule.onNodeWithText("Sign in").performClick()
         rule.waitForIdle()
         assertTrue(e.calls.contains("signIn 192.0.2.5 admin"))
         assertEquals(null, m.sheet)
+    }
+
+    @Test
+    fun theSixthDigitOfAPairingCodeSignsIn() {
+        show { BoxesScreen(m) {} }
+        rule.runOnIdle { m.signInLater("192.0.2.5", "rack") }
+        rule.onNodeWithTag("pairing-code").assertIsFocused()
+        rule.onNodeWithTag("pairing-code").performTextInput("12 34-5")
+        rule.runOnIdle { assertFalse(e.calls.any { it.startsWith("pairCode") }) }
+        rule.onNodeWithTag("pairing-code").performTextInput("6")
+        rule.runOnIdle {
+            assertEquals(1, e.calls.count { it.startsWith("pairCode") })
+            assertEquals(null, m.sheet)
+        }
+    }
+
+    @Test
+    fun theDefaultBoxIsChosenInItsMenuAndInSettings() {
+        e.boxes = SIGNED_IN
+        m.poll()
+        show { if (m.screen == Screen.Settings) SettingsScreen(m, "1.7.0") else BoxesScreen(m) {} }
+        rule.onNodeWithTag("menu-rack").performClick()
+        rule.onNodeWithText("Open at start").performClick()
+        rule.runOnIdle { assertEquals("rack", m.defaultBox?.name) }
+        rule.onNodeWithText("Opens at start", substring = true).assertIsDisplayed()
+        rule.runOnIdle { m.settings() }
+        rule.onNodeWithText("Default box").performClick()
+        rule.onNodeWithText("None").performClick()
+        rule.runOnIdle { assertEquals(null, m.defaultBox) }
+        rule.onNodeWithTag("start-after-boot").performScrollTo().assertIsOff()
+        rule.onNodeWithTag("kiosk").performScrollTo().assertIsOff()
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun aRealMouseIsTheMouseOfTheSource() {
+        e.boxes = SIGNED_IN
+        e.stream = e.stream.replace("\"control\":false", "\"control\":true")
+        m.poll()
+        m.open(m.boxes.single())
+        m.poll()
+        show { ViewerScreen(m, m.screen as Screen.Viewer, {}) {} }
+        val picture = rule.onNodeWithTag("picture")
+        fun said() = e.calls.filter { it.startsWith("pointer") }.map { it.split(' ', limit = 4)[3] }.also { e.calls.clear() }
+        rule.runOnIdle { e.calls.clear() }
+        picture.performMouseInput { moveTo(center) }
+        rule.runOnIdle { said().let { assertTrue("it moves without a button: $it", it.isNotEmpty() && it.all { b -> b == "0" }) } }
+        picture.performMouseInput { press(MouseButton.Secondary) }
+        picture.performMouseInput { moveBy(Offset(40f, 0f)) }
+        picture.performMouseInput { release(MouseButton.Secondary) }
+        rule.runOnIdle { assertEquals("the right button, dragged", listOf("2", "2", "0"), said()) }
+        picture.performMouseInput { press(MouseButton.Primary) }
+        picture.performMouseInput { release(MouseButton.Primary) }
+        rule.runOnIdle { assertEquals("one click", listOf("1", "0"), said()) }
+        picture.performMouseInput { scroll(1f) }
+        rule.runOnIdle { said().let { assertEquals("down, one time: $it", listOf("0 wheel -1"), it.filter { s -> "wheel" in s }) } }
     }
 
     @Test

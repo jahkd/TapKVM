@@ -21,6 +21,8 @@ struct SavedBox: Equatable, Identifiable {
     var signedIn: Bool
     var tunnel: Bool
     var status: Status
+    /// Its certificate: it stays the same when the address changes.
+    var certificate = ""
     var id: String { address }
 }
 
@@ -152,7 +154,7 @@ enum Read {
     static func boxes(_ s: String) -> [SavedBox] {
         list(s).map {
             SavedBox(name: $0.text("name"), address: $0.text("address"), signedIn: $0.on("signedIn"), tunnel: $0.on("tunnel"),
-                     status: Status(rawValue: $0.text("status")) ?? .unknown)
+                     status: Status(rawValue: $0.text("status")) ?? .unknown, certificate: $0.text("id"))
         }
     }
 

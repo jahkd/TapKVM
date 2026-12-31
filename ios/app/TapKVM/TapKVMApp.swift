@@ -33,6 +33,8 @@ struct Root: View {
     @Environment(\.scenePhase) private var phase
     /// The sheet that shows. It stays while the sheet slides away.
     @State private var last: Sheet?
+    /// The default box opens once, when the app starts.
+    @State private var opened = false
 
     var body: some View {
         Group {
@@ -65,6 +67,10 @@ struct Root: View {
                     m.watch(true)
                     look()
                     await m.started()
+                    if !opened {
+                        opened = true
+                        await m.openDefault()
+                    }
                 case .background:
                     m.watch(false)
                     search?.stop()

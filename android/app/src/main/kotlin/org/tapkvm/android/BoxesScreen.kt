@@ -29,6 +29,7 @@ import androidx.compose.material.icons.automirrored.outlined.Login
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.QrCodeScanner
+import androidx.compose.material.icons.outlined.RocketLaunch
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Wifi
 import androidx.compose.material.icons.outlined.WifiOff
@@ -205,13 +206,19 @@ private fun BoxCard(m: AppModel, b: SavedBox) {
             Column(Modifier.weight(1f).padding(horizontal = 16.dp)) {
                 Text(b.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(4.dp))
-                StatusLine(b)
+                StatusLine(b, m.defaultBox == b)
             }
             Box {
                 IconButton(onClick = { menu = true }, modifier = Modifier.testTag("menu-" + b.name)) { Icon(Icons.Outlined.MoreVert, "Options for ${b.name}") }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     DropdownMenuItem(text = { Text(signInLabel(b)) }, leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Login, null) }, onClick = { menu = false; m.signInLater(b.address, b.name) })
                     if (b.signedIn) DropdownMenuItem(text = { Text("Admin page") }, leadingIcon = { Icon(Icons.Outlined.AdminPanelSettings, null) }, onClick = { menu = false; m.pageOptions(b) })
+                    val default = m.defaultBox == b
+                    DropdownMenuItem(
+                        text = { Text(if (default) "Do not open at start" else "Open at start") },
+                        leadingIcon = { Icon(Icons.Outlined.RocketLaunch, null) },
+                        onClick = { menu = false; m.chooseDefault(if (default) null else b) },
+                    )
                     DropdownMenuItem(text = { Text("Edit") }, leadingIcon = { Icon(Icons.Outlined.Edit, null) }, onClick = { menu = false; m.edit(b) })
                     DropdownMenuItem(text = { Text("Remove") }, leadingIcon = { Icon(Icons.Outlined.Delete, null) }, onClick = { menu = false; m.askRemove(b) })
                 }
@@ -222,7 +229,7 @@ private fun BoxCard(m: AppModel, b: SavedBox) {
 
 /** The dot and the words for how the box answers, and how to reach it. */
 @Composable
-private fun StatusLine(b: SavedBox) {
+private fun StatusLine(b: SavedBox, opensAtStart: Boolean) {
     val dark = MaterialTheme.colorScheme.background == Palette.dark.background
     val dot = when (b.status) {
         Status.Online -> if (dark) Palette.successDark else Palette.successLight
@@ -234,6 +241,7 @@ private fun StatusLine(b: SavedBox) {
         val more = buildList {
             add(b.status.label)
             if (!b.signedIn) add("Not signed in")
+            if (opensAtStart) add("Opens at start")
         }.joinToString(" · ")
         // The icon keeps its place: a long text wraps beside it.
         Text(more, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f, fill = false))

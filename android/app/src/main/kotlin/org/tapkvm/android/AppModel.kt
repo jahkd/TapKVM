@@ -83,6 +83,9 @@ sealed interface Sheet {
     data object TypeText : Sheet
     data object PictureSize : Sheet
     data object VideoDecoding : Sheet
+
+    /** Which box opens at the start (D232). */
+    data object DefaultBox : Sheet
     data object Sound : Sheet
     data object StreamQuality : Sheet
     data object MouseType : Sheet
@@ -112,6 +115,10 @@ sealed interface UpdateState {
 const val PERMISSIONS_SEEN = "permissions-seen"
 
 const val DAY_MS = 24L * 60 * 60 * 1000
+
+/** How often the app looks at the first pictures of the video hardware, and after how many polls (4 a second) each. */
+const val LOOKS = 5
+const val LOOK_EACH = 4
 
 /** After an automatic check that failed (no network), the next one waits this long. */
 const val RETRY_MS = 60L * 60 * 1000
@@ -348,9 +355,13 @@ class AppModel(
         nearby = Json.found(engine.nearby()).filter { addressKey(it.address) !in saved }
         if (screen is Screen.Viewer) {
             val recorded = stream.recording != null
+            val had = stream.control
             stream = Json.stream(engine.stream())
             surface = stream.surface
             if (stream.say.isNotEmpty()) note = stream.say
+            if (had && !stream.control) down.clear()
+            lookAtPicture()
+            keepKioskOpen()
             // It ended by itself, for example on a full phone: the message says why, and what is there is kept.
             if (recorded && stream.recording == null) keepRecordings(stream.say)
             followSound()
@@ -427,14 +438,121 @@ class AppModel(
         val s = sheet as? Sheet.SignIn ?: return
         if (s.busy || user.isBlank() || password.isEmpty()) return
         sheet = s.copy(busy = true, error = null)
-        runner.run({ engine.signIn(s.address, user.trim(), password, code.trim()) }) { err ->
-            if ((sheet as? Sheet.SignIn)?.address != s.address) return@run
-            if (err.isEmpty()) {
-                sheet = null
-                note = "Signed in to ${s.name}."
-                poll()
-            } else {
-                sheet = s.copy(busy = false, error = why(s.address, err))
+        runner.run({ engine.signIn(s.address, user.trim(), password, code.trim()) }) { err -> signedIn(s, err) }
+    }
+
+    /** Sign in with the 6 digits of a pairing code, in place of a name and a password. */
+    fun pairCode(code: String) {
+        val s = sheet as? Sheet.SignIn ?: return
+        if (s.busy || code.length != 6) return
+        sheet = s.copy(busy = true, error = null)
+        runner.run({ engine.pairCode(s.address, code) }) { err -> signedIn(s, err) }
+    }
+
+    private fun signedIn(s: Sheet.SignIn, err: String) {
+        if ((sheet as? Sheet.SignIn)?.address != s.address) return
+        if (err.isEmpty()) {
+            sheet = null
+            note = "Signed in to ${s.name}."
+            poll()
+        } else {
+            sheet = s.copy(busy = false, error = why(s.address, err))
+        }
+    }
+
+    // ------------------------------------------------------------ the start (D232)
+
+    /** The box that opens at the start, by [idOf]; "" for none. */
+    private var defaultId: String by mutableStateOf(prefs.get(DEFAULT_BOX, ""))
+    val defaultBox: SavedBox? get() = boxes.firstOrNull { defaultId.isNotEmpty() && idOf(it) == defaultId }
+
+    fun chooseDefault(b: SavedBox?) {
+        defaultId = b?.let(::idOf) ?: ""
+        prefs.put(DEFAULT_BOX, defaultId)
+        if (sheet == Sheet.DefaultBox) sheet = null
+    }
+
+    /** At the start of the app, and at the Home button in kiosk mode: the default box, full screen. It only shows: a tap takes control. */
+    fun openDefault() {
+        poll()
+        val b = defaultBox ?: return
+        if ((screen as? Screen.Viewer)?.address == b.address || screen is Screen.Permissions) return
+        if (screen is Screen.Viewer) back()
+        if (screen is Screen.AdminPage) closePage()
+        sheet = null
+        screen = Screen.Boxes
+        open(b)
+        if (screen is Screen.Viewer) {
+            fullScreen = true
+            dock = true
+            touchDock()
+        }
+    }
+
+    /** What the person chose, and whether Android allows it (*Display over other apps*). */
+    private var afterBoot: Boolean by mutableStateOf(prefs.get(START_AFTER_BOOT, "") == "yes")
+    private var overlay: Boolean by mutableStateOf(false)
+    val startsAfterBoot: Boolean get() = afterBoot && overlay
+
+    /** Opens the page of Android with that permission (set by the activity). */
+    var askOverlay: () -> Unit = {}
+
+    fun overlay(allowed: Boolean) {
+        overlay = allowed
+    }
+
+    fun chooseStartAfterBoot(on: Boolean) {
+        afterBoot = on
+        prefs.put(START_AFTER_BOOT, if (on) "yes" else "")
+        if (on && !overlay) askOverlay()
+    }
+
+    /** TapKVM is the Home app of this device now. */
+    var kiosk: Boolean by mutableStateOf(false)
+        private set
+
+    /** Asks Android to make TapKVM the Home app, or gives that back (set by the activity). */
+    var setKiosk: (Boolean) -> Unit = {}
+
+    fun chooseKiosk(on: Boolean) = setKiosk(on)
+
+    /** Android's answer, and how it is each time the app comes back. */
+    fun kiosk(now: Boolean) {
+        kiosk = now
+        prefs.put(KIOSK, if (now) "yes" else "")
+    }
+
+    /** Since when the stream of a kiosk is over. */
+    private var endedAt: LocalDateTime? = null
+
+    /** Nobody is there to tap *Reconnect* on a kiosk: the stream opens again after half a minute. */
+    private fun keepKioskOpen() {
+        if (!kiosk || stream.ended == null || sheet != null) {
+            endedAt = null
+            return
+        }
+        val since = endedAt ?: now().also { endedAt = it }
+        if (now().isBefore(since.plusSeconds(30))) return
+        endedAt = null
+        reconnect()
+    }
+
+    // ------------------------------------------------------------ a picture that is only green (D215)
+
+    /** Whether the viewer shows only the green of an empty picture (set by the activity). */
+    var isGreen: ((Boolean) -> Unit) -> Unit = {}
+    private var looks = 0
+    private var green = 0
+
+    /** Some video hardware says that all is well and shows green. The first seconds of a stream show it. */
+    private fun lookAtPicture() {
+        if (!stream.hardware || looks >= LOOKS * LOOK_EACH) return
+        if (++looks % LOOK_EACH != 0) return
+        isGreen { yes ->
+            green = if (yes) green + 1 else 0
+            if (green >= 2 && decoding != Decoding.Software) {
+                chooseDecoding(Decoding.Software)
+                note = "The video hardware of this device shows only green. TapKVM now decodes the picture in software. You can change it in Settings."
             }
         }
     }
@@ -549,7 +667,9 @@ class AppModel(
      */
     private fun installReady() {
         val (path, version) = ready ?: return
-        if (screen is Screen.Viewer || screen is Screen.AdminPage || sheet != null) return
+        // A kiosk always shows a box: it installs at night.
+        val night = kiosk && screen is Screen.Viewer && now().hour in 3..4 && stream.recording == null
+        if (!night && (screen is Screen.Viewer || screen is Screen.AdminPage) || sheet != null) return
         // The notice after the install needs the permission; the activity asks once.
         askNotifications()
         ready = null
@@ -672,6 +792,7 @@ class AppModel(
         engine.remove(r.address)
         prefs.put(soundKey(r.address), "")
         prefs.put(fitKey(r.address), "")
+        if (defaultBox?.address == r.address) chooseDefault(null)
         sheet = null
         note = "Removed ${r.name}."
         poll()
@@ -694,6 +815,8 @@ class AppModel(
         engine.watch(false)
         stream = StreamInfo()
         sticky = emptySet()
+        looks = 0
+        green = 0
         screen = Screen.Viewer(b.address, b.name)
     }
 
@@ -748,6 +871,82 @@ class AppModel(
             if (!stream.control) return
             if (stream.relative) engine.moved(0, 0, 0, steps) else engine.pointer(x, y, 0, steps)
         }
+    }
+
+    /** What a real mouse does on the source while this device controls it (D233). */
+    val realMouse = object : RealMouseOut {
+        private var restX = 0f
+        private var restY = 0f
+
+        override fun at(x: Float, y: Float, buttons: Int) {
+            if (stream.control) engine.pointer(x, y, buttons, 0)
+        }
+
+        override fun by(dx: Float, dy: Float, buttons: Int) {
+            if (!stream.control) return
+            // Whole pixels go out, and the rest waits: a slow mouse moves the pointer too.
+            restX += dx * stream.width
+            restY += dy * stream.height
+            val (px, py) = Math.round(restX) to Math.round(restY)
+            restX -= px
+            restY -= py
+            engine.moved(px, py, buttons, 0)
+        }
+
+        override fun turn(x: Float, y: Float, buttons: Int, steps: Int) {
+            if (!stream.control) return
+            if (stream.relative) engine.moved(0, 0, buttons, steps) else engine.pointer(x, y, buttons, steps)
+        }
+    }
+
+    /** A real mouse clicks on the source only. In full screen, the lower edge shows the controls. */
+    fun edge() {
+        if (!fullScreen) return
+        dock = true
+        touchDock()
+    }
+
+    /** The keys of a real keyboard that are down. */
+    private val down = linkedSetOf<String>()
+
+    /**
+     * A key of a real keyboard in the viewer (D233). True: the key is for the source, and Android
+     * does nothing with it. Ctrl+Alt+C takes control and Ctrl+Alt+R gives it back, as in the
+     * desktop client.
+     */
+    fun hardKey(code: String, pressed: Boolean): Boolean {
+        if (screen !is Screen.Viewer || sheet != null) return false
+        val again = code in down
+        if (pressed) down += code else down -= code
+        val ctrlAlt = down.any { it.startsWith("Control") } && down.any { it.startsWith("Alt") }
+        if (!stream.control) {
+            if (!pressed || !ctrlAlt || code != "KeyC" || !stream.keyboard) return false
+            if (!again) engine.control(true)
+            return true
+        }
+        if (pressed && ctrlAlt && code == "KeyR") {
+            keyboardLost()
+            engine.control(false)
+            released = code
+            return true
+        }
+        if (!pressed && released == code) {
+            released = null
+            return true
+        }
+        // The source repeats a key that stays down.
+        if (!pressed || !again) engine.hold(code, pressed)
+        return true
+    }
+
+    /** The key of the shortcut that gave control back: its release is not for the source. */
+    private var released: String? = null
+
+    /** Another window has the keyboard now, or the app closes: no key stays down on the source. */
+    fun keyboardLost() {
+        if (down.isEmpty()) return
+        down.clear()
+        if (stream.control) engine.keysUp()
     }
 
     fun toggleSticky(code: String) {
@@ -1076,6 +1275,7 @@ class AppModel(
     }
 
     fun open(s: Sheet) {
+        keyboardLost()
         sheet = s
     }
 

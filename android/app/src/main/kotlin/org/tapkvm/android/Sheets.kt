@@ -136,6 +136,7 @@ private fun OpenSheet(m: AppModel, s: Sheet, scanner: @Composable () -> Unit, di
                 is Sheet.Page -> Page(m, s)
                 is Sheet.PageConfirm -> PageConfirm(m, s)
                 Sheet.Scan -> scanner()
+                Sheet.DefaultBox -> DefaultBox(m)
                 Sheet.More -> More(m)
                 Sheet.Keys -> Keys(m)
                 Sheet.TypeText -> TypeText(m)
@@ -234,13 +235,46 @@ fun SecretField(state: TextFieldState, label: String, password: Boolean, tag: St
     )
 }
 
+/** The first way to sign in: 6 digits from the admin page. The sixth digit sends them. */
+@Composable
+private fun PairingCode(m: AppModel, s: Sheet.SignIn, password: () -> Unit) {
+    var code by remember(s.address) { mutableStateOf("") }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    Small("On the admin page of the box, open Clients & users and make a pairing code. It is valid for 10 minutes.")
+    OutlinedTextField(
+        value = code,
+        onValueChange = { new ->
+            val digits = new.filter(Char::isDigit).take(6)
+            val complete = digits.length == 6 && digits != code
+            code = digits
+            if (complete) m.pairCode(digits)
+        },
+        label = { Text("Pairing code (6 digits)") },
+        singleLine = true,
+        enabled = !s.busy,
+        textStyle = MaterialTheme.typography.headlineMedium.copy(fontFamily = FontFamily.Monospace),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Done),
+        keyboardActions = KeyboardActions(onDone = { m.pairCode(code) }),
+        modifier = Modifier.fillMaxWidth().focusRequester(focus).testTag("pairing-code"),
+    )
+    s.error?.let { Small(it, error = true) }
+    Buttons {
+        Button(onClick = { m.pairCode(code) }, enabled = !s.busy && code.length == 6) { Text(if (s.busy) "Signing in…" else "Sign in") }
+        OutlinedButton(onClick = password, enabled = !s.busy, modifier = Modifier.testTag("with-password")) { Text("Use a password") }
+        if (s.busy) CircularProgressIndicator(Modifier.size(24.dp))
+    }
+}
+
 @Composable
 private fun SignIn(m: AppModel, s: Sheet.SignIn) {
     var user by rememberSaveable(s.address) { mutableStateOf("") }
     // Not saveable: Android would write the password to its saved state.
     val password = remember { TextFieldState() }
     var code by remember(s.address) { mutableStateOf("") }
+    var withPassword by rememberSaveable(s.address) { mutableStateOf(false) }
     Title("Sign in to ${s.name}")
+    if (!withPassword) return PairingCode(m, s) { withPassword = true }
     Small("This phone does not keep the password. The box gives it a device token.")
     OutlinedTextField(
         value = user,
@@ -265,6 +299,7 @@ private fun SignIn(m: AppModel, s: Sheet.SignIn) {
             Text(if (s.busy) "Signing in…" else "Sign in")
         }
         OutlinedButton(onClick = m::closeSheet) { Text("Later") }
+        TextButton(onClick = { withPassword = false }, enabled = !s.busy) { Text("Use a pairing code") }
         if (s.busy) CircularProgressIndicator(Modifier.size(24.dp))
     }
 }
@@ -556,6 +591,13 @@ private fun Ask(m: AppModel, s: Sheet.Ask) {
 private fun PictureSize(m: AppModel) {
     Title("Picture size")
     Choice(Fit.entries, m.fit, { it.label }, m::chooseFit)
+}
+
+@Composable
+private fun DefaultBox(m: AppModel) {
+    Title("Default box")
+    Small("This box opens in full screen when TapKVM starts. The app only shows it: tap Take control to use its keyboard and mouse.")
+    Choice(listOf<SavedBox?>(null) + m.boxes, m.defaultBox, { it?.name ?: "None" }, m::chooseDefault)
 }
 
 @Composable

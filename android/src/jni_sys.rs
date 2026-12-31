@@ -191,6 +191,23 @@ export!(Java_org_tapkvm_android_Engine_signIn, |env,
     out(env, r)
 });
 
+export!(Java_org_tapkvm_android_Engine_pairCode, |env, address: JString<'l>, code: JString<'l>| -> JString<'l> {
+    let (a, c) = (text(env, &address)?, text(env, &code)?);
+    let r = ENGINE.get().map(|e| tapkvm_mobile::calls::pair_code(e, &a, &c)).unwrap_or_default();
+    out(env, r)
+});
+
+export!(Java_org_tapkvm_android_Engine_hold, |env, code: JString<'l>, down: jboolean| -> () {
+    let c = text(env, &code)?;
+    with(|e| e.hold(&c, down));
+    Ok(())
+});
+
+export!(Java_org_tapkvm_android_Engine_keysUp, |_env| -> () {
+    with(|e| e.keys_up());
+    Ok(())
+});
+
 export!(Java_org_tapkvm_android_Engine_deviceName, |env| -> JString<'l> {
     let s = with(|e| e.device_name());
     out(env, s)

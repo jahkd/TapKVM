@@ -71,11 +71,21 @@ pub fn parse(text: &str) -> Result<PairLink, String> {
     if name.trim_start_matches('[').trim_end_matches(']').len() > MAX_HOST {
         return Err(LONG_HOST.into());
     }
-    let code = code.filter(|c| c.len() == 6 && c.bytes().all(|b| b.is_ascii_digit())).ok_or(BAD_CODE)?;
+    let code = code.filter(|c| is_code(c)).ok_or(BAD_CODE)?;
     let fp = fp.map(|f| tls::normalize_fp(&f)).filter(|f| f.len() == 64 && f.bytes().all(|b| b.is_ascii_hexdigit())).ok_or(BAD_FP)?;
     // Only a plain hostname is a tunnel; anything else is not used (D176).
     let tunnel = tunnel.and_then(|t| tapkvm_reach::tunnel_host(&t).ok().flatten());
     Ok(PairLink { host, code, fp, tunnel })
+}
+
+fn is_code(c: &str) -> bool {
+    c.len() == 6 && c.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// The link for a typed code and a box whose certificate `fp` the person accepted.
+pub fn typed(host: &str, fp: &str, tunnel: Option<String>, code: &str) -> Result<PairLink, String> {
+    let code = Some(code.trim()).filter(|c| is_code(c)).ok_or(BAD_CODE)?.to_string();
+    Ok(PairLink { host: host.into(), code, fp: tls::normalize_fp(fp), tunnel })
 }
 
 /// `%xx` decoded; `None` if the encoding or the text is broken.
@@ -144,3 +154,9 @@ pub fn pair(link: &PairLink, device: &str) -> Result<Paired, String> {
 #[cfg(test)]
 #[path = "pairing_tests.rs"]
 mod tests;
+
+/// A box for the tests of the engine.
+#[cfg(test)]
+pub(crate) fn tests_box() -> crate::fake_server::Server {
+    tests::pair_box()
+}

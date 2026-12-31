@@ -30,6 +30,9 @@ interface EngineApi {
     /** Network. Sign in: "" when done, else the reason. */
     fun signIn(address: String, user: String, password: String, code: String): String
 
+    /** Sign in with the 6 digits of a pairing code (network): "" when done, else the reason. */
+    fun pairCode(address: String, code: String): String
+
     /** The name a box lists this phone under: the model and a mark of this installation. */
     fun deviceName(): String
 
@@ -120,6 +123,12 @@ interface EngineApi {
     /** Text typed on the phone's keyboard, with the sticky modifiers held. */
     fun typed(text: String, sticky: List<String>)
 
+    /** A key of a real keyboard went down, or up. */
+    fun hold(code: String, down: Boolean)
+
+    /** No key and no button is down any more. */
+    fun keysUp()
+
     /** Text the box types on the source in its keyboard layout. */
     fun text(text: String)
 
@@ -179,6 +188,9 @@ object Engine : EngineApi {
     external override fun contact(address: String): String
     external override fun trust(address: String, name: String, fingerprint: String): String
     external override fun signIn(address: String, user: String, password: String, code: String): String
+    external override fun pairCode(address: String, code: String): String
+    external override fun hold(code: String, down: Boolean)
+    external override fun keysUp()
     external override fun deviceName(): String
     external override fun pairLink(text: String): String
     external override fun newPairing(): Int

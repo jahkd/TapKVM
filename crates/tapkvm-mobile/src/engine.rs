@@ -184,7 +184,7 @@ impl Engine {
                     Some(Status::OtherBox) => "other",
                     None => "unknown",
                 };
-                json!({ "name": b.name, "address": b.addr, "signedIn": b.token.is_some(), "tunnel": b.tunnel.is_some(), "status": status })
+                json!({ "name": b.name, "address": b.addr, "signedIn": b.token.is_some(), "tunnel": b.tunnel.is_some(), "status": status, "id": tls::normalize_fp(&b.fp) })
             })
             .collect();
         if self.samples {
@@ -502,6 +502,7 @@ impl Engine {
             "mayMouse": st.tune.as_ref().is_some_and(|t| t.may_mouse),
             "macros": st.macros,
             "quality": quality,
+            "hardware": st.decoder.ends_with("(hardware)") && st.frames_decoded > 0,
             "width": w,
             "height": h,
             "fps": st.fps_now(now),
@@ -621,6 +622,16 @@ impl Engine {
 
     pub fn key(&self, code: &str, sticky: &[String]) {
         self.send(keys::key_press(sticky, code));
+    }
+
+    /// A key of a real keyboard went down, or up.
+    pub fn hold(&self, code: &str, down: bool) {
+        self.send(vec![Control::KvmKey { code: code.into(), down }]);
+    }
+
+    /// No key and no button is down any more, as when the app loses the keyboard.
+    pub fn keys_up(&self) {
+        self.send(vec![Control::KvmKeysUp]);
     }
 
     pub fn typed(&self, text: &str, sticky: &[String]) {

@@ -334,6 +334,10 @@ fn stand_in_box(input: mpsc::Sender<Control>) -> Server {
         if r.is("POST", "/api/login") {
             return Reply::json(200, json!({"token": "engine-token"}));
         }
+        if r.is("POST", "/api/pair") {
+            let good = r.json()["code"] == "123456";
+            return if good { Reply::json(200, json!({"token": "engine-token", "role": "viewer"})) } else { Reply::json(401, json!({})) };
+        }
         if !r.is("GET", "/api/stream") {
             return Reply::json(404, json!({}));
         }
@@ -361,6 +365,7 @@ fn stand_in_box(input: mpsc::Sender<Control>) -> Server {
                         | Control::KvmMove { .. }
                         | Control::KvmMacro { .. }
                         | Control::KvmRehome
+                        | Control::KvmKeysUp
                         | Control::Power { .. }
                         | Control::Tune { .. }
                         | Control::RequestKeyframe
@@ -656,4 +661,63 @@ fn the_open_stream_is_recorded() {
     assert_eq!(done(&mut e), json!({ "files": [d.join("recordings/done/tapkvm-3.mkv")], "sound": true, "error": null }));
     assert_eq!(done(&mut e)["sound"], Value::Null, "told once");
     let _ = std::fs::remove_dir_all(&d);
+}
+
+/// The typed pairing code signs in to a box that the person added: only over the certificate
+/// that the person accepted, and the box keeps its place and name on the list.
+#[test]
+fn a_typed_pairing_code_signs_in() {
+    let (tx, _input) = mpsc::channel();
+    let s = stand_in_box(tx);
+    let mut e = engine(&dir("typedcode"));
+    e.trust(&s.addr, "Mine", &s.fingerprint);
+    let e = Mutex::new(e);
+    let code = |c: &str| crate::calls::pair_code(&e, &s.addr, c);
+    for c in ["", "12345", "1234567", "12a456"] {
+        assert_eq!(code(c), "The pairing code must be 6 digits.");
+    }
+    assert!(!s.log().iter().any(|l| l == "POST /api/pair"), "no request for a code that cannot be right");
+    assert!(code("654321").contains("wrong, used or expired"));
+    assert_eq!(boxes(&e.lock().unwrap())[0]["signedIn"], false);
+    assert_eq!(code(" 123456 "), "");
+    let list = boxes(&e.lock().unwrap());
+    assert_eq!((list.len(), list[0]["name"].as_str(), list[0]["signedIn"].as_bool()), (1, Some("Mine"), Some(true)));
+    assert_eq!(crate::calls::pair_code(&e, "192.0.2.77", "123456"), NOT_LISTED);
+    // Another computer at the address of the box: it does not get the code.
+    let other = pairing::tests_box();
+    e.lock().unwrap().trust(&other.addr, "Other", &"ef".repeat(32));
+    assert!(crate::calls::pair_code(&e, &other.addr, "123456").contains("certificate"));
+    assert!(other.log().is_empty(), "{:?}", other.log());
+}
+
+/// A real keyboard holds its keys: each press and each release goes out by itself.
+#[test]
+fn the_keys_of_a_real_keyboard_stay_down_until_they_go_up() {
+    let (tx, input) = mpsc::channel();
+    let s = stand_in_box(tx);
+    let mut e = engine(&dir("hold"));
+    e.trust(&s.addr, "Rack", &s.fingerprint);
+    let pw = format!("test-{}", std::process::id());
+    assert_eq!(e.sign_in(&s.addr, "ann", &pw, ""), "");
+    assert_eq!(e.open(&s.addr), "");
+    wait_for("the picture", || stream_json(&mut e)["width"] == 64);
+    e.hold("ShiftLeft", true);
+    e.hold("KeyA", true);
+    e.hold("KeyA", false);
+    e.keys_up();
+    let want = [("ShiftLeft", true), ("KeyA", true), ("KeyA", false)].map(|(c, down)| Control::KvmKey { code: c.into(), down });
+    let mut got = Vec::new();
+    while got.last() != Some(&Control::KvmKeysUp) {
+        got.push(input.recv_timeout(Duration::from_secs(15)).unwrap());
+    }
+    got.retain(|c| *c != Control::RequestKeyframe);
+    assert_eq!(got[..3], want);
+}
+
+/// The default box is remembered by this: the address of a box can change (D192), its certificate stays.
+#[test]
+fn a_box_has_an_id_that_stays_when_its_address_changes() {
+    let mut e = engine(&dir("boxid"));
+    e.trust("192.0.2.8", "Office", &"CD".repeat(32));
+    assert_eq!(boxes(&e)[0]["id"], "cd".repeat(32));
 }

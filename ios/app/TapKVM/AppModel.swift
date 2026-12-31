@@ -163,6 +163,12 @@ final class AppModel {
     private(set) var pageLink: String?
     private(set) var dockTouches = 0
     private(set) var networkOff = false
+    /// The box that opens at the start, by its certificate. Empty: the list.
+    private var defaultKey = ""
+
+    @ObservationIgnored private var keysDown: Set<String> = []
+    /// The key of the shortcut that gave control back: its release is not for the source.
+    @ObservationIgnored private var released: String?
 
     @ObservationIgnored private var hasSpeaker = false
     @ObservationIgnored private var reopen: Screen?
@@ -174,6 +180,7 @@ final class AppModel {
         self.engine = engine
         self.prefs = prefs
         self.system = system
+        defaultKey = prefs.get("default-box")
         theme = Theme(rawValue: prefs.get("theme")) ?? .auto
         fit = Fit(rawValue: prefs.get("fit")) ?? .stretch
         decoding = Decoding(rawValue: prefs.get("decoding")) ?? .automatic
@@ -194,6 +201,7 @@ final class AppModel {
 
     /// Change the sheet. A pairing that the person leaves must not add its box later.
     private func show(_ next: Sheet?) {
+        if next != nil { keyboardLost() }
         if case .pair(let p) = sheet, p.busy {
             var same = false
             if case .pair(let n) = next { same = n.number == p.number }
@@ -211,7 +219,9 @@ final class AppModel {
         nearby = Read.found(engine.ask("nearby")).filter { !saved.contains(addressKey($0.address)) }
         if screen.watching != nil {
             let recorded = stream.recording != nil
+            let had = stream.control
             stream = Read.stream(engine.ask("stream"))
+            if had, !stream.control { keysDown = [] }
             if !stream.say.isEmpty { note = stream.say }
             // It ended by itself, for example on a full device: the message says why, and what is there is kept.
             if recorded, stream.recording == nil { await keepRecordings(stream.say) }
@@ -272,15 +282,98 @@ final class AppModel {
         (s.busy, s.error) = (true, nil)
         show(.signIn(s))
         let err = await away("signIn", ["address": s.address, "user": u, "password": password, "code": code.trimmingCharacters(in: .whitespaces)])
-        guard case .signIn(let now) = sheet, now.address == s.address else { return }
+        await signedIn(s, err)
+    }
+
+    /// Sign in with the 6 digits of a pairing code, in place of a name and a password.
+    func pairCode(_ code: String) async {
+        guard case .signIn(var s) = sheet, !s.busy, code.count == 6 else { return }
+        (s.busy, s.error) = (true, nil)
+        show(.signIn(s))
+        await signedIn(s, await away("pairCode", ["address": s.address, "code": code]))
+    }
+
+    private func signedIn(_ asked: SignIn, _ err: String) async {
+        guard case .signIn(let now) = sheet, now.address == asked.address else { return }
         if err.isEmpty {
             show(nil)
-            note = "Signed in to \(s.name)."
+            note = "Signed in to \(asked.name)."
             await poll()
         } else {
-            (s.busy, s.error) = (false, err)
-            show(.signIn(s))
+            show(.signIn(SignIn(address: asked.address, name: asked.name, error: err)))
         }
+    }
+
+    // MARK: the start (D232)
+
+    private func key(of b: SavedBox) -> String { b.certificate.isEmpty ? b.address : b.certificate }
+
+    /// The box that opens when the app starts.
+    var defaultBox: SavedBox? { boxes.first { !defaultKey.isEmpty && key(of: $0) == defaultKey } }
+
+    func chooseDefault(_ b: SavedBox?) {
+        defaultKey = b.map(key(of:)) ?? ""
+        prefs.put("default-box", defaultKey)
+    }
+
+    /// At the start of the app: the default box, full screen. It only shows: *Take control* is a tap.
+    func openDefault() async {
+        await poll()
+        guard screen == .boxes, sheet == nil, let b = defaultBox else { return }
+        open(b)
+        if screen.watching != nil { (fullScreen, dock) = (true, true) }
+    }
+
+    // MARK: a real keyboard and mouse (D233)
+
+    /// A key of a real keyboard in the viewer. `true`: it is for the source, and iOS does nothing with it.
+    /// Ctrl+Alt+C takes control and Ctrl+Alt+R gives it back, as in the desktop client.
+    func hardKey(_ code: String, _ pressed: Bool) -> Bool {
+        guard screen.watching != nil, sheet == nil else { return false }
+        let again = keysDown.contains(code)
+        if pressed { keysDown.insert(code) } else { keysDown.remove(code) }
+        let ctrlAlt = keysDown.contains { $0.hasPrefix("Control") } && keysDown.contains { $0.hasPrefix("Alt") }
+        if !stream.control {
+            guard pressed, ctrlAlt, code == "KeyC", stream.keyboard else { return false }
+            if !again { engine.ask("control", ["take": true]) }
+            return true
+        }
+        if pressed, ctrlAlt, code == "KeyR" {
+            keyboardLost()
+            engine.ask("control", ["take": false])
+            released = code
+            return true
+        }
+        if !pressed, released == code {
+            released = nil
+            return true
+        }
+        // The source repeats a key that stays down.
+        if !pressed || !again { engine.ask("hold", ["code": code, "down": pressed]) }
+        return true
+    }
+
+    /// Another window has the keyboard now, or the viewer closes: no key stays down on the source.
+    func keyboardLost() {
+        if keysDown.isEmpty { return }
+        keysDown = []
+        if stream.control { engine.ask("keysUp") }
+    }
+
+    func at(_ x: Double, _ y: Double, _ buttons: Int) { if stream.control { point(x, y, buttons) } }
+
+    func by(_ dx: Double, _ dy: Double, _ buttons: Int) { if stream.control { moveWith(dx, dy, buttons) } }
+
+    func turn(_ x: Double, _ y: Double, _ buttons: Int, _ steps: Int) {
+        if !stream.control { return }
+        if stream.relative { step(0, 0, buttons, steps) } else { point(x, y, buttons, steps) }
+    }
+
+    /// In full screen, a real mouse shows the controls at the lower edge.
+    func edge() {
+        if !fullScreen { return }
+        dock = true
+        touchDock()
     }
 
     // MARK: pairing
@@ -350,6 +443,7 @@ final class AppModel {
         engine.ask("remove", ["address": address])
         prefs.put("sound " + addressKey(address), "")
         prefs.put("fit " + addressKey(address), "")
+        if defaultBox?.address == address { chooseDefault(nil) }
         show(nil)
         note = "Removed \(name)."
         await poll()
@@ -545,13 +639,16 @@ final class AppModel {
 
     /// Whole pixels go out, and the rest waits: a slow finger moves the pointer too.
     func moveBy(_ dx: Double, _ dy: Double, held: Bool) {
-        if !stream.control { return }
+        if stream.control { moveWith(dx, dy, held ? 1 : 0) }
+    }
+
+    private func moveWith(_ dx: Double, _ dy: Double, _ buttons: Int) {
         restX += dx * Double(stream.width)
         restY += dy * Double(stream.height)
         let (px, py) = (restX.rounded(.towardZero), restY.rounded(.towardZero))
         restX -= px
         restY -= py
-        step(Int(px), Int(py), held ? 1 : 0)
+        step(Int(px), Int(py), buttons)
     }
 
     func wheel(_ x: Double, _ y: Double, _ steps: Int) {

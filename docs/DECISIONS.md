@@ -3724,3 +3724,41 @@ The Android app had its engine and the Java interface in one crate. An iOS app n
 | Video | software only; **VideoToolbox, then software** | *Automatic* uses the hardware, as the desktop client on a Mac. The same switch in the settings (D215) | Less heat, and the battery lasts longer |
 | Release | an unsigned file on GitHub; **only the source and the build** | docs/IOS.md tells how to build, sign and send the app to Apple | No iPhone starts an app without a signature |
 | CI | a job of its own; **steps in the job of the macOS app** | GitHub tests the app in the simulator and builds it for devices | One Mac from GitHub is sufficient. The release waits for that job already |
+
+## D232 — The apps open a box at the start, and a tablet can be a kiosk (2026-12-31)
+
+A phone or tablet beside a rack often shows only one box. Before, the person opened the app and tapped the box after each start. The app also asked for a name and a password where a pairing code is sufficient.
+
+| Question | Options (chosen in bold) | Result | Reason |
+|---|---|---|---|
+| Which box is the default | the last one that was open; **one that the person selects** | *Open at start* in its menu, or *Settings*, *Default box* | A start always does the same |
+| How the app knows the box | by its address; **by its certificate** | A new address changes nothing | Routers give new addresses (D192) |
+| Control at the start | take it; **only show the box** | *Take control* is one tap | A touch by accident does nothing on the source, and no other person loses control |
+| Start after boot on Android | a service that is always on; **a start after the boot message** | It needs *Display over other apps*, which the person allows | Without that permission, Android does not let an app open its window from the background |
+| Kiosk mode on Android | device owner with a set-up by cable; **TapKVM as the Home app** | A second switch. Android asks the person. The entry in the manifest is off until then | It needs no cable and no reset, and the person can change it back |
+| A stream that ended on a kiosk | wait for *Reconnect*; **open it again after 30 seconds** | Only in kiosk mode | Nobody is there to tap |
+| Updates on a kiosk | when no box is open; **at night, between 3 and 5** | Not during a recording | A kiosk always has a box open |
+| iPhone and iPad | **the default box when the app opens** | No start after boot | iOS lets no app start by itself. *Guided Access* of iOS keeps one app open |
+| Sign-in to a saved box | name and password first; **the pairing code first** | The sixth digit signs in. *Use a password* has the old form | Six digits, and no password on the phone. The code goes only to the certificate that the person accepted |
+
+## D233 — A real keyboard and mouse in the apps (2026-12-31)
+
+A tablet, or a computer that runs Android apps, can have a real keyboard and mouse. The app used the mouse as a finger: no pointer movement without a button, and a right click was a left click. *Esc* closed the viewer. Other keys did nothing without the typing field.
+
+| Question | Options (chosen in bold) | Result | Reason |
+|---|---|---|---|
+| Keys | the letters that Android reads; **the places of the keys, down and up** | The keyboard layout of the source applies. A held key stays down | As the desktop client. A French keyboard has other letters in the same places |
+| Which keys | all; **all but volume, Back, Home and media keys** | *Esc*, *Tab* and *Enter* go to the source | The person must be able to leave the app |
+| Shortcuts | new ones; **Ctrl+Alt+C and Ctrl+Alt+R of the desktop client** | The first takes control, the second gives it back | One set of shortcuts for all clients |
+| Mouse | with the rules for fingers (D229); **as a mouse** | Movement, three buttons, drag and wheel | The rules for fingers stay for fingers |
+| Lost focus | wait for the key to come up; **no key stays down** | The app tells the box when a sheet opens or another window has the keyboard | A held *Ctrl* on the source changes each next click |
+
+## D234 — A green picture of the video hardware changes to software (2026-12-31)
+
+On a computer that runs Android apps, the video hardware reported no error and showed only green. A picture of zeros in YUV is this green. The change to software (D215) needs an error, so it did not come.
+
+| Question | Options (chosen in bold) | Result | Reason |
+|---|---|---|---|
+| How to know it | a list of devices; the first pictures; **what the screen shows** | In the first seconds, the app looks at a copy of 32 × 18 pixels | A list is never complete. The decoder itself says that all is well |
+| When to change | at the first look; **after two looks one second apart, when all pixels have this one green** | The app says it, and keeps *Software* | A real green picture has other pixels too, or another green |
+| Privacy | keep the copy; **only compare it** | The copy stays in memory for that moment | The picture belongs to the source |

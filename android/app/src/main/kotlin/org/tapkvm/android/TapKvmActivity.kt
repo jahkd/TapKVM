@@ -16,6 +16,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
+import android.view.KeyEvent
 import android.view.Surface
 import android.webkit.WebView
 import androidx.activity.ComponentActivity
@@ -71,6 +72,23 @@ class TapKvmActivity : ComponentActivity() {
     }
     private var askedAt = 0L
 
+    /** Kiosk mode (D232): Android's question for the Home app, and its answer. */
+    private val home by lazy { HomeApp(this) }
+    private val askHome = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        if (!home.now) {
+            home.offer(false)
+            model.say("Kiosk mode is off: TapKVM is not the Home app.")
+        }
+        model.kiosk(home.now)
+    }
+
+    private fun setKiosk(on: Boolean) {
+        val question = if (on) home.question() else null
+        if (on && question == null) return model.say("This device has no Home app to change. Use Start after boot.")
+        home.offer(on)
+        if (question != null) askHome.launch(question) else model.kiosk(false)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Engine.start(filesDir.absolutePath, KeystoreSealer, Build.MODEL.orEmpty())
@@ -81,6 +99,10 @@ class TapKvmActivity : ComponentActivity() {
         model.askLocalNetwork = { ask(Permit.Nearby) }
         model.askPermit = ::ask
         model.androidSettings = ::openAppSettings
+        model.askOverlay = { runCatching { startActivity(overlaySettings(this)) }.onFailure { model.say("This device has no page for this permission.") } }
+        model.setKiosk = ::setKiosk
+        // A small copy is sufficient to see that all of it is green.
+        model.isGreen = { done -> copyOf(shown, 32, 18) { b -> done(b != null && emptyGreen(pixelsOf(b))) } }
         // The app's own update (D171): the APK goes to the cache, then to Android's installer.
         model.updateDir = File(cacheDir, "updates").absolutePath
         model.mayInstall = { packageManager.canRequestPackageInstalls() }
@@ -113,7 +135,12 @@ class TapKvmActivity : ComponentActivity() {
         val fromHistory = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
         if (savedInstanceState == null && !fromHistory) handle(intent)
         checkPermits()
-        if (savedInstanceState == null) model.firstStart()
+        checkStart()
+        if (savedInstanceState == null) {
+            model.firstStart()
+            // A link or a picture from another app comes first.
+            if (model.sheet == null && intent.action == Intent.ACTION_MAIN) model.openDefault()
+        }
         val version = packageManager.getPackageInfo(packageName, 0).versionName ?: ""
         setContent {
             val dark = dark(model.theme, isSystemInDarkTheme())
@@ -139,6 +166,8 @@ class TapKvmActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        // The Home button in kiosk mode.
+        if (intent.hasCategory(Intent.CATEGORY_HOME)) model.openDefault()
         handle(intent)
     }
 
@@ -151,6 +180,7 @@ class TapKvmActivity : ComponentActivity() {
         multicast?.acquire()
         // The user can change the permissions in Android's settings while the app is away.
         checkPermits()
+        checkStart()
         model.showing(true)
     }
 
@@ -179,6 +209,25 @@ class TapKvmActivity : ComponentActivity() {
         multicast?.release()
         model.showing(false)
         super.onPause()
+    }
+
+    private fun checkStart() {
+        model.overlay(Settings.canDrawOverlays(this))
+        model.kiosk(home.now)
+    }
+
+    /** The keys of a real keyboard go to the source while this device controls it (D233). The phone's keyboard types into its field. */
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val soft = event.flags and KeyEvent.FLAG_SOFT_KEYBOARD != 0
+        val pressed = event.action == KeyEvent.ACTION_DOWN
+        val code = if (soft || !pressed && event.action != KeyEvent.ACTION_UP) null else hardKey(event.keyCode, event.scanCode)
+        if (code != null && model.hardKey(code, pressed)) return true
+        return super.dispatchKeyEvent(event)
+    }
+
+    override fun onWindowFocusChanged(has: Boolean) {
+        super.onWindowFocusChanged(has)
+        if (!has) model.keyboardLost()
     }
 
     /** What Android allows now. Nearby devices is a question from Android 17 only. */
@@ -228,6 +277,13 @@ class TapKvmActivity : ComponentActivity() {
             m.note?.let {
                 snacks.showSnackbar(it)
                 m.noteSeen()
+            }
+        }
+        // A kiosk never comes back from the background: it looks for updates while it shows a box.
+        LaunchedEffect(m.kiosk) {
+            while (m.kiosk) {
+                m.dailyCheck(System.currentTimeMillis())
+                delay(RETRY_MS)
             }
         }
         LaunchedEffect(m.screen) {

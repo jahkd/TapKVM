@@ -7,6 +7,7 @@
 
 use crate::decoder::{AUTOMATIC_USES_HARDWARE, Choice};
 use crate::engine::{self, Engine};
+use crate::store::Saved;
 use crate::{admin_page, live, pairing};
 use serde_json::{Value, json};
 use std::sync::Mutex;
@@ -40,13 +41,26 @@ impl Args {
 
 /// Sign in to a saved box (network): "" when done, else the reason.
 pub fn sign_in(engine: &Mutex<Engine>, address: &str, user: &str, password: &str, code: &str) -> String {
+    sign_in_with(engine, address, |b, device| live::sign_in(&b.addr, &b.fp, user, password, code, device))
+}
+
+/// Sign in to a saved box with the 6 digits of a pairing code (network). They go only to the
+/// certificate that the person accepted.
+pub fn pair_code(engine: &Mutex<Engine>, address: &str, code: &str) -> String {
+    sign_in_with(engine, address, |b, device| {
+        let link = pairing::typed(&b.addr, &b.fp, b.tunnel.clone(), code)?;
+        Ok(pairing::pair(&link, device)?.token)
+    })
+}
+
+fn sign_in_with(engine: &Mutex<Engine>, address: &str, token: impl FnOnce(&Saved, &str) -> Result<String, String>) -> String {
     let lock = || engine.lock().unwrap_or_else(|e| e.into_inner());
     let (saved, device) = {
         let e = lock();
         (e.saved(address), e.device_name())
     };
     let Some(b) = saved else { return "This box is not on the list.".into() };
-    match live::sign_in(&b.addr, &b.fp, user, password, code, &device) {
+    match token(&b, &device) {
         Ok(token) => {
             let not_kept = lock().signed_in(b.clone(), token.clone());
             if !not_kept.is_empty()
@@ -84,6 +98,8 @@ pub fn call(engine: &Mutex<Engine>, name: &str, args: &str) -> Option<String> {
         "control" => lock().control(a.on("take")),
         "sendSpecial" => lock().send_special(a.whole("index").max(0) as usize),
         "key" => lock().key(a.text("code"), &a.list("held")),
+        "hold" => lock().hold(a.text("code"), a.on("down")),
+        "keysUp" => lock().keys_up(),
         "typed" => lock().typed(a.text("text"), &a.list("held")),
         "text" => lock().text(a.text("text")),
         "keyframe" => lock().keyframe(),
@@ -102,6 +118,7 @@ fn answer(engine: &Mutex<Engine>, name: &str, a: &Args) -> Option<String> {
         "contact" => Engine::contact(a.text("address")), // network
         "trust" => lock().trust(a.text("address"), a.text("name"), a.text("fingerprint")),
         "signIn" => sign_in(engine, a.text("address"), a.text("user"), a.text("password"), a.text("code")), // network
+        "pairCode" => pair_code(engine, a.text("address"), a.text("code")),                                 // network
         "deviceName" => lock().device_name(),
         "pairLink" => lock().pair_link(a.text("text")),
         "isPairLink" => pairing::is_link(a.text("text")).to_string(),

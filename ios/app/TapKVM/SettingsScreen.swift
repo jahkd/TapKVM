@@ -9,6 +9,14 @@ struct SettingsScreen: View {
     var body: some View {
         SettingsPage(m: m, title: "Settings", back: "Boxes") {
             Section {
+                Picker("Default box", selection: Binding(get: { m.defaultBox?.address }, set: { a in m.chooseDefault(m.boxes.first { $0.address == a }) })) {
+                    Text("None").tag(String?.none)
+                    ForEach(m.boxes) { Text($0.name).tag(String?.some($0.address)) }
+                }
+            } header: { Text("Start") } footer: {
+                Text("This box opens in full screen when TapKVM starts. The app only shows it: tap Take control to use its keyboard and mouse.")
+            }
+            Section {
                 Picker("Theme", selection: Binding(get: { m.theme }, set: m.chooseTheme)) { ForEach(Theme.allCases, id: \.self) { Text($0.rawValue) } }
                     .pickerStyle(.segmented)
             } header: { Text("Appearance") } footer: { Text("Auto follows the dark mode of this device.") }

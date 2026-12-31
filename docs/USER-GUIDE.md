@@ -306,7 +306,7 @@ at the best quality. If the Wi-Fi cannot carry all viewers, it goes down to
 name (e.g. `living-room-tv`), then click *Add client*. While you type, the
 user name shows under the field. It has letters, digits and `. _ -`, and other
 characters become `-`. TapKVM creates a viewer account and shows these items:
-- a **6-digit pairing code** and a **QR code**, valid for 10 minutes. Enter the code in the app instead of a password. In the Android app, scan the QR code.
+- a **6-digit pairing code** and a **QR code**, valid for 10 minutes. Enter the code in the app instead of a password. In the Android app, scan the QR code. For a box that the app saved already, select *Sign in* and type the 6 digits.
 - a **pairing link** with *Copy*. In the desktop app, paste it under *Add by address*.
 - the generated password, if you prefer it (it shows only one time).
 
@@ -415,7 +415,9 @@ keyboard and mouse, the card shows *ready*.
 3. **Touch (phone/tablet):** tap = click. Touch and move = drag (**draw an unlock pattern** this way).
    Touch and hold still = right-click (menu).
    In the Android app, two fingers also turn the wheel, and *More*, *Gestures* shows all of them.
+   A real mouse at a tablet works as a mouse, with its right button and its wheel.
 4. **Keyboard:** while you control the device, your typing goes to it.
+   A real keyboard at a tablet works too. In the apps, Ctrl+Alt+R gives control back.
    For phone keyboards, or to send a password in one step, type it in *Type text to send*.
    Tick *show* to check it, then push *Send text*.
    The buttons *Enter*, *Esc*, *⌫*, *Tab* and the arrows send those keys.

@@ -30,6 +30,24 @@ These items work:
   does not keep the password, and it never logs the device token. If you
   remove the box while its sign-in runs, the app does not keep the sign-in and
   tells the box to end it.
+- **Sign-in with a pairing code (D232):** the first form asks for the 6 digits
+  that the admin page shows in *Clients & users*. The sixth digit sends them.
+  They go only to the certificate that you accepted. *Use a password* opens the
+  form with the name, the password and the authenticator code.
+- **Default box (D232):** *Open at start* in the menu of a box, or *Settings*,
+  *Default box*. The box opens in full screen when the app starts. The app only
+  shows it. Tap *Take control* to use its keyboard and mouse. The app knows the
+  box by its certificate, so a new address changes nothing.
+- **Start after boot (D232):** a switch in *Settings*. TapKVM opens after the
+  device starts and you unlock it. Android asks you to allow *Display over other
+  apps*, because an app can open its window from the background only with it.
+- **Kiosk mode (D232):** a switch in *Settings* for a tablet that only shows a
+  box. Android asks you to make TapKVM the Home app. Then the app opens after a
+  boot and with the Home button. To stop it, turn the switch off.
+  - If the stream ends, the app opens it again after 30 seconds.
+  - Updates install between 3 and 5 in the night, but not during a recording.
+  - Set the screen lock of Android to *None*. If not, someone must unlock the
+    device after each boot.
 - **The name of the phone:** the box lists the phone under its model and a
   short mark, for example `Phone 8 (7f3a)`. Each installation makes its own
   mark one time (`device-mark` in the private storage). Thus two phones of one
@@ -182,6 +200,15 @@ These items work:
   - If another app starts to play, or if you pull out the headphones, the app
     mutes the box and says why. Your choice for the box does not change.
   - The app stops the music of the phone only when the box sends sound.
+- **A real keyboard and mouse (D233):** in control, the mouse moves the pointer
+  of the source, with its three buttons and its wheel. The keys go to the source
+  by their places, so the keyboard layout of the source applies. A held key stays
+  down.
+  - Ctrl+Alt+C takes control. Ctrl+Alt+R gives it back.
+  - The keys for volume, Back, Home and media stay with Android.
+  - In full screen, move the mouse to the lower edge to show the controls.
+- **Green picture (D234):** if the video hardware shows only green, the app
+  changes to *Software* after some seconds and says so.
 - **Full screen (D177):** the full screen button hides the bars of the app and the
   system bars. A double tap on the picture does the same while you watch. A tap shows a
   floating bar with *Take control* or *Release*, *Statistics*, *Mute*, *Exit full
@@ -311,7 +338,7 @@ Install on a phone or emulator with `adb install -r dist/prod/bin/android/tapkvm
   `scan_tests.rs`, `sound_tests.rs`, `update_tests.rs`, and the tests in `keys.rs`, `lib.rs`, `status.rs`, `store.rs` and
   `window.rs`.
 - **Kotlin on the JVM** (`--lint`): the tests in `android/app/src/test`, for
-  example `AdminPageTest`, `AppModelTest`, `SoundTest`, `UpdateModelTest`, `VideoTest` and `ViewerModelTest`. The fake
+  example `AdminPageTest`, `AppModelTest`, `HardKeysTest`, `SoundTest`, `StartTest`, `UpdateModelTest`, `VideoTest` and `ViewerModelTest`. The fake
   engine is in `android/app/src/sharedTest`.
 - **On Android** (`--ui-tests`): the tests in `android/src/sound_sys.rs`, with the Opus decoder and the
   sound device of Android. They need a running emulator or phone, as do the Compose screens.

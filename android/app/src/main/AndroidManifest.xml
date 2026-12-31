@@ -21,6 +21,10 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- An update of TapKVM by TapKVM itself, without Android's question each time. -->
     <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
+    <!-- Start after boot (D232), only if the person turns it on. Android lets an app open its
+         window from the background only with "Display over other apps", which the person allows. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <application android:icon="@mipmap/ic_launcher" android:label="@string/app_name" android:theme="@style/TapKVM" android:allowBackup="false" android:dataExtractionRules="@xml/no_backup" android:networkSecurityConfig="@xml/network">
         <!-- Rotation, size and theme changes are handled in the app (no restart), so the
              stream keeps running. The screens move above the keyboard by its insets. -->
@@ -52,6 +56,19 @@
                 <data android:mimeType="text/plain" />
             </intent-filter>
         </activity>
+        <!-- Kiosk mode (D232): TapKVM as the Home app. Off until the person turns it on in Settings. -->
+        <activity-alias android:name="org.tapkvm.android.KioskHome" android:targetActivity=".TapKvmActivity" android:enabled="false" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.HOME" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity-alias>
+        <receiver android:name=".Booted" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
         <!-- The installer's answer, only from this app's own session (explicit intent). -->
         <receiver android:name=".InstallStatus" android:exported="false" />
         <!-- Android sends this to the app itself after an update. -->

@@ -15,10 +15,14 @@ Apple lets a device start only an app with a signature from a developer account.
 - **Viewer:** the picture, and sound with volume and mute for each box. In control, there is the keyboard with special keys, *Type text*, macros and power.
 - **Fingers as the mouse:** the same rules as on Android ([USER-GUIDE.md](USER-GUIDE.md)).
 - **Snapshots and recordings** go to Photos. A recording is an MP4 file there, because Photos does not take Matroska files. The app copies the picture as it is and changes the sound from Opus to AAC.
+- **Sign-in:** the 6 digits of a pairing code, or a name and a password (D232).
+- **Default box (D232):** *Open at start* in the menu of a box, or *Settings*, *Default box*. The box opens in full screen when the app opens. The app only shows it until you tap *Take control*.
+- **A real keyboard and mouse (D233):** the rules of the Android app. Ctrl+Alt+C takes control and Ctrl+Alt+R gives it back.
 - **iPad:** the list has more columns, and the sheets have a limited width.
 
 **Different from Android:**
 
+- iOS lets no app start by itself after a boot. To keep an iPad on TapKVM, use *Guided Access* in the iOS settings (*Accessibility*).
 - iOS updates the app. The app does not look for updates.
 - iOS has one switch for the local network. When it is off, the list shows a card with a button to the iOS settings.
 
