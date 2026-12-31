@@ -673,7 +673,7 @@ power to the adapter.
 - The mouse type still applies. *Relative* works with all sources.
   *Absolute* (CH9329: 4096 × 4096 steps) goes to the exact point where you
   click, if the source supports an absolute pointer. The bridge always shows
-  as both.
+  as both, on one USB interface with the keyboard (D241).
 - Command line: `sudo tapkvm-server admin kvm status`, `… admin kvm test`, and
   `… admin config set kvm.adapter=ch9329 kvm.serial_port=/dev/serial0` then
   `… admin config commit`.

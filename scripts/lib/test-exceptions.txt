@@ -124,3 +124,4 @@ removed crates/tapkvm-client/src/record.rs::tests::a_folder_that_cannot_be_writt
 removed crates/tapkvm-server/src/mkv.rs::tests::file_structure | D227: crates/tapkvm-proto/src/mkv.rs, the same name
 removed android/src/live_tests.rs::the_box_hears_what_this_phone_decodes | D231: crates/tapkvm-mobile/src/live_tests.rs, the same name (its output also has the sound and the recording, D226 and D227)
 removed android/app/src/test/kotlin/org/tapkvm/android/AppModelTest.kt::AppModelTest::typingSendsTheTextAddedAndBackspacesForTheTextRemoved | D235: the text goes out with Send: ScreensTest.theTextGoesToTheSourceWithSend
+removed firmware/tapkvm-hid-bridge/src/tests.rs::key_and_mouse_frames_go_to_their_own_interface | D241: the Pico has one interface with report IDs. key_and_mouse_reports_have_their_own_number checks the same frames, with their IDs

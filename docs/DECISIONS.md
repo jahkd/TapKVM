@@ -3832,3 +3832,16 @@ D98 made the absolute type the default. After a new installation, the pointer of
 | Where it is set | the board profile; **the server** | One value for all boards | The type depends on the source, not on the board |
 | A box on which nobody selected a type | keeps absolute; **gets relative** | The same rule for old and new boxes | The settings store only what a person selected |
 | A type that a person selected | **stays** | No change | It is known to work there |
+
+## D241 — One USB interface for the Pico, as on the Arduino (2026-12-31)
+
+With the absolute mouse type, a DVR took the movement from an Arduino Micro. From a Pico, it took only the clicks. The bytes of the reports were the same. The difference was the USB side: the Arduino has one HID interface with three report IDs, and the Pico had three interfaces.
+
+| Question | Options (chosen in bold) | Result | Reason |
+|---|---|---|---|
+| The USB side of the Pico | three interfaces; **one interface with report IDs** | `BRIDGE_DESC` in `tapkvm-hid-proto` | It is the layout that the DVR accepted |
+| How the two stay equal | a comment; **a test that reads the Arduino sketch** | The test compares each byte | A difference is not visible on a computer, which accepts both |
+| The serial protocol | a new version; **no change** | An old Pico works with a new server, and the opposite | Only the USB side is different |
+| The USB release number | the same; **2.00** | The source reads the descriptors again | Some systems keep the descriptors of a device that they know |
+
+The own USB port of a board (D44) keeps its two interfaces.

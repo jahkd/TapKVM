@@ -23,6 +23,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ### Changed
 
+- **The Pico and the Pico 2 show the source the same USB device as the Arduino (D241).** The keyboard and both mice are on one interface. Before, each had its own, and a DVR could ignore the movement of the absolute mouse. To get this, copy the new UF2 file to the Pico ([firmware](firmware/README.md)). The server works with the old and the new firmware.
 - **The relative mouse type is the default (D240).** Almost every source takes it, and many DVRs take only the clicks of an absolute mouse. A box on which nobody selected a type changes with this update. For a computer, you can select *Absolute* in **Settings → Remote control**. A type that you selected stays.
 - **The admin page is built with Vue (D225).** It has all functions of the old page, and the same look. Each page and each card has its own address, for example `/system/jobs#updates`. The address follows when you scroll. Old addresses still work. Pages load only when you open them, and the files stay in the browser until an update. Pages and dialogs have short animations, and none if your system asks for less motion.
 - **Tests in a real browser** open each page at three screen sizes. They also check the live preview, the terminal and the Wi-Fi setup page.

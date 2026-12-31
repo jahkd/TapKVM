@@ -20,7 +20,8 @@
 //! | `0x90` pong | bridge → server | protocol version, 1 if the source has configured the USB device |
 //!
 //! The data of the three report types is the USB HID report unchanged, for the
-//! report descriptors below (the same ones the board's own USB gadget uses).
+//! report descriptors below (the same ones the board's own USB gadget uses). A bridge
+//! has all three on one USB interface and puts the report ID before the data (D241).
 //!
 //! `no_std`, no allocation: it builds for the microcontroller as it is.
 #![no_std]
@@ -57,6 +58,42 @@ pub const MOUSE_ABS_DESC: &[u8] = &[
     0x75, 0x01, 0x81, 0x02, 0x95, 0x01, 0x75, 0x05, 0x81, 0x03, 0x05, 0x01, 0x09, 0x30, 0x09, 0x31, 0x15, 0x00, 0x26, 0xff, 0x7f, 0x75,
     0x10, 0x95, 0x02, 0x81, 0x02, 0x09, 0x38, 0x15, 0x81, 0x25, 0x7f, 0x75, 0x08, 0x95, 0x01, 0x81, 0x06, 0xc0, 0xc0,
 ];
+
+/// The number (report ID) of the report that a type carries, on the one USB interface of a bridge.
+pub const fn report_id(kind: u8) -> Option<u8> {
+    match kind {
+        T_KEYBOARD => Some(1),
+        T_MOUSE_ABS => Some(2),
+        T_MOUSE_REL => Some(3),
+        _ => None,
+    }
+}
+
+const BRIDGE_LEN: usize = KEYBOARD_DESC.len() + MOUSE_ABS_DESC.len() + MOUSE_REL_DESC.len() + 3 * 2;
+/// The keyboard and both mice on one interface (D241): the three descriptors above, each with
+/// its report ID (`0x85, n`) after the start of its application collection.
+pub const BRIDGE_DESC: &[u8] = &bridge_desc();
+const fn bridge_desc() -> [u8; BRIDGE_LEN] {
+    /// Usage page, usage and collection: 2 bytes each.
+    const START: usize = 6;
+    let parts = [KEYBOARD_DESC, MOUSE_ABS_DESC, MOUSE_REL_DESC];
+    let (mut out, mut at, mut p) = ([0; BRIDGE_LEN], 0, 0);
+    while p < parts.len() {
+        let mut i = 0;
+        while i < parts[p].len() {
+            if i == START {
+                out[at] = 0x85;
+                out[at + 1] = p as u8 + 1;
+                at += 2;
+            }
+            out[at] = parts[p][i];
+            at += 1;
+            i += 1;
+        }
+        p += 1;
+    }
+    out
+}
 
 /// Length of the report a type carries; `None` for types that aren't reports.
 pub const fn report_len(kind: u8) -> Option<usize> {

@@ -115,6 +115,14 @@ macro_rules! bench {
     };
 }
 
+/// A report as the source gets it: its number, then the data.
+fn report(id: u8, data: &[u8]) -> Vec<u8> {
+    [&[id], data].concat()
+}
+fn keys() -> (usize, Vec<u8>) {
+    (1, report(1, &KEYS))
+}
+
 fn frame(kind: u8, data: &[u8]) -> Vec<u8> {
     let mut out = [0u8; proto::MAX_FRAME];
     let n = proto::encode(kind, data, &mut out);
@@ -122,7 +130,7 @@ fn frame(kind: u8, data: &[u8]) -> Vec<u8> {
 }
 
 #[test]
-fn key_and_mouse_frames_go_to_their_own_interface() {
+fn key_and_mouse_reports_have_their_own_number() {
     bench!(b);
     b.configure();
     let abs = [1, 0xFF, 0x3F, 0, 0x40, 0];
@@ -131,7 +139,7 @@ fn key_and_mouse_frames_go_to_their_own_interface() {
     line.extend(frame(proto::T_MOUSE_ABS, &abs));
     line.extend(frame(proto::T_MOUSE_REL, &rel));
     assert_eq!(b.serial(&line), [], "a report has no answer");
-    assert_eq!(b.sent(), [(1, KEYS.to_vec()), (2, abs.to_vec()), (3, rel.to_vec())]);
+    assert_eq!(b.sent(), [(1, report(1, &KEYS)), (1, report(2, &abs)), (1, report(3, &rel))]);
 }
 
 #[test]
@@ -143,7 +151,7 @@ fn a_bad_checksum_sends_nothing_and_the_next_frame_arrives() {
     b.serial(&line);
     assert_eq!(b.sent(), []);
     b.serial(&frame(proto::T_KEYBOARD, &KEYS));
-    assert_eq!(b.sent(), [(1, KEYS.to_vec())]);
+    assert_eq!(b.sent(), [keys()]);
 }
 
 #[test]
@@ -155,7 +163,7 @@ fn a_frame_in_pieces_arrives_once_and_whole() {
         b.serial(&line[..cut]);
         assert_eq!(b.sent(), [], "a report from the first {cut} bytes");
         b.serial(&line[cut..]);
-        assert_eq!(b.sent(), [(1, KEYS.to_vec())], "cut after {cut} bytes");
+        assert_eq!(b.sent(), [keys()], "cut after {cut} bytes");
     }
 }
 
@@ -167,7 +175,7 @@ fn a_frame_that_comes_one_byte_for_each_read_arrives() {
         b.serial(&[]); // a read with no bytes changes nothing
         b.serial(&[byte]);
     }
-    assert_eq!(b.sent(), [(1, KEYS.to_vec())]);
+    assert_eq!(b.sent(), [keys()]);
 }
 
 #[test]
@@ -177,11 +185,11 @@ fn all_frames_of_one_read_are_done_in_their_order() {
     let line = [frame(proto::T_KEYBOARD, &KEYS), frame(proto::T_KEYBOARD, &[0; 8])].concat();
     assert!(line.len() <= 32, "it must be one read");
     b.serial(&line);
-    assert_eq!(b.sent(), [(1, KEYS.to_vec()), (1, vec![0; 8])], "key down, then key up");
+    assert_eq!(b.sent(), [keys(), (1, report(1, &[0; 8]))], "key down, then key up");
     let line = [frame(proto::T_PING, &[]), frame(proto::T_KEYBOARD, &KEYS), frame(proto::T_PING, &[])].concat();
     let pong = frame(proto::T_PONG, &[proto::VERSION, 1]);
     assert_eq!(b.serial(&line), [pong.clone(), pong].concat());
-    assert_eq!(b.sent(), [(1, KEYS.to_vec())]);
+    assert_eq!(b.sent(), [keys()]);
 }
 
 #[test]
@@ -192,7 +200,7 @@ fn noise_before_a_frame_is_skipped() {
     let noises: [&[u8]; 6] = [&[0; 40], &[0xFF; 40], &[h0], &[h0, h0, h0], &[h1, h0, 0x00], &[h0, h1, proto::T_KEYBOARD, 0xFF]];
     for noise in noises {
         b.serial(&[noise, &frame(proto::T_KEYBOARD, &KEYS)].concat());
-        assert_eq!(b.sent(), [(1, KEYS.to_vec())], "after {noise:x?}");
+        assert_eq!(b.sent(), [keys()], "after {noise:x?}");
     }
 }
 
@@ -203,13 +211,13 @@ fn a_frame_that_is_too_long_is_dropped_whole() {
     let next = frame(proto::T_KEYBOARD, &KEYS);
     // The longest frame there is: valid, but not a keyboard report.
     b.serial(&[frame(proto::T_KEYBOARD, &[4; proto::MAX_DATA]), next.clone()].concat());
-    assert_eq!(b.sent(), [(1, KEYS.to_vec())]);
+    assert_eq!(b.sent(), [keys()]);
     // One byte more than a frame can have.
     let mut long = vec![proto::HEAD[0], proto::HEAD[1], proto::T_KEYBOARD, proto::MAX_DATA as u8 + 1];
     long.extend([4; proto::MAX_DATA + 1]);
     long.push(long.iter().fold(0u8, |s, b| s.wrapping_add(*b)));
     b.serial(&[long, next].concat());
-    assert_eq!(b.sent(), [(1, KEYS.to_vec())]);
+    assert_eq!(b.sent(), [keys()]);
 }
 
 #[test]
@@ -222,9 +230,9 @@ fn a_frame_that_is_cut_short_types_nothing_and_the_line_recovers() {
         assert_eq!(b.sent(), [], "cut after {cut} bytes");
         // The first frame after it can be lost, because its bytes complete the cut one.
         b.serial(&whole);
-        assert!(b.sent().iter().all(|r| *r == (1, KEYS.to_vec())), "cut after {cut} bytes: a wrong report");
+        assert!(b.sent().iter().all(|r| *r == keys()), "cut after {cut} bytes: a wrong report");
         b.serial(&whole);
-        assert_eq!(b.sent(), [(1, KEYS.to_vec())], "cut after {cut} bytes");
+        assert_eq!(b.sent(), [keys()], "cut after {cut} bytes");
     }
 }
 
@@ -285,7 +293,7 @@ fn the_source_gets_answers_while_a_report_waits() {
     }
     b.serial(&frame(proto::T_KEYBOARD, &KEYS));
     let sent = b.sent();
-    assert_eq!(sent.iter().map(|(ep, d)| (*ep, d.len())).collect::<Vec<_>>(), [(0, 18), (1, 8)], "the answer, then the report");
+    assert_eq!(sent.iter().map(|(ep, d)| (*ep, d.len())).collect::<Vec<_>>(), [(0, 18), (1, 9)], "the answer, then the report");
 }
 
 #[test]
@@ -294,7 +302,7 @@ fn a_busy_endpoint_gets_the_report_later_and_never_blocks_for_ever() {
     b.configure();
     b.host.0.lock().unwrap().busy = 100;
     b.serial(&frame(proto::T_KEYBOARD, &KEYS));
-    assert_eq!(b.sent(), [(1, KEYS.to_vec())]);
+    assert_eq!(b.sent(), [keys()]);
     b.host.0.lock().unwrap().busy = 1_000_000; // much longer than the bridge waits
     b.serial(&frame(proto::T_KEYBOARD, &KEYS));
     assert_eq!(b.sent(), []);
@@ -310,9 +318,35 @@ fn the_source_sees_a_keyboard_and_two_mice() {
     // Small packets on the control endpoint need an answer within microseconds, or some
     // sources do not finish the setup (the documentation of rp2040-hal and rp235x-hal, module usb).
     assert_eq!(device[7], 64, "the packet size of the control endpoint");
-    for (n, desc) in INTERFACES.iter().enumerate() {
-        // GET_DESCRIPTOR (report) of interface n. The first packet is enough to tell them apart.
-        let got = b.control([0x81, 6, 0, 0x22, n as u8, 0, desc.len() as u8, 0]).concat();
-        assert!(!got.is_empty() && desc.starts_with(&got), "interface {n} has another report descriptor");
-    }
+    // One interface with an endpoint for reports only, the same as the Arduino (D241).
+    let config = b.control([0x80, 6, 0, 2, 0, 0, 255, 0]).concat();
+    assert_eq!(config[4], 1, "the number of interfaces");
+    assert_eq!(config[9..18], [9, 4, 0, 0, 1, 3, 0, 0, 0], "a HID interface with one endpoint");
+    let len = u16::from_le_bytes([config[25], config[26]]) as usize;
+    assert_eq!(len, proto::BRIDGE_DESC.len(), "the length of the report descriptor");
+    // GET_DESCRIPTOR (report). The first packet comes here.
+    let got = b.control([0x81, 6, 0, 0x22, 0, 0, len as u8, 0]).concat();
+    assert!(!got.is_empty() && proto::BRIDGE_DESC.starts_with(&got), "another report descriptor");
+}
+
+/// Some DVRs take the movement of an absolute mouse from the Arduino, and from a device with
+/// three interfaces only the clicks. So both show the source the same bytes.
+#[test]
+fn the_source_sees_the_same_reports_as_from_the_arduino() {
+    let sketch = include_str!("../../arduino/tapkvm_hid_bridge/tapkvm_hid_bridge.ino");
+    let list = sketch.split("REPORT_DESC[] PROGMEM = {").nth(1).unwrap().split("};").next().unwrap();
+    let bytes: Vec<u8> = list
+        .lines()
+        .map(|l| l.split("//").next().unwrap())
+        .flat_map(|l| l.split(','))
+        .map(str::trim)
+        .filter(|w| !w.is_empty())
+        .map(|w| match w {
+            "ID_KEYBOARD" => 1,
+            "ID_MOUSE_ABS" => 2,
+            "ID_MOUSE_REL" => 3,
+            hex => u8::from_str_radix(hex.trim_start_matches("0x"), 16).unwrap(),
+        })
+        .collect();
+    assert_eq!(bytes, proto::BRIDGE_DESC);
 }
