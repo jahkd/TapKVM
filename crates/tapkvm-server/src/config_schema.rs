@@ -141,8 +141,8 @@ pub const SCHEMA: &[Key] = &[
     k(
         "kvm.mouse_mode",
         en(&["absolute", "relative"]),
-        "absolute",
-        "mouse type presented to the source: absolute (exact, the default) or relative (for sources that ignore absolute pointers)",
+        "relative",
+        "mouse type presented to the source: relative (a plain USB mouse, the default) or absolute (exact, for a computer that takes it)",
     ),
     k("kvm.rel_step", int(1, 127), "8", "relative mouse: largest step per report"),
     Key { kind: Kind::Float { min: 0.1, max: 10.0 }, ..k("kvm.rel_scale", B, "1.0", "relative mouse: speed factor") },

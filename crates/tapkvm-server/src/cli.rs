@@ -2096,7 +2096,7 @@ mod tests {
             { "key": "audio.enabled", "value": "0", "default": "1", "kind": { "type": "bool" }, "help": "Sound", "security": false, "internal": false },
             { "key": "kvm.rel_step", "value": null, "default": "8", "kind": { "type": "int", "min": 1, "max": 127 }, "help": "Step", "security": false, "internal": false },
             { "key": "kvm.rel_scale", "value": null, "default": "", "kind": { "type": "float", "min": 0.1, "max": 10 }, "help": "Scale", "security": false, "internal": false },
-            { "key": "kvm.mouse_mode", "value": "relative", "default": "absolute", "kind": { "type": "enum", "values": ["absolute", "relative"] }, "help": "Mouse", "security": false, "internal": false },
+            { "key": "kvm.mouse_mode", "value": "absolute", "default": "relative", "kind": { "type": "enum", "values": ["absolute", "relative"] }, "help": "Mouse", "security": false, "internal": false },
             { "key": "tls.cipher_order", "value": null, "default": "auto", "kind": { "type": "text" }, "help": "Ciphers", "security": true, "internal": false },
             { "key": "alerts.smtp_password", "value": "(set)", "default": "", "kind": { "type": "text" }, "help": "Password", "security": false, "internal": false },
             { "key": "clock.last_good", "value": "1700000000", "help": "Last trusted time", "internal": true },
@@ -2110,7 +2110,7 @@ mod tests {
         let lines: Vec<&str> = t.lines().collect();
         assert_eq!(lines[0], "audio.enabled='0'");
         assert_eq!(lines[1], "kvm.rel_step='8'   # default   # staged: 4");
-        assert_eq!(lines[3], "kvm.mouse_mode='relative'   # staged: reset to default");
+        assert_eq!(lines[3], "kvm.mouse_mode='absolute'   # staged: reset to default");
         assert_eq!(lines[6], "clock.last_good='1700000000'   # read-only");
         assert_eq!(config_show_text(&schema_rows(), Some("kvm."), false, &[]).lines().count(), 3, "a prefix filters");
         let v = config_show_text(&schema_rows(), None, true, &[]);
@@ -2118,7 +2118,7 @@ mod tests {
             "    Sound: 1/0, default 1\n",
             "    Step: integer 1–127, default 8\n",
             "    Scale: number 0.1–10\n",
-            "    Mouse: one of absolute|relative, default absolute\n",
+            "    Mouse: one of absolute|relative, default relative\n",
             "    Ciphers: text, default auto, security: root only\n",
             "    Last trusted time: kept by TapKVM\n",
         ] {
@@ -2129,7 +2129,7 @@ mod tests {
     #[test]
     fn config_export_leaves_out_secrets_internal_keys_and_defaults() {
         let t = config_export_text(&schema_rows(), None, false);
-        assert_eq!(t, "# tapkvm-server admin config import <this file>\naudio.enabled=0\nkvm.mouse_mode=relative\n");
+        assert_eq!(t, "# tapkvm-server admin config import <this file>\naudio.enabled=0\nkvm.mouse_mode=absolute\n");
         let all = config_export_text(&schema_rows(), None, true);
         assert!(all.contains("kvm.rel_step=8\n") && all.contains("kvm.rel_scale=\n") && all.contains("tls.cipher_order=auto\n"), "{all}");
         assert!(!all.contains("smtp_password") && !all.contains("clock.last_good"), "{all}");

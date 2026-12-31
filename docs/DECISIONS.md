@@ -3821,3 +3821,14 @@ The phone apps have gestures for the mouse of the source (D229). A touchpad and 
 | Touchscreens in the desktop client | the first finger is the left button; **the gestures of the phone apps** | `touch.rs`, with the same rules | A tap with two fingers was a left click, and the relative type did not move |
 | A touch while the window holds the pointer | to the source only; **to what is under the finger** | *Release control* works with a finger | A screen on a wall can have no keyboard |
 | Touchpads in the desktop client | own gestures; **those of the system** | No change | macOS, Windows and Linux make the right button and the wheel of them |
+
+## D240 — The relative mouse type is the default (2026-12-31)
+
+D98 made the absolute type the default. After a new installation, the pointer of a DVR did not move, and only the clicks had an effect. Nothing on the screen gave the reason. This decision replaces the default of D98.
+
+| Question | Options (chosen in bold) | Result | Reason |
+|---|---|---|---|
+| The default | absolute; **relative**; a question at the setup | A new box works with almost every source | A pointer that does not move looks like a fault. A pointer with acceleration does not |
+| Where it is set | the board profile; **the server** | One value for all boards | The type depends on the source, not on the board |
+| A box on which nobody selected a type | keeps absolute; **gets relative** | The same rule for old and new boxes | The settings store only what a person selected |
+| A type that a person selected | **stays** | No change | It is known to work there |

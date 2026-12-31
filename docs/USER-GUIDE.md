@@ -526,7 +526,7 @@ media*) can use it. Insert, upload and delete ask again for your password or
 authenticator code. The audit trail records everything.
 
 **Mouse type** (*Settings → Remote control*):
-- *Relative*: acts as a normal USB mouse, and works with almost every device.
+- *Relative* (default, D240): acts as a normal USB mouse, and works with almost every device.
   - The pointer follows your movements. If it drifts from where you point, push *Re-home pointer*.
     This moves the pointer to the top-left corner and then back in step with you.
   - *Pixels per mouse step* adjusts the speed.
@@ -534,9 +534,9 @@ authenticator code. The audit trail records everything.
     After that, your movements go to the device as from a mouse connected to it.
     They go at full speed, with the pointer acceleration of the device. **Esc** releases the mouse.
   - Touchscreens and the gamepad keep the point-and-tap behaviour.
-- *Absolute* (default): clicks go to the exact point. Many DVRs take the clicks
-  but ignore the movement. If the pointer does not move on your device, select
-  *Relative*.
+- *Absolute*: clicks go to the exact point. It is the best type for a computer.
+  Many DVRs take the clicks but ignore the movement. If the pointer does not move
+  on your device, select *Relative*.
 
 **USB speed:** keep *Full speed* (USB 1.1, as on a real keyboard). If the
 device frequently loses the keyboard/mouse, check this setting first, then the

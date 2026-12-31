@@ -235,9 +235,10 @@ pub struct KvmSettings {
     pub media: bool,
 }
 
-/// `kvm.mouse_mode` alone: read for each movement of the mouse.
+/// `kvm.mouse_mode` alone: read for each movement of the mouse. Relative by default (D240):
+/// each source takes it, and many DVRs take only the clicks of an absolute mouse.
 fn mouse_mode(app: &App) -> MouseMode {
-    app.db.setting("kvm.mouse_mode").ok().flatten().as_deref().and_then(MouseMode::parse).unwrap_or(MouseMode::Absolute)
+    app.db.setting("kvm.mouse_mode").ok().flatten().as_deref().and_then(MouseMode::parse).unwrap_or(MouseMode::Relative)
 }
 
 impl KvmSettings {
