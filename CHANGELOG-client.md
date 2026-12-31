@@ -9,6 +9,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ## [Unreleased]
 
+## [1.7.1] - 2026-12-31
+
 ### Added
 
 - **More buttons and keys go to the source (D246).** Each app sends the back and forward buttons of a mouse, and F13 to F24. On phones and tablets, the keys of Japanese and Korean keyboards work too. On Android, the media keys do. The box needs 1.7.1, and *The source is: A computer* in its settings.
