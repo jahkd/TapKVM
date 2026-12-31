@@ -181,7 +181,7 @@ fn the_video_hardware_shows_or_fails() {
     let info = tapkvm_proto::h264::info(tapkvm_proto::samples::AMD_300).unwrap();
     let app = TapkvmApp { video_open: open, video_decode: decode, video_close: close, ..APP };
     let wait = std::time::Duration::ZERO;
-    let mut v = Pictures(app).open("VideoToolbox", &info).unwrap();
+    let mut v = Pictures(app).open("VideoToolbox", &info, false).unwrap();
     assert_eq!((v.put(&[1], 1), v.take(wait)), (Ok(true), Ok(None)), "no picture yet");
     assert_eq!((v.put(&[2], 2), v.put(&[2], 3)), (Ok(true), Ok(true)));
     assert_eq!(v.take(wait), Ok(Some(Shown { w: info.width, h: info.height, packet: 3, count: 2 })));
@@ -189,7 +189,7 @@ fn the_video_hardware_shows_or_fails() {
     assert!(matches!(v.put(&[0], 4), Err(HwError::Failed(_))));
     drop(v);
     assert_eq!(OPENED.load(Ordering::Relaxed), 0);
-    assert!(Pictures(APP).open("VideoToolbox", &info).is_err(), "a device without it");
+    assert!(Pictures(APP).open("VideoToolbox", &info, false).is_err(), "a device without it");
 }
 
 /// Swift reads the header, Rust the code: both must have the same functions, in the same order.
