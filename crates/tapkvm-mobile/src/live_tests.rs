@@ -1029,7 +1029,7 @@ fn the_box_hears_what_this_phone_decodes() {
         fn place(&self) -> Place {
             Place::Ready
         }
-        fn open(&self, _: &str, _: &tapkvm_proto::h264::Info, _: bool) -> Result<Box<dyn Hardware>, HwError> {
+        fn open(&self, _: &str, _: &tapkvm_proto::h264::Info, _: crate::memory::Way) -> Result<Box<dyn Hardware>, HwError> {
             Err(HwError::Failed("no".into()))
         }
     }

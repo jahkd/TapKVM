@@ -6,7 +6,7 @@
 //! the calls of Android.
 
 use crate::live::{Frame, Packet, Stats};
-use crate::memory::Check;
+use crate::memory::{Check, Way};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, TryRecvError};
@@ -142,7 +142,7 @@ pub trait Screen: Send + Sync {
         0
     }
     /// `memory`: the decoder gives its pictures in memory, and the screen draws them (memory.rs).
-    fn open(&self, _name: &str, _s: &Info, _memory: bool) -> Result<Box<dyn Hardware>, HwError> {
+    fn open(&self, _name: &str, _s: &Info, _way: Way) -> Result<Box<dyn Hardware>, HwError> {
         Err(HwError::Failed("no video hardware here".into()))
     }
 }
@@ -162,8 +162,8 @@ pub struct Caps {
     max: (u32, u32),
     /// The largest usual picture with at least 30 frames a second, and its frame rate.
     best: (u32, u32, u32),
-    /// On the surface, its colours are wrong: seen before on this device, or known.
-    pub memory: bool,
+    /// Not the surface when the colours there are wrong: seen before on this device, or known.
+    pub way: Way,
 }
 
 impl Caps {
@@ -181,7 +181,7 @@ impl Caps {
             min: (n(&v, "minWidth")?, n(&v, "minHeight")?),
             max: (n(&v, "maxWidth")?.min(LARGEST), n(&v, "maxHeight")?.min(LARGEST)),
             best: (w, h, fps.min(240)),
-            memory: v["memory"].as_bool().unwrap_or(false) || crate::memory::known(name),
+            way: if v["memory"] == true || crate::memory::known(name) { Way::Images } else { Way::Surface },
         })
     }
 
@@ -240,13 +240,26 @@ impl Decoding {
             return "";
         }
         let mut now = self.get();
-        match &mut now.1 {
-            Some(c) if !c.memory => {
-                c.memory = true;
+        match now.1.as_mut().and_then(|c| Some((c.way.next()?, c))) {
+            Some((next, c)) => {
+                c.way = next;
                 "memory"
             }
-            _ => "software",
+            None => "software",
         }
+    }
+
+    /// The pictures did not come in this way. True: there is one more to try. False: there is
+    /// none, and the next stream begins again.
+    fn no_picture(&self, way: Way) -> bool {
+        let mut now = self.get();
+        let Some(c) = &mut now.1 else { return false };
+        c.way = match way {
+            Way::Surface => return false,
+            Way::Images => Way::Buffers,
+            Way::Buffers => Way::Images,
+        };
+        way == Way::Images
     }
 
     pub fn caps(&self) -> Option<Caps> {
@@ -284,8 +297,8 @@ struct Playing {
     waiting: VecDeque<(u64, Instant)>,
     /// It showed a picture.
     shown: bool,
-    /// Its pictures come in memory.
-    memory: bool,
+    /// How its pictures come.
+    way: Way,
 }
 
 enum Active {
@@ -308,6 +321,8 @@ pub struct Player {
     choice: Choice,
     /// Why the hardware is not used any more in this stream.
     failed: Option<String>,
+    /// Why the first way through memory gave no picture.
+    before: Option<String>,
     /// The hardware waits for a surface.
     wants_surface: bool,
     need_key: bool,
@@ -347,6 +362,7 @@ impl Player {
             active: Active::None,
             choice,
             failed: None,
+            before: None,
             wants_surface: false,
             need_key: true,
             colours: Default::default(),
@@ -442,7 +458,7 @@ impl Player {
         self.wants_surface = false;
         if let (Active::Hardware(p), Some(c)) = (&self.active, &caps) {
             // The same picture as before: the decoder goes on.
-            if p.memory == c.memory && found.is_none_or(|s| s.same_picture(&p.sps) && c.plays(&s)) {
+            if p.way == c.way && found.is_none_or(|s| s.same_picture(&p.sps) && c.plays(&s)) {
                 return self.keep_colours(data);
             }
         }
@@ -452,16 +468,19 @@ impl Player {
                 Place::Ready => {
                     // The old one leaves the surface first.
                     self.active = Active::None;
-                    match self.sink.open(&c.name, &s, c.memory) {
+                    match self.sink.open(&c.name, &s, c.way) {
                         Ok(dec) => {
                             self.held = None;
-                            self.active =
-                                Active::Hardware(Playing { dec, sps: s, waiting: VecDeque::new(), shown: false, memory: c.memory });
+                            self.active = Active::Hardware(Playing { dec, sps: s, waiting: VecDeque::new(), shown: false, way: c.way });
                             self.name(format!("{} (hardware)", c.name));
                             return self.keep_colours(data);
                         }
                         Err(HwError::Gone) => self.wants_surface = true,
-                        Err(HwError::Failed(e)) => self.fail(e),
+                        Err(HwError::Failed(e)) => {
+                            if self.failed_in(c.way, e) {
+                                return self.choose(data);
+                            }
+                        }
                     }
                 }
                 place => {
@@ -576,11 +595,28 @@ impl Player {
 
     /// The hardware stopped: its surface went away, or it does not work.
     fn gave_up(&mut self, e: HwError) {
-        match e {
-            HwError::Gone => self.active = Active::None,
-            HwError::Failed(why) => self.fail(why),
+        let old = std::mem::replace(&mut self.active, Active::None);
+        if let (HwError::Failed(why), Active::Hardware(p)) = (e, old) {
+            // It leaves the surface before the next decoder comes.
+            drop(p.dec);
+            self.failed_in(p.way, why);
         }
         self.wait_for_key();
+    }
+
+    /// The hardware failed in this way. True: the other way through memory is next. False: software.
+    fn failed_in(&mut self, way: Way, why: String) -> bool {
+        if self.decoding.no_picture(way) {
+            log::warn!("tapkvm: {} ({why}): the other way is next", way.name());
+            self.before = Some(format!("{}: {why}", way.name()));
+            return true;
+        }
+        let why = match self.before.take() {
+            Some(first) => format!("{first}; {}: {why}", way.name()),
+            None => why,
+        };
+        self.fail(why);
+        false
     }
 
     /// Show what the hardware has, and see whether it still works.
@@ -591,7 +627,7 @@ impl Player {
             let before = self.decoding.permits_hardware(self.choice) && self.failed.is_none();
             let now = self.decoding.hardware().is_some();
             self.choice = choice;
-            self.failed = None;
+            (self.failed, self.before) = (None, None);
             if !now && !matches!(self.active, Active::Hardware(_)) {
                 // Software plays already, and goes on.
                 self.wants_surface = false;
@@ -602,8 +638,8 @@ impl Player {
             }
         }
         self.tell();
-        let way = self.decoding.hardware().map(|c| c.memory);
-        let other = matches!(&self.active, Active::Hardware(p) if way.is_some_and(|w| w != p.memory));
+        let way = self.decoding.hardware().map(|c| c.way);
+        let other = matches!(&self.active, Active::Hardware(p) if way.is_some_and(|w| w != p.way));
         if other && !self.need_key {
             // The colours were wrong: the other way starts at a keyframe.
             self.wait_for_key();
@@ -627,9 +663,12 @@ impl Player {
             Ok(Some(s)) => s,
             Ok(None) => {
                 // One or two pictures kept back while the box sends nothing are no failure.
-                let late = p.waiting.front().is_some_and(|(_, t)| t.elapsed() > self.patience);
+                // The first picture through memory can take longer: the system makes room for it.
+                let patience = if p.shown || p.way == Way::Surface { self.patience } else { self.patience * 2 };
+                let late = p.waiting.front().is_some_and(|(_, t)| t.elapsed() > patience);
                 if late && (!p.shown || p.waiting.len() > 2) {
-                    self.gave_up(HwError::Failed("no picture came".into()));
+                    let more = p.dec.way().map(|w| format!(" ({w})")).unwrap_or_default();
+                    self.gave_up(HwError::Failed(format!("no picture came{more}")));
                 }
                 return;
             }

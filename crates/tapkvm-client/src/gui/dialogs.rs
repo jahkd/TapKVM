@@ -575,6 +575,14 @@ impl TapKvmApp {
                     }
                 });
                 ui.end_row();
+                let now = Some(self.shared.lock().unwrap())
+                    .filter(|s| s.connected)
+                    .and_then(|s| s.decoder.as_ref().map(crate::decode::State::in_use));
+                if let Some(now) = now {
+                    super::look::no_name(ui);
+                    ui.add(egui::Label::new(egui::RichText::new(now).small()).wrap());
+                    ui.end_row();
+                }
             });
             heading(ui, "Starting and closing");
             super::look::form(ui, "pref-start", 6.0, |ui| {

@@ -61,6 +61,7 @@ struct SheetBody: View {
             Title("Video decoding")
             Small(decodingHint)
             Choice(all: Decoding.allCases, now: m.decoding, label: \.rawValue, choose: m.chooseDecoding)
+            if let now = inUse(m.stream) { Small(now) }
         }
     }
 }

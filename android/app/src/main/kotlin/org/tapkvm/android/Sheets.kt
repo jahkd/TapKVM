@@ -605,6 +605,7 @@ private fun VideoDecoding(m: AppModel) {
     Title("Video decoding")
     Small(m.decodingHint)
     Choice(Decoding.entries, m.decoding, { it.label }, m::chooseDecoding)
+    inUse(m.stream)?.let { Small(it) }
 }
 
 /** The speaker, with or without the line through it. */

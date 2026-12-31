@@ -10,7 +10,69 @@ use tapkvm_proto::yuv::{Chroma, Picture};
 #[path = "memory_tests.rs"]
 mod tests;
 
-/// A decoder that is known for it starts in memory. For all others, the app looks ([`Check`]).
+/// How the pictures of a hardware decoder come to the screen (D249).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Way {
+    /// The decoder puts them on the surface of the viewer. No copy.
+    Surface,
+    /// The decoder puts them on a surface of the app (ImageReader), and the app draws them. For
+    /// the decoder this is as [`Way::Surface`], thus it works where that works.
+    Images,
+    /// The decoder gives them in memory, without a surface.
+    Buffers,
+}
+
+impl Way {
+    /// What to try when the colours of this way are wrong.
+    pub fn next(self) -> Option<Self> {
+        match self {
+            Way::Surface => Some(Way::Images),
+            Way::Images => Some(Way::Buffers),
+            Way::Buffers => None,
+        }
+    }
+    /// For the statistics.
+    pub fn name(self) -> &'static str {
+        match self {
+            Way::Surface => "on the screen",
+            Way::Images => "as images",
+            Way::Buffers => "in memory",
+        }
+    }
+}
+
+/// One part of an image: its bytes, and the steps to the next pixel and the next row.
+#[derive(Clone, Copy)]
+pub struct Part<'a> {
+    pub data: &'a [u8],
+    pub pixel: usize,
+    pub row: usize,
+}
+
+/// The picture in the parts of an image: brightness, blue, red. `place`: left, top, width and
+/// height of the picture in it. `spare` holds the colours when they are mixed in memory.
+pub fn from_parts<'a>(place: [usize; 4], [y, u, v]: [Part<'a>; 3], spare: &'a mut [Vec<u8>; 2]) -> Result<Picture<'a>, String> {
+    let [left, top, w, h] = place;
+    if y.pixel != 1 || !left.is_multiple_of(2) || !top.is_multiple_of(2) {
+        return Err("an image of a kind that the app cannot read".into());
+    }
+    let short = |p: &Part| format!("an image of only {} bytes", p.data.len());
+    let bright = y.data.get(top * y.row + left..).ok_or_else(|| short(&y))?;
+    let (cw, ch) = (w.div_ceil(2), h.div_ceil(2));
+    for (p, out) in [u, v].iter().zip(spare.iter_mut()) {
+        out.clear();
+        for row in 0..ch {
+            let from = (top / 2 + row) * p.row + left / 2 * p.pixel;
+            // The last row ends at its last pixel: no byte must follow it.
+            let line = p.data.get(from..).filter(|l| p.pixel > 0 && l.len() > (cw.max(1) - 1) * p.pixel).ok_or_else(|| short(p))?;
+            out.extend(line.iter().step_by(p.pixel).take(cw));
+        }
+    }
+    let [u, v] = &*spare;
+    Ok(Picture { size: (w, h), y: bright, y_stride: y.row, chroma: Chroma::I420 { u, v, u_stride: cw, v_stride: cw } })
+}
+
+/// A decoder that is known for it starts with images. For all others, the app looks ([`Check`]).
 pub fn known(decoder: &str) -> bool {
     decoder == "c2.mojo-legacy.avc.decoder"
 }

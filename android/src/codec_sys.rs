@@ -2,14 +2,16 @@
 //! surface of the viewer. The rules are in decoder.rs, window.rs and surface.rs.
 //! This file only makes the calls, thus it has no tests on a PC (docs/TESTING.md).
 
+use ndk::hardware_buffer::HardwareBufferUsage;
 use ndk::hardware_buffer_format::HardwareBufferFormat;
+use ndk::media::image_reader::{AcquireResult, Image, ImageFormat, ImageReader};
 use ndk::media::media_codec::{DequeuedInputBufferResult, DequeuedOutputBufferInfoResult, MediaCodec, MediaCodecDirection};
 use ndk::media::media_format::MediaFormat;
 use ndk::native_window::NativeWindow;
 use std::time::Duration;
 use tapkvm_mobile::decoder::{Hardware, HwError, Place, Screen, Shown};
 use tapkvm_mobile::live::Frame;
-use tapkvm_mobile::memory::{self, Layout};
+use tapkvm_mobile::memory::{self, Layout, Part, Way};
 use tapkvm_mobile::surface::{self, Lease, Surface};
 use tapkvm_mobile::window::copy_rows;
 use tapkvm_proto::h264::Info;
@@ -17,8 +19,10 @@ use tapkvm_proto::yuv::Colours;
 
 struct Codec {
     codec: MediaCodec,
-    /// For a decoder that gives its pictures in memory (memory.rs): the window to draw them on.
+    /// The app draws the pictures (memory.rs): the window for them.
     window: Option<NativeWindow>,
+    /// The surface of the app that the decoder puts them on. It goes after the decoder.
+    images: Option<ImageReader>,
 }
 
 // SAFETY: AMediaCodec has a lock and a thread of its own, and takes calls from each thread.
@@ -82,20 +86,30 @@ impl Screen for Window {
         self.0.asked()
     }
 
-    fn open(&self, name: &str, s: &Info, memory: bool) -> Result<Box<dyn Hardware>, HwError> {
+    fn open(&self, name: &str, s: &Info, way: Way) -> Result<Box<dyn Hardware>, HwError> {
         let (name, s) = (name.to_string(), *s);
         let lease = self.0.open(move |win| {
             let codec = MediaCodec::from_codec_name(&name).ok_or_else(|| format!("{name} does not open"))?;
             let mut f = format(&s);
-            if memory {
+            if way == Way::Buffers {
                 f.set_i32("color-format", memory::FLEXIBLE);
             }
-            codec.configure(&f, (!memory).then_some(win), MediaCodecDirection::Decoder).map_err(|e| format!("{name}, configure: {e:?}"))?;
+            let images = (way == Way::Images).then(|| images(&s)).transpose()?;
+            let own = images.as_ref().map(|r| r.window()).transpose().map_err(|e| format!("image reader: {e:?}"))?;
+            let on = if way == Way::Surface { Some(win) } else { own.as_ref() };
+            codec.configure(&f, on, MediaCodecDirection::Decoder).map_err(|e| format!("{name}, configure: {e:?}"))?;
             codec.start().map_err(|e| format!("{name}, start: {e:?}"))?;
-            Ok(Codec { codec, window: memory.then(|| win.clone()) })
+            Ok(Codec { codec, window: (way != Way::Surface).then(|| win.clone()), images })
         })?;
-        Ok(Box::new(OnSurface { lease, size: None, colours: s.colours, rgba: Vec::new(), way: None }))
+        Ok(Box::new(OnSurface { lease, size: None, colours: s.colours, rgba: Vec::new(), spare: Default::default(), way: None, came: 0 }))
     }
+}
+
+/// The surface of the app: the processor reads its images.
+fn images(s: &Info) -> Result<ImageReader, String> {
+    // One that the app reads, the newest one, and one for the decoder.
+    ImageReader::new_with_usage(s.width as i32, s.height as i32, ImageFormat::YUV_420_888, HardwareBufferUsage::CPU_READ_OFTEN, 3)
+        .map_err(|e| format!("image reader: {e:?}"))
 }
 
 /// What the decoder needs to know before the first packet.
@@ -124,7 +138,10 @@ struct OnSurface {
     colours: Colours,
     /// The last picture from memory, and how it came.
     rgba: Vec<u8>,
+    spare: [Vec<u8>; 2],
     way: Option<String>,
+    /// Pictures that the decoder gave, and that are not on the screen yet.
+    came: u64,
 }
 
 fn error(what: &str) -> impl Fn(ndk::media_error::MediaError) -> HwError + '_ {
@@ -150,8 +167,8 @@ impl Hardware for OnSurface {
     }
 
     fn take(&mut self, wait: Duration) -> Result<Option<Shown>, HwError> {
-        let Self { lease, size, colours, rgba, way } = self;
-        lease.with(|Codec { codec: c, window }| {
+        let Self { lease, size, colours, rgba, spare, way, came } = self;
+        lease.with(|Codec { codec: c, window, images }| {
             let (mut wait, mut newest, mut count) = (wait, None, 0);
             loop {
                 match c.dequeue_output_buffer(wait).map_err(error("output"))? {
@@ -167,6 +184,28 @@ impl Hardware for OnSurface {
                     DequeuedOutputBufferInfoResult::OutputBuffersChanged => {}
                     DequeuedOutputBufferInfoResult::TryAgainLater => break,
                 }
+            }
+            if let (Some(win), Some(images)) = (&window, &images) {
+                if let Some(b) = newest {
+                    c.release_output_buffer(b, true).map_err(error("output"))?;
+                    *came += count;
+                    way.get_or_insert_with(|| "the decoder gave some, but no image arrived".into());
+                }
+                let image = match images.acquire_latest_image().map_err(error("image"))? {
+                    AcquireResult::Image(i) => i,
+                    _ => return Ok(None),
+                };
+                let words = read(&image, *colours, rgba, spare, size)?;
+                if *way != Some(words.clone()) {
+                    *way = Some(words);
+                }
+                let packet = (image.timestamp().map_err(error("image"))?.max(0) / 1000) as u64;
+                drop(image);
+                let (w, h) = size.unwrap_or_default();
+                return match draw(win, rgba, w as usize, h as usize) {
+                    true => Ok(Some(Shown { w, h, packet, count: std::mem::take(came) })),
+                    false => Err(HwError::Failed("the window takes no picture".into())),
+                };
             }
             let Some(b) = newest else { return Ok(None) };
             let packet = b.info().presentation_time_us().max(0) as u64;
@@ -194,6 +233,37 @@ impl Hardware for OnSurface {
     fn way(&self) -> Option<String> {
         self.way.clone()
     }
+}
+
+/// Read an image into `rgba` and its size. The answer is for the statistics.
+fn read(
+    i: &Image,
+    colours: Colours,
+    rgba: &mut Vec<u8>,
+    spare: &mut [Vec<u8>; 2],
+    size: &mut Option<(u32, u32)>,
+) -> Result<String, HwError> {
+    let e = error("image");
+    let n = |v: i32| usize::try_from(v).unwrap_or(0);
+    let part = |p: i32| -> Result<Part, HwError> {
+        // The brightness always has one byte for a pixel.
+        Ok(Part {
+            data: i.plane_data(p).map_err(&e)?,
+            pixel: n(i.plane_pixel_stride(p).map_err(&e)?),
+            row: n(i.plane_row_stride(p).map_err(&e)?),
+        })
+    };
+    let parts = [part(0)?, part(1)?, part(2)?];
+    let c = i.crop_rect().map_err(&e)?;
+    let (mut w, mut h) = (n(c.right - c.left), n(c.bottom - c.top));
+    if w == 0 || h == 0 {
+        (w, h) = (n(i.width().map_err(&e)?), n(i.height().map_err(&e)?));
+    }
+    *size = Some((w as u32, h as u32));
+    let words = format!("as images, rows of {} bytes, colours {} apart", parts[0].row, parts[1].pixel);
+    let short = || HwError::Failed(format!("{words}: too few bytes"));
+    let picture = memory::from_parts([n(c.left), n(c.top), w, h], parts, spare).map_err(HwError::Failed)?;
+    if picture.to_rgba(colours, rgba) { Ok(words) } else { Err(short()) }
 }
 
 /// Where the parts of a picture in memory are.

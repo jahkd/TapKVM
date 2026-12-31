@@ -902,6 +902,12 @@ fn video_decoding_is_changed_while_a_stream_runs() {
     w.frames(&mut a, 1);
     assert_eq!(a.decoding.get(), automatic, "Automatic at first");
     a.perform_now(Action::Preferences, &w.ctx.clone());
+    // It says what decodes now, and why it is not the choice.
+    a.shared.lock().unwrap().connected = true;
+    a.shared.lock().unwrap().decoder =
+        Some(crate::decode::State { label: "OpenH264 (software)".into(), why: Some("no picture came".into()), ..Default::default() });
+    let shown = w.frames(&mut a, 3);
+    assert!(shown.has("In use now: OpenH264 (software). The graphics chip is not used: no picture came"), "{}", shown.all());
     w.click(&mut a, "Software");
     w.click(&mut a, "Save");
     w.frames(&mut a, 1);

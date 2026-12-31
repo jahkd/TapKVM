@@ -32,6 +32,8 @@
 //! `no_std`, no allocation: it builds for the microcontroller as it is.
 #![no_std]
 
+pub mod update;
+
 pub const HEAD: [u8; 2] = [0x58, 0x56];
 pub const T_KEYBOARD: u8 = 0x01;
 pub const T_MOUSE_ABS: u8 = 0x02;

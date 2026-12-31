@@ -100,6 +100,8 @@ struct StreamInfo: Equatable {
     var height = 0
     var fps = 0.0
     var details = ""
+    /// The video decoder in use, with the reason when the hardware failed.
+    var decoder = ""
     var ended: String?
     /// Why control is not available, when the box says so.
     var note = ""
@@ -189,7 +191,7 @@ enum Read {
     static func stream(_ s: String) -> StreamInfo {
         guard let o = any(s) as? Object else { return StreamInfo() }
         var i = StreamInfo(state: o.text("state"), route: o.text("route"), control: o.on("control"), keyboard: o.on("keyboard"),
-                           width: o.whole("width"), height: o.whole("height"), fps: o["fps"] as? Double ?? 0, details: o.text("details"),
+                           width: o.whole("width"), height: o.whole("height"), fps: o["fps"] as? Double ?? 0, details: o.text("details"), decoder: o.text("decoder"),
                            ended: o["ended"] as? String, note: o.text("note"), say: o.text("say"), sound: o["sound"] as? Bool ?? true,
                            playing: o.on("playing"), recording: o["recording"] as? Int, controller: o.text("controller"),
                            relative: o.text("mouse") == "relative", mayMouse: o.on("mayMouse"), macros: o["macros"] as? [String] ?? [])

@@ -1,0 +1,58 @@
+# The starter program of the TapKVM HID bridge (DECISIONS.md D248): the first 64 kB of the flash of
+# a Raspberry Pi Pico (RP2040) or Pico 2 (RP2350). It runs only signed firmware and receives new
+# firmware from the serial line. No update changes it. Not part of the workspace (other targets,
+# its own lockfile): scripts/build-firmware.sh builds it, see firmware/README.md.
+[package]
+name = "tapkvm-hid-starter"
+description = "Firmware: the starter program of the TapKVM HID bridge, which runs only signed firmware"
+version = "1.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+# Its own workspace, also in a checkout inside another one (a git worktree).
+[workspace]
+
+# All decisions, with tests that run on a PC. src/main.rs is the chip setup.
+[lib]
+name = "tapkvm_hid_starter"
+
+[[bin]]
+name = "tapkvm-hid-starter"
+path = "src/main.rs"
+test = false
+
+[dependencies]
+tapkvm-hid-proto = { path = "../../crates/tapkvm-hid-proto" }
+ed25519-dalek = { version = "3.0.0", default-features = false }
+
+[target.'cfg(target_os = "none")'.dependencies]
+cortex-m = "0.7.7"
+cortex-m-rt = "0.7.7"
+panic-halt = "1.0.0"
+embedded-hal = "1.0.0"
+
+[target.thumbv6m-none-eabi.dependencies]
+rp2040-hal = { version = "0.12.0", features = ["rt", "critical-section-impl"] }
+rp2040-boot2 = "0.3.0"
+
+[target."thumbv8m.main-none-eabihf".dependencies]
+rp235x-hal = { version = "0.4.0", features = ["rt", "critical-section-impl"] }
+
+[features]
+default = []
+# Arduino Nano RP2040 Connect: another flash chip and LED pin (GPIO6).
+nano-rp2040-connect = []
+
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+debug = false
+panic = "abort"
+
+# The signature is checked at each start: speed counts there.
+[profile.release.package.curve25519-dalek]
+opt-level = 3
+[profile.release.package.sha2]
+opt-level = 3

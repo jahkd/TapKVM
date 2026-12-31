@@ -287,6 +287,11 @@ impl State {
     pub fn new_connection(&mut self) {
         self.claim = self.full_claim;
     }
+    /// For Preferences: the choice of the person can be another one, when the hardware failed.
+    pub fn in_use(&self) -> String {
+        let why = self.why.as_ref().map(|w| format!(". The graphics chip is not used: {w}")).unwrap_or_default();
+        format!("In use now: {}{why}", self.label)
+    }
     pub fn message(&self) -> tapkvm_proto::Control {
         tapkvm_proto::Control::DecoderInfo {
             decoder: self.id.into(),

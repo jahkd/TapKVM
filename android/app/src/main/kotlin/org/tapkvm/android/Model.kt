@@ -56,6 +56,8 @@ data class StreamInfo(
     val height: Int = 0,
     val fps: Float = 0f,
     val details: String = "",
+    /** The video decoder in use, with the reason when the hardware failed. */
+    val decoder: String = "",
     val ended: String? = null,
     /** Why control is not available, when the box says so. */
     val note: String = "",
@@ -181,6 +183,7 @@ object Json {
             height = o.optInt("height"),
             fps = o.optDouble("fps", 0.0).toFloat(),
             details = o.text("details"),
+            decoder = o.text("decoder"),
             ended = if (o.isNull("ended")) null else o.optString("ended"),
             note = o.text("note"),
             restart = o.optJSONObject("restart")?.let(::restart),

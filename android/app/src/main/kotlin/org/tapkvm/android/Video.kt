@@ -15,6 +15,9 @@ fun decodingHint(automaticUsesHardware: Boolean): String =
     (if (automaticUsesHardware) "Automatic uses the video hardware of the device if it works." else "Automatic uses software on Android.") +
         " Hardware uses less power. If it fails, the app continues in software. Select Software if the picture is wrong or late."
 
+/** What decodes now: the choice of the person can be another one, when the hardware failed. */
+fun inUse(s: StreamInfo): String? = s.decoder.ifEmpty { null }?.let { "In use now: $it" }
+
 /** An H.264 decoder of this phone. [rate]: the frames a second for a width and a height, 0 for a size that it does not take. */
 data class VideoDecoder(
     val name: String,

@@ -165,3 +165,42 @@ fn a_look_of_another_size_or_a_tiny_picture_is_left_out() {
     c.right(&scene(0), (320, 180));
     assert!(!c.look(&[]) && !c.look(&[0xFF_8700; 9]) && !c.again);
 }
+
+/// The same picture in each order in which a graphics chip can have it.
+#[test]
+fn an_image_is_read_in_each_order_of_its_parts() {
+    let (w, h, row) = (8usize, 6usize, 16usize);
+    // The picture starts at (2, 2). Outside of it everything is 0.
+    let bright: Vec<u8> =
+        (0..(h + 2) * row).map(|i| if i % row >= 2 && i % row < 2 + w && i >= 2 * row { 100 + (i % 50) as u8 } else { 0 }).collect();
+    let (blue, red) = (|x: usize, y: usize| (60 + 10 * x + y) as u8, |x: usize, y: usize| (190 - 10 * x - y) as u8);
+    // `at`: the places of blue and red in a pair, or separate planes with step 1.
+    let plane = |f: &dyn Fn(usize, usize) -> u8, pixel: usize| {
+        let mut p = vec![0; 3 * row + 4 * pixel + 1];
+        for (y, x) in (0..h / 2).flat_map(|y| (0..w / 2).map(move |x| (y, x))) {
+            p[(1 + y) * row + (1 + x) * pixel] = f(x, y);
+        }
+        p.truncate((h / 2) * row + (w / 2) * pixel + 1); // no byte after the last pixel
+        p
+    };
+    let mut pictures = vec![];
+    for pixel in [1, 2] {
+        let (u, v) = (plane(&blue, pixel), plane(&red, pixel));
+        let part = |data, pixel| Part { data, pixel, row };
+        let mut spare = Default::default();
+        let p = from_parts([2, 2, w, h], [part(&bright, 1), part(&u, pixel), part(&v, pixel)], &mut spare).unwrap();
+        let mut rgba = vec![];
+        assert!(p.to_rgba(Default::default(), &mut rgba));
+        pictures.push(rgba);
+        let mut spare = Default::default();
+        let cut = &u[..u.len() - 1];
+        assert!(
+            from_parts([2, 2, w, h], [part(&bright, 1), part(cut, pixel), part(&v, pixel)], &mut spare).is_err(),
+            "one byte is missing"
+        );
+        assert!(from_parts([1, 2, w, h], [part(&bright, 1), part(&u, pixel), part(&v, pixel)], &mut spare).is_err(), "an odd place");
+        assert!(from_parts([2, 2, w, h], [part(&bright, 1), part(&u, 0), part(&v, pixel)], &mut spare).is_err());
+    }
+    assert_eq!(pictures[0], pictures[1]);
+    assert!(pictures[0].chunks(4).any(|p| p[0] > p[2] + 40), "the colours count");
+}

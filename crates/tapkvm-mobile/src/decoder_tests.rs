@@ -22,6 +22,8 @@ struct Plan {
     /// It has no room, or it shows nothing.
     full: bool,
     silent: bool,
+    /// Only in this way.
+    silent_in: Option<Way>,
     /// It keeps this many packets back.
     holds: usize,
     size: Option<(u32, u32)>,
@@ -30,8 +32,8 @@ struct Plan {
 #[derive(Default)]
 struct State {
     place: Option<Place>,
-    /// For each decoder that opened: its pictures come in memory.
-    memory: Vec<bool>,
+    /// For each decoder that opened: how its pictures come.
+    ways: Vec<Way>,
     kept: bool,
     asked: u32,
     plan: Plan,
@@ -55,6 +57,7 @@ struct Phone(Arc<Mutex<State>>);
 struct Fake {
     phone: Phone,
     surface: u32,
+    way: Way,
     size: (u32, u32),
     waiting: VecDeque<u64>,
 }
@@ -88,7 +91,7 @@ impl Hardware for Fake {
         if s.surface != self.surface {
             return Err(HwError::Gone);
         }
-        if s.plan.silent || self.waiting.len() <= s.plan.holds {
+        if s.plan.silent || s.plan.silent_in == Some(self.way) || self.waiting.len() <= s.plan.holds {
             return Ok(None);
         }
         let done: Vec<u64> = self.waiting.drain(..self.waiting.len() - s.plan.holds).collect();
@@ -117,7 +120,7 @@ impl Screen for Phone {
     fn new_surface(&self) {
         self.0.lock().unwrap().asked += 1;
     }
-    fn open(&self, name: &str, s: &Info, memory: bool) -> Result<Box<dyn Hardware>, HwError> {
+    fn open(&self, name: &str, s: &Info, way: Way) -> Result<Box<dyn Hardware>, HwError> {
         let mut st = self.0.lock().unwrap();
         assert_eq!(st.place, Some(Place::Ready), "never on a surface that software used");
         if let Some(e) = &st.plan.open {
@@ -129,9 +132,9 @@ impl Screen for Phone {
         }
         st.opened.push((name.to_string(), s.width, s.height));
         st.open_now += 1;
-        st.memory.push(memory);
+        st.ways.push(way);
         assert_eq!(st.open_now, 1, "one decoder at a time");
-        Ok(Box::new(Fake { phone: self.clone(), surface: st.surface, size: (s.width, s.height), waiting: VecDeque::new() }))
+        Ok(Box::new(Fake { phone: self.clone(), surface: st.surface, way, size: (s.width, s.height), waiting: VecDeque::new() }))
     }
 }
 
@@ -930,14 +933,18 @@ fn small(green: bool) -> Vec<i32> {
 #[test]
 fn wrong_colours_on_the_screen_change_the_way_and_then_the_decoder() {
     let mut r = rig(Phone::with(Plan::default()), CAPS);
-    let memory = |r: &Rig| r.phone.0.lock().unwrap().memory.clone();
+    let ways_of = |r: &Rig| r.phone.0.lock().unwrap().ways.clone();
     r.send(true, &key(64, 48));
-    assert_eq!(memory(&r), [false], "on the surface first");
+    assert_eq!(ways_of(&r), [Way::Surface], "on the surface first");
     // Right colours change nothing.
     assert_eq!(r.p.decoding.look(&small(false)), "");
     r.p.tick();
     assert!(!r.asks_for_key());
-    for (answer, ways) in [("memory", vec![false, true]), ("software", vec![false, true])] {
+    for (answer, ways) in [
+        ("memory", vec![Way::Surface, Way::Images]),
+        ("memory", vec![Way::Surface, Way::Images, Way::Buffers]),
+        ("software", vec![Way::Surface, Way::Images, Way::Buffers]),
+    ] {
         assert_eq!(r.p.decoding.look(&small(true)), "");
         r.p.tick();
         assert!(r.asks_for_key(), "a second picture to compare with");
@@ -946,20 +953,72 @@ fn wrong_colours_on_the_screen_change_the_way_and_then_the_decoder() {
         r.p.tick();
         assert!(r.asks_for_key());
         r.send(true, &key(64, 48));
-        assert_eq!(memory(&r), ways, "{answer}");
+        assert_eq!(ways_of(&r), ways, "{answer}");
     }
     assert!(r.hardware_told(), "the app says Software itself, and the setting shows it");
 }
 
 #[test]
 fn a_device_that_had_wrong_colours_starts_in_memory() {
-    for (caps, memory) in [
-        (CAPS.replace("\"lowLatency\"", "\"memory\":true,\"lowLatency\""), true),
-        (CAPS.replace("c2.maker.avc.decoder", "c2.mojo-legacy.avc.decoder"), true),
-        (CAPS.to_string(), false),
+    for (caps, way) in [
+        (CAPS.replace("\"lowLatency\"", "\"memory\":true,\"lowLatency\""), Way::Images),
+        (CAPS.replace("c2.maker.avc.decoder", "c2.mojo-legacy.avc.decoder"), Way::Images),
+        (CAPS.to_string(), Way::Surface),
     ] {
         let mut r = rig(Phone::with(Plan::default()), &caps);
         r.send(true, &key(64, 48));
-        assert_eq!(r.phone.0.lock().unwrap().memory, [memory], "{caps}");
+        assert_eq!(r.phone.0.lock().unwrap().ways, [way], "{caps}");
     }
+}
+
+/// FydeOS (D249): its decoder gave no picture in memory. Each way gets its turn, then software.
+#[test]
+fn a_way_without_pictures_gives_the_turn_to_the_other_one() {
+    let mojo = CAPS.replace("c2.maker.avc.decoder", "c2.mojo-legacy.avc.decoder");
+    let wait = |r: &mut Rig| {
+        std::thread::sleep(Duration::from_millis(100));
+        r.p.tick();
+        assert!(r.asks_for_key());
+        r.send(true, &key(64, 48));
+    };
+    // The pictures come as images: nothing else is tried.
+    let mut r = rig(Phone::with(Plan { silent_in: Some(Way::Buffers), ..Default::default() }), &mojo);
+    r.send(true, &key(64, 48));
+    assert_eq!((r.phone.s().ways.clone(), r.stats().frames_decoded), (vec![Way::Images], 1));
+    // They come only in memory.
+    let mut r = rig(Phone::with(Plan { silent_in: Some(Way::Images), ..Default::default() }), &mojo);
+    r.send(true, &key(64, 48));
+    std::thread::sleep(Duration::from_millis(60));
+    r.p.tick();
+    assert!(!r.asks_for_key(), "the first picture through memory has more time");
+    wait(&mut r);
+    assert_eq!((r.phone.s().ways.clone(), r.stats().frames_decoded), (vec![Way::Images, Way::Buffers], 1));
+    assert!(r.hardware_told() && !r.stats().fell_back, "the person needs no message");
+    // They never come.
+    let mut r = rig(Phone::with(Plan { silent: true, ..Default::default() }), &mojo);
+    r.send(true, &key(64, 48));
+    wait(&mut r);
+    assert!(!r.stats().fell_back);
+    wait(&mut r);
+    assert!(r.stats().fell_back && !r.hardware_told());
+    assert_eq!(r.phone.s().ways, [Way::Images, Way::Buffers]);
+    assert_eq!(r.stats().decoder, "OpenH264 (software). The hardware failed: as images: no picture came; in memory: no picture came");
+    // Hardware, selected again, begins again.
+    r.phone.s().plan = Plan::default();
+    r.phone.fresh_surface();
+    for c in [Choice::Software, Choice::Hardware] {
+        r.p.decoding.choose(c);
+        r.p.tick();
+    }
+    r.send(true, &key(64, 48));
+    assert_eq!(r.phone.s().ways[2..], [Way::Images]);
+}
+
+#[test]
+fn a_way_that_does_not_open_loses_no_picture() {
+    let mojo = CAPS.replace("c2.maker.avc.decoder", "c2.mojo-legacy.avc.decoder");
+    let mut r = rig(Phone::with(Plan { open: Some("error -1010".into()), ..Default::default() }), &mojo);
+    r.send(true, &key(64, 48));
+    assert_eq!(r.phone.s().drawn, [(64, 48)], "software shows the same keyframe");
+    assert!(r.stats().decoder.contains("as images: error -1010; in memory: error -1010"), "{}", r.stats().decoder);
 }

@@ -65,7 +65,7 @@ impl Screen for Pictures {
     fn place(&self) -> Place {
         Place::Ready
     }
-    fn open(&self, _name: &str, s: &Info, _memory: bool) -> Result<Box<dyn Hardware>, HwError> {
+    fn open(&self, _name: &str, s: &Info, _way: tapkvm_mobile::memory::Way) -> Result<Box<dyn Hardware>, HwError> {
         let d = (self.0.video_open)();
         if d.is_null() {
             return Err(HwError::Failed("iOS has no video hardware".into()));

@@ -107,6 +107,10 @@ class VideoTest {
     @Test
     fun theHintSaysWhatAutomaticDoes() {
         assertEquals(listOf("Automatic", "Hardware", "Software"), Decoding.entries.map { it.label })
+        // The choice is Hardware, but it failed: the sheet says what decodes now, and why.
+        val failed = Json.stream("""{"state":"Connected","decoder":"OpenH264 (software). The hardware failed: no picture came"}""")
+        assertEquals("In use now: OpenH264 (software). The hardware failed: no picture came", inUse(failed))
+        assertEquals(null, inUse(StreamInfo()))
         assertTrue(decodingHint(false).startsWith("Automatic uses software on Android."))
         assertTrue(decodingHint(true).startsWith("Automatic uses the video hardware"))
         assertEquals("the engine says which one it is", decodingHint(false), AppModel(FakeEngine(), AtOnce, MapPrefs()).decodingHint)

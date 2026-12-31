@@ -427,6 +427,13 @@ fn the_engine_takes_a_box_from_first_contact_to_input() {
     assert!(st["ended"].is_null(), "{st}");
     assert!(st["details"].as_str().unwrap().contains("video frames"), "{st}");
     assert!(st["details"].as_str().unwrap().contains("\ndecoder OpenH264 (software): "), "{st}");
+    assert_eq!((st["decoder"].as_str(), st["hardware"].as_bool()), (Some("OpenH264 (software)"), Some(false)));
+    // The app looks at the colours in each way of the hardware.
+    let name = |n: &str| e.live.as_ref().unwrap().1.stats.lock().unwrap().decoder = n.into();
+    name("c2.mojo (hardware), as images, rows of 64 bytes");
+    let hardware = stream_json(&mut e)["hardware"].clone();
+    e.live.as_ref().unwrap().1.stats.lock().unwrap().decoder = "OpenH264 (software)".into();
+    assert_eq!(hardware, true);
     assert_eq!(st["surface"], 0, "no new surface is necessary");
 
     assert!(st["say"].is_null(), "{st}");

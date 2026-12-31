@@ -48,6 +48,9 @@ struct SettingsScreen: View {
     }
 }
 
+/// What decodes now: the choice of the person can be another one, when the hardware failed.
+func inUse(_ s: StreamInfo) -> String? { s.decoder.isEmpty ? nil : "In use now: \(s.decoder)" }
+
 let decodingHint = "Automatic and Hardware use the video hardware. If it fails, the app continues in software. Select Software if the picture is wrong or late."
 let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
 
