@@ -532,8 +532,9 @@ authenticator code. The audit trail records everything.
     After that, your movements go to the device as from a mouse connected to it.
     They go at full speed, with the pointer acceleration of the device. **Esc** releases the mouse.
   - Touchscreens and the gamepad keep the point-and-tap behaviour.
-- *Absolute* (default): clicks go to the exact point. If the pointer does not
-  move on your device, select *Relative*.
+- *Absolute* (default): clicks go to the exact point. Many DVRs take the clicks
+  but ignore the movement. If the pointer does not move on your device, select
+  *Relative*.
 
 **USB speed:** keep *Full speed* (USB 1.1, as on a real keyboard). If the
 device frequently loses the keyboard/mouse, check this setting first, then the

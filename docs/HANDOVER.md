@@ -184,7 +184,7 @@ Before the reinstall, the 1.0.0 development build passed 21 feature checks on th
   - the encoders of Intel, Jetson and i.MX
   - a source with HDCP, and a real Home Assistant
   - the client window on Windows and macOS, by hand with a real box.
-- **The DVR as the source:** keyboard and mouse (relative mode and its scale, the pattern-lock drag) not yet checked by hand.
+- **The DVR as the source:** clicks and movement work with a Pico and the relative mouse type. With the absolute type, the DVR takes only the clicks. The next steps are the scale and the pattern-lock drag.
 - **Home Assistant:** RTSP and MQTT are tested against local servers, not against a real Home Assistant.
 - **A Mac as the HDMI source:** the EDID that looks like a real monitor (D142) waits for a test with a Mac. Until then, "Force this mode" (Settings → Video & audio → HDMI input mode) offers one mode only.
 
