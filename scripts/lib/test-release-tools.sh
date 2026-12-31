@@ -219,6 +219,7 @@ STUB
 cat > scripts/build-firmware.sh <<'STUB'
 #!/usr/bin/env bash
 echo "${0##*/} $*" >> "$ARGS"; [ "${1:-}" != --check ] || exit 0
+[ "${1:-}" != --sign ] || { mkdir -p firmware/signed; scripts/lib/version.sh server > firmware/signed/pico.bin; exit 0; }
 mkdir -p dist/prod/firmware; for x in pico.uf2 pico2.uf2 licenses.txt; do echo "$x" > "dist/prod/firmware/tapkvm-hid-bridge-$(scripts/lib/version.sh server)-$x"; done
 STUB
 cat > scripts/build-macos.sh <<'STUB'

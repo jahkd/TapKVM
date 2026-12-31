@@ -377,9 +377,10 @@ if fw_at is None or rel_at is None or fw_at > rel_at:
 prov = [st["with"].get("subject-path", "") for st in jobs.get("release-server", {}).get("steps", []) if "attest-build-provenance@" in str(st.get("uses", ""))]
 if not any("*.uf2" in p.split() for p in prov):
     bad.append("ff) the firmware of the server release has no build provenance")
-DENY = "cargo deny --locked --manifest-path firmware/tapkvm-hid-bridge/Cargo.toml --config deny.toml"
-if not any(DENY in r for r in runs("supply-chain")) or DENY not in open("scripts/check.sh").read():
-    bad.append("ff) the supply-chain job and scripts/check.sh do not both check the firmware's crates")
+for crate in ("bridge", "starter"):
+    DENY = f"cargo deny --locked --manifest-path firmware/tapkvm-hid-{crate}/Cargo.toml --config deny.toml"
+    if not any(DENY in r for r in runs("supply-chain")) or any(DENY not in open(f).read() for f in ("scripts/check.sh", "scripts/release-check.sh")):
+        bad.append(f"ff) the supply-chain job, scripts/check.sh and scripts/release-check.sh do not all check the crates of the {crate}")
 import tomllib
 graph = tomllib.load(open("deny.toml", "rb"))["graph"]["targets"]
 for t in ("thumbv6m-none-eabi", "thumbv8m.main-none-eabihf"):

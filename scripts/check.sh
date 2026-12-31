@@ -198,8 +198,9 @@ st_deny() {
   if cargo deny --version >/dev/null 2>&1; then
     # Warnings (duplicate crate versions) are informational; run `cargo deny check` to see them.
     cargo deny --locked --log-level error check --hide-inclusion-graph
-    # The keyboard-bridge firmware has its own lock file.
+    # The keyboard-bridge firmware and its starter have their own lock files.
     cargo deny --locked --manifest-path firmware/tapkvm-hid-bridge/Cargo.toml --config deny.toml --log-level error check --hide-inclusion-graph
+    cargo deny --locked --manifest-path firmware/tapkvm-hid-starter/Cargo.toml --config deny.toml --log-level error check --hide-inclusion-graph
     scripts/build-portal.sh --audit  # the npm packages of the admin page
   elif [ "$DENY" = require ]; then
     echo "cargo-deny is not installed (--deny given): scripts/bootstrap.sh --with-deny"; return 1

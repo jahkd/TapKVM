@@ -24,8 +24,9 @@ use std::path::Path;
 
 const FILE: &str = "THIRD_PARTY_NOTICES.md";
 
-/// The keyboard-bridge firmware is not in the workspace and has its own lock file (D202).
-const FIRMWARE: &str = "firmware/tapkvm-hid-bridge";
+/// The keyboard-bridge firmware (D202) and its starter (D248) are not in the workspace. Each has
+/// its own lock file.
+const FIRMWARE: [&str; 2] = ["firmware/tapkvm-hid-bridge", "firmware/tapkvm-hid-starter"];
 /// The targets that it is built for: a Pico and a Pico 2.
 const FIRMWARE_TARGETS: [&str; 2] = ["thumbv6m-none-eabi", "thumbv8m.main-none-eabihf"];
 
@@ -126,7 +127,7 @@ pub fn render(metas: &[Value]) -> String {
     out += "each crate.\n\n";
     out += "The crates of the keyboard-bridge firmware are in this file, but not in the\n";
     out += "SBOM. Their exact versions and checksums are in\n";
-    out += "`firmware/tapkvm-hid-bridge/Cargo.lock`.\n\n";
+    out += "`firmware/tapkvm-hid-bridge/Cargo.lock` and `firmware/tapkvm-hid-starter/Cargo.lock`.\n\n";
     out += "Most crates have the full licence text in their source package (`cargo vendor` or\n";
     out += "crates.io). Some only name their licence. If a crate gives a choice of licences,\n";
     out += "TapKVM uses it under MIT. The licence texts of the firmware are in the server\n";
@@ -292,13 +293,14 @@ pub fn cli(args: &[String]) -> Result<(), String> {
         let file = args.get(i + 1).ok_or("--firmware needs a file name")?;
         let root = crate::root();
         let ours = std::fs::read_to_string(root.join("LICENSE")).map_err(|e| format!("LICENSE: {e}"))?;
-        let metas = FIRMWARE_TARGETS.map(|t| crate::sbom::cargo_metadata_for(&root.join(FIRMWARE), Some(t)));
-        let text = firmware_licences(&metas.into_iter().collect::<Result<Vec<_>, _>>()?, &ours)?;
+        let each = FIRMWARE.iter().flat_map(|f| FIRMWARE_TARGETS.map(|t| crate::sbom::cargo_metadata_for(&root.join(f), Some(t))));
+        let text = firmware_licences(&each.collect::<Result<Vec<_>, _>>()?, &ours)?;
         return std::fs::write(file, text).map_err(|e| format!("{file}: {e}"));
     }
     let check = args.iter().any(|a| a == "--check");
     let root = crate::root();
-    let metas = [crate::sbom::cargo_metadata(&root)?, crate::sbom::cargo_metadata(&root.join(FIRMWARE))?];
+    let dirs = [root.clone(), root.join(FIRMWARE[0]), root.join(FIRMWARE[1])];
+    let metas = dirs.iter().map(|d| crate::sbom::cargo_metadata(d)).collect::<Result<Vec<_>, _>>()?;
     let text = render(&metas);
     let path = root.join(FILE);
     if check {

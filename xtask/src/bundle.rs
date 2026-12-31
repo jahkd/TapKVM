@@ -44,7 +44,7 @@ fn default_key() -> PathBuf {
     home.join(".config/tapkvm/release-key.pk8")
 }
 
-fn arg(args: &[String], name: &str) -> Option<String> {
+pub fn arg(args: &[String], name: &str) -> Option<String> {
     args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned()
 }
 
@@ -163,7 +163,7 @@ pub fn tree_cli(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-fn load_key(args: &[String]) -> Result<Key, String> {
+pub fn load_key(args: &[String]) -> Result<Key, String> {
     let keyfile = arg(args, "--key").map(PathBuf::from).unwrap_or_else(default_key);
     Key::from_pkcs8(&fs::read(&keyfile).map_err(|e| format!("{}: {e} (make one with: cargo xtask release-key)", keyfile.display()))?)
         .map_err(|e| e.to_string())
@@ -206,7 +206,7 @@ pub fn pkg_info_cli(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-fn trusted_keys(dir: &std::path::Path) -> Result<Vec<Vec<u8>>, String> {
+pub fn trusted_keys(dir: &std::path::Path) -> Result<Vec<Vec<u8>>, String> {
     let mut keys = Vec::new();
     for e in fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))? {
         let p = e.map_err(|e| e.to_string())?.path();

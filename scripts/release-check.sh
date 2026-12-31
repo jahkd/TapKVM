@@ -65,6 +65,7 @@ do_compat() { scripts/test-compat.sh; }
 do_deny() {
   cargo deny --locked --log-level error check --hide-inclusion-graph
   cargo deny --locked --manifest-path firmware/tapkvm-hid-bridge/Cargo.toml --config deny.toml --log-level error check --hide-inclusion-graph
+  cargo deny --locked --manifest-path firmware/tapkvm-hid-starter/Cargo.toml --config deny.toml --log-level error check --hide-inclusion-graph
   cargo xtask sbom -o "$LOGS/sbom.cdx.json"; cargo xtask sbom --check "$LOGS/sbom.cdx.json"
 }
 do_firmware-check() { scripts/build-firmware.sh --check; }

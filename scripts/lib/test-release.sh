@@ -100,8 +100,8 @@ ok
 # n) The firmware (D202). The stand-in for cargo refuses a UF2 file that says "bad".
 cat > bin/cargo <<'STUB'
 #!/bin/sh
-[ "$2 $3" = "uf2 check" ] || exit 0
-shift 3
+[ "$2 $3 $4" = "uf2 check --signed" ] || exit 0
+shift 4
 for f in "$@"; do ! grep -q bad "$f" || { echo "$f: wrong family for this chip" >&2; exit 1; }; done
 STUB
 printf '#!/bin/sh\nexit 0\n' > scripts/package.sh
@@ -205,6 +205,8 @@ mkdir -p bin deploy/update-keys firmware/tapkvm-hid-bridge fuzz docs
 cp "$REPO/scripts/release.sh" scripts/; cp "$REPO/scripts/lib/dist.sh" scripts/lib/
 : > scripts/rust-env.sh
 printf '#!/bin/sh\nexit 0\n' > bin/cargo; chmod +x bin/cargo
+# shellcheck disable=SC2016  # the variables expand in the script that this writes
+printf '#!/bin/sh\n[ "$1" = --sign ] || exit 1\nmkdir -p firmware/signed; echo "$TAPKVM_RELEASE_KEY $(scripts/lib/version.sh server)" > firmware/signed/pico.bin\n' > scripts/build-firmware.sh; chmod +x scripts/build-firmware.sh
 cat > scripts/lib/check-docs.sh <<'STUB'
 #!/bin/sh
 v=$(scripts/lib/version.sh server)
@@ -245,6 +247,7 @@ grep -q '^version = "9.8.8"' firmware/tapkvm-hid-bridge/Cargo.toml || fail "g) t
 [ "$(grep -c 9.8.8 firmware/tapkvm-hid-bridge/Cargo.lock)/$(grep -c 1.3.0 firmware/tapkvm-hid-bridge/Cargo.lock)" = 1/1 ] || fail "g) the firmware's lock file"
 [ "$(grep -c 9.8.8 fuzz/Cargo.lock)/$(grep -c 1.3.0 fuzz/Cargo.lock)" = 1/1 ] || fail "g) the lock file of fuzz/"
 grep -q '^## \[9.8.8\]' CHANGELOG-server.md || fail "g) the server's changelog has no section"
+[ "$(git show HEAD:firmware/signed/pico.bin)" = "$T/key 9.8.8" ] || fail "g) the firmware of the new version was not signed: $(git show HEAD:firmware/signed/pico.bin 2>&1)"
 # A client bump, in one go: only client files, its own changelog, commit and tag.
 out=$(bump bump client 5.5.0) || fail "g) the client's bump failed: $out"
 [ "$(git log -1 --format=%s)" = "Release client 5.5.0" ] || fail "g) the commit: $(git log -1 --format=%s)"

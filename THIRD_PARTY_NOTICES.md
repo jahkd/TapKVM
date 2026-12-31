@@ -8,7 +8,7 @@ each crate.
 
 The crates of the keyboard-bridge firmware are in this file, but not in the
 SBOM. Their exact versions and checksums are in
-`firmware/tapkvm-hid-bridge/Cargo.lock`.
+`firmware/tapkvm-hid-bridge/Cargo.lock` and `firmware/tapkvm-hid-starter/Cargo.lock`.
 
 Most crates have the full licence text in their source package (`cargo vendor` or
 crates.io). Some only name their licence. If a crate gives a choice of licences,
@@ -28,7 +28,7 @@ release, in `tapkvm-hid-bridge-<version>-licenses.txt`.
 | Jetpack Compose, Material 3 and its icons, AndroidX Activity, Lifecycle and Core (Google) | Compose BOM 2026.12.00 (android/gradle/libs.versions.toml) | Apache-2.0 | the Android app's APK | the Android app's screens (D166) |
 | Kotlin standard library and kotlinx.coroutines (JetBrains) | Kotlin 2.5.0 | Apache-2.0 | the Android app's APK | the Android app's code (D166) |
 
-## Rust crates (827)
+## Rust crates (834)
 
 ### (MIT OR Apache-2.0) AND ISC (1)
 
@@ -111,7 +111,7 @@ release, in `tapkvm-hid-bridge-<version>-licenses.txt`.
 | `rustls` | 0.23.49 | crates.io |
 | `rustls-native-certs` | 0.8.5 | crates.io |
 
-### Apache-2.0 OR MIT (98)
+### Apache-2.0 OR MIT (99)
 
 | Crate | Version | From |
 |---|---|---|
@@ -145,6 +145,7 @@ release, in `tapkvm-hid-bridge-<version>-licenses.txt`.
 | `const-oid` | 0.10.3 | crates.io |
 | `ctutils` | 0.4.9 | crates.io |
 | `der` | 0.8.3 | crates.io |
+| `ed25519` | 3.0.0 | crates.io |
 | `equivalent` | 1.0.3 | crates.io |
 | `event-listener` | 5.4.2 | crates.io |
 | `event-listener-strategy` | 0.5.4 | crates.io |
@@ -247,10 +248,12 @@ release, in `tapkvm-hid-bridge-<version>-licenses.txt`.
 |---|---|---|
 | `mach2` | 0.6.0 | crates.io |
 
-### BSD-3-Clause (8)
+### BSD-3-Clause (10)
 
 | Crate | Version | From |
 |---|---|---|
+| `curve25519-dalek` | 5.1.0 | crates.io |
+| `ed25519-dalek` | 3.0.0 | crates.io |
 | `rp2040-boot2` | 0.3.0 | crates.io |
 | `rp2040-pac` | 0.6.0 | crates.io |
 | `rp235x-pac` | 0.2.0 | crates.io |
@@ -480,7 +483,7 @@ release, in `tapkvm-hid-bridge-<version>-licenses.txt`.
 |---|---|---|
 | `matchit` | 0.8.4 | crates.io |
 
-### MIT OR Apache-2.0 (421)
+### MIT OR Apache-2.0 (424)
 
 | Crate | Version | From |
 |---|---|---|
@@ -568,6 +571,7 @@ release, in `tapkvm-hid-bridge-<version>-licenses.txt`.
 | `crypto-common` | 0.2.2 | crates.io |
 | `ctr` | 0.10.1 | crates.io |
 | `ctr` | 0.9.2 | crates.io |
+| `curve25519-dalek-derive` | 0.1.1 | crates.io |
 | `dasp_sample` | 0.11.0 | crates.io |
 | `data-url` | 0.3.2 | crates.io |
 | `der-parser` | 10.0.0 | crates.io |
@@ -733,6 +737,7 @@ release, in `tapkvm-hid-bridge-<version>-licenses.txt`.
 | `proc-macro-error-attr2` | 2.0.0 | crates.io |
 | `proc-macro-error2` | 2.0.1 | crates.io |
 | `proc-macro2` | 1.0.107 | crates.io |
+| `proc-macro2` | 1.0.113 | crates.io |
 | `profiling` | 1.0.18 | crates.io |
 | `qrcode` | 0.15.0 | crates.io |
 | `quick-error` | 2.0.1 | crates.io |
@@ -807,6 +812,7 @@ release, in `tapkvm-hid-bridge-<version>-licenses.txt`.
 | `syn` | 1.0.109 | crates.io |
 | `syn` | 2.0.119 | crates.io |
 | `syn` | 3.0.10 | crates.io |
+| `syn` | 3.0.12 | crates.io |
 | `sys-locale` | 0.3.2 | crates.io |
 | `tempfile` | 3.27.0 | crates.io |
 | `term` | 1.2.1 | crates.io |
@@ -905,6 +911,12 @@ release, in `tapkvm-hid-bridge-<version>-licenses.txt`.
 | `x11rb-protocol` | 0.13.2 | crates.io |
 | `x509-parser` | 0.18.1 | crates.io |
 | `yasna` | 0.6.0 | crates.io |
+
+### MIT OR Apache-2.0 OR BSD-1-Clause (1)
+
+| Crate | Version | From |
+|---|---|---|
+| `fiat-crypto` | 0.3.0 | crates.io |
 
 ### MIT OR Apache-2.0 OR LGPL-2.1-or-later (2)
 

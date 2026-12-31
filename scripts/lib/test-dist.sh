@@ -105,7 +105,7 @@ done; ok
 
 # scripts/build-firmware.sh with a stand-in for cargo. The program that it "builds" has the real
 # folder of the project in it, unless the caller maps that folder away.
-B="$T/real/project"; mkdir -p "$B/scripts/lib" "$B/firmware/tapkvm-hid-bridge" "$B/bin"
+B="$T/real/project"; mkdir -p "$B/scripts/lib" "$B/firmware/tapkvm-hid-bridge" "$B/firmware/tapkvm-hid-starter" "$B/bin"
 cp "$REPO/scripts/build-firmware.sh" "$B/scripts/"; cp "$REPO/scripts/lib/dist.sh" "$B/scripts/lib/"
 # shellcheck disable=SC2016  # the variable expands in the script that this writes
 printf 'export CARGO_HOME=/no/cargo CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-/no/target}"\n' > "$B/scripts/rust-env.sh"
@@ -116,15 +116,24 @@ printf '#!/bin/sh\nprintf "thumbv6m-none-eabi\\nthumbv8m.main-none-eabihf\\n"\n'
 cat > "$B/bin/cargo" <<'STUB'
 #!/bin/bash
 if [ "$1" = build ]; then
+  crate=${PWD##*/}
   while [ "$1" != --target ]; do shift; done
   real=$(cd ../.. && pwd -P); name=$real/src
   case "$*" in *"--remap-path-prefix=$real=/tapkvm"*) name=/tapkvm/src ;; esac
-  mkdir -p "$CARGO_TARGET_DIR/$2/release" && echo "$name" > "$CARGO_TARGET_DIR/$2/release/tapkvm-hid-bridge"
+  mkdir -p "$CARGO_TARGET_DIR/$2/release" && echo "$name" > "$CARGO_TARGET_DIR/$2/release/$crate"
 elif [ "$2 $3" = "uf2 make" ]; then cp "$5" "$6"
+elif [ "$2 $3" = "firmware same" ]; then [ ! -e old-firmware ]
 elif [ "$2 $3" = "notices --firmware" ]; then echo licences > "$4"; fi
 STUB
 chmod +x "$B/scripts/lib/version.sh" "$B/bin"/*
 ln -s "$T/real" "$T/link"
+# A release never has signed firmware that is not made from its sources. A check only says it.
+: > "$B/old-firmware"
+out=$(cd "$B" && PATH="$B/bin:$PATH" CARGO_TARGET_DIR=target bash scripts/build-firmware.sh 2>&1) && fail "old signed firmware went into the files"; ok
+grep -q "firmware/signed/pico.bin is not the firmware of these sources" <<<"$out" || fail "the old firmware is not named: $out"; ok
+out=$(cd "$B" && PATH="$B/bin:$PATH" CARGO_TARGET_DIR=target bash scripts/build-firmware.sh --check 2>&1) || fail "--check stops at old signed firmware: $out"; ok
+grep -q "the release needs it signed again" <<<"$out" || fail "--check does not say it: $out"; ok
+rm "$B/old-firmware"
 # GitHub sets a target folder that is relative to the project (.github/workflows/ci.yml).
 out=$(cd "$B" && PATH="$B/bin:$PATH" CARGO_TARGET_DIR=target bash scripts/build-firmware.sh 2>&1) || fail "the firmware with a relative target folder: $out"; ok
 [ -d "$B/target/thumbv6m-none-eabi" ] && [ ! -e "$B/firmware/tapkvm-hid-bridge/target" ] || fail "the firmware was not built into the target folder of the project"; ok
@@ -136,7 +145,7 @@ out=$(cd "$T/link/project" && PATH="$B/bin:$PATH" CARGO_TARGET_DIR="$T/fwtarget"
 mkdir -p "$T/vendor/scripts/lib" "$T/vendor/.cargo" "$T/vendor/bin"; cp "$REPO/scripts/vendor.sh" "$T/vendor/scripts/"; : > "$T/vendor/.cargo/config.toml"
 printf '#!/bin/sh\necho "$*" > args; mkdir -p vendor/a\n' > "$T/vendor/bin/cargo"; chmod +x "$T/vendor/bin/cargo"
 (cd "$T/vendor" && PATH="$T/vendor/bin:$PATH" bash scripts/vendor.sh >/dev/null 2>&1) || fail "vendor.sh with a stand-in for cargo"
-grep -qF -e "--sync firmware/tapkvm-hid-bridge/Cargo.toml" "$T/vendor/args" || fail "vendor.sh leaves out the crates of the firmware: $(cat "$T/vendor/args")"; ok
+grep -qF -e "--sync firmware/tapkvm-hid-bridge/Cargo.toml --sync firmware/tapkvm-hid-starter/Cargo.toml" "$T/vendor/args" || fail "vendor.sh leaves out the crates of the firmware: $(cat "$T/vendor/args")"; ok
 
 # A release folder: only its signed, listed files.
 : > dist/release/1.0.13/notes.txt; expect "dist/release/1.0.13/notes.txt is not in dist/release/1.0.13/SHA256SUMS"; rm dist/release/1.0.13/notes.txt; ok

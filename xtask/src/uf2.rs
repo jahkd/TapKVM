@@ -1,7 +1,8 @@
 //! `cargo xtask uf2`: the keyboard-bridge firmware as a file to copy to the USB
 //! drive of a Raspberry Pi Pico or Pico 2 (DECISIONS.md D202).
 //!
-//! `make` converts the ELF file of the linker. `check` reads a finished file and
+//! `make` puts the starter program (an ELF file of the linker) and the signed firmware of
+//! `firmware/signed/` into one file (D248). `check` reads a finished file and
 //! accepts only what `make` writes: the correct chip, one image without gaps from
 //! the start of the flash, and the start code that the boot ROM of the chip needs.
 //!
@@ -10,6 +11,10 @@
 //! RP2350 datasheet (5.5 UF2 targeting, 5.9 metadata blocks; erratum RP2350-E10).
 
 use std::ops::Range;
+
+use tapkvm_hid_proto::update::Header;
+
+use crate::firmware;
 
 /// One chip and board, as far as a UF2 file is concerned.
 #[derive(Debug, PartialEq, Eq)]
@@ -76,8 +81,42 @@ fn extra_block(addr: u32) -> [u8; BLOCK] {
     block(HAS_FAMILY | HAS_EXTENSION, addr, 0, 2, FAMILY_ABSOLUTE, &payload)
 }
 
-/// The image in the flash, from its first byte: the loaded segments of an ELF file. Gaps are 0.
+/// The starter's part of the flash, the size of each of the two places for firmware after it, and
+/// the smallest part that the chip erases (firmware/tapkvm-hid-starter).
+const STARTER: usize = 128 * 1024;
+const SLOT: usize = 256 * 1024;
+const SECTOR: usize = 4096;
+
+/// What the flash holds after the first installation: the starter, the firmware in the first
+/// place, and the erased start of the second place. An older installation can have firmware
+/// there, and the starter would run the newer one of the two.
+fn join(chip: &Chip, starter: &[u8], firmware: &[u8]) -> Result<Vec<u8>, String> {
+    if starter.len() > STARTER {
+        return Err(format!("the starter has {} bytes, and its place has {STARTER}", starter.len()));
+    }
+    let mut all = starter.to_vec();
+    starts(chip, &all)?;
+    all.resize(STARTER, 0xFF);
+    all.extend_from_slice(firmware);
+    all.resize(STARTER + SLOT + SECTOR, 0xFF);
+    Ok(all)
+}
+
+/// The firmware in a UF2 file with a starter.
+fn firmware_in(flash: &[u8]) -> Option<&[u8]> {
+    let slot = flash.get(STARTER..STARTER + SLOT)?;
+    let image = slot.get(..Header::read(slot)?.len)?;
+    let rest = &flash[STARTER + image.len()..];
+    rest.iter().all(|b| *b == 0xFF).then_some(image).filter(|_| rest.len() == SLOT - image.len() + SECTOR)
+}
+
+/// The program in the flash, from its first byte.
 fn image(chip: &Chip, elf: &[u8]) -> Result<Vec<u8>, String> {
+    segments(elf, chip.flash.clone(), &format!("flash of the {}", chip.name))
+}
+
+/// The loaded segments of an ELF file, which start at the start of `place`. Gaps are 0.
+pub fn segments(elf: &[u8], place: Range<u32>, what: &str) -> Result<Vec<u8>, String> {
     let half = |at: usize| u16::from_le_bytes([elf[at], elf[at + 1]]) as usize;
     // 32-bit, little-endian, for Arm (40).
     if elf.len() < 52 || elf[..6] != *b"\x7fELF\x01\x01" || half(18) != 40 {
@@ -92,19 +131,19 @@ fn image(chip: &Chip, elf: &[u8]) -> Result<Vec<u8>, String> {
         if kind != 1 || len == 0 {
             continue; // nothing to load, for example RAM that starts as 0
         }
-        if addr < chip.flash.start || addr as u64 + len as u64 > chip.flash.end as u64 {
-            return Err(format!("{len} bytes at {addr:#010x} are outside the flash of the {}", chip.name));
+        if addr < place.start || addr as u64 + len as u64 > place.end as u64 {
+            return Err(format!("{len} bytes at {addr:#010x} are outside the {what}"));
         }
-        segments.push(((addr - chip.flash.start) as usize, elf.get(offset..offset + len as usize).ok_or("the file is cut short")?));
+        segments.push(((addr - place.start) as usize, elf.get(offset..offset + len as usize).ok_or("the file is cut short")?));
     }
     segments.sort_by_key(|(at, _)| *at);
     if segments.first().ok_or("nothing to load")?.0 != 0 {
-        return Err("nothing at the start of the flash".into());
+        return Err(format!("nothing at the start of the {what}"));
     }
     let mut image = Vec::new();
     for (at, data) in segments {
         if at < image.len() {
-            return Err(format!("two segments overlap at {:#010x}", chip.flash.start as usize + at));
+            return Err(format!("two segments overlap at {:#010x}", place.start as usize + at));
         }
         image.resize(at, 0);
         image.extend_from_slice(data);
@@ -120,8 +159,8 @@ fn pack(chip: &Chip, image: &[u8]) -> Vec<u8> {
     chip.extra.map(extra_block).into_iter().chain(blocks).flatten().collect()
 }
 
-/// Check a UF2 file for this chip. Returns the size of the image in the flash.
-pub fn check(chip: &Chip, uf2: &[u8]) -> Result<usize, String> {
+/// Check a UF2 file for this chip. Returns what it writes to the flash.
+pub fn check(chip: &Chip, uf2: &[u8]) -> Result<Vec<u8>, String> {
     if uf2.is_empty() {
         return Err("the file is empty".into());
     }
@@ -169,7 +208,7 @@ pub fn check(chip: &Chip, uf2: &[u8]) -> Result<usize, String> {
     if chip.extra.is_some() && !has_extra {
         return Err("the block for erratum RP2350-E10 is missing".into());
     }
-    Ok(image.len())
+    Ok(image)
 }
 
 /// The boot ROM of the chip finds what it needs to start this image.
@@ -217,6 +256,17 @@ fn chip_of(name: &str) -> Option<&'static Chip> {
     [&PICO, &PICO2].into_iter().find(|c| name.ends_with(&format!("-{}.uf2", c.name)))
 }
 
+fn named(file: &str) -> Result<&'static Chip, String> {
+    chip_of(file).ok_or_else(|| format!("{file}: the name must end in -pico.uf2 or -pico2.uf2"))
+}
+
+/// Check a UF2 file with a starter and firmware. Returns the version of the firmware.
+fn whole(chip: &Chip, uf2: &[u8], keys: &[Vec<u8>]) -> Result<String, String> {
+    let flash = check(chip, uf2)?;
+    let image = firmware_in(&flash).ok_or("no firmware after the starter")?;
+    firmware::check(chip.name, image, keys).map(|h| firmware::text(h.version))
+}
+
 pub fn cli(args: &[String]) -> Result<(), String> {
     let read = |p: &str| std::fs::read(p).map_err(|e| format!("{p}: {e}"));
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -224,29 +274,41 @@ pub fn cli(args: &[String]) -> Result<(), String> {
         ["make", name, elf, out] => {
             let chip =
                 [&PICO, &PICO2].into_iter().find(|c| c.name == *name).ok_or_else(|| format!("unknown board {name}: pico or pico2"))?;
-            let uf2 = pack(chip, &image(chip, &read(elf)?).map_err(|e| format!("{elf}: {e}"))?);
-            let size = check(chip, &uf2).map_err(|e| format!("{elf}: {e}"))?;
+            let starter = image(chip, &read(elf)?).and_then(|s| starts(chip, &s).map(|()| s)).map_err(|e| format!("{elf}: {e}"))?;
+            let signed = firmware::signed_path(name);
+            let firmware = std::fs::read(&signed).map_err(|e| format!("{}: {e}", signed.display()))?;
+            let flash = join(chip, &starter, &firmware).map_err(|e| format!("{elf}: {e}"))?;
+            let uf2 = pack(chip, &flash);
+            let good = whole(chip, &uf2, &firmware::keys(&[])?).map_err(|e| format!("{out}: {e}"))?;
             std::fs::write(out, &uf2).map_err(|e| format!("{out}: {e}"))?;
-            println!("{out}: {size} bytes of flash, family {:#010x}", chip.family);
+            println!("{out}: starter and firmware {good}, {} bytes of flash, family {:#010x}", flash.len(), chip.family);
+            Ok(())
+        }
+        // Release files from 1.7.1 on: a starter and signed firmware too.
+        ["check", "--signed", files @ ..] if !files.is_empty() => {
+            for f in files {
+                let good = whole(named(f)?, &read(f)?, &firmware::keys(&[])?).map_err(|e| format!("{f}: {e}"))?;
+                println!("{f}: good, starter and signed firmware {good}");
+            }
             Ok(())
         }
         ["check", files @ ..] if !files.is_empty() => {
             for f in files {
-                let chip = chip_of(f).ok_or_else(|| format!("{f}: the name must end in -pico.uf2 or -pico2.uf2"))?;
-                let size = check(chip, &read(f)?).map_err(|e| format!("{f}: {e}"))?;
+                let chip = named(f)?;
+                let size = check(chip, &read(f)?).map_err(|e| format!("{f}: {e}"))?.len();
                 println!("{f}: good, {size} bytes of flash, family {:#010x}", chip.family);
             }
             Ok(())
         }
-        _ => Err("usage: cargo xtask uf2 make pico|pico2 ELF OUT.uf2, or cargo xtask uf2 check FILE...".into()),
+        _ => Err("usage: cargo xtask uf2 make pico|pico2 STARTER.elf OUT.uf2, or cargo xtask uf2 check [--signed] FILE...".into()),
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
 
-    fn put(b: &mut [u8], at: usize, v: u32) {
+    pub fn put(b: &mut [u8], at: usize, v: u32) {
         b[at..at + 4].copy_from_slice(&v.to_le_bytes());
     }
 
@@ -267,7 +329,7 @@ mod tests {
     }
 
     /// An ELF file for a 32-bit Arm chip with these segments: (physical address, bytes).
-    fn elf(segments: &[(u32, &[u8])]) -> Vec<u8> {
+    pub fn elf(segments: &[(u32, &[u8])]) -> Vec<u8> {
         let mut e = vec![0u8; 52 + 32 * segments.len()];
         e[..7].copy_from_slice(b"\x7fELF\x01\x01\x01");
         e[16] = 2;
@@ -311,7 +373,7 @@ mod tests {
             want[576..600].fill(0);
             assert_eq!(image(chip, &e).unwrap(), want);
             let uf2 = pack(chip, &want);
-            assert_eq!(check(chip, &uf2), Ok(1024), "{}", chip.name);
+            assert_eq!(check(chip, &uf2).map(|i| i.len()), Ok(1024), "{}", chip.name);
             assert_eq!(uf2.len(), at(chip, 4));
             let last = &uf2[at(chip, 3)..];
             assert_eq!(
@@ -334,7 +396,7 @@ mod tests {
             assert!(img[1000..3333].iter().all(|b| *b == 0));
             let uf2 = pack(chip, &img);
             assert_eq!(uf2.len(), at(chip, 14));
-            assert_eq!(check(chip, &uf2), Ok(14 * 256));
+            assert_eq!(check(chip, &uf2).map(|i| i.len()), Ok(14 * 256));
         }
     }
 
@@ -358,7 +420,7 @@ mod tests {
         let (a, b, e) = (path("x-1.0.0-pico.uf2"), path("x-1.0.0-pico2.uf2"), path("bridge.elf"));
         for (chip, out) in [(&PICO, &a), (&PICO2, &b)] {
             std::fs::write(&e, elf(&[(chip.flash.start, &good_image(chip))])).unwrap();
-            run(&["make", chip.name, &e, out]).unwrap();
+            std::fs::write(out, pack(chip, &good_image(chip))).unwrap();
         }
         run(&["check", &a, &b]).unwrap();
         // The program that is in the ELF file now is for the Pico 2.
@@ -373,6 +435,33 @@ mod tests {
             assert!(run(&["check", f]).unwrap_err().contains("family"), "{f}");
         }
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The first installation: starter, firmware in the first place, and nothing in the second.
+    #[test]
+    fn a_release_file_has_a_starter_and_signed_firmware() {
+        for chip in [&PICO, &PICO2] {
+            let (firmware, keys) = crate::firmware::tests::signed(chip.name);
+            let flash = join(chip, &good_image(chip), &firmware).unwrap();
+            assert_eq!(flash.len(), 388 * 1024);
+            assert_eq!(flash[0x20000..][..firmware.len()], firmware);
+            assert!(flash[0x20000 + firmware.len()..].iter().all(|b| *b == 0xFF), "the second place is empty");
+            assert_eq!(whole(chip, &pack(chip, &flash), &keys), Ok("1.7.1".into()));
+            let bad = |flash: &[u8], why: &str| {
+                let e = whole(chip, &pack(chip, flash), &keys).unwrap_err();
+                assert!(e.contains(why), "expected '{why}', got '{e}'");
+            };
+            bad(&good_image(chip), "no firmware");
+            bad(&flash[..flash.len() - SECTOR], "no firmware");
+            let mut other = flash.clone();
+            other[0x60000] = 0;
+            bad(&other, "no firmware");
+            let mut other = flash.clone();
+            other[0x20000 + 300] ^= 1;
+            bad(&other, "signature");
+            assert!(join(chip, &vec![0; STARTER + 1], &firmware).unwrap_err().contains("its place"));
+            assert!(join(chip, &[0; 1000], &firmware).is_err(), "a starter that the chip would not start");
+        }
     }
 
     #[test]
@@ -458,7 +547,7 @@ mod tests {
         for chip in [&PICO, &PICO2] {
             let mut i = good_image(chip);
             i.resize(chip.flash.len(), 0);
-            assert_eq!(check(chip, &pack(chip, &i)), Ok(i.len()));
+            assert_eq!(check(chip, &pack(chip, &i)).map(|f| f.len()), Ok(i.len()));
             i.push(0);
             refused(chip, &pack(chip, &i), "outside the flash");
         }

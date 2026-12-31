@@ -175,6 +175,12 @@ cmd_bump() {
   NEW="$new" perl -0pi -e 's/^version = "[^"]*"$/version = "$ENV{NEW}"/m' "${files[@]}"
   [ "$(version)" = "$new" ] || die "the version of the $PART was not set"
   cargo update --workspace --offline -q 2>/dev/null || cargo update --workspace -q
+  # The firmware has its version in it, and the starter on the boards runs only a signed one (D248).
+  if [ "$PART" = server ]; then
+    say "sign the firmware"
+    TAPKVM_RELEASE_KEY="$(release_key)" scripts/build-firmware.sh --sign || die "the firmware was not signed"
+    git add firmware/signed
+  fi
   NEW="$new" DAY="$(date -u +%Y-%m-%d)" perl -pi -e 's/^## \[Unreleased\]$/## [Unreleased]\n\n## [$ENV{NEW}] - $ENV{DAY}/' "$log"
   # The docs must name the new version before the commit (README's version line,
   # HANDOVER's state line): 1.0.18's first release commit still said 1.0.17 and
@@ -239,7 +245,7 @@ server_files() {
     [ -f "$fw-$t" ] || die "$fw-$t is missing (scripts/build-firmware.sh makes it)"
   done
   say "keyboard-bridge firmware"
-  cargo xtask uf2 check "$fw-pico.uf2" "$fw-pico2.uf2" || die "the firmware is not good: scripts/build-firmware.sh makes it again"
+  cargo xtask uf2 check --signed "$fw-pico.uf2" "$fw-pico2.uf2" || die "the firmware is not good: scripts/build-firmware.sh makes it again"
   cp "$fw-pico.uf2" "$fw-pico2.uf2" "$fw-licenses.txt" "$OUT/"
   say ".deb and .rpm"
   scripts/package.sh deb --part server --out "$OUT"
