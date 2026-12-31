@@ -1095,7 +1095,7 @@ dependencies = [
 
 [[package]]
 name = "tapkvm-hid-bridge"
-version = "1.7.0"
+version = "1.7.1"
 dependencies = [
  "cortex-m",
  "cortex-m-rt",

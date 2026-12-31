@@ -9,6 +9,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ## [Unreleased]
 
+## [1.7.1] - 2026-12-31
+
 ### Added
 
 - **TapKVM updates a Pico over the serial wires (D248).** The Pico stays in the source, and nobody presses a button. *Settings → Remote control* shows the version on the board. A power cut does no harm, because the old firmware stays until the new one is checked. The first installation of 1.7.1 on a Pico needs the button one more time ([firmware](firmware/README.md)).

@@ -2,7 +2,7 @@
 
 **TapKVM is an open-source KVM over IP: see and control a computer, server or DVR through the network**. It takes the HDMI picture of the source and shows it on your other devices. It is also the keyboard and mouse of the source. The box is a Raspberry Pi, another single-board computer or a Linux PC with an HDMI input. The HDMI source needs no software, so the box also works with its BIOS and its installer screens.
 
-Server **1.7.0**, clients **1.7.0** · [Download](https://github.com/jahkd/TapKVM/releases/latest) · [Set up a box](docs/SETUP.md) · [User guide](docs/USER-GUIDE.md) · MIT licence
+Server **1.7.1**, clients **1.7.0** · [Download](https://github.com/jahkd/TapKVM/releases/latest) · [Set up a box](docs/SETUP.md) · [User guide](docs/USER-GUIDE.md) · MIT licence
 
 You need no cloud service and no online account: the box serves everything itself. Only the optional access over the internet uses Cloudflare. The server and the desktop app are native Rust programs.
 
