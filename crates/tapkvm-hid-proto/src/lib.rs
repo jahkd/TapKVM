@@ -16,8 +16,14 @@
 //! | `0x01` keyboard | server → bridge | the 8-byte boot keyboard report |
 //! | `0x02` absolute mouse | server → bridge | buttons, X u16 LE, Y u16 LE (0..=32767), wheel |
 //! | `0x03` relative mouse | server → bridge | buttons, dx, dy, wheel |
+//! | `0x04` media key | server → bridge | usage of the consumer page, u16 LE, 0 = released. [`LAYOUT_COMPUTER`] only |
 //! | `0x10` ping | server → bridge | none |
-//! | `0x90` pong | bridge → server | protocol version, 1 if the source has configured the USB device |
+//! | `0x11` alive | server → bridge | the USB layout that the server wants |
+//! | `0x90` pong | bridge → server | protocol version, 1 if the source has configured the USB device; from D246: lock lights of the keyboard, USB layout, number of lost reports |
+//!
+//! `alive` comes each second (D246). When a bridge knows it and then gets no frame for some
+//! seconds, it releases all keys and buttons. An older bridge ignores this type, and an older
+//! server reads only the first two bytes of a pong. So the version is still 1.
 //!
 //! The data of the three report types is the USB HID report unchanged, for the
 //! report descriptors below (the same ones the board's own USB gadget uses). A bridge
@@ -30,9 +36,15 @@ pub const HEAD: [u8; 2] = [0x58, 0x56];
 pub const T_KEYBOARD: u8 = 0x01;
 pub const T_MOUSE_ABS: u8 = 0x02;
 pub const T_MOUSE_REL: u8 = 0x03;
+pub const T_MEDIA: u8 = 0x04;
 pub const T_PING: u8 = 0x10;
+pub const T_ALIVE: u8 = 0x11;
 pub const T_PONG: u8 = 0x90;
 pub const VERSION: u8 = 1;
+/// One interface with [`BRIDGE_DESC`]: for a DVR and all other devices. A bridge starts with it.
+pub const LAYOUT_DEVICE: u8 = 0;
+/// A boot keyboard on its own interface (a BIOS needs that), and [`POINTERS_DESC`] on a second one.
+pub const LAYOUT_COMPUTER: u8 = 1;
 /// Line speed of a bridge wired to serial pins (8 data bits, no parity, 1 stop bit).
 pub const BAUD: u32 = 115_200;
 /// Longest data field a frame may carry.
@@ -59,12 +71,34 @@ pub const MOUSE_ABS_DESC: &[u8] = &[
     0x10, 0x95, 0x02, 0x81, 0x02, 0x09, 0x38, 0x15, 0x81, 0x25, 0x7f, 0x75, 0x08, 0x95, 0x01, 0x81, 0x06, 0xc0, 0xc0,
 ];
 
-/// The number (report ID) of the report that a type carries, on the one USB interface of a bridge.
+/// The keyboard of [`LAYOUT_COMPUTER`]: the same 8 bytes, with every key of the keyboard page.
+pub const BOOT_KEYBOARD_DESC: &[u8] = &[
+    0x05, 0x01, 0x09, 0x06, 0xa1, 0x01, 0x05, 0x07, 0x19, 0xe0, 0x29, 0xe7, 0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x08, 0x81, 0x02,
+    0x95, 0x01, 0x75, 0x08, 0x81, 0x03, 0x95, 0x05, 0x75, 0x01, 0x05, 0x08, 0x19, 0x01, 0x29, 0x05, 0x91, 0x02, 0x95, 0x01, 0x75, 0x03,
+    0x91, 0x03, 0x95, 0x06, 0x75, 0x08, 0x15, 0x00, 0x26, 0xff, 0x00, 0x05, 0x07, 0x19, 0x00, 0x2a, 0xff, 0x00, 0x81, 0x00, 0xc0,
+];
+/// Both mice with 5 buttons (report IDs 2 and 3), and the media keys (4), for [`LAYOUT_COMPUTER`].
+pub const POINTERS_DESC: &[u8] = &[
+    // Absolute mouse.
+    0x05, 0x01, 0x09, 0x02, 0xa1, 0x01, 0x85, 0x02, 0x09, 0x01, 0xa1, 0x00, 0x05, 0x09, 0x19, 0x01, 0x29, 0x05, 0x15, 0x00, 0x25, 0x01,
+    0x95, 0x05, 0x75, 0x01, 0x81, 0x02, 0x95, 0x01, 0x75, 0x03, 0x81, 0x03, 0x05, 0x01, 0x09, 0x30, 0x09, 0x31, 0x15, 0x00, 0x26, 0xff,
+    0x7f, 0x75, 0x10, 0x95, 0x02, 0x81, 0x02, 0x09, 0x38, 0x15, 0x81, 0x25, 0x7f, 0x75, 0x08, 0x95, 0x01, 0x81, 0x06, 0xc0, 0xc0,
+    // Relative mouse.
+    0x05, 0x01, 0x09, 0x02, 0xa1, 0x01, 0x85, 0x03, 0x09, 0x01, 0xa1, 0x00, 0x05, 0x09, 0x19, 0x01, 0x29, 0x05, 0x15, 0x00, 0x25, 0x01,
+    0x95, 0x05, 0x75, 0x01, 0x81, 0x02, 0x95, 0x01, 0x75, 0x03, 0x81, 0x03, 0x05, 0x01, 0x09, 0x30, 0x09, 0x31, 0x09, 0x38, 0x15, 0x81,
+    0x25, 0x7f, 0x75, 0x08, 0x95, 0x03, 0x81, 0x06, 0xc0, 0xc0, // Media keys: one usage of the consumer page.
+    0x05, 0x0c, 0x09, 0x01, 0xa1, 0x01, 0x85, 0x04, 0x15, 0x00, 0x26, 0xff, 0x03, 0x19, 0x00, 0x2a, 0xff, 0x03, 0x75, 0x10, 0x95, 0x01,
+    0x81, 0x00, 0xc0,
+];
+
+/// The number (report ID) of the report that a type carries, on the USB interfaces of a bridge.
+/// The keyboard of [`LAYOUT_COMPUTER`] has none.
 pub const fn report_id(kind: u8) -> Option<u8> {
     match kind {
         T_KEYBOARD => Some(1),
         T_MOUSE_ABS => Some(2),
         T_MOUSE_REL => Some(3),
+        T_MEDIA => Some(4),
         _ => None,
     }
 }
@@ -101,6 +135,7 @@ pub const fn report_len(kind: u8) -> Option<usize> {
         T_KEYBOARD => Some(8),
         T_MOUSE_ABS => Some(6),
         T_MOUSE_REL => Some(4),
+        T_MEDIA => Some(2),
         _ => None,
     }
 }
@@ -284,5 +319,7 @@ mod tests {
         assert_eq!(input_bits(KEYBOARD_DESC), 8 * 8);
         assert_eq!(input_bits(MOUSE_ABS_DESC), 6 * 8);
         assert_eq!(input_bits(MOUSE_REL_DESC), 4 * 8);
+        assert_eq!(input_bits(BOOT_KEYBOARD_DESC), 8 * 8, "a BIOS reads these 8 bytes without the descriptor");
+        assert_eq!(input_bits(POINTERS_DESC), (6 + 4 + 2) * 8);
     }
 }

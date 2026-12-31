@@ -20,6 +20,13 @@ struct Host {
     sent: Vec<(usize, Vec<u8>)>,
     /// How many more times an endpoint says "busy" to a report.
     busy: usize,
+    /// Reports that the source still takes. `None`: all.
+    room: Option<usize>,
+    /// Data that follows a control request.
+    data: VecDeque<Vec<u8>>,
+    asleep: bool,
+    /// The source wakes up in the next round.
+    wakes: bool,
     /// A control request that the source sends while an endpoint is busy.
     late: Option<[u8; 8]>,
 }
@@ -45,13 +52,22 @@ impl UsbBus for FakeUsb {
             host.setup.extend(late);
             return Err(UsbError::WouldBlock);
         }
+        if ep.index() != 0
+            && let Some(room) = &mut host.room
+        {
+            *room = room.checked_sub(1).ok_or(UsbError::WouldBlock)?;
+        }
         host.sent.push((ep.index(), buf.to_vec()));
         Ok(buf.len())
     }
     fn read(&self, _: EndpointAddress, buf: &mut [u8]) -> Result<usize> {
-        let packet = self.0.lock().unwrap().setup.pop_front().ok_or(UsbError::WouldBlock)?;
-        buf[..8].copy_from_slice(&packet);
-        Ok(8)
+        let mut host = self.0.lock().unwrap();
+        let packet = match host.setup.pop_front() {
+            Some(p) => p.to_vec(),
+            None => host.data.pop_front().ok_or(UsbError::WouldBlock)?,
+        };
+        buf[..packet.len()].copy_from_slice(&packet);
+        Ok(packet.len())
     }
     fn set_stalled(&self, _: EndpointAddress, _: bool) {}
     fn is_stalled(&self, _: EndpointAddress) -> bool {
@@ -60,9 +76,17 @@ impl UsbBus for FakeUsb {
     fn suspend(&self) {}
     fn resume(&self) {}
     fn poll(&self) -> PollResult {
-        match self.0.lock().unwrap().setup.is_empty() {
-            true => PollResult::None,
-            false => PollResult::Data { ep_out: 0, ep_in_complete: 0, ep_setup: 1 },
+        let mut host = self.0.lock().unwrap();
+        if host.asleep {
+            return PollResult::Suspend;
+        }
+        if std::mem::take(&mut host.wakes) {
+            return PollResult::Resume;
+        }
+        match (host.setup.is_empty(), host.data.is_empty()) {
+            (false, _) => PollResult::Data { ep_out: 0, ep_in_complete: 0, ep_setup: 1 },
+            (true, false) => PollResult::Data { ep_out: 1, ep_in_complete: 0, ep_setup: 0 },
+            _ => PollResult::None,
         }
     }
 }
@@ -70,11 +94,26 @@ impl UsbBus for FakeUsb {
 struct Bench<'a> {
     host: FakeUsb,
     bridge: Bridge<'a, FakeUsb>,
+    /// The clock, ms.
+    now: u32,
+    /// What the last round said.
+    status: Status,
 }
 
 impl<'a> Bench<'a> {
-    fn new(bus: &'a UsbBusAllocator<FakeUsb>, host: FakeUsb) -> Self {
-        Self { host, bridge: Bridge::new(bus) }
+    fn new(bus: &'a UsbBusAllocator<FakeUsb>, host: FakeUsb, layout: u8) -> Self {
+        // The clock of the chip starts again at 0 in the middle of each test.
+        Self { host, bridge: Bridge::new(bus, layout), now: u32::MAX - 1_000, status: Status::default() }
+    }
+    fn host(&self) -> std::sync::MutexGuard<'_, Host> {
+        self.host.0.lock().unwrap()
+    }
+    /// Time goes by with nothing on the serial line, one round for each ms.
+    fn wait(&mut self, ms: u32) {
+        for _ in 0..ms {
+            self.now = self.now.wrapping_add(1);
+            self.serial(&[]);
+        }
     }
     /// The source sends a control request, and the device answers with these packets.
     fn control(&mut self, setup: [u8; 8]) -> Vec<Vec<u8>> {
@@ -84,7 +123,7 @@ impl<'a> Bench<'a> {
     }
     fn configure(&mut self) {
         self.control([0x00, 9, 1, 0, 0, 0, 0, 0]);
-        assert!(self.bridge.poll(|_| 0, |_| ()), "SET_CONFIGURATION did not set up the device");
+        assert!(self.status.configured, "SET_CONFIGURATION did not set up the device");
     }
     /// Bytes on the serial line, in pieces as the chip reads them. Returns the answer.
     fn serial(&mut self, bytes: &[u8]) -> Vec<u8> {
@@ -98,7 +137,7 @@ impl<'a> Bench<'a> {
                 buf[..piece.len()].copy_from_slice(piece);
                 piece.len()
             };
-            self.bridge.poll(read, |f| answer.extend_from_slice(f));
+            self.status = self.bridge.poll(self.now, read, |f| answer.extend_from_slice(f));
         }
         answer
     }
@@ -109,9 +148,12 @@ impl<'a> Bench<'a> {
 
 macro_rules! bench {
     ($name:ident) => {
+        bench!($name, proto::LAYOUT_DEVICE);
+    };
+    ($name:ident, $layout:expr) => {
         let host = FakeUsb::default();
         let bus = UsbBusAllocator::new(host.clone());
-        let mut $name = Bench::new(&bus, host);
+        let mut $name = Bench::new(&bus, host, $layout);
     };
 }
 
@@ -121,6 +163,11 @@ fn report(id: u8, data: &[u8]) -> Vec<u8> {
 }
 fn keys() -> (usize, Vec<u8>) {
     (1, report(1, &KEYS))
+}
+
+/// The answer to a ping when the source has set no lights and no report was lost.
+fn pong(configured: bool) -> Vec<u8> {
+    frame(proto::T_PONG, &[proto::VERSION, configured as u8, 0, 0, 0])
 }
 
 fn frame(kind: u8, data: &[u8]) -> Vec<u8> {
@@ -187,8 +234,7 @@ fn all_frames_of_one_read_are_done_in_their_order() {
     b.serial(&line);
     assert_eq!(b.sent(), [keys(), (1, report(1, &[0; 8]))], "key down, then key up");
     let line = [frame(proto::T_PING, &[]), frame(proto::T_KEYBOARD, &KEYS), frame(proto::T_PING, &[])].concat();
-    let pong = frame(proto::T_PONG, &[proto::VERSION, 1]);
-    assert_eq!(b.serial(&line), [pong.clone(), pong].concat());
+    assert_eq!(b.serial(&line), [pong(true), pong(true)].concat());
     assert_eq!(b.sent(), [keys()]);
 }
 
@@ -240,9 +286,9 @@ fn a_frame_that_is_cut_short_types_nothing_and_the_line_recovers() {
 fn the_probe_answer_says_if_the_source_has_set_up_the_device() {
     bench!(b);
     let ping = frame(proto::T_PING, &[]);
-    assert_eq!(b.serial(&ping), frame(proto::T_PONG, &[proto::VERSION, 0]));
+    assert_eq!(b.serial(&ping), pong(false));
     b.configure();
-    assert_eq!(b.serial(&ping), frame(proto::T_PONG, &[proto::VERSION, 1]));
+    assert_eq!(b.serial(&ping), pong(true));
     assert_eq!(b.sent(), [], "the probe types nothing");
 }
 
@@ -277,7 +323,7 @@ fn reports_stop_when_the_source_gives_up_the_device() {
     bench!(b);
     b.configure();
     b.control([0x00, 9, 0, 0, 0, 0, 0, 0]); // SET_CONFIGURATION 0
-    assert_eq!(b.serial(&frame(proto::T_PING, &[])), frame(proto::T_PONG, &[proto::VERSION, 0]));
+    assert_eq!(b.serial(&frame(proto::T_PING, &[])), pong(false));
     b.serial(&frame(proto::T_KEYBOARD, &KEYS));
     assert_eq!(b.sent(), []);
 }
@@ -292,6 +338,7 @@ fn the_source_gets_answers_while_a_report_waits() {
         host.late = Some([0x80, 6, 0, 1, 0, 0, 18, 0]); // GET_DESCRIPTOR (device)
     }
     b.serial(&frame(proto::T_KEYBOARD, &KEYS));
+    b.wait(101);
     let sent = b.sent();
     assert_eq!(sent.iter().map(|(ep, d)| (*ep, d.len())).collect::<Vec<_>>(), [(0, 18), (1, 9)], "the answer, then the report");
 }
@@ -300,13 +347,14 @@ fn the_source_gets_answers_while_a_report_waits() {
 fn a_busy_endpoint_gets_the_report_later_and_never_blocks_for_ever() {
     bench!(b);
     b.configure();
-    b.host.0.lock().unwrap().busy = 100;
+    b.host().busy = 100;
     b.serial(&frame(proto::T_KEYBOARD, &KEYS));
+    b.wait(101);
     assert_eq!(b.sent(), [keys()]);
-    b.host.0.lock().unwrap().busy = 1_000_000; // much longer than the bridge waits
+    b.host().busy = 1_000_000; // much longer than a report waits
     b.serial(&frame(proto::T_KEYBOARD, &KEYS));
     assert_eq!(b.sent(), []);
-    assert_eq!(b.serial(&frame(proto::T_PING, &[])), frame(proto::T_PONG, &[proto::VERSION, 1]));
+    assert_eq!(b.serial(&frame(proto::T_PING, &[])), pong(true));
 }
 
 #[test]
@@ -327,6 +375,197 @@ fn the_source_sees_a_keyboard_and_two_mice() {
     // GET_DESCRIPTOR (report). The first packet comes here.
     let got = b.control([0x81, 6, 0, 0x22, 0, 0, len as u8, 0]).concat();
     assert!(!got.is_empty() && proto::BRIDGE_DESC.starts_with(&got), "another report descriptor");
+}
+
+/// D245: the serial line is faster than the source. The chip's 32 bytes were full after some
+/// reports, and a long movement of the mouse came out too short.
+#[test]
+fn a_long_movement_on_a_fast_line_arrives_whole_and_in_order() {
+    bench!(b);
+    b.configure();
+    const N: u8 = 250;
+    let line: Vec<u8> = (0..N).flat_map(|i| frame(proto::T_MOUSE_REL, &[0, i, 0, 0])).collect();
+    // One report each ms, and 11 bytes on the line in that time.
+    for piece in line.chunks(11) {
+        b.host().room = Some(1);
+        b.serial(piece);
+        b.now = b.now.wrapping_add(1);
+    }
+    for _ in 0..N {
+        b.host().room = Some(1);
+        b.wait(1);
+    }
+    let want: Vec<_> = (0..N).map(|i| (1, report(3, &[0, i, 0, 0]))).collect();
+    assert_eq!(b.sent(), want);
+    assert_eq!(b.serial(&frame(proto::T_PING, &[])), pong(true), "no report was lost");
+}
+
+/// The source takes nothing for a long time. It then gets what is held down now, and not the past.
+#[test]
+fn after_lost_reports_the_source_gets_the_present_state() {
+    for down in [true, false] {
+        bench!(b);
+        b.configure();
+        b.host().room = Some(0);
+        b.serial(&frame(proto::T_KEYBOARD, &KEYS));
+        b.serial(&frame(proto::T_MOUSE_ABS, &[1, 9, 9, 9, 9, 0]));
+        for i in 0..300u16 {
+            b.serial(&frame(proto::T_MOUSE_ABS, &[1, i as u8, 0, 7, 0, 1]));
+        }
+        if !down {
+            b.serial(&frame(proto::T_KEYBOARD, &[0; 8]));
+            b.serial(&frame(proto::T_MOUSE_ABS, &[0, 5, 0, 7, 0, 0]));
+        }
+        b.wait(STALLED_MS + 1);
+        b.host().room = None;
+        b.wait(2);
+        let (k, m) = if down { (KEYS, [1, 43, 0, 7, 0, 0]) } else { ([0; 8], [0, 5, 0, 7, 0, 0]) };
+        assert_eq!(b.sent(), [(1, report(1, &k)), (1, report(2, &m))], "the wheel does not turn again");
+        assert_eq!(b.serial(&frame(proto::T_PING, &[]))[8], 255, "the count of lost reports");
+        b.wait(5_000);
+        assert_eq!(b.sent(), [], "once is enough");
+    }
+}
+
+/// D246: the server fails or the wire breaks while a key and a button are down.
+#[test]
+fn a_lost_link_releases_all_keys_and_buttons_once() {
+    let press = [frame(proto::T_KEYBOARD, &KEYS), frame(proto::T_MOUSE_ABS, &[1, 9, 0, 7, 0, 0])].concat();
+    bench!(b);
+    b.configure();
+    b.serial(&[frame(proto::T_ALIVE, &[proto::LAYOUT_DEVICE]), press.clone()].concat());
+    b.sent();
+    b.wait(LINK_MS - 1);
+    b.serial(&frame(proto::T_ALIVE, &[proto::LAYOUT_DEVICE]));
+    b.wait(LINK_MS - 1);
+    assert_eq!(b.sent(), [], "a long press with a good link stays");
+    b.wait(1);
+    assert_eq!(b.sent(), [(1, report(1, &[0; 8])), (1, report(2, &[0, 9, 0, 7, 0, 0]))]);
+    b.wait(3 * LINK_MS);
+    assert_eq!(b.sent(), []);
+    // The link is back.
+    b.serial(&press);
+    assert_eq!(b.sent().len(), 2);
+
+    // A server before 1.7.1 sends no `alive`: a long press is a long press.
+    bench!(old);
+    old.configure();
+    old.serial(&press);
+    old.sent();
+    old.wait(3 * LINK_MS);
+    assert_eq!(old.sent(), []);
+}
+
+#[test]
+fn a_key_wakes_the_source_and_is_not_typed_later() {
+    for allowed in [true, false] {
+        bench!(b, proto::LAYOUT_COMPUTER);
+        b.configure();
+        if allowed {
+            b.control([0x00, 3, 1, 0, 0, 0, 0, 0]); // SET_FEATURE (remote wakeup)
+        }
+        b.serial(&frame(proto::T_KEYBOARD, &KEYS));
+        b.sent();
+        b.host().asleep = true;
+        b.wait(1);
+        b.serial(&frame(proto::T_KEYBOARD, &[0; 8]));
+        b.serial(&frame(proto::T_MOUSE_REL, &[0, 5, 5, 0]));
+        assert!(!b.status.wake, "a movement or a release does not wake it");
+        b.serial(&frame(proto::T_KEYBOARD, &KEYS));
+        assert_eq!(b.status.wake, allowed, "only when the source allows it");
+        b.serial(&frame(proto::T_KEYBOARD, &[0; 8]));
+        assert_eq!(b.sent(), [], "nothing goes to a source that sleeps");
+        {
+            let mut host = b.host();
+            (host.asleep, host.wakes) = (false, true);
+        }
+        b.wait(2);
+        let sent = b.sent();
+        assert_eq!(sent[0], (1, vec![0; 8]), "the key from before the sleep is up now");
+        assert_eq!(sent[1], (2, report(3, &[0, 0, 0, 0])), "no old movement");
+        b.serial(&frame(proto::T_KEYBOARD, &KEYS));
+        assert_eq!(b.sent(), [(1, KEYS.to_vec())]);
+    }
+}
+
+/// The key goes up just before the source sleeps, and the source has not taken that report yet.
+#[test]
+fn a_release_that_waits_when_the_source_sleeps_is_not_lost() {
+    bench!(b);
+    b.configure();
+    b.serial(&frame(proto::T_KEYBOARD, &KEYS));
+    b.sent();
+    b.host().room = Some(0);
+    b.serial(&frame(proto::T_KEYBOARD, &[0; 8]));
+    (b.host().asleep, b.host().room) = (true, None);
+    b.wait(10);
+    let mut host = b.host();
+    (host.asleep, host.wakes) = (false, true);
+    drop(host);
+    b.wait(2);
+    assert_eq!(b.sent(), [(1, report(1, &[0; 8]))]);
+}
+
+#[test]
+fn a_wish_for_another_layout_starts_the_device_again() {
+    bench!(b);
+    b.configure();
+    b.serial(&frame(proto::T_ALIVE, &[proto::LAYOUT_DEVICE]));
+    assert_eq!(b.status.restart, None);
+    b.serial(&frame(proto::T_ALIVE, &[7]));
+    assert_eq!(b.status.restart, None, "a layout that this firmware does not know");
+    b.serial(&frame(proto::T_ALIVE, &[]));
+    assert_eq!(b.status.restart, None);
+    b.serial(&frame(proto::T_ALIVE, &[proto::LAYOUT_COMPUTER]));
+    assert_eq!(b.status.restart, Some(proto::LAYOUT_COMPUTER));
+    bench!(c, proto::LAYOUT_COMPUTER);
+    c.serial(&frame(proto::T_ALIVE, &[proto::LAYOUT_COMPUTER]));
+    assert_eq!(c.status.restart, None);
+    c.serial(&frame(proto::T_ALIVE, &[proto::LAYOUT_DEVICE]));
+    assert_eq!(c.status.restart, Some(proto::LAYOUT_DEVICE), "also before the source sets it up");
+}
+
+/// A BIOS takes only a keyboard with the boot protocol, on an interface with nothing else.
+#[test]
+fn the_computer_layout_has_a_boot_keyboard_and_media_keys() {
+    bench!(b, proto::LAYOUT_COMPUTER);
+    let config = b.control([0x80, 6, 0, 2, 0, 0, 255, 0]).concat();
+    assert_eq!(config[4], 2, "the number of interfaces");
+    assert_eq!(config[7] & 0x20, 0x20, "it can wake the source");
+    assert_eq!(config[9..18], [9, 4, 0, 0, 1, 3, 1, 1, 0], "HID, boot, keyboard");
+    assert_eq!(config[34..43], [9, 4, 1, 0, 1, 3, 0, 0, 0], "both mice and the media keys");
+    for (at, desc) in [(25, proto::BOOT_KEYBOARD_DESC), (50, proto::POINTERS_DESC)] {
+        assert_eq!(u16::from_le_bytes([config[at], config[at + 1]]) as usize, desc.len());
+    }
+    b.configure();
+    // The BIOS asks for the boot protocol. The report has the same 8 bytes in both.
+    b.control([0x21, 0x0B, 0, 0, 0, 0, 0, 0]);
+    b.serial(&frame(proto::T_KEYBOARD, &KEYS));
+    b.serial(&frame(proto::T_MOUSE_REL, &[0x10, 1, 2, 3]));
+    b.serial(&frame(proto::T_MEDIA, &[0xE9, 0]));
+    assert_eq!(b.sent(), [(1, KEYS.to_vec()), (2, report(3, &[0x10, 1, 2, 3])), (2, report(4, &[0xE9, 0]))]);
+    // The layout for a DVR has no media keys, and it cannot wake the source.
+    bench!(d);
+    let config = d.control([0x80, 6, 0, 2, 0, 0, 255, 0]).concat();
+    assert_eq!(config[7] & 0x20, 0);
+    d.configure();
+    d.serial(&frame(proto::T_MEDIA, &[0xE9, 0]));
+    assert_eq!(d.sent(), []);
+}
+
+#[test]
+fn the_answer_has_the_lock_lights_of_the_source() {
+    for (layout, data) in [(proto::LAYOUT_DEVICE, vec![1, 0b010]), (proto::LAYOUT_COMPUTER, vec![0b010])] {
+        bench!(b, layout);
+        b.configure();
+        // SET_REPORT (output), then its data.
+        let id = (layout == proto::LAYOUT_DEVICE) as u8;
+        b.host().data.push_back(data.clone());
+        b.host().setup.push_back([0x21, 9, id, 2, 0, 0, data.len() as u8, 0]);
+        b.wait(4);
+        let answer = b.serial(&frame(proto::T_PING, &[]));
+        assert_eq!(answer, frame(proto::T_PONG, &[proto::VERSION, 1, 0b010, layout, 0]), "Caps Lock is on");
+    }
 }
 
 /// Some DVRs take the movement of an absolute mouse from the Arduino, and from a device with

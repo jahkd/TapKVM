@@ -18,6 +18,10 @@
 //! the two boards: the Pico is powered by the source's USB port. A USB-serial
 //! cable (3.3 V) on the TapKVM board works the same way.
 //!
+//! The chip's watchdog starts the program again when it hangs, and also for another USB
+//! layout: the source then sees a new device. The layout is in a register that keeps its
+//! value in such a restart, and that is 0 after power-on.
+//!
 //! This file is the setup of the chip only. What the bridge does is in
 //! `lib.rs`, the same for every chip.
 //!
@@ -35,11 +39,12 @@ use rp2040_hal as hal;
 
 use embedded_hal::digital::OutputPin;
 use hal::Clock;
-use hal::fugit::RateExtU32;
+use hal::fugit::{ExtU32, RateExtU32};
 use hal::gpio::{FunctionUart, PullUp};
 use hal::pac;
 use hal::uart::{DataBits, StopBits, UartConfig, UartPeripheral};
 use hal::usb::UsbBus;
+use hal::watchdog::ScratchRegister;
 use tapkvm_hid_bridge::{BAUD, Bridge};
 use usb_device::class_prelude::UsbBusAllocator;
 
@@ -65,6 +70,8 @@ pub static IMAGE_DEF: hal::block::ImageDef = hal::block::ImageDef::secure_exe();
 
 /// Crystal on both Pico boards.
 const XTAL_HZ: u32 = 12_000_000;
+/// A program that hangs for this long starts again.
+const HANG_MS: u32 = 1_000;
 
 #[hal::entry]
 fn main() -> ! {
@@ -75,6 +82,10 @@ fn main() -> ! {
     let clocks = hal::clocks::init_clocks_and_plls(XTAL_HZ, pac.XOSC, pac.CLOCKS, pac.PLL_SYS, pac.PLL_USB, &mut pac.RESETS, &mut watchdog)
         .ok()
         .unwrap();
+    #[cfg(chip = "rp2040")]
+    let timer = hal::Timer::new(pac.TIMER, &mut pac.RESETS, &clocks);
+    #[cfg(chip = "rp2350")]
+    let timer = hal::Timer::new_timer0(pac.TIMER0, &mut pac.RESETS, &clocks);
     let sio = hal::Sio::new(pac.SIO);
     let pins = hal::gpio::Pins::new(pac.IO_BANK0, pac.PADS_BANK0, sio.gpio_bank0, &mut pac.RESETS);
 
@@ -108,9 +119,23 @@ fn main() -> ! {
         usb
     };
     let bus = UsbBusAllocator::new(usb);
-    let mut bridge = Bridge::new(&bus);
+    let layout = watchdog.read_scratch(ScratchRegister::Scratch0) as u8;
+    let mut bridge = Bridge::new(&bus, layout);
+    watchdog.start(HANG_MS.millis());
     loop {
-        let configured = bridge.poll(|buf| uart.read_raw(buf).unwrap_or(0), |frame| uart.write_full_blocking(frame));
-        let _ = led.set_state(configured.into()); // can't fail on these chips
+        watchdog.feed();
+        let now = (timer.get_counter().ticks() / 1000) as u32;
+        let status = bridge.poll(now, |buf| uart.read_raw(buf).unwrap_or(0), |frame| uart.write_full_blocking(frame));
+        let _ = led.set_state(status.configured.into()); // can't fail on these chips
+        if status.wake {
+            bridge.bus().remote_wakeup();
+        }
+        if let Some(layout) = status.restart {
+            watchdog.write_scratch(ScratchRegister::Scratch0, layout.into());
+            watchdog.start(1.millis());
+            loop {
+                core::hint::spin_loop();
+            }
+        }
     }
 }
