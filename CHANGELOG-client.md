@@ -9,6 +9,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ## [Unreleased]
 
+## [1.7.3] - 2027-01-01
+
 ### Fixed
 
 - **Android app: you can drag with a touchpad on FydeOS (D264).** Some touchpads name the button only in the press. Others name it only in the movement. The app then released the button at the first movement, or turned the wheel. Now the button stays down until you release it.
