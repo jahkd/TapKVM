@@ -341,35 +341,49 @@ func soundLine(_ m: AppModel) -> String {
 
 func speaker(_ muted: Bool) -> String { muted ? "speaker.slash" : "speaker.wave.2" }
 
+/// The menu of the open box, as in the Android app (D257): actions as tiles, settings as rows with their value.
 private struct MoreSheet: View {
     let m: AppModel
+    @ScaledMetric private var wide = 210.0
+    /// One column on the narrowest phone, also with the largest text.
+    private var column: CGFloat { min(wide, 280) }
 
     var body: some View {
         let s = m.stream
-        Title("More")
-        MenuRow(s.control ? "lock.open" : "hand.tap", s.control ? "Release control" : takeLabel(s)) { m.toggleControl() }
-        MenuRow("command", "Send keys", "Ctrl+Alt+Del and other combinations") { m.open(.keys) }
-        MenuRow("doc.on.clipboard", "Type the clipboard", "The box types it on the source") {
-            if let t = UIPasteboard.general.string, !t.isEmpty { m.sendText(t) } else { m.say("The clipboard of this device has no text.") }
+        GroupName("Control")
+        Tiles {
+            Tile(s.control ? "lock.open" : "hand.tap", s.control ? "Release control" : takeLabel(s)) { m.toggleControl() }
+            Tile("command", "Send keys") { m.open(.keys) }
+            Tile("character.cursor.ibeam", "Type text") { m.open(.typeText) }
+            Tile("doc.on.clipboard", "Type the clipboard") {
+                if let t = UIPasteboard.general.string, !t.isEmpty { m.sendText(t) } else { m.say("The clipboard of this device has no text.") }
+            }
+            if !s.macros.isEmpty { Tile("play", "Macros") { m.open(.macros) } }
+            if s.control, s.relative { Tile("dot.viewfinder", "Reset the pointer position") { m.rehome() } }
+            Tile("hand.draw", "Gestures") { m.open(.gestures) }
+            Tile("power", "Power") { m.open(.power) }
         }
-        MenuRow("character.cursor.ibeam", "Type text", "The box types it on the source") { m.open(.typeText) }
-        if !s.macros.isEmpty { MenuRow("play", "Macros", "Saved on the box") { m.open(.macros) } }
-        if s.control, s.relative { MenuRow("dot.viewfinder", "Reset the pointer position") { m.rehome() } }
-        MenuRow("computermouse", "Mouse type", s.relative ? "Relative" : "Absolute") { m.open(.mouseType) }
-        MenuRow("hand.draw", "Gestures", "Right click, wheel and more") { m.open(.gestures) }
-        MenuRow("power", "Power", "Wake the source or press its power button") { m.open(.power) }
-        MenuRow("aspectratio", "Picture size", m.fit.rawValue) { m.open(.pictureSize) }
-        MenuRow("sparkles.tv", "Stream quality", qualityLine(s.quality)) { m.open(.streamQuality) }
-        MenuRow("cpu", "Video decoding", m.decoding.rawValue) { m.open(.videoDecoding) }
-        MenuRow("arrow.clockwise", "Refresh the picture") { m.newPicture() }
-        MenuRow("camera", "Save snapshot", "Saved in Photos") { Task { await m.snapshot() } }
-        MenuRow(s.recording == nil ? "record.circle" : "stop.circle", s.recording == nil ? "Start recording" : "Stop recording",
-                s.recording.map(clock) ?? "Picture and sound, saved in Photos") { Task { await m.toggleRecording() } }
-        MenuRow(speaker(m.muted), "Sound", soundLine(m)) { m.open(.sound) }
-        Toggle(isOn: Binding(get: { m.fullScreen }, set: { _ in m.toggleFullScreen() })) { Label("Full screen", systemImage: "arrow.up.left.and.arrow.down.right") }.frame(minHeight: 48)
-        Toggle(isOn: Binding(get: { m.statistics }, set: { _ in m.toggleStatistics() })) { Label("Statistics", systemImage: "chart.bar") }.frame(minHeight: 48)
-        MenuRow("info.circle", "Connection details") { m.open(.details) }
-        MenuRow("arrow.triangle.2.circlepath", "Reconnect") { Task { await m.reconnect() } }
+        GroupName("Picture and connection")
+        Tiles {
+            Tile("camera", "Save snapshot") { Task { await m.snapshot() } }
+            Tile(s.recording == nil ? "record.circle" : "stop.circle", s.recording == nil ? "Start recording" : "Stop recording", s.recording.map(clock)) {
+                Task { await m.toggleRecording() }
+            }
+            Tile("arrow.clockwise", "Refresh the picture") { m.newPicture() }
+            Tile("arrow.up.left.and.arrow.down.right", "Full screen", on: m.fullScreen) { m.toggleFullScreen() }
+            Tile("chart.bar", "Statistics", on: m.statistics) { m.toggleStatistics() }
+            Tile("info.circle", "Connection details") { m.open(.details) }
+            Tile("arrow.triangle.2.circlepath", "Reconnect") { Task { await m.reconnect() } }
+        }
+        GroupName("Settings of this box")
+        // Two columns in the wide sheet of an iPad.
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: column), spacing: 24)], alignment: .leading, spacing: 0) {
+            ValueRow("aspectratio", "Picture size", m.fit.rawValue) { m.open(.pictureSize) }
+            ValueRow("sparkles.tv", "Stream quality", qualityLine(s.quality)) { m.open(.streamQuality) }
+            ValueRow("cpu", "Video decoding", m.decoding.rawValue) { m.open(.videoDecoding) }
+            ValueRow(speaker(m.muted), "Sound", soundLine(m)) { m.open(.sound) }
+            ValueRow("computermouse", "Mouse type", s.relative ? "Relative" : "Absolute") { m.open(.mouseType) }
+        }
     }
 }
 

@@ -154,6 +154,46 @@ class HardKeysTest {
         assertEquals(listOf("moved 0 0 0 0", "moved 10 -10 0 0", "moved 0 0 1 0", "moved 0 0 1 2", "moved 0 0 0 0"), e.calls)
     }
 
+    /** Over VNC, the pointer has its own place: the one of the source must follow it, also after the wheel. */
+    @Test
+    fun aFreeMouseGivesPlacesWithTheRelativeType() {
+        watching(control = true, more = ""","mouse":"relative"""")
+        assertTrue("as before, until a person changes it", m.captureMouse && m.stepsOfMouse)
+        m.chooseCapture(false)
+        assertFalse(m.stepsOfMouse)
+        val r = RealMouse(m.realMouse, relative = m.stepsOfMouse)
+        r.move(0.5f, 0.25f, 0)
+        r.move(0.5f, 0.25f, LEFT)
+        r.move(0.5f, 0.25f, 0)
+        r.wheel(1f)
+        assertEquals(listOf("pointer 0.5 0.25 0", "pointer 0.5 0.25 1", "pointer 0.5 0.25 0", "pointer 0.5 0.25 0 wheel -1"), e.calls)
+    }
+
+    @Test
+    fun ctrlAltMFreesTheMouseAndControlStays() {
+        watching(control = true, more = ""","mouse":"relative"""")
+        for (free in listOf(true, false)) {
+            m.hardKey("ControlLeft", true)
+            m.hardKey("AltLeft", true)
+            e.calls.clear()
+            assertTrue(m.hardKey("KeyM", true))
+            assertEquals(!free, m.captureMouse)
+            assertTrue("its release is not for the source", m.hardKey("KeyM", false))
+            assertEquals("no key stays down", listOf("keysUp"), e.calls)
+        }
+        assertTrue(m.stream.control)
+    }
+
+    @Test
+    fun ctrlAltMGoesToTheSourceWithTheAbsoluteType() {
+        watching(control = true)
+        m.hardKey("ControlLeft", true)
+        m.hardKey("AltLeft", true)
+        m.hardKey("KeyM", true)
+        assertEquals("hold KeyM true", e.calls.last())
+        assertTrue(m.captureMouse)
+    }
+
     @Test
     fun keysWithoutANameInAndroidCountByTheirPlace() {
         assertEquals("F13", hardKey(KeyEvent.KEYCODE_UNKNOWN, 183))

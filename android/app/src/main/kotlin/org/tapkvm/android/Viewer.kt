@@ -445,7 +445,7 @@ private fun Picture(m: AppModel, surface: (Surface?) -> Unit, modifier: Modifier
         val current = remember(surface) { CurrentSurface(surface) }
         val shown = remember { arrayOfNulls<View>(1) }
         val captured = remember { CapturedMouse({ shown[0] }, m.realMouse) { m.stream.width to m.stream.height } }
-        val holds = m.stream.control && m.stream.relative && m.sheet == null
+        val holds = m.stream.control && m.stepsOfMouse && m.sheet == null
         DisposableEffect(captured, holds) { onDispose { captured.leave() } }
         val (w, h) = pictureSize(m.fit, maxWidth, maxHeight, m.stream.width, m.stream.height, density.density)
         Box(
@@ -453,8 +453,8 @@ private fun Picture(m: AppModel, surface: (Surface?) -> Unit, modifier: Modifier
                 .border(if (m.stream.control) 2.dp else 0.dp, if (m.stream.control) MaterialTheme.colorScheme.primary else Color.Transparent)
                 .testTag("picture")
                 // Before the fingers: a real mouse at a tablet or a computer with Android apps (D233).
-                .pointerInput(m.stream.control, m.stream.relative) {
-                    if (m.stream.control) realMouse(m.realMouse, m.stream.relative, WHEEL_STEP.toPx(), { m.edge() }) { if (m.stream.relative) captured.take() }
+                .pointerInput(m.stream.control, m.stream.relative, m.captureMouse) {
+                    if (m.stream.control) realMouse(m.realMouse, m.stepsOfMouse, WHEEL_STEP.toPx(), { m.edge() }) { if (m.stepsOfMouse) captured.take() }
                 }
                 .pointerInput(m.stream.control, m.stream.relative) {
                     if (m.stream.control) {

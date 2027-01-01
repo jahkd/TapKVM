@@ -1,5 +1,13 @@
 package org.tapkvm.android
 
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.Modifier
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Arrangement
 import android.graphics.Bitmap
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -238,6 +246,38 @@ class ScreenSizesTest {
     fun theViewerInControl() {
         watch(control = true)
         everywhere("control") { ViewerScreen(m, m.screen as Screen.Viewer, {}) {} }
+    }
+
+    /** The menu of the open box: every function is there, and little of it is out of view (D257). */
+    @Test
+    fun theMenuOfTheOpenBox() {
+        watch(control = true)
+        e.stream = e.stream.dropLast(1) + ""","mouse":"relative","mayMouse":true,"macros":["Open menu"],"quality":{"may":true,"auto":false,"level":0,"levels":["1280×720 at 60 fps, 6 Mbit/s"]}}"""
+        m.poll()
+        val all = listOf(
+            "Release control", "Send keys", "Type text", "Type the clipboard", "Macros", "Reset the pointer position", "Gestures", "Power",
+            "Save snapshot", "Start recording", "Refresh the picture", "Full screen", "Statistics", "Connection details", "Reconnect",
+            "Picture size", "Stream quality", "Video decoding", "Sound", "Mouse type",
+        )
+        everywhere("more", DEVICES + TIGHT, also = { d ->
+            val scale = screen().fetchSemanticsNode().size.width / d.w.toFloat()
+            val height = rule.onNodeWithTag("more").fetchSemanticsNode().size.height / scale
+            buildList {
+                for (t in all) if (rule.onAllNodesWithText(t).fetchSemanticsNodes().size != 1) add("more on ${d.name}: no '$t'")
+                // One screen of an upright phone. The narrowest windows have three tiles in a row, not four.
+                val most = when {
+                    d.font > 1.2f -> Int.MAX_VALUE
+                    d.w >= 640 && d.w > d.h -> 520
+                    d.w < 360 || d.font > 1f -> 920
+                    else -> 720
+                }
+                if (height > most) add("more on ${d.name}: $height dp high, more than $most")
+            }
+        }) {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Column(Modifier.widthIn(max = 640.dp).padding(horizontal = 20.dp).testTag("more"), verticalArrangement = Arrangement.spacedBy(12.dp)) { More(m) }
+            }
+        }
     }
 
     @Test

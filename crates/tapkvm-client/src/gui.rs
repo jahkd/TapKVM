@@ -342,6 +342,7 @@ fn spawn_video_decoder(
 /// for enough audio, fades over every gap, resamples continuously and follows
 /// the clocks by tiny speed changes, so Wi-Fi bursts don't crackle.
 struct AudioPlayer {
+    follow: avsync::Follow,
     jit: Arc<Mutex<crate::audio_out::Jitter>>,
     rs: crate::audio_out::Resampler,
     out_rate: u32,
@@ -395,6 +396,7 @@ impl AudioPlayer {
             scratch: Vec::new(),
             playing: false,
             lost: Arc::default(),
+            follow: avsync::Follow::default(),
             open: Box::new(|_| None),
             retry_at: Instant::now() + REOPEN_EVERY,
             wait: REOPEN_EVERY,
@@ -461,13 +463,13 @@ impl AudioPlayer {
         self.stats.offset_ms = None;
         if let Some((vpts, shown_at)) = video {
             let age = shown_at.elapsed().as_micros() as u64;
-            let playing = avsync::audio_playing_pts(pts_us, avsync::frames_to_us(n, 48_000), j.level(), self.out_rate);
+            let playing = avsync::audio_playing_pts(pts_us, avsync::frames_to_us(n, 48_000), j.waiting(), self.out_rate);
             if age <= avsync::MAX_VIDEO_AGE_US {
                 let video_now = vpts + age.min(avsync::MAX_EXTRAPOLATE_US);
                 self.stats.offset_ms = Some(((playing as i64 - video_now as i64) / 1000) as i32);
             }
             let allowance = avsync::frames_to_us(j.target(), self.out_rate);
-            match avsync::sync_action(playing + allowance, vpts, age, self.out_rate) {
+            match self.follow.next(playing + allowance, vpts, age, self.out_rate) {
                 SyncAction::Keep => {}
                 SyncAction::Pad(frames) => {
                     j.delay(frames);
@@ -487,6 +489,7 @@ impl AudioPlayer {
     /// Stop playing what is queued and forget the sync state.
     fn pause(&mut self) {
         self.jit.lock().unwrap().clear();
+        self.follow = avsync::Follow::default();
         self.rs = crate::audio_out::Resampler::default();
         self.stats.offset_ms = None;
         self.stats.buffer_ms = 0;

@@ -16,8 +16,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - **More buttons and keys go to the source (D246).** Each app sends the back and forward buttons of a mouse, and F13 to F24. On phones and tablets, the keys of Japanese and Korean keyboards work too. On Android, the media keys do. The box needs 1.7.1, and *The source is: A computer* in its settings.
 - **Video decoding shows what decodes now, and why (D249).** Before, *Hardware* stayed selected after a fault, and nothing said that software did the work.
 
+### Changed
+
+- **Phones and tablets: the menu of an open box fits on one screen (D257).** *More* now has tiles for the actions, and one line for each setting with its value. All functions and names stay.
+
 ### Fixed
 
+- **The sound no longer breaks about once a minute (D256).** This is for all apps. The desktop app also cut the sound for each late packet.
+- **Android: the mouse works when you use the device over VNC (D255).** With the relative mouse type, the app captured the mouse, and the button to release control was out of reach. Turn off *Capture the mouse* in *Mouse type*, or press Ctrl+Alt+M.
 - **Android: the video hardware works on FydeOS and similar systems (D249).** It showed no picture there, and the app changed to software. Now the app takes the pictures from memory.
 - **The list *On this network* finds boxes on FydeOS and similar systems (D250).**
 

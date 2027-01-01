@@ -13,6 +13,8 @@
 //! * if audio runs more than [`AHEAD_TOLERANCE_US`] ahead of the picture,
 //!   silence is inserted ([`SyncAction::Pad`]); if it lags more than
 //!   [`BEHIND_TOLERANCE_US`], queued samples are dropped ([`SyncAction::Drop`]).
+//!   Only a gap that stays for half a second is corrected ([`Follow`]), not
+//!   one late packet.
 //!   Inside that dead band nothing is touched, so steady playback is never
 //!   disturbed. The band is asymmetric because sound that leads the picture is
 //!   noticed sooner than sound that trails it.
@@ -77,6 +79,48 @@ pub fn sync_action(audio_playing_pts: u64, video_shown_pts: u64, video_age_us: u
         SyncAction::Drop(us_to_frames(diff.saturating_neg(), rate))
     } else {
         SyncAction::Keep
+    }
+}
+
+/// This many packets in a row (half a second) must be out of step before the sound is corrected.
+/// One late packet is not: the next ones bring the sound back into step (D256).
+pub const PATIENCE: u32 = 25;
+/// A larger gap is no late packet: correct it at once.
+pub const GROSS_US: i64 = 1_000_000;
+
+/// Keeps the sound with the picture, with as few corrections as possible.
+#[derive(Debug, Default)]
+pub struct Follow {
+    /// Packets in a row that were out of step to the same side, and the smallest of their corrections.
+    row: u32,
+    least: Option<SyncAction>,
+}
+
+impl Follow {
+    /// As [`sync_action`], called for each packet.
+    pub fn next(&mut self, audio_playing_pts: u64, video_shown_pts: u64, video_age_us: u64, rate: u32) -> SyncAction {
+        use SyncAction::{Drop, Keep, Pad};
+        let now = sync_action(audio_playing_pts, video_shown_pts, video_age_us, rate);
+        let least = match (self.least, now) {
+            (_, Keep) => {
+                *self = Self::default();
+                return Keep;
+            }
+            (Some(Pad(a)), Pad(b)) => Pad(a.min(b)),
+            (Some(Drop(a)), Drop(b)) => Drop(a.min(b)),
+            _ => {
+                self.row = 0;
+                now
+            }
+        };
+        self.row += 1;
+        self.least = Some(least);
+        let gross = (audio_playing_pts as i128 - video_shown_pts as i128).unsigned_abs() > GROSS_US as u128;
+        if !gross && self.row < PATIENCE {
+            return Keep;
+        }
+        *self = Self::default();
+        if gross { now } else { least }
     }
 }
 
@@ -150,5 +194,76 @@ mod tests {
         let a = audio_playing_pts(packet_pts, 20_000, queued, R);
         assert_eq!(sync_action(a, video, 0, R), SyncAction::Keep);
         assert!((a as i64 - video as i64).abs() <= AHEAD_TOLERANCE_US);
+    }
+
+    /// Five minutes of picture and sound on one link that holds everything back for `late` ms,
+    /// one time in `every` ms. Returns the corrections and the dropouts after the first minute.
+    fn five_minutes(late: u64, every: u64) -> (u32, u64) {
+        use crate::audio_out::Jitter;
+        let arrives = |due: u64| if due % every < late { due - due % every + late } else { due };
+        let mut j = Jitter::new(1000, 1);
+        let mut follow = Follow::default();
+        let (mut audio, mut video, mut shown, mut fixes, mut before, mut rest) = (0u64, 0u64, None, 0, 0, 0.0);
+        for now in (0..300_000u64).step_by(5) {
+            while arrives(audio * 20) <= now || arrives(video * 33) <= now {
+                // The link keeps the order.
+                if video * 33 <= audio * 20 {
+                    shown = Some((video * 33, now));
+                    video += 1;
+                    continue;
+                }
+                rest += 20.0 / j.speed();
+                j.push(&vec![0.1; rest as usize]);
+                rest = rest.fract();
+                let (pts, at) = shown.unwrap();
+                let playing = audio_playing_pts(T + audio * 20_000, 20_000, j.waiting(), 1000) + frames_to_us(j.target(), 1000);
+                match follow.next(playing, T + pts * 1000, (now - at) * 1000, 1000) {
+                    SyncAction::Keep => {}
+                    SyncAction::Pad(n) => {
+                        j.delay(n);
+                        fixes += u32::from(now > 60_000);
+                    }
+                    SyncAction::Drop(n) => {
+                        j.skip(n);
+                        fixes += u32::from(now > 60_000);
+                    }
+                }
+                audio += 1;
+            }
+            j.fill(&mut [0.0; 5]);
+            if now == 60_000 {
+                before = j.underruns;
+            }
+        }
+        (fixes, j.underruns - before)
+    }
+
+    #[test]
+    fn a_late_packet_is_no_reason_to_cut_the_sound() {
+        for (late, every) in [(0, 1000), (60, 1000), (90, 7000), (150, 1000), (250, 20_000)] {
+            let (fixes, dropouts) = five_minutes(late, every);
+            // After a dropout the sound can be late for real: one correction, no more.
+            assert!(u64::from(fixes) <= dropouts, "{late} ms late each {every} ms: {fixes} corrections, {dropouts} dropouts");
+            // 250 ms: the queue needs five steps of 40 ms to become long enough.
+            assert!(dropouts <= 4, "{late} ms late each {every} ms: {dropouts} dropouts in 4 minutes");
+        }
+    }
+
+    #[test]
+    fn sound_that_stays_out_of_step_is_corrected_once() {
+        for (playing, fix) in [(T + 100_000, SyncAction::Pad(4_800)), (T - 200_000, SyncAction::Drop(9_600))] {
+            let mut f = Follow::default();
+            for _ in 1..PATIENCE {
+                assert_eq!(f.next(playing, T, 0, R), SyncAction::Keep, "not before half a second");
+            }
+            assert_eq!(f.next(playing, T, 0, R), fix);
+            assert_eq!(f.next(playing, T, 0, R), SyncAction::Keep, "starts again");
+            // The smallest gap counts, and a packet in step starts the count again.
+            let mut f = Follow::default();
+            (1..PATIENCE).for_each(|_| assert_eq!(f.next(playing, T, 0, R), SyncAction::Keep));
+            f.next(T, T, 0, R);
+            assert_eq!(f.next(playing, T, 0, R), SyncAction::Keep);
+        }
+        assert_eq!(Follow::default().next(T + 2_000_000, T, 0, R), SyncAction::Pad(12_000), "a gross gap: at once");
     }
 }

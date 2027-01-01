@@ -128,6 +128,87 @@ struct MenuRow: View {
     }
 }
 
+/// The name of a group of tiles or rows.
+struct GroupName: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+    var body: some View { Text(text).font(.subheadline.weight(.medium)).foregroundStyle(Look.primary).accessibilityAddTraits(.isHeader) }
+}
+
+/// Actions as tiles, as many in a row as the width and the text size have room for.
+struct Tiles<Content: View>: View {
+    @ScaledMetric(relativeTo: .caption) private var width = 74.0
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: min(width, 140)), spacing: 8)], spacing: 8) { content }
+    }
+}
+
+/// An action of the open box: a symbol with its name under it. `on`: a switch.
+struct Tile: View {
+    let icon: String
+    let label: String
+    var detail: String?
+    var on: Bool?
+    let tap: () -> Void
+
+    init(_ icon: String, _ label: String, _ detail: String? = nil, on: Bool? = nil, tap: @escaping () -> Void) {
+        (self.icon, self.label, self.detail, self.on, self.tap) = (icon, label, detail, on, tap)
+    }
+
+    var body: some View {
+        Button(action: tap) {
+            VStack(spacing: 4) {
+                Image(systemName: icon).font(.title3).frame(height: 24).accessibilityHidden(true)
+                Text(label).font(.caption.weight(.medium)).multilineTextAlignment(.center)
+                if let detail { Text(detail).font(.caption.monospacedDigit()).foregroundStyle(Look.quiet) }
+            }
+            .padding(.horizontal, 4).padding(.vertical, 8).frame(maxWidth: .infinity, minHeight: 72, maxHeight: .infinity, alignment: .top)
+            .foregroundStyle(on == true ? Look.onTonal : .primary)
+            .background(on == true ? Look.tonal : Look.card, in: .rect(cornerRadius: 12))
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(on == nil ? [] : .isToggle)
+        .accessibilityValue(on.map { $0 ? "On" : "Off" } ?? "")
+    }
+}
+
+/// A setting of the open box and its value, on one line while both have room.
+struct ValueRow: View {
+    let icon: String
+    let label: String
+    let value: String
+    let tap: () -> Void
+
+    init(_ icon: String, _ label: String, _ value: String, tap: @escaping () -> Void) {
+        (self.icon, self.label, self.value, self.tap) = (icon, label, value, tap)
+    }
+
+    var body: some View {
+        Button(action: tap) {
+            HStack(spacing: 16) {
+                Image(systemName: icon).font(.title3).foregroundStyle(Look.quiet).frame(width: 28).accessibilityHidden(true)
+                ViewThatFits(in: .horizontal) {
+                    HStack {
+                        Text(label)
+                        Spacer(minLength: 12)
+                        Small(value)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(label)
+                        Small(value)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            .multilineTextAlignment(.leading).frame(minHeight: 48).contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+    }
+}
+
 /// One of a few values, as rows with a mark.
 struct Choice<T: Hashable>: View {
     let all: [T]

@@ -1,5 +1,16 @@
 package org.tapkvm.android
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.FlowRowScope
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.BoxWithConstraints
 import kotlin.math.roundToInt
 import android.content.ClipData
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -456,38 +467,110 @@ private fun MenuRow(icon: ImageVector?, label: String, detail: String? = null, c
     ) { Text(label) }
 }
 
+/** An action of the open box: a symbol with its name under it. `on`: a switch. */
+private class Act(val icon: ImageVector, val label: String, val detail: String? = null, val on: Boolean? = null, val run: () -> Unit)
+
+/** Actions as tiles, as many in a row as the width and the text size have room for. */
 @Composable
-private fun More(m: AppModel) {
-    Title("More")
-    MenuRow(if (m.stream.control) Icons.Outlined.LockOpen else Icons.Outlined.TouchApp, if (m.stream.control) "Release control" else takeLabel(m.stream)) { m.toggleControl() }
-    MenuRow(Icons.Outlined.KeyboardCommandKey, "Send keys", "Ctrl+Alt+Del and other combinations") { m.open(Sheet.Keys) }
+private fun Tiles(acts: List<Act>) = BoxWithConstraints(Modifier.fillMaxWidth()) {
+    val most = (maxWidth / (78.dp * LocalDensity.current.fontScale.coerceAtLeast(1f))).toInt().coerceIn(2, 8)
+    // Not one tile alone in the last row.
+    val row = if (most > 3 && acts.size % most == 1) (acts.size + 1) / 2 else most
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        for (line in acts.chunked(row)) Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (a in line) Tile(a, Modifier.weight(1f).fillMaxHeight())
+            repeat(row - line.size) { Spacer(Modifier.weight(1f)) }
+        }
+    }
+}
+
+@Composable
+private fun Tile(a: Act, modifier: Modifier) {
+    val colors = MaterialTheme.colorScheme
+    val on = a.on == true
+    Surface(modifier, shape = MaterialTheme.shapes.medium, color = if (on) colors.secondaryContainer else colors.surfaceContainerHighest) {
+        val tap = a.on?.let { Modifier.toggleable(value = it, role = Role.Switch, onValueChange = { a.run() }) } ?: Modifier.clickable(onClick = a.run)
+        Column(
+            tap.heightIn(min = 68.dp).padding(horizontal = 4.dp, vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Icon(a.icon, null, tint = if (on) colors.onSecondaryContainer else colors.onSurfaceVariant)
+            Text(a.label, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center)
+            a.detail?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant) }
+        }
+    }
+}
+
+/** A setting of the open box and its value, on one line while both have room. */
+@Composable
+private fun FlowRowScope.ValueRow(icon: ImageVector, label: String, value: String, click: () -> Unit) {
+    Row(
+        Modifier.weight(1f).clip(MaterialTheme.shapes.small).clickable(onClick = click).heightIn(min = 48.dp).padding(horizontal = 4.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(label, Modifier.padding(end = 12.dp), style = MaterialTheme.typography.bodyLarge)
+            Box(Modifier.align(Alignment.CenterVertically)) { Small(value) }
+        }
+    }
+}
+
+@Composable
+private fun Group(name: String) = Text(
+    name,
+    Modifier.semantics { heading() },
+    style = MaterialTheme.typography.labelLarge,
+    color = MaterialTheme.colorScheme.primary,
+)
+
+/** The menu of the open box (D257): actions as tiles, settings as rows with their value. */
+@Composable
+internal fun More(m: AppModel) {
+    val s = m.stream
     val clipboard = LocalClipboard.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    MenuRow(Icons.Outlined.ContentPaste, "Type the clipboard", "The box types it on the source") {
+    val typeClipboard: () -> Unit = {
         scope.launch {
             val text = clipboard.getClipEntry()?.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
             if (text.isEmpty()) m.say("The clipboard of this phone has no text.") else m.sendText(text)
         }
     }
-    MenuRow(Icons.Outlined.TextFields, "Type text", "The box types it on the source") { m.open(Sheet.TypeText) }
-    if (m.stream.macros.isNotEmpty()) MenuRow(Icons.Outlined.PlayArrow, "Macros", "Saved on the box") { m.open(Sheet.Macros) }
-    if (m.stream.control && m.stream.relative) MenuRow(Icons.Outlined.FilterCenterFocus, "Reset the pointer position") { m.rehome() }
-    MenuRow(Icons.Outlined.Mouse, "Mouse type", if (m.stream.relative) "Relative" else "Absolute") { m.open(Sheet.MouseType) }
-    MenuRow(Icons.Outlined.TouchApp, "Gestures", "Right click, wheel and more") { m.open(Sheet.Gestures) }
-    MenuRow(Icons.Outlined.PowerSettingsNew, "Power", "Wake the source or press its power button") { m.open(Sheet.Power) }
-    MenuRow(Icons.Outlined.AspectRatio, "Picture size", m.fit.label) { m.open(Sheet.PictureSize) }
-    MenuRow(Icons.Outlined.HighQuality, "Stream quality", m.stream.quality?.let { if (it.auto) "Automatic" else it.levels.getOrNull(it.level) } ?: "Chosen by the box") { m.open(Sheet.StreamQuality) }
-    MenuRow(Icons.Outlined.Memory, "Video decoding", m.decoding.label) { m.open(Sheet.VideoDecoding) }
-    MenuRow(Icons.Outlined.Refresh, "Refresh the picture") { m.newPicture() }
-    MenuRow(Icons.Outlined.PhotoCamera, "Save snapshot", "Saved in $PICTURES") { m.snapshot() }
-    val time = m.stream.recording
-    MenuRow(if (time == null) Icons.Outlined.FiberManualRecord else Icons.Outlined.StopCircle, if (time == null) "Start recording" else "Stop recording", if (time == null) "Picture and sound, saved in $MOVIES" else clock(time)) { m.toggleRecording() }
-    MenuRow(speaker(m.muted), "Sound", soundLine(m)) { m.open(Sheet.Sound) }
-    Toggle(Icons.Outlined.Fullscreen, "Full screen", m.fullScreen) { m.toggleFullScreen() }
-    Toggle(Icons.Outlined.QueryStats, "Statistics", m.statistics) { m.toggleStatistics() }
-    MenuRow(Icons.Outlined.Info, "Connection details") { m.open(Sheet.Details) }
-    MenuRow(Icons.Outlined.Sync, "Reconnect") { m.reconnect() }
+    Group("Control")
+    Tiles(buildList {
+        add(Act(if (s.control) Icons.Outlined.LockOpen else Icons.Outlined.TouchApp, if (s.control) "Release control" else takeLabel(s)) { m.toggleControl() })
+        add(Act(Icons.Outlined.KeyboardCommandKey, "Send keys") { m.open(Sheet.Keys) })
+        add(Act(Icons.Outlined.TextFields, "Type text") { m.open(Sheet.TypeText) })
+        add(Act(Icons.Outlined.ContentPaste, "Type the clipboard", run = typeClipboard))
+        if (s.macros.isNotEmpty()) add(Act(Icons.Outlined.PlayArrow, "Macros") { m.open(Sheet.Macros) })
+        if (s.control && s.relative) add(Act(Icons.Outlined.FilterCenterFocus, "Reset the pointer position") { m.rehome() })
+        add(Act(Icons.Outlined.TouchApp, "Gestures") { m.open(Sheet.Gestures) })
+        add(Act(Icons.Outlined.PowerSettingsNew, "Power") { m.open(Sheet.Power) })
+    })
+    Group("Picture and connection")
+    val time = s.recording
+    Tiles(listOf(
+        Act(Icons.Outlined.PhotoCamera, "Save snapshot") { m.snapshot() },
+        Act(if (time == null) Icons.Outlined.FiberManualRecord else Icons.Outlined.StopCircle, if (time == null) "Start recording" else "Stop recording", time?.let(::clock)) { m.toggleRecording() },
+        Act(Icons.Outlined.Refresh, "Refresh the picture") { m.newPicture() },
+        Act(Icons.Outlined.Fullscreen, "Full screen", on = m.fullScreen) { m.toggleFullScreen() },
+        Act(Icons.Outlined.QueryStats, "Statistics", on = m.statistics) { m.toggleStatistics() },
+        Act(Icons.Outlined.Info, "Connection details") { m.open(Sheet.Details) },
+        Act(Icons.Outlined.Sync, "Reconnect") { m.reconnect() },
+    ))
+    Group("Settings of this box")
+    // Two columns in a wide sheet: a phone held wide has little height.
+    BoxWithConstraints(Modifier.fillMaxWidth()) { FlowRow(maxItemsInEachRow = if (maxWidth >= 520.dp * LocalDensity.current.fontScale) 2 else 1, horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+        ValueRow(Icons.Outlined.AspectRatio, "Picture size", m.fit.label) { m.open(Sheet.PictureSize) }
+        ValueRow(Icons.Outlined.HighQuality, "Stream quality", s.quality?.let { if (it.auto) "Automatic" else it.levels.getOrNull(it.level) } ?: "Chosen by the box") { m.open(Sheet.StreamQuality) }
+        ValueRow(Icons.Outlined.Memory, "Video decoding", m.decoding.label) { m.open(Sheet.VideoDecoding) }
+        ValueRow(speaker(m.muted), "Sound", soundLine(m)) { m.open(Sheet.Sound) }
+        ValueRow(Icons.Outlined.Mouse, "Mouse type", if (s.relative) "Relative" else "Absolute") { m.open(Sheet.MouseType) }
+        Spacer(Modifier.weight(1f))
+    } }
 }
 
 /** The button that takes control, also from someone else. */
@@ -525,6 +608,9 @@ private fun MouseType(m: AppModel) {
         },
     )
     Choice(listOf(false, true), m.stream.relative, { if (it) "Relative (like a plugged-in mouse, for DVRs)" else "Absolute (lands where you point)" }, m::askMouseType, enabled = may)
+    if (!m.stream.relative) return
+    Toggle(Icons.Outlined.Mouse, "Capture the mouse", m.captureMouse) { m.chooseCapture(!m.captureMouse) }
+    Small("For a real mouse on this device. Turn it off if you use this device over VNC or another remote desktop.")
 }
 
 @Composable

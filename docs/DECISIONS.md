@@ -4001,3 +4001,39 @@ With the one interface of D241, a DVR took the movement of the relative mouse an
 | Who selects it | a setting; **the mouse type** | The server says the layout each second (D246). After a change, the Pico starts again | Nobody has to know what an interface is |
 | After power-on | the layout for *Absolute*; **for *Relative*** | No second start with the default type | D240 |
 | The Arduino | the same change; **no change** | With such a DVR, select *Absolute* | Its USB side is fixed when it starts |
+
+## D255 — The Android app can leave the mouse free (2027-01-01)
+
+With the relative type, a click on the picture captures a real mouse (D236). Over VNC, the person sees the pointer of VNC, and this one moves on. It is not at the place of the pointer of the source, and it cannot select *Release*.
+
+| Question | Options (chosen in bold) | Result | Reason |
+|---|---|---|---|
+| How the app knows of VNC | a guess from the mouse events; **a switch**, *Capture the mouse* | On by default, stored on the device | Android does not say it, and a wrong guess harms a real mouse |
+| A free mouse with the relative type | movements; **places** | The box moves the pointer to the place, as for the admin page | The two pointers stay together |
+| The keyboard | Ctrl+Alt+R only; **Ctrl+Alt+M too** | It changes the switch, and control stays | The desktop client uses the same keys |
+| iPhone and iPad | the same switch; **no change** | | The app does not capture the mouse there |
+
+## D256 — Sound stays whole on a link that is late now and then (2027-01-01)
+
+The queue between the network and the sound card became 10 ms shorter each 10 seconds until it ran dry (D134). Then it became longer, and the same started again. On a link with short delays, the sound broke about one time in a minute. The desktop client also cut the sound or added silence for each late packet, although the next packets were in step again.
+
+| Question | Options (chosen in bold) | Result | Reason |
+|---|---|---|---|
+| The length of the queue | a fixed longer queue; **remember the length that ran dry** | For 5 minutes, the queue does not become that short again. After a second dropout soon, it keeps the longer length | A good link keeps its short delay |
+| When to correct the sound | each packet; **after 25 packets in a row (half a second)** | The smallest gap of these packets counts. A gap of more than 1 second is corrected at once | A late packet is not a fault of the clocks |
+| Silence that waits to play | not counted; **counted** | One correction for one gap | Before, the next packet asked for the same silence again |
+
+The queue is in `tapkvm-proto`, thus all apps have the change. Simulations of 5 and 10 minutes guard it.
+
+## D257 — The menu of an open box fits on one screen (2027-01-01)
+
+On a phone, *More* was a list of 20 rows, about 1600 dp high. The screen of a phone has about 800 dp.
+
+| Question | Options (chosen in bold) | Result | Reason |
+|---|---|---|---|
+| The form | pages with tabs; shorter rows; **tiles for actions, rows for settings** | *Control*, *Picture and connection*, *Settings of this box* | Each function stays one tap away |
+| The value of a setting | under its name; **at the end of the row** | It goes under the name if the row has no room | One line for each setting |
+| Large text and small windows | the same grid; **fewer tiles in a row** | 2 to 8 in a row, and the menu scrolls | A name is never cut |
+| The names | new short names; **the names of the desktop client** | No change | The apps stay the same |
+
+A test on each screen size checks that all functions are there and that the menu stays low.

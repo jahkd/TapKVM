@@ -218,7 +218,10 @@ These items work:
   and the keyboard work as on a computer. The app needs no camera and no
   touchscreen. The APK has the code for 64-bit Intel, AMD and ARM processors.
   - With the relative mouse type, click the picture to give the mouse to the
-    source. Ctrl+Alt+R gives it back.
+    source. Ctrl+Alt+R gives it back. Ctrl+Alt+M frees the mouse, and control stays.
+  - If you use the device over VNC or another remote desktop, turn off *Capture the mouse*
+    in *More*, *Mouse type* (D255). Your pointer stays free, and the pointer of
+    the source goes to its place. If the two pointers drift apart, select *Reset the pointer position*.
   - On a touchpad, two fingers turn the wheel, and a tap with two fingers is a
     right click (D239).
   - Kiosk mode needs a system with a Home app that can change. If the system

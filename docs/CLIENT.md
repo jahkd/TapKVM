@@ -232,9 +232,9 @@ The statistics (**S**) show the decoder in use and the size of the picture. If t
   - If the device was revoked or signed out, the box refuses the TLS connection, and the client stops.
   - If an admin only clicked *Disconnect*, the box accepts the TLS connection. The client then shows the picture again. A second *Disconnect* is final, because it comes on the TLS link.
 - **A/V sync:** the client shows the picture immediately after it decodes it. Audio follows the picture through the frame timestamps (both use the clock of the server).
-  - If audio is more than 40 ms ahead of the picture, the client adds a little silence. If audio is more than 80 ms behind, the client cuts some audio. Between these limits, nothing changes.
+  - If audio is more than 40 ms ahead of the picture, the client adds a little silence. If audio is more than 80 ms behind, the client cuts some audio. Between these limits, nothing changes. The gap must stay for half a second, because one late packet is not a fault (D256).
   - Sync starts again after a break in the stream, an encoder restart or a pause. While the picture is frozen, audio plays when it arrives.
-  - The client cuts the audio queue when it is more than 300 ms above its target. The target starts at 60 ms and grows after a dropout.
+  - The client cuts the audio queue when it is more than 300 ms above its target. The target starts at 60 ms and grows after a dropout. For 5 minutes, it does not go back to a length that was too short (D256).
 
 ## Record
 

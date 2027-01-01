@@ -8,7 +8,8 @@
 //!
 //! * [`Jitter`] waits until `target` audio is queued before playing; when the
 //!   queue runs dry it fades out, raises `target` (up to 300 ms) and waits to
-//!   fill again; 10 s without a dropout lowers it again (down to 40 ms).
+//!   fill again; 10 s without a dropout lowers it again (down to 40 ms, but
+//!   for five minutes not to a length that ran dry before, D256).
 //!   Every jump (start, dropout, a sync splice) is a 5 ms crossfade from the
 //!   last sample played, never a step.
 //! * [`Resampler`] keeps its position and last frame between packets, so
@@ -28,6 +29,8 @@ pub const RAMP_MS: usize = 5;
 /// Without a dropout for this long, `target` shrinks by `DECAY_MS`.
 pub const CALM_S: usize = 10;
 pub const DECAY_MS: usize = 10;
+/// A queue length that ran dry is tried again only after this long without a dropout (D256).
+pub const RETRY_S: usize = 300;
 /// Largest speed change used to follow the queue level.
 pub const MAX_SPEED_DELTA: f64 = 0.005;
 
@@ -42,6 +45,10 @@ pub struct Jitter {
     rate: u32,
     playing: bool,
     target: usize,
+    /// `target` does not shrink below this: a shorter queue ran dry (D256).
+    floor: usize,
+    /// Frames played since the last dropout, or since `floor` became lower.
+    steady: usize,
     hold: usize,
     last: Vec<f32>,
     ramp_from: Vec<f32>,
@@ -59,6 +66,8 @@ impl Jitter {
             rate: rate.max(1),
             playing: false,
             target: ms_to_frames(START_MS, rate),
+            floor: ms_to_frames(MIN_MS, rate),
+            steady: 0,
             hold: 0,
             last: vec![0.0; ch],
             ramp_from: vec![0.0; ch],
@@ -77,6 +86,10 @@ impl Jitter {
     /// Frames queued.
     pub fn level(&self) -> usize {
         self.q.len() / self.ch
+    }
+    /// Frames until the newest queued one plays: the queue, and the silence before it.
+    pub fn waiting(&self) -> usize {
+        self.level() + self.hold
     }
     /// Frames the queue aims to hold.
     pub fn target(&self) -> usize {
@@ -149,6 +162,10 @@ impl Jitter {
                         self.playing = false;
                         self.underruns += 1;
                         self.calm = 0;
+                        // One dropout can be chance. After a second one soon, keep all of the longer queue.
+                        let more = if self.underruns > 1 && self.steady < RETRY_S * self.rate as usize { STEP_MS } else { DECAY_MS };
+                        self.steady = 0;
+                        self.floor = (self.target + ms_to_frames(more, self.rate)).min(ms_to_frames(MAX_MS, self.rate));
                         self.target = (self.target + ms_to_frames(STEP_MS, self.rate)).min(ms_to_frames(MAX_MS, self.rate));
                         self.start_ramp();
                     }
@@ -167,10 +184,15 @@ impl Jitter {
                 self.ramp_left -= 1;
             }
             self.last.copy_from_slice(&frame[..ch.min(frame.len())]);
+            self.steady += 1;
+            if self.steady >= RETRY_S * self.rate as usize {
+                self.steady = 0;
+                self.floor = self.floor.saturating_sub(ms_to_frames(DECAY_MS, self.rate)).max(ms_to_frames(MIN_MS, self.rate));
+            }
             self.calm += 1;
             if self.calm >= CALM_S * self.rate as usize {
                 self.calm = 0;
-                self.target = self.target.saturating_sub(ms_to_frames(DECAY_MS, self.rate)).max(ms_to_frames(MIN_MS, self.rate));
+                self.target = self.target.saturating_sub(ms_to_frames(DECAY_MS, self.rate)).max(self.floor);
             }
         }
     }
@@ -363,6 +385,48 @@ mod tests {
         assert_eq!(late_underruns, 0, "no dropouts once adapted (target {} ms)", j.ms(j.target()));
         assert!(j.ms(j.target()) <= MAX_MS as u32);
         assert!(worst < 0.07, "no clicks: {worst}");
+    }
+
+    /// Ten minutes: a packet can come `late` ms late, one time in `every` ms. Returns the dropouts
+    /// of the last eight minutes, and the longest queue that the sound waited for, ms.
+    fn ten_minutes(late: usize, every: usize) -> (u64, u32) {
+        let mut j = Jitter::new(1000, 1); // 1 kHz keeps the test small
+        let (mut sent, mut early, mut most, mut rest) = (0, 0, 0, 0.0);
+        for now in (0..600_000).step_by(10) {
+            loop {
+                let due = sent * 20;
+                let held = due % every < late;
+                if (if held { due - due % every + late } else { due }) > now {
+                    break;
+                }
+                // The player brings the queue to its target with the speed.
+                rest += 20.0 / j.speed();
+                j.push(&vec![0.1; rest as usize]);
+                rest = rest.fract();
+                sent += 1;
+            }
+            j.fill(&mut [0.0; 10]);
+            if now == 120_000 {
+                early = j.underruns;
+            }
+            if now > 120_000 {
+                most = most.max(j.ms(j.target()));
+            }
+        }
+        (j.underruns - early, most)
+    }
+
+    /// The queue became shorter every 10 s until it ran dry, and then again: the sound broke about
+    /// once a minute on a good link (D256).
+    #[test]
+    fn a_queue_that_ran_dry_does_not_become_that_short_again_soon() {
+        for (late, every) in [(60, 1000), (90, 7000), (150, 1000), (120, 45_000)] {
+            let (dropouts, most) = ten_minutes(late, every);
+            eprintln!("{late}/{every}: {dropouts} dropouts, {most} ms");
+            assert!(dropouts <= 2, "{late} ms late each {every} ms: {dropouts} dropouts in 8 minutes");
+            assert!(most <= late as u32 + 80, "{late} ms late each {every} ms: a queue of {most} ms is too long");
+        }
+        assert_eq!(ten_minutes(0, 1000), (0, MIN_MS as u32), "a calm link keeps the short queue");
     }
 
     #[test]

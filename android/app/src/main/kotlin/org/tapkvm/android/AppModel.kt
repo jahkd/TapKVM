@@ -907,6 +907,21 @@ class AppModel(
         }
     }
 
+    /**
+     * The relative mouse type captures a real mouse (D236). Off: the pointer stays free, and the one
+     * of the source goes to its place. A remote desktop such as VNC needs this (D255).
+     */
+    var captureMouse: Boolean by mutableStateOf(prefs.get(CAPTURE_MOUSE, "") != "no")
+        private set
+
+    /** A real mouse sends movements, and not places. */
+    val stepsOfMouse: Boolean get() = stream.relative && captureMouse
+
+    fun chooseCapture(on: Boolean) {
+        captureMouse = on
+        prefs.put(CAPTURE_MOUSE, if (on) "" else "no")
+    }
+
     /** What a real mouse does on the source while this device controls it (D233). */
     val realMouse = object : RealMouseOut {
         private var restX = 0f
@@ -929,7 +944,7 @@ class AppModel(
 
         override fun turn(x: Float, y: Float, buttons: Int, steps: Int) {
             if (!stream.control) return
-            if (stream.relative) engine.moved(0, 0, buttons, steps) else engine.pointer(x, y, buttons, steps)
+            if (stepsOfMouse) engine.moved(0, 0, buttons, steps) else engine.pointer(x, y, buttons, steps)
         }
     }
 
@@ -946,7 +961,7 @@ class AppModel(
     /**
      * A key of a real keyboard in the viewer (D233). True: the key is for the source, and Android
      * does nothing with it. Ctrl+Alt+C takes control and Ctrl+Alt+R gives it back, as in the
-     * desktop client.
+     * desktop client. With the relative mouse type, Ctrl+Alt+M frees the mouse or captures it.
      */
     fun hardKey(code: String, pressed: Boolean): Boolean {
         if (screen !is Screen.Viewer || sheet != null) return false
@@ -970,6 +985,13 @@ class AppModel(
             released = code
             return true
         }
+        if (pressed && ctrlAlt && code == "KeyM" && stream.relative) {
+            keyboardLost()
+            chooseCapture(!captureMouse)
+            say(if (captureMouse) "Click the picture to capture the mouse." else "The mouse is free. Ctrl+Alt+M captures it again.")
+            released = code
+            return true
+        }
         if (!pressed && released == code) {
             released = null
             return true
@@ -979,7 +1001,7 @@ class AppModel(
         return true
     }
 
-    /** The key of the shortcut that gave control back: its release is not for the source. */
+    /** The key of a shortcut of the app: its release is not for the source. */
     private var released: String? = null
 
     /** Another window has the keyboard now, or the app closes: no key stays down on the source. */

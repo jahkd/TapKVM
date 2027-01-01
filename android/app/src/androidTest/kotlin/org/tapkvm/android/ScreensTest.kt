@@ -497,6 +497,8 @@ class ScreensTest {
         choose("Stream quality")
         rule.onNodeWithText("640×360 at 30 fps, 1 Mbit/s").performClick()
         choose("Mouse type")
+        rule.onNodeWithText("Capture the mouse").performScrollTo().assertIsOn().performClick().assertIsOff()
+        rule.runOnIdle { assertTrue(!m.captureMouse) }
         rule.onNodeWithText("Absolute (lands where you point)").performClick()
         rule.onNodeWithTag("confirm").performClick()
         choose("Power")
