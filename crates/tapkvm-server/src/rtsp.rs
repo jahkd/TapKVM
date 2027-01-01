@@ -820,7 +820,7 @@ async fn session(app: &Arc<App>, sock: TcpStream, peer: SocketAddr, authed: Arc<
             "PLAY" => {
                 if video.is_none() && audio.is_none() {
                     response(455, "Method Not Valid in This State", &cseq, &[], "")
-                } else if app.hub.viewer_count() >= app.cfg.server.max_viewers {
+                } else if app.hub.viewer_count() >= app.max_viewers() {
                     response(453, "Not Enough Bandwidth", &cseq, &[], "")
                 } else {
                     let now = app.hub.pts_us();

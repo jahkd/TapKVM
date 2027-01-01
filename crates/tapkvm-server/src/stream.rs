@@ -386,9 +386,10 @@ pub async fn handle_link(socket: WebSocket, app: Arc<App>, addr: SocketAddr, lin
         info!("viewer {} from {ip}: the disconnect on the unencrypted link repeated over TLS", session.username);
         return;
     }
-    app.hub.drop_silent(session.device_id, &session.username, &ip, app.cfg.server.max_viewers);
-    if app.hub.viewer_count() >= app.cfg.server.max_viewers {
-        let _ = send_ctl(&mut tx, &Control::Kicked { reason: format!("server full ({} viewers)", app.cfg.server.max_viewers) }).await;
+    let max = app.max_viewers();
+    app.hub.drop_silent(session.device_id, &session.username, &ip, max);
+    if app.hub.viewer_count() >= max {
+        let _ = send_ctl(&mut tx, &Control::Kicked { reason: format!("server full ({max} viewers)") }).await;
         send_close(&mut tx).await;
         info!("viewer {} from {ip} rejected: server full", session.username);
         return;

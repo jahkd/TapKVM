@@ -23,7 +23,8 @@ https_port = 443
 http_port = 80
 # Database, TLS certificate and key live here.
 data_dir = "/var/lib/tapkvm"
-# Maximum simultaneous viewers (apps + browser previews).
+# Maximum simultaneous viewers (apps + browser previews). The admin page can set it too, and then
+# its number counts (Settings → Video).
 max_viewers = 6
 # Lifetime of app/device tokens (days) and of web logins (hours).
 device_token_days = 90

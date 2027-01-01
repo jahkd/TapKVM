@@ -23,12 +23,12 @@ const note = (what: string) => capabilityNote(caps.data.value?.[what])
 const source = computed(() => { const x = status.value?.input?.source; return x ? `${x[0]}×${x[1]} @ ${x[2]} Hz` : '' })
 
 // ---- Quality. The levels come with the status of the box.
-const q = reactive({ quality_auto: true, pinned_level: 0, budget_kbps: '' as number | '', beyond_board_limit: false, max_mode: 'auto', second_stream: 'auto', encoder_mode: '' })
+const q = reactive({ quality_auto: true, pinned_level: 0, budget_kbps: '' as number | '', max_viewers: '' as number | '', beyond_board_limit: false, max_mode: 'auto', second_stream: 'auto', encoder_mode: '' })
 const card = shallowRef('auto')
 const edid = reactive({ edid_profile: '', edid_color: 'auto', edid_force: false })
 const audio = shallowRef(false)
 watch(s, (v) => {
-  Object.assign(q, { quality_auto: v.quality_auto, pinned_level: v.pinned_level, budget_kbps: v.budget_kbps, beyond_board_limit: !!v.board_limit?.lifted, max_mode: v.max_mode || 'auto', second_stream: v.second_stream || 'auto', encoder_mode: v.encoder_mode || '' })
+  Object.assign(q, { quality_auto: v.quality_auto, pinned_level: v.pinned_level, budget_kbps: v.budget_kbps, max_viewers: v.max_viewers, beyond_board_limit: !!v.board_limit?.lifted, max_mode: v.max_mode || 'auto', second_stream: v.second_stream || 'auto', encoder_mode: v.encoder_mode || '' })
   Object.assign(edid, { edid_profile: v.edid_profile, edid_color: v.edid_color || 'auto', edid_force: !!v.edid_force })
   card.value = v.card?.mode ?? 'auto'
   audio.value = v.audio_enabled
@@ -41,7 +41,7 @@ const limit = computed(() => {
 })
 async function saveQuality() {
   const { encoder_mode, ...rest } = q
-  await withRisk('/api/settings', { ...rest, budget_kbps: Number(q.budget_kbps), ...(encoder_mode ? { encoder_mode } : {}) })
+  await withRisk('/api/settings', { ...rest, budget_kbps: Number(q.budget_kbps), max_viewers: Number(q.max_viewers), ...(encoder_mode ? { encoder_mode } : {}) })
   toast('Quality settings saved')
   lines.value = await api('/api/settings')
 }
@@ -81,6 +81,9 @@ const saveAudio = guard(async () => { await post('/api/settings', { audio_enable
         <input id="q-budget" v-model="q.budget_kbps" class="field w-full" required min="1000" max="200000" data-setting="quality.budget_kbps" v-bind="NUMBER">
         <HintText id="q-budget-help">Upload speed shared by all viewers, 1000 to 200000 kbit/s (16000 unless the config file says otherwise). Lower it if the stream slows your network.<template #more>Automatic quality keeps the stream under it, and lowers it by itself for a while when the connection cannot carry it: Dashboard → Stream shows the value in use. A fixed level ignores it.</template></HintText>
         <p v-if="s" id="q-budget-need" class="muted small mt-1">{{ budgetText(ladder, now.budget_kbps) }}</p>
+        <label class="label" for="q-viewers">Viewers at the same time</label>
+        <input id="q-viewers" v-model="q.max_viewers" class="field w-full" required min="1" max="100" data-setting="server.max_viewers" v-bind="NUMBER">
+        <HintText id="q-viewers-help">Apps and browser previews together, 1 to 100 (6 unless the config file says otherwise). The next one sees "server full".<template #more>A change counts from the next viewer on. A lower number sends nobody away. All viewers share the uplink budget. With more viewers, increase it too, or each one gets a lower quality.</template></HintText>
         <label class="label" for="q-max">Largest video</label>
         <select id="q-max" v-model="q.max_mode" class="field w-full"><option v-for="[v, t] in maxModeOptions(s?.encoder_limit)" :key="String(v)" :value="v">{{ t }}</option></select>
         <HintText>Automatic uses what the encoder of this device can do.<template #more>More than 1080p at 30 is used only while each viewer of the main stream can play it. Apps older than 1.6.0 cannot say that they can. They get the light stream if the second stream is possible, else they bring all viewers to 1080p at 30. Home Assistant always gets the main stream, so it does this too. If the encoder is too slow in use, TapKVM goes back to 1080p at 30 and shows it on the Dashboard.</template></HintText>

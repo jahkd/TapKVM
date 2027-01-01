@@ -235,6 +235,9 @@ async fn rtsp_full_box_and_taken_port() {
     let u = format!("{base}/trackID=0");
     assert_eq!(c.signed("SETUP", &u, &[("Transport", "RTP/AVP/TCP;unicast;interleaved=0-1".into())]).await.0, 200);
     assert_eq!(c.signed("PLAY", &base, &[]).await.0, 453, "no room for another viewer");
+    // D266: with more places on the page, the same player can start.
+    app.db.set_setting("server.max_viewers", &(app.cfg.server.max_viewers + 1).to_string()).unwrap();
+    assert_eq!(c.signed("PLAY", &base, &[]).await.0, 200, "the setting of the page counts here too");
     drop(held);
 
     // Another listener holds the port: the status says so.

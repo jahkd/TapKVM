@@ -245,6 +245,10 @@ impl App {
     pub fn setting_u32(&self, key: &str, default: u32) -> u32 {
         self.db.setting_u32(key, default)
     }
+    /// How many can watch at the same time: the admin page, else the config file (D266).
+    pub fn max_viewers(&self) -> u32 {
+        self.setting_u32("server.max_viewers", self.cfg.server.max_viewers)
+    }
     pub fn audio_enabled(&self) -> bool {
         self.setting_bool("audio.enabled", self.cfg.audio.enabled)
     }

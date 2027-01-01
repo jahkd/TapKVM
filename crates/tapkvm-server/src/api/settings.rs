@@ -13,6 +13,7 @@ pub(crate) async fn get_settings(State(app): St, h: HeaderMap, m: Method) -> R {
         "quality_auto": app.setting_bool("quality.auto", app.cfg.quality.auto),
         "pinned_level": app.setting_u32("quality.pinned_level", app.cfg.quality.pinned_level as u32),
         "budget_kbps": app.setting_u32("quality.budget_kbps", app.cfg.quality.budget_kbps),
+        "max_viewers": app.max_viewers(),
         "audio_enabled": app.audio_enabled(),
         "edid_fallback": app.db.setting("video.edid_fallback")?,
         // HDMI mode offered to the source (D45): the admin's choice, else the config file.
@@ -65,6 +66,8 @@ pub(crate) struct SetSettings {
     quality_auto: Option<bool>,
     pinned_level: Option<u32>,
     budget_kbps: Option<u32>,
+    /// D266: how many can watch at the same time.
+    max_viewers: Option<u32>,
     audio_enabled: Option<bool>,
     reset_edid_fallback: Option<bool>,
     edid_profile: Option<String>,
@@ -87,6 +90,8 @@ pub(crate) struct SetSettings {
 
 /// The uplink budget for all viewers, kbit/s (the page's field limits match, GC9).
 pub(crate) const BUDGET_KBPS: (u32, u32) = (1000, 200_000);
+/// How many can watch at the same time (D266).
+pub(crate) const MAX_VIEWERS: (u32, u32) = (1, 100);
 
 /// The board profile's video limits (tests can stand in a board with limits).
 fn board_video() -> crate::board::Video {
@@ -113,6 +118,9 @@ pub(crate) async fn set_settings(State(app): St, h: HeaderMap, m: Method, Connec
     }
     if b.budget_kbps.is_some_and(|v| !(BUDGET_KBPS.0..=BUDGET_KBPS.1).contains(&v)) {
         return Err(ApiErr::bad("budget must be 1000–200000 kbps"));
+    }
+    if b.max_viewers.is_some_and(|v| !(MAX_VIEWERS.0..=MAX_VIEWERS.1).contains(&v)) {
+        return Err(ApiErr::bad("max_viewers must be 1–100"));
     }
     if let Some(v) = &b.edid_profile
         && v != "auto"
@@ -173,6 +181,10 @@ pub(crate) async fn set_settings(State(app): St, h: HeaderMap, m: Method, Connec
     if let Some(v) = b.budget_kbps {
         app.db.set_setting("quality.budget_kbps", &v.to_string())?;
         changed.push(format!("quality.budget_kbps={v}"));
+    }
+    if let Some(v) = b.max_viewers {
+        app.db.set_setting("server.max_viewers", &v.to_string())?;
+        changed.push(format!("server.max_viewers={v}"));
     }
     if let Some(v) = b.audio_enabled {
         app.db.set_setting("audio.enabled", if v { "1" } else { "0" })?;

@@ -689,11 +689,12 @@ async fn settings_survive_a_restart() {
     let cases: Vec<Case> = vec![
         (
             "/api/settings",
-            json!({ "quality_auto": false, "pinned_level": 2, "budget_kbps": 7000, "audio_enabled": false, "edid_color": "rgb", "edid_force": true }),
+            json!({ "quality_auto": false, "pinned_level": 2, "budget_kbps": 7000, "max_viewers": 12, "audio_enabled": false, "edid_color": "rgb", "edid_force": true }),
             vec![
                 ("/quality_auto", json!(false)),
                 ("/pinned_level", json!(2)),
                 ("/budget_kbps", json!(7000)),
+                ("/max_viewers", json!(12)),
                 ("/audio_enabled", json!(false)),
                 ("/edid_color", json!("rgb")),
                 ("/edid_force", json!(true)),
@@ -820,6 +821,7 @@ async fn the_page_and_the_server_check_the_same_limits() {
         "hotspot_pass": pair(crate::netd::HOTSPOT_PASS_LEN.0 as i64, crate::netd::HOTSPOT_PASS_LEN.1 as i64),
         "lynis_note": pair(crate::api::LYNIS_NOTE_LEN.0 as i64, crate::api::LYNIS_NOTE_LEN.1 as i64),
         "budget_kbps": pair(crate::api::BUDGET_KBPS.0.into(), crate::api::BUDGET_KBPS.1.into()),
+        "max_viewers": pair(crate::api::MAX_VIEWERS.0.into(), crate::api::MAX_VIEWERS.1.into()),
         "schema": schema_limits(&page["schema"]),
     });
     assert_eq!(page, want, "pure.js FORM_LIMITS");
@@ -837,6 +839,7 @@ async fn form_limits_hold_at_the_edges_of_each_route() {
     let routes: &[(&str, &str, &str)] = &[
         ("auth.password_min_length", "/api/sign-in-rules", "password_min_length"),
         ("quality.budget_kbps", "/api/settings", "budget_kbps"),
+        ("server.max_viewers", "/api/settings", "max_viewers"),
         ("kvm.jiggle_secs", "/api/kvm", "jiggle_secs"),
         ("kvm.type_delay_ms", "/api/kvm", "type_delay_ms"),
         ("kvm.usb_ma", "/api/kvm", "usb_ma"),

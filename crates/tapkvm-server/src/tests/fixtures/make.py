@@ -19,9 +19,10 @@ import hashlib, os, re, sqlite3, subprocess, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '../../../../..'))
 RELEASES = {'1.0.0': '8beb1de', '1.0.10': 'v1.0.10', '1.4.0': 'v1.4.0', '1.5.0': 'v1.5.0',
-            '1.5.1': 'v1.5.1', '1.6.1': 'server-v1.6.1', '1.7.0': 'server-v1.7.0', '1.7.1': 'server-v1.7.1'}
+            '1.5.1': 'v1.5.1', '1.6.1': 'server-v1.6.1', '1.7.0': 'server-v1.7.0', '1.7.1': 'server-v1.7.1',
+            '1.7.2': 'server-v1.7.2'}
 # The last release: its config.toml too, for the tests of a step back to it.
-LAST = '1.7.1'
+LAST = '1.7.2'
 # hash_password("fixture-pass-1") (argon2id, the server's parameters)
 PW = '$argon2id$v=19$m=8192,t=2,p=1$K7EGr8G7kUnBmDYSukSh9Q$nUfJ4tXZ9GYgWOzshQ/xgb7mDv4VJrNmOS3Uu07iesk'
 TOTP = 'JBSWY3DPEHPK3PXP'

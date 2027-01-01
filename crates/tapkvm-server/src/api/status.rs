@@ -51,7 +51,7 @@ pub(crate) async fn status(State(app): St, h: HeaderMap, m: Method) -> R {
         "audio": *app.audio.lock().unwrap(),
         "quality": q,
         "viewers": app.hub.viewer_count(),
-        "max_viewers": app.cfg.server.max_viewers,
+        "max_viewers": app.max_viewers(),
         "web_sessions": app.sessions.active_web_sessions(),
         "system": sys,
         "events_24h": { "warn": warns, "error": errors },

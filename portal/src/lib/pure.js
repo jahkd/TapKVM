@@ -440,6 +440,7 @@ export const FORM_LIMITS = {
   hotspot_pass: [HOTSPOT_PASS.min, HOTSPOT_PASS.max],
   lynis_note: [LYNIS_NOTE.min, LYNIS_NOTE.max],
   budget_kbps: [1000, 200000],
+  max_viewers: [1, 100],
   /** Number fields by the setting they write (their data-setting), [lowest, highest]
    *  (item 16 GF3). Fields whose limits the API sends (data-limits="api") are not here. */
   schema: {
@@ -463,6 +464,7 @@ export const FORM_LIMITS = {
     "power.reset_line": [0, 511],
     "quality.budget_kbps": [1000, 200000],
     "recording.max_minutes": [0, 1440],
+    "server.max_viewers": [1, 100],
     "stream.plain_port": [1024, 65535],
   },
 };

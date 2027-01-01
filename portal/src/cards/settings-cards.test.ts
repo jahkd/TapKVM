@@ -107,15 +107,17 @@ describe('Home Assistant', () => {
 })
 
 describe('video', () => {
-  const settings = { quality_auto: true, pinned_level: 0, budget_kbps: 16000, board_limit: { max_bitrate_kbps: 8000, lifted: false }, max_mode: 'auto', second_stream: 'auto', encoder_mode: 'auto', encoders: [], edid_profile: '1080p60', edid_color: 'auto', edid_choices: [{ value: '1080p60', label: '1080p 60' }, { value: '720p60', label: '720p 60' }], edid_fallback: '', audio_enabled: true }
+  const settings = { quality_auto: true, pinned_level: 0, budget_kbps: 16000, max_viewers: 6, board_limit: { max_bitrate_kbps: 8000, lifted: false }, max_mode: 'auto', second_stream: 'auto', encoder_mode: 'auto', encoders: [], edid_profile: '1080p60', edid_color: 'auto', edid_choices: [{ value: '1080p60', label: '1080p 60' }, { value: '720p60', label: '720p 60' }], edid_fallback: '', audio_enabled: true }
   it('sends the quality as numbers and saves each card on its own', async () => {
     const box = fakeBox({ 'GET /api/settings': settings, 'GET /api/capabilities': {}, 'POST /api/settings': {} }, EACH)
     const w = await openPage(Video)
     expect(w.get('#q-beyond-row').text()).toContain('at most 8000 kbit/s')
+    expect((w.get('#q-viewers').element as HTMLInputElement).value).toBe('6')
     await w.get('#q-budget').setValue('9000')
+    await w.get('#q-viewers').setValue('12')
     await w.get('#q-form').trigger('submit')
     await flushPromises()
-    expect(bodies(box, 'POST /api/settings')[0]).toMatchObject({ quality_auto: true, budget_kbps: 9000, beyond_board_limit: false })
+    expect(bodies(box, 'POST /api/settings')[0]).toMatchObject({ quality_auto: true, budget_kbps: 9000, max_viewers: 12, beyond_board_limit: false })
     expect(bodies(box, 'POST /api/settings')[0]).not.toHaveProperty('edid_profile')
     await w.get('#edid-profile').setValue('720p60')
     await w.get('#edid-form').trigger('submit')

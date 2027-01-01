@@ -581,6 +581,12 @@ TapKVM creates the sub-folder for you (for example `tapkvm/recordings`). While y
 
 **Video quality** (*Settings*): *Automatic* (recommended) selects the best
 level that the network can carry for all viewers. To force a level, untick it.
+
+*Viewers at the same time* is how many apps and browser previews can watch together.
+It is 6 until you change it. The next viewer sees "server full". A change counts from
+the next viewer on, and nobody loses the picture. With more viewers, increase the
+uplink budget too.
+
 *Uplink budget* is the total bandwidth that TapKVM can use for all viewers
 together. Each board has a recommended top bitrate:
 - A Zero 2 W sends at most 4 Mbit/s, and a Pi 3 at most 5 Mbit/s.

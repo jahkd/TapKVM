@@ -219,6 +219,40 @@ async fn server_full_is_reported() {
     }
 }
 
+/// D266: the admin page sets the number of viewers. It counts from the next viewer on, without
+/// a restart. A lower number sends nobody away.
+#[tokio::test]
+async fn the_page_sets_how_many_can_watch() {
+    let mut cfg = Config::default();
+    cfg.network.netd_socket.clear();
+    cfg.server.max_viewers = 1;
+    let (app, _rx) = test_app_with(cfg);
+    let addr = serve(app.clone()).await;
+    let admin = super::perms::elevated_admin(&app).await;
+    let set = async |n: u32| {
+        assert_eq!(admin.post("/api/settings", serde_json::json!({ "max_viewers": n })).await.status, axum::http::StatusCode::OK)
+    };
+    let refused = async |name: &str| {
+        let t = device_token(&app, name).await;
+        let mut ws = connect(addr).await;
+        next_ctl(&mut ws).await;
+        send(&mut ws, Control::Auth { token: t }).await;
+        match next_ctl(&mut ws).await {
+            Control::Kicked { reason } => reason,
+            other => panic!("{other:?}"),
+        }
+    };
+    let _a = authed(addr, &device_token(&app, "a").await).await;
+    assert_eq!(refused("b").await, "server full (1 viewers)", "the config file counts until the page sets it");
+    set(3).await;
+    let _b = authed(addr, &device_token(&app, "b2").await).await;
+    let _c = authed(addr, &device_token(&app, "c").await).await;
+    assert_eq!(refused("d").await, "server full (3 viewers)");
+    set(1).await;
+    assert_eq!(app.hub.viewer_count(), 3, "those who watch stay");
+    assert_eq!(refused("e").await, "server full (1 viewers)");
+}
+
 /// A viewer whose network dropped keeps its place until the box notices; the
 /// same app reconnecting must not be refused because of its own dead
 /// connections (seen on a Pi 3B: five dead ones filled all six places, D132).

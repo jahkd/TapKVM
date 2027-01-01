@@ -109,6 +109,12 @@ pub const SCHEMA: &[Key] = &[
         "",
         "upload budget for all viewers together, kbit/s (empty = the config file's, 16000 by default). Automatic quality lowers it for a while when the network cannot carry it",
     ),
+    k(
+        "server.max_viewers",
+        int(1, 100),
+        "",
+        "how many can watch at the same time, apps and browser previews together (empty = the config file's, 6 by default). It counts from the next viewer on",
+    ),
     k("audio.enabled", B, "1", "capture and stream HDMI audio"),
     // serial console of the source (D76)
     sec("console.enabled", B, "0", "serial console of the HDMI source in the admin page"),

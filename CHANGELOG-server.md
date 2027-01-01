@@ -9,6 +9,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ## [Unreleased]
 
+### Added
+
+- **The admin page sets how many can watch at the same time (D266).** *Settings → Video → Viewers at the same time* takes 1 to 100. It counts from the next viewer on, without a restart. Until you set it, the config file counts, with 6 as the default. All viewers share the uplink budget, so increase it too.
+
 ## [1.7.2] - 2027-01-01
 
 ### Added

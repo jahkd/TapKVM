@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 const FIXTURE_PW: &str = "fixture-pass-1";
 /// The release before this one: a step back goes there. `fixtures/make.py` makes its files.
-const LAST_RELEASE: &str = "1.7.1";
+const LAST_RELEASE: &str = "1.7.2";
 /// A setting that only a later version has.
 const LATER: &str = "later.setting";
 const FIXTURE_TOTP: &str = "JBSWY3DPEHPK3PXP";
@@ -132,9 +132,13 @@ fn an_older_database_gets_the_tables_of_a_new_one() {
         assert_eq!(changes(&db), (from < migrate::LATEST) as usize, "{v}");
         assert_eq!(std::fs::read(&path).unwrap(), before, "{v}: the file changes with the first save, not before");
         let copy = migrate::copy_of(&path);
-        assert_eq!(std::fs::read(&copy).unwrap(), before, "{v}: the copy");
+        // A release without a new format changes nothing, thus there is nothing to keep.
+        assert_eq!(copy.exists(), from < migrate::LATEST, "{v}: a copy only before a change");
+        if copy.exists() {
+            assert_eq!(std::fs::read(&copy).unwrap(), before, "{v}: the copy");
+        }
         #[cfg(unix)]
-        {
+        if copy.exists() {
             use std::os::unix::fs::PermissionsExt;
             assert_eq!(std::fs::metadata(&copy).unwrap().permissions().mode() & 0o077, 0, "{v}: only for TapKVM");
         }
@@ -193,7 +197,8 @@ fn a_database_of_a_later_version_keeps_its_number() {
 /// The copy has the passwords (hashes) of that time: it does not stay for ever.
 #[test]
 fn the_copy_of_the_old_database_goes_after_a_month() {
-    let path = copy_fixture(LAST_RELEASE);
+    // Format 1: the update of it makes a copy.
+    let path = copy_fixture("1.7.1");
     Db::open(&path).unwrap().flush().unwrap();
     let copy = migrate::copy_of(&path);
     Db::open(&path).unwrap();
