@@ -54,44 +54,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ## [1.7.0] - 2026-12-31
 
-### Fixed
-
-- **The admin page in the apps gave an error for its manifest.** The browser asked for the file without the cookie of the page, and the app refused it (403). The page itself worked.
-- **A box without Wi-Fi does not restart by itself (D242).** The Wi-Fi repair restarted a device up to three times a day when it found no Wi-Fi chip, also when the network cable worked. Now it repairs only a chip that worked before, and it restarts the device only if no other network works.
-- **A network cable that NetworkManager does not manage counts as a network.** Before, the setup hotspot could start although the cable worked.
-- **The health check does not warn about a file system that is read-only on purpose**, for example a read-only volume of Docker. It also finds a file system that a newer Linux kernel stopped after an error (`emergency_ro`).
-- **Settings → Remote control opens without a question for your password.** It reads the GPIO lines after you confirm.
-- **Files says how to continue** after you close the question for the code or password. Before, it stayed on "Loading…".
-- **A tap in the phone apps is a click of 40 ms on the source (D238).** Before, the button was down for about 1 ms, and a DVR could miss it.
-- **Recordings play from the first picture when the sound starts later (D230).** The sound track now has silence where the source has no sound. Before, some players, as the one of Android, went to the first sound at once.
-- **System → Jobs → *Run now* starts the job again.** The button in the table of jobs showed "Cannot access 'r' before initialization" and started nothing. Scheduled runs and the *Run now…* button of the system updates card were not affected.
-- **apt and dnf know the version that runs after each update.** Before, an update from the admin page left them with the old version. Now TapKVM installs the signed package of the new version right after the update, without a second restart. Going back to the previous version does this too. A device that is already behind follows at the next daily look for updates. On Fedora and the RHEL family this also works without the internet.
-- **An upgrade with apt or dnf has effect again** after an earlier update from the admin page. The older program stayed in use before.
-- **System → Jobs says that the clock is right** when it is. The page always said that the clock was not trusted.
-- **Settings → Network gives the real reason when Bluetooth is not available.** Before, it said "No Bluetooth on this device, or a serial adapter uses its port", also when the device has Bluetooth. `admin radio` gives the reason too.
-
-### Changed
-
-- **The Pico and the Pico 2 show the source the same USB device as the Arduino (D241).** The keyboard and both mice are on one interface. Before, each had its own, and a DVR could ignore the movement of the absolute mouse. To get this, copy the new UF2 file to the Pico ([firmware](firmware/README.md)). The server works with the old and the new firmware.
-- **The relative mouse type is the default (D240).** Almost every source takes it, and many DVRs take only the clicks of an absolute mouse. A box on which nobody selected a type changes with this update. For a computer, you can select *Absolute* in **Settings → Remote control**. A type that you selected stays.
-- **The admin page is built with Vue (D225).** It has all functions of the old page, and the same look. Each page and each card has its own address, for example `/system/jobs#updates`. The address follows when you scroll. Old addresses still work. Pages load only when you open them, and the files stay in the browser until an update. Pages and dialogs have short animations, and none if your system asks for less motion.
-- **Tests in a real browser** open each page at three screen sizes. They also check the live preview, the terminal and the Wi-Fi setup page.
-- **The [wiring guide](docs/WIRING.md) starts with the Raspberry Pi Pico and Pico 2.** Seven wires go directly to the header of the Raspberry Pi, without an extension board. The Arduino Micro has its own section at the end.
-- **No warning before an update of a .deb or .rpm install.** The update buttons work without a question. Such installs also update by themselves at night. To keep a version, use `apt-mark hold tapkvm-server`, or turn off the automatic updates in System → Maintenance. The Update card has a new line, *Package record*.
+This section also has the changes of 1.3.1, 1.3.2, 1.4.0, 1.5.0, 1.5.1 and 1.6.1. The newest are first. Text that names 1.6.0 means 1.6.1.
 
 ### Added
 
 - **`tapkvm-server admin update sync-package`** gives apt or dnf the package of the installed version, also from a folder on a device without internet.
 - The licence texts of the parts of the admin page are on the device at `/licenses.txt`.
-
-## [1.6.1] - 2026-12-30
-
-This is the first public release of the 1.6 series. Text that names 1.6.0 means this version.
-
-This section also has the changes of 1.3.1, 1.3.2, 1.4.0, 1.5.0 and 1.5.1. The newest are first.
-
-### Added
-
 - **Video above 1080p at 30 (D216):** 1080p60, 1200p60, 1440p60 and 4K at 30, if the source, the encoder and the viewers can do it. A Raspberry Pi keeps its levels. The largest sizes need a higher uplink budget, and the settings page shows how much.
 - **A second, lighter stream (D217):** a viewer with a weak device or a slow connection gets 720p at 30, also through the tunnel. The others keep the full picture. *Second stream* in Settings → Video & audio is on Automatic. It then runs only if the encoder has enough reserve, and never on a Raspberry Pi. Apps of 1.5.1 need no update.
 - **Each video encoder is tested with a short video.** An encoder that crashes, hangs or fails is skipped. *System → Hardware* shows each encoder and the reason, and *Test again* repeats the tests. A second graphics card can encode the video too.
@@ -132,6 +100,12 @@ This section also has the changes of 1.3.1, 1.3.2, 1.4.0, 1.5.0 and 1.5.1. The n
 
 ### Changed
 
+- **The Pico and the Pico 2 show the source the same USB device as the Arduino (D241).** The keyboard and both mice are on one interface. Before, each had its own, and a DVR could ignore the movement of the absolute mouse. To get this, copy the new UF2 file to the Pico ([firmware](firmware/README.md)). The server works with the old and the new firmware.
+- **The relative mouse type is the default (D240).** Almost every source takes it, and many DVRs take only the clicks of an absolute mouse. A box on which nobody selected a type changes with this update. For a computer, you can select *Absolute* in **Settings → Remote control**. A type that you selected stays.
+- **The admin page is built with Vue (D225).** It has all functions of the old page, and the same look. Each page and each card has its own address, for example `/system/jobs#updates`. The address follows when you scroll. Old addresses still work. Pages load only when you open them, and the files stay in the browser until an update. Pages and dialogs have short animations, and none if your system asks for less motion.
+- **Tests in a real browser** open each page at three screen sizes. They also check the live preview, the terminal and the Wi-Fi setup page.
+- **The [wiring guide](docs/WIRING.md) starts with the Raspberry Pi Pico and Pico 2.** Seven wires go directly to the header of the Raspberry Pi, without an extension board. The Arduino Micro has its own section at the end.
+- **No warning before an update of a .deb or .rpm install.** The update buttons work without a question. Such installs also update by themselves at night. To keep a version, use `apt-mark hold tapkvm-server`, or turn off the automatic updates in System → Maintenance. The Update card has a new line, *Package record*.
 - **A capture card on *Automatic*** uses a larger or faster mode when the encoder, *Largest video* and the uplink budget permit it. If the card gives no picture in this mode, it goes back to its usual mode. To keep 1080p at 30, select it in *Capture card mode*.
 - If the encoder in use stops, the server uses other hardware first, and the processor last.
 - If the encoder is too slow for a large picture, TapKVM goes back to 1080p at 30 and shows the reason on the dashboard.
@@ -166,6 +140,19 @@ This section also has the changes of 1.3.1, 1.3.2, 1.4.0, 1.5.0 and 1.5.1. The n
 
 ### Fixed
 
+- **The admin page in the apps gave an error for its manifest.** The browser asked for the file without the cookie of the page, and the app refused it (403). The page itself worked.
+- **A box without Wi-Fi does not restart by itself (D242).** The Wi-Fi repair restarted a device up to three times a day when it found no Wi-Fi chip, also when the network cable worked. Now it repairs only a chip that worked before, and it restarts the device only if no other network works.
+- **A network cable that NetworkManager does not manage counts as a network.** Before, the setup hotspot could start although the cable worked.
+- **The health check does not warn about a file system that is read-only on purpose**, for example a read-only volume of Docker. It also finds a file system that a newer Linux kernel stopped after an error (`emergency_ro`).
+- **Settings → Remote control opens without a question for your password.** It reads the GPIO lines after you confirm.
+- **Files says how to continue** after you close the question for the code or password. Before, it stayed on "Loading…".
+- **A tap in the phone apps is a click of 40 ms on the source (D238).** Before, the button was down for about 1 ms, and a DVR could miss it.
+- **Recordings play from the first picture when the sound starts later (D230).** The sound track now has silence where the source has no sound. Before, some players, as the one of Android, went to the first sound at once.
+- **System → Jobs → *Run now* starts the job again.** The button in the table of jobs showed "Cannot access 'r' before initialization" and started nothing. Scheduled runs and the *Run now…* button of the system updates card were not affected.
+- **apt and dnf know the version that runs after each update.** Before, an update from the admin page left them with the old version. Now TapKVM installs the signed package of the new version right after the update, without a second restart. Going back to the previous version does this too. A device that is already behind follows at the next daily look for updates. On Fedora and the RHEL family this also works without the internet.
+- **An upgrade with apt or dnf has effect again** after an earlier update from the admin page. The older program stayed in use before.
+- **System → Jobs says that the clock is right** when it is. The page always said that the clock was not trusted.
+- **Settings → Network gives the real reason when Bluetooth is not available.** Before, it said "No Bluetooth on this device, or a serial adapter uses its port", also when the device has Bluetooth. `admin radio` gives the reason too.
 - **Damaged files at the start (for example, a failing SD card):**
   - The bell and the alert channels now say when TapKVM used the older save of the database, or
     started with an empty one. The audit trail has it too. Before, only the log had it.

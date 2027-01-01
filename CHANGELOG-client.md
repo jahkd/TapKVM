@@ -45,6 +45,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ## [1.7.0] - 2026-12-31
 
+This section also has the changes of 1.3.1, 1.3.2, 1.4.0, 1.5.0, 1.5.1 and 1.6.1. The newest are first. Text that names 1.6.0 means 1.6.1.
+
 ### Added
 
 - **An app for iPhone and iPad (D231).** It has the screens and the functions of the Android app, for iOS and iPadOS 18 and later. You build it on a Mac with Xcode, because Apple lets only signed apps start: [docs/IOS.md](docs/IOS.md).
@@ -64,32 +66,6 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - **Phones and tablets: type first, then *Send* (D235).** The text goes to the source as a whole when you select *Send*. Before, each letter went out while you typed.
 - Phones and tablets: *Enter* and *Backspace* keys in the bar with the special keys.
 - **Android: a page for the permissions.** At the first start, it shows what the app asks Android for, and why. Later, it is in *Settings → Permissions*. Snapshots and recordings need no permission, and the app cannot see your other photos and videos.
-
-### Changed
-
-- **Android: the app asks for the permission to install its updates (D243).** *Install updates* is on the page of the first start and in *Settings → Permissions*. After you allow it, a waiting update continues by itself.
-- **The texts about the pairing code say where it comes from.** The admin page of the box makes the code, and each app only takes it.
-- **Desktop: a recording is one video file (`.mkv`) with picture and sound.** VLC and other players open it with a double-click. Before, the picture was a raw `.h264` file that VLC did not play, and the sound was in a second file. Where the source has no sound, the file has silence, so that each player starts at the first picture (D230).
-- Android: each box keeps its own picture size. A double tap changes full screen only while you watch.
-- Desktop: the names of snapshots and recordings have the local time. Before, they had UTC.
-
-### Fixed
-
-- **Desktop: a click no longer ends control (D237).** With the relative mouse type, the hidden pointer could stand on *Release control*, and a click for the source pressed it. The mouse now belongs to the source only. **Ctrl+Alt+M** frees the pointer for the menus, and control stays.
-- **Android: a green picture with the video hardware (D234, D244).** On some devices, such as computers with FydeOS, *Hardware* showed green and magenta colours and reported no error. The app now compares the colours with the stream. If they are wrong, it reads the pictures from the video hardware and draws them itself. If that does not help, it changes to software and says so.
-- **Android: buttons keep their text on one line with large text.** On the empty list, *Type address* was broken over two lines beside *Scan code*. Now it goes to the next row. In Settings, *Video decoding* becomes a list when its three buttons have no room.
-- Android: *Add box* does not cover the buttons of the empty list. *Type address* does the same there.
-- **Desktop: each dialog stays inside a small window, also with large text.** Before, the left side of some dialogs was cut, for example of Preferences. In a narrow window, each field is now under its name.
-- Desktop: in a narrow window, the toolbar continues on a second row. Before, its buttons covered each other. The status bar ends a long text with "…" and shows all of it under the mouse.
-
-## [1.6.1] - 2026-12-30
-
-This is the first public release of the 1.6 series. Text that names 1.6.0 means this version.
-
-This section also has the changes of 1.3.1, 1.3.2, 1.4.0, 1.5.0 and 1.5.1. The newest are first.
-
-### Added
-
 - **The video hardware of your device can decode the picture (D215).** This needs less processor time, and large pictures play better. If the hardware has a fault, the app changes to software and tells you.
 - **The setting *Video decoding*: Automatic, Hardware or Software.** *Automatic* uses the hardware on Linux and macOS, and software on Windows and Android. Select *Hardware* there to use the graphics chip. The change works while you watch.
 - Windows and Linux need a graphics driver with Vulkan Video for H.264. A Mac with Apple Silicon needs nothing more.
@@ -106,6 +82,11 @@ This section also has the changes of 1.3.1, 1.3.2, 1.4.0, 1.5.0 and 1.5.1. The n
 
 ### Changed
 
+- **Android: the app asks for the permission to install its updates (D243).** *Install updates* is on the page of the first start and in *Settings → Permissions*. After you allow it, a waiting update continues by itself.
+- **The texts about the pairing code say where it comes from.** The admin page of the box makes the code, and each app only takes it.
+- **Desktop: a recording is one video file (`.mkv`) with picture and sound.** VLC and other players open it with a double-click. Before, the picture was a raw `.h264` file that VLC did not play, and the sound was in a second file. Where the source has no sound, the file has silence, so that each player starts at the first picture (D230).
+- Android: each box keeps its own picture size. A double tap changes full screen only while you watch.
+- Desktop: the names of snapshots and recordings have the local time. Before, they had UTC.
 - Windows: the zip has the app without an installation. `install.ps1` is not in it any more. An app that was installed with it updates itself as before.
 - This version has the same number as the server, so that one release has all the files. Only the Linux app has a change. The Windows, macOS and Android apps are built again without one.
 - Each new installation has its own default device name, for example "office-pc (7f3a)" (D207). Two phones or computers with one name are now two devices, and you can revoke one of them. Devices that are signed in keep their name.
@@ -120,6 +101,12 @@ This section also has the changes of 1.3.1, 1.3.2, 1.4.0, 1.5.0 and 1.5.1. The n
 
 ### Fixed
 
+- **Desktop: a click no longer ends control (D237).** With the relative mouse type, the hidden pointer could stand on *Release control*, and a click for the source pressed it. The mouse now belongs to the source only. **Ctrl+Alt+M** frees the pointer for the menus, and control stays.
+- **Android: a green picture with the video hardware (D234, D244).** On some devices, such as computers with FydeOS, *Hardware* showed green and magenta colours and reported no error. The app now compares the colours with the stream. If they are wrong, it reads the pictures from the video hardware and draws them itself. If that does not help, it changes to software and says so.
+- **Android: buttons keep their text on one line with large text.** On the empty list, *Type address* was broken over two lines beside *Scan code*. Now it goes to the next row. In Settings, *Video decoding* becomes a list when its three buttons have no room.
+- Android: *Add box* does not cover the buttons of the empty list. *Type address* does the same there.
+- **Desktop: each dialog stays inside a small window, also with large text.** Before, the left side of some dialogs was cut, for example of Preferences. In a narrow window, each field is now under its name.
+- Desktop: in a narrow window, the toolbar continues on a second row. Before, its buttons covered each other. The status bar ends a long text with "…" and shows all of it under the mouse.
 - Streams of a box with an AMD encoder (VA-API) lost most of their pictures in the desktop app, and some in the Android app.
 - Wrong colours for streams with BT.709 or full range, for example 1080p from an NVIDIA encoder. All apps now show the same colours.
 - At 60 pictures a second, the picture could stop for about half a second after the start.
