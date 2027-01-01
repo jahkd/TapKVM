@@ -203,6 +203,8 @@ impl Caps {
 pub struct Decoding {
     automatic_uses_hardware: bool,
     now: Mutex<(Choice, Option<Caps>)>,
+    /// Each video hardware of the device, and the one in use (D265).
+    all: Mutex<(Vec<Caps>, usize)>,
     /// The person lets the box show the details of this device (D259).
     pub share: AtomicBool,
     /// Are the colours on the screen those of the stream?
@@ -217,7 +219,13 @@ impl Default for Decoding {
 
 impl Decoding {
     pub fn with(automatic_uses_hardware: bool) -> Self {
-        Self { automatic_uses_hardware, now: Mutex::default(), share: AtomicBool::new(false), check: Mutex::default() }
+        Self {
+            automatic_uses_hardware,
+            now: Mutex::default(),
+            all: Mutex::default(),
+            share: AtomicBool::new(false),
+            check: Mutex::default(),
+        }
     }
 
     fn get(&self) -> std::sync::MutexGuard<'_, (Choice, Option<Caps>)> {
@@ -232,9 +240,23 @@ impl Decoding {
         self.get().0
     }
 
-    /// The hardware decoder, or none for a text that is not one.
+    /// The hardware decoders: the first one, with the next ones in `others`. None for a text that is not one.
     pub fn set_caps(&self, text: &str) {
-        self.get().1 = Caps::parse(text);
+        let v: serde_json::Value = serde_json::from_str(text).unwrap_or_default();
+        let others = v["others"].as_array().into_iter().flatten().map(|o| o.to_string());
+        let all: Vec<Caps> = std::iter::once(text.to_string()).chain(others).filter_map(|t| Caps::parse(&t)).collect();
+        self.get().1 = all.first().cloned();
+        *self.all.lock().unwrap_or_else(|e| e.into_inner()) = (all, 0);
+    }
+
+    /// The hardware in use failed: take the next one that can play `s`. False: there is none,
+    /// and the next stream begins with the first one.
+    fn next_hardware(&self, s: &Info) -> bool {
+        let mut all = self.all.lock().unwrap_or_else(|e| e.into_inner());
+        let next = (all.1 + 1..all.0.len()).find(|n| all.0[*n].plays(s));
+        all.1 = next.unwrap_or(0);
+        self.get().1 = all.0.get(all.1).cloned();
+        next.is_some()
     }
 
     /// The colours on the screen, small, in rows (0xAARRGGBB). The app calls this in the first
@@ -502,7 +524,7 @@ impl Player {
                         }
                         Err(HwError::Gone) => self.wants_surface = true,
                         Err(HwError::Failed(e)) => {
-                            if self.failed_in(c.way, e) {
+                            if self.failed_in(c.way, &s, e) {
                                 return self.choose(data);
                             }
                         }
@@ -624,13 +646,14 @@ impl Player {
         if let (HwError::Failed(why), Active::Hardware(p)) = (e, old) {
             // It leaves the surface before the next decoder comes.
             drop(p.dec);
-            self.failed_in(p.way, why);
+            self.failed_in(p.way, &p.sps, why);
         }
         self.wait_for_key();
     }
 
-    /// The hardware failed in this way. True: the other way through memory is next. False: software.
-    fn failed_in(&mut self, way: Way, why: String) -> bool {
+    /// The hardware failed in this way. True: the other way through memory or the next hardware
+    /// of the device has its turn. False: software.
+    fn failed_in(&mut self, way: Way, s: &Info, why: String) -> bool {
         if self.decoding.no_picture(way) {
             log::warn!("tapkvm: {} ({why}): the other way is next", way.name());
             self.before = Some(format!("{}: {why}", way.name()));
@@ -640,6 +663,12 @@ impl Player {
             Some(first) => format!("{first}, {}: {why}", way.name()),
             None => why,
         };
+        // Not if the tries before it used up the time.
+        if self.trying.is_none_or(|t| t.elapsed() < self.patience * TRIES) && self.decoding.next_hardware(s) {
+            log::warn!("tapkvm: {why}: the next hardware has its turn");
+            self.before = Some(why);
+            return true;
+        }
         self.fail(why);
         false
     }

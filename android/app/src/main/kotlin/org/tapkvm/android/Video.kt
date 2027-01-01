@@ -31,11 +31,30 @@ data class VideoDecoder(
 /** The sizes that a box can send, the largest first. */
 private val SIZES = listOf(3840 to 2160, 2560 to 1440, 1920 to 1200, 1920 to 1080, 1280 to 720)
 
-/** The decoder for the stream: hardware, with low latency when there is one, else the first in the order of Android. */
-fun hardwareDecoder(all: List<VideoDecoder>): VideoDecoder? {
+/** The hardware for the stream: those with low latency first, else in the order of Android. */
+fun hardwareDecoders(all: List<VideoDecoder>): List<VideoDecoder> =
     // A secure decoder is for protected films only.
-    val hardware = all.filter { it.hardware && !it.name.endsWith(".secure") }
-    return hardware.firstOrNull { it.lowLatency } ?: hardware.firstOrNull()
+    all.filter { it.hardware && !it.name.endsWith(".secure") }.distinctBy { it.name }.sortedByDescending { it.lowLatency }
+
+/** The first one, with the others for when it fails (D265), or "" without video hardware. */
+fun hardware(all: List<VideoDecoder>, memory: Boolean = false): String {
+    val found = hardwareDecoders(all).map { JSONObject(limits(it, memory)) }
+    val first = found.firstOrNull() ?: return ""
+    return first.put("others", JSONArray(found.drop(1))).toString()
+}
+
+/** The answers of those that have one. A maker's error in one decoder does not hide the others. */
+fun <T, R : Any> eachThatAnswers(all: List<T>, ask: (T) -> R?): List<R> = all.mapNotNull { runCatching { ask(it) }.getOrNull() }
+
+/** The size that the decoder takes for this picture: the same one, or the next one that 16 divides. */
+fun sizeTaken(w: Int, h: Int, takes: (Int, Int) -> Boolean): Pair<Int, Int>? =
+    listOf(w to h, (w + 15) / 16 * 16 to (h + 15) / 16 * 16).firstOrNull { takes(it.first, it.second) }
+
+/** The frames a second to count on. What the maker measured counts, when it is there: the format alone allows more.
+ *  A slow measurement does not rule 720p at 30 out, because the engine sees if the pictures come late. */
+fun usableRate(w: Int, h: Int, format: Double, measured: Double?): Int {
+    val rate = minOf(format, measured ?: format).toInt()
+    return if (rate < 30 && format >= 30 && w * h <= 1280 * 720) 30 else rate
 }
 
 /** The limits for the engine. [memory]: its colours were wrong on the screen of this device (D244) (crates/tapkvm-mobile/src/decoder.rs), or "" without video hardware. */
@@ -61,22 +80,21 @@ fun limits(d: VideoDecoder?, memory: Boolean = false): String {
 /** The H.264 decoders that Android lists. The first question takes a moment: call it off the main thread. */
 fun videoDecoders(): List<VideoDecoder> = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
     .filter { !it.isEncoder && !it.isAlias && it.supportedTypes.any { t -> t.equals(MIMETYPE_VIDEO_AVC, ignoreCase = true) } }
-    .mapNotNull(::videoDecoder)
+    .let { eachThatAnswers(it, ::videoDecoder) }
 
 private fun videoDecoder(i: MediaCodecInfo): VideoDecoder? {
     val c = i.getCapabilitiesForType(MIMETYPE_VIDEO_AVC)
     val v = c.videoCapabilities ?: return null
     return VideoDecoder(
         i.name,
-        i.isHardwareAccelerated,
+        // A maker can forget to say so. The engine goes on in software if it is none.
+        i.isHardwareAccelerated || (i.isVendor && !i.isSoftwareOnly),
         c.isFeatureSupported(FEATURE_LowLatency),
         v.supportedWidths.lower..v.supportedWidths.upper,
         v.supportedHeights.lower..v.supportedHeights.upper,
     ) { w, h ->
-        if (!v.isSizeSupported(w, h)) return@VideoDecoder 0
-        // What the maker measured counts too, when it is there: the format alone allows more.
-        val measured = v.getAchievableFrameRatesFor(w, h)?.upper ?: Double.MAX_VALUE
-        minOf(v.getSupportedFrameRatesFor(w, h).upper, measured).toInt()
+        val (tw, th) = sizeTaken(w, h, v::isSizeSupported) ?: return@VideoDecoder 0
+        usableRate(w, h, v.getSupportedFrameRatesFor(tw, th).upper, v.getAchievableFrameRatesFor(tw, th)?.upper)
     }
 }
 

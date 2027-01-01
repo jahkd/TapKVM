@@ -133,6 +133,9 @@ These items work:
   (MediaCodec) and puts the pictures straight on the surface.
   - The app tells the box the largest picture that its decoder can play
     (`decoder_info`). It says this after the sign-in, and again after a change.
+  - If the decoder refuses the setup, the app asks again with fewer values, up to
+    three times (D265).
+  - If a device has more than one video hardware, each one gets its turn (D265).
   - If the hardware shows no picture on the surface, the app takes the pictures
     from its memory (D249).
   - OpenH264 takes over when the hardware gives an error, gives no picture for

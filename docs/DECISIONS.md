@@ -4132,3 +4132,47 @@ On a Chromebook with FydeOS, a click with the touchpad worked in the Android app
 | A movement that does not say its button | a release; **the button stays down until Android says that the press ended** | The drag goes on | Android sends a separate event for the release |
 | A press without a button, and then a movement with one | a scroll, as before; **a drag from the place of the press** | The wheel does not turn | Two fingers that scroll never have a button |
 | When the app captures the mouse (D236) | at the press; **after the release** | The first drag moves the pointer as a free mouse | A new owner of the mouse ends the press in the middle |
+
+## D265 — The app asks the video hardware for less if it refuses (2027-01-01)
+
+The diagnostics of a tablet with a Spreadtrum T618 (D263) said that its decoder failed in `configure`, before the first picture. The app used software. The decoders of Samsung, MediaTek and FydeOS took the same setup.
+
+| Question | Options (chosen in bold) | Result | Reason |
+|---|---|---|---|
+| What to ask for | nothing extra for anyone; a list of chips; **three setups, each with fewer values** | First all values, then without the low delay and the priority, then the size alone | A good decoder keeps the low delay, and no list has all chips |
+| Between two tries | the same decoder; **a new one** | It is closed and opened again | After an error, Android permits no second setup |
+| What the person sees | nothing; **the number of the setup in *Statistics* and in the diagnostics** | For example "setup 2 of 3" | It shows which value was the cause |
+| A device with more than one video hardware | the first one only; **each one in turn** | The ones with a low delay come first. Software plays after the last one, or after about 4 seconds of tries | A second decoder of the maker can work where the first one fails |
+| A decoder that Android cannot describe | no hardware at all; **leave out that one** | The others stay | One fault of a maker does not decide for the device |
+| A size that 16 does not divide | not supported; **ask again with the next size that it divides** | 1080 lines become 1088 for the question only | Some decoders answer no to 1080 and play it |
+| A slow measurement of the maker | no hardware; **720p at 30 stays possible** | The engine sees if the pictures come late | The number is often from another task |
+
+## D266 — The admin page sets the number of viewers (2027-01-01)
+
+The limit of six was only in the config file, and a change needed a restart. A seventh device read "server full".
+
+| Question | Options (chosen in bold) | Result | Reason |
+|---|---|---|---|
+| Where | the config file only; **Settings → Video, below the uplink budget** | `server.max_viewers`, 1 to 100. The config file counts until the page sets it | More viewers need more budget, so the two are together |
+| When it counts | after a restart; **from the next viewer on** | Nobody loses the picture for it | A restart stops the stream for all |
+| A lower number than now | send viewers away; **they stay** | The next one is refused | The person did not ask to disconnect anyone |
+| The default | more than six; **six** | As before | A small board on Wi-Fi has no room for more |
+
+## D267 — *Video decoding* is beside the picture in each app (2027-01-01)
+
+The phone apps had it in *More*, while the stream shows. The desktop client had it only in the preferences.
+
+| Question | Options (chosen in bold) | Result | Reason |
+|---|---|---|---|
+| Where in the desktop client | the preferences only; **View → Video decoding too** | The same three values, and the line *In use now* | A person changes it when the picture is wrong, and sees the result at once |
+| One value for all boxes or one for each box | for each box; **for this computer** | As in the phone apps | It depends on the graphics chip, not on the box |
+
+## D268 — Each app tests that its texts and icons stand out (2027-01-01)
+
+In full screen, the bar of the Android app had black icons on a dark bar. The bar is a little see-through, and Android finds the colour of the icons only for a colour of the theme. No test looked at colours.
+
+| Question | Options (chosen in bold) | Result | Reason |
+|---|---|---|---|
+| What to test | this bar; **each screen in the dark and the light theme** | A contrast of 3 or more, as WCAG counts it, for each text and icon that is on | The next mistake is in another place |
+| How | by eye; **the pixels on Android, the painted colours in the desktop client, the palette on iOS** | The desktop client had pale colours in the light theme too, in the status bar | A person looks at one theme |
+| Colours with a fixed value | keep them; **the colours of the theme** | Only what is on the black of the picture stays fixed | They do not follow the theme |

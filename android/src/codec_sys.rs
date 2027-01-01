@@ -8,10 +8,13 @@ use ndk::media::image_reader::{AcquireResult, Image, ImageFormat, ImageReader};
 use ndk::media::media_codec::{DequeuedInputBufferResult, DequeuedOutputBufferInfoResult, MediaCodec, MediaCodecDirection};
 use ndk::media::media_format::MediaFormat;
 use ndk::native_window::NativeWindow;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 use tapkvm_mobile::decoder::{Hardware, HwError, Place, Screen, Shown};
 use tapkvm_mobile::live::Frame;
 use tapkvm_mobile::memory::{self, Layout, Part, Way};
+use tapkvm_mobile::setup::{Values, first_that_opens, setups};
 use tapkvm_mobile::surface::{self, Lease, Surface};
 use tapkvm_mobile::window::copy_rows;
 use tapkvm_proto::h264::Info;
@@ -88,20 +91,36 @@ impl Screen for Window {
 
     fn open(&self, name: &str, s: &Info, way: Way) -> Result<Box<dyn Hardware>, HwError> {
         let (name, s) = (name.to_string(), *s);
+        let fewer = Arc::new(AtomicUsize::new(0));
+        let less = fewer.clone();
         let lease = self.0.open(move |win| {
-            let codec = MediaCodec::from_codec_name(&name).ok_or_else(|| format!("{name} does not open"))?;
-            let mut f = format(&s);
-            if way == Way::Buffers {
-                f.set_i32("color-format", memory::FLEXIBLE);
-            }
             let images = (way == Way::Images).then(|| images(&s)).transpose()?;
             let own = images.as_ref().map(|r| r.window()).transpose().map_err(|e| format!("image reader: {e:?}"))?;
             let on = if way == Way::Surface { Some(win) } else { own.as_ref() };
-            codec.configure(&f, on, MediaCodecDirection::Decoder).map_err(|e| format!("{name}, configure: {e:?}"))?;
-            codec.start().map_err(|e| format!("{name}, start: {e:?}"))?;
+            // A decoder that refused a setup takes no other one: each try has a new one.
+            let (codec, refused) = first_that_opens(&setups(&s), |values| {
+                let codec = MediaCodec::from_codec_name(&name).ok_or_else(|| format!("{name} does not open"))?;
+                let mut f = format(values);
+                if way == Way::Buffers {
+                    f.set_i32("color-format", memory::FLEXIBLE);
+                }
+                codec.configure(&f, on, MediaCodecDirection::Decoder).map_err(|e| format!("{name}, configure: {e:?}"))?;
+                codec.start().map_err(|e| format!("{name}, start: {e:?}"))?;
+                Ok(codec)
+            })?;
+            less.store(refused, Ordering::Relaxed);
             Ok(Codec { codec, window: (way != Way::Surface).then(|| win.clone()), images })
         })?;
-        Ok(Box::new(OnSurface { lease, size: None, colours: s.colours, rgba: Vec::new(), spare: Default::default(), way: None, came: 0 }))
+        Ok(Box::new(OnSurface {
+            lease,
+            size: None,
+            colours: s.colours,
+            rgba: Vec::new(),
+            spare: Default::default(),
+            way: None,
+            came: 0,
+            fewer: fewer.load(Ordering::Relaxed),
+        }))
     }
 }
 
@@ -112,22 +131,13 @@ fn images(s: &Info) -> Result<ImageReader, String> {
         .map_err(|e| format!("image reader: {e:?}"))
 }
 
-/// What the decoder needs to know before the first packet.
-fn format(s: &Info) -> MediaFormat {
+/// One of the setups of setup.rs.
+fn format(values: &Values) -> MediaFormat {
     let mut f = MediaFormat::new();
     f.set_str("mime", "video/avc");
-    f.set_i32("width", s.width as i32);
-    f.set_i32("height", s.height as i32);
-    // Each picture as soon as it is decoded, and before other work of the phone.
-    f.set_i32("low-latency", 1);
-    f.set_i32("priority", 0);
-    // A keyframe of a full screen of text is large.
-    f.set_i32("max-input-size", (s.width * s.height).max(1 << 20) as i32);
-    // The colours as the software decoder reads them (`tapkvm_proto::yuv`). A stream that names its own
-    // colours has the last word: BT.709 is 1, BT.601 is 4. Full range is 1, limited is 2.
-    f.set_i32("color-standard", if s.colours.bt709 { 1 } else { 4 });
-    f.set_i32("color-range", if s.colours.full { 1 } else { 2 });
-    f.set_i32("color-transfer", 3);
+    for (name, n) in values {
+        f.set_i32(name, *n);
+    }
     f
 }
 
@@ -142,6 +152,8 @@ struct OnSurface {
     way: Option<String>,
     /// Pictures that the decoder gave, and that are not on the screen yet.
     came: u64,
+    /// How many setups the decoder refused (setup.rs).
+    fewer: usize,
 }
 
 fn error(what: &str) -> impl Fn(ndk::media_error::MediaError) -> HwError + '_ {
@@ -167,7 +179,7 @@ impl Hardware for OnSurface {
     }
 
     fn take(&mut self, wait: Duration) -> Result<Option<Shown>, HwError> {
-        let Self { lease, size, colours, rgba, spare, way, came } = self;
+        let Self { lease, size, colours, rgba, spare, way, came, .. } = self;
         lease.with(|Codec { codec: c, window, images }| {
             let (mut wait, mut newest, mut count) = (wait, None, 0);
             loop {
@@ -231,7 +243,9 @@ impl Hardware for OnSurface {
     }
 
     fn way(&self) -> Option<String> {
-        self.way.clone()
+        let less = (self.fewer > 0).then(|| format!("setup {} of 3", self.fewer + 1));
+        let parts: Vec<String> = self.way.clone().into_iter().chain(less).collect();
+        (!parts.is_empty()).then(|| parts.join(", "))
     }
 }
 

@@ -16,6 +16,8 @@ fn key(w: usize, h: usize) -> Vec<u8> {
 #[derive(Clone, Default)]
 struct Plan {
     open: Option<String>,
+    /// Only the decoders with these names open.
+    only: Option<&'static [&'static str]>,
     /// The surface goes away while the decoder opens.
     gone: bool,
     put: Option<String>,
@@ -127,6 +129,9 @@ impl Screen for Phone {
         assert_eq!(st.place, Some(Place::Ready), "never on a surface that software used");
         if let Some(e) = &st.plan.open {
             return Err(HwError::Failed(e.clone()));
+        }
+        if st.plan.only.is_some_and(|o| !o.contains(&name)) {
+            return Err(HwError::Failed(format!("{name}, configure: ErrorUnknown")));
         }
         if std::mem::take(&mut st.plan.gone) {
             st.place = None;
@@ -1043,4 +1048,62 @@ fn a_way_that_does_not_open_loses_no_picture() {
     r.send(true, &key(64, 48));
     assert_eq!(r.phone.s().drawn, [(64, 48)], "software shows the same keyframe");
     assert!(r.stats().decoder.contains("as images: error -1010, in memory: error -1010"), "{}", r.stats().decoder);
+}
+
+/// Three decoders of one device. The second one is too small for 320×240.
+fn three() -> String {
+    let one = |name: &str, max: u32| CAPS.replace("c2.maker.avc.decoder", name).replace("\"maxWidth\":640", &format!("\"maxWidth\":{max}"));
+    let first = one("first", 640);
+    format!("{},\"others\":[{},{}]}}", &first[..first.len() - 1], one("small", 100), one("last", 640))
+}
+
+/// D265: a device with more than one video hardware. Each gets its turn, and no picture is lost.
+#[test]
+fn the_next_hardware_of_the_device_plays_when_the_first_one_fails() {
+    let mut r = rig(Phone::with(Plan { only: Some(&["last"]), ..Default::default() }), &three());
+    r.send(true, &key(320, 240));
+    let names = || r.phone.s().opened.iter().map(|o| o.0.clone()).collect::<Vec<_>>();
+    assert_eq!((names(), r.phone.put(), r.phone.drawn()), (vec!["last".to_string()], 1, 0));
+    assert_eq!(r.stats().decoder, "last (hardware)");
+    assert!(!r.stats().fell_back);
+    r.p.tick();
+    assert!(r.hardware_told());
+    // The next stream begins with the one that works.
+    assert_eq!(r.p.decoding.caps().unwrap().name, "last");
+}
+
+#[test]
+fn software_plays_when_each_hardware_of_the_device_fails() {
+    let mut r = rig(Phone::with(Plan { only: Some(&[]), ..Default::default() }), &three());
+    r.send(true, &key(320, 240));
+    assert_eq!((r.phone.opened(), r.phone.drawn()), (0, 1), "the picture shows at once");
+    let d = r.stats().decoder;
+    assert!(d.contains("software") && d.contains("first, configure") && d.contains("last, configure"), "{d}");
+    assert!(r.stats().fell_back);
+    assert_eq!(r.p.decoding.caps().unwrap().name, "first", "the next stream tries all again");
+}
+
+/// One that fails later, in the middle of the stream, gives its turn to the next one too.
+#[test]
+fn a_hardware_that_fails_while_it_plays_gives_the_turn_to_the_next_one() {
+    let mut r = rig(Phone::with(Plan::default()), &three());
+    r.send(true, &key(320, 240));
+    r.p.tick();
+    r.phone.s().plan.put = Some("broken".into());
+    r.send(false, &key(320, 240));
+    assert!(r.asks_for_key());
+    r.phone.s().plan.put = None;
+    r.send(true, &key(320, 240));
+    assert_eq!(r.phone.s().opened.iter().map(|o| o.0.clone()).collect::<Vec<_>>(), ["first", "last"]);
+    assert!(!r.stats().fell_back);
+}
+
+/// A first decoder without a usable size does not hide the others.
+#[test]
+fn a_decoder_without_a_usable_size_does_not_hide_the_others() {
+    let d = Decoding::default();
+    d.set_caps(&format!("{{\"name\":\"odd\",\"modes\":[],\"others\":[{CAPS}]}}"));
+    assert_eq!(d.caps().unwrap().name, "c2.maker.avc.decoder");
+    d.set_caps("");
+    assert!(d.caps().is_none());
 }

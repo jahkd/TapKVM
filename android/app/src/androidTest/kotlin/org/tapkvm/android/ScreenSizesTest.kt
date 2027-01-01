@@ -9,17 +9,25 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Arrangement
 import android.graphics.Bitmap
+import android.view.inputmethod.InputMethodManager
+import androidx.compose.material3.BottomSheetDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
@@ -132,7 +140,44 @@ class ScreenSizesTest {
             picture("$what-${next.w}x${next.h}-${next.font}")
             bad += faults(what, next) + also(next)
         }
+        // D268: the colours do not depend on the size, so one narrow and one wide screen show them.
+        val before = m.theme
+        for (theme in listOf(Theme.Dark, Theme.Light)) for (next in listOf(devices.first(), devices.last())) {
+            rule.runOnIdle { d = next; m.chooseTheme(theme) }
+            rule.waitForIdle()
+            bad += also(next) + pale("$what in $theme on ${next.name}").also { if (it.isNotEmpty()) picture("pale-$what-$theme-${next.w}x${next.h}") }
+        }
+        rule.runOnIdle { m.chooseTheme(before) }
         assertTrue(bad.joinToString("\n"), bad.isEmpty())
+    }
+
+    /** Each text and icon that does not stand out from what is behind it: less than 3 as WCAG counts it. */
+    private fun pale(what: String): List<String> {
+        // The keyboard of Android is in front of the lower part of the screen: it is not the app.
+        val view = (screen().fetchSemanticsNode().root as ViewRootForTest).view
+        rule.runOnIdle { view.context.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(view.windowToken, 0) }
+        rule.waitUntil(5_000) { view.rootWindowInsets?.isVisible(android.view.WindowInsets.Type.ime()) != true }
+        rule.waitForIdle()
+        val root = screen().fetchSemanticsNode()
+        val shot = screen().captureToImage().toPixelMap()
+        val density = rule.density.density
+        fun parents(n: SemanticsNode) = generateSequence(n) { it.parent }
+        fun light(c: Color) = c.copy(alpha = 1f).luminance() + 0.05f
+        val inks = SemanticsMatcher.keyIsDefined(SemanticsProperties.Text) or SemanticsMatcher.keyIsDefined(SemanticsProperties.ContentDescription)
+        return rule.onAllNodes(inks, useUnmergedTree = true).fetchSemanticsNodes().mapNotNull { n ->
+            val b = n.boundsInRoot
+            val name = (n.config.getOrNull(SemanticsProperties.Text)?.joinToString() ?: n.config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString()).orEmpty()
+            // What is off may be pale. The picture of the box is no text and no icon.
+            if (name.isBlank() || parents(n).any { it.config.contains(SemanticsProperties.Disabled) } || parents(n).last().id != root.id) return@mapNotNull null
+            if (b.width < 6 * density || b.height < 6 * density || (b.height > 160 * density && !n.config.contains(SemanticsProperties.Text))) return@mapNotNull null
+            val seen = HashMap<Color, Int>()
+            for (y in b.top.toInt().coerceAtLeast(0) until b.bottom.toInt().coerceAtMost(shot.height)) {
+                for (x in b.left.toInt().coerceAtLeast(0) until b.right.toInt().coerceAtMost(shot.width)) seen.merge(shot[x, y], 1, Int::plus)
+            }
+            val back = light(seen.maxByOrNull { it.value }?.key ?: return@mapNotNull null)
+            val best = seen.keys.maxOf { maxOf(light(it), back) / minOf(light(it), back) }
+            if (best < 3f) "$what: '$name' has a contrast of $best" else null
+        }
     }
 
     /** The bars and the camera of `d`, not those of the phone that runs the test: held wide, the camera is at the side. */
@@ -249,6 +294,7 @@ class ScreenSizesTest {
     }
 
     /** The menu of the open box: every function is there, and little of it is out of view (D257). */
+    @OptIn(ExperimentalMaterial3Api::class)
     @Test
     fun theMenuOfTheOpenBox() {
         watch(control = true)
@@ -274,8 +320,11 @@ class ScreenSizesTest {
                 if (height > most) add("more on ${d.name}: $height dp high, more than $most")
             }
         }) {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                Column(Modifier.widthIn(max = 640.dp).padding(horizontal = 20.dp).testTag("more"), verticalArrangement = Arrangement.spacedBy(12.dp)) { More(m) }
+            // The colour of the sheet that the menu is on.
+            Surface(color = BottomSheetDefaults.ContainerColor) {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Column(Modifier.widthIn(max = 640.dp).padding(horizontal = 20.dp).testTag("more"), verticalArrangement = Arrangement.spacedBy(12.dp)) { More(m) }
+                }
             }
         }
     }

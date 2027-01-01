@@ -69,6 +69,9 @@ pub mod surface;
 /// Pictures of a hardware decoder that come in memory: where their colours are (D244).
 pub mod memory;
 
+/// The setups for the video hardware (setup.rs).
+pub mod setup;
+
 /// The desktop client's stand-in box (HTTPS and the stream WebSocket, played from a script).
 #[cfg(test)]
 #[path = "../../tapkvm-client/src/tests/fake_server.rs"]

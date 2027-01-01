@@ -585,6 +585,8 @@ private fun FullScreenDock(m: AppModel, keyboard: Boolean, toggleKeyboard: () ->
     Surface(
         shape = MaterialTheme.shapes.extraLarge,
         color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f),
+        // Android knows the colour of the icons only for a colour of the theme, and this one is see-through.
+        contentColor = MaterialTheme.colorScheme.onSurface,
         tonalElevation = 3.dp,
         modifier = Modifier.testTag("dock"),
     ) {

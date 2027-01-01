@@ -98,7 +98,7 @@ class TapKvmActivity : ComponentActivity() {
         // The first list of the decoders takes a moment. A stream that is faster starts in software.
         // Another version of Android can have a better decoder: the app then looks again.
         model.system = Build.FINGERPRINT
-        background.run({ runCatching { limits(hardwareDecoder(videoDecoders()), model.wrongColours) }.getOrDefault("") }) { Engine.videoHardware(it) }
+        background.run({ runCatching { hardware(videoDecoders(), model.wrongColours) }.getOrDefault("") }) { Engine.videoHardware(it) }
         model.askLocalNetwork = { ask(Permit.Nearby) }
         model.askPermit = ::ask
         model.androidSettings = ::openAppSettings

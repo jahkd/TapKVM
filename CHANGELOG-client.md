@@ -11,9 +11,17 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ## [1.7.3] - 2027-01-01
 
+### Added
+
+- **Desktop: *Video decoding* is in the *View* menu too (D267).** You can change between *Automatic*, *Hardware* and *Software* while you watch. The menu also shows what is in use now. The phone apps have this in *More*.
+
 ### Fixed
 
+- **Android app: the bar in full screen has light icons in the dark theme (D268).** They were black on a dark bar.
+- **Desktop: the status bar is easy to read in the light theme (D268).** The dots and the text for an unencrypted link were too pale.
+
 - **Android app: you can drag with a touchpad on FydeOS (D264).** Some touchpads name the button only in the press. Others name it only in the movement. The app then released the button at the first movement, or turned the wheel. Now the button stays down until you release it.
+- **Android app: the video hardware of more devices works (D265).** Some decoders refused to start, because the app asked them for a low delay. The app then used software. Now it asks again with fewer settings. A tablet with a Spreadtrum chip reported this fault. If a device has more than one video hardware, each one gets its turn before the software.
 - **Android app: the first drag after *Take control* works with the relative mouse type (D264).** The app captured the mouse while the button was down. Now it captures the mouse after the click.
 
 ## [1.7.2] - 2027-01-01

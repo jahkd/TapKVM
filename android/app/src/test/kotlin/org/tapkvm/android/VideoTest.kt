@@ -18,9 +18,44 @@ class VideoTest {
         val plain = decoder("c2.maker.avc.decoder")
         val fast = decoder("c2.maker.avc.decoder.low_latency", lowLatency = true)
         val secret = decoder("c2.maker.avc.decoder.secure", lowLatency = true)
-        assertEquals(fast, hardwareDecoder(listOf(soft, secret, plain, fast)))
-        assertEquals("the order of Android", plain, hardwareDecoder(listOf(soft, plain, decoder("c2.other"))))
-        assertNull(hardwareDecoder(listOf(soft, secret)))
+        assertEquals(listOf(fast, plain), hardwareDecoders(listOf(soft, secret, plain, fast)))
+        assertEquals("the order of Android", listOf("c2.maker.avc.decoder", "c2.other"), hardwareDecoders(listOf(soft, plain, decoder("c2.other"))).map { it.name })
+        assertEquals(emptyList<VideoDecoder>(), hardwareDecoders(listOf(soft, secret)))
+    }
+
+    /** D265: the engine tries each hardware of the device. */
+    @Test
+    fun theEngineGetsEachHardwareDecoder() {
+        val all = listOf(decoder("c2.android.avc.decoder", hardware = false), decoder("plain"), decoder("x.secure"), decoder("fast", lowLatency = true), decoder("plain"), decoder("other"))
+        val o = JSONObject(hardware(all))
+        assertEquals("fast", o.getString("name"))
+        val others = o.getJSONArray("others")
+        assertEquals(listOf("plain", "other"), (0 until others.length()).map { others.getJSONObject(it).getString("name") })
+        assertEquals("", hardware(all.take(1)))
+        assertTrue(JSONObject(hardware(all, memory = true)).getBoolean("memory"))
+    }
+
+    @Test
+    fun aDecoderThatAndroidCannotDescribeDoesNotHideTheOthers() {
+        assertEquals(listOf(2, 4), eachThatAnswers(listOf(1, 0, 2)) { if (it == 0) error("no size") else it * 2 })
+    }
+
+    /** The rate that counts: what the maker measured, but a slow measurement does not rule 720p out. */
+    @Test
+    fun aSlowMeasurementLeavesTheSmallPicture() {
+        assertEquals(60, usableRate(1920, 1080, 120.0, 60.0))
+        assertEquals(20, usableRate(1920, 1080, 60.0, 20.0))
+        assertEquals(30, usableRate(1280, 720, 60.0, 20.0))
+        assertEquals(20, usableRate(1280, 720, 24.0, 20.0))
+        assertEquals(60, usableRate(1280, 720, 60.0, null))
+    }
+
+    /** Some decoders take only sizes that 16 divides: 1088 lines for a picture with 1080. */
+    @Test
+    fun aSizeThatNeedsSixteensIsTaken() {
+        assertEquals(1920 to 1088, sizeTaken(1920, 1080) { w, h -> w % 16 == 0 && h % 16 == 0 })
+        assertEquals(1920 to 1080, sizeTaken(1920, 1080) { _, _ -> true })
+        assertNull(sizeTaken(3840, 2160) { w, _ -> w <= 1920 })
     }
 
     @Test
