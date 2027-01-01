@@ -11,7 +11,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ### Changed
 
-- **Share diagnostics is a setting of each box (D263).** It was one switch for all boxes. It is off for each box until you turn it on. The old switch does not count, because the box now keeps the last 10 connections of the device for 30 days. Turn the switch off, and the box deletes them. To keep them, the box needs the next server release.
+- **Share diagnostics is a setting of each box (D263).** It was one switch for all boxes. It is off for each box until you turn it on. The old switch does not count, because the box now keeps the last 10 connections of the device for 30 days. Turn the switch off, and the box deletes them. The box needs 1.7.2 too.
 - **The app sends the first numbers about the stream after six seconds (D263)**, and then each ten seconds.
 - **Phones and tablets: software decoding starts after about 5 seconds if the video hardware shows no picture (D263).** Before, it could take about 7 seconds.
 

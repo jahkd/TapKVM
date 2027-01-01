@@ -2,7 +2,7 @@
 
 **Read this first when you take over.** Keep it current. A person who changes the state, priorities or known issues updates this file in the same commit.
 
-*Last updated: 2027-01-01 (D1–D263, server release 1.7.1, client release 1.7.1: each program finds the releases of its own part (D179). The admin page (D180) and the Android app (D183) fit more screens, and the desktop client has a new look (D182). GitHub builds production only (D181). The admin page opens over the internet from the apps (D185), and Remote Desktop and VNC are gone (D186). Each part has its own version, changelog, tag and release (D190), and a joint release can have the files of both (D199).)*
+*Last updated: 2027-01-01 (D1–D263, server release 1.7.2, client release 1.7.2: each program finds the releases of its own part (D179). The admin page (D180) and the Android app (D183) fit more screens, and the desktop client has a new look (D182). GitHub builds production only (D181). The admin page opens over the internet from the apps (D185), and Remote Desktop and VNC are gone (D186). Each part has its own version, changelog, tag and release (D190), and a joint release can have the files of both (D199).)*
 
 ## Now (state in one screen)
 
@@ -71,6 +71,7 @@
 - **1.4.0 (D191–D199), 2026-12-26:** the server, the clients and the first joint release. The two changelogs have the summary. GitHub gave no macOS runner in two tries, so the disk image was built on a MacBook from the tag. The other files are from CI.
 - **1.5.0 (D200–D209), 2026-12-27:** the server, the clients and the joint release. The two changelogs have the summary. GitHub gave no macOS runner in two tries, so the disk image was built on a MacBook from the commit of the tag. The other files are from CI.
 - **1.5.1 (D210–D213), 2026-12-27:** the server, the clients and the joint release. Capture cards get only a mode that they have, and have a setting for it. The keyboard adapter fits the voltage of the board. 74 boards have a profile (`docs/BOARDS.md`). Only the Linux client has a change: a corrected copy of `zbus` (D213). GitHub gave no macOS runner in two tries, so the disk image was built on a MacBook from the commit of the tag. No capture card, Pico or new board was here for a test. The capture card test used the kernel module `vivid`.
+- **1.7.2 (D263), 2027-01-01:** the server, the clients and the joint release. The box keeps the diagnostics of a device that allows it, and each box has its own switch. The first report comes sooner, and so does the change to software on phones.
 - **1.7.1 (D245–D262), 2027-01-01:** the server, the clients and the joint release. The box updates a Pico over the serial wires, and a Pico runs only signed firmware. The remote mouse, the sound and the setup hotspot work with more sources and phones. The apps find boxes and use the video hardware on FydeOS.
 - **1.7.0 (D224–D244), 2027-01-01:** the server, the clients and the joint release. The admin page is a Vue project now, and apt and dnf follow each update package. The Android app plays the sound of the box. It takes snapshots and records, and a page shows its permissions. It has the functions of the desktop client. A recording of the apps is one video file. An app for iPhone and iPad uses the same engine, and it builds from the source. The clients keep their layout with large text. The Android app corrects wrong colours of the video hardware (D244). GitHub gave no macOS runner, so a MacBook built the disk image from the tag. The two changelogs have the summary.
 - **1.6.1 (D214–D223), 2026-12-30:** the server, the clients and the joint release. The two changelogs have the summary. The tags of 1.6.0 never had a public release, so 1.6.1 has all its changes. GitHub gave no macOS runner in two tries, so the disk image was built on a MacBook from the commit of the tag.
@@ -105,7 +106,7 @@ Before the reinstall, the 1.0.0 development build passed 21 feature checks on th
   - Pico 2: copy the UF2 file and do *Test the adapter*. The Pico passed with 1.7.1.
   - `zbus`: read its security notices before each release, because cargo-deny does not check a copy. Remove the copy when `accesskit_unix` uses `zbus` 6.9.0 or later (`third_party/README.md`).
   - A USB card that is connected but gives no frames for about 2 minutes: the box changes to the software encoder until the next restart. A correction must tell a fault of the card from a fault of the encoder.
-- **After 1.7.1 (D263), with the next step for each:**
+- **In 1.7.2 (D263), with the next step for each:**
   - Kept diagnostics: turn on *Share diagnostics* on a phone, open the box for ten seconds and close it. Then read *Clients & users*, *Devices*, *Diagnostics*.
   - The change to software after about 5 seconds: select *Hardware* on a tablet whose hardware shows no picture.
 - **In 1.7.1 (D245–D262), with the next step for each:**
