@@ -93,6 +93,8 @@ pub struct InputInfo {
     pub va_driver: Option<String>,
     /// Plain-language diagnosis when there is no picture (G6).
     pub hint: Option<String>,
+    /// The source protects its picture with HDCP (D258). `None`: the receiver did not say it.
+    pub protected: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]

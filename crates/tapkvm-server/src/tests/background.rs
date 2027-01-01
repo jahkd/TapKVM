@@ -645,6 +645,9 @@ async fn an_mc_centric_receiver_is_driven_through_its_bridge_subdevice() {
         assert_eq!(v4l2::get_ctrl("/dev/video7", "audio_sampling_rate").await, None);
         assert_eq!(v4l2::protected("/dev/video7").await, Some(true), "the last report counts");
         assert_eq!(v4l2::protected("/dev/v4l-subdev1").await, None, "no report");
+        let (app, _rx) = crate::tests::test_app();
+        crate::input::read_protection(&app, "/dev/video7").await;
+        assert_eq!(app.input.lock().unwrap().protected, Some(true), "the dashboard shows it (D258)");
         assert_eq!(v4l2::capture_format("/dev/video7").await, v4l2::CaptureFormat { pixel: Some("UYVY"), colorimetry: Some("bt709") });
         let mode = v4l2::read_card_mode("/dev/video7", 1920, 1080, 30).await.unwrap();
         assert_eq!((mode.format, mode.width, mode.fps), ("MJPG", 1920, 30));

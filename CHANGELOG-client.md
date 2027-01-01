@@ -70,6 +70,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 This is the first public release of the 1.6 series. Text that names 1.6.0 means this version.
 
+This section also has the changes of 1.3.1, 1.3.2, 1.4.0, 1.5.0 and 1.5.1. The newest are first.
+
 ### Added
 
 - **The video hardware of your device can decode the picture (D215).** This needs less processor time, and large pictures play better. If the hardware has a fault, the app changes to software and tells you.
@@ -78,39 +80,6 @@ This is the first public release of the 1.6 series. Text that names 1.6.0 means 
 - **Larger and faster pictures:** each app tells the box what it can play. With a box of 1.6.1, that is up to 1080p60, 1440p60 or 4K at 30.
 - **Windows: a setup program (D219).** `tapkvm-client-<version>-windows-x64-setup.exe` or `-arm64-setup.exe` installs the app without administrator rights. It takes over an installation of `install.ps1`, and your boxes and settings stay. The app then updates itself as before, and *Settings → Apps* shows the correct version.
 - The statistics show the decoder, the size of the picture and the reason if the hardware is not in use.
-
-### Changed
-
-- Windows: the zip has the app without an installation. `install.ps1` is not in it any more. An app that was installed with it updates itself as before.
-
-### Fixed
-
-- Streams of a box with an AMD encoder (VA-API) lost most of their pictures in the desktop app, and some in the Android app.
-- Wrong colours for streams with BT.709 or full range, for example 1080p from an NVIDIA encoder. All apps now show the same colours.
-- At 60 pictures a second, the picture could stop for about half a second after the start.
-- After damaged data, the picture comes back at the next keyframe.
-- The x64 apps for Windows and Linux decode faster in software. They were built without the assembly code of OpenH264.
-
-### Security
-
-- Linux: an update of `zvariant`, which the client uses for screen readers on the same computer (RUSTSEC-2026-0741).
-
-## [1.5.1] - 2026-12-27
-
-### Changed
-
-- This version has the same number as the server, so that one release has all the files. Only the Linux app has a change. The Windows, macOS and Android apps are built again without one.
-
-### Security
-
-- **Linux: a message from another program cannot stop the screen reader support.** RUSTSEC-2026-0724, D213. Before, one D-Bus message of an unknown kind stopped it until a restart of the app. The server does not have this fault.
-
-## [1.5.0] - 2026-12-26
-
-This section also has the changes of 1.3.1, 1.3.2 and 1.4.0. The newest are first.
-
-### Added
-
 - **Desktop: an installed update starts by itself (D198).** A full-screen display starts the new version after a notice of 10 seconds. A window that shows a box does this after 10 minutes without use. It never does this while you control or record. The same box opens again in the same window. *Install updates automatically* in Preferences turns this off.
 - **Mac: the app updates itself.** The client replaces the whole app from the signed disk image. If it cannot do this, you get the disk image in Downloads, as before.
 - **Linux packages: the .deb and .rpm update without a password.** The packages have a small update service. When your client finds a new version, it asks this service. The service gets the release itself, checks its signature and installs only a higher version of the client. Install this version by hand, because older packages do not have the service. To turn it off: `sudo systemctl disable --now tapkvm-client-update.path`.
@@ -121,6 +90,8 @@ This section also has the changes of 1.3.1, 1.3.2 and 1.4.0. The newest are firs
 
 ### Changed
 
+- Windows: the zip has the app without an installation. `install.ps1` is not in it any more. An app that was installed with it updates itself as before.
+- This version has the same number as the server, so that one release has all the files. Only the Linux app has a change. The Windows, macOS and Android apps are built again without one.
 - Each new installation has its own default device name, for example "office-pc (7f3a)" (D207). Two phones or computers with one name are now two devices, and you can revoke one of them. Devices that are signed in keep their name.
 - *Forget* says that the sign-in stays valid on the box until an administrator removes the device.
 - After you forget the default box, the next box can become the default.
@@ -133,6 +104,11 @@ This section also has the changes of 1.3.1, 1.3.2 and 1.4.0. The newest are firs
 
 ### Fixed
 
+- Streams of a box with an AMD encoder (VA-API) lost most of their pictures in the desktop app, and some in the Android app.
+- Wrong colours for streams with BT.709 or full range, for example 1080p from an NVIDIA encoder. All apps now show the same colours.
+- At 60 pictures a second, the picture could stop for about half a second after the start.
+- After damaged data, the picture comes back at the next keyframe.
+- The x64 apps for Windows and Linux decode faster in software. They were built without the assembly code of OpenH264.
 - **Two windows of the desktop client changed each other's list (D207).** A window does not bring back a box that another window removed. It does not lose a box that another window added.
 - **An unknown choice in the settings made all saved boxes go away (D207).** The default now replaces it. This can be a theme, picture size or pointer of a later version. In the Android app, such a choice stopped the start.
 - A change that cannot be written, for example with a full disk, stays in the window. The client writes it with the next change.
@@ -157,6 +133,8 @@ This section also has the changes of 1.3.1, 1.3.2 and 1.4.0. The newest are firs
 
 ### Security
 
+- Linux: an update of `zvariant`, which the client uses for screen readers on the same computer (RUSTSEC-2026-0741).
+- **Linux: a message from another program cannot stop the screen reader support.** RUSTSEC-2026-0724, D213. Before, one D-Bus message of an unknown kind stopped it until a restart of the app. The server does not have this fault.
 - If an address leads to another of your saved boxes, the certificate warning names that box. Through the tunnel, you cannot accept its certificate (D207).
 - If a damaged settings file is kept, the client tells you where it is, because it can contain sign-ins.
 

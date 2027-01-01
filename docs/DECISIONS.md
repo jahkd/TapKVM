@@ -4037,3 +4037,15 @@ On a phone, *More* was a list of 20 rows, about 1600 dp high. The screen of a ph
 | The names | new short names; **the names of the desktop client** | No change | The apps stay the same |
 
 A test on each screen size checks that all functions are there and that the menu stays low.
+
+## D258 — The dashboard shows the copy protection, without a switch (2027-01-01)
+
+The question was if a setting can ask the source to send no HDCP. There is nothing to switch. The Linux driver of the C790 (TC358743) never offers HDCP, and no program can change that. The driver of the RK3588 input keeps it off. In a USB capture card, its own firmware decides.
+
+| Question | Options (chosen in bold) | Result | Reason |
+|---|---|---|---|
+| A setting | a switch that does nothing; **a line on the dashboard** | *Copy protection* in the card *HDMI input* | The person sees if the source is the cause, and where to change it |
+| When to ask the receiver | each second; **3 seconds after the signal locks**, and when the picture becomes black | One question for each lock | Each answer puts a report of about 40 lines into the kernel log |
+| Devices that do not tell | hide the line; **say so** | *The capture device does not tell* | An empty place looks like "not protected" |
+
+TapKVM does not remove a protection.

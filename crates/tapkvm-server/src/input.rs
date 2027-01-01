@@ -210,6 +210,8 @@ struct Sup {
     last_reload: Instant,
     /// Consecutive "signal present, no frames" failures (HDCP heuristic, G6).
     no_picture: u32,
+    /// The question of `ask_protection` that waits.
+    asking: Option<tokio::task::JoinHandle<()>>,
     /// The mode the HDMI receiver last reported (width, height, frames a second).
     source: Option<(u32, u32, u32)>,
     /// The mode may still change: read it until it stays the same.
@@ -261,6 +263,13 @@ fn error_text(lines: &VecDeque<String>) -> String {
 
 fn edid_path(app: &App) -> std::path::PathBuf {
     app.cfg.server.data_dir.join("edid.txt")
+}
+
+/// What the receiver says about the protection of the source, kept for the dashboard (D258).
+pub(crate) async fn read_protection(app: &App, device: &str) -> Option<bool> {
+    let p = v4l2::protected(device).await;
+    app.input.lock().unwrap().protected = p;
+    p
 }
 
 impl Sup {
@@ -338,13 +347,36 @@ impl Sup {
         }
     }
 
+    /// Ask a C790 if the source protects its picture (D258). One time for each lock: every question
+    /// puts a report into the kernel log. A lock that lasts less than 3 s is not worth one.
+    fn ask_protection(&mut self) {
+        self.stop_asking();
+        if self.backend == Backend::Tc358743 {
+            let (app, device) = (self.app.clone(), self.device.clone());
+            self.asking = Some(tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_secs(3)).await;
+                read_protection(&app, &device).await;
+            }));
+        }
+    }
+
+    fn stop_asking(&mut self) {
+        if let Some(t) = self.asking.take() {
+            t.abort();
+        }
+    }
+
     fn mark_lost(&mut self, why: &str) {
         if self.lost_since.is_none() {
             self.lost_since = Some(Instant::now());
             self.lost_error_logged = false;
             warn!("HDMI input lost: {why}");
-            self.app.input.lock().unwrap().lost_since = Some(crate::db::unix_now());
+            let mut i = self.app.input.lock().unwrap();
+            i.lost_since = Some(crate::db::unix_now());
+            // The next source can be another one.
+            i.protected = None;
         }
+        self.stop_asking();
         self.set_input(InputState::Lost);
         self.app.hub.clear_gop();
         if let Some(t) = self.lost_since
@@ -873,6 +905,7 @@ impl Sup {
                         }
                         self.set_input(InputState::Locked);
                         self.mark_recovered();
+                        self.ask_protection();
                         unstable_logged = false;
                     }
                 }
@@ -956,6 +989,8 @@ impl Sup {
                     if flat_secs == FLAT_AFTER {
                         info!("the source sends a flat (black) picture: {kbps} kbit/s for {FLAT_AFTER} s");
                         self.set_hint(Some(flat_hint));
+                        // Some sources go black when the protection starts.
+                        self.ask_protection();
                     } else if flat_secs == 0 && self.app.input.lock().unwrap().hint.as_deref() == Some(flat_hint.as_str()) {
                         self.set_hint(None);
                     }
@@ -1083,7 +1118,7 @@ impl Sup {
             let tc = self.backend == Backend::Tc358743;
             let fast = self.source.filter(|&(w, h, f)| tc && crate::diagnose::near_limit(w, h, f));
             let enough = self.no_picture >= crate::diagnose::NO_PICTURE_THRESHOLD;
-            let protected = if tc && enough { v4l2::protected(&self.device).await } else { None };
+            let protected = if tc && enough { read_protection(&self.app, &self.device).await } else { None };
             if let Some((w, h, f)) = fast.filter(|_| enough && protected != Some(true)) {
                 // D130: a mode at the board's limit explains a missing picture better than HDCP.
                 self.set_hint(Some(crate::diagnose::no_picture_near_limit(w, h, f)));
@@ -1486,6 +1521,7 @@ pub async fn run(app: Arc<App>, mut cmds: mpsc::Receiver<SupervisorCmd>) {
         rescans: 0,
         last_reload: Instant::now(),
         no_picture: 0,
+        asking: None,
         source: None,
         unsteady: false,
         renegotiated: 0,
@@ -1683,6 +1719,7 @@ mod sup_tests {
             rescans: 0,
             last_reload: Instant::now(),
             no_picture: 0,
+            asking: None,
             source: None,
             unsteady: false,
             renegotiated: 0,

@@ -1,5 +1,6 @@
 import { type VueWrapper, flushPromises } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { copyProtection } from '@/lib/protection'
 import { poll, status } from '@/lib/status'
 import { fakeBox, openPage } from '@/test/box'
 import Dashboard from './dashboard.vue'
@@ -22,6 +23,20 @@ let box: ReturnType<typeof fakeBox>
 let w: VueWrapper
 beforeEach(() => { box = fakeBox(answers(), ALL); status.value = stat as any })
 afterEach(() => { w?.unmount(); status.value = null as any })
+
+describe('copy protection (D258)', () => {
+  it.each([
+    ['locked', 'tc358743', false, 'Not protected'],
+    ['locked', 'tc358743', true, 'Protected (HDCP): turn HDCP off on the source'],
+    ['lost', 'tc358743', true, 'Protected (HDCP): turn HDCP off on the source'],
+    ['locked', 'tc358743', null, 'Not known yet'],
+    ['locked', 'uvc', null, 'The capture device does not tell'],
+    ['locked', 'hdmirx', undefined, 'The capture device does not tell'],
+    ['lost', 'tc358743', false, null],
+    ['lost', 'uvc', null, null],
+    ['locked', 'test', null, null],
+  ])('%s, %s, %s: %s', (state, backend, value, text) => expect(copyProtection(state, { backend, protected: value })).toBe(text))
+})
 
 describe('dashboard', () => {
   it('shows the state of the box', async () => {

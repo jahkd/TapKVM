@@ -13,6 +13,7 @@ import { guard } from '@/lib/guard'
 import { useLoad } from '@/lib/load'
 import { needrestartChip } from '@/lib/needrestart'
 import { diskWords, fmtBytes, fmtDisk, levelNote, recLabel, recToggleNext, secondText } from '@/lib/pure.js'
+import { copyProtection } from '@/lib/protection'
 import { can } from '@/lib/session'
 import { poll, refreshStatus, status } from '@/lib/status'
 import { notInstalled, tool, tools, useTools } from '@/lib/tools'
@@ -41,7 +42,7 @@ const input = computed<Rows>(() => {
   return i ? [
     ['Source', i.source ? `${i.source[0]}×${i.source[1]} @ ${i.source[2]} fps` : '–'], ['Capture', `${i.backend} → ${i.encoder}${i.zero_copy ? ' (zero-copy)' : ''}`], ['EDID', i.edid_profile],
     ['Delivered', `${(i.delivered_fps || 0).toFixed(0)} fps`], ['Pipeline restarts', i.restarts], ['Recovery attempts', i.failures || '0'], ['Lost since', i.lost_since && fmtTime(i.lost_since)],
-    ['Last error', i.last_error], ['Diagnosis', s.value.stream.input !== 'locked' ? i.hint : null],
+    ['Last error', i.last_error], ['Diagnosis', s.value.stream.input !== 'locked' ? i.hint : null], ['Copy protection', copyProtection(s.value.stream.input, i)],
   ] : []
 })
 const stream = computed<Rows>(() => {

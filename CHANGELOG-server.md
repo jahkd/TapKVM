@@ -18,7 +18,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - **TapKVM changes the speed of a CH9329 (D247)**, and it says why the module refused a command.
 - **Pico W and Pico 2 W** use the files of the Pico and the Pico 2.
 - **`setup-pi.sh --serial-adapter` sets up a Raspberry Pi 5, 400 and 500 (D253).**
-- **The dashboard shows the sound rate of the source, and silence (D251).** With a C790, it also says if the source protects its video (HDCP).
+- **The dashboard shows the sound rate of the source, and silence (D251).** With a C790, *Copy protection* says if the source protects its video with HDCP (D258).
 
 ### Changed
 
@@ -72,6 +72,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 This is the first public release of the 1.6 series. Text that names 1.6.0 means this version.
 
+This section also has the changes of 1.3.1, 1.3.2, 1.4.0, 1.5.0 and 1.5.1. The newest are first.
+
 ### Added
 
 - **Video above 1080p at 30 (D216):** 1080p60, 1200p60, 1440p60 and 4K at 30, if the source, the encoder and the viewers can do it. A Raspberry Pi keeps its levels. The largest sizes need a higher uplink budget, and the settings page shows how much.
@@ -86,6 +88,31 @@ This is the first public release of the 1.6 series. Text that names 1.6.0 means 
   FAT. The new job *Read test of the system disk* reads the whole disk once a month, slowly, and
   finds places that cannot be read.
 - For developers: `scripts/test-soak.sh` and `scripts/test-streams.sh`, and release scripts for each kind of release (D214).
+- **More boards (D210).** 74 boards have a profile now. The new ones are from Orange Pi, Radxa, NanoPi, ODROID, Khadas, Libre Computer, NVIDIA, Pine64 and others. Only boards with current support from Armbian or the brand are in the list. The list is in `docs/BOARDS.md`.
+- **Capture card mode (D212).** *Settings → Video & audio* shows the sizes and frame rates of a connected USB or PCIe capture card. Select one, or keep *Automatic*. The command line has the same setting: `video.card_mode`.
+- **The right keyboard adapter.** For a board that cannot be a USB keyboard itself, the admin page and `admin kvm status` say which adapter fits. For 3.3 V pins this is a Raspberry Pi Pico or Pico 2, and for 5 V pins an Arduino Micro. With a logic level converter, you can use each of them. The wiring guide has a drawing for the converter.
+- **Keyboard and mouse bridge for the Raspberry Pi Pico and Pico 2 (D202).** The release has a UF2 file for each board. Hold BOOTSEL, connect the board and copy the file. The wires need no resistors ([WIRING.md](docs/WIRING.md)). It has only passed tests on a computer. The licence texts of its parts are in `tapkvm-hid-bridge-<version>-licenses.txt`.
+- **`setup-pi.sh --no-wifi` keeps Wi-Fi off (D200).** Updates keep the choice. `--wifi` turns it on again.
+- [WIRING.md](docs/WIRING.md) shows each wire of a Raspberry Pi, a C790 and an Arduino Micro in large drawings. It has the safe wire for the answer of a 5 V Arduino.
+- The admin page and `admin kvm status` give the USB port of an Arduino a mark in the list of serial ports. The bridge sketch does not read keys from that port (D201).
+- **A warning when the data of a box starts in another box (D205).** This occurs with a copied card or disk. Nothing is locked. On a PC, the root helper gives a digest of the serial number. TapKVM does not send or store the number.
+- The remote access card tells you when remote access is off, but the box still has a tunnel token. *Turn remote access off* deletes it (D206).
+- An alert comes when the tunnel has no connection for some minutes (D206).
+- A step back to the previous version gives an alert (D208).
+- `tapkvm-server remote-access` prints if remote access is on (D206).
+- `setup-pi.sh --reset` writes the reset to the audit trail and keeps a copy of the trail in `/root`. If it cannot do this, it shows a warning (D203).
+- **One download with the server and the clients (D199).** When both have the same version, the release `v<version>` holds the files of both. GitHub marks it "Latest". The separate releases stay.
+- The Security checks page shows whether TapKVM installs its own updates.
+- **System updates (D197).** The root helper can install all updates of the system as a separate job. It uses apt, dnf or pacman. The job has low priority, and nothing stops it in the middle of an installation. It keeps your config files and stays on the same release of the distribution. The packages of TapKVM stay out of it, because only a signed update changes them. If the power fails, the next run repairs the packages.
+- **All other system updates** in System → Jobs (D197). The job is off by default. It installs once a month in a window that you choose: the first Sunday, 03:00 to 05:00, at first. It waits during a recording or a backup, and when space, voltage or the clock are not right.
+- **Restart after system updates** (D197): ask (the default), by itself in the window, or never. It never comes by itself while someone controls, records or watches. All apps get a notice 5 minutes before, and people with the right to take control can postpone it. After the start, TapKVM checks that everything works.
+- System → Jobs has a card for these updates: day, times, restart choice, *Run now*, the changed packages with both versions, and the log (D197). A waiting restart has *Restart now* and *Later*. The countdown is on every page of the admin page.
+- `tapkvm-server admin updates` does the same from a shell: `status`, `schedule`, `run`, `log`, `restart` and `postpone` (D197).
+- System → Jobs shows the automatic security updates of the system: on or off, what they install, the last and the next run (D197).
+- **The installer sets up the serial pins for a keyboard and mouse adapter (D195).** The option is `setup-pi.sh --serial-adapter`. It is for the Raspberry Pi Zero 2 W, 3 and 4. The adapter is an Arduino Micro, a Pico or a CH9329. The serial console and Bluetooth go off. Updates keep the setting.
+- **The box notices a new IP address (D192).** The bell and the audit trail show it, and the signed-in apps get the address. Home Assistant, audit forwarding and syslog connect again at once. An outgoing alert is optional: Settings → Integrations → *New network address*.
+- **The box notices that its card runs in another board (D193).** An alert says what to check. The power buttons stay off until an administrator confirms their pins (Settings → Remote control → Power, or `admin power confirm-pins`).
+- **A new hostname works without a restart (D193).** The links, the network search and Home Assistant get the new name. The certificate stays, so the apps show no warning.
 
 ### Changed
 
@@ -96,6 +123,30 @@ This is the first public release of the 1.6 series. Text that names 1.6.0 means 
 - While nobody watches for a minute, the box makes 1080p at 30 at most. The best quality comes back with the first viewer that can play it, or with a recording.
 - Above 1080p at 30, viewers that come and go do not start the video again and again. Each time that a viewer ends the best quality soon after its return, the next return comes later, after at most 10 minutes. The dashboard shows the reason and the time.
 - `tapkvm-server pipeline` prints the command that the server runs now, with the settings of the admin page.
+- **No capture card at the start:** TapKVM waits for the card, and the dashboard shows this. Before, it sent the test pattern until a restart.
+- *HDMI input mode* shows only for boards that use it. A capture card has *Capture card mode* in its place.
+- An adapter with one-way wiring now shows "ready" and a plain note (D201). Before, "no answer" looked like a fault. A missing port, a failed write and a wrong answer are still errors.
+- The dashboard says where the settings of a board come from, and how many of them are not confirmed. Before, it said "untested".
+- **A factory reset also deletes the TLS certificate and its key (D203).** A box after a reset is a new box for the apps. Each app and browser shows its warning one time.
+- `POST /api/backup/run` needs the permission `system.manage` and an unlock, as the other backups do (D204). Change a script that used it with `settings.manage` only.
+- A video mode above the limit of the board is accepted for that board only. In another board, TapKVM asks again (D204).
+- A version that you went back from does not install itself again at night (D208). *Download and install* can still install it.
+- The deletion of old audit entries runs at most once a day, and leaves an entry of its own (D203).
+- The page and the guides say that each box needs its own tunnel and its own token.
+- On the command line, the update window must be 30 minutes or longer. A change of the automatic storage also moves the system log.
+- `admin login-code` without a name asks for the account when the first administrator cannot use the admin page.
+- **Updates install by themselves at night (D199).** *install by itself* on the Update card is now on by default. **This also turns it on for each box where nobody saved that choice.** A box where it was turned off stays off.
+  - The box installs a newer signed release between 03:00 and 05:00 local time. It does so only while nobody controls, records or watches, and while no other work runs.
+  - If the box is in use each night, a warning tells you after two days.
+  - An install from a `.deb` or `.rpm` only says that a version is there.
+  - To turn it off, use System → Maintenance → Update TapKVM, or `sudo tapkvm-server admin config set update.github_auto 0`.
+- *Run now* on the job *Look for updates on GitHub* no longer installs at once. The version waits for the night. *Download and install* on the Update card installs at once.
+- Only one job uses the package manager at a time. System updates, updates of TapKVM, fixes and the package check do not run together (D197).
+- The automatic restart after a Wi-Fi failure waits while packages or TapKVM are updated. *Reboot device* asks first during the system updates (`reboot.updates`).
+- **Install the 32-bit `.deb` of 1.4.0 by hand (D194).** This is for a Pi 2, 3, 4 or Zero 2 W with a 32-bit system. There, an older version from the `.deb` does not find 1.4.0 by itself. One time, install `tapkvm-server_1.4.0_armhf.deb` with apt. After that, updates work as before. 64-bit systems are not affected.
+- The installer writes the USB setting of the Raspberry Pi Zero and 4 for that model only. On another model, the same line can turn off the Ethernet port. A card gets this when the installer runs again in the old board, before the card moves. In another board, the installer reports the old line (D193).
+- The server has its own releases (tags `server-v…`) and its own version number. The number can be different from the number of the apps (D190).
+- A client build that you put on the box yourself (`clients/<platform>/`) needs a `VERSION` file. Without it, the box does not offer the build. Before, the box used its own version for it.
 
 ### Fixed
 
@@ -136,26 +187,6 @@ This is the first public release of the 1.6 series. Text that names 1.6.0 means 
 - HD video of the AMD, Intel and OpenH264 encoders had wrong colours if the source used BT.709.
 - The live preview showed a broken picture after it left out a frame. It now waits for the next keyframe.
 - The hint about a black picture did not appear for large pictures, and could appear for a console with only a login prompt.
-
-### Security
-
-- **An update from the admin page renews the service of the tunnel for remote access.** Before, only a `.deb` or `.rpm` update did. A box that got remote access before 1.4.0 did not get the rule that limits the tunnel to Cloudflare's addresses.
-
-## [1.5.1] - 2026-12-27
-
-### Added
-
-- **More boards (D210).** 74 boards have a profile now. The new ones are from Orange Pi, Radxa, NanoPi, ODROID, Khadas, Libre Computer, NVIDIA, Pine64 and others. Only boards with current support from Armbian or the brand are in the list. The list is in `docs/BOARDS.md`.
-- **Capture card mode (D212).** *Settings → Video & audio* shows the sizes and frame rates of a connected USB or PCIe capture card. Select one, or keep *Automatic*. The command line has the same setting: `video.card_mode`.
-- **The right keyboard adapter.** For a board that cannot be a USB keyboard itself, the admin page and `admin kvm status` say which adapter fits. For 3.3 V pins this is a Raspberry Pi Pico or Pico 2, and for 5 V pins an Arduino Micro. With a logic level converter, you can use each of them. The wiring guide has a drawing for the converter.
-
-### Changed
-
-- **No capture card at the start:** TapKVM waits for the card, and the dashboard shows this. Before, it sent the test pattern until a restart.
-- *HDMI input mode* shows only for boards that use it. A capture card has *Capture card mode* in its place.
-
-### Fixed
-
 - **Capture cards get only a mode that they have (D211).** Before, a card without the configured size or frame rate gave no picture.
 - **After you disconnect a capture card, the hardware encoder stays.** Before, TapKVM used the software encoder until the next restart.
 - **A capture card that comes back under another name is found.** Only the same card or a known capture card takes its place.
@@ -164,67 +195,6 @@ This is the first public release of the 1.6 series. Text that names 1.6.0 means 
 - A JPEG capture card needs less processor time when the stream has fewer frames than the card. TapKVM drops the unwanted frames before it decodes them.
 - The command line does not show *Wi-Fi interface "auto" not found* with each command. "auto" is a search and no fault.
 - With `--no-wifi`, the installer does not warn about a blocked Wi-Fi radio or a missing Wi-Fi country.
-
-### Security
-
-- **TapKVM does not select a webcam by itself (D211).** Before, a webcam was used when no capture card was there, and viewers saw the room. TapKVM recognizes a webcam by its name and its maker. A webcam without such a name can still be selected when no card is connected at the start. The sound comes only from the device that gives the picture. If your capture card has the name of a camera, set `[video] device` to its name in `/dev/v4l/by-id/`. The dashboard shows a message in this case.
-
-## [1.5.0] - 2026-12-26
-
-This section also has the changes of 1.3.1, 1.3.2 and 1.4.0. The newest are first.
-
-### Added
-
-- **Keyboard and mouse bridge for the Raspberry Pi Pico and Pico 2 (D202).** The release has a UF2 file for each board. Hold BOOTSEL, connect the board and copy the file. The wires need no resistors ([WIRING.md](docs/WIRING.md)). It has only passed tests on a computer. The licence texts of its parts are in `tapkvm-hid-bridge-<version>-licenses.txt`.
-- **`setup-pi.sh --no-wifi` keeps Wi-Fi off (D200).** Updates keep the choice. `--wifi` turns it on again.
-- [WIRING.md](docs/WIRING.md) shows each wire of a Raspberry Pi, a C790 and an Arduino Micro in large drawings. It has the safe wire for the answer of a 5 V Arduino.
-- The admin page and `admin kvm status` give the USB port of an Arduino a mark in the list of serial ports. The bridge sketch does not read keys from that port (D201).
-- **A warning when the data of a box starts in another box (D205).** This occurs with a copied card or disk. Nothing is locked. On a PC, the root helper gives a digest of the serial number. TapKVM does not send or store the number.
-- The remote access card tells you when remote access is off, but the box still has a tunnel token. *Turn remote access off* deletes it (D206).
-- An alert comes when the tunnel has no connection for some minutes (D206).
-- A step back to the previous version gives an alert (D208).
-- `tapkvm-server remote-access` prints if remote access is on (D206).
-- `setup-pi.sh --reset` writes the reset to the audit trail and keeps a copy of the trail in `/root`. If it cannot do this, it shows a warning (D203).
-- **One download with the server and the clients (D199).** When both have the same version, the release `v<version>` holds the files of both. GitHub marks it "Latest". The separate releases stay.
-- The Security checks page shows whether TapKVM installs its own updates.
-- **System updates (D197).** The root helper can install all updates of the system as a separate job. It uses apt, dnf or pacman. The job has low priority, and nothing stops it in the middle of an installation. It keeps your config files and stays on the same release of the distribution. The packages of TapKVM stay out of it, because only a signed update changes them. If the power fails, the next run repairs the packages.
-- **All other system updates** in System → Jobs (D197). The job is off by default. It installs once a month in a window that you choose: the first Sunday, 03:00 to 05:00, at first. It waits during a recording or a backup, and when space, voltage or the clock are not right.
-- **Restart after system updates** (D197): ask (the default), by itself in the window, or never. It never comes by itself while someone controls, records or watches. All apps get a notice 5 minutes before, and people with the right to take control can postpone it. After the start, TapKVM checks that everything works.
-- System → Jobs has a card for these updates: day, times, restart choice, *Run now*, the changed packages with both versions, and the log (D197). A waiting restart has *Restart now* and *Later*. The countdown is on every page of the admin page.
-- `tapkvm-server admin updates` does the same from a shell: `status`, `schedule`, `run`, `log`, `restart` and `postpone` (D197).
-- System → Jobs shows the automatic security updates of the system: on or off, what they install, the last and the next run (D197).
-- **The installer sets up the serial pins for a keyboard and mouse adapter (D195).** The option is `setup-pi.sh --serial-adapter`. It is for the Raspberry Pi Zero 2 W, 3 and 4. The adapter is an Arduino Micro, a Pico or a CH9329. The serial console and Bluetooth go off. Updates keep the setting.
-- **The box notices a new IP address (D192).** The bell and the audit trail show it, and the signed-in apps get the address. Home Assistant, audit forwarding and syslog connect again at once. An outgoing alert is optional: Settings → Integrations → *New network address*.
-- **The box notices that its card runs in another board (D193).** An alert says what to check. The power buttons stay off until an administrator confirms their pins (Settings → Remote control → Power, or `admin power confirm-pins`).
-- **A new hostname works without a restart (D193).** The links, the network search and Home Assistant get the new name. The certificate stays, so the apps show no warning.
-
-### Changed
-
-- An adapter with one-way wiring now shows "ready" and a plain note (D201). Before, "no answer" looked like a fault. A missing port, a failed write and a wrong answer are still errors.
-- The dashboard says where the settings of a board come from, and how many of them are not confirmed. Before, it said "untested".
-- **A factory reset also deletes the TLS certificate and its key (D203).** A box after a reset is a new box for the apps. Each app and browser shows its warning one time.
-- `POST /api/backup/run` needs the permission `system.manage` and an unlock, as the other backups do (D204). Change a script that used it with `settings.manage` only.
-- A video mode above the limit of the board is accepted for that board only. In another board, TapKVM asks again (D204).
-- A version that you went back from does not install itself again at night (D208). *Download and install* can still install it.
-- The deletion of old audit entries runs at most once a day, and leaves an entry of its own (D203).
-- The page and the guides say that each box needs its own tunnel and its own token.
-- On the command line, the update window must be 30 minutes or longer. A change of the automatic storage also moves the system log.
-- `admin login-code` without a name asks for the account when the first administrator cannot use the admin page.
-- **Updates install by themselves at night (D199).** *install by itself* on the Update card is now on by default. **This also turns it on for each box where nobody saved that choice.** A box where it was turned off stays off.
-  - The box installs a newer signed release between 03:00 and 05:00 local time. It does so only while nobody controls, records or watches, and while no other work runs.
-  - If the box is in use each night, a warning tells you after two days.
-  - An install from a `.deb` or `.rpm` only says that a version is there.
-  - To turn it off, use System → Maintenance → Update TapKVM, or `sudo tapkvm-server admin config set update.github_auto 0`.
-- *Run now* on the job *Look for updates on GitHub* no longer installs at once. The version waits for the night. *Download and install* on the Update card installs at once.
-- Only one job uses the package manager at a time. System updates, updates of TapKVM, fixes and the package check do not run together (D197).
-- The automatic restart after a Wi-Fi failure waits while packages or TapKVM are updated. *Reboot device* asks first during the system updates (`reboot.updates`).
-- **Install the 32-bit `.deb` of 1.4.0 by hand (D194).** This is for a Pi 2, 3, 4 or Zero 2 W with a 32-bit system. There, an older version from the `.deb` does not find 1.4.0 by itself. One time, install `tapkvm-server_1.4.0_armhf.deb` with apt. After that, updates work as before. 64-bit systems are not affected.
-- The installer writes the USB setting of the Raspberry Pi Zero and 4 for that model only. On another model, the same line can turn off the Ethernet port. A card gets this when the installer runs again in the old board, before the card moves. In another board, the installer reports the old line (D193).
-- The server has its own releases (tags `server-v…`) and its own version number. The number can be different from the number of the apps (D190).
-- A client build that you put on the box yourself (`clients/<platform>/`) needs a `VERSION` file. Without it, the box does not offer the build. Before, the box used its own version for it.
-
-### Fixed
-
 - **The installer turned Wi-Fi on again** when an administrator had turned it off (D200). The Wi-Fi repair and the security check now also accept that choice.
 - **A failed service on boxes without a disk to monitor (D200).** `smartd` stops with an error when it finds only an SD card. It now does not start there.
 - **A change of the serial port stopped the keys for 30 seconds (D201).** The old port waited for bytes that its device did not read. The serial console had the same wait.
@@ -268,6 +238,8 @@ This section also has the changes of 1.3.1, 1.3.2 and 1.4.0. The newest are firs
 
 ### Security
 
+- **An update from the admin page renews the service of the tunnel for remote access.** Before, only a `.deb` or `.rpm` update did. A box that got remote access before 1.4.0 did not get the rule that limits the tunnel to Cloudflare's addresses.
+- **TapKVM does not select a webcam by itself (D211).** Before, a webcam was used when no capture card was there, and viewers saw the room. TapKVM recognizes a webcam by its name and its maker. A webcam without such a name can still be selected when no card is connected at the start. The sound comes only from the device that gives the picture. If your capture card has the name of a camera, set `[video] device` to its name in `/dev/v4l/by-id/`. The dashboard shows a message in this case.
 - The page no longer tells you to connect the TX pin of an adapter directly to the board (D201). A 5 V adapter can damage the pins of the board, which take only 3.3 V.
 - **SSH password login goes off only when a key lets somebody in (D204).** Before, the key of root always counted. This was wrong when root was not permitted to sign in. TapKVM asks sshd which values apply. It takes the change back if nobody could sign in.
 - **The last SSH key stays while password login is off (D204).** The account that has it stays too.

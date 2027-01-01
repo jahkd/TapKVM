@@ -195,7 +195,7 @@ remembered in that browser.
 
 | Card | What it tells you | Buttons |
 |---|---|---|
-| **HDMI input** | *Signal locked* with the resolution and frame rate, or *No signal*. A **Diagnosis** line shows the cause: source off or cable loose, unsupported mode, or *probably HDCP* (copy protection, see §19) | *Rescan input* (ask the source for its mode again), *Restart pipeline* (restart capture and encoding) |
+| **HDMI input** | *Signal locked* with the resolution and frame rate, or *No signal*. A **Diagnosis** line shows the cause: source off or cable loose, unsupported mode, or *probably HDCP* (copy protection, see §19). **Copy protection** says if the source protects its video. A C790 tells it. Other capture devices do not | *Rescan input* (ask the source for its mode again), *Restart pipeline* (restart capture and encoding) |
 | **Stream** | The quality being sent (resolution, frame rate, bitrate) and whether it adapts automatically | *Start recording*, *Recordings…* |
 | **Audio** | *Audio streaming*, *Paused* (nobody watching), *No audio* (no audio wired, §8), or *Disabled* (HDMI sound is off in *Settings → Video & audio*) | |
 | **Network** | Wi-Fi network and signal, addresses, hotspot state | |
