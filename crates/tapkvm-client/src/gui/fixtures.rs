@@ -20,6 +20,8 @@ pub fn server(name: &str, address: &str) -> ServerEntry {
 /// The app at its server list, with two saved servers.
 pub fn listing() -> TapKvmApp {
     let mut cfg = ClientConfig::default();
+    // Not the name of the computer that runs the tests: a build computer at GitHub had one of 59 letters.
+    cfg.device_name = Some("desk".into());
     cfg.upsert(server("Rack DVR", "10.0.0.5:443"));
     cfg.upsert(server("Lab PC", "lab.local:8443"));
     TapKvmApp::build(cfg)
